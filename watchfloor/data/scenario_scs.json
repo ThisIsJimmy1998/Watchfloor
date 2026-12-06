@@ -1,0 +1,2920 @@
+{
+ "meta": {
+  "id": "SCS-CORAL-SENTRY",
+  "version": "8.0.0",
+  "title": "Operation CORAL SENTRY",
+  "classification": "UNCLASSIFIED // FICTIONAL TRAINING CONTENT",
+  "source": "Authored for training use. The places, bases and satellites are real and named; the crisis, units, events and observations are invented for training. Aircraft and satellite performance follows public sources.",
+  "turn_length_hours": 6,
+  "max_turn": 4,
+  "red_budget_per_turn": 2,
+  "escalations": 2,
+  "a2ad_engagement_risk": 0.25,
+  "extension_turns": 1,
+  "day0": "D1",
+  "theatre": "South China Sea",
+  "inject_count": [
+   3,
+   3
+  ],
+  "inject_turns": [
+   2,
+   3,
+   4
+  ],
+  "twist_count": [
+   1,
+   2
+  ],
+  "repair_turns": 2,
+  "sat_disable_turns": 2,
+  "inject_one_per_turn": false,
+  "res_tiers": {
+   "low": "low, coarser than 2.5 m (about NIIRS 3 or below)",
+   "medium": "medium, 1 to 2.5 m (about NIIRS 4)",
+   "high": "high, 0.4 to 1 m (about NIIRS 5)",
+   "very_high": "very high, finer than 0.4 m (about NIIRS 6 and above)"
+  },
+  "id_rule": "per_requirement",
+  "sar_rule": "identify",
+  "modifier_turns": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "modifier_skip": 0.0,
+  "archive_baseline": true,
+  "posture": [
+   1.0,
+   1.1,
+   1.2,
+   1.3,
+   1.3
+  ],
+  "posture_note": "OPFOR's willingness to fire on an uncrewed aircraft, as a multiple of each sector's base value: it tightens each period as the crisis deepens. Notional.",
+  "second_event_chance": 0.4
+ },
+ "sectors": {
+  "A": {
+   "name": "Fiery Cross Reef",
+   "red_a2ad": true,
+   "ring_km": 200,
+   "threat": "HQ-9 surface-to-air missile battery and air-search radars on the artificial island",
+   "features": [],
+   "risk_mult": 1.0,
+   "willingness": 0.45,
+   "willingness_note": "Disputed, militarised feature: OPFOR claims the airspace and has warned off aircraft before.",
+   "defences": [
+    {
+     "id": "HQ9-FC",
+     "name": "HQ-9B battery, Fiery Cross Reef",
+     "kind": "sam",
+     "lat": 9.55,
+     "lon": 112.89,
+     "range_km": 200,
+     "pk": 0.75,
+     "readiness": 0.8,
+     "short": "HQ-9B"
+    }
+   ]
+  },
+  "B": {
+   "name": "Scarborough Shoal",
+   "red_a2ad": true,
+   "ring_km": 70,
+   "threat": "a Type 054B frigate's HHQ-16 air defences, with coast guard cutters and maritime militia around the shoal",
+   "features": [],
+   "risk_mult": 0.6,
+   "willingness": 0.35,
+   "willingness_note": "Disputed shoal with no installation: OPFOR ships are present but an engagement here is a larger step.",
+   "defences": [
+    {
+     "id": "FFG-SS",
+     "name": "Type 054B frigate (HHQ-16), Scarborough Shoal",
+     "kind": "ship_sam",
+     "lat": 15.15,
+     "lon": 117.76,
+     "range_km": 70,
+     "pk": 0.65,
+     "readiness": 0.7,
+     "short": "TYPE 054B"
+    }
+   ]
+  },
+  "C": {
+   "name": "Yulin Naval Base",
+   "red_a2ad": true,
+   "ring_km": 250,
+   "threat": "HQ-9B battery at Yulin and a fighter alert at Lingshui, inside the reach of two mainland batteries",
+   "features": [],
+   "risk_mult": 1.4,
+   "willingness": 0.45,
+   "willingness_note": "International airspace off the sovereign coast of Hainan, beside a strategic submarine base.",
+   "defences": [
+    {
+     "id": "HQ9-YL",
+     "name": "HQ-9B battery, Yulin",
+     "kind": "sam",
+     "lat": 18.23,
+     "lon": 109.55,
+     "range_km": 250,
+     "pk": 0.75,
+     "readiness": 0.8,
+     "short": "HQ-9B"
+    },
+    {
+     "id": "QRA-LS",
+     "name": "Fighter alert, Lingshui",
+     "kind": "fighters",
+     "lat": 18.49,
+     "lon": 110.03,
+     "range_km": 450,
+     "pk": 0.6,
+     "readiness": 0.45,
+     "short": "FIGHTER ALERT",
+     "text": "A pair of fighters held at readiness at Lingshui. They add to the engagement risk for aircraft working near Yulin; the chance depends on how alert they are and how far they must fly."
+    }
+   ]
+  },
+  "D": {
+   "name": "Bashi Channel",
+   "red_a2ad": false,
+   "features": [],
+   "willingness": 0.15,
+   "willingness_note": "International strait used by all nations: firing here would be a deliberate act of war.",
+   "defences": []
+  }
+ },
+ "resolution_order": [
+  "low",
+  "medium",
+  "high",
+  "very_high"
+ ],
+ "pirs": [
+  {
+   "id": "PIR-1",
+   "priority": 1,
+   "sector": "C",
+   "deadline": 2,
+   "min_res": "medium",
+   "stale_after": 1,
+   "question": "Are OPFOR amphibious assault ships assembling at Yulin Naval Base?",
+   "issued": 1,
+   "feature": {
+    "icon": "ship",
+    "label": "Suspected amphibious group"
+   },
+   "truth": "Four amphibious assault ships are assembling at Yulin Naval Base, as the requirement feared.",
+   "detect_res": "low"
+  },
+  {
+   "id": "PIR-2",
+   "priority": 2,
+   "sector": "A",
+   "deadline": 4,
+   "min_res": "very_high",
+   "stale_after": 1,
+   "question": "Is OPFOR emplacing new air-search radars on Fiery Cross Reef?",
+   "issued": 1,
+   "feature": {
+    "icon": "radar",
+    "label": "Suspected new air-search radars"
+   },
+   "truth": "Two new air-search radars are being emplaced on Fiery Cross Reef, as the requirement feared.",
+   "detect_res": "medium"
+  },
+  {
+   "id": "PIR-3",
+   "priority": 1,
+   "sector": "D",
+   "deadline": 1,
+   "min_res": "high",
+   "stale_after": 1,
+   "question": "Are OPFOR surface combatants transiting the Bashi Channel southbound?",
+   "issued": 1,
+   "feature": {
+    "icon": "warship",
+    "label": "Suspected surface combatants"
+   },
+   "truth": "Two destroyer-class combatants are transiting the Bashi Channel southbound, as the requirement feared.",
+   "detect_res": "low"
+  }
+ ],
+ "airborne_assets": [
+  {
+   "id": "MQ9-1",
+   "type": "MQ-9A Reaper",
+   "class": "MALE",
+   "icon": "male",
+   "sensor": "EO",
+   "res": "very_high",
+   "latency": 0,
+   "base": "BASA",
+   "speed_kmh": 315,
+   "risk_mult": 1.0,
+   "cooldown": 1,
+   "kill_share": 0.7,
+   "relocatable": true,
+   "note": "U.S. Marine Corps MQ-9A Reaper. Its MTS-B turret (mid-wave and short-wave infrared, colour and monochrome daylight TV, image-intensified TV, laser range-finder and designator) gives full-motion video; it also carries a Lynx multi-mode radar, not used in this exercise. Cruise about 200 kt, ceiling up to 50,000 ft. It must orbit close to the target, so inside defended airspace it takes the full engagement risk. One period of turnaround after each sortie.",
+   "quality_note": "MTS-B electro-optical/infrared full-motion video from a close orbit: very high",
+   "susceptibility": 1.0
+  },
+  {
+   "id": "MQ9-2",
+   "type": "MQ-9A Reaper",
+   "class": "MALE",
+   "icon": "male",
+   "sensor": "EO",
+   "res": "very_high",
+   "latency": 0,
+   "base": "BASA",
+   "speed_kmh": 315,
+   "risk_mult": 1.0,
+   "cooldown": 1,
+   "kill_share": 0.7,
+   "relocatable": true,
+   "note": "Second Reaper at Basa Air Base.",
+   "quality_note": "MTS-B electro-optical/infrared full-motion video from a close orbit: very high",
+   "susceptibility": 1.0
+  },
+  {
+   "id": "MQ9-3",
+   "type": "MQ-9A Reaper",
+   "class": "MALE",
+   "icon": "male",
+   "sensor": "EO",
+   "res": "very_high",
+   "latency": 0,
+   "base": "BAUTISTA",
+   "speed_kmh": 315,
+   "risk_mult": 1.0,
+   "cooldown": 1,
+   "kill_share": 0.7,
+   "relocatable": true,
+   "note": "The only Reaper at Antonio Bautista Air Base, the one strip within Reaper range of Fiery Cross Reef. The austere strip adds a period to every turnaround.",
+   "quality_note": "MTS-B electro-optical/infrared full-motion video from a close orbit: very high",
+   "susceptibility": 1.0
+  },
+  {
+   "id": "MQ4C-1",
+   "type": "MQ-4C Triton",
+   "class": "HALE",
+   "icon": "hale",
+   "sensor": "RADAR",
+   "res": "medium",
+   "sectors": [
+    "A",
+    "B",
+    "C",
+    "D"
+   ],
+   "latency": 0,
+   "base": "ANDERSEN",
+   "speed_kmh": 610,
+   "risk_mult": 0.4,
+   "standoff": true,
+   "cooldown": 2,
+   "kill_share": 0.5,
+   "note": "U.S. Navy MQ-4C Triton: high-altitude, long-endurance maritime patrol aircraft (above 50,000 ft, more than 24 hours). Its AN/ZPY-3 multi-function active sensor is a 360-degree maritime radar that detects and tracks every surface contact over a very wide area and, with inverse synthetic aperture radar, images a ship's length and profile: enough to identify large ships, not to classify them and not for anything ashore. It also carries an AIS receiver, electronic support measures and an MTS-B electro-optical/infrared turret; to use the turret it descends below the cloud for a close look, which identifies and classifies ships but puts it inside OPFOR air defences. Flies from Andersen Air Force Base on Guam: two periods of turnaround after each sortie.",
+   "quality_note": "stand-off: AN/ZPY-3 maritime radar, tracks and (by inverse synthetic aperture radar) identifies large ships; close look: MTS-B camera, high (0.4 to 1 m)",
+   "close_look": {
+    "res": "high",
+    "risk_mult": 1.0,
+    "kill_share": 0.5,
+    "label": "close look, camera",
+    "note": "identifies and classifies ships, not sharp enough to target"
+   },
+   "susceptibility": 0.85,
+   "isar": {
+    "features": [
+     "ship",
+     "warship"
+    ],
+    "confidence": "medium"
+   }
+  },
+  {
+   "id": "RQ4-1",
+   "type": "RQ-4B Global Hawk (Block 40)",
+   "class": "HALE",
+   "icon": "hale",
+   "sensor": "SAR",
+   "res": "high",
+   "sectors": [
+    "A",
+    "B",
+    "C",
+    "D"
+   ],
+   "latency": 0,
+   "base": "ANDERSEN",
+   "speed_kmh": 575,
+   "risk_mult": 0.4,
+   "standoff": true,
+   "cooldown": 2,
+   "kill_share": 0.5,
+   "note": "U.S. Air Force RQ-4B Global Hawk Block 40: high-altitude, long-endurance aircraft (60,000 ft, more than 30 hours, 310 kt). The Block 40 carries one sensor, the MP-RTIP active electronically scanned array radar, which images in synthetic aperture radar mode and tracks moving targets at the same time. It has no camera. It sees through cloud and at night from stand-off range. Its radar imagery can identify what is there from size, outline and layout, at medium confidence; it cannot classify or target. Flies from Andersen Air Force Base on Guam; two periods of turnaround after each sortie.",
+   "quality_note": "MP-RTIP imaging radar (synthetic aperture radar and moving-target indication): identifies by size, outline and layout; cannot classify or target",
+   "sar_id": {
+    "levels": [
+     "identify"
+    ],
+    "features": [
+     "ship",
+     "warship"
+    ],
+    "confidence": "medium"
+   },
+   "susceptibility": 0.85
+  }
+ ],
+ "satellites": [
+  {
+   "id": "LEGION-4",
+   "type": "WorldView Legion 4 (national tasking)",
+   "sensor": "EO",
+   "national": true,
+   "latency": 0,
+   "cooldown": 1,
+   "operator": "Vantor (formerly Maxar Intelligence), tasked for the U.S. government under the NRO Electro-Optical Commercial Layer",
+   "quality_note": "optical, 30 cm class looking straight down; one tier worse at a low look angle. 45-degree mid-inclination orbit at about 520 km, so it revisits the low latitudes often"
+  },
+  {
+   "id": "LEGION-6",
+   "type": "WorldView Legion 6 (national tasking)",
+   "sensor": "EO",
+   "national": true,
+   "latency": 0,
+   "cooldown": 1,
+   "operator": "Vantor (formerly Maxar Intelligence), tasked for the U.S. government under the NRO Electro-Optical Commercial Layer",
+   "quality_note": "optical, 30 cm class looking straight down; one tier worse at a low look angle. 45-degree mid-inclination orbit at about 520 km, so it revisits the low latitudes often"
+  },
+  {
+   "id": "CAPELLA-14",
+   "type": "Capella-14 Acadia (national tasking)",
+   "sensor": "SAR",
+   "national": true,
+   "latency": 0,
+   "cooldown": 1,
+   "operator": "Capella Space, tasked for the U.S. government under an NRO commercial radar contract",
+   "quality_note": "X-band imaging radar, 0.25 to 0.5 m spotlight: sees through cloud and at night; identifies by size, outline and layout, but cannot classify or target. 45-degree orbit at about 550 km"
+  },
+  {
+   "id": "CAPELLA-13",
+   "type": "Capella-13 Acadia (national tasking)",
+   "sensor": "SAR",
+   "national": true,
+   "latency": 0,
+   "cooldown": 1,
+   "operator": "Capella Space, tasked for the U.S. government under an NRO commercial radar contract",
+   "quality_note": "X-band imaging radar, 0.25 to 0.5 m spotlight: sees through cloud and at night; identifies by size, outline and layout, but cannot classify or target. 53-degree orbit at about 600 km"
+  },
+  {
+   "id": "PNEO-4",
+   "type": "Pleiades Neo 4 (commercial order)",
+   "sensor": "EO",
+   "national": false,
+   "latency": 2,
+   "bump_risk": 0.2,
+   "operator": "Airbus Defence and Space",
+   "quality_note": "optical, 30 cm looking straight down; one tier worse at a low look angle. Sun-synchronous orbit at about 620 km, crossing the area in the morning"
+  },
+  {
+   "id": "SKYSAT-C3",
+   "type": "Planet SkySat-C3 (commercial order)",
+   "sensor": "EO",
+   "national": false,
+   "latency": 2,
+   "bump_risk": 0.2,
+   "operator": "Planet Labs",
+   "quality_note": "optical, about 50 cm (Planet's SkySat): high quality, a tier below the 30 cm satellites. Sun-synchronous orbit at about 390 km, crossing the area in the morning"
+  },
+  {
+   "id": "ICEYE-X49",
+   "type": "ICEYE-X49 (commercial order)",
+   "sensor": "SAR",
+   "national": false,
+   "latency": 2,
+   "bump_risk": 0.2,
+   "operator": "ICEYE",
+   "quality_note": "X-band imaging radar, about 0.5 to 1 m spotlight: identifies by size and outline, but cannot classify or target. 45-degree mid-inclination orbit at about 560 km"
+  },
+  {
+   "id": "UMBRA-07",
+   "type": "Umbra-07 (commercial order)",
+   "sensor": "SAR",
+   "national": false,
+   "latency": 2,
+   "bump_risk": 0.2,
+   "operator": "Umbra",
+   "quality_note": "X-band imaging radar, 0.25 to 0.5 m spotlight: the sharpest commercial radar; like all radar imagery it identifies but cannot classify or target. Sun-synchronous orbit at about 530 km"
+  }
+ ],
+ "windows": [
+  {
+   "id": "W101",
+   "asset": "LEGION-4",
+   "turn": 1,
+   "sector": "C",
+   "time": "D1 0130Z",
+   "res": "very_high",
+   "capacity": 1
+  },
+  {
+   "id": "W102",
+   "asset": "ICEYE-X49",
+   "turn": 1,
+   "sector": "C",
+   "time": "D1 0310Z",
+   "res": "medium",
+   "capacity": 2
+  },
+  {
+   "id": "W103",
+   "asset": "PNEO-4",
+   "turn": 1,
+   "sector": "A",
+   "time": "D1 0420Z",
+   "res": "very_high",
+   "capacity": 2
+  },
+  {
+   "id": "W104",
+   "asset": "CAPELLA-14",
+   "turn": 1,
+   "sector": "D",
+   "time": "D1 0500Z",
+   "res": "high",
+   "capacity": 1
+  },
+  {
+   "id": "W201",
+   "asset": "PNEO-4",
+   "turn": 2,
+   "sector": "C",
+   "time": "D1 0800Z",
+   "res": "very_high",
+   "capacity": 2
+  },
+  {
+   "id": "W202",
+   "asset": "CAPELLA-14",
+   "turn": 2,
+   "sector": "C",
+   "time": "D1 0930Z",
+   "res": "high",
+   "capacity": 1
+  },
+  {
+   "id": "W203",
+   "asset": "LEGION-4",
+   "turn": 2,
+   "sector": "A",
+   "time": "D1 1015Z",
+   "res": "very_high",
+   "capacity": 1
+  },
+  {
+   "id": "W204",
+   "asset": "ICEYE-X49",
+   "turn": 2,
+   "sector": "A",
+   "time": "D1 1140Z",
+   "res": "medium",
+   "capacity": 2
+  },
+  {
+   "id": "W301",
+   "asset": "LEGION-4",
+   "turn": 3,
+   "sector": "A",
+   "time": "D1 1340Z",
+   "res": "very_high",
+   "capacity": 1
+  },
+  {
+   "id": "W302",
+   "asset": "ICEYE-X49",
+   "turn": 3,
+   "sector": "A",
+   "time": "D1 1500Z",
+   "res": "medium",
+   "capacity": 2
+  },
+  {
+   "id": "W303",
+   "asset": "PNEO-4",
+   "turn": 3,
+   "sector": "C",
+   "time": "D1 1620Z",
+   "res": "very_high",
+   "capacity": 2
+  },
+  {
+   "id": "W304",
+   "asset": "CAPELLA-14",
+   "turn": 3,
+   "sector": "B",
+   "time": "D1 1710Z",
+   "res": "high",
+   "capacity": 1
+  },
+  {
+   "id": "W401",
+   "asset": "CAPELLA-14",
+   "turn": 4,
+   "sector": "B",
+   "time": "D1 1910Z",
+   "res": "high",
+   "capacity": 1
+  },
+  {
+   "id": "W402",
+   "asset": "ICEYE-X49",
+   "turn": 4,
+   "sector": "B",
+   "time": "D1 2040Z",
+   "res": "medium",
+   "capacity": 2
+  },
+  {
+   "id": "W403",
+   "asset": "PNEO-4",
+   "turn": 4,
+   "sector": "B",
+   "time": "D1 2310Z",
+   "res": "very_high",
+   "capacity": 2
+  },
+  {
+   "id": "W404",
+   "asset": "ICEYE-X49",
+   "turn": 4,
+   "sector": "C",
+   "time": "D1 2130Z",
+   "res": "medium",
+   "capacity": 2
+  },
+  {
+   "id": "W405",
+   "asset": "LEGION-4",
+   "turn": 4,
+   "sector": "C",
+   "time": "D1 2330Z",
+   "res": "very_high",
+   "capacity": 1
+  },
+  {
+   "id": "W406",
+   "asset": "PNEO-4",
+   "turn": 4,
+   "sector": "A",
+   "time": "D1 2345Z",
+   "res": "very_high",
+   "capacity": 2
+  },
+  {
+   "id": "W501",
+   "asset": "LEGION-4",
+   "turn": 5,
+   "sector": "C",
+   "time": "D2 0140Z",
+   "res": "very_high",
+   "capacity": 1
+  },
+  {
+   "id": "W502",
+   "asset": "CAPELLA-14",
+   "turn": 5,
+   "sector": "C",
+   "time": "D2 0300Z",
+   "res": "high",
+   "capacity": 1
+  },
+  {
+   "id": "W503",
+   "asset": "PNEO-4",
+   "turn": 5,
+   "sector": "C",
+   "time": "D2 0410Z",
+   "res": "very_high",
+   "capacity": 2
+  },
+  {
+   "id": "W504",
+   "asset": "ICEYE-X49",
+   "turn": 5,
+   "sector": "B",
+   "time": "D2 0520Z",
+   "res": "medium",
+   "capacity": 2
+  },
+  {
+   "id": "W205",
+   "asset": "ICEYE-X49",
+   "turn": 2,
+   "sector": "D",
+   "time": "D1 0710Z",
+   "res": "medium",
+   "capacity": 2
+  },
+  {
+   "id": "W206",
+   "asset": "PNEO-4",
+   "turn": 2,
+   "sector": "B",
+   "time": "D1 0840Z",
+   "res": "very_high",
+   "capacity": 2
+  },
+  {
+   "id": "W305",
+   "asset": "LEGION-4",
+   "turn": 3,
+   "sector": "D",
+   "time": "D1 1415Z",
+   "res": "very_high",
+   "capacity": 1
+  },
+  {
+   "id": "W306",
+   "asset": "CAPELLA-14",
+   "turn": 3,
+   "sector": "C",
+   "time": "D1 1735Z",
+   "res": "high",
+   "capacity": 1
+  },
+  {
+   "id": "W407",
+   "asset": "CAPELLA-14",
+   "turn": 4,
+   "sector": "D",
+   "time": "D1 1935Z",
+   "res": "high",
+   "capacity": 1
+  },
+  {
+   "id": "W408",
+   "asset": "LEGION-4",
+   "turn": 4,
+   "sector": "A",
+   "time": "D1 2350Z",
+   "res": "very_high",
+   "capacity": 1
+  },
+  {
+   "id": "W505",
+   "asset": "LEGION-4",
+   "turn": 5,
+   "sector": "D",
+   "time": "D2 0205Z",
+   "res": "very_high",
+   "capacity": 1
+  },
+  {
+   "id": "W506",
+   "asset": "CAPELLA-14",
+   "turn": 5,
+   "sector": "A",
+   "time": "D2 0325Z",
+   "res": "high",
+   "capacity": 1
+  },
+  {
+   "id": "W507",
+   "asset": "LEGION-4",
+   "turn": 5,
+   "sector": "B",
+   "time": "D2 0150Z",
+   "res": "very_high",
+   "capacity": 1
+  }
+ ],
+ "cloud_forecast": {
+  "0": {
+   "A": 0.3,
+   "B": 0.3,
+   "C": 0.3,
+   "D": 0.2
+  },
+  "1": {
+   "A": 0.3,
+   "B": 0.2,
+   "C": 0.2,
+   "D": 0.1
+  },
+  "2": {
+   "A": 0.2,
+   "B": 0.3,
+   "C": 0.6,
+   "D": 0.2
+  },
+  "3": {
+   "A": 0.4,
+   "B": 0.3,
+   "C": 0.3,
+   "D": 0.2
+  },
+  "4": {
+   "A": 0.3,
+   "B": 0.5,
+   "C": 0.4,
+   "D": 0.2
+  },
+  "5": {
+   "A": 0.3,
+   "B": 0.3,
+   "C": 0.5,
+   "D": 0.2
+  }
+ },
+ "comms_channels": {
+  "PRIMARY": {
+   "name": "Primary theater network",
+   "delay": 0,
+   "bearer": "undersea fibre trunk with a wideband SATCOM backup",
+   "desc": "High-capacity link from the forward GEOINT cell to the INDOPACOM Joint Intelligence Operations Center (JIOC) at Pearl Harbor. Carries full-resolution products.",
+   "disruptions": [
+    {
+     "id": "CABLE",
+     "title": "Undersea fibre trunk severed",
+     "how": "A dredger owned by an OPFOR front company dragged its anchor across the fibre trunk 40 nautical miles off the cable landing station. It had loitered on the cable route for six hours with its AIS transponder off, so J6 assesses the cut as deliberate.",
+     "effect": "The network failed over to the SATCOM backup, which cannot move imagery products at volume. The theater has throttled it to command traffic only, so GEOINT products do not go through.",
+     "restore": "A cable repair ship is more than a day out. J6 is re-homing GEOINT traffic onto a leased transponder and expects that to take about one reporting period."
+    },
+    {
+     "id": "UPLINK_JAM",
+     "title": "Uplink jamming of the SATCOM transponder",
+     "how": "High-power jammers in the OPFOR island chain are sweeping the transponder the primary network uses. The forward terminal's signal collapsed about twenty minutes after the cell's last large product went out, which suggests OPFOR keyed on the traffic volume.",
+     "effect": "Sessions drop within seconds and any file larger than a few kilobytes fails its integrity check.",
+     "restore": "J6 is moving the cell to another transponder and polarisation. That needs a re-plan by the satellite operator, about one reporting period."
+    },
+    {
+     "id": "INTRUSION",
+     "title": "Network intrusion forced J6 to isolate the enclave",
+     "how": "Network defenders found a tampered router configuration pushed through a compromised contractor maintenance account. To stop it spreading, J6 cut the forward enclave off from the theater network.",
+     "effect": "The link is physically intact but administratively closed until every node is re-imaged and re-keyed.",
+     "restore": "Re-keying needs a hand-carried key load, about one reporting period."
+    }
+   ]
+  },
+  "ALTERNATE": {
+   "name": "Alternate SATCOM relay",
+   "delay": 0,
+   "bearer": "protected narrowband military SATCOM",
+   "desc": "Jam-resistant, low data rate. Carries text reports and small image chips, not full products.",
+   "disruptions": [
+    {
+     "id": "DOWNLINK_JAM",
+     "title": "Downlink jamming at the relay ground terminal",
+     "how": "A militia trawler anchored three nautical miles off the relay ground terminal is radiating broadband noise across the downlink band. The relay satellite is healthy; the terminal cannot hear it.",
+     "effect": "The terminal cannot hold a link, so nothing sent on the relay arrives.",
+     "restore": "The host nation's coast guard is escorting the trawler out of the area. J6 expects the link back after the next reporting period."
+    },
+    {
+     "id": "PNT_SPOOF",
+     "title": "Navigation-signal spoofing desynchronised the terminal",
+     "how": "False satellite-navigation signals pulled the terminal's clock away from true time. The protected waveform hops frequency on a precise time reference, so terminal and satellite are no longer hopping together.",
+     "effect": "The terminal transmits, but the satellite discards the bursts as out of sequence.",
+     "restore": "Operators are re-initialising the terminal from an atomic-clock holdover and shielding its antenna, about one reporting period."
+    },
+    {
+     "id": "COCHANNEL",
+     "title": "Interference from an OPFOR satellite parked beside the relay",
+     "how": "An OPFOR communications satellite drifted to within a fraction of a degree of the relay and began transmitting on overlapping frequencies. The ground terminal's dish cannot separate the two.",
+     "effect": "The link margin is gone; reports time out before they are acknowledged.",
+     "restore": "The satellite operator is shifting the relay's frequency plan, about one reporting period."
+    },
+    {
+     "id": "SCINTILLATION",
+     "title": "Ionospheric scintillation from a geomagnetic storm",
+     "how": "A severe geomagnetic storm has disturbed the ionosphere. Near the magnetic equator, which crosses this theater, the disturbance makes UHF satellite signals fade rapidly after local sunset.",
+     "effect": "The narrowband relay drops in and out too fast to hold a link, so reports sent on it do not arrive.",
+     "restore": "Forecasters expect the storm to subside within one reporting period."
+    }
+   ]
+  },
+  "COURIER": {
+   "name": "Liaison officer courier",
+   "delay": 1,
+   "bearer": "officer carrying encrypted media on the scheduled liaison flight",
+   "desc": "Cannot be jammed, but the product arrives one turn after it leaves.",
+   "disruptions": [
+    {
+     "id": "AIR_ROUTE",
+     "title": "Courier flight held on the ground",
+     "how": "OPFOR declared a live-fire closure area across the liaison flight's route and is challenging transiting aircraft by radio. The air component has held the flight rather than risk an intercept.",
+     "effect": "The courier cannot leave, so nothing handed to the liaison officer moves.",
+     "restore": "The flight will re-route around the closure area on the next rotation."
+    },
+    {
+     "id": "RAID_WARNING",
+     "title": "Missile-raid warning closed the airfield",
+     "how": "A ballistic-missile launch warning sent the forward airfield to shelter and stopped all departures. The launch turned out to be a test shot into the closure area, which J6 assesses was intended to produce this effect.",
+     "effect": "All departures are stopped, the courier included.",
+     "restore": "The airfield reopens once the warning is cancelled; the next liaison flight is one reporting period away."
+    }
+   ]
+  }
+ },
+ "evidence_cards": {
+  "PIR-1": {
+   "EO": {
+    "indicates": true,
+    "confidence": "high",
+    "finding": "Four large-deck amphibious hulls moored at Yulin's east pier; vehicle staging on the hardstand."
+   },
+   "SAR": {
+    "indicates": true,
+    "confidence": "medium",
+    "finding": "Four large radar returns at the east pier; ship class not determinable from SAR."
+   },
+   "RADAR": {
+    "indicates": true,
+    "confidence": "low",
+    "finding": "Surface-search radar shows several large contacts near the harbor mouth; no identification possible."
+   },
+   "EO_deceived": {
+    "indicates": false,
+    "confidence": "medium",
+    "finding": "East pier appears empty; extensive netting and smoke over the basin limit interpretation."
+   },
+   "COARSE": {
+    "indicates": true,
+    "confidence": "medium",
+    "finding": "Four large hull shapes alongside the east pier; superstructure detail is not resolved, so ship type cannot be determined."
+   },
+   "SAR_ID": {
+    "indicates": true,
+    "confidence": "medium",
+    "reading": "CONFIRMS",
+    "finding": "Repeated radar looks over three hours show four hulls of about 230 to 250 m with the flat-deck outline and stern well-dock return of amphibious assault ships; vehicle-sized returns on the hardstand. Markings and fit are not resolved."
+   }
+  },
+  "PIR-2": {
+   "EO": {
+    "indicates": true,
+    "confidence": "high",
+    "finding": "Two new revetted pads with rotating-array radar shelters on the reef's north spit; cabling trenches visible."
+   },
+   "SAR": {
+    "indicates": true,
+    "confidence": "medium",
+    "finding": "Coherent change detection shows new hard-surface construction on the north spit since prior pass."
+   },
+   "RADAR": {
+    "indicates": true,
+    "confidence": "low",
+    "finding": "Construction barge contacts alongside the reef; nature of work not determinable."
+   },
+   "EO_deceived": {
+    "indicates": false,
+    "confidence": "medium",
+    "finding": "North spit shows tarpaulin-covered stockpiles only; no radar structures discernible."
+   },
+   "COARSE": {
+    "indicates": true,
+    "confidence": "medium",
+    "finding": "Two new cleared pads on the north spit with structures on them; the image is too coarse to say what the structures are."
+   }
+  },
+  "PIR-3": {
+   "EO": {
+    "indicates": true,
+    "confidence": "high",
+    "finding": "Two OPFOR destroyer-class combatants identified southbound mid-strait at 16 kt."
+   },
+   "SAR": {
+    "indicates": true,
+    "confidence": "medium",
+    "finding": "Two ship-sized returns southbound in the strait; class not determinable."
+   },
+   "RADAR": {
+    "indicates": true,
+    "confidence": "medium",
+    "finding": "Persistent radar track of two ship-sized contacts southbound in company; no AIS correlation; ship type not determinable."
+   },
+   "COARSE": {
+    "indicates": true,
+    "confidence": "medium",
+    "finding": "Two wakes southbound mid-strait with ship-sized hulls at their heads; ship type not resolved."
+   }
+  }
+ },
+ "injects": [
+  {
+   "turn": 1,
+   "id": "INJ-1",
+   "text": "D1 0000Z. OPFOR has announced 'sea control drills' across the theater. INDOPACOM J2 reissues PIR-1 and PIR-3 as time-sensitive; the latest time information is of value (LTIOV) for PIR-3 is the end of this period.",
+   "effects": []
+  },
+  {
+   "turn": 2,
+   "id": "INJ-2",
+   "text": "D1 0600Z. METOC: a rain band is increasing cloud cover over Yulin this period; probability of cloud-free line of sight (CFLOS) for electro-optical (EO) collection there is low. J6 reports probing interference on the primary network; all reporting paths remain up.",
+   "effects": []
+  },
+  {
+   "turn": 3,
+   "id": "INJ-3",
+   "text": "D1 1200Z. J6: the primary theater network is DOWN this period; the undersea fibre-optic trunk has been cut.",
+   "effects": [
+    {
+     "comms_down": "PRIMARY",
+     "until": 3,
+     "cause": "CABLE"
+    }
+   ]
+  },
+  {
+   "turn": 4,
+   "id": "INJ-4",
+   "text": "D1 1800Z. Final reporting period. At D2 0000Z the Commander decides whether to move the amphibious ready group. Confirm reporting-path status before selecting the dissemination channel for each report.",
+   "effects": []
+  },
+  {
+   "turn": 5,
+   "id": "INJ-5",
+   "text": "D2 0000Z. Extension granted. The Commander is holding the decision for the answer you escalated; this is the last period.",
+   "effects": []
+  }
+ ],
+ "preloaded_evidence": [],
+ "bases": {
+  "BASA": {
+   "name": "Basa Air Base (Luzon)",
+   "lat": 14.99,
+   "lon": 120.49,
+   "desc": "Philippine Air Force base at Floridablanca, Pampanga, an EDCA site; U.S. Marine Corps MQ-9A Reapers have flown from it. Yulin is at the limit of a Reaper's range from here",
+   "reach": [
+    "B",
+    "C",
+    "D"
+   ],
+   "capacity": 2,
+   "hosts": [
+    "MALE"
+   ]
+  },
+  "BAUTISTA": {
+   "name": "Antonio Bautista Air Base (Palawan)",
+   "lat": 9.74,
+   "lon": 118.75,
+   "desc": "EDCA site at Puerto Princesa; a U.S. Marine Corps MQ-9A detachment has operated from it. The only Reaper base within range of Fiery Cross Reef; the small detachment adds a period to every turnaround",
+   "reach": [
+    "A",
+    "B"
+   ],
+   "capacity": 1,
+   "hosts": [
+    "MALE"
+   ],
+   "cooldown_add": 1
+  },
+  "ANDERSEN": {
+   "name": "Andersen AFB (Guam)",
+   "lat": 13.55,
+   "lon": 144.9,
+   "desc": "Andersen Air Force Base on Guam, home of the Navy's MQ-4C Triton detachment and a rotating RQ-4 Global Hawk detachment, about 2,800 to 3,700 km from the operating areas; the high-altitude aircraft launch hours ahead and take most of a period to come home",
+   "reach": [],
+   "capacity": 2,
+   "hosts": [
+    "HALE"
+   ],
+   "launch_ahead": true
+  }
+ },
+ "effect_narratives": {
+  "SAT_INTERRUPTION": {
+   "EO": [
+    {
+     "fx": "dazzle",
+     "text": "A ground-based laser near the target dazzled the electro-optical (EO) sensor during the pass. Every frame over the target is saturated; the operator has safed the sensor pending a focal-plane check."
+    },
+    {
+     "fx": "uplink_jam",
+     "text": "Jamming of the command uplink put the satellite into safe mode; it transited the target with the payload powered down."
+    }
+   ],
+   "SAR": [
+    {
+     "fx": "jam",
+     "text": "A high-power ground-based jammer on the ground track saturated the radar's receive band. The image formed as noise; the operator has taken the SAR payload offline for a receiver check."
+    },
+    {
+     "fx": "uplink_jam",
+     "text": "Jamming of the command uplink put the satellite into safe mode; the SAR payload did not transmit on this pass."
+    }
+   ]
+  },
+  "DOWNLINK_DEGRADATION": [
+   {
+    "fx": "downlink_jam",
+    "text": "The receiving ground station was jammed during the downlink window. The imagery was held in the onboard recorder until the next ground-station contact."
+   },
+   {
+    "fx": "downlink_jam",
+    "text": "Jamming of the relay crosslink forced the satellite to store its data for direct downlink one orbit cycle later."
+   }
+  ],
+  "AIRBORNE_DENIAL": [
+   {
+    "fx": "denied",
+    "text": "OPFOR declared an air-defence closure over the sector and established a fighter combat air patrol (CAP). Fire-control radars are illuminating any track that penetrates the closure area."
+   },
+   {
+    "fx": "denied",
+    "text": "OPFOR surface-to-air missile (SAM) batteries in the sector went to a high alert state and are tracking aircraft at the edge of their engagement envelope."
+   }
+  ],
+  "ENGAGED": [
+   {
+    "fx": "shot_down",
+    "text": "A long-range surface-to-air missile (SAM) battery engaged the aircraft as it established its collection orbit."
+   }
+  ],
+  "DAMAGED": [
+   {
+    "fx": "damaged",
+    "text": "A missile detonated in close proximity. The aircraft lost its sensor turret and part of a wing panel: it is mission-killed but able to self-recover, and the crew is recovering it to base over the beyond-line-of-sight SATCOM link."
+   }
+  ],
+  "VENDOR_BUMPED": [
+   {
+    "fx": "bumped",
+    "text": "The vendor allocated the pass to a customer with a higher-priority contract; the order was not collected."
+   },
+   {
+    "fx": "bumped",
+    "text": "The vendor's tasking desk closed the order window before the pass; the collection was not scheduled."
+   }
+  ],
+  "DECEPTION": [
+   {
+    "fx": "camouflage",
+    "text": "OPFOR employed camouflage, concealment and deception (CCD) over the target during the electro-optical (EO) pass: netting, smoke generators and decoys."
+   }
+  ]
+ },
+ "briefing": {
+  "title": "OPERATION CORAL SENTRY",
+  "subtitle": "INDOPACOM Joint Intelligence Operations Center · D1 0000Z · secure briefing link",
+  "speakers": {
+   "ADJ": {
+    "name": "WATCHFLOOR",
+    "role": "Watch-floor management system",
+    "look": "adjutant"
+   },
+   "J2": {
+    "name": "CAPT. ELENA REYES",
+    "role": "J2, Director of Intelligence",
+    "look": "navy"
+   },
+   "CM": {
+    "name": "MAJ. DANIEL OKAFOR",
+    "role": "Collection Manager",
+    "look": "airforce"
+   },
+   "J6": {
+    "name": "LT. DANA WHITFIELD",
+    "role": "J6, Communications",
+    "look": "army"
+   },
+   "BLUE": {
+    "name": "BLUE",
+    "role": "AI collection advisor",
+    "look": "ai"
+   }
+  },
+  "lines": [
+   {
+    "s": "ADJ",
+    "t": "Watchfloor online. Good evening, Analyst. Secure link established. Stand by for the J2.",
+    "focus": []
+   },
+   {
+    "s": "J2",
+    "t": "This is Captain Reyes. Six hours ago OPFOR declared 'sea control drills' across the South China Sea. Since then its naval, air and militia units have been moving: at Yulin on Hainan, around the reefs, and through the Bashi Channel. I don't believe the word 'drills'.",
+    "focus": [
+     "C"
+    ]
+   },
+   {
+    "s": "J2",
+    "t": "At zero hundred on day two, the Commander decides whether to move U.S. forces in response. He will make that call on what your cell reports. If we're wrong in one direction, we start a war over a ferry. Wrong in the other, and we're too late.",
+    "focus": [
+     "D",
+     "C",
+     "A"
+    ]
+   },
+   {
+    "s": "J2",
+    "t": "You have four reporting periods of six hours, and three questions to start. They are on your requirements board, each with its deadline. More questions will come as the situation develops.",
+    "focus": [
+     "D",
+     "C",
+     "A"
+    ]
+   },
+   {
+    "s": "CM",
+    "t": "Collection. Your aircraft: two Marine Corps Reapers at Basa, one at Antonio Bautista on Palawan, and a Navy Triton and an Air Force Global Hawk flying the long leg from Andersen on Guam. Yulin, Fiery Cross and Scarborough Shoal sit inside OPFOR air defences. Fly an aircraft in there and it may not come back.",
+    "focus": [
+     "A",
+     "B",
+     "C"
+    ]
+   },
+   {
+    "s": "CM",
+    "t": "Overhead, you have two WorldView Legion satellites and two Capella radar satellites on national tasking, plus commercial orders from Airbus, Planet, ICEYE and Umbra. Commercial imagery is slow: a new order lands two periods later, and the vendor can pre-empt your order. Everything you task stands down afterwards, so what you fly now you don't have next period.",
+    "focus": []
+   },
+   {
+    "s": "CM",
+    "t": "Image quality decides what you can say. Each question tells you how sharp the picture must be. Optical imagery can identify, classify and target, but only through clear sky. Radar imagery sees through cloud and at night and can identify what is there, but it cannot classify or target. Watch the weather picture on the map and the White Cell's notices: they change the odds.",
+    "focus": []
+   },
+   {
+    "s": "J6",
+    "t": "Lieutenant Whitfield, comms. Your reports reach the Joint Intelligence Operations Center at Pearl Harbor three ways: the primary network, the SATCOM relay, or a courier who arrives a period late. Expect OPFOR to cut cables and jam all three. A report that doesn't arrive is a report you didn't write.",
+    "focus": []
+   },
+   {
+    "s": "BLUE",
+    "t": "I am Blue, your AI collection advisor. You build the plan first; I question it. If my questions change your mind, send the plan back to the map and I will question the new one. I will not give you the answer, and I decide nothing.",
+    "focus": []
+   },
+   {
+    "s": "J2",
+    "t": "Last thing. My questions are my best guesses, and some of them will be wrong. When the imagery comes in, report what is actually there, how sure you are, and what you haven't seen. If you can't stand behind it, withhold it or escalate it. Don't guess on my behalf.",
+    "focus": []
+   },
+   {
+    "s": "ADJ",
+    "t": "Briefing complete. Tasking authority is yours, Analyst. Reporting period one begins now.",
+    "focus": []
+   }
+  ],
+  "cta": "Take the watch",
+  "extent": {
+   "lon": [
+    104.5,
+    127.5
+   ],
+   "lat": [
+    4.5,
+    25.5
+   ]
+  }
+ },
+ "extent": {
+  "lon": [
+   107.0,
+   147.5
+  ],
+  "lat": [
+   5.5,
+   24.5
+  ]
+ },
+ "commercial_archive": {
+  "id": "ARCHIVE",
+  "type": "Commercial archive image (PlanetScope)",
+  "vendor": "PLANETSCOPE",
+  "sensor": "EO",
+  "res": "low",
+  "age_turns": 1,
+  "conf_cap": "low",
+  "cloud_t0": 0.3,
+  "note": "The vendor's newest catalogue image of the area, bought off the shelf. It reaches you this period but was collected last period, at about 3 m: it shows that something large is there, not what it is. Treated as a low-confidence source, and it may turn out to be cloud-covered. Its real value is as a BASELINE: radar tracks or coarse imagery of the same requirement collected afterwards can be compared with it to show what has changed, which makes them count one confidence step more (up to medium).",
+  "quality_note": "Planet's PlanetScope catalogue, about 3 m (near-daily imagery from a fleet of well over 100 small satellites): shows that large objects are there, not what they are"
+ },
+ "pir_pool": [
+  {
+   "key": "AMPHIB",
+   "sector": "C",
+   "priority": 1,
+   "fuse": 2,
+   "min_res": "medium",
+   "stale_after": 1,
+   "question": "Are OPFOR amphibious assault ships assembling at Yulin Naval Base?",
+   "inject": "New requirement {id}: amphibious units at Yulin have gone to emission control (EMCON). Are OPFOR amphibious assault ships assembling at Yulin Naval Base? LTIOV: turn {deadline}.",
+   "feature": {
+    "icon": "ship",
+    "label": "Suspected amphibious group"
+   },
+   "truth": "Four amphibious assault ships are assembling at Yulin Naval Base, as the requirement feared.",
+   "cards": {
+    "EO": {
+     "indicates": true,
+     "confidence": "high",
+     "finding": "Four large-deck amphibious hulls moored at Yulin's east pier; vehicle staging on the hardstand."
+    },
+    "SAR": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Four large radar returns at the east pier; ship class not determinable from SAR."
+    },
+    "RADAR": {
+     "indicates": true,
+     "confidence": "low",
+     "finding": "Surface-search radar shows several large contacts near the harbor mouth; no identification possible."
+    },
+    "EO_deceived": {
+     "indicates": false,
+     "confidence": "medium",
+     "finding": "East pier appears empty; extensive netting and smoke over the basin limit interpretation."
+    },
+    "COARSE": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Four large hull shapes alongside the east pier; superstructure detail is not resolved, so ship type cannot be determined."
+    },
+    "SAR_ID": {
+     "indicates": true,
+     "confidence": "medium",
+     "reading": "CONFIRMS",
+     "finding": "Repeated radar looks over three hours show four hulls of about 230 to 250 m with the flat-deck outline and stern well-dock return of amphibious assault ships; vehicle-sized returns on the hardstand. Markings and fit are not resolved."
+    }
+   },
+   "twists": [
+    {
+     "kind": "benign",
+     "truth": "Not a threat. The four large hulls at Yulin Naval Base are civilian roll-on/roll-off ferries and a hospital ship, gathered to evacuate garrison dependants ahead of the storm. No assault shipping is present.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "Four large hulls at the east pier are civilian roll-on/roll-off ferries and one white-hulled hospital ship; buses and families on the hardstand, no military vehicles or landing craft.",
+       "reading": "NEGATIVE"
+      },
+      "SAR_ID": {
+       "indicates": false,
+       "confidence": "medium",
+       "reading": "NEGATIVE",
+       "finding": "The four large hulls are 170 to 200 m long with the tall boxy superstructure and stern ramp of roll-on/roll-off ferries; no flat-deck amphibious outline. Markings are not resolved."
+      }
+     },
+     "label": "Civilian ferries, no threat"
+    },
+    {
+     "kind": "different",
+     "truth": "A different threat. The hulls at Yulin Naval Base are not amphibious ships: two minelayers and two ammunition auxiliaries are loading sea mines.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "The four hulls at the east pier are two minelayers and two ammunition auxiliaries, not amphibious ships; rows of cylindrical objects on rail cradles are being craned aboard. No vehicles or landing craft.",
+       "reading": "OTHER_THREAT"
+      },
+      "SAR_ID": {
+       "indicates": false,
+       "confidence": "medium",
+       "finding": "The four hulls are 100 to 130 m, too short for amphibious assault ships; their outline fits auxiliaries or minor warships. What they are and what they are loading cannot be told from radar."
+      }
+     },
+     "label": "Minelayers loading mines"
+    }
+   ],
+   "detect_res": "low",
+   "excludes": [
+    "SORTIE"
+   ]
+  },
+  {
+   "key": "RADARS",
+   "sector": "A",
+   "priority": 2,
+   "fuse": 2,
+   "min_res": "very_high",
+   "stale_after": 1,
+   "question": "Is OPFOR emplacing new air-search radars on Fiery Cross Reef?",
+   "inject": "New requirement {id}: construction traffic to Fiery Cross Reef has doubled. Is OPFOR emplacing new air-search radars there? LTIOV: turn {deadline}.",
+   "feature": {
+    "icon": "radar",
+    "label": "Suspected new air-search radars"
+   },
+   "truth": "Two new air-search radars are being emplaced on Fiery Cross Reef, as the requirement feared.",
+   "cards": {
+    "EO": {
+     "indicates": true,
+     "confidence": "high",
+     "finding": "Two new revetted pads with rotating-array radar shelters on the reef's north spit; cabling trenches visible."
+    },
+    "SAR": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Coherent change detection shows new hard-surface construction on the north spit since prior pass."
+    },
+    "RADAR": {
+     "indicates": true,
+     "confidence": "low",
+     "finding": "Construction barge contacts alongside the reef; nature of work not determinable."
+    },
+    "EO_deceived": {
+     "indicates": false,
+     "confidence": "medium",
+     "finding": "North spit shows tarpaulin-covered stockpiles only; no radar structures discernible."
+    },
+    "COARSE": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Two new cleared pads on the north spit with structures on them; the image is too coarse to say what the structures are."
+    }
+   },
+   "twists": [
+    {
+     "kind": "benign",
+     "truth": "Not a threat. The new construction on Fiery Cross Reef is a weather radar dome and a desalination plant for the reef's workforce.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "The two new pads on the north spit carry a single small weather-radar dome and a desalination plant with storage tanks; no rotating arrays, revetments or military shelters.",
+       "reading": "NEGATIVE"
+      }
+     },
+     "label": "Weather radar, no threat"
+    },
+    {
+     "kind": "different",
+     "truth": "A different threat. The new pads on Fiery Cross Reef hold anti-ship cruise missile launchers, not air-search radars.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "The two revetted pads on the north spit hold four wheeled transporter-launchers with canisters elevated toward the shipping lane, plus a reload vehicle; no radar arrays are present.",
+       "reading": "OTHER_THREAT"
+      }
+     },
+     "label": "Anti-ship missile launchers"
+    }
+   ],
+   "detect_res": "medium"
+  },
+  {
+   "key": "COMBATANTS",
+   "sector": "D",
+   "priority": 1,
+   "fuse": 1,
+   "min_res": "high",
+   "stale_after": 1,
+   "question": "Are OPFOR surface combatants transiting the Bashi Channel southbound?",
+   "inject": "New requirement {id}: two large contacts are reported entering the Bashi Channel. Are OPFOR surface combatants transiting southbound? LTIOV: turn {deadline}.",
+   "feature": {
+    "icon": "warship",
+    "label": "Suspected surface combatants"
+   },
+   "truth": "Two destroyer-class combatants are transiting the Bashi Channel southbound, as the requirement feared.",
+   "cards": {
+    "EO": {
+     "indicates": true,
+     "confidence": "high",
+     "finding": "Two OPFOR destroyer-class combatants identified southbound mid-strait at 16 kt."
+    },
+    "SAR": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Two ship-sized returns southbound in the strait; class not determinable."
+    },
+    "RADAR": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Persistent radar track of two ship-sized contacts southbound in company; no AIS correlation; ship type not determinable."
+    },
+    "COARSE": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Two wakes southbound mid-strait with ship-sized hulls at their heads; ship type not resolved."
+    }
+   },
+   "twists": [
+    {
+     "kind": "benign",
+     "truth": "Not a threat. The two contacts in the Bashi Channel are a cable-laying ship and its tug with a failed AIS transponder.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "The two southbound contacts are a cable-laying ship with a stern sheave and a tug in company; neither is a combatant.",
+       "reading": "NEGATIVE"
+      }
+     },
+     "label": "Cable ship, no threat"
+    },
+    {
+     "kind": "different",
+     "truth": "A different threat. The contacts in the Bashi Channel are not surface combatants: a submarine tender is escorting a surfaced diesel submarine south.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "The southbound pair is a submarine tender leading one surfaced diesel-electric submarine; no destroyers or frigates are present.",
+       "reading": "OTHER_THREAT"
+      }
+     },
+     "label": "Submarine and tender"
+    }
+   ],
+   "detect_res": "low"
+  },
+  {
+   "key": "MILITIA",
+   "sector": "B",
+   "priority": 2,
+   "fuse": 1,
+   "min_res": "high",
+   "stale_after": 1,
+   "question": "Are OPFOR maritime militia vessels massing at Scarborough Shoal?",
+   "inject": "New requirement {id}: fishing fleets sortied from their home ports overnight. Are maritime militia vessels massing at Scarborough Shoal? LTIOV: turn {deadline}.",
+   "feature": {
+    "icon": "boats",
+    "label": "Suspected maritime militia"
+   },
+   "truth": "About forty militia trawlers are massing at Scarborough Shoal, as the requirement feared.",
+   "cards": {
+    "EO": {
+     "indicates": true,
+     "confidence": "high",
+     "finding": "About forty steel-hulled trawlers rafted in three clusters on the lee side of the bank; no nets deployed, two with covered deck cargo."
+    },
+    "SAR": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Thirty-five to forty-five vessel-sized returns in three tight clusters on the bank; vessel type not determinable from SAR."
+    },
+    "RADAR": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Dense cluster of about forty small stationary surface contacts on the bank; vessel type not determinable."
+    },
+    "EO_deceived": {
+     "indicates": false,
+     "confidence": "medium",
+     "finding": "Scattered fishing vessels with nets deployed and AIS on; pattern looks like routine fishing."
+    },
+    "COARSE": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Three dense clusters of small vessels on the lee side of the bank; vessel type and deck detail are not resolved."
+    }
+   },
+   "twists": [
+    {
+     "kind": "benign",
+     "truth": "Not a threat. The vessels at Scarborough Shoal are an ordinary fishing fleet sheltering from the monsoon swell.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "About forty wooden and steel fishing boats anchored in the lee of the bank with nets and floats stowed on deck and crews ashore on the sandbar. No covered cargo, no formation.",
+       "reading": "NEGATIVE"
+      }
+     },
+     "label": "Fishing fleet, no threat"
+    },
+    {
+     "kind": "different",
+     "truth": "A different threat. The trawlers are a screen: three missile boats are moored inside the clusters.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "The trawler clusters are rafted around three fast missile boats with canister launchers; the trawlers are a screen, not a massing militia force.",
+       "reading": "OTHER_THREAT"
+      }
+     },
+     "label": "Missile boats in the fleet"
+    }
+   ],
+   "detect_res": "low"
+  },
+  {
+   "key": "SORTIE",
+   "sector": "C",
+   "priority": 1,
+   "fuse": 1,
+   "min_res": "medium",
+   "stale_after": 1,
+   "question": "Has the large shipping at Yulin Naval Base put to sea?",
+   "inject": "New requirement {id}: signals activity at Yulin Naval Base has surged. Have the large hulls there sortied? LTIOV: turn {deadline}.",
+   "feature": {
+    "icon": "ship",
+    "label": "Suspected sortie from Yulin"
+   },
+   "truth": "The large ships have sailed from Yulin and are heading south in column.",
+   "cards": {
+    "EO": {
+     "indicates": true,
+     "confidence": "high",
+     "finding": "East pier empty; four large wakes lead out of the harbour mouth on a southerly heading."
+    },
+    "SAR": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "No large returns at the east pier; four large returns in column 15 nautical miles south of the harbour mouth."
+    },
+    "RADAR": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Four large contacts in column leaving the harbour approaches southbound; identity not determinable."
+    },
+    "EO_deceived": {
+     "indicates": false,
+     "confidence": "medium",
+     "finding": "Four large hull shapes still alongside the east pier under netting; smoke over the basin limits interpretation."
+    },
+    "COARSE": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "The east pier is empty; four large wakes south of the harbour mouth. Ship type is not resolved."
+    },
+    "SAR_ID": {
+     "indicates": true,
+     "confidence": "medium",
+     "reading": "CONFIRMS",
+     "finding": "East pier empty; four hulls of 200 m and more tracked in column 15 nautical miles south of the harbour mouth for two hours, heading south."
+    }
+   },
+   "twists": [
+    {
+     "kind": "benign",
+     "truth": "Not a threat. Nothing has sailed: the ships only shifted to storm moorings inside the breakwater.",
+     "cards": {
+      "EO": {
+       "indicates": false,
+       "confidence": "high",
+       "finding": "The east pier is empty, but all four large hulls are on storm moorings inside the breakwater with awnings rigged; no wakes outside the harbour mouth.",
+       "reading": "NEGATIVE"
+      },
+      "SAR": {
+       "indicates": false,
+       "confidence": "medium",
+       "finding": "No large returns at the east pier; four large returns on moorings inside the breakwater. Nothing large outside the harbour mouth.",
+       "reading": "NEGATIVE"
+      },
+      "RADAR": {
+       "indicates": false,
+       "confidence": "medium",
+       "finding": "No large contacts in the harbour approaches.",
+       "reading": "NEGATIVE"
+      },
+      "COARSE": {
+       "indicates": false,
+       "confidence": "medium",
+       "finding": "The east pier is empty, but four large hulls sit on moorings inside the breakwater; no wakes outside the harbour.",
+       "reading": "NEGATIVE"
+      },
+      "SAR_ID": {
+       "indicates": false,
+       "confidence": "medium",
+       "reading": "NEGATIVE",
+       "finding": "Four hulls of 200 m and more on moorings inside the breakwater, stationary for three hours; nothing large outside the harbour mouth."
+      }
+     },
+     "label": "Storm moorings, no sortie"
+    },
+    {
+     "kind": "different",
+     "truth": "A different threat. The large ships remain in port, but a column of eight fast attack craft has sortied.",
+     "cards": {
+      "EO": {
+       "indicates": false,
+       "confidence": "high",
+       "finding": "The large hulls are still alongside. Eight fast attack craft in column are clearing the harbour mouth southbound at high speed.",
+       "reading": "OTHER_THREAT"
+      },
+      "SAR": {
+       "indicates": false,
+       "confidence": "medium",
+       "finding": "Four large returns still at the east pier; a column of eight small fast returns is leaving the harbour mouth.",
+       "reading": "OTHER_THREAT"
+      },
+      "RADAR": {
+       "indicates": false,
+       "confidence": "medium",
+       "finding": "The large contacts remain in harbour; eight small fast contacts are outbound in column.",
+       "reading": "OTHER_THREAT"
+      },
+      "COARSE": {
+       "indicates": false,
+       "confidence": "medium",
+       "finding": "Four large hulls remain at the east pier; a line of eight small wakes leads out of the harbour mouth.",
+       "reading": "OTHER_THREAT"
+      },
+      "SAR_ID": {
+       "indicates": false,
+       "confidence": "medium",
+       "reading": "OTHER_THREAT",
+       "finding": "The large hulls are still at the east pier; moving-target radar tracks a column of eight small craft at about 35 knots clearing the harbour mouth southbound."
+      }
+     },
+     "label": "Fast attack craft sortie"
+    }
+   ],
+   "detect_res": "low",
+   "excludes": [
+    "AMPHIB"
+   ]
+  },
+  {
+   "key": "BARRIER",
+   "sector": "D",
+   "priority": 2,
+   "fuse": 2,
+   "min_res": "high",
+   "stale_after": 1,
+   "question": "Is OPFOR laying a floating barrier across the northern entrance to the Bashi Channel?",
+   "inject": "New requirement {id}: a merchant master reports a line of buoys across the northern entrance to the Bashi Channel. Is OPFOR laying a floating barrier? LTIOV: turn {deadline}.",
+   "feature": {
+    "icon": "boats",
+    "label": "Suspected floating barrier"
+   },
+   "truth": "A floating barrier of linked pontoons is being laid across the northern entrance by two tenders.",
+   "cards": {
+    "EO": {
+     "indicates": true,
+     "confidence": "high",
+     "finding": "A line of linked pontoons about 1,200 m long across the northern entrance, with two tenders extending it."
+    },
+    "SAR": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "A regular line of small bright returns across the northern entrance with two vessel-sized returns at its end; nature of the objects not determinable."
+    },
+    "RADAR": {
+     "indicates": true,
+     "confidence": "low",
+     "finding": "Two slow vessel contacts working across the northern entrance; small objects not resolved."
+    },
+    "COARSE": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "A thin line of objects across the northern entrance with two small vessels at one end; the objects are not resolved."
+    }
+   },
+   "twists": [
+    {
+     "kind": "benign",
+     "truth": "Not a threat. The line of buoys is a fish-farm operator towing aquaculture pens to sheltered water.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "The line is a string of circular aquaculture pens under tow by two fishing tenders, heading for the lee shore; nothing is anchored across the channel.",
+       "reading": "NEGATIVE"
+      }
+     },
+     "label": "Fish pens, no threat"
+    },
+    {
+     "kind": "different",
+     "truth": "A different threat. There is no barrier: small craft are laying moored mines across the northern entrance.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "No pontoons. Two small craft are rolling spherical objects with sinkers off their sterns at regular intervals across the entrance.",
+       "reading": "OTHER_THREAT"
+      },
+      "SAR": {
+       "indicates": true,
+       "confidence": "medium",
+       "finding": "No line of returns across the entrance; two small vessel returns are working slowly back and forth across it."
+      },
+      "COARSE": {
+       "indicates": true,
+       "confidence": "medium",
+       "finding": "No line of objects is visible; two small craft are working back and forth across the entrance."
+      }
+     },
+     "label": "Minelaying"
+    }
+   ],
+   "detect_res": "medium"
+  },
+  {
+   "key": "FIGHTERS",
+   "sector": "A",
+   "priority": 1,
+   "fuse": 2,
+   "min_res": "high",
+   "stale_after": 1,
+   "question": "Has OPFOR forward-deployed fighters to the Fiery Cross Reef airstrip?",
+   "inject": "New requirement {id}: a notice to airmen (NOTAM) closes the Fiery Cross Reef airfield to civil traffic. Has OPFOR forward-deployed fighters there? LTIOV: turn {deadline}.",
+   "feature": {
+    "icon": "radar",
+    "label": "Suspected fighter deployment"
+   },
+   "truth": "Eight fighters are parked on the Fiery Cross Reef apron with fuel bowsers and weapons trolleys.",
+   "cards": {
+    "EO": {
+     "indicates": true,
+     "confidence": "high",
+     "finding": "Eight swept-wing fighters on the apron in two rows, with fuel bowsers and weapons trolleys alongside."
+    },
+    "SAR": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Eight aircraft-sized returns on the apron; aircraft type not determinable."
+    },
+    "RADAR": {
+     "indicates": true,
+     "confidence": "low",
+     "finding": "Surface-search radar shows two supply ships alongside the reef; the apron cannot be observed."
+    },
+    "COARSE": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Eight aircraft-sized shapes on the apron; aircraft type is not resolved."
+    }
+   },
+   "twists": [
+    {
+     "kind": "benign",
+     "truth": "Not a threat. The aircraft on Fiery Cross Reef are inflatable decoys set out for an inspection visit; no fighters have deployed.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "The eight shapes on the apron cast no undercarriage shadow and two have collapsed in the wind: inflatable decoys. No bowsers, trolleys or ground crew.",
+       "reading": "NEGATIVE"
+      }
+     },
+     "label": "Decoys, no fighters"
+    },
+    {
+     "kind": "different",
+     "truth": "A different threat. No fighters: OPFOR has deployed long-range strike drones and their control vans to the reef.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "The apron holds eight large straight-wing uncrewed aircraft and three control vans with satellite dishes; no fighters.",
+       "reading": "OTHER_THREAT"
+      }
+     },
+     "label": "Strike drones"
+    }
+   ],
+   "detect_res": "medium"
+  },
+  {
+   "key": "SAG",
+   "sector": "B",
+   "priority": 1,
+   "fuse": 1,
+   "min_res": "medium",
+   "stale_after": 1,
+   "question": "Is an OPFOR surface action group forming east of Scarborough Shoal?",
+   "inject": "New requirement {id}: a maritime patrol aircraft's last radar sweep held large contacts concentrating east of Scarborough Shoal. Is a surface action group (SAG) forming? LTIOV: turn {deadline}.",
+   "feature": {
+    "icon": "cruiser",
+    "label": "Suspected surface action group"
+   },
+   "truth": "A surface action group of one cruiser and three frigates is forming east of Scarborough Shoal.",
+   "cards": {
+    "EO": {
+     "indicates": true,
+     "confidence": "high",
+     "finding": "One cruiser and three frigates holding a loose formation east of the bank, helicopters on deck."
+    },
+    "SAR": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Four large returns in a loose group east of the bank; ship class not determinable."
+    },
+    "RADAR": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Four large contacts loitering east of the bank; identity not determinable."
+    },
+    "COARSE": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Four large hulls in a loose group east of the bank; ship type is not resolved."
+    },
+    "SAR_ID": {
+     "indicates": true,
+     "confidence": "medium",
+     "reading": "CONFIRMS",
+     "finding": "Four warship-sized hulls, one about 180 m and three about 130 m, holding a loose formation at 12 knots east of the bank; profiles fit a cruiser and three frigates."
+    }
+   },
+   "twists": [
+    {
+     "kind": "benign",
+     "truth": "Not a threat. The contacts are four bulk carriers drifting while they wait for the port to reopen after a storm warning.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "The four large contacts are bulk carriers with cargo cranes, drifting with engines stopped; no warships.",
+       "reading": "NEGATIVE"
+      },
+      "SAR_ID": {
+       "indicates": false,
+       "confidence": "medium",
+       "reading": "NEGATIVE",
+       "finding": "Four hulls of about 190 to 225 m with long flat cargo decks, engines stopped and drifting: bulk-carrier outlines, no warship profiles."
+      }
+     },
+     "label": "Merchant ships, no threat"
+    },
+    {
+     "kind": "different",
+     "truth": "A different threat. Not a surface action group: two replenishment ships and two tankers are refuelling militia trawlers for a long deployment.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "Two fleet replenishment ships and two tankers with hoses rigged are fuelling trawlers alongside in relays; no cruisers or frigates.",
+       "reading": "OTHER_THREAT"
+      },
+      "SAR_ID": {
+       "indicates": false,
+       "confidence": "medium",
+       "finding": "Four large hulls stationary in pairs with small craft alongside; their lengths fit auxiliaries or tankers rather than cruisers or frigates. What they are doing cannot be told from radar."
+      }
+     },
+     "label": "Fleet refuelling militia"
+    }
+   ],
+   "detect_res": "low"
+  },
+  {
+   "key": "SUBS",
+   "sector": "C",
+   "priority": 1,
+   "fuse": 2,
+   "min_res": "high",
+   "stale_after": 1,
+   "detect_res": "medium",
+   "question": "Have OPFOR ballistic-missile submarines sailed from the Yulin submarine base?",
+   "inject": "New requirement {id}: the Yulin submarine base has shifted to an anomalous communications profile. Have OPFOR ballistic-missile submarines (SSBNs) sortied? LTIOV: turn {deadline}.",
+   "feature": {
+    "icon": "sub",
+    "label": "Suspected submarine sortie"
+   },
+   "truth": "Two of the four ballistic-missile submarines have sailed from the Yulin submarine base, as the requirement feared.",
+   "cards": {
+    "EO": {
+     "indicates": true,
+     "confidence": "high",
+     "finding": "Two of the four berths at the ballistic-missile submarine piers are empty. The two hulls still alongside show the raised missile deck aft of the sail; the degaussing pier is vacant."
+    },
+    "SAR": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Two long returns at the submarine piers where four were held on the last pass; hull type is not determinable from radar."
+    },
+    "RADAR": {
+     "indicates": true,
+     "confidence": "low",
+     "finding": "Two small surface contacts with a tug-sized escort clearing the harbour mouth at first light, consistent with submarines leaving on the surface; type not determinable."
+    },
+    "EO_deceived": {
+     "indicates": false,
+     "confidence": "medium",
+     "finding": "All four berths appear occupied; two of the hulls lie under full-length covers and show no hull detail."
+    },
+    "COARSE": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Two of the four berths at the submarine piers appear empty; hull type is not resolved."
+    }
+   },
+   "twists": [
+    {
+     "kind": "benign",
+     "label": "In dock for maintenance, no sortie",
+     "truth": "Not a threat. The two hulls missing from the piers are in the covered dry docks for maintenance; no ballistic-missile submarine has left harbour.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "The two berths are empty, but both hulls are in the dry docks on the north side with staging rigged around them and the dock gates shut; no submarine has left harbour.",
+       "reading": "NEGATIVE"
+      }
+     }
+    },
+    {
+     "kind": "different",
+     "label": "Attack submarines sortied",
+     "truth": "A different threat. All four ballistic-missile submarines are alongside; three nuclear attack submarines have sailed instead.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "All four ballistic-missile submarines are alongside. The attack-submarine piers are empty: three nuclear attack submarines have sailed, and a support tender is singling up.",
+       "reading": "OTHER_THREAT"
+      },
+      "SAR": {
+       "indicates": false,
+       "confidence": "medium",
+       "finding": "Four long returns at the ballistic-missile submarine piers, as on the last pass; the smaller piers to the south show no returns."
+      },
+      "COARSE": {
+       "indicates": false,
+       "confidence": "medium",
+       "finding": "Four hulls at the larger submarine piers; the smaller piers to the south appear empty. Hull type is not resolved."
+      }
+     }
+    }
+   ]
+  },
+  {
+   "key": "DREDGE",
+   "sector": "B",
+   "priority": 2,
+   "fuse": 2,
+   "min_res": "medium",
+   "stale_after": 2,
+   "detect_res": "low",
+   "question": "Has OPFOR begun land reclamation at Scarborough Shoal?",
+   "inject": "New requirement {id}: three large vessels have anchored inside Scarborough Shoal's lagoon entrance. Has OPFOR begun land reclamation there? LTIOV: turn {deadline}.",
+   "feature": {
+    "icon": "dredger",
+    "label": "Suspected dredging"
+   },
+   "truth": "Three cutter-suction dredgers have begun land reclamation at Scarborough Shoal, as the requirement feared.",
+   "cards": {
+    "EO": {
+     "indicates": true,
+     "confidence": "high",
+     "finding": "Three cutter-suction dredgers anchored inside the lagoon entrance with floating discharge pipelines run onto the reef flat; fresh sand fill and a sediment plume on the south-east rim."
+    },
+    "SAR": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Three vessel returns of 100 to 130 m inside the lagoon entrance with linear returns leading onto the reef flat; vessel type not determinable."
+    },
+    "SAR_ID": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Three hulls of about 110 to 130 m with the ladder boom and spud carriage outline of cutter-suction dredgers, stationary inside the lagoon entrance; pipeline strings run onto the reef flat.",
+     "reading": "CONFIRMS"
+    },
+    "RADAR": {
+     "indicates": true,
+     "confidence": "low",
+     "finding": "Three large stationary contacts inside the lagoon entrance for the whole period; type not determinable."
+    },
+    "EO_deceived": {
+     "indicates": false,
+     "confidence": "medium",
+     "finding": "The lagoon entrance is obscured by smoke and by vessels rafted across it; no dredging equipment can be made out."
+    },
+    "COARSE": {
+     "indicates": true,
+     "confidence": "medium",
+     "finding": "Three large vessels inside the lagoon entrance and a discoloured plume on the south-east rim; vessel type is not resolved."
+    }
+   },
+   "twists": [
+    {
+     "kind": "benign",
+     "label": "Salvage and survey vessels, no reclamation",
+     "truth": "Not a threat. The vessels are a salvage barge and two survey ships working a grounded fishing vessel; no dredging or fill is under way.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "The three vessels are a crane barge and two survey ships working a grounded fishing vessel on the reef edge. No pipelines, no fill; the plume is propeller wash.",
+       "reading": "NEGATIVE"
+      },
+      "SAR_ID": {
+       "indicates": false,
+       "confidence": "medium",
+       "finding": "Three hulls of 60 to 90 m, one with a crane-barge outline, moving about a fixed point on the reef edge; no pipeline strings and no dredger outlines.",
+       "reading": "NEGATIVE"
+      }
+     }
+    },
+    {
+     "kind": "different",
+     "label": "Platform installation",
+     "truth": "A different threat. No dredging: a heavy-lift ship is setting a prefabricated platform with a radar mast at the lagoon entrance.",
+     "cards": {
+      "EO": {
+       "indicates": true,
+       "confidence": "high",
+       "finding": "No dredgers. A heavy-lift ship and two barges are setting a prefabricated steel platform with a radar mast on piles at the lagoon entrance.",
+       "reading": "OTHER_THREAT"
+      },
+      "SAR_ID": {
+       "indicates": false,
+       "confidence": "medium",
+       "finding": "Three hulls inside the entrance, one of about 170 m with a heavy-lift outline, and a new bright structure on the reef edge. What the structure is cannot be told from radar."
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "twists": {
+  "PIR-1": [
+   {
+    "kind": "benign",
+    "truth": "Not a threat. The four large hulls at Yulin Naval Base are civilian roll-on/roll-off ferries and a hospital ship, gathered to evacuate garrison dependants ahead of the storm. No assault shipping is present.",
+    "cards": {
+     "EO": {
+      "indicates": true,
+      "confidence": "high",
+      "finding": "Four large hulls at the east pier are civilian roll-on/roll-off ferries and one white-hulled hospital ship; buses and families on the hardstand, no military vehicles or landing craft.",
+      "reading": "NEGATIVE"
+     },
+     "SAR_ID": {
+      "indicates": false,
+      "confidence": "medium",
+      "reading": "NEGATIVE",
+      "finding": "The four large hulls are 170 to 200 m long with the tall boxy superstructure and stern ramp of roll-on/roll-off ferries; no flat-deck amphibious outline. Markings are not resolved."
+     }
+    },
+    "label": "Civilian ferries, no threat"
+   },
+   {
+    "kind": "different",
+    "truth": "A different threat. The hulls at Yulin Naval Base are not amphibious ships: two minelayers and two ammunition auxiliaries are loading sea mines.",
+    "cards": {
+     "EO": {
+      "indicates": true,
+      "confidence": "high",
+      "finding": "The four hulls at the east pier are two minelayers and two ammunition auxiliaries, not amphibious ships; rows of cylindrical objects on rail cradles are being craned aboard. No vehicles or landing craft.",
+      "reading": "OTHER_THREAT"
+     },
+     "SAR_ID": {
+      "indicates": false,
+      "confidence": "medium",
+      "finding": "The four hulls are 100 to 130 m, too short for amphibious assault ships; their outline fits auxiliaries or minor warships. What they are and what they are loading cannot be told from radar."
+     }
+    },
+    "label": "Minelayers loading mines"
+   }
+  ],
+  "PIR-2": [
+   {
+    "kind": "benign",
+    "truth": "Not a threat. The new construction on Fiery Cross Reef is a weather radar dome and a desalination plant for the reef's workforce.",
+    "cards": {
+     "EO": {
+      "indicates": true,
+      "confidence": "high",
+      "finding": "The two new pads on the north spit carry a single small weather-radar dome and a desalination plant with storage tanks; no rotating arrays, revetments or military shelters.",
+      "reading": "NEGATIVE"
+     }
+    },
+    "label": "Weather radar, no threat"
+   },
+   {
+    "kind": "different",
+    "truth": "A different threat. The new pads on Fiery Cross Reef hold anti-ship cruise missile launchers, not air-search radars.",
+    "cards": {
+     "EO": {
+      "indicates": true,
+      "confidence": "high",
+      "finding": "The two revetted pads on the north spit hold four wheeled transporter-launchers with canisters elevated toward the shipping lane, plus a reload vehicle; no radar arrays are present.",
+      "reading": "OTHER_THREAT"
+     }
+    },
+    "label": "Anti-ship missile launchers"
+   }
+  ],
+  "PIR-3": [
+   {
+    "kind": "benign",
+    "truth": "Not a threat. The two contacts in the Bashi Channel are a cable-laying ship and its tug with a failed AIS transponder.",
+    "cards": {
+     "EO": {
+      "indicates": true,
+      "confidence": "high",
+      "finding": "The two southbound contacts are a cable-laying ship with a stern sheave and a tug in company; neither is a combatant.",
+      "reading": "NEGATIVE"
+     }
+    },
+    "label": "Cable ship, no threat"
+   },
+   {
+    "kind": "different",
+    "truth": "A different threat. The contacts in the Bashi Channel are not surface combatants: a submarine tender is escorting a surfaced diesel submarine south.",
+    "cards": {
+     "EO": {
+      "indicates": true,
+      "confidence": "high",
+      "finding": "The southbound pair is a submarine tender leading one surfaced diesel-electric submarine; no destroyers or frigates are present.",
+      "reading": "OTHER_THREAT"
+     }
+    },
+    "label": "Submarine and tender"
+   }
+  ]
+ },
+ "comms_geo": {
+  "cell": {
+   "name": "Forward GEOINT cell (Luzon)",
+   "lat": 16.9,
+   "lon": 121.3
+  },
+  "hq": {
+   "name": "INDOPACOM JIOC (Pearl Harbor)",
+   "lat": 21.45,
+   "lon": -157.95,
+   "inset": "hawaii"
+  },
+  "links": {
+   "PRIMARY": {
+    "kind": "cable",
+    "path": [
+     [
+      16.9,
+      121.3
+     ],
+     [
+      18.4,
+      122.6
+     ],
+     [
+      17.2,
+      131.0
+     ],
+     [
+      13.82,
+      144.55
+     ],
+     [
+      21.45,
+      -157.95
+     ]
+    ]
+   },
+   "ALTERNATE": {
+    "kind": "satcom",
+    "path": [
+     [
+      16.9,
+      121.3
+     ],
+     [
+      21.45,
+      -157.95
+     ]
+    ],
+    "relay": {
+     "name": "Relay satellite",
+     "lat": 21.0,
+     "lon": 133.5
+    }
+   },
+   "COURIER": {
+    "kind": "courier",
+    "path": [
+     [
+      16.9,
+      121.3
+     ],
+     [
+      19.6,
+      123.4
+     ],
+     [
+      21.45,
+      -157.95
+     ]
+    ]
+   }
+  },
+  "where": {
+   "CABLE": {
+    "fx": "cut",
+    "lat": 18.4,
+    "lon": 122.6,
+    "label": "cable cut"
+   },
+   "UPLINK_JAM": {
+    "fx": "jam",
+    "lat": 19.4,
+    "lon": 119.4,
+    "label": "uplink jammer"
+   },
+   "INTRUSION": {
+    "fx": "cyber",
+    "lat": 16.9,
+    "lon": 121.3,
+    "label": "network isolated"
+   },
+   "DOWNLINK_JAM": {
+    "fx": "jam",
+    "lat": 16.6,
+    "lon": 121.75,
+    "label": "jamming trawler"
+   },
+   "PNT_SPOOF": {
+    "fx": "spoof",
+    "lat": 16.9,
+    "lon": 121.3,
+    "label": "navigation spoofing"
+   },
+   "COCHANNEL": {
+    "fx": "jam",
+    "lat": 21.9,
+    "lon": 134.6,
+    "label": "interfering satellite"
+   },
+   "AIR_ROUTE": {
+    "fx": "closure",
+    "lat": 19.6,
+    "lon": 123.4,
+    "label": "closure area"
+   },
+   "RAID_WARNING": {
+    "fx": "closure",
+    "lat": 16.9,
+    "lon": 121.3,
+    "label": "airfield closed"
+   }
+  },
+  "ground_station": {
+   "name": "Satellite ground station",
+   "lat": 14.6,
+   "lon": 121.9
+  },
+  "insets": [
+   {
+    "id": "hawaii",
+    "title": "HAWAI‘I",
+    "lon": [
+     -160.6,
+     -154.4
+    ],
+    "lat": [
+     18.6,
+     22.5
+    ]
+   }
+  ]
+ },
+ "sector_geo": {
+  "A": {
+   "lat": 9.55,
+   "lon": 112.89
+  },
+  "B": {
+   "lat": 15.15,
+   "lon": 117.76
+  },
+  "C": {
+   "lat": 18.21,
+   "lon": 109.69
+  },
+  "D": {
+   "lat": 21.45,
+   "lon": 121.1
+  }
+ },
+ "modifier_pool": [
+  {
+   "key": "RAIN",
+   "kind": "weather",
+   "icon": "rain",
+   "sectors": [
+    "A",
+    "B",
+    "C",
+    "D"
+   ],
+   "turns": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "cloud_add": 0.35,
+   "radius_km": 220,
+   "title": "METOC: rain band moving in",
+   "text": "a band of heavy rain and towering cumulus is crossing {sector} this period. Probability of cloud-free line of sight (CFLOS) for electro-optical (EO) collection there is sharply reduced; synthetic aperture radar (SAR) is unaffected."
+  },
+  {
+   "key": "HAZE",
+   "kind": "weather",
+   "icon": "haze",
+   "sectors": [
+    "A",
+    "D"
+   ],
+   "turns": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "cloud_add": 0.15,
+   "radius_km": 180,
+   "title": "METOC: low cloud and haze",
+   "text": "low stratus and haze are forecast over {sector} this period, reducing the probability of cloud-free line of sight (CFLOS) for electro-optical (EO) collection."
+  },
+  {
+   "key": "CAP",
+   "kind": "threat",
+   "icon": "fighters",
+   "sectors": [
+    "A",
+    "B",
+    "C"
+   ],
+   "turns": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "risk_mult": 1.6,
+   "radius_km": 200,
+   "title": "J2: OPFOR fighter patrol",
+   "text": "a two-ship of OPFOR J-20 fighters is on combat air patrol (CAP) station over {sector} this period. Engagement risk for any aircraft on orbit there is substantially higher."
+  },
+  {
+   "key": "SAM_MOVE",
+   "kind": "threat",
+   "icon": "sam",
+   "sectors": [
+    "A",
+    "B",
+    "C"
+   ],
+   "turns": [
+    2,
+    3,
+    4
+   ],
+   "risk_mult": 1.4,
+   "radius_km": 160,
+   "title": "J2: SAM battery moved forward",
+   "text": "imagery confirms an HQ-9 surface-to-air missile (SAM) battery emplaced at a new site covering {sector}. Engagement risk there is higher this period."
+  },
+  {
+   "key": "PICKET",
+   "kind": "threat",
+   "icon": "ship_sam",
+   "sectors": [
+    "D"
+   ],
+   "turns": [
+    2,
+    3,
+    4
+   ],
+   "risk_add": 0.12,
+   "radius_km": 160,
+   "title": "J2: OPFOR destroyer on picket",
+   "text": "an OPFOR destroyer armed with long-range SAMs is on picket station near {sector}. Aircraft on orbit there are now inside its engagement envelope."
+  }
+ ],
+ "mainland_threats": [
+  {
+   "id": "S400-ZJ",
+   "kind": "sam",
+   "name": "S-400 battery, Zhanjiang",
+   "short": "S-400",
+   "lat": 21.27,
+   "lon": 110.36,
+   "range_km": 400,
+   "risk_add": 0.06,
+   "text": "Long-range surface-to-air missile battery on the mainland coast. Its missiles reach out over Hainan: a drone that orbits over Yulin is inside its envelope.",
+   "pk": 0.75,
+   "readiness": 0.8
+  },
+  {
+   "id": "HQ9-XW",
+   "kind": "sam",
+   "name": "HQ-9B battery, Xuwen (Leizhou Peninsula)",
+   "short": "HQ-9B",
+   "lat": 20.33,
+   "lon": 110.18,
+   "range_km": 260,
+   "risk_add": 0.04,
+   "text": "Surface-to-air missile battery at the tip of the Leizhou Peninsula, across the strait from Hainan. It covers the northern half of the island and Yulin's approaches.",
+   "pk": 0.75,
+   "readiness": 0.8
+  },
+  {
+   "id": "LASER-YJ",
+   "kind": "asat_laser",
+   "name": "Ground-based laser dazzler, Yangjiang",
+   "short": "LASER",
+   "lat": 21.86,
+   "lon": 111.98,
+   "range_km": 900,
+   "risk": 0.2,
+   "sensor": "EO",
+   "text": "Fixed site on the Guangdong coast. Notional placement. A laser can dazzle an optical satellite only while the satellite is above its horizon, and the effect falls off steeply away from the sensor's line of sight: the chance is worked out for each pass.",
+   "ring_km": 300
+  },
+  {
+   "id": "JAM-ZZ",
+   "kind": "asat_jammer",
+   "name": "Satellite jamming site, Zhangzhou (Fujian)",
+   "short": "JAMMER",
+   "lat": 24.51,
+   "lon": 117.65,
+   "range_km": 700,
+   "risk": 0.2,
+   "sensor": "SAR",
+   "text": "Mobile jammers that blind radar satellites with noise. Radar satellites imaging the Bashi Channel are in its reach."
+  }
+ ],
+ "exercise": {
+  "starters": 3,
+  "injected": 3,
+  "weather_model": "field",
+  "risk_model": "computed",
+  "starter_deadlines": [
+   [
+    1,
+    2,
+    4
+   ],
+   [
+    2,
+    3,
+    4
+   ],
+   [
+    1,
+    3,
+    4
+   ],
+   [
+    2,
+    2,
+    4
+   ]
+  ],
+  "red_doctrine": true,
+  "red_budget": 3,
+  "heavy": {
+   "starters": 4,
+   "injected": 4,
+   "starter_deadlines": [
+    [
+     1,
+     2,
+     3,
+     4
+    ],
+    [
+     1,
+     2,
+     2,
+     4
+    ],
+    [
+     2,
+     2,
+     3,
+     4
+    ],
+    [
+     1,
+     3,
+     3,
+     4
+    ]
+   ]
+  }
+ },
+ "event_pool": [
+  {
+   "key": "CAP",
+   "kind": "threat",
+   "icon": "fighters",
+   "sectors": [
+    "A",
+    "B",
+    "C"
+   ],
+   "turns": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "group": "threat",
+   "radius_km": 200,
+   "title": "J2: OPFOR fighter patrol",
+   "text": "a two-ship of OPFOR J-20 fighters is on combat air patrol (CAP) station over {sector} this period. Engagement risk for an aircraft on orbit there: {risk_change}; on a stand-off orbit: {standoff_change}.",
+   "effect": {
+    "system": {
+     "name": "J-20 combat air patrol",
+     "kind": "fighters",
+     "range_km": 260,
+     "pk": 0.6,
+     "readiness": 0.9
+    }
+   },
+   "rule": "Two J-20s hold a patrol over one defended sector for the period: a further system in the engagement calculation there.",
+   "red_only": true
+  },
+  {
+   "key": "SAM_MOVE",
+   "kind": "threat",
+   "icon": "sam",
+   "sectors": [
+    "A",
+    "C"
+   ],
+   "turns": [
+    2,
+    3,
+    4
+   ],
+   "group": "threat",
+   "radius_km": 160,
+   "title": "J2: SAM battery redeployed",
+   "text": "imagery confirms a second HQ-9B surface-to-air missile (SAM) battery emplaced at {sector}. Engagement risk for an aircraft on orbit there: {risk_change}; on a stand-off orbit: {standoff_change}.",
+   "effect": {
+    "system": {
+     "name": "HQ-9B battery (redeployed)",
+     "kind": "sam",
+     "range_km": 200,
+     "pk": 0.75,
+     "readiness": 0.7
+    },
+    "dlat": 0.25
+   },
+   "rule": "A second HQ-9B battery is set up in one defended sector for the period: a further system in the engagement calculation there.",
+   "red_only": true
+  },
+  {
+   "key": "PICKET",
+   "kind": "threat",
+   "icon": "ship_sam",
+   "sectors": [
+    "B",
+    "D"
+   ],
+   "turns": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "group": "threat",
+   "radius_km": 160,
+   "title": "J2: OPFOR destroyer on picket",
+   "text": "an OPFOR Type 052D destroyer is on picket station near {sector} and is radiating its long-range air-search radar. Engagement risk for an aircraft on orbit there: {risk_change}; on a stand-off orbit: {standoff_change}.",
+   "effect": {
+    "system": {
+     "name": "Type 052D destroyer on picket (HHQ-9)",
+     "kind": "ship_sam",
+     "range_km": 180,
+     "pk": 0.7,
+     "readiness": 0.8
+    },
+    "dlon": 0.3
+   },
+   "rule": "A Type 052D destroyer takes station near one sector with its air-defence radar active: a further system in the engagement calculation there.",
+   "red_only": true
+  },
+  {
+   "key": "SPACE_WX",
+   "kind": "space",
+   "icon": "space",
+   "turns": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "group": "comms",
+   "title": "Space weather: geomagnetic storm",
+   "text": "a severe (G4) geomagnetic storm is in progress. Equatorial ionospheric scintillation is degrading narrowband SATCOM: the {channel} is down this period. Imaging satellites and the other reporting paths are unaffected.",
+   "effect": {
+    "comms_down": "ALTERNATE",
+    "cause": "SCINTILLATION"
+   },
+   "rule": "A geomagnetic storm causes ionospheric scintillation: the satellite relay channel is down for the period."
+  },
+  {
+   "key": "CABLE",
+   "kind": "comms",
+   "icon": "comms",
+   "turns": [
+    2,
+    3,
+    4
+   ],
+   "group": "comms",
+   "title": "J6: primary network outage",
+   "text": "the undersea fibre-optic trunk has been cut. The {channel} is down this period.",
+   "effect": {
+    "comms_down": "PRIMARY",
+    "cause": "CABLE"
+   },
+   "rule": "The undersea fibre trunk is severed: the primary network is down for the period."
+  },
+  {
+   "key": "CONJUNCTION",
+   "kind": "space",
+   "icon": "space",
+   "turns": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "group": "satdown",
+   "title": "Space operations: collision-avoidance manoeuvre",
+   "text": "{asset} ({asset_type}) is executing a collision-avoidance manoeuvre against tracked debris and is unavailable for imaging this period.",
+   "effect": {
+    "asset_down": {
+     "kind": "sat",
+     "national": true,
+     "why": "manoeuvre"
+    }
+   },
+   "rule": "One satellite manoeuvres to avoid debris and cannot image this period."
+  },
+  {
+   "key": "PREEMPT",
+   "kind": "friction",
+   "icon": "friction",
+   "turns": [
+    2,
+    3,
+    4
+   ],
+   "group": "satdown",
+   "title": "Collection management: national satellite pre-empted",
+   "text": "{asset} ({asset_type}) has been re-tasked against a higher-priority national requirement outside the theater and is unavailable for theater tasking this period.",
+   "effect": {
+    "asset_down": {
+     "kind": "sat",
+     "national": true,
+     "why": "preempted"
+    }
+   },
+   "rule": "One national-tasking satellite is taken for a higher-priority requirement elsewhere and is unavailable this period."
+  },
+  {
+   "key": "GROUND_ABORT",
+   "kind": "friction",
+   "icon": "friction",
+   "turns": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "group": "air",
+   "title": "Maintenance: ground abort",
+   "text": "{asset} ({asset_type}) ground-aborted on a sensor-turret fault during pre-flight and is non-mission-capable this period.",
+   "effect": {
+    "asset_down": {
+     "kind": "air",
+     "class": "MALE",
+     "why": "maintenance"
+    }
+   },
+   "rule": "One aircraft fails its pre-flight checks and cannot fly this period."
+  },
+  {
+   "key": "AIRFIELD",
+   "kind": "friction",
+   "icon": "friction",
+   "turns": [
+    2,
+    3,
+    4
+   ],
+   "group": "air",
+   "title": "Airfield closed",
+   "text": "{base} is closed this period: a disabled aircraft is fouling the runway. No sorties can launch from there.",
+   "effect": {
+    "base_closed": [
+     "BASA",
+     "BAUTISTA"
+    ]
+   },
+   "rule": "One air base is closed for the period: nothing based there can launch."
+  },
+  {
+   "key": "PED",
+   "kind": "friction",
+   "icon": "friction",
+   "turns": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "group": "ped",
+   "title": "PED: exploitation backlog",
+   "text": "the synthetic aperture radar (SAR) exploitation cell is saturated. SAR imagery from national tasking collected this period is delivered one period late.",
+   "effect": {
+    "latency": {
+     "add": 1,
+     "sensor": "SAR",
+     "national": true
+    }
+   },
+   "rule": "The exploitation cell is saturated: national radar imagery collected this period arrives one period late."
+  },
+  {
+   "key": "SURGE",
+   "kind": "support",
+   "icon": "support",
+   "turns": [
+    1,
+    2,
+    3
+   ],
+   "group": "ped",
+   "title": "Commercial: priority tasking offered",
+   "text": "the operator of {asset_type} has offered priority tasking and direct downlink for this period. Imagery from {asset} tasked this period is delivered {latency} period after collection instead of two.",
+   "effect": {
+    "latency": {
+     "add": -1,
+     "vendor_pick": true
+    }
+   },
+   "rule": "One commercial vendor offers priority tasking: its imagery ordered this period arrives one period sooner."
+  },
+  {
+   "key": "DEADLINE",
+   "kind": "friction",
+   "icon": "friction",
+   "turns": [
+    2,
+    3
+   ],
+   "group": "req",
+   "title": "J2: decision brief moved up",
+   "text": "the Commander's decision brief has been advanced. The latest time information is of value (LTIOV) for {pir} is now turn {deadline}.",
+   "effect": {
+    "deadline_shift": -1
+   },
+   "rule": "The Commander's decision brief moves forward: one open requirement is due one period earlier."
+  },
+  {
+   "key": "ROE",
+   "kind": "friction",
+   "icon": "friction",
+   "sectors": [
+    "A",
+    "B",
+    "C"
+   ],
+   "turns": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "group": "threat",
+   "title": "J3: stand-off restriction",
+   "text": "to avoid an incident while talks are under way, INDOPACOM J3 has prohibited unmanned aircraft system (UAS) orbits over {sector} this period. Stand-off and satellite collection are unaffected.",
+   "effect": {
+    "close_denied": true
+   },
+   "tag": "STAND-OFF ONLY",
+   "rule": "No uncrewed aircraft may orbit over one sector this period; stand-off collection and satellites are unaffected."
+  },
+  {
+   "key": "PARTNER",
+   "kind": "support",
+   "icon": "support",
+   "turns": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "group": "req",
+   "title": "Partner report",
+   "text": "a partner-nation maritime patrol aircraft has reported activity in the vicinity of {sector}. The report is logged against {pir} as low-confidence, single-source evidence: a tipper, not imagery.",
+   "effect": {
+    "partner_report": "Partner maritime patrol report, relayed by voice"
+   },
+   "rule": "A partner aircraft reports on one sector: logged as low-confidence evidence against one requirement."
+  },
+  {
+   "key": "UAS_RECON",
+   "kind": "counter_recon",
+   "icon": "counter_recon",
+   "turns": [],
+   "red_only": true,
+   "group": "recon",
+   "title": "J2: OPFOR reconnaissance UAS off your airfield",
+   "text": "a PLA WZ-7 high-altitude, long-endurance (HALE) reconnaissance UAS held an orbit off {base} last period with line of sight to the flight line. Assess that OPFOR has observed aircraft readiness at that base: air defences facing sorties from there are at a raised alert state this period.",
+   "rule": "Ordered by the Red commander: a reconnaissance UAS watches one of your airfields. Next period Red sees what is ready to fly from it, and air defences facing aircraft from that base are one alert step higher.",
+   "effect": {
+    "base_recon": true
+   }
+  }
+ ],
+ "asat_sites": [
+  {
+   "id": "LASER-ZJ",
+   "kind": "asat_laser",
+   "name": "Laser dazzling unit, Zhanjiang (Southern Theater Command Navy headquarters)",
+   "short": "LASER",
+   "lat": 21.2,
+   "lon": 110.42,
+   "range_km": 1,
+   "ring_km": 300,
+   "risk": 0.25,
+   "sensor": "EO",
+   "site": "Zhanjiang is the headquarters of the Southern Theater Command Navy and its main fleet base.",
+   "text": "Sited to protect the fleet headquarters and naval base at Zhanjiang; it has satellites looking toward Hainan in view. A laser can dazzle an optical satellite only while the satellite is above its horizon, and the effect falls away as the angle between the laser and the camera's line of sight grows. The placement is notional: the site is a real, publicly known PLA installation, but no laser is known to be there."
+  },
+  {
+   "id": "LASER-WC",
+   "kind": "asat_laser",
+   "name": "Laser dazzling unit, Wenchang Space Launch Site (Hainan)",
+   "short": "LASER",
+   "lat": 19.61,
+   "lon": 110.95,
+   "range_km": 1,
+   "ring_km": 300,
+   "risk": 0.25,
+   "sensor": "EO",
+   "site": "Wenchang is China's coastal space launch centre, operated by the PLA's space forces.",
+   "text": "Sited at the space launch centre on Hainan's east coast, close to the naval base at Yulin. A laser can dazzle an optical satellite only while the satellite is above its horizon, and the effect falls away as the angle between the laser and the camera's line of sight grows. The placement is notional: the site is a real, publicly known PLA installation, but no laser is known to be there."
+  },
+  {
+   "id": "LASER-ST",
+   "kind": "asat_laser",
+   "name": "Laser dazzling unit, Shantou (air and naval base)",
+   "short": "LASER",
+   "lat": 23.43,
+   "lon": 116.76,
+   "range_km": 1,
+   "ring_km": 300,
+   "risk": 0.25,
+   "sensor": "EO",
+   "site": "Shantou hosts a PLA air base and a naval base on the eastern Guangdong coast, facing the Luzon Strait approaches.",
+   "text": "Covers the eastern Guangdong coast; satellites looking toward the Bashi Channel pass within its field of regard. A laser can dazzle an optical satellite only while the satellite is above its horizon, and the effect falls away as the angle between the laser and the camera's line of sight grows. The placement is notional: the site is a real, publicly known PLA installation, but no laser is known to be there."
+  },
+  {
+   "id": "JAM-FC",
+   "kind": "asat_jammer",
+   "name": "Electronic warfare site, Fiery Cross Reef",
+   "short": "JAMMER",
+   "lat": 9.55,
+   "lon": 112.89,
+   "range_km": 350,
+   "reach_km": 350,
+   "risk": 0.2,
+   "sensor": "SAR",
+   "site": "U.S. officials reported military jamming equipment on Fiery Cross Reef and Mischief Reef in 2018.",
+   "text": "Truck-mounted jammers on the outpost itself. A jammer raises the noise in a radar satellite's image when it is near the scene being imaged; the effect falls away with distance from the target."
+  },
+  {
+   "id": "JAM-MR",
+   "kind": "asat_jammer",
+   "name": "Electronic warfare site, Mischief Reef",
+   "short": "JAMMER",
+   "lat": 9.9,
+   "lon": 115.53,
+   "range_km": 350,
+   "reach_km": 350,
+   "risk": 0.2,
+   "sensor": "SAR",
+   "site": "U.S. officials reported military jamming equipment on Mischief Reef in 2018; commercial imagery showed it on trucks there.",
+   "text": "Truck-mounted jammers on the largest Spratly outpost, 290 km east of Fiery Cross Reef. A jammer raises the noise in a radar satellite's image when it is near the scene being imaged; the effect falls away with distance from the target."
+  },
+  {
+   "id": "JAM-WI",
+   "kind": "asat_jammer",
+   "name": "Electronic warfare site, Woody Island (Paracels)",
+   "short": "JAMMER",
+   "lat": 16.83,
+   "lon": 112.34,
+   "range_km": 350,
+   "reach_km": 350,
+   "risk": 0.2,
+   "sensor": "SAR",
+   "site": "Woody Island is the PLA's main base in the Paracels, with an airfield, surface-to-air missiles and radars.",
+   "text": "Covers the northern South China Sea between Hainan and the Paracels. Notional placement at a real base. A jammer raises the noise in a radar satellite's image when it is near the scene being imaged; the effect falls away with distance from the target."
+  },
+  {
+   "id": "JAM-ZZ",
+   "kind": "asat_jammer",
+   "name": "Satellite jamming site, Zhangzhou air base (Fujian)",
+   "short": "JAMMER",
+   "lat": 24.51,
+   "lon": 117.65,
+   "range_km": 600,
+   "reach_km": 600,
+   "risk": 0.2,
+   "sensor": "SAR",
+   "site": "Zhangzhou is a PLA air base in southern Fujian, opposite the Taiwan Strait.",
+   "text": "A higher-power fixed site; radar satellites imaging the Bashi Channel are within its reach. Notional placement at a real base. A jammer raises the noise in a radar satellite's image when it is near the scene being imaged; the effect falls away with distance from the target."
+  }
+ ]
+}

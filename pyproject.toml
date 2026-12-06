@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "watchfloor"
+version = "2.2.4"
+description = "Contested ISR collection trainer: a single-player GEOINT collection-management exercise with a deterministic rules engine and three bounded AI roles."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "streamlit>=1.50,<1.68",
+  "altair>=5.4",
+  "skyfield>=1.48",
+  "reportlab>=4.0",
+  "numpy",
+  "pandas",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+watchfloor = "watchfloor.cli:main"
+watchfloor-orbits = "watchfloor.orbits:main"
+
+[tool.setuptools]
+packages = ["watchfloor"]
+
+[tool.setuptools.package-data]
+watchfloor = ["data/*.json", "data/*.geojson", "web/*", "web/samples/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]

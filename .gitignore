@@ -1,0 +1,17 @@
+# secrets and local settings: never commit
+.env
+# local environment and caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# runtime files written by the app
+runs/*
+!runs/.gitkeep
+# orbit updater status (the element sets themselves, data/tle_cache.json, are tracked)
+watchfloor/data/tle_status.json
+watchfloor/data/*.tmp
+# build output
+*.egg-info/
+build/
+dist/

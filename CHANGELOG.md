@@ -1,0 +1,122 @@
+# Changelog
+
+## 2.2.4
+
+### Changed
+- **The White Cell's descriptions use precise terminology.** Wording only: no figure, rule or score has changed.
+  - **METOC brief.** The table is now "Probability of cloud-free line of sight (CFLOS) at nadir, 90 degrees elevation", with its three columns headed by date-time groups (D1 0030Z, D1 0300Z, D1 0530Z) instead of start, middle and end. The steering wind is given as the bearing it blows from and its speed in knots (with km/h), systems "track" at a speed in knots, and severe convection "precludes flight operations".
+  - **Events and injects.** Terms of art, spelled out on first use: combat air patrol (CAP) station, surface-to-air missile (SAM) battery emplaced, picket station and radiating radar, G4 geomagnetic storm and SATCOM, collision-avoidance manoeuvre, ground abort and non-mission-capable, no sorties, PED, LTIOV for deadlines, EMCON, NOTAM, SAG, SSBN, HALE UAS, tipper, single-source.
+  - **Outcomes.** What stopped a collection is described in the same register: EO sensor dazzled and safed, command uplink jammed, SAR receive band saturated, engagement envelope, CCD, cloud-obscured with no cloud-free line of sight at time over target.
+  - **Live-model voice.** When a language model writes for the White Cell, it is now told to brief as a watch officer would, in precise military terminology with acronyms spelled out once, instead of in plain language.
+- The in-app glossary gains the terms this introduces (nadir and elevation angle, time over target, SAM, UAS and HALE, SATCOM, EMCON, CCD, tipper, sortie).
+
+## 2.2.3
+
+### Changed
+- **The weather belongs to the theatre map's box, and the whole-globe weather of 2.2.2 is withdrawn.** The theatre map now shows a little more ground than the operating area: 3 degrees further east and west and 1.5 degrees further north and south (104 to 150.5 E, 4 to 26 N for CORAL SENTRY), with the operating area still marked by its dotted outline. That box is the map: the view opens on it, cannot be zoomed out past it or dragged out of it, and the weather is drawn for exactly that box. So on the theatre map the cloud picture always runs to the edges, and on the globe it is that one patch, with a soft edge, inside the box's outline.
+- At the usual widths the box fills the map exactly. Where the map area is a different shape (a very narrow or very wide window) the map is made shorter or taller to match, between 380 and 860 pixels high.
+- As before, only the drawing changed: the engine's weather, the scores and saved exercises are the same, and inside the operating area the picture is cell for cell what it was. A scenario can set its own box with `map_frame`.
+
+## 2.2.2
+
+### Changed
+- **The weather is no longer cropped to the operating area.** The cloud picture used to end, with a soft edge, at the boundary of the scenario's area, which showed as bare bands on the theatre map and as a small patch on the globe. It now runs on: the detailed grid reaches 6 degrees past the area on every side, and beyond that the same field is carried on a coarse grid of the whole globe, blended in at the join. The theatre map is covered at any zoom and position, and the globe is covered pole to pole.
+- Only the drawing changed. The field is one function of place and time; the engine reads it at the points where an asset looks or flies, and those values, the scores and every saved exercise are as they were. Inside the operating area the picture is cell for cell the same.
+- The globe now works the weather out directly for the screen, which is quicker than before. The theatre map works out only the part of the picture in view. A redraw with a new weather picture takes about what it did (28 ms against 25 ms on the test machine), less on the globe (10 ms against 27 ms), and more only when the theatre map is zoomed right out (50 ms against 25 ms).
+
+## 2.2.1
+
+### Fixed
+- **Pressing a button no longer makes the page jump, dim or flicker.** Measured in a browser, six things were wrong, and each is fixed:
+  - the page scrolled to the step bar late (up to 1.3 s after the click), several times over, and on the first screen scrolled the guide out of view. It now moves once, in the same frame as the new step, and not at all when the step bar is already in view;
+  - a one-off helper frame added 17 px to the page on the run it appeared and removed it on the next, so content bounced on most clicks. The helper now sits in a fixed place that takes no room;
+  - the map and the board collapsed to nothing and grew back whenever they were rebuilt (a new turn or phase, or a notice appearing above them). Their place is now held at their last height and they fade in; notices and the first-turn guide have fixed slots, so they no longer force a rebuild;
+  - a rebuilt map drew itself 300 px wide and then again at full width. It is sized before it draws;
+  - every click dimmed the whole page and lit it again. Nothing dims now unless a step takes longer than 1.2 s;
+  - on a change of step, the step that opened showed its old content for a moment. The old content is hidden until the new arrives.
+- **Fewer page runs, and faster ones.** A click on the map or the requirements board, and the buttons that only move to another step, now cost one run of the page instead of two. Each run is about 60% shorter on the server, because the map built the same option index once per option (39 times a run) and the sidebar re-read every saved exercise.
+
+### Added
+- Short fades when a screen, step or tab changes, and a press effect on buttons. They are switched off for anyone whose system asks for reduced motion.
+
+## 2.2.0
+
+### Changed
+- **Reports are written as imagery interpretation reports.** The reporting step is laid out as an IPIR (first report on a requirement) or SUPIR (an update): sources described one by one, observation kept apart from analyst comment, certainty in the imagery analyst's terms (possible, probable, confirmed), limitations offered from the sources themselves, and the message composed live with precedence, date-time group, subject and numbered paragraphs. The filed message is stored with the report.
+- **The map is a plain outline again.** The shaded relief, urban areas and bathymetry added in 2.1.0 are removed; colour is kept for the things that matter.
+
+## 2.1.0
+
+### Changed
+- **The Red Cell is a PLA commander.** A doctrine model (`doctrine.py`: system destruction, information dominance, counter-reconnaissance, hide the true and show the false, war control, active defence, the key point; three campaign stages) forms an estimate each period and chooses across three lines of effort. A live-model Red Cell is given the same doctrine. Budget is three moves a period.
+- **Red now owns the threat events.** Fighter patrols, a second SAM battery and a picket destroyer are ordered by Red, arrive a period later and are announced on arrival. New: a reconnaissance UAS watching one of the trainee's airfields, which shows Red what is ready to fly and raises the alert of defences facing aircraft from that base.
+- **Weather is one of five patterns per exercise** (fair, scattered showers, frontal passage, monsoon surge, typhoon), and cloud is carried across the map by the wind instead of dissolving in place.
+- **Communications are a reporting-path panel**, not lines across the map: one row a channel with its bearer, delay and state, and the report travelling along its row in the replay. The geographic routes and the Hawaii inset remain as the optional Routes layer.
+- Terrain relief under the map (removed again in 2.2.0).
+- **Warship icons** are scale side profiles: Type 055 and Type 052D destroyers, Type 054B frigate, Type 071 amphibious ship, Type 093 submarine.
+- **Lasers and jammers sit at real PLA installations**: lasers at Zhanjiang, Wenchang and Shantou; jammers at Fiery Cross Reef, Mischief Reef, Woody Island and Zhangzhou. Jamming is computed from distance to the scene.
+
+### Added
+- **Heavy requirement load** (exercise options): four requirements to start and four injected.
+- **Triage line** above the matching table: what is due and uncovered, what no collector can answer this period, how much of the ready force is committed. Two triage indicators in the outbrief.
+- **Glossary** in the Rules tab.
+- Instructor view: the commander's doctrine, his estimate each period, how he weighed his options and the principle behind each action.
+
+### Fixed
+- **Hide the guide** now hides it: the sidebar switch no longer turns it straight back on.
+
+## 2.0.0
+
+### Changed
+- **No countdown.** The five-minute tasking clock and its score component are gone.
+- **Weather is a moving cloud field, not a circle on a sector.** One seeded field covers the theatre for the whole exercise (scattered convection, fronts, a monsoon trough) and is drawn on the map as a weather-radar picture that moves with the time bar. Optical cloud risk is computed from it with a cloud-free line-of-sight model at the time and look angle of each pass. "Typhoon bands" is no longer a one-turn event: about one exercise in seven has a tropical cyclone that tracks across the map for all four periods.
+- **Reapers are no longer immune to cloud.** An aircraft camera gets several looks while on station; it is blocked only when cloud stays near-solid all period.
+- **Engagement risk is computed, with its working shown.** Readiness × willingness × envelope × probability of kill × range × susceptibility for each system in reach, combined as independent shots. White Cell notices give changes as percentages ("from 27% to 45% (increased by 66%)") and print each factor; multipliers such as "x1.6" are gone.
+- **Several mainland laser sites.** Dazzle risk follows the geometry of each pass (horizon mask and angle off the camera's line of sight).
+- **Requirements differ from one exercise to the next.** Ten exist; three open the exercise and three more arrive at seeded moments. Two new ones: a submarine sortie and dredging.
+- **Scoring is tied to published standards.** Sixty points of analytic tradecraft (ICD 203, ICD 206) and forty of collection management (JP 2-0, JP 2-01, ATP 2-01), each criterion measured from the audit log and shown with the evidence behind it. Unscored indicators replace the tempo chart.
+- **Asset accuracy.** The MQ-4C's AN/ZPY-3 radar identifies large ships by inverse synthetic aperture radar from stand-off; the RQ-4B is the Block 40 with the MP-RTIP radar and no camera; the MQ-9A card lists the MTS-B turret's sensors. Image tiers carry approximate NIIRS ratings.
+- **Operation renamed** CORAL SENTRY. The briefing's narrator is "Watchfloor".
+- **OPFOR icons redrawn** from parts like the Blue aircraft: HQ-9 launcher, J-20, Type 052D destroyer, Type 054A frigate, Type 071 amphibious ship, trawlers, planar-array radar, laser site, jamming vehicle, submarine, dredger.
+- Default Anthropic model is `claude-sonnet-5-5`.
+
+### Added
+- **Use my own API key**: any visitor can run the three AI roles on a live model from the sidebar. The key stays in the browser session's memory.
+- **First-turn guide**: step-by-step hints through turn one, with the icons to click ringed on the map. Can be hidden and brought back.
+- **Red Cell tab** in the instructor view: what Red saw, each model step and tool call, what it did and why, and what that did to Blue.
+- **One-page outbrief** as a PDF or a printable page.
+- **Fourteen White Cell events**: fighter patrol, relocated battery, picket destroyer, geomagnetic storm, cable cut, collision-avoidance manoeuvre, national pre-emption, ground abort, airfield closure, exploitation backlog, commercial priority tasking, decision brief moved up, stand-off restriction, partner report.
+- **METOC brief** each turn, computed from the cloud field.
+- A **Weather** layer switch on the map, and the cyclone's forecast track.
+- `Launch Watchfloor.command` for macOS.
+- Tests for all of the above (`tests/test_v2.py`).
+
+### Removed
+- The decision clock, its browser view and its score component.
+- The recorded briefing voice clips: the briefing wording changed, so it is text only.
+
+### Not in this release
+- Red's own imaging satellites. Validated element sets for them could not be obtained and tested in the build environment, so Red still observes by other means only.
+
+## 1.0.0
+
+First release under the name Watchfloor.
+
+### Changed
+- **Radar imagery (SAR) can identify; it cannot classify or target.** This applies to the radar satellites and the Global Hawk alike. A radar option meets a requirement that asks only for identification, at medium confidence, and is marked red against a requirement that asks to classify or target. Surface-search radar still only tracks. Exercises saved under the earlier rule keep it (`meta.sar_rule` in the scenario).
+- **Event feed and result text use professional terms.** A damaged aircraft is "mission-killed but able to self-recover"; a commercial order is "pre-empted by the vendor"; a refused sortie is "aborted: airspace denied".
+- **Operations-map aircraft icons redrawn** as proportioned planform silhouettes of the MQ-9A and the RQ-4B / MQ-4C: ogive noses, tapered wings, V-tails, the Reaper's propeller disc and the Global Hawk's dorsal engine.
+- Model settings are `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` (the earlier `CA_*` names still work). The app and the CLI read `.env` themselves.
+- New name, logo and package (`watchfloor`). Recorded runs from earlier builds were removed from the repository.
+
+### Added
+- **Connection check for the AI roles**: `python -m watchfloor check` and an **AI agent status** panel in the sidebar. Both make one real tool call and report the result or the reason in plain words.
+- **Model client hardening**: adapts to providers that require `max_completion_tokens` or reject `temperature` or `tool_choice: required`; accepts base URLs with or without the version path; sends a User-Agent; honours `Retry-After`; detects the placeholder key from `.env.example`; accepts `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `OPENROUTER_API_KEY` on their own.
+- **Orbit data updater**: `python -m watchfloor.orbits update|status`. Fetches element sets from CelesTrak, optionally from Space-Track.org, validates every set (format, checksums, catalogue number, epoch, orbit plausibility, SGP4 acceptance), cross-checks the two catalogues when both are available, and never replaces good data with a bad or older download.
+- **Weekly refresh** of the element sets: in the app at start-up, by a scheduled GitHub Actions workflow, and by a cron script.
+- **Instructor passcode** (`INSTRUCTOR_PASSCODE`) to lock the instructor view.
+- Tests for the radar rule, the updater, and the live-model path over HTTP against a stand-in endpoint. Tests are isolated from any developer key and from the weekly data refresh.
+- `pyproject.toml`, continuous-integration workflow, non-root Docker image.
+
+### Known gaps
+- One briefing line (the collection manager on image quality) plays as text only until its voice clip is re-recorded with the new radar wording.

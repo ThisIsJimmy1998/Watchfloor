@@ -1,0 +1,14 @@
+[server]
+headless = true
+enableXsrfProtection = true
+maxUploadSize = 1
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "dark"
+primaryColor = "#4fc3f7"
+
+[client]
+toolbarMode = "minimal"

@@ -1,0 +1,312 @@
+# Watchfloor
+
+**Contested ISR collection trainer.** A single-player exercise that trains a GEOINT analyst to manage collection assets, weigh evidence and report with calibrated confidence while an adversary contests the collection and the communications.
+
+> **UNCLASSIFIED // FICTIONAL TRAINING CONTENT.** Watchfloor is a training simulation. It cannot task real satellites, aircraft or sensors, and it holds no operational data. Places and platforms are real and public; the crisis, the force movements, the threat laydown and every observation are invented.
+
+The trainee supports a notional INDOPACOM staff through a South China Sea crisis (Operation CORAL SENTRY): four six-hour reporting periods, six intelligence requirements drawn from a pool of ten, thirteen collectors (uncrewed aircraft, national and commercial imaging satellites, a commercial archive) and three ways to get a report to the consumer. Weather, engagement risk and laser dazzle are computed each turn from stated models, and every exercise is different: the seed sets the requirements, the weather, the White Cell's events and Red's opportunities.
+
+## How it works
+
+A **deterministic rules engine** owns every fact and every ruling. Three AI roles work around it, each in its own context with its own tools:
+
+| Role | What it does | What it can never do |
+|---|---|---|
+| **Blue** advisor | Questions the trainee's plan and draft reports, using the engine's list of weaknesses. Offers an alternative plan on request | Task anything, give the answer, name the decision to take, or see the engine's rating of the evidence |
+| **Red** commander | Plays a PLA theatre commander from a doctrine model: conceals, jams, dazzles, reconnoitres the trainee's airfields and moves defences forward, from what it can observe | See Blue's plan or evidence: its tools are built only from a filtered observation snapshot |
+| **White Cell** | Announces injects and narrates the engine's rulings | Change a ruling or leave out a failure: the engine's own rulings are always printed beneath its text |
+
+The trainee decides first, every time. Nothing is tasked and no report is filed without the trainee's approval and written rationale. Every model step, tool call and human decision is written to a hash-chained audit log, and outcomes are a pure function of the scenario, the seed and the decisions, so any exercise can be replayed exactly.
+
+Without a model configured, the three roles run as **labelled scripted stand-ins** and the exercise still plays end to end. Anyone running the app can switch the roles to a live model with their own API key (below).
+
+## Quick start
+
+Requires Python 3.10 or later.
+
+```bash
+git clone <your-repo-url> watchfloor && cd watchfloor
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env            # add a model API key (optional; see below)
+deploy/start.sh                 # http://localhost:8501
+```
+
+Or run it directly with `streamlit run watchfloor/app.py`; the app reads `.env` itself. On a Mac, double-click **Launch Watchfloor.command**: it creates the environment on first use, installs anything `requirements.txt` has gained since, and opens the browser.
+
+With Docker:
+
+```bash
+docker build -t watchfloor .
+docker run -p 8501:8501 --env-file .env watchfloor
+```
+
+### Running the AI roles on a live model
+
+The roles use any OpenAI-compatible chat-completions endpoint whose model supports function calling. There are two ways to connect one.
+
+**In the app, with your own key (no files to edit).** Open **AI agent status** in the sidebar, switch on **Use my own API key**, choose the provider (Anthropic, OpenAI or OpenRouter), check the model name, paste the key and press **Connect**. The app makes one small real call with a tool to prove the key works, then runs Blue, Red and the White Cell live: for new exercises and for the one already open. The key is held in that browser session's memory only. It is not written to disk, to the saved exercise or to the audit log, it is sent only to the provider chosen, and **Forget key** removes it. A full exercise is roughly 70 model steps, billed by the provider to the key's owner.
+
+**For a deployment, in `.env`.**
+
+| Variable | Purpose |
+|---|---|
+| `LLM_API_KEY` | API key for the endpoint (or `LLM_API_KEY_FILE`, a file holding the key, re-read on every call) |
+| `LLM_BASE_URL` | For example `https://api.anthropic.com/v1`, `https://api.openai.com/v1`, `https://openrouter.ai/api/v1` |
+| `LLM_MODEL` | A model with function calling |
+| `LLM_MAX_CALLS_PER_SESSION` | Optional cap on model calls per exercise; past it, the scripted stand-ins take over |
+
+Setting only `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `OPENROUTER_API_KEY` also works: the endpoint and a default model are filled in. Hosts are allow-listed in `watchfloor/guardrails.py`. Never commit a key: `.env` is git-ignored, and a public deployment that should not spend its owner's money can simply leave it empty and let each visitor use their own.
+
+Confirm the connection from the terminal:
+
+```bash
+.venv/bin/python -m watchfloor check
+```
+
+`check` prints either `OK` or the reason in plain words (key rejected, model not found, no credit, endpoint unreachable) and, where the provider allows, the models the key can use. The sidebar panel runs the same test and shows whether the current exercise is live and why any step fell back to a stand-in.
+
+The client adapts to provider differences on its own (models that take `max_completion_tokens` instead of `max_tokens`, or that reject `temperature`), so changing model does not silently drop the roles to their stand-ins.
+
+### Access control
+
+| Variable | Purpose |
+|---|---|
+| `APP_PASSCODE` | Passcode for the whole app. Set it for any deployment reachable by others |
+| `INSTRUCTOR_PASSCODE` | Locks the instructor view (Red's moves, overrides, the outbrief mid-exercise). Unset, the view is an open toggle |
+
+## Playing an exercise
+
+1. **Start.** Enter a name and press **Start new exercise**. A short text briefing sets out the crisis and the rules. Leave **Show the first-turn guide** ticked the first time: a card above the steps says where to click and what to do at each point of turn one, and the map rings the icons to click. **Hide the guide** removes it; the sidebar toggle brings it back.
+2. **Each turn** runs as steps along the top of the Exercise tab. There is no countdown.
+   - **Requirements.** The White Cell's situation notices (the METOC brief and this turn's events, each with its arithmetic), then one tile per requirement: what is being looked for, where, its priority, the deadline, the collection available and the evidence held.
+   - **1 · Plan.** Every collection option is an icon on the map, outlined by how it meets its requirement (green, yellow, red or grey). The cloud field moves with the time bar. Build a plan, write the reasoning, commit.
+   - **2 · Blue and the collection gate.** Blue questions the plan. Task it, task Blue's alternative, task nothing, or revise and be questioned again.
+   - **3 · What happened.** Red moves, the engine adjudicates, the White Cell narrates. The **Operations map** replays the turn with an event feed.
+   - **4 · Reports.** Each report is written as an imagery interpretation report (see below): sources, observation, certainty and limits, analyst comment, channel. The message is composed as the fields are filled. Blue questions the draft; then file, qualify, withhold or escalate.
+3. **Outbrief.** A score out of 100 against published standards, every requirement against what was really there, alternative courses of action, a replay of every turn, and a **one-page report** to export as a PDF.
+
+Sessions save after every step. The address bar carries the session code, so a refresh resumes where the trainee stopped.
+
+### The rules in brief
+
+The full rules, the event list and the model parameters are in the **Rules & orbits** tab during play.
+
+| Topic | Rule |
+|---|---|
+| Requirements | Ten exist. Three are issued at the start and three more arrive at moments set by the seed, so exercises differ in what is asked and when. The **heavy** load (exercise options) issues four and four: more than the collectors can cover well, so the trainee must triage |
+| Levels of intelligence | Each requirement asks to **identify** (needs medium imagery, 1 to 2.5 m, about NIIRS 4), **classify** (high, 0.4 to 1 m, about NIIRS 5) or **target** (very high, finer than 0.4 m, about NIIRS 6 and up) |
+| Optical imagery | Meets a requirement at or above the tier it needs; every optical option carries its computed chance of cloud |
+| Radar imagery (SAR) | The radar satellites and the Global Hawk (Block 40: radar only, no camera). Sees through cloud and at night. **Can identify, at medium confidence; can never classify or target** |
+| Triton | At stand-off its AN/ZPY-3 maritime radar tracks every contact and, by inverse synthetic aperture radar, **identifies large ships only**. Its close look uses the camera turret instead (identify and classify), inside the defences |
+| Aircraft at risk | Inside defended airspace an aircraft may be turned away, **mission-killed but able to self-recover** (in repair for two turns) or shot down |
+| Satellites at risk | Red can interrupt a pass or delay a downlink; several mainland laser sites can dazzle optical sensors, and a jamming site can jam radar |
+| Commercial orders | Always available, but the imagery arrives two turns later and the vendor may pre-empt the order |
+| Stand-down | Every asset tasked then stands down: a Reaper for one turn, the Triton and Global Hawk for two, a national satellite for one |
+| Communications | Three channels, each with a bearer and its own ways to fail, shown on the map as a reporting-path panel (which are up, how long each takes, what a report did). A report that does not arrive does not count |
+| Hidden truth | In every exercise at least one requirement is not what its question assumes. Only collection that can identify reveals it |
+
+## How a report is written
+
+The reporting step follows the imagery interpretation report of joint reconnaissance reporting. The first report on a requirement is an **Initial Phase Interpretation Report (IPIR)**, the product of first-phase, time-dominant exploitation; a later report on the same requirement is a **Supplemental report (SUPIR)** that supersedes it. The analyst fills in:
+
+| Part | What goes in it | Standard behind it |
+|---|---|---|
+| Imagery and sources | The sources the report rests on, each described: platform, sensor, when collected, how old, source confidence | ICD 206, sourcing |
+| Observation | What the cited imagery shows (the simulation's findings, word for word), and the analyst's interpretation of what is at the target | ICD 203: intelligence kept apart from judgment |
+| Certainty and limits | **Possible**, **probable** or **confirmed** (scored as low, moderate and high confidence), and the limitations to state, offered from the sources themselves | ICD 203: uncertainty expressed and explained |
+| Dissemination | The channel, and whether to report, report with caveats, withhold, or ask for the deadline to move | |
+| Analyst comment | The analyst's reasoning, in its own paragraph | ICD 203 |
+
+As the fields are filled, the app composes the message as it would be filed: precedence (from the requirement's priority and deadline), date-time group, from and to, subject with report type and serial, the requirement and its latest time of value, then six numbered paragraphs. The filed message is kept with the report and can be reopened. The engine scores the same things as before (interpretation, confidence, cited sources, stated gaps, timeliness); the form changes how the analyst gets there, not what is judged.
+
+## How the numbers are worked out
+
+Nothing the trainee is shown is a hand-picked percentage. Each figure comes from a small model whose inputs are in `watchfloor/data/scenario_scs.json`, and every White Cell notice prints the arithmetic so it can be checked by hand. The inputs themselves (a battery's readiness, a laser's base chance) are **notional**: plausible for the type of system, not assessments of real ones.
+
+### Weather (`weather.py`)
+
+Each exercise has one of five weather patterns for its whole length, drawn by the seed: **fair** (22%), **scattered showers** (26%), a **frontal passage** (20%), a **monsoon surge** (18%) or a **typhoon** (14%) that tracks across the area for all four periods. Within the pattern, one continuous cloud field is generated from the seed and carried across the map by the wind at cloud level (25 to 50 km/h), so a cloud keeps its shape and blows by: the map moves the earlier frame downwind and the later one upwind and blends them, the way a weather-radar loop looks. Grey-white is cloud, green to yellow rain, red to magenta severe convection. The theatre map shows the operating area (the dotted outline) and a margin round it, and the weather is drawn for exactly that box: edge to edge on the theatre map, which cannot be zoomed or dragged out of the box, and as that one patch on the globe. In the margin the weather is scenery; the engine only reads the field where an asset looks or flies.
+
+- **Satellite, one look.** The engine reads the opaque cloud fraction *N* over the target at the moment of the pass and applies a cloud-free line-of-sight model: *P(clear) = (1 − N)^(1 + 0.5·tan(90° − elevation))*. Straight down needs one gap; a slanting look has a longer path through the cloud.
+- **Aircraft camera, several looks.** A Reaper, or the Triton on a close look, holds its orbit and looks again as the cloud moves. Four hourly looks at a 60° look angle are treated as independent: *P(blocked all period) = Π (1 − P(clear at hour h))*.
+- **Severe convection** (the red and magenta cells) grounds an aircraft's orbit there. Radar is unaffected by cloud.
+
+The METOC brief each turn lists every sector's chance of a clear look at the start, middle and end of the period. What the map draws is the field the engine uses.
+
+### Aircraft engagement risk (`risk.py`)
+
+For each air-defence system that can reach the aircraft's station:
+
+*p = readiness × willingness to fire × share of the orbit inside the envelope × single-engagement probability of kill × range factor × aircraft susceptibility*
+
+and systems combine as independent shots, *P = 1 − Π(1 − p)*.
+
+| Factor | Meaning |
+|---|---|
+| Readiness | The system's state of alert. Rises by 8 points for every earlier turn in which OPFOR detected one of the trainee's aircraft in that sector |
+| Willingness | The sector's rules of engagement, scaled up as the crisis escalates turn by turn |
+| Envelope | How much of a 35 km orbit lies within the system's range |
+| Range factor | Full at the site, down to 40% at the edge of the envelope |
+| Susceptibility | 1.0 for a medium-altitude Reaper, 0.85 for a high-altitude aircraft |
+
+A fighter patrol, a relocated battery or a picket destroyer announced by the White Cell is one more system in that calculation, so the notice reads, for example, "engagement risk rises from 27% to 45% (increased by 66%)" followed by each system's factors.
+
+### Laser dazzle and jamming
+
+A few laser sites, placed at major PLA installations (the Southern Theater Command Navy headquarters at Zhanjiang, the Wenchang space launch site on Hainan, and Shantou), can dazzle an optical satellite. For each site with the satellite in view, the chance is the site's base figure × a horizon mask (zero below 15° elevation from the site, full above 35°) × exp(−(off-axis angle / 25°)²), where the off-axis angle is between the laser's line to the satellite and the camera's line of sight, computed from the real geometry of the pass. Sites combine as independent. Jamming sites sit on Fiery Cross Reef and Mischief Reef (where U.S. officials reported jamming equipment in 2018), Woody Island and Zhangzhou air base; the chance that one spoils a radar satellite's image is its base figure × exp(−(distance from the target / reach)²). The installations are real and public; that these particular systems are at them is notional.
+
+### The Red commander (`doctrine.py`)
+
+Red is played as a PLA theatre commander. A doctrine model, built from open-source studies of PLA operational thought (RAND's *Systems Confrontation and System Destruction Warfare*, the Department of Defense's annual China report, *The Science of Military Strategy*), gives him seven principles: paralyse the opponent's reconnaissance-intelligence system at its key nodes and links; seize information dominance first; counter-reconnaissance; hide the true and show the false; war control (reversible measures before coercive ones); active defence (move forward in anticipation); and concentration on the key point. The campaign runs in three stages, *shape and observe*, *blind and confuse*, *deny*, which scale how readily he uses each kind of measure.
+
+Each period he forms an estimate from his observation snapshot (where his main effort is, where ISR aircraft have been detected, what a reconnaissance UAS saw on a flight line, which channels carried reports) and spends a budget of three moves across three lines of effort: protect the main effort, break the flow of information, and counter-reconnaissance with forward defence. His moves:
+
+| Move | Effect |
+|---|---|
+| Camouflage and decoys | An optical look at that sector this period is deceived |
+| Degrade a downlink, interrupt a satellite | Imagery a period late, or no image and the satellite offline the next period |
+| Disrupt a reporting channel | The channel is down this period and the next |
+| Close airspace | Aircraft are turned away from the sector this period and the next |
+| Reconnoitre an airfield by UAS | Next period Red sees what is ready to fly from it and where it can reach, and air defences facing aircraft from that base are one alert step higher |
+| Fighter patrol, second SAM battery, picket destroyer | Ordered now, in place next period, announced to the trainee on arrival: one more system in the engagement calculation |
+
+The rule-based commander scores every permitted move against the doctrine and the stage; a live-model Red Cell is given the same doctrine and estimate and chooses for itself. Either way every action must cite an observation the firewall allowed, and the instructor's **Red Cell** tab shows the estimate, the weighing of options and the principle behind each action. The model is a training abstraction, not a prediction of real behaviour.
+
+### White Cell events
+
+One or two a turn, chosen by the seed and checked against the state of the exercise when they fire. The threat events now come from the Red commander; the White Cell's own cover what else bends a collection plan: a geomagnetic storm that takes down the satellite relay, a severed cable, a collision-avoidance manoeuvre, a national satellite pre-empted for a higher priority, a ground abort, an airfield closure, an exploitation backlog that delays radar imagery, a commercial vendor's offer of priority tasking, a decision brief moved up, a stand-off restriction over a sector, and a low-confidence partner report.
+
+## Scoring (100 points)
+
+The outbrief scores against published standards. The **criteria** are taken from those documents; the **weights** between them are a training design choice and can be changed in the scenario file (`meta.scoring_weights`).
+
+| Criterion | Points | Standard |
+|---|---|---|
+| **Analytic tradecraft** | **60** | |
+| Accuracy of judgments | 15 | ICD 203, tradecraft standard 8 |
+| Expression of uncertainty | 15 | ICD 203, tradecraft standard 2 |
+| Sourcing | 10 | ICD 203, tradecraft standard 1; ICD 206 |
+| Evidence distinguished from assumption | 10 | ICD 203, tradecraft standards 3 and 4 |
+| Timeliness and relevance | 10 | ICD 203, "timely"; tradecraft standard 5 |
+| **Collection management** | **40** | |
+| Requirements satisfied by collection | 15 | JP 2-0, JP 2-01; ATP 2-01 |
+| Asset matched to requirement | 10 | JP 2-01 |
+| Collection strategy (cueing, redundancy, mix) | 10 | ATP 2-01 (formerly FM 34-2) |
+| Preservation of collection capability | 5 | JP 2-01 |
+
+85 and above is highly defensible, 70 defensible, 50 partly defensible. Every figure is computed by the engine from the audit log, and each criterion in the outbrief shows the evidence behind its score. Four further indicators (unaided first drafts, collection yield, how often the advisor's plan was adopted, how many reports were revised after challenge) are shown for discussion and are not scored. **Export one-page report** produces a single-page PDF (or a printable HTML page): score, each criterion with its standard, every requirement against ground truth, strengths and points to work on.
+
+Sources: Intelligence Community Directive 203, *Analytic Standards*, and ICD 206, *Sourcing Requirements for Disseminated Analytic Products* (Office of the Director of National Intelligence); Joint Publication 2-0, *Joint Intelligence*, and JP 2-01, *Joint and National Intelligence Support to Military Operations*; Army Techniques Publication 2-01, *Collection Management*.
+
+## Instructor view
+
+Switch on **Instructor view** in the sidebar (set `INSTRUCTOR_PASSCODE` to lock it). It adds the **Red Cell** tab, which shows for every turn, from the audit log:
+
+1. **What Red could see**: the observation snapshot, grouped (its own sectors, public satellite passes, aircraft it detected, traffic it observed), with the observations it acted on marked.
+2. **How Red decided**: each model step and each tool call with its arguments and what the tool returned; under the scripted adversary, the rule that fired.
+3. **What Red did**: each action, the observation it cited and its stated reason, and anything the engine refused.
+4. **What it did to Blue**: the collections and reports each action hit, beside what Blue had tasked and Red could not know, with a replay of the turn showing Red's moves.
+
+The instructor can also pause play, hold after Red's move to strike an action before adjudication, and override a collection result; every intervention is logged.
+
+## Satellite orbits
+
+The eight satellites are real spacecraft on their real orbits. Collection windows are computed, not scripted.
+
+| In the exercise | Spacecraft | NORAD ID | Sensor |
+|---|---|---|---|
+| LEGION-4, LEGION-6 | WorldView Legion 4 and 6 (Maxar) | 60453, 62901 | Optical |
+| CAPELLA-13, CAPELLA-14 | Capella-13 and -14 (Capella Space) | 60419, 59444 | Radar imaging |
+| PNEO-4 | Pléiades Neo 4 (Airbus) | 49070 | Optical |
+| SKYSAT-C3 | SkySat-C3 (Planet) | 41774 | Optical |
+| ICEYE-X49 | ICEYE-X49 (ICEYE) | 62384 | Radar imaging |
+| UMBRA-07 | Umbra-07 (Umbra) | 58297 | Radar imaging |
+
+**Method.** Element sets come from [CelesTrak](https://celestrak.org) by catalogue number and are propagated with [Skyfield](https://rhodesmill.org/skyfield/) (SGP4) from the exercise start. A window exists when the satellite culminates above 30° elevation over a sector (25° for radar); optical passes also need the sun above 10° at the target; image quality drops one tier below 55° elevation. The windows are illustrative geometry. They say nothing about any operator's real tasking, availability or customers.
+
+**Validation.** Every element set is checked before it is stored: line format, both checksums, the expected catalogue number, a sane epoch, a plausible low-Earth orbit, and acceptance by the propagator. A new set replaces the stored one only if it passes and is not older, so a bad download never makes the data worse. Sets older than 14 days relative to the exercise start are flagged stale and that satellite falls back to labelled precomputed windows. Provenance (catalogue number, epoch, hash, source, fetch time) is written to the audit log at session start.
+
+**Keeping the data current.** Element sets are refreshed weekly, three ways, so whichever fits the deployment is enough:
+
+| Where | How |
+|---|---|
+| In the app | At start-up, if the stored sets were fetched more than seven days ago, a background refresh runs. Turn off with `ORBIT_AUTO_UPDATE=0` on an air-gapped host |
+| On GitHub | `.github/workflows/update-orbits.yml` runs every Monday, validates, runs the orbit tests and commits the refreshed `watchfloor/data/tle_cache.json` |
+| On a server | `deploy/update_orbits.sh` from cron: see `deploy/orbit-update.cron` |
+
+By hand:
+
+```bash
+.venv/bin/python -m watchfloor.orbits status            # what is held, its age, any problems (no network)
+.venv/bin/python -m watchfloor.orbits update            # fetch, validate, store, report
+.venv/bin/python -m watchfloor.orbits update --source spacetrack   # use Space-Track.org instead
+```
+
+**Space-Track (optional).** With a free [Space-Track.org](https://www.space-track.org) account, set `SPACETRACK_USER` and `SPACETRACK_PASSWORD`. The updater then uses Space-Track for anything CelesTrak could not supply and cross-checks the two catalogues: it propagates both element sets to the same instant and reports the distance between them. All satellites are requested in one call, as Space-Track's usage policy asks.
+
+## Verification
+
+```bash
+.venv/bin/python -m pytest -q                              # the full suite; no key or network needed
+.venv/bin/python -m watchfloor.evaluate                    # ten-vignette battery, scripted roles
+.venv/bin/python -m watchfloor.evaluate --llm              # the same battery against the configured model
+.venv/bin/python -m watchfloor demo --orbits cached        # terminal walkthrough with a scripted trainee
+.venv/bin/python -m watchfloor play --name "Your Name"     # play in the terminal
+```
+
+The tests cover the rules engine, the gates, the Red information firewall, determinism, audit-log tamper detection, the weather field and the risk models against their formulas, the requirement draw, every White Cell event, the scoring framework and the one-page export, the user interface played headlessly end to end, the orbit pipeline (including an independent check of pass times), the element-set updater against stand-in catalogues, and the live-model path over real HTTP against a stand-in endpoint. Tests always run with no model configured and against a frozen copy of the element sets, so they cannot spend money or change with the weekly refresh.
+
+## Repository layout
+
+```
+watchfloor/
+  engine.py        rules engine: phases, options, adjudication, evidence, gates
+  agents.py        model client, the three roles and their scripted stand-ins
+  tools.py         each role's toolbox and the bounded tool loop
+  session.py       one exercise: orchestration, persistence, audit
+  scoring.py       scoring framework, after-action review, alternatives
+  weather.py       the seeded cloud field and cloud-free line of sight
+  risk.py          engagement risk and laser dazzle, with their working
+  scenario.py      loading, validation, drawing an exercise from the requirement pool
+  report.py        the one-page outbrief (PDF and HTML)
+  doctrine.py      the Red commander: PLA doctrine model, estimate and rule-based choices
+  redview.py       the instructor's Red Cell view        tutorial.py   the first-turn guide
+  orbits.py        element sets, validation, weekly update, pass computation
+  config.py        environment and .env handling
+  guardrails.py    fictional-content checks and the network allow-list
+  app.py           Streamlit interface         cli.py   terminal interface
+  mapdata.py, boarddata.py, assetdata.py, charts.py, viz.py, uikit.py   view data
+  data/            scenario, coastline, stored element sets
+  web/             browser views (plain JavaScript, no libraries, no network requests)
+tests/             automated tests
+deploy/            start, supervise and orbit-update scripts
+docs/DESIGN.md     design notes: the map, the board, matching rules, evaluation
+```
+
+## Known limitations
+
+- **The models are transparent, their inputs are notional.** The weather, engagement and laser models are simple, stated and checkable, but the parameters fed to them (readiness, probability of kill, willingness to fire, a laser's base chance, envelope radii) are illustrative values from no operational source. A reviewer with better numbers should change them in `data/scenario_scs.json`.
+- **The scoring weights and bands are a design choice**, not a validated instrument. The criteria are from ICD 203 and joint doctrine; how many points each carries, and where "defensible" begins, should be tuned against real trainee runs.
+- **The threat laydown is notional.** Air-defence, laser and jamming sites are placed for the exercise on real coastline. That China fields several ground-based laser systems able to dazzle satellites is public assessment; these particular sites and their effects are invented.
+- **Red has no satellites of its own.** Red observes through its defended sectors, public orbits, aircraft it detects, traffic on a channel and UAS reconnaissance of airfields. Modelling Red's imaging satellites from public element sets is not in this release.
+- **The Red doctrine model is an abstraction.** Its principles follow open-source studies; the weights that turn them into choices are a design judgment, visible in the instructor view and in `doctrine.py`.
+- **Ship drawings.** Ship icons are side profiles drawn to scale from published dimensions and descriptions of the Type 055, 052D, 054B, 071 and 093; fittings are simplified and should be checked by someone who knows the hulls.
+- **The report is modelled on the imagery interpretation report, not copied from a current form.** Its paragraphs follow the joint IPIR and SUPIR and the ICD 203 and 206 standards as publicly described; an agency's working templates, serial numbering and classification markings are not reproduced.
+- **Platforms are real types, simplified.** Sensors and performance follow public fact sheets; numbers of aircraft, basing, turnaround times and survivability are simplified for training value. Full-motion video is grouped with still imagery by resolution, though it is rated on a separate scale (Video NIIRS), and NIIRS itself depends on more than ground sample distance.
+- **Terms.** The three levels (identify, classify, target) are this exercise's ladder; some communities order "classify" before "identify". The confidence scale is low / medium / high, where ICD 203 says "moderate".
+- **Radar identification is a rule, not a model.** Radar imagery identifies at medium confidence for requirements that ask only for identification; real performance depends on target, geometry and mode.
+- **Blue asks only about weaknesses the engine has a rule for.** The trainee's written rationale is recorded but not assessed.
+- **The rubric penalises over-confidence and avoidable silence, not under-confidence.**
+- **The map replay illustrates the engine's rulings.** Sortie routes are straight lines at a nominal speed, and the moment of an engagement within a turn is chosen for the animation; only the result comes from the engine.
+- **The briefing is text only.** Its wording changed in this release and the recorded voice clips were removed rather than left out of step with the screen.
+- **One browser tab per session.** Two tabs on the same session code will fork the saved log.
+- **Browsers.** This release was checked in Chromium; earlier builds were also checked in Firefox and WebKit. Not checked on touch screens.
+- **Dependencies.** Tested with the versions in `requirements.txt`; the Streamlit range is capped at the tested release. The PDF export needs `reportlab` (the printable HTML page does not).
+
+## Security and data handling
+
+- Scenario content must be tagged unclassified and fictional or the engine refuses to load it (`guardrails.py`).
+- Outbound requests go only to the allow-listed model endpoint and to the orbit catalogues. The browser views make no network requests.
+- Secrets are read from the environment or `.env`, which is git-ignored. A key entered in the app stays in that browser session's memory and is never written to disk or to the log. Saved exercises and logs are written under `runs/`, also git-ignored.
+- Do not enter classified or operational information. The trainee's free-text inputs are screened and are sent to the configured model as data.

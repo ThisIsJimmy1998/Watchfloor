@@ -1,0 +1,32 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden}#root{width:100%}</style>
+</head><body>
+<div id="root"></div>
+<script src="geo.js"></script>
+<script src="tacmap.js"></script>
+<script src="briefing.js"></script>
+<script src="pirboard.js"></script>
+<script src="assetinfo.js"></script>
+<script src="sync.js"></script>
+<script>
+// Streamlit component bootstrap (no build step, no external requests).
+// Python sends {payload:{view:"tacmap"|"briefing", ...}}; the matching view renders into #root.
+(function () {
+  var CA = window.CA = window.CA || {}; CA.views = CA.views || {};
+  function post(type, data) { window.parent.postMessage(Object.assign({isStreamlitMessage: true, type: type}, data || {}), "*"); }
+  var api = {
+    setValue: function (v) { post("streamlit:setComponentValue", {value: v, dataType: "json"}); },
+    setHeight: function (h) { post("streamlit:setFrameHeight", {height: Math.ceil(h)}); }
+  };
+  window.addEventListener("message", function (ev) {
+    var d = ev.data; if (!d || d.type !== "streamlit:render") return;
+    var p = (d.args || {}).payload || {}; var v = CA.views[p.view];
+    var root = document.getElementById("root");
+    if (!v) { root.textContent = "Unknown view: " + p.view; api.setHeight(40); return; }
+    v.render(root, p, api);
+  });
+  post("streamlit:componentReady", {apiVersion: 1});
+})();
+</script>
+</body></html>
