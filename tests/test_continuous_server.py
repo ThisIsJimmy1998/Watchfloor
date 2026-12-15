@@ -9,25 +9,30 @@ from http.cookies import SimpleCookie
 import pytest
 
 from watchfloor import continuous_server as server
-from watchfloor.continuous import validate_ledger
+from watchfloor.continuous import VERSION
 
 
 @pytest.fixture
 def world():
+    """The least a saved exercise must carry: the server holds the compiled exercise and the playback
+    checkpoint, never the analyst's decisions, which stay in the browser."""
     return {"view": "continuous", "id": "test-world", "seed": 42, "epoch": "2026-12-14T00:00:00Z",
-            "duration": 86400, "assets": [{"id": "B-RF", "name": "Fictional observer", "kind": "aircraft",
-            "side": "blue", "sensor": "RF", "sensor_range_km": 180,
-            "route": [{"t": 0, "lat": 15, "lon": 115, "alt": 12},
-                      {"t": 86400, "lat": 15, "lon": 115, "alt": 12}]}],
-            "satellites": [], "events": [], "weather": [], "commands": [], "collections": [],
-            "pirs": [{"id": "PIR-1", "title": "Fictional requirement", "question": "What changed?",
-                      "priority": 1, "lat": 15, "lon": 115, "issued": 0, "deadline": 86400}],
-            "meta": {"ledger_root": "0" * 64, "ledger_hash": "0" * 64, "committed_time": 0,
-                     "playback_time": 0, "playback_high_water": 0}}
+            "duration": 86400, "label": "Operation CORAL SENTRY",
+            "assets": [{"id": "MQ9-1", "name": "MQ-9A 01", "kind": "aircraft", "side": "blue",
+                        "route": [{"t": 0, "lat": 15, "lon": 120, "alt": 0}, {"t": 86400, "lat": 15, "lon": 120, "alt": 0}]}],
+            "satellites": [{"id": "SAT-1", "name": "Satellite", "kind": "satellite", "side": "blue", "sensor": "EO",
+                            "route": [{"t": 0, "lat": 0, "lon": 110, "alt": 500}, {"t": 86400, "lat": 0, "lon": 110, "alt": 500}]}],
+            "sectors": {"A": {"id": "A", "name": "Sector", "lat": 15, "lon": 115}},
+            "threats": [{"id": "SAM-1", "name": "Battery", "lat": 15, "lon": 115, "range_km": 200}],
+            "weather": {"pattern": "clear", "box": {"lat": [4.5, 25.5], "lon": [104.5, 127.5]}},
+            "pirs": [{"id": "PIR-1", "key": "SAG", "title": "Fictional requirement", "question": "What changed?",
+                      "priority": 1, "sector": "A", "lat": 15, "lon": 115, "issued": 0, "deadline": 43200}],
+            "meta": {"version": VERSION, "load": "standard", "committed_time": 0, "playback_time": 0,
+                     "playback_high_water": 0}}
 
 
-def collect(t=1000, nonce="one"):
-    return {"type": "collection", "t": t, "asset": "B-RF", "pir": "PIR-1", "nonce": nonce}
+def tick(t=1000):
+    return {"type": "checkpoint", "t": t}
 
 
 def request(app, method="GET", path="/api/world", *, payload=None, raw=None, cookie=None, headers=None):
@@ -99,45 +104,26 @@ def test_cookie_is_opaque_and_sessions_are_isolated(app):
     assert len(list(app.store.data_dir.glob("*.json"))) == 2
 
 
-def test_collection_is_authoritative_and_rejections_do_not_change_session(app):
-    cookie = cookie_from(request(app)[1])
-    status, _, world = request(app, "POST", "/api/command", payload=collect(), cookie=cookie)
-    assert status == 200 and len(world["collections"]) == 1 and validate_ledger(world)
-    before = copy.deepcopy(world)
-    status, _, error = request(app, "POST", "/api/command", payload=collect(), cookie=cookie)
-    assert status == 400 and "Duplicate" in error["error"]
-    assert request(app, cookie=cookie)[2] == before
-    assert world["meta"]["playback_time"] == world["meta"]["playback_high_water"] == 1000
-
-
 def test_checkpoint_high_water_cannot_be_rewound(world):
     a = server.handle_command(world, {"type": "checkpoint", "t": 5000, "rate": -120, "play": True})
     b = server.handle_command(a, {"type": "checkpoint", "t": 2000, "high_water": 100})
     assert b["meta"]["playback_time"] == 2000 and b["meta"]["playback_high_water"] == 5000
     assert b["meta"]["playback_rate"] == -120 and b["meta"]["playback_playing"] is True
     assert world["meta"]["playback_high_water"] == 0
-    with pytest.raises(ValueError, match="read-only"):
-        server.handle_command(b, collect(t=2000))
-    with pytest.raises(ValueError, match="read-only"):
-        server.handle_command(world, {**collect(t=2000), "high_water": 5000})
-    assert server.handle_command(b, collect(t=5000))["meta"]["playback_high_water"] == 5000
+    assert server.handle_command(b, tick(6000))["meta"]["playback_high_water"] == 6000
 
 
-def test_collection_options_do_not_disclose_evidence(world):
-    result = server.handle_command(world, {"type": "collection_options", "t": 1000, "pir": "PIR-1"})
-    options = result["meta"]["collection_options"]
-    assert options["pir"] == "PIR-1" and options["t"] == 1000
-    assert options["options"] == [{"asset": "B-RF", "available": True}]
-    assert not result["collections"] and not result["commands"]
-    past = server.handle_command(result, {"type": "collection_options", "t": 500, "pir": "PIR-1"})
-    assert not past["meta"]["collection_options"]["options"][0]["available"]
-    assert "read-only" in past["meta"]["collection_options"]["options"][0]["reason"]
+def test_the_server_adjudicates_nothing_the_browser_decides(world):
+    """Tasking, imagery and reports are the browser's record. The server refuses them outright."""
+    for kind in ("collection", "collection_options", "order", "report", "shot"):
+        with pytest.raises(ValueError, match="Unknown"):
+            server.handle_command(world, {"type": kind, "t": 1000, "asset": "MQ9-1", "pir": "PIR-1"})
 
 
 def test_restart_restores_world_and_playback_checkpoint(tmp_path, world):
     first = server.SessionStore(tmp_path, world_factory=lambda: copy.deepcopy(world))
     with first.acquire(None) as (sid, session, created):
-        update = server.handle_command(session.world, collect())
+        update = server.handle_command(session.world, tick())
         update = server.handle_command(update, {"type": "checkpoint", "t": 1600, "high_water": 2000,
                                                "rate": 120, "play": False})
         first.commit(sid, session, update)
@@ -145,12 +131,11 @@ def test_restart_restores_world_and_playback_checkpoint(tmp_path, world):
     with second.acquire(sid) as (_, restored, created):
         assert not created and restored.world == update
         assert restored.world["meta"]["playback_high_water"] == 2000
-        assert validate_ledger(restored.world)
 
 
 def test_new_watch_keys_are_distinct_and_survive_restart(tmp_path, world, monkeypatch):
     store = server.SessionStore(tmp_path, world_factory=lambda: world)
-    monkeypatch.setattr(server, "build_world", lambda seed: world)
+    monkeypatch.setattr(server, "build_world", lambda seed, load="standard": copy.deepcopy(world))
     with store.acquire(None) as (sid, first, _):
         first_id = server.browser_world(first.world)["id"]
         assert sid not in first_id
@@ -163,15 +148,13 @@ def test_new_watch_keys_are_distinct_and_survive_restart(tmp_path, world, monkey
     assert "watch_id" not in world["meta"]
     assert server.browser_world(world)["id"] == world["id"]
     assert updated["id"] == world["id"]
-    assert updated["meta"]["ledger_root"] == world["meta"]["ledger_root"]
     with server.SessionStore(tmp_path).acquire(sid) as (_, restored, created):
         assert not created
         assert server.browser_world(restored.world)["id"] == reset_id
-        assert validate_ledger(restored.world)
 
 
 def test_old_tab_cannot_overwrite_clock_after_reset(app, world, monkeypatch):
-    monkeypatch.setattr(server, "build_world", lambda seed: world)
+    monkeypatch.setattr(server, "build_world", lambda seed, load="standard": copy.deepcopy(world))
     _, headers, old = request(app)
     cookie = cookie_from(headers)
     def send(command):
@@ -204,8 +187,9 @@ def test_reset_changes_only_requesting_session(app, world, monkeypatch):
     cookie = cookie_from(request(app)[1])
     other_cookie = cookie_from(request(app)[1])
     other_before = request(app, cookie=other_cookie)[2]
-    def fresh(seed=42):
+    def fresh(seed=42, load="standard"):
         out = copy.deepcopy(world)
+        out["meta"]["load"] = load
         out.update(seed=seed, id=f"test-{seed}")
         return out
     monkeypatch.setattr(server, "build_world", fresh)
@@ -214,17 +198,13 @@ def test_reset_changes_only_requesting_session(app, world, monkeypatch):
     assert request(app, cookie=other_cookie)[2] == other_before
     assert len(list(app.store.data_dir.glob("*.json"))) == 2
     assert request(app, "POST", "/api/command", payload={"type": "reset", "seed": True}, cookie=cookie)[0] == 400
+    heavy = request(app, "POST", "/api/command", payload={"type": "reset", "seed": 7, "load": "heavy"}, cookie=cookie)
+    assert heavy[0] == 200 and heavy[2]["meta"]["load"] == "heavy"
+    assert request(app, "POST", "/api/command", payload={"type": "reset", "load": "extreme"}, cookie=cookie)[0] == 400
 
 
 def test_concurrent_commands_serialize_per_session(app):
     cookie = cookie_from(request(app)[1])
-    def commit(_):
-        return request(app, "POST", "/api/command", payload=collect(), cookie=cookie)[0]
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        statuses = list(pool.map(commit, range(2)))
-    assert sorted(statuses) == [200, 400]
-    final = request(app, cookie=cookie)[2]
-    assert len(final["collections"]) == 1 and validate_ledger(final)
     def checkpoint(t):
         return request(app, "POST", "/api/command", payload={"type": "checkpoint", "t": t}, cookie=cookie)[0]
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -331,14 +311,26 @@ def test_restore_legacy_playback_preferences_preserves_cursor(world, tmp_path, r
     assert "playback_playing" not in meta and "briefed" not in meta
 
 
-@pytest.mark.parametrize("field, rows", [
-    ("events", [{}]), ("commands", [None]), ("collections", [None]),
-    ("events", {}), ("commands", {}), ("collections", {}),
-])
-def test_malformed_saved_ledger_fails_cleanly(world, tmp_path, field, rows):
-    world[field] = rows
-    assert not validate_ledger(world)
+
+
+def test_a_save_from_an_earlier_edition_is_refused_and_replaced(tmp_path, world):
+    old = copy.deepcopy(world)
+    old["meta"]["version"] = "coral-horizon"
+    path = tmp_path / "old.json"
+    server.save_world(old, path)
+    with pytest.raises(ValueError, match="earlier edition"):
+        server.load_world(path)
+    store = server.SessionStore(tmp_path / "saves", world_factory=lambda: copy.deepcopy(world))
+    with store.acquire(None) as (sid, session, _):
+        store.commit(sid, session, old)
+    with server.SessionStore(tmp_path / "saves", world_factory=lambda: copy.deepcopy(world)).acquire(sid) as (_, fresh, created):
+        assert fresh.world["meta"]["version"] == VERSION
+
+
+@pytest.mark.parametrize("field", ["pirs", "assets", "satellites", "sectors", "threats", "weather"])
+def test_an_incomplete_save_fails_cleanly(world, tmp_path, field):
+    world[field] = [] if isinstance(world[field], list) else {}
     path = tmp_path / "damaged.json"
     server.save_world(world, path)
-    with pytest.raises(ValueError, match="integrity"):
+    with pytest.raises(ValueError):
         server.load_world(path)

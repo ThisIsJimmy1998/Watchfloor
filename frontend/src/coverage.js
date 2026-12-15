@@ -1,8 +1,20 @@
-import {interruptionsAtTime} from './interruptions.js';
-import {isParked,isReturning} from './autopilot.js';
 import * as THREE from 'three';
 import { positionAt } from './timeline.js';
-import { rangeFor } from './visibility.js';
+
+// The ground a collector can image from where it is: a satellite's access circle at its minimum
+// elevation, an aircraft's sensor reach on the profile it is flying.
+export function rangeFor(asset, world) {
+  if (asset.kind === 'satellite') {
+    const e = (world?.meta?.rules?.satellite_min_elevation?.[asset.sensor] ?? 25) * Math.PI / 180, h = asset.route?.[0]?.alt || 550;
+    return 6371.0088 * (Math.acos(6371.0088 / (6371.0088 + h) * Math.cos(e)) - e);
+  }
+  if (!asset.profiles) return 0;
+  const p = asset.profiles[asset.profileAt?.(0) || Object.keys(asset.profiles)[0]];
+  return p.range_km || p.ref_km * 1.7;
+}
+const isParked = (asset, t) => !!asset.groundAt?.(t);
+const isReturning = () => false;
+const interruptionsAtTime = (world, t) => new Set((world.assets || []).filter(a => a.lostAt != null && t >= a.lostAt).map(a => a.id));
 
 // Draw only the narrow band around each fictional game radius. All bands share
 // one draw call. The centre and tangent axes come from the instance transform.
@@ -39,7 +51,7 @@ void main() {
 }`;
 
 export function createCoverage(scene, assets, geodeticPosition) {
-  const collectors = assets.filter(asset => asset.route?.length && rangeFor(asset) > 0);
+  const collectors = assets.filter(asset => asset.side === 'blue' && asset.route?.length && rangeFor(asset) > 0);
   if (!collectors.length) return () => {};
 
   const rings = new THREE.InstancedMesh(
@@ -67,7 +79,8 @@ export function createCoverage(scene, assets, geodeticPosition) {
       }
       const { lat, lon } = positionAt(asset.route, t);
       geodeticPosition(lat, lon, 2, centre);
-      const radius = centre.length() * Math.sin(rangeFor(asset) / 6371.0088);
+      const reach = asset.profiles ? (asset.profiles[asset.profileAt?.(t)] || Object.values(asset.profiles)[0]) : null;
+      const radius = centre.length() * Math.sin((reach ? reach.range_km || reach.ref_km * 1.7 : rangeFor(asset, world)) / 6371.0088);
       geodeticPosition(0, lon + 90, 0, east).setLength(radius);
       north.crossVectors(centre, east).setLength(radius);
       transform.makeBasis(east, north, centre).setPosition(centre);

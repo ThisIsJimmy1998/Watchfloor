@@ -31,63 +31,22 @@ def _open_trainer():
 
 
 def _player_ledger(world: dict) -> dict:
-    """Build public entries through the saved cursor, even during rewind."""
+    """The public record through the saved cursor: the requirements issued and due.
+
+    The player's imagery, reports and score stay in the browser that played the watch; export the
+    outbrief from Review there. This file never carries the hidden ground truth or Red's decisions.
+    """
     cursor = world["meta"].get("playback_time", 0)
-    blue = {a["id"] for group in ("assets", "satellites") for a in world[group]
-            if a.get("side") == "blue"}
-    issued = {p["id"]: p for p in world["pirs"] if p["issued"] <= cursor}
     entries = []
-    for pid, pir in issued.items():
-        entries.append({"t": pir["issued"], "kind": "pir_issued", "pir": pid, "title": pir["title"]})
+    for pir in world["pirs"]:
+        if pir["issued"] > cursor:
+            continue
+        entries.append({"t": pir["issued"], "kind": "pir_issued", "pir": pir["id"], "title": pir["title"],
+                        "question": pir["question"], "priority": pir["priority"], "ltiov": pir["deadline"]})
         if pir["deadline"] <= cursor:
-            entries.append({"t": pir["deadline"], "kind": "pir_deadline", "pir": pid})
-
-    # Desk responses can repeat hidden decisions in their title, recovery,
-    # details and effect reasons. Describe only the public change and subject.
-    notices = {}
-    for event in world["events"]:
-        if event["t"] > cursor or event.get("side") != "white":
-            continue
-        if event["kind"] == "white_inject":
-            if event.get("asset") and event["asset"] not in blue:
-                continue
-            subject = {}
-            if event.get("pir") in issued:
-                subject["pir"] = event["pir"]
-            if event.get("asset") in blue:
-                subject["asset"] = event["asset"]
-            changes = []
-            for effect in event.get("effects", []):
-                target = effect.get("target", {}).get("asset")
-                if target and target not in blue:
-                    continue
-                if effect["type"] in ("availability", "sensor_quality", "confidence", "priority", "classification"):
-                    changes.append(effect["type"])
-            if not changes:
-                continue
-            subject["changes"] = changes
-            notices[event["id"]] = subject
-        elif event["kind"] == "white_recovery" and event.get("recovers") in notices:
-            subject = notices[event["recovers"]]
-        else:
-            continue
-        entries.append({"t": event["t"], "kind": event["kind"], **subject})
-
-    # Reconstruct task and delivery entries independently of precomputed
-    # result events. Never copy the job, its explanation or its effects.
-    for job in world["collections"]:
-        if job["t"] > cursor or job["asset"] not in blue or job["pir"] not in issued:
-            continue
-        task = {"asset": job["asset"], "pir": job["pir"]}
-        entries.append({"t": job["t"], "kind": "collection_queued", **task})
-        if job["completed_at"] <= cursor:
-            result = job["result"]
-            entries.append({"t": job["completed_at"], "kind": "collection_result", **task,
-                            "sensor": result.get("sensor"), "confidence": result["confidence"],
-                            "supports_requirement": result.get("supports_requirement")})
-
-    return {"format": "watchfloor-player-ledger-v1", "epoch": world["epoch"], "through_seconds": cursor,
-            "events": sorted(entries, key=lambda entry: entry["t"])}
+            entries.append({"t": pir["deadline"], "kind": "pir_deadline", "pir": pir["id"]})
+    return {"format": "watchfloor-player-ledger-v2", "epoch": world["epoch"], "seed": world["seed"],
+            "through_seconds": cursor, "events": sorted(entries, key=lambda entry: entry["t"])}
 
 
 def run():
@@ -136,17 +95,21 @@ def run():
         try:
             save_world(world, path)
         except (ValueError, OSError):
-            st.warning("This exercise is open in memory, but saving is unavailable. Collection changes cannot be committed until saving is restored.")
+            st.warning("This exercise is open in memory, but saving is unavailable. The playback position will not survive a reload until saving is restored.")
     world = st.session_state.continuous_world
     with st.sidebar:
         st.caption("WATCHFLOOR · CONTINUOUS OPERATIONS")
-        st.write("One 24-hour exercise. Public orbital geometry. Fictional forces and weather.")
+        st.write("Operation CORAL SENTRY: one 24-hour watch. Real orbital geometry. Invented crisis, forces and weather.")
         seed = st.number_input("Exercise seed", value=int(world["seed"]), min_value=-2147483648,
                                max_value=2147483647, key=f"continuous_seed_{sid}")
+        heavy = st.toggle("Heavy requirement load (triage)", value=world["meta"].get("load") == "heavy",
+                          key=f"continuous_load_{sid}",
+                          help="Four requirements at the start and four more during the watch: more than the collectors can cover well.")
         if st.button("Start a new continuous exercise", use_container_width=True):
             new_sid = secrets.token_urlsafe(32)
             try:
-                new_world = handle_command(world, {"type": "reset", "seed": int(seed)})
+                new_world = handle_command(world, {"type": "reset", "seed": int(seed),
+                                                   "load": "heavy" if heavy else "standard"})
                 save_world(new_world, _save_path(new_sid))
             except (ValueError, OSError) as exc:
                 st.error(f"The new exercise could not be saved: {exc}")
@@ -156,10 +119,10 @@ def run():
                 st.session_state.pop("continuous_command", None)
                 st.query_params["live"] = new_sid
                 st.rerun()
-        st.caption("The continuous mode uses labelled scripted policies. The trainer retains the live model connections and scored reporting workflow.")
+        st.caption("Red is a rule-based commander and the White Cell a seeded event draw; no model key is needed. The turn trainer retains the live model roles.")
         st.download_button("Export player ledger", data=json.dumps(_player_ledger(world), indent=2),
                            file_name="watchfloor-player-ledger.json", mime="application/json", use_container_width=True,
-                           help="Includes player events through the latest playback checkpoint.")
+                           help="Requirements issued and due through the latest playback checkpoint. Export imagery, reports and the score from Review in the game.")
     value = viz._comp()(payload=browser_world(world), key=f"continuous_{sid}", default=None)
     token = (sid, hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest())
     if isinstance(value, dict) and token != st.session_state.get("continuous_command"):

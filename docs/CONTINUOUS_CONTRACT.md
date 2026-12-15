@@ -1,53 +1,68 @@
-# Continuous operations integration contract
+# The exercise the server hands the browser
 
-The new default experience is a continuous, fictional 24-hour exercise. The existing
-turn trainer remains available for saved sessions. Python owns scenario facts and
-the event ledger; the browser interpolates and presents the immutable timeline.
+`watchfloor.continuous.build_world(seed, epoch=None, load="standard")` compiles
+one exercise. The local server (`GET /api/world`), the Streamlit host and the
+standalone file all hand the same object to
+`CA.views.continuous.render(root, world, api)`. The browser plays the watch
+from it; the server never adjudicates.
 
-## Payload (view: continuous)
+## Payload (`view: "continuous"`)
 
-- `id`, `seed`, `epoch` (ISO UTC), `duration` (86400 seconds), `label`.
-- `assets`: `{id,name,kind,side,description,sensor?,route:[{t,lat,lon,alt}],color?}`.
-  `kind` is ship, aircraft, transport, satellite, ground, or logistics; `side` is red,
-  blue, or neutral. Positions use degrees and altitude in kilometres. Routes span
-  the full timeline and are ordered by time. Fictional movement is labelled.
-- `satellites`: `{id,name,kind:'satellite',side:'blue',sensor,route,provenance}`.
-  Provenance includes NORAD catalogue number, element epoch, age days, source,
-  status and fingerprint. Only validated SGP4 samples may appear here.
-- `events`: `{id,t,kind,side,title,detail,asset?,pir?,severity?,end?,effects?}`;
-  deterministic, sorted, unique IDs. No browser-generated adjudication.
-- `pirs`: `{id,title,question,priority,lat,lon,issued,deadline,category}`.
-- `weather`: `{id,name,lat,lon,radius_km,intensity,alt,velocity_lon,velocity_lat}`;
-  synthetic systems positioned from t=0 using velocity in degrees/hour.
-- `briefing`: `{title,subtitle,chapters:[{eyebrow,title,body}]}`.
-- `meta`: provenance, assumptions, agent status, metrics.
-- `collections`: optional immutable collection jobs/results.
+| Field | Contents |
+| --- | --- |
+| `id`, `seed`, `epoch`, `duration`, `label` | Identity of the exercise. `duration` is 86,400 s. `epoch` is the UTC start of the exercise day |
+| `sectors` | Fiery Cross Reef, Scarborough Shoal, Yulin, Bashi Channel: position, defended ring, willingness to fire |
+| `bases` | Airfields the aircraft fly from |
+| `pirs` | Requirements: `id`, `key`, `question`, `priority`, `sector`, target `lat`/`lon`/`extent_m`, `issued` and `deadline` in seconds, `min_res`, `level`, and the hidden `variant`, `reading`, `truth`, `finding` |
+| `assets` | Five aircraft: `profiles` (sensor mode, ground sample distance, reach), `speed_kmh`, `cruise_alt_km`, `home`, `holding`, turnaround, susceptibility, and a starting `route` |
+| `satellites` | Eight satellites: `sensor`, nadir `gsd`, `national`, vendor `bump_risk`, element `provenance`, and a `route` sampled every 60 s |
+| `threats`, `asat`, `event_systems` | Air defences; laser and jammer sites; the systems Red can add |
+| `weather` | The seeded cloud field: pattern, flow, systems, noise seed, and the `box` it is drawn in |
+| `white_events` | The White Cell's drawn events by period, with seeded candidate targets |
+| `comms` | Reporting channels, their delays and the ways each can fail |
+| `doctrine` | The Red commander's principles, stages, moves and sources |
+| `narratives`, `briefing` | Text for outcomes, and the three briefing speakers |
+| `meta` | `version`, `load`, period length, Red's budget, escalations, rules (minimum elevations, minimum sun), assumptions, orbit provenance, and the saved clock: `briefed`, `playback_time`, `playback_high_water`, `playback_rate` |
 
-`watchfloor.continuous.build_world(seed=42, epoch=None) -> dict` constructs payload.
-`snapshot(world,t) -> dict` reconstructs state; `issue_collection(world,command) -> dict`
-validates a fictional task and returns a new world. Commands carry `t`, `asset`,
-`pir`, `nonce`. Rewind is read-only: commands are allowed only at latest committed
-time; reject attempts to overwrite past outcomes. Browser progress alone is not a
-server mutation. Agent outputs and collection outcomes must be repeatable.
+The payload includes the ground truth. The interface withholds it until the
+outbrief. That is a rule of the game and not access control.
 
-## Renderer contract
+## Commands (`api.setValue`)
 
-`frontend/src/world.js` exports `createWorld(container, payload, callbacks)` returning:
-`{update(t, options), resize(), setView(name), focus(assetId), destroy(), diagnostics()}`.
-`options` includes `weather`, `orbits`, `labels`, `trails`, `cinematic`, `quality`.
-`callbacks.onSelect(id)` handles selection; `callbacks.onStatus(text)` handles loading
-or WebGL errors. Named views: theatre, globe, orbital, surface. Renderer owns its
-canvas and pointer input; main.js owns the RAF, simulation clock and interface.
-Root owns npm dependencies and build; renderer uses local `three` imports.
+| Command | Effect |
+| --- | --- |
+| `{type: "continuous_briefed"}` | Records that the briefing has been seen |
+| `{type: "checkpoint", t, high_water, rate, playing}` | Saves the clock. The high-water mark never moves back |
+| `{type: "reset", seed, load}` | Compiles a new exercise. `load` is `standard` or `heavy` |
 
-## Ownership and acceptance
+Any other command is refused. Orders to aircraft, exposures, worksheets and
+reports are not commands: they are the browser's record.
 
-- World renderer: world.js and asset geometry helpers; realistic Earth texture,
-  lighting, atmosphere, clouds, day/night, trails, picking, camera transitions.
-- Engine: continuous.py, continuous orbit export, tests/test_continuous.py.
-- Red/White: continuous_agents.py, data/continuous_scenario.json, agent tests.
-- Integration: main.js, styles, build, app routing, briefing, documentation, CI.
+## The browser's record
 
-Every implementation must work without a model key. Scripted roles are labelled;
-fictional entities must not be represented as observed real-world deployments.
-All assets and dependencies ship locally; runtime CDN calls are unnecessary.
+`frontend/src/game.js` keeps one log for each exercise in `localStorage`
+(`watchfloor.sentry.v1.[id, seed, epoch]`): `orders`, `shots`, `reports`,
+`escalations`. `simulate(world, log)` replays the day from it. The pixels of
+each exposure are kept in IndexedDB (`watchfloor.imagery`) by shot id; if the
+browser refuses storage they last for the session.
+
+A save whose `meta.version` is not the current `VERSION` is refused and a new
+watch is started. Change `VERSION` in `watchfloor/continuous.py` whenever the
+payload's meaning changes.
+
+## Hosts
+
+| Host | `api.local` | `api.fixed` | New exercise |
+| --- | --- | --- | --- |
+| `continuous_server.py` | true | absent | any seed, either load |
+| Streamlit (`continuous_app.py`) | absent | absent | from the sidebar |
+| Standalone file (`frontend/offline.js`) | true | true | replays the one exercise in the file |
+
+## Test hooks
+
+`window.CA.test` exposes `state()`, `game()`, `world()`, `seek(t)`, `play()`,
+`pause()`, `setRate(r)`, `setView(name)`, `tab(name)`, `select(id)`, `skip()`,
+`hold({passes, events})`, `openCamera(collector, pir)`,
+`openRequirement(pir)`, `openExploit(shot)`, `openReport(pir)` and
+`showOutbrief()`. `frontend/tests/browser.mjs` uses them to reach a pass
+without waiting for it.

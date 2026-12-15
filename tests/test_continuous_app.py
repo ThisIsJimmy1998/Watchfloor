@@ -16,12 +16,19 @@ APP = str(Path(__file__).resolve().parents[1] / "watchfloor" / "app.py")
 REAL_COMPONENT = viz._comp
 
 
-def _world(seed=42):
+def _world(seed=42, load="standard"):
+    route = [{"t": 0, "lat": 15, "lon": 120, "alt": 0}, {"t": 86400, "lat": 15, "lon": 120, "alt": 0}]
     return {"id": f"continuous-test-{seed}", "view": "continuous", "seed": seed,
-            "epoch": "2026-12-14T00:00:00Z", "duration": 86400, "assets": [], "satellites": [],
-            "events": [], "pirs": [], "weather": [], "collections": [], "commands": [],
-            "briefing": {"title": "Test exercise", "chapters": []},
-            "meta": {"ledger_root": "0" * 64, "ledger_hash": "0" * 64, "committed_time": 0,
+            "epoch": "2026-12-14T00:00:00Z", "duration": 86400,
+            "assets": [{"id": "MQ9-1", "name": "MQ-9A 01", "kind": "aircraft", "side": "blue", "route": route}],
+            "satellites": [{"id": "SAT-1", "name": "Satellite", "kind": "satellite", "side": "blue", "route": route}],
+            "sectors": {"A": {"id": "A", "name": "Sector", "lat": 15, "lon": 115}},
+            "threats": [{"id": "SAM-1", "name": "Battery", "lat": 15, "lon": 115, "range_km": 200}],
+            "weather": {"pattern": "clear"},
+            "pirs": [{"id": "PIR-1", "title": "Requirement", "question": "What changed?", "priority": 1,
+                      "sector": "A", "lat": 15, "lon": 115, "issued": 0, "deadline": 43200, "truth": "hidden"}],
+            "briefing": {"title": "Test exercise", "speakers": []},
+            "meta": {"version": continuous_server.VERSION, "load": load, "committed_time": 0,
                      "playback_time": 0, "playback_high_water": 0}}
 
 

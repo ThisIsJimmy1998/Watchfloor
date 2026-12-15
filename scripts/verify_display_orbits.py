@@ -1,4 +1,4 @@
-"""Offline QA for the eight background animations in the pinned photo replay.
+"""Offline QA for the eight satellite tracks in the pinned orbit replay.
 
 Only aggregate rounding errors leave this check. A different snapshot requires
 a deliberate review of the fixture before the replay can be verified.

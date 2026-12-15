@@ -37,7 +37,7 @@ def web(tmp_path, monkeypatch):
     monkeypatch.setattr(standalone, 'WEB', web)
     monkeypatch.setattr(standalone, 'ROOT', root)
     monkeypatch.setattr(standalone, 'build_world',
-                        lambda seed: {'satellites': [], 'label': '</script>', 'seed': seed})
+                        lambda seed, load='standard': {'satellites': [], 'pirs': [], 'label': '</script>', 'seed': seed})
     return web
 
 
@@ -58,7 +58,7 @@ def test_export_is_self_contained_and_repeatable(web, tmp_path):
     assert len(scripts) == len(re.findall(r'</script>', html, re.I)) == 4
     assert r'<\/SCRIPT>' in scripts[2]
     world = json.loads(scripts[3].split(';', 1)[0].removeprefix('const exercise='))
-    assert world == {'satellites': [], 'label': '</script>', 'seed': 19}
+    assert world == {'satellites': [], 'pirs': [], 'label': '</script>', 'seed': 19}
     assets = json.loads(scripts[1].removeprefix('window.CA_EMBEDDED=').removesuffix(';'))
     assert list(assets) == sorted(p.name for p in (web / 'assets').iterdir() if p.suffix != '.md')
     for name, uri in assets.items():

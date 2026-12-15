@@ -102,24 +102,3 @@ export function positionAt(route, t) {
 export function eventsAt(events, t, {active = false} = {}) {
   return (events || []).filter(e => e.t <= t && (!active || e.end == null || t < e.end));
 }
-export function visiblePirs(pirs, t) { return (pirs || []).filter(p => (p.issued || 0) <= t); }
-import {acceptsMode} from './photo-modes.js';
-export function pirsAt(world,t) {
-  const assets=[...(world.assets||[]),...(world.satellites||[])];
-  return visiblePirs(world.pirs,t).map(p=>{
-    const jobs=(world.collections||[]).filter(j=>j.pir===p.id&&j.t<=t);
-    const delivered=jobs.filter(j=>j.completed_at<=t), pending=jobs.some(j=>j.completed_at>t);
-    const accepted=p.evidence_requirements?.accepted_sensors||({EO:['EO'],SAR:['EO','SAR'],RF:['RF']}[p.preferred_sensor]||['EO','SAR','RF']);
-    const required=p.evidence_requirements?.minimum_observations||1, threshold=p.evidence_requirements?.minimum_confidence??.6;
-    const qualifying=delivered.filter(j=>acceptsMode(accepted,j.result.sensor??assets.find(a=>a.id===j.asset)?.sensor)&&j.result.confidence>=threshold).length;
-    const status=qualifying>=required?'answered':t>=p.deadline?'expired':pending?'collecting':delivered.length?'partial':'active';
-    let priority=p.priority;
-    for(const event of world.events||[]){if(event.t>t)continue;for(const e of event.effects||[]){
-      if(e.type!=='priority'||t<(e.start??event.t)||t>=(e.end??event.end??world.duration))continue;
-      const target=e.target||{};if(target.asset||target.sensor||(target.pir&&target.pir!==p.id))continue;
-      if(target.region){const r=target.region,rad=Math.PI/180;const h=Math.sin((p.lat-r.lat)*rad/2)**2+Math.cos(p.lat*rad)*Math.cos(r.lat*rad)*Math.sin((p.lon-r.lon)*rad/2)**2;if(2*6371.0088*Math.asin(Math.sqrt(clamp(h,0,1)))>r.radius_km)continue;}
-      priority=e.operation==='set'?e.value:e.operation==='add'?priority+e.value:priority*e.value;
-    }}
-    return {...p,status,priority,confidence:Math.max(0,...delivered.map(j=>j.result.confidence)),evidence_count:delivered.length,qualifying_evidence_count:qualifying,answer_supported:qualifying>=required};
-  });
-}

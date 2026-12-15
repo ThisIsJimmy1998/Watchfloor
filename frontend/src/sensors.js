@@ -1,0 +1,147 @@
+// What each collector sees: when a satellite has access to a target, where an aircraft must be,
+// and how sharp the picture is. Resolution tiers and the levels of intelligence they support are
+// the turn trainer's: identify needs medium imagery, classify high, target very high; imaging
+// radar identifies and never classifies or targets.
+import {lookAngles, sunElevation} from './geo.js';
+import {positionAt} from './timeline.js';
+
+export const TIERS = ['low', 'medium', 'high', 'very_high'];
+export const LEVELS = ['none', 'detect', 'identify', 'classify', 'target'];
+export const TIER_TEXT = {low: 'low', medium: 'medium', high: 'high', very_high: 'very high'};
+export const tierRank = t => TIERS.indexOf(t);
+export const levelRank = l => LEVELS.indexOf(l);
+export function tierOf(gsd) {
+  return gsd < .4 ? 'very_high' : gsd <= 1 ? 'high' : gsd <= 2.5 ? 'medium' : 'low';
+}
+// National Imagery Interpretability Rating Scale estimate from ground sample distance.
+export function niirs(gsd) {
+  return Math.max(1, Math.min(8.5, 5 - 3.32 * Math.log10(gsd / .63)));
+}
+export const MODE_TEXT = {EO: 'Electro-optical', IR: 'Infrared', SAR: 'Synthetic aperture radar',
+  ISAR: 'Inverse synthetic aperture radar'};
+export const isRadar = mode => mode === 'SAR' || mode === 'ISAR';
+
+export function isSatellite(a) { return a?.kind === 'satellite' && a.side === 'blue' && !!a.route?.length; }
+export function isAircraft(a) { return a?.kind === 'aircraft' && a.side === 'blue' && !!a.profiles; }
+export function isCollector(a) { return isSatellite(a) || isAircraft(a); }
+export function collectors(world) { return [...world.assets.filter(isAircraft), ...world.satellites.filter(isSatellite)]; }
+export function findCollector(world, id) { return collectors(world).find(a => a.id === id); }
+
+const rules = world => world.meta.rules || {};
+const minElevation = (world, sat) => rules(world).satellite_min_elevation?.[sat.sensor] ?? 25;
+const epochOf = world => Date.parse(world.epoch);
+
+// A satellite's look at a target at time t, or the reason it has none.
+export function satelliteLook(world, sat, pir, t) {
+  const a = lookAngles(pir, positionAt(sat.route, t));
+  if (a.elevation < minElevation(world, sat)) return {ok: false, reason: 'below'};
+  const sun = sunElevation(pir.lat, pir.lon, epochOf(world) + t * 1000);
+  const mode = sat.sensor, sin = Math.sin(a.elevation * Math.PI / 180);
+  // an optical sensor loses sharpness off nadir: 30 cm straight down is about 75 cm at 30 degrees
+  const gsd = mode === 'EO' ? sat.gsd / sin ** 1.3 : sat.gsd;
+  const dark = mode === 'EO' && sun < (rules(world).eo_min_sun_degrees ?? 10);
+  return {ok: true, mode, gsd, tier: tierOf(gsd), ...a, sun, dark};
+}
+
+// Every interval in the day when the satellite is high enough over the target to image it.
+const passCache = new WeakMap();
+export function passesFor(world, sat, target) {
+  let bySat = passCache.get(sat.route);
+  if (!bySat) passCache.set(sat.route, bySat = new Map());
+  const key = target.lat + ',' + target.lon;
+  if (bySat.has(key)) return bySat.get(key);
+  const min = minElevation(world, sat), el = t => lookAngles(target, positionAt(sat.route, t)).elevation;
+  const edge = (lo, hi, rising) => {                      // bisect to the second
+    for (let i = 0; i < 8; i++) { const mid = (lo + hi) / 2; if ((el(mid) >= min) === rising) hi = mid; else lo = mid; }
+    return Math.round(hi);
+  };
+  const passes = [];
+  let open = null, best = null;
+  for (const p of sat.route) {
+    const e = lookAngles(target, p).elevation;
+    if (e >= min) {
+      if (!open) { open = {start: p.t > 0 ? edge(p.t - 60, p.t, true) : 0}; best = {t: p.t, e}; }
+      if (e > best.e) best = {t: p.t, e};
+    } else if (open) {
+      const end = edge(p.t, p.t - 60, false);
+      passes.push({sat: sat.id, start: open.start, end, tca: best.t, maxElevation: best.e});
+      open = null;
+    }
+  }
+  if (open) passes.push({sat: sat.id, start: open.start, end: world.duration, tca: best.t, maxElevation: best.e});
+  bySat.set(key, passes);
+  return passes;
+}
+
+// Passes over a requirement's target from every satellite, each with its sensor and daylight.
+export function accessList(world, pir, from = 0, to = world.duration) {
+  const out = [];
+  for (const sat of world.satellites.filter(isSatellite)) {
+    for (const pass of passesFor(world, sat, pir)) {
+      if (pass.end <= from || pass.start >= to) continue;
+      const look = satelliteLook(world, sat, pir, pass.tca);
+      out.push({...pass, mode: sat.sensor, national: !!sat.national, dark: !!look.dark, gsd: look.gsd, tier: look.tier});
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+// An aircraft's look at a target from where it is now, on the profile it is flying.
+export function aircraftLook(world, asset, at, profileName, pir, t) {
+  const profile = asset.profiles[profileName];
+  if (!profile || !(at.alt > .05)) return {ok: false, reason: 'ground'};
+  const a = lookAngles(pir, at);
+  // a radar or turret needs a little grazing angle: under one degree the target is in the sea clutter at the horizon
+  if (a.elevation < 1) return {ok: false, reason: 'horizon'};
+  const sun = sunElevation(pir.lat, pir.lon, epochOf(world) + t * 1000);
+  if (profile.mode === 'EO') {
+    if (a.slantKm > profile.ref_km * 1.7) return {ok: false, reason: 'range', ...a};
+    // the turret switches to infrared in the dark: a tier coarser
+    const night = sun < (rules(world).eo_min_sun_degrees ?? 10);
+    const gsd = (night ? profile.night_gsd : profile.gsd) * Math.max(.6, a.slantKm / profile.ref_km);
+    return {ok: true, mode: night ? profile.night_mode : 'EO', gsd, tier: tierOf(gsd), ...a, sun, dark: false};
+  }
+  if (a.slantKm > profile.range_km) return {ok: false, reason: 'range', ...a};
+  // the Triton's maritime radar images ships by their motion; it does nothing useful ashore
+  const gsd = profile.mode === 'ISAR' && !pir.isar_target ? profile.land_gsd : profile.gsd;
+  return {ok: true, mode: profile.mode, gsd, tier: tierOf(gsd), ...a, sun, dark: false};
+}
+
+const RES_FOR_LEVEL = {identify: 'medium', classify: 'high', target: 'very_high'};
+
+// The highest level of intelligence one image supports for one requirement. This is the hidden
+// rating of the evidence: it is never shown during the watch and is revealed in the outbrief.
+//   visible: share of the scene's evidence in frame and unobscured (0 to 1)
+export function supportOf(pir, shot) {
+  const none = {level: 'none', meets: false, readings: [], deceived: false, why: ''};
+  if (!shot || shot.bumped) return {...none, why: 'not collected'};
+  const fx = shot.fx || {};
+  if (shot.dark) return {...none, why: 'no daylight at the target'};
+  if ((fx.dazzle || 0) >= .5) return {...none, why: 'sensor dazzled'};
+  if ((fx.jam || 0) >= .5) return {...none, why: 'radar jammed'};
+  const visible = shot.visible ?? 0;
+  if (visible < .25) return {...none, why: 'target obscured or out of frame'};
+  const tier = tierOf(shot.gsd), radar = isRadar(shot.mode);
+  let level;
+  if (radar) {
+    const can = shot.mode === 'ISAR' ? pir.isar_identifies : pir.sar_identifies;
+    level = tierRank(tier) >= tierRank('medium') && (can || pir.level === 'identify' && shot.mode === 'SAR')
+      ? 'identify' : tierRank(tier) >= tierRank(pir.detect_res === 'medium' ? 'medium' : 'low') ? 'detect' : 'none';
+  } else {
+    level = 'none';
+    if (tierRank(tier) >= tierRank(pir.detect_res)) level = 'detect';
+    for (const [l, res] of Object.entries(RES_FOR_LEVEL)) if (tierRank(tier) >= tierRank(res)) level = l;
+    // infrared shows shape and heat, not markings or colour: one level below the same optical image
+    if (shot.mode === 'IR' && levelRank(level) > levelRank('identify')) level = LEVELS[levelRank(level) - 1];
+  }
+  if (visible < .6 && levelRank(level) > levelRank('detect')) level = 'detect';
+  const deceived = !!fx.ccd && !radar;
+  if (deceived) level = levelRank(level) >= levelRank('detect') ? 'detect' : 'none';
+  if (level === 'none') return {...none, why: 'too coarse to show the activity'};
+  const identified = levelRank(level) >= levelRank('identify');
+  return {level, deceived, meets: !deceived && levelRank(level) >= levelRank(pir.level),
+    // what a careful analyst can defensibly report from this image
+    readings: identified ? [pir.reading, 'CONSISTENT'] : ['CONSISTENT'],
+    certainty: !identified ? 'POSSIBLE' : radar || shot.mode === 'IR' || levelRank(level) < levelRank(pir.level) ? 'PROBABLE' : 'CONFIRMED',
+    why: deceived ? 'camouflage, concealment and deception over the target' : ''};
+}

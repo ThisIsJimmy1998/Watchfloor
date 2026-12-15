@@ -15,7 +15,7 @@ from watchfloor.continuous import build_world
 WEB = ROOT / 'watchfloor' / 'web'
 IMAGE_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
                '.svg': 'image/svg+xml', '.webp': 'image/webp', '.avif': 'image/avif'}
-MEDIA_TYPES = {**IMAGE_TYPES, '.wav': 'audio/wav'}
+MEDIA_TYPES = IMAGE_TYPES
 GLOBE_TEXTURES = ('earth-day.jpg', 'earth-lights.jpg', 'earth-lights-small.jpg', 'earth-clouds.png')
 CSS_URL = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)""", re.I)
 
@@ -61,7 +61,7 @@ def credits():
     return '\n\n'.join(escape(p.read_text(encoding='utf-8'), quote=False) for p in sources)
 
 
-def bundle(path, seed=42):
+def bundle(path, seed=42, load='standard'):
     notices = credits()
     # The retired cargo-ship briefing backdrop is retained for the legacy
     # templates. Do not charge the current game its 2.9 MB encoded cost.
@@ -77,16 +77,16 @@ def bundle(path, seed=42):
         '/*! See #credits for license information. */')
     geo = (WEB / 'geo.js').read_text(encoding='utf-8')
     runtime = (ROOT / 'frontend' / 'offline.js').read_text(encoding='utf-8')
-    world = build_world(seed)
+    world = build_world(seed, load=load)
     html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" type="image/svg+xml" href="{favicon}">
-<title>Watchfloor • Coral Horizon</title><style>html,body{{margin:0;background:#05121d;color:#edf4fa}}
+<title>Watchfloor • Operation Coral Sentry</title><style>html,body{{margin:0;background:#05121d;color:#edf4fa}}
 #credits{{display:none;position:fixed;inset:0;overflow:auto;z-index:1000;background:#05121d;padding:4vw;font:16px system-ui}}
 #credits:target{{display:block}}#credits pre{{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}}
 #credits a{{color:#95ebdf}}
 #boot{{padding:8vh;font:16px system-ui}}{css}</style></head><body>
-<div id="root"><div id="boot">Loading Coral Horizon…</div></div>
+<div id="root"><div id="boot">Loading Operation Coral Sentry…</div></div>
 <section id="credits" tabindex="-1"><a href="#root">← Back to Watchfloor</a>
 <h1>Image credits and software licenses</h1><pre>{notices}</pre></section>
 <script>{inline_script(geo)}</script>
@@ -96,12 +96,14 @@ def bundle(path, seed=42):
 {inline_script(runtime)}</script></body></html>"""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(html, encoding='utf-8', newline='\n')
-    print(f'{path}  {path.stat().st_size:,} bytes  {len(world["satellites"])} orbital tracks')
+    print(f'{path}  {path.stat().st_size:,} bytes  seed {seed}  {len(world["pirs"])} requirements  {len(world["satellites"])} orbital tracks')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('output', type=Path)
     parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--load', choices=('standard', 'heavy'), default='standard',
+                        help='heavy draws eight requirements and forces triage')
     args = parser.parse_args()
-    bundle(args.output, args.seed)
+    bundle(args.output, args.seed, args.load)

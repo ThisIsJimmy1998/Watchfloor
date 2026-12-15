@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {adjustPlayback,makeClock,countdownText,togglePlayback,isReplaying,playbackStatus,returnToLatest,positionAt,eventsAt,clockText,pirsAt} from '../src/timeline.js';
+import {adjustPlayback,makeClock,countdownText,togglePlayback,isReplaying,playbackStatus,returnToLatest,positionAt,eventsAt,clockText} from '../src/timeline.js';
 test('clock is independent of render frequency and reverses precisely', () => {
   const run = hz => {const c=makeClock();c.setRate(30);c.play();for(let i=0;i<=hz*10;i++)c.tick(i*1000/hz);return c;};
   assert.ok(Math.abs(run(30).t - run(144).t) < 1e-7);
@@ -29,70 +29,6 @@ function requirementWorld() {
 function observation(asset,sensor,t,completed_at,confidence=.8) {
   return {id:`job-${asset}-${t}`,pir:'PIR-A',asset,t,completed_at,result:{sensor,confidence}};
 }
-test('requirements appear on issue and expire exactly at deadline',()=>{
-  const world=requirementWorld();
-  assert.deepEqual(pirsAt(world,99),[]);
-  assert.equal(pirsAt(world,100)[0].status,'active');
-  assert.equal(pirsAt(world,999)[0].status,'active');
-  assert.equal(pirsAt(world,1000)[0].status,'expired');
-});
-test('visual requirements stay partial for RF and answer only after suitable delivery',()=>{
-  const world=requirementWorld();
-  world.collections=[observation('RF-1','RF',150,250,.69),observation('EO-1','EO',300,400,.84)];
-  const before=structuredClone(world);
-  assert.equal(pirsAt(world,149)[0].status,'active');
-  assert.equal(pirsAt(world,249)[0].status,'collecting');
-  const radio=pirsAt(world,250)[0];
-  assert.equal(radio.status,'partial');assert.equal(radio.answer_supported,false);
-  assert.equal(radio.confidence,.69);assert.equal(radio.evidence_count,1);
-  assert.equal(pirsAt(world,350)[0].status,'collecting');
-  const delivered=pirsAt(world,400)[0];
-  assert.equal(delivered.status,'answered');assert.equal(delivered.answer_supported,true);
-  assert.equal(delivered.evidence_count,2);assert.equal(delivered.confidence,.84);
-  assert.equal(pirsAt(world,1000)[0].status,'answered');
-  assert.deepEqual(pirsAt(world,250)[0],radio);assert.deepEqual(world,before);
-});
-test('delivered low confidence is partial and explicit evidence counts are enforced',()=>{
-  const world=requirementWorld();
-  world.pirs[0].evidence_requirements={accepted_sensors:['SAR'],minimum_confidence:.75,minimum_observations:2};
-  world.collections=[observation('SAR-1','SAR',100,150,.7),observation('SAR-1','SAR',200,250,.8),
-    observation('SAR-1','SAR',300,350,.82)];
-  assert.equal(pirsAt(world,150)[0].status,'partial');
-  assert.equal(pirsAt(world,250)[0].status,'partial');
-  assert.equal(pirsAt(world,349)[0].status,'collecting');
-  assert.equal(pirsAt(world,350)[0].status,'answered');
-});
-test('White priority applies only inside its interval and to its matching requirement',()=>{
-  const world=requirementWorld();
-  world.pirs.push({...world.pirs[0],id:'PIR-B',lat:25,lon:125,priority:3});
-  world.events=[{id:'priority',t:200,end:300,effects:[{type:'priority',operation:'set',value:1,
-    target:{pir:'PIR-A'},start:200,end:300}]}];
-  assert.deepEqual(pirsAt(world,199).map(p=>p.priority),[2,3]);
-  assert.deepEqual(pirsAt(world,200).map(p=>p.priority),[1,3]);
-  assert.deepEqual(pirsAt(world,299).map(p=>p.priority),[1,3]);
-  assert.deepEqual(pirsAt(world,300).map(p=>p.priority),[2,3]);
-  assert.deepEqual(pirsAt(world,200).map(p=>p.priority),[1,3]);
-  assert.equal(world.pirs[0].priority,2);
-});
-test('regional White priority respects location and excludes collector-specific effects',()=>{
-  const world=requirementWorld();
-  world.pirs.push({...world.pirs[0],id:'PIR-B',lat:25,lon:125});
-  world.events=[{id:'regional',t:200,end:300,effects:[
-    {type:'priority',operation:'set',value:1,target:{region:{lat:15,lon:115,radius_km:50}},start:200,end:300},
-    {type:'priority',operation:'set',value:9,target:{asset:'EO-1'},start:200,end:300},
-    {type:'priority',operation:'set',value:8,target:{sensor:'EO'},start:200,end:300}
-  ]}];
-  assert.deepEqual(pirsAt(world,250).map(p=>p.priority),[1,2]);
-  assert.deepEqual(pirsAt(world,300).map(p=>p.priority),[2,2]);
-});
-test('saved evidence uses its recorded sensor rather than current platform metadata',()=>{
-  const world=requirementWorld();
-  world.collections=[observation('RF-1','RF',150,250,.8)];
-  world.assets.find(a=>a.id==='RF-1').sensor='EO';
-  assert.equal(pirsAt(world,250)[0].status,'partial');
-});
-
-
 test('pausing and resuming retains reverse until midnight, then Play moves forward',()=>{
   const clock=makeClock();
   clock.seek(65);

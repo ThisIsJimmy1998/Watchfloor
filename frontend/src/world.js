@@ -1,13 +1,17 @@
-import {cameraName} from './camera-roster.js';
-import {redAirIcon,redAirPinSize} from './red-art.js';
-import {redFlight} from './red-fleet.js';
 import {aircraftIcon, aircraftPinSize, aircraftRotation, chartAtlas, chartFragment} from './tracking-art.js';
 import {saveWorldStill} from './world-still.js';
-import {createMapPass, createSkyStage, createTransitLight, passWindow} from './sky-pass.js';
 import {createCoverage} from './coverage.js';
-import {aircraftLost} from './interruptions.js';
-import {isParked,isReturning} from './autopilot.js';
-import {visibilityAt, aliasFor} from './visibility.js';
+import {createSites} from './site-layer.js';
+import {density} from './weather-field.js';
+// The watch hands each aircraft its replayed route with two answers attached: whether it is on the
+// ground at a time, and when it was lost. OPFOR units are drawn as sites, never as tracks.
+const cameraName = asset => asset.name;
+const isParked = (asset, t) => !!asset.groundAt?.(t);
+const isReturning = () => false;
+const aircraftLost = (payload, id, t) => { const a = (payload.assets || []).find(x => x.id === id); return a?.lostAt != null && t >= a.lostAt; };
+const visibilityAt = () => new Map(), aliasFor = (payload, id) => id;
+const redFlight = () => null, redAirIcon = () => '', redAirPinSize = () => 0;
+const createSkyStage = () => () => {}, createTransitLight = () => () => {}, createMapPass = () => () => null, passWindow = () => null;
 /**
  * Continuous globe renderer. Positions are Earth-fixed, kilometres are converted
  * at the boundary, and every world animation is a pure function of exercise time.
@@ -599,7 +603,7 @@ export function createWorld(container, payload, callbacks = {}) {
     return { update() {}, resize() {}, setView() {}, focus() {}, setPayload() { return false; }, renderCameraEarth() { return null; }, diagnostics: () => ({ webgl: false, error: String(error) }), destroy() { notice.remove(); } };
   }
   const canvas = renderer.domElement;
-  canvas.setAttribute('aria-label', 'Tracking map. Drag to orbit, scroll to zoom. Select a parked aircraft to assign a PIR, or an airborne camera to view its feed.');
+  canvas.setAttribute('aria-label', 'Operations map. Drag to orbit, scroll to zoom. Select a parked aircraft to task it, or an airborne aircraft or a satellite to open its sensor.');
   canvas.setAttribute('role', 'img'); canvas.tabIndex = 0;
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none';
   container.appendChild(canvas);
@@ -646,7 +650,7 @@ export function createWorld(container, payload, callbacks = {}) {
       frames.invalidate();
       // The camera can be paused with its frame cache already populated.
       if (photoCanvas) callbacks.onCameraEarthChange?.();
-      callbacks.onStatus?.(textureState.day === 'ready' ? 'Select a parked aircraft to assign a PIR · Select a flight for live video' : 'Loading Earth imagery');
+      callbacks.onStatus?.(textureState.day === 'ready' ? 'Select an aircraft to task it · Select a satellite or an airborne aircraft to open its sensor' : 'Loading Earth imagery');
     }, undefined, () => {
       if (disposed) return;
       if (file === 'earth-lights.jpg') {
@@ -823,34 +827,51 @@ export function createWorld(container, payload, callbacks = {}) {
   pairLabel.hidden=true;
   labelLayer.appendChild(pairLabel);
   const weatherGroup = new THREE.Group(); scene.add(weatherGroup);
-  // Soft, hatched forecast discs sit on the sphere, beneath the track pins.
-  const weatherSystems = (payload.weather || []).map(system => {
-    const area = new THREE.Mesh(new THREE.CircleGeometry(1, 64, 0, Math.PI*2),
-      new THREE.ShaderMaterial({
-        transparent:true, depthWrite:false,
-        uniforms:{strength:{value:system.intensity ?? .6}},
-        vertexShader:`
-          varying vec2 offset;
-          void main() {
-            offset = position.xy;
-            vec3 point = (modelMatrix * vec4(position,1.)).xyz;
-            gl_Position = projectionMatrix * viewMatrix * vec4(normalize(point)*100.12,1.);
-          }`,
-        fragmentShader:`
-          varying vec2 offset;
-          uniform float strength;
-          void main() {
-            float d = length(offset);
-            float hatch = smoothstep(.83,1.,sin((gl_FragCoord.x+gl_FragCoord.y)*.57));
-            float fade = 1.-smoothstep(.72,1.,d);
-            gl_FragColor = vec4(.61,.76,.81,(.115+.105*hatch)*fade*strength);
-          }`
-      }));
-    area.scale.setScalar((system.radius_km || 300) * KM);
-    weatherGroup.add(area);
-    return {system, area};
-  });
+  // The exercise's weather, painted from the same field the sensors look through and bounded by the
+  // theatre box: grey-white is cloud, green to yellow rain, red to magenta severe convection.
+  const wx = payload.weather?.box ? payload.weather : null;
+  let paintWeather = () => {};
+  if (wx) {
+    const [lon0, lon1] = wx.box.lon, [lat0, lat1] = wx.box.lat, cols = 138, rows = 126;
+    const sheet = document.createElement('canvas'); sheet.width = cols; sheet.height = rows;
+    const ink = sheet.getContext('2d'), image = ink.createImageData(cols, rows);
+    const texture = new THREE.CanvasTexture(sheet); texture.colorSpace = THREE.SRGBColorSpace; texture.minFilter = texture.magFilter = THREE.LinearFilter;
+    textures.add(texture);
+    const nx = 46, ny = 42, positions = [], uvs = [], index = [];
+    for (let y = 0; y <= ny; y++) for (let x = 0; x <= nx; x++) {
+      const p = geodeticPosition(lat1 + (lat0 - lat1) * y / ny, lon0 + (lon1 - lon0) * x / nx, 9);
+      positions.push(p.x, p.y, p.z); uvs.push(x / nx, 1 - y / ny);
+    }
+    for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) { const a = y * (nx + 1) + x, b = a + nx + 1; index.push(a, b, a + 1, a + 1, b, b + 1); }
+    const patch = new THREE.BufferGeometry();
+    patch.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3)); patch.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); patch.setIndex(index);
+    const sheetMesh = new THREE.Mesh(patch, new THREE.MeshBasicMaterial({map: texture, transparent: true, depthWrite: false, opacity: .9}));
+    sheetMesh.renderOrder = -1; weatherGroup.add(sheetMesh);
+    const outline = [[lat0, lon0], [lat0, lon1], [lat1, lon1], [lat1, lon0], [lat0, lon0]].flatMap(([la, lo], i, all) => {
+      if (!i) return []; const [pa, po] = all[i - 1];
+      return Array.from({length: 24}, (_, k) => geodeticPosition(pa + (la - pa) * k / 23, po + (lo - po) * k / 23, 9));
+    });
+    weatherGroup.add(makeLine(outline, 0xbfe4ea, .22, true));
+    let painted = -1;
+    paintWeather = time => {
+      const slot = Math.floor(time / 600);
+      if (slot === painted) return;
+      painted = slot;
+      const hours = slot / 6;
+      for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+        const d = density(wx, lat1 + (lat0 - lat1) * (y + .5) / rows, lon0 + (lon1 - lon0) * (x + .5) / cols, hours), i = 4 * (y * cols + x);
+        let r = 236, g = 241, b = 243, a = 255 * clamp((d - .12) / .5, 0, 1) * .8;
+        if (d > .62) { const k = clamp((d - .62) / .2, 0, 1); r = 120 + 115 * k; g = 205 + 20 * k; b = 110 - 50 * k; a = 215; }
+        if (d > .86) { const k = clamp((d - .86) / .1, 0, 1); r = 235; g = 70 - 30 * k; b = 60 + 130 * k; a = 235; }
+        a *= clamp(Math.min(x, cols - 1 - x, y, rows - 1 - y) / 7, 0, 1);   // the field fades out at the edge of the forecast area
+        image.data[i] = r; image.data[i + 1] = g; image.data[i + 2] = b; image.data[i + 3] = a;
+      }
+      ink.putImageData(image, 0, 0); texture.needsUpdate = true; frames.invalidate();
+    };
+  }
+  const weatherSystems = [];
 
+  const drawSites = createSites(scene, labelLayer, geodeticPosition, callbacks.onSite);
   const pirGroup = new THREE.Group(); scene.add(pirGroup);
   const pirMarkers = (payload.pirs || []).map(pir => {
     const group = new THREE.Group(); group.position.copy(geodeticPosition(pir.lat, pir.lon, 4)); group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), group.position.clone().normalize());
@@ -1115,12 +1136,11 @@ export function createWorld(container, payload, callbacks = {}) {
     closeChart.material.blendAlpha=chartMix;
     globe.group.visible=chartMix<1;
     globe.atmosphereFade.value=1-chartMix;
-    globe.clouds.visible=options.weather!==false;
+    globe.clouds.visible=options.weather!==false && !wx;
     globe.opacity.value=.54+.24*THREE.MathUtils.smoothstep(cameraState.range,54,195);
     mapState.cloudShadow.value=globe.clouds.visible ? globe.opacity.value/.78 : 0;
-    weatherGroup.visible=options.weather!==false && chartMix>0;
-    for(const {system,area} of weatherSystems)
-      area.material.uniforms.strength.value=(system.intensity??.6)*chartMix;
+    weatherGroup.visible=options.weather!==false && !options.cinematic;
+    if(weatherGroup.visible)paintWeather(time);
     choosingStop = updateStops(options.stops, width, height, options.stopPanel?.offsetTop);
     chart.spacing.value = Math.log(cameraState.range * .078) / Math.log(5);
     routeGroup.visible = beams.visible = !options.cinematic;
@@ -1248,12 +1268,13 @@ export function createWorld(container, payload, callbacks = {}) {
       subject.label.textContent=cameraName(subject.asset);
     }
     drawCoverage(time, options.coverage !== false && !options.cinematic, tracks, payload);
+    drawSites(options.sites, {project, visibleFromCamera, width, height, hidden: !!options.cinematic || choosingStop, occupied, labels: options.labels !== false});
     for (const label of regionLabels) {
       const pos = project(label.pos); const show = !options.cinematic && options.labels !== false && cameraState.range > 9 && cameraState.range < 178 && pos.z < 1 && visibleFromCamera(label.pos);
       const extent=label.el.textContent.length*(label.large?6:4.5);
       label.el.style.display = show && !overlaps(occupied,pos.x-extent,pos.x+extent,pos.y) ? 'block' : 'none'; if (show) { label.el.style.left = `${pos.x}px`; label.el.style.top = `${pos.y}px`; }
     }
-    if (weatherGroup.visible) for (const {system, area} of weatherSystems) {
+    if (false) for (const {system, area} of weatherSystems) {
       const lat = (system.lat || 0) + (system.velocity_lat || 0) * time / 3600;
       const lon = (system.lon || 0) + (system.velocity_lon || 0) * time / 3600;
       geodeticPosition(lat, lon, 0, area.position);
@@ -1286,7 +1307,7 @@ export function createWorld(container, payload, callbacks = {}) {
   }
   function saveStill() {
     const overlays = [coverageLayer, routeGroup, beams, pirGroup, selection, weatherGroup, passOverlay];
-    const name = 'Coral-Horizon-' + viewName + '-' + Math.floor(time) + 's.png';
+    const name = 'Coral-Sentry-' + viewName + '-' + Math.floor(time) + 's.png';
     return saveWorldStill(renderer, scene, camera, name, overlays);
   }
   return { update, resize, setView, focus, setPayload, destroy, saveStill, renderCameraEarth, diagnostics: () => ({ webgl: true, contextLost, textures: { ...textureState }, assets: tracks.size, collections: beamEntries.length, activeBeams: beamEntries.filter(entry => entry.mesh.visible).length, view: viewName, selected, fps: Math.round(fps), drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, cameraAltitudeKm: Math.round((camera.position.length() - R) / KM), chartWeight: closeChart.material.blendAlpha, visualScale: 'Historical Earth imagery with a close-range chart. Map symbols are exaggerated for visibility.' }) };

@@ -1,0 +1,67 @@
+// Collection options: what each aircraft could do against a requirement, with the arithmetic of
+// its risk, and when each satellite next passes. The analyst tasks the aircraft; the satellites
+// fly their orbits whether asked or not.
+import {dtg, pct} from './geo.js';
+import {taskingOptions, aircraftAt, pirAt, satelliteStatus, passEffects, periodOf} from './game.js';
+import {accessList, isAircraft, isSatellite, TIER_TEXT, MODE_TEXT, isRadar, levelRank, tierRank} from './sensors.js';
+import {cflos, cloudFraction} from './weather-field.js';
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const LEVEL_FOR = ['detect', 'identify', 'classify', 'target'];
+
+// What a look of this sharpness can do for the requirement, in the trainer's words.
+export function fit(pir, mode, tier) {
+  if (isRadar(mode)) {
+    const can = mode === 'ISAR' ? pir.isar_identifies : pir.sar_identifies || pir.level === 'identify';
+    if (!can || tierRank(tier) < tierRank('medium')) return {tone: 'grey', text: 'Radar: detects; cannot say what it is here'};
+    return pir.level === 'identify' ? {tone: 'green', text: 'Radar: can identify (probable at best)'} : {tone: 'yellow', text: `Radar: identifies only; this asks you to ${pir.level}`};
+  }
+  const reach = LEVEL_FOR[tierRank(tier)], short = mode === 'IR' ? LEVEL_FOR[Math.max(0, tierRank(tier) - (tierRank(tier) > 1 ? 1 : 0))] : reach;
+  if (levelRank(short) >= levelRank(pir.level)) return {tone: 'green', text: `${TIER_TEXT[tier]}: sharp enough to ${pir.level}`};
+  if (levelRank(short) >= levelRank('identify')) return {tone: 'yellow', text: `${TIER_TEXT[tier]}: can ${short}, not ${pir.level}`};
+  return {tone: 'red', text: `${TIER_TEXT[tier]}: too coarse to say what is there`};
+}
+
+export function passRows(world, game, pir, t, limit = 6) {
+  return accessList(world, pir, t, world.duration).slice(0, 14).map(pass => {
+    const sat = world.satellites.find(s => s.id === pass.sat), status = satelliteStatus(world, game.sim, sat, Math.max(t, pass.start));
+    const cloud = isRadar(pass.mode) ? null : cflos(cloudFraction(world.weather, pir.lat, pir.lon, pass.tca / 3600), pass.maxElevation, world.weather.cloud_aspect);
+    const risk = passEffects(world, {satOutages: []}, sat, pir, pass).risk;
+    return {pass, sat, status, cloud, risk, late: pass.start >= pir.deadline, fit: fit(pir, pass.mode, pass.tier)};
+  }).slice(0, limit);
+}
+
+export function taskingHtml(world, game, pir, t, only) {
+  const period = periodOf(world, t), sector = world.sectors[pir.sector];
+  const aircraft = world.assets.filter(isAircraft).filter(a => !only || a.id === only).map(asset => {
+    const at = aircraftAt(game.sim, asset.id, t), options = taskingOptions(world, game.sim, asset, pir, t);
+    const here = at.pir === pir.id && ['transit', 'station', 'hold'].includes(at.phase);
+    return `<article class="tk-asset"><header><b>${esc(asset.name)}</b><span>${esc(asset.roster.type)}</span>
+      <em>${at.lost ? 'Lost' : here ? (at.phase === 'station' ? 'On station here' : at.phase === 'hold' ? 'Turned away, holding' : 'En route here') : esc({parked: 'Parked · ' + asset.home.name, turnaround: 'Turning round until ' + dtg(at.readyAt),
+        repair: 'In repair until ' + dtg(at.readyAt), holding: 'Holding · Philippine Sea', transit: 'En route · ' + (at.pir || ''), station: 'On station · ' + (at.pir || ''), hold: 'Turned away · ' + (at.pir || ''), rtb: 'Returning to base'}[at.phase] || '')}</em></header>
+      ${options.map(o => {
+        const look = o.look, f = look.ok ? fit(pir, look.mode, look.tier) : {tone: 'red', text: 'No look from this station'};
+        const same = here && at.profile === o.profile;
+        return `<div class="tk-option ${f.tone}"><div><strong>${esc(o.label)}</strong>
+          <span>${Math.round(o.distanceKm)} km · on station <b>${dtg(o.eta)}</b>${o.late ? ' · <i class="late">after the LTIOV</i>' : ''}</span>
+          <span>${look.ok ? `${esc(MODE_TEXT[look.mode])}, GSD ${look.gsd.toFixed(2)} m · ${esc(f.text)}` : esc(f.text)}</span>
+          ${o.cloud ? `<span>CFLOS on arrival ${pct(o.cloud.first)} at ${Math.round(look.elevation)}° elevation; ${pct(o.cloud.fourHours)} for at least one clear look in four hours</span>` : look.ok ? '<span>Radar: cloud and darkness are not a factor</span>' : ''}
+          ${o.severe ? '<span class="late">Severe convection over the station on arrival</span>' : ''}
+          <span class="tk-risk">Engagement risk <b>${pct(o.risk.ingress)}</b> on arrival, <b>${pct(o.risk.p)}</b> over a six-hour orbit${o.risk.p ? `; if hit, ${pct(o.risk.killShare)} shot down` : ''}</span>
+          <small>${esc(o.risk.why)}${o.risk.warned ? '; the defences were forewarned by UAS reconnaissance of ' + esc(asset.home.name) : ''}${o.risk.alerts ? `; alert state raised by ${o.risk.alerts} earlier detection(s)` : ''}</small>
+          ${o.denied ? `<span class="late">OPFOR has closed the airspace over ${esc(sector.name)} until ${dtg(game.sim.periods[period].end)}: the aircraft will be turned away</span>` : ''}</div>
+          <button type="button" data-task="${esc(asset.id)}" data-profile="${esc(o.profile)}" ${o.blocked || same ? 'disabled' : ''}>${same ? 'Tasked' : o.blocked ? esc(o.blocked) : at.airborne ? 'Retask' : 'Launch'}</button></div>`;
+      }).join('')}
+      ${at.airborne && !at.damaged && at.phase !== 'rtb' ? `<button type="button" class="tk-rtb" data-rtb="${esc(asset.id)}">Return ${esc(asset.name)} to base</button>` : ''}</article>`;
+  }).join('');
+  const passes = passRows(world, game, pir, t, 8);
+  const sats = `<table class="tk-passes"><thead><tr><th>Satellite</th><th>Access</th><th>Max elevation</th><th>Sharpness</th><th>CFLOS</th><th>Counter-space</th></tr></thead><tbody>${passes.map(r =>
+    `<tr class="${r.late ? 'late' : ''} ${r.fit.tone}"><td><b>${esc(r.sat.name)}</b><small>${r.pass.mode}${r.sat.national ? ' · national' : ' · commercial order'}</small></td>
+      <td>${dtg(r.pass.start)}<small>${Math.round(r.pass.end - r.pass.start)} s${r.late ? ' · after LTIOV' : ''}</small></td><td>${Math.round(r.pass.maxElevation)}°</td>
+      <td>${r.pass.gsd.toFixed(2)} m<small>${esc(r.fit.text)}</small></td>
+      <td>${r.pass.dark ? 'night' : r.cloud == null ? 'n/a' : pct(r.cloud)}</td>
+      <td>${r.status.down ? esc(r.status.why) : r.risk?.p ? `${r.pass.mode === 'EO' ? 'laser' : 'jammer'} ${pct(r.risk.p)}<small>${esc(r.risk.parts[0].name)}</small>` : '—'}</td></tr>`).join('') ||
+    '<tr><td colspan="6">No further satellite access today.</td></tr>'}</tbody></table>`;
+  return {aircraft, sats};
+}
+export {isSatellite, pirAt};

@@ -5,13 +5,16 @@ import json
 import pytest
 
 from scripts import verify_local as check
-from watchfloor.continuous_agents import build_scenario
+from watchfloor.sentry import build_scenario
 
 
 @pytest.fixture(scope="module")
 def roster():
-    assets = [{**a, "route": [{}]} for a in build_scenario()["assets"]]
+    scenario = build_scenario()
+    assets = [{**a, "route": [{}]} for a in scenario["assets"]]
     return {"view": "continuous", "meta": {"fictional": True}, "assets": assets,
+            "pirs": scenario["pirs"], "threats": scenario["threats"], "asat": scenario["asat"],
+            "doctrine": scenario["doctrine"],
             "satellites": [{"side": "blue", "kind": "satellite", "id": str(i), "route": [{}]} for i in range(8)]}
 
 
@@ -49,7 +52,7 @@ def test_world_get_is_opt_in(monkeypatch, roster):
     assert paths == [*check.FILES, "/api/world"]
 
 
-@pytest.mark.parametrize("defect", ["passenger", "missing roster", "duplicate", "missing satellite", "no contacts"])
+@pytest.mark.parametrize("defect", ["passenger", "missing roster", "duplicate", "missing satellite", "no truth", "no opfor"])
 def test_invalid_camera_or_subject_data_is_rejected(roster, defect):
     world = copy.deepcopy(roster)
     blue = [a for a in world["assets"] if a["side"] == "blue"]
@@ -61,8 +64,10 @@ def test_invalid_camera_or_subject_data_is_rejected(roster, defect):
         blue[1]["roster"] = blue[0]["roster"]
     elif defect == "missing satellite":
         world["satellites"].pop()
+    elif defect == "no truth":
+        world["pirs"][0]["truth"] = ""
     else:
-        world["assets"] = blue
+        world["threats"] = []
     with pytest.raises(ValueError):
         check.verify_world(world)
 

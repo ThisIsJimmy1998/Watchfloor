@@ -1,0 +1,296 @@
+// The watch as a whole: a pure replay of the analyst's decisions against the seeded exercise.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {simulate, aircraftAt, pirAt, pirsAt, lookAt, targetsFor, taskingOptions, satelliteStatus, channelsAt, requirementState, canEscalate, periodOf, delivered} from '../src/game.js';
+import {isAircraft, isSatellite, passesFor, accessList, supportOf} from '../src/sensors.js';
+import {compose, draftProblems, fileReport, reportType, applicableLimits} from '../src/reporting.js';
+import {assess, FRAMEWORK, evidenceState, groundTruth} from '../src/scoring.js';
+import {TARGETS, UNDETERMINED, answerKey, gradeFinding} from '../src/target-data.js';
+import {world, newGame, memoryStorage, shotFrom} from './helpers.js';
+
+const P = world.meta.period_seconds;
+const first = (sim, kind, asset) => sim.events.find(e => e.kind === kind && (!asset || e.asset === asset));
+const plain = sim => JSON.stringify({events: sim.events, red: sim.red, out: sim.satOutages, air: [...sim.aircraft].map(([id, a]) => [id, a.timeline, a.lostAt])});
+
+test('the exercise is the trainer\'s own: four periods, the requirement pool, hidden truth and twists', () => {
+  assert.equal(world.duration, 86400);
+  assert.equal(world.meta.periods, 4);
+  assert.equal(world.label, 'Operation CORAL SENTRY');
+  assert.ok(world.pirs.length >= 6);
+  for (const p of world.pirs) {
+    assert.ok(TARGETS[p.key], `scene for ${p.key}`);
+    assert.ok(['true', 'benign', 'different'].includes(p.variant));
+    assert.ok(['CONFIRMED', 'NEGATIVE', 'OTHER_THREAT'].includes(p.reading));
+    assert.ok(p.truth && p.finding && p.deadline > p.issued && p.deadline <= world.duration);
+    assert.ok(world.sectors[p.sector]);
+    assert.equal(groundTruth(p).twist, p.variant !== 'true');
+  }
+  assert.ok(world.pirs.some(p => p.issued > 0), 'some requirements arrive during the watch');
+});
+
+test('every target scene can be answered and its truth is one of the choices offered', () => {
+  for (const [key, spec] of Object.entries(TARGETS)) {
+    assert.ok(spec.observables.length >= 2 && spec.keys.length >= 2, key);
+    for (const o of spec.observables) for (const variant of ['true', 'benign', 'different'])
+      assert.ok(o.options[o.truth[variant]] !== undefined, `${key}/${o.id}/${variant}`);
+  }
+  const pir = world.pirs[0], sharp = {level: 'target', deceived: false}, fooled = {level: 'detect', deceived: true};
+  const key = answerKey(pir, sharp);
+  assert.ok(key.every(k => k.determinable && k.answer !== UNDETERMINED));
+  assert.ok(answerKey(pir, fooled).every(k => k.answer === UNDETERMINED));
+  const right = {answers: key.map(k => ({id: k.id, answer: k.answer}))};
+  assert.equal(gradeFinding(pir, sharp, right).rate, 1);
+  assert.equal(gradeFinding(pir, sharp, {answers: key.map(k => ({id: k.id, answer: UNDETERMINED}))}).rate, .5);
+  assert.equal(gradeFinding(pir, fooled, right).rate, 0, 'a confident answer the image cannot support earns nothing');
+});
+
+test('the same decisions replay to the same watch, and a watch with no decisions still runs', () => {
+  const quiet = simulate(world, {});
+  assert.equal(quiet.periods.length, 4);
+  assert.equal(quiet.red.length, 4);
+  assert.ok(quiet.events.some(e => e.kind === 'metoc') && quiet.events.some(e => e.kind === 'pir_issued'));
+  assert.equal(plain(simulate(world, {})), plain(quiet));
+  const log = {orders: [{id: 'ORD-001', t: 600, asset: 'MQ9-1', pir: world.pirs[0].id, profile: 'close'}]};
+  assert.equal(plain(simulate(world, log)), plain(simulate(world, structuredClone(log))));
+  assert.notEqual(plain(simulate(world, log)), plain(quiet));
+});
+
+test('an order cannot change what happened before it was given', () => {
+  const t = 5 * 3600, quiet = simulate(world, {});
+  const later = simulate(world, {orders: [{id: 'ORD-001', t, asset: 'MQ9-2', pir: world.pirs[0].id, profile: 'close'}]});
+  const before = sim => JSON.stringify(sim.events.filter(e => e.t < t && e.kind !== 'pir_deadline').map(({id, ...event}) => event));
+  assert.equal(before(later), before(quiet));
+  for (const a of world.assets.filter(isAircraft)) assert.deepEqual(aircraftAt(later, a.id, t - 60), aircraftAt(quiet, a.id, t - 60));
+});
+
+test('a tasked aircraft flies at its own speed, arrives when promised and can be recalled', () => {
+  const game = newGame(), pir = world.pirs.find(p => p.key === 'COMBATANTS'), reaper = world.assets.find(a => a.id === 'MQ9-1');
+  assert.equal(aircraftAt(game.sim, reaper.id, 0).phase, 'parked');
+  const option = taskingOptions(world, game.sim, reaper, pir, 0).find(o => o.profile === 'close');
+  assert.equal(option.blocked, null);
+  assert.ok(option.eta > 3600, 'hours of transit, not minutes');
+  assert.equal(game.order(reaper.id, pir.id, 'close', 0).ok, true);
+  const arrived = first(game.sim, 'on_station', reaper.id);
+  assert.ok(arrived && Math.abs(arrived.t - option.eta) <= 180, `${arrived?.t} against ${option.eta}`);
+  assert.equal(aircraftAt(game.sim, reaper.id, 1800).phase, 'transit');
+  assert.equal(aircraftAt(game.sim, reaper.id, arrived.t + 600).phase, 'station');
+  assert.ok(first(game.sim, 'launch', reaper.id));
+  // on station its sensor can see the target; in transit it cannot
+  assert.equal(lookAt(world, game.sim, reaper, pir, 1800).ok, false);
+  assert.equal(lookAt(world, game.sim, reaper, pir, arrived.t + 600).ok, true);
+  game.recall(reaper.id, arrived.t + 1200);
+  assert.ok(first(game.sim, 'rtb', reaper.id));
+  const home = first(game.sim, 'landed', reaper.id);
+  assert.ok(home && home.t > arrived.t + 1200);
+  assert.equal(aircraftAt(game.sim, reaper.id, home.t + 60).airborne, false);
+  assert.match(taskingOptions(world, game.sim, reaper, pir, home.t + 60)[0].blocked, /Not ready until/);
+});
+
+test('the decision log survives a reload and a reset starts clean', () => {
+  const storage = memoryStorage(), game = newGame(storage);
+  game.order('MQ9-1', world.pirs[0].id, 'close', 0);
+  const again = newGame(storage);
+  assert.equal(again.log.orders.length, 1);
+  assert.equal(JSON.stringify(again.sim.events), JSON.stringify(game.sim.events));
+  again.reset();
+  assert.equal(newGame(storage).log.orders.length, 0);
+});
+
+test('satellites need no tasking: every one offers its targets while it passes and nothing between', () => {
+  const sim = simulate(world, {});
+  let looked = 0;
+  for (const sat of world.satellites.filter(isSatellite)) for (const pir of world.pirs) {
+    const pass = passesFor(world, sat, pir).find(p => p.start >= pir.issued && p.end < pir.deadline && !satelliteStatus(world, sim, sat, p.tca).down);
+    if (!pass) continue;
+    const look = lookAt(world, sim, sat, pir, pass.tca);
+    assert.equal(look.ok, true, `${sat.id} over ${pir.id}`);
+    assert.ok(targetsFor(world, sim, sat, pass.tca).some(x => x.pir.id === pir.id));
+    assert.equal(look.commercial, !sat.national);
+    if (!sat.national) assert.ok(look.latency >= 2 * 3600, 'a commercial order is delivered hours later');
+    assert.equal(lookAt(world, sim, sat, pir, pass.end + 240).ok, false);
+    looked++;
+  }
+  assert.ok(looked > 20, String(looked));
+});
+
+test('weather, darkness and OPFOR act on the look the sensor gets', () => {
+  const sim = simulate(world, {});
+  let radar = 0, optical = 0, dark = 0;
+  for (const sat of world.satellites.filter(isSatellite)) for (const pir of world.pirs) for (const pass of passesFor(world, sat, pir)) {
+    if (pass.start < pir.issued || satelliteStatus(world, sim, sat, pass.tca).down) continue;
+    const look = lookAt(world, sim, sat, pir, pass.tca);
+    if (!look.ok) continue;
+    assert.ok(look.cflos >= 0 && look.cflos <= 1 && look.gsd > 0);
+    if (look.mode === 'SAR') { assert.equal(look.cloud, 0); assert.equal(look.cflos, 1); assert.equal(look.dazzle, 0); radar++; }
+    else { assert.equal(look.jam, 0); optical++; if (look.dark) dark++; }
+    assert.ok(look.dazzle >= 0 && look.dazzle <= 1 && look.jam >= 0 && look.jam <= 1);
+  }
+  assert.ok(radar > 10 && optical > 10 && dark > 0, `${radar} radar, ${optical} optical, ${dark} at night`);
+});
+
+test('a satellite OPFOR blinds, jams or cuts off gives no picture until it recovers', () => {
+  const sim = simulate(world, {});
+  const outages = sim.satOutages, cut = sim.periods.flatMap(fx => [...fx.downlink].map(id => ({id, fx})));
+  const down = sim.periods.flatMap(fx => [...fx.satDown].map(([id, e]) => ({id, fx, e})));
+  assert.ok(outages.length + cut.length + down.length > 0, 'this seed contests at least one satellite');
+  for (const o of outages) {
+    const sat = world.satellites.find(s => s.id === o.sat), t = o.passEnd + 60;
+    assert.equal(satelliteStatus(world, sim, sat, t).down, true);
+    assert.equal(lookAt(world, sim, sat, world.pirs[0], t).ok, false);
+    assert.equal(satelliteStatus(world, sim, sat, Math.min(world.duration, o.until + 1)).code === 'offline', false);
+  }
+  for (const {id, fx} of cut) {
+    const sat = world.satellites.find(s => s.id === id), look = lookAt(world, sim, sat, world.pirs[0], fx.start + 600);
+    assert.equal(look.ok, false);
+    assert.ok(['downlink', 'offline'].includes(look.reason), look.reason);   // offline if its payload was already knocked out
+  }
+});
+
+test('Red acts each period within its budget, and its moves reach the analyst as events', () => {
+  const sim = simulate(world, {orders: [{id: 'ORD-001', t: 0, asset: 'MQ9-1', pir: world.pirs.find(p => world.sectors[p.sector].defended).id, profile: 'close'}]});
+  assert.equal(sim.red.length, world.meta.periods);
+  for (const turn of sim.red) {
+    assert.ok(turn.moves.length <= world.meta.red_budget);
+    assert.ok(turn.estimate.stageName && turn.estimate.intent);
+    for (const m of turn.moves) assert.ok(m.label && m.rationale && m.effect, JSON.stringify(m));
+  }
+  const kinds = new Set(sim.events.map(e => e.kind));
+  assert.ok(['threat', 'airspace_closed', 'comms_down', 'sat_interrupted', 'counter_recon'].some(k => kinds.has(k)), [...kinds].join());
+  assert.ok(kinds.has('white_event'), 'the White Cell injects events');
+});
+
+test('flying into an air-defence envelope is a gamble the simulation settles with seeded dice', () => {
+  const defended = world.pirs.filter(p => world.sectors[p.sector].defended && p.issued === 0);
+  assert.ok(defended.length, 'a defended requirement at the start');
+  const game = newGame(), reaper = world.assets.find(a => a.id === 'MQ9-2');
+  const option = taskingOptions(world, game.sim, reaper, defended[0], 0).find(o => o.profile === 'close');
+  assert.ok(option.risk.p > .05, `period risk ${option.risk.p}`);
+  assert.ok(option.risk.ingress > 0 && option.risk.ingress < option.risk.p);
+  assert.match(option.risk.why, /ready .* × fire/);
+  const open = world.pirs.find(p => !world.sectors[p.sector].defended);
+  if (open) assert.equal(taskingOptions(world, game.sim, reaper, open, 0).find(o => o.profile === 'close').risk.p, 0);
+  // across every Reaper and every defended requirement, the outcomes are only the ones the rules allow
+  let outcomes = 0;
+  for (const pir of defended) for (const id of ['MQ9-1', 'MQ9-2']) {
+    const sim = simulate(world, {orders: [{id: 'ORD-001', t: 0, asset: id, pir: pir.id, profile: 'close'}]});
+    const ac = sim.aircraft.get(id), end = aircraftAt(sim, id, world.duration);
+    assert.ok(['station', 'hold', 'rtb', 'turnaround', 'repair', 'parked', 'transit'].includes(end.phase) || end.lost, end.phase);
+    if (ac.lostAt != null) { assert.ok(first(sim, 'aircraft_lost', id)); assert.equal(aircraftAt(sim, id, ac.lostAt + 60).lost, true); }
+    outcomes++;
+  }
+  assert.ok(outcomes >= 2);
+});
+
+test('a report needs an action, cited and exploited imagery, a reading, a certainty and a channel', () => {
+  const game = newGame(), pir = world.pirs[0], sat = world.satellites.find(s => s.national && s.sensor === 'EO');
+  const pass = accessList(world, pir).find(p => p.sat === sat.id && !p.dark && p.start > 0), t = pass.tca;
+  const shot = shotFrom(game, sat, pir, lookAt(world, game.sim, sat, pir, t), t);
+  const draft = {pir: pir.id, action: 'DISSEMINATE', cites: [], limits: [], comment: ''};
+  assert.ok(draftProblems(world, game, draft, t).length >= 4);
+  draft.cites = [shot.id]; draft.comment = 'Two hulls in column.'; draft.reading = pir.reading; draft.certainty = 'PROBABLE'; draft.channel = 'PRIMARY';
+  assert.deepEqual(draftProblems(world, game, draft, t), ['Exploit every cited image first: record what it shows.']);
+  game.updateShot(shot.id, {finding: {answers: answerKey(pir, supportOf(pir, shot)).map(k => ({id: k.id, prompt: k.prompt, answer: k.answer})), note: '', t}});
+  assert.deepEqual(draftProblems(world, game, draft, t), []);
+  const text = compose(world, game, draft, t);
+  for (const part of ['INITIAL PHASE INTERPRETATION REPORT', pir.id, shot.id, sat.name, 'IMAGERY AND SOURCES', 'OBSERVATION', 'ANALYST COMMENT', 'LIMITATIONS AND GAPS', 'PROBABLE'])
+    assert.ok(text.includes(part), part);
+  const filed = fileReport(world, game, draft, t);
+  assert.equal(filed.ok, true);
+  assert.equal(filed.report.type, 'IPIR');
+  assert.equal(requirementState(world, game, pir.id, t).status, 'reported');
+  assert.deepEqual(reportType(2)[0], 'SUPIR');
+  assert.equal(fileReport(world, game, {...draft, comment: 'Second look agrees.'}, t + 600).report.type, 'SUPIR');
+  assert.ok([...applicableLimits(pir, [shot], t)].includes('single'));
+});
+
+test('a report sent on a dead channel does not arrive, and the courier arrives a period late', () => {
+  const game = newGame(), sim = game.sim, pir = world.pirs[0];
+  const outage = sim.periods.find(fx => fx.comms.size);
+  assert.ok(outage, 'this seed takes a channel down');
+  const [channel] = outage.comms.keys(), t = outage.start + 1200;
+  const state = channelsAt(world, sim, t);
+  assert.equal(state.find(c => c.id === channel).up, false);
+  assert.ok(state.some(c => c.up), 'another path is always open');
+  assert.equal(state.find(c => c.id === 'COURIER').delay, P);
+  const sat = world.satellites.find(s => s.national), look = {mode: 'EO', gsd: .4, elevation: 60, azimuth: 0, slantKm: 600, sun: 40};
+  const shot = shotFrom(game, sat, pir, look, t - 60, {finding: {answers: [], note: 'seen', t}});
+  const draft = {pir: pir.id, action: 'DISSEMINATE', cites: [shot.id], limits: [], comment: 'c', reading: 'CONFIRMED', certainty: 'PROBABLE', channel};
+  const lost = fileReport(world, game, draft, t).report;
+  assert.equal(lost.delivery.status, 'failed_channel_down');
+  assert.equal(requirementState(world, game, pir.id, t).status, 'not delivered');
+  const couriered = channelsAt(world, sim, t).find(c => c.id === 'COURIER').up ? fileReport(world, game, {...draft, channel: 'COURIER'}, t).report : null;
+  if (couriered) { assert.equal(couriered.delivery.at, t + P); assert.equal(requirementState(world, game, pir.id, t).status, 'in transit'); }
+});
+
+test('an escalation buys one period, once per requirement and twice per exercise', () => {
+  const game = newGame(), pir = world.pirs.find(p => p.deadline + P <= world.duration);
+  assert.equal(canEscalate(world, game, pir.id, pir.issued + 60).ok, pir.deadline - pir.issued <= P);
+  const t = pir.deadline - 1800;
+  assert.equal(canEscalate(world, game, pir.id, t).ok, true);
+  const filed = fileReport(world, game, {pir: pir.id, action: 'ESCALATE', comment: 'Cloud over the target all period.'}, t);
+  assert.equal(filed.ok, true);
+  assert.equal(pirAt(game.sim, pir.id, t + 1).deadline, pir.deadline + P);
+  assert.equal(pirAt(game.sim, pir.id, t - 1).deadline, pir.deadline, 'the earlier deadline still stands in replay');
+  assert.equal(canEscalate(world, game, pir.id, t + 60).ok, false);
+  assert.ok(pirsAt(game.sim, t + 1).some(p => p.id === pir.id && p.escalated));
+});
+
+test('the score rewards what the cited imagery supports and never a lucky guess', () => {
+  assert.equal(FRAMEWORK.reduce((s, c) => s + c.weight, 0), 100);
+  const idle = assess(world, newGame(), world.duration);
+  assert.ok(idle.score <= 10, `an idle watch scores ${idle.score}`);
+  assert.equal(idle.requirements.length, world.pirs.length);
+
+  const play = certainty => {
+    const game = newGame(), pir = world.pirs[0], sat = world.satellites.find(s => s.national && s.sensor === 'EO');
+    const t = Math.min(pir.deadline - 3600, 3 * 3600), look = {mode: 'EO', gsd: .35, elevation: 62, azimuth: 10, slantKm: 640, sun: 45, cloud: 0, cflos: 1};
+    const shot = shotFrom(game, sat, pir, look, t), support = supportOf(pir, shot);
+    game.updateShot(shot.id, {finding: {answers: answerKey(pir, support).map(k => ({id: k.id, prompt: k.prompt, answer: k.answer})), note: '', t}});
+    const draft = {pir: pir.id, action: 'DISSEMINATE', cites: [shot.id], limits: [...applicableLimits(pir, [shot], t)], comment: 'As observed.', reading: pir.reading, certainty, channel: 'ALTERNATE'};
+    assert.equal(fileReport(world, game, draft, t).ok, true);
+    return {game, pir, support, row: assess(world, game, world.duration).requirements.find(r => r.pir.id === pir.id), total: assess(world, game, world.duration)};
+  };
+  const good = play('CONFIRMED');
+  assert.equal(good.support.meets, true);
+  assert.equal(evidenceState(good.pir, good.game.log.shots).state, 'STRONG');
+  assert.equal(good.row.timeliness, 1);
+  assert.ok(good.row.review.accuracy > .9 && good.row.review.sourcing > .9 && good.row.review.uncertainty > .9, JSON.stringify(good.row.review));
+  assert.ok(good.total.score > idle.score + 15, `${good.total.score} against ${idle.score}`);
+
+  // the same answer with no image behind it is a guess, and scores as one
+  const game = newGame(), pir = world.pirs[0], sat = world.satellites.find(s => s.national && s.sensor === 'EO');
+  const fog = shotFrom(game, sat, pir, {mode: 'EO', gsd: .35, elevation: 62, azimuth: 10, slantKm: 640, sun: 45, cloud: .95, cflos: .02}, 7200, {visible: .05, finding: {answers: [], note: 'cloud', t: 7200}});
+  fileReport(world, game, {pir: pir.id, action: 'DISSEMINATE', cites: [fog.id], limits: [], comment: 'Guess.', reading: pir.reading, certainty: 'CONFIRMED', channel: 'ALTERNATE'}, 7200);
+  const guess = assess(world, game, world.duration).requirements.find(r => r.pir.id === pir.id);
+  assert.equal(supportOf(pir, fog).level, 'none');
+  assert.ok(guess.review.accuracy < good.row.review.accuracy && guess.review.uncertainty < .5, JSON.stringify(guess.review));
+  // withholding on the same cloud-covered image is the defensible call
+  const honest = newGame(), held = shotFrom(honest, sat, pir, {mode: 'EO', gsd: .35, elevation: 62, azimuth: 10, slantKm: 640, sun: 45, cloud: .95, cflos: .02}, 7200, {visible: .05});
+  fileReport(world, honest, {pir: pir.id, action: 'WITHHOLD', comment: 'Cloud over the target; nothing to report.'}, 7200);
+  const withheld = assess(world, honest, world.duration).requirements.find(r => r.pir.id === pir.id);
+  assert.ok(held && withheld.review.uncertainty > guess.review.uncertainty);
+});
+
+test('a commercial order is not in hand until the vendor delivers it', () => {
+  const game = newGame(), pir = world.pirs[0], sat = world.satellites.find(s => !s.national);
+  const pass = accessList(world, pir).find(p => p.sat === sat.id && p.start > 0 && !p.dark), look = lookAt(world, game.sim, sat, pir, pass.tca);
+  const shot = shotFrom(game, sat, pir, look, pass.tca);
+  assert.ok(shot.availableAt > shot.t);
+  assert.equal(delivered(shot, shot.t + 60), false);
+  assert.equal(requirementState(world, game, pir.id, shot.t + 60).pending.length, 1);
+  assert.equal(delivered(shot, shot.availableAt), true);
+  assert.equal(periodOf(world, 0), 0);
+  assert.equal(periodOf(world, world.duration), 3);
+});
+
+test('the watch does not depend on the order an exercise\'s fields were written in', () => {
+  // the standalone file writes its exercise with sorted keys; the server writes them as built
+  const sorted = JSON.parse(JSON.stringify(world, (key, value) => value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? 1 : -1))) : value));
+  assert.notDeepEqual(Object.keys(sorted.comms.channels), Object.keys(world.comms.channels));
+  const log = {orders: [{id: 'ORD-001', t: 0, asset: 'MQ9-1', pir: world.pirs[0].id, profile: 'close'}, {id: 'ORD-002', t: 900, asset: 'MQ4C-1', pir: world.pirs[1].id, profile: 'standoff'}]};
+  assert.equal(plain(simulate(sorted, log)), plain(simulate(world, log)));
+  assert.deepEqual(channelsAt(sorted, simulate(sorted, {}), 0).map(c => c.id), ['PRIMARY', 'ALTERNATE', 'COURIER']);
+  const hale = sorted.assets.find(a => a.id === 'MQ4C-1');
+  assert.deepEqual(taskingOptions(sorted, simulate(sorted, {}), hale, sorted.pirs[0], 0).map(o => o.profile), ['standoff', 'close']);
+});

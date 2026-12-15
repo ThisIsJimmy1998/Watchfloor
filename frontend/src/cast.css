@@ -134,7 +134,7 @@
 .wf-cast [data-next]:hover {background:#dbfffa;color:#061923}
 @container briefing (max-width:920px) {
   .wf-cast .cast-mission {font-size:0}
-  .wf-cast .cast-mission:before {content:"CORAL HORIZON";font-size:10px;letter-spacing:1px}
+  .wf-cast .cast-mission:before {content:"CORAL SENTRY";font-size:10px;letter-spacing:1px}
   .wf-cast .cast-crew span {display:none}
   .wf-cast .cast-main {grid-template-columns:36% 1fr}
   .wf-cast .cast-copy {padding:3.4cqh 3cqw;gap:2cqh}

@@ -100,15 +100,7 @@ const directory = new URL('assets/', web);
 const types = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.svg': 'svg+xml', '.webp': 'webp', '.avif': 'avif' };
 const images = readdirSync(directory, { withFileTypes: true })
   .filter(entry => entry.isFile() && entry.name !== 'ship.png' && types[extname(entry.name).toLowerCase()]).map(entry => entry.name);
-const narration = ['watch-director.wav','flight-lead.wav','meteorologist.wav'];
-assert.deepEqual(Object.keys(assets).sort(), [...images,...narration].sort(), 'Unexpected embedded asset inventory');
-for (const name of narration) {
-  const wave = readFileSync(new URL(name, directory));
-  assert.equal(wave.toString('ascii',0,4),'RIFF');
-  assert.equal(wave.toString('ascii',8,12),'WAVE');
-  assert(wave.length > 48000 && assets[name] === 'data:audio/wav;base64,'+wave.toString('base64'),
-    'Missing or incorrect recording '+name);
-}
+assert.deepEqual(Object.keys(assets).sort(), [...images].sort(), 'Unexpected embedded asset inventory');
 assert.deepEqual(new Set(styles.keys()), cssFiles, 'Incorrect CSS background bindings');
 assert.equal(blobs.size, cssFiles.size, 'Expected one object URL per CSS background');
 for (const name of images) {
@@ -131,7 +123,11 @@ const checkpoint = { type: 'checkpoint', t: 120, high_water: 300, rate: 2, playi
 const initial = renders[0];
 const blue = initial.world.assets.filter(record => record.side === 'blue');
 assert.deepEqual(Array.from(blue, record => record.name),
-  ['Blue 01', 'Blue 02', 'Blue 03', 'Blue 04', 'Blue 05'], 'Unexpected Blue display records');
+  ['MQ-9A 01', 'MQ-9A 02', 'MQ-9A 03', 'MQ-4C 01', 'RQ-4B 01'], 'Unexpected Blue aircraft');
+assert.equal(initial.world.label, 'Operation CORAL SENTRY');
+assert.equal(initial.bridge.fixed, true, 'A standalone file carries one exercise');
+assert(initial.world.pirs.length >= 6 && initial.world.pirs.every(pir => pir.truth && pir.reading), 'Missing requirements or their ground truth');
+assert(initial.world.briefing?.speakers?.length === 3, 'Missing the briefing');
 assert.match(initial.world.id, /^.+\.offline\.0$/);
 initial.bridge.setValue({ type: 'continuous_briefed' });
 initial.bridge.setValue(checkpoint);
@@ -165,4 +161,4 @@ assert.equal(boot(storage).renders[0].world.id, initial.world.id, 'Damaged save 
 const unavailable = boot().renders;
 unavailable[0].bridge.setValue(checkpoint);
 checkReset(unavailable);
-console.log(`Verified ${scripts.length} scripts, ${images.length} images, ${narration.length} voice lines, ${cssFiles.size} backgrounds, favicon, credits, ${blue.length} Blue records, startup, checkpoint and reset.`);
+console.log(`Verified ${scripts.length} scripts, ${images.length} images, ${cssFiles.size} backgrounds, favicon, credits, ${blue.length} Blue records, startup, checkpoint and reset.`);

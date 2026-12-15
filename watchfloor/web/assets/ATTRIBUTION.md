@@ -143,4 +143,4 @@ The export combines those layers in the browser.
 
 ## Mission dialogue
 
-The three English voice lines are original scripted dialogue for fictional characters. They were synthesized offline using [Kokoro 82M v1.0](https://huggingface.co/hexgrad/Kokoro-82M) and [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx), with the af_kore, am_michael and bf_emma voices. The game contains only the rendered audio. No voice model or service is required at play time.
+The briefing lines are original scripted dialogue for fictional characters, written with each exercise. They are spoken by the browser's own speech synthesis. The game carries no recorded voice.

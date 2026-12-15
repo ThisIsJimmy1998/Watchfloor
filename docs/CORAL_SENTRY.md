@@ -1,0 +1,147 @@
+# Operation CORAL SENTRY on one clock
+
+This note records how the continuous game (3.1) was made from two earlier
+editions: the turn trainer (2.2.4), which had the rules, and the continuous
+"Coral Horizon" photography game (3.0), which had the look. It says what was
+kept from each, what changed, and what was left out.
+
+## The aim
+
+Version 3.0 replaced the trainer's exercise with eighteen photo assignments
+over invented traffic. It was handsome and it had a camera, but it had lost
+the exercise: no ground truth to find, no risk in sending an aircraft, no
+weather to plan round, no opponent with a plan, no report that could be right
+or wrong for a reason. Version 3.1 puts Operation CORAL SENTRY back under the
+3.0 interface and makes one deliberate change to it. In the trainer the player
+tasked every collector and was handed a written finding. In 3.1 the player
+tasks only the aircraft, operates every sensor, and reads the imagery.
+
+## What each edition contributed
+
+| From the turn trainer (2.2.4) | From Coral Horizon (3.0) |
+| --- | --- |
+| The scenario package: ten requirements with truth, benign and different-threat variants; four sectors; bases; air defences; laser and jammer sites; the White Cell's event pool; three reporting channels | The 3D globe with historical Earth imagery, day and night, and real orbits drawn from public elements |
+| The seeded draw of requirements, twists, weather and events (`scenario.prepare_exercise`, `engine.Engine`) | One 86,400-second clock with pause, five speeds and rewind |
+| Engagement risk for aircraft (`risk.py`) | The sensor console: frame, zoom, shutter |
+| Laser dazzle and radar jamming (`risk.py`) | The spoken briefing with three portraits |
+| The cloud field and cloud-free line of sight (`weather.py`) | The timeline, the side panel, the hangar of aircraft artwork |
+| The Red commander's doctrine (`doctrine.py`) | Local server, Streamlit host and single-file standalone export |
+| The interpretation report, its channels and escalation (`reportfmt.py`, `engine.py`) | Saved exposures kept in the browser |
+| The 100-point score against ICD 203, ICD 206 and collection doctrine (`scoring.py`) | |
+
+The Python modules of the trainer are unchanged and still run the turn
+trainer. The game's rules are ports of them to JavaScript, because the game
+is adjudicated in the browser. `watchfloor/sentry.py` calls the trainer's own
+draw, so seed 42 deals the same requirements, twists and weather pattern in
+both editions; a test holds it to that.
+
+## From turns to a clock
+
+The trainer had four six-hour turns. The game keeps them as four reporting
+periods on one clock, because the Red commander, the White Cell, the METOC
+brief and the reporting channels all work by the period.
+
+| In the trainer | In the game |
+| --- | --- |
+| A requirement is issued on a turn and due at the end of a turn | Issued at a time (an injected requirement arrives some minutes into its period) and due at the end of a period: its LTIOV |
+| An aircraft is on station for the turn it is tasked | It flies a great-circle route at its cruise speed, climbs, holds an orbit, and stays until recalled, turned away or hit. A Reaper from Basa needs about two hours to reach the Bashi Channel |
+| Engagement is rolled once a turn | The same period probability *p* is split: 1 − (1 − p)^0.5 on entering the orbit and 1 − (1 − p)^(1/12) for each further hour, so six hours on station carry exactly *p* |
+| A satellite pass is tasked and yields a finding if the weather allows | Passes are computed to the second from the orbit. Nobody tasks them. The player must be on the sensor during the pass and take the exposure |
+| Red acts once a turn on a snapshot of what it could observe | The same, at the start of each period. Moves that take time (a fighter patrol, a redeployed battery, a picket, reconnaissance of an airfield) take effect a period later |
+| A report goes out on a channel at the end of the turn | A report is filed at any time and arrives at once, a period later by courier, or not at all if the channel is down |
+| The turn ends when the player says so | The clock runs. It holds itself when a satellite reaches an open requirement, when a requirement arrives, an aircraft arrives or is engaged, and when J2 or the White Cell reports |
+
+The watch is a pure function of the seed and the player's log of decisions
+(orders, exposures, reports, escalations). Every random outcome is a hash of
+the seed and a label, never a call to a random number generator, so a reload,
+a rewind and the outbrief reach the same result, and an order cannot change
+anything that happened before it. Tests hold the game to both.
+
+## The new mechanic: operate the sensor, read the image
+
+**Access.** A satellite can image a target while it is above its minimum
+elevation (30° for optical, 25° for radar, as in `orbits.py`). Passes last
+from one to five minutes. An optical satellite's ground sample distance is its
+nadir figure divided by sin(elevation)^1.3, so the picture is sharpest at the
+top of the pass. An aircraft's is its reference figure scaled by slant range.
+Optical sensors need the sun at least 10° above the horizon at the target; an
+aircraft turret switches to infrared at night, a tier coarser.
+
+**The picture.** Each requirement has a scene of what is really there, built
+from the trainer's truth for the variant drawn: ships with measurable hulls,
+piers, aircraft, radars, barges, nets. The sensor view renders it at the
+sensor's resolution and look angle with the sun where it is, the cloud deck
+from the exercise's own weather field over it, and whatever OPFOR is doing to
+that pass. A satellite gives a rectified plan view with relief displacement,
+radar a plan view lit from the radar, an aircraft an oblique view.
+
+**What the image supports.** Each exposure is rated, out of the player's
+sight, for the level of knowledge it could support: none, detect, identify,
+classify or target. Sharpness sets the ceiling (medium for identify, high for
+classify, very high for target). Radar stops at identify and only where size,
+outline and layout are enough. Infrared is one level below the same optical
+image. An image with under a quarter of the evidence in frame and clear of
+cloud supports nothing; under six tenths, detection only. Camouflage holds an
+optical image to detection. A dazzled or jammed image supports nothing.
+
+**The worksheet.** The player answers two or three questions about the image,
+each with "not determinable from this image" as a choice. The outbrief
+compares the answers with what that image could show: full credit for the
+right answer, half for holding back when the image could have shown it, none
+for a confident answer the image cannot support.
+
+**Laser dazzle** follows `risk.py`: the chance on one optical pass is the
+site's base risk, times a horizon mask (nothing below 15° elevation from the
+laser, rising to full effect at 35°), times exp(−(θ/25°)²) for the angle θ at
+the satellite between the target and the laser. A dazzled picture has a bloom at
+its centre whose size grows with the effect. When the Red commander orders a
+satellite dazzled or jammed on a pass, the payload is also offline for the
+next twelve hours.
+
+**Jamming.** A jammer near a radar scene puts noise bands across the image,
+with the same distance falloff as the trainer. Downlink jamming is different:
+the Red commander denies one satellite's downlink for a period, and the
+console shows no connection.
+
+## What was changed on purpose
+
+- Satellites are not tasked. This removes the trainer's limit of one
+  requirement per satellite per turn and replaces it with the player's
+  attention: two passes at once cannot both be ridden well.
+- The player takes and reads the image. The trainer's evidence cards (the
+  written findings) are now the scenes' ground truth and the outbrief's text.
+- Commercial satellites show a browse-quality preview during the pass. The
+  full image is delivered six hours later (two under a surge), and the vendor
+  may give the pass to another customer, as in the trainer.
+- The score keeps the trainer's nine components and weights. Accuracy now
+  also counts the exploitation worksheets, and "asset matched to requirement"
+  is judged on exposures rather than taskings.
+
+## What was not carried over
+
+- **Live language models.** The trainer could run Red, White and a Blue
+  advisor on a model. The game uses the rule-based Red commander and a seeded
+  White Cell only, and has no advisor.
+- **The instructor view** and the ten-vignette evaluation battery remain in
+  the trainer.
+- **The archive image** the trainer offered on turn one.
+- **Fuel and endurance.** An aircraft holds until told otherwise.
+- **3.0's photo assignments**, fleet gallery, album and scripted flybys. Its
+  aircraft hangar is kept.
+
+## Where the rules live
+
+| Rule | Trainer (Python) | Game (JavaScript) | Held to the trainer by |
+| --- | --- | --- | --- |
+| Scenario draw | `scenario.py`, `engine.py` | compiled by `sentry.py` | `tests/test_continuous.py` |
+| Cloud field, CFLOS | `weather.py` | `weather-field.js` | stored reference values checked from both sides |
+| Engagement, dazzle, jamming | `risk.py` | `threat.js` | `frontend/tests/rules.test.js` |
+| Red commander | `doctrine.py` | `red-commander.js` | budget, stage and repeatability tests |
+| Access and resolution | `orbits.py` | `sensors.js` | pass and look tests |
+| Report | `reportfmt.py` | `reporting.js` | `frontend/tests/watch.test.js` |
+| Score | `scoring.py` | `scoring.js` | weights sum to 100; guess, withhold and supported cases |
+
+`scripts/verify-watch.mjs` plays whole watches with a scripted analyst that
+reads every image perfectly. With the orbit data of 15 December 2026, on seeds
+42, 7, 73, 11 and 101 it scored between 81 and 89 and an idle watch scored 5,
+so an exercise can be won and cannot be won by doing nothing.

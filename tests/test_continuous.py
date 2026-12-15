@@ -1,37 +1,25 @@
-"""Continuous exercise invariants: pinned orbits, immutable history and adjudication."""
+"""The compiled exercise the browser plays: the trainer's own scenario draw laid on a 24-hour clock with
+pinned public orbits. The watch itself is adjudicated in the browser and tested there (frontend/tests)."""
 import copy
 import hashlib
 import json
+import math
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
 pytest.importorskip("skyfield")
-from watchfloor import continuous as c, orbits  # noqa: E402
+from watchfloor import continuous as c, orbits, sentry, weather  # noqa: E402
+from watchfloor.engine import Engine  # noqa: E402
+from watchfloor.scenario import load_scenario, prepare_exercise  # noqa: E402
+
+FIXTURES = Path(__file__).resolve().parents[1] / "frontend" / "tests" / "fixtures"
 
 
 @pytest.fixture
 def world():
     return c.build_world(seed=42)
-
-
-@pytest.fixture
-def collection_world(world):
-    """An intentionally simple fictional exercise isolates authoritative rules."""
-    world["assets"] = [{"id": "TEST-RF", "name": "Test observer", "kind": "aircraft", "side": "blue",
-                        "sensor": "RF", "sensor_range_km": 180,
-                        "route": [{"t": 0, "lat": 15, "lon": 115, "alt": 12},
-                                  {"t": c.DURATION, "lat": 15, "lon": 115, "alt": 12}]}]
-    world["pirs"] = [{"id": "TEST-PIR", "title": "Fictional training requirement", "question": "What changed?",
-                      "priority": 1, "lat": 15, "lon": 115, "issued": 0, "deadline": c.DURATION,
-                      "category": "training"}]
-    world["events"] = []
-    world["weather"] = []
-    return world
-
-
-def command(t=1000, nonce="one", asset="TEST-RF"):
-    return {"t": t, "asset": asset, "pir": "TEST-PIR", "nonce": nonce}
 
 
 def test_world_is_deterministic_and_all_routes_span_day(world):
@@ -42,28 +30,9 @@ def test_world_is_deterministic_and_all_routes_span_day(world):
         assert asset["route"][0]["t"] == 0
         assert asset["route"][-1]["t"] == 86400
         assert all(a["t"] < b["t"] for a, b in zip(asset["route"], asset["route"][1:]))
-    ids = [event["id"] for event in world["events"]]
-    assert len(ids) == len(set(ids))
-    assert world["events"] == sorted(world["events"], key=lambda e: (e["t"], e["id"]))
-    json.dumps(world, allow_nan=False)
-
-
-def test_rewind_is_seek_deterministic_and_does_not_mutate(world):
-    before = copy.deepcopy(world)
-    original = c.snapshot(world, 12000)
-    for t in (12001, 80000, 450, 86400, 0, 31500):
-        c.snapshot(world, t)
-    assert c.snapshot(world, 12000) == original
-    assert world == before
-
-
-def test_state_does_not_depend_on_render_frame_progress(world):
-    # Different query frequency/history must not cause AI/event/weather rerolls.
-    for frames in (30, 60, 144):
-        for frame in range(1, frames + 1):
-            c.snapshot(world, 3600 * frame / frames)
-        assert c.snapshot(world, 3600)["state_hash"] == c.snapshot(world, 3600.0)["state_hash"]
-    assert not world["commands"]
+    assert world["id"].startswith("sentry-") and world["meta"]["version"] == c.VERSION
+    assert world["id"] != c.build_world(seed=43)["id"]
+    assert len(json.dumps(world, allow_nan=False)) < 2_000_000
 
 
 def test_route_interpolation_crosses_dateline_short_way():
@@ -134,205 +103,108 @@ def test_missing_elements_produces_explicit_deterministic_fallback_day(monkeypat
     assert a["meta"]["provenance"]["orbits"]
 
 
-def test_collection_is_immutable_and_only_reveals_result_when_delivered(collection_world):
-    before = copy.deepcopy(collection_world)
-    after = c.issue_collection(collection_world, command())
-    assert collection_world == before and len(after["collections"]) == 1
-    job = after["collections"][0]
-    assert c.snapshot(after, 999)["collections"] == []
-    pending = c.snapshot(after, 1000)["collections"][0]
-    assert pending["status"] == "collecting" and "result" not in pending
-    done = c.snapshot(after, job["completed_at"])
-    assert done["collections"][0]["status"] == "complete"
-    assert done["pirs"][0]["status"] == "answered"
-    assert c.snapshot(after, 999)["state_hash"] == c.snapshot(before, 999)["state_hash"]
-    assert c.snapshot(after, 999)["read_only"]
-    assert c.validate_ledger(after)
-
-
-def test_duplicate_nonce_and_rewriting_past_are_rejected(collection_world):
-    after = c.issue_collection(collection_world, command())
-    with pytest.raises(ValueError, match="Duplicate"):
-        c.issue_collection(after, command(t=1400))
-    with pytest.raises(ValueError, match="read-only"):
-        c.issue_collection(after, command(t=999, nonce="two"))
-    with pytest.raises(ValueError, match="resetting"):
-        c.issue_collection(after, command(t=1001, nonce="two"))
-    second = c.issue_collection(after, command(t=1400, nonce="two"))
-    assert len(second["collections"]) == 2
-    assert c.validate_ledger(second)
-
-
-def test_saved_ledger_replays_and_detects_modified_outcomes(collection_world):
-    committed = c.issue_collection(collection_world, command())
-    loaded = json.loads(json.dumps(committed))
-    assert c.validate_ledger(loaded)
-    assert c.snapshot(loaded, 1500) == c.snapshot(committed, 1500)
-    loaded["collections"][0]["result"]["confidence"] = 1
-    assert not c.validate_ledger(loaded)
-    changed_event = copy.deepcopy(committed)
-    changed_event["events"][-1]["detail"] = "Changed delivery"
-    assert not c.validate_ledger(changed_event)
-
-
-@pytest.mark.parametrize("override,match", [
-    ({"t": float("nan")}, "finite"), ({"t": float("inf")}, "finite"),
-    ({"t": True}, "finite"), ({"t": -1}, "24-hour"), ({"t": 86401}, "24-hour"),
-    ({"asset": "missing"}, "Unknown"), ({"pir": "missing"}, "Unknown"),
-    ({"nonce": ""}, "nonce"), ({"nonce": "<script>"}, "nonce"),
-    ({"t": 86399}, "deadline"),
-])
-def test_collection_input_validation(collection_world, override, match):
-    with pytest.raises(ValueError, match=match):
-        c.issue_collection(collection_world, {**command(), **override})
-
-
-def test_collection_rejects_out_of_range_and_nonblue_assets(collection_world):
-    collection_world["pirs"][0]["lat"] = -30
-    with pytest.raises(ValueError, match="sensor range"):
-        c.issue_collection(collection_world, command())
-    collection_world["pirs"][0]["lat"] = 15
-    collection_world["assets"][0]["side"] = "red"
-    with pytest.raises(ValueError, match="blue collection"):
-        c.issue_collection(collection_world, command())
-
-
-def test_white_cell_effects_apply_and_recover_at_exact_boundary(collection_world):
-    collection_world["events"] = [{"id": "outage", "t": 1000, "end": 2000,
-                                  "effects": [{"type": "availability", "operation": "set", "value": False,
-                                               "start": 1000, "end": 2000, "target": {"asset": "TEST-RF"}}]}]
-    with pytest.raises(ValueError, match="unavailable"):
-        c.issue_collection(collection_world, command(t=1999))
-    after = c.issue_collection(collection_world, command(t=2000))
-    assert after["collections"][0]["result"]["quality"] > 0.6
-    collection_world["events"][0]["effects"][0] = {
-        "type": "sensor_quality", "operation": "multiply", "value": 0.5,
-        "target": {"sensor": "RF"}, "start": 1000, "end": 2000, "reason": "Synthetic interference"}
-    degraded = c.issue_collection(collection_world, command())
-    assert degraded["collections"][0]["result"]["quality"] == pytest.approx(0.345)
-
-
-def test_outage_wholly_inside_exposure_is_not_missed(collection_world):
-    collection_world["events"] = [{"id": "brief-outage", "t": 1010, "end": 1020,
-                                  "effects": [{"type": "availability", "operation": "set", "value": False,
-                                               "start": 1010, "end": 1020, "target": {"asset": "TEST-RF"}}]}]
-    with pytest.raises(ValueError, match="unavailable"):
-        c.issue_collection(collection_world, command(t=1000))
-    # The RF exposure ends exactly at the outage's start; it is not interrupted.
-    assert c.issue_collection(collection_world, command(t=970))["collections"]
-
-
-def test_snapshot_reconstructs_material_status_without_future_changes(collection_world):
-    collection_world["assets"][0]["status_timeline"] = [
-        {"t": 0, "state": "handling", "cargo_units": 12},
-        {"t": 2000, "state": "transit", "cargo_units": 0}]
-    before = c.snapshot(collection_world, 1999)["assets"][0]
-    after = c.snapshot(collection_world, 2000)["assets"][0]
-    assert before["state"] == "handling" and before["cargo_units"] == 12
-    assert after["state"] == "transit" and after["cargo_units"] == 0
-    assert "status_timeline" not in before
-
-
-def test_optical_daylight_and_cloud_rules(collection_world):
-    asset = collection_world["assets"][0]
-    asset["sensor"] = "EO"
-    night = next(t for t in range(0, 85000, 3600)
-                 if orbits.sun_elevation(15, 115, c._utc(collection_world["epoch"]) + timedelta(seconds=t)) < 0)
-    with pytest.raises(ValueError, match="daylight"):
-        c.issue_collection(collection_world, command(t=night))
-    day = next(t for t in range(0, 85000, 3600)
-               if orbits.sun_elevation(15, 115, c._utc(collection_world["epoch"]) + timedelta(seconds=t)) > 20)
-    collection_world["weather"] = [{"id": "test-cloud", "lat": 15, "lon": 115, "intensity": 0.95,
-                                    "radius_km": 100, "alt": 8, "velocity_lat": 0, "velocity_lon": 0}]
-    with pytest.raises(ValueError, match="cloud"):
-        c.issue_collection(collection_world, command(t=day))
-    asset["sensor"] = "SAR"
-    assert c.issue_collection(collection_world, command(t=night))["collections"][0]["result"]["quality"] > 0.7
-
-
-def test_satellite_collection_uses_pinned_elements_not_cache_or_browser_position(collection_world, monkeypatch):
-    sat = next(s for s in collection_world["satellites"] if s["sensor"] == "SAR")
-    point = sat["route"][0]
-    collection_world["pirs"][0].update(lat=point["lat"], lon=point["lon"])
-    monkeypatch.setattr(orbits, "load_cache", lambda: pytest.fail("A saved collection must use its pinned elements"))
-    after = c.issue_collection(collection_world, {**command(t=0, asset=sat["id"]), "quality": 1,
-                                                 "lat": 0, "lon": 0, "confidence": 1})
-    result = after["collections"][0]["result"]
-    assert result["geometry"]["elevation"] > 60
-    assert "SGP4" in result["geometry"]["method"]
-    assert result["confidence"] < 1
-    collection_world["pirs"][0].update(lat=-point["lat"], lon=c._wrap(point["lon"] + 180))
-    with pytest.raises(ValueError, match="no access"):
-        c.issue_collection(collection_world, command(t=0, asset=sat["id"]))
-
-
-def test_world_exposes_explicit_requirement_evidence_rules(world):
-    expected = {"EO": ["EO"], "SAR": ["EO", "SAR"], "RF": ["RF"]}
+def test_the_exercise_is_the_turn_trainers_own_draw(world):
+    """The same seed gives the requirements, twists and weather the 2.2.4 engine would deal."""
+    scn = prepare_exercise(load_scenario(), 42, "standard")
+    eng = Engine(scn, seed=42)
+    drawn = {p["id"]: p for p in scn["pirs"]} | {p["id"]: p for p in eng.s["drawn_pirs"]}
+    assert {p["id"] for p in world["pirs"]} == set(drawn)
     for pir in world["pirs"]:
-        assert pir["evidence_requirements"] == {
-            "accepted_sensors": expected[pir["preferred_sensor"]],
-            "minimum_confidence": 0.6, "minimum_observations": 1}
+        source = drawn[pir["id"]]
+        assert pir["key"] == source["key"] and pir["priority"] == source["priority"] and pir["sector"] == source["sector"]
+        assert pir["deadline"] == source["deadline"] * sentry.PERIOD
+        # issued in the period the trainer issues it in: on the hour for a starter, minutes in for an inject
+        assert pir["issued"] // sentry.PERIOD == source["issued"] - 1
+        assert (pir["issued"] % sentry.PERIOD == 0) == (not pir["injected"])
+        twist = eng.s["twists"].get(pir["id"])
+        assert pir["variant"] == (twist["kind"] if twist else "true")
+        assert pir["reading"] == sentry.READING[pir["variant"]]
+        assert pir["truth"] == (twist or source)["truth"]
+    assert world["meta"]["weather_pattern"] == eng.weather()["pattern_name"]
+    assert world["meta"]["periods"] == 4 and world["meta"]["period_seconds"] == 21600
+    assert world["label"] == "Operation CORAL SENTRY"
 
 
-def test_delivered_partial_result_does_not_stay_collecting(collection_world):
-    collection_world["events"] = [{"id": "low-confidence", "t": 0, "end": c.DURATION,
-                                  "effects": [{"type": "confidence", "operation": "multiply", "value": 0.5,
-                                               "start": 0, "end": c.DURATION, "target": {"pir": "TEST-PIR"}}]}]
-    first = c.issue_collection(collection_world, command())
-    delivered_at = first["collections"][0]["completed_at"]
-    assert c.snapshot(first, delivered_at - 1)["pirs"][0]["status"] == "collecting"
-    delivered = c.snapshot(first, delivered_at)["pirs"][0]
-    assert delivered["status"] == "partial"
-    assert delivered["evidence_count"] == 1 and delivered["qualifying_evidence_count"] == 0
-    assert not delivered["answer_supported"]
-    second = c.issue_collection(first, command(t=1400, nonce="second"))
-    assert c.snapshot(second, 1400)["pirs"][0]["status"] == "collecting"
-    assert c.snapshot(second, second["collections"][-1]["completed_at"])["pirs"][0]["status"] == "partial"
-    assert c.snapshot(second, c.DURATION)["pirs"][0]["status"] == "expired"
+@pytest.mark.parametrize("load, count", [("standard", 6), ("heavy", 8)])
+def test_requirements_carry_a_site_a_standard_and_a_hidden_truth(load, count):
+    world = c.build_world(seed=7, load=load)
+    assert len(world["pirs"]) == count and world["meta"]["load"] == load
+    assert sum(p["issued"] == 0 for p in world["pirs"]) == count // 2
+    for pir in world["pirs"]:
+        assert pir["key"] in sentry.SITES and pir["extent_m"] >= 1000
+        box = world["weather"]["box"]
+        assert box["lat"][0] < pir["lat"] < box["lat"][1] and box["lon"][0] < pir["lon"] < box["lon"][1]
+        assert pir["level"] in ("identify", "classify", "target") and pir["min_res"] in ("medium", "high", "very_high")
+        assert pir["variant"] in ("true", "benign", "different") and pir["truth"] and pir["finding"]
+        assert 0 <= pir["issued"] < pir["deadline"] <= c.DURATION and pir["deadline"] % sentry.PERIOD == 0
+        assert pir["sector"] in world["sectors"] and pir["sector_name"] == world["sectors"][pir["sector"]]["name"]
+    injected = [p for p in world["pirs"] if p["issued"] > 0]
+    assert injected and all(p["inject_text"] and "LTIOV: D" in p["inject_text"] for p in injected)
 
 
-def test_rf_context_does_not_answer_visual_requirement(collection_world):
-    collection_world["pirs"][0]["preferred_sensor"] = "EO"
-    optical = copy.deepcopy(collection_world["assets"][0])
-    optical.update(id="TEST-EO", sensor="EO")
-    collection_world["assets"].append(optical)
-    radio = c.issue_collection(collection_world, command())
-    job = radio["collections"][0]
-    assert job["result"]["confidence"] >= 0.6
-    assert not job["result"]["supports_requirement"]
-    assert "needs EO evidence" in job["result"]["explanation"]
-    pir = c.snapshot(radio, job["completed_at"])["pirs"][0]
-    assert pir["status"] == "partial" and not pir["answer_supported"]
-    assert pir["confidence"] == job["result"]["confidence"]  # Context evidence remains visible.
-    day = next(t for t in range(2000, 84000, 900)
-               if orbits.sun_elevation(15, 115, c._utc(radio["epoch"]) + timedelta(seconds=t)) > 20)
-    imaged = c.issue_collection(radio, command(t=day, nonce="optical", asset="TEST-EO"))
-    done = c.snapshot(imaged, imaged["collections"][-1]["completed_at"])["pirs"][0]
-    assert done["status"] == "answered" and done["answer_supported"]
-    assert done["evidence_count"] == 2 and done["qualifying_evidence_count"] == 1
-    assert c.validate_ledger(imaged)
+def test_different_seeds_deal_different_watches():
+    worlds = [c.build_world(seed=s) for s in (1, 2, 3, 4, 5, 6)]
+    assert len({tuple(p["key"] for p in w["pirs"]) for w in worlds}) > 2
+    assert len({w["meta"]["weather_pattern"] for w in worlds}) > 1
+    assert len({tuple(e["key"] for e in w["white_events"]) for w in worlds}) > 2
+    assert any(p["variant"] != "true" for w in worlds for p in w["pirs"]), "some questions are wrong"
 
 
-def test_explicit_evidence_rule_requires_multiple_delivered_observations(collection_world):
-    collection_world["pirs"][0].update(preferred_sensor="EO", evidence_requirements={
-        "accepted_sensors": ["RF"], "minimum_confidence": 0.65, "minimum_observations": 2})
-    first = c.issue_collection(collection_world, command())
-    assert c.snapshot(first, 1100)["pirs"][0]["status"] == "partial"
-    second = c.issue_collection(first, command(t=1400, nonce="second"))
-    waiting = c.snapshot(second, 1499)["pirs"][0]
-    assert waiting["status"] == "collecting" and waiting["qualifying_evidence_count"] == 1
-    delivered = c.snapshot(second, 1500)["pirs"][0]
-    assert delivered["status"] == "answered" and delivered["qualifying_evidence_count"] == 2
-    assert c.snapshot(second, 1100)["pirs"][0]["status"] == "partial"
+def test_aircraft_are_tasked_and_satellites_are_not(world):
+    aircraft = world["assets"]
+    assert [a["name"] for a in aircraft] == ["MQ-9A 01", "MQ-9A 02", "MQ-9A 03", "MQ-4C 01", "RQ-4B 01"]
+    for a in aircraft:
+        assert a["kind"] == "aircraft" and a["side"] == "blue" and a["roster"]["unmanned"]
+        assert a["profiles"] and a["speed_kmh"] > 100 and a["cruise_alt_km"] > 5 and a["home"]["id"] in world["bases"]
+        for profile in a["profiles"].values():
+            assert profile["mode"] in ("EO", "SAR", "ISAR") and profile["gsd"] > 0 and profile["label"]
+        airborne = a["route"][0]["alt"] > 0
+        assert airborne == bool(a["holding"]), "only the high-altitude aircraft start on a holding orbit"
+    assert {a["id"] for a in aircraft if a["holding"]} == {"MQ4C-1", "RQ4-1"}
+    for s in world["satellites"]:
+        assert s["kind"] == "satellite" and s["sensor"] in ("EO", "SAR") and s["gsd"] > 0
+        assert isinstance(s["national"], bool) and "profiles" not in s
+    assert sum(s["national"] for s in world["satellites"]) == 4
+    assert world["meta"]["rules"]["satellite_min_elevation"] == {"EO": orbits.MIN_EL["EO"], "SAR": orbits.MIN_EL["SAR"]}
 
 
-@pytest.mark.parametrize("rule", [
-    {"accepted_sensors": []}, {"accepted_sensors": ["RF", "RF"]},
-    {"accepted_sensors": ["UNKNOWN"]}, {"minimum_confidence": 0},
-    {"minimum_confidence": float("nan")}, {"minimum_observations": 0},
-    {"minimum_observations": True},
-])
-def test_invalid_evidence_requirements_fail_closed(collection_world, rule):
-    collection_world["pirs"][0]["evidence_requirements"] = rule
-    with pytest.raises(ValueError, match="PIR"):
-        c.issue_collection(collection_world, command())
+def test_opfor_white_cell_comms_and_briefing_come_with_the_exercise(world):
+    assert world["threats"] and all(t["range_km"] > 0 and 0 < t["pk"] <= 1 for t in world["threats"])
+    kinds = {s["kind"] for s in world["asat"]}
+    assert kinds == {"asat_laser", "asat_jammer"}
+    assert set(world["event_systems"]) == {"CAP", "SAM_MOVE", "PICKET"}
+    assert set(world["comms"]["channels"]) == {"PRIMARY", "ALTERNATE", "COURIER"}
+    assert world["comms"]["channels"]["COURIER"]["delay"] == 1
+    doctrine = world["doctrine"]
+    assert len(doctrine["stages"]) == 3 and doctrine["moves"] and doctrine["lines"] and doctrine["sources"]
+    assert world["meta"]["red_budget"] == 3 and world["meta"]["escalations"] == 2
+    assert world["white_events"] and all(0 <= e["period"] < 4 and e["title"] and e["text"] for e in world["white_events"])
+    speakers = world["briefing"]["speakers"]
+    assert [s["name"] for s in speakers] == ["Capt. Mina Chen", "Maj. Eli Brooks", "Lt. Anika Rao"]
+    assert all(len(s["line"]) > 120 for s in speakers)
+    assert world["meta"]["fictional"] is True and "FICTIONAL" in world["meta"]["classification"]
+
+
+def test_the_browser_weather_reference_is_the_python_field():
+    """The browser re-implements the cloud field. Its test compares against these stored values,
+    so they must be what weather.py computes today."""
+    reference = json.loads((FIXTURES / "weather-reference.json").read_text())
+    assert set(reference) == {"42", "7", "73"}
+    for seed, case in reference.items():
+        wx = case["wx"]
+        for (lat, lon, hours), density, fraction in zip(case["points"], case["density"], case["fraction"]):
+            assert float(weather.density(wx, int(seed), lat, lon, hours)) == pytest.approx(density, abs=1e-12)
+            assert weather.cloud_fraction(wx, int(seed), lat, lon, hours) == pytest.approx(fraction, abs=1e-12)
+    assert weather.cflos(0.5, 30) == pytest.approx((1 - 0.5) ** (1 + 0.5 * math.tan(math.radians(60))))
+
+
+def test_the_browser_fixture_has_the_shape_of_a_current_exercise(world):
+    """frontend/tests/fixtures/world-42.json is a stored exercise. Its values age with the orbit data,
+    but its fields must be the ones build_world hands the browser now."""
+    fixture = json.loads((FIXTURES / "world-42.json").read_text())
+    assert fixture["meta"]["version"] == c.VERSION and fixture["seed"] == 42
+    assert set(fixture) == set(world)
+    assert set(fixture["meta"]) == set(world["meta"])
+    for key in ("pirs", "assets", "satellites", "threats", "asat", "white_events"):
+        assert set(fixture[key][0]) == set(world[key][0]), key
+    assert [p["key"] for p in fixture["pirs"]] == [p["key"] for p in world["pirs"]]

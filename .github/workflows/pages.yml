@@ -36,11 +36,10 @@ jobs:
           python scripts/standalone.py _site/index.html
           test -s _site/index.html
           cp watchfloor/web/continuous.js.LEGAL.txt watchfloor/web/assets/ATTRIBUTION.md _site/
-      - name: Verify the published game, individual assignments and full campaign
+      - name: Verify the published file and play its watch to the end
         run: |
           node scripts/verify-standalone.mjs _site/index.html
-          node scripts/verify-photo-game.mjs _site/index.html
-          node scripts/verify-photo-game.mjs --campaign _site/index.html
+          node scripts/verify-watch.mjs _site/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

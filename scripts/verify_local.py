@@ -47,7 +47,7 @@ def verify_world(world: dict) -> None:
     manifest = json.loads((ROOT / "watchfloor/data/scenario_scs.json").read_text())["airborne_assets"]
     expected = {a["id"]: (a["type"], a["class"]) for a in manifest}
     if len(blue) != 5 or len({a["id"] for a in blue}) != 5:
-        raise ValueError("Expected five distinct Blue drones")
+        raise ValueError("Expected five distinct Blue aircraft")
     seen = set()
     for asset in blue:
         entry = asset.get("roster") or {}
@@ -55,14 +55,16 @@ def verify_world(world: dict) -> None:
         if (asset.get("kind") != "aircraft" or not asset.get("home") or not asset.get("route")
                 or entry.get("unmanned") is not True or entry.get("class") not in {"MALE", "HALE"}
                 or expected.get(key) != (entry.get("type"), entry["class"]) or key in seen):
-            raise ValueError("Blue camera does not match the unmanned roster")
+            raise ValueError("Blue aircraft does not match the unmanned roster")
         seen.add(key)
     satellites = world["satellites"]
     if (len(satellites) != 8 or len({a["id"] for a in satellites + blue}) != 13
             or any(a["kind"] != "satellite" or a["side"] != "blue" or not a.get("route") for a in satellites)):
-        raise ValueError("Expected eight distinct Blue satellite cameras")
-    if not any(a["side"] == "red" and a.get("fictional") and a.get("route") for a in assets):
-        raise ValueError("Missing fictional Red contacts")
+        raise ValueError("Expected eight distinct Blue satellites")
+    if len(world.get("pirs") or []) < 6 or any(not p.get("truth") or not p.get("reading") for p in world["pirs"]):
+        raise ValueError("Missing requirements or their ground truth")
+    if not world.get("threats") or not world.get("asat") or not world.get("doctrine", {}).get("moves"):
+        raise ValueError("Missing the OPFOR order of battle or doctrine")
 
 
 def verify(origin: str, *, live_world: bool = False) -> None:
@@ -96,7 +98,7 @@ def main() -> int:
         print(f"Local build check failed. {exc}", file=sys.stderr)
         return 1
     source = "served" if args.live_world else "in-memory"
-    print(f"Local files match. Verified {source} roster with 5 drones, 8 satellites and Red contacts.")
+    print(f"Local files match. Verified {source} exercise: 5 aircraft, 8 satellites, requirements and OPFOR.")
     return 0
 
 

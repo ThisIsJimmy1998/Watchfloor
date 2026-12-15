@@ -75,7 +75,7 @@
     const run = state.run;
     const world = {...exercise, id:exercise.id + '.offline.' + run, meta:{...exercise.meta, ...state}};
     window.CA.views.continuous.render(root, world, {
-      local:true, setHeight() {},
+      local:true, fixed:true, setHeight() {},
       setValue(command) {
         if (run !== state.run) return; // Ignore late callbacks from an earlier watch.
         // A different tab may have started another run. Never write over it

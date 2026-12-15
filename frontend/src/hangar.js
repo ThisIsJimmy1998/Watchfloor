@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import {blueMiniature,paletteFor} from './blue-art.js';
 import {aircraftIcon} from './tracking-art.js';
-import {cameraName,droneClass,isDrone} from './camera-roster.js';
+import {isAircraft as isDrone} from './sensors.js';
+const cameraName=asset=>asset.name, droneClass=asset=>asset.roster?.class||'';
 import './hangar.css';
 
 // Roster artwork is a presentation layer. Preview choices never alter a game.

@@ -59,8 +59,7 @@ def main():
             run(sys.executable, 'scripts/standalone.py', filename, '--seed', str(seed))
             run('node', 'scripts/verify-standalone.mjs', filename)
             files.append(filename)
-        run('node', 'scripts/verify-photo-game.mjs', *files)
-        run('node', 'scripts/verify-photo-game.mjs', '--campaign', *files)
+        run('node', 'scripts/verify-watch.mjs', *files)
         if args.output:
             publish(root / files[0], args.output)
 

@@ -27,8 +27,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from . import config
-from .continuous_agents import apply_photo_roster
-from .continuous import DURATION, build_world, collection_options, issue_collection, validate_ledger
+from .continuous import DURATION, VERSION, build_world
 
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 SAVE_ROOT = Path(__file__).resolve().parent.parent / "runs" / "continuous"
@@ -102,51 +101,28 @@ def browser_world(world: dict) -> dict:
 def handle_command(world: dict, command: dict) -> dict:
     """Shared server/Streamlit command boundary; errors leave the input untouched.
 
-    Preview responses include availability only. Deterministic evidence quality
-    and outcomes are not disclosed by the collection-options endpoint.
+    The browser adjudicates the watch and keeps the player's decisions. The server holds the compiled
+    exercise and the playback checkpoint, and starts a new exercise on request.
     """
     if not isinstance(command, dict) or not isinstance(command.get("type"), str):
         raise ValueError("Command must be an object with a type")
     kind = command["type"]
     if kind == "reset":
-        out = new_watch(build_world(seed=_seed(command.get("seed", world.get("seed", 42)))))
+        load = command.get("load", world["meta"].get("load", "standard"))
+        if load not in ("standard", "heavy"):
+            raise ValueError("load must be 'standard' or 'heavy'")
+        out = new_watch(build_world(seed=_seed(command.get("seed", world.get("seed", 42))), load=load))
         out["meta"].update(playback_time=0, playback_high_water=0, playback_rate=1,
                            playback_playing=False, briefed=False, command_message="New exercise ready")
         return out
-    if kind not in {"collection", "collection_options", "continuous_briefed", "checkpoint"}:
+    if kind not in {"continuous_briefed", "checkpoint"}:
         raise ValueError("Unknown continuous command type")
     checkpoint = _checkpoint(world, command)
-    if kind == "collection":
-        t = _time(world, command.get("t"))
-        if t < checkpoint["playback_high_water"]:
-            raise ValueError("Rewind is read-only; return to the furthest playback point before collecting")
-        out = issue_collection(world, command)
-        out["meta"].update(checkpoint)
-        out["meta"]["command_message"] = "Collection committed. Evidence will arrive on the exercise timeline."
-        out["meta"].pop("collection_options", None)
+    out = copy.deepcopy(world)
+    if kind == "continuous_briefed":
+        out["meta"]["briefed"] = True
     else:
-        out = copy.deepcopy(world)
-        if kind == "continuous_briefed":
-            out["meta"]["briefed"] = True
-        elif kind == "checkpoint":
-            out["meta"].update(checkpoint)
-        elif kind == "collection_options":
-            t = _time(world, command.get("t"))
-            pir = command.get("pir")
-            if not isinstance(pir, str):
-                raise ValueError("A requirement ID is required")
-            choices = collection_options(world, t, pir)
-            read_only = t < checkpoint["playback_high_water"]
-            options = []
-            for option in choices:
-                row = {"asset": option["asset"], "available": bool(option["available"]) and not read_only}
-                if read_only:
-                    row["reason"] = "Rewind is read-only; return to the furthest playback point"
-                elif "reason" in option:
-                    row["reason"] = option["reason"]
-                options.append(row)
-            out["meta"].update(checkpoint)
-            out["meta"]["collection_options"] = {"t": t, "pir": pir, "options": options}
+        out["meta"].update(checkpoint)
     out["meta"].pop("command_error", None)
     return out
 
@@ -174,7 +150,7 @@ def save_world(world: dict, path: str | Path) -> None:
 
 
 def load_world(path: str | Path) -> dict:
-    """Restore a JSON world only when its ledger and playback checkpoint validate."""
+    """Restore a JSON world only when its edition and playback checkpoint validate."""
     path = Path(path)
     if path.stat().st_size > MAX_SAVE:
         raise ValueError("Exercise save exceeds the local size limit")
@@ -186,13 +162,12 @@ def load_world(path: str | Path) -> dict:
         if not isinstance(world, dict) or world.get("view") != "continuous" or world.get("duration") != DURATION:
             raise ValueError("Invalid continuous exercise save")
         _seed(world["seed"])
-        if not validate_ledger(world):
-            raise ValueError("Saved exercise ledger failed its integrity check")
         meta = world["meta"]
-        if meta.get("scenario_id") == "CORAL-HORIZON":
-            apply_photo_roster(world["assets"], restoring=True)
-            if any(camera["kind"] != "satellite" or camera["side"] != "blue" for camera in world["satellites"]):
-                raise ValueError("Unexpected photo game satellite roster")
+        if meta.get("version") != VERSION:
+            raise ValueError("This save is from an earlier edition of the continuous watch")
+        for key in ("pirs", "assets", "satellites", "sectors", "threats", "weather"):
+            if not world[key]:
+                raise ValueError("Incomplete continuous exercise save")
         meta.update(_checkpoint(world, {}))
         # A broken display preference should not discard a valid replay.
         # Old server versions allowed speeds beyond the clock's range.
@@ -240,9 +215,14 @@ class SessionStore:
                 if len(self.sessions) >= self.max_sessions:
                     raise OverflowError("Local session limit reached; restart the server to release inactive sessions")
                 path = self._path(sid) if sid else None
+                world = None
                 if path is not None and path.is_file():
-                    world = load_world(path)
-                else:
+                    try:
+                        world = load_world(path)
+                    except ValueError:
+                        # A save from an earlier edition is kept on disk; this browser starts a new watch.
+                        world = None
+                if world is None:
                     if sum(1 for p in self.data_dir.iterdir()
                            if p.suffix == ".json" and SESSION_PATTERN.fullmatch(p.stem)) >= self.max_sessions * 4:
                         raise OverflowError("Local save limit reached; archive old exercises before starting another")

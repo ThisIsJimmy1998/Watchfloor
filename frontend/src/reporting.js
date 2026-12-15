@@ -1,0 +1,173 @@
+// The analyst's report, laid out the way an imagery interpretation report is written: the first
+// report on a requirement is an Initial Phase Interpretation Report (IPIR), a later one a
+// Supplemental report (SUPIR) that supersedes it. What the imagery shows is kept apart from what
+// the analyst makes of it (ICD 203), every source is described (ICD 206), and uncertainty is
+// stated in the imagery analyst's own terms: possible, probable, confirmed.
+import {dtg} from './geo.js';
+import {MODE_TEXT, TIER_TEXT, tierOf, isRadar, findCollector} from './sensors.js';
+import {channelsAt, pirAt, reportsAt, delivered, canEscalate} from './game.js';
+
+export const CERTAINTY = {
+  POSSIBLE: {icd: 'low confidence', means: 'consistent with what the imagery shows, but not established'},
+  PROBABLE: {icd: 'moderate confidence', means: 'the weight of the imagery supports it; some doubt remains'},
+  CONFIRMED: {icd: 'high confidence', means: 'identified on imagery good enough to be sure'},
+};
+export const READINGS = {
+  CONFIRMED: {label: 'Confirmed', summary: 'The activity the requirement asks about is present.'},
+  CONSISTENT: {label: 'Consistent, not identified', summary: 'Activity consistent with the requirement is present, but what it is has not been identified.'},
+  NEGATIVE: {label: 'Not a threat', summary: 'Negative: the activity the requirement asks about is not present. What is there is not a threat.'},
+  OTHER_THREAT: {label: 'A different threat', summary: 'The activity the requirement asks about is not present. A different threat activity is.'},
+};
+export const ACTIONS = {
+  DISSEMINATE: {label: 'Report', help: 'Send the report to the consumer.'},
+  QUALIFY: {label: 'Report with caveats', help: 'Send it, flagged with the limitations in paragraph 5.'},
+  WITHHOLD: {label: 'Withhold', help: 'Close the requirement without an answer. Honest when the imagery supports nothing.'},
+  ESCALATE: {label: 'Request LTIOV extension', help: 'Spend one of two escalations to move the deadline six hours.'},
+};
+export const LIMITS = {
+  cloud: 'Cloud obscured part of the target at time over target',
+  oblique: 'Low elevation angle: features are foreshortened and partly masked',
+  radar: 'Imaging radar: identifies by size, outline and layout; cannot classify or target',
+  infrared: 'Infrared: no colour or markings; small detail is not resolved',
+  coarse: 'Resolution is below what the requirement needs',
+  single: 'Single source: no second sensor has looked at the target',
+  ccd: 'Camouflage, concealment and deception is assessed over the target',
+  age: 'Imagery is more than six hours old; the situation may have changed',
+  degraded: 'Sensor degraded by dazzle or jamming during the collection',
+  pending: 'Further imagery is ordered and not yet delivered',
+};
+export const REFERENCES = [
+  'FM 34-43, Multiservice Procedures for Requesting Reconnaissance Information in a Joint Environment: the imagery interpretation report (IIR), carrying the IPIR and the SUPIR',
+  'ICD 203, Analytic Standards: sourcing, uncertainty, and distinguishing underlying intelligence from assumptions and judgments',
+  'ICD 206, Sourcing Requirements for Disseminated Analytic Products',
+];
+
+// The limitations that really apply to a set of cited images. Offered to the analyst unselected:
+// deciding which matter is the analyst's job. The outbrief scores the choice against this list.
+export function applicableLimits(pir, shots, t, pending = 0) {
+  const out = new Set();
+  for (const s of shots) {
+    if (!isRadar(s.mode) && (s.cloud > .25 || (s.visible ?? 1) < .85)) out.add('cloud');
+    if (s.elevation < 25) out.add('oblique');
+    if (isRadar(s.mode)) out.add('radar');
+    if (s.mode === 'IR') out.add('infrared');
+    if ((s.fx?.dazzle || 0) > .15 || (s.fx?.jam || 0) > .15) out.add('degraded');
+    if (s.fx?.ccd) out.add('ccd');
+    if (t - s.t > 6 * 3600) out.add('age');
+  }
+  const needs = {identify: 1, classify: 2, target: 3}[pir.level];
+  if (shots.length && !shots.some(s => !isRadar(s.mode) && ['low', 'medium', 'high', 'very_high'].indexOf(tierOf(s.gsd)) >= needs)) out.add('coarse');
+  if (new Set(shots.map(s => s.asset)).size === 1) out.add('single');
+  if (pending) out.add('pending');
+  return out;
+}
+
+export function precedence(pir, t, world) {
+  const due = pir.deadline - t <= world.meta.period_seconds;
+  if (due && pir.priority === 1) return 'IMMEDIATE';
+  return due || pir.priority === 1 ? 'PRIORITY' : 'ROUTINE';
+}
+
+export function coords(lat, lon) {
+  const part = (v, pos, neg, width) => {
+    let d = Math.floor(Math.abs(v)), m = Math.round((Math.abs(v) - d) * 60);
+    if (m === 60) { d++; m = 0; }
+    return String(d).padStart(width, '0') + String(m).padStart(2, '0') + (v >= 0 ? pos : neg);
+  };
+  return part(lat, 'N', 'S', 2) + ' ' + part(lon, 'E', 'W', 3);
+}
+
+export function reportType(version) {
+  return version <= 1 ? ['IPIR', 'INITIAL PHASE INTERPRETATION REPORT (FIRST PHASE)'] : ['SUPIR', 'SUPPLEMENTAL INTERPRETATION REPORT'];
+}
+
+// One source the way ICD 206 asks for it: what it is, when it was collected, how good it is.
+export function sourceLine(world, shot, t) {
+  const asset = findCollector(world, shot.asset);
+  const age = Math.max(0, t - shot.t), hours = Math.floor(age / 3600);
+  return `${shot.id} // ${asset?.name || shot.asset} (${(asset?.roster?.type || asset?.type || '').split(' (')[0]}) // ${MODE_TEXT[shot.mode].toLowerCase()} // ` +
+    `collected ${dtg(shot.t)}${hours ? ', ' + hours + ' h old' : ''} // GSD ${shot.gsd.toFixed(2)} m (${TIER_TEXT[tierOf(shot.gsd)]}), ` +
+    `elevation ${Math.round(shot.elevation)}°${isRadar(shot.mode) ? '' : ', cloud ' + Math.round(shot.cloud * 100) + '%'}`;
+}
+
+export function findingLine(shot) {
+  const f = shot.finding;
+  if (!f) return 'Not yet exploited.';
+  const parts = (f.answers || []).map(a => `${a.prompt}: ${a.answer}`);
+  return (parts.join('. ') + (f.note ? '. ' + f.note : '')).trim() || 'Nothing recorded.';
+}
+
+// The message as it would be filed, from the analyst's entries and the imagery the analyst exploited.
+export function compose(world, game, draft, t) {
+  const pir = pirAt(game.sim, draft.pir, t), sector = world.sectors[pir.sector];
+  const version = draft.version ?? reportsAt(game, t, pir.id).filter(r => r.action !== 'ESCALATE' && r.action !== 'WITHHOLD').length + 1;
+  const [, long] = reportType(version);
+  const head = [world.meta.classification, precedence(pir, t, world), 'DTG: ' + dtg(t), 'FM: FORWARD GEOINT CELL, LUZON', 'TO: INDOPACOM JIOC // J2'];
+  const ref = `REF: ${pir.id}. ${pir.question} (LTIOV ${dtg(pir.deadline)})`;
+  const place = `${sector.name.toUpperCase()} ${coords(pir.lat, pir.lon)}`;
+  const comment = (draft.comment || '').trim() || '(not yet written)';
+  if (draft.action === 'WITHHOLD') return [head[0], 'NO REPORT SENT', ref, `1. ${pir.id} is closed without an answer to the consumer.`,
+    `2. ANALYST'S RECORD. ${comment}`].join('\n');
+  if (draft.action === 'ESCALATE') return [...head, `SUBJ: REQUEST TO EXTEND LTIOV // ${pir.id} // ${place}`, ref,
+    '1. REQUEST. Extend the latest time information is of value by one reporting period (six hours).', `2. JUSTIFICATION. ${comment}`,
+    '3. COLLECTION. Collection against this requirement continues through the extension.'].join('\n');
+  const cited = game.log.shots.filter(s => (draft.cites || []).includes(s.id));
+  const cert = CERTAINTY[draft.certainty], channel = world.comms.channels[draft.channel];
+  const limits = [...(draft.limits || []).map(id => LIMITS[id]), (draft.limitsText || '').trim()].filter(Boolean);
+  const lines = [...head, 'VIA: ' + (channel?.name || '(channel not chosen)'), `SUBJ: ${long} ${String(version).padStart(3, '0')} // ${pir.id} // ${place}`, ref];
+  lines.push('1. SUMMARY. ' + (cert ? draft.certainty + '. ' : '(certainty not chosen) ') + (READINGS[draft.reading]?.summary || '(interpretation not chosen)') +
+    (draft.action === 'QUALIFY' ? ' Reported with the limitations in paragraph 5.' : ''));
+  lines.push('2. IMAGERY AND SOURCES.');
+  lines.push(...(cited.length ? cited.map((s, i) => `   ${String.fromCharCode(65 + i)}. ${sourceLine(world, s, t)}`) : ['   NONE CITED. This report rests on no source.']));
+  lines.push('3. OBSERVATION (what the imagery shows).');
+  lines.push(...(cited.length ? cited.map((s, i) => `   ${String.fromCharCode(65 + i)}. ${findingLine(s)}`) : ['   Nothing observed.']));
+  lines.push('4. ANALYST COMMENT (judgment, not observation). ' + (cert ? `Assessed with ${cert.icd}. ` : '') + comment);
+  lines.push('5. LIMITATIONS AND GAPS. ' + (limits.length ? limits.join('. ') + '.' : 'None stated.'));
+  lines.push('6. STATUS. ' + (version <= 1 ? 'Initial report on this requirement.' : `Supplements and supersedes report ${String(version - 1).padStart(3, '0')} on this requirement.`));
+  return lines.join('\n');
+}
+
+// What still stops a draft from being filed. An empty list means it can go.
+export function draftProblems(world, game, draft, t) {
+  const pir = pirAt(game.sim, draft.pir, t), out = [];
+  if (!ACTIONS[draft.action]) return ['Choose what to do with this requirement.'];
+  if (!(draft.comment || '').trim()) out.push('Write the analyst comment: your reasoning, in your own words.');
+  if (draft.action === 'ESCALATE') { const c = canEscalate(world, game, pir.id, t); if (!c.ok) out.push(c.why); return out; }
+  if (draft.action === 'WITHHOLD') return out;
+  const held = game.log.shots.filter(s => (draft.cites || []).includes(s.id));
+  if (!held.length) out.push('Cite the imagery this report rests on.');
+  if (held.some(s => !delivered(s, t))) out.push('A cited image has not been delivered yet.');
+  if (held.some(s => !s.finding)) out.push('Exploit every cited image first: record what it shows.');
+  if (!READINGS[draft.reading]) out.push('State what the imagery shows about the question.');
+  if (!CERTAINTY[draft.certainty]) out.push('State your certainty: possible, probable or confirmed.');
+  if (!world.comms.channels[draft.channel]) out.push('Choose a dissemination channel.');
+  if (draft.action === 'QUALIFY' && !(draft.limits || []).length && !(draft.limitsText || '').trim()) out.push('A report with caveats must state them.');
+  return out;
+}
+
+export function fileReport(world, game, draft, t) {
+  const problems = draftProblems(world, game, draft, t);
+  if (problems.length) return {ok: false, problems};
+  const pir = pirAt(game.sim, draft.pir, t);
+  if (draft.action === 'ESCALATE') {
+    const text = compose(world, game, draft, t);
+    game.escalate(pir.id, t);
+    const report = game.fileReport({id: game.nextId('RPT'), pir: pir.id, t, action: 'ESCALATE', comment: draft.comment.trim(), text, delivery: {status: 'delivered', at: t}});
+    return {ok: true, report, deadline: pirAt(game.sim, pir.id, t).deadline};
+  }
+  const prior = reportsAt(game, t, pir.id).filter(r => r.action === 'DISSEMINATE' || r.action === 'QUALIFY').length;
+  const version = prior + 1, [short] = reportType(version);
+  const report = {id: game.nextId('RPT'), pir: pir.id, t, action: draft.action, version, type: short, comment: draft.comment.trim(),
+    deadline: pir.deadline};
+  if (draft.action === 'WITHHOLD') {
+    Object.assign(report, {delivery: {status: 'withheld', at: t}});
+  } else {
+    const channel = channelsAt(world, game.sim, t).find(c => c.id === draft.channel);
+    const at = t + channel.delay;
+    Object.assign(report, {reading: draft.reading, certainty: draft.certainty, cites: [...draft.cites], limits: [...(draft.limits || [])],
+      limitsText: (draft.limitsText || '').trim(), channel: draft.channel,
+      delivery: channel.up ? {status: 'delivered', at, onTime: at <= pir.deadline} : {status: 'failed_channel_down', at: null, onTime: false, cause: channel.cause}});
+  }
+  report.text = compose(world, game, {...draft, version}, t);
+  return {ok: true, report: game.fileReport(report)};
+}

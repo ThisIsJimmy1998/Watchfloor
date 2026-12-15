@@ -1,5 +1,37 @@
 # Changelog
 
+## 3.1.0
+
+The continuous game is Operation CORAL SENTRY again. Version 3.0 ("Coral Horizon") replaced the trainer's exercise with photo assignments; this version keeps 3.0's globe, sensor console, briefing and timeline and puts the 2.2.4 trainer's rules back under them. The turn trainer itself (`?mode=trainer`) is unchanged. [The design note](docs/CORAL_SENTRY.md) gives the detail.
+
+### Restored from 2.2.4
+- **The exercise.** The same seeded draw as the trainer: three requirements at the start and three injected (four and four on the heavy load), each with a hidden ground truth that may be benign or a different threat from the one asked about. Four six-hour reporting periods on the one clock.
+- **Asset trade-offs and engagement risk.** Three Reapers, a Triton and a Global Hawk with their own sensors, speeds, bases and turnarounds. Risk inside an air-defence envelope is the trainer's formula, shown with its arithmetic before you commit; aircraft are turned away, mission-killed or shot down.
+- **Weather.** The trainer's seeded cloud field and cloud-free line of sight, value for value. The map, the METOC table and every image use the same clouds.
+- **The Red commander.** The doctrine model acts each period on what it could observe, within its budget: deception, counter-reconnaissance, downlink jamming, dazzle and jamming of satellites, airspace closures, a fighter patrol, a redeployed battery, a picket, attacks on reporting channels. Its estimate and reasoning are revealed in the outbrief.
+- **The White Cell.** The trainer's event pool, drawn by the seed.
+- **Reporting.** IPIR and SUPIR in message format, possible/probable/confirmed, limitations, three channels that can be cut, the courier's delay, withholding, and two LTIOV extensions.
+- **The scored outbrief.** The trainer's nine components and 100 points against ICD 203, ICD 206 and collection doctrine, with the ground truth and what each image could support.
+
+### Changed
+- **Satellites are not tasked.** They fly their orbits, and a satellite can image a target only during its access. The clock holds when one reaches an open requirement.
+- **You operate the sensors and read the imagery.** Each collector's sensor shows the target as that sensor would see it at that moment: resolution and obliquity from the geometry, the cloud deck and its shadows, the sun or the lack of it, radar's plan view. You frame and take the exposure, then exploit it on a worksheet with a measuring tool. No finding is handed to you.
+- **OPFOR acts on the picture.** A laser puts a bright bloom in the middle of an optical image. Radar jamming fills the image with noise. Downlink jamming leaves no connection to the satellite. Camouflage, nets and smoke cover the target from optical sensors.
+- **Aircraft fly real distances** at their cruise speeds, and stay on station until recalled.
+- A commercial satellite shows a browse preview during the pass; the full image is delivered hours later and can be pre-empted.
+- The briefing is written for the exercise and read by the browser's own voice. The recorded narration of 3.0 is removed.
+
+### Removed
+- 3.0's photo assignments, invented traffic, fleet gallery, album, scripted flybys and server-side collection ledger (`continuous_agents.py`, `continuous_scenario.json`). Saves from 3.0 are not loaded; a new watch starts in their place.
+- Not carried over from the trainer: live language models for Red, White and the Blue advisor; the instructor view; fuel and endurance.
+
+### Verification
+- Rule tests in Node (`npm test`), a scripted analyst that plays whole watches (`scripts/verify-watch.mjs`), and a browser play-through (`npm run test:browser`).
+
+## 3.0.0
+
+The continuous "Coral Horizon" edition: a 24-hour photography game on a 3D globe with real orbits, a sensor console, a spoken briefing and a standalone export. It did not carry the trainer's rules. See 3.1.0.
+
 ## 2.2.4
 
 ### Changed
