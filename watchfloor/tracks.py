@@ -1,0 +1,463 @@
+"""Red moves: the true tracks of the requirements whose subject is under way, the locating reports the
+analyst is given about them, and the arithmetic of the analyst's own estimate.
+
+A requirement whose subject is a group at sea gets a *track*: where it truly is at every second of the
+watch, as legs at a steady course and speed. The track is hidden with the rest of the ground truth. What
+the analyst is given instead is a *last report* from another source, some hours old and never exact, renewed
+once each reporting period. From the reports received and the fixes the analyst has made on the analyst's
+own exposures, the *estimate* is dead reckoning: where the subject should be now, and how far out that could
+be. Everything the analyst does to a moving requirement is addressed to the estimate; whether the subject is
+in the picture depends on where it truly is.
+
+This module is the source of truth. `sentry.py` compiles the tracks and reports into the exercise; the
+browser reads them and repeats the estimate's arithmetic in `frontend/src/tracks.js`, which tests hold to
+the values computed here.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from functools import lru_cache
+from pathlib import Path
+
+# The one switch. While it is False the watch is played exactly as before: every requirement is collected
+# at its named site, the scene stands there, and the tracks and reports ride in the exercise unused. It
+# turns True when the sensor side can cue to an estimate, move a scene along its track and take a fix.
+LIVE = False
+
+PERIOD = 21_600
+DURATION = 86_400
+LEAD = 25_200                 # a track begins seven hours before the watch: a first report describes an earlier time
+EARTH_KM = 6371.0088
+KNOT_KMH = 1.852
+BOX = {"lon": (104.5, 127.5), "lat": (4.5, 25.5)}        # the theatre: the box the weather is drawn in
+
+# A locating report, as the analyst receives it.
+REPORT_AGE = (3600, 14_400)   # one to four hours old when it arrives
+REPORT_WHEN = (600, 2400)     # a period's report arrives ten to forty minutes into the period
+REPORT_KM = (2.0, 8.0)        # its position is two to eight kilometres out
+REPORT_DEG = 20.0             # its course within twenty degrees
+REPORT_KN = 3.0               # its speed within three knots
+REPORT_SPAN = 10_800          # course and speed are those made good over the three hours the source held the contact
+# What a report is good to, as the analyst is told and as the estimate's uncertainty is reckoned.
+ACCURACY = {"km": 8.0, "deg": 20.0, "kn": 3.0}
+
+# The estimate.
+FIX_KM = 1.0                  # a fix marked on an exposure is good to a kilometre
+MIN_BASELINE = 1200           # two fixes give a course and speed only if their exposures are twenty minutes apart
+MAX_BASELINE = 10_800         # and no more than three hours: the two most recent such fixes are used
+CMG_STALE = 21_600            # and a course made good is used for one reporting period after its later fix
+CMG_ACCURACY = {"deg": 15.0, "kn": 2.0}
+# A fix is on the subject if it lies within this of the truth at the exposure's time (a formation is a few
+# kilometres across; a fix beyond this is a mark on empty sea).
+FIX_TRUE_KM = 3.0
+FIX_NEAR = 10_800             # a worksheet may answer from two fixes whose later one is within three hours of its exposure
+
+# The worksheet's bands.
+COMPASS = ["North", "North-east", "East", "South-east", "South", "South-west", "West", "North-west"]
+NO_COURSE = "None: stopped or drifting"
+SPEEDS = [("Stopped or drifting", 0.0, 2.0), ("Under 8 kt", 2.0, 8.0), ("8 to 15 kt", 8.0, 15.0),
+          ("15 to 25 kt", 15.0, 25.0), ("Over 25 kt", 25.0, 1e9)]
+STOPPED_KN = 2.0
+COURSE_TOLERANCE = 10.0       # degrees past a compass sector's edge that still earn the sector
+SPEED_TOLERANCE = 1.0         # knots past a band's edge
+
+LAND_MARGIN_KM = 15.0         # a track keeps this far off every charted coast
+SITE_MARGIN_KM = 22.0         # and this far from every other requirement's site (a reef, a harbour, a channel entrance)
+
+# Which requirements have a subject under way, and how each moves. A requirement is here for every one of
+# its variants or for none: whether it is tracked must not say what it is. `feared` is the motion the
+# requirement fears (its "true" variant); a report's course and speed describe that, whatever is really
+# there, so the report cannot give the variant away. Speeds are knots.
+#   story     "transit": a base course held through the strait, then a racetrack where the operating area ends
+#             "area": a racetrack from the start, each leg the reciprocal of the last, inside a small operating area
+#             "drift": no way on; set by wind and current
+#   area_km   the subject stays within this of its named site for the whole watch, so the requirement's
+#             sector (the air-defence picture, Red's programme, the closures) goes on describing it
+MOTION = {
+    "COMBATANTS": {
+        "top_kn": 30, "area_km": 300, "anchor_km": 0, "source": "a partner nation's coastal surveillance radar",
+        "variants": {
+            # southbound through the Luzon Strait into the South China Sea, clear of Luzon and the Babuyan Islands
+            "true": {"story": "transit", "base": (208, 224), "kn": (16, 20), "patrol_kn": (10, 13), "zig": (8, 18), "leg": (3600, 7200)},
+            "benign": {"story": "transit", "base": (208, 224), "kn": (5.5, 7), "patrol_kn": (4, 5.5), "zig": (5, 15), "leg": (5400, 10_800)},
+            "different": {"story": "transit", "base": (208, 224), "kn": (9, 12), "patrol_kn": (5, 7), "zig": (8, 18), "leg": (3600, 10_800)},
+        },
+    },
+    "SAG": {
+        "top_kn": 30, "area_km": 42, "anchor_km": 10, "source": "a maritime patrol aircraft's radar sweep",
+        "variants": {
+            # forming up: a racetrack inside a small operating area, a turn every hour to hour and a half
+            "true": {"story": "area", "base": (0, 360), "kn": (10, 13), "patrol_kn": (10, 13), "zig": (0, 25), "leg": (3600, 5400)},
+            # the north-east monsoon sets a hull with no way on to the south-west at about a knot
+            "benign": {"story": "drift", "base": (205, 250), "kn": (0.6, 1.2), "zig": (0, 20), "leg": (7200, 14_400)},
+            "different": {"story": "drift", "base": (205, 250), "kn": (0.4, 0.9), "zig": (0, 20), "leg": (7200, 14_400)},
+        },
+    },
+}
+
+
+def moving(key: str) -> bool:
+    return key in MOTION
+
+
+def _roll(seed, key: str) -> float:
+    return int.from_bytes(hashlib.sha256(f"{seed}|tracks|{key}".encode()).digest()[:8], "big") / 2 ** 64
+
+
+def _between(pair, u: float) -> float:
+    return pair[0] + (pair[1] - pair[0]) * u
+
+
+# ------------------------------------------------------------------ geometry on the sphere (as geo.js)
+def km(a: dict, b: dict) -> float:
+    la, lb = math.radians(a["lat"]), math.radians(b["lat"])
+    h = math.sin((lb - la) / 2) ** 2 + math.cos(la) * math.cos(lb) * math.sin(math.radians(b["lon"] - a["lon"]) / 2) ** 2
+    return 2 * EARTH_KM * math.asin(math.sqrt(max(0.0, min(1.0, h))))
+
+
+def bearing(a: dict, b: dict) -> float:
+    dl, la, lb = math.radians(b["lon"] - a["lon"]), math.radians(a["lat"]), math.radians(b["lat"])
+    y = math.sin(dl) * math.cos(lb)
+    x = math.cos(la) * math.sin(lb) - math.sin(la) * math.cos(lb) * math.cos(dl)
+    return (math.degrees(math.atan2(y, x)) + 360) % 360
+
+
+def destination(a: dict, bearing_deg: float, distance_km: float) -> dict:
+    d, b, la = distance_km / EARTH_KM, math.radians(bearing_deg), math.radians(a["lat"])
+    lat = math.asin(math.sin(la) * math.cos(d) + math.cos(la) * math.sin(d) * math.cos(b))
+    lon = math.radians(a["lon"]) + math.atan2(math.sin(b) * math.sin(d) * math.cos(la), math.cos(d) - math.sin(la) * math.sin(lat))
+    return {"lat": math.degrees(lat), "lon": (math.degrees(lon) + 540) % 360 - 180}
+
+
+def position(route: list[dict], t: float) -> dict:
+    """Where a route is at time t: the great circle between its waypoints, as `positionAt` in timeline.js."""
+    if t <= route[0]["t"]:
+        return {"lat": route[0]["lat"], "lon": route[0]["lon"]}
+    if t >= route[-1]["t"]:
+        return {"lat": route[-1]["lat"], "lon": route[-1]["lon"]}
+    lo, hi = 0, len(route) - 1
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if route[mid]["t"] <= t:
+            lo = mid
+        else:
+            hi = mid
+    a, b = route[lo], route[hi]
+    f = (t - a["t"]) / (b["t"] - a["t"])
+
+    def unit(p):
+        la, lo_ = math.radians(p["lat"]), math.radians(p["lon"])
+        return math.cos(la) * math.cos(lo_), math.cos(la) * math.sin(lo_), math.sin(la)
+
+    av, bv = unit(a), unit(b)
+    omega = math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(av, bv)))))
+    so = math.sin(omega)
+    if omega < 1e-7 or abs(so) < 1e-7:
+        p = [x + (y - x) * f for x, y in zip(av, bv)]
+    else:
+        p = [(x * math.sin((1 - f) * omega) + y * math.sin(f * omega)) / so for x, y in zip(av, bv)]
+    return {"lat": math.degrees(math.atan2(p[2], math.hypot(p[0], p[1]))), "lon": math.degrees(math.atan2(p[1], p[0]))}
+
+
+def state(route: list[dict], t: float) -> dict:
+    """Position, course and speed on a track at time t. Course and speed are those of the leg under way."""
+    i = 0
+    for k in range(len(route) - 1):
+        if route[k]["t"] <= t:
+            i = k
+    a, b = route[i], route[i + 1]
+    dist = km(a, b)
+    kn = dist / ((b["t"] - a["t"]) / 3600) / KNOT_KMH
+    # a hull making no way has no course; one barely moving keeps the heading of its drift
+    course = bearing(a, b) if dist > 1e-6 else 0.0
+    return {**position(route, t), "course": course, "kn": kn}
+
+
+# ------------------------------------------------------------------ the charted coast
+CELL = 0.5
+
+
+@lru_cache(maxsize=1)
+def _coast() -> tuple[dict, list]:
+    """The coastline the game ships (Natural Earth 1:50m land near the theatre, watchfloor/web/geo.js),
+    as segments indexed on a half-degree grid, and the rings with their bounds."""
+    text = (Path(__file__).resolve().parent / "web" / "geo.js").read_text()
+    body = text[text.index("window.CA_GEO=") + len("window.CA_GEO="):].rstrip().rstrip(";")
+    cells: dict = {}
+    rings = []
+    for ring in json.loads(body)["land50"]:
+        pts = ring if ring[0] == ring[-1] else ring + [ring[0]]
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        rings.append((min(xs), max(xs), min(ys), max(ys), pts))
+        for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+            for cx in range(math.floor(min(x1, x2) / CELL), math.floor(max(x1, x2) / CELL) + 1):
+                for cy in range(math.floor(min(y1, y2) / CELL), math.floor(max(y1, y2) / CELL) + 1):
+                    cells.setdefault((cx, cy), []).append((x1, y1, x2, y2))
+    return cells, rings
+
+
+def coast_km(lat: float, lon: float, limit: float = 60.0) -> float:
+    """Distance to the nearest charted coast, or `limit` when none is that near."""
+    cells, _ = _coast()
+    kx, ky = 111.19 * math.cos(math.radians(lat)), 111.19
+    reach_x, reach_y = math.ceil(limit / kx / CELL), math.ceil(limit / ky / CELL)
+    cx, cy = math.floor(lon / CELL), math.floor(lat / CELL)
+    best = limit
+    for ix in range(cx - reach_x, cx + reach_x + 1):
+        for iy in range(cy - reach_y, cy + reach_y + 1):
+            for x1, y1, x2, y2 in cells.get((ix, iy), ()):
+                ax, ay, bx, by = (x1 - lon) * kx, (y1 - lat) * ky, (x2 - lon) * kx, (y2 - lat) * ky
+                dx, dy = bx - ax, by - ay
+                span = dx * dx + dy * dy
+                f = 0.0 if span < 1e-12 else max(0.0, min(1.0, -(ax * dx + ay * dy) / span))
+                best = min(best, math.hypot(ax + f * dx, ay + f * dy))
+    return best
+
+
+def on_land(lat: float, lon: float) -> bool:
+    _, rings = _coast()
+    inside = False
+    for x0, x1, y0, y1, pts in rings:
+        if not (x0 <= lon <= x1 and y0 <= lat <= y1):
+            continue
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            if (ay > lat) != (by > lat) and lon < ax + (bx - ax) * (lat - ay) / (by - ay):
+                inside = not inside
+    return inside
+
+
+def _clear(a: dict, b: dict, site: dict, area_km: float, keep_out: list[dict]) -> bool:
+    """A leg is good if all of it lies in the operating area, in the theatre, off the coast and away from
+    the other requirements' sites."""
+    steps = max(1, math.ceil(km(a, b) / 5.0))
+    for i in range(1, steps + 1):
+        f = i / steps
+        p = position([{"t": 0, **a}, {"t": 1, **b}], f)
+        if km(site, p) > area_km:
+            return False
+        if not (BOX["lat"][0] + 0.5 <= p["lat"] <= BOX["lat"][1] - 0.5 and BOX["lon"][0] + 0.5 <= p["lon"] <= BOX["lon"][1] - 0.5):
+            return False
+        if coast_km(p["lat"], p["lon"], LAND_MARGIN_KM) < LAND_MARGIN_KM:
+            return False
+        if any(km(p, q) < SITE_MARGIN_KM for q in keep_out):
+            return False
+    return True
+
+
+# ------------------------------------------------------------------ the truth
+def report_times(seed, key: str, issued: int) -> list[tuple[int, int]]:
+    """(received, time described) for each locating report on a requirement: one with the requirement, then
+    one in each later reporting period."""
+    out = []
+    for k, period in enumerate(range(issued // PERIOD, DURATION // PERIOD)):
+        received = issued if k == 0 else period * PERIOD + 60 * round(_between(REPORT_WHEN, _roll(seed, f"{key}:report:{period}:when")) / 60)
+        age = 60 * round(_between(REPORT_AGE, _roll(seed, f"{key}:report:{period}:age")) / 60)
+        out.append((received, received - age))
+    return out
+
+
+def make_track(seed, key: str, variant: str, issued: int, site: dict, keep_out: list[dict]) -> list[dict]:
+    """The true track of one requirement's subject from `LEAD` before the watch to its end.
+
+    The track passes its anchor (the named site, or a point near it) at the time the first report
+    describes, so the requirement's place name is where the subject was last reported. Draws that fix the
+    geometry (base course, anchor) are shared by a requirement's variants; speed and leg lengths belong to
+    the variant. Every leg is tried against the coast, the theatre, the operating area and the other
+    requirements' sites, and turned or shortened until it clears them.
+    """
+    spec, v = MOTION[key], MOTION[key]["variants"][variant]
+    tag = f"{key}:{variant}"
+    base = _between(v["base"], _roll(seed, f"{key}:base" if v["story"] != "drift" else f"{key}:set"))
+    t0 = report_times(seed, key, issued)[0][1]
+    anchor = destination(site, 360 * _roll(seed, f"{key}:anchor:bearing"), spec["anchor_km"] * _roll(seed, f"{key}:anchor:range"))
+    anchor = {"lat": round(anchor["lat"], 6), "lon": round(anchor["lon"], 6)}
+    area = spec["area_km"]
+
+    def leg(n, direction):
+        """The n-th leg out from the anchor: its length in seconds, the zig off the base course, its speed."""
+        seconds = 60 * round(_between(v["leg"], _roll(seed, f"{tag}:{direction}:{n}:seconds")) / 60)
+        zig = _between(v["zig"], _roll(seed, f"{tag}:{direction}:{n}:zig")) * (1 if n % 2 else -1)
+        # the speed changes now and then, not every leg
+        k = n
+        while k > 0 and _roll(seed, f"{tag}:{direction}:{k}:change") > 0.35:
+            k -= 1
+        return seconds, zig, _roll(seed, f"{tag}:{direction}:{k}:speed")
+
+    def run(direction, until):
+        """Lay legs from the anchor forward to the end of the watch, or backward to the track's start."""
+        forward = direction == "fwd"
+        points, at, t, n, sense = [], dict(anchor), t0, 0, 1
+        patrol = v["story"] != "transit"           # a transit becomes a patrol when it reaches the edge of its area
+        while (t < until) if forward else (t > until):
+            seconds, zig, speed = leg(n, direction)
+            left = abs(until - t)
+            seconds = left if left - seconds < 600 else seconds      # no stub of a leg at the end
+            n += 1
+            if patrol and v["story"] != "drift":
+                sense = -sense                     # on station: a racetrack, each leg the reciprocal of the last
+            choice = None
+            for flip in (1, -1):
+                for z in (zig, -zig, 0.0, zig / 2, -zig / 2):
+                    for part in (1.0, 0.5):
+                        kn = _between(v["patrol_kn"] if (patrol or flip < 0) and "patrol_kn" in v else v["kn"], speed)
+                        course = (base + (0 if sense * flip > 0 else 180) + z) % 360
+                        span = seconds if part == 1.0 else 60 * max(1, round(seconds * part / 60))
+                        dist = kn * KNOT_KMH * span / 3600
+                        # walking backward, the leg ends where we stand: it began `dist` astern
+                        end = destination(at, course if forward else (course + 180) % 360, dist)
+                        end = {"lat": round(end["lat"], 6), "lon": round(end["lon"], 6)}
+                        if _clear(at, end, site, area, keep_out):
+                            choice = (end, span, flip)
+                            break
+                    if choice:
+                        break
+                if choice:
+                    break
+            if choice is None:
+                # hemmed in on the base line (a corner of the area, another site's waters): stand off on whatever
+                # course is clear for half a leg, and only if there is none lie to
+                span = 60 * max(1, round(seconds / 120))
+                kn = _between(v.get("patrol_kn", v["kn"]), speed)
+                for step in range(1, 12):
+                    course = (base + step * 30) % 360
+                    end = destination(at, course if forward else (course + 180) % 360, kn * KNOT_KMH * span / 3600)
+                    end = {"lat": round(end["lat"], 6), "lon": round(end["lon"], 6)}
+                    if _clear(at, end, site, area, keep_out):
+                        choice = (end, span, 1)
+                        break
+                else:
+                    choice = (dict(at), seconds, 1)
+            end, seconds, flip = choice
+            if flip < 0:
+                sense, patrol = -sense, True
+            t = t + seconds if forward else t - seconds
+            at = end
+            points.append({"t": int(t), "lat": at["lat"], "lon": at["lon"]})
+        return points
+
+    ahead = run("fwd", DURATION)
+    astern = run("back", -LEAD)
+    route = list(reversed(astern)) + [{"t": int(t0), **anchor}] + ahead
+    assert route[0]["t"] == -LEAD and route[-1]["t"] == DURATION, (key, variant, route[0], route[-1])
+    return route
+
+
+def make_reports(seed, key: str, pir_id: str, issued: int, truth: list[dict], feared: list[dict]) -> list[dict]:
+    """The locating reports on one requirement. The position is the subject's own, out by a few kilometres;
+    the course and speed are what the source expected of the activity the requirement fears, so they are
+    right, within their error, only when that is what is there."""
+    out = []
+    for k, (received, t) in enumerate(report_times(seed, key, issued)):
+        tag = f"{key}:report:{issued // PERIOD + k}"
+        at = destination(position(truth, t), 360 * _roll(seed, f"{tag}:bearing"), _between(REPORT_KM, _roll(seed, f"{tag}:range")))
+        # what the source saw the feared activity make good while it held it: a zig-zag averages out, and a
+        # group working an area is reported as nearly stationary, not as steaming off on its present leg
+        before, now = position(feared, t - REPORT_SPAN), position(feared, t)
+        expected = made_good({**before, "at": t - REPORT_SPAN}, {**now, "at": t})
+        course = (expected["course"] + (2 * _roll(seed, f"{tag}:course") - 1) * REPORT_DEG) % 360
+        kn = max(0.0, expected["kn"] + (2 * _roll(seed, f"{tag}:speed") - 1) * REPORT_KN)
+        out.append({"id": f"{pir_id}-LR{k + 1}", "received": int(received), "t": int(t), "lat": round(at["lat"], 4), "lon": round(at["lon"], 4),
+                    # a report gives a course to the nearest five degrees and a speed to the knot
+                    "course": int(5 * round(course / 5)) % 360, "kn": int(round(kn)), "source": MOTION[key]["source"]})
+    return out
+
+
+def compile_requirement(seed, key: str, variant: str, pir_id: str, issued: int, site: dict, keep_out: list[dict]) -> dict:
+    """What the exercise carries for one requirement: nothing for a fixed site; for a subject under way its
+    reports, what a report is good to, the class's top speed, and (hidden) its true track."""
+    if not moving(key):
+        return {"moving": False, "motion": None, "reports": [], "track": None}
+    truth = make_track(seed, key, variant, issued, site, keep_out)
+    feared = truth if variant == "true" else make_track(seed, key, "true", issued, site, keep_out)
+    return {"moving": True, "motion": {"top_kn": MOTION[key]["top_kn"], "accuracy": dict(ACCURACY)},
+            "reports": make_reports(seed, key, pir_id, issued, truth, feared), "track": truth}
+
+
+# ------------------------------------------------------------------ the analyst's estimate
+def dead_reckon(datum: dict, course: float, kn: float, t: float) -> dict:
+    hours = max(0.0, t - datum["at"]) / 3600
+    return destination(datum, course, kn * KNOT_KMH * hours)
+
+
+def fixes_at(fixes: list[dict], as_of: float) -> list[dict]:
+    """The fixes that stand at a moment: for each exposure the latest mark made by then, unless it was
+    withdrawn; in order of the exposures' times."""
+    latest: dict = {}
+    for f in sorted(fixes, key=lambda f: f["t"]):
+        if f["t"] <= as_of:
+            latest[f["shot"]] = f
+    return sorted((f for f in latest.values() if not f.get("clear")), key=lambda f: (f["at"], f["t"]))
+
+
+def fix_pair(fixes: list[dict]):
+    """The two fixes that give a course and speed: the newest, and the latest before it that is at least
+    `MIN_BASELINE` and at most `MAX_BASELINE` older. None if there is no such pair."""
+    if len(fixes) < 2:
+        return None
+    last = fixes[-1]
+    for f in reversed(fixes[:-1]):
+        if MIN_BASELINE <= last["at"] - f["at"] <= MAX_BASELINE:
+            return f, last
+    return None
+
+
+def made_good(a: dict, b: dict) -> dict:
+    return {"course": bearing(a, b) if km(a, b) > 1e-6 else 0.0, "kn": km(a, b) / ((b["at"] - a["at"]) / 3600) / KNOT_KMH}
+
+
+def estimate(reports: list[dict], fixes: list[dict], motion: dict, t: float, as_of: float | None = None) -> dict:
+    """Where the analyst's information puts the subject at time t, knowing what was known at `as_of`.
+
+    Dead reckoning from the newer of the last report received and the last fix made, on the course and
+    speed last reported or, once two fixes stand, the course and speed made good between them. With it goes
+    the radius the estimate could be out by: the datum's own error, growing with the time since it at the
+    rate the error in course and speed allows, and never more than the class's top speed could carry it.
+    """
+    as_of = t if as_of is None else as_of
+    known = [r for r in reports if r["received"] <= as_of] or reports[:1]
+    report = known[-1]
+    held = fixes_at(fixes, as_of)
+    datum = {"kind": "report", "id": report["id"], "at": report["t"], "lat": report["lat"], "lon": report["lon"]}
+    if held and held[-1]["at"] >= report["t"]:
+        f = held[-1]
+        datum = {"kind": "fix", "id": f["id"], "at": f["at"], "lat": f["lat"], "lon": f["lon"]}
+    pair = fix_pair(held)
+    if pair and datum["at"] - pair[1]["at"] <= CMG_STALE:
+        way, by, acc = made_good(*pair), "fixes", CMG_ACCURACY
+    else:
+        way, by, acc = {"course": float(report["course"]), "kn": float(report["kn"])}, "report", motion["accuracy"]
+    hours = max(0.0, t - datum["at"]) / 3600
+    start = motion["accuracy"]["km"] if datum["kind"] == "report" else FIX_KM
+    growth = math.hypot(way["kn"] * math.sin(math.radians(acc["deg"])), acc["kn"]) * KNOT_KMH
+    farthest = start + motion["top_kn"] * KNOT_KMH * hours
+    at = dead_reckon(datum, way["course"], way["kn"], t)
+    return {"lat": at["lat"], "lon": at["lon"], "course": way["course"], "kn": way["kn"], "by": by, "datum": datum,
+            "radius_km": min(start + growth * hours, farthest), "farthest_km": farthest, "age": max(0.0, t - datum["at"])}
+
+
+# ------------------------------------------------------------------ the worksheet's course and speed
+def course_answers(course: float, kn: float) -> list[str]:
+    """The compass points that earn the course line for a true course: the sector it lies in and, within
+    the tolerance of a sector's edge, its neighbour. A hull with no way on has no course."""
+    if kn < STOPPED_KN:
+        return [NO_COURSE]
+    out = []
+    for i, name in enumerate(COMPASS):
+        off = abs((course - i * 45 + 180) % 360 - 180)
+        if off <= 22.5 + COURSE_TOLERANCE:
+            out.append((off, name))
+    return [name for _, name in sorted(out)]
+
+
+def speed_answers(kn: float) -> list[str]:
+    """The speed bands that earn the speed line: the band the true speed lies in and, within the tolerance
+    of a band's edge, its neighbour. The edge between drifting and making way is drawn finer than the rest."""
+    out = []
+    for name, lo, hi in SPEEDS:
+        below = 0.5 if lo == STOPPED_KN else SPEED_TOLERANCE
+        above = 0.5 if hi == STOPPED_KN else SPEED_TOLERANCE
+        if lo - below <= kn < hi + above:
+            out.append((0 if lo <= kn < hi else 1, name))
+    return [name for _, name in sorted(out)]

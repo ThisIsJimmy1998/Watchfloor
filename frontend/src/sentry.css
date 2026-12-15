@@ -27,6 +27,7 @@
 .wf-site.patrol.alert span{background:#3a1410d9}
 .wf-site.laser{color:var(--laser)}.wf-site.jammer{color:var(--jam)}
 .wf-site.base,.wf-site.comms{color:#9fd8ea}
+.wf-site.report,.wf-site.fix{color:#f1d2a0}.wf-site.report i,.wf-site.fix i{width:16px;height:16px;font-size:10px;margin:2px}.wf-site.fix{color:#fff3d6}
 .wf-site.bare span{display:none}
 .wf-site:not(.target){opacity:.9}
 @keyframes wf-ping{0%{box-shadow:0 0 0 0 #f1d2a0aa}100%{box-shadow:0 0 0 16px #f1d2a000}}

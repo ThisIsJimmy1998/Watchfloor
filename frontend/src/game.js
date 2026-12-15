@@ -9,6 +9,7 @@ import {passesFor, isSatellite, isAircraft, satelliteLook, aircraftLook, tierOf,
 import {decide, estimate} from './red-commander.js';
 import {cloudFraction, cflos, severe, metocBrief} from './weather-field.js';
 import {positionAt} from './timeline.js';
+import {tracksLive, isMoving, aimer, aimPoint, fixesAt, reportText, searchReachKm} from './tracks.js';
 
 export const STEP = 60;
 const HOLD_RADIUS_KM = 18;
@@ -22,15 +23,16 @@ export function periodOf(world, t) {
 }
 
 // Where an aircraft holds for a requirement: a close orbit round the target, or for a stand-off
-// sensor an orbit outside the sector's defended ring on the side it arrives from.
-export function stationFor(world, asset, from, pir, profileName) {
-  const profile = asset.profiles[profileName];
-  if (profileName === 'close') return {centre: {lat: pir.lat, lon: pir.lon}, radius: profile.orbit_km, profile: profileName};
+// sensor an orbit outside the sector's defended ring on the side it arrives from. The target of a
+// requirement whose subject is under way is the analyst's estimate at time t, so the orbit goes with it.
+export function stationFor(world, asset, from, pir, profileName, t = 0) {
+  const profile = asset.profiles[profileName], target = aimPoint(pir, t);
+  if (profileName === 'close') return {centre: {lat: target.lat, lon: target.lon}, radius: profile.orbit_km, profile: profileName};
   const sector = world.sectors[pir.sector], side = asset.holding || asset.home;
   const out = sector.ring_km ? Math.min(sector.ring_km + 40, Math.max(0, km(sector, side) - 20)) : 70;
   let centre = toward(sector, side, out);
   // the sensor must still reach the target from there
-  if (km(centre, pir) > profile.range_km * .9) centre = toward(pir, side, profile.range_km * .88);
+  if (km(centre, target) > profile.range_km * .9) centre = toward(target, side, profile.range_km * .88);
   return {centre, radius: HOLD_RADIUS_KM, profile: profileName};
 }
 
@@ -76,7 +78,12 @@ export function simulate(world, log = {}) {
   const escalations = [...(log.escalations || [])].sort((a, b) => a.t - b.t);
   const pirs = world.pirs.map(p => ({...p, baseDeadline: p.deadline, changes: []}));
   const pirById = new Map(pirs.map(p => [p.id, p]));
-  const sim = {periods: [], events: [], red: [], detections: [], satOutages: [], aircraft: new Map(), pirs, tips: [], rejected: []};
+  // A requirement whose subject is under way is addressed through the analyst's estimate of it: `aim(t)` is
+  // where the reports received and the fixes marked by time t put it. Everything below that points at a
+  // target (orbits, accesses, looks, weather, risk) goes through it; a fixed site has none and is itself.
+  const fixes = tracksLive(world) ? [...(log.fixes || [])].sort((a, b) => a.t - b.t) : [];
+  for (const p of pirs) if (isMoving(world, p)) p.aim = aimer(p, fixes);
+  const sim = {periods: [], events: [], red: [], detections: [], satOutages: [], aircraft: new Map(), pirs, tips: [], rejected: [], fixes};
   const say = (t, kind, title, detail, more = {}) => sim.events.push({id: kind + '-' + sim.events.length, t, side: 'white', kind, title, detail, severity: 'info', ...more});
   const air = new Map();
   for (const asset of world.assets.filter(isAircraft)) {
@@ -309,7 +316,7 @@ export function simulate(world, log = {}) {
       if (t < ac.readyAt) return 'not ready';
       if (fx.baseClosed.has(asset.home.id)) return 'airfield closed';
     } else if (!['transit', 'station', 'hold', 'holding', 'rtb'].includes(ac.phase) || ac.damaged) return 'unavailable';
-    const station = stationFor(world, asset, ac, pir, o.profile);
+    const station = stationFor(world, asset, ac, pir, o.profile, t);
     // an aircraft with a fuel limit is not sent where it could not hold at all before turning for home
     const leave = fuelLimit(asset, parked ? t : ac.launchedAt, station.centre);
     if (leave != null && t + Math.max(0, km(ac, station.centre) - station.radius) / asset.speed_kmh * 3600 >= leave) return 'not enough fuel';
@@ -365,6 +372,13 @@ export function simulate(world, log = {}) {
       if (sector.defended) detect(ac, fx.index);
     } else if (ac.phase === 'hold' && !barred) ac.phase = 'transit';
     ac.alt = Math.min(asset.cruise_alt_km, ac.alt + asset.cruise_alt_km * STEP / 600);
+    if (ac.pir?.aim && (ac.phase === 'transit' || ac.phase === 'station')) {
+      // the orbit is centred on the estimate and goes with it: a little each minute, or a long way at once
+      // when a new report or a fix moves the estimate
+      const station = stationFor(world, asset, ac, ac.pir, ac.profile, t);
+      ac.centre = station.centre;
+      if (ac.phase === 'transit') ac.entry = toward(station.centre, ac, station.radius);
+    }
     if (ac.phase === 'transit' || ac.phase === 'hold' || ac.phase === 'rtb') {
       const goal = ac.phase === 'rtb' ? asset.home : ac.phase === 'hold' ? ac.holdAt : ac.entry, d = km(ac, goal);
       if (d > move) Object.assign(ac, toward(ac, goal, move));
@@ -385,8 +399,13 @@ export function simulate(world, log = {}) {
         }
       }
     } else {                                              // circling: on station, or the holding orbit
-      ac.angle = (ac.angle + move / ac.radius * 180 / Math.PI) % 360;
-      Object.assign(ac, destination(ac.centre, ac.angle, ac.radius));
+      const angle = (ac.angle + move / ac.radius * 180 / Math.PI) % 360, next = destination(ac.centre, angle, ac.radius);
+      if (ac.pir?.aim && km(ac, next) > move * 1.02) {
+        // the estimate has moved under it (a new report, a fix): it flies to the orbit's new place at its own
+        // speed, still on station for every other purpose
+        Object.assign(ac, toward(ac, next, move));
+        ac.angle = bearing(ac.centre, ac);
+      } else { ac.angle = angle; Object.assign(ac, next); }
     }
     if (ac.phase === 'station') {
       if (sector.defended) detect(ac, fx.index);
@@ -426,8 +445,12 @@ export function simulate(world, log = {}) {
     for (const ac of air.values()) { stepAircraft(ac, t); mark(ac, t); sample(ac, t); }
   }
   for (const pir of pirs) {
-    say(pir.issued, 'pir_issued', `New requirement · ${pir.id}`, pir.inject_text || `${pir.id}: ${pir.question} LTIOV: ${dtg(pir.baseDeadline)}.`,
-      {pir: pir.id, severity: pir.priority === 1 ? 'major' : 'info'});
+    // a subject under way comes with its last report, and a new one each reporting period while the requirement is open
+    const reports = pir.aim ? pir.reports : [];
+    say(pir.issued, 'pir_issued', `New requirement · ${pir.id}`, (pir.inject_text || `${pir.id}: ${pir.question} LTIOV: ${dtg(pir.baseDeadline)}.`) +
+      (reports.length ? ' ' + reportText(reports[0], pir.motion) : ''), {pir: pir.id, severity: pir.priority === 1 ? 'major' : 'info'});
+    for (const r of reports.slice(1)) if (r.received < pir.deadline) say(r.received, 'locating', `J2: locating report · ${pir.id}`,
+      `${dtg(r.received)}. ${pir.id}, ${pir.title}. ${reportText(r, pir.motion)}`, {pir: pir.id, report: r.id});
     say(pir.deadline, 'pir_deadline', `LTIOV · ${pir.id}`, `The latest time information is of value for ${pir.id} has passed.`, {pir: pir.id, severity: 'moderate'});
   }
   for (const tip of sim.tips) say(tip.t, 'tip', `Tipper · ${tip.pir}`, `${tip.text}. Low confidence, single source: a tipper, not imagery.`, {pir: tip.pir});
@@ -473,13 +496,13 @@ export function passEffects(world, sim, sat, pir, pass) {
   // an ordered dazzle or jam is aimed at one scene: the same satellite looking elsewhere on that pass is untouched
   const red = sim.satOutages.find(o => o.sat === sat.id && pass.end >= o.from && pass.start <= o.passEnd && (!o.sector || o.sector === pir.sector));
   if (red) return {[red.kind]: 1, source: red.siteName || 'OPFOR counter-space action', site: red.site, ordered: true};
-  const key = `asat:${sat.id}:${pir.key}:${pass.start}`;
+  const key = `asat:${sat.id}:${pir.key}:${pass.start}`, at = aimPoint(pir, pass.tca);
   if (sat.sensor === 'EO') {
-    const d = dazzle(world.asat, pir, positionAt(sat.route, pass.tca));
+    const d = dazzle(world.asat, at, positionAt(sat.route, pass.tca));
     if (d.p > 0 && roll(world.seed, key) < d.p) return {dazzle: .55 + .45 * Math.max(...d.parts.map(x => x.falloff)), source: d.parts[0].name, site: d.parts[0].id, risk: d};
     return {risk: d};
   }
-  const j = jam(world.asat, pir);
+  const j = jam(world.asat, at);
   if (j.p > 0 && roll(world.seed, key) < j.p) return {jam: .6 + .4 * Math.max(...j.parts.map(x => x.falloff)), source: j.parts[0].name, site: j.parts[0].id, risk: j};
   return {risk: j};
 }
@@ -576,7 +599,7 @@ export function lookAt(world, sim, asset, pir, t) {
     if (!look.ok) return look;
     extra = {dazzle: 0, jam: 0, latency: 0, phase: at.phase};
   }
-  const cloud = cloudFraction(world.weather, pir.lat, pir.lon, hours);
+  const point = aimPoint(pir, t), cloud = cloudFraction(world.weather, point.lat, point.lon, hours);
   const radar = isRadar(look.mode);
   return {...look, ...extra, niirs: niirs(look.gsd), cloud: radar ? 0 : cloud, cloudField: cloud,
     cflos: radar ? 1 : cflos(cloud, look.elevation, world.weather.cloud_aspect),
@@ -609,12 +632,21 @@ export function channelsAt(world, sim, t) {
 export function taskingOptions(world, sim, asset, pir, t) {
   const at = aircraftAt(sim, asset.id, t), period = periodOf(world, t), fx = sim.periods[period];
   return Object.entries(asset.profiles).sort(([a], [b]) => (a < b ? 1 : -1)).map(([name, profile]) => {   // stand-off before close
-    const station = stationFor(world, asset, at, pir, name);
+    // Against a subject under way the aircraft is sent to the estimate and flies after it: the orbit it will
+    // take up, and so its look, its weather and its risk, are worked out round where dead reckoning on what
+    // is known now puts the subject when the aircraft gets there.
+    let aimed = pir;
+    if (pir.aim) {
+      const first = stationFor(world, asset, at, pir, name, t), arrive = t + Math.max(0, km(at, first.centre) - first.radius) / asset.speed_kmh * 3600;
+      const ahead = pir.aim(Math.min(arrive, world.duration), t);
+      aimed = {...pir, aim: () => ahead};
+    }
+    const station = stationFor(world, asset, at, aimed, name, t), target = aimPoint(aimed, t);
     const distance = Math.max(0, km(at, station.centre) - station.radius), eta = t + distance / asset.speed_kmh * 3600;
     const etaPeriod = periodOf(world, Math.min(eta, world.duration - 1));
     const risk = stationRisk(world, sim, asset, pir, station, period, name);
     const onStation = name === 'close' ? destination(station.centre, 0, station.radius) : station.centre;
-    const look = aircraftLook(world, asset, {...onStation, alt: asset.cruise_alt_km}, name, {...pir, isar_target: pir.isar_identifies}, Math.min(eta, world.duration));
+    const look = aircraftLook(world, asset, {...onStation, alt: asset.cruise_alt_km}, name, {...aimed, isar_target: pir.isar_identifies}, Math.min(eta, world.duration));
     // an aircraft with a fuel limit: when it must leave this orbit, counted from its launch (now, if it is on the ground)
     const leave = fuelLimit(asset, at.airborne ? at.launchedAt : t, station.centre);
     const fuel = leave == null ? null : {leave, seconds: Math.max(0, leave - eta), hours: asset.endurance_hours};
@@ -630,17 +662,20 @@ export function taskingOptions(world, sim, asset, pir, t) {
     if (look.ok && !isRadar(look.mode)) {
       // an aircraft holds its orbit and looks again as the cloud moves: four hourly looks
       let miss = 1;
-      for (let h = 0; h < 4; h++) miss *= 1 - cflos(cloudFraction(world.weather, pir.lat, pir.lon, Math.min(24, eta / 3600 + h)), look.elevation, world.weather.cloud_aspect);
-      cloud = {first: cflos(cloudFraction(world.weather, pir.lat, pir.lon, eta / 3600), look.elevation, world.weather.cloud_aspect), fourHours: 1 - miss};
+      for (let h = 0; h < 4; h++) miss *= 1 - cflos(cloudFraction(world.weather, target.lat, target.lon, Math.min(24, eta / 3600 + h)), look.elevation, world.weather.cloud_aspect);
+      cloud = {first: cflos(cloudFraction(world.weather, target.lat, target.lon, eta / 3600), look.elevation, world.weather.cloud_aspect), fourHours: 1 - miss};
     }
-    return {profile: name, label: profile.label, station, distanceKm: distance, eta, late: eta >= pir.deadline, risk, look, blocked, fuel,
+    // against a subject under way: how far out the estimate could be when the aircraft arrives, on what is
+    // known now, beside how far from its cue this sensor can be made to search
+    const search = pir.aim ? {reachKm: searchReachKm(asset, name), radiusKm: pir.aim(Math.min(eta, world.duration), t).radiusKm} : null;
+    return {profile: name, label: profile.label, station, distanceKm: distance, eta, late: eta >= pir.deadline, risk, look, blocked, fuel, search,
       denied: sim.periods[etaPeriod]?.denied.has(pir.sector) && etaPeriod === period, cloud,
       severe: severe(world.weather, onStation.lat, onStation.lon, eta / 3600)};
   });
 }
 
 // ---------------------------------------------------------------- the player's record
-const EMPTY = () => ({v: 1, orders: [], shots: [], reports: [], escalations: [], seq: 0});
+const EMPTY = () => ({v: 1, orders: [], shots: [], reports: [], escalations: [], fixes: [], seq: 0});
 const keyFor = world => 'watchfloor.sentry.v1.' + JSON.stringify([world.id, world.seed, world.epoch]);
 const games = new Map();
 
@@ -676,6 +711,24 @@ export function openGame(world, storage = globalThis.localStorage) {
     addShot(shot) { this.log.shots.push(shot); this.save(false); return shot; },
     updateShot(id, patch) { const s = this.log.shots.find(x => x.id === id); if (s) { Object.assign(s, patch); this.save(false); } return s; },
     fileReport(report) { this.log.reports.push(report); this.save(); return report; },
+    // A fix: the analyst marks, on one delivered exposure of a requirement whose subject is under way, where
+    // the subject is. Nothing confirms it. It is the subject's position at the exposure's time, known from the
+    // moment it is marked; marking the same exposure again replaces the mark from then on.
+    markFix(shotId, place, t) {
+      const shot = this.log.shots.find(s => s.id === shotId), pir = shot && this.world.pirs.find(p => p.id === shot.pir);
+      if (!shot || !isMoving(this.world, pir)) return {ok: false, why: 'A fix is marked on an exposure of a requirement whose subject is under way'};
+      if (shot.bumped || t < shot.availableAt) return {ok: false, why: 'That exposure has not been delivered'};
+      if (!Number.isFinite(place?.lat) || !Number.isFinite(place?.lon)) return {ok: false, why: 'A fix needs a position'};
+      const fix = {id: this.nextId('FIX'), pir: pir.id, shot: shot.id, t, at: shot.t, lat: place.lat, lon: place.lon};
+      this.log.fixes.push(fix); this.save();
+      return {ok: true, fix};
+    },
+    clearFix(shotId, t) {
+      const shot = this.log.shots.find(s => s.id === shotId);
+      if (!shot || !fixesAt(this.log.fixes, t).some(f => f.shot === shotId)) return {ok: false, why: 'No fix stands on that exposure'};
+      this.log.fixes.push({id: this.nextId('FIX'), pir: shot.pir, shot: shotId, t, at: shot.t, clear: true}); this.save();
+      return {ok: true};
+    },
     reset() { this.log = EMPTY(); this.save(); }
   };
   games.set(key, game);
@@ -715,6 +768,17 @@ export function requirementState(world, game, pirId, t) {
   const status = latest ? (latest.action === 'WITHHOLD' ? 'withheld' : latest.delivery.status === 'delivered' && latest.delivery.at <= t ? 'reported'
     : latest.delivery.status === 'delivered' ? 'in transit' : 'not delivered') : t >= pir.deadline ? 'expired' : 'open';
   return {pir, shots, held: shots.filter(s => delivered(s, t)), pending: shots.filter(s => !s.bumped && s.availableAt > t), reports, latest, status};
+}
+
+// ---------------------------------------------------------------- subjects under way
+// The analyst's estimate of a moving requirement at time t on what was known at `asOf`, or null for a fixed site.
+export function estimateAt(sim, pirId, t, asOf = t) {
+  const pir = sim.pirs.find(p => p.id === pirId);
+  return pir?.aim ? pir.aim(t, asOf) : null;
+}
+// The fixes that stand on a requirement at time t, oldest exposure first.
+export function fixesOn(game, pirId, t) {
+  return tracksLive(game.world) ? fixesAt(game.log.fixes.filter(f => f.pir === pirId), t) : [];
 }
 
 export {supportOf, tierOf, explainDazzle, explainJam, lookAngles};

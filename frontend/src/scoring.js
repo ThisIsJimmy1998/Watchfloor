@@ -8,6 +8,7 @@ import {supportOf, levelRank, isRadar, isAircraft, findCollector} from './sensor
 import {gradeFinding} from './target-data.js';
 import {applicableLimits} from './reporting.js';
 import {aircraftAt, pirAt, pirsAt, shotsAt, reportsAt, delivered} from './game.js';
+import {motionKey} from './tracks.js';
 
 export const FRAMEWORK = [
   {key: 'accuracy', group: 'Analytic tradecraft', name: 'Accuracy of judgments', weight: 15, standard: 'ICD 203, standard 9',
@@ -47,6 +48,12 @@ export function evidenceState(pir, shots) {
     deceived: rated.some(x => x.support.deceived)};
 }
 
+// One exposure's worksheet against what that exposure could show.
+export function gradeSheet(world, game, pir, shot) {
+  const support = supportOf(pir, shot);
+  return gradeFinding(pir, support, shot.finding, motionKey(world, game.log.fixes || [], pir, shot, support, shot.finding?.t ?? Infinity));
+}
+
 function reviewReport(world, game, pir, report, heldAtFiling) {
   const cited = game.log.shots.filter(s => (report.cites || []).includes(s.id));
   const ev = evidenceState(pir, cited), all = evidenceState(pir, heldAtFiling), notes = [];
@@ -69,7 +76,8 @@ function reviewReport(world, game, pir, report, heldAtFiling) {
     if (reading === .25) notes.push('Right, but the cited imagery could not show it: a guess the evidence did not support.');
     if (!reading) notes.push('The cited imagery could only show activity consistent with the question.');
   }
-  const sheets = cited.filter(s => s.finding).map(s => gradeFinding(pir, supportOf(pir, s), s.finding).rate);
+  // a worksheet on a subject under way also answers course and speed, from the image or from the fixes held when it was recorded
+  const sheets = cited.filter(s => s.finding).map(s => gradeSheet(world, game, pir, s).rate);
   const exploitation = sheets.length ? sheets.reduce((a, b) => a + b, 0) / sheets.length : 0;
   // uncertainty: the certainty word and the action against the strength of the evidence
   const ceiling = ev.certainty ? CERT.indexOf(ev.certainty) : -1, said = CERT.indexOf(report.certainty);

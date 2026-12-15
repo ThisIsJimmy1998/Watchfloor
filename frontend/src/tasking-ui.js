@@ -5,6 +5,7 @@ import {dtg, pct} from './geo.js';
 import {taskingOptions, aircraftAt, pirAt, satelliteStatus, passEffects, periodOf} from './game.js';
 import {accessList, isAircraft, isSatellite, TIER_TEXT, MODE_TEXT, isRadar, levelRank, tierRank} from './sensors.js';
 import {cflos, cloudFraction} from './weather-field.js';
+import {aimPoint} from './tracks.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const LEVEL_FOR = ['detect', 'identify', 'classify', 'target'];
@@ -26,9 +27,13 @@ export function fit(pir, mode, tier) {
 export function passRows(world, game, pir, t, limit = 6) {
   return accessList(world, pir, t, world.duration).slice(0, 14).map(pass => {
     const sat = world.satellites.find(s => s.id === pass.sat), status = satelliteStatus(world, game.sim, sat, Math.max(t, pass.start));
-    const cloud = isRadar(pass.mode) ? null : cflos(cloudFraction(world.weather, pir.lat, pir.lon, pass.tca / 3600), pass.maxElevation, world.weather.cloud_aspect);
+    // for a subject under way the pass, its weather and its counter-space risk are those over the estimate
+    const at = aimPoint(pir, pass.tca);
+    const cloud = isRadar(pass.mode) ? null : cflos(cloudFraction(world.weather, at.lat, at.lon, pass.tca / 3600), pass.maxElevation, world.weather.cloud_aspect);
     const risk = passEffects(world, {satOutages: []}, sat, pir, pass).risk;
-    return {pass, sat, status, cloud, risk, late: pass.start >= pir.deadline, fit: fit(pir, pass.mode, pass.tier)};
+    // an access after the next locating report is listed on the estimate as that report will leave it
+    const provisional = !!pir.aim && pir.reports.some(r => r.received > t && r.received <= pass.start);
+    return {pass, sat, status, cloud, risk, provisional, late: pass.start >= pir.deadline, fit: fit(pir, pass.mode, pass.tier)};
   }).slice(0, limit);
 }
 
@@ -48,6 +53,7 @@ export function taskingHtml(world, game, pir, t, only) {
           <span>${look.ok ? `${esc(MODE_TEXT[look.mode])}, GSD ${look.gsd.toFixed(2)} m · ${esc(f.text)}` : esc(f.text)}</span>
           ${o.cloud ? `<span>CFLOS on arrival ${pct(o.cloud.first)} at ${Math.round(look.elevation)}° elevation; ${pct(o.cloud.fourHours)} for at least one clear look in four hours</span>` : look.ok ? '<span>Radar: cloud and darkness are not a factor</span>' : ''}
           ${o.fuel ? `<span${o.fuel.seconds < 3600 ? ' class="late"' : ''}>Fuel: ${o.fuel.seconds ? `${hm(o.fuel.seconds)} on station; it leaves for ${esc(asset.home.name)} at <b>${dtg(o.fuel.leave)}</b>` : 'none left for this orbit'} (${o.fuel.hours} h endurance)</span>` : ''}
+          ${o.search ? `<span${o.search.reachKm < o.search.radiusKm ? ' class="late"' : ''}>Subject under way: the estimate could be out by ${Math.round(o.search.radiusKm)} km on arrival; this sensor searches ${Math.round(o.search.reachKm)} km from its cue</span>` : ''}
           ${o.severe ? '<span class="late">Severe convection over the station on arrival</span>' : ''}
           <span class="tk-risk">Engagement risk <b>${pct(o.risk.ingress)}</b> on arrival, <b>${pct(o.risk.p)}</b> over a six-hour orbit${o.risk.p ? `; if hit, ${pct(o.risk.killShare)} shot down` : ''}</span>
           <small>${esc(o.risk.why)}${o.risk.warned ? '; the defences were forewarned by UAS reconnaissance of ' + esc(asset.home.name) : ''}${o.risk.alerts ? `; alert state raised by ${o.risk.alerts} earlier detection(s)` : ''}</small>
@@ -59,7 +65,7 @@ export function taskingHtml(world, game, pir, t, only) {
   const passes = passRows(world, game, pir, t, 8);
   const sats = `<table class="tk-passes"><thead><tr><th>Satellite</th><th>Access</th><th>Max elevation</th><th>Sharpness</th><th>CFLOS</th><th>Counter-space</th></tr></thead><tbody>${passes.map(r =>
     `<tr class="${r.late ? 'late' : ''} ${r.fit.tone}"><td><b>${esc(r.sat.name)}</b><small>${r.pass.mode}${r.sat.national ? ' · national' : ' · commercial order'}</small></td>
-      <td>${dtg(r.pass.start)}<small>${Math.round(r.pass.end - r.pass.start)} s${r.late ? ' · after LTIOV' : ''}</small></td><td>${Math.round(r.pass.maxElevation)}°</td>
+      <td>${dtg(r.pass.start)}<small>${Math.round(r.pass.end - r.pass.start)} s${r.late ? ' · after LTIOV' : ''}${r.provisional ? ' · after the next locating report' : ''}</small></td><td>${Math.round(r.pass.maxElevation)}°</td>
       <td>${r.pass.gsd.toFixed(2)} m<small>${esc(r.fit.text)}</small></td>
       <td>${r.pass.dark ? 'night' : r.cloud == null ? 'n/a' : pct(r.cloud)}</td>
       <td>${r.status.down ? esc(r.status.why) : r.risk?.p ? `${r.pass.mode === 'EO' ? 'laser' : 'jammer'} ${pct(r.risk.p)}<small>${esc(r.risk.parts[0].name)}</small>` : '—'}</td></tr>`).join('') ||

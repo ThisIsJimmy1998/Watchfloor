@@ -34,10 +34,42 @@ of one world for every collector at every moment. The rules, scores, worksheet a
   tool is still true on it. Saves from before load as they are: their exposures were all aimed at the target.
 - The separate Wide view is gone; the wide end of the zoom replaces it.
 
+### Added, and switched off: Red moves
+The rules for locating and tracking a subject under way are built and tested. They are off in this build
+(`tracks.LIVE`, carried as `meta.moving_targets`): the sensor console cannot yet cue to an estimate, move a scene
+along its track or mark a fix, so every requirement is still collected at its named site and the watch plays
+and scores exactly as before. `docs/CORAL_SENTRY.md` ("Red moves") gives the rules in full.
+
+- **True tracks.** COMBATANTS (Bashi Channel) and SAG (east of Scarborough Shoal) carry a hidden track for the
+  whole watch in every variant: a transit on a base course with zig-zags, a racetrack inside an operating area,
+  or a drift. Tracks are drawn by the seed in `watchfloor/tracks.py`, keep 15 km off the charted coast and 22 km
+  from every other site, and stay in the theatre and in their own operating area.
+- **Last reports.** A position, time, course and speed from another source with the requirement and once each
+  later period: one to four hours old, two to eight kilometres out. The course and speed describe the activity
+  the requirement fears, whatever is there, so a report cannot give the variant away.
+- **The estimate.** Dead reckoning from the newer of the last report and the last fix, on the reported course
+  and speed or the course and speed made good between two fixes, with a radius that grows with the time since
+  the datum and a farthest-on circle. A pure function of the exercise and the log.
+- **Fixes** in the decision log (`fixes`), marked on an exposure, replaced by marking again, withdrawable.
+- **Everything addressed to the estimate** when the switch is on: aircraft orbits (which follow it), satellite
+  accesses and the clock's hold, the weather, risk and counter-space figures shown, the map marker with its
+  uncertainty ring, dead-reckoned track, last report and fixes.
+- **Course and speed on the worksheet** of a moving requirement, graded against the true track inside the
+  existing accuracy component. The outbrief still totals 100 and a fixed requirement scores as it did.
+- **The scripted analyst searches**: it finds a subject within the sensor's search reach of the estimate, marks
+  its fix there and never exposes on empty sea. `scripts/release_offline.py` also plays each release seed with
+  the switch on (83 and 91 against 82 and 90 at the named sites).
+- **The outbrief** draws each moving subject's true track beside the reports and the analyst's fixes.
+- `scripts/make_fixtures.py` writes the stored exercise and the reference values both test suites check.
+- The compiled exercise is `sentry-3`; a save from `sentry-2` is refused and a new watch started, as before.
+
 ### Known
+- SORTIE (Yulin) and the towed pens of BARRIER's benign variant are still fixed sites: each has a fixed part and
+  a part that would leave it, and splitting them needs a change to how one exposure's findings are graded.
 - The two Fiery Cross scenes were each drawn as the whole island, 1.3 km apart on the ground. With both in one
   exercise the world shows two islands. They want laying out as one, as the two Yulin harbour scenes are.
-- Hulls under way do not move: a requirement's evidence is fixed to its site for the whole watch.
+- Hulls under way do not move in the picture yet: a requirement's evidence is fixed to its site for the whole
+  watch until the switch above is turned on.
 - The country's hills are shading, not height, and nothing off a scene's own ground casts a shadow.
 
 ## 3.2.0

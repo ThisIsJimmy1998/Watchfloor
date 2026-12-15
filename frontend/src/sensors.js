@@ -4,6 +4,7 @@
 // radar identifies and never classifies or targets.
 import {lookAngles, sunElevation} from './geo.js';
 import {positionAt} from './timeline.js';
+import {aimPoint} from './tracks.js';
 
 export const TIERS = ['low', 'medium', 'high', 'very_high'];
 export const LEVELS = ['none', 'detect', 'identify', 'classify', 'target'];
@@ -31,11 +32,12 @@ const rules = world => world.meta.rules || {};
 const minElevation = (world, sat) => rules(world).satellite_min_elevation?.[sat.sensor] ?? 25;
 const epochOf = world => Date.parse(world.epoch);
 
-// A satellite's look at a target at time t, or the reason it has none.
+// A satellite's look at a target at time t, or the reason it has none. A requirement whose subject is under
+// way is looked at where the analyst's estimate puts it (tracks.js); any other target is where it is.
 export function satelliteLook(world, sat, pir, t) {
-  const a = lookAngles(pir, positionAt(sat.route, t));
+  const at = aimPoint(pir, t), a = lookAngles(at, positionAt(sat.route, t));
   if (a.elevation < minElevation(world, sat)) return {ok: false, reason: 'below'};
-  const sun = sunElevation(pir.lat, pir.lon, epochOf(world) + t * 1000);
+  const sun = sunElevation(at.lat, at.lon, epochOf(world) + t * 1000);
   const mode = sat.sensor, sin = Math.sin(a.elevation * Math.PI / 180);
   // an optical sensor loses sharpness off nadir: 30 cm straight down is about 75 cm at 30 degrees
   const gsd = mode === 'EO' ? sat.gsd / sin ** 1.3 : sat.gsd;
@@ -43,14 +45,23 @@ export function satelliteLook(world, sat, pir, t) {
   return {ok: true, mode, gsd, tier: tierOf(gsd), ...a, sun, dark};
 }
 
-// Every interval in the day when the satellite is high enough over the target to image it.
-const passCache = new WeakMap();
+// Every interval in the day when the satellite is high enough over the target to image it. For a subject
+// under way the target is the estimate as it stood at each moment, so the passes are those of this watch's
+// own record of fixes: they are kept with the estimate and worked out again when it changes.
+const passCache = new WeakMap(), movingCache = new WeakMap();
 export function passesFor(world, sat, target) {
-  let bySat = passCache.get(sat.route);
-  if (!bySat) passCache.set(sat.route, bySat = new Map());
-  const key = target.lat + ',' + target.lon;
+  let bySat, key;
+  if (target.aim) {
+    bySat = movingCache.get(target.aim);
+    if (!bySat) movingCache.set(target.aim, bySat = new Map());
+    key = sat.id;
+  } else {
+    bySat = passCache.get(sat.route);
+    if (!bySat) passCache.set(sat.route, bySat = new Map());
+    key = target.lat + ',' + target.lon;
+  }
   if (bySat.has(key)) return bySat.get(key);
-  const min = minElevation(world, sat), el = t => lookAngles(target, positionAt(sat.route, t)).elevation;
+  const min = minElevation(world, sat), el = t => lookAngles(aimPoint(target, t), positionAt(sat.route, t)).elevation;
   const edge = (lo, hi, rising) => {                      // bisect to the second
     for (let i = 0; i < 8; i++) { const mid = (lo + hi) / 2; if ((el(mid) >= min) === rising) hi = mid; else lo = mid; }
     return Math.round(hi);
@@ -58,7 +69,7 @@ export function passesFor(world, sat, target) {
   const passes = [];
   let open = null, best = null;
   for (const p of sat.route) {
-    const e = lookAngles(target, p).elevation;
+    const e = lookAngles(aimPoint(target, p.t), p).elevation;
     if (e >= min) {
       if (!open) { open = {start: p.t > 0 ? edge(p.t - 60, p.t, true) : 0}; best = {t: p.t, e}; }
       if (e > best.e) best = {t: p.t, e};
@@ -93,10 +104,10 @@ export const reachOf = profile => profile.range_km || profile.max_km || profile.
 export function aircraftLook(world, asset, at, profileName, pir, t) {
   const profile = asset.profiles[profileName];
   if (!profile || !(at.alt > .05)) return {ok: false, reason: 'ground'};
-  const a = lookAngles(pir, at);
+  const point = aimPoint(pir, t), a = lookAngles(point, at);
   // a radar or turret needs a little grazing angle: under one degree the target is in the sea clutter at the horizon
   if (a.elevation < 1) return {ok: false, reason: 'horizon'};
-  const sun = sunElevation(pir.lat, pir.lon, epochOf(world) + t * 1000);
+  const sun = sunElevation(point.lat, point.lon, epochOf(world) + t * 1000);
   if (profile.mode === 'EO') {
     if (a.slantKm > reachOf(profile)) return {ok: false, reason: 'range', ...a};
     // the turret switches to infrared in the dark: a tier coarser
