@@ -234,7 +234,7 @@ export function chartOf({lands = [], shoals = [], plumes = []}, extent, wind, sw
 
   // 5. Exposure. Waves arrive from a spread of bearings about the wind and about the swell; land and drying
   //    reef stop them. Wind sea grows again with fetch behind an obstacle; swell does not.
-  const f = 5, lc = Math.ceil(cols / f), lr = Math.ceil(rows / f), block = new Uint8Array(lc * lr);
+  const f = 7, lc = Math.ceil(cols / f), lr = Math.ceil(rows / f), block = new Uint8Array(lc * lr);
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) if (depth[j * cols + i] < 1.1) block[Math.floor(j / f) * lc + Math.floor(i / f)] = 1;
   const step = cell * f, exposure = (from, reach, regrow) => {
     const out = new Float32Array(lc * lr), rays = [-60, -40, -20, 0, 20, 40, 60].map(off => { const a = (from + off) * RAD; return [Math.sin(a), -Math.cos(a), Math.cos(off * RAD * 1.2) ** 2]; });
@@ -244,13 +244,15 @@ export function chartOf({lands = [], shoals = [], plumes = []}, extent, wind, sw
       let e = 0;
       for (const [dx, dz, w] of rays) {
         let hit = 0;
-        for (let k = 1; k <= most; k++) { const p = Math.round(i + dx * k), q = Math.round(j + dz * k); if (p < 0 || q < 0 || p >= lc || q >= lr) break; if (block[q * lc + p]) { hit = k; break; } }
+        for (let k = 1; k <= most; k++) { const p = (i + dx * k + .5) | 0, q = (j + dz * k + .5) | 0; if (i + dx * k < -.5 || j + dz * k < -.5) break; if (p < 0 || q < 0 || p >= lc || q >= lr) break; if (block[q * lc + p]) { hit = k; break; } }
         e += w * (hit ? regrow ? smooth(0, regrow, hit * step) : 0 : 1);
       }
       out[j * lc + i] = e / total;
     }
     // soften, then carry up to the chart's own cells
-    const pass = src => src.map((_, o) => { const i = o % lc, j = (o - i) / lc; let s = 0, c = 0; for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const p = i + di, q = j + dj; if (p >= 0 && q >= 0 && p < lc && q < lr) { s += src[q * lc + p]; c++; } } return s / c; });
+    const pass = src => { const dst = new Float32Array(lc * lr);
+      for (let j = 0; j < lr; j++) for (let i = 0; i < lc; i++) { let sum = 0, c = 0; for (let q = Math.max(0, j - 1); q <= Math.min(lr - 1, j + 1); q++) for (let p = Math.max(0, i - 1); p <= Math.min(lc - 1, i + 1); p++) { sum += src[q * lc + p]; c++; } dst[j * lc + i] = sum / c; }
+      return dst; };
     const low = pass(pass(out)), fine = new Float32Array(n);
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
       const u = Math.max(0, Math.min(lc - 1.001, (i + .5) / f - .5)), v = Math.max(0, Math.min(lr - 1.001, (j + .5) / f - .5)), p = Math.floor(u), q = Math.floor(v), a = u - p, c = v - q;
@@ -432,7 +434,8 @@ const seaFragment = /* glsl */`
       float glint = exp(-dot(need, need) / rough) / (3.1416 * rough);
       float sparkle = .45 + 1.1 * wfGrain(wp / max(wfPixel * 1.6, .35) + wfGust * 300.).a;
       float towardSun = .02 + .98 * pow(1. - clamp(dot(toEye, halfWay), 0., 1.), 5.);
-      vec3 glitter = sunLight * towardSun * min(glint * sparkle / (4. * max(toEye.y, .06) * pow(max(halfWay.y, .3), 4.)), 60.);
+      // (the full figure would saturate any detector; the picture keeps a share of it, enough to burn out the middle of the path)
+      vec3 glitter = sunLight * towardSun * min(.4 * glint * sparkle / (4. * max(toEye.y, .06) * pow(max(halfWay.y, .3), 4.)), 9.);
       wfShine = (heaven * mirror + glitter) * (1. - foam);
       wfThrough = 1. - mirror * (1. - foam);
       // Wave faces turned to the sun are a little brighter than those turned away, in or out of the glitter.
@@ -476,7 +479,7 @@ export function sea(g, extent, color = 0x143a55, {wind, swell} = {}) {
   const uniforms = {
     wfSensor: look.sensor, wfToSensor: look.toSensor, wfSlant: look.slant,
     wfWaves: {value: waves}, wfGrainMap: {value: grain}, wfChart: {value: null}, wfBed: {value: null}, wfChartBox: {value: new THREE.Vector4(-1e7, -1e7, 2e7, 2e7)},
-    wfDeep: {value: new THREE.Color(color).multiplyScalar(.82)}, wfWind: {value: new THREE.Vector4()}, wfTone: {value: new THREE.Vector2(.035, .075)},
+    wfDeep: {value: new THREE.Color(color).multiplyScalar(.82)}, wfWind: {value: new THREE.Vector4()}, wfTone: {value: new THREE.Vector2(.035, .055)},
     wfAxis: {value: WAVE_SIZES.map(() => new THREE.Vector4())}, wfTrain: {value: TRAINS.map(() => new THREE.Vector4())}, wfShift: {value: WAVE_SIZES.map(() => new THREE.Vector2())},
     wfGust: {value: new THREE.Vector2()}, wfSwellFrom: {value: new THREE.Vector2()},
   };
@@ -525,7 +528,7 @@ export function finishWater(group, extent, records) {
   };
   animate(0);
   for (const {mesh} of seas) mesh.geometry.addEventListener('dispose', () => { chart.chart.dispose(); chart.bed.dispose(); mesh.material.dispose(); });
-  return {chart, wind, swell, animate};
+  return {chart, wind, swell, animate, sea: seas.map(s => s.uniforms)};
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -667,4 +670,4 @@ export function wake(g, {L, B}, speed, {churn = 1} = {}) {
   g.add(mesh);
   return mesh;
 }
-export const _test = {seaTiles, SLOW, KNOT};
+export const _test = {seaTiles, SLOW, KNOT, DEEP, TRAINS, WAVE_SIZES};

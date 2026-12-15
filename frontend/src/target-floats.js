@@ -119,7 +119,7 @@ export const floats = {
   // One pontoon at (x, z), turned `rot` radians about the vertical.
   pontoon(g, x, z, rot) {
     const p = kitMesh(pontoonGeometry());
-    p.position.set(x, 0, z); p.rotation.y = rot;
+    p.position.set(x, 0, z); p.rotation.y = rot; p.name = 'pontoon';
     g.add(p);
     return p;
   },
@@ -130,7 +130,7 @@ export const floats = {
     const floatsAt = Array.from({length: n}, (_, i) => [ax + ux * (6 + i * PITCH), az + uz * (6 + i * PITCH), yaw]);
     const links = floatsAt.slice(1).map(([x, z]) => [x - ux * PITCH / 2, z - uz * PITCH / 2, yaw]);
     const line = new THREE.Mesh(copies(pontoonGeometry(), floatsAt), paintMaterial());
-    line.castShadow = line.receiveShadow = true; line.name = 'boom';
+    line.castShadow = line.receiveShadow = true; line.name = 'boom'; line.userData.boom = {count: n, pitch: PITCH, from: [ax, az], along: [ux, uz]};
     g.add(line);
     if (links.length) g.add(kitMesh(copies(linkGeometry(), links)));
     return {count: n, end: [ax + ux * (12 + (n - 1) * PITCH), az + uz * (12 + (n - 1) * PITCH)], pitch: PITCH};
@@ -144,7 +144,7 @@ export const floats = {
     net.rotation.x = -Math.PI / 2; net.scale.set(12.4, 12.4, 1); net.position.y = .12;
     pen.add(net);
     if (speed) wake(pen, {L: 28, B: 24}, speed, {churn: .3});
-    pen.position.set(x, 0, z); pen.rotation.y = (90 - heading) * RAD;
+    pen.position.set(x, 0, z); pen.rotation.y = (90 - heading) * RAD; pen.name = 'pen';
     g.add(pen);
     return pen;
   },
@@ -261,3 +261,4 @@ export const floats = {
     return body;
   },
 };
+export const _test = {pontoonGeometry, penGeometry, PITCH};

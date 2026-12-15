@@ -216,7 +216,7 @@ function build(land, lands) {
         let yy = wide ? f < 0 ? wet ? b + f * rise * .45 : b : b + rise * profile(f, stone) : top;
         let px = x + inward[i][0] * off, pz = z + inward[i][1] * off;
         if (stone && wide && f > 0 && f < 1) { px += (jitter() - .5) * .9; pz += (jitter() - .5) * .9; yy += (jitter() - .5) * .7; }
-        return push(px, yy, pz, wet && wide ? unit(1 - f) : 0, wide ? stone : 0);
+        return push(px, yy, pz, wet && wide ? unit(1 - f) : 0, wide && f < 1 ? stone : 0);       // the head of the slope belongs to the top
       });
       if (below) for (let i = 0; i < n; i++) { const j = (i + 1) % n; quad(below[i], below[j], ring[j], ring[i]); }
       below = ring;
@@ -224,7 +224,10 @@ function build(land, lands) {
     const capPoints = below.map(i => new THREE.Vector2(position[i * 3], position[i * 3 + 2]));
     for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(capPoints, [])) tri(below[a], below[b], below[c]);
     // the height of the surface anywhere on this ground, for what is planted on it
+    const steps = base.some((b, i) => b > .01 && widths[i] > 0), widest = Math.max(...widths);
     land.heightAt = (x, z) => {
+      // well inland of every shore the ground is its flat top: the chart says how far the water is without a search
+      if (!steps && land.chart && -land.chart.at(x, z).shore > widest + 2 * land.chart.cell) return top;
       let best = Infinity, at = 0;
       for (let i = 0; i < n; i++) { const d = (rim[i][0] - x) ** 2 + (rim[i][1] - z) ** 2; if (d < best) { best = d; at = i; } }
       const wide = widths[at];
@@ -282,7 +285,7 @@ const groundFragment = /* glsl */`
   if (wfKind < .5) {
     // Scrub and forest: crowns and the dark gaps between them, thicker and thinner cover, bare earth showing through.
     float crown = .55 * wfGrain(wp / 6.3).r + .45 * wfGrain(wp / 2.9 + 5.).g, cover = smoothstep(.3, .72, .6 * n4.g + .4 * n3.b);
-    col = wfBase * mix(vec3(.82, .82, .68), vec3(.3, .42, .3), cover) * (.42 + 1.1 * crown * crown);
+    col = wfBase * mix(vec3(.86, .85, .74), vec3(.34, .41, .31), cover) * (.42 + 1.1 * crown * crown);
     col = mix(col, vec3(.3, .25, .17), smoothstep(.76, .9, .7 * n3.g + .3 * n2.a) * .5);
     radar *= .7 + .6 * crown; heat *= .86 + .2 * crown; lumpy = .9; lumpSize = 17.;
   } else if (wfKind < 1.5) {
@@ -313,7 +316,7 @@ const groundFragment = /* glsl */`
     float gap = min(min(fract(slab.x), 1. - fract(slab.x)), min(fract(slab.y), 1. - fract(slab.y))) * 7.5;
     float joint = (1. - smoothstep(.05, .1 + wfPixel, gap)) * clamp(.3 / wfPixel, .22, 1.) * (1. - smoothstep(2.4, 4.5, wfPixel));
     float stain = smoothstep(.58, .82, .55 * n3.a + .45 * n2.b), run = wfGrain(along / vec2(3., 26.)).r;
-    col = wfBase * (.93 + .055 * pour.r + .04 * n1.r + .05 * n4.r) * (1. - .13 * stain - .05 * smoothstep(.6, .9, run)) * (1. - .3 * joint);
+    col = wfBase * (.93 + .055 * pour.r + .04 * n1.r + .05 * n4.r) * (1. - .13 * stain - .05 * smoothstep(.6, .9, run)) * (1. - .22 * joint);
     col = mix(col, wfBase * .8, step(.975, pour.g) * .6);                                   // a slab relaid
     radar *= .9 + .2 * n1.g + .5 * joint; heat *= .96 + .06 * pour.r - .05 * stain; lumpy = .03;
   } else {
@@ -412,32 +415,34 @@ function shapes() {
 }
 function plant(recs, lands) {
   shapes();
-  const groundAt = (x, z) => { let best = null, high = -Infinity; for (const l of lands) { const b = l.shape.bounds; if (x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3] && inside(l.points, x, z)) { const y = l.heightAt(x, z); if (y > high) { high = y; best = l; } } } return best; };
+  // the highest ground under a point, and its height there
+  let high = 0;
+  const groundAt = (x, z) => { let best = null; high = -Infinity; for (const l of lands) { const b = l.shape.bounds; if (x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3] && inside(l.points, x, z)) { const y = l.heightAt(x, z); if (y > high) { high = y; best = l; } } } return best; };
   const leaves = [0x33492f, 0x3d5535, 0x2b3f2a, 0x46592f, 0x2f4a33].map(c => new THREE.Color(c)), fronds = [0x4a6234, 0x3c5a2e, 0x55703a].map(c => new THREE.Color(c)), bark = new THREE.Color(0x6b5a45), bush = [0x55653a, 0x4b5c38].map(c => new THREE.Color(c));
   for (const d of recs) {
     const rnd = random(d.seed), items = [];
     const add = (shape, x, y, z, sx, sy, sz, turn, color, shade) => items.push({shape, x, y, z, sx, sy, sz, turn, color, shade});
-    const open = {kind: 'scrub', heightAt: () => d.y, top: d.y, points: null};
+    const open = {kind: 'scrub', top: d.y, points: null};
+    const under_ = (x, z) => { if (!lands.length) { high = d.y; return open; } return groundAt(x, z); };
     for (let i = 0; i < d.trees; i++) {
       const x = d.x0 + rnd() * (d.x1 - d.x0), z = d.z0 + rnd() * (d.z1 - d.z0), spread = 6 + rnd() * 12;
       if (!d.keep(x, z)) continue;
-      const under = lands.length ? groundAt(x, z) : open;
-      if (!under || MADE.has(under.kind)) continue;
-      // nothing roots in the swash: stay off the lower shore
-      if (under.points && under.heightAt(x, z) < under.top - .25) continue;
-      const on = (px, pz) => !lands.length || (groundAt(px, pz) === under && under.heightAt(px, pz) > under.top - .6);
+      const under = under_(x, z);
+      // nothing roots in the swash, on a beach or on paving
+      if (!under || MADE.has(under.kind) || (under.points && !under.relief && high < under.top - .25)) continue;
+      const on = (px, pz) => under_(px, pz) === under && (under.relief > 0 ? high > 1.5 : high > under.top - .6);
       if (under.kind === 'sand' || under.kind === 'fill') {
         // a reef island: palms in twos and threes, and low salt scrub
         const palms = 1 + Math.floor(rnd() * 3);
-        for (let k = 0; k < palms; k++) { const px = x + (rnd() - .5) * 9, pz = z + (rnd() - .5) * 9, tall = 6 + rnd() * 6, reach = 3 + rnd() * 1.6;
-          if (on(px, pz)) add(palmShape, px, under.heightAt(px, pz), pz, reach, tall, reach, rnd() * 6.3, fronds[(i + k) % 3], .8 + rnd() * .3); }
-        for (let k = 0; k < 3; k++) { const px = x + (rnd() - .5) * spread * 1.6, pz = z + (rnd() - .5) * spread * 1.6, r = 1.4 + rnd() * 2.4;
-          if (on(px, pz)) add(crownShapes[k], px, under.heightAt(px, pz), pz, r, r * .7, r * (.7 + rnd() * .6), rnd() * 6.3, bush[k % 2], .85 + rnd() * .3); }
+        for (let k = 0; k < palms; k++) { const px = x + (rnd() - .5) * 9, pz = z + (rnd() - .5) * 9, tall = 6 + rnd() * 6, reach = 3 + rnd() * 1.6, turn = rnd() * 6.3, shade = .8 + rnd() * .3;
+          if (on(px, pz)) add(palmShape, px, high, pz, reach, tall, reach, turn, fronds[(i + k) % 3], shade); }
+        for (let k = 0; k < 3; k++) { const px = x + (rnd() - .5) * spread * 1.6, pz = z + (rnd() - .5) * spread * 1.6, r = 1.4 + rnd() * 2.4, wide = .7 + rnd() * .6, turn = rnd() * 6.3, shade = .85 + rnd() * .3;
+          if (on(px, pz)) add(crownShapes[k], px, high, pz, r, r * .7, r * wide, turn, bush[k % 2], shade); }
       } else {
         const crowns = 4 + Math.floor(rnd() * 6);
         for (let k = 0; k < crowns; k++) {
-          const a = rnd() * 6.3, far = Math.sqrt(rnd()) * spread, px = x + Math.cos(a) * far, pz = z + Math.sin(a) * far, r = 3 + rnd() * 4.5, tall = 5 + rnd() * 9;
-          if (on(px, pz)) add(crownShapes[(i + k) % 5], px, under.heightAt(px, pz) + tall * .3, pz, r, tall * .7, r * (.75 + rnd() * .5), rnd() * 6.3, leaves[(i + k) % 5], .78 + rnd() * .4);
+          const a = rnd() * 6.3, far = Math.sqrt(rnd()) * spread, px = x + Math.cos(a) * far, pz = z + Math.sin(a) * far, r = 3 + rnd() * 4.5, tall = 5 + rnd() * 9, wide = .75 + rnd() * .5, turn = rnd() * 6.3, shade = .78 + rnd() * .4;
+          if (on(px, pz)) add(crownShapes[(i + k) % 5], px, high + tall * .3, pz, r, tall * .7, r * wide, turn, leaves[(i + k) % 5], shade);
         }
       }
     }
@@ -445,9 +450,9 @@ function plant(recs, lands) {
       const x = d.x0 + rnd() * (d.x1 - d.x0), z = d.z0 + rnd() * (d.z1 - d.z0);
       if (!d.keep(x, z)) continue;
       const l = 18 + rnd() * 30, w = 12 + rnd() * 14, tall = 5 + rnd() * 6, turn = rnd() * .3;
-      const under = lands.length ? groundAt(x, z) : open;
-      if (!under || MADE.has(under.kind) || under.heightAt(x, z) < under.top - .2) continue;
-      works.building(d.g, x, z, l, w, tall, [0xb9b5a8, 0xa9a59a, 0x9aa0a3, 0xb7a58f][i % 4], turn).position.y += under.heightAt(x, z);
+      const under = under_(x, z);
+      if (!under || MADE.has(under.kind) || high < under.top - .2) continue;
+      works.building(d.g, x, z, l, w, tall, [0xb9b5a8, 0xa9a59a, 0x9aa0a3, 0xb7a58f][i % 4], turn).position.y += high;
     }
     if (!items.length) continue;
     const total = items.reduce((s, it) => s + it.shape.count, 0), position = new Float32Array(total * 3), normal = new Float32Array(total * 3), color = new Float32Array(total * 3), tones = new Float32Array(total * 2);
@@ -482,7 +487,7 @@ function plant(recs, lands) {
 function finishGround(group, extent) {
   const records = taken(group), lands = records.filter(r => r.type === 'land');
   const water = finishWater(group, extent, records);
-  for (const l of lands) l.shape = measure(l.points);
+  for (const l of lands) { l.shape = measure(l.points); l.chart = water.chart; }
   for (const l of lands) {
     l.mesh.geometry = build(l, lands);
     l.mesh.material = groundMaterial(l);
@@ -491,7 +496,8 @@ function finishGround(group, extent) {
   plant(records.filter(r => r.type === 'dress'), lands);
   const before = group.userData.animate;
   group.userData.animate = t => { before?.(t); water.animate(t); };
-  group.userData.ground = {chart: water.chart, wind: water.wind, swell: water.swell, lands, heightAt: (x, z) => lands.reduce((h, l) => inside(l.points, x, z) ? Math.max(h, l.heightAt(x, z)) : h, 0)};
+  group.userData.ground = {chart: water.chart, wind: water.wind, swell: water.swell, sea: water.sea, lands, heightAt: (x, z) => lands.reduce((h, l) => inside(l.points, x, z) ? Math.max(h, l.heightAt(x, z)) : h, 0)};
 }
 
 export {random, sea, land, rect, dress, raised, shelf, blob, shallows, reef, rounded, grid, wake, finishGround};
+export const _test = {kindOf, measure, KINDS};
