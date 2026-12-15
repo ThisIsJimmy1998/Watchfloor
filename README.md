@@ -21,8 +21,9 @@ Red contacts are photo subjects.
 For a first flight, open **Task aircraft** and select **Choose PIR** on
 **Blue 01**. Select **PIR-15 · Hội An waterfront** on the globe or in the
 list to launch. Select **Blue 01** on the globe to open its camera. Watch
-the trip or use **Jump to arrival**. Zoom to 1.5× and press **Space**,
-then inspect the hull and scaffolding in the saved frame.
+the trip at 1× or use the playback controls to speed it up. Once the
+aircraft arrives, zoom to 1.5× and press **Space**. Inspect the hull and
+scaffolding in the saved frame.
 
 On arrival, the camera shows visible subjects from your assignment first,
 then other service boats before unrelated freighters. At sea, look for rescue,
@@ -99,8 +100,9 @@ npm run build
    Use the arrow keys to switch speakers or `Esc` to skip. Reopen **Mission
    brief** to hear them again.
 2. **Explore.** Drag the Blue Marble globe and scroll to zoom. Sunlight,
-   twilight and city lights follow the replay clock. Close zoom fades into
-   a chart. **Layers** controls coverage, weather, orbit paths, trails and labels.
+   twilight and city lights follow the replay clock. The lights use
+   [NASA's 2016 Black Marble maps](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/).
+   Close zoom fades into a chart. **Layers** controls coverage, weather, orbit paths, trails and labels.
    Pause, change speed from 1× to 3600×, reverse or scrub the timeline.
 3. **Choose a camera.** Open **Task aircraft** to see your Blue drones.
    Select **Choose PIR** or click a parked drone on the globe, then pick
@@ -109,8 +111,8 @@ npm run build
    and choose **View via** followed by the drone or satellite name.
    To switch to another open PIR, return to the latest point in playback
    and choose **Assign** in the drone feed.
-4. **Compose.** Switch subjects with `←` and `→`. If the view is empty, try
-   **Next scene**. Press `P` to pause or resume and `G` for the grid. Scroll,
+4. **Compose.** Switch between visible subjects with `←` and `→`. Use `↑` and `↓`
+   to change speed, `P` to pause or resume and `G` for the grid. Scroll,
    pinch or use `+` and `-` to zoom, then drag to frame the subject. Press
    `R` to reset. At **1.5×** or higher, tap the shutter or press `Space`.
 5. **Review.** The clock pauses after capture. Use **Compare** to check an

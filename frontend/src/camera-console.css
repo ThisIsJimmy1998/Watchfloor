@@ -227,11 +227,6 @@
   font:500 11px/1.25 var(--mono); color:#d0e5ed; pointer-events:none;
 }
 .wf-camera .cam-condition:empty {display:none}
-.wf-camera .cam-subject [data-action=find] {
-  border:1px solid var(--line); background:var(--glass); padding:0 10px; color:var(--accent)
-}
-.wf-camera .cam-subject:has([data-action=find]:not([hidden])) .cam-glass {display:none}
-.wf-camera .cam-subject div:nth-child(2) {min-width:0}
 .wf-camera.is-wide [data-action=earth] {border-color:var(--accent);color:var(--accent)}
 .wf-camera.is-wide [data-action=shutter] i {background:var(--accent)}
 @container finder (max-width:960px) {

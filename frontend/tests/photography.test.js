@@ -32,7 +32,7 @@ const hooks=registerHooks({
 const {startCamera,modesFor,cameraRole}=await import('../src/photography.js');
 hooks.deregister();
 
-test('jump follows retasks to the actual arrival and the shutter preserves its requirement',t=>{
+test('playback follows retasks through arrival at the chosen speed and preserves the photo requirement',t=>{
   const storage=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:null});
   t.after(()=>{if(storage)Object.defineProperty(globalThis,'localStorage',storage);else delete globalThis.localStorage;});
@@ -59,7 +59,20 @@ test('jump follows retasks to the actual arrival and the shutter preserves its r
   t.after(()=>camera.dispose());
   for(let i=0;i<2;i++){
     assert.equal(shell.state.flight.eta,600);
-    shell.controls.onAdvance();
+    assert.equal(shell.controls.onAdvance,undefined);
+    clock.setRate(1);
+    shell.controls.onTime('faster');
+    shell.controls.onTime('faster');
+    clock.play();
+    clock.tick(0);
+    for(const [t,pir] of [[405,'bay'],[600,'island'],[1010,'dock'],[1524,'dock'],[1525,'dock']]){
+      const now=t*1000/120;
+      clock.tick(now);
+      camera.update(now,true);
+      assert.equal(shell.state.flight.pirId,pir);
+      assert.equal(shell.state.inTransit,t<1525);
+      assert.equal(clock.rate,120);
+    }
     assert.equal(clock.t,1525);
     assert.equal(shell.state.flight.arrived,true);
     const crop={zoom:2,x:0,y:0,aspect:4/3};
@@ -179,7 +192,7 @@ test('only rostered cameras can enter the game, take photos and earn credit in a
   assert.deepEqual(photoEvidence(world,time-1),[]);
 });
 
-test('arrival stops at feed loss and stale advance actions cannot seek through it',t=>{
+test('flight, temporary feed loss and return all follow the same clock',t=>{
   const source={id:'cam',roster:flightRoster[0],kind:'aircraft',side:'blue',sensor:'EO',route:[{t:0,lat:0,lon:0}]};
   const raw={id:'interrupted-arrival',meta:{fictional:true},duration:2400,assets:[source],
     pirs:[{id:'bay',issued:0,deadline:2400,lat:0,lon:4}],
@@ -188,32 +201,41 @@ test('arrival stops at feed loss and stale advance actions cannot seek through i
   const world=flightWorld(raw),clock=makeClock(world.duration),shell={};
   const camera=startCamera(shell,world,clock,world.assets[0],{renderEarth:()=>({})});
   t.after(()=>camera.dispose());
-  const advance=shell.controls.onAdvance;
-  advance();
+  assert.equal(shell.controls.onAdvance,undefined);
+  clock.setRate(30);
+  clock.play();
+  function tick(now){
+    clock.tick(now);
+    camera.update(now,true);
+    assert.equal(shell.state.t,clock.t);
+    assert.equal(clock.rate,30);
+  }
+  tick(0);
+  assert.ok(shell.state.inTransit);
+  tick(4000);
   assert.equal(clock.t,120);
   assert.equal(shell.state.frame,null);
   assert.equal(shell.state.interruption.end,240);
-  clock.setRate(30);
-  advance();
+  shell.controls.onTime('toggle');
+  tick(12000);
   assert.equal(clock.t,120);
-  assert.equal(clock.rate,30);
   assert.equal(clock.playing,false);
-  clock.play();clock.tick(0);clock.tick(4000);
-  camera.update(4000,true);
+  shell.controls.onTime('toggle');
+  tick(12000);
+  tick(16000);
   assert.equal(clock.t,240);
   assert.equal(shell.state.interruption,undefined);
   assert.ok(shell.state.frame);
-  advance();
+  tick(28000);
   assert.equal(clock.t,600);
-  clock.seek(910);
-  advance();
-  assert.equal(clock.t,910);
+  assert.equal(shell.state.flight.arrived,true);
+  tick(38000);
+  assert.equal(clock.t,900);
   assert.equal(shell.state.interruption.untilClose,true);
-  advance();
-  assert.equal(clock.t,910);
+  assert.equal(shell.state.frame,null);
 });
 
-test('next scene cannot cross a short scheduled interruption between 20-second samples',t=>{
+test('an empty orbital view stays on the clock through a brief interruption',t=>{
   const source={id:'LEGION-4',kind:'satellite',side:'blue',sensor:'EO',route:[{t:0,lat:0,lon:0}]};
   const world={id:'interrupted-scene',meta:{fictional:true},duration:1200,assets:[],satellites:[source],
     events:[{kind:'white_inject',id:'pause',t:23,end:28,effects:[
@@ -222,13 +244,16 @@ test('next scene cannot cross a short scheduled interruption between 20-second s
   const clock=makeClock(world.duration),shell={};
   const camera=startCamera(shell,world,clock,source,{renderEarth:()=>({})});
   t.after(()=>camera.dispose());
-  shell.controls.onAdvance();
-  assert.equal(clock.t,23);
-  assert.equal(shell.state.interruption.id,'pause');
-  shell.controls.onAdvance();
-  assert.equal(clock.t,23);
-  clock.seek(28);
-  camera.update(0,true);
-  assert.equal(shell.state.interruption,undefined);
-  assert.ok(shell.state.frame);
+  assert.equal(shell.controls.onAdvance,undefined);
+  clock.setRate(1);
+  clock.play();
+  clock.tick(0);
+  for(let time=22;time<=28;time++){
+    clock.tick(time*1000);
+    camera.update(time*1000);
+    assert.equal(shell.state.t,time);
+    const offline=time>=23 && time<28;
+    assert.equal(shell.state.interruption?.id,offline?'pause':undefined);
+    assert.equal(!!shell.state.frame,!offline);
+  }
 });

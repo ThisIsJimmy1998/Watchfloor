@@ -1,7 +1,7 @@
 import {cameraName, droneClass, isCamera, isSatellite} from './camera-roster.js';
 import {flightStatus} from './autopilot.js';
 import {playerId} from './player-id.js';
-import {interruptionAt, nextInterruptionTime} from './interruptions.js';
+import {interruptionAt} from './interruptions.js';
 import {mountCamera} from './camera-console.js';
 import {createStudio} from './capture.js';
 import {passWindow,skyPassAt} from './sky-pass.js';
@@ -53,7 +53,7 @@ export function startCamera(shell,world,clock,source,{preferred,filter,initialFr
   const seed=(world.seed || 0) + [...world.assets,...(world.satellites || [])].indexOf(source)*31;
   let current=preferred,ui,last=-Infinity,photo,shotTimes=[],disposed=false;
   let stateSignature='',shownOutage,showingFlyby=false,showingCountdown=false;
-  // Keep only timestamps so replay and jumps update the count without reading
+  // Keep only timestamps so playback and rewind update the count without reading
   // image data or querying browser storage on every frame.
   rollAt(world,world.duration).then(({rows})=>{
     if(!disposed)shotTimes=rows.map(row=>row.t);
@@ -116,53 +116,9 @@ export function startCamera(shell,world,clock,source,{preferred,filter,initialFr
       conditions, playing:clock.playing,
       rate:clock.rate, seed, available:choices.size, shots});
   }
-  function advance(){
-    // Advance the game to the next occupied scene without exposing future
-    // contact identities, itineraries, or an upcoming scene timetable.
-    let t=clock.t;
-    // A queued click may straddle a frame change. Never seek out of a
-    // feed loss, or let a scene/arrival jump cross one between samples.
-    if(shownOutage || interruptionAt(world,source.id,t)){
-      update(performance.now(),true);
-      return;
-    }
-    const cutoff=nextInterruptionTime(world,source.id,t);
-    function stopAtInterruption(destination){
-      if(destination<cutoff)return false;
-      clock.seek(cutoff);clock.setRate(1);
-      update(performance.now(),true);
-      return true;
-    }
-    let trip=flightAt(t);
-    // A replay may contain several retasks before the first scheduled
-    // arrival. Seek once, only after the route actually reaches a stop.
-    while(trip && !trip.arrived && trip.eta>t && trip.eta<=world.duration){
-      if(stopAtInterruption(trip.eta))return;
-      t=trip.eta;
-      trip=flightAt(t);
-      if(trip?.arrived){
-        overview=followContact=false;
-        current=null;
-        clock.seek(t);clock.setRate(1);
-        update(performance.now(),true);
-        return;
-      }
-    }
-    while(t<world.duration){
-      t=Math.min(world.duration,t+20);
-      if(stopAtInterruption(t))return;
-      if(visibilityAt(world,t,source.id).size){
-        overview=false;clock.seek(t);clock.setRate(1);
-        update(performance.now(),true);
-        return;
-      }
-    }
-    onNotice('No more scenes for this camera today. Choose a different camera.');
-    onSource();
-  }
   function mount(){
     ui=mountCamera(shell,{
-      source:cameraName(source),sourceAsset:source,mode,initialFraming,onAssign,onExit,onSource:()=>onSource(current),onAdvance:advance,
+      source:cameraName(source),sourceAsset:source,mode,initialFraming,onAssign,onExit,onSource:()=>onSource(current),
       onEarth:renderEarth ? zoom=>{
         if(interruptionAt(world,source.id,clock.t))return;
         if(zoom==null){

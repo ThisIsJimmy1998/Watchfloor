@@ -32,10 +32,11 @@ open its camera.
    Press **P** to resume if paused. To change destinations, use **Assign**
    in the feed or **Retask** in **Task aircraft** at the latest replay time.
 
-Use **Jump to arrival** to skip the trip. The aircraft circles its
-destination automatically. The camera shows visible subjects from your
+Use **Faster playback** and **Slower playback** (↑ and ↓) to change speed
+during the flight. On arrival, the aircraft circles its destination
+automatically. The camera shows visible subjects from your
 assignment first, then other service boats before unrelated freighters.
-If the area is empty, **Next scene** advances until a subject is available.
+If the area is empty, let the clock run or switch cameras.
 Zoom to 1.5× and press **Space** to take the picture.
 Inspect the saved frame at 1.5× or higher. Look for visible details such
 as scaffolding around the hull. Use **Leave unassessed** if the frame
@@ -71,17 +72,17 @@ If Red chooses a flyby, two marks approach on the map. Choose **Watch
 approach**, **Follow live** or **Open live camera** during the countdown.
 The three views share one clock. At 1×, the pair crosses the picture
 briefly before it cuts out. Turning off **Show live flybys** hides the artwork.
-A feed can also wash out or break up. **Next scene** and **Jump to arrival**
-stop when the feed goes offline. Let the clock run until the feed returns
-or choose **Switch cameras**. A camera can stay offline for the remainder
+A feed can also wash out or break up. Let the clock run until the feed
+returns or choose **Switch cameras**. A camera can stay offline for the remainder
 of the watch. Earlier pictures remain available.
 
 ### Explore the watch
 
 Drag to turn the globe and scroll to zoom. **Theatre** frames the airfields
-and coast. **Earth** pulls back to the whole planet. The historical Blue
-Marble imagery follows the exercise clock from daylight through sunset
-to city lights at night. Close zoom fades to a chart. Contacts stay symbolic
+and coast. **Earth** pulls back to the whole planet. As the sun sets,
+NASA's 2016 Black Marble city lights appear over the Blue Marble globe.
+The map and camera share the same night imagery and clock.
+Close zoom fades to a chart. Contacts stay symbolic
 until you open a camera. **Layers** controls clouds, coverage, paths,
 trails and labels.
 

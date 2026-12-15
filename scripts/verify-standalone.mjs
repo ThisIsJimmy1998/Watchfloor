@@ -123,7 +123,7 @@ for (const name of images) {
       `Missing or incorrect CSS image: ${name}`);
   }
 }
-for (const name of ['earth-day.jpg', 'earth-night.jpg', 'earth-clouds.png']) {
+for (const name of ['earth-day.jpg', 'earth-lights.jpg', 'earth-lights-small.jpg', 'earth-clouds.png']) {
   assert(assets[name], `Missing globe texture: ${name}`);
 }
 

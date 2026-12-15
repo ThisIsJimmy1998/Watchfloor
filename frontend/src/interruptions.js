@@ -54,9 +54,6 @@ function active(row,t){
 export function interruptionAt(world,id,t){
   return cameraPauses(world).find(row=>row.asset===id&&active(row,t));
 }
-export function nextInterruptionTime(world,id,t){
-  return cameraPauses(world).find(row=>row.asset===id && row.t>t)?.t ?? Infinity;
-}
 export function gameEvents(world,publicEvents){
   return [...publicEvents,...disruptions(world)].sort((a,b)=>a.t-b.t);
 }

@@ -5,6 +5,7 @@ import json
 import re
 
 import pytest
+from PIL import Image, ImageStat
 
 from scripts import standalone
 
@@ -26,7 +27,7 @@ def web(tmp_path, monkeypatch):
         'const label = "</SCRIPT>";\n/*! For license information please see continuous.js.LEGAL.txt */')
     (web / 'continuous.js.LEGAL.txt').write_text('SPDX-License-Identifier: MIT')
     (assets / 'ATTRIBUTION.md').write_text('Artwork <https://example.org/credits> & sources')
-    for name in ('watch.png', 'briefing-hero.png', 'earth-day.jpg', 'earth-night.jpg', 'earth-clouds.png'):
+    for name in ('watch.png', 'briefing-hero.png', 'earth-day.jpg', 'earth-lights.jpg', 'earth-lights-small.jpg', 'earth-clouds.png'):
         (assets / name).write_bytes(name.encode())
     (web / 'continuous.css').write_text("""
         .hero {background:url( "./assets/briefing-hero.png?rev=1" ) center/cover}
@@ -94,7 +95,36 @@ def test_unresolved_background_or_remote_css_fails_export(web, tmp_path, rule):
     assert not output.exists()
 
 
-def test_missing_globe_texture_fails_export(web, tmp_path):
-    (web / 'assets' / 'earth-day.jpg').unlink()
-    with pytest.raises(FileNotFoundError, match='earth-day.jpg'):
+@pytest.mark.parametrize('name', standalone.GLOBE_TEXTURES)
+def test_missing_globe_texture_fails_export(web, tmp_path, name):
+    (web / 'assets' / name).unlink()
+    with pytest.raises(FileNotFoundError, match=name):
         standalone.bundle(tmp_path / 'index.html')
+
+
+@pytest.mark.parametrize('name,width', [('earth-lights.jpg', 13500), ('earth-lights-small.jpg', 3600)])
+@pytest.mark.filterwarnings('ignore:Image size .91125000 pixels.:PIL.Image.DecompressionBombWarning')
+def test_metro_lights_are_registered_to_the_day_globe(name, width):
+    # A JPEG row runs west to east, starting with the northernmost latitude.
+    # Average a neighbourhood to allow for bays bisecting a city centre.
+    with Image.open(standalone.WEB / 'assets' / name) as lights:
+        assert lights.mode == 'L'
+        assert lights.size == (width, width // 2)
+
+        def intensity(lat, lon):
+            x = int((180 + lon) * width / 360)
+            y = int((90 - lat) * width / 360)
+            r = round(.20 * width / 360)
+            patch = lights.crop((x-r, y-r, x+r+1, y+r+1))
+            return ImageStat.Stat(patch).mean[0]
+
+        for city, point in {
+            'Manila': (14.60, 120.98), 'Hong Kong': (22.31, 114.17),
+            'Guangzhou': (23.13, 113.26), 'Hanoi': (21.03, 105.85),
+            'Ho Chi Minh City': (10.78, 106.70), 'Singapore': (1.29, 103.85),
+            'Tokyo': (35.68, 139.69), 'Sydney': (-33.87, 151.21),
+            'New York': (40.71, -74.01), 'Paris': (48.86, 2.35),
+        }.items():
+            assert intensity(*point) > 55, city
+        for point in [(16, 116), (14.55, 119.7), (13.1, 127), (1.5, 115)]:
+            assert intensity(*point) < 8, point

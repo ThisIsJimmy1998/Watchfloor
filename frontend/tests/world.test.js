@@ -1,7 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PerspectiveCamera,Vector3} from 'three';
-import {worldFrames, chartWeight, geodeticPosition, interpolateRoute, parkingLayout, sunDirection, theatreView, zoomRange} from '../src/world.js';
+import {worldFrames, chartWeight, geodeticPosition, interpolateRoute, nightAtlas, parkingLayout, sunDirection, theatreView, zoomRange} from '../src/world.js';
+
+test('night lights select a suitable atlas before the browser decodes it', () => {
+  assert.equal(nightAtlas(16384,8),'earth-lights.jpg');
+  assert.equal(nightAtlas(16384,4),'earth-lights-small.jpg');
+  assert.equal(nightAtlas(8192,8),'earth-lights-small.jpg');
+  assert.equal(nightAtlas(4096),'earth-lights-small.jpg');
+  assert.equal(nightAtlas(16384),'earth-lights.jpg');
+});
 
 const near = (actual, expected, epsilon = 1e-7) => assert.ok(Math.abs(actual - expected) < epsilon, `${actual} should be near ${expected}`);
 

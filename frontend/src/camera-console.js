@@ -16,14 +16,13 @@ const paths = {
   grid: 'M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18',
   reset: 'M3 11a9 9 0 1 1 2 7M3 5v6h6',
   film: 'M6 3h15v14H6zM3 7v14h14M6 14l5-5 4 4 2-2 4 4M16 7h1',
-  advance: 'M5 5l10 7-10 7zM19 5v14',
   iris: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M13.7 2.2l-6.3 11M21.4 8.4H9M19.8 18.2l-6.2-10.8M10.3 21.8l6.3-11M2.6 15.6H15M4.2 5.8l6.2 10.8',
 };
 const icon = name => `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 const button = (action, label, inside = icon(action)) =>
   `<button type="button" data-action="${action}" title="${label}" aria-label="${label}">${inside}</button>`;
 
-export function mountCamera(container, {source, sourceAsset, mode, shots = 0, initialFraming, onExit, onShutter, onCycle, onTime, onSource, onAdvance, onMode, onEarth, onAssign}) {
+export function mountCamera(container, {source, sourceAsset, mode, shots = 0, initialFraming, onExit, onShutter, onCycle, onTime, onSource, onMode, onEarth, onAssign}) {
   const switchLabel = mode === 'EO' ? 'Switch to SAR' : 'Switch to EO';
   const previous = document.activeElement;
   const root = document.createElement('section');
@@ -68,7 +67,6 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
     <div class="cam-subject" role="group" aria-label="Subjects">
       <div class="cam-glass">${button('prev','Previous subject (←)')}${button('next','Next subject (→)')}</div>
       <div aria-live="polite"><small></small><strong></strong></div>
-      ${button('find','Next scene','Next scene'+icon('advance'))}
     </div>
     <div class="cam-tools">
       <div class="cam-hint" role="status"></div>
@@ -81,7 +79,6 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
       ${icon('iris')}
       <h2>No subjects in view</h2>
       <p></p>
-      ${button('advance','Next scene','Next scene'+icon('advance'))}
       ${button('switch','Switch cameras','Switch cameras'+icon('source'))}
     </div>
     <div class="cam-flash"></div>`;
@@ -138,7 +135,7 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
     buttons.shutter.title = title;
     buttons.shutter.setAttribute('aria-label',title);
     const tip = touch ? 'Drag to frame · Tap the shutter' : 'Drag to frame · Space to shoot';
-    label(hint, state.inTransit && state.flight?.arrived ? 'No subjects in view · Try Next scene' :
+    label(hint, state.inTransit && state.flight?.arrived ? 'No subjects · Change speed or camera' :
       state.inTransit ? 'Camera follows the flight' :
       wide ? 'Shutter saves Earth as a PNG' : !state.available ? '' :
       zoom < 1.5 ? 'Zoom to 1.5× to take a photo' : tip);
@@ -199,19 +196,13 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
       buttons.earth.disabled = !!wide && !available && !onAssign;
       label(find('[data-action=earth] span'), action);
     }
-    buttons.find.hidden = !!outage || !wide || (!!available&&!flying) || !onAdvance;
-    const jumpLabel = flying ? 'Jump to arrival' : 'Next scene';
-    label(buttons.find,jumpLabel);
-    buttons.find.title=jumpLabel;
-    buttons.find.setAttribute('aria-label',jumpLabel);
     label(find('.cam-condition'), frame && state.conditions ? describeFrame(state.conditions, mode) : '');
     countdown.hidden = !(secondsLeft > 0);
     if (!countdown.hidden) label(remainingTime, countdownText(secondsLeft));
     root.classList.toggle('is-waiting', !frame);
     root.classList.toggle('is-playing', !!playing);
     empty.hidden = !!frame;
-    buttons.advance.hidden = !!outage || !!available || !onAdvance;
-    buttons.switch.hidden = !outage || !onSource;
+    buttons.switch.hidden = !!frame || !onSource;
     root.dataset.effect=outage?.art||'';
     label(find('.cam-empty h2'),outage?.title||'No subjects in view');
     if(outage){
@@ -219,7 +210,7 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
       label(find('.cam-empty p'),outage.untilClose?outage.detail:
         outage.detail+'  ·  Returns '+clockText(outage.end)+'Z  ·  '+remaining+' left');
     }else{
-      label(find('.cam-empty p'), buttons.advance.hidden ? 'Playback will continue here when a scene opens.' : 'Skip ahead or choose another camera.');
+      label(find('.cam-empty p'), 'Use the time controls to change playback speed.');
     }
     label(find('.cam-clock small'), playing ? 'Live' : 'Paused');
     label(find('.cam-clock time'), clockText(t)+' UTC');
@@ -265,7 +256,7 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
     onShutter(canvas, {zoom,x,y});
   }
   const actions = {
-    exit:onExit, assign:onAssign, source:onSource, switch:onSource, mode:onMode, advance:onAdvance, find:onAdvance, earth:()=>onEarth(), shutter,
+    exit:onExit, assign:onAssign, source:onSource, switch:onSource, mode:onMode, earth:()=>onEarth(), shutter,
     prev:()=>onCycle(-1), next:()=>onCycle(1),
     toggle:()=>onTime('toggle'), slower:()=>onTime('slower'), faster:()=>onTime('faster'),
     reset:()=>compose(1,0,0),

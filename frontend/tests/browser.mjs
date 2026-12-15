@@ -282,9 +282,9 @@ try {
   await button('Pause (P)').click();
   await expect(source).toContainText(survey.name);
   await expect(button('Skip interruption')).toHaveCount(0);
+  await expect(button('Next scene')).toHaveCount(0);
+  await expect(button('Jump to arrival')).toHaveCount(0);
   if (await button('Switch cameras').isVisible()) {
-    await expect(button('Next scene')).toBeHidden();
-    await expect(button('Jump to arrival')).toBeHidden();
     await page.evaluate(()=>window.CA.test.setRate(120));
     await button('Play (P)').click();
     await expect(button('Switch cameras')).toBeHidden({timeout:30000});
@@ -300,8 +300,15 @@ try {
   await button('Switch to EO').click();
   await expect(source).toContainText('EO');
   await expect(requirement).not.toContainText('Try');
-  await button('Jump to arrival').click();
-  await expect(camera.getByRole('group',{name:'Subjects'})).toContainText('Coast 01');
+  await button('Faster playback').click();
+  await button('Faster playback').click();
+  await expect(camera.locator('.cam-time span')).toHaveText('120×');
+  await button('Play (P)').click();
+  await expect(camera.getByRole('group',{name:'Subjects'})).toContainText('Coast 01',{timeout:30000});
+  await button('Pause (P)').click();
+  await button('Slower playback').click();
+  await button('Slower playback').click();
+  await expect(camera.locator('.cam-time span')).toHaveText('1×');
   await button('Zoom in (+)').click();
   await expect(shutter).toBeEnabled();
   await button('Switch to SAR').click();

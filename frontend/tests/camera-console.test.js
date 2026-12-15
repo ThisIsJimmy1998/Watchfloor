@@ -124,18 +124,18 @@ test('transit follows the flight with no photo credit and restores framing on ar
   const actions=[];
   const ui=camera(context,crop,{
     onAssign:()=>actions.push('assign'),
-    onAdvance:()=>actions.push('jump'),
+    onTime:action=>actions.push(action),
     onEarth:level=>actions.push(level)
   });
   ui.update({frame:{},available:2,overview:true,earthZoom:3,inTransit:true,
     flight:{name:'Hội An',eta:720,arrived:false},t:120});
   assert.equal(ui.get('.cam-flight').textContent,'To Hội An · 00:10:00 left');
-  assert.equal(ui.get('find').textContent,'Jump to arrival');
+  assert.doesNotMatch(ui.root.innerHTML,/data-action="(?:find|advance)"|Jump to arrival|Next scene/i);
   assert.equal(ui.get('shutter').disabled,true);
   assert.deepEqual(ui.preview.crop,{zoom:1,x:0,y:0});
-  for (const action of ['shutter','plus','assign','find']) ui.click(action);
+  for (const action of ['shutter','plus','assign','faster','slower','toggle']) ui.click(action);
   assert.deepEqual(ui.shots,[]);
-  assert.deepEqual(actions,[4,'assign','jump']);
+  assert.deepEqual(actions,[4,'assign','faster','slower','toggle']);
   ui.update({overview:false,inTransit:false,flight:{name:'Hội An',arrived:true},t:720});
   assert.equal(ui.get('.cam-flight').textContent,'Circling Hội An');
   assert.equal(ui.get('shutter').disabled,false);
@@ -207,7 +207,7 @@ test('single-filter cameras point to another camera when needed',context=>{
 });
 
 test('on-station and missing-subject messages clear the previous identity and preserve pause state',context=>{
-  const ui=camera(context,undefined,{onAdvance:()=>{}});
+  const ui=camera(context);
   ui.update({alias:'Contact 01',available:1,playing:true});
   assert.equal(ui.get('.cam-subject strong').textContent,'Contact 01');
   ui.update({alias:undefined,available:1,playing:false});
@@ -225,31 +225,25 @@ test('on-station and missing-subject messages clear the previous identity and pr
   ui.dispose();
 });
 
-test('lost feeds offer camera switching without an advance action, then restore navigation',context=>{
+test('empty and interrupted feeds offer camera switching without any time jumps',context=>{
   const actions=[];
-  const ui=camera(context,undefined,{
-    onAdvance:()=>actions.push('advance'),onSource:()=>actions.push('switch')
-  });
-  ui.update({frame:{},overview:true,available:0,earthZoom:1});
-  assert.equal(ui.get('find').hidden,false);
+  const ui=camera(context,undefined,{onSource:()=>actions.push('switch')});
+  assert.doesNotMatch(ui.root.innerHTML,/data-action="(?:find|advance)"|Skip interruption|Jump to arrival|Next scene/i);
+  ui.update({frame:null,available:0});
+  assert.equal(ui.get('switch').hidden,false);
+  assert.match(ui.get('.cam-empty p').textContent,/time controls/);
+  ui.click('switch');
   for(const untilClose of [false,true]){
     ui.update({frame:null,t:100,interruption:{title:'Offline',detail:'No feed.',end:160,untilClose}});
-    assert.equal(ui.get('find').hidden,true);
-    assert.equal(ui.get('advance').hidden,true);
     assert.equal(ui.get('switch').hidden,false);
     const detail=ui.get('.cam-empty p').textContent;
     assert.doesNotMatch(detail,/skip|jump/i);
     if(untilClose)assert.doesNotMatch(detail,/Returns/);
     else assert.match(detail,/01:00 left/);
-    ui.click('advance');
-    ui.click('find');
     ui.click('switch');
   }
-  assert.deepEqual(actions,['switch','switch']);
-  ui.update({overview:false,interruption:undefined});
+  assert.deepEqual(actions,['switch','switch','switch']);
+  ui.update({frame:{},overview:true,earthZoom:1,interruption:undefined});
   assert.equal(ui.get('switch').hidden,true);
-  assert.equal(ui.get('advance').hidden,false);
-  ui.click('advance');
-  assert.deepEqual(actions,['switch','switch','advance']);
   ui.dispose();
 });

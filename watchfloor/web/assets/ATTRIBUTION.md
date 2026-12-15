@@ -1,7 +1,7 @@
 # Visual asset sources
 
 The application serves every asset in this directory locally. It makes no runtime
-requests to the sources below. The maps were retrieved on **2026-12-14**.
+requests to the sources below. Unless noted, the maps were retrieved on **2026-12-14**.
 
 ## Daytime Earth maps
 
@@ -29,16 +29,28 @@ They show historical land and ocean colors.
 - This historical background texture is separate from the exercise's seeded,
   fictional weather systems. Neither is a current weather observation or forecast.
 
-## Earth nighttime texture
+## Night lights on the globe
+
+NASA Earth Observatory, [Earth at Night, 2016 Black Marble grayscale maps](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/).
+Downloaded on 2026-12-15. Both JPEGs are unmodified global composites.
+
+- `earth-lights.jpg` — [13,500 × 6,750, 3 km](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144897/BlackMarble_2016_3km_gray.jpg).
+- `earth-lights-small.jpg` — [3,600 × 1,800, 0.1°](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144897/BlackMarble_2016_01deg_gray.jpg)
+  for smaller texture limits or low memory.
+
+The globe and Earth camera sample the same historical light intensities.
+The renderer adds color and glow, attenuates lights over water and
+blends the night layer with daylight according to the exercise clock.
+The maps do not indicate present-day activity or changes in power supply.
+
+## Briefing background
 
 - Local file: `earth-night.jpg` — 4096 × 2048 JPEG.
 - Download: <https://raw.githubusercontent.com/vasturiano/three-globe/master/example/img/earth-night.jpg>
 - Mirror project: <https://github.com/vasturiano/three-globe>
-- Historical nighttime Earth / city-light composite distributed with the example.
-  The file contains a blue land/ocean basemap as well as lights; the renderer
-  suppresses the blue basemap when deriving warm city-light emission.
+- The historical color composite remains in the briefing backdrop.
 
-## Provenance limits for the mirrored cloud and nighttime textures
+## Provenance limits for the mirrored cloud and briefing textures
 
 NASA Blue Marble and Black Marble imagery provide the scientific context for these
 widely circulated Earth textures. However, the downloaded mirror files do not
@@ -84,6 +96,8 @@ It is a lighting approximation, not the orbital propagator.
 | `earth-pacific.jpg` | `f002ad8a1e65777e1bc251db385bbe7b923e13686622baefe207167d69919028` |
 | `earth-clouds.png` | `35c46d8b29651a99e482401f33ed752bf4625837435fb3a89bb0032f72b88a3a` |
 | `earth-night.jpg` | `355ab23dd1323315b393d7b91dd2d7ee223a1cbaaba2b48dc72ba90d371ced24` |
+| `earth-lights.jpg` | `3fbc8aae3529dc1ebfcf3aa9361bd3dfc11d19950a6af6d8ed2df61bd8b0134d` |
+| `earth-lights-small.jpg` | `4d2158f59123dadf0696a1cf8909c45018a1de8d0daab40da04122a5aa7f27c6` |
 | `briefing-hero.png` | `ed2fb86f8e9afc1a014826610ee681b87f5983c2be8d23ee1b29b4b9c47509b7` |
 
 ## Briefing art production prompt

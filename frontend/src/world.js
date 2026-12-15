@@ -24,6 +24,13 @@ const COLORS = { blue: 0x75dcff, red: 0xff795d, neutral: 0xe9c988 };
 const tmp = new THREE.Vector3();
 const clamp = THREE.MathUtils.clamp;
 
+// Choose a map before decoding. Resizing the large JPEG after loading it
+// would still require a full-resolution image on memory-limited devices.
+export function nightAtlas(maxSize, memoryGB) {
+  return maxSize >= 13500 && (memoryGB == null || memoryGB > 4)
+    ? 'earth-lights.jpg' : 'earth-lights-small.jpg';
+}
+
 export function geodeticPosition(lat, lon, alt = 0, out = new THREE.Vector3()) {
   const a = lat * RAD, b = lon * RAD, r = R + alt * KM;
   return out.set(r * Math.cos(a) * Math.cos(b), r * Math.sin(a), -r * Math.cos(a) * Math.sin(b));
@@ -253,19 +260,39 @@ void main() {
  float glint = pow(max(dot(waterNormal, halfDir), 0.), 188.) * ocean * smoothstep(0., .2, sun);
  lit += vec3(.44, .42, .38) * glint * (1. + .77*flow + .39*ripples.a);
  lit *= 1. - .49 * shadow;
- vec3 night = texture2D(nightMap, vUv).rgb;
- // The historical night composite includes a blue land/ocean basemap.
- // Suppress that blue channel so it cannot become fictional orange city light.
- // Mip averaging dims tiny points at orbital distance. Recover their
- // brightness and add broad spill from the same city-light texture.
- vec3 spill = textureLod(nightMap,vUv,3.3).rgb;
- float city = max(0., night.r - night.b*.55 - .00055);
- float pool = max(0., spill.r - spill.b*.61 - .00045);
- float glow = 1. - exp(-4.2 * pow(city, .76));
+ // NASA Black Marble grayscale, equirectangular like the day mosaics.
+ // Sample the observed footprint before wrapping longitude so that the
+ // antimeridian doesn't make the sampler average an entire hemisphere.
+ float intensity = texture2D(nightMap, vUv).r;
+ float width = float(textureSize(nightMap, 0).x);
+ float footprint = max(pixel * .7071, 1. / width);
+ // Let adjacent bright districts contribute a soft halo. Match its extent
+ // in degrees on both resolutions, and in screen pixels farther from Earth.
+ float lod = log2(width * max(.20/360., footprint * 1.65));
+ float district = textureLod(nightMap, vUv, lod).r;
+ float distanceFade = smoothstep(.04, .52, footprint * 360.);
+ float core = max(0., (intensity-.024)/.976);
+ float density = smoothstep(.015, .44, district);
+ // Suppress isolated offshore lights and stop the coarse light grid from
+ // filling bays. From orbit, retain small islands inside a mixed pixel.
+ float landCover = mix(1.-ocean, coast.r, coast.g);
+ float shore = mix(landCover, 1., distanceFade);
+ float power = mix(1.67, .85, distanceFade);
+ float glow = pow(core,power) * (.26 + .74*density) * shore;
+ // At close range the brightest cells saturate in the source mosaic.
+ // Modulate their brightness with local daylight contrast and fixed grain
+ // inside the observed footprint. This adds texture, never new sources.
+ float closeLights = 1.-smoothstep(.003,.025,pixel*360.);
+ float contrast = dot(photo-local,vec3(.36,.53,.11));
+ float grain = texture2D(reliefMap, mat2(271.,-54.,54.,271.)*p).r - .5;
+ float blocks = clamp(.61 + 3.*contrast + 1.25*grain + .78*ripples.g, .08, 1.2);
+ glow *= mix(1., blocks, closeLights);
+ float haze = district * density * (.14 + .86*shore);
  vec3 dark = day * vec3(.024, .052, .093) + vec3(.001,.002,.005);
- // Only the cloud layer between the camera and the city obscures lights.
- // A sun-projected shadow can be hundreds of kilometres away after sunset.
- dark += glow * vec3(1.35,.72,.26) + sqrt(pool)*vec3(.28,.105,.024);
+ // Warm suburbs and paler, brighter cores. The camera-facing cloud shell
+ // provides the occlusion. The sun-projected shadow is displaced at dusk.
+ dark += glow * mix(vec3(.48,.16,.033),vec3(.87,.56,.29),core*core)
+       + haze * vec3(.12,.046,.012);
 
  if (transit) {
    lit += vec3(.38,.46,.49) * sparkle * (.13 + .58*sun + glint);
@@ -608,6 +635,9 @@ export function createWorld(container, payload, callbacks = {}) {
     loader.load(window.CA_EMBEDDED?.[file] || new URL(file, base).href, texture => {
       if (disposed) { texture.dispose(); return; }
       if (srgb) texture.colorSpace = THREE.SRGBColorSpace;
+      // These are single-channel display intensities. Keep the mip chain
+      // in R8 so the large map needs one quarter of an RGBA allocation.
+      if (key === 'night') texture.format = THREE.RedFormat;
       texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       texture.wrapS = key === 'pacific' ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
       if (key === 'pacific') uniforms.pacificReady.value = 1;
@@ -616,11 +646,21 @@ export function createWorld(container, payload, callbacks = {}) {
       // The camera can be paused with its frame cache already populated.
       if (photoCanvas) callbacks.onCameraEarthChange?.();
       callbacks.onStatus?.(textureState.day === 'ready' ? 'Select a parked aircraft to assign a PIR · Select a flight for live video' : 'Loading Earth imagery');
-    }, undefined, () => { textureState[key] = 'unavailable'; callbacks.onStatus?.(`${key === 'day' ? 'Earth' : key} imagery unavailable — procedural fallback`); });
+    }, undefined, () => {
+      if (disposed) return;
+      if (file === 'earth-lights.jpg') {
+        loadTexture('earth-lights-small.jpg', key, uniform);
+        return;
+      }
+      textureState[key] = 'unavailable';
+      callbacks.onStatus?.(key === 'night' ? 'Night lights unavailable' :
+        `${key === 'day' ? 'Earth' : key} imagery unavailable — procedural fallback`);
+    });
   }
   loadTexture('earth-day.jpg', 'day', uniforms.dayMap, true);
   loadTexture('earth-pacific.jpg', 'pacific', uniforms.pacificMap, true);
-  loadTexture('earth-night.jpg', 'night', uniforms.nightMap, true);
+  const lights = nightAtlas(renderer.capabilities.maxTextureSize, navigator.deviceMemory);
+  loadTexture(lights, 'night', uniforms.nightMap);
   loadTexture('earth-clouds.png', 'clouds', uniforms.cloudMap);
   const screen = photoScreen();
   const earthGeo = new THREE.SphereGeometry(R, 192, 128);

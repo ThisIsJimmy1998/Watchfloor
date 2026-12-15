@@ -16,7 +16,7 @@ WEB = ROOT / 'watchfloor' / 'web'
 IMAGE_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
                '.svg': 'image/svg+xml', '.webp': 'image/webp', '.avif': 'image/avif'}
 MEDIA_TYPES = {**IMAGE_TYPES, '.wav': 'audio/wav'}
-GLOBE_TEXTURES = ('earth-day.jpg', 'earth-night.jpg', 'earth-clouds.png')
+GLOBE_TEXTURES = ('earth-day.jpg', 'earth-lights.jpg', 'earth-lights-small.jpg', 'earth-clouds.png')
 CSS_URL = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)""", re.I)
 
 
