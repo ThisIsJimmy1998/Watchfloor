@@ -102,6 +102,9 @@ test('ground vehicles are the sizes the scenes space them for', () => {
   const [tl, tw] = size(g => vehicles.truck(g, 0, 0, 0)); near(tl, 9, .04); assert.ok(tw < 2.7);
   // a heading turns the model about the vertical: at a quarter turn its length lies north-south
   const turned = alone(g => vehicles.truck(g, 0, 0, Math.PI / 2)); near(span(turned, 'z'), tl, .001);
+  // a reload vehicle is the same lorry carrying spare canisters in place of its tilt
+  const [rl, rw, rh] = size(g => vehicles.truck(g, 0, 0, 0, undefined, 'canisters')); near(rl, tl, .01); assert.ok(rw < 2.7 && rh < 3.6);
+  assert.notEqual(vehicles.truck(new THREE.Group(), 0, 0, 0).geometry, vehicles.truck(new THREE.Group(), 0, 0, 0, undefined, 'canisters').geometry);
   // buses come in three liveries chosen by where they stand, as before
   const g = new THREE.Group(), colours = new Set([0, 1, 2].map(i => vehicles.bus(g, i, 0, 0).geometry));
   assert.equal(colours.size, 3);
@@ -174,7 +177,7 @@ test('nets, tarpaulins and covers hide from a camera and not from radar; smoke i
   // a ship's net hangs from the mastheads and reaches the water all round; a wide one stands low on poles
   const heights = (l, w) => { const net = all.find(m => !m.geometry.attributes.puff && Math.abs(span(m, 'x') - l) < 1 && Math.abs(span(m, 'z') - w) < 1), y = net.geometry.attributes.position; return [Math.min(...y.array.filter((_, i) => i % 3 === 1)), Math.max(...y.array.filter((_, i) => i % 3 === 1))]; };
   const [low, high] = heights(262, 60); assert.ok(low < .5 && high > 33 && high < 38);
-  assert.ok(heights(520, 150)[1] < 11);
+  assert.ok(heights(520, 150)[1] < 14);
   const cover = all.find(m => m.rotation.y === Math.PI / 2 && m.geometry.attributes.color);
   near(new THREE.Box3().setFromBufferAttribute(cover.geometry.attributes.position).max.x * 2, 138, .01);
 });

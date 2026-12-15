@@ -273,7 +273,9 @@ function fighterModel(k) {
     surface(s, FIN.stations, (x, h, sp) => [x, FIN.y + sp, side * FIN.z + h], p => p[1] > FIN.y + 2.5 ? c.cap : c.skin);
     surface(s, [[0, -6.3, -8.35, .1], [.85, -6.95, -8.25, .05]], (x, h, sp) => [x, 2.42 - sp, side * 2.14 + h], c.skin);
     for (const face of [-1, 1]) {                                                  // the marking on each face of the fin
-      facing(s, [[-6.75, 4.35], [-7.5, 4.35], [-7.5, 4.85], [-6.75, 4.85]].map(([x, y]) => [x, y, side * FIN.z + face * .1]), [0, 0, face], c.mark);
+      const zf = side * FIN.z + face * .1;
+      disc2(s, [-7.1, 4.5, zf], [0, 0, face], .24, c.mark, 8);
+      for (const d of SIDES) facing(s, [[-7.1 + d * .3, 4.43], [-7.1 + d * .62, 4.43], [-7.1 + d * .62, 4.57], [-7.1 + d * .3, 4.57]].map(([x, y]) => [x, y, zf]), [0, 0, face], c.mark);
     }
     // main undercarriage: one large wheel outboard of each nacelle, its leg raked up into the wing root
     wheel(s, -.9, side * 2.2, .52, .36, side, {hub: c.leg, n: 12});
@@ -433,8 +435,9 @@ function chassis(s, x0, x1, axles, {r = .56, w = .36, track = 2.1, y = .95, n = 
   for (const x of axles) { slab(s, x, r, 0, .22, .22, track, STEEL); for (const side of SIDES) wheel(s, x, side * track / 2, r, w, side, {n}); }
 }
 
-// A 6x6 cargo lorry, 9 m long, with a canvas tilt over the load bed: the general carrier, and the launcher's reload vehicle.
-function truckModel(k, color) {
+// A 6x6 cargo lorry, 9 m long. It carries a canvas tilt over its load bed, or, as a launcher's reload vehicle
+// (load 'canisters'), two spare missile canisters in cradles with a loading crane folded behind the cab.
+function truckModel(k, color, load) {
   const s = skin(), body = tone(color, .9, .6), hot = tone(color, .9, .78), bed = tone(shade(color, .82), .9, .58), canvas = tone(shade(color, 1.12), .55, .55), bow = tone(shade(color, .98), .55, .55);
   under(s, -4.45, 4.6, 2.5);
   chassis(s, -4.4, 4.3, [3.05, -1.75, -3.15]);
@@ -442,10 +445,20 @@ function truckModel(k, color) {
   slab(s, 2.02, 1.75, -.55, .3, 1.15, 1.15, STEEL, {skip: 'y'});                    // spare wheel behind the cab
   slab(s, .4, .82, 1.02, 1.3, .5, .5, STEEL);                                       // fuel tank
   slab(s, -1.2, 1.3, 0, 6.5, .3, 2.5, bed);
-  slab(s, -1.2, 1.75, 1.22, 6.5, .6, .06, bed); slab(s, -1.2, 1.75, -1.22, 6.5, .6, .06, bed); slab(s, -4.43, 1.75, 0, .06, .6, 2.5, bed);
-  // the tilt sags a little between its hoops
-  const hoop = (x, lift) => outline(x, [[-1.25, 1.5], [1.25, 1.5], [1.25, 2.85], [.8, 3.2 + lift], [-.8, 3.2 + lift], [-1.25, 2.85]]);
-  loft(s, [1.95, .9, -.2, -1.25, -2.3, -3.35, -4.4].map((x, i) => hoop(x, i % 2 ? -.06 : 0)), (p, n, i) => i % 2 ? bow : canvas, {caps: [true, true]});
+  if (load === 'canisters') {
+    const lid = tone(0xb3aa88, 1, .55);
+    for (const z of [-.6, .6]) {
+      const ring = (x, k2) => Array.from({length: 10}, (_, j) => [x, 2.05 + Math.cos(j / 10 * TAU) * .46 * k2, z + Math.sin(j / 10 * TAU) * .46 * k2]);
+      loft(s, [ring(-4.4, .5), ring(-4.3, 1), ring(1.5, 1), ring(1.62, .86), ring(1.7, .5)], (p, n, i) => i === 1 ? body : lid, {caps: [true, true]});
+    }
+    for (const x of [-3.6, -1.4, .8]) slab(s, x, 1.62, 0, .2, .36, 2.3, STEEL, {skip: 'y'});
+    tube(s, [1.9, 1.45, .8], [1.9, 3.3, .8], .14, .12, 6, STEEL); slab(s, .5, 3.25, .8, 3, .2, .2, STEEL);      // loading crane, folded
+  } else {
+    slab(s, -1.2, 1.75, 1.22, 6.5, .6, .06, bed); slab(s, -1.2, 1.75, -1.22, 6.5, .6, .06, bed); slab(s, -4.43, 1.75, 0, .06, .6, 2.5, bed);
+    // the tilt sags a little between its hoops
+    const hoop = (x, lift) => outline(x, [[-1.25, 1.5], [1.25, 1.5], [1.25, 2.85], [.8, 3.2 + lift], [-.8, 3.2 + lift], [-1.25, 2.85]]);
+    loft(s, [1.95, .9, -.2, -1.25, -2.3, -3.35, -4.4].map((x, i) => hoop(x, i % 2 ? -.06 : 0)), (p, n, i) => i % 2 ? bow : canvas, {caps: [true, true]});
+  }
   s.into(k);
 }
 // An airfield refueller: a 6x6 with an elliptical tank, a catwalk and manhole lids along its top, and a pump cabinet at the back.
@@ -811,7 +824,7 @@ const smoothstep = t => { t = clamp(t); return t * t * (3 - 2 * t); };
 // shows through as tone, never as shape.
 const NET = 0x55614a, GARNISH = [0x3f4a37, 0x6f6a4c, 0x4d5a45, 0x55614a, 0x2f392c].map(c => ratio(c, NET));
 function netSheet(l, w, top) {
-  const margin = Math.min(w * .22, 14), poles = clamp(Math.min(l, w) / 4, 9, 16), sag = Math.min(3.2, top * .12), su = l / Math.max(1, Math.round(l / poles)), sv = w / Math.max(1, Math.round(w / poles));
+  const margin = Math.min(w * .22, 14, top * .4), poles = clamp(Math.min(l, w) / 4, 9, 16), sag = Math.min(3.2, top * .12), su = l / Math.max(1, Math.round(l / poles)), sv = w / Math.max(1, Math.round(w / poles));
   return sheet(l, w, Math.max(2.5, Math.min(l, w) / 26), (u, v) => {
     const edge = Math.min(l / 2 - Math.abs(u), w / 2 - Math.abs(v)), rise = smoothstep(edge / margin) ** .8;
     const hung = .25 * (1 + Math.cos(TAU * u / su)) * (1 + Math.cos(TAU * v / sv));     // 1 at a pole, 0 midway between four
@@ -926,7 +939,8 @@ export const vehicles = {
   // `rows` rails 5 m apart running east-west, `n` mines on each
   mines(g, x, z, rows, n) { return stand(g, shared('mines/' + rows + '/' + n, k => minesModel(k, rows, n)), x, z); },
   mobileCrane(g, x, z, angle, y = 0) { return stand(g, shared('crane/' + angle, k => craneModel(k, angle)), x, z, 0, y); },
-  truck(g, x, z, h, color = C.olive) { return stand(g, shared('truck/' + color, k => truckModel(k, color)), x, z, h); },
+  // `load` is 'tilt' (a canvas-covered load bed) or 'canisters' (a launcher's reload vehicle with two spare rounds)
+  truck(g, x, z, h, color = C.olive, load = 'tilt') { return stand(g, shared('truck/' + color + '/' + load, k => truckModel(k, color, load)), x, z, h); },
   tel(g, x, z, h) { return stand(g, shared('tel', telModel), x, z, h, PAD_TOP); },
   // The antenna turns with the watch clock (userData.spin, radians a second about its own axis); `phase` sets where in the turn it starts.
   radar(g, x, z, phase = 0) {
@@ -945,8 +959,9 @@ export const vehicles = {
   trolley(g, x, z, h = 0) { const load = hash(92, Math.round(x), Math.round(z)) > .5 ? 1 : 0; return stand(g, shared('trolley/' + load, k => trolleyModel(k, load)), x, z, h); },
   tarp(g, x, z, l, w) { return drape(g, 'tarp/' + l + '/' + w, () => tarpSheet(l, w), M(C.tarp, .15, .5, {vertexColors: true, roughness: .9, hide: {SAR: true}}), x, z, 0); },
   // `top` is the height the net is held at. Left out, a net narrow enough to hang from a ship's mastheads is
-  // rigged at 36 m, and anything wider stands on poles at 9 m, clear of parked vehicles.
-  net(g, x, z, l, w, rot = 0, top = w > 80 ? 9 : 36) {
+  // rigged at 36 m, and anything wider stands on poles at 12 m: clear of parked vehicles even where the scene
+  // measures from the water and the hardstand stands four metres above it.
+  net(g, x, z, l, w, rot = 0, top = w > 80 ? 12 : 36) {
     const build = () => netSheet(l, w, top), key = 'net/' + l + '/' + w + '/' + top, look = {transparent: true, opacity: .94, roughness: 1};
     // the garnish is colour: a camera sees the mottle, a thermal imager sees one even, ambient sheet
     drape(g, key, build, M(NET, 0, .5, {...look, hide: {SAR: true, EO: true}}), x, z, rot);
