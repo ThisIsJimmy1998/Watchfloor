@@ -121,8 +121,8 @@ export function mountHangar(dialog,world){
       if(isDaylight()){
         key.position.set(2.8,4,-.8);
         sky.intensity=1.7;key.intensity=3.45;rim.intensity=1.28;
-        key.shadow.mapSize.set(1536,1536);
-        Object.assign(key.shadow.camera,{left:-2.6,right:2.6,top:2.6,bottom:-2.6,near:.2,far:9});
+        key.shadow.mapSize.set(2048,2048);
+        Object.assign(key.shadow.camera,{left:-2.9,right:2.9,top:2.9,bottom:-2.9,near:.2,far:9});
         key.shadow.camera.updateProjectionMatrix();
         key.shadow.bias=-.00018;key.shadow.normalBias=.003;
       }else{

@@ -67,6 +67,26 @@ export function yardVessel({face, box, rod, lamps, shade}) {
       face(bands[j-1][3],end[j-1],mirror(end[j-1]),mirror(end[j]),end[j]);
   }
 
+  // Out of the water the stern gear shows: a bronze propeller on its shaft,
+  // the rudder behind it and a sacrificial anode on either quarter.
+  const bronze=0xb08d4a;
+  rod(zinc,[-1.6,.625,0],[-1.8,.615,0],.022,.022,6);
+  rod(bronze,[-1.79,.615,0],[-1.87,.612,0],.04,.022,8);
+  for(let i=0;i<4;i++) {
+    const a=i*Math.PI/2+.4;
+    box(bronze,-1.825,.614+.075*Math.cos(a),.075*Math.sin(a),.014,.13,.06,a,.5);
+  }
+  box(shadow,-1.935,.66,0,.13,.33,.026);
+  rod(steel,[-1.905,.5,0],[-1.905,.86,0],.018,.018,6);
+  for(const s of sides) {
+    box(zinc,-1.5,.56,s*.2,.12,.03,.016);
+    // Draught marks on the stem and a stockless anchor housed in its pipe.
+    for(let i=0;i<5;i++)box(cream,1.83-.012*i,.86+i*.05,s*(.215+.012*i),.03,.012,.008,0,s*.55);
+    rod(shadow,[1.66,1.13,s*.36],[1.66,1.13,s*.4],.045,.045,8);
+    box(0x1b2327,1.655,1.04,s*.385,.03,.16,.02,0,s*.5);
+    box(0x1b2327,1.655,.97,s*.38,.11,.03,.02,0,s*.5);
+  }
+
   // Raised wheelhouse with an overhanging sun visor and a walk-around deck.
   box(cream,.32,1.475,0,1.22,.38,.802);
   box(steel,.32,1.325,0,1.24,.078,.817);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {AdditiveBlending, Box3, Raycaster, Vector3} from 'three';
-import {createShoreScene, updateShoreScene} from '../src/shore-scene.js';
+import {createShoreScene, shoreline, updateShoreScene} from '../src/shore-scene.js';
 
 for (const theme of ['yard', 'solar', 'wind']) {
   test(`${theme} frames only the subject, with finite geometry and a stationary shore`, () => {
@@ -59,14 +59,28 @@ for (const theme of ['yard', 'solar', 'wind']) {
   });
 }
 
-test('grass, concrete, roads, and painted markings share one batch without overlapping finishes',()=>{
+test('ground, gravel, concrete, roads and painted markings share one batch without overlapping finishes',()=>{
+  // 1 slab, 3 road, 4 drive, 5 marking, 6 concrete, 7 open ground, 8 gravel, 9 track, 10 wheel paths, 11 rock.
+  const finishes={yard:[0,1,3,4,5,6,7],solar:[0,3,5,6,7,8,9,10,11],wind:[0,3,5,6,7,8,9,11],
+    sam:[0,3,5,6,7,8,9,10,11],laser:[0,1,3,4,5,6,7,8,11]};
   for(const theme of ['wind','solar','yard','sam','laser']){
     const shore=createShoreScene(theme).getObjectByName('Waterfront');
-    const {shoreKind,position}=shore.geometry.attributes;
+    const {shoreKind,shoreEdge,position}=shore.geometry.attributes;
     assert.equal(shoreKind.count,position.count);
     assert.ok(shoreKind.array instanceof Uint8Array);
     const kinds=new Set(shoreKind.array);
-    assert.deepEqual(kinds,new Set([0,theme==='wind'?2:1,3,4,5,6]));
+    assert.deepEqual([...kinds].sort((a,b)=>a-b),finishes[theme]);
+    // Soft margins belong to laid gravel and tracks alone. Open ground,
+    // paving and painted steel never fade.
+    assert.equal(shoreEdge.count,position.count);
+    const margins=new Set();
+    for(let i=0;i<position.count;i++){
+      const fade=shoreEdge.getY(i), kind=shoreKind.getX(i);
+      assert.ok(fade===0 || fade===1);
+      if(fade)margins.add(kind);
+      else if(kind===3)assert.ok(Math.abs(shoreEdge.getX(i))<=.606,'two lanes of road');
+    }
+    assert.deepEqual([...margins].sort(),theme==='yard' ? [] : theme==='laser' ? [8] : [8,9]);
     const triangles=shore.geometry.index.array;
     for(let i=0;i<triangles.length;i+=3){
       const kind=shoreKind.getX(triangles[i]);
@@ -76,8 +90,116 @@ test('grass, concrete, roads, and painted markings share one batch without overl
     const shader={vertexShader:'#include <begin_vertex>',fragmentShader:'#include <roughnessmap_fragment>'};
     shore.material.onBeforeCompile(shader);
     assert.match(shader.vertexShader,/attribute float shoreKind/);
+    assert.match(shader.vertexShader,/attribute vec2 shoreEdge/);
     assert.match(shader.fragmentShader,/fwidth\(uvShore\)/);
-    assert.doesNotMatch(shader.fragmentShader,/\$\{|undefined/);
+    assert.doesNotMatch(shader.fragmentShader,/\$\{|undefined|NaN/);
+    // Each site compiles its own ground colours.
+    assert.equal(shore.material.customProgramCacheKey(),'shore-'+theme);
+  }
+});
+
+test('every site stands on its own stretch of coast, with land behind it and to both sides',()=>{
+  const waterline=(theme,x)=>{
+    const {height}=shoreline(theme);
+    let land=-9, sea=8.9;
+    for(let i=0;i<30;i++){
+      const z=(land+sea)/2;
+      if(height(x,z)>0)land=z; else sea=z;
+    }
+    return land;
+  };
+  const edges={};
+  for(const theme of ['yard','solar','wind','sam','laser']){
+    const {height,road}=shoreline(theme);
+    // The subject stands on level ground and the sea opens to the south.
+    assert.ok(Math.abs(height(0,0)-.23)<.001 && height(0,8.5)<-.5,theme);
+    // No square island: the land runs on past the old quay on both sides,
+    // behind the coast road and up to the edges of the model.
+    for(const x of [-20,-12,-6,6,12,20]){
+      assert.ok(height(x,road(x))>.22,theme+' road at '+x);
+      assert.ok(height(x,-12)>.22 && height(x,-21)>.22,theme+' hinterland at '+x);
+    }
+    edges[theme]=[-16,-12,-8,-4,0,4,8,12,16].map(x=>waterline(theme,x));
+  }
+  // The harbour keeps straight quays. The four open sites have a shore
+  // that wanders, and no two of them share its line.
+  assert.deepEqual(edges.yard.slice(3,5).map(z=>Math.round(z*100)),[167,250]);
+  const natural=['solar','wind','sam','laser'];
+  for(const theme of natural){
+    const reach=Math.max(...edges[theme])-Math.min(...edges[theme]);
+    assert.ok(reach>2,theme+' shoreline moves '+reach);
+    assert.ok(new Set(edges[theme].map(z=>Math.round(z*4))).size>5,theme+' is not a straight edge');
+  }
+  for(const a of natural)for(const b of natural)if(a<b)
+    assert.ok(edges[a].some((z,i)=>Math.abs(z-edges[b][i])>1.5),a+' and '+b);
+  // Beach, armoured bank and wall: a beach shelves gently, armour stone is steep.
+  const {height:solar}=shoreline('solar');
+  assert.ok(solar(6,3.3)>.05 && solar(6,3.3)<.2 && solar(6,4.6)<0 && solar(6,4.6)>-.2,'beach south of the panels');
+  assert.ok(solar(-2.95,0)>.22 && solar(-3.7,0)<-.1,'armoured bank on the cove');
+  assert.ok(solar(-5.53,-.66)<-.25,'water under the floatplane');
+  // The headland carries all three towers and has sea on three sides.
+  const wind=createShoreScene('wind'), {height:head}=shoreline('wind');
+  for(const rotor of wind.userData.rotors)assert.ok(Math.abs(head(rotor.position.x,rotor.position.z-.236)-.23)<.001);
+  assert.ok(head(0,4.6)<0 && head(-6.2,0)<0 && head(6.2,0)<0 && head(0,-4)>.22);
+});
+
+test('one drive or track reaches each site and armour stone lines the shore beside it',()=>{
+  const lanes=theme=>{
+    const {shoreKind,position}=createShoreScene(theme).getObjectByName('Waterfront').geometry.attributes;
+    const found={4:new Box3(),9:new Box3(),11:new Box3()}, point=new Vector3();
+    for(let i=0;i<position.count;i++)found[shoreKind.getX(i)]?.expandByPoint(point.fromBufferAttribute(position,i));
+    return found;
+  };
+  // The repair yard keeps the west drive from the port road and loses the east one.
+  const yard=lanes('yard');
+  assert.ok(yard[4].max.x<-2.6 && yard[4].min.x>-3.3 && yard[4].min.z<-4.2 && yard[4].max.z>1.5);
+  // The laser compound's drive comes in from the coast road to the parking bay.
+  const laser=lanes('laser');
+  assert.ok(laser[4].max.x<-2.5 && laser[4].min.x>-3.3 && laser[4].min.z<-4.8 && laser[4].max.z>1);
+  // Gravel tracks cross open ground from the coast road to the other three.
+  for(const theme of ['solar','wind','sam']){
+    const found=lanes(theme), road=shoreline(theme).road(0);
+    assert.ok(found[4].isEmpty(),theme+' has no paved lane');
+    assert.ok(found[9].min.z<road+.7 && found[9].max.z>-4.1 && found[9].max.y<.24,theme);
+  }
+  for(const theme of ['solar','wind','sam','laser']){
+    const rock=lanes(theme)[11];
+    const run=Math.max(rock.max.x-rock.min.x,rock.max.z-rock.min.z);
+    assert.ok(rock.min.y<-.1 && rock.max.y>.2 && rock.max.y<.5 && run>6,theme+' armour');
+  }
+});
+
+test('fences are see-through mesh with a gate standing open on the way in',()=>{
+  assert.equal(createShoreScene('yard').getObjectByName('Perimeter fence'),undefined);
+  for(const [theme,gateway,north] of [['solar',2.82,-4],['sam',-.2,-3.4],['laser',-2.9,-3.4]]){
+    const fence=createShoreScene(theme).getObjectByName('Perimeter fence');
+    assert.ok(fence.material.transparent && !fence.material.depthWrite && !fence.castShadow);
+    const shader={vertexShader:'#include <begin_vertex>',fragmentShader:'#include <color_fragment>'};
+    fence.material.onBeforeCompile(shader);
+    assert.match(shader.vertexShader,/attribute vec2 wire/);
+    assert.match(shader.fragmentShader,/fwidth\(lattice\)/);
+    const {position,wire}=fence.geometry.attributes;
+    assert.equal(wire.count,position.count);
+    const bounds=new Box3().setFromBufferAttribute(position);
+    assert.ok(bounds.min.y>.22 && bounds.max.y<.62,'head height, below every identification feature');
+    // No panel closes the gateway, and the fence takes in the whole site.
+    for(let i=0;i<position.count;i+=4){
+      const a=new Vector3().fromBufferAttribute(position,i), b=new Vector3().fromBufferAttribute(position,i+1);
+      const shut=a.z===north && b.z===north && Math.min(a.x,b.x)<gateway && Math.max(a.x,b.x)>gateway;
+      assert.ok(!shut,theme+' gate');
+    }
+    assert.ok(bounds.min.x<-2.9 && bounds.max.x>2.9 && bounds.min.z<=north && bounds.max.z>2.3);
+  }
+});
+
+test('lamps and lit doorways throw their light on dry ground at every site',()=>{
+  for(const theme of ['yard','solar','wind','sam','laser']){
+    const group=createShoreScene(theme), {height}=shoreline(theme);
+    const {position}=group.getObjectByName('Apron light').geometry.attributes;
+    // Each pool of light is a fan of twenty-one points about its centre.
+    assert.ok(position.count>=21*6);
+    for(let i=0;i<position.count;i+=21)
+      assert.ok(height(position.getX(i),position.getZ(i))>.22,theme+' lamp at '+[position.getX(i),position.getZ(i)]);
   }
 });
 

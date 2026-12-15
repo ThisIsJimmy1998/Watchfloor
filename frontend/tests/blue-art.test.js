@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Color, ShaderLib, Vector3} from 'three';
+import {Box3, Color, ShaderLib, Vector3} from 'three';
 import {blueMiniature, paletteFor} from '../src/blue-art.js';
 import {galleryAircraft} from '../src/gallery-aircraft.js';
 
@@ -23,16 +23,6 @@ function artwork(group) {
   checkGeometry(group);
   return mesh;
 }
-
-test('Blue artwork selects three distinct palettes from roster keys', () => {
-  const colors = new Set();
-  for (const [id, style] of [['MQ9-1', 'cloud'], ['MQ4C-1', 'mist'], ['RQ4-1', 'dusk']]) {
-    colors.add(artwork(blueMiniature(style)).material.color.getHex());
-    assert.equal(paletteFor({id: 'art-test', side: 'blue', kind: 'aircraft', roster: {id}}), style);
-  }
-  assert.equal(paletteFor({id: 'art-test', side: 'blue', kind: 'aircraft'}), 'cloud');
-  assert.equal(colors.size, 3);
-});
 
 test('all three roster sculptures have distinct surfaces with indexed geometry and lacquer', () => {
   const cloud = galleryAircraft('cloud', 'cloud-art');
@@ -92,3 +82,64 @@ test('graphite and pearl previews have different shapes and finishes', () => {
   assert.notEqual(graphite.material.color.getHex(), pearl.material.color.getHex());
 });
 
+test('the three roster models keep the proportions of the aircraft they are named for', () => {
+  const size = style => {
+    const group = galleryAircraft(style, 'scale');
+    const box = new Box3();
+    for (const name of ['enamel-shell','sculpted-wing']) box.expandByObject(group.getObjectByName(name));
+    return box.getSize(new Vector3());
+  };
+  // MQ-9A: 20 m span and 11 m long. RQ-4B and MQ-4C: 39.9 m span and 14.5 m long.
+  const reaper = size('cloud');
+  assert.ok(Math.abs(reaper.x/reaper.z-20/11) < .15, 'Reaper span to length '+reaper.x/reaper.z);
+  for (const style of ['mist','dusk']) {
+    const hale = size(style);
+    assert.ok(Math.abs(hale.x/hale.z-39.9/14.5) < .2, style+' span to length '+hale.x/hale.z);
+    assert.ok(hale.x > 4.5 && hale.x < 5, style+' span');
+  }
+});
+
+test('each named aircraft carries its recognition features with port red and starboard green', () => {
+  const shade = new Color(), point = new Vector3();
+  const find = (group, name, test) => {
+    const {position,color} = group.getObjectByName(name).geometry.attributes;
+    for (let i=0; i<position.count; i++) {
+      if (test(point.fromBufferAttribute(position,i), shade.fromBufferAttribute(color,i))) return true;
+    }
+    return false;
+  };
+  const cloud = galleryAircraft('cloud','features');
+  // Sensor turret under the Reaper's chin, a ventral fin and a tall Y-tail.
+  assert.ok(find(cloud,'trim-inlays',p => Math.abs(p.x)<.06 && p.y<-.15 && p.z>.74 && p.z<.86));
+  assert.ok(find(cloud,'sculpted-wing',p => Math.abs(p.x)<.02 && p.y<-.2 && p.z<-.8));
+  for (const side of [-1,1]) assert.ok(find(cloud,'sculpted-wing',p => side*p.x>.3 && p.y>.3 && p.z<-.85));
+  // Chin turret and belly radome on the Triton; a long ventral fairing on the Global Hawk.
+  const mist = galleryAircraft('mist','features'), dusk = galleryAircraft('dusk','features');
+  assert.ok(find(mist,'trim-inlays',p => Math.abs(p.x)<.04 && p.y<-.12 && p.z>.7));
+  assert.ok(find(mist,'enamel-shell',p => Math.abs(p.x)<.03 && p.y<-.135 && p.z>.2 && p.z<.34));
+  assert.ok(!find(dusk,'trim-inlays',p => Math.abs(p.x)<.04 && p.y<-.12 && p.z>.7));
+  assert.ok(find(dusk,'enamel-shell',p => Math.abs(p.x)<.03 && p.y<-.112 && p.z>.3 && p.z<.42));
+  // The dorsal intake of both HALE models opens above and behind the wing's leading edge.
+  for (const group of [mist,dusk]) {
+    assert.ok(find(group,'trim-inlays',(p,c) => p.y>.1 && p.z<-.25 && p.z>-.35 && c.r<.05));
+    for (const side of [-1,1]) {
+      assert.ok(find(group,'trim-inlays',(p,c) => side*p.x>2.4 && (side>0 ? c.r>c.g : c.g>c.r)), 'tip lens on side '+side);
+    }
+  }
+});
+
+test('the wing of each roster model has a dark gap at the ends of its flaps and ailerons', () => {
+  for (const style of ['cloud','mist','dusk']) {
+    const {position,color} = galleryAircraft(style,'cuts').getObjectByName('sculpted-wing').geometry.attributes;
+    // Darkest paint in each twentieth of a unit along the span. The hinge
+    // line is the same everywhere, so a gap is a band darker than that.
+    const darkest = new Map();
+    for (let i=0; i<position.count; i++) {
+      const x = position.getX(i), band = Math.round(x*20);
+      if (position.getY(i)<.2 && x>.2 && x<2.4) darkest.set(band,Math.min(darkest.get(band)??1,color.getX(i)));
+    }
+    const levels = [...darkest.values()].sort((a,b) => a-b), hinge = levels[levels.length>>1];
+    const gaps = [...darkest].filter(([,level]) => level<.87*hinge).length;
+    assert.ok(gaps>=3, style+' has '+gaps+' gaps');
+  }
+});

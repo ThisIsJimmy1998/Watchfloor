@@ -3,13 +3,14 @@
 const sides=[-1,1], apron=.24;
 const tyre=0x202528, joint=0x303b40, steel=0x657376, rim=0xaeb5ae;
 const cream=0xeee6cf, wine=0x983145, amber=0xee9b26, gold=0xd18b24;
-const glass=0x214352, blue=0x315d74, red=0xa8402a;
+const glass=0x214352, blue=0x315d74, red=0xa8402a, wheel=0x9aa29d, bright=0xc3c9c4;
 
 export function localFrame(ctx,x,z,yaw){
   const c=Math.cos(yaw), s=Math.sin(yaw);
   const point=([u,h,v])=>[x+c*u+s*v,apron+h,z+c*v-s*u];
-  const boxFor=batch=>(color,u,h,v,w,height,d,tilt=0)=>
-    batch.box(color,...point([u,h,v]),w,height,d,tilt,yaw);
+  // Tilt pitches a part about its own width and roll leans it about its length.
+  const boxFor=batch=>(color,u,h,v,w,height,d,tilt=0,roll=0)=>
+    batch.box(color,...point([u,h,v]),w,height,d,tilt,yaw,roll);
   const box=boxFor(ctx), light=boxFor(ctx.lamps);
   const face=(color,...corners)=>ctx.face(color,...corners.map(point));
   const rod=(color,a,b,r,top=r,n=8)=>ctx.rod(color,point(a),point(b),r,top,n);
@@ -17,17 +18,18 @@ export function localFrame(ctx,x,z,yaw){
     const [px,,pz]=point([u,0,v]);
     ctx.shade(px,pz,Math.hypot(w*c,d*s),Math.hypot(d*c,w*s),opacity);
   }
-  return {box,light,face,rod,shade};
+  return {box,light,face,rod,shade,point};
 }
 
-// A raised shoulder, recessed rim and smaller greasy boss break up each wheel.
-export function axle({rod,shade},z,outer,r,width){
+// A square-shouldered tread, a recessed sidewall, a dished rim in the given
+// paint and a greasy hub. The tread is the only part of full radius.
+export function axle({rod,shade},z,outer,r,width,paint=wheel){
   for(const s of sides){
     const at=d=>[s*(outer-d),r,z];
     rod(tyre,at(width),at(.007),r,r,12);
-    rod(0x373d3d,at(.007),at(0),r,r*.86,12);
-    rod(rim,at(0),at(-.003),r*.55,r*.49,10);
-    rod(steel,at(-.003),at(-.007),r*.26,r*.23,6);
+    rod(0x2b3133,at(.007),at(0),r,r*.84,12);
+    rod(paint,at(.003),at(-.004),r*.56,r*.47,8);
+    rod(steel,at(-.004),at(-.012),r*.25,r*.2,6);
     shade(s*(outer-width/2),z,width,r*1.4,.82);
   }
 }
@@ -54,11 +56,16 @@ export function cab({box,face,light},nose,w,sill,roof,back,rake,paint){
   for(let i=-1;i<=1;i++)box(steel,0,sill-.047+i*.018,f+.014,w*.98,.006,.004);
   box(joint,0,sill-.112,nose-.023,w*2,.043,.046);
   box(cream,0,sill-.109,nose+.001,.077,.019,.005);
+  // Sun visor over the screen, and for each door its seams, handle and mirror.
+  box(tyre,0,top-.004,f-rake+.016,w*1.94,.007,.04,.3);
   for(const s of sides){
     box(paint,s*(width-.009),(sill+top)/2,back+.008,.024,top-sill,.022);
     box(tyre,s*w,sill-.03,back+.047,.007,.012,.042);
+    for(const z of [back+.022,f-.04])box(joint,s*(w+.001),sill-.046,z,.003,.08,.004);
+    box(amber,s*w*.8,roof+.004,f-rake-.012,.02,.008,.012);
     box(joint,s*w,sill+.039,f-.071,.066,.009,.014);
-    box(steel,s*(w+.025),sill+.052,f-.071,.021,.056,.023);
+    box(joint,s*(w+.03),sill+.05,f-.071,.012,.07,.028);
+    box(bright,s*(w+.03),sill+.05,f-.086,.008,.06,.003);
     light(0xffdca0,s*w*.733,sill-.051,f+.011,w*.305,.03,.016);
     box(amber,s*w*.942,sill-.051,f+.01,.014,.031,.017);
   }
@@ -76,6 +83,17 @@ function reliefVan(v){
   box(cream,-.065,.433,-.159,.043,.007,.51);
   box(cream,0,.209,.093,.35,.118,.048);
   cab(v,.417,.176,.257,.416,.092,.092,cream);
+  // Dark wheel arches, the sliding door's track and seam, and a roof vent.
+  for(const s of sides){
+    for(const z of [-.274,.255]){
+      box(tyre,s*.179,.163,z,.006,.022,.19);
+      for(const e of sides)box(tyre,s*.179,.128,z+e*.089,.006,.06,.014);
+    }
+    box(joint,s*.1785,.4,-.12,.004,.006,.3);
+    box(joint,s*.1785,.27,-.27,.003,.2,.004);
+  }
+  box(0xcfc8b2,.07,.436,-.2,.09,.014,.11);
+  box(joint,.07,.445,-.2,.07,.006,.09);
   // Rear split doors repeat the relief stripe, with hinges and tail lamps.
   box(joint,0,.265,-.417,.006,.284,.007);
   box(joint,0,.119,-.392,.36,.048,.055);
@@ -101,11 +119,26 @@ function truck(v,tanker,paint){
   box(steel,0,.197,0,.431,.027,nose*1.91);
   cab(v,nose,.207,.338,.522,nose-.379,.039,paint);
   box(paint,0,.219,nose-.211,.404,.062,.346);
-  box(cream,0,.537,nose-.257,.228,.028,.15);
-  for(let i=-2;i<=2;i++)box(steel,0,.553,nose-.254+i*.023,.137,.006,.011);
+  // Roof hatch and air horns. The freight body adds a wind deflector below.
+  box(joint,0,.526,nose-.25,.15,.006,.12);
+  box(paint,0,.53,nose-.25,.13,.008,.1);
+  for(const s of sides)rod(bright,[s*.12,.535,nose-.33],[s*.12,.535,nose-.2],.009,.013,6);
   box(steel,0,.113,tail+.027,.439,.039,.044);
+  // Upright exhaust behind the cab with a perforated shield.
+  const gap=nose-.4;
+  rod(0x4d4a44,[.165,.21,gap],[.165,.5,gap],.017,.017,6);
+  rod(bright,[.165,.5,gap],[.165,.6,gap],.009,.009,6);
+  // A round fuel tank on the near side and a battery box on the other.
+  rod(bright,[-.165,.128,-.03],[-.165,.128,.23],.046,.046,10);
+  for(const z of [.01,.18])rod(steel,[-.165,.128,z],[-.165,.128,z+.012],.048,.048,10);
+  box(steel,.169,.127,.108,.054,.079,.2);
   for(const s of sides){
-    box(steel,s*.169,.127,.108,.054,.079,.266);
+    // Front mudguard and flap, a step under the door, and a side guard rail.
+    box(tyre,s*.185,.196,nose-.19,.078,.012,.23);
+    box(tyre,s*.185,.166,nose-.31,.078,.05,.008,.5);
+    box(tyre,s*.185,.115,nose-.325,.07,.1,.006);
+    box(tyre,s*.185,.196,tail+.273,.078,.012,.47);
+    box(rim,s*.212,.1,-.02,.008,.022,.24);
     box(rim,s*.198,.111,.108,.016,.013,.285);
     box(tyre,s*.168,.1,tail+.061,.095,.137,.011);
     box(red,s*.161,.119,tail+.004,.073,.028,.011);
@@ -117,6 +150,8 @@ function truck(v,tanker,paint){
     // Corrugated freight body with an oxidised sill, two locking bars and
     // shallow raised roof seams that remain visible from above.
     box(0xd3d2c4,0,.389,-.2,.44,.358,.95);
+    box(paint,0,.555,nose-.345,.36,.012,.09,-.75);
+    for(const s of sides)box(paint,s*.176,.548,nose-.34,.008,.05,.07);
     for(let i=-6;i<=6;i++){
       const z=-.2+i*.069;
       box(rim,0,.57,z,.439,.006,.011);
@@ -140,7 +175,7 @@ function truck(v,tanker,paint){
     rod(0xc6cbc0,end(z+s*.043),end(z+s*.057),.144,.089,20);
   }
   for(const z of [-.621,-.277,.079,.249])
-    rod(steel,end(z),end(z+.019),.181,.181,20);
+    rod(steel,end(z),end(z+.019),.181,.181,14);
   for(const s of sides){
     box(blue,s*.178,.355,-.201,.013,.042,1.044);
     box(steel,s*.191,.215,-.211,.018,.044,1.093);
@@ -149,6 +184,15 @@ function truck(v,tanker,paint){
   for(let i=0;i<6;i++)box(rim,0,.191+.061*i,-.801,.136,.011,.011);
   rod(blue,[0,.504,-.448],[0,.552,-.448],.075,.075,12);
   box(steel,0,.542,-.659,.14,.019,.281);
+  // Catwalk rail along the crown, hose tubes at the sills and a discharge manifold.
+  for(const s of sides){
+    for(const z of [-.78,-.54,-.3])box(steel,s*.066,.575,z,.008,.05,.008);
+    box(steel,s*.066,.6,-.54,.008,.008,.49);
+    rod(0x8b9390,[s*.2,.245,-.7],[s*.2,.245,.2],.022,.022,6);
+    rod(joint,[s*.2,.245,-.702],[s*.2,.245,-.69],.025,.025,6);
+  }
+  box(steel,0,.2,-.76,.2,.05,.06);
+  for(const u of [-.06,0,.06])rod(red,[u,.2,-.8],[u,.2,-.79],.016,.016,6);
 }
 
 function lift(v,handler,paint){
@@ -195,6 +239,22 @@ function lift(v,handler,paint){
     }
   }
   box(joint,0,high-.011,mast,w*1.385,.023,.043);
+  // Lift ram between the uprights and a load backrest on the carriage.
+  rod(bright,[0,floor*.5,mast-.004],[0,high*.86,mast-.004],handler ? .016:.01,handler ? .016:.01,6);
+  rod(joint,[0,floor*.5,mast-.004],[0,high*.45,mast-.004],handler ? .024:.015,handler ? .024:.015,6);
+  for(let i=-2;i<=2;i++)
+    box(joint,i*beam*.2,(handler ? .485:.13)+(handler ? .09:.075),mast+.06,.008,handler ? .12:.1,.008);
+  if(handler){
+    // Spreader with twistlock ends, an exhaust stack and steps up to the cab.
+    box(joint,0,.6,mast+.07,.6,.03,.05);
+    for(const s of sides){
+      box(amber,s*.29,.58,mast+.07,.03,.07,.07);
+      box(tyre,s*.29,.535,mast+.07,.016,.02,.016);
+      for(let k=0;k<3;k++)box(steel,s*.215,.12+k*.07,-.12,.04,.008,.07);
+    }
+    rod(0x4d4a44,[.14,.3,rear+.1],[.14,.52,rear+.1],.018,.018,6);
+    rod(bright,[.14,.52,rear+.1],[.14,.6,rear+.1],.01,.01,6);
+  }
   box(paint,0,handler ? .485:.13,mast+.051,beam,.069,.054);
   box(joint,0,handler ? .459:.103,mast+.081,beam,.015,.009);
   light(amber,0,handler ? .592:.454,handler?-.125:-.157,.031,.04,.031);

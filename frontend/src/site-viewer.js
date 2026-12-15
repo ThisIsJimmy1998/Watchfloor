@@ -4,13 +4,14 @@
 // are recognition aids. Their placement at each real site is notional.
 import * as THREE from 'three';
 import {createShoreScene, updateShoreScene} from './shore-scene.js';
+import {createOcean} from './ocean.js';
 import {sunLocal, dtg} from './geo.js';
 
 const NOTES = {
   sam: {kind: 'HQ-9B surface-to-air missile battery', look: [
     ['Launchers', 'Four 8x8 transporter-erector-launchers, each raising four canisters at the rear. Erected canisters mean the battery is ready to fire.'],
     ['Engagement radar', 'One HT-233 phased-array radar on its own truck, at the centre of the site: a flat face leaning back, slewing toward its sector.'],
-    ['Acquisition radar', 'A wide antenna turning continuously on a mast. It is what detects an aircraft before the battery engages.'],
+    ['Acquisition radar', 'A tall, narrow planar antenna turning continuously on a mast, on its own 6x6 truck. It is what detects an aircraft before the battery engages.'],
     ['Layout', 'Launchers spread round the radar behind blast walls, tied to a command post and generator by cable.']]},
   laser: {kind: 'Laser dazzling site', look: [
     ['Beam director', 'A slit dome on the operations building. The slit opens toward the satellite it is tracking.'],
@@ -45,9 +46,12 @@ export function mountSiteViewer(dialog, {world, clock, initial}) {
   const sky = new THREE.HemisphereLight(0xcfe4f5, 0x6d6a5c, 1), sun = new THREE.DirectionalLight(0xffecd0, 3);
   sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.00015; sun.shadow.normalBias = .004;
   Object.assign(sun.shadow.camera, {left: -7, right: 7, top: 7, bottom: -7, near: .5, far: 40}); sun.shadow.camera.updateProjectionMatrix();
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({color: 0x2c5f7a, roughness: .55, metalness: .1}));
-  sea.rotation.x = -Math.PI / 2; sea.position.y = -.02; sea.receiveShadow = true;
-  scene.add(sky, sun, sun.target, sea);
+  // The sea is the game's ocean: it reads each site's chart, so the swell shoals over the beach,
+  // breaks on the armour stone and takes the site's shadows. `shade` carries those shadows.
+  const shade = new THREE.Mesh(new THREE.PlaneGeometry(12, 12, 120, 120).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({color: 0x071d30, depthWrite: false}));
+  shade.position.y = .008; shade.receiveShadow = true;
+  scene.add(sky, sun, sun.target, shade);
+  const drawOcean = createOcean(scene, {aerial: true, shadow: shade}), openWater = new THREE.Object3D(), origin = new THREE.Vector3(), ray = new THREE.Vector3();
   scene.fog = new THREE.Fog(0x9fc3d8, 30, 120);
   if (renderer) {
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -79,11 +83,13 @@ export function mountSiteViewer(dialog, {world, clock, initial}) {
     sky.intensity = .22 + 1.25 * daylight;
     backdrop.copy(dark).lerp(day, daylight);
     scene.fog.color.copy(backdrop);
-    sea.material.color.setHex(0x0b1c2a).lerp(tint.setHex(0x2c5f7a), daylight);
     renderer.toneMappingExposure = 1 + .35 * (1 - daylight);
     const d = reach / zoom;
     camera.position.set(centre.x + Math.sin(yaw) * Math.cos(tilt) * d, centre.y + Math.sin(tilt) * d, centre.z + Math.cos(yaw) * Math.cos(tilt) * d);
     camera.lookAt(centre);
+    shade.material.opacity = .27 * THREE.MathUtils.smoothstep(up, .025, .24);
+    drawOcean({p: origin, model: openWater, shore: current.scene, coast: model.userData.shoreline, hull: false, moving: false},
+      camera, ray.set(light.x, light.y, light.z).normalize(), clock.t + moving, 0);
     renderer.render(scene, camera);
     const label = stage.querySelector('.sites-caption p'), text = `${dtg(clock.t)} · ${daylight > .6 ? 'daylight' : daylight > .05 ? 'twilight' : 'night'}`;
     if (label.textContent !== text) label.textContent = text;
