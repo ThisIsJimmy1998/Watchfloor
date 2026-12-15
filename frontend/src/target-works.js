@@ -1,19 +1,527 @@
-// Buildings and site works ashore, in metres: sheds, pads and revetments, radomes, plant and dock staging.
+// Buildings and site works ashore, in metres: everything man-made and fixed at a shore installation.
+// A site is drawn as a `draft`: every shed, crane, tank, fence and painted line of it is merged into one
+// mesh that carries all three sensor tones, so a whole base costs a handful of draw calls. Stains,
+// rubber and wheel tracks, which must let the ground show through, are a few thin transparent layers.
+// The five things the scenes have always called (`building`, `pad`, `dome`, `plant`, `staging`) keep
+// their arguments; they are now built from the same parts.
 import * as THREE from 'three';
-import {M, C, add, box, cyl, disc, ring, flat, crane, unitBox, unitCyl, unitDisc, unitRing, unitSphere} from './target-core.js';
+import {M, kit, kitMesh, tone, unitBox} from './target-core.js';
+
+// ---- Tones. Colour, radar return, infrared brightness. Sheet steel and lattice are bright on radar,
+// smooth concrete and asphalt dark; asphalt and metal roofing hold the day's heat. Paint means nothing
+// to radar, so a marking carries the radar tone of the surface it is painted on.
+export const P = {
+  concrete: tone(0x9a9b97, .16, .56), fresh: tone(0xbcbbb2, .16, .54), old: tone(0x878985, .16, .58), tarmac: tone(0x4f5356, .1, .66), patch: tone(0x3f4346, .1, .68),
+  joint: tone(0x7d7f7c, .16, .56), kerb: tone(0xb4b3ab, .3, .55), gravel: tone(0xa39c8b, .3, .55),
+  wall: tone(0xb9b5a8, .7, .55), cream: tone(0xcfc8b4, .7, .54), render: tone(0xa9a59a, .7, .55), brick: tone(0x9c7f6c, .65, .56),
+  roofBlue: tone(0x5d83a6, .92, .7), roofGrey: tone(0xaeb4b9, .94, .72), roofRed: tone(0x9a5646, .6, .64), roofGreen: tone(0x5e7d6a, .92, .68), roofFlat: tone(0x8d8a80, .45, .62),
+  roofDark: tone(0x4d555c, .9, .7), glass: tone(0x2d3f4b, .5, .42), door: tone(0x7b8288, .9, .6), void: tone(0x16181a, .12, .4),
+  steel: tone(0x8a9096, .95, .58), galv: tone(0xb9bec2, .95, .6), dark: tone(0x33373b, .7, .5), black: tone(0x1b1c1e, .5, .5), rubber: tone(0x1d1e20, .25, .55),
+  white: tone(0xe7e8e3, .9, .5), tank: tone(0xe2e3de, .95, .5), red: tone(0xb5382c, .9, .55), green: tone(0x2f7d4f, .9, .55), orange: tone(0xd9661f, .9, .55),
+  crane: tone(0xb8bcbb, .98, .58), craneRed: tone(0xb64a30, .98, .58), plant: tone(0xe0a21c, .95, .62), hot: tone(0x3a3d40, .9, .96),
+  earth: tone(0x8c7f63, .5, .5), spoil: tone(0x7a6c52, .45, .5), turned: tone(0x4a3f30, .2, .45), coral: tone(0xe9e1c8, .34, .52), graded: tone(0xddd3b6, .3, .54),
+  sandbag: tone(0xb8a983, .4, .52), timber: tone(0x8a6c48, .35, .52), pipe: tone(0x9aa3a8, .9, .55), cable: tone(0x26282a, .6, .5), court: tone(0x4f8a6a, .2, .58), lawn: tone(0x64794c, .38, .5), track: tone(0xa85a44, .2, .6),
+  rock: tone(0x6e6b63, .55, .55), rockLight: tone(0x8b877c, .55, .55), rockDark: tone(0x57544d, .55, .55),
+};
+// A painted marking on a surface: the paint's colour, the surface's radar tone, a little cooler in infrared.
+// (The ground carries a texture that darkens it a little and paint does not, hence the factor: without it paint would show on radar.)
+export const paint = (color, on = P.concrete) => tone(color, on.sar * .92, on.ir - .1);
+const WHITE = 0xe9eae4, YELLOW = 0xd8a820, REDPAINT = 0xb8402f;
+const shade = (t, k) => { const c = new THREE.Color(t.color).multiplyScalar(k); return tone(c.getHex(), t.sar, t.ir); };
+// A repeatable number in 0..1 from two integers: weathering and clutter must not change between replays.
+export function hash(a, b = 0) {
+  let h = Math.imul((a | 0) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul((b | 0) + 0x7f4a7c15, 0xc2b2ae35);
+  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); h ^= h >>> 12; h = Math.imul(h, 0x297a2d39); h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+
+// ---- Unit shapes, not indexed, so the kit copies them without converting each time.
+const plain = g => { const n = g.index ? g.toNonIndexed() : g; n.computeVertexNormals(); return n; };
+const BOX = unitBox.toNonIndexed(), TUBE = new THREE.CylinderGeometry(1, 1, 1, 16).toNonIndexed(), POLE = new THREE.CylinderGeometry(1, 1, 1, 6).toNonIndexed();
+const QUAD = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).toNonIndexed(), ROUND = new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2).toNonIndexed();
+const CONE = new THREE.ConeGeometry(1, 1, 16).translate(0, .5, 0).toNonIndexed(), BALL = new THREE.SphereGeometry(1, 18, 12).toNonIndexed();
+const HOOP = new THREE.RingGeometry(.86, 1, 28).rotateX(-Math.PI / 2).toNonIndexed();
+// A convex solid from loose triangles: each is turned to face away from the middle, so no part is built inside out.
+function convex(triangles) {
+  const c = [0, 0, 0], all = triangles.flat(), position = [];
+  for (const p of all) for (let i = 0; i < 3; i++) c[i] += p[i] / all.length;
+  for (let [p, q, r] of triangles) {
+    const u = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], v = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    if (Math.hypot(...n) < 1e-9) continue;
+    const out = n[0] * ((p[0] + q[0] + r[0]) / 3 - c[0]) + n[1] * ((p[1] + q[1] + r[1]) / 3 - c[1]) + n[2] * ((p[2] + q[2] + r[2]) / 3 - c[2]);
+    if (out < 0) [q, r] = [r, q];
+    position.push(...p, ...q, ...r);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  return plain(g);
+}
+// A unit block whose top is smaller than its base: a berm, a mound, a hipped or (top width 0) a gabled roof.
+const tapers = new Map();
+function taper(topL, topW, shiftX = 0, shiftZ = 0) {
+  const key = [topL, topW, shiftX, shiftZ].map(v => v.toFixed(3)).join();
+  if (!tapers.has(key)) {
+    const b = [[-.5, 0, -.5], [-.5, 0, .5], [.5, 0, .5], [.5, 0, -.5]], t = b.map(([x, , z]) => [x * topL + shiftX, 1, z * topW + shiftZ]), tri = [];
+    const quad = (p, q, r, s) => tri.push([p, q, r], [p, r, s]);
+    quad(...b); quad(...t); for (let i = 0; i < 4; i++) quad(b[i], b[(i + 1) % 4], t[(i + 1) % 4], t[i]);
+    tapers.set(key, convex(tri));
+  }
+  return tapers.get(key);
+}
+// A barrel vault lying along x: 1 long, 1 wide, 1 high.
+const VAULT = (() => {
+  const n = 10, tri = [], at = (x, i) => [x, Math.sin(i / n * Math.PI), .5 * Math.cos(i / n * Math.PI)];
+  for (let i = 0; i < n; i++) {
+    tri.push([at(-.5, i), at(-.5, i + 1), at(.5, i + 1)], [at(-.5, i), at(.5, i + 1), at(.5, i)]);
+    for (const x of [-.5, .5]) tri.push([[x, 0, 0], at(x, i), at(x, i + 1)]);
+  }
+  return convex(tri);
+})();
+// Block figures for painted numbers: the lit bars of a seven-segment figure, top, upper right, lower right, bottom, lower left, upper left, middle.
+const FIGURES = {0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abfgcd', L: 'fed', R: 'abfge', C: 'afed', H: 'fbgec', A: 'abcefg', P: 'abfge', E: 'afged'};
+
+// An outline with every side moved inward by `by` metres: where a seawall crest or a perimeter road runs inside a shore.
+export function inset(points, by) {
+  const n = points.length; let area = 0;
+  for (let i = 0; i < n; i++) { const [x0, z0] = points[i], [x1, z1] = points[(i + 1) % n]; area += x0 * z1 - x1 * z0; }
+  const side = Math.sign(area) || 1, normal = i => { const [x0, z0] = points[i], [x1, z1] = points[(i + 1) % n], l = Math.hypot(x1 - x0, z1 - z0); return [-(z1 - z0) / l * side, (x1 - x0) / l * side]; };
+  return points.map(([x, z], i) => { const a = normal((i + n - 1) % n), b = normal(i), k = by / Math.max(.2, 1 + a[0] * b[0] + a[1] * b[1]); return [x + (a[0] + b[0]) * k, z + (a[1] + b[1]) * k]; });
+}
+
+const up = new THREE.Vector3(0, 1, 0);
+// ---- A draft of a site. Places are (x east, z south) on the ground the draft will stand on; `y0` is height above it.
+// `yaw` turns a part anticlockwise seen from above, as a mesh's rotation.y does.
+export function draft() {
+  const k = kit(), frame = new THREE.Matrix4(), stack = [], local = new THREE.Matrix4(), world = new THREE.Matrix4();
+  const q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+  const layers = new Map(), claims = [];
+  let turned = 0;
+  const d = {
+    kit: k, claims,
+    // Any unit shape, placed, sized and turned in the frame in force.
+    put(geometry, paintOf, x, y, z, sx, sy, sz, yaw = 0, tilt = 0, roll = 0) {
+      local.compose(p.set(x, y, z), q.setFromEuler(e.set(roll, yaw, tilt, 'YZX')), s.set(sx, sy, sz));
+      k.part(geometry, paintOf, world.multiplyMatrices(frame, local));
+      return d;
+    },
+    // Build a part in its own frame: origin at (x, z), turned by yaw, raised by y.
+    in(x, z, yaw, build, y = 0) {
+      stack.push([frame.clone(), turned]);
+      frame.multiply(local.compose(p.set(x, y, z), q.setFromAxisAngle(up, yaw), one)); turned += yaw;
+      build(d);
+      [, turned] = stack[stack.length - 1]; frame.copy(stack.pop()[0]);
+      return d;
+    },
+    // Where a point of the frame in force lies on the site.
+    where(x, z) { p.set(x, 0, z).applyMatrix4(frame); return [p.x, p.z]; },
+    // Ground a structure stands on, so that trees and clutter can be kept off it.
+    claim(x, z, l, w, margin = 3, yaw = 0) { const [cx, cz] = d.where(x, z); claims.push([cx, cz, l / 2 + margin, w / 2 + margin, turned + yaw]); return d; },
+    taken(x, z, margin = 0) {
+      return claims.some(([cx, cz, hl, hw, yaw]) => { const dx = x - cx, dz = z - cz, c = Math.cos(yaw), sn = Math.sin(yaw);
+        return Math.abs(dx * c - dz * sn) < hl + margin && Math.abs(dx * sn + dz * c) < hw + margin; });
+    },
+    box: (x, z, l, w, h, paintOf, y0 = 0, yaw = 0) => d.put(BOX, paintOf, x, y0 + h / 2, z, l, h, w, yaw),
+    // Paint or a thin surface lying on the ground: no thickness, so it never hides what stands on it.
+    plate: (x, z, l, w, paintOf, y = .05, yaw = 0) => d.put(QUAD, paintOf, x, y, z, l, 1, w, yaw),
+    spot: (x, z, r, paintOf, y = .05) => d.put(ROUND, paintOf, x, y, z, r, 1, r),
+    hoop: (x, z, r, paintOf, y = .05) => d.put(HOOP, paintOf, x, y, z, r, 1, r),
+    cyl: (x, z, r, h, paintOf, y0 = 0) => d.put(TUBE, paintOf, x, y0 + h / 2, z, r, h, r),
+    pole: (x, z, r, h, paintOf, y0 = 0) => d.put(POLE, paintOf, x, y0 + h / 2, z, r, h, r),
+    cone: (x, z, r, h, paintOf, y0 = 0) => d.put(CONE, paintOf, x, y0, z, r, h, r),
+    ball: (x, z, r, paintOf, y) => d.put(BALL, paintOf, x, y, z, r, r, r),
+    // A cylinder lying on its side along the direction yaw: pipes, horizontal tanks, fenders, drums.
+    lie: (x, z, r, length, paintOf, y, yaw = 0) => d.put(TUBE, paintOf, x, y, z, r, length, r, yaw, Math.PI / 2),
+    // A block tapering to a top of topL by topW (as fractions of the base): roofs, berms, mounds.
+    taper: (x, z, l, w, h, paintOf, y0 = 0, yaw = 0, topL = 1, topW = 0, shiftX = 0, shiftZ = 0) => d.put(taper(topL, topW, shiftX, shiftZ), paintOf, x, y0, z, l, h, w, yaw),
+    vault: (x, z, l, w, h, paintOf, y0 = 0, yaw = 0) => d.put(VAULT, paintOf, x, y0, z, l, h, w, yaw),
+    // A straight member between two points: a wall, a fence, a pipe, a beam (h > 0), or paint (h = 0).
+    run(x0, z0, x1, z1, w, h, paintOf, y0 = 0) {
+      const l = Math.hypot(x1 - x0, z1 - z0), yaw = Math.atan2(z0 - z1, x1 - x0);
+      return h ? d.box((x0 + x1) / 2, (z0 + z1) / 2, l, w, h, paintOf, y0, yaw) : d.plate((x0 + x1) / 2, (z0 + z1) / 2, l, w, paintOf, y0, yaw);
+    },
+    // A painted line, continuous or broken into dashes.
+    line(x0, z0, x1, z1, w, paintOf, y = .06, dash = 0, gap = 0) {
+      const l = Math.hypot(x1 - x0, z1 - z0);
+      if (!dash) return d.run(x0, z0, x1, z1, w, 0, paintOf, y);
+      const ux = (x1 - x0) / l, uz = (z1 - z0) / l;
+      for (let a = 0; a + dash <= l + .01; a += dash + gap) d.run(x0 + ux * a, z0 + uz * a, x0 + ux * (a + dash), z0 + uz * (a + dash), w, 0, paintOf, y);
+      return d;
+    },
+    path(points, w, paintOf, y = .06, dash = 0, gap = 0) { for (let i = 1; i < points.length; i++) d.line(...points[i - 1], ...points[i], w, paintOf, y, dash, gap); return d; },
+    // Part of a circle, as chords: angles in radians, 0 along +x, turning toward +z.
+    arc(cx, cz, r, a0, a1, w, paintOf, y = .06, n = 10) {
+      for (let i = 0; i < n; i++) { const a = a0 + (a1 - a0) * i / n, b = a0 + (a1 - a0) * (i + 1) / n;
+        d.run(cx + Math.cos(a) * r, cz + Math.sin(a) * r, cx + Math.cos(b) * r, cz + Math.sin(b) * r, w, 0, paintOf, y); }
+      return d;
+    },
+    // Painted figures `height` tall reading from the south (their tops to the north) at yaw 0.
+    figures(text, x, z, height, paintOf, y = .06, yaw = 0) {
+      const w = height * .5, t = height * .15, pitch = w + height * .22, chars = String(text).split('');
+      return d.in(x, z, yaw, () => chars.forEach((ch, i) => {
+        const cx = (i - (chars.length - 1) / 2) * pitch, lit = FIGURES[ch] || '';
+        const bar = {a: [0, -height / 2 + t / 2, w, t], d: [0, height / 2 - t / 2, w, t], g: [0, 0, w, t], b: [w / 2 - t / 2, -height / 4, t, height / 2], c: [w / 2 - t / 2, height / 4, t, height / 2],
+          e: [-w / 2 + t / 2, height / 4, t, height / 2], f: [-w / 2 + t / 2, -height / 4, t, height / 2]};
+        for (const sgm of lit) { const [bx, bz, bl, bw] = bar[sgm]; d.plate(cx + bx, bz, bl, bw, paintOf, y); }
+      }));
+    },
+    // A thin transparent layer over the ground: 'rubber', 'oil', 'grime', 'pale' (dust and wheel tracks), 'damp'.
+    stain(kind, x, z, l, w, yaw = 0, round = false, y = .05) {
+      if (!layers.has(kind)) layers.set(kind, []);
+      const out = layers.get(kind), g = round ? ROUND : QUAD, a = g.attributes.position;
+      local.compose(p.set(x, y, z), q.setFromAxisAngle(up, yaw), s.set(round ? l / 2 : l, 1, round ? w / 2 : w)); world.multiplyMatrices(frame, local);
+      for (let i = 0; i < a.count; i++) { p.fromBufferAttribute(a, i).applyMatrix4(world); out.push(p.x, p.y, p.z); }
+      return d;
+    },
+    // The finished site: one mesh, and one more for each kind of stain. It belongs to its scene alone.
+    build(g, y = 0) {
+      const group = new THREE.Group(), geometry = k.geometry();
+      geometry.userData.shared = false;
+      group.add(kitMesh(geometry));
+      for (const [kind, position] of layers) {
+        const [color, sar, ir, opacity] = STAINS[kind], flatGeometry = new THREE.BufferGeometry();
+        flatGeometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); flatGeometry.setAttribute('normal', new THREE.Float32BufferAttribute(position.map((v, i) => i % 3 === 1 ? 1 : 0), 3));
+        const mesh = new THREE.Mesh(flatGeometry, M(color, sar, ir, {transparent: true, opacity, depthWrite: false, roughness: 1, hide: {SAR: true}}));
+        mesh.receiveShadow = true; mesh.renderOrder = 1; mesh.name = 'stain/' + kind;
+        group.add(mesh);
+      }
+      group.position.y = y; group.name = 'works';
+      if (g) g.add(group);
+      return group;
+    },
+  };
+  return Object.assign(d, parts(d));
+}
+// colour, radar, infrared, opacity. Radar does not see a stain: these layers are hidden from it.
+const STAINS = {rubber: [0x18191b, .1, .74, .17], oil: [0x24221f, .1, .6, .34], grime: [0x3c3a36, .2, .6, .16], pale: [0xf3ecd6, .3, .5, .4], damp: [0x55492f, .3, .44, .36], scuff: [0xdad9d2, .2, .5, .22], rut: [0x6a5c41, .3, .47, .2]};
+
+// ---- The parts of a base. Each is drawn about its own (x, z), turned by `yaw`.
+function parts(d) {
+  const cars = [0xdcdcd6, 0xb9bcbf, 0x2b2d30, 0x8d2f2a, 0x3d566e, 0xc9c5b4, 0x55595c, 0xe8e8e4];
+  const boxes = [0x9a3b32, 0x2e6a83, 0x8a7a55, 0x3f6b4f, 0xb9b5a8, 0x345a7a, 0xa5562c, 0x6b6f72];
+  return {
+    // A shed or workshop: `style` is 'pitch' (ridge along its length), 'vault', 'hip' or 'flat'. `doors` roller doors open on its +z side.
+    shed(x, z, l, w, h, {yaw = 0, wall = P.wall, roof = P.roofBlue, style = 'pitch', doors = 0, seed = 1, plant = true, apron = 0} = {}) {
+      return d.in(x, z, yaw, () => {
+        d.claim(0, 0, l, w);
+        d.box(0, 0, l, w, h, wall);
+        const rise = style === 'flat' ? 0 : style === 'vault' ? Math.min(7, w * .22) : Math.max(1, Math.min(4.5, w * .11));
+        if (style === 'pitch') {
+          d.taper(0, 0, l + 1, w + 1.4, rise, roof, h, 0, 1, 0);
+          d.box(0, 0, l * .82, 1, .45, shade(roof, .8), h + rise - .2);
+          // replaced and translucent sheets: a metal roof is never one even colour
+          const slope = Math.atan2(rise, w / 2 + .7);
+          for (let i = 0; i < Math.round(l / 14); i++) { const side = hash(seed, i) > .5 ? 1 : -1, px = (hash(seed + 7, i) - .5) * (l - 8), pz = side * w * (.18 + .12 * hash(seed + 3, i));
+            d.put(QUAD, hash(seed + 5, i) > .45 ? shade(roof, 1.22) : shade(roof, .82), px, h + rise * (1 - Math.abs(pz) / (w / 2 + .7)) + .06, pz, 2 + 4 * hash(seed + 9, i), 1, w * .2, 0, 0, side * slope); }
+        } else if (style === 'hip') d.taper(0, 0, l + 1, w + 1, rise, roof, h, 0, Math.max(.05, 1 - w / l * .9), 0);
+        else if (style === 'vault') { d.vault(0, 0, l + .8, w + .8, rise, roof, h); for (let i = 1; i < l / 8; i++) d.put(VAULT, shade(roof, .86), -l / 2 + i * 8, h, 0, .35, rise + .08, w + 1); }
+        else {
+          d.plate(0, 0, l - .8, w - .8, roof, h + .02);
+          for (const [bx, bz, bl, bw] of [[0, -w / 2 + .2, l, .4], [0, w / 2 - .2, l, .4], [-l / 2 + .2, 0, .4, w], [l / 2 - .2, 0, .4, w]]) d.box(bx, bz, bl, bw, .7, wall, h);
+          if (plant) for (let i = 0; i < Math.max(1, Math.round(l * w / 420)); i++) { const px = (hash(seed, i) - .5) * (l - 6), pz = (hash(seed + 2, i) - .5) * (w - 5);
+            if (hash(seed + 4, i) > .4) d.box(px, pz, 2.4, 1.6, 1.3, P.galv, h); else d.box(px, pz, 3.6, 3, 2.4, wall, h); }
+        }
+        if (plant && style !== 'flat') for (let i = 0; i < Math.round(l / 22); i++) d.cyl(-l / 2 + (i + .5) * l / Math.round(l / 22), 0, .55, .7, P.galv, h + rise);
+        for (let i = 0; i < doors; i++) { const dx = -l / 2 + (i + .5) * l / doors, dw = Math.min(7, l / doors * .6), dh = Math.min(5.5, h * .72);
+          d.box(dx, w / 2 + .08, dw, .16, dh, hash(seed + 11, i) > .7 ? P.void : P.door); if (apron) d.plate(dx, w / 2 + apron / 2, dw + 3, apron, P.fresh, .04); }
+      });
+    },
+    // A multi-storey block (barracks, headquarters, offices): bands of windows down the long sides, a flat roof with plant or a hipped one.
+    block(x, z, l, w, floors, {yaw = 0, wall = P.cream, roof = P.roofFlat, hip = false, seed = 1} = {}) {
+      const h = floors * 3.3 + .6;
+      return d.in(x, z, yaw, () => {
+        d.shed(0, 0, l, w, h, {wall, roof, style: hip ? 'hip' : 'flat', seed});
+        for (let f = 0; f < floors; f++) for (const sz of [-1, 1]) d.box(0, sz * (w / 2 + .04), l - 3, .08, 1.3, P.glass, f * 3.3 + 1.3);
+        if (!hip) { d.box(-l * .3, 0, 4, 3.4, 2.6, wall, h); d.box(l * .3, 0, 4, 3.4, 2.6, wall, h); }
+        d.box(0, w / 2 + 1.2, 5, 2.4, 3.2, wall); d.plate(0, w / 2 + 4.4, 7, 4, P.fresh, .04);
+      });
+    },
+    // A row of aircraft shelters, their doors on the +z side. `open` lists the bays whose doors stand open.
+    hangars(x, z, bays, bayW, depth, h, {yaw = 0, wall = P.render, roof = P.roofGrey, open = []} = {}) {
+      return d.in(x, z, yaw, () => {
+        const total = bays * bayW;
+        d.claim(0, 0, total, depth + 10);
+        d.box(0, -depth / 2 - 3.2, total - 2, 6.4, 4.2, wall); d.plate(0, -depth / 2 - 3.2, total - 3, 5.4, P.roofFlat, 4.22);
+        for (let i = 0; i < bays; i++) {
+          const bx = -total / 2 + (i + .5) * bayW;
+          d.box(bx, 0, bayW - .5, depth, h, wall);
+          d.vault(bx, 0, depth + .8, bayW, h * .2, i % 2 ? roof : shade(roof, .95), h, Math.PI / 2);
+          d.box(bx, depth / 2 + .1, bayW - 4.5, .2, h - 1, open.includes(i) ? P.void : P.door);
+          if (!open.includes(i)) for (const k of [-1, 0, 1]) d.box(bx + k * (bayW - 4.5) / 4, depth / 2 + .22, .18, .06, h - 1, P.dark);
+          d.box(bx, depth / 2 + .9, bayW - 3, 1.8, .5, shade(roof, .8), h - .2);
+          d.cyl(bx, -depth * .2, .6, .9, P.galv, h + h * .2 - .15);
+        }
+      });
+    },
+    // A large maintenance hangar: vaulted roof, sliding doors on the +z side that run out on rails past its corners, a lean-to down one side.
+    hall(x, z, l, w, h, {yaw = 0, wall = P.render, roof = P.roofGrey, open = 0} = {}) {
+      return d.in(x, z, yaw, () => {
+        d.shed(0, 0, l, w, h, {wall, roof, style: 'vault', plant: false});
+        d.box(-l / 2 - 5, 0, 10, w * .8, h * .36, wall); d.plate(-l / 2 - 5, 0, 9, w * .8 - 1, P.roofFlat, h * .36 + .02);
+        d.box(0, w / 2 + .3, l + 14, .5, .5, P.steel, h * .78);
+        const leaf = (l - 4) / 4;
+        for (let i = 0; i < 4; i++) { const slid = i < 2 ? -open : open; d.box(-l / 2 + 2 + (i + .5) * leaf + slid * leaf * .9, w / 2 + .3 + (i % 2) * .35, leaf, .3, h * .78, P.door); }
+        if (open) d.box(0, w / 2 + .1, leaf * 1.8 * open, .1, h * .76, P.void);
+      });
+    },
+    // A control tower on a base building: shaft, a glazed cab that overhangs it, aerials. Its height is read from its shadow.
+    tower(x, z, height = 30, {yaw = 0, wall = P.cream} = {}) {
+      return d.in(x, z, yaw, () => {
+        d.block(-11, 3, 26, 13, 2, {wall, seed: 5});
+        d.claim(0, 0, 10, 10);
+        d.pole(0, 0, 3.4, height - 4, wall); d.cyl(0, 0, 4.2, .8, P.concrete, height - 4.6);
+        d.cyl(0, 0, 4.4, 1.1, wall, height - 4); d.cyl(0, 0, 4.9, 2.4, P.glass, height - 2.9); d.cyl(0, 0, 5.4, .5, P.roofFlat, height - .5);
+        d.pole(1.6, -1, .12, 5, P.galv, height); d.pole(-2, 1.4, .1, 3.4, P.galv, height); d.box(-1, -2.2, 1.6, 1.2, 1.1, P.galv, height); d.ball(2.2, 2, .9, P.white, height + .9);
+      });
+    },
+    // A vertical storage tank: shell, cone roof, rim walkway, a stair up the side.
+    tank(x, z, r, h, paintOf = P.tank) {
+      d.claim(x, z, r * 2, r * 2, 2);
+      d.cyl(x, z, r, h, paintOf); d.cone(x, z, r, r * .16, shade(paintOf, .94), h); d.cyl(x, z, r + .12, .28, shade(paintOf, .7), h - .3);
+      d.box(x + r * .72, z + r * .72, 1, 1, h, P.galv, 0, Math.PI / 4); d.cyl(x, z, .5, .5, P.galv, h + r * .16 - .1);
+      return d;
+    },
+    // A bunded farm of tanks with its pipe manifold and pump house; `rows` of tanks along x, `cols` across.
+    tankFarm(x, z, cols, rows, r, h, {yaw = 0, paintOf = P.tank, pitch = r * 2.7} = {}) {
+      return d.in(x, z, yaw, () => {
+        const l = cols * pitch + 6, w = rows * pitch + 6;
+        d.claim(0, 0, l + 16, w + 4);
+        d.plate(0, 0, l, w, P.gravel, .03);
+        for (const [bx, bz, bl, bw] of [[0, -w / 2, l, .5], [0, w / 2, l, .5], [-l / 2, 0, .5, w], [l / 2, 0, .5, w]]) d.box(bx, bz, bl, bw, 1.3, P.concrete);
+        for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { const tx = (i - (cols - 1) / 2) * pitch, tz = (j - (rows - 1) / 2) * pitch;
+          d.tank(tx, tz, r, h, paintOf); d.box(tx, tz + pitch / 2 - 1, .4, pitch / 2, .4, P.pipe, .5); d.stain('grime', tx, tz, r * 2.9, r * 2.9, 0, true); }
+        for (let j = 0; j < rows; j++) d.box(4, (j - (rows - 1) / 2) * pitch + pitch / 2 - 1, l + 6, .5, .5, P.pipe, .5);
+        d.box(l / 2 + 8, 0, 9, 7, 3.6, P.wall); d.plate(l / 2 + 8, 0, 8.4, 6.4, P.roofGrey, 3.62); d.box(l / 2 + 8, 5.5, 4, 2, 1.6, P.pipe);
+      });
+    },
+    // A high floodlight mast: thin, so it shows in imagery as a base, a head and a long shadow.
+    mast(x, z, h = 26, yaw = 0) { d.box(x, z, 1.6, 1.6, .5, P.concrete); d.pole(x, z, .38, h, P.galv); d.box(x, z, 4.2, 1.1, .5, P.steel, h, yaw); d.box(x, z, 4.6, .3, .9, P.dark, h - .5, yaw); return d; },
+    lamps(x0, z0, x1, z1, n, h = 9) { for (let i = 0; i < n; i++) { const f = n > 1 ? i / (n - 1) : .5, x = x0 + (x1 - x0) * f, z = z0 + (z1 - z0) * f; d.pole(x, z, .12, h, P.galv); d.box(x, z, 1.6, .3, .18, P.galv, h); } return d; },
+    // A lattice aerial mast with guy anchors.
+    aerial(x, z, h = 30) { d.pole(x, z, .3, h, P.galv); d.box(x, z, 2.4, .2, .2, P.galv, h * .8); d.box(x, z, .2, 2.4, .2, P.galv, h * .6); for (let i = 0; i < 3; i++) d.box(x + Math.cos(i * 2.1) * h * .4, z + Math.sin(i * 2.1) * h * .4, 1, 1, .4, P.concrete); return d; },
+    // A satellite dish on a pedestal, looking up toward `yaw`.
+    dish(x, z, r = 4, yaw = 0) { d.cyl(x, z, .5, r * .9, P.galv); d.put(CONE, P.white, x, r * 1.25, z, r, -r * .32, r, yaw, .7); d.put(ROUND, P.galv, x, r * 1.25, z, r * .96, 1, r * .96, yaw, .7); return d; },
+    // A chain-link fence along a line of points.
+    fence(points, h = 2.6, paintOf = P.steel) { for (let i = 1; i < points.length; i++) d.run(...points[i - 1], ...points[i], .14, h, paintOf); return d; },
+    wall(points, h = 1.2, w = .6, paintOf = P.concrete) { for (let i = 1; i < points.length; i++) d.run(...points[i - 1], ...points[i], w, h, paintOf); return d; },
+    // A road laid on the ground through points, with a broken centreline if it is wide enough for two lanes.
+    road(points, w = 7, paintOf = P.tarmac, y = .05) {
+      for (let i = 1; i < points.length; i++) { const [x0, z0] = points[i - 1], [x1, z1] = points[i];
+        d.run(x0, z0, x1, z1, w, 0, paintOf, y); if (i > 1) d.spot(x0, z0, w / 2, paintOf, y);
+        d.claim((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0), w, 2, Math.atan2(z0 - z1, x1 - x0)); }
+      if (w >= 6.5) d.path(points, .16, paint(WHITE, paintOf), y + .03, 3, 6);
+      return d;
+    },
+    // A car park of marked bays, partly full. Cars are small, mixed in colour and parked nose to the line.
+    carPark(x, z, cols, rows, {yaw = 0, seed = 1, fill = .6, surface = P.tarmac} = {}) {
+      return d.in(x, z, yaw, () => {
+        const l = cols * 2.6, w = rows * 5.2 + (rows - 1) * 6.5;
+        d.claim(0, 0, l + 4, w + 4, 1); d.plate(0, 0, l + 4, w + 4, surface, .05);
+        for (let r = 0; r < rows; r++) { const rz = -w / 2 + 2.6 + r * 11.7;
+          for (let c = 0; c <= cols; c++) d.plate(-l / 2 + c * 2.6, rz, .12, 5, paint(WHITE, surface), .08);
+          for (let c = 0; c < cols; c++) if (hash(seed + r * 31, c) < fill) d.car(-l / 2 + (c + .5) * 2.6, rz + (hash(seed, c + r * 17) - .5) * .5, Math.PI / 2, Math.floor(hash(seed + 9, c + r * 13) * cars.length)); }
+      });
+    },
+    car(x, z, yaw = 0, colour = 0) { const body = tone(cars[colour % cars.length], .85, .6); return d.in(x, z, yaw, () => { d.box(0, 0, 4.4, 1.8, .9, body, .25); d.box(-.3, 0, 2.3, 1.6, .6, P.glass, 1.15); d.plate(-.3, 0, 1.5, 1.4, body, 1.76); }); },
+    // A utility lorry with a flat or box body: base transport, not a fighting vehicle.
+    lorry(x, z, yaw = 0, colour = 0x7c8a90, boxed = false) { const body = tone(colour, .9, .6); return d.in(x, z, yaw, () => { d.box(2.3, 0, 1.9, 2.3, 2.3, body, .4); d.plate(2.3, 0, 1.2, 2, P.glass, 2.72); d.box(-1, 0, 4.6, 2.3, boxed ? 2.4 : .5, boxed ? P.white : P.steel, .9);
+      for (const wx of [2.2, -1.8]) d.box(wx, 0, .9, 2.4, .9, P.rubber); }); },
+    // A stack of shipping containers: `cols` along x, `rows` across, up to `tiers` high.
+    containers(x, z, cols, rows, tiers = 2, {yaw = 0, seed = 1, length = 12.2} = {}) {
+      return d.in(x, z, yaw, () => { d.claim(0, 0, cols * (length + .6), rows * 2.9, 2);
+        for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) { const n = Math.floor(hash(seed + c * 7, r) * (tiers + 1));
+          for (let t = 0; t < n; t++) d.box((c - (cols - 1) / 2) * (length + .6), (r - (rows - 1) / 2) * 2.9, length, 2.44, 2.59, tone(boxes[Math.floor(hash(seed + c * 13 + t * 5, r + 3) * boxes.length)], .95, .6), t * 2.59); } });
+    },
+    // A rail-mounted portal crane on the quay: four legs on a gauge of 10.5 m, a slewing house and a luffing lattice jib, here slewed to `slew` (0 along +x).
+    portalCrane(x, z, {yaw = 0, slew = 0, paintOf = P.crane, jib = 38} = {}) {
+      return d.in(x, z, yaw, () => {
+        for (const lx of [-5, 5]) for (const lz of [-5.25, 5.25]) { d.box(lx, lz, 1, 1, 13, paintOf); d.box(lx, lz, 3.4, 1.2, 1.2, P.dark); }
+        for (const lz of [-5.25, 5.25]) d.box(0, lz, 11, .9, 1.1, paintOf, 12); for (const lx of [-5, 5]) d.box(lx, 0, .9, 11.4, 1.1, paintOf, 12);
+        d.cyl(0, 0, 3.2, 1.2, P.dark, 13.1);
+        d.in(0, 0, slew, () => {
+          d.box(-2.5, 0, 9, 5.4, 4.4, paintOf, 14.3); d.plate(-2.5, 0, 8.6, 5, P.roofGrey, 18.72); d.box(-8, 0, 3, 4.6, 2.4, P.dark, 14.3); d.box(2.4, 2, 2.2, 1.6, 2.2, P.glass, 15.4);
+          const lift = .62, run = jib * Math.cos(lift), rise = jib * Math.sin(lift);
+          for (const sz of [-1.1, 1.1]) d.put(BOX, paintOf, 1 + run / 2, 18 + rise / 2, sz, jib, .5, .5, 0, lift);
+          for (let i = 1; i < 9; i++) d.put(BOX, paintOf, 1 + run * i / 9, 18 + rise * i / 9, 0, .4, .4, 2.6, 0, lift);
+          d.box(1 + run, 0, 1.6, 1.2, 1.2, P.craneRed, 18 + rise - .6); d.box(1 + run + .3, 0, .16, .16, rise + 6, P.cable, 12);
+          d.put(BOX, paintOf, -1, 23, 0, 11, .6, .6, 0, 1.1); d.put(BOX, P.cable, 1 + run / 2 - 2.4, 21 + rise / 2 + 2, 0, jib * .86, .14, .14, 0, lift + .13);
+        });
+      });
+    },
+    // Crane rails let into a quay or dock side: two dark lines a gauge apart.
+    rails(x0, z0, x1, z1, gauge = 10.5, y = .06) { const l = Math.hypot(x1 - x0, z1 - z0), nx = -(z1 - z0) / l * gauge / 2, nz = (x1 - x0) / l * gauge / 2;
+      for (const sgn of [-1, 1]) d.run(x0 + nx * sgn, z0 + nz * sgn, x1 + nx * sgn, z1 + nz * sgn, .5, 0, P.dark, y); return d; },
+    // Mooring bollards along a quay edge.
+    bollards(x0, z0, x1, z1, n, paintOf = P.black) { for (let i = 0; i < n; i++) { const f = n > 1 ? i / (n - 1) : .5, x = x0 + (x1 - x0) * f, z = z0 + (z1 - z0) * f; d.cyl(x, z, .42, .7, paintOf); d.cyl(x, z, .62, .22, paintOf, .7); } return d; },
+    // The furniture of a quay face running from (x0, z0) to (x1, z1) with the water on its right hand: coping, a yellow safety line,
+    // bollards, and rubber fenders hung down the face. `drop` is the height of the deck above the water.
+    quay(x0, z0, x1, z1, {drop = 4.2, spacing = 26, fenders = true, coping = true} = {}) {
+      const l = Math.hypot(x1 - x0, z1 - z0);
+      return d.in(x0, z0, Math.atan2(z0 - z1, x1 - x0), () => {
+        if (coping) { d.plate(l / 2, -.7, l, 1.4, P.kerb, .07); d.plate(l / 2, -2.6, l, .3, paint(YELLOW), .07); }
+        const n = Math.max(2, Math.round(l / spacing) + 1);
+        d.bollards(4, -1.1, l - 4, -1.1, n);
+        if (fenders) for (let i = 0; i < Math.round(l / 9); i++) d.box(4.5 + i * (l - 9) / Math.max(1, Math.round(l / 9) - 1), .35, 1.1, .7, Math.min(3, drop - .8), P.rubber, .5 - drop + .3);
+      });
+    },
+    // A floating pneumatic fender between a hull and the quay, and the steel camel that holds a big ship off.
+    fender(x, z, yaw = 0, y = 0) { d.lie(x, z, 1.65, 6.5, P.rubber, .5 + y, yaw); for (const k of [-2, 0, 2]) d.lie(x + Math.cos(yaw) * k, z - Math.sin(yaw) * k, 1.75, .5, P.dark, .5 + y, yaw); return d; },
+    camel(x, z, l = 14, w = 6, yaw = 0, y = 0) { return d.in(x, z, yaw, () => { d.box(0, 0, l, w, 1.7, P.dark, -.5); d.plate(0, 0, l - .6, w - .6, tone(0x6a5a45, .8, .55), 1.22); for (const sz of [-1, 1]) d.box(0, sz * (w / 2 + .3), l - 1, .6, 1.4, P.rubber, -.2); }, y); },
+    // A brow from the quay to a hull side: `rise` is how much higher the ship end is.
+    brow(x, z, length, rise, yaw = 0) { const a = Math.atan2(rise, length), l = Math.hypot(length, rise);
+      return d.in(x, z, yaw, () => { d.put(BOX, P.galv, length / 2, rise / 2 + .15, 0, l, .3, 1.6, 0, a); for (const sz of [-.8, .8]) d.put(BOX, P.white, length / 2, rise / 2 + .8, sz, l, 1, .08, 0, a); d.box(-1.6, 0, 3.2, 2.4, .5, P.galv); }); },
+    // The light at a breakwater head: a banded tower with a lantern.
+    light(x, z, colour = P.red, h = 11) { d.cyl(x, z, 3, .8, P.concrete); d.cyl(x, z, 1.5, h, P.white, .8); d.cyl(x, z, 1.56, h * .3, colour, .8 + h * .35); d.cyl(x, z, 2.1, .3, P.dark, h + .8); d.cyl(x, z, 1, 1.8, colour, h + 1.1); d.cone(x, z, 1.2, .9, P.dark, h + 2.9); return d; },
+    // A jet-blast fence: a leaning louvred steel face on braced frames, between two points, throwing the blast up from its (left-hand) face.
+    blastFence(x0, z0, x1, z1, h = 4) {
+      const l = Math.hypot(x1 - x0, z1 - z0);
+      return d.in(x0, z0, Math.atan2(z0 - z1, x1 - x0), () => { d.put(BOX, P.galv, l / 2, h / 2, 0, l, h * 1.12, .25, 0, 0, -.42); d.box(l / 2, 1.9, l, 3.8, .12, P.concrete, 0);
+        for (let i = 0; i <= Math.round(l / 5); i++) { const fx = i * l / Math.round(l / 5); d.put(BOX, P.steel, fx, h / 2, 1.5, .25, h * 1.05, .25, 0, 0, .36); d.box(fx, 1.4, .25, 2.6, .2, P.steel, .1); } });
+    },
+    // An earth berm from point to point: bulldozed, so its crest wanders in height and its sides slope.
+    berm(x0, z0, x1, z1, {base = 11, h = 4.5, crest = .22, seed = 1, paintOf = P.earth} = {}) {
+      const l = Math.hypot(x1 - x0, z1 - z0), n = Math.max(2, Math.round(l / 12)), piece = l / n;
+      return d.in(x0, z0, Math.atan2(z0 - z1, x1 - x0), () => { for (let i = 0; i < n; i++) { const k = hash(seed, i);
+        d.taper((i + .5) * piece, (k - .5) * .5, piece + (i === 0 || i === n - 1 ? 7 : 1.5), base * (.97 + .06 * hash(seed + 2, i)), h * (.92 + .12 * k), shade(paintOf, .93 + .14 * hash(seed + 5, i)), 0, 0, i === 0 || i === n - 1 ? .7 : 1, crest, i === 0 ? .12 : i === n - 1 ? -.12 : 0, (hash(seed + 3, i) - .5) * .06); } });
+    },
+    // A heap of spoil, sand or aggregate: a few overlapping mounds.
+    heap(x, z, r, h, paintOf = P.spoil, seed = 1) { for (let i = 0; i < 3; i++) { const a = hash(seed, i) * 6.28, o = i ? r * .45 : 0, k = i ? .6 + .3 * hash(seed + 1, i) : 1;
+      d.put(CONE, shade(paintOf, .92 + .16 * hash(seed + 2, i)), x + Math.cos(a) * o, 0, z + Math.sin(a) * o, r * k, h * k, r * k * (.8 + .3 * hash(seed + 4, i)), a); } return d; },
+    // A portable site cabin.
+    cabin(x, z, yaw = 0, colour = P.white, l = 9) { return d.in(x, z, yaw, () => { d.box(0, 0, l, 3, 2.7, colour, .2); d.plate(0, 0, l - .3, 2.7, P.roofGrey, 2.92); d.box(l * .2, 1.52, 1, .06, 2, P.dark, .3); d.box(-l * .2, 1.52, 1.4, .06, .9, P.glass, 1.3); }); },
+    // Construction materials laid down: 'pallets', 'pipes', 'rebar', 'blocks', 'drums' (cable drums), 'timber', 'bags'.
+    materials(x, z, kind, {yaw = 0, n = 6, seed = 1} = {}) {
+      return d.in(x, z, yaw, () => { for (let i = 0; i < n; i++) { const cx = (i % 3 - 1) * 4.2 + (hash(seed, i) - .5) * .6, cz = (Math.floor(i / 3) - (Math.ceil(n / 3) - 1) / 2) * 3.4 + (hash(seed + 1, i) - .5) * .5;
+        if (kind === 'pipes') { for (let j = 0; j < 4; j++) d.lie(cx * 1.7, cz * .5 + j * .7 - 1, .3, 9, j % 2 ? P.pipe : shade(P.pipe, .85), .32 + (i % 2) * .5); }
+        else if (kind === 'rebar') d.box(cx * 1.6, cz * .6, 11, .9, .35, tone(0x7a4a36, .9, .58), .1 + (i % 2) * .2, (hash(seed + 2, i) - .5) * .1);
+        else if (kind === 'blocks') d.box(cx * .8, cz * .9, 2.4, 2.4, 1.2 * (1 + Math.floor(hash(seed + 3, i) * 2)), shade(P.fresh, .92 + .1 * hash(seed + 6, i)));
+        else if (kind === 'drums') { d.put(TUBE, P.timber, cx, 1.1, cz, 1.1, 1.3, 1.1, 0, 0, Math.PI / 2); d.put(TUBE, P.cable, cx, 1.1, cz, .8, 1.05, .8, 0, 0, Math.PI / 2); }
+        else if (kind === 'timber') d.box(cx, cz, 3.6, 1.2, .5 + .4 * hash(seed + 3, i), P.timber, .1, (hash(seed + 2, i) - .5) * .2);
+        else if (kind === 'bags') d.box(cx * .8, cz * .8, 1.3, 1.3, 1, shade(P.white, .9 + .1 * hash(seed + 3, i)), .15);
+        else { d.box(cx * .8, cz * .9, 1.2, 1.1, .14, P.timber); d.box(cx * .8, cz * .9, 1.1, 1, .5 + .9 * hash(seed + 3, i), [P.sandbag, P.fresh, tone(0x4f6f8a, .5, .5), P.white][Math.floor(hash(seed + 4, i) * 4)], .14); } } });
+    },
+    // Tracked construction plant in site yellow: an excavator with its boom reaching forward, or a bulldozer with its blade.
+    excavator(x, z, yaw = 0, reach = 6) { return d.in(x, z, yaw, () => { for (const sz of [-1.3, 1.3]) d.box(0, sz, 4.4, .7, .9, P.dark);
+      d.box(-.3, 0, 3.4, 2.7, 1.5, P.plant, .9); d.box(.4, -.7, 1.5, 1.1, 1.3, P.glass, 2.3); d.box(-1.6, 0, 1.2, 2.6, .9, P.dark, 1.6);
+      d.put(BOX, P.plant, 1.2 + reach * .3, 3.6, .6, reach * .8, .5, .45, 0, .55); d.put(BOX, P.plant, 1.2 + reach * .8, 3.2, .6, reach * .62, .4, .4, 0, -.85); d.box(1.2 + reach * 1.02, .6, 1, 1.1, .9, P.dark, .3); }); },
+    dozer(x, z, yaw = 0) { return d.in(x, z, yaw, () => { for (const sz of [-1.2, 1.2]) d.box(0, sz, 4.2, .6, 1, P.dark); d.box(-.2, 0, 3.4, 2, 1.3, P.plant, .8); d.box(-.8, 0, 1.5, 1.7, 1.3, P.glass, 2.1); d.box(2.7, 0, .4, 3.6, 1.3, P.steel, .1); }); },
+    roller(x, z, yaw = 0) { return d.in(x, z, yaw, () => { d.lie(1.6, 0, .75, 2.1, P.steel, .75, Math.PI / 2); d.box(-.8, 0, 2.6, 1.9, 1.3, P.plant, .5); d.box(-.6, 0, 1.2, 1.5, 1, P.glass, 1.8); d.lie(-1.6, 0, .7, 2, P.rubber, .7, Math.PI / 2); }); },
+    // A trench of turned ground with its spoil thrown up along one side: how a cable run shows before it is backfilled.
+    trench(points, w = 1.5) {
+      for (let i = 1; i < points.length; i++) { const [x0, z0] = points[i - 1], [x1, z1] = points[i], l = Math.hypot(x1 - x0, z1 - z0), nx = -(z1 - z0) / l, nz = (x1 - x0) / l;
+        d.run(x0, z0, x1, z1, w, 0, P.turned, .07); d.spot(x1, z1, w / 2, P.turned, .07);
+        const n = Math.max(1, Math.round(l / 7));
+        for (let j = 0; j < n; j++) { const f0 = j / n, f1 = (j + 1) / n, o = w * .5 + 1 + .25 * hash(i * 31 + j, 5);
+          d.in(x0 + (x1 - x0) * (f0 + f1) / 2 + nx * o, z0 + (z1 - z0) * (f0 + f1) / 2 + nz * o, Math.atan2(z0 - z1, x1 - x0), () => d.taper(0, 0, l / n + .6, 2, .5 + .3 * hash(i * 17 + j, 2), shade(P.graded, .9 + .12 * hash(j, i)), 0, 0, .9, .25)); } }
+      return d;
+    },
+    // Wheel tracks worn through points: two pale ruts a track-width apart, wandering a little.
+    tracks(points, gauge = 2.2, kind = 'rut', seed = 1) {
+      for (let i = 1; i < points.length; i++) { const [x0, z0] = points[i - 1], [x1, z1] = points[i], l = Math.hypot(x1 - x0, z1 - z0), nx = -(z1 - z0) / l, nz = (x1 - x0) / l, yaw = Math.atan2(z0 - z1, x1 - x0);
+        for (const sgn of [-1, 1]) for (const o of [0, .5]) d.stain(kind, (x0 + x1) / 2 + nx * sgn * (gauge / 2 + o), (z0 + z1) / 2 + nz * sgn * (gauge / 2 + o), l + .6, .6 + .3 * hash(seed, i), yaw);
+        d.stain(kind, (x0 + x1) / 2, (z0 + z1) / 2, l, gauge + 2.6, yaw, false, .03); }
+      return d;
+    },
+    // The paint of a runway lying along x from x0 to x1, centred on z: thresholds, numbers, centreline, aiming points,
+    // touchdown-zone bars and side stripes, with the rubber that landings leave. `ends` says which ends have a threshold in view.
+    runway(x0, x1, z, width, {surface = P.old, numbers = ['09', '27'], ends = [true, true], y = .06, seed = 3} = {}) {
+      const white = paint(WHITE, surface), half = width / 2;
+      d.line(x0 + 2, z - half + 1.5, x1 - 2, z - half + 1.5, .9, white, y); d.line(x0 + 2, z + half - 1.5, x1 - 2, z + half - 1.5, .9, white, y);
+      [[x0, 1], [x1, -1]].forEach(([end, dir], side) => {
+        if (!ends[side]) return;
+        const keys = Math.floor((width - 9) / 3.6 / 2) * 2;
+        for (let i = 0; i < keys; i++) { const off = (i - (keys - 1) / 2) * 3.6 + Math.sign(i - (keys - 1) / 2) * 1.4; d.plate(end + dir * 21, z + off, 30, 1.8, white, y); }
+        d.plate(end + dir * 4.5, z, 1.8, width - 3, white, y);
+        d.figures(numbers[side], end + dir * 46, z, 9, white, y, -dir * Math.PI / 2);
+        for (const sz of [-1, 1]) d.plate(end + dir * 400, z + sz * 14, 52, 8, white, y);
+        [[150, 3], [300, 3], [450, 2], [600, 2], [750, 1], [900, 1]].forEach(([at, bars]) => { for (const sz of [-1, 1]) for (let b = 0; b < bars; b++) d.plate(end + dir * (at + 11), z + sz * (10 + b * 3.2), 22.5, 1.8, white, y); });
+        // rubber: thickest where the main wheels meet the ground, thinning down the runway
+        for (let i = 0; i < 150; i++) { const along = 150 + 700 * hash(seed + side, i) ** 1.5, len = 40 + 160 * hash(seed + 5, i + side * 99), off = (hash(seed + 9, i) > .5 ? 1 : -1) * (1.2 + 5.5 * hash(seed + 11, i) ** 1.3) + (hash(seed + 13, i) - .5) * 4;
+          d.stain('rubber', end + dir * (along + len / 2), z + off, len, .6 + 1.6 * hash(seed + 15, i), 0, false, y - .02); }
+        for (const [at, len, w] of [[480, 640, 15], [440, 420, 10], [420, 260, 6]]) d.stain('rubber', end + dir * at, z, len, w, 0, false, y - .03);
+      });
+      const a = x0 + (ends[0] ? 70 : 10), b = x1 - (ends[1] ? 70 : 10);
+      d.line(a, z, b, z, .9, white, y, 30, 20);
+      return d;
+    },
+    // A helicopter landing mark: a circle and an H.
+    helipad(x, z, r = 12, on = P.concrete) { const white = paint(WHITE, on); d.hoop(x, z, r, white, .07); d.figures('H', x, z, r * .9, white, .07); return d; },
+    // A sports court painted on a slab: every garrison has them, and they give scale.
+    court(x, z, yaw = 0) { return d.in(x, z, yaw, () => { d.plate(0, 0, 32, 19, P.court, .05); const w = paint(WHITE, P.concrete); for (const [a, b, c, e] of [[-14, -7.5, 14, -7.5], [-14, 7.5, 14, 7.5], [-14, -7.5, -14, 7.5], [14, -7.5, 14, 7.5], [0, -7.5, 0, 7.5]]) d.line(a, b, c, e, .12, w, .08);
+      d.hoop(0, 0, 1.8, w, .08); for (const sx of [-1, 1]) { d.box(sx * 14.6, 0, .25, .25, 3.2, P.steel); d.box(sx * 13.8, 0, 1.2, 1.8, .1, P.white, 2.9); } }); },
+  };
+}
+
+// ---- The five structures the scenes and the ground scatter have always called.
+const made = new Map();
+const once = (key, build) => { if (!made.has(key)) made.set(key, build()); return made.get(key); };
+const shared = build => { const d = draft(); build(d); return d.kit.geometry(); };
+const stand = (g, geometry, x, z, rot = 0, name = '') => { const m = kitMesh(geometry); m.position.set(x, 0, z); m.rotation.y = rot; m.name = name; g.add(m); return m; };
 
 export const works = {
-  building(g, x, z, l, w, h, color = 0xb5b2a8, rot = 0) { const b = box(g, x, z, l, w, h, M(color, .7, .55)); b.rotation.y = rot; return b; },
+  draft,
+  // A building l by w by h standing at (x, z): what it is follows from its proportions, as it does in imagery.
+  // Long and narrow and tall enough is an accommodation block, broad is a steel shed, small is a hut.
+  building(g, x, z, l, w, h, color = 0xb5b2a8, rot = 0) {
+    const seed = Math.round(l * 13 + w * 71 + h * 29), wall = tone(color, .7, .55), d = draft();
+    if (h >= 9.5 && l >= 3 * w) d.block(0, 0, l, w, Math.max(2, Math.round((h - .6) / 3.3)), {wall, hip: hash(seed, 1) > .6, roof: hash(seed, 1) > .6 ? P.roofRed : P.roofFlat, seed});
+    else if (w >= 24) d.shed(0, 0, l, w, h, {wall, roof: [P.roofBlue, P.roofGrey, P.roofBlue, P.roofGreen][Math.floor(hash(seed, 2) * 4)], style: w > 52 ? 'vault' : 'pitch', doors: Math.max(2, Math.round(l / 30)), seed, apron: 8});
+    else d.shed(0, 0, l, w, h, {wall, roof: [P.roofFlat, P.roofBlue, P.roofRed, P.roofGrey, P.roofFlat][Math.floor(hash(seed, 3) * 5)], style: hash(seed, 4) > .5 ? 'flat' : hash(seed, 5) > .5 ? 'hip' : 'pitch', doors: l > 24 ? 1 : 0, seed});
+    const geometry = d.kit.geometry(); geometry.userData.shared = false;
+    return stand(g, geometry, x, z, rot, 'building');
+  },
+  // A newly cleared pad `size` square, its top half a metre above the ground it is added to: bright graded coral fill with battered edges,
+  // a cast slab in the middle still showing its pour joints, and survey stakes at the corners. Revetted, it has bulldozed earth berms on
+  // its north, west and east sides and stands open to the south.
   pad(g, x, z, size, revetted) {
-    box(g, x, z, size, size, .5, M(0xb9b6ab, .35, .55));
-    if (revetted) { const s = size / 2 + 4, berm = M(0x8c7f63, .5, .5);
-      box(g, x, z - s, size + 16, 8, 4, berm); box(g, x - s, z, 8, size + 8, 4, berm); box(g, x + s, z, 8, size + 8, 4, berm); }
+    return stand(g, once(`pad/${size}/${!!revetted}`, () => shared(d => {
+      const half = size / 2, slab = Math.round(size * .56);
+      d.taper(0, 0, size + 3, size + 3, .5, P.coral, 0, 0, size / (size + 3), size / (size + 3)); d.plate(0, 0, size, size, P.coral, .51);
+      for (let i = 0; i < 14; i++) d.plate((hash(i, 3) - .5) * (size - 8), (hash(i, 4) - .5) * (size - 8), 4 + 9 * hash(i, 5), 3 + 7 * hash(i, 6), shade(P.coral, .93 + .09 * hash(i, 7)), .515 + i * .0005, hash(i, 8) * 3);
+      d.plate(0, 0, slab, slab, P.fresh, .53); for (const o of [-slab / 4, 0, slab / 4]) { d.plate(o, 0, .14, slab, P.joint, .54); d.plate(0, o, slab, .14, P.joint, .54); }
+      for (const [bx, bz, bl, bw] of [[0, -slab / 2, slab + .4, .3], [0, slab / 2, slab + .4, .3], [-slab / 2, 0, .3, slab], [slab / 2, 0, .3, slab]]) d.box(bx, bz, bl, bw, .12, P.timber, .5);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) { d.pole(sx * (half - 1), sz * (half - 1), .09, 1.3, P.orange, .5); d.plate(sx * (half - 1), sz * (half - 1), .9, .9, P.orange, .54); }
+      if (revetted) { const o = half + 7;
+        d.berm(-o - 4, -o, o + 4, -o, {seed: 3}); d.berm(-o, -o + 3, -o, half - 1, {seed: 11}); d.berm(o, -o + 3, o, half - 1, {seed: 19});
+        for (const sx of [-1, 1]) d.heap(sx * o, half + 2, 5, 2.6, P.earth, 5 + sx); }
+    })), x, z, 0, 'pad');
   },
-  dome(g, x, z) { box(g, x, z, 8, 8, 9, M(0xbdbab0, .7, .55), .5); add(g, unitSphere, M(C.white, .35, .5), x, 12.5, z, 3.4, 3.4, 3.4); },
+  // A weather radar: a white radome of 6 m on a lattice mast, with its equipment cabin, standing in the open.
+  dome(g, x, z) {
+    return stand(g, once('dome', () => shared(d => {
+      d.box(0, 0, 7, 7, .3, P.fresh, .5);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) { d.put(BOX, P.galv, sx * 1.9, 5.8, sz * 1.9, .3, 10.2, .3, 0, sx * .09, -sz * .09); }
+      for (const y of [3.4, 6.2, 9]) for (const [bx, bz, bl, bw] of [[0, -1, 1, 0], [0, 1, 1, 0], [-1, 0, 0, 1], [1, 0, 0, 1]]) { const k = 2.2 - (y - .8) * .09; d.box(bx * k, bz * k, bl * 2 * k + .2, bw * 2 * k + .2, .2, P.galv, y); }
+      d.box(0, 0, 4.6, 4.6, .3, P.steel, 10.8); for (const [bx, bz, bl, bw] of [[0, -2.3, 4.6, .08], [0, 2.3, 4.6, .08], [-2.3, 0, .08, 4.6], [2.3, 0, .08, 4.6]]) d.box(bx, bz, bl, bw, 1, P.galv, 11.1);
+      d.cyl(0, 0, 1.5, .7, P.white, 11.1); d.ball(0, 0, 3.05, P.white, 14.1);
+      d.box(8, 3, 5, 3.4, 2.8, P.white, .5); d.plate(8, 3, 4.6, 3, P.roofGrey, 3.32); d.box(4.6, 2.4, 4, .3, .25, P.cable, .5); d.box(8, .4, 1.4, 1, 1.1, P.galv, .5);
+    })), x, z, 0, 'dome');
+  },
+  // A desalination plant: a long low building, and a row of four cylindrical storage tanks joined by a pipe manifold.
   plant(g, x, z) {
-    box(g, x, z - 10, 34, 12, 6, M(0xa9b5b8, .8, .6), .5);
-    for (let i = 0; i < 4; i++) cyl(g, x - 15 + i * 10, z + 10, 4, 7, M(C.white, .9, .5), .5);
-    box(g, x, z + 1, 30, .8, .8, M(C.light, .8, .5), .5);
+    return stand(g, once('plant', () => shared(d => {
+      d.in(0, 0, 0, () => {
+        d.shed(0, -10, 34, 12, 5.4, {wall: tone(0xa9b5b8, .8, .6), roof: P.roofGrey, style: 'pitch', doors: 2, seed: 9});
+        for (let i = 0; i < 4; i++) { const tx = -15 + i * 10; d.tank(tx, 10, 4, 7); d.box(tx, 3.6, .5, 5, .5, P.pipe, .4); d.box(tx, 5.9, .9, .9, 1, P.dark, .2); }
+        d.box(0, 1.2, 32, .6, .6, P.pipe, .4); d.box(-16.5, -1.6, .6, 6, .6, P.pipe, .4);
+        for (let i = 0; i < 3; i++) d.box(-10 + i * 6, -2.2, 4.4, 1.5, 1.6, tone(0x4f7f9a, .9, .55), 0);
+        d.box(19, -6, 2.6, 2.6, 2.4, P.galv);
+      }, .5);
+    })), x, z, 0, 'plant');
   },
-  staging(g, x, z, l, w) { for (const dx of [-w / 2, w / 2]) box(g, x + dx, z, 1.2, l, 12, M(0xb9a15a, .8, .5), 0); for (let i = 0; i < 6; i++) box(g, x, z - l / 2 + i * l / 5, w, 1, 1, M(0xb9a15a, .8, .5), 12); },
+  // Staging round a hull in dock, `l` long (north to south) and `w` between its two faces: scaffold towers of standards and ledgers with
+  // boarded lifts down both sides, and gangways across the hull between them.
+  staging(g, x, z, l, w) {
+    return stand(g, once(`staging/${l}/${w}`, () => shared(d => {
+      const tube = tone(0xb9a15a, .85, .5), board = tone(0x9c8552, .5, .52), net = tone(0x4f7a5c, .4, .5), bays = Math.round(l / 6);
+      for (const sx of [-1, 1]) {
+        const fx = sx * (w / 2 + 1);
+        for (let i = 0; i <= bays; i++) for (const o of [-1, 1]) d.box(fx + o * .9, -l / 2 + i * l / bays, .14, .14, 13, tube);
+        for (const y of [3, 6, 9, 12]) { d.box(fx, 0, 1.9, l, .12, board, y); d.box(fx + sx * .95, 0, .08, l, 1, tube, y + .1); }
+        for (let i = 0; i < bays - 2; i += 3) d.box(fx + sx * 1, -l / 2 + (i + 1.5) * l / bays, .06, l / bays * 2.6, 5.6, net, 6.3);
+        d.box(fx + sx * 2.6, -l / 2 + 8, 2.4, 6, 12, tube, 0); d.box(fx + sx * 2.6, l / 2 - 8, 2.4, 6, 12, tube, 0);
+      }
+      for (let i = 0; i < 6; i++) { const gz = -l / 2 + (i + .5) * l / 6; d.box(0, gz, w + 2, 1.2, .14, board, 12); for (const o of [-.6, .6]) d.box(0, gz + o, w + 2, .06, 1, tube, 12.1); }
+    })), x, z, 0, 'staging');
+  },
 };
