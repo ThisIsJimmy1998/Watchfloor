@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Watchfloor — Continuous Operations</title><link rel="icon" href="logo_mark.svg"><link rel="stylesheet" href="continuous.css"><style>html,body{margin:0;background:#060d14;color:#edf3f5;font-family:Arial,sans-serif}#root{width:100%;min-height: min(100vh,680px)}#boot{padding:80px;font-size:14px;color:#8db3c4}.boot-error{color:#f3a594!important}</style></head><body>
+<div id="root"><div id="boot">Establishing the Watchfloor…</div></div>
+<script src="geo.js"></script>
+<script src="continuous.js"></script>
+<script>
+(() => {
+  let world, queue=Promise.resolve();
+  const api = {
+    local:true,
+    setValue(command) {
+      const request = {...command, watchId:world.id};
+      queue=queue.then(()=>send(request),()=>send(request));
+    }, setHeight() {}
+  };
+  async function send(command){
+      try {
+        const response = await fetch('/api/command', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(command)});
+        const result = await response.json();
+        if (!response.ok) {
+          world = {...world, meta:{...world.meta, command_error:result.error || 'The command could not be completed.'}};
+        } else { world=result; }
+        CA.views.continuous.render(document.getElementById('root'),world,api);
+      } catch (error) {
+        world = {...world,meta:{...world.meta,command_error:'Connection interrupted. Your saved exercise is unchanged. Try again.'}};
+        CA.views.continuous.render(document.getElementById('root'),world,api);
+      }
+  };
+  fetch('/api/world').then(async r=>{if(!r.ok)throw new Error('Application unavailable');return r.json();}).then(p=>{world=p;CA.views.continuous.render(document.getElementById('root'),p,api);}).catch(error=>{const b=document.getElementById('boot');b.className='boot-error';b.textContent='The exercise could not load. Check the local Watchfloor server and reload this page.';});
+})();
+</script></body></html>

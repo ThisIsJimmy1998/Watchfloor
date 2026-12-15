@@ -15,3 +15,7 @@ watchfloor/data/*.tmp
 *.egg-info/
 build/
 dist/
+node_modules/
+work/
+test-results/
+playwright-report/

@@ -21,3 +21,31 @@ jobs:
         run: python -m pytest -q
       - name: Run the ten-vignette battery with scripted roles
         run: python -m watchfloor.evaluate
+
+  continuous:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: git diff --exit-code -- watchfloor/web/continuous.*
+      - run: pip install -r requirements.txt
+      - name: Verify standalone exports, individual assignments and campaigns on two seeds
+        run: python scripts/release_offline.py
+      - run: npx playwright install --with-deps chromium
+      - name: Exercise the local 3D application
+        run: |
+          python -m watchfloor.continuous_server &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:8765/ -o /dev/null
+          npm run test:browser

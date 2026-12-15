@@ -10,6 +10,17 @@ os.environ["ORBIT_AUTO_UPDATE"] = "0"
 
 
 @pytest.fixture(autouse=True)
+def explicit_legacy_experience(request, monkeypatch):
+    """Legacy UI suites explicitly exercise the retained turn trainer.
+
+    Continuous UI tests separately verify the new default, so historical tests
+    remain about their intended workflow rather than the selected landing mode.
+    """
+    if request.module.__name__.split(".")[-1] in {"test_ui", "test_v2", "test_v9", "test_v10"}:
+        monkeypatch.setenv("WATCHFLOOR_EXPERIENCE", "trainer")
+
+
+@pytest.fixture(autouse=True)
 def frozen_orbit_data(monkeypatch, tmp_path_factory):
     from watchfloor import orbits
     monkeypatch.setattr(orbits, "CACHE", Path(__file__).parent / "data" / "tle_snapshot.json")

@@ -1,0 +1,196 @@
+# Coral Horizon • Cinematic edition
+
+**Coral Horizon** is a fictional photography game. Spend a day exploring the
+globe and photographing ships, aircraft and coastal sites as the light changes.
+
+## Play
+
+Open the standalone HTML in a desktop browser with WebGL 2. Choose
+**Play briefing** to hear three bundled narrators in sequence. The portraits
+blink, shift their gaze and move their mouths with the audio. If a clip
+cannot play, the browser can use speech synthesis. The text stays visible.
+Use **Stop briefing** to silence playback or **Replay briefing** to start
+again after the final speaker. If you switch tabs during a recording, choose
+**Resume briefing** to continue where you left off. If the browser reads
+the text aloud instead, **Play briefing** restarts the current line.
+**Sound** controls the separate scene effects.
+
+### Take your first photo
+
+Blue aircraft start each new watch parked at the three airfields in the
+roster. They stay parked until assigned and provide no coverage or pictures
+on the ground. Satellites move automatically. Select a satellite label to
+open its camera.
+
+1. Open **Task aircraft** and select **Choose PIR** on the **Blue 01** row.
+   Clicking a parked aircraft on the globe opens the same list.
+2. Pick an open photo requirement (PIR) on the globe or in the list.
+   For the briefing assignment, choose **PIR-15 · Hội An waterfront**.
+   Selecting it launches the aircraft. The scheduled flight takes ten
+   minutes of game time.
+3. Select **Blue 01** on the globe to watch the trip. The feed runs at 1×.
+   Press **P** to resume if paused. To change destinations, use **Assign**
+   in the feed or **Retask** in **Task aircraft** at the latest replay time.
+
+Use **Jump to arrival** to skip the trip. The aircraft circles its
+destination automatically. The camera shows visible subjects from your
+assignment first, then other service boats before unrelated freighters.
+If the area is empty, **Next scene** advances until a subject is available.
+Zoom to 1.5× and press **Space** to take the picture.
+Inspect the saved frame at 1.5× or higher. Look for visible details such
+as scaffolding around the hull. Use **Leave unassessed** if the frame
+is unclear. Light, cloud, static and framing affect the image,
+and those conditions stay with the photo when you reopen it.
+
+### Photograph the shore
+
+You can also start with a goal. Open **Requirements**, select **Hội An
+waterfront**, choose **Assign · PIR-15** beside a drone and select the
+highlighted PIR. Select the airborne drone to open its camera. At the steel shipyard,
+frame the hull in its cradle with the scaffolding and gantry crane.
+The album tracks three different coastal sites.
+A fourth assignment, **Hội An after dark**, takes two
+color photos. Use **EO** and check your answers for both shots. Take one
+between 03:00 and 09:00 UTC and the other from 12:00 UTC onward. The
+clearest qualifying shot from each window counts.
+
+The town markers use rounded locations from [UNESCO’s Hội An map](https://whc.unesco.org/en/list/948/maps/),
+[UNT’s Vũng Tàu gazetteer](https://digital.library.unt.edu/explore/locations/p18768/)
+and [PhilAtlas for San Fernando, La Union](https://www.philatlas.com/luzon/r01/la-union/san-fernando.html).
+The installations and their activities are invented. They use original
+3D artwork, with no site photography.
+
+### Play against Red
+
+Open **OPFOR** to see active interruptions and the four most recent
+events that have ended. Assignments, switching cameras, watching a feed,
+taking pictures and confirming a match can all prompt a response.
+The browser saves this history for replay.
+
+If Red chooses a flyby, two marks approach on the map. Choose **Watch
+approach**, **Follow live** or **Open live camera** during the countdown.
+The three views share one clock. At 1×, the pair crosses the picture
+briefly before it cuts out. Turning off **Show live flybys** hides the artwork.
+A feed can also wash out or break up. Use **Skip interruption**
+to advance to recovery, or choose another camera. A camera can stay offline
+for the remainder of the watch. Earlier pictures remain available.
+
+### Explore the watch
+
+Drag to turn the globe and scroll to zoom. **Theatre** frames the airfields
+and coast. **Earth** pulls back to the whole planet. The historical Blue
+Marble imagery follows the exercise clock from daylight through sunset
+to city lights at night. Close zoom fades to a chart. Contacts stay symbolic
+until you open a camera. **Layers** controls clouds, coverage, paths,
+trails and labels.
+
+Rewind or drag the timeline left to review an earlier moment. **Replay**
+appears above the clock while you are behind the latest time. Choose
+**Go to latest** to pause at the furthest point you reached. You can
+change assignments there. Play resumes forward at the speed you selected.
+
+Inside a camera, **Earth** follows the selected source at 1× to 16×.
+Satellite paths replay a fixed day from bundled public orbital data.
+The [offline check](CONTINUOUS_SPRINT.md#orbital-display-check) explains
+how to verify the display samples.
+
+Press **Space** in the camera’s Earth view to save a PNG of the filtered picture
+without the controls. These scenic images earn no photo credit. Choose
+**Contact** to resume framing an available subject, or **Transit** to
+return to the flight when no subject is visible.
+
+### Fleet gallery
+
+Open **Fleet gallery** in **OPFOR** to photograph **Onyx**, **Ember** or
+the workboat **Sable**. Try **Sunrise**, **Day**, **Sunset**, **Overcast**
+and **Night** to see how the light changes on the water. For a close look at the cabin
+lights, choose **Night** and zoom in.
+
+Use **Orbit** to start or stop the camera circling the boat. Drag or use the
+arrow keys to set the angle yourself. Scroll or use the zoom buttons to frame
+your shot. **Save still** downloads a PNG without the controls and leaves your
+photo roll unchanged. Press Escape to return to the watch.
+
+### Blue hangar
+
+Select **Hangar** beside **Cameras** to pause the clock and browse the 3D
+artwork. The five cameras **Blue 01** through **Blue 05** share three designs.
+Each has a 3D model with daylight and soft shadows. The two additional
+designs marked **Art only** are concept art. Selecting either
+leaves your game unchanged.
+
+Drag the artwork to rotate it and scroll to zoom. For keyboard controls, press
+Tab until the artwork has focus, then use the arrow keys to rotate and `+` or
+`-` to zoom. Choose **Reset view** to restore the starting angle and zoom.
+**Side view** frames a profile. On the first model, **Wheels** changes the
+gallery pose. **Save still** exports your chosen angle over a daylight sky
+without buttons or text. Press Escape to return to the watch.
+
+### Photograph and review
+
+The camera renders each scene in 3D. Light on the water, shadows across a
+deck and the angle of the view change what you can see. Select the visible
+feature and the subject, then choose **Check match**.
+
+In an air photo, choose the edge of the frame that the main aircraft’s
+nose points toward. If it points nearly into a corner, select either
+adjoining edge.
+
+On a phone, tap **Image details** to check the conditions and exposure
+guidance. Collapsing it keeps your magnification, adjustments and answers.
+The photo stays visible above the choices. After submission the result
+appears above the choices, including any assignment feedback.
+
+1. Pick a feed and a visible contact. Drag to compose. Zoom to 1.5× or higher
+   and press Space to take a photo. Satellites follow their replay tracks.
+2. Magnify the subject, adjust exposure and contrast or check the
+   histogram. When **Compare** is available, drag the divider to see an earlier
+   photo. The game opens the latest readable photo of the same subject first.
+   If there are several earlier frames, use the menu at lower left to pick a
+   different time or camera. The zoom, pan and divider stay put while you compare.
+3. In the review immediately after capture, choose **Retake** before answering
+   to reopen the live camera with the same framing and filter.
+   **Save print** downloads a framed PNG with your adjustments, capture time
+   and filter.
+4. In **Imagery**, expand **Photo album** to check four goals. Include all
+   three shore sites and identify five distinct vessel or aircraft types.
+   Photograph the same contact with both game filters and reach 85%
+   picture quality on a correct answer. Each type and site counts once.
+
+**Photos** keeps the ten latest shots by watch time. If you rewind and
+photograph an earlier scene while the roll holds ten later photos, you can
+still check your match and use **Save print** to keep a copy. Photos taken
+while paused stay in shutter order. Open a saved photo and choose
+**Save JPEG** for the original tones. If a photo fails to open, choose another
+frame. If review warns that a shot is unsaved or available only for this
+session, use **Save print** before leaving review to keep a copy.
+
+Some older photographs show earlier artwork. You can still open those
+pictures and save the JPEG. If the current questions no longer fit the
+picture, **Analyze** is unavailable and the previous assessment stands.
+
+## Build or publish
+
+Use a checkout with Node 24 and the Python dependencies in requirements.txt.
+From the project root, with your Python environment active, run
+
+```sh
+npm ci
+npm test
+npm run build
+python scripts/standalone.py _site/index.html
+node scripts/verify-standalone.mjs _site/index.html
+```
+
+The exported HTML embeds the game, generated watch, images, narration,
+geography, credits and software licenses. Open the file directly or serve it at a static URL.
+The game uses a fixed seed unless you pass `--seed` to the builder. Restarting
+the watch starts a fresh player record on the same world. Pictures and saves
+stay in the browser. If storage is unavailable they last only for this session.
+The standalone edition has no turn trainer or live server dependency.
+
+The Pages workflow builds and checks the file after a push to
+`codex/watchfloor-continuous-world`. Choose GitHub Actions as the Pages
+source in the repository and allow this branch on the github-pages environment.
+The workflow prints the deployed URL on success. It does not upload player
+saves or photographs.

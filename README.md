@@ -1,12 +1,257 @@
 # Watchfloor
 
-**Contested ISR collection trainer.** A single-player exercise that trains a GEOINT analyst to manage collection assets, weigh evidence and report with calibrated confidence while an adversary contests the collection and the communications.
+**Coral Horizon** is a 24-hour photography game set on a 3D globe. Explore the
+South China Sea, photograph fictional traffic and shore facilities, and
+compare observations across the day. Rewind the day to revisit a scene.
 
-> **UNCLASSIFIED // FICTIONAL TRAINING CONTENT.** Watchfloor is a training simulation. It cannot task real satellites, aircraft or sensors, and it holds no operational data. Places and platforms are real and public; the crisis, the force movements, the threat laydown and every observation are invented.
+> **Continuous Operations is an unvalidated game.** It provides no military or
+> operational instruction. All photographs are computer-generated. The game
+> cannot control real cameras, drones or satellites.
 
-The trainee supports a notional INDOPACOM staff through a South China Sea crisis (Operation CORAL SENTRY): four six-hour reporting periods, six intelligence requirements drawn from a pool of ten, thirteen collectors (uncrewed aircraft, national and commercial imaging satellites, a commercial archive) and three ways to get a report to the consumer. Weather, engagement risk and laser dazzle are computed each turn from stated models, and every exercise is different: the seed sets the requirements, the weather, the White Cell's events and Red's opportunities.
+The existing turn trainer remains available at
+`?mode=trainer`, including its formal reporting, scoring and optional live models.
 
-## How it works
+## Cinematic edition
+
+Each new watch has **18 photo assignments**. Five unmanned Blue camera
+aircraft start parked at three airfields. They stay there without coverage
+or pictures until assigned. Eight satellite cameras move automatically.
+Red contacts are photo subjects.
+
+For a first flight, open **Task aircraft** and select **Choose PIR** on
+**Blue 01**. Select **PIR-15 · Hội An waterfront** on the globe or in the
+list to launch. Select **Blue 01** on the globe to open its camera. Watch
+the trip or use **Jump to arrival**. Zoom to 1.5× and press **Space**,
+then inspect the hull and scaffolding in the saved frame.
+
+On arrival, the camera shows visible subjects from your assignment first,
+then other service boats before unrelated freighters. At sea, look for rescue,
+research, survey, support, floating transfer and container vessels. Identify
+five distinct vessel or aircraft types for the album. Ashore, frame the
+hull under repair in the steel shipyard. The watch also includes four
+fictional Red naval contacts and five Red fighters. For the two-shift
+assignment, take a color photo in each window and compare the light
+and cloud cover.
+
+Open **OPFOR** to see current and recent events. Red can respond to your
+assignments and camera activity with a flyby, washout or signal breakup.
+During a flyby, use **Follow live** or **Open live camera** during the
+countdown. The camera can still take pictures before the feed cuts out.
+
+Choose **Earth** inside a feed to save a globe PNG, or **Save still** in **Fleet gallery** and
+**Hangar**. The [cinematic edition guide](docs/CINEMATIC.md) covers live play,
+gallery controls, photo goals, offline builds and GitHub Pages.
+
+## Director, event log and handover
+
+**Director** follows visible tracks on the map in 30-minute intervals. Drag to
+take over. Select **Sound off** to enable ambient audio and notification tones.
+**Log** searches public events through the current playback time. **Review**
+shows imagery scores, delivered evidence, remaining gaps and replay links.
+
+Choose **Export offline report** in Review to keep an HTML copy through the
+current time. Include any analyst notes before reloading, as they live only in
+memory. In Streamlit, **Export player ledger** downloads public exercise events
+as JSON through the last saved playback checkpoint. It excludes local assessments
+and notes. Neither export includes the hidden Red decision log.
+
+## Quick start
+
+Requires Python 3.10 or later and a browser with WebGL support. No model API key is
+needed for continuous mode. Built browser assets are included in the repository.
+
+```bash
+git clone https://github.com/ThisIsJimmy1998/Watchfloor.git
+cd Watchfloor
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m watchfloor.continuous_server --port 8765
+```
+
+Open [Watchfloor locally](http://127.0.0.1:8765). This local application binds only
+to loopback, keeps browser sessions separate and saves exercises under
+`runs/continuous/`. Stop it with Ctrl+C. If `APP_PASSCODE` is configured, this local
+server refuses to start; use the authenticated Streamlit host instead.
+
+The existing Streamlit launch also opens continuous mode by default:
+
+```bash
+.venv/bin/python -m streamlit run watchfloor/app.py
+```
+
+Open [Continuous Operations](http://localhost:8501), or
+[the legacy turn trainer](http://localhost:8501/?mode=trainer). The existing Mac
+launcher and `deploy/start.sh` start this Streamlit host. Existing saved trainer
+session links remain supported.
+
+If you change the browser source, rebuild the bundled assets with Node.js:
+
+```bash
+npm ci
+npm test
+npm run build
+```
+
+## A continuous watch
+
+1. **Brief.** Meet the fictional watch director, flight lead and meteorologist.
+   Select **Play briefing** for three bundled voices and animated portraits.
+   Use the arrow keys to switch speakers or `Esc` to skip. Reopen **Mission
+   brief** to hear them again.
+2. **Explore.** Drag the Blue Marble globe and scroll to zoom. Sunlight,
+   twilight and city lights follow the replay clock. Close zoom fades into
+   a chart. **Layers** controls coverage, weather, orbit paths, trails and labels.
+   Pause, change speed from 1× to 3600×, reverse or scrub the timeline.
+3. **Choose a camera.** Open **Task aircraft** to see your Blue drones.
+   Select **Choose PIR** or click a parked drone on the globe, then pick
+   an open photo requirement (PIR) to launch. Select a flying drone or
+   satellite to open its camera. You can also select a numbered contact
+   and choose **View via** followed by the drone or satellite name.
+   To switch to another open PIR, return to the latest point in playback
+   and choose **Assign** in the drone feed.
+4. **Compose.** Switch subjects with `←` and `→`. If the view is empty, try
+   **Next scene**. Press `P` to pause or resume and `G` for the grid. Scroll,
+   pinch or use `+` and `-` to zoom, then drag to frame the subject. Press
+   `R` to reset. At **1.5×** or higher, tap the shutter or press `Space`.
+5. **Review.** The clock pauses after capture. Use **Compare** to check an
+   earlier frame or **Retake** to keep your framing and try again before
+   recording your observations. Zoom the still to **1.5×** and check which
+   details you can see, such as a crane or cargo on deck. For aircraft,
+   choose the edge the main aircraft faces. Near a diagonal, either
+   adjacent edge counts. Select the subject and choose **Check match**,
+   or **Leave unassessed** if the frame is unclear.
+   Check **Requirements** for the subject, time, filter and minimum clarity.
+   Drone photos count toward the assignment active at capture. Satellite
+   photos can qualify without an assignment. PIR-05 and PIR-18 each require
+   one qualifying photo in each of two separate windows.
+6. **Keep a copy.** Use **Save print** in review to download your adjustments
+   as a framed PNG. If the game warns that it could not store your photo
+   permanently, save the print before leaving review. For an original JPEG,
+   open **Photos**, select a picture and choose **Save JPEG**. The browser
+   keeps the latest 10 photos, up to 200 distinct assessments and drone
+   assignments per exercise. Rewinding hides later photos and answers until
+   playback catches up.
+
+## What is in the continuous simulation
+
+| Layer | Implemented behavior |
+| --- | --- |
+| World | Historical Blue Marble globe with atmospheric lighting, a close-range chart and separate camera scenes for fictional subjects |
+| Time | One absolute 86,400-second clock; deterministic pause, speed changes and reverse playback |
+| Orbital data | Up to eight real-object tracks from validated public elements, propagated with Skyfield / SGP4; element epoch, age, source and fingerprint retained |
+| Traffic | 36 moving pieces with 23 Red, eight civilian contacts and five Blue aircraft, plus three fictional support sites |
+| Red | OPFOR shows active interruptions and up to four recent events that have ended. |
+| White | 12 scheduled injects plus up to four traffic-driven priority changes with availability, quality, confidence or priority effects and explicit recovery |
+| Requirements | 18 staggered PIRs including shore activities, energy projects, relief services and a day/night photo comparison |
+| Evidence | The browser adds qualifying photo assessments to the player view. The server ledger stays unchanged. |
+| Persistence | Local session saves and playback checkpoints; completed outcomes are preserved during rewind |
+
+Red’s photography opponent runs locally and replays its action history.
+Base routes and White Cell events still come from the scenario. No model key is required. The optional live-model setup below applies to the legacy trainer.
+
+## Data and presentation limits
+
+- **Orbital replay.** The bundled exercise starts at 00:00 UTC on
+  15 December 2026, the day after the newest cached element epoch. These
+  are simulated tracks. There is no live feed or guarantee of availability.
+  New worlds omit missing, invalid or stale tracks. Existing saves keep
+  their original inputs.
+- **Fog of war is a display rule.** The browser receives the simulation state,
+  including hidden tracks. Coverage limits what players see in the interface
+  and provides no access control. Hiding the circles leaves visibility rules intact.
+- **Illustrative 3D.** The map exaggerates symbol sizes. The globe and camera
+  use historical textures. The [artwork credits](watchfloor/web/assets/ATTRIBUTION.md)
+  document the textures and generated portraits. The imagery game
+  renders fictional ships, aircraft and shore scenes with staged
+  lighting. Clarity, haze and grain are game effects. The visuals provide
+  neither live imagery nor a calibrated simulation of a sensor.
+- **Fictional motion and weather.** Routes have speed and climb bounds, cargo dwell,
+  aircraft recovery and maintenance. Fuel, collision avoidance, ship hydrodynamics
+  and air-traffic clearance are not operational models. Weather is seeded synthetic
+  exercise data, not a forecast.
+- **Camera effects.** EO and SAR are stylized visual filters. Weather, framing
+  and zoom affect the game's clarity score. Camera outages come from Red’s moves or White Cell events. The viewfinder shows when the feed returns. Choose
+  **Skip interruption** to jump to that time or switch cameras.
+- **Different workflows remain explicit.** Continuous mode does not yet reproduce
+  the legacy trainer's scored outbrief, report-writing gates, communications model
+  or live Blue advisor. Those remain available in the turn trainer.
+
+Implementation details and acceptance notes are in
+[the integration contract](docs/CONTINUOUS_CONTRACT.md),
+[the Red/White model](docs/CONTINUOUS_AGENTS.md) and
+[the continuous sprint notes](docs/CONTINUOUS_SPRINT.md).
+
+## Verification
+
+With the Python and npm dependencies already installed and Node 24 or later,
+run the offline release check from the repository root.
+
+```bash
+.venv/bin/python scripts/release_offline.py --output dist/Coral-Horizon.html
+```
+
+The script builds in a temporary directory, verifies standalone games for
+seeds 42 and 73, and checks all 18 assignments separately for each seed.
+It then plays a shared watch for each seed, reloads midway and checks both
+photo comparisons, album points and the final review. Only after all checks
+pass does it replace the requested file with the seed 42 game. Omit
+`--output` to check without publishing. The shared web build stays untouched.
+
+To replay just the campaign check against an existing export, run
+`node scripts/verify-photo-game.mjs --campaign dist/Coral-Horizon.html`.
+It uses the local game source and the exported game data, simulates correct
+matches and skips image rendering.
+
+Run the [offline display check](docs/CONTINUOUS_SPRINT.md#orbital-display-check)
+to compare all 11,528 exported minute samples with a separate calculation.
+
+```bash
+.venv/bin/python scripts/verify_display_orbits.py
+.venv/bin/python -m pytest -q tests/test_continuous.py tests/test_continuous_agents.py
+.venv/bin/python -m pytest -q tests/test_continuous_server.py
+npm test
+npm run build
+```
+
+The engine tests cover replay determinism, orbit provenance, speed bounds,
+information filtering, effect recovery, evidence acceptance and ledger integrity.
+Frontend tests cover time interpolation, drone assignments, photo storage,
+evidence matching, requirement state and White priority changes. Local
+server integration tests require permission to bind a loopback port. No
+continuous-mode test calls a live model.
+
+To check a running local game or test all 18 assignments against a standalone
+file, see [game verification](docs/CONTINUOUS_SPRINT.md#game-verification).
+Use `--live-world` only on a disposable server because it creates a save.
+
+## Continuous source layout
+
+```text
+watchfloor/continuous.py                  world, SGP4 access, collection and replay
+watchfloor/continuous_agents.py           scripted Red/White actors and scenario validation
+watchfloor/continuous_server.py           local application, sessions and persistence
+watchfloor/data/continuous_scenario.json  fictional fleet, PIRs, weather and injects
+frontend/src/                            3D renderer, interface, clock and state projection
+frontend/tests/                          browser-side logic tests
+scripts/verify_local.py                  local page, bundle and camera roster check
+scripts/verify-photo-game.mjs            per-assignment check against standalone game data
+watchfloor/web/continuous.js             bundled browser application
+watchfloor/web/continuous.css            bundled styles
+watchfloor/web/assets/                   local imagery and artwork
+```
+
+## Legacy turn trainer reference
+
+The sections below describe the retained **turn-based trainer**, opened with
+`?mode=trainer`. Its roles, scoring, orbital fallback rules and reporting workflow
+are distinct from the continuous mode described above.
+
+The trainee supports a notional staff through Operation CORAL SENTRY: four
+six-hour reporting periods, requirements drawn from a pool, airborne and orbital
+collectors, and alternative report-delivery channels. The seed determines the
+exercise; the trainee commits a plan and reports through explicit gates.
+
+### Legacy architecture
 
 A **deterministic rules engine** owns every fact and every ruling. Three AI roles work around it, each in its own context with its own tools:
 
@@ -20,19 +265,23 @@ The trainee decides first, every time. Nothing is tasked and no report is filed 
 
 Without a model configured, the three roles run as **labelled scripted stand-ins** and the exercise still plays end to end. Anyone running the app can switch the roles to a live model with their own API key (below).
 
-## Quick start
+### Legacy launch
 
 Requires Python 3.10 or later.
 
 ```bash
-git clone <your-repo-url> watchfloor && cd watchfloor
+git clone https://github.com/ThisIsJimmy1998/Watchfloor.git
+cd Watchfloor
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 cp .env.example .env            # add a model API key (optional; see below)
-deploy/start.sh                 # http://localhost:8501
+deploy/start.sh                 # http://localhost:8501/?mode=trainer
 ```
 
-Or run it directly with `streamlit run watchfloor/app.py`; the app reads `.env` itself. On a Mac, double-click **Launch Watchfloor.command**: it creates the environment on first use, installs anything `requirements.txt` has gained since, and opens the browser.
+After starting the Streamlit app, open `http://localhost:8501/?mode=trainer` to
+select this legacy workflow. The root URL now opens continuous mode. Existing
+saved trainer session URLs remain supported. You can also start the host directly
+with `.venv/bin/python -m streamlit run watchfloor/app.py`; it reads `.env` itself. On a Mac, double-click **Launch Watchfloor.command**: it creates the environment on first use, installs anything `requirements.txt` has gained since, and opens the browser.
 
 With Docker:
 
@@ -41,7 +290,7 @@ docker build -t watchfloor .
 docker run -p 8501:8501 --env-file .env watchfloor
 ```
 
-### Running the AI roles on a live model
+#### Running the AI roles on a live model
 
 The roles use any OpenAI-compatible chat-completions endpoint whose model supports function calling. There are two ways to connect one.
 
@@ -68,14 +317,14 @@ Confirm the connection from the terminal:
 
 The client adapts to provider differences on its own (models that take `max_completion_tokens` instead of `max_tokens`, or that reject `temperature`), so changing model does not silently drop the roles to their stand-ins.
 
-### Access control
+#### Access control
 
 | Variable | Purpose |
 |---|---|
 | `APP_PASSCODE` | Passcode for the whole app. Set it for any deployment reachable by others |
 | `INSTRUCTOR_PASSCODE` | Locks the instructor view (Red's moves, overrides, the outbrief mid-exercise). Unset, the view is an open toggle |
 
-## Playing an exercise
+### Playing an exercise
 
 1. **Start.** Enter a name and press **Start new exercise**. A short text briefing sets out the crisis and the rules. Leave **Show the first-turn guide** ticked the first time: a card above the steps says where to click and what to do at each point of turn one, and the map rings the icons to click. **Hide the guide** removes it; the sidebar toggle brings it back.
 2. **Each turn** runs as steps along the top of the Exercise tab. There is no countdown.
@@ -88,7 +337,7 @@ The client adapts to provider differences on its own (models that take `max_comp
 
 Sessions save after every step. The address bar carries the session code, so a refresh resumes where the trainee stopped.
 
-### The rules in brief
+#### The rules in brief
 
 The full rules, the event list and the model parameters are in the **Rules & orbits** tab during play.
 
@@ -106,7 +355,7 @@ The full rules, the event list and the model parameters are in the **Rules & orb
 | Communications | Three channels, each with a bearer and its own ways to fail, shown on the map as a reporting-path panel (which are up, how long each takes, what a report did). A report that does not arrive does not count |
 | Hidden truth | In every exercise at least one requirement is not what its question assumes. Only collection that can identify reveals it |
 
-## How a report is written
+### How a report is written
 
 The reporting step follows the imagery interpretation report of joint reconnaissance reporting. The first report on a requirement is an **Initial Phase Interpretation Report (IPIR)**, the product of first-phase, time-dominant exploitation; a later report on the same requirement is a **Supplemental report (SUPIR)** that supersedes it. The analyst fills in:
 
@@ -120,11 +369,11 @@ The reporting step follows the imagery interpretation report of joint reconnaiss
 
 As the fields are filled, the app composes the message as it would be filed: precedence (from the requirement's priority and deadline), date-time group, from and to, subject with report type and serial, the requirement and its latest time of value, then six numbered paragraphs. The filed message is kept with the report and can be reopened. The engine scores the same things as before (interpretation, confidence, cited sources, stated gaps, timeliness); the form changes how the analyst gets there, not what is judged.
 
-## How the numbers are worked out
+### How the numbers are worked out
 
 Nothing the trainee is shown is a hand-picked percentage. Each figure comes from a small model whose inputs are in `watchfloor/data/scenario_scs.json`, and every White Cell notice prints the arithmetic so it can be checked by hand. The inputs themselves (a battery's readiness, a laser's base chance) are **notional**: plausible for the type of system, not assessments of real ones.
 
-### Weather (`weather.py`)
+#### Weather (`weather.py`)
 
 Each exercise has one of five weather patterns for its whole length, drawn by the seed: **fair** (22%), **scattered showers** (26%), a **frontal passage** (20%), a **monsoon surge** (18%) or a **typhoon** (14%) that tracks across the area for all four periods. Within the pattern, one continuous cloud field is generated from the seed and carried across the map by the wind at cloud level (25 to 50 km/h), so a cloud keeps its shape and blows by: the map moves the earlier frame downwind and the later one upwind and blends them, the way a weather-radar loop looks. Grey-white is cloud, green to yellow rain, red to magenta severe convection. The theatre map shows the operating area (the dotted outline) and a margin round it, and the weather is drawn for exactly that box: edge to edge on the theatre map, which cannot be zoomed or dragged out of the box, and as that one patch on the globe. In the margin the weather is scenery; the engine only reads the field where an asset looks or flies.
 
@@ -134,7 +383,7 @@ Each exercise has one of five weather patterns for its whole length, drawn by th
 
 The METOC brief each turn lists every sector's chance of a clear look at the start, middle and end of the period. What the map draws is the field the engine uses.
 
-### Aircraft engagement risk (`risk.py`)
+#### Aircraft engagement risk (`risk.py`)
 
 For each air-defence system that can reach the aircraft's station:
 
@@ -152,11 +401,11 @@ and systems combine as independent shots, *P = 1 − Π(1 − p)*.
 
 A fighter patrol, a relocated battery or a picket destroyer announced by the White Cell is one more system in that calculation, so the notice reads, for example, "engagement risk rises from 27% to 45% (increased by 66%)" followed by each system's factors.
 
-### Laser dazzle and jamming
+#### Laser dazzle and jamming
 
 A few laser sites, placed at major PLA installations (the Southern Theater Command Navy headquarters at Zhanjiang, the Wenchang space launch site on Hainan, and Shantou), can dazzle an optical satellite. For each site with the satellite in view, the chance is the site's base figure × a horizon mask (zero below 15° elevation from the site, full above 35°) × exp(−(off-axis angle / 25°)²), where the off-axis angle is between the laser's line to the satellite and the camera's line of sight, computed from the real geometry of the pass. Sites combine as independent. Jamming sites sit on Fiery Cross Reef and Mischief Reef (where U.S. officials reported jamming equipment in 2018), Woody Island and Zhangzhou air base; the chance that one spoils a radar satellite's image is its base figure × exp(−(distance from the target / reach)²). The installations are real and public; that these particular systems are at them is notional.
 
-### The Red commander (`doctrine.py`)
+#### The Red commander (`doctrine.py`)
 
 Red is played as a PLA theatre commander. A doctrine model, built from open-source studies of PLA operational thought (RAND's *Systems Confrontation and System Destruction Warfare*, the Department of Defense's annual China report, *The Science of Military Strategy*), gives him seven principles: paralyse the opponent's reconnaissance-intelligence system at its key nodes and links; seize information dominance first; counter-reconnaissance; hide the true and show the false; war control (reversible measures before coercive ones); active defence (move forward in anticipation); and concentration on the key point. The campaign runs in three stages, *shape and observe*, *blind and confuse*, *deny*, which scale how readily he uses each kind of measure.
 
@@ -173,11 +422,11 @@ Each period he forms an estimate from his observation snapshot (where his main e
 
 The rule-based commander scores every permitted move against the doctrine and the stage; a live-model Red Cell is given the same doctrine and estimate and chooses for itself. Either way every action must cite an observation the firewall allowed, and the instructor's **Red Cell** tab shows the estimate, the weighing of options and the principle behind each action. The model is a training abstraction, not a prediction of real behaviour.
 
-### White Cell events
+#### White Cell events
 
 One or two a turn, chosen by the seed and checked against the state of the exercise when they fire. The threat events now come from the Red commander; the White Cell's own cover what else bends a collection plan: a geomagnetic storm that takes down the satellite relay, a severed cable, a collision-avoidance manoeuvre, a national satellite pre-empted for a higher priority, a ground abort, an airfield closure, an exploitation backlog that delays radar imagery, a commercial vendor's offer of priority tasking, a decision brief moved up, a stand-off restriction over a sector, and a low-confidence partner report.
 
-## Scoring (100 points)
+### Scoring (100 points)
 
 The outbrief scores against published standards. The **criteria** are taken from those documents; the **weights** between them are a training design choice and can be changed in the scenario file (`meta.scoring_weights`).
 
@@ -199,7 +448,7 @@ The outbrief scores against published standards. The **criteria** are taken from
 
 Sources: Intelligence Community Directive 203, *Analytic Standards*, and ICD 206, *Sourcing Requirements for Disseminated Analytic Products* (Office of the Director of National Intelligence); Joint Publication 2-0, *Joint Intelligence*, and JP 2-01, *Joint and National Intelligence Support to Military Operations*; Army Techniques Publication 2-01, *Collection Management*.
 
-## Instructor view
+### Instructor view
 
 Switch on **Instructor view** in the sidebar (set `INSTRUCTOR_PASSCODE` to lock it). It adds the **Red Cell** tab, which shows for every turn, from the audit log:
 
@@ -210,7 +459,7 @@ Switch on **Instructor view** in the sidebar (set `INSTRUCTOR_PASSCODE` to lock 
 
 The instructor can also pause play, hold after Red's move to strike an action before adjudication, and override a collection result; every intervention is logged.
 
-## Satellite orbits
+### Satellite orbits
 
 The eight satellites are real spacecraft on their real orbits. Collection windows are computed, not scripted.
 
@@ -245,7 +494,7 @@ By hand:
 
 **Space-Track (optional).** With a free [Space-Track.org](https://www.space-track.org) account, set `SPACETRACK_USER` and `SPACETRACK_PASSWORD`. The updater then uses Space-Track for anything CelesTrak could not supply and cross-checks the two catalogues: it propagates both element sets to the same instant and reports the distance between them. All satellites are requested in one call, as Space-Track's usage policy asks.
 
-## Verification
+### Verification
 
 ```bash
 .venv/bin/python -m pytest -q                              # the full suite; no key or network needed
@@ -257,7 +506,7 @@ By hand:
 
 The tests cover the rules engine, the gates, the Red information firewall, determinism, audit-log tamper detection, the weather field and the risk models against their formulas, the requirement draw, every White Cell event, the scoring framework and the one-page export, the user interface played headlessly end to end, the orbit pipeline (including an independent check of pass times), the element-set updater against stand-in catalogues, and the live-model path over real HTTP against a stand-in endpoint. Tests always run with no model configured and against a frozen copy of the element sets, so they cannot spend money or change with the weekly refresh.
 
-## Repository layout
+### Repository layout
 
 ```
 watchfloor/
@@ -284,7 +533,7 @@ deploy/            start, supervise and orbit-update scripts
 docs/DESIGN.md     design notes: the map, the board, matching rules, evaluation
 ```
 
-## Known limitations
+### Known limitations
 
 - **The models are transparent, their inputs are notional.** The weather, engagement and laser models are simple, stated and checkable, but the parameters fed to them (readiness, probability of kill, willingness to fire, a laser's base chance, envelope radii) are illustrative values from no operational source. A reviewer with better numbers should change them in `data/scenario_scs.json`.
 - **The scoring weights and bands are a design choice**, not a validated instrument. The criteria are from ICD 203 and joint doctrine; how many points each carries, and where "defensible" begins, should be tuned against real trainee runs.
@@ -304,7 +553,7 @@ docs/DESIGN.md     design notes: the map, the board, matching rules, evaluation
 - **Browsers.** This release was checked in Chromium; earlier builds were also checked in Firefox and WebKit. Not checked on touch screens.
 - **Dependencies.** Tested with the versions in `requirements.txt`; the Streamlit range is capped at the tested release. The PDF export needs `reportlab` (the printable HTML page does not).
 
-## Security and data handling
+### Security and data handling
 
 - Scenario content must be tagged unclassified and fictional or the engine refuses to load it (`guardrails.py`).
 - Outbound requests go only to the allow-listed model endpoint and to the orbit catalogues. The browser views make no network requests.

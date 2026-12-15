@@ -1,0 +1,279 @@
+import {flightRoster} from './fixtures/cameras.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {assignDrone, cameraFlights, flightStatus, flightWorld, stopsFor} from '../src/autopilot.js';
+import {visibilityAt} from '../src/visibility.js';
+import {positionAt} from '../src/timeline.js';
+
+function game(id) {
+  const route = [0, 1, 2, 3, 4, 5].map(i => ({t: i * 600, lat: i, lon: -i, alt: i + 1}));
+  return {
+    id, seed: 1, epoch: 'day-one', duration: 3000,
+    pirs: [
+      {id:'bay', title:'Glass Bay', lat:3, lon:4, issued:0, deadline:2800, priority:2},
+      {id:'isle', title:'Green Island', lat:1, lon:2, issued:0, deadline:3000, priority:1},
+      {id:'dock', title:'Old Docks', lat:5, lon:6, issued:0, deadline:2400, priority:2},
+    ],
+    assets: [
+      {id: 'a', side: 'blue', kind: 'aircraft', roster:flightRoster[0], route},
+      {id: 'b', side: 'blue', kind: 'drone', roster:flightRoster[1], route: [...route].reverse().map((p, i) => ({...p, t: i * 600}))},
+      {id: 'c', side: 'blue', kind: 'ship', route},
+      {id: 'd', side: 'red', kind: 'aircraft', route}
+    ],
+    satellites: [{id: 'sky', side: 'blue', kind: 'satellite', route}]
+  };
+}
+
+function samePoint(a, b) {
+  for (const key of ['lat', 'lon', 'alt']) assert.ok(Math.abs(a[key] - b[key]) < 1e-9, key);
+}
+
+test('only open PIRs with coordinates appear, in priority then deadline order', context => {
+  storage(context, () => undefined);
+  const world = game('windows');
+  const later = {...world.pirs[0], id:'later', issued:50, deadline:160};
+  world.pirs.push(later, {...later, id:'missing', lon:undefined}, {...later, id:'invalid', lat:NaN},
+    {...later, id:'outside', lon:181});
+  const ids = t => stopsFor(world,t).map(s => s.id);
+  assert.deepEqual(ids(49), ['isle','dock','bay']);
+  assert.deepEqual(ids(50), ['isle','later','dock','bay']);
+  assert.deepEqual(ids(160), ids(49));
+  assert.deepEqual(ids(3000), []);
+  assert.deepEqual(stopsFor({...world,pirs:[]}), []);
+  assert.deepEqual(stopsFor({...world,assets:world.assets.slice(2)}), []);
+  for (const [id,t] of [['later',49], ['later',160], ['missing',50], ['invalid',50], ['outside',50], ['photo-0',0]]) {
+    assert.equal(assignDrone(world,'a',id,t),false);
+  }
+  assert.equal(flightStatus(world,'a',200),null);
+  assert.ok(assignDrone(world,'a','later',50));
+  assert.equal(flightStatus(world,'a',50).pirId,'later');
+});
+
+test('a delivered answer removes its PIR without changing the flight or earlier replay', context => {
+  storage(context, () => undefined);
+  const world = game('answered');
+  world.collections = [{pir:'isle', t:710, completed_at:720, result:{sensor:'EO',confidence:.9}}];
+  assert.ok(assignDrone(world,'a','isle',0));
+  assert.deepEqual(stopsFor(world,720).map(s=>s.id), ['dock','bay']);
+  assert.equal(assignDrone(world,'b','isle',720),false);
+  assert.equal(flightStatus(world,'b',720),null);
+  assert.equal(flightStatus(world,'a',720).pirId,'isle');
+  assert.equal(stopsFor(world,700)[0].id,'isle');
+});
+
+test('only Blue cameras accept orders and the original world remains unchanged', context => {
+  storage(context, () => undefined);
+  const world = game('choices');
+  const before = structuredClone(world);
+  const stops = stopsFor(world);
+  const {id,title,lat,lon,priority,deadline} = world.pirs[1];
+  assert.deepEqual(stops[0], {id,name:title,title,lat,lon,priority,deadline});
+  for (const id of ['c', 'd', 'sky', 'unknown']) assert.equal(assignDrone(world, id, stops[0].id, 0), false);
+  for (const t of [-1, NaN, world.duration]) assert.equal(assignDrone(world, 'b', stops[0].id, t), false);
+  assert.equal(assignDrone(world, 'b', 'invalid', 0), false);
+  assert.ok(assignDrone(world, 'b', stops[1].id, 0));
+  const view = flightWorld(world);
+  assert.notEqual(view.assets[1], world.assets[1]);
+  for (const i of [2, 3]) assert.equal(view.assets[i], world.assets[i]);
+  assert.equal(view.satellites, world.satellites);
+  assert.deepEqual(world, before);
+  assert.deepEqual(stopsFor(view), stops);
+  assert.deepEqual(flightWorld(view), view);
+});
+
+test('unassigned cameras stay at home and see nothing until launch', context => {
+  storage(context, () => undefined);
+  const world = game('launch');
+  const parked = flightWorld(world);
+  for (const i of [0,1]) {
+    const home = {...world.assets[i].route[0], alt:0};
+    const camera = parked.assets[i];
+    for (const t of [0,100,1500,3000]) {
+      samePoint(positionAt(camera.route,t),home);
+      assert.equal(flightStatus(parked,camera.id,t),null);
+      assert.equal(visibilityAt(parked,t,camera.id).size,0);
+    }
+  }
+  const stop = stopsFor(parked)[0];
+  assert.ok(assignDrone(parked,'a',stop.id,100));
+  const view = flightWorld(parked);
+  const at = t => positionAt(view.assets[0].route,t);
+  samePoint(at(99), {...world.assets[0].route[0],alt:0});
+  assert.equal(visibilityAt(view,99,'a').size,0);
+  assert.ok(visibilityAt(view,101,'a').has('d'));
+  assert.equal(flightStatus(view,'a',100).eta,700);
+  samePoint(at(700), {...stop,alt:world.assets[0].route[0].alt});
+  samePoint(positionAt(view.assets[1].route,700), {...world.assets[1].route[0],alt:0});
+});
+
+test('reassignments preserve the played route before each cut, in transit and while circling', context => {
+  storage(context, () => undefined);
+  const world = game('rewind');
+  const [one, two, three] = stopsFor(world);
+  const at = (view, t) => positionAt(view.assets[0].route, t);
+  const t = 175.25;
+  assert.ok(assignDrone(world, 'a', one.id, t));
+  const first = flightWorld(world);
+  assert.ok(assignDrone(first, 'a', two.id, 410));
+  const second = flightWorld(first);
+  const {eta} = flightStatus(second, 'a', 410);
+  assert.equal(eta, 1010);
+  samePoint(at(second, eta), {...two, alt: world.assets[0].route[0].alt});
+  assert.notEqual(at(second, eta + 120).lat, at(second, eta + 300).lat);
+  assert.ok(assignDrone(second, 'a', three.id, 1530));
+  const third = flightWorld(world);
+  for (const time of [0, 100, t]) samePoint(at(third, time), {...world.assets[0].route[0],alt:0});
+  for (const time of [200, 409, 410]) samePoint(at(third, time), at(first, time));
+  for (const time of [600, eta, 1510, 1530]) samePoint(at(third, time), at(second, time));
+  assert.equal(flightStatus(world, 'a', t - 1), null);
+  assert.equal(flightStatus(world, 'a', 409).name, one.name);
+  assert.deepEqual(flightStatus(world, 'a', eta - 1), {pirId:two.id, name: two.name, arrived: false, eta});
+  assert.deepEqual(flightStatus(world, 'a', eta), {pirId:two.id, name: two.name, arrived: true, eta});
+  assert.equal(flightStatus(world, 'a', 1530).name, three.name);
+});
+
+test('editing a replay replaces only the selected drone’s future, even if storage is blocked', context => {
+  storage(context, () => { throw new Error('blocked'); });
+  const world = game('edit');
+  const [one, two] = stopsFor(world);
+  assignDrone(world, 'a', one.id, 1000);
+  assignDrone(world, 'b', one.id, 2999);
+  assignDrone(world, 'a', one.id, 200);
+  assignDrone(world, 'a', two.id, 200);
+  assert.equal(flightStatus(world, 'a', 2000).name, two.name);
+  assert.equal(flightStatus(world, 'b', 3000).name, one.name);
+  const view = flightWorld(world);
+  for (const {route} of view.assets.slice(0, 2)) {
+    assert.ok(route.every((p, i) => !i || route[i - 1].t < p.t));
+    assert.equal(route.at(-1).t, 3000);
+  }
+});
+
+function storage(context, get) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {configurable: true, get});
+  context.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else delete globalThis.localStorage;
+  });
+}
+
+test('saves restore by run, seed and epoch and ignore damaged rows', async context => {
+  const data = new Map();
+  storage(context, () => ({getItem: k => data.get(k), setItem: (k, v) => data.set(k, v)}));
+  const world = game('reload');
+  const [one, two] = stopsFor(world);
+  assignDrone(world, 'a', one.id, 40);
+  assignDrone(world, 'a', two.id, 1000);
+  const [[key, saved]] = data;
+  data.set(key, JSON.stringify([null, {assetId: 'a', pirId: 'bad', t: 0}, ...JSON.parse(saved)]));
+  const fresh = await import('../src/autopilot.js?reload');
+  assert.equal(fresh.flightStatus(world, 'a', 0), null);
+  assert.deepEqual(fresh.flightWorld(world), flightWorld(world));
+  for (const difference of [{id: 'other'}, {seed: 2}, {epoch: 'day-two'}]) {
+    assert.equal(fresh.flightStatus({...world, ...difference}, 'a', 1100), null);
+  }
+});
+
+test('bad JSON and a full storage quota still allow play during this session', context => {
+  storage(context, () => ({getItem: () => '{', setItem() { throw new Error('quota'); }}));
+  const world = game('full');
+  const [one] = stopsFor(world);
+  assert.equal(flightStatus(world, 'a', 0), null);
+  assert.ok(assignDrone(world, 'a', one.id, 0));
+  assert.equal(flightStatus(world, 'a', 0).name, one.name);
+});
+
+test('a saved order ahead of the clock checkpoint keeps the rewind boundary on reload', async context => {
+  const data = new Map();
+  storage(context, () => ({getItem: k => data.get(k), setItem: (k,v) => data.set(k,v)}));
+  const world = game('clock-lag.offline.2');
+  world.meta = {playback_time:31, playback_high_water:100, playback_playing:false, briefed:true};
+  assert.ok(assignDrone(world, 'b', 'bay', 150));
+  assert.ok(assignDrone(world, 'a', 'dock', 512.25));
+  const fresh = await import('../src/autopilot.js?clock-lag');
+  const restored = fresh.flightWorld(world);
+  assert.deepEqual(restored.meta, {...world.meta, playback_high_water:512.25});
+  assert.equal(world.meta.playback_high_water, 100);
+  assert.equal(fresh.flightStatus(restored,'a',restored.meta.playback_time),null);
+  assert.equal(fresh.flightStatus(restored,'a',512.25).pirId,'dock');
+  assert.deepEqual(fresh.flightWorld(restored),restored);
+  const later = fresh.flightWorld({...world, meta:{...world.meta, playback_high_water:800}});
+  assert.equal(later.meta.playback_high_water,800);
+});
+
+test('restoration keeps only the latest valid simultaneous choice per camera', async context => {
+  const data = new Map();
+  storage(context, () => ({getItem:k => data.get(k), setItem:(k,v) => data.set(k,v)}));
+  const world = game('repaired-history');
+  assert.ok(assignDrone(world,'a','isle',45));
+  const [key] = data.keys();
+  data.set(key,JSON.stringify([
+    {assetId:'a',pirId:'dock',t:45},
+    {assetId:'b',pirId:'bay',t:45},
+    {assetId:'a',pirId:'isle',t:45,extra:'obsolete'},
+    {assetId:'a',pirId:'missing',t:45},
+    {assetId:'a',pirId:'dock',t:2400}
+  ]));
+  const saved = await import('../src/autopilot.js?repaired-history');
+  const view = saved.flightWorld(world);
+  assert.equal(view.meta.playback_high_water,45);
+  assert.equal(saved.flightStatus(view,'a',45).pirId,'isle');
+  assert.equal(saved.flightStatus(view,'b',45).pirId,'bay');
+  assert.ok(saved.assignDrone(view,'a','bay',800));
+  assert.deepEqual(JSON.parse(data.get(key)), [
+    {assetId:'a',pirId:'isle',t:45},
+    {assetId:'b',pirId:'bay',t:45},
+    {assetId:'a',pirId:'bay',t:800}
+  ]);
+});
+
+test('new offline watches start parked in memory and after a full reload', async context => {
+  const data = new Map();
+  storage(context, () => ({getItem:k => data.get(k), setItem:(k,v) => data.set(k,v)}));
+  const old = game('same-day.offline.0'), next = game('same-day.offline.1');
+  assert.ok(assignDrone(old,'b','dock',60));
+  assert.equal(flightStatus(next,'b',200),null);
+  const fresh = await import('../src/autopilot.js?new-watch');
+  assert.equal(fresh.flightWorld(next).assets[1].launchAt,null);
+  assert.equal(fresh.flightStatus(next,'b',200),null);
+  assert.equal(fresh.flightStatus(old,'b',200).pirId,'dock');
+});
+
+test('the assignment list labels only issued story topics, independent of unseen traffic',()=>{
+  const world=game('public-topics');
+  world.meta={fictional:true};
+  const pair=['PIR-01','PIR-05','PIR-07','PIR-14','PIR-15','PIR-18','custom'];
+  world.pirs=pair.map((id,i)=>({...world.pirs[0],id,issued:i*10,assets:['hidden']}));
+  world.coastStops=[{id:'waterfront',name:'Hội An',subject:'site'}];
+  for(const pir of world.pirs.slice(4,6))pir.stopId='waterfront';
+  const labels=t=>stopsFor(world,t).map(stop=>stop.topic);
+  assert.deepEqual(labels(9),['Red vessels']);
+  const topics=['Red vessels','Red air patrol','Commercial','Red air or sea','Shore close-up','Shore close-up',undefined];
+  assert.deepEqual(labels(60),topics);
+  world.assets.push({id:'hidden',name:'Unseen',side:'red',kind:'aircraft'});
+  assert.deepEqual(labels(60),topics);
+  world.assets.at(-1).kind='ship';
+  assert.deepEqual(labels(60),topics);
+  world.meta.fictional=false;
+  assert.deepEqual(labels(0),[undefined]);
+});
+
+
+test('reopening a requirement leads with its flight across launch, retask and rewind',context=>{
+  storage(context,()=>undefined);
+  const raw=game('camera-list');
+  assert.ok(assignDrone(raw,'b','isle',100));
+  assert.ok(assignDrone(raw,'a','bay',150));
+  assert.ok(assignDrone(raw,'b','bay',750));
+  const world=flightWorld(raw);
+  const before=structuredClone(world.assets);
+  const choices=(t,id)=>cameraFlights(world,t,id).map(({asset,status,assigned})=>
+    [asset.id,status?.pirId,assigned]);
+  assert.deepEqual(choices(120),[['b','isle',false],['a',undefined,false]]);
+  assert.deepEqual(choices(700,'isle'),[['b','isle',true],['a','bay',false]]);
+  assert.deepEqual(choices(750,'bay'),[['a','bay',true],['b','bay',true]]);
+  assert.ok(cameraFlights(world,750,'isle').every(row=>!row.assigned));
+  assert.deepEqual(choices(0,'bay'),[['a',undefined,false],['b',undefined,false]]);
+  assert.deepEqual(world.assets,before);
+});

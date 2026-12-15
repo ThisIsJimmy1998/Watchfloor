@@ -1,0 +1,283 @@
+.wf-camera {
+  --ink:#f7fcff; --accent:#a1f4e9; --line:#d5ecf449; --glass:#051420a8;
+  --mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
+  --pad:clamp(14px,2.7cqw,52px); --top:clamp(14px,3.6cqh,44px);
+  --size:clamp(42px,3.5cqw,54px);
+  position:absolute; inset:0; z-index:65; isolation:isolate; container:finder / size;
+  overflow:hidden; user-select:none; background:#06111a; color:var(--ink);
+  font:500 14px/1.3 Inter,"Helvetica Neue",Arial,sans-serif;
+  text-shadow:0 1px 6px #0008; outline:none; overscroll-behavior:contain;
+}
+.wf-camera * {box-sizing:border-box}
+.wf-camera [hidden] {display:none!important}
+.wf-camera :is(canvas,.cam-grid,.cam-shade,.cam-flash) {
+  position:absolute; inset:0; width:100%!important; height:100%!important; max-width:none;
+}
+.wf-camera canvas {display:block; touch-action:none}
+.wf-camera .can-pan {cursor:grab}
+.wf-camera .can-pan:active {cursor:grabbing}
+.wf-camera :is(.cam-grid,.cam-shade,.cam-flash,.cam-corners) {pointer-events:none}
+.wf-camera .cam-grid {
+  background:linear-gradient(90deg,#fff5 1px,transparent 1px) 0 0/33.33333% 100%,
+    linear-gradient(#fff5 1px,transparent 1px) 0 0/100% 33.33333%;
+}
+.wf-camera .cam-shade {
+  background:linear-gradient(180deg,#020b14e6,transparent 23%,transparent 70%,#020b14ef),
+    radial-gradient(ellipse at center,transparent 50%,#010c1959);
+}
+.wf-camera .cam-flash {opacity:0; background:white}
+.wf-camera .cam-corners {
+  position:absolute; inset:calc(var(--top) + var(--size) + 22px) var(--pad) calc(var(--top) + 106px);
+  display:grid; grid-template:1fr 1fr/1fr 1fr; place-items:start;
+}
+.wf-camera .cam-corners i {
+  width:24px; height:24px; border:solid #fff9; border-width:1.5px 0 0 1.5px;
+  filter:drop-shadow(0 1px 1px #07192580);
+}
+.wf-camera .cam-corners i:nth-child(even) {justify-self:end; scale:-1 1}
+.wf-camera .cam-corners i:nth-child(3) {align-self:end; scale:1 -1}
+.wf-camera .cam-corners i:last-child {align-self:end; scale:-1}
+.wf-camera button,.wf-camera .cam-glass {
+  display:flex; align-items:center; justify-content:center; flex-shrink:0;
+  color:inherit; background:none; border:0; border-radius:5px;
+}
+.wf-camera button {
+  gap:9px; padding:0; height:var(--size); min-width:var(--size); font:inherit;
+  cursor:pointer; white-space:nowrap; touch-action:manipulation;
+}
+.wf-camera .cam-glass,.wf-camera :is(.cam-tools,.cam-bar) button {
+  background:var(--glass); border:1px solid var(--line); backdrop-filter:blur(16px);
+}
+.wf-camera button:enabled:hover,.wf-camera button[aria-pressed=true] {background:#a1f4e930; color:var(--accent); border-color:var(--accent)}
+.wf-camera button:disabled {opacity:.48; cursor:default}
+.wf-camera :is(button,input):focus-visible {outline:2px solid var(--accent); outline-offset:3px}
+.wf-camera svg {display:block; flex-shrink:0}
+.wf-camera :is(.cam-bar,.cam-subject,.cam-tools,.cam-count,.cam-time,.cam-zoom,.cam-clock) {
+  position:absolute; display:flex; align-items:center;
+}
+.wf-camera .cam-bar {inset:var(--top) var(--pad) auto; gap:8px; padding-right:calc(3 * var(--size) + 215px)}
+.wf-camera .cam-bar button {padding:0 14px; font-size:13px}
+.wf-camera [data-action=source] {min-width:0; flex-shrink:1; gap:12px}
+.wf-camera [data-action=source] b {
+  font:600 12px/1 var(--mono); letter-spacing:.08em; color:var(--accent);
+  border-right:1px solid var(--line); padding-right:12px;
+}
+.wf-camera :is([data-action=source] span,.cam-subject strong) {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.wf-camera [data-action=source] svg {width:16px}
+.wf-camera [data-action=source] span[data-flight] {text-align:left}
+.wf-camera [data-action=source] span[data-flight]::after {
+  content:attr(data-flight);display:block;color:#b9dbe8;
+  font:500 10px/1.3 var(--mono);text-overflow:ellipsis;overflow:hidden
+}
+.wf-camera [data-action=mode] {color:var(--accent); font-size:12px}
+.wf-camera .cam-clock {right:calc(3 * var(--size) + 78px); align-items:end; flex-direction:column; gap:4px}
+.wf-camera :is(.cam-clock,.cam-count,.cam-time,.cam-zoom) {font:500 clamp(12px,1cqw,16px)/1.1 var(--mono); white-space:nowrap}
+.wf-camera small {
+  font:600 10px/1.3 var(--mono); display:block; text-transform:uppercase;
+  color:var(--accent); letter-spacing:.16em;
+}
+.wf-camera .cam-clock small {color:#ffd196}
+.wf-camera .cam-clock small::before {
+  display:inline-block; content:''; width:6px; height:6px; border-radius:50%;
+  margin:0 8px 1px 0; background:currentColor; box-shadow:0 0 8px currentColor;
+}
+.wf-camera.is-playing .cam-clock small {color:var(--accent)}
+.wf-camera .cam-countdown {
+  position:absolute; top:calc(var(--top) + var(--size) + 14px); left:50%; transform:translateX(-50%);
+  display:flex; align-items:center; gap:12px; padding:8px 13px; pointer-events:none;
+  background:#171513e6; border:1px solid #ffc16d85; border-radius:5px; color:#ffcd88;
+  font:600 clamp(11px,1cqw,14px)/1 var(--mono); letter-spacing:.09em; white-space:nowrap;
+}
+.wf-camera .cam-countdown strong {
+  color:#ffe1ad; font-size:1.55em; font-weight:600; font-variant-numeric:tabular-nums; letter-spacing:.03em;
+}
+.wf-camera .cam-time {right:var(--pad); top:var(--top)}
+.wf-camera .cam-time span {width:62px; border-left:1px solid var(--line); text-align:center; font-size:12px; color:var(--accent)}
+.wf-camera [data-action=toggle] svg {stroke-width:2.5px}
+.wf-camera .cam-zoom {
+  right:var(--pad); top:49%; transform:translateY(-50%); padding:2px;
+  flex-direction:column; border-radius:26px; font-size:13px;
+}
+.wf-camera .cam-zoom button {border-radius:50%}
+.wf-camera .cam-zoom span {padding-top:6px; color:var(--accent)}
+.wf-camera .cam-scale {
+  width:var(--size); height:clamp(72px,14cqh,170px); position:relative; margin:5px 0;
+  background:repeating-linear-gradient(to top,#ebf6faa3 0 1px,transparent 1px 10%) center/11px 100% no-repeat;
+}
+.wf-camera .cam-scale::before {
+  content:''; position:absolute; left:21%; right:21%; height:3px; bottom:var(--level); transform:translateY(50%);
+  background:var(--accent); box-shadow:0 0 9px #a1f4e948;
+}
+.wf-camera .cam-scale input {
+  writing-mode:vertical-lr; direction:rtl; position:absolute; inset:0;
+  opacity:0; width:100%; height:100%; margin:0; cursor:ns-resize;
+}
+.wf-camera .cam-scale:focus-within {outline:2px solid var(--accent)}
+.wf-camera .cam-subject {
+  left:var(--pad); bottom:calc(var(--top) + 14px); gap:17px; max-width:calc(50% - var(--pad) - 148px);
+}
+.wf-camera .cam-subject div:last-child {min-width:0}
+.wf-camera .cam-subject strong {
+  display:block; margin-top:4px; font-size:clamp(20px,1.85cqw,34px); line-height:1.1;
+  letter-spacing:-.025em; font-weight:450;
+}
+.wf-camera .cam-tools {left:50%; transform:translateX(-50%); bottom:var(--top); gap:24px}
+.wf-camera .cam-tools button {border-radius:50%}
+.wf-camera .cam-tools [data-action=shutter] {
+  width:78px; height:78px; padding:5px; background:#07131c33;
+  border:2px solid var(--ink); box-shadow:0 2px 15px #01101a73;
+}
+.wf-camera [data-action=shutter] i {width:100%; height:100%; background:var(--ink); border-radius:50%; transition:transform .14s}
+.wf-camera [data-action=shutter]:enabled:hover i {background:var(--accent)}
+.wf-camera [data-action=shutter]:active i {transform:scale(.86)}
+.wf-camera [data-action=shutter]:disabled {opacity:.75; border-style:dashed}
+.wf-camera [data-action=shutter]:disabled i {opacity:.44}
+.wf-camera .cam-hint {
+  position:absolute; bottom:calc(100% + 13px); left:50%; transform:translateX(-50%); text-align:center;
+  white-space:nowrap; font-size:13px; color:#f1fcff; text-shadow:0 1px 4px #000,0 1px 12px #000;
+}
+.wf-camera .cam-count {right:var(--pad); bottom:calc(var(--top) + 29px); gap:12px}
+.wf-camera .cam-count svg {color:var(--accent)}
+.wf-camera.is-waiting {
+  background:repeating-radial-gradient(ellipse 78% 74% at 50% 45%,transparent 0 calc(5% - 1px),#d3f6ff0a calc(5% - 1px) 5%),
+    radial-gradient(ellipse at 50% 46%,#163c49,#081e2e 56%,#05101a);
+}
+.wf-camera.is-waiting :is(canvas,.cam-grid,.cam-tools,.cam-subject,.cam-zoom) {display:none}
+.wf-camera.is-waiting .cam-corners {bottom:calc(var(--top) + 70px)}
+.wf-camera .cam-empty {
+  position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+  display:grid; justify-items:center; width:90%; text-align:center;
+}
+.wf-camera .cam-empty>svg {width:52px; height:52px; stroke-width:.75; color:var(--accent)}
+.wf-camera .cam-empty h2 {font-size:clamp(24px,3cqw,48px); letter-spacing:-.035em; font-weight:400; margin:18px 0 8px}
+.wf-camera .cam-empty p {margin:0; color:#c0d9df}
+.wf-camera [data-action=advance] {background:var(--accent); color:#07212a; padding:0 20px; font-weight:600; margin-top:24px}
+.wf-camera [data-action=advance]:enabled:hover {background:#ecfffd; color:#07191e}
+@container finder (max-width:860px) {
+  .wf-camera .cam-bar {padding-right:0}
+  .wf-camera .cam-clock {position:static; margin-left:auto}
+  .wf-camera .cam-time {top:auto; bottom:calc(var(--top) + 17px)}
+  .wf-camera .cam-count {top:calc(var(--top) + 62px); bottom:auto; font-size:12px}
+  .wf-camera .cam-corners {top:calc(var(--top) + 90px)}
+  .wf-camera .cam-subject {gap:10px; max-width:calc(50% - var(--pad) - 123px)}
+  .wf-camera .cam-tools {gap:14px}
+}
+@container finder (max-width:720px) {
+  .wf-camera .cam-bar {gap:5px; padding-right:0}
+  .wf-camera .cam-countdown {left:var(--pad); transform:none}
+  .wf-camera .cam-bar button {padding:0 9px}
+  .wf-camera [data-action=exit] span {display:none}
+  .wf-camera [data-action=source] {gap:7px}
+  .wf-camera [data-action=source] b {padding-right:7px}
+  .wf-camera .cam-corners {display:none}
+  .wf-camera .cam-subject {bottom:calc(var(--top) + 110px); gap:14px}
+  .wf-camera .cam-zoom {top:44%}
+  .wf-camera .cam-count {bottom:calc(var(--top) + 123px); top:auto}
+  .wf-camera .cam-subject {max-width:calc(100% - 2 * var(--pad) - 115px)}
+  .wf-camera .cam-tools {bottom:var(--top)}
+  .wf-camera .cam-time {bottom:auto; top:calc(var(--top) + 51px); right:var(--pad)}
+  .wf-camera .cam-hint {bottom:calc(100% + 5px); font-size:12px}
+  .wf-camera .cam-shade {background:linear-gradient(#020b14df,transparent 32%,transparent 60%,#020b14ed)}
+}
+@container finder (max-width:520px) {
+  .wf-camera .cam-clock {position:absolute; top:53px; left:0; align-items:start}
+  .wf-camera .cam-countdown {top:calc(var(--top) + 103px)}
+  .wf-camera .cam-bar [data-action=source] {flex:1; justify-content:flex-start}
+  .wf-camera [data-action=source] svg {margin-left:auto}
+  .wf-camera .cam-subject {max-width:calc(100% - 2 * var(--pad))}
+  .wf-camera .cam-count {bottom:calc(var(--top) + 165px); left:var(--pad); gap:7px}
+  .wf-camera .cam-count svg {width:16px}
+  .wf-camera .cam-zoom {top:43%}
+}
+@container finder (max-height:620px) {
+  .wf-camera .cam-scale {height:48px}
+  .wf-camera .cam-tools [data-action=shutter] {width:64px; height:64px}
+  .wf-camera .cam-corners {display:none}
+  .wf-camera .cam-empty>svg {display:none}
+}
+@container finder (max-height:500px) {
+  .wf-camera .cam-scale {display:none}
+  .wf-camera .cam-time {top:calc(var(--top) + 48px); bottom:auto}
+  .wf-camera .cam-count {display:none}
+  .wf-camera .cam-subject {bottom:var(--top); max-width:calc(50% - 120px)}
+  .wf-camera .cam-subject strong {font-size:15px}
+  .wf-camera .cam-zoom {top:54%}
+  .wf-camera .cam-empty {top:62%}
+}
+@media (max-height:570px) {
+  .wf-camera {position:fixed}
+}
+@media (prefers-reduced-motion:reduce) {
+  .wf-camera button,.wf-camera [data-action=shutter] i {transition:none}
+}
+.wf-camera[data-effect=loss],.wf-camera[data-effect=hold]{
+  background:repeating-linear-gradient(0deg,#52687e2b 0 1px,transparent 1px 4px),radial-gradient(ellipse at 54% 35%,#334758,#101821 65%,#02070c)
+}
+.wf-camera[data-effect=glare]{
+  background:radial-gradient(ellipse at 51% 38%,#fffff2,#deeedf 13%,#f5bb80 29%,#796566 51%,#253547 78%,#09111d)
+}
+.wf-camera[data-effect]:not([data-effect=""]) .cam-empty{
+  padding:18px;background:#041625de;border:1px solid #cfeefb44;border-radius:8px;box-shadow:0 12px 64px #1116
+}
+
+/* The wide lens shares the same source, mode and clock as the close view. */
+.wf-camera .cam-condition {
+  position:absolute; top:calc(var(--top) + var(--size) + 10px); left:var(--pad);
+  padding:5px 8px; background:#06131bbd; border-radius:3px;
+  font:500 11px/1.25 var(--mono); color:#d0e5ed; pointer-events:none;
+}
+.wf-camera .cam-condition:empty {display:none}
+.wf-camera .cam-subject [data-action=find] {
+  border:1px solid var(--line); background:var(--glass); padding:0 10px; color:var(--accent)
+}
+.wf-camera .cam-subject:has([data-action=find]:not([hidden])) .cam-glass {display:none}
+.wf-camera .cam-subject div:nth-child(2) {min-width:0}
+.wf-camera.is-wide [data-action=earth] {border-color:var(--accent);color:var(--accent)}
+.wf-camera.is-wide [data-action=shutter] i {background:var(--accent)}
+@container finder (max-width:960px) {
+  .wf-camera [data-action=earth] span {display:none}
+  .wf-camera .cam-bar [data-action=earth] {padding:0}
+  .wf-camera:has(.cam-countdown:not([hidden])) .cam-condition {top:calc(var(--top) + var(--size) + 56px)}
+}
+@container finder (max-width:520px) {
+  .wf-camera .cam-condition {top:calc(var(--top) + 102px);max-width:calc(100% - 85px)}
+  .wf-camera:has(.cam-countdown:not([hidden])) .cam-condition {top:calc(var(--top) + 147px)}
+  .wf-camera [data-action=source] span {font-size:11px}
+  .wf-camera .cam-bar [data-action=mode] {font-size:11px}
+}
+@container finder (max-height:500px) {
+  .wf-camera .cam-condition {display:none}
+}
+.wf-camera .cam-assignment {
+  position:absolute;bottom:calc(var(--top) + 84px);left:var(--pad);
+  font:500 12px/1.35 var(--mono);background:#06131bcc;color:#bff4ed;padding:5px 8px;border-radius:3px;
+  pointer-events:none;max-width:calc(50% - 150px);
+}
+.wf-camera .cam-requirement {
+  margin-top:2px;color:#edf6fc;font:500 12px/1.35 Inter,"Helvetica Neue",Arial,sans-serif;
+  text-wrap:balance;
+}
+.wf-camera .cam-requirement[data-mismatch=true] {color:#ffd196}
+@container finder (max-width:1060px) {
+  .wf-camera [data-action=assign] span {display:none}
+  .wf-camera .cam-bar [data-action=assign] {padding:0}
+}
+@container finder (max-width:720px) {
+  .wf-camera .cam-assignment {bottom:calc(var(--top) + 176px);max-width:calc(100% - 100px)}
+  .wf-camera .cam-count {display:none}
+}
+@container finder (max-width:480px) {
+  .wf-camera .cam-bar button {min-width:36px}
+  .wf-camera .cam-bar [data-action=mode] {font-size:0;padding:0 4px;gap:0}
+  .wf-camera .cam-bar [data-action=mode]::after {content:'⇄ ' attr(data-filter);font-size:11px}
+  .wf-camera [data-action=source] b {padding-right:4px;font-size:10px}
+  .wf-camera [data-action=source] {gap:4px;padding:0 6px}
+  .wf-camera [data-action=source] svg {display:none}
+}
+@container finder (max-height:500px) {
+  .wf-camera .cam-assignment {bottom:calc(var(--top) + 96px)}
+  .wf-camera .cam-flight {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+@container finder (max-height:360px) {
+  .wf-camera .cam-requirement[data-mismatch=false] {display:none}
+}

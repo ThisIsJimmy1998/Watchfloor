@@ -1,0 +1,168 @@
+// Only run on trusted local builds. Node's VM executes the actual inline scripts.
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { extname } from 'node:path';
+import vm from 'node:vm';
+
+const file = process.argv[2];
+assert(file, 'Usage: node scripts/verify-standalone.mjs <standalone.html>');
+const html = readFileSync(file, 'utf8');
+const web = new URL('../watchfloor/web/', import.meta.url);
+const read = path => readFileSync(new URL(path, web), 'utf8').replace(/\r\n?/g, '\n');
+const inline = path => read(path).replace(/<\/(?=script)/gi, '<\\/');
+function checkAssignment(source, prefix, suffix) {
+  assert(source.startsWith(prefix) && source.endsWith(suffix), `Incorrect inline script for ${prefix}`);
+  // Only the JSON payload may vary between generated builds.
+  JSON.parse(source.slice(prefix.length, -suffix.length));
+}
+const scripts = [];
+// Match the classic inline scripts emitted by standalone.py in document order.
+const markup = html.replace(/<script>([\s\S]*?)<\/script>/gi, (_, source) => {
+  if (scripts.length === 0) assert(source === inline('geo.js'), 'Incorrect embedded geography');
+  if (scripts.length === 1) checkAssignment(source, 'window.CA_EMBEDDED=', ';');
+  if (scripts.length === 2) {
+    const game = inline('continuous.js').replaceAll(
+      '/*! For license information please see continuous.js.LEGAL.txt */',
+      '/*! See #credits for license information. */');
+    assert(source === game, 'Embedded game differs from the web build');
+  }
+  if (scripts.length === 3) {
+    checkAssignment(source, 'const exercise=', ';\n' + inline('../../frontend/offline.js'));
+  }
+  scripts.push(new vm.Script(source, {
+    filename: `${file}:script-${scripts.length + 1}`, displayErrors: false,
+  }));
+  return '';
+});
+assert.equal(scripts.length, 4, 'Expected geography, images, app and startup scripts');
+const icon = readFileSync(new URL('logo_mark.svg', web), 'base64');
+const favicon = `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,${icon}">`;
+assert(markup.includes(favicon), 'Missing or damaged embedded favicon');
+assert(!/<(?:script|link|base|object|embed|iframe)\b|\b(?:src|srcset|poster)\s*=|\bhref\s*=(?!\s*["']#)/i.test(markup.replace(favicon, '')),
+  'Standalone markup references an external resource');
+const credits = markup.match(/<section id="credits"[^>]*>[\s\S]*?<pre>([\s\S]*?)<\/pre>/)?.[1];
+for (const source of ['continuous.js.LEGAL.txt', '../../node_modules/three/LICENSE', 'assets/ATTRIBUTION.md']) {
+  const notice = read(source)
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  assert(notice.trim() && credits?.includes(notice), `Missing credits from ${source}`);
+}
+assert(markup.includes('id="root"'), 'Missing app container');
+const sheets = [...markup.matchAll(/<style>([\s\S]*?)<\/style>/gi)].map(([, textContent]) => ({ textContent }));
+const css = sheets.map(sheet => sheet.textContent).join('\n');
+assert(!/@import\b|url\((?!\s*["']?(?:data:|#))/i.test(markup.replace(credits, '')), 'CSS references an external resource');
+const cssFiles = new Set([...css.matchAll(/var\((--file-[\w-]+)\)/g)].map(match => match[1]));
+assert(cssFiles.size, 'Expected embedded image references in CSS');
+
+function boot(localStorage) {
+  const root = {};
+  const styles = new Map();
+  const blobs = new Map();
+  const context = vm.createContext({
+    localStorage, Blob, atob,
+    URL: class extends URL {
+      static createObjectURL(blob) {
+        const url = `blob:mock-${blobs.size}`;
+        blobs.set(`url("${url}")`, blob);
+        return url;
+      }
+    },
+    document: {
+      querySelectorAll: selector => selector === 'style' ? sheets : [],
+      getElementById: id => id === 'root' ? root : null,
+      documentElement: { style: { setProperty: (key, value) => styles.set(key, value) } },
+    },
+  });
+  context.window = context;
+  for (const script of scripts.slice(0, -1)) script.runInContext(context, { displayErrors: false });
+  assert(context.CA_GEO?.land50?.length && context.CA_GEO.coast110?.length, 'Missing geography');
+  const view = context.CA.views.continuous;
+  assert.equal(typeof view.render, 'function', 'App did not register a renderer');
+
+  // Capture the bootstrap handoff without creating a WebGL context.
+  const renders = [];
+  view.render = (element, world, bridge) => {
+    assert.equal(element, root);
+    assert.equal(bridge.local, true);
+    renders.push({ world, bridge });
+  };
+  scripts.at(-1).runInContext(context, { displayErrors: false });
+  assert.equal(renders.length, 1, 'Startup should render once');
+  return { renders, styles, blobs, assets: context.CA_EMBEDDED };
+}
+
+const records = new Map();
+const storage = {
+  getItem: key => records.get(key) ?? null,
+  setItem: (key, value) => records.set(key, value),
+};
+const { renders, styles, blobs, assets } = boot(storage);
+const directory = new URL('assets/', web);
+const types = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.svg': 'svg+xml', '.webp': 'webp', '.avif': 'avif' };
+const images = readdirSync(directory, { withFileTypes: true })
+  .filter(entry => entry.isFile() && entry.name !== 'ship.png' && types[extname(entry.name).toLowerCase()]).map(entry => entry.name);
+const narration = ['watch-director.wav','flight-lead.wav','meteorologist.wav'];
+assert.deepEqual(Object.keys(assets).sort(), [...images,...narration].sort(), 'Unexpected embedded asset inventory');
+for (const name of narration) {
+  const wave = readFileSync(new URL(name, directory));
+  assert.equal(wave.toString('ascii',0,4),'RIFF');
+  assert.equal(wave.toString('ascii',8,12),'WAVE');
+  assert(wave.length > 48000 && assets[name] === 'data:audio/wav;base64,'+wave.toString('base64'),
+    'Missing or incorrect recording '+name);
+}
+assert.deepEqual(new Set(styles.keys()), cssFiles, 'Incorrect CSS background bindings');
+assert.equal(blobs.size, cssFiles.size, 'Expected one object URL per CSS background');
+for (const name of images) {
+  const mime = types[extname(name).toLowerCase()];
+  const bytes = readFileSync(new URL(name, directory));
+  assert(bytes.length && assets[name] === `data:image/${mime};base64,${bytes.toString('base64')}`,
+    `Incorrect embedded image: ${name}`);
+  const variable = '--file-' + name.replaceAll('.', '-');
+  if (cssFiles.has(variable)) {
+    const blob = blobs.get(styles.get(variable));
+    assert(blob?.type === `image/${mime}` && bytes.equals(Buffer.from(await blob.arrayBuffer())),
+      `Missing or incorrect CSS image: ${name}`);
+  }
+}
+for (const name of ['earth-day.jpg', 'earth-night.jpg', 'earth-clouds.png']) {
+  assert(assets[name], `Missing globe texture: ${name}`);
+}
+
+const checkpoint = { type: 'checkpoint', t: 120, high_water: 300, rate: 2, playing: true };
+const initial = renders[0];
+const blue = initial.world.assets.filter(record => record.side === 'blue');
+assert.deepEqual(Array.from(blue, record => record.name),
+  ['Blue 01', 'Blue 02', 'Blue 03', 'Blue 04', 'Blue 05'], 'Unexpected Blue display records');
+assert.match(initial.world.id, /^.+\.offline\.0$/);
+initial.bridge.setValue({ type: 'continuous_briefed' });
+initial.bridge.setValue(checkpoint);
+const saveKey = 'watchfloor.offline.v1.' + initial.world.id.replace(/\.offline\.0$/, '');
+assert(records.has(saveKey), 'Expected a per-exercise save');
+initial.bridge.setValue({ type: 'checkpoint', t: -1, high_water: 10, rate: 0, playing: 'no' });
+const resumed = boot(storage).renders;
+assert.equal(resumed[0].world.id, initial.world.id);
+const meta = resumed[0].world.meta;
+assert.equal(meta.briefed, true);
+assert.equal(meta.playback_time, checkpoint.t);
+assert.equal(meta.playback_high_water, checkpoint.high_water);
+assert.equal(meta.playback_rate, checkpoint.rate);
+assert.equal(meta.playback_playing, checkpoint.playing);
+
+function checkReset(history) {
+  history[0].bridge.setValue({ type: 'reset' });
+  assert.equal(history.length, 2, 'Reset should render once more');
+  const { world } = history[1];
+  assert.equal(world.id, initial.world.id.replace(/0$/, '1'));
+  assert.equal(world.meta.run, 1);
+  assert.equal(world.meta.briefed, undefined);
+  assert.equal(world.meta.playback_time, undefined);
+}
+checkReset(resumed);
+resumed[0].bridge.setValue(checkpoint);
+assert.deepEqual(JSON.parse(records.get(saveKey)), { run: 1 }, 'Stale callback changed the new run');
+assert.equal(boot(storage).renders[0].world.id, resumed[1].world.id, 'Reset did not persist');
+records.set(saveKey, '{');
+assert.equal(boot(storage).renders[0].world.id, initial.world.id, 'Damaged save prevented startup');
+const unavailable = boot().renders;
+unavailable[0].bridge.setValue(checkpoint);
+checkReset(unavailable);
+console.log(`Verified ${scripts.length} scripts, ${images.length} images, ${narration.length} voice lines, ${cssFiles.size} backgrounds, favicon, credits, ${blue.length} Blue records, startup, checkpoint and reset.`);

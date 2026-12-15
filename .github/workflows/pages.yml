@@ -1,0 +1,59 @@
+name: Publish Watchfloor to GitHub Pages
+
+on:
+  push:
+    branches: [codex/watchfloor-continuous-world]
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/codex/watchfloor-continuous-world'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: npm ci
+      - run: npm test
+      - run: python -m pip install -r requirements.txt
+      - name: Build standalone edition
+        run: |
+          npm run build
+          python scripts/standalone.py _site/index.html
+          test -s _site/index.html
+          cp watchfloor/web/continuous.js.LEGAL.txt watchfloor/web/assets/ATTRIBUTION.md _site/
+      - name: Verify the published game, individual assignments and full campaign
+        run: |
+          node scripts/verify-standalone.mjs _site/index.html
+          node scripts/verify-photo-game.mjs _site/index.html
+          node scripts/verify-photo-game.mjs --campaign _site/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

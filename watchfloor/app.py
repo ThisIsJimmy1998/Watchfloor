@@ -71,8 +71,14 @@ def logo(width: str = "min(560px, 100%)", center: bool = True):
         st.title("Watchfloor")
         st.caption(TAGLINE)
 
-st.markdown(f"<div style='background:#1b5e20;color:white;text-align:center;padding:4px;font-weight:600;"
-            f"border-radius:4px'>{LABEL}</div>" + ui.MOTION_CSS, unsafe_allow_html=True)
+config.ensure_loaded()
+_continuous_mode = (st.query_params.get("mode", os.environ.get("WATCHFLOOR_EXPERIENCE", "continuous")) != "trainer"
+                    and not st.query_params.get("s"))
+# The continuous scene carries its own fictional-exercise label in the header.
+# Retain the original banner for the classic trainer without duplicating it.
+_banner = (f"<div style='background:#1b5e20;color:white;text-align:center;padding:4px;font-weight:600;"
+           f"border-radius:4px'>{LABEL}</div>") if not _continuous_mode else ""
+st.markdown(_banner + ui.MOTION_CSS, unsafe_allow_html=True)
 
 # The page helper and the per-screen style sit here on every run, in a box that takes no room (see uikit.MOTION_CSS):
 # an element that came and went lower down would shift, and so rebuild, everything after it.
@@ -141,6 +147,12 @@ if _PASS and not st.session_state.get("authed"):
             st.error("Wrong passcode.")
     st.stop()
 
+
+# Continuous operations is the default. Explicit trainer links and saved legacy
+# session URLs keep their original workflow, gates and model integrations.
+if _continuous_mode:
+    from watchfloor.continuous_app import run as run_continuous
+    run_continuous()
 
 BYOK = {   # provider -> (base URL, suggested model)
     "Anthropic": ("https://api.anthropic.com/v1", "claude-sonnet-5-5"),
@@ -317,6 +329,7 @@ def resume_session(code: str):
 if "sess" not in st.session_state and st.query_params.get("s"):
     if not resume_session(st.query_params["s"]):
         del st.query_params["s"]
+        st.query_params["mode"] = "trainer"
 
 def saved_runs() -> list[dict]:
     """Every saved exercise, newest first, with a label a person can recognise."""
@@ -383,6 +396,12 @@ def setup_options(where):
 
 in_exercise = "sess" in st.session_state
 with st.sidebar:
+    if st.button("Open continuous operations", key="trainer_to_continuous", width="stretch"):
+        st.query_params["mode"] = "continuous"
+        st.query_params.pop("s", None)
+        if st.session_state.get("continuous_sid"):
+            st.query_params["live"] = st.session_state.continuous_sid
+        st.rerun()
     _mark = viz.logo_img("logo_mark.svg", "54px", "")
     if _mark:
         st.markdown(f"<div style='display:flex;align-items:center;gap:10px;margin:-6px 0 8px'>{_mark}"

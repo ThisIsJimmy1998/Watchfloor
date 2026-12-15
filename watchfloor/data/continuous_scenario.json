@@ -1,0 +1,693 @@
+{
+  "id": "CORAL-HORIZON",
+  "version": "1.0",
+  "duration": 86400,
+  "classification": "UNCLASSIFIED // FICTIONAL EXERCISE",
+  "theatre": "South China Sea",
+  "hubs": {
+    "NORTH": {
+      "name": "North transfer station",
+      "lat": 18.45,
+      "lon": 111.65
+    },
+    "CENTRAL": {
+      "name": "Central transfer station",
+      "lat": 16.25,
+      "lon": 114.3
+    },
+    "EAST": {
+      "name": "East transfer station",
+      "lat": 18.8,
+      "lon": 118.3
+    },
+    "SOUTH": {
+      "name": "South transfer station",
+      "lat": 10.8,
+      "lon": 114.8
+    },
+    "SOUTH_EAST": {
+      "name": "Southeast transfer station",
+      "lat": 12.6,
+      "lon": 117.1
+    },
+    "AIR_NORTH": {
+      "name": "Fictional northern air staging site",
+      "lat": 19.44,
+      "lon": 110.48
+    },
+    "AIR_EAST": {
+      "name": "Fictional eastern air staging site",
+      "lat": 16.5,
+      "lon": 120.5
+    }
+  },
+  "fleet": [
+    {
+      "prefix": "R-SURF",
+      "name": "Cinder",
+      "photo_group": {"members": [1, 5], "name": "Onyx", "role": "Onyx destroyer", "cargo": "crew supplies"},
+      "count": 6,
+      "kind": "ship",
+      "role": "surface survey vessel",
+      "side": "red",
+      "speed_kmh": 30,
+      "max_speed_kmh": 39,
+      "alt": 0,
+      "circuit": [
+        "NORTH",
+        "CENTRAL",
+        "EAST"
+      ],
+      "cargo": "survey equipment",
+      "hold_seconds": 900
+    },
+    {
+      "prefix": "R-SOUTH",
+      "name": "Ember",
+      "photo_group": {"members": [1, 4], "name": "Ember", "role": "Ember frigate", "cargo": "crew supplies"},
+      "count": 4,
+      "kind": "ship",
+      "role": "regional support vessel",
+      "side": "red",
+      "speed_kmh": 28,
+      "max_speed_kmh": 36,
+      "alt": 0,
+      "circuit": [
+        "SOUTH",
+        "SOUTH_EAST",
+        "CENTRAL"
+      ],
+      "cargo": "maintenance stores",
+      "hold_seconds": 1200
+    },
+    {
+      "prefix": "R-CARGO",
+      "name": "Atlas",
+      "count": 5,
+      "kind": "transport",
+      "role": "material transport",
+      "side": "red",
+      "speed_kmh": 25,
+      "max_speed_kmh": 32,
+      "alt": 0,
+      "circuit": [
+        "NORTH",
+        "CENTRAL",
+        "SOUTH"
+      ],
+      "cargo": "containerized engineering material",
+      "hold_seconds": 1800
+    },
+    {
+      "prefix": "R-LOG",
+      "name": "Foundry",
+      "count": 3,
+      "kind": "logistics",
+      "role": "floating transfer vessel",
+      "side": "red",
+      "speed_kmh": 19,
+      "max_speed_kmh": 27,
+      "alt": 0,
+      "circuit": [
+        "CENTRAL",
+        "SOUTH_EAST",
+        "SOUTH"
+      ],
+      "cargo": "fuel and repair supplies",
+      "hold_seconds": 2400
+    },
+    {
+      "prefix": "R-AIR",
+      "name": "Kestrel",
+      "count": 3,
+      "kind": "aircraft",
+      "role": "Kestrel fighter",
+      "description": "Fictional Red fighter in the Kestrel group.",
+      "side": "red",
+      "speed_kmh": 540,
+      "max_speed_kmh": 620,
+      "alt": 8.2,
+      "circuit": [
+        "AIR_NORTH",
+        "CENTRAL",
+        "SOUTH_EAST"
+      ],
+      "cargo": "",
+      "hold_seconds": 600,
+      "recovery_seconds": 5400
+    },
+    {
+      "prefix": "R-PATROL",
+      "name": "Morrow",
+      "count": 2,
+      "kind": "aircraft",
+      "role": "Morrow fighter",
+      "description": "Fictional Red fighter in the Morrow group.",
+      "side": "red",
+      "speed_kmh": 410,
+      "max_speed_kmh": 490,
+      "alt": 6.3,
+      "circuit": [
+        "AIR_NORTH",
+        "EAST",
+        "CENTRAL"
+      ],
+      "cargo": "",
+      "hold_seconds": 600,
+      "recovery_seconds": 3600
+    },
+    {
+      "prefix": "N-FERRY",
+      "name": "Lantern",
+      "count": 4,
+      "kind": "ship",
+      "role": "civilian regional ferry",
+      "side": "neutral",
+      "speed_kmh": 33,
+      "max_speed_kmh": 40,
+      "alt": 0,
+      "circuit": [
+        "SOUTH_EAST",
+        "CENTRAL",
+        "EAST"
+      ],
+      "cargo": "civilian passengers",
+      "hold_seconds": 1200
+    },
+    {
+      "prefix": "N-FREIGHT",
+      "name": "Meridian",
+      "count": 4,
+      "kind": "transport",
+      "role": "civilian merchant vessel",
+      "side": "neutral",
+      "speed_kmh": 28,
+      "max_speed_kmh": 35,
+      "alt": 0,
+      "circuit": [
+        "EAST",
+        "CENTRAL",
+        "SOUTH"
+      ],
+      "cargo": "commercial mixed freight",
+      "hold_seconds": 1500
+    },
+    {
+      "prefix": "B-EO",
+      "name": "Blue",
+      "count": 3,
+      "kind": "aircraft",
+      "role": "fictional long-endurance imaging aircraft",
+      "side": "blue",
+      "speed_kmh": 315,
+      "max_speed_kmh": 365,
+      "alt": 12.5,
+      "circuit": [
+        "EAST",
+        "CENTRAL",
+        "SOUTH_EAST",
+        "SOUTH"
+      ],
+      "cargo": "electro-optical sensor",
+      "hold_seconds": 0,
+      "sensor": "EO",
+      "sensor_range_km": 230
+    },
+    {
+      "prefix": "B-SAR",
+      "name": "Blue",
+      "count": 1,
+      "kind": "aircraft",
+      "role": "fictional long-endurance radar aircraft",
+      "side": "blue",
+      "speed_kmh": 575,
+      "max_speed_kmh": 640,
+      "alt": 16.5,
+      "circuit": [
+        "NORTH",
+        "CENTRAL",
+        "SOUTH",
+        "SOUTH_EAST",
+        "EAST"
+      ],
+      "cargo": "imaging radar",
+      "hold_seconds": 0,
+      "sensor": "SAR",
+      "sensor_range_km": 360
+    },
+    {
+      "prefix": "B-RF",
+      "name": "Blue",
+      "count": 1,
+      "kind": "aircraft",
+      "role": "fictional long-endurance radio survey aircraft",
+      "side": "blue",
+      "speed_kmh": 490,
+      "max_speed_kmh": 550,
+      "alt": 14,
+      "circuit": [
+        "CENTRAL",
+        "EAST",
+        "SOUTH_EAST",
+        "SOUTH"
+      ],
+      "cargo": "passive radio survey sensor",
+      "hold_seconds": 0,
+      "sensor": "RF",
+      "sensor_range_km": 400
+    }
+  ],
+  "weather": [
+    {
+      "id": "WX-01",
+      "name": "Northern monsoon cloud shield",
+      "lat": 18.1,
+      "lon": 112.0,
+      "radius_km": 270,
+      "intensity": 0.76,
+      "alt": 5.8,
+      "velocity_lon": 0.095,
+      "velocity_lat": -0.025
+    },
+    {
+      "id": "WX-02",
+      "name": "Central convective cells",
+      "lat": 14.6,
+      "lon": 114.9,
+      "radius_km": 190,
+      "intensity": 0.91,
+      "alt": 10.5,
+      "velocity_lon": 0.055,
+      "velocity_lat": 0.015
+    },
+    {
+      "id": "WX-03",
+      "name": "Eastern maritime haze",
+      "lat": 18.3,
+      "lon": 118.4,
+      "radius_km": 150,
+      "intensity": 0.42,
+      "alt": 2.2,
+      "velocity_lon": -0.045,
+      "velocity_lat": -0.03
+    },
+    {
+      "id": "WX-04",
+      "name": "Southern rain band",
+      "lat": 9.4,
+      "lon": 113.0,
+      "radius_km": 230,
+      "intensity": 0.64,
+      "alt": 6.8,
+      "velocity_lon": 0.07,
+      "velocity_lat": 0.04
+    }
+  ],
+  "pirs": [
+    {
+      "id": "PIR-01",
+      "title": "Northern departures",
+      "question": "Which fictional support vessels leave the northern transfer area, and when?",
+      "priority": 1,
+      "hub": "NORTH",
+      "issued": 0,
+      "deadline": 18000,
+      "category": "movement",
+      "assets": [
+        "R-SURF-01",
+        "R-CARGO-01"
+      ],
+      "preferred_sensor": "SAR"
+    },
+    {
+      "id": "PIR-02",
+      "title": "Material transfer",
+      "question": "Is engineering material arriving at the central floating transfer station?",
+      "priority": 1,
+      "hub": "CENTRAL",
+      "issued": 0,
+      "deadline": 28800,
+      "category": "logistics",
+      "assets": [
+        "R-CARGO-02",
+        "R-LOG-01"
+      ],
+      "preferred_sensor": "EO"
+    },
+    {
+      "id": "PIR-03",
+      "title": "Civilian separation",
+      "question": "Which eastern contacts are civilian ferries rather than exercise support vessels?",
+      "priority": 2,
+      "hub": "EAST",
+      "issued": 0,
+      "deadline": 25200,
+      "category": "civilian ambiguity",
+      "assets": [
+        "N-FERRY-03",
+        "R-SURF-03"
+      ],
+      "preferred_sensor": "EO"
+    },
+    {
+      "id": "PIR-04",
+      "title": "Weather corridor",
+      "question": "Where is the next usable optical collection interval across the central cloud field?",
+      "priority": 2,
+      "hub": "CENTRAL",
+      "issued": 3600,
+      "deadline": 21600,
+      "category": "weather",
+      "assets": [
+        "B-EO-01"
+      ],
+      "preferred_sensor": "EO"
+    },
+    {
+      "id": "PIR-05",
+      "title": "Red fighter patrols",
+      "question": "Photograph the air traffic on both shifts. Record a color frame before 06:00 UTC and another between 06:00 and 10:00 UTC.",
+      "priority": 2,
+      "hub": "NORTH",
+      "issued": 7200,
+      "deadline": 36000,
+      "category": "pattern of activity",
+      "assets": [
+        "R-AIR-01",
+        "R-AIR-02"
+      ],
+      "preferred_sensor": "RF"
+    },
+    {
+      "id": "PIR-06",
+      "title": "Southern identification",
+      "question": "What vessel classes are present at the southern transfer area?",
+      "priority": 1,
+      "hub": "SOUTH",
+      "issued": 10800,
+      "deadline": 39600,
+      "category": "identification",
+      "assets": [
+        "R-SOUTH-01",
+        "R-LOG-03"
+      ],
+      "preferred_sensor": "SAR"
+    },
+    {
+      "id": "PIR-07",
+      "title": "Cargo dwell",
+      "question": "How long do material transports remain at the central transfer area?",
+      "priority": 2,
+      "hub": "CENTRAL",
+      "issued": 18000,
+      "deadline": 50400,
+      "category": "logistics",
+      "assets": [
+        "R-CARGO-02",
+        "R-CARGO-05"
+      ],
+      "preferred_sensor": "EO"
+    },
+    {
+      "id": "PIR-08",
+      "title": "Distress verification",
+      "question": "Can the exercise distress report be associated with a civilian vessel?",
+      "priority": 2,
+      "hub": "SOUTH_EAST",
+      "issued": 25200,
+      "deadline": 43200,
+      "category": "humanitarian",
+      "assets": [
+        "N-FERRY-01",
+        "N-FREIGHT-03"
+      ],
+      "preferred_sensor": "RF"
+    },
+    {
+      "id": "PIR-09",
+      "title": "Track continuity",
+      "question": "Are the pre-outage and post-outage northern tracks the same vessels?",
+      "priority": 2,
+      "hub": "NORTH",
+      "issued": 32400,
+      "deadline": 57600,
+      "category": "track continuity",
+      "assets": [
+        "R-SURF-01",
+        "R-SURF-04"
+      ],
+      "preferred_sensor": "SAR"
+    },
+    {
+      "id": "PIR-10",
+      "title": "Repair activity",
+      "question": "Is the southeastern support vessel receiving material or conducting maintenance?",
+      "priority": 2,
+      "hub": "SOUTH_EAST",
+      "issued": 39600,
+      "deadline": 64800,
+      "category": "change detection",
+      "assets": [
+        "R-LOG-02",
+        "R-CARGO-03"
+      ],
+      "preferred_sensor": "EO"
+    },
+    {
+      "id": "PIR-11",
+      "title": "Evening visibility",
+      "question": "Which open requirements can still be answered after local sunset with the available sensor mix?",
+      "priority": 2,
+      "hub": "CENTRAL",
+      "issued": 46800,
+      "deadline": 72000,
+      "category": "weather",
+      "assets": [
+        "B-SAR-01",
+        "B-RF-01"
+      ],
+      "preferred_sensor": "SAR"
+    },
+    {
+      "id": "PIR-12",
+      "title": "Merchant ambiguity",
+      "question": "Can commercial freight be distinguished from the exercise material transport stream?",
+      "priority": 1,
+      "hub": "CENTRAL",
+      "issued": 50400,
+      "deadline": 79200,
+      "category": "civilian ambiguity",
+      "assets": [
+        "N-FREIGHT-02",
+        "R-CARGO-02"
+      ],
+      "preferred_sensor": "EO"
+    },
+    {
+      "id": "PIR-13",
+      "title": "Recovery confirmation",
+      "question": "Has southern logistics activity been reacquired after the scripted weather interruption?",
+      "priority": 2,
+      "hub": "SOUTH",
+      "issued": 57600,
+      "deadline": 82800,
+      "category": "recovery",
+      "assets": [
+        "R-SOUTH-01",
+        "R-LOG-03"
+      ],
+      "preferred_sensor": "SAR"
+    },
+    {
+      "id": "PIR-14",
+      "title": "Twenty-four-hour synthesis",
+      "question": "What movement and support pattern is supported by observations across the complete exercise?",
+      "priority": 2,
+      "hub": "CENTRAL",
+      "issued": 64800,
+      "deadline": 86400,
+      "category": "assessment",
+      "assets": [
+        "R-CARGO-01",
+        "R-AIR-01",
+        "R-SURF-01"
+      ],
+      "preferred_sensor": "SAR"
+    }
+  ],
+  "injects": [
+    {
+      "id": "WHITE-01",
+      "t": 5400,
+      "end": 14400,
+      "title": "Salt haze over the northern corridor",
+      "detail": "Synthetic marine haze reduces optical contrast around the northern transfer area. Radar collection remains available.",
+      "severity": "moderate",
+      "type": "sensor_quality",
+      "operation": "multiply",
+      "value": 0.55,
+      "sensor": "EO",
+      "hub": "NORTH",
+      "radius_km": 260,
+      "recovery": "Haze disperses; the optical contrast penalty expires."
+    },
+    {
+      "id": "WHITE-02",
+      "t": 14400,
+      "end": 20700,
+      "title": "Aster sensor calibration",
+      "detail": "The fictional electro-optical aircraft enters a scheduled calibration cycle. Its route continues but it cannot collect until calibration completes.",
+      "severity": "major",
+      "type": "availability",
+      "operation": "set",
+      "value": false,
+      "asset": "B-EO-01",
+      "recovery": "Calibration is complete; Aster can accept collections again."
+    },
+    {
+      "id": "WHITE-03",
+      "t": 21600,
+      "end": 31500,
+      "title": "Central receiver interference",
+      "detail": "A synthetic equipment fault raises noise in the central radio survey receiver. No real emitter characteristics are modelled.",
+      "severity": "moderate",
+      "type": "sensor_quality",
+      "operation": "multiply",
+      "value": 0.6,
+      "sensor": "RF",
+      "hub": "CENTRAL",
+      "radius_km": 230,
+      "recovery": "Receiver maintenance removes the radio quality penalty."
+    },
+    {
+      "id": "WHITE-04",
+      "t": 25200,
+      "end": 43200,
+      "title": "Civilian distress report",
+      "detail": "An exercise-only distress bulletin increases the urgency of identifying a civilian contact in the southeast.",
+      "severity": "major",
+      "type": "priority",
+      "operation": "set",
+      "value": 1,
+      "pir": "PIR-08",
+      "recovery": "The verification deadline closes; the temporary priority override expires."
+    },
+    {
+      "id": "WHITE-05",
+      "t": 32400,
+      "end": 37800,
+      "title": "Radar processing interruption",
+      "detail": "The radar aircraft's processing chain is unavailable for ninety exercise minutes. Northern track continuity becomes a separate requirement.",
+      "severity": "major",
+      "type": "availability",
+      "operation": "set",
+      "value": false,
+      "asset": "B-SAR-01",
+      "recovery": "The radar processing chain returns to service."
+    },
+    {
+      "id": "WHITE-06",
+      "t": 37800,
+      "end": 46800,
+      "title": "Post-outage association uncertainty",
+      "detail": "The northern radar outage leaves a temporary track association gap. New observations carry reduced confidence until the audit window closes.",
+      "severity": "moderate",
+      "type": "confidence",
+      "operation": "multiply",
+      "value": 0.72,
+      "pir": "PIR-09",
+      "dependencies": [
+        "WHITE-05"
+      ],
+      "recovery": "The scripted track association audit closes; the confidence penalty expires."
+    },
+    {
+      "id": "WHITE-07",
+      "t": 43200,
+      "end": 54000,
+      "title": "Southeastern convective burst",
+      "detail": "Heavy synthetic rain and cloud sharply reduce optical collection quality in the southeastern transfer area.",
+      "severity": "major",
+      "type": "sensor_quality",
+      "operation": "multiply",
+      "value": 0.25,
+      "sensor": "EO",
+      "hub": "SOUTH_EAST",
+      "radius_km": 240,
+      "recovery": "The convective burst passes; the additional optical penalty ends."
+    },
+    {
+      "id": "WHITE-08",
+      "t": 48600,
+      "end": 63000,
+      "title": "Revised merchant manifest",
+      "detail": "An exercise manifest correction introduces a temporary identity ambiguity for mixed freight. The uncertainty is explicit in collection confidence.",
+      "severity": "moderate",
+      "type": "confidence",
+      "operation": "multiply",
+      "value": 0.68,
+      "pir": "PIR-12",
+      "recovery": "Manifest reconciliation ends the temporary identity penalty."
+    },
+    {
+      "id": "WHITE-09",
+      "t": 57600,
+      "end": 66600,
+      "title": "Southern recovery takes priority",
+      "detail": "White Cell elevates confirmation of southern material flow after convective conditions complicate observation.",
+      "severity": "major",
+      "type": "priority",
+      "operation": "set",
+      "value": 1,
+      "pir": "PIR-13",
+      "dependencies": [
+        "WHITE-07"
+      ],
+      "recovery": "Recovery verification returns to its baseline priority."
+    },
+    {
+      "id": "WHITE-10",
+      "t": 64800,
+      "end": 70200,
+      "title": "Prism receiver cooling",
+      "detail": "The fictional radio survey aircraft suspends collection for a bounded cooling interval. Its flight track remains visible.",
+      "severity": "moderate",
+      "type": "availability",
+      "operation": "set",
+      "value": false,
+      "asset": "B-RF-01",
+      "recovery": "Receiver temperature normalizes; radio survey collection resumes."
+    },
+    {
+      "id": "WHITE-11",
+      "t": 72000,
+      "end": 79200,
+      "title": "Coastal rain clutter",
+      "detail": "A synthetic sea-clutter increase reduces radar quality in the northern corridor. This is an exercise quality factor, not a sensor performance claim.",
+      "severity": "moderate",
+      "type": "sensor_quality",
+      "operation": "multiply",
+      "value": 0.76,
+      "sensor": "SAR",
+      "hub": "NORTH",
+      "radius_km": 250,
+      "recovery": "The scripted clutter interval ends; baseline radar quality returns."
+    },
+    {
+      "id": "WHITE-12",
+      "t": 79200,
+      "end": 86400,
+      "title": "Final assessment window",
+      "detail": "White Cell makes the twenty-four-hour synthesis the final priority. Outstanding claims must retain their recorded confidence and collection provenance.",
+      "severity": "major",
+      "type": "priority",
+      "operation": "set",
+      "value": 1,
+      "pir": "PIR-14",
+      "dependencies": [
+        "WHITE-10"
+      ],
+      "recovery": "The twenty-four-hour exercise and final assessment window close."
+    }
+  ]
+}
