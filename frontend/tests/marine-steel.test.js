@@ -32,11 +32,15 @@ test('bridge reflections follow the dimmable sky fill without changing cabin lig
   assert.ok(hull.getObjectByName('Cabin lights').material.isMeshBasicMaterial);
 });
 
-test('the reflection band includes the original panes in both studio and gallery',()=>{
-  for(const photo of [false,true])for(const type of ['onyx','ember']){
-    const hull=buildHull(type,photo);
+test('the reflection band includes every bridge pane of the squadron and civilian fits',()=>{
+  for(const squadron of [false,true])for(const type of ['onyx','ember']){
+    const hull=buildHull(type,squadron);
     const {position,color}=hull.getObjectByName('Painted metal').geometry.attributes;
-    const sill=hull.userData.deckHeight+(type==='onyx'?.512:.389);
+    // Each fit reports its own band. The squadron bridges keep their original sills.
+    const {x,sill,base}=hull.userData.bridge;
+    if(squadron)assert.ok(Math.abs(sill-hull.userData.deckHeight-(type==='onyx'?.512:.389))<1e-9);
+    assert.ok(base>hull.userData.deckHeight && base<sill);
+    assert.deepEqual(compileMaterial(hull).uniforms.bridgeBand.value,{x,y:sill,z:base});
     const ink=new Color();
     let panes=0;
     for(let i=0;i<position.count;i++){
@@ -44,10 +48,11 @@ test('the reflection band includes the original panes in both studio and gallery
       if(hex!==0x233444 && hex!==0x374753)continue;
       const y=position.getY(i);
       assert.ok(y>sill && y<sill+.094);
-      assert.ok(Math.abs(position.getX(i)-(type==='onyx'?.996:.69))<.54);
+      assert.ok(Math.abs(position.getX(i)-x)<.54);
       panes++;
     }
-    assert.ok(panes>0);
+    // Four vertices a pane: the front, both diagonals and both sides are glazed.
+    assert.ok(panes>=4*15);
   }
 });
 

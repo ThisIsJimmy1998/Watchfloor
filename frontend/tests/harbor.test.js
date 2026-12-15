@@ -5,6 +5,7 @@ import {buildHull} from '../src/harbor-models.js';
 import {fleet,galleryLight} from '../src/harbor.js';
 import {createOcean} from '../src/ocean.js';
 import {detailedModel,updateDetailedModel} from '../src/models.js';
+import {yardVessel} from '../src/yard-vessel.js';
 
 test('sunrise and sunset light opposite sides and share the sky and sea direction with the shadows',()=>{
   const [sunset,day,night,cloudy,dawn]=[0,1,2,3,4].map(galleryLight);
@@ -66,7 +67,8 @@ test('longitudinal paint joins are smooth on both sides, while deck and transom 
     }
     for(const side of [-1,1]){
       const pairs=[...joins.values()].filter(j=>j.side===side && j.normals.length===2);
-      assert.equal(pairs.length,10);
+      // Thirteen stations give twelve panels a side, and eleven joins between them.
+      assert.equal(pairs.length,11);
       for(const {normals:[a,b]} of pairs)assert.ok(a.dot(b)>.99999);
     }
     assert.equal(corner.length,3);
@@ -197,4 +199,146 @@ test('Sable has a fair bow, continuous side highlights and a hard deck edge',()=
     joins.set(key,neighbors);
   }
   assert.ok(fair>20 && sharp>15);
+});
+
+// Collect the painted vertices of one colour, for checks on where a fitting stands.
+function tinted(hull,hex){
+  const {position,color,normal}=hull.getObjectByName('Painted metal').geometry.attributes;
+  const tint=new THREE.Color(), points=[];
+  for(let i=0;i<position.count;i++){
+    if(tint.fromBufferAttribute(color,i).getHex()!==hex)continue;
+    points.push({p:new THREE.Vector3().fromBufferAttribute(position,i),n:new THREE.Vector3().fromBufferAttribute(normal,i)});
+  }
+  return points;
+}
+
+test('Onyx ends in a hangar with a broad roof, two shutter doors and a marked flight deck',()=>{
+  const hull=buildHull('onyx'), floor=hull.userData.deckHeight;
+  const roof=new THREE.Box3().setFromPoints(tinted(hull,0x778284).map(v=>v.p));
+  assert.ok(roof.min.y>floor+.45 && roof.max.x<-1.6 && roof.min.x>-2.6);
+  assert.ok(roof.max.z-roof.min.z>1.2 && roof.max.x-roof.min.x>.8);
+  // Ten slats a door, on the wall that faces the stern, one door on each side.
+  const slats=tinted(hull,0x879296);
+  assert.equal(slats.length,2*10*4);
+  for(const {p,n} of slats)assert.ok(n.x<-.8 && p.x<-2.45 && p.y>floor && p.y<roof.min.y);
+  assert.equal(slats.filter(v=>v.p.z>0).length,slats.filter(v=>v.p.z<0).length);
+  assert.ok(Math.min(...slats.map(v=>Math.abs(v.p.z)))>.03);
+  // The landing circle lies abaft the doors, just above the nonslip coating.
+  const paint=tinted(hull,0xbfc4c0);
+  assert.ok(paint.length>32*4);
+  for(const {p} of paint)assert.ok(p.x<-2.65 && p.x>-3.95 && Math.abs(p.y-floor-.012)<1e-9);
+  assert.equal(tinted(hull,0xcd5325).length,0);
+  assert.equal(buildHull('onyx',false).getObjectByName('Painted metal').geometry.attributes.position.count>0,true);
+  assert.equal(tinted(buildHull('onyx',false),0x879296).length,0);
+});
+
+test('Ember carries two tenders above an open deck, one on each side of the walkway',()=>{
+  const hull=buildHull('ember'), floor=hull.userData.deckHeight;
+  const boats=tinted(hull,0xcd5325);
+  for(const side of [-1,1]){
+    const box=new THREE.Box3().setFromPoints(boats.filter(v=>Math.sign(v.p.z)===side).map(v=>v.p));
+    assert.ok(box.min.y>floor+.1 && box.max.x-box.min.x>.55 && Math.abs(box.min.z)>.15 && Math.abs(box.max.z)>.15);
+    assert.ok(box.min.x>-2.6 && box.max.x<-1.7);
+  }
+  const walkway=new THREE.Box3().setFromPoints(tinted(hull,0x768287).map(v=>v.p));
+  assert.ok(walkway.max.z<.15 && walkway.min.z>-.15 && walkway.max.x-walkway.min.x>.8);
+  // No roof, shutter or landing circle belongs to this class.
+  for(const hex of [0x778284,0x879296,0xbfc4c0])assert.equal(tinted(hull,hex).length,0);
+});
+
+test('both squadron hulls have a gun, launch cells and a flush superstructure under an integrated mast',()=>{
+  for(const [type,cells,peak] of [['onyx',24,2.386],['ember',15,1.777]]){
+    const hull=buildHull(type), floor=hull.userData.deckHeight, {x,sill}=hull.userData.bridge;
+    const lids=[...tinted(hull,0x8e999d),...tinted(hull,0x86929a)];
+    // Each lid is a box: four walls of four vertices and two caps of two triangles.
+    assert.equal(lids.length,cells*28);
+    const grid=new THREE.Box3().setFromPoints(lids.map(v=>v.p));
+    assert.ok(grid.min.x>x+.5 && grid.max.x<2.45 && grid.min.y>floor);
+    const {position}=hull.getObjectByName('Painted metal').geometry.attributes;
+    let barrel=0, top=0, beam=0;
+    for(let i=0;i<position.count;i++){
+      const px=position.getX(i), py=position.getY(i), pz=Math.abs(position.getZ(i));
+      if(px>3 && px<3.8 && py>floor+.2 && pz<.03)barrel=Math.max(barrel,px);
+      top=Math.max(top,py);
+      // Nothing between the main deck and the bridge sill overhangs the ship's side.
+      if(py>floor+.03 && py<sill-.11 && px>-1.6 && px<1)beam=Math.max(beam,pz);
+    }
+    assert.ok(barrel>3.2 && barrel<3.6);
+    assert.ok(top<=peak && top>peak-.06);
+    assert.ok(beam<(type==='onyx' ? .814 : .662)*.96);
+    // Port is red, starboard is green, and the white lights sit on the centreline.
+    const lamps=hull.userData.lamps;
+    assert.ok(lamps.some(([,,z,r,g])=>z<-.5 && r>.9 && g<.3) && lamps.some(([,,z,r,g])=>z>.5 && g>.9 && r<.3));
+    assert.ok(lamps.filter(([,,z])=>z===0).length>=3);
+    assert.equal(hull.userData.pools.length,1);
+  }
+});
+
+test('the civilian fit is a white three-tier deckhouse behind a solid bow bulwark, with no squadron gear',()=>{
+  const hull=buildHull('onyx',false), floor=hull.userData.deckHeight, {sill,base}=hull.userData.bridge;
+  const white=tinted(hull,0xd9dad2);
+  const house=new THREE.Box3().setFromPoints(white.map(v=>v.p));
+  assert.ok(house.min.x>-1.6 && house.max.x<3.4 && base>floor+.45 && sill>base);
+  const levels=new Set(white.filter(v=>Math.abs(v.n.y)>.99).map(v=>v.p.y.toFixed(3)));
+  assert.ok(levels.size>=2);
+  // The bulwark stands a tenth of a unit above the sheer from frame 2.5 to the stem.
+  const {position}=hull.getObjectByName('Painted metal').geometry.attributes;
+  let crest=0;
+  for(let i=0;i<position.count;i++){
+    if(position.getX(i)===4)crest=Math.max(crest,position.getY(i));
+  }
+  assert.ok(Math.abs(crest-(floor+.335+.1))<1e-6);
+  for(const hex of [0x8e999d,0x86929a,0xcd5325,0x879296,0xbfc4c0])assert.equal(tinted(hull,hex).length,0);
+  assert.equal(hull.userData.pools.length,2);
+  assert.ok(hull.userData.lamps.length>=5);
+});
+
+test('working vessels light their lamps and decks from one night level',()=>{
+  for(const id of ['R-SURF-01','R-SOUTH-01','R-SURF-02','R-SOUTH-02']){
+    const group=detailedModel({kind:'ship',side:'red',id});
+    const glow=group.getObjectByName('lamp-glows');
+    const hull=glow.parent;
+    assert.ok(glow.geometry.attributes.position.count>=4*4);
+    const shader={...THREE.ShaderLib.standard,uniforms:{}};
+    hull.getObjectByName('Painted metal').material.onBeforeCompile(shader);
+    assert.equal(shader.uniforms.night,hull.userData.night);
+    assert.equal(glow.material.uniforms.night,hull.userData.night);
+    assert.equal(shader.uniforms.deckPools.value.length,8);
+    assert.match(shader.fragmentShader,/night\*deckPools\[i\]\.w/);
+    const gear=group.getObjectByName('Survey gantry') ?? group.getObjectByName('Cargo hoist');
+    if(gear){
+      const lit={...THREE.ShaderLib.standard,uniforms:{}};
+      gear.material.onBeforeCompile(lit);
+      assert.equal(lit.uniforms.night,hull.userData.night);
+    }
+    for(const [t,night] of [[0,0],[50400,1],[0,0]]){
+      updateDetailedModel(group,t,night);
+      assert.equal(glow.visible,night>0);
+      assert.equal(hull.userData.night.value,night);
+    }
+  }
+});
+
+test('the hull on the slip shows its stern gear and the workboat houses an anchor',()=>{
+  const boxes=[], rods=[];
+  const record=list=>(...args)=>{list.push(args);};
+  yardVessel({face(){},box:record(boxes),rod:record(rods),lamps:{box(){}},shade(){}});
+  // Four bronze blades round a hub abaft the keel, below the counter, with the rudder behind.
+  const blades=boxes.filter(([tint])=>tint===0xb08d4a);
+  assert.equal(blades.length,4);
+  for(const [,x,y,z] of blades)assert.ok(x<-1.8 && x>-1.9 && Math.hypot(y-.614,z)<.08 && y>.5);
+  assert.ok(rods.some(([tint,a,b])=>tint===0xb08d4a && a[0]>b[0] && Math.abs(a[2])<1e-9));
+  assert.ok(boxes.some(([,x,y,z,w,h])=>x<-1.9 && z===0 && h>.3 && y-h/2>.48));
+  const boat=buildHull('sable');
+  const {position,color}=boat.getObjectByName('Painted metal').geometry.attributes;
+  const tint=new THREE.Color();
+  const anchors=new Set();
+  for(let i=0;i<position.count;i++){
+    if(tint.fromBufferAttribute(color,i).getHex()!==0x121c23)continue;
+    const x=position.getX(i), y=position.getY(i);
+    if(x>2.6 && x<3.1 && y>.3 && y<.52 && Math.abs(position.getZ(i))>.55)anchors.add(Math.sign(position.getZ(i)));
+  }
+  assert.deepEqual([...anchors].sort(),[-1,1]);
+  assert.equal(boat.userData.lamps.length,7);
+  assert.equal(boat.userData.pools.length,2);
 });

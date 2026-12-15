@@ -9,6 +9,9 @@ const helpers = `
   uniform float mainDeck;
   uniform float steelFinish;
   uniform vec3 wheelhouseTint;
+  uniform vec3 bridgeBand;
+  uniform float night;
+  uniform vec4 deckPools[2];
 
   float steelHash(vec2 p) {
     vec3 h = fract(p.xyx * vec3(.1031, .1030, .0973));
@@ -101,10 +104,10 @@ const finishes = `
     roughnessFactor = clamp(roughnessFactor-.105*damp+.17*salt,.18,.94);
 
     // Low contact shade below each overhang and inside the glazing band.
-    float bridgeBase = mainDeck + mix(.277,.211,pale);
-    float sill = bridgeBase + mix(.235,.178,pale);
-    // Cover both the gallery and photo versions of the bridge.
-    float across = abs(p.x-mix(.996,.69,pale));
+    // Each fit reports where its glazing band sits and the deck below it.
+    float bridgeBase = bridgeBand.z;
+    float sill = bridgeBand.y;
+    float across = abs(p.x-bridgeBand.x);
     float bridge = 1.-smoothstep(.54,.73,across);
     float wall = (1.-deck)*smoothstep(mainDeck,mainDeck+.026,p.y);
     float fascia = 1.-smoothstep(.0,.09,abs(bridgeBase-p.y-.016));
@@ -114,7 +117,7 @@ const finishes = `
     // The original panes have blue-grey vertex colours, separated by
     // brighter steel posts. Leave the independent cabin lights untouched.
     pane = wall*bridge*step(sill,p.y)*step(p.y,sill+.094)
-               * smoothstep(.019,.031,luma)*(1.-smoothstep(.08,.13,luma));
+               * smoothstep(.019,.031,luma)*(1.-smoothstep(.062,.072,luma));
   } else {
     // The workboat's cabin has recessed panes on both levels. Use the
     // original glass tint so even small rubber seals stay matte.
@@ -149,17 +152,31 @@ const finishes = `
   #endif
   float skyStrength = smoothstep(.1,1.1,dot(skyFill,vec3(.2126,.7152,.0722)));
   totalEmissiveRadiance += pane*skyStrength*vec3(.5,.78,1.)*(.015*skyBand+.067*gleam);
+  // After dark the deck floodlights pool on the plating and on whatever
+  // stands under them. Each pool is a centre, a radius and a strength.
+  for (int i=0; i<2; i++) {
+    vec2 reach = (p.xz-deckPools[i].xy)/deckPools[i].z;
+    totalEmissiveRadiance += night*deckPools[i].w*exp(-dot(reach,reach))
+                           * diffuseColor.rgb*vec3(1.5,1.02,.58);
+  }
 `;
 
 export function weatherHull(group, wheelhouseTint = {x:0,y:0,z:0}) {
   const deckHeight = group.userData.deckHeight;
   const finish = group.name === 'Onyx' ? -1 : group.name === 'Ember' ? 1 : 0;
+  const {x=0,sill=0,base=0} = group.userData.bridge ?? {};
+  // The camera raises this after sunset. It is shared with the lamp glows.
+  const night = group.userData.night = {value:0};
+  const pools = [0,1].flatMap(i=>group.userData.pools?.[i] ?? [0,0,1,0]);
   group.traverse(({material}) => {
     if (!material?.isMeshStandardMaterial) return;
     material.onBeforeCompile = shader => {
       shader.uniforms.mainDeck = {value: deckHeight};
       shader.uniforms.steelFinish = {value: finish};
       shader.uniforms.wheelhouseTint = {value: wheelhouseTint};
+      shader.uniforms.bridgeBand = {value: {x,y:sill,z:base}};
+      shader.uniforms.night = night;
+      shader.uniforms.deckPools = {value: pools};
       shader.vertexShader = varyings + shader.vertexShader.replace('#include <begin_vertex>', `
         #include <begin_vertex>
         steelPos = position;
