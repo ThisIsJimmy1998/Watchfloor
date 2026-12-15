@@ -10,7 +10,7 @@ import {adjustPlayback} from './timeline.js';
 import {dtg, roll, pct, km, toward} from './geo.js';
 import {isSatellite, MODE_TEXT, TIER_TEXT, tierOf, isRadar, passesFor} from './sensors.js';
 import {lookAt, aircraftAt, satelliteStatus, periodOf, shotsAt, fuelLimit} from './game.js';
-import {sightOf, exposureFrame, lookFrom, toLocal} from './sensor-aim.js';
+import {sightOf, exposureOf, lookFrom} from './sensor-aim.js';
 
 const reasonText = {
   ground: ['On the ground', 'Task the aircraft to launch it.'],
@@ -200,23 +200,8 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     if (canRecord && !canRecord()) { onNotice?.('You are reviewing the past. Return to the latest time to take an exposure.', true); return; }
     const t = clock.t, s = read(t), live = size(), shot = {width: SHOT_WIDTH, height: Math.round(SHOT_WIDTH * live.height / live.width)};
     if (!s.chosen) return;
-    // The exposure belongs to the requirement whose evidence it shows. That is the one the sensor is cued to
-    // unless the operator has steered onto another that is also in reach; a frame that shows none of any is a
-    // picture of the sea, kept against the cued requirement and worth nothing.
-    const offer = x => {
-      const offset = toLocal(x.pir, s.at), own = x.pir.id === s.chosen.pir.id;
-      const look = own ? s.look : sightOf(world, game.sim, source, t, {selected: x.pir.id, pan: offset, field: s.field, size: live}).look;
-      const frame = exposureFrame(s, x.pir, shot);
-      return {pir: x.pir, look, offset, frame, view: {...s.view, ...look, at: s.at, ...frame, flare: look.dazzle ? {lat: x.pir.lat, lon: x.pir.lon} : null}};
-    };
-    let taken = offer(s.chosen), seen = view.visible(taken.view, t, shot, taken.pir);
-    if (!seen) for (const other of s.targets) {
-      if (other.pir.id === taken.pir.id) continue;
-      const candidate = offer(other);
-      if (candidate.look.at && km(candidate.look.at, s.at) > .05) continue;       // that requirement's sensor limits do not let it look here
-      const share = view.visible(candidate.view, t, shot, other.pir);
-      if (share > seen) { taken = candidate; seen = share; }
-    }
+    // whose target the frame shows, and so whose exposure this is
+    const taken = exposureOf(world, game.sim, source, t, s, shot, (v, pir) => view.visible(v, t, shot, pir)), seen = taken.seen;
     const {pir, look} = taken, id = game.nextId('IMG');
     // a commercial vendor can pre-empt an order: one draw for each pass, however often the shutter is pressed
     const bumped = !!look.commercial && roll(world.seed, `bump:${source.id}:${pir.key}:${look.pass?.start}`) < (source.bump_risk || 0);

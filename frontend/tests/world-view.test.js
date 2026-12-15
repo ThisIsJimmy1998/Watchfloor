@@ -9,9 +9,9 @@ import * as THREE from 'three';
 import {world, newGame} from './helpers.js';
 import {km, bearing, lookAngles} from '../src/geo.js';
 import {passesFor, isSatellite, satelliteLook} from '../src/sensors.js';
-import {targetsFor, lookAt, aircraftAt} from '../src/game.js';
+import {targetsFor, lookAt, aircraftAt, simulate} from '../src/game.js';
 import {frameFor, toLocal, toGeo, siteGroups} from '../src/world-frame.js';
-import {AIM, satelliteAim, aircraftAim, sightOf, exposureFrame, clampSteer, steerLimit, arrive} from '../src/sensor-aim.js';
+import {AIM, satelliteAim, aircraftAim, sightOf, exposureFrame, exposureOf, clampSteer, steerLimit, arrive} from '../src/sensor-aim.js';
 import {groundPoint, groundScale, evidenceShown, sampling, zoomFor, fieldOf, _test as view} from '../src/sensor-view.js';
 import {buildTargetScene} from '../src/target-scenes.js';
 import {coastField, landAt, mainlandOf, _test as ground} from '../src/world-ground.js';
@@ -188,6 +188,27 @@ test('a dazzling laser sits where its requirement is: steering moves the bloom o
   // steer so that the same ground is in the middle: it is still clear, because the bloom stayed with the target
   assert.equal(shown(pir, {pan: {x: 1700, z: 1000}, view: {dazzle: 1, flare}}, [{x: 1700, z: 1000, r: 20}]), 1);
   assert.equal(shown(pir, {pan: {x: 1700, z: 1000}, view: {dazzle: 1}}, [{x: 1700, z: 1000, r: 20}]), 0, 'a laser in the middle of the picture would have blinded it');
+});
+
+test('an exposure belongs to the requirement whose evidence it shows', () => {
+  // the two Yulin requirements, both open: one pass has both in access, fourteen kilometres apart
+  const both = {...world, pirs: world.pirs.map(p => p.key === 'SUBS' ? {...p, issued: 0} : p)}, s2 = simulate(both, {}), legion = both.satellites.find(s => s.id === 'LEGION-4');
+  const sortie = both.pirs.find(p => p.key === 'SORTIE'), subs = both.pirs.find(p => p.key === 'SUBS'), t = 3520, shot = {width: 1920, height: 1153};
+  assert.deepEqual(targetsFor(both, s2, legion, t).map(x => x.pir.key).filter(k => k === 'SORTIE' || k === 'SUBS'), ['SORTIE', 'SUBS']);
+  const anchors = new Map([sortie, subs].map(p => [p.id, buildTargetScene(p).evidence]));
+  const see = (v, pir) => evidenceShown(both, {...v, cover: 0, dazzle: 0}, t, shot, pir, anchors.get(pir.id));
+  const on = sightOf(both, s2, legion, t, {size, selected: sortie.id}), mine = exposureOf(both, s2, legion, t, on, shot, see);
+  assert.equal(mine.pir.id, sortie.id); assert.ok(mine.seen >= .9); assert.deepEqual(mine.offset, {x: 0, z: 0}); assert.deepEqual(mine.frame, {extent: sortie.extent_m, zoom: 1});
+  // steered across to the submarine piers without choosing them: the picture is of the piers, and so is the exposure
+  const across = sightOf(both, s2, legion, t, {size, selected: sortie.id, pan: toLocal(sortie, subs)}), theirs = exposureOf(both, s2, legion, t, across, shot, see);
+  assert.equal(across.chosen.pir.id, sortie.id);
+  assert.equal(theirs.pir.id, subs.id); assert.ok(theirs.seen > .6);
+  assert.ok(Math.hypot(theirs.offset.x, theirs.offset.z) < 1, 'aimed at the piers themselves');
+  assert.equal(theirs.frame.extent, subs.extent_m);
+  close(theirs.look.elevation, lookAt(both, s2, legion, subs, t).elevation, 1e-6, 'with that requirement\'s own look');
+  // steered to open water between them: a picture of the sea, kept against the cued requirement and worth nothing
+  const sea = sightOf(both, s2, legion, t, {size, selected: sortie.id, pan: {x: 5000, z: 9000}}), none = exposureOf(both, s2, legion, t, sea, shot, see);
+  assert.equal(none.pir.id, sortie.id); assert.equal(none.seen, 0); close(none.offset.x, 5000, 1e-6);
 });
 
 // ---------------------------------------------------------------- measuring on a saved image

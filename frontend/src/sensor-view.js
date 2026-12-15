@@ -266,7 +266,7 @@ export function createSensorView(world) {
   ground.land.renderOrder = 1; ground.sea.renderOrder = 1.5;
   scene.add(ground.sea, ground.land);
   const built = new Map();
-  let out = null, mid = null, frame = null, sky_ = null, stamp = 0;
+  let out = null, mid = null, frame = null, overcast = null, stamp = 0;
   const epoch = Date.parse(world.epoch);
 
   // ---- the scenes standing in the world
@@ -367,11 +367,11 @@ export function createSensorView(world) {
   function weather(view, t, dir, spot) {
     const radar = isRadar(view.mode), d = driftOf(world, frame, t), size = spot.radius * 2.4 + 2 * CLOUD_ALT / Math.tan(20 * RAD) + 4000;
     const field = coverField(world, frame, spot, t, view.cover);
-    if (!sky_ || sky_.key !== field.key) {
+    if (!overcast || overcast.key !== field.key) {
       for (let i = 0; i < field.values.length; i++) coverData[i] = Math.round(255 * unit(field.values[i]));
       coverMap.needsUpdate = true; coverBox.fromArray(field.box);
     }
-    sky_ = field;
+    overcast = field;
     const any = !radar && field.values.some(v => v >= .012);
     for (const m of [deck, shadow]) {
       m.visible = any; m.scale.set(size, 1, size); m.position.x = spot.x; m.position.z = spot.z;

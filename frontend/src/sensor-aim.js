@@ -159,4 +159,24 @@ export function exposureFrame(sight, pir, size) {
   const shape = Math.min(4, 3 * size.width / size.height);
   return {extent: pir.extent_m, zoom: Math.max(1, pir.extent_m * shape / (4 * sight.field))};
 }
+// Which requirement an exposure belongs to, and what it records. It is the one the sensor is cued to unless the
+// operator has steered onto another that is also in reach: an exposure belongs to the requirement whose evidence
+// it shows. A frame that shows none of any is a picture of the sea, kept against the cued requirement and worth
+// nothing. `visible(view, pir)` is the share of a requirement's evidence a view shows (sensor-view.js).
+export function exposureOf(world, sim, source, t, sight, size, visible) {
+  const offer = x => {
+    const own = x.pir.id === sight.chosen.pir.id, offset = own ? sight.steer : toLocal(x.pir, sight.at);
+    const look = own ? sight.look : sightOf(world, sim, source, t, {selected: x.pir.id, pan: offset, field: sight.field, size}).look, frame = exposureFrame(sight, x.pir, size);
+    // (a requirement whose sensor limits do not let it look here is not offered)
+    if (!own && (!look.at || km(look.at, sight.at) > .05)) return null;
+    const view = {...sight.view, ...look, at: sight.at, ...frame, flare: look.dazzle ? {lat: x.pir.lat, lon: x.pir.lon} : null};
+    return {pir: x.pir, look, offset, frame, view, seen: visible(view, x.pir)};
+  };
+  let taken = offer(sight.chosen);
+  if (!taken.seen) for (const other of sight.targets) {
+    const candidate = other.pir.id === taken.pir.id ? null : offer(other);
+    if (candidate && candidate.seen > taken.seen) taken = candidate;
+  }
+  return taken;
+}
 export {toLocal, toGeo};

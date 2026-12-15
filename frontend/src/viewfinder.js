@@ -96,8 +96,10 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   function size() {
     const w = root.clientWidth, h = root.clientHeight;
     if (!w || !h) return;
-    // one canvas pixel to a screen pixel, up to the size of an exposure: the picture is not drawn small and stretched
-    const factor = Math.min(window.devicePixelRatio || 1, Math.sqrt(1920 * 1200 / (w * h)));
+    // One canvas pixel to a screen pixel on anything up to a 2,560 by 1,600 display: a picture drawn small and
+    // stretched to fit is soft for no reason the sensor has. (Past that the cost of the picture grows faster than
+    // the eye's gain; a picture on the move is thinned by the sitting when the machine cannot keep up.)
+    const factor = Math.min(window.devicePixelRatio || 1, Math.sqrt(2560 * 1600 / (w * h)));
     const width = Math.max(1, Math.round(w * factor)), height = Math.max(1, Math.round(h * factor));
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
