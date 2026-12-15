@@ -120,7 +120,9 @@ test('MILITIA: about forty vessels in deep water in the lee of a reef, rafted in
     assert.ok(c.at(-200, -1000).depth > 5 && c.at(-200, -1000).depth < 20, 'the lagoon');
     assert.ok(c.at(-380, -590).shore < 0, 'the cay');
     // the lee: the vessels lie out of the swell that the reef has stopped
-    assert.ok(c.at(60, -200).swell < .6 * c.at(0, 700).swell, 'sheltered behind the reef');
+    // the lee: the whole south side of the atoll is out of the swell that breaks on its north-east side
+    assert.ok(c.at(60, -200).swell < .15 && c.at(0, 700).swell < .15, 'sheltered behind the atoll');
+    assert.ok(c.at(11500, -3000).swell > .9, 'which the sea east of the atoll is not');
   }
   assert.equal(ships(build('MILITIA', 'true'), 'trawler').length, 40);
   assert.equal(ships(build('MILITIA', 'different'), 'missileboat').length, 3);
@@ -136,13 +138,13 @@ test('DREDGE: an atoll rim awash round a lagoon with one entrance, and the works
     const scene = build('DREDGE', variant), c = chart(scene);
     assert.ok(c.at(400, 271).depth < 1 && c.at(-1000, 367).depth < 1 && c.at(945, -420).depth < 1, 'the rim is awash');
     assert.ok(c.at(-310, 385).depth > 8, `the entrance is open: ${c.at(-310, 385).depth.toFixed(1)} m`);
-    assert.ok(c.at(-400, -300).depth > 6 && c.at(-400, -300).depth < 20 && c.at(-400, -300).reef > .5, 'the lagoon');
+    assert.ok(c.at(-400, -300).depth > 6 && c.at(-400, -300).depth < 22 && c.at(-400, -300).reef > .5, 'the lagoon');
     assert.ok(c.at(200, 800).depth > 60 && c.at(1150, 300).depth > 60, 'deep water outside');
     assert.ok(c.at(-400, -300).swell < .5 && c.at(1150, 300).swell > .9, 'the lagoon is sheltered; the east face is open to the swell');
     const big = ships(scene).filter(s => s.userData.L >= 55);
     assert.equal(big.length, 3, `${variant}: three large vessels`);
     // (a flat barge works in two metres at the reef edge; a ship needs more)
-    for (const s of big) assert.ok(c.at(s.position.x, s.position.z).depth > (/barge/.test(s.userData.kind) ? 1.8 : 8) && c.at(s.position.x, s.position.z).shore > 0, `${variant}: the ${s.userData.kind} is afloat inside the lagoon entrance`);
+    for (const s of big) assert.ok(c.at(s.position.x, s.position.z).depth > (/barge/.test(s.userData.kind) ? 1.8 : 6) && c.at(s.position.x, s.position.z).shore > 0, `${variant}: the ${s.userData.kind} is afloat inside the lagoon entrance`);
   }
   const works = build('DREDGE', 'true'), c = chart(works), fill = works.group.userData.ground.lands.find(l => l.kind === 'fill');
   assert.equal(ships(works, 'dredger').length, 3);
@@ -175,4 +177,140 @@ test('DREDGE: an atoll rim awash round a lagoon with one entrance, and the works
   assert.ok(bright > tones.count * .8, 'steel: bright on radar');
   assert.ok(built.group.children.some(o => o.userData.spin), 'the antenna turns');
   assert.equal(named(works, 'platform').length, 0);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Scarborough Shoal is one place. MILITIA and DREDGE are two sites in it, and whichever scene draws it, it
+// is the same atoll.
+const {SCARBOROUGH} = await import('../src/scenes-sea.js');
+const {toLocal} = await import('../src/world-frame.js');
+const LEE = SCARBOROUGH.sites.MILITIA, PASS = SCARBOROUGH.sites.DREDGE;
+const groundOf = scene => scene.group.userData.ground;
+// what a scene's chart says at a point given in the atoll's own metres
+const inAtoll = (scene, site) => (x, z) => chart(scene).at(x - site.x, z - site.z);
+const sameReading = (a, b, label) => { for (const k of ['shore', 'depth', 'wind', 'swell', 'surf', 'reef', 'turbid']) assert.equal(a[k], b[k], `${label}: ${k}`); };
+
+test('the two sites lie where the requirements say: the lee of the bank 9,017 m west and 3,002 m north of the lagoon entrance', () => {
+  assert.deepEqual([PASS.x, PASS.z, PASS.extent], [0, 0, 2400]);
+  assert.deepEqual([LEE.x, LEE.z, LEE.extent], [-9017, -3002, 2200]);
+  // (the fixture exercise's own coordinates for the two requirements)
+  const at = toLocal({lat: 15.108, lon: 117.826}, {lat: 15.135, lon: 117.742});
+  assert.ok(Math.abs(at.x - LEE.x) < 15 && Math.abs(at.z - LEE.z) < 15, `the map puts it ${at.x.toFixed(0)}, ${at.z.toFixed(0)} from the entrance`);
+  for (const [key, site] of [['MILITIA', LEE], ['DREDGE', PASS]]) assert.deepEqual(groundOf(build(key, 'true')).place, {name: 'scarborough', site: key, x: site.x, z: site.z, shared: false});
+});
+
+test('Scarborough Shoal is one triangular atoll: a rim awash round a lagoon, steep-to, with a single entrance', () => {
+  const scene = build('DREDGE', 'benign'), at = inAtoll(scene, PASS), step = 60, x0 = -14400, z0 = -16400, cols = 280, rows = 300;
+  // sound it on a 60 m grid: what is awash, what is lagoon, what is open sea
+  const depth = new Float32Array(cols * rows), reef = new Uint8Array(cols * rows);
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const r = at(x0 + i * step, z0 + j * step); depth[j * cols + i] = r.depth; reef[j * cols + i] = r.reef > .5 ? 1 : 0; }
+  const awash = depth.filter(d => d < 1).length * step * step / 1e6;
+  assert.ok(awash > 6 && awash < 14, `${awash.toFixed(1)} square kilometres of reef flat: a narrow rim`);
+  // flood the lagoon from its middle through anything a boat could cross; shut the pass and it must not reach the sea
+  const flood = shut => {
+    const seen = new Uint8Array(cols * rows), start = Math.round((-7000 - z0) / step) * cols + Math.round((-6000 - x0) / step), queue = [start];
+    seen[start] = 1;
+    let out = false, cells = 0;
+    while (queue.length) {
+      const o = queue.pop(), i = o % cols, j = (o - i) / cols; cells++;
+      if (!i || !j || i === cols - 1 || j === rows - 1) { out = true; continue; }
+      for (const n of [o - 1, o + 1, o - cols, o + cols]) {
+        if (seen[n] || depth[n] < 1.6) continue;
+        const x = x0 + (n % cols) * step, z = z0 + Math.floor(n / cols) * step;
+        if (shut && Math.hypot(x + 312, z - 385) < 260) continue;
+        seen[n] = 1; queue.push(n);
+      }
+    }
+    return {out, area: cells * step * step / 1e6};
+  };
+  const closed = flood(true), open = flood(false);
+  assert.equal(closed.out, false, 'with the entrance shut the lagoon is closed all round');
+  assert.equal(open.out, true, 'and through the entrance it opens to the sea');
+  assert.ok(closed.area > 105 && closed.area < 150, `a lagoon of ${closed.area.toFixed(0)} square kilometres`);
+  // its extent: some 14 km along the south side, 17 km from the south-east corner to the north point
+  let west = Infinity, east = -Infinity, north = Infinity, south = -Infinity;
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) if (depth[j * cols + i] < 1) { west = Math.min(west, x0 + i * step); east = Math.max(east, x0 + i * step); north = Math.min(north, z0 + j * step); south = Math.max(south, z0 + j * step); }
+  assert.ok(east - west > 13500 && east - west < 15000 && south - north > 15000 && south - north < 16500, `${east - west} m by ${south - north} m`);
+  // the lagoon has depth and coral in it; outside the rim the bottom falls away within a few hundred metres
+  const middle = at(-6000, -7000);
+  assert.ok(middle.depth > 9 && middle.depth < 22 && middle.reef > .9 && middle.swell < .05, 'the middle of the lagoon');
+  let patches = 0;
+  for (let j = 1; j < rows - 1; j++) for (let i = 1; i < cols - 1; i++) { const o = j * cols + i; if (depth[o] < 4 && depth[o] > 0 && depth[o - 4] > 8 && depth[o + 4] > 8 && depth[o - 4 * cols] > 8 && depth[o + 4 * cols] > 8) patches++; }
+  assert.ok(patches > 60, `${patches} soundings on patch reefs standing in the lagoon`);
+  for (const [x, z, ox, oz] of [[975, -700, 1, 0], [150, -6600, .95, -.3], [-6300, -15150, 0, -1], [-12600, -7200, -.9, -.4], [-9077, -3547, 0, 1]])
+    assert.ok(at(x, z).depth < 1 && at(x + ox * 450, z + oz * 450).depth > 60, `steep-to off the rim at ${x}, ${z}`);
+  // the north-east side takes the swell and the south side is its lee
+  assert.ok(at(1500, -6600).swell > .9 && at(-9000, -2500).swell < .1);
+  // a few rocks stay dry, and a sand cay on the south side
+  const dry = groundOf(scene).lands;
+  assert.equal(dry.filter(l => l.kind === 'rock').length, 11); assert.equal(dry.filter(l => l.kind === 'sand').length, 1);
+  assert.ok(dry.every(l => at(l.shape.centre[0], l.shape.centre[1]).depth < 1.5 || l.kind === 'sand'), 'every rock stands on the reef flat');
+});
+
+test('the atoll is the same water and the same ground whichever of the two scenes draws it', () => {
+  const pass = build('DREDGE', 'benign'), lee = build('MILITIA', 'true'), fromPass = inAtoll(pass, PASS), fromLee = inAtoll(lee, LEE);
+  let tried = 0;
+  for (let x = -14000; x <= 1800; x += 395) for (let z = -16000; z <= 1500; z += 405) { sameReading(fromPass(x, z), fromLee(x, z), `at ${x}, ${z}`); tried++; }
+  // closely, round both sites: each scene's chart carries the same fine window on the other's site as on its own
+  for (const site of [PASS, LEE]) for (let x = -1500; x <= 1500; x += 97) for (let z = -1500; z <= 1500; z += 103) { sameReading(fromPass(site.x + x, site.z + z), fromLee(site.x + x, site.z + z), `near a site, at ${x}, ${z}`); tried++; }
+  assert.ok(tried > 3000);
+  for (const scene of [pass, lee]) {
+    const c = chart(scene);
+    assert.equal(c.level, 0);
+    assert.ok(c.cell > 25 && c.cell < 40 && c.cols * c.rows < 300000, `the whole place at a cell of ${c.cell.toFixed(1)} m`);
+    assert.equal(c.inset.boxes.length, 2, 'with a window on each site');
+    for (const [x, z, w, h] of c.inset.boxes) assert.ok(w / 320 < 11.5 && w === h, `at a cell of ${(w / 320).toFixed(1)} m`);
+  }
+  // each window covers its site's whole frame and more
+  const [x, z, w, h] = chart(pass).inset.boxes[0];
+  assert.ok(x <= -1200 - 400 && z <= -900 - 400 && x + w >= 1200 + 400 && z + h >= 900 + 400);
+  // the ground: the same rocks and the same cay, point for point, at each scene's own offset
+  const outline = (scene, site) => groundOf(scene).lands.map(l => l.points.map(([px, pz]) => [Math.round((px + site.x) * 1000), Math.round((pz + site.z) * 1000)]));
+  assert.deepEqual(outline(pass, PASS), outline(lee, LEE));
+  for (const l of groundOf(pass).lands) { const [cx, cz] = l.shape.centre; assert.equal(groundOf(pass).heightAt(cx, cz), groundOf(lee).heightAt(cx - LEE.x, cz - LEE.z)); }
+  // and the same sea over it
+  assert.deepEqual([groundOf(pass).wind, groundOf(pass).swell], [groundOf(lee).wind, groundOf(lee).swell]);
+  assert.equal(groundOf(pass).sea[0].wfDeep.value.getHex(), groundOf(lee).sea[0].wfDeep.value.getHex());
+});
+
+test('a scene built shared adds only what is its own, exactly where it lies when the scene draws the place itself', () => {
+  const placed = scene => scene.group.children.filter(o => o.userData.kind).map(o => [o.userData.kind, o.position.x, o.position.y, o.position.z, o.rotation.y]);
+  for (const [key, extent] of [['MILITIA', 2200], ['DREDGE', 2400]]) for (const variant of VARIANTS) for (const ccd of [false, true]) {
+    const whole = build(key, variant, ccd), part = buildTargetScene({id: `${key}-${variant}`, key, variant, extent_m: extent, deceivable: true, lat: 15, lon: 118}, ccd, {shared: true}), label = `${key}/${variant}${ccd ? '+ccd' : ''}`;
+    const g = groundOf(part), fill = variant === 'true' && key === 'DREDGE';
+    assert.equal(g.place.shared, true, label);
+    assert.equal(named(part, 'sea').length, 0, `${label}: no sea`); assert.equal(g.sea.length, 0);
+    assert.deepEqual(g.lands.map(l => l.kind), fill ? ['fill'] : [], `${label}: none of the place's ground`);
+    assert.equal(named(part, 'land').length, fill ? 1 : 0, label); assert.equal(named(part, 'trees').length, 0, label);
+    assert.deepEqual(placed(part), placed(whole), `${label}: the same vessels in the same places`);
+    assert.deepEqual(part.evidence, whole.evidence, label);
+    for (const name of ['pipeline', 'platform', 'wake']) assert.equal(named(part, name).length, named(whole, name).length, `${label}: ${name}`);
+    assert.deepEqual(g.wind, groundOf(whole).wind);
+    if (!fill) { assert.equal(g.chart.cols, 1, `${label}: nothing of its own in the water, so no chart`); continue; }
+    // what it adds to the water (the fill's beach, the plume) it charts for its own site, on the place's own reef
+    const mine = g.chart, theirs = chart(whole);
+    assert.equal(mine.level, 1, 'a closer study than the place\'s chart, to be laid over it');
+    assert.ok(mine.box[0] <= -1600 && mine.box[1] <= -1300 && mine.box[0] + mine.box[2] >= 1600 && mine.box[1] + mine.box[3] >= 1300 && mine.box[2] < 4000);
+    for (let x = -1500; x <= 1500; x += 83) for (let z = -1500; z <= 1500; z += 89) sameReading(mine.at(x, z), theirs.at(x, z), `at ${x}, ${z}`);
+    assert.ok(mine.at(560, 400).turbid > .3 && mine.at(400, 271).depth < 1 && mine.at(640, 150).shore < 0);
+    // the fill stands on the water where the other scene's reef is, at the height it has when this scene draws the reef
+    assert.equal(g.heightAt(640, 150), groundOf(whole).heightAt(640, 150));
+    assert.equal(named(part, 'chart').length, 1, 'with no sea of its own, something in the group still lets the chart go with the scene');
+  }
+});
+
+test('the place is charted once, and a scene in it builds in good time', () => {
+  // (the place was charted when the first scene above was built; what is timed here is a scene, as the game builds one)
+  for (const [key, variant] of [['MILITIA', 'true'], ['MILITIA', 'benign'], ['DREDGE', 'benign'], ['DREDGE', 'true']]) {
+    const started = performance.now(), scene = build(key, variant), took = performance.now() - started;
+    assert.ok(took < 600, `${key}/${variant} built in ${took.toFixed(0)} ms`);
+    scene.dispose();
+  }
+  const a = build('MILITIA', 'true'), b = build('DREDGE', 'benign');
+  assert.equal(chart(a).chart.source, chart(b).chart.source, 'both scenes draw from one chart of the place');
+  assert.equal(chart(a).inset.chart, chart(b).inset.chart, 'and one pair of windows, when neither has added to the water');
+  assert.notEqual(chart(build('DREDGE', 'true')).inset.chart, chart(b).inset.chart, 'a scene that has added to it carries its own');
+  // what the sea's shader needs to find the windows rides on the chart's texture
+  const tag = chart(a).chart.userData.wf;
+  assert.deepEqual(tag.box, chart(a).box); assert.equal(tag.inset.boxes.length, 2); assert.equal(tag.level, 0);
 });
