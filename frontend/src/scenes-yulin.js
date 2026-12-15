@@ -5,7 +5,7 @@
 // inland of it. The first two scenes are the same ground at two scales, so both are laid out by one function.
 import * as THREE from 'three';
 import {M, C, ship, things, box, cyl, disc} from './target-models.js';
-import {sea, land, rect, dress, raised, shelf, blob, shallows, grid} from './target-ground.js';
+import {random, rounded, sea, land, rect, dress, raised, shelf, blob, shallows, grid} from './target-ground.js';
 import {draft, inset, paint, hash, P} from './target-works.js';
 
 const WHITE = 0xe9eae4, YELLOW = 0xd8a820, FOREST = 0x6b7559;
@@ -52,6 +52,7 @@ function eastBase(g, rnd, oz, {alongside = [], trees = 150, far = false, extra} 
     [640, -338], [-640, -338], [-760, -332], [-950, -300], [-1200, -200], [-1480, 20], [-1700, 330], [-1800, 700], [-1760, 1000], [-1810, 1165], [-2000, 1330], [-2300, 1440], [-FAR, 1500]], 9, 2);
   const ground = shift([[-FAR, -2600], [FAR, -2600], ...coast], oz), yard = rect(-790, -900 + oz, 905, -342 + oz);
   land(g, ground, {color: FOREST, kind: 'scrub', edge: 'beach'});
+  { const hr = random('yulin/hills'); for (const [x, z, rx, rz, relief] of [[-1750, -1750, 950, 620, 80], [0, -1950, 1100, 560, 110], [1750, -1800, 950, 640, 90]]) land(g, rounded(blob(x, z + oz, rx, rz, hr, 14, .22)), {h: 3.02, color: FOREST, kind: 'scrub', relief}); }
   shelf(g, -1500, -330 + oz, -700, -190 + oz); shelf(g, 800, -330 + oz, 1500, -180 + oz);
   land(g, yard, {h: YARD, color: 0x8f8f86, sar: .22, kind: 'concrete', edge: 'none'});
   land(g, rect(-640, -520 + oz, 640, QUAY + oz), {h: DECK, color: C.concrete, sar: .22, kind: 'concrete', edge: 'wall'});

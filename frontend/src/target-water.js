@@ -594,9 +594,9 @@ const wakeFragment = /* glsl */`
   float scar = (1. - smoothstep(scarHalf * .6, scarHalf * 1.1, abs(q.y))) * smoothstep(0., L * .1, astern) * fade * exp(-max(astern, 0.) / (life * 7.)) * smoothstep(.8, 3., U);
   // the bow wave: white water thrown off the stem, lying along the first divergent crest
   float ahead = L * .5 - q.x, crestAt = .3536 * max(ahead - L * .05, 0.) + B * .5 * (1. - exp(-max(ahead, 0.) / (L * .16)));
-  float thrown = wfChurn * smoothstep(2.5, 9., U) * exp(-max(ahead, 0.) / (L * (.25 + .9 * waves))) * smoothstep(-L * .01, L * .03, ahead);
-  float spray = (1. - smoothstep(0., B * (.1 + .25 * thrown) + .6, abs(abs(q.y) - crestAt - B * .06))) * thrown * (.4 + 1.2 * lace.r);
-  float foamHere = clamp(churn + spray + (bow.z + stern.z) * fade * 2.2 * (.4 + lace.b), 0., 1.);
+  float thrown = wfChurn * smoothstep(2.5, 9., U) * exp(-max(ahead, 0.) / (L * (.14 + .4 * waves))) * smoothstep(-L * .01, L * .03, ahead);   // the white dies within a ship's length
+  float spray = (1. - smoothstep(0., B * (.1 + .25 * thrown) + .6, abs(abs(q.y) - crestAt - B * .06))) * thrown * (.3 + .8 * lace.r);
+  float foamHere = clamp(churn + spray + (bow.z + stern.z) * fade * .9 * (.4 + lace.b), 0., 1.);   // breaking crests on the arms: thinner than the wake astern
   vec3 wfAdd = vec3(0.);
   float wfKeep = 1.;
   // slopes into the world's frame: the group's heading is in the model matrix

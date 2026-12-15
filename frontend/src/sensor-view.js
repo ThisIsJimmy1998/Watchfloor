@@ -233,7 +233,7 @@ export function createSensorView(world) {
     weather(pir, look, t, dir);
     const radar = isRadar(look.mode);
     scene.background = new THREE.Color(radar ? 0x000000 : look.mode === 'IR' ? 0x1d1d1d : 0x7f9bb0);
-    renderer.toneMappingExposure = radar ? 1.5 : look.mode === 'IR' ? 1.05 : 1.08;
+    renderer.toneMappingExposure = radar ? 1.5 : look.mode === 'IR' ? .8 : 1.08;   // infrared keeps headroom: warm ground must not crowd out what is hot
     // render no finer than the sensor resolves, then enlarge: detail past the ground sample distance is not there
     const metres = groundScale(scn.extent, {...crop, width, height}), k = Math.max(1, look.gsd / metres / (radar ? 1 : 1.15));
     const rw = Math.max(48, Math.round(width / k)), rh = Math.max(36, Math.round(height / k));
