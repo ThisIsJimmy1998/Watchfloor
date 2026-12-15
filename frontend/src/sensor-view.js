@@ -17,7 +17,7 @@
 //   part          optional: draw only a region of that picture, {u0, v0, u1, v1, width, height} (see windowOf)
 //   detector      optional: metres across the frame the sensor is collecting, when the picture shows more or less than it (dazzleRadius)
 import * as THREE from 'three';
-import {buildTargetScene} from './target-scenes.js';
+import {buildTargetScene, placeOf} from './target-scenes.js';
 import {setMode, setLook} from './target-models.js';
 import {sunLocal, km} from './geo.js';
 import {isRadar} from './sensors.js';
@@ -261,7 +261,30 @@ export function evidenceShown(world, view, t, size, pir, evidence) {
   return total ? seen / total : 0;
 }
 
-export function createSensorView(world) {
+// Two requirements can be about one place (target-scenes.js PLACES): the two ends of Fiery Cross, two corners of
+// Scarborough Shoal. Each scene can lay the whole place, and in the world the place must be laid once. So one
+// requirement of the place is its host for the whole exercise and its scene is built whole; the others are
+// built `shared`, with only what is their own, and stand on the host's ground, in its water, under its chart.
+// The host is fixed by the exercise alone (the requirement whose key sorts first), so the same scene draws the
+// place however the sensor came to it, and neither rewinding nor camouflage over one of them changes which.
+export function placeHost(world, pir) {
+  const place = placeOf(pir.key);
+  if (!place) return pir;
+  return world.pirs.filter(p => placeOf(p.key) === place).sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : a.id < b.id ? -1 : 1)[0] || pir;
+}
+// The scenes that stand in the world for a view, each with the face it shows this sensor and whether it is
+// built on another's ground: those near the aim, and with any of them every other scene of its place, so that
+// a place is never half there.
+export function standing(world, view) {
+  const all = view.scenes || [], near = all.filter(x => km(x.pir, view.at) <= NEIGHBOUR_KM), places = new Set(near.map(x => placeOf(x.pir.key)).filter(Boolean));
+  const out = all.filter(x => near.includes(x) || places.has(placeOf(x.pir.key))).map(x => ({pir: x.pir, ccd: !!x.ccd, shared: placeHost(world, x.pir).id !== x.pir.id}));
+  // a guest never stands without its host, even when the caller did not list it
+  for (const x of [...out]) { const host = placeHost(world, x.pir); if (x.shared && !out.some(y => y.pir.id === host.id)) out.push({pir: host, ccd: false, shared: false}); }
+  return out;
+}
+
+// `build` makes a scene for a requirement (buildTargetScene; tests and tools may give their own).
+export function createSensorView(world, {build = buildTargetScene} = {}) {
   const renderer = new THREE.WebGLRenderer({antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance'});
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -296,19 +319,25 @@ export function createSensorView(world) {
     const key = keyOf(pir, ccd);
     let entry = built.get(key);
     if (!entry) {
-      const scn = buildTargetScene(pir, ccd);
+      // a requirement that shares its place with the place's host is built without the place
+      const scn = build(pir, ccd, {shared: placeHost(world, pir).id !== pir.id});
       // the world has one sea: the scene keeps its chart and gives up its own sheet of water
       scn.group.traverse(o => { if (o.userData.sea) o.visible = false; });
       scn.group.visible = false; scene.add(scn.group);
-      built.set(key, entry = {key, pir, ccd, scn, used: 0});
+      built.set(key, entry = {key, pir, ccd, scn, used: 0, place: placeOf(pir.key) || pir.id});
     }
     entry.used = ++stamp;
     return entry;
   }
+  // Scenes out of the neighbourhood are let go, longest unused first, a whole place at a time: a guest's scene
+  // is nothing without its host's ground, and a host is not kept waiting for a guest that would be built again.
   function retire() {
     if (built.size <= KEEP) return;
-    for (const entry of [...built.values()].filter(e => !e.scn.group.visible).sort((a, b) => a.used - b.used).slice(0, built.size - KEEP)) {
-      scene.remove(entry.scn.group); entry.scn.dispose(); built.delete(entry.key);
+    const idle = new Map();
+    for (const entry of built.values()) { const g = idle.get(entry.place) || {used: 0, entries: [], standing: false}; g.used = Math.max(g.used, entry.used); g.entries.push(entry); g.standing ||= entry.scn.group.visible; idle.set(entry.place, g); }
+    for (const group of [...idle.values()].filter(g => !g.standing).sort((a, b) => a.used - b.used)) {
+      if (built.size <= KEEP) break;
+      for (const entry of group.entries) { scene.remove(entry.scn.group); entry.scn.dispose(); built.delete(entry.key); }
     }
   }
   // Build ahead of need: a scene takes a moment to lay out, better spent before the sensor arrives than as it does.
@@ -319,9 +348,8 @@ export function createSensorView(world) {
     frame = frameFor(world, view.at);
     const aim = toLocal(frame, view.at), shown = [];
     for (const entry of built.values()) entry.scn.group.visible = false;
-    for (const {pir, ccd} of view.scenes || []) {
-      if (km(pir, view.at) > NEIGHBOUR_KM) continue;
-      const entry = stand(pir, !!ccd), at = toLocal(frame, pir);
+    for (const {pir, ccd} of standing(world, view)) {
+      const entry = stand(pir, ccd), at = toLocal(frame, pir);
       const g = entry.scn.group;
       if (g.position.x !== at.x || g.position.z !== at.z) { g.position.set(at.x, 0, at.z); g.updateMatrixWorld(true); }
       g.visible = true;

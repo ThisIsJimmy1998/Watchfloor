@@ -12,9 +12,9 @@ import {passesFor, isSatellite, satelliteLook, supportOf} from '../src/sensors.j
 import {targetsFor, lookAt, aircraftAt, simulate} from '../src/game.js';
 import {frameFor, toLocal, toGeo, siteGroups} from '../src/world-frame.js';
 import {AIM, satelliteAim, aircraftAim, sightOf, exposureFrame, exposureOf, viewOfShot, clampSteer, steerLimit, arrive} from '../src/sensor-aim.js';
-import {groundPoint, groundScale, evidenceShown, sampling, zoomFor, fieldOf, _test as view} from '../src/sensor-view.js';
-import {buildTargetScene} from '../src/target-scenes.js';
-import {coastField, landAt, mainlandOf, _test as ground} from '../src/world-ground.js';
+import {groundPoint, groundScale, evidenceShown, sampling, zoomFor, fieldOf, placeHost, standing, _test as view} from '../src/sensor-view.js';
+import {buildTargetScene, placeOf} from '../src/target-scenes.js';
+import {coastField, landAt, mainlandOf, createWorldGround, _test as ground} from '../src/world-ground.js';
 import {chartOf} from '../src/target-water.js';
 
 // the map the game ships: a classic script that fills window.CA_GEO
@@ -359,11 +359,76 @@ test('a scene\'s chart covers everything the scene laid, so its water has no edg
     const pir = pirOf(key), scene = buildTargetScene(pir), {chart, lands} = scene.group.userData.ground;
     const [x0, z0, w, h] = chart.box;
     for (const land of lands) { const b = land.shape.bounds; assert.ok(b[0] >= x0 && b[1] >= z0 && b[2] <= x0 + w && b[3] <= z0 + h, `${key}: ground from ${b} is inside the chart`); }
-    assert.ok(chart.cell <= pir.extent_m * 2.1 / 448 + 1e-9 || chart.cols === 1024 || chart.rows === 1024, 'at the cell size its own frame has');
+    assert.ok(chart.cell <= pir.extent_m * 2.1 / 448 + 1e-9 || chart.cols === 1280 || chart.rows === 1280, 'at the cell size its own frame has');
     scene.dispose();
   }
   const island = [[-200, -200], [200, -200], [200, 200], [-200, 200]], wind = {from: 50, speed: 6.5}, swell = {from: 62, height: 1.1, length: 115};
   const framed = chartOf({lands: [{points: island.map(([x, z]) => [x + 2000, z]), surf: 1}]}, 1000, wind, swell), whole = chartOf({lands: [{points: island.map(([x, z]) => [x + 2000, z]), surf: 1}]}, 1000, wind, swell, {whole: true});
   assert.equal(framed.cols, 1, 'framed, the chart stops at the site and never sees the island');
   assert.ok(whole.box[0] + whole.box[2] >= 2200, 'whole, it reaches the island');
+});
+
+// ---------------------------------------------------------------- two requirements at one place
+// The sites as the exercise places them (sentry.py), for exercises the fixture does not hold.
+const SITE = {RADARS: [9.563, 112.893, 1400, 'A'], FIGHTERS: [9.548, 112.888, 1200, 'A'], MILITIA: [15.135, 117.742, 2200, 'B'], DREDGE: [15.108, 117.826, 2400, 'B'], SAG: [15.21, 118.14, 5200, 'B']};
+const siteOf = (key, id) => ({id, key, variant: 'true', lat: SITE[key][0], lon: SITE[key][1], extent_m: SITE[key][2], sector: SITE[key][3], deceivable: true, issued: 0, deadline: 86400});
+const exercise = keys => ({...world, pirs: keys.map((key, i) => siteOf(key, 'PIR-' + (i + 1)))});
+test('a place two requirements share is drawn by one of them, the same one however the sensor arrives', () => {
+  const both = exercise(['RADARS', 'SAG', 'FIGHTERS', 'MILITIA', 'DREDGE']), other = exercise(['DREDGE', 'FIGHTERS', 'MILITIA', 'RADARS', 'SAG']);
+  const [radars, sag, fighters, militia, dredge] = both.pirs;
+  assert.equal(placeOf('RADARS'), placeOf('FIGHTERS')); assert.equal(placeOf('SAG'), null);
+  for (const w of [both, other]) {
+    const by = key => w.pirs.find(p => p.key === key);
+    assert.equal(placeHost(w, by('RADARS')).key, 'FIGHTERS'); assert.equal(placeHost(w, by('FIGHTERS')).key, 'FIGHTERS');
+    assert.equal(placeHost(w, by('MILITIA')).key, 'DREDGE'); assert.equal(placeHost(w, by('SAG')).key, 'SAG');
+  }
+  const scenes = flags => both.pirs.map(pir => ({pir, ccd: !!flags?.[pir.key]}));
+  const roles = (at, flags) => Object.fromEntries(standing(both, {at, scenes: scenes(flags)}).map(x => [x.pir.key, (x.shared ? 'shared' : 'whole') + (x.ccd ? '+ccd' : '')]));
+  // aimed at either end of Fiery Cross, or at the sea between them: the same one whole, the other on its ground
+  for (const at of [radars, fighters, {lat: 9.555, lon: 112.95}]) assert.deepEqual(roles(at), {RADARS: 'shared', FIGHTERS: 'whole'});
+  // camouflage over either changes its face, not who draws the place
+  assert.deepEqual(roles(radars, {RADARS: true}), {RADARS: 'shared+ccd', FIGHTERS: 'whole'});
+  assert.deepEqual(roles(radars, {FIGHTERS: true}), {RADARS: 'shared', FIGHTERS: 'whole+ccd'});
+  // every scene that stands is whole or shared, and each place in view has exactly one whole
+  for (const at of [radars, militia, dredge, sag, {lat: 12, lon: 115}]) {
+    const up = standing(both, {at, scenes: scenes()}), hosts = up.filter(x => !x.shared && placeOf(x.pir.key)).map(x => placeOf(x.pir.key));
+    assert.deepEqual([...new Set(up.filter(x => placeOf(x.pir.key)).map(x => placeOf(x.pir.key)))].sort(), hosts.sort());
+  }
+  assert.deepEqual(roles(militia), {MILITIA: 'shared', DREDGE: 'whole', SAG: 'whole'});
+  // a place stands or goes as one: 69 km from one of its requirements and further from the other, both are up
+  const edge = toGeo(radars, 0, -69500);
+  assert.ok(km(edge, fighters) > view.NEIGHBOUR_KM && km(edge, radars) < view.NEIGHBOUR_KM);
+  assert.deepEqual(roles(edge), {RADARS: 'shared', FIGHTERS: 'whole'});
+  assert.deepEqual(roles(toGeo(radars, 0, -73000)), {});
+  // a guest is never without its host, even if the caller left the host out
+  assert.deepEqual(standing(both, {at: radars, scenes: [{pir: radars, ccd: false}]}).map(x => [x.pir.key, x.shared]), [['RADARS', true], ['FIGHTERS', false]]);
+});
+test('a place with only one of its requirements in the exercise is built whole, as it always was', () => {
+  for (const key of ['RADARS', 'FIGHTERS', 'MILITIA', 'DREDGE']) {
+    const alone = exercise([key, 'SAG']), pir = alone.pirs[0];
+    assert.equal(placeHost(alone, pir), pir);
+    assert.deepEqual(standing(alone, {at: pir, scenes: alone.pirs.map(p => ({pir: p, ccd: false}))}).map(x => [x.pir.key, x.shared]), [[key, false], ...(km(pir, alone.pirs[1]) <= view.NEIGHBOUR_KM ? [['SAG', false]] : [])]);
+  }
+  // the fixture exercise has one requirement at each of its places
+  for (const pir of world.pirs) assert.equal(placeHost(world, pir), pir);
+});
+test('the sea and the join read the host\'s chart when the sensor is on a scene built on its ground', () => {
+  const both = exercise(['RADARS', 'FIGHTERS']), [radars, fighters] = both.pirs, frame = frameFor(both, radars);
+  const host = buildTargetScene(fighters), at = {host: toLocal(frame, fighters), guest: toLocal(frame, radars)};
+  // a scene built with none of the place's ground: nothing noted, no chart, no sea of its own
+  const bare = {chart: {cols: 1}, lands: [], sea: [], wind: {from: 50, speed: 6.5}, swell: {from: 62, height: 1.1, length: 115}};
+  const world2 = createWorldGround(), chart = host.group.userData.ground.chart;
+  // the aim is on the guest, which is therefore the nearest scene
+  world2.update({frame, aim: at.guest, footprint: {x: at.guest.x, z: at.guest.z, size: 4000}, t: 0,
+    scenes: [{key: radars.id, x: at.guest.x, z: at.guest.z, ground: bare}, {key: fighters.id, x: at.host.x, z: at.host.z, ground: host.group.userData.ground}]});
+  const u = world2.sea.material.onBeforeCompile ? (() => { const shader = {uniforms: {}, vertexShader: '#include <begin_vertex>', fragmentShader: '#include <common>#include <color_fragment>#include <opaque_fragment>#include <normal_pars_fragment>'}; world2.sea.material.onBeforeCompile(shader); return shader.uniforms; })() : {};
+  assert.equal(u.wfChart.value, chart.chart, 'the water is charted by the host');
+  close(u.wfChartBox.value.x, chart.box[0] + at.host.x, 1e-3); close(u.wfChartBox.value.y, chart.box[1] + at.host.z, 1e-3);
+  assert.equal(u.wfUseB.value, 0, 'and by nothing else: the guest has no chart to lay over it');
+  close(u.wfDeep.value.r, host.group.userData.ground.sea[0].wfDeep.value.r, 1e-6, 'in the host\'s water');
+  // where the two sites lie from each other in the world: what a place's layout must agree with
+  close(at.host.x - at.guest.x, -548.27, .05); close(at.host.z - at.guest.z, 1667.92, .05);
+  const shoal = exercise(['MILITIA', 'DREDGE']), d = toLocal(frameFor(shoal, shoal.pirs[0]), shoal.pirs[1]);
+  close(d.x, 9017.55, .05); close(d.z, 3000.54, .05);
+  host.dispose(); world2.dispose();
 });
