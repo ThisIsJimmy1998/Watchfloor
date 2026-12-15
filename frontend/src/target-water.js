@@ -26,6 +26,14 @@ const smooth = (a, b, v) => { const t = unit((v - a) / (b - a)); return t * t * 
 // small fraction of its real rate: still in an exposure, drifting at the default playback speed, never boiling.
 const SLOW = 1 / 200;
 
+// The weather of the moment on every sea (weather-visuals.js conditions(); the continuous world sets it for each
+// picture): x how hard the wind is blowing against its steady strength (gusts roughen the short waves and raise
+// whitecaps without moving a crest), y rain (0 to 1), z the tide in metres about mean level (it deepens and
+// shoals the water over a reef; the shoreline and everything afloat stay where the scene put them).
+// Left alone it is a steady breeze, no rain and mean tide: the sea as it was before there was weather.
+const seaWeather = {value: new THREE.Vector4(1, 0, 0, 0)};
+export function setSeaWeather({gust = 0, rain = 0, tide = 0} = {}) { seaWeather.value.set(Math.max(.55, Math.min(1.6, 1 + 1.6 * gust)), unit(rain), tide, 0); }
+
 // ---------------------------------------------------------------------------------------------------
 // What a scene says about its coast while it is being laid out. finishGround() collects it.
 const pending = [];
@@ -340,6 +348,7 @@ uniform vec3 wfEye, wfDeep;
 uniform sampler2D wfWaves, wfGrainMap, wfChart, wfBed;
 uniform vec4 wfChartBox, wfWind, wfAxis[4], wfTrain[4];
 uniform vec2 wfShift[4], wfGust, wfTone, wfSwellFrom;
+uniform vec4 wfWeather;
 varying vec3 wfWorld;
 vec4 wfGrain(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return texture2D(wfGrainMap, (i + f + .5) / 256.); }
 `;
@@ -366,13 +375,13 @@ const seaMain = /* glsl */`
   vec4 bed = mix(openBed, texture2D(wfBed, clamp(cuv, 0., 1.)), charted);
   float shore = chart.r, expWind = chart.b, expSwell = chart.a, turbid = bed.r, reef = bed.g, surfable = bed.b;
   vec4 lump = wfGrain(wp / 37.), broad = wfGrain(wp / 210. + 3.7);
-  float depth = max(.05, chart.g * (.8 + .4 * broad.r) - .5 * (lump.g - .5) * smoothstep(1., 4., chart.g));
+  float depth = max(.05, chart.g * (.8 + .4 * broad.r) - .5 * (lump.g - .5) * smoothstep(1., 4., chart.g) + wfWeather.z * smoothstep(.25, 1.2, chart.g));
 
   // ---- the surface: wind sea at four sizes and a swell of four trains. Each layer gives the slope this pixel
   // can resolve and the variance of the slopes it cannot; the first drives the shading, the second the glitter.
   // gusts a few hundred metres across, within the broader streets of wind a wide swath shows
   float gust = .68 * wfGrain(wp / 520. + wfGust).b + .32 * wfGrain(vec2(.866 * wp.x + .5 * wp.y, -.5 * wp.x + .866 * wp.y) / 2900. + wfGust * .18).g, shallow = smoothstep(.15, 1.2, depth);
-  float energy = (.06 + .94 * expWind) * (.5 + gust) * shallow;
+  float energy = (.06 + .94 * expWind) * (.5 + gust) * shallow * wfWeather.x;
   vec2 slope = vec2(0.), swellSlope = vec2(0.);
   float rough = .0022, crest = 0.;
   for (int i = 0; i < 4; i++) {
@@ -395,7 +404,8 @@ const seaMain = /* glsl */`
   // ---- white water. Whitecaps where the wind sea is steepest; surf where the swell meets a shore that lets
   // it break; a line of swash at the water's edge that stays where it is.
   float lace = .55 * wfGrain(wp / 2.3 + wfGust * 40.).r + .45 * wfGrain(wp / .7 - wfGust * 90.).g;
-  float capsAt = mix(.81, .7, clamp((wfWind.z - 3.) / 9., 0., 1.)) + .16 * (1. - expWind) - .05 * (gust - .5);
+  // (a gale goes on whitening the sea past the fresh breeze at which the first caps are everywhere, and a gust whitens it for its moment)
+  float capsAt = mix(.81, .7, clamp((wfWind.z - 3.) / 9., 0., 1.)) - .07 * clamp((wfWind.z - 12.) / 10., 0., 1.) - .06 * (wfWeather.x - 1.) + .16 * (1. - expWind) - .05 * (gust - .5);
   float foam = smoothstep(capsAt, capsAt + .035, crest) * (.55 + .6 * lace) * shallow;
   // a crest that has broken leaves a streak of thinning foam upwind of itself
   vec2 back = wp - wfWind.xy * 3.5;
@@ -455,8 +465,11 @@ const seaFragment = /* glsl */`
   ${seaMain}
   vec3 wfShine = vec3(0.);
   float wfThrough = 1.;
+  // Rain beats the surface flat and matt: the water goes grey, the sun's path is put out, the sky is no longer mirrored.
+  float wet = wfWeather.y * (.75 + .5 * wfGrain(wp / 9. + wfGust * 60.).b);
+  rough += .05 * wet;
   if (wfSensor < .5) {
-    diffuseColor.rgb = mix(column, vec3(.82, .84, .84), foam);
+    diffuseColor.rgb = mix(mix(column, vec3(.33, .39, .42), .32 * wet), vec3(.82, .84, .84), foam);
     #if NUM_DIR_LIGHTS > 0
       vec3 toEye = normalize(wfEye - wfWorld);
       vec3 sunWay = inverseTransformDirection(directionalLights[0].direction, viewMatrix), sunLight = directionalLights[0].color;
@@ -483,7 +496,7 @@ const seaFragment = /* glsl */`
       float towardSun = .02 + .98 * pow(1. - clamp(dot(toEye, halfWay), 0., 1.), 5.);
       // (the full figure would saturate any detector; the picture keeps a share of it, enough to burn out the middle of the path)
       vec3 glitter = sunLight * towardSun * min(.4 * glint * sparkle / (4. * max(toEye.y, .06) * pow(max(halfWay.y, .3), 4.)), 9.);
-      wfShine = (heaven * mirror + glitter) * (1. - foam);
+      wfShine = (heaven * mirror + glitter) * (1. - foam) * (1. - .55 * wet);
       wfThrough = 1. - mirror * (1. - foam);
       // Wave faces turned to the sun are a little brighter than those turned away, in or out of the glitter.
       diffuseColor.rgb *= 1. + clamp(3.2 * dot(slope, sunWay.xz), -.45, .8) * (1. - foam);
@@ -499,7 +512,7 @@ const seaFragment = /* glsl */`
     diffuseColor.rgb = vec3(pow(clamp(ripple + .5 * foam, 0., 1.), 1.6));
   } else {
     // Infrared: the sea is one cool temperature. Shoal water and foam differ by a shade, no more.
-    diffuseColor.rgb = vec3(.08 + .8 * (wfTone.y + .025 * (1. - smoothstep(0., 5., depth)) * coastal + .05 * foam + .15 * slope.x * slope.y));
+    diffuseColor.rgb = vec3(.08 + .8 * (wfTone.y + .025 * (1. - smoothstep(0., 5., depth)) * coastal + .05 * foam + .15 * slope.x * slope.y - .012 * wet));
   }
 `;
 
@@ -528,7 +541,7 @@ function seaUniforms(color) {
     wfWaves: {value: waves}, wfGrainMap: {value: grain}, wfChart: {value: null}, wfBed: {value: null}, wfChartBox: {value: new THREE.Vector4(-1e7, -1e7, 2e7, 2e7)},
     wfDeep: {value: new THREE.Color(color).multiplyScalar(.82)}, wfWind: {value: new THREE.Vector4()}, wfTone: {value: new THREE.Vector2(.035, .055)},
     wfAxis: {value: WAVE_SIZES.map(() => new THREE.Vector4())}, wfTrain: {value: TRAINS.map(() => new THREE.Vector4())}, wfShift: {value: WAVE_SIZES.map(() => new THREE.Vector2())},
-    wfGust: {value: new THREE.Vector2()}, wfSwellFrom: {value: new THREE.Vector2()},
+    wfGust: {value: new THREE.Vector2()}, wfSwellFrom: {value: new THREE.Vector2()}, wfWeather: seaWeather,
   };
 }
 // How a sea moves under a given wind and swell: `set` writes what does not change with time into a sea's

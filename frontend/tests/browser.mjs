@@ -37,6 +37,13 @@ try {
   await expect(briefing).toBeHidden();
   await poll(async () => (await state()).webgl).toBe(true);
   expect((await state()).playing).toBe(false);
+  // The globe's weather is the exercise's own field over the whole Earth, worked out on the graphics card: read
+  // back, it is the rules' density() to the last step an 8-bit texel can hold, inside the forecast area and out.
+  await poll(async () => (await page.evaluate(() => window.CA.test.weatherCheck(160)))?.points).toBe(160);
+  const sky = await page.evaluate(() => window.CA.test.weatherCheck(160));
+  expect(sky.worstInForecastArea).toBeLessThan(.006);
+  expect(sky.worst).toBeLessThan(.006);
+  expect((await state()).textures.clouds).toBe('seeded');
   await expect(page.locator('.wf-alert')).toContainText('The watch is yours');
 
   // 2. Requirements are listed; an aircraft is tasked from a requirement's own dialog.
@@ -133,6 +140,21 @@ try {
   await poll(() => page.evaluate(() => !window.CA.test.sensor().shown()?.slewing)).toBe(true);
   // the picture is drawn: not one flat colour
   await poll(picture).toBeGreaterThan(8);
+  // The sky and the sea are functions of the watch time alone. Wind the watch on a quarter of an hour and back
+  // while it is held: the same cloud, shadow and water are on the glass, pixel for pixel.
+  const pixels = () => sensor.locator('canvas').evaluate(c => {
+    const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let hash = 0;
+    for (let i = 0; i < data.length; i += 4 * 113) hash = Math.imul(hash ^ data[i + 1], 16777619);
+    return hash;
+  });
+  const still = async () => { let last = await pixels(); for (;;) { await page.waitForTimeout(700); const now = await pixels(); if (now === last) return now; last = now; } };
+  const held = await still();
+  await page.evaluate(t => window.CA.test.seek(t), ride.pass.tca + 900);
+  await poll(pixels).not.toBe(held);
+  await page.evaluate(t => window.CA.test.seek(t), ride.pass.tca);
+  await poll(async () => (await aim()).chosen).toBe(ride.pir.id);
+  await poll(pixels).toBe(held);
   await page.keyboard.press(' ');
   await poll(async () => (await log()).shots.length).toBe(1);
   const shot = (await log()).shots[0];

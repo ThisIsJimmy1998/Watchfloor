@@ -2,7 +2,7 @@ import {aircraftIcon, aircraftPinSize, aircraftRotation, chartAtlas, chartFragme
 import {saveWorldStill} from './world-still.js';
 import {createCoverage} from './coverage.js';
 import {createSites} from './site-layer.js';
-import {density} from './weather-field.js';
+import {createWideWeather, wideWeatherShader, chartVertex as weatherChartVertex, chartFragment as weatherChartFragment} from './wide-weather.js';
 // The watch hands each aircraft its replayed route with two answers attached: whether it is on the
 // ground at a time, and when it was lost. OPFOR units are drawn as sites, never as tracks.
 const cameraName = asset => asset.name;
@@ -133,13 +133,13 @@ uniform sampler2D pacificMap;
 uniform float pacificReady;
 uniform sampler2D reliefMap;
 uniform sampler2D nightMap;
-uniform sampler2D cloudMap;
 uniform vec3 sunDir;
 uniform float time;
 uniform bool transit;
 uniform float cloudShadow;
 uniform bool tracking;
 ${planetCoordinates}
+${wideWeatherShader}
 void main() {
  surfacePoint(100.);
  vec3 n = normalize(vNormal);
@@ -205,16 +205,18 @@ void main() {
    float jade = smoothstep(-.46,.54,flow + banks);
    sea += mix(vec3(.001,.008,.024),vec3(.004,.048,.065),jade)
         + vec3(.012,.138,.094)*shelf*(1.+.57*banks);
-   vec2 drift = vec2(.0021,-.0013) * time;
-   vec4 wave = texture2D(reliefMap, mat2(461.,-208.,221.,860.)*p
-                  + .22*shoal.ba + drift) - .5;
-   vec4 chop = texture2D(reliefMap, mat2(887.,651.,-774.,1504.)*p
-                  + .13*wave.ba - drift*1.6) - .5;
-   vec2 slope = wave.rg + .68*chop.gr;
-   float crest = dot(slope,vec2(.48,.88));
-   waterNormal = normalize(n + .14*(east*slope.x + cross(n,east)*slope.y));
+   // Elongate broad crests across the wind. The shorter crossing sea
+   // travels more slowly. Both phases use the watch clock in seconds.
+   vec2 wind = normalize(wxWind.xy + vec2(1.e-9,0.));
+   mat2 basis = mat2(wind, vec2(-wind.y,wind.x));
+   vec2 drift = wxWind.xy * time / 360.;
+   vec4 wave = texture2D(reliefMap, ((p - drift)*basis)*vec2(1120.,407.) + .22*shoal.ba) - .5;
+   vec4 chop = texture2D(reliefMap, mat2(1540.,651.,-774.,1150.)*(p - .57*drift) + .13*wave.ba) - .5;
+   vec2 slope = basis*wave.rg + .68*chop.gr;
+   float crest = dot(slope,wind);
+   waterNormal = normalize(n + (.066+.14*wxWind.z)*(east*slope.x + cross(n,east)*slope.y));
    float surf = coast.g * (1.-smoothstep(.012,.092,abs(coast.b-.44+.065*banks)));
-   sparkle = ocean * (.32*smoothstep(.31,.72,crest)
+   sparkle = ocean * ((.09+.52*wxWind.z)*smoothstep(.31,.72,crest)
            + surf*smoothstep(-.24,.33,crest+.36*wave.a));
    sea *= 1. + .29*shoal.a + .19*ridge.a + .28*crest + .16*chop.a;
    sea += vec3(.092,.13,.12)*surf;
@@ -237,18 +239,18 @@ void main() {
 
    // Break up broad swells with short wind ripples. Restrict foam to
    // broken crests, and keep the underlying water dark out of the sun.
-   vec2 breeze = vec2(.006,-.012)*time;
-   vec4 wavelets = texture2D(reliefMap,mat2(2987.,1415.,-3565.,6384.)*p
-                    + .18*folds.ba + breeze) - .5;
-   vec4 spray = texture2D(reliefMap,mat2(17159.,-8529.,9461.,33243.)*p
-                    + .1*wavelets.ba + breeze*2.3) - .5;
+   vec2 breeze = wxWind.xy * time / 360.;
+   vec4 wavelets = texture2D(reliefMap,mat2(2987.,1415.,-3565.,6384.)*(p - .41*breeze)
+                    + .18*folds.ba) - .5;
+   vec4 spray = texture2D(reliefMap,mat2(17159.,-8529.,9461.,33243.)*(p - .23*breeze)
+                    + .1*wavelets.ba) - .5;
    float chop = wavelets.g + .74*spray.r + .36*scrub.g;
    float comb = smoothstep(.3,.72,chop+.34*folds.a);
    waterNormal = normalize(waterNormal + closeView * .083 *
                  (east*wavelets.r + cross(n,east)*chop));
    sparkle *= mix(1.,smoothstep(-.21,.5,chop+.52*spray.b),closeView);
    sea *= 1. + closeView*(.24*chop + .18*wavelets.a + .1*folds.b);
-   sea += closeView*vec3(.034,.067,.084)*comb;
+   sea += closeView*vec3(.034,.067,.084)*comb*(.24+1.4*wxWind.z);
  }
  #endif
  vec3 day = mix(land, sea, ocean);
@@ -256,13 +258,24 @@ void main() {
  // Intersect the ray toward the sun with the cloud shell (radius 1.0012
  // in Earth radii). Rotate the tangent displacement into map coordinates.
  float path = .00240144 / (sqrt(sun*sun + .00240144) + sun);
- vec2 cloudUv = vUv + vec2(time * .00000015, 0.)
-              + light * path / vec2(6.283185 * max(.12, length(n.xz)), 3.141593);
- vec4 cloud = texture2D(cloudMap, cloudUv);
- float shadow = transit ? 0. : cloudShadow * smoothstep(.016, .84, pow(cloud.r * cloud.a,.69));
+ vec2 cloudUv = vUv + light * path / vec2(6.283185 * max(.12, length(n.xz)), 3.141593);
+ // The shadow is cast by the exercise's own cloud: the bank the sun's ray meets on its way down.
+ vec2 unusedSlope;
+ vec3 bank = bankAt(cloudUv, unusedSlope, 0.);
+ float shadow = cloudShadow * bank.x * (.64 + .36*bank.y);
+ // The sea under the weather: a wind sea that runs before the watch's wind, rougher and greyer under
+ // the rain bands, where the sun's path breaks up and whitecaps lift the water's tone.
+ float squall = smoothstep(.5, .9, bank.z) * cloudShadow;
+ vec2 windUv = wxWind.xy * time / 360.;
+ vec4 windSea = texture2D(reliefMap, mat2(313.,-131.,131.,313.)*(p - 40.*windUv) + .12*ripples.ba) - .5;
+ float chopiness = (.35 + .65*wxWind.z) * (1. + 1.6*squall);
+ waterNormal = normalize(waterNormal + .012*chopiness*(east*windSea.r + cross(n,east)*windSea.g));
+ sea *= 1. + ocean*(.22*chopiness*windSea.a + .5*squall);
+ sea += ocean*squall*vec3(.012,.017,.02)*(1. + 2.*windSea.b);
+ day = mix(land, sea, ocean);
  vec3 lit = day * (.15 + .85 * sqrt(sun));
  vec3 halfDir = normalize(sunDir + viewDir);
- float glint = pow(max(dot(waterNormal, halfDir), 0.), 188.) * ocean * smoothstep(0., .2, sun);
+ float glint = pow(max(dot(waterNormal, halfDir), 0.), mix(188., 70., squall)) * ocean * smoothstep(0., .2, sun) * (1. - .55*squall);
  lit += vec3(.44, .42, .38) * glint * (1. + .77*flow + .39*ripples.a);
  lit *= 1. - .49 * shadow;
  // NASA Black Marble grayscale, equirectangular like the day mosaics.
@@ -303,6 +316,13 @@ void main() {
    lit += vec3(.38,.46,.49) * sparkle * (.13 + .58*sun + glint);
    dark += day * vec3(.064,.12,.21) + vec3(.016,.028,.046)*sparkle;
  }
+ #ifdef CAMERA_EARTH
+ // The Wide camera looks down, so first and last light travel across
+ // terrain and water instead of adding a sun disc to the picture.
+ float grazing = exp(-abs(ndl-.045)*11.);
+ lit *= mix(vec3(1.),vec3(1.65,.73,.44),grazing);
+ lit += vec3(.066,.021,.005)*grazing*(.36 + ocean*.48 + glint)*(1.-.7*shadow);
+ #endif
  if (tracking) {
    // Retain the coast in blue moonlight. Let the low sun warm the last
    // sliver of terrain and cast a copper reflection over the water.
@@ -351,54 +371,42 @@ void main() {
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
 }`;
+// The cloud of the globe is the exercise's weather (wide-weather.js): no photograph of some other day's sky.
 const cloudFragment = `
-uniform sampler2D cloudMap;
 uniform sampler2D reliefMap;
 uniform vec3 sunDir;
 uniform float time;
 uniform float opacity;
 ${planetCoordinates}
+${wideWeatherShader}
 void main() {
  surfacePoint(100.12);
- vec2 uv = vUv + vec2(time * .00000015, 0.);
- vec4 sampleCloud = texture2D(cloudMap, uv);
- float density = sampleCloud.r * sampleCloud.a;
  vec3 n = normalize(vNormal);
  float ndl = dot(n, sunDir);
  float dist = length(cameraPosition - vWorld);
  vec3 east = normalize(vec3(n.z,0.,-n.x) + vec3(1e-6,0.,0.));
  vec2 light = vec2(dot(sunDir,east), dot(sunDir,cross(n,east)));
- // Read the sunward and shaded sides of the same cloud bank. The
- // difference lights exposed edges and leaves the lee side in skylight.
- vec2 texel = vec2(1./4096., 1./2048.);
- vec2 stepUv = light * texel * vec2(1./max(.18, length(n.xz)), 1.);
- float toward = texture2D(cloudMap, uv + stepUv).a;
- float away = texture2D(cloudMap, uv - stepUv).a;
- float relief = away - toward;
- float closeUp = 1. - smoothstep(.3, 1.4, length(fwidth(uv / texel)));
- if (closeUp > 0.) {
-   vec2 p = uv * vec2(1.,.5);
-   vec4 coarse = texture2D(reliefMap, p * 186.) - .5;
-   vec4 fine = texture2D(reliefMap, mat2(887.,-326.,326.,887.)*p + .06*coarse.ba) - .5;
-   float local = textureLod(cloudMap, uv, 1.35).a;
-   density += closeUp * (.24*(density - local)
-             + density * (1. - density) * (.92*coarse.b + .58*fine.b));
-   relief += closeUp * dot(.32*coarse.rg + .17*fine.rg, light);
-   #ifdef CAMERA_EARTH
-   vec4 wisp = texture2D(reliefMap, mat2(3767.,1362.,-1362.,3767.)*p + .21*fine.ba) - .5;
-   density += closeUp * density * (1.-density) * (.54*wisp.b+.25*wisp.a);
-   relief += closeUp * (.13*dot(wisp.rg,light) + .12*wisp.a);
-   #endif
- }
- float day = smoothstep(-.11,.32,ndl);
- float dusk = exp(-abs(ndl)*12.);
- float shade = clamp(.42 + .44*density + .48*relief, .07, 1.);
- if (!gl_FrontFacing) shade *= .38;
- vec3 direct = mix(vec3(1.32, 1.31, 1.28), vec3(1., .36, .095), dusk);
- vec3 col = mix(vec3(.015,.026,.047), vec3(.115,.17,.25)
-          + direct * shade * (.36 + .64*sqrt(max(ndl, 0.))), day);
+ // The two finest sizes of billow come in as the camera nears and a pixel can hold them.
+ float fine = 1. - smoothstep(.012, .09, length(fwidth(vUv * vec2(360.,180.))));
+ vec2 slope;
+ vec3 bank = bankAt(vUv, slope, fine);
+ if (bank.x <= .004) discard;
+ // Compare heights along the projected sunlight. Low light makes the
+ // lee side of a tall turret fall into the shadow of the next one.
+ vec2 towardSun = light * mix(.078,.018,smoothstep(.02,.72,ndl)) / vec2(360.*max(.18,length(n.xz)),180.);
+ vec2 unusedSlope;
+ vec3 neighbour = bankAt(vUv + towardSun, unusedSlope, 0.);
+ float lee = smoothstep(.03,.4,neighbour.y - bank.y) * neighbour.x;
+ float lit = clamp(.23 + .86*bank.y + 1.32*dot(slope,light) - .83*lee, .03, 1.35);
+ float twilight = exp(-abs(ndl-.015)*11.);
+ float highSun = smoothstep(-.10,.18,ndl + .045*bank.y);
+ vec3 skylight = mix(vec3(.012,.021,.046), vec3(.072,.124,.21), highSun);
+ vec3 beam = mix(vec3(1.18,1.2,1.23),vec3(1.74,.43,.09),twilight);
+ vec3 col = skylight * (.64+.42*bank.y) + beam*lit*highSun*(.33+.67*sqrt(max(ndl,0.)));
+ if (!gl_FrontFacing) col *= .38;
+ col += vec3(.39,.46,.77) * stormLight(vUv,bank.z,slope);
  // Fade the shell around the camera to avoid an opaque sheet on descent.
- float coverage = smoothstep(.006, .76, pow(max(0.,density),.69)) * smoothstep(.035,1.35,dist);
+ float coverage = bank.x * smoothstep(.035,1.35,dist);
  gl_FragColor = vec4(col, coverage * min(1., 1.23*opacity));
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
@@ -624,10 +632,14 @@ export function createWorld(container, payload, callbacks = {}) {
   let disposed = false, contextLost = false, time = 0, selected = null, quality = null, lastFrame = performance.now(), fps = 60;
   const epoch = Date.parse(payload.epoch);
   const epochMillis = Number.isFinite(epoch) ? epoch : Date.UTC(2026, 0, 1);
-  const textureState = { day: 'loading', pacific: 'loading', clouds: 'loading', night: 'loading' };
+  const textureState = { day: 'loading', pacific: 'loading', clouds: 'seeded', night: 'loading' };
   const textures = new Set();
   const fallbackDay = plainTexture(8, 28, 47), fallbackBlack = plainTexture(0, 0, 0); textures.add(fallbackDay); textures.add(fallbackBlack);
-  const uniforms = { dayMap: { value: fallbackDay }, nightMap: { value: fallbackBlack }, cloudMap: { value: fallbackBlack }, sunDir: { value: sunDirection(epochMillis, 0) }, time: { value: 0 }, transit: { value: false } };
+  const uniforms = { dayMap: { value: fallbackDay }, nightMap: { value: fallbackBlack }, sunDir: { value: sunDirection(epochMillis, 0) }, time: { value: 0 }, transit: { value: false } };
+  // The weather of the exercise over the whole Earth: the cloud of the globe, its shadow and the chart read it.
+  const wideWeather = createWideWeather(payload.weather?.flow ? payload.weather : null);
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  Object.assign(uniforms, wideWeather.uniforms);
   uniforms.pacificMap = { value: fallbackDay };
   uniforms.pacificReady = { value: 0 };
   uniforms.reliefMap = { value: reliefTexture() };
@@ -666,7 +678,6 @@ export function createWorld(container, payload, callbacks = {}) {
   loadTexture('earth-pacific.jpg', 'pacific', uniforms.pacificMap, true);
   const lights = nightAtlas(renderer.capabilities.maxTextureSize, navigator.deviceMemory);
   loadTexture(lights, 'night', uniforms.nightMap);
-  loadTexture('earth-clouds.png', 'clouds', uniforms.cloudMap);
   const screen = photoScreen();
   const earthGeo = new THREE.SphereGeometry(R, 192, 128);
   const cloudGeo = new THREE.SphereGeometry(R + .12, 144, 96);
@@ -698,8 +709,8 @@ export function createWorld(container, payload, callbacks = {}) {
         transparent:true,side:THREE.BackSide,depthWrite:false,blending:THREE.AdditiveBlending
       })));
     }
-    const cloudState={centerU:state.centerU,cloudMap:state.cloudMap,reliefMap:state.reliefMap,sunDir:state.sunDir,
-      time:state.time,opacity:{value:.76}};
+    const cloudState={centerU:state.centerU,reliefMap:state.reliefMap,sunDir:state.sunDir,
+      time:state.time,opacity:{value:.76},...wideWeather.uniforms};
     const clouds=new THREE.Mesh(tracking?cloudGeo:screen,new THREE.ShaderMaterial({
       ...surface,uniforms:cloudState,fragmentShader:cloudFragment,
       transparent:true,depthWrite:false
@@ -730,6 +741,7 @@ export function createWorld(container, payload, callbacks = {}) {
     uniforms.transit.value = transit;
     uniforms.centerU.value = point.lon/360+.5;
     clouds.visible = atmosphere.visible = !transit;
+    wideWeather.update(t, renderer, reducedMotion?.matches ? 0 : 1);
     uniforms.time.value = t;
     uniforms.sunDir.value.copy(sunDirection(epochMillis, t));
     if (transit) lightTransit(photoCamera,uniforms.sunDir.value);
@@ -827,49 +839,18 @@ export function createWorld(container, payload, callbacks = {}) {
   pairLabel.hidden=true;
   labelLayer.appendChild(pairLabel);
   const weatherGroup = new THREE.Group(); scene.add(weatherGroup);
-  // The exercise's weather, painted from the same field the sensors look through and bounded by the
-  // theatre box: grey-white is cloud, green to yellow rain, red to magenta severe convection.
-  const wx = payload.weather?.box ? payload.weather : null;
-  let paintWeather = () => {};
+  // The exercise's weather as a chart, painted from the same field the sensors look through, over the whole
+  // Earth: grey-white is cloud, green to yellow rain, red to magenta severe convection. It has no edge: the
+  // forecast area (weather.box) is where the briefing speaks of, not where the weather stops.
+  const wx = payload.weather?.flow ? payload.weather : null;
+  const weatherInk = {opacity: {value: .9}, cloudInk: {value: 1}, rainInk: {value: 1}};
   if (wx) {
-    const [lon0, lon1] = wx.box.lon, [lat0, lat1] = wx.box.lat, cols = 138, rows = 126;
-    const sheet = document.createElement('canvas'); sheet.width = cols; sheet.height = rows;
-    const ink = sheet.getContext('2d'), image = ink.createImageData(cols, rows);
-    const texture = new THREE.CanvasTexture(sheet); texture.colorSpace = THREE.SRGBColorSpace; texture.minFilter = texture.magFilter = THREE.LinearFilter;
-    textures.add(texture);
-    const nx = 46, ny = 42, positions = [], uvs = [], index = [];
-    for (let y = 0; y <= ny; y++) for (let x = 0; x <= nx; x++) {
-      const p = geodeticPosition(lat1 + (lat0 - lat1) * y / ny, lon0 + (lon1 - lon0) * x / nx, 9);
-      positions.push(p.x, p.y, p.z); uvs.push(x / nx, 1 - y / ny);
-    }
-    for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) { const a = y * (nx + 1) + x, b = a + nx + 1; index.push(a, b, a + 1, a + 1, b, b + 1); }
-    const patch = new THREE.BufferGeometry();
-    patch.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3)); patch.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); patch.setIndex(index);
-    const sheetMesh = new THREE.Mesh(patch, new THREE.MeshBasicMaterial({map: texture, transparent: true, depthWrite: false, opacity: .9}));
+    const sheetMesh = new THREE.Mesh(new THREE.SphereGeometry(R + 9 * KM, 192, 128), new THREE.ShaderMaterial({
+      uniforms: {wxFieldA: wideWeather.uniforms.wxFieldA, wxFieldB: wideWeather.uniforms.wxFieldB, wxBlend: wideWeather.uniforms.wxBlend, ...weatherInk},
+      vertexShader: weatherChartVertex, fragmentShader: weatherChartFragment, transparent: true, depthWrite: false}));
     sheetMesh.renderOrder = -1; weatherGroup.add(sheetMesh);
-    const outline = [[lat0, lon0], [lat0, lon1], [lat1, lon1], [lat1, lon0], [lat0, lon0]].flatMap(([la, lo], i, all) => {
-      if (!i) return []; const [pa, po] = all[i - 1];
-      return Array.from({length: 24}, (_, k) => geodeticPosition(pa + (la - pa) * k / 23, po + (lo - po) * k / 23, 9));
-    });
-    weatherGroup.add(makeLine(outline, 0xbfe4ea, .22, true));
-    let painted = -1;
-    paintWeather = time => {
-      const slot = Math.floor(time / 600);
-      if (slot === painted) return;
-      painted = slot;
-      const hours = slot / 6;
-      for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-        const d = density(wx, lat1 + (lat0 - lat1) * (y + .5) / rows, lon0 + (lon1 - lon0) * (x + .5) / cols, hours), i = 4 * (y * cols + x);
-        let r = 236, g = 241, b = 243, a = 255 * clamp((d - .12) / .5, 0, 1) * .8;
-        if (d > .62) { const k = clamp((d - .62) / .2, 0, 1); r = 120 + 115 * k; g = 205 + 20 * k; b = 110 - 50 * k; a = 215; }
-        if (d > .86) { const k = clamp((d - .86) / .1, 0, 1); r = 235; g = 70 - 30 * k; b = 60 + 130 * k; a = 235; }
-        a *= clamp(Math.min(x, cols - 1 - x, y, rows - 1 - y) / 7, 0, 1);   // the field fades out at the edge of the forecast area
-        image.data[i] = r; image.data[i + 1] = g; image.data[i + 2] = b; image.data[i + 3] = a;
-      }
-      ink.putImageData(image, 0, 0); texture.needsUpdate = true; frames.invalidate();
-    };
   }
-  const weatherSystems = [];
+  const weatherSystems = [], weatherClock = {time: 0, wall: 0};
 
   const drawSites = createSites(scene, labelLayer, geodeticPosition, callbacks.onSite);
   const pirGroup = new THREE.Group(); scene.add(pirGroup);
@@ -1136,11 +1117,22 @@ export function createWorld(container, payload, callbacks = {}) {
     closeChart.material.blendAlpha=chartMix;
     globe.group.visible=chartMix<1;
     globe.atmosphereFade.value=1-chartMix;
-    globe.clouds.visible=options.weather!==false && !wx;
+    // The Weather layer is the sky: the cloud of the globe with its shadow, and over it the forecaster's chart.
+    // Both are the exercise's field; with the layer off the map is bare for reading the ground.
+    globe.clouds.visible=options.weather!==false && !!wx;
     globe.opacity.value=.54+.24*THREE.MathUtils.smoothstep(cameraState.range,54,195);
     mapState.cloudShadow.value=globe.clouds.visible ? globe.opacity.value/.78 : 0;
-    weatherGroup.visible=options.weather!==false && !options.cinematic;
-    if(weatherGroup.visible)paintWeather(time);
+    weatherGroup.visible=options.weather!==false && !options.cinematic && !!wx;
+    if(globe.clouds.visible || weatherGroup.visible){
+      // lightning is for a watch run near its own pace: run fast it would only strobe
+      const pace=Math.abs(time-weatherClock.time)/Math.max(.001,(now-weatherClock.wall)/1000);
+      weatherClock.time=time; weatherClock.wall=now;
+      wideWeather.update(time,renderer,reducedMotion?.matches ? 0 : 1-THREE.MathUtils.smoothstep(pace,4,12));
+      // where the globe shows the cloud itself the chart need not paint it white again: it keeps the rain and the
+      // storms, laid thinly enough that the cloud's own shape shows through them
+      weatherInk.cloudInk.value=globe.clouds.visible ? .25+.75*chartMix : 1;
+      weatherInk.rainInk.value=globe.clouds.visible ? .6+.4*chartMix : 1;
+    }
     choosingStop = updateStops(options.stops, width, height, options.stopPanel?.offsetTop);
     chart.spacing.value = Math.log(cameraState.range * .078) / Math.log(5);
     routeGroup.visible = beams.visible = !options.cinematic;
@@ -1303,6 +1295,7 @@ export function createWorld(container, payload, callbacks = {}) {
     for (const [event, fn] of [['pointerdown', pointerDown], ['pointermove', pointerMove], ['pointerup', pointerUp], ['pointercancel', pointerUp], ['wheel', wheel], ['dblclick', doubleClick], ['keydown', keyDown], ['webglcontextlost', lost], ['webglcontextrestored', restored]]) canvas.removeEventListener(event, fn);
     const geometries = new Set(), materials = new Set(); for (const root of [scene, photoScene]) root.traverse(o => { if (o.geometry) geometries.add(o.geometry); for (const material of (Array.isArray(o.material) ? o.material : [o.material])) if (material) materials.add(material); });
     for (const g of geometries) g.dispose(); for (const m of materials) m.dispose(); for (const t of textures) t.dispose();
+    wideWeather.dispose();
     renderer.dispose(); renderer.forceContextLoss(); canvas.remove(); labelLayer.remove();
   }
   function saveStill() {
@@ -1310,5 +1303,5 @@ export function createWorld(container, payload, callbacks = {}) {
     const name = 'Coral-Sentry-' + viewName + '-' + Math.floor(time) + 's.png';
     return saveWorldStill(renderer, scene, camera, name, overlays);
   }
-  return { update, resize, setView, focus, setPayload, destroy, saveStill, renderCameraEarth, diagnostics: () => ({ webgl: true, contextLost, textures: { ...textureState }, assets: tracks.size, collections: beamEntries.length, activeBeams: beamEntries.filter(entry => entry.mesh.visible).length, view: viewName, selected, fps: Math.round(fps), drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, cameraAltitudeKm: Math.round((camera.position.length() - R) / KM), chartWeight: closeChart.material.blendAlpha, visualScale: 'Historical Earth imagery with a close-range chart. Map symbols are exaggerated for visibility.' }) };
+  return { update, resize, setView, focus, setPayload, destroy, saveStill, renderCameraEarth, weatherCheck: points => contextLost ? null : wideWeather.check(renderer, points), diagnostics: () => ({ webgl: true, contextLost, textures: { ...textureState }, assets: tracks.size, collections: beamEntries.length, activeBeams: beamEntries.filter(entry => entry.mesh.visible).length, view: viewName, selected, fps: Math.round(fps), drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, cameraAltitudeKm: Math.round((camera.position.length() - R) / KM), chartWeight: closeChart.material.blendAlpha, visualScale: 'Historical Earth imagery with a close-range chart. Map symbols are exaggerated for visibility.' }) };
 }
