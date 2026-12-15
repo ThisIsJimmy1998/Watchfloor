@@ -123,7 +123,7 @@ const checkpoint = { type: 'checkpoint', t: 120, high_water: 300, rate: 2, playi
 const initial = renders[0];
 const blue = initial.world.assets.filter(record => record.side === 'blue');
 assert.deepEqual(Array.from(blue, record => record.name),
-  ['MQ-9A 01', 'MQ-9A 02', 'MQ-9A 03', 'MQ-4C 01', 'RQ-4B 01'], 'Unexpected Blue aircraft');
+  ['MQ-9A 01', 'MQ-9A 02', 'MQ-9A 03', 'MQ-4C 01', 'RQ-4B 01', 'RQ-170 01', 'RQ-180 01'], 'Unexpected Blue aircraft');
 assert.equal(initial.world.label, 'Operation CORAL SENTRY');
 assert.equal(initial.bridge.fixed, true, 'A standalone file carries one exercise');
 assert(initial.world.pirs.length >= 6 && initial.world.pirs.every(pir => pir.truth && pir.reading), 'Missing requirements or their ground truth');

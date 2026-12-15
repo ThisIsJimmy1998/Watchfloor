@@ -1,24 +1,30 @@
 import * as THREE from 'three';
-import {blueMiniature,paletteFor} from './blue-art.js';
+import {blueMiniature,paletteFor,DESIGN_NOTES} from './blue-art.js';
 import {aircraftIcon} from './tracking-art.js';
 import {isAircraft as isDrone} from './sensors.js';
 const cameraName=asset=>asset.name, droneClass=asset=>asset.roster?.class||'';
 import './hangar.css';
+
+// The two low-observable designs keep their place in the Hangar in an older
+// saved exercise that has no such aircraft to fly.
+const DESIGNS=[['RQ-170 Sentinel','graphite'],['RQ-180','pearl']];
 
 // Roster artwork is a presentation layer. Preview choices never alter a game.
 export function hangarEntries(world){
   const labels=new Map();
   for(const asset of world.assets){
     if(!isDrone(asset))continue;
-    const {type,id}=asset.roster;
-    const row=labels.get(type)||{title:type,style:paletteFor(asset),level:droneClass(asset),ids:[],names:[]};
+    const {type,id}=asset.roster,style=paletteFor(asset);
+    const row=labels.get(type)||{title:type,style,level:droneClass(asset),ids:[],names:[],note:DESIGN_NOTES[style]||''};
     row.ids.push(id);
     row.names.push(cameraName(asset)||id);
     labels.set(type,row);
   }
-  return [...labels.values(),
-    {title:'RQ-170',style:'graphite',ids:[]},
-    {title:'RQ-180',style:'pearl',ids:[]}];
+  const rows=[...labels.values()];
+  for(const [title,style] of DESIGNS){
+    if(!rows.some(row=>row.style===style))rows.push({title,style,ids:[],names:[],note:DESIGN_NOTES[style]});
+  }
+  return rows;
 }
 
 export function mountHangar(dialog,world){
@@ -26,11 +32,11 @@ export function mountHangar(dialog,world){
   dialog.classList.add('wf-hangar');
   const stage=document.createElement('div');
   stage.className='hangar-scene';
-  stage.innerHTML='<div class="hangar-caption"><small></small><h3></h3><p></p></div><div class="hangar-controls"><span>Drag to rotate · Scroll to zoom</span><button type="button">Reset view</button></div>';
+  stage.innerHTML='<div class="hangar-caption"><small></small><h3></h3><p></p><p class="hangar-note"></p></div><div class="hangar-controls"><span>Drag to rotate · Scroll to zoom</span><button type="button">Reset view</button></div>';
   const nav=document.createElement('nav');
   nav.setAttribute('aria-label','Aircraft artwork');
   dialog.append(stage,nav);
-  const label=stage.querySelector('small'),title=stage.querySelector('h3'),codes=stage.querySelector('p');
+  const label=stage.querySelector('small'),title=stage.querySelector('h3'),codes=stage.querySelector('p'),note=stage.querySelector('.hangar-note');
   let renderer;
   try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});}catch{}
   const camera=new THREE.PerspectiveCamera(25,1,.01,70);
@@ -47,7 +53,9 @@ export function mountHangar(dialog,world){
   let model,zoom,yaw,tilt,drag,width,height,spin,rotor,selected;
   const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
   let profile=false,lastTurn=-Infinity;
-  function isDaylight(){return ['cloud','mist','dusk'].includes(selected?.style);}
+  // Every model is shown in daylight over the cloud deck, with its shadow.
+  function isDaylight(){return ['cloud','mist','dusk','graphite','pearl'].includes(selected?.style);}
+  const isWing=()=>selected?.style==='graphite'||selected?.style==='pearl';
   function turn(now){
     if(!rotor||!renderer||reducedMotion.matches)return;
     // A fixed upper rate avoids scheduling a second high-refresh renderer.
@@ -68,7 +76,7 @@ export function mountHangar(dialog,world){
     const distance=isDaylight()?8.7:5;
     camera.position.set(0,Math.sin(tilt)*distance,Math.cos(tilt)*distance);
     camera.lookAt(0,0,0);
-    if(isDaylight()&&!profile)camera.rotateZ(selected.style==='mist'?-.18:-.092);
+    if(isDaylight()&&!profile)camera.rotateZ(selected.style==='mist'?-.18:isWing()?-.06:-.092);
     model.rotation.y=yaw;
 
     // Fit the projected silhouette, including the foreshortening at oblique angles.
@@ -87,22 +95,28 @@ export function mountHangar(dialog,world){
     });
     const {min,max}=bounds;
     const stacked=width<660||camera.aspect<1.6;
-    const top=stacked?caption.offsetTop+caption.offsetHeight+8:height*.1;
+    // A design with a note has a taller caption: start the model lower and
+    // further right so the text and the aircraft keep clear of each other.
+    const noted=!stacked&&!!selected?.note;
+    const top=stacked?caption.offsetTop+caption.offsetHeight+8:height*(noted ? .2 : .1);
     const bottom=stacked?controls.offsetTop-8:height*.9;
     const span=stacked ? .9 : THREE.MathUtils.clamp(1.05-.155*camera.aspect,.66,.8);
     const fit=Math.min(2*span/(max.x-min.x),2*Math.max(.25,(bottom-top)/height)/(max.y-min.y));
     camera.zoom=fit*zoom*(isDaylight()?1.055:1);
-    const shiftX=(min.x+max.x)*camera.zoom/4-(stacked?0:.055);
+    const shiftX=(min.x+max.x)*camera.zoom/4-(stacked?0:noted ? .085 : .055);
     const shiftY=-(min.y+max.y)*camera.zoom/4;
     camera.setViewOffset(width,height,width*shiftX,height*shiftY+(height-top-bottom)/2,width,height);
     renderer.render(scene,camera);
   }
   function reset(){
     profile=false;
-    const white=model?.userData.style==='pearl';
-    yaw=white ? .19 : .52;
-    tilt=white ? 1.47 : .76;
-    if(isDaylight()){
+    yaw=.52;tilt=.76;
+    if(isWing()){
+      // A flying wing is all planform: look down on it more steeply than on
+      // an aircraft with a fuselage and tail, and keep the intake in view.
+      yaw=selected.style==='pearl' ? .5 : .62;
+      tilt=selected.style==='pearl' ? .66 : .6;
+    }else if(isDaylight()){
       // Show both wings and the forked tail immediately. Side view stays
       // available for the painted profile and wheel details.
       yaw=selected.style==='cloud' ? .74 : selected.style==='dusk' ? .54 : .63;
@@ -144,9 +158,10 @@ export function mountHangar(dialog,world){
       };
     }
     stage.dataset.finish=entry.style;
-    label.textContent=entry.ids.length?entry.level+'  /  FLIGHT ROSTER':'CONCEPT ART  /  DISPLAY ONLY';
+    label.textContent=entry.ids.length?entry.level+'  /  FLIGHT ROSTER':'NOT IN THIS EXERCISE';
     title.textContent=entry.title;
-    codes.textContent=entry.ids.length?entry.names.join('   ·   '):'Unavailable for photo assignments';
+    codes.textContent=entry.ids.length?entry.names.join('   ·   '):'This saved exercise was drawn before the aircraft joined the roster';
+    note.textContent=entry.note||'';note.hidden=!entry.note;
     for(const btn of nav.children)btn.setAttribute('aria-pressed',String(btn.dataset.style===entry.style));
     reset();
   }
@@ -156,13 +171,11 @@ export function mountHangar(dialog,world){
     const text=document.createElement('span');
     text.textContent=entry.title.replace(' (Block 40)','');
     const status=document.createElement('small');
-    status.textContent=entry.ids.length?entry.level+' × '+entry.ids.length:'Art only';
+    status.textContent=entry.ids.length?entry.level+' × '+entry.ids.length:'Not in this exercise';
     if(!entry.ids.length)button.classList.add('hangar-concept');
-    if(entry.ids.length){
-      const glyph=document.createElement('i');
-      glyph.innerHTML=aircraftIcon({roster:{id:entry.ids[0],type:entry.title}},32);
-      button.append(glyph);
-    }
+    const glyph=document.createElement('i');
+    glyph.innerHTML=aircraftIcon({roster:{id:entry.ids[0],type:entry.title}},32);
+    button.append(glyph);
     button.append(text,status);
     button.onclick=()=>select(entry);
     nav.append(button);
@@ -204,7 +217,6 @@ export function mountHangar(dialog,world){
       const scale=Math.max(w/skyImage.width,h/skyImage.height);
       const a=skyImage.width*scale,b=skyImage.height*scale;
       ctx.globalCompositeOperation='destination-over';
-      if(style==='pearl')ctx.filter='sepia(.44) brightness(.83)';
       ctx.drawImage(skyImage,(w-a)/2,(h-b)/2,a,b);
       const blob=await new Promise(resolve=>frame.toBlob(resolve,'image/png'));
       if(!blob)throw new Error('PNG unavailable');

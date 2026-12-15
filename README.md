@@ -39,11 +39,14 @@ the design note.
    needs, and the latest time the information is of value (LTIOV).
 3. **Task the aircraft.** Open a requirement and choose **Collect**, or use
    **Task aircraft**. Three MQ-9A Reapers are parked on Luzon and Palawan; an
-   MQ-4C Triton and an RQ-4B Global Hawk hold over the Philippine Sea. Every
+   MQ-4C Triton and an RQ-4B Global Hawk hold over the Philippine Sea; and
+   two low-observable aircraft wait on the ground, an RQ-170 at Basa and an
+   RQ-180 on Guam (see [the seven aircraft](#the-seven-aircraft)). Every
    option shows the transit time, the sensor and ground sample distance it
    brings, the chance of a cloud-free line of sight, and the engagement risk
    with its arithmetic. An aircraft flies at its own speed, holds where you
    send it, and stays until you recall it, it is turned away, or it is hit.
+   The RQ-170 also leaves when it has only the fuel to get home.
 4. **Ride the orbits.** Eight satellites fly real orbits from public elements.
    They are never tasked. When one rises over an open requirement the clock
    holds and tells you how long the access lasts and when it peaks. **Next
@@ -75,7 +78,38 @@ radar and acquisition radar, and a laser dazzling site whose domes track and
 whose beam fires in cycles, faint by day and bright after dark. Each is lit by
 the sun at its own place and the watch's time. The **Threat** panel links
 every HQ-9B battery and laser site to its scene. **Hangar** shows your own
-aircraft the same way.
+aircraft the same way: a model of each of the five types, with its wheels
+down or up.
+
+## The seven aircraft
+
+| Aircraft | Starts | Sensor | Supports | Risk inside a battery's reach | Limit |
+| --- | --- | --- | --- | --- | --- |
+| MQ-9A Reaper × 3 | Parked at Basa (two) and Antonio Bautista (one) | Turret video, 0.12 m | Identify, classify, target | Full: 27% a period over Fiery Cross Reef, 50% at Yulin | Slow: three to four hours to Yulin or Fiery Cross |
+| MQ-4C Triton | Holding, Philippine Sea | Maritime radar from stand-off; turret video, 0.6 m, on a close look | Radar identifies large ships; the close look classifies | Stand-off is low or none; the close look is 0.85 of a Reaper's | Radar does nothing ashore |
+| RQ-4B Global Hawk | Holding, Philippine Sea | Imaging radar, 0.6 m, from stand-off | Identify only | None outside the ring at the reefs; about 11% off Yulin | Radar never classifies or targets |
+| RQ-170 Sentinel | Parked at Basa | Video, 0.45 m, from a penetrating orbit at 50,000 ft | Identify and classify by day; identify at night | A quarter of a Reaper's: 7% over Fiery Cross Reef, 15% at Yulin | Six hours of fuel, twelve hours to turn round, one aircraft, cannot target |
+| RQ-180 | Parked at Andersen, Guam | Imaging radar, 0.3 m, from a penetrating orbit | Identify only, through cloud and at night | An eighth of a Reaper's: 3% over Fiery Cross Reef, 7% at Yulin | Four to five hours away at the start, twelve hours to turn round, one aircraft |
+
+The two low-observable aircraft are there to give a choice, not an escape.
+The RQ-170 is the only aircraft that can classify inside a missile battery's
+reach at a risk a careful analyst would accept, but it has fuel for one look
+of two to three hours and then is gone for half the day, so it answers one
+defended requirement, not three. It cannot support targeting: the radars on
+Fiery Cross Reef still need a Reaper's close orbit or a sharp satellite pass.
+The RQ-180 puts a radar anywhere at little risk, in any weather, but a radar
+only identifies, and the aircraft is on the ground four hours away when the
+watch opens while the Global Hawk is already holding. Low observability
+divides the risk; it does not remove it. Either aircraft can be lost.
+
+What is public about these two aircraft is thin. The RQ-170 was acknowledged
+in 2009 and its performance has never been published; an Army recognition
+manual lists a span of 20 m, and satellite imagery of one beside an MQ-9
+measures about 12 m. The RQ-180 has never been officially acknowledged. Their
+sensors, speeds, altitudes, endurance and susceptibility in the game are
+training values chosen to sit consistently beside the other aircraft, and the
+RQ-180's shape in the Hangar is a representative one drawn from press
+reporting. The Hangar says so under each model.
 
 ## What acts on the picture
 
@@ -185,8 +219,10 @@ ground truth or Red's decisions.
   the features an interpreter uses: length, outline, layout, wake, shadow.
   They are not a calibrated simulation of any sensor.
 - **Simple flight.** Aircraft fly great-circle routes at a cruise speed, with
-  turnaround and repair times. Fuel, endurance, air traffic and basing rights
-  are not modelled.
+  turnaround and repair times. Fuel and endurance are modelled for the RQ-170
+  alone, where a short endurance is the point of the aircraft; every other
+  aircraft holds as long as it is left. Air traffic and basing rights are not
+  modelled.
 - **Red and White are rules.** The Red commander and the White Cell follow
   the turn trainer's doctrine model and event pool with seeded choices. No
   language model plays either role in this edition, and there is no Blue
@@ -234,7 +270,8 @@ sample with a separate calculation.
 ## Source layout
 
 ```text
-watchfloor/sentry.py                 Operation CORAL SENTRY drawn for one seed from the trainer's scenario
+watchfloor/sentry.py                 Operation CORAL SENTRY drawn for one seed from the trainer's scenario,
+                                     each aircraft's sensors, and the two low-observable aircraft
 watchfloor/continuous.py             the compiled exercise: scenario plus pinned SGP4 orbits
 watchfloor/continuous_server.py      local application, sessions, saves and the clock checkpoint
 watchfloor/continuous_app.py         Streamlit host
@@ -251,6 +288,8 @@ frontend/src/reporting.js, report-desk.js, scoring.js, outbrief.js
                                      the report, its scoring and the outbrief
 frontend/src/site-viewer.js, shore-scene.js, defence-sites.js
                                      the OPFOR site reference and its animated scenes
+frontend/src/hangar.js, gallery-aircraft.js, tracking-art.js
+                                     the Hangar's five aircraft models and their chart silhouettes
 frontend/src/world.js, main.js       the globe and the watch floor around it
 frontend/tests/                      rule tests (Node) and the browser play-through
 scripts/                             standalone export and release checks
@@ -415,7 +454,7 @@ and systems combine as independent shots, *P = 1 − Π(1 − p)*.
 | Willingness | The sector's rules of engagement, scaled up as the crisis escalates turn by turn |
 | Envelope | How much of a 35 km orbit lies within the system's range |
 | Range factor | Full at the site, down to 40% at the edge of the envelope |
-| Susceptibility | 1.0 for a medium-altitude Reaper, 0.85 for a high-altitude aircraft |
+| Susceptibility | 1.0 for a medium-altitude Reaper, 0.85 for a high-altitude aircraft. In the continuous game, 0.25 for the RQ-170 and 0.12 for the RQ-180 |
 
 A fighter patrol, a relocated battery or a picket destroyer announced by the White Cell is one more system in that calculation, so the notice reads, for example, "engagement risk rises from 27% to 45% (increased by 66%)" followed by each system's factors.
 

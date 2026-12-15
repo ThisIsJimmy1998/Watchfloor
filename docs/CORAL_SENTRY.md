@@ -126,7 +126,8 @@ console shows no connection.
 - **The instructor view** and the ten-vignette evaluation battery remain in
   the trainer.
 - **The archive image** the trainer offered on turn one.
-- **Fuel and endurance.** An aircraft holds until told otherwise.
+- **Fuel and endurance.** An aircraft holds until told otherwise. The one
+  exception is the RQ-170, added after the reconciliation (below).
 - **3.0's photo assignments**, fleet gallery, album and scripted flybys. Its
   aircraft hangar is kept. So are the HQ-9B battery and laser site scenes
   added to 3.0 on 15 December 2026: the two assignments that pointed the shore
@@ -134,13 +135,63 @@ console shows no connection.
   now open from **OPFOR sites** and from each battery and laser in the Threat
   panel, lit by the sun at the watch time.
 
+## Two low-observable aircraft
+
+The watch adds one RQ-170 Sentinel and one RQ-180 to the trainer's five
+aircraft. They are data in `watchfloor/sentry.py` (`AIRCRAFT` and
+`LOW_OBSERVABLE`), not in the trainer's scenario file: the turn trainer's
+rules, saved exercises and seeded draws rest on its roster of five, and the
+same seed must go on dealing the same exercise in both editions. The first
+five aircraft of a compiled watch are the trainer's, in its order.
+
+No rule was changed for them. Engagement risk is `risk.py`'s chain with its
+existing susceptibility term, the factor that already separated a Reaper
+(1.0) from a high-altitude aircraft (0.85). Their sensors go through the same
+resolution tiers and the same rule that radar identifies and never classifies.
+White Cell events, airspace closures, the stand-off restriction and Red's
+detections apply to them as to any aircraft.
+
+| | RQ-170 Sentinel | RQ-180 |
+| --- | --- | --- |
+| Public record | Acknowledged 2009. Flying wing, one engine, electro-optical and infrared video. Performance unpublished; open estimates of about 50,000 ft and five to six hours | Never acknowledged. Reported since 2013 as a large, very low-observable, high-altitude, long-endurance flying wing with an imaging radar and passive electronic sensors |
+| Base | Basa. Its estimated endurance would not cover Guam to the South China Sea and back | Andersen, Guam, on the ground at D1 0000Z |
+| Speed, altitude | 700 km/h, 15.2 km | 740 km/h, 18.3 km |
+| Sensor | Video from a 35 km orbit: 0.45 m by day (high: classify, not target), 0.90 m infrared at night (identify) | Imaging radar from a 35 km orbit: 0.30 m (identify only) |
+| Susceptibility | 0.25 | 0.12 |
+| If hit, share shot down | 0.6 | 0.5 |
+| Turnaround | 12 hours | 12 hours |
+| Endurance | 6 hours | Not limited within the day |
+
+Every figure is a training value. The sensor figures were chosen to sit in
+the existing table, not to describe the real sensors: the RQ-170 flies twice
+as high as a Reaper behind a smaller aperture, so it is given the tier below
+the Reaper's; the RQ-180's radar is given the one-foot class that open
+sources publish for airborne spotlight radars. The electronic sensors the
+RQ-180 is reported to carry are not modelled.
+
+**The one new mechanic is fuel, and only for the RQ-170.** An aircraft whose
+data gives `endurance_hours` leaves its orbit when the fuel left is what the
+flight home needs, with ten minutes in hand. The tasking option says how long
+it can hold and when it must leave, and an order it could not fly is refused.
+Without this the RQ-170 could be launched once and held inside a missile
+envelope all day at a quarter of the risk, and every defended requirement
+would have one obvious answer. With it the aircraft gives one look of two to
+three hours over Yulin or Fiery Cross Reef and is then turning round for half
+the day. No other aircraft has the field, so no other aircraft changed.
+
+Two simplifications are left as they were. OPFOR detects a low-observable
+aircraft on station in a defended sector as it detects any other, so its
+presence still raises the sector's alert state in later periods. And the
+score's force-preservation component counts aircraft, so one loss among seven
+now costs a little less than one among five did.
+
 ## Where the rules live
 
 | Rule | Trainer (Python) | Game (JavaScript) | Held to the trainer by |
 | --- | --- | --- | --- |
 | Scenario draw | `scenario.py`, `engine.py` | compiled by `sentry.py` | `tests/test_continuous.py` |
 | Cloud field, CFLOS | `weather.py` | `weather-field.js` | stored reference values checked from both sides |
-| Engagement, dazzle, jamming | `risk.py` | `threat.js` | `frontend/tests/rules.test.js` |
+| Engagement, dazzle, jamming | `risk.py` | `threat.js` | `frontend/tests/rules.test.js`; engagement risk for every aircraft over every defended sector is stored from `risk.py` and checked from both sides |
 | Red commander | `doctrine.py` | `red-commander.js` | budget, stage and repeatability tests |
 | Access and resolution | `orbits.py` | `sensors.js` | pass and look tests |
 | Report | `reportfmt.py` | `reporting.js` | `frontend/tests/watch.test.js` |
@@ -149,4 +200,8 @@ console shows no connection.
 `scripts/verify-watch.mjs` plays whole watches with a scripted analyst that
 reads every image perfectly. With the orbit data of 15 December 2026, on seeds
 42, 7, 73, 11 and 101 it scored between 81 and 89 and an idle watch scored 5,
-so an exercise can be won and cannot be won by doing nothing.
+so an exercise can be won and cannot be won by doing nothing. With the two
+low-observable aircraft added it scored 85, 83, 89, 83 and 86 on the same
+seeds (before: 85, 81, 89, 83, 82) and an idle watch still scored 5. It flew
+the RQ-170 on every seed and lost it on two of the five, both times on
+arrival at Yulin at a period risk of 15 percent.

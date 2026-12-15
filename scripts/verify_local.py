@@ -44,21 +44,25 @@ def verify_world(world: dict) -> None:
         raise ValueError("Expected the fictional continuous game")
     assets = world["assets"]
     blue = [a for a in assets if a["side"] == "blue"]
-    manifest = json.loads((ROOT / "watchfloor/data/scenario_scs.json").read_text())["airborne_assets"]
+    if __package__ in (None, ""):
+        sys.path.insert(0, str(ROOT))
+    from watchfloor.sentry import LOW_OBSERVABLE
+    # the trainer's five aircraft from its scenario file, and the two the watch adds
+    manifest = json.loads((ROOT / "watchfloor/data/scenario_scs.json").read_text())["airborne_assets"] + LOW_OBSERVABLE
     expected = {a["id"]: (a["type"], a["class"]) for a in manifest}
-    if len(blue) != 5 or len({a["id"] for a in blue}) != 5:
-        raise ValueError("Expected five distinct Blue aircraft")
+    if len(blue) != 7 or len({a["id"] for a in blue}) != 7:
+        raise ValueError("Expected seven distinct Blue aircraft")
     seen = set()
     for asset in blue:
         entry = asset.get("roster") or {}
         key = entry.get("id")
         if (asset.get("kind") != "aircraft" or not asset.get("home") or not asset.get("route")
-                or entry.get("unmanned") is not True or entry.get("class") not in {"MALE", "HALE"}
+                or entry.get("unmanned") is not True or entry.get("class") not in {"MALE", "HALE", "LO", "LO HALE"}
                 or expected.get(key) != (entry.get("type"), entry["class"]) or key in seen):
             raise ValueError("Blue aircraft does not match the unmanned roster")
         seen.add(key)
     satellites = world["satellites"]
-    if (len(satellites) != 8 or len({a["id"] for a in satellites + blue}) != 13
+    if (len(satellites) != 8 or len({a["id"] for a in satellites + blue}) != 15
             or any(a["kind"] != "satellite" or a["side"] != "blue" or not a.get("route") for a in satellites)):
         raise ValueError("Expected eight distinct Blue satellites")
     if len(world.get("pirs") or []) < 6 or any(not p.get("truth") or not p.get("reading") for p in world["pirs"]):
@@ -98,7 +102,7 @@ def main() -> int:
         print(f"Local build check failed. {exc}", file=sys.stderr)
         return 1
     source = "served" if args.live_world else "in-memory"
-    print(f"Local files match. Verified {source} exercise: 5 aircraft, 8 satellites, requirements and OPFOR.")
+    print(f"Local files match. Verified {source} exercise: 7 aircraft, 8 satellites, requirements and OPFOR.")
     return 0
 
 

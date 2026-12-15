@@ -4,8 +4,10 @@ import {applyLacquer} from './lacquer.js';
 // Unarmed gallery models in arbitrary scene units, nose along +Z and port
 // on +X. "cloud" follows the MQ-9A Reaper (20 m span, 11 m long); "mist" and
 // "dusk" follow the MQ-4C Triton and RQ-4B Global Hawk (39.9 m span, 14.5 m
-// long), so their span is 2.75 times their length. All shaping, inlays and
-// paint are visual only. Nothing here is used by the simulation.
+// long), so their span is 2.75 times their length. "graphite" and "pearl" are
+// the two flying wings, the RQ-170 and the RQ-180, built by galleryWing at the
+// end of this file. All shaping, inlays and paint are visual only. Nothing
+// here is used by the simulation.
 const tau=2*Math.PI, sides=[-1,1], lerp=THREE.MathUtils.lerp;
 const ice=0xe1e4e5, chalk=0xc9caca, pewter=0x9ca4ab, shadow=0x626a72;
 const charcoal=0x303843, seaGrey=0x98a2a9, aluminum=0xbec6ca;
@@ -54,7 +56,7 @@ function paintedBatch(){
     const turn=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),axis.clone().normalize());
     add(new THREE.CylinderGeometry(tip,r,axis.length(),r>.014?32:14),color,A.lerp(B,.5).toArray(),turn);
   }
-  function render(root,name,tint=0xffffff){
+  function render(root,name,tint=0xffffff,joints=1){
     const geo=new THREE.BufferGeometry();
     geo.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
     geo.setAttribute('color',new THREE.Float32BufferAttribute(rgb,3));
@@ -63,7 +65,7 @@ function paintedBatch(){
     const trim=name==='trim-inlays';
     const mat=new THREE.MeshStandardMaterial({color:tint,metalness:trim ? .18 : .045,roughness:trim ? .48 : .62,
       vertexColors:true,side:THREE.DoubleSide});
-    applyLacquer(mat);
+    applyLacquer(mat,{joints});
     const mesh=new THREE.Mesh(geo,mat);
     mesh.name=name;mesh.castShadow=mesh.receiveShadow=true;
     root.add(mesh);return mesh;
@@ -271,6 +273,229 @@ export function galleryAircraft(style,id){
   skin.render(root,'enamel-shell');
   wing.render(root,'sculpted-wing',dusk?0xe9eff3:marine?0xf8fcff:0xfbf9f5);
   trim.render(root,'trim-inlays');
+  root.traverse(o=>{o.userData.assetId=id;});
+  return root;
+}
+
+// ---------------------------------------------------------------- the two flying wings
+// A flying wing is one lofted surface from tip to tip: every spanwise station
+// is an aerofoil section whose chord, depth and height come from the planform
+// below, so the centre-body is the same skin grown deep, not a pod set on a
+// wing. Dimensions are in metres, `s` measured aft from the nose, and scaled
+// to gallery units at the end.
+//
+// RQ-170 Sentinel ("graphite"). Public: a tailless flying wing, one engine,
+// a dorsal intake, a deep centre-body about 2.4 m wide to which the wings
+// bolt, two fairings on the upper wing, a blunt leading edge, tricycle gear,
+// and photographs from Kandahar (2007 on), Iran (2011) and Creech. Its size is
+// disputed: the Army's 2017 recognition manual gives 20 m by 4.5 m, and the
+// aircraft measured beside an MQ-9 in satellite imagery spans about 11.6 m.
+// The model follows the imagery: 11.6 m by 4.5 m. Estimated here: the exact
+// sweep, section depths, intake and exhaust shapes, the belly sensor fairing,
+// the control-surface split and everything about the undercarriage's detail.
+//
+// RQ-180 ("pearl"). Never officially acknowledged; no specification exists.
+// Press reporting since 2013 gives a very low-observable, high-altitude,
+// long-endurance flying wing of about 40 m span with a "cranked-kite"
+// planform, and analysis of unofficial photographs in 2026 describes a
+// widely spaced tricycle undercarriage that sits low, a bulge under the
+// centre-body and two apertures behind the main gear. The model is a
+// representative shape consistent with that reporting. Every dimension but
+// the span, the number and place of its engines, and all its surface detail
+// are estimates, and the Hangar says so.
+const HINGE=.78;                                          // control surfaces are the last 22 percent of chord
+const chordTop=[1,.985,.94,.86,HINGE+.012,HINGE+.004,HINGE-.004,HINGE-.012,.66,.54,.42,.31,.21,.13,.07,.03,.008];
+// Round a section from the upper trailing edge, over the leading edge, to the
+// lower trailing edge. The paired points at the hinge keep its line crisp.
+const sectionRing=[...chordTop.map(c=>[c,1]),[0,0],...chordTop.slice().reverse().map(c=>[c,-1])];
+// Thickness along the chord, 1 at its deepest. `blunt` is the classic
+// round-nosed section; `keen` has the sharp edge of a very low-observable wing.
+const blunt=c=>(.2969*Math.sqrt(c)-.126*c-.3516*c*c+.2843*c**3-.1036*c**4)/.10003;
+const keen=c=>c**.62*(1-c)**1.05/.3323;
+// A deep centre-body wants its greatest depth further aft and a finer nose.
+const full=c=>c**.8*(1-c)**1.15/.2671;
+// A smooth curve through [x, value] pairs, flat beyond its ends.
+const through=pairs=>x=>{
+  if(x<=pairs[0][0])return pairs[0][1];
+  for(let i=1;i<pairs.length;i++)if(x<=pairs[i][0]){
+    const [a,p]=pairs[i-1],[b,q]=pairs[i],t=(x-a)/(b-a);
+    return lerp(p,q,t*t*(3-2*t));
+  }
+  return pairs.at(-1)[1];
+};
+
+const wings={
+  graphite:{
+    span:11.58,length:4.5,scale:.4,upper:0x8d949a,lower:0x818990,edge:.86,tint:0xe9edef,
+    // the round-nosed wing section fills out into the centre-body inboard of the wing joint
+    shape:(c,x)=>{const t=THREE.MathUtils.smoothstep(x,.7,1.5);return lerp(full(c),blunt(c),t);},
+    // 31 degrees of sweep behind a rounded apex; the tip is clipped and rounded.
+    le:x=>Math.hypot(x*.61,.2)-.2+.42*Math.max(0,(x-5.34)/.45)**2,
+    // The centre-body's trailing edge runs nearly straight across to the wing
+    // joint, where the outer panels sweep aft.
+    te:x=>(x<1.8?3.62-.2*x/1.8:3.42+1.2*(x-1.8)/3.99)-.3*Math.max(0,(x-5.34)/.45)**2,
+    up:through([[0,.6],[.5,.57],[.9,.45],[1.22,.3],[1.7,.21],[2.4,.17],[5.3,.075],[5.79,.012]]),
+    down:through([[0,.42],[.5,.4],[.9,.33],[1.22,.24],[1.7,.17],[2.4,.14],[5.3,.06],[5.79,.01]]),
+    rise:x=>.018*x,
+    seams:[1.22],surfaces:[[1.9,3.15],[3.21,4.35],[4.41,5.3]]
+  },
+  pearl:{
+    span:40,length:13.9,scale:.122,shape:c=>keen(c),upper:0x9da4a9,lower:0x8f979d,edge:.88,tint:0xeef1f3,
+    // A straight 32-degree leading edge from a sharp nose to a clipped tip.
+    le:x=>Math.hypot(x*.625,.12)-.12,
+    // The kite: the centre-body's trailing edge runs aft to a point on the
+    // centreline. Outboard of the crank the slender wing tapers to the tip.
+    te:x=>x<6.2?11.5-4.03*Math.max(0,x-.55)/5.65:7.47+6.43*(x-6.2)/13.8,
+    up:through([[0,1.18],[1.2,1.06],[2.6,.74],[4.2,.45],[6.2,.3],[10,.2],[19.4,.085],[20,.012]]),
+    down:through([[0,.78],[1.2,.72],[2.6,.55],[4.2,.36],[6.2,.25],[10,.17],[19.4,.07],[20,.01]]),
+    rise:x=>.012*x+.0009*x*x,
+    seams:[],surfaces:[[.6,3.2],[3.3,6.05],[6.4,10.6],[10.7,15],[15.1,19.2]]
+  }
+};
+
+// Spanwise stations: an even run for the shape, plus a narrow group at each
+// seam and at each end of a control surface so those lines stay sharp.
+function stations(plan){
+  const half=plan.span/2,gap=plan.span*.0011,xs=new Map();
+  const put=(x,flag)=>{if(x>=0&&x<=half)xs.set(Math.round(x*1e4)/1e4,flag);};
+  for(let i=0;i<=56;i++){
+    // closer stations at the centre and at the tip, where the skin curves most
+    const t=i/56,x=half*(.42*t+.58*t*t*(3-2*t));
+    if(![...plan.seams,...plan.surfaces.flat()].some(d=>Math.abs(x-d)<3*gap))put(x,0);
+  }
+  for(const d of plan.seams){put(d-2*gap,0);put(d-gap,2);put(d+gap,2);put(d+2*gap,0);}
+  for(const d of new Set(plan.surfaces.flat())){put(d-2*gap,0);put(d-gap,1);put(d+gap,1);put(d+2*gap,0);}
+  const rows=[...xs].sort((a,b)=>a[0]-b[0]).map(([x,flag])=>({x,flag,
+    hinged:plan.surfaces.some(([a,b])=>x>a-gap&&x<b+gap),
+    le:plan.le(x),te:plan.te(x),up:plan.up(x),down:plan.down(x),y:plan.rise(x)}));
+  // Mirror to starboard (-X) so the skin is one strip with no centre seam.
+  return [...rows.slice(1).reverse().map(r=>({...r,x:-r.x})),...rows];
+}
+
+export function galleryWing(style,id){
+  const plan=wings[style],k=plan.scale,mid=plan.length/2;
+  const root=new THREE.Group();root.name='blue-miniature';
+  const skin=paintedBatch(),wing=paintedBatch(),trim=paintedBatch(),wheels=paintedBatch();
+  // Metres aft of the nose, metres to port and metres up, to gallery units.
+  const at=(x,y,s)=>[x*k,y*k,(mid-s)*k];
+  const size=(...r)=>r.map(v=>v*k);
+  // Height of the upper or lower skin at a point of the planform.
+  const surface=(x,s,side=1)=>{
+    const a=Math.abs(x),le=plan.le(a),c=THREE.MathUtils.clamp((s-le)/(plan.te(a)-le),0,1);
+    return plan.rise(a)+(side>0?plan.up(a):-plan.down(a))*plan.shape(c,a);
+  };
+  wing.lathe(stations(plan),sectionRing.length,(r,_,i,j)=>{
+    const [c,side]=sectionRing[j];
+    const y=r.y+(side>0?r.up:side<0?-r.down:0)*plan.shape(c,Math.abs(r.x));
+    const hinge=r.hinged&&Math.abs(c-HINGE)<.006;
+    const gain=r.flag===2 ? .7 : r.flag===1&&c>HINGE ? .58 : hinge ? .7 : c<.05 ? plan.edge : c>.985 ? .93 : 1;
+    return [at(r.x,y,r.le+(r.te-r.le)*c),side<0?plan.lower:plan.upper,gain];
+  });
+  // A faired body lofted along the aircraft: rows of [s, half-width, centre
+  // height, radius above, radius below] at a spanwise offset.
+  const body=(batch,rows,x,top,base=top)=>batch.lathe(samples(rows,4),40,([s,w,y,a,b],angle)=>{
+    const h=Math.sin(angle);
+    return [at(x+w*Math.cos(angle),y+h*(h<0?b:a),s),h<-.01?base:top,1-.05*Math.exp(-Math.abs(h)*7)];
+  },true);                                               // rows run aft, toward -Z: wind the faces outward
+  const lens=side=>side>0?0x775755:0x526964;            // red to port, green to starboard
+  const across=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI/2);
+  // One undercarriage leg in the "wheels" pose: oleo, scissor link, one or
+  // two wheels on an axle, and the bay it folds into drawn dark on the skin.
+  function leg(x,s,ground,tyre,{twin=0,rake=0,doors=[]}={}){
+    const top=surface(x,s,-1)+.02,axle=ground+tyre;
+    wheels.rod(aluminum,at(x,top,s),at(x,axle+tyre*.9,s+rake),tyre*.2*k,tyre*.17*k);
+    wheels.rod(charcoal,at(x,axle+tyre*.9,s+rake),at(x,axle,s+rake),tyre*.15*k,tyre*.13*k);
+    wheels.rod(0x666b6c,at(x,top-.04,s-tyre*1.3),at(x,axle+tyre*.75,s+rake),tyre*.07*k);
+    if(twin)wheels.rod(0x707678,at(x-twin,axle,s+rake),at(x+twin,axle,s+rake),tyre*.16*k);
+    for(const dx of twin?[-twin,twin]:[0]){
+      const hub=at(x+dx,axle,s+rake),w=tyre*.34*k;
+      wheels.add(new THREE.TorusGeometry(tyre*.66*k,tyre*.34*k,14,40),rubber,hub,across);
+      wheels.rod(0x858584,[hub[0]-w*.7,hub[1],hub[2]],[hub[0]+w*.7,hub[1],hub[2]],tyre*.5*k);
+      wheels.rod(0x3c4042,[hub[0]-w*.8,hub[1],hub[2]],[hub[0]+w*.8,hub[1],hub[2]],tyre*.26*k);
+    }
+    // Open doors hang edge-on beside the bay.
+    for(const [dx,ds,length,drop] of doors){
+      const splay=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),Math.sign(dx)*.38);
+      const hinge=surface(x+dx,s+ds,-1)+.01;
+      wheels.add(new THREE.BoxGeometry(.025*k,drop*k,length*k),plan.lower,
+        at(x+dx+Math.sign(dx)*drop*.19,hinge-drop*.46,s+ds),splay);
+    }
+    wheels.ball(ink,at(x,top+.015,s),size(tyre*.8+twin,.03,tyre*1.5));
+  }
+
+  if(style==='graphite'){
+    // Dorsal engine fairing from the intake lip to the exhaust, riding the
+    // centre-body's upper skin.
+    const ridge=s=>surface(0,s)-.07;
+    body(skin,[[.56,.02,ridge(.62)+.1,.02,.02],[.62,.4,ridge(.62)+.1,.19,.1],[.78,.47,ridge(.8)+.06,.26,.14],
+      [1.4,.47,ridge(1.4),.3,.1],[2.3,.42,ridge(2.3),.27,.1],[3.0,.36,ridge(3),.2,.08],
+      [3.5,.31,ridge(3.5)+.02,.12,.05],[3.6,.28,ridge(3.6)+.03,.09,.04],[3.64,.02,ridge(3.6)+.03,.02,.02]],0,plan.upper);
+    // Intake: a wide, shallow mouth with a dark duct behind a lighter lip.
+    // The lip is raked back so the mouth looks up and ahead.
+    const rake=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),-.5);
+    const disc=(color,y,s0,rx,ry)=>trim.add(new THREE.SphereGeometry(1,28,14),color,at(0,y,s0),rake,size(rx,ry,.03));
+    disc(0x7c848a,ridge(.62)+.125,.6,.42,.19);
+    disc(ink,ridge(.62)+.13,.583,.36,.145);
+    // Exhaust: a flattened nozzle above the trailing edge, shielded from below.
+    trim.ball(0x4a5057,at(0,ridge(3.6)+.045,3.645),size(.27,.085,.03));
+    trim.ball(ink,at(0,ridge(3.6)+.045,3.66),size(.22,.06,.025));
+    for(const side of sides){
+      // The two fairings on the upper wing, just outboard of the wing joint.
+      skin.ball(plan.upper,at(side*1.62,surface(1.62,1.95)-.02,1.95),size(.26,.17,.78));
+      // Wingtip lenses and the centre-body's belly antennas.
+      trim.ball(lens(side),at(side*5.66,surface(5.66,3.95)+.012,3.95),size(.05,.03,.1));
+      trim.rod(shadow,at(side*.5,surface(.5,2.6,-1),2.6),at(side*.5,surface(.5,2.6,-1)-.14,2.68),.014*k,.007*k);
+    }
+    // Sensor fairing under the centre-body with its window looking down.
+    skin.ball(plan.lower,at(0,surface(0,1.5,-1)+.02,1.5),size(.36,.2,.75));
+    trim.ball(charcoal,at(0,surface(0,1.3,-1)-.13,1.3),size(.17,.1,.19));
+    trim.ball(ink,at(0,surface(0,1.3,-1)-.175,1.33),size(.1,.07,.11));
+    trim.ball(0xb9bdbd,at(0,ridge(2)+.3,2),size(.07,.02,.12));
+    if(id==='studio'){
+      leg(0,.95,-1.02,.17,{doors:[[-.17,.02,.46,.16],[.17,.02,.46,.16]]});
+      for(const side of sides)leg(side*1.5,2.45,-1.02,.23,{doors:[[side*.28,0,.5,.17]]});
+    }
+  }else{
+    // Two buried engines, drawn as a pair of low dorsal intakes beside the
+    // spine and two exhaust troughs ahead of the trailing edge.
+    for(const side of sides){
+      const x=side*2.05,ridge=s=>surface(x,s)-.1;
+      body(skin,[[3.0,.03,ridge(3.2)+.15,.03,.03],[3.1,.72,ridge(3.2)+.14,.2,.12],[3.6,.88,ridge(3.6)+.08,.27,.14],
+        [5,.9,ridge(5)+.03,.26,.12],[6.8,.8,ridge(6.8)+.02,.19,.1],[8.2,.68,ridge(8.2)+.04,.1,.06],[8.72,.6,ridge(8.72)+.06,.05,.04],
+        [8.78,.03,ridge(8.72)+.06,.03,.03]],x,plan.upper);
+      // A low, swept mouth on the upper skin, raked back like the Sentinel's.
+      const rake=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),-.62);
+      const mouth=(color,dy,s0,rx,ry)=>trim.add(new THREE.SphereGeometry(1,28,14),color,at(x,ridge(3.2)+dy,s0),rake,size(rx,ry,.05));
+      mouth(0x8b9297,.17,3.1,.74,.21);
+      mouth(ink,.18,3.07,.64,.15);
+      trim.ball(0x565c62,at(x,ridge(8.72)+.075,8.79),size(.55,.06,.05));
+      trim.ball(ink,at(x,ridge(8.72)+.075,8.82),size(.46,.038,.04));
+      // Heat-darkened skin between each exhaust and the trailing edge.
+      trim.ball(0x8f969b,at(x,surface(x,9.45)+.004,9.45),size(.5,.012,.6));
+      trim.ball(lens(side),at(side*19.55,surface(19.55,13.3)+.03,13.3),size(.16,.07,.3));
+      // The two apertures behind the main undercarriage bays, looking out to each side.
+      trim.ball(charcoal,at(side*3.1,surface(3.1,8.3,-1)-.02,8.3),size(.42,.1,.5));
+      trim.ball(ink,at(side*3.2,surface(3.2,8.3,-1)-.06,8.3),size(.3,.06,.36));
+    }
+    // The bulge under the centre-body.
+    skin.ball(plan.lower,at(0,surface(0,5.4,-1)+.1,5.4),size(1.25,.42,2.6));
+    trim.ball(0xa3a9ad,at(0,surface(0,5.4,-1)-.31,5.4),size(.8,.03,1.7));
+    // Flush aerial on the spine and a blade under the nose.
+    trim.ball(0xdfe2e3,at(0,surface(0,6.2)+.005,6.2),size(.5,.02,.9));
+    trim.rod(shadow,at(0,surface(0,1.6,-1),1.6),at(0,surface(0,1.6,-1)-.3,1.75),.035*k,.016*k);
+    if(id==='studio'){
+      leg(0,2.9,-1.78,.3,{twin:.24,rake:.22,doors:[[-.46,.1,1.2,.34],[.46,.1,1.2,.34]]});
+      for(const side of sides)leg(side*5.5,6.9,-1.78,.45,{doors:[[side*.62,0,1.3,.4]]});
+    }
+  }
+  // A low-observable skin has few visible joints: keep the sprayed finish and
+  // only a trace of the tiled seams the other three airframes carry.
+  wing.render(root,'sculpted-wing',plan.tint,.3);
+  // The fairings rise so little from the skin that their shadows on it would
+  // be all shadow-map grain: they are shaded by their own form and cast none.
+  skin.render(root,'enamel-shell',0xffffff,.3).castShadow=false;
+  trim.render(root,'trim-inlays').castShadow=false;
+  if(id==='studio')wheels.render(root,'display-wheels');
   root.traverse(o=>{o.userData.assetId=id;});
   return root;
 }

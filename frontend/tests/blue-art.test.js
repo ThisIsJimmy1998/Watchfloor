@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Box3, Color, ShaderLib, Vector3} from 'three';
-import {blueMiniature, paletteFor} from '../src/blue-art.js';
-import {galleryAircraft} from '../src/gallery-aircraft.js';
+import {blueMiniature, paletteFor, DESIGN_NOTES} from '../src/blue-art.js';
+import {galleryAircraft, galleryWing} from '../src/gallery-aircraft.js';
 
 function checkGeometry(group) {
   group.updateMatrixWorld(true);
@@ -75,11 +75,131 @@ test('gallery finishes stay subdued and rounded trim has valid normals at close 
   }
 });
 
-test('graphite and pearl previews have different shapes and finishes', () => {
-  const graphite = artwork(blueMiniature('graphite'));
-  const pearl = artwork(blueMiniature('pearl'));
-  assert.notDeepEqual(graphite.geometry.attributes.position.array, pearl.geometry.attributes.position.array);
-  assert.notEqual(graphite.material.color.getHex(), pearl.material.color.getHex());
+const WINGS = [['graphite', 'RQ170-1', 'RQ-170 Sentinel'], ['pearl', 'RQ180-1', 'RQ-180']];
+const extent = (group, names = ['sculpted-wing']) => {
+  const box = new Box3();
+  for (const name of names) box.expandByObject(group.getObjectByName(name));
+  return box.getSize(new Vector3());
+};
+// Whether any vertex of a named mesh passes a test of its position and colour.
+const some = (group, name, check) => {
+  const {position, color} = group.getObjectByName(name).geometry.attributes, p = new Vector3(), c = new Color();
+  for (let i = 0; i < position.count; i++) if (check(p.fromBufferAttribute(position, i), c.fromBufferAttribute(color, i))) return true;
+  return false;
+};
+
+test('the RQ-170 and RQ-180 are built to the same finish as the three roster models', () => {
+  for (const [style, id, type] of WINGS) {
+    assert.equal(paletteFor({roster: {id}}), style);
+    assert.equal(paletteFor({roster: {type}}), style);
+    const group = blueMiniature(style, 'studio');
+    artwork(group);
+    assert.deepEqual(group.children.map(m => m.name).sort(), ['display-wheels', 'enamel-shell', 'sculpted-wing', 'trim-inlays']);
+    assert.equal(blueMiniature(style, 'map').getObjectByName('display-wheels'), undefined, 'undercarriage only in the Hangar');
+    const shade = new Color(), direction = new Vector3();
+    let triangles = 0;
+    for (const mesh of group.children) {
+      const {attributes, index} = mesh.geometry;
+      assert.ok(index.count > 0 && index.count % 3 === 0, mesh.name);
+      assert.ok(index.array.every(i => i >= 0 && i < attributes.position.count), mesh.name);
+      assert.equal(attributes.color.count, attributes.position.count);
+      triangles += index.count / 3;
+      for (let i = 0; i < attributes.color.count; i++) {
+        const {r, g, b} = shade.fromBufferAttribute(attributes.color, i).convertLinearToSRGB();
+        assert.ok(Math.max(r, g, b) - Math.min(r, g, b) < .2, style + ' saturated paint on ' + mesh.name);
+        assert.ok(Math.abs(direction.fromBufferAttribute(attributes.normal, i).lengthSq() - 1) < .001, mesh.name);
+      }
+      const shader = {...ShaderLib.standard};
+      mesh.material.onBeforeCompile(shader);
+      assert.match(shader.fragmentShader, /lacquerNoise\(/);
+    }
+    assert.ok(triangles > 15_000 && triangles < 60_000, style + ' has ' + triangles + ' triangles');
+  }
+  const [a, b] = WINGS.map(([style]) => galleryWing(style, 'x').getObjectByName('sculpted-wing'));
+  assert.notDeepEqual(a.geometry.attributes.position.array, b.geometry.attributes.position.array);
+  assert.notEqual(a.material.color.getHex(), b.material.color.getHex());
+  // an unknown style still falls back to a roster model, as before
+  assert.ok(blueMiniature('no-such-style').getObjectByName('spinning-art'));
+});
+
+test('the two flying wings keep the proportions the public record supports', () => {
+  // RQ-170: the span measured in imagery, about 11.6 m, against a length of 4.5 m; not the manual's 20 m.
+  const sentinel = extent(galleryWing('graphite', 'scale'));
+  assert.ok(Math.abs(sentinel.x / sentinel.z - 11.58 / 4.5) < .08, 'RQ-170 span to length ' + sentinel.x / sentinel.z);
+  assert.ok(sentinel.x / sentinel.z < 3, 'nowhere near the 4.4 a 20 m span would give');
+  // RQ-180: a 40 m span on the representative planform, about 13.9 m long.
+  const kite = extent(galleryWing('pearl', 'scale'));
+  assert.ok(Math.abs(kite.x / kite.z - 40 / 13.9) < .08, 'RQ-180 span to length ' + kite.x / kite.z);
+  for (const size of [sentinel, kite]) assert.ok(size.x > 4.4 && size.x < 5, 'drawn as wide as the other models');
+  // the RQ-170's centre-body is deep for its size; the RQ-180's is a thin blend
+  assert.ok(sentinel.y / sentinel.z > .2 && kite.y / kite.z < .2);
+});
+
+test('the two flying wings have no tail and carry their recognition features', () => {
+  const sentinel = galleryWing('graphite', 'studio'), kite = galleryWing('pearl', 'studio');
+  const dark = c => c.r < .05 && c.g < .05;
+  for (const group of [sentinel, kite]) {
+    // nothing stands above the upper skin but low fairings: no fin, no tailplane
+    const all = extent(group, ['sculpted-wing', 'enamel-shell', 'trim-inlays']), skin = extent(group);
+    assert.ok(all.y < skin.y * 1.6, 'no tail surface');
+    // red to port (+X), green to starboard, at the tips
+    const tip = skin.x / 2;
+    for (const side of [-1, 1]) {
+      assert.ok(some(group, 'trim-inlays', (p, c) => side * p.x > tip * .93 && (side > 0 ? c.r > c.g * 1.2 : c.g > c.r * 1.1)), 'tip lens on side ' + side);
+    }
+    // undercarriage: a nose leg on the centreline ahead of two main legs
+    const tyres = [];
+    const {position} = group.getObjectByName('display-wheels').geometry.attributes;
+    let low = 0;
+    for (let i = 0; i < position.count; i++) low = Math.min(low, position.getY(i));
+    for (let i = 0; i < position.count; i++) if (position.getY(i) < low + .002) tyres.push([position.getX(i), position.getZ(i)]);
+    assert.ok(tyres.some(([x, z]) => Math.abs(x) < .15 && z > .2), 'nose wheel');
+    for (const side of [-1, 1]) assert.ok(tyres.some(([x, z]) => side * x > .4 && z < .2), 'main wheel on side ' + side);
+  }
+  // RQ-170: one dorsal intake on the centreline ahead of mid-chord, an exhaust at the
+  // trailing edge, two fairings on the upper wing and a sensor fairing under the centre-body
+  assert.ok(some(sentinel, 'trim-inlays', (p, c) => Math.abs(p.x) < .1 && p.y > .2 && p.z > .55 && dark(c)), 'dorsal intake');
+  assert.ok(some(sentinel, 'trim-inlays', (p, c) => Math.abs(p.x) < .1 && p.z < -.5 && dark(c)), 'exhaust');
+  for (const side of [-1, 1]) assert.ok(some(sentinel, 'enamel-shell', p => side * p.x > .56 && side * p.x < .75 && p.y > .1), 'overwing fairing');
+  assert.ok(some(sentinel, 'enamel-shell', p => Math.abs(p.x) < .05 && p.y < -.2), 'belly sensor fairing');
+  // RQ-180: an intake and an exhaust each side of the centreline, and a bulge under the centre-body
+  for (const side of [-1, 1]) {
+    assert.ok(some(kite, 'trim-inlays', (p, c) => side * p.x > .18 && side * p.x < .33 && p.y > .05 && p.z > .4 && dark(c)), 'intake on side ' + side);
+    assert.ok(some(kite, 'trim-inlays', (p, c) => side * p.x > .18 && side * p.x < .33 && p.y > 0 && p.z < -.15 && dark(c)), 'exhaust on side ' + side);
+  }
+  assert.ok(some(kite, 'enamel-shell', p => Math.abs(p.x) < .05 && p.y < -.11), 'ventral bulge');
+});
+
+test('each flying wing has aerofoil sections and gaps at the ends of its control surfaces', () => {
+  for (const [style] of WINGS) {
+    const {position, color} = galleryWing(style, 'cuts').getObjectByName('sculpted-wing').geometry.attributes;
+    // a section near mid-span: deepest between a fifth and a half of the chord, closed at both edges
+    const span = extent(galleryWing(style, 'cuts')).x / 2, slice = [];
+    for (let i = 0; i < position.count; i++) if (Math.abs(position.getX(i) - span * .5) < span * .012) slice.push([position.getZ(i), position.getY(i)]);
+    const front = Math.max(...slice.map(p => p[0])), back = Math.min(...slice.map(p => p[0])), chord = front - back;
+    const depth = z => { const ys = slice.filter(p => Math.abs(p[0] - z) < chord * .05).map(p => p[1]); return Math.max(...ys) - Math.min(...ys); };
+    const deepest = Math.max(...[.2, .3, .4, .5].map(f => depth(front - chord * f)));
+    assert.ok(deepest / chord > .06 && deepest / chord < .22, style + ' thickness to chord ' + deepest / chord);
+    assert.ok(depth(front - chord * .02) < deepest * .6 && depth(back + chord * .03) < deepest * .3, style + ' closes at both edges');
+    // darkest paint in each band along the span, behind the hinge line
+    const darkest = new Map();
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i), band = Math.round(x * 25);
+      if (x > .1 && x < span * .96) darkest.set(band, Math.min(darkest.get(band) ?? 1, color.getX(i)));
+    }
+    const levels = [...darkest.values()].sort((a, b) => a - b), hinge = levels[levels.length >> 1];
+    const gaps = [...darkest].filter(([, level]) => level < .9 * hinge).length;
+    assert.ok(gaps >= 3, style + ' has ' + gaps + ' gaps');
+  }
+});
+
+test('the Hangar says what is uncertain about each of the two designs', () => {
+  assert.match(DESIGN_NOTES.graphite, /manual lists a span of 20 m/);
+  assert.match(DESIGN_NOTES.graphite, /imagery it spans about 12 m/);
+  assert.match(DESIGN_NOTES.pearl, /^Representative shape\./);
+  assert.match(DESIGN_NOTES.pearl, /never been officially acknowledged/);
+  assert.match(DESIGN_NOTES.pearl, /not a known configuration/);
+  assert.deepEqual(Object.keys(DESIGN_NOTES), ['graphite', 'pearl'], 'the three well-documented types need no note');
 });
 
 test('the three roster models keep the proportions of the aircraft they are named for', () => {

@@ -77,10 +77,11 @@ test('resolution tiers and NIIRS follow ground sample distance', () => {
   assert.ok(niirs(.3) > niirs(1) && niirs(1) > niirs(3));
 });
 
-test('the cell has five aircraft to task and eight satellites that are never tasked', () => {
-  assert.equal(world.assets.filter(isAircraft).length, 5);
+test('the cell has seven aircraft to task and eight satellites that are never tasked', () => {
+  assert.equal(world.assets.filter(isAircraft).length, 7);
+  assert.deepEqual(world.assets.map(a => a.name), ['MQ-9A 01', 'MQ-9A 02', 'MQ-9A 03', 'MQ-4C 01', 'RQ-4B 01', 'RQ-170 01', 'RQ-180 01']);
   assert.equal(world.satellites.filter(isSatellite).length, 8);
-  assert.equal(collectors(world).length, 13);
+  assert.equal(collectors(world).length, 15);
   assert.ok(world.satellites.every(s => s.route.length > 1000 && s.gsd > 0));
 });
 
@@ -168,6 +169,69 @@ test('engagement risk is zero outside every envelope and rises inside one', () =
   assert.ok(engagement([sam], sam, .5, 1, 2).p >= inside.p, 'earlier detections raise readiness');
   assert.ok(outside.p >= 0);
   assert.ok(Math.abs(combine([.2, .5]) - .6) < 1e-12);
+});
+
+test('engagement risk is the Python trainer\'s for every aircraft over every defended sector', () => {
+  // risk-reference.json holds what risk.py computes; a Python test keeps it current
+  const reference = JSON.parse(readFileSync(new URL('./fixtures/risk-reference.json', import.meta.url), 'utf8'));
+  assert.equal(reference.length, 3 * world.assets.length);
+  for (const row of reference) {
+    const asset = world.assets.find(a => a.id === row.asset);
+    assert.equal(asset.susceptibility, row.susceptibility, row.asset);
+    const e = engagement(world.threats, row, row.willingness, asset.susceptibility);
+    // the two languages round the Earth's radius differently: a few parts in a million of range
+    assert.ok(Math.abs(e.p - row.p) < 2e-4, `${row.asset} over ${row.sector}: ${e.p} against ${row.p}`);
+    assert.deepEqual(e.parts.map(x => x.id), row.systems, `${row.asset} over ${row.sector}`);
+  }
+});
+
+test('low observability is priced by the existing susceptibility term and by nothing else', () => {
+  const asset = id => world.assets.find(a => a.id === id);
+  const reaper = asset('MQ9-1'), hale = asset('RQ4-1'), rq170 = asset('RQ170-1'), rq180 = asset('RQ180-1');
+  assert.ok(rq180.susceptibility < rq170.susceptibility && rq170.susceptibility < hale.susceptibility && hale.susceptibility < reaper.susceptibility);
+  for (const sam of world.threats) {
+    const base = engagement([sam], sam, .45, reaper.susceptibility);
+    for (const a of [rq170, rq180]) {
+      const mine = engagement([sam], sam, .45, a.susceptibility);
+      assert.ok(Math.abs(mine.p - base.p * a.susceptibility) < 1e-4, `${a.id} against ${sam.id}`);
+      assert.ok(mine.p > 0 && mine.p < base.p / 3, 'far lower, and never nothing');
+      // every other factor of the chain is the one a Reaper faces
+      for (const k of ['readiness', 'willingness', 'geometry', 'pk', 'rangeFactor']) assert.equal(mine.parts[0][k], base.parts[0][k], k);
+    }
+  }
+});
+
+test('the RQ-170 brings video that classifies and cannot target; the RQ-180 a radar that only identifies', () => {
+  const asset = id => world.assets.find(a => a.id === id);
+  const reaper = asset('MQ9-1'), rq170 = asset('RQ170-1'), rq180 = asset('RQ180-1'), hale = asset('RQ4-1');
+  const classify = pir('COMBATANTS'), target = pir('RADARS'), identify = pir('SORTIE');
+  assert.deepEqual([classify.level, target.level, identify.level], ['classify', 'target', 'identify']);
+  const on = (a, p) => ({...destination(p, 0, a.profiles.close.orbit_km), alt: a.cruise_alt_km});
+  const day = 3 * 3600, night = 16 * 3600;
+  // RQ-170: twice the Reaper's height on the same orbit, a tier coarser
+  const video = aircraftLook(world, rq170, on(rq170, target), 'close', target, day), turret = aircraftLook(world, reaper, on(reaper, target), 'close', target, day);
+  assert.deepEqual([video.ok, video.mode, video.tier], [true, 'EO', 'high']);
+  assert.equal(turret.tier, 'very_high');
+  assert.ok(video.elevation > turret.elevation + 8, 'a steeper look from 50,000 ft');
+  const shot = look => ({mode: look.mode, gsd: look.gsd, visible: 1, fx: {}});
+  assert.equal(supportOf(target, shot(video)).level, 'classify');
+  assert.equal(supportOf(target, shot(video)).meets, false, 'not sharp enough to target');
+  assert.equal(supportOf(target, shot(turret)).meets, true);
+  assert.equal(supportOf(classify, shot(aircraftLook(world, rq170, on(rq170, classify), 'close', classify, day))).meets, true);
+  const dark = aircraftLook(world, rq170, on(rq170, classify), 'close', classify, night);
+  assert.equal(dark.mode, 'IR');
+  assert.equal(supportOf(classify, shot(dark)).level, 'identify');
+  // RQ-180: the sharpest radar in the cell, day or night, and still only a radar
+  for (const t of [day, night]) {
+    const radar = aircraftLook(world, rq180, on(rq180, identify), 'close', identify, t);
+    assert.deepEqual([radar.ok, radar.mode], [true, 'SAR']);
+    assert.ok(radar.gsd < hale.profiles.standoff.gsd);
+    assert.equal(supportOf(identify, shot(radar)).meets, true);
+    assert.equal(supportOf(identify, shot(radar)).certainty, 'PROBABLE');
+    assert.equal(supportOf(classify, shot(radar)).meets, false);
+    assert.equal(supportOf(target, shot(radar)).meets, false);
+  }
+  assert.equal(aircraftLook(world, rq180, {...destination(identify, 0, 200), alt: rq180.cruise_alt_km}, 'close', identify, day).reason, 'range');
 });
 
 test('half the period risk is taken on ingress and the rest hour by hour', () => {

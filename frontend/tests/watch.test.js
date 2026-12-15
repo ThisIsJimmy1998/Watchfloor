@@ -86,6 +86,62 @@ test('a tasked aircraft flies at its own speed, arrives when promised and can be
   assert.match(taskingOptions(world, game.sim, reaper, pir, home.t + 60)[0].blocked, /Not ready until/);
 });
 
+test('the RQ-170 has six hours of fuel: it leaves its orbit in time to land, and is not sent where it could not hold', () => {
+  const game = newGame(), near = world.pirs.find(p => p.key === 'COMBATANTS'), far = world.pirs.find(p => p.key === 'RADARS');
+  const rq170 = world.assets.find(a => a.id === 'RQ170-1'), reaper = world.assets.find(a => a.id === 'MQ9-1');
+  assert.equal(rq170.endurance_hours, 6);
+  const option = taskingOptions(world, game.sim, rq170, near, 0)[0];
+  assert.equal(option.blocked, null);
+  assert.ok(option.fuel.seconds > 2 * 3600 && option.fuel.seconds < 5 * 3600, `${option.fuel.seconds} s on station`);
+  assert.ok(option.eta < taskingOptions(world, game.sim, reaper, near, 0)[0].eta / 2, 'more than twice a Reaper\'s speed');
+  assert.equal(taskingOptions(world, game.sim, reaper, near, 0)[0].fuel, null, 'no other aircraft has a fuel limit');
+  assert.equal(game.order(rq170.id, near.id, 'close', 0).ok, true);
+  assert.equal(game.order(reaper.id, near.id, 'close', 0).ok, true);
+  const arrived = first(game.sim, 'on_station', rq170.id), bingo = first(game.sim, 'fuel', rq170.id), home = first(game.sim, 'landed', rq170.id);
+  assert.ok(arrived && bingo && home);
+  assert.ok(Math.abs(bingo.t - option.fuel.leave) < 400, `left at ${bingo.t}, promised ${option.fuel.leave}`);
+  assert.equal(aircraftAt(game.sim, rq170.id, bingo.t - 120).phase, 'station');
+  assert.equal(aircraftAt(game.sim, rq170.id, bingo.t + 120).phase, 'rtb');
+  assert.equal(lookAt(world, game.sim, rq170, near, bingo.t - 120).ok, true);
+  // it lands inside its endurance with a little in hand, and then needs twelve hours
+  assert.ok(home.t <= 6 * 3600 && home.t > 6 * 3600 - 1500, `landed after ${home.t} s`);
+  const after = aircraftAt(game.sim, rq170.id, home.t + 60);
+  assert.deepEqual([after.phase, after.readyAt], ['turnaround', home.t + 12 * 3600]);
+  assert.match(taskingOptions(world, game.sim, rq170, near, home.t + 60)[0].blocked, /Not ready until/);
+  // the Reaper beside it is still there at the end of the day
+  assert.equal(first(game.sim, 'fuel', reaper.id), undefined);
+  assert.equal(aircraftAt(game.sim, reaper.id, world.duration).phase, 'station');
+  // late in the sortie it cannot be sent on to Fiery Cross: the option says so and the order is refused
+  const late = bingo.t - 1800, onward = taskingOptions(world, game.sim, rq170, far, late)[0];
+  assert.equal(onward.fuel.seconds, 0);
+  assert.match(onward.blocked, /fuel/);
+  const refused = game.order(rq170.id, far.id, 'close', late);
+  assert.deepEqual([refused.ok, refused.why], [false, 'not enough fuel']);
+  assert.equal(first(game.sim, 'fuel', rq170.id).t, bingo.t, 'a refused order changes nothing');
+});
+
+test('the RQ-180 starts on the ground on Guam, hours from any target, and stays as long as it is left', () => {
+  const game = newGame(), pir = world.pirs.find(p => p.key === 'SORTIE'), rq180 = world.assets.find(a => a.id === 'RQ180-1'), hale = world.assets.find(a => a.id === 'RQ4-1');
+  assert.equal(aircraftAt(game.sim, rq180.id, 0).phase, 'parked');
+  assert.equal(aircraftAt(game.sim, hale.id, 0).phase, 'holding');
+  const mine = taskingOptions(world, game.sim, rq180, pir, 0), theirs = taskingOptions(world, game.sim, hale, pir, 0);
+  assert.deepEqual(mine.map(o => o.profile), ['close']);
+  assert.ok(mine[0].eta > 4 * 3600 && mine[0].eta > theirs[0].eta + 3600, 'the Global Hawk is already holding in the Philippine Sea');
+  assert.equal(mine[0].fuel, null);
+  assert.equal(mine[0].look.mode, 'SAR');
+  assert.equal(mine[0].cloud, null, 'radar: cloud is not a factor');
+  // inside the Yulin envelope, where a Reaper would take about one chance in two
+  const reaper = taskingOptions(world, game.sim, world.assets.find(a => a.id === 'MQ9-1'), pir, 0)[0];
+  assert.ok(mine[0].risk.p > .03 && mine[0].risk.p < reaper.risk.p / 5, `${mine[0].risk.p} against ${reaper.risk.p}`);
+  assert.match(mine[0].risk.why, /aircraft 0\.12/);
+  const sim = simulate(world, {orders: [{id: 'ORD-900', t: 0, asset: rq180.id, pir: pir.id, profile: 'close'}]});
+  const arrived = first(sim, 'on_station', rq180.id);
+  assert.ok(arrived && Math.abs(arrived.t - mine[0].eta) <= 180);
+  const end = aircraftAt(sim, rq180.id, world.duration);
+  assert.ok(end.phase === 'station' || end.phase === 'hold' || end.lost || end.damaged, end.phase);
+  assert.equal(first(sim, 'fuel', rq180.id), undefined);
+});
+
 test('the decision log survives a reload and a reset starts clean', () => {
   const storage = memoryStorage(), game = newGame(storage);
   game.order('MQ9-1', world.pirs[0].id, 'close', 0);

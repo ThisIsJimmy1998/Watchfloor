@@ -32,6 +32,16 @@ export function stationFor(world, asset, from, pir, profileName) {
   return {centre, radius: HOLD_RADIUS_KM, profile: profileName};
 }
 
+// Fuel. Most aircraft here outlast the watch and hold until told otherwise; an aircraft with a stated
+// endurance cannot. It leaves its orbit when the fuel left is what the flight home needs.
+const RESERVE = 600;                                      // seconds of fuel kept in hand on the flight home
+const homeSeconds = (asset, from) => km(from, asset.home) / asset.speed_kmh * 3600;
+// The latest time an aircraft launched at `launchedAt` can turn for home from `from`; null with no limit.
+export function fuelLimit(asset, launchedAt, from) {
+  if (!asset.endurance_hours || launchedAt == null) return null;
+  return launchedAt + asset.endurance_hours * 3600 - homeSeconds(asset, from) - RESERVE;
+}
+
 function systemsFor(world, fx) {
   return [...world.threats, ...(fx?.systems || [])];
 }
@@ -78,7 +88,7 @@ export function simulate(world, log = {}) {
 
   const mark = (ac, t) => {
     const last = ac.timeline.at(-1), row = {t, phase: ac.phase, pir: ac.pir?.id || null, profile: ac.profile, order: ac.order?.id || null,
-      readyAt: ac.readyAt, eta: ac.eta ?? null, damaged: !!ac.damaged};
+      readyAt: ac.readyAt, eta: ac.eta ?? null, damaged: !!ac.damaged, launchedAt: ac.launchedAt ?? null};
     if (!last || ['phase', 'pir', 'profile', 'order', 'readyAt', 'damaged'].some(k => last[k] !== row[k])) ac.timeline.push(row);
   };
   const sample = (ac, t) => {
@@ -251,13 +261,19 @@ export function simulate(world, log = {}) {
     const pir = pirById.get(o.pir), asset = ac.asset;
     if (!pir || !asset.profiles[o.profile] || pir.issued > o.t) return 'unknown requirement';
     if (fx.closeDenied.has(pir.sector) && o.profile === 'close') return 'stand-off restriction';
-    if (ac.phase === 'parked') {
+    const parked = ac.phase === 'parked';
+    if (parked) {
       if (t < ac.readyAt) return 'not ready';
       if (fx.baseClosed.has(asset.home.id)) return 'airfield closed';
-      ac.sorties++;
-      say(t, 'launch', `${asset.name} airborne`, `${asset.roster.type} launched from ${asset.home.name} for ${pir.id}, ${pir.title}.`, {side: 'blue', asset: asset.id, pir: pir.id});
     } else if (!['transit', 'station', 'hold', 'holding', 'rtb'].includes(ac.phase) || ac.damaged) return 'unavailable';
     const station = stationFor(world, asset, ac, pir, o.profile);
+    // an aircraft with a fuel limit is not sent where it could not hold at all before turning for home
+    const leave = fuelLimit(asset, parked ? t : ac.launchedAt, station.centre);
+    if (leave != null && t + Math.max(0, km(ac, station.centre) - station.radius) / asset.speed_kmh * 3600 >= leave) return 'not enough fuel';
+    if (parked) {
+      ac.sorties++; ac.launchedAt = t;
+      say(t, 'launch', `${asset.name} airborne`, `${asset.roster.type} launched from ${asset.home.name} for ${pir.id}, ${pir.title}.`, {side: 'blue', asset: asset.id, pir: pir.id});
+    }
     Object.assign(ac, {phase: 'transit', order: o, pir, profile: o.profile, centre: station.centre, radius: station.radius,
       entry: toward(station.centre, ac, station.radius), checks: 0, nextCheck: Infinity});
     ac.eta = t + km(ac, ac.entry) / asset.speed_kmh * 3600;
@@ -287,6 +303,13 @@ export function simulate(world, log = {}) {
     const airborne = ['transit', 'station', 'hold', 'holding', 'rtb'].includes(ac.phase);
     if (!airborne) return;
     const sector = ac.pir && world.sectors[ac.pir.sector];
+    const limit = ac.phase === 'rtb' ? null : fuelLimit(asset, ac.launchedAt, ac);
+    if (limit != null && t >= limit) {
+      Object.assign(ac, {phase: 'rtb', nextCheck: Infinity, eta: null});
+      say(t, 'fuel', `${asset.name} off station: fuel`, `${asset.roster.type} has the fuel to reach ${asset.home.name} and no more` +
+        `${ac.pir ? `; it has left its orbit for ${ac.pir.id}` : ''}. It will be turning round for ${asset.turnaround_hours} hours after it lands.`,
+        {severity: 'moderate', side: 'blue', asset: asset.id, pir: ac.pir?.id});
+    }
     const barred = ac.pir && (fx.denied.has(ac.pir.sector) || fx.closeDenied.has(ac.pir.sector) && ac.profile === 'close');
     if (ac.phase === 'station' && barred) {
       // turned away: withdraw to a hold outside the defended ring until the closure lifts
@@ -306,7 +329,7 @@ export function simulate(world, log = {}) {
         Object.assign(ac, {lat: goal.lat, lon: goal.lon});
         if (ac.phase === 'rtb') {
           const repair = ac.damaged;
-          Object.assign(ac, {phase: repair ? 'repair' : 'turnaround', alt: 0, pir: null, order: null,
+          Object.assign(ac, {phase: repair ? 'repair' : 'turnaround', alt: 0, pir: null, order: null, launchedAt: null,
             readyAt: t + (repair ? world.meta.repair_hours : asset.turnaround_hours) * 3600});
           say(t, 'landed', `${asset.name} recovered`, `${asset.roster.type} landed at ${asset.home.name}; ${repair ? 'in repair' : 'turning round'} until ${dtg(ac.readyAt)}.`,
             {side: 'blue', asset: asset.id});
@@ -480,6 +503,9 @@ export function taskingOptions(world, sim, asset, pir, t) {
     const risk = stationRisk(world, sim, asset, pir, station, period, name);
     const onStation = name === 'close' ? destination(station.centre, 0, station.radius) : station.centre;
     const look = aircraftLook(world, asset, {...onStation, alt: asset.cruise_alt_km}, name, {...pir, isar_target: pir.isar_identifies}, Math.min(eta, world.duration));
+    // an aircraft with a fuel limit: when it must leave this orbit, counted from its launch (now, if it is on the ground)
+    const leave = fuelLimit(asset, at.airborne ? at.launchedAt : t, station.centre);
+    const fuel = leave == null ? null : {leave, seconds: Math.max(0, leave - eta), hours: asset.endurance_hours};
     let blocked = null;
     if (at.lost) blocked = 'Aircraft lost';
     else if (at.damaged) blocked = 'Mission-killed: recovering for repair';
@@ -487,6 +513,7 @@ export function taskingOptions(world, sim, asset, pir, t) {
     else if (at.phase === 'parked' && fx.baseClosed.has(asset.home.id)) blocked = `${asset.home.name} is closed until ${dtg(fx.end)}`;
     else if (fx.closeDenied.has(pir.sector) && name === 'close') blocked = `J3 stand-off restriction over ${world.sectors[pir.sector].name} until ${dtg(fx.end)}`;
     else if (!look.ok) blocked = look.reason === 'horizon' ? 'Target below the horizon from this orbit' : 'Target out of sensor range from this orbit';
+    else if (fuel && !fuel.seconds) blocked = 'Not enough fuel to hold this orbit and return';
     let cloud = null;
     if (look.ok && !isRadar(look.mode)) {
       // an aircraft holds its orbit and looks again as the cloud moves: four hourly looks
@@ -494,7 +521,7 @@ export function taskingOptions(world, sim, asset, pir, t) {
       for (let h = 0; h < 4; h++) miss *= 1 - cflos(cloudFraction(world.weather, pir.lat, pir.lon, Math.min(24, eta / 3600 + h)), look.elevation, world.weather.cloud_aspect);
       cloud = {first: cflos(cloudFraction(world.weather, pir.lat, pir.lon, eta / 3600), look.elevation, world.weather.cloud_aspect), fourHours: 1 - miss};
     }
-    return {profile: name, label: profile.label, station, distanceKm: distance, eta, late: eta >= pir.deadline, risk, look, blocked,
+    return {profile: name, label: profile.label, station, distanceKm: distance, eta, late: eta >= pir.deadline, risk, look, blocked, fuel,
       denied: sim.periods[etaPeriod]?.denied.has(pir.sector) && etaPeriod === period, cloud,
       severe: severe(world.weather, onStation.lat, onStation.lon, eta / 3600)};
   });

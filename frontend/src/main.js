@@ -11,7 +11,7 @@ import {aircraftIcon} from './tracking-art.js';
 import {createSound} from './sound.js';
 import {createWorld} from './world.js';
 import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playbackStatus, returnToLatest, RATES, DURATION, clamp} from './timeline.js';
-import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, periodOf, taskingOptions} from './game.js';
+import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, periodOf, taskingOptions, fuelLimit} from './game.js';
 import {isAircraft, isSatellite, collectors, findCollector, accessList, passesFor, TIER_TEXT, tierOf, isRadar} from './sensors.js';
 import {startCamera} from './camera-session.js';
 import {mountExploitation} from './exploit.js';
@@ -241,7 +241,7 @@ function cueList() {
   if (S.cues && S.cuesShots === S.game.log.shots.length) return S.cues;
   const w = world(), P = w.meta.period_seconds, list = [];
   for (const e of sim().events) {
-    if (['on_station', 'aircraft_lost', 'aircraft_damaged', 'turned_away', 'sat_interrupted', 'comms_down', 'airspace_closed', 'threat', 'counter_recon', 'white_event', 'tip'].includes(e.kind) && e.t > 0)
+    if (['on_station', 'aircraft_lost', 'aircraft_damaged', 'turned_away', 'fuel', 'sat_interrupted', 'comms_down', 'airspace_closed', 'threat', 'counter_recon', 'white_event', 'tip'].includes(e.kind) && e.t > 0)
       list.push({t: e.t, kind: 'event', event: e});
     if (e.kind === 'pir_issued' && e.t > 0) list.push({t: e.t, kind: 'pir', pir: e.pir, event: e});
   }
@@ -344,6 +344,8 @@ function assetStatus(asset, t) {
   }
   const at = aircraftAt(sim(), asset.id, t), pir = at.pir ? ' · ' + at.pir : '';
   if (at.lost) return 'Shot down';
+  const leave = at.phase === 'station' ? fuelLimit(asset, at.launchedAt, at) : null;
+  if (leave != null) return `On station${pir} · fuel until ${dtg(leave).slice(3)}`;
   return {parked: at.readyAt > t ? `Not ready until ${dtg(at.readyAt).slice(3)}` : `Ready · ${asset.home.name}`, turnaround: `Turning round until ${dtg(at.readyAt).slice(3)}`, repair: `In repair until ${dtg(at.readyAt).slice(3)}`,
     transit: `En route${pir}${at.eta ? ' · ETA ' + dtg(at.eta).slice(3) : ''}`, station: `On station${pir} · ${at.profile === 'close' ? 'close orbit' : 'stand-off'}`, hold: `Turned away${pir} · holding`,
     holding: `Holding · ${asset.holding?.name || 'on patrol'}`, rtb: at.damaged ? 'Mission-killed · recovering' : 'Returning to base'}[at.phase] || '';
@@ -428,14 +430,16 @@ function updatePanel(force = false) {
   } else if (S.tab === 'threat') {
     const p = periodOf(w, t), fx = sim().periods[p], brief = metocBrief(w, p);
     const reaper = w.assets.find(a => isAircraft(a) && a.profiles.close && !a.profiles.standoff), hale = w.assets.find(a => isAircraft(a) && a.profiles.standoff);
+    // the low-observable aircraft take the same orbit as a Reaper at a fraction of its risk: show the difference
+    const stealth = w.assets.filter(a => isAircraft(a) && a.profiles.close && a.susceptibility < .5);
     const risk = openNow(t).map(pir => { const row = (asset, name) => { const o = asset && taskingOptions(w, sim(), asset, pir, t).find(x => x.profile === name); return o ? pct(o.risk.p) : '—'; };
-      return `<tr><td><b>${esc(pir.id)}</b><small>${esc(pir.sector_name)}</small></td><td>${row(reaper, 'close')}</td><td>${row(hale, 'standoff')}</td></tr>`; }).join('');
+      return `<tr><td><b>${esc(pir.id)}</b><small>${esc(pir.sector_name)}</small></td><td>${row(reaper, 'close')}</td><td>${row(hale, 'standoff')}</td>${stealth.map(a => `<td>${row(a, 'close')}</td>`).join('')}</tr>`; }).join('');
     const known = t >= fx.start + 120 ? fx.systems : [], closures = t >= fx.start + 300 ? [...fx.denied] : [];
     const down = w.satellites.filter(isSatellite).map(s => [s, satelliteStatus(w, sim(), s, t)]).filter(([, st]) => st.down);
     html = `<div class="wf-section-head"><div><small>PERIOD ${p + 1} OF ${w.meta.periods} · ${dtg(fx.start)}–${dtg(fx.end).slice(3)}</small><h2>Threat and conditions</h2></div></div>
       <h3 class="wf-group-label">METOC · cloud-free line of sight at nadir</h3><p class="wf-panel-intro">${esc(brief.pattern)}. Winds aloft ${esc(brief.wind)}.</p>
       <table class="wf-metoc"><thead><tr><th>Sector</th>${brief.hours.map(h => `<th>${dtg(h * 3600).slice(3)}</th>`).join('')}</tr></thead><tbody>${brief.rows.map(r => `<tr><td>${esc(r.name)}${r.severe ? ' <i class="late">severe convection</i>' : ''}</td>${r.clear.map(c => `<td class="${c > .6 ? 'green' : c > .3 ? 'yellow' : 'red'}">${pct(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>
-      <h3 class="wf-group-label">Engagement risk this period, six-hour orbit</h3><table class="wf-metoc"><thead><tr><th>Requirement</th><th>${esc(reaper ? shortType(reaper) : '')} close</th><th>${esc(hale ? shortType(hale) : '')} stand-off</th></tr></thead><tbody>${risk || '<tr><td colspan="3">No open requirement.</td></tr>'}</tbody></table>
+      <h3 class="wf-group-label">Engagement risk this period, six-hour orbit</h3><table class="wf-metoc"><thead><tr><th>Requirement</th><th>${esc(reaper ? shortType(reaper) : '')} close</th><th>${esc(hale ? shortType(hale) : '')} stand-off</th>${stealth.map(a => `<th>${esc(a.name.replace(/ \d+$/, ''))} close</th>`).join('')}</tr></thead><tbody>${risk || `<tr><td colspan="${3 + stealth.length}">No open requirement.</td></tr>`}</tbody></table>
       <h3 class="wf-group-label">OPFOR air defences</h3>${[...w.threats, ...known].map(s => `<article class="wf-ledger-entry red"><h3>${esc(s.name)}</h3><p>${esc(w.sectors[s.sector]?.name || '')} · reach ${s.range_km} km${s.event ? ' · until ' + dtg(s.until) : ''}</p>${!s.event && sceneFor(s) ? `<button data-site="${esc(s.id)}">View the site</button>` : ''}</article>`).join('')}
       ${closures.map(id => `<article class="wf-ledger-entry red"><h3>Airspace closed · ${esc(w.sectors[id].name)}</h3><p>ISR aircraft are turned away until ${dtg(fx.end)}. Satellites are unaffected.</p></article>`).join('')}
       <h3 class="wf-group-label">Counter-space</h3>${down.map(([s, st]) => `<article class="wf-ledger-entry red"><h3>${esc(s.name)} unavailable</h3><p>${esc(st.why)} · until ${dtg(st.until)}</p></article>`).join('')}
@@ -557,7 +561,7 @@ function openTasking(assetId) {
   const w = world(), t = S.clock.t;
   if (!assetId) {
     const dialog = openModal('Task an aircraft', dtg(t) + ' · CHOOSE AN AIRCRAFT', 'wf-dispatch');
-    dialog.append(el('p', 'wf-explainer', 'Aircraft go where you send them and stay until you recall them, they are turned away, or OPFOR engages them. Satellites are not tasked: their orbits are automatic.'));
+    dialog.append(el('p', 'wf-explainer', 'Aircraft go where you send them and stay until you recall them, they are turned away, or OPFOR engages them; the RQ-170 also leaves when its fuel runs low. Satellites are not tasked: their orbits are automatic.'));
     const list = el('div', 'wf-flight-list'); dialog.append(list);
     for (const a of w.assets.filter(isAircraft)) {
       const at = aircraftAt(sim(), a.id, t);

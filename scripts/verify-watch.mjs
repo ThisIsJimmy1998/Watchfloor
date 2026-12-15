@@ -12,6 +12,12 @@ import {isAircraft} from '../frontend/src/sensors.js';
 const files = process.argv.slice(2);
 assert(files.length, 'Usage: node scripts/verify-watch.mjs <standalone.html | world.json>...');
 
+// Which orders the scripted analyst gave the two low-observable aircraft, so a change in its play is visible.
+function sorties(world, game) {
+  return world.assets.filter(a => a.susceptibility < .5).map(a => [a.name, game.log.orders.filter(o => o.asset === a.id && !o.rtb).length])
+    .filter(([, n]) => n).map(([name, n]) => `${name} × ${n}`).join(', ');
+}
+
 function load(file) {
   const text = readFileSync(file, 'utf8');
   if (file.endsWith('.json')) return JSON.parse(text);
@@ -26,7 +32,8 @@ for (const file of files) {
   assert.equal(world.view, 'continuous');
   assert.equal(world.meta.fictional, true);
   assert.equal(world.duration, 86400);
-  assert.equal(world.assets.filter(isAircraft).length, 5, 'five aircraft to task');
+  assert.equal(world.assets.filter(isAircraft).length, 7, 'seven aircraft to task');
+  assert.deepEqual(world.assets.filter(a => a.susceptibility < .5).map(a => a.roster.type), ['RQ-170 Sentinel', 'RQ-180'], 'one of each low-observable aircraft');
   assert.equal(world.satellites.length, 8, 'eight satellites on automatic orbits');
   for (const pir of world.pirs) assert(TARGETS[pir.key], `no target scene for ${pir.key}`);
 
@@ -49,6 +56,6 @@ for (const file of files) {
   const answered = result.requirements.filter(r => r.timeliness === 1).length;
   console.log(`${file}: seed ${world.seed}, ${world.meta.load} load, ${world.meta.weather_pattern}. ` +
     `Scripted analyst ${result.score}/100 (${result.band}); ${answered} of ${world.pirs.length} answered in time, ` +
-    `${game.log.shots.length} exposures, ${game.log.orders.length} orders, ${result.aircraft.lost} aircraft lost; idle watch ${idle.score}/100.` +
+    `${game.log.shots.length} exposures, ${game.log.orders.length} orders (low-observable sorties: ${sorties(world, game) || 'none'}), ${result.aircraft.lost} aircraft lost; idle watch ${idle.score}/100.` +
     (notes.length ? ` Notes: ${notes.join('; ')}` : ''));
 }
