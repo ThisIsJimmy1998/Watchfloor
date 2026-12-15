@@ -9,11 +9,13 @@ const parts = (group, name) => {
   group.traverse(child => { if (child.name === name) found.push(child); });
   return found;
 };
-// The world-space box of every part with this name, in its current pose.
+// The world-space box of every part with this name, in its current pose. It
+// is measured from the vertices, because the erecting rams reach ahead of the
+// hinge and the box of a tilted box would dip below the hardstand.
 function extent(group, name) {
   group.updateMatrixWorld(true);
   const box = new Box3();
-  for (const part of parts(group, name)) box.union(new Box3().setFromObject(part));
+  for (const part of parts(group, name)) box.union(new Box3().setFromObject(part, true));
   return box;
 }
 
@@ -142,8 +144,11 @@ test('the engagement radar slews across a sector and the acquisition radar turns
   // The array face is taller than the cabin and wider than it is deep.
   const face = new Box3().setFromBufferAttribute(head.geometry.attributes.position);
   assert.ok(face.max.y > .8 && face.max.x - face.min.x > .45);
+  // The acquisition antenna is a tall, narrow, thin panel on a short mast.
   const antenna = new Box3().setFromBufferAttribute(search.geometry.attributes.position);
-  assert.ok(antenna.max.x - antenna.min.x > .9 && antenna.max.z - antenna.min.z < .2);
+  const wide = antenna.max.x - antenna.min.x, deep = antenna.max.z - antenna.min.z;
+  assert.ok(wide > .4 && wide < .5 && deep < .25);
+  assert.ok(antenna.max.y > .8 && antenna.max.y < .88 && antenna.max.y - .2 > 1.3*wide);
 });
 
 test('the laser site carries a slit dome on the roof, a tracking dome and cooling plant', () => {
@@ -211,4 +216,91 @@ test('domes and beam director slew together and the beam follows the clock and t
   group.updateMatrixWorld(true);
   assert.ok(!photoBounds.containsBox(new Box3().setFromObject(beam)));
   assert.ok(photoBounds.containsBox(new Box3().setFromObject(parts(group, 'Dome')[0])));
+});
+
+test('each launcher is cut off at the hinge, with erecting rams that reach ahead of it', () => {
+  const group = createShoreScene('sam');
+  const ground = group.getObjectByName('Waterfront');
+  const height = (x, z) => new Raycaster(new Vector3(x, 5, z), new Vector3(0, -1, 0)).intersectObject(ground)[0].point.y;
+  for (const pack of parts(group, 'Launch canisters')) {
+    // Under the erected canisters there is hardstand, not deck.
+    const {x, z} = pack.position;
+    assert.ok(height(x, z + .2) < .3, 'canisters stand clear of the deck');
+    assert.ok(height(x, z - .05) > .44, 'deck reaches the hinge');
+    // The rams run from the middle yoke down to the deck ahead of the hinge.
+    const {position} = pack.geometry.attributes;
+    const ahead = new Box3();
+    for (let i = 0; i < position.count; i++)
+      if (position.getZ(i) > .03) ahead.expandByPoint(new Vector3().fromBufferAttribute(position, i));
+    assert.ok(ahead.max.z > .2 && ahead.max.z < .3 && ahead.min.y > -.1 && ahead.max.y < .35);
+    assert.ok(ahead.max.x > .15 && ahead.min.x < -.15, 'one ram on each side');
+  }
+});
+
+test('the battery wears a fixed pixellated camouflage in a few close shades', () => {
+  const group = createShoreScene('sam');
+  const tones = scene => {
+    // Paint on the cab roof of the first launcher, seen from above, leaving
+    // out the amber clearance lamps and the bare metal of the aerial's foot.
+    const [pack] = parts(scene, 'Launch canisters');
+    const {position, color} = scene.getObjectByName('Waterfront').geometry.attributes;
+    const found = new Map();
+    for (let i = 0; i < position.count; i++) {
+      const dx = position.getX(i) - pack.position.x, dz = position.getZ(i) - pack.position.z;
+      if (Math.abs(dx) > .23 || dz > -1.23 || dz < -1.5 || Math.abs(position.getY(i) - .745) > .002) continue;
+      const rgb = [color.getX(i), color.getY(i), color.getZ(i)];
+      if (rgb[0] > 1.5*rgb[1] || rgb[2] > .8*rgb[1]) continue;
+      found.set(rgb.map(v => v.toFixed(3)).join(), rgb);
+    }
+    return found;
+  };
+  const found = tones(group);
+  assert.ok(found.size >= 4 && found.size <= 6, 'several shades, not a flat coat');
+  // Greens and a sand: never brighter than weathered paint, never blue.
+  for (const [r, g, b] of found.values()) assert.ok(g >= b && r < .4 && g < .4);
+  assert.ok([...found.values()].some(([r, g]) => r > .9*g), 'sand');
+  assert.ok([...found.values()].some(([r, g]) => r < .75*g), 'green');
+  assert.deepEqual([...tones(createShoreScene('sam')).keys()].sort(), [...found.keys()].sort());
+  const again = createShoreScene('sam').getObjectByName('Waterfront').geometry.attributes.color.array;
+  assert.deepEqual(again, group.getObjectByName('Waterfront').geometry.attributes.color.array);
+});
+
+test('the radar cabin turns clear of the shelter ahead of it', () => {
+  const group = createShoreScene('sam');
+  const {position} = group.getObjectByName('Engagement radar').geometry.attributes;
+  // The shelter's back wall stands .28 ahead of the turntable and its roof .24 above it.
+  let reach = 0;
+  for (let i = 0; i < position.count; i++)
+    if (position.getY(i) < .245) reach = Math.max(reach, Math.hypot(position.getX(i), position.getZ(i)));
+  assert.ok(reach > .2 && reach < .28);
+});
+
+test('the dome has a parallel-sided slit and the telescope swings inside the shell', () => {
+  const group = createShoreScene('laser');
+  for (const [k, dome] of parts(group, 'Dome').entries()) {
+    const scope = parts(group, 'Beam director')[k], radius = k ? .23 : .46;
+    dome.parent.rotation.y = 0;
+    for (const elevation of [.65, .85, 1.05, 1.2, 1.35]) {
+      scope.rotation.x = -elevation;
+      group.updateMatrixWorld(true);
+      const centre = new Vector3().setFromMatrixPosition(dome.matrixWorld);
+      const pivot = new Vector3().setFromMatrixPosition(scope.matrixWorld);
+      const aim = new Vector3(0, 0, 1).transformDirection(scope.matrixWorld);
+      // Sight lines down both edges of the tube leave through the slit at every elevation in use.
+      for (const side of [-.2, 0, .2]) {
+        const origin = pivot.clone().add(new Vector3(side*radius, 0, 0));
+        assert.equal(new Raycaster(origin, aim).intersectObject(dome).length, 0);
+      }
+      // Beside the slit the shell is closed.
+      for (const side of [-.34, .34])
+        assert.ok(new Raycaster(pivot.clone().add(new Vector3(side*radius, 0, 0)), aim).intersectObject(dome).length > 0);
+      // No part of the telescope reaches the lining or dips through the floor.
+      const {position} = scope.geometry.attributes, point = new Vector3();
+      for (let i = 0; i < position.count; i++) {
+        point.fromBufferAttribute(position, i).applyMatrix4(scope.matrixWorld);
+        assert.ok(point.distanceTo(centre) < .94*radius, 'inside the shell');
+        assert.ok(point.y > centre.y, 'above the floor');
+      }
+    }
+  }
 });
