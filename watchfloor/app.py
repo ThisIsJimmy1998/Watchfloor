@@ -1873,7 +1873,7 @@ with tab_aar:
                         unsafe_allow_html=True)
             st.markdown("".join(
                 ui.details(
-                    f'<b>{ui.esc(x["name"])}</b>{ui.chip(f"{x[chr(112)+"oints"]:.1f} / {x["weight"]:.0f}", "mono " + ("ok" if x["rate"] >= .8 else "warn" if x["rate"] >= .5 else "bad"))}'
+                    f'<b>{ui.esc(x["name"])}</b>{ui.chip("%.1f / %.0f" % (x["points"], x["weight"]), "mono " + ("ok" if x["rate"] >= .8 else "warn" if x["rate"] >= .5 else "bad"))}'
                     f'<span class="ca-sub">{ui.esc(x["detail"])}</span>',
                     ui.kv([("Standard", ui.esc(x["standard"])), ("How it is measured", ui.esc(x["measures"])),
                            ("Result", f'{x["rate"]:.0%} of {x["weight"]:.0f} points')]),
