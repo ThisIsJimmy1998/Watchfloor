@@ -25,8 +25,82 @@ export function setMode(mode) {
     else m.color.setScalar(mode === 'SAR' ? tone.SAR ** 1.6 : .08 + .8 * tone.IR);
     m.visible = !tone.hide[mode];
   }
+  sensor.value = mode === 'EO' ? 0 : mode === 'SAR' ? 1 : 2;
 }
-export function disposeMaterials() { for (const m of materials.values()) m.dispose(); materials.clear(); }
+export function disposeMaterials() { for (const m of materials.values()) m.dispose(); materials.clear(); for (const m of paints.values()) m.dispose(); paints.clear(); }
+
+// ---- One model, one mesh. A detailed model made of a mesh per part costs a draw call per part, and a
+// hardstand of a hundred vehicles would cost thousands. A kit collects the parts of one model and merges
+// them into a single geometry whose vertices carry all three tones, drawn by one shared material:
+//
+//   const k = kit();
+//   k.box(x, z, l, w, h, tone(0x5b6148, .9, .6));            // same placing as box(): x forward, z to starboard
+//   k.cyl(x, z, r, h, tone(C.dark, .9, .95), y0);
+//   k.part(anyBufferGeometry, tone(C.white), matrix4);        // lofted hulls, wings, extrusions
+//   group.add(k.mesh());                                       // or cache k.geometry() and share it between copies
+//
+// setMode() repaints these with everything else. A part that must vanish from one sensor (a net that
+// hides nothing from radar) cannot be merged: give it its own mesh with M(..., {hide: {SAR: true}}).
+export const tone = (color, sar = .6, ir = .5) => ({color, sar, ir});
+const paints = new Map(), sensor = {value: 0}, tint = new THREE.Color();
+export function paintMaterial({roughness = .82, metalness = 0, side = THREE.FrontSide} = {}) {
+  const key = [roughness, metalness, side].join();
+  if (!paints.has(key)) {
+    const m = new THREE.MeshStandardMaterial({vertexColors: true, roughness, metalness, side});
+    m.onBeforeCompile = shader => {
+      shader.uniforms.wfSensor = sensor;
+      shader.vertexShader = 'attribute vec2 tone;\nvarying vec2 vTone;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvTone = tone;');
+      shader.fragmentShader = 'uniform float wfSensor;\nvarying vec2 vTone;\n' + shader.fragmentShader.replace('#include <color_fragment>',
+        '#include <color_fragment>\nif (wfSensor > .5) diffuseColor.rgb = vec3(wfSensor < 1.5 ? pow(vTone.x, 1.6) : .08 + .8 * vTone.y);');
+    };
+    m.customProgramCacheKey = () => 'wf-kit';
+    paints.set(key, m);
+  }
+  return paints.get(key);
+}
+const placing = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), size = new THREE.Vector3();
+export function kit() {
+  const position = [], normal = [], color = [], tones = [], vertex = new THREE.Vector3(), normalMatrix = new THREE.Matrix3();
+  const api = {
+    // Any geometry with positions and normals, placed by a matrix (identity if omitted).
+    part(geometry, paint, matrix) {
+      const g = geometry.index ? geometry.toNonIndexed() : geometry, p = g.attributes.position, n = g.attributes.normal;
+      if (matrix) normalMatrix.getNormalMatrix(matrix);
+      tint.set(paint.color);
+      for (let i = 0; i < p.count; i++) {
+        vertex.fromBufferAttribute(p, i); if (matrix) vertex.applyMatrix4(matrix); position.push(vertex.x, vertex.y, vertex.z);
+        vertex.fromBufferAttribute(n, i); if (matrix) vertex.applyMatrix3(normalMatrix).normalize(); normal.push(vertex.x, vertex.y, vertex.z);
+        color.push(tint.r, tint.g, tint.b); tones.push(paint.sar, paint.ir);
+      }
+      if (g !== geometry) g.dispose();
+      return api;
+    },
+    // A box standing on height y0: x forward, z to starboard, length, width, height; `yaw` turns it about the vertical.
+    box(x, z, l, w, h, paint, y0 = 0, yaw = 0) {
+      return api.part(unitBox, paint, placing.compose(at.set(x, y0 + h / 2, z), turn.setFromAxisAngle(up, yaw), size.set(l, h, w)));
+    },
+    // An upright cylinder of radius r standing on height y0.
+    cyl(x, z, r, h, paint, y0 = 0) {
+      return api.part(unitCyl, paint, placing.compose(at.set(x, y0 + h / 2, z), turn.identity(), size.set(r, h, r)));
+    },
+    get triangles() { return position.length / 9; },
+    geometry() {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3)); g.setAttribute('tone', new THREE.Float32BufferAttribute(tones, 2));
+      g.computeBoundingSphere(); g.userData.shared = true;
+      return g;
+    },
+    mesh(options) { return kitMesh(api.geometry(), options); },
+  };
+  return api;
+}
+// A mesh for a kit geometry: use this to place further copies of a cached geometry.
+export function kitMesh(geometry, options) {
+  const mesh = new THREE.Mesh(geometry, paintMaterial(options));
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+}
 
 export const C = {
   grey: 0x858d95, deck: 0x6a7178, light: 0xa9b0b6, dark: 0x3b4046, white: 0xe9ecea, black: 0x17191c, red: 0xb23a30, rust: 0x8a4b3a,

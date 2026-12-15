@@ -68,10 +68,17 @@ function sea(g, extent, color = 0x143a55) {
   mesh.receiveShadow = true; mesh.userData.sea = repeat; mesh.name = 'sea';
   g.add(mesh);
 }
-// Extruded ground: [[x, z], ...] going round the outline.
-function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kind} = {}) {
+// Extruded ground: [[x, z], ...] going round the outline, its top `h` metres above the water.
+//   kind  what the surface is: 'scrub', 'grass', 'sand', 'fill' (reclaimed reef sand), 'rock', 'concrete', 'tarmac'.
+//         Left out, it is guessed from the colour.
+//   edge  how the outline meets the water: 'beach' (shelving sand and swash), 'riprap' (armour stone),
+//         'wall' (a vertical quay or seawall face), 'none' (no treatment: ground laid on other ground).
+//         Left out, natural kinds get a beach and made ground gets a wall.
+// Scenes say what the ground is with these two options; how it is drawn is this file's business.
+function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kind, edge} = {}) {
   const s = new THREE.Shape(points.map(([x, z]) => new THREE.Vector2(x, -z)));
-  kind ??= color === C.concrete ? 'concrete' : color === C.tarmac ? 'tarmac' : [C.sand, 0xcdbd95, 0xe2d6b4, 0xcfc8a6, 0xefe6c6].includes(color) ? 'sand' : 'scrub';
+  const drawn = ['scrub', 'concrete', 'sand', 'tarmac'].includes(kind) ? kind : {grass: 'scrub', fill: 'sand', rock: 'tarmac'}[kind];
+  kind = drawn ?? (color === C.concrete ? 'concrete' : color === C.tarmac ? 'tarmac' : [C.sand, 0xcdbd95, 0xe2d6b4, 0xcfc8a6, 0xefe6c6].includes(color) ? 'sand' : 'scrub');
   const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(s, {depth: h, bevelEnabled: false}).rotateX(-Math.PI / 2),
     M(color, sar, ir, {roughness: .95, map: groundTexture(kind)}));
   mesh.position.y = y; mesh.receiveShadow = true; mesh.castShadow = h > 1.5;
