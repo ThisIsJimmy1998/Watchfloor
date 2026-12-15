@@ -52,6 +52,17 @@ try {
   await expect(page.locator('.wf-toast')).toContainText('tasked to ' + first.id);
   await page.keyboard.press('Escape');
 
+  // The OPFOR site reference has a 3D scene for each HQ-9B battery and each laser site.
+  await button('OPFOR sites').click();
+  const sites = page.getByRole('dialog', {name: 'OPFOR sites'});
+  await expect(sites.locator('canvas')).toBeVisible();
+  await expect(sites.locator('nav button')).toHaveCount(6);
+  await expect(sites.locator('.sites-caption h3')).toContainText('HQ-9B');
+  await sites.locator('nav button').nth(3).click();
+  await expect(sites.locator('.sites-caption h3')).toContainText('Laser');
+  await page.keyboard.press('Escape');
+  await expect(sites).toBeHidden();
+
   // 3. Satellites are never tasked: the clock holds when one reaches a target.
   await button('Run the clock to the next event that needs you').click();
   await poll(async () => (await state()).t).toBeGreaterThan(0);
@@ -148,7 +159,7 @@ try {
   await expect(outbrief.locator('.ob-red article')).toHaveCount(world.meta.periods);
 
   expect(errors, errors.join('\n')).toEqual([]);
-  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, rode ${ride.sat.name} over ${ride.pir.id}, exploited ${shot.id}, filed a report, reloaded and read the outbrief.`);
+  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites, rode ${ride.sat.name} over ${ride.pir.id}, exploited ${shot.id}, filed a report, reloaded and read the outbrief.`);
 } finally {
   await browser.close();
 }

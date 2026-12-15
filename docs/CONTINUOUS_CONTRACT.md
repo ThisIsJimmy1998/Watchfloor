@@ -63,6 +63,6 @@ payload's meaning changes.
 `window.CA.test` exposes `state()`, `game()`, `world()`, `seek(t)`, `play()`,
 `pause()`, `setRate(r)`, `setView(name)`, `tab(name)`, `select(id)`, `skip()`,
 `hold({passes, events})`, `openCamera(collector, pir)`,
-`openRequirement(pir)`, `openExploit(shot)`, `openReport(pir)` and
-`showOutbrief()`. `frontend/tests/browser.mjs` uses them to reach a pass
+`openRequirement(pir)`, `openExploit(shot)`, `openReport(pir)`,
+`showOutbrief()` and `showSites(site)`. `frontend/tests/browser.mjs` uses them to reach a pass
 without waiting for it.

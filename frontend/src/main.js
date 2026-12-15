@@ -4,6 +4,7 @@
 import {mountStillButton} from './world-still.js';
 import './world-still.css';
 import {mountHangar} from './hangar.js';
+import {mountSiteViewer, sceneFor, viewableSites} from './site-viewer.js';
 import {playerId} from './player-id.js';
 import {mountBriefing} from './cast.js';
 import {aircraftIcon} from './tracking-art.js';
@@ -90,7 +91,7 @@ function render(root, payload, api) {
     state: () => ({t: S.clock.t, playing: S.clock.playing, rate: S.clock.rate, view: S.view, selected: S.selected, briefing: S.briefing, tab: S.tab,
       alert: S.alert?.title || null, camera: !!S.camera, exploit: !!S.exploit, shots: S.game.log.shots.length, reports: S.game.log.reports.length, ...S.world.diagnostics()}),
     seek: t => { S.clock.seek(t); S.highWater = Math.max(S.highWater, S.clock.t); updateUI(true); }, play: () => S.clock.play(), pause: () => S.clock.pause(), setRate: r => S.clock.setRate(r),
-    setView, select: selectAsset, skip: launch, tab: setTab, hold: h => Object.assign(S.hold, h), openCamera, openRequirement, openReport, openExploit, showOutbrief};
+    setView, select: selectAsset, skip: launch, tab: setTab, hold: h => Object.assign(S.hold, h), openCamera, openRequirement, openReport, openExploit, showOutbrief, showSites};
 }
 
 // The map draws each aircraft from its replayed route. A new order changes the replay, so the
@@ -145,7 +146,8 @@ function build() {
   const tools = el('div', 'wf-world-tools'); space.append(tools);
   tools.append(button('Task an aircraft', icon('arrow', 17) + '<span>TASK AIRCRAFT</span>', () => openTasking(), 'wf-tool wf-dispatch-open'),
     button('Operate a sensor', icon('eye') + '<span>SENSORS</span>', () => sensorMenu(), 'wf-tool wf-camera-open'),
-    button('Blue hangar', aircraftIcon({}, 22) + '<span>HANGAR</span>', showHangar, 'wf-tool'));
+    button('Blue hangar', aircraftIcon({}, 22) + '<span>HANGAR</span>', showHangar, 'wf-tool'),
+    button('OPFOR sites', icon('target') + '<span>OPFOR SITES</span>', () => showSites(), 'wf-tool'));
   const tour = button('Director camera', icon('eye') + '<span>DIRECTOR</span>', () => setView('director'), 'wf-tool'); tools.append(tour); S.viewButtons.director = tour;
   tools.append(button('Map layers and holds', `${icon('layers')}<span>LAYERS</span>`, showLayers, 'wf-tool'));
   mountStillButton(tools, async () => {
@@ -434,10 +436,10 @@ function updatePanel(force = false) {
       <h3 class="wf-group-label">METOC · cloud-free line of sight at nadir</h3><p class="wf-panel-intro">${esc(brief.pattern)}. Winds aloft ${esc(brief.wind)}.</p>
       <table class="wf-metoc"><thead><tr><th>Sector</th>${brief.hours.map(h => `<th>${dtg(h * 3600).slice(3)}</th>`).join('')}</tr></thead><tbody>${brief.rows.map(r => `<tr><td>${esc(r.name)}${r.severe ? ' <i class="late">severe convection</i>' : ''}</td>${r.clear.map(c => `<td class="${c > .6 ? 'green' : c > .3 ? 'yellow' : 'red'}">${pct(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>
       <h3 class="wf-group-label">Engagement risk this period, six-hour orbit</h3><table class="wf-metoc"><thead><tr><th>Requirement</th><th>${esc(reaper ? shortType(reaper) : '')} close</th><th>${esc(hale ? shortType(hale) : '')} stand-off</th></tr></thead><tbody>${risk || '<tr><td colspan="3">No open requirement.</td></tr>'}</tbody></table>
-      <h3 class="wf-group-label">OPFOR air defences</h3>${[...w.threats, ...known].map(s => `<article class="wf-ledger-entry red"><h3>${esc(s.name)}</h3><p>${esc(w.sectors[s.sector]?.name || '')} · reach ${s.range_km} km${s.event ? ' · until ' + dtg(s.until) : ''}</p></article>`).join('')}
+      <h3 class="wf-group-label">OPFOR air defences</h3>${[...w.threats, ...known].map(s => `<article class="wf-ledger-entry red"><h3>${esc(s.name)}</h3><p>${esc(w.sectors[s.sector]?.name || '')} · reach ${s.range_km} km${s.event ? ' · until ' + dtg(s.until) : ''}</p>${!s.event && sceneFor(s) ? `<button data-site="${esc(s.id)}">View the site</button>` : ''}</article>`).join('')}
       ${closures.map(id => `<article class="wf-ledger-entry red"><h3>Airspace closed · ${esc(w.sectors[id].name)}</h3><p>ISR aircraft are turned away until ${dtg(fx.end)}. Satellites are unaffected.</p></article>`).join('')}
       <h3 class="wf-group-label">Counter-space</h3>${down.map(([s, st]) => `<article class="wf-ledger-entry red"><h3>${esc(s.name)} unavailable</h3><p>${esc(st.why)} · until ${dtg(st.until)}</p></article>`).join('')}
-      ${w.asat.map(s => `<article class="wf-ledger-entry"><h3>${esc(s.name)}</h3><p>${s.kind === 'asat_laser' ? 'Dazzles optical satellites imaging nearby targets' : 'Jams radar satellites imaging nearby targets'} · base chance ${pct(s.risk)} a pass</p></article>`).join('')}
+      ${w.asat.map(s => `<article class="wf-ledger-entry"><h3>${esc(s.name)}</h3><p>${s.kind === 'asat_laser' ? 'Dazzles optical satellites imaging nearby targets' : 'Jams radar satellites imaging nearby targets'} · base chance ${pct(s.risk)} a pass</p>${sceneFor(s) ? `<button data-site="${esc(s.id)}">View the site</button>` : ''}</article>`).join('')}
       <h3 class="wf-group-label">Reporting channels</h3>${channelsAt(w, sim(), t).map(c => `<article class="wf-ledger-entry ${c.up ? '' : 'red'}"><h3>${esc(c.name)} · ${c.up ? 'UP' : 'DOWN until ' + dtg(c.until)}</h3><p>${esc(c.up ? c.desc : c.cause)}${c.delay ? ' Arrives ' + c.delay / 3600 + ' h after it leaves.' : ''}</p></article>`).join('')}`;
   } else {
     const events = sim().events.filter(e => e.t <= t).slice(-60).reverse();
@@ -460,6 +462,7 @@ function panelClick(e) {
   else if (d.task) openTasking(d.task);
   else if (d.asset) selectAsset(d.asset);
   else if (d.shot) openExploit(d.shot);
+  else if (d.site) showSites(d.site);
 }
 
 // ---------------------------------------------------------------- dialogs
@@ -680,6 +683,13 @@ function newExercise() {
     <label class="wf-toggle"><span>Heavy requirement load: eight requirements, forcing triage</span><input type="checkbox" ${w.meta.load === 'heavy' ? 'checked' : ''}></label>`);
   confirm.append(form, button('Replace this exercise', 'START THE NEW WATCH', () => { S.pendingReset = true; S.api.setValue({type: 'reset', seed: clamp(Math.round(+form.querySelector('input').value) || 1, 1, 2147483646),
     load: form.querySelector('[type=checkbox]').checked ? 'heavy' : 'standard', nonce: playerId()}); }, 'wf-primary'));
+}
+// The air-defence and laser sites as animated 3D scenes, lit by the sun at the watch time.
+function showSites(id) {
+  if (S.camera || S.exploit || !viewableSites(world()).length) return;
+  hidePanel();
+  const m = openModal('OPFOR sites', 'RECOGNITION AID  /  NOTIONAL PLACEMENT', 'wf-sites-modal');
+  S.disposeHangar = mountSiteViewer(m, {world: world(), clock: S.clock, initial: id});
 }
 function showHangar() { hidePanel(); const m = openModal('Blue hangar', 'AIRCRAFT  /  ARTWORK'); S.disposeHangar = mountHangar(m, world()); }
 function showSources() {

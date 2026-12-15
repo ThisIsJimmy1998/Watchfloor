@@ -19,6 +19,7 @@ The continuous game is Operation CORAL SENTRY again. Version 3.0 ("Coral Horizon
 - **OPFOR acts on the picture.** A laser puts a bright bloom in the middle of an optical image. Radar jamming fills the image with noise. Downlink jamming leaves no connection to the satellite. Camouflage, nets and smoke cover the target from optical sensors.
 - **Aircraft fly real distances** at their cruise speeds, and stay on station until recalled.
 - A commercial satellite shows a browse preview during the pass; the full image is delivered hours later and can be pre-empted.
+- **OPFOR sites.** The animated HQ-9B battery and laser dazzling site built for 3.0's shore camera are kept as a 3D reference, opened from the tools and from each battery and laser in the Threat panel, and lit by the sun at the watch time. The two photo assignments that used them (PIR-19, PIR-20) are not.
 - The briefing is written for the exercise and read by the browser's own voice. The recorded narration of 3.0 is removed.
 
 ### Removed

@@ -27,6 +27,7 @@ tasks only the aircraft, operates every sensor, and reads the imagery.
 | The cloud field and cloud-free line of sight (`weather.py`) | The timeline, the side panel, the hangar of aircraft artwork |
 | The Red commander's doctrine (`doctrine.py`) | Local server, Streamlit host and single-file standalone export |
 | The interpretation report, its channels and escalation (`reportfmt.py`, `engine.py`) | Saved exposures kept in the browser |
+| | The animated HQ-9B battery and laser dazzling site built for the shore camera (`defence-sites.js`), now the OPFOR site reference |
 | The 100-point score against ICD 203, ICD 206 and collection doctrine (`scoring.py`) | |
 
 The Python modules of the trainer are unchanged and still run the turn
@@ -127,7 +128,11 @@ console shows no connection.
 - **The archive image** the trainer offered on turn one.
 - **Fuel and endurance.** An aircraft holds until told otherwise.
 - **3.0's photo assignments**, fleet gallery, album and scripted flybys. Its
-  aircraft hangar is kept.
+  aircraft hangar is kept. So are the HQ-9B battery and laser site scenes
+  added to 3.0 on 15 December 2026: the two assignments that pointed the shore
+  camera at them (PIR-19 and PIR-20) are gone with the rest, and the scenes
+  now open from **OPFOR sites** and from each battery and laser in the Threat
+  panel, lit by the sun at the watch time.
 
 ## Where the rules live
 

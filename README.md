@@ -69,6 +69,14 @@ the design note.
 Rewind at any time to review what happened. Decisions are made only at the
 latest time; the past is read-only.
 
+**OPFOR sites** opens a 3D reference of what threatens your collectors: an
+HQ-9B battery running its emplacement drill, with its launchers, engagement
+radar and acquisition radar, and a laser dazzling site whose domes track and
+whose beam fires in cycles, faint by day and bright after dark. Each is lit by
+the sun at its own place and the watch's time. The **Threat** panel links
+every HQ-9B battery and laser site to its scene. **Hangar** shows your own
+aircraft the same way.
+
 ## What acts on the picture
 
 | Condition | What you see | What it costs |
@@ -241,6 +249,8 @@ frontend/src/viewfinder.js, camera-session.js, exploit.js
                                      the sensor console and the exploitation bench
 frontend/src/reporting.js, report-desk.js, scoring.js, outbrief.js
                                      the report, its scoring and the outbrief
+frontend/src/site-viewer.js, shore-scene.js, defence-sites.js
+                                     the OPFOR site reference and its animated scenes
 frontend/src/world.js, main.js       the globe and the watch floor around it
 frontend/tests/                      rule tests (Node) and the browser play-through
 scripts/                             standalone export and release checks

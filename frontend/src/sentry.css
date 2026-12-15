@@ -220,6 +220,30 @@
 .ob-red li i{display:block;font-style:normal;color:#f1c9a0;margin-top:2px}
 .ob-air time{font-family:var(--mono);color:#93a9b6}
 
+/* ---- OPFOR site reference */
+.wf-modal.wf-sites-modal{width:min(1080px,100%)}
+.sites-scene{position:relative;height:min(52vh,480px);min-height:280px;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#0a1520}
+.sites-scene canvas{display:block;width:100%!important;height:100%!important;cursor:grab;outline:none}
+.sites-scene canvas:active{cursor:grabbing}
+.sites-scene canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--cyan)}
+.sites-caption{position:absolute;left:18px;top:16px;pointer-events:none;text-shadow:0 1px 8px #000c}
+.sites-caption small{font:600 9px/1 var(--mono);letter-spacing:1.6px;color:#ffd6c9}
+.sites-caption h3{font-size:20px;font-weight:500;margin:7px 0 4px;max-width:30ch;line-height:1.25}
+.sites-caption p{font:500 11px/1 var(--mono);color:#dbe7ec}
+.sites-controls{position:absolute;right:14px;bottom:12px;display:flex;gap:12px;align-items:center;font-size:11px;color:#dbe7ec;text-shadow:0 1px 6px #000}
+.wf-shell .sites-controls button{border:1px solid #ffffff66;border-radius:3px;padding:6px 10px;background:#06131baa;font-size:11px;font-weight:600;color:#fff}
+.sites-notes{margin-top:14px;font-size:12.5px;line-height:1.5;color:#b7c8d2}
+.sites-notes dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:12px 0}
+.sites-notes dl div{border-left:2px solid #e5877866;padding-left:10px}
+.sites-notes dt{font:600 10px/1.2 var(--mono);letter-spacing:.8px;text-transform:uppercase;color:#ffd6c9}
+.sites-notes dd{margin:4px 0 0;color:#cfdde4}
+.sites-rule{color:#8ea3b0;font-size:11.5px}
+.wf-sites nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.wf-shell .wf-sites nav button{border:1px solid #33586a;border-radius:4px;padding:8px 12px;text-align:left;display:grid;gap:3px;min-width:140px}
+.wf-sites nav button span{font:600 11px/1 var(--mono);letter-spacing:.6px;color:#eef4f6}
+.wf-sites nav button small{font-size:11px;color:#93a9b6}
+.wf-shell .wf-sites nav button[aria-pressed=true]{border-color:var(--red);background:#2a1512}
+
 /* ---- the sensor console's readouts */
 .wf-camera .cam-data{position:absolute;top:calc(var(--top) + var(--size) + 42px);left:var(--pad);display:flex;flex-wrap:wrap;gap:4px 6px;max-width:min(760px,calc(100% - 2 * var(--pad) - 80px));pointer-events:none}
 .wf-camera .cam-data span{background:#06131bcc;border-radius:3px;padding:4px 8px;font:500 11px/1.3 var(--mono);color:#b9d3dc;white-space:nowrap}

@@ -1,0 +1,158 @@
+// OPFOR site reference. The air-defence batteries and laser dazzling sites that threaten the
+// cell's collectors, as the animated shore scenes built for the shore camera: an HQ-9B battery
+// running its emplacement drill, and a laser site whose domes track and whose beam fires in cycles. The scenes
+// are recognition aids. Their placement at each real site is notional.
+import * as THREE from 'three';
+import {createShoreScene, updateShoreScene} from './shore-scene.js';
+import {sunLocal, dtg} from './geo.js';
+
+const NOTES = {
+  sam: {kind: 'HQ-9B surface-to-air missile battery', look: [
+    ['Launchers', 'Four 8x8 transporter-erector-launchers, each raising four canisters at the rear. Erected canisters mean the battery is ready to fire.'],
+    ['Engagement radar', 'One HT-233 phased-array radar on its own truck, at the centre of the site: a flat face leaning back, slewing toward its sector.'],
+    ['Acquisition radar', 'A wide antenna turning continuously on a mast. It is what detects an aircraft before the battery engages.'],
+    ['Layout', 'Launchers spread round the radar behind blast walls, tied to a command post and generator by cable.']]},
+  laser: {kind: 'Laser dazzling site', look: [
+    ['Beam director', 'A slit dome on the operations building. The slit opens toward the satellite it is tracking.'],
+    ['Tracking dome', 'A second, smaller dome: the optical tracker that holds the beam on a passing satellite.'],
+    ['Cooling plant', 'Chillers and tanks beside the building. A laser of this power needs them; a ground station does not.'],
+    ['The beam', 'It fires for part of each tracking cycle: faint by day, bright after dark. Between firings the site could pass for an observatory.']]},
+};
+
+// Which scene, if any, shows a threat site: the battery scene is an HQ-9B; the laser scene any dazzler.
+export function sceneFor(site) {
+  if (site.kind === 'asat_laser') return 'laser';
+  if (site.kind === 'sam' && /HQ-9/.test(site.name || '')) return 'sam';
+  return null;
+}
+export function viewableSites(world) {
+  return [...world.threats, ...world.asat].filter(sceneFor).map(site => ({site, scene: sceneFor(site)}));
+}
+
+export function mountSiteViewer(dialog, {world, clock, initial}) {
+  const entries = viewableSites(world), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  dialog.classList.add('wf-sites');
+  const stage = document.createElement('div');
+  stage.className = 'sites-scene';
+  stage.innerHTML = '<div class="sites-caption"><small></small><h3></h3><p></p></div><div class="sites-controls"><span>Drag to turn · Scroll to zoom</span><button type="button">Reset view</button></div>';
+  const notes = document.createElement('div'); notes.className = 'sites-notes';
+  const nav = document.createElement('nav'); nav.setAttribute('aria-label', 'OPFOR sites');
+  dialog.append(stage, notes, nav);
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({antialias: true}); } catch { /* the notes still read without WebGL */ }
+  if (!renderer) { stage.querySelector('.sites-controls span').textContent = 'The 3D view needs WebGL.'; }
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(30, 1, .05, 200);
+  const sky = new THREE.HemisphereLight(0xcfe4f5, 0x6d6a5c, 1), sun = new THREE.DirectionalLight(0xffecd0, 3);
+  sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.00015; sun.shadow.normalBias = .004;
+  Object.assign(sun.shadow.camera, {left: -7, right: 7, top: 7, bottom: -7, near: .5, far: 40}); sun.shadow.camera.updateProjectionMatrix();
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({color: 0x2c5f7a, roughness: .55, metalness: .1}));
+  sea.rotation.x = -Math.PI / 2; sea.position.y = -.02; sea.receiveShadow = true;
+  scene.add(sky, sun, sun.target, sea);
+  scene.fog = new THREE.Fog(0x9fc3d8, 30, 120);
+  if (renderer) {
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.domElement.setAttribute('aria-label', 'Three-dimensional view of the site. Drag to turn, scroll to zoom.');
+    renderer.domElement.tabIndex = 0;
+    stage.prepend(renderer.domElement);
+  }
+  const models = new Map(), centre = new THREE.Vector3(), day = new THREE.Color(0x9fc3d8), dark = new THREE.Color(0x070d16), tint = new THREE.Color();
+  const backdrop = new THREE.Color(0x9fc3d8);
+  scene.background = backdrop;
+  const opened = performance.now(), reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let current = null, model = null, yaw = .7, tilt = .42, zoom = 1, reach = 9, raf = 0, last = -Infinity, drag = null, disposed = false;
+
+  function frame(now) {
+    if (disposed) return;
+    raf = requestAnimationFrame(frame);
+    if (!renderer || !model || document.hidden || now - last < 1000 / 30) return;
+    last = now;
+    // the site's own sun at the watch time; the machinery keeps moving while the clock is held
+    const light = sunLocal(current.site.lat, current.site.lon, Date.parse(world.epoch) + clock.t * 1000);
+    const up = light.y, daylight = THREE.MathUtils.smoothstep(up, -.09, .12), low = 1 - THREE.MathUtils.smoothstep(up, .02, .4);
+    const moving = reduced.matches ? 0 : (now - opened) / 1000;
+    updateShoreScene(model, clock.t + moving, 1 - daylight);
+    sun.position.set(light.x, Math.max(.12, light.y), light.z).normalize().multiplyScalar(18).add(centre);
+    sun.target.position.copy(centre);
+    sun.color.setHex(0xffecd0).lerp(tint.setHex(0xff9755), .8 * low);
+    sun.intensity = .12 + 3.1 * daylight;
+    sky.intensity = .22 + 1.25 * daylight;
+    backdrop.copy(dark).lerp(day, daylight);
+    scene.fog.color.copy(backdrop);
+    sea.material.color.setHex(0x0b1c2a).lerp(tint.setHex(0x2c5f7a), daylight);
+    renderer.toneMappingExposure = 1 + .35 * (1 - daylight);
+    const d = reach / zoom;
+    camera.position.set(centre.x + Math.sin(yaw) * Math.cos(tilt) * d, centre.y + Math.sin(tilt) * d, centre.z + Math.cos(yaw) * Math.cos(tilt) * d);
+    camera.lookAt(centre);
+    renderer.render(scene, camera);
+    const label = stage.querySelector('.sites-caption p'), text = `${dtg(clock.t)} · ${daylight > .6 ? 'daylight' : daylight > .05 ? 'twilight' : 'night'}`;
+    if (label.textContent !== text) label.textContent = text;
+  }
+  function size() {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (!renderer || !w || !h) return;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+  }
+  function reset() { yaw = .7; tilt = .42; zoom = 1; }
+  function select(entry) {
+    current = entry;
+    if (model) model.visible = false;
+    model = models.get(entry.scene);
+    if (!model) {
+      model = createShoreScene(entry.scene);
+      model.traverse(o => { if (o.isMesh) { o.castShadow = !o.material.transparent; o.receiveShadow = true; } });
+      models.set(entry.scene, model); scene.add(model);
+    }
+    model.visible = true;
+    const box = model.userData.photoBounds;
+    box.getCenter(centre); centre.y = (box.min.y + box.max.y) * .35;
+    reach = box.getSize(new THREE.Vector3()).length() * 1.55;
+    reset();
+    const info = NOTES[entry.scene];
+    stage.querySelector('small').textContent = info.kind.toUpperCase();
+    stage.querySelector('h3').textContent = entry.site.name;
+    notes.innerHTML = `<p>${esc(entry.site.text || (entry.site.range_km ? `Engagement reach ${entry.site.range_km} km. An aircraft inside it is at risk; the risk is shown before you task.` : ''))}</p>
+      <dl>${info.look.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+      <p class="sites-rule">Recognition aid. The models follow published dimensions; their placement at this site is notional.</p>`;
+    for (const b of nav.children) b.setAttribute('aria-pressed', String(b.dataset.id === entry.site.id));
+  }
+  for (const entry of entries) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.id = entry.site.id;
+    b.innerHTML = `<span>${esc(entry.site.short || entry.site.name.split(',')[0])}</span><small>${esc((entry.site.name.split(',')[1] || entry.site.name).split('(')[0].trim())}</small>`;
+    b.onclick = () => select(entry);
+    nav.append(b);
+  }
+  stage.querySelector('button').onclick = reset;
+  const canvas = renderer?.domElement;
+  if (canvas) {
+    canvas.addEventListener('pointerdown', e => { drag = {x: e.clientX, y: e.clientY, yaw, tilt}; canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener('pointermove', e => { if (!drag) return; yaw = drag.yaw - (e.clientX - drag.x) * .008; tilt = THREE.MathUtils.clamp(drag.tilt + (e.clientY - drag.y) * .006, .08, 1.45); });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, () => { drag = null; });
+    canvas.addEventListener('wheel', e => { e.preventDefault(); zoom = THREE.MathUtils.clamp(zoom * Math.exp(-e.deltaY * .0015), .6, 4.5); }, {passive: false});
+    canvas.addEventListener('keydown', e => {
+      const step = {ArrowLeft: [-.12, 0], ArrowRight: [.12, 0], ArrowUp: [0, .08], ArrowDown: [0, -.08]}[e.key];
+      if (step) { e.preventDefault(); e.stopPropagation(); yaw += step[0]; tilt = THREE.MathUtils.clamp(tilt + step[1], .08, 1.45); }
+      if (e.key === '+' || e.key === '=') zoom = Math.min(4.5, zoom * 1.2);
+      if (e.key === '-') zoom = Math.max(.6, zoom / 1.2);
+    });
+  }
+  const observer = new ResizeObserver(size);
+  observer.observe(stage);
+  if (entries.length) select(entries.find(e => e.site.id === initial) || entries[0]);
+  size();
+  raf = requestAnimationFrame(frame);
+  return function dispose() {
+    if (disposed) return;
+    disposed = true;
+    cancelAnimationFrame(raf); observer.disconnect();
+    const geometries = new Set(), materials = new Set();
+    scene.traverse(o => { if (o.geometry) geometries.add(o.geometry); for (const m of [].concat(o.material || [])) materials.add(m); });
+    for (const g of geometries) g.dispose();
+    for (const m of materials) { m.map?.dispose(); m.dispose(); }
+    sun.shadow.map?.dispose();
+    renderer?.dispose(); renderer?.forceContextLoss(); renderer?.domElement.remove();
+  };
+}
