@@ -2,35 +2,13 @@
 // target. x is east, z is south, in metres from the target's centre. The sensor view renders these;
 // the analyst never sees this file's labels, only what the sensor resolves.
 import * as THREE from 'three';
+import {sea} from './sea-surface.js';
 import {M, C, ship, things, box, cyl, disc} from './target-models.js';
 
 function random(seed) {
   let s = 0;
   for (const c of seed) s = Math.imul(s ^ c.charCodeAt(0), 16777619) >>> 0;
   return () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
-
-let seaMaps;
-function seaTextures() {
-  if (seaMaps) return seaMaps;
-  const size = 256, rnd = random('sea'), height = new Float32Array(size * size);
-  for (let o = 0; o < 5; o++) {
-    const n = 4 << o, grid = Float32Array.from({length: n * n}, rnd), amp = .5 ** o;
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-      const u = x / size * n, v = y / size * n, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
-      const at = (p, q) => grid[(q % n) * n + (p % n)];
-      height[y * size + x] += amp * ((1 - b) * ((1 - a) * at(i, j) + a * at(i + 1, j)) + b * ((1 - a) * at(i, j + 1) + a * at(i + 1, j + 1)));
-    }
-  }
-  const make = paint => { const c = document.createElement('canvas'); c.width = c.height = size; const ctx = c.getContext('2d'), img = ctx.createImageData(size, size);
-    for (let i = 0; i < size * size; i++) img.data.set(paint(i), i * 4); ctx.putImageData(img, 0, 0);
-    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
-  const h = (x, y) => height[((y + size) % size) * size + ((x + size) % size)];
-  const map = make(i => { const v = 200 + 55 * (height[i] - .95); return [v, v, v, 255]; });
-  map.colorSpace = THREE.SRGBColorSpace;
-  const normal = make(i => { const x = i % size, y = (i - x) / size, dx = (h(x + 1, y) - h(x - 1, y)) * 2.2, dy = (h(x, y + 1) - h(x, y - 1)) * 2.2;
-    return [128 + 127 * Math.max(-1, Math.min(1, -dx)), 128 + 127 * Math.max(-1, Math.min(1, -dy)), 255, 255]; });
-  return seaMaps = {map, normal};
 }
 
 // Ground cover painted once per kind: mottled scrub, jointed concrete, rippled sand, worn tarmac.
@@ -59,16 +37,9 @@ function groundTexture(kind) {
   return texture;
 }
 
-function sea(g, extent, color = 0x143a55) {
-  const {map, normal} = seaTextures(), size = extent * 4, repeat = size / 420;
-  const m = M(color, .035, .12, {map, normalMap: normal, roughness: .42, metalness: .05});
-  m.normalScale = new THREE.Vector2(.55, .55);
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), m);
-  mesh.receiveShadow = true; mesh.userData.sea = repeat; mesh.name = 'sea';
-  g.add(mesh);
-}
 // Extruded ground: [[x, z], ...] going round the outline.
 function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kind} = {}) {
+  g.getObjectByName('sea').shore(points);
   const s = new THREE.Shape(points.map(([x, z]) => new THREE.Vector2(x, -z)));
   kind ??= color === C.concrete ? 'concrete' : color === C.tarmac ? 'tarmac' : [C.sand, 0xcdbd95, 0xe2d6b4, 0xcfc8a6, 0xefe6c6].includes(color) ? 'sand' : 'scrub';
   const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(s, {depth: h, bevelEnabled: false}).rotateX(-Math.PI / 2),
@@ -92,11 +63,11 @@ function dress(g, rnd, x0, z0, x1, z1, {trees = 60, huts = 8, y = 3, keep = () =
 }
 // A pale shelf of shallow water along a straight shore.
 const raised = (g, y) => { const top = new THREE.Group(); top.position.y = y; g.add(top); return top; };
-const shelf = (g, x0, z0, x1, z1) => things.patch(g, (x0 + x1) / 2, (z0 + z1) / 2, Math.abs(x1 - x0) / 2, Math.abs(z1 - z0) / 2, 0x2b7480, .38, .06, .05);
+const shelf = (g, x0, z0, x1, z1) => shallows(g, (x0 + x1) / 2, (z0 + z1) / 2, Math.abs(x1 - x0) / 2, Math.abs(z1 - z0) / 2, 0x2b7480, .38);
 function blob(cx, cz, rx, rz, rnd, n = 18, rough = .18) {
   return Array.from({length: n}, (_, i) => { const a = i / n * Math.PI * 2, r = 1 + rough * (rnd() - .5) * 2; return [cx + Math.cos(a) * rx * r, cz + Math.sin(a) * rz * r]; });
 }
-const shallows = (g, x, z, rx, rz, color = 0x2f8f96, opacity = .62) => things.patch(g, x, z, rx, rz, color, opacity, .08, .05);
+const shallows = (g, x, z, rx, rz, color = 0x2f8f96, opacity = .62) => g.getObjectByName('sea').shallows(x, z, rx, rz, color, opacity);
 function grid(n, perRow, x0, z0, dx, dz, place) { for (let i = 0; i < n; i++) place(x0 + (i % perRow) * dx, z0 + Math.floor(i / perRow) * dz, i); }
 
 const SCENES = {
@@ -239,29 +210,29 @@ const SCENES = {
   },
   // ------------------------------------------------------------------ Bashi Channel, northern entrance
   BARRIER(g, v, ccd, rnd) {
-    sea(g, 3200, 0x11374f);
+    const water = sea(g, 3200, 0x11374f);
     land(g, blob(-1750, -700, 520, 900, rnd, 20, .2), {h: 14, color: 0x5f6f55});
     land(g, blob(1500, 900, 200, 140, rnd, 14, .25), {h: 9, color: 0x5f6f55});
     shallows(g, -1750, -700, 640, 1040, 0x2b7480, .4); shallows(g, 1500, 900, 290, 220, 0x2b7480, .4);
     dress(g, rnd, -2100, -1400, -1380, 0, {trees: 90, huts: 0, y: 14});
     if (v === 'true') {
-      for (let i = 0; i < 74; i++) things.pontoon(g, -1250 + i * 16.4, -260 + i * 1.6, -.097);
+      for (let i = 0; i < 74; i++) things.pontoon(water, -1250 + i * 16.4, -260 + i * 1.6, -.097);
       g.add(ship('workboat', -20, -150, 96)); g.add(ship('workboat', 40, -40, 80));
-      for (let i = 0; i < 5; i++) things.pontoon(g, 30 + i * 3, -24 + i * 5, 1.2);
+      for (let i = 0; i < 5; i++) things.pontoon(water, 30 + i * 3, -24 + i * 5, 1.2);
       return [[-640, -200, 700]];
     }
     if (v === 'benign') {
-      for (let i = 0; i < 10; i++) { things.pen(g, -620 + i * 96, 330 - i * 78); things.patch(g, -660 + i * 96, 362 - i * 78, 26, 9, 0xe6efef, .35, .1, .2).rotation.z = .68; }
+      for (let i = 0; i < 10; i++) { things.pen(water, -620 + i * 96, 330 - i * 78); things.patch(water, -660 + i * 96, 362 - i * 78, 26, 9, 0xe6efef, .35, .1, .2).rotation.z = .68; }
       g.add(ship('workboat', 400, -470, 52, {speed: 4})); g.add(ship('workboat', 470, -400, 52, {speed: 4}));
       return [[-180, -20, 640]];
     }
     g.add(ship('workboat', -420, -210, 92, {speed: 5, spheres: true})); g.add(ship('workboat', 330, 40, 272, {speed: 5, spheres: true}));
-    for (let i = 0; i < 4; i++) things.patch(g, -900 + i * 330, -150 + (i % 2) * 130, 150, 5, 0xd5e2e4, .22, .1, .12);
+    for (let i = 0; i < 4; i++) things.patch(water, -900 + i * 330, -150 + (i % 2) * 130, 150, 5, 0xd5e2e4, .22, .1, .12);
     return [[-40, -90, 560]];
   },
   // ------------------------------------------------------------------ Scarborough Shoal, lee of the bank
   MILITIA(g, v, ccd, rnd) {
-    sea(g, 2200, 0x143f58);
+    const water = sea(g, 2200, 0x143f58);
     shallows(g, -300, -900, 1500, 560, 0x2c8a90, .55); shallows(g, -300, -980, 1250, 420, 0x55b7ae, .6);
     land(g, blob(-380, -820, 210, 46, rnd, 16, .2), {h: 1.4, color: 0xe2d6b4});
     const ev = [], centres = [[-520, -190], [60, -40], [560, -260]];
@@ -269,7 +240,7 @@ const SCENES = {
       for (let i = 0; i < 40; i++) {
         const x = -900 + rnd() * 1800, z = -520 + rnd() * 820, h = 60 + rnd() * 40;
         g.add(ccd ? ship('trawler', x, z, h, {tint: i, speed: i % 3 ? 0 : 3}) : ship('fishing', x, z, h, {tint: i, size: i}));
-        if (ccd) { const a = (270 - h) * Math.PI / 180; for (let k = 1; k < 6; k++) things.patch(g, x + Math.cos(a) * (34 + k * 13), z + Math.sin(a) * (34 + k * 13), 1.6, 1.6, C.orange, .9, .5, .15); }
+        if (ccd) { const a = (270 - h) * Math.PI / 180; for (let k = 1; k < 6; k++) things.patch(water, x + Math.cos(a) * (34 + k * 13), z + Math.sin(a) * (34 + k * 13), 1.6, 1.6, C.orange, .9, .5, .15); }
       }
       if (!ccd) for (let i = 0; i < 5; i++) g.add(ship('fishing', -470 + i * 44, -790 + (i % 2) * 8, 20 + i * 30, {tint: i + 2, size: 0}));
       return [[0, -160, 900]];
@@ -303,7 +274,7 @@ const SCENES = {
   },
   // ------------------------------------------------------------------ Scarborough Shoal, lagoon entrance
   DREDGE(g, v, ccd, rnd) {
-    sea(g, 2400, 0x134058);
+    const water = sea(g, 2400, 0x134058);
     shallows(g, -500, -300, 1700, 1300, 0x2a8a93, .55); shallows(g, -700, -420, 1300, 950, 0x4fb5ad, .6); shallows(g, -900, -520, 900, 640, 0x7fd0c0, .5);
     // the reef rim, broken by the entrance
     land(g, [[-200, 420], [520, 300], [960, -120], [1020, -700], [930, -700], [870, -160], [470, 210], [-200, 330]], {h: 1.1, color: 0xcfc8a6, sar: .2});
@@ -316,16 +287,16 @@ const SCENES = {
     if (v === 'true') {
       [[-560, 120, 60], [-330, -20, 75], [-80, -150, 55]].forEach(([x, z, h], i) => {
         g.add(ship('dredger', x, z, h));
-        things.pipeline(g, [[x - 40, z + 40], [x + 120 + i * 60, z + 190 - i * 20], [520 + i * 40, 250 - i * 60]]);
+        things.pipeline(water, [[x - 40, z + 40], [x + 120 + i * 60, z + 190 - i * 20], [520 + i * 40, 250 - i * 60]]);
       });
       land(g, blob(640, 150, 170, 110, rnd, 14, .25), {h: 1.6, color: 0xefe6c6, sar: .4});
-      things.patch(g, 760, 330, 300, 130, 0xb9c9b0, .55, .1, .08).rotation.z = -.5;
+      water.silt(760, 330, 300, 130, .55, -.5);
       ev.push([-320, -20, 330], [620, 190, 220]);
     }
     if (v === 'benign') {
       const wreck = ship('fishing', 380, 250, 30, {size: 2, tint: 2}); wreck.rotation.z = .16; wreck.position.y = 1.4; g.add(wreck);
       g.add(ship('cranebarge', 300, 150, 40)); g.add(ship('survey', 170, 20, 110)); g.add(ship('survey', 470, 60, 300, {speed: 2}));
-      things.patch(g, 420, 110, 90, 40, 0xb9c9b0, .4, .1, .08);
+      water.silt(420, 110, 90, 40, .4);
       ev.push([330, 130, 260]);
     }
     if (v === 'different') {
@@ -344,11 +315,15 @@ export function buildTargetScene(pir, ccd = false) {
   const group = new THREE.Group(), rnd = random(pir.key + '/' + pir.variant);
   group.name = pir.key;
   const evidence = SCENES[pir.key](group, pir.variant, ccd && pir.deceivable, rnd) || [[0, 0, pir.extent_m / 4]];
-  const spinners = [];
+  const water = group.getObjectByName('sea'), spinners = [];
+  water.moor();
   group.traverse(o => { if (o.userData.spin) spinners.push(o); });
   return {group, extent: pir.extent_m, evidence: evidence.map(([x, z, r]) => ({x, z, r})),
-    animate(t) { for (const o of spinners) o.rotation.y = t * o.userData.spin; },
-    dispose() { group.traverse(o => { if (o.geometry && !o.geometry.userData.shared && o.geometry.type !== 'BoxGeometry' && o.geometry.type !== 'CylinderGeometry'
+    animate(t, weather, look) {
+      if (weather && look) water.updateSea(pir, t, weather, look);
+      for (const o of spinners) o.rotation.y = t * o.userData.spin;
+    },
+    dispose() { water.disposeSea(); group.traverse(o => { if (o.geometry && !o.geometry.userData.shared && o.geometry.type !== 'BoxGeometry' && o.geometry.type !== 'CylinderGeometry'
       && o.geometry.type !== 'CircleGeometry' && o.geometry.type !== 'RingGeometry' && o.geometry.type !== 'SphereGeometry') o.geometry.dispose(); }); }};
 }
 export const SCENE_KEYS = Object.keys(SCENES);

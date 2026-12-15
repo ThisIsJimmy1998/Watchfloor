@@ -4,6 +4,7 @@
 import {mountViewfinder} from './viewfinder.js';
 import {createSensorView, groundScale} from './sensor-view.js';
 import {saveImage} from './library.js';
+import {conditions} from './weather-visuals.js';
 import {adjustPlayback, clamp} from './timeline.js';
 import {dtg, roll, pct} from './geo.js';
 import {isSatellite, MODE_TEXT, TIER_TEXT, tierOf, isRadar, passesFor} from './sensors.js';
@@ -27,6 +28,7 @@ const SHOT_WIDTH = 1920, SHOT_HEIGHT = 1200;
 export function startCamera(shell, {world, game, clock}, source, {preferred, renderEarth, onExit, onSource, onTask, onShutter, onNotice, onPlayback, canRecord}) {
   const orbital = isSatellite(source);
   const view = createSensorView(world);
+  let ambientAt = null;
   let current = preferred || null, wide = false, wideZoom = 1, ui, disposed = false, last = -Infinity, signature = '', showing = null, busy = false;
   const shots = () => shotsAt(game, clock.t).filter(s => s.asset === source.id).length;
   // a commercial vendor shows a browse-quality preview while the pass is tasked; the full image is delivered later
@@ -53,10 +55,12 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, ren
     const targets = targetsFor(world, game.sim, source, t);
     if (!targets.some(x => x.pir.id === current)) current = targets[0]?.pir.id || null;
     const chosen = targets.find(x => x.pir.id === current) || null;
-    const key = [Math.floor(t * (clock.playing ? 4 : 1e6)), clock.playing, clock.rate, current, wide, wideZoom, targets.length, shots()].join('/');
+    // Sample moving swells and lightning smoothly at 1× without advancing the watch.
+    const key = [Math.floor(t * (clock.playing ? 15 : 1e6)), clock.playing, clock.rate, current, wide, wideZoom, targets.length, shots()].join('/');
     if (!force && (key === signature || now - last < 45)) return;
     signature = key; last = now;
     showing = chosen;
+    ambientAt = null;
     const base = {t, playing: clock.playing, rate: clock.rate, shots: shots(), targets: targets.length, status: status(t), canWide: !!renderEarth};
     const probe = orbital ? null : aircraftAt(game.sim, source.id, t);
     // the reason there is no picture: the collector itself, or simply nothing in reach
@@ -67,7 +71,9 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, ren
     else if (probe.damaged) none = reasonText.damaged;
     if (none) { ui.update({...base, frame: null, emptyTitle: none[0], emptyDetail: none[1], wide: false}); return; }
     if (!chosen || wide) {
-      const frame = renderEarth ? renderEarth(source, t, wideZoom, !orbital) : null;
+      // Aircraft follow their replayed flight, not the initial static route.
+      ambientAt = probe;
+      const frame = renderEarth ? renderEarth(probe ?? source, t, wideZoom, !orbital) : null;
       const why = !chosen && !orbital && lookAt(world, game.sim, source, world.pirs[0], t).reason === 'weather' ? reasonText.weather : null;
       ui.update({...base, frame, wide: true, wideZoom, mode: orbital ? source.sensor : 'WIDE', data: '', north: null, metres: null, canShoot: false,
         emptyTitle: (why || reasonText[orbital ? 'below' : 'range'])[0], emptyDetail: (why || reasonText[orbital ? 'below' : 'range'])[1],
@@ -75,6 +81,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, ren
       return;
     }
     const {pir, look} = chosen, shown = renderLook(preview(look), pir), radar = isRadar(look.mode);
+    if (!orbital && !radar) ambientAt = pir;
     const data = [`<b>${look.mode}</b> ${MODE_TEXT[look.mode]}`, `GSD <b>${shown.gsd.toFixed(2)} m</b> ${TIER_TEXT[tierOf(shown.gsd)]}`,
       `NIIRS <b>${(5 - 3.32 * Math.log10(shown.gsd / .63)).toFixed(1)}</b>`, `EL <b>${Math.round(look.elevation)}°</b>`, `AZ <b>${String(Math.round(look.azimuth)).padStart(3, '0')}°</b>`,
       `SLANT <b>${Math.round(look.slantKm)} km</b>`, radar ? 'CLOUD <b>n/a</b>' : `CLOUD <b>${pct(look.cloudField)}</b> · CFLOS <b>${pct(look.cflos)}</b>`,
@@ -140,6 +147,8 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, ren
     onShutter: crop => { expose(crop); },
   });
   update(performance.now(), true);
-  return {update, target: () => current, dispose() { disposed = true; ui.dispose(); view.dispose(); }};
+  return {update, target: () => current,
+    ambience: () => ambientAt && conditions(world, ambientAt, clock.t, ambientAt === showing?.pir ? showing.look.cloudField : undefined),
+    dispose() { disposed = true; ui.dispose(); view.dispose(); }};
 }
 export {periodOf};

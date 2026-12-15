@@ -3,6 +3,7 @@ import {saveWorldStill} from './world-still.js';
 import {createCoverage} from './coverage.js';
 import {createSites} from './site-layer.js';
 import {density} from './weather-field.js';
+import {createWideWeather, wideWeatherShader} from './wide-weather.js';
 // The watch hands each aircraft its replayed route with two answers attached: whether it is on the
 // ground at a time, and when it was lost. OPFOR units are drawn as sites, never as tracks.
 const cameraName = asset => asset.name;
@@ -140,6 +141,7 @@ uniform bool transit;
 uniform float cloudShadow;
 uniform bool tracking;
 ${planetCoordinates}
+${wideWeatherShader}
 void main() {
  surfacePoint(100.);
  vec3 n = normalize(vNormal);
@@ -205,16 +207,18 @@ void main() {
    float jade = smoothstep(-.46,.54,flow + banks);
    sea += mix(vec3(.001,.008,.024),vec3(.004,.048,.065),jade)
         + vec3(.012,.138,.094)*shelf*(1.+.57*banks);
-   vec2 drift = vec2(.0021,-.0013) * time;
-   vec4 wave = texture2D(reliefMap, mat2(461.,-208.,221.,860.)*p
-                  + .22*shoal.ba + drift) - .5;
-   vec4 chop = texture2D(reliefMap, mat2(887.,651.,-774.,1504.)*p
-                  + .13*wave.ba - drift*1.6) - .5;
-   vec2 slope = wave.rg + .68*chop.gr;
-   float crest = dot(slope,vec2(.48,.88));
-   waterNormal = normalize(n + .14*(east*slope.x + cross(n,east)*slope.y));
+   // Elongate broad crests across the wind. The shorter crossing sea
+   // travels more slowly. Both phases use the watch clock in seconds.
+   vec2 wind = normalize(wxWind.xy + vec2(1.e-9,0.));
+   mat2 basis = mat2(wind, vec2(-wind.y,wind.x));
+   vec2 drift = wxWind.xy * time / 360.;
+   vec4 wave = texture2D(reliefMap, ((p - drift)*basis)*vec2(1120.,407.) + .22*shoal.ba) - .5;
+   vec4 chop = texture2D(reliefMap, mat2(1540.,651.,-774.,1150.)*(p - .57*drift) + .13*wave.ba) - .5;
+   vec2 slope = basis*wave.rg + .68*chop.gr;
+   float crest = dot(slope,wind);
+   waterNormal = normalize(n + (.066+.14*wxWind.z)*(east*slope.x + cross(n,east)*slope.y));
    float surf = coast.g * (1.-smoothstep(.012,.092,abs(coast.b-.44+.065*banks)));
-   sparkle = ocean * (.32*smoothstep(.31,.72,crest)
+   sparkle = ocean * ((.09+.52*wxWind.z)*smoothstep(.31,.72,crest)
            + surf*smoothstep(-.24,.33,crest+.36*wave.a));
    sea *= 1. + .29*shoal.a + .19*ridge.a + .28*crest + .16*chop.a;
    sea += vec3(.092,.13,.12)*surf;
@@ -237,18 +241,18 @@ void main() {
 
    // Break up broad swells with short wind ripples. Restrict foam to
    // broken crests, and keep the underlying water dark out of the sun.
-   vec2 breeze = vec2(.006,-.012)*time;
-   vec4 wavelets = texture2D(reliefMap,mat2(2987.,1415.,-3565.,6384.)*p
-                    + .18*folds.ba + breeze) - .5;
-   vec4 spray = texture2D(reliefMap,mat2(17159.,-8529.,9461.,33243.)*p
-                    + .1*wavelets.ba + breeze*2.3) - .5;
+   vec2 breeze = wxWind.xy * time / 360.;
+   vec4 wavelets = texture2D(reliefMap,mat2(2987.,1415.,-3565.,6384.)*(p - .41*breeze)
+                    + .18*folds.ba) - .5;
+   vec4 spray = texture2D(reliefMap,mat2(17159.,-8529.,9461.,33243.)*(p - .23*breeze)
+                    + .1*wavelets.ba) - .5;
    float chop = wavelets.g + .74*spray.r + .36*scrub.g;
    float comb = smoothstep(.3,.72,chop+.34*folds.a);
    waterNormal = normalize(waterNormal + closeView * .083 *
                  (east*wavelets.r + cross(n,east)*chop));
    sparkle *= mix(1.,smoothstep(-.21,.5,chop+.52*spray.b),closeView);
    sea *= 1. + closeView*(.24*chop + .18*wavelets.a + .1*folds.b);
-   sea += closeView*vec3(.034,.067,.084)*comb;
+   sea += closeView*vec3(.034,.067,.084)*comb*(.24+1.4*wxWind.z);
  }
  #endif
  vec3 day = mix(land, sea, ocean);
@@ -256,10 +260,14 @@ void main() {
  // Intersect the ray toward the sun with the cloud shell (radius 1.0012
  // in Earth radii). Rotate the tangent displacement into map coordinates.
  float path = .00240144 / (sqrt(sun*sun + .00240144) + sun);
- vec2 cloudUv = vUv + vec2(time * .00000015, 0.)
-              + light * path / vec2(6.283185 * max(.12, length(n.xz)), 3.141593);
- vec4 cloud = texture2D(cloudMap, cloudUv);
- float shadow = transit ? 0. : cloudShadow * smoothstep(.016, .84, pow(cloud.r * cloud.a,.69));
+ vec2 cloudUv = vUv + light * path / vec2(6.283185 * max(.12, length(n.xz)), 3.141593);
+ vec4 cloud = texture2D(cloudMap, cloudUv + vec2(time * .00000015, 0.));
+ float shadow = cloudShadow * smoothstep(.016, .84, pow(cloud.r * cloud.a,.69));
+ #ifdef CAMERA_EARTH
+ vec2 unusedSlope;
+ vec4 bank = bankAt(cloudUv, unusedSlope);
+ shadow = mix(shadow, bank.x * (.64 + .36*bank.y), bank.w);
+ #endif
  vec3 lit = day * (.15 + .85 * sqrt(sun));
  vec3 halfDir = normalize(sunDir + viewDir);
  float glint = pow(max(dot(waterNormal, halfDir), 0.), 188.) * ocean * smoothstep(0., .2, sun);
@@ -303,6 +311,13 @@ void main() {
    lit += vec3(.38,.46,.49) * sparkle * (.13 + .58*sun + glint);
    dark += day * vec3(.064,.12,.21) + vec3(.016,.028,.046)*sparkle;
  }
+ #ifdef CAMERA_EARTH
+ // The Wide camera looks down, so first and last light travel across
+ // terrain and water instead of adding a sun disc to the picture.
+ float grazing = exp(-abs(ndl-.045)*11.);
+ lit *= mix(vec3(1.),vec3(1.65,.73,.44),grazing);
+ lit += vec3(.066,.021,.005)*grazing*(.36 + ocean*.48 + glint)*(1.-.7*shadow);
+ #endif
  if (tracking) {
    // Retain the coast in blue moonlight. Let the low sun warm the last
    // sliver of terrain and cast a copper reflection over the water.
@@ -358,6 +373,7 @@ uniform vec3 sunDir;
 uniform float time;
 uniform float opacity;
 ${planetCoordinates}
+${wideWeatherShader}
 void main() {
  surfacePoint(100.12);
  vec2 uv = vUv + vec2(time * .00000015, 0.);
@@ -399,6 +415,27 @@ void main() {
           + direct * shade * (.36 + .64*sqrt(max(ndl, 0.))), day);
  // Fade the shell around the camera to avoid an opaque sheet on descent.
  float coverage = smoothstep(.006, .76, pow(max(0.,density),.69)) * smoothstep(.035,1.35,dist);
+ #ifdef CAMERA_EARTH
+ vec2 slope;
+ vec4 bank = bankAt(vUv, slope);
+ if (bank.w > 0.) {
+   // Compare heights along the projected sunlight. Low light makes the
+   // lee side of a tall turret fall into the shadow of the next one.
+   vec2 towardSun = light * mix(.078,.018,smoothstep(.02,.72,ndl)) / vec2(360.,180.);
+   vec2 unusedSlope;
+   vec4 neighbour = bankAt(vUv + towardSun, unusedSlope);
+   float lee = smoothstep(.03,.4,neighbour.y - bank.y) * neighbour.x;
+   float lit = clamp(.23 + .86*bank.y + 1.32*dot(slope,light) - .83*lee, .03, 1.35);
+   float twilight = exp(-abs(ndl-.015)*11.);
+   float highSun = smoothstep(-.10,.18,ndl + .045*bank.y);
+   vec3 skylight = mix(vec3(.012,.021,.046), vec3(.072,.124,.21), highSun);
+   vec3 beam = mix(vec3(1.18,1.2,1.23),vec3(1.74,.43,.09),twilight);
+   vec3 top = skylight * (.64+.42*bank.y) + beam*lit*highSun*(.33+.67*sqrt(max(ndl,0.)));
+   top += vec3(.39,.46,.77) * stormLight(vUv,bank.z,slope);
+   col = mix(col, top, bank.w);
+   coverage = mix(coverage, bank.x, bank.w);
+ }
+ #endif
  gl_FragColor = vec4(col, coverage * min(1., 1.23*opacity));
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
@@ -628,6 +665,10 @@ export function createWorld(container, payload, callbacks = {}) {
   const textures = new Set();
   const fallbackDay = plainTexture(8, 28, 47), fallbackBlack = plainTexture(0, 0, 0); textures.add(fallbackDay); textures.add(fallbackBlack);
   const uniforms = { dayMap: { value: fallbackDay }, nightMap: { value: fallbackBlack }, cloudMap: { value: fallbackBlack }, sunDir: { value: sunDirection(epochMillis, 0) }, time: { value: 0 }, transit: { value: false } };
+  const wideWeather = createWideWeather(payload.weather);
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  Object.assign(uniforms, wideWeather.uniforms);
+  textures.add(wideWeather.uniforms.wxField.value);
   uniforms.pacificMap = { value: fallbackDay };
   uniforms.pacificReady = { value: 0 };
   uniforms.reliefMap = { value: reliefTexture() };
@@ -700,6 +741,7 @@ export function createWorld(container, payload, callbacks = {}) {
     }
     const cloudState={centerU:state.centerU,cloudMap:state.cloudMap,reliefMap:state.reliefMap,sunDir:state.sunDir,
       time:state.time,opacity:{value:.76}};
+    if (!tracking) Object.assign(cloudState, wideWeather.uniforms);
     const clouds=new THREE.Mesh(tracking?cloudGeo:screen,new THREE.ShaderMaterial({
       ...surface,uniforms:cloudState,fragmentShader:cloudFragment,
       transparent:true,depthWrite:false
@@ -712,7 +754,7 @@ export function createWorld(container, payload, callbacks = {}) {
     parent.add(group);
     return {group,clouds,atmosphere,atmosphereFade,opacity:cloudState.opacity};
   }
-  const {clouds,atmosphere}=addPlanet(photoScene,uniforms,false);
+  const {atmosphere}=addPlanet(photoScene,uniforms,false);
   const mapState={...uniforms,time:{value:0},sunDir:{value:sunDirection(epochMillis,0)},transit:{value:false}};
   const globe=addPlanet(scene,mapState,true);
   function renderCameraEarth(source, t = time, zoom = 1, transit = false, phase = null) {
@@ -729,7 +771,8 @@ export function createWorld(container, payload, callbacks = {}) {
     frameCameraEarth(photoCamera, point, zoom, transit);
     uniforms.transit.value = transit;
     uniforms.centerU.value = point.lon/360+.5;
-    clouds.visible = atmosphere.visible = !transit;
+    atmosphere.visible = !transit;
+    wideWeather.update(t, reduced.matches);
     uniforms.time.value = t;
     uniforms.sunDir.value.copy(sunDirection(epochMillis, t));
     if (transit) lightTransit(photoCamera,uniforms.sunDir.value);

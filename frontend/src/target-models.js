@@ -319,7 +319,7 @@ function wake(g, {L, B}, speed) {
     M(0xffffff, .38, .42, {map: wakeTexture, transparent: true, depthWrite: false, roughness: 1}));
   m.scale.x = -1;
   m.position.set(-L / 2 - length / 2 + L * .12, .35, 0);
-  m.renderOrder = 2;
+  m.renderOrder = 2; m.userData.wake = true;
   g.add(m);
 }
 

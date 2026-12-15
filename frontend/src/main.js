@@ -759,7 +759,11 @@ function frame(now) {
     if (S.camera) { try { S.camera.update(now); } catch (error) { endCamera(); console.error(error); toast('Unable to render the sensor view.', true); } }
     else S.world?.update(t, mapOptions());
   }
-  if (now - S.lastUI > 200) { S.sound.update(t, sim().events, ['director', 'surface', 'focus'].includes(S.view), S.clock.playing); updateUI(); S.lastUI = now; }
+  if (now - S.lastUI > 200) {
+    S.sound.update(t, sim().events, ['director', 'surface', 'focus'].includes(S.view), S.clock.playing,
+      S.audioOn ? S.camera?.ambience() : null);
+    updateUI(); S.lastUI = now;
+  }
   if (now - S.lastCheckpoint > 10000 && !S.firstBriefing) { checkpoint(); S.lastCheckpoint = now; }
 }
 function checkpoint() {

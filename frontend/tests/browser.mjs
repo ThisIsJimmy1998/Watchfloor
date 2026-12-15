@@ -91,6 +91,21 @@ try {
     for (let i = 0; i < d.length; i += 4 * 97) { lo = Math.min(lo, d[i + 1]); hi = Math.max(hi, d[i + 1]); }
     return hi - lo;
   })).toBeGreaterThan(8);
+  // The Wide cloud shell and target weather have independent projections.
+  // Switching back at the same instant must reproduce the same sea and sky.
+  const pixels = () => sensor.locator('canvas').evaluate(c => {
+    const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let hash = 0;
+    for (let i = 0; i < data.length; i += 4 * 113) hash = Math.imul(hash ^ data[i + 1], 16777619);
+    return hash;
+  });
+  const held = await pixels();
+  await button('Wide view from the collector').click();
+  await expect(sensor).toHaveClass(/is-wide/);
+  expect(await pixels()).not.toBe(held);
+  await button('Wide view from the collector').click();
+  await expect(sensor).not.toHaveClass(/is-wide/);
+  expect(await pixels()).toBe(held);
   await page.keyboard.press(' ');
   await poll(async () => (await log()).shots.length).toBe(1);
   const shot = (await log()).shots[0];
