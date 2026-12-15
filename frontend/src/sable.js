@@ -59,6 +59,18 @@ export function buildSable({finish,weatherHull}) {
       rod(0x4a5150,[x,y,s*.845],[x,y,s*.869],.034,10);
       rod(black,[x,y,s*.867],[x,y,s*.875],.024,10);
     }
+    // A stockless anchor housed under the flare, and draught marks at the stem.
+    const frame=stations.find(st=>st[0]===2.92), hawse=edge(frame,s,.84,.004);
+    rod(0x4d5b63,[hawse[0],hawse[1],hawse[2]-s*.03],[hawse[0],hawse[1],hawse[2]+s*.02],.05,10);
+    rod(black,[hawse[0],hawse[1],hawse[2]+s*.018],[hawse[0],hawse[1],hawse[2]+s*.026],.034,10);
+    const crown=edge(frame,s,.6,.03);
+    rod(black,[hawse[0],hawse[1],hawse[2]+s*.03],crown,.014,6);
+    rod(black,[crown[0]-.075,crown[1]+.01,crown[2]],[crown[0]+.075,crown[1]+.01,crown[2]],.021,6);
+    const stem=stations.find(st=>st[0]===3.38);
+    for(let i=0;i<6;i++) {
+      const a=edge(stem,s,.2+i*.075,.006), b=edge(stem,s,.228+i*.075,.006);
+      face(ivory,a,[a[0]+.05,a[1],a[2]-s*.028],[b[0]+.05,b[1],b[2]-s*.028],b);
+    }
     // Worn tires hang on paired lines. Offset a few ties so that neither
     // gunwale looks like a repeated string of identical rings.
     for(const [x,w,y,r,slack] of [[-3.29,.887,.372,.129,-.027],[-2.46,.913,.322,.151,.01],
@@ -111,5 +123,10 @@ export function buildSable({finish,weatherHull}) {
   }
   smooth(paint.mount(group,true));
   lamps.mount(group,false);
+  // Masthead, side, spreader and gantry lamps, and the two floodlit decks.
+  group.userData.lamps=[[.621,2.81,0,1,.9,.74,.13],
+    ...sides.flatMap(s=>[[1.434,1.725,s*.462,...(s>0 ? [.15,1,.62] : [1,.17,.09]),.1],
+      [.72,1.98,s*.563,1,.79,.49,.1],[-3.65,2,s*.69,1,.79,.49,.1]])];
+  group.userData.pools=[[-2.5,0,1.15,1],[2.7,0,.6,.5]];
   return weatherHull(group,new THREE.Color(glass));
 }

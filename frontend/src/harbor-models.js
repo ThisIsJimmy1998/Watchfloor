@@ -81,15 +81,18 @@ function finish() {
   return {face,deck,rod,mount,join,cap};
 }
 
+// Onyx and Ember are fictional surface combatants. The same two hulls, without
+// the squadron fit, carry a civilian deckhouse for the working boats.
 export function buildHull(variant, squadron=variant==='onyx'||variant==='ember') {
   if (variant==='sable') return buildSable({finish,weatherHull});
   const large=variant==='onyx';
   const group=new THREE.Group(), hull=finish(), lights=finish();
   group.name=large ? 'Onyx' : 'Ember';
-  const {face,deck,rod}=hull;
+  const {face,deck,rod,join,cap}=hull;
   const skin=squadron ? (large ? 0x859398 : 0xb1bcca) : (large ? 0x82919b : 0xb4bdc6), accent=large ? 0xa7b1af : 0xd3d5d8;
   const beam=large ? .814 : .662, floor=large ? .562 : .425;
   const railH=large ? .102 : .108;
+  const lamps=[];
   function rail(path,h=railH) {
     for (let i=0;i<path.length;i++) {
       const a=path[i], b=path[i+1];
@@ -104,25 +107,41 @@ export function buildHull(variant, squadron=variant==='onyx'||variant==='ember')
     }
   }
 
-  // Stations specify half beam, sheer and stem rake at the gunwale.
-  const profile=[[-4,.66,0,-.13],[-3.9,.83,0,-.07],[-3.6,.94,0,-.02],
+  // Stations specify half beam, sheer and stem rake at the gunwale. The
+  // squadron hulls are finer forward, with a long raked stem and a wide transom.
+  const profile=squadron ? [[-4,.72,0,-.13],[-3.9,.85,0,-.07],[-3.6,.94,0,-.02],
+    [-3,.99,0,0],[-2.2,1,0,0],[.5,1,0,0],[1.2,.975,.012,.02],[1.8,.92,.04,.05],
+    [2.4,.815,.085,.1],[2.9,.67,.14,.16],[3.35,.47,.205,.25],[3.7,.262,.268,.35],
+    [4,.011,.335,large ? .56 : .5]]
+  : [[-4,.66,0,-.13],[-3.9,.83,0,-.07],[-3.6,.94,0,-.02],
     [-3,.99,0,0],[-2.4,1,0,0],[1.61,1,0,0],[2.04,.969,.018,.025],
     [2.54,.89,.061,.06],[2.97,.762,.125,.125],[3.39,.57,.20,.2],
-    [3.7,.331,.26,.31],[4,.011,.335,large ? .17 : .46]];
+    [3.7,.331,.26,.31],[4,.011,.335,large ? .3 : .46]];
   function point([x,w,rise,rake],s,t,offset=0) {
     const flare=t<0 ? .904+.68*t : .904+.127*t-.29*Math.max(0,t-.75);
     const depth=t<0 ? (large ? .68 : .49) : floor;
-    return [x-rake*(1-t),t*(depth+rise),s*(w*beam*flare+offset)];
+    // Hollow the waterlines toward the stem so the bow flares up to the deck.
+    const entry=squadron ? 1-.3*THREE.MathUtils.smoothstep(x,1.2,3.7)*(1-THREE.MathUtils.clamp(t,0,1)) : 1;
+    return [x-rake*(1-t),t*(depth+rise),s*(w*beam*flare*entry+offset)];
   }
-  const paintBands=[[-.69,-.035,0x46393b],[-.035,.069,0x713d34],[.069,.093,ink],
-    [.093,.155,large?0x606e78:0x858d97],[.155,.75,skin],[.75,.935,skin],[.935,.966,slate],[.966,1,0x879196]];
+  // Any frame between two stations, for fittings that follow the shell.
+  function station(x) {
+    const i=Math.max(1,profile.findIndex(st=>st[0]>=x));
+    const a=profile[i-1], b=profile[i];
+    return between(a,b,(x-a[0])/(b[0]-a[0]));
+  }
+  const halfDeck=x=>point(station(x),1,1)[2];
+  const deckY=x=>floor+station(x)[2];
+  const bootTop=squadron ? .045 : .069, bootEdge=squadron ? .115 : .093;
+  const paintBands=[[-.69,-.035,0x46393b],[-.035,bootTop,0x713d34],[bootTop,bootEdge,ink],
+    [bootEdge,.155,large?0x606e78:0x858d97],[.155,.75,skin],[.75,.935,skin],[.935,.966,slate],[.966,1,0x879196]];
   // Record only joins along each painted side. The ends, deck, fittings
   // and folds between bands keep their own vertices and flat normals.
   const sideJoins=[];
   for (const [lo,hi,color] of paintBands) {
     const previous=new Map();
-    for (const station of [profile[0],profile.at(-1)]) {
-      face(color,point(station,1,lo),point(station,-1,lo),point(station,-1,hi),point(station,1,hi));
+    for (const st of [profile[0],profile.at(-1)]) {
+      face(color,point(st,1,lo),point(st,-1,lo),point(st,-1,hi),point(st,1,hi));
     }
     for (let i=1;i<profile.length;i++) {
       const a=profile[i-1], b=profile[i];
@@ -137,21 +156,30 @@ export function buildHull(variant, squadron=variant==='onyx'||variant==='ember')
       }
     }
   }
-  rail(sides.map(s=>[-3.97,floor,s*(beam*.66-.035)]));
-  for (const s of sides) {
-    rail(profile.map(st=>{
-      const p=point(st,s,1,-Math.min(.032,st[1]*beam));
+  // Guard rails follow the gunwale between two frames.
+  function gunwale(x0,x1,s) {
+    const xs=[x0,...profile.map(st=>st[0]).filter(x=>x>x0+.05 && x<x1-.05),x1];
+    rail(xs.map(x=>{
+      const st=station(x), p=point(st,s,1,-Math.min(.032,st[1]*beam));
       p[0]=THREE.MathUtils.clamp(p[0],-3.97,3.98);
       return p;
     }));
+  }
+  // A plate laid on the shell between two frames and two heights.
+  function shellPlate(color,s,x0,x1,t0,t1,off=.004) {
+    const a=station(x0), b=station(x1);
+    face(color,point(a,s,t0,off),point(b,s,t0,off),point(b,s,t1,off),point(a,s,t1,off));
+  }
+  rail(sides.map(s=>[-3.97,floor,s*(beam*profile[0][1]-.035)]));
+  for (const s of sides) {
     // Sparse recessed openings and the welds along the chine.
     for (const x of [-2.12,-1.98,-1.84,.92,1.06]) {
-      const y=floor*.69, z=s*beam*.992;
+      const y=floor*.69, z=s*point(station(x),1,.69)[2];
       rod(slate,[x,y,z-s*.006],[x,y,z+s*.006],.028,10);
       rod(ink,[x,y,z+s*.005],[x,y,z+s*.011],.020,10);
     }
     for (let i=0;i<9;i++) {
-      const st=[-2.34+i*.48,1,0,0];
+      const st=station(-2.34+i*.48);
       const a=point(st,s,.27,.001), b=point(st,s,.75,.001);
       rod(0x64737b,a,b,.003);
       for(const t of [.04,.86,.96]) {
@@ -159,288 +187,48 @@ export function buildHull(variant, squadron=variant==='onyx'||variant==='ember')
         rod(silver,p,[p[0],p[1],p[2]+s*.005],.005);
       }
     }
-    if(!squadron) for (const [u,color] of [[.08,accent],[.41,slate]]) {
-      const mark=(v,t)=>between(point(profile[7],s,t,.004),point(profile[8],s,t,.004),v);
-      face(color,mark(u,.49),mark(u+.126,.49),mark(u+.421,.75),mark(u+.295,.75));
+    // Draught marks at the stem and the quarter, and a stockless anchor
+    // drawn up into its hawse pipe under the flare of the bow.
+    for (const x of [3.02,-3.72]) for (let i=0;i<6;i++) {
+      shellPlate(0xc3c9c6,s,x,x+.045,.17+i*.075,.2+i*.075);
     }
-    // Painted lanes are reserved for the civilian working boats.
-    if(!squadron) for(let i=1;i<profile.length;i++) {
-      const line=st=>[THREE.MathUtils.clamp(st[0],-3.968,3.974),floor+st[2]+.004,s*beam*st[1]*.771];
-      const a=line(profile[i-1]), b=line(profile[i]);
-      rod(0xb9b59e,a,b,.007);
-      if(i===5) {
-        for(let j=0;j<15;j++) {
-          const p=between(a,b,j/15);
-          rod(silver,p,[p[0]+.04,p[1],p[2]+s*.042],.006);
-        }
-      }
-    }
-    for (const x of [-3.64,-3.25,2.48,3.03]) {
-      const y=floor+(x>3 ? .124 : x>2 ? .055 : 0), z=s*beam*(x>3 ? .47 : .69);
-      deck(ink,x,y-.01,z,.22,.029,.086);
-      for (const dx of [-.062,.062]) {
-        rod(slate,[x+dx,y,z],[x+dx,y+.09,z],.026,8);
-        rod(silver,[x+dx,y+.09,z],[x+dx,y+.102,z],.034,8);
-      }
-    }
+    const k=squadron ? .62 : 1, hawse=point(station(3.22),s,.8);
+    rod(slate,[hawse[0],hawse[1],hawse[2]-s*.02],[hawse[0],hawse[1],hawse[2]+s*.018],.052*k,10);
+    rod(ink,[hawse[0],hawse[1],hawse[2]+s*.016],[hawse[0],hawse[1],hawse[2]+s*.024],.036*k,10);
+    const fluke=point(station(3.2),s,.8-.2*k,.03), shank=[hawse[0],hawse[1]-.01,hawse[2]+s*.03];
+    rod(ink,shank,fluke,.013*k,6);
+    rod(ink,[fluke[0]-.07*k,fluke[1]+.012,fluke[2]],[fluke[0]+.07*k,fluke[1]+.012,fluke[2]],.02*k,6);
   }
 
-  // Two overlapping wedges lead into a narrow bridge. The lower edges
-  // continue the longitudinal lines in the hull plating.
-  const bridgeX=large ? .944 : (squadron?.728:.552);
-  const aft=large ? -2.12 : -1.734;
-  const front=large ? 1.78 : 1.44;
-  const width=beam*1.523, length=front-aft;
-  const center=(front+aft)/2, base=floor+(large ? .277 : .211);
-  const bridge=base+(large ? .235 : .178);
-  const roof=bridge+.133;
-  deck(slate,center,floor,0,length+.031,.027,width+.05,.201);
-  deck(skin,center,floor+.027,0,length,base-floor-.027,width,.201,-.041,-.104);
-  deck(slate,center-.041,base,0,length-.197,.016,width-.188,.194);
-
-  const brow=large ? 1.208 : (squadron?.84:1.034);
-  const span=large ? 1.105 : .935;
-  deck(skin,bridgeX-.257,base+.014,0,brow+.391,bridge-base-.014,span,.195,.059,-.111);
-  deck(0x819096,bridgeX,bridge-.128,0,brow-.074,.128,span-.146,.127,.052,.057);
-  deck(ink,bridgeX+.052,bridge,0,brow+.04,.094,span-.032,.127,.047,.017);
-  deck(slate,bridgeX+.099,bridge+.094,0,brow+.153,.018,span+.075,.159);
-  deck(0x8e999d,bridgeX+.099,bridge+.112,0,brow+.147,.021,span+.069,.159,0,-.016);
-
-  for (const s of sides) {
-    // Glazing and narrow steel mullions. Just one dim cabin on each side.
-    function pane(u,v) {
-      return [bridgeX+.052+u+.047*v,bridge+v*.094,s*(span/2-.013+.017*v)];
-    }
-    for (let i=0;i<4;i++) {
-      const x=.062+i*.151-(large ? .201 : .261);
-      face(i===2 ? 0x374753 : 0x233444,pane(x,.14),pane(x+.136,.14),pane(x+.136,.89),pane(x,.89));
-      rod(silver,pane(x,0),pane(x,1),.007);
-      if (i===1) lights.face(0x9c7d58,pane(x+.012,.14),pane(x+.126,.14),
-        pane(x+.126,.45),pane(x+.012,.45));
-    }
-    for(let i=0;i<3;i++) {
-      const z=s*i*.112, x=bridgeX+.074+brow/2;
-      rod(silver,[x,bridge,z],[x+.065,bridge+.094,z],.008);
-    }
-    // Narrow open bridge wings with a folded windbreak at the leading edge.
-    const wing=beam+.1685, x=bridgeX-.02, y=bridge-.097;
-    deck(slate,x,y-.034,s*(wing-.328),.412,.034,.656,.086);
-    const a=[x+.197,y,s*(wing-.453)], b=[x+.197,y,s*(wing-.095)], c=[x+.115,y,s*wing];
-    const d=[x-.117,y,s*wing];
-    face(skin,a,b,lift(b,.088),lift(a,.088));
-    face(skin,b,c,lift(c,.088),lift(b,.088));
-    face(skin,c,d,lift(d,.088),lift(c,.088));
-    face(slate,[x-.108,base,s*(width*.5-.1)],b,a);
-    face(skin,[x-.108,base,s*(width*.5-.1)],d,b);
-    rail([[x-.199,y,s*(wing-.367)],[x-.199,y,s*(wing-.101)],[x-.117,y,s*(wing-.011)]],.08);
-    lights.rod(s>0 ? 0x6bbaa2 : 0xd85738,lift(b,.088),lift(b,.107),.014);
-
-    // Hinged doors and louvers sit on the sloping deckhouse sides.
-    const panel=(x,t,offset=.003)=>[x,mix(floor+.027,base,t),s*(width/2-.104*t+offset)];
-    function plate(color,x,w,a,b,d) {
-      face(color,panel(x,a,d),panel(x+w,a,d),panel(x+w,b,d),panel(x,b,d));
-    }
-    for(const x of [aft+.266,front-.68]) {
-      plate(slate,x,.169,.014,.944,.003);
-      plate(0x909b9f,x+.013,.142,.051,.887,.006);
-      rod(ink,panel(x+.029,.46,.012),panel(x+.074,.46,.012),.008);
-      for(const t of [.26,.77]) rod(silver,panel(x+.155,t,.012),panel(x+.155,t+.117,.012),.011);
-    }
-    for(let i=0;i<(large ? 3 : 2);i++) {
-      const x=aft+.636+i*.327;
-      plate(ink,x,.274,.25,.81,.004);
-      for(let j=0;j<5;j++) {
-        const t=.291+j*.107;
-        plate(slate,x+.009,.256,t,t+.033,.01);
-        rod(0x839297,panel(x+.009,t,.014),panel(x+.265,t,.014),.004);
-      }
-    }
-    const ladderX=large ? -.336 : -.377;
-    for(const dx of [-.061,.061]) {
-      rod(silver,panel(ladderX+dx,0,.024),panel(ladderX+dx,1.241,.024),.009);
-    }
-    for(let j=0;j<6;j++) {
-      rod(cream,panel(ladderX-.061,.123+j*.184,.024),panel(ladderX+.061,.123+j*.184,.024),.006);
+  // Faceted solids. Each level lists the starboard half of its plan from
+  // the stern to the bow. The top is capped and the base stands on a deck.
+  const loop=(half,y)=>[...half.map(([x,z])=>[x,y,z]),...half.slice().reverse().map(([x,z])=>[x,y,-z])];
+  function tower(color,levels,top=color) {
+    const rings=levels.map(([y,half])=>loop(half,y));
+    for (let i=1;i<rings.length;i++) join(Array.isArray(color) ? color[i-1] : color,rings[i-1],rings[i]);
+    cap(top,rings.at(-1));
+    return rings;
+  }
+  // A point on one wall of a faceted solid, lifted slightly off the plate.
+  function wall(low,high,i) {
+    const j=(i+1)%low.length;
+    const [a,b,c,d]=[low[i],low[j],high[j],high[i]].map(p=>new THREE.Vector3(...p));
+    const normal=b.clone().sub(a).cross(d.clone().sub(a)).normalize();
+    const centre=low.reduce((sum,p)=>sum.add(new THREE.Vector3(...p)),new THREE.Vector3()).divideScalar(low.length);
+    if (normal.dot(a.clone().add(b).multiplyScalar(.5).sub(centre))<0) normal.negate();
+    return (u,v,off=0)=>a.clone().lerp(b,u).lerp(d.clone().lerp(c,u),v).addScaledVector(normal,off).toArray();
+  }
+  function plate(color,on,u0,u1,v0,v1,off=.004,batch=hull) {
+    return batch.face(color,on(u0,v0,off),on(u1,v0,off),on(u1,v1,off),on(u0,v1,off));
+  }
+  // Mooring bitts on a dark doubler plate.
+  function bitts(x,y,z,k=squadron ? .6 : 1) {
+    deck(ink,x,y-.01,z,.22*k,.029,.086*k);
+    for (const dx of [-.062*k,.062*k]) {
+      rod(slate,[x+dx,y,z],[x+dx,y+.09*k,z],.026*k,8);
+      rod(squadron ? 0x7c898e : silver,[x+dx,y+.09*k,z],[x+dx,y+.102*k,z],.034*k,8);
     }
   }
-
-  // Sloped mast with a narrow waist and an offset crown. Onyx has a tall
-  // split profile. Ember carries a shorter, swept tower ahead of its vents.
-  const towerX=bridgeX-.358;
-  const towerH=large ? .531 : .348, crown=roof+towerH;
-  const rake=large ? .136 : .239;
-  const mast=towerX-rake;
-  deck(slate,towerX,roof,0,.646,.043,.596,.104);
-  deck(skin,towerX,roof+.043,0,.612,towerH-.043,.566,.091,-rake,-.153);
-  deck(ink,mast,crown,0,.347,.048,.294,.064);
-  deck(silver,mast,crown+.048,0,.404,.021,.338,.076);
-  deck(skin,mast,crown+.069,0,.309,.095,.272,.051,-.027,-.062);
-  const peak=large ? 2.386 : 1.777;
-  const post=mast-.026;
-  rod(slate,[post,crown+.164,0],[post,peak-.046,0],.019,8);
-  rod(silver,[post,peak-.046,0],[post,peak-.015,0],.012);
-  lights.rod(amber,[post,peak-.015,0],[post,peak,0],.011);
-  for (const s of sides) {
-    const edge=t=>[towerX-rake*t+.149-.078*t,mix(roof+.043,crown,t),s*(.283-.153*t+.003)];
-    rod(slate,edge(.01),edge(.99),.009);
-    rod(silver,[post,peak-.11,0],[mast-.103,crown+.069,s*.093],.005);
-    rod(slate,[mast,crown+.066,0],[mast-.107,crown+.066,s*.269],.013);
-    const a=[mast-.107,crown+.066,s*.269], b=[aft+.405,base+.014,s*.407];
-    const mid=lift(between(a,b,.475),-.085);
-    rod(ink,a,mid,.004);
-    rod(ink,mid,b,.004);
-    rod(slate,[towerX,roof+.104,s*.194],[bridgeX+.371,roof,s*.394],.022);
-  }
-
-  function cowl(x,z,w,h) {
-    const y=base+.016;
-    deck(slate,x,y,z,.723,.078,w,.089,-.031,-.013);
-    deck(skin,x-.031,y+.078,z,.697,h-.078,w-.026,.078,-.18,-.063);
-    deck(ink,x-.211,y+h,z,.571,.069,w-.152,.054,-.031);
-    for (let i=0;i<6;i++) {
-      deck(0x78858b,x-.436+i*.078,y+h+.069,z,.019,.019,w-.213);
-    }
-    for(const s of sides) {
-      for(let i=0;i<4;i++) {
-        const t=.411+.13*i, dy=.078+(h-.078)*t;
-        const oz=z+s*(w*.5-.011-.063*t);
-        rod(slate,[x-.193-.183*t,y+dy,oz],[x+.132-.183*t,y+dy,oz],.011);
-      }
-    }
-  }
-  if (large) {
-    for (const s of sides) cowl(-1.081,s*.227,.423,.427);
-    deck(slate,-.201,base+.016,0,.834,.124,.791,.112,-.072,-.066);
-  } else cowl(-.918,0,.562,.316);
-
-  // A recessed access cover with retaining strips, hinge pins and dog ears.
-  function hatch(x,y,w,l) {
-    deck(ink,x,y,0,l,.026,w,.061);
-    deck(0x7c898e,x,y+.026,0,l-.024,.033,w-.024,.051,0,-.018);
-    deck(slate,x,y+.059,0,l-.128,.009,w-.107,.032);
-    for (const s of sides) {
-      const z=s*(w/2-.062);
-      for (const dx of [-.24,.24]) {
-        rod(silver,[x+dx*l-.054,y+.066,z],[x+dx*l+.054,y+.066,z],.012,7);
-      }
-      deck(skin,x+s*.138*l,y+.068,0,.027,.013,w-.129);
-    }
-  }
-  if(!squadron)hatch(-2.412,floor,.532,.442);
-  if(squadron && large) {
-    // A wide, enclosed boat shed. The end wall folds back from two inset
-    // shutter doors, leaving a long, continuous ledge beneath the roof.
-    deck(0x5a6569,-2.106,floor+.003,0,1.022,.024,1.339,.076);
-    deck(skin,-2.106,floor+.025,0,1.01,.442,1.324,.074,.037,-.084);
-    deck(slate,-2.069,floor+.467,0,.891,.018,1.194,.069);
-    deck(0x778284,-2.069,floor+.485,0,.858,.022,1.149,.057);
-    for(const side of sides) {
-      const roller=(u,t,d=0)=>[-2.615+.121*t-d,floor+.025+t*.442,side*(.266+u)];
-      const panel=(u0,u1,t0,t1,d,color)=>face(color,roller(u0,t0,d),roller(u1,t0,d),
-        roller(u1,t1,d),roller(u0,t1,d));
-      panel(-.238,.238,.01,.868,.004,ink);
-      panel(-.202,.202,.02,.81,.009,0x616b6f);
-      for(let i=1;i<=10;i++)rod(0x879296,roller(-.201,i*.071,.012),roller(.201,i*.071,.012),.004);
-      rod(silver,roller(-.224,.85,.019),roller(.224,.85,.019),.013);
-      for(let i=0;i<4;i++){
-        const x=-2.331+i*.131;
-        deck(slate,x,floor+.507,side*.374,.079,.012,.191,.01);
-        for(const dx of [-.022,0,.022])deck(silver,x+dx,floor+.519,side*.374,.007,.006,.14);
-      }
-      rail([[-2.405,floor+.51,side*.529],[-1.745,floor+.51,side*.529]],.057);
-    }
-  } else if(squadron) {
-    // Ember has an open afterdeck. Two orange tenders are slung in
-    // white davits on either side of a slatted steel walkway.
-    deck(slate,-2.134,floor+.004,0,.945,.034,.297,.026);
-    for(let i=0;i<22;i++)deck(0x768287,-2.565+i*.041,floor+.038,0,.025,.006,.268);
-    for(const side of sides){
-      const z=side*.332;
-      deck(ink,-2.164,floor+.086,z,.686,.057,.225,.066);
-      deck(0xcd5325,-2.164,floor+.143,z,.706,.075,.242,.082,0,.021);
-      deck(0x4d504f,-2.16,floor+.218,z,.618,.021,.216,.078);
-      deck(cream,-2.086,floor+.239,z,.19,.078,.145,.026,-.012,-.014);
-      deck(0x294052,-2.098,floor+.317,z,.16,.044,.125,.018,-.008,-.006);
-      deck(cream,-2.106,floor+.361,z,.172,.011,.133,.018);
-      for(const x of [-2.391,-1.945]){
-        const arm=[x,floor+.452,side*.143];
-        rod(silver,[x,floor,side*.129],arm,.025,8);
-        rod(cream,arm,[x,floor+.426,z],.021,8);
-        rod(ink,[x,floor+.426,z],[x,floor+.239,z],.006);
-        deck(0xb8c0bb,x,floor+.235,z,.034,.012,.223);
-      }
-    }
-  }
-  if(squadron) {
-    // An inert silhouette baked into the hull's existing batch. Nothing here
-    // is a separate object, moving part, selectable subject or gameplay state.
-    const x=large?2.68:2.58, y=floor+.102;
-    const paint=large?0x98a4a6:0xc0c6ca;
-    const facets=large?8:24;
-    const ring=(h,l,w,dx=0)=>Array.from({length:facets},(_,j)=>{
-      const a=(j+.5)*Math.PI*2/facets;
-      const bend=t=>large?Math.sign(t)*Math.pow(Math.abs(t),.83):t;
-      return [x+dx+l*bend(Math.cos(a)),y+h,w*bend(Math.sin(a))];
-    });
-    const outline=large
-      ? [[-.078,.229,.268,0,slate],[.018,.229,.268,0,ink],[.039,.245,.294,-.015,slate],
-         [.088,.286,.318,-.031,paint],[.239,.255,.285,-.048,paint],
-         [.335,.184,.202,-.074,paint],[.346,.178,.196,-.074,silver]]
-      : [[-.082,.195,.205,0,slate],[.024,.195,.205,0,ink],[.047,.196,.22,0,slate],
-         [.094,.225,.257,-.012,paint],[.182,.218,.243,-.019,paint],[.218,.197,.218,-.03,paint],
-         [.266,.141,.167,-.043,paint],[.282,.11,.131,-.045,silver]];
-    let prev;
-    for(const [h,l,w,dx,color] of outline){
-      const next=ring(h,l,w,dx);
-      if(prev)hull.join(color,prev,next);
-      prev=next;
-    }
-    hull.cap(paint,prev);
-    const mid=large?.204:.166;
-    const line=t=>[x+t,y+mid+.071*t,0];
-    rod(paint,line(.13),line(.38),.037,12);
-    rod(0x68737a,line(.37),line(large?.827:.722),.022,12);
-  } else {
-    hatch(2.248,floor+.06,.446,.578);
-    deck(slate,2.248,floor,0,.586,.061,.453,.068);
-  }
-  for (const s of sides) {
-    const z=s*beam*.64;
-    const route=[[-3.65,floor+.073,s*beam*.69],[-3.52,floor+.051,z],[-3.236,floor+.071,s*beam*.69]];
-    for (let i=0;i<2;i++) rod(0xae9f87,route[i],route[i+1],.012);
-    rail([[aft+.218,base+.016,s*(width/2-.109)],[-.599,base+.016,s*(width/2-.109)]],.077);
-    for(let i=0;i<3;i++) {
-      const x=-3.18+.134*i;
-      deck(slate,x,floor,z,.094,.059,.092,.019);
-      deck(ink,x,floor+.059,z,.089,.021,.086,.019);
-      deck(skin,x,floor+.08,z,.114,.016,.114,.027);
-    }
-  }
-
-  // Glazed lookout windows, safety rings, drying lines and cork floats.
-  // The extra colours stay in the same two batches, even in the gallery.
-  for(const side of sides){
-    const x0=large ? -.358 : -.31;
-    const outer=s=>side*(width*.5-.104*s+.009);
-    const z=side*(width*.5+.007),y=floor+(base-floor)*.645;
-    for(let i=0;i<5;i++){
-      const x=x0+i*.14;
-      const p=(dx,t)=>[x+dx,mix(floor+.027,base,t),outer(t)];
-      face(ink,p(0,.38),p(.1,.38),p(.1,.8),p(0,.8));
-      if(i===1||i===4)lights.face(0xad8458,p(.009,.46),p(.091,.46),p(.091,.69),p(.009,.69));
-      rod(cream,p(0,.8),p(.1,.8),.006);
-    }
-    const ringCenter=a=>[aft+.499+.062*Math.cos(a),y+.062*Math.sin(a),z];
-    for(let i=0;i<16;i++)rod(i%4===0?0xf8ebd9:0xcd4b22,
-      ringCenter(Math.PI*i/8),ringCenter(Math.PI*(i+1)/8),.015,7);
-    for(const x of [aft+.452,aft+.546])rod(slate,[x,y-.044,z],[x,y+.041,outer(.7)],.008);
-    const ropeX=large ? -1.68 : -1.34;
-    for(let i=0;i<4;i++){
-      const path=u=>[ropeX+.128*Math.cos(u),base+.028+i*.011,side*(.214+.079*Math.sin(u))];
-      for(let j=0;j<12;j++)rod(i===3?0xb6a58a:0x8e7d63,path(Math.PI*j/6),path(Math.PI*(j+1)/6),.007);
-    }
-  }
-
   // Faded red cloth. The folds catch light without a printed pattern.
   function pennant(x,top,length) {
     const cloth=(u,v)=>[x-length*u,top-.035*u-length*.531*v+.016*Math.sin(7*u),
@@ -453,7 +241,9 @@ export function buildHull(variant, squadron=variant==='onyx'||variant==='ember')
       }
     }
   }
-  pennant(post,peak-.059,.342);
+  const fit={hull,lights,lamps,large,skin,accent,floor,beam,profile,rail,gunwale,tower,wall,plate,bitts,pennant,point,halfDeck,deckY};
+  const bridge=squadron ? navalFit(fit) : civilFit(fit);
+
   const {normal}=hull.mount(group,true).attributes;
   // Blend unit normals so a long straight panel cannot dominate a short
   // curved one. Each duplicated edge belongs to exactly one pair.
@@ -471,5 +261,477 @@ export function buildHull(variant, squadron=variant==='onyx'||variant==='ember')
   }
   lights.mount(group,false);
   group.userData.deckHeight=floor;
+  // The glazing band and the running lights, for the finish and the camera.
+  group.userData.bridge=bridge;
+  group.userData.lamps=lamps;
+  group.userData.pools=bridge.pools;
   return weatherHull(group);
+}
+
+// A wall of a mirrored solid, with u running from the stern to the bow on
+// either side of the ship.
+function mirrored(wall,low,high,k,s) {
+  const on=wall(low,high,s>0 ? k : low.length-2-k);
+  return s>0 ? on : (u,v,off)=>on(1-u,v,off);
+}
+
+// Squadron fit: a faceted superstructure flush with the ship's side, an
+// integrated mast, a gun and vertical-launch cells forward. Onyx ends in a
+// hangar and flight deck, Ember in an open boat deck.
+function navalFit({hull,lights,lamps,large,skin,floor,rail,gunwale,tower,wall,plate,bitts,pennant,halfDeck,deckY}) {
+  const {face,deck,rod,join,cap}=hull;
+  const base=floor+(large ? .277 : .211), sill=base+(large ? .235 : .178);
+  const head=sill+.094, roof=head+.04;
+  const deckPaint=0x434b50, panel=large ? 0x56636a : 0x6a777f, glass=[0x233444,0x374753];
+  const A=large ? {aft:-1.62,fore:1.62,wheel:[.27,1.344],mast:.7,crown:1.92,peak:2.386,
+      stack:[-1.26,-.46],stackTop:1.37,cells:[1.86,2.37,.3,6,4],gun:2.68,size:1,wing:.89}
+    : {aft:-1.72,fore:1.5,wheel:[.15,1.172],mast:.58,crown:1.45,peak:1.777,
+      stack:[-1.32,-.6],stackTop:1.04,cells:[1.74,2.16,.24,5,3],gun:2.58,size:.84,wing:.77};
+  const slope=.18, size=A.size;
+  const flush=x=>halfDeck(x)-.014;
+  // Plans are drawn at the main deck. Every wall leans inboard as it rises
+  // and the end walls rake by their own amount, so stacked blocks stay flush.
+  const raise=(plan,y)=>plan.map(([x,z,rake=0])=>[x-rake*(y-floor),Math.max(.02,z-slope*(y-floor))]);
+  const block=(color,plan,y0,y1,top=color)=>tower(color,[[y0,raise(plan,y0)],[y1,raise(plan,y1)]],top);
+  const side=(solid,k,s)=>mirrored(wall,solid[0],solid[1],k,s);
+
+  // Close-in weapon: a drum, a slab-sided mount, its tracking set and barrels.
+  function closeIn(x,y,aim=1,z=0) {
+    rod(slate,[x,y,z],[x,y+.04*size,z],.078*size,8);
+    deck(skin,x,y+.04*size,z,.14*size,.115*size,.17*size,.035*size,0,-.014);
+    deck(slate,x-aim*.03*size,y+.155*size,z,.065*size,.05*size,.075*size);
+    rod(ink,[x+aim*.05*size,y+.1*size,z],[x+aim*.21*size,y+.128*size,z],.017*size,6);
+  }
+
+  // 01 level, from the hangar or boat deck to the sloped front under the bridge.
+  const house=block(skin,[[A.aft,flush(A.aft)],[.5,flush(.5)],[A.fore-.52,flush(A.fore-.52),.5],
+    [A.fore-.17,.44,.5],[A.fore,.24,.5]],floor,base,deckPaint);
+  const [w0,w1]=A.wheel, width=flush(w1-.36);
+  const wheel=block(skin,[[w0,.46,-.12],[w0+.2,width,-.12],[w1-.36,width,.34],[w1,.3,.34]],base,roof,deckPaint);
+  const span=roof-base, v0=(sill+.008-base)/span, v1=(head-.008-base)/span;
+  function glaze(on,count,u0,u1,lit=-1) {
+    const step=(u1-u0)/count;
+    for (let i=0;i<count;i++) {
+      plate(glass[i%3===1 ? 1 : 0],on,u0+step*(i+.1),u0+step*(i+.9),v0,v1);
+      if (i===lit) plate(0x9c7d58,on,u0+step*(i+.18),u0+step*(i+.82),v0+.02,mix(v0,v1,.42),.007,lights);
+    }
+  }
+  glaze(wall(wheel[0],wheel[1],3),large ? 7 : 5,.04,.96);
+  for (const s of sides) {
+    glaze(side(wheel,2,s),large ? 4 : 3,.05,.95);
+    glaze(side(wheel,1,s),3,.42,.98,1);
+    // Flat array faces on the four diagonals. Ember carries hers on the mast.
+    if (large) for (const k of [0,2]) {
+      const on=side(wheel,k,s);
+      plate(slate,on,.13,.87,.07,.6,.003);
+      plate(panel,on,.17,.83,.1,.57,.006);
+    }
+    // Watertight doors, shuttered replenishment bays and a few lit scuttles
+    // are the only breaks in the long sloping side.
+    const on=side(house,0,s);
+    for (const u of [.1,.8]) {
+      plate(slate,on,u,u+.04,.05,.8,.003);
+      plate(0x909b9f,on,u+.005,u+.035,.09,.76,.006);
+      rod(ink,on(u+.009,.45,.012),on(u+.019,.45,.012),.006);
+    }
+    for (const u of [.27,.9]) plate(0x9c7d58,on,u,u+.012,.52,.66,.005,lights);
+    if (large) {
+      plate(slate,on,.36,.62,.1,.88,.003);
+      for (let j=0;j<6;j++) plate(0x78858b,on,.366,.614,.13+j*.125,.15+j*.125,.007);
+    }
+    // Open bridge wings with a folded windbreak, a brace and the side lights.
+    const y=sill-.07, inner=width-slope*(y-floor)-.03, tip=A.wing, x=w1-.62;
+    deck(slate,x,y-.03,s*(inner+tip)/2,.3,.03,tip-inner);
+    const a=[x+.15,y,s*inner], b=[x+.15,y,s*tip], c=[x-.02,y,s*tip];
+    face(skin,a,b,lift(b,.075),lift(a,.075));
+    face(skin,b,c,lift(c,.075),lift(b,.075));
+    face(slate,[x,base+.04,s*(inner+.03)],[x-.1,y-.03,s*tip],[x+.1,y-.03,s*tip]);
+    rail([[x-.15,y,s*(inner+.02)],[x-.15,y,s*(tip-.01)],[x-.03,y,s*(tip-.01)]],.075);
+    lights.rod(s>0 ? 0x6bbaa2 : 0xd85738,lift(b,.075),lift(b,.1),.014);
+    lamps.push([b[0],b[1]+.09,b[2],...(s>0 ? [.15,1,.62] : [1,.17,.09]),.1]);
+    // Raft canisters in racks and a guard rail along the open 01 deck.
+    const edge=flush(0)-slope*(base-floor)-.035;
+    for (let i=0;i<3;i++) {
+      const x=A.stack[0]+.14+i*.13;
+      deck(slate,x,base,s*(edge-.06),.03,.03,.075);
+      rod(cream,[x-.048,base+.055,s*(edge-.06)],[x+.048,base+.055,s*(edge-.06)],.03,8);
+    }
+    rail([[A.aft+(large ? .06 : .03),base,s*edge],[w0-.04,base,s*edge]],.075);
+    gunwale(A.fore-.5,4,s);
+    if (!large) gunwale(-3.96,A.aft-.02,s);
+  }
+
+  // Integrated mast: a tapered octagon with a sensor platform, a yard, a
+  // navigation radar and a slender pole for the lights and the ensign.
+  const m=A.mast, mh=.3*size, taper=.35, back=.07*size, zs=1.35;
+  const foot=[[m-mh,mh*.53*zs],[m-mh*.47,mh*zs],[m+mh*.47,mh*zs],[m+mh,mh*.53*zs]];
+  const mast=tower(skin,[[roof,foot],[A.crown,foot.map(([x,z])=>[m+(x-m)*taper-back,z*taper])]],slate);
+  for (const s of sides) for (const k of [0,2]) {
+    const on=side(mast,k,s);
+    plate(slate,on,.14,.86,.05,large ? .4 : .5,.003);
+    plate(panel,on,.19,.81,.08,large ? .37 : .47,.006);
+  }
+  const mx=m-back, top=A.crown;
+  deck(slate,mx,top,0,.3*size,.018,.4*size,.05*size);
+  tower(skin,[[top+.018,[[mx-.06*size,.08*size],[mx+.06*size,.08*size]]],
+    [top+.2*size,[[mx-.045*size,.05*size],[mx+.02*size,.05*size]]]],slate);
+  rod(slate,[mx,top+.11*size,-.44*size],[mx,top+.11*size,.44*size],.009,5);
+  for (const s of sides) {
+    rod(silver,[mx,top+.11*size,s*.43*size],[mx-.02,top+.3*size,s*.43*size],.004,4);
+    rod(slate,[mx,top+.03,s*.07*size],[mx,top+.11*size,s*.3*size],.006,4);
+  }
+  deck(slate,mx+.13*size,top+.018,0,.1*size,.012,.07*size);
+  deck(silver,mx+.15*size,top+.04,0,.03,.024,.36*size);
+  const post=mx-.02;
+  rod(slate,[post,top+.2*size,0],[post,A.peak-.046,0],.016,8);
+  rod(silver,[post,A.peak-.046,0],[post,A.peak-.015,0],.012);
+  lights.rod(amber,[post,A.peak-.015,0],[post,A.peak,0],.011);
+  lights.rod(0xf2ead8,[mx+.07*size,top+.14*size,0],[mx+.07*size,top+.165*size,0],.012);
+  lamps.push([mx+.08*size,top+.15*size,0,1,.9,.74,.13],[post,A.peak-.005,0,1,.59,.3,.11]);
+  pennant(post,A.peak-.059,.3);
+  // A director ahead of the mast and whip aerials at the after corners.
+  const director=m+mh+.17*size;
+  deck(skin,director,roof,0,.11*size,.07*size,.16*size,.02);
+  rod(slate,[director+.01,roof+.07*size,0],[director+.01,roof+.13*size,0],.05*size,8);
+  for (const s of sides) rod(silver,[w0+.16,roof,s*.4*size],[w0+.1,roof+.36*size,s*.4*size],.004,4);
+
+  // Raked funnel with a sooted cap, paired uptakes and intake louvres.
+  const [s0,s1]=A.stack, st=A.stackTop;
+  const crown=[[s0+.1,.27*size],[s1-.24,.27*size]];
+  const stack=tower(skin,[[base,[[s0,.42*size],[s1,.42*size]]],[st,crown]],ink);
+  tower(0x2b3134,[[st,crown.map(([x,z],i)=>[x+(i ? .012 : -.012),z+.012])],
+    [st+.05,crown.map(([x,z],i)=>[x+(i ? -.03 : .02),z-.02])]],0x1b2023);
+  const flue=(s0+s1)/2-.07;
+  for (const s of sides) {
+    const z=s*.11*size;
+    rod(0x3a3f41,[flue,st+.04,z],[flue-.03,st+.12,z],.07*size,10);
+    rod(0x0e1113,[flue-.03,st+.118,z],[flue-.031,st+.124,z],.054*size,10);
+    const on=side(stack,0,s);
+    plate(ink,on,.3,.74,.16,.52,.004);
+    for (let j=0;j<4;j++) plate(slate,on,.31,.73,.19+j*.08,.225+j*.08,.008);
+  }
+  // Inclined canisters in the well between the bridge and the funnel.
+  const well=(w0+s1)/2;
+  for (const [i,dx] of (large ? [-.17,.17] : [0]).entries()) {
+    const x=well+dx, aim=i ? 1 : -1;
+    deck(slate,x,base,-aim*.1,.2,.05,.52*size);
+    for (const u of [-.052,.052]) for (const v of large ? [0,.09] : [0]) {
+      const a=[x+u,base+.08+v,-aim*.34*size], b=[x+u,base+.2+v,aim*.14*size];
+      rod(skin,a,b,.038,8);
+      rod(ink,b,between(a,b,1.012),.03,8);
+    }
+  }
+  closeIn(A.fore-.5*(base-floor)-.14,base);
+
+  if (large) {
+    // Air-search antenna on a pedestal abaft the funnel.
+    const x=s0-.2;
+    deck(skin,x,base,0,.2,.26,.26,.04,0,-.03);
+    rod(slate,[x,base+.26,0],[x,base+.31,0],.04,8);
+    deck(slate,x+.02,base+.31,0,.05,.17,.62);
+    deck(0x9aa5a8,x+.046,base+.325,0,.008,.14,.58);
+    rod(slate,[x-.05,base+.33,-.2],[x-.05,base+.33,.2],.012,4);
+
+    // Hangar. The end wall folds back from two inset shutter doors under a
+    // broad flat roof that overhangs the flight deck.
+    const top=floor+.467, wide=flush(-2.4);
+    const shed=block(skin,[[-2.61,wide,-.26],[A.aft+.02,wide]],floor,top,slate);
+    const eave=wide-slope*(top-floor);
+    deck(slate,-2.07,top,0,.9,.02,2*eave+.03,.06);
+    deck(0x778284,-2.06,top+.02,0,.84,.02,2*eave-.06,.05);
+    const end=wall(shed[0],shed[1],3);
+    for (const u of [.06,.53]) {
+      plate(ink,end,u,u+.41,.01,.88,.004);
+      plate(0x616b6f,end,u+.03,u+.38,.02,.81,.009);
+      for (let i=1;i<=10;i++) plate(0x879296,end,u+.03,u+.38,i*.074-.007,i*.074+.007,.013);
+      plate(silver,end,u+.012,u+.398,.83,.875,.018);
+    }
+    for (const s of sides) {
+      const on=side(shed,0,s);
+      plate(slate,on,.62,.67,.04,.5,.003);
+      plate(0x909b9f,on,.626,.664,.07,.47,.006);
+      plate(ink,on,.2,.44,.55,.8,.004);
+      for (let j=0;j<4;j++) plate(slate,on,.21,.43,.57+j*.058,.6+j*.058,.008);
+      for (let i=0;i<4;i++) {
+        const x=-2.331+i*.131;
+        deck(slate,x,top+.04,s*.42,.079,.012,.191,.01);
+        for (const dx of [-.022,0,.022]) deck(silver,x+dx,top+.052,s*.42,.007,.006,.14);
+      }
+      rail([[-2.44,top+.04,s*(eave-.05)],[-1.72,top+.04,s*(eave-.05)]],.057);
+      // Deck-edge nets in place of rails, and the painted edge of the landing area.
+      const xs=[-3.93,-3.6,-3.3,-3,-2.68];
+      const inner=xs.map(x=>[x,floor-.004,s*(halfDeck(x)-.01)]);
+      const outer=xs.map(x=>[x,floor+.02,s*(halfDeck(x)+.075)]);
+      for (let i=0;i<xs.length;i++) {
+        rod(slate,inner[i],outer[i],.006,4);
+        if (!i) continue;
+        rod(slate,outer[i-1],outer[i],.007,4);
+        rod(0x64737b,between(inner[i-1],outer[i-1],.5),between(inner[i],outer[i],.5),.004,4);
+        const line=j=>[xs[j],floor+.012,s*(halfDeck(xs[j])-.1)];
+        const p=line(i-1), q=line(i);
+        face(0xbfc4c0,p,q,[q[0],q[1],q[2]-s*.022],[p[0],p[1],p[2]-s*.022]);
+      }
+    }
+    closeIn(-1.83,top+.04,-1);
+    // Touchdown circle, line-up line and the hangar threshold, a little
+    // above the nonslip coating so neither surface flickers.
+    const y=floor+.012, paint=0xbfc4c0, cx=-3.3, rx=.26, rz=rx*1.5;
+    for (let i=0;i<32;i++) {
+      const a=i*Math.PI/16, b=(i+1)*Math.PI/16;
+      const ring=(angle,r)=>[cx+rx*r*Math.cos(angle),y,rz*r*Math.sin(angle)];
+      face(paint,ring(a,1),ring(b,1),ring(b,.87),ring(a,.87));
+    }
+    face(paint,[-3.92,y,-.013],[-2.72,y,-.013],[-2.72,y,.013],[-3.92,y,.013]);
+    face(paint,[-2.72,y,-.6],[-2.695,y,-.6],[-2.695,y,.6],[-2.72,y,.6]);
+    for (const s of sides) bitts(-3.6,floor,s*(halfDeck(-3.6)-.1));
+  } else {
+    closeIn(A.aft+.26,base,-1);
+    // Ember has an open afterdeck. Two orange tenders are slung in
+    // white davits on either side of a slatted steel walkway.
+    deck(slate,-2.134,floor+.004,0,.945,.034,.297,.026);
+    for(let i=0;i<22;i++)deck(0x768287,-2.565+i*.041,floor+.038,0,.025,.006,.268);
+    for(const s of sides){
+      const z=s*.332;
+      for (const x of [-2.38,-1.95]) deck(ink,x,floor,z,.05,.1,.2,.01,0,-.01);
+      // Pointed tenders with a flared collar round a dark cockpit.
+      const boat=(y,k)=>[[-.353,-.105],[-.353,.105],[.16,.124],[.3,.066],[.37,0],[.3,-.066],[.16,-.124]]
+        .map(([x,w])=>[-2.164+x*k,y,z+w*k]);
+      join(0xcd5325,boat(floor+.143,.8),boat(floor+.226,1));
+      cap(0xcd5325,boat(floor+.143,.8));
+      join(0xcd5325,boat(floor+.226,1),boat(floor+.226,.84));
+      cap(0x4d504f,boat(floor+.222,.84));
+      deck(cream,-2.086,floor+.239,z,.19,.078,.145,.026,-.012,-.014);
+      deck(0x294052,-2.098,floor+.317,z,.16,.044,.125,.018,-.008,-.006);
+      deck(cream,-2.106,floor+.361,z,.172,.011,.133,.018);
+      for(const x of [-2.391,-1.945]){
+        const arm=[x,floor+.452,s*.143];
+        rod(silver,[x,floor,s*.129],arm,.025,8);
+        rod(cream,arm,[x,floor+.426,z],.021,8);
+        rod(ink,[x,floor+.426,z],[x,floor+.239,z],.006);
+        deck(0xb8c0bb,x,floor+.235,z,.034,.012,.223);
+      }
+      for (const x of [-3.64,-3.0]) bitts(x,floor,s*(halfDeck(x)-.1));
+    }
+    // After capstan and a flush hatch on the quarterdeck.
+    rod(slate,[-3.72,floor,0],[-3.72,floor+.055,0],.036,8);
+    rod(0x7c898e,[-3.72,floor+.055,0],[-3.72,floor+.068,0],.045,8);
+  }
+
+  // Vertical-launch cells: a low coaming with a grid of hatch lids.
+  const [c0,c1,cz,nx,nz]=A.cells, cy=deckY(c0)-.01, ch=deckY(c1)+.04-cy;
+  deck(slate,(c0+c1)/2,cy,0,c1-c0,ch,2*cz,.02);
+  deck(ink,(c0+c1)/2,cy+ch,0,c1-c0-.03,.006,2*cz-.03);
+  for (let i=0;i<nx;i++) for (let j=0;j<nz;j++) {
+    const l=(c1-c0-.05)/nx, w=(2*cz-.05)/nz;
+    deck((i+j)%2 ? 0x8e999d : 0x86929a,c0+.025+l*(i+.5),cy+ch+.006,-cz+.025+w*(j+.5),l*.82,.01,w*.82);
+  }
+  // Gun: a barbette and a slab-sided shield, raked back from the barrel.
+  const gx=A.gun, gy=deckY(gx)-.01, paint=large ? 0x98a4a6 : 0xc0c6ca;
+  const round=Array.from({length:10},(_,i)=>{
+    const a=(i+.5)*Math.PI/5;
+    return [gx+.2*size*Math.cos(a),.27*size*Math.sin(a)];
+  });
+  join(slate,round.map(([x,z])=>[x,gy,z]),round.map(([x,z])=>[x,gy+.05,z]));
+  cap(ink,round.map(([x,z])=>[x,gy+.05,z]));
+  const shield=(y,h)=>[y,h.map(([x,z])=>[gx+x*size,z*size])];
+  tower(paint,[shield(gy+.05,[[-.2,.13],[-.09,.24],[.1,.24],[.22,.09]]),
+    shield(gy+.05+.21*size,[[-.15,.07],[-.07,.13],[.02,.13],[.07,.05]])],paint);
+  const bore=t=>[gx+t*size,gy+.05+(.105+.07*t)*size,0];
+  rod(paint,bore(.08),bore(.36),.036*size,10);
+  rod(0x68737a,bore(.35),bore(.8),.02*size,10);
+  // Forecastle: breakwater, twin capstans, cables to the hawse and a jackstaff.
+  for (const s of sides) {
+    const a=[3.14,deckY(3.14),0], b=[2.97,deckY(2.97),s*(halfDeck(2.97)-.09)];
+    face(skin,a,b,lift(b,.07),lift(a,.085));
+    const y=deckY(3.42);
+    rod(slate,[3.42,y,s*.1],[3.42,y+.05,s*.1],.034,8);
+    rod(0x7c898e,[3.42,y+.05,s*.1],[3.42,y+.062,s*.1],.042,8);
+    rod(ink,[3.42,y+.02,s*.1],[3.68,deckY(3.68)+.012,s*.06],.011,4);
+    for (const x of [2.2,3.05]) bitts(x,deckY(x),s*(halfDeck(x)-.1));
+  }
+  rod(silver,[3.9,deckY(3.9),0],[3.9,deckY(3.9)+.2,0],.006,4);
+  lights.rod(0xf2ead8,[-3.96,floor+.105,0],[-3.96,floor+.125,0],.012);
+  lamps.push([-3.96,floor+.12,0,1,.86,.66,.09]);
+  // The centre of the glazing band, its sill and the deck below it.
+  return {x:(w0+w1)/2+.08,sill,base,pools:large ? [[-3.3,0,.75,.3]] : [[-2.16,0,.55,.4]]};
+}
+
+// Civilian fit: a white three-tier deckhouse with open side decks, bridge
+// wings, a funnel and a pole mast. The afterdeck is left clear for work gear.
+function civilFit({hull,lights,lamps,large,skin,accent,floor,beam,profile,rail,gunwale,tower,wall,plate,bitts,pennant,point,halfDeck,deckY}) {
+  const {face,deck,rod}=hull;
+  const white=0xd9dad2, trim=0x9a4a3f, deckPaint=0x4d585c;
+  const base=floor+(large ? .277 : .211), second=base+(large ? .22 : .175);
+  const sill=second+.068, head=sill+.094, roof=head+.045;
+  const peak=large ? 2.386 : 1.777;
+  const aft=large ? -1.5 : -1.25, front=large ? 1.72 : 1.4;
+  const half=halfDeck(.5)-(large ? .2 : .17), mid=large ? -.18 : -.14;
+  const side=(solid,k,s)=>mirrored(wall,solid[0],solid[1],k,s);
+  const prism=(color,plan,y0,y1,top=color)=>tower(color,[[y0,plan],[y1,plan]],top);
+
+  // Hatch covers with retaining strips, hinge pins and dog ears.
+  function hatch(x,y,w,l) {
+    deck(ink,x,y,0,l,.026,w,.061);
+    deck(0x7c898e,x,y+.026,0,l-.024,.033,w-.024,.051,0,-.018);
+    deck(slate,x,y+.059,0,l-.128,.009,w-.107,.032);
+    for (const s of sides) {
+      const z=s*(w/2-.062);
+      for (const dx of [-.24,.24]) rod(silver,[x+dx*l-.054,y+.066,z],[x+dx*l+.054,y+.066,z],.012,7);
+      deck(skin,x+s*.138*l,y+.068,0,.027,.013,w-.129);
+    }
+  }
+  hatch(-2.412,floor,.532,.442);
+  hatch(2.248,deckY(2.248)+.004,.446,.5);
+
+  // 01 level: accommodation with a row of square windows and two doors a side.
+  const house=prism(white,[[aft,half-.12],[aft+.12,half],[front-.3,half],[front,half-.34]],floor+.02,base,deckPaint);
+  deck(slate,(aft+front)/2,floor,0,front-aft+.03,.022,2*half+.03,.12);
+  const count=large ? 14 : 10;
+  for (const s of sides) {
+    const on=side(house,1,s);
+    for (let i=0;i<count;i++) {
+      const u=.05+i*.9/count, door=i===2 || i===count-3;
+      if (door) {
+        plate(slate,on,u,u+.04,.03,.86,.003);
+        plate(0xc2c6bf,on,u+.005,u+.035,.06,.82,.006);
+        plate(ink,on,u+.012,u+.028,.56,.72,.009);
+      } else {
+        plate(ink,on,u,u+.036,.48,.78,.004);
+        if (i%5===1) plate(0xad8458,on,u+.004,u+.032,.52,.74,.007,lights);
+      }
+    }
+    // Side deck rail on the 01 level and a raft canister in its cradle.
+    rail([[aft+.02,base,s*(half-.03)],[mid-.02,base,s*(half-.03)]],.08);
+    for (let i=0;i<2;i++) {
+      const x=aft+.25+i*.16;
+      deck(slate,x,base,s*(half-.1),.03,.03,.075);
+      rod(0xe6e6df,[x-.05,base+.055,s*(half-.1)],[x+.05,base+.055,s*(half-.1)],.032,8);
+    }
+  }
+  // 02 level and the wheelhouse above it, each stepped back from the one below.
+  const wide=half-.07;
+  const upper=prism(white,[[mid,wide-.1],[mid+.1,wide],[front-.5,wide],[front-.32,wide-.2]],base,second,deckPaint);
+  const wa=front-1.2, wf=front-.5, hw=wide-.09;
+  const wheel=prism(white,[[wa,hw],[wf-.16,hw],[wf,hw-.2]],second,roof,deckPaint);
+  const span=roof-second, v0=(sill+.008-second)/span, v1=(head-.008-second)/span;
+  function glaze(on,panes,u0,u1,lit=-1) {
+    const step=(u1-u0)/panes;
+    for (let i=0;i<panes;i++) {
+      plate(i%3===1 ? 0x374753 : 0x233444,on,u0+step*(i+.1),u0+step*(i+.9),v0,v1);
+      if (i===lit) plate(0x9c7d58,on,u0+step*(i+.18),u0+step*(i+.82),v0+.02,mix(v0,v1,.45),.007,lights);
+    }
+  }
+  glaze(wall(wheel[0],wheel[1],2),5,.04,.96);
+  glaze(wall(wheel[0],wheel[1],5),4,.1,.9);
+  for (const s of sides) {
+    glaze(side(wheel,1,s),2,.06,.94);
+    glaze(side(wheel,0,s),4,.06,.97,2);
+    const on=side(upper,1,s);
+    for (let i=0;i<(large ? 7 : 5);i++) {
+      const u=.08+i*.13;
+      plate(ink,on,u,u+.07,.4,.76,.004);
+      if (i===3) plate(0xad8458,on,u+.006,u+.064,.45,.71,.007,lights);
+    }
+    // Bridge wings reach just past the ship's side, with a dodger forward,
+    // a rail aft, a lifebuoy and the side light.
+    const tip=large ? .89 : .77, x=wf-.34, y=second;
+    deck(slate,x,y-.028,s*(hw+tip)/2,.36,.028,tip-hw);
+    const a=[x+.18,y,s*hw], b=[x+.18,y,s*tip], c=[x-.02,y,s*tip];
+    face(white,a,b,lift(b,.085),lift(a,.085));
+    face(white,b,c,lift(c,.085),lift(b,.085));
+    face(slate,[x,base+.06,s*wide],[x-.1,y-.028,s*tip],[x+.1,y-.028,s*tip]);
+    rail([[x-.18,y,s*(hw+.02)],[x-.18,y,s*(tip-.01)],[x-.03,y,s*(tip-.01)]],.08);
+    lights.rod(s>0 ? 0x6bbaa2 : 0xd85738,lift(b,.085),lift(b,.11),.014);
+    lamps.push([b[0],b[1]+.1,b[2],...(s>0 ? [.15,1,.62] : [1,.17,.09]),.11]);
+    for (let i=0;i<12;i++) {
+      const p=k=>[x-.12+.03*Math.cos(k*Math.PI/6),y+.045+.03*Math.sin(k*Math.PI/6),s*(tip+.004)];
+      rod(i%3 ? 0xcd4b22 : 0xf8ebd9,p(i),p(i+1),.008,5);
+    }
+    rail([[mid+.03,second,s*(wide-.03)],[wa-.03,second,s*(wide-.03)]],.08);
+  }
+  rail(sides.map(s=>[mid+.03,second,s*(wide-.13)]),.08);
+  // Overhanging visor and roof, with a searchlight and a magnetic compass.
+  deck(slate,(wa+wf)/2+.02,roof,0,wf-wa+.1,.016,2*hw+.07,.1);
+  deck(white,(wa+wf)/2+.01,roof+.016,0,wf-wa+.04,.014,2*hw+.02,.09);
+  const top=roof+.03;
+  rod(slate,[wf-.14,top,.2],[wf-.14,top+.06,.2],.016,6);
+  rod(silver,[wf-.17,top+.075,.2],[wf-.11,top+.075,.2],.03,8);
+  rod(slate,[wf-.2,top,0],[wf-.2,top+.07,0],.022,8);
+  rod(0xb99a55,[wf-.2,top+.07,0],[wf-.2,top+.095,0],.03,8);
+
+  // Pole mast with braces, two radar scanners, a signal yard and the lights.
+  const mx=wa+.26, post=mx-.08;
+  rod(white,[mx,top,0],[post,peak-.3,0],.03,8);
+  rod(white,[post,peak-.3,0],[post,peak-.046,0],.014,6);
+  rod(silver,[post,peak-.046,0],[post,peak-.015,0],.012);
+  lights.rod(amber,[post,peak-.015,0],[post,peak,0],.011);
+  for (const s of sides) {
+    rod(white,[mx-.24,top,s*.2],[mx-.04,top+.5,0],.013,5);
+    rod(silver,[post,peak-.42,s*.42],[post-.02,peak-.2,s*.42],.004,4);
+    rod(ink,[post,peak-.32,0],[wf-.08,top,s*(hw-.04)],.003,4);
+  }
+  const mastAt=y=>mx-.08*(y-top)/(peak-.3-top);
+  deck(slate,mastAt(top+.3)+.07,top+.3,0,.2,.014,.22,.03);
+  deck(white,mastAt(top+.3)+.09,top+.33,0,.034,.03,.46);
+  rod(slate,[mastAt(top+.3)+.09,top+.314,0],[mastAt(top+.3)+.09,top+.33,0],.02,6);
+  deck(slate,mastAt(top+.52)+.06,top+.52,0,.14,.012,.16,.02);
+  deck(white,mastAt(top+.52)+.07,top+.545,0,.03,.026,.3);
+  rod(white,[post,peak-.42,-.42],[post,peak-.42,.42],.009,5);
+  lights.rod(0xf2ead8,[mastAt(top+.62)+.04,top+.62,0],[mastAt(top+.62)+.04,top+.645,0],.012);
+  lamps.push([mastAt(top+.62)+.05,top+.63,0,1,.9,.74,.14],[post,peak-.005,0,1,.59,.3,.11]);
+  pennant(post,peak-.059,.342);
+
+  // Funnel on the 01 deck abaft the bridge: white casing, a painted band
+  // and a sooted top with two exhaust pipes.
+  const fa=mid-.62, ff=mid-.14, fz=large ? .22 : .18;
+  const flue=h=>[base+h,[[fa-.16*h,fz-.07*h],[ff-.3*h,fz-.07*h]]];
+  tower([white,trim,0x2b3134],[flue(0),flue(.27),flue(.39),flue(.5)],0x1b2023);
+  for (const s of sides) {
+    const x=(fa+ff)/2-.12;
+    rod(0x3a3f41,[x,base+.48,s*.07],[x-.04,base+.6,s*.07],.045,8);
+    rod(0x0e1113,[x-.04,base+.598,s*.07],[x-.041,base+.604,s*.07],.034,8);
+    // Mushroom ventilators either side of the casing.
+    const vx=fa-.2, vz=s*(half-.22);
+    rod(white,[vx,base,vz],[vx,base+.09,vz],.03,8);
+    rod(white,[vx,base+.09,vz],[vx,base+.11,vz],.055,8);
+  }
+
+  // Foredeck: a solid bulwark round the bow, windlass, cables and a short
+  // foremast for the forward masthead light.
+  const bow=profile.filter(st=>st[0]>=2.5);
+  for (const s of sides) {
+    const crest=st=>{
+      const p=point(st,s,1);
+      return [p[0],p[1]+.1,p[2]*.985];
+    };
+    for (let i=1;i<bow.length;i++) {
+      const a=bow[i-1], b=bow[i];
+      face(skin,point(a,s,1),point(b,s,1),crest(b),crest(a));
+      const u=crest(a), v=crest(b);
+      face(0x879196,u,v,[v[0],v[1],v[2]*.95],[u[0],u[1],u[2]*.95]);
+    }
+    gunwale(-3.96,2.5,s);
+    const y=deckY(3.05);
+    rod(slate,[3.05,y+.05,s*.11],[3.05,y+.05,s*.2],.06,10);
+    deck(ink,3.05,y,s*.15,.16,.05,.16);
+    rod(ink,[3.1,y+.06,s*.15],[3.5,deckY(3.5)+.012,s*.07],.012,4);
+    for (const x of [-3.64,-3.25,2.48,3.03]) bitts(x,deckY(x),s*(halfDeck(x)-.11-(x>3 ? .08 : 0)));
+    // Painted walkway lane along each side deck.
+    for (let i=1;i<profile.length;i++) {
+      const line=st=>[THREE.MathUtils.clamp(st[0],-3.968,3.974),floor+st[2]+.004,s*beam*st[1]*.771];
+      rod(0xb9b59e,line(profile[i-1]),line(profile[i]),.007);
+    }
+    // Slanted bands on the flare of the bow.
+    for (const [u,color] of [[.08,accent],[.41,slate]]) {
+      const mark=(v,t)=>between(point(profile[7],s,t,.004),point(profile[8],s,t,.004),v);
+      face(color,mark(u,.49),mark(u+.126,.49),mark(u+.421,.75),mark(u+.295,.75));
+    }
+  }
+  const tip=bow.at(-1);
+  face(skin,point(tip,-1,1),point(tip,1,1),lift(point(tip,1,1),.1),lift(point(tip,-1,1),.1));
+  rod(white,[3.3,deckY(3.3),0],[3.26,deckY(3.3)+.42,0],.014,5);
+  lights.rod(0xf2ead8,[3.27,deckY(3.3)+.4,0],[3.27,deckY(3.3)+.425,0],.012);
+  lamps.push([3.28,deckY(3.3)+.41,0,1,.9,.74,.11],[-3.96,floor+.13,0,1,.86,.66,.09]);
+  lights.rod(0xf2ead8,[-3.96,floor+.1,0],[-3.96,floor+.125,0],.012);
+  return {x:(wa+wf)/2+.05,sill,base:second,pools:[[-3.15,0,.85,1],[3,0,.5,.55]]};
 }

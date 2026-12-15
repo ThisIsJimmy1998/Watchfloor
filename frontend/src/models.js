@@ -249,8 +249,23 @@ function cabinGlass(shader) {
 // Seven tiny camera-facing quads share one transparent pass. Bias each toward
 // the lens by the bulb radius so the fixture itself doesn't hide the core.
 function lampGlows(bridge, night, rescue) {
+  const lamps = [];
+  if (rescue) {
+    lamps.push([-.161,1.347,-.097,.133,1,.72,.4]);
+    for (const s of sides) lamps.push([s*.416,.921,.57,.092,1,.84,.59]);
+  } else {
+    lamps.push([0,1.676,bridge,.176,1,.59,.3],
+      [-.483,1.06,bridge+.23,.124,.15,1,.62],[.483,1.06,bridge+.23,.124,1,.17,.09]);
+  }
+  for (const s of sides) for (const z of [1.68,-2.18]) lamps.push([s*(rescue && z>0 ? .364 : .388),.55,z,.133,1,.79,.49]);
+  return glowQuads(lamps,night);
+}
+
+// The same pass for any list of lamps. Each one is a position, a halo
+// radius and a colour.
+function glowQuads(lamps, night) {
   const positions = [], corners = [], colors = [], indices = [];
-  function lamp(x,y,z,radius,r,g,b) {
+  for (const [x,y,z,radius,r,g,b] of lamps) {
     const i = positions.length / 3;
     for (const [u,v] of [[-1,-1],[1,-1],[1,1],[-1,1]]) {
       positions.push(x,y,z);
@@ -259,15 +274,6 @@ function lampGlows(bridge, night, rescue) {
     }
     indices.push(i,i+1,i+2,i,i+2,i+3);
   }
-  if (rescue) {
-    lamp(-.161,1.347,-.097,.133,1,.72,.4);
-    for (const s of sides) lamp(s*.416,.921,.57,.092,1,.84,.59);
-  } else {
-    lamp(0,1.676,bridge,.176,1,.59,.3);
-    lamp(-.483,1.06,bridge+.23,.124,.15,1,.62);
-    lamp(.483,1.06,bridge+.23,.124,1,.17,.09);
-  }
-  for (const s of sides) for (const z of [1.68,-2.18]) lamp(s*(rescue && z>0 ? .364 : .388),.55,z,.133,1,.79,.49);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
   geometry.setAttribute('corner',new THREE.Float32BufferAttribute(corners,3));
@@ -336,16 +342,53 @@ function ship(body, trim, load, asset, accent, service) {
   const rim = rescue ? [...rescueRim.map(([z,x])=>[-x,z]), ...rescueRim.reverse().map(([z,x])=>[x,z])] :
     cargo || service ? freighterRim() :
     [...stations.map(([z,x]) => [x,z]), ...stations.slice().reverse().map(([z,x]) => [-x,z])].reverse();
-  const ring = (y, w, length) => rim.map(([x,z]) => [x*w,y,z*length]);
-  body.add(loft([ring(-.22,.62,.89), ring(-.05,.94,.965), ring(.066,.98,.98)]), 0xa03927);
-  body.add(loft([ring(.066,.98,.98),ring(.115,.99,.99)]), BLACK);
-  body.add(loft([ring(.115,.99,.99),ring(.31,1,1),ring(.347,1,1)]), hull);
+  // Finer waterlines forward give the bow its flare, and a shorter
+  // waterline than deck rakes the stem and the counter.
+  const tip = Math.max(...rim.map(([,z])=>z));
+  const ring = (y, w, length, hollow=0) => rim.map(([x,z]) =>
+    [x*w*(1-hollow*THREE.MathUtils.smoothstep(z,.9,tip)),y,z*length]);
+  body.add(loft([ring(-.22,.62,.87,.3), ring(-.05,.94,.95,.24), ring(.066,.98,.965,.19)]), 0xa03927);
+  body.add(loft([ring(.066,.98,.965,.19),ring(.115,.99,.972,.16)]), BLACK);
+  body.add(loft([ring(.115,.99,.972,.16),ring(.31,1,1),ring(.347,1,1)]), hull);
   body.add(loft([ring(.347,1,1),ring(.362,1.007,1.001)]), ferry ? accent : BLACK);
   body.add(loft([ring(.362,1.007,1.001),ring(.38,1,1)]), ferry ? accent : WHITE);
   const deck = new THREE.Shape(rim.map(([x,z]) => new THREE.Vector2(x,-z)));
   body.add(new THREE.ShapeGeometry(deck), rescue ? 0x34494f : transfer ? 0x974b36 : 0x566564, 0,.38,0,1,1,1,-halfPi);
+  // Solid bulwark round the bow in place of the open rail. It rises and
+  // rakes toward the stem, which gives the flat-decked hull its sheer. Each
+  // corner of the section is doubled to keep the plate edges crisp.
+  const fore = 1.36;
+  const section = ([x,z]) => {
+    const t = (z-fore)/(tip-fore), top = .43+.095*t, lean = .07*t*t, side = Math.sign(x) || 1;
+    const inner = side*Math.max(0,Math.abs(x)-.02);
+    const a = [x*(1+.03*t),top,z+lean], b = [x,.372,z], c = [inner,.372,z-.02*t];
+    const d = [inner*(1+.03*t),top,z+lean-.02*t];
+    return [a,b,b,c,c,d,d,a];
+  };
+  const bow = rim.filter(([,z])=>z>=fore);
+  body.add(loft(bow.map(section)), hull);
+  for (let i=1; i<bow.length; i++) rod(WHITE,.006,section(bow[i-1])[0],section(bow[i])[0]);
+  // Hawse pipes and stockless anchors on the flare, and draught marks at the stem.
+  const flank = bow.filter(([x])=>x>0).reverse();
+  const at = z => {
+    const i = Math.max(1,flank.findIndex(([,v])=>v>=z));
+    const [x0,z0] = flank[i-1], [x1,z1] = flank[i], t = (z-z0)/(z1-z0);
+    return [x0+(x1-x0)*t,Math.atan2(x0-x1,z1-z0)];
+  };
+  for (const s of sides) {
+    const z = tip-.4, [x,turn] = at(z);
+    cylinder(0x4d585c,s*(x+.002),.3,z,.036,.03,.036,0,-s*turn,halfPi);
+    cylinder(BLACK,s*(x+.012),.3,z,.024,.016,.024,0,-s*turn,halfPi);
+    box(BLACK,s*(x+.006),.24,z,.016,.11,.018,0,-s*turn);
+    box(BLACK,s*(x+.002),.19,z,.016,.03,.09,0,-s*turn);
+    for (let i=0;i<7;i++) {
+      const zm = tip-.2, [xm,yaw] = at(zm);
+      box(WHITE,s*(xm*(.86+.02*i)+.003),.13+.026*i,zm-.01,.005,.008,i%2 ? .03 : .055,0,-s*yaw);
+    }
+  }
   for (let i=0; i<rim.length; i++) {
     const [x,z] = rim[i], [u,v] = rim[(i+1)%rim.length];
+    if (z>=fore && v>=fore) continue;
     for (const y of [.424,.46]) rod(ALLOY,.004,[x,y,z],[u,y,v]);
     const count = Math.ceil(Math.hypot(x-u,z-v)/.22);
     for (let j=0;j<count;j++) box(WHITE,x+(u-x)*j/count,.42,z+(v-z)*j/count,.011,.08,.011);
@@ -405,12 +448,19 @@ function ship(body, trim, load, asset, accent, service) {
       for(let i=-3;i<=3;i++) trim.pane((i+level*2+s)%3 ? .39 : 0,i*.09,y,bridge+s*.326,.05,.05,.012);
     }
   }
+  // The wheelhouse stands inboard of open bridge wings, which reach the
+  // ship's side under a steel dodger and carry the side lights.
   casing(WHITE,.951,bridge,.99,.08,.58,.017);
-  trim.pane(.88,0,1.043,bridge,.92,.11,.51);
-  casing(WHITE,1.113,bridge,.985,.042,.576,.012);
-  for (let i=-4;i<=4;i++) box(WHITE,i*.112,1.045,bridge,.013,.13,.52);
+  trim.pane(.88,0,1.043,bridge,.66,.11,.51);
+  casing(WHITE,1.113,bridge,.72,.042,.576,.012);
+  for (let i=-3;i<=3;i++) box(WHITE,i*.107,1.045,bridge,.013,.13,.52);
   for(const s of sides) {
-    box(WHITE,s*.458,1.046,bridge,.02,.13,.018);
+    box(WHITE,s*.414,1.026,bridge+.278,.164,.072,.012);
+    box(WHITE,s*.49,1.026,bridge+.14,.012,.072,.29);
+    box(0x596867,s*.412,.993,bridge,.15,.006,.5);
+    for (const dz of [-.27,-.12]) rod(ALLOY,.004,[s*.49,.99,bridge+dz],[s*.49,1.06,bridge+dz]);
+    rod(ALLOY,.004,[s*.49,1.06,bridge-.27],[s*.49,1.06,bridge]);
+    rod(ALLOY,.004,[s*.34,1.06,bridge-.27],[s*.49,1.06,bridge-.27]);
     ball(s<0 ? 0x33df9b : 0xff492d,s*.483,1.06,bridge+.23,.021,.022,.021);
     if (!service) {
       ball(ORANGE,s*.451,.594,bridge-.12,.071,.066,.212);
@@ -422,8 +472,10 @@ function ship(body, trim, load, asset, accent, service) {
         box(WHITE,s*.515,.599,bridge+dz,.008,.034,.02);
       }
     }
-    cylinder(WHITE,s*.26,1.21,bridge,.035,.16,.035);
-    ball(WHITE,s*.26,1.305,bridge,.079,.079,.079);
+    // One satellite dome to port and a second radar scanner to starboard.
+    cylinder(WHITE,s*.24,1.2,bridge,.03,.14,.03);
+    if (s>0) ball(WHITE,s*.24,1.29,bridge,.07,.07,.07);
+    else box(WHITE,s*.24,1.28,bridge,.23,.026,.036,0,-.42);
     cylinder(BLACK,s*.18,.431,1.91,.051,.102,.051);
     cylinder(ALLOY,s*.18,.49,1.91,.061,.021,.061);
   }
@@ -433,14 +485,14 @@ function ship(body, trim, load, asset, accent, service) {
   rod(ALLOY,.007,[.2,1.49,bridge],[0,1.18,bridge]);
   ball(ORANGE,0,1.676,bridge,.03,.03,.03);
   for (const s of sides) {
-    rod(BLACK,.003,[0,1.612,bridge],[s*.36,1.134,bridge-.218]);
-    rod(ALLOY,.006,[s*.395,1.134,bridge+.07],[s*.395,1.389,bridge+.07]);
+    rod(BLACK,.003,[0,1.612,bridge],[s*.33,1.134,bridge-.218]);
+    rod(ALLOY,.006,[s*.33,1.134,bridge+.07],[s*.33,1.389,bridge+.07]);
     box(BLACK,s*.197,1.137,bridge+.216,.258,.008,.061);
     // Ventilators and grilles either side of the mast.
     box(0x4a585e,s*.196,1.144,bridge-.165,.193,.02,.147);
     box(ALLOY,s*.196,1.161,bridge-.165,.18,.019,.132);
     for(let j=-2;j<=2;j++) box(BLACK,s*.196,1.172,bridge-.165+j*.022,.139,.005,.01);
-    box(ALLOY,s*.321,1.141,bridge+.112,.092,.016,.069);
+    box(ALLOY,s*.3,1.141,bridge+.112,.092,.016,.069);
   }
   box(WHITE,0,1.374,bridge+.044,.289,.029,.047,0,.32);
   const stack = cargo ? -2.09 : service ? -.235 : -.18;
@@ -459,10 +511,10 @@ function ship(body, trim, load, asset, accent, service) {
     for (const s of sides) {
       // Bridge wing overhang braces and the narrow roof guardrail.
       for (const dz of [-.188,.188]) rod(WHITE,.01,[s*.359,.785,bridge+dz],[s*.464,.921,bridge+dz]);
-      for (const dz of [-.25,0,.25]) rod(ALLOY,.004,[s*.46,1.13,bridge+dz],[s*.46,1.195,bridge+dz]);
-      rod(WHITE,.005,[s*.46,1.195,bridge-.25],[s*.46,1.195,bridge+.25]);
-      rod(WHITE,.005,[-.46,1.195,bridge+s*.25],[.46,1.195,bridge+s*.25]);
-      for (const x of [-.22,0,.22]) rod(ALLOY,.004,[x,1.13,bridge+s*.25],[x,1.195,bridge+s*.25]);
+      for (const dz of [-.25,0,.25]) rod(ALLOY,.004,[s*.34,1.13,bridge+dz],[s*.34,1.195,bridge+dz]);
+      rod(WHITE,.005,[s*.34,1.195,bridge-.25],[s*.34,1.195,bridge+.25]);
+      rod(WHITE,.005,[-.34,1.195,bridge+s*.25],[.34,1.195,bridge+s*.25]);
+      for (const x of [-.17,0,.17]) rod(ALLOY,.004,[x,1.13,bridge+s*.25],[x,1.195,bridge+s*.25]);
     }
   }
   for (const s of sides) {
@@ -619,7 +671,11 @@ function ship(body, trim, load, asset, accent, service) {
     box(ALLOY,0,.69,-1.13,.861,.044,1.47);
     box(WHITE,0,.782,-1.03,.659,.16,1.02);
     box(WHITE,0,.47,1.24,.653,.18,.672);
+    // Glazed forward lounge under a flat roof.
+    box(ALLOY,0,.567,1.24,.69,.014,.71);
+    for(let i=-2;i<=2;i++) trim.pane(i%2 ? .3 : .55,i*.115,.48,1.577,.085,.07,.012);
     for(const s of sides) {
+      for(let j=0;j<5;j++) trim.pane(j%2 ? .5 : .12,s*.327,.48,.99+j*.125,.012,.07,.085);
       for(let j=0;j<9;j++) trim.pane((j+s)%4 ? .62 : .09,s*.398,.56,-1.7+j*.144,.012,.087,.095);
       for(let j=0;j<6;j++) trim.pane(j%3 ? .46 : 0,s*.331,.79,-1.418+j*.15,.012,.079,.1);
       ball(ORANGE,s*.19,.92,-1.03,.108,.073,.347);
@@ -837,15 +893,19 @@ function workingVessel(asset,type) {
     const deck=new THREE.Group();
     deck.position.y=hull.userData.deckHeight;
     hull.add(deck);
-    fitWorkDeck(deck,support);
+    fitWorkDeck(deck,support,hull.userData.night);
     hull.scale.setScalar(.62);
+  }
+  // Running lights and deck lamps come on with the hull's own night level.
+  if(hull.userData.lamps?.length){
+    hull.add(glowQuads(hull.userData.lamps.map(([x,y,z,r,g,b,radius])=>[x,y,z,radius*1.7,r,g,b]),hull.userData.night));
   }
   hull.rotation.y=-halfPi;
   group.traverse(o=>{o.userData.assetId=asset.id;});
   return group;
 }
 
-function fitWorkDeck(deck,support){
+function fitWorkDeck(deck,support,night={value:0}){
   const {box,rod,cylinder,ball,finish}=batch(deck,support?'Cargo hoist':'Survey gantry');
   const yellow=0xe8ac29;
   box(0x495459,-3.3,.014,0,1.19,.028,support ? .64:.76);
@@ -887,7 +947,13 @@ function fitWorkDeck(deck,support){
     rod(BLACK,.013,[-3.894,.989,0],[-3.894,.422,0]);
     ball(ORANGE,-3.894,.357,0,.083,.102,.083);
   }
-  finish();
+  // The gear stands in the pool of the after deck floodlights.
+  finish().material.onBeforeCompile=shader=>{
+    shader.uniforms.night=night;
+    shader.fragmentShader='uniform float night;\n'+shader.fragmentShader.replace('#include <emissivemap_fragment>',`
+      #include <emissivemap_fragment>
+      totalEmissiveRadiance += night*.5*diffuseColor.rgb*vec3(1.5,1.02,.58);`);
+  };
 }
 
 export function detailedModel(asset) {

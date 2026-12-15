@@ -95,3 +95,40 @@ test('the rescue foredeck has a low swept windscreen and shorter profile',()=>{
   assert.ok(rescue.length < research.length*.93);
   assert.ok(rescue.roughness < research.roughness);
 });
+
+test('merchant and service hulls end in a raked bow bulwark and keep their length',()=>{
+  for(const [id,kind,tip,length] of [['R-CARGO-01','transport',2.64,5.045],['R-LOG-01','logistics',2.64,5.045],
+    ['R-SURF-04','ship',2.64,5.045],['R-SURF-03','ship',2.79,5.19]]){
+    const group=detailedModel({id,kind,side:'red'});
+    const {position}=group.getObjectByName('paint').geometry.attributes;
+    const bounds=new THREE.Box3().setFromBufferAttribute(position);
+    // The stem leans seven hundredths past the deck. The waterline stays at zero.
+    assert.ok(Math.abs(bounds.max.z-tip-.07)<.01);
+    assert.ok(Math.abs(bounds.max.z-bounds.min.z-length)/length<.03);
+    assert.ok(bounds.min.y<-.2 && bounds.min.y>-.23);
+    let crest=0, low=1;
+    for(let i=0;i<position.count;i++){
+      if(position.getZ(i)<=tip+.005)continue;
+      crest=Math.max(crest,position.getY(i));
+      low=Math.min(low,position.getY(i));
+    }
+    // Only the bulwark stands forward of the deck, from the sheer to its capping rail.
+    assert.ok(crest>.5 && crest<.54 && low>.37);
+  }
+});
+
+test('cargo wheelhouses stand inboard of open bridge wings that carry the side lights',()=>{
+  for(const [id,kind] of [['R-CARGO-01','transport'],['R-LOG-01','logistics'],['N-FREIGHT-01','transport']]){
+    const group=detailedModel({id,kind,side:id[0]==='N' ? 'neutral' : 'red'});
+    const glass=group.getObjectByName('glazing').geometry.attributes.position;
+    const paint=group.getObjectByName('paint').geometry.attributes.position;
+    let glazed=0, wing=0;
+    for(let i=0;i<glass.count;i++)if(glass.getY(i)>.99 && glass.getZ(i)<-1.2)glazed=Math.max(glazed,Math.abs(glass.getX(i)));
+    for(let i=0;i<paint.count;i++){
+      const y=paint.getY(i), z=paint.getZ(i);
+      if(y>.98 && y<1.07 && z<-1.2 && z>-1.9)wing=Math.max(wing,Math.abs(paint.getX(i)));
+    }
+    assert.ok(glazed>.3 && glazed<.34);
+    assert.ok(wing>.48 && wing<.51);
+  }
+});
