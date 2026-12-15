@@ -58,4 +58,14 @@ for (const file of files) {
     `Scripted analyst ${result.score}/100 (${result.band}); ${answered} of ${world.pirs.length} answered in time, ` +
     `${game.log.shots.length} exposures, ${game.log.orders.length} orders (low-observable sorties: ${sorties(world, game) || 'none'}), ${result.aircraft.lost} aircraft lost; idle watch ${idle.score}/100.` +
     (notes.length ? ` Notes: ${notes.join('; ')}` : ''));
+  // The subjects under way. While the switch is off the watch above was played at the named sites; play it
+  // again as it will be played when the sensor side is built, so the search problem is checked on every release.
+  if (world.pirs.some(p => p.moving)) {
+    const on = world.meta.moving_targets ? {result, hunt: playWatch(world).hunt} : playWatch({...world, meta: {...world.meta, moving_targets: true}});
+    assert(on.result.score >= 55, `against the moving subjects the scripted analyst scored only ${on.result.score}`);
+    for (const f of (on.game || game).log.fixes) assert(f.clear || Number.isFinite(f.lat) && Number.isFinite(f.lon), 'every fix has a position');
+    console.log(`  Subjects under way (${world.meta.moving_targets ? 'live' : 'switch off in this build; played here with it on'}): the analyst scores ${on.result.score}/100. ` +
+      on.hunt.map(h => `${h.pir} ${h.key}: ${h.found ? `found on ${h.found} look${h.found === 1 ? '' : 's'}, first ${((h.firstFound - world.pirs.find(p => p.id === h.pir).issued) / 3600).toFixed(1)} h after issue` : h.missed ? 'never found' : 'no sensor had a look'}` +
+        `${h.missed ? `, ${h.missed} look${h.missed === 1 ? '' : 's'} found nothing` : ''}`).join('; ') + '.');
+  }
 }

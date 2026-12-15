@@ -15,6 +15,7 @@ import copy
 import hashlib
 
 from . import doctrine
+from . import tracks
 from . import weather as wxm
 from .engine import Engine
 from .scenario import load_scenario, prepare_exercise
@@ -201,6 +202,10 @@ def _requirement(seed, p: dict, twist: dict | None, drawn: bool, sectors: dict) 
         "variant": variant, "reading": READING[variant], "truth": (twist or p)["truth"],
         "truth_label": (twist or {}).get("label", ""), "finding": eo.get("finding", ""),
         "deceived_finding": (cards.get("EO_deceived") or {}).get("finding", ""),
+        # a subject under way: the locating reports the analyst is given and, hidden, its true track (tracks.py)
+        **tracks.compile_requirement(seed, key, variant, p["id"], (issued_turn - 1) * PERIOD + offset,
+                                     {"lat": site["lat"], "lon": site["lon"]},
+                                     [{"lat": s["lat"], "lon": s["lon"]} for k, s in SITES.items() if k != key]),
     }
 
 
@@ -329,6 +334,9 @@ def build_scenario(seed: int = 42, load: str = "standard") -> dict:
             "repair_hours": int(meta.get("repair_turns", 2)) * 6, "sat_disable_hours": int(meta.get("sat_disable_turns", 2)) * 6,
             "red_budget": int(meta.get("red_budget_per_turn", 3)), "res_tiers": dict(meta.get("res_tiers", {})),
             "commercial_latency_hours": 6, "weather_pattern": wx["pattern_name"],
+            # whether the watch is played against the moving subjects' estimates (tracks.LIVE) or, as before,
+            # against each requirement's named site
+            "moving_targets": bool(tracks.LIVE),
             "requirement_draw": {"starters": [p["key"] for p in pirs if not p["injected"]],
                                  "injected": [p["key"] for p in pirs if p["injected"]],
                                  "variants": {p["id"]: p["variant"] for p in pirs}},
