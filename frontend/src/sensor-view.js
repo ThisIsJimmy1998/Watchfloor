@@ -1,20 +1,43 @@
-// The sensor's picture of a target: the hidden scene rendered from where the collector really is,
-// under the sun and cloud of that moment, at the sharpness its sensor delivers from that range.
-// A camera looks along its line of sight; an imaging radar maps the ground in range and
-// cross-range, so its picture is a plan view lit from the radar's direction. Dazzle, jamming and
+// The sensor's picture: one continuous world seen from where the collector really is, under the sun and
+// cloud of that moment, at the sharpness its sensor delivers from that range.
+//
+// The world is the sea and the country of the map (world-ground.js) with every requirement's target scene
+// standing in it at its own latitude and longitude. The picture is of whatever point the sensor is aimed at:
+// open sea, a coast, or a target. A camera looks along its line of sight; an imaging radar maps the ground in
+// range and cross-range, so its picture is a plan view lit from the radar's direction. Dazzle, jamming and
 // cloud are in the picture, not in a dice roll.
+//
+// A view is described by
+//   at            {lat, lon} the point of the ground at the centre of the sensor's field
+//   mode, orbital, azimuth, elevation, slantKm, gsd      the look at that point (sensor-aim.js, the rules)
+//   extent, zoom  the camera: a 4:3 frame `extent` metres wide, magnified `zoom` times
+//   scenes        [{pir, ccd}] the requirements of the exercise and which face each shows this sensor now
+//   dazzle, jam, dark, flare ({lat, lon} where a dazzling laser sits in the picture)
+//   cover         optional: one share of sky covered for the whole picture, in place of the theatre's weather (tests, tools)
 import * as THREE from 'three';
 import {buildTargetScene} from './target-scenes.js';
 import {setMode, setLook} from './target-models.js';
-import {sunLocal} from './geo.js';
+import {sunLocal, km} from './geo.js';
 import {isRadar} from './sensors.js';
+import {cloudFraction} from './weather-field.js';
+import {frameFor, toLocal, METRES_PER_DEGREE} from './world-frame.js';
+import {createWorldGround} from './world-ground.js';
 
-const CLOUD_ALT = 1700, TILE = 512, CLOUD_SCALE = 1 / 5200;
+const CLOUD_ALT = 1700, TILE = 512;
+// the cloud tile at three sizes, each turned: [metres across, cos and sin of its turn, share]
+const CLOUD_LAYERS = [[5200, 1, 0, .46], [8300, .819, .574, .3], [37000, .423, -.906, .24]];
+const NEIGHBOUR_KM = 70;                 // scenes this near the aim stand in the picture
+const KEEP = 5;                          // built scenes kept when they are out of the neighbourhood
+const SHADOWS_TO = 3600, SHADOWS_FADE = 2400;   // metres of ground across which cast shadows are still worth a shadow map
+const COVER_STEP = 16000, COVER_NODES = 12, COVER_SECONDS = 120;
 const RAD = Math.PI / 180;
 const unit = v => Math.max(0, Math.min(1, v));
 
-// One tile of cloud structure and its sorted values: the threshold that leaves a given share of
-// the sky covered is read straight off the distribution.
+// Cloud structure: one tile of fine cumulus, five kilometres across. Over a site that was all a picture ever
+// saw of it; a swath tens of kilometres wide would show it repeating. So the tile is laid at three sizes, each
+// turned from the last and none a multiple of another: cumulus, clumps of cumulus, and banks with clear lanes
+// between. No two patches of sky are then the same patch. The threshold that leaves a given share of the sky
+// covered is read off the distribution of the three together.
 let cloudTile;
 function clouds() {
   if (cloudTile) return cloudTile;
@@ -34,27 +57,44 @@ function clouds() {
   for (const v of field) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
   const data = new Uint8Array(TILE * TILE);
   for (let i = 0; i < field.length; i++) { field[i] = (field[i] - lo) / (hi - lo); data[i] = Math.round(field[i] * 255); }
-  const sorted = Float32Array.from(field).sort();
+  // the sizes are unrelated at any one place: pair each value with others from far across the tile
+  const sorted = new Float32Array(field.length), W = CLOUD_LAYERS.map(l => l[3]);
+  for (let i = 0; i < field.length; i++) sorted[i] = W[0] * field[i] + W[1] * field[(i * 7919 + 104729) % field.length] + W[2] * field[(i * 15485863 + 49979687) % field.length];
+  sorted.sort();
   const texture = new THREE.DataTexture(data, TILE, TILE, THREE.RedFormat);
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping; texture.magFilter = texture.minFilter = THREE.LinearFilter; texture.needsUpdate = true;
-  const sample = (u, v) => {
+  const read = (u, v) => {
     const x = ((u % 1) + 1) % 1 * TILE, y = ((v % 1) + 1) % 1 * TILE, i = Math.floor(x) % TILE, j = Math.floor(y) % TILE, a = x - Math.floor(x), b = y - Math.floor(y);
     const at = (p, q) => field[(q % TILE) * TILE + (p % TILE)];
     return (1 - b) * ((1 - a) * at(i, j) + a * at(i + 1, j)) + b * ((1 - a) * at(i, j + 1) + a * at(i + 1, j + 1));
   };
-  return cloudTile = {texture, sample, threshold: cover => sorted[Math.min(sorted.length - 1, Math.floor((1 - unit(cover)) * sorted.length))] ?? 2};
+  const threshold = cover => cover < .012 ? 2 : sorted[Math.min(sorted.length - 1, Math.floor((1 - unit(cover)) * sorted.length))] ?? 2;
+  // the same threshold for the shader, by cover
+  const steps = 256, lut = new Uint16Array(steps);
+  for (let i = 0; i < steps; i++) lut[i] = THREE.DataUtils.toHalfFloat(threshold(i / (steps - 1)));
+  const quantile = new THREE.DataTexture(lut, steps, 1, THREE.RedFormat, THREE.HalfFloatType);
+  quantile.magFilter = quantile.minFilter = THREE.LinearFilter; quantile.wrapS = quantile.wrapT = THREE.ClampToEdgeWrapping; quantile.needsUpdate = true;
+  // cloud at a point of the frame: x east, z south in metres, with the drift of the moment
+  const sample = (x, z, d) => CLOUD_LAYERS.reduce((sum, [size, c, sn, share], i) => sum + share * read((c * x + sn * z) / size + d[i][0], (-sn * x + c * z) / size + d[i][1]), 0);
+  return cloudTile = {texture, quantile, sample, threshold};
 }
 
 const cloudVertex = `varying vec3 world; void main(){ vec4 w = modelMatrix * vec4(position,1.); world = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
 const cloudFragment = `
-uniform sampler2D tile; uniform vec2 drift; uniform vec2 shift; uniform float threshold; uniform float scale; uniform vec3 tint; uniform float strength; uniform vec2 sun;
+uniform sampler2D tile, quantile, cover; uniform vec4 coverBox; uniform vec2 drift[3], shift, sun; uniform vec3 tint; uniform float strength;
 varying vec3 world;
+float cloud(vec2 p) {
+  return ${CLOUD_LAYERS.map(([size, c, sn, share], i) => `${share.toFixed(2)} * texture2D(tile, vec2(${c.toFixed(4)} * p.x + ${sn.toFixed(4)} * p.y, ${(-sn).toFixed(4)} * p.x + ${c.toFixed(4)} * p.y) / ${size.toFixed(1)} + drift[${i}]).r`).join(' + ')};
+}
 void main(){
-  vec2 uv = (world.xz + shift) * scale + drift;
-  float n = texture2D(tile, uv).r;
+  vec2 p = world.xz + shift;
+  // how much of the sky is covered here, from the weather of the theatre
+  float share = texture2D(cover, clamp((p - coverBox.xy) / coverBox.zw, 0., 1.)).r;
+  if (share < .012) discard;
+  float threshold = texture2D(quantile, vec2(share * ${(255 / 256).toFixed(5)} + ${(.5 / 256).toFixed(5)}, .5)).r, n = cloud(p);
   float a = smoothstep(threshold - .035, threshold + .05, n);
   if (a < .01) discard;
-  float lit = texture2D(tile, uv + sun * .012).r;
+  float lit = cloud(p + sun * 62.);
   float shade = clamp(.78 + 1.7 * (n - lit) + .5 * (n - threshold), .55, 1.08);
   gl_FragColor = vec4(tint * shade, a * strength);
 }`;
@@ -68,15 +108,16 @@ function pose(look) {
   if (look.orbital) return {azimuth: 0, elevation: 90, plan: true, lean: 1 / Math.tan(Math.max(20, look.elevation) * RAD), bearing: look.azimuth};
   return {azimuth: look.azimuth, elevation: Math.max(4, look.elevation), plan: false, lean: 0, bearing: look.azimuth};
 }
-const RANGE = 30, shear = new THREE.Matrix4(), inverse = new THREE.Matrix4();
-function place(camera, extent, look) {
+const RANGE = 30, shear = new THREE.Matrix4(), inverse = new THREE.Matrix4(), HERE = {x: 0, z: 0};
+// Stand the camera for a look at the point `at` of the ground (metres in the picture's frame).
+function place(camera, extent, look, at = HERE) {
   const p = pose(look), a = p.azimuth * RAD, e = p.elevation * RAD, d = extent * RANGE;
   camera.fov = 2 * Math.atan(extent / 2 / (4 / 3) / d) / RAD;
   camera.aspect = 4 / 3; camera.near = d - extent * 6; camera.far = d + extent * 9;
-  camera.position.set(Math.sin(a) * Math.cos(e) * d, Math.sin(e) * d, -Math.cos(a) * Math.cos(e) * d);
+  camera.position.set(at.x + Math.sin(a) * Math.cos(e) * d, Math.sin(e) * d, at.z - Math.cos(a) * Math.cos(e) * d);
   camera.up.set(0, p.plan ? 0 : 1, p.plan ? -1 : 0);
-  camera.lookAt(0, 0, 0);
-  camera.userData.pose = p;
+  camera.lookAt(at.x, 0, at.z);
+  camera.userData.pose = p; camera.userData.at = at;
   camera.updateMatrixWorld();
   project(camera);
 }
@@ -94,7 +135,7 @@ function project(camera) {
 function setCrop(camera, crop) {
   if (!crop) camera.clearViewOffset();
   else {
-    const {zoom, x, y, width, height} = crop, w = Math.min(4, 3 * width / height), h = Math.min(3, 4 * height / width);
+    const {zoom, x = 0, y = 0, width, height} = crop, w = Math.min(4, 3 * width / height), h = Math.min(3, 4 * height / width);
     camera.setViewOffset(4 * zoom, 3 * zoom, 2 * zoom - w * (.5 + x), 1.5 * zoom - h * (.5 + y), w, h);
   }
   project(camera);
@@ -104,12 +145,17 @@ export function groundScale(extent, crop) {
   const w = Math.min(4, 3 * crop.width / crop.height);
   return extent * w / (4 * crop.zoom) / crop.width;
 }
+// The magnification that shows `field` metres of ground across a picture of this shape, and back.
+export function zoomFor(extent, field, size) { return extent * Math.min(4, 3 * size.width / size.height) / (4 * field); }
+export function fieldOf(extent, crop) { return groundScale(extent, crop) * crop.width; }
 
-// The ground point under a screen position of a saved image, for the measuring tool.
-// (u, v) are fractions of the image from its top-left corner.
+// The ground point under a screen position of a saved image, for the measuring tool, in metres east and
+// south of the requirement's target. (u, v) are fractions of the image from its top-left corner. `meta` is
+// the exposure's record: its look, the frame it was taken in and, since the sensor can be steered, the point
+// it was aimed at (`aim`, metres from the target; older records were always aimed at the target).
 export function groundPoint(meta, u, v) {
   const camera = new THREE.PerspectiveCamera();
-  place(camera, meta.extent, meta);
+  place(camera, meta.extent, meta, meta.aim || HERE);
   setCrop(camera, meta.crop);
   const near = new THREE.Vector3(u * 2 - 1, 1 - v * 2, -1).unproject(camera), far = new THREE.Vector3(u * 2 - 1, 1 - v * 2, 1).unproject(camera);
   const k = near.y / (near.y - far.y);
@@ -127,6 +173,24 @@ function noise() {
   return noiseTile = c;
 }
 
+// The share of the sky covered at each node of a fixed lattice of the frame, from the theatre's weather. The
+// lattice does not move with the aim, so the cloud over a place is the same cloud however the sensor came to it.
+function coverField(world, frame, centre, t, fixed) {
+  if (fixed != null) return {key: 'fixed/' + fixed, values: new Float32Array(COVER_NODES * COVER_NODES).fill(fixed), n: COVER_NODES, box: [-1e7, -1e7, 2e7, 2e7], at: () => fixed};
+  const hours = Math.floor(t / COVER_SECONDS) * COVER_SECONDS / 3600, n = COVER_NODES, half = (n - 1) / 2;
+  const i0 = Math.round(centre.x / COVER_STEP - half), j0 = Math.round(centre.z / COVER_STEP - half), values = new Float32Array(n * n);
+  // a frame is small beside the weather: degrees from metres is enough
+  const east = 1 / (METRES_PER_DEGREE * Math.cos(frame.lat * RAD)), north = 1 / METRES_PER_DEGREE;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++)
+    values[j * n + i] = cloudFraction(world.weather, frame.lat - (j0 + j) * COVER_STEP * north, frame.lon + (i0 + i) * COVER_STEP * east, hours);
+  const x0 = i0 * COVER_STEP, z0 = j0 * COVER_STEP;
+  const at = (x, z) => {
+    const u = Math.max(0, Math.min(n - 1.0001, (x - x0) / COVER_STEP)), v = Math.max(0, Math.min(n - 1.0001, (z - z0) / COVER_STEP)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, o = j * n + i;
+    return (1 - b) * ((1 - a) * values[o] + a * values[o + 1]) + b * ((1 - a) * values[o + n] + a * values[o + n + 1]);
+  };
+  return {key: [frame.id, i0, j0, hours].join('/'), values, n, box: [x0 - COVER_STEP / 2, z0 - COVER_STEP / 2, n * COVER_STEP, n * COVER_STEP], at};
+}
+
 export function createSensorView(world) {
   const renderer = new THREE.WebGLRenderer({antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance'});
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -136,131 +200,210 @@ export function createSensorView(world) {
   sun.castShadow = true; sun.shadow.mapSize.setScalar(2048); sun.shadow.bias = -.0004; sun.shadow.normalBias = .6;
   scene.add(sun, sun.target, sky);
   const tile = clouds();
+  const coverData = new Uint8Array(COVER_NODES * COVER_NODES), coverMap = new THREE.DataTexture(coverData, COVER_NODES, COVER_NODES, THREE.RedFormat);
+  coverMap.magFilter = coverMap.minFilter = THREE.LinearFilter; coverMap.wrapS = coverMap.wrapT = THREE.ClampToEdgeWrapping;
+  const coverBox = new THREE.Vector4(0, 0, 1, 1);
   const layer = (y, order) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-      uniforms: {tile: {value: tile.texture}, drift: {value: new THREE.Vector2()}, shift: {value: new THREE.Vector2()}, threshold: {value: 2},
-        scale: {value: CLOUD_SCALE}, tint: {value: new THREE.Color(1, 1, 1)}, strength: {value: 1}, sun: {value: new THREE.Vector2()}},
+      uniforms: {tile: {value: tile.texture}, quantile: {value: tile.quantile}, cover: {value: coverMap}, coverBox: {value: coverBox}, drift: {value: CLOUD_LAYERS.map(() => new THREE.Vector2())},
+        shift: {value: new THREE.Vector2()}, tint: {value: new THREE.Color(1, 1, 1)}, strength: {value: 1}, sun: {value: new THREE.Vector2()}},
       vertexShader: cloudVertex, fragmentShader: cloudFragment, transparent: true, depthWrite: false}));
     m.position.y = y; m.renderOrder = order; m.frustumCulled = false; scene.add(m);
     return m;
   };
   const shadow = layer(6, 8), deck = layer(CLOUD_ALT, 10);
+  const ground = createWorldGround();
+  // drawn after everything that stands on them, so that what is hidden under a hull or a quay is never shaded
+  ground.land.renderOrder = 1; ground.sea.renderOrder = 1.5;
+  scene.add(ground.sea, ground.land);
   const built = new Map();
-  let current = null, out = null, small = null;
+  let out = null, mid = null, frame = null, sky_ = null, stamp = 0;
   const epoch = Date.parse(world.epoch);
 
-  function target(pir, ccd) {
-    const key = pir.id + (ccd ? '/ccd' : '');
-    if (!built.has(key)) { const t = buildTargetScene(pir, ccd); t.group.visible = false; scene.add(t.group); built.set(key, t); }
-    const next = built.get(key);
-    if (current !== next) { if (current) current.group.visible = false; next.group.visible = true; current = next; }
-    return next;
+  // ---- the scenes standing in the world
+  const keyOf = (pir, ccd) => pir.id + (ccd ? '/ccd' : '');
+  function stand(pir, ccd) {
+    const key = keyOf(pir, ccd);
+    let entry = built.get(key);
+    if (!entry) {
+      const scn = buildTargetScene(pir, ccd);
+      // the world has one sea: the scene keeps its chart and gives up its own sheet of water
+      scn.group.traverse(o => { if (o.userData.sea) o.visible = false; });
+      scn.group.visible = false; scene.add(scn.group);
+      built.set(key, entry = {key, pir, ccd, scn, used: 0});
+    }
+    entry.used = ++stamp;
+    return entry;
   }
-  // Drift of the fine cloud structure with the wind at cloud level, in tile units.
-  function drift(pir, t) {
-    const f = world.weather.flow, cos = Math.cos(pir.lat * RAD);
-    const east = f.u * 111200 * cos / 3600, north = f.v * 111200 / 3600;          // metres a second
-    return {x: -east * t * CLOUD_SCALE, y: north * t * CLOUD_SCALE};
+  function retire() {
+    if (built.size <= KEEP) return;
+    for (const entry of [...built.values()].filter(e => !e.scn.group.visible).sort((a, b) => a.used - b.used).slice(0, built.size - KEEP)) {
+      scene.remove(entry.scn.group); entry.scn.dispose(); built.delete(entry.key);
+    }
   }
-  function light(pir, look, t) {
-    const radar = isRadar(look.mode), extent = current.extent;
+  // Build ahead of need: a scene takes a moment to lay out, better spent before the sensor arrives than as it does.
+  function prepare(list) { for (const {pir, ccd} of list) stand(pir, !!ccd); }
+
+  // Put the world together for a view: its frame, the scenes near the aim, and where the aim is in that frame.
+  function compose(view, t) {
+    frame = frameFor(world, view.at);
+    const aim = toLocal(frame, view.at), shown = [];
+    for (const entry of built.values()) entry.scn.group.visible = false;
+    for (const {pir, ccd} of view.scenes || []) {
+      if (km(pir, view.at) > NEIGHBOUR_KM) continue;
+      const entry = stand(pir, !!ccd), at = toLocal(frame, pir);
+      const g = entry.scn.group;
+      if (g.position.x !== at.x || g.position.z !== at.z) { g.position.set(at.x, 0, at.z); g.updateMatrixWorld(true); }
+      g.visible = true;
+      entry.scn.animate(t);
+      shown.push({key: pir.id, x: at.x, z: at.z, ground: entry.scn.group.userData.ground, entry, distance: Math.hypot(at.x - aim.x, at.z - aim.z)});
+    }
+    shown.sort((a, b) => a.distance - b.distance);
+    retire();
+    return {aim, shown};
+  }
+  // Where the picture falls on the ground: the middle and the reach of the camera's view, for everything that
+  // has to cover it (the sea, the country, the cloud, the shadow map).
+  const corner = new THREE.Vector3(), reach = new THREE.Vector3();
+  function footprint(aim, fallback) {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity, n = 0;
+    for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]]) {
+      corner.set(u, v, -1).unproject(camera); reach.set(u, v, 1).unproject(camera);
+      const k = corner.y / (corner.y - reach.y);
+      if (!(k > 0 && k < 1.5)) continue;                                  // a look above the horizon: no ground there
+      const x = corner.x + (reach.x - corner.x) * k, z = corner.z + (reach.z - corner.z) * k;
+      x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); n++;
+    }
+    if (n < 5) return {x: aim.x, z: aim.z, radius: fallback, whole: false};
+    return {x: (x0 + x1) / 2, z: (z0 + z1) / 2, radius: Math.hypot(x1 - x0, z1 - z0) / 2, whole: true};
+  }
+  // Drift of the cloud with the wind at cloud level, as offsets into the tile at each of its sizes.
+  function drift(t) {
+    const f = world.weather.flow, cos = Math.cos(frame.lat * RAD), wrap = v => ((v % 1) + 1) % 1;
+    const x = -f.u * METRES_PER_DEGREE * cos / 3600 * t, z = f.v * METRES_PER_DEGREE / 3600 * t;        // metres the pattern has moved
+    return CLOUD_LAYERS.map(([size, c, sn]) => [wrap((c * x + sn * z) / size), wrap((-sn * x + c * z) / size)]);
+  }
+  function light(view, t) {
+    const radar = isRadar(view.mode);
     let dir, intensity, ambient, shadows = true;
     if (radar) {
       // the radar is the illumination: shadows fall away from it, longer at a low grazing angle
-      const a = look.azimuth * RAD, e = Math.max(9, Math.min(60, look.elevation)) * RAD;
+      const a = view.azimuth * RAD, e = Math.max(9, Math.min(60, view.elevation)) * RAD;
       dir = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
       intensity = 3.4; ambient = .06;
-    } else if (look.mode === 'IR') {
+    } else if (view.mode === 'IR') {
       dir = new THREE.Vector3(.2, 1, .1).normalize(); intensity = .7; ambient = 2.1; shadows = false;
     } else {
-      const s = sunLocal(pir.lat, pir.lon, epoch + t * 1000), up = unit((s.y + .02) / .22);
+      const s = sunLocal(view.at.lat, view.at.lon, epoch + t * 1000), up = unit((s.y + .02) / .22);
       dir = new THREE.Vector3(s.x, Math.max(.05, s.y), s.z).normalize();
       intensity = 3.3 * up; ambient = .12 + 1.15 * up;
       sun.color.setHex(0xfff2dc).lerp(new THREE.Color(0xffa45c), .8 * (1 - unit(s.y / .35)));
     }
-    if (look.mode !== 'EO') sun.color.setHex(0xffffff);
-    sun.position.copy(dir).multiplyScalar(extent * 3); sun.target.position.set(0, 0, 0);
+    if (view.mode !== 'EO') sun.color.setHex(0xffffff);
     sun.intensity = intensity; sun.castShadow = shadows;
-    sky.intensity = ambient; sky.color.setHex(look.mode === 'EO' ? 0xcfe4ff : 0xffffff); sky.groundColor.setHex(look.mode === 'EO' ? 0x39525c : 0x888888);
+    sky.intensity = ambient; sky.color.setHex(view.mode === 'EO' ? 0xcfe4ff : 0xffffff); sky.groundColor.setHex(view.mode === 'EO' ? 0x39525c : 0x888888);
     return dir;
   }
-  // Fit the shadow map to the ground the crop shows, so a shadow is as sharp as the picture: the whole site
+  // Fit the shadow map to the ground the picture shows, so a shadow is as sharp as the picture: a whole site
   // in 2048 texels is 0.7 m a texel at best, coarser than a wing, and a depth bias scaled to the whole site
-  // swallows the shadow of anything lower than a few metres.
-  const corner = new THREE.Vector3(), reach = new THREE.Vector3();
-  function fitShadow(extent, dir) {
-    let cx = 0, cz = 0, n = 0, radius = 0; const pts = [];
-    for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]]) {
-      corner.set(u, v, -1).unproject(camera); reach.set(u, v, 1).unproject(camera);
-      const k = corner.y / (corner.y - reach.y);
-      if (!(k > 0 && k < 1)) continue;                                  // a look above the horizon: no ground there
-      const x = corner.x + (reach.x - corner.x) * k, z = corner.z + (reach.z - corner.z) * k; pts.push([x, z]); cx += x; cz += z; n++;
-    }
-    if (n < 5) { cx = cz = 0; radius = extent * .62; } else { cx /= n; cz /= n; for (const [x, z] of pts) radius = Math.max(radius, Math.hypot(x - cx, z - cz)); }
-    radius = Math.min(extent * .62, radius + 60 / Math.max(.2, dir.y));  // room for what stands tall just outside the frame to cast in
-    const d = extent * 3, cam = sun.shadow.camera, texel = 2 * radius / sun.shadow.mapSize.x;
-    sun.position.set(cx, 0, cz).addScaledVector(dir, d); sun.target.position.set(cx, 0, cz); sun.target.updateMatrixWorld();
+  // swallows the shadow of anything lower than a few metres. Across a wide swath nothing that casts a shadow
+  // is as large as a pixel, and the map is not drawn at all.
+  function fitShadow(spot, dir) {
+    if (!sun.castShadow) return;
+    const radius = spot.radius + 60 / Math.max(.2, dir.y);                 // room for what stands tall just outside the frame to cast in
+    if (!spot.whole || radius > SHADOWS_TO) { sun.castShadow = false; return; }
+    const d = radius * 4 + 2000, cam = sun.shadow.camera, texel = 2 * radius / sun.shadow.mapSize.x;
+    sun.position.set(spot.x, 0, spot.z).addScaledVector(dir, d); sun.target.position.set(spot.x, 0, spot.z); sun.target.updateMatrixWorld();
     Object.assign(cam, {left: -radius, right: radius, top: radius, bottom: -radius, near: d - radius * 1.5 - 200, far: d + radius * 1.5 + 200}); cam.updateProjectionMatrix();
     sun.shadow.bias = -Math.max(.05, texel * 1.5) / (cam.far - cam.near); sun.shadow.normalBias = Math.min(.6, texel * 2);
+    sun.shadow.intensity = 1 - unit((radius - SHADOWS_FADE) / (SHADOWS_TO - SHADOWS_FADE));     // they fade in as the field narrows; they do not pop
   }
-  function weather(pir, look, t, dir) {
-    const cover = isRadar(look.mode) ? 0 : look.cloud ?? 0, d = drift(pir, t), size = current.extent * 14;
-    const threshold = cover < .012 ? 2 : tile.threshold(cover);
-    for (const m of [deck, shadow]) {
-      m.visible = cover >= .012; m.scale.set(size, 1, size);
-      m.material.uniforms.threshold.value = threshold; m.material.uniforms.drift.value.set(d.x, d.y);
+  function weather(view, t, dir, spot) {
+    const radar = isRadar(view.mode), d = drift(t), size = spot.radius * 2.4 + 2 * CLOUD_ALT / Math.tan(20 * RAD) + 4000;
+    const field = coverField(world, frame, spot, t, view.cover);
+    if (!sky_ || sky_.key !== field.key) {
+      for (let i = 0; i < field.values.length; i++) coverData[i] = Math.round(255 * unit(field.values[i]));
+      coverMap.needsUpdate = true; coverBox.fromArray(field.box);
     }
-    const night = look.mode === 'EO' ? unit((dir.y - .05) / .2) : 1;
-    deck.material.uniforms.tint.value.setScalar(look.mode === 'IR' ? .2 : .25 + .75 * night);
+    sky_ = field;
+    const any = !radar && field.values.some(v => v >= .012);
+    for (const m of [deck, shadow]) {
+      m.visible = any; m.scale.set(size, 1, size); m.position.x = spot.x; m.position.z = spot.z;
+      m.material.uniforms.drift.value.forEach((v, i) => v.fromArray(d[i]));
+    }
+    const night = view.mode === 'EO' ? unit((dir.y - .05) / .2) : 1;
+    deck.material.uniforms.tint.value.setScalar(view.mode === 'IR' ? .2 : .25 + .75 * night);
     deck.material.uniforms.sun.value.set(dir.x, dir.z);
     shadow.material.uniforms.tint.value.setScalar(0);
-    shadow.material.uniforms.strength.value = look.mode === 'EO' ? .42 * night : 0;
+    shadow.material.uniforms.strength.value = view.mode === 'EO' ? .42 * night : 0;
     shadow.material.uniforms.shift.value.set(dir.x / dir.y * CLOUD_ALT, dir.z / dir.y * CLOUD_ALT);
-    shadow.visible &&= look.mode === 'EO';
-    return {threshold, d};
+    shadow.visible &&= view.mode === 'EO';
+    return {field, d};
+  }
+  // Stand the camera and everything that follows the camera. Returns what the grade and the hidden rating need.
+  function aimAt(view, t, crop) {
+    const {aim, shown} = compose(view, t);
+    setMode(view.mode === 'ISAR' ? 'SAR' : view.mode);
+    // the water works out its own glint: tell it where the collector really is, which the plan camera does not show
+    setLook(view.azimuth, view.orbital ? Math.max(20, view.elevation) : Math.max(4, view.elevation),
+      (view.slantKm ?? (view.orbital ? 600 : 12 / Math.sin(Math.max(4, view.elevation) * RAD))) * 1000, aim);
+    place(camera, view.extent, view, aim);
+    setCrop(camera, crop);
+    const spot = footprint(aim, view.extent);
+    // the far ground of a shallow look can lie beyond the planes a frame of this size was given
+    if (!camera.userData.pose.plan) { camera.far = Math.max(camera.far, view.extent * RANGE + spot.radius * 2.2); setCrop(camera, crop); }
+    ground.update({frame, aim, footprint: {x: spot.x, z: spot.z, size: spot.radius * 2.6 + 2000}, scenes: shown, t});
+    const dir = light(view, t);
+    fitShadow(spot, dir);
+    return {aim, shown, spot, dir, sky: weather(view, t, dir, spot)};
   }
 
-  // Render the live picture for this crop of the frame. Returns a canvas the size asked for.
-  function frame(pir, look, t, crop) {
-    const width = Math.max(64, Math.round(crop.width)), height = Math.max(64, Math.round(crop.height));
-    const scn = target(pir, look.ccd);
-    setMode(look.mode === 'ISAR' ? 'SAR' : look.mode);
-    // the water works out its own glint: tell it where the collector really is, which the plan camera does not show
-    setLook(look.azimuth, look.orbital ? Math.max(20, look.elevation) : Math.max(4, look.elevation), (look.slantKm ?? (look.orbital ? 600 : 12 / Math.sin(Math.max(4, look.elevation) * RAD))) * 1000);
-    scn.animate(t);
-    place(camera, scn.extent, look);
-    const dir = light(pir, look, t);
-    weather(pir, look, t, dir);
-    const radar = isRadar(look.mode);
-    scene.background = new THREE.Color(radar ? 0x000000 : look.mode === 'IR' ? 0x1d1d1d : 0x7f9bb0);
-    renderer.toneMappingExposure = radar ? 1.5 : look.mode === 'IR' ? .8 : 1.08;   // infrared keeps headroom: warm ground must not crowd out what is hot
-    // render no finer than the sensor resolves, then enlarge: detail past the ground sample distance is not there
-    const metres = groundScale(scn.extent, {...crop, width, height}), k = Math.max(1, look.gsd / metres / (radar ? 1 : 1.15));
+  // Render the picture of a view at watch time t. `size` is {width, height} in pixels; `draft` (0 to 1) renders
+  // fewer pixels for a picture that is on the move. Returns a canvas the size asked for.
+  function draw(view, t, size, {draft = 1} = {}) {
+    const width = Math.max(64, Math.round(size.width)), height = Math.max(64, Math.round(size.height)), crop = {zoom: view.zoom, width, height};
+    const placed = aimAt(view, t, crop);
+    const radar = isRadar(view.mode);
+    scene.background = new THREE.Color(radar ? 0x000000 : view.mode === 'IR' ? 0x1d1d1d : 0x7f9bb0);
+    renderer.toneMappingExposure = radar ? 1.5 : view.mode === 'IR' ? .8 : 1.08;   // infrared keeps headroom: warm ground must not crowd out what is hot
+    // Render no finer than the sensor resolves: detail past the ground sample distance is not there. A camera's
+    // picture is sampled a little finer than its nominal figure, as a real focal plane is.
+    const metres = groundScale(view.extent, crop), k = Math.max(1, view.gsd / metres / (radar ? 1 : 1.15)) / unit(draft || 1);
     const rw = Math.max(48, Math.round(width / k)), rh = Math.max(36, Math.round(height / k));
     renderer.setPixelRatio(1); renderer.setSize(rw, rh, false);
-    setCrop(camera, {...crop, width, height});
-    fitShadow(scn.extent, dir);
     renderer.render(scene, camera);
-    setCrop(camera, null);
     out ??= document.createElement('canvas');
     if (out.width !== width || out.height !== height) { out.width = width; out.height = height; }
     const ctx = out.getContext('2d', {alpha: false});
     ctx.save();
-    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = k > 2.5 ? 'low' : 'high';
-    ctx.filter = radar ? 'grayscale(1) contrast(1.35) brightness(1.1)' : look.mode === 'IR' ? 'grayscale(1) contrast(1.2)' : 'none';
-    ctx.drawImage(renderer.domElement, 0, 0, rw, rh, 0, 0, width, height);
+    ctx.filter = radar ? 'grayscale(1) contrast(1.35) brightness(1.1)' : view.mode === 'IR' ? 'grayscale(1) contrast(1.2)' : 'none';
+    enlarge(ctx, renderer.domElement, rw, rh, width, height, k);
     ctx.filter = 'none';
-    grade(ctx, width, height, look, t, scn, crop, k);
+    grade(ctx, width, height, view, t, placed, crop, k);
     ctx.restore();
+    setCrop(camera, null);
     return out;
   }
+  // Enlarging past the sensor's sampling must not invent a smooth picture that was never collected. Up to about
+  // half as large again a soft resampling is what any viewer does; beyond that each sample is shown as what it
+  // is, a small square of one value, with only its edges softened so the squares do not shimmer as the frame moves.
+  function enlarge(ctx, source, rw, rh, width, height, k) {
+    if (k <= 1.6) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(source, 0, 0, rw, rh, 0, 0, width, height); return; }
+    const whole = Math.max(2, Math.min(8, Math.floor(k)));
+    mid ??= document.createElement('canvas');
+    if (mid.width !== rw * whole || mid.height !== rh * whole) { mid.width = rw * whole; mid.height = rh * whole; }
+    const m = mid.getContext('2d', {alpha: false});
+    m.imageSmoothingEnabled = false; m.drawImage(source, 0, 0, rw, rh, 0, 0, mid.width, mid.height);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(mid, 0, 0, mid.width, mid.height, 0, 0, width, height);
+  }
 
-  function grade(ctx, w, h, look, t, scn, crop, k) {
-    const radar = isRadar(look.mode), tileCanvas = noise();
+  function grade(ctx, w, h, view, t, placed, crop, k) {
+    const radar = isRadar(view.mode), tileCanvas = noise();
     const pattern = ctx.createPattern(tileCanvas, 'repeat'), jitter = Math.floor(t * 9) * 37 % 256;
-    if (!radar && look.mode === 'EO') {
+    if (!radar && view.mode === 'EO') {
       // path radiance: a slanting look through more air is flatter and bluer
-      const haze = .03 + .3 * (1 - Math.sin(Math.max(4, look.elevation) * RAD)) ** 1.5;
+      const haze = .03 + .3 * (1 - Math.sin(Math.max(4, view.elevation) * RAD)) ** 1.5;
       ctx.fillStyle = `rgba(176,196,212,${haze})`; ctx.fillRect(0, 0, w, h);
     }
     ctx.save();
@@ -269,81 +412,83 @@ export function createSensorView(world) {
     if (radar) {                                          // speckle: multiplicative grain on every return
       const size = Math.max(1, Math.min(4, k * .8));
       ctx.scale(size, size);
-      ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = look.mode === 'ISAR' ? .82 : .7; ctx.fillRect(0, 0, (w + 512) / size, (h + 512) / size);
+      ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = view.mode === 'ISAR' ? .82 : .7; ctx.fillRect(0, 0, (w + 512) / size, (h + 512) / size);
       ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = .1; ctx.fillRect(0, 0, (w + 512) / size, (h + 512) / size);
     } else {
-      ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = look.mode === 'IR' ? .22 : .09 + .05 * Math.min(3, k);
+      ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = view.mode === 'IR' ? .22 : .09 + .05 * Math.min(3, k);
       ctx.fillRect(0, 0, w + 512, h + 512);
     }
     ctx.restore();
-    const centre = screen(0, 0, crop, w, h);
-    if (look.dazzle > 0) {
+    if (view.dazzle > 0) {
       // a laser in the optics: the detector saturates round the beam and blooms along its columns
-      const r = Math.hypot(w, h) * (.16 + .5 * look.dazzle) * Math.min(2.2, Math.sqrt(crop.zoom));
+      const centre = flare(view, placed), r = Math.hypot(w, h) * (.16 + .5 * view.dazzle) * Math.min(2.2, Math.sqrt(Math.max(1, crop.zoom)));
       const flicker = .92 + .08 * Math.sin(t * 13);
       ctx.save(); ctx.globalCompositeOperation = 'screen';
-      const g = ctx.createRadialGradient(centre.x, centre.y, 0, centre.x, centre.y, r * flicker);
-      g.addColorStop(0, '#ffffff'); g.addColorStop(.34 + .2 * look.dazzle, '#fffffff2'); g.addColorStop(.62, '#d9ffe0aa'); g.addColorStop(.82, '#7dffa033'); g.addColorStop(1, '#3cff7a00');
+      const g = ctx.createRadialGradient(centre.x * w, centre.y * h, 0, centre.x * w, centre.y * h, r * flicker);
+      g.addColorStop(0, '#ffffff'); g.addColorStop(.34 + .2 * view.dazzle, '#fffffff2'); g.addColorStop(.62, '#d9ffe0aa'); g.addColorStop(.82, '#7dffa033'); g.addColorStop(1, '#3cff7a00');
       ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
-      ctx.globalAlpha = .85 * look.dazzle;
-      const streak = ctx.createLinearGradient(centre.x - r * .12, 0, centre.x + r * .12, 0);
+      ctx.globalAlpha = .85 * view.dazzle;
+      const streak = ctx.createLinearGradient(centre.x * w - r * .12, 0, centre.x * w + r * .12, 0);
       streak.addColorStop(0, '#ffffff00'); streak.addColorStop(.5, '#ffffff'); streak.addColorStop(1, '#ffffff00');
-      ctx.fillStyle = streak; ctx.fillRect(centre.x - r * .12, 0, r * .24, h);
+      ctx.fillStyle = streak; ctx.fillRect(centre.x * w - r * .12, 0, r * .24, h);
       ctx.restore();
     }
-    if (look.jam > 0) {
+    if (view.jam > 0) {
       // noise jamming: the receiver fills with energy that focuses into bright bands across the scene
       ctx.save();
       let s = 911 + Math.floor(t * 6);
       const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
       ctx.fillStyle = pattern; ctx.globalCompositeOperation = 'screen';
-      for (let i = 0; i < 26 * look.jam; i++) {
-        const y = rnd() * h, band = h * (.012 + .09 * rnd() * look.jam);
+      for (let i = 0; i < 26 * view.jam; i++) {
+        const y = rnd() * h, band = h * (.012 + .09 * rnd() * view.jam);
         ctx.globalAlpha = .45 + .55 * rnd(); ctx.fillRect(0, y, w, band);
         ctx.fillStyle = '#ffffff'; ctx.globalAlpha = .1 + .3 * rnd(); ctx.fillRect(0, y, w, band); ctx.fillStyle = pattern;
       }
-      ctx.globalAlpha = .5 * look.jam; ctx.fillRect(0, 0, w, h);
+      ctx.globalAlpha = .5 * view.jam; ctx.fillRect(0, 0, w, h);
       ctx.restore();
     }
-    if (look.dark) { ctx.fillStyle = 'rgba(2,5,12,.93)'; ctx.fillRect(0, 0, w, h); }
+    if (view.dark) { ctx.fillStyle = 'rgba(2,5,12,.93)'; ctx.fillRect(0, 0, w, h); }
   }
 
-  // Screen position of a ground point under the camera as last placed.
-  function screen(x, z, crop, w, h) {
-    setCrop(camera, {...crop, width: w, height: h});
-    const v = new THREE.Vector3(x, 0, z).project(camera);
-    setCrop(camera, null);
-    return {x: (v.x + 1) / 2 * w, y: (1 - v.y) / 2 * h};
-  }
+  // Where a point of the frame falls in the picture, as fractions from its top-left, under the camera as placed.
+  const spotAt = new THREE.Vector3();
+  function screen(x, z) { spotAt.set(x, 0, z).project(camera); return {x: (spotAt.x + 1) / 2, y: (1 - spotAt.y) / 2}; }
+  // The laser is where the requirement it guards is: steer off the target and the bloom moves off-centre with it.
+  function flare(view, placed) { const p = view.flare ? toLocal(frame, view.flare) : placed.aim; return screen(p.x, p.z); }
 
-  // The share of the scene's evidence that this exposure actually shows: in frame, clear of
-  // cloud, outside the dazzled part of the detector. It is frozen with the image.
-  function visible(pir, look, t, crop) {
-    const scn = target(pir, look.ccd), radar = isRadar(look.mode);
-    place(camera, scn.extent, look);
-    const w = crop.width, h = crop.height;
-    const a = look.azimuth * RAD, slope = CLOUD_ALT / Math.tan(Math.max(4, look.elevation) * RAD);
-    const cover = radar ? 0 : look.cloud ?? 0, threshold = cover < .012 ? 2 : tile.threshold(cover), d = drift(pir, t);
-    const centre = screen(0, 0, crop, w, h), blind = look.dazzle > 0 ? Math.hypot(w, h) * (.16 + .5 * look.dazzle) * Math.min(2.2, Math.sqrt(crop.zoom)) * .62 : 0;
+  // The share of a requirement's evidence that this view actually shows: in frame, clear of cloud, outside
+  // the dazzled part of the detector. It is frozen with the image. A frame that shows none of it is a picture
+  // of something else, or of the sea.
+  function visible(view, t, size, pir) {
+    const crop = {zoom: view.zoom, width: size.width, height: size.height}, placed = aimAt(view, t, crop);
+    const entry = placed.shown.find(s => s.key === pir.id);
+    if (!entry) { setCrop(camera, null); return 0; }
+    const radar = isRadar(view.mode), w = size.width, h = size.height;
+    const a = view.azimuth * RAD, slope = CLOUD_ALT / Math.tan(Math.max(4, view.elevation) * RAD);
+    const centre = flare(view, placed), blind = view.dazzle > 0 ? Math.hypot(w, h) * (.16 + .5 * view.dazzle) * Math.min(2.2, Math.sqrt(Math.max(1, crop.zoom))) * .62 : 0;
     let seen = 0, total = 0;
-    for (const anchor of scn.evidence) for (const [ox, oz] of [[0, 0], [.5, 0], [-.5, 0], [0, .5], [0, -.5]]) {
-      const x = anchor.x + ox * anchor.r, z = anchor.z + oz * anchor.r, p = screen(x, z, crop, w, h);
+    for (const anchor of entry.entry.scn.evidence) for (const [ox, oz] of [[0, 0], [.5, 0], [-.5, 0], [0, .5], [0, -.5]]) {
+      const x = entry.x + anchor.x + ox * anchor.r, z = entry.z + anchor.z + oz * anchor.r, p = screen(x, z);
       total++;
-      if (p.x < 0 || p.x > w || p.y < 0 || p.y > h) continue;
-      if (blind && Math.hypot(p.x - centre.x, p.y - centre.y) < blind) continue;
-      // the line of sight crosses the cloud deck toward the collector
-      const cx = x + Math.sin(a) * slope, cz = z - Math.cos(a) * slope;
-      if (tile.sample(cx * CLOUD_SCALE + d.x, cz * CLOUD_SCALE + d.y) > threshold + .01) continue;
+      if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) continue;
+      if (blind && Math.hypot((p.x - centre.x) * w, (p.y - centre.y) * h) < blind) continue;
+      if (!radar) {
+        // the line of sight crosses the cloud deck toward the collector
+        const cx = x + Math.sin(a) * slope, cz = z - Math.cos(a) * slope;
+        if (tile.sample(cx, cz, placed.sky.d) > tile.threshold(placed.sky.field.at(cx, cz)) + .01) continue;
+      }
       seen++;
     }
+    setCrop(camera, null);
     return total ? seen / total : 0;
   }
 
   function dispose() {
-    for (const t of built.values()) t.dispose();
+    for (const t of built.values()) t.scn.dispose();
     for (const m of [deck, shadow]) { m.geometry.dispose(); m.material.dispose(); }
+    ground.dispose(); coverMap.dispose();
     renderer.dispose(); renderer.forceContextLoss();
   }
-  return {frame, visible, dispose, extentOf: pir => pir.extent_m};
+  return {frame: draw, visible, prepare, dispose, stats: () => ({calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, scenes: [...built.keys()], frame: frame?.id})};
 }
-export const _test = {pose, clouds};
+export const _test = {pose, clouds, coverField, place, setCrop};
