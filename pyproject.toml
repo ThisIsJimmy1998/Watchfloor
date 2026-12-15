@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "watchfloor"
-version = "3.1.0"
+version = "3.2.0"
 description = "Contested ISR collection trainer: a single-player GEOINT collection-management exercise with a deterministic rules engine and three bounded AI roles."
 readme = "README.md"
 requires-python = ">=3.10"

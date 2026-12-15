@@ -511,6 +511,37 @@ function generator(ctx,x,z){
 // An emplaced site on a gravel hardstand: the engagement radar in the middle
 // of a loop track, a launcher on its own pad at each quarter behind an
 // earth-filled wall, the support vehicles by the gate, and a fence all round.
+// The scenes are laid out with north up the page: a part turned by `heading(bearing)` about the
+// vertical faces that compass bearing (degrees clockwise from north).
+export const heading=bearing=>Math.PI-THREE.MathUtils.degToRad(bearing);
+
+// Moves driven parts toward where the watch says they should be, at the rate a machine would,
+// rather than jumping. `step(t)` gives the seconds since the last frame (none across a jump in
+// the clock, which snaps the parts into place).
+function slew(){
+  const now={};
+  let last=null, jump=true;
+  return {
+    step(t){
+      const dt=last==null?Infinity:Math.abs(t-last);
+      last=t; jump=dt>3;
+      return jump?0:dt;
+    },
+    forget(){ last=null; for(const k of Object.keys(now))delete now[k]; },
+    toward(key,goal,most){
+      const from=now[key];
+      now[key]=from==null||jump?goal:from+THREE.MathUtils.clamp(goal-from,-most,most);
+      return now[key];
+    },
+    turn(key,goal,most){
+      const from=now[key];
+      if(from==null||jump)return now[key]=goal;
+      const gap=Math.atan2(Math.sin(goal-from),Math.cos(goal-from));
+      return now[key]=from+THREE.MathUtils.clamp(gap,-most,most);
+    }
+  };
+}
+
 export function samBattery(ctx){
   const {strip,group,batch,finish,surface,shore}=ctx;
   const east=Math.PI/2, west=-Math.PI/2, land=Math.PI;
@@ -567,11 +598,26 @@ export function samBattery(ctx){
     const u=((t%period)+period)%period/period;
     return (u<.55 ? 0 : u<.65 ? ease((u-.55)/.1) : u<.85 ? 1 : u<.95 ? 1-ease((u-.85)/.1) : 0)*Math.PI/2;
   };
-  group.userData.animate=t=>{
-    packs[0].rotation.x=drill(t);
-    packs[3].rotation.x=drill(t+period/2);
-    head.rotation.y=east+.2+.8*Math.sin(t*.21);
+  // Driven by the watch, the battery shows its state instead: `erected` launchers stand ready and
+  // the rest lie in the travelling position, and the engagement radar turns to the compass
+  // bearing of the aircraft it is tracking. Launchers come up in a fixed order.
+  const order=[1,2,0,3], pose=slew();
+  group.userData.animate=(t,night,drive)=>{
     search.rotation.y=west+t*.63;
+    if(!drive){
+      pose.forget();
+      packs[0].rotation.x=drill(t);
+      packs[1].rotation.x=packs[2].rotation.x=0;
+      packs[3].rotation.x=drill(t+period/2);
+      head.rotation.y=east+.2+.8*Math.sin(t*.21);
+      return;
+    }
+    const step=pose.step(t), up=Math.max(0,Math.min(4,drive.erected??4));
+    order.forEach((index,rank)=>{
+      packs[index].rotation.x=pose.toward('pack'+index,rank<up?0:Math.PI/2,.16*step);
+    });
+    const scan=east+.2+.8*Math.sin(t*.21);
+    head.rotation.y=pose.turn('head',drive.bearing==null?scan:heading(drive.bearing),.9*step);
   };
   return new THREE.Box3(vector([-3.22,apron,-2.8]),vector([3.22,1.42,2.45]));
 }
@@ -974,16 +1020,30 @@ export function laserSite(ctx){
 
   // The domes slew together as they would to follow a pass. The beam is
   // on for part of each cycle, faint by day and bright after dark.
-  ctx.group.userData.animate=(t,night)=>{
-    const azimuth=.35+1.05*Math.sin(t*.045)+.25*Math.sin(t*.017);
-    const elevation=1.0+.3*Math.sin(t*.071+.6);
+  // Driven by the watch, the domes follow the satellite the site is tracking (compass bearing and
+  // elevation in degrees) or park, and the beam is on only while the site is dazzling a pass.
+  const pose=slew();
+  ctx.group.userData.animate=(t,night,drive)=>{
+    let azimuth, elevation, on;
+    if(drive){
+      const step=pose.step(t), tracking=drive.bearing!=null;
+      azimuth=pose.turn('azimuth',tracking?heading(drive.bearing):.35,.7*step);
+      elevation=pose.toward('elevation',tracking?THREE.MathUtils.degToRad(THREE.MathUtils.clamp(drive.elevation??60,12,88)):1.3,.5*step);
+      on=pose.toward('beam',drive.firing?1:0,1.6*step);
+    }else{
+      pose.forget();
+      azimuth=.35+1.05*Math.sin(t*.045)+.25*Math.sin(t*.017);
+      elevation=1.0+.3*Math.sin(t*.071+.6);
+      const u=((t%200)+200)%200;
+      on=ease((u-20)/5)*(1-ease((u-110)/5));
+    }
     for(const {mount,scope} of [main,tracker]){
       mount.rotation.y=azimuth;
       scope.rotation.x=-elevation;
     }
-    const u=((t%200)+200)%200;
-    const on=ease((u-20)/5)*(1-ease((u-110)/5));
-    main.light.material.opacity=on*(.32+.68*night);
+    // A beam the watch has switched on is there to be noticed, and optical satellites image
+    // only by day, so it is drawn stronger in daylight than the free-running one.
+    main.light.material.opacity=on*(drive?.55+.45*night:.32+.68*night);
     main.light.visible=on>.01;
   };
   return new THREE.Box3(vector([-2.72,apron,-2.86]),vector([2.72,1.58,1.2]));

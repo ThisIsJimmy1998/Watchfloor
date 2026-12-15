@@ -35,6 +35,55 @@ def test_world_is_deterministic_and_all_routes_span_day(world):
     assert len(json.dumps(world, allow_nan=False)) < 2_000_000
 
 
+def test_each_seed_plays_on_its_own_day_within_the_week_after_the_elements():
+    """The orbits are the same real ones for every exercise; the seed picks which day they are flown on,
+    so two exercises seldom share a pass schedule. The day never runs past the elements' freshness."""
+    base = c._orbits()[0]
+    days = {}
+    for seed in range(1, 31):
+        world = c.build_world(seed=seed)
+        offset = (c._utc(world["epoch"]) - base).total_seconds() / 86400
+        assert offset == int(offset) and 0 <= offset < c.DAY_SPREAD, (seed, offset)
+        assert world["epoch"] == c.build_world(seed=seed)["epoch"]
+        assert len(world["satellites"]) == 8 and not world["meta"]["orbit_exclusions"]
+        assert all(s["provenance"]["status"] in ("fresh", "aging") for s in world["satellites"])
+        days[world["epoch"]] = days.get(world["epoch"], 0) + 1
+    assert len(days) >= 5, days
+    assert max(days.values()) <= 12, days
+    # an explicit epoch is honoured whatever the seed, and the pass schedule really differs by day
+    pinned = c.build_world(seed=3, epoch=base)
+    assert pinned["epoch"] == c._iso(base) == c.build_world(seed=4, epoch=base)["epoch"]
+    a, b = sorted(days)[0], sorted(days)[-1]
+    track = lambda epoch: [(p["lat"], p["lon"]) for p in c.build_world(seed=1, epoch=epoch)["satellites"][0]["route"][::60]]
+    assert track(a) != track(b)
+    assert "drawn by the seed" in c.build_world(seed=1)["meta"]["orbit_epoch_policy"]
+
+
+def test_the_seeded_day_never_makes_an_element_set_stale(monkeypatch):
+    monkeypatch.setattr(orbits, "STALE_DAYS", 4.0)
+    for seed in range(1, 12):
+        world = c.build_world(seed=seed)
+        assert len(world["satellites"]) == 8, world["meta"]["orbit_exclusions"]
+        assert all(abs(s["provenance"]["age_days"]) + 1 <= 4.0 for s in world["satellites"])
+
+
+def test_the_watch_has_its_own_laser_risk_and_tight_close_orbits(world):
+    lasers = [s for s in world["asat"] if s["kind"] == "asat_laser"]
+    assert len(lasers) == 3 and all(s["risk"] == sentry.SITE_RISK["asat_laser"] == 0.45 for s in lasers)
+    # the trainer's scenario file is untouched: its lasers keep their own figure
+    assert all(x["risk"] < 0.45 for x in load_scenario()["mainland_threats"] if x["kind"] == "asat_laser")
+    assert all(s["risk"] == 0.2 for s in world["asat"] if s["kind"] == "asat_jammer")
+    for asset in world["assets"]:
+        close = asset["profiles"].get("close")
+        if not close:
+            continue
+        elevation = math.degrees(math.atan2(asset["cruise_alt_km"], close["orbit_km"]))
+        slant = math.hypot(asset["cruise_alt_km"], close["orbit_km"])
+        assert 35 <= elevation <= 50, (asset["id"], elevation)
+        assert abs(slant - close["ref_km"]) / close["ref_km"] < 0.05, (asset["id"], slant)
+        assert close["max_km"] > 3 * close["orbit_km"]
+
+
 def test_route_interpolation_crosses_dateline_short_way():
     route = [{"t": 0, "lat": 10, "lon": 179, "alt": 10},
              {"t": 100, "lat": 10, "lon": -179, "alt": 20}]

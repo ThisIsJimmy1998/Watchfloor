@@ -1,8 +1,14 @@
 name: Publish Watchfloor to GitHub Pages
 
+# Publishing needs two repository settings that a workflow cannot make for itself:
+#   1. Settings > Pages > Build and deployment > Source: "GitHub Actions".
+#   2. Settings > Environments > github-pages > Deployment branches: the branch being published.
+#      GitHub allows only the default branch there until another is added.
+# The first job checks them before anything is built and says which one is missing.
+
 on:
   push:
-    branches: [codex/watchfloor-continuous-world]
+    branches: [main, codex/watchfloor-continuous-world]
   workflow_dispatch:
 
 concurrency:
@@ -10,8 +16,52 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  settings:
+    name: Check the repository's Pages settings
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/watchfloor-continuous-world'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: read
+    steps:
+      - name: Pages must be on, and built by GitHub Actions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          settings="https://github.com/$REPO/settings"
+          if site=$(gh api "repos/$REPO/pages" 2>&1); then
+            source=$(jq -r '.build_type // "unknown"' <<<"$site")
+            if [ "$source" != "workflow" ]; then
+              echo "::error title=GitHub Pages is not built by GitHub Actions::Pages is on, but its source is \"$source\". Set Source to \"GitHub Actions\" at $settings/pages, then re-run this workflow."
+              echo "### Not published" >>"$GITHUB_STEP_SUMMARY"
+              echo "Pages is on, but its source is \`$source\`. Set **Source** to **GitHub Actions** at $settings/pages and re-run." >>"$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            echo "Pages is on and built by GitHub Actions: $(jq -r '.html_url // "address not yet assigned"' <<<"$site")"
+          elif grep -q "404" <<<"$site"; then
+            echo "::error title=GitHub Pages is not enabled for this repository::Nothing can be published until Pages is turned on. Open $settings/pages, set Source to \"GitHub Actions\", then re-run this workflow."
+            {
+              echo "### Not published: GitHub Pages is off"
+              echo "1. Open $settings/pages and set **Source** to **GitHub Actions**."
+              if [ "$BRANCH" != "$DEFAULT_BRANCH" ]; then
+                echo "2. Open $settings/environments, choose **github-pages**, and add \`$BRANCH\` under **Deployment branches**."
+                echo "3. Re-run this workflow."
+              else
+                echo "2. Re-run this workflow."
+              fi
+            } >>"$GITHUB_STEP_SUMMARY"
+            exit 1
+          else
+            echo "::warning title=Could not read the Pages settings::$site"
+          fi
+          if [ "$BRANCH" != "$DEFAULT_BRANCH" ]; then
+            echo "::notice title=Publishing from a branch other than $DEFAULT_BRANCH::The github-pages environment must list \"$BRANCH\" under Deployment branches ($settings/environments), or the deploy job will be refused."
+          fi
+
   build:
-    if: github.ref == 'refs/heads/codex/watchfloor-continuous-world'
+    needs: settings
     runs-on: ubuntu-latest
     permissions:
       contents: read

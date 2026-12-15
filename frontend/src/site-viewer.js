@@ -1,7 +1,9 @@
-// OPFOR site reference. The air-defence batteries and laser dazzling sites that threaten the
-// cell's collectors, as the animated shore scenes built for the shore camera: an HQ-9B battery
-// running its emplacement drill, and a laser site whose domes track and whose beam fires in cycles. The scenes
-// are recognition aids. Their placement at each real site is notional.
+// OPFOR sites. The air-defence batteries and laser dazzling sites that threaten the cell's
+// collectors, as animated scenes that show what each site is doing at the watch time: a battery's
+// erected launchers follow its readiness and its engagement radar the aircraft it tracks; a laser
+// site's domes follow the satellite overhead and its beam fires only while it is dazzling a pass.
+// With no watch to read (`state` not given) the scenes run their own cycles. The models are
+// recognition aids; their placement at each real site is notional.
 import * as THREE from 'three';
 import {createShoreScene, updateShoreScene} from './shore-scene.js';
 import {createOcean} from './ocean.js';
@@ -9,15 +11,15 @@ import {sunLocal, dtg} from './geo.js';
 
 const NOTES = {
   sam: {kind: 'HQ-9B surface-to-air missile battery', look: [
-    ['Launchers', 'Four 8x8 transporter-erector-launchers, each raising four canisters at the rear. Erected canisters mean the battery is ready to fire.'],
-    ['Engagement radar', 'One HT-233 phased-array radar on its own truck, at the centre of the site: a flat face leaning back, slewing toward its sector.'],
+    ['Launchers', 'Four 8x8 transporter-erector-launchers, each raising four canisters at the rear. Count the erected ones: two of four is this battery at its standing readiness, three a battery alerted by an earlier ISR flight over its sector, all four one alerted twice.'],
+    ['Engagement radar', 'One HT-233 phased-array radar on its own truck, at the centre of the site: a flat face leaning back. It scans its sector until an aircraft enters the envelope, then turns to hold on it.'],
     ['Acquisition radar', 'A tall, narrow planar antenna turning continuously on a mast, on its own 6x6 truck. It is what detects an aircraft before the battery engages.'],
     ['Layout', 'Launchers spread round the radar behind blast walls, tied to a command post and generator by cable.']]},
   laser: {kind: 'Laser dazzling site', look: [
-    ['Beam director', 'A slit dome on the operations building. The slit opens toward the satellite it is tracking.'],
+    ['Beam director', 'A slit dome on the operations building. The slit opens toward the satellite it is tracking; with none above its horizon mask the dome parks pointing high.'],
     ['Tracking dome', 'A second, smaller dome: the optical tracker that holds the beam on a passing satellite.'],
     ['Cooling plant', 'Chillers and tanks beside the building. A laser of this power needs them; a ground station does not.'],
-    ['The beam', 'It fires for part of each tracking cycle: faint by day, bright after dark. Between firings the site could pass for an observatory.']]},
+    ['The beam', 'On only while the site is dazzling a satellite on a pass. Optical satellites image by day, so that is when it fires. The rest of the time the site could pass for an observatory.']]},
 };
 
 // Which scene, if any, shows a threat site: the battery scene is an HQ-9B; the laser scene any dazzler.
@@ -30,12 +32,21 @@ export function viewableSites(world) {
   return [...world.threats, ...world.asat].filter(sceneFor).map(site => ({site, scene: sceneFor(site)}));
 }
 
-export function mountSiteViewer(dialog, {world, clock, initial}) {
+// What the watch says a site is doing, as the scene's moving parts.
+export function driveFor(state) {
+  if (!state) return null;
+  if (state.kind === 'laser') return {bearing: state.tracking?.bearing ?? null, elevation: state.tracking?.elevation ?? null, firing: !!state.firing};
+  if (state.kind === 'sam') return {erected: state.erected, bearing: state.tracking?.bearing ?? null};
+  return null;
+}
+
+// `state(site, t)` reads the site's condition from the watch; the main console passes the game's siteState.
+export function mountSiteViewer(dialog, {world, clock, initial, state = null}) {
   const entries = viewableSites(world), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   dialog.classList.add('wf-sites');
   const stage = document.createElement('div');
   stage.className = 'sites-scene';
-  stage.innerHTML = '<div class="sites-caption"><small></small><h3></h3><p></p></div><div class="sites-controls"><span>Drag to turn · Scroll to zoom</span><button type="button">Reset view</button></div>';
+  stage.innerHTML = '<div class="sites-caption"><small></small><h3></h3><p></p><p class="sites-state" role="status"></p></div><div class="sites-controls"><span>Drag to turn · Scroll to zoom</span><button type="button">Reset view</button></div>';
   const notes = document.createElement('div'); notes.className = 'sites-notes';
   const nav = document.createElement('nav'); nav.setAttribute('aria-label', 'OPFOR sites');
   dialog.append(stage, notes, nav);
@@ -65,6 +76,8 @@ export function mountSiteViewer(dialog, {world, clock, initial}) {
   scene.background = backdrop;
   const opened = performance.now(), reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let current = null, model = null, yaw = .7, tilt = .42, zoom = 1, reach = 9, raf = 0, last = -Infinity, drag = null, disposed = false;
+  let now = null, read = -Infinity;
+  const status = stage.querySelector('.sites-state');
 
   function frame(now) {
     if (disposed) return;
@@ -75,7 +88,15 @@ export function mountSiteViewer(dialog, {world, clock, initial}) {
     const light = sunLocal(current.site.lat, current.site.lon, Date.parse(world.epoch) + clock.t * 1000);
     const up = light.y, daylight = THREE.MathUtils.smoothstep(up, -.09, .12), low = 1 - THREE.MathUtils.smoothstep(up, .02, .4);
     const moving = reduced.matches ? 0 : (now - opened) / 1000;
-    updateShoreScene(model, clock.t + moving, 1 - daylight);
+    // the site's condition is read from the watch a few times a second, not every frame
+    if (state && (performance.now() - read > 250 || now?.site !== current.site.id || now.t !== clock.t)) {
+      read = performance.now();
+      try { now = {site: current.site.id, t: clock.t, is: state(current.site, clock.t)}; } catch { now = {site: current.site.id, t: clock.t, is: null}; }
+      const text = now.is?.text || '';
+      if (status.textContent !== text) status.textContent = text;
+      status.classList.toggle('alert', !!now.is?.alert);
+    }
+    updateShoreScene(model, clock.t + moving, 1 - daylight, state ? driveFor(now?.is) : null);
     sun.position.set(light.x, Math.max(.12, light.y), light.z).normalize().multiplyScalar(18).add(centre);
     sun.target.position.copy(centre);
     sun.color.setHex(0xffecd0).lerp(tint.setHex(0xff9755), .8 * low);
@@ -91,7 +112,7 @@ export function mountSiteViewer(dialog, {world, clock, initial}) {
     drawOcean({p: origin, model: openWater, shore: current.scene, coast: model.userData.shoreline, hull: false, moving: false},
       camera, ray.set(light.x, light.y, light.z).normalize(), clock.t + moving, 0);
     renderer.render(scene, camera);
-    const label = stage.querySelector('.sites-caption p'), text = `${dtg(clock.t)} · ${daylight > .6 ? 'daylight' : daylight > .05 ? 'twilight' : 'night'}`;
+    const label = stage.querySelector('.sites-caption p:not(.sites-state)'), text = `${dtg(clock.t)} · ${daylight > .6 ? 'daylight' : daylight > .05 ? 'twilight' : 'night'}`;
     if (label.textContent !== text) label.textContent = text;
   }
   function size() {
@@ -121,7 +142,8 @@ export function mountSiteViewer(dialog, {world, clock, initial}) {
     stage.querySelector('h3').textContent = entry.site.name;
     notes.innerHTML = `<p>${esc(entry.site.text || (entry.site.range_km ? `Engagement reach ${entry.site.range_km} km. An aircraft inside it is at risk; the risk is shown before you task.` : ''))}</p>
       <dl>${info.look.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-      <p class="sites-rule">Recognition aid. The models follow published dimensions; their placement at this site is notional.</p>`;
+      <p class="sites-rule">${state ? 'The scene shows the site at the watch time: what it does there is what the watch is doing to your collectors. ' : ''}The models follow published dimensions; their placement at this site is notional.</p>`;
+    read = -Infinity;
     for (const b of nav.children) b.setAttribute('aria-pressed', String(b.dataset.id === entry.site.id));
   }
   for (const entry of entries) {

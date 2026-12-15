@@ -72,13 +72,18 @@ the design note.
 Rewind at any time to review what happened. Decisions are made only at the
 latest time; the past is read-only.
 
-**OPFOR sites** opens a 3D reference of what threatens your collectors: an
-HQ-9B battery running its emplacement drill, with its launchers, engagement
-radar and acquisition radar, and a laser dazzling site whose domes track and
-whose beam fires in cycles, faint by day and bright after dark. Each is lit by
-the sun at its own place and the watch's time. The **Threat** panel links
-every HQ-9B battery and laser site to its scene. **Hangar** shows your own
-aircraft the same way: a model of each of the five types, with its wheels
+**OPFOR sites** shows what threatens your collectors as it stands at the
+watch time. An HQ-9B battery erects its launchers by its readiness: two of
+four at its standing state, three once an ISR flight over its sector has
+alerted it, all four when it has been alerted twice. Its engagement radar
+turns to the nearest of your aircraft inside its envelope. A laser dazzling
+site's domes follow the optical satellite overhead and park when there is
+none; its beam is on only while that site is dazzling a pass, which is by
+day, when optical satellites image. Each scene is lit by the sun at its own
+place. The
+**Threat** panel gives the same state in a line for every battery, laser and
+jammer, and links each battery and laser to its scene. **Hangar** shows your
+own aircraft the same way: a model of each of the seven types, with its wheels
 down or up.
 
 ## The seven aircraft
@@ -115,11 +120,11 @@ reporting. The Hangar says so under each model.
 
 | Condition | What you see | What it costs |
 | --- | --- | --- |
-| Look angle | A satellite low on the horizon sees a coarser, more oblique picture than one overhead. An aircraft on a close orbit sees the target side-on. | Ground sample distance worsens off nadir; the level the image supports falls with it |
+| Look angle | A satellite low on the horizon sees a coarser, more oblique picture than one overhead. An aircraft on a close orbit wheels round the target and looks down at it from about 40°, from every side in turn; toward the sun the sea is washed out by glint. | Ground sample distance worsens off nadir; the level the image supports falls with it |
 | Cloud | The cloud deck over the target, from the same seeded field the map and the METOC table show, with its shadows | A target under cloud is not seen; a low look angle has more cloud to look through |
 | Darkness | An optical satellite has nothing to image without the sun. An aircraft turret switches to infrared | Infrared shows shape and heat, not markings: one level lower |
 | Imaging radar | A plan view lit from the radar, through cloud and darkness | Radar shows size, outline and layout. It can identify, never classify or target |
-| Laser dazzle | A bright spot in the middle of the picture, larger the closer the laser is to the line of sight | What is under the bloom is lost; a deliberate dazzle takes the payload offline for hours |
+| Laser dazzle | A bright spot in the middle of the picture, larger the closer the laser is to the line of sight. Only targets near a laser site are exposed: in this laydown, those on Hainan | What is under the bloom is lost; a dazzle the Red commander orders also takes the payload offline for twelve hours |
 | Radar jamming | Noise bands across the image | A heavily jammed image supports nothing |
 | Downlink jamming | No connection to the satellite | No picture until the period ends |
 | Camouflage, concealment and deception | Nets, smoke and decoys over the target | An optical image supports detection at most; radar sees through it |
@@ -141,7 +146,15 @@ reporting. The Hangar says so under each model.
   shapes in the first period, blinds in the second and denies in the last
   two: deception, counter-reconnaissance, downlink jamming, satellite dazzle
   or jamming, airspace closures, a fighter patrol, a redeployed battery, a
-  destroyer on picket, and attacks on your reporting channels.
+  destroyer on picket, and attacks on your reporting channels. He weighs each
+  satellite pass by the threat it poses: how sharp the sensor is at that
+  geometry, whether cloud already hides the target, whether the imagery could
+  be reported before his movements complete, and whether one of his lasers or
+  jammers has the geometry to act. Each exercise draws its own commander, who
+  favours one line of effort and neglects another, so two exercises seldom
+  see the same orders. He interrupts at most one satellite and cuts at most
+  one reporting channel a period, and leaves your last electronic channel up
+  when the other is already down.
 - **The White Cell.** Seeded friction and support: a ground abort, a closed
   airfield, an exploitation backlog, a stand-off restriction, a collision
   avoidance manoeuvre, a pre-empted satellite, a severed cable, a geomagnetic
@@ -182,7 +195,8 @@ Open [the watch](http://localhost:8501), or
 
 **New exercise** in the outbrief draws another seed, and offers the heavy
 requirement load. A seed fixes the requirements, their ground truth, the
-weather, the White Cell's events and every roll of the dice.
+weather, the day the satellites' orbits are flown on, the Red commander's
+disposition, the White Cell's events and every roll of the dice.
 
 To make one self-contained HTML file that plays in a browser with no server:
 
@@ -191,6 +205,23 @@ npm ci
 npm run build
 .venv/bin/python scripts/standalone.py dist/Coral-Sentry.html --seed 42
 ```
+
+### Publishing the standalone file with GitHub Pages
+
+`.github/workflows/pages.yml` builds that file, plays its watch to the end and
+publishes it. It runs on a push to `main` or to
+`codex/watchfloor-continuous-world`. Two repository settings must be made by
+an owner first; a workflow cannot make them:
+
+1. **Settings > Pages > Build and deployment > Source: GitHub Actions.** Until
+   this is set the repository has no Pages site and nothing can be deployed.
+2. **Settings > Environments > github-pages > Deployment branches.** GitHub
+   allows only the default branch to deploy. To publish from
+   `codex/watchfloor-continuous-world`, add it there.
+
+The workflow's first job reads the Pages setting and stops with these
+instructions if it is missing, before anything is built. Pages on a public
+repository is a public web address.
 
 ## Where your work is kept
 
@@ -204,9 +235,11 @@ ground truth or Red's decisions.
 
 ## Data and presentation limits
 
-- **Orbital replay.** The exercise day starts at 00:00 UTC on the day after
-  the newest cached element epoch. The tracks are propagated with Skyfield
-  and SGP4 from public CelesTrak elements. They are a replay, not a live feed.
+- **Orbital replay.** The exercise day starts at 00:00 UTC on one of the
+  seven days after the newest cached element epoch; the seed chooses which,
+  so the pass schedule differs between exercises. The tracks are propagated
+  with Skyfield and SGP4 from public CelesTrak elements, which are up to nine
+  days old by the end of the latest day. They are a replay, not a live feed.
   A satellite's ground sample distance and its national or commercial status
   are training values assigned to a real orbit.
 - **The browser holds the truth.** The compiled exercise, with the ground

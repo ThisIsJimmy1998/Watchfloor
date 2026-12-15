@@ -1,8 +1,42 @@
 // The Red Cell's commander: a doctrinal model of how a PLA theatre commander would contest
-// Blue's ISR. A port of the turn trainer's doctrine.py. It reads only the observation snapshot
-// it is handed: public orbits, its own forces, what its radars and reconnaissance have seen.
-// It never sees Blue's requirements, imagery or reports.
+// Blue's ISR. It began as a port of the turn trainer's doctrine.py and keeps its stages, lines of
+// effort and moves. It reads only the observation snapshot it is handed: public orbits, its own
+// forces and weather, what its radars and reconnaissance have seen. It never sees Blue's
+// imagery, reports or tasking.
+//
+// Two things make one exercise's commander differ from the next. The snapshot describes each
+// satellite pass as a threat (how sharp, how clear, which site could act against it), so the
+// weather, the day's orbits and the activity under way all move the choice. And each exercise
+// draws a commander with a disposition: one line of effort he favours and one he neglects.
+import {roll} from './geo.js';
+
 const LINE_OF = {};
+// Blinding is the business of the second stage: a dazzled optical pass is worth more to the
+// commander then than the stage's general caution about hard measures allows.
+const DAZZLE_STAGE = {shape: 1, blind: 1.6, deny: 1};
+// Each interruption already ordered makes the next a larger step up the ladder.
+const ESCALATION = .8;
+// Below this chance of a clear line of sight, cloud is hiding the target from an optical pass.
+const HIDDEN = .25;
+// One satellite and one reporting channel a period: he wants the picture late and thin, not a
+// headquarters gone silent, which would be read as the opening of something larger.
+const LIMIT = {SAT_INTERRUPTION: 1, COMMS_DISRUPTION: 1};
+const DISPOSITION = {
+  information: 'attacks the links: satellites, downlinks and reporting channels',
+  protect: 'hides the main effort: camouflage and closed airspace',
+  counter_recon: 'pushes his defences forward: patrols, batteries and reconnaissance of your airfields',
+};
+
+// The commander this exercise drew: the line of effort he favours and the one he neglects.
+export function disposition(doctrine, seed) {
+  const lines = Object.keys(doctrine.lines).sort();
+  if (seed == null || lines.length < 2) return {favours: null, neglects: null, weight: () => 1, text: ''};
+  const favours = lines[Math.floor(roll(seed, 'red:disposition') * lines.length) % lines.length];
+  const rest = lines.filter(l => l !== favours);
+  const neglects = rest[Math.floor(roll(seed, 'red:neglect') * rest.length) % rest.length];
+  return {favours, neglects, weight: line => line === favours ? 1.14 : line === neglects ? .9 : 1,
+    text: `This commander ${DISPOSITION[favours] || 'favours ' + doctrine.lines[favours].name.toLowerCase()}.`};
+}
 
 function stageOf(doctrine, turn, maxTurn = 4) {
   const stages = doctrine.stages;
@@ -22,25 +56,49 @@ export function estimate(doctrine, snap) {
   for (const o of of('aircraft_detection')) detections[o.sector] = (detections[o.sector] || 0) + 1;
   const recon = of('base_recon');
   const threatened = sorted(new Set(recon.flatMap(o => o.reach || [])));
-  const lines = [];
-  if (main.length) lines.push(`Main effort to protect: sector(s) ${main.join(', ')}.` + (other.length ? ` Lesser activity in ${other.join(', ')}.` : ''));
+  const lines = [], idle = sorted(new Set(acts.filter(o => o.active === false).map(o => o.sector)));
+  if (main.length) lines.push(`Main effort to protect: sector(s) ${main.join(', ')}.` + (other.length ? ` Lesser activity in ${other.join(', ')}.` : '') +
+    (idle.length ? ` Nothing under way in ${idle.join(', ')} this period.` : ''));
   if (Object.keys(detections).length) lines.push('Adversary ISR aircraft were detected over ' +
     Object.entries(detections).sort().map(([s, n]) => `${s} (${n} time${n > 1 ? 's' : ''})`).join(', ') + '.');
   for (const o of recon) lines.push(`Reconnaissance of ${o.name}: ${(o.ready || []).join(', ') || 'nothing'} ready to fly; ` +
     `within reach of sector(s) ${(o.reach || []).join(', ') || 'none'}.`);
   const seen = sorted(new Set(of('comms_observed').map(o => o.channel)));
   if (seen.length) lines.push(`His reports have been observed moving on: ${seen.join(', ')}.`);
-  const passes = of('public_pass').length;
-  if (passes) lines.push(`${passes} satellite pass(es) over the area this period are predictable from public orbits.`);
-  return {stage: st.key, stageName: st.name, intent: st.intent, mainEffort: main, otherActivity: other, detections, threatened, lines};
+  const passes = of('public_pass');
+  if (passes.length) lines.push(`${passes.length} satellite pass(es) over the area this period are predictable from public orbits.`);
+  // the pass that most threatens the main effort, as Red's own weather and the published sensor figures show it
+  const worst = passes.filter(o => main.includes(o.sector) && o.threat != null).sort((a, b) => b.threat - a.threat || a.start - b.start)[0];
+  if (worst) lines.push(`Greatest collection threat to the main effort: ${worst.asset} over sector ${worst.sector} at ${worst.time}` +
+    ` (${worst.sensor === 'EO' ? `optical, about ${worst.gsd} m, ${Math.round(worst.clear * 100)}% chance of a clear line of sight` : `radar, about ${worst.gsd} m, unaffected by cloud`}).`);
+  const late = sorted(new Set(passes.filter(o => o.useful != null && o.useful < .6).map(o => o.asset)));
+  if (late.length) lines.push(`${late.join(', ')} pass${late.length > 1 ? '' : 'es'} too late for the imagery to be read and reported before the movements complete.`);
+  const covered = passes.filter(o => (o.sensor || 'EO') === 'EO' && o.clear != null && o.clear < HIDDEN && main.includes(o.sector));
+  if (covered.length) lines.push(`Cloud covers the main effort from ${[...new Set(covered.map(o => o.asset))].sort().join(', ')}; no measure is needed against those passes.`);
+  const silent = sorted(new Set(of('link_silent').map(o => o.name || o.channel)));
+  if (silent.length) lines.push(`His ${silent.join(' and ')} ${silent.length > 1 ? 'are' : 'is'} already silent this period. The other link is left up: ` +
+    'a headquarters gone silent would be read as the opening of something larger.');
+  const spent = of('own_history').filter(o => o.action === 'SAT_INTERRUPTION').length;
+  if (spent) lines.push(`${spent} satellite${spent > 1 ? 's' : ''} already interrupted: a further interruption is a larger step, and is weighed as one.`);
+  const temper = disposition(doctrine, snap.seed);
+  if (temper.text) lines.push(temper.text);
+  return {stage: st.key, stageName: st.name, intent: st.intent, mainEffort: main, otherActivity: other, detections, threatened, lines,
+    disposition: temper.favours};
 }
 
-function candidates(doctrine, snap) {
+// Every move the commander considers this period, each with its worth to him and his reason.
+export function candidates(doctrine, snap) {
+  if (!Object.keys(LINE_OF).length) for (const [k, v] of Object.entries(doctrine.lines)) for (const m of v.moves) LINE_OF[m] = k;
   const {observations: obs, turn} = snap, est = estimate(doctrine, snap), st = stageOf(doctrine, turn, snap.max_turn);
   const main = new Set(est.mainEffort), lesser = new Set(est.otherActivity), det = est.detections;
-  const wt = (s, hi = 1, mid = .7, lo = .45) => main.has(s) ? hi : lesser.has(s) ? mid : lo;
   const own = Object.fromEntries(obs.filter(o => o.kind === 'own_sector').map(o => [o.sector, o]));
   const act = Object.fromEntries(obs.filter(o => o.kind === 'own_activity').map(o => [o.sector, o]));
+  // a sector where nothing is under way this period is worth little protection
+  const wt = (s, hi = 1, mid = .7, lo = .45) => (main.has(s) ? hi : lesser.has(s) ? mid : lo) * (act[s]?.active === false ? .45 : 1);
+  const temper = disposition(doctrine, snap.seed);
+  const spent = obs.filter(o => o.kind === 'own_history' && o.action === 'SAT_INTERRUPTION').length;
+  // with one link already silent he leaves the other alone
+  const quiet = obs.some(o => o.kind === 'link_silent');
   const hist = obs.filter(o => o.kind === 'own_history');
   const last = (type, target) => Math.max(-9, ...hist.filter(o => o.action === type && o.target === target).map(o => o.turn_used));
   const final = turn >= (snap.max_turn ?? 4), out = [];
@@ -50,37 +108,63 @@ function candidates(doctrine, snap) {
     const family = mv.family === 'posture' ? st.posture : st[mv.family];
     if (doctrine.delayed.includes(type) && final) return;    // a move that takes effect next period is wasted in the last
     const repeat = last(type, target) === turn - 1 ? .55 : 1;   // the adversary has adapted to last period's measure
-    out.push({type, target, provenance, score: Math.round(score * family * repeat * 1000) / 1000, principle: mv.principle,
+    // Between options of nearly equal worth the commander's own judgment decides. It is drawn from
+    // the exercise seed, so one exercise always has the same commander.
+    const judgment = snap.seed == null ? 1 : .92 + .16 * roll(snap.seed, `red:${turn}:${type}:${target}`);
+    out.push({type, target, provenance, score: Math.round(score * family * repeat * judgment * temper.weight(LINE_OF[type]) * 1000) / 1000, principle: mv.principle,
       rationale: doctrine.principles[mv.principle].title.split(':')[0] + ': ' + why});
   }
   for (const o of obs) {
     if (o.kind === 'public_pass') {
-      const s = o.sector, eo = (o.sensor || 'EO') === 'EO', w = wt(s), nat = o.national ? 1.15 : 1;
-      if (eo && own[s]) add('DECEPTION', s, (act[s] || own[s]).obs_id, .95 * w,
-        `an optical satellite (${o.asset}) passes over sector ${s} at ${o.time || 'a known time'}; cover the activity there`);
-      if (!eo) add('DOWNLINK_DEGRADATION', o.asset, o.obs_id, .8 * w * nat,
+      const s = o.sector, eo = (o.sensor || 'EO') === 'EO', nat = o.national ? 1.15 : 1;
+      // A pass is worth acting against in proportion to the threat it poses: how sharp the sensor is
+      // at that geometry, whether cloud already hides the target, how often the satellite returns
+      // this period, and whether the adversary's aircraft have shown interest in the sector.
+      const threat = o.threat ?? 1, again = 1 + .08 * Math.min(3, (o.passes || 1) - 1), watched = 1 + .1 * Math.min(2, det[s] || 0);
+      const w = wt(s) * watched, clear = o.clear ?? 1;
+      // cloud that already hides the target does the work: no measure is spent on that pass
+      if (eo && clear < HIDDEN) continue;
+      if (eo && own[s]) add('DECEPTION', s, (act[s] || own[s]).obs_id, .95 * w * (.55 + .45 * Math.min(1, threat)),
+        `an optical satellite (${o.asset}) passes over sector ${s} at ${o.time || 'a known time'}` +
+        (o.clear != null ? ` with a ${Math.round(clear * 100)}% chance of a clear line of sight` : '') + '; cover the activity there');
+      if (!eo) add('DOWNLINK_DEGRADATION', o.asset, o.obs_id, .8 * w * nat * Math.min(1.1, threat) * again,
         `radar sees through camouflage, so delay what ${o.asset} collects over sector ${s}`);
-      add('SAT_INTERRUPTION', o.asset, o.obs_id, .7 * w * nat, `${o.asset} is a key sensor node over sector ${s}; take it out of the system`);
+      // Interrupting a satellite takes a site with the geometry to do it. Where the snapshot carries
+      // no geometry (the trainer's form of it), any pass may be acted against.
+      // The better the site's geometry, the surer the result; and each interruption already
+      // ordered makes the next a larger step.
+      const site = o.counter, can = o.threat == null || !!site;
+      const sure = site ? .7 + .3 * Math.min(1, site.share ?? 1) : 1, step = ESCALATION ** spent;
+      if (can && eo) add('SAT_INTERRUPTION', o.asset, o.obs_id, .9 * w * nat * threat * again * sure * step * (DAZZLE_STAGE[st.key] ?? 1),
+        `${o.asset} has a sharp optical pass over sector ${s} at ${o.time || 'a known time'}` +
+        (o.clear != null ? ` with a ${Math.round(clear * 100)}% chance of a clear line of sight` : '') + (site ? `, inside the reach of the ${site.name}` : '') + '; dazzle it');
+      else if (can) add('SAT_INTERRUPTION', o.asset, o.obs_id, .85 * w * nat * threat * again * sure * step,
+        `${o.asset} is a key sensor node over sector ${s}` + (site ? `, within reach of the ${site.name}` : '') + '; take it out of the system');
     } else if (o.kind === 'aircraft_detection') {
       const s = o.sector, w = wt(s, 1, .8, .6) * (1 + .2 * ((det[s] || 1) - 1));
       add('AIRBORNE_DENIAL', s, o.obs_id, .9 * w, `ISR aircraft have worked sector ${s}; close the airspace over it`);
       add('FIGHTER_CAP', s, o.obs_id, .75 * w, `his aircraft return to sector ${s}; have a patrol waiting next period`);
       if (own[s] && (det[s] || 0) >= 2) add('SAM_REDEPLOY', s, o.obs_id, .95 * w, `repeated ISR flights over sector ${s}; bring a second battery forward`);
+      // his aircraft carry cameras too, and camouflage defeats a camera whatever carries it
+      if (own[s] && act[s]) add('DECEPTION', s, act[s].obs_id, .7 * w, `his aircraft have been photographing sector ${s}; cover the activity there`);
     } else if (o.kind === 'own_activity') {
       const s = o.sector;
       if (!own[s]) {
-        add('SURFACE_PICKET', s, o.obs_id, .8, `the activity in sector ${s} has no air defence of its own; station a destroyer there`);
-        add('FIGHTER_CAP', s, o.obs_id, .55, `cover the undefended activity in sector ${s} with a patrol`);
+        const live = (o.active === false ? .45 : 1) * (main.has(s) ? 1 : .85);
+        add('SURFACE_PICKET', s, o.obs_id, .8 * live, `the activity in sector ${s} has no air defence of its own; station a destroyer there`);
+        add('FIGHTER_CAP', s, o.obs_id, .55 * live, `cover the undefended activity in sector ${s} with a patrol`);
       }
     } else if (o.kind === 'base_recon') {
       for (const s of o.reach || []) if ((o.ready || []).length) add('FIGHTER_CAP', s, o.obs_id, .85 * (main.has(s) ? 1 : .5),
         `reconnaissance shows ${o.ready.length} aircraft ready at ${o.name}, within reach of sector ${s}`);
     } else if (o.kind === 'known_airfield') {
-      add('UAS_RECON', o.base, o.obs_id, last('UAS_RECON', o.base) < 0 ? .9 : .5, `watch the flight line at ${o.name} to learn what will fly next`);
+      // the airfield nearest the main effort is the one whose sorties matter most
+      add('UAS_RECON', o.base, o.obs_id, (last('UAS_RECON', o.base) < 0 ? .9 : .5) * (o.nearness == null ? 1 : .82 + .18 * o.nearness),
+        `watch the flight line at ${o.name} to learn what will fly next`);
     } else if (o.kind === 'comms_observed') {
-      add('COMMS_DISRUPTION', o.channel, o.obs_id, 1, `his reports move on ${o.channel}; cut the link and the report does not arrive`);
+      if (!quiet) add('COMMS_DISRUPTION', o.channel, o.obs_id, 1, `his reports move on ${o.channel}; cut the link and the report does not arrive`);
     } else if (o.kind === 'known_infrastructure') {
-      add('COMMS_DISRUPTION', o.channel, o.obs_id, .5, `${o.channel} is fixed infrastructure and his first choice for reporting`);
+      if (!quiet) add('COMMS_DISRUPTION', o.channel, o.obs_id, .5, `${o.channel} is fixed infrastructure and his first choice for reporting`);
     }
   }
   for (const s of est.threatened.filter(s => own[s]).sort()) add('AIRBORNE_DENIAL', s, own[s].obs_id, .5 * (main.has(s) ? 1 : .6),
@@ -90,15 +174,15 @@ function candidates(doctrine, snap) {
 
 // The rule-based commander: the best move on each line of effort first (protect the main effort,
 // break the flow of information, counter-reconnaissance), then the next best within budget;
-// one move per target and at most two of a kind.
+// one move per target, at most two of a kind, and one satellite interruption and one reporting
+// channel a period.
 export function decide(doctrine, snap) {
-  if (!Object.keys(LINE_OF).length) for (const [k, v] of Object.entries(doctrine.lines)) for (const m of v.moves) LINE_OF[m] = k;
   const order = (a, b) => b.score - a.score || (a.type < b.type ? -1 : a.type > b.type ? 1 : 0) ||
     (String(a.target) < String(b.target) ? -1 : String(a.target) > String(b.target) ? 1 : 0);
   const cands = candidates(doctrine, snap).sort(order);
   const picked = [], kinds = {};
   const take = c => {
-    if (picked.some(p => p.target === c.target) || (kinds[c.type] || 0) >= 2) return false;
+    if (picked.some(p => p.target === c.target) || (kinds[c.type] || 0) >= (LIMIT[c.type] ?? 2)) return false;
     kinds[c.type] = (kinds[c.type] || 0) + 1;
     picked.push({type: c.type, target: c.target, provenance: c.provenance, rationale: c.rationale, principle: c.principle,
       line: LINE_OF[c.type], score: c.score});

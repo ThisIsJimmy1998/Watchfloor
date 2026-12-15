@@ -1272,12 +1272,13 @@ export function createShoreScene(theme) {
   return group;
 }
 
-export function updateShoreScene(group,t,night=0) {
+// `drive`, when given, is what the watch says the site is doing now; without it the scene runs its own cycle.
+export function updateShoreScene(group,t,night=0,drive=null) {
   wavePennant(group.getObjectByName('Relief pennant').geometry,t);
   group.userData.rotors?.forEach((rotor,i)=>{
     rotor.rotation.z=.54+i*1.12-t*(.43+i*.019);
   });
-  group.userData.animate?.(t,night);
+  group.userData.animate?.(t,night,drive);
   group.getObjectByName('Workshop lights').material.color.setScalar(.29+night*.93);
   const spill=group.getObjectByName('Apron light');
   spill.visible=night>0;

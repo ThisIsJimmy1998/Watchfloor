@@ -4,7 +4,7 @@
 // each reporting period from what it could have observed by then, so a later decision by the
 // player never changes an earlier outcome.
 import {km, bearing, destination, toward, roll, dtg, pct, lookAngles} from './geo.js';
-import {engagement, explainEngagement, ingressRisk, hourlyRisk, dazzle, jam, pctChange, explainDazzle, explainJam} from './threat.js';
+import {engagement, explainEngagement, ingressRisk, hourlyRisk, dazzle, jam, pctChange, explainDazzle, explainJam, readinessOf, MASK_MIN_EL} from './threat.js';
 import {passesFor, isSatellite, isAircraft, satelliteLook, aircraftLook, tierOf, niirs, supportOf, isRadar} from './sensors.js';
 import {decide, estimate} from './red-commander.js';
 import {cloudFraction, cflos, severe, metocBrief} from './weather-field.js';
@@ -12,6 +12,8 @@ import {positionAt} from './timeline.js';
 
 export const STEP = 60;
 const HOLD_RADIUS_KM = 18;
+// A site can be ordered against a pass only with real geometry: at least this share of its full effect.
+const COUNTER_MIN = .2;
 const first = (items, test) => (items || []).find(test);
 const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, k) => values[k] ?? '');
 
@@ -113,23 +115,59 @@ export function simulate(world, log = {}) {
     const add = (kind, row) => obs.push({obs_id: `OBS-${p + 1}-${String(obs.length + 1).padStart(2, '0')}`, kind, ...row});
     const sectors = Object.values(world.sectors).sort((a, b) => a.id < b.id ? -1 : 1);
     for (const s of sectors) if (s.defended) add('own_sector', {sector: s.id, name: s.name});
-    const mine = {};
-    for (const q of world.pirs) mine[q.sector] = Math.min(mine[q.sector] ?? 9, q.priority);
-    for (const id of Object.keys(mine).sort()) add('own_activity', {sector: id, name: world.sectors[id].name,
-      sensitivity: mine[id] === 1 ? 'high' : 'routine', note: 'own force activity that higher command wants concealed'});
+    // Red knows its own programme: where its sensitive movements are, and which are under way in
+    // this period (from a period before the adversary could ask about one until it completes).
+    const mine = {}, now = {};
+    for (const q of world.pirs) {
+      mine[q.sector] = Math.min(mine[q.sector] ?? 9, q.priority);
+      if (q.issued - P < t + P && q.deadline > t) now[q.sector] = Math.min(now[q.sector] ?? 9, q.priority);
+    }
+    for (const id of Object.keys(mine).sort()) add('own_activity', {sector: id, name: world.sectors[id].name, active: id in now,
+      sensitivity: (id in now ? now[id] : mine[id]) === 1 && (id in now || !Object.keys(now).length) ? 'high' : 'routine',
+      note: 'own force activity that higher command wants concealed'});
     const bases = [...new Set(world.assets.filter(isAircraft).map(a => a.home.id))].sort();
-    for (const b of bases) add('known_airfield', {base: b, name: world.bases[b].name});
+    // how near each airfield is to the activity now under way: the nearer, the more its sorties matter
+    const live = Object.keys(now).length ? Object.keys(now) : Object.keys(mine);
+    for (const b of bases) add('known_airfield', {base: b, name: world.bases[b].name,
+      nearness: Math.round(Math.max(0, ...live.map(id => 1 - km(world.bases[b], world.sectors[id]) / 3500)) * 100) / 100});
     for (const b of [...fx.recon].sort()) {
       const ready = [...air.values()].filter(ac => ac.asset.home.id === b && ac.phase === 'parked' && ac.readyAt <= t);
       const reach = sectors.filter(s => ready.some(ac => km(ac.asset.home, s) <= ac.asset.speed_kmh * 5)).map(s => s.id);
       add('base_recon', {base: b, name: world.bases[b].name, ready: ready.map(ac => ac.asset.roster.type.split(' (')[0]).sort(), reach});
     }
+    // Each satellite's most threatening pass over each sector this period. Red can work out the
+    // orbit, the daylight, its own weather and the sensor's published resolution; it cannot know
+    // whether the pass will be used. A satellite it has already knocked out is no threat.
     const passes = [];
     for (const sat of world.satellites.filter(isSatellite)) for (const s of sectors) {
-      // Red can work out the daylight as well as the orbit: an optical pass over a dark target is no threat to it
-      const pass = passesFor(world, sat, s).find(x => x.start >= t && x.start < t + P && !(sat.sensor === 'EO' && satelliteLook(world, sat, s, x.tca).dark));
-      if (pass) passes.push({asset: sat.id, asset_type: sat.type, sector: s.id, time: dtg(pass.start), sensor: sat.sensor,
-        national: !!sat.national, start: pass.start, end: pass.end, note: 'public orbital geometry; tasking unknown'});
+      const optical = sat.sensor === 'EO';
+      let best = null, count = 0;
+      for (const x of passesFor(world, sat, s)) {
+        if (x.start < t || x.start >= t + P) continue;
+        if (sim.satOutages.some(o => o.sat === sat.id && x.start > o.passEnd && x.start < o.until)) continue;
+        const look = satelliteLook(world, sat, s, x.tca);
+        if (!look.ok || look.dark) continue;
+        count++;
+        const clear = optical ? cflos(cloudFraction(world.weather, s.lat, s.lon, x.tca / 3600), look.elevation, world.weather.cloud_aspect) : 1;
+        // a radar identifies at any of these resolutions and can do no more, so sharpness counts for little;
+        // a camera's sharpness decides whether it can classify or target
+        const tier = tierOf(look.gsd), sharp = (optical ? {very_high: 1.1, high: 1, medium: .85} : {very_high: 1, high: 1, medium: .95})[tier] || .6;
+        // Imagery is a threat only if it can be read and reported before the movements complete: a
+        // late pass in the last period, or a commercial image still in delivery at the end, is not.
+        const delivery = sat.national ? 0 : world.meta.commercial_latency_hours * 3600;
+        const useful = Math.max(.25, Math.min(1, (duration - x.end - delivery) / (3 * 3600)));
+        const threat = sharp * (optical ? .3 + .7 * clear : 1) * useful;
+        // the site that could act against this pass: a laser near the sensor's line of sight, or a jammer near the scene
+        const reach = optical ? dazzle(world.asat, s, positionAt(sat.route, x.tca)) : jam(world.asat, s), site = reach.parts[0];
+        const share = site ? site.p / site.siteP : 0;
+        const counter = share >= COUNTER_MIN ? {site: site.id, name: site.name, p: site.p, share: Math.round(share * 100) / 100} : null;
+        if (!best || threat > best.threat + 1e-9) best = {x, look, clear, threat, counter, useful};
+      }
+      if (best) passes.push({asset: sat.id, asset_type: sat.type, sector: s.id, time: dtg(best.x.start), sensor: sat.sensor,
+        national: !!sat.national, start: best.x.start, end: best.x.end, elevation: Math.round(best.look.elevation), gsd: Math.round(best.look.gsd * 100) / 100,
+        clear: Math.round(best.clear * 100) / 100, threat: Math.round(best.threat * 1000) / 1000, useful: Math.round(best.useful * 100) / 100,
+        passes: count, counter: best.counter,
+        note: 'public orbital geometry; tasking unknown'});
     }
     for (const row of passes.sort((a, b) => a.start - b.start || (a.asset < b.asset ? -1 : 1))) add('public_pass', row);
     for (const d of sim.detections) if (d.period < p && world.sectors[d.sector].defended)
@@ -137,8 +175,11 @@ export function simulate(world, log = {}) {
     add('known_infrastructure', {channel: 'PRIMARY'});
     for (const ch of [...new Set(reports.filter(r => r.t < t && r.channel && r.action !== 'WITHHOLD').map(r => r.channel))].sort())
       add('comms_observed', {channel: ch});
+    // He listens to both links, so he knows when one has already fallen silent this period
+    // (weather, an outage): the White Cell's events are in force before he decides.
+    for (const id of [...fx.comms.keys()].sort()) add('link_silent', {channel: id, name: world.comms.channels[id]?.name || id});
     for (const h of redHistory) add('own_history', h);
-    return {turn: p + 1, max_turn: periods, budget: world.meta.red_budget, observations: obs};
+    return {turn: p + 1, max_turn: periods, budget: world.meta.red_budget, seed, observations: obs};
   }
 
   function applyRed(p, t, snapshot, moves) {
@@ -151,11 +192,13 @@ export function simulate(world, log = {}) {
       else if (m.type === 'SAT_INTERRUPTION') {
         const sat = world.satellites.find(s => s.id === m.target);
         const until = Math.min(duration, source.start + world.meta.sat_disable_hours * 3600);
-        sim.satOutages.push({sat: m.target, kind: sat.sensor === 'EO' ? 'dazzle' : 'jam', from: source.start, passEnd: source.end, until, sector: source.sector});
-        row.effect = `${m.target} ${sat.sensor === 'EO' ? 'dazzled' : 'jammed'} on its ${dtg(source.start)} pass; payload offline until ${dtg(until)}.`;
+        const by = source.counter;
+        sim.satOutages.push({sat: m.target, kind: sat.sensor === 'EO' ? 'dazzle' : 'jam', from: source.start, passEnd: source.end, until, sector: source.sector,
+          site: by?.site || null, siteName: by?.name || null});
+        row.effect = `${m.target} ${sat.sensor === 'EO' ? 'dazzled' : 'jammed'} on its ${dtg(source.start)} pass${by ? ' by the ' + by.name : ''}; payload offline until ${dtg(until)}.`;
         const story = first(world.narratives.SAT_INTERRUPTION?.[sat.sensor], x => x.fx === (sat.sensor === 'EO' ? 'dazzle' : 'jam'));
         say(source.end, 'sat_interrupted', `${sat.name}: payload offline`, `${story?.text || ''} ${sat.name} is unavailable until ${dtg(until)}.`.trim(),
-          {severity: 'major', asset: sat.id, end: until});
+          {severity: 'major', asset: sat.id, end: until, site: by?.site || null});
       } else if (m.type === 'COMMS_DISRUPTION') {
         const ch = world.comms.channels[m.target], stories = ch.disruptions || [];
         const story = stories[Math.floor(roll(seed, `comms:${p}:${m.target}`) * stories.length)] || {title: 'Channel disrupted', how: '', effect: '', restore: ''};
@@ -427,17 +470,86 @@ export function satelliteStatus(world, sim, sat, t) {
 
 // What OPFOR does to one satellite pass over one target: a laser in the optics or noise in the radar.
 export function passEffects(world, sim, sat, pir, pass) {
-  const red = sim.satOutages.find(o => o.sat === sat.id && pass.end >= o.from && pass.start <= o.passEnd);
-  if (red) return {[red.kind]: 1, source: 'OPFOR counter-space action'};
+  // an ordered dazzle or jam is aimed at one scene: the same satellite looking elsewhere on that pass is untouched
+  const red = sim.satOutages.find(o => o.sat === sat.id && pass.end >= o.from && pass.start <= o.passEnd && (!o.sector || o.sector === pir.sector));
+  if (red) return {[red.kind]: 1, source: red.siteName || 'OPFOR counter-space action', site: red.site, ordered: true};
   const key = `asat:${sat.id}:${pir.key}:${pass.start}`;
   if (sat.sensor === 'EO') {
     const d = dazzle(world.asat, pir, positionAt(sat.route, pass.tca));
-    if (d.p > 0 && roll(world.seed, key) < d.p) return {dazzle: .55 + .45 * Math.max(...d.parts.map(x => x.falloff)), source: d.parts[0].name, risk: d};
+    if (d.p > 0 && roll(world.seed, key) < d.p) return {dazzle: .55 + .45 * Math.max(...d.parts.map(x => x.falloff)), source: d.parts[0].name, site: d.parts[0].id, risk: d};
     return {risk: d};
   }
   const j = jam(world.asat, pir);
-  if (j.p > 0 && roll(world.seed, key) < j.p) return {jam: .6 + .4 * Math.max(...j.parts.map(x => x.falloff)), source: j.parts[0].name, risk: j};
+  if (j.p > 0 && roll(world.seed, key) < j.p) return {jam: .6 + .4 * Math.max(...j.parts.map(x => x.falloff)), source: j.parts[0].name, site: j.parts[0].id, risk: j};
   return {risk: j};
+}
+
+// How many of a battery's four launchers stand erected at a given readiness: two at the standing
+// state of 0.80, three once it has been alerted, all four when it has been alerted twice.
+export const launchersUp = readiness => readiness >= .93 ? 4 : readiness >= .85 ? 3 : readiness >= .7 ? 2 : 1;
+const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+const compass = deg => COMPASS[Math.round(((deg % 360) + 360) % 360 / 45) % 8];
+
+// What a threat site is doing at time t, from the watch as it has gone so far. A laser tracks the
+// optical satellite highest above its horizon mask and fires only while it is dazzling a pass; a
+// battery's erected launchers follow its readiness, and its radar the nearest aircraft in reach.
+// Nothing here looks ahead of t.
+export function siteState(world, sim, site, t) {
+  t = Math.max(0, Math.min(world.duration, t));
+  const period = periodOf(world, t), fx = sim.periods[period];
+  if (site.kind === 'asat_laser') {
+    let track = null, firing = null;
+    const open = pirsAt(sim, t);
+    for (const sat of world.satellites) {
+      if (sat.sensor !== 'EO' || !isSatellite(sat)) continue;
+      const a = lookAngles(site, positionAt(sat.route, t));
+      if (a.elevation < MASK_MIN_EL) continue;
+      if (!track || a.elevation > track.elevation) track = {sat: sat.id, name: sat.name, elevation: a.elevation, bearing: a.azimuth};
+      if (satelliteStatus(world, sim, sat, t).down) continue;
+      for (const pir of open) {
+        const pass = passesFor(world, sat, pir).find(p => t >= p.start && t <= p.end);
+        const e = pass && passEffects(world, sim, sat, pir, pass);
+        if (e?.dazzle && e.site === site.id && (!firing || e.dazzle > firing.strength)) firing = {sat: sat.id, name: sat.name, pir: pir.id, strength: e.dazzle,
+          ordered: !!e.ordered, until: pass.end, elevation: a.elevation, bearing: a.azimuth};
+      }
+    }
+    if (firing) track = {sat: firing.sat, name: firing.name, elevation: firing.elevation, bearing: firing.bearing};
+    const text = firing ? `Beam on: dazzling ${firing.name} on its pass over ${firing.pir} until ${dtg(firing.until).slice(3)}` + (firing.ordered ? ', on the commander\'s order.' : '.')
+      : track ? `Tracking ${track.name}, ${Math.round(track.elevation)}° up to the ${compass(track.bearing)}. Beam off.` : 'No optical satellite above its horizon mask. Domes parked.';
+    return {kind: 'laser', tracking: track, firing, text, alert: !!firing};
+  }
+  if (site.kind === 'asat_jammer') {
+    let jamming = null;
+    for (const sat of world.satellites) {
+      if (sat.sensor === 'EO' || !isSatellite(sat) || satelliteStatus(world, sim, sat, t).down) continue;
+      for (const pir of pirsAt(sim, t)) {
+        const pass = passesFor(world, sat, pir).find(p => t >= p.start && t <= p.end);
+        const e = pass && passEffects(world, sim, sat, pir, pass);
+        if (e?.jam && e.site === site.id) jamming = {sat: sat.id, name: sat.name, pir: pir.id, until: pass.end, ordered: !!e.ordered};
+      }
+    }
+    return {kind: 'jammer', jamming, alert: !!jamming, text: jamming ? `Jamming ${jamming.name} on its pass over ${jamming.pir} until ${dtg(jamming.until).slice(3)}.` : 'Not radiating against a pass.'};
+  }
+  // An air-defence system: alerted by ISR flights over the sectors it covers in earlier periods.
+  // Reconnaissance of an airfield raises it a further step against sorties from that field only,
+  // so that is told apart from the state the launchers show.
+  const sectors = site.sector ? [site.sector] : Object.values(world.sectors).filter(s => s.defended && km(site, s) <= site.range_km).map(s => s.id);
+  const flights = Math.max(0, ...sectors.map(id => new Set(sim.detections.filter(d => d.sector === id && d.period < period).map(d => d.period)).size));
+  const watched = t >= fx.start + 120 ? [...fx.recon].sort() : [];
+  const readiness = readinessOf(site, flights), erected = launchersUp(readiness), forewarned = watched.length ? readinessOf(site, flights + 1) : null;
+  let track = null;
+  for (const asset of world.assets) {
+    if (!isAircraft(asset)) continue;
+    const at = aircraftAt(sim, asset.id, t);
+    if (!at?.airborne) continue;
+    const d = km(site, at);
+    if (d <= site.range_km && (!track || d < track.distanceKm)) track = {asset: asset.id, name: asset.name, distanceKm: d, bearing: bearing(site, at)};
+  }
+  const text = `Readiness ${readiness.toFixed(2)}: ${erected} of 4 launchers erected` +
+    (flights ? `, alerted by ISR flights over its sector in ${flights} earlier period${flights > 1 ? 's' : ''}.` : ', its standing state.') +
+    (forewarned != null && forewarned > readiness ? ` Forewarned by reconnaissance of ${watched.map(b => world.bases[b].name).join(' and ')}: ${forewarned.toFixed(2)} against sorties from there.` : '') +
+    (track ? ` Engagement radar on ${track.name}, ${Math.round(track.distanceKm)} km to the ${compass(track.bearing)}.` : ' No aircraft in its envelope.');
+  return {kind: 'sam', readiness, erected, flights, warned: watched, forewarned, tracking: track, text, alert: flights > 0 || !!track};
 }
 
 // Everything about one collector's look at one requirement's target at time t.

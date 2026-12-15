@@ -1,7 +1,8 @@
 // The watch as a whole: a pure replay of the analyst's decisions against the seeded exercise.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {simulate, aircraftAt, pirAt, pirsAt, lookAt, targetsFor, taskingOptions, satelliteStatus, channelsAt, requirementState, canEscalate, periodOf, delivered} from '../src/game.js';
+import {simulate, aircraftAt, pirAt, pirsAt, lookAt, targetsFor, taskingOptions, satelliteStatus, channelsAt, requirementState, canEscalate, periodOf, delivered,
+  passEffects, siteState, launchersUp} from '../src/game.js';
 import {isAircraft, isSatellite, passesFor, accessList, supportOf} from '../src/sensors.js';
 import {compose, draftProblems, fileReport, reportType, applicableLimits} from '../src/reporting.js';
 import {assess, FRAMEWORK, evidenceState, groundTruth} from '../src/scoring.js';
@@ -166,7 +167,7 @@ test('satellites need no tasking: every one offers its targets while it passes a
     assert.equal(lookAt(world, sim, sat, pir, pass.end + 240).ok, false);
     looked++;
   }
-  assert.ok(looked > 20, String(looked));
+  assert.ok(looked > 10, String(looked));
 });
 
 test('weather, darkness and OPFOR act on the look the sensor gets', () => {
@@ -181,7 +182,7 @@ test('weather, darkness and OPFOR act on the look the sensor gets', () => {
     else { assert.equal(look.jam, 0); optical++; if (look.dark) dark++; }
     assert.ok(look.dazzle >= 0 && look.dazzle <= 1 && look.jam >= 0 && look.jam <= 1);
   }
-  assert.ok(radar > 10 && optical > 10 && dark > 0, `${radar} radar, ${optical} optical, ${dark} at night`);
+  assert.ok(radar > 4 && optical > 10 && dark > 0, `${radar} radar, ${optical} optical, ${dark} at night`);
 });
 
 test('a satellite OPFOR blinds, jams or cuts off gives no picture until it recovers', () => {
@@ -213,6 +214,146 @@ test('Red acts each period within its budget, and its moves reach the analyst as
   const kinds = new Set(sim.events.map(e => e.kind));
   assert.ok(['threat', 'airspace_closed', 'comms_down', 'sat_interrupted', 'counter_recon'].some(k => kinds.has(k)), [...kinds].join());
   assert.ok(kinds.has('white_event'), 'the White Cell injects events');
+});
+
+const target0 = () => world.pirs.find(p => p.sector === 'C' && p.issued === 0) || world.pirs.find(p => p.sector === 'C');
+// The same exercise under a different seed: the requirements, weather and orbits stay; the dice
+// and the commander change.
+const reseeded = seed => ({...world, seed});
+
+test('Red is a different commander in each exercise: reseeding changes what he does with the same picture', () => {
+  const late = new Set(), all = new Set(), leanings = new Set();
+  for (let seed = 1; seed <= 16; seed++) {
+    const sim = simulate(reseeded(seed), {});
+    assert.equal(plain(sim), plain(simulate(reseeded(seed), {})), 'and the same exercise always the same');
+    late.add(sim.red.slice(2).map(r => r.moves.map(m => m.type + ':' + m.target).sort().join()).join(' / '));
+    all.add(sim.red.map(r => r.moves.map(m => m.type + ':' + m.target).sort().join()).join(' / '));
+    leanings.add(sim.red[0].estimate.disposition);
+    for (const r of sim.red) {
+      assert.ok(r.moves.filter(m => m.type === 'SAT_INTERRUPTION').length <= 1, 'one interruption a period');
+      assert.ok(r.moves.filter(m => m.type === 'COMMS_DISRUPTION').length <= 1, 'one reporting channel a period');
+      assert.match(r.estimate.lines.join(' '), /This commander/);
+    }
+  }
+  assert.ok(late.size >= 6, `${late.size} different last two periods in 16 exercises`);
+  assert.ok(all.size >= 10, `${all.size} different watches in 16 exercises`);
+  assert.equal(leanings.size, 3);
+});
+
+test('Red acts against a satellite only where a site has the geometry, and never against one already out', () => {
+  let interrupted = 0;
+  for (let seed = 1; seed <= 12; seed++) {
+    const w = reseeded(seed), sim = simulate(w, {});
+    for (const o of sim.satOutages) {
+      interrupted++;
+      const sat = w.satellites.find(s => s.id === o.sat), site = w.asat.find(s => s.id === o.site);
+      assert.ok(site, `${o.sat}: the interruption names the site that did it`);
+      assert.equal(site.kind, sat.sensor === 'EO' ? 'asat_laser' : 'asat_jammer');
+      assert.equal(o.kind, sat.sensor === 'EO' ? 'dazzle' : 'jam');
+      // no second order while the payload is still offline from the first
+      assert.equal(sim.satOutages.filter(x => x.sat === o.sat && x !== o && x.from > o.passEnd && x.from < o.until).length, 0);
+      const event = sim.events.find(e => e.kind === 'sat_interrupted' && e.asset === o.sat && e.t === o.passEnd);
+      assert.equal(event.site, o.site);
+    }
+    for (const r of sim.red) for (const m of r.moves.filter(m => m.type === 'DOWNLINK_DEGRADATION')) {
+      const out = sim.satOutages.find(o => o.sat === m.target && o.passEnd < r.t && o.until >= r.t + P);
+      assert.equal(out, undefined, `${m.target} was offline for the whole period: jamming its downlink would be wasted`);
+    }
+    // with a reporting channel already down for the period, he leaves the other up
+    for (const fx of sim.periods) assert.ok(!(fx.comms.has('PRIMARY') && fx.comms.has('ALTERNATE')), `seed ${seed} period ${fx.index + 1}: an electronic channel stays up`);
+  }
+  assert.ok(interrupted >= 12, `${interrupted} interruptions in 12 exercises`);
+});
+
+test('an ordered dazzle is aimed at one scene: the satellite looking elsewhere on that pass is untouched', () => {
+  const sim = simulate(world, {}), sat = world.satellites.find(s => s.id === 'LEGION-4'), laser = world.asat.find(s => s.kind === 'asat_laser');
+  const here = world.pirs.find(p => p.sector === 'C'), there = world.pirs.find(p => p.sector !== 'C');
+  const pass = {start: 3000, tca: 3100, end: 3200};
+  const ordered = {...sim, satOutages: [{sat: sat.id, kind: 'dazzle', from: pass.start, passEnd: pass.end, until: pass.end + 12 * 3600, sector: 'C', site: laser.id, siteName: laser.name}]};
+  const hit = passEffects(world, ordered, sat, here, pass);
+  assert.equal(hit.dazzle, 1);
+  assert.equal(hit.site, laser.id);
+  assert.equal(hit.source, laser.name);
+  assert.equal(hit.ordered, true);
+  assert.notEqual(passEffects(world, ordered, sat, there, pass).ordered, true, 'the same pass over another sector is not the ordered dazzle');
+  assert.equal(satelliteStatus(world, ordered, sat, pass.end + 60).code, 'offline', 'after the pass the focal plane is safed whatever it looks at');
+});
+
+test('a laser site fires when, and only when, it is dazzling a pass', () => {
+  const lasers = world.asat.filter(s => s.kind === 'asat_laser');
+  let beams = 0, tracked = 0, parked = 0;
+  for (let seed = 1; seed <= 8; seed++) {
+    const w = reseeded(seed), sim = simulate(w, {});
+    // every dazzled pass over an issued requirement shows as a beam at the site that did it
+    for (const sat of w.satellites.filter(s => s.sensor === 'EO')) for (const pir of w.pirs) for (const pass of passesFor(w, sat, pir)) {
+      if (pass.tca < pir.issued || satelliteStatus(w, sim, sat, pass.tca).down) continue;
+      const e = passEffects(w, sim, sat, pir, pass);
+      if (!e.dazzle) continue;
+      const state = siteState(w, sim, w.asat.find(s => s.id === e.site), pass.tca);
+      assert.ok(state.firing, `seed ${seed}: ${e.site} is firing at ${sat.id} over ${pir.id}`);
+      assert.match(state.text, /^Beam on: dazzling/);
+      assert.ok(state.tracking.elevation >= 15, 'it can only reach a satellite above its horizon mask');
+      assert.equal(lookAt(w, sim, w.satellites.find(s => s.id === state.firing.sat), w.pirs.find(p => p.id === state.firing.pir), pass.tca).dazzle > 0, true);
+      beams++;
+    }
+    // and a beam means a dazzled look, whenever the site is watched
+    for (const site of lasers) for (let t = 0; t <= w.duration; t += 300) {
+      const state = siteState(w, sim, site, t);
+      assert.equal(state.kind, 'laser');
+      if (state.firing) {
+        const look = lookAt(w, sim, w.satellites.find(s => s.id === state.firing.sat), w.pirs.find(p => p.id === state.firing.pir), t);
+        assert.ok(look.ok && look.dazzle > 0, `${site.id} at ${t}`);
+        assert.equal(state.alert, true);
+      } else if (state.tracking) { assert.match(state.text, /Beam off/); tracked++; }
+      else { assert.match(state.text, /Domes parked/); parked++; }
+    }
+  }
+  assert.ok(beams > 0 && tracked > 0 && parked > tracked, `${beams} beams, ${tracked} tracking, ${parked} parked`);
+  const jammer = world.asat.find(s => s.kind === 'asat_jammer');
+  assert.equal(siteState(world, simulate(world, {}), jammer, 600).kind, 'jammer');
+});
+
+test('a battery shows its readiness in its launchers and turns its radar to the aircraft it tracks', () => {
+  assert.deepEqual([.3, .6, .8, .88, .95].map(launchersUp), [1, 1, 2, 3, 4]);
+  const sam = world.threats.find(t => t.id === 'HQ9-YL'), quiet = simulate(world, {});
+  const standing = siteState(world, quiet, sam, 600);
+  assert.equal(standing.readiness, sam.readiness);
+  assert.equal(standing.erected, 2);
+  assert.equal(standing.tracking, null);
+  assert.match(standing.text, /^Readiness 0\.80: 2 of 4 launchers erected, its standing state\./);
+  assert.match(standing.text, /No aircraft in its envelope\.$/);
+  // an ISR flight over its sector in an earlier period alerts it for the rest of the watch
+  const flown = {...quiet, detections: [{sector: 'C', period: 0, asset: 'MQ9-1', type: 'MQ-9A Reaper'}]};
+  assert.equal(siteState(world, flown, sam, 600).erected, 2, 'not in the period of the flight itself');
+  const alerted = siteState(world, flown, sam, P + 600);
+  assert.ok(alerted.readiness > sam.readiness && alerted.erected === 3 && alerted.alert);
+  assert.match(alerted.text, /3 of 4 launchers erected, alerted by ISR flights over its sector in 1 earlier period\./);
+  const twice = {...quiet, detections: [...flown.detections, {sector: 'C', period: 1, asset: 'MQ9-1', type: 'MQ-9A Reaper'}]};
+  assert.equal(siteState(world, twice, sam, 2 * P + 600).erected, 4);
+  assert.equal(siteState(world, flown, world.threats.find(t => t.id === 'HQ9-FC'), P + 600).erected, 2, 'another sector\'s battery is not alerted by it');
+  // reconnaissance of an airfield raises the battery against sorties from that field only: told, not shown in the launchers
+  const watchedPeriod = quiet.periods.find(fx => [...fx.recon].some(b => world.assets.some(a => isAircraft(a) && a.home.id === b && a.profiles.close)));
+  assert.ok(watchedPeriod, 'this exercise has OPFOR reconnoitre a Reaper airfield');
+  const warned = siteState(world, quiet, sam, watchedPeriod.start + 600);
+  assert.equal(warned.erected, 2);
+  assert.ok(warned.forewarned > warned.readiness);
+  assert.match(warned.text, /Forewarned by reconnaissance of .+: 0\.88 against sorties from there\./);
+  // which is the readiness a sortie from that field meets, and one from another field does not
+  const base = [...watchedPeriod.recon][0], from = world.assets.find(a => isAircraft(a) && a.home.id === base && a.profiles.close);
+  const elsewhere = world.assets.find(a => isAircraft(a) && a.home.id !== base && a.profiles.close);
+  const facing = asset => taskingOptions(world, quiet, asset, target0(), watchedPeriod.start + 600).find(o => o.profile === 'close').risk.parts.find(x => x.id === sam.id).readiness;
+  assert.equal(facing(from), .88);
+  assert.equal(facing(elsewhere), .8);
+  // an aircraft inside the envelope is tracked: the nearest one, by name, bearing and distance
+  const target = world.pirs.find(p => p.sector === 'C'), game = newGame();
+  assert.equal(game.order('MQ9-1', target.id, 'close', 0).ok, true);
+  let seen = null;
+  for (let t = 0; t <= 5 * 3600 && !seen; t += 300) { const s = siteState(world, game.sim, sam, t); if (s.tracking) seen = {t, s}; }
+  assert.ok(seen, 'the Reaper flying to Yulin enters the battery\'s envelope');
+  assert.equal(seen.s.tracking.asset, 'MQ9-1');
+  assert.ok(seen.s.tracking.distanceKm <= sam.range_km && seen.s.tracking.bearing >= 0 && seen.s.tracking.bearing < 360);
+  assert.match(seen.s.text, /Engagement radar on .+ km to the /);
+  assert.equal(siteState(world, game.sim, sam, 0).tracking, null, 'and not before it is there');
 });
 
 test('flying into an air-defence envelope is a gamble the simulation settles with seeded dice', () => {

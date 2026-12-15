@@ -5,9 +5,18 @@ import {km, lookAngles, pct} from './geo.js';
 
 export const ORBIT_RADIUS_KM = 35;
 const EDGE_LOSS = .6, ALERT_STEP = .08, READINESS_CAP = .95;
-const OFF_AXIS_DEG = 25, MASK_MIN_EL = 15, MASK_FULL_EL = 35;
+const OFF_AXIS_DEG = 25, MASK_FULL_EL = 35;
+// a laser reaches a satellite only above this elevation from the site
+export const MASK_MIN_EL = 15;
 const unit = v => Math.max(0, Math.min(1, v));
 const round = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
+
+// How ready a battery is to fire: its standing readiness, raised a step by each alert it has had
+// (earlier ISR flights over its sector, reconnaissance of the airfield a sortie came from). A
+// battery that moved forward for the period is already as ready as it will be.
+export function readinessOf(system, alerts = 0) {
+  return Math.min(READINESS_CAP, (system.readiness ?? .7) + ALERT_STEP * alerts * (system.event ? 0 : 1));
+}
 
 export function combine(ps) {
   let q = 1;
@@ -24,7 +33,7 @@ export function engagement(systems, station, willingness, susceptibility = 1, al
     const d = km(station, s), range = s.range_km;
     const geometry = unit((range - d + ORBIT_RADIUS_KM) / (2 * ORBIT_RADIUS_KM));
     if (geometry <= 0) continue;
-    const readiness = Math.min(READINESS_CAP, (s.readiness ?? .7) + ALERT_STEP * alerts * (s.event ? 0 : 1));
+    const readiness = readinessOf(s, alerts);
     const rangeFactor = 1 - EDGE_LOSS * Math.min(1, d / range) ** 2, pk = s.pk ?? .7;
     const p = readiness * willingness * geometry * pk * rangeFactor * susceptibility;
     parts.push({id: s.id, name: s.name, kind: s.kind || 'sam', p: round(p), readiness: round(readiness, 2),
