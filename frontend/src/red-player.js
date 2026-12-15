@@ -6,7 +6,7 @@ const cards=[
   {name:'Flyby',art:'loss',setting:'offshore',cost:3},
   {name:'Washout',art:'glare',setting:'glare',cost:2},
   {name:'Signal breakup',art:'breakup',setting:'breakup',cost:1},
-  {name:'Camera retired',art:'loss',setting:'coast',cost:6}
+  {name:'Flyby',art:'loss',setting:'coast',cost:6}
 ];
 const kinds=['open','assign','photo','match','watch'];
 const capacity=6;
@@ -49,6 +49,10 @@ function play(game,action) {
   const use=recent.filter(h=>h.asset===asset);
   const wins=use.filter(h=>h.kind==='match').length;
   const streak=use.filter(h=>h.kind==='photo').length;
+  // Draw once per assignment. A long camera session cannot reroll this
+  // card every time the watch ticks.
+  const order=history.findLast(h=>h.asset===asset&&h.kind==='assign');
+  const passInHand=roll(game.seed,'pass/'+asset+'/'+(order?.at??0))<.2;
   const diversity=new Set(recent.map(h=>h.asset)).size;
   const previous=moves.at(-1);
   const key=history.length+'/'+at+'/'+kind+'/'+asset;
@@ -61,10 +65,14 @@ function play(game,action) {
   for(const card of cards){
     if(card.cost>budget)continue;
     const flyby=card.art==='loss';
-    if(flyby&&!air)continue;
+    if(flyby&&(!air||game.sources.size<2))continue;
     const retire=card.cost===capacity;
-    if(retire&&(wins<3||moves.some(m=>m.end===game.duration)||game.sources.size<2))continue;
-    const affinity=retire?1.25:flyby? (kind==='assign'?.68:.16+.15*streak)
+    // A pass now costs a whole aircraft. Reserve the regular card for
+    // sustained play and the full-cost version for repeated matches.
+    if(flyby && !retire && (!passInHand||kind!=='watch'||use.filter(h=>h.kind==='watch').length<2))continue;
+    if(flyby && moves.some(m=>m.art==='loss'&&at-m.t<2400))continue;
+    if(retire && wins<3)continue;
+    const affinity=retire?1.25:flyby? .16+.15*streak
       :card.art==='glare'?(air?.05:.39):Math.min(.46,.09*diversity);
     const repeat=card.art===previous?.art ? .53 : 0;
     const value=pressure+affinity+.73*random(card.name)-repeat-.08*card.cost;
@@ -74,7 +82,7 @@ function play(game,action) {
   const delay=Math.round(34+random('delay')*78);
   const t=at+delay;
   if(t>=game.duration)return;
-  const length=choice.cost===capacity ? game.duration : Math.round(41+choice.cost*14+random('end')*67);
+  const length=choice.art==='loss' ? game.duration : Math.round(41+choice.cost*14+random('end')*67);
   const move={...choice,asset,start:at,t,end:Math.min(game.duration,t+length)};
   moves.push(move);
   return move;

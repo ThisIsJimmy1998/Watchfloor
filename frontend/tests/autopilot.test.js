@@ -1,7 +1,7 @@
 import {flightRoster} from './fixtures/cameras.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assignDrone, cameraFlights, flightStatus, flightWorld, stopsFor} from '../src/autopilot.js';
+import {assignDrone, cameraFlights, flightStatus, flightWorld, isParked, isReturning, stopsFor} from '../src/autopilot.js';
 import {visibilityAt} from '../src/visibility.js';
 import {positionAt} from '../src/timeline.js';
 
@@ -27,6 +27,103 @@ function game(id) {
 function samePoint(a, b) {
   for (const key of ['lat', 'lon', 'alt']) assert.ok(Math.abs(a[key] - b[key]) < 1e-9, key);
 }
+
+function story(id) {
+  const world=game(id);
+  world.meta={fictional:true};
+  world.pirs[0].id='PIR-02';
+  world.pirs[1].id='PIR-03';
+  world.assets[3].route=[{t:0,lat:3,lon:4,alt:0}];
+  return world;
+}
+
+test('a single pass continues across the stop, returns and parks until another assignment',context=>{
+  storage(context,()=>undefined);
+  const raw=story('single-pass');
+  const pass='PIR-02';
+  assert.deepEqual(stopsFor(raw).filter(p=>p.oneWay).map(p=>p.id),[pass]);
+  assert.ok(assignDrone(raw,'a',pass,10));
+  const world=flightWorld(raw), a=world.assets[0];
+  const at=t=>positionAt(a.route,t);
+  const status=t=>flightStatus(world,'a',t);
+  const {oneWay,eta,passEnd,returnAt}=status(10);
+  assert.deepEqual([oneWay,eta,passEnd,returnAt],[true,610,910,1510]);
+  samePoint(at(eta),{lat:3,lon:4,alt:1});
+  for(const key of ['lat','lon']){
+    assert.ok(at(eta-1)[key]<at(eta)[key] && at(eta)[key]<at(eta+120)[key] && at(eta+120)[key]<at(passEnd)[key]);
+  }
+  for(const t of [610,909,910,1509,1510,3000,610,609]){
+    const {arrived,returning,complete}=status(t);
+    assert.deepEqual([arrived,returning,complete],[t>=610&&t<910,t>=910&&t<1510,t>=1510]);
+    assert.equal(isReturning(a,t),returning);
+    assert.equal(isParked(a,t),complete);
+    assert.equal(cameraFlights(world,t,pass).find(row=>row.asset.id==='a').assigned,t<910);
+    if(complete)samePoint(at(t),{...a.home,alt:0});
+    if(arrived)assert.ok(visibilityAt(world,t,'a').has('d'));
+    if(returning || complete)assert.equal(visibilityAt(world,t,'a').size,0);
+  }
+  assert.ok(assignDrone(world,'a',pass,1600));
+  const next=flightWorld(world);
+  assert.equal(isParked(next.assets[0],1599),true);
+  assert.equal(isParked(next.assets[0],1600),false);
+  assert.equal(flightStatus(next,'a',2200).arrived,true);
+  assert.equal(next.assets[0].route.at(-1).t,3000);
+  assert.deepEqual(flightWorld(next),next);
+});
+
+test('retasking on return cuts only the future and a figure eight crosses the centre again',context=>{
+  storage(context,()=>undefined);
+  const raw=story('retask-pass');
+  assert.ok(assignDrone(raw,'a','PIR-02',0));
+  const first=flightWorld(raw);
+  assert.ok(isReturning(first.assets[0],960));
+  assert.ok(assignDrone(first,'a','PIR-03',960));
+  const next=flightWorld(first), a=next.assets[0];
+  for(const t of [600,899,900,930,960])samePoint(positionAt(first.assets[0].route,t),positionAt(a.route,t));
+  assert.ok(isReturning(a,959));
+  assert.ok(!isReturning(a,960));
+  assert.ok(!isParked(a,1600));
+  const eta=1560;
+  samePoint(positionAt(a.route,eta),positionAt(a.route,eta+1080));
+  assert.ok(positionAt(a.route,eta+540).lat>1 && positionAt(a.route,eta+1260).lat<1);
+  assert.equal(flightStatus(next,'a',3000).arrived,true);
+});
+
+test('pauses delay the correct phase of a pass and loss overrides later parking and retasking',context=>{
+  storage(context,()=>undefined);
+  const raw=story('held-pass');
+  raw.redMoves=[540,850,1300].map(t=>({asset:'a',t,end:t+120,art:'hold'}));
+  assert.ok(assignDrone(raw,'a','PIR-02',0));
+  const world=flightWorld(raw);
+  const {eta,passEnd,returnAt}=flightStatus(world,'a',0);
+  assert.deepEqual([eta,passEnd,returnAt],[720,1140,1860]);
+  const a=world.assets[0];
+  for(const {t,end} of raw.redMoves)samePoint(positionAt(a.route,t),positionAt(a.route,end));
+  assert.equal(isReturning(a,passEnd),true);
+  assert.equal(isParked(a,returnAt-1),false);
+  assert.equal(isParked(a,returnAt),true);
+  const lost=flightWorld({...world,redMoves:[...raw.redMoves,{asset:'a',t:1550,end:1800,art:'loss',setting:'coast'}]});
+  assert.equal(flightStatus(lost,'a',2000),null);
+  assert.equal(assignDrone(lost,'a','PIR-02',2000),false);
+  assert.equal(flightStatus(lost,'a',1549).returning,true);
+});
+
+test('reload restores new passes and keeps legacy loop assignments playable',async context=>{
+  const data=new Map();
+  storage(context,()=>({getItem:key=>data.get(key),setItem:(key,value)=>data.set(key,value)}));
+  const raw=story('saved-pass');
+  assert.ok(assignDrone(raw,'a','PIR-02',0));
+  const [[key,saved]]=data;
+  const fresh=await import('../src/autopilot.js?saved-pass');
+  assert.deepEqual(fresh.flightWorld(raw),flightWorld(raw));
+  assert.equal(fresh.flightStatus(raw,'a',1700).complete,true);
+  const [old]=JSON.parse(saved);
+  delete old.pattern;
+  data.set(key,JSON.stringify([old]));
+  const legacy=await import('../src/autopilot.js?old-loop');
+  assert.equal(legacy.flightStatus(raw,'a',1700).arrived,true);
+  assert.equal(isParked(legacy.flightWorld(raw).assets[0],1700),false);
+});
 
 test('only open PIRs with coordinates appear, in priority then deadline order', context => {
   storage(context, () => undefined);
@@ -245,11 +342,11 @@ test('the assignment list labels only issued story topics, independent of unseen
   world.meta={fictional:true};
   const pair=['PIR-01','PIR-05','PIR-07','PIR-14','PIR-15','PIR-18','custom'];
   world.pirs=pair.map((id,i)=>({...world.pirs[0],id,issued:i*10,assets:['hidden']}));
-  world.coastStops=[{id:'waterfront',name:'Hội An',subject:'site'}];
+  world.coastStops=[{id:'waterfront',name:'Haikou',subject:'site'}];
   for(const pir of world.pirs.slice(4,6))pir.stopId='waterfront';
   const labels=t=>stopsFor(world,t).map(stop=>stop.topic);
   assert.deepEqual(labels(9),['Red vessels']);
-  const topics=['Red vessels','Red air patrol','Commercial','Red air or sea','Shore close-up','Shore close-up',undefined];
+  const topics=['Red vessels','Two shifts','Commercial','Red air or sea','Shore close-up','Shore close-up',undefined];
   assert.deepEqual(labels(60),topics);
   world.assets.push({id:'hidden',name:'Unseen',side:'red',kind:'aircraft'});
   assert.deepEqual(labels(60),topics);

@@ -1,4 +1,5 @@
 // Two art treatments for the game's rendered frames. Neither simulates a sensor.
+import {renderMode} from './photo-modes.js';
 const views = new WeakMap();
 const unit = n => Math.max(0, Math.min(1, n));
 const smooth = n => n * n * (3 - 2 * n);
@@ -151,7 +152,7 @@ function atmosphere(ctx, cache, w, h, t, weather, seed, left, top, width, darkne
 // Photographic grain with a long bright tail. Keep some grain fixed across
 // frames and flicker the rest to avoid an entirely new snowstorm at every tick.
 let grain;
-function monochrome(ctx, cache, frame, w, h, rect, t, seed) {
+function monochrome(ctx, cache, frame, w, h, rect, t, seed, optical) {
   if (!grain) {
     const random = randomSequence(101);
     grain = Float32Array.from({length: 65536}, () => {
@@ -159,7 +160,7 @@ function monochrome(ctx, cache, frame, w, h, rect, t, seed) {
       return n * n * n;
     });
   }
-  const ratio = Math.min(1, 1280 / w, 1024 / h);
+  const ratio = optical ? 1 : Math.min(1, 1280 / w, 1024 / h);
   const width = Math.max(1, Math.round(w * ratio));
   const height = Math.max(1, Math.round(h * ratio));
   let film = cache.film;
@@ -189,8 +190,11 @@ function monochrome(ctx, cache, frame, w, h, rect, t, seed) {
         Math.abs(tone - tones[y > 1 ? i - 2 * width : i]);
       const fleck = grain[(row + x) & 65535];
       const flicker = grain[(phase + i) & 65535];
+      // Keep fine edges visible through the grain on a clear print.
       const ink = Math.max(2, tone * .96 - 24) + Math.min(164, rim * 1.14);
-      const value = scan * (ink * (.51 + 1.45 * fleck + .56 * flicker) + 27 * fleck + 11 * flicker);
+      const value = optical ?
+        Math.max(8, tone*1.06 - 13) + Math.min(44, rim*.45) + 18*fleck + 6*flicker :
+        scan * (ink * (.51 + 1.45 * fleck + .56 * flicker) + 27 * fleck + 11 * flicker);
       if (fleck > .995 && flicker > .84 && value > 295) sparks.push(x, y);
       data[j] = data[j + 1] = data[j + 2] = value;
       data[j + 3] = 255;
@@ -325,23 +329,25 @@ export function paintLens(ctx, frame, {
   mode = 'EO', t = 0, weather = 0, zoom = 1, x = 0, y = 0, seed = 0,
   detail = 1, interference = 0, darkness = 0, disruption, optical = false
 } = {}) {
+  mode = renderMode(mode);
   const {width: w, height: h} = ctx.canvas;
   const fw = frame.videoWidth || frame.width, fh = frame.videoHeight || frame.height;
   if (!w || !h || !fw || !fh) return;
   let cache = views.get(ctx);
   if (!cache) views.set(ctx, cache = {});
-  const fit = Math.max(w / fw, h / fh);
+  // The optical render is already screen-shaped. Place the atmospheric
+  // layers on the original 4:3 negative, just as in a softened exposure.
+  const baseWidth = optical ? 4 : fw, baseHeight = optical ? 3 : fh;
+  const fit = Math.max(w / baseWidth, h / baseHeight);
   const scale = fit * Math.min(6, Math.max(1, zoom));
-  const width = fw * scale, height = fh * scale;
+  const width = baseWidth * scale, height = baseHeight * scale;
   const left = Math.min(0, Math.max(w - width, (w - width) / 2 + w * x));
   const top = Math.min(0, Math.max(h - height, (h - height) / 2 + h * y));
   darkness = mode === 'SAR' ? 0 : unit(darkness);
-  // An optical frame already includes the pan and zoom in its 3D projection.
-  // Fit it once, keeping the original negative's coordinates for the clouds.
   const source = !optical && detail < .965 ? soften(cache, frame, fw, fh, unit(detail)) : frame;
   const sx = (source.videoWidth || source.width) / width;
   const sy = (source.videoHeight || source.height) / height;
-  const rect = optical ? [(fw-w/fit)/2, (fh-h/fit)/2, w/fit, h/fit] :
+  const rect = optical ? [0, 0, fw, fh] :
     [-left * sx, -top * sy, w * sx, h * sy];
   ctx.save();
   ctx.resetTransform();
@@ -349,7 +355,7 @@ export function paintLens(ctx, frame, {
   ctx.globalCompositeOperation = 'source-over';
   ctx.imageSmoothingEnabled = true;
   if (mode === 'SAR') {
-    monochrome(ctx, cache, source, w, h, rect, t, seed);
+    monochrome(ctx, cache, source, w, h, rect, t, seed, optical);
   } else {
     ctx.globalCompositeOperation = 'copy';
     ctx.drawImage(source, ...rect, 0, 0, w, h);

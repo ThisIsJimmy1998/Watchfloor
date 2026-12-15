@@ -5,18 +5,18 @@ import {disruptions} from './interruptions.js';
 // Pure story time. No state to undo when the playhead moves backwards.
 // Two independently paced views of one story cue. The chart gives the
 // player time to act, while the narrow view sees only the last instant.
-const lead = 120;
+const lead = 30;
+export const passDuration = .3125;
 export function passWindow(world, sourceId, t) {
   if (!Number.isFinite(t)) return null;
-  const event = disruptions(world).find(e => e.kind === 'camera_pause' &&
-    (!sourceId || e.asset === sourceId) && (e.setting === 'coast' || e.setting === 'offshore') &&
+  const event = disruptions(world).find(e => e.lost &&
+    (!sourceId || e.asset === sourceId) &&
     t >= Math.max(e.start??0,e.t-lead) && t < e.t);
   return event ? {event, secondsLeft:event.t-t} : null;
 }
 export function skyPassAt(world, sourceId, t) {
   const cue = sourceId && passWindow(world, sourceId, t);
-  return cue && cue.secondsLeft <= 1 && cue.secondsLeft > .1
-    ? (1 - cue.secondsLeft) / .9 : null;
+  return cue && cue.secondsLeft <= passDuration ? 1 - cue.secondsLeft / passDuration : null;
 }
 // Flat, unmarked counterparts of the red globe pins, nose along +X.
 // Keep the old bounds and spacing in world units so zoom only changes projection.
@@ -51,7 +51,7 @@ export function createMapPass(scene) {
       scene.add(pair);
     }
     pair.visible=true;
-    const s=cue.secondsLeft;
+    const s=cue.secondsLeft*(120/lead);
     const size=.68;
     const path=2.25*Math.sqrt(s)+.049*s;
     up.copy(anchor).normalize();

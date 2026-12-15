@@ -120,25 +120,33 @@ test('passing cloud softens the sunlight and the shadow follows the same waves',
   assert.equal(shade.material.opacity,clear);
 });
 
-test('clear magnification renders a smaller frustum and restores uncropped scoring bounds', context=>{
-  const studio=studioFor(context,false);
+test('clear magnification fills the viewport and restores uncropped scoring bounds', context=>{
+  const studio=studioFor(context,true);
   const boat=subject('LOG');
   studio.render(boat,120,1);
   const whole=studio.subjectBounds();
-  for(const aspect of [16/9,3/4]){
-    const {camera,view}=studio.render(boat,120,1,null,'EO',undefined,0,{zoom:3,x:.12,y:-.1,aspect});
-    assert.equal(view.enabled,true);
-    assert.equal(view.width/view.fullWidth,1/3);
-    assert.equal(view.height/view.fullHeight,1/3);
-    assert.equal(view.offsetX,4-.12*Math.min(4,3*aspect));
-    assert.equal(view.offsetY,3+.1*Math.min(3,4/aspect));
-    assert.equal(camera.view.enabled,false);
-    assert.deepEqual(studio.subjectBounds(),whole);
+  for(const [width,height] of [[2400,1350],[1200,1600],[1440,1080]]){
+    for(const zoom of [1,3,6]){
+      const x=zoom>1?.12:0, y=zoom>1?-.1:0;
+      const render=studio.render(boat,120,1,null,'EO',undefined,0,{zoom,x,y,width,height});
+      const {camera,view}=render;
+      assert.deepEqual([render.width,render.height],[width,height]);
+      assert.equal(view.enabled,true);
+      assert.ok(Math.abs(view.width/view.height-width/height)<1e-9);
+      assert.equal(Math.max(view.width/view.fullWidth,view.height/view.fullHeight),1/zoom);
+      assert.ok(Math.abs((view.fullWidth/2-view.offsetX)/view.width-(.5+x))<1e-9);
+      assert.ok(Math.abs((view.fullHeight/2-view.offsetY)/view.height-(.5+y))<1e-9);
+      assert.equal(camera.view.enabled,false);
+      assert.deepEqual(studio.subjectBounds(),whole);
+    }
   }
+  const softened=studio.render(boat,120,.38,null,'EO',undefined,.9);
+  assert.deepEqual([softened.width,softened.height],[1440,1080]);
+  assert.equal(softened.view.enabled,false);
 });
 
 test('the review direction matches the projected jet in full and cropped photographs', context=>{
-  const crop = {zoom:1.25, x:.04, y:-.03, aspect:16/9};
+  const crop = {zoom:1.25, x:.04, y:-.03, width:1920, height:1080};
   for (const orbital of [false,true]) {
     const studio = studioFor(context,orbital);
     for (const id of ['R-AIR-01','R-PATROL-01']) {

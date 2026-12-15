@@ -1,11 +1,12 @@
 import {cameraName, cameraSources} from './camera-roster.js';
 import {assessmentsAt, presentAssessment} from './assessments.js';
 import {aliasFor} from './visibility.js';
-import {flightStatus, isParked} from './autopilot.js';
+import {flightStatus, isParked, isReturning} from './autopilot.js';
 import {clockText} from './timeline.js';
 
+import {acceptsMode} from './photo-modes.js';
 const defaults = {EO: ['EO'], SAR: ['EO', 'SAR'], RF: ['RF']};
-const filters = {EO: 'EO (color)', SAR: 'SAR (monochrome)'};
+const filters = {EO: 'EO (color)', SAR: 'SAR or RADAR (monochrome)', RADAR:'RADAR (monochrome)'};
 
 function indexFor(world) {
   const assets = world.assets || [];
@@ -35,7 +36,9 @@ function chapterFor(pir, t) {
 // player feedback and the ledger, including each comparison window.
 function rejection(pir, camera, contact, row, archived=false) {
   if (!pir) return 'This assignment is no longer available.';
+  if (row.sourceId && camera?.id!==row.sourceId) return 'The camera and the saved photo source do not match.';
   const {t, mode, quality} = row;
+  if (isReturning(camera,t)) return 'This photo was taken after the pass ended.';
   if (isParked(camera,t)) return 'The camera was parked when this photo was taken.';
   if (!row.correct || !row.answer || row.answer !== row.expected) return 'Match both the subject and its feature.';
   // Some existing albums predate the narrower ship assignments. Only
@@ -48,7 +51,7 @@ function rejection(pir, camera, contact, row, archived=false) {
   const accepted = rule.accepted_sensors ?? defaults[pir.preferred_sensor] ?? ['EO', 'SAR'];
   const modes = accepted.filter(m => Object.hasOwn(filters, m));
   if (!modes.length) return 'This requirement cannot be answered with a photo.';
-  if (!modes.includes(mode)) return 'Use ' + modes.map(m => filters[m]).join(' or ') + ' for this assignment.';
+  if (!acceptsMode(modes,mode)) return 'Use ' + modes.map(m => filters[m]).join(' or ') + ' for this assignment.';
   if (chapterFor(pir,t) === -1) {
     return 'Take one photo in each window, ' +
       rule.windows.map(windowLabel).join(' and ') + ' UTC.';

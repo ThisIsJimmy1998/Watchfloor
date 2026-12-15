@@ -1,5 +1,5 @@
 import {interruptionsAtTime} from './interruptions.js';
-import {isParked} from './autopilot.js';
+import {isParked,isReturning} from './autopilot.js';
 import * as THREE from 'three';
 import { positionAt } from './timeline.js';
 import { rangeFor } from './visibility.js';
@@ -61,7 +61,7 @@ export function createCoverage(scene, assets, geodeticPosition) {
     const missing=world?interruptionsAtTime(world,t):new Set();
     for (let i = 0; i < collectors.length; i++) {
       const asset = tracks?.get(collectors[i].id)?.asset ?? collectors[i];
-      if(isParked(asset,t) || missing.has(asset.id)){
+      if(isParked(asset,t) || isReturning(asset,t) || missing.has(asset.id)){
         rings.setMatrixAt(i,transform.makeScale(0,0,0));
         continue;
       }

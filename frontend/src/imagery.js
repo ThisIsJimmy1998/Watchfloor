@@ -2,7 +2,7 @@ import {frameEdges, noseInFrame} from './photo-angle.js';
 import './imagery.css';
 import {redFlight} from './red-fleet.js';
 import {vesselClass} from './vessel-class.js';
-import { clamp, clockText } from './timeline.js';
+import { adjustPlayback, clamp, clockText, RATES } from './timeline.js';
 import { captureCaption, captureConditions } from './photo-history.js';
 import { downloadPrint, reviewTones } from './photo-print.js';
 
@@ -149,7 +149,7 @@ function setupTones(get, frame, describe) {
   return () => tones;
 }
 
-export function mountImagery(container, {asset, alias, source, mode, quality, conditions, t, orbital=false, frame, shotId, storage, onClose, onSubmit, previousShot, comparisons=[], loadComparison, onRetake}) {
+export function mountImagery(container, {asset, alias, source, mode, quality, conditions, t, orbital=false, frame, shotId, storage, onClose, onSubmit, previousShot, comparisons=[], loadComparison, onRetake, clock, onPlayback}) {
   conditions = captureConditions(conditions);
   const featureOrder = [2, 0, 3, 1];
   const previous = document.activeElement;
@@ -163,9 +163,14 @@ export function mountImagery(container, {asset, alias, source, mode, quality, co
   root.setAttribute('aria-label', 'Image review');
   root.innerHTML = `
     <header class="im-top">
-      <div class="im-title im-label">${icon('M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5m4 0 3-4 2 2 2-3 3 5zm1-7h.1')}<span>Image review</span></div>
+      ${clock ? `<div class="im-watch" role="group" aria-label="Watch playback">
+        <div><b></b><time aria-label="Watch time"></time></div>
+        <button type="button" data-slower aria-label="Slower playback" title="Slower playback">${icon('M11 6l-8 6 8 6zM21 6l-8 6 8 6z')}</button>
+        <button type="button" data-playback></button>
+        <button type="button" data-faster aria-label="Faster playback" title="Faster playback">${icon('M3 6l8 6-8 6zM13 6l8 6-8 6z')}</button>
+      </div>` : '<div class="im-title im-label">Image review</div>'}
       <div class="im-meta"><strong class="im-contact"></strong><span class="im-source"></span></div>
-      <div class="im-readings"><div class="im-quality"></div><time>${clockText(t)} UTC</time></div>
+      <div class="im-readings"><div class="im-quality"></div><time aria-label="Capture time">Photo ${clockText(t)}Z</time></div>
       <button type="button" data-print aria-label="Save print as PNG" title="Save the full current photo with your adjustments as a framed PNG">${icon('M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5')}<span>Save print</span></button>
       <button type="button" data-retake hidden aria-label="Retake photo" title="Retake photo">${icon('M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0')}<span>Retake</span></button>
       <button type="button" data-close aria-label="Close image review" title="Close (Esc)">${icon('M6 6l12 12M6 18 18 6')}</button>
@@ -239,6 +244,34 @@ export function mountImagery(container, {asset, alias, source, mode, quality, co
       </div>
     </div>`;
   const get = selector => root.querySelector(selector);
+  // The capture timestamp and frame stay fixed even as the watch moves.
+  function updateTime() {
+    if (!clock) return;
+    const {playing,rate,t:now} = clock;
+    const state = !playing ? 'Paused' : rate < 0 ? 'Rewind' : 'Live';
+    get('.im-watch b').textContent = state+' · '+Math.abs(rate)+'×';
+    get('.im-watch time').textContent = clockText(now)+'Z';
+    const toggle = get('[data-playback]');
+    const title = playing ? 'Pause (P)' : 'Play (P)';
+    if (toggle.title !== title) {
+      toggle.title = title;
+      toggle.setAttribute('aria-label',title);
+      toggle.innerHTML = icon(playing ? 'M8 5v14M16 5v14' : 'M7 4l12 8-12 8z');
+    }
+    get('[data-slower]').disabled = Math.abs(rate) <= RATES[0];
+    get('[data-faster]').disabled = Math.abs(rate) >= RATES.at(-1);
+  }
+  function playback(action) {
+    adjustPlayback(clock,action);
+    updateTime();
+    onPlayback?.();
+  }
+  if (clock) {
+    get('[data-playback]').onclick = () => playback('toggle');
+    get('[data-slower]').onclick = () => playback('slower');
+    get('[data-faster]').onclick = () => playback('faster');
+    updateTime();
+  }
   const view = get('.im-view'), film = get('.im-film'), done = get('[data-done]');
   const check = get('[data-check]'), skip = get('[data-skip]');
   const details = get('.im-details-toggle');
@@ -524,6 +557,11 @@ export function mountImagery(container, {asset, alias, source, mode, quality, co
       return;
     }
     if(e.target===picker)return;
+    if(clock && e.key.toLowerCase()==='p'){
+      e.preventDefault();
+      if(!e.repeat)playback('toggle');
+      return;
+    }
     if (e.target === divider) {
       const position = {ArrowLeft:split-2, ArrowRight:split+2, Home:0, End:100}[e.key];
       if (Number.isFinite(position)) { e.preventDefault(); reveal(position); return; }
@@ -544,5 +582,5 @@ export function mountImagery(container, {asset, alias, source, mode, quality, co
   }
   window.addEventListener('keydown', key, true);
   zoomIn.focus({preventScroll:true});
-  return cleanup;
+  return Object.assign(cleanup,{updateTime});
 }

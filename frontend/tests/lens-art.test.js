@@ -162,6 +162,8 @@ test('optical frames fit once and retain the same cloud position and grain as di
   const sky=canvases[0], initial=sky.transforms;
   const grain=photo.transforms.at(-1);
   sky.transforms=[];
+  // The degraded path starts with an uncropped 4:3 negative.
+  Object.assign(frame,{width:1024,height:768});
   assert.deepEqual(paint(options),optical);
   assert.deepEqual(sky.transforms,initial);
   assert.deepEqual(photo.transforms.at(-1),grain);
@@ -169,7 +171,23 @@ test('optical frames fit once and retain the same cloud position and grain as di
   assert.ok(photo.draws[2][0].width<frame.width);
   paint({...options,t:172});
   sky.transforms=[];
+  Object.assign(frame,{width:800,height:400});
   assert.deepEqual(paint({...options,optical:true}),optical);
   assert.deepEqual(sky.transforms,initial);
   assert.deepEqual(photo.transforms.at(-1),grain);
+});
+
+test('clear monochrome prints keep the whole projected image at native size',t=>{
+  const {paint,photo,frame,canvases}=studio(t);
+  for (const image of [frame,photo]) Object.assign(image,{width:1480,height:1060});
+  const options={mode:'SAR',zoom:6,x:.3,detail:.93,optical:true};
+  paint(options);
+  const [film]=canvases;
+  assert.deepEqual(film.draws[0],[frame,0,0,1480,1060,0,0,1480,1060]);
+  assert.deepEqual(photo.draws[0],[film,0,0,1480,1060]);
+  const print=film.pixels;
+  paint({...options,mode:'RADAR'});
+  assert.deepEqual(film.pixels,print);
+  paint({...options,optical:false,weather:.8,detail:.82});
+  assert.ok(photo.draws.at(-1)[0].width<1480);
 });

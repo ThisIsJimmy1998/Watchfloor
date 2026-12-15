@@ -1,12 +1,17 @@
+import {yardVehicle} from './yard-vehicles.js';
+import {mooredFloatplane} from './floatplane.js';
+import {apron, workshop, fabricationHall, freightDepot, portCrane, travellingGantry,
+  utilityStation, waterTower, yardLamp} from './industrial-structures.js';
 import {yardVessel} from './yard-vessel.js';
 import * as THREE from 'three';
 
-const apron = .24, tau = 2 * Math.PI;
+const tau = 2 * Math.PI;
 const iron = 0x39454a, rubber = 0x232b2e, zinc = 0x98a4a2, ivory = 0xe2dbbe;
-const pine = 0x966d46, ochre = 0xd89832, rust = 0x994632, glass = 0x244555;
+const pine = 0x966d46, ochre = 0xd89832, rust = 0x994632;
 const maroon = 0x983145, canvas = 0xf1e9d6;
 const both = [-1, 1];
 const vector = p => new THREE.Vector3(...p);
+const surface={slab:1,grass:2,road:3,lane:4,marking:5,concrete:6};
 
 // Project grit on each face in model space, so the grain stays put during
 // the orbit. Render damp concrete and salt streaks below the coping stones.
@@ -16,12 +21,11 @@ function paint() {
   });
   material.onBeforeCompile = shader => {
     const inputs = 'varying vec3 shoreUV;\nvarying vec2 shoreFinish;\n';
-    shader.vertexShader = inputs + shader.vertexShader.replace(
+    shader.vertexShader = 'attribute float shoreKind;\n' + inputs + shader.vertexShader.replace(
       '#include <begin_vertex>', `#include <begin_vertex>
       shoreUV = vec3(abs(normal.x) > .75 ? position.z : position.x,
                      abs(normal.y) > .65 ? position.z : position.y, position.y);
-      bool paving = position.y > .217 && position.y < .255 && abs(normal.y) > .99;
-      shoreFinish = vec2(abs(normal.y),float(paving));`);
+      shoreFinish = vec2(abs(normal.y),shoreKind);`);
     shader.fragmentShader = inputs + `
       float fleck(vec2 q) {
         vec3 r=fract(q.xyx*vec3(.1131,.1217,.1061));
@@ -42,17 +46,51 @@ function paint() {
       float grit=mottling(uvShore*185.)*detail;
       float wet=1.-smoothstep(.055,.21,shoreUV.z+.065*patches+.018*grit);
       float wear;
-      if(shoreFinish.y > .99) {
-        // Trace the actual slab boundaries. Water pools in chipped joints.
-        vec2 size=vec2(.85,.8125);
-        vec2 cell=fract((uvShore-vec2(0.,2.5))/size);
-        vec2 edge=min(cell,1.-cell)*size;
-        float stone=mottling(uvShore*31.);
-        float joint=1.-smoothstep(.002,.028,min(edge.x,edge.y)+.019*stone);
-        float stain=smoothstep(.17,.42,patches+.21*stone+.11*grit);
-        wet=max(wet,.35*joint+.57*stain);
-        float spills=smoothstep(.04,.38,stone*.37+patches+.23*mottling(uvShore*9.));
-        wear=.39*stone+.29*grit-.23*joint-.28*spills;
+      int kind=int(shoreFinish.y+.5);
+      if(kind!=0) {
+        // World-aligned layers cross the old slab edges. Fade fine aggregate
+        // with pixel footprint, keeping broad patches visible at a distance.
+        float broad=mottling(uvShore*1.13);
+        float mid=mottling(uvShore*11.7);
+        float stone=mottling(uvShore*43.)*(1.-smoothstep(.012,.044,pixelSpan));
+        float field=.55*broad+.27*patches+.18*mid;
+        float stain=smoothstep(.105,.31,field+.16*stone+.08*grit);
+        wear=.19*mid+.22*stone-.25*stain;
+        wet=.37*stain;
+        if(kind==${surface.grass}) {
+          // Mixed green and sun-dried grass, with bare earth alongside
+          // the maintenance paths. Never draw paving seams across turf.
+          vec2 path=abs(uvShore-vec2(0.,-1.139));
+          float verge=min(path.x,max(path.y,path.x-1.88))-.226;
+          float dirt=1.-smoothstep(-.022,.122,verge+.077*mid+.049*stone);
+          float dry=smoothstep(-.23,.34,field+.15*mid+.11*stone);
+          diffuseColor.rgb=mix(vec3(.078,.111,.061),vec3(.196,.184,.101),dry);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.153,.091),.68*dirt);
+          wear=.24*mid+.29*stone+.09*grit;
+          wet=.14*stain;
+        } else if(kind==${surface.road} || kind==${surface.lane}) {
+          // Paired wheel paths follow the two coastal lanes or the single
+          // drive to the quay. Abrasion fades along each stretch of road.
+          bool mainRoad=kind==${surface.road};
+          float across=mainRoad ? abs(uvShore.y+4.85)-.293 : abs(uvShore.x)-2.945;
+          float gap=abs(abs(across+.032*broad+.013*mid)-.133);
+          float tracks=1.-smoothstep(.011,.082,gap+.015*stone);
+          float shoulder=smoothstep(.231,.317,abs(across)+.018*stone);
+          wear+=.11*broad+.19*shoulder-(.21+.32*field)*tracks;
+          wet+=.08*tracks;
+        } else if(kind==${surface.marking}) {
+          float bare=smoothstep(.08,.38,.38*mid+.59*stone+.36*grit+.21*patches);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.088,.093,.087),.13+.77*bare);
+        } else if(kind==${surface.slab}) {
+          // Chips along the joints catch moisture on the concrete apron.
+          vec2 size=vec2(.85,.8125);
+          vec2 cell=fract((uvShore-vec2(0.,2.5))/size);
+          vec2 edge=min(cell,1.-cell)*size;
+          float joint=1.-smoothstep(.001,.016,min(edge.x,edge.y)+.012*stone+.007*grit);
+          wet+=.19*joint;
+          wear+=.15*broad-.23*joint;
+        }
+        grit*=.52;
       } else {
         // Sheet weathering. Separate roof bleaching and long rust runs on
         // vertical steel. Broader oxidation survives zooming out.
@@ -69,8 +107,8 @@ function paint() {
         wear=mix(.29*runs-.12*rust,.36*bleach-.16*rust,roof);
         roughnessFactor-=roof*.13;
       }
-      vec3 worn=diffuseColor.rgb*(1.+.32*patches+wear+.41*grit-.5*wet);
-      diffuseColor.rgb=mix(worn,vec3(dot(worn,vec3(.24,.60,.16))),.105);
+      vec3 worn=diffuseColor.rgb*max(.15,1.+.28*patches+wear+.35*grit-.5*wet);
+      diffuseColor.rgb=mix(worn,vec3(dot(worn,vec3(.24,.60,.16))),.14);
       roughnessFactor=clamp(roughnessFactor+.26*patches+.12*grit+.19*wear-.38*wet,.2,1.);
     `);
   };
@@ -81,6 +119,7 @@ function paint() {
 // mesh per finish. Independent corners preserve crisp folds on painted sheet.
 function batch() {
   const vertices = [], colors = [], indices = [];
+  const finishes = [];
   const tint = new THREE.Color();
   const sharedNormals = new Map();
   function face(color, a,b,c,d) {
@@ -141,6 +180,11 @@ function batch() {
     const geo=new THREE.BufferGeometry();
     geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
     geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    if(finishes.length){
+      const kinds=new Uint8Array(vertices.length/3);
+      for(const [first,kind] of finishes)kinds.fill(kind,first,first+4);
+      geo.setAttribute('shoreKind',new THREE.BufferAttribute(kinds,1));
+    }
     geo.setIndex(indices);
     geo.computeVertexNormals();
     const normal=geo.attributes.normal, mean=new THREE.Vector3(), sample=new THREE.Vector3();
@@ -155,20 +199,25 @@ function batch() {
     result.castShadow=result.receiveShadow=!material.isMeshBasicMaterial;
     return result;
   }
-  return {face,smoothFace,bridge,box,rod,mesh};
+  function strip(color,x,y,z,w,d,kind=0) {
+    if(kind)finishes.push([vertices.length/3,kind]);
+    face(color,[x-w/2,y,z-d/2],[x-w/2,y,z+d/2],[x+w/2,y,z+d/2],[x+w/2,y,z-d/2]);
+  }
+  return {face,smoothFace,bridge,box,rod,mesh,strip};
 }
 
 // Soft grounding remains visible under overcast skies and beyond the
 // directional light's shadow camera. Feather each ellipse to zero opacity.
-function contacts() {
+function groundPatches(light=false) {
   const points=[],rgba=[],index=[];
+  const tint=light ? [1,.61,.28] : [.008,.015,.021];
   function shade(x,z,rx,rz,alpha=.5,y=apron+.004) {
     const center=points.length/3;
     points.push(x,y,z);
-    rgba.push(.008,.015,.021,alpha);
+    rgba.push(...tint,alpha);
     for(let i=0;i<20;i++){
       points.push(x+rx*Math.cos(tau*i/20),y,z+rz*Math.sin(tau*i/20));
-      rgba.push(.008,.015,.021,0);
+      rgba.push(...tint,0);
       index.push(center,center+1+(i+1)%20,center+1+i);
     }
   }
@@ -178,52 +227,14 @@ function contacts() {
     geometry.setAttribute('color',new THREE.Float32BufferAttribute(rgba,4));
     geometry.setIndex(index);
     const result=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({
-      vertexColors:true, transparent:true, depthWrite:false
+      vertexColors:true, transparent:true, depthWrite:false,
+      blending:light ? THREE.AdditiveBlending : THREE.NormalBlending
     }));
-    result.name='Contact shadows';
+    result.name=light ? 'Apron light' : 'Contact shadows';
+    if(light) result.renderOrder=1;
     return result;
   }
   return {shade,mesh};
-}
-
-function workshop({box,face,rod,shade,lamps},x,z,w,d,h,wall,roof,marked=false) {
-  const y=apron+h, peak=y+.21*d, front=z+d/2;
-  shade(x,z,w*.84,d*.93,.79);
-  box(wall,x,apron+h/2,z,w,h,d);
-  box(iron,x,apron+.05,z,w+.03,.1,d+.03);
-  const angle=Math.atan(.42);
-  for (const s of both) {
-    const end=x+s*w/2;
-    face(wall,[end,y,z-d/2],[end,peak,z],[end,y,z+d/2]);
-    for(let i=0;i<12;i++) box(zinc,end,y-h*.48,z-d/2+d*i/12,.023,h*.93,.012);
-    box(roof,x,y+d*.105,z+s*d/4,w+.13,.041,d*.55+.05,s*angle);
-    // Continue the relief service's painted band across both pitches.
-    if(marked) {
-      box(maroon,x+w*.225,y+d*.105+.025,z+s*d/4,w*.25,.008,d*.55+.05,s*angle);
-      box(canvas,x+w*.175,y+d*.105+.031,z+s*d/4,w*.05,.006,d*.55+.05,s*angle);
-    }
-    for(let i=0;i<=20;i++) {
-      const u=x-w/2+w*i/20;
-      const seam=marked && i>=12 && i<=17 ? maroon : roof;
-      box(seam,u,y+d*.105+.024,z+s*d/4,.017,.018,d*.55+.05,s*angle);
-    }
-    rod(zinc,[x-w/2-.08,y-.02,z+s*(d/2+.04)],[x+w/2+.08,y-.02,z+s*(d/2+.04)],.024);
-    rod(zinc,[end,apron,front],[end,y,front],.024);
-    // Clerestory windows with vertical mullions on both long walls.
-    box(iron,x,y-.136,z+s*(d/2+.005),w*.94,.194,.022);
-    for(let i=0;i<10;i++)
-      box(i%3===0 ? 0x52717b : glass,x+w*(i-4.5)*.092,y-.136,z+s*(d/2+.018),w*.083,.14,.01);
-  }
-  box(zinc,x,peak+.034,z,w+.16,.032,.09);
-  box(iron,x-w*.11,apron+h*.35,front+.015,w*.53,h*.7,.03);
-  for(let i=0;i<10;i++)
-    box(0x617479,x-w*.11,apron+h*(.035+i*.067),front+.034,w*.49,h*.058,.02);
-  box(marked ? maroon : iron,x+w*.316,apron+h*.316,front+.02,w*.155,h*.63,.04);
-  box(glass,x+w*.316,apron+h*.45,front+.046,w*.117,h*.19,.012);
-  lamps.box(0xffcd82,x+w*.316,apron+h*.68,front+.061,.135,.035,.047);
-  box(iron,x+w*.316,apron+h*.713,front+.052,.164,.026,.088);
-  rod(iron,[x-w*.34,y,z-d*.24],[x-w*.34,peak+.18,z-d*.24],.052);
-  rod(zinc,[x-w*.34,peak+.16,z-d*.24],[x-w*.34,peak+.2,z-d*.24],.078);
 }
 
 // A single white tape near the hoist repeats the roof and van livery.
@@ -263,37 +274,6 @@ function wavePennant(geo,t) {
   geo.computeVertexNormals();
 }
 
-function serviceVan({box,rod,shade,lamps,face},x,z) {
-  const y=apron+.006;
-  shade(x,z,.32,.71,.92,y+.002);
-  // Rear loading doors, hub caps and a sloped windshield.
-  box(rubber,x,y+.099,z,.331,.062,.812);
-  box(canvas,x,y+.198,z,.357,.172,.838);
-  box(canvas,x,y+.306,z-.128,.353,.25,.573);
-  box(maroon,x,y+.302,z-.13,.36,.101,.567);
-  box(maroon,x,y+.435,z-.135,.339,.013,.524);
-  box(canvas,x-.065,y+.444,z-.135,.047,.008,.524);
-  box(glass,x,y+.325,z+.205,.327,.121,.134);
-  box(canvas,x,y+.405,z+.213,.353,.042,.188);
-  box(iron,x,y+.178,z+.421,.158,.068,.012);
-  box(iron,x,y+.3,z-.421,.007,.236,.012);
-  face(glass,[x-.16,y+.389,z+.3],[x+.16,y+.389,z+.3],
-    [x+.16,y+.277,z+.388],[x-.16,y+.277,z+.388]);
-  for(const s of both){
-    const side=x+s*.166;
-    face(glass,[side,y+.388,z+.27],[side,y+.388,z+.3],
-      [side,y+.277,z+.388],[side,y+.277,z+.27]);
-    rod(canvas,[side,y+.388,z+.296],[side,y+.276,z+.39],.012);
-    box(iron,x+s*.193,y+.301,z+.283,.047,.036,.029);
-    box(maroon,x+s*.159,y+.198,z-.423,.037,.105,.012);
-    lamps.box(0xffe6b1,x+s*.128,y+.219,z+.422,.068,.033,.012);
-    for(const axle of [-.267,.264]){
-      rod(rubber,[x+s*.125,y+.083,z+axle],[x+s*.187,y+.083,z+axle],.083,.083,12);
-      rod(zinc,[x+s*.187,y+.083,z+axle],[x+s*.19,y+.083,z+axle],.043,.043,12);
-    }
-  }
-}
-
 function reliefPallet({box,shade},x,z) {
   shade(x,z,.42,.35,.69);
   for(const s of both) box(pine,x+s*.136,apron+.029,z,.056,.055,.37);
@@ -307,8 +287,8 @@ function reliefPallet({box,shade},x,z) {
 
 // Continue the industrial waterfront beyond the slip. The two freight piers
 // stop at different depths, leaving water between the repair quay and berths.
-function portDistrict(ctx,strip) {
-  const {box,rod,face,shade,lamps,rand}=ctx;
+function portDistrict(ctx) {
+  const {box,rod,face,shade,rand,strip}=ctx;
   const cargo=[0x783e32,0x536665,0x435964,0x8e533b,0x767972,0x2d514d,0xa09982];
   function stack(x,z,layers) {
     shade(x,z,1.12,.451,.8,.241);
@@ -342,7 +322,7 @@ function portDistrict(ctx,strip) {
   for(const [start,end,front] of [[-13.8,-4.89,1.67],[6.18,17.64,3.46]]){
     const width=end-start, x=(start+end)/2;
     box(0x555955,x,-.131,(front-4)/2,width,.714,front+4);
-    strip(0x807f76,x,.234,(front-4)/2,width,front+4);
+    strip(0x807f76,x,.234,(front-4)/2,width,front+4,surface.concrete);
     for(const s of both){
       const u=x+s*(width/2-.109);
       box(0x99978b,u,.238,(front-4)/2,.218,.109,front+4);
@@ -350,7 +330,7 @@ function portDistrict(ctx,strip) {
         box(rubber,u+s*.126,.111,v,.099,.372,.171);
         box(iron,u,.302,v,.172,.078,.159);
       }
-      strip(0xb6aa85,u-s*.513,.239,(front-4)/2,.032,front+3.88);
+      strip(0xb6aa85,u-s*.513,.239,(front-4)/2,.032,front+3.88,surface.marking);
     }
     for(let i=0;i<width-.2;i+=.68){
       const u=start+i+.305;
@@ -360,7 +340,7 @@ function portDistrict(ctx,strip) {
     }
     for(let i=0;i<4;i++){
       const u=start+1.04+i*1.881;
-      strip(0xa49572,u,.238,-1.46,.024,4.41);
+      strip(0xa49572,u,.238,-1.46,.024,4.41,surface.marking);
       shade(u,-3.64,.294,.28,.68,.241);
     }
   }
@@ -371,25 +351,10 @@ function portDistrict(ctx,strip) {
   // Broad, joined storage sheds extend down the inland service road.
   for(const [x,z,w,d,h] of [[-9.9,-8.12,8.8,3.5,1.51],[-1.4,-8.01,5.7,3.82,1.77],
     [11.93,-8.19,9.93,3.82,1.22],[-6,-14.34,12.67,4.26,1.36],[8.4,-14.76,11.73,4.83,1.92]]){
-    const front=z+d/2, top=h+.23;
-    shade(x,z,w*.787,d*.932,.8,.243);
-    box(0x707979,x,.23+h/2,z,w,h,d);
-    const bays=Math.round(w/1.51), bay=w/bays;
-    for(let j=0;j<bays;j++){
-      const u=x-w/2+(j+.5)*bay;
-      for(const s of both){
-        box(j%3?0x53616a:0x636d6c,u+s*bay*.25,top+.078,z,bay*.525,.062,d+.147,0,0,-s*.204);
-        box(0x809598,u+s*.229,top+.157,z,.133,.037,d*.79,0,0,-s*.204);
-      }
-      box(iron,u,.68,front+.021,bay*.744,.912,.048);
-      box(j%4?0x535e61:0x293235,u,.668,front+.055,bay*.69,.876,.026);
-      box(0x43484b,u,1.166,front+.163,bay*.989,.082,.371);
-      lamps.box(0xe6b67d,u,1.124,front+.278,.286,.021,.046);
-      strip(0x958d78,u,.236,front+.272,bay*.829,.53);
-    }
+    freightDepot(ctx,x,z,w,d,h);
   }
-  strip(0x505453,0,.233,-11.04,37,1.381);
-  for(let i=-17;i<=17;i++)strip(0xc6b992,i,.236,-11.04,.472,.024);
+  strip(0x505453,0,.233,-11.04,37,1.381,surface.concrete);
+  for(let i=-17;i<=17;i++)strip(0xc6b992,i,.236,-11.04,.472,.024,surface.marking);
   // Ribbed bulk storage tanks with weather caps and a connecting catwalk.
   for(let i=0;i<3;i++)for(let j=0;j<2;j++){
     const x=2.774+i*1.353,z=-7.115-j*1.499,top=j?3.276:2.799;
@@ -413,52 +378,23 @@ function portDistrict(ctx,strip) {
   }
   portCrane(ctx,-5.921,.467);
   portCrane(ctx,15.855,2.379);
-}
-
-// The diagonals of a luffing dock crane read against the distant roofs.
-function portCrane({box,rod,shade,lamps},x,z) {
-  const paint=0x9e5437, edge=0xc27946;
-  shade(x,z,1.33,.92,.8,.241);
-  for(const s of both)for(const t of both){
-    box(iron,x+s*.56,.367,z+t*.394,.266,.257,.279);
-    rod(paint,[x+s*.56,.475,z+t*.394],[x+s*.273,1.79,z+t*.248],.112,.081,5);
-  }
-  box(paint,x,1.794,z,1.239,.226,.934);
-  rod(iron,[x,1.904,z],[x,2.094,z],.414,.391,16);
-  box(0x7c8077,x,2.281,z-.276,.866,.482,1.128);
-  box(iron,x,2.233,z-.782,.956,.612,.391);
-  box(0xbab5a9,x+.352,2.502,z+.235,.373,.495,.517);
-  box(glass,x+.352,2.56,z+.245,.389,.246,.535);
-  for(const s of both){
-    const u=x+s*.186;
-    rod(edge,[u,2.37,z-.48],[u,3.632,z-.242],.046);
-    rod(paint,[u,3.632,z-.242],[u,2.21,z+.311],.044);
-    rod(rubber,[u,3.632,z-.242],[u,3.917,z+2.81],.012);
-    rod(rubber,[u,3.632,z-.242],[u,2.479,z-.912],.016);
-    const pin=(j,t)=>[u,2.284+j*.18+t*.123,z+.318+j*.277-t*.077];
-    for(const t of both)rod(edge,pin(0,t),pin(9,t),.033);
-    for(let j=0;j<9;j++){
-      const t=j%2?1:-1;
-      rod(paint,pin(j,t),pin(j+1,-t),.024,.024,5);
-      if(s===1)rod(paint,pin(j,t),[x-.186,...pin(j,t).slice(1)],.025);
-    }
-    rod(rubber,[u,3.903,z+2.812],[x+s*.057,1.56,z+2.812],.01);
-  }
-  box(paint,x,3.933,z+2.811,.446,.226,.209);
-  lamps.box(0xff9445,x,4.083,z+2.811,.073,.085,.079);
-  box(iron,x,1.558,z+2.812,.194,.207,.146);
-  rod(ochre,[x,1.448,z+2.812],[x,1.299,z+2.812],.049,.033);
+  yardVehicle(ctx,'handler',-6.592,-1.32,-.29);
+  yardVehicle(ctx,'truck',8.74,-.914,-Math.PI/2);
+  yardVehicle(ctx,'tanker',3.948,-5.143,Math.PI/2);
+  yardLamp(ctx,-5.65,-3.698,-1);
+  yardLamp(ctx,6.688,-3.735,-1);
 }
 
 function coast(ctx,theme) {
-  const {box,rod,shade,face,bridge,rand}=ctx;
+  const {box,rod,shade,face,strip,bridge,rand}=ctx;
   // The head of the quay connects to a longer coastal access road.
   box(0x73756a,0,-.15,-12.5,40,.76,17);
-  box(0x706d62,0,-.155,-.75,6.8,.76,6.5);
+  box(0x706d62,0,-.15,-.75,6.8,.77,6.5);
   const turf=theme==='wind';
   for(let i=0;i<8;i++) for(let j=0;j<8;j++){
-    const slab=new THREE.Color(turf ? 0x808051 : 0x988f80).multiplyScalar(.89+rand()*.15);
-    box(slab,(i-3.5)*.85,apron-.01,2.5-(j+.5)*.8125,.846,.02,.808);
+    const tint=.963+rand()*.074;
+    const slab=turf ? 0x687452 : new THREE.Color(0x908d84).multiplyScalar(tint);
+    strip(slab,(i-3.5)*.85,apron,2.5-(j+.5)*.8125,.85,.8125,turf?surface.grass:surface.slab);
   }
   for(const s of both){
     for(let j=0;j<12;j++){
@@ -467,8 +403,8 @@ function coast(ctx,theme) {
       box(0xb1aa97,s*3.35,apron,z,.14,.075,.532);
       box(iron,s*3.403,.069,z,.044,.29,.125);
     }
-    box(0x606461,s*2.945,apron,-1.045,.61,.006,5.9);
-    for(let j=0;j<13;j++) box(0xc8b788,s*2.95,apron+.005,1.48-j*.42,.021,.004,.184);
+    strip(0x595e5e,s*2.945,apron+.003,-1.045,.61,5.9,surface.lane);
+    for(let j=0;j<13;j++)strip(0xc8b788,s*2.95,apron+.007,1.48-j*.42,.021,.184,surface.marking);
   }
   for(let i=0;i<16;i++){
     const x=(i-7.5)*.425;
@@ -489,27 +425,31 @@ function coast(ctx,theme) {
     tyre.forEach((row,j)=>bridge(j===2 ? 0x181f21 : rubber,row,tyre[(j+1)%tyre.length]));
   }
   // Worn wheel paths, narrow verges and paved access to each loading door.
-  function strip(color,x,y,z,w,d) {
-    face(color,[x-w/2,y,z-d/2],[x-w/2,y,z+d/2],[x+w/2,y,z+d/2],[x+w/2,y,z-d/2]);
-  }
-  strip(0x918977,0,.232,-4.85,35,1.51);
-  strip(0x555957,0,.235,-4.85,35,1.21);
+  strip(0x878579,0,.232,-4.85,35,1.51,surface.concrete);
+  strip(0x555957,0,.235,-4.85,35,1.21,surface.road);
   for(const s of both){
-    for(const t of both) strip(0x4d514f,0,.236,-4.85+s*.293+t*.133,35,.102);
-    strip(0xbdb8a3,s*10.45,.238,-4.31,14.1,.025);
-    strip(0x646760,s*2.945,.239,-4.12,.61,.26);
+    strip(0xbdb8a3,s*10.45,.238,-4.31,14.1,.025,surface.marking);
+    strip(0x595e5e,s*2.945,.239,-4.12,.61,.26,surface.lane);
   }
-  for(let i=-17;i<=17;i++) strip(ivory,i,.238,-4.85,.39,.027);
+  for(let i=-17;i<=17;i++) strip(ivory,i,.238,-4.85,.39,.027,surface.marking);
+  for(const s of both) yardLamp(ctx,s*2.827,-3.939,-1);
   if(theme==='yard') {
-    portDistrict(ctx,strip);
+    portDistrict(ctx);
     return;
   }
+  yardVehicle(ctx,'truck',theme==='solar' ? -2.65 : 3.38,-4.567,-Math.PI/2);
   for(let i=-3;i<=3;i++) {
     const x=i*3.99,z=-7-rand(),w=2.3+rand();
     const front=z+.8;
-    strip(0x89877d,x-w*.11,.234,(front-5.45)/2,w*.76,-5.45-front);
-    for(const s of both) strip(0xbdb8a3,x+s*1.46,.238,-5.39,.92,.025);
-    workshop(ctx,x,z,w,1.6,.65+rand()*.45,
+    const height=.65+rand()*.45;
+    if(turf && i===-1){
+      waterTower(ctx,x,z);
+      yardVehicle(ctx,'tanker',x,-5.987,Math.PI/2);
+      continue;
+    }
+    strip(0x89877d,x-w*.11,.234,(front-5.45)/2,w*.76,-5.45-front,surface.concrete);
+    for(const s of both) strip(0xbdb8a3,x+s*1.46,.238,-5.39,.92,.025,surface.marking);
+    workshop(ctx,x,z,w,1.6,height,
       i%2 ? 0x87776a : 0xa29e87,i%3 ? 0x556369 : 0x8e5144);
   }
   // Keep branch variation independent of the layout seed used by the yard.
@@ -571,156 +511,6 @@ function stores({box,rod,shade},x,z) {
   }
 }
 
-// The repair hall has low-pitch folded steel sheets, alternating translucent
-// roof panels and a high strip of glazing over the roller doors.
-function fabricationHall({box,rod,shade,lamps,face},x,w,h,bays) {
-  const z=-2.91, eaves=apron+h, front=z+.91, span=w/bays;
-  const siding=0x768889, cladding=0x485f67, seam=0x91a09e;
-  shade(x,z,w*.76,1.46,.91);
-  box(siding,x,apron+h/2,z,w,h,1.82);
-  box(0x686661,x,apron+.091,z,w+.05,.182,1.86);
-  for(const s of both){
-    const end=x+s*w/2;
-    face(siding,[end,eaves,z-.91],[end,eaves+.186,z],[end,eaves,z+.91]);
-    for(let j=-10;j<=10;j++){
-      const rise=.185*(1-Math.abs(j)/11);
-      box(j%4 ? seam : cladding,end,apron+(h+rise)/2,z+j*.085,.024,h+rise,.019);
-    }
-    const angle=s*Math.atan(.205), roofZ=z+s*.48;
-    box(cladding,x,eaves+.088,roofZ,w+.112,.041,.984,angle);
-    for(let j=0;j<=bays*14;j++){
-      const u=x-w/2+w*j/(bays*14);
-      box(j%7 ? 0x647981 : zinc,u,eaves+.114,roofZ,.014,.022,.982,angle);
-    }
-    for(let j=0;j<bays;j++){
-      const u=x-w/2+span*(j+.5);
-      box(iron,u,eaves+.129,roofZ,span*.69,.042,.427,angle);
-      for(let k=-2;k<=2;k++){
-        box(k===1?0x77979d:0x9cb6b9,u+k*span*.131,eaves+.155,roofZ,span*.115,.018,.391,angle);
-      }
-    }
-    box(iron,x,eaves-.02,z+s*.963,w+.122,.075,.063);
-    rod(zinc,[end,apron,front+.04],[end,eaves,front+.04],.028);
-  }
-  box(zinc,x,eaves+.208,z,w+.143,.046,.105);
-  for(let j=0;j<bays;j++){
-    const u=x-w/2+span*(j+.5), height=h-.358;
-    // Recessed, ribbed shutters with edge guides, head boxes and kick plates.
-    box(0x1c2c30,u,apron+height/2,front+.014,span*.79,height,.042);
-    const lift=j===1?.23:.01;
-    for(let k=0;k<12;k++){
-      box(k%3?0x687479:0x7f8a8b,u,apron+lift+(height-lift)*(k+.5)/12,front+.044,
-        span*.734,(height-lift)/13,.016);
-    }
-    for(const s of both){
-      const a=u+s*span*.4;
-      box(cladding,a,apron+height/2,front+.053,.056,height,.079);
-      box(ochre,a,apron+.125,front+.104,.079,.25,.055);
-    }
-    box(0x984936,u,eaves-.342,front+.042,span*.88,.104,.15);
-    box(iron,u,eaves-.157,front+.014,span*.949,.194,.036);
-    for(let i=0;i<6;i++)
-      box(i%3?glass:0x638087,u+span*(i-2.5)*.155,eaves-.155,front+.036,span*.142,.149,.016);
-    lamps.box(0xffd18a,u,eaves-.359,front+.125,.242,.033,.02);
-    box(iron,u,eaves-.324,front+.135,.28,.032,.083);
-    const vent=u-.363*span;
-    rod(iron,[vent,eaves,z-.72],[vent,eaves+.246,z-.72],.067);
-    rod(zinc,[vent,eaves+.217,z-.72],[vent,eaves+.301,z-.72],.108,.078,12);
-  }
-}
-
-function liftingBlock({box,rod},x,z,y) {
-  // Pairs of wire falls lead into the two cheeks of the pulley block.
-  for(const s of both){
-    for(const t of both)
-      rod(0x293236,[x+.105*s,2.985,z+.147*t],[x+.045*s,y,z+.072*t],.007,.007,5);
-    rod(iron,[x-.052,y,z+s*.063],[x+.052,y,z+s*.063],.058,.058,12);
-    box(ochre,x+s*.063,y-.012,z,.027,.147,.253);
-    for(const t of both)rod(rubber,[x+s*.074,y,z+t*.065],[x+s*.086,y,z+t*.065],.022);
-  }
-  box(iron,x,y-.102,z,.142,.048,.166);
-  rod(zinc,[x,y-.122,z],[x,y-.179,z],.029);
-  // A short neck, round bight and tapered point leave the throat open.
-  let a=[x,y-.169,z];
-  for(let i=0;i<=12;i++){
-    const r=Math.PI*(.38+i*.146);
-    const b=[x,y-.254+.069*Math.sin(r),z+.069*Math.cos(r)];
-    rod(iron,a,b,.023,i>10?.009:.024);
-    a=b;
-  }
-}
-
-function travellingGantry(ctx) {
-  const {box,rod,shade,face,lamps}=ctx;
-  const x=-2.04, orange=0xd36a2f, sun=0xf3a348, oxide=0x983d23;
-  for(const s of both){
-    const z=s*1.465;
-    shade(x,z,.87,.276,.89);
-    box(iron,x,.415,z,1.198,.133,.194);
-    box(orange,x,.496,z,1.127,.088,.21);
-    // Paired wheel trucks and splayed legs sit directly on each rail.
-    for(const t of both){
-      const foot=x+t*.439, top=x+t*.148, angle=t*Math.atan(.291/2.313);
-      for(const u of both){
-        const wheel=foot+u*.087;
-        rod(rubber,[wheel,.378,z-.113],[wheel,.378,z+.113],.076,.076,12);
-        rod(zinc,[wheel,.378,z+s*.112],[wheel,.378,z+s*.124],.038);
-      }
-      const middle=(foot+top)/2;
-      box(orange,middle,1.685,z,.125,2.334,.139,0,0,angle);
-      for(const u of both)
-        box(u===s?sun:oxide,middle,1.685,z+u*.079,.166,2.334,.026,0,0,angle);
-      box(oxide,foot,.567,z,.222,.095,.219);
-      rod(orange,[foot,.657,z],[x-t*.26,1.876,z],.026,.026,5);
-      rod(sun,[x+t*.26,1.876,z],[x-t*.148,2.823,z],.023,.023,5);
-      // Knees support the flanges while leaving the opening clear.
-      rod(orange,[x+t*.202,2.344,z],[top,2.84,z-s*.421],.047,.047,6);
-    }
-    box(oxide,x,1.883,z,.69,.105,.163);
-    box(iron,x,2.813,z,.646,.089,.307);
-    box(orange,x,2.892,z,.501,.119,.336);
-    // Twin open-web trusses, continuous lower rails and a narrow catwalk.
-    const u=x+s*.185;
-    box(oxide,u,2.902,0,.124,.066,3.633);
-    box(orange,u,3.176,0,.115,.079,3.633);
-    box(sun,u,3.222,0,.138,.025,3.664);
-    for(let j=0;j<16;j++){
-      const v=-1.792+j*.224;
-      const low=j%2?3.157:2.921, high=j%2?2.921:3.157;
-      rod(orange,[u,low,v],[u,high,v+.224],.029,.029,5);
-      if(j%4===0)box(oxide,u,3.04,v,.083,.253,.04);
-    }
-    box(iron,x+s*.281,2.871,0,.193,.037,3.635);
-    for(let j=-5;j<=5;j++)
-      box(sun,x+s*.374,2.983,j*.353,.016,.219,.016);
-    for(const y of [2.987,3.088]) box(sun,x+s*.374,y,0,.016,.018,3.552);
-    box(orange,x,3.035,s*1.794,.511,.339,.054);
-    box(oxide,x,3.035,s*1.827,.397,.224,.016);
-    // Painted chevrons on the end plates, visible from either quay.
-    for(let j=-1;j<=1;j++){
-      const v=s*1.839, a=x+j*.114;
-      face(0xf9c555,[a-.078,2.947,v],[a-.016,2.947,v],[a+.081,3.122,v],[a+.019,3.122,v]);
-    }
-    lamps.box(0xffdd99,x,2.845,s*1.753,.124,.044,.079);
-  }
-  // Glazed driver's cab with an overhanging hood, sill and access ladder.
-  const cab=x+.352;
-  box(orange,cab,2.557,-1.09,.343,.146,.421);
-  box(glass,cab,2.721,-1.09,.319,.196,.402);
-  for(const s of both)for(const t of both)
-    box(sun,cab+s*.156,2.72,-1.09+t*.197,.028,.21,.028);
-  box(0xecdfc6,cab,2.831,-1.09,.397,.052,.469);
-  for(const s of both)box(zinc,x+s*.076,1.715,-1.595,.024,2.61,.024);
-  for(let i=0;i<20;i++)box(zinc,x,.51+i*.13,-1.595,.166,.012,.018);
-  for(const [z,y] of [[.79,1.686],[-.33,2.185]]){
-    box(iron,x,3.266,z,.562,.092,.481);
-    box(orange,x,3.376,z-.098,.419,.149,.205);
-    rod(zinc,[x-.182,3.381,z+.118],[x+.182,3.381,z+.118],.084,.084,12);
-    for(const s of both)box(oxide,x+s*.203,3.379,z+.118,.046,.19,.183);
-    liftingBlock(ctx,x,z,y);
-  }
-}
-
 function repairSlip({box,rod,shade,face}) {
   // A stained concrete channel with segmented coping and a steel launch
   // cradle. The outer pair of rails carries the travelling bridge.
@@ -769,12 +559,13 @@ function repairSlip({box,rod,shade,face}) {
 
 function boatyard(ctx) {
   const {box,rod,shade}=ctx;
-  fabricationHall(ctx,-.581,3.997,1.467,3);
-  fabricationHall(ctx,2.09,1.103,1.046,1);
-  serviceVan(ctx,-2.949,-2.23);
+  fabricationHall(ctx,-.581,-2.91,3.997,1.467,3);
+  fabricationHall(ctx,2.09,-2.91,1.103,1.046,1);
+  yardVehicle(ctx,'van',-2.949,-2.23);
+  yardVehicle(ctx,'forklift',2.935,-2.264,-.042);
   reliefPennant(ctx,2.48,1.955,1.154,.493);
   repairSlip(ctx);
-  travellingGantry(ctx);
+  travellingGantry(ctx,-2.04);
   yardVessel(ctx);
 
   // Cut plate, stacks of hollow pipe and bins along the quayside.
@@ -800,9 +591,12 @@ function boatyard(ctx) {
 
 function solarField(ctx) {
   const {box,rod,shade,rand}=ctx;
+  mooredFloatplane(ctx,-5.53,-.66);
   workshop(ctx,1.3,-2.991,1.884,1.116,.657,0xc7be9d,0x667575,true);
   workshop(ctx,-1.17,-3.116,1.67,1.25,.54,0xc3c9ba,0x496065);
-  serviceVan(ctx,2.81,-.238);
+  yardVehicle(ctx,'van',2.81,-.238);
+  yardVehicle(ctx,'forklift',-2.945,-2.015,0);
+  utilityStation(ctx,-.008,-3.024,1);
   reliefPennant(ctx,-2.508,1.927,1.176,.542);
   reliefPallet(ctx,-1.196,-2.155);
   reliefPallet(ctx,-.696,-2.155);
@@ -847,14 +641,15 @@ function solarField(ctx) {
 }
 
 function windFarm(ctx) {
-  const {box,rod,shade,group}=ctx;
+  const {box,rod,shade,group,strip}=ctx;
   workshop(ctx,1.2,-3.29,1.35,.969,.506,0x9e9e8c,0x435357,true);
-  serviceVan(ctx,0,-.274);
+  yardVehicle(ctx,'van',0,-.274);
+  utilityStation(ctx,-1.505,-3.024,3);
   reliefPennant(ctx,-1.452,1.639,1.014,.462);
   reliefPallet(ctx,.719,-2.427);
   reliefPallet(ctx,1.212,-2.427);
-  box(0xa79d83,0,.241,-.747,.472,.005,6.18);
-  box(0xa79d83,0,.242,-1.139,4.239,.005,.457);
+  strip(0x938e7d,0,.2435,-.747,.472,6.18,surface.concrete);
+  strip(0x938e7d,0,.2445,-1.139,4.239,.457,surface.concrete);
   const white=0xe3e0ce;
   const rotor=batch();
   // Swept blades widen at the shoulder and twist towards a thin tip.
@@ -905,15 +700,15 @@ export function createShoreScene(theme) {
   group.name='Shore · '+theme;
   let seed=5649;
   const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
-  const surfaces=batch(), lamps=batch(), contact=contacts();
-  const ctx={...surfaces,shade:contact.shade,lamps,group,rand};
+  const surfaces=batch(), lamps=batch(), contact=groundPatches(), spill=groundPatches(true);
+  const ctx={...surfaces,shade:contact.shade,glow:spill.shade,lamps,group,rand};
   coast(ctx,theme);
   const subject=theme==='wind' ? windFarm : theme==='solar' ? solarField : boatyard;
   group.userData.photoBounds=subject(ctx);
   const lights=lamps.mesh('Workshop lights',new THREE.MeshBasicMaterial({
     vertexColors:true, toneMapped:false
   }));
-  group.add(surfaces.mesh('Waterfront',paint()),contact.mesh(),lights);
+  group.add(surfaces.mesh('Waterfront',paint()),contact.mesh(),lights,spill.mesh());
   updateShoreScene(group,0,0);
   return group;
 }
@@ -924,4 +719,7 @@ export function updateShoreScene(group,t,night=0) {
     rotor.rotation.z=.54+i*1.12-t*(.43+i*.019);
   });
   group.getObjectByName('Workshop lights').material.color.setScalar(.29+night*.93);
+  const spill=group.getObjectByName('Apron light');
+  spill.visible=night>0;
+  spill.material.opacity=night;
 }

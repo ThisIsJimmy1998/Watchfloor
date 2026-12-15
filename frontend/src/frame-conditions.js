@@ -2,6 +2,7 @@
 // with the print, so the review cannot silently substitute today's weather.
 import {clamp, positionAt} from './timeline.js';
 import {disruptions} from './interruptions.js';
+import {renderMode} from './photo-modes.js';
 import {geodeticPosition, sunDirection} from './world.js';
 
 const unit = v => clamp(v, 0, 1);
@@ -85,7 +86,7 @@ export function frameConditions(world, source, subject, mode, t, base = 1) {
     ? sunDirection(epoch,t).dot(geodeticPosition(point.lat,point.lon).normalize()) : 1;
   const darkness = 1 - ease((light+.09)/.21);
   const {interference,disruption} = interferenceAt(world,source,mode,point,t);
-  const texture = mode === 'SAR' ? .94 - .12*weather : (1 - .78*weather)*(1 - .41*darkness);
+  const texture = renderMode(mode) === 'SAR' ? .94 - .12*weather : (1 - .78*weather)*(1 - .41*darkness);
   const detail = unit((.98 + .02*unit(base)) * texture * (1 - .78*interference));
   return {weather, interference, darkness, detail, ...(disruption?{disruption}:{})};
 }
@@ -109,16 +110,18 @@ export function compositionScore(bounds, crop, aspect) {
 
 const CLEAR_LIMIT=.12, DAYLIGHT_LIMIT=.16;
 
-// Even at the dimmest edge of clear daylight, an unimpaired color frame
-// retains at least this much detail. Keep intentionally soft frames soft.
-const clearFloor=.98*(1-.78*CLEAR_LIMIT)*(1-.41*DAYLIGHT_LIMIT);
+// Rendering a sharper crop never changes the photo's grade. These floors
+// follow each filter's clear range above, including the lowest base grade.
+const colorFloor=.98*(1-.78*CLEAR_LIMIT)*(1-.41*DAYLIGHT_LIMIT);
+const monoFloor=.98*(.94-.12*CLEAR_LIMIT);
 export function clearOptics({weather,darkness,interference,detail,disruption},mode) {
-  return mode==='EO' && weather<=CLEAR_LIMIT && darkness<=DAYLIGHT_LIMIT &&
-    !interference && !disruption && detail>=clearFloor;
+  if(interference || disruption || !(weather<=CLEAR_LIMIT))return false;
+  if(renderMode(mode)==='SAR')return detail>=monoFloor;
+  return mode==='EO' && darkness<=DAYLIGHT_LIMIT && detail>=colorFloor;
 }
 
 export function describeFrame({weather, interference, darkness, detail},mode) {
-  const scene = mode === 'SAR' ? 'Monochrome' : darkness > .75 ? 'Night' : darkness > DAYLIGHT_LIMIT ? 'Twilight' : 'Daylight';
+  const scene = renderMode(mode) === 'SAR' ? 'Monochrome' : darkness > .75 ? 'Night' : darkness > DAYLIGHT_LIMIT ? 'Twilight' : 'Daylight';
   const air = weather > .7 ? 'Heavy cloud' : weather > .35 ? 'Cloudy' : weather > CLEAR_LIMIT ? 'Haze' : 'Clear';
   const noise = interference > .5 ? 'Heavy static' : interference > .12 ? 'Static' : '';
   return [scene, air, noise, Math.round(detail*100)+'% detail'].filter(Boolean).join(' · ');

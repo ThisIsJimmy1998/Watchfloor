@@ -81,13 +81,18 @@ test('playback follows retasks through arrival at the chosen speed and preserves
     assert.equal(shot.pirId,'dock');
     assert.equal(shot.saved.pirId,shot.pirId);
     assert.equal(shot.saved.t,1525);
+    assert.equal(clock.rate,120);
+    assert.equal(clock.playing,true);
+    clock.tick(1525*1000/120+1000);
+    assert.equal(clock.t,1645);
+    assert.equal(shot.saved.t,1525);
     assert.ok(shot.conditions.detail<1);
     clock.seek(0);
     camera.update(performance.now(),true);
   }
 });
 
-test('only a sole compatible photo filter overrides the default when opening a flight',t=>{
+test('the game roster fixes each camera mode even if an assignment asks for another',t=>{
   const storage=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:null});
   t.after(()=>{if(storage)Object.defineProperty(globalThis,'localStorage',storage);else delete globalThis.localStorage;});
@@ -110,14 +115,13 @@ test('only a sole compatible photo filter overrides the default when opening a f
     return shell;
   }
   const automatic=open(30);
-  assert.equal(automatic.state.mode,'EO');
+  assert.equal(automatic.state.mode,'RADAR');
   assert.deepEqual(automatic.state.rule,{modes:['EO'],minimum:.28});
-  automatic.controls.onMode();
-  assert.equal(automatic.state.mode,'SAR');
-  assert.equal(open(30,'SAR').state.mode,'SAR');
+  assert.equal(automatic.controls.onMode,undefined);
+  assert.equal(open(30,'EO').state.mode,'RADAR');
   const multi=open(930);
-  assert.equal(multi.state.mode,'SAR');
-  assert.deepEqual(multi.state.rule,{modes:['EO','SAR'],minimum:.6});
+  assert.equal(multi.state.mode,'RADAR');
+  assert.deepEqual(multi.state.rule,{modes:['EO','RADAR'],minimum:.6});
   const orbit=open(30,undefined,satellite);
   assert.equal(orbit.state.mode,'SAR');
   assert.equal(orbit.state.rule,undefined);
@@ -147,7 +151,7 @@ test('only rostered cameras can enter the game, take photos and earn credit in a
   const unknown={...orbit,id:'UNKNOWN',name:'Other orbit'};
   const scene={id:'scene',side:'red',kind:'ship',route};
   const pir={id:'bay',issued:0,deadline:2400,lat:0,lon:0,assets:[scene.id],
-    preferred_sensor:'EO',evidence_requirements:{minimum_confidence:.01,accepted_sensors:['EO']}};
+    preferred_sensor:'EO',evidence_requirements:{minimum_confidence:.01,accepted_sensors:['EO','SAR']}};
   const raw={id:'mixed-camera-save',duration:2400,assets:[passenger,...drones,scene],
     satellites:[unknown,orbit],pirs:[pir]};
   const match={answer:'Container ship',expected:'Container ship',cue:'Cargo',correct:true};
@@ -180,6 +184,7 @@ test('only rostered cameras can enter the game, take photos and earn credit in a
     assert.equal(shell.state.available,1);
     shell.controls.onShutter({width:800,height:600},{zoom:2,x:0,y:0,aspect:4/3});
     assert.equal(exposure.source,source.name);
+    assert.equal(exposure.sourceId,source.id);
     saveAssessment(world,{...exposure,...match});
   }
   const jobs=photoEvidence(world,time);
@@ -256,4 +261,99 @@ test('an empty orbital view stays on the clock through a brief interruption',t=>
     assert.equal(shell.state.interruption?.id,offline?'pause':undefined);
     assert.equal(!!shell.state.frame,!offline);
   }
+});
+
+test('orbital photos keep the projected pixels and shutter-time grade through a change in weather',t=>{
+  const original=globalThis.document;
+  globalThis.document={createElement:()=>({
+    getContext(){return {drawImage:image=>{this.image=image;}};}
+  })};
+  t.after(()=>{if(original)globalThis.document=original;else delete globalThis.document;});
+  const route=[{lat:0,lon:0,t:0}];
+  for(const [id,mode] of [['LEGION-4','EO'],['CAPELLA-14','SAR']]){
+    const satellite={id,kind:'satellite',name:'Orbit',side:'blue',route};
+    const world={id:'clear-picture-'+id,duration:7200,satellites:[satellite],
+      assets:[{id:'scene',kind:'ship',side:'red',route}],
+      weather:[{lat:0,lon:-2,radius_km:100,velocity_lon:2,intensity:.9}]};
+    const clock=makeClock(world.duration),shell={};
+    let shot;
+    const camera=startCamera(shell,world,clock,satellite,{onShutter:result=>{shot=result;}});
+    t.after(()=>camera.dispose());
+    const crop={zoom:6,x:.15,y:-.05,width:2400,height:1350};
+    assert.equal(shell.state.mode,mode);
+    assert.deepEqual(shell.state.frame(crop),{quality:1,crop});
+    assert.equal(shot,undefined);
+    const preview={width:2400,height:1350};
+    shell.controls.onShutter(preview,crop);
+    assert.equal(shot.frame.image,preview);
+    assert.deepEqual([shot.frame.width,shot.frame.height],[2400,1350]);
+    assert.equal(shot.saved.conditions.detail,shell.state.conditions.detail);
+    assert.equal(shot.saved.quality,shot.saved.conditions.detail*shot.saved.conditions.framing);
+    clock.seek(3600);
+    camera.update(1,true);
+    assert.equal(shell.state.frame.crop,undefined);
+    assert.ok(shell.state.frame.quality<shot.saved.conditions.detail);
+    assert.equal(shot.saved.t,0);
+  }
+});
+
+test('an open single-pass camera returns to Earth, excludes subjects and restores them on rewind',t=>{
+  const route=[{lat:0,lon:0,t:0}];
+  const source={id:'pass-camera',kind:'aircraft',name:'Flight',side:'blue',roster:flightRoster[0],route};
+  const raw={id:'pass-photo',duration:3600,meta:{fictional:true},
+    assets:[source,{id:'scene',kind:'ship',side:'red',route}],
+    pirs:[{id:'PIR-02',issued:0,deadline:3600,lat:0,lon:0}]};
+  assert.ok(assignDrone(raw,source.id,'PIR-02',0));
+  const world=flightWorld(raw),clock=makeClock(world.duration),shell={};
+  clock.seek(600);
+  const camera=startCamera(shell,world,clock,world.assets[0],{
+    renderEarth:()=>({earth:true}),onShutter:()=>assert.fail('return cannot take a photo')
+  });
+  t.after(()=>camera.dispose());
+  const flight=shell.state.flight;
+  assert.ok(flight.oneWay && flight.arrived);
+  assert.equal(shell.state.available,1);
+  shell.controls.onEarth();
+  for(const at of [flight.passEnd,flight.returnAt]){
+    clock.seek(at);
+    camera.update(1,true);
+    assert.ok(shell.state.inTransit && shell.state.frame.earth);
+    assert.equal(shell.state.available,0);
+    shell.controls.onShutter({},{});
+  }
+  clock.seek(600);
+  camera.update(1,true);
+  assert.equal(shell.state.available,1);
+});
+
+test('a live flyby crosses the picture once and never becomes a persistent drone photo',t=>{
+  const route=[{t:0,lat:0,lon:0}];
+  const source={id:'cam',name:'Cloud',roster:flightRoster[0],kind:'aircraft',side:'blue',route};
+  const world={id:'instant-pass',meta:{fictional:true},duration:2400,assets:[source,
+    ...['R-AIR-01','R-PATROL-02'].map(id=>({id,kind:'aircraft',side:'red',route})),
+    {id:'r',side:'red',kind:'ship',route}],
+    satellites:[{id:'LEGION-4',kind:'satellite',side:'blue',route}],
+    redMoves:[{asset:'cam',start:20,t:100,end:160,art:'loss',setting:'offshore'}]};
+  const shell={},clock=makeClock(world.duration);
+  const camera=startCamera(shell,world,clock,source,{preferred:'R-AIR-01',onShutter:()=>assert.fail('flyby became a photo')});
+  t.after(()=>camera.dispose());
+  function at(time){
+    clock.seek(time);camera.update(performance.now(),true);return shell.state;
+  }
+  assert.deepEqual([...visibilityAt(world,80,source.id).keys()],['r']);
+  assert.ok(visibilityAt(world,80,'LEGION-4').has('R-AIR-01'));
+  assert.equal(at(99).available,1);
+  assert.equal(at(99).flyby,false);
+  assert.equal(at(99.85).flyby,true);
+  shell.controls.onShutter({}, {});
+  for(const time of [100,160,2400]){
+    const view=at(time);
+    assert.equal(view.available,0);
+    assert.equal(view.frame,null);
+    assert.ok(view.interruption.lost);
+    assert.match(view.interruption.title,/Aircraft lost/);
+  }
+  assert.equal(at(99.85).flyby,true);
+  assert.equal(at(99).available,1);
+  assert.equal(at(100).available,0);
 });

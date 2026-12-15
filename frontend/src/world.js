@@ -5,7 +5,8 @@ import {aircraftIcon, aircraftPinSize, aircraftRotation, chartAtlas, chartFragme
 import {saveWorldStill} from './world-still.js';
 import {createMapPass, createSkyStage, createTransitLight, passWindow} from './sky-pass.js';
 import {createCoverage} from './coverage.js';
-import {isParked} from './autopilot.js';
+import {aircraftLost} from './interruptions.js';
+import {isParked,isReturning} from './autopilot.js';
 import {visibilityAt, aliasFor} from './visibility.js';
 /**
  * Continuous globe renderer. Positions are Earth-fixed, kilometres are converted
@@ -882,7 +883,7 @@ export function createWorld(container, payload, callbacks = {}) {
   refreshCollections();
 
   let contacts = visibilityAt(payload,time);
-  const available = asset => asset && (asset.side !== 'red' || contacts.has(asset.id));
+  const available = asset => asset && (asset.side === 'red' ? contacts.has(asset.id) : !aircraftLost(payload,asset.id,time));
   function subjects() {
     const visible = assets.filter(a => a.side === 'red' && available(a));
     return visible.length ? visible : assets.filter(available);
@@ -1084,7 +1085,7 @@ export function createWorld(container, payload, callbacks = {}) {
       const sensor = tracks.get(job.asset || job.asset_id)?.asset.sensor;
       const end = job.scan_end ?? Math.min(job.completed_at ?? job.end ?? start + 40, start + (sensor === 'EO' ? 20 : sensor === 'SAR' ? 25 : 40));
       const track = tracks.get(job.asset || job.asset_id), pir = (payload.pirs || []).find(p => p.id === (job.pir || job.pir_id));
-      const show = !!track && !!pir && !isParked(track.asset,t) && t >= start && t <= end;
+      const show = !!track && !!pir && available(track.asset) && !isParked(track.asset,t) && !isReturning(track.asset,t) && t >= start && t <= end;
       entry.mesh.visible = entry.line.visible = show; if (!show) continue;
       const a = track.p, b = geodeticPosition(pir.lat, pir.lon, 1), delta = a.clone().sub(b), length = delta.length();
       entry.mesh.position.copy(a).add(b).multiplyScalar(0.5); entry.mesh.quaternion.setFromUnitVectors(UP, delta.normalize()); entry.mesh.scale.set(0.6, length, 0.6);

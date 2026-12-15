@@ -49,9 +49,25 @@ test('only original cameras and their reports survive projection, with passenger
     collections:['civil','unknown','other','slot0','LEGION-6'].map(asset=>({asset}))};
   const before=structuredClone(raw);
   const world=cameraWorld(raw);
-  assert.deepEqual(world.assets,[subject,...fleet]);
-  assert.deepEqual(world.satellites,satellites);
+  assert.deepEqual(world.assets,[subject,...fleet.map((a,i)=>({...a,sensor:['EO','EO','EO','RADAR','SAR'][i]}))]);
+  assert.deepEqual(world.satellites,satellites.map((a,i)=>({...a,sensor:['EO','EO','SAR','SAR'][i%4]})));
   assert.deepEqual(world.collections.map(job=>job.asset),['slot0','LEGION-6']);
+  assert.deepEqual(raw,before);
+});
+
+test('restoring a watch corrects stale filter hints without changing saved photos or IDs',()=>{
+  const triton={...fleet[3],id:'B-SAR-01',sensor:'SAR',name:'Cirrus 01',displayName:'Blue 02',
+    roster:{...fleet[3].roster,id:'MQ4C-01'}};
+  const hawk={...fleet[4],id:'B-RF-01',sensor:'RF',name:'Prism 01',displayName:'Blue 03'};
+  const orbit={id:'LEGION-4',route,side:'blue',kind:'satellite',sensor:'SAR'};
+  const shot={asset:triton.id,result:{sensor:'EO'}};
+  const raw={assets:[triton,hawk],satellites:[orbit],collections:[shot]};
+  const before=structuredClone(raw);
+  const world=cameraWorld(raw);
+  assert.deepEqual(world.assets,[{...triton,sensor:'RADAR'},{...hawk,sensor:'SAR'}]);
+  assert.deepEqual(world.satellites,[{...orbit,sensor:'EO'}]);
+  assert.deepEqual(world.collections,[shot]);
+  assert.deepEqual(cameraWorld(world),world);
   assert.deepEqual(raw,before);
 });
 

@@ -22,6 +22,7 @@ function metadata(row) {
   const conditions = captureConditions(row.conditions);
   return {alias, source, mode, t, quality, ...(conditions ? {conditions} : {}),
     ...(Number.isSafeInteger(row.artRevision) && row.artRevision>0 ? {artRevision:row.artRevision} : {}),
+    ...(typeof row.sourceId==='string' && row.sourceId ? {sourceId:row.sourceId} : {}),
     ...(typeof row.pirId==='string' && row.pirId ? {pirId:row.pirId} : {}),
     ...(typeof row.shotId==='string'?{shotId:row.shotId}:{})};
 }

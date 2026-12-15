@@ -9,9 +9,9 @@ function estimatedVoice(seconds){
 
 const crew = [
   {
-    name: 'Mina Chen', role: 'Watch director', still: 'Hội An waterfront',
+    name: 'Mina Chen', role: 'Watch director', still: 'Haikou waterfront',
     label: '01   /   FIRST REQUIREMENT', note: 'PIR-15 · DUE 09:00 UTC',
-    line: 'Welcome to the watch. We have twenty-four hours. First, the waterfront near Hội An. What kind of work is going on there? I need a clear photo before 09:00 UTC.',
+    line: 'Welcome to the watch. We have twenty-four hours. First, the waterfront near Haikou. What kind of work is going on there? I need a clear photo before 09:00 UTC.',
   },
   {
     name: 'Eli Brooks', role: 'Flight lead', still: 'Launch a drone',

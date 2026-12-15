@@ -214,7 +214,7 @@ test('failed local clip uses browser speech and cancels it on skip',t=>{
   mountBriefing(ui('host'),{onLaunch(){}});
   ui('[data-voice]').onclick();
   clips[0].onerror();
-  assert.ok(spoken.text.includes('Hội An'));
+  assert.ok(spoken.text.includes('Haikou'));
   ui('[data-skip]').onclick();
   spoken.onend();
   assert.equal(cancelled,1);

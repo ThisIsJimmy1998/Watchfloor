@@ -68,13 +68,9 @@ function camera(context, initialFraming, options={}) {
   return {root, preview, shots, get, click:action => root.click({target:get(action)}), ...ui};
 }
 
-test('Space switches the focused filter without shooting and still shoots from the viewfinder', context => {
+test('Space activates the focused grid without shooting and still shoots from the viewfinder', context => {
   const crop={zoom:2,x:.1,y:-.12};
-  let switches=0;
-  const ui=camera(context,crop,{mode:'EO',onMode:()=>{
-    switches++;
-    ui.update({mode:'SAR'});
-  }});
+  const ui=camera(context,crop,{mode:'EO'});
   function space(target) {
     let prevented=false;
     window.keydown({key:' ',target,stopPropagation(){},preventDefault(){prevented=true;}});
@@ -82,9 +78,9 @@ test('Space switches the focused filter without shooting and still shoots from t
     if (!prevented && target.tagName==='BUTTON') ui.click(target.dataset.action);
   }
   assert.equal(ui.get('shutter').disabled,false);
-  space(ui.get('mode'));
-  assert.equal(switches,1);
-  assert.equal(ui.get('mode').dataset.filter,'EO');
+  assert.doesNotMatch(ui.root.innerHTML,/data-action="mode"/);
+  space(ui.get('grid'));
+  assert.equal(ui.get('.cam-grid').hidden,true);
   assert.deepEqual(ui.shots,[]);
   space(ui.root);
   assert.deepEqual(ui.shots,[crop]);
@@ -128,16 +124,16 @@ test('transit follows the flight with no photo credit and restores framing on ar
     onEarth:level=>actions.push(level)
   });
   ui.update({frame:{},available:2,overview:true,earthZoom:3,inTransit:true,
-    flight:{name:'Hội An',eta:720,arrived:false},t:120});
-  assert.equal(ui.get('.cam-flight').textContent,'To Hội An · 00:10:00 left');
+    flight:{name:'Haikou',eta:720,arrived:false},t:120});
+  assert.equal(ui.get('.cam-flight').textContent,'To Haikou · 00:10:00 left');
   assert.doesNotMatch(ui.root.innerHTML,/data-action="(?:find|advance)"|Jump to arrival|Next scene/i);
   assert.equal(ui.get('shutter').disabled,true);
   assert.deepEqual(ui.preview.crop,{zoom:1,x:0,y:0});
   for (const action of ['shutter','plus','assign','faster','slower','toggle']) ui.click(action);
   assert.deepEqual(ui.shots,[]);
   assert.deepEqual(actions,[4,'assign','faster','slower','toggle']);
-  ui.update({overview:false,inTransit:false,flight:{name:'Hội An',arrived:true},t:720});
-  assert.equal(ui.get('.cam-flight').textContent,'Circling Hội An');
+  ui.update({overview:false,inTransit:false,flight:{name:'Haikou',arrived:true},t:720});
+  assert.equal(ui.get('.cam-flight').textContent,'Circling Haikou');
   assert.equal(ui.get('shutter').disabled,false);
   assert.deepEqual(ui.preview.crop,crop);
   ui.click('shutter');
@@ -164,33 +160,33 @@ test('optical projection and atmospheric layers share the requested framing',con
   const crop={zoom:3,x:-.18,y:.07};
   const ui=camera(context,crop);
   const canvas=ui.get('canvas');
-  canvas.width=1600;
-  canvas.height=900;
+  ui.root.clientWidth=1600;
+  ui.root.clientHeight=900;
   let projection;
   ui.update({frame:params=>{projection=params;return {};}});
-  assert.deepEqual(projection,{...crop,aspect:16/9});
+  assert.deepEqual(projection,{...crop,width:2400,height:1350});
+  assert.deepEqual([canvas.width,canvas.height],[2400,1350]);
   assert.equal(ui.preview.optical,true);
   assert.deepEqual(ui.preview.crop,crop);
   ui.update({frame:{}});
+  assert.deepEqual([canvas.width,canvas.height],[1600,900]);
   assert.equal(ui.preview.optical,false);
   assert.deepEqual(ui.preview.crop,crop);
   ui.dispose();
 });
 
 test('flight hints show accepted photo filters and quality without blocking the shutter',context=>{
-  const ui=camera(context,{zoom:2,x:0,y:0},{mode:'SAR',onMode:()=>{}});
+  const ui=camera(context,{zoom:2,x:0,y:0},{mode:'RADAR'});
   const hint=ui.get('.cam-requirement');
   const flight={name:'Harbor',pirId:'PIR-18',arrived:true};
   assert.equal(ui.get('.cam-assignment').hidden,true);
   ui.update({flight,rule:{modes:['EO'],minimum:.28}});
   assert.match(ui.get('.cam-flight').textContent,/PIR-18/);
-  assert.equal(hint.textContent,'Try EO color · Min. 28% quality');
+  assert.equal(hint.textContent,'Choose a camera with EO (color) · Min. 28% quality');
+  assert.equal(ui.get('[data-action=source] b').title,'RADAR (monochrome)');
   assert.equal(ui.get('shutter').disabled,false);
-  ui.update({mode:'EO'});
-  assert.equal(hint.textContent,'EO color · Min. 28% quality');
-  ui.update({rule:{modes:['EO','SAR'],minimum:.45}});
-  assert.equal(hint.textContent,'EO color or SAR monochrome · Min. 45% quality');
-  ui.update({mode:'SAR'});
+  ui.update({rule:{modes:['EO','RADAR'],minimum:.45}});
+  assert.equal(hint.textContent,'EO (color) or RADAR (monochrome) · Min. 45% quality');
   assert.equal(hint.dataset.mismatch,'false');
   ui.update({flight:null});
   assert.equal(hint.hidden,true);
@@ -200,9 +196,30 @@ test('flight hints show accepted photo filters and quality without blocking the 
 test('single-filter cameras point to another camera when needed',context=>{
   const ui=camera(context,undefined,{mode:'EO'});
   ui.update({flight:{name:'Dock',arrived:true},rule:{modes:['SAR'],minimum:.6}});
-  assert.equal(ui.get('.cam-requirement').textContent,'Choose a camera with SAR monochrome · Min. 60% quality');
+  assert.equal(ui.get('.cam-requirement').textContent,'Choose a camera with SAR (monochrome) · Min. 60% quality');
   ui.update({rule:{modes:[],minimum:.6}});
   assert.match(ui.get('.cam-requirement').textContent,/does not accept photos/);
+  ui.dispose();
+});
+
+test('a single pass counts down before the return and stays assignable after landing', context=>{
+  let assignments=0;
+  const ui=camera(context,{zoom:2,x:0,y:0},{mode:'EO',onAssign:()=>assignments++,onEarth(){}});
+  const trip={name:'Bay',oneWay:true,pirId:'PIR-13',eta:600,passEnd:720,returnAt:1320};
+  const caption=ui.get('.cam-flight');
+  ui.update({flight:{...trip,arrived:true},t:601.2,rule:{modes:['EO'],minimum:.5}});
+  assert.equal(caption.textContent,'PIR-13 · Single pass · Bay · 00:01:59 left');
+  assert.equal(ui.get('shutter').disabled,false);
+  ui.update({flight:{...trip,returning:true},overview:true,inTransit:true,earthZoom:1,t:720,available:0});
+  assert.equal(caption.textContent,'Returning to base · 00:10:00 left');
+  assert.equal(ui.get('.cam-requirement').hidden,true);
+  assert.equal(ui.get('earth').hidden,true);
+  assert.equal(ui.get('shutter').disabled,true);
+  ui.click('assign');
+  ui.update({flight:{...trip,complete:true},t:1320});
+  assert.equal(caption.textContent,'At base · Ready to assign');
+  ui.click('assign');
+  assert.equal(assignments,2);
   ui.dispose();
 });
 

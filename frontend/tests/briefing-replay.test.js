@@ -55,8 +55,9 @@ test('first briefing still starts a fresh watch exactly once', t=>{
   assert.deepEqual(saves.map(s=>s.type),['continuous_briefed']);
 });
 
-test('reopening the briefing preserves paused and running replay on skip or completion', t=>{
+test('reopening the briefing leaves the existing frame loop and playback state alone', t=>{
   const {clock,state,saves,frames,space}=watch(t);
+  state.raf=requestAnimationFrame(()=>{});
   clock.seek(23456);
   clock.setRate(-120);
   for(const playing of [false,true]){
@@ -64,8 +65,9 @@ test('reopening the briefing preserves paused and running replay on skip or comp
     for(const action of ['onSkip','onLaunch']){
       showBriefing();
       space();
-      assert.equal(clock.playing,false);
-      assert.equal(frames.size,0);
+      assert.equal(clock.playing,playing);
+      assert.equal(frames.size,1);
+      assert.ok(frames.has(state.raf));
       state.shell.actions[action]();
       assert.equal(clock.playing,playing);
       assert.equal(clock.t,23456);
@@ -84,7 +86,7 @@ test('closing the tab during a reopened briefing keeps the last keyboard seek an
   clock.play();
   keyboard({key:'ArrowLeft',target:{tagName:'BODY'}});
   showBriefing();
-  assert.equal(clock.playing,false);
+  assert.equal(clock.playing,true);
   assert.equal(saves.length,1);
   const {type,t:time,rate,playing,high_water}=saves[0];
   assert.deepEqual({type,time,rate,playing,high_water},

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Box3, Vector3} from 'three';
+import {AdditiveBlending, Box3, Raycaster, Vector3} from 'three';
 import {createShoreScene, updateShoreScene} from '../src/shore-scene.js';
 
 for (const theme of ['yard', 'solar', 'wind']) {
@@ -31,11 +31,18 @@ for (const theme of ['yard', 'solar', 'wind']) {
     });
     assert.ok(meshes > 0 && meshes < 10);
     const shore = group.getObjectByName('Waterfront');
+    assert.ok(shore.castShadow && shore.receiveShadow);
+    const spill = group.getObjectByName('Apron light');
+    assert.equal(spill.material.blending,AdditiveBlending);
+    assert.equal(spill.visible,false);
+    assert.ok(spill.geometry.index.count>0);
     const pose = shore.matrixWorld.clone();
     const cloth = group.getObjectByName('Relief pennant').geometry;
     const {position, pattern} = cloth.attributes;
     const initial = position.array.slice();
     updateShoreScene(group, 45, 1);
+    assert.equal(spill.visible,true);
+    assert.equal(spill.material.opacity,1);
     group.updateMatrixWorld();
     assert.ok(shore.matrixWorld.equals(pose));
     assert.notDeepEqual(position.array, initial);
@@ -47,9 +54,32 @@ for (const theme of ['yard', 'solar', 'wind']) {
       assert.ok(cloth.boundingSphere.containsPoint(point));
     }
     updateShoreScene(group, 0, 0);
+    assert.equal(spill.visible,false);
     assert.deepEqual(position.array, initial);
   });
 }
+
+test('grass, concrete, roads, and painted markings share one batch without overlapping finishes',()=>{
+  for(const theme of ['wind','solar','yard']){
+    const shore=createShoreScene(theme).getObjectByName('Waterfront');
+    const {shoreKind,position}=shore.geometry.attributes;
+    assert.equal(shoreKind.count,position.count);
+    assert.ok(shoreKind.array instanceof Uint8Array);
+    const kinds=new Set(shoreKind.array);
+    assert.deepEqual(kinds,new Set([0,theme==='wind'?2:1,3,4,5,6]));
+    const triangles=shore.geometry.index.array;
+    for(let i=0;i<triangles.length;i+=3){
+      const kind=shoreKind.getX(triangles[i]);
+      assert.equal(shoreKind.getX(triangles[i+1]),kind);
+      assert.equal(shoreKind.getX(triangles[i+2]),kind);
+    }
+    const shader={vertexShader:'#include <begin_vertex>',fragmentShader:'#include <roughnessmap_fragment>'};
+    shore.material.onBeforeCompile(shader);
+    assert.match(shader.vertexShader,/attribute float shoreKind/);
+    assert.match(shader.fragmentShader,/fwidth\(uvShore\)/);
+    assert.doesNotMatch(shader.fragmentShader,/\$\{|undefined/);
+  }
+});
 
 test('repair yard frames the hull beneath a full-width gantry beside the steel hall', () => {
   const group = createShoreScene('yard');
@@ -72,6 +102,31 @@ test('repair yard frames the hull beneath a full-width gantry beside the steel h
   assert.ok(beam.min.z < -1.5 && beam.max.z > 1.5 && beam.max.y > 3, 'gantry spans the slip');
   assert.ok(hull.max.x - hull.min.x > 3.4 && hull.max.z - hull.min.z > 1, 'painted hull fills the cradle');
   assert.ok(roof.max.x - roof.min.x > 3.5 && roof.max.z - roof.min.z > 1.5, 'hall roof runs along the quay');
+
+  // At eye level the open shutter should reveal the back of the bay.
+  // A painted dark rectangle on a solid facade would fail this test.
+  const wall = group.getObjectByName('Waterfront');
+  function depth(bay) {
+    const eye = new Vector3(-.581 + bay*3.997/3,.765,-1.805);
+    return new Raycaster(eye,new Vector3(0,0,-1)).intersectObject(wall)[0].distance;
+  }
+  assert.ok(depth(0)>1.8);
+  assert.ok(depth(-1)<.2 && depth(1)<.2);
+});
+
+test('the two power sites have different utility layouts, with raised fan guards', () => {
+  function roof(mesh,x,z) {
+    const hits = new Raycaster(new Vector3(x,5,z),new Vector3(0,-1,0)).intersectObject(mesh);
+    return hits[0].point.y;
+  }
+  const wind = createShoreScene('wind').getObjectByName('Waterfront');
+  const solar = createShoreScene('solar').getObjectByName('Waterfront');
+  assert.ok(roof(wind,-3.99,-7.5)>2.7, 'water tower');
+  assert.ok(roof(solar,-3.99,-7.5)<2);
+  for(const x of [-1.985,-1.505,-1.025])
+    assert.ok(roof(wind,x,-3.024)>1.07);
+  assert.ok(roof(solar,-.008,-3.024)>1.07);
+  assert.ok(roof(wind,-.008,-3.024)<.3);
 });
 
 test('seeking restores turbine angles and the lighting follows night independently', () => {

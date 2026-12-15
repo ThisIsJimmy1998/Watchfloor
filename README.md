@@ -19,9 +19,9 @@ or pictures until assigned. Eight satellite cameras move automatically.
 Red contacts are photo subjects.
 
 For a first flight, open **Task aircraft** and select **Choose PIR** on
-**Blue 01**. Select **PIR-15 · Hội An waterfront** on the globe or in the
+**Blue 01**. Select **PIR-15 · Haikou waterfront** on the globe or in the
 list to launch. Select **Blue 01** on the globe to open its camera. Watch
-the trip at 1× or use the playback controls to speed it up. Once the
+the trip at your current speed or use the playback controls to speed it up. Once the
 aircraft arrives, zoom to 1.5× and press **Space**. Inspect the hull and
 scaffolding in the saved frame.
 
@@ -31,13 +31,14 @@ research, survey, support, floating transfer and container vessels. Identify
 five distinct vessel or aircraft types for the album. Ashore, frame the
 hull under repair in the steel shipyard. The watch also includes four
 fictional Red naval contacts and five Red fighters. For the two-shift
-assignment, take a color photo in each window and compare the light
-and cloud cover.
+assignment, photograph cargo traffic in each window. Color satellite shots of
+air traffic can still count. Drone feeds only show fighters during a live pass.
 
 Open **OPFOR** to see current and recent events. Red can respond to your
 assignments and camera activity with a flyby, washout or signal breakup.
 During a flyby, use **Follow live** or **Open live camera** during the
-countdown. The camera can still take pictures before the feed cuts out.
+countdown. A flyby permanently removes that aircraft from the current watch.
+Earlier photographs remain available. A washout or signal break can clear.
 
 Choose **Earth** inside a feed to save a globe PNG, or **Save still** in **Fleet gallery** and
 **Hangar**. The [cinematic edition guide](docs/CINEMATIC.md) covers live play,
@@ -49,10 +50,13 @@ gallery controls, photo goals, offline builds and GitHub Pages.
 take over. Select **Sound off** to enable ambient audio and notification tones.
 **Log** searches public events through the current playback time. **Review**
 shows imagery scores, delivered evidence, remaining gaps and replay links.
+Use **File report** on a requirement to cite pictures, state your confidence
+and separate your judgment from its limitations. The game score awards up
+to 60 points for analysis and 40 for collection, with a breakdown in Review.
 
 Choose **Export offline report** in Review to keep an HTML copy through the
-current time. Include any analyst notes before reloading, as they live only in
-memory. In Streamlit, **Export player ledger** downloads public exercise events
+current time. Reports and their revisions stay in this browser when local
+storage is available. In Streamlit, **Export player ledger** downloads public exercise events
 as JSON through the last saved playback checkpoint. It excludes local assessments
 and notes. Neither export includes the hidden Red decision log.
 
@@ -110,12 +114,16 @@ npm run build
    satellite to open its camera. You can also select a numbered contact
    and choose **View via** followed by the drone or satellite name.
    To switch to another open PIR, return to the latest point in playback
-   and choose **Assign** in the drone feed.
+   and choose **Assign** in the drone feed. Check the flight pattern before
+   launch. Single-pass flights return home after their five-minute photo window.
+   Retask them during the return leg or launch again after landing.
 4. **Compose.** Switch between visible subjects with `←` and `→`. Use `↑` and `↓`
    to change speed, `P` to pause or resume and `G` for the grid. Scroll,
    pinch or use `+` and `-` to zoom, then drag to frame the subject. Press
    `R` to reset. At **1.5×** or higher, tap the shutter or press `Space`.
-5. **Review.** The clock pauses after capture. Use **Compare** to check an
+5. **Review.** The photo keeps its capture time. The watch keeps running
+   at your chosen speed and direction. Press `P` to pause or resume while
+   reviewing. Use **Compare** to check an
    earlier frame or **Retake** to keep your framing and try again before
    recording your observations. Zoom the still to **1.5×** and check which
    details you can see, such as a crane or cargo on deck. For aircraft,
@@ -171,7 +179,7 @@ Base routes and White Cell events still come from the scenario. No model key is 
   aircraft recovery and maintenance. Fuel, collision avoidance, ship hydrodynamics
   and air-traffic clearance are not operational models. Weather is seeded synthetic
   exercise data, not a forecast.
-- **Camera effects.** EO and SAR are stylized visual filters. Weather, framing
+- **Camera effects.** EO, RADAR and SAR are fixed game modes from the v2.2.4 roster. Weather, framing
   and zoom affect the game's clarity score. During a camera outage, wait for
   the countdown to finish or choose **Switch cameras**. The feed returns
   automatically if service resumes during the watch.

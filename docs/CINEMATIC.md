@@ -25,19 +25,26 @@ open its camera.
 1. Open **Task aircraft** and select **Choose PIR** on the **Blue 01** row.
    Clicking a parked aircraft on the globe opens the same list.
 2. Pick an open photo requirement (PIR) on the globe or in the list.
-   For the briefing assignment, choose **PIR-15 · Hội An waterfront**.
+   For the briefing assignment, choose **PIR-15 · Haikou waterfront**.
    Selecting it launches the aircraft. The scheduled flight takes ten
    minutes of game time.
-3. Select **Blue 01** on the globe to watch the trip. The feed runs at 1×.
+3. Select **Blue 01** on the globe to watch the trip. The feed uses your current speed.
    Press **P** to resume if paused. To change destinations, use **Assign**
    in the feed or **Retask** in **Task aircraft** at the latest replay time.
 
-Use **Faster playback** and **Slower playback** (↑ and ↓) to change speed
-during the flight. On arrival, the aircraft circles its destination
-automatically. The camera shows visible subjects from your
+New watches start at 1×. Opening, switching and closing cameras preserve
+your speed, direction and pause state. Use **Faster playback** and
+**Slower playback** (↑ and ↓) to change speed during the flight. The assignment list shows the flight pattern before launch.
+PIR-02, 06, 08, 10 and 12 have one five-minute pass. On the return flight
+the camera shows the journey home. You can assign a new trip immediately.
+Other flights repeat a loop or figure eight. The camera shows visible subjects from your
 assignment first, then other service boats before unrelated freighters.
 If the area is empty, let the clock run or switch cameras.
 Zoom to 1.5× and press **Space** to take the picture.
+The photo keeps its capture time while the watch continues. The live clock
+and playback controls stay available in image review. Press **P** to pause
+or resume. **Retake** returns to the camera at the current watch time.
+
 Inspect the saved frame at 1.5× or higher. Look for visible details such
 as scaffolding around the hull. Use **Leave unassessed** if the frame
 is unclear. Light, cloud, static and framing affect the image,
@@ -45,19 +52,20 @@ and those conditions stay with the photo when you reopen it.
 
 ### Photograph the shore
 
-You can also start with a goal. Open **Requirements**, select **Hội An
+You can also start with a goal. Open **Requirements**, select **Haikou
 waterfront**, choose **Assign · PIR-15** beside a drone and select the
 highlighted PIR. Select the airborne drone to open its camera. At the steel shipyard,
 frame the hull in its cradle with the scaffolding and gantry crane.
 The album tracks three different coastal sites.
-A fourth assignment, **Hội An after dark**, takes two
+A fourth assignment, **Haikou after dark**, takes two
 color photos. Use **EO** and check your answers for both shots. Take one
 between 03:00 and 09:00 UTC and the other from 12:00 UTC onward. The
 clearest qualifying shot from each window counts.
 
-The town markers use rounded locations from [UNESCO’s Hội An map](https://whc.unesco.org/en/list/948/maps/),
-[UNT’s Vũng Tàu gazetteer](https://digital.library.unt.edu/explore/locations/p18768/)
-and [PhilAtlas for San Fernando, La Union](https://www.philatlas.com/luzon/r01/la-union/san-fernando.html).
+City markers use rounded locations from the UN geographical names database for
+[Haikou](https://ungegn.un.org/dashboard/cities/details?id=2058),
+[Yangjiang](https://ungegn.un.org/dashboard/cities/details?id=2488) and
+[Shantou](https://ungegn.un.org/dashboard/cities/details?id=2338).
 The installations and their activities are invented. They use original
 3D artwork, with no site photography.
 
@@ -70,11 +78,42 @@ The browser saves this history for replay.
 
 If Red chooses a flyby, two marks approach on the map. Choose **Watch
 approach**, **Follow live** or **Open live camera** during the countdown.
-The three views share one clock. At 1×, the pair crosses the picture
-briefly before it cuts out. Turning off **Show live flybys** hides the artwork.
-A feed can also wash out or break up. Let the clock run until the feed
-returns or choose **Switch cameras**. A camera can stay offline for the remainder
-of the watch. Earlier pictures remain available.
+The map approach lasts 30 seconds. At 1× the crossing takes about a third
+of a second. A flyby costs the aircraft for the remainder of this watch.
+A disabled camera stays listed in the chooser, and its map track disappears.
+Rewinding before the loss restores that point in the recorded flight.
+Turning off **Show live flybys** hides the animation. The loss still happens.
+A washout or signal break can clear. Choose **Switch cameras** to continue
+elsewhere. Earlier pictures remain available.
+
+### Cameras, deadlines and analyst reports
+
+Each camera has the mode assigned by the v2.2.4 game roster. Blue 01–03
+use EO, Blue 04 uses RADAR and Blue 05 uses SAR. The four color satellites
+and four monochrome satellites also keep their original labels. Both
+monochrome modes use the same artistic treatment. A chapter that allows
+SAR also accepts RADAR. To change modes, open a different camera.
+Clear contact views redraw the visible crop with up to 3.5 million pixels.
+Haze, washouts and other effects can reduce detail. These are game effects.
+
+PIR-05 takes two color photos. Use cargo traffic or a satellite view
+of air traffic. In the final hour of an eligible requirement, **Extend
+6 hours** spends one of two extensions. Each requirement can move once.
+Comparison windows and deadlines that would cross 24:00 stay fixed.
+
+Choose **File report** on a requirement or use **Review → Reports**.
+Choose Send, Qualify or Withhold. Cite the photographs you used, choose
+confidence, and describe both your judgment and the limits of the evidence.
+You can revise a report. The previous versions and original citations remain
+in the watch record. Rewinding hides later versions.
+
+**Review** shows a 100-point game score based on the v2.2.4 categories.
+Analysis is worth 60 points for accuracy, uncertainty, sourcing, limits and
+timeliness. Collection is worth 40 points for coverage, camera fit, variety
+and keeping aircraft available. The formulas use your photo matches, report
+fields and timing. They do not evaluate prose or constitute a professional
+assessment. **Export offline report** saves a printable copy through the
+current time. Reports are saved in this browser if local storage is available.
 
 ### Explore the watch
 
@@ -115,7 +154,7 @@ photo roll unchanged. Press Escape to return to the watch.
 
 ### Blue hangar
 
-Select **Hangar** beside **Cameras** to pause the clock and browse the 3D
+Select **Hangar** beside **Cameras** to browse the 3D
 artwork. The five cameras **Blue 01** through **Blue 05** share three designs.
 Each has a 3D model with daylight and soft shadows. The two additional
 designs marked **Art only** are concept art. Selecting either

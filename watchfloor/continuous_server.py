@@ -110,7 +110,7 @@ def handle_command(world: dict, command: dict) -> dict:
     kind = command["type"]
     if kind == "reset":
         out = new_watch(build_world(seed=_seed(command.get("seed", world.get("seed", 42)))))
-        out["meta"].update(playback_time=0, playback_high_water=0, playback_rate=60,
+        out["meta"].update(playback_time=0, playback_high_water=0, playback_rate=1,
                            playback_playing=False, briefed=False, command_message="New exercise ready")
         return out
     if kind not in {"collection", "collection_options", "continuous_briefed", "checkpoint"}:
@@ -250,7 +250,7 @@ class SessionStore:
                     world = new_watch(self.world_factory())
                     world["meta"].setdefault("playback_time", 0)
                     world["meta"].setdefault("playback_high_water", world["meta"].get("committed_time", 0))
-                    world["meta"].setdefault("playback_rate", 60)
+                    world["meta"].setdefault("playback_rate", 1)
                     world["meta"].setdefault("playback_playing", False)
                     save_world(world, self._path(sid))
                     created = True

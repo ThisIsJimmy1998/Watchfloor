@@ -1,6 +1,7 @@
 // Run against a local instance. An isolated browser context owns the test save.
 import { chromium, expect } from '@playwright/test';
 import { flightWorld } from '../src/autopilot.js';
+import { cameraWorld, isDrone } from '../src/camera-roster.js';
 import { coastalStories } from '../src/coastal-stories.js';
 import { interruptionAt } from '../src/interruptions.js';
 import { visibilityAt } from '../src/visibility.js';
@@ -41,7 +42,9 @@ try {
   const initial = page.waitForResponse(r => r.url().endsWith('/api/world'));
   await page.goto('http://127.0.0.1:8765/');
   // Use the same roster as the chart when finding its first visible contact.
-  const world = flightWorld(coastalStories(await (await initial).json()));
+  const rawWorld = await (await initial).json();
+  const world = flightWorld(coastalStories(cameraWorld(rawWorld)));
+  const seek = t => page.evaluate(time => window.CA.test.seek(time), t);
   const pass = findPass(world);
   const briefing = page.getByRole('dialog',{name:'Coral Horizon mission briefing'});
   await expect(briefing).toBeVisible();
@@ -95,14 +98,17 @@ try {
   await button('Task aircraft').click();
   const dispatch = page.getByRole('dialog',{name:'Task aircraft'});
   await expect(dispatch.getByRole('button',{name:/^Task Blue /})).toHaveCount(5);
-  for (const slot of [1,2,3,4,5]) {
-    await expect(dispatch.getByRole('button',{name:'Task Blue 0'+slot,exact:true})).toContainText(slot<=3?'MALE':'HALE');
+  for (const [i,mode] of ['EO','EO','EO','RADAR','SAR'].entries()) {
+    const row=dispatch.getByRole('button',{name:'Task Blue 0'+(i+1),exact:true});
+    await expect(row).toContainText(i<3?'MALE':'HALE');
+    await expect(row.locator('small').first()).toContainText(' · '+mode);
   }
   const flight = dispatch.getByRole('button',{name:'Task Blue 01',exact:true});
   await expect(flight).toContainText('Parked');
   await flight.click();
   await expect(dispatch).toHaveCount(0);
-  await expect(button('Launch Blue 01 for PIR-15')).toBeVisible();
+  await expect(button('Launch Blue 01 for PIR-15')).toContainText('Haikou waterfront');
+  await expect(button('Launch Blue 01 for PIR-15')).toContainText('Repeat passes');
   await button('Cancel assignment').click();
   await expect(button('Cancel assignment')).toHaveCount(0);
   await expect(button('Play simulation')).toBeVisible();
@@ -123,7 +129,7 @@ try {
   await button('Cancel assignment').click();
   await expect(button('Play simulation')).toBeVisible();
 
-  await page.evaluate(t => window.CA.test.seek(t), pass.t);
+  await seek(pass.t);
   const count = visibilityAt(world, pass.t).size;
   await expect(page.locator('[data-visible]')).toHaveText(count+' contact'+(count===1?'':'s'));
   await button('Follow a visible contact').click();
@@ -134,9 +140,15 @@ try {
   await expect(page.locator('.wf-track-name small')).toHaveText('PHOTO SUBJECT');
   await expect(viewContact).toHaveText('View via '+orbit.name.split(' (')[0]);
   await viewContact.click();
+  await expect(camera.locator('.cam-time span')).toHaveText(watchRate+'×');
+  await expect(button('Play (P)')).toBeVisible();
   const source = camera.getByRole('button',{name:/Choose another camera$/});
+  const fixedMode = async mode => {
+    await expect(source.locator('b')).toHaveText(mode);
+    await expect(camera.getByRole('button',{name:/^Switch to /})).toHaveCount(0);
+  };
   await expect(source).toContainText(orbit.name);
-  await expect(camera.getByRole('button',{name:/^Switch to /})).toHaveCount(0);
+  await fixedMode(orbit.sensor);
   const preview = camera.locator('canvas');
   const shutter = button('Take photo (Space)');
   const zoom = camera.getByRole('slider',{name:'Zoom'});
@@ -235,7 +247,7 @@ try {
   await button('Close dialog').click();
 
   // Coverage loss clears the selection and prevents reselecting by a known ID.
-  await page.evaluate(t => window.CA.test.seek(t), pass.lostAt);
+  await seek(pass.lostAt);
   await expect(viewContact).toBeHidden();
   await page.evaluate(id => window.CA.test.select(id), pass.id);
   await expect(viewContact).toBeHidden();
@@ -268,58 +280,109 @@ try {
 
   // Return to the saved present before assigning the after-dark photo.
   await button('Seek to 12:00').click();
-  const survey = world.assets.find(a => a.side==='blue' && ['aircraft','drone'].includes(a.kind) &&
-    a.route?.length && a.sensor==='SAR' && !interruptionAt(world,a.id,43200) && !interruptionAt(world,a.id,43800));
+  await page.evaluate(()=>window.CA.test.setRate(1));
+  const survey = world.assets.find(a => isDrone(a) && a.sensor==='EO' &&
+    !interruptionAt(world,a.id,43200) && !interruptionAt(world,a.id,43800));
   expect(survey).toBeDefined();
   await button('Open requirements').click();
-  await page.getByRole('button',{name:/PIR-18/}).click();
+  const afterDark=page.locator('[data-pir="PIR-18"]');
+  await expect(afterDark).toContainText('Haikou after dark');
+  await afterDark.click();
+  for(const [name,mode] of [['Blue 04','RADAR'],['Blue 05','SAR']]){
+    await expect(button('Open '+name+' camera')).toContainText(' · '+mode);
+    await expect(button('Assign '+name)).toBeDisabled();
+    await expect(button('Assign '+name)).toContainText('Requires EO');
+  }
+  await expect(button('Assign '+survey.name)).toBeEnabled();
   await button('Assign '+survey.name).click();
   await button('Launch '+survey.name+' for PIR-18').click();
   expect(await page.evaluate(() => window.CA.test.state().selected)).toBe(survey.id);
   await expect(button('Open camera')).toBeFocused();
   await expect(page.locator('.wf-track-name strong')).toHaveText(survey.name+' · PIR-18');
   await button('Open camera').click();
-  await button('Pause (P)').click();
+  await expect(button('Play (P)')).toBeVisible();
+  await expect(camera.locator('.cam-time span')).toHaveText('1×');
   await expect(source).toContainText(survey.name);
   await expect(button('Skip interruption')).toHaveCount(0);
   await expect(button('Next scene')).toHaveCount(0);
   await expect(button('Jump to arrival')).toHaveCount(0);
-  if (await button('Switch cameras').isVisible()) {
-    await page.evaluate(()=>window.CA.test.setRate(120));
-    await button('Play (P)').click();
-    await expect(button('Switch cameras')).toBeHidden({timeout:30000});
-    await button('Pause (P)').click();
-    await page.evaluate(()=>window.CA.test.setRate(1));
-  }
-  await expect(source).toContainText('EO');
+  await fixedMode('EO');
+  const caption=camera.locator('.cam-flight');
+  await expect(caption).toContainText('PIR-18 · To Haikou');
   const requirement=camera.locator('.cam-requirement');
-  await expect(requirement).toHaveText('EO color · Min. 28% quality');
-  await button('Switch to SAR').click();
-  await expect(source).toContainText('SAR');
-  await expect(requirement).toContainText('Try EO color');
-  await button('Switch to EO').click();
-  await expect(source).toContainText('EO');
-  await expect(requirement).not.toContainText('Try');
+  await expect(requirement).toHaveText('EO (color) · Min. 28% quality');
+  await expect(requirement).toHaveAttribute('data-mismatch','false');
+  await expect(shutter).toBeDisabled();
+  // Skip most of transit while paused. Playing ten minutes at accelerated
+  // speed would draw random Red cards before the live review checks.
+  await seek(43799);
+  await expect(caption).toContainText('00:00:01 left');
   await button('Faster playback').click();
   await button('Faster playback').click();
   await expect(camera.locator('.cam-time span')).toHaveText('120×');
   await button('Play (P)').click();
   await expect(camera.getByRole('group',{name:'Subjects'})).toContainText('Coast 01',{timeout:30000});
   await button('Pause (P)').click();
+  await expect(caption).toHaveText('PIR-18 · Circling Haikou');
   await button('Slower playback').click();
-  await button('Slower playback').click();
-  await expect(camera.locator('.cam-time span')).toHaveText('1×');
+  await expect(camera.locator('.cam-time span')).toHaveText('30×');
   await button('Zoom in (+)').click();
   await expect(shutter).toBeEnabled();
-  await button('Switch to SAR').click();
-  await expect(source).toContainText('SAR');
+  // Keep the watch running across the shutter, review, retake and camera switch.
+  await button('Play (P)').click();
+  await shutter.click();
+  await expect(review.locator('.im-watch b')).toHaveText('Live · 30×');
+  await expect(review.locator('.im-source')).toContainText('Via '+survey.name+' · EO');
+  const capture=await review.locator('.im-readings time').innerText();
+  const watch=() => page.evaluate(() => window.CA.test.state().t);
+  const atReview=await watch();
+  await expect.poll(watch).toBeGreaterThan(atReview);
+  await expect(review.locator('.im-readings time')).toHaveText(capture);
+  await button('Pause (P)').click();
+  const stopped=await watch();
+  await button('Retake photo').click();
+  await expect(button('Play (P)')).toBeVisible();
+  await expect(camera.locator('.cam-time span')).toHaveText('30×');
+  expect(await watch()).toBe(stopped);
+  await fixedMode('EO');
   await source.click();
   await button('Open '+orbit.name+' camera').click();
   await expect(source).toContainText(orbit.name);
+  await fixedMode(orbit.sensor);
+  await expect(camera.locator('.cam-time span')).toHaveText('30×');
+  await expect(button('Play (P)')).toBeVisible();
   await button('Back to globe (Esc)').click();
+  expect(await page.evaluate(() => window.CA.test.state())).toMatchObject({playing:false,rate:30});
   await expect(camera).toHaveCount(0);
   await expect(page.locator('.wf-track-name strong')).toHaveText(orbit.name);
   expect(await page.evaluate(() => window.CA.test.state().selected)).toBe(orbit.id);
+
+  // A single pass exposes five minutes of photography, then the flight
+  // returns automatically. Test both exact boundaries with a paused clock.
+  await button('Seek to 15:00').click();
+  await button('Task aircraft').click();
+  await button('Task Blue 04').click();
+  await expect(button('Launch Blue 04 for PIR-18')).toBeDisabled();
+  const single=button('Launch Blue 04 for PIR-10');
+  await expect(single).toContainText('Single pass · 5 min');
+  await single.click();
+  await button('Open camera').click();
+  await fixedMode('RADAR');
+  await expect(requirement).toContainText('RADAR (monochrome)');
+  await expect(requirement).toHaveAttribute('data-mismatch','false');
+  await seek(54600);
+  await expect(caption).toContainText('PIR-10 · Single pass');
+  await expect(caption).toContainText('00:05:00 left');
+  await seek(54900);
+  await expect(caption).toHaveText('Returning to base · 00:10:00 left');
+  await expect(requirement).toBeHidden();
+  await expect(shutter).toBeDisabled();
+  await expect(button('View Earth through camera')).toBeHidden();
+  await seek(55500);
+  await expect(camera).toHaveCount(0);
+  await expect(page.locator('.wf-track-name small')).toHaveText('Parked');
+  await expect(button('Open camera')).toBeHidden();
+  await expect(button('Assign PIR')).toBeVisible();
   await button('Seek to 24:00').click();
   await button('Rewind').click();
   await expect.poll(async()=>Number(await slider.inputValue())).toBeLessThan(86400);
@@ -335,5 +398,52 @@ try {
   await expect(slider).toHaveAttribute('aria-valuetext',/EXERCISE COMPLETE/);
   await expect(button('Play simulation')).toBeFocused();
   await expect(page.getByRole('heading',{name:'End of watch'})).toHaveCount(0);
+
+  // Replay a separate, known watch. The recorded actions draw a flyby at
+  // 00:12:17. Seeking across it avoids timing a sub-second animation by hand.
+  // Keep these fixture checkpoints out of the local server's actual save.
+  const fixture={...rawWorld,id:rawWorld.id+'-flyby',seed:153,
+    meta:{...rawWorld.meta,briefed:true,playback_time:707,playback_rate:1,
+      playback_playing:false,playback_high_water:737}};
+  await page.setViewportSize(desktop);
+  await page.route('**/api/world', route=>route.fulfill({json:fixture}));
+  await page.route('**/api/command', route=>route.fulfill({json:fixture}));
+  await page.evaluate(({id,seed,epoch})=>{
+    const asset='B-EO-01';
+    localStorage.setItem('watchfloor.flights.v2.'+JSON.stringify([id,seed,epoch]),
+      JSON.stringify([{assetId:asset,pirId:'PIR-15',t:0}]));
+    const actions=[['assign',0],['open',600],['watch',645],['watch',690]];
+    localStorage.setItem('watchfloor.red.v1.'+JSON.stringify([id,epoch,seed]),
+      JSON.stringify(actions.map(([kind,at])=>({asset,kind,at}))));
+  },{id:fixture.id,seed:fixture.seed,epoch:fixture.epoch});
+  await page.reload();
+  const notice=page.locator('.wf-air-notice');
+  await expect(notice.getByRole('timer')).toHaveText('FLYBY IN 00:30');
+  await expect(camera).toHaveCount(0);
+  await button('Use affected camera').click();
+  await expect(camera.getByRole('timer')).toContainText('00:30');
+  await expect(source).toContainText('Blue 01');
+  await expect(caption).toHaveText('PIR-15 · Circling Haikou');
+  await button('Zoom in (+)').click();
+  await expect(shutter).toBeEnabled();
+  await seek(736.9);
+  await expect(camera.getByRole('timer')).toContainText('00:01');
+  await expect(shutter).toBeDisabled();
+  await seek(737);
+  await expect(camera.getByRole('timer')).toBeHidden();
+  await expect(camera.getByRole('heading')).toContainText('Aircraft lost');
+  await expect(camera.getByRole('button',{name:'Assign PIR'})).toBeHidden();
+  await expect(button('Switch cameras')).toBeVisible();
+  expect(await page.evaluate(() => window.CA.test.state())).toMatchObject({playing:false,rate:1,t:737});
+  await seek(707);
+  await expect(camera.getByRole('timer')).toContainText('00:30');
+  await expect(shutter).toBeEnabled();
+  await seek(737);
+  await expect(camera.getByRole('heading')).toContainText('Aircraft lost');
+  await button('Back to globe (Esc)').click();
+  await seek(43200);
+  await button('Task aircraft').click();
+  await expect(button('Task Blue 01')).toContainText('Aircraft lost');
+  await expect(button('Task Blue 01')).toBeDisabled();
   expect(errors).toEqual([]);
 } finally { await browser.close(); }

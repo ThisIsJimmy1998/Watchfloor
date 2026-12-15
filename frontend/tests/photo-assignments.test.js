@@ -35,19 +35,21 @@ test('the group and closing assignments retain their designated photo subjects',
   const p=photoAssignments(world).pirs;
   assert.deepEqual(p[0].assets,['R-SURF-01','R-SURF-05']);
   assert.deepEqual(p[5].assets,['R-SOUTH-01','R-SOUTH-04']);
-  assert.equal(p[4].assets.length,5);
-  assert.ok(p[4].assets.every(id=>/^R-(AIR|PATROL)-/.test(id)));
-  assert.deepEqual(new Set(p[13].assets), new Set([...p[0].assets,...p[4].assets,...p[5].assets]));
+  const patrols=p[4].assets.filter(id=>/^R-(AIR|PATROL)-/.test(id));
+  assert.equal(patrols.length,5);
+  assert.equal(p[4].assets.filter(id=>id.startsWith('R-CARGO-')).length,5);
+  assert.deepEqual(new Set(p[13].assets), new Set([...p[0].assets,...patrols,...p[5].assets]));
   assert.ok(p[1].assets.some(id=>id.startsWith('R-CARGO-')));
 });
 
-test('the two-shift photo brief matches the scenario and its issue notice',()=>{
+test('the two-shift photo brief allows cargo and preserves earlier satellite credit',()=>{
   const originalBrief=original.pirs.find(p=>p.id==='PIR-05');
   const event={kind:'pir_issued',pir:originalBrief.id};
   const game=photoAssignments({meta:{fictional:true},assets,pirs:[originalBrief],events:[event]});
   const [brief]=game.pirs;
-  assert.equal(brief.title,originalBrief.title);
-  assert.equal(brief.question,originalBrief.question);
+  assert.match(brief.title,/two shifts/);
+  assert.match(brief.question,/cargo traffic/);
+  assert.deepEqual(brief.assets,['R-AIR-01','R-CARGO-01']);
   assert.equal(game.events[0].title,'New requirement · '+brief.title);
   assert.equal(game.events[0].detail,brief.question);
   assert.deepEqual(brief.evidence_requirements.accepted_sensors,['EO']);

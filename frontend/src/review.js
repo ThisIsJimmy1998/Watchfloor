@@ -1,10 +1,11 @@
-import {isCamera} from './camera-roster.js';
+import {acceptsMode} from './photo-modes.js';
+import {cameraName,isCamera} from './camera-roster.js';
 import {clockText, eventsAt, pirsAt} from './timeline.js';
 import {displayAssessmentsAt, presentAssessment} from './assessments.js';
 import {publicEvents} from './public-events.js';
 import './review.css';
 
-const journals = new Map();
+import {gradeWatch,recordReport,reportsAt,decisions,confidenceLevels} from './analyst-desk.js';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[c]);
 const percent = v => Number((v * 100).toFixed(2)) + '%';
@@ -26,7 +27,7 @@ function snapshot(world, t) {
     const threshold = rule.minimum_confidence ?? .6;
     const accepted = rule.accepted_sensors || ({EO:['EO'],SAR:['EO','SAR'],RF:['RF']}[p.preferred_sensor] || ['EO','SAR','RF']);
     const evidence = delivered.filter(j => j.pir === p.id);
-    const qualifies = j => accepted.includes(sensor(j)) && j.result.confidence >= threshold;
+    const qualifies = j => acceptsMode(accepted,sensor(j)) && j.result.confidence >= threshold;
     const good = evidence.filter(qualifies);
     const gap = Math.max(0, minimum - (p.qualifying_evidence_count ?? good.length));
     const pending = jobs.filter(j => j.pir === p.id && j.completed_at > t).length;
@@ -70,7 +71,7 @@ function evidenceList(rows,sensor,print=false) {
       <p>${esc(accepted.join(' or '))} · ≥ ${percent(threshold)} confidence · ${gapText}</p>
       ${evidence.map(j => `<article>${timeLink(j.completed_at,j.asset,print)}
         <strong>${esc(j.asset)} · ${esc(sensor(j))} · ${percent(j.result.confidence)}</strong>
-        <span>${qualifies(j)?'Qualifies':accepted.includes(sensor(j))?'Below threshold':'Context only'}</span>
+        <span>${qualifies(j)?'Qualifies':acceptsMode(accepted,sensor(j))?'Below threshold':'Context only'}</span>
         <p>${esc(j.result.summary)}. ${esc(j.result.explanation)}</p></article>`).join('') || empty('No evidence delivered.')}
       </div></details>`;
   }).join('') || empty('No requirements issued yet.');
@@ -84,8 +85,19 @@ function timeline(events,print=false) {
 
 function notesList(notes,print=false) {
   return notes.map(n => `<article>${timeLink(n.t,null,print)}
-    <strong>${esc(n.pir)} · ${esc(n.judgment)}</strong><p>${esc(n.text)}</p></article>`).join('') ||
-    empty('No assessments recorded at this point in the watch.');
+    <strong>${esc(n.pir)} · ${esc(n.decision??n.judgment)}${n.confidence?' · '+esc(n.confidence)+' confidence':''}</strong>
+    <p>${esc(n.text)}</p>${n.limits?'<p>Limits · '+esc(n.limits)+'</p>':''}
+    ${(n.citations||[]).filter(c=>c.t<=n.t).map(c=>'<small>'+stamp(c.t)+' · '+esc(c.camera)+' · '+esc(c.mode)+'</small>').join('')}</article>`).join('') ||
+    empty('No reports filed at this point in the watch.');
+}
+
+function scoreCard(world,t,data,notes,print=false){
+  const grade=gradeWatch(world,t,data.requirements,notes);
+  return `<details class="ar-grade" ${print?'open':''}>
+    <summary><b>${grade.score} / 100</b> ${grade.band} · Analysis ${grade.analysis}/60 · Collection ${grade.collection}/40</summary>
+    <p>Game score through ${stamp(t)}. Priority 1 counts twice for requirement coverage and reporting. The game checks citations and report fields. It cannot judge the meaning of your prose.</p>
+    ${grade.rows.map(r=>`<div><b>${r.points} / ${r.max}</b><strong>${esc(r.label)}</strong><span>${esc(r.detail)}</span></div>`).join('')}
+  </details>`;
 }
 
 function imageryList(rows) {
@@ -99,12 +111,13 @@ function imageryList(rows) {
   }).join('');
 }
 
-export function reviewHtml(world,t,notes=[],data=snapshot(world,t)) {
+export function reviewHtml(world,t,notes=reportsAt(world,t),data=snapshot(world,t)) {
+  notes=notes.filter(n=>n.t<=t);
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Watchfloor · Watch review · ${stamp(t)}</title>
     <style>
       body{max-width:850px;margin:4vw auto;padding:0 5%;color:#182e40;font:15px/1.5 system-ui;overflow-wrap:anywhere}
-      h1,h2{line-height:1.2;font-weight:550}h2{margin:2em 0 .4em;border-bottom:2px solid #236467;padding-bottom:.4em}
+       .ar-grade div{display:grid;grid-template-columns:15% 30% 55%;padding:4px 0}.ar-grade summary{font-size:18px}h1,h2{line-height:1.2;font-weight:550}h2{margin:2em 0 .4em;border-bottom:2px solid #236467;padding-bottom:.4em}
       small,time,b{color:#21686c}small{display:block;text-transform:uppercase;letter-spacing:.1em}
       p{white-space:pre-wrap;margin:.4em 0}article,details{border-top:1px solid #ccd7da;padding:12px 0}
       article,summary{break-inside:avoid}h2,summary{break-after:avoid}summary{cursor:pointer}span,time,strong{margin-right:1em}
@@ -115,6 +128,7 @@ export function reviewHtml(world,t,notes=[],data=snapshot(world,t)) {
     <h1>Watch review</h1><p>Through ${stamp(t)} · ${esc(world.id)} · Seed ${esc(world.seed)}</p>
     <p>Exercise start · ${esc(world.epoch)}</p>
     <section>${data.metrics.map(([v,k])=>`<div><strong>${v}</strong><small>${k}</small></div>`).join('')}</section>
+    ${scoreCard(world,t,data,notes,true)}
     <h2>Imagery assessments</h2>${imageryList(displayAssessmentsAt(world,t))}
     <h2>Analyst assessments</h2>${notesList(notes,true)}
     <h2>Evidence and gaps</h2><p>Only delivered observations that meet the stated rules count toward an answer. Confidence values are simulated.</p>
@@ -131,25 +145,31 @@ function download(world,t,data,notes) {
   setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 }
 
-export function renderReview(container, world, t, {seek, focus, close}) {
+export function renderReview(container, world, t, {seek, focus, close, reportPir, live, onFiled}) {
   const data = snapshot(world,t);
-  if (!journals.has(world.id)) journals.set(world.id,[]);
-  const journal = journals.get(world.id);
-  const notes = () => journal.filter(n=>n.t<=t).sort((a,b)=>b.t-a.t);
+  const notes = () => reportsAt(world,current().t);
+  const current=()=>live?.()??{world,t};
+  const cameras=[...(world.assets||[]),...(world.satellites||[])];
+  const choices=options=>options.map(v=>`<option>${esc(v)}</option>`).join('');
   container.innerHTML = `<div class="wf-review">
+    <div data-grade>${scoreCard(world,t,data,notes())}</div>
     <div class="ar-metrics">${data.metrics.map(([v,k])=>`<div><strong>${v}</strong><small>${k}</small></div>`).join('')}</div>
     ${data.highlights.length?`<div class="ar-highlights">${data.highlights.map(h=>`<div><small>${h.label}</small>${timeLink(h.t,h.asset)}<span>${esc(h.title)}</span></div>`).join('')}</div>`:''}
-    <nav aria-label="Review sections">${['Evidence','Assessments','Timeline'].map((key,i)=>`<button type="button" data-page="${i}" aria-pressed="${!i}">${key}</button>`).join('')}</nav>
+    <nav aria-label="Review sections">${['Evidence','Reports','Timeline'].map((key,i)=>`<button type="button" data-page="${i}" aria-pressed="${!i}">${key}</button>`).join('')}</nav>
     <section><p>Expand a requirement to see confidence, gaps and delivery times.</p>
       ${evidenceList(data.requirements,data.sensor)}</section>
     <section hidden>
       <div class="ar-input">
         <select aria-label="Assessment subject"><option>Whole watch</option>${data.requirements.map(({p})=>`<option value="${esc(p.id)}">${esc(p.id+' · '+p.title)}</option>`).join('')}</select>
-        <select aria-label="Analyst judgment"><option>Uncertain</option><option>Supported</option><option>Disputed</option></select>
+        <select aria-label="Report decision" data-decision>${choices(decisions)}</select>
+        <select aria-label="Confidence" data-confidence>${choices(confidenceLevels)}</select>
       </div>
-      <textarea maxlength="1200" rows="3" aria-label="Assessment rationale" placeholder="What do you think the evidence shows? What could change your mind?"></textarea>
-      <button class="ar-action" data-save type="button" disabled>Record at ${stamp(t)}</button>
-      <p>Notes stay in this session. Export a copy before reloading.</p>
+      <p data-question></p>
+      <fieldset class="ar-sources"><legend>Cite photographs</legend><div data-sources></div></fieldset>
+      <label>Judgment<textarea maxlength="1200" rows="3" aria-label="Assessment rationale" placeholder="What does the evidence show?"></textarea></label>
+      <label>Limits and assumptions<textarea data-limits maxlength="600" rows="2" placeholder="What remains uncertain?"></textarea></label>
+      <button class="ar-action" data-save type="button" disabled>File report</button>
+      <p data-feedback role="status">Choose a PIR to cite evidence. Filing a revision keeps the earlier versions.</p>
       <div data-notes aria-live="polite">${notesList(notes())}</div>
     </section>
     <section hidden>
@@ -162,7 +182,7 @@ export function renderReview(container, world, t, {seek, focus, close}) {
   const root = container.firstElementChild;
   const pages = root.querySelectorAll('section');
   const nav = root.querySelectorAll('[data-page]');
-  const [subject,judgment,filter] = root.querySelectorAll('select');
+  const [subject,decision,confidence,filter] = root.querySelectorAll('select');
   const field = root.querySelector('textarea');
   const save = root.querySelector('[data-save]');
   filter.onchange = () => {
@@ -173,16 +193,58 @@ export function renderReview(container, world, t, {seek, focus, close}) {
     nav.forEach((tab,j)=>tab.setAttribute('aria-pressed',String(j===i)));
     if (i===2) filter.onchange();
   });
-  field.oninput = () => save.disabled = !field.value.trim();
-  save.onclick = () => {
-    if (!field.value.trim()) return;
-    journal.unshift({t,pir:subject.value,judgment:judgment.value,text:field.value.trim()});
-    root.querySelector('[data-notes]').innerHTML = notesList(notes());
-    field.value = '';
-    save.disabled = true;
-    field.focus();
+  const limits=root.querySelector('[data-limits]'), sources=root.querySelector('[data-sources]');
+  const feedback=root.querySelector('[data-feedback]');
+  function selected(){
+    return [...sources.querySelectorAll('input:checked')].map(box=>box.value);
+  }
+  function validate(){
+    const missing=decision.value==='Send'&&subject.value!=='Whole watch'&&!selected().length;
+    save.disabled=!field.value.trim()||missing;
+    save.textContent=missing?'Cite a photo or qualify the report':'File report';
+  }
+  subject.onchange=()=>{
+    const req=data.requirements.find(({p})=>p.id===subject.value);
+    root.querySelector('[data-question]').textContent=req?.p.question||'Record a general note for this watch.';
+    sources.innerHTML=req?.good.map(j=>`<label><input type="checkbox" value="${esc(j.id)}">
+      ${stamp(j.t)} · ${esc(cameraName(cameras.find(a=>a.id===j.asset))||j.asset)} · ${esc(j.result.summary)}</label>`).join('')||
+      empty(req?'No qualifying pictures yet. Qualify or withhold the report if evidence is missing.':'General notes do not earn report credit.');
+    const prior=notes().find(n=>n.pir===subject.value);
+    field.value=prior?.text||'';
+    limits.value=prior?.limits||'';
+    decision.value=prior?.decision||(req&&!req.good.length?'Qualify':'Send');
+    confidence.value=prior?.confidence||'Moderate';
+    for(const box of sources.querySelectorAll('input'))box.checked=!!prior?.sources.includes(box.value);
+    validate();
   };
-  root.querySelector('[data-export]').onclick = () => download(world,t,data,notes());
+  field.oninput=sources.onchange=decision.onchange=validate;
+  if(reportPir&&data.requirements.some(({p})=>p.id===reportPir))subject.value=reportPir;
+  subject.onchange();
+  if(reportPir){
+    nav[1].click();
+    field.focus();
+  }
+  save.onclick = () => {
+    const now=current();
+    if(now.replaying||now.t<t){
+      feedback.textContent='Return to the present to file a report.';
+      return;
+    }
+    const result=recordReport(now.world,{t:now.t,pir:subject.value,decision:decision.value,
+      confidence:confidence.value,text:field.value,limits:limits.value,sources:selected()},data.requirements);
+    if(!result){feedback.textContent='Choose a photograph and include your judgment.';return;}
+    const all=reportsAt(now.world,now.t);
+    root.querySelector('[data-notes]').innerHTML=notesList(all);
+    root.querySelector('[data-grade]').innerHTML=scoreCard(now.world,now.t,snapshot(now.world,now.t),all);
+    feedback.textContent='Filed at '+stamp(now.t)+(result.persistent?' · Saved in this browser.':' · Saved for this session. Export a copy before reloading.');
+    onFiled?.();
+    save.disabled=true;
+  };
+  confidence.onchange=limits.oninput=validate;
+  root.querySelector('[data-export]').onclick = () => {
+    const now=current();
+    download(now.world,now.t,snapshot(now.world,now.t),reportsAt(now.world,now.t));
+  };
   root.addEventListener('click', e=>{
     const button = e.target.closest('button[data-at]');
     if (!button) return;

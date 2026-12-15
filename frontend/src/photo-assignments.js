@@ -26,9 +26,9 @@ const pictures = {
     subjects:['ship'], filters:['EO'], quality:.7
   },
   'PIR-05': {
-    title:'Red fighter patrols',
-    question:'Photograph the air traffic on both shifts. Record a color frame before 06:00 UTC and another between 06:00 and 10:00 UTC.',
-    accepts:redFlight, filters:['EO'], quality:.5, split:6
+    title:'Traffic across two shifts',
+    question:'Photograph cargo traffic on both shifts. A satellite photo of air traffic also counts. Take one color frame before 06:00 UTC and another between 06:00 and 10:00 UTC.',
+    accepts:a=>a.kind==='transport'||redFlight(a), filters:['EO'], quality:.35, split:6
   },
   'PIR-06': {
     title:'The southern anchorage', accepts:a=>a.id.startsWith('R-SOUTH-') && redSurface(vesselClass(a)),

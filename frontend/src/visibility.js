@@ -1,6 +1,7 @@
 import {isDrone, isSatellite} from './camera-roster.js';
 import {interruptionsAtTime} from './interruptions.js';
-import {isParked} from './autopilot.js';
+import {redFlight} from './red-fleet.js';
+import {isParked,isReturning} from './autopilot.js';
 import {clamp, DURATION, positionAt} from './timeline.js';
 
 // Game balance only. The board can show up to ten simultaneous contacts.
@@ -39,10 +40,10 @@ export function visibilityAt(world, t, sourceId = null) {
   const circles = [];
   const missing=interruptionsAtTime(world,time);
   for (const asset of [...(world.assets || []), ...(world.satellites || [])]) {
-    if ((sourceId && asset.id !== sourceId) || isParked(asset,time)) continue;
+    if ((sourceId && asset.id !== sourceId) || isParked(asset,time) || isReturning(asset,time)) continue;
     const radius = rangeFor(asset);
     if (radius && !missing.has(asset.id) && asset.route?.length) {
-      circles.push({id: asset.id, radius, center: positionAt(asset.route, time)});
+      circles.push({id: asset.id, drone:isDrone(asset), radius, center: positionAt(asset.route, time)});
     }
   }
 
@@ -51,7 +52,11 @@ export function visibilityAt(world, t, sourceId = null) {
     if (!asset.route?.length) continue;
     const point = positionAt(asset.route, time);
     let best;
-    for (const {id, radius, center} of circles) {
+    // An approaching pair only crosses a drone feed in the flyby animation.
+    // It never gets a persistent slot in the drone's subject carousel.
+    const fighter=!!redFlight(asset);
+    for (const {id, drone, radius, center} of circles) {
+      if(drone && fighter)continue;
       const distanceKm = surfaceDistance(point, center);
       if (!(distanceKm <= radius)) continue;
       const quality = 1 - distanceKm / radius;

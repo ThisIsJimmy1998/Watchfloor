@@ -221,3 +221,30 @@
   .wf-imagery .im-panel :is(.im-options,.im-features) {grid-template-columns:1fr}
   .wf-imagery .im-picker {left:4px; bottom:4px; max-width:calc(50% - 28px)}
 }
+
+/* The watch and the still have separate timestamps. Keep the transport
+   clear of the canvas so it can't cover the photo or appear in prints. */
+.wf-imagery .im-watch {display:flex; align-items:center; flex:none; gap:4px}
+.wf-imagery .im-watch>div {display:grid; gap:2px; min-width:99px}
+.wf-imagery .im-watch b {color:var(--ice); font:600 11px ui-monospace,monospace; white-space:nowrap}
+.wf-imagery .im-watch time {color:#edf4f8; font-variant-numeric:tabular-nums}
+.wf-imagery .im-watch [data-playback] {color:var(--ice); background:#15363d}
+.wf-imagery .im-watch button {min-width:33px; height:34px}
+.wf-imagery .im-watch svg {width:16px; height:16px}
+.wf-imagery .im-readings {flex:none}
+@media(max-width:1000px) {
+  .wf-imagery .im-top {gap:8px; padding-inline:10px}
+  .wf-imagery .im-readings {display:grid; gap:2px; text-align:right}
+  .wf-imagery .im-meta {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:565px) {
+  .wf-imagery:has(.im-watch) {grid-template-rows:82px minmax(0,1fr) auto}
+  .wf-imagery .im-top:has(.im-watch) {flex-wrap:wrap; gap:0 6px; align-content:center}
+  .wf-imagery .im-watch {order:1; flex:1 0 100%; justify-content:center}
+  .wf-imagery .im-watch>div {display:flex; align-items:center; gap:8px; margin-right:8px}
+  .wf-imagery .im-meta {flex:1}
+  .wf-imagery .im-readings time {font-size:11px}
+}
+@media(min-width:500px) and (max-width:565px) and (max-height:480px) {
+  .wf-imagery:has(.im-watch) {grid-template-rows:82px minmax(0,1fr)}
+}

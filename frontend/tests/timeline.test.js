@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeClock,countdownText,togglePlayback,isReplaying,playbackStatus,returnToLatest,positionAt,eventsAt,clockText,pirsAt} from '../src/timeline.js';
+import {adjustPlayback,makeClock,countdownText,togglePlayback,isReplaying,playbackStatus,returnToLatest,positionAt,eventsAt,clockText,pirsAt} from '../src/timeline.js';
 test('clock is independent of render frequency and reverses precisely', () => {
   const run = hz => {const c=makeClock();c.setRate(30);c.play();for(let i=0;i<=hz*10;i++)c.tick(i*1000/hz);return c;};
   assert.ok(Math.abs(run(30).t - run(144).t) < 1e-7);
@@ -153,4 +153,31 @@ test('returning to the latest time restores forward speed and holds the precise 
   assert.equal(c.t,1000.375);
   returnToLatest(c,86400);togglePlayback(c);
   assert.equal(c.playing,false);
+});
+
+test('new watches run at real time and manual speed steps preserve direction and pause',()=>{
+  const clock=makeClock();
+  clock.play();
+  clock.tick(0);
+  assert.equal(clock.tick(2000),2);
+  clock.seek(15000);
+  clock.setRate(-120);
+  adjustPlayback(clock,'faster');
+  assert.equal(clock.rate,-600);
+  adjustPlayback(clock,'faster');
+  assert.equal(clock.rate,-3600);
+  clock.tick(2000);
+  adjustPlayback(clock,'faster');
+  assert.equal(clock.tick(3000),11400);
+  adjustPlayback(clock,'toggle');
+  adjustPlayback(clock,'slower');
+  assert.equal(clock.rate,-600);
+  assert.equal(clock.tick(5000),11400);
+  clock.setRate(2);
+  adjustPlayback(clock,'slower');
+  assert.equal(clock.rate,1);
+  clock.setRate(2);
+  adjustPlayback(clock,'faster');
+  assert.equal(clock.rate,30);
+  assert.equal(clock.playing,false);
 });

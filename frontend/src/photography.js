@@ -1,4 +1,4 @@
-import {cameraName, droneClass, isCamera, isSatellite} from './camera-roster.js';
+import {cameraName, droneClass, isSatellite} from './camera-roster.js';
 import {flightStatus} from './autopilot.js';
 import {playerId} from './player-id.js';
 import {interruptionAt} from './interruptions.js';
@@ -8,19 +8,15 @@ import {passWindow,skyPassAt} from './sky-pass.js';
 import {saveShot,rollAt} from './film-roll.js';
 import {visibilityAt} from './visibility.js';
 import {photoSubjects} from './photo-subjects.js';
-import {clamp,RATES} from './timeline.js';
+import {adjustPlayback,clamp} from './timeline.js';
 import {frameConditions, compositionScore, clearOptics} from './frame-conditions.js';
 import {downloadPNG} from './world-still.js';
 export {weatherAt} from './frame-conditions.js';
 
 // These are roles and filters for the photo game. Satellite motion stays on the
 // bundled playback tracks. No real sensor, spacecraft or drone is controlled.
-export function modesFor(asset){
-  if(!isCamera(asset))return [];
-  if(isSatellite(asset))return [asset.sensor==='SAR'?'SAR':'EO'];
-  if(asset.sensor==='SAR')return ['SAR','EO'];
-  return ['EO'];
-}
+import {modesFor, acceptsMode} from './photo-modes.js';
+export {modesFor};
 export function cameraRole(a){
   if(isSatellite(a))return 'Automatic orbit';
   const level=droneClass(a);
@@ -29,25 +25,23 @@ export function cameraRole(a){
 
 // Project only the public photo rules into the viewfinder. Never send a
 // requirement's subject list or the expected answer to the hint.
-function photoRule(pir){
+function photoRule(pir,mode){
   const rule=pir.evidence_requirements||{};
   const fallback={EO:['EO'],RF:['RF']}[pir.preferred_sensor]??['EO','SAR'];
   const accepted=rule.accepted_sensors??fallback;
+  const mono=mode==='RADAR'||!accepted.includes('SAR')?'RADAR':'SAR';
   return {
-    modes:['EO','SAR'].filter(mode=>accepted.includes(mode)),
+    modes:['EO',mono].filter(filter=>acceptsMode(accepted,filter)),
     minimum:rule.minimum_confidence??.6
   };
 }
-export function startCamera(shell,world,clock,source,{preferred,filter,initialFraming,renderEarth,encounters=true,onAssign,onExit,onSource,onShutter,onNotice}){
-  const filters=modesFor(source);
-  if(!filters.length)throw new TypeError('Select a rostered drone or satellite.');
+export function startCamera(shell,world,clock,source,{preferred,initialFraming,renderEarth,encounters=true,onAssign,onExit,onSource,onShutter,onNotice,onPlayback}){
+  const [mode]=modesFor(source);
+  if(!mode)throw new TypeError('Select a rostered drone or satellite.');
   const showFlybys=encounters&&world.meta?.fictional&&source.kind==='aircraft';
   const aircraft=source.kind!=='satellite';
   const flightAt=t=>aircraft?flightStatus(world,source.id,t):null;
-  const rules=new Map(aircraft?(world.pirs||[]).map(pir=>[pir.id,photoRule(pir)]):[]);
-  const requested=rules.get(flightAt(clock.t)?.pirId)?.modes;
-  const initial=requested?.length===1 && filters.includes(requested[0]) ? requested[0] : filters[0];
-  let mode=filters.includes(filter)?filter:initial;
+  const rules=new Map(aircraft?(world.pirs||[]).map(pir=>[pir.id,photoRule(pir,mode)]):[]);
   let studio, overview=false, earthZoom=1, transitZoom=1, showingEarth=false, inTransit=false;
   let followContact=!!preferred, lastArrival=null;
   const seed=(world.seed || 0) + [...world.assets,...(world.satellites || [])].indexOf(source)*31;
@@ -58,7 +52,8 @@ export function startCamera(shell,world,clock,source,{preferred,filter,initialFr
   rollAt(world,world.duration).then(({rows})=>{
     if(!disposed)shotTimes=rows.map(row=>row.t);
   });
-  const visible=(t,flight=flightAt(t))=>photoSubjects(world,visibilityAt(world,t,source.id),flight);
+  const visible=(t,flight=flightAt(t))=>flight?.returning || flight?.complete ?
+    new Map() : photoSubjects(world,visibilityAt(world,t,source.id),flight);
   function update(now,force=false){
     if(disposed)return;
     const t=clock.t;
@@ -92,7 +87,8 @@ export function startCamera(shell,world,clock,source,{preferred,filter,initialFr
     const asset=contact?world.assets.find(a=>a.id===current):null;
     // A wide frame is always attached to the camera source. An empty pass
     // can show geography, but cannot expose or score a missing contact.
-    inTransit=aircraft && !overview && !outage && (!contact || (travelling && !followContact));
+    const returning=flight?.returning || flight?.complete;
+    inTransit=aircraft && !outage && (returning || (!overview && (!contact || (travelling && !followContact))));
     showingEarth=!!renderEarth && !outage && (overview || inTransit || (!contact && !flyby));
     const wideZoom=inTransit?transitZoom:earthZoom;
     const conditions=frameConditions(world,source,showingEarth?null:asset,mode,t,
@@ -102,16 +98,16 @@ export function startCamera(shell,world,clock,source,{preferred,filter,initialFr
       frame=renderEarth(source,t,wideZoom,inTransit,phase);
     }else if(!outage && (contact || countdown || flyby)){
       studio ??= createStudio(world.epoch,{live:true,orbital:source.kind==='satellite'});
-      // Clear color frames can resolve new mesh detail when magnified.
+      // Clear frames in either filter resolve new mesh detail when magnified.
       // In a degraded view the player can only enlarge the recorded pixels.
       const clear=clearOptics(conditions,mode);
       const expose=crop=>studio.render(asset,t,clear?1:conditions.detail,phase,mode,source,conditions.weather,crop);
       frame=clear ? expose : expose();
     }
-    photo=frame && contact && !showingEarth ? {
-      t, pirId:flight?.pirId, alias:contact.alias, source:source.name, mode, conditions
+    photo=frame && contact && !showingEarth && !flyby ? {
+      t, pirId:flight?.pirId, alias:contact.alias, source:source.name, sourceId:source.id, mode, conditions
     } : null;
-    ui.update({mode, frame, secondsLeft, interruption:outage, alias:contact?.alias, t,
+    ui.update({mode, frame, flyby, secondsLeft, interruption:outage, alias:contact?.alias, t,
       overview:showingEarth, earthZoom:wideZoom, inTransit, flight, rule:rules.get(flight?.pirId),
       conditions, playing:clock.playing,
       rate:clock.rate, seed, available:choices.size, shots});
@@ -128,13 +124,9 @@ export function startCamera(shell,world,clock,source,{preferred,filter,initialFr
         else earthZoom=clamp(zoom,1,16);
         update(performance.now(),true);
       }:undefined,
-      onMode:filters.length===2?()=>{
-        mode=mode==='EO'?'SAR':'EO';
-        update(performance.now(),true);
-      }:undefined,
       onTime:action=>{
-        if(action==='toggle')clock.playing?clock.pause():clock.play();
-        else clock.setRate(RATES[clamp(RATES.indexOf(Math.abs(clock.rate))+(action==='faster'?1:-1),0,RATES.indexOf(120))]);
+        adjustPlayback(clock,action);
+        onPlayback?.();
         update(performance.now(),true);
       },
       onCycle:dir=>{
@@ -145,6 +137,7 @@ export function startCamera(shell,world,clock,source,{preferred,filter,initialFr
         update(performance.now(),true);
       },
       onShutter:(canvas,framing)=>{
+        if(showingFlyby)return;
         if(showingEarth){
           if(inTransit || interruptionAt(world,source.id,clock.t))return;
           downloadPNG(canvas,'Watchfloor-Earth-'+mode+'-'+Math.floor(clock.t)+'s.png')

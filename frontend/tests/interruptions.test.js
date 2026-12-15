@@ -94,7 +94,7 @@ test('scheduled camera pause clears only the affected view and replays on rewind
   assert.deepEqual(disruptions(world),disruptions({...world,events:[]}));
 });
 
-test('a scheduled pause overlapping a flyby keeps the camera offline until both end',()=>{
+test('a scheduled pause overlapping a hold keeps the camera offline until both end',()=>{
   let world=fixture('overlap');
   world.redMoves=[coastHold('d')];
   world.events=[{id:'pause',kind:'white_inject',side:'white',t:600,end:800,effects:[

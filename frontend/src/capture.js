@@ -1,4 +1,5 @@
 import {photoAngle} from './photo-angle.js';
+import {renderMode} from './photo-modes.js';
 import {sunDirection, geodeticPosition} from './world.js';
 import * as THREE from 'three';
 import { detailedModel, updateDetailedModel } from './models.js';
@@ -117,15 +118,17 @@ export function createStudio(epoch,{live=false,orbital=false}={}){
   sun.shadow.radius=1.6;
   sun.shadow.normalBias=.003;
   sun.shadow.bias=-.00012;
-  if(live){
-    const width=globalThis.innerWidth >= 1100 ? 1920 : 1440;
-    renderer.setSize(width,width*.75,false);
-  }
+  const previewWidth=globalThis.innerWidth >= 1100 ? 1920 : 1440;
 
   function render(asset,t,quality,phase=null,mode='EO',source,cloud=0,crop){
+    mode=renderMode(mode);
     const clarity=clamp(quality,0,1), aircraft=asset?.kind==='aircraft';
     const shore=asset?.kind==='shore' && asset.theme;
-    if(!live){
+    if(live){
+      const width=crop?.width ?? previewWidth, height=crop?.height ?? previewWidth*.75;
+      if(renderer.domElement.width!==width || renderer.domElement.height!==height)
+        renderer.setSize(width,height,false);
+    }else{
       const scale=.55+clarity*.45;
       renderer.setSize(Math.round(WIDTH*scale),Math.round(HEIGHT*scale),false);
     }
@@ -180,18 +183,15 @@ export function createStudio(epoch,{live=false,orbital=false}={}){
     const highBackdrop=aircraft && !!redFlight(asset);
     drawOcean({p,model:openWater,shore,hull,highBackdrop,variant:model?.userData.waterPhase,
       moving:hull&&underway(asset.route,t)},camera,light,t,cloud);
-    // In clear views, rasterize the selected part of the 3D scene at full
-    // resolution. Pan is measured in screen fractions after fitting the
-    // 4:3 negative to the display. Restore the full projection for scoring.
-    const zoomed=live && crop?.zoom>1;
-    if(zoomed){
-      const {zoom,x,y,aspect}=crop;
-      const left=2*(zoom-1)-x*Math.min(4,3*aspect);
-      const top=1.5*(zoom-1)-y*Math.min(3,4/aspect);
-      camera.setViewOffset(4*zoom,3*zoom,left,top,4,3);
+    // Render only the visible rectangle of the 4:3 negative. A tall or
+    // ultrawide screen gets the same pixel density all the way to the edges.
+    if(live && crop){
+      const {zoom,x,y,width,height}=crop;
+      const w=Math.min(4,3*width/height), h=Math.min(3,4*height/width);
+      camera.setViewOffset(4*zoom,3*zoom,2*zoom-w*(.5+x),1.5*zoom-h*(.5+y),w,h);
     }
     try { renderer.render(scene,camera); }
-    finally { if(zoomed)camera.clearViewOffset(); }
+    finally { if(live && crop)camera.clearViewOffset(); }
     return live?renderer.domElement:finishFrame(renderer.domElement,clarity,t);
   }
   function dispose(){

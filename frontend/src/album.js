@@ -53,7 +53,7 @@ export function albumHTML(world, t) {
     } else if (silhouettes.has(answer)) {
       found.add(answer);
       if (!contacts.has(alias)) contacts.set(alias, new Set());
-      if (mode === 'EO' || mode === 'SAR') contacts.get(alias).add(mode);
+      if (mode === 'EO' || mode === 'SAR' || mode === 'RADAR') contacts.get(alias).add(mode==='RADAR'?'SAR':mode);
     } else continue;
     // Match the whole percentage displayed during image review.
     if (quality != null) best = Math.max(best ?? 0, Math.round(quality * 100));

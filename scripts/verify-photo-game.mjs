@@ -28,7 +28,8 @@ const hooks = registerHooks({
       return {...result,source:source+`
         class MatrixRenderer {
           shadowMap = {};
-          setSize() {}
+          domElement = {};
+          setSize(width,height) { this.domElement.width=width;this.domElement.height=height; }
           render(scene,camera) { scene.updateMatrixWorld(true); camera.updateMatrixWorld(true); }
           dispose() {}
           forceContextLoss() {}

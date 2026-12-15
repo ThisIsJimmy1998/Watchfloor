@@ -9,6 +9,7 @@ function assessment(row) {
   const {alias, source, t, correct, answer, expected, cue, mode, quality} = row;
   if (![alias, source, answer, expected, cue].every(s => typeof s === 'string')) return null;
   const entry = {alias, source, t, correct, answer, expected, cue};
+  if (typeof row.sourceId==='string' && row.sourceId) entry.sourceId=row.sourceId;
   if (row.photoRules === 2) entry.photoRules = 2;
   if (typeof row.pirId === 'string' && row.pirId) entry.pirId = row.pirId;
   if (typeof mode === 'string') entry.mode = mode;
@@ -80,6 +81,6 @@ export function presentAssessment(row) {
 // toward album points or appear in the watch review.
 export function displayAssessmentsAt(world, t) {
   const sources = cameraSources(world);
-  return assessmentsAt(world, t).filter(row => sources.has(row.source))
+  return assessmentsAt(world, t).filter(row => sources.has(row.source) && (!row.sourceId || sources.get(row.source).id===row.sourceId))
     .map(row => ({...row, source: cameraName(sources.get(row.source))}));
 }

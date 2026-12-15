@@ -348,3 +348,15 @@
     position:absolute;left:var(--edge);top:0;margin:0;letter-spacing:.5px
   }
 }
+.wf-camera-row :is(.wf-rejoin,.wf-route)[hidden] {display:none}
+.wf-camera-row button.wf-parked-detail:disabled {cursor:default;background:transparent;opacity:1}
+
+/* Keep mission and reporting actions separate, including on completed cases. */
+.wf-case{min-width:0}
+.wf-case .wf-pir-card{width:100%;margin-bottom:0}
+.wf-case-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 8px 5px;background:#0a1925;border:1px solid #233947;border-top:none}
+.wf-case-actions button,.wf-case-actions span{color:#99c5d7;font-size:11px;font-weight:550;padding:7px 4px}
+.wf-case-actions button:hover,.wf-case-actions button:focus-visible{color:white;text-decoration:underline}
+.wf-case-actions [data-extend-pir]{color:#f1c58b}
+.wf-stop-list button:disabled,.wf-camera-row .wf-route:disabled{cursor:default;opacity:.62}
+.wf-stop-list button:disabled small span{color:#ffd5a6}

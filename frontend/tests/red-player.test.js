@@ -148,3 +148,28 @@ test('a full-cost retirement leaves another camera playable and rewinds at the d
   assert.equal(interruptionAt(world, 'b', world.duration), undefined);
   assert.ok(solo.redMoves.every(move => move.end < solo.duration));
 });
+
+test('a regular flyby ends the aircraft for this watch even when replayed from storage',async()=>{
+  let base,world,pass;
+  for(let i=0;i<100&&!pass;i++){
+    base=table('ordinary-'+i,i);
+    world=withRedPlayer(base);
+    redRespond(world,'a','assign',0);
+    for(let at=46;at<1200;at+=45){
+      if(!interruptionAt(world,'a',at))redRespond(world,'a','watch',at);
+    }
+    pass=world.redMoves.find(m=>m.name==='Flyby');
+  }
+  assert.ok(pass);
+  assert.equal(pass.cost,3);
+  assert.equal(pass.end,world.duration);
+  const restored=(await import('../src/red-player.js?ordinary-pass')).withRedPlayer(base);
+  for(const watch of [world,restored]){
+    assert.ok(interruptionAt(watch,'a',pass.t).lost);
+    assert.equal(interruptionAt(watch,'a',pass.t-1),undefined);
+    assert.ok(interruptionAt(watch,'a',watch.duration).lost);
+    assert.equal(interruptionAt(watch,'b',pass.t),undefined);
+    assert.equal(redRespond(watch,'a','assign',pass.t+1000),undefined);
+    assert.equal(disruptions(watch).some(e=>e.kind==='camera_restored'&&e.asset==='a'&&e.t>pass.t),false);
+  }
+});

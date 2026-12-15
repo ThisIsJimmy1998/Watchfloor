@@ -1,18 +1,18 @@
-// Only the five entries in the game's original flight roster can be assigned.
-// A generic Blue aircraft or a gallery illustration is never a photo source.
+// UI fields from the game's v2.2.4 scenario_scs.json. A generic Blue aircraft
+// or a gallery illustration is never a photo source.
 const drones = new Map([
-  ['MQ9-1', ['MQ-9A Reaper','MALE']],
-  ['MQ9-2', ['MQ-9A Reaper','MALE']],
-  ['MQ9-3', ['MQ-9A Reaper','MALE']],
-  ['MQ4C-1', ['MQ-4C Triton','HALE']],
-  ['RQ4-1', ['RQ-4B Global Hawk (Block 40)','HALE']]
+  ['MQ9-1', ['MQ-9A Reaper','MALE','EO']],
+  ['MQ9-2', ['MQ-9A Reaper','MALE','EO']],
+  ['MQ9-3', ['MQ-9A Reaper','MALE','EO']],
+  ['MQ4C-1', ['MQ-4C Triton','HALE','RADAR']],
+  ['RQ4-1', ['RQ-4B Global Hawk (Block 40)','HALE','SAR']]
 ]);
-const satellites = new Set([
-  'LEGION-4','LEGION-6','CAPELLA-14','CAPELLA-13',
-  'PNEO-4','SKYSAT-C3','ICEYE-X49','UMBRA-07'
+const satellites = new Map([
+  ['LEGION-4','EO'], ['LEGION-6','EO'], ['CAPELLA-14','SAR'], ['CAPELLA-13','SAR'],
+  ['PNEO-4','EO'], ['SKYSAT-C3','EO'], ['ICEYE-X49','SAR'], ['UMBRA-07','SAR']
 ]);
 
-export function droneClass(asset) {
+function droneEntry(asset) {
   if (asset?.side !== 'blue' || (asset.kind !== 'aircraft' && asset.kind !== 'drone')) return null;
   const {id,type} = asset.roster ?? {};
   // Some early display records padded the slot. Preserve the saved ID.
@@ -20,7 +20,11 @@ export function droneClass(asset) {
   if (!row || row[0] !== type) return null;
   if (asset.roster.class !== undefined && asset.roster.class !== row[1]) return null;
   if (asset.roster.unmanned !== undefined && asset.roster.unmanned !== true) return null;
-  return row[1];
+  return row;
+}
+
+export function droneClass(asset) {
+  return droneEntry(asset)?.[1] ?? null;
 }
 
 export function isDrone(asset) {
@@ -30,6 +34,17 @@ export function isDrone(asset) {
 export function isSatellite(asset) {
   return asset?.side === 'blue' && asset.kind === 'satellite' &&
     satellites.has(asset.id) && !!asset.route?.length;
+}
+
+// Legacy slot IDs and saved sensor hints can disagree with the game roster.
+export function rosterSensor(asset) {
+  if (isSatellite(asset)) return satellites.get(asset.id);
+  return asset?.route?.length ? droneEntry(asset)?.[2] ?? null : null;
+}
+
+function withRosterSensor(asset) {
+  const sensor = rosterSensor(asset);
+  return sensor && asset.sensor !== sensor ? {...asset,sensor} : asset;
 }
 
 // A migrated save may retain a photo source name for historical matching.
@@ -77,8 +92,8 @@ function cameraNotices(events, drones) {
 // Both hosted and standalone games enter through this projection. Old saves
 // remain untouched, as do civilian subjects and the order of contact aliases.
 export function cameraWorld(world) {
-  const assets=world.assets.filter(a=>a.side !== 'blue' || isDrone(a));
-  const satellites=(world.satellites || []).filter(isSatellite);
+  const assets=world.assets.filter(a=>a.side !== 'blue' || isDrone(a)).map(withRosterSensor);
+  const satellites=(world.satellites || []).filter(isSatellite).map(withRosterSensor);
   const airborne=assets.filter(isDrone);
   const cameraIds=new Set([...airborne, ...satellites].map(a=>a.id));
   const collections=(world.collections || []).filter(job=>cameraIds.has(job.asset));

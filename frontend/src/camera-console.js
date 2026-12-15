@@ -1,6 +1,7 @@
 import {describeFrame} from './frame-conditions.js';
 import {droneClass,isDrone} from './camera-roster.js';
 import {paintLens} from './lens.js';
+import {filterLabel} from './photo-modes.js';
 import {clamp, clockText, countdownText} from './timeline.js';
 import './camera-console.css';
 
@@ -22,8 +23,17 @@ const icon = name => `<svg viewBox="0 0 24 24" width="20" height="20" stroke="cu
 const button = (action, label, inside = icon(action)) =>
   `<button type="button" data-action="${action}" title="${label}" aria-label="${label}">${inside}</button>`;
 
-export function mountCamera(container, {source, sourceAsset, mode, shots = 0, initialFraming, onExit, onShutter, onCycle, onTime, onSource, onMode, onEarth, onAssign}) {
-  const switchLabel = mode === 'EO' ? 'Switch to SAR' : 'Switch to EO';
+function flightCaption(trip,t) {
+  const remaining=end=>clockText(Math.ceil(end-t))+' left';
+  if(trip.complete)return 'At base · Ready to assign';
+  if(trip.returning)return 'Returning to base · '+remaining(trip.returnAt);
+  const prefix=trip.pirId?trip.pirId+' · ':'';
+  if(!trip.arrived)return prefix+'To '+trip.name+' · '+remaining(trip.eta);
+  if(trip.oneWay)return prefix+'Single pass · '+trip.name+' · '+remaining(trip.passEnd);
+  return prefix+'Circling '+trip.name;
+}
+
+export function mountCamera(container, {source, sourceAsset, mode, shots = 0, initialFraming, onExit, onShutter, onCycle, onTime, onSource, onEarth, onAssign}) {
   const previous = document.activeElement;
   const root = document.createElement('section');
   root.className = 'wf-camera';
@@ -39,7 +49,6 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
     <div class="cam-bar">
       ${button('exit','Back to globe (Esc)',icon('exit')+'<span>Map</span>')}
       ${button('source','Choose another camera','<b></b><span></span>'+icon('source'))}
-      ${onMode ? button('mode',switchLabel,switchLabel) : ''}
       ${onEarth ? button('earth','View Earth through camera',icon('earth')+'<span>Earth</span>') : ''}
       ${onAssign ? button('assign','Assign PIR',icon('assign')+'<span>Assign</span>') : ''}
       <div class="cam-clock"><small></small><time></time></div>
@@ -49,7 +58,7 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
       <div class="cam-flight"></div>
       <div class="cam-requirement" role="status" hidden></div>
     </div>
-    <div class="cam-countdown" role="timer" aria-live="off" hidden>FEED LOSS IN <strong></strong></div>
+    <div class="cam-countdown" role="timer" aria-live="off" hidden>FLYBY IN <strong></strong></div>
     <div class="cam-time cam-glass" role="group" aria-label="Playback">
       ${button('slower','Slower playback')}
       ${button('toggle','Play (P)',icon('play'))}
@@ -99,8 +108,8 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
   buttons.source.title = identity + ' · Choose another camera';
   buttons.source.setAttribute('aria-label',buttons.source.title);
   label(find('[data-action=source] b'), mode);
+  find('[data-action=source] b').title=filterLabel(mode);
   label(sourceName, source);
-  if(buttons.mode) buttons.mode.dataset.filter = mode==='EO'?'SAR':'EO';
   buttons.grid.setAttribute('aria-pressed', 'false');
   container.append(root);
 
@@ -117,25 +126,36 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
     const weather = overview && !state.inTransit ?
       (conditions?.weather||0) * clamp((state.earthZoom - 1.5)/2,0,1) : conditions?.weather;
     const optical=typeof frame==='function';
-    const image=optical?frame({...crop,aspect:canvas.width/canvas.height}):frame;
+    const image=optical?frame({...crop,width:canvas.width,height:canvas.height}):frame;
     paintLens(ctx, image, {mode, t, seed, ...conditions, weather, ...crop, optical});
   }
-  function resize() {
+  function sizePreview() {
     const w = root.clientWidth, h = root.clientHeight;
     if (!w || !h) return;
-    const factor = Math.min(window.devicePixelRatio || 1, Math.sqrt(2073600/(w*h)));
-    canvas.width = Math.round(w * factor);
-    canvas.height = Math.round(h * factor);
+    // The preview is also the saved photograph. Give clear views extra
+    // samples on small displays and cap the total at the studio still size.
+    const clear = typeof state.frame === 'function';
+    const budget = clear ? 2160*1620 : 1920*1080;
+    const density = Math.max(window.devicePixelRatio || 1, clear ? 1.5 : 1);
+    const factor = Math.min(density, Math.sqrt(budget/(w*h)), 4096/Math.max(w,h));
+    const width = Math.max(1, Math.round(w * factor));
+    const height = Math.max(1, Math.round(h * factor));
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+  }
+  function resize() {
+    sizePreview();
     paint();
   }
   function updateShutter() {
     const wide = state.overview;
-    buttons.shutter.disabled = !!state.inTransit || !state.frame || (!wide && (!state.available || zoom < 1.5));
+    buttons.shutter.disabled = !!state.flyby || !!state.inTransit || !state.frame || (!wide && (!state.available || zoom < 1.5));
     const title = wide && !state.inTransit ? 'Save Earth PNG (Space)' : 'Take photo (Space)';
     buttons.shutter.title = title;
     buttons.shutter.setAttribute('aria-label',title);
     const tip = touch ? 'Drag to frame · Tap the shutter' : 'Drag to frame · Space to shoot';
-    label(hint, state.inTransit && state.flight?.arrived ? 'No subjects · Change speed or camera' :
+    label(hint, state.flight?.returning || state.flight?.complete ? 'Assign another PIR to fly again' :
+      state.inTransit && state.flight?.arrived ? 'No subjects · Change speed or camera' :
       state.inTransit ? 'Camera follows the flight' :
       wide ? 'Shutter saves Earth as a PNG' : !state.available ? '' :
       zoom < 1.5 ? 'Zoom to 1.5× to take a photo' : tip);
@@ -154,32 +174,22 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
   }
   function update(next) {
     if (disposed) return;
-    if (next.mode && next.mode!==mode) {
-      mode=next.mode;
-      label(find('[data-action=source] b'),mode);
-      const action=mode==='EO'?'Switch to SAR':'Switch to EO';
-      if(buttons.mode){
-        buttons.mode.title=action;
-        buttons.mode.dataset.filter=mode==='EO'?'SAR':'EO';
-        buttons.mode.setAttribute('aria-label',action);
-        label(buttons.mode,action);
-      }
-    }
     const wasPlaying = state.playing, wasWide = state.overview, oldLevel = zoomLevel();
+    const wasOptical = typeof state.frame === 'function';
     state = {...state, ...next};
+    if (wasOptical !== (typeof state.frame === 'function')) sizePreview();
     const {alias, t, rate, playing, available, frame, secondsLeft, interruption:outage} = state;
     const wide = state.overview;
     const transit = state.inTransit, trip=state.flight;
-    const flying=trip&&!trip.arrived;
+    const returning=trip?.returning || trip?.complete;
     assignment.hidden=!trip || !frame;
-    if(!assignment.hidden)label(flightLabel,(trip.pirId?trip.pirId+' · ':'')+(flying ?
-      'To '+trip.name+' · '+clockText(Math.ceil(trip.eta - t))+' left' : 'Circling '+trip.name));
-    requirement.hidden=assignment.hidden || !state.rule;
+    if(!assignment.hidden)label(flightLabel,flightCaption(trip,t));
+    requirement.hidden=assignment.hidden || !!returning || !state.rule;
     if(!requirement.hidden){
       const {modes,minimum}=state.rule;
       const mismatch=!modes.includes(mode);
-      const filters=modes.map(m=>m==='EO'?'EO color':'SAR monochrome').join(' or ');
-      const prompt=!mismatch?'':onMode?'Try ':'Choose a camera with ';
+      const filters=modes.map(filterLabel).join(' or ');
+      const prompt=mismatch?'Choose a camera with ':'';
       requirement.dataset.mismatch=String(mismatch);
       label(requirement,filters ? prompt+filters+' · Min. '+Math.round(minimum*100)+'% quality' :
         'This PIR does not accept photos.');
@@ -192,7 +202,7 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
         action==='Contact' ? 'Frame contact' : 'Return to transit';
       buttons.earth.title = name;
       buttons.earth.setAttribute('aria-label',name);
-      buttons.earth.hidden = !frame;
+      buttons.earth.hidden = !frame || !!returning;
       buttons.earth.disabled = !!wide && !available && !onAssign;
       label(find('[data-action=earth] span'), action);
     }
@@ -212,7 +222,7 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
     }else{
       label(find('.cam-empty p'), 'Use the time controls to change playback speed.');
     }
-    label(find('.cam-clock small'), playing ? 'Live' : 'Paused');
+    label(find('.cam-clock small'), !playing ? 'Paused' : rate < 0 ? 'Rewind' : 'Live');
     label(find('.cam-clock time'), clockText(t)+' UTC');
     label(find('.cam-time span'), rate+'×');
     if (wasPlaying !== playing) {
@@ -222,7 +232,8 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
       buttons.toggle.innerHTML = icon(playing ? 'pause' : 'play');
     }
     const count = available === 1 ? '1 subject' : available+' subjects';
-    label(find('.cam-subject small'), transit ? (trip?.arrived?'On station':'Transit') : wide ? 'Earth view' : count);
+    label(find('.cam-subject small'), trip?.complete ? 'At base' : trip?.returning ? 'Returning' :
+      transit ? (trip?.arrived?'On station':'Transit') : wide ? 'Earth view' : count);
     label(find('.cam-subject strong'), wide ? count : available ? alias || 'Unidentified subject' : 'No subject');
     label(find('.cam-count span'), state.shots === 1 ? '1 photo' : state.shots+' photos');
     // One contact is a valid destination when the lens is still on the landscape.
@@ -256,7 +267,7 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
     onShutter(canvas, {zoom,x,y});
   }
   const actions = {
-    exit:onExit, assign:onAssign, source:onSource, switch:onSource, mode:onMode, earth:()=>onEarth(), shutter,
+    exit:onExit, assign:onAssign, source:onSource, switch:onSource, earth:()=>onEarth(), shutter,
     prev:()=>onCycle(-1), next:()=>onCycle(1),
     toggle:()=>onTime('toggle'), slower:()=>onTime('slower'), faster:()=>onTime('faster'),
     reset:()=>compose(1,0,0),

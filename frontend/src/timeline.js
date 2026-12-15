@@ -19,6 +19,16 @@ export function togglePlayback(clock) {
   clock.play();
 }
 
+// All views edit the same transport. Changing speed keeps both the direction
+// and play state, including for an older save with a nonstandard rate.
+export function adjustPlayback(clock, action) {
+  if (action === 'toggle') return togglePlayback(clock);
+  const speed = Math.abs(clock.rate);
+  const next = action === 'faster' ? RATES.find(n => n > speed) :
+    action === 'slower' ? RATES.filter(n => n < speed).at(-1) : undefined;
+  if (next != null) clock.setRate(Math.sign(clock.rate) * next);
+}
+
 // Use the same tolerance for the clock label and the controls that edit history.
 export function isReplaying(t, latest) {
   return t < latest - .01;
@@ -38,7 +48,7 @@ export function returnToLatest(clock, latest) {
 }
 
 export function makeClock(duration = DURATION) {
-  let t = 0, rate = 120, playing = false, last = null;
+  let t = 0, rate = 1, playing = false, last = null;
   return {
     get t() { return t; }, get rate() { return rate; }, get playing() { return playing; },
     seek(value) { if (Number.isFinite(Number(value))) t = clamp(Number(value), 0, duration); last = null; return t; },
@@ -74,6 +84,7 @@ export function eventsAt(events, t, {active = false} = {}) {
   return (events || []).filter(e => e.t <= t && (!active || e.end == null || t < e.end));
 }
 export function visiblePirs(pirs, t) { return (pirs || []).filter(p => (p.issued || 0) <= t); }
+import {acceptsMode} from './photo-modes.js';
 export function pirsAt(world,t) {
   const assets=[...(world.assets||[]),...(world.satellites||[])];
   return visiblePirs(world.pirs,t).map(p=>{
@@ -81,7 +92,7 @@ export function pirsAt(world,t) {
     const delivered=jobs.filter(j=>j.completed_at<=t), pending=jobs.some(j=>j.completed_at>t);
     const accepted=p.evidence_requirements?.accepted_sensors||({EO:['EO'],SAR:['EO','SAR'],RF:['RF']}[p.preferred_sensor]||['EO','SAR','RF']);
     const required=p.evidence_requirements?.minimum_observations||1, threshold=p.evidence_requirements?.minimum_confidence??.6;
-    const qualifying=delivered.filter(j=>accepted.includes(j.result.sensor??assets.find(a=>a.id===j.asset)?.sensor)&&j.result.confidence>=threshold).length;
+    const qualifying=delivered.filter(j=>acceptsMode(accepted,j.result.sensor??assets.find(a=>a.id===j.asset)?.sensor)&&j.result.confidence>=threshold).length;
     const status=qualifying>=required?'answered':t>=p.deadline?'expired':pending?'collecting':delivered.length?'partial':'active';
     let priority=p.priority;
     for(const event of world.events||[]){if(event.t>t)continue;for(const e of event.effects||[]){

@@ -4,11 +4,14 @@ import {Matrix4, PerspectiveCamera, Scene, Vector3} from 'three';
 import {disruptions} from '../src/interruptions.js';
 import {createTransitLight, createSkyStage, createMapPass, passWindow, skyPassAt} from '../src/sky-pass.js';
 import {frameCameraEarth} from '../src/world.js';
-import {redActions} from './fixtures/red-actions.js';
+import {coastHold,redActions} from './fixtures/red-actions.js';
 
 function fixture() {
   const assets = ['Cloud', 'Mist'].map(id => ({id, name:id, side:'blue', kind:'aircraft'}));
-  return {meta:{fictional:true}, assets, duration:9000, redMoves:redActions('Cloud','Mist')};
+  const redMoves=redActions('Cloud','Mist');
+  redMoves[0].art='loss';
+  redMoves[2].asset='Mist';
+  return {meta:{fictional:true}, assets, duration:9000, redMoves};
 }
 
 test('coast and offshore passes follow the selected camera and rewind with the clock', () => {
@@ -17,20 +20,20 @@ test('coast and offshore passes follow the selected camera and rewind with the c
     const {asset, t} = disruptions(world).find(e => e.kind === 'camera_pause' && e.setting === setting);
     const other = world.assets.find(a => a.id !== asset);
     const phase = time => skyPassAt(world, asset, time);
-    assert.equal(passWindow(world,asset,t-120.01),null);
-    assert.equal(passWindow(world,asset,t-120).secondsLeft,120);
+    assert.equal(passWindow(world,asset,t-30.01),null);
+    assert.equal(passWindow(world,asset,t-30).secondsLeft,30);
     assert.equal(passWindow(world,asset,t-20).secondsLeft,20);
     assert.equal(passWindow(world,other.id,t-20),null);
     assert.equal(passWindow(world,null,t-20).event.asset,asset);
-    assert.equal(phase(t-1.001),null);
-    assert.equal(phase(t-1),0);
-    const middle=phase(t-.55);
+    assert.equal(phase(t-.32),null);
+    assert.equal(phase(t-.3125),0);
+    const middle=phase(t-.15625);
     assert.ok(Math.abs(middle-.5)<1e-10);
-    assert.ok(phase(t-.11)>.98);
-    assert.equal(phase(t-.09),null);
+    assert.ok(phase(t-.005)>.98);
+    assert.equal(phase(t+.01),null);
     assert.equal(phase(t),null);
     assert.equal(passWindow(world,asset,t),null);
-    assert.equal(phase(t-.55),middle);
+    assert.equal(phase(t-.15625),middle);
     assert.equal(skyPassAt(world, other.id, t), null);
   }
 });
@@ -42,11 +45,12 @@ test('glare, restoration and non-fictional timelines never start a pass', () => 
   const restored = events.find(e => e.kind === 'camera_restored');
   const coast = events.find(e => e.setting === 'coast');
   for (const event of [glare, restored]) {
-    assert.equal(skyPassAt(world, event.asset, event.t-.55), null);
+    assert.equal(skyPassAt(world, event.asset, event.t-.15625), null);
     assert.equal(skyPassAt(world, event.asset, event.t), null);
   }
+  assert.equal(passWindow({...world,redMoves:[coastHold('Cloud')]},'Cloud',539.85),null);
   const nonfiction = {...world, meta:{fictional:false}};
-  assert.equal(skyPassAt(nonfiction, coast.asset, coast.t-.55), null);
+  assert.equal(skyPassAt(nonfiction, coast.asset, coast.t-.15625), null);
   assert.equal(skyPassAt(nonfiction, coast.asset, coast.t), null);
 });
 
@@ -119,7 +123,7 @@ test('neither aircraft lingers in a standard photo frame',()=>{
       return Math.abs(p.x)<=1 && Math.abs(p.y)<=1;
     }))visible++;
   }
-  assert.ok(visible>=12&&visible<=32,'at 60 fps there should be only a brief crossing, saw '+visible+' frames');
+  assert.ok(visible>=6&&visible<=12,'at 60 fps there should be only a brief crossing, saw '+visible+' frames');
 });
 
 test('chart marks have fixed world geometry and shrink on screen with distance',()=>{

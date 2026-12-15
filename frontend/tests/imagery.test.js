@@ -1,3 +1,4 @@
+import {makeClock} from '../src/timeline.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
@@ -457,4 +458,41 @@ test('opening compact photo details preserves zoom, tone adjustments and both ch
   assert.equal(get('.im-panel').scrollTop,0);
   assert.equal(get('section').classList.has('im-reviewed'),true);
   assert.equal(get('[data-done]').hidden,false);
+});
+
+test('review keeps the original exposure while the live clock moves and follows manual controls',context=>{
+  const clock=makeClock();
+  clock.seek(18);clock.setRate(600);clock.play();clock.tick(0);
+  const saved=[];
+  const {get,press,dispose,events}=review(context,{clock,onPlayback:()=>saved.push([clock.rate,clock.playing])});
+  assert.match(get('section').innerHTML,/Photo 00:00:18Z/);
+  assert.equal(get('.im-watch b').textContent,'Live · 600×');
+  clock.tick(1000);dispose.updateTime();
+  assert.equal(get('.im-watch time').textContent,'00:10:18Z');
+  assert.match(get('section').innerHTML,/Photo 00:00:18Z/);
+  press('p');
+  assert.equal(get('.im-watch b').textContent,'Paused · 600×');
+  assert.equal(clock.tick(3000),618);
+  get('[data-slower]').onclick();
+  get('[data-playback]').onclick();
+  clock.tick(4000);clock.tick(5000);
+  press('Escape');
+  assert.deepEqual(saved,[[600,false],[120,false],[120,true]]);
+  assert.deepEqual(events,['removed','closed']);
+  assert.equal(clock.t,738);
+  assert.equal(clock.rate,120);
+  assert.equal(clock.playing,true);
+});
+
+test('retake respects a manual pause during reverse playback',context=>{
+  const clock=makeClock();
+  clock.seek(400);clock.setRate(-30);clock.play();clock.tick(0);
+  let retake;
+  const {get,press}=review(context,{clock,onRetake:()=>retake=[clock.t,clock.rate,clock.playing]});
+  assert.equal(get('.im-watch b').textContent,'Rewind · 30×');
+  clock.tick(500);
+  press('P');
+  get('[data-faster]').onclick();
+  get('[data-retake]').onclick();
+  assert.deepEqual(retake,[385,-120,false]);
 });

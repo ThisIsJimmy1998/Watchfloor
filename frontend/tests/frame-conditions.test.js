@@ -75,3 +75,18 @@ test('clear color optics follow the displayed daylight and weather limits',()=>{
     }
   }
 });
+
+test('clear monochrome zoom keeps the original grade, with weather and static still softening the image',()=>{
+  for(const mode of ['SAR','RADAR']){
+    const at=amount=>frameConditions({epoch:'2026-03-20T00:00:00Z',
+      weather:[{lat:0,lon:0,radius_km:100,intensity:amount}]},camera,null,mode,0,.5);
+    const clear=at(.1);
+    assert.ok(clear.darkness>.9);
+    assert.match(describeFrame(clear,mode),/Monochrome · Clear/);
+    assert.ok(clear.detail<1);
+    assert.equal(clearOptics(clear,mode),true);
+    for(const state of [at(.121),at(.8),{...clear,interference:.01},{...clear,disruption:'breakup'},{...clear,detail:.45}]){
+      assert.equal(clearOptics(state,mode),false);
+    }
+  }
+});

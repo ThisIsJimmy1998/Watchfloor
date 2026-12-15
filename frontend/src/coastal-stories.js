@@ -3,15 +3,15 @@ import {photoAssignments} from './photo-assignments.js';
 // Rounded town locations for the fictional scenery. None of these scenes
 // reproduces a real facility. The data sources are in docs/CINEMATIC.md.
 const towns = [
-  {name:'Hội An',lat:15.9,lon:108.3,theme:'yard',
-    title:'Hội An waterfront', issued:0, deadline:9,
-    question:'Red’s fictional coastal relief unit has a new compound near Hội An. What work takes place on the waterfront? Include the equipment that supports your answer.'},
-  {name:'Vũng Tàu',lat:10.35,lon:107.1,theme:'solar',
-    title:'Vũng Tàu shoreline', issued:.5, deadline:13,
-    question:'A new Red support station has opened near Vũng Tàu. Photograph the repeating structures and determine what this fictional site produces.'},
-  {name:'San Fernando',lat:16.6,lon:120.3,theme:'wind',
-    title:'San Fernando skyline', issued:1, deadline:16,
-    question:'What stands above the shoreline at Red’s fictional La Union relief station? Include the full group in your photograph and check your interpretation.'}
+  {name:'Haikou',lat:20.0,lon:110.3,theme:'yard',
+    title:'Haikou waterfront', issued:0, deadline:9,
+    question:'Red’s fictional coastal relief unit has a new compound near Haikou. What work takes place on the waterfront? Include the equipment that supports your answer.'},
+  {name:'Yangjiang',lat:21.9,lon:112.0,theme:'solar',
+    title:'Yangjiang shoreline', issued:.5, deadline:13,
+    question:'A new Red support station has opened near Yangjiang. Photograph the repeating structures and determine what this fictional site produces.'},
+  {name:'Shantou',lat:23.4,lon:116.7,theme:'wind',
+    title:'Shantou skyline', issued:1, deadline:16,
+    question:'What stands above the shoreline at Red’s fictional Shantou relief station? Include the full group in your photograph and check your interpretation.'}
 ];
 
 export function coastalStories(world) {
@@ -38,7 +38,7 @@ export function coastalStories(world) {
   const first=coastStops[0];
   issue({id:'PIR-18',issued:3*3600,deadline:world.duration,priority:3,lat:first.lat,lon:first.lon,
     assets:[first.subject],stopId:first.id,category:'shore',fictional:true,preferred_sensor:'EO',
-    title:'Hội An after dark',
+    title:'Haikou after dark',
     question:'Compare two color photos of the waterfront. Record one between 03:00 and 09:00 UTC, then another from 12:00 UTC onward. What use can you still confirm after dark?',
     evidence_requirements:{accepted_sensors:['EO'],minimum_confidence:.28,minimum_observations:2,
       windows:[[3*3600,9*3600],[12*3600,world.duration]]}});

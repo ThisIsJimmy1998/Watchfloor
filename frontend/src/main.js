@@ -1,4 +1,7 @@
 import {cameraName, cameraSources, cameraViewLabel, cameraWorld, droneClass, isCamera, isDrone, isSatellite} from './camera-roster.js';
+import {withExtensions,canExtend,extensionCount,extendDeadline} from './extensions.js';
+import {reportsAt} from './analyst-desk.js';
+import {acceptsMode,rosterSensor} from './photo-modes.js';
 import {mountStillButton} from './world-still.js';
 import './world-still.css';
 import {mountHangar} from './hangar.js';
@@ -9,8 +12,8 @@ import {redRespond,withRedPlayer} from './red-player.js';
 import {coastalStories} from './coastal-stories.js';
 import './encounters.css';
 import './approach.css';
-import {passWindow} from './sky-pass.js';
-import {gameEvents,interruptionAt,disruptions,interruptionLog} from './interruptions.js';
+import {passDuration,passWindow} from './sky-pass.js';
+import {aircraftLost,gameEvents,interruptionAt,disruptions,interruptionLog} from './interruptions.js';
 import {visibilityAt} from './visibility.js';
 import {mountBriefing} from './cast.js';
 import {startCamera, cameraRole, modesFor} from './photography.js';
@@ -63,20 +66,23 @@ function button(label, html, fn, cls='') {const b=el('button',cls,html);b.type='
 let S = null;
 
 function render(root, payload, api) {
-  payload=flightWorld(withRedPlayer(coastalStories(cameraWorld(payload))));
+  const base=withRedPlayer(coastalStories(cameraWorld(payload)));
+  payload=flightWorld(withExtensions(base,base.duration??DURATION));
   if (!S || S.root !== root || S.payload.id !== payload.id) {
     if(S) destroy();
     S={root,payload,api,sound:createSound(),clock:makeClock(payload.duration),selected:null,tab:'requirements',view:'theatre',
       options:{encounters:!window.matchMedia('(prefers-reduced-motion: reduce)').matches,coverage:true,weather:true,orbits:true,labels:true,trails:true,cinematic:false,quality:'high'},
       raf:0,lastUI:0,briefing:!payload.meta?.briefed,chapter:0,pending:false,highWater:Math.max(payload.meta?.committed_time||0,payload.meta?.playback_high_water||0),modal:null,lastCheckpoint:performance.now(),lastMessage:null};
-    S.events=gameEvents(payload,publicEvents(payload));S.lastMessage=payload.meta?.command_message; S.clock.seek(payload.meta?.playback_time||0);S.clock.setRate(S.briefing?30:payload.meta?.playback_rate||30);
+    S.events=gameEvents(payload,publicEvents(payload));S.lastMessage=payload.meta?.command_message; S.clock.seek(payload.meta?.playback_time||0);S.clock.setRate(S.briefing?1:payload.meta?.playback_rate||1);
     root.replaceChildren(); build();
     S.world=createWorld(S.stage,payload,{onSelect:activateAsset,onPickStop:pickStop,onCameraEarthChange:()=>S?.camera?.update(performance.now(),true),onStatus:text=>{if(S)S.status.textContent=text;}});
     if(S.briefing) showBriefing(true); else if(payload.meta?.playback_playing!==false)S.clock.play();
     S.keyHandler=keyboard;window.addEventListener('keydown',S.keyHandler);
-    S.saveOnExit=()=>{if(S?.api.local&&window.CA_EMBEDDED&&!S.briefing&&!S.resumeVisible)checkpoint();};
+    S.saveOnExit=()=>{if(S?.api.local&&window.CA_EMBEDDED&&!S.firstBriefing)checkpoint();};
     window.addEventListener('pagehide',S.saveOnExit);
-    S.visibilityHandler=()=>{if(document.hidden && S){S.saveOnExit();S.resumeVisible=S.clock.playing;S.clock.pause();}else if(S?.resumeVisible){S.clock.play();S.resumeVisible=false;}};
+    // Background tabs can miss frames. The next tick accounts for elapsed
+    // time without changing a manually paused or rewinding watch.
+    S.visibilityHandler=()=>{if(document.hidden)S?.saveOnExit();};
     document.addEventListener('visibilitychange',S.visibilityHandler);
     if(!S.briefing)frame(performance.now());
   } else {
@@ -111,7 +117,7 @@ function build() {
     catch{toast('Audio unavailable in this browser.',true);}
   });
   header.querySelector('nav').append(button('Event log','LOG',()=>{
-    S.clock.pause();checkpoint();
+    checkpoint();
     const dialog=openModal('Event log',clockText(S.clock.t)+' UTC');
     const host=el('div','wf-review-host');dialog.append(host);
     openLedger(host,playerView(),S.clock.t,{focus:selectAsset,seek:at=>{S.clock.seek(at);updateUI(true);checkpoint();},close:closeModal});
@@ -186,7 +192,7 @@ function build() {
   S.playButton=button('Play simulation',icon('play',23),toggleWatch,'wf-play');transport.append(S.playButton);
   transport.append(button('Play forward',icon('forward'),()=>{S.clock.setRate(Math.abs(S.clock.rate));S.clock.play();updateUI(true);checkpoint();}));
   const rates=el('div','wf-rates');transport.append(rates);S.rateButtons=[];
-  for(const rate of RATES){const b=button(`${rate} times speed`,`${rate}×`,()=>{S.clock.setRate(rate*(S.clock.rate<0?-1:1));updateUI(true);checkpoint();},rate===120?'active':'');rates.append(b);S.rateButtons.push([rate,b]);}
+  for(const rate of RATES){const b=button(`${rate} times speed`,`${rate}×`,()=>{S.clock.setRate(rate*(S.clock.rate<0?-1:1));updateUI(true);checkpoint();},rate===Math.abs(S.clock.rate)?'active':'');rates.append(b);S.rateButtons.push([rate,b]);}
   const scrubWrap=el('div','wf-scrub-wrap');timeline.append(scrubWrap);S.eventTicks=el('div','wf-event-ticks');scrubWrap.append(S.eventTicks);
   S.scrub=el('input','wf-scrub');S.scrub.type='range';S.scrub.min=0;S.scrub.max=S.payload.duration||DURATION;S.scrub.step=1;S.scrub.value=0;S.scrub.setAttribute('aria-label','Scrub exercise time');scrubWrap.append(S.scrub);
   S.scrub.addEventListener('change',checkpoint);
@@ -200,7 +206,8 @@ function scoredWorld(t){
   const key=[S.photoRevision,t,S.payload.collections?.length].join();
   if(S.scoreKey!==key || S.scoreBase!==S.payload){
     S.scoreKey=key;S.scoreBase=S.payload;
-    S.scored={...S.payload,collections:[...(S.payload.collections||[]),...photoEvidence(S.payload,t)]};
+    const view=withExtensions(S.payload,t);
+    S.scored={...view,collections:[...(view.collections||[]),...photoEvidence(view,t)]};
   }
   return S.scored;
 }
@@ -243,6 +250,10 @@ function syncContacts(t){
   const label=contacts.size+' contact'+(contacts.size===1?'':'s');
   if(S.contactCount.textContent!==label)S.contactCount.textContent=label;
   S.next.disabled=!contacts.size;
+  if(S.selected&&aircraftLost(S.payload,S.selected,t)){
+    S.selected=null;
+    setView('theatre');
+  }
   if(S.selected&&findAsset(S.selected)?.side==='red'&&!contacts.has(S.selected)){
     S.selected=null;
     setView('theatre');
@@ -264,6 +275,7 @@ function activateAsset(id){
   openCamera(id);
 }
 function selectCamera(id){
+  if(aircraftLost(S.payload,id,S.clock.t))return;
   if(S.selected!==id && (S.view==='focus'||S.view==='surface'))setView('theatre');
   S.selected=id;
   S.world?.focus(id,false);
@@ -272,11 +284,17 @@ function selectCamera(id){
 function selectAsset(id){
   syncContacts(S.clock.t);
   const asset=findAsset(id);
-  if(!asset||asset.side==='red'&&!S.options.contacts.has(id))return;
+  if(!asset||aircraftLost(S.payload,id,S.clock.t)||asset.side==='red'&&!S.options.contacts.has(id))return;
   hidePanel();
   S.selected=id;S.world?.focus(id);S.view='focus';
   for(const b of Object.values(S.viewButtons))b.classList.remove('active');
   showSelected();
+}
+function flightLabel(trip){
+  if(trip.complete)return 'Parked';
+  if(trip.returning)return 'Returning · '+clockText(trip.returnAt)+'Z';
+  if(!trip.arrived)return 'ETA '+clockText(trip.eta)+'Z';
+  return trip.oneWay?'Single pass until '+clockText(trip.passEnd)+'Z':'On station';
 }
 function showSelected(){
   const a=findAsset(S.selected);
@@ -312,7 +330,7 @@ function showSelected(){
   }
   const flight=isDrone(a)?flightStatus(S.payload,a.id,S.clock.t):null;
   if(isDrone(a)){
-    const title=flight?cameraName(a)+' · '+flight.pirId:droneClass(a)+' · '+a.roster.type;
+    const title=flight&&!flight.complete?cameraName(a)+' · '+flight.pirId:droneClass(a)+' · '+a.roster.type;
     const heading=card.querySelector('.wf-track-name strong');
     if(heading.textContent!==title)heading.textContent=title;
   }
@@ -322,6 +340,7 @@ function showSelected(){
   const parked=isParked(a,S.clock.t);
   const cameraButton=card.querySelector('[aria-label="Open camera"]');
   if(cameraButton)cameraButton.hidden=parked;
+  if(flight?.oneWay)card.querySelector('small').textContent=flightLabel(flight);
   if(assign)assign.hidden=!!outage?.untilClose;
   if(outage)card.querySelector('small').textContent=outage.untilClose?'OFFLINE FOR THIS WATCH':'FEED OFFLINE  /  RETURNS '+clockText(outage.end)+'Z';
   else if(passWindow(S.payload,a.id,S.clock.t))
@@ -330,19 +349,14 @@ function showSelected(){
     droneClass(a)+' · '+a.roster.type:contact?(isDrone(viewer)?'Drone view':'Satellite view')+' · '+clockText(S.clock.t)+'Z':p.lat.toFixed(2)+'°  '+p.lon.toFixed(2)+'°  ·  '+p.alt.toFixed(1)+' km';
 }
 function showHangar(){
-  const playing=S.clock.playing;
-  S.clock.pause();
   hidePanel();
   const m=openModal('Blue hangar','AIRCRAFT  /  ARTWORK');
-  S.resumeMenu=playing;
   S.disposeHangar=mountHangar(m,S.payload);
 }
 function dispatch(){
-  const t=S.clock.t, playing=S.clock.playing;
-  S.clock.pause();
+  const t=S.clock.t;
   hidePanel();
   const dialog=openModal('Task aircraft','01  /  CHOOSE A FLIGHT');
-  S.resumeMenu=playing;
   dialog.classList.add('wf-dispatch');
   const replay=isReplaying(t,S.highWater);
   if(replay){
@@ -357,68 +371,106 @@ function dispatch(){
     'No open PIRs. Advance the watch to see any remaining requirements.';
   dialog.append(el('p','wf-explainer',guide));
   const list=el('div','wf-flight-list');
+  const rows=[];
+  S.refreshMenu=()=>{for(const refresh of rows)refresh();};
   for(const a of S.payload.assets){
     if(!isDrone(a))continue;
-    const parked=isParked(a,t);
-    const trip=flightStatus(S.payload,a.id,t);
-    const down=interruptionAt(S.payload,a.id,t)?.untilClose;
     const type=a.roster.type;
     const level=droneClass(a);
-    const status=down?'Offline':parked?'Parked':trip?.arrived?'On station':'En route';
-    const where=parked?a.home.name:trip?trip.pirId+' · '+trip.name:'';
     const row=button('Task '+cameraName(a),
-      aircraftIcon(a,48)+'<div><strong>'+esc(cameraName(a))+'</strong> <span>'+level+'</span><small>'+esc(type)+'</small></div>'+
-      '<div><b class="'+(parked?'at-base':'')+'">'+status+'</b><small>'+esc(where)+'</small></div>'+
-      '<em>'+(down?'Unavailable':parked?'Choose PIR':'Retask')+icon('arrow',15)+'</em>',
-      ()=>assignment(a,playing));
-    row.disabled=!!down||!count;
+      aircraftIcon(a,48)+'<div><strong>'+esc(cameraName(a))+'</strong> <span>'+level+'</span><small>'+esc(type)+' · '+esc(rosterSensor(a))+'</small></div>'+
+      '<div><b></b><small></small></div><em><span></span>'+icon('arrow',15)+'</em>',
+      ()=>assignment(a));
+    const status=row.querySelector('b'), action=row.querySelector('em span');
+    rows.push(()=>{
+      const now=S.clock.t;
+      const trip=flightStatus(S.payload,a.id,now);
+      const parked=isParked(a,now), outage=interruptionAt(S.payload,a.id,now);
+      const down=outage?.untilClose;
+      status.classList.toggle('at-base',parked);
+      status.textContent=outage?.lost?'Aircraft lost':down?'Offline':parked?'Parked':trip?.returning?'Returning':trip?.arrived?(trip.oneWay?'Single pass':'On station'):'En route';
+      status.nextElementSibling.textContent=down?'Rest of watch':parked?a.home.name:trip?trip.pirId+' · '+trip.name:'';
+      action.textContent=down?'Unavailable':parked?'Choose PIR':'Retask';
+      row.disabled=!!down||!count;
+    });
     list.append(row);
   }
+  S.refreshMenu();
   dialog.append(list,el('p','wf-flight-note',icon('orbital',18)+'Satellite cameras follow their orbits automatically.'));
 }
 function cameraMenu(pir,preferred){
-  const wasPlaying=S.clock.playing||!!S.resumeMenu;
   hidePanel();
   const title=pir?.title||'Choose a camera';
   const m=openModal(title,clockText(S.clock.t)+' UTC  /  PHOTO DESK');
-  S.clock.pause();
-  S.resumeMenu=wasPlaying;
   const destination=pir&&stopsFor(scoredWorld(S.clock.t),S.clock.t).find(stop=>stop.id===pir.id);
   const requested=destination?.subject||preferred;
   m.classList.add('wf-camera-menu');
   const air=cameraFlights(S.payload,S.clock.t,pir?.id);
+  const cards=[];
+  const stamp=m.querySelector('header small');
+  S.refreshMenu=()=>{
+    stamp.textContent=clockText(S.clock.t)+' UTC  /  '+(S.clock.playing?S.clock.rate+'×':'PAUSED')+'  /  PHOTO DESK';
+    for(const refresh of cards)refresh();
+  };
 
   m.append(el('p','wf-explainer',esc(pir?pir.id+' · '+pir.question:'Assign a parked Blue drone to an open PIR, or choose a flying drone or satellite to take photos.')));
   for(const group of [air,S.payload.satellites.filter(isSatellite).map(asset=>({asset}))]){
     m.append(el('h3','wf-group-label',group===air?'MALE &amp; HALE drones  /  Autopilot':'Satellites  /  Automatic'));
     const grid=el('div','wf-cams');m.append(grid);
-    for(const {asset:source,status,assigned} of group){
-      const subjects=visibilityAt(S.payload,S.clock.t,source.id);
-      const count=subjects.size;
-      const match=subjects.get(requested);
-      const offline=interruptionAt(S.payload,source.id,S.clock.t);
-      const parked=isParked(source,S.clock.t);
-      const line=parked?esc(source.home.name):status?esc(status.pirId)+(status.arrived?' · On station':' · ETA '+clockText(status.eta)+'Z'):cameraRole(source);
-      const card=el('div',assigned?'wf-camera-row wf-assigned':'wf-camera-row');
-      const detail=`<div class="wf-cam-id">${assetIcon(source,group===air?34:20)}<div><b>${esc(cameraName(source))}</b><small>${line}</small></div></div>
-        <div class="wf-cam-meta"><span>${esc(isDrone(source)?droneClass(source)+' · '+source.roster.type.split(' ')[0]:source.id)} · ${modesFor(source).join(' + ')}</span><span class="${count?'in-range':''}">${parked?'Parked':match?esc(match.alias):count?count+' in view':offline?'Offline':source.kind==='satellite'?'Earth view':'Transit'}</span></div>`;
-      const b=parked?el('div','wf-parked-detail',detail):button('Open '+cameraName(source)+' camera',detail,()=>{closeModal();if(wasPlaying)S.clock.play();openCamera(source.id,match?requested:null);});
-      if(assigned)b.append(el('span','wf-rejoin',offline?'Assigned · Offline':'Assigned · Open camera ↗'));
-      card.append(b);
-      if(group===air&&!offline?.untilClose)card.append(button('Assign '+cameraName(source),icon('arrow',14)+' '+(destination&&!assigned?'Assign · '+esc(destination.id):parked?'Assign PIR':'Retask'),()=>assignment(source,wasPlaying,assigned?undefined:destination),'wf-route'));
+    for(const {asset:source} of group){
+      const card=el('div','wf-camera-row');
+      // Update the contents in place so the active button keeps keyboard focus.
+      const detail=`<div class="wf-cam-id">${assetIcon(source,group===air?34:20)}<div><b>${esc(cameraName(source))}</b><small></small></div></div>
+        <div class="wf-cam-meta"><span>${esc(isDrone(source)?droneClass(source)+' · '+source.roster.type.split(' ')[0]:source.id)} · ${modesFor(source).join(' + ')}</span><span></span></div>`;
+      const open=button('Open '+cameraName(source)+' camera',detail,()=>openCamera(source.id,requested));
+      const line=open.querySelector('small'), status=open.querySelector('.wf-cam-meta span:last-child');
+      const badge=el('span','wf-rejoin');
+      open.append(badge);
+      card.append(open);
+      const route=group===air?button('Assign '+cameraName(source),icon('arrow',14)+' <span></span>',()=>{
+        const trip=flightStatus(S.payload,source.id,S.clock.t);
+        const assigned=trip?.pirId===pir?.id&&!trip?.returning&&!trip?.complete;
+        assignment(source,assigned?undefined:destination);
+      },'wf-route'):null;
+      if(route)card.append(route);
+      cards.push(()=>{
+        const t=S.clock.t;
+        const trip=group===air?flightStatus(S.payload,source.id,t):null;
+        const parked=isParked(source,t);
+        const assigned=!!pir && trip?.pirId===pir.id && !trip.returning && !trip.complete;
+        const offline=interruptionAt(S.payload,source.id,t);
+        const subjects=visibilityAt(S.payload,t,source.id);
+        const match=subjects.get(requested);
+        open.disabled=parked||!!offline?.lost;
+        open.classList.toggle('wf-parked-detail',parked);
+        line.textContent=offline?.lost?'Unavailable for the rest of the watch':parked?source.home.name:trip?trip.pirId+' · '+flightLabel(trip):cameraRole(source);
+        status.classList.toggle('in-range',!!subjects.size);
+        status.textContent=offline?.lost?'Aircraft lost':parked?'Parked':offline?'Offline':match?match.alias:subjects.size?subjects.size+' in view':source.kind==='satellite'?'Earth view':'Transit';
+        card.classList.toggle('wf-assigned',assigned);
+        badge.hidden=!assigned;
+        if(assigned)badge.textContent=offline?'Assigned · Offline':'Assigned · Open camera ↗';
+        if(route){
+          route.hidden=!!offline?.untilClose;
+          const accepted=pir?.evidence_requirements?.accepted_sensors;
+          const mismatch=accepted&&!acceptsMode(accepted,rosterSensor(source));
+          route.querySelector('span').textContent=mismatch?'Requires '+accepted.join(' or '):
+            destination&&!assigned?'Assign · '+destination.id:parked?'Assign PIR':'Retask';
+          route.disabled=!!mismatch;
+        }
+      });
       grid.append(card);
     }
   }
+  S.refreshMenu();
   m.append(button('Open photo roll',icon('list')+' Photo roll',openRoll,'wf-primary'));
 }
-function assignment(source,wasPlaying=S.clock.playing,destination){
-  closeModal();hidePanel();S.clock.pause();
-  if(S.assignment || !isDrone(source))return;
+function assignment(source,destination){
+  closeModal();hidePanel();
+  if(S.assignment || !isDrone(source)||aircraftLost(S.payload,source.id,S.clock.t))return;
   if(isReplaying(S.clock.t,S.highWater)){
     const m=openModal(cameraName(source)+' · Autopilot','DRONE ASSIGNMENT');
-    S.resumeMenu=wasPlaying;
     m.append(el('p','wf-notice','You’re in replay. Return to the latest point to change an assignment.'));
-    m.append(button('Return to present','Return to '+clockText(S.highWater)+'Z',()=>{returnToLatest(S.clock,S.highWater);assignment(source,wasPlaying,destination);},'wf-primary'));
+    m.append(button('Return to present','Return to '+clockText(S.highWater)+'Z',()=>{returnToLatest(S.clock,S.highWater);assignment(source,destination);},'wf-primary'));
     return;
   }
   const t=S.clock.t, parked=isParked(source,t);
@@ -430,7 +482,7 @@ function assignment(source,wasPlaying=S.clock.playing,destination){
   const row=el('div','wf-stop-title');
   const action=parked?'Launch':'Retask';
   const location=parked?'Parked at '+source.home.name:'Airborne · '+flightStatus(S.payload,source.id,t)?.pirId;
-  const caption=el('div','wf-flight-caption',assetIcon(source,42)+'<div><strong>02 &nbsp;/&nbsp; '+action+' '+esc(cameraName(source))+' · '+droneClass(source)+' · '+esc(source.roster.type)+'</strong><span>'+esc(location)+' · Select a PIR to '+action.toLowerCase()+' · 10 min flight</span></div>');
+  const caption=el('div','wf-flight-caption',assetIcon(source,42)+'<div><strong>02 &nbsp;/&nbsp; '+action+' '+esc(cameraName(source))+' · '+droneClass(source)+' · '+esc(source.roster.type)+' · '+esc(rosterSensor(source))+'</strong><span>'+esc(location)+' · Select a PIR to '+action.toLowerCase()+' · 10 min flight</span></div>');
   const cancel=button('Cancel assignment','Cancel',()=>finishAssignment(true));
   const change=button('Change aircraft','Change aircraft',()=>{
     finishAssignment(true);dispatch();
@@ -439,15 +491,20 @@ function assignment(source,wasPlaying=S.clock.playing,destination){
   const list=el('div','wf-stop-list');
   for(const stop of stops){
     const flag=stop.suggested?(destination?'Selected · ':'Briefing · '):'';
+    const pir=S.payload.pirs.find(p=>p.id===stop.id);
+    const allowed=pir.evidence_requirements?.accepted_sensors;
+    const mismatch=allowed&&!acceptsMode(allowed,rosterSensor(source));
+    const pattern=stop.oneWay?'Single pass · 5 min':'Repeat passes';
     const due=t+TRIP>=stop.deadline?'Late arrival':'Due '+clockText(stop.deadline).slice(0,5)+'Z';
     const item=button(action+' '+cameraName(source)+' for '+stop.id,
       '<span class="wf-stop-heading"><b>'+esc(stop.id)+' · P'+esc(stop.priority)+'</b>'+
       (stop.topic?'<span class="wf-stop-topic">'+esc(stop.topic)+'</span>':'')+'</span>'+
-      '<strong>'+flag+esc(stop.title||stop.name)+'</strong><small>'+due+'<span>'+action+' ↗</span></small>',()=>pickStop(stop.id));
+      '<strong>'+flag+esc(stop.title||stop.name)+'</strong><small>'+pattern+'</small><small>'+due+'<span>'+(mismatch?'Needs '+esc(allowed.join(' or ')):action+' ↗')+'</span></small>',()=>pickStop(stop.id));
+    item.disabled=!!mismatch;
     if(stop.topic)item.dataset.topic=stop.topic;
     item.setAttribute('aria-description',[stop.topic,stop.title||stop.name,due].filter(Boolean).join(' · '));
-    if(stop.suggested)item.classList.add('suggested');
-    item.title=S.payload.pirs.find(p=>p.id===stop.id).question;
+    if(stop.suggested&&!mismatch)item.classList.add('suggested');
+    item.title=pir.question;
     list.append(item);
   }
   if(!stops.length)list.append(el('p','wf-notice','No open PIRs. Return to the chart and advance the clock.'));
@@ -455,7 +512,7 @@ function assignment(source,wasPlaying=S.clock.playing,destination){
   S.options.cinematic=false;S.shell.classList.remove('cinematic');
   S.options.stops=stops.map(stop=>({...stop,name:stop.id,location:stop.name}));
   S.options.stopPanel=pane;
-  S.assignment={sourceId:source.id,wasPlaying,pane,at:t,previous:S.selected};
+  S.assignment={sourceId:source.id,pane,previous:S.selected};
   setView('theatre');
   S.shell.classList.add('is-assigning');
   S.space.append(pane);
@@ -463,7 +520,7 @@ function assignment(source,wasPlaying=S.clock.playing,destination){
 }
 function finishAssignment(cancelled=false){
   if(!S.assignment)return;
-  const {pane,wasPlaying,previous}=S.assignment;
+  const {pane,previous}=S.assignment;
   pane.remove();
   S.assignment=null;
   delete S.options.stops;
@@ -473,7 +530,6 @@ function finishAssignment(cancelled=false){
     if(isCamera(findAsset(previous)))selectCamera(previous);
     const focus=S.selection.querySelector('[aria-label="Open camera"]:not([hidden])');
     (S.selected&&focus || S.shell.querySelector('.wf-dispatch-open')).focus({preventScroll:true});
-    if(wasPlaying)S.clock.play();
   }
 }
 function pickStop(id){
@@ -481,7 +537,10 @@ function pickStop(id){
   const source=sourceId&&findAsset(sourceId);
   const stop=S.options.stops?.find(s=>s.id===id);
   if(!source || !stop)return;
-  if(S.clock.t!==S.assignment.at || isReplaying(S.clock.t,S.highWater) ||
+  const allowed=S.payload.pirs.find(p=>p.id===id)?.evidence_requirements?.accepted_sensors;
+  if(allowed&&!acceptsMode(allowed,rosterSensor(source))){toast('Choose a camera with '+allowed.join(' or ')+'.');return;}
+  // Validate at the time of the click. The clock keeps running while choosing.
+  if(isReplaying(S.clock.t,S.highWater) || interruptionAt(S.payload,sourceId,S.clock.t)?.untilClose ||
       !assignDrone(scoredWorld(S.clock.t),sourceId,id,S.clock.t)){
     toast('That PIR is no longer available. Choose an open requirement.',true);finishAssignment(true);return;
   }
@@ -494,8 +553,7 @@ function pickStop(id){
   selectCamera(sourceId);
   S.selection.querySelector('[aria-label="Open camera"]').focus({preventScroll:true});
   const livePass=passWindow(S.payload,sourceId,S.clock.t);
-  S.clock.setRate(livePass?1:30);S.clock.play();
-  toast(cameraName(source)+' · '+stop.id+' · En route to '+stop.location+(livePass?' · Live approach at 1×':' · Select the aircraft for live video'));
+  toast(cameraName(source)+' · '+stop.id+' · En route to '+stop.location+(livePass?' · Live approach':' · Select the aircraft for live video'));
   checkpoint();
 }
 function redTurn(action,id){
@@ -511,13 +569,15 @@ function endCamera(){
   setCameraActive(false);
   S.camera?.dispose();
   S.camera=null;S.cameraId=null;
-  if(S.watchRate)S.clock.setRate(S.watchRate);
-  S.watchRate=null;
   updateUI(true);
 }
 function openCamera(sourceId,preferred,filter,initialFraming){
   const source=findAsset(sourceId);
   if(!isCamera(source)||S.camera||S.assignment)return;
+  if(aircraftLost(S.payload,sourceId,S.clock.t)){
+    cameraMenu();
+    return;
+  }
   if(isParked(source,S.clock.t)){assignment(source);return;}
   closeModal();hidePanel();
   // Keep a directly opened contact selected, but don't leave a different
@@ -526,24 +586,22 @@ function openCamera(sourceId,preferred,filter,initialFraming){
   if(!preferred || preferred!==S.selected || S.options.contacts.get(preferred)?.collector!==sourceId)
     selectCamera(sourceId);
   setCameraActive(true);
-  S.cameraId=sourceId;S.watchRate=S.clock.rate;
+  S.cameraId=sourceId;
   S.toast.classList.add('hidden');
   S.watchSeconds=0;
   redTurn('open',sourceId);
-  S.clock.setRate(1);
   const run=S;
   try{
     S.camera=startCamera(S.shell,S.payload,S.clock,source,{
       preferred,filter,initialFraming,encounters:S.options.encounters,renderEarth:run.world?.renderCameraEarth,onExit:endCamera,
       onAssign:source.kind==='satellite'?undefined:()=>{endCamera();assignment(source);},
       onSource:subject=>{endCamera();cameraMenu(null,subject);},
-      onNotice:msg=>toast(msg),onShutter:shot=>{
+      onPlayback:checkpoint,onNotice:msg=>toast(msg),onShutter:shot=>{
         if(S!==run)return;
         redTurn('photo',sourceId);
         run.sound.shutter?.();
-        const playing=run.clock.playing;
-        run.clock.pause();endCamera();
-        analyze(shot,playing);
+        endCamera();
+        analyze(shot);
       }
     });
     S.airNotice.hidden=true;
@@ -551,9 +609,8 @@ function openCamera(sourceId,preferred,filter,initialFraming){
     console.error('Camera unavailable',error);endCamera();toast('Camera unavailable. Enable WebGL to use the viewfinder.',true);
   }
 }
-async function analyze(shot,wasPlaying){
+async function analyze(shot){
   const {asset,alias,source,quality,t,frame,mode,shotId,archived,framing,saved}=shot;
-  S.clock.pause();
   const run=S;
   const pending=el('div','wf-modal-layer','<div role="dialog" aria-label="Loading review" aria-modal="true" class="wf-modal"><p role="status">Preparing image review…</p></div>');
   const active=()=>run===S&&run.inspect===pending;
@@ -561,7 +618,6 @@ async function analyze(shot,wasPlaying){
     if(!active())return;
     run.inspect=false;
     pending.remove();run.disposeImagery?.();run.disposeImagery=null;
-    if(wasPlaying)run.clock.play();
     updateUI(true);
   };
   const cancel=button('Cancel photo review','Cancel',close,'wf-primary');
@@ -591,16 +647,19 @@ async function analyze(shot,wasPlaying){
     if(!active())return;
     pending.remove();
     const origin=sources.get(source);
-    const onRetake=!archived&&origin?()=>{close();openCamera(origin.id,asset.id,mode,framing);}:undefined;
-    run.disposeImagery=mountImagery(run.shell,{asset,alias,t,mode,orbital:isSatellite(origin),source:'Via '+(cameraName(origin)||source)+' · '+mode,quality,conditions:shot.conditions,frame,shotId,storage,onClose:close,previousShot,onRetake,
+    const onRetake=!archived&&origin?()=>{
+      close();
+      if(!run.endPending && !isParked(origin,run.clock.t))openCamera(origin.id,asset.id,mode,framing);
+    }:undefined;
+    run.disposeImagery=mountImagery(run.shell,{clock:run.clock,onPlayback:checkpoint,asset,alias,t,mode,orbital:isSatellite(origin),source:'Via '+(cameraName(origin)||source)+' · '+mode,quality,conditions:shot.conditions,frame,shotId,storage,onClose:close,previousShot,onRetake,
       comparisons:comparisons.filter(row=>!row.unreadable).map(labeled),
       loadComparison:async row=>labeled((await loadPhoto(row))?.shot),
       onSubmit:answer=>{
         if(answer.correct&&!archived)redTurn('match',origin?.id);
-        const row={t,alias,source,mode,quality,pirId:shot.pirId,...answer};
+        const row={t,alias,source,sourceId:shot.sourceId,mode,quality,pirId:shot.pirId,...answer};
         saveAssessment(run.payload,row);
         run.photoRevision=(run.photoRevision||0)+1;
-        return photoCredit(run.payload,row);
+        return photoCredit(withExtensions(run.payload,row.t),row);
       }});
   }catch(error){
     if(!active())return;
@@ -619,9 +678,6 @@ async function loadPhoto(row){
 async function openRoll(){
   const run=S;
   const m=openModal('Photo roll','LATEST 10  /  THIS BROWSER');
-  // A nested menu can restore the original play state when it closes. Hold
-  // the clock throughout browsing, decoding and archived image review.
-  S.clock.pause();
   const note=el('p','wf-explainer','Loading photographs…');
   note.setAttribute('role','status');
   const grid=el('div','wf-roll');m.append(note,grid);
@@ -675,7 +731,7 @@ function viewPhoto(shot,img){
       const frame=el('canvas');frame.width=img.naturalWidth;frame.height=img.naturalHeight;
       if(!frame.width)return;
       frame.getContext('2d').drawImage(img,0,0);closeModal();
-      analyze({...shot,frame,archived:true,asset},false);
+      analyze({...shot,frame,archived:true,asset});
     });
     bar.append(analyzeButton);
   }
@@ -699,17 +755,14 @@ function joinPass(event, mode){
   hidePanel();
   S.options.encounters=true;
   S.highWater=Math.max(S.highWater,S.clock.t);
-  S.clock.setRate(1);
+  if(passWindow(S.payload,event.asset,S.clock.t)?.event.id!==event.id){showOpfor();return;}
   if(mode==='theatre')setView('theatre');
   else selectAsset(event.asset);
-  S.clock.play();
   if(mode==='camera')openCamera(event.asset);
   updateUI(true);
   checkpoint();
 }
 function showOpfor(){
-  const wasPlaying=S.clock.playing;
-  S.clock.pause();
   const m=openModal('OPFOR','CORAL HORIZON  /  LIVE WATCH');
   m.classList.add('wf-opfor');
   const t=S.clock.t;
@@ -730,8 +783,8 @@ function showOpfor(){
   if(open.length||recent.length){
     const history=el('div','wf-red-history');
     for(const row of [...open,...recent]){
-      const status=row.untilClose ? 'Offline for watch' : t>=row.end ? 'Restored' : 'Until '+clockText(row.end)+'Z';
-      const name=row.art==='glare' ? 'Image washout' : row.art==='breakup' ? 'Signal loss' : 'Flyby';
+      const status=row.lost ? 'Aircraft lost' : row.untilClose ? 'Offline for watch' : t>=row.end ? 'Restored' : 'Until '+clockText(row.end)+'Z';
+      const name=row.art==='glare' ? 'Image washout' : row.art==='breakup' ? 'Signal loss' : row.lost ? 'Flyby' : 'Offline';
       history.append(el('div','','<time>'+clockText(row.t)+'Z</time><b>'+name+'</b><span>'+esc(cameraName(findAsset(row.asset)))+'</span><span>'+status+'</span>'));
     }
     m.append(history);
@@ -740,29 +793,25 @@ function showOpfor(){
   const row=el('label','wf-toggle','<span>Show live flybys</span><input type="checkbox">');
   const check=row.querySelector('input');check.checked=S.options.encounters;
   check.onchange=()=>S.options.encounters=check.checked;m.append(row);
-  m.append(el('p','wf-explainer','The countdown follows the watch clock. Select 1× to watch the full approach. Turning off this view leaves feed interruptions in place.'));
-  S.resumeMenu=wasPlaying;
+  m.append(el('p','wf-explainer','The countdown follows the watch clock. Select 1× to watch the full approach. A flyby costs the aircraft for the rest of the watch, even with the animation off.'));
 }
 function openHarbor(){
   closeModal();
-  const run=S,playing=run.clock.playing;
-  run.clock.pause();
+  const run=S;
   const finish=()=>{
     if(S!==run||!run.harbor)return;
     run.harbor.dispose();run.harbor=null;
-    if(playing)run.clock.play();
     updateUI(true);
   };
   try{run.harbor=mountHarbor(run.shell,finish);}
   catch(error){
-    if(playing)run.clock.play();
     console.error('Fleet gallery unavailable',error);
     toast('Unable to open the gallery. WebGL 2 is required.',true);
   }
 }
 function updateAirNotice(t){
   const cue=passWindow(S.payload,null,t);
-  const lost=!cue&&disruptions(S.payload).find(e=>e.kind==='camera_pause'&&(e.setting==='coast'||e.setting==='offshore')&&
+  const lost=!cue&&disruptions(S.payload).find(e=>e.lost&&
     e.t<=t&&t<Math.min(e.end,e.t+25));
   const notice=S.airNotice;
   const hide=(!cue&&!lost)||!!S.camera||!!S.inspect||!!S.briefing;
@@ -774,32 +823,25 @@ function updateAirNotice(t){
   S.airLost=!!lost;
   notice.classList.toggle('is-out',!!lost);
   notice.classList.toggle('is-approach',!!cue&&S.options.encounters);
-  const title=cameraName(source)+'  /  '+(lost?'FEED LOST':S.options.encounters?'OPFOR APPROACH':'CAMERA ALERT');
-  const text=lost?(lost.untilClose?'OFFLINE FOR WATCH':'RESTORES IN '+countdownText(lost.end-t)):
-    'FEED LOSS IN '+countdownText(cue.secondsLeft);
+  const title=cameraName(source)+'  /  '+(lost?'AIRCRAFT LOST':S.options.encounters?'OPFOR APPROACH':'CAMERA ALERT');
+  const text=lost?'OUT FOR WATCH':
+    'FLYBY IN '+countdownText(cue.secondsLeft);
   if(S.airTitle.textContent!==title)S.airTitle.textContent=title;
   if(S.airTime.textContent!==text)S.airTime.textContent=text;
 }
 function frame(now){
   if(!S)return;
   S.raf=requestAnimationFrame(frame);
-  if(S.disposeHangar)return;
-  if(S.harbor){
-    try{S.harbor.update(now);}catch(error){
-      console.error('Gallery stopped',error);S.harbor.dispose();S.harbor=null;S.clock.pause();
-      toast('Playback paused after a graphics error.',true);
-    }
-    return;
-  }
   const wasPlaying=S.clock.playing,from=S.clock.t;
   const t=S.clock.tick(now);
   if(S.camera && isParked(findAsset(S.cameraId),t))endCamera();
+  if(S.assignment && aircraftLost(S.payload,S.assignment.sourceId,t))finishAssignment(true);
   // An in-world pass is just another animation. A cue can add sound but
   // cannot open a modal, take the camera or change the player’s clock.
   if(wasPlaying&&S.options.encounters&&t>from&&t-from<2){
     const cue=passWindow(S.payload,S.cameraId,from);
     if(cue){
-      if(from<cue.event.t-.67&&t>=cue.event.t-.67)S.sound.airCue('pass');
+      if(from<cue.event.t-passDuration&&t>=cue.event.t-passDuration)S.sound.airCue('pass');
       if(t>=cue.event.t)S.sound.airCue('cut');
     }
   }
@@ -814,10 +856,26 @@ function frame(now){
     }
   }
   updateAirNotice(t);
-  // Rewind's first tick sets its time baseline and can still be at midnight.
-  if(wasPlaying&&S.clock.rate>0&&t===(S.payload.duration??DURATION)){if(S.camera)endCamera();checkpoint();review();}
   S.highWater=Math.max(S.highWater,t);
-  if(!S.briefing&&!S.inspect){
+  // A still may still be saving or awaiting an answer at 24:00. Keep its
+  // controls and focus intact, then build the summary with that answer.
+  if(t!==(S.payload.duration??DURATION))S.endPending=false;
+  else if(wasPlaying&&S.clock.rate>0){
+    if(S.camera)endCamera();
+    if(S.assignment)finishAssignment(true);
+    S.endPending=true;
+    checkpoint();
+  }
+  if(S.endPending&&!S.inspect&&!S.modal&&!S.briefing&&!S.harbor){
+    S.endPending=false;
+    review();
+  }
+  if(S.harbor){
+    try{S.harbor.update(now);}catch(error){
+      console.error('Gallery stopped',error);S.harbor.dispose();S.harbor=null;
+      toast('Unable to render the gallery.',true);
+    }
+  }else if(!S.briefing&&!S.inspect&&!S.disposeHangar){
     syncContacts(t);
     if(S.camera){
       try{S.camera.update(now);}catch(error){endCamera();console.error(error);toast('Unable to render this view.',true);}
@@ -827,12 +885,14 @@ function frame(now){
     S.sound.update(t,S.events,['director','surface','focus'].includes(S.view),S.clock.playing);
     updateUI();S.lastUI=now;
   }
-  if(now-S.lastCheckpoint>10000&&!S.briefing&&!S.inspect&&!S.modal&&!S.pending){
+  if(now-S.lastCheckpoint>10000&&!S.firstBriefing&&!S.pending){
     checkpoint();S.lastCheckpoint=now;
   }
 }
 function checkpoint(){if(!S)return;S.highWater=Math.max(S.highWater,S.clock.t);const state=[S.clock.t,S.highWater,S.clock.rate,S.clock.playing].join();if(state===S.saved)return;S.saved=state;S.api.setValue({type:'checkpoint',t:S.clock.t,high_water:S.highWater,rate:S.clock.rate,playing:S.clock.playing,nonce:playerId()});}
 function updateUI(force=false){
+  S.refreshMenu?.();
+  S.disposeImagery?.updateTime?.();
   if(!S.clockEl)return;const t=S.clock.t;syncContacts(t);S.clockEl.textContent=clockText(t);const date=new Date(Date.parse(S.payload.epoch)+t*1000);S.dateEl.textContent=Number.isFinite(+date)?date.toISOString().slice(0,10):'';
   const duration=S.payload.duration||DURATION;
   const status=playbackStatus(S.clock,S.highWater,duration);
@@ -863,15 +923,31 @@ function updatePanel(force=false){
   const active=S.panelBody.contains(document.activeElement);if(active&&!force&&S.panelBody.querySelector('select:focus'))return;
   const albumOpen=S.panelBody.querySelector('.wf-album')?.open;
   const findingsOpen=S.panelBody.querySelector('.wf-findings')?.open;
+  const closedOpen=S.panelBody.querySelector('.wf-expired')?.open;
   const scroll=S.panelBody.scrollTop, selectedPir=S.panelBody.querySelector('[name=pir]')?.value, selectedCollector=S.panelBody.querySelector('[name=asset]')?.value;
   const pirs=pirsAt(scoredWorld(t),t), events=eventsAt(S.events,t);
   if(S.tab==='requirements'){
-    const active=pirs.filter(p=>!['expired','answered'].includes(p.status)).sort((a,b)=>Number(!!b.stopId)-Number(!!a.stopId)),done=pirs.filter(p=>['expired','answered'].includes(p.status));
-    S.panelBody.innerHTML=`<div class="wf-section-head"><div><small>COLLECTION PRIORITIES</small><h2>Intelligence requirements</h2></div><span class="wf-count">${active.length}</span></div><p class="wf-panel-intro">Select an open PIR, choose a parked Blue drone and confirm its launch. An assignment stays on this card until you retask the flight.</p><div class="wf-pir-list">${active.map(p=>pirCard(p,t)).join('')||'<p class="wf-empty">No open requirements at this time.</p>'}</div>${done.length?`<details class="wf-expired"><summary>${done.length} answered or expired requirements</summary>${done.map(p=>pirCard(p,t)).join('')}</details>`:''}<button class="wf-primary wf-task-open">${icon('target',16)} OPEN CAMERAS ${icon('arrow',16)}</button><div class="wf-results">${collectionResults(t)}</div>`;
+    const active=pirs.filter(p=>!['expired','answered'].includes(p.status))
+      .sort((a,b)=>a.deadline-b.deadline||a.priority-b.priority||a.id.localeCompare(b.id));
+    const done=pirs.filter(p=>['expired','answered'].includes(p.status));
+    S.panelBody.innerHTML=`<div class="wf-section-head"><div><small>COLLECTION PRIORITIES</small><h2>Intelligence requirements</h2></div><span class="wf-count">${active.length}</span></div><p class="wf-panel-intro">Choose a PIR for imagery, then file your judgment. You have ${2-extensionCount(S.payload,t)} six-hour extensions left. Eligible PIRs offer an extension in their final hour.</p><div class="wf-pir-list">${active.map(p=>pirCard(p,t)).join('')||'<p class="wf-empty">No open requirements at this time.</p>'}</div>${done.length?`<details class="wf-expired"><summary>${done.length} answered or expired requirements</summary>${done.map(p=>pirCard(p,t)).join('')}</details>`:''}<button class="wf-primary wf-task-open">${icon('target',16)} OPEN CAMERAS ${icon('arrow',16)}</button><div class="wf-results">${collectionResults(t)}</div>`;
     S.panelBody.querySelector('.wf-task-open').onclick=()=>cameraMenu();
+    if(closedOpen)S.panelBody.querySelector('.wf-expired')?.setAttribute('open','');
+    for(const b of S.panelBody.querySelectorAll('[data-report-pir]'))b.onclick=()=>review(b.dataset.reportPir);
+    for(const b of S.panelBody.querySelectorAll('[data-extend-pir]'))b.onclick=()=>{
+      const id=b.dataset.extendPir, now=S.clock.t;
+      if(isReplaying(now,S.highWater)||!extendDeadline(scoredWorld(now),id,now)){
+        toast('That extension is no longer available.');updatePanel(true);return;
+      }
+      S.payload=withExtensions(S.payload,now);
+      S.world?.setPayload(S.payload);
+      checkpoint();
+      updateUI(true);
+      toast(id+' · Deadline extended to '+clockText(S.payload.pirs.find(p=>p.id===id).deadline)+'Z');
+    };
     S.panelBody.querySelectorAll('[data-pir]').forEach(b=>b.onclick=()=>cameraMenu(pirs.find(p=>p.id===b.dataset.pir)));
   }else if(S.tab==='assets'){
-    const all=[...(S.payload.satellites||[]),...(S.payload.assets||[]).filter(a=>a.side!=='red')];
+    const all=[...(S.payload.satellites||[]),...(S.payload.assets||[]).filter(a=>a.side!=='red'&&!aircraftLost(S.payload,a.id,t))];
     S.panelBody.innerHTML=`<div class="wf-section-head"><div><small>TRACK DIRECTORY</small><h2>Known traffic</h2></div><span class="wf-count">${all.length}</span></div><p class="wf-panel-intro">Blue drones and satellites carry your cameras. Select a parked drone to assign a PIR.</p>${['blue','neutral'].map(side=>`<h3 class="wf-group-label">${side==='blue'?'Collection constellation':side==='red'?'Red force activity':'Civilian context'}</h3>${all.filter(a=>a.side===side).map(a=>`<button class="wf-asset-row ${a.id===S.selected?'selected':''}" data-asset="${esc(a.id)}"><span class="wf-asset-glyph ${side}">${assetIcon(a,28)}</span><span><b>${esc(isDrone(a)?droneClass(a)+' · '+a.roster.type:cameraName(a))}</b><small>${esc(isDrone(a)?cameraName(a)+' · '+(isParked(a,t)?'Parked · '+a.home.name:flightStatus(S.payload,a.id,t)?.pirId):a.sensor||a.kind)}${a.provenance?' · SGP4':''}</small></span>${icon('arrow',14)}</button>`).join('')}`).join('')}`;
     S.panelBody.querySelectorAll('[data-asset]').forEach(b=>b.onclick=()=>activateAsset(b.dataset.asset));
   }else if(S.tab==='red'){
@@ -897,13 +973,17 @@ function updatePanel(force=false){
 function pirCard(p,t){
   const flights=S.payload.assets.filter(a=>isDrone(a) && !isParked(a,t)).flatMap(a=>{
     const f=flightStatus(S.payload,a.id,t);
-    return f?.pirId===p.id?[cameraName(a)+' · '+(f.arrived?'On station':'ETA '+clockText(f.eta)+'Z')]:[];
+    return f?.pirId===p.id&&!f.returning?[cameraName(a)+' · '+flightLabel(f)]:[];
   });
   const required=p.evidence_requirements?.minimum_observations??1;
   const rule=p.evidence_requirements||{};
-  const accept=rule.accepted_sensors?.join(' or ') || p.preferred_sensor;
+  const accept=rule.accepted_sensors?.map(m=>m==='SAR'?'SAR / RADAR':m).join(' or ') || p.preferred_sensor;
   const progress=[...flights, p.qualifying_evidence_count+' / '+required+' credited · '+Math.round((rule.minimum_confidence??.6)*100)+'% minimum'];
-  const expired=t>=p.deadline;const hrs=Math.max(0,(p.deadline-t)/3600);return `<button class="wf-pir-card ${expired?'expired':''}" data-pir="${esc(p.id)}" ${expired||p.answer_supported?"disabled":""}><div><span class="wf-priority p${p.priority}">P${p.priority}</span><small>${esc(p.id)}</small><time>${expired?'WINDOW CLOSED':hrs<1?`${Math.ceil(hrs*60)}M LEFT`:`${hrs.toFixed(1)}H LEFT`}</time></div><h3>${esc(p.title||p.question)}</h3><p>${esc(p.question)}</p><span class="wf-pir-flights">${progress.map(esc).join('<br>')}</span><footer><span>${esc(p.status)} · ${esc(accept)}</span><span>${clockText(p.deadline).slice(0,5)}Z ${icon('arrow',13)}</span></footer></button>`;}
+  const prior=reportsAt(S.payload,t).find(n=>n.pir===p.id);
+  const extra=!isReplaying(t,S.highWater)&&canExtend(scoredWorld(t),p.id,t);
+  const actions=`<div class="wf-case-actions"><button data-report-pir="${esc(p.id)}">${prior?'Revise · '+esc(prior.decision):'File report'}</button>
+    ${extra?'<button data-extend-pir="'+esc(p.id)+'">Extend 6 hours</button>':p.originalDeadline?'<span>Extended</span>':''}</div>`;
+  const expired=t>=p.deadline;const hrs=Math.max(0,(p.deadline-t)/3600);return `<article class="wf-case"><button class="wf-pir-card ${expired?'expired':''}" data-pir="${esc(p.id)}" ${expired||p.answer_supported?"disabled":""}><div><span class="wf-priority p${p.priority}">P${p.priority}</span><small>${esc(p.id)}</small><time>${expired?'WINDOW CLOSED':hrs<1?`${Math.ceil(hrs*60)}M LEFT`:`${hrs.toFixed(1)}H LEFT`}</time></div><h3>${esc(p.title||p.question)}</h3><p>${esc(p.question)}</p><span class="wf-pir-flights">${progress.map(esc).join('<br>')}</span><footer><span>${esc(p.status)} · ${esc(accept)}</span><span>${clockText(p.deadline).slice(0,5)}Z ${icon('arrow',13)}</span></footer></button>${actions}</article>`;}
 function collectionResults(t){const jobs=(scoredWorld(t).collections||[]).filter(c=>c.t<=t).slice(-5).reverse();if(!jobs.length)return '';return '<h3 class="wf-group-label">Photographic evidence & reports</h3>'+jobs.map(c=>`<div class="wf-result"><span>${icon('satellite',15)} ${esc(c.asset)} → ${esc(c.pir)}</span><b>${c.completed_at>t?'IN PROGRESS':esc(c.result.summary)+' · '+Math.round(c.result.confidence*100)+'%'}</b><p>${c.completed_at>t?`Due ${clockText(c.completed_at).slice(0,5)}Z`:esc(c.result?.explanation||'Review the event ledger for the result.')}</p></div>`).join('');}
 function openModal(title,subtitle){
   closeModal();
@@ -933,13 +1013,13 @@ function openModal(title,subtitle){
 function closeModal(){
   if(!S)return;
   S.disposeHangar?.();S.disposeHangar=null;
-  S.modal?.remove();S.modal=null;
+  S.modal?.remove();S.modal=null;S.refreshMenu=null;
   if(S.modalTrigger?.isConnected)S.modalTrigger.focus({preventScroll:true});
   S.modalTrigger=null;
-  if(S.resumeMenu){S.resumeMenu=false;S.clock.play();}
 }
-function review(){
-  S.clock.pause();checkpoint();
+function review(reportPir){
+  if(typeof reportPir!=='string')reportPir=undefined;
+  checkpoint();
   const t=S.clock.t;
   const dialog=openModal(t===86400?'End of watch':'Watch summary',clockText(t)+' UTC');
   const body=el('div','wf-review-host');
@@ -947,7 +1027,13 @@ function review(){
   const reports=el('section','wf-analysis-review',photoRecapHTML(S.payload,t,entries)+albumHTML(S.payload,t)+assessmentList(entries));
   reports.querySelector('[data-open-roll]')?.addEventListener('click',openRoll);
   dialog.append(reports,body);
-  renderReview(body,playerView(),t,{close:closeModal,seek:at=>{S.clock.seek(at);updateUI(true);checkpoint();},focus:selectAsset});
+  renderReview(body,playerView(),t,{close:closeModal,reportPir,
+    live:()=>({world:playerView(),t:S.clock.t,replaying:isReplaying(S.clock.t,S.highWater)}),
+    onFiled:()=>{checkpoint();updatePanel(true);},seek:at=>{S.clock.seek(at);updateUI(true);checkpoint();},focus:selectAsset});
+  if(reportPir){
+    reports.hidden=true;
+    body.querySelector('[aria-label="Assessment rationale"]')?.focus();
+  }
   if(S.api.local){
     dialog.append(button('Start new exercise','NEW EXERCISE',()=>{
       const confirm=openModal('Start a fresh watch?','NEW EXERCISE');
@@ -970,24 +1056,18 @@ function showSources(){
 }
 function showLayers(){const m=openModal('Shape your perspective.','SCENE SETTINGS');const body=el('div','wf-layer-settings');m.append(body);for(const[name,label]of [['encounters','Show live flybys'],['coverage','Contact coverage'],['weather','Chart weather'],['orbits','Satellite trajectories'],['trails','Movement trails'],['labels','Asset labels']]){const row=el('label','wf-toggle',`<span>${label}</span><input type="checkbox" ${S.options[name]?'checked':''}>`);row.querySelector('input').onchange=e=>{S.options[name]=e.target.checked;};body.append(row);}const quality=el('label','wf-quality','<span>RENDER QUALITY</span><select><option value="high">High · sharp chart lines</option><option value="balanced">Balanced · lower resolution</option></select>');body.append(quality);quality.querySelector('select').value=S.options.quality;quality.querySelector('select').onchange=e=>S.options.quality=e.target.value;}
 function showBriefing(firstRun=false){
-  // Reopening the briefing suspends the current view, including reverse replay.
-  S.briefingReturn=firstRun ? null : S.clock.playing;
-  // Capture any recent seek before the temporary pause suspends autosave.
+  // Only the initial briefing precedes the start of the watch.
   if(!firstRun)checkpoint();
-  S.disposeBriefing?.();S.briefing=true;S.clock.pause();hidePanel();
-  // The portrait has its own animation loop. Suspend the hidden game UI.
-  cancelAnimationFrame(S.raf);S.raf=null;
+  S.firstBriefing=firstRun;
+  S.disposeBriefing?.();S.briefing=true;hidePanel();
   S.disposeBriefing=mountBriefing(S.shell,{onLaunch:launch,onSkip:launch,world:S.payload});
 }
 function launch(){
   if(!S?.briefing)return;
   S.disposeBriefing?.();S.disposeBriefing=null;S.briefing=false;
-  if(S.raf===null)S.raf=requestAnimationFrame(frame);
-  if(S.briefingReturn!==null){
-    if(S.briefingReturn)S.clock.play();
-    return;
-  }
-  if(S.clock.rate<0)S.clock.setRate(-S.clock.rate);
+  if(!S.firstBriefing)return;
+  S.firstBriefing=false;
+  S.raf=requestAnimationFrame(frame);
   S.clock.play();setView('theatre');
   S.api.setValue({type:'continuous_briefed',nonce:playerId()});
 }
@@ -998,6 +1078,12 @@ function toggleWatch(){
 }
 function toast(text,error=false){S.toast.textContent=text;S.toast.className='wf-toast'+(error?' error':'');clearTimeout(S.toastTimer);S.toastTimer=setTimeout(()=>{if(S)S.toast.classList.add('hidden');},error?9000:4500);}
 function keyboard(e){if(!S||S.harbor||S.camera||S.inspect||S.briefing||e.defaultPrevented)return;
+  if(e.key.toLowerCase()==='p'&&!e.altKey&&!e.metaKey&&!e.ctrlKey&&!e.target.isContentEditable&&
+     !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)){
+    e.preventDefault();
+    if(!e.repeat)toggleWatch();
+    return;
+  }
   if(S.assignment){if(e.key==='Escape')finishAssignment(true);return;}
   if(e.key==='Escape'){
     hidePanel();closeModal();S.options.cinematic=false;S.shell.classList.remove('cinematic');return;

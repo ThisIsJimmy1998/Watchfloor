@@ -26,11 +26,14 @@ test('Red actions change camera availability and replay on seek',()=>{
   for(const pause of pauses){
     const {asset,t,end}=pause;
     const interval=events.filter(e=>e.t>=t&&e.t<=end);
-    assert.deepEqual(interval.map(e=>[e.kind,e.asset,e.t]),[
-      ['camera_pause',asset,t],['camera_restored',asset,end],
-    ]);
+    const expected=[['camera_pause',asset,t]];
+    if(pause.setting==='offshore'){
+      assert.ok(pause.lost);
+      assert.equal(end,world.duration);
+    }else expected.push(['camera_restored',asset,end]);
+    assert.deepEqual(interval.map(e=>[e.kind,e.asset,e.t]),expected);
     for(const time of [t-1,t,end,end-1,t-1,t]){
-      const interrupted=time>=t&&time<end;
+      const interrupted=time>=t&&(time<end||pause.lost);
       assert.equal(interruptionAt(world,asset,time),interrupted?pause:undefined);
       assert.deepEqual([...interruptionsAtTime(world,time)],interrupted?[asset]:[]);
     }
@@ -52,7 +55,7 @@ test('assignments create no automatic cut and changing destination preserves ind
   const scene=flightWorld({...assigned,redMoves:[move]});
   const events=disruptions(scene);
   assert.deepEqual(events.map(e=>[e.kind,e.asset,e.t]),[
-    ['camera_pause',departing.id,move.t],['camera_restored',departing.id,move.end],
+    ['camera_pause',departing.id,move.t],
   ]);
   assert.ok(assignDrone(scene,departing.id,stopsFor(scene)[2].id,120));
   const changed=flightWorld(scene);
@@ -64,7 +67,11 @@ test('assignments create no automatic cut and changing destination preserves ind
     assert.equal(visibilityAt(view,move.t-1,departing.id).size,1);
     assert.equal(visibilityAt(view,move.t,departing.id).size,0);
     assert.equal(visibilityAt(view,move.end-1,'1').size,1);
-    assert.equal(visibilityAt(view,move.end,departing.id).size,1);
+    assert.equal(visibilityAt(view,move.end,departing.id).size,0);
+    assert.equal(visibilityAt(view,view.duration,departing.id).size,0);
+    assert.equal(flightStatus(view,departing.id,move.t),null);
+    assert.equal(assignDrone(view,departing.id,'PIR-0',move.end),false);
+    assert.ok(flightStatus(view,departing.id,move.t-1));
     assert.equal(visibilityAt(view,move.t,departing.id).size,0);
   }
 });

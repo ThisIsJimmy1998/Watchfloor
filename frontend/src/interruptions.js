@@ -9,14 +9,20 @@ export function disruptions(world){
   if(prior?.length===world.redMoves.length)return prior.events;
   const cameras=new Map([...world.assets,...(world.satellites||[])].map(a=>[a.id,cameraName(a)||a.id]));
   const events=[];
-  for(const {asset,start,t,end,art,setting} of world.redMoves){
+  const duration=world.duration??86400;
+  const lostAssets=new Set();
+  for(const {asset,start,t,end:scheduledEnd,art,setting} of world.redMoves){
     const name=cameras.get(asset);
-    if(!name||end<=t)continue;
-    const id='OPFOR-'+asset+'-'+t, untilClose=end>=world.duration;
-    const title=art==='glare'?'Image washed out':art==='breakup'?'Signal interrupted':'Flyby · Feed lost';
-    const detail=untilClose?'This camera is offline for the rest of the watch. Earlier photos are safe.':
+    if(!name||lostAssets.has(asset)||scheduledEnd<=t)continue;
+    // Old replays can contain a short end time and later moves on a lost aircraft.
+    const lost=art==='loss' && (setting==='offshore'||setting==='coast');
+    if(lost)lostAssets.add(asset);
+    const end=lost?duration:scheduledEnd;
+    const id='OPFOR-'+asset+'-'+t, untilClose=end>=duration;
+    const title=lost?'Flyby · Aircraft lost':art==='glare'?'Image washed out':art==='breakup'?'Signal interrupted':'Camera offline';
+    const detail=lost?'Aircraft lost for the rest of the watch. Earlier photos are safe. Choose another camera.':untilClose?'This camera is offline for the rest of the watch. Earlier photos are safe.':
       'This camera is temporarily unavailable. Wait for the feed to return or switch cameras.';
-    events.push({id,side:'white',kind:'camera_pause',asset,start,t,end,art,setting,untilClose,
+    events.push({id,side:'white',kind:'camera_pause',asset,start,t,end,art,setting,untilClose,lost,
       title:name+' · '+title,detail,severity:'warning'});
     if(!untilClose)events.push({id:id+'-back',side:'white',kind:'camera_restored',asset,t:end,
       title:name+' · Feed restored',detail:'The camera is back online.',severity:'info'});
@@ -52,7 +58,17 @@ function active(row,t){
   return t>=row.t&&(t<row.end||(row.untilClose&&t===row.end));
 }
 export function interruptionAt(world,id,t){
-  return cameraPauses(world).find(row=>row.asset===id&&active(row,t));
+  let outage;
+  for(const row of cameraPauses(world)){
+    if(row.t>t)break;
+    if(row.asset!==id||!active(row,t))continue;
+    if(row.lost)return row;
+    outage??=row;
+  }
+  return outage;
+}
+export function aircraftLost(world,id,t){
+  return interruptionAt(world,id,t)?.lost===true;
 }
 export function gameEvents(world,publicEvents){
   return [...publicEvents,...disruptions(world)].sort((a,b)=>a.t-b.t);

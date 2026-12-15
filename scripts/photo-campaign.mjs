@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {createHash} from 'node:crypto';
 import {ok} from 'node:assert/strict';
+import {acceptsMode,rosterSensor} from '../frontend/src/photo-modes.js';
 import {cameraWorld,isDrone} from '../frontend/src/camera-roster.js';
 import {assignDrone,flightStatus,flightWorld,stopsFor} from '../frontend/src/autopilot.js';
 import {coastalStories} from '../frontend/src/coastal-stories.js';
@@ -60,14 +61,29 @@ export function campaign({exercise,saved},{createStudio,match,reviewHtml}) {
           !view.collections.some(j=>j.pir===stop.id && j.t>=start && j.t<finish));
       });
       const available = cameras.filter(id=>!interruptionAt(world,id,t)?.untilClose);
-      const active = new Set(available.map(id=>flightStatus(world,id,t)?.pirId));
-      const waiting = open.filter(stop=>!active.has(stop.id));
+      // A one-way pass expires even if the flight is still returning.
+      // Reassign spare cameras to unfinished chapters, trying a different
+      // compatible filter if the first has not produced a frame.
+      const active=available.flatMap(id=>{
+        const trip=flightStatus(world,id,t);
+        return trip&&!trip.returning&&!trip.complete?[{...trip,id}]:[];
+      });
+      const sensor=id=>rosterSensor(world.assets.find(a=>a.id===id));
+      const waiting=open.filter(stop=>!active.some(trip=>trip.pirId===stop.id));
+      const backup=open.filter(stop=>active.some(trip=>trip.pirId===stop.id&&t-trip.eta>=1800));
       for (const id of available) {
         if (interruptionAt(world,id,t)) continue;
         const trip = flightStatus(world,id,t);
-        if (!open.some(stop=>stop.id===trip?.pirId)) {
-          const next = waiting.shift();
-          if (!next) continue;
+        if (!open.some(stop=>stop.id===trip?.pirId)||trip.returning||trip.complete) {
+          const compatible=stop=>{
+            const rule=world.pirs.find(p=>p.id===stop.id).evidence_requirements;
+            return acceptsMode(rule.accepted_sensors,sensor(id));
+          };
+          const queue=waiting.some(compatible)?waiting:backup;
+          const index=queue.findIndex(stop=>compatible(stop)&&
+            !active.some(other=>other.pirId===stop.id&&sensor(other.id)===sensor(id)));
+          if(index<0)continue;
+          const [next]=queue.splice(index,1);
           ok(assignDrone(view,id,next.id,t),'Assignment rejected');
           turn(id,'assign');
           world=flightWorld(world);
