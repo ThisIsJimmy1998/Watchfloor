@@ -1,73 +1,31 @@
-// The ground and the water of every target scene, in metres: the sea, the land, the shallows and what
-// grows on it, and the wake a moving hull leaves. x is east, z is south, the water surface is y = 0.
+// The ground of every target scene, in metres: the land and what grows on it. The sea, the shallows and the
+// wake of a moving hull are target-water.js; this file passes them on under the names the scenes use.
+// x is east, z is south, the water surface is y = 0.
+//
+// A scene describes its ground as it is laid out (land, shelf, shallows, dress); nothing is drawn until
+// finishGround(), because a shoreline cannot be drawn until every outline is known: where one piece of
+// ground is buried in another it has no shore, and the sea needs the whole coast for its chart.
 import * as THREE from 'three';
-import {M, C, box, cyl, disc} from './target-core.js';
+import {C, look, paintMaterial} from './target-core.js';
 import {works} from './target-works.js';
-import {floats} from './target-floats.js';
+import {random, sea, wake, note, taken, finishWater, seaTiles} from './target-water.js';
 
-function random(seed) {
-  let s = 0;
-  for (const c of seed) s = Math.imul(s ^ c.charCodeAt(0), 16777619) >>> 0;
-  return () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const unit = v => Math.max(0, Math.min(1, v));
+const smooth = (a, b, v) => { const t = unit((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+const KINDS = ['scrub', 'grass', 'sand', 'fill', 'rock', 'concrete', 'tarmac'], MADE = new Set(['concrete', 'tarmac']);
+// What a colour is most likely to be, for calls that give no kind: green is scrub, pale buff is sand, bright
+// buff is fresh fill, grey is concrete if light, tarmac if dark, and rock if it is dark and returns radar strongly.
+function kindOf(kind, color, sar) {
+  if (KINDS.includes(kind)) return kind;
+  if (color === C.concrete) return 'concrete';
+  if (color === C.tarmac) return 'tarmac';
+  const r = color >> 16 & 255, g = color >> 8 & 255, b = color & 255, top = Math.max(r, g, b), sat = top ? (top - Math.min(r, g, b)) / top : 0, lum = .3 * r + .59 * g + .11 * b;
+  if (g >= r && g > b && sat > .1) return 'scrub';
+  if (sat < .12) return lum < 100 ? 'tarmac' : lum < 125 && sar >= .45 ? 'rock' : 'concrete';
+  if (r >= g && g >= b) return lum > 215 ? 'fill' : lum > 150 ? 'sand' : 'rock';
+  return 'scrub';
 }
 
-let seaMaps;
-function seaTextures() {
-  if (seaMaps) return seaMaps;
-  const size = 256, rnd = random('sea'), height = new Float32Array(size * size);
-  for (let o = 0; o < 5; o++) {
-    const n = 4 << o, grid = Float32Array.from({length: n * n}, rnd), amp = .5 ** o;
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-      const u = x / size * n, v = y / size * n, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
-      const at = (p, q) => grid[(q % n) * n + (p % n)];
-      height[y * size + x] += amp * ((1 - b) * ((1 - a) * at(i, j) + a * at(i + 1, j)) + b * ((1 - a) * at(i, j + 1) + a * at(i + 1, j + 1)));
-    }
-  }
-  const make = paint => { const c = document.createElement('canvas'); c.width = c.height = size; const ctx = c.getContext('2d'), img = ctx.createImageData(size, size);
-    for (let i = 0; i < size * size; i++) img.data.set(paint(i), i * 4); ctx.putImageData(img, 0, 0);
-    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
-  const h = (x, y) => height[((y + size) % size) * size + ((x + size) % size)];
-  const map = make(i => { const v = 200 + 55 * (height[i] - .95); return [v, v, v, 255]; });
-  map.colorSpace = THREE.SRGBColorSpace;
-  const normal = make(i => { const x = i % size, y = (i - x) / size, dx = (h(x + 1, y) - h(x - 1, y)) * 2.2, dy = (h(x, y + 1) - h(x, y - 1)) * 2.2;
-    return [128 + 127 * Math.max(-1, Math.min(1, -dx)), 128 + 127 * Math.max(-1, Math.min(1, -dy)), 255, 255]; });
-  return seaMaps = {map, normal};
-}
-
-// Ground cover painted once per kind: mottled scrub, jointed concrete, rippled sand, worn tarmac.
-const ground = new Map();
-function groundTexture(kind) {
-  if (ground.has(kind)) return ground.get(kind);
-  const size = 256, c = document.createElement('canvas'); c.width = c.height = size;
-  const ctx = c.getContext('2d'), rnd = random('ground/' + kind), img = ctx.createImageData(size, size);
-  const n = 16, coarse = Float32Array.from({length: n * n}, rnd), fine = Float32Array.from({length: size * size}, rnd);
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const u = x / size * n, v = y / size * n, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, at = (p, q) => coarse[(q % n) * n + (p % n)];
-    const low = (1 - b) * ((1 - a) * at(i, j) + a * at(i + 1, j)) + b * ((1 - a) * at(i, j + 1) + a * at(i + 1, j + 1)), hi = fine[y * size + x];
-    let value = kind === 'scrub' ? 150 + 80 * (low - .5) + 60 * (hi - .5) - (hi > .93 ? 70 : 0)
-      : kind === 'concrete' ? 222 + 26 * (low - .5) + 14 * (hi - .5) - (x % 64 < 1 || y % 64 < 1 ? 26 : 0)
-      : kind === 'sand' ? 226 + 30 * (low - .5) + 10 * (hi - .5) + 8 * Math.sin((x + y * .4 + low * 30) * .5)
-      : 205 + 36 * (low - .5) + 26 * (hi - .5);
-    value = Math.max(0, Math.min(255, value));
-    img.data.set([value, value, value, 255], 4 * (y * size + x));
-  }
-  ctx.putImageData(img, 0, 0);
-  const texture = new THREE.CanvasTexture(c);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping; texture.colorSpace = THREE.SRGBColorSpace;
-  const metres = {scrub: 260, concrete: 190, sand: 220, tarmac: 150}[kind];
-  texture.repeat.set(1 / metres, 1 / metres);
-  ground.set(kind, texture);
-  return texture;
-}
-
-function sea(g, extent, color = 0x143a55) {
-  const {map, normal} = seaTextures(), size = extent * 4, repeat = size / 420;
-  const m = M(color, .035, .12, {map, normalMap: normal, roughness: .42, metalness: .05});
-  m.normalScale = new THREE.Vector2(.55, .55);
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), m);
-  mesh.receiveShadow = true; mesh.userData.sea = repeat; mesh.name = 'sea';
-  g.add(mesh);
-}
 // Extruded ground: [[x, z], ...] going round the outline, its top `h` metres above the water.
 //   kind  what the surface is: 'scrub', 'grass', 'sand', 'fill' (reclaimed reef sand), 'rock', 'concrete', 'tarmac'.
 //         Left out, it is guessed from the colour.
@@ -75,67 +33,465 @@ function sea(g, extent, color = 0x143a55) {
 //         'wall' (a vertical quay or seawall face), 'none' (no treatment: ground laid on other ground).
 //         Left out, natural kinds get a beach and made ground gets a wall.
 // Scenes say what the ground is with these two options; how it is drawn is this file's business.
-function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kind, edge} = {}) {
-  const s = new THREE.Shape(points.map(([x, z]) => new THREE.Vector2(x, -z)));
-  const drawn = ['scrub', 'concrete', 'sand', 'tarmac'].includes(kind) ? kind : {grass: 'scrub', fill: 'sand', rock: 'tarmac'}[kind];
-  kind = drawn ?? (color === C.concrete ? 'concrete' : color === C.tarmac ? 'tarmac' : [C.sand, 0xcdbd95, 0xe2d6b4, 0xcfc8a6, 0xefe6c6].includes(color) ? 'sand' : 'scrub');
-  const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(s, {depth: h, bevelEnabled: false}).rotateX(-Math.PI / 2),
-    M(color, sar, ir, {roughness: .95, map: groundTexture(kind)}));
-  mesh.position.y = y; mesh.receiveShadow = true; mesh.castShadow = h > 1.5;
+// The outline is the waterline: a beach or a stone slope rises inward from it to the top, which is flat at
+// `h` so that anything a scene stands on it sits true. Where the outline lies inside other ground the edge is
+// only a soft step up from that ground's top. `relief` (metres) lets natural ground with a rounded outline
+// rise into hills above `h`: use it for an island nothing is built on, or lay such a piece on other ground
+// (it rises from that ground's top) to put a hill behind a base without lifting the base.
+function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kind, edge, relief = 0} = {}) {
+  kind = kindOf(kind, color, sar);
+  edge = ['beach', 'riprap', 'wall', 'none'].includes(edge) ? edge : MADE.has(kind) ? 'wall' : 'beach';
+  const mesh = new THREE.Mesh(new THREE.BufferGeometry());
+  mesh.receiveShadow = true; mesh.castShadow = h > 1.5 || relief > 0; mesh.name = 'land';
   g.add(mesh);
+  // how far this shore lets the sea break on it, for the chart
+  const surf = edge === 'beach' ? kind === 'rock' ? .55 : 1 : edge === 'riprap' ? .55 : 0;
+  note(g, {type: 'land', points, h, y, top: y + h, color, sar, ir, kind, edge, relief, surf, mesh});
+  return mesh;
 }
 const rect = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
-// Scatter tree clumps and small buildings over a rectangle of ground at height y.
+// Scatter tree clumps and small buildings over a rectangle of ground. Each stands on whatever ground lies
+// under it (`y` is used only where the scene has laid none); none is put on water, on a beach or on paving.
 function dress(g, rnd, x0, z0, x1, z1, {trees = 60, huts = 8, y = 3, keep = () => true} = {}) {
-  const leaf = [M(0x33492f, .42, .42), M(0x3d5535, .42, .42), M(0x2b3f2a, .42, .42)];
-  for (let i = 0; i < trees; i++) {
-    const x = x0 + rnd() * (x1 - x0), z = z0 + rnd() * (z1 - z0), r = 6 + rnd() * 12;
-    if (!keep(x, z)) continue;
-    const m = cyl(g, x, z, r, 5 + rnd() * 7, leaf[i % 3], y); m.scale.z = r * (.7 + rnd() * .5);
-  }
-  for (let i = 0; i < huts; i++) {
-    const x = x0 + rnd() * (x1 - x0), z = z0 + rnd() * (z1 - z0);
-    if (keep(x, z)) works.building(g, x, z, 18 + rnd() * 30, 12 + rnd() * 14, 5 + rnd() * 6, [0xb9b5a8, 0xa9a59a, 0x9aa0a3, 0xb7a58f][i % 4], rnd() * .3).position.y += y;
-  }
+  note(g, {type: 'dress', seed: `dress/${rnd()}`, x0, z0, x1, z1, trees, huts, y, keep});
 }
-// A pale shelf of shallow water along a straight shore.
 const raised = (g, y) => { const top = new THREE.Group(); top.position.y = y; g.add(top); return top; };
-const shelf = (g, x0, z0, x1, z1) => floats.patch(g, (x0 + x1) / 2, (z0 + z1) / 2, Math.abs(x1 - x0) / 2, Math.abs(z1 - z0) / 2, 0x2b7480, .38, .06, .05);
+// Shoal water. The colour that used to be painted on the sea is read as a depth: the paler and greener, the
+// shallower; pale turquoise means reef. Pass {depth, reef} to say so outright.
+const depthOf = color => 12 * Math.exp(-((color >> 8 & 255) - 116) / 44);
+const marker = g => { const o = new THREE.Group(); g.add(o); return o; };
+// A shelf of shallow water along a straight shore.
+function shelf(g, x0, z0, x1, z1, {depth = 11} = {}) {
+  note(g, {type: 'shoal', x: (x0 + x1) / 2, z: (z0 + z1) / 2, rx: Math.abs(x1 - x0) / 2, rz: Math.abs(z1 - z0) / 2, depth, square: true});
+  return marker(g);
+}
 function blob(cx, cz, rx, rz, rnd, n = 18, rough = .18) {
   return Array.from({length: n}, (_, i) => { const a = i / n * Math.PI * 2, r = 1 + rough * (rnd() - .5) * 2; return [cx + Math.cos(a) * rx * r, cz + Math.sin(a) * rz * r]; });
 }
-const shallows = (g, x, z, rx, rz, color = 0x2f8f96, opacity = .62) => floats.patch(g, x, z, rx, rz, color, opacity, .08, .05);
+// A patch of shallow water about (x, z), rx by rz. Its edge is soft and irregular; patches overlap freely.
+function shallows(g, x, z, rx, rz, color = 0x2f8f96, opacity = .62, {depth = depthOf(color), reef = (color >> 8 & 255) >= 0x88} = {}) {
+  note(g, {type: 'shoal', x, z, rx, rz, depth: Math.max(.2, depth), reef});
+  return marker(g);
+}
+// A reef drawn as a band `width` metres wide along a path of [x, z] points: the drying rim of an atoll, a bar.
+// `depth` is the water over it; a rim is awash.
+function reef(g, path, width, {depth = .35, coral = true} = {}) {
+  note(g, {type: 'shoal', path, width, depth, reef: coral});
+  return marker(g);
+}
+// The same outline with its corners rounded off: a smooth closed curve through the points, for a natural coast.
+function rounded(points, perEdge = 4) {
+  return new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal').getPoints(points.length * perEdge).slice(0, -1).map(v => [v.x, v.z]);
+}
 function grid(n, perRow, x0, z0, dx, dz, place) { for (let i = 0; i < n; i++) place(x0 + (i % perRow) * dx, z0 + Math.floor(i / perRow) * dz, i); }
 
-// The wake of a hull of length L and beam B at `speed` knots, added to the ship's own group (bow along +x).
-let wakeTexture;
-function wake(g, {L, B}, speed) {
-  if (!wakeTexture) {
-    const c = document.createElement('canvas'); c.width = 256; c.height = 64;
-    const ctx = c.getContext('2d'), image = ctx.createImageData(256, 64);
-    for (let y = 0; y < 64; y++) for (let x = 0; x < 256; x++) {
-      const u = x / 255, v = Math.abs(y / 31.5 - 1), spread = .12 + .88 * u;
-      const core = Math.max(0, 1 - v / (spread * .45)) * (1 - u) ** 1.4;
-      const arm = Math.exp(-(((v - spread) / .05) ** 2)) * (1 - u) ** .7 * .8;
-      const n = .75 + .25 * Math.sin(x * 1.7 + y * 2.3) * Math.sin(x * .31);
-      const a = Math.min(1, (core + arm) * n);
-      image.data.set([235, 243, 244, 255 * a], 4 * (y * 256 + x));
-    }
-    ctx.putImageData(image, 0, 0);
-    wakeTexture = new THREE.CanvasTexture(c);
-    wakeTexture.colorSpace = THREE.SRGBColorSpace;
+// ---------------------------------------------------------------------------------------------------
+// Outlines.
+const inside = (points, x, z) => {
+  let odd = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [ax, az] = points[i], [bx, bz] = points[j];
+    if ((az > z) !== (bz > z) && x < ax + (bx - ax) * (z - az) / (bz - az)) odd = !odd;
   }
-  const length = Math.max(4, speed) * L * .22, width = B * (2.4 + speed * .2);
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(length, width).rotateX(-Math.PI / 2),
-    M(0xffffff, .38, .42, {map: wakeTexture, transparent: true, depthWrite: false, roughness: 1}));
-  m.scale.x = -1;
-  m.position.set(-L / 2 - length / 2 + L * .12, .35, 0);
-  m.renderOrder = 2;
-  g.add(m);
+  return odd;
+};
+function measure(points) {
+  let area = 0, perimeter = 0, cx = 0, cz = 0, longest = 0, along = [1, 0];
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [ax, az] = points[j], [bx, bz] = points[i], cross = ax * bz - bx * az, len = Math.hypot(bx - ax, bz - az);
+    area += cross / 2; cx += (ax + bx) * cross / 6; cz += (az + bz) * cross / 6; perimeter += len;
+    if (len > longest) { longest = len; along = [(bx - ax) / len, (bz - az) / len]; }
+  }
+  const b = points.reduce((q, [x, z]) => [Math.min(q[0], x), Math.min(q[1], z), Math.max(q[2], x), Math.max(q[3], z)], [Infinity, Infinity, -Infinity, -Infinity]);
+  return {area: Math.abs(area), turn: Math.sign(area) || 1, perimeter, centre: area ? [cx / area, cz / area] : [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], along, bounds: b};
+}
+const nearestEdge = (points, x, z) => {
+  let best = Infinity;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [ax, az] = points[j], [bx, bz] = points[i], ux = bx - ax, uz = bz - az, f = unit(((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1));
+    best = Math.min(best, Math.hypot(x - ax - f * ux, z - az - f * uz));
+  }
+  return best;
+};
+// The shape of a shore in section, 0 at the waterline to 1 at the top: a beach is steep at the swash and
+// flattens to its berm; stone is laid at one slope.
+const profile = (f, stone) => stone ? unit(f) : 1 - (1 - unit(f)) ** 1.7;
+// Horizontal run for each metre of rise.
+const runOf = (land, rise) => land.edge === 'riprap' ? 1.5 : land.kind === 'rock' ? 1.8 : rise > 8 ? 2.4 : 5;
+
+// Low hills for an island: smooth, ridged, fixed by where the island is.
+function hillsOf(seed) {
+  const rnd = random(seed), waves = Array.from({length: 7}, (_, i) => { const a = rnd() * Math.PI * 2, k = (1.2 + 2.6 * rnd()) * (1 + i * .35); return [Math.cos(a) * k, Math.sin(a) * k, rnd() * 7, 1 / (1 + i * .5)]; });
+  const total = waves.reduce((s, w) => s + w[3], 0);
+  return (u, v) => { let s = 0; for (const [kx, kz, p, a] of waves) s += a * Math.sin(kx * u + kz * v + p); const t = unit(.42 + 1.05 * s / total); return t * t * t * (t * (6 * t - 15) + 10) * (.55 + .45 * t); };
 }
 
-// Called once when a scene has been laid out, with the width of ground it covers: the place to build
-// whatever needs the whole coast at once (a depth chart for the sea, surf along the shore).
-function finishGround(group, extent) {}
+// ---------------------------------------------------------------------------------------------------
+// One piece of ground as a mesh, and (on the record) a function giving the height of its surface.
+function build(land, lands) {
+  const {points, top, y, kind, edge} = land, m = land.shape;
+  const others = lands.filter(o => o !== land);
+  // the level of the ground just outside an outline point: 0 is the sea
+  const baseAt = (x, z) => { let b = 0; for (const o of others) { const q = o.shape.bounds; if (x >= q[0] && x <= q[2] && z >= q[1] && z <= q[3] && o.top > b && inside(o.points, x, z)) b = o.top; } return b; };
+  const position = [], coast = [], index = [];
+  const push = (x, yy, z, s, stone) => { position.push(x, yy, z); coast.push(s, stone); return position.length / 3 - 1; };
+  // triangles are wound so that a face seen from above, or from outside a wall, is its front
+  const tri = (a, b, c) => {
+    const ax = position[a * 3], ay = position[a * 3 + 1], az = position[a * 3 + 2], ux = position[b * 3] - ax, uy = position[b * 3 + 1] - ay, uz = position[b * 3 + 2] - az, vx = position[c * 3] - ax, vy = position[c * 3 + 1] - ay, vz = position[c * 3 + 2] - az;
+    const ny = uz * vx - ux * vz;
+    if (ny < -1e-9) index.push(a, c, b); else index.push(a, b, c);
+    return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+  };
+  const quad = (a, b, c, d) => { tri(a, b, c); tri(a, c, d); };
+  const stone = edge === 'riprap' || kind === 'rock' ? 1 : 0, jitter = random(`stone/${points[0]}`);
+  const ordered = m.turn > 0 ? points : [...points].reverse();           // the land on the left hand, looking down with x right and z up
 
-export {random, sea, land, rect, dress, raised, shelf, blob, shallows, grid, wake, finishGround};
+  if (land.relief > 0 && starShaped(points, m.centre)) {
+    // An island, or a hill laid on other ground: rings shrinking from the outline to the middle, a shore
+    // round the rim where it stands in the sea, and hills within.
+    const [cx, cz] = m.centre, spokes = resample(ordered, Math.max(3, Math.min(14, m.perimeter / 150))), n = spokes.length;
+    const floor = baseAt(cx, cz), afloat = floor < .01, radius = spokes.reduce((s, [x, z]) => s + Math.hypot(x - cx, z - cz), 0) / n;
+    const rise = Math.max(.3, top - floor), width = Math.min(Math.max(2, rise * runOf(land, rise)), radius * .3), w = width / radius;
+    const hills = hillsOf(`hills/${Math.round(cx)}/${Math.round(cz)}`);
+    const rings = [1 + w * .4, 1, 1 - w * .33, 1 - w * .66, 1 - w];
+    for (let k = 1; k <= 16; k++) rings.push((1 - w) * (1 - k / 16) ** 1.15);
+    const height = (rho, x, z) => {
+      const d = (1 - rho) / w;                                       // 1 at the head of the shore
+      if (d < 1) return floor + (d < 0 ? d * rise * .45 - (afloat ? 0 : .4) : rise * profile(d, stone));
+      const inner = unit((1 - w - rho) / (1 - w));
+      return floor + rise + land.relief * hills((x - cx) / radius, (z - cz) / radius) * smooth(0, .45, inner) * (.55 + .45 * smooth(0, 1, inner));
+    };
+    let below = null;
+    for (const rho of rings) {
+      const ring = rho < 1e-6 ? [push(cx, height(0, cx, cz), cz, 0, 0)] : spokes.map(([x, z]) => { const px = cx + (x - cx) * rho, pz = cz + (z - cz) * rho, d = (1 - rho) / w; return push(px, height(rho, px, pz), pz, afloat ? unit(1 - d) : 0, afloat && d < 1 ? stone : 0); });
+      if (below) for (let i = 0; i < n; i++) { const j = (i + 1) % n; if (ring.length === 1) tri(below[i], ring[0], below[j]); else quad(below[i], ring[i], ring[j], below[j]); }
+      below = ring;
+    }
+    land.heightAt = (x, z) => {
+      const dx = x - cx, dz = z - cz;
+      if (Math.hypot(dx, dz) < 1e-6) return height(0, cx, cz);
+      // where the ray from the middle leaves the outline, as a multiple of the way to (x, z)
+      let reach = Infinity;
+      for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+        const [ax, az] = points[j], [bx, bz] = points[i], ex = bx - ax, ez = bz - az, den = dx * ez - dz * ex;
+        if (Math.abs(den) < 1e-9) continue;
+        const t = ((ax - cx) * ez - (az - cz) * ex) / den, s = ((ax - cx) * dz - (az - cz) * dx) / den;
+        if (t > 0 && s >= 0 && s <= 1) reach = Math.min(reach, t);
+      }
+      return height(Math.min(1.2, 1 / reach), x, z);
+    };
+    land.shoreWidth = width;
+  } else if (edge === 'wall' || edge === 'none') {
+    // a vertical face straight down from the outline, and a flat top
+    const n = ordered.length;
+    for (let i = 0; i < n; i++) {
+      const [ax, az] = ordered[i], [bx, bz] = ordered[(i + 1) % n];
+      const a = push(ax, top, az, 0, 0), b = push(bx, top, bz, 0, 0), c = push(bx, y, bz, 0, 0), d = push(ax, y, az, 0, 0);
+      // the outline runs with the land on its left, so the sea is to the right: wind the face to look that way
+      const ux = bx - ax, uz = bz - az, faceX = (top - y) * uz, faceZ = -(top - y) * ux;       // (b - a) x (d - a)
+      if (faceX * uz - faceZ * ux >= 0) index.push(a, b, c, a, c, d); else index.push(a, c, b, a, d, c);
+    }
+    const cap = ordered.map(([x, z]) => push(x, top, z, 0, 0));
+    for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(ordered.map(([x, z]) => new THREE.Vector2(x, z)), [])) tri(cap[a], cap[b], cap[c]);
+    land.heightAt = () => top;
+  } else {
+    // Rings stepping inward from the outline up the shore, and a flat cap. Each outline point knows whether
+    // it faces the sea or other ground, and rises from that level.
+    const spacing = Math.max(3, Math.min(30, m.perimeter / 220)), rim = resample(ordered, spacing), n = rim.length, limit = .8 * m.area / m.perimeter;
+    const inward = rim.map((_, i) => {
+      const [px, pz] = rim[(i + n - 1) % n], [qx, qz] = rim[i], [rx, rz] = rim[(i + 1) % n];
+      let ax = qx - px, az = qz - pz, bx = rx - qx, bz = rz - qz;
+      const al = Math.hypot(ax, az) || 1, bl = Math.hypot(bx, bz) || 1;
+      ax /= al; az /= al; bx /= bl; bz /= bl;
+      const nx = -(az + bz), nz = ax + bx, len = Math.hypot(nx, nz) || 1, cosHalf = Math.max(.4, Math.sqrt(unit((1 + ax * bx + az * bz) / 2)));
+      return [nx / len / cosHalf, nz / len / cosHalf];
+    });
+    const base = rim.map(([x, z], i) => baseAt(x - inward[i][0] * .6, z - inward[i][1] * .6));
+    const widths = base.map(b => b >= top - .02 ? 0 : Math.max(.8, Math.min(limit, (top - b) * runOf(land, top - b))));
+    let below = null;
+    for (const f of [-.4, 0, .2, .45, .72, 1]) {
+      const ring = rim.map(([x, z], i) => {
+        const b = base[i], wide = widths[i], rise = top - b, wet = b < .01;
+        const off = (f < 0 && !wet ? 0 : f) * wide;
+        let yy = wide ? f < 0 ? wet ? b + f * rise * .45 : b : b + rise * profile(f, stone) : top;
+        let px = x + inward[i][0] * off, pz = z + inward[i][1] * off;
+        if (stone && wide && f > 0 && f < 1) { px += (jitter() - .5) * .9; pz += (jitter() - .5) * .9; yy += (jitter() - .5) * .7; }
+        return push(px, yy, pz, wet && wide ? unit(1 - f) : 0, wide ? stone : 0);
+      });
+      if (below) for (let i = 0; i < n; i++) { const j = (i + 1) % n; quad(below[i], below[j], ring[j], ring[i]); }
+      below = ring;
+    }
+    const capPoints = below.map(i => new THREE.Vector2(position[i * 3], position[i * 3 + 2]));
+    for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(capPoints, [])) tri(below[a], below[b], below[c]);
+    // the height of the surface anywhere on this ground, for what is planted on it
+    land.heightAt = (x, z) => {
+      let best = Infinity, at = 0;
+      for (let i = 0; i < n; i++) { const d = (rim[i][0] - x) ** 2 + (rim[i][1] - z) ** 2; if (d < best) { best = d; at = i; } }
+      const wide = widths[at];
+      return wide ? base[at] + (top - base[at]) * profile(nearestEdge(points, x, z) / wide, stone) : top;
+    };
+    land.shoreWidth = Math.max(...widths);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geometry.setAttribute('coast', new THREE.Float32BufferAttribute(coast, 2));
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+// Points along a closed outline no further apart than `spacing`, keeping every corner.
+function resample(points, spacing) {
+  const out = [];
+  for (let i = 0; i < points.length; i++) {
+    const [ax, az] = points[i], [bx, bz] = points[(i + 1) % points.length], steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / spacing));
+    for (let k = 0; k < steps; k++) out.push([ax + (bx - ax) * k / steps, az + (bz - az) * k / steps]);
+  }
+  return out;
+}
+// Can every point of the outline be seen from the middle? Then rings toward the middle never cross.
+function starShaped(points, [cx, cz]) {
+  let sign = 0;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const cross = (points[j][0] - cx) * (points[i][1] - cz) - (points[i][0] - cx) * (points[j][1] - cz);
+    if (Math.abs(cross) < 1e-9) continue;
+    if (sign && Math.sign(cross) !== sign) return false;
+    sign = Math.sign(cross);
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The surface of the ground. One shader paints every kind from the same noise at several scales, in world
+// metres, so nothing tiles and neighbouring pieces of the same ground match across their joint.
+const groundPars = /* glsl */`
+uniform float wfSensor, wfKind;
+uniform vec3 wfBase, wfTone;        // tone: radar return, infrared brightness
+uniform vec2 wfAlong;
+uniform sampler2D wfGrainMap, wfWaves;
+varying vec3 wfWorld, wfUp;
+varying vec2 wfCoast;
+vec4 wfGrain(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return texture2D(wfGrainMap, (i + f + .5) / 256.); }
+`;
+const groundFragment = /* glsl */`
+  vec2 wp = wfWorld.xz;
+  float wfPixel = max(length(dFdx(wp)), length(dFdy(wp)));
+  vec4 n1 = wfGrain(wp / 1.7), n2 = wfGrain(wp / 9.3 + 2.), n3 = wfGrain(wp / 47. + 7.), n4 = wfGrain(wp / 230. + 3.);
+  vec2 along = vec2(dot(wp, wfAlong), dot(wp, vec2(-wfAlong.y, wfAlong.x)));
+  vec3 col = wfBase;
+  float radar = wfTone.x, heat = wfTone.y, lumpy = 0., lumpSize = 20.;
+  if (wfKind < .5) {
+    // Scrub and forest: crowns and the dark gaps between them, thicker and thinner cover, bare earth showing through.
+    float crown = .55 * wfGrain(wp / 6.3).r + .45 * wfGrain(wp / 2.9 + 5.).g, cover = smoothstep(.3, .72, .6 * n4.g + .4 * n3.b);
+    col = wfBase * mix(vec3(.82, .82, .68), vec3(.3, .42, .3), cover) * (.42 + 1.1 * crown * crown);
+    col = mix(col, vec3(.3, .25, .17), smoothstep(.76, .9, .7 * n3.g + .3 * n2.a) * .5);
+    radar *= .7 + .6 * crown; heat *= .86 + .2 * crown; lumpy = .9; lumpSize = 17.;
+  } else if (wfKind < 1.5) {
+    col = wfBase * mix(vec3(1.12, 1.1, .92), vec3(.84, .96, .8), n3.r) * (.88 + .24 * n1.g) * (.94 + .12 * wfGrain(along / vec2(60., 2.5)).b);
+    radar *= .85 + .3 * n1.r; lumpy = .2; lumpSize = 30.;
+  } else if (wfKind < 2.5) {
+    // Natural sand: wind ripple, damp hollows, a thin scatter of creeping plants.
+    float ripple = sin(dot(wp, vec2(.83, .56)) * 1.7 + n2.r * 7.) * (1. - smoothstep(.5, 1.4, wfPixel));
+    col = wfBase * (.86 + .2 * (.5 * n3.r + .3 * n2.g + .2 * n1.b) + .025 * ripple) * (1. - .1 * smoothstep(.55, .8, n4.b));
+    col = mix(col, vec3(.2, .24, .13), smoothstep(.7, .84, .6 * n3.b + .4 * n2.r) * .45);
+    radar *= .85 + .3 * n1.g; heat *= .95 + .1 * n3.r; lumpy = .18; lumpSize = 34.;
+  } else if (wfKind < 3.5) {
+    // Fresh fill: brighter and blanker than any natural sand, scraped in the direction the plant worked, damp where it lies low.
+    float scrape = wfGrain(along / vec2(34., 2.2)).g, pond = smoothstep(.62, .8, .55 * n4.r + .45 * n3.a);
+    col = wfBase * (.93 + .09 * n3.r + .05 * scrape + .04 * n1.r) * (1. - .16 * pond);
+    radar *= .9 + .2 * n1.g; lumpy = .08; lumpSize = 40.;
+  } else if (wfKind < 4.5) {
+    // Rock: blocks and the shadowed joints between them.
+    vec2 block = wp / 2.3 + (n2.rg - .5) * .8;
+    vec4 tint = texture2D(wfGrainMap, (floor(block) + .5) / 256.);
+    float joint = 1. - smoothstep(.04, .2 + wfPixel * .4, min(min(fract(block.x), 1. - fract(block.x)), min(fract(block.y), 1. - fract(block.y))));
+    col = wfBase * (.42 + .5 * tint.r + .14 * n1.r) * (1. - .45 * joint * (1. - smoothstep(1., 2.5, wfPixel)));
+    radar *= .75 + .6 * tint.g; lumpy = .75; lumpSize = 6.;
+  } else if (wfKind < 5.5) {
+    // Concrete: slabs cast one at a time, each a shade off its neighbours, with sealed joints, stains and patching.
+    vec2 slab = along / 7.5;
+    vec4 pour = texture2D(wfGrainMap, (floor(slab) + .5) / 256.);
+    float gap = min(min(fract(slab.x), 1. - fract(slab.x)), min(fract(slab.y), 1. - fract(slab.y))) * 7.5;
+    float joint = (1. - smoothstep(.05, .1 + wfPixel, gap)) * clamp(.3 / wfPixel, .22, 1.) * (1. - smoothstep(2.4, 4.5, wfPixel));
+    float stain = smoothstep(.58, .82, .55 * n3.a + .45 * n2.b), run = wfGrain(along / vec2(3., 26.)).r;
+    col = wfBase * (.93 + .055 * pour.r + .04 * n1.r + .05 * n4.r) * (1. - .13 * stain - .05 * smoothstep(.6, .9, run)) * (1. - .3 * joint);
+    col = mix(col, wfBase * .8, step(.975, pour.g) * .6);                                   // a slab relaid
+    radar *= .9 + .2 * n1.g + .5 * joint; heat *= .96 + .06 * pour.r - .05 * stain; lumpy = .03;
+  } else {
+    // Tarmac: aggregate polished pale along the wheel paths, darker patching, sealed cracks.
+    float lane = wfGrain(vec2(along.x / 70., along.y / 2.6)).r, seam = wfGrain(vec2(along.x / 9., along.y / 40.)).g;
+    vec4 patchy = texture2D(wfGrainMap, (floor(along / vec2(46., 11.)) + .5) / 256.);
+    col = wfBase * (.84 + .22 * lane + .1 * n1.r + .08 * n4.g) * (1. - .16 * step(.86, patchy.r)) * (1. - .1 * smoothstep(.7, .85, seam));
+    radar *= .9 + .2 * n1.g; heat *= 1. + .04 * lane; lumpy = .03;
+  }
+  float height = wfWorld.y, flatness = wfUp.y;
+  if (wfCoast.x > .001 || wfCoast.y > .5) {
+    // A shore. Armour stone is piled blocks; a beach is sand below the line the plants hold, dark where it is wet.
+    if (wfCoast.y > .5) {
+      vec2 block = wp / 1.5 + (n2.rg - .5) * 1.2;
+      vec4 tint = texture2D(wfGrainMap, (floor(block) + .5) / 256.);
+      float joint = 1. - smoothstep(.05, .22 + wfPixel * .5, min(min(fract(block.x), 1. - fract(block.x)), min(fract(block.y), 1. - fract(block.y))));
+      col = mix(vec3(.2, .19, .17), vec3(.44, .42, .38), tint.r) * (.85 + .3 * n1.g) * (1. - .5 * joint * (1. - smoothstep(.7, 2., wfPixel)));
+      radar = max(radar, .5) * (.7 + .6 * tint.g); lumpy = .8; lumpSize = 5.;
+    } else if (wfKind < 1.5) {
+      float sandy = smoothstep(.12, .42, wfCoast.x + .3 * (n2.g - .5));
+      col = mix(col, vec3(.69, .59, .4) * (.9 + .2 * n2.r), sandy);
+      radar = mix(radar, .25, sandy); lumpy *= 1. - sandy;
+    }
+    float wet = (1. - smoothstep(.1, .75 + .5 * n2.b, height)) * step(.001, wfCoast.x);
+    col *= 1. - .42 * wet;
+    heat -= .05 * wet;
+  }
+  if (flatness < .45 && wfCoast.x < .001 && wfCoast.y < .5) {
+    // A wall face: weathered streaks down it, weed and wet to a metre above the water.
+    float streak = wfGrain(vec2((wp.x + wp.y) / 1.2, height / 7.)).r;
+    col = (wfKind > 4.5 ? wfBase : wfBase * .8) * (.62 + .3 * streak + .1 * n1.r);
+    col = mix(col, vec3(.045, .055, .04), (1. - smoothstep(.35, 1.3, height + .5 * (n1.g - .5))) * step(height, 1.6));
+    lumpy = 0.;
+  }
+  if (wfSensor < .5) diffuseColor.rgb = col;
+  else if (wfSensor < 1.5) diffuseColor.rgb = vec3(pow(clamp(radar, 0., 1.), 1.6));
+  else diffuseColor.rgb = vec3(.08 + .8 * clamp(heat, 0., 1.));
+`;
+// Rough ground catches the light unevenly: tilt the normal by a field of lumps (the wave tile is a field of
+// slopes like any other; two of them crossed have no direction).
+const groundBump = /* glsl */`
+  if (lumpy > .02) {
+    vec2 tilt = (texture2D(wfWaves, wp / lumpSize).rg - .5) + (texture2D(wfWaves, wp.yx / (lumpSize * .37) + .3).gr - .5) * .8;
+    normal = normalize(normal - lumpy * 2.2 * (viewMatrix * vec4(tilt.x, 0., tilt.y, 0.)).xyz);
+  }
+`;
+function groundMaterial(land) {
+  const m = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: .95, metalness: 0});
+  const {grain, waves} = seaTiles();
+  const uniforms = {wfSensor: look.sensor, wfKind: {value: KINDS.indexOf(land.kind)}, wfBase: {value: new THREE.Color(land.color)}, wfTone: {value: new THREE.Vector3(land.sar, land.ir, 0)},
+    wfAlong: {value: new THREE.Vector2(...land.shape.along)}, wfGrainMap: {value: grain}, wfWaves: {value: waves}};
+  m.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = 'attribute vec2 coast;\nvarying vec3 wfWorld, wfUp;\nvarying vec2 wfCoast;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nwfWorld = (modelMatrix * vec4(transformed, 1.)).xyz; wfUp = normalize(mat3(modelMatrix) * objectNormal); wfCoast = coast;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + groundPars).replace('#include <color_fragment>', groundFragment)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + groundBump);
+  };
+  m.customProgramCacheKey = () => 'wf-ground';
+  m.userData.ground = uniforms;
+  return m;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Trees. A crown is a lumpy dome; a clump is several, of different heights; a palm is a ring of drooping
+// fronds on a thin trunk. Everything one dress() plants is one mesh.
+let crownShapes, palmShape, bushShape;
+function shapes() {
+  if (crownShapes) return;
+  const rnd = random('crowns');
+  crownShapes = Array.from({length: 5}, () => {
+    const g = new THREE.IcosahedronGeometry(1, 1), p = g.attributes.position, lobes = Array.from({length: 6}, () => [rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 6]);
+    for (let i = 0; i < p.count; i++) {
+      let x = p.getX(i), y = p.getY(i), z = p.getZ(i), r = 1;
+      for (const [a, b, c, ph] of lobes) r += .1 * Math.sin(3.1 * (a * x + b * y + c * z) + ph);
+      y = y < 0 ? y * .45 : y;                                              // a crown is flat underneath
+      p.setXYZ(i, x * r, y * r * .8 + .36, z * r);
+    }
+    g.computeVertexNormals();
+    return {position: p.array, normal: g.attributes.normal.array, count: p.count};
+  });
+  bushShape = (() => { const g = new THREE.IcosahedronGeometry(1, 0), p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, Math.max(0, p.getY(i) * .6 + .3)); g.computeVertexNormals(); return {position: p.array, normal: g.attributes.normal.array, count: p.count}; })();
+  // a palm of unit frond length on a trunk of unit height
+  const position = [], normal = [], trunk = [];
+  const tri = (a, b, c, isTrunk) => { const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a)).normalize(); for (const v of [a, b, c]) { position.push(v.x, v.y, v.z); normal.push(n.x, Math.abs(n.y) + .2, n.z); trunk.push(isTrunk ? 1 : 0); } };
+  for (let i = 0; i < 5; i++) {
+    const a = i / 5 * Math.PI * 2, b = (i + 1) / 5 * Math.PI * 2, v = (ang, yy, r) => new THREE.Vector3(Math.cos(ang) * r, yy, Math.sin(ang) * r);
+    tri(v(a, 0, .045), v(b, 1, .03), v(b, 0, .045), true); tri(v(a, 0, .045), v(a, 1, .03), v(b, 1, .03), true);
+  }
+  for (let i = 0; i < 9; i++) {
+    const a = i / 9 * Math.PI * 2 + (i % 2) * .2, droop = i % 3 === 0 ? .55 : .3, out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), side = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a)).multiplyScalar(.15);
+    const root = new THREE.Vector3(0, 1, 0), mid = out.clone().multiplyScalar(.55).setY(1.16), tip = out.clone().setY(1 - droop);
+    tri(root, mid.clone().add(side), mid.clone().sub(side), false); tri(mid.clone().sub(side), mid.clone().add(side), tip, false);
+  }
+  palmShape = {position: Float32Array.from(position), normal: Float32Array.from(normal), trunk, count: position.length / 3, palm: true};
+}
+function plant(recs, lands) {
+  shapes();
+  const groundAt = (x, z) => { let best = null, high = -Infinity; for (const l of lands) { const b = l.shape.bounds; if (x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3] && inside(l.points, x, z)) { const y = l.heightAt(x, z); if (y > high) { high = y; best = l; } } } return best; };
+  const leaves = [0x33492f, 0x3d5535, 0x2b3f2a, 0x46592f, 0x2f4a33].map(c => new THREE.Color(c)), fronds = [0x4a6234, 0x3c5a2e, 0x55703a].map(c => new THREE.Color(c)), bark = new THREE.Color(0x6b5a45), bush = [0x55653a, 0x4b5c38].map(c => new THREE.Color(c));
+  for (const d of recs) {
+    const rnd = random(d.seed), items = [];
+    const add = (shape, x, y, z, sx, sy, sz, turn, color, shade) => items.push({shape, x, y, z, sx, sy, sz, turn, color, shade});
+    const open = {kind: 'scrub', heightAt: () => d.y, top: d.y, points: null};
+    for (let i = 0; i < d.trees; i++) {
+      const x = d.x0 + rnd() * (d.x1 - d.x0), z = d.z0 + rnd() * (d.z1 - d.z0), spread = 6 + rnd() * 12;
+      if (!d.keep(x, z)) continue;
+      const under = lands.length ? groundAt(x, z) : open;
+      if (!under || MADE.has(under.kind)) continue;
+      // nothing roots in the swash: stay off the lower shore
+      if (under.points && under.heightAt(x, z) < under.top - .25) continue;
+      const on = (px, pz) => !lands.length || (groundAt(px, pz) === under && under.heightAt(px, pz) > under.top - .6);
+      if (under.kind === 'sand' || under.kind === 'fill') {
+        // a reef island: palms in twos and threes, and low salt scrub
+        const palms = 1 + Math.floor(rnd() * 3);
+        for (let k = 0; k < palms; k++) { const px = x + (rnd() - .5) * 9, pz = z + (rnd() - .5) * 9, tall = 6 + rnd() * 6, reach = 3 + rnd() * 1.6;
+          if (on(px, pz)) add(palmShape, px, under.heightAt(px, pz), pz, reach, tall, reach, rnd() * 6.3, fronds[(i + k) % 3], .8 + rnd() * .3); }
+        for (let k = 0; k < 3; k++) { const px = x + (rnd() - .5) * spread * 1.6, pz = z + (rnd() - .5) * spread * 1.6, r = 1.4 + rnd() * 2.4;
+          if (on(px, pz)) add(crownShapes[k], px, under.heightAt(px, pz), pz, r, r * .7, r * (.7 + rnd() * .6), rnd() * 6.3, bush[k % 2], .85 + rnd() * .3); }
+      } else {
+        const crowns = 4 + Math.floor(rnd() * 6);
+        for (let k = 0; k < crowns; k++) {
+          const a = rnd() * 6.3, far = Math.sqrt(rnd()) * spread, px = x + Math.cos(a) * far, pz = z + Math.sin(a) * far, r = 3 + rnd() * 4.5, tall = 5 + rnd() * 9;
+          if (on(px, pz)) add(crownShapes[(i + k) % 5], px, under.heightAt(px, pz) + tall * .3, pz, r, tall * .7, r * (.75 + rnd() * .5), rnd() * 6.3, leaves[(i + k) % 5], .78 + rnd() * .4);
+        }
+      }
+    }
+    for (let i = 0; i < d.huts; i++) {
+      const x = d.x0 + rnd() * (d.x1 - d.x0), z = d.z0 + rnd() * (d.z1 - d.z0);
+      if (!d.keep(x, z)) continue;
+      const l = 18 + rnd() * 30, w = 12 + rnd() * 14, tall = 5 + rnd() * 6, turn = rnd() * .3;
+      const under = lands.length ? groundAt(x, z) : open;
+      if (!under || MADE.has(under.kind) || under.heightAt(x, z) < under.top - .2) continue;
+      works.building(d.g, x, z, l, w, tall, [0xb9b5a8, 0xa9a59a, 0x9aa0a3, 0xb7a58f][i % 4], turn).position.y += under.heightAt(x, z);
+    }
+    if (!items.length) continue;
+    const total = items.reduce((s, it) => s + it.shape.count, 0), position = new Float32Array(total * 3), normal = new Float32Array(total * 3), color = new Float32Array(total * 3), tones = new Float32Array(total * 2);
+    let o = 0;
+    for (const it of items) {
+      const {shape} = it, c = Math.cos(it.turn), s = Math.sin(it.turn), src = shape.position, nrm = shape.normal;
+      for (let v = 0; v < shape.count; v++, o++) {
+        const isTrunk = shape.trunk?.[v], spreadX = isTrunk ? 1 : it.sx, spreadZ = isTrunk ? 1 : it.sz;
+        // a palm's fronds hang from the head of its trunk: their droop is measured in frond lengths, not trunk heights
+        const x = src[v * 3] * spreadX * (isTrunk ? it.sy : 1), y = shape.palm && !isTrunk ? it.sy + (src[v * 3 + 1] - 1) * it.sx : src[v * 3 + 1] * it.sy, z = src[v * 3 + 2] * spreadZ * (isTrunk ? it.sy : 1);
+        position[o * 3] = it.x + x * c - z * s; position[o * 3 + 1] = it.y + y; position[o * 3 + 2] = it.z + x * s + z * c;
+        const nx = nrm[v * 3], ny = nrm[v * 3 + 1], nz = nrm[v * 3 + 2];
+        normal[o * 3] = nx * c - nz * s; normal[o * 3 + 1] = ny; normal[o * 3 + 2] = nx * s + nz * c;
+        // the top of a crown is in the light and its skirts are in its own shade
+        const tint = isTrunk ? bark : it.color, lit = isTrunk ? 1 : it.shade * (shape.palm ? 1 : .5 + .5 * smooth(-.1, .9, src[v * 3 + 1]));
+        color[o * 3] = tint.r * lit; color[o * 3 + 1] = tint.g * lit; color[o * 3 + 2] = tint.b * lit;
+        tones[o * 2] = .42; tones[o * 2 + 1] = .42;
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3)); geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(color, 3)); geometry.setAttribute('tone', new THREE.BufferAttribute(tones, 2));
+    geometry.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geometry, paintMaterial({roughness: .9, side: THREE.DoubleSide}));
+    mesh.castShadow = mesh.receiveShadow = true; mesh.name = 'trees';
+    d.g.add(mesh);
+  }
+}
+
+// Called once when a scene has been laid out, with the width of ground it covers: the chart of the coast is
+// drawn, the sea is given it, and the land and what grows on it are built.
+function finishGround(group, extent) {
+  const records = taken(group), lands = records.filter(r => r.type === 'land');
+  const water = finishWater(group, extent, records);
+  for (const l of lands) l.shape = measure(l.points);
+  for (const l of lands) {
+    l.mesh.geometry = build(l, lands);
+    l.mesh.material = groundMaterial(l);
+    l.mesh.geometry.addEventListener('dispose', () => l.mesh.material.dispose());
+  }
+  plant(records.filter(r => r.type === 'dress'), lands);
+  const before = group.userData.animate;
+  group.userData.animate = t => { before?.(t); water.animate(t); };
+  group.userData.ground = {chart: water.chart, wind: water.wind, swell: water.swell, lands, heightAt: (x, z) => lands.reduce((h, l) => inside(l.points, x, z) ? Math.max(h, l.heightAt(x, z)) : h, 0)};
+}
+
+export {random, sea, land, rect, dress, raised, shelf, blob, shallows, reef, rounded, grid, wake, finishGround};

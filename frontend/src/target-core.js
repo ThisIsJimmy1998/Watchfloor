@@ -27,6 +27,17 @@ export function setMode(mode) {
   }
   sensor.value = mode === 'EO' ? 0 : mode === 'SAR' ? 1 : 2;
 }
+// What a shader has to know of the look that a flat colour does not: which sensor is in use, and where the
+// collector really is. A rectified satellite image is drawn by a camera standing overhead, so the camera
+// cannot tell the water where its glint lies; the sensor view says so here before every frame.
+//   toSensor  unit vector from the target toward the collector (x east, y up, z south)
+//   slant     its slant range in metres
+export const look = {sensor: {value: 0}, toSensor: {value: new THREE.Vector3(0, 1, 0)}, slant: {value: 6e5}};
+export function setLook(azimuth, elevation, slantMetres) {
+  const a = azimuth * Math.PI / 180, e = elevation * Math.PI / 180;
+  look.toSensor.value.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
+  look.slant.value = slantMetres > 0 ? slantMetres : 6e5;
+}
 export function disposeMaterials() { for (const m of materials.values()) m.dispose(); materials.clear(); for (const m of paints.values()) m.dispose(); paints.clear(); }
 
 // ---- One model, one mesh. A detailed model made of a mesh per part costs a draw call per part, and a
@@ -42,7 +53,7 @@ export function disposeMaterials() { for (const m of materials.values()) m.dispo
 // setMode() repaints these with everything else. A part that must vanish from one sensor (a net that
 // hides nothing from radar) cannot be merged: give it its own mesh with M(..., {hide: {SAR: true}}).
 export const tone = (color, sar = .6, ir = .5) => ({color, sar, ir});
-const paints = new Map(), sensor = {value: 0}, tint = new THREE.Color();
+const paints = new Map(), sensor = look.sensor, tint = new THREE.Color();
 export function paintMaterial({roughness = .82, metalness = 0, side = THREE.FrontSide} = {}) {
   const key = [roughness, metalness, side].join();
   if (!paints.has(key)) {
