@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {look, setMode, setLook, C} from '../src/target-core.js';
 import {chartOf, wake, _test as water} from '../src/target-water.js';
-import {sea, land, rect, dress, raised, shelf, shallows, reef, blob, rounded, random, finishGround, _test as ground} from '../src/target-ground.js';
+import {sea, land, rect, dress, raised, shelf, shallows, reef, lagoon, channel, place, stand, curved, blob, rounded, random, finishGround, _test as ground} from '../src/target-ground.js';
 
 const WIND = {from: 50, speed: 7}, SWELL = {from: 60, height: 1.3, length: 120};
 const island = rect(-200, -200, 200, 200);
@@ -221,4 +221,62 @@ test('the helpers scenes lean on keep their shapes', () => {
   const next = laid(group => { sea(group, 1000); });
   assert.equal(next.userData.ground.lands.length, 0);
   assert.equal(next.userData.ground.chart.at(5, 5).depth, water.DEEP);
+});
+
+test('a lagoon shoals over its apron to the reef that rings it, and a channel cuts through the reef', () => {
+  const ring = Array.from({length: 49}, (_, i) => [Math.cos(i / 48 * 5.6) * 900, Math.sin(i / 48 * 5.6) * 900]);       // a ring of reef, open on one side
+  const shoals = [{path: ring, width: 160, depth: .4, reef: true}], pool = {outline: ring, depth: 14, rim: ring, apron: {depth: 5, width: 300}, reef: true};
+  const chart = chartOf({shoals, lagoons: [pool]}, 2400, WIND, SWELL, {whole: true});
+  assert.ok(chart.at(900, 0).depth < .6 && chart.at(0, -900).depth < .6, 'the rim is awash');
+  const depths = [100, 200, 320, 600].map(d => chart.at(900 - d, 0).depth);
+  assert.ok(depths.every((d, i) => i === 0 || d > depths[i - 1]) && depths[0] < 10 && depths[3] > 11 && depths[3] < 17, `the apron shelves to the floor: ${depths.map(d => d.toFixed(1))}`);
+  assert.ok(chart.at(0, 0).reef > .9 && chart.at(0, 0).depth > 11 && chart.at(1300, 0).depth > 60, 'coral lagoon inside, deep water outside');
+  assert.ok(chart.at(0, 0).swell < .5 && chart.at(1300, -1100).swell > .9, 'and the lagoon is out of most of the swell');
+  // the same reef with a channel through its north side
+  const cut = chartOf({shoals, lagoons: [pool], channels: [{path: [[0, -600], [0, -1200]], width: 120, depth: 9}]}, 2400, WIND, SWELL, {whole: true});
+  assert.ok(cut.at(0, -900).depth > 8 && cut.at(0, -900).depth < 9.5, `nine metres in the channel: ${cut.at(0, -900).depth.toFixed(1)}`);
+  assert.ok(cut.at(160, -886).depth < .6, 'the reef beside it stands');
+  assert.equal(cut.at(0, 0).depth, chart.at(0, 0).depth, 'a channel only deepens: the lagoon floor is as it was');
+  // scenes lay them with lagoon() and channel(), and a reef's run can be drawn through a few points
+  const run = curved([[0, 0], [1000, 200], [2000, 0]], 50);
+  assert.ok(run.length > 38 && run.length < 44 && run[0][0] === 0 && Math.abs(run.at(-1)[0] - 2000) < 1e-6 && run.every((p, i) => !i || Math.abs(Math.hypot(p[0] - run[i - 1][0], p[1] - run[i - 1][1]) - 51) < 3));
+  const g = laid(group => { sea(group, 2400); reef(group, ring, 160, {depth: .4}); lagoon(group, ring, {depth: 14, rim: ring, apron: {depth: 5, width: 300}}); channel(group, [[0, -600], [0, -1200]], 120, 9); });
+  assert.equal(g.userData.ground.chart.at(0, -900).depth, cut.at(0, -900).depth);
+});
+
+test('a place two scenes stand in is charted once in two sizes, and reads the same from either', () => {
+  let laidOut = 0;
+  const islet = place('test-islet', {sites: {NEAR: {x: 0, z: 0, extent: 1200}, FAR: {x: -6000, z: 1300, extent: 1000}}, sea: {color: 0x134058, wind: WIND, swell: SWELL}}, g => {
+    laidOut++;
+    const rim = curved([[-7000, 1500], [-3000, -400], [0, -300], [600, 300]], 60);
+    reef(g, rim, 200, {depth: .4});
+    land(g, rounded(rect(-6500, 1250, -6300, 1310)), {h: 1.4, kind: 'sand'});
+  });
+  const build = (site, shared, more) => laid(group => { stand(group, islet, site, {shared}); more?.(group); }, islet.sites[site].extent);
+  const near = build('NEAR'), far = build('FAR'), a = near.userData.ground, b = far.userData.ground;
+  assert.equal(laidOut, 1, 'the place is laid out once');
+  assert.deepEqual(a.place, {name: 'test-islet', site: 'NEAR', x: 0, z: 0, shared: false});
+  assert.equal(a.chart.chart.source, b.chart.chart.source, 'and charted once');
+  assert.ok(a.chart.cell > 12 && a.chart.cell > 3 * a.chart.inset.boxes[0][2] / 320, `the whole of it at ${a.chart.cell.toFixed(1)} m, each site at ${(a.chart.inset.boxes[0][2] / 320).toFixed(1)} m`);
+  // each chart is in its own scene's metres: the reef that passes the far site is 6 km from the near one
+  assert.ok(b.chart.at(0, -275).depth < .8 && a.chart.at(-6000, 1025).depth < .8 && a.chart.at(0, -300).depth < .8);
+  for (let x = -7500; x <= 1200; x += 173) for (let z = -1200; z <= 3200; z += 181) assert.deepEqual(a.chart.at(x, z), b.chart.at(x + 6000, z - 1300), `at ${x}, ${z}`);
+  // closely at a site the window answers, and it is the same window from either scene
+  const fine = a.chart.inset.boxes[0][2] / 320, across = Array.from({length: 12}, (_, i) => a.chart.at(40, -420 + i * fine).depth);
+  assert.ok(new Set(across).size > 8, 'a sounding every few metres across the reef edge, where the whole place\'s cells would give two or three');
+  // the ground comes with the place, at each scene's own offset
+  assert.equal(a.lands.length, 1); assert.equal(b.lands.length, 1);
+  close(a.lands[0].shape.centre[0], -6400, 5); close(b.lands[0].shape.centre[0], -400, 5);
+  assert.ok(a.heightAt(-6400, 1280) > 1 && b.heightAt(-400, -20) > 1);
+  // built shared, a scene has none of it: no sea, no ground, and no chart unless it puts something in the water
+  const bare = build('FAR', true).userData.ground;
+  assert.deepEqual([bare.lands.length, bare.sea.length, bare.chart.cols, bare.place.shared], [0, 0, 1, true]);
+  assert.deepEqual(bare.wind, WIND, 'it still knows the place\'s weather');
+  const busy = build('FAR', true, group => land(group, rect(-100, 200, 100, 350), {h: 2, kind: 'fill'})).userData.ground, drawn = build('FAR', false, group => land(group, rect(-100, 200, 100, 350), {h: 2, kind: 'fill'})).userData.ground;
+  assert.deepEqual([busy.lands.length, busy.sea.length, busy.chart.level, busy.chart.cols], [1, 0, 1, 320]);
+  assert.equal(drawn.lands.length, 2); assert.equal(drawn.chart.level, 0);
+  for (let x = -600; x <= 600; x += 53) for (let z = -600; z <= 600; z += 59) assert.deepEqual(busy.chart.at(x, z), drawn.chart.at(x, z), `its own window, at ${x}, ${z}`);
+  assert.ok(busy.chart.at(0, 275).shore < 0 && busy.chart.at(0, 380).surf > .8 && b.chart.at(0, 275).shore > 0, 'its own fill is in its chart and not in the place\'s');
+  assert.ok(busy.chart.at(0, -275).depth < .8, 'on the place\'s own reef');
+  assert.deepEqual(busy.chart.at(3000, 0), {shore: 1e3, depth: water.DEEP, wind: 1, swell: 1, surf: 0, reef: 0, turbid: 0}, 'beyond its window it says nothing: the scene that draws the place does');
 });

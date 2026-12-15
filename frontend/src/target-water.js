@@ -6,6 +6,8 @@
 //   note()         scenes describe their coast as they are laid out: land outlines, shoals, plumes
 //   chartOf()      once the scene is complete, one chart is drawn from all of it: distance to the shore,
 //                  depth, exposure to wind and to swell, and what the bottom and the shoreline are
+//   placeChart()   a place more than one scene stands in (an atoll 17 km long with a requirement at each end) is
+//                  charted once for all of them: the whole of it coarsely, with a finer window on each site
 //   seaMaterial()  the surface shader reads that chart, the sun, and where the collector really is
 //   wake()         a moving hull lays its own Kelvin pattern and turbulent wake over the surface
 //   worldSea()     the one sea of the continuous world: the same surface, reading the charts of the scenes in
@@ -32,6 +34,8 @@ const pending = [];
 export function note(g, record) { pending.push({g, ...record}); return record; }
 // Everything noted under `group` since the last scene was finished. Notes left by a scene that was never
 // finished (a test that calls a scene function directly) are dropped, not inherited.
+// What `lay` notes, kept apart from the scene that is being laid out round it.
+export function gathered(lay) { const kept = pending.splice(0); try { lay(); return pending.splice(0); } finally { pending.push(...kept); } }
 export function taken(group) {
   const mine = pending.filter(r => { for (let o = r.g; o; o = o.parent) if (o === group) return true; return false; });
   pending.length = 0;
@@ -103,60 +107,112 @@ const DEEP = 90;                       // metres: deeper than any colour can tel
 // How far the bed lies below the waterline `d` metres off each kind of shore.
 const beachDepth = d => d < 60 ? .04 + .05 * d : 3 + (d - 60) * .32;
 const stoneDepth = d => 1.2 + .55 * d;
+const OPEN = {shore: 1e3, depth: DEEP, wind: 1, swell: 1, surf: 0, reef: 0, turbid: 0};
 
-// Draws the chart for a scene from its lands ({points, surf}), shoals and plumes. `surf` is how far a
-// shoreline lets the sea break on it: 1 on a beach, about half on armour stone, 0 on a wall.
-// Returns textures for the shader and the same fields for anyone who asks in metres.
-// `whole` charts everything the scene declared at the cell size its frame would have had, so that a reef or a
-// runway that runs out of the frame still has its shallows and its surf when the picture is wider than the site.
-export function chartOf({lands = [], shoals = [], plumes = []}, extent, wind, swell, {whole = false} = {}) {
-  const open = () => {
-    const chart = new THREE.DataTexture(new Float32Array([1e3, DEEP, 1, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
-    const bed = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
-    chart.needsUpdate = bed.needsUpdate = true;
-    return {chart, bed, box: [-1e7, -1e7, 2e7, 2e7], cols: 1, rows: 1, cell: 2e7, at: () => ({shore: 1e3, depth: DEEP, wind: 1, swell: 1, surf: 0, reef: 0, turbid: 0}), swellFrom: swell.from};
-  };
-  if (!lands.length && !shoals.length && !plumes.length) return open();
-  // the charted box: everything the scene declared, with room for the sea to settle, inside twice the frame
-  let b = [Infinity, Infinity, -Infinity, -Infinity];
-  const grow = (x0, z0, x1, z1) => { b = [Math.min(b[0], x0), Math.min(b[1], z0), Math.max(b[2], x1), Math.max(b[3], z1)]; };
-  for (const l of lands) { l.bounds = boundsOf(l.points); grow(...l.bounds); }
-  for (const s of shoals) {
-    // a reef drawn as a band along a path is charted like any other shoal, by its distance from the path
-    if (s.path) { const q = boundsOf(s.path); s.x = (q[0] + q[2]) / 2; s.z = (q[1] + q[3]) / 2; s.rx = (q[2] - q[0]) / 2 + s.width / 2; s.rz = (q[3] - q[1]) / 2 + s.width / 2; }
-    grow(s.x - s.rx * 1.3, s.z - s.rz * 1.3, s.x + s.rx * 1.3, s.z + s.rz * 1.3);
+// For every cell of a grid, the nearest of a set of points: its index and the square of the distance to it.
+// Each cell learns its nearest point from its neighbours in two sweeps, and keeps the point itself, so the
+// distance is exact to a fraction of a cell. Points up to `pad` metres outside the grid count too.
+// Where only the first `limit` metres matter and the points are few, each point is offered to the cells round it instead.
+function nearest(grid, px, pz, pad = 0, limit = 0) {
+  const {x0, z0, cell, cols, rows} = grid, n = cols * rows, near = new Int32Array(n).fill(-1), d2 = new Float32Array(n).fill(1e12);
+  const offer = (o, cx, cz, s) => { if (s < 0) return; const dx = px[s] - cx, dz = pz[s] - cz, d = dx * dx + dz * dz; if (d < d2[o]) { d2[o] = d; near[o] = s; } };
+  const X = i => x0 + (i + .5) * cell, Z = j => z0 + (j + .5) * cell, x1 = x0 + cols * cell, z1 = z0 + rows * cell;
+  if (limit && px.length * (2 * limit / cell) ** 2 < 8 * n) {
+    for (let s = 0; s < px.length; s++) {
+      const i0 = Math.max(0, Math.floor((px[s] - limit - x0) / cell)), i1 = Math.min(cols - 1, Math.ceil((px[s] + limit - x0) / cell)), j0 = Math.max(0, Math.floor((pz[s] - limit - z0) / cell)), j1 = Math.min(rows - 1, Math.ceil((pz[s] + limit - z0) / cell));
+      for (let j = j0; j <= j1; j++) { const dz = pz[s] - Z(j), row = j * cols; for (let i = i0; i <= i1; i++) { const dx = px[s] - (x0 + (i + .5) * cell), d = dx * dx + dz * dz; if (d < d2[row + i]) { d2[row + i] = d; near[row + i] = s; } } }
+    }
+    return {near, d2};
   }
-  for (const p of plumes) grow(p.x - p.length, p.z - p.length, p.x + p.length, p.z + p.length);
-  // (whole, the limit is only a guard: a place two requirements share can be several times the width of either's frame)
-  const pad = 80 + extent * .08, limit = whole ? extent * 16 : extent * 1.05;
-  b = [Math.max(-limit, b[0] - pad), Math.max(-limit, b[1] - pad), Math.min(limit, b[2] + pad), Math.min(limit, b[3] + pad)];
-  const [x0, z0] = b, width = b[2] - b[0], height = b[3] - b[1];
-  if (!(width > 0 && height > 0)) return open();
-  const cell = Math.max(Math.min(Math.max(width, height), whole ? extent * 2.1 : Infinity) / 448, Math.max(width, height) / 1280), cols = Math.max(2, Math.ceil(width / cell)), rows = Math.max(2, Math.ceil(height / cell)), n = cols * rows;
-  const X = i => x0 + (i + .5) * cell, Z = j => z0 + (j + .5) * cell;
-
-  // 1. Where the land is: every outline filled at the cell centres.
-  const cover = new Uint8Array(n);
-  for (const {points, bounds} of lands) {
-    const j0 = Math.max(0, Math.floor((bounds[1] - z0) / cell)), j1 = Math.min(rows - 1, Math.ceil((bounds[3] - z0) / cell));
-    for (let j = j0; j <= j1; j++) {
-      const z = Z(j), xs = [];
-      for (let i = 0, k = points.length - 1; i < points.length; k = i++) {
-        const [ax, az] = points[i], [bx, bz] = points[k];
-        if ((az > z) !== (bz > z)) xs.push(ax + (bx - ax) * (z - az) / (bz - az));
-      }
-      xs.sort((p, q) => p - q);
-      for (let k = 0; k + 1 < xs.length; k += 2) {
-        const i0 = Math.max(0, Math.ceil((xs[k] - x0) / cell - .5)), i1 = Math.min(cols - 1, Math.floor((xs[k + 1] - x0) / cell - .5));
-        for (let i = i0; i <= i1; i++) cover[j * cols + i] = 1;
-      }
+  let any = false;
+  for (let s = 0; s < px.length; s++) {
+    if (px[s] < x0 - pad || px[s] > x1 + pad || pz[s] < z0 - pad || pz[s] > z1 + pad) continue;
+    let i = Math.floor((px[s] - x0) / cell), j = Math.floor((pz[s] - z0) / cell);
+    if (pad) { i = Math.max(0, Math.min(cols - 1, i)); j = Math.max(0, Math.min(rows - 1, j)); }
+    any = true;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) if (i + di >= 0 && i + di < cols && j + dj >= 0 && j + dj < rows) offer((j + dj) * cols + i + di, X(i + di), Z(j + dj), s);
+  }
+  if (any) {
+    for (let j = 0; j < rows; j++) {
+      const cz = Z(j);
+      for (let i = 0, o = j * cols; i < cols; i++, o++) { const cx = x0 + (i + .5) * cell; if (i) offer(o, cx, cz, near[o - 1]); if (j) { offer(o, cx, cz, near[o - cols]); if (i) offer(o, cx, cz, near[o - cols - 1]); if (i + 1 < cols) offer(o, cx, cz, near[o - cols + 1]); } }
+      for (let i = cols - 2, o = j * cols + cols - 2; i >= 0; i--, o--) offer(o, x0 + (i + .5) * cell, cz, near[o + 1]);
+    }
+    for (let j = rows - 1; j >= 0; j--) {
+      const cz = Z(j);
+      for (let i = cols - 1, o = j * cols + cols - 1; i >= 0; i--, o--) { const cx = x0 + (i + .5) * cell; if (i + 1 < cols) offer(o, cx, cz, near[o + 1]); if (j + 1 < rows) { offer(o, cx, cz, near[o + cols]); if (i + 1 < cols) offer(o, cx, cz, near[o + cols + 1]); if (i) offer(o, cx, cz, near[o + cols - 1]); } }
+      for (let i = 1, o = j * cols + 1; i < cols; i++, o++) offer(o, x0 + (i + .5) * cell, cz, near[o - 1]);
     }
   }
+  return {near, d2};
+}
+// The distance from each cell of a grid to a path, out to `reach` metres and no further (beyond it, infinity):
+// each stretch of the path is offered to the cells round it.
+function beside(grid, path, reach) {
+  const {x0, z0, cell, cols, rows} = grid, out = new Float32Array(cols * rows).fill(Infinity);
+  for (let k = 0; k + 1 < path.length; k++) {
+    const ax = path[k][0], az = path[k][1], ux = path[k + 1][0] - ax, uz = path[k + 1][1] - az, uu = ux * ux + uz * uz || 1;
+    const i0 = Math.max(0, Math.floor((Math.min(ax, ax + ux) - reach - x0) / cell)), i1 = Math.min(cols - 1, Math.ceil((Math.max(ax, ax + ux) + reach - x0) / cell));
+    const j0 = Math.max(0, Math.floor((Math.min(az, az + uz) - reach - z0) / cell)), j1 = Math.min(rows - 1, Math.ceil((Math.max(az, az + uz) + reach - z0) / cell));
+    for (let j = j0; j <= j1; j++) {
+      const dz = z0 + (j + .5) * cell - az, row = j * cols;
+      for (let i = i0; i <= i1; i++) { const dx = x0 + (i + .5) * cell - ax, t = unit((dx * ux + dz * uz) / uu), ex = dx - t * ux, ez = dz - t * uz, d = ex * ex + ez * ez; if (d < out[row + i]) out[row + i] = d; }
+    }
+  }
+  for (let o = 0; o < out.length; o++) out[o] = out[o] > reach * reach ? Infinity : Math.sqrt(out[o]);
+  return out;
+}
+// The same, roughly and with no limit, for what only needs to know about how far off a reef is: worked out on
+// every few cells and read between them.
+function roughlyBeside(grid, path) {
+  const k = Math.max(1, Math.round(100 / grid.cell)), low = {x0: grid.x0, z0: grid.z0, cell: grid.cell * k, cols: Math.ceil(grid.cols / k) + 1, rows: Math.ceil(grid.rows / k) + 1}, px = [], pz = [];
+  for (let s = 0; s + 1 < path.length; s++) { const [ax, az] = path[s], [bx, bz] = path[s + 1], steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / (low.cell * .5)));
+    for (let q = 0; q <= steps; q++) { px.push(ax + (bx - ax) * q / steps); pz.push(az + (bz - az) * q / steps); } }
+  const {d2} = nearest(low, Float32Array.from(px), Float32Array.from(pz), 1500), d = d2.map(Math.sqrt), out = new Float32Array(grid.cols * grid.rows);
+  for (let j = 0, o = 0; j < grid.rows; j++) {
+    const v = Math.min(low.rows - 1.001, Math.max(0, (j + .5) / k - .5)), q = Math.floor(v), c = v - q;
+    for (let i = 0; i < grid.cols; i++, o++) { const u = Math.min(low.cols - 1.001, Math.max(0, (i + .5) / k - .5)), p = Math.floor(u), a = u - p, at = q * low.cols + p;
+      out[o] = (1 - c) * ((1 - a) * d[at] + a * d[at + 1]) + c * ((1 - a) * d[at + low.cols] + a * d[at + low.cols + 1]); }
+  }
+  return out;
+}
+// The cells of a grid that lie inside a closed outline, marked in `mask`.
+function fill(grid, points, bounds, mask) {
+  const {x0, z0, cell, cols, rows} = grid;
+  const j0 = Math.max(0, Math.floor((bounds[1] - z0) / cell)), j1 = Math.min(rows - 1, Math.ceil((bounds[3] - z0) / cell));
+  if (j0 > j1) return;
+  // only the edges that cross the grid's rows matter to it, however long the outline is
+  const zLow = z0 + (j0 + .5) * cell, zHigh = z0 + (j1 + .5) * cell, edges = [];
+  for (let i = 0, k = points.length - 1; i < points.length; k = i++) { const a = points[i], b = points[k]; if (Math.max(a[1], b[1]) >= zLow && Math.min(a[1], b[1]) <= zHigh) edges.push(a[0], a[1], b[0], b[1]); }
+  const xs = [];
+  for (let j = j0; j <= j1; j++) {
+    const z = z0 + (j + .5) * cell;
+    xs.length = 0;
+    for (let e = 0; e < edges.length; e += 4) { const az = edges[e + 1], bz = edges[e + 3]; if ((az > z) !== (bz > z)) xs.push(edges[e] + (edges[e + 2] - edges[e]) * (z - az) / (bz - az)); }
+    if (!xs.length) continue;
+    xs.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const i0 = Math.max(0, Math.ceil((xs[k] - x0) / cell - .5)), i1 = Math.min(cols - 1, Math.floor((xs[k + 1] - x0) / cell - .5));
+      for (let i = i0; i <= i1; i++) mask[j * cols + i] = 1;
+    }
+  }
+}
+
+// What a set of lands, shoals, lagoons, channels and plumes makes of the water on one grid
+// ({x0, z0, cell, cols, rows}): distance to the shore, depth, how the nearest shore takes the sea, reef and
+// sediment. `rawDepth` is the depth before it is softened, which is what stops a wave.
+function fieldsOn(grid, {lands = [], shoals = [], lagoons = [], channels = [], plumes = []}) {
+  const {x0, z0, cell, cols, rows} = grid, n = cols * rows, x1 = x0 + cols * cell, z1 = z0 + rows * cell;
+  const X = i => x0 + (i + .5) * cell, Z = j => z0 + (j + .5) * cell;
+  // 1. Where the land is: every outline filled at the cell centres.
+  const cover = new Uint8Array(n);
+  for (const l of lands) { l.bounds ??= boundsOf(l.points); fill(grid, l.points, l.bounds, cover); }
   // 2. The shoreline itself: points along every outline that face water (an edge buried in other land is not
   //    a shore). Each carries how its shore takes the sea.
-  const sx = [], sz = [], ss = [];
+  const sx = [], sz = [], ss = [], reach = 900;
   lands.forEach((land, self) => {
-    const {points} = land;
+    const {points, bounds} = land;
+    if (bounds[2] < x0 - reach || bounds[0] > x1 + reach || bounds[3] < z0 - reach || bounds[1] > z1 + reach) return;
     let area = 0;
     for (let i = 0, k = points.length - 1; i < points.length; k = i++) area += (points[k][0] - points[i][0]) * (points[k][1] + points[i][1]);
     const turn = area > 0 ? 1 : -1;
@@ -171,46 +227,43 @@ export function chartOf({lands = [], shoals = [], plumes = []}, extent, wind, sw
       }
     }
   });
-  // 3. Distance to the nearest shore point, carried outward cell to cell (each cell keeps the shore point
-  //    itself, so the distance is exact to a fraction of a cell).
-  const near = new Int32Array(n).fill(-1), d2 = new Float32Array(n).fill(1e12), px = Float32Array.from(sx), pz = Float32Array.from(sz);
-  const offer = (o, cx, cz, s) => { if (s < 0) return; const dx = px[s] - cx, dz = pz[s] - cz, d = dx * dx + dz * dz; if (d < d2[o]) { d2[o] = d; near[o] = s; } };
-  for (let s = 0; s < px.length; s++) {
-    const i = Math.floor((px[s] - x0) / cell), j = Math.floor((pz[s] - z0) / cell);
-    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) if (i + di >= 0 && i + di < cols && j + dj >= 0 && j + dj < rows) offer((j + dj) * cols + i + di, X(i + di), Z(j + dj), s);
-  }
-  if (px.length) {
-    for (let j = 0; j < rows; j++) {
-      const cz = Z(j);
-      for (let i = 0, o = j * cols; i < cols; i++, o++) { const cx = x0 + (i + .5) * cell; if (i) offer(o, cx, cz, near[o - 1]); if (j) { offer(o, cx, cz, near[o - cols]); if (i) offer(o, cx, cz, near[o - cols - 1]); if (i + 1 < cols) offer(o, cx, cz, near[o - cols + 1]); } }
-      for (let i = cols - 2, o = j * cols + cols - 2; i >= 0; i--, o--) offer(o, x0 + (i + .5) * cell, cz, near[o + 1]);
-    }
-    for (let j = rows - 1; j >= 0; j--) {
-      const cz = Z(j);
-      for (let i = cols - 1, o = j * cols + cols - 1; i >= 0; i--, o--) { const cx = x0 + (i + .5) * cell; if (i + 1 < cols) offer(o, cx, cz, near[o + 1]); if (j + 1 < rows) { offer(o, cx, cz, near[o + cols]); if (i + 1 < cols) offer(o, cx, cz, near[o + cols + 1]); if (i) offer(o, cx, cz, near[o + cols - 1]); } }
-      for (let i = 1, o = j * cols + 1; i < cols; i++, o++) offer(o, x0 + (i + .5) * cell, cz, near[o - 1]);
-    }
-  }
+  // 3. Distance to the nearest shore point. A grid that is a window on a wider place (`grid.window`) also
+  //    hears of shores just outside it, so that it agrees with the charts round it.
+  const {near, d2} = nearest(grid, Float32Array.from(sx), Float32Array.from(sz), grid.window ? reach : 0, grid.place ? 1000 : 0);
   const shore = new Float32Array(n), surf = new Float32Array(n);
   for (let o = 0; o < n; o++) { const d = near[o] < 0 ? 1e3 : Math.sqrt(d2[o]); shore[o] = cover[o] ? -d : d; surf[o] = near[o] < 0 ? 0 : ss[near[o]]; }
 
   // 4. Depth: deep unless a shoal says otherwise, shelving up to every beach and stone slope.
   const depth = new Float32Array(n).fill(DEEP), reef = new Float32Array(n);
+  // the distance from every cell to a path, worked out once for all the bands that follow it, as far as the widest of them reaches
+  const widest = new Map(), along = new Map(), pathDistance = path => { if (!along.has(path)) along.set(path, beside(grid, path, widest.get(path))); return along.get(path); };
+  for (const s of [...shoals, ...channels]) if (s.path) widest.set(s.path, Math.max(widest.get(s.path) || 0, s.width * .75));
   for (const s of shoals) {
+    if (s.path && s.x == null) { const q = boundsOf(s.path); s.x = (q[0] + q[2]) / 2; s.z = (q[1] + q[3]) / 2; s.rx = (q[2] - q[0]) / 2 + s.width / 2; s.rz = (q[3] - q[1]) / 2 + s.width / 2; }
     const wobble = random(`shoal/${s.x}/${s.z}/${s.rx}`), ph = [wobble() * 7, wobble() * 7, wobble() * 7];
     const i0 = Math.max(0, Math.floor((s.x - s.rx * 1.3 - x0) / cell)), i1 = Math.min(cols - 1, Math.ceil((s.x + s.rx * 1.3 - x0) / cell));
     const j0 = Math.max(0, Math.floor((s.z - s.rz * 1.3 - z0) / cell)), j1 = Math.min(rows - 1, Math.ceil((s.z + s.rz * 1.3 - z0) / cell));
+    if (i0 > i1 || j0 > j1) continue;
+    const lay = (o, rho) => {
+      const w = smooth(1.18, .72, rho);
+      if (w <= 0) return;
+      depth[o] = Math.min(depth[o], s.depth * (DEEP / s.depth) ** (1 - w));        // the slope steepens as it falls away
+      if (s.reef) reef[o] = Math.max(reef[o], smooth(.25, .8, w));
+    };
+    if (s.path) {
+      // a reef drawn as a band along a path is charted like any other shoal, by its distance from the path
+      const from = pathDistance(s.path), half = s.width / 2, far = half * 1.4, fine = cell < 14 ? .03 : 0;      // a wobble shorter than the cells would only be noise
+      for (let j = j0; j <= j1; j++) for (let i = i0, o = j * cols + i0; i <= i1; i++, o++) {
+        if (from[o] > far) continue;
+        const x = x0 + (i + .5) * cell, z = z0 + (j + .5) * cell;
+        lay(o, from[o] / half * (1 + .08 * Math.sin(x / 131 + z / 57 + ph[0]) + .06 * Math.sin(x / 47 - z / 89 + ph[1]) + .04 * Math.sin((x + z) / 23 + ph[2]) + fine * Math.sin(x / 11 - z / 17)));       // a reef edge is never a ruled line
+      }
+      continue;
+    }
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const dx = (X(i) - s.x) / s.rx, dz = (Z(j) - s.z) / s.rz;
       let rho;
-      if (s.path) {
-        const x = X(i), z = Z(j);
-        let best = Infinity;
-        for (let k = 0; k + 1 < s.path.length; k++) { const [ax, az] = s.path[k], [bx, bz] = s.path[k + 1], ux = bx - ax, uz = bz - az, t = unit(((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1)); best = Math.min(best, Math.hypot(x - ax - t * ux, z - az - t * uz)); }
-        rho = best / (s.width / 2);
-        if (rho > 1.4) continue;
-        rho *= 1 + .08 * Math.sin(x / 131 + z / 57 + ph[0]) + .06 * Math.sin(x / 47 - z / 89 + ph[1]) + .04 * Math.sin((x + z) / 23 + ph[2]) + .03 * Math.sin(x / 11 - z / 17);       // a reef edge is never a ruled line
-      } else if (s.square) { const qx = Math.abs(dx), qz = Math.abs(dz), edge = Math.min(s.rx, s.rz) * .35;       // a shelf: a rectangle with soft ends
+      if (s.square) { const qx = Math.abs(dx), qz = Math.abs(dz), edge = Math.min(s.rx, s.rz) * .35;       // a shelf: a rectangle with soft ends
         rho = 1 + (Math.hypot(Math.max(0, (qx - 1) * s.rx + edge), Math.max(0, (qz - 1) * s.rz + edge)) + Math.min(0, Math.max((qx - 1) * s.rx + edge, (qz - 1) * s.rz + edge)) - edge) / (Math.min(s.rx, s.rz) * .8);
       } else {
         rho = Math.hypot(dx, dz);
@@ -218,10 +271,39 @@ export function chartOf({lands = [], shoals = [], plumes = []}, extent, wind, sw
         // an irregular edge; the middle of the shoal does not need it
         if (rho > .6) { const a = Math.atan2(dz, dx); rho *= 1 + .07 * Math.sin(3 * a + ph[0]) + .05 * Math.sin(5 * a + ph[1]) + .03 * Math.sin(9 * a + ph[2]); }
       }
-      const w = smooth(1.18, .72, rho), o = j * cols + i;
-      if (w <= 0) continue;
-      depth[o] = Math.min(depth[o], s.depth * (DEEP / s.depth) ** (1 - w));        // the slope steepens as it falls away
-      if (s.reef) reef[o] = Math.max(reef[o], smooth(.25, .8, w));
+      lay(j * cols + i, rho);
+    }
+  }
+  // A lagoon: everything inside an outline, its floor rolling a little, shoaling over an apron of sand to the
+  // reef that rings it. The reef itself is a band along `rim`; where the rim is broken the apron is too.
+  for (const lagoon of lagoons) {
+    lagoon.bounds ??= boundsOf(lagoon.outline);
+    const q = lagoon.bounds;
+    if (q[2] < x0 || q[0] > x1 || q[3] < z0 || q[1] > z1) continue;
+    const within = new Uint8Array(n), from = lagoon.rim ? roughlyBeside(grid, lagoon.rim) : null, {apron} = lagoon;
+    fill(grid, lagoon.outline, q, within);
+    // the floor rolls: 1 + .14 sin(x / 1900 + 1.3) sin(z / 1400 + .4) + .08 sin((x - z) / 640 + 2.1) + .05 sin((x + 2z) / 310),
+    // from the sines and cosines of each column and row
+    const col = Float64Array.from({length: cols * 5}, (_, k) => { const x = X(Math.floor(k / 5)); return [Math.sin(x / 1900 + 1.3), Math.sin(x / 640 + 2.1), Math.cos(x / 640 + 2.1), Math.sin(x / 310), Math.cos(x / 310)][k % 5]; });
+    for (let j = 0, o = 0; j < rows; j++) {
+      const z = Z(j), a = .14 * Math.sin(z / 1400 + .4), sb = Math.sin(z / 640), cb = Math.cos(z / 640), sc = Math.sin(z / 155), cc = Math.cos(z / 155);
+      for (let i = 0, k = 0; i < cols; i++, o++, k += 5) {
+        if (!within[o]) continue;
+        const floor = lagoon.depth * (1 + a * col[k] + .08 * (col[k + 1] * cb - col[k + 2] * sb) + .05 * (col[k + 3] * cc + col[k + 4] * sc));
+        let d = floor;
+        if (from && from[o] < apron.width) { const rise = 1 - smooth(0, apron.width, from[o]); d = floor - (floor - apron.depth) * rise * Math.sqrt(rise); }
+        if (d < depth[o]) depth[o] = d;
+        if (lagoon.reef) reef[o] = 1;
+      }
+    }
+  }
+  // A channel is cut through whatever shoals it crosses: it can only deepen.
+  for (const ch of channels) {
+    const from = pathDistance(ch.path), half = ch.width / 2;
+    for (let o = 0; o < n; o++) {
+      if (from[o] > half * 1.3) continue;
+      const w = smooth(1.3, .55, from[o] / half);
+      if (depth[o] < ch.depth) depth[o] += (ch.depth - depth[o]) * w;
     }
   }
   for (let o = 0; o < n; o++) {
@@ -235,71 +317,219 @@ export function chartOf({lands = [], shoals = [], plumes = []}, extent, wind, sw
     for (let i = 0; i < cols; i++) { let sum = 0, count = 0; for (let j = -r; j < rows; j++) { if (j + r < rows) { sum += tmp[(j + r) * cols + i]; count++; } if (j - r - 1 >= 0) { sum -= tmp[(j - r - 1) * cols + i]; count--; } if (j >= 0) out[j * cols + i] = sum / count; } }
     return out;
   };
-  const soft = blur(surf, 3), softReef = blur(reef, 2), bedDepth = blur(depth, 1);
+  // (cells tens of metres across are soft enough as they are: softened again, a reef flat would lose half its width)
+  const soft = blur(surf, grid.coarse ? 1 : 3), softReef = blur(reef, grid.coarse ? 1 : 2), bedDepth = grid.coarse ? depth : blur(depth, 1);
 
-  // 5. Exposure. Waves arrive from a spread of bearings about the wind and about the swell; land and drying
-  //    reef stop them. Wind sea grows again with fetch behind an obstacle; swell does not.
-  const f = 7, lc = Math.ceil(cols / f), lr = Math.ceil(rows / f), block = new Uint8Array(lc * lr);
-  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) if (depth[j * cols + i] < 1.1) block[Math.floor(j / f) * lc + Math.floor(i / f)] = 1;
-  const step = cell * f, exposure = (from, reach, regrow) => {
-    const out = new Float32Array(lc * lr), rays = [-60, -40, -20, 0, 20, 40, 60].map(off => { const a = (from + off) * RAD; return [Math.sin(a), -Math.cos(a), Math.cos(off * RAD * 1.2) ** 2]; });
-    const total = rays.reduce((s, r) => s + r[2], 0), most = Math.ceil(reach / step);
-    for (let j = 0; j < lr; j++) for (let i = 0; i < lc; i++) {
-      if (block[j * lc + i]) continue;
-      let e = 0;
-      for (const [dx, dz, w] of rays) {
-        let hit = 0;
-        for (let k = 1; k <= most; k++) { const p = (i + dx * k + .5) | 0, q = (j + dz * k + .5) | 0; if (i + dx * k < -.5 || j + dz * k < -.5) break; if (p < 0 || q < 0 || p >= lc || q >= lr) break; if (block[q * lc + p]) { hit = k; break; } }
-        e += w * (hit ? regrow ? smooth(0, regrow, hit * step) : 0 : 1);
-      }
-      out[j * lc + i] = e / total;
-    }
-    // soften, then carry up to the chart's own cells
-    const pass = src => { const dst = new Float32Array(lc * lr);
-      for (let j = 0; j < lr; j++) for (let i = 0; i < lc; i++) { let sum = 0, c = 0; for (let q = Math.max(0, j - 1); q <= Math.min(lr - 1, j + 1); q++) for (let p = Math.max(0, i - 1); p <= Math.min(lc - 1, i + 1); p++) { sum += src[q * lc + p]; c++; } dst[j * lc + i] = sum / c; }
-      return dst; };
-    const low = pass(pass(out)), fine = new Float32Array(n);
-    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
-      const u = Math.max(0, Math.min(lc - 1.001, (i + .5) / f - .5)), v = Math.max(0, Math.min(lr - 1.001, (j + .5) / f - .5)), p = Math.floor(u), q = Math.floor(v), a = u - p, c = v - q;
-      const at = (pp, qq) => low[Math.min(lr - 1, qq) * lc + Math.min(lc - 1, pp)];
-      fine[j * cols + i] = (1 - c) * ((1 - a) * at(p, q) + a * at(p + 1, q)) + c * ((1 - a) * at(p, q + 1) + a * at(p + 1, q + 1));
-    }
-    return fine;
-  };
-  const toWind = exposure(wind.from, 3000, 1100), toSwell = exposure(swell.from, 5000, 0);
-
-  // 6. Sediment in the water: each plume streaks away from its source, widening and thinning.
+  // 5. Sediment in the water: each plume streaks away from its source, widening and thinning.
   const turbid = new Float32Array(n);
   for (const p of plumes) {
-    const a = p.heading * RAD, ux = Math.sin(a), uz = -Math.cos(a), wob = random(`plume/${p.x}/${p.z}`), ph = [wob() * 7, wob() * 7], reach = p.length * 1.1;
-    const i0 = Math.max(0, Math.floor((p.x - reach - x0) / cell)), i1 = Math.min(cols - 1, Math.ceil((p.x + reach - x0) / cell));
-    const j0 = Math.max(0, Math.floor((p.z - reach - z0) / cell)), j1 = Math.min(rows - 1, Math.ceil((p.z + reach - z0) / cell));
+    const a = p.heading * RAD, ux = Math.sin(a), uz = -Math.cos(a), wob = random(`plume/${p.x}/${p.z}`), ph = [wob() * 7, wob() * 7], far = p.length * 1.1;
+    const i0 = Math.max(0, Math.floor((p.x - far - x0) / cell)), i1 = Math.min(cols - 1, Math.ceil((p.x + far - x0) / cell));
+    const j0 = Math.max(0, Math.floor((p.z - far - z0) / cell)), j1 = Math.min(rows - 1, Math.ceil((p.z + far - z0) / cell));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const dx = X(i) - p.x, dz = Z(j) - p.z, s = dx * ux + dz * uz, across = -dx * uz + dz * ux;
-      if (s < -p.width * 2 || s > reach) continue;
+      if (s < -p.width * 2 || s > far) continue;
       const sigma = p.width * (.55 + .9 * Math.max(0, s) / p.length) + Math.max(0, s) * .1;
       const bend = p.width * (.5 * Math.sin(s / p.length * 5 + ph[0]) + .28 * Math.sin(s / p.length * 11 + ph[1])) * smooth(0, .3, s / p.length);
       const c = p.strength * smooth(-p.width * 1.6, p.width * .4, s) * (1 - smooth(.5, 1, s / p.length)) * Math.exp(-(((across - bend) / sigma) ** 2)) * Math.sqrt(p.width * .55 / sigma + .25);
       if (c > turbid[j * cols + i]) turbid[j * cols + i] = c;
     }
   }
-
-  const half = new Uint16Array(n * 4), bedData = new Uint8Array(n * 4), toHalf = THREE.DataUtils.toHalfFloat;
-  for (let o = 0; o < n; o++) {
-    half[o * 4] = toHalf(Math.max(-400, Math.min(1000, shore[o]))); half[o * 4 + 1] = toHalf(bedDepth[o]); half[o * 4 + 2] = toHalf(toWind[o]); half[o * 4 + 3] = toHalf(toSwell[o]);
-    bedData[o * 4] = Math.round(255 * unit(turbid[o])); bedData[o * 4 + 1] = Math.round(255 * unit(softReef[o])); bedData[o * 4 + 2] = Math.round(255 * unit(soft[o])); bedData[o * 4 + 3] = 255;
-  }
-  const chart = new THREE.DataTexture(half, cols, rows, THREE.RGBAFormat, THREE.HalfFloatType), bed = new THREE.DataTexture(bedData, cols, rows, THREE.RGBAFormat);
-  for (const t of [chart, bed]) { t.magFilter = t.minFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; }
-  // the same chart for callers that work in metres (the ground shader's CPU side, the tests)
-  const at = (x, z) => {
-    const i = Math.max(0, Math.min(cols - 1, Math.floor((x - x0) / cell))), j = Math.max(0, Math.min(rows - 1, Math.floor((z - z0) / cell))), o = j * cols + i;
-    const out = x < b[0] || x > b[2] || z < b[1] || z > b[3];
-    return out ? {shore: 1e3, depth: DEEP, wind: 1, swell: 1, surf: 0, reef: 0, turbid: 0}
-      : {shore: shore[o], depth: bedDepth[o], wind: toWind[o], swell: toSwell[o], surf: soft[o], reef: softReef[o], turbid: turbid[o]};
-  };
-  return {chart, bed, box: [x0, z0, cols * cell, rows * cell], cols, rows, cell, at, swellFrom: swell.from};
+  return {shore, depth: bedDepth, rawDepth: depth, surf: soft, reef: softReef, turbid};
 }
+
+// Exposure. Waves arrive from a spread of bearings about the wind and about the swell; land and drying
+// reef stop them. Wind sea grows again with fetch behind an obstacle; swell does not. Worked out on blocks
+// of `f` cells, softened, and carried back to the grid's own. `crisp` softens open water with open water only,
+// so that the sea outside a reef a block wide is as open at the reef's edge as it is a kilometre off. `shadow`
+// is how far behind an obstacle its lee is still out of the swell: a whole lagoon, behind an atoll's rim.
+function exposureOn(grid, depth, wind, swell, f = 7, crisp = false, shadow = 5000) {
+  const {cell, cols, rows} = grid, n = cols * rows;
+  const lc = Math.ceil(cols / f), lr = Math.ceil(rows / f), block = new Uint8Array(lc * lr);
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) if (depth[j * cols + i] < 1.1) block[Math.floor(j / f) * lc + Math.floor(i / f)] = 1;
+  // how far each block is from the nearest thing that stops a wave, a little under-told, so that a ray can
+  // stride over open water and still meet the same obstacle at the same step
+  const clear = new Float32Array(lc * lr).fill(1e6);
+  for (let o = 0; o < clear.length; o++) if (block[o]) clear[o] = 0;
+  for (let j = 0; j < lr; j++) for (let i = 0, o = j * lc; i < lc; i++, o++) { let d = clear[o]; if (i && clear[o - 1] + 1 < d) d = clear[o - 1] + 1; if (j) { if (clear[o - lc] + 1 < d) d = clear[o - lc] + 1; if (i && clear[o - lc - 1] + 1.4143 < d) d = clear[o - lc - 1] + 1.4143; if (i + 1 < lc && clear[o - lc + 1] + 1.4143 < d) d = clear[o - lc + 1] + 1.4143; } clear[o] = d; }
+  for (let j = lr - 1; j >= 0; j--) for (let i = lc - 1, o = j * lc + lc - 1; i >= 0; i--, o--) { let d = clear[o]; if (i + 1 < lc && clear[o + 1] + 1 < d) d = clear[o + 1] + 1; if (j + 1 < lr) { if (clear[o + lc] + 1 < d) d = clear[o + lc] + 1; if (i + 1 < lc && clear[o + lc + 1] + 1.4143 < d) d = clear[o + lc + 1] + 1.4143; if (i && clear[o + lc - 1] + 1.4143 < d) d = clear[o + lc - 1] + 1.4143; } clear[o] = d; }
+  const step = cell * f, exposure = (from, reach, regrow) => {
+    const out = new Float32Array(lc * lr), rays = Float64Array.from([-60, -40, -20, 0, 20, 40, 60].flatMap(off => { const a = (from + off) * RAD; return [Math.sin(a), -Math.cos(a), Math.cos(off * RAD * 1.2) ** 2]; }));
+    let total = 0;
+    for (let r = 2; r < rays.length; r += 3) total += rays[r];
+    const most = Math.ceil(reach / step);
+    for (let j = 0; j < lr; j++) for (let i = 0; i < lc; i++) {
+      if (block[j * lc + i]) continue;
+      let e = 0;
+      for (let r = 0; r < rays.length; r += 3) {
+        const dx = rays[r], dz = rays[r + 1], w = rays[r + 2];
+        let hit = 0;
+        for (let k = 1; k <= most;) { const p = (i + dx * k + .5) | 0, q = (j + dz * k + .5) | 0; if (i + dx * k < -.5 || j + dz * k < -.5) break; if (p < 0 || q < 0 || p >= lc || q >= lr) break; if (block[q * lc + p]) { hit = k; break; }
+          const free = clear[q * lc + p] * .92 - 1.5; k += free > 1 ? free | 0 : 1; }
+        e += w * (hit ? regrow ? smooth(0, regrow, hit * step) : 0 : 1);
+      }
+      out[j * lc + i] = e / total;
+    }
+    // soften, then carry up to the chart's own cells
+    const pass = src => { const dst = new Float32Array(lc * lr);
+      for (let j = 0; j < lr; j++) for (let i = 0; i < lc; i++) {
+        if (crisp && block[j * lc + i]) continue;
+        let sum = 0, c = 0;
+        for (let q = Math.max(0, j - 1); q <= Math.min(lr - 1, j + 1); q++) for (let p = Math.max(0, i - 1); p <= Math.min(lc - 1, i + 1); p++) { if (crisp && block[q * lc + p]) continue; sum += src[q * lc + p]; c++; }
+        dst[j * lc + i] = sum / c;
+      }
+      return dst; };
+    const low = crisp ? pass(out) : pass(pass(out)), fine = new Float32Array(n);
+    for (let j = 0, o = 0; j < rows; j++) {
+      const v = Math.max(0, Math.min(lr - 1.001, (j + .5) / f - .5)), q = Math.floor(v), c = v - q, r0 = q * lc, r1 = Math.min(lr - 1, q + 1) * lc;
+      for (let i = 0; i < cols; i++, o++) {
+        const u = Math.max(0, Math.min(lc - 1.001, (i + .5) / f - .5)), p = Math.floor(u), a = u - p, p1 = Math.min(lc - 1, p + 1);
+        fine[o] = (1 - c) * ((1 - a) * low[r0 + p] + a * low[r0 + p1]) + c * ((1 - a) * low[r1 + p] + a * low[r1 + p1]);
+      }
+    }
+    return fine;
+  };
+  return {wind: exposure(wind.from, 3000, 1100), swell: exposure(swell.from, shadow, 0)};
+}
+// The fields of a chart as the two textures the sea reads: distance to the shore, depth and the two exposures
+// in one; sediment, reef and the nature of the shore in the other. Several grids of one size are laid side by
+// side in the same pair (`slots`): the finer windows a chart of a whole place carries for its sites.
+function written(fields, grid, slot = 0, slots = 1, into = null) {
+  const {cols, rows} = grid, n = cols * rows, wide = cols * slots, toHalf = THREE.DataUtils.toHalfFloat;
+  const half = into?.half ?? new Uint16Array(wide * rows * 4), bedData = into?.bedData ?? new Uint8Array(wide * rows * 4);
+  for (let j = 0, o = 0; j < rows; j++) for (let i = 0; i < cols; i++, o++) {
+    const k = (j * wide + slot * cols + i) * 4;
+    half[k] = toHalf(Math.max(-400, Math.min(1000, fields.shore[o]))); half[k + 1] = toHalf(fields.depth[o]); half[k + 2] = toHalf(fields.wind[o]); half[k + 3] = toHalf(fields.swell[o]);
+    bedData[k] = Math.round(255 * unit(fields.turbid[o])); bedData[k + 1] = Math.round(255 * unit(fields.reef[o])); bedData[k + 2] = Math.round(255 * unit(fields.surf[o])); bedData[k + 3] = 255;
+  }
+  return {half, bedData, wide, rows};
+}
+function textured({half, bedData, wide, rows}) {
+  const chart = new THREE.DataTexture(half, wide, rows, THREE.RGBAFormat, THREE.HalfFloatType), bed = new THREE.DataTexture(bedData, wide, rows, THREE.RGBAFormat);
+  for (const t of [chart, bed]) { t.magFilter = t.minFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; }
+  return {chart, bed};
+}
+// What a chart says at a point in metres, for callers that do not draw (the ground, the tests).
+const reading = (grid, f, x, z) => {
+  const i = Math.max(0, Math.min(grid.cols - 1, Math.floor((x - grid.x0) / grid.cell))), j = Math.max(0, Math.min(grid.rows - 1, Math.floor((z - grid.z0) / grid.cell))), o = j * grid.cols + i;
+  return {shore: f.shore[o], depth: f.depth[o], wind: f.wind[o], swell: f.swell[o], surf: f.surf[o], reef: f.reef[o], turbid: f.turbid[o]};
+};
+const holds = (grid, x, z) => x >= grid.x0 && z >= grid.z0 && x <= grid.x0 + grid.cols * grid.cell && z <= grid.z0 + grid.rows * grid.cell;
+function openChart() {
+  const {chart, bed} = openTextures();
+  return {chart, bed, box: [-1e7, -1e7, 2e7, 2e7], cols: 1, rows: 1, cell: 2e7, at: () => ({...OPEN}), level: 0};
+}
+
+// Draws the chart for a scene from its lands ({points, surf}), shoals and plumes. `surf` is how far a
+// shoreline lets the sea break on it: 1 on a beach, about half on armour stone, 0 on a wall.
+// Returns textures for the shader and the same fields for anyone who asks in metres.
+// `whole` charts everything the scene declared at the cell size its frame would have had, so that a reef or a
+// runway that runs out of the frame still has its shallows and its surf when the picture is wider than the site.
+export function chartOf({lands = [], shoals = [], lagoons = [], channels = [], plumes = []}, extent, wind, swell, {whole = false} = {}) {
+  const open = () => ({...openChart(), swellFrom: swell.from});
+  if (!lands.length && !shoals.length && !plumes.length && !lagoons.length) return open();
+  // the charted box: everything the scene declared, with room for the sea to settle, inside twice the frame
+  let b = [Infinity, Infinity, -Infinity, -Infinity];
+  const grow = (x0, z0, x1, z1) => { b = [Math.min(b[0], x0), Math.min(b[1], z0), Math.max(b[2], x1), Math.max(b[3], z1)]; };
+  for (const l of lands) { l.bounds = boundsOf(l.points); grow(...l.bounds); }
+  for (const s of shoals) {
+    if (s.path) { const q = boundsOf(s.path); s.x = (q[0] + q[2]) / 2; s.z = (q[1] + q[3]) / 2; s.rx = (q[2] - q[0]) / 2 + s.width / 2; s.rz = (q[3] - q[1]) / 2 + s.width / 2; }
+    grow(s.x - s.rx * 1.3, s.z - s.rz * 1.3, s.x + s.rx * 1.3, s.z + s.rz * 1.3);
+  }
+  for (const l of lagoons) grow(...boundsOf(l.outline));
+  for (const p of plumes) grow(p.x - p.length, p.z - p.length, p.x + p.length, p.z + p.length);
+  const pad = 80 + extent * .08, limit = whole ? extent * 4 : extent * 1.05;
+  b = [Math.max(-limit, b[0] - pad), Math.max(-limit, b[1] - pad), Math.min(limit, b[2] + pad), Math.min(limit, b[3] + pad)];
+  const [x0, z0] = b, width = b[2] - b[0], height = b[3] - b[1];
+  if (!(width > 0 && height > 0)) return open();
+  const cell = Math.max(Math.min(Math.max(width, height), whole ? extent * 2.1 : Infinity) / 448, Math.max(width, height) / 1024), cols = Math.max(2, Math.ceil(width / cell)), rows = Math.max(2, Math.ceil(height / cell));
+  const grid = {x0, z0, cell, cols, rows}, fields = fieldsOn(grid, {lands, shoals, lagoons, channels, plumes});
+  Object.assign(fields, exposureOn(grid, fields.rawDepth, wind, swell));
+  const {chart, bed} = textured(written(fields, grid));
+  const at = (x, z) => x < b[0] || x > b[2] || z < b[1] || z > b[3] ? {...OPEN} : reading(grid, fields, x, z);
+  return {chart, bed, box: [x0, z0, cols * cell, rows * cell], cols, rows, cell, at, swellFrom: swell.from, level: 0};
+}
+
+// ---------------------------------------------------------------------------------------------------
+// A place that more than one scene stands in is charted once, whichever scene asks, so that every scene shows
+// the same water. A whole atoll is far too wide to chart at the cell a site needs, so the chart of a place is
+// in two sizes: one grid over all of it at a cell of some tens of metres, and a window over each site
+// (`place.sites`: {name: {x, z, extent}}) at the cell a scene's own chart has. Everything is in the place's
+// own metres. `records` are what its layout noted.
+const WHOLE = 544, WINDOW = 320, REACH = .72;        // cells across the whole place and across a site's window; a window's half-width in site frames
+const placeCharts = new Map();
+function windowOf(site) { const half = site.extent * REACH, cell = half * 2 / WINDOW; return {x0: site.x - half, z0: site.z - half, cell, cols: WINDOW, rows: WINDOW, window: true, place: true}; }
+function placeChart(place, records) {
+  if (placeCharts.has(place.name)) return placeCharts.get(place.name);
+  const {wind, swell} = place.sea;
+  let b = [Infinity, Infinity, -Infinity, -Infinity];
+  const grow = q => { b = [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])]; };
+  for (const l of records.lands) grow(boundsOf(l.points));
+  for (const s of records.shoals) grow(s.path ? boundsOf(s.path).map((v, i) => v + (i < 2 ? -s.width : s.width)) : [s.x - s.rx * 1.3, s.z - s.rz * 1.3, s.x + s.rx * 1.3, s.z + s.rz * 1.3]);
+  for (const l of records.lagoons) grow(boundsOf(l.outline));
+  for (const s of Object.values(place.sites)) { const w = windowOf(s); grow([w.x0, w.z0, w.x0 + w.cols * w.cell, w.z0 + w.rows * w.cell]); }
+  const pad = 700, width = b[2] - b[0] + 2 * pad, height = b[3] - b[1] + 2 * pad, cell = Math.max(width, height) / WHOLE;
+  const grid = {x0: b[0] - pad, z0: b[1] - pad, cell, cols: Math.ceil(width / cell), rows: Math.ceil(height / cell), place: true, coarse: true};
+  const fields = fieldsOn(grid, records);
+  Object.assign(fields, exposureOn(grid, fields.rawDepth, wind, swell, 2, true, Math.hypot(width, height)));
+  const made = {place, records, grid, fields, ...textured(written(fields, grid)), windows: {}, names: Object.keys(place.sites)};
+  // the windows, side by side in one pair of textures
+  let sheet = null;
+  made.names.forEach((name, slot) => {
+    const w = windowOf(place.sites[name]), f = windowFields(made, w, records);
+    made.windows[name] = {grid: w, fields: f, slot};
+    sheet = written(f, w, slot, made.names.length, sheet);
+  });
+  made.sheet = sheet; made.inset = textured(sheet);
+  placeCharts.set(place.name, made);
+  return made;
+}
+// A window's fields: what the records make of its own cells, and the exposure the whole place's chart has
+// there (the reef that shelters a site may lie far outside its window).
+function windowFields(made, grid, records) {
+  const f = fieldsOn(grid, records), n = grid.cols * grid.rows, wind = new Float32Array(n), swell = new Float32Array(n), big = made.grid, fw = made.fields.wind, fs = made.fields.swell;
+  for (let j = 0, o = 0; j < grid.rows; j++) {
+    const v = Math.max(0, Math.min(big.rows - 1.001, (grid.z0 + (j + .5) * grid.cell - big.z0) / big.cell - .5)), q = Math.floor(v), c = v - q;
+    for (let i = 0; i < grid.cols; i++, o++) {
+      const u = Math.max(0, Math.min(big.cols - 1.001, (grid.x0 + (i + .5) * grid.cell - big.x0) / big.cell - .5)), p = Math.floor(u), a = u - p, at = q * big.cols + p;
+      wind[o] = (1 - c) * ((1 - a) * fw[at] + a * fw[at + 1]) + c * ((1 - a) * fw[at + big.cols] + a * fw[at + big.cols + 1]);
+      swell[o] = (1 - c) * ((1 - a) * fs[at] + a * fs[at + 1]) + c * ((1 - a) * fs[at + big.cols] + a * fs[at + big.cols + 1]);
+    }
+  }
+  return Object.assign(f, {wind, swell});
+}
+const boxOf = (grid, ox = 0, oz = 0) => [grid.x0 - ox, grid.z0 - oz, grid.cols * grid.cell, grid.rows * grid.cell];
+// The chart a scene standing at `siteName` gives the sea. `own` are the scene's own records, already in the
+// place's metres. A scene that draws the place carries the whole of it, with its own site's window redrawn if
+// it has added anything to the water there. A scene built `shared` leaves the place to the scene that draws
+// it and charts only its own window, and that only if it has something of its own in the water.
+function standingChart(place, records, siteName, own, shared) {
+  const made = placeChart(place, records), site = place.sites[siteName], here = made.windows[siteName], added = own.lands.length + own.shoals.length + own.plumes.length > 0;
+  const mine = added ? windowFields(made, here.grid, {lands: [...records.lands, ...own.lands], shoals: [...records.shoals, ...own.shoals], lagoons: records.lagoons, channels: records.channels, plumes: own.plumes}) : here.fields;
+  const read = (x, z) => {
+    const px = x + site.x, pz = z + site.z;
+    if (holds(here.grid, px, pz)) return reading(here.grid, mine, px, pz);
+    if (!shared) for (const name of made.names) { const w = made.windows[name]; if (w !== here && holds(w.grid, px, pz)) return reading(w.grid, w.fields, px, pz); }
+    return !shared && holds(made.grid, px, pz) ? reading(made.grid, made.fields, px, pz) : {...OPEN};
+  };
+  if (shared) {
+    if (!added) return {...openChart(), swellFrom: place.sea.swell.from};
+    const {chart, bed} = textured(written(mine, here.grid));
+    return {chart, bed, box: boxOf(here.grid, site.x, site.z), cols: WINDOW, rows: WINDOW, cell: here.grid.cell, at: read, swellFrom: place.sea.swell.from, level: 1, own: [chart, bed]};
+  }
+  // each scene has its own handle on the place's textures (they are drawn once and shared), so that each can say where its own windows are
+  const chart = made.chart.clone(), bed = made.bed.clone();
+  let inset = made.inset, owned = [chart, bed];
+  if (added) {
+    inset = textured(written(mine, here.grid, here.slot, made.names.length, {half: made.sheet.half.slice(), bedData: made.sheet.bedData.slice(), wide: made.sheet.wide, rows: made.sheet.rows}));
+    owned.push(inset.chart, inset.bed);
+  }
+  chart.needsUpdate = bed.needsUpdate = true;
+  return {chart, bed, box: boxOf(made.grid, site.x, site.z), cols: made.grid.cols, rows: made.grid.rows, cell: made.grid.cell, at: read, swellFrom: place.sea.swell.from, level: 0, own: owned,
+    inset: {chart: inset.chart, bed: inset.bed, boxes: made.names.map(name => boxOf(made.windows[name].grid, site.x, site.z)), guard: .5 / WINDOW}};
+}
+// What the sea's shader needs to find a chart's windows rides on the chart's own texture.
+const tagged = c => { c.chart.userData.wf = {box: c.box, level: c.level || 0, inset: c.inset || null}; return c; };
 
 // ---------------------------------------------------------------------------------------------------
 // The coast of the map, for the sea and the land of the continuous world (world-ground.js fills the uniforms).
@@ -338,33 +568,71 @@ const TRAINS = [[0, 1, .45], [.21, .78, .3], [-.16, 1.31, .3], [-.38, .57, .2]];
 const seaPars = /* glsl */`
 uniform float wfSensor;
 uniform vec3 wfEye, wfDeep;
-uniform sampler2D wfWaves, wfGrainMap, wfChart, wfBed;
-uniform vec4 wfChartBox, wfWind, wfAxis[4], wfTrain[4];
+uniform sampler2D wfWaves, wfGrainMap, wfChart, wfBed, wfInset, wfInsetBed;
+uniform vec4 wfChartBox, wfInsetBox[2], wfWind, wfAxis[4], wfTrain[4];
 uniform vec2 wfShift[4], wfGust, wfTone, wfSwellFrom;
+uniform float wfInsetGuard;
 varying vec3 wfWorld;
 vec4 wfGrain(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return texture2D(wfGrainMap, (i + f + .5) / 256.); }
+// One chart laid over what is known of the water so far: its own grid, and over that the finer windows it
+// carries for the sites that stand in it (side by side in one texture). Each fades in over its last few cells.
+void wfLay(sampler2D chartMap, sampler2D bedMap, vec4 box, sampler2D insetMap, sampler2D insetBedMap, vec4 insetBox[2], float use, vec2 wp, inout vec4 chart, inout vec4 bed, inout float charted) {
+  vec2 uv = (wp - box.xy) / box.zw, e = abs(uv - .5) * 2.;
+  float w = (1. - smoothstep(.93, 1., max(e.x, e.y))) * use;
+  if (w <= 0.) return;
+  uv = clamp(uv, 0., 1.);
+  vec4 c = texture2D(chartMap, uv), b = texture2D(bedMap, uv);
+  for (int i = 0; i < 2; i++) {
+    if (insetBox[i].z <= 0.) continue;
+    vec2 iv = (wp - insetBox[i].xy) / insetBox[i].zw, ie = abs(iv - .5) * 2.;
+    float k = 1. - smoothstep(.9, 1., max(ie.x, ie.y));
+    if (k <= 0.) continue;
+    vec2 at = vec2((float(i) + clamp(iv.x, wfInsetGuard, 1. - wfInsetGuard)) * .5, clamp(iv.y, 0., 1.));
+    c = mix(c, texture2D(insetMap, at), k); b = mix(b, texture2D(insetBedMap, at), k);
+  }
+  chart = mix(chart, c, w); bed = mix(bed, b, w); charted = max(charted, w);
+}
+`;
+// How open the water at another point is to wind and to swell. The charts' own grids answer: a window carries
+// the same exposure as the chart it is a window on.
+const seaReach = world => /* glsl */`
+vec2 wfOpenAt(vec2 p) {
+  vec2 e = vec2(1.);
+  ${world ? `vec2 bv = (p - wfChartBoxB.xy) / wfChartBoxB.zw, be = abs(bv - .5) * 2.;
+  float wb = (1. - smoothstep(.93, 1., max(be.x, be.y))) * wfUseB;
+  if (wb > 0.) e = mix(e, texture2D(wfChartB, clamp(bv, 0., 1.)).ba, wb);` : ''}
+  vec2 uv = (p - wfChartBox.xy) / wfChartBox.zw, ue = abs(uv - .5) * 2.;
+  float w = 1. - smoothstep(.93, 1., max(ue.x, ue.y));
+  if (w > 0.) e = mix(e, texture2D(wfChart, clamp(uv, 0., 1.)).ba, w);
+  return e;
+}
 `;
 const seaMain = /* glsl */`
   vec2 wp = wfWorld.xz;
   float wfPixel = max(length(dFdx(wp)), length(dFdy(wp)));               // metres of sea under one pixel
   // ---- the chart: distance to the shore, depth, exposure to wind and swell; and the bed
-  vec2 cuv = (wp - wfChartBox.xy) / wfChartBox.zw, cedge = abs(cuv - .5) * 2.;
-  float charted = 1. - smoothstep(.93, 1., max(cedge.x, cedge.y));
-  vec4 openChart = vec4(1e3, ${DEEP}., 1., 1.), openBed = vec4(0.);
-  float coastal = charted;
+  vec4 chart = vec4(1e3, ${DEEP}., 1., 1.), bed = vec4(0.);
+  float charted = 0.;
   #ifdef WF_WORLD
     // Outside every scene's chart the water is the world's: the coast of the map, shelving off its beaches.
     float wfShoreW = wfMapCoast(wp, wfPixel).x;
-    vec2 buv = (wp - wfChartBoxB.xy) / wfChartBoxB.zw, bedge = abs(buv - .5) * 2.;
-    float chartedB = (1. - smoothstep(.93, 1., max(bedge.x, bedge.y))) * wfUseB;
-    if (charted < .01 && chartedB < .01 && wfShoreW < -70.) discard;        // well inland: the land covers it
-    openChart = vec4(min(wfShoreW, 1e3), wfShoreW < 60. ? .04 + .05 * max(wfShoreW, 0.) : min(${DEEP}., 3. + (wfShoreW - 60.) * .32), 1., 1.);
-    openBed = vec4(0., 0., 1. - smoothstep(300., 400., wfShoreW), 0.);
-    if (chartedB > 0.) { openChart = mix(openChart, texture2D(wfChartB, clamp(buv, 0., 1.)), chartedB); openBed = mix(openBed, texture2D(wfBedB, clamp(buv, 0., 1.)), chartedB); }
-    coastal = 1.;
+    chart = vec4(min(wfShoreW, 1e3), wfShoreW < 60. ? .04 + .05 * max(wfShoreW, 0.) : min(${DEEP}., 3. + (wfShoreW - 60.) * .32), 1., 1.);
+    bed = vec4(0., 0., 1. - smoothstep(300., 400., wfShoreW), 0.);
+    // Two scenes' charts may cover this water. The closer study goes on top: a scene's chart of its own site
+    // over another's chart of the whole place, otherwise the chart of the scene the sensor is on.
+    if (wfBOver > .5) {
+      wfLay(wfChart, wfBed, wfChartBox, wfInset, wfInsetBed, wfInsetBox, 1., wp, chart, bed, charted);
+      wfLay(wfChartB, wfBedB, wfChartBoxB, wfInsetB, wfInsetBedB, wfInsetBoxB, wfUseB, wp, chart, bed, charted);
+    } else {
+      wfLay(wfChartB, wfBedB, wfChartBoxB, wfInsetB, wfInsetBedB, wfInsetBoxB, wfUseB, wp, chart, bed, charted);
+      wfLay(wfChart, wfBed, wfChartBox, wfInset, wfInsetBed, wfInsetBox, 1., wp, chart, bed, charted);
+    }
+    if (charted < .01 && wfShoreW < -70.) discard;        // well inland: the land covers it
+    float coastal = 1.;
+  #else
+    wfLay(wfChart, wfBed, wfChartBox, wfInset, wfInsetBed, wfInsetBox, 1., wp, chart, bed, charted);
+    float coastal = charted;
   #endif
-  vec4 chart = mix(openChart, texture2D(wfChart, clamp(cuv, 0., 1.)), charted);
-  vec4 bed = mix(openBed, texture2D(wfBed, clamp(cuv, 0., 1.)), charted);
   float shore = chart.r, expWind = chart.b, expSwell = chart.a, turbid = bed.r, reef = bed.g, surfable = bed.b;
   vec4 lump = wfGrain(wp / 37.), broad = wfGrain(wp / 210. + 3.7);
   float depth = max(.05, chart.g * (.8 + .4 * broad.r) - .5 * (lump.g - .5) * smoothstep(1., 4., chart.g));
@@ -406,8 +674,8 @@ const seaMain = /* glsl */`
   float sea = expSwell * .8 + expWind * .2, seaward = sea;
   if (charted > .01) {
     // the swell one and two wave-lengths to seaward: a reef crest breaks what the water outside it carries
-    vec4 off = texture2D(wfChart, clamp(cuv + wfSwellFrom * 50. / wfChartBox.zw, 0., 1.)), far = texture2D(wfChart, clamp(cuv + wfSwellFrom * 120. / wfChartBox.zw, 0., 1.));
-    seaward = max(sea, mix(1., max(off.a * .8 + off.b * .2, .85 * (far.a * .8 + far.b * .2)), charted));
+    vec2 off = wfOpenAt(wp + wfSwellFrom * 50.), far = wfOpenAt(wp + wfSwellFrom * 120.);
+    seaward = max(sea, mix(1., max(off.y * .8 + off.x * .2, .85 * (far.y * .8 + far.x * .2)), charted));
   }
   float along = wfGrain(wp / 61.).a;
   if (shore < 160.) {
@@ -510,7 +778,8 @@ function seaMaterial(uniforms, name, world = false) {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = 'varying vec3 wfWorld;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nwfWorld = (modelMatrix * vec4(transformed, 1.)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + (world ? '#define WF_WORLD\n' : '') + seaPars + (world ? worldPars + 'uniform sampler2D wfChartB, wfBedB;\nuniform vec4 wfChartBoxB;\nuniform float wfUseB;\n' : ''))
+      .replace('#include <common>', '#include <common>\n' + (world ? '#define WF_WORLD\n' : '') + seaPars
+        + (world ? worldPars + 'uniform sampler2D wfChartB, wfBedB, wfInsetB, wfInsetBedB;\nuniform vec4 wfChartBoxB, wfInsetBoxB[2];\nuniform float wfUseB, wfBOver;\n' : '') + seaReach(world))
       .replace('#include <normal_pars_fragment>', '#include <normal_pars_fragment>\n')
       .replace('#include <color_fragment>', seaFragment)
       .replace('#include <opaque_fragment>', 'outgoingLight = totalDiffuse * wfThrough + wfShine;\n#include <opaque_fragment>');
@@ -530,7 +799,18 @@ function seaUniforms(color) {
     wfDeep: {value: new THREE.Color(color).multiplyScalar(.82)}, wfWind: {value: new THREE.Vector4()}, wfTone: {value: new THREE.Vector2(.035, .055)},
     wfAxis: {value: WAVE_SIZES.map(() => new THREE.Vector4())}, wfTrain: {value: TRAINS.map(() => new THREE.Vector4())}, wfShift: {value: WAVE_SIZES.map(() => new THREE.Vector2())},
     wfGust: {value: new THREE.Vector2()}, wfSwellFrom: {value: new THREE.Vector2()},
+    wfInset: {value: openTextures().chart}, wfInsetBed: {value: openTextures().bed}, wfInsetBox: {value: [new THREE.Vector4(), new THREE.Vector4()]}, wfInsetGuard: {value: 0},
   };
+}
+// Tell a sea where the windows of one of its charts lie. `info` is what tagged() left on the chart's texture
+// (boxes in the scene's own metres); `placed` is the chart's box as the sea has been given it, which says where
+// the scene stands.
+function lodge(uniforms, slot, info, placed) {
+  const boxes = uniforms['wfInsetBox' + slot].value, inset = info?.inset;
+  if (!inset) { for (const b of boxes) b.set(0, 0, 0, 0); return; }
+  const ox = placed.x - info.box[0], oz = placed.y - info.box[1];
+  uniforms['wfInset' + slot].value = inset.chart; uniforms['wfInsetBed' + slot].value = inset.bed; uniforms.wfInsetGuard.value = inset.guard;
+  boxes.forEach((b, i) => { const q = inset.boxes[i]; if (q) b.set(q[0] + ox, q[1] + oz, q[2], q[3]); else b.set(0, 0, 0, 0); });
 }
 // How a sea moves under a given wind and swell: `set` writes what does not change with time into a sea's
 // uniforms, `animate` the wave phase at a watch time. Offsets are wrapped here, in double precision, so a
@@ -560,19 +840,27 @@ export const setWakeClock = t => { wakeClock.value = (t * SLOW * .2) % 256; };
 // coast of the map (worldPars, fed by world-ground.js). The caller sets its wind, swell and colour from the
 // scenes about and moves it with seaMotion().
 export function worldSea(field) {
-  const {chart, bed} = openChart();
-  const uniforms = {...seaUniforms(0x143a55), ...field, wfChartB: {value: chart}, wfBedB: {value: bed}, wfChartBoxB: {value: new THREE.Vector4(-1e7, -1e7, 2e7, 2e7)}, wfUseB: {value: 0}};
+  const {chart, bed} = openTextures();
+  const uniforms = {...seaUniforms(0x143a55), ...field, wfChartB: {value: chart}, wfBedB: {value: bed}, wfChartBoxB: {value: new THREE.Vector4(-1e7, -1e7, 2e7, 2e7)}, wfUseB: {value: 0},
+    wfInsetB: {value: chart}, wfInsetBedB: {value: bed}, wfInsetBoxB: {value: [new THREE.Vector4(), new THREE.Vector4()]}, wfBOver: {value: 0}};
   uniforms.wfChart.value = chart; uniforms.wfBed.value = bed;
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), seaMaterial(uniforms, 'wf-sea-world', true));
   mesh.receiveShadow = true; mesh.name = 'world sea'; mesh.frustumCulled = false;
+  // Whoever hands this sea a chart hands it a texture and a box. The windows a chart carries, and which of two
+  // charts is the closer study, ride on the texture (tagged()): find them as the picture is drawn.
+  mesh.onBeforeRender = () => {
+    const a = uniforms.wfChart.value?.userData.wf, b = uniforms.wfUseB.value > 0 ? uniforms.wfChartB.value?.userData.wf : null;
+    lodge(uniforms, '', a, uniforms.wfChartBox.value); lodge(uniforms, 'B', b, uniforms.wfChartBoxB.value);
+    uniforms.wfBOver.value = (b?.level || 0) > (a?.level || 0) ? 1 : 0;
+  };
   return {mesh, uniforms, open: {chart, bed}};
 }
-let openTextures;
-function openChart() {
-  if (openTextures) return openTextures;
+let openPair;
+function openTextures() {
+  if (openPair) return openPair;
   const chart = new THREE.DataTexture(new Float32Array([1e3, DEEP, 1, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType), bed = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
   chart.needsUpdate = bed.needsUpdate = true;
-  return openTextures = {chart, bed};
+  return openPair = {chart, bed};
 }
 
 export function sea(g, extent, color = 0x143a55, {wind, swell} = {}) {
@@ -585,30 +873,46 @@ export function sea(g, extent, color = 0x143a55, {wind, swell} = {}) {
 }
 
 // Called by finishGround(): draw the chart, hand it to the sea and set the sea moving with the watch clock.
+// A scene that stands in a place (`stand`: {place, records, site, shared}) takes its chart, its wind and its
+// swell from the place, and adds to the chart only what it has put in the water itself.
 export function finishWater(group, extent, records) {
-  const seas = records.filter(r => r.type === 'sea'), lands = records.filter(r => r.type === 'land'), shoals = records.filter(r => r.type === 'shoal'), plumes = records.filter(r => r.type === 'plume');
+  const pick = type => records.filter(r => r.type === type);
+  const seas = pick('sea'), lands = pick('land'), shoals = pick('shoal'), plumes = pick('plume'), lagoons = pick('lagoon'), channels = pick('channel'), stand = pick('place')[0];
   const first = seas[0] || {};
   extent = Math.max(extent, first.extent || 0);           // a scene may lay a wider sea than its frame: chart all of it
-  const wind = {from: 50, speed: 6.5, ...first.wind};
-  // the swell comes from the open sea: from the north-east with the monsoon, unless the land lies that way
-  let from = 62;
-  if (lands.length) {
-    let ax = 0, az = 0, area = 0;
-    for (const l of lands) { const b = boundsOf(l.points), a = (b[2] - b[0]) * (b[3] - b[1]); ax += a * (b[0] + b[2]) / 2; az += a * (b[1] + b[3]) / 2; area += a; }
-    ax /= area; az /= area;
-    if (area > .18 * extent * extent && Math.hypot(ax, az) > .16 * extent) from = (Math.atan2(-ax, az) / RAD + 360) % 360;
+  let wind, swell, chart;
+  if (stand) {
+    const site = stand.place.sites[stand.site], shift = ([x, z]) => [x + site.x, z + site.z];
+    const move = ({g, ...r}) => r.points ? {...r, points: r.points.map(shift), bounds: undefined} : r.path ? {...r, path: r.path.map(shift), x: undefined} : {...r, x: r.x + site.x, z: r.z + site.z};
+    ({wind, swell} = stand.place.sea);
+    chart = standingChart(stand.place, stand.records, stand.site, {lands: lands.filter(l => !l.ofPlace).map(move), shoals: shoals.map(move), plumes: plumes.map(move)}, stand.shared);
+  } else {
+    wind = {from: 50, speed: 6.5, ...first.wind};
+    // the swell comes from the open sea: from the north-east with the monsoon, unless the land lies that way
+    let from = 62;
+    if (lands.length) {
+      let ax = 0, az = 0, area = 0;
+      for (const l of lands) { const b = boundsOf(l.points), a = (b[2] - b[0]) * (b[3] - b[1]); ax += a * (b[0] + b[2]) / 2; az += a * (b[1] + b[3]) / 2; area += a; }
+      ax /= area; az /= area;
+      if (area > .18 * extent * extent && Math.hypot(ax, az) > .16 * extent) from = (Math.atan2(-ax, az) / RAD + 360) % 360;
+    }
+    swell = {from, height: 1.1, length: 115, ...first.swell};
+    chart = chartOf({lands, shoals, lagoons, channels, plumes}, extent, wind, swell, {whole: true});
   }
-  const swell = {from, height: 1.1, length: 115, ...first.swell};
-  const chart = chartOf({lands, shoals, plumes}, extent, wind, swell, {whole: true});
+  tagged(chart);
   const motion = seaMotion(wind, swell);
   for (const {uniforms} of seas) {
     uniforms.wfChart.value = chart.chart; uniforms.wfBed.value = chart.bed; uniforms.wfChartBox.value.fromArray(chart.box);
+    lodge(uniforms, '', chart.chart.userData.wf, uniforms.wfChartBox.value);
     motion.set(uniforms);
   }
   // Wave phase as a function of the watch time alone.
   const animate = t => { for (const {uniforms} of seas) motion.animate(uniforms, t); setWakeClock(t); };
   animate(0);
-  for (const {mesh} of seas) mesh.geometry.addEventListener('dispose', () => { chart.chart.dispose(); chart.bed.dispose(); mesh.material.dispose(); });
+  // the chart goes when the scene goes: with its sea, or, for a scene that has none of its own, with a keeper left in the group
+  const own = chart.own || (chart.cols > 1 ? [chart.chart, chart.bed] : []), release = () => { for (const t of own) t.dispose(); };
+  for (const {mesh} of seas) mesh.geometry.addEventListener('dispose', () => { release(); mesh.material.dispose(); });
+  if (!seas.length && own.length) { const keeper = new THREE.Object3D(); keeper.name = 'chart'; keeper.geometry = new THREE.BufferGeometry(); keeper.geometry.addEventListener('dispose', release); group.add(keeper); }
   return {chart, wind, swell, animate, sea: seas.map(s => s.uniforms)};
 }
 

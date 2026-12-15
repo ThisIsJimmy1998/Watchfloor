@@ -2,7 +2,7 @@
 // (the lee of the bank, the waters east of it, the lagoon entrance).
 // x is east, z is south, in metres from the target's centre. Each scene returns its evidence anchors [x, z, radius].
 import {M, C, ship, things, box} from './target-models.js';
-import {sea, land, dress, blob, shallows, reef, rounded} from './target-ground.js';
+import {random, sea, land, dress, blob, shallows, reef, lagoon, channel, place, stand, curved, rounded} from './target-ground.js';
 
 // The north-east monsoon: a fresh breeze and a long swell down the Luzon Strait, a moderate one over the shoal.
 const STRAIT = {wind: {from: 42, speed: 9}, swell: {from: 52, height: 2, length: 150}};
@@ -15,6 +15,53 @@ const within = (points, x, z) => {
   }
   return odd;
 };
+
+// ------------------------------------------------------------------ Scarborough Shoal
+// One atoll for the two requirements that are about it, laid out once in metres from the lagoon entrance
+// (where DREDGE's site is; x east, z south). It is a triangle of reef 17 km from its south-east corner to its
+// north point: a rim awash a couple of hundred metres wide, steep-to outside, round a lagoon of some
+// 135 square kilometres with coral heads and patch reefs in it, one entrance through the south side near the
+// south-east corner, and a few rocks that stay dry. The north-east side takes the monsoon swell; the south side
+// is the lee, and MILITIA's site lies off it, 9,017 m west and 3,002 m north of the entrance.
+const LEE = [-9017, -3002];
+// The crest of the rim, going round from the east lip of the entrance: up the east side, over the north point,
+// down the west side and back along the south to the west lip. The first points and the last two are the
+// entrance as DREDGE has always had it; the run past LEE is the bank as MILITIA has always had it.
+const RIM = [[-130, 363], [495, 255], [915, -140], [975, -700], [1000, -1400], [960, -2600], [700, -4300], [150, -6600], [-700, -9000], [-1900, -11300], [-3400, -13300], [-5000, -14700], [-6300, -15150],
+  [-7500, -14800], [-8900, -13500], [-10300, -11600], [-11600, -9300], [-12600, -7200], [-13150, -5600], [-13100, -4600], [-12450, -3980], [-11500, -3740],
+  [LEE[0] - 1500, LEE[1] - 640], [LEE[0] - 760, LEE[1] - 575], [LEE[0] - 60, LEE[1] - 545], [LEE[0] + 640, LEE[1] - 585], [LEE[0] + 1350, LEE[1] - 560], [LEE[0] + 2300, LEE[1] - 250],
+  [-5300, -2200], [-3800, -1050], [-2500, -160], [-1500, 340], [-490, 398]];
+export const SCARBOROUGH = place('scarborough', {
+  sites: {DREDGE: {x: 0, z: 0, extent: 2400}, MILITIA: {x: LEE[0], z: LEE[1], extent: 2200}},
+  sea: {color: 0x134058, ...SHOAL},
+}, g => {
+  const rnd = random('scarborough'), rim = curved(RIM, 60);
+  // the lagoon, shoaling to an apron of sand inside the reef; the reef flat awash, and the slope it stands on
+  lagoon(g, rim, {depth: 15, rim, apron: {depth: 5.5, width: 950}});
+  reef(g, rim, 400, {depth: 5.5}); reef(g, rim, 215, {depth: .38});
+  // the entrance: 360 m between the lips, swept to eleven metres by the tide
+  channel(g, [[-350, 40], [-312, 385], [-290, 700]], 170, 11);
+  // patch reefs in the lagoon, thicker in some parts of it than others; none where a ship works at the entrance
+  const clearOf = (x, z, far) => rim.every(([px, pz], i) => i % 4 || (px - x) ** 2 + (pz - z) ** 2 > far * far);
+  for (let i = 0, laid = 0; i < 2600 && laid < 170; i++) {
+    const x = -13000 + rnd() * 14000, z = -15000 + rnd() * 15400, r = 50 + 200 * rnd() ** 2.4, long = .6 + .8 * rnd(), deep = rnd() < .3 ? .5 : 1.2 + 2.6 * rnd(), chance = rnd(), lobes = 1 + Math.floor(rnd() * 3), turn = rnd() * 6.3;
+    const thick = .5 + .5 * Math.sin(x / 2100 + 1.7) * Math.sin(z / 1700 + .6);
+    if (chance > .2 + .8 * thick || Math.hypot(x, z) < 1900 || !within(rim, x, z) || !clearOf(x, z, 420 + 2 * r)) continue;
+    // a patch reef is a knot of coral with others grown against it, not a disc
+    for (let k = 0; k < lobes; k++) { const a = turn + k * 2.2, out = k ? r * (.6 + .5 * rnd()) : 0, size = k ? r * (.45 + .4 * rnd()) : r;
+      shallows(g, x + Math.cos(a) * out, z + Math.sin(a) * out, size, size * (k ? .7 + .5 * rnd() : long), undefined, undefined, {depth: k ? deep + rnd() : deep, reef: true}); }
+    laid++;
+  }
+  // the rocks that stay dry: three by the entrance, and one here and there round the rim
+  const rocks = [[905, -330, 11], [-980, 372, 8], [150, 318, 6]];
+  for (const share of [.12, .2, .29, .385, .47, .56, .64, .9]) { const [x, z] = rim[Math.round(share * (rim.length - 1))]; rocks.push([x + 60 * (rnd() - .5), z + 60 * (rnd() - .5), 5 + 9 * rnd()]); }
+  for (const [x, z, r] of rocks) land(g, rounded(blob(x, z, r, r * .7, rnd, 9, .3), 2), {h: 1.5, color: 0x6e6b63, kind: 'rock', sar: .5});
+  // a sand cay on the south side of the bank
+  land(g, rounded(blob(LEE[0] - 380, LEE[1] - 590, 190, 40, rnd, 16, .2)), {h: 1.4, color: 0xe2d6b4, kind: 'sand', edge: 'beach'});
+});
+// A scene that used to lay ground from its own stream of chance draws as many numbers as it did then, so that
+// what it still lays from that stream lies where it always has.
+const spend = (rnd, n) => { for (let i = 0; i < n; i++) rnd(); };
 
 export const seas = {
   // ------------------------------------------------------------------ Bashi Channel, mid-strait
@@ -66,14 +113,12 @@ export const seas = {
     return [[-40, -90, 560]];
   },
   // ------------------------------------------------------------------ Scarborough Shoal, lee of the bank
-  // The south side of the bank: the lagoon at the top of the frame, then the reef flat awash with a sand cay
-  // on it, then deep water in its lee where the vessels lie.
-  MILITIA(g, v, ccd, rnd) {
-    sea(g, 2200, 0x143f58, SHOAL);
-    const rim = [[-1500, -640], [-760, -575], [-60, -545], [640, -585], [1500, -690]];
-    shallows(g, -200, -1330, 1800, 600, 0x55b7ae, .6, {depth: 11, reef: true});
-    reef(g, rim, 420, {depth: 6}); reef(g, rim, 250, {depth: .4});
-    land(g, rounded(blob(-380, -590, 190, 40, rnd, 16, .2)), {h: 1.4, color: 0xe2d6b4, kind: 'sand', edge: 'beach'});
+  // The south side of the atoll: the lagoon at the top of the frame, then the reef flat awash with its sand
+  // cay, then deep water in its lee where the vessels lie. All of that is the place's; the vessels are this
+  // requirement's.
+  MILITIA(g, v, ccd, rnd, {shared = false} = {}) {
+    stand(g, SCARBOROUGH, 'MILITIA', {shared});
+    spend(rnd, 16);
     const ev = [], centres = [[-520, -190], [60, -40], [560, -260]];
     if (v === 'benign' || ccd) {
       const nets = [];
@@ -114,18 +159,15 @@ export const seas = {
     return [[20, 60, 1000]];
   },
   // ------------------------------------------------------------------ Scarborough Shoal, lagoon entrance
-  // The south-east corner of the atoll. The rim is a reef flat awash, 200 m wide, with the swell breaking
-  // along its outer edge and nothing dry on it but a few rocks; the lagoon lies north-west of it and the one
-  // entrance cuts the southern arm. Deep water lies outside.
-  DREDGE(g, v, ccd, rnd) {
-    sea(g, 2400, 0x134058, SHOAL);
-    const east = [[-130, 363], [495, 255], [915, -140], [975, -700], [1000, -1400]], west = [[-490, 398], [-1500, 340]];
-    shallows(g, -600, -700, 1450, 1105, 0x4fb5ad, .6, {depth: 13, reef: true});
-    for (const arm of [east, west]) { reef(g, arm, 390, {depth: 5}); reef(g, arm, 205, {depth: .35}); }
-    for (const [x, z, r] of [[905, -330, 11], [-980, 372, 8], [150, 318, 6]]) land(g, rounded(blob(x, z, r, r * .7, rnd, 9, .3), 2), {h: 1.5, color: 0x6e6b63, kind: 'rock', sar: .5});
+  // The south-east corner of the atoll: the entrance through the southern arm of the rim, the lagoon
+  // north-west of it and deep water outside. That is the place's. This requirement's own are the vessels and
+  // whatever is being done to the reef: fill, pipelines and the plume they raise, a wreck, a platform.
+  DREDGE(g, v, ccd, rnd, {shared = false} = {}) {
+    stand(g, SCARBOROUGH, 'DREDGE', {shared});
+    spend(rnd, 27);
     const ev = [];
     if (ccd) {
-      for (let i = 0; i < 11; i++) g.add(ship('trawler', -410 + i * 21, 395 + (i % 2) * 5, 4 + i % 3, {tint: i}));
+      for (let i = 0; i < 11; i++) g.add(ship('trawler', -386 + i * 15, 392 + (i % 2) * 5, 4 + i % 3, {tint: i}));       // rafted across the pass, between its lips
       things.smoke(g, -330, 20, 560, 24); things.smoke(g, 520, 190, 380, 14); things.smoke(g, 60, 240, 420, 14);
     }
     if (v === 'true') {
