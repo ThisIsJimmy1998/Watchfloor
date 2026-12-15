@@ -45,7 +45,7 @@ try {
   await page.locator(`.wf-case-actions [data-pir="${first.id}"]`).click();
   const requirement = page.getByRole('dialog', {name: new RegExp('^' + first.id)});
   await expect(requirement).toContainText(first.question);
-  await expect(requirement.locator('.tk-asset')).toHaveCount(5);
+  await expect(requirement.locator('.tk-asset')).toHaveCount(7);
   await expect(requirement.locator('.tk-passes tbody tr').first()).toBeVisible();
   await requirement.locator('.tk-option button:enabled').first().click();
   await poll(async () => (await log()).orders).toBe(1);

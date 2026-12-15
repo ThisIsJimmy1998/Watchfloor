@@ -8,6 +8,7 @@ import {cflos, cloudFraction} from './weather-field.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const LEVEL_FOR = ['detect', 'identify', 'classify', 'target'];
+const hm = seconds => `${Math.floor(seconds / 3600)} h ${String(Math.floor(seconds % 3600 / 60)).padStart(2, '0')} min`;
 
 // What a look of this sharpness can do for the requirement, in the trainer's words.
 export function fit(pir, mode, tier) {
@@ -46,6 +47,7 @@ export function taskingHtml(world, game, pir, t, only) {
           <span>${Math.round(o.distanceKm)} km · on station <b>${dtg(o.eta)}</b>${o.late ? ' · <i class="late">after the LTIOV</i>' : ''}</span>
           <span>${look.ok ? `${esc(MODE_TEXT[look.mode])}, GSD ${look.gsd.toFixed(2)} m · ${esc(f.text)}` : esc(f.text)}</span>
           ${o.cloud ? `<span>CFLOS on arrival ${pct(o.cloud.first)} at ${Math.round(look.elevation)}° elevation; ${pct(o.cloud.fourHours)} for at least one clear look in four hours</span>` : look.ok ? '<span>Radar: cloud and darkness are not a factor</span>' : ''}
+          ${o.fuel ? `<span${o.fuel.seconds < 3600 ? ' class="late"' : ''}>Fuel: ${o.fuel.seconds ? `${hm(o.fuel.seconds)} on station; it leaves for ${esc(asset.home.name)} at <b>${dtg(o.fuel.leave)}</b>` : 'none left for this orbit'} (${o.fuel.hours} h endurance)</span>` : ''}
           ${o.severe ? '<span class="late">Severe convection over the station on arrival</span>' : ''}
           <span class="tk-risk">Engagement risk <b>${pct(o.risk.ingress)}</b> on arrival, <b>${pct(o.risk.p)}</b> over a six-hour orbit${o.risk.p ? `; if hit, ${pct(o.risk.killShare)} shot down` : ''}</span>
           <small>${esc(o.risk.why)}${o.risk.warned ? '; the defences were forewarned by UAS reconnaissance of ' + esc(asset.home.name) : ''}${o.risk.alerts ? `; alert state raised by ${o.risk.alerts} earlier detection(s)` : ''}</small>

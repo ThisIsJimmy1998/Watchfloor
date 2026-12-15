@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("skyfield")
-from watchfloor import continuous as c, orbits, sentry, weather  # noqa: E402
+from watchfloor import continuous as c, orbits, risk, sentry, weather  # noqa: E402
 from watchfloor.engine import Engine  # noqa: E402
 from watchfloor.scenario import load_scenario, prepare_exercise  # noqa: E402
 
@@ -152,7 +152,8 @@ def test_different_seeds_deal_different_watches():
 
 def test_aircraft_are_tasked_and_satellites_are_not(world):
     aircraft = world["assets"]
-    assert [a["name"] for a in aircraft] == ["MQ-9A 01", "MQ-9A 02", "MQ-9A 03", "MQ-4C 01", "RQ-4B 01"]
+    assert [a["name"] for a in aircraft] == ["MQ-9A 01", "MQ-9A 02", "MQ-9A 03", "MQ-4C 01", "RQ-4B 01",
+                                             "RQ-170 01", "RQ-180 01"]
     for a in aircraft:
         assert a["kind"] == "aircraft" and a["side"] == "blue" and a["roster"]["unmanned"]
         assert a["profiles"] and a["speed_kmh"] > 100 and a["cruise_alt_km"] > 5 and a["home"]["id"] in world["bases"]
@@ -166,6 +167,56 @@ def test_aircraft_are_tasked_and_satellites_are_not(world):
         assert isinstance(s["national"], bool) and "profiles" not in s
     assert sum(s["national"] for s in world["satellites"]) == 4
     assert world["meta"]["rules"]["satellite_min_elevation"] == {"EO": orbits.MIN_EL["EO"], "SAR": orbits.MIN_EL["SAR"]}
+
+
+def test_two_low_observable_aircraft_join_the_watch_and_not_the_trainer(world):
+    """One RQ-170 and one RQ-180 are added by sentry.py as data. The trainer's roster is untouched, and
+    risk.py prices them through the susceptibility it already had."""
+    trainer = load_scenario()["airborne_assets"]
+    assert len(trainer) == 5 and not any(a["type"].startswith(("RQ-170", "RQ-180")) for a in trainer)
+    by_id = {a["id"]: a for a in world["assets"]}
+    assert [a["id"] for a in world["assets"]][:5] == [a["id"] for a in trainer], "the trainer's five come first"
+    rq170, rq180, reaper, hale = (by_id[k] for k in ("RQ170-1", "RQ180-1", "MQ9-1", "RQ4-1"))
+    assert (rq170["roster"]["type"], rq180["roster"]["type"]) == ("RQ-170 Sentinel", "RQ-180")
+    for a in (rq170, rq180):
+        assert not a["holding"] and a["route"][0]["alt"] == 0, "both start on the ground"
+        assert a["turnaround_hours"] > hale["turnaround_hours"] and list(a["profiles"]) == ["close"]
+        assert "training value" in a["description"]
+    # scarce, slow to turn round, and one far from the theatre
+    assert rq170["home"]["id"] == "BASA" and rq180["home"]["id"] == "ANDERSEN"
+    assert rq170["endurance_hours"] == 6 and rq180["endurance_hours"] is None and reaper["endurance_hours"] is None
+    assert "never been officially acknowledged" in rq180["description"]
+    assert any("RQ-180" in line and "representative" in line for line in world["meta"]["assumptions"])
+    # the sensors: video that classifies but does not target, and a radar that only ever identifies
+    video, radar = rq170["profiles"]["close"], rq180["profiles"]["close"]
+    tiers = world["meta"]["res_tiers"]
+    assert video["mode"] == "EO" and video["night_mode"] == "IR" and "high" in tiers and 0.4 <= video["gsd"] <= 1
+    assert video["gsd"] > reaper["profiles"]["close"]["gsd"], "coarser than the Reaper's turret from its close orbit"
+    assert radar["mode"] == "SAR" and radar["gsd"] <= hale["profiles"]["standoff"]["gsd"]
+    # the existing engagement rule, with nothing added to it: risk scales with the aircraft's own exposure
+    assert rq180["susceptibility"] < rq170["susceptibility"] < hale["susceptibility"] < reaper["susceptibility"] == 1.0
+    sam = next(t for t in world["threats"] if t["id"] == "HQ9-FC")
+    over = (sam["lat"], sam["lon"])
+    base = risk.engagement([sam], over, 0.45)["p"]
+    for a in (rq170, rq180):
+        mine = risk.engagement([sam], over, 0.45, a["susceptibility"])
+        assert mine["p"] == pytest.approx(base * a["susceptibility"], abs=1e-4) and 0 < mine["p"] < base / 3
+        assert f"aircraft {a['susceptibility']:.2f}" in risk.explain_engagement(mine)
+
+
+def test_the_browser_risk_reference_is_the_python_rule(world):
+    """The browser re-implements risk.py. Its test compares against these stored values for every aircraft
+    over every defended sector, so they must be what risk.py computes for today's exercise."""
+    reference = json.loads((FIXTURES / "risk-reference.json").read_text())
+    by_id = {a["id"]: a for a in world["assets"]}
+    assert {r["asset"] for r in reference} == set(by_id)
+    assert {r["sector"] for r in reference} == {k for k, s in world["sectors"].items() if s["defended"]}
+    for row in reference:
+        sector, asset = world["sectors"][row["sector"]], by_id[row["asset"]]
+        assert row["susceptibility"] == asset["susceptibility"] and row["willingness"] == sector["willingness"]
+        e = risk.engagement(world["threats"], (sector["lat"], sector["lon"]), sector["willingness"], asset["susceptibility"])
+        assert e["p"] == pytest.approx(row["p"], abs=1e-12)
+        assert [x["id"] for x in e["parts"]] == row["systems"]
 
 
 def test_opfor_white_cell_comms_and_briefing_come_with_the_exercise(world):

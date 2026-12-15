@@ -14,7 +14,7 @@ from it; the server never adjudicates.
 | `sectors` | Fiery Cross Reef, Scarborough Shoal, Yulin, Bashi Channel: position, defended ring, willingness to fire |
 | `bases` | Airfields the aircraft fly from |
 | `pirs` | Requirements: `id`, `key`, `question`, `priority`, `sector`, target `lat`/`lon`/`extent_m`, `issued` and `deadline` in seconds, `min_res`, `level`, and the hidden `variant`, `reading`, `truth`, `finding` |
-| `assets` | Five aircraft: `profiles` (sensor mode, ground sample distance, reach), `speed_kmh`, `cruise_alt_km`, `home`, `holding`, turnaround, susceptibility, and a starting `route` |
+| `assets` | Seven aircraft, the trainer's five first: `profiles` (sensor mode, ground sample distance, reach), `speed_kmh`, `cruise_alt_km`, `home`, `holding`, turnaround, susceptibility, `endurance_hours` (a number for an aircraft that must leave for fuel, otherwise null), and a starting `route` |
 | `satellites` | Eight satellites: `sensor`, nadir `gsd`, `national`, vendor `bump_risk`, element `provenance`, and a `route` sampled every 60 s |
 | `threats`, `asat`, `event_systems` | Air defences; laser and jammer sites; the systems Red can add |
 | `weather` | The seeded cloud field: pattern, flow, systems, noise seed, and the `box` it is drawn in |

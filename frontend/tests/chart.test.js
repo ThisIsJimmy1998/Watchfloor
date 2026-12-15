@@ -25,6 +25,29 @@ test('chart silhouettes keep the long span of each named aircraft', () => {
   // stubbier on the chart so the tail still reads.
   assert.ok(Math.abs(ratio('MQ9-01')-20/11)<.1);
   for(const id of ['MQ4C-01','RQ4-01'])assert.ok(ratio(id)>2.3 && ratio(id)<2.75);
+  // RQ-170: 11.6 m by 4.5 m, the span measured in imagery. RQ-180: the
+  // representative 40 m planform, its outer wing drawn a little broad.
+  assert.ok(Math.abs(ratio('RQ170-1')-11.58/4.5)<.08);
+  assert.ok(ratio('RQ180-1')>2.7 && ratio('RQ180-1')<2.9);
+});
+
+test('the two flying wings have their own silhouettes on the chart', () => {
+  const glyphs = ['MQ9-1','MQ4C-1','RQ4-1','RQ170-1','RQ180-1'].map(id => aircraftIcon({roster:{id}},28));
+  assert.equal(new Set(glyphs.map(svg=>svg.match(/<path d="([^"]+)"/)[1])).size,5);
+  for(const [id,type,art] of [['RQ170-1','RQ-170 Sentinel','graphite'],['RQ180-1','RQ-180','pearl']]){
+    const svg=aircraftIcon({roster:{id}},'100%');
+    assert.ok(svg.includes('data-art="'+art+'"'));
+    assert.equal(svg.slice(svg.indexOf('<path')),aircraftIcon({roster:{type}},32).slice(aircraftIcon({roster:{type}},32).indexOf('<path')));
+    assert.equal(svg.includes('wf-rear-prop'),false);
+    const outline=svg.match(/<path d="([^"]+)"/)[1];
+    assert.doesNotMatch(outline,/[a-z]/);
+    // symmetric about the centreline, nose up, and inside the view box with room for the rim
+    const values=outline.match(/-?(?:\d*\.)?\d+/g).map(Number);
+    const xs=values.filter((_,i)=>i%2===0), ys=values.filter((_,i)=>i%2===1);
+    assert.ok(Math.abs(Math.max(...xs)+Math.min(...xs))<.01);
+    assert.ok(Math.max(...xs)<=22 && Math.max(...ys)<=12 && Math.min(...ys)>=-12);
+    assert.ok(xs[ys.indexOf(Math.min(...ys))]===0,'the nose is on the centreline');
+  }
 });
 
 test('chart artwork keeps a constant dark rim and room for it at minimum zoom', () => {

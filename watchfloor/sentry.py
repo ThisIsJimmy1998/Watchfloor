@@ -64,7 +64,59 @@ AIRCRAFT = {
         "label": "RQ-4B", "cruise_alt_km": 18.3, "turnaround_hours": 6,
         "profiles": {"standoff": {"mode": "SAR", "gsd": 0.60, "range_km": 300,
                                   "label": "Stand-off, MP-RTIP imaging radar"}}},
+    # The two low-observable aircraft. Neither has a published specification, so these are training values
+    # chosen to sit consistently in the table above, not estimates of the real sensors. The RQ-170 flies
+    # twice as high as a Reaper behind a smaller aperture: its video resolves the "high" tier (classify),
+    # not the Reaper's "very high" (target). The RQ-180's radar is given the one-foot class that open
+    # sources publish for airborne spotlight radars; like every imaging radar here it stops at identify.
+    "RQ-170 Sentinel": {
+        "label": "RQ-170", "cruise_alt_km": 15.2, "turnaround_hours": 12, "endurance_hours": 6,
+        "profiles": {"close": {"mode": "EO", "gsd": 0.45, "ref_km": 38, "night_mode": "IR", "night_gsd": 0.90,
+                               "orbit_km": 35, "label": "Penetrating orbit, EO/IR full-motion video"}}},
+    "RQ-180": {
+        "label": "RQ-180", "cruise_alt_km": 18.3, "turnaround_hours": 12,
+        "profiles": {"close": {"mode": "SAR", "gsd": 0.30, "range_km": 120, "orbit_km": 35,
+                               "label": "Penetrating orbit, imaging radar"}}},
 }
+# The watch adds one of each to the trainer's five aircraft. They are listed here and not in the trainer's
+# scenario file because the turn trainer's rules, saved exercises and seeded draws are built on its roster of
+# five; on the 24-hour clock these two are ordinary aircraft and every rule applies to them unchanged.
+#   susceptibility  the aircraft's own exposure in risk.py's engagement chain (1.0 a Reaper, 0.85 a
+#                   high-altitude aircraft). Low observability shortens every step of that chain; a quarter
+#                   and an eighth are notional and far from zero: a battery that is ready and willing can
+#                   still find and hit one.
+#   base            the RQ-170's estimated endurance would not cover Guam to the South China Sea and back,
+#                   so one is forward at Basa; the RQ-180 flies the long leg from Andersen and starts on
+#                   the ground, four to five hours from any target.
+#   speed_kmh       no public figure for either; high-subsonic training values.
+LOW_OBSERVABLE = [
+    {"id": "RQ170-1", "type": "RQ-170 Sentinel", "class": "LO", "sensor": "EO", "base": "BASA", "speed_kmh": 700,
+     "susceptibility": 0.25, "kill_share": 0.6,
+     "note": "U.S. Air Force RQ-170 Sentinel: a low-observable, single-engine flying wing built by Lockheed Martin "
+             "and acknowledged in 2009. It carries electro-optical and infrared full-motion video. Its performance "
+             "has not been published; open estimates give about 50,000 ft and five to six hours' endurance. Low "
+             "observability reduces the engagement risk inside a battery's reach; it does not remove it. One "
+             "aircraft is forward at Basa Air Base, because that endurance would not cover the distance from Guam. "
+             "It leaves its orbit when it has only the fuel to get home, and the detachment needs two periods to "
+             "turn it round. Every figure is a training value.",
+     "quality_note": "Electro-optical/infrared full-motion video from a penetrating orbit at about 50,000 ft: high "
+                     "(0.4 to 1 m) by day, enough to identify and classify but not to target; infrared at night, a "
+                     "level lower. Low-observable: a quarter of a Reaper's engagement risk. Six hours of fuel, "
+                     "twelve hours to turn round, one aircraft"},
+    {"id": "RQ180-1", "type": "RQ-180", "class": "LO HALE", "sensor": "SAR", "base": "ANDERSEN", "speed_kmh": 740,
+     "susceptibility": 0.12, "kill_share": 0.5,
+     "note": "The aircraft the press calls the RQ-180: a large, very low-observable, high-altitude, long-endurance "
+             "flying wing reported since 2013 and attributed to Northrop Grumman. It has never been officially "
+             "acknowledged and no specification has been released. It is reported to carry an imaging radar and "
+             "passive electronic sensors; this exercise gives it the radar alone. Radar imagery identifies by "
+             "size, outline and layout, through cloud and at night, and can never classify or target. One "
+             "aircraft, on the ground at Andersen Air Force Base on Guam when the watch opens: four to five hours "
+             "from any target. Every figure is a training value drawn from press reporting.",
+     "quality_note": "Imaging radar from a penetrating orbit, through cloud and at night: identifies by size, "
+                     "outline and layout; cannot classify or target. Very low-observable: an eighth of a Reaper's "
+                     "engagement risk. Starts on the ground at Andersen, four to five hours away; twelve hours to "
+                     "turn round, one aircraft"},
+]
 # The Triton and the Global Hawk fly the long leg from Guam. The crisis began six hours before the watch,
 # so both are already airborne on a holding orbit in the Philippine Sea when it opens.
 HOLDING = {"MQ4C-1": {"name": "Philippine Sea holding orbit (north)", "lat": 17.4, "lon": 125.6},
@@ -81,11 +133,13 @@ BRIEFING = {
                  "and he decides on what your cell reports. My questions are my best guesses and some will be "
                  "wrong. Report what the imagery shows, how sure you are, and what you have not seen."},
         {"name": "Maj. Eli Brooks", "role": "Collection Manager", "label": "02   /   YOUR COLLECTORS",
-         "still": "Fly the aircraft, ride the orbits", "note": "FIVE AIRCRAFT · EIGHT SATELLITES",
+         "still": "Fly the aircraft, ride the orbits", "note": "SEVEN AIRCRAFT · EIGHT SATELLITES",
          "line": "Three Reapers are parked on Luzon and Palawan. The Triton and the Global Hawk are holding in "
                  "the Philippine Sea. You task the aircraft. The satellites fly their orbits whether you ask or "
                  "not, so know when each one passes and be on its sensor when it does. Yulin, Fiery Cross and "
-                 "Scarborough sit inside OPFOR air defences. Fly an aircraft in there and it may not come back."},
+                 "Scarborough sit inside OPFOR air defences. Fly an aircraft in there and it may not come back. "
+                 "Two low-observable aircraft are much harder to hit, and you have one of each: an RQ-170 at "
+                 "Basa with six hours of fuel, and an RQ-180 on the ground at Andersen, four hours out."},
         {"name": "Lt. Anika Rao", "role": "METOC and White Cell", "label": "03   /   THE PICTURE",
          "still": "You are the imagery analyst", "note": "WEATHER · LASERS · JAMMING · DECEPTION",
          "line": "Optical sensors need a cloud-free line of sight and daylight. Radar sees through cloud and at "
@@ -141,7 +195,7 @@ def _requirement(seed, p: dict, twist: dict | None, drawn: bool, sectors: dict) 
 def _aircraft(scn: dict) -> list[dict]:
     out = []
     counts: dict = {}
-    for a in scn["airborne_assets"]:
+    for a in scn["airborne_assets"] + LOW_OBSERVABLE:
         spec = AIRCRAFT[a["type"]]
         base = scn["bases"][a["base"]]
         counts[spec["label"]] = counts.get(spec["label"], 0) + 1
@@ -158,7 +212,8 @@ def _aircraft(scn: dict) -> list[dict]:
             "home": home, "holding": hold, "speed_kmh": a["speed_kmh"], "cruise_alt_km": spec["cruise_alt_km"],
             "susceptibility": a.get("susceptibility", 1.0), "kill_share": a.get("kill_share", 0.6),
             "close_kill_share": (a.get("close_look") or {}).get("kill_share", a.get("kill_share", 0.6)),
-            "turnaround_hours": turnaround, "profiles": copy.deepcopy(spec["profiles"]),
+            "turnaround_hours": turnaround, "endurance_hours": spec.get("endurance_hours"),
+            "profiles": copy.deepcopy(spec["profiles"]),
             "description": a.get("note", ""), "quality_note": a.get("quality_note", ""),
             "route": [{"t": 0, "lat": start["lat"], "lon": start["lon"], "alt": alt},
                       {"t": DURATION, "lat": start["lat"], "lon": start["lon"], "alt": alt}],
@@ -271,6 +326,8 @@ def build_scenario(seed: int = 42, load: str = "standard") -> dict:
                 "Sensor resolutions, engagement probabilities and laser and jamming figures are notional training values.",
                 "Satellite positions replay public orbital elements for one fixed day; there is no live feed and no tasking authority.",
                 "Imagery is computer-generated from the exercise's hidden ground truth. It is not real imagery.",
+                "The RQ-170 and the RQ-180 are drawn from public reporting alone. The RQ-180 has never been officially "
+                "acknowledged: its shape, sensor and performance here are representative, not known.",
             ],
         },
     }

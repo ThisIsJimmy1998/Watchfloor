@@ -4,7 +4,9 @@ import {paletteFor} from './blue-art.js';
 // Nose up in screen space. Keep the hangar's silhouettes, including a span
 // about 1.8 times the length for the Reaper and 2.6 times for the Triton and
 // Global Hawk, but exaggerate the narrow edges, tail and enamel highlights
-// so they read at chart scale.
+// so they read at chart scale. The two flying wings are their Hangar
+// planforms: the RQ-170 at 11.6 m by 4.5 m, and the representative RQ-180
+// with its slender outer wing drawn a little broader than scale.
 const aircraftArt = {
   cloud: {
     // Straight, narrow wings and a distinct fork ahead of the rear prop.
@@ -21,6 +23,20 @@ const aircraftArt = {
     outline: 'M0 -8.6 C2.35 -8.6 2.85 -6.3 2.25 -1.4 L21.6 1.9 Q22 2.5 21.4 3.6 L2.15 3.2 1.65 5 5.6 7 5.6 9.6 1.1 8 0 8.8 -1.1 8 -5.6 9.6 -5.6 7 -1.65 5 -2.15 3.2 -21.4 3.6 Q-22 2.5 -21.6 1.9 L-2.25 -1.4 C-2.85 -6.3 -2.35 -8.6 0 -8.6Z',
     enamel: 'M-21.5 2 L0 -1.6 21.5 2 21.5 3.3 0 .7 -21.5 3.3Z M0 -8.3 Q2.7 -7.6 1.45 0 L-1.45 0 Q-2.7 -7.6 0 -8.3Z',
     trim: 'M-1.45 1.3h2.9v3.4L0 6.6l-1.45-1.9z M-5.6 7.3l4 -2.3v1.6l-4 2.6z M5.6 7.3l-4 -2.3v1.6l4 2.6z'
+  },
+  graphite: {
+    // A broad swept wing with rounded tips, a nearly straight centre trailing
+    // edge, the dorsal intake and the two fairings on the upper wing.
+    outline: 'M0 -8.35 L.93 -8.16 L2.23 -7.55 L4.46 -6.28 L19.83 3.02 L20.79 4.13 L21.39 5.33 L21.5 6.64 L21.39 7.8 L20.79 8.22 L19.83 8.3 L6.68 4.34 L0 5.09 L-6.68 4.34 L-19.83 8.3 L-20.79 8.22 L-21.39 7.8 L-21.5 6.64 L-21.39 5.33 L-20.79 4.13 L-19.83 3.02 L-4.46 -6.28 L-2.23 -7.55 L-.93 -8.16Z',
+    enamel: 'M4.83 -5.42 L19.68 3.23 L19.68 4.41 L4.83 -2.88Z M-4.83 -5.42 L-19.68 3.23 L-19.68 4.41 L-4.83 -2.88Z M0 -6.31 L1.67 -5.76 L1.75 -.19 L1.23 4.64 L-1.23 4.64 L-1.75 -.19 L-1.67 -5.76Z',
+    trim: 'M-1.34 -6.05 L1.34 -6.05 L1.11 -4.83 L-1.11 -4.83Z M5.27 -2.78 L6.76 -2.78 L6.76 .93 L5.27 .93Z M11.88 4.5 L16.15 6.05 L16.15 7.1 L11.88 5.8Z M-5.27 -2.78 L-6.76 -2.78 L-6.76 .93 L-5.27 .93Z M-11.88 4.5 L-16.15 6.05 L-16.15 7.1 L-11.88 5.8Z'
+  },
+  pearl: {
+    // The cranked kite: a straight leading edge, a slender outer wing and a
+    // centre-body whose trailing edge runs back to a point.
+    outline: 'M0 -7.58 L.33 -7.46 L21.8 5.92 L21.8 8 L6.76 1.3 L.6 5.2 L-.6 5.2 L-6.76 1.3 L-21.8 8 L-21.8 5.92 L-.33 -7.46Z',
+    enamel: 'M7.19 -2.89 L21.36 5.78 L21.36 6.55 L7.19 -1.4Z M-7.19 -2.89 L-21.36 5.78 L-21.36 6.55 L-7.19 -1.4Z M0 -6.59 L1.2 -4.74 L1.09 1.36 L0 4.2 L-1.09 1.36 L-1.2 -4.74Z',
+    trim: 'M1.53 -4.25 L3 -4.25 L2.89 -3.22 L1.64 -3.22Z M1.69 1.69 L2.78 1.69 L2.78 2.67 L1.69 2.67Z M11.66 2.6 L16.35 4.95 L16.35 5.6 L11.66 3.4Z M-1.53 -4.25 L-3 -4.25 L-2.89 -3.22 L-1.64 -3.22Z M-1.69 1.69 L-2.78 1.69 L-2.78 2.67 L-1.69 2.67Z M-11.66 2.6 L-16.35 4.95 L-16.35 5.6 L-11.66 3.4Z'
   },
   dusk: {
     outline: 'M0 -8.4 Q2.8 -8.4 2.1 -1.4 L21.9 1.2 21.9 2.9 2.25 3.2 1.7 5.2 6.5 7.3 6.6 9.7 1 8 0 9 -1 8 -6.6 9.7 -6.5 7.3 -1.7 5.2 -2.25 3.2 -21.9 2.9 -21.9 1.2 -2.1 -1.4 Q-2.8 -8.4 0 -8.4Z',

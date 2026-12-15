@@ -7,7 +7,7 @@ import {saveImage} from './library.js';
 import {adjustPlayback, clamp} from './timeline.js';
 import {dtg, roll, pct} from './geo.js';
 import {isSatellite, MODE_TEXT, TIER_TEXT, tierOf, isRadar, passesFor} from './sensors.js';
-import {lookAt, targetsFor, aircraftAt, satelliteStatus, periodOf, shotsAt} from './game.js';
+import {lookAt, targetsFor, aircraftAt, satelliteStatus, periodOf, shotsAt, fuelLimit} from './game.js';
 
 const reasonText = {
   below: ['No access', 'The satellite is below the elevation it needs to image any open requirement.'],
@@ -42,6 +42,9 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, ren
     const at = aircraftAt(game.sim, source.id, t);
     if (!at || at.lost) return 'Aircraft lost';
     const pir = at.pir ? ` · ${at.pir}` : '';
+    // an aircraft with a fuel limit: the operator needs to know how long the picture will last
+    const leave = at.phase === 'station' ? fuelLimit(source, at.launchedAt, at) : null;
+    if (leave != null) return `On station${pir} · fuel until ${dtg(leave)}`;
     return {parked: `Parked at ${source.home.name}`, turnaround: `Turning round until ${dtg(at.readyAt)}`, repair: `In repair until ${dtg(at.readyAt)}`,
       transit: `En route${pir} · ETA ${at.eta ? dtg(at.eta) : ''}`, station: `On station${pir} · ${at.profile === 'close' ? 'close orbit' : 'stand-off orbit'}`,
       hold: `Turned away${pir} · holding outside the ring`, holding: `Holding · ${source.holding?.name || 'on patrol'}`, rtb: at.damaged ? 'Mission-killed · recovering to base' : 'Returning to base'}[at.phase] || '';
