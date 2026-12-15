@@ -45,7 +45,8 @@ function strip(line, w, head = true) {
 // ---------------------------------------------------------------------- the east pier and the base behind it
 const QUAY = -196, BERTHS = [-405, -135, 135, 405], DECK = 4.2, YARD = 3.15, FAR = 3000;
 // Laid out with the quay face at z = QUAY; `oz` moves the whole base north for the wider harbour scene.
-// `alongside` says which berths have a hull at them (a brow is only rigged to a ship); `extra` draws on the water in scene coordinates.
+// `alongside` says which berths have a hull at them (a brow is only rigged to a ship; a number is where the
+// after brow stands, in metres from amidships, for a hull too short for the usual one); `extra` draws on the water in scene coordinates.
 function eastBase(g, rnd, oz, {alongside = [], trees = 150, far = false, extra} = {}) {
   const coast = shore([[FAR, 1480], [2350, 1430], [2020, 1310], [1850, 1160], [1800, 1000], [1870, 700], [1830, 380], [1640, 100], [1380, -150], [1100, -280], [900, -326], [770, -336],
     [640, -338], [-640, -338], [-760, -332], [-950, -300], [-1200, -200], [-1480, 20], [-1700, 330], [-1800, 700], [-1760, 1000], [-1810, 1165], [-2000, 1330], [-2300, 1440], [-FAR, 1500]], 9, 2);
@@ -68,7 +69,7 @@ function eastBase(g, rnd, oz, {alongside = [], trees = 150, far = false, extra} 
     [-270, 0, 270].forEach((x, i) => { d.portalCrane(x, QUAY - 9, {slew: i === 1 ? Math.PI : 0, paintOf: i === 1 ? P.crane : P.crane}); d.stain('grime', x, QUAY - 9, 60, 13); });
     for (const x of [-540, -270, 0, 270, 540]) { d.line(x, QUAY - 3.2, x, QUAY - 20, .6, yellow, .06); d.line(x - 5, QUAY - 20, x + 5, QUAY - 20, .6, yellow, .06); }
     BERTHS.forEach((x, i) => { d.figures(String(i + 1), x, QUAY - 27, 8, white, .06); d.plate(x + 100, QUAY - 20, 3, 2, P.galv, .06); d.box(x + 100, QUAY - 20, 2.2, 1.2, 1.5, P.galv); d.box(x - 100, QUAY - 20, 2.2, 1.2, 1.5, P.galv);
-      if (alongside[i]) { d.brow(x + 30, QUAY - 1.5, 10.3, 2.3, -Math.PI / 2); d.brow(x - 64, QUAY - 1.5, 10.3, 2.3, -Math.PI / 2); } });
+      if (alongside[i]) { d.brow(x + 30, QUAY - 1.5, 10.3, 2.3, -Math.PI / 2); d.brow(x + (alongside[i] === true ? -64 : alongside[i]), QUAY - 1.5, 10.3, 2.3, -Math.PI / 2); } });
     for (let x = -525; x <= 525; x += 150) d.mast(x, QUAY - 36, 28); for (let x = -600; x <= 600; x += 240) d.mast(x, -513, 28);
     // marshalling lanes, numbered at their heads: paint, present whatever is drawn up on them
     for (const [x0, x1, lanes, pitch, z0] of [[-562, -246, 5, 14, -477], [-210, 190, 5, 14, -477], [214, 380, 4, 16, -478]]) for (let i = 0; i < lanes; i++) {
@@ -137,10 +138,11 @@ export const yulin = {
   // ------------------------------------------------------------------ Yulin, east pier
   AMPHIB(g, v, ccd, rnd) {
     sea(g, 2400);
-    eastBase(g, rnd, 0, {alongside: [true, true, true, true], trees: 120});
+    const fleet = {true: ['lhd', 'lhd', 'lhd', 'lhd'], benign: ['roro', 'roro', 'hospital', 'roro'], different: ['minelayer', 'auxiliary', 'minelayer', 'auxiliary']}[v];
+    // the minelayer and the ammunition ship end about 60 m abaft amidships: their after brow stands further forward
+    eastBase(g, rnd, 0, {alongside: fleet.map(kind => ({minelayer: -45, auxiliary: -45}[kind] ?? true)), trees: 120});
     for (const x of [-560, 560]) things.mobileCrane(g, x, -226, 90, DECK);
     const xs = BERTHS, berth = [];
-    const fleet = {true: ['lhd', 'lhd', 'lhd', 'lhd'], benign: ['roro', 'roro', 'hospital', 'roro'], different: ['minelayer', 'auxiliary', 'minelayer', 'auxiliary']}[v];
     fleet.forEach((kind, i) => { const s = ship(kind, xs[i], QUAY + 9 + ({lhd: 18, roro: 13.5, hospital: 12.5, minelayer: 7.5, auxiliary: 8.5}[kind]), 90); g.add(s); berth.push(s); });
     const top = raised(g, DECK);
     if (v === 'true') { grid(108, 27, -520, -470, 9.5, 14, (x, z) => things.vehicle(top, x, z, 0)); grid(24, 12, 230, -470, 12, 16, (x, z) => things.truck(top, x, z, Math.PI / 2)); }
@@ -233,7 +235,7 @@ export const yulin = {
       d.quay(x - 9, FACE + 2, x - 9, 28, {drop: 3.6, spacing: 22}); d.quay(x + 9, 28, x + 9, FACE + 2, {drop: 3.6, spacing: 22}); d.quay(x - 9, 30, x + 9, 30, {drop: 3.6, fenders: false, coping: false});
       d.plate(x - 2.5, -60, 1.6, 168, P.dark, .06); d.lamps(x - 5.5, -140, x - 5.5, 20, 6, 8); for (const z of [-118, -62, -6]) { d.box(x + 4.5, z, 1.6, 2.6, 1.7, P.galv); d.box(x + 2.8, z + 9, 1.2, 4, .5, P.cable); }
       d.box(x, 25, 2, 2, .8, P.kerb); d.pole(x, 25, .16, 6, P.white, .8); d.cyl(x, 25, .5, .8, P.red, 6.8);
-      if (home.includes(i)) d.brow(x + 8.2, -78, 5, .6, 0);
+      if (home.includes(i)) d.brow(x + 8.2, -102, 6.5, -.6, 0);
     }), 3.6);
     d.in(0, 0, 0, () => { for (const x of piers) for (const z of [-104, -22]) d.camel(x + 9.9, z, 11, 1.2, Math.PI / 2); });
     // ---- the boat jetty east of them: floating fingers on guide piles
@@ -251,9 +253,9 @@ export const yulin = {
     }, 3.6);
     d.in(0, 0, 0, () => {
       for (const z of south) { d.quay(-538, z + 7, -392, z + 7, {drop: 3.4, spacing: 20}); d.quay(-392, z - 7, -538, z - 7, {drop: 3.4, spacing: 20}); d.plate(-465, z, 140, 1.4, P.dark, .06); d.lamps(-530, z - 3, -400, z - 3, 6, 8);
-        d.box(-393, z, 1.6, 1.6, .8, P.kerb); d.pole(-393, z, .16, 5, P.white, .8); if (v !== 'different') d.brow(-452, z + 6.2, 4.6, .5, -Math.PI / 2); }
+        d.box(-393, z, 1.6, 1.6, .8, P.kerb); d.pole(-393, z, .16, 5, P.white, .8); if (v !== 'different') d.brow(-462, z + 6.2, 8.3, -.1, -Math.PI / 2); }
       d.quay(-250, 558, -538, 558, {drop: 3.4, spacing: 24}); d.quay(-538, 574, -250, 574, {drop: 3.4, spacing: 24, fenders: false}); d.lamps(-530, 570, -260, 570, 10, 8); d.plate(-396, 566, 280, 1.4, P.dark, .06);
-      for (const x of [-500, -420, -340]) d.box(x, 568, 2.4, 1.6, 1.6, P.galv); if (v !== 'different') { d.brow(-300, 558.6, 4, 2.6, Math.PI / 2); d.brow(-372, 558.6, 4, 2.6, Math.PI / 2); }
+      for (const x of [-500, -420, -340]) d.box(x, 568, 2.4, 1.6, 1.6, P.galv); if (v !== 'different') { d.brow(-310, 558.6, 4, 3.6, Math.PI / 2); d.brow(-372, 558.6, 4, 3.6, Math.PI / 2); }
     }, 3.4);
     d.in(0, 0, 0, () => { for (const z of south) for (const x of [-500, -440]) d.camel(x, z + 9, 11, 1.6); for (const x of [-380, -300]) d.fender(x, 556.4, 0); });
     // ---- the camps: quarters, headquarters and stores north of the wharf; quarters and stores behind the point
