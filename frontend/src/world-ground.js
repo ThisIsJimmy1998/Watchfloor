@@ -16,7 +16,7 @@ import {worldSea, seaMotion, COAST_CELLS} from './target-water.js';
 import {worldLand} from './target-ground.js';
 import {toLocal, toGeo} from './world-frame.js';
 
-const CELLS = 320, SPAN = 96000, SNAP = 12000, FAR = 2e4;
+const CELLS = 256, SPAN = 96000, SNAP = 12000, FAR = 2e4;
 const BLEND = 5000, REACH = 26000, TAME = 2200, LAP = 16;
 const unit = v => Math.max(0, Math.min(1, v));
 const smooth = (a, b, v) => { const t = unit((v - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -47,48 +47,70 @@ export function landAt(lat, lon) {
 
 // Metres to the nearest edge of a set of closed outlines at the centre of every cell of a grid, negative inside.
 // The outlines are filled along each row, their edges are sampled, and each cell learns its nearest sample
-// from its neighbours in two sweeps (the chart of a scene is drawn the same way).
+// from its neighbours in two sweeps (the chart of a scene is drawn the same way). Returns null when no outline
+// comes near the grid and none covers it: open water.
 function distances(outlines, x0, z0, cell, n) {
-  const total = n * n, cover = new Uint8Array(total), px = [], pz = [], x1 = x0 + n * cell, z1 = z0 + n * cell, pad = cell * 3;
+  const total = n * n, cover = new Uint8Array(total), x1 = x0 + n * cell, z1 = z0 + n * cell, pad = cell * 3, xs = [];
+  let px = new Float32Array(1024), pz = new Float32Array(1024), count = 0, covered = false;
   for (const points of outlines) {
+    // only the edges that cross the grid's rows matter to it, however long the outline is
+    const edges = [];
+    for (let i = 0, k = points.length - 1; i < points.length; k = i++) { const a = points[i], b = points[k]; if (Math.max(a[1], b[1]) >= z0 && Math.min(a[1], b[1]) <= z1) edges.push(a[0], a[1], b[0], b[1]); }
+    if (!edges.length) continue;
     for (let j = 0; j < n; j++) {
-      const z = z0 + (j + .5) * cell, xs = [];
-      for (let i = 0, k = points.length - 1; i < points.length; k = i++) { const [ax, az] = points[i], [bx, bz] = points[k]; if ((az > z) !== (bz > z)) xs.push(ax + (bx - ax) * (z - az) / (bz - az)); }
+      const z = z0 + (j + .5) * cell;
+      xs.length = 0;
+      for (let e = 0; e < edges.length; e += 4) { const az = edges[e + 1], bz = edges[e + 3]; if ((az > z) !== (bz > z)) xs.push(edges[e] + (edges[e + 2] - edges[e]) * (z - az) / (bz - az)); }
       if (!xs.length) continue;
       xs.sort((p, q) => p - q);
       for (let k = 0; k + 1 < xs.length; k += 2) {
         const i0 = Math.max(0, Math.ceil((xs[k] - x0) / cell - .5)), i1 = Math.min(n - 1, Math.floor((xs[k + 1] - x0) / cell - .5));
-        for (let i = i0; i <= i1; i++) cover[j * n + i] = 1;
+        for (let i = i0; i <= i1; i++) { cover[j * n + i] = 1; covered = true; }
       }
     }
-    for (let i = 0; i < points.length; i++) {
-      const [ax, az] = points[i], [bx, bz] = points[(i + 1) % points.length];
+    for (let e = 0; e < edges.length; e += 4) {
+      const ax = edges[e], az = edges[e + 1], bx = edges[e + 2], bz = edges[e + 3];
       if (Math.max(ax, bx) < x0 - pad || Math.min(ax, bx) > x1 + pad || Math.max(az, bz) < z0 - pad || Math.min(az, bz) > z1 + pad) continue;
       const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / (cell * .5)));
-      for (let k = 0; k < steps; k++) { const f = (k + .5) / steps, x = ax + (bx - ax) * f, z = az + (bz - az) * f; if (x > x0 - pad && x < x1 + pad && z > z0 - pad && z < z1 + pad) { px.push(x); pz.push(z); } }
+      for (let k = 0; k < steps; k++) {
+        const f = (k + .5) / steps, x = ax + (bx - ax) * f, z = az + (bz - az) * f;
+        if (!(x > x0 - pad && x < x1 + pad && z > z0 - pad && z < z1 + pad)) continue;
+        if (count === px.length) { const gx = new Float32Array(count * 2), gz = new Float32Array(count * 2); gx.set(px); gz.set(pz); px = gx; pz = gz; }
+        px[count] = x; pz[count++] = z;
+      }
     }
   }
+  if (!count && !covered) return null;
+  const out = new Float32Array(total);
+  if (!count) { for (let o = 0; o < total; o++) out[o] = cover[o] ? -FAR : FAR; return out; }
   const near = new Int32Array(total).fill(-1), d2 = new Float32Array(total).fill(1e18);
   const offer = (o, cx, cz, s) => { if (s < 0) return; const dx = px[s] - cx, dz = pz[s] - cz, d = dx * dx + dz * dz; if (d < d2[o]) { d2[o] = d; near[o] = s; } };
   const X = i => x0 + (i + .5) * cell, Z = j => z0 + (j + .5) * cell;
-  for (let s = 0; s < px.length; s++) {
+  for (let s = 0; s < count; s++) {
     const i = Math.max(0, Math.min(n - 1, Math.floor((px[s] - x0) / cell))), j = Math.max(0, Math.min(n - 1, Math.floor((pz[s] - z0) / cell)));
     for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) if (i + di >= 0 && i + di < n && j + dj >= 0 && j + dj < n) offer((j + dj) * n + i + di, X(i + di), Z(j + dj), s);
   }
-  if (px.length) {
-    for (let j = 0; j < n; j++) {
-      const cz = Z(j);
-      for (let i = 0, o = j * n; i < n; i++, o++) { const cx = X(i); if (i) offer(o, cx, cz, near[o - 1]); if (j) { offer(o, cx, cz, near[o - n]); if (i) offer(o, cx, cz, near[o - n - 1]); if (i + 1 < n) offer(o, cx, cz, near[o - n + 1]); } }
-      for (let i = n - 2, o = j * n + n - 2; i >= 0; i--, o--) offer(o, X(i), cz, near[o + 1]);
-    }
-    for (let j = n - 1; j >= 0; j--) {
-      const cz = Z(j);
-      for (let i = n - 1, o = j * n + n - 1; i >= 0; i--, o--) { const cx = X(i); if (i + 1 < n) offer(o, cx, cz, near[o + 1]); if (j + 1 < n) { offer(o, cx, cz, near[o + n]); if (i + 1 < n) offer(o, cx, cz, near[o + n + 1]); if (i) offer(o, cx, cz, near[o + n - 1]); } }
-      for (let i = 1, o = j * n + 1; i < n; i++, o++) offer(o, X(i), cz, near[o - 1]);
-    }
+  for (let j = 0; j < n; j++) {
+    const cz = Z(j);
+    for (let i = 0, o = j * n; i < n; i++, o++) { const cx = X(i); if (i) offer(o, cx, cz, near[o - 1]); if (j) { offer(o, cx, cz, near[o - n]); if (i) offer(o, cx, cz, near[o - n - 1]); if (i + 1 < n) offer(o, cx, cz, near[o - n + 1]); } }
+    for (let i = n - 2, o = j * n + n - 2; i >= 0; i--, o--) offer(o, X(i), cz, near[o + 1]);
   }
-  const out = new Float32Array(total);
+  for (let j = n - 1; j >= 0; j--) {
+    const cz = Z(j);
+    for (let i = n - 1, o = j * n + n - 1; i >= 0; i--, o--) { const cx = X(i); if (i + 1 < n) offer(o, cx, cz, near[o + 1]); if (j + 1 < n) { offer(o, cx, cz, near[o + n]); if (i + 1 < n) offer(o, cx, cz, near[o + n + 1]); if (i) offer(o, cx, cz, near[o + n - 1]); } }
+    for (let i = 1, o = j * n + 1; i < n; i++, o++) offer(o, X(i), cz, near[o - 1]);
+  }
   for (let o = 0; o < total; o++) { const d = near[o] < 0 ? FAR : Math.min(FAR, Math.sqrt(d2[o])); out[o] = cover[o] ? -d : d; }
+  return out;
+}
+// The map's rings as outlines in a frame. A frame is used for many pictures, so each is worked out once.
+const projected = new Map();
+function outlinesIn(frame) {
+  let out = projected.get(frame.id);
+  if (out) return out;
+  out = rings().map(ring => ({box: ring.box, points: null, ring}));
+  projected.set(frame.id, out);
+  if (projected.size > 6) projected.delete(projected.keys().next().value);
   return out;
 }
 
@@ -113,14 +135,15 @@ export function coastField(frame, cx, cz, mainlands = []) {
   let a = 180, b = 90, c = -180, d = -90;
   for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1], [.5, .5], [.5, 0], [.5, 1], [0, .5], [1, .5]]) { const g = toGeo(frame, x0 + u * SPAN, z0 + v * SPAN); a = Math.min(a, g.lon); b = Math.min(b, g.lat); c = Math.max(c, g.lon); d = Math.max(d, g.lat); }
   const outlines = [];
-  for (const ring of rings()) {
+  for (const ring of outlinesIn(frame)) {
     if (ring.box[2] < a - .1 || ring.box[0] > c + .1 || ring.box[3] < b - .1 || ring.box[1] > d + .1) continue;
-    outlines.push(ring.points.map(([lon, lat]) => { const p = toLocal(frame, {lat, lon}); return [p.x, p.z]; }));
+    ring.points ??= ring.ring.points.map(([lon, lat]) => { const p = toLocal(frame, {lat, lon}); return [p.x, p.z]; });
+    outlines.push(ring.points);
   }
-  const shore = distances(outlines, x0, z0, cell, n), wild = new Float32Array(n * n).fill(1);
+  const charted = distances(outlines, x0, z0, cell, n), shore = charted || new Float32Array(n * n).fill(FAR), wild = new Float32Array(n * n).fill(1);
   const near = mainlands.filter(m => m.x + m.box[2] > x0 - REACH && m.x + m.box[0] < x0 + SPAN + REACH && m.z + m.box[3] > z0 - REACH && m.z + m.box[1] < z0 + SPAN + REACH);
   if (near.length) {
-    const own = near.map(m => distances([m.carried.map(([x, z]) => [x + m.x, z + m.z])], x0, z0, cell, n));
+    const own = near.map(m => distances([m.carried.map(([x, z]) => [x + m.x, z + m.z])], x0, z0, cell, n) || new Float32Array(n * n).fill(FAR));
     for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o++) {
       const x = x0 + (i + .5) * cell, z = z0 + (j + .5) * cell;
       let sum = shore[o], weight = 1, closest = Infinity;
@@ -142,7 +165,7 @@ export function coastField(frame, cx, cz, mainlands = []) {
     const mix = f => (1 - fv) * ((1 - fu) * f[o] + fu * f[o + 1]) + fv * ((1 - fu) * f[o + n] + fu * f[o + n + 1]);
     return {shore: mix(shore), wild: mix(wild)};
   };
-  return {shore, wild, n, cell, box: [x0, z0, SPAN, SPAN], at, land: outlines.length > 0};
+  return {shore, wild, n, cell, box: [x0, z0, SPAN, SPAN], at, land: !!charted || near.length > 0};
 }
 
 // Wind, swell and water colour where the aim is: each scene's own sea at the scene, the open theatre's far
@@ -214,7 +237,7 @@ export function createWorldGround() {
     const home = mainlands.find(m => Math.hypot(m.x - aim.x, m.z - aim.z) < 60000);
     land.uniforms.wfBase.value.copy(home ? new THREE.Color(home.color) : COUNTRY.color);
     land.uniforms.wfTone.value.set(...(home ? home.tone : COUNTRY.tone), 0);
-    land.mesh.visible = current.land || mainlands.length > 0;
+    land.mesh.visible = current.land;
     // the water: the charts of the two nearest scenes that have one, then the map
     const withChart = scenes.filter(s => s.ground?.chart?.cols > 1);
     const give = (s, chart, bed, box) => {

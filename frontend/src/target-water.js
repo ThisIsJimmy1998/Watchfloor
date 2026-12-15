@@ -370,7 +370,8 @@ const seaMain = /* glsl */`
 
   // ---- the surface: wind sea at four sizes and a swell of four trains. Each layer gives the slope this pixel
   // can resolve and the variance of the slopes it cannot; the first drives the shading, the second the glitter.
-  float gust = wfGrain(wp / 520. + wfGust).b, shallow = smoothstep(.15, 1.2, depth);
+  // gusts a few hundred metres across, within the broader streets of wind a wide swath shows
+  float gust = .68 * wfGrain(wp / 520. + wfGust).b + .32 * wfGrain(vec2(.866 * wp.x + .5 * wp.y, -.5 * wp.x + .866 * wp.y) / 2900. + wfGust * .18).g, shallow = smoothstep(.15, 1.2, depth);
   float energy = (.06 + .94 * expWind) * (.5 + gust) * shallow;
   vec2 slope = vec2(0.), swellSlope = vec2(0.);
   float rough = .0022, crest = 0.;
@@ -477,7 +478,8 @@ const seaFragment = /* glsl */`
       vec3 halfWay = normalize(sunWay + toEye);
       vec2 need = -halfWay.xz / max(halfWay.y, .05) - slope;
       float glint = exp(-dot(need, need) / rough) / (3.1416 * rough);
-      float sparkle = .45 + 1.1 * wfGrain(wp / max(wfPixel * 1.6, .35) + wfGust * 300.).a;
+      // single glints show only where a pixel is a few facets wide: tens of metres of sea average to an even sheen
+      float sparkle = mix(.45 + 1.1 * wfGrain(wp / max(wfPixel * 1.6, .35) + wfGust * 300.).a, 1., smoothstep(3., 14., wfPixel));
       float towardSun = .02 + .98 * pow(1. - clamp(dot(toEye, halfWay), 0., 1.), 5.);
       // (the full figure would saturate any detector; the picture keeps a share of it, enough to burn out the middle of the path)
       vec3 glitter = sunLight * towardSun * min(.4 * glint * sparkle / (4. * max(toEye.y, .06) * pow(max(halfWay.y, .3), 4.)), 9.);

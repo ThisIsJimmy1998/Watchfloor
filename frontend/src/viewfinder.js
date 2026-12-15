@@ -1,12 +1,13 @@
 // The sensor console: the live picture from one collector, with the controls an operator has.
-// It frames and zooms within the sensor's field, steps between the targets in reach, and takes
-// the exposure. What the picture shows is the sensor view's business, not this module's.
+// It turns the wheel, the pinch, the drag and the keys into requests to zoom and to steer, steps
+// between the targets in reach, and takes the exposure. Where the sensor is pointed, how wide it
+// looks and what the picture shows are the sitting's business (camera-session.js), not this module's:
+// the console holds no framing of its own, so the picture it shows is always the sensor's.
 import {clamp, clockText, countdownText} from './timeline.js';
 import './camera-console.css';
 
 const paths = {
   task: 'M12 22s7-8 7-13a7 7 0 1 0-14 0c0 5 7 13 7 13zM15 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
-  earth: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M12 3c-6 5-6 13 0 18 6-5 6-13 0-18',
   exit: 'M20 12H4m7-7-7 7 7 7', source: 'M6 10l6 6 6-6', prev: 'M15 18l-6-6 6-6', next: 'M9 6l6 6-6 6',
   slower: 'M11 6l-8 6 8 6zM21 6l-8 6 8 6z', faster: 'M3 6l8 6-8 6zM13 6l8 6-8 6z', pause: 'M8 5v14M16 5v14', play: 'M7 4l12 8-12 8z',
   plus: 'M4 12h16M12 4v16', minus: 'M4 12h16', grid: 'M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18', reset: 'M3 11a9 9 0 1 1 2 7M3 5v6h6',
@@ -16,21 +17,21 @@ const paths = {
 const icon = name => `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 const button = (action, label, inside = icon(action)) => `<button type="button" data-action="${action}" title="${label}" aria-label="${label}">${inside}</button>`;
 
-export function mountViewfinder(container, {source, sourceType, mode, onExit, onShutter, onCycle, onTime, onSource, onEarth, onTask}) {
+export function mountViewfinder(container, {source, sourceType, mode, onExit, onShutter, onCycle, onTime, onSource, onTask, onZoom, onSteer, onReset, onResize}) {
   const previous = document.activeElement, root = document.createElement('section');
   root.className = 'wf-camera';
   root.tabIndex = -1;
   root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Sensor console');
   root.innerHTML = `
-    <canvas aria-label="Sensor picture. Zoom with plus and minus. Hold Shift and use the arrow keys to pan."></canvas>
+    <canvas aria-label="Sensor picture. Zoom with plus and minus. Hold Shift and use the arrow keys to steer the sensor. R returns it to its target."></canvas>
     <div class="cam-grid" aria-hidden="true" hidden></div>
     <div class="cam-shade"></div>
     <div class="cam-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <div class="cam-reticle" aria-hidden="true"></div>
+    <div class="cam-frame" aria-hidden="true" hidden><span>Exposure frame</span></div>
     <div class="cam-bar">
       ${button('exit', 'Back to the map (Esc)', icon('exit') + '<span>Map</span>')}
       ${button('source', 'Choose another collector', '<b></b><span></span>' + icon('source'))}
-      ${onEarth ? button('earth', 'Wide view from the collector', icon('earth') + '<span>Wide</span>') : ''}
       ${onTask ? button('task', 'Task this aircraft', icon('task') + '<span>Task</span>') : ''}
       <div class="cam-clock"><small></small><time></time></div>
     </div>
@@ -44,7 +45,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     </div>
     <div class="cam-zoom cam-glass" role="group" aria-label="Zoom controls">
       ${button('plus', 'Zoom in (+)')}
-      <div class="cam-scale-track cam-scale"><input type="range" min="1" max="8" step="0.1" value="1" aria-label="Zoom" aria-orientation="vertical"></div>
+      <div class="cam-scale-track cam-scale"><input type="range" min="0" max="100" step="1" value="0" aria-label="Zoom" aria-orientation="vertical"></div>
       <span></span>
       ${button('minus', 'Zoom out (−)')}
     </div>
@@ -54,7 +55,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     </div>
     <div class="cam-tools">
       <div class="cam-hint" role="status"></div>
-      ${button('grid', 'Grid (G)')}${button('shutter', 'Take the exposure (Space)', '<i></i>')}${button('reset', 'Reset framing (R)')}
+      ${button('grid', 'Grid (G)')}${button('shutter', 'Take the exposure (Space)', '<i></i>')}${button('reset', 'Return to the target (R)')}
     </div>
     <div class="cam-count">${icon('film')}<span></span></div>
     <div class="cam-empty" hidden>${icon('iris')}<h2></h2><p></p>${button('switch', 'Choose another collector', 'Choose another collector' + icon('source'))}</div>
@@ -72,56 +73,55 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
 
   const pointers = new Map(), touch = window.matchMedia('(pointer:coarse)').matches;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let state = {frame: null, t: 0, playing: false, rate: 1, shots: 0, targets: 0};
-  let zoom = 1, x = 0, y = 0, disposed = false, pending = null;
-  const max = () => state.wide ? 16 : 8;
-  const level = () => state.wide ? state.wideZoom || 1 : zoom;
+  let state = {frame: null, t: 0, playing: false, rate: 1, shots: 0, targets: 0, level: 0};
+  let disposed = false;
+  const fraction = (clientX, clientY) => { const box = canvas.getBoundingClientRect(); return {u: (clientX - box.left) / box.width, v: (clientY - box.top) / box.height}; };
   function paint() {
-    if (pending !== null) { cancelAnimationFrame(pending); pending = null; }
     if (disposed || !state.frame) return;
-    const crop = {zoom, x, y, width: canvas.width, height: canvas.height};
-    const image = typeof state.frame === 'function' ? state.frame(crop) : state.frame;
+    const image = state.frame({width: canvas.width, height: canvas.height});
     if (!image) return;
-    if (typeof state.frame === 'function') ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    else {                                               // a ready-made wide picture: fill the console
-      const s = Math.max(canvas.width / image.width, canvas.height / image.height);
-      ctx.drawImage(image, (canvas.width - image.width * s) / 2, (canvas.height - image.height * s) / 2, image.width * s, image.height * s);
-    }
-    const scale = find('.cam-ruler');
-    const metres = state.metres?.(crop);
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const scale = find('.cam-ruler'), metres = state.metres;
     scale.hidden = !metres;
     if (metres) {                                         // a round length that fits in about a fifth of the picture
-      const want = metres * canvas.width * .18, nice = [5, 10, 20, 50, 100, 200, 500, 1000, 2000].findLast(n => n <= want) || 5;
+      const want = metres * canvas.width * .18, nice = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000].findLast(n => n <= want) || 1;
       scale.firstChild.style.width = (nice / metres / canvas.width * 100) + '%';
       label(scale.lastChild, nice >= 1000 ? nice / 1000 + ' km' : nice + ' m');
     }
+    // what the shutter will record, when the field is wider than the frame an exposure is taken at
+    const box = find('.cam-frame'), share = state.exposure;
+    box.hidden = !(share > 0 && share < .97);
+    if (!box.hidden) { box.style.width = share * 100 + '%'; box.style.height = share * 100 + '%'; }
   }
   function size() {
     const w = root.clientWidth, h = root.clientHeight;
     if (!w || !h) return;
+    // one canvas pixel to a screen pixel, up to the size of an exposure: the picture is not drawn small and stretched
     const factor = Math.min(window.devicePixelRatio || 1, Math.sqrt(1920 * 1200 / (w * h)));
     const width = Math.max(1, Math.round(w * factor)), height = Math.max(1, Math.round(h * factor));
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
-    paint();
+    onResize?.();                                         // a new shape of picture: the sitting redraws it
   }
   function controls() {
-    const l = level();
-    buttons.minus.disabled = l <= 1; buttons.plus.disabled = l >= max();
-    label(find('.cam-zoom span'), l.toFixed(1) + '×');
-    range.max = String(max()); range.value = l.toFixed(1);
-    find('.cam-scale-track').style.setProperty('--level', ((l - 1) / (max() - 1) * 100) + '%');
-    canvas.classList.toggle('can-pan', !state.wide && zoom > 1);
-    buttons.shutter.disabled = !state.frame || !!state.wide || !state.canShoot;
+    const l = state.level ?? 0;
+    buttons.minus.disabled = !state.frame || l <= 0; buttons.plus.disabled = !state.frame || l >= 1;
+    label(find('.cam-zoom span'), state.fieldText || '');
+    if (document.activeElement !== range) range.value = String(Math.round(l * 100));
+    find('.cam-scale-track').style.setProperty('--level', (l * 100) + '%');
+    canvas.classList.toggle('can-pan', !!state.frame);
+    buttons.shutter.disabled = !state.frame || !state.canShoot;
+    buttons.reset.disabled = !state.frame || !state.steered;
+    buttons.reset.classList.toggle('is-off', !!state.steered);
   }
   function update(next) {
     if (disposed) return;
-    const wasWide = state.wide, wasPlaying = state.playing, had = !!state.frame;
+    const wasPlaying = state.playing, had = !!state.frame;
     state = {...state, ...next};
-    const {t, rate, playing, frame, wide} = state;
-    root.classList.toggle('is-wide', !!wide);
+    const {t, rate, playing, frame} = state;
     root.classList.toggle('is-waiting', !frame);
     root.classList.toggle('is-playing', !!playing);
+    root.classList.toggle('is-searching', !!frame && !state.target);
     root.dataset.mode = state.mode || mode;
     label(find('[data-action=source] b'), state.mode || mode);
     label(find('.cam-condition'), frame ? state.condition || '' : '');
@@ -129,12 +129,11 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     if (data.dataset.text !== (state.data || '')) { data.dataset.text = state.data || ''; data.innerHTML = state.data || ''; }
     data.hidden = !frame || !state.data;
     const north = find('.cam-north');
-    north.hidden = !frame || wide || state.north == null;
+    north.hidden = !frame || state.north == null;
     if (!north.hidden) north.style.setProperty('--turn', state.north + 'deg');
     const flight = find('.cam-assignment');
     flight.hidden = !state.status;
     if (!flight.hidden) { label(find('.cam-flight'), state.status); const req = find('.cam-requirement'); req.hidden = !state.notice; if (state.notice) { label(req, state.notice); req.dataset.mismatch = String(!!state.warn); } }
-    if (buttons.earth) { buttons.earth.hidden = !state.canWide; label(find('[data-action=earth] span'), wide ? 'Target' : 'Wide'); buttons.earth.disabled = wide && !state.targets; }
     empty.hidden = !!frame;
     if (!frame) { label(find('.cam-empty h2'), state.emptyTitle || 'No picture'); label(find('.cam-empty p'), state.emptyDetail || ''); }
     buttons.switch.hidden = !!frame;
@@ -142,44 +141,28 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     label(find('.cam-clock time'), clockText(t) + ' UTC');
     label(find('.cam-time span'), rate + '×');
     if (wasPlaying !== playing) { const text = playing ? 'Pause (P)' : 'Play (P)'; buttons.toggle.title = text; buttons.toggle.setAttribute('aria-label', text); buttons.toggle.innerHTML = icon(playing ? 'pause' : 'play'); }
-    label(find('.cam-subject small'), wide ? 'Wide view' : state.targets === 1 ? '1 target in reach' : state.targets + ' targets in reach');
-    label(find('.cam-subject strong'), state.target || (state.targets ? 'Select a target' : 'No target in reach'));
+    label(find('.cam-subject small'), state.targets === 1 ? '1 target in reach' : state.targets + ' targets in reach');
+    label(find('.cam-subject strong'), state.target || state.seeking || 'No target in reach');
     label(find('.cam-count span'), state.shots === 1 ? '1 exposure' : state.shots + ' exposures');
-    buttons.prev.disabled = buttons.next.disabled = state.targets < (wide ? 1 : 2);
-    label(hint, !frame ? '' : wide ? (state.targets ? 'Select Target to look at a requirement' : 'No requirement in reach') :
-      !state.canShoot ? state.why || '' : touch ? 'Drag to frame · Tap the shutter' : 'Drag to frame · Scroll to zoom · Space takes the exposure');
-    if (wide !== wasWide || had !== !!frame) pointers.clear();
+    buttons.prev.disabled = buttons.next.disabled = state.targets < 2;
+    label(hint, !frame ? '' : state.why ? state.why : state.close ? 'Close look: the exposure records this part of the site only · R returns to the whole' : state.steered ? 'Steered off the cued point · R returns to it'
+      : touch ? 'Drag to steer · Pinch to zoom' + (state.canShoot ? ' · Tap the shutter' : '') : 'Drag to steer · Scroll to zoom' + (state.canShoot ? ' · Space takes the exposure' : ''));
+    if (had !== !!frame) pointers.clear();
     controls();
     paint();
-  }
-  function compose(z, dx, dy) {
-    if (state.wide) { onEarth?.(z); return; }
-    const pz = zoom, px = x, py = y;
-    zoom = Number.isFinite(z) ? clamp(z, 1, 8) : 1;
-    const limit = Math.min(.44, (zoom - 1) / 2);
-    x = Number.isFinite(dx) ? clamp(dx, -limit, limit) : 0;
-    y = Number.isFinite(dy) ? clamp(dy, -limit, limit) : 0;
-    controls();
-    if (zoom === pz && x === px && y === py) return;
-    if (pending === null) pending = requestAnimationFrame(() => { pending = null; paint(); });
-  }
-  function magnify(z, ax = 0, ay = 0) {
-    if (state.wide) { onEarth?.(clamp(z, 1, 16)); return; }
-    const ratio = clamp(z, 1, 8) / zoom;
-    if (ratio !== 1) compose(z, ax + (x - ax) * ratio, ay + (y - ay) * ratio);
   }
   function shutter() {
     if (buttons.shutter.disabled) return;
     if (!reduced.matches) find('.cam-flash').animate([{opacity: .65}, {opacity: 0}], {duration: 220});
-    onShutter({zoom, x, y, width: canvas.width, height: canvas.height});
+    onShutter({width: canvas.width, height: canvas.height});
   }
   const actions = {
-    exit: onExit, task: onTask, source: onSource, switch: onSource, earth: () => onEarth?.(), shutter,
+    exit: onExit, task: onTask, source: onSource, switch: onSource, shutter,
     prev: () => onCycle(-1), next: () => onCycle(1),
     toggle: () => onTime('toggle'), slower: () => onTime('slower'), faster: () => onTime('faster'),
-    reset: () => compose(1, 0, 0),
-    plus: () => magnify(Math.round((level() + (state.wide ? 1 : .5)) * 10) / 10),
-    minus: () => magnify(Math.round((level() - (state.wide ? 1 : .5)) * 10) / 10),
+    reset: () => onReset?.(true),
+    // a step of the buttons and the keys is a quarter less, or a third more, ground across the picture
+    plus: () => onZoom?.({factor: 4 / 3}), minus: () => onZoom?.({factor: 3 / 4}),
     grid: () => { grid.hidden = !grid.hidden; buttons.grid.setAttribute('aria-pressed', String(!grid.hidden)); },
   };
   root.addEventListener('click', e => {
@@ -188,11 +171,11 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     if (e.detail) root.focus({preventScroll: true});
     actions[b.dataset.action]?.();
   });
-  range.addEventListener('input', () => magnify(range.valueAsNumber));
+  range.addEventListener('input', () => onZoom?.({level: range.valueAsNumber / 100}));
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
     const box = canvas.getBoundingClientRect(), delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.height : 1);
-    magnify(level() * Math.exp(-delta * .003), (e.clientX - box.left) / box.width - .5, (e.clientY - box.top) / box.height - .5);
+    onZoom?.({factor: Math.exp(-clamp(delta, -240, 240) * .003), ...fraction(e.clientX, e.clientY)});
   }, {passive: false});
   canvas.addEventListener('pointerdown', e => {
     if (e.button !== 0 || pointers.size >= 2) return;
@@ -202,11 +185,10 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   canvas.addEventListener('pointermove', e => {
     if (!pointers.has(e.pointerId)) return;
     const from = gesture(); pointers.set(e.pointerId, e);
-    const to = gesture(), box = canvas.getBoundingClientRect();
-    if (state.wide) { if (from.d > 1) magnify((state.wideZoom || 1) * to.d / from.d); return; }
-    const z = from.d > 1 ? clamp(zoom * to.d / from.d, 1, 8) : zoom;
-    const dx = (from.cx - box.left) / box.width - .5, dy = (from.cy - box.top) / box.height - .5;
-    compose(z, dx + (x - dx) * z / zoom + (to.cx - from.cx) / box.width, dy + (y - dy) * z / zoom + (to.cy - from.cy) / box.height);
+    const to = gesture();
+    // the ground under the fingers stays under them: steer by the drag, zoom by the spread
+    if (to.cx !== from.cx || to.cy !== from.cy) onSteer?.({from: fraction(from.cx, from.cy), to: fraction(to.cx, to.cy)});
+    if (from.d > 1 && to.d > 1 && to.d !== from.d) onZoom?.({factor: to.d / from.d, ...fraction(to.cx, to.cy)});
   });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, e => pointers.delete(e.pointerId));
   function key(e) {
@@ -221,9 +203,11 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     }
     if (e.key === ' ' && e.target.tagName === 'BUTTON') return;
     if (e.target === range && e.key.startsWith('Arrow')) return;
-    if (e.shiftKey && !state.wide && state.frame && e.key.startsWith('Arrow')) {
+    if (e.shiftKey && state.frame && e.key.startsWith('Arrow')) {
+      // the arrow says which way the sensor looks next: the picture moves the other way
       e.preventDefault();
-      compose(zoom, x + (Number(e.key === 'ArrowLeft') - Number(e.key === 'ArrowRight')) * .03, y + (Number(e.key === 'ArrowUp') - Number(e.key === 'ArrowDown')) * .03);
+      const du = (Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft')) * .06, dv = (Number(e.key === 'ArrowDown') - Number(e.key === 'ArrowUp')) * .06;
+      onSteer?.({from: {u: .5 + du, v: .5 + dv}, to: {u: .5, v: .5}});
       return;
     }
     const action = {escape: 'exit', ' ': 'shutter', '+': 'plus', '=': 'plus', '-': 'minus', p: 'toggle', g: 'grid', r: 'reset',
@@ -239,10 +223,9 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   size(); update({});
   root.focus({preventScroll: true});
   window.addEventListener('keydown', key, true);
-  return {update, framing: () => ({zoom, x, y, width: canvas.width, height: canvas.height}), reframe: () => compose(1, 0, 0), dispose() {
+  return {update, size: () => ({width: canvas.width, height: canvas.height}), dispose() {
     if (disposed) return;
     disposed = true;
-    if (pending !== null) cancelAnimationFrame(pending);
     observer.disconnect(); window.removeEventListener('keydown', key, true); pointers.clear();
     const restore = root.contains(document.activeElement);
     root.remove();

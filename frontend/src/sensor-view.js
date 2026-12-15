@@ -25,7 +25,7 @@ import {createWorldGround} from './world-ground.js';
 
 const CLOUD_ALT = 1700, TILE = 512;
 // the cloud tile at three sizes, each turned: [metres across, cos and sin of its turn, share]
-const CLOUD_LAYERS = [[5200, 1, 0, .46], [8300, .819, .574, .3], [37000, .423, -.906, .24]];
+const CLOUD_LAYERS = [[5200, .956, .292, .4], [8300, .616, .788, .33], [37000, .423, -.906, .27]];
 const NEIGHBOUR_KM = 70;                 // scenes this near the aim stand in the picture
 const KEEP = 5;                          // built scenes kept when they are out of the neighbourhood
 const SHADOWS_TO = 3600, SHADOWS_FADE = 2400;   // metres of ground across which cast shadows are still worth a shadow map
@@ -145,6 +145,16 @@ export function groundScale(extent, crop) {
   const w = Math.min(4, 3 * crop.width / crop.height);
   return extent * w / (4 * crop.zoom) / crop.width;
 }
+// How many pixels a picture of this size is rendered with. Render no finer than the sensor resolves: detail
+// past the ground sample distance is not there. A camera's picture is sampled a little finer than its nominal
+// figure, as a real focal plane is. And no coarser either: wherever the screen's pixels are larger than the
+// sensor's samples the picture is rendered pixel for pixel, so nothing is softer than the sensor makes it.
+// `k` is how many screen pixels one rendered sample spans; `draft` (0 to 1) thins a picture on the move.
+export function sampling(view, size, draft = 1) {
+  const metres = groundScale(view.extent, {zoom: view.zoom, width: size.width, height: size.height});
+  const k = Math.max(1, view.gsd / metres / (isRadar(view.mode) ? 1 : 1.15)) / (unit(draft) || 1);
+  return {k, metres, width: Math.max(48, Math.round(size.width / k)), height: Math.max(36, Math.round(size.height / k))};
+}
 // The magnification that shows `field` metres of ground across a picture of this shape, and back.
 export function zoomFor(extent, field, size) { return extent * Math.min(4, 3 * size.width / size.height) / (4 * field); }
 export function fieldOf(extent, crop) { return groundScale(extent, crop) * crop.width; }
@@ -189,6 +199,45 @@ function coverField(world, frame, centre, t, fixed) {
     return (1 - b) * ((1 - a) * values[o] + a * values[o + 1]) + b * ((1 - a) * values[o + n] + a * values[o + n + 1]);
   };
   return {key: [frame.id, i0, j0, hours].join('/'), values, n, box: [x0 - COVER_STEP / 2, z0 - COVER_STEP / 2, n * COVER_STEP, n * COVER_STEP], at};
+}
+
+// Drift of the cloud with the wind at cloud level, as offsets into the tile at each of its sizes.
+function driftOf(world, frame, t) {
+  const f = world.weather.flow, cos = Math.cos(frame.lat * RAD), wrap = v => ((v % 1) + 1) % 1;
+  const x = -f.u * METRES_PER_DEGREE * cos / 3600 * t, z = f.v * METRES_PER_DEGREE / 3600 * t;        // metres the pattern has moved
+  return CLOUD_LAYERS.map(([size, c, sn]) => [wrap((c * x + sn * z) / size), wrap((-sn * x + c * z) / size)]);
+}
+// How large the dazzled part of a detector is in a picture, as a share of its diagonal.
+const dazzleReach = (view, zoom) => (.16 + .5 * view.dazzle) * Math.min(2.2, Math.sqrt(Math.max(1, zoom)));
+
+// The share of a requirement's evidence that a view actually shows: in frame, clear of cloud, outside the
+// dazzled part of the detector. `evidence` is the scene's anchors [{x, z, r}] in metres about the
+// requirement's target; four points round each are tried with its centre. It is frozen with the image.
+// A frame that shows none of it is a picture of something else, or of the sea. Nothing here needs a
+// renderer: it is the arithmetic of where the frame lies, and the same cloud the picture draws.
+const probe = new THREE.PerspectiveCamera(), probed = new THREE.Vector3();
+export function evidenceShown(world, view, t, size, pir, evidence) {
+  const frame = frameFor(world, view.at), aim = toLocal(frame, view.at), site = toLocal(frame, pir), radar = isRadar(view.mode), w = size.width, h = size.height;
+  place(probe, view.extent, view, aim);
+  setCrop(probe, {zoom: view.zoom, width: w, height: h});
+  const screen = (x, z) => { probed.set(x, 0, z).project(probe); return {x: (probed.x + 1) / 2, y: (1 - probed.y) / 2}; };
+  const a = view.azimuth * RAD, slope = CLOUD_ALT / Math.tan(Math.max(4, view.elevation) * RAD);
+  const laser = view.flare ? toLocal(frame, view.flare) : aim, centre = screen(laser.x, laser.z), blind = view.dazzle > 0 ? Math.hypot(w, h) * dazzleReach(view, view.zoom) * .62 : 0;
+  const tile = clouds(), d = driftOf(world, frame, t), sky = radar ? null : coverField(world, frame, aim, t, view.cover);
+  let seen = 0, total = 0;
+  for (const anchor of evidence) for (const [ox, oz] of [[0, 0], [.5, 0], [-.5, 0], [0, .5], [0, -.5]]) {
+    const x = site.x + anchor.x + ox * anchor.r, z = site.z + anchor.z + oz * anchor.r, p = screen(x, z);
+    total++;
+    if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) continue;
+    if (blind && Math.hypot((p.x - centre.x) * w, (p.y - centre.y) * h) < blind) continue;
+    if (sky) {
+      // the line of sight crosses the cloud deck toward the collector
+      const cx = x + Math.sin(a) * slope, cz = z - Math.cos(a) * slope;
+      if (tile.sample(cx, cz, d) > tile.threshold(sky.at(cx, cz)) + .01) continue;
+    }
+    seen++;
+  }
+  return total ? seen / total : 0;
 }
 
 export function createSensorView(world) {
@@ -277,12 +326,6 @@ export function createSensorView(world) {
     if (n < 5) return {x: aim.x, z: aim.z, radius: fallback, whole: false};
     return {x: (x0 + x1) / 2, z: (z0 + z1) / 2, radius: Math.hypot(x1 - x0, z1 - z0) / 2, whole: true};
   }
-  // Drift of the cloud with the wind at cloud level, as offsets into the tile at each of its sizes.
-  function drift(t) {
-    const f = world.weather.flow, cos = Math.cos(frame.lat * RAD), wrap = v => ((v % 1) + 1) % 1;
-    const x = -f.u * METRES_PER_DEGREE * cos / 3600 * t, z = f.v * METRES_PER_DEGREE / 3600 * t;        // metres the pattern has moved
-    return CLOUD_LAYERS.map(([size, c, sn]) => [wrap((c * x + sn * z) / size), wrap((-sn * x + c * z) / size)]);
-  }
   function light(view, t) {
     const radar = isRadar(view.mode);
     let dir, intensity, ambient, shadows = true;
@@ -301,6 +344,9 @@ export function createSensorView(world) {
     }
     if (view.mode !== 'EO') sun.color.setHex(0xffffff);
     sun.intensity = intensity; sun.castShadow = shadows;
+    // where the light comes from, whether or not a shadow map is fitted to it afterwards
+    const aim = camera.userData.at || HERE;
+    sun.position.set(aim.x, 0, aim.z).addScaledVector(dir, 1e5); sun.target.position.set(aim.x, 0, aim.z); sun.target.updateMatrixWorld();
     sky.intensity = ambient; sky.color.setHex(view.mode === 'EO' ? 0xcfe4ff : 0xffffff); sky.groundColor.setHex(view.mode === 'EO' ? 0x39525c : 0x888888);
     return dir;
   }
@@ -319,7 +365,7 @@ export function createSensorView(world) {
     sun.shadow.intensity = 1 - unit((radius - SHADOWS_FADE) / (SHADOWS_TO - SHADOWS_FADE));     // they fade in as the field narrows; they do not pop
   }
   function weather(view, t, dir, spot) {
-    const radar = isRadar(view.mode), d = drift(t), size = spot.radius * 2.4 + 2 * CLOUD_ALT / Math.tan(20 * RAD) + 4000;
+    const radar = isRadar(view.mode), d = driftOf(world, frame, t), size = spot.radius * 2.4 + 2 * CLOUD_ALT / Math.tan(20 * RAD) + 4000;
     const field = coverField(world, frame, spot, t, view.cover);
     if (!sky_ || sky_.key !== field.key) {
       for (let i = 0; i < field.values.length; i++) coverData[i] = Math.round(255 * unit(field.values[i]));
@@ -366,10 +412,7 @@ export function createSensorView(world) {
     const radar = isRadar(view.mode);
     scene.background = new THREE.Color(radar ? 0x000000 : view.mode === 'IR' ? 0x1d1d1d : 0x7f9bb0);
     renderer.toneMappingExposure = radar ? 1.5 : view.mode === 'IR' ? .8 : 1.08;   // infrared keeps headroom: warm ground must not crowd out what is hot
-    // Render no finer than the sensor resolves: detail past the ground sample distance is not there. A camera's
-    // picture is sampled a little finer than its nominal figure, as a real focal plane is.
-    const metres = groundScale(view.extent, crop), k = Math.max(1, view.gsd / metres / (radar ? 1 : 1.15)) / unit(draft || 1);
-    const rw = Math.max(48, Math.round(width / k)), rh = Math.max(36, Math.round(height / k));
+    const {k, width: rw, height: rh} = sampling(view, {width, height}, draft);
     renderer.setPixelRatio(1); renderer.setSize(rw, rh, false);
     renderer.render(scene, camera);
     out ??= document.createElement('canvas');
@@ -421,7 +464,7 @@ export function createSensorView(world) {
     ctx.restore();
     if (view.dazzle > 0) {
       // a laser in the optics: the detector saturates round the beam and blooms along its columns
-      const centre = flare(view, placed), r = Math.hypot(w, h) * (.16 + .5 * view.dazzle) * Math.min(2.2, Math.sqrt(Math.max(1, crop.zoom)));
+      const centre = flare(view, placed), r = Math.hypot(w, h) * dazzleReach(view, crop.zoom);
       const flicker = .92 + .08 * Math.sin(t * 13);
       ctx.save(); ctx.globalCompositeOperation = 'screen';
       const g = ctx.createRadialGradient(centre.x * w, centre.y * h, 0, centre.x * w, centre.y * h, r * flicker);
@@ -456,31 +499,10 @@ export function createSensorView(world) {
   // The laser is where the requirement it guards is: steer off the target and the bloom moves off-centre with it.
   function flare(view, placed) { const p = view.flare ? toLocal(frame, view.flare) : placed.aim; return screen(p.x, p.z); }
 
-  // The share of a requirement's evidence that this view actually shows: in frame, clear of cloud, outside
-  // the dazzled part of the detector. It is frozen with the image. A frame that shows none of it is a picture
-  // of something else, or of the sea.
+  // The share of a requirement's evidence that this view shows (evidenceShown, above), for the scene as built.
   function visible(view, t, size, pir) {
-    const crop = {zoom: view.zoom, width: size.width, height: size.height}, placed = aimAt(view, t, crop);
-    const entry = placed.shown.find(s => s.key === pir.id);
-    if (!entry) { setCrop(camera, null); return 0; }
-    const radar = isRadar(view.mode), w = size.width, h = size.height;
-    const a = view.azimuth * RAD, slope = CLOUD_ALT / Math.tan(Math.max(4, view.elevation) * RAD);
-    const centre = flare(view, placed), blind = view.dazzle > 0 ? Math.hypot(w, h) * (.16 + .5 * view.dazzle) * Math.min(2.2, Math.sqrt(Math.max(1, crop.zoom))) * .62 : 0;
-    let seen = 0, total = 0;
-    for (const anchor of entry.entry.scn.evidence) for (const [ox, oz] of [[0, 0], [.5, 0], [-.5, 0], [0, .5], [0, -.5]]) {
-      const x = entry.x + anchor.x + ox * anchor.r, z = entry.z + anchor.z + oz * anchor.r, p = screen(x, z);
-      total++;
-      if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) continue;
-      if (blind && Math.hypot((p.x - centre.x) * w, (p.y - centre.y) * h) < blind) continue;
-      if (!radar) {
-        // the line of sight crosses the cloud deck toward the collector
-        const cx = x + Math.sin(a) * slope, cz = z - Math.cos(a) * slope;
-        if (tile.sample(cx, cz, placed.sky.d) > tile.threshold(placed.sky.field.at(cx, cz)) + .01) continue;
-      }
-      seen++;
-    }
-    setCrop(camera, null);
-    return total ? seen / total : 0;
+    const ccd = !!(view.scenes || []).find(x => x.pir.id === pir.id)?.ccd;
+    return km(pir, view.at) > NEIGHBOUR_KM ? 0 : evidenceShown(world, view, t, size, pir, stand(pir, ccd).scn.evidence);
   }
 
   function dispose() {
@@ -491,4 +513,4 @@ export function createSensorView(world) {
   }
   return {frame: draw, visible, prepare, dispose, stats: () => ({calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, scenes: [...built.keys()], frame: frame?.id})};
 }
-export const _test = {pose, clouds, coverField, place, setCrop};
+export const _test = {pose, clouds, coverField, place, setCrop, NEIGHBOUR_KM};

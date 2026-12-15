@@ -70,7 +70,7 @@ function render(root, payload, api) {
     root.replaceChildren();
     build();
     syncDisplay();
-    S.world = createWorld(S.stage, S.display, {onSelect: selectAsset, onSite: id => openRequirement(id), onCameraEarthChange: () => S?.camera?.update(performance.now(), true),
+    S.world = createWorld(S.stage, S.display, {onSelect: selectAsset, onSite: id => openRequirement(id),
       onStatus: text => { if (S) S.status.textContent = text; }});
     if (S.briefing) showBriefing(true);
     S.keyHandler = keyboard; window.addEventListener('keydown', S.keyHandler);
@@ -91,7 +91,9 @@ function render(root, payload, api) {
     state: () => ({t: S.clock.t, playing: S.clock.playing, rate: S.clock.rate, view: S.view, selected: S.selected, briefing: S.briefing, tab: S.tab,
       alert: S.alert?.title || null, camera: !!S.camera, exploit: !!S.exploit, shots: S.game.log.shots.length, reports: S.game.log.reports.length, ...S.world.diagnostics()}),
     seek: t => { S.clock.seek(t); S.highWater = Math.max(S.highWater, S.clock.t); updateUI(true); }, play: () => S.clock.play(), pause: () => S.clock.pause(), setRate: r => S.clock.setRate(r),
-    setView, select: selectAsset, skip: launch, tab: setTab, hold: h => Object.assign(S.hold, h), openCamera, openRequirement, openReport, openExploit, showOutbrief, showSites};
+    setView, select: selectAsset, skip: launch, tab: setTab, hold: h => Object.assign(S.hold, h), openCamera, openRequirement, openReport, openExploit, showOutbrief, showSites,
+    // the sitting at a sensor, while one is open: where it is aimed, and the operator's hands on it
+    sensor: () => S.camera};
 }
 
 // The map draws each aircraft from its replayed route. A new order changes the replay, so the
@@ -618,7 +620,7 @@ function openCamera(sourceId, preferred) {
   const run = S;
   try {
     S.camera = startCamera(S.shell, {world: world(), game: S.game, clock: S.clock}, source, {
-      preferred, renderEarth: run.world?.renderCameraEarth, onExit: endCamera, canRecord: () => !replaying(),
+      preferred, onExit: endCamera, canRecord: () => !replaying(),
       onTask: isAircraft(source) ? () => { endCamera(); openTasking(sourceId); } : undefined,
       onSource: pir => { endCamera(); sensorMenu(pir); },
       onPlayback: checkpoint, onNotice: (msg, bad) => toast(msg, bad),
