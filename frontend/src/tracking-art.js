@@ -1,29 +1,31 @@
 import * as THREE from 'three';
 import {paletteFor} from './blue-art.js';
 
-// Nose up in screen space. Keep the hangar's silhouettes but exaggerate the
-// narrow edges, tail and enamel highlights so they read at chart scale.
+// Nose up in screen space. Keep the hangar's silhouettes, including a span
+// about 1.8 times the length for the Reaper and 2.6 times for the Triton and
+// Global Hawk, but exaggerate the narrow edges, tail and enamel highlights
+// so they read at chart scale.
 const aircraftArt = {
   cloud: {
     // Straight, narrow wings and a distinct fork ahead of the rear prop.
-    outline: 'M0 -14 C2 -14 2.2 -9 1.55 -2.5 L21 -1.45 Q22 -.25 21 1.15 L1.5 2 1.32 6.6 6.7 10.2 6.7 12.6 1.2 10.7 1 14 -1 14 -1.2 10.7 -6.7 12.6 -6.7 10.2 -1.32 6.6 -1.5 2 -21 1.15 Q-22 -.25 -21 -1.45 L-1.55 -2.5 C-2.2 -9 -2 -14 0 -14Z',
-    enamel: 'M-21 -1.35 L0 -2.3 21 -1.35 21 -.35 0 -.75 -21 -.35Z M0 -13 Q1.7 -13 1 1 L0 9 -1 1 Q-1.7 -13 0 -13Z',
-    trim: 'M-18 -1.45h1.6v2.8h-1.6z M16.4 -1.45H18v2.8h-1.6z M-1 5h2v3h-2z',
+    outline: 'M0 -12 C2 -12 2.2 -8 1.55 -2.5 L21 -1.45 Q22 -.25 21 1.15 L1.5 2 1.32 5.2 6.7 8.6 6.7 11 1.2 9.2 1 12.2 -1 12.2 -1.2 9.2 -6.7 11 -6.7 8.6 -1.32 5.2 -1.5 2 -21 1.15 Q-22 -.25 -21 -1.45 L-1.55 -2.5 C-2.2 -8 -2 -12 0 -12Z',
+    enamel: 'M-21 -1.35 L0 -2.3 21 -1.35 21 -.35 0 -.75 -21 -.35Z M0 -11 Q1.7 -11 1 1 L0 7.6 -1 1 Q-1.7 -11 0 -11Z',
+    trim: 'M-18 -1.45h1.6v2.8h-1.6z M16.4 -1.45H18v2.8h-1.6z M-1 4h2v2.6h-2z',
     prop: `<g class="wf-rear-prop">
-      <path d="M-5.7 15.5 Q-4.4 13.7 0 14 Q3.5 14.6 5.7 14.3 Q4.4 16.1 0 15.8 Q-3.5 15.2 -5.7 15.5Z" fill="#d5f4ff"
+      <path d="M-5.7 13.7 Q-4.4 11.9 0 12.2 Q3.5 12.8 5.7 12.5 Q4.4 14.3 0 14 Q-3.5 13.4 -5.7 13.7Z" fill="#d5f4ff"
         stroke="#021927" stroke-width="2" vector-effect="non-scaling-stroke" paint-order="stroke"/>
-      <circle cy="14.9" r="1.28" fill="#ffc56d"/>
+      <circle cy="13.1" r="1.28" fill="#ffc56d"/>
     </g>`
   },
   mist: {
-    outline: 'M0 -12.2 C2.35 -12.2 2.85 -8.9 2.25 -1.4 L21.6 1.9 Q22 2.5 21.4 3.6 L2.15 3.2 1.65 6.2 5.6 9.8 5.6 12.7 1.1 10.8 0 11.8 -1.1 10.8 -5.6 12.7 -5.6 9.8 -1.65 6.2 -2.15 3.2 -21.4 3.6 Q-22 2.5 -21.6 1.9 L-2.25 -1.4 C-2.85 -8.9 -2.35 -12.2 0 -12.2Z',
-    enamel: 'M-21.5 2 L0 -1.6 21.5 2 21.5 3.3 0 .7 -21.5 3.3Z M0 -11.9 Q2.7 -11 1.45 0 L-1.45 0 Q-2.7 -11 0 -11.9Z',
-    trim: 'M-1.45 1.3h2.9v5.5L0 9l-1.45-2.2z M-5.6 10l4 -3.5v2l-4 3z M5.6 10l-4 -3.5v2l4 3z'
+    outline: 'M0 -8.6 C2.35 -8.6 2.85 -6.3 2.25 -1.4 L21.6 1.9 Q22 2.5 21.4 3.6 L2.15 3.2 1.65 5 5.6 7 5.6 9.6 1.1 8 0 8.8 -1.1 8 -5.6 9.6 -5.6 7 -1.65 5 -2.15 3.2 -21.4 3.6 Q-22 2.5 -21.6 1.9 L-2.25 -1.4 C-2.85 -6.3 -2.35 -8.6 0 -8.6Z',
+    enamel: 'M-21.5 2 L0 -1.6 21.5 2 21.5 3.3 0 .7 -21.5 3.3Z M0 -8.3 Q2.7 -7.6 1.45 0 L-1.45 0 Q-2.7 -7.6 0 -8.3Z',
+    trim: 'M-1.45 1.3h2.9v3.4L0 6.6l-1.45-1.9z M-5.6 7.3l4 -2.3v1.6l-4 2.6z M5.6 7.3l-4 -2.3v1.6l4 2.6z'
   },
   dusk: {
-    outline: 'M0 -12 Q2.8 -12 2.1 -1.4 L21.9 1.2 21.9 2.9 2.25 3.2 1.7 6.6 6.5 10.3 6.6 12.9 1 10.8 0 12 -1 10.8 -6.6 12.9 -6.5 10.3 -1.7 6.6 -2.25 3.2 -21.9 2.9 -21.9 1.2 -2.1 -1.4 Q-2.8 -12 0 -12Z',
-    enamel: 'M-21.9 1.2 L0 -1.5 21.9 1.2 21.9 2.3 0 .55 -21.9 2.3Z M0 -11.7 Q2 -11 1.2 1 L-1.2 1 Q-2 -11 0 -11.7Z',
-    trim: 'M-1.4 1.3h2.8L1 8h-2Z M-19 .9h2v2h-2z M17 .9h2v2h-2z'
+    outline: 'M0 -8.4 Q2.8 -8.4 2.1 -1.4 L21.9 1.2 21.9 2.9 2.25 3.2 1.7 5.2 6.5 7.3 6.6 9.7 1 8 0 9 -1 8 -6.6 9.7 -6.5 7.3 -1.7 5.2 -2.25 3.2 -21.9 2.9 -21.9 1.2 -2.1 -1.4 Q-2.8 -8.4 0 -8.4Z',
+    enamel: 'M-21.9 1.2 L0 -1.5 21.9 1.2 21.9 2.3 0 .55 -21.9 2.3Z M0 -8.1 Q2 -7.5 1.2 1 L-1.2 1 Q-2 -7.5 0 -8.1Z',
+    trim: 'M-1.4 1.3h2.8L1 6.4h-2Z M-19 .9h2v2h-2z M17 .9h2v2h-2z'
   }
 };
 

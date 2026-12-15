@@ -1,5 +1,7 @@
-// Civilian harbour scenery. Bake the plane and pier into the waterfront
-// batch, with the resting waterline at y=0 and the propeller facing +Z.
+// Civilian harbour scenery: a single-engine utility floatplane about the size
+// of a DHC-3 Otter (span 3.1 units, about 20 m). Bake the plane and pier into
+// the waterfront batch, with the resting waterline at y=0 and the propeller
+// facing +Z. Port is +X.
 const ivory=0xf3e8cd, amber=0xf68b24, gold=0xffbe43, blue=0x146275;
 const glass=0x203f50, alloy=0xabb8b7, dark=0x29343b, sides=[-1,1];
 
@@ -35,6 +37,16 @@ export function mooredFloatplane(ctx,x,z) {
     cabin=ring;
   }
   rod(ivory,[0,.596,.316],[0,.476,.493],.009);
+  // Exhaust stack, cowl flap line, a roof aerial with its wire to the fin
+  // and the red beacon on the fin tip.
+  rod(dark,[.148,.33,.6],[.185,.29,.47],.016,.014);
+  box(dark,0,.384,.56,.292,.19,.006);
+  rod(alloy,[0,.598,.05],[0,.69,.03],.005,.003);
+  rod(0x55606a,[0,.69,.03],[0,.79,-1.03],.0018,.0018,3);
+  box(0xd8402c,0,.806,-1.03,.014,.014,.03);
+  // Door outline and a step on the port side of the cabin.
+  for(const v of [-.02,.19])rod(0x6f736c,[.162,.3,v],[.159,.5,v],.003);
+  box(alloy,.2,.262,.09,.07,.008,.12);
   rod(dark,[0,.381,.837],[0,.381,.89],.095,.043,12);
   rod(amber,[0,.381,.882],[0,.381,.958],.061,.012,12);
 
@@ -52,17 +64,23 @@ export function mooredFloatplane(ctx,x,z) {
   for(const s of sides) {
     foil(s,[
       [0,.589,.117,.469,.051],[.19,.589,.117,.469,.051,ivory],
-      [.95,.622,.114,.437,.044,ivory],[1.215,.633,.094,.388,.042,ivory],
-      [1.283,.636,.088,.376,.04,blue],[1.316,.637,.084,.369,.039,ivory],
-      [1.463,.652,.073,.319,.032,amber],[1.512,.659,.069,.249,.027,gold],
-      [1.544,.669,.064,.115,.016,amber],[1.548,.676,.064,.018,.003,amber]
+      [.95,.622,.114,.437,.044,ivory],[1.3,.636,.094,.388,.04,ivory],
+      [1.39,.64,.088,.372,.038,ivory],[1.416,.641,.086,.366,.037,blue],
+      [1.47,.646,.08,.34,.033,amber],[1.52,.652,.074,.27,.026,amber],
+      [1.544,.658,.068,.14,.015,amber],[1.548,.662,.066,.03,.004,amber]
     ]);
     foil(s,[
       [0,.493,-.894,.299,.024],[.322,.503,-.954,.212,.018,ivory],
       [.372,.505,-.97,.19,.014,blue],[.479,.509,-1.005,.147,.012,amber],
       [.516,.511,-1.014,.073,.009,amber],[.52,.511,-1.013,.013,.002,gold]
     ]);
-    rod(0x9a9e94,[s*.21,.617,-.02],[s*1.21,.655,-.026],.004);
+    // Flap and aileron hinge line, the gaps at their ends and a lamp
+    // at each tip: red to port, green to starboard.
+    rod(0x8d9189,[s*.21,.617,-.02],[s*1.4,.658,-.03],.0035);
+    for(const [u,y,v] of [[.21,.593,-.117],[.7,.613,-.11],[1.4,.642,-.094]])
+      rod(0x6f736c,[s*u,y+.024,v+.095],[s*u,y+.003,v],.003);
+    rod(0x8d9189,[s*.06,.507,-.99],[s*.47,.517,-1.04],.003);
+    box(s>0?0xd8402c:0x35c98a,s*1.538,.662,.1,.014,.012,.03);
     rod(alloy,[s*.135,.316,.211],[s*.923,.611,.224],.013,.009);
     rod(ivory,[s*.135,.316,.211],[s*.825,.614,-.036],.012,.009);
     rod(ivory,[s*.158,.417,.317],[s*.14,.47,.487],.011);

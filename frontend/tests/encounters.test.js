@@ -75,20 +75,24 @@ test('assignments create no automatic cut and changing destination preserves ind
     assert.equal(visibilityAt(view,move.t,departing.id).size,0);
   }
 });
-test('live sky art shares geometry and keeps separate finishes without a camera or overlay',()=>{
+test('live sky art gives each jet its own design and finish without a camera or overlay',()=>{
   const pair=createSkyPair();
   assert.equal(pair.children.length,2);
   const [a,b]=pair.children;
   assert.ok(a.isMesh&&b.isMesh);
-  assert.equal(a.geometry,b.geometry);
+  // The two designs no longer share one skin, only the builder and shader.
+  assert.notEqual(a.geometry,b.geometry);
+  assert.notDeepEqual(a.geometry.attributes.position.array,b.geometry.attributes.position.array);
   assert.notEqual(a.material,b.material);
-  const {attributes,index}=a.geometry;
-  assert.ok(index.count>0&&index.array.every(i=>i<attributes.position.count));
-  for(const key of ['position','normal','color','glazed']){
-    assert.equal(attributes[key].count,attributes.position.count);
-    assert.ok(attributes[key].array.every(Number.isFinite));
+  for(const {geometry} of [a,b]){
+    const {attributes,index}=geometry;
+    assert.ok(index.count>0&&index.array.every(i=>i<attributes.position.count));
+    for(const key of ['position','normal','color','glazed','lamp']){
+      assert.equal(attributes[key].count,attributes.position.count);
+      assert.ok(attributes[key].array.every(Number.isFinite));
+    }
+    assert.deepEqual(new Set(attributes.glazed.array),new Set([0,1]));
   }
-  assert.deepEqual(new Set(attributes.glazed.array),new Set([0,1]));
   const shader={...THREE.ShaderLib.standard,uniforms:{}};
   a.material.onBeforeCompile(shader);
   assert.match(shader.vertexShader,/vGlazed = glazed/);
