@@ -153,11 +153,23 @@ export function sightOf(world, sim, source, t, {selected = null, pan = {x: 0, z:
       // camouflage is laid against the eye and the camera; a radar sees through it
       scenes: world.pirs.map(pir => ({pir, ccd: !isRadar(look.mode) && fx.ccd.has(pir.sector) && !!pir.deceivable}))}};
 }
-// The frame an exposure records: the sensor collects its target at the scale of the site or closer. A wider
-// field in the console is for finding the target, and the shutter takes the site frame at its centre.
-export function exposureFrame(sight, pir, size) {
-  const shape = Math.min(4, 3 * size.width / size.height);
-  return {extent: pir.extent_m, zoom: Math.max(1, pir.extent_m * shape / (4 * sight.field))};
+// The frame an exposure records: the requirement's site frame centred on the point the sensor is aimed at,
+// whatever the console's zoom. The sensor collects that frame at its ground sample distance; zoom on the
+// console is for looking, and the analyst magnifies the collected image at the exploitation desk. Steering
+// moves the frame, and can carry part of the target out of it.
+export function exposureFrame(sight, pir) {
+  return {extent: pir.extent_m, zoom: 1};
+}
+// The view of the world an exposure recorded, from its record, for drawing it again: the exploitation desk
+// shows any part of an exposure at the sensor's own resolution by asking the renderer for the same picture.
+// Everything that made the picture is in the record or follows from the exercise and the time it was taken.
+export function viewOfShot(world, sim, shot) {
+  const pir = sim.pirs.find(p => p.id === shot.pir), radar = isRadar(shot.mode), fx = sim.periods[periodOf(world, shot.t)], done = shot.fx || {};
+  const at = shot.aim ? toGeo(pir, shot.aim.x, shot.aim.z) : {lat: pir.lat, lon: pir.lon};
+  return {at, mode: shot.mode, orbital: !!shot.orbital, azimuth: shot.azimuth, elevation: shot.elevation, slantKm: shot.slantKm, gsd: shot.gsd, dark: !!shot.dark,
+    dazzle: done.dazzle || 0, jam: done.jam || 0, flare: done.dazzle ? {lat: pir.lat, lon: pir.lon} : null,
+    extent: shot.extent, zoom: shot.crop.zoom, cropX: shot.crop.x || 0, cropY: shot.crop.y || 0,
+    scenes: world.pirs.map(p => ({pir: p, ccd: p.id === pir.id ? !!done.ccd : !radar && fx.ccd.has(p.sector) && !!p.deceivable}))};
 }
 // Which requirement an exposure belongs to, and what it records. It is the one the sensor is cued to unless the
 // operator has steered onto another that is also in reach: an exposure belongs to the requirement whose evidence
@@ -166,7 +178,7 @@ export function exposureFrame(sight, pir, size) {
 export function exposureOf(world, sim, source, t, sight, size, visible) {
   const offer = x => {
     const own = x.pir.id === sight.chosen.pir.id, offset = own ? sight.steer : toLocal(x.pir, sight.at);
-    const look = own ? sight.look : sightOf(world, sim, source, t, {selected: x.pir.id, pan: offset, field: sight.field, size}).look, frame = exposureFrame(sight, x.pir, size);
+    const look = own ? sight.look : sightOf(world, sim, source, t, {selected: x.pir.id, pan: offset, field: sight.field, size}).look, frame = exposureFrame(sight, x.pir);
     // (a requirement whose sensor limits do not let it look here is not offered)
     if (!own && (!look.at || km(look.at, sight.at) > .05)) return null;
     const view = {...sight.view, ...look, at: sight.at, ...frame, flare: look.dazzle ? {lat: x.pir.lat, lon: x.pir.lon} : null};

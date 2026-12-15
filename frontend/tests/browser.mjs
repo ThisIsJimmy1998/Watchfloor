@@ -131,6 +131,10 @@ try {
   await page.keyboard.press('r');
   await poll(async () => { const a = await aim(); return Math.round(a.field) === Math.round(site) && a.steer.x === 0 && a.steer.z === 0; }).toBe(true);
   await poll(() => page.evaluate(() => !window.CA.test.sensor().shown()?.slewing)).toBe(true);
+  // Zoom in to look, and take the exposure from there: the sensor collects the whole site frame all the same.
+  for (let i = 0; i < 6; i++) await page.keyboard.press('+');
+  await poll(async () => (await aim()).field).toBeLessThan(site / 3);
+  await expect(sensor.locator('.cam-hint')).toContainText('collects the whole');
   // the picture is drawn: not one flat colour
   await poll(picture).toBeGreaterThan(8);
   await page.keyboard.press(' ');
@@ -141,8 +145,9 @@ try {
   expect(shot.gsd).toBeGreaterThan(0);
   expect(shot.visible).toBeGreaterThanOrEqual(0);
   expect(shot.extent).toBe(ride.pir.extent_m);
-  expect(shot.crop.zoom).toBe(1);                         // returned to the target: the site frame, as the rules have always known it
+  expect(shot.crop.zoom).toBe(1);                         // the site frame, as the rules have always known it, however closely the console was looking
   expect(shot.aim).toBeUndefined();
+  expect(shot.visible).toBe(await page.evaluate(() => 1));        // a clear pass over an undefended strait: all of the evidence is in the frame collected
   await page.keyboard.press('Escape');
   await expect(sensor).toBeHidden();
 
@@ -156,8 +161,23 @@ try {
   await exploit.getByRole('button', {name: /Record and open the report/}).click();
   await expect(exploit.locator('.ex-actions p')).toContainText('Answer every line');
   for (let i = 0; i < await sheets.count(); i++) await sheets.nth(i).getByLabel(UNDETERMINED).check();
-  await exploit.locator('.ex-tools [data-measure]').click();
+  // Magnified, the part in view is drawn again from the exposure's record at the sensor's own sharpness,
+  // down to the sensor's limit; the saved picture stays underneath.
   const box = await exploit.locator('.ex-view').boundingBox();
+  await expect(exploit.locator('.ex-sharp')).toBeHidden();
+  await page.mouse.move(box.x + box.width * .5, box.y + box.height * .5);
+  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -160);
+  await expect(exploit.locator('.ex-sharp')).toBeVisible();
+  const drawn = await exploit.locator('.ex-sharp').evaluate(c => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let lo = 255, hi = 0;
+    for (let i = 0; i < d.length; i += 4 * 53) { lo = Math.min(lo, d[i + 1]); hi = Math.max(hi, d[i + 1]); } return {width: c.width, spread: hi - lo, share: c.getBoundingClientRect().width / c.parentElement.getBoundingClientRect().width}; });
+  expect(drawn.width).toBeGreaterThan(400); expect(drawn.spread).toBeGreaterThan(8); expect(drawn.share).toBeLessThan(.5);
+  for (let i = 0; i < 60; i++) await page.keyboard.press('+');
+  await expect(exploit.locator('[data-in]')).toBeDisabled();                         // the sensor's limit: three screen pixels to a sample
+  const most = parseFloat(await exploit.locator('.ex-zoom output').inputValue().catch(() => exploit.locator('.ex-zoom output').textContent()));
+  expect(most).toBeGreaterThanOrEqual(12);
+  await page.keyboard.press('0');
+  await expect(exploit.locator('.ex-sharp')).toBeHidden();
+  await exploit.locator('.ex-tools [data-measure]').click();
   await page.mouse.move(box.x + box.width * .4, box.y + box.height * .5);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * .6, box.y + box.height * .5, {steps: 4});

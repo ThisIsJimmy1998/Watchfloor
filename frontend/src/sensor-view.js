@@ -14,8 +14,10 @@
 //   scenes        [{pir, ccd}] the requirements of the exercise and which face each shows this sensor now
 //   dazzle, jam, dark, flare ({lat, lon} where a dazzling laser sits in the picture)
 //   cover         optional: one share of sky covered for the whole picture, in place of the theatre's weather (tests, tools)
+//   part          optional: draw only a region of that picture, {u0, v0, u1, v1, width, height} (see windowOf)
+//   detector      optional: metres across the frame the sensor is collecting, when the picture shows more or less than it (dazzleRadius)
 import * as THREE from 'three';
-import {buildTargetScene} from './target-scenes.js';
+import {buildTargetScene, placeOf} from './target-scenes.js';
 import {setMode, setLook} from './target-models.js';
 import {sunLocal, km} from './geo.js';
 import {isRadar} from './sensors.js';
@@ -132,26 +134,36 @@ function project(camera) {
   camera.projectionMatrix.multiply(inverse).multiply(shear).multiply(camera.matrixWorld);
   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 }
+// The window of the camera's 4:3 frame that a picture shows. A crop is {zoom, x, y, width, height}: the frame
+// magnified `zoom` times and trimmed to the picture's shape (x and y, in picture widths and heights, slide it:
+// only exposures recorded before the sensor could be steered use them). A crop may also name a `part` of such
+// a picture, {u0, v0, u1, v1} as fractions from its top-left with the `width` and `height` of the whole: that
+// is how the exploitation desk draws a region of an exposure again without changing what the exposure is.
+function windowOf(crop) {
+  const whole = crop.part || crop, w = Math.min(4, 3 * whole.width / whole.height), h = Math.min(3, 4 * whole.height / whole.width), z = crop.zoom;
+  const x = 2 * z - w * (.5 + (crop.x || 0)), y = 1.5 * z - h * (.5 + (crop.y || 0));
+  if (!crop.part) return {full: [4 * z, 3 * z], x, y, w, h};
+  const {u0, v0, u1, v1} = crop.part;
+  return {full: [4 * z, 3 * z], x: x + u0 * w, y: y + v0 * h, w: (u1 - u0) * w, h: (v1 - v0) * h};
+}
 function setCrop(camera, crop) {
   if (!crop) camera.clearViewOffset();
-  else {
-    const {zoom, x = 0, y = 0, width, height} = crop, w = Math.min(4, 3 * width / height), h = Math.min(3, 4 * height / width);
-    camera.setViewOffset(4 * zoom, 3 * zoom, 2 * zoom - w * (.5 + x), 1.5 * zoom - h * (.5 + y), w, h);
-  }
+  else { const win = windowOf(crop); camera.setViewOffset(win.full[0], win.full[1], win.x, win.y, win.w, win.h); }
   project(camera);
 }
 // Ground metres per screen pixel across the picture for this crop.
 export function groundScale(extent, crop) {
-  const w = Math.min(4, 3 * crop.width / crop.height);
-  return extent * w / (4 * crop.zoom) / crop.width;
+  return extent * windowOf(crop).w / (4 * crop.zoom) / crop.width;
 }
+// The crop a view asks for in a picture of this size.
+const cropOf = (view, size) => ({zoom: view.zoom, x: view.cropX || 0, y: view.cropY || 0, width: size.width, height: size.height, part: view.part || null});
 // How many pixels a picture of this size is rendered with. Render no finer than the sensor resolves: detail
 // past the ground sample distance is not there. A camera's picture is sampled a little finer than its nominal
 // figure, as a real focal plane is. And no coarser either: wherever the screen's pixels are larger than the
 // sensor's samples the picture is rendered pixel for pixel, so nothing is softer than the sensor makes it.
 // `k` is how many screen pixels one rendered sample spans; `draft` (0 to 1) thins a picture on the move.
 export function sampling(view, size, draft = 1) {
-  const metres = groundScale(view.extent, {zoom: view.zoom, width: size.width, height: size.height});
+  const metres = groundScale(view.extent, cropOf(view, size));
   const k = Math.max(1, view.gsd / metres / (isRadar(view.mode) ? 1 : 1.15)) / (unit(draft) || 1);
   return {k, metres, width: Math.max(48, Math.round(size.width / k)), height: Math.max(36, Math.round(size.height / k))};
 }
@@ -207,9 +219,17 @@ function driftOf(world, frame, t) {
   const x = -f.u * METRES_PER_DEGREE * cos / 3600 * t, z = f.v * METRES_PER_DEGREE / 3600 * t;        // metres the pattern has moved
   return CLOUD_LAYERS.map(([size, c, sn]) => [wrap((c * x + sn * z) / size), wrap((-sn * x + c * z) / size)]);
 }
-// How large the dazzled part of a detector is in a picture, as a share of its diagonal.
-const dazzleReach = (view, zoom) => (.16 + .5 * view.dazzle) * Math.min(2.2, Math.sqrt(Math.max(1, zoom)));
-
+// How large the dazzled part of a detector is in a picture, in its pixels. The laser blinds a part of the
+// frame the sensor collects, and that is a patch of ground: looking closer on the console, or magnifying a
+// part of the exposure on the desk, shows the same patch larger. `view.detector` is the width in metres of the
+// frame being collected when the picture is the console's (which may be showing more or less than that frame);
+// a recorded picture is the frame itself. (Exposures recorded magnified, before the sensor collected the whole
+// site, had a bloom that grew with the square root of the magnification: they keep it.)
+function dazzleRadius(view, extent, crop) {
+  const whole = crop.part || crop, shape = Math.hypot(1, whole.height / whole.width), reach = .16 + .5 * view.dazzle, metres = groundScale(extent, crop);
+  if (view.detector) return reach * view.detector * shape / metres;
+  return reach * fieldOf(extent, {zoom: crop.zoom, width: whole.width, height: whole.height}) * shape * Math.min(2.2, Math.sqrt(Math.max(1, crop.zoom))) / metres;
+}
 // The share of a requirement's evidence that a view actually shows: in frame, clear of cloud, outside the
 // dazzled part of the detector. `evidence` is the scene's anchors [{x, z, r}] in metres about the
 // requirement's target; four points round each are tried with its centre. It is frozen with the image.
@@ -219,10 +239,11 @@ const probe = new THREE.PerspectiveCamera(), probed = new THREE.Vector3();
 export function evidenceShown(world, view, t, size, pir, evidence) {
   const frame = frameFor(world, view.at), aim = toLocal(frame, view.at), site = toLocal(frame, pir), radar = isRadar(view.mode), w = size.width, h = size.height;
   place(probe, view.extent, view, aim);
-  setCrop(probe, {zoom: view.zoom, width: w, height: h});
+  const crop = cropOf(view, size);
+  setCrop(probe, crop);
   const screen = (x, z) => { probed.set(x, 0, z).project(probe); return {x: (probed.x + 1) / 2, y: (1 - probed.y) / 2}; };
   const a = view.azimuth * RAD, slope = CLOUD_ALT / Math.tan(Math.max(4, view.elevation) * RAD);
-  const laser = view.flare ? toLocal(frame, view.flare) : aim, centre = screen(laser.x, laser.z), blind = view.dazzle > 0 ? Math.hypot(w, h) * dazzleReach(view, view.zoom) * .62 : 0;
+  const laser = view.flare ? toLocal(frame, view.flare) : aim, centre = screen(laser.x, laser.z), blind = view.dazzle > 0 ? dazzleRadius(view, view.extent, crop) * .62 : 0;
   const tile = clouds(), d = driftOf(world, frame, t), sky = radar ? null : coverField(world, frame, aim, t, view.cover);
   let seen = 0, total = 0;
   for (const anchor of evidence) for (const [ox, oz] of [[0, 0], [.5, 0], [-.5, 0], [0, .5], [0, -.5]]) {
@@ -240,7 +261,30 @@ export function evidenceShown(world, view, t, size, pir, evidence) {
   return total ? seen / total : 0;
 }
 
-export function createSensorView(world) {
+// Two requirements can be about one place (target-scenes.js PLACES): the two ends of Fiery Cross, two corners of
+// Scarborough Shoal. Each scene can lay the whole place, and in the world the place must be laid once. So one
+// requirement of the place is its host for the whole exercise and its scene is built whole; the others are
+// built `shared`, with only what is their own, and stand on the host's ground, in its water, under its chart.
+// The host is fixed by the exercise alone (the requirement whose key sorts first), so the same scene draws the
+// place however the sensor came to it, and neither rewinding nor camouflage over one of them changes which.
+export function placeHost(world, pir) {
+  const place = placeOf(pir.key);
+  if (!place) return pir;
+  return world.pirs.filter(p => placeOf(p.key) === place).sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : a.id < b.id ? -1 : 1)[0] || pir;
+}
+// The scenes that stand in the world for a view, each with the face it shows this sensor and whether it is
+// built on another's ground: those near the aim, and with any of them every other scene of its place, so that
+// a place is never half there.
+export function standing(world, view) {
+  const all = view.scenes || [], near = all.filter(x => km(x.pir, view.at) <= NEIGHBOUR_KM), places = new Set(near.map(x => placeOf(x.pir.key)).filter(Boolean));
+  const out = all.filter(x => near.includes(x) || places.has(placeOf(x.pir.key))).map(x => ({pir: x.pir, ccd: !!x.ccd, shared: placeHost(world, x.pir).id !== x.pir.id}));
+  // a guest never stands without its host, even when the caller did not list it
+  for (const x of [...out]) { const host = placeHost(world, x.pir); if (x.shared && !out.some(y => y.pir.id === host.id)) out.push({pir: host, ccd: false, shared: false}); }
+  return out;
+}
+
+// `build` makes a scene for a requirement (buildTargetScene; tests and tools may give their own).
+export function createSensorView(world, {build = buildTargetScene} = {}) {
   const renderer = new THREE.WebGLRenderer({antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance'});
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -275,19 +319,25 @@ export function createSensorView(world) {
     const key = keyOf(pir, ccd);
     let entry = built.get(key);
     if (!entry) {
-      const scn = buildTargetScene(pir, ccd);
+      // a requirement that shares its place with the place's host is built without the place
+      const scn = build(pir, ccd, {shared: placeHost(world, pir).id !== pir.id});
       // the world has one sea: the scene keeps its chart and gives up its own sheet of water
       scn.group.traverse(o => { if (o.userData.sea) o.visible = false; });
       scn.group.visible = false; scene.add(scn.group);
-      built.set(key, entry = {key, pir, ccd, scn, used: 0});
+      built.set(key, entry = {key, pir, ccd, scn, used: 0, place: placeOf(pir.key) || pir.id});
     }
     entry.used = ++stamp;
     return entry;
   }
+  // Scenes out of the neighbourhood are let go, longest unused first, a whole place at a time: a guest's scene
+  // is nothing without its host's ground, and a host is not kept waiting for a guest that would be built again.
   function retire() {
     if (built.size <= KEEP) return;
-    for (const entry of [...built.values()].filter(e => !e.scn.group.visible).sort((a, b) => a.used - b.used).slice(0, built.size - KEEP)) {
-      scene.remove(entry.scn.group); entry.scn.dispose(); built.delete(entry.key);
+    const idle = new Map();
+    for (const entry of built.values()) { const g = idle.get(entry.place) || {used: 0, entries: [], standing: false}; g.used = Math.max(g.used, entry.used); g.entries.push(entry); g.standing ||= entry.scn.group.visible; idle.set(entry.place, g); }
+    for (const group of [...idle.values()].filter(g => !g.standing).sort((a, b) => a.used - b.used)) {
+      if (built.size <= KEEP) break;
+      for (const entry of group.entries) { scene.remove(entry.scn.group); entry.scn.dispose(); built.delete(entry.key); }
     }
   }
   // Build ahead of need: a scene takes a moment to lay out, better spent before the sensor arrives than as it does.
@@ -298,9 +348,8 @@ export function createSensorView(world) {
     frame = frameFor(world, view.at);
     const aim = toLocal(frame, view.at), shown = [];
     for (const entry of built.values()) entry.scn.group.visible = false;
-    for (const {pir, ccd} of view.scenes || []) {
-      if (km(pir, view.at) > NEIGHBOUR_KM) continue;
-      const entry = stand(pir, !!ccd), at = toLocal(frame, pir);
+    for (const {pir, ccd} of standing(world, view)) {
+      const entry = stand(pir, ccd), at = toLocal(frame, pir);
       const g = entry.scn.group;
       if (g.position.x !== at.x || g.position.z !== at.z) { g.position.set(at.x, 0, at.z); g.updateMatrixWorld(true); }
       g.visible = true;
@@ -407,7 +456,7 @@ export function createSensorView(world) {
   // Render the picture of a view at watch time t. `size` is {width, height} in pixels; `draft` (0 to 1) renders
   // fewer pixels for a picture that is on the move. Returns a canvas the size asked for.
   function draw(view, t, size, {draft = 1} = {}) {
-    const width = Math.max(64, Math.round(size.width)), height = Math.max(64, Math.round(size.height)), crop = {zoom: view.zoom, width, height};
+    const width = Math.max(64, Math.round(size.width)), height = Math.max(64, Math.round(size.height)), crop = cropOf(view, {width, height});
     const placed = aimAt(view, t, crop);
     const radar = isRadar(view.mode);
     scene.background = new THREE.Color(radar ? 0x000000 : view.mode === 'IR' ? 0x1d1d1d : 0x7f9bb0);
@@ -464,7 +513,7 @@ export function createSensorView(world) {
     ctx.restore();
     if (view.dazzle > 0) {
       // a laser in the optics: the detector saturates round the beam and blooms along its columns
-      const centre = flare(view, placed), r = Math.hypot(w, h) * dazzleReach(view, crop.zoom);
+      const centre = flare(view, placed), r = dazzleRadius(view, view.extent, crop);
       const flicker = .92 + .08 * Math.sin(t * 13);
       ctx.save(); ctx.globalCompositeOperation = 'screen';
       const g = ctx.createRadialGradient(centre.x * w, centre.y * h, 0, centre.x * w, centre.y * h, r * flicker);
@@ -482,8 +531,12 @@ export function createSensorView(world) {
       let s = 911 + Math.floor(t * 6);
       const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
       ctx.fillStyle = pattern; ctx.globalCompositeOperation = 'screen';
+      // The bands lie across the frame the sensor collects. A part of an exposure drawn again has those that
+      // cross it, at its scale, and so has the console when it is looking closer than that frame.
+      const share = view.detector ? view.detector / (groundScale(view.extent, crop) * crop.width) : 1;
+      const top = crop.part ? crop.part.v0 : share > 1 ? .5 - .5 / share : 0, tall = crop.part ? crop.part.v1 - crop.part.v0 : share > 1 ? 1 / share : 1;
       for (let i = 0; i < 26 * view.jam; i++) {
-        const y = rnd() * h, band = h * (.012 + .09 * rnd() * view.jam);
+        const y = (rnd() - top) / tall * h, band = h * (.012 + .09 * rnd() * view.jam) / tall;
         ctx.globalAlpha = .45 + .55 * rnd(); ctx.fillRect(0, y, w, band);
         ctx.fillStyle = '#ffffff'; ctx.globalAlpha = .1 + .3 * rnd(); ctx.fillRect(0, y, w, band); ctx.fillStyle = pattern;
       }
@@ -513,4 +566,4 @@ export function createSensorView(world) {
   }
   return {frame: draw, visible, prepare, dispose, stats: () => ({calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, scenes: [...built.keys()], frame: frame?.id})};
 }
-export const _test = {pose, clouds, coverField, place, setCrop, NEIGHBOUR_KM};
+export const _test = {pose, clouds, coverField, place, setCrop, windowOf, NEIGHBOUR_KM};

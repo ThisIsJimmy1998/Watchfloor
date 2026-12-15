@@ -127,11 +127,12 @@ export function chartOf({lands = [], shoals = [], plumes = []}, extent, wind, sw
     grow(s.x - s.rx * 1.3, s.z - s.rz * 1.3, s.x + s.rx * 1.3, s.z + s.rz * 1.3);
   }
   for (const p of plumes) grow(p.x - p.length, p.z - p.length, p.x + p.length, p.z + p.length);
-  const pad = 80 + extent * .08, limit = whole ? extent * 4 : extent * 1.05;
+  // (whole, the limit is only a guard: a place two requirements share can be several times the width of either's frame)
+  const pad = 80 + extent * .08, limit = whole ? extent * 16 : extent * 1.05;
   b = [Math.max(-limit, b[0] - pad), Math.max(-limit, b[1] - pad), Math.min(limit, b[2] + pad), Math.min(limit, b[3] + pad)];
   const [x0, z0] = b, width = b[2] - b[0], height = b[3] - b[1];
   if (!(width > 0 && height > 0)) return open();
-  const cell = Math.max(Math.min(Math.max(width, height), whole ? extent * 2.1 : Infinity) / 448, Math.max(width, height) / 1024), cols = Math.max(2, Math.ceil(width / cell)), rows = Math.max(2, Math.ceil(height / cell)), n = cols * rows;
+  const cell = Math.max(Math.min(Math.max(width, height), whole ? extent * 2.1 : Infinity) / 448, Math.max(width, height) / 1280), cols = Math.max(2, Math.ceil(width / cell)), rows = Math.max(2, Math.ceil(height / cell)), n = cols * rows;
   const X = i => x0 + (i + .5) * cell, Z = j => z0 + (j + .5) * cell;
 
   // 1. Where the land is: every outline filled at the cell centres.

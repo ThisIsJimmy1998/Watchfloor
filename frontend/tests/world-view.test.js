@@ -8,13 +8,13 @@ import vm from 'node:vm';
 import * as THREE from 'three';
 import {world, newGame} from './helpers.js';
 import {km, bearing, lookAngles} from '../src/geo.js';
-import {passesFor, isSatellite, satelliteLook} from '../src/sensors.js';
+import {passesFor, isSatellite, satelliteLook, supportOf} from '../src/sensors.js';
 import {targetsFor, lookAt, aircraftAt, simulate} from '../src/game.js';
 import {frameFor, toLocal, toGeo, siteGroups} from '../src/world-frame.js';
-import {AIM, satelliteAim, aircraftAim, sightOf, exposureFrame, exposureOf, clampSteer, steerLimit, arrive} from '../src/sensor-aim.js';
-import {groundPoint, groundScale, evidenceShown, sampling, zoomFor, fieldOf, _test as view} from '../src/sensor-view.js';
-import {buildTargetScene} from '../src/target-scenes.js';
-import {coastField, landAt, mainlandOf, _test as ground} from '../src/world-ground.js';
+import {AIM, satelliteAim, aircraftAim, sightOf, exposureFrame, exposureOf, viewOfShot, clampSteer, steerLimit, arrive} from '../src/sensor-aim.js';
+import {groundPoint, groundScale, evidenceShown, sampling, zoomFor, fieldOf, placeHost, standing, _test as view} from '../src/sensor-view.js';
+import {buildTargetScene, placeOf} from '../src/target-scenes.js';
+import {coastField, landAt, mainlandOf, createWorldGround, _test as ground} from '../src/world-ground.js';
 import {chartOf} from '../src/target-water.js';
 
 // the map the game ships: a classic script that fills window.CA_GEO
@@ -151,9 +151,9 @@ test('zoom runs from a wide field to the sensor\'s limit and stops there', () =>
   close(tight.field, look.gsd / 3 * size.width, 1e-9, 'three screen pixels to a sample');
   close(fieldOf(tight.extent, {zoom: tight.zoom, ...size}), tight.field, 1e-6); close(zoomFor(tight.extent, tight.field, size), tight.zoom, 1e-9);
   assert.ok(wide.zoom >= 1 - 1e-12 && tight.zoom > 20);
-  // a field wider than the site is for finding the target: the exposure is the site frame
-  assert.deepEqual(exposureFrame(wide, pir, size), {extent: pir.extent_m, zoom: 1});
-  close(exposureFrame(tight, pir, size).zoom, tight.zoom, 1e-9);
+  // zoom on the console is for looking: wide or close, the exposure is the site frame the sensor collects
+  assert.deepEqual(exposureFrame(wide, pir), {extent: pir.extent_m, zoom: 1});
+  assert.deepEqual(exposureFrame(tight, pir), {extent: pir.extent_m, zoom: 1});
   // off any access the sensor shows its wide field; on the way in it closes on the target as the target comes into it
   const pass = passesFor(world, sat('PNEO-4'), pir)[0];
   assert.equal(sightOf(world, sim, sat('PNEO-4'), pass.start - 200, {size}).field, AIM.idle.satellite);
@@ -209,6 +209,63 @@ test('an exposure belongs to the requirement whose evidence it shows', () => {
   // steered to open water between them: a picture of the sea, kept against the cued requirement and worth nothing
   const sea = sightOf(both, s2, legion, t, {size, selected: sortie.id, pan: {x: 5000, z: 9000}}), none = exposureOf(both, s2, legion, t, sea, shot, see);
   assert.equal(none.pir.id, sortie.id); assert.equal(none.seen, 0); close(none.offset.x, 5000, 1e-6);
+});
+
+// The record the console writes for an exposure (camera-session.js), for a sight and what was taken.
+const recordOf = (sat, taken, t, shot) => ({id: 'IMG-T', t, asset: sat.id, pir: taken.pir.id, mode: taken.look.mode, gsd: taken.look.gsd, elevation: taken.look.elevation, azimuth: taken.look.azimuth,
+  slantKm: taken.look.slantKm, sun: taken.look.sun, cloud: taken.look.cloud, cflos: taken.look.cflos, dark: !!taken.look.dark, orbital: true, extent: taken.pir.extent_m, crop: {zoom: taken.frame.zoom, x: 0, y: 0, ...shot},
+  fx: {dazzle: taken.look.dazzle || 0, jam: taken.look.jam || 0, ccd: !!taken.look.ccd}, visible: taken.seen, ...(taken.offset.x || taken.offset.z ? {aim: taken.offset} : {})});
+test('zooming in to look at one hull does not narrow what the shutter collects', () => {
+  const legion = sat('LEGION-4'), pir = pirOf('COMBATANTS'), t = 3700, shot = {width: 1920, height: 1153}, anchors = buildTargetScene(pir).evidence;
+  const see = (v, p) => evidenceShown(world, {...v, cover: 0}, t, shot, p, anchors);
+  const hull = {x: 30, z: 470};                           // the southern destroyer
+  const looking = sightOf(world, sim, legion, t, {size, selected: pir.id, pan: hull, field: 160}), framed = sightOf(world, sim, legion, t, {size, selected: pir.id, pan: hull});
+  assert.ok(looking.zoom > 20, 'the console is at the sensor\'s limit on the hull');
+  assert.ok(evidenceShown(world, {...looking.view, cover: 0}, t, size, pir, anchors) < .25, 'and what is on the glass is one hull');
+  const close_ = exposureOf(world, sim, legion, t, looking, shot, see), whole = exposureOf(world, sim, legion, t, framed, shot, see);
+  assert.deepEqual(close_.frame, {extent: pir.extent_m, zoom: 1});
+  assert.equal(close_.seen, whole.seen); assert.equal(close_.seen, 1, 'the site frame round the hull still holds all the evidence');
+  assert.deepEqual(close_.view, whole.view, 'the same exposure, however closely the operator was looking');
+  const a = supportOf(pir, recordOf(legion, close_, t, shot)), b = supportOf(pir, recordOf(legion, whole, t, shot));
+  assert.deepEqual(a, b); assert.equal(a.meets, true); assert.equal(a.level, 'target');
+  // steering is still the operator's choice: far enough off, the frame leaves the target behind
+  const off = exposureOf(world, sim, legion, t, sightOf(world, sim, legion, t, {size, selected: pir.id, pan: {x: 2400, z: 0}, field: 160}), shot, see);
+  assert.ok(off.seen < whole.seen);
+});
+test('an exposure can be drawn again from its record: the same view of the world, whole or in part', () => {
+  const legion = sat('LEGION-4'), pir = pirOf('COMBATANTS'), t = 3700, shot = {width: 1920, height: 1153};
+  const sight = sightOf(world, sim, legion, t, {size, selected: pir.id, pan: {x: 30, z: 470}, field: 400}), taken = exposureOf(world, sim, legion, t, sight, shot, () => 1);
+  const record = JSON.parse(JSON.stringify(recordOf(legion, taken, t, shot))), again = viewOfShot(world, sim, record);
+  for (const key of ['mode', 'orbital', 'azimuth', 'elevation', 'slantKm', 'gsd', 'dark', 'dazzle', 'jam', 'extent', 'zoom']) assert.deepEqual(again[key], taken.view[key], key);
+  close(km(again.at, taken.view.at), 0, 1e-5, 'aimed where it was aimed');
+  assert.deepEqual(again.scenes.map(x => [x.pir.id, x.ccd]), taken.view.scenes.map(x => [x.pir.id, x.ccd]));
+  // The part of the exposure the operator was looking at when the shutter was pressed, drawn again, is the
+  // console's own picture of it: the same camera and the same window of its frame.
+  const camera = new THREE.PerspectiveCamera(), other = new THREE.PerspectiveCamera(), aim = record.aim;
+  const z = sight.zoom, part = {u0: .5 - .5 / z, u1: .5 + .5 / z, v0: .5 - .5 / z, v1: .5 + .5 / z, width: shot.width, height: shot.height};
+  view.place(camera, sight.extent, sight.view, aim); view.setCrop(camera, {zoom: z, ...shot});
+  view.place(other, record.extent, again, aim); view.setCrop(other, {zoom: record.crop.zoom, ...shot, part});
+  camera.projectionMatrix.elements.forEach((v, i) => close(other.projectionMatrix.elements[i], v, 1e-9 * Math.max(1, Math.abs(v)), 'projection ' + i));
+  close(groundScale(record.extent, {zoom: 1, width: 960, height: 576, part}), groundScale(sight.extent, {zoom: z, width: 960, height: 576}), 1e-12);
+  // a sharper part of the same image is still no sharper than the sensor
+  const coarse = sampling({...again, part}, {width: 960, height: 576}), near = sampling({...again, part}, {width: 3840, height: 2304});
+  assert.equal(coarse.k, 1); close(near.metres * near.k, record.gsd / 1.15, 1e-9);
+});
+test('a length measured on any part of an exposure drawn again is true', () => {
+  const ends = [[-40 - 78.5 * Math.sin(4 * Math.PI / 180), -420 + 78.5 * Math.cos(4 * Math.PI / 180)], [-40 + 78.5 * Math.sin(4 * Math.PI / 180), -420 - 78.5 * Math.cos(4 * Math.PI / 180)]];   // 157 m of hull on 184
+  const camera = new THREE.PerspectiveCamera();
+  for (const meta of [
+    {orbital: true, mode: 'EO', azimuth: 288, elevation: 63, extent: 3600, crop: {zoom: 1, x: 0, y: 0, width: 1920, height: 1153}, aim: {x: 30, z: 470}},
+    {orbital: false, mode: 'EO', azimuth: 40, elevation: 38, extent: 3600, crop: {zoom: 1, x: 0, y: 0, width: 1920, height: 1080}},
+    {orbital: true, mode: 'SAR', azimuth: 120, elevation: 31, extent: 3600, crop: {zoom: 3, x: .2, y: .3, width: 1920, height: 1200}},          // an older record, framed by its crop
+  ]) for (const part of [{u0: .3, v0: .2, u1: .62, v1: .5}, {u0: 0, v0: 0, u1: 1, v1: 1}, {u0: .41, v0: .33, u1: .47, v1: .37}]) {
+    view.place(camera, meta.extent, meta, meta.aim || {x: 0, z: 0});
+    view.setCrop(camera, {...meta.crop, part: {...part, width: meta.crop.width, height: meta.crop.height}});
+    // where each end of the hull falls in the part as drawn, and so in the whole image the measuring tool works on
+    const [a, b] = ends.map(([x, z]) => { const p = new THREE.Vector3(x, 0, z).project(camera), u = part.u0 + (p.x + 1) / 2 * (part.u1 - part.u0), v = part.v0 + (1 - p.y) / 2 * (part.v1 - part.v0); return groundPoint(meta, u, v); });
+    close(Math.hypot(a.x - b.x, a.z - b.z), 157, .01, `${meta.mode} ${meta.orbital ? 'satellite' : 'aircraft'} part ${part.u0}`);
+    close(a.x, ends[0][0], .01); close(a.z, ends[0][1], .01);
+  }
 });
 
 // ---------------------------------------------------------------- measuring on a saved image
@@ -302,11 +359,76 @@ test('a scene\'s chart covers everything the scene laid, so its water has no edg
     const pir = pirOf(key), scene = buildTargetScene(pir), {chart, lands} = scene.group.userData.ground;
     const [x0, z0, w, h] = chart.box;
     for (const land of lands) { const b = land.shape.bounds; assert.ok(b[0] >= x0 && b[1] >= z0 && b[2] <= x0 + w && b[3] <= z0 + h, `${key}: ground from ${b} is inside the chart`); }
-    assert.ok(chart.cell <= pir.extent_m * 2.1 / 448 + 1e-9 || chart.cols === 1024 || chart.rows === 1024, 'at the cell size its own frame has');
+    assert.ok(chart.cell <= pir.extent_m * 2.1 / 448 + 1e-9 || chart.cols === 1280 || chart.rows === 1280, 'at the cell size its own frame has');
     scene.dispose();
   }
   const island = [[-200, -200], [200, -200], [200, 200], [-200, 200]], wind = {from: 50, speed: 6.5}, swell = {from: 62, height: 1.1, length: 115};
   const framed = chartOf({lands: [{points: island.map(([x, z]) => [x + 2000, z]), surf: 1}]}, 1000, wind, swell), whole = chartOf({lands: [{points: island.map(([x, z]) => [x + 2000, z]), surf: 1}]}, 1000, wind, swell, {whole: true});
   assert.equal(framed.cols, 1, 'framed, the chart stops at the site and never sees the island');
   assert.ok(whole.box[0] + whole.box[2] >= 2200, 'whole, it reaches the island');
+});
+
+// ---------------------------------------------------------------- two requirements at one place
+// The sites as the exercise places them (sentry.py), for exercises the fixture does not hold.
+const SITE = {RADARS: [9.563, 112.893, 1400, 'A'], FIGHTERS: [9.548, 112.888, 1200, 'A'], MILITIA: [15.135, 117.742, 2200, 'B'], DREDGE: [15.108, 117.826, 2400, 'B'], SAG: [15.21, 118.14, 5200, 'B']};
+const siteOf = (key, id) => ({id, key, variant: 'true', lat: SITE[key][0], lon: SITE[key][1], extent_m: SITE[key][2], sector: SITE[key][3], deceivable: true, issued: 0, deadline: 86400});
+const exercise = keys => ({...world, pirs: keys.map((key, i) => siteOf(key, 'PIR-' + (i + 1)))});
+test('a place two requirements share is drawn by one of them, the same one however the sensor arrives', () => {
+  const both = exercise(['RADARS', 'SAG', 'FIGHTERS', 'MILITIA', 'DREDGE']), other = exercise(['DREDGE', 'FIGHTERS', 'MILITIA', 'RADARS', 'SAG']);
+  const [radars, sag, fighters, militia, dredge] = both.pirs;
+  assert.equal(placeOf('RADARS'), placeOf('FIGHTERS')); assert.equal(placeOf('SAG'), null);
+  for (const w of [both, other]) {
+    const by = key => w.pirs.find(p => p.key === key);
+    assert.equal(placeHost(w, by('RADARS')).key, 'FIGHTERS'); assert.equal(placeHost(w, by('FIGHTERS')).key, 'FIGHTERS');
+    assert.equal(placeHost(w, by('MILITIA')).key, 'DREDGE'); assert.equal(placeHost(w, by('SAG')).key, 'SAG');
+  }
+  const scenes = flags => both.pirs.map(pir => ({pir, ccd: !!flags?.[pir.key]}));
+  const roles = (at, flags) => Object.fromEntries(standing(both, {at, scenes: scenes(flags)}).map(x => [x.pir.key, (x.shared ? 'shared' : 'whole') + (x.ccd ? '+ccd' : '')]));
+  // aimed at either end of Fiery Cross, or at the sea between them: the same one whole, the other on its ground
+  for (const at of [radars, fighters, {lat: 9.555, lon: 112.95}]) assert.deepEqual(roles(at), {RADARS: 'shared', FIGHTERS: 'whole'});
+  // camouflage over either changes its face, not who draws the place
+  assert.deepEqual(roles(radars, {RADARS: true}), {RADARS: 'shared+ccd', FIGHTERS: 'whole'});
+  assert.deepEqual(roles(radars, {FIGHTERS: true}), {RADARS: 'shared', FIGHTERS: 'whole+ccd'});
+  // every scene that stands is whole or shared, and each place in view has exactly one whole
+  for (const at of [radars, militia, dredge, sag, {lat: 12, lon: 115}]) {
+    const up = standing(both, {at, scenes: scenes()}), hosts = up.filter(x => !x.shared && placeOf(x.pir.key)).map(x => placeOf(x.pir.key));
+    assert.deepEqual([...new Set(up.filter(x => placeOf(x.pir.key)).map(x => placeOf(x.pir.key)))].sort(), hosts.sort());
+  }
+  assert.deepEqual(roles(militia), {MILITIA: 'shared', DREDGE: 'whole', SAG: 'whole'});
+  // a place stands or goes as one: 69 km from one of its requirements and further from the other, both are up
+  const edge = toGeo(radars, 0, -69500);
+  assert.ok(km(edge, fighters) > view.NEIGHBOUR_KM && km(edge, radars) < view.NEIGHBOUR_KM);
+  assert.deepEqual(roles(edge), {RADARS: 'shared', FIGHTERS: 'whole'});
+  assert.deepEqual(roles(toGeo(radars, 0, -73000)), {});
+  // a guest is never without its host, even if the caller left the host out
+  assert.deepEqual(standing(both, {at: radars, scenes: [{pir: radars, ccd: false}]}).map(x => [x.pir.key, x.shared]), [['RADARS', true], ['FIGHTERS', false]]);
+});
+test('a place with only one of its requirements in the exercise is built whole, as it always was', () => {
+  for (const key of ['RADARS', 'FIGHTERS', 'MILITIA', 'DREDGE']) {
+    const alone = exercise([key, 'SAG']), pir = alone.pirs[0];
+    assert.equal(placeHost(alone, pir), pir);
+    assert.deepEqual(standing(alone, {at: pir, scenes: alone.pirs.map(p => ({pir: p, ccd: false}))}).map(x => [x.pir.key, x.shared]), [[key, false], ...(km(pir, alone.pirs[1]) <= view.NEIGHBOUR_KM ? [['SAG', false]] : [])]);
+  }
+  // the fixture exercise has one requirement at each of its places
+  for (const pir of world.pirs) assert.equal(placeHost(world, pir), pir);
+});
+test('the sea and the join read the host\'s chart when the sensor is on a scene built on its ground', () => {
+  const both = exercise(['RADARS', 'FIGHTERS']), [radars, fighters] = both.pirs, frame = frameFor(both, radars);
+  const host = buildTargetScene(fighters), at = {host: toLocal(frame, fighters), guest: toLocal(frame, radars)};
+  // a scene built with none of the place's ground: nothing noted, no chart, no sea of its own
+  const bare = {chart: {cols: 1}, lands: [], sea: [], wind: {from: 50, speed: 6.5}, swell: {from: 62, height: 1.1, length: 115}};
+  const world2 = createWorldGround(), chart = host.group.userData.ground.chart;
+  // the aim is on the guest, which is therefore the nearest scene
+  world2.update({frame, aim: at.guest, footprint: {x: at.guest.x, z: at.guest.z, size: 4000}, t: 0,
+    scenes: [{key: radars.id, x: at.guest.x, z: at.guest.z, ground: bare}, {key: fighters.id, x: at.host.x, z: at.host.z, ground: host.group.userData.ground}]});
+  const u = world2.sea.material.onBeforeCompile ? (() => { const shader = {uniforms: {}, vertexShader: '#include <begin_vertex>', fragmentShader: '#include <common>#include <color_fragment>#include <opaque_fragment>#include <normal_pars_fragment>'}; world2.sea.material.onBeforeCompile(shader); return shader.uniforms; })() : {};
+  assert.equal(u.wfChart.value, chart.chart, 'the water is charted by the host');
+  close(u.wfChartBox.value.x, chart.box[0] + at.host.x, 1e-3); close(u.wfChartBox.value.y, chart.box[1] + at.host.z, 1e-3);
+  assert.equal(u.wfUseB.value, 0, 'and by nothing else: the guest has no chart to lay over it');
+  close(u.wfDeep.value.r, host.group.userData.ground.sea[0].wfDeep.value.r, 1e-6, 'in the host\'s water');
+  // where the two sites lie from each other in the world: what a place's layout must agree with
+  close(at.host.x - at.guest.x, -548.27, .05); close(at.host.z - at.guest.z, 1667.92, .05);
+  const shoal = exercise(['MILITIA', 'DREDGE']), d = toLocal(frameFor(shoal, shoal.pirs[0]), shoal.pirs[1]);
+  close(d.x, 9017.55, .05); close(d.z, 3000.54, .05);
+  host.dispose(); world2.dispose();
 });

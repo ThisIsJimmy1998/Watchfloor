@@ -29,14 +29,30 @@ of one world for every collector at every moment. The rules, scores, worksheet a
 - **The operator steers.** Drag, or Shift with the arrow keys, moves the aim across the ground, up to 30 km from
   the cued point for a satellite or a radar and 12 km for a turret. The look angles, range, ground sample
   distance, sun and cloud are those of the point looked at. **R** returns to the target.
-- **The exposure.** An exposure records the site frame or closer. A wider field is for finding the target; a box
-  marks what the shutter will take. An exposure taken off the target records where it was aimed, so the measuring
-  tool is still true on it. Saves from before load as they are: their exposures were all aimed at the target.
+- **The exposure is what the sensor collects.** The shutter records the requirement's site frame, centred on the
+  point the sensor is aimed at, whatever the console's zoom. Zoom on the console is for looking: an operator who
+  zooms in to check a hull and presses the shutter collects the same frame, and gets the same credit, as one who
+  pressed it at the site frame. Steering moves the frame and can carry part of the target out of it; wider than the
+  frame, a box marks it. An exposure taken off the target records where it was aimed.
+- **Exploitation at the sensor's resolution.** The picture saved with an exposure is the frame at the size of a
+  screen. Magnified at the exploitation desk, the part in view is drawn again from the exposure's record by the
+  renderer that drew it on the console, under the same rule of sharpness, down to three screen pixels for each of
+  the sensor's samples. It is one image: the same moment, look, cloud, dazzle, jamming and deception, nothing
+  sharper than the sensor resolved, and the measuring tool true at every magnification. Where the browser cannot
+  give a renderer the saved picture is shown as before. Exposures saved earlier, some recorded magnified, open,
+  magnify and measure as they did.
+- **Dazzle and jamming lie on the collected frame.** A laser blinds a patch of the frame and noise bands cross it;
+  looking closer on the console shows the same patch and bands larger, as the desk does. (The bloom used to grow
+  only with the square root of the console's zoom, so zooming in looked round it.)
+- **Two requirements at one place.** When an exercise holds two requirements about one place (the two at Fiery
+  Cross, two at Scarborough Shoal), one of them, fixed by the exercise, draws the place and the other's scene is
+  built with only what is its own and stands on that ground, in that water. The scenes themselves are being laid
+  out to match.
 - The separate Wide view is gone; the wide end of the zoom replaces it.
 
 ### Known
-- The two Fiery Cross scenes were each drawn as the whole island, 1.3 km apart on the ground. With both in one
-  exercise the world shows two islands. They want laying out as one, as the two Yulin harbour scenes are.
+- Until the Fiery Cross and Scarborough scenes are laid out by one function for each place, both scenes of a
+  place still draw the whole of it: with both in one exercise the world shows the place twice.
 - Hulls under way do not move: a requirement's evidence is fixed to its site for the whole watch.
 - The country's hills are shading, not height, and nothing off a scene's own ground casts a shadow.
 

@@ -282,6 +282,8 @@
 .ex-view:active{cursor:grabbing}.ex-view.measuring{cursor:crosshair}
 .ex-stage{position:absolute;left:50%;top:50%;transform-origin:center;will-change:transform}
 .ex-stage img{display:block;width:100%;height:100%;user-select:none;-webkit-user-drag:none;image-rendering:auto}
+.ex-sharp{position:absolute;pointer-events:none;user-select:none}
+.ex-sharp[hidden]{display:none}
 .ex-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
 .ex-view.comparing{box-shadow:inset 0 0 0 2px var(--gold)}
 .ex-banner{position:absolute;left:12px;top:10px;font:600 9.5px/1 var(--mono);letter-spacing:1.2px;color:#cfe3eacc;background:#02070bb0;padding:5px 8px;border-radius:2px;pointer-events:none}
