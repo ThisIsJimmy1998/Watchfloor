@@ -36,7 +36,7 @@ export function campaign({exercise,saved},{createStudio,match,reviewHtml}) {
   clock.seek(world.meta.playback_time??0);
   clock.setRate(world.meta.playback_rate??30);
   const cameras = world.assets.filter(isDrone).map(a=>a.id);
-  ok(cameras.length===5 && world.pirs.length===18,'Unexpected watch roster');
+  ok(cameras.length===5 && world.pirs.length===20,'Unexpected watch roster');
   const scored = ()=>({...world,collections:photoEvidence(world,clock.t)});
   const points = ()=>Number(albumHTML(world,clock.t).match(/class="points">(\d+) pts/)?.[1]);
   const fingerprint = ()=>createHash('sha256').update(JSON.stringify([
@@ -115,9 +115,9 @@ export function campaign({exercise,saved},{createStudio,match,reviewHtml}) {
     view.collections.filter(j=>j.pir===p.id && j.t>=start && j.t<end).length===1)).length;
   const count=assessmentsAt(world,clock.t).length;
   const report=reviewHtml(view,clock.t);
-  ok(report.includes(`>${answered} / 18</strong><small>Answered`) &&
+  ok(report.includes(`>${answered} / 20</strong><small>Answered`) &&
     report.includes(`>${count} / ${count} correct</b>`) && points()>saved.points,'Review score mismatch');
-  return {passed:answered===18 && filled===2,
-    summary:`Campaign · ${answered}/18 complete · ${filled}/2 comparisons · ${count} matches · ${points()} album points · restore and review passed`+
+  return {passed:answered===20 && filled===2,
+    summary:`Campaign · ${answered}/20 complete · ${filled}/2 comparisons · ${count} matches · ${points()} album points · restore and review passed`+
       (missed.length?' · missed '+missed.join(', '):'')};
 }

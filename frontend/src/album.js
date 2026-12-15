@@ -11,7 +11,8 @@ const silhouettes = new Set([
   'Rescue vessel', 'Research vessel', 'Ship with enclosed deck', 'Ship carrying boats',
   'Jet aircraft', ...archivedTypes.keys(),
 ]);
-const shoreSites = new Set(['Shipyard', 'Solar farm', 'Coastal wind farm']);
+const shoreSites = new Set(['Shipyard', 'Solar farm', 'Coastal wind farm',
+  'HQ-9B surface-to-air missile battery', 'Laser dazzler site']);
 const clearAt = 85;
 const escape = text => text.replace(/[&<>"']/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));

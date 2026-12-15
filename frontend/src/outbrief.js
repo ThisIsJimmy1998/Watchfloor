@@ -90,7 +90,7 @@ function breakdown(label,points,max,rows,fact='') {
 }
 
 // Keep the original game's 80% and 60% cutoffs for the debrief. A short
-// list of the highest and lowest rates leaves room for all eighteen briefs.
+// list of the highest and lowest rates leaves room for all twenty briefs.
 function findings(rows,active) {
   const ranked=[...rows].sort((a,b)=>rate(b)-rate(a));
   function list(title,items,empty) {

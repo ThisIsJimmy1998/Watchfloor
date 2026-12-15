@@ -10,7 +10,10 @@ import {publicEvents} from '../src/public-events.js';
 import {DURATION, eventsAt, pirsAt} from '../src/timeline.js';
 
 const hour = 3600;
-const answers = ['Shipyard', 'Solar farm', 'Coastal wind farm'];
+const answers = ['Shipyard', 'Solar farm', 'Coastal wind farm',
+  'HQ-9B surface-to-air missile battery', 'Laser dazzler site'];
+// Requirements in list order, each with the index of the site it sends a camera to.
+const stopOf = [0, 1, 2, 0, 3, 4];
 
 test.beforeEach(context => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -37,7 +40,7 @@ function game(id) {
   };
 }
 
-test('fictional stories append three stationary subjects once and issue four linked assignments in order', () => {
+test('fictional stories append five stationary subjects once and issue six linked assignments in order', () => {
   const original = game('coast-stories');
   const other = {...original, meta:{fictional:false}};
   assert.equal(coastalStories(other), other);
@@ -47,25 +50,33 @@ test('fictional stories append three stationary subjects once and issue four lin
   assert.deepEqual(original, before);
   assert.equal(coastalStories(world), world);
   assert.equal(aliasFor(world, 'ferry'), 'Contact 01');
-  assert.equal(world.coastStops.length, 3);
-  assert.deepEqual(world.assets.slice(-3).map(a => a.theme), ['yard', 'solar', 'wind']);
-  assert.deepEqual(world.pirs.map(p => p.id), ['existing', 'PIR-15', 'PIR-16', 'PIR-17', 'PIR-18']);
+  assert.equal(world.coastStops.length, 5);
+  assert.deepEqual(world.assets.slice(-5).map(a => a.theme), ['yard', 'solar', 'wind', 'sam', 'laser']);
+  assert.deepEqual(world.assets.slice(-5).map(a => a.id), [1,2,3,4,5].map(n => 'COAST-' + n));
+  // The after-dark comparison keeps its number. The two defence sites follow it.
+  assert.deepEqual(world.pirs.map(p => p.id),
+    ['existing', 'PIR-15', 'PIR-16', 'PIR-17', 'PIR-18', 'PIR-19', 'PIR-20']);
   const events = publicEvents(world);
-  assert.deepEqual(events.map(e => e.t), [0, 60, hour/2, hour, 3*hour]);
+  assert.deepEqual(events.map(e => e.t), [0, 60, hour/2, hour, 2*hour, 3*hour, 4*hour]);
   for (const [i, pir] of world.pirs.slice(1).entries()) {
-    const stop = world.coastStops[i % 3];
+    const stop = world.coastStops[stopOf[i]];
     const asset = world.assets.find(a => a.id === stop.subject);
     assert.ok(asset.fictional && pir.fictional);
     assert.equal(asset.kind, 'shore');
     assert.deepEqual(asset.route, [0,DURATION].map(t => ({t, lat:stop.lat, lon:stop.lon, alt:0})));
     assert.equal(pir.stopId, stop.id);
     assert.deepEqual(pir.assets, [asset.id]);
-    assert.equal(pir.deadline, [9,13,16,24][i]*hour);
+    assert.equal(pir.deadline, [9,13,16,24,18,21][i]*hour);
     assert.ok(!eventsAt(events, pir.issued-1).some(e => e.pir === pir.id));
     const notice = eventsAt(events, pir.issued).find(e => e.pir === pir.id);
     assert.equal(notice.kind, 'pir_issued');
     assert.equal(notice.detail, pir.question);
     for (const answer of answers) assert.ok(!(notice.title + notice.detail).includes(answer));
+  }
+  // The systems are real types. Each defence brief says its placement is not.
+  for (const pir of world.pirs.slice(-2)) {
+    assert.match(pir.question, /The placement is notional\.$/);
+    assert.doesNotMatch(pir.title + pir.question, /HQ-9|S-400|missile|laser|dazzl|dome|canister/i);
   }
 });
 
@@ -74,11 +85,14 @@ test('PIR assignments preserve offshore requests and reveal the matching neutral
   base.pirs.push({id:'sea',title:'Open sea',issued:0,deadline:DURATION,priority:1,lat:0,lon:4});
   const world = coastalStories(base);
   assert.deepEqual(stopsFor(world).map(s=>s.id), ['sea','PIR-15']);
-  assert.deepEqual(stopsFor(world,3*hour).map(s=>s.id), ['sea','PIR-15','PIR-16','PIR-17','PIR-18']);
+  assert.deepEqual(stopsFor(world,3*hour).map(s=>s.id), ['sea','PIR-15','PIR-16','PIR-17','PIR-19','PIR-18']);
+  assert.deepEqual(stopsFor(world,4*hour).map(s=>s.name), ['Open sea','Haikou','Yangjiang','Shantou','Sanya','Beihai','Haikou']);
   assert.equal(assignDrone(world,'cam',world.coastStops[0].id,0),false);
   assert.equal(assignDrone(world,'cam','PIR-16',hour/2-1),false);
+  const briefs = world.coastStops.map(stop => world.pirs.find(p => p.stopId === stop.id));
+  assert.deepEqual(briefs.map(p => p.id), ['PIR-15','PIR-16','PIR-17','PIR-19','PIR-20']);
   for (const [i, stop] of world.coastStops.entries()) {
-    const pir = world.pirs[i+1];
+    const pir = briefs[i];
     const choice = stopsFor(world,i*hour).find(s=>s.id===pir.id);
     assert.equal(choice.name,stop.name);
     assert.equal(choice.subject,stop.subject);
@@ -91,7 +105,7 @@ test('PIR assignments preserve offshore requests and reveal the matching neutral
   for (const [i, stop] of world.coastStops.entries()) {
     const eta = i*hour + 600;
     assert.equal(flightStatus(view, 'cam', eta-1).arrived, false);
-    assert.deepEqual(flightStatus(view, 'cam', eta), {pirId:world.pirs[i+1].id, name:stop.name, arrived:true, eta, subject:stop.subject});
+    assert.deepEqual(flightStatus(view, 'cam', eta), {pirId:briefs[i].id, name:stop.name, arrived:true, eta, subject:stop.subject});
     const contact = visibilityAt(view, eta, 'cam').get(stop.subject);
     assert.equal(contact.alias, 'Coast 0' + (i+1));
     assert.equal(contact.alias, aliasFor(view, stop.subject));
@@ -111,9 +125,9 @@ function scored(world, t) {
   return pirsAt({...world, collections}, t);
 }
 
-test('PIR-15 through PIR-17 credit only a correct photo of their own site within the issue window', () => {
+test('each single-site brief credits only a correct photo of its own site within the issue window', () => {
   const world = coastalStories(game('coast-singles'));
-  const singles = world.pirs.slice(0,3);
+  const singles = world.coastStops.map(stop => world.pirs.find(p => p.stopId === stop.id));
   for (const [i, {issued, deadline}] of singles.entries()) {
     if (issued) photograph(world, i, issued-1);
     photograph(world, i, issued, {quality:.449});
@@ -125,8 +139,9 @@ test('PIR-15 through PIR-17 credit only a correct photo of their own site within
     photograph(world, i, issued, {mode:i === 1 ? 'SAR' : 'EO'});
   }
   const results = scored(world, DURATION);
-  assert.deepEqual(results.map(p => p.status), ['answered','answered','answered','expired']);
-  assert.deepEqual(results.map(p => p.qualifying_evidence_count), [1,1,1,0]);
+  assert.deepEqual(results.map(p => p.id), ['PIR-15','PIR-16','PIR-17','PIR-18','PIR-19','PIR-20']);
+  assert.deepEqual(results.map(p => p.status), ['answered','answered','answered','expired','answered','answered']);
+  assert.deepEqual(results.map(p => p.qualifying_evidence_count), [1,1,1,0,1,1]);
   assert.deepEqual(scored(world, hour-1).map(p => p.id), ['PIR-15','PIR-16']);
   assert.deepEqual(world.collections, []);
 });

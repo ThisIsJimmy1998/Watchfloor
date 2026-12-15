@@ -11,7 +11,15 @@ const towns = [
     question:'A new Red support station has opened near Yangjiang. Photograph the repeating structures and determine what this fictional site produces.'},
   {name:'Shantou',lat:23.4,lon:116.7,theme:'wind',
     title:'Shantou skyline', issued:1, deadline:16,
-    question:'What stands above the shoreline at Red’s fictional Shantou relief station? Include the full group in your photograph and check your interpretation.'}
+    question:'What stands above the shoreline at Red’s fictional Shantou relief station? Include the full group in your photograph and check your interpretation.'},
+  // Red air-defence and counterspace sites. The systems are real types.
+  // Where the watch puts them is notional, and each question says so.
+  {name:'Sanya',lat:18.3,lon:109.5,theme:'sam',pir:19,
+    title:'Sanya hardstand', issued:2, deadline:18,
+    question:'Red has emplaced vehicles on a waterfront hardstand near Sanya. What is the unit? Photograph the vehicles and what they carry. The placement is notional.'},
+  {name:'Beihai',lat:21.5,lon:109.1,theme:'laser',pir:20,
+    title:'Beihai compound', issued:4, deadline:21,
+    question:'A new Red compound has opened on the waterfront near Beihai. Photograph the main building and the plant beside it, then determine what the site does. The placement is notional.'}
 ];
 
 export function coastalStories(world) {
@@ -24,6 +32,7 @@ export function coastalStories(world) {
     events.push({id:'ISSUE-'+pir.id,t:pir.issued,side:'white',kind:'pir_issued',
       pir:pir.id,title:'New requirement · '+pir.title,detail:pir.question,severity:'info',effects:[]});
   }
+  const later=[];
   for(const [i,town] of towns.entries()) {
     const {name,lat,lon,theme,title,issued,deadline,question}=town;
     const id='COAST-'+(i+1), stopId='town-'+(i+1);
@@ -31,9 +40,11 @@ export function coastalStories(world) {
     // Append these after all traffic so archived contact numbers stay stable.
     assets.push({id,side:'red',name,kind:'shore',theme,fictional:true,
       route:[{lat,lon,t:0,alt:0},{lat,lon,t:world.duration,alt:0}]});
-    issue({id:'PIR-'+(15+i),issued:issued*3600,deadline:deadline*3600,priority:2,
+    const pir={id:'PIR-'+(town.pir ?? 15+i),issued:issued*3600,deadline:deadline*3600,priority:2,
       lat,lon,assets:[id],stopId,category:'shore',fictional:true,title,question,preferred_sensor:'EO',
-      evidence_requirements:{accepted_sensors:['EO','SAR'],minimum_confidence:.45,minimum_observations:1}});
+      evidence_requirements:{accepted_sensors:['EO','SAR'],minimum_confidence:.45,minimum_observations:1}};
+    // PIR-18 keeps its number: the two defence sites follow it in the list.
+    if(town.pir)later.push(pir); else issue(pir);
   }
   const first=coastStops[0];
   issue({id:'PIR-18',issued:3*3600,deadline:world.duration,priority:3,lat:first.lat,lon:first.lon,
@@ -42,6 +53,7 @@ export function coastalStories(world) {
     question:'Compare two color photos of the waterfront. Record one between 03:00 and 09:00 UTC, then another from 12:00 UTC onward. What use can you still confirm after dark?',
     evidence_requirements:{accepted_sensors:['EO'],minimum_confidence:.28,minimum_observations:2,
       windows:[[3*3600,9*3600],[12*3600,world.duration]]}});
+  later.forEach(issue);
   events.sort((a,b)=>a.t-b.t);
   return {...world,coastStops,assets,pirs,events};
 }

@@ -60,7 +60,7 @@ for (const theme of ['yard', 'solar', 'wind']) {
 }
 
 test('grass, concrete, roads, and painted markings share one batch without overlapping finishes',()=>{
-  for(const theme of ['wind','solar','yard']){
+  for(const theme of ['wind','solar','yard','sam','laser']){
     const shore=createShoreScene(theme).getObjectByName('Waterfront');
     const {shoreKind,position}=shore.geometry.attributes;
     assert.equal(shoreKind.count,position.count);

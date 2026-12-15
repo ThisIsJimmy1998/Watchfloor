@@ -30,14 +30,14 @@ test('empty outbrief is standalone and has a print action even with no camera da
   assert.doesNotMatch(html,/https?:|<script|undefined|NaN|Infinity|<table/);
 });
 
-test('all 18 issued requirements fit a compact ledger with the same nine grades as review',()=>{
-  const {world,notes,requirements}=example(18);
+test('all 20 issued requirements fit a compact ledger with the same nine grades as review',()=>{
+  const {world,notes,requirements}=example(20);
   requirements[0].p.title='Long assignment title '.repeat(40);
   const grade=gradeWatch(world,86400,requirements,notes);
   const html=outbriefHtml(world,86400,notes,{requirements});
-  assert.equal(html.match(/scope="row"/g).length,18);
+  assert.equal(html.match(/scope="row"/g).length,20);
   assert.equal(html.match(/class="line"/g).length,9);
-  assert.match(html,/18 of 18 met · 18 reported/);
+  assert.match(html,/20 of 20 met · 20 reported/);
   assert.match(html,/End of watch · Through 24:00:00 UTC/);
   assert.match(html,/What went well/);
   assert.match(html,/What to review/);

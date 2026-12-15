@@ -56,7 +56,7 @@ You can also start with a goal. Open **Requirements**, select **Haikou
 waterfront**, choose **Assign · PIR-15** beside a drone and select the
 highlighted PIR. Select the airborne drone to open its camera. At the steel shipyard,
 frame the hull in its cradle with the scaffolding and gantry crane.
-The album tracks three different coastal sites.
+The album tracks five different shore sites.
 A fourth assignment, **Haikou after dark**, takes two
 color photos. Use **EO** and check your answers for both shots. Take one
 between 03:00 and 09:00 UTC and the other from 12:00 UTC onward. The
@@ -68,6 +68,29 @@ City markers use rounded locations from the UN geographical names database for
 [Shantou](https://ungegn.un.org/dashboard/cities/details?id=2338).
 The installations and their activities are invented. They use original
 3D artwork, with no site photography.
+
+### Red defence sites
+
+Two more assignments open during the first shift. Each asks you to name what
+Red has emplaced on the coast.
+
+- **PIR-19 · Sanya hardstand** (02:00 to 18:00 UTC). Four launch vehicles
+  stand around two radars. Each launcher raises four long canisters at its
+  tail. Look at the chassis before you answer: an HQ-9B launcher is one rigid
+  8×8 truck, and an S-400 launcher is a semi-trailer behind a tractor. Two of
+  the launchers lower their canisters to the travel position and raise them
+  again as you watch. The flat-faced engagement radar slews across its
+  sector and the acquisition radar turns steadily.
+- **PIR-20 · Beihai compound** (04:00 to 21:00 UTC). A white dome with an
+  open slit stands on the roof of the main building, with a smaller dome on a
+  pier and a row of cooling fans behind. The domes turn together as they
+  would to follow a satellite. The beam shows for about a minute and a half
+  in every three or so, faint by day and bright after dark.
+
+The HQ-9B, the S-400 and ground-based laser dazzlers are real kinds of
+system. Their placement in this watch is notional, and each brief says so.
+The scenes show one layout at about the scale of the yard trucks: a launcher
+11 m long with 7 m canisters. They are artwork, not imagery of a site.
 
 ### Play against Red
 
@@ -201,7 +224,7 @@ appears above the choices, including any assignment feedback.
    **Save print** downloads a framed PNG with your adjustments, capture time
    and filter.
 4. In **Imagery**, expand **Photo album** to check four goals. Include all
-   three shore sites and identify five distinct vessel or aircraft types.
+   five shore sites and identify five distinct vessel or aircraft types.
    Photograph the same contact with both game filters and reach 85%
    picture quality on a correct answer. Each type and site counts once.
 

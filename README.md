@@ -13,7 +13,7 @@ The existing turn trainer remains available at
 
 ## Cinematic edition
 
-Each new watch has **18 photo assignments**. Five unmanned Blue camera
+Each new watch has **20 photo assignments**. Five unmanned Blue camera
 aircraft start parked at three airfields. They stay there without coverage
 or pictures until assigned. Eight satellite cameras move automatically.
 Red contacts are photo subjects.
@@ -29,7 +29,10 @@ On arrival, the camera shows visible subjects from your assignment first,
 then other service boats before unrelated freighters. At sea, look for rescue,
 research, survey, support, floating transfer and container vessels. Identify
 five distinct vessel or aircraft types for the album. Ashore, frame the
-hull under repair in the steel shipyard. The watch also includes four
+hull under repair in the steel shipyard. Two assignments ask what Red has
+emplaced on the coast: an HQ-9B surface-to-air missile battery near Sanya
+and a laser dazzler site near Beihai. The systems are real types. Their
+placement is notional. The watch also includes four
 fictional Red naval contacts and five Red fighters. For the two-shift
 assignment, photograph cargo traffic in each window. Color satellite shots of
 air traffic can still count. Drone feeds only show fighters during a live pass.
@@ -155,7 +158,7 @@ npm run build
 | Traffic | 36 moving pieces with 23 Red, eight civilian contacts and five Blue aircraft, plus three fictional support sites |
 | Red | OPFOR shows active interruptions and up to four recent events that have ended. |
 | White | 12 scheduled injects plus up to four traffic-driven priority changes with availability, quality, confidence or priority effects and explicit recovery |
-| Requirements | 18 staggered PIRs including shore activities, energy projects, relief services and a day/night photo comparison |
+| Requirements | 20 staggered PIRs including shore activities, energy projects, relief services, two Red defence sites and a day/night photo comparison |
 | Evidence | The browser adds qualifying photo assessments to the player view. The server ledger stays unchanged. |
 | Persistence | Local session saves and playback checkpoints; completed outcomes are preserved during rewind |
 
@@ -205,7 +208,7 @@ run the offline release check from the repository root.
 ```
 
 The script builds in a temporary directory, verifies standalone games for
-seeds 42 and 73, and checks all 18 assignments separately for each seed.
+seeds 42 and 73, and checks all 20 assignments separately for each seed.
 It then plays a shared watch for each seed, reloads midway and checks both
 photo comparisons, album points and the final review. Only after all checks
 pass does it replace the requested file with the seed 42 game. Omit
@@ -234,7 +237,7 @@ evidence matching, requirement state and White priority changes. Local
 server integration tests require permission to bind a loopback port. No
 continuous-mode test calls a live model.
 
-To check a running local game or test all 18 assignments against a standalone
+To check a running local game or test all 20 assignments against a standalone
 file, see [game verification](docs/CONTINUOUS_SPRINT.md#game-verification).
 Use `--live-world` only on a disposable server because it creates a save.
 

@@ -74,13 +74,13 @@ test('legacy rows do not imply a filter or quality and contact text is escaped',
   assert.match(albumHTML(world, 3), /25 pts.*1\/3 goals/);
 });
 
-const coastStops = [1, 2, 3].map(n => ({id:'town-' + n, subject:'COAST-' + n}));
+const coastStops = [1, 2, 3, 4, 5].map(n => ({id:'town-' + n, subject:'COAST-' + n}));
 
 test('the coast goal reveals only correct sites reached by the current time', () => {
   const world = {satellites, id:'coast-rewind', coastStops};
   const empty = albumHTML(world, 0);
   assert.match(empty, /0 pts.*0\/4 goals/);
-  assert.match(empty, /Shore sites.*0\/3/);
+  assert.match(empty, /Shore sites.*0\/5/);
   assert.doesNotMatch(empty, /Shipyard|Solar farm|Coastal wind farm/);
   record(world, {answer:'Solar farm', expected:'Solar farm', correct:false, quality:1});
   record(world, {answer:'Solar farm', expected:'Coastal wind farm'});
@@ -90,7 +90,7 @@ test('the coast goal reveals only correct sites reached by the current time', ()
   assert.match(albumHTML(world, 3), /20 pts.*0\/4 goals/);
   const first = albumHTML(world, 2);
   assert.match(first, /10 pts.*0\/4 goals/);
-  assert.match(first, /Shore sites.*1\/3/);
+  assert.match(first, /Shore sites.*1\/5/);
   assert.match(first, /Shipyard/);
   assert.doesNotMatch(first, /Solar farm|Coastal wind farm|Greenhouses/);
   assert.equal(albumHTML(world, 1), empty);
@@ -102,20 +102,30 @@ test('the coast goal reveals only correct sites reached by the current time', ()
 
 test('each site scores once, shares the quality goal and stays separate from contact goals', () => {
   const world = {satellites, id:'coast-complete', coastStops};
-  const sites = ['Shipyard', 'Solar farm', 'Coastal wind farm'];
-  sites.forEach((answer, i) => record(world, {answer, expected:answer, alias:'Town ' + i}));
+  const sites = ['Shipyard', 'Solar farm', 'Coastal wind farm',
+    'HQ-9B surface-to-air missile battery', 'Laser dazzler site'];
+  sites.slice(0, 3).forEach((answer, i) => record(world, {answer, expected:answer, alias:'Town ' + i}));
+  // Three of five sites score their points but leave the coast goal open.
+  assert.match(albumHTML(world, 1), /30 pts.*0\/4 goals/);
+  assert.match(albumHTML(world, 1), /Shore sites.*3\/5/);
+  sites.slice(3).forEach((answer, i) => record(world, {answer, expected:answer, alias:'Town ' + (i+3)}));
+  // The missile system the battery is not never counts as a site.
+  record(world, {answer:'S-400 surface-to-air missile battery', expected:'S-400 surface-to-air missile battery', alias:'Town 3'});
   record(world, {t:2, answer:sites[0], expected:sites[0], alias:'Town 0', mode:'SAR'});
   const coast = albumHTML(world, 2);
-  assert.match(coast, /30 pts.*1\/4 goals/);
-  assert.match(coast, /Shore sites.*3\/3/);
+  assert.match(coast, /50 pts.*1\/4 goals/);
+  assert.match(coast, /Shore sites.*5\/5/);
+  assert.match(coast, /HQ-9B surface-to-air missile battery/);
+  assert.match(coast, /Laser dazzler site/);
+  assert.doesNotMatch(coast, /S-400/);
   assert.match(coast, /Vessel and aircraft types.*0\/5/);
   assert.match(coast, /One contact, two filters.*0\/2/);
   record(world, {t:3, answer:sites[2], expected:sites[2], alias:'Town 2', quality:.9});
-  assert.match(albumHTML(world, 3), /40 pts.*2\/4 goals/);
+  assert.match(albumHTML(world, 3), /60 pts.*2\/4 goals/);
   const silhouettes = ['Survey vessel','Support vessel','Floating transfer vessel','Container ship','Twin-engine jet'];
   silhouettes.forEach((answer, i) => record(world, {t:4, answer, expected:answer, alias:'Contact ' + i}));
   record(world, {t:4, alias:'Contact 0', mode:'SAR'});
-  assert.match(albumHTML(world, 4), /125 pts.*4\/4 goals/);
+  assert.match(albumHTML(world, 4), /145 pts.*4\/4 goals/);
 });
 
 test('new rescue and research photos count once and any five silhouettes complete the goal', () => {

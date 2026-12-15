@@ -3,6 +3,7 @@ import {mooredFloatplane} from './floatplane.js';
 import {apron, workshop, fabricationHall, freightDepot, portCrane, travellingGantry,
   utilityStation, waterTower, yardLamp} from './industrial-structures.js';
 import {yardVessel} from './yard-vessel.js';
+import {laserSite, samBattery} from './defence-sites.js';
 import * as THREE from 'three';
 
 const tau = 2 * Math.PI;
@@ -701,9 +702,11 @@ export function createShoreScene(theme) {
   let seed=5649;
   const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
   const surfaces=batch(), lamps=batch(), contact=groundPatches(), spill=groundPatches(true);
-  const ctx={...surfaces,shade:contact.shade,glow:spill.shade,lamps,group,rand};
+  // Parts that move are separate meshes in the same weathered finish.
+  const ctx={...surfaces,shade:contact.shade,glow:spill.shade,lamps,group,rand,batch,finish:paint(),surface};
+  ctx.pennant=(x,z,height,width)=>reliefPennant(ctx,x,z,height,width);
   coast(ctx,theme);
-  const subject=theme==='wind' ? windFarm : theme==='solar' ? solarField : boatyard;
+  const subject={wind:windFarm,solar:solarField,sam:samBattery,laser:laserSite}[theme] ?? boatyard;
   group.userData.photoBounds=subject(ctx);
   const lights=lamps.mesh('Workshop lights',new THREE.MeshBasicMaterial({
     vertexColors:true, toneMapped:false
@@ -718,6 +721,7 @@ export function updateShoreScene(group,t,night=0) {
   group.userData.rotors?.forEach((rotor,i)=>{
     rotor.rotation.z=.54+i*1.12-t*(.43+i*.019);
   });
+  group.userData.animate?.(t,night);
   group.getObjectByName('Workshop lights').material.color.setScalar(.29+night*.93);
   const spill=group.getObjectByName('Apron light');
   spill.visible=night>0;

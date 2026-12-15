@@ -301,6 +301,61 @@ test('shore photos share the same unmarked choices until the player checks a mat
   }
 });
 
+test('the two defence sites share a second set of choices that separates the missile systems by chassis', async context => {
+  const sites = [
+    ['sam', 'B', '1', 'Canisters on rigid 8×8 trucks', 'HQ-9B surface-to-air missile battery', /rigid 8×8 truck.*four long canisters/],
+    ['laser', 'a', '3', 'Dome with an open slit', 'Laser dazzler site', /dome with an open slit.*cooling fans/],
+  ];
+  let firstMarkup;
+  const waterfront = review(context, {asset:{kind:'shore', theme:'wind'}}).get('section').innerHTML;
+  for (const [theme, letter, number, observed, expected, evidence] of sites) {
+    await context.test(theme, t => {
+      const {get, events, press, features, choices} = review(t, {asset:{kind:'shore', theme}});
+      const markup = get('section').innerHTML;
+      firstMarkup ??= markup;
+      assert.equal(markup, firstMarkup);
+      assert.notEqual(markup, waterfront);
+      assert.match(markup, /Which shore site fits/);
+      assert.doesNotMatch(markup, evidence);
+      assert.doesNotMatch(markup, /Shipyard|Solar farm|Greenhouses/);
+      for (const label of ['S-400 surface-to-air missile battery', 'Canisters on semi-trailers',
+        'Satellite ground station', 'Large dish antennas']) assert.ok(markup.includes(label));
+      assert.equal(markup.match(/viewBox="0 0 48 32"/g).length, 4);
+      const check = get('[data-check]');
+      press(letter);
+      press('+');
+      press(number);
+      press(letter);
+      assert.equal(check.disabled, false);
+      assert.equal(get('.im-note p').textContent, observed + ' · ' + expected);
+      check.onclick();
+      const [result] = events;
+      assert.equal(result.correct, true);
+      assert.equal(result.answer, expected);
+      assert.equal(result.observed, observed);
+      assert.match(result.cue, evidence);
+      assert.ok(features['ABCD'.indexOf(letter.toUpperCase())].classList.has('match'));
+      assert.ok(choices[Number(number)-1].classList.has('match'));
+    });
+  }
+});
+
+test('calling the battery an S-400 is a miss that points back to the chassis', context => {
+  const {get, events, features, choices} = review(context, {asset:{kind:'shore', theme:'sam'}});
+  get('[data-in]').onclick();
+  features[3].onclick();
+  choices[1].onclick();
+  get('[data-check]').onclick();
+  const [result] = events;
+  assert.equal(result.correct, false);
+  assert.equal(result.observed, 'Canisters on semi-trailers');
+  assert.equal(result.answer, 'S-400 surface-to-air missile battery');
+  assert.equal(result.expected, 'HQ-9B surface-to-air missile battery');
+  assert.match(result.cue, /Feature mismatch.*rigid 8×8 truck/);
+  assert.ok(features[3].classList.has('miss') && choices[1].classList.has('miss'));
+  assert.ok(features[1].classList.has('match') && choices[0].classList.has('match'));
+});
+
 test('a matching pair of greenhouse distractors still needs evidence in the photo', context => {
   const {get, events, features, choices} = review(context, {asset:{kind:'shore', theme:'solar'}});
   get('[data-in]').onclick();

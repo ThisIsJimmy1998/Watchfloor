@@ -38,6 +38,15 @@ const shoreSites = [
   ['Greenhouses', 'Glass roof ridges'],
 ];
 
+// Air-defence and counterspace sites share a second set. The launcher's
+// chassis separates the two missile systems: a rigid truck or a semi-trailer.
+const defenceSites = [
+  ['HQ-9B surface-to-air missile battery', 'Canisters on rigid 8×8 trucks', 'Four launch vehicles stand around a flat-faced radar. Each is one rigid 8×8 truck that carries four long canisters and raises them at the rear.'],
+  ['S-400 surface-to-air missile battery', 'Canisters on semi-trailers'],
+  ['Laser dazzler site', 'Dome with an open slit', 'A white dome with an open slit stands on the flat roof of the main building. A smaller dome and a row of cooling fans stand beside it.'],
+  ['Satellite ground station', 'Large dish antennas'],
+];
+
 const icon = path => `<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"
   fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
 
@@ -64,7 +73,22 @@ const shoreline = [
   'M3 28V13l10-8 11 8 11-8 10 8v15zM3 13h42M3 20h42M8 9v19M13 5v23M18 9v19M24 13v15M30 9v19M35 5v23M40 9v19',
 ];
 
+const wheel = x => `M${x-2} 26.5a2 2 0 1 0 4 0 2 2 0 1 0-4 0`;
+const emplacements = [
+  // Rigid launcher: cab, deck and four axles in one vehicle, canisters raised at the tail.
+  'M2 29h44M3 28V4h6v24M6 4v24M10 24h31v-4H10zM33 20v-7h6l2 4v3' + [13,19,30,37].map(wheel).join(''),
+  // Tractor and semi-trailer: a gap and a step between the two, canisters at the trailer's tail.
+  'M2 29h44M3 28V3h6v25M6 3v25M10 22h21v-3h-4M35 24h9v-5l-2-5h-5v10m-6-2v2h4' + [13,18,34,39,43].map(wheel).join(''),
+  // Flat-roofed building, slit dome and a beam; a smaller dome on a pier.
+  'M2 29h44M5 29V18h28v11M12 18a8 8 0 0 1 16 0M19 11l2 7m2-8 4-8M9 22h4v4H9zm8 0h4v4h-4zM37 29v-6h7v6m-7-6a3.5 3.5 0 0 1 7 0',
+  // Two steerable dishes on pedestals.
+  'M2 29h44M13 29v-9M6 12a8 8 0 0 0 14 6zM13 15l4-5M35 29v-7M29 15a7 7 0 0 0 12 5zM35 18l3-4',
+];
+
 function questionFor(asset, t=0, orbital=false) {
+  if (asset.kind === 'shore' && (asset.theme === 'sam' || asset.theme === 'laser')) {
+    return {category:'shore site', options:defenceSites, sketches:emplacements, index:asset.theme === 'sam' ? 0 : 2};
+  }
   if (asset.kind === 'shore') {
     return {category:'shore site', options:shoreSites, sketches:shoreline, index:{yard:0, solar:1, wind:2}[asset.theme]};
   }

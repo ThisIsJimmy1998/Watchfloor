@@ -5,7 +5,7 @@ const tyre=0x202528, joint=0x303b40, steel=0x657376, rim=0xaeb5ae;
 const cream=0xeee6cf, wine=0x983145, amber=0xee9b26, gold=0xd18b24;
 const glass=0x214352, blue=0x315d74, red=0xa8402a;
 
-function localFrame(ctx,x,z,yaw){
+export function localFrame(ctx,x,z,yaw){
   const c=Math.cos(yaw), s=Math.sin(yaw);
   const point=([u,h,v])=>[x+c*u+s*v,apron+h,z+c*v-s*u];
   const boxFor=batch=>(color,u,h,v,w,height,d,tilt=0)=>
@@ -21,7 +21,7 @@ function localFrame(ctx,x,z,yaw){
 }
 
 // A raised shoulder, recessed rim and smaller greasy boss break up each wheel.
-function axle({rod,shade},z,outer,r,width){
+export function axle({rod,shade},z,outer,r,width){
   for(const s of sides){
     const at=d=>[s*(outer-d),r,z];
     rod(tyre,at(width),at(.007),r,r,12);
@@ -34,7 +34,7 @@ function axle({rod,shade},z,outer,r,width){
 
 // Tapered glass with bevelled corner panes, split windscreen, gutter and
 // mirror arms. Longitudinal coordinates are relative to the front bumper.
-function cab({box,face,light},nose,w,sill,roof,back,rake,paint){
+export function cab({box,face,light},nose,w,sill,roof,back,rake,paint){
   const f=nose-.035, top=roof-.036, width=w-.012;
   const ring=(y,a,b)=>[
     [-a+.025,y,b],[a-.025,y,b],[a,y,b-.03],[a,y,back],

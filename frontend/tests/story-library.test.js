@@ -47,7 +47,9 @@ const hour=3600;
 const sites=[
   ['Haikou','yard','Shipyard','Gantry and cradle'],
   ['Yangjiang','solar','Solar farm','Rows of blue panels'],
-  ['Shantou','wind','Coastal wind farm','Three tall rotors']
+  ['Shantou','wind','Coastal wind farm','Three tall rotors'],
+  ['Sanya','sam','HQ-9B surface-to-air missile battery','Canisters on rigid 8×8 trucks'],
+  ['Beihai','laser','Laser dazzler site','Dome with an open slit']
 ];
 
 test.beforeEach(context=>{
@@ -123,15 +125,17 @@ function identify(shot){
 
 test('the new city briefs preserve contact numbering and the review feature fallback for each model',()=>{
   const {world}=fixture('city-briefs');
-  const stops=stopsFor(world,3*hour);
-  assert.deepEqual(stops.map(p=>p.name),['Haikou','Yangjiang','Shantou','Haikou']);
+  assert.deepEqual(stopsFor(world,3*hour).map(p=>p.name),['Haikou','Yangjiang','Shantou','Sanya','Haikou']);
+  const stops=stopsFor(world,4*hour);
+  assert.deepEqual(stops.map(p=>p.name),['Haikou','Yangjiang','Shantou','Sanya','Beihai','Haikou']);
   for(const [i,stop] of stops.entries()){
     const asset=world.assets.find(a=>a.id===stop.subject);
-    const [city,theme,subject,feature]=sites[i%3];
+    const site=i%5;
+    const [city,theme,subject,feature]=sites[site];
     assert.equal(asset.theme,theme);
     assert.equal(asset.name,city);
     assert.ok(stop.title.includes(city));
-    assert.equal(aliasFor(world,asset.id),'Coast 0'+(i%3+1));
+    assert.equal(aliasFor(world,asset.id),'Coast 0'+(site+1));
     const brief=world.pirs.find(p=>p.id===stop.id);
     assert.deepEqual(brief.assets,[asset.id]);
     for(const orbital of [false,true]){

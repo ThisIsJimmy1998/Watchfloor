@@ -73,10 +73,12 @@ than bypassing that setting. No model key is needed or used by continuous actors
 
 ## Photo evidence and replay
 
-All 18 assignments can earn photo credit. The browser adapts 14 scenario
+All 20 assignments can earn photo credit. The browser adapts 14 scenario
 questions in [photo-assignments.js](../frontend/src/photo-assignments.js)
-and adds four assignments across three shore scenes in
-[coastal-stories.js](../frontend/src/coastal-stories.js).
+and adds six assignments across five shore scenes in
+[coastal-stories.js](../frontend/src/coastal-stories.js). The last two
+scenes, a surface-to-air missile battery and a laser dazzler site, are
+built in [defence-sites.js](../frontend/src/defence-sites.js).
 
 Check the assignment’s subject, time window, filter (EO color or SAR
 monochrome) and minimum clarity. Framing, zoom and
@@ -154,7 +156,7 @@ node scripts/verify-photo-game.mjs _site/index.html
 ```
 
 The check reads the game data from each file and runs the local source
-against it. It tests all 18 assignments independently, including each
+against it. It tests all 20 assignments independently, including each
 required window and the final credit count. Each assignment gets a fresh watch.
 Rendering and full-day playthroughs need separate checks.
 

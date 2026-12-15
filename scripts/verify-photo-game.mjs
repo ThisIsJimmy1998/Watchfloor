@@ -118,7 +118,7 @@ function play(base,pir,aircraft,studio,run) {
     !stopsFor({...world,collections},clock.t).some(stop=>stop.id===pir.id);
 }
 
-const chapters = Array.from({length:18},(_,i)=>'PIR-'+String(i+1).padStart(2,'0'));
+const chapters = Array.from({length:20},(_,i)=>'PIR-'+String(i+1).padStart(2,'0'));
 // A separate JS realm on each side of the checkpoint prevents in-memory
 // assessment, assignment or opponent caches from masking a failed restore.
 function segment(exercise, saved) {
