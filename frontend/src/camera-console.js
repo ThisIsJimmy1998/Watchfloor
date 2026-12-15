@@ -80,8 +80,9 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
     <div class="cam-empty" hidden>
       ${icon('iris')}
       <h2>No subjects in view</h2>
-      <p>Skip ahead or choose another camera.</p>
+      <p></p>
       ${button('advance','Next scene','Next scene'+icon('advance'))}
+      ${button('switch','Switch cameras','Switch cameras'+icon('source'))}
     </div>
     <div class="cam-flash"></div>`;
   const find = selector => root.querySelector(selector);
@@ -169,7 +170,7 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
     }
     const wasPlaying = state.playing, wasWide = state.overview, oldLevel = zoomLevel();
     state = {...state, ...next};
-    const {alias, t, rate, playing, available, frame, secondsLeft} = state;
+    const {alias, t, rate, playing, available, frame, secondsLeft, interruption:outage} = state;
     const wide = state.overview;
     const transit = state.inTransit, trip=state.flight;
     const flying=trip&&!trip.arrived;
@@ -198,7 +199,7 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
       buttons.earth.disabled = !!wide && !available && !onAssign;
       label(find('[data-action=earth] span'), action);
     }
-    buttons.find.hidden = !wide || (!!available&&!flying) || !onAdvance;
+    buttons.find.hidden = !!outage || !wide || (!!available&&!flying) || !onAdvance;
     const jumpLabel = flying ? 'Jump to arrival' : 'Next scene';
     label(buttons.find,jumpLabel);
     buttons.find.title=jumpLabel;
@@ -209,19 +210,17 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
     root.classList.toggle('is-waiting', !frame);
     root.classList.toggle('is-playing', !!playing);
     empty.hidden = !!frame;
-    buttons.advance.hidden = !!available || !onAdvance;
-    label(find('.cam-empty p'), buttons.advance.hidden ? 'Playback will continue here when a scene opens.' : 'Skip ahead or choose another camera.');
-    const outage=state.interruption;
+    buttons.advance.hidden = !!outage || !!available || !onAdvance;
+    buttons.switch.hidden = !outage || !onSource;
     root.dataset.effect=outage?.art||'';
     label(find('.cam-empty h2'),outage?.title||'No subjects in view');
     if(outage){
       const remaining=countdownText(outage.end-t);
       label(find('.cam-empty p'),outage.untilClose?outage.detail:
         outage.detail+'  ·  Returns '+clockText(outage.end)+'Z  ·  '+remaining+' left');
+    }else{
+      label(find('.cam-empty p'), buttons.advance.hidden ? 'Playback will continue here when a scene opens.' : 'Skip ahead or choose another camera.');
     }
-    const advanceText=outage?.untilClose?'Switch cameras':outage?'Skip interruption':'Next scene';
-    label(buttons.advance,advanceText);
-    buttons.advance.setAttribute('aria-label',advanceText);
     label(find('.cam-clock small'), playing ? 'Live' : 'Paused');
     label(find('.cam-clock time'), clockText(t)+' UTC');
     label(find('.cam-time span'), rate+'×');
@@ -266,7 +265,7 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
     onShutter(canvas, {zoom,x,y});
   }
   const actions = {
-    exit:onExit, assign:onAssign, source:onSource, mode:onMode, advance:onAdvance, find:onAdvance, earth:()=>onEarth(), shutter,
+    exit:onExit, assign:onAssign, source:onSource, switch:onSource, mode:onMode, advance:onAdvance, find:onAdvance, earth:()=>onEarth(), shutter,
     prev:()=>onCycle(-1), next:()=>onCycle(1),
     toggle:()=>onTime('toggle'), slower:()=>onTime('slower'), faster:()=>onTime('faster'),
     reset:()=>compose(1,0,0),
@@ -279,7 +278,7 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
   };
   root.addEventListener('click', event => {
     const b = event.target.closest('button');
-    if (!b || b.disabled) return;
+    if (!b || b.hidden || b.disabled) return;
     if (event.detail) root.focus({preventScroll:true});
     actions[b.dataset.action]();
   });

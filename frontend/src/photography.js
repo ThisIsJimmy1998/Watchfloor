@@ -1,7 +1,7 @@
 import {cameraName, droneClass, isCamera, isSatellite} from './camera-roster.js';
 import {flightStatus} from './autopilot.js';
 import {playerId} from './player-id.js';
-import {interruptionAt} from './interruptions.js';
+import {interruptionAt, nextInterruptionTime} from './interruptions.js';
 import {mountCamera} from './camera-console.js';
 import {createStudio} from './capture.js';
 import {passWindow,skyPassAt} from './sky-pass.js';
@@ -120,14 +120,24 @@ export function startCamera(shell,world,clock,source,{preferred,filter,initialFr
     // Advance the game to the next occupied scene without exposing future
     // contact identities, itineraries, or an upcoming scene timetable.
     let t=clock.t;
-    const stop=interruptionAt(world,source.id,t);
-    if(shownOutage&&shownOutage.id!==stop?.id){update(performance.now(),true);return;}
-    if(stop?.untilClose){onSource();return;}
-    if(stop){clock.seek(stop.end);update(performance.now(),true);return;}
+    // A queued click may straddle a frame change. Never seek out of a
+    // feed loss, or let a scene/arrival jump cross one between samples.
+    if(shownOutage || interruptionAt(world,source.id,t)){
+      update(performance.now(),true);
+      return;
+    }
+    const cutoff=nextInterruptionTime(world,source.id,t);
+    function stopAtInterruption(destination){
+      if(destination<cutoff)return false;
+      clock.seek(cutoff);clock.setRate(1);
+      update(performance.now(),true);
+      return true;
+    }
     let trip=flightAt(t);
     // A replay may contain several retasks before the first scheduled
     // arrival. Seek once, only after the route actually reaches a stop.
     while(trip && !trip.arrived && trip.eta>t && trip.eta<=world.duration){
+      if(stopAtInterruption(trip.eta))return;
       t=trip.eta;
       trip=flightAt(t);
       if(trip?.arrived){
@@ -140,6 +150,7 @@ export function startCamera(shell,world,clock,source,{preferred,filter,initialFr
     }
     while(t<world.duration){
       t=Math.min(world.duration,t+20);
+      if(stopAtInterruption(t))return;
       if(visibilityAt(world,t,source.id).size){
         overview=false;clock.seek(t);clock.setRate(1);
         update(performance.now(),true);

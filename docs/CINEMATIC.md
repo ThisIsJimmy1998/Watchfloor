@@ -71,9 +71,10 @@ If Red chooses a flyby, two marks approach on the map. Choose **Watch
 approach**, **Follow live** or **Open live camera** during the countdown.
 The three views share one clock. At 1×, the pair crosses the picture
 briefly before it cuts out. Turning off **Show live flybys** hides the artwork.
-A feed can also wash out or break up. Use **Skip interruption**
-to advance to recovery, or choose another camera. A camera can stay offline
-for the remainder of the watch. Earlier pictures remain available.
+A feed can also wash out or break up. **Next scene** and **Jump to arrival**
+stop when the feed goes offline. Let the clock run until the feed returns
+or choose **Switch cameras**. A camera can stay offline for the remainder
+of the watch. Earlier pictures remain available.
 
 ### Explore the watch
 

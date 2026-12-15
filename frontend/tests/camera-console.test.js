@@ -224,3 +224,32 @@ test('on-station and missing-subject messages clear the previous identity and pr
   assert.equal(ui.get('.cam-subject strong').textContent,'No subject');
   ui.dispose();
 });
+
+test('lost feeds offer camera switching without an advance action, then restore navigation',context=>{
+  const actions=[];
+  const ui=camera(context,undefined,{
+    onAdvance:()=>actions.push('advance'),onSource:()=>actions.push('switch')
+  });
+  ui.update({frame:{},overview:true,available:0,earthZoom:1});
+  assert.equal(ui.get('find').hidden,false);
+  for(const untilClose of [false,true]){
+    ui.update({frame:null,t:100,interruption:{title:'Offline',detail:'No feed.',end:160,untilClose}});
+    assert.equal(ui.get('find').hidden,true);
+    assert.equal(ui.get('advance').hidden,true);
+    assert.equal(ui.get('switch').hidden,false);
+    const detail=ui.get('.cam-empty p').textContent;
+    assert.doesNotMatch(detail,/skip|jump/i);
+    if(untilClose)assert.doesNotMatch(detail,/Returns/);
+    else assert.match(detail,/01:00 left/);
+    ui.click('advance');
+    ui.click('find');
+    ui.click('switch');
+  }
+  assert.deepEqual(actions,['switch','switch']);
+  ui.update({overview:false,interruption:undefined});
+  assert.equal(ui.get('switch').hidden,true);
+  assert.equal(ui.get('advance').hidden,false);
+  ui.click('advance');
+  assert.deepEqual(actions,['switch','switch','advance']);
+  ui.dispose();
+});

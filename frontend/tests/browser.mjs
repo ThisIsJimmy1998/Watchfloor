@@ -281,7 +281,16 @@ try {
   await button('Open camera').click();
   await button('Pause (P)').click();
   await expect(source).toContainText(survey.name);
-  if (await button('Skip interruption').isVisible()) await button('Skip interruption').click();
+  await expect(button('Skip interruption')).toHaveCount(0);
+  if (await button('Switch cameras').isVisible()) {
+    await expect(button('Next scene')).toBeHidden();
+    await expect(button('Jump to arrival')).toBeHidden();
+    await page.evaluate(()=>window.CA.test.setRate(120));
+    await button('Play (P)').click();
+    await expect(button('Switch cameras')).toBeHidden({timeout:30000});
+    await button('Pause (P)').click();
+    await page.evaluate(()=>window.CA.test.setRate(1));
+  }
   await expect(source).toContainText('EO');
   const requirement=camera.locator('.cam-requirement');
   await expect(requirement).toHaveText('EO color · Min. 28% quality');

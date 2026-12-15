@@ -151,8 +151,8 @@
 .wf-camera .cam-empty>svg {width:52px; height:52px; stroke-width:.75; color:var(--accent)}
 .wf-camera .cam-empty h2 {font-size:clamp(24px,3cqw,48px); letter-spacing:-.035em; font-weight:400; margin:18px 0 8px}
 .wf-camera .cam-empty p {margin:0; color:#c0d9df}
-.wf-camera [data-action=advance] {background:var(--accent); color:#07212a; padding:0 20px; font-weight:600; margin-top:24px}
-.wf-camera [data-action=advance]:enabled:hover {background:#ecfffd; color:#07191e}
+.wf-camera .cam-empty>button {background:var(--accent); color:#07212a; padding:0 20px; font-weight:600; margin-top:24px}
+.wf-camera .cam-empty>button:enabled:hover {background:#ecfffd; color:#07191e}
 @container finder (max-width:860px) {
   .wf-camera .cam-bar {padding-right:0}
   .wf-camera .cam-clock {position:static; margin-left:auto}

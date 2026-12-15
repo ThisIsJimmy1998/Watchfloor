@@ -170,8 +170,9 @@ Base routes and White Cell events still come from the scenario. No model key is 
   and air-traffic clearance are not operational models. Weather is seeded synthetic
   exercise data, not a forecast.
 - **Camera effects.** EO and SAR are stylized visual filters. Weather, framing
-  and zoom affect the game's clarity score. Camera outages come from Red’s moves or White Cell events. The viewfinder shows when the feed returns. Choose
-  **Skip interruption** to jump to that time or switch cameras.
+  and zoom affect the game's clarity score. During a camera outage, wait for
+  the countdown to finish or choose **Switch cameras**. The feed returns
+  automatically if service resumes during the watch.
 - **Different workflows remain explicit.** Continuous mode does not yet reproduce
   the legacy trainer's scored outbrief, report-writing gates, communications model
   or live Blue advisor. Those remain available in the turn trainer.

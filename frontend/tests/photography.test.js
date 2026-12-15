@@ -178,3 +178,57 @@ test('only rostered cameras can enter the game, take photos and earn credit in a
   assert.match(albumHTML(world,time),/Container ship/);
   assert.deepEqual(photoEvidence(world,time-1),[]);
 });
+
+test('arrival stops at feed loss and stale advance actions cannot seek through it',t=>{
+  const source={id:'cam',roster:flightRoster[0],kind:'aircraft',side:'blue',sensor:'EO',route:[{t:0,lat:0,lon:0}]};
+  const raw={id:'interrupted-arrival',meta:{fictional:true},duration:2400,assets:[source],
+    pirs:[{id:'bay',issued:0,deadline:2400,lat:0,lon:4}],
+    redMoves:[{asset:'cam',t:120,end:240,art:'breakup'},{asset:'cam',t:900,end:2400,art:'loss'}]};
+  assert.ok(assignDrone(raw,'cam','bay',0));
+  const world=flightWorld(raw),clock=makeClock(world.duration),shell={};
+  const camera=startCamera(shell,world,clock,world.assets[0],{renderEarth:()=>({})});
+  t.after(()=>camera.dispose());
+  const advance=shell.controls.onAdvance;
+  advance();
+  assert.equal(clock.t,120);
+  assert.equal(shell.state.frame,null);
+  assert.equal(shell.state.interruption.end,240);
+  clock.setRate(30);
+  advance();
+  assert.equal(clock.t,120);
+  assert.equal(clock.rate,30);
+  assert.equal(clock.playing,false);
+  clock.play();clock.tick(0);clock.tick(4000);
+  camera.update(4000,true);
+  assert.equal(clock.t,240);
+  assert.equal(shell.state.interruption,undefined);
+  assert.ok(shell.state.frame);
+  advance();
+  assert.equal(clock.t,600);
+  clock.seek(910);
+  advance();
+  assert.equal(clock.t,910);
+  assert.equal(shell.state.interruption.untilClose,true);
+  advance();
+  assert.equal(clock.t,910);
+});
+
+test('next scene cannot cross a short scheduled interruption between 20-second samples',t=>{
+  const source={id:'LEGION-4',kind:'satellite',side:'blue',sensor:'EO',route:[{t:0,lat:0,lon:0}]};
+  const world={id:'interrupted-scene',meta:{fictional:true},duration:1200,assets:[],satellites:[source],
+    events:[{kind:'white_inject',id:'pause',t:23,end:28,effects:[
+      {type:'availability',operation:'set',target:{asset:source.id},value:false}
+    ]}]};
+  const clock=makeClock(world.duration),shell={};
+  const camera=startCamera(shell,world,clock,source,{renderEarth:()=>({})});
+  t.after(()=>camera.dispose());
+  shell.controls.onAdvance();
+  assert.equal(clock.t,23);
+  assert.equal(shell.state.interruption.id,'pause');
+  shell.controls.onAdvance();
+  assert.equal(clock.t,23);
+  clock.seek(28);
+  camera.update(0,true);
+  assert.equal(shell.state.interruption,undefined);
+  assert.ok(shell.state.frame);
+});

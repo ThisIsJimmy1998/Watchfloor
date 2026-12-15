@@ -35,8 +35,8 @@ The separate turn trainer remains available at `?mode=trainer`.
   **Compare** lets you choose an earlier picture and drag a divider across
   both frames. EO and SAR are stylized visual filters.
 - Red responds to the player's actions. Check **OPFOR** for ongoing
-  interruptions, return times and recent events. **Skip interruption** jumps to the displayed
-  return time. Switch feeds if the current camera is offline for the day.
+  interruptions, return times and recent events. Wait for the feed to return or
+  choose **Switch cameras** to keep working on another feed.
 - Open **Photo roll** to browse your ten most recent pictures.
   Select a thumbnail to see the full frame and choose **Save JPEG** to keep
   the original. Check the photo album in **Review** for progress on four goals.

@@ -15,7 +15,7 @@ export function disruptions(world){
     const id='OPFOR-'+asset+'-'+t, untilClose=end>=world.duration;
     const title=art==='glare'?'Image washed out':art==='breakup'?'Signal interrupted':'Flyby · Feed lost';
     const detail=untilClose?'This camera is offline for the rest of the watch. Earlier photos are safe.':
-      'This camera is temporarily unavailable. Switch cameras or jump ahead to recovery.';
+      'This camera is temporarily unavailable. Wait for the feed to return or switch cameras.';
     events.push({id,side:'white',kind:'camera_pause',asset,start,t,end,art,setting,untilClose,
       title:name+' · '+title,detail,severity:'warning'});
     if(!untilClose)events.push({id:id+'-back',side:'white',kind:'camera_restored',asset,t:end,
@@ -53,6 +53,9 @@ function active(row,t){
 }
 export function interruptionAt(world,id,t){
   return cameraPauses(world).find(row=>row.asset===id&&active(row,t));
+}
+export function nextInterruptionTime(world,id,t){
+  return cameraPauses(world).find(row=>row.asset===id && row.t>t)?.t ?? Infinity;
 }
 export function gameEvents(world,publicEvents){
   return [...publicEvents,...disruptions(world)].sort((a,b)=>a.t-b.t);
