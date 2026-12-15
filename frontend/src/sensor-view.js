@@ -5,7 +5,7 @@
 // cloud are in the picture, not in a dice roll.
 import * as THREE from 'three';
 import {buildTargetScene} from './target-scenes.js';
-import {setMode} from './target-models.js';
+import {setMode, setLook} from './target-models.js';
 import {sunLocal} from './geo.js';
 import {isRadar} from './sensors.js';
 
@@ -182,9 +182,26 @@ export function createSensorView(world) {
     sun.position.copy(dir).multiplyScalar(extent * 3); sun.target.position.set(0, 0, 0);
     sun.intensity = intensity; sun.castShadow = shadows;
     sky.intensity = ambient; sky.color.setHex(look.mode === 'EO' ? 0xcfe4ff : 0xffffff); sky.groundColor.setHex(look.mode === 'EO' ? 0x39525c : 0x888888);
-    const cam = sun.shadow.camera, half = extent * .62;
-    if (cam.right !== half) { Object.assign(cam, {left: -half, right: half, top: half, bottom: -half, near: extent * .5, far: extent * 6}); cam.updateProjectionMatrix(); }
     return dir;
+  }
+  // Fit the shadow map to the ground the crop shows, so a shadow is as sharp as the picture: the whole site
+  // in 2048 texels is 0.7 m a texel at best, coarser than a wing, and a depth bias scaled to the whole site
+  // swallows the shadow of anything lower than a few metres.
+  const corner = new THREE.Vector3(), reach = new THREE.Vector3();
+  function fitShadow(extent, dir) {
+    let cx = 0, cz = 0, n = 0, radius = 0; const pts = [];
+    for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]]) {
+      corner.set(u, v, -1).unproject(camera); reach.set(u, v, 1).unproject(camera);
+      const k = corner.y / (corner.y - reach.y);
+      if (!(k > 0 && k < 1)) continue;                                  // a look above the horizon: no ground there
+      const x = corner.x + (reach.x - corner.x) * k, z = corner.z + (reach.z - corner.z) * k; pts.push([x, z]); cx += x; cz += z; n++;
+    }
+    if (n < 5) { cx = cz = 0; radius = extent * .62; } else { cx /= n; cz /= n; for (const [x, z] of pts) radius = Math.max(radius, Math.hypot(x - cx, z - cz)); }
+    radius = Math.min(extent * .62, radius + 60 / Math.max(.2, dir.y));  // room for what stands tall just outside the frame to cast in
+    const d = extent * 3, cam = sun.shadow.camera, texel = 2 * radius / sun.shadow.mapSize.x;
+    sun.position.set(cx, 0, cz).addScaledVector(dir, d); sun.target.position.set(cx, 0, cz); sun.target.updateMatrixWorld();
+    Object.assign(cam, {left: -radius, right: radius, top: radius, bottom: -radius, near: d - radius * 1.5 - 200, far: d + radius * 1.5 + 200}); cam.updateProjectionMatrix();
+    sun.shadow.bias = -Math.max(.05, texel * 1.5) / (cam.far - cam.near); sun.shadow.normalBias = Math.min(.6, texel * 2);
   }
   function weather(pir, look, t, dir) {
     const cover = isRadar(look.mode) ? 0 : look.cloud ?? 0, d = drift(pir, t), size = current.extent * 14;
@@ -208,6 +225,8 @@ export function createSensorView(world) {
     const width = Math.max(64, Math.round(crop.width)), height = Math.max(64, Math.round(crop.height));
     const scn = target(pir, look.ccd);
     setMode(look.mode === 'ISAR' ? 'SAR' : look.mode);
+    // the water works out its own glint: tell it where the collector really is, which the plan camera does not show
+    setLook(look.azimuth, look.orbital ? Math.max(20, look.elevation) : Math.max(4, look.elevation), (look.slantKm ?? (look.orbital ? 600 : 12 / Math.sin(Math.max(4, look.elevation) * RAD))) * 1000);
     scn.animate(t);
     place(camera, scn.extent, look);
     const dir = light(pir, look, t);
@@ -220,6 +239,7 @@ export function createSensorView(world) {
     const rw = Math.max(48, Math.round(width / k)), rh = Math.max(36, Math.round(height / k));
     renderer.setPixelRatio(1); renderer.setSize(rw, rh, false);
     setCrop(camera, {...crop, width, height});
+    fitShadow(scn.extent, dir);
     renderer.render(scene, camera);
     setCrop(camera, null);
     out ??= document.createElement('canvas');
