@@ -55,6 +55,22 @@ export function workshop({box,face,rod,shade,lamps,glow},x,z,w,d,h,wall,roof,mar
   glow(x+w*.316,front+.115,w*.224,.403,.23);
   rod(iron,[x-w*.34,y,z-d*.24],[x-w*.34,peak+.18,z-d*.24],.052);
   rod(zinc,[x-w*.34,peak+.16,z-d*.24],[x-w*.34,peak+.2,z-d*.24],.078);
+  // Guard posts at the roller door, a lamp over it and a kerb to drive over.
+  for(const s of both){
+    const u=x-w*.11+s*w*.3;
+    rod(ochre,[u,apron,front+.11],[u,apron+.13,front+.11],.02,.02,6);
+    rod(iron,[u,apron+.07,front+.11],[u,apron+.1,front+.11],.021,.021,6);
+  }
+  box(0x8d8b80,x-w*.11,apron+.008,front+.07,w*.53,.016,.14);
+  lamps.box(0xffcd82,x-w*.11,apron+h*.78,front+.04,.1,.02,.03);
+  // Condenser on the east gable with its pipes run up to the eaves, and a
+  // rainwater pipe at each back corner.
+  const east=x+w/2;
+  box(iron,east+.07,apron+.03,z-d*.22,.12,.02,.2);
+  box(0x7d8a88,east+.07,apron+.13,z-d*.22,.11,.18,.22);
+  rod(0x1c2b2f,[east+.126,apron+.13,z-d*.22],[east+.128,apron+.13,z-d*.22],.07,.07,10);
+  for(const v of [-.03,.03])rod(zinc,[east+.012,apron+.2,z-d*.22+v],[east+.012,y-.04,z-d*.22+v],.008,.008,4);
+  for(const s of both)rod(zinc,[x+s*w/2,apron,z-d/2-.02],[x+s*w/2,y,z-d/2-.02],.02,.02,6);
 }
 
 // The repair hall has low-pitch folded steel sheets, alternating translucent
@@ -107,6 +123,24 @@ export function fabricationHall({box,rod,shade,lamps,face,glow,strip},x,z,w,h,ba
     rod(zinc,[end,apron,front+.04],[end,eaves,front+.04],.028);
   }
   box(zinc,x,eaves+.208,z,w+.143,.046,.105);
+  for(let i=1;i<bays;i++)rod(zinc,[x-w/2+i*span,apron,front+.045],[x-w/2+i*span,eaves-.33,front+.045],.02,.02,6);
+  // West gable: a side door under a lamp and a caged ladder to the eaves.
+  const west=x-w/2, climb=z-.2;
+  box(iron,west-.006,apron+.22,z-.55,.012,.44,.24);
+  box(0x984936,west-.012,apron+.21,z-.55,.012,.4,.2);
+  box(iron,west-.05,apron+.46,z-.55,.1,.014,.26);
+  lamps.box(0xffd18a,west-.03,apron+.445,z-.55,.03,.014,.1);
+  glow(west-.16,z-.55,.3,.3,.2,apron+.024);
+  for(const s of both){
+    box(iron,west-.03,apron+(h+.12)/2,climb+s*.06,.012,h+.12,.012);
+    box(iron,west-.1,apron+.3+(h-.3)/2,climb+s*.075,.008,h-.3,.008);
+  }
+  for(let k=0;.06+k*.09<h-.03;k++)box(zinc,west-.03,apron+.06+k*.09,climb,.01,.01,.12);
+  for(let k=0;k<Math.floor((h-.3)/.2)+1;k++){
+    const rung=apron+.3+k*.2;
+    box(iron,west-.1,rung,climb,.008,.012,.158);
+    for(const s of both)box(iron,west-.065,rung,climb+s*.075,.07,.012,.008);
+  }
   for(let j=0;j<bays;j++){
     const u=x-w/2+span*(j+.5), height=h-.358;
     // Recessed, ribbed shutters with edge guides, head boxes and kick plates.
@@ -181,6 +215,9 @@ export function freightDepot({shade,box,lamps,strip,glow,face},x,z,w,d,h) {
     lamps.box(0xe6b67d,u,1.124,front+.278,.286,.021,.046);
     strip(0x958d78,u,.236,front+.272,bay*.829,.53);
     glow(u,front+.339,bay*.55,.514,.241,.24);
+    for(const s of both)box(rubber,u+s*bay*.3,.34,front+.06,.07,.16,.05);
+    box(iron,u,top+.21,z+d*.2,.2,.07,.16);
+    box(zinc,u,top+.255,z+d*.2,.24,.02,.2);
   }
 }
 
@@ -318,6 +355,23 @@ export function travellingGantry(ctx,x) {
     }
     lamps.box(0xffdd99,x,2.845,s*1.753,.124,.044,.079);
   }
+  // Travel motors on the trucks, the supply cable's reel on the cab leg, a
+  // wind gauge on the bridge and the trolleys' cable festooned under a girder.
+  for(const s of both)for(const t of both){
+    box(oxide,x+t*.439,.5,s*1.465+s*.15,.16,.11,.09);
+    rod(iron,[x+t*.439,.5,s*1.465+s*.195],[x+t*.439,.5,s*1.465+s*.24],.04,.04,8);
+  }
+  rod(iron,[x+.56,.8,-1.57],[x+.56,.8,-1.36],.13,.13,12);
+  rod(rubber,[x+.56,.8,-1.55],[x+.56,.8,-1.38],.1,.1,12);
+  for(const v of [-1.58,-1.35])rod(sun,[x+.56,.8,v],[x+.56,.8,v+.01],.15,.15,12);
+  box(oxide,x+.5,.72,-1.465,.06,.3,.06);
+  rod(zinc,[x-.185,3.23,1.5],[x-.185,3.56,1.5],.01,.007,5);
+  box(zinc,x-.185,3.54,1.5,.12,.008,.008);
+  box(zinc,x-.185,3.54,1.5,.008,.008,.12);
+  for(let j=-6;j<=6;j++){
+    box(rubber,x+.1,2.84,j*.26,.012,.05,.02);
+    if(j<6)rod(rubber,[x+.1,2.82,j*.26],[x+.1,2.82,j*.26+.26],.006,.006,4);
+  }
   // Glazed driver's cab with an overhanging hood, sill and access ladder.
   const cab=x+.352;
   box(orange,cab,2.557,-1.09,.343,.146,.421);
@@ -384,6 +438,17 @@ export function utilityStation({box,rod,shade,lamps,strip},x,z,units) {
     rod(ochre,[a,.327,z+.328],[a,.601,z+.328],.036,.033);
     rod(iron,[a,.491,z+.328],[a,.548,z+.328],.037);
   }
+  // Flow and return headers behind the cabinets, flanged between units,
+  // with a hand valve at one end.
+  const run=width/2-.07;
+  for(const [y,lagging] of [[.47,0xaab4b0],[.58,0x8fa0a6]]){
+    rod(lagging,[x-run,y,z-.338],[x+run,y,z-.338],.028,.028,8);
+    for(let i=0;i<=units;i++){
+      const u=x+(i-units/2)*.48*(run/(units*.24));
+      rod(iron,[u-.008,y,z-.338],[u+.008,y,z-.338],.038,.038,8);
+    }
+    rod(0xa8402a,[x+run-.06,y+.03,z-.338],[x+run-.06,y+.05,z-.338],.03,.03,8);
+  }
 }
 
 // Riveted municipal standpipe with a segmented skirt and raised walkway.
@@ -427,6 +492,9 @@ export function yardLamp({box,rod,shade,lamps,glow},x,z,direction=1) {
   rod(0x888678,[x,.235,z],[x,.393,z],.087,.073);
   rod(0x67797b,[x,.39,z],[x,1.892,z],.031,.02);
   rod(zinc,[x,1.845,z],[x,1.994,v],.018);
+  rod(zinc,[x,1.6,z],[x,1.93,z+direction*.2],.009,.009,4);
+  box(0x7d8a88,x,.72,z-direction*.045,.07,.13,.04);
+  box(iron,x,.33,z,.2,.016,.2);
   box(iron,x,1.994,v,.226,.059,.285,-direction*.168);
   lamps.box(0xffdf98,x,1.961,v,.189,.023,.244,-direction*.168);
   glow(x,v+direction*.243,.818,.742,.26,.247);
