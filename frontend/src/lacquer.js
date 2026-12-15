@@ -16,7 +16,7 @@ const helpers = /* glsl */ `
   }
 `;
 
-const finish = /* glsl */ `
+const finish = joints => /* glsl */ `
   {
     vec3 p = lacquerPosition;
     vec3 dx = dFdx(p), dy = dFdy(p);
@@ -45,13 +45,13 @@ const finish = /* glsl */ `
     vec2 fade = 1. - smoothstep(vec2(.002), vec2(.016), width);
     vec2 cut = fade * (1. - smoothstep(.001 - aa, .002 + aa, abs(dist)));
     vec2 lip = fade * (1. - smoothstep(.0006 - aa, .0016 + aa, abs(dist - .0034)));
-    float seam = max(cut.x, cut.y);
-    float rim = max(lip.x, lip.y);
+    float seam = ${joints} * max(cut.x, cut.y);
+    float rim = ${joints} * max(lip.x, lip.y);
 
     // Rows of pinpoints with a worn crescent on the edge of each impression.
     float along = (fract(tile.y * 8.) - .5) * pitch.y * .125;
     vec2 offset = vec2(dist.x - .009, along);
-    float resolve = 1. - smoothstep(.0018, .008, pixel);
+    float resolve = ${joints} * (1. - smoothstep(.0018, .008, pixel));
     float core = resolve * (1. - smoothstep(.0014 - .5 * pixel, .0025 + .5 * pixel, length(offset)));
     float crescent = resolve * (1. - smoothstep(.002 - .5 * pixel, .003 + .5 * pixel,
                                                 length(offset - vec2(.001,.0012)))) * (1. - core);
@@ -67,14 +67,17 @@ const finish = /* glsl */ `
   }
 `;
 
-export function applyLacquer(material) {
+// `joints` scales the tiled seams and fastener rows. An airframe that draws
+// its own panel lines passes 0 and keeps only the sprayed finish.
+export function applyLacquer(material, {joints = 1} = {}) {
+  const strength = Number(joints).toFixed(3);
   material.onBeforeCompile = shader => {
     shader.vertexShader = varying + shader.vertexShader.replace(
       '#include <begin_vertex>', '#include <begin_vertex>\n  lacquerPosition = position;');
     shader.fragmentShader = varying + helpers + shader.fragmentShader.replace(
-      '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + finish);
+      '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + finish(strength));
   };
-  material.customProgramCacheKey = () => 'lacquer-v1';
+  material.customProgramCacheKey = () => 'lacquer-v1-' + strength;
   material.needsUpdate = true;
   return material;
 }

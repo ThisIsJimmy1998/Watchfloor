@@ -725,20 +725,21 @@ function aircraft(body, trim, accent) {
     wing(0xc2cdd2,[[.11,.615],[2.24,-.57],[2.24,-.76],[.84,-.428],[.12,-.45]],-.028,.052);
     wing(ALLOY,[[.115,.422],[.68,.13],[.75,-.349],[.15,-.407]],-.014,.012);
     wing(WHITE,[[.09,-1.137],[.856,-1.736],[.88,-1.89],[.08,-1.72]],.123,.031);
-    box(accent,s*2.257,.052,-.672,.029,.244,.185,-.36,0,-s*.245);
-    ball(s<0 ? 0x42fdbd : 0xff361b,s*2.286,.168,-.634,.029,.024,.028);
+    box(accent,s*2.257,.04,-.672,.016,.2,.15,-.36,0,-s*.245);
+    // Local +Z is the nose, so port is +X: red to port, green to starboard.
+    ball(s<0 ? 0x42fdbd : 0xff361b,s*2.27,.136,-.64,.02,.017,.022);
     box(WHITE,s*.814,-.129,.149,.075,.19,.504);
-    cylinder(accent,s*.814,-.245,.261,.145,.501,.145,halfPi);
-    cylinder(ALLOY,s*.814,-.245,.522,.149,.043,.149,halfPi);
-    cylinder(BLACK,s*.814,-.245,.547,.123,.018,.123,halfPi);
-    ball(ALLOY,s*.814,-.245,.56,.043,.043,.058);
-    cylinder(BLACK,s*.814,-.245,-.054,.101,.14,.101,halfPi);
+    cylinder(accent,s*.814,-.232,.261,.128,.501,.128,halfPi);
+    cylinder(ALLOY,s*.814,-.232,.522,.132,.043,.132,halfPi);
+    cylinder(BLACK,s*.814,-.232,.547,.109,.018,.109,halfPi);
+    ball(ALLOY,s*.814,-.232,.56,.04,.04,.058);
+    cylinder(BLACK,s*.814,-.232,-.054,.088,.14,.088,halfPi);
     // Fan vanes, nacelle trim and flap-track fairings.
     for(let j=0;j<12;j++) {
       const a = j*Math.PI/6;
-      box(0x5b686e,s*.814+.079*Math.cos(a),-.245+.079*Math.sin(a),.558,.079,.009,.006,0,0,a+.24);
+      box(0x5b686e,s*.814+.068*Math.cos(a),-.232+.068*Math.sin(a),.558,.07,.008,.006,0,0,a+.24);
     }
-    cylinder(ALLOY,s*.814,-.245,.035,.146,.016,.146,halfPi);
+    cylinder(ALLOY,s*.814,-.232,.035,.129,.016,.129,halfPi);
     for (const x of [.59,1.04,1.53]) {
       const rear = -.45+.03*x-.267*Math.max(0,x-.84);
       ball(0x88999f,s*x,-.082,rear+.038,.026,.035,.151);
@@ -748,7 +749,11 @@ function aircraft(body, trim, accent) {
     box(0x53666e,s*.722,-.005,-.104,.01,.004,.361,0,-s*.116);
     box(WHITE,s*.031,.48,-1.56,.005,.06,.347,-.255);
     box(WHITE,s*.031,.405,-1.56,.005,.018,.347,-.255);
-    trim.ball(GLASS,s*.093,.092,1.599,.102,.051,.092);
+    // Three flight-deck panes on each side, wrapped round the nose.
+    for (const [angle,width] of [[.42,.082],[.84,.078],[1.2,.06]]) {
+      trim.box(GLASS,s*.198*Math.sin(angle),-.014+.198*Math.cos(angle),1.565,width,.012,.07,.2,0,-s*angle);
+      box(0x687981,s*.2*Math.sin(angle+.21),-.014+.2*Math.cos(angle+.21),1.565,.008,.012,.074,.2,0,-s*(angle+.21));
+    }
     box(accent,s*.232,-.037,.169,.01,.044,2.046);
     for(let j=0;j<21;j++) trim.box(GLASS,s*.228,.048,-.82+j*.098,.014,.059,.041);
     for(const z of [-.941,1.282]) {

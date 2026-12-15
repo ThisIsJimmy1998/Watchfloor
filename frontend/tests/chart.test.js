@@ -14,6 +14,19 @@ test('chart aircraft share the hangar palettes and distinct silhouettes', () => 
   assert.equal(aircraftIcon({},28),glyphs[0]);
 });
 
+test('chart silhouettes keep the long span of each named aircraft', () => {
+  const ratio=id=>{
+    const outline=aircraftIcon({roster:{id}},28).match(/<path d="([^"]+)"/)[1];
+    const values=outline.match(/-?(?:\d*\.)?\d+/g).map(Number);
+    const xs=values.filter((_,i)=>i%2===0), ys=values.filter((_,i)=>i%2===1);
+    return (Math.max(...xs)-Math.min(...xs))/(Math.max(...ys)-Math.min(...ys));
+  };
+  // Reaper 20 m by 11 m; Triton and Global Hawk 39.9 m by 14.5 m, a little
+  // stubbier on the chart so the tail still reads.
+  assert.ok(Math.abs(ratio('MQ9-01')-20/11)<.1);
+  for(const id of ['MQ4C-01','RQ4-01'])assert.ok(ratio(id)>2.3 && ratio(id)<2.75);
+});
+
 test('chart artwork keeps a constant dark rim and room for it at minimum zoom', () => {
   for (const id of ['MQ9-01','MQ4C-01','RQ4-01']) {
     const asset={roster:{id}};
