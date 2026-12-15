@@ -115,11 +115,19 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
 
   const pointers = new Map();
   const touch = window.matchMedia('(pointer:coarse)').matches;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let state = {frame:null, t:0, weather:0, available:0, playing:false, rate:1, shots};
   let zoom = 1, x = 0, y = 0, disposed = false;
+  let pendingPaint = null;
   const zoomLevel = () => state.overview ? state.earthZoom : zoom;
+  function cancelPaint() {
+    if (pendingPaint === null) return;
+    window.cancelAnimationFrame(pendingPaint);
+    pendingPaint = null;
+  }
   function paint() {
-    if (!state.frame) return;
+    cancelPaint();
+    if (disposed || !state.frame) return;
     const {frame, t, conditions, seed, overview} = state;
     const crop = overview ? {zoom:1, x:0, y:0} : {zoom, x, y};
     // Keep clouds on the sphere at planetary scale, off the black sky.
@@ -247,21 +255,31 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
   // Coordinates are screen fractions relative to the centre of the preview.
   function compose(z, dx, dy) {
     if(state.overview){onEarth(z);return;}
+    const previousZoom = zoom, previousX = x, previousY = y;
     zoom = Number.isFinite(z) ? clamp(z, 1, 6) : 1;
     const limit = Math.min(.42, (zoom-1)/2);
     x = Number.isFinite(dx) ? clamp(dx, -limit, limit) : 0;
     y = Number.isFinite(dy) ? clamp(dy, -limit, limit) : 0;
     controls();
-    paint();
+    if (zoom === previousZoom && x === previousX && y === previousY) return;
+    // Drag and wheel events can arrive faster than the display refreshes.
+    // Keep each gesture's new framing, but render the 3D crop only once.
+    if (typeof state.frame !== 'function') paint();
+    else if (pendingPaint === null) pendingPaint = window.requestAnimationFrame(() => {
+      pendingPaint = null;
+      paint();
+    });
   }
   function magnify(z, anchorX=0, anchorY=0) {
     if(state.overview){onEarth(z);return;}
     const ratio = clamp(z,1,6)/zoom;
+    if (ratio === 1) return;
     compose(z, anchorX+(x-anchorX)*ratio, anchorY+(y-anchorY)*ratio);
   }
   function shutter() {
     if (buttons.shutter.disabled) return;
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (pendingPaint !== null) paint();
+    if (!reducedMotion.matches) {
       find('.cam-flash').animate([{opacity:.65},{opacity:0}], {duration:220});
     }
     onShutter(canvas, {zoom,x,y});
@@ -358,6 +376,7 @@ export function mountCamera(container, {source, sourceAsset, mode, shots = 0, in
   function dispose() {
     if (disposed) return;
     disposed = true;
+    cancelPaint();
     observer.disconnect();
     window.removeEventListener('keydown', key, true);
     pointers.clear();

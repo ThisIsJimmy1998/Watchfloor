@@ -105,7 +105,14 @@ Choose **File report** on a requirement or use **Review → Reports**.
 Choose Send, Qualify or Withhold. Cite the photographs you used, choose
 confidence, and describe both your judgment and the limits of the evidence.
 You can revise a report. The previous versions and original citations remain
-in the watch record. Rewinding hides later versions.
+in the watch record. Rewinding hides later versions. Each subject keeps an
+independent unfiled draft in this browser when storage is available.
+**Discard draft** restores the most recent filing. Only filed reports
+contribute to the score or appear in downloads.
+
+**Review → Timeline** groups decisions, answers, matches and losses by
+six-hour shift. **Download outbrief** saves a compact printable summary.
+Both downloads use the watch time at the moment you choose to save.
 
 **Review** shows a 100-point game score based on the v2.2.4 categories.
 Analysis is worth 60 points for accuracy, uncertainty, sourcing, limits and

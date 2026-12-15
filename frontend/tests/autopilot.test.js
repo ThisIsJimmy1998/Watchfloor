@@ -1,9 +1,11 @@
 import {flightRoster} from './fixtures/cameras.js';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {assignDrone, cameraFlights, flightStatus, flightWorld, isParked, isReturning, stopsFor} from '../src/autopilot.js';
 import {visibilityAt} from '../src/visibility.js';
-import {positionAt} from '../src/timeline.js';
+import {adjustPlayback, makeClock, playbackStatus, positionAt, returnToLatest} from '../src/timeline.js';
 
 function game(id) {
   const route = [0, 1, 2, 3, 4, 5].map(i => ({t: i * 600, lat: i, lon: -i, alt: i + 1}));
@@ -373,4 +375,97 @@ test('reopening a requirement leads with its flight across launch, retask and re
   assert.ok(cameraFlights(world,750,'isle').every(row=>!row.assigned));
   assert.deepEqual(choices(0,'bay'),[['a',undefined,false],['b',undefined,false]]);
   assert.deepEqual(world.assets,before);
+});
+
+test('old adjacent and overlapping holds freeze once and keep retasks on the same position',context=>{
+  storage(context,()=>undefined);
+  const raw=story('merged-holds');
+  raw.redMoves=[[100,250],[140,200],[200,330],[330,400]].map(([t,end])=>({asset:'a',t,end,art:'hold'}));
+  assert.ok(assignDrone(raw,'a','PIR-02',0));
+  const first=flightWorld(raw);
+  assert.equal(flightStatus(first,'a',0).eta,900);
+  assert.ok(assignDrone(first,'a','PIR-03',175));
+  const view=flightWorld(first);
+  assert.equal(flightStatus(view,'a',175).eta,1000);
+  const route=view.assets[0].route;
+  assert.ok(route.every((p,i)=>!i || p.t>route[i-1].t));
+  for(const t of [100,174,175,210,330,400]){
+    samePoint(positionAt(route,t),positionAt(first.assets[0].route,100));
+  }
+  samePoint(positionAt(route,1000),{lat:1,lon:2,alt:1});
+  assert.deepEqual(flightWorld(view),view);
+});
+
+test('a legacy order after permanent loss cannot move the restored replay boundary',context=>{
+  const saved=[{assetId:'a',pirId:'PIR-02',t:30},{assetId:'a',pirId:'PIR-03',t:1800}];
+  storage(context,()=>({getItem:()=>JSON.stringify(saved)}));
+  const raw=story('restored-loss');
+  raw.meta.playback_high_water=1450;
+  raw.redMoves=[{asset:'a',t:1000,end:1120,art:'loss',setting:'coast'}];
+  const view=flightWorld(raw);
+  assert.equal(view.meta.playback_high_water,1450);
+  assert.equal(flightStatus(view,'a',999).pirId,'PIR-02');
+  assert.equal(flightStatus(view,'a',1800),null);
+  assert.equal(assignDrone(view,'a','PIR-03',1800),false);
+});
+
+test('accelerate, retask on return, then cold-reload mid-rewind with the same flight and precise present',async context=>{
+  const data=new Map();
+  const localStorage={getItem:key=>data.get(key),setItem:(key,value)=>data.set(key,value)};
+  storage(context,()=>localStorage);
+  const exercise=story('offline-playback');
+  const runtime=readFileSync(new URL('../offline.js',import.meta.url),'utf8');
+  function boot(){
+    let session;
+    const render=(_,world,api)=>{session={world:structuredClone(world),send:api.setValue};};
+    const window={CA_EMBEDDED:{},CA:{views:{continuous:{render}}}};
+    const document={getElementById:()=>({}),querySelectorAll:()=>[]};
+    runInNewContext(runtime,{exercise,localStorage,window,document});
+    return session;
+  }
+  const {world,send}=boot();
+  send({type:'continuous_briefed'});
+  const clock=makeClock(world.duration);
+  clock.seek(25.25);
+  assert.ok(assignDrone(world,'a','PIR-02',clock.t));
+  clock.setRate(30);
+  clock.play();
+  clock.tick(0);
+  clock.tick(8000);
+  adjustPlayback(clock,'faster');
+  clock.tick(8000);
+  assert.equal(clock.tick(11000),625.25);
+  assert.ok(flightStatus(world,'a',clock.t).arrived);
+  clock.tick(14000);
+  assert.ok(flightStatus(world,'a',clock.t).returning);
+  assert.ok(assignDrone(world,'a','PIR-03',clock.t));
+  const live=flightWorld(world);
+  adjustPlayback(clock,'faster');
+  clock.tick(14000);
+  const latest=clock.tick(15000);
+  assert.equal(latest,1585.25);
+  assert.ok(flightStatus(live,'a',latest).arrived);
+  clock.setRate(-clock.rate);
+  clock.tick(15000);
+  clock.tick(16200);
+  send({type:'checkpoint',t:clock.t,high_water:latest,rate:clock.rate,playing:clock.playing});
+
+  const fresh=await import('../src/autopilot.js?return-replay');
+  const restored=fresh.flightWorld(boot().world);
+  const {playback_time,playback_high_water,playback_rate,playback_playing}=restored.meta;
+  const resumed=makeClock(restored.duration);
+  resumed.seek(playback_time);
+  resumed.setRate(playback_rate);
+  if(playback_playing)resumed.play();
+  assert.equal(playbackStatus(resumed,playback_high_water),'REWINDING');
+  assert.equal(resumed.t,865.25);
+  assert.equal(fresh.flightStatus(restored,'a',resumed.t).pirId,'PIR-02');
+  assert.deepEqual(restored.assets[0].route,live.assets[0].route);
+  resumed.tick(0);
+  assert.equal(resumed.tick(500),565.25);
+  assert.equal(fresh.flightStatus(restored,'a',resumed.t).arrived,false);
+  returnToLatest(resumed,playback_high_water);
+  assert.deepEqual([resumed.t,resumed.rate,resumed.playing],[latest,600,false]);
+  assert.equal(fresh.flightStatus(restored,'a',resumed.t).pirId,'PIR-03');
+  samePoint(positionAt(restored.assets[0].route,resumed.t),{lat:1,lon:2,alt:1});
 });

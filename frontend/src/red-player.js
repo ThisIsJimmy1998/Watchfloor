@@ -98,7 +98,12 @@ export function withRedPlayer(world) {
     if(Array.isArray(rows))for(const row of rows)if(row)play(game,row);
     games.set(key,game);
   }
-  return {...world,redGame:game,redMoves:game.moves};
+  // An action may have reached storage after the last clock checkpoint.
+  // Protect that action on replay without advancing to a scheduled effect.
+  const latest=game.history.at(-1)?.at;
+  const meta=latest>(world.meta.playback_high_water??0)
+    ? {...world.meta,playback_high_water:latest} : world.meta;
+  return {...world,meta,redGame:game,redMoves:game.moves};
 }
 export function redRespond(world,asset,kind,at){
   const game=world.redGame;

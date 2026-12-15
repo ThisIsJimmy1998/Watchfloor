@@ -3,6 +3,9 @@ import {cameraName,isCamera} from './camera-roster.js';
 import {clockText, eventsAt, pirsAt} from './timeline.js';
 import {displayAssessmentsAt, presentAssessment} from './assessments.js';
 import {publicEvents} from './public-events.js';
+import {draftAt,updateDraft} from './report-drafts.js';
+import {shiftLedger,shiftName} from './watch-shifts.js';
+import {downloadOutbrief} from './outbrief.js';
 import './review.css';
 
 import {gradeWatch,recordReport,reportsAt,decisions,confidenceLevels} from './analyst-desk.js';
@@ -77,6 +80,16 @@ function evidenceList(rows,sensor,print=false) {
   }).join('') || empty('No requirements issued yet.');
 }
 
+function shifts(world,t,notes,events){
+  const rows=shiftLedger(t,displayAssessmentsAt(world,t),notes,events);
+  return `<table class="ar-shifts">
+    <caption>Shift activity through ${stamp(t)}</caption>
+    <thead><tr><th>Watch</th><th>Correct</th><th>Reports</th><th>Lost</th></tr></thead>
+    <tbody>${rows.map(row=>`<tr><th scope="row">${shiftName(row.start)}</th>
+      <td>${row.matches} / ${row.answers}</td><td>${row.decisions}</td><td>${row.losses}</td></tr>`).join('')}</tbody>
+  </table><p>Correct photo matches / attempts, reports filed including revisions, and aircraft lost.</p>`;
+}
+
 function timeline(events,print=false) {
   return events.map(e => `<article class="ar-event">
     ${timeLink(e.t,e.asset,print)}<div><small>${esc((e.kind || e.side || 'event').replaceAll('_',' '))}</small>
@@ -123,6 +136,10 @@ export function reviewHtml(world,t,notes=reportsAt(world,t),data=snapshot(world,
       article,summary{break-inside:avoid}h2,summary{break-after:avoid}summary{cursor:pointer}span,time,strong{margin-right:1em}
       section{display:flex;flex-wrap:wrap;gap:1.4em;padding:16px 0;border-block:1px solid #236467;margin:2em 0}
       section strong{font-size:22px} .ar-content{margin:1em 0 0 1em}.ar-event{display:flex;align-items:baseline}
+      .ar-shifts{width:100%;border-collapse:collapse;break-inside:avoid;text-align:right}
+      .ar-shifts caption,.ar-shifts th:first-child{text-align:left}
+      .ar-shifts th,.ar-shifts td{padding:5px;border-bottom:1px solid #ccd7da}
+      .ar-shifts+p{font-size:.84em}
       @media print{body{font-size:10pt;margin:0;padding:0}summary{display:block}}
     </style><body><small>WATCHFLOOR / FICTIONAL EXERCISE</small>
     <h1>Watch review</h1><p>Through ${stamp(t)} · ${esc(world.id)} · Seed ${esc(world.seed)}</p>
@@ -133,7 +150,8 @@ export function reviewHtml(world,t,notes=reportsAt(world,t),data=snapshot(world,
     <h2>Analyst assessments</h2>${notesList(notes,true)}
     <h2>Evidence and gaps</h2><p>Only delivered observations that meet the stated rules count toward an answer. Confidence values are simulated.</p>
     ${evidenceList(data.requirements,data.sensor,true)}
-    <h2>Event history</h2>${timeline(data.events.slice().reverse(),true)}</body></html>`;
+    <h2>Event history</h2>${shifts(world,t,notes,data.events)}
+    ${timeline(data.events.slice().reverse(),true)}</body></html>`;
 }
 
 function download(world,t,data,notes) {
@@ -147,12 +165,12 @@ function download(world,t,data,notes) {
 
 export function renderReview(container, world, t, {seek, focus, close, reportPir, live, onFiled}) {
   const data = snapshot(world,t);
-  const notes = () => reportsAt(world,current().t);
   const current=()=>live?.()??{world,t};
+  const notes=reportsAt(world,t);
   const cameras=[...(world.assets||[]),...(world.satellites||[])];
   const choices=options=>options.map(v=>`<option>${esc(v)}</option>`).join('');
   container.innerHTML = `<div class="wf-review">
-    <div data-grade>${scoreCard(world,t,data,notes())}</div>
+    <div data-grade>${scoreCard(world,t,data,notes)}</div>
     <div class="ar-metrics">${data.metrics.map(([v,k])=>`<div><strong>${v}</strong><small>${k}</small></div>`).join('')}</div>
     ${data.highlights.length?`<div class="ar-highlights">${data.highlights.map(h=>`<div><small>${h.label}</small>${timeLink(h.t,h.asset)}<span>${esc(h.title)}</span></div>`).join('')}</div>`:''}
     <nav aria-label="Review sections">${['Evidence','Reports','Timeline'].map((key,i)=>`<button type="button" data-page="${i}" aria-pressed="${!i}">${key}</button>`).join('')}</nav>
@@ -168,16 +186,21 @@ export function renderReview(container, world, t, {seek, focus, close, reportPir
       <fieldset class="ar-sources"><legend>Cite photographs</legend><div data-sources></div></fieldset>
       <label>Judgment<textarea maxlength="1200" rows="3" aria-label="Assessment rationale" placeholder="What does the evidence show?"></textarea></label>
       <label>Limits and assumptions<textarea data-limits maxlength="600" rows="2" placeholder="What remains uncertain?"></textarea></label>
-      <button class="ar-action" data-save type="button" disabled>File report</button>
-      <p data-feedback role="status">Choose a PIR to cite evidence. Filing a revision keeps the earlier versions.</p>
-      <div data-notes aria-live="polite">${notesList(notes())}</div>
+      <div class="ar-report-actions">
+        <button class="ar-action" data-save type="button" disabled>File report</button>
+        <button data-discard type="button" hidden>Discard draft</button>
+      </div>
+      <p data-feedback role="status"></p>
+      <div data-notes aria-live="polite">${notesList(notes)}</div>
     </section>
     <section hidden>
-      <select aria-label="Filter timeline"><option value="">All events · ${data.events.length}</option>
-        ${[...new Set(data.events.map(e=>e.kind).filter(Boolean))].map(kind=>`<option value="${esc(kind)}">${esc(kind.replaceAll('_',' '))}</option>`).join('')}</select>
+      <div data-shifts></div>
+      <select aria-label="Filter timeline"></select>
       <div data-events></div>
     </section>
-    <footer><button class="ar-action" type="button" data-export>↓ Export offline report</button><span>HTML · Through ${stamp(t)}</span></footer>
+    <footer><button class="ar-action" type="button" data-outbrief>↓ Download outbrief</button>
+      <button class="ar-action" type="button" data-export>↓ Export offline report</button>
+      <span>HTML · Current watch time</span></footer>
   </div>`;
   const root = container.firstElementChild;
   const pages = root.querySelectorAll('section');
@@ -186,7 +209,15 @@ export function renderReview(container, world, t, {seek, focus, close, reportPir
   const field = root.querySelector('textarea');
   const save = root.querySelector('[data-save]');
   filter.onchange = () => {
-    root.querySelector('[data-events]').innerHTML = timeline(data.events.filter(e=>!filter.value || e.kind===filter.value));
+    const now=current();
+    const {events}=snapshot(now.world,now.t);
+    root.querySelector('[data-shifts]').innerHTML=shifts(now.world,now.t,reportsAt(now.world,now.t),events);
+    const kinds=[...new Set(events.map(e=>e.kind).filter(Boolean))];
+    const selected=kinds.includes(filter.value)?filter.value:'';
+    filter.innerHTML=`<option value="">All events · ${events.length}</option>`+
+      kinds.map(kind=>`<option value="${esc(kind)}">${esc(kind.replaceAll('_',' '))}</option>`).join('');
+    filter.value=selected;
+    root.querySelector('[data-events]').innerHTML=timeline(events.filter(e=>!selected || e.kind===selected));
   };
   nav.forEach((button,i)=>button.onclick=()=>{
     pages.forEach((page,j)=>page.hidden=j!==i);
@@ -195,6 +226,9 @@ export function renderReview(container, world, t, {seek, focus, close, reportPir
   });
   const limits=root.querySelector('[data-limits]'), sources=root.querySelector('[data-sources]');
   const feedback=root.querySelector('[data-feedback]');
+  const discard=root.querySelector('[data-discard]');
+  const replay=now=>now.replaying||now.t<t;
+  const replayHint='Return to the present to save changes or file a report.';
   function selected(){
     return [...sources.querySelectorAll('input:checked')].map(box=>box.value);
   }
@@ -203,21 +237,50 @@ export function renderReview(container, world, t, {seek, focus, close, reportPir
     save.disabled=!field.value.trim()||missing;
     save.textContent=missing?'Cite a photo or qualify the report':'File report';
   }
+  function input(){
+    return {decision:decision.value,confidence:confidence.value,text:field.value,limits:limits.value,sources:selected()};
+  }
+  function edit(){
+    validate();
+    const now=current();
+    if(replay(now)){feedback.textContent=replayHint;return;}
+    const persistent=updateDraft(now.world,subject.value,now.t,input());
+    if(!persistent&&!draftAt(now.world,subject.value,now.t)){
+      feedback.textContent='Changes not saved. A later draft is already on file.';
+      return;
+    }
+    discard.hidden=false;
+    const message=persistent?'Draft saved in this browser.':'Draft kept for this session only.';
+    if(feedback.textContent!==message)feedback.textContent=message;
+  }
   subject.onchange=()=>{
-    const req=data.requirements.find(({p})=>p.id===subject.value);
+    const now=current();
+    const req=snapshot(now.world,now.t).requirements.find(({p})=>p.id===subject.value);
     root.querySelector('[data-question]').textContent=req?.p.question||'Record a general note for this watch.';
     sources.innerHTML=req?.good.map(j=>`<label><input type="checkbox" value="${esc(j.id)}">
       ${stamp(j.t)} · ${esc(cameraName(cameras.find(a=>a.id===j.asset))||j.asset)} · ${esc(j.result.summary)}</label>`).join('')||
       empty(req?'No qualifying pictures yet. Qualify or withhold the report if evidence is missing.':'General notes do not earn report credit.');
-    const prior=notes().find(n=>n.pir===subject.value);
+    const draft=draftAt(now.world,subject.value,now.t);
+    const prior=draft??reportsAt(now.world,now.t).find(n=>n.pir===subject.value);
     field.value=prior?.text||'';
     limits.value=prior?.limits||'';
     decision.value=prior?.decision||(req&&!req.good.length?'Qualify':'Send');
     confidence.value=prior?.confidence||'Moderate';
     for(const box of sources.querySelectorAll('input'))box.checked=!!prior?.sources.includes(box.value);
+    discard.hidden=!draft;
+    feedback.textContent=replay(now)?replayHint:draft?'Draft restored from '+stamp(draft.t)+'.':
+      prior?'Editing the latest report. Filing a revision keeps earlier versions.':
+        'Drafts save as you type. Only filed reports count toward the score.';
     validate();
   };
-  field.oninput=sources.onchange=decision.onchange=validate;
+  field.oninput=sources.onchange=decision.onchange=confidence.onchange=limits.oninput=edit;
+  discard.onclick=()=>{
+    const now=current();
+    if(replay(now)){feedback.textContent=replayHint;return;}
+    const removed=updateDraft(now.world,subject.value,now.t,null);
+    subject.onchange();
+    feedback.textContent=removed?'Draft discarded.':'Draft cleared for this session only.';
+  };
   if(reportPir&&data.requirements.some(({p})=>p.id===reportPir))subject.value=reportPir;
   subject.onchange();
   if(reportPir){
@@ -226,21 +289,25 @@ export function renderReview(container, world, t, {seek, focus, close, reportPir
   }
   save.onclick = () => {
     const now=current();
-    if(now.replaying||now.t<t){
-      feedback.textContent='Return to the present to file a report.';
-      return;
-    }
-    const result=recordReport(now.world,{t:now.t,pir:subject.value,decision:decision.value,
-      confidence:confidence.value,text:field.value,limits:limits.value,sources:selected()},data.requirements);
+    if(replay(now)){feedback.textContent=replayHint;return;}
+    const currentData=snapshot(now.world,now.t);
+    const result=recordReport(now.world,{t:now.t,pir:subject.value,...input()},currentData.requirements);
     if(!result){feedback.textContent='Choose a photograph and include your judgment.';return;}
+    // If filing only succeeded in memory, leave a previously saved draft
+    // on disk so a full browser quota cannot destroy the player's writing.
+    if(result.persistent)updateDraft(now.world,subject.value,now.t,null);
+    discard.hidden=true;
     const all=reportsAt(now.world,now.t);
     root.querySelector('[data-notes]').innerHTML=notesList(all);
-    root.querySelector('[data-grade]').innerHTML=scoreCard(now.world,now.t,snapshot(now.world,now.t),all);
+    root.querySelector('[data-grade]').innerHTML=scoreCard(now.world,now.t,currentData,all);
     feedback.textContent='Filed at '+stamp(now.t)+(result.persistent?' · Saved in this browser.':' · Saved for this session. Export a copy before reloading.');
     onFiled?.();
     save.disabled=true;
   };
-  confidence.onchange=limits.oninput=validate;
+  root.querySelector('[data-outbrief]').onclick=()=>{
+    const now=current();
+    downloadOutbrief(now.world,now.t,reportsAt(now.world,now.t),snapshot(now.world,now.t));
+  };
   root.querySelector('[data-export]').onclick = () => {
     const now=current();
     download(now.world,now.t,snapshot(now.world,now.t),reportsAt(now.world,now.t));

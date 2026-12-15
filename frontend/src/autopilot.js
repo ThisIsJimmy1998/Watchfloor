@@ -51,7 +51,8 @@ function valid(world, order) {
   if (!Number.isFinite(order?.t) || order.t<0 || order.t>=(world.duration??DURATION))return false;
   const pir=world.pirs?.find(p=>p.id===order.pirId);
   return located(pir) && order.t>=(pir.issued??0) && order.t<pir.deadline &&
-    world.assets.some(a=>camera(a) && a.id===order.assetId);
+    world.assets.some(a=>camera(a) && a.id===order.assetId) &&
+    !aircraftLost(world,order.assetId,order.t);
 }
 
 function keyFor({id, seed, epoch}) {
@@ -83,7 +84,7 @@ function history(world) {
 
 export function assignDrone(world, assetId, pirId, t) {
   const order = {assetId, pirId, t};
-  if (aircraftLost(world,assetId,t) || !valid(world,order) || !stopsFor(world,t).some(stop=>stop.id===pirId))return false;
+  if (!valid(world,order) || !stopsFor(world,t).some(stop=>stop.id===pirId))return false;
   const pattern=patternFor(world,pirId);
   if(pattern)order.pattern=pattern;
   const rows = history(world).filter(row=>row.assetId!==assetId || row.t<t);
@@ -109,7 +110,18 @@ export function isReturning(asset,t) {
 }
 
 function holdsFor(world,assetId){
-  return disruptions(world).filter(e=>e.asset===assetId&&e.art==='hold');
+  // Older watches can have adjacent or overlapping pauses. Build one
+  // timeline for flight progress without changing the original event log.
+  const holds=[];
+  for(const event of disruptions(world)){
+    if(event.asset!==assetId || event.art!=='hold')continue;
+    const t=Math.max(0,event.t), end=Math.min(event.end,world.duration??DURATION);
+    if(!(t<end))continue;
+    const prior=holds.at(-1);
+    if(prior && t<=prior.end)prior.end=Math.max(prior.end,end);
+    else holds.push({t,end});
+  }
+  return holds;
 }
 function flightTime(t,holds){
   return t-holds.reduce((total,e)=>total+Math.max(0,Math.min(t,e.end)-e.t),0);

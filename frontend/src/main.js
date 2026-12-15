@@ -12,8 +12,10 @@ import {redRespond,withRedPlayer} from './red-player.js';
 import {coastalStories} from './coastal-stories.js';
 import './encounters.css';
 import './approach.css';
+import {advanceWatch} from './watch-intervals.js';
+import {shiftName} from './watch-shifts.js';
 import {passDuration,passWindow} from './sky-pass.js';
-import {aircraftLost,gameEvents,interruptionAt,disruptions,interruptionLog} from './interruptions.js';
+import {aircraftLost,gameEvents,interruptionAt,disruptions,interruptionLog,nextCameraPause} from './interruptions.js';
 import {visibilityAt} from './visibility.js';
 import {mountBriefing} from './cast.js';
 import {startCamera, cameraRole, modesFor} from './photography.js';
@@ -315,7 +317,7 @@ function showSelected(){
     },'wf-snap wf-view-contact'));
     if(isCamera(a)){
       card.append(button('Open camera',icon('expand',16)+' Camera',()=>openCamera(a.id),'wf-snap'));
-      if(isDrone(a))card.append(button('Assign PIR','Assign',()=>assignment(a),'wf-snap'));
+      if(isDrone(a))card.append(button('Assign PIR','Assign',()=>assignment(findAsset(a.id)),'wf-snap'));
     }
     card.append(button('Clear selection',icon('close',16),()=>setView('theatre')));
   }
@@ -556,8 +558,7 @@ function pickStop(id){
   toast(cameraName(source)+' · '+stop.id+' · En route to '+stop.location+(livePass?' · Live approach':' · Select the aircraft for live video'));
   checkpoint();
 }
-function redTurn(action,id){
-  const t=S.clock.t;
+function redTurn(action,id,t=S.clock.t){
   if(!id || S.briefing || isReplaying(t,S.highWater) || interruptionAt(S.payload,id,t))return;
   const move=redRespond(S.payload,id,action,t);
   if(move)S.events=gameEvents(S.payload,publicEvents(S.payload));
@@ -649,7 +650,7 @@ async function analyze(shot){
     const origin=sources.get(source);
     const onRetake=!archived&&origin?()=>{
       close();
-      if(!run.endPending && !isParked(origin,run.clock.t))openCamera(origin.id,asset.id,mode,framing);
+      if(!run.endPending)openCamera(origin.id,asset.id,mode,framing);
     }:undefined;
     run.disposeImagery=mountImagery(run.shell,{clock:run.clock,onPlayback:checkpoint,asset,alias,t,mode,orbital:isSatellite(origin),source:'Via '+(cameraName(origin)||source)+' · '+mode,quality,conditions:shot.conditions,frame,shotId,storage,onClose:close,previousShot,onRetake,
       comparisons:comparisons.filter(row=>!row.unreadable).map(labeled),
@@ -811,8 +812,11 @@ function openHarbor(){
 }
 function updateAirNotice(t){
   const cue=passWindow(S.payload,null,t);
-  const lost=!cue&&disruptions(S.payload).find(e=>e.lost&&
-    e.t<=t&&t<Math.min(e.end,e.t+25));
+  if(S.crossedLoss&&(performance.now()>=S.crossedLoss.expires ||
+      t<S.crossedLoss.row.t || t<S.lastAirTime || S.clock.rate<0))S.crossedLoss=null;
+  S.lastAirTime=t;
+  const lost=!cue&&(S.crossedLoss?.row||disruptions(S.payload).find(e=>e.lost&&
+    e.t<=t&&t<Math.min(e.end,e.t+25)));
   const notice=S.airNotice;
   const hide=(!cue&&!lost)||!!S.camera||!!S.inspect||!!S.briefing;
   if(notice.hidden!==hide)notice.hidden=hide;
@@ -834,6 +838,14 @@ function frame(now){
   S.raf=requestAnimationFrame(frame);
   const wasPlaying=S.clock.playing,from=S.clock.t;
   const t=S.clock.tick(now);
+  if(S.camera&&wasPlaying&&t>from){
+    const source=findAsset(S.cameraId);
+    const stop=source?.returns?.find(r=>r.returnAt>from&&r.returnAt<=t&&r.returnAt<r.until);
+    const until=stop?stop.returnAt:t;
+    S.watchSeconds=advanceWatch(S.watchSeconds,from,until,S.highWater,
+      at=>nextCameraPause(S.payload,S.cameraId,at),
+      at=>{if(!isParked(source,at))redTurn('watch',S.cameraId,at);});
+  }
   if(S.camera && isParked(findAsset(S.cameraId),t))endCamera();
   if(S.assignment && aircraftLost(S.payload,S.assignment.sourceId,t))finishAssignment(true);
   // An in-world pass is just another animation. A cue can add sound but
@@ -845,15 +857,11 @@ function frame(now){
       if(t>=cue.event.t)S.sound.airCue('cut');
     }
   }
-  // Count forward playback only. A seek, an outage or a replay of earlier
-  // photos must never give the opposing player additional actions.
-  if(S.camera && wasPlaying && t>from && from>=S.highWater &&
-     !interruptionAt(S.payload,S.cameraId,from) && !interruptionAt(S.payload,S.cameraId,t)){
-    S.watchSeconds+=t-from;
-    if(S.watchSeconds>=45){
-      S.watchSeconds%=45;
-      redTurn('watch',S.cameraId);
-    }
+  // Keep a crossed notice readable on accelerated playback. It never
+  // moves the clock and is discarded on reverse or a manual seek.
+  if(wasPlaying && t>from){
+    const lost=disruptions(S.payload).findLast(row=>row.lost && from<row.t && row.t<=t);
+    if(lost)S.crossedLoss={row:lost,expires:performance.now()+3500};
   }
   updateAirNotice(t);
   S.highWater=Math.max(S.highWater,t);
@@ -900,6 +908,7 @@ function updateUI(force=false){
   S.playButton.innerHTML=icon(S.clock.playing?'pause':'play',23);
   S.playButton.title=playLabel;S.playButton.setAttribute('aria-label',playLabel);
   S.modeEl.textContent=status;
+  S.modeEl.nextElementSibling.textContent=shiftName(t);
   S.latestButton.hidden=!isReplaying(t,S.highWater);
   if(!S.latestButton.hidden)S.latestButton.title='Jump to '+clockText(S.highWater)+' UTC and pause';
   S.rateButtons.forEach(([r,b])=>{

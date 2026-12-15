@@ -175,6 +175,77 @@ test('optical projection and atmospheric layers share the requested framing',con
   ui.dispose();
 });
 
+// Keep animation frames under test control to count full-resolution renders
+// without measuring wall time or depending on a graphics driver.
+function opticalCamera(context,zoom=2){
+  const ui=camera(context,{zoom,x:0,y:0},{mode:'SAR'});
+  const frames=new Map(),renders=[];
+  let id=0;
+  window.requestAnimationFrame=fn=>{frames.set(++id,fn);return id;};
+  window.cancelAnimationFrame=key=>frames.delete(key);
+  window.devicePixelRatio=2;
+  Object.assign(ui.root,{clientWidth:1600,clientHeight:900});
+  const canvas=ui.get('canvas');
+  canvas.getBoundingClientRect=()=>({left:0,top:0,width:1600,height:900});
+  canvas.setPointerCapture=()=>{};
+  ui.update({frame:crop=>{renders.push(crop);return {};}});
+  assert.deepEqual(renders.pop(),{zoom,x:0,y:0,width:2494,height:1403});
+  function flush(){
+    for(const [key,fn] of frames){frames.delete(key);fn();}
+  }
+  function wheel(deltaY){
+    canvas.wheel({deltaY,clientX:1320,clientY:358,preventDefault(){}});
+  }
+  return {...ui,canvas,renders,flush,wheel};
+}
+
+test('a burst of camera gestures paints just the last optical crop before display',context=>{
+  const ui=opticalCamera(context);
+  const point=x=>({pointerId:1,button:0,clientX:x,clientY:450});
+  ui.canvas.pointerdown(point(800));
+  for(let x=810;x<=960;x+=10)ui.canvas.pointermove(point(x));
+  ui.canvas.pointerup(point(960));
+  ui.flush();
+  assert.equal(ui.renders.length,1);
+  assert.ok(Math.abs(ui.renders[0].x-.1)<1e-8);
+  ui.dispose();
+});
+
+test('continuing to scroll at maximum optical zoom never re-renders the same frame',context=>{
+  const ui=opticalCamera(context,6);
+  for(let i=0;i<6;i++){ui.wheel(-50);ui.flush();}
+  assert.equal(ui.renders.length,0);
+  ui.dispose();
+});
+
+test('shutter immediately after zoom uses the final crop and leaves no delayed repaint',context=>{
+  const ui=opticalCamera(context);
+  ui.wheel(-5);
+  ui.wheel(-10);
+  ui.click('shutter');
+  assert.ok(ui.shots[0].zoom>2);
+  assert.deepEqual(ui.preview.crop,ui.shots[0]);
+  assert.equal(ui.renders.length,1);
+  ui.flush();
+  assert.equal(ui.renders.length,1);
+  ui.dispose();
+});
+
+test('a new camera frame and disposal both supersede pending gesture paints',context=>{
+  const ui=opticalCamera(context);
+  ui.wheel(-5);
+  const displayed=[];
+  ui.update({frame:crop=>{displayed.push(crop);return {};}});
+  ui.flush();
+  assert.ok(displayed[0].zoom>2);
+  assert.equal(displayed.length,1);
+  assert.equal(ui.renders.length,0);
+  ui.wheel(-5);
+  ui.dispose();
+  ui.flush();
+  assert.equal(displayed.length,1);
+});
+
 test('flight hints show accepted photo filters and quality without blocking the shutter',context=>{
   const ui=camera(context,{zoom:2,x:0,y:0},{mode:'RADAR'});
   const hint=ui.get('.cam-requirement');

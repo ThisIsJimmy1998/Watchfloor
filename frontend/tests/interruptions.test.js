@@ -1,7 +1,7 @@
 import {flightRoster} from './fixtures/cameras.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {disruptions,gameEvents,interruptionLog,interruptionAt,interruptionsAtTime} from '../src/interruptions.js';
+import {disruptions,gameEvents,interruptionLog,interruptionAt,nextCameraPause,interruptionsAtTime} from '../src/interruptions.js';
 import {assignDrone,flightWorld,flightStatus,stopsFor} from '../src/autopilot.js';
 import {positionAt} from '../src/timeline.js';
 import {visibilityAt} from '../src/visibility.js';
@@ -124,4 +124,17 @@ test('the Red activity log preserves long outages without disclosing future deci
   assert.deepEqual(at(570),[[90],[500]]);
   assert.deepEqual(at(world.duration),[[90],[1300,1100,900,700]]);
   assert.deepEqual(at(450),[[90],[]]);
+});
+
+test('an accelerated frame can find successive pauses without publishing events early',()=>{
+  const w=fixture('long-frame');
+  w.redMoves=[{asset:'d',art:'breakup',start:90,t:150,end:210},
+    {asset:'d',art:'breakup',start:250,t:290,end:315}];
+  assert.equal(nextCameraPause(w,'d',10).t,150);
+  assert.equal(nextCameraPause(w,'d',165).t,150);
+  assert.equal(nextCameraPause(w,'d',210).t,290);
+  assert.equal(nextCameraPause(w,'d',315),undefined);
+  assert.equal(nextCameraPause(w,'other',100),undefined);
+  assert.deepEqual(interruptionLog(w,10),{open:[],recent:[]});
+  assert.equal(interruptionLog(w,210).recent.length,1);
 });

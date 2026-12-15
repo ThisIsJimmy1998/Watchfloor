@@ -49,20 +49,39 @@ export function returnToLatest(clock, latest) {
 
 export function makeClock(duration = DURATION) {
   let t = 0, rate = 1, playing = false, last = null;
+  let startFrame, startTime;
+  const atEnd = () => rate > 0 ? t >= duration : t <= 0;
   return {
     get t() { return t; }, get rate() { return rate; }, get playing() { return playing; },
-    seek(value) { if (Number.isFinite(Number(value))) t = clamp(Number(value), 0, duration); last = null; return t; },
-    setRate(value) { if (Number.isFinite(value) && value !== 0) rate = clamp(value, -3600, 3600); last = null; },
-    play() { if ((t >= duration && rate > 0) || (t <= 0 && rate < 0)) return; playing = true; last = null; },
+    seek(value) {
+      const seconds = Number(value);
+      if (!Number.isFinite(seconds)) return t;
+      const next = clamp(seconds, 0, duration);
+      if (t !== next) { t = next; last = null; }
+      return t;
+    },
+    setRate(value) {
+      if (!Number.isFinite(value) || !value) return;
+      const next = clamp(value, -3600, 3600);
+      if (rate !== next) { rate = next; last = null; }
+    },
+    play() { if (playing || atEnd()) return; playing = true; last = null; },
     pause() { playing = false; last = null; },
     tick(now) {
-      if (!Number.isFinite(now)) return t;
-      if (last != null && playing) {
-        const delta = Math.max(0, (now - last) / 1000);
-        t = clamp(t + delta * rate, 0, duration);
-        if ((t === duration && rate > 0) || (t === 0 && rate < 0)) playing = false;
+      if (!playing || !Number.isFinite(now) || (last != null && now <= last)) return t;
+      // Anchor each continuous stretch of playback once. Summing rounded
+      // frame deltas can leave a pass or even 24:00 one frame late.
+      if (last == null) {
+        startFrame = now;
+        startTime = t;
+      } else {
+        const next = startTime + (now - startFrame) * rate / 1000;
+        const second = Math.round(next);
+        t = clamp(Math.abs(next - second) < 1e-9 ? second : next, 0, duration);
       }
-      last = now; return t;
+      last = now;
+      if (atEnd()) playing = false;
+      return t;
     }
   };
 }

@@ -173,3 +173,17 @@ test('a regular flyby ends the aircraft for this watch even when replayed from s
     assert.equal(disruptions(watch).some(e=>e.kind==='camera_restored'&&e.asset==='a'&&e.t>pass.t),false);
   }
 });
+
+test('restored actions ahead of the clock checkpoint protect the replay boundary without moving the cursor',async()=>{
+  const raw=table('action-ahead-of-clock');
+  Object.assign(raw.meta,{playback_time:60,playback_high_water:60,playback_rate:-30,playback_playing:false});
+  const watch=withRedPlayer(raw);
+  redRespond(watch,'a','open',400.25);
+  const fresh=await import('../src/red-player.js?clock-lag');
+  const restored=fresh.withRedPlayer(raw);
+  assert.deepEqual(restored.meta,{...raw.meta,playback_high_water:400.25});
+  assert.equal(raw.meta.playback_high_water,60);
+  assert.deepEqual(restored.redMoves,watch.redMoves);
+  const later=fresh.withRedPlayer({...raw,meta:{...raw.meta,playback_high_water:500}});
+  assert.equal(later.meta.playback_high_water,500);
+});

@@ -4,6 +4,8 @@ import {registerHooks} from 'node:module';
 import {flightRoster} from './fixtures/cameras.js';
 import {gradeWatch, recordReport, reportsAt} from '../src/analyst-desk.js';
 import {saveAssessment} from '../src/assessments.js';
+import {draftAt,updateDraft} from '../src/report-drafts.js';
+import {shiftLedger,shiftName,watchShift} from '../src/watch-shifts.js';
 
 const hooks=registerHooks({
   load(url,context,next){
@@ -40,7 +42,7 @@ test.beforeEach(context=>{
   const previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
   store=new Map();
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
-    getItem:key=>store.get(key),setItem:(key,value)=>store.set(key,value)
+    getItem:key=>store.get(key),setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)
   }});
   context.after(()=>{
     if(previous)Object.defineProperty(globalThis,'localStorage',previous);
@@ -199,8 +201,7 @@ test('a clearer retake keeps the earlier report credit and original exposure on 
 
 // Exercise the form callbacks with only the controls they consume. The
 // clock changes while the player types, without reopening the dialog.
-test('an open report form blocks filing in replay and reopens its live revision',()=>{
-  const {world}=watch('live');
+function reportForm(world,clock,onFiled){
   const tabs=Array.from({length:3},()=>({click(){this.onclick();},setAttribute(){}}));
   const pages=[{},{},{}], selectors=[{},{},{},{}];
   const [subject,decision,confidence]=selectors;
@@ -221,10 +222,18 @@ test('an open report form blocks filing in replay and reopens its live revision'
     querySelector(selector){return controls[selector]??={};},
     addEventListener(){}
   };
-  let t=15, replaying=true, filed=0;
-  renderReview({firstElementChild:root},world,t,{
-    reportPir:'a',live:()=>({world,t,replaying}),onFiled:()=>filed++
+  renderReview({firstElementChild:root},world,clock.t,{
+    reportPir:'a',live:()=>({world,...clock}),onFiled
   });
+  return {controls,tabs,pages,subject,decision,confidence,field,limits,box,save,feedback,sources,
+    discard:controls['[data-discard]']};
+}
+
+test('an open report form blocks filing in replay and reopens its live revision',()=>{
+  const {world}=watch('live'),clock={t:15,replaying:true};
+  let filed=0;
+  const {pages,subject,decision,confidence,field,limits,box,save,feedback,sources}=
+    reportForm(world,clock,()=>filed++);
   assert.equal(pages[1].hidden,false);
   assert.equal(subject.value,'a');
   assert.equal(decision.value,'Send');
@@ -239,8 +248,9 @@ test('an open report form blocks filing in replay and reopens its live revision'
   save.onclick();
   assert.equal(filed,0);
   assert.match(feedback.textContent,/present/);
-  replaying=false;
-  t=22;
+  assert.equal(draftAt(world,'a',15),null);
+  clock.replaying=false;
+  clock.t=22;
   save.onclick();
   assert.equal(filed,1);
   assert.ok(save.disabled);
@@ -256,4 +266,145 @@ test('an open report form blocks filing in replay and reopens its live revision'
   assert.equal(limits.value,'Only one angle');
   assert.equal(confidence.value,'High');
   assert.equal(box.checked,true);
+});
+
+test('drafts restore all fields per subject, stay out of exports, and discard back to the latest filing',async()=>{
+  const {world}=watch('draft-form'), clock={t:42};
+  const form=reportForm(world,clock);
+  form.field.value='First draft';
+  form.field.oninput();
+  form.limits.value='Cloud cover';
+  form.limits.oninput();
+  form.decision.value='Qualify';
+  form.decision.onchange();
+  form.confidence.value='Low';
+  form.confidence.onchange();
+  form.box.checked=true;
+  form.sources.onchange();
+  assert.match(form.feedback.textContent,/saved in this browser/);
+  assert.equal(form.discard.hidden,false);
+  form.subject.value='b';
+  form.subject.onchange();
+  assert.equal(form.field.value,'');
+  form.field.value='Other draft';
+  form.field.oninput();
+  const fresh=await import('../src/report-drafts.js?restored');
+  assert.deepEqual(fresh.draftAt(world,'a',42),{
+    t:42,text:'First draft',limits:'Cloud cover',decision:'Qualify',confidence:'Low',sources:['frame-0']
+  });
+  assert.equal(fresh.draftAt(world,'a',41),null);
+  assert.equal(fresh.draftAt({...world,seed:world.seed+1},'a',42),null);
+  assert.doesNotMatch(reviewHtml(world,42),/First draft|Other draft/);
+  const reopened=reportForm(world,clock);
+  assert.equal(reopened.field.value,'First draft');
+  assert.equal(reopened.box.checked,true);
+  reopened.save.onclick();
+  assert.equal(draftAt(world,'a',42),null);
+  assert.equal(draftAt(world,'b',42).text,'Other draft');
+  assert.equal(reopened.discard.hidden,true);
+  reopened.field.value='Reconsider';
+  reopened.field.oninput();
+  assert.equal(reportForm(world,clock).field.value,'Reconsider');
+  clock.replaying=true;
+  reopened.discard.onclick();
+  assert.equal(draftAt(world,'a',42).text,'Reconsider');
+  clock.replaying=false;
+  reopened.discard.onclick();
+  assert.equal(reopened.field.value,'First draft');
+  assert.equal(draftAt(world,'a',42),null);
+  assert.equal(reportsAt(world,42).length,1);
+});
+
+test('a failed draft cleanup cannot override a filed version at the same paused time',async()=>{
+  const {world,requirements}=watch('cleanup');
+  assert.ok(updateDraft(world,'a',15,{...input,text:'Unfinished'}));
+  assert.ok(recordReport(world,input,requirements).persistent);
+  const fresh=await import('../src/report-drafts.js?cleanup');
+  assert.equal(fresh.draftAt(world,'a',15),null);
+  assert.equal(reportForm(world,{t:15}).field.value,input.text);
+  assert.equal(updateDraft(world,'b',29,input),false);
+  assert.ok(updateDraft(world,'b',30,input));
+  assert.equal(updateDraft(world,'b',29,null),false);
+  assert.equal(fresh.draftAt(world,'b',30).text,input.text);
+});
+
+test('missing storage keeps a session draft, protects future edits and allows filing',()=>{
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:null});
+  const {world}=watch('session-only');
+  const form=reportForm(world,{t:22});
+  form.field.value='No disk';
+  form.decision.value='Withhold';
+  form.decision.onchange();
+  assert.match(form.feedback.textContent,/session only/);
+  assert.equal(reportForm(world,{t:22}).field.value,'No disk');
+  assert.equal(updateDraft(world,'a',20,null),false);
+  const earlier=reportForm(world,{t:20});
+  assert.equal(earlier.field.value,'');
+  earlier.field.value='Premature edit';
+  earlier.field.oninput();
+  assert.match(earlier.feedback.textContent,/not saved/);
+  assert.equal(draftAt(world,'a',22).text,'No disk');
+  form.save.onclick();
+  assert.match(form.feedback.textContent,/Saved for this session/);
+  assert.equal(draftAt(world,'a',22),null);
+  assert.equal(reportsAt(world,22)[0].text,'No disk');
+});
+
+test('shift boundaries count each answer, filing and loss once through the live cursor',()=>{
+  const six=21600;
+  assert.deepEqual([0,six-1,six,2*six,3*six,4*six].map(watchShift),[1,1,2,3,4,4]);
+  assert.equal(shiftName(4*six),'Shift 4 / 4 · 18–24 UTC');
+  const photos=[{t:six-1,correct:true,answer:'A',expected:'A'},{t:six,correct:false},{t:six+1}];
+  const notes=[{t:six-1,pir:'Whole watch'},{t:six,pir:'a'}];
+  const losses=[{kind:'camera_pause',t:six,lost:true},{kind:'camera_pause',t:six+1,lost:true}];
+  assert.deepEqual(shiftLedger(six,photos,notes,losses),[
+    {start:0,end:six,complete:true,answers:1,matches:1,decisions:0,losses:0},
+    {start:six,end:six,complete:false,answers:1,matches:0,decisions:1,losses:1}
+  ]);
+  const {world}=watch('shift-print');
+  world.duration=4*six;
+  world.events=losses;
+  const clock={t:six-1};
+  const form=reportForm(world,clock);
+  assert.doesNotMatch(reviewHtml(world,clock.t),/Shift 2/);
+  clock.t=six;
+  form.tabs[2].click();
+  const table=form.controls['[data-shifts]'].innerHTML;
+  assert.match(table,/Shift 2 \/ 4 · 06–12 UTC/);
+  assert.ok(reviewHtml(world,six).includes(table));
+  assert.doesNotMatch(table,/Shift 3/);
+});
+
+test('review footer downloads a current outbrief and detailed report without future submissions',async context=>{
+  const {world,requirements}=watch('live-download');
+  const clock={t:15};
+  const form=reportForm(world,clock);
+  recordReport(world,{...input,t:20},requirements);
+  recordReport(world,{...input,t:40,text:'Future edit',decision:'Withhold'},requirements);
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'document');
+  const files=[];
+  let blob;
+  Object.defineProperty(globalThis,'document',{configurable:true,value:{
+    createElement:()=>({click(){files.push({name:this.download,blob});}})
+  }});
+  context.after(()=>{
+    if(previous)Object.defineProperty(globalThis,'document',previous);
+    else delete globalThis.document;
+  });
+  context.mock.method(URL,'createObjectURL',value=>{blob=value;return 'blob:review-test';});
+  context.mock.method(URL,'revokeObjectURL',()=>{});
+  context.mock.method(globalThis,'setTimeout',fn=>fn());
+  clock.t=25;
+  form.controls['[data-outbrief]'].onclick();
+  form.controls['[data-export]'].onclick();
+  assert.deepEqual(files.map(f=>f.name),['Watchfloor-outbrief-000025.html','Watchfloor-review-000025.html']);
+  const [brief,report]=await Promise.all(files.map(f=>f.blob.text()));
+  assert.match(brief,/1 of 1 met · 1 reported/);
+  assert.match(report,/Arrival confirmed/);
+  assert.doesNotMatch(brief+report,/Future edit|Second brief/);
+  clock.t=9;
+  clock.replaying=true;
+  form.controls['[data-outbrief]'].onclick();
+  const replay=await files[2].blob.text();
+  assert.match(replay,/0 of 1 met · 0 reported/);
 });

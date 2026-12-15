@@ -181,3 +181,38 @@ test('new watches run at real time and manual speed steps preserve direction and
   assert.equal(clock.rate,30);
   assert.equal(clock.playing,false);
 });
+
+test('the exact last frame stops the watch both ways at ordinary display refresh rates',()=>{
+  for(const hz of [24,30,60,120,144]){
+    const clock=makeClock();
+    for(const direction of [1,-1]){
+      clock.setRate(direction*3600);
+      clock.play();
+      for(let i=0;i<=24*hz;i++)clock.tick(1500+i*1000/hz);
+      assert.equal(clock.t,direction===1?86400:0,hz+' Hz');
+      assert.equal(clock.playing,false);
+    }
+  }
+});
+
+test('repeated playback commands, invalid changes and stale frames do not alter elapsed time',()=>{
+  const clock=makeClock();
+  clock.setRate(600);clock.play();clock.tick(0);
+  assert.equal(clock.tick(1000),600);
+  clock.play();
+  clock.setRate(600);
+  assert.equal(clock.tick(1100),660);
+  clock.setRate(0);
+  clock.seek(NaN);
+  assert.equal(clock.tick(1200),720);
+  assert.equal(clock.tick(1150),720);
+  assert.equal(clock.tick(1200),720);
+  assert.equal(clock.tick(1300),780);
+  clock.seek(86400);
+  assert.equal(clock.tick(1400),86400);
+  assert.equal(clock.playing,false);
+  clock.setRate(-30);clock.play();clock.tick(1500);
+  clock.seek(0);
+  assert.equal(clock.tick(1600),0);
+  assert.equal(clock.playing,false);
+});

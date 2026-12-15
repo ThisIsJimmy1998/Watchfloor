@@ -54,7 +54,10 @@ Use **File report** on a requirement to cite pictures, state your confidence
 and separate your judgment from its limitations. The game score awards up
 to 60 points for analysis and 40 for collection, with a breakdown in Review.
 
-Choose **Export offline report** in Review to keep an HTML copy through the
+Review saves unfinished drafts separately for each subject in this browser.
+**Timeline** summarizes the watch in four six-hour shifts. Choose
+**Download outbrief** for the short printable summary or **Export offline report**
+to keep a detailed HTML copy through the
 current time. Reports and their revisions stay in this browser when local
 storage is available. In Streamlit, **Export player ledger** downloads public exercise events
 as JSON through the last saved playback checkpoint. It excludes local assessments

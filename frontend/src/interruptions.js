@@ -57,6 +57,10 @@ function cameraPauses(world){
 function active(row,t){
   return t>=row.t&&(t<row.end||(row.untilClose&&t===row.end));
 }
+// A frame can span an entire pause at high playback rates.
+export function nextCameraPause(world,id,t){
+  return cameraPauses(world).find(row=>row.asset===id && (row.end>t || row.untilClose&&row.end===t));
+}
 export function interruptionAt(world,id,t){
   let outage;
   for(const row of cameraPauses(world)){
