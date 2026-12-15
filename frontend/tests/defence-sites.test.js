@@ -287,10 +287,12 @@ test('each launcher is cut off at the hinge, with erecting rams that reach ahead
   const ground = group.getObjectByName('Waterfront');
   const height = (x, z) => new Raycaster(new Vector3(x, 5, z), new Vector3(0, -1, 0)).intersectObject(ground)[0].point.y;
   for (const pack of parts(group, 'Launch canisters')) {
-    // Under the erected canisters there is hardstand, not deck.
-    const {x, z} = pack.position;
-    assert.ok(height(x, z + .2) < .3, 'canisters stand clear of the deck');
-    assert.ok(height(x, z - .05) > .44, 'deck reaches the hinge');
+    // Under the erected canisters there is hardstand, not deck. The launchers
+    // stand on different headings, so measure along each one's own length.
+    const {x, z} = pack.position, yaw = pack.rotation.y;
+    const along = d => height(x + d*Math.sin(yaw), z + d*Math.cos(yaw));
+    assert.ok(along(-.2) < .3, 'canisters stand clear of the deck');
+    assert.ok(along(.05) > .44, 'deck reaches the hinge');
     // The rams run from the middle yoke down to the deck ahead of the hinge.
     const {position} = pack.geometry.attributes;
     const ahead = new Box3();
