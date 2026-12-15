@@ -76,7 +76,7 @@ function wakePhase(id) {
 function poseStudio(camera, model, t, aircraft, orbital, shore) {
   const phase = model?.userData.waterPhase ?? .5;
   const {azimuth, elevation} = photoAngle(t, orbital, aircraft, shore, phase);
-  const radius = shore==='wind' ? 16.5 : shore==='yard' ? 19.6 : aircraft ? 12.9 : 12.8;
+  const radius = shore==='wind' ? 16.5 : shore==='yard' ? 19.6 : shore==='sam' ? 14.3 : aircraft ? 12.9 : 12.8;
   const aim = shore==='wind' ? 1.72 : shore==='yard' ? 1.24 : shore ? .78 : aircraft ? .15 : .48;
   camera.position.setFromSphericalCoords(radius, Math.PI / 2 - elevation, azimuth);
   camera.position.y += aim;
@@ -158,7 +158,7 @@ export function createStudio(epoch,{live=false,orbital=false}={}){
     camera.fov=live?(aircraft?34:45):(aircraft?23:28.5);
     camera.updateProjectionMatrix();
     poseStudio(camera,model,t,aircraft,orbital,shore);
-    const extent=shore==='yard' ? 10 : shore ? 6 : 3;
+    const extent=shore==='yard' ? 10 : shore==='solar' ? 9 : shore ? 6 : 3;
     if(sun.shadow.camera.right!==extent){
       Object.assign(sun.shadow.camera,{left:-extent,right:extent,top:extent,bottom:-extent,near:shore?1:5,far:shore?23:16});
       sun.shadow.camera.updateProjectionMatrix();
@@ -181,7 +181,7 @@ export function createStudio(epoch,{live=false,orbital=false}={}){
     const hull=!!asset&&!shore&&!aircraft;
     // Keep the same distant layers under a passing aircraft.
     const highBackdrop=aircraft && !!redFlight(asset);
-    drawOcean({p,model:openWater,shore,hull,highBackdrop,variant:model?.userData.waterPhase,
+    drawOcean({p,model:openWater,shore,coast:shore&&model.userData.shoreline,hull,highBackdrop,variant:model?.userData.waterPhase,
       moving:hull&&underway(asset.route,t)},camera,light,t,cloud);
     // Render only the visible rectangle of the 4:3 negative. A tall or
     // ultrawide screen gets the same pixel density all the way to the edges.

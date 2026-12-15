@@ -12,21 +12,41 @@ const pine = 0x966d46, ochre = 0xd89832, rust = 0x994632;
 const maroon = 0x983145, canvas = 0xf1e9d6;
 const both = [-1, 1];
 const vector = p => new THREE.Vector3(...p);
-const surface={slab:1,grass:2,road:3,lane:4,marking:5,concrete:6};
+const surface={slab:1,road:3,lane:4,marking:5,concrete:6,ground:7,gravel:8,track:9,ruts:10,rock:11};
+
+// Ground colours of each site, as linear RGB: living and sun-dried grass,
+// bare soil, beach, and the rock of cut banks. `bare` is the share of open
+// soil and `beach` the height the sand reaches above the water.
+const palettes={
+  yard:{grass:[.082,.108,.062],straw:[.2,.185,.105],earth:[.2,.165,.11],sand:[.3,.27,.2],rock:[.2,.19,.17],bare:.2,beach:.12},
+  solar:{grass:[.1,.125,.06],straw:[.25,.215,.115],earth:[.27,.205,.125],sand:[.47,.41,.29],rock:[.22,.205,.18],bare:.14,beach:.15},
+  wind:{grass:[.066,.118,.052],straw:[.16,.19,.085],earth:[.19,.153,.091],sand:[.43,.385,.28],rock:[.2,.19,.172],bare:.34,beach:.13},
+  sam:{grass:[.07,.104,.05],straw:[.19,.165,.08],earth:[.3,.158,.088],sand:[.4,.33,.22],rock:[.23,.2,.17],bare:.03,beach:.14},
+  laser:{grass:[.085,.115,.06],straw:[.21,.2,.11],earth:[.22,.18,.12],sand:[.31,.275,.21],rock:[.2,.195,.18],bare:.22,beach:.15}
+};
+const glsl=c=>'vec3('+c.map(v=>v.toFixed(3)).join(',')+')';
 
 // Project grit on each face in model space, so the grain stays put during
 // the orbit. Render damp concrete and salt streaks below the coping stones.
-function paint() {
+// Natural ground is shaded from its position alone: turf, soil and beach
+// follow the height above the water, and gravel or a track laid on top
+// fades into that ground along the edges marked soft in `shoreEdge`.
+function paint(theme='yard') {
+  const land=palettes[theme] ?? palettes.yard;
   const material = new THREE.MeshStandardMaterial({
     vertexColors:true, side:THREE.DoubleSide, roughness:.74
   });
+  // The colours are written into the program, so each site needs its own.
+  material.customProgramCacheKey=()=>'shore-'+theme;
   material.onBeforeCompile = shader => {
-    const inputs = 'varying vec3 shoreUV;\nvarying vec2 shoreFinish;\n';
-    shader.vertexShader = 'attribute float shoreKind;\n' + inputs + shader.vertexShader.replace(
+    const inputs = 'varying vec3 shoreUV;\nvarying vec2 shoreFinish;\nvarying vec3 shoreAt;\nvarying vec2 shoreSoft;\n';
+    shader.vertexShader = 'attribute float shoreKind;\nattribute vec2 shoreEdge;\n' + inputs + shader.vertexShader.replace(
       '#include <begin_vertex>', `#include <begin_vertex>
       shoreUV = vec3(abs(normal.x) > .75 ? position.z : position.x,
                      abs(normal.y) > .65 ? position.z : position.y, position.y);
-      shoreFinish = vec2(abs(normal.y),shoreKind);`);
+      shoreFinish = vec2(abs(normal.y),shoreKind);
+      shoreAt = position;
+      shoreSoft = shoreEdge;`);
     shader.fragmentShader = inputs + `
       float fleck(vec2 q) {
         vec3 r=fract(q.xyx*vec3(.1131,.1217,.1061));
@@ -38,16 +58,37 @@ function paint() {
         return mix(mix(fleck(i),fleck(i+vec2(1,0)),f.x),
                    mix(fleck(i+vec2(0,1)),fleck(i+1.),f.x),f.y)-.5;
       }
+      // Turf with drifts of dry grass and worn soil. Sand below the strand
+      // line darkens where it is wet. Cut banks and armoured slopes show rock.
+      vec3 terrain(vec2 q,float y,float up,float field,float mid,float stone,float grit) {
+        float dry=smoothstep(-.23,.34,field+.15*mid+.11*stone);
+        vec3 turf=mix(${glsl(land.grass)},${glsl(land.straw)},dry);
+        turf*=1.+.42*mottling(q*31.)*(1.-.5*dry)+.2*stone;
+        float bare=smoothstep(.0,.16,mottling(q*.61+7.3)+.25*mid+.12*stone-.5+${land.bare.toFixed(3)});
+        vec3 soil=${glsl(land.earth)}*(1.+.2*mid+.3*stone+.2*grit);
+        vec3 ground=mix(turf,soil,bare);
+        float h=y+.04*field+.022*mid+.012*stone;
+        float beach=1.-smoothstep(${(land.beach-.045).toFixed(3)},${(land.beach+.025).toFixed(3)},h);
+        vec3 sand=${glsl(land.sand)}*(1.+.1*mid+.14*stone+.2*grit);
+        float wrack=(1.-smoothstep(.0,.013,abs(h-${(land.beach*.6).toFixed(3)})))*smoothstep(-.15,.2,mid);
+        sand*=1.-.3*wrack;
+        ground=mix(ground,sand,beach);
+        // Tipped stone reads as rubble: strong contrast from block to block.
+        float steep=1.-smoothstep(.84,.965,up);
+        ground=mix(ground,${glsl(land.rock)}*(1.+.75*stone+.4*mid+.3*grit),steep*(1.-.2*beach));
+        return ground*mix(.56,1.,smoothstep(.012,.085,h));
+      }
     ` + shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
       #include <roughnessmap_fragment>
-      vec2 uvShore = shoreUV.xy;
+      int kind=int(shoreFinish.y+.5);
+      bool natural=kind>=${surface.ground} && kind<=${surface.ruts};
+      vec2 uvShore = natural ? shoreAt.xz : shoreUV.xy;
       float patches=mottling(uvShore*3.7);
       float pixelSpan=length(fwidth(uvShore));
       float detail=1.-smoothstep(.004,.015,pixelSpan);
       float grit=mottling(uvShore*185.)*detail;
       float wet=1.-smoothstep(.055,.21,shoreUV.z+.065*patches+.018*grit);
       float wear;
-      int kind=int(shoreFinish.y+.5);
       if(kind!=0) {
         // World-aligned layers cross the old slab edges. Fade fine aggregate
         // with pixel footprint, keeping broad patches visible at a distance.
@@ -58,22 +99,39 @@ function paint() {
         float stain=smoothstep(.105,.31,field+.16*stone+.08*grit);
         wear=.19*mid+.22*stone-.25*stain;
         wet=.37*stain;
-        if(kind==${surface.grass}) {
-          // Mixed green and sun-dried grass, with bare earth alongside
-          // the maintenance paths. Never draw paving seams across turf.
-          vec2 path=abs(uvShore-vec2(0.,-1.139));
-          float verge=min(path.x,max(path.y,path.x-1.88))-.226;
-          float dirt=1.-smoothstep(-.022,.122,verge+.077*mid+.049*stone);
-          float dry=smoothstep(-.23,.34,field+.15*mid+.11*stone);
-          diffuseColor.rgb=mix(vec3(.078,.111,.061),vec3(.196,.184,.101),dry);
-          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.153,.091),.68*dirt);
-          wear=.24*mid+.29*stone+.09*grit;
-          wet=.14*stain;
+        if(natural) {
+          vec3 ground=terrain(uvShore,shoreAt.y,shoreFinish.x,field,mid,stone,grit);
+          float inside=kind==${surface.ground} ? 0.
+            : smoothstep(.1,.55,1.-shoreSoft.y+.3*mid+.22*stone+.16*broad);
+          // Loose stone: single pebbles lighter and darker than the bed.
+          vec3 laid=diffuseColor.rgb*(1.+.14*mid+.36*stone+.1*broad+.3*grit);
+          if(kind>=${surface.track}) {
+            // Two compacted wheel paths. A track across open ground keeps
+            // a grown-over crown between them.
+            float across=shoreSoft.x;
+            float rut=1.-smoothstep(.02,.085,abs(abs(across+.03*broad)-.125)+.02*stone);
+            laid*=1.-.27*rut;
+            if(kind==${surface.track}) {
+              float crown=(1.-smoothstep(.01,.07,abs(across)))*smoothstep(-.1,.3,mid+.6*broad);
+              laid=mix(laid,ground,.4*crown);
+            }
+          }
+          diffuseColor.rgb=mix(ground,laid,inside);
+          wear=.1*mid;
+          wet=.12*stain*inside;
+          patches*=.5;
+        } else if(kind==${surface.rock}) {
+          // Armour stone: a dark wet band at the waterline and weed above it.
+          float damp=1.-smoothstep(.03,.15,shoreUV.z+.05*patches);
+          float weed=1.-smoothstep(.0,.05,abs(shoreUV.z-.07+.03*mid));
+          diffuseColor.rgb*=1.+.3*mid+.3*stone;
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.055,.075,.04),.45*weed);
+          wear=-.3*damp;
+          wet=.7*damp;
         } else if(kind==${surface.road} || kind==${surface.lane}) {
-          // Paired wheel paths follow the two coastal lanes or the single
-          // drive to the quay. Abrasion fades along each stretch of road.
-          bool mainRoad=kind==${surface.road};
-          float across=mainRoad ? abs(uvShore.y+4.85)-.293 : abs(uvShore.x)-2.945;
+          // Paired wheel paths follow the two lanes of a road or the single
+          // lane of a drive. Abrasion fades along each stretch of road.
+          float across=kind==${surface.road} ? abs(shoreSoft.x)-.293 : shoreSoft.x;
           float gap=abs(abs(across+.032*broad+.013*mid)-.133);
           float tracks=1.-smoothstep(.011,.082,gap+.015*stone);
           float shoulder=smoothstep(.231,.317,abs(across)+.018*stone);
@@ -120,7 +178,7 @@ function paint() {
 // mesh per finish. Independent corners preserve crisp folds on painted sheet.
 function batch() {
   const vertices = [], colors = [], indices = [];
-  const finishes = [];
+  const finishes = [], soft = [];
   const tint = new THREE.Color();
   const sharedNormals = new Map();
   function face(color, a,b,c,d) {
@@ -183,8 +241,11 @@ function batch() {
     geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
     if(finishes.length){
       const kinds=new Uint8Array(vertices.length/3);
-      for(const [first,kind] of finishes)kinds.fill(kind,first,first+4);
+      for(const [first,kind,count] of finishes)kinds.fill(kind,first,first+count);
       geo.setAttribute('shoreKind',new THREE.BufferAttribute(kinds,1));
+      const edges=new Float32Array(vertices.length/3*2);
+      for(const [first,values] of soft)edges.set(values,first*2);
+      geo.setAttribute('shoreEdge',new THREE.BufferAttribute(edges,2));
     }
     geo.setIndex(indices);
     geo.computeVertexNormals();
@@ -201,10 +262,35 @@ function batch() {
     return result;
   }
   function strip(color,x,y,z,w,d,kind=0) {
-    if(kind)finishes.push([vertices.length/3,kind]);
+    if(kind)finishes.push([vertices.length/3,kind,4]);
     face(color,[x-w/2,y,z-d/2],[x-w/2,y,z+d/2],[x+w/2,y,z+d/2],[x+w/2,y,z-d/2]);
   }
-  return {face,smoothFace,bridge,box,rod,mesh,strip};
+  // Everything `build` adds takes one surface finish.
+  function finished(kind,build) {
+    const first=vertices.length/3;
+    build();
+    finishes.push([first,kind,vertices.length/3-first]);
+  }
+  // A flat triangle or quad in one finish, turned to face up. Each corner
+  // may carry [distance across a track, 1 on a soft edge and 0 inside].
+  function patch(color,kind,points,edges) {
+    const [a,b,c]=points;
+    const up=(b[2]-a[2])*(c[0]-a[0])-(b[0]-a[0])*(c[2]-a[2]);
+    if(up<0){
+      points=[...points].reverse();
+      edges=edges && [...edges].reverse();
+    }
+    const first=vertices.length/3;
+    finishes.push([first,kind,points.length]);
+    if(edges)soft.push([first,edges.flat()]);
+    face(color,...points);
+  }
+  // Rolling ground: corners shared by reference shade as one surface.
+  function sward(color,kind,...points) {
+    finishes.push([vertices.length/3,kind,points.length]);
+    smoothFace(color,...points);
+  }
+  return {face,smoothFace,bridge,box,rod,mesh,strip,finished,patch,sward};
 }
 
 // Soft grounding remains visible under overcast skies and beyond the
@@ -286,8 +372,9 @@ function reliefPallet({box,shade},x,z) {
   box(ochre,x,apron+.317,z,.105,.005,.062);
 }
 
-// Continue the industrial waterfront beyond the slip. The two freight piers
-// stop at different depths, leaving water between the repair quay and berths.
+// Continue the industrial waterfront beyond the slip. The freight berth to
+// the west shares its quay with the repair yard. The pier to the east stands
+// across the basin that the slip launches into.
 function portDistrict(ctx) {
   const {box,rod,face,shade,rand,strip}=ctx;
   const cargo=[0x783e32,0x536665,0x435964,0x8e533b,0x767972,0x2d514d,0xa09982];
@@ -320,11 +407,11 @@ function portDistrict(ctx) {
     for(let i=0;i<n;i++)for(let j=0;j<rows;j++)
       stack(x+i*1.882,z-j*.457,1+Math.floor(rand()*3));
   }
-  for(const [start,end,front] of [[-13.8,-4.89,1.67],[6.18,17.64,3.46]]){
+  for(const [start,end,front,sides] of [[-13.8,-4.89,1.67,[-1]],[10.5,20,3.46,both]]){
     const width=end-start, x=(start+end)/2;
     box(0x555955,x,-.131,(front-4)/2,width,.714,front+4);
     strip(0x807f76,x,.234,(front-4)/2,width,front+4,surface.concrete);
-    for(const s of both){
+    for(const s of sides){
       const u=x+s*(width/2-.109);
       box(0x99978b,u,.238,(front-4)/2,.218,.109,front+4);
       for(let v=front-.4;v>-4;v-=.868){
@@ -347,8 +434,8 @@ function portDistrict(ctx) {
   }
   block(-11.83,-.074,3,3);
   block(-11.83,-2.023,3,3);
-  block(8.25,1.598,4,4);
-  block(8.25,-1.931,4,3);
+  block(12.55,1.598,4,4);
+  block(12.55,-1.931,4,3);
   // Broad, joined storage sheds extend down the inland service road.
   for(const [x,z,w,d,h] of [[-9.9,-8.12,8.8,3.5,1.51],[-1.4,-8.01,5.7,3.82,1.77],
     [11.93,-8.19,9.93,3.82,1.22],[-6,-14.34,12.67,4.26,1.36],[8.4,-14.76,11.73,4.83,1.92]]){
@@ -378,124 +465,498 @@ function portDistrict(ctx) {
     }
   }
   portCrane(ctx,-5.921,.467);
-  portCrane(ctx,15.855,2.379);
+  portCrane(ctx,17.4,2.379);
   yardVehicle(ctx,'handler',-6.592,-1.32,-.29);
-  yardVehicle(ctx,'truck',8.74,-.914,-Math.PI/2);
+  yardVehicle(ctx,'truck',13.06,-.914,-Math.PI/2);
   yardVehicle(ctx,'tanker',3.948,-5.143,Math.PI/2);
   yardLamp(ctx,-5.65,-3.698,-1);
-  yardLamp(ctx,6.688,-3.735,-1);
+  yardLamp(ctx,11.05,-3.735,-1);
+  // The port road runs along the back of the harbour. Its wall is plain
+  // between the berths.
+  highway(ctx,Array.from({length:57},(_,i)=>[-21+i*.75,-4.85]));
+  for(const wall of [[-21,-4,-13.8,-4,0,1],[3.4,-4,10.5,-4,0,1],[20,-4,21,-4,0,1],[-4.89,1.67,-3.4,1.67,0,1]])
+    quayWall(ctx,wall);
+  strip(0x807f76,-4.145,.234,-1.165,1.49,5.67,surface.concrete);
 }
 
-function coast(ctx,theme) {
-  const {box,rod,shade,face,strip,bridge,rand}=ctx;
-  // The head of the quay connects to a longer coastal access road.
-  box(0x73756a,0,-.15,-12.5,40,.76,17);
-  box(0x706d62,0,-.15,-.75,6.8,.77,6.5);
-  const turf=theme==='wind';
-  for(let i=0;i<8;i++) for(let j=0;j<8;j++){
-    const tint=.963+rand()*.074;
-    const slab=turf ? 0x687452 : new THREE.Color(0x908d84).multiplyScalar(tint);
-    strip(slab,(i-3.5)*.85,apron,2.5-(j+.5)*.8125,.85,.8125,turf?surface.grass:surface.slab);
-  }
-  for(const s of both){
-    for(let j=0;j<12;j++){
-      const z=2.23-j*.54;
-      if(theme==='yard' && s===1 && Math.abs(z)<.83) continue;
-      box(0xb1aa97,s*3.35,apron,z,.14,.075,.532);
-      box(iron,s*3.403,.069,z,.044,.29,.125);
+// ---- The shore. Land fills the inland side (-Z) and the sea lies towards
+// +Z. Each site gives the height of its ground above the water at any point.
+// The terrain mesh, the armour stone and the water's chart of the seabed are
+// all taken from that one function, so foam and shallows follow the shore.
+const level=.23;
+const domain=[-21,-22,21,9], cell=.2;
+const smooth=(a,b,x)=>{const u=Math.min(1,Math.max(0,(x-a)/(b-a)));return u*u*(3-2*u);};
+const lerp=(a,b,u)=>a+(b-a)*u;
+
+// Height `d` units inland of the waterline on a shore of the given slope,
+// rounded over at the crest. A beach rises 1 in 6. Armour stone is steeper.
+function bank(d,slope) {
+  const h=d*slope, k=.035;
+  return h<level-k ? Math.max(h,-.9) : h>level+k ? level : level-(level+k-h)**2/(4*k);
+}
+// A quay or seawall: level ground to the back of the wall, which stands in
+// the last 0.3 units. Seaward the chart holds the distance from the face.
+const quay=d=>d>=.3 ? level : d>0 ? level*d/.3 : Math.max(d,-.9);
+// Distance inland of a coast drawn as z = coast(x), negative at sea. The
+// coast is sampled once as a polyline. Only the stretch that could be
+// nearer than the point straight up the beach is searched.
+function inland(coast) {
+  const first=-27, step=.1, count=541;
+  const line=Float64Array.from({length:count},(_,i)=>coast(first+i*step));
+  return (x,z)=>{
+    const here=coast(x), reach=Math.min(3.4,Math.abs(here-z));
+    let nearest=reach*reach;
+    const from=Math.max(0,Math.floor((x-reach-first)/step)), to=Math.min(count-2,Math.ceil((x+reach-first)/step));
+    for(let i=from;i<=to;i++){
+      const ax=first+i*step-x, az=line[i]-z, uz=line[i+1]-line[i];
+      const f=Math.min(1,Math.max(0,-(ax*step+az*uz)/(step*step+uz*uz)));
+      nearest=Math.min(nearest,(ax+f*step)**2+(az+f*uz)**2);
     }
-    strip(0x595e5e,s*2.945,apron+.003,-1.045,.61,5.9,surface.lane);
-    for(let j=0;j<13;j++)strip(0xc8b788,s*2.95,apron+.007,1.48-j*.42,.021,.184,surface.marking);
+    return Math.sign(here-z)*Math.sqrt(nearest);
+  };
+}
+// Distance inside a rectangle, negative outside.
+function within(x,z,[x0,z0,x1,z1]) {
+  const dx=Math.max(x0-x,x-x1), dz=Math.max(z0-z,z-z1);
+  return dx<0 && dz<0 ? -Math.max(dx,dz) : -Math.hypot(Math.max(dx,0),Math.max(dz,0));
+}
+// Low wooded hills behind the coast road.
+function hills(x,z,start) {
+  const rise=smooth(start,start-5,z);
+  if(!rise)return 0;
+  const swell=.6+.4*Math.sin(.29*x+1.7)*Math.cos(.21*z+.6)+.22*Math.sin(.71*x-.4*z);
+  return 1.3*rise*Math.max(0,swell);
+}
+
+const harbour=[[-23,-24,23,-4],[-13.8,-24,-3.4,1.67],[-3.4,-24,3.4,2.5],[10.5,-24,20,3.46]];
+const shores={
+  // Haikou: straight quays on a harbour. The repair quay continues the
+  // freight berth to the west. The slip launches into the basin to the east.
+  yard:{
+    road:()=>-4.85,
+    height(x,z) {
+      let inside=-9;
+      for(const q of harbour)inside=Math.max(inside,within(x,z,q));
+      return quay(inside);
+    },
+    ramp:(x,z)=>x>3.4 && x<6.3 && Math.abs(z)<.8 ? .264-.21*(x-3.29) : undefined,
+    walls:[[-21,-4,-13.8,-4,0,1],[-13.8,-4,-13.8,1.67,-1,0],[-13.8,1.67,-3.4,1.67,0,1],[-3.4,1.67,-3.4,2.5,-1,0],
+      [-3.4,2.5,3.4,2.5,0,1],[3.4,2.5,3.4,-4,1,0],[3.4,-4,10.5,-4,0,1],[10.5,-4,10.5,3.46,-1,0],
+      [10.5,3.46,20,3.46,0,1],[20,3.46,20,-4,1,0],[20,-4,21,-4,0,1]]
+  },
+  // Yangjiang: a field levelled behind a sandy beach. A cove to the west
+  // shelters the floatplane. Its near bank is armoured where the jetty lands.
+  solar:{
+    road:x=>-5.95+.25*Math.sin(.21*x+.6),
+    coast:inland(x=>{
+      const east=4.05+.22*Math.sin(.45*x+.8)+.1*Math.sin(1.3*x)-1.3*smooth(10,17,x);
+      const cove=-3.62+.1*Math.sin(1.1*x), west=1.3+.4*Math.sin(.4*x+1);
+      return cove+(east-cove)*smooth(-3.62,-3.08,x)+(west-cove)*(1-smooth(-11.4,-9.6,x));
+    }),
+    height(x,z) {
+      const rocky=smooth(-4.9,-4.2,x)*(1-smooth(2.3,3.1,z));
+      return bank(this.coast(x,z),lerp(.17,.62,rocky))+hills(x,z,-10.4);
+    },
+    armour:[[-3.75,-4.15,-2.95,2.75,640,.09],[-4.8,-4.2,-3.7,-3.3,120,.09]],
+    clear:[[-3.2,-4.9,8.9,2.7],[2.2,-6,3.6,-4]]
+  },
+  // Shantou: a grassy headland with a rocky foot between two sandy bays.
+  wind:{
+    road:x=>-5.4+.3*Math.sin(.19*x+.8),
+    coast:inland(x=>-2.75+.5*Math.sin(.29*x+.5)+.28*Math.sin(.8*x+2.1)+1.1*smooth(8,17,Math.abs(x))),
+    height(x,z) {
+      const main=this.coast(x,z);
+      const a=Math.atan2(z+1.25,x);
+      const rim=1+.06*Math.sin(3*a+1.2)+.04*Math.sin(5*a+.4)+.022*Math.sin(9*a);
+      const head=(rim-Math.hypot(x/4.95,(z+1.25)/5.05))*4.95;
+      return Math.max(bank(main,.17),bank(head,.5))+hills(x,z,-9.9);
+    },
+    armour:[[-5.6,-2.2,5.6,4.4,1500,.15,-.12,.14]],
+    clear:[[-2.9,-4.1,2.5,-2],[-2.9,-1.9,2.9,-.4],[-1,-.5,1,1.9],[-.3,-5,1.3,-4]]
+  },
+  // Sanya: a terrace cut into a low shore and faced with armour stone.
+  sam:{
+    road:x=>-5.6+.28*Math.sin(.23*x+2),
+    coast:inland(x=>3.32+.14*Math.sin(.6*x+.4)+.3*Math.sin(.33*x)-2.3*smooth(5.8,9.6,x)
+      -1.5*smooth(5.6,10,-x)+1.5*Math.exp(-(((x-14.5)/2.2)**2))),
+    height(x,z) {
+      const armoured=1-smooth(4.9,6.3,Math.abs(x));
+      return bank(this.coast(x,z),lerp(.17,.62,armoured))+hills(x,z,-10.1);
+    },
+    armour:[[-6.2,2.4,6.2,3.75,1250,.092]],
+    clear:[[-4,-3.7,4,3],[-1.1,-6,.6,-3.6]]
+  },
+  // Beihai: a compound on a walled point. Tidal sand runs away to the west
+  // and the shore turns north behind the east wall.
+  laser:{
+    road:x=>-5.5+.3*Math.sin(.2*x+3.4),
+    coast:inland(x=>lerp(2.3+.25*Math.sin(.5*x+2)-1.2*smooth(6,13,-x),-2.5+.35*Math.sin(.4*x),smooth(3.1,4.7,x))),
+    height(x,z) {
+      // Rubble is tipped against the foot of the seawall.
+      const point=within(x,z,[-3.9,-24,3.75,2.7]), toe=point<0 ? .14+.55*point : -1;
+      return Math.max(bank(this.coast(x,z),.17),quay(point),toe)+hills(x,z,-10);
+    },
+    walls:[[-3.9,1.7,-3.9,2.7,-1,0],[-3.9,2.7,3.75,2.7,0,1],[3.75,2.7,3.75,-1,1,0]],
+    faces:[],
+    armour:[[-4.25,2.68,4.1,3.02,380,.09,-.09,.16],[3.73,-.8,4.07,2.9,300,.09,-.09,.16],[-4.27,1.9,-3.88,2.9,70,.09,-.09,.16]],
+    clear:[[-3.5,-3.6,3.45,2.5],[-3.4,-6,-2.3,-3.5]]
   }
-  for(let i=0;i<16;i++){
-    const x=(i-7.5)*.425;
-    box(0xb7ad96,x,.233,2.47,.418,.091,.142);
-    box(i%2 ? iron : ochre,x,.282,2.506,.421,.012,.067);
-    if(i%3!==0) continue;
-    box(iron,x,.12,2.557,.156,.31,.071);
-    rod(iron,[x,.248,2.245],[x,.344,2.245],.049);
-    rod(ochre,[x,.335,2.245],[x,.374,2.245],.077);
-    shade(x,2.245,.18,.16);
-    // A continuous tyre sidewall and tread, hung from two steel straps.
-    for(const s of both)
-      rod(zinc,[x+s*.068,.199,2.608],[x+s*.103,.265,2.537],.011,.011,5);
-    const ring=(r,z)=>Array.from({length:16},(_,k)=>
-      [x+r*Math.cos(tau*k/16),.123+r*Math.sin(tau*k/16),z]);
-    const tyre=[ring(.068,2.564),ring(.117,2.564),ring(.135,2.582),
-      ring(.135,2.636),ring(.117,2.654),ring(.068,2.654)];
-    tyre.forEach((row,j)=>bridge(j===2 ? 0x181f21 : rubber,row,tyre[(j+1)%tyre.length]));
+};
+
+// Chart the bed for the water shader. Red holds the height of the ground
+// from 1 below the water to 0.28 above, green the distance to the nearest
+// wall face up to 1.65, and blue fades from 0 at a wall to 1 on open shore.
+const charts=new Map();
+export function shoreline(theme) {
+  if(charts.has(theme))return charts.get(theme);
+  const shore=shores[theme] ?? shores.yard;
+  const [x0,z0,x1,z1]=domain, walls=shore.walls ?? [], faces=shore.faces ?? walls;
+  const columns=Math.round((x1-x0)/cell), rows=Math.round((z1-z0)/cell);
+  const data=new Uint8Array(columns*rows*4);
+  const byte=v=>Math.round(255*Math.min(1,Math.max(0,v)));
+  for(let j=0;j<rows;j++)for(let i=0;i<columns;i++){
+    const x=x0+(i+.5)*cell, z=z0+(j+.5)*cell, k=4*(j*columns+i);
+    const ramp=shore.ramp?.(x,z), bed=ramp ?? shore.height(x,z);
+    let gap=9;
+    // Level ground behind a wall needs no distance from its face.
+    if(bed<level-.001)for(const [ax,az,bx,bz] of faces){
+      const ux=bx-ax, uz=bz-az;
+      const f=Math.min(1,Math.max(0,((x-ax)*ux+(z-az)*uz)/(ux*ux+uz*uz)));
+      gap=Math.min(gap,Math.hypot(x-ax-f*ux,z-az-f*uz));
+    }
+    // A launching ramp shelves like a beach between its cheek walls, with
+    // concrete and not pale sand under the water.
+    data[k]=byte((bed+1)/1.28);
+    data[k+1]=byte(ramp===undefined ? gap/1.65 : 1);
+    data[k+2]=byte(ramp===undefined ? smooth(.5,1.7,gap) : .16);
+    data[k+3]=255;
   }
-  // Worn wheel paths, narrow verges and paved access to each loading door.
-  strip(0x878579,0,.232,-4.85,35,1.51,surface.concrete);
-  strip(0x555957,0,.235,-4.85,35,1.21,surface.road);
-  for(const s of both){
-    strip(0xbdb8a3,s*10.45,.238,-4.31,14.1,.025,surface.marking);
-    strip(0x595e5e,s*2.945,.239,-4.12,.61,.26,surface.lane);
+  const map=new THREE.DataTexture(data,columns,rows,THREE.RGBAFormat);
+  map.magFilter=map.minFilter=THREE.LinearFilter;
+  map.needsUpdate=true;
+  const chart={theme,map,box:domain,walls,height:(x,z)=>shore.height(x,z),road:shore.road,armour:shore.armour ?? [],clear:shore.clear ?? []};
+  charts.set(theme,chart);
+  return chart;
+}
+
+// The terrain: a grid that is fine around the site and coarse beyond it.
+// Cells wholly under water are left out.
+function landscape({sward,face,finished},shore) {
+  const axis=(from,to,near)=>{
+    const stops=[];
+    for(let v=from;v<to-1e-6;v+=Math.abs(v+.01)<near ? .25 : Math.abs(v+.01)<near+3 ? .5 : 1)stops.push(v);
+    return [...stops,to];
+  };
+  const [x0,z0,x1,z1]=domain;
+  const xs=axis(x0,x1,7), zs=axis(z0,z1,6.5);
+  const grid=zs.map(z=>xs.map(x=>[x,shore.height(x,z),z]));
+  const tint=new THREE.Color(...palettes[shore.theme].straw);
+  for(let j=0;j+1<zs.length;j++)for(let i=0;i+1<xs.length;i++){
+    const corners=[grid[j][i],grid[j+1][i],grid[j+1][i+1],grid[j][i+1]];
+    if(corners.some(p=>p[1]>-.3))sward(tint,surface.ground,...corners);
   }
-  for(let i=-17;i<=17;i++) strip(ivory,i,.238,-4.85,.39,.027,surface.marking);
-  for(const s of both) yardLamp(ctx,s*2.827,-3.939,-1);
-  if(theme==='yard') {
-    portDistrict(ctx);
-    return;
+  // Close the cut edges of the model down to the seabed.
+  const skirt=(a,b)=>{
+    if(a[1]>-.3 || b[1]>-.3)face(tint,a,b,[b[0],-.6,b[2]],[a[0],-.6,a[2]]);
+  };
+  finished(surface.ground,()=>{
+    for(let i=0;i+1<xs.length;i++)skirt(grid[0][i],grid[0][i+1]);
+    for(let j=0;j+1<zs.length;j++)for(const row of [0,xs.length-1])skirt(grid[j][row],grid[j+1][row]);
+  });
+}
+
+// Irregular wave-worn boulder with a buried base and a slanted crown.
+function boulder({bridge,face},x,y,z,r,rand,color) {
+  const phase=rand()*tau, slope=rand()-.5, rise=r*(.53+rand()*.37);
+  const base=[],rim=[];
+  for(let k=0;k<5;k++){
+    const a=phase+tau*k/5,dx=r*Math.cos(a),dz=r*Math.sin(a);
+    base.push([x+dx*.8,y-.1-r*.4,z+dz*.85]);
+    rim.push([x+dx*.58+r*slope*.3,y+rise*.8+dx*slope*.36,z+dz*.64]);
   }
-  yardVehicle(ctx,'truck',theme==='solar' ? -2.65 : 3.38,-4.567,-Math.PI/2);
-  for(let i=-3;i<=3;i++) {
-    const x=i*3.99,z=-7-rand(),w=2.3+rand();
+  bridge(color,rim,base);
+  for(let k=0;k<5;k++) face(color,rim[(k+1)%5],rim[k],[x+r*slope*.2,y+rise,z]);
+}
+
+// Armour stone tipped along the stretches of shore each site lists as
+// [x0, z0, x1, z1, tries, size, lowest, highest]. A stone lands only where
+// the ground is within reach of the water.
+function armour(ctx,shore) {
+  let seed=40961;
+  const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  ctx.finished(surface.rock,()=>{
+    for(const [x0,z0,x1,z1,tries,size,low=-.1,high=.2] of shore.armour)for(let i=0;i<tries;i++){
+      const x=lerp(x0,x1,rand()), z=lerp(z0,z1,rand()), r=size*(.6+.8*rand());
+      const h=shore.height(x,z), tone=.82+.36*rand();
+      if(h<low || h>high)continue;
+      const color=new THREE.Color(i%3 ? 0x797568 : 0x5b605d).multiplyScalar(tone);
+      boulder(ctx,x,Math.max(h,-.06),z,r,rand,color);
+    }
+  });
+}
+
+// A quay or seawall along one straight face: [ax, az, bx, bz, outward x, z].
+// The body stands inside the land and carries a row of coping stones.
+function quayWall({box,finished},[ax,az,bx,bz,ox,oz]) {
+  const length=Math.hypot(bx-ax,bz-az), along=oz!==0;
+  const x=(ax+bx)/2, z=(az+bz)/2;
+  finished(surface.concrete,()=>
+    box(0x6b6960,x-ox*.15,-.19,z-oz*.15,along ? length+.3 : .3,.842,along ? .3 : length+.3));
+  const count=Math.max(1,Math.round(length/.43)), span=length/count;
+  for(let i=0;i<count;i++){
+    const f=(i+.5)/count, u=lerp(ax,bx,f)-ox*.075, v=lerp(az,bz,f)-oz*.075;
+    box(i%2 ? 0xb7ad96 : 0xaea692,u,.236,v,along ? span-.008 : .15,.09,along ? .15 : span-.008);
+  }
+}
+
+// A strip that follows a path. Roads keep the distance across in
+// `shoreEdge` for their wheel paths. `soft` is the width of the margin
+// that fades into the ground on either side.
+function ribbon({patch},kind,color,path,width,y,{soft=0,closed=false}={}) {
+  const n=path.length, half=width/2;
+  const side=path.map((p,i)=>{
+    const a=path[closed ? (i+n-1)%n : Math.max(0,i-1)], b=path[closed ? (i+1)%n : Math.min(n-1,i+1)];
+    const dx=b[0]-a[0], dz=b[1]-a[1], l=Math.hypot(dx,dz) || 1;
+    return [-dz/l,dx/l];
+  });
+  const lanes=soft ? [-half,soft-half,half-soft,half] : [-half,half];
+  const at=(i,u)=>[path[i][0]+side[i][0]*u,y,path[i][1]+side[i][1]*u];
+  const edge=u=>[u,soft && Math.abs(u)>half-1e-9 ? 1 : 0];
+  for(let i=0;i<(closed ? n : n-1);i++)for(let k=0;k+1<lanes.length;k++){
+    const j=(i+1)%n, u=lanes[k], v=lanes[k+1];
+    patch(color,kind,[at(i,v),at(j,v),at(j,u),at(i,u)],[edge(v),edge(v),edge(u),edge(u)]);
+  }
+}
+
+// A patch of laid ground inside an outline, with a soft margin all round.
+function spread({patch},kind,color,outline,y,soft=.3) {
+  const n=outline.length;
+  const centre=outline.reduce((c,p)=>[c[0]+p[0]/n,c[1]+p[1]/n],[0,0]);
+  const inner=outline.map(([x,z])=>{
+    const dx=centre[0]-x, dz=centre[1]-z, l=Math.hypot(dx,dz);
+    const f=Math.min(.6,soft/l);
+    return [x+dx*f,y,z+dz*f];
+  });
+  const middle=[centre[0],y,centre[1]];
+  outline.forEach(([x,z],i)=>{
+    const j=(i+1)%n;
+    if(soft)patch(color,kind,[[x,y,z],[outline[j][0],y,outline[j][1]],inner[j],inner[i]],[[0,1],[0,1],[0,0],[0,0]]);
+    patch(color,kind,[middle,inner[i],inner[j]]);
+  });
+}
+// The outline of a rounded plot, with an uneven edge where `wobble` is set.
+function plot(x0,z0,x1,z1,round=.5,wobble=0) {
+  const points=[], w=(x1-x0)/2, d=(z1-z0)/2, r=Math.min(round,w,d);
+  const count=Math.max(12,Math.round((w+d)*2.2));
+  for(let i=0;i<count;i++){
+    const a=tau*i/count, c=Math.cos(a), s=Math.sin(a);
+    // A superellipse keeps the sides straight and turns the corners.
+    const power=2/(1+4*(1-r/Math.min(w,d)));
+    const f=1+wobble*(Math.sin(3*a+x0)+.6*Math.sin(7*a+z0));
+    points.push([(x0+x1)/2+w*Math.sign(c)*Math.abs(c)**power*f,(z0+z1)/2+d*Math.sign(s)*Math.abs(s)**power*f]);
+  }
+  return points;
+}
+
+// Wire mesh between fence posts, kept apart from the painted batch so it
+// can be seen through and casts no solid shadow.
+function fencing() {
+  const points=[],wire=[],index=[];
+  function panel(a,b,low,high) {
+    const n=points.length/3, length=Math.hypot(b[0]-a[0],b[1]-a[1]);
+    points.push(a[0],low,a[1],b[0],low,b[1],b[0],high,b[1],a[0],high,a[1]);
+    wire.push(0,0,length,0,length,high-low,0,high-low);
+    index.push(n,n+1,n+2,n,n+2,n+3);
+  }
+  function mesh() {
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
+    geometry.setAttribute('wire',new THREE.Float32BufferAttribute(wire,2));
+    geometry.setIndex(index);
+    geometry.computeVertexNormals();
+    const material=new THREE.MeshStandardMaterial({color:0xa9b2af,transparent:true,depthWrite:false,
+      side:THREE.DoubleSide,roughness:.5,metalness:.35});
+    // Diamond mesh close up. Once the wires are finer than a pixel the
+    // panel settles to their average cover.
+    material.onBeforeCompile=shader=>{
+      shader.vertexShader='attribute vec2 wire;\nvarying vec2 wireAt;\n'+shader.vertexShader.replace(
+        '#include <begin_vertex>','#include <begin_vertex>\nwireAt=wire;');
+      shader.fragmentShader='varying vec2 wireAt;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+        #include <color_fragment>
+        vec2 lattice=vec2(wireAt.x+wireAt.y,wireAt.x-wireAt.y)*44.;
+        vec2 span=max(fwidth(lattice),vec2(.0001));
+        vec2 strand=1.-smoothstep(vec2(.08),vec2(.08)+span,abs(fract(lattice)-.5));
+        float cover=mix(max(strand.x,strand.y),.3,smoothstep(.25,.8,max(span.x,span.y)));
+        diffuseColor.a*=.92*cover;`);
+    };
+    const result=new THREE.Mesh(geometry,material);
+    result.name='Perimeter fence';
+    return result;
+  }
+  return {panel,mesh,count:()=>index.length};
+}
+
+// Chain-link fence along a path: posts every 3 m or so, a top rail and mesh.
+function fence({box,wire},path,height=.36) {
+  const steel=0x7f8a88;
+  for(let i=0;i+1<path.length;i++){
+    const a=path[i], b=path[i+1], length=Math.hypot(b[0]-a[0],b[1]-a[1]);
+    const bays=Math.max(1,Math.round(length/.44));
+    for(let k=i ? 1 : 0;k<=bays;k++){
+      const f=k/bays;
+      box(steel,lerp(a[0],b[0],f),level+height/2+.01,lerp(a[1],b[1],f),.022,height+.02,.022);
+    }
+    box(steel,(a[0]+b[0])/2,level+height,(a[1]+b[1])/2,.014,.014,length,0,Math.atan2(b[0]-a[0],b[1]-a[1]));
+    wire.panel(a,b,level,level+height);
+  }
+}
+
+// A double gate standing open between two posts, the leaves swung inwards.
+function gate({box,rod,wire,shade},a,b,inward,height=.36) {
+  const span=Math.hypot(b[0]-a[0],b[1]-a[1])/2;
+  for(const [post,other] of [[a,b],[b,a]]){
+    const ux=(other[0]-post[0])/(2*span), uz=(other[1]-post[1])/(2*span);
+    // Each leaf stands a little short of square to the opening.
+    const end=[post[0]+span*(.26*ux+.96*inward[0]),post[1]+span*(.26*uz+.96*inward[1])];
+    box(0x4c5759,post[0],level+height/2+.03,post[1],.04,height+.06,.04);
+    shade(post[0],post[1],.07,.07,.5);
+    for(const y of [level+.03,level+height])
+      rod(0x7f8a88,[post[0],y,post[1]],[end[0],y,end[1]],.008,.008,4);
+    rod(0x7f8a88,[end[0],level+.02,end[1]],[end[0],level+height,end[1]],.009,.009,4);
+    wire.panel(post,end,level+.03,level+height);
+  }
+}
+
+// A sentry hut beside a gate: rendered block, an overhanging roof, a window
+// to the road and a lamp over the door.
+function sentry({box,shade,lamps,glow},x,z) {
+  shade(x,z,.26,.26,.7);
+  box(0xb8b3a1,x,apron+.14,z,.24,.28,.24);
+  box(iron,x,apron+.02,z,.25,.04,.25);
+  box(0x4d5a52,x,apron+.295,z,.32,.03,.32);
+  box(0x244555,x,apron+.19,z-.122,.14,.09,.008);
+  box(0x983145,x+.05,apron+.11,z+.122,.09,.2,.008);
+  lamps.box(0xffcd82,x+.05,apron+.245,z+.13,.07,.02,.02);
+  glow(x+.05,z+.25,.22,.24,.2);
+}
+
+// A two-lane road with a concrete shoulder, a broken centre line and a
+// solid line along each edge.
+function highway(ctx,path) {
+  ribbon(ctx,surface.concrete,0x878579,path,1.51,.232);
+  ribbon(ctx,surface.road,0x555957,path,1.21,.235);
+  for(const s of both)
+    ribbon(ctx,surface.marking,0xbdb8a3,path.map(([x,z],i)=>{
+      const [ax,az]=path[Math.max(0,i-1)], [bx,bz]=path[Math.min(path.length-1,i+1)];
+      const l=Math.hypot(bx-ax,bz-az);
+      return [x-s*.54*(bz-az)/l,z+s*.54*(bx-ax)/l];
+    }),.025,.238);
+  for(let i=0;i+1<path.length;i++){
+    const [ax,az]=path[i], [bx,bz]=path[i+1];
+    ribbon(ctx,surface.marking,ivory,[[lerp(ax,bx,.3),lerp(az,bz,.3)],[lerp(ax,bx,.7),lerp(az,bz,.7)]],.027,.238);
+  }
+}
+
+// A gravel track across open ground, or an asphalt drive when `sealed`.
+function track(ctx,path,width=.5,sealed=false,y=.2355) {
+  if(sealed)ribbon(ctx,surface.lane,0x595e5e,path,width,y);
+  else ribbon(ctx,surface.track,0xa59a7e,path,width,.2345,{soft:Math.min(.16,width*.3)});
+}
+
+// Points along a smooth curve through the given corners.
+function sweep(corners,step=.35) {
+  const path=[];
+  for(let i=0;i+1<corners.length;i++){
+    const p=[corners[Math.max(0,i-1)],corners[i],corners[i+1],corners[Math.min(corners.length-1,i+2)]];
+    const count=Math.max(1,Math.round(Math.hypot(p[2][0]-p[1][0],p[2][1]-p[1][1])/step));
+    for(let k=0;k<count;k++){
+      const u=k/count;
+      path.push([0,1].map(c=>.5*(2*p[1][c]+(p[2][c]-p[0][c])*u+(2*p[0][c]-5*p[1][c]+4*p[2][c]-p[3][c])*u*u
+        +(3*p[1][c]-p[0][c]-3*p[2][c]+p[3][c])*u*u*u)));
+    }
+  }
+  return [...path,corners.at(-1)];
+}
+
+// A conifer of three drooping tiers.
+function tree({rod,shade,face},x,y,z,h,i,detail) {
+  const foliage=[0x30493d,0x40553f,0x364e42,0x506047,0x435d50];
+  const lean=h*(detail()*.15-.044);
+  const width=.22+detail()*.12;
+  rod(0x544632,[x,y-.04,z],[x,y+.22+h*.26,z],.023+h*.012,.02,4);
+  shade(x,z,h*width*1.4,h*width,.65,y+.003);
+  // Offset, drooping branch tips break up the silhouette at each tier.
+  const tint=new THREE.Color(foliage[i%foliage.length]);
+  for(let j=0;j<3;j++) {
+    const base=j*.239, r=h*width*(1-j*.216);
+    const tip=[x+lean*(base+.52),y+.16+h*(base+.52),z];
+    const core=[x+lean*base,y+.16+h*(base+.065),z];
+    const branches=Array.from({length:8},(_,k)=>{
+      const a=tau*(k/8+j*.19+i*.37), reach=r*(k%2 ? .57 : .87+detail()*.31);
+      return [core[0]+reach*Math.cos(a),core[1]-h*detail()*.15,z+reach*Math.sin(a)];
+    });
+    const underside=tint.clone().multiplyScalar(.54);
+    for(let k=0;k<8;k++){
+      const p=branches[k],q=branches[(k+1)%8];
+      face(tint,q,p,tip);
+      face(underside,p,q,core);
+    }
+    tint.multiplyScalar(1.18);
+  }
+}
+
+// A low, lumpy bush.
+function bush({face},x,y,z,r,i,detail) {
+  const tint=new THREE.Color([0x4a5d38,0x55653d,0x3f5636,0x62693f][i%4]).multiplyScalar(.85+.3*detail());
+  const lit=tint.clone().multiplyScalar(1.28);
+  const ring=(scale,h)=>Array.from({length:6},(_,k)=>{
+    const a=tau*(k/6+i*.13), reach=r*scale*(.75+.5*detail());
+    return [x+reach*Math.cos(a),y+h*(.8+.4*detail()),z+reach*Math.sin(a)];
+  });
+  const foot=ring(1,0).map(p=>[p[0],y-.02,p[2]]), waist=ring(.72,r*.7), top=[x+r*.3*(detail()-.5),y+r*1.05,z];
+  for(let k=0;k<6;k++){
+    const j=(k+1)%6;
+    face(tint,foot[k],foot[j],waist[j],waist[k]);
+    face(lit,waist[k],waist[j],top);
+  }
+}
+
+// Behind every site but the harbour: the coast road, a line of workshops
+// with paved doorways, and woods on the hills. `clear` lists the plots
+// [x0, z0, x1, z1] where bushes must not grow.
+function hinterland(ctx,theme,clear=[]) {
+  const {strip,rand,shore}=ctx;
+  const line=shore.road;
+  highway(ctx,Array.from({length:57},(_,i)=>[-21+i*.75,line(-21+i*.75)]));
+  yardVehicle(ctx,'truck',theme==='solar' ? 5.2 : 3.38,line(theme==='solar' ? 5.2 : 3.38)+.283,-Math.PI/2);
+  for(let i=-4;i<=4;i++) {
+    const x=i*3.99, verge=line(x)-.76, z=verge-1.4-rand(), w=2.3+rand();
     const front=z+.8;
     const height=.65+rand()*.45;
-    if(turf && i===-1){
+    if(theme==='wind' && i===-1){
       waterTower(ctx,x,z);
-      yardVehicle(ctx,'tanker',x,-5.987,Math.PI/2);
+      yardVehicle(ctx,'tanker',x,verge-.38,Math.PI/2);
       continue;
     }
-    strip(0x89877d,x-w*.11,.234,(front-5.45)/2,w*.76,-5.45-front,surface.concrete);
-    for(const s of both) strip(0xbdb8a3,x+s*1.46,.238,-5.39,.92,.025,surface.marking);
+    strip(0x89877d,x-w*.11,.234,(front+verge)/2+.04,w*.76,verge-front+.08,surface.concrete);
     workshop(ctx,x,z,w,1.6,height,
       i%2 ? 0x87776a : 0xa29e87,i%3 ? 0x556369 : 0x8e5144);
   }
   // Keep branch variation independent of the layout seed used by the yard.
   let seed=7231;
   const detail=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
-  const foliage=[0x30493d,0x40553f,0x364e42,0x506047,0x435d50];
-  for(let i=0;i<150;i++) {
-    const x=rand()*32-16,z=-9-rand()*6,h=.45+rand()*1.67;
-    const lean=h*(detail()*.15-.044);
-    const width=.22+detail()*.12;
-    rod(0x544632,[x,.19,z],[x,.45+h*.26,z],.023+h*.012,.02,4);
-    shade(x,z,h*width*1.4,h*width,.65,.233);
-    // Offset, drooping branch tips break up the silhouette at each tier.
-    const tint=new THREE.Color(foliage[i%foliage.length]);
-    for(let j=0;j<3;j++) {
-      const base=j*.239, r=h*width*(1-j*.216);
-      const tip=[x+lean*(base+.52),.39+h*(base+.52),z];
-      const core=[x+lean*base,.39+h*(base+.065),z];
-      const branches=Array.from({length:8},(_,k)=>{
-        const a=tau*(k/8+j*.19+i*.37), reach=r*(k%2 ? .57 : .87+detail()*.31);
-        return [core[0]+reach*Math.cos(a),core[1]-h*detail()*.15,z+reach*Math.sin(a)];
-      });
-      const underside=tint.clone().multiplyScalar(.54);
-      for(let k=0;k<8;k++){
-        const p=branches[k],q=branches[(k+1)%8];
-        face(tint,q,p,tip);
-        face(underside,p,q,core);
-      }
-      tint.multiplyScalar(1.18);
-    }
+  for(let i=0;i<170;i++) {
+    const x=rand()*40-20,z=line(x)-3.9-rand()*10.5,h=.45+rand()*1.67;
+    tree(ctx,x,shore.height(x,z),z,h,i,detail);
   }
-  // Irregular wave-worn boulders with submerged bases and slanted crowns.
-  for(const s of both) for(let i=0;i<130;i++){
-    const x=s*(3.44+rand()*9),z=-4.01+rand()*.43;
-    const r=.08+rand()*.29;
-    const phase=rand()*tau, slope=rand()-.5, rise=r*(.53+rand()*.37);
-    const base=[],rim=[];
-    for(let k=0;k<5;k++){
-      const a=phase+tau*k/5,dx=r*Math.cos(a),dz=r*Math.sin(a);
-      base.push([x+dx*.7,-.08,z+dz*.77]);
-      rim.push([x+dx*.45+r*slope*.3,rise*.76+dx*slope*.36,z+dz*.54]);
-    }
-    const color=i%2 ? 0x797568 : 0x5b605d;
-    bridge(color,rim,base);
-    for(let k=0;k<5;k++) face(color,rim[(k+1)%5],rim[k],[x,rise,z]);
+  // Bushes and the odd tree on open ground between the road and the shore.
+  const open=(x,z)=>shore.height(x,z)>level-.005 && Math.abs(z-line(x))>1.1
+    && !clear.some(([x0,z0,x1,z1])=>x>x0 && x<x1 && z>z0 && z<z1);
+  for(let i=0;i<300;i++) {
+    const x=rand()*40-20, z=line(x)-1+rand()*9.5, grown=rand()<.1, size=rand();
+    if(!open(x,z))continue;
+    if(grown)tree(ctx,x,level,z,.45+size*.75,i,detail);
+    else bush(ctx,x,level,z,.06+size*.09,i,detail);
   }
 }
 
@@ -541,12 +1002,16 @@ function repairSlip({box,rod,shade,face}) {
     }
     box(iron,.425,.289,s*.457,5.816,.058,.111);
     box(zinc,.425,.328,s*.457,5.816,.022,.055);
-    box(0x777974,3.936,.098,s*.405,1.32,.058,.796,0,0,-.207);
-    box(iron,3.965,.176,s*.457,1.316,.088,.099,0,0,-.207);
-    box(zinc,3.973,.225,s*.457,1.316,.022,.064,0,0,-.207);
-    for(let j=0;j<7;j++)
+    // The ways run on down the ramp and under the water of the basin.
+    box(0x777974,4.71,-.064,s*.405,2.9,.058,.796,0,0,-.207);
+    box(iron,4.739,.014,s*.457,2.896,.088,.099,0,0,-.207);
+    box(zinc,4.747,.063,s*.457,2.896,.022,.064,0,0,-.207);
+    for(let j=0;j<15;j++)
       box(0x666562,3.43+j*.178,.213-j*.037,s*.401,.053,.063,.798,0,0,-.207);
+    // Solid cheek walls carry the ramp down to the bed.
+    box(0x6b6960,4.6,-.395,s*.85,2.5,.7,.1,0,0,-.207);
   }
+  box(0x5f5e57,4.66,-.36,0,2.9,.5,1.62,0,0,-.207);
   for(const x of [-1.46,-.889,-.318,.253,.824,1.395]){
     box(iron,x,.381,0,.144,.082,1.405);
     box(0xad542f,x,.429,0,.167,.025,1.411);
@@ -558,8 +1023,55 @@ function repairSlip({box,rod,shade,face}) {
   }
 }
 
+// The repair quay: jointed slabs to the wall, mooring fittings along the
+// harbour face, and one drive in from the port road past the halls.
+function repairQuay(ctx) {
+  const {box,rod,shade,strip,bridge,rand,finished}=ctx;
+  for(let i=0;i<8;i++) for(let j=0;j<8;j++){
+    const slab=new THREE.Color(0x908d84).multiplyScalar(.963+rand()*.074);
+    strip(slab,(i-3.5)*.85,apron,2.5-(j+.5)*.8125,.85,.8125,surface.slab);
+  }
+  finished(surface.concrete,()=>{
+    box(0x6b6960,0,-.19,2.35,6.8,.842,.3);
+    box(0x6b6960,-3.25,-.19,2.085,.3,.842,.83);
+    for(const [z,d] of [[1.665,1.67],[-2.415,3.17]])box(0x6b6960,3.25,-.19,z,.3,.842,d);
+  });
+  // Coping and fenders down the basin side, open at the mouth of the slip.
+  for(let j=0;j<12;j++){
+    const z=2.23-j*.54;
+    if(Math.abs(z)<.83) continue;
+    box(0xb1aa97,3.35,apron,z,.14,.075,.532);
+    box(iron,3.403,.069,z,.044,.29,.125);
+  }
+  box(0xb1aa97,-3.35,apron,2.085,.14,.075,.83);
+  for(let i=0;i<16;i++){
+    const x=(i-7.5)*.425;
+    box(0xb7ad96,x,.233,2.47,.418,.091,.142);
+    box(i%2 ? iron : ochre,x,.282,2.506,.421,.012,.067);
+    if(i%3!==0) continue;
+    box(iron,x,.12,2.557,.156,.31,.071);
+    rod(iron,[x,.248,2.245],[x,.344,2.245],.049);
+    rod(ochre,[x,.335,2.245],[x,.374,2.245],.077);
+    shade(x,2.245,.18,.16);
+    // A continuous tyre sidewall and tread, hung from two steel straps.
+    for(const s of both)
+      rod(zinc,[x+s*.068,.199,2.608],[x+s*.103,.265,2.537],.011,.011,5);
+    const ring=(r,z)=>Array.from({length:16},(_,k)=>
+      [x+r*Math.cos(tau*k/16),.123+r*Math.sin(tau*k/16),z]);
+    const tyre=[ring(.068,2.564),ring(.117,2.564),ring(.135,2.582),
+      ring(.135,2.636),ring(.117,2.654),ring(.068,2.654)];
+    tyre.forEach((row,j)=>bridge(j===2 ? 0x181f21 : rubber,row,tyre[(j+1)%tyre.length]));
+  }
+  // The yard's one drive: in from the port road and along the west side.
+  track(ctx,[[-2.945,-4.25],[-2.945,-2.6],[-2.945,-.9],[-2.945,.7],[-2.945,1.55]],.61,true,apron+.003);
+  for(let j=0;j<12;j++)strip(0xc8b788,-2.95,apron+.007,1.3-j*.42,.021,.184,surface.marking);
+  for(const x of [-2.2,2.827]) yardLamp(ctx,x,-3.939,-1);
+}
+
 function boatyard(ctx) {
   const {box,rod,shade}=ctx;
+  repairQuay(ctx);
+  portDistrict(ctx);
   fabricationHall(ctx,-.581,-2.91,3.997,1.467,3);
   fabricationHall(ctx,2.09,-2.91,1.103,1.046,1);
   yardVehicle(ctx,'van',-2.949,-2.23);
@@ -591,12 +1103,27 @@ function boatyard(ctx) {
 }
 
 function solarField(ctx) {
-  const {box,rod,shade,rand}=ctx;
+  const {box,rod,shade,rand,strip,shore}=ctx;
   mooredFloatplane(ctx,-5.53,-.66);
+  // Levelled earth inside the fence. A track from the coast road passes the
+  // gate and runs between the two blocks of panels. The sheds and the
+  // inverter stand on a concrete apron beside the entrance.
+  const gateway=2.82, north=-4, road=shore.road(gateway);
+  ctx.spread(surface.gravel,0x9a8d72,ctx.plot(-2.98,north-.05,8.72,2.55,.45,.004),.22);
+  strip(0x8f8c80,-.175,.2365,-2.875,5.15,1.95,surface.concrete);
+  ctx.track(ctx.sweep([[gateway+.3,road+.55],[gateway,north-.5],[gateway,north+.4]]),.55);
+  ctx.ribbon(surface.ruts,0x9a8d72,[[gateway,north+.3],[gateway,-1],[gateway,2.15]],.5,.2345);
+  ctx.ribbon(surface.ruts,0x9a8d72,ctx.sweep([[gateway,-2.6],[3.3,-2.22],[5.5,-2.18],[8.3,-2.18]]),.46,.2345);
+  ctx.track(ctx.sweep([[gateway-.3,north-.42],[0,north-.38],[-2.7,north-.32],[-3.55,north-.24],[-3.85,north-.08]]),.26);
+  const west=-2.93, east=8.66, south=2.5;
+  ctx.fence([[gateway-.3,north],[west,north],[west,south],[east,south],[east,north],[gateway+.3,north]]);
+  ctx.gate([gateway-.3,north],[gateway+.3,north],[0,1]);
+  yardLamp(ctx,gateway-.62,north+.12,1);
+  yardLamp(ctx,-2.7,-3.25,1);
   workshop(ctx,1.3,-2.991,1.884,1.116,.657,0xc7be9d,0x667575,true);
   workshop(ctx,-1.17,-3.116,1.67,1.25,.54,0xc3c9ba,0x496065);
   yardVehicle(ctx,'van',2.81,-.238);
-  yardVehicle(ctx,'forklift',-2.945,-2.015,0);
+  yardVehicle(ctx,'forklift',-2.5,-2.12,0);
   utilityStation(ctx,-.008,-3.024,1);
   reliefPennant(ctx,-2.508,1.927,1.176,.542);
   reliefPallet(ctx,-1.196,-2.155);
@@ -604,8 +1131,10 @@ function solarField(ctx) {
   stores(ctx,-2.024,-2.17);
   const cells=batch();
   const tilt=.41, sin=Math.sin(tilt),cos=Math.cos(tilt);
-  for(let row=-1;row<=1;row++)for(const s of both) {
-    const x=s*1.23, z=row*1.31;
+  // Six tables make the block the camera frames. A second block continues
+  // the farm along the shore. Every column keeps the same cell pitch.
+  for(let row=-1;row<=1;row++)for(const x of [-1.23,1.23,4.373,7.067]) {
+    const z=row*1.31;
     shade(x,z,1.669,.904,.68);
     for(const side of both) {
       const u=x+side*.84;
@@ -642,15 +1171,25 @@ function solarField(ctx) {
 }
 
 function windFarm(ctx) {
-  const {box,rod,shade,group,strip}=ctx;
+  const {box,rod,shade,group,shore}=ctx;
+  // One gravel track climbs the neck of the headland from the coast road
+  // and forks to a crane pad at the foot of each tower. The switchgear
+  // stands in a fenced yard beside the service shed.
+  const towers=[[-1.93,-1.139],[1.93,-1.139],[0,1.06]];
+  const stone=0xa59a7e;
+  ctx.spread(surface.gravel,stone,ctx.plot(-2.75,-3.95,2.3,-2.2,.4,.012),.22);
+  for(const [x,z] of towers)ctx.spread(surface.gravel,stone,ctx.plot(x-.8,z-.56,x+.8,z+.62,.35,.02),.2);
+  ctx.track(ctx.sweep([[.75,shore.road(.75)+.55],[.5,-4.3],[.08,-3.1],[0,-1.9],[0,-.6],[0,.5]]),.5);
+  ctx.track(ctx.sweep([[0,-1.75],[-.5,-1.3],[-1.3,-1.2]]),.44);
+  ctx.track(ctx.sweep([[0,-1.75],[.5,-1.3],[1.3,-1.2]]),.44);
+  ctx.fence([[-2.42,-3.58],[-.58,-3.58],[-.58,-2.42],[-2.42,-2.42],[-2.42,-3.58]]);
+  yardLamp(ctx,-.42,-3.7,1);
   workshop(ctx,1.2,-3.29,1.35,.969,.506,0x9e9e8c,0x435357,true);
   yardVehicle(ctx,'van',0,-.274);
   utilityStation(ctx,-1.505,-3.024,3);
   reliefPennant(ctx,-1.452,1.639,1.014,.462);
   reliefPallet(ctx,.719,-2.427);
   reliefPallet(ctx,1.212,-2.427);
-  strip(0x938e7d,0,.2435,-.747,.472,6.18,surface.concrete);
-  strip(0x938e7d,0,.2445,-1.139,4.239,.457,surface.concrete);
   const white=0xe3e0ce;
   const rotor=batch();
   // Swept blades widen at the shoulder and twist towards a thin tip.
@@ -676,7 +1215,7 @@ function windFarm(ctx) {
     vertexColors:true,side:THREE.DoubleSide,roughness:.42
   }));
   const rotors=group.userData.rotors=[];
-  for(const [x,z] of [[-1.93,-1.139],[1.93,-1.139],[0,1.06]]) {
+  for(const [x,z] of towers) {
     const y=2.522;
     shade(x,z,.65,.62,.76);
     rod(0xb1ad99,[x,.238,z],[x,.304,z],.373,.325,18);
@@ -701,17 +1240,34 @@ export function createShoreScene(theme) {
   group.name='Shore · '+theme;
   let seed=5649;
   const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
-  const surfaces=batch(), lamps=batch(), contact=groundPatches(), spill=groundPatches(true);
+  const shore=shoreline(theme);
+  const surfaces=batch(), lamps=batch(), contact=groundPatches(), spill=groundPatches(true), wire=fencing();
   // Parts that move are separate meshes in the same weathered finish.
-  const ctx={...surfaces,shade:contact.shade,glow:spill.shade,lamps,group,rand,batch,finish:paint(),surface};
+  const ctx={...surfaces,shade:contact.shade,glow:spill.shade,lamps,group,rand,batch,finish:paint(theme),surface,
+    shore,wire,plot,sweep};
   ctx.pennant=(x,z,height,width)=>reliefPennant(ctx,x,z,height,width);
-  coast(ctx,theme);
+  // Ground works for the builders that place a site.
+  ctx.track=(path,width,sealed)=>track(ctx,path,width,sealed);
+  ctx.spread=(kind,color,outline,soft)=>spread(ctx,kind,color,outline,.2335,soft);
+  ctx.ribbon=(kind,color,path,width,y,options)=>ribbon(ctx,kind,color,path,width,y,options);
+  ctx.fence=path=>fence(ctx,path);
+  ctx.gate=(a,b,inward)=>gate(ctx,a,b,inward);
+  ctx.sentry=(x,z)=>sentry(ctx,x,z);
+  landscape(ctx,shore);
+  armour(ctx,shore);
   const subject={wind:windFarm,solar:solarField,sam:samBattery,laser:laserSite}[theme] ?? boatyard;
   group.userData.photoBounds=subject(ctx);
+  if(subject!==boatyard){
+    shore.walls.forEach(wall=>quayWall(ctx,wall));
+    hinterland(ctx,theme,shore.clear);
+  }
+  // The water draws its shallows and foam from the same shore.
+  group.userData.shoreline={map:shore.map,box:shore.box};
   const lights=lamps.mesh('Workshop lights',new THREE.MeshBasicMaterial({
     vertexColors:true, toneMapped:false
   }));
-  group.add(surfaces.mesh('Waterfront',paint()),contact.mesh(),lights,spill.mesh());
+  group.add(surfaces.mesh('Waterfront',paint(theme)),contact.mesh(),lights,spill.mesh());
+  if(wire.count())group.add(wire.mesh());
   updateShoreScene(group,0,0);
   return group;
 }

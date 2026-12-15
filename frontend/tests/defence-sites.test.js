@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {AdditiveBlending, Box3, Raycaster, Vector3} from 'three';
-import {createShoreScene, updateShoreScene} from '../src/shore-scene.js';
+import {createShoreScene, shoreline, updateShoreScene} from '../src/shore-scene.js';
 
 const quarter = Math.PI/2;
 const parts = (group, name) => {
@@ -82,12 +82,61 @@ test('the battery is four rigid 8x8 launchers with four canisters each, around t
     for (let i = 0; i < position.count; i++)
       if (position.getY(i) > .8) tops.add(Math.sign(position.getX(i)) + '/' + (position.getZ(i) < -.17));
     assert.equal(tops.size, 4);
-    // One vehicle carries cab, deck and pack: an 11 m truck (1.69 units), unbroken from end to end.
-    const {x, z} = pack.position;
-    for (const along of [-.2, -.6, -1, -1.4]) assert.ok(height(x, z + along) > .44, 'deck under ' + along);
-    assert.ok(height(x, z - 1.35) > .7, 'cab roof');
-    assert.ok(height(x, z - 1.95) < .26, 'open hardstand ahead of the cab');
+    // One vehicle carries cab, deck and pack: an 11 m truck (1.69 units), unbroken from end to
+    // end. Each launcher has its own heading, so measure forward of the hinge and across the deck.
+    const {x, z} = pack.position, yaw = pack.rotation.y;
+    const at = (ahead, aside = 0) => height(x + Math.sin(yaw)*ahead + Math.cos(yaw)*aside, z + Math.cos(yaw)*ahead - Math.sin(yaw)*aside);
+    for (const ahead of [.2, .6, 1, 1.4]) assert.ok(at(ahead) > .44, 'deck at ' + ahead);
+    assert.ok(at(1.35) > .7, 'cab roof');
+    assert.ok(at(1.95) < .26, 'open hardstand ahead of the cab');
+    // An earth-filled wall stands on both sides and behind the tail. The front is open.
+    for (const aside of [-.52, .52]) {
+      assert.ok(at(.3, aside) > .4 && at(.3, aside) < .5, 'side wall');
+      assert.ok(at(1.5, aside) < .26, 'open beside the cab');
+    }
+    assert.ok(at(-.585) > .4 && at(-.585) < .5, 'wall behind the tail');
+    // The pad is concrete laid in the gravel.
+    assert.ok(Math.abs(at(.9, .36) - .237) < .001);
   }
+});
+
+test('the battery is emplaced: launchers dispersed about the radar inside a fenced hardstand', () => {
+  const group = createShoreScene('sam');
+  group.updateMatrixWorld(true);
+  const packs = parts(group, 'Launch canisters');
+  const hub = new Vector3().setFromMatrixPosition(group.getObjectByName('Engagement radar').matrixWorld);
+  const search = new Vector3().setFromMatrixPosition(group.getObjectByName('Acquisition radar').matrixWorld);
+  // The engagement radar stands in the middle, where the photo camera aims.
+  assert.ok(Math.hypot(hub.x, hub.z) < .3);
+  // One launcher in each quarter, none parked beside another, no two facing the same way round.
+  const quarters = new Set(), headings = new Set();
+  for (const pack of packs) {
+    const {x, z} = pack.position;
+    quarters.add(Math.sign(x - hub.x) + '/' + Math.sign(z - hub.z));
+    headings.add(Math.round(pack.rotation.y*100));
+    assert.ok(Math.hypot(x - hub.x, z - hub.z) > 2);
+    for (const other of packs) assert.ok(other === pack || other.position.distanceTo(pack.position) > 2.5);
+  }
+  assert.equal(quarters.size, 4);
+  assert.equal(headings.size, 3);
+  assert.ok(search.z > hub.z + 1 && Math.abs(search.x) < 1, 'acquisition radar between the forward launchers');
+  // Graded gravel under the whole battery, wheel paths round the radar, and a track in from the coast road.
+  const {position, shoreKind} = group.getObjectByName('Waterfront').geometry.attributes;
+  const laid = {8:new Box3(), 9:new Box3(), 10:new Box3()}, point = new Vector3();
+  for (let i = 0; i < position.count; i++) laid[shoreKind.getX(i)]?.expandByPoint(point.fromBufferAttribute(position, i));
+  const {photoBounds} = group.userData;
+  assert.ok(laid[8].min.x < photoBounds.min.x && laid[8].max.x > photoBounds.max.x);
+  assert.ok(laid[8].min.z < photoBounds.min.z && laid[8].max.z > photoBounds.max.z);
+  assert.ok(laid[10].min.x < -1.5 && laid[10].max.x > 1.5 && laid[10].min.z < -3 && laid[10].max.z > .8);
+  assert.ok(laid[9].min.z < shoreline('sam').road(-.6) + .7 && laid[9].max.z > -3.5 && laid[9].max.z < -3);
+  // The fence clears the battery on every side and stays below the truck cabs.
+  const fence = new Box3().setFromObject(group.getObjectByName('Perimeter fence'));
+  assert.ok(fence.min.x < photoBounds.min.x - .3 && fence.max.x > photoBounds.max.x + .3);
+  assert.ok(fence.min.z < photoBounds.min.z - .3 && fence.max.z > photoBounds.max.z + .2);
+  assert.ok(fence.max.y < .62);
+  // A sentry hut stands inside the gate, lower than a truck cab.
+  const roof = new Raycaster(new Vector3(-.94, 5, -3.1), new Vector3(0, -1, 0)).intersectObject(group.getObjectByName('Waterfront'))[0].point.y;
+  assert.ok(roof > .5 && roof < .6);
 });
 
 test('two launchers run the emplacement drill half a cycle apart while the rest stay erected', () => {
@@ -173,6 +222,21 @@ test('the laser site carries a slit dome on the roof, a tracking dome and coolin
   const top = (x, z) => new Raycaster(new Vector3(x, 5, z), new Vector3(0, -1, 0)).intersectObject(ground)[0].point.y;
   for (const x of [-1.43, -.95, -.47]) assert.ok(top(x, -2.5) > 1.05);
   assert.ok(top(-.6, -.6) > .84 && top(-.6, -.6) < .92, 'flat roof');
+  // A compound on the waterfront: a seawall with rubble at its foot, turf
+  // inside the fence, jointed concrete at the door and gravel in the plant yard.
+  assert.ok(top(0, 2.62) > .27 && top(0, 2.62) < .3, 'coping on the seawall');
+  assert.ok(top(0, 2.78) > 0 && top(0, 2.78) < .3 && top(0, 3.6) < 0, 'rubble toe, then the sea');
+  const {position, shoreKind} = ground.geometry.attributes;
+  const laid = {1:new Box3(), 8:new Box3()}, point = new Vector3();
+  for (let i = 0; i < position.count; i++) laid[shoreKind.getX(i)]?.expandByPoint(point.fromBufferAttribute(position, i));
+  assert.ok(laid[1].min.x < -2.5 && laid[1].max.x > 2.5 && laid[1].min.z < -1.5 && laid[1].max.z > .8, 'apron');
+  assert.ok(pier.x > laid[1].min.x + .3 && pier.x < laid[1].max.x - .3 && pier.z < laid[1].max.z - .3, 'the tracking pier stands on the apron');
+  assert.ok(laid[8].min.z < -3 && laid[8].max.z < -1.4 && laid[8].min.x < -2.4 && laid[8].max.x > 2.5, 'plant yard');
+  const fence = new Box3().setFromObject(group.getObjectByName('Perimeter fence'));
+  const {photoBounds} = group.userData;
+  assert.ok(fence.min.x < photoBounds.min.x && fence.max.x > photoBounds.max.x && fence.min.z < photoBounds.min.z);
+  assert.ok(fence.max.z > 2.2 && fence.max.z < 2.6 && fence.max.y < .62, 'inside the seawall and below the roof');
+  assert.ok(top(-2.15, -3.1) > .5 && top(-2.15, -3.1) < .6, 'sentry hut inside the gate');
 });
 
 test('domes and beam director slew together and the beam follows the clock and the night', () => {
