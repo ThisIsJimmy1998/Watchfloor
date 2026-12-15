@@ -81,18 +81,58 @@ try {
     if (!fx.dazzle) ride = {pir, pass, sat};
   }
   expect(ride, 'a usable optical pass').toBeTruthy();
-  await page.evaluate(({t, sat, pir}) => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); window.CA.test.openCamera(sat, pir); },
-    {t: ride.pass.tca, sat: ride.sat.id, pir: ride.pir.id});
+  // Sit at the sensor before the access opens: it is on its way to the target across the one world, and the
+  // shutter has nothing to take until the access is open.
+  const aim = () => page.evaluate(() => { const s = window.CA.test.sensor()?.sight(); return s && {phase: s.aim.phase, cue: s.aim.cue?.id || null, chosen: s.chosen?.pir.id || null, field: s.field, steer: s.steer, at: s.at}; });
+  await page.evaluate(({t, sat}) => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); window.CA.test.openCamera(sat); },
+    {t: ride.pass.start - 40, sat: ride.sat.id});
   const sensor = page.getByRole('dialog', {name: 'Sensor console'});
   await expect(sensor).toBeVisible();
-  await expect(sensor.locator('.cam-subject strong')).toContainText(ride.pir.id);
-  await expect(sensor.locator('.cam-data')).toContainText('GSD');
-  // the picture is drawn: not one flat colour
-  await poll(() => sensor.locator('canvas').evaluate(c => {
+  await expect(sensor.getByRole('button', {name: /Wide view/})).toHaveCount(0);
+  if ((await aim()).cue === ride.pir.id && !(await aim()).chosen) {
+    await expect(sensor.locator('.cam-subject strong')).toHaveText('Cueing ' + ride.pir.id);
+    await expect(sensor.locator('[data-action=shutter]')).toBeDisabled();
+    expect((await aim()).phase).toBe('approach');
+  }
+  const picture = () => sensor.locator('canvas').evaluate(c => {
     const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let lo = 255, hi = 0;
     for (let i = 0; i < d.length; i += 4 * 97) { lo = Math.min(lo, d[i + 1]); hi = Math.max(hi, d[i + 1]); }
     return hi - lo;
-  })).toBeGreaterThan(8);
+  });
+  await poll(picture).toBeGreaterThan(4);                 // sea and sky on the way in: still a picture
+  // At the top of the pass it is holding the target, framed on the site.
+  await page.evaluate(({t, pir}) => { window.CA.test.seek(t); }, {t: ride.pass.tca, pir: ride.pir.id});
+  await poll(async () => (await aim()).chosen).toBe(ride.pir.id);
+  await expect(sensor.locator('.cam-subject strong')).toContainText(ride.pir.id);
+  await expect(sensor.locator('.cam-data')).toContainText('GSD');
+  await expect(sensor.locator('.cam-data')).toContainText('AIM');
+  await poll(async () => Math.round((await aim()).field)).toBe(Math.round(ride.pir.extent_m * Math.min(4, 3 * 1366 / 820) / 4));
+  // Zoom is continuous down to the sensor's limit, the operator steers the aim, and R goes back to the target.
+  const site = (await aim()).field;
+  await page.keyboard.press('+');
+  await poll(async () => (await aim()).field).toBeLessThan(site * .8);
+  for (let i = 0; i < 30; i++) await page.keyboard.press('+');
+  await expect(sensor.locator('[data-action=plus]')).toBeDisabled();
+  const limit = (await aim()).field;
+  expect(limit).toBeLessThan(site / 4);
+  await page.keyboard.press('Shift+ArrowRight');
+  await poll(async () => (await aim()).steer.x).toBeGreaterThan(limit * .03);
+  await expect(sensor.locator('.cam-hint')).toContainText('R returns');
+  const frame = await sensor.locator('canvas').boundingBox();
+  await page.mouse.move(frame.x + frame.width * .5, frame.y + frame.height * .5);
+  await page.mouse.down();
+  await page.mouse.move(frame.x + frame.width * .4, frame.y + frame.height * .5, {steps: 4});
+  await page.mouse.up();
+  await poll(async () => (await aim()).steer.x).toBeGreaterThan(limit * .12);       // dragging the picture left looks further east
+  for (let i = 0; i < 40; i++) await page.keyboard.press('-');
+  await expect(sensor.locator('[data-action=minus]')).toBeDisabled();
+  expect((await aim()).field).toBeGreaterThan(site * 4);
+  await expect(sensor.locator('.cam-frame')).toBeVisible();                           // the frame the shutter will record
+  await page.keyboard.press('r');
+  await poll(async () => { const a = await aim(); return Math.round(a.field) === Math.round(site) && a.steer.x === 0 && a.steer.z === 0; }).toBe(true);
+  await poll(() => page.evaluate(() => !window.CA.test.sensor().shown()?.slewing)).toBe(true);
+  // the picture is drawn: not one flat colour
+  await poll(picture).toBeGreaterThan(8);
   await page.keyboard.press(' ');
   await poll(async () => (await log()).shots.length).toBe(1);
   const shot = (await log()).shots[0];
@@ -100,6 +140,9 @@ try {
   expect(shot.asset).toBe(ride.sat.id);
   expect(shot.gsd).toBeGreaterThan(0);
   expect(shot.visible).toBeGreaterThanOrEqual(0);
+  expect(shot.extent).toBe(ride.pir.extent_m);
+  expect(shot.crop.zoom).toBe(1);                         // returned to the target: the site frame, as the rules have always known it
+  expect(shot.aim).toBeUndefined();
   await page.keyboard.press('Escape');
   await expect(sensor).toBeHidden();
 
@@ -181,7 +224,7 @@ try {
   await expect(outbrief.locator('.ob-red article')).toHaveCount(world.meta.periods);
 
   expect(errors, errors.join('\n')).toEqual([]);
-  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} over ${ride.pir.id}, exploited ${shot.id}, filed a report, reloaded and read the outbrief.`);
+  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} onto ${ride.pir.id}, zoomed to the sensor's limit, steered and returned, exploited ${shot.id}, filed a report, reloaded and read the outbrief.`);
 } finally {
   await browser.close();
 }

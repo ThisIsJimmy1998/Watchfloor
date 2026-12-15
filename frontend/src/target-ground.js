@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import {C, look, paintMaterial} from './target-core.js';
 import {works} from './target-works.js';
-import {random, sea, wake, note, taken, finishWater, seaTiles} from './target-water.js';
+import {random, sea, wake, note, taken, finishWater, seaTiles, worldPars} from './target-water.js';
 
 const unit = v => Math.max(0, Math.min(1, v));
 const smooth = (a, b, v) => { const t = unit((v - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -38,7 +38,9 @@ function kindOf(kind, color, sar) {
 // only a soft step up from that ground's top. `relief` (metres) lets natural ground with a rounded outline
 // rise into hills above `h`: use it for an island nothing is built on, or lay such a piece on other ground
 // (it rises from that ground's top) to put a hill behind a base without lifting the base.
-function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kind, edge, relief = 0} = {}) {
+// `mainland` says this ground does not end where its outline is cut off square: it is a piece of a coast that
+// runs on. The continuous world carries the country on from those edges and the shore on from where it leaves them.
+function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kind, edge, relief = 0, mainland = false} = {}) {
   kind = kindOf(kind, color, sar);
   edge = ['beach', 'riprap', 'wall', 'none'].includes(edge) ? edge : MADE.has(kind) ? 'wall' : 'beach';
   const mesh = new THREE.Mesh(new THREE.BufferGeometry());
@@ -46,7 +48,7 @@ function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kin
   g.add(mesh);
   // how far this shore lets the sea break on it, for the chart
   const surf = edge === 'beach' ? kind === 'rock' ? .55 : 1 : edge === 'riprap' ? .55 : 0;
-  note(g, {type: 'land', points, h, y, top: y + h, color, sar, ir, kind, edge, relief, surf, mesh});
+  note(g, {type: 'land', points, h, y, top: y + h, color, sar, ir, kind, edge, relief, surf, mesh, mainland});
   return mesh;
 }
 const rect = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
@@ -278,6 +280,7 @@ vec4 wfGrain(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f
 const groundFragment = /* glsl */`
   vec2 wp = wfWorld.xz;
   float wfPixel = max(length(dFdx(wp)), length(dFdy(wp)));
+  /*wf-world-head*/
   vec4 n1 = wfGrain(wp / 1.7), n2 = wfGrain(wp / 9.3 + 2.), n3 = wfGrain(wp / 47. + 7.), n4 = wfGrain(wp / 230. + 3.);
   vec2 along = vec2(dot(wp, wfAlong), dot(wp, vec2(-wfAlong.y, wfAlong.x)));
   vec3 col = wfBase;
@@ -327,24 +330,26 @@ const groundFragment = /* glsl */`
     radar *= .9 + .2 * n1.g; heat *= 1. + .04 * lane; lumpy = .03;
   }
   float height = wfWorld.y, flatness = wfUp.y;
-  if (wfCoast.x > .001 || wfCoast.y > .5) {
+  vec2 shoreV = wfCoast;
+  /*wf-world-country*/
+  if (shoreV.x > .001 || shoreV.y > .5) {
     // A shore. Armour stone is piled blocks; a beach is sand below the line the plants hold, dark where it is wet.
-    if (wfCoast.y > .5) {
+    if (shoreV.y > .5) {
       vec2 block = wp / 1.5 + (n2.rg - .5) * 1.2;
       vec4 tint = texture2D(wfGrainMap, (floor(block) + .5) / 256.);
       float joint = 1. - smoothstep(.05, .22 + wfPixel * .5, min(min(fract(block.x), 1. - fract(block.x)), min(fract(block.y), 1. - fract(block.y))));
       col = mix(vec3(.2, .19, .17), vec3(.44, .42, .38), tint.r) * (.85 + .3 * n1.g) * (1. - .5 * joint * (1. - smoothstep(.7, 2., wfPixel)));
       radar = max(radar, .5) * (.7 + .6 * tint.g); lumpy = .8; lumpSize = 5.;
     } else if (wfKind < 1.5) {
-      float sandy = smoothstep(.12, .42, wfCoast.x + .3 * (n2.g - .5));
+      float sandy = smoothstep(.12, .42, shoreV.x + .3 * (n2.g - .5));
       col = mix(col, vec3(.69, .59, .4) * (.9 + .2 * n2.r), sandy);
       radar = mix(radar, .25, sandy); lumpy *= 1. - sandy;
     }
-    float wet = (1. - smoothstep(.1, .75 + .5 * n2.b, height)) * step(.001, wfCoast.x);
+    float wet = (1. - smoothstep(.1, .75 + .5 * n2.b, height)) * step(.001, shoreV.x);
     col *= 1. - .42 * wet;
     heat -= .05 * wet;
   }
-  if (flatness < .45 && wfCoast.x < .001 && wfCoast.y < .5) {
+  if (flatness < .45 && shoreV.x < .001 && shoreV.y < .5) {
     // A wall face: weathered streaks down it, weed and wet to a metre above the water.
     float streak = wfGrain(vec2((wp.x + wp.y) / 1.2, height / 7.)).r;
     col = (wfKind > 4.5 ? wfBase : wfBase * .8) * (.62 + .3 * streak + .1 * n1.r);
@@ -362,7 +367,94 @@ const groundBump = /* glsl */`
     vec2 tilt = (texture2D(wfWaves, wp / lumpSize).rg - .5) + (texture2D(wfWaves, wp.yx / (lumpSize * .37) + .3).gr - .5) * .8;
     normal = normalize(normal - lumpy * 2.2 * (viewMatrix * vec4(tilt.x, 0., tilt.y, 0.)).xyz);
   }
+  /*wf-world-bump*/
 `;
+// ---------------------------------------------------------------------------------------------------
+// The country of the continuous world: the land of the map outside every scene, drawn by the same shader as a
+// scene's scrub so that the two meet without a joint. It is one flat sheet at the height of a scene's ground;
+// the shore is wherever the map's coast (worldPars) says, the same answer the sea gets, so beach and swash
+// meet pixel for pixel at any scale. Away from the scenes it has what a coast seen from the air has: a beach,
+// a plain worked in fields, forest, and hills that take the light. The hills are shading, not height: this is
+// background, and nothing stands on it.
+const countryPars = /* glsl */`
+uniform vec4 wfHole[4];
+uniform vec2 wfHillShift[4];
+vec2 wfRelief;
+`;
+const countryHead = /* glsl */`
+  vec2 wfShore = wfMapCoast(wp, wfPixel);
+  if (wfShore.x > 0.) discard;
+  for (int i = 0; i < 4; i++) if (wp.x > wfHole[i].x && wp.y > wfHole[i].y && wp.x < wfHole[i].z && wp.y < wfHole[i].w) discard;       // a scene lays its own ground here
+`;
+const countryBody = /* glsl */`
+  {
+    vec2 gp = wp * wfGeoScale;
+    // (the country comes in raggedly beyond a scene's ground, not along a line ruled parallel to its edge)
+    float wild = smoothstep(.18, .72, wfShore.y + .5 * (wfGrain(gp / 1300. + 7.).g - .5)) * step(.001, wfShore.y), inland = -wfShore.x;
+    // Hills. The wave tile is a field of heights and slopes like any other, and three sizes of it crossed have
+    // no grain: ranges a few kilometres apart, the spurs that run off them, the gullies that cut the spurs.
+    vec4 r1 = texture2D(wfWaves, gp / 19000. + wfHillShift[0]), r2 = texture2D(wfWaves, gp.yx / 6100. + wfHillShift[1]), r3 = texture2D(wfWaves, (gp + gp.yx * .6) / 1700. + wfHillShift[2]);
+    vec2 hs = (r1.rg - .5) * 1.3 + (r2.gr - .5) + ((r3.rg - .5) + .6 * (r3.gr - .5)) * .5;
+    float hgt = .5 * r1.a + .32 * r2.a + .18 * r3.a;
+    // Where the high ground is: whole districts of it, and a coastal plain of no fixed width in front.
+    vec4 district = wfGrain(gp / 23000. + wfHillShift[3]);
+    float shelf = mix(250., 5200., district.g), upland = smoothstep(.3, .62, district.r + .35 * (wfGrain(gp / 7000. + wfHillShift[3] * 3.3).b - .5));
+    float rise = wild * upland * smoothstep(.15, 1., (inland - .25 * shelf) / shelf) * smoothstep(.3, .56, hgt + .12 * upland);
+    wfRelief = rise * hs;
+    col *= mix(1.06, .8, rise * smoothstep(.4, .7, hgt));                        // the high ground is the darkest forest; the slopes below it are lighter
+    // The plain and the valley floors: plots of crop, stubble and orchard, their hedges, and here and there the pale roofs of a village.
+    float plain = wild * (1. - smoothstep(.04, .3, rise)) * smoothstep(30., 240., inland + 120. * (n4.r - .5));
+    if (plain > .01) {
+      vec2 fp = gp + (n4.rg - .5) * 70. + (n3.ba - .5) * 9.;
+      vec2 plotAt = fp / vec2(210., 130.), stripAt = fp / vec2(210., 26.);
+      vec4 parcel = texture2D(wfGrainMap, (floor(plotAt) + .5) / 256.), strip = texture2D(wfGrainMap, (floor(stripAt) + .5) / 256.);
+      vec3 crop = mix(vec3(.21, .26, .12), vec3(.36, .33, .2), parcel.r);
+      crop = mix(crop, vec3(.13, .19, .11), step(.7, parcel.g));               // orchard and wet paddy
+      crop *= (.9 + .2 * strip.b) * (.93 + .14 * n1.g);
+      // seen close, each plot is drilled in rows, one way or the other
+      crop *= 1. + .16 * (wfGrain(parcel.a > .5 ? vec2(fp.x / .9, fp.y / 55.) : vec2(fp.x / 55., fp.y / .9)).r - .5) * (1. - smoothstep(.5, 1.6, wfPixel));
+      float hedge = 1. - smoothstep(.0, 6. + wfPixel, min(min(fract(plotAt.x), 1. - fract(plotAt.x)) * 210., min(fract(plotAt.y), 1. - fract(plotAt.y)) * 130.));
+      crop = mix(crop, col * .8, hedge * (1. - smoothstep(4., 14., wfPixel)) * .8);
+      float roofs = smoothstep(.7, .78, wfGrain(gp / 1100. + 5.).a) * smoothstep(.55, .75, wfGrain(fp / 14.).r);
+      crop = mix(crop, vec3(.5, .47, .43) * (.8 + .5 * n1.b), roofs * (1. - smoothstep(6., 30., wfPixel)) * .85 + roofs * .12);
+      // from far off the plots run together into the colours of whole farms
+      crop = mix(mix(vec3(.2, .24, .13), vec3(.31, .3, .18), wfGrain(gp / 900. + 4.).r), crop, 1. - smoothstep(40., 160., wfPixel));
+      float woods = smoothstep(.5, .7, .6 * n4.b + .4 * wfGrain(gp / 800. + 2.).g);    // copses left standing among them
+      float worked = plain * (1. - .8 * woods);
+      col = mix(col, crop, worked);
+      radar = mix(radar, radar * (.45 + .5 * parcel.b), worked); heat += .05 * worked * (parcel.r - .3); lumpy *= 1. - .85 * worked;
+    }
+    // The beach the map's coast has wherever no scene says otherwise, wider on an open bay than under a headland.
+    float strand = 9. + 26. * wild * n4.a;
+    shoreV = vec2(1. - smoothstep(0., strand, inland + 3. * (n2.r - .5)), 0.);
+    height = min(3., inland * .22);
+  }
+`;
+const countryBump = /* glsl */`
+  normal = normalize(normal - 3.4 * (viewMatrix * vec4(wfRelief.x, 0., wfRelief.y, 0.)).xyz);
+`;
+// The sheet itself. `field` is the map's coast as world-ground.js charts it (the uniforms of worldPars);
+// `wfHole` are the rectangles of ground the scenes in view lay for themselves.
+export function worldLand(field) {
+  const m = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: .95, metalness: 0});
+  const {grain, waves} = seaTiles();
+  const uniforms = {...field, wfSensor: look.sensor, wfKind: {value: 0}, wfBase: {value: new THREE.Color(0x68735a)}, wfTone: {value: new THREE.Vector3(.28, .56, 0)},
+    wfAlong: {value: new THREE.Vector2(1, 0)}, wfGrainMap: {value: grain}, wfWaves: {value: waves},
+    wfHole: {value: Array.from({length: 4}, () => new THREE.Vector4(1, 1, -1, -1))}, wfHillShift: {value: Array.from({length: 4}, () => new THREE.Vector2())}};
+  m.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = 'varying vec3 wfWorld, wfUp;\nvarying vec2 wfCoast;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nwfWorld = (modelMatrix * vec4(transformed, 1.)).xyz; wfUp = vec3(0., 1., 0.); wfCoast = vec2(0.);');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + groundPars + worldPars + countryPars)
+      .replace('#include <color_fragment>', groundFragment.replace('/*wf-world-head*/', countryHead).replace('/*wf-world-country*/', countryBody))
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + groundBump.replace('/*wf-world-bump*/', countryBump));
+  };
+  m.customProgramCacheKey = () => 'wf-country';
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), m);
+  mesh.receiveShadow = true; mesh.name = 'world land'; mesh.frustumCulled = false;
+  return {mesh, uniforms};
+}
+
 function groundMaterial(land) {
   const m = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: .95, metalness: 0});
   const {grain, waves} = seaTiles();

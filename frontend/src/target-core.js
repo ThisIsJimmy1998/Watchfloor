@@ -30,13 +30,16 @@ export function setMode(mode) {
 // What a shader has to know of the look that a flat colour does not: which sensor is in use, and where the
 // collector really is. A rectified satellite image is drawn by a camera standing overhead, so the camera
 // cannot tell the water where its glint lies; the sensor view says so here before every frame.
-//   toSensor  unit vector from the target toward the collector (x east, y up, z south)
+//   toSensor  unit vector from the aim point toward the collector (x east, y up, z south)
 //   slant     its slant range in metres
-export const look = {sensor: {value: 0}, toSensor: {value: new THREE.Vector3(0, 1, 0)}, slant: {value: 6e5}};
-export function setLook(azimuth, elevation, slantMetres) {
+//   eye       where the collector is in the picture's own frame: the aim point need not be the origin
+export const look = {sensor: {value: 0}, toSensor: {value: new THREE.Vector3(0, 1, 0)}, slant: {value: 6e5}, eye: {value: new THREE.Vector3(0, 6e5, 0)}};
+export function setLook(azimuth, elevation, slantMetres, at) {
   const a = azimuth * Math.PI / 180, e = elevation * Math.PI / 180;
   look.toSensor.value.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
   look.slant.value = slantMetres > 0 ? slantMetres : 6e5;
+  look.eye.value.copy(look.toSensor.value).multiplyScalar(look.slant.value);
+  if (at) { look.eye.value.x += at.x; look.eye.value.z += at.z; }
 }
 export function disposeMaterials() { for (const m of materials.values()) m.dispose(); materials.clear(); for (const m of paints.values()) m.dispose(); paints.clear(); }
 

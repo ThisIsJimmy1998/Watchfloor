@@ -8,6 +8,8 @@
 //                  depth, exposure to wind and to swell, and what the bottom and the shoreline are
 //   seaMaterial()  the surface shader reads that chart, the sun, and where the collector really is
 //   wake()         a moving hull lays its own Kelvin pattern and turbulent wake over the surface
+//   worldSea()     the one sea of the continuous world: the same surface, reading the charts of the scenes in
+//                  view and, where no scene has charted the water, the coast of the map (world-ground.js)
 import * as THREE from 'three';
 import {look} from './target-core.js';
 
@@ -105,7 +107,9 @@ const stoneDepth = d => 1.2 + .55 * d;
 // Draws the chart for a scene from its lands ({points, surf}), shoals and plumes. `surf` is how far a
 // shoreline lets the sea break on it: 1 on a beach, about half on armour stone, 0 on a wall.
 // Returns textures for the shader and the same fields for anyone who asks in metres.
-export function chartOf({lands = [], shoals = [], plumes = []}, extent, wind, swell) {
+// `whole` charts everything the scene declared at the cell size its frame would have had, so that a reef or a
+// runway that runs out of the frame still has its shallows and its surf when the picture is wider than the site.
+export function chartOf({lands = [], shoals = [], plumes = []}, extent, wind, swell, {whole = false} = {}) {
   const open = () => {
     const chart = new THREE.DataTexture(new Float32Array([1e3, DEEP, 1, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
     const bed = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
@@ -123,11 +127,11 @@ export function chartOf({lands = [], shoals = [], plumes = []}, extent, wind, sw
     grow(s.x - s.rx * 1.3, s.z - s.rz * 1.3, s.x + s.rx * 1.3, s.z + s.rz * 1.3);
   }
   for (const p of plumes) grow(p.x - p.length, p.z - p.length, p.x + p.length, p.z + p.length);
-  const pad = 80 + extent * .08, limit = extent * 1.05;
+  const pad = 80 + extent * .08, limit = whole ? extent * 4 : extent * 1.05;
   b = [Math.max(-limit, b[0] - pad), Math.max(-limit, b[1] - pad), Math.min(limit, b[2] + pad), Math.min(limit, b[3] + pad)];
   const [x0, z0] = b, width = b[2] - b[0], height = b[3] - b[1];
   if (!(width > 0 && height > 0)) return open();
-  const cell = Math.max(width, height) / 448, cols = Math.max(2, Math.ceil(width / cell)), rows = Math.max(2, Math.ceil(height / cell)), n = cols * rows;
+  const cell = Math.max(Math.min(Math.max(width, height), whole ? extent * 2.1 : Infinity) / 448, Math.max(width, height) / 1024), cols = Math.max(2, Math.ceil(width / cell)), rows = Math.max(2, Math.ceil(height / cell)), n = cols * rows;
   const X = i => x0 + (i + .5) * cell, Z = j => z0 + (j + .5) * cell;
 
   // 1. Where the land is: every outline filled at the cell centres.
@@ -297,14 +301,42 @@ export function chartOf({lands = [], shoals = [], plumes = []}, extent, wind, sw
 }
 
 // ---------------------------------------------------------------------------------------------------
+// The coast of the map, for the sea and the land of the continuous world (world-ground.js fills the uniforms).
+// The map's coastline has a vertex every few kilometres, so the field holds only its broad run; the bays,
+// points and islets a real coast has at every smaller size are added here, the same for the water and the land
+// because both ask this one function. Detail finer than a pixel is left out: it would only be noise.
+//   wfField     R: metres to the map's coast (land negative). G: how far the coast is the world's to shape
+//               (0 beside a scene, whose own outline says exactly where the shore runs)
+//   wfGeoScale  frame metres to the map's own metres, and wfCoastShift where this frame lies on the map, so a
+//               headland is the same headland whichever frame the picture is drawn in
+export const COAST_CELLS = [3600, 1250, 420, 140, 46, 15, 5, 1.7], COAST_REACH = [1700, 700, 270, 100, 36, 13, 4.6, 1.6];
+export const worldPars = /* glsl */`
+uniform sampler2D wfField;
+uniform vec4 wfFieldBox;
+uniform vec2 wfGeoScale, wfCoastShift[8];
+vec2 wfMapCoast(vec2 wp, float pixel) {
+  vec2 fuv = (wp - wfFieldBox.xy) / wfFieldBox.zw, fe = abs(fuv - .5) * 2.;
+  vec4 f = texture2D(wfField, clamp(fuv, 0., 1.));
+  float known = 1. - smoothstep(.94, 1., max(fe.x, fe.y)), d = mix(2e4, f.r, known), wild = f.g * known;
+  if (wild > .001 && abs(d) < 3200.) {
+    vec2 gp = wp * wfGeoScale;
+    float n = 0.;
+    ${COAST_CELLS.map((cell, i) => `if (pixel < ${(cell * 1.2).toFixed(1)}) n += ${COAST_REACH[i].toFixed(1)} * (1. - smoothstep(${(cell * .5).toFixed(2)}, ${(cell * 1.2).toFixed(2)}, pixel)) * (wfGrain(gp / ${cell.toFixed(1)} + wfCoastShift[${i}]).${'rgba'[i % 4]} - .5);`).join('\n    ')}
+    d += wild * n;
+  }
+  return vec2(d, wild);
+}
+`;
+
+// ---------------------------------------------------------------------------------------------------
 // The surface. A standard material, so the sun, the sky light and every shadow fall on the sea as they do
 // on the land; its colour, its roughness and its reflection are worked out here.
 const WAVE_SIZES = [293, 79, 21.3, 5.7], WAVE_TURNS = [0, .37, -.29, .61], WAVE_SHARE = [.16, .24, .28, .32];
 const TRAINS = [[0, 1, .45], [.21, .78, .3], [-.16, 1.31, .3], [-.38, .57, .2]];      // bearing offset, wavelength, share of the swell height
 
 const seaPars = /* glsl */`
-uniform float wfSensor, wfSlant;
-uniform vec3 wfToSensor, wfDeep;
+uniform float wfSensor;
+uniform vec3 wfEye, wfDeep;
 uniform sampler2D wfWaves, wfGrainMap, wfChart, wfBed;
 uniform vec4 wfChartBox, wfWind, wfAxis[4], wfTrain[4];
 uniform vec2 wfShift[4], wfGust, wfTone, wfSwellFrom;
@@ -317,15 +349,29 @@ const seaMain = /* glsl */`
   // ---- the chart: distance to the shore, depth, exposure to wind and swell; and the bed
   vec2 cuv = (wp - wfChartBox.xy) / wfChartBox.zw, cedge = abs(cuv - .5) * 2.;
   float charted = 1. - smoothstep(.93, 1., max(cedge.x, cedge.y));
-  vec4 chart = mix(vec4(1e3, ${DEEP}., 1., 1.), texture2D(wfChart, clamp(cuv, 0., 1.)), charted);
-  vec4 bed = texture2D(wfBed, clamp(cuv, 0., 1.)) * charted;
+  vec4 openChart = vec4(1e3, ${DEEP}., 1., 1.), openBed = vec4(0.);
+  float coastal = charted;
+  #ifdef WF_WORLD
+    // Outside every scene's chart the water is the world's: the coast of the map, shelving off its beaches.
+    float wfShoreW = wfMapCoast(wp, wfPixel).x;
+    vec2 buv = (wp - wfChartBoxB.xy) / wfChartBoxB.zw, bedge = abs(buv - .5) * 2.;
+    float chartedB = (1. - smoothstep(.93, 1., max(bedge.x, bedge.y))) * wfUseB;
+    if (charted < .01 && chartedB < .01 && wfShoreW < -70.) discard;        // well inland: the land covers it
+    openChart = vec4(min(wfShoreW, 1e3), wfShoreW < 60. ? .04 + .05 * max(wfShoreW, 0.) : min(${DEEP}., 3. + (wfShoreW - 60.) * .32), 1., 1.);
+    openBed = vec4(0., 0., 1. - smoothstep(300., 400., wfShoreW), 0.);
+    if (chartedB > 0.) { openChart = mix(openChart, texture2D(wfChartB, clamp(buv, 0., 1.)), chartedB); openBed = mix(openBed, texture2D(wfBedB, clamp(buv, 0., 1.)), chartedB); }
+    coastal = 1.;
+  #endif
+  vec4 chart = mix(openChart, texture2D(wfChart, clamp(cuv, 0., 1.)), charted);
+  vec4 bed = mix(openBed, texture2D(wfBed, clamp(cuv, 0., 1.)), charted);
   float shore = chart.r, expWind = chart.b, expSwell = chart.a, turbid = bed.r, reef = bed.g, surfable = bed.b;
   vec4 lump = wfGrain(wp / 37.), broad = wfGrain(wp / 210. + 3.7);
   float depth = max(.05, chart.g * (.8 + .4 * broad.r) - .5 * (lump.g - .5) * smoothstep(1., 4., chart.g));
 
   // ---- the surface: wind sea at four sizes and a swell of four trains. Each layer gives the slope this pixel
   // can resolve and the variance of the slopes it cannot; the first drives the shading, the second the glitter.
-  float gust = wfGrain(wp / 520. + wfGust).b, shallow = smoothstep(.15, 1.2, depth);
+  // gusts a few hundred metres across, within the broader streets of wind a wide swath shows
+  float gust = .68 * wfGrain(wp / 520. + wfGust).b + .32 * wfGrain(vec2(.866 * wp.x + .5 * wp.y, -.5 * wp.x + .866 * wp.y) / 2900. + wfGust * .18).g, shallow = smoothstep(.15, 1.2, depth);
   float energy = (.06 + .94 * expWind) * (.5 + gust) * shallow;
   vec2 slope = vec2(0.), swellSlope = vec2(0.);
   float rough = .0022, crest = 0.;
@@ -398,7 +444,7 @@ const seaMain = /* glsl */`
   vec3 floorTint = mix(sand * (1. + .12 * halo), pavement, flat_);
   floorTint = mix(floorTint, vec3(.085, .1, .055), max(reef * heads * .8, grass));
   float wisps = .55 + .9 * wfGrain(wp / 140. + lump.rg * .6).r;
-  float murk = (1. - reef) * (.1 + .35 * (1. - expSwell)) * smoothstep(700., 0., shore) * charted;       // harbour and inshore water is never clear
+  float murk = (1. - reef) * (.1 + .35 * (1. - expSwell)) * smoothstep(700., 0., shore) * coastal;       // harbour and inshore water is never clear
   float silt = clamp(turbid * wisps + murk, 0., 1.);
   vec3 clarity = vec3(.34, .062, .036) + silt * vec3(.5, .55, .7);
   // harbour murk is grey-green; fines from coral sand are milky and bright
@@ -412,7 +458,7 @@ const seaFragment = /* glsl */`
   if (wfSensor < .5) {
     diffuseColor.rgb = mix(column, vec3(.82, .84, .84), foam);
     #if NUM_DIR_LIGHTS > 0
-      vec3 toEye = normalize(wfToSensor * wfSlant - wfWorld);
+      vec3 toEye = normalize(wfEye - wfWorld);
       vec3 sunWay = inverseTransformDirection(directionalLights[0].direction, viewMatrix), sunLight = directionalLights[0].color;
       vec3 facet = normalize(vec3(-slope.x, 1., -slope.y));
       // The mirror of the sky. Unresolved roughness lifts the grazing cosine: a rough sea never reaches the
@@ -432,7 +478,8 @@ const seaFragment = /* glsl */`
       vec3 halfWay = normalize(sunWay + toEye);
       vec2 need = -halfWay.xz / max(halfWay.y, .05) - slope;
       float glint = exp(-dot(need, need) / rough) / (3.1416 * rough);
-      float sparkle = .45 + 1.1 * wfGrain(wp / max(wfPixel * 1.6, .35) + wfGust * 300.).a;
+      // single glints show only where a pixel is a few facets wide: tens of metres of sea average to an even sheen
+      float sparkle = mix(.45 + 1.1 * wfGrain(wp / max(wfPixel * 1.6, .35) + wfGust * 300.).a, 1., smoothstep(3., 14., wfPixel));
       float towardSun = .02 + .98 * pow(1. - clamp(dot(toEye, halfWay), 0., 1.), 5.);
       // (the full figure would saturate any detector; the picture keeps a share of it, enough to burn out the middle of the path)
       vec3 glitter = sunLight * towardSun * min(.4 * glint * sparkle / (4. * max(toEye.y, .06) * pow(max(halfWay.y, .3), 4.)), 9.);
@@ -452,17 +499,17 @@ const seaFragment = /* glsl */`
     diffuseColor.rgb = vec3(pow(clamp(ripple + .5 * foam, 0., 1.), 1.6));
   } else {
     // Infrared: the sea is one cool temperature. Shoal water and foam differ by a shade, no more.
-    diffuseColor.rgb = vec3(.08 + .8 * (wfTone.y + .025 * (1. - smoothstep(0., 5., depth)) * charted + .05 * foam + .15 * slope.x * slope.y));
+    diffuseColor.rgb = vec3(.08 + .8 * (wfTone.y + .025 * (1. - smoothstep(0., 5., depth)) * coastal + .05 * foam + .15 * slope.x * slope.y));
   }
 `;
 
-function seaMaterial(uniforms, name) {
+function seaMaterial(uniforms, name, world = false) {
   const m = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: 1, metalness: 0});
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = 'varying vec3 wfWorld;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nwfWorld = (modelMatrix * vec4(transformed, 1.)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + seaPars)
+      .replace('#include <common>', '#include <common>\n' + (world ? '#define WF_WORLD\n' : '') + seaPars + (world ? worldPars + 'uniform sampler2D wfChartB, wfBedB;\nuniform vec4 wfChartBoxB;\nuniform float wfUseB;\n' : ''))
       .replace('#include <normal_pars_fragment>', '#include <normal_pars_fragment>\n')
       .replace('#include <color_fragment>', seaFragment)
       .replace('#include <opaque_fragment>', 'outgoingLight = totalDiffuse * wfThrough + wfShine;\n#include <opaque_fragment>');
@@ -474,15 +521,61 @@ function seaMaterial(uniforms, name) {
 // The sea of one scene. `color` is the colour of deep water there. `wind` is {from: bearing in degrees,
 // speed: metres a second}; `swell` is {from, height, length} in degrees and metres. Left out, the north-east
 // monsoon blows and the swell comes from the open side of the coast.
-export function sea(g, extent, color = 0x143a55, {wind, swell} = {}) {
-  const {grain, waves} = seaTiles(), size = extent * 14;
-  const uniforms = {
-    wfSensor: look.sensor, wfToSensor: look.toSensor, wfSlant: look.slant,
+function seaUniforms(color) {
+  const {grain, waves} = seaTiles();
+  return {
+    wfSensor: look.sensor, wfEye: look.eye,
     wfWaves: {value: waves}, wfGrainMap: {value: grain}, wfChart: {value: null}, wfBed: {value: null}, wfChartBox: {value: new THREE.Vector4(-1e7, -1e7, 2e7, 2e7)},
     wfDeep: {value: new THREE.Color(color).multiplyScalar(.82)}, wfWind: {value: new THREE.Vector4()}, wfTone: {value: new THREE.Vector2(.035, .055)},
     wfAxis: {value: WAVE_SIZES.map(() => new THREE.Vector4())}, wfTrain: {value: TRAINS.map(() => new THREE.Vector4())}, wfShift: {value: WAVE_SIZES.map(() => new THREE.Vector2())},
     wfGust: {value: new THREE.Vector2()}, wfSwellFrom: {value: new THREE.Vector2()},
   };
+}
+// How a sea moves under a given wind and swell: `set` writes what does not change with time into a sea's
+// uniforms, `animate` the wave phase at a watch time. Offsets are wrapped here, in double precision, so a
+// late hour of the day is as smooth as the first.
+export function seaMotion(wind, swell) {
+  const blow = (wind.from + 180) * RAD, wx = Math.sin(blow), wz = -Math.cos(blow), variance = .003 + .00512 * wind.speed, grow = Math.max(.6, Math.min(1.45, (wind.speed / 6.5) ** 2));
+  const run = (swell.from + 180) * RAD;
+  const layers = WAVE_SIZES.map((size, i) => { const a = WAVE_TURNS[i], s = size * (i < 2 ? grow : 1); return {ux: wx * Math.cos(a) - wz * Math.sin(a), uz: wz * Math.cos(a) + wx * Math.sin(a), size: s, speed: Math.sqrt(G * s / 8 / (2 * Math.PI))}; });
+  const trains = TRAINS.map(([off, len, share]) => { const k = 2 * Math.PI / (swell.length * len), a = run + off; return {kx: Math.sin(a) * k, kz: -Math.cos(a) * k, slope: swell.height / 2 * share * k, omega: Math.sqrt(G * k)}; });
+  return {
+    set(uniforms) {
+      uniforms.wfWind.value.set(wx, wz, wind.speed, variance);
+      uniforms.wfSwellFrom.value.set(Math.sin(swell.from * RAD), -Math.cos(swell.from * RAD));
+      layers.forEach((l, i) => uniforms.wfAxis.value[i].set(l.ux, l.uz, 1 / l.size, variance * WAVE_SHARE[i]));
+    },
+    animate(uniforms, t) {
+      layers.forEach((l, i) => uniforms.wfShift.value[i].set((-l.speed * t * SLOW / l.size) % 1, 0));
+      trains.forEach((w, i) => uniforms.wfTrain.value[i].set(w.kx, w.kz, w.slope, (w.omega * t * SLOW) % (2 * Math.PI)));
+      uniforms.wfGust.value.set((wx * t * SLOW * 3 / 520) % 256, (wz * t * SLOW * 3 / 520) % 256);
+    },
+  };
+}
+export const setWakeClock = t => { wakeClock.value = (t * SLOW * .2) % 256; };
+
+// The sea of the continuous world: one surface for the whole picture. It reads the chart of the scene the
+// sensor is on (wfChart), of one neighbour whose chart overlaps the picture (wfChartB), and beyond both the
+// coast of the map (worldPars, fed by world-ground.js). The caller sets its wind, swell and colour from the
+// scenes about and moves it with seaMotion().
+export function worldSea(field) {
+  const {chart, bed} = openChart();
+  const uniforms = {...seaUniforms(0x143a55), ...field, wfChartB: {value: chart}, wfBedB: {value: bed}, wfChartBoxB: {value: new THREE.Vector4(-1e7, -1e7, 2e7, 2e7)}, wfUseB: {value: 0}};
+  uniforms.wfChart.value = chart; uniforms.wfBed.value = bed;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), seaMaterial(uniforms, 'wf-sea-world', true));
+  mesh.receiveShadow = true; mesh.name = 'world sea'; mesh.frustumCulled = false;
+  return {mesh, uniforms, open: {chart, bed}};
+}
+let openTextures;
+function openChart() {
+  if (openTextures) return openTextures;
+  const chart = new THREE.DataTexture(new Float32Array([1e3, DEEP, 1, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType), bed = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
+  chart.needsUpdate = bed.needsUpdate = true;
+  return openTextures = {chart, bed};
+}
+
+export function sea(g, extent, color = 0x143a55, {wind, swell} = {}) {
+  const size = extent * 14, uniforms = seaUniforms(color);
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), seaMaterial(uniforms, 'wf-sea'));
   mesh.receiveShadow = true; mesh.name = 'sea'; mesh.userData.sea = true;
   g.add(mesh);
@@ -505,27 +598,14 @@ export function finishWater(group, extent, records) {
     if (area > .18 * extent * extent && Math.hypot(ax, az) > .16 * extent) from = (Math.atan2(-ax, az) / RAD + 360) % 360;
   }
   const swell = {from, height: 1.1, length: 115, ...first.swell};
-  const chart = chartOf({lands, shoals, plumes}, extent, wind, swell);
-  const blow = (wind.from + 180) * RAD, wx = Math.sin(blow), wz = -Math.cos(blow), variance = .003 + .00512 * wind.speed, grow = Math.max(.6, Math.min(1.45, (wind.speed / 6.5) ** 2));
-  const run = (swell.from + 180) * RAD;
-  const layers = WAVE_SIZES.map((size, i) => { const a = WAVE_TURNS[i], s = size * (i < 2 ? grow : 1); return {ux: wx * Math.cos(a) - wz * Math.sin(a), uz: wz * Math.cos(a) + wx * Math.sin(a), size: s, speed: Math.sqrt(G * s / 8 / (2 * Math.PI))}; });
-  const trains = TRAINS.map(([off, len, share]) => { const k = 2 * Math.PI / (swell.length * len), a = run + off; return {kx: Math.sin(a) * k, kz: -Math.cos(a) * k, slope: swell.height / 2 * share * k, omega: Math.sqrt(G * k)}; });
+  const chart = chartOf({lands, shoals, plumes}, extent, wind, swell, {whole: true});
+  const motion = seaMotion(wind, swell);
   for (const {uniforms} of seas) {
     uniforms.wfChart.value = chart.chart; uniforms.wfBed.value = chart.bed; uniforms.wfChartBox.value.fromArray(chart.box);
-    uniforms.wfWind.value.set(wx, wz, wind.speed, variance);
-    uniforms.wfSwellFrom.value.set(Math.sin(swell.from * RAD), -Math.cos(swell.from * RAD));
-    layers.forEach((l, i) => uniforms.wfAxis.value[i].set(l.ux, l.uz, 1 / l.size, variance * WAVE_SHARE[i]));
+    motion.set(uniforms);
   }
-  // Wave phase as a function of the watch time alone. Offsets are wrapped here, in double precision, so a
-  // late hour of the day is as smooth as the first.
-  const animate = t => {
-    for (const {uniforms} of seas) {
-      layers.forEach((l, i) => uniforms.wfShift.value[i].set((-l.speed * t * SLOW / l.size) % 1, 0));
-      trains.forEach((w, i) => uniforms.wfTrain.value[i].set(w.kx, w.kz, w.slope, (w.omega * t * SLOW) % (2 * Math.PI)));
-      uniforms.wfGust.value.set((wx * t * SLOW * 3 / 520) % 256, (wz * t * SLOW * 3 / 520) % 256);
-    }
-    wakeClock.value = (t * SLOW * .2) % 256;
-  };
+  // Wave phase as a function of the watch time alone.
+  const animate = t => { for (const {uniforms} of seas) motion.animate(uniforms, t); setWakeClock(t); };
   animate(0);
   for (const {mesh} of seas) mesh.geometry.addEventListener('dispose', () => { chart.chart.dispose(); chart.bed.dispose(); mesh.material.dispose(); });
   return {chart, wind, swell, animate, sea: seas.map(s => s.uniforms)};
@@ -543,8 +623,8 @@ export function finishWater(group, extent, records) {
 const KNOT = .5144;
 const wakeClock = {value: 0};
 const wakePars = /* glsl */`
-uniform float wfSensor, wfSlant, wfWakeClock;
-uniform vec3 wfToSensor;
+uniform float wfSensor, wfWakeClock;
+uniform vec3 wfEye;
 uniform sampler2D wfGrainMap;
 uniform vec4 wfHull;          // length, beam, speed in metres a second, length of wake drawn
 uniform float wfChurn;        // how white the water astern is churned: 1 for a screw, less for something towed
@@ -604,7 +684,7 @@ const wakeFragment = /* glsl */`
   if (wfSensor < .5) {
     diffuseColor.rgb = vec3(.84, .86, .86);
     #if NUM_DIR_LIGHTS > 0
-      vec3 toEye = normalize(wfToSensor * wfSlant - wfWorld);
+      vec3 toEye = normalize(wfEye - wfWorld);
       vec3 sunWay = inverseTransformDirection(directionalLights[0].direction, viewMatrix), sunLight = directionalLights[0].color;
       #if NUM_HEMI_LIGHTS > 0
         vec3 skyLight = hemisphereLights[0].skyColor;
@@ -642,7 +722,7 @@ let wakePaint;
 function wakeMaterial(hull, churn) {
   const m = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: 1, metalness: 0, transparent: true, depthWrite: false,
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2});
-  const uniforms = {wfSensor: look.sensor, wfToSensor: look.toSensor, wfSlant: look.slant, wfWakeClock: wakeClock, wfGrainMap: {value: seaTiles().grain}, wfHull: {value: hull}, wfChurn: {value: churn}};
+  const uniforms = {wfSensor: look.sensor, wfEye: look.eye, wfWakeClock: wakeClock, wfGrainMap: {value: seaTiles().grain}, wfHull: {value: hull}, wfChurn: {value: churn}};
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = 'varying vec3 wfWorld;\nvarying vec2 wfLocal, wfAhead;\n' + shader.vertexShader.replace('#include <begin_vertex>',

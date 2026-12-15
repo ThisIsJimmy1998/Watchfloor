@@ -51,7 +51,7 @@ function eastBase(g, rnd, oz, {alongside = [], trees = 150, far = false, extra} 
   const coast = shore([[FAR, 1480], [2350, 1430], [2020, 1310], [1850, 1160], [1800, 1000], [1870, 700], [1830, 380], [1640, 100], [1380, -150], [1100, -280], [900, -326], [770, -336],
     [640, -338], [-640, -338], [-760, -332], [-950, -300], [-1200, -200], [-1480, 20], [-1700, 330], [-1800, 700], [-1760, 1000], [-1810, 1165], [-2000, 1330], [-2300, 1440], [-FAR, 1500]], 9, 2);
   const ground = shift([[-FAR, -2600], [FAR, -2600], ...coast], oz), yard = rect(-790, -900 + oz, 905, -342 + oz);
-  land(g, ground, {color: FOREST, kind: 'scrub', edge: 'beach'});
+  land(g, ground, {color: FOREST, kind: 'scrub', edge: 'beach', mainland: true});
   { const hr = random('yulin/hills'); for (const [x, z, rx, rz, relief] of [[-1750, -1750, 950, 620, 80], [0, -1950, 1100, 560, 110], [1750, -1800, 950, 640, 90]]) land(g, rounded(blob(x, z + oz, rx, rz, hr, 14, .22)), {h: 3.02, color: FOREST, kind: 'scrub', relief}); }
   shelf(g, -1500, -330 + oz, -700, -190 + oz); shelf(g, 800, -330 + oz, 1500, -180 + oz);
   land(g, yard, {h: YARD, color: 0x8f8f86, sar: .22, kind: 'concrete', edge: 'none'});
@@ -182,7 +182,7 @@ export const yulin = {
     const coast = shore([[2600, -330], [1600, -310], [1000, -256], [780, -248], [670, -262], [670, -400], [-670, -400], [-670, -262], [-800, -232], [-1000, -180], [-1130, -70], [-1160, 60], [-1080, 170],
       [-900, 228], [-700, 244], [-590, 262], [-566, 300], [-566, 600], [-620, 660], [-800, 720], [-1000, 840], [-1100, 1000], [-1150, 1400], [-1200, 2400]], 7, 5);
     const ground = [[-2600, 2400], [-2600, -2400], [2600, -2400], ...coast], camps = [rect(-760, -562, 760, -398), rect(-866, 270, -655, 622)];
-    land(g, ground, {color: 0x68735a, kind: 'scrub', edge: 'beach'});
+    land(g, ground, {color: 0x68735a, kind: 'scrub', edge: 'beach', mainland: true});
     shelf(g, 760, -250, 1400, -140); shallows(g, -120, -40, 760, 150, 0x2f7f8d, .5); shallows(g, -470, 420, 260, 130, 0x2f7f8d, .5); shallows(g, -860, 30, 260, 150, 0x2f7f8d, .45);
     for (const camp of camps) land(g, camp, {h: 3.2, color: 0x8f8f86, sar: .22, kind: 'concrete', edge: 'none'});
     // The wharf, with the two dry docks cut into it from the quay face.
