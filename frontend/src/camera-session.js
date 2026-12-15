@@ -37,10 +37,11 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   let current = preferred || null, pan = {x: 0, z: 0}, field = null, cued = null;
   // What is on the glass. It follows the sensor's true aim; when the aim leaps (another target, a held clock
   // released at speed, a seek) the picture slews to it over a moment of real time and never cuts.
-  let shown = null, last = -Infinity, lastT = null, drawn = null, cost = 0, dirty = true, sharp = false, ui, disposed = false, busy = false, sight = null;
+  let shown = null, last = -Infinity, lastT = null, drawn = null, cost = 0, dirty = true, sharp = false, ui, disposed = false, busy = false, sight = null, frames = 0, thinned = 1;
   const shots = () => shotsAt(game, clock.t).filter(s => s.asset === source.id).length;
   // a commercial vendor shows a browse-quality preview while the pass is tasked; the full image is delivered later
-  const preview = look => look.commercial ? {...look, gsd: Math.max(look.gsd * 5, 2.6)} : look;
+  // (a vendor's satellite is never the operator's to look through at full quality: on the way to a target as on it)
+  const preview = look => look.commercial || (orbital && !source.national) ? {...look, gsd: Math.max(look.gsd * 5, 2.6)} : look;
   const size = () => ui.size();
   const read = t => sightOf(world, game.sim, source, t, {selected: current, pan, field, size: size()});
 
@@ -48,7 +49,8 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     if (orbital) {
       const down = satelliteStatus(world, game.sim, source, t);
       if (down.down) return `${down.why} · until ${dtg(down.until)}`;
-      if (s?.chosen) return `In access of ${s.chosen.pir.id} · ${Math.max(0, Math.ceil(s.chosen.look.pass.end - t))} s left`;
+      // (the rules can find a target in reach a fraction of a second either side of the pass's rounded times)
+      if (s?.chosen) return `In access of ${s.chosen.pir.id} · ${Math.max(0, Math.ceil((s.chosen.look.pass || s.aim.pass).end - t))} s left`;
       if (s?.aim.phase === 'approach') return `Slewing to ${s.aim.cue.id} · access in ${Math.max(0, Math.ceil(Math.max(s.aim.pass.start, s.aim.cue.issued) - t))} s`;
       if (s?.aim.phase === 'hold') return `On ${s.aim.cue.id} · access opening`;
       return s?.aim.phase === 'release' ? 'Returning to the ground track' : 'Automatic orbit · looking along the ground track';
@@ -106,6 +108,18 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     return {arrived: false, look, view: {...s.view, ...look, at: shown.at, extent, zoom: extent * shape / (4 * shown.field)}};
   }
 
+  // Lay out the scenes the sensor will want before it wants them: those round the aim, and the target of the
+  // next cue, so that arriving on a target never waits for it to be built. Done between frames, once for each.
+  const foreseen = new Set();
+  function foresee(s, t) {
+    let next = s.aim.cue;
+    if (!next && orbital) for (const pir of game.sim.pirs) for (const pass of passesFor(world, source, pir)) if (pass.end > t && pass.start - t < 900 && pir.issued <= pass.end) next ??= pir;
+    const want = s.view.scenes.filter(x => !foreseen.has(x.pir.id + x.ccd) && (km(x.pir, s.at) < 70 || next && km(x.pir, next) < 70));
+    if (!want.length) return;
+    for (const x of want) foreseen.add(x.pir.id + x.ccd);
+    setTimeout(() => { if (!disposed) view.prepare(want); }, 0);
+  }
+
   function update(now, force = false) {
     if (disposed) return;
     if (!force && now - last < 30) return;
@@ -121,8 +135,9 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     if (cue !== cued) { cued = cue; if (pan.x || pan.z || field != null) { pan = {x: 0, z: 0}; field = null; s = read(t); } }
     if (s.chosen) current = s.chosen.pir.id;
     sight = s;
+    foresee(s, t);
     const on = follow(s, now, t), {pir} = s.chosen || {}, look = on.look, radar = isRadar(look.mode), arrived = on.arrived;
-    const picture = pir ? {...on.view, ...preview(look), at: on.view.at} : on.view, meta = metaOf(picture);
+    const picture = {...on.view, ...preview(look), at: on.view.at}, meta = metaOf(picture);
     // How far the picture has slid since it was last drawn, in pixels. A sensor holding a target is redrawn
     // four times a second of the watch, for the sea and the cloud; one that is moving is redrawn as it moves.
     const pixel = groundScale(meta.extent, meta.crop), slid = drawn ? km(drawn.at, picture.at) * 1000 / pixel : Infinity;
@@ -151,7 +166,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       north: radar || orbital ? 0 : -(look.azimuth + 180), metres: radar || orbital ? pixel : null,
       condition: pir ? `${pir.id} · ${pir.question}` : s.aim.cue && s.aim.phase !== 'release' ? `${s.aim.cue.id} · ${s.aim.cue.question}` : nextAccess(t)});
     cost = cost ? .6 * cost + .4 * (performance.now() - from) / (draft * draft) : performance.now() - from;
-    last = now; lastT = t; dirty = false; sharp = draft === 1; drawn = {at: picture.at, key};
+    last = now; lastT = t; dirty = false; sharp = draft === 1; drawn = {at: picture.at, key}; frames++; thinned = draft;
   }
 
   // ---- the operator's hands
@@ -242,15 +257,8 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     onZoom: zoom, onSteer: steer, onReset: reset, onResize: () => { dirty = true; if (ui) update(performance.now(), true); },
     onShutter: () => { expose(); },
   });
-  // Lay out the scenes the sensor will want before it wants them: those round the aim now, and the target of
-  // the next cue, so that arriving on a target never waits for it to be built.
-  const first = read(clock.t);
-  if (first.ok) {
-    const soon = orbital ? (() => { let best = null; for (const pir of game.sim.pirs) for (const pass of passesFor(world, source, pir)) if (pass.end > clock.t && (!best || pass.start < best.pass.start)) best = {pass, pir}; return best?.pir; })() : first.aim.cue;
-    view.prepare(first.view.scenes.filter(x => km(x.pir, first.at) < 70 || x.pir.id === soon?.id || x.pir.id === first.aim.cue?.id));
-  }
   update(performance.now(), true);
-  return {update, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset,
+  return {update, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset, stats: () => ({frames, cost, draft: thinned}),
     dispose() { disposed = true; ui.dispose(); view.dispose(); }};
 }
 export {periodOf};

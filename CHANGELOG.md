@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased: one continuous world in the sensor console
+
+The sensor console showed one of two unrelated pictures: the globe's Earth texture seen from the collector
+("Wide"), or a self-contained picture of one requirement's site once it was in access. It now shows one picture
+of one world for every collector at every moment. The rules, scores, worksheet answers and measurements are unchanged.
+
+### Changed
+- **The world.** The sea is the water engine's everywhere, not only at a site. Land is drawn wherever the map
+  has land, from the 1:50m coastline the globe uses, with the detail that coastline is too coarse to hold added
+  at every smaller scale: bays and points, a beach with its surf, a plain worked in fields, forest and shaded
+  hills. It is background, not survey. All three sensors read it. Every requirement's target scene stands in it at
+  its own latitude and longitude all the time. A scene on a real coast (Yulin) keeps its own shore and ground,
+  and the map's coast and country are carried on from its edges, so there is land behind the base and no joint.
+- **The cloud is the theatre's weather at the place looked at**, continuous across the picture and from place to
+  place, in cumulus, clumps and banks that do not repeat across a wide swath.
+- **Where the sensor points.** A satellite off any access looks a few seconds of flight ahead along its ground
+  track, and the ground streams by. Sixty seconds before an access opens its sensor leaves the track, crosses the
+  sea and the coast, and arrives on the target six seconds before the access, slowing as it arrives; it holds the
+  target through the access and goes back to the track over thirty seconds afterwards. An aircraft looks at the
+  ground ahead of and below it until its target is nearly in reach, runs its aim out to the target as the range
+  closes, and holds it on station. When the aim leaps (another target chosen, a clock released at speed, a seek)
+  the picture slews to it over about a second of real time. It never cuts.
+- **Zoom is continuous** from a wide field (40 km for a satellite or an aircraft's radar, 12 km for a turret)
+  down to three screen pixels for each of the sensor's samples, where more zoom shows nothing more. Past the
+  sensor's sampling the picture shows its samples crisply and is not smoothed. Left alone, the sensor frames its
+  target on arrival as it always has.
+- **The operator steers.** Drag, or Shift with the arrow keys, moves the aim across the ground, up to 30 km from
+  the cued point for a satellite or a radar and 12 km for a turret. The look angles, range, ground sample
+  distance, sun and cloud are those of the point looked at. **R** returns to the target.
+- **The exposure.** An exposure records the site frame or closer. A wider field is for finding the target; a box
+  marks what the shutter will take. An exposure taken off the target records where it was aimed, so the measuring
+  tool is still true on it. Saves from before load as they are: their exposures were all aimed at the target.
+- The separate Wide view is gone; the wide end of the zoom replaces it.
+
+### Known
+- The two Fiery Cross scenes were each drawn as the whole island, 1.3 km apart on the ground. With both in one
+  exercise the world shows two islands. They want laying out as one, as the two Yulin harbour scenes are.
+- Hulls under way do not move: a requirement's evidence is fixed to its site for the whole watch.
+- The country's hills are shading, not height, and nothing off a scene's own ground casts a shadow.
+
 ## 3.2.0
 
 Five things noted at the end of 3.1.0, fixed. A watch saved under 3.1 is not loaded: the same seed now deals a different day.

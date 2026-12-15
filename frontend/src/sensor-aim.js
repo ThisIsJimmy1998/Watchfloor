@@ -44,19 +44,23 @@ function passWeight(pass, from, t) {
   return 1 - arrive((t - pass.end) / AIM.release);
 }
 
-// A satellite's aim. `selected` is the requirement the operator has chosen among those in reach, if any.
-export function satelliteAim(world, sim, sat, t, selected = null) {
+// A satellite's aim. `selected` is the requirement the operator has chosen among those in reach, if any;
+// `reach` the requirements the rules say it can image now (a pass's times are rounded to the second, and a
+// pass that only grazes the elevation limit can be inside them and still out of reach).
+export function satelliteAim(world, sim, sat, t, selected = null, reach = null) {
   const idle = positionAt(sat.route, Math.min(world.duration, t + AIM.ahead));
   // Several requirements are often in access on one pass. The sensor stays on the operator's choice while that
-  // is in access; otherwise on the target whose access opened first (the one it has been holding), and only
-  // when nothing is in access on whichever target it is nearest to arriving at or has just left.
+  // is in access; otherwise on the target whose access opened first (the one it has been holding), a target it
+  // can image before one it cannot quite; and only when nothing is in access on whichever target it is nearest
+  // to arriving at or has just left.
   let cue = null, weight = 0, phase = 'idle', pass = null, rank = -1, opened = Infinity;
   for (const pir of sim.pirs) {
     for (const p of passesFor(world, sat, pir)) {
       const from = Math.max(p.start, pir.issued);
       if (from > p.end || t < from - AIM.lead || t > p.end + AIM.release) continue;
-      const w = passWeight(p, from, t), inAccess = t >= from && t <= p.end, r = inAccess ? pir.id === selected ? 2 : 1 : 0;
-      if (r > rank || r === rank && (r === 1 ? from < opened : r === 0 && w > weight)) { cue = pir; weight = w; pass = p; rank = r; opened = from; phase = t < from ? 'approach' : inAccess ? 'hold' : 'release'; }
+      const w = passWeight(p, from, t), inAccess = t >= from && t <= p.end, usable = !reach || reach.has(pir.id);
+      const r = !inAccess ? 0 : !usable ? 1 : pir.id === selected ? 3 : 2;
+      if (r > rank || r === rank && (r === 0 ? w > weight : r < 3 && from < opened)) { cue = pir; weight = w; pass = p; rank = r; opened = from; phase = t < from ? 'approach' : inAccess ? 'hold' : 'release'; }
     }
   }
   const point = cue ? toward(idle, cue, km(idle, cue) * weight) : {lat: idle.lat, lon: idle.lon};
@@ -129,7 +133,7 @@ export function steeredLook(world, source, from, base, pir, pan, t, profile = nu
 //   size   {width, height} of the picture in pixels (the frame's shape, and where the zoom must stop)
 export function sightOf(world, sim, source, t, {selected = null, pan = {x: 0, z: 0}, field = null, size = {width: 1920, height: 1200}} = {}) {
   const orbital = isSatellite(source), targets = targetsFor(world, sim, source, t);
-  const aim = orbital ? satelliteAim(world, sim, source, t, selected) : aircraftAim(world, sim, source, t, selected, targets);
+  const aim = orbital ? satelliteAim(world, sim, source, t, selected, new Set(targets.map(x => x.pir.id))) : aircraftAim(world, sim, source, t, selected, targets);
   if (!aim) return {ok: false, orbital, targets, aim: null};
   const profile = aim.profile || null, chosen = aim.cue && aim.weight >= 1 ? targets.find(x => x.pir.id === aim.cue.id) || null : null;
   const mode = orbital ? source.sensor : chosen ? chosen.look.mode : null;

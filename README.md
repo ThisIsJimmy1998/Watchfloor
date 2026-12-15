@@ -51,10 +51,15 @@ the design note.
    They are never tasked. When one rises over an open requirement the clock
    holds and tells you how long the access lasts and when it peaks. **Next
    event** runs the clock to the next moment that needs you.
-5. **Operate the sensor.** The console shows what the collector sees now:
-   frame the target, zoom, wait for the top of the pass, and take the
-   exposure. The picture is rendered from what is really at the target, as
-   that sensor would see it at that moment.
+5. **Operate the sensor.** The console shows what the collector's sensor is
+   pointed at now, in one continuous world: sea, coast and country, with
+   every requirement's target standing in it where it really is. A satellite
+   looks along its ground track and slews onto a target in the minute before
+   the access opens; an aircraft looks ahead until its target is in reach.
+   Zoom from a wide field to the sensor's limit, drag to steer the sensor
+   (**R** returns it to the target), wait for the top of the pass, and take
+   the exposure. The picture is rendered from what is really there, as that
+   sensor would see it at that moment.
 6. **Exploit the image.** Open an exposure from the library. Magnify it,
    adjust it, measure hulls and aircraft on the ground, compare it with
    another image of the target, and record what it shows on the worksheet.
@@ -315,6 +320,9 @@ frontend/src/sensors.js, threat.js, weather-field.js, red-commander.js
                                      access and resolution, air defence and counter-space, cloud, Red
 frontend/src/target-scenes.js, target-models.js, sensor-view.js
                                      what is at each target and how each sensor sees it
+frontend/src/world-frame.js, world-ground.js, sensor-aim.js
+                                     the one world the sensors look at: its frame, the sea and country of
+                                     the map round the targets, and where each sensor is pointed
 frontend/src/viewfinder.js, camera-session.js, exploit.js
                                      the sensor console and the exploitation bench
 frontend/src/reporting.js, report-desk.js, scoring.js, outbrief.js

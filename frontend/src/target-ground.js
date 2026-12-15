@@ -388,8 +388,9 @@ const countryHead = /* glsl */`
 `;
 const countryBody = /* glsl */`
   {
-    float wild = wfShore.y, inland = -wfShore.x;
     vec2 gp = wp * wfGeoScale;
+    // (the country comes in raggedly beyond a scene's ground, not along a line ruled parallel to its edge)
+    float wild = smoothstep(.18, .72, wfShore.y + .5 * (wfGrain(gp / 1300. + 7.).g - .5)) * step(.001, wfShore.y), inland = -wfShore.x;
     // Hills. The wave tile is a field of heights and slopes like any other, and three sizes of it crossed have
     // no grain: ranges a few kilometres apart, the spurs that run off them, the gullies that cut the spurs.
     vec4 r1 = texture2D(wfWaves, gp / 19000. + wfHillShift[0]), r2 = texture2D(wfWaves, gp.yx / 6100. + wfHillShift[1]), r3 = texture2D(wfWaves, (gp + gp.yx * .6) / 1700. + wfHillShift[2]);
@@ -410,6 +411,8 @@ const countryBody = /* glsl */`
       vec3 crop = mix(vec3(.21, .26, .12), vec3(.36, .33, .2), parcel.r);
       crop = mix(crop, vec3(.13, .19, .11), step(.7, parcel.g));               // orchard and wet paddy
       crop *= (.9 + .2 * strip.b) * (.93 + .14 * n1.g);
+      // seen close, each plot is drilled in rows, one way or the other
+      crop *= 1. + .16 * (wfGrain(parcel.a > .5 ? vec2(fp.x / .9, fp.y / 55.) : vec2(fp.x / 55., fp.y / .9)).r - .5) * (1. - smoothstep(.5, 1.6, wfPixel));
       float hedge = 1. - smoothstep(.0, 6. + wfPixel, min(min(fract(plotAt.x), 1. - fract(plotAt.x)) * 210., min(fract(plotAt.y), 1. - fract(plotAt.y)) * 130.));
       crop = mix(crop, col * .8, hedge * (1. - smoothstep(4., 14., wfPixel)) * .8);
       float roofs = smoothstep(.7, .78, wfGrain(gp / 1100. + 5.).a) * smoothstep(.55, .75, wfGrain(fp / 14.).r);
