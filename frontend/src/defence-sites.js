@@ -105,60 +105,93 @@ function barrier({box,shade,rand},x0,z0,x1,z1){
   }
 }
 
-export function samBattery(ctx){
-  const {box,rod,shade,strip,group,batch,finish,surface}=ctx;
-  const stand=Math.PI;        // noses to the land, canisters on the seaward side
-  const sites=[[-1.6,.95],[1.6,.95],[-2.3,-1.25],[2.3,-1.25]];
-  const pack=launchPack(batch,finish), packs=[];
-  for(const [x,z] of sites){
-    const v=localFrame(ctx,x,z,stand), tail=carrier(v,.845,olive);
-    for(const s of both){
-      v.box(moss,s*.1,.262,-.05,.04,.06,1.02);
-      v.box(moss,s*.2,.165,-.02,.06,.09,.42);
-      v.box(joint,s*.17,.262,tail+.13,.05,.085,.07);
-    }
-    jacks(v,[tail+.1,.12]);
-    const pivot=pack.clone();
-    pivot.position.set(...seat(x,z,stand,[0,.262,tail+.13]));
-    pivot.rotation.order='YXZ';
-    pivot.rotation.y=stand;
-    packs.push(pivot);
-    group.add(pivot);
-    // Barrier walls shield each launcher from its neighbours.
-    const out=Math.sign(x)*.5;
-    barrier(ctx,x+out,z-.8,x+out,z+.95);
+// ---- Vehicles of the battery. Each takes its place (x, z) and heading and
+// returns the moving part it carries, already seated. Placement, ground works
+// and the clock live in samBattery below.
+
+// HQ-9B launcher: the carrier, the rails the pack rests on in travel, hinge
+// blocks at the tail, stabilisers down, and one launch pack.
+function launcher(ctx,x,z,yaw,pack){
+  const v=localFrame(ctx,x,z,yaw), tail=carrier(v,.845,olive);
+  for(const s of both){
+    v.box(moss,s*.1,.262,-.05,.04,.06,1.02);
+    v.box(moss,s*.2,.165,-.02,.06,.09,.42);
+    v.box(joint,s*.17,.262,tail+.13,.05,.085,.07);
   }
-  // Engagement radar in the middle of the hardstand, its cab to the east.
-  const east=Math.PI/2, rx=0, rz=-.75;
-  const r=localFrame(ctx,rx,rz,east), tail=carrier(r,.845,olive);
+  jacks(v,[tail+.1,.12]);
+  const pivot=pack.clone();
+  pivot.position.set(...seat(x,z,yaw,[0,.262,tail+.13]));
+  pivot.rotation.order='YXZ';
+  pivot.rotation.y=yaw;
+  ctx.group.add(pivot);
+  return pivot;
+}
+
+// HT-233 vehicle: equipment shelter amidships, the turntable and array head at the tail.
+function radarVehicle(ctx,x,z,yaw){
+  const r=localFrame(ctx,x,z,yaw), tail=carrier(r,.845,olive);
   r.box(olive,0,.362,.02,.44,.258,.62);
   r.box(moss,0,.497,.02,.36,.012,.5);
   for(const s of both)r.box(joint,s*.222,.36,.02,.006,.19,.2);
   r.rod(joint,[0,.232,tail+.33],[0,.262,tail+.33],.205,.205,16);
   jacks(r,[tail+.08,.36]);
-  const head=arrayHead(batch,finish);
-  head.position.set(...seat(rx,rz,east,[0,.262,tail+.33]));
-  group.add(head);
-  // Acquisition radar on its own truck between the forward launchers.
-  const west=-Math.PI/2, ax=.1, az=1.1;
-  const a=localFrame(ctx,ax,az,west), aft=carrier(a,.72,olive,[.4,-.2,-.42]);
+  const head=arrayHead(ctx.batch,ctx.finish);
+  head.position.set(...seat(x,z,yaw,[0,.262,tail+.33]));
+  ctx.group.add(head);
+  return head;
+}
+
+// Acquisition radar on a shorter three-axle truck, the mast at the tail.
+function searchVehicle(ctx,x,z,yaw){
+  const a=localFrame(ctx,x,z,yaw), aft=carrier(a,.72,olive,[.4,-.2,-.42]);
   a.box(olive,0,.33,-.02,.44,.2,.5);
   a.rod(joint,[0,.232,aft+.24],[0,.3,aft+.24],.12,.1,12);
   jacks(a,[aft+.08,.2]);
-  const search=searchHead(batch,finish);
-  search.position.set(...seat(ax,az,west,[0,.3,aft+.24]));
-  group.add(search);
-  // Command post, generator and the cables that tie the battery together.
-  const c=localFrame(ctx,.45,-2.3,east), end=carrier(c,.72,olive,[.4,-.2,-.42]);
+  const search=searchHead(ctx.batch,ctx.finish);
+  search.position.set(...seat(x,z,yaw,[0,.3,aft+.24]));
+  ctx.group.add(search);
+  return search;
+}
+
+// Command post: a box-bodied three-axle truck with two whip aerials.
+function commandPost(ctx,x,z,yaw){
+  const c=localFrame(ctx,x,z,yaw), end=carrier(c,.72,olive,[.4,-.2,-.42]);
   c.box(olive,0,.4,-.2,.45,.34,.86);
   c.box(moss,0,.576,-.2,.4,.012,.78);
   c.box(joint,.228,.37,-.38,.006,.24,.14);
   for(const u of [-.16,.16])c.rod(zinc,[u,.57,end+.12],[u,1.02,end+.12],.006,.003,5);
-  shade(-1.35,-2.3,.42,.3,.8);
-  box(moss,-1.35,apron+.2,-2.3,.62,.26,.36);
-  box(joint,-1.35,apron+.34,-2.3,.5,.02,.28);
-  rod(steel,[-1.6,apron+.33,-2.3],[-1.6,apron+.47,-2.3],.022);
-  for(const s of both)rod(0x202528,[-1.35,apron+.07,-2.3+s*.2],[-1.35,apron+.07,-2.3+s*.16],.07,.07,10);
+}
+
+// Towed generator set.
+function generator({box,rod,shade},x,z){
+  shade(x,z,.42,.3,.8);
+  box(moss,x,apron+.2,z,.62,.26,.36);
+  box(joint,x,apron+.34,z,.5,.02,.28);
+  rod(steel,[x-.25,apron+.33,z],[x-.25,apron+.47,z],.022);
+  for(const s of both)rod(0x202528,[x,apron+.07,z+s*.2],[x,apron+.07,z+s*.16],.07,.07,10);
+}
+
+// ---- The battery: where everything stands, the ground works, and the clock.
+export function samBattery(ctx){
+  const {strip,group,batch,finish,surface}=ctx;
+  const stand=Math.PI;        // noses to the land, canisters on the seaward side
+  const east=Math.PI/2, west=-Math.PI/2;
+  const sites=[[-1.6,.95],[1.6,.95],[-2.3,-1.25],[2.3,-1.25]];
+  const pack=launchPack(batch,finish);
+  const packs=sites.map(([x,z])=>{
+    const pivot=launcher(ctx,x,z,stand,pack);
+    // Barrier walls shield each launcher from its neighbours.
+    const out=Math.sign(x)*.5;
+    barrier(ctx,x+out,z-.8,x+out,z+.95);
+    return pivot;
+  });
+  // Engagement radar in the middle of the hardstand, its cab to the east.
+  // The acquisition radar stands between the forward launchers.
+  const head=radarVehicle(ctx,0,-.75,east);
+  const search=searchVehicle(ctx,.1,1.1,west);
+  commandPost(ctx,.45,-2.3,east);
+  generator(ctx,-1.35,-2.3);
+  // Cables tie the battery together.
   const cable=0x1d2326;
   strip(cable,-.45,apron+.006,-2.3,1.5,.02,surface.marking);
   strip(cable,.2,apron+.006,-1.5,.02,1.2,surface.marking);
@@ -246,10 +279,12 @@ function beamDirector({batch,finish,group,rod},[x,y,z],radius,beam){
   return {mount,scope,light};
 }
 
-export function laserSite(ctx){
-  const {box,rod,shade,strip,lamps,glow,surface}=ctx;
-  // Operations building: flat roof, parapet, plant room, the dome drum at the east end.
-  const bx=-.6, bz=-.9, width=2.6, depth=1.3, height=.62, top=apron+height, front=bz+depth/2;
+// ---- Buildings and plant of the laser site. Placement and the clock live in laserSite below.
+
+// Operations building: flat roof, parapet, roof plant, and the drum for the
+// main dome towards its east end. Returns the dome's centre and radius.
+function operationsBuilding({box,rod,shade,lamps,glow},bx,bz){
+  const width=2.6, depth=1.3, height=.62, top=apron+height, front=bz+depth/2;
   shade(bx,bz,width*.6,depth*.82,.82);
   box(concrete,bx,apron+height/2,bz,width,height,depth);
   box(render,bx,top+.022,bz,width+.05,.044,depth+.05);
@@ -274,29 +309,52 @@ export function laserSite(ctx){
   const centre=[bx+.72,top+.24,bz], radius=.46;
   rod(render,[centre[0],top+.04,bz],[centre[0],centre[1],bz],radius+.025,radius+.025,28);
   rod(0x77756b,[centre[0],centre[1]-.02,bz],[centre[0],centre[1],bz],radius+.04,radius+.04,28);
+  return {centre,radius,width,depth};
+}
+
+// Pier for the tracking telescope's small dome. Returns the dome's centre.
+function trackerPier({box,rod,shade},x,z){
+  const pier=[x,apron+.52,z];
+  shade(x,z,.5,.5,.8);
+  box(concrete,x,apron+.24,z,.5,.48,.5);
+  box(render,x,apron+.5,z,.56,.04,.56);
+  for(let k=0;k<5;k++)box(zinc,x+.26,apron+.06+k*.085,z,.012,.012,.12);
+  rod(render,[x,apron+.5,z],[x,pier[1],z],.245,.245,20);
+  return pier;
+}
+
+// Generator container with louvres and an exhaust stack.
+function powerContainer({box,rod,shade},x,z){
+  shade(x,z,.8,.36,.84);
+  box(0x5d6b52,x,apron+.2,z,1.1,.4,.42);
+  for(let i=-6;i<=6;i++)box(0x4d5a45,x+i*.08,apron+.2,z+.212,.012,.36,.008);
+  box(iron,x,apron+.41,z,1.02,.02,.36);
+  rod(steel,[x+.35,apron+.4,z],[x+.35,apron+.6,z],.03,.026);
+}
+
+// Horizontal fuel tank on two saddles.
+function fuelTank({box,rod,shade},x,z){
+  shade(x,z,.62,.24,.8);
+  rod(0xc9cdc2,[x-.45,apron+.2,z],[x+.45,apron+.2,z],.13,.13,16);
+  for(const u of [x-.3,x+.3])box(iron,u,apron+.06,z,.06,.12,.24);
+}
+
+// ---- The site: where everything stands, the ground works, and the clock.
+export function laserSite(ctx){
+  const {rod,strip,surface}=ctx;
+  const bx=-.6, bz=-.9;
+  const {centre,radius,depth}=operationsBuilding(ctx,bx,bz);
   const main=beamDirector(ctx,centre,radius,true);
   // Tracking telescope in a small dome on its own pier, clear of the building.
-  const pier=[1.95,apron+.52,.55];
-  shade(pier[0],pier[2],.5,.5,.8);
-  box(concrete,pier[0],apron+.24,pier[2],.5,.48,.5);
-  box(render,pier[0],apron+.5,pier[2],.56,.04,.56);
-  for(let k=0;k<5;k++)box(zinc,pier[0]+.26,apron+.06+k*.085,pier[2],.012,.012,.12);
-  rod(render,[pier[0],apron+.5,pier[2]],[pier[0],pier[1],pier[2]],.245,.245,20);
-  const tracker=beamDirector(ctx,pier,.23,false);
+  const tracker=beamDirector(ctx,trackerPier(ctx,1.95,.55),.23,false);
   // Cooling and power: fan units behind the building, a generator container, a fuel tank.
   utilityStation(ctx,-.95,-2.5,3);
   for(const u of [-1.4,-.5]){
     rod(0x7d8a88,[u,apron+.06,-2.2],[u,apron+.06,bz-depth/2],.03,.03,8);
     rod(0x7d8a88,[u,apron+.06,bz-depth/2+.01],[u,apron+.3,bz-depth/2+.01],.03,.03,8);
   }
-  shade(1.75,-2.4,.8,.36,.84);
-  box(0x5d6b52,1.75,apron+.2,-2.4,1.1,.4,.42);
-  for(let i=-6;i<=6;i++)box(0x4d5a45,1.75+i*.08,apron+.2,-2.188,.012,.36,.008);
-  box(iron,1.75,apron+.41,-2.4,1.02,.02,.36);
-  rod(steel,[2.1,apron+.4,-2.4],[2.1,apron+.6,-2.4],.03,.026);
-  shade(1.75,-1.6,.62,.24,.8);
-  rod(0xc9cdc2,[1.3,apron+.2,-1.6],[2.2,apron+.2,-1.6],.13,.13,16);
-  for(const u of [1.45,2.05])box(iron,u,apron+.06,-1.6,.06,.12,.24);
+  powerContainer(ctx,1.75,-2.4);
+  fuelTank(ctx,1.75,-1.6);
   strip(0x1d2326,1.75,apron+.006,-2,.02,.5,surface.marking);
   strip(0x1d2326,.95,apron+.006,-1.75,1.6,.02,surface.marking);
   // Hatched keep-clear apron in front of the building, a site van, mast lights.
