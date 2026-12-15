@@ -58,8 +58,9 @@ export const merchant = {
       for (let i = 1; i < 5; i++) { const f = i / 5; m.box(hinge[0] + (top[0] - hinge[0]) * f - .2, z, .2, w, .25, W.grey, hinge[1] + (top[1] - hinge[1]) * f); } }
     for (const z of [-11.5, -1.5, 10.5]) m.box(-L / 2 + 1.2, z, 1.6, 1.4, 12.5, W.white, d);
     m.box(-L / 2 + 1.2, 0, 1.6, 23.4, 1.2, W.white, d + 12.5);
-    // openings along the vehicle deck aft, the blue sheer stripe and hull doors
-    for (const s of [-1, 1]) { for (let i = 0; i < 7; i++) h.decal(W.glass, -80 + i * 8.5, -75 + i * 8.5, 5.6, 7.6, s); h.decal(paints.boot, -L / 2 + 2, L / 2 - 14, 3.2, 3.9, s); h.decal(W.grey, 30, 33, 1.6, 4.4, s); }
+    // openings along the vehicle deck aft, the blue sheer stripe, and the two passenger doors a brow is rigged to (sills 6.5 m above the water)
+    for (const s of [-1, 1]) { for (let i = 0; i < 7; i++) if (i !== 2) h.decal(W.glass, -80 + i * 8.5, -75 + i * 8.5, 5.6, 7.6, s); h.decal(paints.boot, -L / 2 + 2, L / 2 - 14, 3.2, 3.9, s);
+      for (const x of [30, -64]) h.decal(W.glass, x - 1.6, x + 1.6, 6.5, 8.9, s, .08); }
     h.streaks(W.rust, seeded(11), 14, {len: [.15, .4], width: [.2, .5]}); h.streaks(W.stain, seeded(12), 18, {len: [.3, .7], width: [.4, 1]});
     return {L, B, deck: d + 11.6};
   },
@@ -69,7 +70,7 @@ export const merchant = {
     const h = loft(m, {L, B, D: d, bow: .22, bp: 1.8, bq: .85, stern: .1, tw: .8, rake: 8, aftRake: 1.5, flare: .48, sheerF: 1.6, boot: 1, bulwark: [{from: 56, to: L / 2, h: 1.1}], count: 10}, paints), y = h.deckY;
     const cross = (x, z, yy, r, on) => { m.plate(x, z, r * 2, r * .62, painted(W.red.color, on), yy); m.plate(x, z, r * .62, r * 2, painted(W.red.color, on), yy); };
     forecastle(m, h, L, 62); cross(64, 0, y(64) + .08, 5.2, paints.deck);
-    for (const s of [-1, 1]) deckCrane(m, 52, s * 7.5, d, 6, 11, s * 165, W.white, {lift: .25, r: .7, cab: 2.2});
+    m.box(52, 0, 7, 6, 1.1, W.white, d); m.box(52, 0, 7.4, 6.4, .25, tone(0x8f9692, .8, .5), d + 1.1);           // the stores hatch on the foredeck
     // the hospital block: three decks of wards nearly the full beam, the bridge forward, a deck of boats above
     m.house(-56, 46, 11.6, d, 5.8, W.white, {f: 1, top: paints.deck}); m.house(-50, 42, 10.8, d + 5.8, 3, W.white, {f: .8, top: paints.deck});
     for (const [yy, hh, l, x] of [[d + 1.6, 1, 96, -5], [d + 3.9, 1, 96, -5], [d + 6.8, 1.1, 86, -4]]) for (const s of [-1, 1]) m.box(x, s * (yy > d + 5.8 ? 10.86 : 11.66), l, .12, hh, W.glass, yy);
@@ -83,6 +84,7 @@ export const merchant = {
     h.patch(tone(0x5a6066, .36, .5), -L / 2 + .5, -56, {inset: .5}); h.edge(white(tone(0x5a6066, .36, .5)), -L / 2 + 1, -56.6, .9, .3);
     landingSpot(m, -72, 0, 7, d + .1, white(tone(0x5a6066, .36, .5)), {cross: false}); cross(-72, 0, d + .1, 4.6, tone(0x5a6066, .36, .5));
     if (o.helicopter) helicopter(m, -72, 0, d + .06);
+    for (const s of [-1, 1]) for (const x of [30, -64]) h.decal(W.glass, x - 1.6, x + 1.6, 6.5, 8.9, s, .08);                  // the side doors a brow is rigged to
     // three crosses on each side, and the weathering a white hull shows
     for (const s of [-1, 1]) for (const x of [-52, 2, 50]) { h.decal(W.red, x - 3.4, x + 3.4, 4.4, 6.5, s, .08); h.decal(W.red, x - 1.05, x + 1.05, 2.05, 8.85, s, .08); }
     h.streaks(W.rust, seeded(21), 12, {len: [.15, .4], width: [.2, .5]}); h.streaks(W.stain, seeded(22), 18, {len: [.3, .7], width: [.4, 1]});
@@ -116,7 +118,8 @@ export const merchant = {
     h.streaks(W.rust, rnd, 30, {len: [.2, .6], width: [.3, .9]}); h.streaks(tone(0x3a3431, .86, .55), rnd, 20, {len: [.4, .8], width: [.6, 1.6]});
     return {L, B, deck: top};
   },
-  // ---- A product tanker: a red deck carrying the cargo mains down the centreline, a manifold amidships with its hose cranes, house and funnel aft.
+  // ---- A product tanker: a red deck carrying the cargo mains down the centreline, a manifold amidships with its hose derrick, house and funnel aft.
+  // No deck cranes: those are what tells the bulk carriers from her.
   tanker(m) {
     const L = 180, B = 30, d = 8.2, paints = {side: tone(0x1e2a36, .86, .55), low: tone(0x1e2a36, .86, .55), boot: W.redBoot, anti: W.anti, deck: tone(0x783a30, .38, .5), inner: tone(0x783a30, .38, .5)};
     const h = loft(m, {L, B, D: d, bow: .13, bp: 2, bq: .58, stern: .1, tw: .62, sp: 2, sq: .55, rake: 3.5, aftRake: 2.4, flare: .3, sheerF: .4, boot: 2, tuck: .2,
@@ -129,7 +132,8 @@ export const merchant = {
     m.box((x0 + x1) / 2, 4.4, x1 - x0, 1.3, .2, W.grey, d + 2.4); for (let x = x0 + 4; x < x1; x += 9) m.post(x, 4.4, .12, 2.4, W.grey, d, 4);
     // the manifold: cross-deck headers to both sides over the drip trays, two hose cranes
     for (let i = 0; i < 5; i++) { const x = 6 + i * 2.2; m.tube([x, d + 1.5, -12.6], [x, d + 1.5, 12.6], .36, i % 2 ? W.pipe : W.red, 6); }
-    for (const s of [-1, 1]) { m.box(10.4, s * 13, 13, 2.6, .5, W.dark, d); deckCrane(m, 10.4 + s * 10, s * 6.5, d, 9, 15, s > 0 ? 200 : -20, W.yellow, {lift: .5, r: 1, cab: 2.6}); }
+    for (const s of [-1, 1]) { m.box(10.4, s * 13, 13, 2.6, .5, W.dark, d); m.box(10.4, s * 10.6, 12, 1.6, 1.6, W.grey, d); }
+    poleMast(m, 3.4, 5.6, d, 9, W.cream, {yard: 0, scanner: 0, r: .3}); m.tube([3.8, d + 1.4, 5.6], [12.5, d + 5, 8.4], .18, W.cream, 5);    // the hose derrick, not a cargo crane
     // tank lids, vents and deck longitudinals in a grid over the cargo tanks
     for (let i = 0; i < 7; i++) {
       const x = x0 + 8 + i * (x1 - x0 - 12) / 6;
@@ -173,7 +177,7 @@ export const merchant = {
     for (const z of [-2.7, 0, 2.7]) { m.tube([-L / 2 + 2.8, d + 1.6, z - .45], [-L / 2 + 2.8, d + 1.6, z + .45], 3.3, W.yellow, 16); m.tube([-L / 2 + 2.8, d + 1.6, z - .55], [-L / 2 + 2.8, d + 1.6, z + .55], .8, W.dark, 8); }
     for (const s of [-1, 1]) { m.tube([-L / 2 + 7, d, s * 6.6], [-L / 2 + 1.6, d + 9, s * 5.4], .55, W.yellow, 4); m.box(-L / 2 + 3, s * 4.4, 5, .5, 3.6, W.yellow, d); }
     m.box(-L / 2 + 1.6, 0, 1.1, 11.6, 1.1, W.yellow, d + 8.5);
-    deckCrane(m, -14, -7.6, d, 7, 16, 170, W.yellow, {lift: .4, r: .9, cab: 2.8}); m.box(-36, -6.6, 9, 4, .5, W.dark, d);
+    m.box(-36, -6.6, 9, 4, .5, W.dark, d);                                                     // (no deck crane: cranes are the tender's mark in the same scene)
     m.box(-36, -6.6, 7.6, 3, 2.4, W.yellow, d + .5); m.box(-33, -6.6, 2, 5, .5, W.yellow, d + 1.2);                // the sea plough on its skid
     for (const [x, z, c] of [[8, 7, W.white], [8, -7, tone(0x2e6a83, .9, .5)], [-60, 7.6, W.white]]) container(m, x, z, d, c, false);
     for (const s of [-1, 1]) h.decal(white(W.blue), 50, 58, 1.8, 3.4, s);
@@ -226,7 +230,7 @@ export const merchant = {
     m.house(8, 20, 5.2, d + 5, 3.2, W.white, {f: .6, top: W.roof}); windows(m, 8.6, 19.4, 5.2, d + 6.4, W.glass, {h: 1.1});
     funnel(m, -4, 4.6, d + 5, 3.6, 2.8, 6, W.navy, {rake: .05, band: W.yellow}); funnel(m, -4, -4.6, d + 5, 3.6, 2.8, 6, W.navy, {rake: .05, band: W.yellow});
     poleMast(m, 12, 0, d + 8.2, 7, W.white, {yard: 4, scanner: 2.4});
-    deckCrane(m, -32, -6.5, d, 6, 14, 160, W.yellow, {lift: .5, r: .9, cab: 2.6});
+    m.box(-33, -6.5, 6, 3, 2.2, W.grey, d); m.box(-34, 5.5, 5, 4, 1.4, W.dark, d);
     // the discharge line from the pump room aft over the stern to the floating pipeline
     m.tube([-8, d + 1.4, 6.8], [-60, d + 1.4, 6.8], .7, W.dark, 8); for (let i = 0; i < 6; i++) m.box(-14 - i * 8.6, 6.8, .6, 2, 1.2, W.grey, d);
     // the spud carriage in its slot, the working spud in it and the auxiliary spud beside it

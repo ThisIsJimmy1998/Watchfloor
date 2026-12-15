@@ -53,7 +53,7 @@ test('the lengths the worksheet turns on are the keys\' own words', () => {
 
 test('every vessel stays inside its triangle budget', () => {
   const variants = {destroyer: [{helicopter: true}, {big: true}], cruiser: [{helicopter: true}], frigate: [{helicopter: true}], lhd: [{awning: 14.4}], trawler: [{cargo: true}], workboat: [{spheres: true}],
-    heavylift: [{cargo: true}], bulk: [{L: 225}], ssbn: [{dry: true}], ssn: [{dry: true}], submarine: [{dry: true}], fishing: [{size: 1, tint: 3}, {size: 2, tint: 7}]};
+    heavylift: [{cargo: true}], bulk: [{L: 225}], ssbn: [{dock: true}], ssn: [{dock: true}], submarine: [{dock: true}], fishing: [{size: 1, tint: 3}, {size: 2, tint: 7}]};
   for (const kind of SHIP_KINDS) for (const options of [{}, ...(variants[kind] || [])]) {
     const n = shipModel(kind, options).geometry.attributes.position.count / 3;
     assert.ok(n <= BUDGET(kind), `${kind} ${JSON.stringify(options)} is ${n} triangles`);
@@ -96,14 +96,27 @@ test('options add what they name and leave the hull\'s measure alone', () => {
   }
 });
 
-test('a submarine afloat shows only its back; in dock the whole hull stands on blocks on the floor', () => {
-  for (const [kind, L, B] of [['ssbn', 135, 12.5], ['ssn', 110, 11], ['submarine', 75, 8]]) {
-    const wet = bounds(shipModel(kind).geometry), dry = bounds(shipModel(kind, {dry: true}).geometry);
+test('a submarine afloat shows only its back; docked, the whole round hull down to the keel', () => {
+  for (const [kind, L, B, fb] of [['ssbn', 135, 12.5, 3.6], ['ssn', 110, 11, 3.2], ['submarine', 75, 8, 2.1]]) {
+    const wet = bounds(shipModel(kind).geometry), dry = bounds(shipModel(kind, {dock: true}).geometry);
     assert.ok(wet.min.y > -2, `${kind} afloat draws nothing deep under the water`);
-    assert.ok(Math.abs(dry.min.y) < .01, `${kind} in dock stands on the floor`);
-    assert.ok(dry.max.y > B + 4, `${kind} in dock shows the whole hull and the sail above it`);
+    // the scene seats the docked hull by its bounding box: the lowest point is the keel, a hull's depth under the back
+    assert.ok(Math.abs(dry.min.y - (fb - B)) < .05, `${kind} docked: the lowest point is the keel, ${dry.min.y.toFixed(2)}`);
+    assert.ok(Math.abs(dry.max.y - wet.max.y) < .01, `${kind} keeps its waterline at the origin when docked`);
     assert.ok(within(dry.max.z - dry.min.z, B) && within(dry.max.x - dry.min.x, L, .03));
+    // the keel runs along the middle of the hull, not at a fin or the screw
+    const p = shipModel(kind, {dock: true}).geometry.attributes.position; let low = 0;
+    for (let i = 0; i < p.count; i++) if (p.getY(i) < dry.min.y + .02) low = Math.max(low, Math.abs(p.getX(i)));
+    assert.ok(low < L * .42, `${kind}: the lowest points lie along the parallel body, not at the tail`);
   }
+  // docked is the scene's word: the hull is lifted as built and stays one mesh with no wake, even if a speed is given
+  const docked = ship('ssbn', -330, -250, 0, {dock: true, speed: 9});
+  assert.equal(docked.children.length, 1);
+  assert.equal(docked.children[0].geometry, shipModel('ssbn', {dock: true}).geometry);
+  assert.notEqual(docked.children[0].geometry, shipModel('ssbn').geometry);
+  // an option a kind does not know changes nothing
+  assert.equal(ship('destroyer', 0, 0, 0, {dock: true}).children[0].geometry, shipModel('destroyer').geometry);
+  assert.equal(ship('tug', 0, 0, 0, {nonsense: 3}).children[0].geometry, shipModel('tug').geometry);
   // the ballistic-missile boat has a raised missile deck abaft the sail, the attack boat has not
   const high = (kind, x0, x1) => { const p = shipModel(kind).geometry.attributes.position; let y = -9; for (let i = 0; i < p.count; i++) if (p.getX(i) > x0 && p.getX(i) < x1) y = Math.max(y, p.getY(i)); return y; };
   assert.ok(high('ssbn', -15, 10) > high('ssbn', 40, 55) + 1.5);

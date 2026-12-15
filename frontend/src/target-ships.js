@@ -21,7 +21,7 @@ const flag = v => v ? 1 : 0, wrap = (v, n) => ((Math.round(v || 0) % n) + n) % n
 const VARIANT = {
   destroyer: o => [flag(o.helicopter), flag(o.big)], frigate: o => [flag(o.helicopter)], cruiser: o => [flag(o.helicopter)],
   trawler: o => [flag(o.cargo), wrap(o.tint, 3)], fishing: o => [wrap(o.tint, 15), wrap(o.size, 3)], workboat: o => [flag(o.spheres)],
-  bulk: o => [o.L ?? 210], heavylift: o => [flag(o.cargo)], ssbn: o => [flag(o.dry)], ssn: o => [flag(o.dry)], submarine: o => [flag(o.dry)],
+  bulk: o => [o.L ?? 210], replenishment: o => [flag(o.helicopter)], hospital: o => [flag(o.helicopter)], heavylift: o => [flag(o.cargo)], ssbn: o => [flag(o.dock)], ssn: o => [flag(o.dock)], submarine: o => [flag(o.dock)],
 };
 const models = new Map();
 // The shared geometry and the measured size of one kind of vessel with these options.
@@ -42,12 +42,15 @@ export const SHIP_KINDS = Object.keys(SHIPS);
 // A vessel at (x, z) on heading `h` degrees clockwise from north. `speed` in knots draws its wake.
 // Options: helicopter (on the flight deck), cargo (covered deck cargo on a trawler; a load on the heavy-lift
 // ship), tint and size (trawlers and fishing boats), spheres (a rack of mines on a workboat), L (the bulk
-// carrier's length), awning (a canvas awning rigged at that height), dry (a submarine out of the water:
-// the whole hull on its keel blocks, with the group's origin on the dock floor instead of at the waterline).
+// carrier's length), big (a destroyer with the longer missile fields), awning (a canvas awning rigged at that
+// height), dock (a submarine out of the water: the whole round hull with its rudders and screw is drawn, not
+// just the back that shows afloat; the origin stays at the waterline, the lowest point is the keel, and the
+// scene seats that on its keel blocks. A docked hull has no wake whatever `speed` says).
+// Options a kind does not know are ignored.
 export function ship(kind, x, z, h, options = {}) {
   const g = new THREE.Group(), {geometry, L, B} = shipModel(kind, options);
   g.add(kitMesh(geometry));
-  if (options.speed) wake(g, {L, B}, options.speed);
+  if (options.speed && !options.dock) wake(g, {L, B}, options.speed);
   g.position.set(x, 0, z);
   g.rotation.y = (90 - h) * Math.PI / 180;
   g.userData = {kind, L, B, x, z, heading: h};

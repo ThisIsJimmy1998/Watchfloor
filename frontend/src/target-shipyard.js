@@ -250,6 +250,14 @@ export function loft(model, form, paints) {
       }
       return api;
     },
+    // Wear on the deck: patches of plating a little darker or lighter than the paint round them, seeded, kept `inset` inside the edge.
+    wear(paint, rnd, count, {x0 = shift - L / 2 + 4, x1 = shift + L / 2 - 8, inset = 1.2, size = [2, 7], lift = .03} = {}) {
+      for (let i = 0; i < count; i++) {
+        const x = x0 + rnd() * (x1 - x0), l = size[0] + rnd() * (size[1] - size[0]), wide = 1 + rnd() * 2.2, room = deckHalf(x - shift) - inset - wide / 2;
+        if (room > 0) model.plate(x, (rnd() * 2 - 1) * room, Math.min(l, 2 * (deckHalf(x - shift))), wide, shade(paint, .82 + rnd() * .34), deckY(x - shift) + lift);
+      }
+      return api;
+    },
     // Rust and run-off: narrow streaks from the deck edge (or from height `from`) down the side, seeded.
     streaks(paint, rnd, count, {x0 = shift - L / 2 + 3, x1 = shift + L / 2 - 6, len = [.25, .7], width = [.25, .7], from = 1} = {}) {
       for (let i = 0; i < count; i++) {
@@ -383,10 +391,11 @@ export function windows(m, x0, x1, hw, y, paint, {h = .9, front = true, aft = fa
 
 // ---- A submarine's pressure hull. Afloat, only what stands above the water is drawn: a rounded back that
 // measures the full length and beam at the waterline, highest amidships and running awash toward the tail.
-// `dry` draws the whole body of revolution on a line of keel blocks, with the origin on the dock floor.
+// `dock` draws the whole body of revolution for a boat out of the water: the origin stays where the waterline
+// was, and the lowest point of the model is the keel (the dock's own blocks go under that).
 // Returns top(x), the height of the hull's back, and surface(x, z), the height of the plating off the centreline.
-export function pressureHull(m, {L, B, fb, nose = .1, tail = .36, dry = false, blocks = 1.6}, paints) {
-  const R = B / 2, seg = dry ? 18 : 8, axis = blocks + R;
+export function pressureHull(m, {L, B, fb, nose = .1, tail = .36, dock = false}, paints) {
+  const R = B / 2, dry = dock, seg = dry ? 20 : 8, axis = fb - R;     // twenty sides put a vertex on the keel, the crown and each beam end
   const radius = x => {
     const a = (L / 2 - x) / (nose * L), b = (x + L / 2) / (tail * L); let r = R;
     if (a < 1) r *= Math.sqrt(1 - Math.pow(1 - Math.max(0, a), 2.2));
@@ -416,11 +425,10 @@ export function pressureHull(m, {L, B, fb, nose = .1, tail = .36, dry = false, b
   }));
   for (let i = 0; i < n - 1; i++) for (let j = 0; j < rows - 1; j++) {
     const y = (P[i][j][1] + P[i][j + 1][1] + P[i + 1][j][1] + P[i + 1][j + 1][1]) / 4;
-    const paint = dry ? (y < axis - R * .25 ? paints.anti : y < axis + R * .05 ? paints.line : paints.hull) : y < .5 ? paints.line : paints.hull;
+    const paint = dry ? (y < -.7 ? paints.anti : y < .5 ? paints.line : paints.hull) : y < .5 ? paints.line : paints.hull;
     m.quad(paint, P[i][j], P[i + 1][j], P[i + 1][j + 1], P[i][j + 1], [N[i][j], N[i + 1][j], N[i + 1][j + 1], N[i][j + 1]]);
   }
-  if (dry) for (let x = -L / 2 + tail * L * .55; x < L / 2 - nose * L * .6; x += 5.5) m.box(x, 0, 1.4, 2.4, axis - radius(x) + .05, paints.block ?? tone(0x8a8577, .5, .5), 0);
-  return {top, surface, radius, R, axis: dry ? axis : 0};
+  return {top, surface, radius, R, axis, keel: axis - R};
 }
 // A raised structure faired onto a rounded hull from x0 to x1: half-width hw(x), height h(x) above the hull's back.
 // Missile decks and casings are these; a narrow low one is the walkway along a submarine's back.

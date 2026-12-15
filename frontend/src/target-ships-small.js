@@ -24,11 +24,11 @@ export const small = {
       h.decal(T.rust, L / 2 - 6.2, L / 2 - 5.6, d * .5, y(L / 2 - 6) * .8, s);
     }
     m.box(19.4, 0, 1.6, 2.8, .9, T.dark, y(19.4)); for (const s of [-1, 1]) m.post(21.6, s * .8, .22, .8, T.dark, y(21.6), 6);
-    const xm = cargo ? 5.6 : 9;
+    const xm = cargo ? 16.4 : 9;
     poleMast(m, xm, 0, y(xm), 9.5, T.cream, {yard: 3.2, scanner: 0, r: .32}); m.tube([xm - .4, y(xm) + 1.6, 0], [xm - 8.6, y(xm) + 4.6, 0], .16, T.cream, 5); m.box(xm, 0, 1.2, 1.2, .2, T.cream, y(xm) + 6.4);
     if (cargo) {                                                                                 // covered deck cargo, lashed
-      m.house(7.2, 20.6, 3.2, y(14), 2.5, T.tarp, {f: .6, a: .6, s: .6, top: shade(T.tarp, 1.12)});
-      for (let i = 0; i < 4; i++) m.box(9 + i * 3.3, 0, .14, 6.5, .1, T.rope, y(14) + 2.46);
+      m.house(1.6, 14.8, 3.1, y(8), 2.5, T.tarp, {f: .6, a: .6, s: .6, top: shade(T.tarp, 1.12)});
+      for (let i = 0; i < 4; i++) m.box(3.6 + i * 3.1, 0, .14, 6.3, .1, T.rope, y(8) + 2.46);
     } else for (const x of [15, 3.4]) { m.box(x, 0, 4.6, 3.6, .55, shade(deck, .82), y(x)); m.box(x, 0, 4.2, 3.2, .12, shade(deck, 1.25), y(x) + .55); }
     // the house and wheelhouse, funnel abaft it, a boat on the house top
     m.house(-15.5, -2.5, 3.3, d, 2.5, T.white, {cut: .5, top: T.roof}); windows(m, -15.5, -2.5, 3.3, d + 1.3, T.glass, {h: .6, aft: true});
