@@ -10,13 +10,13 @@ from it; the server never adjudicates.
 
 | Field | Contents |
 | --- | --- |
-| `id`, `seed`, `epoch`, `duration`, `label` | Identity of the exercise. `duration` is 86,400 s. `epoch` is the UTC start of the exercise day |
+| `id`, `seed`, `epoch`, `duration`, `label` | Identity of the exercise. `duration` is 86,400 s. `epoch` is the UTC start of the exercise day: with no `epoch` argument, one of the `DAY_SPREAD` (7) days after the newest cached element epoch, drawn by the seed, and never a day on which an element set would go stale before the watch ends |
 | `sectors` | Fiery Cross Reef, Scarborough Shoal, Yulin, Bashi Channel: position, defended ring, willingness to fire |
 | `bases` | Airfields the aircraft fly from |
 | `pirs` | Requirements: `id`, `key`, `question`, `priority`, `sector`, target `lat`/`lon`/`extent_m`, `issued` and `deadline` in seconds, `min_res`, `level`, and the hidden `variant`, `reading`, `truth`, `finding` |
-| `assets` | Five aircraft: `profiles` (sensor mode, ground sample distance, reach), `speed_kmh`, `cruise_alt_km`, `home`, `holding`, turnaround, susceptibility, and a starting `route` |
+| `assets` | Five aircraft: `profiles` (sensor mode, ground sample distance, reach), `speed_kmh`, `cruise_alt_km`, `home`, `holding`, turnaround, susceptibility, and a starting `route`. A `close` profile has `orbit_km` (the radius flown round the target), `gsd` at `ref_km` of slant range (the range on that orbit) and `max_km`, the turret's farthest useful range; a `standoff` profile has `range_km` |
 | `satellites` | Eight satellites: `sensor`, nadir `gsd`, `national`, vendor `bump_risk`, element `provenance`, and a `route` sampled every 60 s |
-| `threats`, `asat`, `event_systems` | Air defences; laser and jammer sites; the systems Red can add |
+| `threats`, `asat`, `event_systems` | Air defences; laser and jammer sites, each with the watch's own `risk` for one pass at ideal geometry (`sentry.SITE_RISK` for lasers); the systems Red can add |
 | `weather` | The seeded cloud field: pattern, flow, systems, noise seed, and the `box` it is drawn in |
 | `white_events` | The White Cell's drawn events by period, with seeded candidate targets |
 | `comms` | Reporting channels, their delays and the ways each can fail |
@@ -48,7 +48,9 @@ browser refuses storage they last for the session.
 
 A save whose `meta.version` is not the current `VERSION` is refused and a new
 watch is started. Change `VERSION` in `watchfloor/continuous.py` whenever the
-payload's meaning changes.
+payload's meaning changes. It became `sentry-2` in 3.2.0: the exercise day is
+drawn by the seed, close orbits are tight wheels, and laser sites carry the
+watch's own risk, so a 3.1 save describes a different exercise.
 
 ## Hosts
 

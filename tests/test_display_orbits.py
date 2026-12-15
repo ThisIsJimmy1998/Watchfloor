@@ -5,7 +5,8 @@ from scripts import verify_display_orbits as check
 
 
 def test_offline_display_replay(monkeypatch, capsys):
-    replay = check.continuous.build_world()
+    build = check.continuous.build_world
+    replay = build()
     monkeypatch.setattr(check.continuous, "build_world", lambda: replay)
     assert check.main() == 0
     summary = json.loads(capsys.readouterr().out)
@@ -14,6 +15,16 @@ def test_offline_display_replay(monkeypatch, capsys):
     assert summary["errors"] == 0
     assert summary["max_angle_error_deg"] < 5.01e-7
     assert summary["max_height_error_m"] < .0501
+    # the same holds for a seed that draws another day, and for the first day itself
+    days = set()
+    for seed in (1, 2, 3, 5, 8):
+        other = build(seed=seed)
+        days.add(other["epoch"])
+        monkeypatch.setattr(check.continuous, "build_world", lambda other=other: other)
+        assert check.main() == 0, seed
+        assert json.loads(capsys.readouterr().out)["errors"] == 0
+    assert len(days) >= 3
+    monkeypatch.setattr(check.continuous, "build_world", lambda: replay)
 
     # A single corrupt interior frame must fail even with intact endpoints.
     track = replay["satellites"][-1]

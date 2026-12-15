@@ -49,17 +49,28 @@ SATELLITE_SENSORS = {
     "CAPELLA-14": {"mode": "SAR", "gsd": 0.40}, "CAPELLA-13": {"mode": "SAR", "gsd": 0.40},
     "ICEYE-X49": {"mode": "SAR", "gsd": 0.80}, "UMBRA-07": {"mode": "SAR", "gsd": 0.35},
 }
+# A counter-space site's standing chance of acting against one pass with ideal geometry. The trainer
+# resolves one tasking a period; in the watch the analyst rides every pass, and a laser that fired on
+# one pass in four seldom showed itself in a day. These are the watch's own figures; the trainer's
+# scenario file keeps its own.
+SITE_RISK = {"asat_laser": 0.45}
+
+# A close orbit is a tight wheel over the target, so the turret looks down at it from about 40 degrees:
+# 9 km round the target from 7.6 km up for the Reaper, 15 km from 15.2 km up for the Triton. `gsd` is the
+# sharpness at `ref_km` of slant range, which is the range on that orbit; it coarsens in proportion out
+# to `max_km`, the farthest the turret is any use, so a neighbouring target can still be looked at from
+# the same orbit, shallower and coarser.
 AIRCRAFT = {
     "MQ-9A Reaper": {
         "label": "MQ-9A", "cruise_alt_km": 7.6, "turnaround_hours": 3,
-        "profiles": {"close": {"mode": "EO", "gsd": 0.12, "ref_km": 36, "night_mode": "IR", "night_gsd": 0.30,
-                               "orbit_km": 35, "label": "Close orbit, MTS-B turret"}}},
+        "profiles": {"close": {"mode": "EO", "gsd": 0.12, "ref_km": 12, "max_km": 60, "night_mode": "IR", "night_gsd": 0.30,
+                               "orbit_km": 9, "label": "Close orbit, MTS-B turret"}}},
     "MQ-4C Triton": {
         "label": "MQ-4C", "cruise_alt_km": 15.2, "turnaround_hours": 6,
         "profiles": {"standoff": {"mode": "ISAR", "gsd": 2.0, "land_gsd": 8.0, "range_km": 320,
                                   "label": "Stand-off, AN/ZPY-3 maritime radar"},
-                     "close": {"mode": "EO", "gsd": 0.60, "ref_km": 40, "night_mode": "IR", "night_gsd": 1.20,
-                               "orbit_km": 35, "label": "Close look, MTS-B turret"}}},
+                     "close": {"mode": "EO", "gsd": 0.60, "ref_km": 22, "max_km": 68, "night_mode": "IR", "night_gsd": 1.20,
+                               "orbit_km": 15, "label": "Close look, MTS-B turret"}}},
     "RQ-4B Global Hawk (Block 40)": {
         "label": "RQ-4B", "cruise_alt_km": 18.3, "turnaround_hours": 6,
         "profiles": {"standoff": {"mode": "SAR", "gsd": 0.60, "range_km": 300,
@@ -223,7 +234,8 @@ def build_scenario(seed: int = 42, load: str = "standard") -> dict:
         threats += [dict(d, sector=sid) for d in sec.get("defences", [])]
     threats += [dict(x, sector=None) for x in scn.get("mainland_threats", []) if x["kind"] == "sam" and x.get("pk")]
     asat = [{k: x.get(k) for k in ("id", "kind", "name", "short", "lat", "lon", "risk", "sensor", "text", "site")}
-            | {"ring_km": float(x.get("ring_km") or x.get("reach_km") or x.get("range_km") or 300),
+            | {"risk": SITE_RISK.get(x["kind"], x.get("risk")),
+               "ring_km": float(x.get("ring_km") or x.get("reach_km") or x.get("range_km") or 300),
                "reach_km": float(x.get("reach_km") or x.get("range_km") or 400)}
             for x in scn.get("mainland_threats", []) if x["kind"] in ("asat_laser", "asat_jammer")]
     pool = {e["key"]: e for e in scn.get("event_pool", [])}

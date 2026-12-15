@@ -86,6 +86,9 @@ export function accessList(world, pir, from = 0, to = world.duration) {
   return out.sort((a, b) => a.start - b.start);
 }
 
+// The farthest a profile's sensor is any use: a radar's range, or a turret's.
+export const reachOf = profile => profile.range_km || profile.max_km || profile.ref_km * 1.7;
+
 // An aircraft's look at a target from where it is now, on the profile it is flying.
 export function aircraftLook(world, asset, at, profileName, pir, t) {
   const profile = asset.profiles[profileName];
@@ -95,7 +98,7 @@ export function aircraftLook(world, asset, at, profileName, pir, t) {
   if (a.elevation < 1) return {ok: false, reason: 'horizon'};
   const sun = sunElevation(pir.lat, pir.lon, epochOf(world) + t * 1000);
   if (profile.mode === 'EO') {
-    if (a.slantKm > profile.ref_km * 1.7) return {ok: false, reason: 'range', ...a};
+    if (a.slantKm > reachOf(profile)) return {ok: false, reason: 'range', ...a};
     // the turret switches to infrared in the dark: a tier coarser
     const night = sun < (rules(world).eo_min_sun_degrees ?? 10);
     const gsd = (night ? profile.night_gsd : profile.gsd) * Math.max(.6, a.slantKm / profile.ref_km);

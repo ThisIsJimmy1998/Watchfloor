@@ -1,7 +1,9 @@
-"""Offline QA for the eight satellite tracks in the pinned orbit replay.
+"""Offline QA for the eight satellite tracks in the default exercise's orbit replay.
 
-Only aggregate rounding errors leave this check. A different snapshot requires
-a deliberate review of the fixture before the replay can be verified.
+The exercise day is drawn by the seed from the days that follow the pinned element snapshot, so the
+check takes the day from the replay, requires it to be one of those days, and propagates the elements
+to it independently. Only aggregate rounding errors leave this check. A different snapshot requires a
+deliberate review of the fixture before the replay can be verified.
 """
 from __future__ import annotations
 
@@ -40,12 +42,15 @@ def verify():
     cache = orbits.load_cache()
     entries = [cache[name] for name in orbits.CURRENT]
     _require(len(entries) == 8)
-    day = SNAPSHOTS[_digest(entries)]
+    first = SNAPSHOTS[_digest(entries)]
     replay = continuous.build_world()
     tracks = replay["satellites"]
     meta = replay["meta"]
     _require(len(tracks) == 8 and not meta["orbit_exclusions"])
+    day = datetime.fromisoformat(replay["epoch"].replace("Z", "+00:00"))
+    later = (day - first).total_seconds() / 86400
     _require(replay["epoch"] == day.strftime("%Y-%m-%dT00:00:00Z") and replay["duration"] == 86400)
+    _require(later == int(later) and 0 <= later < continuous.DAY_SPREAD)
     _require(meta["orbit_sample_seconds"] == 60)
     fingerprints = []
     # Independent of the exporter’s datetime list and separate lat/lon and
@@ -74,7 +79,8 @@ def verify():
         _require(epoch == datetime.fromisoformat(entry["epoch"]))
         _require(p["epoch"] == p["element_epoch"] == epoch.isoformat().replace("+00:00", "Z"))
         age = (day - epoch).total_seconds() / 86400
-        _require(p["age_days"] == round(age, 3) and p["status"] == "fresh" and 0 <= age <= 2)
+        status = "fresh" if age + 1 <= orbits.WARN_DAYS else "aging"
+        _require(p["age_days"] == round(age, 3) and p["status"] == status and 0 <= age <= 2 + later)
 
         route = track["route"]
         _require(np.array_equal([point["t"] for point in route], SECONDS))

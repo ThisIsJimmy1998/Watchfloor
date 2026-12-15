@@ -25,7 +25,10 @@ EARTH_KM = 6371.0088
 FALLBACK_EPOCH = datetime(2026, 12, 14, tzinfo=timezone.utc)
 SENSORS = {"LEGION-4": "EO", "LEGION-6": "EO", "CAPELLA-14": "SAR", "CAPELLA-13": "SAR",
            "PNEO-4": "EO", "SKYSAT-C3": "EO", "ICEYE-X49": "SAR", "UMBRA-07": "SAR"}
-VERSION = "sentry-1"
+VERSION = "sentry-2"
+# Each seed is played on its own day: one of this many, starting the day after the newest cached
+# elements. The orbits are the same real ones; what changes is where they are over the theater.
+DAY_SPREAD = 7
 
 
 def _hash(value) -> str:
@@ -121,8 +124,12 @@ def _track(name: str, line1: str, line2: str, epoch: str) -> tuple:
     return tuple(route)
 
 
-def _orbits(epoch=None) -> tuple[datetime, list, list]:
-    """Validate cached elements before choosing an epoch or producing any track."""
+def _orbits(epoch=None, seed=None) -> tuple[datetime, list, list]:
+    """Validate cached elements before choosing an epoch or producing any track.
+
+    With no epoch given, the seed picks the exercise day from the DAY_SPREAD days that follow the newest
+    element set, never so late that an element set would be stale before the watch ends.
+    """
     cache, valid, exclusions = orbits.load_cache(), [], []
     for aid, sensor in SENSORS.items():
         name = orbits.PROXIES[aid]
@@ -146,6 +153,10 @@ def _orbits(epoch=None) -> tuple[datetime, list, list]:
     elif valid:
         newest = max(v[4] for v in valid)
         start = newest.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        if seed is not None:
+            oldest = max((start - v[4]).total_seconds() / DURATION for v in valid)
+            room = max(1, min(DAY_SPREAD, int(orbits.STALE_DAYS - 1 - oldest) + 1))
+            start += timedelta(days=int(_hash({"seed": seed, "draw": "exercise-day"})[:8], 16) % room)
     else:
         start = FALLBACK_EPOCH
     satellites = []
@@ -198,15 +209,16 @@ def _validate(scenario: dict):
 def build_world(seed: int = 42, epoch=None, load: str = "standard") -> dict:
     """Compile a self-contained, JSON-serializable, deterministic watch.
 
-    The default day follows the newest validated cached element epoch. Updating the cache affects new
-    exercises only; a saved world's elements stay pinned.
+    With no epoch given, the seed draws the exercise day from the week after the newest validated cached
+    element epoch, so two seeds seldom share a pass schedule. Updating the cache affects new exercises
+    only; a saved world's elements stay pinned.
     """
     from .sentry import build_scenario
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ValueError("seed must be an integer")
     scenario = copy.deepcopy(build_scenario(seed, load))
     _validate(scenario)
-    start, satellites, exclusions = _orbits(epoch)
+    start, satellites, exclusions = _orbits(epoch, seed)
     if {s["id"] for s in satellites} & {a["id"] for a in scenario["assets"]}:
         raise ValueError("Scenario and satellite IDs overlap")
     specs = scenario.pop("satellite_specs")
@@ -223,7 +235,8 @@ def build_world(seed: int = 42, epoch=None, load: str = "standard") -> dict:
     meta.update({"version": VERSION, "fictional": True, "scenario_fingerprint": scenario_fingerprint,
                  "orbit_fingerprint": orbit_fingerprint, "orbit_exclusions": exclusions,
                  "orbit_sample_seconds": ORBIT_STEP,
-                 "orbit_epoch_policy": "Pinned replay day after newest validated cached element epoch",
+                 "orbit_epoch_policy": "Exercise day drawn by the seed from the %d days after the newest validated "
+                                       "cached element epoch; pinned for replay" % DAY_SPREAD,
                  "orbit_source": "Bundled public CelesTrak elements; Skyfield / SGP4",
                  "propagator_version": propagator_version,
                  "rules": {"eo_min_sun_degrees": orbits.EO_MIN_SUN, "satellite_min_elevation": dict(orbits.MIN_EL)},

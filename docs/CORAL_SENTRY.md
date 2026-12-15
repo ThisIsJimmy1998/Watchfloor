@@ -95,17 +95,84 @@ for a confident answer the image cannot support.
 site's base risk, times a horizon mask (nothing below 15° elevation from the
 laser, rising to full effect at 35°), times exp(−(θ/25°)²) for the angle θ at
 the satellite between the target and the laser. A dazzled picture has a bloom at
-its centre whose size grows with the effect. When the Red commander orders a
-satellite dazzled or jammed on a pass, the payload is also offline for the
-next twelve hours.
+its centre whose size grows with the effect. The watch sets a laser site's
+base risk at 0.45 (`sentry.SITE_RISK`); the trainer's scenario file keeps its
+0.25. The trainer resolves one tasking a period, and at that figure a player
+who rides every pass met a dazzle in about one watch in three. At 0.45, over
+43 seeds with a scripted analyst playing, two watches in three have at least
+one dazzled daylight pass over a requirement; 12% of all daylight optical
+passes over requirements are dazzled, and 42% of those over Hainan, the only
+targets the three sites can reach. When the Red commander orders a satellite dazzled or jammed on a pass,
+the site that does it is named, the effect is certain for the scene it is
+aimed at and absent for the same satellite looking at another sector, and the
+payload is offline for the next twelve hours.
 
 **Jamming.** A jammer near a radar scene puts noise bands across the image,
 with the same distance falloff as the trainer. Downlink jamming is different:
 the Red commander denies one satellite's downlink for a period, and the
 console shows no connection.
 
+## The Red commander in the watch
+
+`red-commander.js` began as a port of `doctrine.py` and keeps its stages,
+lines of effort, moves and budget. The trainer's commander saw a pass as a
+satellite, a sector and a time. On the watch's fixed constellation that gave
+him the same picture on every seed, and he gave the same orders: in the third
+period he interrupted CAPELLA-14 on every seed tried, and in the fourth
+CAPELLA-13. The watch's commander differs in four ways.
+
+- **The pass as a threat.** The snapshot gives each satellite's most
+  threatening pass over each sector this period with what Red could work out
+  for himself: elevation and sharpness from the public orbit and the
+  published sensor, the chance of a clear line of sight from his own weather,
+  how much time remains to read and report the image before his movements
+  complete, and which of his lasers or jammers, if any, has the geometry to
+  act. A camera's sharpness counts; a radar's hardly does, since radar
+  identifies and no more. Cloud under a quarter clear means no measure is
+  spent on that pass. A satellite he has already knocked out is not offered.
+- **His own programme.** He knows which of his activities are under way this
+  period. A sector with nothing under way is worth little protection.
+- **A disposition.** Each exercise draws a commander who favours one of the
+  three lines of effort (×1.14) and neglects another (×0.9), and whose
+  judgment moves each option by up to 8% either way. Both come from the seed,
+  so one exercise always has the same commander.
+- **Restraint.** One satellite interruption a period, each one already
+  ordered making the next worth a fifth less; a dazzle only from the second
+  stage on; an interruption only where a site has at least a fifth of its
+  full effect on that pass; one reporting channel a period; and no channel
+  cut at all when one is already down for the period, whatever took it down.
+  Before this last rule, in 9 of 43 scripted watches weather or an outage had
+  one channel down in the final period while Red cut the other, and no report
+  on a requirement issued in that period could arrive in time.
+
+Over 43 seeds with a scripted analyst playing, the commonest set of satellite
+moves in the third period is now made on 42% of seeds and in the fourth on
+53%, from 100% in both; the commonest whole set of orders in either period is
+made on 7% and 19%. The exercise day also varies by seed (below), which moves
+the passes themselves.
+
 ## What was changed on purpose
 
+- Each seed is played on its own day. `build_world` draws the exercise day
+  from the seven that follow the newest cached element epoch, so the same
+  real orbits give a different pass schedule from one exercise to the next.
+  Elements are propagated up to nine days; a satellite whose elements would
+  be stale before the watch ends narrows the choice of day.
+- A close orbit is a tight wheel over the target: 9 km round it from 7.6 km up
+  for the Reaper, 15 km from 15.2 km up for the Triton, so the turret looks
+  down at 40° to 45° and sees the target from every side in about ten minutes.
+  At 35 km the look was 12°, nearly side-on. Sharpness on the orbit is as it
+  was (0.12 m and 0.60 m); the turret still reaches a neighbouring target out
+  to 60 km and 68 km, shallower and coarser. Engagement risk is unchanged: it
+  is computed for the station, which is deep inside the envelope either way.
+- The OPFOR site scenes show the watch. `siteState(world, sim, site, t)`
+  reads what a site is doing at time t and nothing later: a laser's domes
+  follow the optical satellite highest above its 15° mask and its beam is on
+  only during a pass it is dazzling; a battery's erected launchers follow its
+  readiness (two at 0.80, three at 0.88, four at 0.95) and its engagement
+  radar the nearest aircraft in its envelope. Reconnaissance of an airfield
+  raises a battery against sorties from that field only, so it is told in
+  words and not shown in the launchers.
 - Satellites are not tasked. This removes the trainer's limit of one
   requirement per satellite per turn and replaces it with the player's
   attention: two passes at once cannot both be ridden well.
@@ -132,7 +199,8 @@ console shows no connection.
   added to 3.0 on 15 December 2026: the two assignments that pointed the shore
   camera at them (PIR-19 and PIR-20) are gone with the rest, and the scenes
   now open from **OPFOR sites** and from each battery and laser in the Threat
-  panel, lit by the sun at the watch time.
+  panel, lit by the sun at the watch time and doing what the watch has them
+  doing.
 
 ## Where the rules live
 
@@ -141,12 +209,15 @@ console shows no connection.
 | Scenario draw | `scenario.py`, `engine.py` | compiled by `sentry.py` | `tests/test_continuous.py` |
 | Cloud field, CFLOS | `weather.py` | `weather-field.js` | stored reference values checked from both sides |
 | Engagement, dazzle, jamming | `risk.py` | `threat.js` | `frontend/tests/rules.test.js` |
-| Red commander | `doctrine.py` | `red-commander.js` | budget, stage and repeatability tests |
+| Red commander | `doctrine.py` | `red-commander.js`, which now differs as set out above | budget, stage and repeatability tests; threat, restraint and disposition tests |
 | Access and resolution | `orbits.py` | `sensors.js` | pass and look tests |
 | Report | `reportfmt.py` | `reporting.js` | `frontend/tests/watch.test.js` |
 | Score | `scoring.py` | `scoring.js` | weights sum to 100; guess, withhold and supported cases |
 
 `scripts/verify-watch.mjs` plays whole watches with a scripted analyst that
 reads every image perfectly. With the orbit data of 15 December 2026, on seeds
-42, 7, 73, 11 and 101 it scored between 81 and 89 and an idle watch scored 5,
-so an exercise can be won and cannot be won by doing nothing.
+42, 7, 73, 11 and 101 it scored between 81 and 92 and an idle watch scored 5,
+so an exercise can be won and cannot be won by doing nothing. Over seeds 1 to
+40 with those three it scored between 77 and 94, with a median of 85. Before
+the Red commander was made to leave the last reporting channel up, seven of
+those 43 watches scored under 70.

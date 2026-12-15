@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { positionAt } from './timeline.js';
+import { reachOf } from './sensors.js';
 
 // The ground a collector can image from where it is: a satellite's access circle at its minimum
 // elevation, an aircraft's sensor reach on the profile it is flying.
@@ -10,7 +11,7 @@ export function rangeFor(asset, world) {
   }
   if (!asset.profiles) return 0;
   const p = asset.profiles[asset.profileAt?.(0) || Object.keys(asset.profiles)[0]];
-  return p.range_km || p.ref_km * 1.7;
+  return reachOf(p);
 }
 const isParked = (asset, t) => !!asset.groundAt?.(t);
 const isReturning = () => false;
@@ -80,7 +81,7 @@ export function createCoverage(scene, assets, geodeticPosition) {
       const { lat, lon } = positionAt(asset.route, t);
       geodeticPosition(lat, lon, 2, centre);
       const reach = asset.profiles ? (asset.profiles[asset.profileAt?.(t)] || Object.values(asset.profiles)[0]) : null;
-      const radius = centre.length() * Math.sin((reach ? reach.range_km || reach.ref_km * 1.7 : rangeFor(asset, world)) / 6371.0088);
+      const radius = centre.length() * Math.sin((reach ? reachOf(reach) : rangeFor(asset, world)) / 6371.0088);
       geodeticPosition(0, lon + 90, 0, east).setLength(radius);
       north.crossVectors(centre, east).setLength(radius);
       transform.makeBasis(east, north, centre).setPosition(centre);

@@ -4,7 +4,7 @@
 // WATCHFLOOR_CHROME to use an installed Chrome instead of Playwright's own Chromium.
 import { chromium, expect as baseExpect } from '@playwright/test';
 import { accessList, isSatellite } from '../src/sensors.js';
-import { simulate, satelliteStatus, passEffects } from '../src/game.js';
+import { simulate, satelliteStatus, passEffects, siteState } from '../src/game.js';
 import { UNDETERMINED } from '../src/target-data.js';
 
 // Software WebGL is slow to start on a build machine: give every check time.
@@ -58,8 +58,10 @@ try {
   await expect(sites.locator('canvas')).toBeVisible();
   await expect(sites.locator('nav button')).toHaveCount(6);
   await expect(sites.locator('.sites-caption h3')).toContainText('HQ-9B');
+  await expect(sites.locator('.sites-state')).toContainText('of 4 launchers erected');
   await sites.locator('nav button').nth(3).click();
   await expect(sites.locator('.sites-caption h3')).toContainText('Laser');
+  await expect(sites.locator('.sites-state')).toContainText(/Beam o(n|ff)|Domes parked/);
   await page.keyboard.press('Escape');
   await expect(sites).toBeHidden();
 
@@ -149,6 +151,26 @@ try {
   await expect(page.locator('.wf-shot')).toHaveCount(1);
   await expect(page.locator('.wf-shot em')).toHaveText('Exploited');
 
+  // The site scenes show the watch. In the first period nothing the analyst did has reached OPFOR
+  // yet, so the rules can say what a laser is doing: find one firing, or failing that tracking.
+  const untouched = simulate(world, {});
+  let live = null;
+  for (let t = 300; t < world.meta.period_seconds && !live?.state.firing; t += 60) for (const site of world.asat.filter(s => s.kind === 'asat_laser')) {
+    const s = siteState(world, untouched, site, t);
+    if (s.firing || !live && s.tracking) live = {site, t, state: s};
+  }
+  expect(live, 'a laser with a satellite overhead in the first period').toBeTruthy();
+  await page.keyboard.press('Escape');
+  await page.evaluate(({t, id}) => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); window.CA.test.showSites(id); }, {t: live.t, id: live.site.id});
+  const scene = page.getByRole('dialog', {name: 'OPFOR sites'});
+  await expect(scene.locator('.sites-caption h3')).toHaveText(live.site.name);
+  await expect(scene.locator('.sites-state')).toHaveText(live.state.text);
+  if (live.state.firing) await expect(scene.locator('.sites-state')).toHaveClass(/alert/);
+  await page.keyboard.press('Escape');
+  await expect(scene).toBeHidden();
+  await page.evaluate(() => window.CA.test.tab('threat'));
+  await expect(page.locator('.wf-site-now')).toHaveCount(world.threats.filter(s => /HQ-9B battery/.test(s.name)).length + world.asat.length);
+
   // 6. At the end of the watch the outbrief shows the score and what was really there.
   await page.evaluate(d => { window.CA.test.seek(d); window.CA.test.showOutbrief(); }, world.duration);
   const outbrief = page.getByRole('dialog', {name: 'End of watch · outbrief'});
@@ -159,7 +181,7 @@ try {
   await expect(outbrief.locator('.ob-red article')).toHaveCount(world.meta.periods);
 
   expect(errors, errors.join('\n')).toEqual([]);
-  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites, rode ${ride.sat.name} over ${ride.pir.id}, exploited ${shot.id}, filed a report, reloaded and read the outbrief.`);
+  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} over ${ride.pir.id}, exploited ${shot.id}, filed a report, reloaded and read the outbrief.`);
 } finally {
   await browser.close();
 }

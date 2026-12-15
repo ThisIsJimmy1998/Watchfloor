@@ -11,7 +11,7 @@ import {aircraftIcon} from './tracking-art.js';
 import {createSound} from './sound.js';
 import {createWorld} from './world.js';
 import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playbackStatus, returnToLatest, RATES, DURATION, clamp} from './timeline.js';
-import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, periodOf, taskingOptions} from './game.js';
+import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, periodOf, taskingOptions, siteState} from './game.js';
 import {isAircraft, isSatellite, collectors, findCollector, accessList, passesFor, TIER_TEXT, tierOf, isRadar} from './sensors.js';
 import {startCamera} from './camera-session.js';
 import {mountExploitation} from './exploit.js';
@@ -436,10 +436,10 @@ function updatePanel(force = false) {
       <h3 class="wf-group-label">METOC · cloud-free line of sight at nadir</h3><p class="wf-panel-intro">${esc(brief.pattern)}. Winds aloft ${esc(brief.wind)}.</p>
       <table class="wf-metoc"><thead><tr><th>Sector</th>${brief.hours.map(h => `<th>${dtg(h * 3600).slice(3)}</th>`).join('')}</tr></thead><tbody>${brief.rows.map(r => `<tr><td>${esc(r.name)}${r.severe ? ' <i class="late">severe convection</i>' : ''}</td>${r.clear.map(c => `<td class="${c > .6 ? 'green' : c > .3 ? 'yellow' : 'red'}">${pct(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>
       <h3 class="wf-group-label">Engagement risk this period, six-hour orbit</h3><table class="wf-metoc"><thead><tr><th>Requirement</th><th>${esc(reaper ? shortType(reaper) : '')} close</th><th>${esc(hale ? shortType(hale) : '')} stand-off</th></tr></thead><tbody>${risk || '<tr><td colspan="3">No open requirement.</td></tr>'}</tbody></table>
-      <h3 class="wf-group-label">OPFOR air defences</h3>${[...w.threats, ...known].map(s => `<article class="wf-ledger-entry red"><h3>${esc(s.name)}</h3><p>${esc(w.sectors[s.sector]?.name || '')} · reach ${s.range_km} km${s.event ? ' · until ' + dtg(s.until) : ''}</p>${!s.event && sceneFor(s) ? `<button data-site="${esc(s.id)}">View the site</button>` : ''}</article>`).join('')}
+      <h3 class="wf-group-label">OPFOR air defences</h3>${[...w.threats, ...known].map(s => `<article class="wf-ledger-entry red"><h3>${esc(s.name)}</h3><p>${esc(w.sectors[s.sector]?.name || '')} · reach ${s.range_km} km${s.event ? ' · until ' + dtg(s.until) : ''}</p>${!s.event && sceneFor(s) ? `<p class="wf-site-now">${esc(siteState(w, sim(), s, t).text)}</p><button data-site="${esc(s.id)}">View the site</button>` : ''}</article>`).join('')}
       ${closures.map(id => `<article class="wf-ledger-entry red"><h3>Airspace closed · ${esc(w.sectors[id].name)}</h3><p>ISR aircraft are turned away until ${dtg(fx.end)}. Satellites are unaffected.</p></article>`).join('')}
       <h3 class="wf-group-label">Counter-space</h3>${down.map(([s, st]) => `<article class="wf-ledger-entry red"><h3>${esc(s.name)} unavailable</h3><p>${esc(st.why)} · until ${dtg(st.until)}</p></article>`).join('')}
-      ${w.asat.map(s => `<article class="wf-ledger-entry"><h3>${esc(s.name)}</h3><p>${s.kind === 'asat_laser' ? 'Dazzles optical satellites imaging nearby targets' : 'Jams radar satellites imaging nearby targets'} · base chance ${pct(s.risk)} a pass</p>${sceneFor(s) ? `<button data-site="${esc(s.id)}">View the site</button>` : ''}</article>`).join('')}
+      ${w.asat.map(s => `<article class="wf-ledger-entry"><h3>${esc(s.name)}</h3><p>${s.kind === 'asat_laser' ? 'Dazzles optical satellites imaging nearby targets' : 'Jams radar satellites imaging nearby targets'} · base chance ${pct(s.risk)} a pass</p>${(st => `<p class="wf-site-now${st.alert ? ' alert' : ''}">${esc(st.text)}</p>`)(siteState(w, sim(), s, t))}${sceneFor(s) ? `<button data-site="${esc(s.id)}">View the site</button>` : ''}</article>`).join('')}
       <h3 class="wf-group-label">Reporting channels</h3>${channelsAt(w, sim(), t).map(c => `<article class="wf-ledger-entry ${c.up ? '' : 'red'}"><h3>${esc(c.name)} · ${c.up ? 'UP' : 'DOWN until ' + dtg(c.until)}</h3><p>${esc(c.up ? c.desc : c.cause)}${c.delay ? ' Arrives ' + c.delay / 3600 + ' h after it leaves.' : ''}</p></article>`).join('')}`;
   } else {
     const events = sim().events.filter(e => e.t <= t).slice(-60).reverse();
@@ -684,12 +684,12 @@ function newExercise() {
   confirm.append(form, button('Replace this exercise', 'START THE NEW WATCH', () => { S.pendingReset = true; S.api.setValue({type: 'reset', seed: clamp(Math.round(+form.querySelector('input').value) || 1, 1, 2147483646),
     load: form.querySelector('[type=checkbox]').checked ? 'heavy' : 'standard', nonce: playerId()}); }, 'wf-primary'));
 }
-// The air-defence and laser sites as animated 3D scenes, lit by the sun at the watch time.
+// The air-defence and laser sites as animated 3D scenes at the watch time: lit by its sun, and doing what the watch has them doing.
 function showSites(id) {
   if (S.camera || S.exploit || !viewableSites(world()).length) return;
   hidePanel();
-  const m = openModal('OPFOR sites', 'RECOGNITION AID  /  NOTIONAL PLACEMENT', 'wf-sites-modal');
-  S.disposeHangar = mountSiteViewer(m, {world: world(), clock: S.clock, initial: id});
+  const m = openModal('OPFOR sites', 'AS THEY STAND NOW  /  NOTIONAL PLACEMENT', 'wf-sites-modal');
+  S.disposeHangar = mountSiteViewer(m, {world: world(), clock: S.clock, initial: id, state: (site, t) => siteState(world(), sim(), site, t)});
 }
 function showHangar() { hidePanel(); const m = openModal('Blue hangar', 'AIRCRAFT  /  ARTWORK'); S.disposeHangar = mountHangar(m, world()); }
 function showSources() {

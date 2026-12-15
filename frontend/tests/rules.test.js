@@ -5,8 +5,8 @@ import {readFileSync} from 'node:fs';
 import {km, bearing, destination, toward, lookAngles, sunElevation, roll, dtg} from '../src/geo.js';
 import {density, cloudFraction, cflos, metocBrief} from '../src/weather-field.js';
 import {tierOf, niirs, satelliteLook, passesFor, accessList, aircraftLook, supportOf, isSatellite, isAircraft, collectors} from '../src/sensors.js';
-import {engagement, ingressRisk, hourlyRisk, dazzle, jam, combine} from '../src/threat.js';
-import {estimate, decide} from '../src/red-commander.js';
+import {engagement, ingressRisk, hourlyRisk, dazzle, jam, combine, readinessOf} from '../src/threat.js';
+import {estimate, decide, disposition, candidates} from '../src/red-commander.js';
 import {positionAt} from '../src/timeline.js';
 import {world} from './helpers.js';
 
@@ -85,10 +85,12 @@ test('the cell has five aircraft to task and eight satellites that are never tas
 });
 
 test('satellite access is a set of short passes above the minimum elevation', () => {
+  // which satellites come over on the exercise's day is the orbits' business: most do, not always all
   const target = pir('COMBATANTS');
+  let overhead = 0;
   for (const sat of world.satellites) {
     const passes = passesFor(world, sat, target);
-    assert.ok(passes.length >= 1, sat.id);
+    if (passes.length) overhead++;
     for (const p of passes) {
       assert.ok(p.end > p.start && p.end - p.start < 900, `${sat.id} pass length ${p.end - p.start}`);
       assert.ok(p.tca >= p.start && p.tca <= p.end);
@@ -97,6 +99,7 @@ test('satellite access is a set of short passes above the minimum elevation', ()
       assert.equal(before.ok, false);
     }
   }
+  assert.ok(overhead >= world.satellites.length - 2, `${overhead} of ${world.satellites.length} satellites pass over the target`);
   const all = accessList(world, target, 0, world.duration);
   assert.deepEqual(all.map(p => p.start), all.map(p => p.start).slice().sort((a, b) => a - b));
 });
@@ -130,6 +133,25 @@ test('an aircraft sensor reaches only so far and not below the horizon', () => {
   const night = aircraftLook(world, reaper, {...near, alt: reaper.cruise_alt_km}, 'close', target, 16 * 3600);
   assert.equal(night.mode, 'IR');
   assert.ok(night.gsd > close.gsd);
+});
+
+test('a close orbit is a tight wheel that looks down at the target, and the turret still reaches a neighbour', () => {
+  const target = pir('COMBATANTS');
+  for (const id of ['MQ9-1', 'MQ4C-1']) {
+    const asset = world.assets.find(a => a.id === id), profile = asset.profiles.close;
+    for (const bearing of [0, 90, 200]) {
+      const at = {...destination(target, bearing, profile.orbit_km), alt: asset.cruise_alt_km};
+      const look = aircraftLook(world, asset, at, 'close', target, 3 * 3600);
+      assert.ok(look.ok && look.elevation >= 35 && look.elevation <= 50, `${id}: ${look.elevation}° elevation from its orbit`);
+      assert.ok(Math.abs(look.gsd - profile.gsd) / profile.gsd < .05, `${id}: the orbit is flown at the turret's reference range (${look.gsd})`);
+      assert.ok(Math.abs(look.azimuth - bearing) < 1 || Math.abs(look.azimuth - bearing) > 359, 'the target is seen from the side the aircraft is on');
+    }
+    // a second target 40 km off is still in reach from the same orbit: lower, farther and coarser
+    const at = {...destination(target, 0, profile.orbit_km), alt: asset.cruise_alt_km}, other = destination(target, 180, 40);
+    const across = aircraftLook(world, asset, at, 'close', {...target, ...other}, 3 * 3600), own = aircraftLook(world, asset, at, 'close', target, 3 * 3600);
+    assert.ok(across.ok && across.elevation < own.elevation && across.gsd > own.gsd * 2, `${id}: ${across.elevation}° and ${across.gsd} m across to the neighbour`);
+    assert.equal(aircraftLook(world, asset, at, 'close', {...target, ...destination(target, 180, profile.max_km + 20)}, 3 * 3600).reason, 'range');
+  }
 });
 
 test('what an image supports depends on sharpness, sensor, obscuration and deception', () => {
@@ -205,6 +227,119 @@ test('the Red commander spends no more than its budget and repeats itself exactl
     for (const m of moves) { assert.ok(world.doctrine.moves[m.type], `known move ${m.type}`); assert.ok(m.rationale); }
     assert.equal(new Set(moves.map(m => m.target)).size, moves.length, 'one move per target');
   }
+});
+
+// A period's snapshot as the watch hands it to the commander: one activity to protect at Yulin and
+// whatever passes and other observations a test adds.
+const redSees = (turn, more, seed = 7) => ({turn, max_turn: 4, budget: world.meta.red_budget, seed, observations: [
+  {obs_id: 'OBS-1', kind: 'own_sector', sector: 'A', name: 'Fiery Cross Reef'}, {obs_id: 'OBS-2', kind: 'own_sector', sector: 'C', name: 'Yulin Naval Base'},
+  {obs_id: 'OBS-3', kind: 'own_activity', sector: 'C', name: 'Yulin Naval Base', sensitivity: 'high', active: true},
+  ...more.map((o, i) => ({obs_id: 'OBS-' + (10 + i), ...o}))]});
+const opticalPass = (clear, more = {}) => ({kind: 'public_pass', asset: 'LEGION-6', asset_type: 'x', sector: 'C', time: 'D1 0830Z', sensor: 'EO', national: true,
+  start: 30600, end: 30800, elevation: 60, gsd: .35, clear, threat: 1.1 * (.3 + .7 * clear), useful: 1, passes: 1,
+  counter: {site: 'LASER-WC', name: 'Laser dazzling unit, Wenchang', p: .3, share: .65}, ...more});
+const radarPass = (asset, more = {}) => ({kind: 'public_pass', asset, asset_type: 'x', sector: 'C', time: 'D1 1300Z', sensor: 'SAR', national: true, start: 46800, end: 47000,
+  elevation: 45, gsd: .4, clear: 1, threat: 1, useful: 1, passes: 1, counter: {site: 'JAM-WI', name: 'Electronic warfare site, Woody Island', p: .09, share: .43}, ...more});
+const scoreOf = (moves, type, target) => moves.find(m => m.type === type && (!target || m.target === target))?.score;
+// what one kind of move is worth to the commander among everything he considered
+const worth = (snap, type, target) => scoreOf(candidates(world.doctrine, snap), type, target);
+
+test('the commander weighs a pass by the threat it poses, so cloud over the target changes his orders', () => {
+  // second stage, daylight: a clear, sharp optical pass inside a laser's reach is dazzled
+  const clear = decide(world.doctrine, redSees(2, [opticalPass(1)])), cloudy = decide(world.doctrine, redSees(2, [opticalPass(.04)]));
+  assert.ok(scoreOf(clear, 'SAT_INTERRUPTION', 'LEGION-6'), 'a clear pass is dazzled: ' + clear.map(m => m.type).join());
+  assert.equal(scoreOf(cloudy, 'SAT_INTERRUPTION'), undefined, 'cloud already hides the target: ' + cloudy.map(m => m.type).join());
+  assert.equal(worth(redSees(2, [opticalPass(.04)]), 'DECEPTION'), undefined, 'and no camouflage is spent on a pass that cloud defeats');
+  assert.ok(worth(redSees(2, [opticalPass(1)]), 'SAT_INTERRUPTION') > worth(redSees(2, [opticalPass(.5)]), 'SAT_INTERRUPTION'), 'broken cloud makes the pass less of a threat');
+  assert.ok(worth(redSees(2, [opticalPass(1)]), 'DECEPTION') > worth(redSees(2, [opticalPass(.5)]), 'DECEPTION'));
+  assert.match(estimate(world.doctrine, redSees(2, [opticalPass(.04)])).lines.join(' '), /Cloud covers the main effort/);
+  assert.match(estimate(world.doctrine, redSees(2, [opticalPass(1)])).lines.join(' '), /Greatest collection threat to the main effort: LEGION-6/);
+  // in the first stage the same pass is left to concealment: a hard measure is not yet his way
+  const early = redSees(1, [opticalPass(1), radarPass('UMBRA-07', {national: false}), {kind: 'known_airfield', base: 'BASA', name: 'Basa Air Base', nearness: .7}]);
+  assert.ok(worth(early, 'SAT_INTERRUPTION', 'LEGION-6') < worth(early, 'DECEPTION', 'C') / 2);
+  assert.deepEqual(decide(world.doctrine, early).map(m => m.type).sort(), ['DECEPTION', 'DOWNLINK_DEGRADATION', 'UAS_RECON']);
+});
+
+test('an interruption needs a site with the geometry, and a pass too late to matter is left alone', () => {
+  const reach = decide(world.doctrine, redSees(3, [radarPass('CAPELLA-14')]));
+  const none = decide(world.doctrine, redSees(3, [radarPass('CAPELLA-14', {counter: null})]));
+  assert.ok(scoreOf(reach, 'SAT_INTERRUPTION', 'CAPELLA-14'));
+  assert.equal(scoreOf(none, 'SAT_INTERRUPTION'), undefined, 'no jammer near the scene, no interruption');
+  assert.ok(scoreOf(none, 'DOWNLINK_DEGRADATION', 'CAPELLA-14'), 'the downlink can still be jammed at the ground station');
+  // the trainer's snapshot carries no geometry: there any pass may be acted against, as it always could
+  const bare = {kind: 'public_pass', asset: 'CAPELLA-14', sector: 'C', time: 'D1 1300Z', sensor: 'SAR', national: true, start: 46800, end: 47000};
+  assert.ok(scoreOf(decide(world.doctrine, {...redSees(3, [bare]), seed: undefined}), 'SAT_INTERRUPTION', 'CAPELLA-14'));
+  // a better-placed jammer makes a surer result, and imagery that cannot be reported in time is no threat
+  const sure = radarPass('CAPELLA-14', {counter: {site: 'JAM-FC', name: 'x', p: .2, share: 1}});
+  assert.ok(worth(redSees(3, [sure]), 'SAT_INTERRUPTION') > worth(redSees(3, [radarPass('CAPELLA-14')]), 'SAT_INTERRUPTION'));
+  const late = radarPass('CAPELLA-14', {threat: .25, useful: .25});
+  assert.ok(worth(redSees(4, [late]), 'SAT_INTERRUPTION') < worth(redSees(4, [radarPass('CAPELLA-14')]), 'SAT_INTERRUPTION') / 2);
+  assert.match(estimate(world.doctrine, redSees(4, [late])).lines.join(' '), /too late for the imagery to be read and reported/);
+});
+
+test('one satellite and one reporting channel a period, and each interruption makes the next a larger step', () => {
+  const busy = [radarPass('CAPELLA-14'), radarPass('CAPELLA-13'), radarPass('UMBRA-07', {national: false}),
+    {kind: 'comms_observed', channel: 'PRIMARY'}, {kind: 'comms_observed', channel: 'ALTERNATE'}, {kind: 'known_infrastructure', channel: 'PRIMARY'}];
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) for (const turn of [3, 4]) {
+    const moves = decide(world.doctrine, redSees(turn, busy, seed));
+    assert.ok(moves.filter(m => m.type === 'SAT_INTERRUPTION').length <= 1, `seed ${seed}: one interruption`);
+    assert.ok(moves.filter(m => m.type === 'COMMS_DISRUPTION').length <= 1, `seed ${seed}: one channel`);
+    assert.equal(new Set(moves.map(m => m.target)).size, moves.length);
+  }
+  const fresh = worth(redSees(3, [radarPass('CAPELLA-14')]), 'SAT_INTERRUPTION');
+  const spent = worth(redSees(3, [radarPass('CAPELLA-14'), {kind: 'own_history', action: 'SAT_INTERRUPTION', target: 'LEGION-6', turn_used: 2}]), 'SAT_INTERRUPTION');
+  assert.ok(spent < fresh * .85, `${spent} < ${fresh}`);
+  // the downlink is untouched by that reckoning
+  assert.equal(worth(redSees(3, [radarPass('CAPELLA-14'), {kind: 'own_history', action: 'SAT_INTERRUPTION', target: 'LEGION-6', turn_used: 2}]), 'DOWNLINK_DEGRADATION'),
+    worth(redSees(3, [radarPass('CAPELLA-14')]), 'DOWNLINK_DEGRADATION'));
+  assert.match(estimate(world.doctrine, redSees(3, [{kind: 'own_history', action: 'SAT_INTERRUPTION', target: 'LEGION-6', turn_used: 2}])).lines.join(' '), /already interrupted/);
+});
+
+test('with one reporting link already silent the commander leaves the other alone', () => {
+  const comms = [{kind: 'comms_observed', channel: 'PRIMARY'}, {kind: 'known_infrastructure', channel: 'PRIMARY'}];
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    assert.ok(scoreOf(decide(world.doctrine, redSees(4, comms, seed)), 'COMMS_DISRUPTION', 'PRIMARY'), 'with both links up he cuts the one that carries reports');
+    const quiet = decide(world.doctrine, redSees(4, [...comms, {kind: 'link_silent', channel: 'ALTERNATE', name: 'Alternate SATCOM relay'}], seed));
+    assert.equal(scoreOf(quiet, 'COMMS_DISRUPTION'), undefined);
+  }
+  assert.match(estimate(world.doctrine, redSees(4, [...comms, {kind: 'link_silent', channel: 'ALTERNATE', name: 'Alternate SATCOM relay'}])).lines.join(' '),
+    /Alternate SATCOM relay is already silent/);
+});
+
+test('each exercise draws its own commander, and the same exercise always the same one', () => {
+  const lines = Object.keys(world.doctrine.lines), seen = new Set();
+  for (let seed = 1; seed <= 60; seed++) {
+    const d = disposition(world.doctrine, seed);
+    assert.ok(lines.includes(d.favours) && lines.includes(d.neglects) && d.favours !== d.neglects);
+    assert.deepEqual([d.favours, d.neglects], [disposition(world.doctrine, seed).favours, disposition(world.doctrine, seed).neglects]);
+    assert.ok(d.weight(d.favours) > 1 && d.weight(d.neglects) < 1 && d.text);
+    seen.add(d.favours);
+  }
+  assert.equal(seen.size, lines.length, 'every line of effort has its commanders');
+  assert.equal(disposition(world.doctrine, undefined).weight('information'), 1, 'a snapshot with no seed has a commander with no leaning');
+  // Two radar satellites that threaten the same activity equally: which one he interrupts is his
+  // own judgment, so across commanders both are chosen, and one commander always chooses the same.
+  const twins = [radarPass('CAPELLA-13'), radarPass('CAPELLA-14')], chosen = new Set();
+  for (let seed = 1; seed <= 24; seed++) {
+    const pick = decide(world.doctrine, redSees(3, twins, seed)).find(m => m.type === 'SAT_INTERRUPTION')?.target;
+    assert.equal(pick, decide(world.doctrine, redSees(3, twins, seed)).find(m => m.type === 'SAT_INTERRUPTION')?.target);
+    if (pick) chosen.add(pick);
+  }
+  assert.deepEqual([...chosen].sort(), ['CAPELLA-13', 'CAPELLA-14']);
+  // his leaning shows in what a move is worth to him
+  const info = [...Array(60).keys()].map(i => i + 1).find(s => disposition(world.doctrine, s).favours === 'information');
+  const other = [...Array(60).keys()].map(i => i + 1).find(s => disposition(world.doctrine, s).neglects === 'information');
+  const mean = seed => { let sum = 0; for (const turn of [1, 2, 3, 4]) sum += worth(redSees(turn, twins, seed), 'DOWNLINK_DEGRADATION', 'CAPELLA-13'); return sum; };
+  assert.ok(mean(info) > mean(other), 'a commander who favours the information line values a downlink more');
+  assert.equal(estimate(world.doctrine, redSees(2, twins, 5)).disposition, disposition(world.doctrine, 5).favours);
+});
+
+test('a battery is as ready as its alerts have made it', () => {
+  const sam = world.threats.find(t => t.id === 'HQ9-YL');
+  assert.equal(readinessOf(sam, 0), sam.readiness);
+  assert.ok(readinessOf(sam, 1) > readinessOf(sam, 0) && readinessOf(sam, 9) <= .95);
+  assert.equal(readinessOf({...sam, event: true}, 3), sam.readiness, 'a battery moved forward for the period is already at its state');
+  assert.equal(engagement([sam], sam, .5, 1, 1).parts[0].readiness, Math.round(readinessOf(sam, 1) * 100) / 100);
 });
 
 test('satellite tracks are continuous enough to interpolate between samples', () => {

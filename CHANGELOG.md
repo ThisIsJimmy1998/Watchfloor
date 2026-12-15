@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.2.0
+
+Five things noted at the end of 3.1.0, fixed. A watch saved under 3.1 is not loaded: the same seed now deals a different day.
+
+### Changed
+- **The Red commander is a different commander in each exercise.** He gave the same satellite orders on every seed in the last two periods (CAPELLA-14 interrupted in the third, CAPELLA-13 in the fourth), because a pass reached him as a satellite, a sector and a time, and those never changed. Now:
+  - Each pass reaches him as a threat: how sharp the sensor is at that geometry, the chance of a clear line of sight from his own weather, whether the imagery could be reported before his movements complete, and which of his lasers or jammers has the geometry to act against it. Cloud that already hides the target gets no measure. A satellite already knocked out is not targeted again, and its downlink is not jammed while it is offline.
+  - He knows which of his own activities are under way this period and protects those.
+  - Each exercise draws a commander who favours one line of effort and neglects another, and whose judgment settles near-equal choices. The outbrief states his disposition.
+  - He interrupts one satellite a period at most, each interruption making the next a larger step; dazzles from the second stage on; and needs a site with the geometry to interrupt at all.
+  - He cuts one reporting channel a period at most, and none when one is already down. Before, in about one watch in five, weather or an outage had one channel down in the final period while Red cut the other, and no report on a requirement issued in that period could arrive in time.
+  - Over 43 seeds with a scripted analyst playing, the commonest set of satellite moves is made on 42% of seeds in the third period and 53% in the fourth, from 100% in both.
+- **Each seed is played on its own day.** The exercise day is drawn from the seven after the newest cached orbital elements, so the pass schedule differs between exercises. `build_world(seed, epoch=...)` still pins a day.
+- **A close orbit looks down at the target.** The Reaper wheels 9 km round its target and the Triton 15 km, for a look from 40° to 45° that comes round every side in about ten minutes. At 35 km the Reaper's look was 12°. Sharpness on the orbit and engagement risk are unchanged. The turret reaches a neighbouring target out to 60 km (68 km for the Triton), shallower and coarser.
+- **Laser dazzle is a regular hazard near Hainan.** A laser site's standing chance against one pass at ideal geometry is 0.45 in the watch (the trainer keeps 0.25), and the Red commander may order a clear, sharp optical pass dazzled in the second period. Two watches in three now have at least one dazzled daylight pass over a requirement, from about one in three; 12% of daylight optical passes over requirements are dazzled, and 42% of those over Hainan. An ordered dazzle names the site that did it and spoils only the scene it is aimed at.
+- **The OPFOR sites show what the sites are doing.** A battery's erected launchers follow its readiness (two of four standing, three alerted, four alerted twice) and its engagement radar turns to the nearest aircraft in its envelope. A laser site's domes follow the optical satellite overhead, and its beam is on only while that site is dazzling a pass. The Threat panel gives each battery's, laser's and jammer's state in a line.
+- **The Pages workflow checks the repository's settings first.** It stopped at its deploy step because GitHub Pages is not enabled on the repository. The workflow now reads that setting before building and says what to set and where; it also runs from `main`. The README lists the two settings.
+
+### Verification
+- 136 rule and scene tests in Node, 317 in Python, the browser play-through, and scripted watches on 43 seeds (77 to 94, median 85; an idle watch scores 5).
+- The Pages settings check was run against stubbed answers only. It has not run on GitHub.
+
 ## 3.1.0
 
 The continuous game is Operation CORAL SENTRY again. Version 3.0 ("Coral Horizon") replaced the trainer's exercise with photo assignments; this version keeps 3.0's globe, sensor console, briefing and timeline and puts the 2.2.4 trainer's rules back under them. The turn trainer itself (`?mode=trainer`) is unchanged. [The design note](docs/CORAL_SENTRY.md) gives the detail.
