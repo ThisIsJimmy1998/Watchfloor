@@ -25,7 +25,7 @@ EARTH_KM = 6371.0088
 FALLBACK_EPOCH = datetime(2026, 12, 14, tzinfo=timezone.utc)
 SENSORS = {"LEGION-4": "EO", "LEGION-6": "EO", "CAPELLA-14": "SAR", "CAPELLA-13": "SAR",
            "PNEO-4": "EO", "SKYSAT-C3": "EO", "ICEYE-X49": "SAR", "UMBRA-07": "SAR"}
-VERSION = "sentry-2"
+VERSION = "sentry-3"
 # Each seed is played on its own day: one of this many, starting the day after the newest cached
 # elements. The orbits are the same real ones; what changes is where they are over the theater.
 DAY_SPREAD = 7
@@ -198,6 +198,15 @@ def _validate(scenario: dict):
             raise ValueError(f"{pir['id']}: unknown sector or variant")
         for key in ("lat", "lon", "extent_m"):
             _number(pir[key], f"requirement {key}")
+        if pir["moving"]:
+            # a subject under way: a true track from before the watch to its end, and a report with the requirement
+            track, reports = pir["track"], pir["reports"]
+            if track[0]["t"] > min(0, reports[0]["t"]) or track[-1]["t"] != DURATION or any(a["t"] >= b["t"] for a, b in zip(track, track[1:])):
+                raise ValueError(f"{pir['id']}: the track must run from before its first report to the end of the watch")
+            if reports[0]["received"] != pir["issued"] or any(r["t"] >= r["received"] for r in reports):
+                raise ValueError(f"{pir['id']}: a locating report must describe a time before it is received")
+        elif pir["track"] is not None or pir["reports"]:
+            raise ValueError(f"{pir['id']}: a fixed site has no track and no locating report")
     for asset in scenario["assets"]:
         route = asset["route"]
         if len(route) < 2 or route[0]["t"] != 0 or route[-1]["t"] != DURATION:

@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import {C, look, paintMaterial} from './target-core.js';
 import {works} from './target-works.js';
-import {random, sea, wake, note, taken, finishWater, seaTiles, worldPars} from './target-water.js';
+import {random, sea, wake, note, taken, gathered, finishWater, seaTiles, worldPars} from './target-water.js';
 
 const unit = v => Math.max(0, Math.min(1, v));
 const smooth = (a, b, v) => { const t = unit((v - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -40,7 +40,7 @@ function kindOf(kind, color, sar) {
 // (it rises from that ground's top) to put a hill behind a base without lifting the base.
 // `mainland` says this ground does not end where its outline is cut off square: it is a piece of a coast that
 // runs on. The continuous world carries the country on from those edges and the shore on from where it leaves them.
-function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kind, edge, relief = 0, mainland = false} = {}) {
+function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kind, edge, relief = 0, mainland = false, ofPlace = false} = {}) {
   kind = kindOf(kind, color, sar);
   edge = ['beach', 'riprap', 'wall', 'none'].includes(edge) ? edge : MADE.has(kind) ? 'wall' : 'beach';
   const mesh = new THREE.Mesh(new THREE.BufferGeometry());
@@ -48,7 +48,7 @@ function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kin
   g.add(mesh);
   // how far this shore lets the sea break on it, for the chart
   const surf = edge === 'beach' ? kind === 'rock' ? .55 : 1 : edge === 'riprap' ? .55 : 0;
-  note(g, {type: 'land', points, h, y, top: y + h, color, sar, ir, kind, edge, relief, surf, mesh, mainland});
+  note(g, {type: 'land', points, h, y, top: y + h, color, sar, ir, kind, edge, relief, surf, mesh, mainland, ofPlace});
   return mesh;
 }
 const rect = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
@@ -82,6 +82,51 @@ function reef(g, path, width, {depth = .35, coral = true} = {}) {
   return marker(g);
 }
 // The same outline with its corners rounded off: a smooth closed curve through the points, for a natural coast.
+// A lagoon: the water inside a closed `outline`, `depth` metres to a floor that rolls a little. Given the path
+// of the reef that rings it (`rim`, the same array a reef() follows) it shoals to `apron.depth` at the reef over
+// `apron.width` metres of sand; where the rim is broken, so is the apron.
+function lagoon(g, outline, {depth = 15, rim = null, apron = {depth: 5, width: 800}, coral = true} = {}) {
+  note(g, {type: 'lagoon', outline, depth, rim, apron, reef: coral});
+  return marker(g);
+}
+// A channel cut `depth` metres deep and `width` wide along a path, through whatever shoals it crosses.
+function channel(g, path, width, depth) {
+  note(g, {type: 'channel', path, width, depth});
+  return marker(g);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// A place that more than one scene stands in: an atoll with one requirement at its entrance and another in
+// its lee. It is laid out once, by one function, in its own metres, with the calls a scene uses (land, reef,
+// lagoon, channel, shallows), and each scene says where in it the scene stands. Whichever scene draws it, the
+// place comes out the same, because every scene draws it from the same record and the same chart.
+//   name   what the place is called (target-scenes.js PLACES names the scenes that share it)
+//   sites  {KEY: {x, z, extent}}: where each scene's own origin lies in the place, and the width of its frame
+//   sea    {color, wind, swell}: the sea there, the same for every scene that stands in it
+//   lay    g => { ... } lays the place out
+const place = (name, {sites, sea: water}, lay) => ({name, sites, sea: water, lay, records: null});
+// Stand a scene in a place at one of its sites. The place's sea, its ground and its chart come with it, moved
+// so that the scene's origin is the site. Built `shared`, the scene leaves all of that to the other scene that
+// is drawing the place: it gets no sea and no ground, and its chart holds only what it adds to the water itself.
+function stand(g, where, site, {shared = false} = {}) {
+  if (!where.records) {
+    const noted = gathered(() => where.lay(new THREE.Group())), pick = type => noted.filter(r => r.type === type).map(({g: _, mesh, ...r}) => r);
+    where.records = {lands: pick('land'), shoals: pick('shoal'), lagoons: pick('lagoon'), channels: pick('channel')};
+  }
+  const at = where.sites[site];
+  note(g, {type: 'place', place: where, records: where.records, site, shared});
+  if (shared) return at;
+  sea(g, at.extent, where.sea.color, where.sea);
+  for (const {points, type, top, surf, bounds, ...options} of where.records.lands) land(g, points.map(([x, z]) => [x - at.x, z - at.z]), {...options, ofPlace: true});
+  return at;
+}
+
+// A smooth open curve through the given points, sampled about every `step` metres: the run of a reef.
+function curved(points, step) {
+  const c = new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'centripetal');
+  c.arcLengthDivisions = 40 * points.length;
+  return c.getSpacedPoints(Math.max(2, Math.round(c.getLength() / step))).map(v => [v.x, v.z]);
+}
 function rounded(points, perEdge = 4) {
   return new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal').getPoints(points.length * perEdge).slice(0, -1).map(v => [v.x, v.z]);
 }
@@ -588,8 +633,10 @@ function finishGround(group, extent) {
   plant(records.filter(r => r.type === 'dress'), lands);
   const before = group.userData.animate;
   group.userData.animate = t => { before?.(t); water.animate(t); };
-  group.userData.ground = {chart: water.chart, wind: water.wind, swell: water.swell, sea: water.sea, lands, heightAt: (x, z) => lands.reduce((h, l) => inside(l.points, x, z) ? Math.max(h, l.heightAt(x, z)) : h, 0)};
+  // `place` says which place the scene stands in, where, and whether it left the place's ground to another scene
+  const stood = records.find(r => r.type === 'place'), where = stood ? {name: stood.place.name, site: stood.site, x: stood.place.sites[stood.site].x, z: stood.place.sites[stood.site].z, shared: stood.shared} : null;
+  group.userData.ground = {chart: water.chart, wind: water.wind, swell: water.swell, sea: water.sea, lands, place: where, heightAt: (x, z) => lands.reduce((h, l) => inside(l.points, x, z) ? Math.max(h, l.heightAt(x, z)) : h, 0)};
 }
 
-export {random, sea, land, rect, dress, raised, shelf, blob, shallows, reef, rounded, grid, wake, finishGround};
+export {random, sea, land, rect, dress, raised, shelf, blob, shallows, reef, lagoon, channel, place, stand, curved, rounded, grid, wake, finishGround};
 export const _test = {kindOf, measure, KINDS};

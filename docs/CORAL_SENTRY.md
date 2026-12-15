@@ -253,6 +253,168 @@ presence still raises the sector's alert state in later periods. And the
 score's force-preservation component counts aircraft, so one loss among seven
 now costs a little less than one among five did.
 
+## Red moves: locate and track
+
+The rules for this are built and tested and are **switched off** in this build
+(`tracks.LIVE` in `watchfloor/tracks.py`, carried to the browser as
+`meta.moving_targets`). With the switch off every requirement is collected at
+its named site exactly as before, and the tracks and reports ride in the
+exercise unused. The switch waits for the sensor side: a console that cues to
+an estimate, a scene that moves along its track, and a way to mark a fix.
+What follows is how the watch is played when it is on.
+
+**Which subjects move.** A requirement is tracked for every one of its
+variants or for none, so that being tracked says nothing about what is there.
+
+| Requirement | Feared | Benign | Different threat |
+| --- | --- | --- | --- |
+| COMBATANTS, Bashi Channel | Two destroyers in transit: a base course of 208° to 224° through the Luzon Strait at 16 to 20 kt, zig-zagging 8° to 18° either side, a leg of one to two hours | Cable ship and tug on the same course at 5.5 to 7 kt | Tender and surfaced submarine at 9 to 12 kt |
+| SAG, east of Scarborough Shoal | Cruiser and three frigates forming up: a racetrack at 10 to 13 kt inside 42 km of the named point, a turn every hour to hour and a half | Four bulk carriers drifting south-west at about a knot | Replenishment group stopped, drifting at under a knot |
+| The other eight | Fixed sites | | |
+
+A transit that reaches the edge of its operating area (300 km from the named
+site) takes station there on a racetrack at patrol speed. A track never
+crosses the charted coast (15 km clear of the 1:50m coastline the game
+draws), never leaves the theatre, and keeps 22 km from every other
+requirement's site. The requirement's sector does not change: the air-defence
+picture, Red's programme and the closures are the sector's, and the operating
+area is sized so that they still describe the subject.
+
+SORTIE at Yulin and the towed pens of BARRIER's benign variant are left as
+fixed sites. Each has a fixed part (piers, an island) and a part that would
+leave it, and one exposure is graded on how much of one site's evidence it
+shows; splitting them needs a change to how findings are graded.
+
+**What the analyst is given.** A last report comes with the requirement and a
+new one ten to forty minutes into each later period while the requirement is
+open: a position, a time, a course and a speed from another source. It is one
+to four hours old when it arrives. The position is the subject's own, two to
+eight kilometres out. The course and speed are what the source saw the
+*feared* activity make good over three hours, within 20° and 3 kt, whatever is
+really there: so a report cannot give the variant away, a group working a
+racetrack is reported as nearly stationary and not as steaming off on its
+present leg, and a cable ship reported at a destroyer's speed is found well
+astern of where dead reckoning puts it. That is evidence, and it is earned by
+looking.
+
+**The estimate.** Dead reckoning from the newer of the last report received
+and the last fix made, on the course and speed last reported or, once two
+fixes stand whose exposures are twenty minutes to three hours apart, the
+course and speed made good between the two most recent. A course made good is
+used for one reporting period after its later fix. With the estimate goes a
+radius: 8 km for a report or 1 km for a fix, growing each hour by
+√((v·sin σ)² + δ²), with σ and δ the error in course and speed (20° and 3 kt
+reported, 15° and 2 kt made good). About the datum lies the farthest-on
+circle, which the class's top speed (30 kt) cannot have left. Over forty
+seeds, in the hour after a report the feared transit lies inside the radius
+86% of the time and the feared racetrack 73%; something else, moving
+otherwise than reported, is outside it more often than not and always inside
+the farthest-on circle.
+
+The estimate at any moment uses only the reports received and the fixes
+marked by that moment. It is a pure function of the exercise and the log, so
+the watch still replays, and a fix marked later never moves where a sensor
+was pointed earlier.
+
+**Everything is addressed to the estimate.** An aircraft tasked to a moving
+requirement is sent to the estimate, and its orbit goes with it: a little
+each minute, and at the aircraft's own speed when a new report or a fix moves
+the estimate at a stroke. The satellite accesses listed, the clock's hold
+when a pass arrives, the weather, the counter-space risk and the engagement
+risk are those of the estimate. Whether the subject is in the picture depends
+on where it truly is.
+
+**A fix.** The analyst marks, on one delivered exposure, where the subject is.
+Nothing confirms it. It is the subject's position at the exposure's time,
+known from the moment it is marked; a mark on empty sea is believed and
+misleads the estimate. Marking the same exposure again replaces the mark, and
+a mark can be withdrawn.
+
+**The search.** Each kind of sensor can be made to look a certain distance
+from its cue: how far the operator may steer and a quarter of its widest
+field beyond.
+
+| Sensor | Widest field | Steering | Search reach |
+| --- | --- | --- | --- |
+| Optical satellite | 40 km | 30 km | 40 km |
+| Radar satellite | 100 km | 50 km | 75 km |
+| Turret (MQ-9A, RQ-170, MQ-4C close) | 12 km | 12 km | 15 km |
+| MQ-4C maritime radar, stand-off | 200 km | 150 km | 200 km |
+| RQ-4B imaging radar, stand-off | 100 km | 100 km | 125 km |
+| RQ-180 imaging radar | 60 km | 60 km | 75 km |
+
+The optical satellites' and the turrets' figures are the console's today. The
+radars' are proposed with these rules and are not yet in the console: a
+wide-area radar's part in the watch is to find. On seed 42 a Reaper sent from
+Basa on the report alone arrives two hours later at an estimate that could be
+45 km out, with a sensor that searches 15 km; the Triton's radar covers the
+whole area, cannot say what the contacts are, and fixes them for the Reaper.
+Over forty seeds, on reports alone the feared transit is within a turret's
+reach of the estimate 45% of the time in the hour after a report and 17% two
+to four hours after; within an optical satellite's 87% and 50%; within a radar
+satellite's 96% and 74%; and always within the maritime radar's. A cable ship
+reported at a destroyer's speed is never within a turret's or an optical
+satellite's reach of the estimate, and always within the maritime radar's.
+
+**The worksheet and the score.** A moving requirement's worksheet has two more
+lines: course (eight compass points, or none: stopped or drifting) and speed
+(stopped or drifting, under 8 kt, 8 to 15, 15 to 25, over 25). They are graded
+with the other lines, each line worth the same, so the worksheet is still one
+rate inside the accuracy component and the outbrief still totals 100. A fixed
+requirement's worksheet and score are unchanged. The answers are the true
+track's: the course and speed of the leg under way at the exposure's time,
+with a neighbouring band also right within 10° or 1 kt of its edge. They can
+be had two ways. An image that identifies shows the heading of the hulls, and
+an optical or infrared one shows the wake, whose transverse waves lie
+2πV²/g apart (11 m at 8 kt, 38 m at 15 kt, 106 m at 25 kt); a radar image
+shows the hull and not a wake that can be measured. Or two of the analyst's
+fixes, both within 3 km of the subject, twenty minutes to three hours apart
+and no more than three hours from the exposure, give the course and speed
+made good, whatever the image. Where neither serves, "not determinable" is
+the right answer and a correct band is a guess. Custody is not scored.
+
+**The scripted analyst** searches as a competent operator would. It finds the
+subject when the subject lies within the sensor's search reach of the
+estimate, exposes on it and marks its fix there; it does not expose on empty
+sea. It sends a sensor whose reach covers what the estimate could be out by
+on arrival, a wide-area radar first when nothing narrower will do, keeps
+that radar's fixes fresh while a sharper sensor comes in on them, and widens
+the search when a look finds nothing, and sends a turret after the estimate
+anyway where that risks nothing. It answers course and speed from the image,
+or from two fixes where the image cannot say.
+
+With the orbit data of 15 December 2026 and the switch on, the two release
+seeds score 83 (seed 42) and 91 (seed 73), against 82 and 90 at the named
+sites; an idle watch scores 5 either way. Over seeds 1 to 40, with seven
+aircraft, the scripted analyst scores between 73 and 95 with a median of 85
+at the named sites, and between 73 and 95 with a median of 86 against the
+moving subjects; 20 of the 42 watches score the same, the largest fall is 7
+points and the largest rise 2. Those forty watches hold 50 moving
+requirements. The analyst found 49 of them, half within 1.2 hours of issue
+and 46 within two. The ones that went wrong:
+
+- **Seed 17**, a cable ship and tug issued in the last period and reported at
+  a destroyer's speed. The wide-area aircraft were turning round. An RQ-170
+  flew after the estimate and found nothing on seven looks, and two
+  satellite passes searched to their limit while the subject lay 113 and
+  162 km from the estimate. Withheld.
+- **Seed 2**, a tender and submarine reported at 17 kt and making 10, while
+  the Triton held the SAG. A Reaper orbited the estimate from the second
+  hour and found nothing on 35 looks. A radar satellite found the subject at
+  16 hours, the Triton held it, the Reaper read it, and the report went out
+  in time.
+- **Seeds 5, 35 and 40**, combatants issued in the last period: found by radar
+  within an hour and a half, and no image sharp enough to classify before
+  the LTIOV. On seed 40 the Reaper sent from Palawan to read them was shot
+  down on the way to an image, which is the 7-point fall.
+- **Seed 19**, a SAG issued four hours before the end whose one access came in
+  the last five minutes. **Seed 42**, a SAG under an airspace closure: no
+  sensor had a look. Both went the same way at the named site.
+
+`scripts/release_offline.py` plays both release seeds against the moving
+subjects on every run and prints the result under each watch's own line.
+
+
 ## Where the rules live
 
 | Rule | Trainer (Python) | Game (JavaScript) | Held to the trainer by |
@@ -264,6 +426,7 @@ now costs a little less than one among five did.
 | Access and resolution | `orbits.py` | `sensors.js` | pass and look tests |
 | Report | `reportfmt.py` | `reporting.js` | `frontend/tests/watch.test.js` |
 | Score | `scoring.py` | `scoring.js` | weights sum to 100; guess, withhold and supported cases |
+| Tracks, reports, the estimate | `tracks.py` (the watch's own; the trainer has none) | `tracks.js` | stored reference values checked from both sides (`scripts/make_fixtures.py`) |
 
 `scripts/verify-watch.mjs` plays whole watches with a scripted analyst that
 reads every image perfectly. With the orbit data of 15 December 2026, on seeds
@@ -274,5 +437,5 @@ the Red commander was made to leave the last reporting channel up, seven of
 those 43 watches scored under 70. Those figures are for the five aircraft.
 With the two low-observable aircraft added, the two release seeds, 42 and 73,
 score 82 and 90 and an idle watch still scores 5; the scripted analyst flies
-the RQ-170 on both and loses it on seed 73. The wider run of seeds has not
-been repeated with seven aircraft.
+the RQ-170 on both and loses it on seed 73. Over seeds 1 to 40 with seven
+aircraft it scores between 73 and 95, with a median of 85.

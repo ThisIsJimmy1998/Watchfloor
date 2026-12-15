@@ -88,7 +88,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
       scale.firstChild.style.width = (nice / metres / canvas.width * 100) + '%';
       label(scale.lastChild, nice >= 1000 ? nice / 1000 + ' km' : nice + ' m');
     }
-    // what the shutter will record, when the field is wider than the frame an exposure is taken at
+    // what the shutter will record, when the field is wider than the frame the sensor collects
     const box = find('.cam-frame'), share = state.exposure;
     box.hidden = !(share > 0 && share < .97);
     if (!box.hidden) { box.style.width = share * 100 + '%'; box.style.height = share * 100 + '%'; }
@@ -147,7 +147,8 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     label(find('.cam-subject strong'), state.target || state.seeking || 'No target in reach');
     label(find('.cam-count span'), state.shots === 1 ? '1 exposure' : state.shots + ' exposures');
     buttons.prev.disabled = buttons.next.disabled = state.targets < 2;
-    label(hint, !frame ? '' : state.why ? state.why : state.close ? 'Close look: the exposure records this part of the site only · R returns to the whole' : state.steered ? 'Steered off the cued point · R returns to it'
+    label(hint, !frame ? '' : state.why ? state.why : state.collects ? `Looking close · the exposure collects the whole ${state.collects} frame round this point` + (state.off ? ' · R returns to the target' : state.canShoot ? ' · Space takes it' : '')
+      : state.steered ? 'Steered off the cued point · R returns to it'
       : touch ? 'Drag to steer · Pinch to zoom' + (state.canShoot ? ' · Tap the shutter' : '') : 'Drag to steer · Scroll to zoom' + (state.canShoot ? ' · Space takes the exposure' : ''));
     if (had !== !!frame) pointers.clear();
     controls();

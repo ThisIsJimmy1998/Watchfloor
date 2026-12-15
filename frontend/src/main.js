@@ -11,7 +11,8 @@ import {aircraftIcon} from './tracking-art.js';
 import {createSound} from './sound.js';
 import {createWorld} from './world.js';
 import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playbackStatus, returnToLatest, RATES, DURATION, clamp} from './timeline.js';
-import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, periodOf, taskingOptions, fuelLimit, siteState} from './game.js';
+import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, periodOf, taskingOptions, fuelLimit, siteState, fixesOn} from './game.js';
+import {dtgOf, reportText, STOPPED_KN} from './tracks.js';
 import {isAircraft, isSatellite, collectors, findCollector, accessList, passesFor, TIER_TEXT, tierOf, isRadar} from './sensors.js';
 import {startCamera} from './camera-session.js';
 import {mountExploitation} from './exploit.js';
@@ -212,9 +213,9 @@ function mapOptions() {
       const st = requirementState(w, S.game, pir.id, t);
       if (t >= pir.deadline && st.status !== 'open') continue;
       if (t >= pir.deadline + 3600) continue;
-      const live = collectorsOn(pir, t);
-      sites.push({id: pir.id, kind: 'target', lat: pir.lat, lon: pir.lon, label: `${pir.id} · P${pir.priority}`, alert: !!live.length,
-        sub: live.length ? live.map(a => a.name).join(', ') + ' in reach' : t >= pir.deadline ? 'LTIOV passed' : st.status === 'open' ? 'LTIOV ' + dtg(pir.deadline).slice(3) : st.status});
+      const live = collectorsOn(pir, t), sub = live.length ? live.map(a => a.name).join(', ') + ' in reach' : t >= pir.deadline ? 'LTIOV passed' : st.status === 'open' ? 'LTIOV ' + dtg(pir.deadline).slice(3) : st.status;
+      if (pir.aim) { sites.push(...movingSites(pir, t, live.length, sub)); continue; }
+      sites.push({id: pir.id, kind: 'target', lat: pir.lat, lon: pir.lon, label: `${pir.id} · P${pir.priority}`, alert: !!live.length, sub});
     }
     if (S.options.threats) {
       for (const s of w.threats) sites.push({id: s.id, kind: 'sam', lat: s.lat, lon: s.lon, ringKm: s.range_km, label: s.short || s.name, sub: `${s.range_km} km`});
@@ -229,6 +230,22 @@ function mapOptions() {
     S.sites = sites;
   }
   return {...S.options, sites: S.sites};
+}
+// A requirement whose subject is under way, as the map shows it: the marker where dead reckoning puts the subject
+// now, ringed by how far out that could be; the track run on from the datum and two hours ahead; the last
+// report, or the fix, it is reckoned from, with the circle the subject's top speed cannot have left; and the
+// analyst's fixes. Nothing here knows where the subject is.
+function movingSites(pir, t, alert, sub) {
+  const e = pir.aim(t), ahead = [1800, 3600, 5400, 7200].map(s => pir.aim(Math.min(world().duration, t + s), t)), point = p => ({lat: p.lat, lon: p.lon});
+  const way = e.kn < STOPPED_KN ? 'no way on' : `${String(Math.round(e.course)).padStart(3, '0')}° ${Math.round(e.kn)} kt`;
+  const out = [{id: pir.id, kind: 'target', lat: e.lat, lon: e.lon, ringKm: Math.max(1, Math.round(e.radiusKm)), dashed: true, label: `${pir.id} · P${pir.priority} · ESTIMATE`, alert: !!alert,
+    sub: `${way} · within ${Math.round(e.radiusKm)} km · ${sub}`, path: [point(e.datum), point(e), ...ahead.map(point)]}];
+  const fixes = fixesOn(S.game, pir.id, t).slice(-6), r = e.report;
+  out.push({id: pir.id + '-report', kind: 'report', lat: r.lat, lon: r.lon, label: `${pir.id} LAST REPORT ${dtgOf(r.t).slice(3)}`, sub: r.kn < STOPPED_KN ? 'no way on' : `${String(r.course).padStart(3, '0')}° ${r.kn} kt`,
+    ringKm: e.datum.kind === 'report' ? Math.round(e.farthestKm) : 0, faint: true, dashed: true});
+  for (const f of fixes) out.push({id: f.id, kind: 'fix', lat: f.lat, lon: f.lon, label: `${pir.id} FIX ${dtg(f.at).slice(3)}`, sub: '',
+    ringKm: e.datum.id === f.id ? Math.round(e.farthestKm) : 0, faint: true, dashed: true});
+  return out;
 }
 // The collectors that can image this requirement's target right now.
 function collectorsOn(pir, t) {
@@ -245,7 +262,7 @@ function cueList() {
   if (S.cues && S.cuesShots === S.game.log.shots.length) return S.cues;
   const w = world(), P = w.meta.period_seconds, list = [];
   for (const e of sim().events) {
-    if (['on_station', 'aircraft_lost', 'aircraft_damaged', 'turned_away', 'fuel', 'sat_interrupted', 'comms_down', 'airspace_closed', 'threat', 'counter_recon', 'white_event', 'tip'].includes(e.kind) && e.t > 0)
+    if (['on_station', 'aircraft_lost', 'aircraft_damaged', 'turned_away', 'fuel', 'sat_interrupted', 'comms_down', 'airspace_closed', 'threat', 'counter_recon', 'white_event', 'tip', 'locating'].includes(e.kind) && e.t > 0)
       list.push({t: e.t, kind: 'event', event: e});
     if (e.kind === 'pir_issued' && e.t > 0) list.push({t: e.t, kind: 'pir', pir: e.pir, event: e});
   }
@@ -542,7 +559,12 @@ function openRequirement(pirId) {
   const paint = () => {
     const now = S.clock.t, st = requirementState(w, S.game, pirId, now), p = st.pir, live = collectorsOn(p, now), options = taskingHtml(w, S.game, p, now);
     body.dataset.pir = pirId;
-    body.innerHTML = `<p class="wf-req-question">${esc(p.question)}</p>
+    const est = p.aim ? p.aim(now) : null, standing = est ? fixesOn(S.game, p.id, now) : [];
+    const locating = est ? `<div class="wf-req-live"><p class="wf-explainer"><b>Subject under way.</b> ${esc(reportText(est.report, p.motion))}</p>
+      <p class="wf-explainer">Your estimate at ${dtg(now)}: ${Math.abs(est.lat).toFixed(2)}°${est.lat >= 0 ? 'N' : 'S'} ${Math.abs(est.lon).toFixed(2)}°${est.lon >= 0 ? 'E' : 'W'}, ${est.kn < STOPPED_KN ? 'no way on' : `course ${String(Math.round(est.course)).padStart(3, '0')}° at ${Math.round(est.kn)} kt`},
+        dead-reckoned ${(est.age / 3600).toFixed(1)} h from ${est.datum.kind === 'fix' ? 'your fix of ' + dtg(est.datum.at) : 'the report'}${est.by === 'fixes' ? ', on the course and speed made good between your last two fixes' : ', on the reported course and speed'}.
+        It could be out by <b>${Math.round(est.radiusKm)} km</b>. ${standing.length} fix${standing.length === 1 ? '' : 'es'} held. Aircraft are sent to the estimate and follow it; satellite accesses are those over it.</p></div>` : '';
+    body.innerHTML = `<p class="wf-req-question">${esc(p.question)}</p>${locating}
       <div class="wf-req-facts"><span>Asks you to <b>${esc(p.level)}</b></span><span>Needs <b>${esc(w.meta.res_tiers[p.min_res] || TIER_TEXT[p.min_res])}</b></span><span class="${now >= p.deadline ? 'late' : ''}"><b>${left(p.deadline - now)}</b></span>
         <span>Status <b>${esc(st.status)}</b></span></div>
       ${live.length ? `<div class="wf-req-live">${live.map(a => `<button class="wf-primary" data-sensor="${esc(a.id)}" data-for="${esc(p.id)}">${icon('eye', 16)} ${esc(a.name)} has the target in reach: operate the sensor</button>`).join('')}</div>` : ''}

@@ -139,6 +139,8 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     foresee(s, t);
     const on = follow(s, now, t), {pir} = s.chosen || {}, look = on.look, radar = isRadar(look.mode), arrived = on.arrived;
     const picture = {...on.view, ...preview(look), at: on.view.at}, meta = metaOf(picture);
+    // a laser blinds a patch of the frame being collected, whatever part of it the console is showing
+    if (pir) picture.detector = pir.extent_m * Math.min(4, 3 * meta.crop.width / meta.crop.height) / 4;
     // How far the picture has slid since it was last drawn, in pixels. A sensor holding a target is redrawn
     // four times a second of the watch, for the sea and the cloud; one that is moving is redrawn as it moves.
     const pixel = groundScale(meta.extent, meta.crop), slid = drawn ? km(drawn.at, picture.at) * 1000 / pixel : Infinity;
@@ -157,12 +159,13 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     const stormy = !pir && !orbital && lookAt(world, game.sim, source, world.pirs[0], t).reason === 'weather';
     const why = busy ? 'Saving the exposure…' : !arrived ? 'Slewing…' : pir ? '' : stormy ? reasonText.weather[1]
       : s.aim.cue && s.aim.phase !== 'release' ? (orbital ? `${s.aim.cue.id} is not yet in access` : `${s.aim.cue.id} is not yet in reach of the sensor`) : '';
-    // how much of the picture an exposure records: the site frame, when the field shown is wider than that
-    const across = pixel * meta.crop.width, shape = Math.min(4, 3 * meta.crop.width / meta.crop.height), exposure = pir ? Math.min(1, pir.extent_m * shape / 4 / across) : 0;
+    // How much of the picture an exposure records. The sensor collects the site frame round the aim whatever the
+    // zoom: wider than that, a box marks it; closer, the picture is a look inside it.
+    const across = pixel * meta.crop.width, shape = Math.min(4, 3 * meta.crop.width / meta.crop.height), site = pir ? pir.extent_m * shape / 4 : 0, exposure = pir ? site / across : 0;
     const from = performance.now();
     ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, data, notice, warn: !!(pir && (look.dark || look.dazzle || look.jam)),
       target: pir ? `${pir.id} · ${pir.title}` : '', seeking: s.aim.cue ? `${s.aim.phase === 'release' ? 'Leaving' : 'Cueing'} ${s.aim.cue.id}` : orbital ? 'Ground track' : 'Looking ahead',
-      frame: box => view.frame(picture, t, box, {draft}), canShoot: !!pir && !busy && arrived, why, steered, exposure, close: !!pir && pir.extent_m * shape / 4 / across > 2.5,
+      frame: box => view.frame(picture, t, box, {draft}), canShoot: !!pir && !busy && arrived, why, steered, exposure, collects: pir && exposure > 1.03 ? fieldText(site) : '', off: !!(pan.x || pan.z),
       level: Math.max(0, Math.min(1, Math.log(s.widest / across) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: fieldText(across),
       north: radar || orbital ? 0 : -(look.azimuth + 180), metres: radar || orbital ? pixel : null,
       condition: pir ? `${pir.id} · ${pir.question}` : s.aim.cue && s.aim.phase !== 'release' ? `${s.aim.cue.id} · ${s.aim.cue.question}` : nextAccess(t)});
@@ -204,6 +207,9 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     // whose target the frame shows, and so whose exposure this is
     const taken = exposureOf(world, game.sim, source, t, s, shot, (v, pir) => view.visible(v, t, shot, pir)), seen = taken.seen;
     const {pir, look} = taken, id = game.nextId('IMG');
+    // The record is the frame of ground the sensor collected: the site frame centred on the aim. The picture saved
+    // with it is that frame at the size of a screen; the exploitation desk draws any part of it again, from this
+    // record, at the sensor's own sharpness.
     // a commercial vendor can pre-empt an order: one draw for each pass, however often the shutter is pressed
     const bumped = !!look.commercial && roll(world.seed, `bump:${source.id}:${pir.key}:${look.pass?.start}`) < (source.bump_risk || 0);
     const record = {id, t, asset: source.id, pir: pir.id, mode: look.mode, gsd: look.gsd, elevation: look.elevation, azimuth: look.azimuth, slantKm: look.slantKm,

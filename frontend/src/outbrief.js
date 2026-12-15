@@ -2,10 +2,11 @@
 // whether it arrived. When the watch closes it shows the score against the published standards,
 // what was really at every target, how each image was rated, and what the Red commander did and why.
 import {dtg, pct} from './geo.js';
-import {assess, groundTruth} from './scoring.js';
+import {assess, groundTruth, gradeSheet} from './scoring.js';
+import {trackReview, dtgOf, STOPPED_KN} from './tracks.js';
 import {supportOf, findCollector, TIER_TEXT, tierOf, MODE_TEXT} from './sensors.js';
 import {READINGS} from './reporting.js';
-import {answerKey, gradeFinding} from './target-data.js';
+import {answerKey} from './target-data.js';
 import {requirementState, pirsAt, reportsAt} from './game.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -17,6 +18,34 @@ function standing(world, game, t) {
     `<tr><td><b>${esc(r.pir.id)}</b> P${r.pir.priority} · ${esc(r.pir.title)}</td><td>${dtg(r.pir.deadline)}</td><td>${r.held.length}${r.pending.length ? ' (+' + r.pending.length + ' on order)' : ''}</td>
       <td>${esc(r.status)}${r.latest ? ' · ' + esc(r.latest.id) : ''}</td></tr>`).join('')}</tbody></table>
     <p class="wf-explainer">The score, the ground truth and Red's decisions are revealed when the watch closes at ${dtg(world.duration)}. The simulation's rating of each image is not shown during play.</p></section>`;
+}
+
+// A subject under way: its true track drawn beside the reports the analyst was given and the fixes the analyst
+// made, north up and to scale, with the same in a table. Shown only at the outbrief: it is the ground truth.
+const way = (course, kn) => kn < STOPPED_KN ? 'drifting, ' + kn.toFixed(1) + ' kt' : `${String(Math.round(course) % 360).padStart(3, '0')}° at ${kn.toFixed(1)} kt`;
+function trackHtml(world, game, pir, t) {
+  const v = trackReview(world, game.log.fixes || [], game.log.shots, pir, t);
+  if (!v) return '';
+  const all = [...v.points, ...v.reports, ...v.fixes], lat0 = (Math.min(...all.map(p => p.lat)) + Math.max(...all.map(p => p.lat))) / 2, lon0 = (Math.min(...all.map(p => p.lon)) + Math.max(...all.map(p => p.lon))) / 2;
+  const k = Math.cos(lat0 * Math.PI / 180), xy = p => [(p.lon - lon0) * 111.19 * k, -(p.lat - lat0) * 111.19];
+  const span = Math.max(20, ...all.map(p => Math.abs(xy(p)[0])), ...all.map(p => Math.abs(xy(p)[1]) * 1.6)) * 1.15, W = 560, H = 350, sc = W / 2 / span;
+  const at = p => { const [x, y] = xy(p); return [(W / 2 + x * sc).toFixed(1), (H / 2 + y * sc).toFixed(1)]; };
+  const bar = [5, 10, 20, 50, 100, 200].reduce((a, b) => b * sc <= 140 ? b : a, 5);
+  const svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="True track of ${esc(pir.id)} with the reports and fixes" style="max-width:100%;height:auto;background:#0b1c26;border:1px solid #2c4756">
+    <polyline points="${v.points.map(p => at(p).join(',')).join(' ')}" fill="none" stroke="#ff8f7c" stroke-width="2"/>
+    ${v.points.filter(p => p.t % 10800 === 0).map(p => { const [x, y] = at(p); return `<circle cx="${x}" cy="${y}" r="3" fill="#ff8f7c"/><text x="${+x + 6}" y="${+y - 5}" fill="#ffc9bf" font-size="10" font-family="ui-monospace,monospace">${dtgOf(p.t).slice(3)}</text>`; }).join('')}
+    ${v.reports.map(r => { const [x, y] = at(r), [tx, ty] = at(r.truth); return `<line x1="${x}" y1="${y}" x2="${tx}" y2="${ty}" stroke="#f1d2a0" stroke-width="1" stroke-dasharray="3 3"/><path d="M${x} ${+y - 6}l6 11h-12z" fill="none" stroke="#f1d2a0" stroke-width="1.5"/>`; }).join('')}
+    ${v.fixes.map(f => { const [x, y] = at(f), [tx, ty] = at(f.truth), c = f.sound ? '#9dff7a' : '#ffffff'; return `<line x1="${x}" y1="${y}" x2="${tx}" y2="${ty}" stroke="${c}" stroke-width="1" stroke-dasharray="2 3"/><path d="M${+x - 5} ${+y - 5}l10 10m0-10l-10 10" stroke="${c}" stroke-width="2"/>`; }).join('')}
+    <line x1="14" y1="${H - 14}" x2="${14 + bar * sc}" y2="${H - 14}" stroke="#cfdde4" stroke-width="2"/><text x="14" y="${H - 20}" fill="#cfdde4" font-size="10" font-family="ui-monospace,monospace">${bar} km</text>
+    <text x="${W - 12}" y="16" fill="#cfdde4" font-size="10" text-anchor="end" font-family="ui-monospace,monospace">N ↑ · true track ─ · report △ · your fix ✕</text></svg>`;
+  const rows = [...v.reports.map(r => ({t: r.received, html: `<tr><td>${dtg(r.received)}</td><td>Report ${esc(r.id)}: the subject at ${dtgOf(r.t)}</td><td>${r.missKm.toFixed(1)} km from where it was</td>
+      <td>reported ${r.kn < STOPPED_KN ? 'no way on' : `${String(r.course).padStart(3, '0')}° at ${r.kn} kt`}; over the three hours before it had made good ${way(r.trueCourse, r.trueKn)}</td></tr>`})),
+    ...v.fixes.map(f => ({t: f.t, html: `<tr><td>${dtg(f.t)}</td><td>Your fix on ${esc(f.shot)}, exposed ${dtg(f.at)}</td><td>${f.missKm.toFixed(1)} km from where it was</td><td>${f.sound ? 'on the subject' : '<b>a mark on empty sea</b>: it misled your estimate'}</td></tr>`})),
+    ...v.shots.map(s => ({t: s.t, html: `<tr><td>${dtg(s.t)}</td><td>Exposure ${esc(s.id)}</td><td></td><td>the subject was making ${way(s.course, s.kn)}: ${esc(s.answers.course)}, ${esc(s.answers.speed)}</td></tr>`}))].sort((a, b) => a.t - b.t);
+  return `<div class="ob-track"><small style="display:block">WHERE IT REALLY WENT · ${dtgOf(v.from)} TO ${dtg(v.to)}</small>${svg}
+    <p class="wf-explainer">${v.fixes.length ? `You held ${v.fixes.length} fix${v.fixes.length === 1 ? '' : 'es'}, ${v.fixes.filter(f => f.sound).length} on the subject.` : 'You made no fix on this subject.'}
+      Legs: ${v.legs.map(l => `${dtgOf(l.t).slice(3)} ${way(l.course, l.kn)}`).join('; ')}.</p>
+    <table class="ob-shots"><thead><tr><th>When</th><th>What you held</th><th>Position</th><th>Course and speed</th></tr></thead><tbody>${rows.map(r => r.html).join('')}</tbody></table></div>`;
 }
 
 export function outbriefHtml(world, game, t) {
@@ -31,7 +60,7 @@ export function outbriefHtml(world, game, t) {
     <p class="wf-explainer">Each report is judged against what the imagery it cites can support, never against ground truth the analyst could not have seen. The weights are a design choice of the trainer, not part of any standard.</p></section>`;
   const reqs = a.requirements.map(r => {
     const truth = groundTruth(r.pir), rep = r.latest;
-    const shots = r.shots.map(s => { const sup = supportOf(r.pir, s), asset = findCollector(world, s.asset), grade = s.finding ? gradeFinding(r.pir, sup, s.finding) : null;
+    const shots = r.shots.map(s => { const sup = supportOf(r.pir, s), asset = findCollector(world, s.asset), grade = s.finding ? gradeSheet(world, game, r.pir, s) : null;
       return `<tr><td>${esc(s.id)}</td><td>${esc(asset?.name || s.asset)} · ${esc(s.mode)}</td><td>${dtg(s.t)}</td><td>${s.gsd.toFixed(2)} m · ${esc(TIER_TEXT[tierOf(s.gsd)])}</td>
         <td><b>${esc(sup.level)}</b>${sup.why ? ' · ' + esc(sup.why) : ''}${s.fx?.ccd ? ' · CCD' : ''}${s.fx?.dazzle ? ' · dazzled' : ''}${s.fx?.jam ? ' · jammed' : ''}</td>
         <td>${grade ? Math.round(grade.rate * 100) + '% of worksheet' : 'not exploited'}</td></tr>`; }).join('');
@@ -45,6 +74,7 @@ export function outbriefHtml(world, game, t) {
         ${rep && rep.action !== 'WITHHOLD' ? (rep.reading === r.pir.reading ? ' <i class="ok">Matches the ground truth.</i>' : ' <i class="miss">The ground truth was: ' + esc(READINGS[r.pir.reading].label) + '.</i>') : ''}</p>
         <p>Imagery held by the deadline: <b>${esc(STATE[r.state.state])}</b>.</p>
         ${(r.review?.notes || []).length ? `<ul>${r.review.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}</div>
+      ${trackHtml(world, game, r.pir, t)}
       ${shots ? `<table class="ob-shots"><thead><tr><th>Image</th><th>Collector</th><th>Collected</th><th>Sharpness</th><th>What it could support</th><th>Your exploitation</th></tr></thead><tbody>${shots}</tbody></table>` : '<p class="wf-empty">No imagery was collected.</p>'}
     </article>`;
   }).join('');

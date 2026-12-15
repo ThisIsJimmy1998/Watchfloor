@@ -1,0 +1,216 @@
+// Red moves. A requirement whose subject is under way carries a hidden true track, and the analyst is given
+// last reports of it from another source. From those and from the fixes the analyst marks on the analyst's own
+// exposures comes the estimate: dead reckoning, with the radius it could be out by. Everything the analyst
+// does to a moving requirement (tasking, accesses, the sensor's cue, the weather and risk shown, the map) is
+// addressed to the estimate; whether the subject is in the picture depends on where it truly is.
+//
+// The tracks and reports are compiled in Python (watchfloor/tracks.py, the source of truth) and read here.
+// The estimate's arithmetic is repeated here because the watch is adjudicated in the browser; a stored
+// reference computed by tracks.py holds the two together (frontend/tests/tracks.test.js).
+//
+// One switch: `world.meta.moving_targets`, set from tracks.LIVE. While it is off nothing here is used and
+// every requirement is collected at its named site, as before.
+import {km, bearing, destination} from './geo.js';
+import {positionAt} from './timeline.js';
+
+export const KNOT_KMH = 1.852;
+export const REPORT_SPAN = 10800;       // a report's course and speed are those its source saw made good over three hours
+export const FIX_KM = 1;                 // a fix marked on an exposure is good to a kilometre
+export const MIN_BASELINE = 1200;        // two fixes give a course and speed only if their exposures are twenty minutes apart
+export const MAX_BASELINE = 10800;       // and no more than three hours: the two most recent such fixes are used
+export const CMG_STALE = 21600;          // a course made good is used for one reporting period after its later fix
+export const CMG_ACCURACY = {deg: 15, kn: 2};
+export const FIX_TRUE_KM = 3;            // a fix this near the truth is on the subject; beyond it, a mark on empty sea
+export const FIX_NEAR = 10800;           // a worksheet may answer from two fixes whose later one is within three hours of its exposure
+export const COMPASS = ['North', 'North-east', 'East', 'South-east', 'South', 'South-west', 'West', 'North-west'];
+export const NO_COURSE = 'None: stopped or drifting';
+export const SPEEDS = [['Stopped or drifting', 0, 2], ['Under 8 kt', 2, 8], ['8 to 15 kt', 8, 15], ['15 to 25 kt', 15, 25], ['Over 25 kt', 25, 1e9]];
+export const STOPPED_KN = 2;
+export const COURSE_TOLERANCE = 10;      // degrees past a compass sector's edge that still earn the sector
+export const SPEED_TOLERANCE = 1;        // knots past a band's edge
+
+const RAD = Math.PI / 180;
+
+export const tracksLive = world => !!world?.meta?.moving_targets;
+// A requirement the analyst has to locate and track: its subject is under way and the switch is on.
+export const isMoving = (world, pir) => tracksLive(world) && !!pir?.moving && !!pir.track && !!pir.reports?.length;
+
+// A date-time group that also reads before the watch opens: a first report describes an earlier time (D0 2140Z).
+export function dtgOf(t) {
+  const s = Math.floor(t), r = ((s % 86400) + 86400) % 86400;
+  return 'D' + (1 + Math.floor(s / 86400)) + ' ' + String(Math.floor(r / 3600)).padStart(2, '0') + String(Math.floor(r / 60) % 60).padStart(2, '0') + 'Z';
+}
+
+// ---------------------------------------------------------------- the truth (hidden until the outbrief)
+// Position, course and speed on a track at time t; course and speed are those of the leg under way.
+export function trackState(track, t) {
+  let i = 0;
+  for (let k = 0; k < track.length - 1; k++) if (track[k].t <= t) i = k;
+  const a = track[i], b = track[i + 1], d = km(a, b), at = positionAt(track, t);
+  return {lat: at.lat, lon: at.lon, course: d > 1e-6 ? bearing(a, b) : 0, kn: d / ((b.t - a.t) / 3600) / KNOT_KMH};
+}
+// Where a requirement's subject truly is. For a fixed site, or with the switch off, that is the site.
+export function truthAt(world, pir, t) {
+  return isMoving(world, pir) ? trackState(pir.track, t) : {lat: pir.lat, lon: pir.lon, course: 0, kn: 0};
+}
+
+// ---------------------------------------------------------------- the analyst's estimate
+export function deadReckon(datum, course, kn, t) {
+  return destination(datum, course, kn * KNOT_KMH * Math.max(0, t - datum.at) / 3600);
+}
+// The fixes that stand at a moment: for each exposure the latest mark made by then, unless it was withdrawn;
+// in order of the exposures' times.
+export function fixesAt(fixes, asOf) {
+  const latest = new Map();
+  for (const f of [...fixes].sort((a, b) => a.t - b.t)) if (f.t <= asOf) latest.set(f.shot, f);
+  return [...latest.values()].filter(f => !f.clear).sort((a, b) => a.at - b.at || a.t - b.t);
+}
+// The two fixes that give a course and speed: the newest, and the latest before it that is at least
+// MIN_BASELINE and at most MAX_BASELINE older.
+export function fixPair(fixes) {
+  if (fixes.length < 2) return null;
+  const last = fixes.at(-1);
+  for (const f of fixes.slice(0, -1).reverse()) if (last.at - f.at >= MIN_BASELINE && last.at - f.at <= MAX_BASELINE) return [f, last];
+  return null;
+}
+export function madeGood(a, b) {
+  const d = km(a, b);
+  return {course: d > 1e-6 ? bearing(a, b) : 0, kn: d / ((b.at - a.at) / 3600) / KNOT_KMH};
+}
+// Where the analyst's information puts the subject at time t, knowing what was known at `asOf`: dead
+// reckoning from the newer of the last report received and the last fix made, on the course and speed last
+// reported or, once two fixes stand, the course and speed made good between them. `radiusKm` is how far out
+// it could be: the datum's own error, growing with the time since it at the rate the error in course and
+// speed allows. `farthestKm` is the circle about the datum that the class's top speed cannot have left.
+export function estimate(reports, fixes, motion, t, asOf = t) {
+  const known = reports.filter(r => r.received <= asOf), report = known.at(-1) || reports[0];
+  const held = fixesAt(fixes, asOf), newest = held.at(-1);
+  const datum = newest && newest.at >= report.t ? {kind: 'fix', id: newest.id, at: newest.at, lat: newest.lat, lon: newest.lon}
+    : {kind: 'report', id: report.id, at: report.t, lat: report.lat, lon: report.lon};
+  const pair = fixPair(held), own = pair && datum.at - pair[1].at <= CMG_STALE;
+  const way = own ? madeGood(...pair) : {course: report.course, kn: report.kn}, acc = own ? CMG_ACCURACY : motion.accuracy;
+  const hours = Math.max(0, t - datum.at) / 3600, start = datum.kind === 'report' ? motion.accuracy.km : FIX_KM;
+  const growth = Math.hypot(way.kn * Math.sin(acc.deg * RAD), acc.kn) * KNOT_KMH, farthest = start + motion.top_kn * KNOT_KMH * hours;
+  const at = deadReckon(datum, way.course, way.kn, t);
+  return {lat: at.lat, lon: at.lon, course: way.course, kn: way.kn, by: own ? 'fixes' : 'report', datum, report,
+    radiusKm: Math.min(start + growth * hours, farthest), farthestKm: farthest, age: Math.max(0, t - datum.at)};
+}
+// The estimate of one requirement through the watch, as the rules use it: at each moment, what was known at
+// that moment. A fix marked later never moves where the sensor was pointed earlier.
+export function aimer(pir, fixes) {
+  const mine = fixes.filter(f => f.pir === pir.id), memo = new Map();
+  return (t, asOf = t) => {
+    const key = t === asOf ? t : t + '|' + asOf;
+    let e = memo.get(key);
+    if (!e) { if (memo.size > 6000) memo.clear(); memo.set(key, e = estimate(pir.reports, mine, pir.motion, t, asOf)); }
+    return e;
+  };
+}
+// The point the analyst's actions against a target are addressed to at time t: the estimate of a moving
+// requirement (simulate attaches `aim` to it), and otherwise the place itself.
+export const aimPoint = (target, t) => target.aim ? target.aim(t) : target;
+
+// ---------------------------------------------------------------- the worksheet's course and speed
+// The compass points that earn the course line for a true course: the sector it lies in and, within the
+// tolerance of a sector's edge, its neighbour. A hull with no way on has no course.
+export function courseAnswers(course, kn) {
+  if (kn < STOPPED_KN) return [NO_COURSE];
+  const out = [];
+  COMPASS.forEach((name, i) => { const off = Math.abs(((course - i * 45 + 180) % 360 + 360) % 360 - 180); if (off <= 22.5 + COURSE_TOLERANCE) out.push([off, name]); });
+  return out.sort((a, b) => a[0] - b[0]).map(x => x[1]);
+}
+export function speedAnswers(kn) {
+  const out = [];
+  for (const [name, lo, hi] of SPEEDS) {
+    // the edge between drifting and making way is drawn finer than the rest
+    const below = lo === STOPPED_KN ? .5 : SPEED_TOLERANCE, above = hi === STOPPED_KN ? .5 : SPEED_TOLERANCE;
+    if (kn >= lo - below && kn < hi + above) out.push([kn >= lo && kn < hi ? 0 : 1, name]);
+  }
+  return out.sort((a, b) => a[0] - b[0]).map(x => x[1]);
+}
+const RANK = {none: 0, detect: 1, identify: 2, classify: 3, target: 4};
+// What one exposure of a moving requirement, with the fixes the analyst held when the worksheet was recorded,
+// can honestly say of the subject's course and speed. Null for a fixed site or with the switch off.
+//   from the picture   an image that identifies shows the hulls' heading; an optical or infrared one also
+//                      shows the wake, whose transverse waves lie 2 pi V^2 / g apart, so the speed. A radar
+//                      image shows the hull and not a wake that can be measured.
+//   from two fixes     any two of the analyst's fixes that are on the subject, their exposures twenty minutes
+//                      to three hours apart and this exposure no more than three hours outside them: the
+//                      course and speed made good between them.
+// `accept` lists the answers that earn each line; an empty list means the line is not determinable.
+export function motionKey(world, fixes, pir, shot, support, asOf = Infinity) {
+  if (!isMoving(world, pir) || !shot) return null;
+  const now = trackState(pir.track, shot.t), radar = shot.mode === 'SAR' || shot.mode === 'ISAR';
+  const image = !!support && !support.deceived && RANK[support.level] >= RANK.identify;
+  const sound = fixesAt(fixes.filter(f => f.pir === pir.id), asOf).filter(f => km(f, positionAt(pir.track, f.at)) <= FIX_TRUE_KM), made = [];
+  for (let i = 0; i < sound.length; i++) for (let j = i + 1; j < sound.length; j++) {
+    const a = sound[i], b = sound[j], gap = b.at - a.at;
+    if (gap < MIN_BASELINE || gap > MAX_BASELINE || shot.t < a.at - FIX_NEAR || shot.t > b.at + FIX_NEAR) continue;
+    // nearest to the exposure first: that pair's answer is the one a perfect reader gives
+    made.push({...madeGood({...positionAt(pir.track, a.at), at: a.at}, {...positionAt(pir.track, b.at), at: b.at}), fixes: [a.id, b.id],
+      off: Math.max(0, a.at - shot.t, shot.t - b.at) + gap / 1e6});
+  }
+  made.sort((x, y) => x.off - y.off);
+  const all = lists => [...new Set(lists.flat())];
+  return {course: now.course, kn: now.kn, made, image: {course: image, speed: image && !radar},
+    accept: {course: all([image ? courseAnswers(now.course, now.kn) : [], ...made.map(m => courseAnswers(m.course, m.kn))]),
+      speed: all([image && !radar ? speedAnswers(now.kn) : [], ...made.map(m => speedAnswers(m.kn))])}};
+}
+
+// ---------------------------------------------------------------- the search
+// How far from its cue each kind of sensor can be made to look for a subject that is not where it was
+// expected: the widest field it shows and how far the operator may steer it, in kilometres. The optical
+// satellites' and the turrets' figures are the console's own (sensor-aim.js). The radars are wide-area
+// sensors and are given a search field to match: a radar satellite's wide swath, the Triton's maritime
+// surveillance radar, the Global Hawk's and the RQ-180's imaging radars.
+export const SEARCH = {
+  satellite: {field: 40, steer: 30},
+  radarSatellite: {field: 100, steer: 50},
+  turret: {field: 12, steer: 12},
+  maritimeRadar: {field: 200, steer: 150},      // AN/ZPY-3, stand-off
+  standoffRadar: {field: 100, steer: 100},      // MP-RTIP, stand-off
+  radar: {field: 60, steer: 60},                // an imaging radar on a close orbit
+};
+export function searchKind(asset, profileName) {
+  if (asset.kind === 'satellite') return asset.sensor === 'EO' ? 'satellite' : 'radarSatellite';
+  const profile = asset.profiles?.[profileName] || {};
+  if (profile.mode === 'ISAR') return 'maritimeRadar';
+  if (profile.mode === 'SAR') return profileName === 'standoff' ? 'standoffRadar' : 'radar';
+  return 'turret';
+}
+// The radius about the cue inside which a competent operator finds a subject on one look: the steering
+// limit and a quarter of the widest field beyond it (the frame is as tall as it is wide only at its centre).
+export function searchReachKm(asset, profileName) {
+  const s = SEARCH[searchKind(asset, profileName)];
+  return s.steer + s.field / 4;
+}
+
+// ---------------------------------------------------------------- the outbrief
+// A moving requirement's truth beside what the analyst held, for the outbrief: the track hour by hour, each
+// report against where the subject was and what it was doing, each fix against where the subject was, and
+// what each exposure would have shown of course and speed.
+export function trackReview(world, fixes, shots, pir, t = world.duration) {
+  if (!isMoving(world, pir)) return null;
+  const from = Math.min(pir.reports[0].t, pir.issued), points = [];
+  for (let at = Math.ceil(from / 1800) * 1800; at <= t; at += 1800) points.push({t: at, ...trackState(pir.track, at)});
+  const legs = pir.track.slice(0, -1).filter((p, i) => pir.track[i + 1].t > from && p.t < t).map(p => { const s = trackState(pir.track, Math.max(p.t, from)); return {t: Math.max(p.t, from), course: s.course, kn: s.kn}; });
+  return {
+    from, to: t, points, legs,
+    reports: pir.reports.filter(r => r.received <= t).map(r => {
+      // against what the subject had really made good over the time the source held it
+      const truth = positionAt(pir.track, r.t), made = madeGood({...positionAt(pir.track, r.t - REPORT_SPAN), at: r.t - REPORT_SPAN}, {...truth, at: r.t});
+      return {...r, missKm: km(r, truth), trueCourse: made.course, trueKn: made.kn, truth: {lat: truth.lat, lon: truth.lon}};
+    }),
+    fixes: fixesAt(fixes.filter(f => f.pir === pir.id), t).map(f => { const truth = positionAt(pir.track, f.at), missKm = km(f, truth); return {...f, missKm, sound: missKm <= FIX_TRUE_KM, truth: {lat: truth.lat, lon: truth.lon}}; }),
+    marks: fixes.filter(f => f.pir === pir.id && f.t <= t).length,
+    shots: shots.filter(s => s.pir === pir.id && s.t <= t).map(s => { const truth = trackState(pir.track, s.t); return {id: s.id, t: s.t, course: truth.course, kn: truth.kn, answers: {course: courseAnswers(truth.course, truth.kn)[0], speed: speedAnswers(truth.kn)[0]}}; }),
+  };
+}
+
+// A report as the analyst reads it.
+export function reportText(report, motion) {
+  const lat = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? 'N' : 'S'}`, lon = `${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? 'E' : 'W'}`;
+  const way = report.kn < STOPPED_KN ? 'no way on' : `course ${String(report.course).padStart(3, '0')}°, ${report.kn} kt`;
+  return `Last reported at ${lat} ${lon} at ${dtgOf(report.t)}, ${way}, by ${report.source}. Good to about ${motion.accuracy.km} km, ` +
+    `${motion.accuracy.deg}° and ${motion.accuracy.kn} kt; the course and speed are that source's estimate. Not imagery.`;
+}

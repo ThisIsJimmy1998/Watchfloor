@@ -2,7 +2,31 @@
 // with it. Each observable names the level of imagery that can show it: an image that cannot
 // resolve it has one honest answer, "Not determinable from this image".
 //   truth: index of the correct option for each hidden variant of the requirement
+import {COMPASS, NO_COURSE, SPEEDS} from './tracks.js';
+
 export const UNDETERMINED = 'Not determinable from this image';
+
+// A requirement whose subject is under way also asks its course and speed, read from the picture or made
+// good between two of the analyst's fixes. These two lines are added to that requirement's worksheet; the
+// answers that earn them come from the subject's true track (motionKey in tracks.js), not from a variant.
+export const MOTION = {
+  observables: [
+    {id: 'course', level: 'identify', prompt: 'Course', options: [...COMPASS, NO_COURSE]},
+    {id: 'speed', level: 'identify', prompt: 'Speed', options: SPEEDS.map(s => s[0])},
+  ],
+  keys: [
+    ['Course from one image', 'Lay the measuring tool along a hull from stern to bow and read its bearing; the wake trails astern. A formation steers one course.'],
+    ['Speed from one image', 'Behind a hull under way the transverse waves of the wake lie one wavelength apart: 2πV²/g, about 11 m at 8 kt, 38 m at 15 kt, ' +
+      '106 m at 25 kt. Measure crest to crest along the track. No wake at all: stopped or drifting. Optical and infrared only: a radar image shows the hull, not a wake that can be measured.'],
+    ['Course and speed made good', 'Two fixes on the subject from exposures twenty minutes to three hours apart: the bearing and the distance between them over the time between them.'],
+  ],
+};
+// The worksheet for one requirement: its own lines and recognition keys and, when its subject is under way
+// (`moving`), the course and speed lines with theirs.
+export function worksheetFor(pir, moving = false) {
+  const spec = TARGETS[pir.key];
+  return moving ? {...spec, observables: [...spec.observables, ...MOTION.observables], keys: [...spec.keys, ...MOTION.keys]} : spec;
+}
 
 export const TARGETS = {
   AMPHIB: {
@@ -195,21 +219,29 @@ const RANK = {none: 0, detect: 1, identify: 2, classify: 3, target: 4};
 // The honest answers for one image: each observable's truth where the image can show it,
 // and "not determinable" where it cannot. Radar shows size, outline and layout, never markings,
 // so it stops at identify; an image deceived by camouflage shows nothing that can be relied on.
-export function answerKey(pir, support) {
+//   motion: for an exposure of a subject under way, what it and the analyst's fixes can say of course and
+//           speed (motionKey); the two lines are keyed from it. Absent for a fixed site: nothing is added.
+export function answerKey(pir, support, motion = null) {
   const spec = TARGETS[pir.key];
-  return spec.observables.map(o => {
+  const rows = spec.observables.map(o => {
     const can = !support.deceived && RANK[support.level] >= RANK[o.level];
     return {id: o.id, prompt: o.prompt, determinable: can, answer: can ? o.options[o.truth[pir.variant]] : UNDETERMINED};
   });
+  if (motion) for (const o of MOTION.observables) {
+    // a course near a sector's edge, or one read from the hull while another was made good between fixes, has more than one honest answer
+    const accept = motion.accept[o.id];
+    rows.push({id: o.id, prompt: o.prompt, determinable: accept.length > 0, answer: accept[0] || UNDETERMINED, accept: accept.length ? accept : [UNDETERMINED]});
+  }
+  return rows;
 }
 
 // Score an analyst's worksheet against the image's answer key: full credit for the right answer,
 // half for holding back when the image could have shown it, none for a guess the image cannot support.
-export function gradeFinding(pir, support, finding) {
-  const key = answerKey(pir, support), answers = new Map((finding?.answers || []).map(a => [a.id, a.answer]));
+export function gradeFinding(pir, support, finding, motion = null) {
+  const key = answerKey(pir, support, motion), answers = new Map((finding?.answers || []).map(a => [a.id, a.answer]));
   const rows = key.map(k => {
     const given = answers.get(k.id) ?? null;
-    const credit = given === k.answer ? 1 : k.determinable && given === UNDETERMINED ? .5 : 0;
+    const credit = (k.accept ? k.accept.includes(given) : given === k.answer) ? 1 : k.determinable && given === UNDETERMINED ? .5 : 0;
     return {...k, given, credit};
   });
   return {rows, rate: rows.length ? rows.reduce((s, r) => s + r.credit, 0) / rows.length : 0};

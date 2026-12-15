@@ -1,11 +1,13 @@
 // Fixed places on the operations map: the targets of open requirements, OPFOR air defences and
 // counter-space sites with their reach, the cell's bases and its reporting stations. Each is a
-// marker with a label; a site with reach gets a ring on the globe.
+// marker with a label; a site with reach gets a ring on the globe. A requirement whose subject is under way
+// is drawn where the analyst's estimate puts it, with the area it could be out by, the dead-reckoned
+// track from its datum (`path`), the last report and the analyst's own fixes.
 import * as THREE from 'three';
 import {destination} from './geo.js';
 
-const TONES = {target: 0xf1d2a0, sam: 0xff6b55, patrol: 0xff9a55, laser: 0x9dff7a, jammer: 0xc79bff, base: 0x75dcff, comms: 0x8fb7c9};
-const GLYPH = {target: '◎', sam: '▲', patrol: '✈', laser: '✦', jammer: '≋', base: '⌂', comms: '⇄'};
+const TONES = {target: 0xf1d2a0, sam: 0xff6b55, patrol: 0xff9a55, laser: 0x9dff7a, jammer: 0xc79bff, base: 0x75dcff, comms: 0x8fb7c9, report: 0xf1d2a0, fix: 0xfff3d6};
+const GLYPH = {target: '◎', sam: '▲', patrol: '✈', laser: '✦', jammer: '≋', base: '⌂', comms: '⇄', report: '△', fix: '✕'};
 
 export function createSites(scene, labelLayer, geodeticPosition, onSite) {
   const group = new THREE.Group();
@@ -30,12 +32,19 @@ export function createSites(scene, labelLayer, geodeticPosition, onSite) {
       ring.frustumCulled = false;
       group.add(ring);
     }
-    return {el, ring, anchor: geodeticPosition(site.lat, site.lon, 2), key: signature(site)};
+    let path = null;
+    if (site.path?.length > 1) {
+      path = new THREE.Line(new THREE.BufferGeometry().setFromPoints(site.path.map(p => geodeticPosition(p.lat, p.lon, 3))),
+        new THREE.LineDashedMaterial({color: TONES[site.kind], transparent: true, opacity: .8, dashSize: .12, gapSize: .08, depthWrite: false}));
+      path.computeLineDistances(); path.frustumCulled = false;
+      group.add(path);
+    }
+    return {el, ring, path, anchor: geodeticPosition(site.lat, site.lon, 2), key: signature(site)};
   }
-  const signature = s => [s.kind, s.lat, s.lon, s.ringKm || 0, !!s.dashed].join();
+  const signature = s => [s.kind, s.lat, s.lon, s.ringKm || 0, !!s.dashed, ...(s.path || []).flatMap(p => [p.lat.toFixed(3), p.lon.toFixed(3)])].join();
   function drop(entry) {
     entry.el.remove();
-    if (entry.ring) { group.remove(entry.ring); entry.ring.geometry.dispose(); entry.ring.material.dispose(); }
+    for (const line of [entry.ring, entry.path]) if (line) { group.remove(line); line.geometry.dispose(); line.material.dispose(); }
   }
   return function draw(sites = [], {project, visibleFromCamera, width, height, hidden, occupied = [], labels = true}) {
     const wanted = new Map(sites.map(s => [s.id, s]));

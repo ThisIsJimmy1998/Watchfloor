@@ -1,4 +1,4 @@
-// The five shore scenes: the Fiery Cross airfield and radar site, and the three at Yulin Naval Base.
+// The five shore scenes: the three at Yulin Naval Base here, and with them the two on Fiery Cross Reef, whose own tests are in fiery-cross.test.js.
 // What is checked is what the worksheet asks about and what the fixed works must not disturb.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -49,39 +49,6 @@ test('a scene is a pure function of its key, variant and camouflage', () => {
     assert.deepEqual(a.evidence, b.evidence);
     assert.deepEqual(ships(a).map(s => [s.userData.kind, s.position.x, s.position.z]), ships(b).map(s => [s.userData.kind, s.position.x, s.position.z]));
   }
-});
-
-test('FIGHTERS: the airfield is the same in every variant, and nothing of it stands among the aircraft', () => {
-  const scenes = VARIANTS.map(v => build('FIGHTERS', v)), [first] = scenes;
-  for (const s of scenes) {
-    assert.ok(sameArray(solid(s).geometry.attributes.position.array, solid(first).geometry.attributes.position.array));
-    assert.deepEqual(s.evidence, [{x: 0, z: -40, r: 230}]);
-    // The site's origin is the fill's surface; the pavement is 0.3 m above it. Paint and joints lie flat; anything taller would be an object on the apron.
-    assert.ok(extent(solid(s), v => v.y > .5 && Math.abs(v.x) < 296 && v.z > -160 && v.z < 36).isEmpty());
-  }
-  const stripes = extent(solid(first), v => Math.abs(v.y - .36) < .005 && Math.abs(Math.abs(v.z - 165) - 28.5) < .6);
-  assert.ok(Math.abs(stripes.max.x - stripes.min.x - 3000) < 30, 'a runway of about 3,000 m');
-  assert.ok(stripes.max.x < 600 && stripes.max.x > 300, 'its eastern threshold is in the picture');
-  assert.ok(extent(solid(first)).max.y > 30, 'a control tower tall enough to throw a shadow');
-});
-
-test('RADARS: two new pads whatever stands on them; revetted except where the work is benign; trenches only to the radars', () => {
-  assert.deepEqual(TARGETS.RADARS.observables[1].truth, {true: 0, benign: 1, different: 0});
-  const size = {};
-  for (const variant of VARIANTS) for (const ccd of [false, true]) {
-    const scene = build('RADARS', variant, ccd), pads = named(scene.group, 'pad');
-    assert.equal(pads.length, 2);
-    assert.deepEqual(pads.map(p => [p.position.x, p.position.z]), [[-150, -120], [130, -110]]);
-    assert.deepEqual(scene.evidence, [{x: -150, z: -120, r: 55}, {x: 130, z: -110, r: 55}]);
-    for (const pad of pads) assert.equal(extent(pad).max.y > 4, variant !== 'benign', 'berms only where the worksheet says revetted');
-    assert.equal(named(scene.group, 'dome').length, variant === 'benign' && !ccd ? 1 : 0);
-    assert.equal(named(scene.group, 'plant').length, variant === 'benign' && !ccd ? 1 : 0);
-    size[variant + ccd] = solid(scene).geometry.attributes.position.count;
-    // nothing round like a tank or a radome in the fixed scenery of the spit: those are the benign answer
-    assert.ok(extent(solid(scene), v => v.y > 6 && v.z < 90).isEmpty(), 'nothing tall on the spit but what the variant puts on the pads');
-  }
-  assert.ok(size.truefalse > size.benignfalse, 'cable trenches and the generator hut are drawn for the radars');
-  for (const other of ['truetrue', 'benigntrue', 'differentfalse', 'differenttrue']) assert.equal(size[other], size.benignfalse, 'and for nothing else, nor under camouflage');
 });
 
 test('AMPHIB: four hulls of the variant\'s kinds lie 9 m off the quay at its four berths, and the hardstand is left clear for the activity', () => {
