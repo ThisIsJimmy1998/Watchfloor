@@ -508,34 +508,57 @@ function generator(ctx,x,z){
 }
 
 // ---- The battery: where everything stands, the ground works, and the clock.
+// An emplaced site on a gravel hardstand: the engagement radar in the middle
+// of a loop track, a launcher on its own pad at each quarter behind an
+// earth-filled wall, the support vehicles by the gate, and a fence all round.
 export function samBattery(ctx){
-  const {strip,group,batch,finish,surface}=ctx;
-  const stand=Math.PI;        // noses to the land, canisters on the seaward side
-  const east=Math.PI/2, west=-Math.PI/2;
-  const sites=[[-1.6,.95],[1.6,.95],[-2.3,-1.25],[2.3,-1.25]];
+  const {strip,group,batch,finish,surface,shore}=ctx;
+  const east=Math.PI/2, west=-Math.PI/2, land=Math.PI;
+  const gravel=0x9a917b, pad=0x8f8c80, cable=0x1d2326;
+  const sites=[[-1.45,1.25,land],[1.45,1.25,land],[-2.05,-1,east],[2.05,-1,west]];
+  const hub=[0,-.15], gateway=-.2, north=-3.4;
+  ctx.spread(surface.gravel,gravel,ctx.plot(-3.74,north-.05,3.74,2.7,.8,.005),.25);
+  // Wheel paths: round the radar, out to each pad, and in from the gate.
+  const loop=Array.from({length:28},(_,i)=>[hub[0]+1.5*Math.cos(tau*i/28),hub[1]+1.02*Math.sin(tau*i/28)]);
+  const ruts=(path,width=.42)=>ctx.ribbon(surface.ruts,gravel,path,width,apron-.0055);
+  ctx.ribbon(surface.ruts,gravel,loop,.42,apron-.0055,{closed:true});
+  ruts(ctx.sweep([[gateway,north],[gateway+.05,-2.3],[hub[0],hub[1]-1.02]]));
+  ctx.track(ctx.sweep([[gateway-.4,shore.road(gateway-.4)+.55],[gateway-.1,north-1],[gateway,north+.1]]),.52);
   const pack=launchPack(batch,finish);
-  const packs=sites.map(([x,z])=>{
-    const pivot=launcher(ctx,x,z,stand,pack);
-    // Barrier walls shield each launcher from its neighbours.
-    const out=Math.sign(x)*.5;
-    barrier(ctx,x+out,z-.8,x+out,z+.95);
-    return pivot;
+  const packs=sites.map(([x,z,yaw])=>{
+    const along=[Math.sin(yaw),Math.cos(yaw)], across=[Math.cos(yaw),-Math.sin(yaw)];
+    const at=(a,l)=>[x+along[0]*a+across[0]*l,z+along[1]*a+across[1]*l];
+    const angle=Math.atan2((z-hub[1])/1.02,(x-hub[0])/1.5);
+    ruts([[hub[0]+1.5*Math.cos(angle),hub[1]+1.02*Math.sin(angle)],at(.3,0)],.4);
+    const [px,pz]=at(-.1,0), sideways=Math.abs(along[0])>.5;
+    strip(pad,px,apron-.003,pz,sideways ? 2.1 : .84,sideways ? .84 : 2.1,surface.concrete);
+    ctx.ribbon(surface.marking,cable,[hub,at(.2,.16)],.02,apron+.006);
+    // Barrier walls on three sides shield each launcher from its neighbours.
+    barrier(ctx,...at(-1.26,-.52),...at(.42,-.52));
+    barrier(ctx,...at(-1.26,.52),...at(.42,.52));
+    barrier(ctx,...at(-1.3,-.36),...at(-1.3,.36));
+    return launcher(ctx,x,z,yaw,pack);
   });
-  // Engagement radar in the middle of the hardstand, its cab to the east.
-  // The acquisition radar stands between the forward launchers.
-  const head=radarVehicle(ctx,0,-.75,east);
-  const search=searchVehicle(ctx,.1,1.1,west);
-  commandPost(ctx,.45,-2.3,east);
-  generator(ctx,-1.35,-2.3);
-  // Cables tie the battery together.
-  const cable=0x1d2326;
-  strip(cable,-.45,apron+.006,-2.3,1.5,.02,surface.marking);
-  strip(cable,.2,apron+.006,-1.5,.02,1.2,surface.marking);
-  strip(cable,0,apron+.006,-.2,4.4,.02,surface.marking);
-  for(const [x,z] of sites)strip(cable,x,apron+.006,(z-.2)/2,.02,Math.abs(z+.2)+.02,surface.marking);
-  yardLamp(ctx,-3.05,-2.9,1);
-  yardLamp(ctx,3.05,-2.9,1);
-  ctx.pennant(2.78,1.93,1.12,.5);
+  // Engagement radar in the middle of the loop, its cab to the east. The
+  // acquisition radar stands between the forward launchers.
+  strip(pad,.4,apron-.003,hub[1],2.1,.84,surface.concrete);
+  strip(pad,0,apron-.003,1.55,1.8,.76,surface.concrete);
+  const head=radarVehicle(ctx,.4,hub[1],east);
+  const search=searchVehicle(ctx,0,1.55,west);
+  // Support area inside the gate: command post, generator, and their cables.
+  strip(pad,1.05,apron-.003,-2.45,1.8,.76,surface.concrete);
+  commandPost(ctx,1.05,-2.45,east);
+  generator(ctx,-1.2,-2.45);
+  ctx.ribbon(surface.marking,cable,ctx.sweep([[-1.2,-2.25],[-.85,-1.3],[-.2,hub[1]-.2]],.2),.02,apron+.006);
+  ctx.ribbon(surface.marking,cable,ctx.sweep([[.5,-2.22],[.35,-1.3],[.2,hub[1]-.2]],.2),.02,apron+.006);
+  ctx.ribbon(surface.marking,cable,[[0,hub[1]+.2],[0,1.35]],.02,apron+.006);
+  const left=-3.76, right=3.76, south=2.74;
+  ctx.fence([[gateway-.32,north],[left,north],[left,south],[right,south],[right,north],[gateway+.32,north]]);
+  ctx.gate([gateway-.32,north],[gateway+.32,north],[0,1]);
+  ctx.sentry(gateway-.74,north+.3);
+  yardLamp(ctx,gateway-1.3,north+.1,1);
+  yardLamp(ctx,2.9,north+.15,1);
+  ctx.pennant(1.9,-3.05,1.12,.5);
 
   // One launcher at the front and one at the rear run the emplacement
   // drill, half a cycle apart. The others stay erected.
@@ -550,7 +573,7 @@ export function samBattery(ctx){
     head.rotation.y=east+.2+.8*Math.sin(t*.21);
     search.rotation.y=west+t*.63;
   };
-  return new THREE.Box3(vector([-2.86,apron,-2.62]),vector([2.86,1.42,2.12]));
+  return new THREE.Box3(vector([-3.22,apron,-2.8]),vector([3.22,1.42,2.45]));
 }
 
 // Upper half of a sphere about the origin, opening downwards, in flat
@@ -911,9 +934,22 @@ function fuelTank({box,rod,shade},x,z){
 }
 
 // ---- The site: where everything stands, the ground works, and the clock.
+// A fenced compound behind a seawall. The drive from the coast road enters
+// by a gate at the north-west corner and ends in a parking bay. The
+// building and the tracking pier share a jointed concrete apron. The
+// cooling plant, generator and fuel stand on gravel in the yard behind.
 export function laserSite(ctx){
-  const {rod,strip,surface}=ctx;
+  const {rod,strip,surface,shore}=ctx;
   const bx=-.6, bz=-.9;
+  const drive=-2.9, north=-3.4;
+  for(let i=-3;i<3;i++)for(let j=2;j<5;j++)
+    strip(new THREE.Color(0x908d84).multiplyScalar(.965+.07*ctx.rand()),(i+.5)*.85,apron-.002,2.5-(j+.5)*.8125,.85,.8125,surface.slab);
+  ctx.spread(surface.gravel,0x8d897c,ctx.plot(-2.62,-3.22,2.75,-1.5,.3,.004),.2);
+  ctx.track([[drive,shore.road(drive)+.55],[drive,north-.8],[drive,north],[drive,-1.6],[drive,-.2],[drive,1.05]],.62,true);
+  const left=-3.36, right=3.3, south=2.32;
+  ctx.fence([[drive+.34,north],[right,north],[right,south],[left,south],[left,north],[drive-.34,north]]);
+  ctx.gate([drive-.34,north],[drive+.34,north],[0,1]);
+  ctx.sentry(drive+.75,north+.3);
   const {centre,radius,depth}=operationsBuilding(ctx,bx,bz);
   const main=beamDirector(ctx,centre,radius,true);
   // Tracking telescope in a small dome on its own pier, clear of the building.
@@ -931,9 +967,9 @@ export function laserSite(ctx){
   // Hatched keep-clear apron in front of the building, a site van, mast lights.
   for(let i=0;i<9;i++)strip(0xd5b24a,bx-.96+i*.24,apron+.006,.15,.1,.5,surface.marking);
   for(const z of [-.12,.42])strip(0xd5b24a,bx,apron+.006,z,2.06,.03,surface.marking);
-  yardVehicle(ctx,'van',-2.5,.75);
-  yardLamp(ctx,2.75,-2.9,1);
-  yardLamp(ctx,-2.9,-2.9,1);
+  yardVehicle(ctx,'van',drive,.5);
+  yardLamp(ctx,drive+.62,north-.1,1);
+  yardLamp(ctx,2.95,north+.12,1);
   ctx.pennant(2.62,1.9,1.1,.5);
 
   // The domes slew together as they would to follow a pass. The beam is

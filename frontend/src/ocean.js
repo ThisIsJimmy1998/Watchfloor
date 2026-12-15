@@ -201,14 +201,6 @@ void main(){
   point=vec3(p.x,w.x,p.y);
   gl_Position=projectionMatrix*modelViewMatrix*vec4(point,1.);
 }`;
-// Waterline footprints in the same local XZ coordinates as coast() and
-// portDistrict(). The two freight berths belong to the repair yard only.
-const quays = [
-  new THREE.Vector4(-3.4,-4,3.4,2.5),
-  new THREE.Vector4(-20,-21,20,-4),
-  new THREE.Vector4(-13.8,-4,-4.89,1.67),
-  new THREE.Vector4(6.18,-4,17.64,3.46)
-];
 const waterFragment = atmosphere + `
 uniform vec3 eye;
 uniform float underway;
@@ -217,8 +209,12 @@ uniform vec2 sprayOffset, ridgeOffset, rippleOffset;
   uniform float vessel, variation;
   uniform bool highBackdrop;
   uniform vec2 drift;
-  uniform int pierCount;
-  uniform vec4 quays[4];
+  // A shore scene charts its own bed in local XZ: see shoreline() in
+  // shore-scene.js. Red is the height of the ground, green the distance to
+  // the nearest wall face, and blue is 0 at a wall and 1 on open shore.
+  uniform float shoreline;
+  uniform sampler2D coastMap;
+  uniform vec4 coastBox;
   // Perspective on two flat layers below the subject. Projecting the view
   // ray keeps both layers steady as the close-water mesh ripples underneath.
   vec3 flightBackdrop(vec3 sea, vec3 view) {
@@ -247,14 +243,6 @@ uniform vec2 sprayOffset, ridgeOffset, rippleOffset;
     vec3 wisp=mix(vec3(.045,.07,.11),vec3(.48,.59,.68),daylight);
     wisp+=directColor()*(.11+.23*thread)*daylight;
     return mix(below,wisp,veil*.38);
-  }
-  // The nearest point on each slab follows the corners without extending
-  // a line of foam into open water. A second close wall darkens recesses.
-  void wall(vec2 p, vec4 rect, inout vec2 nearest, inout float shade){
-    vec2 delta=p-clamp(p,rect.xy,rect.zw);
-    float d2=dot(delta,delta);
-    if(d2<dot(nearest,nearest))nearest=delta;
-    shade*=1.-.48*(1.-smoothstep(.0,.28,d2));
   }
 #endif
 varying vec3 point;
@@ -394,35 +382,50 @@ void main(){
     water*=.3+.7*smoothstep(.38,1.12,keel);
   }
   #ifdef PHOTO_SEA
-    if(pierCount>0 && abs(p.x)<22. && p.y<5.5 && p.y> -23.) {
-      vec2 nearest=vec2(3.);
-      float shade=1.;
-      wall(p,quays[0],nearest,shade);
-      wall(p,quays[1],nearest,shade);
-      if(pierCount==4){
-        wall(p,quays[2],nearest,shade);
-        wall(p,quays[3],nearest,shade);
+    vec2 chart=(p-coastBox.xy)/(coastBox.zw-coastBox.xy);
+    if(shoreline>.5 && chart.x>0. && chart.x<1. && chart.y>0. && chart.y<1.) {
+      vec4 coast=texture2D(coastMap,chart);
+      float depth=point.y+chop-(coast.r*1.28-1.);
+      float broken=.48*rolling+.32*spray+.20*swell.y;
+      float cluster=smoothstep(.32,.69,.65*bubbles+.35*spray+.1*(height-.5));
+      if(coast.b>.01 && depth<.6){
+        // Over a shelving bed the sand shows through, paler as it shoals.
+        float shoal=1.-smoothstep(.0,.5,depth+.05*(broken-.5));
+        vec3 bed=mix(vec3(.02,.115,.125),vec3(.31,.32,.24),shoal*shoal*shoal);
+        bed*=mix(.1,1.,day())*(.84+.3*broken);
+        water=mix(water,bed,coast.b*shoal*(.5+.38*shoal));
+        // Swash at the water's edge, then one or two lines of surf that
+        // run in over the shallows.
+        float lip=.016+.026*(broken-.5);
+        float washLine=1.-smoothstep(.004,.034,abs(depth-lip));
+        float scum=1.-smoothstep(.0,.1,depth);
+        float roller=smoothstep(.72,.97,sin(depth*34.+t*1.3+5.*rolling+2.*swell.x));
+        roller*=smoothstep(.03,.07,depth)*(1.-smoothstep(.16,.34,depth));
+        foam+=coast.b*cluster*(.8*washLine+.42*scum+.5*roller);
       }
-      float gap=length(nearest);
-      if(gap<1.65){
+      float gap=coast.g*1.65;
+      if(gap<1.6){
         // Project the reflected ray onto the coping. Let wavelets break
         // up the vertical bands of wet stone and rust below the apron.
-        vec2 outward=nearest/max(.0001,gap);
+        vec2 texel=.2/(coastBox.zw-coastBox.xy);
+        vec2 outward=vec2(
+          texture2D(coastMap,chart+vec2(texel.x,0.)).g-texture2D(coastMap,chart-vec2(texel.x,0.)).g,
+          texture2D(coastMap,chart+vec2(0.,texel.y)).g-texture2D(coastMap,chart-vec2(0.,texel.y)).g);
+        outward/=max(.0001,length(outward));
+        float walled=1.-coast.b;
         float toward=-dot(reflected.xz,outward);
         float run=max(.0,toward)*.26/max(.18,reflected.y);
-        float broken=.48*rolling+.32*spray+.20*swell.y;
         float reach=.09+run*(.45+broken);
         float reflection=(1.-smoothstep(.0,reach,gap))*smoothstep(-.22,.4,toward);
         vec3 wet=mix(vec3(.025,.041,.046),vec3(.28,.23,.155),broken*broken);
         wet*=mix(.12,1.,day());
-        water=mix(water,wet,(.42+.36*broken)*reflection);
-        water*=shade*(.71+.29*smoothstep(.015,.17,gap));
+        water=mix(water,wet,walled*(.42+.36*broken)*reflection);
+        water*=mix(1.,.71+.29*smoothstep(.015,.17,gap),walled);
         // Broken bands of wash on crests, with sparse bubbles in the troughs.
         float lip=.024+.096*height+.044*(broken-.5);
         float washLine=1.-smoothstep(.012,.072,abs(gap-lip));
         float scum=1.-smoothstep(.018,.205,gap);
-        float cluster=smoothstep(.32,.69,.65*bubbles+.35*spray+.1*(height-.5));
-        foam+=cluster*(.69*washLine+.31*scum);
+        foam+=walled*cluster*(.69*washLine+.31*scum);
       }
     }
   #endif
@@ -451,7 +454,8 @@ export function createOcean(scene, {aerial=false, shadow}={}) {
     climate: {value: 0}, sun: {value: new THREE.Vector3()}, eye: {value: new THREE.Vector3()} };
   if (aerial) Object.assign(uniforms, {
     highBackdrop: {value:false}, drift: {value:new THREE.Vector2()},
-    quays: {value: quays}, pierCount: {value: 0}, vessel: {value: 0}, variation: {value: 0}
+    shoreline: {value: 0}, coastMap: {value: null}, coastBox: {value: new THREE.Vector4(0,0,1,1)},
+    vessel: {value: 0}, variation: {value: 0}
   });
   const grid = new THREE.PlaneGeometry(2, 2, 192, 192).rotateX(-Math.PI / 2);
   const vertices = grid.attributes.position;
@@ -525,7 +529,13 @@ export function createOcean(scene, {aerial=false, shadow}={}) {
       // Integer texture repeats stay seamless at each wrap. Use the replay
       // clock directly so a paused picture or a retake has the same sky.
       if(track.highBackdrop) uniforms.drift.value.set(time*.32%256,time*.56%256);
-      uniforms.pierCount.value = track.shore === 'yard' ? 4 : track.shore ? 2 : 0;
+      // A shore scene hands over the chart of its own coast.
+      const coast = track.shore && track.coast;
+      uniforms.shoreline.value = coast ? 1 : 0;
+      if (coast) {
+        uniforms.coastMap.value = coast.map;
+        uniforms.coastBox.value.fromArray(coast.box);
+      }
       uniforms.vessel.value = vessel ? 1 : 0;
       uniforms.variation.value = vessel && Number.isFinite(track.variant)
         ? THREE.MathUtils.clamp(track.variant, 0, 1) - .5 : 0;

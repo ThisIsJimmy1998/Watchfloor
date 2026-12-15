@@ -179,7 +179,7 @@ test('the review direction matches the projected jet in full and cropped photogr
 
 test('shore framing excludes the ground and switches cleanly back to a moving subject', context=>{
   const studio=studioFor(context,false);
-  for(const theme of ['solar','wind','yard']){
+  for(const theme of ['solar','wind','yard','sam','laser']){
     const site={id:theme,kind:'shore',theme};
     for(const t of [0,24,48,72]){
       const {scene}=studio.render(site,t,1);
@@ -212,13 +212,21 @@ test('each hull has its own repeatable bearing and the harbour pass only runs at
   const get=asset=>{
     const {scene,camera}=studio.render(asset,987,1);
     const uniforms=scene.children.find(o=>o.material?.defines?.PHOTO_SEA).material.uniforms;
-    return {matrix:camera.matrixWorld.toArray(),piers:uniforms.pierCount.value,variant:uniforms.variation.value};
+    return {matrix:camera.matrixWorld.toArray(),charted:uniforms.shoreline.value,variant:uniforms.variation.value,
+      chart:()=>uniforms.coastMap.value,model:scene.children.find(o=>o.visible && o.userData.shoreline)};
   };
+  const same=(a,b)=>assert.deepEqual([a.matrix,a.charted,a.variant],[b.matrix,b.charted,b.variant]);
   const one={...subject('SURF'),id:'R-SURF-03'}, two={...one,id:'R-SURF-06'};
   const first=get(one), second=get(two);
   assert.notDeepEqual(first.matrix,second.matrix);
   assert.notEqual(first.variant,second.variant);
-  assert.equal(first.piers,0);
-  assert.equal(get({kind:'shore',theme:'yard',id:'workshop'}).piers,4);
-  assert.deepEqual(get(one),first);
+  assert.equal(first.charted,0);
+  // Each shore scene hands the water the chart of its own coast.
+  for(const theme of ['yard','sam']){
+    const site=get({kind:'shore',theme,id:'site-'+theme});
+    assert.equal(site.charted,1);
+    assert.equal(site.chart(),site.model.userData.shoreline.map);
+    assert.equal(site.model.name,'Shore · '+theme);
+  }
+  same(get(one),first);
 });

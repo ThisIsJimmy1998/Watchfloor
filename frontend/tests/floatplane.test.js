@@ -5,10 +5,12 @@ import {createShoreScene} from '../src/shore-scene.js';
 
 test('the solar waterfront includes a moored high wing plane clear of the subject',()=>{
   const shore=createShoreScene('solar');
-  const {position}=shore.getObjectByName('Waterfront').geometry.attributes;
+  const {position,shoreKind}=shore.getObjectByName('Waterfront').geometry.attributes;
   const plane=new Box3(), wing=new Box3(), floats=[new Box3(),new Box3()];
   const point=new Vector3();
   for(let i=0;i<position.count;i++){
+    // Painted parts only: the bed of the cove lies under the floats.
+    if(shoreKind.getX(i))continue;
     point.fromBufferAttribute(position,i);
     const x=point.x+5.53,z=point.z+.66;
     if(Math.abs(x)>1.56 || Math.abs(z)>1.2)continue;
