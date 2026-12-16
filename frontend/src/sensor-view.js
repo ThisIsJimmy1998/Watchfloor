@@ -19,6 +19,8 @@
 //   cover         optional: one share of sky covered for the whole picture, in place of the theatre's weather (tests, tools)
 //   part          optional: draw only a region of that picture, {u0, v0, u1, v1, width, height} (see windowOf)
 //   detector      optional: metres across the frame the sensor is collecting, when the picture shows more or less than it (dazzleRadius)
+import {createCities} from './city-build.js';
+import {setCurve, followCurve} from './earth-curve.js';
 import * as THREE from 'three';
 import {buildTargetScene, placeOf} from './target-scenes.js';
 import {setMode, setLook, ship} from './target-models.js';
@@ -27,7 +29,7 @@ import {isRadar} from './sensors.js';
 import {cloudFraction} from './weather-field.js';
 import {frameFor, frameById, toLocal, METRES_PER_DEGREE} from './world-frame.js';
 import {truthAt, trafficNear, movingPart, afloat} from './tracks.js';
-import {createWorldGround} from './world-ground.js';
+import {createWorldGround, mainlandOf} from './world-ground.js';
 import {conditions, tideAt} from './weather-visuals.js';
 import {createAtmosphere} from './sensor-atmosphere.js';
 import {createHorizon, gazeOf, touching, drop, groundRange, reachFrom, EARTH} from './sensor-horizon.js';
@@ -315,6 +317,8 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
   scene.add(atmosphere.mesh);
   // an aircraft's free look: the Earth to the horizon, the sky and the cloud from the side (sensor-horizon.js)
   const horizon = createHorizon(renderer, tile, CLOUD_LAYERS, atmosphere);
+  // the region's cities as buildings, near the camera of a free look (city-build.js)
+  const cities = createCities(); cities.group.visible = false; scene.add(cities.group);
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const ground = createWorldGround();
   // drawn after everything that stands on them, so that what is hidden under a hull or a quay is never shaded
@@ -364,7 +368,10 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     for (const {pir, ccd} of standing(world, view, t)) {
       // a subject under way stands where it truly is now; its scene turns its own hulls to their course
       const entry = stand(pir, ccd), at = toLocal(frame, truthAt(world, pir, t));
-      const g = entry.scn.group, y = view.free ? -drop(Math.hypot(at.x - aim.x, at.z - aim.z)) : 0;
+      // (in a free look the Earth's fall is each point's own, in the projection of every vertex: earth-curve.js)
+      const g = entry.scn.group, y = 0;
+      // (and what the scene lays in faces kilometres across is cut, once, fine enough to follow that fall)
+      if (view.free && !entry.curved) { g.updateMatrixWorld(true); followCurve(g); entry.curved = true; }
       if (g.position.x !== at.x || g.position.y !== y || g.position.z !== at.z) { g.position.set(at.x, y, at.z); g.updateMatrixWorld(true); }
       g.visible = true;
       entry.scn.animate(t);
@@ -386,7 +393,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
       let entry = flock.get(a.id);
       if (!entry) { const made = blueAircraft(a.type), holder = new THREE.Group(); holder.add(made.group); made.group.rotation.order = 'ZYX'; holder.userData.blue = a.id; scene.add(holder); flock.set(a.id, entry = {holder, ...made, crew: null, state: null}); }
       const at = toLocal(frame, a);
-      entry.holder.position.set(at.x, a.alt * 1000 - (view.free ? drop(Math.hypot(at.x - aim.x, at.z - aim.z)) : 0), at.z);
+      entry.holder.position.set(at.x, a.alt * 1000, at.z);
       entry.holder.rotation.y = (90 - a.heading) * RAD;
       entry.group.rotation.set((a.bank || 0) * RAD, 0, (a.pitch || 0) * RAD);
       entry.update(a, t, world);
@@ -417,7 +424,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
         fleet.set(v.id, entry = {key, group});
       }
       const at = toLocal(frame, v);
-      entry.group.position.set(at.x, view.free ? -drop(Math.hypot(at.x - aim.x, at.z - aim.z)) : 0, at.z); entry.group.rotation.y = (90 - v.course) * RAD; entry.group.visible = true; entry.used = ++stamp;
+      entry.group.position.set(at.x, 0, at.z); entry.group.rotation.y = (90 - v.course) * RAD; entry.group.visible = true; entry.used = ++stamp;
     }
     if (fleet.size > TRAFFIC_KEPT) for (const [id, entry] of [...fleet].filter(([, e]) => !e.group.visible).sort((a, b) => a[1].used - b[1].used).slice(0, fleet.size - TRAFFIC_KEPT)) { scrap(entry); fleet.delete(id); }
   }
@@ -520,6 +527,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
   }
   // Stand the camera and everything that follows the camera. Returns what the grade and the hidden rating need.
   function aimAt(view, t, crop) {
+    cities.group.visible = false;             // (a plan picture is of its own site: the cities stand up only for a free look)
     const {aim, shown} = compose(view, t);
     setMode(view.mode === 'ISAR' ? 'SAR' : view.mode);
     // the water works out its own glint: tell it where the collector really is, which the plan camera does not show
@@ -573,11 +581,11 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
   // the ground picture are drawn as they are by a camera standing where the aircraft is, each lowered by the
   // Earth's curve; the Earth beyond them, the sky and the cloud are sensor-horizon.js's.
   const sight3 = new THREE.Vector3();
-  // The sea's surface as nothing but a depth, following the Earth's curve: where the world's own sea is not drawn,
+  // The sea's surface as nothing but a depth (it follows the Earth's curve as everything in a free look does): where the world's own sea is not drawn,
   // what lies under the water (a reef's bed, a hull's bottom) is still under it.
   const waterline = (() => {
     const rings = 28, spokes = 48, at = [], index = [];
-    for (let i = 0; i <= rings; i++) for (let j = 0; j < spokes; j++) { const r = 6e5 * (i / rings) ** 2, a = j / spokes * 2 * Math.PI; at.push(r * Math.cos(a), -drop(r) - 1.5, r * Math.sin(a)); }
+    for (let i = 0; i <= rings; i++) for (let j = 0; j < spokes; j++) { const r = 6e5 * (i / rings) ** 2, a = j / spokes * 2 * Math.PI; at.push(r * Math.cos(a), -1.5, r * Math.sin(a)); }
     for (let i = 0; i < rings; i++) for (let j = 0; j < spokes; j++) { const a = i * spokes + j, b = i * spokes + (j + 1) % spokes; index.push(a, b, a + spokes, b, b + spokes, a + spokes); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3)); g.setIndex(index);
     const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({colorWrite: false, side: THREE.DoubleSide}));
@@ -623,7 +631,14 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     let near = null;
     if (!isRadar(view.mode)) near = atmosphere.update({world, frame, t, view: {...view, elevation: 90, orbital: true}, aim, spot: centre, site: coverField(world, frame, centre, t, view.cover), drift: driftOf(world, frame, t), weather: wx, flashes: wx.lit, pixel: null});
     atmosphere.mesh.visible = false;
-    const prepared = horizon.prepare({world, frame, view, t, size: {width, height}, near, wx, anchor: aim, centre, ground: own ? {from: .55 * to, to} : null});
+    // The hand-built places standing in this view claim their ground: any scene that lays a piece of the mainland (a
+    // base, a town and its country) lays all the land of its rectangle, and the region draws none of its own there.
+    const claims = [];
+    for (const e of shown) { const land = mainlandOf(e.ground); if (land && claims.length < 4) claims.push([e.x + land.box[0], e.z + land.box[1], e.x + land.box[2], e.z + land.box[3]]); }
+    const prepared = horizon.prepare({world, frame, view, t, size: {width, height}, near, wx, anchor: aim, centre, ground: own ? {from: .55 * to, to} : null, claims});
+    // (the cities stand up near the camera: not for radar's free look, which has none, and lit as the painted lamps are)
+    { const yaw = free.yaw * RAD;
+      cities.update({frame, eye: {x: under.x, z: under.z, alt: free.alt}, aim, fwd: {x: Math.sin(yaw), z: -Math.cos(yaw)}, half: free.fov * RAD * Math.max(1, width / height) / 2, night: view.mode === 'EO' ? horizon.uniforms.hLights.value : 0, claims}); }
     returns(view, [], 1);
     renderer.toneMappingExposure = thermal ? .8 : 1.08;
     renderer.setPixelRatio(1); renderer.setSize(rw, rh, false);
@@ -632,6 +647,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     const back = scene.background; scene.background = null;
     renderer.setClearColor(0x000000, 0);
     waterline.position.set(aim.x, 0, aim.z); waterline.visible = true;
+    setCurve(aim.x, aim.z, 1 / (2 * EARTH));
     renderer.setRenderTarget(horizon.scene(rw, rh)); renderer.clear(); renderer.render(scene, camera);
     waterline.visible = false;
     const casts = sun.castShadow; sun.castShadow = false; ground.sea.visible = ground.land.visible = false;
@@ -649,6 +665,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
       for (const o of others) o.visible = true;
       horizon.uniforms.hSheet.value = 1;
     }
+    setCurve();
     sun.castShadow = casts; scene.background = back;
     horizon.drawGlass(rw, rh, prepared.bright);
     out ??= document.createElement('canvas');
@@ -743,6 +760,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
   }
 
   function dispose() {
+    cities.dispose();
     for (const t of built.values()) t.scn.dispose();
     for (const entry of fleet.values()) scrap(entry);
     blips.geometry.dispose(); blips.material.dispose();

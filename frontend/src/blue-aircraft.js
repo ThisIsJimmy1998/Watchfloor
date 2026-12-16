@@ -13,6 +13,7 @@
 // infrared camera sees the engine's heat while it runs and for a while after.
 //
 // Everything is in metres: x forward along the nose, z to starboard, y up from the pavement the wheels stand on.
+import {CURVE} from './earth-curve.js';
 import * as THREE from 'three';
 import {kit, kitMesh, tone, C, M, look} from './target-core.js';
 import {sunElevation} from './geo.js';
@@ -94,7 +95,8 @@ export function blueModel(type) {
 
 // The lights of an aircraft: points, as an airfield's lamps are (a radar sees none; an infrared camera a faint warm dot).
 const lightVertex = `attribute vec3 color; attribute float size; varying vec3 vColor; varying float vSize;
-void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv; float px = size * projectionMatrix[1][1] * 420. / max(1., -mv.z); vColor = color; vSize = px; gl_PointSize = clamp(px, 2., 22.); }`;
+uniform vec3 wfCurve; vec4 wfCurved(vec4 w){ vec2 o = w.xz - wfCurve.xy; w.y -= wfCurve.z * dot(o, o); return w; }
+void main(){ vec4 mv = viewMatrix * wfCurved(modelMatrix * vec4(position, 1.)); gl_Position = projectionMatrix * mv; float px = size * projectionMatrix[1][1] * 420. / max(1., -mv.z); vColor = color; vSize = px; gl_PointSize = clamp(px, 2., 22.); }`;
 const lightFragment = `uniform float uNight; uniform float wfSensor; varying vec3 vColor; varying float vSize;
 void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = 1. - smoothstep(.3, 1., d); if (wfSensor > .5 && wfSensor < 1.5) discard;
   gl_FragColor = vec4(wfSensor > 1.5 ? vec3(.8) : vColor, a * (wfSensor > 1.5 ? .25 : mix(.35, 1., uNight)) * clamp(vSize / 2., .5, 1.)); }`;
@@ -124,7 +126,7 @@ export function blueAircraft(type) {
   LIGHTS.forEach(([fx, fz, y, c, sz], i) => { at.set([tail + model.length * fx, model.sits + (type === 'MQ9' ? y : y + .5), fz * half * (fz && fx ? .98 : 1)], i * 3); colour.set(c, i * 3); size[i] = sz; });
   const lg = new THREE.BufferGeometry();
   lg.setAttribute('position', new THREE.BufferAttribute(at, 3)); lg.setAttribute('color', new THREE.BufferAttribute(colour, 3)); lg.setAttribute('size', new THREE.BufferAttribute(size, 1));
-  const night = {value: 0}, lights = new THREE.Points(lg, new THREE.ShaderMaterial({uniforms: {uNight: night, wfSensor: look.sensor}, vertexShader: lightVertex, fragmentShader: lightFragment, transparent: true, depthWrite: false}));
+  const night = {value: 0}, lights = new THREE.Points(lg, new THREE.ShaderMaterial({uniforms: {uNight: night, wfSensor: look.sensor, wfCurve: {value: CURVE}}, vertexShader: lightVertex, fragmentShader: lightFragment, transparent: true, depthWrite: false}));
   lights.frustumCulled = false; lights.renderOrder = 6; lights.name = 'aircraft lights';
   // (a light is not a thing: drawn with any material but its own it draws nothing; see scenes-blue.js)
   lights.onBeforeRender = (renderer, scene, camera, geometry, material) => { if (material !== lights.material) geometry.setDrawRange(0, 0); };

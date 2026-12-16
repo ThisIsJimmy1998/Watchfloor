@@ -455,6 +455,9 @@ const countryBody = /* glsl */`
     vec4 reg = texture2D(wfRegion, ruv);
     // (its foot ragged: the rule's heights are smooth at a kilometre, and a range does not end along a ruled line)
     float hReg = reg.r * reg.r * 4200., upland = smoothstep(100., 800., hReg * (.7 + .6 * district.r) + 160. * (wfGrain(gp / 7000. + wfHillShift[3] * 3.3).b - .5));
+    // (the high ground rises only well clear of a standing place: a place lays its ground flat to its cut edges, and a
+    // range that began there would rule a line along the edge)
+    upland *= smoothstep(.1, .8, texture2D(wfField, clamp((wp - wfFieldBox.xy) / wfFieldBox.zw, 0., 1.)).b + .4 * (district.g - .5));
     float rise = wild * upland * (.5 + .5 * smoothstep(.3, .56, hgt + .12 * upland));
     wfRelief = rise * hs * (1. + .5 * smoothstep(600., 2200., hReg));
     col *= mix(1.06, .8, rise * smoothstep(.4, .7, hgt));                        // the high ground is the darkest forest; the slopes below it are lighter

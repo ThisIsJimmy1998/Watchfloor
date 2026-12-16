@@ -898,7 +898,8 @@ function smokeMaterial(mode) {
         vec3 transformed = position + wfWind * (age - .5) * puff.z + vec3(0., age * puff.y * .5, 0.);
         float grow = puff.y * (.62 + .6 * age);
         vPuff = vec2(pow(sin(3.14159 * age), .7), .8 + .3 * fract(puff.x * 7.31) + .12 * transformed.y / (puff.y + 1.));`)
-      .replace('#include <project_vertex>', `vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.);
+      .replace('#include <project_vertex>', `vec4 wfAt = modelMatrix * vec4(transformed, 1.); vec2 wfOff = wfAt.xz - wfCurve.xy; wfAt.y -= wfCurve.z * dot(wfOff, wfOff);   // (the Earth's fall in a free look: earth-curve.js)
+        vec4 mvPosition = viewMatrix * wfAt;
         mvPosition.xy += corner * grow;
         gl_Position = projectionMatrix * mvPosition;`);
     shader.fragmentShader = 'varying vec2 vPuff;\n' + shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vPuff.x; diffuseColor.rgb *= min(1.12, vPuff.y);');
