@@ -210,7 +210,7 @@ export function makeCrews(world, sim, ctx) {
     Object.assign(crew, {state: 'look', since: t, looked: 0, datum: est.datum.id, hold: null, target: null, search: null, stoodDown: false, following: false});
     crew.frame = {datum: {lat: est.datum.lat, lon: est.datum.lon, at: est.datum.at}, course: est.course, kn: est.kn};
     crew.limit0 = ctx.risk(ac, ac.centre, t) + figures.risk_margin;
-    note(ac, t, 'look', `Looking for ${ac.pir.id} about the datum${why ? ' (' + why + ')' : ''}`);
+    note(ac, t, 'look', `${ac.pir.id} · searching at datum${why ? ' (' + why + ')' : ''}`);
     return sensor;
   }
   function pattern(ac, t) {
@@ -222,10 +222,10 @@ export function makeCrews(world, sim, ctx) {
       reached: [], skipped: 0, index: 0, point: {lat: est.lat, lon: est.lon}, end: null};
     sim.searches.push(crew.search);
     crew.state = 'search';
-    say(t, 'crew_search', `${ac.asset.name}: searching for ${ac.pir.id}`, `${dtg(t)}. Nothing matching ${toldBy(ac.pir)} is at the datum. The crew has begun ` +
-      (plan.kind === 'track line' ? `a track-line search along the ${ac.pir.reports?.[0]?.kind === 'reckoned' ? 'reckoned' : 'reported'} course of ${String(Math.round(est.course)).padStart(3, '0')}°, astern of the datum first` : 'an expanding square search from the datum') +
-      `, with ${SENSOR_WORDS[sensor.kind]}: sweep width ${Math.round(sensor.widthKm)} km` + (sensor.radar ? '' : `, under ${Math.round(sensor.cloud * 100)}% cloud`) +
-      '. It will examine what it finds and call you when it holds a contact matching the report. The sensor is yours at any time.',
+    say(t, 'crew_search', `${ac.asset.name} · ${ac.pir.id} · negative contact at datum`, `Commencing ` +
+      (plan.kind === 'track line' ? `track-line search, ${String(Math.round(est.course)).padStart(3, '0')}°.\nTrack line on the ${ac.pir.reports?.[0]?.kind === 'reckoned' ? 'reckoned' : 'reported'} course, astern of the datum first` : 'expanding-square search from datum.\nExpanding square about the datum') +
+      `; ${SENSOR_WORDS[sensor.kind]}, sweep width ${Math.round(sensor.widthKm)} km` + (sensor.radar ? '' : `, ${Math.round(sensor.cloud * 100)}% cloud`) +
+      `. Contacts are examined against ${toldBy(ac.pir)}.`,
       {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
     words(ac, t);
   }
@@ -233,25 +233,25 @@ export function makeCrews(world, sim, ctx) {
   // empty sea is told as it is searched, not only when the search is over.
   function covered(ac, t, circuits) {
     const crew = ac.crew, s = crew.search, rejected = [...crew.examined.values()].filter(e => e.result === 'rejected').length;
-    say(t, 'search_covered', `${ac.asset.name}: nothing found so far · ${ac.pir.id}`, `${dtg(t)}. ${ac.asset.roster.type} has flown ${NUMBER[circuits] ?? circuits} circuit${circuits === 1 ? '' : 's'} of its ` +
-      `${s.kind} search with ${SENSOR_WORDS[s.sensor]}, sweep width ${Math.round(s.sweepKm)} km, out to ${Math.round(Math.max(0, ...s.reached.map(r => r.outKm)))} km from the datum, and holds nothing matching ${toldBy(ac.pir)}` +
-      (s.skipped ? `; ${s.skipped} leg${s.skipped === 1 ? '' : 's'} not flown, inside an air-defence envelope the tasking did not accept` : '') +
-      `; ${rejected ? NUMBER[rejected] ?? rejected : 'no'} contact${rejected === 1 ? '' : 's'} examined and rejected. The search goes on.`, {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
+    say(t, 'search_covered', `${ac.asset.name} · ${ac.pir.id} · negative contact so far`, `Circuit ${circuits} of ` +
+      `${s.kind === 'track line' ? 'track-line' : 'expanding-square'} search flown, out to ${Math.round(Math.max(0, ...s.reached.map(r => r.outKm)))} km from datum; search continues.\n${capital(SENSOR_WORDS[s.sensor])}, sweep width ${Math.round(s.sweepKm)} km; nothing matching ${toldBy(ac.pir)}` +
+      (s.skipped ? `; ${s.skipped} leg${s.skipped === 1 ? '' : 's'} not flown (inside an air-defence envelope beyond the tasked risk)` : '') +
+      `; ${rejected ? NUMBER[rejected] ?? rejected : 'no'} contact${rejected === 1 ? '' : 's'} examined and rejected.`, {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
   }
   function words(ac, t) {
     const s = ac.crew.search, origin = frameAt(s.frame, t), from = close(ac) ? ac : s.point;
-    note(ac, t, 'search', `Searching for ${ac.pir.id}: ${s.kind}, ${SENSOR_WORDS[s.sensor].replace('the ', '')}, leg ${s.index + 1}, ${Math.round(km(origin, from))} km from the datum`, {search: s.n, leg: s.index + 1});
+    note(ac, t, 'search', `${ac.pir.id} · ${s.kind} · ${SENSOR_WORDS[s.sensor].replace('the ', '')} · leg ${s.index + 1} · ${Math.round(km(origin, from))} km from datum`, {search: s.n, leg: s.index + 1});
   }
   function suspend(ac, t) {
     const crew = ac.crew;
     if (crew.state === 'waiting') return;
     crew.state = 'waiting';
-    note(ac, t, 'waiting', `Search for ${ac.pir.id} suspended: it cannot see the sea`);
+    note(ac, t, 'waiting', `${ac.pir.id} · search suspended, no usable sensor`);
     if (!crew.suspended) {
       crew.suspended = true;
-      say(t, 'search_suspended', `${ac.asset.name}: search suspended`, `${dtg(t)}. ${ac.asset.roster.type} cannot search for ${ac.pir.id}: ` +
-        (carriesCamera(ac.asset) && !sensorsOf(ac.asset).some(x => isRadar(x.mode)) ? 'cloud or darkness hides the sea from its camera, and it carries no radar' : 'no sensor it carries can be used from here') +
-        '. It holds where it is and will go on when it can see.', {side: 'blue', severity: 'moderate', asset: ac.asset.id, pir: ac.pir.id});
+      say(t, 'search_suspended', `${ac.asset.name} · ${ac.pir.id} · search suspended`, `Holding: ` +
+        (carriesCamera(ac.asset) && !sensorsOf(ac.asset).some(x => isRadar(x.mode)) ? 'camera blind (cloud or darkness), no radar fitted' : 'no sensor usable from present position') +
+        '.\nThe search resumes when a sensor can see the surface.', {side: 'blue', severity: 'moderate', asset: ac.asset.id, pir: ac.pir.id});
     }
   }
   // The search is over with nothing held: the analyst is told why, and what was covered. `stays` is false when the
@@ -260,14 +260,14 @@ export function makeCrews(world, sim, ctx) {
     const crew = ac.crew, s = crew.search;
     if (s && s.until == null) { s.until = t; s.end = why; }
     if (stays) { crew.state = 'exhausted'; crew.stoodDown = true; }
-    const flown = s ? `${s.reached.length} leg${s.reached.length === 1 ? '' : 's'} of ${s.kind === 'track line' ? 'a track-line' : 'an expanding square'} search flown, out to ${Math.round(Math.max(0, ...s.reached.map(r => r.outKm)))} km from the datum` +
-      (s.skipped ? `; ${s.skipped} leg${s.skipped === 1 ? '' : 's'} not flown, inside an air-defence envelope the tasking did not accept` : '') : 'no pattern flown';
+    const flown = s ? `${s.reached.length} leg${s.reached.length === 1 ? '' : 's'} of ${s.kind === 'track line' ? 'track-line' : 'expanding-square'} search flown, out to ${Math.round(Math.max(0, ...s.reached.map(r => r.outKm)))} km from datum` +
+      (s.skipped ? `; ${s.skipped} leg${s.skipped === 1 ? '' : 's'} not flown (inside an air-defence envelope beyond the tasked risk)` : '') : 'no pattern flown';
     const rejected = [...crew.examined.values()].filter(e => e.result === 'rejected').length;
-    say(t, 'search_exhausted', `${ac.asset.name}: search ended, nothing held`, `${dtg(t)}. ${ac.asset.roster.type} has not found a contact matching ${toldBy(ac.pir)}. ${capital(why)}. ` +
-      `${capital(flown)}; ${rejected ? NUMBER[rejected] ?? rejected : 'no'} contact${rejected === 1 ? '' : 's'} examined and rejected. ` +
-      (stays ? 'It is holding at the estimate. A new report or a fix of yours will start it again, or task it elsewhere.' : 'The estimate is as it was.'),
+    say(t, 'search_exhausted', `${ac.asset.name} · ${ac.pir.id} · search ended, negative contact`, `${capital(why)}. ` +
+      `${stays ? 'Holding at datum.' : 'Datum unchanged.'}\nNothing found matching ${toldBy(ac.pir)}. ${capital(flown)}; ${rejected ? NUMBER[rejected] ?? rejected : 'no'} contact${rejected === 1 ? '' : 's'} examined and rejected.` +
+      (stays ? ' A new report or fix restarts the search.' : ''),
       {side: 'blue', severity: 'moderate', asset: ac.asset.id, pir: ac.pir.id});
-    if (stays) note(ac, t, 'exhausted', `Search for ${ac.pir.id} ended, nothing held`);
+    if (stays) note(ac, t, 'exhausted', `${ac.pir.id} · search ended, negative contact`);
   }
   const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -284,9 +284,9 @@ export function makeCrews(world, sim, ctx) {
     crew.state = 'examine';
     crew.target = {...cand, foundBy: sensor.kind, since: t, dwell: 0, by: null, shy};
     const what = `${sensor.radar ? NUMBER[cand.count] + ' returns' : NUMBER[cand.count] + ' vessels'} close together`;
-    say(t, 'crew_examine', `${ac.asset.name}: contact, closing to examine`, `${dtg(t)}. ${capital(SENSOR_WORDS[sensor.kind])} shows ${what} ${offDatum(cand, origin)}. ` +
-      (camera ? 'The crew is closing to examine them with the turret.' : 'The crew is examining them by radar.'), {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
-    note(ac, t, 'examine', `${camera ? 'Closing to examine' : 'Examining'} a contact ${offDatum(cand, origin)}`);
+    say(t, 'crew_examine', `${ac.asset.name} · ${ac.pir.id} · contact, examining`, `${capital(SENSOR_WORDS[sensor.kind])} shows ${what}, ${offDatum(cand, origin)}. ` +
+      (camera ? 'Closing to examine with the turret.' : 'Examining by radar.'), {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
+    note(ac, t, 'examine', `${ac.pir.id} · ${camera ? 'closing to examine' : 'examining'} contact, ${offDatum(cand, origin)}`);
   }
   // The examination is over: the candidate is, to the sensor that examined it, vessels in company or it is not.
   function verdict(ac, t, now, kind) {
@@ -299,24 +299,24 @@ export function makeCrews(world, sim, ctx) {
       crew.hold = {n: sim.holds.length + 1, asset: ac.asset.id, pir: ac.pir.id, key: target.key, subject: !!target.subject, from: t, until: null, by: kind, foundBy: target.foundBy, reports: 0, last: null, unseen: 0, end: null};
       sim.holds.push(crew.hold);
       const c = contactReport(ac, t, now), n = ac.pir.motion.company || 2;
-      say(t, 'contact', `${ac.asset.name} holds a contact · ${ac.pir.id}`, `${dtg(t)}. ${ac.asset.roster.type} holds a contact matching ${toldBy(ac.pir)}: ${groupWords(ac.pir, n)} at ${place(c)}, ` +
-        `${offDatum(c, origin)}. Found with ${SENSOR_WORDS[target.foundBy]}, examined ${radar ? 'by radar alone' : 'with the turret'}. The crew is orbiting the contact and will report its position every ` +
-        `${NUMBER[Math.round(figures.contact_every / 60)] ?? Math.round(figures.contact_every / 60)} minutes. It has not been identified: that is yours to establish. The sensor is yours.`,
+      say(t, 'contact', `${ac.asset.name} · ${ac.pir.id} · holding contact`, `Contact: ${groupWords(ac.pir, n)}, ${place(c)}, ` +
+        `${offDatum(c, origin)}. Matches ${toldBy(ac.pir)}; not identified.\nDetected with ${SENSOR_WORDS[target.foundBy]}, examined ${radar ? 'by radar alone' : 'with the turret'}. Orbiting the contact; contact reports every ` +
+        `${NUMBER[Math.round(figures.contact_every / 60)] ?? Math.round(figures.contact_every / 60)} minutes.`,
         {side: 'blue', severity: 'major', asset: ac.asset.id, pir: ac.pir.id, contact: c.id});
-      note(ac, t, 'holding', `Holding a contact matching ${ac.pir.reports?.[0]?.kind === 'reckoned' ? 'the reckoning for' : 'the report of'} ${ac.pir.id}`, {hold: crew.hold.n});
+      note(ac, t, 'holding', `${ac.pir.id} · holding contact`, {hold: crew.hold.n});
       return;
     }
     crew.examined.set(target.key, {t, result: 'rejected'});
     sim.rejections.push({t, asset: ac.asset.id, pir: ac.pir.id, key: target.key, lat: now.lat, lon: now.lon, by: kind});
     const apart = Number.isFinite(now.spanKm) ? `${now.spanKm.toFixed(1)} km apart` : 'no longer together';
-    say(t, 'crew_rejected', `${ac.asset.name}: contact examined and rejected`, `${dtg(t)}. Examined ${radar ? 'by radar' : 'with the turret'} ${offDatum(now, origin)}: ${NUMBER[target.count]} vessels ${apart}, ` +
-      'each on its own passage, not in company. Not the group reported. The search goes on.', {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
+    say(t, 'crew_rejected', `${ac.asset.name} · ${ac.pir.id} · contact rejected`, `Examined ${radar ? 'by radar' : 'with the turret'}, ${offDatum(now, origin)}: ${NUMBER[target.count]} vessels ${apart}, ` +
+      'not in company. Not the reported group; search continues.', {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
     resume(ac, t);
   }
   function resume(ac, t) {
     const crew = ac.crew;
     if (crew.search && crew.search.until == null) { crew.state = 'search'; words(ac, t); }
-    else { crew.state = 'look'; crew.since = t; crew.looked = 0; note(ac, t, 'look', `Looking for ${ac.pir.id} about the datum`); }
+    else { crew.state = 'look'; crew.since = t; crew.looked = 0; note(ac, t, 'look', `${ac.pir.id} · searching at datum`); }
   }
   // The held contact is given up: every report of it is void from now, and the crew looks again.
   function release(ac, t, why, title, detail) {
@@ -335,8 +335,8 @@ export function makeCrews(world, sim, ctx) {
     arrive(ac, t) {
       ac.crew = null;
       if (!ac.pir?.aim) return;
-      if (t >= ac.pir.deadline) { ac.crew = {state: 'datum', examined: new Map(), stoodDown: true}; note(ac, t, 'datum', `At the estimate of ${ac.pir.id}: LTIOV passed, not searching`); return; }
-      if (ac.order?.search === false) { ac.crew = {state: 'datum', examined: new Map(), stoodDown: true}; note(ac, t, 'datum', `At the estimate of ${ac.pir.id}, not searching`); return; }
+      if (t >= ac.pir.deadline) { ac.crew = {state: 'datum', examined: new Map(), stoodDown: true}; note(ac, t, 'datum', `${ac.pir.id} · at datum, LTIOV passed, no search`); return; }
+      if (ac.order?.search === false) { ac.crew = {state: 'datum', examined: new Map(), stoodDown: true}; note(ac, t, 'datum', `${ac.pir.id} · at datum, no search`); return; }
       begin(ac, t);
     },
     leave(ac, t, why) {
@@ -344,12 +344,12 @@ export function makeCrews(world, sim, ctx) {
       if (!crew) return;
       // driven off or out of fuel in the middle of a search: the analyst is told what was covered
       if (!crew.hold && ['search', 'examine', 'waiting'].includes(crew.state) && (why === 'out of fuel' || why === 'turned away'))
-        finish(ac, t, why === 'out of fuel' ? 'the aircraft has only the fuel to get home' : 'the aircraft has been turned away from the sector', false);
+        finish(ac, t, why === 'out of fuel' ? 'bingo fuel' : 'turned away from the sector', false);
       if (crew.search && crew.search.until == null) { crew.search.until = t; crew.search.end = why; }
       if (crew.hold) {
         crew.hold.until = t; crew.hold.end = why;
-        say(t, 'contact_lost', `${ac.asset.name} no longer holds its contact · ${ac.pir.id}`, `${dtg(t)}. ${ac.asset.roster.type} has left the contact it held for ${ac.pir.id} (${why}). ` +
-          `Its last contact report was at ${dtg(crew.hold.last)}; the estimate ages from there.`, {side: 'blue', severity: 'moderate', asset: ac.asset.id, pir: ac.pir.id});
+        say(t, 'contact_lost', `${ac.asset.name} · ${ac.pir.id} · off contact`, `Left the contact (${why}). ` +
+          `Last contact report ${dtg(crew.hold.last)}.\nThe estimate is dead-reckoned from that report.`, {side: 'blue', severity: 'moderate', asset: ac.asset.id, pir: ac.pir.id});
       }
       note(ac, t, 'off', '');
       ac.crew = null;
@@ -359,21 +359,21 @@ export function makeCrews(world, sim, ctx) {
       if (!crew || ac.phase !== 'station' || !ac.pir?.aim) return 'the aircraft is not on station for a subject under way';
       if (o.crew === 'reject') {
         if (!crew.hold) return 'the crew holds no contact';
-        release(ac, t, 'overruled', `${ac.asset.name}: contact given up on your word · ${ac.pir.id}`, `${dtg(t)}. You have told the crew that the contact it held is not the subject of ${ac.pir.id}. Its contact reports are withdrawn and it is searching again.`);
+        release(ac, t, 'overruled', `${ac.asset.name} · ${ac.pir.id} · contact released by analyst`, `Contact rejected as not the subject of ${ac.pir.id}. Contact reports withdrawn; search resumed.`);
         return null;
       }
-      if (crew.hold) return 'the crew holds a contact: tell it the contact is not the subject, or task the aircraft elsewhere';
+      if (crew.hold) return 'crew holding contact: reject it or retask the aircraft';
       if (crew.search && crew.search.until == null) { crew.search.until = t; crew.search.end = 'stopped by the analyst'; }
       crew.target = null;
       if (o.crew === 'hold') {
         crew.state = 'held'; crew.stoodDown = true; crew.heldAt = {lat: ac.lat, lon: ac.lon};
-        say(t, 'search_stopped', `${ac.asset.name}: search stopped`, `${dtg(t)}. The crew has stopped searching for ${ac.pir.id} on your word and holds where it is, ${Math.round(km(datumOf(ac, t), ac))} km from the estimate.`, {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
-        note(ac, t, 'held', `Holding where it is on your word, not searching`);
+        say(t, 'search_stopped', `${ac.asset.name} · ${ac.pir.id} · search stopped`, `Holding on analyst's order, ${Math.round(km(datumOf(ac, t), ac))} km from datum.`, {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
+        note(ac, t, 'held', `${ac.pir.id} · holding on order, no search`);
       } else if (o.crew === 'datum') {
         crew.state = 'datum'; crew.stoodDown = true;
-        say(t, 'search_stopped', `${ac.asset.name}: back to the datum`, `${dtg(t)}. The crew has stopped searching for ${ac.pir.id} on your word and is returning to orbit the estimate.`, {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
-        note(ac, t, 'datum', `At the estimate of ${ac.pir.id}, not searching`);
-      } else if (o.crew === 'search') begin(ac, t, 'on your word');
+        say(t, 'search_stopped', `${ac.asset.name} · ${ac.pir.id} · search stopped, returning to datum`, `Search stopped on analyst's order; returning to orbit the datum.`, {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
+        note(ac, t, 'datum', `${ac.pir.id} · at datum, no search`);
+      } else if (o.crew === 'search') begin(ac, t, 'on order');
       else return 'unknown word to the crew';
       return null;
     },
@@ -386,9 +386,9 @@ export function makeCrews(world, sim, ctx) {
         if (crew.hold) {
           const held = sim.contacts.filter(c => c.hold === crew.hold.n).reduce((a, b) => Math.abs(b.at - f.at) < Math.abs(a.at - f.at) ? b : a);
           if (km(held, f) > figures.disagree_km + Math.abs(held.at - f.at) / 3600 * ac.pir.motion.top_kn * KNOT_KMH)
-            release(ac, t, 'overruled', `${ac.asset.name}: contact given up for your fix · ${ac.pir.id}`, `${dtg(t)}. Your fix puts the subject of ${ac.pir.id} ${Math.round(km(held, f))} km from the contact the crew held. ` +
-              'The crew has given the contact up, its contact reports are withdrawn, and it is searching from your fix.');
-        } else if (crew.state !== 'held' && crew.state !== 'datum') begin(ac, t, 'your fix');
+            release(ac, t, 'overruled', `${ac.asset.name} · ${ac.pir.id} · contact released, fix disagrees`, `Analyst's fix ${Math.round(km(held, f))} km from the held contact. ` +
+              'Contact reports withdrawn; searching from the fix.');
+        } else if (crew.state !== 'held' && crew.state !== 'datum') begin(ac, t, 'new fix');
       }
     },
     step(ac, t, move) {
@@ -404,32 +404,32 @@ export function makeCrews(world, sim, ctx) {
           if (!crew.following) {
             if (crew.search && crew.search.until == null) { crew.search.until = t; crew.search.end = 'another aircraft holds a contact'; }
             Object.assign(crew, {state: 'look', since: t, looked: 0, following: true, target: null});
-            note(ac, t, 'look', `Joining the contact held for ${pir.id}`);
+            note(ac, t, 'look', `${pir.id} · joining contact held by another aircraft`);
           }
           crew.datum = est.datum.id;
           crew.frame = {datum: {lat: est.datum.lat, lon: est.datum.lon, at: est.datum.at}, course: est.course, kn: est.kn};
-        } else { crew.following = false; if (crew.search && crew.search.until == null) { crew.search.until = t; crew.search.end = 'new datum'; } begin(ac, t, est.datum.kind === 'fix' ? 'your fix' : 'new report'); }
+        } else { crew.following = false; if (crew.search && crew.search.until == null) { crew.search.until = t; crew.search.end = 'new datum'; } begin(ac, t, est.datum.kind === 'fix' ? 'new fix' : 'new report'); }
       }
       // the other crew has stopped reporting: this one searches from its last contact report
       if (crew.following && est.age > 2 * figures.contact_every) { crew.following = false; crew.since = t; crew.looked = 0; }
       if (crew.state === 'exhausted') return false;
-      if (t >= pir.deadline && !crew.hold) { finish(ac, t, `the latest time of value for ${pir.id} has passed`); return false; }
+      if (t >= pir.deadline && !crew.hold) { finish(ac, t, `LTIOV for ${pir.id} passed`); return false; }
 
       if (crew.state === 'holding') {
         const hold = crew.hold, kind = hold.by, now = candidateAt(world, pir, hold.subject ? {subject: true} : {ids: hold.key.split('+'), subject: false}, kind, t);
-        if (!now.together) { release(ac, t, 'parted', `${asset.name}: contact given up · ${pir.id}`, `${dtg(t)}. The vessels ${asset.name} held for ${pir.id} have parted company: they were not the group reported. Its contact reports are withdrawn and it is searching again.`); return false; }
+        if (!now.together) { release(ac, t, 'parted', `${asset.name} · ${pir.id} · contact released`, `Vessels parted company; not the reported group. Contact reports withdrawn; search resumed.`); return false; }
         const report = pir.reports.filter(r => r.received <= t && r.received > hold.from).at(-1);
         if (report && !hold.checked?.includes(report.id)) {
           (hold.checked ||= []).push(report.id);
           const then = candidateAt(world, pir, hold.subject ? {subject: true} : {ids: hold.key.split('+'), subject: false}, kind, report.t);
-          if (km(then, report) > figures.release_km) { release(ac, t, 'report', `${asset.name}: contact given up · ${pir.id}`, `${dtg(t)}. A new locating report puts the subject of ${pir.id} ${Math.round(km(then, report))} km from where the contact ${asset.name} held was at that time. The crew has given the contact up and is searching from the report.`); return false; }
+          if (km(then, report) > figures.release_km) { release(ac, t, 'report', `${asset.name} · ${pir.id} · contact released`, `New locating report ${Math.round(km(then, report))} km from the held contact. Contact reports withdrawn; searching from the report.`); return false; }
         }
         // it holds the contact with whatever it carries that can see it now: a radar through anything, a camera through broken cloud
         const eyes = sweeps(world, asset, ac, ac.profile, now, t).some(s => s.widthKm > 0);
         hold.unseen = eyes ? 0 : hold.unseen + 60;
         if (hold.unseen > figures.lost) {
           hold.until = t; hold.end = 'lost under cloud'; crew.hold = null;
-          say(t, 'contact_lost', `${asset.name} has lost its contact · ${pir.id}`, `${dtg(t)}. ${asset.roster.type} has lost the contact it held for ${pir.id} under cloud. Its last contact report was at ${dtg(hold.last)}; the estimate ages from there. The crew is looking for it again.`,
+          say(t, 'contact_lost', `${asset.name} · ${pir.id} · lost contact`, `Lost contact under cloud. Last contact report ${dtg(hold.last)}; searching again.\nThe estimate is dead-reckoned from that report.`,
             {side: 'blue', severity: 'moderate', asset: asset.id, pir: pir.id});
           crew.examined.delete(hold.key);
           begin(ac, t, 'contact lost');
@@ -454,7 +454,7 @@ export function makeCrews(world, sim, ctx) {
           if (!eye) {
             if (target.dwell >= examineSeconds(world, asset, 'turret', ac.radius, 0)) {      // it could not be seen at all for a pass: leave it and come back to it later
               crew.examined.set(target.key, {t, result: 'unseen'}); crew.target = null;
-              say(t, 'crew_rejected', `${asset.name}: contact could not be examined`, `${dtg(t)}. Cloud hid the contact from the turret and the aircraft carries nothing else to examine it with. The search goes on; the crew will look at it again.`, {side: 'blue', asset: asset.id, pir: pir.id});
+              say(t, 'crew_rejected', `${asset.name} · ${pir.id} · contact not examined`, `Cloud obscured the contact; no other sensor fitted to examine it. Search continues; contact to be re-examined.`, {side: 'blue', asset: asset.id, pir: pir.id});
               resume(ac, t);
             }
           } else if (target.dwell >= examineSeconds(world, asset, eye.radar ? eye.kind : 'turret', ac.radius, km(ac, now))) {

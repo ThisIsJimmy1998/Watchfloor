@@ -142,29 +142,30 @@ test('a Reaper sent to an empty datum searches astern, finds the subject, holds 
   const w = misled(70), sim = simulate(w, {orders: [order('MQ9-1')]}), pir = sim.pirs.find(p => p.id === mover.id), reaper = asset('MQ9-1');
   assert.deepEqual(kinds(sim, 'MQ9-1').slice(0, 3), ['crew_search', 'crew_examine', 'contact']);
   const on = sim.events.find(e => e.kind === 'on_station' && e.asset === 'MQ9-1'), began = sim.events.find(e => e.kind === 'crew_search'), call = sim.events.find(e => e.kind === 'contact');
-  assert.match(on.detail, /The crew is looking for a contact matching the last report\.$/);
+  assert.match(on.detail, /Searching at datum\.$/);
   // it looks about the datum first: one orbit of its station, flown at its speed (counted by the minute)
   const orbit = lookSeconds(world, reaper, 'close', reaper.profiles.close.orbit_km);
   assert.ok(began.t - on.t >= orbit && began.t - on.t <= orbit + 120, `the pattern began ${(began.t - on.t) / 60} minutes after arriving; an orbit is ${orbit / 60}`);
-  assert.match(began.detail, /Nothing matching the last report of PIR-\d is at the datum\. The crew has begun a track-line search along the reported course of \d{3}°, astern of the datum first, with the Lynx radar: sweep width 49 km\./);
+  assert.match(began.title, /^MQ-9A 01 · PIR-\d · negative contact at datum$/);
+  assert.match(began.detail, /^Commencing track-line search, \d{3}°\.\nTrack line on the reported course, astern of the datum first; the Lynx radar, sweep width 49 km\./);
   assert.ok(km(pir.aim(on.t, on.t), T.trackState(mover.track, on.t)) > 35, 'the subject was far from the estimate: out of the first sweep');
   // the search: one pattern, flown leg by leg, the aircraft where the pattern says
   const [search] = sim.searches;
   assert.deepEqual([search.asset, search.pir, search.kind, search.sensor, Math.round(search.spacingKm), search.end], ['MQ9-1', mover.id, 'track line', 'tacticalRadar', 49, 'contact']);
   assert.ok(searchAt(sim, 'MQ9-1', began.t + 120).active && searchAt(sim, 'MQ9-1', began.t + 120).done === 0);
-  assert.match(crewAt(sim, 'MQ9-1', began.t + 120).words, /^Searching for PIR-\d: track line, Lynx radar, leg 1, \d+ km from the datum$/);
+  assert.match(crewAt(sim, 'MQ9-1', began.t + 120).words, /^PIR-\d · track line · Lynx radar · leg 1 · \d+ km from datum$/);
   // (half a spacing abeam of the datum first, then astern along the reported track)
   const mid = search.reached[0].t + 180, flown = searchAt(sim, 'MQ9-1', mid);
   assert.ok(flown.active && flown.done === 1 && flown.ground.length === search.points.length);
-  assert.match(crewAt(sim, 'MQ9-1', mid).words, /leg 2, \d+ km from the datum$/);
+  assert.match(crewAt(sim, 'MQ9-1', mid).words, /leg 2 · \d+ km from datum$/);
   const here = aircraftAt(sim, 'MQ9-1', mid), leg = bearing(here, flown.ground[1]);
   assert.ok(Math.abs(((leg - (pir.aim(mid).report.course + 180) + 540) % 360) - 180) < 25, `heading astern of the datum: ${leg}`);
   const straight = Math.min(240, sim.events.find(e => e.kind === 'crew_examine').t - mid - 60);
   assert.ok(straight >= 60 && km(aircraftAt(sim, 'MQ9-1', mid + straight), here) > reaper.speed_kmh * straight / 3600 * .9, 'at its own speed along the leg, not round an orbit');
   // found: the notice says which aircraft, which requirement, where, and that the sensor is the analyst's; not what it is
   assert.equal(call.severity, 'major');
-  assert.match(call.title, /^MQ-9A 01 holds a contact · PIR-\d$/);
-  assert.match(call.detail, /^D1 \d{4}Z\. MQ-9A Reaper holds a contact matching the last report of PIR-\d: two vessels in company at \d+\.\d\d°N \d+\.\d\d°E, \d+ km \S+ of the datum\. Found with the Lynx radar, examined with the turret\. The crew is orbiting the contact and will report its position every five minutes\. It has not been identified: that is yours to establish\. The sensor is yours\.$/);
+  assert.match(call.title, /^MQ-9A 01 · PIR-\d · holding contact$/);
+  assert.match(call.detail, /^Contact: two vessels in company, \d+\.\d\d°N \d+\.\d\d°E, \d+ km \S+ of the datum\. Matches the last report of PIR-\d; not identified\.\nDetected with the Lynx radar, examined with the turret\. Orbiting the contact; contact reports every five minutes\.$/);
   assert.doesNotMatch(call.detail + began.detail, /destroyer|warship|combatant|cable|tug|tender|submarine|merchant/i, 'nothing in the words says what the contact is');
   assert.ok(call.t - on.t < 3600, `found ${(call.t - on.t) / 60} minutes after arriving`);
   // the contact report is a datum: the estimate is on the subject from then, and stays there while the crew holds it
@@ -188,7 +189,7 @@ test('a Reaper sent to an empty datum searches astern, finds the subject, holds 
   for (const t of [call.t + 1800, call.t + 7200]) assert.ok(Math.abs(km(aircraftAt(sim, 'MQ9-1', t), T.trackState(mover.track, t)) - reaper.profiles.close.orbit_km) < 2.5);
   assert.deepEqual(holdAt(sim, 'MQ9-1', call.t + 900), {n: 1, asset: 'MQ9-1', pir: mover.id, from: call.t, by: 'turret', foundBy: 'tacticalRadar', report: mine[3]});
   assert.equal(holdAt(sim, 'MQ9-1', call.t - 60), null);
-  assert.match(crewAt(sim, 'MQ9-1', call.t + 60).words, /^Holding a contact matching the report of PIR-\d$/);
+  assert.match(crewAt(sim, 'MQ9-1', call.t + 60).words, /^PIR-\d · holding contact$/);
 });
 
 test('the watch is the same watch however often it is worked out, and a save made during a search loads into the same search', () => {
@@ -218,7 +219,7 @@ test('a radar finds what a turret must be led to: the Triton holds the same subj
   // seen on the first scan, then tracked for as long as its range makes the track take to give course and speed
   const range = km(aircraftAt(triton, 'MQ4C-1', call.t), T.trackState(mover.track, call.t));
   assert.equal(call.t - on, 60 + 60 * Math.ceil(examineSeconds(world, asset('MQ4C-1'), 'maritimeRadar', 18, range) / 60), `held ${(call.t - on) / 60} minutes after arriving, ${Math.round(range)} km off`);
-  assert.match(call.detail, /Found with the maritime radar, examined by radar alone\./);
+  assert.match(call.detail, /Detected with the maritime radar, examined by radar alone\./);
   assert.deepEqual([triton.holds[0].subject, triton.holds[0].by, triton.searches.length], [true, 'maritimeRadar', 0]);
   // the aircraft stays on its stand-off station: the radar does the searching
   const sector = w.sectors[mover.sector];
@@ -232,7 +233,7 @@ test('a camera in cloud can fail: with nothing to see through and no radar the s
   assert.equal(mine.filter(k => k === 'search_suspended').length, 1, 'said once');
   assert.ok(!mine.includes('contact') && !sim.holds.length && !sim.contacts.length);
   const told = sim.events.find(e => e.kind === 'search_suspended');
-  assert.match(told.detail, /cannot search for PIR-\d: cloud or darkness hides the sea from its camera, and it carries no radar\. It holds where it is and will go on when it can see\.$/);
+  assert.match(told.detail, /^Holding: camera blind \(cloud or darkness\), no radar fitted\.\nThe search resumes when a sensor can see the surface\.$/);
   assert.match(crewAt(sim, 'RQ170-1', told.t + 600)?.words || '', /suspended/);
   // the same aircraft in clear air searches with the turret, on a spacing that is the turret's sweep in the cloud there is
   const clear = simulate({...misled(40), meta: {...world.meta, crew: {...crew, camera: {...crew.camera, blind: 1.01}}}}, {orders: [order('RQ170-1')]});
@@ -243,7 +244,7 @@ test('a camera in cloud can fail: with nothing to see through and no radar the s
   const ended = none.events.find(e => e.kind === 'search_exhausted');
   if (none.events.some(e => e.kind === 'crew_search' && e.asset === 'RQ180-1')) {
     assert.ok(ended && ended.t <= mover.deadline + 60);
-    assert.match(ended.detail, /has not found a contact matching the last report of PIR-\d\. .+\. \d+ legs? of a track-line search flown, out to \d+ km from the datum; .+ examined and rejected\. It is holding at the estimate\./);
+    assert.match(ended.detail, /^.+\. Holding at datum\.\nNothing found matching the last report of PIR-\d\. \d+ legs? of track-line search flown, out to \d+ km from datum; .+ examined and rejected\. A new report or fix restarts the search\.$/);
     assert.equal(crewAt(none, 'RQ180-1', ended.t + 60).state, 'exhausted');
   }
 });
@@ -253,15 +254,15 @@ test('a merchant pair is examined and rejected by a crew with a camera, and can 
   // the Reaper: its radar shows two returns close together, the turret shows they are not in company, and the search goes on
   const reaper = simulate(w, {orders: [order('MQ9-1')]}), said = reaper.events.find(e => e.kind === 'crew_rejected');
   assert.ok(said, kinds(reaper, 'MQ9-1').join());
-  assert.match(reaper.events.find(e => e.kind === 'crew_examine').detail, /The Lynx radar shows two returns close together .+ of the datum\. The crew is closing to examine them with the turret\./);
-  assert.match(said.detail, /Examined with the turret .+: two vessels \d\.\d km apart, each on its own passage, not in company\. Not the group reported\. The search goes on\.$/);
+  assert.match(reaper.events.find(e => e.kind === 'crew_examine').detail, /The Lynx radar shows two returns close together, .+ of the datum\. Closing to examine with the turret\./);
+  assert.match(said.detail, /Examined with the turret, .+: two vessels \d\.\d km apart, not in company\. Not the reported group; search continues\.$/);
   assert.deepEqual(reaper.rejections.map(r => [r.asset, r.key, r.by]), [['MQ9-1', 'N-1+N-2', 'turret']]);
   assert.ok(reaper.holds.every(h => h.subject), 'it is not fooled');
   assert.ok(reaper.events.some(e => e.kind === 'contact' && e.t > said.t), 'and it goes on to find the subject');
   // the Global Hawk has only its radar: the same pair is, to it, two vessels in company, and it holds them
   const hawk = simulate(w, {orders: [order('RQ4-1', 'standoff')]}), [wrong] = hawk.holds, call = hawk.events.find(e => e.kind === 'contact');
   assert.deepEqual([wrong.subject, wrong.key, wrong.by], [false, 'N-1+N-2', 'standoffRadar']);
-  assert.match(call.detail, /holds a contact matching the last report of PIR-\d: two vessels in company at .+ Found with the imaging radar, examined by radar alone\./);
+  assert.match(call.detail, /^Contact: two vessels in company, .+ Matches the last report of PIR-\d; not identified\.\nDetected with the imaging radar, examined by radar alone\./);
   const right = simulate(misled(70), {orders: [order('RQ4-1', 'standoff')]}).events.find(e => e.kind === 'contact');
   const shape = s => s.replace(/D1 \d{4}Z|\d+\.\d\d°[NE]|\d+ km \S+ of the datum|at the datum/g, '#');
   assert.equal(shape(call.detail), shape(right.detail), 'in the same words as a true contact');
@@ -271,21 +272,21 @@ test('a merchant pair is examined and rejected by a crew with a camera, and can 
   // it gives them up by itself when they part company, and withdraws its reports of them
   const parting = simulate({...base, traffic: lane(base, 5, 6, {kn: [12, 14.6]})}, {orders: [order('RQ4-1', 'standoff')]}), let_go = parting.events.find(e => e.kind === 'contact_released');
   if (parting.holds[0] && !parting.holds[0].subject) {
-    assert.match(let_go.detail, /have parted company: they were not the group reported\. Its contact reports are withdrawn and it is searching again\./);
+    assert.match(let_go.detail, /Vessels parted company; not the reported group\. Contact reports withdrawn; search resumed\./);
     assert.ok(parting.contacts.filter(c => c.hold === parting.holds[0].n).every(c => c.void === let_go.t));
   }
   // or the analyst tells it so: the reports are void from that moment, the estimate falls back, and the crew searches again
   const game = start(w);
   game.order('RQ4-1', mover.id, 'standoff', 600);
   const t = game.sim.events.find(e => e.kind === 'contact').t + 900;
-  assert.deepEqual(game.crew('RQ4-1', 'search', t), {ok: false, why: 'the crew holds a contact: tell it the contact is not the subject, or task the aircraft elsewhere'});
+  assert.deepEqual(game.crew('RQ4-1', 'search', t), {ok: false, why: 'crew holding contact: reject it or retask the aircraft'});
   assert.ok(game.crew('RQ4-1', 'reject', t).ok);
   const after = game.sim, p = after.pirs.find(q => q.id === mover.id);
   assert.equal(p.aim(t - 60).datum.kind, 'contact'); assert.equal(p.aim(t + 60, t + 60).datum.kind === 'contact' && after.holds.at(-1).subject === false, false);
   assert.ok(after.contacts.filter(c => c.hold === 1).every(c => c.void === t));
   assert.equal(after.holds[0].end, 'overruled');
   assert.ok(after.holds.slice(1).every(h => h.key !== 'N-1+N-2'), 'it does not take the same pair again');
-  assert.match(after.events.find(e => e.kind === 'contact_released').title, /contact given up on your word/);
+  assert.match(after.events.find(e => e.kind === 'contact_released').title, /contact released by analyst/);
 });
 
 test('the analyst keeps control: a word stops the search, holds the aircraft, sends it back to the datum or starts it again; a fix overrules the crew', () => {
@@ -300,7 +301,7 @@ test('the analyst keeps control: a word stops the search, holds the aircraft, se
   assert.ok(!sim.events.some(e => e.kind === 'contact') && sim.searches[0].end === 'stopped by the analyst');
   for (const later of [t + 1800, t + 7200]) assert.ok(km(aircraftAt(sim, 'MQ9-1', later), where) <= reaper.profiles.close.orbit_km * 2 + 1, 'it holds where it was');
   assert.equal(crewAt(sim, 'MQ9-1', t + 60).state, 'held');
-  assert.match(sim.events.find(e => e.kind === 'search_stopped').detail, /has stopped searching for PIR-\d on your word and holds where it is, \d+ km from the estimate\./);
+  assert.match(sim.events.find(e => e.kind === 'search_stopped').detail, /^Holding on analyst's order, \d+ km from datum\./);
   // back to the datum: the orbit is the estimate's again, as it was before crews searched
   assert.ok(game.crew('MQ9-1', 'datum', t + 1800).ok);
   sim = game.sim;
@@ -313,7 +314,7 @@ test('the analyst keeps control: a word stops the search, holds the aircraft, se
   // sent to hold at the estimate, the crew never searches: the aircraft does what it did before
   const quiet = simulate(w, {orders: [order('MQ9-1', 'close', {search: false})]});
   assert.deepEqual(kinds(quiet, 'MQ9-1'), []);
-  assert.match(quiet.events.find(e => e.kind === 'on_station').detail, /The crew will hold at the estimate and not search\.$/);
+  assert.match(quiet.events.find(e => e.kind === 'on_station').detail, /Holding at datum, no search\.$/);
   const qp = quiet.pirs.find(p => p.id === mover.id), arrived = quiet.events.find(e => e.kind === 'on_station').t;
   for (const later of [arrived + 1800, arrived + 9000]) assert.ok(Math.abs(km(aircraftAt(quiet, 'MQ9-1', later), qp.aim(later)) - reaper.profiles.close.orbit_km) < 1.5);
   // a fix of the analyst's is a new datum for a crew that is searching, and overrules a crew whose contact it disagrees with
@@ -329,7 +330,7 @@ test('the analyst keeps control: a word stops the search, holds the aircraft, se
   assert.ok(found.markFix('IMG-001', far, call + 720).ok);
   const over = found.sim, given = over.events.find(e => e.kind === 'contact_released');
   assert.equal(over.holds[0].end, 'overruled');
-  assert.match(given.detail, /Your fix puts the subject of PIR-\d 40 km from the contact the crew held\. The crew has given the contact up, its contact reports are withdrawn, and it is searching from your fix\./);
+  assert.match(given.detail, /Analyst's fix 40 km from the held contact\. Contact reports withdrawn; searching from the fix\./);
   assert.equal(over.pirs.find(p => p.id === mover.id).aim(call + 780).datum.kind, 'fix');
 });
 
@@ -347,7 +348,7 @@ test('only an aircraft on a moving requirement has a crew that searches; what le
   const call = game.sim.events.find(e => e.kind === 'contact').t;
   game.recall('MQ9-1', call + 1800);
   const sim = game.sim, pir = sim.pirs.find(p => p.id === mover.id), lost = sim.events.find(e => e.kind === 'contact_lost');
-  assert.match(lost.detail, /has left the contact it held for PIR-\d \(recalled\)\. Its last contact report was at D1 \d{4}Z; the estimate ages from there\./);
+  assert.match(lost.detail, /^Left the contact \(recalled\)\. Last contact report D1 \d{4}Z\.\nThe estimate is dead-reckoned from that report\./);
   assert.deepEqual([sim.holds[0].until, sim.holds[0].end], [call + 1800, 'recalled']);
   const last = sim.contacts.at(-1), later = pir.aim(call + 9000);
   assert.ok(last.t <= call + 1800 && last.void == null);

@@ -172,7 +172,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     for (const b of root.querySelectorAll('.cam-modes button')) {
       const o = (state.sensors || []).find(x => x.mode === b.dataset.mode), base = sensors.find(x => x.mode === b.dataset.mode)?.label || '';
       b.setAttribute('aria-pressed', String(!!o?.on)); b.classList.toggle('is-off', !!o && !o.ok); b.setAttribute('aria-disabled', String(!!o && !o.ok));
-      b.title = o && !o.ok ? `${base} · cannot be used here: ${o.why}` : o?.dark ? `${base} · ${o.why}` : `${base}${o?.usual ? ' · the sensor this orbit opens on' : ''} (M steps through)`;
+      b.title = o && !o.ok ? `${base} · cannot be used here: ${o.why}` : o?.dark ? `${base} · ${o.why}` : `${base}${o?.usual ? ' · default for this orbit' : ''} (M steps through)`;
     }
     root.dataset.mode = state.mode || mode;
     label(find('[data-action=source] b'), state.mode || mode);
@@ -187,7 +187,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     flight.hidden = !state.status;
     if (!flight.hidden) { label(find('.cam-flight'), state.status); const req = find('.cam-requirement'); req.hidden = !state.notice; if (state.notice) { label(req, state.notice); req.dataset.mismatch = String(!!state.warn); } }
     empty.hidden = !!frame;
-    if (!frame) { label(find('.cam-empty h2'), state.emptyTitle || 'No picture'); label(find('.cam-empty p'), state.emptyDetail || ''); }
+    if (!frame) { label(find('.cam-empty h2'), state.emptyTitle || 'No sensor view'); label(find('.cam-empty p'), state.emptyDetail || ''); }
     buttons.switch.hidden = !!frame;
     label(find('.cam-clock small'), !playing ? 'Paused' : rate < 0 ? 'Replay' : 'Live');
     label(find('.cam-clock time'), clockText(t) + ' UTC');
@@ -197,8 +197,8 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     label(find('.cam-subject strong'), state.target || state.seeking || 'No target in reach');
     label(find('.cam-count span'), state.shots === 1 ? '1 exposure' : state.shots + ' exposures');
     buttons.prev.disabled = buttons.next.disabled = state.targets < 2;
-    label(hint, !frame ? '' : marking ? 'Click the subject in the picture to mark its fix on the exposure just taken · F cancels' : state.why ? state.why : state.collects ? `Looking close · the exposure collects the whole ${state.collects} frame round this point` + (state.off ? ' · R returns to the target' : state.canShoot ? ' · Space takes it' : '')
-      : state.off ? 'Steered off the cued point · R returns to it' : state.steered ? 'Field set by hand · R returns to the sensor\'s own frame'
+    label(hint, !frame ? '' : marking ? 'Click the subject to mark its fix · F cancels' : state.why ? state.why : state.collects ? `Exposure collects the whole ${state.collects} frame` + (state.off ? ' · R returns to target' : state.canShoot ? ' · Space to expose' : '')
+      : state.off ? 'Off the cue point · R returns' : state.steered ? 'Manual field of view · R resets'
       : touch ? 'Drag to steer · Pinch to zoom' + (state.canShoot ? ' · Tap the shutter' : '') : 'Drag to steer · Scroll to zoom' + (state.canShoot ? ' · Space takes the exposure' : ''));
     if (had !== !!frame) pointers.clear();
     controls();

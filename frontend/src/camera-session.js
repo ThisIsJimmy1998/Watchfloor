@@ -20,13 +20,13 @@ import {destination} from './geo.js';
 
 const reasonText = {
   ground: ['On the ground', 'Task the aircraft to launch it.'],
-  weather: ['Orbit untenable', 'Severe convection: the aircraft cannot hold a stable orbit here.'],
-  damaged: ['Sensor lost', 'Battle damage: the sensor turret is gone. The aircraft is recovering to base.'],
-  lost: ['Aircraft lost', 'This aircraft was shot down.'],
-  downlink: ['No downlink', 'The downlink is jammed: there is no connection to the satellite.'],
-  offline: ['Payload offline', 'The operator has taken the payload offline.'],
-  manoeuvre: ['Unavailable', 'The satellite is manoeuvring to avoid debris and cannot image.'],
-  preempted: ['Unavailable', 'Re-tasked to a higher-priority national requirement outside the theater.'],
+  weather: ['Orbit untenable', 'Severe convection: no stable orbit.'],
+  damaged: ['Sensor lost', 'Battle damage: sensor turret lost. RTB.'],
+  lost: ['Aircraft lost', 'Shot down.'],
+  downlink: ['No downlink', 'Downlink jammed.'],
+  offline: ['Payload offline', 'Payload taken offline by the operator.'],
+  manoeuvre: ['Unavailable', 'Collision-avoidance manoeuvre; cannot image.'],
+  preempted: ['Unavailable', 'Retasked to a higher-priority national requirement outside the theater.'],
 };
 const SHOT_WIDTH = 1920;
 const SETTLE = .22;            // seconds (of the wall clock) in which the picture closes most of the way onto a new aim
@@ -82,7 +82,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       const down = satelliteStatus(world, game.sim, source, t);
       if (down.down) return `${down.why} · until ${dtg(down.until)}`;
       // (the rules can find a target in reach a fraction of a second either side of the pass's rounded times)
-      if (s?.chosen) return `In access of ${s.chosen.pir.id} · ${Math.max(0, Math.ceil((s.chosen.look.pass || s.aim.pass).end - t))} s left`;
+      if (s?.chosen) return `In access · ${s.chosen.pir.id} · ${Math.max(0, Math.ceil((s.chosen.look.pass || s.aim.pass).end - t))} s left`;
       if (s?.aim.phase === 'approach') return `Slewing to ${s.aim.cue.id} · access in ${Math.max(0, Math.ceil(Math.max(s.aim.pass.start, s.aim.cue.issued) - t))} s`;
       if (s?.aim.phase === 'hold') return `On ${s.aim.cue.id} · access opening`;
       return s?.aim.phase === 'release' ? 'Returning to the ground track' : 'Automatic orbit · looking along the ground track';
@@ -99,9 +99,9 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     const crew = at.phase === 'station' ? crewAt(game.sim, source.id, t) : null;
     if (crew?.words) return crew.words + (leave != null ? ` · fuel until ${dtg(leave)}` : '');
     if (leave != null) return `On station${pir} · fuel until ${dtg(leave)}`;
-    return {parked: `Parked at ${source.home.name}`, turnaround: `Turning round until ${dtg(at.readyAt)}`, repair: `In repair until ${dtg(at.readyAt)}`,
+    return {parked: `Parked at ${source.home.name}`, turnaround: `Turnaround until ${dtg(at.readyAt)}`, repair: `In repair until ${dtg(at.readyAt)}`,
       transit: `En route${pir} · ETA ${at.eta ? dtg(at.eta) : ''}`, station: `On station${pir} · ${at.profile === 'close' ? 'close orbit' : 'stand-off orbit'}`,
-      hold: `Turned away${pir} · holding outside the ring`, holding: `Holding · ${source.holding?.name || 'on patrol'}`, rtb: at.damaged ? 'Mission-killed · recovering to base' : 'Returning to base'}[at.phase] || '';
+      hold: `Turned away${pir} · holding outside the ring`, holding: `Holding · ${source.holding?.name || 'on patrol'}`, rtb: at.damaged ? 'Mission-killed · RTB' : 'RTB'}[at.phase] || '';
   }
   // The reason there is no picture at all: the collector itself is not looking.
   function none(t) {
@@ -119,7 +119,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     if (!orbital) return '';
     let best = null;
     for (const pir of game.sim.pirs.filter(p => p.issued <= t)) for (const pass of passesFor(world, source, pir)) if (pass.start > t && (!best || pass.start < best.pass.start)) best = {pass, pir};
-    return best ? `Next access: ${best.pir.id} at ${dtg(best.pass.start)}, elevation ${Math.round(best.pass.maxElevation)}°` : 'No further access to an open requirement today';
+    return best ? `Next access: ${best.pir.id} at ${dtg(best.pass.start)}, elevation ${Math.round(best.pass.maxElevation)}°` : 'No further access to an open PIR';
   }
 
   // The record of a view for the measuring tool's arithmetic: what groundPoint() needs to turn a place in the
@@ -203,12 +203,12 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       radar ? '' : `SUN <b>${Math.round(look.sun)}°</b>`, `AIM <b>${place(picture.at)}</b>`,
       // a subject under way: what the sensor is cued to is an estimate, this old and good to this
       est ? `EST <b>${est.datum.kind === 'fix' ? 'fix' : est.datum.kind === 'contact' ? 'crew\'s contact' : est.report?.kind === 'reckoned' ? 'reckoning' : est.report?.kind === 'sighting' ? 'sighting' : 'report'} of ${dtgOf(est.datum.at).slice(3)}</b> · ${est.datum.kind === 'contact' ? Math.round(est.age / 60) + ' min' : (est.age / 3600).toFixed(1) + ' h'} old · within <b>${Math.round(est.radiusKm)} km</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
-    const notice = !pir ? '' : look.commercial ? `Commercial order: browse preview only. Full resolution is delivered ${Math.round(look.latency / 3600)} h after collection.`
-      : look.dark ? (orbital ? 'No daylight at the target: an optical sensor has nothing to image.' : 'No daylight at the target: the daylight camera has nothing to image. M changes the sensor.')
-      : look.dazzle ? 'Sensor dazzled: a ground laser is in the optics.' : look.jam ? 'Radar jammed: noise in the receive band.' : look.latency ? `Exploitation backlog: this image is delivered ${span(look.latency)} late.` : '';
+    const notice = !pir ? '' : look.commercial ? `Commercial order: browse preview only; full resolution ${Math.round(look.latency / 3600)} h after collection.`
+      : look.dark ? (orbital ? 'No daylight at target: EO cannot image.' : 'No daylight at target: daylight camera cannot image. M changes sensor.')
+      : look.dazzle ? 'Sensor dazzled by ground laser.' : look.jam ? 'Radar jammed: noise in the receive band.' : look.latency ? `PED backlog: delivery ${span(look.latency)} late.` : '';
     const stormy = !pir && !orbital && lookAt(world, game.sim, source, world.pirs[0], t).reason === 'weather';
     const why = busy ? 'Saving the exposure…' : !arrived ? 'Slewing…' : pir ? '' : stormy ? reasonText.weather[1]
-      : s.aim.cue && s.aim.phase !== 'release' ? (orbital ? `${s.aim.cue.id} is not yet in access` : `${s.aim.cue.id} is not yet in reach of the sensor`) : '';
+      : s.aim.cue && s.aim.phase !== 'release' ? (orbital ? `${s.aim.cue.id} is not yet in access` : `${s.aim.cue.id} not yet in sensor reach`) : '';
     // How much of the picture an exposure records. The sensor collects the site frame round the aim whatever the
     // zoom: wider than that, a box marks it; closer, the picture is a look inside it.
     const across = pixel * meta.crop.width, shape = Math.min(4, 3 * meta.crop.width / meta.crop.height), site = pir ? pir.extent_m * shape / 4 : 0, exposure = pir ? site / across : 0;
@@ -279,7 +279,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       look.mode === 'EO' ? `SUN <b>${Math.round(look.sun)}°</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     const from = performance.now();
     ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, sensors: sensorsNow(s, t), canAhead: true, pitch: free.pitch, pitchTo: gaze ? gaze.pitch : free.pitch, data, notice: '', warn: false, target: '', seeking: 'Free look',
-      frame: box => view.frame(s.view, t, box, {draft}), canShoot: false, why: busy ? 'Saving the exposure…' : s.forced ? 'View from the turret · there is nothing to collect at a Blue base' : 'Free look · the shutter is offered when the sensor is on a target · R returns it', steered: true, exposure: 0, collects: '', off: true,
+      frame: box => view.frame(s.view, t, box, {draft}), canShoot: false, why: busy ? 'Saving the exposure…' : s.forced ? 'Turret view · nothing to collect at base' : 'Free look · shutter available on a target · R returns', steered: true, exposure: 0, collects: '', off: true,
       level: Math.max(0, Math.min(1, Math.log(s.widest / free.fov) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: (free.fov < 10 ? free.fov.toFixed(1) : Math.round(free.fov)) + '°',
       cue: null, canMark: false, moving: false, north: -free.yaw, metres: null, free: true,
       condition: s.aim.cue && s.aim.phase !== 'release' ? `${s.aim.cue.id} · ${s.aim.cue.question}` : nextAccess(t)});
@@ -292,9 +292,9 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     homing = false;
     if (gaze) return true;
     if (!sight) return false;
-    if (!canGaze(source)) { onNotice?.(orbital ? 'A satellite\'s sensor looks at the ground of its pass: it has no view ahead.' : `${source.name} carries a radar and no camera: there is no view ahead to show.`, true); return false; }
+    if (!canGaze(source)) { onNotice?.(orbital ? 'Satellite sensor: no view ahead.' : `${source.name}: radar only, no view ahead.`, true); return false; }
     if (isRadar(sight.look.mode)) {
-      if (!camera) { onNotice?.('A radar has no view ahead. Choose the camera (M), then H turns it to the horizon.', true); return false; }
+      if (!camera) { onNotice?.('Radar: no view ahead. M selects the camera; H looks ahead.', true); return false; }
       mode = sight.look.sun > FREE.twilight && sensorsOf(source).some(x => x.mode === 'EO') ? 'EO' : sensorsOf(source).some(x => x.mode === 'IR') ? 'IR' : 'EO';
     }
     gazing = gazeAt(sight.aim.from, shown?.at || sight.at, shown?.field || sight.field); gazing.fov = Math.min(LIMITS.wide, gazing.fov); gaze = {...gazing};
@@ -340,14 +340,14 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   }
   function mark({u, v}) {
     const t = clock.t, shot = lastExposure(t);
-    if (!sight || !shot) { onNotice?.('Take an exposure first: a fix is marked on an exposure, within half a minute of taking it here or at any time on the exploitation desk.', true); return; }
-    if (canRecord && !canRecord()) { onNotice?.('You are reviewing the past. Return to the latest time to mark a fix.', true); return; }
+    if (!sight || !shot) { onNotice?.('Take an exposure first. Mark a fix within 30 s here, or later on the exploitation desk.', true); return; }
+    if (canRecord && !canRecord()) { onNotice?.('Reviewing the past. Return to the latest time to mark a fix.', true); return; }
     const g = groundPoint(metaOf(sight.view), u, v), at = toGeo(sight.at, g.x, g.z);
     const pir = game.sim.pirs.find(p => p.id === shot.pir), centre = shot.aim ? toGeo(shot.ref || pir, shot.aim.x, shot.aim.z) : shot.ref || pir;
-    if (km(centre, at) * 1000 > shot.extent * .7) { onNotice?.(`That point is outside ${shot.id}'s frame. Mark the fix inside the exposure.`, true); return; }
+    if (km(centre, at) * 1000 > shot.extent * .7) { onNotice?.(`Point outside ${shot.id}'s frame. Mark the fix inside the exposure.`, true); return; }
     const done = game.markFix(shot.id, at, t);
     if (!done.ok) { onNotice?.(done.why, true); return; }
-    onNotice?.(`Fix marked on ${shot.id}: ${place(at)} at ${dtg(shot.t)}. The estimate is now reckoned from it.`);
+    onNotice?.(`Fix marked on ${shot.id}: ${place(at)}, ${dtg(shot.t)}. Estimate now reckoned from this fix.`);
     onFix?.(done.fix);
     // the cue has moved to the fix: the operator's steering was toward what is now the centre
     pan = {x: 0, z: 0}; dirty = true; update(performance.now(), true);
@@ -410,7 +410,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
 
   async function expose() {
     if (!sight?.chosen || busy || shown?.slewing) return;
-    if (canRecord && !canRecord()) { onNotice?.('You are reviewing the past. Return to the latest time to take an exposure.', true); return; }
+    if (canRecord && !canRecord()) { onNotice?.('Reviewing the past. Return to the latest time to take an exposure.', true); return; }
     const t = clock.t, s = read(t), live = size(), shot = {width: SHOT_WIDTH, height: Math.round(SHOT_WIDTH * live.height / live.width)};
     if (!s.chosen) return;
     // whose target the frame shows, and so whose exposure this is

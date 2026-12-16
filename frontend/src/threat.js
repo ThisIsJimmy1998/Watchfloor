@@ -110,6 +110,5 @@ export function pctChange(before, after) {
   const b = Math.round(before * 100), a = Math.round(after * 100);
   if (b === a) return `unchanged at ${a}%`;
   if (b <= 0) return `from 0% to ${a}%`;
-  const rel = Math.round((after - before) / before * 100);
-  return `from ${b}% to ${a}% (${rel > 0 ? 'increased' : 'reduced'} by ${Math.abs(rel)}%)`;
+  return `from ${b}% to ${a}%`;
 }

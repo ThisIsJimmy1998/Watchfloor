@@ -247,11 +247,11 @@ test('an order still cannot change what happened before it, with subjects under 
 test('the requirement comes with its last report, and J2 sends another every few hours while it is open', () => {
   const sim = start(live).sim, pir = sim.pirs.find(p => p.id === mover.id);
   const issued = sim.events.find(e => e.kind === 'pir_issued' && e.pir === pir.id);
-  assert.match(issued.detail, /Last reported at 21\.\d\d°N 121\.\d\d°E at D0 \d{4}Z, course \d{3}°, \d+ kt, by a partner nation's coastal surveillance radar\. Good to about 8 km, 20° and 3 kt/);
+  assert.match(issued.detail, /\nLast reported 21\.\d\d°N 121\.\d\d°E at D0 \d{4}Z, course \d{3}°, \d+ kt, by a partner nation's coastal surveillance radar\.\nAccuracy about 8 km, 20°, 3 kt/);
   assert.match(issued.detail, /Not imagery\.$/);
   const later = sim.events.filter(e => e.kind === 'locating' && e.pir === pir.id);
   assert.deepEqual(later.map(e => e.t), pir.reports.slice(1).filter(r => r.received < pir.deadline).map(r => r.received));
-  assert.ok(later.length >= 1 && later.every(e => /^J2: locating report/.test(e.title) && e.detail.includes('Last reported at')));
+  assert.ok(later.length >= 1 && later.every(e => /^J2: locating report/.test(e.title) && e.detail.includes('Last reported ')));
   assert.ok(!sim.events.some(e => e.kind === 'locating' && e.pir === fixedPir.id));
   assert.equal(T.dtgOf(-5520), 'D0 2228Z'); assert.equal(T.dtgOf(0), 'D1 0000Z'); assert.equal(T.dtgOf(86400 + 61), 'D2 0001Z');
   // nothing in what the analyst is told depends on the variant: the report's course and speed are the feared activity's

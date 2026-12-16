@@ -284,15 +284,13 @@ def _profiles(kind: str) -> dict:
 # trainer's own records (its scenario file) describe the turn trainer, where the Reaper's radar is not used,
 # and are left as they are.
 QUALITY = {
-    "MQ-9A Reaper": "MTS-B turret from a close orbit: daylight television, very high (0.12 m), enough to target; infrared at "
-                    "night or by choice, a level lower. AN/APY-8 Lynx imaging radar, through cloud, darkness and camouflage, "
-                    "out to 80 km: identifies by size, outline and layout where those are enough; cannot classify or target",
-    "MQ-4C Triton": "AN/ZPY-3 maritime radar from stand-off or close in: tracks every surface contact and, by inverse "
-                    "synthetic aperture radar, identifies large ships; its ground strip map detects ashore and identifies "
-                    "nothing. MTS-B turret within 68 km, so on a close look inside the defences: daylight television, high "
-                    "(0.6 m), identifies and classifies; infrared a level lower",
-    "RQ-4B Global Hawk (Block 40)": "MP-RTIP imaging radar from stand-off, the Block 40's only sensor: identifies by size, "
-                                    "outline and layout, through cloud and at night; cannot classify or target. No camera",
+    "MQ-9A Reaper": "MTS-B turret, close orbit: daylight TV 0.12 m, to target; infrared a level lower. AN/APY-8 Lynx "
+                    "imaging radar to 80 km, through cloud and darkness: identifies by size and outline; cannot classify or target",
+    "MQ-4C Triton": "AN/ZPY-3 maritime radar, stand-off or close: tracks surface contacts; ISAR identifies large ships; "
+                    "detect only ashore. MTS-B turret within 68 km (close look): daylight TV 0.6 m, identifies and "
+                    "classifies; infrared a level lower",
+    "RQ-4B Global Hawk (Block 40)": "MP-RTIP imaging radar from stand-off, through cloud and darkness: identifies by size "
+                                    "and outline; cannot classify or target. No camera",
 }
 
 # The watch adds one of each to the trainer's five aircraft. They are listed here and not in the trainer's
@@ -316,10 +314,9 @@ LOW_OBSERVABLE = [
              "aircraft is forward at Basa Air Base, because that endurance would not cover the distance from Guam. "
              "It leaves its orbit when it has only the fuel to get home, and the detachment needs twelve hours to "
              "turn it round. Every figure is a training value.",
-     "quality_note": "Electro-optical/infrared full-motion video from a penetrating orbit at about 50,000 ft: high "
-                     "(0.4 to 1 m) by day, enough to identify and classify but not to target; infrared at night or by "
-                     "choice, a level lower. No radar. Low-observable: a quarter of a Reaper's engagement risk. Six hours of fuel, "
-                     "twelve hours to turn round, one aircraft"},
+     "quality_note": "EO/IR full-motion video, penetrating orbit at about 50,000 ft: 0.4 to 1 m by day, identifies and "
+                     "classifies, cannot target; infrared a level lower. No radar. Engagement risk a quarter of a "
+                     "Reaper's. Six hours' fuel; 12 h turnaround"},
     {"id": "RQ180-1", "type": "RQ-180", "class": "LO HALE", "sensor": "SAR", "base": "ANDERSEN", "speed_kmh": 740,
      "susceptibility": 0.12, "kill_share": 0.5,
      "note": "The aircraft the press calls the RQ-180: a large, very low-observable, high-altitude, long-endurance "
@@ -329,10 +326,9 @@ LOW_OBSERVABLE = [
              "size, outline and layout, through cloud and at night, and can never classify or target. One "
              "aircraft, on the ground at Andersen Air Force Base on Guam when the watch opens: four to five hours "
              "from any target. Every figure is a training value drawn from press reporting.",
-     "quality_note": "Imaging radar from a penetrating orbit, through cloud and at night, its only sensor here: "
-                     "identifies by size, outline and layout; cannot classify or target. Very low-observable: an eighth of a Reaper's "
-                     "engagement risk. Starts on the ground at Andersen, four to five hours away; twelve hours to "
-                     "turn round, one aircraft"},
+     "quality_note": "Imaging radar, penetrating orbit, its only sensor here: identifies by size and outline through "
+                     "cloud and darkness; cannot classify or target. Engagement risk an eighth of a Reaper's. On the "
+                     "ground at Andersen, four to five hours out; 12 h turnaround"},
 ]
 # The Triton and the Global Hawk fly the long leg from Guam. The crisis began six hours before the watch,
 # so both are already airborne on a holding orbit in the Philippine Sea when it opens.
@@ -345,25 +341,20 @@ BRIEFING = {
     "speakers": [
         {"name": "Capt. Mina Chen", "role": "J2 · Director of Intelligence", "label": "01   /   THE QUESTION",
          "still": "Twenty-four hours", "note": "ONE CONTINUOUS WATCH",
-         "line": "Six hours ago OPFOR declared sea control drills across the South China Sea. I don't believe "
-                 "the word drills. At zero hundred on day two the Commander decides whether to move U.S. forces, "
-                 "and he decides on what your cell reports. My questions are my best guesses and some will be "
-                 "wrong. Report what the imagery shows, how sure you are, and what you have not seen."},
+         "line": "OPFOR declared sea control drills six hours ago. I don't believe the word. At zero hundred on "
+                 "day two the Commander decides whether to move U.S. forces. Some of my questions will be wrong. "
+                 "Report what the imagery shows, how sure you are, and what you have not seen."},
         {"name": "Maj. Eli Brooks", "role": "Collection Manager", "label": "02   /   YOUR COLLECTORS",
          "still": "Fly the aircraft, ride the orbits", "note": "SEVEN AIRCRAFT · EIGHT SATELLITES",
-         "line": "Three Reapers are parked on Luzon and Palawan. The Triton and the Global Hawk are holding in "
-                 "the Philippine Sea. You task the aircraft. The satellites fly their orbits whether you ask or "
-                 "not, so know when each one passes and be on its sensor when it does. Yulin, Fiery Cross and "
-                 "Scarborough sit inside OPFOR air defences. Fly an aircraft in there and it may not come back. "
-                 "Two low-observable aircraft are much harder to hit, and you have one of each: an RQ-170 at "
-                 "Basa with six hours of fuel, and an RQ-180 on the ground at Andersen, four hours out."},
+         "line": "Three Reapers wait on Luzon and Palawan; the Triton and Global Hawk hold over the Philippine "
+                 "Sea. You task the aircraft; satellites fly their orbits regardless. Aircraft sent to Yulin, "
+                 "Fiery Cross or Scarborough may not return. The low-observable RQ-170 and RQ-180 are much harder "
+                 "to hit."},
         {"name": "Lt. Anika Rao", "role": "METOC and White Cell", "label": "03   /   THE PICTURE",
          "still": "You are the imagery analyst", "note": "WEATHER · LASERS · JAMMING · DECEPTION",
-         "line": "Optical sensors need a cloud-free line of sight and daylight. Radar sees through cloud and at "
-                 "night, and it can identify but never classify or target. OPFOR will dazzle optical "
-                 "satellites, jam downlinks and cover what it is doing when it knows a sensor is overhead. "
-                 "Requirements and events arrive when they arrive, at any hour, and each requirement carries "
-                 "its own latest time of value. Take the picture, exploit it yourself, and file before that time."},
+         "line": "Optical sensors need daylight and a cloud-free line of sight. Radar sees through cloud and "
+                 "darkness; it can identify, never classify or target. OPFOR will dazzle satellites, jam downlinks "
+                 "and conceal activity when a sensor is overhead. Report before each latest time of value."},
     ],
 }
 
@@ -443,7 +434,7 @@ def _requirement(seed, p: dict, twist: dict | None, drawn: bool, sectors: dict, 
         "issued": issued, "deadline": deadline, "asks": ASKS[key],
         "min_res": p["min_res"], "level": LEVEL_OF_RES.get(p["min_res"], "identify"),
         "detect_res": p.get("detect_res", "low"), "feature": p.get("feature"), "injected": drawn,
-        "inject_text": (p.get("inject") or "").replace("LTIOV: turn {deadline}", "LTIOV: {deadline}")
+        "inject_text": (p.get("inject") or "").replace("LTIOV: turn {deadline}", "LTIOV: {deadline}").replace("New requirement {id}: ", "{id}: ")
         .format(id=p["id"], deadline=_dtg(deadline)) if drawn else "",
         # radar can identify here only where size, outline and layout are enough (the trainer's SAR_ID cards)
         "sar_identifies": "SAR_ID" in cards, "isar_identifies": icon in SHIP_ICONS and p["min_res"] == "medium",
@@ -521,6 +512,30 @@ EVENT_FROM = 1200              # no event in the first twenty minutes of the wat
 EVENT_GAP = 1800               # and no two within half an hour of each other
 # What the trainer's event texts say by the turn, said by the clock: the browser fills in the times.
 EVENT_WORDS = [
+    # The continuous watch's wording of each event, by the clock and in a line; the detail after the line break
+    # is shown in the watch log and behind the notice. (The trainer's own wording follows, for any event not here.)
+    ("a severe (G4) geomagnetic storm is in progress. Equatorial ionospheric scintillation is degrading narrowband SATCOM: the {channel} is down this period. Imaging satellites and the other reporting paths are unaffected.",
+     "{channel} down until {until}: G4 geomagnetic storm. Imaging satellites and other reporting paths unaffected.\nEquatorial ionospheric scintillation is degrading narrowband SATCOM."),
+    ("the undersea fibre-optic trunk has been cut. The {channel} is down this period.",
+     "{channel} down until {until}: undersea fibre-optic trunk cut."),
+    ("{asset} ({asset_type}) is executing a collision-avoidance manoeuvre against tracked debris and is unavailable for imaging this period.",
+     "{asset} unavailable until {until}: collision-avoidance manoeuvre against tracked debris."),
+    ("{asset} ({asset_type}) has been re-tasked against a higher-priority national requirement outside the theater and is unavailable for theater tasking this period.",
+     "{asset} retasked to a higher-priority national requirement outside the theater; unavailable until {until}."),
+    ("{asset} ({asset_type}) ground-aborted on a sensor-turret fault during pre-flight and is non-mission-capable this period.",
+     "{asset} ground abort, sensor-turret fault on preflight. NMC until {until}."),
+    ("{base} is closed this period: a disabled aircraft is fouling the runway. No sorties can launch from there.",
+     "{base} closed until {until}: disabled aircraft fouling the runway. No launches."),
+    ("the synthetic aperture radar (SAR) exploitation cell is saturated. SAR imagery from national tasking collected this period is delivered one period late.",
+     "SAR PED backlog: national SAR collected before {until} delivered {delay} late.\nThe synthetic aperture radar (SAR) exploitation cell is saturated."),
+    ("the operator of {asset_type} has offered priority tasking and direct downlink for this period. Imagery from {asset} tasked this period is delivered {latency} period after collection instead of two.",
+     "{asset} priority tasking and direct downlink until {until}: delivered {latency} after collection instead of six hours.\nOffered by the operator of {asset_type}."),
+    ("the Commander's decision brief has been advanced. The latest time information is of value (LTIOV) for {pir} is now turn {deadline}.",
+     "{pir} LTIOV now {deadline}: Commander's decision brief advanced."),
+    ("to avoid an incident while talks are under way, INDOPACOM J3 has prohibited unmanned aircraft system (UAS) orbits over {sector} this period. Stand-off and satellite collection are unaffected.",
+     "UAS close orbits over {sector} prohibited until {until}. Stand-off and satellite collection unaffected.\nINDOPACOM J3 restriction, to avoid an incident while talks are under way."),
+    ("a partner-nation maritime patrol aircraft has reported activity in the vicinity of {sector}. The report is logged against {pir} as low-confidence, single-source evidence: a tipper, not imagery.",
+     "partner-nation MPA reports activity near {sector}. Logged against {pir}: single-source tipper, low confidence; not imagery."),
     ("has offered priority tasking and direct downlink for this period. Imagery from {asset} tasked this period is delivered "
      "{latency} period after collection instead of two.",
      "has offered priority tasking and direct downlink until {until}. Imagery from {asset} collected before then is delivered "

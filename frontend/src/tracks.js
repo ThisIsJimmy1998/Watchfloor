@@ -327,16 +327,16 @@ export function reportText(report, motion) {
   // indications did, and it is worded so that it is true whatever is there.
   if (report.kind === 'reckoned') {
     const at = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? 'N' : 'S'} ${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? 'E' : 'W'}`;
-    return `No source holds a contact at sea. If the ships sailed when the indications began, they cleared ${at} at about ${dtgOf(report.t)}, ` +
-      `and a column leaving on the usual departure steers ${String(report.course).padStart(3, '0')}° at ${report.kn} kt. That is ${report.source}: reckoned, not observed. ` +
-      `If they sailed it is good to about ${motion.accuracy.km} km, ${motion.accuracy.deg}° and ${motion.accuracy.kn} kt. Not imagery.`;
+    return `No contact held at sea. If the ships sailed when the indications began, they cleared ${at} about ${dtgOf(report.t)}, ` +
+      `${String(report.course).padStart(3, '0')}° at ${report.kn} kt on the usual departure.\nThat is ${report.source}: reckoned, not observed. ` +
+      `If they sailed, accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accuracy.kn} kt. Not imagery.`;
   }
   if (report.kind === 'sighting') {
     const at = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? 'N' : 'S'} ${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? 'E' : 'W'}`;
-    return `Last reported at ${at} at ${dtgOf(report.t)}, by ${report.source}. No course or speed was given. Good to about ${motion.accuracy.km} km. Not imagery.`;
+    return `Last reported ${at} at ${dtgOf(report.t)}, by ${report.source}; no course or speed given.\nAccuracy about ${motion.accuracy.km} km. Not imagery.`;
   }
   const lat = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? 'N' : 'S'}`, lon = `${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? 'E' : 'W'}`;
   const way = report.kn < STOPPED_KN ? 'no way on' : `course ${String(report.course).padStart(3, '0')}°, ${report.kn} kt`;
-  return `Last reported at ${lat} ${lon} at ${dtgOf(report.t)}, ${way}, by ${report.source}. Good to about ${motion.accuracy.km} km, ` +
-    `${motion.accuracy.deg}° and ${motion.accuracy.kn} kt; the course and speed are that source's estimate. Not imagery.`;
+  return `Last reported ${lat} ${lon} at ${dtgOf(report.t)}, ${way}, by ${report.source}.\nAccuracy about ${motion.accuracy.km} km, ` +
+    `${motion.accuracy.deg}°, ${motion.accuracy.kn} kt. Not imagery.`;
 }

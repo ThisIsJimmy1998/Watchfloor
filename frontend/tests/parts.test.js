@@ -63,11 +63,11 @@ test('it is issued with a reckoning that is true whatever is there, and nothing 
   const r = req.parts.moving.reports;
   assert.ok(r.length === 1 && r[0].kind === 'reckoned' && Math.abs(r[0].lat - req.lat) < 1e-3 && Math.abs(r[0].lon - req.lon) < 1e-3 && r[0].t < r[0].received);
   const said = T.reportText(r[0], req.parts.moving.motion);
-  assert.match(said, /No source holds a contact at sea\. If the ships sailed/); assert.match(said, /reckoned, not observed/); assert.match(said, /Not imagery\.$/);
+  assert.match(said, /No contact held at sea\. If the ships sailed/); assert.match(said, /reckoned, not observed/); assert.match(said, /Not imagery\.$/);
   assert.ok(texts[0].includes(said) && texts[0].includes(PART));
   assert.doesNotMatch(texts[0].slice(texts[0].indexOf(PART)), /four|eight|fast craft|moorings|alongside/i);
   // a sighting gives a place and a time and offers no course or speed
-  assert.match(T.reportText({kind: 'sighting', lat: 21.8, lon: 121.3, t: -3600, received: 0, course: 0, kn: 0, source: 'a merchant master\'s sighting'}, req.parts.moving.motion), /No course or speed was given/);
+  assert.match(T.reportText({kind: 'sighting', lat: 21.8, lon: 121.3, t: -3600, received: 0, course: 0, kn: 0, source: 'a merchant master\'s sighting'}, req.parts.moving.motion), /no course or speed given/);
   // the estimate is dead reckoning from the harbour mouth, the same in every variant, and nothing of the truth
   for (const v of ['true', 'benign', 'different']) {
     const sim = start(worldOf(v)).sim, e = estimateAt(sim, PART, 7200);
@@ -208,7 +208,7 @@ test('a sensor and an aircraft are pointed at either target; a fix is the moving
   const hold = flown.holds.find(h => h.pir === PART && h.subject);
   assert.ok(hold, 'the crew found the column and holds it');
   const call = flown.events.find(e => e.kind === 'contact' && e.pir === PART);
-  assert.match(call.detail, new RegExp(`holds a contact matching the reckoning for ${PART}: a column of vessels at `));
+  assert.match(call.detail, new RegExp(`^Contact: a column of vessels, .+ Matches the reckoning for ${PART}; not identified\\.`));
   assert.doesNotMatch(call.detail, /four|eight|large|fast/i);
   assert.ok(flown.pirs.find(p => p.id === PART).contacts.length && estimateAt(flown, PART, hold.from + 600).datum.kind === 'contact');
   // the console offers both targets to a collector that has them in reach
@@ -236,11 +236,11 @@ test('where nothing has left, a crew sent to the moving part searches empty sea 
   // it says what it has covered as each circuit is flown, well before the latest time of value
   const sofar = mine.find(e => e.kind === 'search_covered');
   assert.ok(sofar && sofar.t < req.deadline - 3600, 'the first circuit is told in time to be used');
-  assert.match(sofar.detail, new RegExp(`has flown one circuit of its track line search with the maritime radar, sweep width 300 km, out to \\d+ km from the datum, and holds nothing matching the reckoning for ${PART}`));
+  assert.match(sofar.detail, new RegExp(`^Circuit 1 of track-line search flown, out to \\d+ km from datum; search continues\\.\\nThe maritime radar, sweep width 300 km; nothing matching the reckoning for ${PART}`));
   assert.ok(!mine.some(e => e.kind === 'contact') && !sim.holds.some(h => h.pir === PART) && !sim.pirs.find(p => p.id === PART).contacts.length, 'and holds nothing');
   const ended = mine.find(e => e.kind === 'search_exhausted');
   assert.ok(ended, 'the search ends');
-  assert.match(ended.detail, new RegExp(`has not found a contact matching the reckoning for ${PART}\\.`)); assert.match(ended.detail, /search flown, out to \d+ km from the datum/);
+  assert.match(ended.detail, new RegExp(`Nothing found matching the reckoning for ${PART}\\.`)); assert.match(ended.detail, /search flown, out to \d+ km from datum/);
   // the same order where the ships sailed: the words up to the finding are the same words
   const live = start(world); live.nextId('ORD'); live.order('MQ4C-1', PART, 'standoff', 600);
   const begun = e => e.find(x => x.kind === 'crew_search' && x.pir === PART)?.detail.replace(/^D\d \d{4}Z\. /, '');

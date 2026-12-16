@@ -32,7 +32,7 @@ export function mountReportDesk(host, {world, game, pirId, clock, isReplay, onFi
       <div class="desk-head"><b>${short}</b><span>${esc(long.toLowerCase())}</span><span>${esc(pir.id)} · ${esc(pir.sector_name)}</span>
         <span>precedence <b>${precedence(pir, t, world)}</b></span><span class="${closed ? 'late' : ''}">LTIOV ${dtg(pir.deadline)}${closed ? ' · passed' : ''}</span></div>
       <p class="desk-question">${esc(pir.question)} <small>Asks you to ${esc(pir.level)}: needs ${esc(TIER_TEXT[pir.min_res])} imagery, ${esc(world.meta.res_tiers[pir.min_res] || '')}.</small></p>
-      ${replay ? '<p class="wf-notice">You are in replay. Return to the latest time to file a report.</p>' : ''}
+      ${replay ? '<p class="wf-notice">Reviewing the past. Return to the latest time to file a report.</p>' : ''}
       <div class="desk-grid"><form class="desk-form">
         <fieldset><legend>Action on this requirement</legend><div class="desk-choices">${Object.entries(ACTIONS).map(([id, a]) =>
           `<label title="${esc(a.help)}${id === 'ESCALATE' && !escalate.ok ? ' ' + esc(escalate.why) : ''}"><input type="radio" name="action" value="${id}" ${draft.action === id ? 'checked' : ''} ${id === 'ESCALATE' && !escalate.ok ? 'disabled' : ''}><span>${esc(a.label)}</span></label>`).join('')}</div>

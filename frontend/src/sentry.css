@@ -45,6 +45,8 @@
 .wf-alert p{font-size:12.5px;line-height:1.5;color:#c3d4dd;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
 .wf-alert em{display:block;font:600 11px/1 var(--mono);font-style:normal;color:var(--cyan);margin-top:7px}
 .wf-alert em:empty{display:none}
+.wf-alert-more summary{cursor:pointer;margin-top:7px;font:600 9px/1 var(--mono);letter-spacing:1.4px;text-transform:uppercase;color:#7f97a5}
+.wf-alert-more p{margin-top:6px;color:#9fb3bf}
 .wf-alert-from{display:flex;align-items:center;gap:7px;margin-top:9px;font:600 9px/1 var(--mono);letter-spacing:1.4px;text-transform:uppercase;color:var(--cyan)}
 .wf-alert-from:before{content:"";width:12px;height:2px;background:currentColor}
 .wf-alert-from+strong{margin-top:6px}

@@ -45,7 +45,7 @@ test('METOC forecasts at the synoptic hours, and J2 gives notice of the decision
   assert.equal(notice.length, 1);
   assert.equal(notice[0].t, world.duration - world.meta.decision_notice_hours * HOUR);
   assert.equal(notice[0].title, 'J2: six hours to the decision');
-  assert.match(notice[0].detail, /^D1 1800Z\. At D2 0000Z the Commander decides/);
+  assert.match(notice[0].detail, /^Commander decides at D2 0000Z whether to move U\.S\. forces\./);
 });
 
 test('a requirement is issued at its own time and due by its own, and both are told as times', () => {
@@ -70,7 +70,7 @@ test('a White Cell event falls at its own time and lasts its own time', () => {
   for (const ev of quiet.white) {
     const told = quiet.events.find(e => e.kind === 'white_event' && e.key === ev.key && e.t === ev.at);
     assert.ok(told, `${ev.id} is announced when it happens`);
-    assert.ok(told.detail.startsWith(dtg(ev.at) + '. '));
+    assert.ok(!told.detail.startsWith('D1 ') && told.detail.length > 0, 'the notice carries its time in its header, not in its text: ' + told.detail);
     if (ev.duration) { assert.equal(ev.until, ev.at + ev.duration); assert.equal(told.end, ev.until); assert.ok(told.detail.includes(dtg(ev.until)), told.detail); }
   }
   // each kind, through what it does
@@ -106,7 +106,7 @@ test('a backlog, a vendor\'s offer and a stand-off restriction each hold for the
     event('ROE', 4 * HOUR, {close_denied: true}, {duration: 4 * HOUR, candidates: {sectors: [fixed.sector]}, text: 'No close orbit over {sector} until {until}.'})]));
   const sim = simulate(w, {});
   assert.deepEqual(sim.white.map(e => e.key), ['PED', 'SURGE', 'ROE']);
-  assert.match(sim.events.find(e => e.key === 'PED').detail, /^D1 0200Z\. SAR imagery collected before D1 0700Z is delivered 3 h 10 min late\.$/);
+  assert.match(sim.events.find(e => e.key === 'PED').detail, /^SAR imagery collected before D1 0700Z is delivered 3 h 10 min late\.$/);
   assert.match(sim.events.find(e => e.key === 'SURGE').detail, /is delivered two hours after collection until D1 0900Z\.$/);
   assert.equal(sim.events.find(e => e.key === 'SURGE').severity, 'info');
   // the backlog delays a national radar picture by the event's own delay, while it lasts and no longer
@@ -136,7 +136,7 @@ test('the Commander\'s brief moving forward takes hours off a requirement that c
   assert.equal(pirAt(sim, a.id, world.duration).deadline, a.deadline);
   assert.equal(pirAt(sim, b.id, at - 60).deadline, b.deadline);
   assert.equal(pirAt(sim, b.id, at).deadline, b.deadline - shift);
-  assert.equal(sim.events.find(e => e.key === 'DEADLINE').detail, `${dtg(at)}. The latest time of value for ${b.id} is now ${dtg(b.deadline - shift)}.`);
+  assert.equal(sim.events.find(e => e.key === 'DEADLINE').detail, `The latest time of value for ${b.id} is now ${dtg(b.deadline - shift)}.`);
   assert.equal(sim.events.find(e => e.kind === 'pir_deadline' && e.pir === b.id).t, b.deadline - shift);
   // with no requirement that can spare the time the event is dropped and never announced
   const none = simulate(noRed(withEvents([{...brief, candidates: {pirs: [a.id]}}])), {});
@@ -148,7 +148,7 @@ test('the White Cell does not take a second link down while one is silent: the o
   const cable = event('CABLE', 18 * HOUR, {comms_down: 'PRIMARY', cause: 'CABLE'}, {duration: 8 * HOUR, text: 'the {channel} is down until {until}.'});
   const sim = simulate(noRed(withEvents([storm, cable])), {});
   assert.deepEqual(sim.white.map(e => [e.key, e.at, e.until]), [['SPACE_WX', 15 * HOUR, 20 * HOUR], ['CABLE', 20 * HOUR, 28 * HOUR]]);
-  assert.match(sim.events.find(e => e.key === 'CABLE').detail, /^D1 2000Z\. The primary theater network is down until D2 0400Z\.$/);
+  assert.match(sim.events.find(e => e.key === 'CABLE').detail, /^The primary theater network is down until D2 0400Z\.$/);
   for (let t = 0; t <= world.duration; t += 600) assert.ok(channelsAt(world, sim, t).filter(c => !c.up).length <= 1, `two links down at ${t}`);
   assert.deepEqual(channelsAt(world, sim, 16 * HOUR).filter(c => !c.up).map(c => [c.id, c.until]), [['ALTERNATE', 20 * HOUR]]);
   // an outage that could not begin until the watch was all but over is dropped

@@ -131,9 +131,9 @@ try {
   await expect(requirement).toContainText(first.question);
   // a requirement whose subject is under way comes with its last report and the estimate reckoned from it
   if (isMoving(world, first)) {
-    await expect(requirement).toContainText('Subject under way. Last reported at');
+    await expect(requirement).toContainText('Subject under way. Last reported ');
     await expect(requirement).toContainText('Your estimate at D1 0000Z');
-    await expect(requirement.locator('.tk-option').first()).toContainText('this sensor searches');
+    await expect(requirement.locator('.tk-option').first()).toContainText('sensor reaches');
   }
   await expect(requirement.locator('.tk-asset')).toHaveCount(7);
   await expect(requirement.locator('.tk-passes tbody tr').first()).toBeVisible();
@@ -721,7 +721,7 @@ try {
   await expect(page.locator('.wf-alert small')).toContainText('CLOCK HELD');
   await expect(page.locator('.wf-alert-from')).toHaveText(new RegExp('^(' + world.briefing.speakers.map(c => c.name.replace(/\./g, '\\.')).join('|') + ') · '));
   await expect(page.locator('.wf-alert p .tx-whole')).not.toBeEmpty();
-  await expect(page.locator('.wf-alert p')).toHaveAttribute('data-typing', 'false');   // short, and typed quickly: it has all arrived
+  await expect(page.locator('.wf-alert p').first()).toHaveAttribute('data-typing', 'false');   // short, and typed quickly: it has all arrived (the second, if any, is the closed Details)
   // and a second run from there stops again, later, having passed nothing by
   const cues = await page.evaluate(({a, b}) => window.CA.test.game().sim.events.filter(e => e.t > a && e.t < b && ['pir_issued', 'white_event', 'locating'].includes(e.kind)).length, {a: kept.high, b: stopped.t});
   expect(cues).toBe(0);
@@ -747,24 +747,28 @@ try {
   await button('1000 times speed').click();
   await button('Play').click();
   await poll(async () => { const now = await state(); return !now.playing && now.t; }).toBe(call.t);
-  await expect(page.locator('.wf-alert strong')).toHaveText(`${holder.name} holds a contact · ${sought.id}`);
+  await expect(page.locator('.wf-alert strong')).toHaveText(`${holder.name} · ${sought.id} · holding contact`);
   await expect(page.locator('.wf-alert small')).toContainText('CLOCK HELD');
   await expect(page.locator('.wf-alert-from')).toContainText('Collection Manager');
-  await expect(page.locator('.wf-alert p .tx-whole')).toContainText(/holds a contact matching (the last report of PIR-\d: (two|four) vessels in company|the reckoning for PIR-\db: a column of vessels) at [\d.]+°N [\d.]+°E/);
-  await expect(page.locator('.wf-alert p .tx-whole')).toContainText('It has not been identified: that is yours to establish. The sensor is yours.');
-  await expect(step('sensors').locator('small')).toHaveText(new RegExp(`^(${holder.name} holds a contact|\\d hold contacts)$`));
+  await expect(page.locator('.wf-alert p .tx-whole')).toContainText(/^Contact: ((two|four) vessels in company|a column of vessels), [\d.]+°N [\d.]+°E/);
+  await expect(page.locator('.wf-alert p .tx-whole')).toContainText(/Matches (the last report of PIR-\d|the reckoning for PIR-\db); not identified\./);
+  // the notice is a line; the long form is behind a closed disclosure, and in the watch log
+  await expect(page.locator('.wf-alert details.wf-alert-more summary')).toHaveText('Details');
+  expect(await page.locator('.wf-alert details.wf-alert-more').evaluate(d => d.open)).toBe(false);
+  await expect(page.locator('.wf-alert details.wf-alert-more')).toContainText('examined');
+  await expect(step('sensors').locator('small')).toHaveText(new RegExp(`^(${holder.name} holding contact|\\d holding contacts)$`));
   await page.locator('.wf-alert').getByRole('button', {name: 'Operate the sensor'}).click();
   await expect(sensor).toBeVisible();
   await poll(async () => (await aim())?.chosen).toBe(sought.id);
   const onContact = await aim(), subject = truthAt(world, sought, call.t);
   expect(km(onContact.at, subject)).toBeLessThan(1.5);                                     // the sensor is on the contact, which is where the subject is
   await expect(sensor.locator('.cam-data')).toContainText(/EST crew's contact of \d{4}Z · \d+ min old · within \d+ km/);
-  await expect(sensor).toContainText(`Holding a contact matching the report of ${sought.id}`);
+  await expect(sensor).toContainText(`${sought.id} · holding contact`);
   await page.keyboard.press('Escape');
   await expect(sensor).toBeHidden();
   // the map marks the crew's contact as a datum of its own, and the selected aircraft's card offers the word that gives it up
   await page.evaluate(id => window.CA.test.select(id), holder.id);
-  await expect(page.locator('.wf-selected')).toContainText('Holding a contact matching the report');
+  await expect(page.locator('.wf-selected')).toContainText(`${sought.id} · holding contact`);
   await expect(page.locator('.wf-selected .wf-crew button')).toHaveText(['Not the subject']);
   const marks = await page.evaluate(() => [...document.querySelectorAll('.wf-site.contact b')].map(b => b.textContent));   // (one for each crew that holds it)
   expect(marks.length).toBeGreaterThan(0);
@@ -800,12 +804,12 @@ try {
   // the card: one requirement, two targets
   await page.evaluate(({t, id}) => { window.CA.test.seek(t); window.CA.test.openRequirement(id); }, {t: 600, id: two.id});
   const card = page.locator('.wf-req-body');
-  await expect(card.locator('.wf-req-parts')).toContainText('Asked in two parts.');
-  await expect(card.locator('.wf-req-parts')).toContainText(`This card is of ${two.parts.fixed.name}.`);
+  await expect(card.locator('.wf-req-parts')).toContainText('Two parts.');
+  await expect(card.locator('.wf-req-parts')).toContainText(`This card: ${two.parts.fixed.name}.`);
   await card.locator('[data-other-part]').click();
-  await expect(page.locator('.wf-req-body .wf-req-parts')).toContainText(`This card is of ${two.parts.moving.name}.`);
-  await expect(page.locator('.wf-req-body')).toContainText('No source holds a contact at sea. If the ships sailed when the indications began');
-  await expect(page.locator('.wf-req-body')).toContainText(/dead-reckoned [\d.]+ (min|h) from the reckoning/);
+  await expect(page.locator('.wf-req-body .wf-req-parts')).toContainText(`This card: ${two.parts.moving.name}.`);
+  await expect(page.locator('.wf-req-body')).toContainText('No contact held at sea. If the ships sailed when the indications began');
+  await expect(page.locator('.wf-req-body')).toContainText(/DR [\d.]+ (min|h) from reckoning/);
   await expect(page.locator('.wf-req-body .wf-req-live').first()).not.toContainText(/four large|fast craft|moorings/i);
   await page.keyboard.press('Escape');
   // Two aircraft, one for each target: the Triton to seaward, whose crew searches from the reckoning and finds the
@@ -820,8 +824,8 @@ try {
   // (a new requirement on the way holds the clock too, as it always does: run on from it)
   for (let i = 0; i < 6 && (await state()).t < found7.t; i++) { await button('Play').click(); await poll(async () => (await state()).playing).toBe(false); }
   expect((await state()).t).toBe(found7.t);
-  await expect(page.locator('.wf-alert strong')).toHaveText(`MQ-4C 01 holds a contact · ${part.id}`);
-  await expect(page.locator('.wf-alert p .tx-whole')).toContainText(new RegExp(`holds a contact matching the reckoning for ${part.id}: a column of vessels at [\\d.]+°N [\\d.]+°E`));
+  await expect(page.locator('.wf-alert strong')).toHaveText(`MQ-4C 01 · ${part.id} · holding contact`);
+  await expect(page.locator('.wf-alert p .tx-whole')).toContainText(new RegExp(`^Contact: a column of vessels, [\\d.]+°N [\\d.]+°E`));
   await expect(page.locator('.wf-alert p .tx-whole')).not.toContainText(/four|eight|large|fast/i);
   const taken = {};
   const expose7 = async (asset, target, t) => {
@@ -852,7 +856,7 @@ try {
     const key = answerKey(target, support, motionOf(world, [], target, shot, support, shot.t + 60));
     await page.evaluate(({t, id}) => { window.CA.test.seek(t); window.CA.test.openExploit(id); }, {t: Math.max((await state()).t, shot.availableAt + 60), id: shot.id});
     await expect(exploit).toBeVisible();
-    await expect(exploit.locator('.ex-parts')).toContainText(`asked in two parts: ${two.parts.fixed.name} and ${two.parts.moving.name}. This exposure was aimed at ${shot.pir === part.id ? two.parts.moving.name : two.parts.fixed.name}.`);
+    await expect(exploit.locator('.ex-parts')).toContainText(`Two parts: ${two.parts.fixed.name} and ${two.parts.moving.name}. This exposure was aimed at ${shot.pir === part.id ? two.parts.moving.name : two.parts.fixed.name}.`);
     await expect(exploit.locator('.ex-sheet fieldset')).toHaveCount(5);
     await expect(exploit.locator('.ex-sheet .ex-part')).toHaveText([two.parts.fixed.name, two.parts.fixed.name, two.parts.moving.name, two.parts.moving.name, two.parts.moving.name]);
     for (const row of key) await exploit.locator(`fieldset[data-observable="${row.id}"]`).getByLabel(row.answer, {exact: true}).check();

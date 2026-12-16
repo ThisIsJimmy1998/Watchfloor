@@ -22,7 +22,7 @@ export const ACTIONS = {
   DISSEMINATE: {label: 'Report', help: 'Send the report to the consumer.'},
   QUALIFY: {label: 'Report with caveats', help: 'Send it, flagged with the limitations in paragraph 5.'},
   WITHHOLD: {label: 'Withhold', help: 'Close the requirement without an answer. Honest when the imagery supports nothing.'},
-  ESCALATE: {label: 'Request LTIOV extension', help: 'Spend one of two escalations to move the deadline four hours later. It can be asked for in the last three hours before the deadline.'},
+  ESCALATE: {label: 'Request LTIOV extension', help: 'Uses one of two escalations: the LTIOV moves four hours later. Available in the last three hours before the LTIOV.'},
 };
 export const LIMITS = {
   cloud: 'Cloud obscured part of the target at time over target',
