@@ -449,6 +449,12 @@ export function buildCountryScene(place, world = null) {
   group.name = place.key;
   const lay = layoutOf(world), [ox, oz] = lay.origin, here = ([x, z]) => [x - ox, z - oz], back = (x, z) => [x + ox, z + oz];
   const R = raster(), coast = coastOf(lay);
+  // With no requirement at the base in the exercise the place lays the base itself (below). It is finished first, on its
+  // own: finishing ground takes every record noted so far, so it must come before the place notes any of its own.
+  if (!lay.main) {
+    const base = new THREE.Group(); base.name = 'Yulin Naval Base'; base.position.set(lay.base[0] - ox, 0, lay.base[1] - oz); group.add(base);
+    eastBase(base, random('country/SANYA/base'), 0, {trees: 120}); finishGround(base, 2400);
+  }
   // (no sea of its own, and so no chart: the world's sea reads the place's coast from its mainland (world-ground.js) and
   // the scenes at Yulin keep their own charts of their own water, as they would without the place)
   // The mainland, with the ground of the scenes at Yulin cut out of it. Within their ground the place's chart of the
@@ -741,10 +747,7 @@ export function buildCountryScene(place, world = null) {
   // ---- With no requirement at the base in the exercise, the base is still there: laid as the east pier's scene lays it
   // (scenes-yulin.js eastBase), empty, on ground of its own in the hole left for it. With none at the submarine base,
   // its wharf, piers and sheds as fill, on the place's own ground.
-  if (!lay.main) {
-    const base = new THREE.Group(); base.name = 'Yulin Naval Base'; base.position.set(lay.base[0] - ox, 0, lay.base[1] - oz); group.add(base);
-    eastBase(base, random('country/SANYA/base'), 0, {trees: 120}); finishGround(base, 2400);
-  }
+  // (with no requirement at the base, the base was laid first: see the top of buildCountryScene)
   if (!lay.subs) inRef(navy, () => navy.in(...lay.subsAt, 0, () => {
     navy.plate(0, -285, 1400, 270, P.concrete, .1); navy.quay(-700, -150, 700, -150, {drop: 3}); for (const x of [-450, -250, -50, 150]) { navy.box(x, -60, 18, 180, 3.6, P.concrete, -1); navy.quay(x - 9, -150, x - 9, 30, {drop: 3}); }
     for (const [x, z, l, w, h] of [[-560, -330, 130, 60, 16], [-230, -262, 110, 44, 11], [48, -366, 100, 44, 11], [330, -300, 120, 70, 22]]) navy.shed(x, z, l, w, h, {roof: P.roofBlue, doors: 4, seed: x});

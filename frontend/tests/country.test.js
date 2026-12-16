@@ -120,3 +120,11 @@ test('the place holds itself on the frame in a free look, and the scenes at Yuli
   const at = h => { const t = ((((h - countryPlaces(world)[0].lon / 15) % 24) + 24) % 24) * 3600; scn.animate(t); return lamps.material.uniforms.uNight.value; };
   assert.equal(at(12), 0); assert.ok(at(22) > .99);
 });
+
+test('with no requirement at the base the place lays the base and still lays all of its own ground', () => {
+  const alone = country('SUBS'), full = country('AMPHIB+SUBS'), lands = s => s.group.userData.ground.lands.length;
+  assert.equal(lands(alone), lands(full));
+  assert.ok(mainlandOf(alone.group.userData.ground));
+  const base = alone.group.getObjectByName('Yulin Naval Base');
+  assert.ok(base.userData.ground.lands.some(l => l.mainland), 'the base on ground of its own');
+});
