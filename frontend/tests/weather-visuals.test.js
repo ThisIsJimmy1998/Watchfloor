@@ -9,7 +9,7 @@ import vm from 'node:vm';
 import {world} from './helpers.js';
 import {km, sunLocal} from '../src/geo.js';
 import {cloudFraction, density} from '../src/weather-field.js';
-import {conditions, coverOf, densityFor, steeringWind, tideAt} from '../src/weather-visuals.js';
+import {conditions, coverOf, densityFor, steeringWind, tideAt, topOf, cycloneAt} from '../src/weather-visuals.js';
 import {ALT, createAtmosphere, drawnCloud, skyField, sheetOf, needsOf, worldLayers, _test as air} from '../src/sensor-atmosphere.js';
 import {evidenceShown, _test as sensor} from '../src/sensor-view.js';
 import {frameFor, toLocal, toGeo, siteGroups} from '../src/world-frame.js';
@@ -268,4 +268,85 @@ test('the shader a picture is given is the cheapest that draws it', () => {
   assert.equal(needs(site.x + 135000, site.z, 15000).pattern, 1, 'beyond it: the world\'s alone');
   assert.equal(needs(site.x, site.z, 15000, 0).clear, true); assert.equal(needs(site.x, site.z, 15000, .4).clear, false);
   assert.equal(needs(site.x, site.z, 15000, .4).rain, false); assert.equal(needs(site.x, site.z, 15000, 1).rain, true);
+});
+
+// ---------------------------------------------------------------- the top of the deck, seen from orbit
+test('the cloud top stands as high as the weather says: deck, showers, deep convection, a cyclone\'s canopy and wall', () => {
+  const wx = world.weather, none = {...wx, systems: []};
+  // by density alone it only rises
+  let last = -1;
+  for (let d = 0; d <= 1.0001; d += .05) { const h = topOf(none, 15, 115, 3, d); assert.ok(h >= last && h >= 0 && h <= 1); last = h; }
+  assert.ok(topOf(none, 15, 115, 3, .5) < .3 && topOf(none, 15, 115, 3, .75) > .35 && topOf(none, 15, 115, 3, 1) > .7, 'a layer is low, showers stand over it, deep convection over them');
+  // the cyclone: a canopy higher than any plain convection, tallest in a ring round the eye, low in the eye itself
+  const hours = 5, eye = cycloneAt(wx, hours), at = km => topOf(wx, eye.lat, eye.lon + km / (111.2 * Math.cos(eye.lat * RAD)), hours);
+  assert.deepEqual([eye.lat, eye.lon, eye.km], [wx.systems[0].lat0 + wx.systems[0].dlat * hours, wx.systems[0].lon0 + wx.systems[0].dlon * hours, wx.systems[0].r_km]);
+  assert.ok(at(46) > at(150) && at(46) > topOf(none, 15, 115, 3, 1) && at(0) < .3, `eye ${at(0)}, wall ${at(46)}, canopy ${at(150)}`);
+  assert.equal(cycloneAt(none, hours), null);
+  // a front's cloud lies in ropes along its line: across it the top rises and falls, along it it does not
+  const front = {kind: 'front', lat0: 15, lon0: 115, dlat: 0, dlon: 0, rot: 0, len_km: 900, wid_km: 150, bend: 0, peak: 1, t0: -97, t1: 103}, lined = {...wx, systems: [front]};
+  const across = [0, 17, 34].map(km => topOf(lined, 15 + km / 111.2, 115, 3, .7)), along = [0, 17, 34].map(km => topOf(lined, 15, 115 + km / (111.2 * Math.cos(15 * RAD)), 3, .7));
+  assert.ok(across[0] - across[1] > .08 && Math.abs(across[0] - across[2]) < .02, `ropes thirty-four kilometres apart (${across})`);
+  assert.ok(Math.abs(along[0] - along[1]) < 1e-9 && Math.abs(along[0] - along[2]) < 1e-9);
+  // and it is on the lattice the picture reads, beside the density it was worked out from
+  const frame = frameFor(world, eye), spot = toLocal(frame, eye), sky = skyField(world, frame, spot, hours * 3600), v = sky.values, o = (20 * sky.n + 31) * 4;
+  const lat = frame.lat + sky.box[1] + 20.5 * sky.box[3] / sky.n, lon = frame.lon + sky.box[0] + 31.5 * sky.box[2] / sky.n;
+  close(v[o + 3], topOf(wx, lat, lon, hours), 1e-6, 'the lattice\'s top'); close(v[o], density(wx, lat, lon, hours), 1e-6);
+  // a picture drawn with one share of sky has the top that goes with that much cloud, and no cyclone
+  const flat = skyField(world, frame, spot, hours * 3600, .5).values;
+  close(flat[3], topOf(wx, 0, 0, 0, densityFor(.5), []), 1e-6); assert.equal(new Set(flat.filter((x, i) => i % 4 === 3)).size, 1);
+});
+
+test('the deck\'s cells, rough and masses ride the wind, each tile laid in the wind\'s frame', () => {
+  const t = 40000, dt = 900, frame = frameFor(world, {lat: 12.03, lon: 115.21}), f = world.weather.flow;
+  const then = sheetOf(world, frame, t, LAYERS), later = sheetOf(world, frame, t + dt, LAYERS), wrapped = v => v - Math.round(v);
+  const east = air.RK * f.u * RAD * dt / 3600, north = 6371008.8 * f.v * RAD * dt / 3600, [wx, wz] = then.windWay;
+  // the pattern has moved (east, north) metres: a point that rides it keeps its place in every tile
+  const moved = {across: -wz * -east + wx * north, along: wx * -east + wz * north};
+  close(Math.hypot(wx, wz), 1, 1e-12); close(wx * -wz + wz * wx, 0, 1e-12);
+  const turn = (x, z) => [.8 * x - .6 * z, .6 * x + .8 * z], back = (x, z) => [.8 * x + .6 * z, -.6 * x + .8 * z];
+  const expect = [[moved.across / air.CELL[0], moved.along / air.CELL[1]], turn(moved.across / air.MASS, moved.along / (1.5 * air.MASS)), turn(moved.across / air.FINE_CELL, moved.along / air.FINE_CELL), back(moved.across / air.ROUGH, moved.along / air.ROUGH)];
+  assert.equal(then.cells.length, 4);
+  expect.forEach(([du, dv], i) => { close(wrapped(later.cells[i][0] - then.cells[i][0] - du), 0, 1e-9, 'tile ' + i); close(wrapped(later.cells[i][1] - then.cells[i][1] - dv), 0, 1e-9, 'tile ' + i); });
+  // and the same instant asked twice is the same sheet
+  assert.deepEqual(sheetOf(world, frame, t, LAYERS), then);
+  // the same place in two frames is at the same point of every tile (so no cell jumps when the world changes frame)
+  const place = {lat: 12.25, lon: 115.2}, a = frameFor(world, {lat: 12.24, lon: 115.19}), b = frameFor(world, {lat: 12.26, lon: 115.21});
+  assert.notEqual(a.id, b.id);
+  const at = fr => { const s = sheetOf(world, fr, t, LAYERS), p = toLocal(fr, place), q = air.placeOf(fr, p.x, p.z);
+    const X = air.RK * q.dlon, Z = -air.RK * (air.merc(q.lat) - air.merc(fr.lat * RAD)), [ax, az] = s.windWay, u = -az * X + ax * Z, w = ax * X + az * Z;
+    return [u / air.CELL[0] + s.cells[0][0], w / air.CELL[1] + s.cells[0][1]]; };
+  const pa = at(a), pb = at(b);
+  close(wrapped(pa[0] - pb[0]), 0, 3e-4, 'cells across the wind'); close(wrapped(pa[1] - pb[1]), 0, 3e-4, 'cells along it');
+});
+
+test('a wide picture is given the top\'s own relief and its shadows, a close one a cloud\'s own outline; lightning calms at speed', () => {
+  const tile = sensor.clouds(), layer = createAtmosphere(tile, LAYERS), hours = 5, eye = cycloneAt(world.weather, hours);
+  const needs = (at, pixel, radius, t, more = {}) => { const frame = frameFor(world, at), aim = toLocal(frame, at), spot = {x: aim.x, z: aim.z, radius, whole: true};
+    const view = {mode: 'EO', orbital: true, azimuth: 200, elevation: 62, extent: 40000, ...more};
+    return layer.update({world, frame, t, view, aim, spot, site: sensor.coverField(world, frame, spot, t, view.cover), drift: driftOf(frame, t), weather: conditions(world, at, t, view.cover, view.cover != null), pixel}).needs; };
+  const inCanopy = {lat: eye.lat, lon: eye.lon + 1.1}, inArms = {lat: eye.lat, lon: eye.lon + 3}, far = world.pirs[0];
+  const noon = hours * 3600;
+  let n = needs(inCanopy, 28, 25000, noon);
+  assert.deepEqual([n.near, n.wide, n.cyclone, n.detail], [false, true, 2, 1]);
+  assert.match(layer.mesh.material.fragmentShader, /#define CYCLONE 2/); assert.match(layer.mesh.material.fragmentShader, /#define WIDE/); assert.doesNotMatch(layer.mesh.material.fragmentShader, /#define NEAR/);
+  close(layer.uniforms.storm.value.z, eye.km * 1000, 1e-3); close(Math.hypot(layer.uniforms.storm.value.x, layer.uniforms.storm.value.y), km(frameFor(world, inCanopy), eye) * 1000, 2);
+  assert.equal(needs(inArms, 28, 25000, noon).cyclone, 1); assert.equal(needs(far, 28, 25000, noon).cyclone, 0);
+  assert.equal(needs({lat: eye.lat, lon: eye.lon + .3}, 28, 25000, noon).cyclone, 1, 'about the eye the cells are a layer\'s as well');
+  assert.equal(needs(inCanopy, 28, 25000, noon, {cover: .9}).cyclone, 0, 'a picture drawn with one share of sky has no cyclone in it');
+  n = needs(inCanopy, 3, 2500, noon);
+  assert.deepEqual([n.near, n.wide, n.raking, n.bank2, n.detail], [true, false, false, false, 3]);
+  n = needs(inCanopy, 16, 14000, noon);
+  assert.deepEqual([n.near, n.wide, n.bank2], [true, true, true], 'between the two a picture has both');
+  // a low sun rakes a wide picture; an aircraft's oblique look is always close
+  const sunAt = t => conditions(world, inCanopy, t).sun, dusk = [...Array(48)].map((_, i) => i * 1800).find(t => { const s = sunAt(t); return s.y > .1 && s.y < .3; });
+  assert.equal(needs(inCanopy, 28, 25000, dusk).raking, true); assert.equal(needs(inCanopy, 28, 25000, noon).raking, sunAt(noon).y / Math.hypot(sunAt(noon).x, sunAt(noon).z) < .6);
+  n = needs(inCanopy, 28, 25000, dusk, {orbital: false, elevation: 30});
+  assert.deepEqual([n.near, n.wide, n.raking, n.slant], [true, false, false, true]);
+  // every one of those shaders reads the mask from the tile itself
+  for (const m of [layer.mesh.material]) assert.match(m.fragmentShader, /float d = cover < \.012 \? MEAN : pattern\(cloud, sheet\.xy, sheet\.z, sky\.g\)/);
+  // lightning: full at the watch's own pace and when a time is asked twice, gone when the watch is run fast
+  assert.equal(layer.calm(100, 0), 1); assert.equal(layer.calm(101, 1000), 1, 'one second of watch in one of the clock');
+  assert.equal(layer.calm(131, 2000), 0, 'thirty in one'); assert.equal(layer.calm(131, 2500), 1, 'held');
+  assert.ok(layer.calm(135, 3000) > 0 && layer.calm(139, 3500) < 1, 'between four and twelve times it fades');
+  layer.dispose();
 });

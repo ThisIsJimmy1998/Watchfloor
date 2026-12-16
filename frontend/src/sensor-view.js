@@ -417,6 +417,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     // the conditions where the sensor is aimed: the cover the look carries, or the one share of sky a picture is drawn with
     const wx = conditions(world, view.at, t, view.cover ?? view.cloudField, view.cover != null);
     wx.lit = view.mode === 'EO' && !reduced?.matches;       // lightning is optical, and left out for those who ask for less motion
+    wx.flash *= atmosphere.calm(t);                         // and for a watch run fast, where it would only strobe
     ground.update({frame, aim, footprint: {x: spot.x, z: spot.z, size: spot.radius * 2.6 + 2000}, scenes: shown, t, weather: wx, tide: tideAt(view.at, wx.seed, t)});
     const dir = light(view, t, wx);
     fitShadow(spot, dir);
