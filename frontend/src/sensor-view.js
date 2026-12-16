@@ -635,7 +635,19 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     const casts = sun.castShadow; sun.castShadow = false; ground.sea.visible = ground.land.visible = false;
     scene.overrideMaterial = horizon.white;
     renderer.setRenderTarget(horizon.things(rw, rh)); renderer.clear(); renderer.render(scene, camera);
-    scene.overrideMaterial = null; sun.castShadow = casts; scene.background = back;
+    scene.overrideMaterial = null;
+    // and from low down, the world's own sheet of country alone: where it is land, for the glass to draw as it draws
+    // the country beyond
+    if (own && free.alt < 2500) {
+      const others = scene.children.filter(o => o.visible && o !== ground.land && !o.isLight);
+      for (const o of others) o.visible = false;
+      ground.land.visible = true;
+      renderer.setRenderTarget(horizon.mark(rw, rh)); renderer.clear(); renderer.render(scene, camera);
+      ground.land.visible = false;
+      for (const o of others) o.visible = true;
+      horizon.uniforms.hSheet.value = 1;
+    }
+    sun.castShadow = casts; scene.background = back;
     horizon.drawGlass(rw, rh, prepared.bright);
     out ??= document.createElement('canvas');
     if (out.width !== width || out.height !== height) { out.width = width; out.height = height; }

@@ -768,7 +768,8 @@ uniform vec4 hSunDisc;          // the disc's radiance, and how far it is flatte
 uniform vec4 hSwell;            // the swell: the way it runs on the map, its length in metres, its slope
 uniform vec2 hCaps;             // whitecaps: the share of the sea under them, and what the foam's pattern is cut at
 uniform vec2 hSunMap, hSeaAt, hAirCell, hWind;
-uniform float hRough, hExpo, hDay, hClock, hRainFall, hCountry;
+uniform float hRough, hExpo, hDay, hClock, hRainFall, hCountry, hSheet;
+uniform sampler2D hMark;           // where the world's own sheet of country is land, when the camera is low
 uniform vec4 hMoonDisc, hPhase;    // the Moon's disc: its radiance and flattening; the way from it to the Sun across the sky, and the cosine of its phase
 uniform vec3 hMoonDir, hMoonUp, hMilky, hLevel;
 uniform mat3 hGal;                 // a direction of space as one of the galaxy's
@@ -788,7 +789,7 @@ void main() {
   vec2 e1 = hAirCell * vec2(.55, .22), e2 = hAirCell * vec2(-.22, .55);
   vec4 air = .25 * (texture2D(hAir, vUv + e1) + texture2D(hAir, vUv - e1) + texture2D(hAir, vUv + e2) + texture2D(hAir, vUv - e2));
   vec4 second = .25 * (texture2D(hAir2, vUv + e1) + texture2D(hAir2, vUv - e1) + texture2D(hAir2, vUv + e2) + texture2D(hAir2, vUv - e2));
-  vec3 color = vec3(0.), worked = vec3(1.);
+  vec3 color = vec3(0.), countryC = vec3(0.);
   float fade = 1., graze = 0., onLand = 0.;
   // (under cloud or in it nothing behind shows: none of it is worked out)
   if (air.a > .992) {
@@ -904,6 +905,8 @@ void main() {
         float rim = min(min(in2.x, 1. - in2.x), min(in2.y, 1. - in2.y)), fine = textureLod(hNoise, m / 41., max(0., lod - 1.)).r;
         vec3 crop = pick < .34 ? mix(vec3(.062, .098, .034), vec3(.085, .115, .04), pick2) : pick < .62 ? mix(vec3(.13, .125, .06), vec3(.16, .14, .075), pick2) : pick < .8 ? vec3(.075, .09, .07) * (.8 + .4 * pick2) : mix(vec3(.10, .085, .06), vec3(.07, .10, .04), pick2);
         crop *= mix(vec3(1.), vec3(1.5, 1.38, 1.3), smoothstep(.7, .95, hCountry));
+        // (and close to, the crop itself: tufts and clods a pace across, read as broadly across the look as along it)
+        crop *= 1. + .4 * (textureLod(hNoise, m / 2.7, max(0., log2(max(px, .003) / .0053))).r - .5) * (1. - smoothstep(.15, 1.2, px));
         // (rows in a crop, the way each field was ploughed)
         crop *= .9 + .2 * fine + .06 * sin(dot(m, pick2 < .5 ? vec2(.9, .436) : vec2(-.436, .9)) * .9) * (1. - smoothstep(.6, 2.5, px));
         // woods and tree lines, dark and rough
@@ -918,8 +921,6 @@ void main() {
         vec2 rq = m / 2700. + .6 * vec2(n2, n1);
         float road = min(abs(fract(rq.x) - .5), abs(fract(rq.y) - .5)) * 2700.;
         crop = mix(crop, vec3(.15, .14, .125), (1. - smoothstep(3.5, 5. + px, road)) * .85);
-        // (the world's own sheet of country is darker and rougher than fields are: the pattern is laid on it brighter)
-        worked = mix(vec3(1.), clamp(crop / vec3(.085, .09, .042), .4, 2.8), nearby * lowness);
         veg = mix(veg, crop, nearby);
       }
       vec3 country = veg * (sunl * m0 * lie + skyl) * .31831;
@@ -927,7 +928,7 @@ void main() {
       float edge = 1. - smoothstep(0., .09, abs(land.r + (n2 - .5) * .22 * smoothstep(.02, .3, land.g) - .5));
       country = mix(country, vec3(.30, .27, .21) * (sunl * m0 + skyl) * .31831, .6 * edge * (1. - smoothstep(60., 900., px)));
       sea += vec3(.55) * (sunl * m0 + skyl) * .31831 * .5 * edge * (1. - smoothstep(40., 700., px));
-      color = mix(sea, country, shore); onLand = shore;
+      color = mix(sea, country, shore); onLand = shore; countryC = country;
     #endif
     // what the camera has lost of each colour on the way, beside what the air pass takes of all of them alike
     #ifndef THERMAL
@@ -984,16 +985,26 @@ void main() {
     vec4 mask = texture2D(hMask, vUv);
     float thing = mask.r;
     // (the world's frame holds what was drawn into it already weighted by how much of the pixel it covers)
-    // (from low down the world's own plain country is given the fields' pattern too: it is the same land)
-    // (the world's frame is lit and exposed as the ground picture is: what the glass does for the dusk and the night
-    // is not done to it a second time, or a floodlit apron burns out)
+    // From low down the world's own sheet of country is drawn as the country beyond it is: the same fields, woods and
+    // roads of the same place, in the same tones. The sheet still says where the land is (its coast is the world's)
+    // and carries the shadows; what stands on it, and any scene's own ground, is the world's as ever.
     #ifdef THERMAL
       // A thermal camera low over an airfield sets its level and gain by what fills its picture, which is warm ground:
       // that goes to the middle of the scale and what is warmer or cooler than it is spread either side, so that
       // pavement, grass, roofs, engines and lamps stand apart. (From height the frame is left as the ground picture has it.)
-      scene.rgb = mix(scene.rgb, clamp(vec3(.17) + (scene.rgb - hLevel.x) * hLevel.y, .035, 4.) * scene.a, hLevel.z);
+      // What stands on the field is not black against the sky: sun-warmed by day, cool but not cold by night.
+      scene.rgb = mix(scene.rgb, max(clamp(vec3(.17) + (scene.rgb - hLevel.x) * hLevel.y, .035, 4.), vec3(mix(.13, .3, hDay) * mask.r)) * scene.a, hLevel.z);
+    #else
+      // (at night a lamp is far brighter than the frame that drew it could say: enough for the lens to bloom it a little)
+      scene.rgb += max(scene.rgb - .75 * scene.a, 0.) * 5. * hDay;
     #endif
-    vec3 own = mix(scene.rgb / hExpo * mix(vec3(1.), worked, onLand * (1. - thing)) * mix(.5, 1., second.r), color * scene.a, graze * (1. - thing));
+    // (the world's frame is lit and exposed as the ground picture is: what the glass does for the dusk and the night
+    // is not done to it a second time, or a floodlit apron burns out)
+    vec3 sheetC = scene.rgb / hExpo * mix(.5, 1., second.r);
+    #ifndef THERMAL
+      if (hSheet > 0. && ground && thing < 1.) sheetC = mix(sheetC, countryC * scene.a, texture2D(hMark, vUv).a * hSheet * (1. - smoothstep(800., 2500., hAlt)) * (1. - thing));
+    #endif
+    vec3 own = mix(sheetC, color * scene.a, graze * (1. - thing));
     color = mix(color, color * (1. - scene.a) + own, mix(1. - fade, 1., thing) * (ground ? 1. : thing));
   #endif
   // What stands in the world above the horizon (an aircraft on the apron, a hangar, a tower) hides the sky behind
@@ -1043,6 +1054,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   const air = new THREE.WebGLRenderTarget(8, 8, {count: 2, type: THREE.HalfFloatType, depthBuffer: false, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter});
   const scene = new THREE.WebGLRenderTarget(8, 8, {type: THREE.HalfFloatType, depthBuffer: true, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter});
   const things = new THREE.WebGLRenderTarget(8, 8, {depthBuffer: true, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter});
+  const mark = new THREE.WebGLRenderTarget(8, 8, {depthBuffer: false, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter});
   // What in the world's frame is a thing standing in it, and how far off it stands (red: a thing; green: its distance,
   // on a scale of doublings out to a thousand kilometres), for the glass to veil it by its own distance.
   const white = new THREE.ShaderMaterial({
@@ -1052,7 +1064,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   for (const key of ['hCam', 'hRight', 'hUp', 'hFwd', 'hSunDir', 'hSunL', 'hAmb', 'hCloudAmb', 'hSkyE', 'hZenith', 'hHorizon', 'hDeep']) u[key] = {value: new THREE.Vector3()};
   u.hSunDisc = {value: new THREE.Vector4(0, 0, 0, 1)}; u.hSwell = {value: new THREE.Vector4(-.883, .469, 120, .034)}; u.hCaps = {value: new THREE.Vector2()};
   for (const key of ['hTan', 'hCentre', 'hSunMap', 'hStrike', 'hSeaAt', 'hAirCell', 'hWind']) u[key] = {value: new THREE.Vector2()};
-  for (const key of ['hC0', 'hMie', 'hPix', 'hAlt', 'hTop', 'hFlash', 'hNight', 'hRough', 'hExpo', 'hDay', 'hClock', 'hRainFall', 'hUnder', 'hCountry']) u[key] = {value: 0};
+  for (const key of ['hC0', 'hMie', 'hPix', 'hAlt', 'hTop', 'hFlash', 'hNight', 'hRough', 'hExpo', 'hDay', 'hClock', 'hRainFall', 'hUnder', 'hCountry', 'hSheet']) u[key] = {value: 0};
   u.hFarBox = {value: new THREE.Vector4()}; u.hNear = {value: new THREE.Vector4()}; u.hVeil = {value: new THREE.Vector4()};
   u.hMoonDisc = {value: new THREE.Vector4(0, 0, 0, 1)}; u.hPhase = {value: new THREE.Vector4(1, 0, 0, 1)}; u.hMoonDir = {value: new THREE.Vector3(0, -1, 0)}; u.hMoonUp = {value: new THREE.Vector3(0, 0, 1)};
   u.hMilky = {value: new THREE.Vector3()}; u.hLevel = {value: new THREE.Vector3(.5, 1, 0)}; u.hGal = {value: new THREE.Matrix3()}; u.hSky = {value: new THREE.Matrix3()}; u.hStar = {value: new THREE.Vector3()};
@@ -1067,7 +1079,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   starShape.setAttribute('position', new THREE.BufferAttribute(starAt, 3)); starShape.setAttribute('tone', new THREE.BufferAttribute(starTone, 4));
   let wanderKey = null;
   u.hFar = {value: farMap}; u.hLand = {value: null}; u.hNoise = {value: noise};
-  u.hAir = {value: air.textures[0]}; u.hAir2 = {value: air.textures[1]}; u.hScene = {value: scene.texture}; u.hMask = {value: things.texture};
+  u.hAir = {value: air.textures[0]}; u.hAir2 = {value: air.textures[1]}; u.hScene = {value: scene.texture}; u.hMask = {value: things.texture}; u.hMark = {value: mark.texture};
   const plane = new THREE.PlaneGeometry(2, 2), flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const airMesh = new THREE.Mesh(plane), glassMesh = new THREE.Mesh(plane), airScene = new THREE.Scene(), glassScene = new THREE.Scene();
   airMesh.frustumCulled = glassMesh.frustumCulled = false; airScene.add(airMesh); glassScene.add(glassMesh);
@@ -1160,6 +1172,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     // the clock the sea's caps and the rain's streaks move by (a pure function of the watch's time)
     u.hClock.value = t % 3600;
     u.hCountry.value = countryAt(free.lat, free.lon);
+    u.hSheet.value = 0;                               // (set by the caller when it has drawn the sheet's mark for this frame)
     u.hLevel.value.set(LEVEL[0] + (LEVEL[1] - LEVEL[0]) * smooth(-.1, .12, wx.sun.y), 1.7, 1 - smooth(800, 2500, free.alt));
     // rain on the camera: where it rains at the aircraft and the aircraft is under the cloud, not in or over it
     u.hRainFall.value = thermal ? 0 : Math.min(1, 1.6 * (wx.rain ?? 0)) * (1 - smooth(BASE - 250, BASE + 50, free.alt));
@@ -1253,8 +1266,8 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   }
   function dispose() {
     for (const m of made.values()) m.dispose();
-    farMap.dispose(); landMap?.dispose(); noise.dispose(); milkyMap.dispose(); starShape.dispose(); starPoints.material.dispose(); air.dispose(); scene.dispose(); things.dispose(); plane.dispose(); white.dispose();
+    farMap.dispose(); landMap?.dispose(); noise.dispose(); milkyMap.dispose(); starShape.dispose(); starPoints.material.dispose(); air.dispose(); scene.dispose(); things.dispose(); mark.dispose(); plane.dispose(); white.dispose();
     hdr.dispose(); for (const pair of spread) for (const f of pair) f.dispose(); for (const m of [excess, shrink, blur, sum]) m.dispose();
   }
-  return {prepare, drawAir, drawGlass, scene: (rw, rh) => fit(scene, rw, rh), things: (rw, rh) => fit(things, rw, rh), white, uniforms: u, dispose};
+  return {prepare, drawAir, drawGlass, scene: (rw, rh) => fit(scene, rw, rh), things: (rw, rh) => fit(things, rw, rh), mark: (rw, rh) => fit(mark, rw, rh), white, uniforms: u, dispose};
 }
