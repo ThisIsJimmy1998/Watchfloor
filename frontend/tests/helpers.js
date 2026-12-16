@@ -6,7 +6,11 @@ export const world = JSON.parse(readFileSync(new URL('./fixtures/world-42.json',
 // The same exercise with the subjects of its moving requirements held at their named sites: what the watch was
 // before Red moved, and what an exercise compiled without tracks still is. The rules of a fixed requirement
 // are tested on it, so that they are seen not to have changed.
-export const still = {...world, meta: {...world.meta, moving_targets: false}};
+export const still = {...world, meta: {...world.meta, moving_targets: false}, pirs: world.pirs.map(p => ({...p, parts: null}))};
+// The same exercise with every requirement in one place: what watchfloor/tracks.py compiles when the switch of
+// each requirement in two parts (MIXED[key]["on"]) is off, and nothing else is changed. (tests/test_parts.py holds
+// that this is exactly that exercise.)
+export const whole = {...world, pirs: world.pirs.map(p => ({...p, parts: null}))};
 
 export function memoryStorage() {
   const rows = new Map();

@@ -75,7 +75,9 @@ collector began to carry a list of sensors for its operator to choose among.
 It became `sentry-6` when the periods went: the exercise carries times and
 durations where it carried periods, so nothing made before can be replayed in
 it. It became `sentry-7` when aircraft crews began to search: an aircraft on
-station for a subject under way no longer flies what it flew. The browser's record is keyed by the exercise's `id`, which is a hash of the
+station for a subject under way no longer flies what it flew. It became
+`sentry-9` when two requirements began to be asked in two parts: the record then
+names targets an earlier exercise did not have. (`sentry-8` is another change's.) The browser's record is keyed by the exercise's `id`, which is a hash of the
 compiled scenario, so a record made against an earlier compilation is not
 picked up either.
 
@@ -96,6 +98,34 @@ picked up either.
 `showOutbrief()` and `showSites(site)`, and `saves` (`store`, `now()`, `save(name)`, `load(save)`,
 `quick()`, `show()`, `pictures()`). `frontend/tests/browser.mjs` uses them to reach a pass
 without waiting for it.
+
+## Requirements in two parts
+
+A requirement asked in two parts (`tracks.MIXED`, each key with its own switch)
+is carried as its fixed site with `parts` beside it; every other requirement
+has `parts: null`.
+
+- `parts.fixed` and `parts.moving`: `id` and `name`, the words the worksheet
+  and the desk use for each part.
+- `parts.moving` also has `target` (the moving part's own name: the
+  requirement's id and `b`), `title`, `extent_m`, `motion` (`top_kn`,
+  `accuracy`, `company` and, where the number of vessels differs by variant,
+  `words`), `report` (`reckoned` or `sighting`), `reports` (each with `kind`)
+  and, hidden, `track` (null where nothing is there), `axis` and `leaves`
+  (when a sortie puts to sea).
+- `parts.shows`, hidden: for each part that has something to show, `reading`
+  and `sure`.
+
+In the watch the moving part is a target of its own: `simulate` puts it in
+`sim.pirs` after its requirement, with `of` naming the requirement. `pirsAt`
+gives requirements; `targetsAt` gives everything a sensor can be pointed at. In
+the record an order, an exposure, a fix and a crew's contact report name the
+target they were made against (`PIR-3` or `PIR-3b`); a report names the
+requirement. An exposure of one target that also shows the other part carries
+`also`, the share of that part's evidence in the frame.
+
+A crew that has flown a circuit of its pattern with nothing held raises
+`search_covered`, a notice like `crew_search`.
 
 ## An aircraft crew's search
 

@@ -29,7 +29,11 @@ export function buildTargetScene(pir, ccd = false, {shared = false, world = null
   const group = new THREE.Group(), rnd = random(pir.key + '/' + pir.variant);
   group.name = pir.key;
   const live = world && tracksLive(world);
-  const evidence = SCENES[pir.key](group, pir.variant, ccd && pir.deceivable, rnd, {shared, steam: live && isMoving(world, pir) ? pir : null,
+  // A requirement in two parts is two scenes: `part` is 'fixed' for the place (built without what has left it) and
+  // 'moving' for what has left (built without the place, so that it carries no ground out to sea with it); null for
+  // a requirement that is all in one place. `leaves` is when a sortie puts to sea: until then its ships are the place's.
+  const part = live && pir.parts ? (pir.of ? 'moving' : 'fixed') : null;
+  const evidence = SCENES[pir.key](group, pir.variant, ccd && pir.deceivable, rnd, {shared, part, leaves: part ? pir.parts.moving.leaves ?? null : null, steam: live && isMoving(world, pir) && pir.track ? pir : null,
     flying: live && pir.sorties?.length ? {sorties: pir.sorties, epoch: Date.parse(world.epoch), lat: pir.lat, lon: pir.lon} : null}) || [[0, 0, pir.extent_m / 4]];
   finishGround(group, pir.extent_m);
   const spinners = [];

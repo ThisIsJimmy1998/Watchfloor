@@ -67,6 +67,11 @@ was.
    aircraft's card you can stop the search, hold the aircraft, send it back
    to the estimate, or tell the crew its contact is not the subject; on the
    tasking page you can send it to hold at the estimate and not search.
+   Two requirements are asked in two parts: a place, and what may have left
+   it. The large ships at Yulin are collected at the harbour; the column they
+   would make at sea is a target of its own (PIR-3b beside PIR-3), reckoned
+   and not reported, and may not be there at all. An exposure answers for the
+   part it shows, and the report rests on both.
 - **Ride the orbits.** Eight satellites fly real orbits from public elements.
    They are never tasked. When one rises over an open requirement the clock
    holds and tells you how long the access lasts and when it peaks. **Next
