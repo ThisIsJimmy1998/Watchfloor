@@ -71,11 +71,11 @@ test('only valid local playback fields can change exercise metadata', () => {
   const {world, send} = renders[0];
   assert.deepEqual(world.meta, {committed_time:0, run:7});
   send({type:'continuous_briefed'});
-  send({type:'checkpoint', t:450.5, high_water:120, rate:-120, playing:false});
+  send({type:'checkpoint', t:450.5, high_water:120, rate:-100, playing:false});
   send({type:'checkpoint', t:15, high_water:10, rate:0, playing:'true'});
   send({type:'checkpoint', t:Infinity, high_water:NaN, rate:'30', playing:null});
   assert.deepEqual(read(), {run:7, briefed:true, playback_time:15, playback_high_water:450.5,
-    playback_rate:-120, playback_playing:false});
+    playback_rate:-100, playback_playing:false});
   const resumed = boot({saved:JSON.stringify(read())}).renders[0].world;
   assert.equal(resumed.id, 'example.offline.7');
   assert.deepEqual(resumed.meta, {...exercise.meta, ...read()});
@@ -119,8 +119,9 @@ test('legacy play checkpoints keep the committed floor and reverse speed on relo
   assert.equal(world.meta.playback_high_water, 225);
   send({type:'checkpoint', t:30, high_water:125, rate:-3600, play:false});
   send({type:'checkpoint', t:15, high_water:15, rate:-.5});
+  // a speed an earlier build kept is brought to the nearest the transport now offers
   assert.deepEqual(read(), {run:2, briefed:true, playback_time:15, playback_high_water:225,
-    playback_rate:-3600, playback_playing:false});
+    playback_rate:-1000, playback_playing:false});
   const resumed = boot({scenario, saved:JSON.stringify(read())}).renders[0].world;
   assert.deepEqual(resumed.meta, {...scenario.meta, ...read()});
 });

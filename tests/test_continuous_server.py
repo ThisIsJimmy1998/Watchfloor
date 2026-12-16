@@ -105,12 +105,36 @@ def test_cookie_is_opaque_and_sessions_are_isolated(app):
 
 
 def test_checkpoint_high_water_cannot_be_rewound(world):
-    a = server.handle_command(world, {"type": "checkpoint", "t": 5000, "rate": -120, "play": True})
+    a = server.handle_command(world, {"type": "checkpoint", "t": 5000, "rate": -100, "play": True})
     b = server.handle_command(a, {"type": "checkpoint", "t": 2000, "high_water": 100})
     assert b["meta"]["playback_time"] == 2000 and b["meta"]["playback_high_water"] == 5000
-    assert b["meta"]["playback_rate"] == -120 and b["meta"]["playback_playing"] is True
+    assert b["meta"]["playback_rate"] == -100 and b["meta"]["playback_playing"] is True
     assert world["meta"]["playback_high_water"] == 0
     assert server.handle_command(b, tick(6000))["meta"]["playback_high_water"] == 6000
+
+
+def test_a_loaded_save_alone_moves_the_latest_time_back(world):
+    """A save the player loads puts the watch at the save's own time, held, with the briefing behind it."""
+    far = server.handle_command(world, {"type": "checkpoint", "t": 9000, "rate": 1000, "play": True})
+    back = server.handle_command(far, {"type": "restore", "t": 2000, "high_water": 3000, "rate": 50})
+    meta = back["meta"]
+    assert (meta["playback_time"], meta["playback_high_water"], meta["playback_rate"]) == (2000, 3000, 50)
+    assert meta["playback_playing"] is False and meta["briefed"] is True
+    assert far["meta"]["playback_high_water"] == 9000 and back["id"] == far["id"]
+    # the latest time is never behind the cursor, and an ordinary checkpoint still cannot rewind it
+    assert server.handle_command(far, {"type": "restore", "t": 2000, "high_water": 5})["meta"]["playback_high_water"] == 2000
+    assert server.handle_command(back, {"type": "checkpoint", "t": 10})["meta"]["playback_high_water"] == 3000
+    for bad in ({"type": "restore"}, {"type": "restore", "t": -1}, {"type": "restore", "t": 5, "high_water": 10**9},
+                {"type": "restore", "t": 5, "rate": 0}):
+        with pytest.raises(ValueError):
+            server.handle_command(far, bad)
+
+
+@pytest.mark.parametrize("old, new", [(1, 1), (30, 50), (-30, -50), (120, 100), (600, 1000), (-3600, -1000),
+                                      (10, 10), (50, 50), (100, 100), (1000, 1000), (2, 1), (22.3, 10), (22.4, 50)])
+def test_a_speed_from_an_earlier_build_becomes_the_nearest_offered(world, old, new):
+    assert server.handle_command(world, {"type": "checkpoint", "t": 10, "rate": old})["meta"]["playback_rate"] == new
+    assert set(server.RATES) == {1, 10, 50, 100, 1000}
 
 
 def test_the_server_adjudicates_nothing_the_browser_decides(world):
@@ -125,7 +149,7 @@ def test_restart_restores_world_and_playback_checkpoint(tmp_path, world):
     with first.acquire(None) as (sid, session, created):
         update = server.handle_command(session.world, tick())
         update = server.handle_command(update, {"type": "checkpoint", "t": 1600, "high_water": 2000,
-                                               "rate": 120, "play": False})
+                                               "rate": 100, "play": False})
         first.commit(sid, session, update)
     second = server.SessionStore(tmp_path, world_factory=lambda: pytest.fail("Saved cookie should restore its world"))
     with second.acquire(sid) as (_, restored, created):
@@ -278,7 +302,7 @@ def test_invalid_command_values_leave_original_world_unchanged(world, command):
 def test_legacy_cursor_survives_rewind_and_round_trip(world, tmp_path):
     world["meta"].pop("playback_high_water")
     world["meta"].update(playback_time=500.5, briefed=True)
-    command = {"type": "checkpoint", "t": 15, "high_water": 45, "rate": -3600, "playing": False}
+    command = {"type": "checkpoint", "t": 15, "high_water": 45, "rate": -1000, "playing": False}
     updated = server.handle_command(world, command)
     assert updated["meta"]["playback_high_water"] == 500.5
     path = tmp_path / "rewound.json"
@@ -299,7 +323,7 @@ def test_invalid_checkpoint_controls_do_not_change_current_watch(world, fields):
 
 
 @pytest.mark.parametrize("rate, expected", [
-    (-100000, -3600), (.5, 1), (-30, -30), ("fast", None), (False, None), (0, None),
+    (-100000, -1000), (.5, 1), (-30, -50), (120, 100), (600, 1000), ("fast", None), (False, None), (0, None),
 ])
 def test_restore_legacy_playback_preferences_preserves_cursor(world, tmp_path, rate, expected):
     world["meta"].update(playback_time=99, playback_rate=rate, playback_playing="false", briefed=1)

@@ -96,7 +96,7 @@ def test_nonce_free_checkpoint_is_committed_once_and_restored(host, monkeypatch)
         calls.append(command)
         return original(world, command)
     monkeypatch.setattr(live, "handle_command", tracked)
-    host["command"] = {"type": "checkpoint", "t": 1200, "high_water": 1800, "rate": -120, "play": False}
+    host["command"] = {"type": "checkpoint", "t": 1200, "high_water": 1800, "rate": -100, "play": False}
     app.run()
     assert not app.exception
     assert len(calls) == 1

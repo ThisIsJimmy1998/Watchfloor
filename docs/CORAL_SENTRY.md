@@ -21,9 +21,9 @@ tasks only the aircraft, operates every sensor, and reads the imagery.
 | From the turn trainer (2.2.4) | From Coral Horizon (3.0) |
 | --- | --- |
 | The scenario package: ten requirements with truth, benign and different-threat variants; four sectors; bases; air defences; laser and jammer sites; the White Cell's event pool; three reporting channels | The 3D globe with historical Earth imagery, day and night, and real orbits drawn from public elements |
-| The seeded draw of requirements, twists, weather and events (`scenario.prepare_exercise`, `engine.Engine`) | One 86,400-second clock with pause, five speeds and rewind |
+| The seeded draw of requirements, twists, weather and events (`scenario.prepare_exercise`, `engine.Engine`) | One 86,400-second clock with pause, five speeds (1, 10, 50, 100 and 1000 times) and rewind |
 | Engagement risk for aircraft (`risk.py`) | The sensor console: frame, zoom, shutter |
-| Laser dazzle and radar jamming (`risk.py`) | The spoken briefing with three portraits |
+| Laser dazzle and radar jamming (`risk.py`) | The briefing with three portraits, their words typed out as transmissions (no voice, no moving faces) |
 | The cloud field and cloud-free line of sight (`weather.py`) | The timeline, the side panel, the hangar of aircraft artwork |
 | The Red commander's doctrine (`doctrine.py`) | Local server, Streamlit host and single-file standalone export |
 | The interpretation report, its channels and escalation (`reportfmt.py`, `engine.py`) | Saved exposures kept in the browser |

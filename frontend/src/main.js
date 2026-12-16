@@ -7,10 +7,11 @@ import {mountHangar} from './hangar.js';
 import {mountSiteViewer, sceneFor, viewableSites} from './site-viewer.js';
 import {playerId} from './player-id.js';
 import {mountBriefing} from './cast.js';
+import {typeOut, TRAFFIC} from './transmission.js';
 import {aircraftIcon} from './tracking-art.js';
 import {createSound} from './sound.js';
 import {createWorld} from './world.js';
-import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playbackStatus, returnToLatest, RATES, DURATION, clamp} from './timeline.js';
+import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playbackStatus, returnToLatest, RATES, DEFAULT_RATE, nearestRate, DURATION, clamp} from './timeline.js';
 import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, periodOf, taskingOptions, fuelLimit, siteState, fixesOn} from './game.js';
 import {dtgOf, reportText, STOPPED_KN} from './tracks.js';
 import {isAircraft, isSatellite, collectors, findCollector, accessList, passesFor, TIER_TEXT, tierOf, isRadar, modesOf} from './sensors.js';
@@ -21,6 +22,10 @@ import {mountReportDesk} from './report-desk.js';
 import {outbriefHtml, downloadOutbrief} from './outbrief.js';
 import {taskingHtml, passRows} from './tasking-ui.js';
 import {loadImage, thumbFor} from './library.js';
+import {createStore, snapshot, fits, safeStorage, PREVIOUS} from './saves.js';
+import {mountSaves} from './saves-ui.js';
+import {createPictures} from './pictures.js';
+import {STEPS, workflow} from './workflow.js';
 import {dtg, pct} from './geo.js';
 import {metocBrief} from './weather-field.js';
 import './style.css';
@@ -62,13 +67,14 @@ function render(root, payload, api) {
   const fresh = !!S?.pendingReset;
   if (!S || S.root !== root || S.payload.id !== payload.id || fresh) {
     if (S) destroy();
-    if (fresh) openGame(payload).reset();
-    S = {root, payload, api, game: openGame(payload), sound: createSound(), clock: makeClock(payload.duration), selected: null, tab: 'requirements', view: 'theatre',
+    // (a page whose storage is closed to it, as in a sandboxed frame, is handed none: the watch is then kept for the visit)
+    if (fresh) openGame(payload, safeStorage()).reset();
+    S = {root, payload, api, game: openGame(payload, safeStorage()), sound: createSound(), clock: makeClock(payload.duration), selected: null, tab: 'requirements', view: 'theatre',
       options: {coverage: true, weather: true, orbits: true, labels: true, trails: true, threats: true, counterspace: true, cinematic: false, quality: 'high'},
       hold: {passes: 'all', events: true}, raf: 0, lastUI: 0, lastPanel: 0, briefing: !payload.meta?.briefed, modal: null, lastCheckpoint: performance.now(),
       highWater: Math.max(payload.meta?.committed_time || 0, payload.meta?.playback_high_water || 0), alert: null, raised: new Set()};
     S.clock.seek(payload.meta?.playback_time || 0);
-    S.clock.setRate(S.briefing ? 120 : payload.meta?.playback_rate || 120);
+    S.clock.setRate(S.briefing ? DEFAULT_RATE : nearestRate(payload.meta?.playback_rate));
     root.replaceChildren();
     build();
     syncDisplay();
@@ -81,9 +87,11 @@ function render(root, payload, api) {
     S.visibilityHandler = () => { if (document.hidden) S?.saveOnExit(); };
     document.addEventListener('visibilitychange', S.visibilityHandler);
     if (!S.briefing) S.raf = requestAnimationFrame(frame);
+    watchOpened();
   } else {
     S.payload = payload; S.api = api; S.game.world = payload;
-    S.highWater = Math.max(S.highWater, payload.meta?.committed_time || 0, payload.meta?.playback_high_water || 0);
+    // (after a save has been loaded the latest time is the save's: an echo of an earlier checkpoint does not raise it)
+    if (!S.loaded) S.highWater = Math.max(S.highWater, payload.meta?.committed_time || 0, payload.meta?.playback_high_water || 0);
     S.displayRevision = -1; syncDisplay();
     if (payload.meta?.command_error) toast(payload.meta.command_error, true);
     updatePanel(true);
@@ -94,6 +102,8 @@ function render(root, payload, api) {
       alert: S.alert?.title || null, camera: !!S.camera, exploit: !!S.exploit, shots: S.game.log.shots.length, reports: S.game.log.reports.length, ...S.world.diagnostics()}),
     seek: t => { S.clock.seek(t); S.highWater = Math.max(S.highWater, S.clock.t); updateUI(true); }, play: () => S.clock.play(), pause: () => S.clock.pause(), setRate: r => S.clock.setRate(r),
     setView, select: selectAsset, skip: launch, tab: setTab, hold: h => Object.assign(S.hold, h), openCamera, openRequirement, openReport, openExploit, showOutbrief, showSites,
+    // named saves: the store, a save of the watch as it stands, and going back to one
+    saves: {store: saveStore, show: showSaves, save: saveWatch, load: loadSave, quick: quickSave, now: () => watchNow(), pictures: () => pictures()},
     // the sitting at a sensor, while one is open: where it is aimed, and the operator's hands on it
     sensor: () => S.camera,
     // the globe's baked weather against the rules' density(), read back from the graphics card
@@ -129,7 +139,7 @@ function build() {
   const audio = button('Toggle ambient audio', 'SOUND OFF', async () => {
     try { await S.sound.enable(!S.audioOn); S.audioOn = !S.audioOn; audio.textContent = S.audioOn ? 'SOUND ON' : 'SOUND OFF'; } catch { toast('Audio is unavailable in this browser.', true); }
   });
-  nav.append(button('Mission brief', 'MISSION BRIEF', () => showBriefing()), button('Outbrief and score', 'OUTBRIEF', showOutbrief),
+  nav.append(button('Mission brief', 'MISSION BRIEF', () => showBriefing()), button('Save and load the watch (Ctrl+S saves)', 'SAVE<span>&nbsp;/ LOAD</span>', showSaves), button('Outbrief and score', 'OUTBRIEF', showOutbrief),
     button('Data and sources', 'DATA & SOURCES', showSources), audio);
 
   const space = S.space = el('div', 'wf-space'); shell.append(space);
@@ -139,11 +149,7 @@ function build() {
   S.alertBox = el('aside', 'wf-alert'); S.alertBox.hidden = true; S.alertBox.setAttribute('role', 'status'); space.append(S.alertBox);
 
   const dock = el('div', 'wf-dock'); space.append(dock);
-  const reqs = button('Requirements', icon('list') + '<span>Requirements</span><b data-count></b>', () => togglePanel('requirements'));
-  const coll = button('Collection', icon('satellite') + '<span>Collection</span>', () => togglePanel('collection'));
-  const imgs = button('Imagery library', icon('image') + '<span>Imagery</span><b data-count></b>', () => togglePanel('imagery'));
-  S.pirCount = reqs.querySelector('b'); S.imageCount = imgs.querySelector('b');
-  dock.append(reqs, coll, imgs);
+  buildSteps(dock);
 
   const views = el('div', 'wf-view-rail'); space.append(views); S.viewButtons = {};
   for (const [name, label] of [['theatre', 'Theatre'], ['globe', 'Earth'], ['orbital', 'Orbit'], ['surface', 'Surface']]) {
@@ -311,7 +317,7 @@ function describe(cue) {
 function raise(cue) {
   const d = describe(cue);
   S.raised.add(cue.key);
-  S.alert = {...d, t: cue.t, key: cue.key};
+  S.alert = {...d, t: cue.t, key: cue.key, from: senderOf(cue)};
   S.sound.airCue?.(d.tone === 'red' ? 'cut' : 'pass');
   if (S.camera || S.exploit) toast(`${d.title}. The clock is paused.`);
   paintAlert();
@@ -322,7 +328,8 @@ function paintAlert() {
   box.hidden = false;
   if (box.dataset.key !== a.key) {
     box.dataset.key = a.key; box.dataset.tone = a.tone;
-    box.innerHTML = `<div><small>${dtg(a.t)} · CLOCK HELD</small><strong>${esc(a.title)}</strong><p>${esc(a.detail)}</p><em></em></div><div class="wf-alert-actions"></div>`;
+    box.innerHTML = `<div><small>${dtg(a.t)} · CLOCK HELD</small>${a.from ? `<span class="wf-alert-from">${esc(a.from)}</span>` : ''}<strong>${esc(a.title)}</strong><p>${esc(a.detail)}</p><em></em></div><div class="wf-alert-actions"></div>`;
+    transmitAlert(box, a);
     const row = box.lastChild;
     for (const [label, run] of a.actions) row.append(button(label, esc(label) + icon('arrow', 14), () => { dismissAlert(); run(); }, 'wf-primary'));
     row.append(button('Continue the watch', 'Continue', () => { dismissAlert(); S.clock.play(); updateUI(true); }), button('Dismiss', icon('close', 14), dismissAlert));
@@ -331,6 +338,25 @@ function paintAlert() {
   box.querySelector('em').textContent = a.until ? `Access closes in ${countdownText(Math.max(0, a.until - S.clock.t))}` : '';
 }
 function dismissAlert() { S.alert = null; paintAlert(); }
+// Who is on the net when the clock is held. The three briefers each own a kind of traffic for the whole watch:
+// the J2 the requirements and what is known of OPFOR, the collection manager the cell's own collectors, and the
+// METOC and White Cell officer the periods and the White Cell's events. The exercise names them; a briefing
+// without one of them leaves that traffic unsigned.
+function senderOf(cue) {
+  const kind = cue.event?.kind, crew = world().briefing?.speakers || [];
+  const role = cue.kind === 'period' || kind === 'white_event' ? /white cell|metoc/i
+    : cue.kind === 'pass' || cue.kind === 'delivery' || cue.event?.side === 'blue' ? /collection/i : /\bJ2\b/;
+  const who = crew.find(c => role.test(c.role));
+  return who ? `${who.name} · ${who.role.split(' · ')[0]}` : null;
+}
+// A signed notice arrives as its sender's transmission: the words are typed in (transmission.js), quickly, and a
+// click on them shows the rest at once. The buttons beside them never wait for it.
+function transmitAlert(box, a) {
+  S.alertHand?.dispose(); S.alertHand = null;
+  if (!a.from) return;
+  const hand = S.alertHand = typeOut(box.querySelector('p'), a.detail, {pace: TRAFFIC});
+  box.firstChild.onclick = () => hand.complete();
+}
 
 // ---------------------------------------------------------------- panel, views, selection
 function hidePanel() { S.space.classList.remove('board-open'); S.panel.inert = true; }
@@ -564,7 +590,7 @@ function wireTasking(host, again) {
 function openRequirement(pirId) {
   const t = S.clock.t, w = world(), pir = pirAt(sim(), pirId, t);
   if (!pir || pir.issued > t || S.camera || S.exploit || S.briefing) return;
-  hidePanel();
+  hidePanel(); S.readPirs?.add(pirId);
   const dialog = openModal(`${pir.id} · ${pir.title}`, `PRIORITY ${pir.priority} · ${pir.sector_name.toUpperCase()} · LTIOV ${dtg(pir.deadline)}`, 'wf-requirement');
   const body = el('div', 'wf-req-body'); dialog.append(body);
   const paint = () => {
@@ -664,6 +690,7 @@ function openCamera(sourceId, preferred, {ahead = false} = {}) {
       onShutter: shot => {
         if (S !== run) return;
         run.sound.shutter?.(); S.cues = null; checkpoint();
+        pictures().taken(shot);
         if (delivered(shot, S.clock.t)) toast(`${shot.id} saved · ${shot.pir}`, false, ['Exploit it now', () => { endCamera(); openExploit(shot.id); }]);
         else toast(`${shot.id} ordered · the vendor delivers it at ${dtg(shot.availableAt)}`);
       }});
@@ -674,7 +701,8 @@ async function openExploit(shotId, {back} = {}) {
   if (S.exploit || S.camera) return;
   const run = S, w = world(), shot = S.game.log.shots.find(s => s.id === shotId);
   if (!shot || !delivered(shot, S.clock.t)) { toast('That image has not been delivered yet.', true); return; }
-  const stored = await loadImage(w, shotId);
+  // (a picture this browser does not hold is drawn again from the exposure's record)
+  const stored = await loadImage(w, shotId) || await pictures().ensure(shotId);
   if (S !== run || S.exploit) return;
   if (!stored) { toast(`The picture for ${shotId} is not in this browser's library. Its record and your findings are kept.`, true); return; }
   closeModal(); hidePanel(); setBusy(true); S.toast.classList.add('hidden');
@@ -719,10 +747,12 @@ function newExercise() {
   if (S.api.fixed) {
     // a standalone file carries one exercise: the watch can only be replayed from the start
     confirm.append(el('p', 'wf-panel-intro', 'This replaces the current watch and replays this exercise from D1 0000Z. This file carries one exercise; run the local application to draw a different seed.'));
+    confirm.append(savedFirst());
     confirm.append(button('Replace this watch', 'START THE WATCH AGAIN', () => { S.pendingReset = true; S.api.setValue({type: 'reset', nonce: playerId()}); }, 'wf-primary'));
     return;
   }
   confirm.append(el('p', 'wf-panel-intro', 'This replaces the current watch. A new seed draws different requirements, ground truth, weather and White Cell events.'));
+  confirm.append(savedFirst());
   const form = el('div', 'wf-new', `<label>Seed <input type="number" min="1" max="2147483646" value="${(w.seed + 1) % 2147483647}"></label>
     <label class="wf-toggle"><span>Heavy requirement load: eight requirements, forcing triage</span><input type="checkbox" ${w.meta.load === 'heavy' ? 'checked' : ''}></label>`);
   confirm.append(form, button('Replace this exercise', 'START THE NEW WATCH', () => { S.pendingReset = true; S.api.setValue({type: 'reset', seed: clamp(Math.round(+form.querySelector('input').value) || 1, 1, 2147483646),
@@ -778,7 +808,7 @@ function launch() {
   S.firstBriefing = false;
   S.raf = requestAnimationFrame(frame);
   setView('theatre'); setTab('requirements');
-  S.alert = {tone: 'amber', t: 0, key: 'start', title: 'The watch is yours', detail: 'The clock is held at D1 0000Z. Read the requirements, task your aircraft, then press play. The clock stops when a satellite reaches a target.',
+  S.alert = {tone: 'amber', t: 0, key: 'start', title: 'The watch is yours', detail: `The clock is held at D1 0000Z. Work the five steps at the bottom right in order: ${STEPS.map(x => x.n + ' ' + x.name).join(', ')}. Press play when your aircraft are tasked; the clock stops when a satellite reaches a target.`,
     actions: [['Task an aircraft', () => openTasking()]]};
   S.api.setValue({type: 'continuous_briefed', nonce: playerId()});
   updateUI(true);
@@ -837,9 +867,7 @@ function updateUI(force = false) {
   S.scrub.setAttribute('aria-valuetext', clockText(t) + ' UTC · ' + status);
   S.scrub.style.setProperty('--progress', `${100 * t / duration}%`);
   S.scrub.style.setProperty('--latest', `${100 * S.highWater / duration}%`);
-  const states = pirsAt(sim(), t).map(p => requirementState(w, S.game, p.id, t));
-  S.pirCount.textContent = states.filter(s => s.status === 'open').length;
-  S.imageCount.textContent = shotsAt(S.game, t).filter(s => delivered(s, t) && !s.finding).length || '';
+  paintSteps();
   S.overview.querySelector('[data-period]').textContent = `PERIOD ${period + 1} OF ${w.meta.periods} · ${w.meta.weather_pattern.toUpperCase()}`;
   const events = sim().events.filter(e => e.t <= t);
   S.feed.innerHTML = events.slice(-2).reverse().map(e => `<div class="wf-feed-item"><span class="wf-event-dot ${esc(e.side || 'white')}"></span><time>${dtg(e.t).slice(3)}</time><span>${esc(e.title)}</span></div>`).join('');
@@ -859,6 +887,181 @@ function nextHold() {
   S.clock.pause(); S.clock.seek(cue ? cue.t : duration); S.highWater = S.clock.t;
   if (cue) raise(cue); else { S.alert = null; S.endPending = true; }
   checkpoint(); updateUI(true);
+}
+
+// ---------------------------------------------------------------- the watch in five steps
+// The dock at the bottom right is the work in order: requirements, tasking, sensors, imagery, report (workflow.js).
+// Each step opens the page the game already has for it and says in a word what is waiting there; the one that most
+// needs the analyst is quietly marked. Nothing is closed off: every page is reached as it always was.
+const stepPages = {requirements: () => togglePanel('requirements'), tasking: () => togglePanel('collection'), sensors: () => sensorMenu(), imagery: () => togglePanel('imagery'), report: () => reportMenu()};
+const stepTabs = {requirements: 'requirements', tasking: 'collection', imagery: 'imagery'};
+function buildSteps(dock) {
+  dock.setAttribute('role', 'group'); dock.setAttribute('aria-label', 'The watch in five steps');
+  S.steps = {};
+  for (const step of STEPS) {
+    const b = button(step.does, `<i>${step.n}</i><span><span class="wf-step-name">${step.name}</span><span class="wf-step-short">${step.short}</span><small></small></span>`, () => stepPages[step.id](), 'wf-step');
+    b.dataset.step = step.id; dock.append(b); S.steps[step.id] = b;
+  }
+}
+function paintSteps() {
+  const t = S.clock.t, w = world(), tab = S.space.classList.contains('board-open') ? S.tab : null;
+  // a watch that is resumed has had its requirements read; one that is starting has not
+  S.readPirs ??= new Set(S.highWater > 0 ? pirsAt(sim(), S.highWater).map(p => p.id) : []);
+  if (tab === 'requirements') for (const p of pirsAt(sim(), t)) S.readPirs.add(p.id);
+  const log = S.game.log, key = [Math.floor(t / 20), S.game.revision, log.shots.length, log.shots.filter(x => x.finding).length, S.readPirs.size].join();
+  if (key !== S.stepsKey) { S.stepsKey = key; S.stepsNow = workflow(w, S.game, t, {read: S.readPirs}); }
+  for (const step of S.stepsNow) {
+    const b = S.steps[step.id], label = `Step ${step.n} of ${STEPS.length} · ${step.name} · ${step.status}${step.next ? ' · needs you now' : ''}`;
+    if (b.getAttribute('aria-label') !== label) {
+      b.setAttribute('aria-label', label); b.title = `${step.n}. ${step.does}. ${step.detail}`;
+      b.querySelector('small').textContent = step.status;
+      b.classList.toggle('next', step.next);
+      if (step.next) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+    }
+    b.classList.toggle('open', !!tab && stepTabs[step.id] === tab);
+  }
+}
+// Step 5. A report answers one requirement: choose which, nearest LTIOV first. Each row opens the report desk
+// that the requirement's own Report button opens.
+function reportMenu() {
+  if (S.camera || S.exploit || S.briefing) return;
+  hidePanel();
+  const w = world(), t = S.clock.t, dialog = openModal('File a report', dtg(t) + ' · CHOOSE A REQUIREMENT', 'wf-dispatch');
+  dialog.append(el('p', 'wf-explainer', 'A report answers one requirement from the imagery you have exploited. It must reach the Commander before the latest time the information is of value (LTIOV).'));
+  const states = pirsAt(sim(), t).map(p => requirementState(w, S.game, p.id, t)).sort((a, b) => (t >= a.pir.deadline) - (t >= b.pir.deadline) || a.pir.deadline - b.pir.deadline || a.pir.priority - b.pir.priority);
+  const list = el('div', 'wf-flight-list wf-report-list'); dialog.append(list);
+  for (const st of states) {
+    const p = st.pir, exploited = st.held.filter(x => x.finding).length, late = t >= p.deadline;
+    const row = button(`${st.latest ? 'Supplement the report on' : 'Report on'} ${p.id}`, `<span class="wf-priority p${p.priority}">P${p.priority}</span>
+      <div><strong>${esc(p.id)}</strong> <span>${esc(p.sector_name)}</span><small>${esc(p.title)}</small></div>
+      <div><b class="${exploited ? '' : 'at-base'}">${exploited ? `${exploited} exploited image${exploited === 1 ? '' : 's'} to cite` : st.held.length ? `${st.held.length} image${st.held.length === 1 ? '' : 's'} held, none exploited` : 'No imagery held yet'}</b>
+        <small>${esc(st.status.toUpperCase())}${st.latest ? ' · ' + esc(st.latest.id) : ''} · LTIOV ${dtg(p.deadline)} · ${left(p.deadline - t)}</small></div>
+      <em><span>${st.latest ? 'Supplement' : 'Report'}</span>${icon('arrow', 15)}</em>`, () => openReport(p.id));
+    if (late) row.classList.add('late');
+    list.append(row);
+  }
+  if (!states.length) list.append(el('p', 'wf-empty', 'No requirement has been issued yet.'));
+}
+
+// ---------------------------------------------------------------- saving the watch
+// A named save is the analyst's record and where the clock and the interface stood (saves.js). The watch in
+// progress is kept as it always was, by the game's log and the host's checkpoint; named saves are kept beside it
+// under their own keys and outlive it.
+const saveStore = createStore();
+let pendingLoad = null;                 // a save waiting for the exercise it belongs to: the host has been asked to start it
+function pictures() { return S.pictures ??= createPictures(world(), S.game, {idle: () => !!S && !S.camera && !S.exploit, onDrawn: () => { if (S) { S.panelSignature = null; S.reqKey = null; } }}); }
+function watchNow(more) {
+  const ui = {tab: S.tab, panel: S.space.classList.contains('board-open'), view: S.view, selected: S.selected, hold: {...S.hold}, options: {...S.options, cinematic: false},
+    // the holds already answered at the latest time, so that going back does not raise them a second time
+    raised: cueList().filter(c => c.t >= S.highWater - 1 && S.raised.has(c.key)).map(c => c.key), alert: S.alert?.key || null};
+  return snapshot(world(), S.game, {t: S.clock.t, highWater: S.highWater, rate: Math.abs(S.clock.rate), build: __WATCHFLOOR_BUILD__, ui}, more);
+}
+function saveWatch(name) {
+  checkpoint();
+  const save = watchNow({name});
+  return {save, kept: saveStore.put(save)};
+}
+// Ctrl+S (Cmd+S on a Mac): a save under the default name, at any moment of the watch, the sensor and the desk included.
+function quickSave() {
+  if (!S || S.briefing) return;
+  const {save, kept} = saveWatch(), open = S.camera || S.exploit ? undefined : ['Saves', showSaves];
+  if (kept) toast(`Saved · ${save.name}`, false, open);
+  else toast('Saved for this visit only: this browser would not keep it. Export it from SAVE / LOAD to keep it.', true, open);
+  if (S.modal?.contains(S.savesDialog)) S.savesView.refresh();          // the list is on screen: the new save joins it
+}
+function saveKey(e) {
+  if (!S || e.key.toLowerCase() !== 's' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+  e.preventDefault(); e.stopPropagation();
+  if (!e.repeat) quickSave();
+}
+function showSaves() {
+  if (S.camera || S.exploit || S.briefing) return;
+  checkpoint(); hidePanel(); S.toast.classList.add('hidden');
+  const dialog = openModal('Save and load', dtg(S.highWater) + ' · THE WATCH IS ALSO KEPT AUTOMATICALLY', 'wf-saves');
+  S.savesDialog = dialog;
+  S.savesView = mountSaves(dialog, {world: world(), store: saveStore, current: () => watchNow({id: 'autosave', name: 'Autosave'}), canStart: !!S.api.local && !S.api.fixed,
+    save: saveWatch, load: loadSave, start: startAndLoad});
+}
+// The watch being left is kept, once, as the save a load replaced: an undo for a load made by mistake.
+function keepLeft() {
+  const log = S.game.log;
+  if (S.highWater <= 0 && !log.orders.length && !log.shots.length && !log.reports.length) return;
+  saveStore.put(watchNow({id: PREVIOUS, name: 'The watch you left · ' + dtg(S.highWater)}));
+}
+// Go back to a save: the record, the clock, the latest time and the interface are the save's, and the host is told
+// so that a reload opens the same moment. The replay of the record is the watch, so everything else follows.
+function loadSave(save, {keep = true} = {}) {
+  if (!S || S.camera || S.exploit) return false;
+  const fit = fits(save, world());
+  if (!fit.ok) { toast(fit.why, true); return false; }
+  // the watch being left, kept once as an undo for a load made by mistake (see keepLeft)
+  const before = S.game.log, known = pictures().marks(), wasBefore = keep ? watchNow({id: PREVIOUS, name: 'The watch you left · ' + dtg(S.highWater)}) : null;
+  try {
+    S.game.reset();
+    Object.assign(S.game.log, structuredClone(save.log)); S.game.save();
+    void S.game.sim.events.length;                        // the record must replay before anything is shown from it
+  } catch (error) {
+    console.error('The save could not be replayed', error);
+    S.game.log = before; S.game.save();
+    toast('This save could not be replayed in this exercise. The watch is as it was.', true);
+    return false;
+  }
+  const kept = !!wasBefore && (wasBefore.high_water > 0 || before.orders.length > 0 || before.shots.length > 0 || before.reports.length > 0);
+  if (kept) saveStore.put(wasBefore);
+  closeModal(); hidePanel();
+  const ui = save.ui || {};
+  S.loaded = true;
+  S.clock.pause(); S.clock.setRate(Math.abs(nearestRate(save.rate)));
+  S.highWater = save.high_water; S.clock.seek(save.t);
+  S.cues = null; S.sitesKey = null; S.panelSignature = null; S.endPending = false; S.alert = null; S.readPirs = null; S.stepsKey = null;
+  S.raised = new Set(Array.isArray(ui.raised) ? ui.raised : []);
+  syncDisplay();
+  for (const [k, v] of Object.entries(ui.options || {})) if (k in S.options && k !== 'cinematic' && typeof v === typeof S.options[k]) S.options[k] = v;
+  for (const [k, v] of Object.entries(ui.hold || {})) if (k in S.hold && typeof v === typeof S.hold[k]) S.hold[k] = v;
+  // (nothing is selected while the view is set: the first-person view from a selected aircraft is its sensor,
+  // and a load opens no sensor)
+  S.selected = null; S.world?.focus(null);
+  setView(S.viewButtons[ui.view] ? ui.view : S.view);
+  if (ui.selected && findAsset(ui.selected)) selectAsset(ui.selected);
+  showSelected();
+  if (ui.panel && S.tabButtons[ui.tab]) setTab(ui.tab);
+  const cue = ui.alert && cueList().find(c => c.key === ui.alert);
+  if (cue && holds(cue)) { S.raised.add(cue.key); S.alert = {...describe(cue), t: cue.t, key: cue.key, from: senderOf(cue)}; }
+  S.saved = [S.clock.t, S.highWater, S.clock.rate, S.clock.playing].join();
+  S.api.setValue({type: 'restore', t: S.clock.t, high_water: S.highWater, rate: S.clock.rate, nonce: playerId()});
+  updateUI(true);
+  pictures().reconcile(known).then(n => { if (n && S) toast(`Loaded “${save.name}”. Drawing ${n} exposure${n === 1 ? '' : 's'} again from the record.`); });
+  toast(`Loaded “${save.name}” · ${dtg(save.high_water)}${kept ? ' · the watch you left is kept in SAVE / LOAD' : ''}`);
+  return true;
+}
+// A save of another exercise, where the host can start exercises: start that one, then load the save into it.
+function startAndLoad(save) {
+  keepLeft();
+  pendingLoad = save; S.pendingReset = true;
+  S.api.setValue({type: 'reset', seed: save.exercise.seed, load: save.exercise.load || 'standard', nonce: playerId()});
+}
+// A watch has just been opened: the save key, a save that was waiting for this exercise, and any pictures the
+// browser no longer holds.
+function watchOpened() {
+  window.addEventListener('keydown', saveKey, true);
+  const save = pendingLoad; pendingLoad = null;
+  if (save) {
+    const fit = fits(save, world());
+    if (!fit.ok) toast(fit.why, true);
+    else {
+      // the save is of a watch that was briefed: go straight to it
+      if (S.briefing) { S.disposeBriefing?.(); S.disposeBriefing = null; S.briefing = false; S.firstBriefing = false; S.raf = requestAnimationFrame(frame); }
+      loadSave(save, {keep: false});
+      return;
+    }
+  }
+  pictures().reconcile();
+}
+// In the dialog that starts a new watch: named saves outlive it, and the watch about to be replaced can be saved first.
+function savedFirst() {
+  const row = el('p', 'wf-panel-intro wf-saved-first', `Named saves are kept. The watch in progress (${dtg(S.highWater)}) is not, unless you save it: `);
+  row.append(button('Save the watch in progress first', 'save it now', () => { const {save, kept} = saveWatch(); row.textContent = kept ? `Saved as “${save.name}”.` : 'This browser would not keep the save. Export it from SAVE / LOAD before starting again.'; }));
+  return row;
 }
 function toggleWatch() { togglePlayback(S.clock); if (S.clock.playing && S.alert && !S.alert.until) dismissAlert(); updateUI(true); checkpoint(); }
 function toast(text, error = false, action) {
@@ -880,7 +1083,8 @@ function keyboard(e) {
 function destroy() {
   if (!S) return;
   cancelAnimationFrame(S.raf); clearTimeout(S.toastTimer);
-  S.disposeBriefing?.(); S.disposeHangar?.(); S.camera?.dispose(); S.exploit?.();
+  S.disposeBriefing?.(); S.disposeHangar?.(); S.camera?.dispose(); S.exploit?.(); S.pictures?.dispose(); S.alertHand?.dispose();
+  window.removeEventListener('keydown', saveKey, true);
   window.removeEventListener('pagehide', S.saveOnExit); window.removeEventListener('keydown', S.keyHandler); document.removeEventListener('visibilitychange', S.visibilityHandler);
   S.sound.destroy(); S.world?.destroy(); S.root.replaceChildren(); S = null;
 }
