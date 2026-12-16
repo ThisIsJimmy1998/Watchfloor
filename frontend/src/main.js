@@ -13,7 +13,7 @@ import {createSound} from './sound.js';
 import {createWorld} from './world.js';
 import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playbackStatus, returnToLatest, RATES, DEFAULT_RATE, nearestRate, DURATION, clamp} from './timeline.js';
 import {drawnRoute} from './blue-flight.js';
-import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, effectsAt, span, taskingOptions, fuelLimit, siteState, fixesOn, crewAt, searchAt, holdAt} from './game.js';
+import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, effectsAt, span, taskingOptions, fuelLimit, siteState, fixesOn, crewAt, searchAt, holdAt, lookAt} from './game.js';
 import {dtgOf, reportText, STOPPED_KN} from './tracks.js';
 import {isAircraft, isSatellite, collectors, findCollector, accessList, passesFor, TIER_TEXT, tierOf, isRadar, modesOf} from './sensors.js';
 import {canGaze} from './sensor-aim.js';
@@ -281,7 +281,8 @@ function collectorsOn(pir, t) {
   const out = [];
   for (const a of collectors(world())) {
     if (isSatellite(a)) { if (passesFor(world(), a, pir).some(p => t >= p.start && t <= p.end) && !satelliteStatus(world(), sim(), a, t).down) out.push(a); }
-    else { const at = aircraftAt(sim(), a.id, t); if (at.phase === 'station' && at.pir === pir.id && !at.damaged) out.push(a); }
+    // (an aircraft flying a search for a subject under way has the estimate in reach only where its sensor can see it)
+    else { const at = aircraftAt(sim(), a.id, t); if (at.phase === 'station' && at.pir === pir.id && !at.damaged && (!pir.aim || lookAt(world(), sim(), a, pir, t).ok)) out.push(a); }
   }
   return out;
 }

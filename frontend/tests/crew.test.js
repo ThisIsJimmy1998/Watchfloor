@@ -113,7 +113,7 @@ test('a Reaper sent to an empty datum searches astern, finds the subject, holds 
   const [search] = sim.searches;
   assert.deepEqual([search.asset, search.pir, search.kind, search.sensor, search.spacingKm, search.end], ['MQ9-1', mover.id, 'track line', 'tacticalRadar', 60, 'contact']);
   assert.ok(searchAt(sim, 'MQ9-1', began.t + 120).active && searchAt(sim, 'MQ9-1', began.t + 120).done === 0);
-  assert.match(crewAt(sim, 'MQ9-1', began.t + 120).words, /^Searching for PIR-\d: track line search with the Lynx radar, leg 1, \d+ km from the datum$/);
+  assert.match(crewAt(sim, 'MQ9-1', began.t + 120).words, /^Searching for PIR-\d: track line, Lynx radar, leg 1, \d+ km from the datum$/);
   // (half a spacing abeam of the datum first, then astern along the reported track)
   const mid = search.reached[0].t + 180, flown = searchAt(sim, 'MQ9-1', mid);
   assert.ok(flown.active && flown.done === 1 && flown.ground.length === search.points.length);

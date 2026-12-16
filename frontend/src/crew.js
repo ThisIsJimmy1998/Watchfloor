@@ -187,13 +187,13 @@ export function makeCrews(world, sim, ctx) {
   }
   function words(ac, t) {
     const s = ac.crew.search, origin = frameAt(s.frame, t), from = close(ac) ? ac : s.point;
-    note(ac, t, 'search', `Searching for ${ac.pir.id}: ${s.kind} search with ${SENSOR_WORDS[s.sensor]}, leg ${s.index + 1}, ${Math.round(km(origin, from))} km from the datum`, {search: s.n, leg: s.index + 1});
+    note(ac, t, 'search', `Searching for ${ac.pir.id}: ${s.kind}, ${SENSOR_WORDS[s.sensor].replace('the ', '')}, leg ${s.index + 1}, ${Math.round(km(origin, from))} km from the datum`, {search: s.n, leg: s.index + 1});
   }
   function suspend(ac, t) {
     const crew = ac.crew;
     if (crew.state === 'waiting') return;
     crew.state = 'waiting';
-    note(ac, t, 'waiting', `Search for ${ac.pir.id} suspended: nothing to search with in these conditions`);
+    note(ac, t, 'waiting', `Search for ${ac.pir.id} suspended: it cannot see the sea`);
     if (!crew.suspended) {
       crew.suspended = true;
       say(t, 'search_suspended', `${ac.asset.name}: search suspended`, `${dtg(t)}. ${ac.asset.roster.type} cannot search for ${ac.pir.id}: ` +
@@ -201,17 +201,20 @@ export function makeCrews(world, sim, ctx) {
         '. It holds where it is and will go on when it can see.', {side: 'blue', severity: 'moderate', asset: ac.asset.id, pir: ac.pir.id});
     }
   }
-  function finish(ac, t, why) {
+  // The search is over with nothing held: the analyst is told why, and what was covered. `stays` is false when the
+  // aircraft is leaving its station (fuel, a closure) and not holding at the estimate.
+  function finish(ac, t, why, stays = true) {
     const crew = ac.crew, s = crew.search;
     if (s && s.until == null) { s.until = t; s.end = why; }
-    crew.state = 'exhausted'; crew.stoodDown = true;
+    if (stays) { crew.state = 'exhausted'; crew.stoodDown = true; }
     const flown = s ? `${s.reached.length} leg${s.reached.length === 1 ? '' : 's'} of ${s.kind === 'track line' ? 'a track-line' : 'an expanding square'} search flown, out to ${Math.round(Math.max(0, ...s.reached.map(r => r.outKm)))} km from the datum` +
       (s.skipped ? `; ${s.skipped} leg${s.skipped === 1 ? '' : 's'} not flown, inside an air-defence envelope the tasking did not accept` : '') : 'no pattern flown';
     const rejected = [...crew.examined.values()].filter(e => e.result === 'rejected').length;
     say(t, 'search_exhausted', `${ac.asset.name}: search ended, nothing held`, `${dtg(t)}. ${ac.asset.roster.type} has not found a contact matching the last report of ${ac.pir.id}. ${capital(why)}. ` +
-      `${capital(flown)}; ${rejected ? NUMBER[rejected] ?? rejected : 'no'} contact${rejected === 1 ? '' : 's'} examined and rejected. It is holding at the estimate. A new report or a fix of yours will start it again, or task it elsewhere.`,
+      `${capital(flown)}; ${rejected ? NUMBER[rejected] ?? rejected : 'no'} contact${rejected === 1 ? '' : 's'} examined and rejected. ` +
+      (stays ? 'It is holding at the estimate. A new report or a fix of yours will start it again, or task it elsewhere.' : 'The estimate is as it was.'),
       {side: 'blue', severity: 'moderate', asset: ac.asset.id, pir: ac.pir.id});
-    note(ac, t, 'exhausted', `Search for ${ac.pir.id} ended with nothing held: ${why}`);
+    if (stays) note(ac, t, 'exhausted', `Search for ${ac.pir.id} ended, nothing held`);
   }
   const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -279,13 +282,16 @@ export function makeCrews(world, sim, ctx) {
     arrive(ac, t) {
       ac.crew = null;
       if (!ac.pir?.aim) return;
-      if (t >= ac.pir.deadline) { ac.crew = {state: 'datum', examined: new Map(), stoodDown: true}; note(ac, t, 'datum', `At the estimate of ${ac.pir.id}: its latest time of value has passed and the crew is not searching`); return; }
-      if (ac.order?.search === false) { ac.crew = {state: 'datum', examined: new Map(), stoodDown: true}; note(ac, t, 'datum', `At the estimate of ${ac.pir.id}: the crew is not searching`); return; }
+      if (t >= ac.pir.deadline) { ac.crew = {state: 'datum', examined: new Map(), stoodDown: true}; note(ac, t, 'datum', `At the estimate of ${ac.pir.id}: LTIOV passed, not searching`); return; }
+      if (ac.order?.search === false) { ac.crew = {state: 'datum', examined: new Map(), stoodDown: true}; note(ac, t, 'datum', `At the estimate of ${ac.pir.id}, not searching`); return; }
       begin(ac, t);
     },
     leave(ac, t, why) {
       const crew = ac.crew;
       if (!crew) return;
+      // driven off or out of fuel in the middle of a search: the analyst is told what was covered
+      if (!crew.hold && ['search', 'examine', 'waiting'].includes(crew.state) && (why === 'out of fuel' || why === 'turned away'))
+        finish(ac, t, why === 'out of fuel' ? 'the aircraft has only the fuel to get home' : 'the aircraft has been turned away from the sector', false);
       if (crew.search && crew.search.until == null) { crew.search.until = t; crew.search.end = why; }
       if (crew.hold) {
         crew.hold.until = t; crew.hold.end = why;
@@ -309,11 +315,11 @@ export function makeCrews(world, sim, ctx) {
       if (o.crew === 'hold') {
         crew.state = 'held'; crew.stoodDown = true; crew.heldAt = {lat: ac.lat, lon: ac.lon};
         say(t, 'search_stopped', `${ac.asset.name}: search stopped`, `${dtg(t)}. The crew has stopped searching for ${ac.pir.id} on your word and holds where it is, ${Math.round(km(datumOf(ac, t), ac))} km from the estimate.`, {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
-        note(ac, t, 'held', `Holding where it is on your word: not searching for ${ac.pir.id}`);
+        note(ac, t, 'held', `Holding where it is on your word, not searching`);
       } else if (o.crew === 'datum') {
         crew.state = 'datum'; crew.stoodDown = true;
         say(t, 'search_stopped', `${ac.asset.name}: back to the datum`, `${dtg(t)}. The crew has stopped searching for ${ac.pir.id} on your word and is returning to orbit the estimate.`, {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
-        note(ac, t, 'datum', `At the estimate of ${ac.pir.id}: the crew is not searching`);
+        note(ac, t, 'datum', `At the estimate of ${ac.pir.id}, not searching`);
       } else if (o.crew === 'search') begin(ac, t, 'on your word');
       else return 'unknown word to the crew';
       return null;
