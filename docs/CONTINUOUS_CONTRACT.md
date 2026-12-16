@@ -74,7 +74,8 @@ shipping and sorties compiled into the exercise, and `sentry-5` when each
 collector began to carry a list of sensors for its operator to choose among.
 It became `sentry-6` when the periods went: the exercise carries times and
 durations where it carried periods, so nothing made before can be replayed in
-it. The browser's record is keyed by the exercise's `id`, which is a hash of the
+it. It became `sentry-7` when aircraft crews began to search: an aircraft on
+station for a subject under way no longer flies what it flew. The browser's record is keyed by the exercise's `id`, which is a hash of the
 compiled scenario, so a record made against an earlier compilation is not
 picked up either.
 
@@ -95,6 +96,43 @@ picked up either.
 `showOutbrief()` and `showSites(site)`, and `saves` (`store`, `now()`, `save(name)`, `load(save)`,
 `quick()`, `show()`, `pictures()`). `frontend/tests/browser.mjs` uses them to reach a pass
 without waiting for it.
+
+## An aircraft crew's search
+
+`meta.crew` is what a crew goes by (compiled from `tracks.CREW`): `settle`
+(seconds at the datum before a pattern begins), `examine` (`camera`, `radar`:
+seconds to examine one candidate) and `examine_km`, `detect` and `company`
+(for each of `turret`, `maritimeRadar`, `standoffRadar`, `radar`,
+`tacticalRadar`: how close together returns must be to be worth examining, and
+how close and how alike in course and speed to be vessels in company),
+`camera` (`blind`, `night`), `contact_every`, `contact_km`, `disagree_km`,
+`release_km`, `risk_margin`, `retry` and `lost`. A moving requirement's
+`motion` has `company`, the number of vessels its reports speak of.
+
+In the record, an order may carry `search: false` (the aircraft goes to the
+estimate and its crew does not search), and an order with `crew` in place of
+a requirement is a word to the crew of the aircraft named: `hold`, `datum`,
+`search` or `reject`. `game.order(asset, pir, profile, t, {search: false})`
+and `game.crew(asset, word, t)` write them; a word the crew cannot act on is
+refused and not kept.
+
+`simulate` adds to what it returns:
+
+| Field | Meaning |
+| --- | --- |
+| `contacts` | The crews' contact reports: `id`, `pir`, `asset`, `t` (when sent), `at` (the time of the position; the same), `lat`, `lon`, `hold`, and `void` (the time from which it is withdrawn) once a wrong contact is given up |
+| `holds` | Each contact held: `n`, `asset`, `pir`, `from`, `until`, `by` and `foundBy` (the sensor that examined and the sensor that found), `reports`, `end`, and the hidden `subject` and `key` (whether it was the subject; which vessels it was). The interface reads `holdAt(sim, asset, t)`, which gives neither |
+| `searches` | Each pattern: `asset`, `pir`, `from`, `until`, `kind`, `axis`, `spacingKm`, `sensor`, `mode`, `sweepKm`, `frame` (the datum and the course and speed it moves on), `points` (kilometres along and across the axis), `reached` (when each was reached), `skipped`, `end`. `searchAt(sim, asset, t)` gives the points on the ground at a time |
+| `rejections` | Candidates examined and passed over |
+| `crew` | For each aircraft, its crew's state through the watch in words; `crewAt(sim, asset, t)` |
+
+A requirement in `sim.pirs` whose subject is under way has `contacts` (its
+own), and its `aim(t, asOf)` reads them: `estimate(reports, fixes, motion, t,
+asOf, contacts, contactKm)`. A datum may now be of `kind` `contact`, with the
+`asset` that sent it, and `by` may be `contacts`. Events of kind
+`crew_search`, `crew_examine`, `crew_rejected`, `contact`, `contact_lost`,
+`contact_released`, `search_exhausted`, `search_suspended` and
+`search_stopped` carry `asset` and `pir`; `contact` always holds the clock.
 
 ## The continuous clock
 

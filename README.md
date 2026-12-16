@@ -58,6 +58,15 @@ was.
    with its arithmetic. An aircraft flies at its own speed, holds where you
    send it, and stays until you recall it, it is turned away, or it is hit.
    The RQ-170 also leaves when it has only the fuel to get home.
+   An aircraft sent after a subject under way that does not find it at the
+   estimate searches for it by itself: its crew flies a pattern out from the
+   datum, examines what it finds, and calls you, with the clock held, when it
+   holds a contact matching the last report. A radar finds quickly; a turret
+   under cloud searches slowly and can fail. The crew says where the contact
+   is and never what it is: identifying it is yours, from an exposure. On the
+   aircraft's card you can stop the search, hold the aircraft, send it back
+   to the estimate, or tell the crew its contact is not the subject; on the
+   tasking page you can send it to hold at the estimate and not search.
 - **Ride the orbits.** Eight satellites fly real orbits from public elements.
    They are never tasked. When one rises over an open requirement the clock
    holds and tells you how long the access lasts and when it peaks. **Next

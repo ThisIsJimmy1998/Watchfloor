@@ -898,6 +898,151 @@ watches against eleven.
 
 The trainer (`?mode=trainer`) keeps its turns and its rules exactly.
 
+## An aircraft that searches for its subject
+
+Until now an aircraft sent after a subject under way flew to the estimate and
+orbited it. If the subject was not within its sensor's reach the analyst saw
+empty sea and searched by hand, or waited for the next report. The sensor never
+went to the truth by itself, and that still holds for every satellite and for
+the sensor on its own. What is new is the aircraft's crew doing what a crew
+does: search out from the datum, find the contact, hold it, and call the
+analyst.
+
+**It starts by itself.** An aircraft that arrives on station for a moving
+requirement looks about the datum for three minutes. If nothing matching the
+report is there it begins a search and says so. The setting to hold instead is
+on the tasking page: beside Launch or Retask there is "to hold at the
+estimate, no search", and an aircraft sent that way does what every aircraft
+did before. An aircraft tasked to a fixed requirement is unchanged, and
+satellites never search.
+
+**The pattern** is laid about the datum as the datum moves on the course and
+speed last reported (IAMSAR Manual, volume II, chapter 5). With a course
+reported it is a track-line search: a circuit along the reported track astern
+of the datum and ahead of it, half a track spacing to either side, then
+circuits a spacing farther out and a spacing longer. It goes astern first,
+because a contact that has slowed is astern of where dead reckoning puts it and
+one that has kept its speed is at the datum. With no way on reported it is an
+expanding square. It ends at the farthest-on circle, which the subject cannot
+have left. Track spacing is the sweep width of the sensor the crew searches
+with (coverage factor 1).
+
+**Sweep width** is twice the distance the console lets an operator steer that
+sensor from its cue, so a crew sweeps what an operator could have searched
+from the same place. The crew uses the widest sweep it has at that moment.
+
+| Sensor | Sweep width | In the conditions of the moment |
+| --- | --- | --- |
+| MQ-4C maritime radar (stand-off) | 300 km | cloud and darkness do not matter |
+| RQ-4B imaging radar (stand-off) | 200 km | the same |
+| RQ-180 imaging radar | 120 km | the same |
+| MQ-9A Lynx radar | 60 km | the same |
+| Turret camera (MQ-9A, RQ-170, MQ-4C close) | 24 km | times the share of sky that is clear; nothing once 60% is covered; nothing in the dark |
+| Turret infrared | 14 km | times the share of sky that is clear; nothing once 60% is covered |
+
+An aircraft on a close orbit flies the legs itself, at its cruise speed. One
+on a stand-off orbit keeps its station and moves the radar's search point
+along the pattern, shifting its station only when the point leaves the radar's
+range. The difference the search fields taught is kept: sent alone to each of
+the 54 moving requirements of the 42 exercises, the Triton's radar holds the
+subject five minutes after arriving every time; a Reaper finds 51 of 52,
+half within eight minutes and the slowest after three and a half hours; the
+RQ-170, with a turret and no radar, finds 38 of 53, is stopped by cloud on 19
+and runs out of fuel still searching on 18.
+
+**What a crew can tell.** The sea holds 110 to 220 neutral vessels. A report
+speaks of so many vessels in company (two for the transit, four for the
+group), the same number whatever is really there, and that is all the crew is
+asked to find. A sweep shows candidates: as many returns as the report speaks
+of, close together. An imaging radar and a camera at its widest give places,
+not movement, so any such cluster within 10 km (4 km for a camera) is worth a
+look; the maritime radar tracks every contact and passes over a pair that is
+not on like courses at like speeds. The crew examines candidates nearest the
+datum first. A crew with a camera closes to 10 km and looks for five minutes;
+a crew with radar alone watches for four. An examination tells whether the
+vessels are in company:
+
+| Examined with | In company means |
+| --- | --- |
+| The turret | within 2 km, courses within 10°, speeds within 1 kt |
+| The maritime radar | within 3 km, 15°, 1.5 kt |
+| An imaging radar alone | within 6 km, 20°, 3 kt |
+
+A contact that passes is held. One that does not is "examined and rejected",
+in the log, and the search goes on. Nothing the crew says of a contact says
+what it is: the words are "a contact matching the last report: two vessels in
+company", for two destroyers and for a cable ship and a tug alike, and a test
+holds every notice to that.
+
+**A crew can be fooled, rarely, and only by radar alone.** Two merchants
+following one another down a lane a few kilometres apart are, to an imaging
+radar, two vessels in company. A crew that examines with the turret is not
+taken in, and nor in practice is the Triton's. In the single-aircraft run the
+Reaper examined and rejected 25 such pairs and the RQ-180 15; the Global Hawk
+rejected 14 and held one for 95 minutes. In the 42 scripted watches no crew
+held a wrong contact. When one does, the analyst's own look tells: the picture
+shows two merchants apart, and an exposure of them supports nothing. The crew
+gives a wrong contact up by itself when the vessels part company or when a new
+locating report puts the subject more than 30 km from it, and at once when the
+analyst says "Not the subject" or marks a fix more than 5 km from it. Its
+contact reports are then withdrawn from that moment.
+
+**The contact report** is a position and a time, good to a kilometre, sent
+when the contact is first held and every five minutes while it is. It enters
+the estimate beside the locating reports and the analyst's fixes: the datum is
+the newest of the three, a fix standing before a contact report of the same
+time. Course and speed come from the crew only as they come from fixes: once
+two positions stand twenty minutes apart, the course and speed made good
+between them. So the map, the accesses of other collectors and every sensor's
+cue follow the contact while it is held, and the estimate ages from the last
+contact report when the aircraft leaves, loses the contact under cloud (a
+camera with no radar, after fifteen minutes unseen), or is driven off. The
+estimate is still a pure function of the seed and the record: the search is a
+consequence of the orders, and a save made during a search loads into the same
+search.
+
+**A contact report is not the analyst's finding.** It identifies nothing, it
+is not a fix for the worksheet's course and speed, and it earns nothing for
+matching a sensor to its task. Those are still the analyst's to establish from
+an exposure, which the held contact makes easy to take. The 100 points are as
+they were.
+
+**Limits.** Fuel and time on station are the aircraft's own (the RQ-170 turns
+for home in the middle of a pattern). The pattern ends at the farthest-on
+circle, and the search ends when the requirement's LTIOV passes. A closure
+turns the aircraft away as before. The risk of each hour is worked out where
+the aircraft is flying, not at the orbit it was sent to, and the crew passes
+over any leg, and will not close any contact, where the six-hour risk is more
+than five points above that of the orbit it was sent to. When a search ends
+with nothing held the analyst is told why, how many legs were flown and how
+far out, and how many contacts were rejected.
+
+**The analyst keeps control.** The sensor is his at any time, in free look
+while the aircraft is off its cue. On the selected aircraft's card he can stop
+the search and hold the aircraft where it is, send it back to orbit the
+estimate, start it searching again, or tell it the contact is not the
+subject. Each is an order in the record.
+
+**Shown.** The notice when a crew holds a contact holds the clock whatever the
+holds are set to, as a satellite reaching a target does, and "Operate the
+sensor" on it opens the sensor on the contact. The map draws the pattern (the
+part flown solid, the part to fly dashed), the crew's contact as a datum of
+its own, and the aircraft's state in the crew's words. The dock's Sensors step
+names an aircraft holding a contact. The outbrief's track sets each contact a
+crew held, and each it rejected, beside the analyst's fixes, and says there
+which were the subject.
+
+**The balance.** With the scripted analyst using the crews as a player would
+(it sends an aircraft whose crew would search by radar straight to a subject
+it could not be sure of at the estimate, and tells a crew when the picture
+shows its contact is not the subject), seed 42 scores 89 (89 before) and seed
+73 scores 91 (93); over seeds 1 to 40 with those two the range is 78 to 95
+with a median of 86.5 (78 to 94, median 86). All 54 moving requirements are
+found before their LTIOV (54 before), half within 1.0 hour of issue (1.2) and
+50 within two hours (48). A crew found the subject first on 18 of them, a
+Reaper's on 11. Eleven aircraft are lost in the 42 watches (14 before), one of
+them while flying a pattern.
+
 ## Where the rules live
 
 | Rule | Trainer (Python) | Game (JavaScript) | Held to the trainer by |
@@ -906,6 +1051,7 @@ The trainer (`?mode=trainer`) keeps its turns and its rules exactly.
 | Cloud field, CFLOS | `weather.py` | `weather-field.js` | stored reference values checked from both sides |
 | Engagement, dazzle, jamming | `risk.py` | `threat.js` | `frontend/tests/rules.test.js`; engagement risk for every aircraft over every defended sector is stored from `risk.py` and checked from both sides |
 | Red commander | `doctrine.py` | `red-commander.js`, which now differs as set out above | budget, stage and repeatability tests on the trainer's form of the snapshot; threat, restraint, disposition and tempo tests |
+| The crew's search: figures, and contact reports in the estimate | `tracks.py` `CREW`, `contacts_at`, `estimate` | `crew.js`; `tracks.js` `estimate`, `contactsAt` | `tests/test_search.py`; the stored reference with contact reports, checked from both sides; `frontend/tests/crew.test.js` |
 | When things fall: issue times, LTIOVs, event times and durations, Red's tempo | `sentry.py` `issue_times`, `ltiov`, `EVENT_TIMING`, `RED_TEMPO` (the watch's own; the trainer goes by turns) | `game.js` `simulate`, `effectsAt` | `tests/test_timeline.py` (42 exercises); `frontend/tests/continuous-clock.test.js`, `watch.test.js`; `scripts/verify-watch.mjs` on every watch it plays |
 | Access and resolution | `orbits.py` | `sensors.js` | pass and look tests |
 | Report | `reportfmt.py` | `reporting.js` | `frontend/tests/watch.test.js` |

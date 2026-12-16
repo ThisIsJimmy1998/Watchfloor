@@ -1,5 +1,50 @@
 # Changelog
 
+## Unreleased: an aircraft that searches for its subject
+
+An aircraft sent to the estimate of a subject under way that does not find it there searches for it, as a crew would,
+finds it, holds it, reports where it is, and calls the analyst with the clock held. Satellites never search, and the
+sensor never goes to the truth by itself. The 100 points and their meaning are unchanged.
+
+### Added
+- **The search.** On arriving, the crew looks about the datum; with nothing there it flies a pattern about the datum
+  as it moves on the reported course and speed: a track-line search astern first where a course is reported, an
+  expanding square where none is, out to the farthest-on circle. Track spacing is the sweep width of the sensor it
+  searches with, which is twice the console's steering distance for that sensor: 300 km for the Triton's maritime
+  radar, 200 for the Global Hawk's, 120 for the RQ-180's, 60 for a Reaper's Lynx, and 24 for a turret's camera in
+  clear air, narrowing with cloud to nothing at 60% cover or in the dark. An aircraft on a close orbit flies the
+  legs; one on a stand-off orbit moves its radar's search point.
+- **Contacts.** The report speaks of so many vessels in company, the same whatever is there. A sweep shows clusters
+  worth a look; the crew examines them nearest the datum first, at five minutes with the turret after closing or four
+  by radar alone, and holds the one that is in company to the sensor that examined it. Merchants close together are
+  examined and rejected, in the log. A crew with radar alone can be fooled by two merchants on a lane, rarely; its
+  contact is given up when they part, when a new report contradicts it, or when the analyst says so.
+- **The contact report**: a position and time, good to a kilometre, every five minutes while the contact is held. It
+  is a datum in the estimate beside the locating reports and the analyst's fixes, so the map, other collectors'
+  accesses and every cue follow it. It identifies nothing and is not a fix for the worksheet or the score.
+- **The notice.** "MQ-9A 01 holds a contact · PIR-1" holds the clock as a satellite access does, and its "Operate the
+  sensor" opens the sensor on the contact. Notices also say when a search begins, is suspended for want of anything
+  to see with, or ends with nothing held, with what was covered.
+- **Control.** The selected aircraft's card has the words to its crew: stop the search and hold, back to the datum,
+  search, and "Not the subject". The tasking page can send an aircraft "to hold at the estimate, no search". A fix
+  the analyst marks far from a crew's contact overrules the crew.
+- **Shown.** The pattern on the map (flown and to fly), the crew's contact as its own datum, the aircraft's state in
+  the crew's words on its card and in the console, the dock's Sensors step naming an aircraft that holds a contact,
+  and the crews' contacts and rejections in the outbrief's track.
+
+### Changed
+- Engagement risk on station is worked out where the aircraft is flying. A crew passes over any leg, and will not
+  close any contact, where the risk is more than five points above that of the orbit it was sent to.
+- The scripted analyst sends an aircraft whose crew would search by radar straight to a subject it could not be sure
+  of at the estimate, and tells a crew when the picture shows its contact is not the subject.
+- `VERSION` is `sentry-7`; a watch stored before is refused and a new one started. The exercise carries `meta.crew`
+  and each moving requirement's `motion.company`.
+
+### Balance
+- Seed 42 scores 89 (89) and seed 73 scores 91 (93); idle 5. Seeds 1 to 40 with those two: 78 to 95, median 86.5 (78
+  to 94, median 86). All 54 moving requirements are found before their LTIOV, half within 1.0 hour of issue (1.2),
+  50 within two hours (48). Eleven aircraft are lost (14).
+
 ## Unreleased: one continuous clock
 
 The watch ran on one clock but was still cut into four six-hour periods under it. The periods are gone: the watch is
