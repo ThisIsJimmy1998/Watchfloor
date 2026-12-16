@@ -204,6 +204,29 @@ reporting. The Hangar says so under each model.
   benign, or is a different threat from the one asked about. Report what the
   imagery shows.
 
+## The view from an aircraft's turret
+
+An aircraft's camera is on a turret and can look anywhere, not only at its target. In the sensor console of an
+airborne aircraft with a camera in use (optical or infrared):
+
+- **H** turns the camera ahead to the horizon; the globe's Surface view of such an aircraft opens the same way.
+  **Page Up** and **Page Down** lift and lower the line of sight, **Shift + arrows** look round, the wheel and
+  **+ / −** change the lens, and a drag turns the turret. **R** puts it back on the target.
+- **The pitch slider** beside the zoom slider reads and sets the line of sight: the top of its track is level (0°),
+  the bottom straight down (90°). It follows every other way the look moves. The keys go 14° above level; the mark
+  then stays at the top and the readout says how far above.
+- Nothing can be collected in a free look. The shutter is offered again when the sensor is back on a target.
+- A radar has no view ahead, and a satellite's sensor looks only at the ground of its pass.
+
+What it shows is the world from where the aircraft is, over a round Earth: the horizon and its dip, the sun with the
+glare a lens makes of it, cloud as a solid thing with the same outline the evidence rule uses, the sea with the
+wind's whitecaps and the sun's glitter, far land, and by night the real sky. The stars are the real ones (every
+star to magnitude 5.5) in their places for the aircraft's position and the watch's date and time, with the Milky
+Way, the five planets the eye can see and the Moon in its true place and phase. From an aircraft on the ground or
+low down it shows the airfield and the country round it, the cloud's underside, and rain past the lens where it
+rains. It is a picture, not evidence: the evidence rule, the scoring and the pictures of targets are unchanged by it.
+Sources for the star data are in `watchfloor/web/assets/ATTRIBUTION.md`.
+
 ## Quick start
 
 Requires Python 3.10 or later and a browser with WebGL. No model API key is

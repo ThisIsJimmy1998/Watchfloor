@@ -830,13 +830,25 @@ void main() {
   }
   #ifdef WORLD
     vec4 scene = texture2D(hScene, vUv);
-    float thing = texture2D(hMask, vUv).r;
+    vec4 mask = texture2D(hMask, vUv);
+    float thing = mask.r;
     // (the world's frame holds what was drawn into it already weighted by how much of the pixel it covers)
     // (from low down the world's own plain country is given the fields' pattern too: it is the same land)
-    vec3 own = mix(scene.rgb * mix(vec3(1.), worked, onLand * (1. - thing)) * mix(.5, 1., second.r), color * scene.a, graze * (1. - thing));
+    // (the world's frame is lit and exposed as the ground picture is: what the glass does for the dusk and the night
+    // is not done to it a second time, or a floodlit apron burns out)
+    vec3 own = mix(scene.rgb / hExpo * mix(vec3(1.), worked, onLand * (1. - thing)) * mix(.5, 1., second.r), color * scene.a, graze * (1. - thing));
     color = mix(color, color * (1. - scene.a) + own, mix(1. - fade, 1., thing) * (ground ? 1. : thing));
   #endif
-  color = color * (1. - air.a) + air.rgb;
+  // What stands in the world above the horizon (an aircraft on the apron, a hangar, a tower) hides the sky behind
+  // it, and is veiled by the air as far as itself and no farther: not by the whole sky's light, which would wipe it out.
+  float veil = 1.;
+  #ifdef WORLD
+    if (!ground && thing > 0.) {
+      vec2 rho = airAt(hAlt);
+      veil = mix(1., 1. - exp(-exp2(mask.g / max(thing, .02) * 20.) * (dot(BR, vec3(.3333)) * rho.x + 1.1 * hMie * rho.y)), thing);
+    }
+  #endif
+  color = color * (1. - air.a * veil) + air.rgb * veil;
   #ifndef THERMAL
     // Rain falling past the camera, where it rains on it: streaks close to the glass, leaning with the wind, each
     // gone in a moment. They are grey: they take a little of what is behind them and are a little lit themselves.
@@ -874,7 +886,11 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   const air = new THREE.WebGLRenderTarget(8, 8, {count: 2, type: THREE.HalfFloatType, depthBuffer: false, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter});
   const scene = new THREE.WebGLRenderTarget(8, 8, {type: THREE.HalfFloatType, depthBuffer: true, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter});
   const things = new THREE.WebGLRenderTarget(8, 8, {depthBuffer: true, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter});
-  const white = new THREE.MeshBasicMaterial({color: 0xffffff});
+  // What in the world's frame is a thing standing in it, and how far off it stands (red: a thing; green: its distance,
+  // on a scale of doublings out to a thousand kilometres), for the glass to veil it by its own distance.
+  const white = new THREE.ShaderMaterial({
+    vertexShader: '#include <common>\nvarying float vFar;\nvoid main() {\n#include <begin_vertex>\n#include <project_vertex>\nvFar = length(mvPosition.xyz); }',
+    fragmentShader: 'varying float vFar;\nvoid main() { gl_FragColor = vec4(1., clamp(log2(max(vFar, 1.)) / 20., 0., 1.), 0., 1.); }', toneMapped: false});
   const u = {...atmosphere.uniforms};
   for (const key of ['hCam', 'hRight', 'hUp', 'hFwd', 'hSunDir', 'hSunL', 'hAmb', 'hCloudAmb', 'hSkyE', 'hZenith', 'hHorizon', 'hDeep']) u[key] = {value: new THREE.Vector3()};
   u.hSunDisc = {value: new THREE.Vector4(0, 0, 0, 1)}; u.hSwell = {value: new THREE.Vector4(-.883, .469, 120, .034)}; u.hCaps = {value: new THREE.Vector2()};
@@ -999,6 +1015,9 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     { const wl = Math.hypot(wx.wind?.x ?? 1, wx.wind?.z ?? 0) || 1; u.hWind.value.set((wx.wind?.x ?? 1) / wl, (wx.wind?.z ?? 0) / wl); }
     // a camera that sets its own exposure: the day as it is, the dusk and the night brought up
     u.hExpo.value = thermal ? 1 : 1 + 1.2 * (1 - smooth(-.03, .04, s.y)) + 12 * (1 - smooth(-.13, -.02, s.y)) + 30 * (1 - smooth(-.26, -.1, s.y));
+    // (the short look's veil is the ground picture's own, which is already as bright as it is shown: it is not brought
+    // up with the night a second time, or the ground at night is a pale wash)
+    u.hVeil.value.w /= u.hExpo.value;
     const lightning = !thermal && wx.lit && wx.flash > 0 && wx.strike;
     // Whether anything far brighter than the picture can hold may be in it, for the lens to bloom: the disc in or near
     // the frame, its glitter on the sea below it, a discharge at night.
