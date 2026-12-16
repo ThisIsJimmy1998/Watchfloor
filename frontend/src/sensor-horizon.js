@@ -361,7 +361,9 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
     // (the cells read broadly: their fine grain, the same at every height, would stand up a tower's side as pipes)
     k.field = mass + .2 * (textureLod(lumps, wv / vec2(CELL0, CELL1) + cellAt[0] + vec2(.5, -.35) * (mass - .5), max(lod - 6.373, 5.2)).r - .5);
   }
-  if (towers > 0. && lod < 11.) {
+  // (only where the height asked about is near a tower's side: deep inside one, or well clear of any, they change nothing)
+  float tallV = towers * (lie * TOPM * .5 + 2200. * towers);
+  if (towers > 0. && lod < 11. && tallV > 2000. && abs(k.field - towerAt(clamp((y - (BASE + 420. + lie * TOPM * .44)) / tallV, 0., 1.))) < .17) {
     float storey = max(up, 0.) / 1700., s0 = floor(storey), sf = fract(storey), lt = max(0., lod - 5.8);
     sf = sf * sf * (3. - 2. * sf);
     vec2 o0 = vec2(.37, .71) * s0, o1 = o0 + vec2(.37, .71), qa = m / 14000. + drift[0], qb = m.yx / 9500. + drift[0].yx;
@@ -452,7 +454,7 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
       float span = high ? max(8. * pace, 3000.) : 2.2 * pace;
       Cloud kb = deckAt(mapOf(p), y, log2(span) - 1., high ? 2 : 1);
       // (with room for a tower's own heads, which the broad look does not read)
-      if (high ? kb.field < -.22 : kb.edge < -.1) { before = t; t += span * (.6 + .35 * jitter); continue; }
+      if (high ? kb.field < -.17 : kb.edge < -.1) { before = t; t += span * (.6 + .35 * jitter); continue; }
       nearUntil = t + span;
     }
     // (close to the camera a cloud is wisps, not grains: read it broadly)
@@ -464,7 +466,7 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
       // nothing here; well inside a cloud's outline and above its top, come down most of the room there is
       before = t; open = true;
       // (and clear of any cloud's outline, as far as the mask says the nearest edge is)
-      t += k.tall > 2000. && y > k.foot ? max(pace, clamp(6000. * (towerAt(clamp((y - k.foot) / k.tall, 0., 1.)) - k.field - .04), 150., 1500.)) : k.core > .6 && y > top ? max(pace, min(.6 * (y - top) / max(-climb, .06), 1200. + .03 * t)) : max(pace, min(-1200. * k.edge, 1500.));
+      t += k.tall > 2000. && y > k.foot ? max(pace, clamp(7000. * (towerAt(clamp((y - k.foot) / k.tall, 0., 1.)) - k.field - .1), 250., 2500.)) : k.core > .6 && y > top ? max(pace, min(.6 * (y - top) / max(-climb, .06), 1200. + .03 * t)) : max(pace, min(-1200. * k.edge, 1500.));
       continue;
     }
     if (open && t - before > 60.) {
@@ -1115,7 +1117,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   // the things in it into things()) the glass onto the renderer's own canvas.
   function drawAir(rw, rh) {
     // (from far above everything the cloud is far off and its picture can be a little coarser)
-    const part = u.hAlt.value > 11000 ? 4.4 : 4, w = Math.max(96, Math.round(rw / part)), h = Math.max(72, Math.round(rh / part));
+    const part = u.hAlt.value > 11000 ? 5.4 : 4, w = Math.max(96, Math.round(rw / part)), h = Math.max(72, Math.round(rh / part));
     if (air.width !== w || air.height !== h) air.setSize(w, h);
     u.hAirCell.value.set(1 / w, 1 / h);
     renderer.setRenderTarget(air); renderer.render(airScene, flat); renderer.setRenderTarget(null);
