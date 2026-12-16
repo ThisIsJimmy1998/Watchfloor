@@ -313,7 +313,9 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
       float lean = 14000. * smoothstep(6500., 10500., y - BASE), deepB = smoothstep(.7, .86, fa.r), lieB = fa.a * TOPM, thickB = fa.r;
       if (lean > 0.) { vec4 fu = texture2D(hFar, (m - windWay * lean - hFarBox.xy) / hFarBox.zw); deepB = max(deepB, smoothstep(.7, .86, fu.r)); lieB = max(lieB, fu.a * TOPM); thickB = max(thickB, fu.r); }
       float tallB = lieB + 2200. * deepB;
-      if (deepB > .02 && tallB > 3500.) {
+      // (well over anything that could stand here nothing more is asked: only how far down its top is)
+      if (deepB > .02 && tallB > 3500. && y > BASE + 1.22 * tallB) { k.tall = 1.22 * tallB; k.prof = 9.; }
+      else if (deepB > .02 && tallB > 3500.) {
         vec2 wvB = wv - vec2(0., .5 * lean), qm = turn * (wvB / vec2(MASS, MASS * 1.5)) + cellAt[1];
         float lm = max(lod - 7.566, 5.), lc = max(lod - 6.39, 4.6);
         float massB = textureLod(soft, qm, lm).r;
@@ -326,7 +328,7 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
         float carve = .7 * (1. - smoothstep(.45, .72, thick)) * nearby;
         float V = .42 * deepB + .24 * smoothstep(.86, .95, thickB) + .32 * (massB - .5) + .36 * (cellB - .5) - .6 * (1. - smoothstep(.7, .745, thickB)) - carve;
         float hRough = (y - BASE) / tallB;
-        if (brief == 0 && (abs(V - bodyAt(hRough)) < .16 || hRough > .86)) {
+        if (brief == 0 && (abs(V - bodyAt(hRough)) < .16 || (hRough > .86 && V > .3))) {
           // Near its surface the body is read again smoothly: each of the things it is made from is a lattice, and
           // read plainly its faces are the lattice's own flat facets with a crease along every line of it.
           vec2 em = vec2(exp2(lm - 1.) / 512.), ec = vec2(exp2(lc - 1.) / 512.), ef = windWay * lean, eu = vec2(.5 * hFarBox.z / ${f(FAR_NODES)}, 0.);
@@ -546,7 +548,7 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
       // nothing here; well inside a cloud's outline and above its top, come down most of the room there is
       before = t; open = true;
       // (and clear of any cloud's outline, as far as the mask says the nearest edge is)
-      t += k.tall > 2000. && y > k.top ? max(pace, clamp(-9000. * (k.field - k.prof + .07), 250., 3000.)) : k.core > .6 && y > top ? max(pace, min(.6 * (y - top) / max(-climb, .06), 1200. + .03 * t)) : max(pace, min(-1200. * k.edge, 1500.));
+      t += k.tall > 2000. && y > BASE + k.tall ? max(pace, clamp(.8 * (y - BASE - k.tall) / max(-climb, .02), 300., 9000.)) : k.tall > 2000. && y > k.top ? max(pace, clamp(-9000. * (k.field - k.prof + .07), 250., 3000.)) : k.core > .6 && y > top ? max(pace, min(.6 * (y - top) / max(-climb, .06), 1200. + .03 * t)) : max(pace, min(-1200. * k.edge, 1500.));
       continue;
     }
     if (open && t - before > 60.) {
@@ -1233,7 +1235,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   // the things in it into things()) the glass onto the renderer's own canvas.
   function drawAir(rw, rh) {
     // (from far above everything the cloud is far off and its picture can be a little coarser)
-    const part = u.hAlt.value > 11000 ? 5.4 : 4, w = Math.max(96, Math.round(rw / part)), h = Math.max(72, Math.round(rh / part));
+    const part = 4, w = Math.max(96, Math.round(rw / part)), h = Math.max(72, Math.round(rh / part));
     if (air.width !== w || air.height !== h) air.setSize(w, h);
     u.hAirCell.value.set(1 / w, 1 / h);
     renderer.setRenderTarget(air); renderer.render(airScene, flat); renderer.setRenderTarget(null);
