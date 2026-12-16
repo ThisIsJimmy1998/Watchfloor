@@ -265,7 +265,7 @@ const float EDGE_LOD = 7.2, MASS = 97000., CELL0 = 30000., CELL1 = 42000., FINE 
 // What a deep cloud's body is cut at, by how far up it the height is (0 its base, 1 its top): a trunk that narrows
 // a little as it climbs, and from seven tenths of the way up an anvil spreading under the top.
 // (so the strongest parts of a cluster are towers to the top, the rest of it shoulders that stop lower)
-float bodyAt(float h) { return .3 + .2 * smoothstep(0., .55, h) - .14 * smoothstep(.72, .97, h); }
+float bodyAt(float h) { return .3 + .15 * smoothstep(0., .55, h) - .11 * smoothstep(.72, .97, h); }
 // A pattern in three dimensions from one in two: read afresh at every storey of height and eased from one storey to
 // the next, so that what it shapes is rounded upward as well as sideways.
 float storeys(vec2 q, float s, float level) {
@@ -354,7 +354,7 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
         }
         float h = (y - BASE) / (tallB * crown), P = bodyAt(h);
         k.tall = tallB * crown; k.prof = P;
-        k.thin = smoothstep(.72, .9, h) * (1. - smoothstep(.44, .52, V));
+        k.thin = smoothstep(.72, .9, h) * (1. - smoothstep(.4, .47, V));
         k.field = V;
         if (brief == 2) { k.field = V - P; return k; }
         if (abs(V - P) < .1 && lod < 11.5) {
@@ -581,7 +581,7 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
     // (whatever of a body stands above seven tenths of its height is anvil: its top, its underside or its rim)
     float slab = 0., anvil = trunk ? smoothstep(.7, .76, (y - BASE) / k.tall) : 0., sheet = 0.;
     if (anvil > 0.) {
-      float rim = clamp((.5 - k.field) / .14, 0., 1.);
+      float rim = clamp((.45 - k.field) / .11, 0., 1.);
       sheet = k.tall * (.28 - .25 * rim);
       if (anvil > .5) {
         // (once for a ray: what it meets of the same sheet again within a few kilometres has been counted)
