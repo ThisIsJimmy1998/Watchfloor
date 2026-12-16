@@ -20,10 +20,35 @@ import {kit, kitMesh, tone, look} from './target-core.js';
 import {random} from './target-ground.js';
 import {draft, hash, P} from './target-works.js';
 import {shipModel} from './target-ships.js';
-import {regionAt, landAt} from './region.js';
+import {regionAt, landAt as regionLand, landRings, lakeRings} from './region.js';
 import {toGeo} from './world-frame.js';
 import {sunElevation} from './geo.js';
 import {houses, lightsOf, lightMesh, fleetMesh, groveMesh, bulk, fast} from './scenes-hainan.js';
+
+// The region's landAt, cut down to the band of latitude about one place: the same rings and the same east-going ray,
+// but only the edges that cross the band (the mainland's ring is tens of thousands of points, nearly all far away).
+// The same answer as region.js's at every point within the band; outside it, region.js's own.
+const bands = new Map();
+function bandOf(lat0, half = .06) {
+  const key = lat0.toFixed(3);
+  if (!bands.has(key)) {
+    const lo = lat0 - half, hi = lat0 + half, cut = rings => rings.filter(r => r.box[1] <= hi && r.box[3] >= lo).map(({points, box}) => {
+      const e = []; for (let i = 0, j = points.length - 1; i < points.length; j = i++) { const [ax, ay] = points[i], [bx, by] = points[j]; if (Math.max(ay, by) >= lo && Math.min(ay, by) <= hi) e.push(ax, ay, bx, by); }
+      return {e, box}; });
+    bands.set(key, {lo, hi, land: cut(landRings()), lakes: cut(lakeRings())});
+  }
+  return bands.get(key);
+}
+const inBand = (rings, lat, lon) => {
+  for (const {e, box} of rings) {
+    if (lon < box[0] || lon > box[2] || lat < box[1] || lat > box[3]) continue;
+    let odd = false; for (let i = 0; i < e.length; i += 4) { const ax = e[i], ay = e[i + 1], bx = e[i + 2], by = e[i + 3]; if ((ay > lat) !== (by > lat) && lon < ax + (bx - ax) * (lat - ay) / (by - ay)) odd = !odd; }
+    if (odd) return true;
+  }
+  return false;
+};
+let band = null;
+const landAt = (lat, lon) => band && lat >= band.lo && lat <= band.hi ? inBand(band.land, lat, lon) && !inBand(band.lakes, lat, lon) : regionLand(lat, lon);
 
 const RAD = Math.PI / 180, Y = 3.02;
 const rgb = (color, sar = .85, ir = .58) => tone(color, sar, ir);
@@ -175,7 +200,7 @@ function seaward(place) {
 // `place` is its entry in country-places.js threatPlaces(); `world` the exercise (the sun's hour for the lamps).
 export function buildSiteScene(place, world = null) {
   const group = new THREE.Group(), d = draft(), F = bulk(1 << 16), lights = lightsOf(), trees = [], fleet = [], rnd = random('site/' + place.site.id);
-  group.name = place.key;
+  group.name = place.key; band = bandOf(place.lat);
   const kind = place.threat, parts = kind === 'sam' ? sam(d, group, {s400: /S-400/.test(place.name), seed: 3}) : laser(d, group);
   // the site's own lamps: the gate and the fence, the floods on the pads
   for (const [x, z] of [[-14, kind === 'sam' ? 166 : 90], [0, 0]]) lights.lamp(x, z, 'flood', 1.6, 8);
