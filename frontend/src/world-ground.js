@@ -12,6 +12,7 @@
 //                  beyond it, and there is no strip of sea behind the base.
 //   createWorldGround()  the two meshes and their upkeep as the aim moves.
 import {landRings, lakeRings} from './region.js';
+import {regionTexture, nearbyWorks, REGION_HALF} from './region-maps.js';
 import * as THREE from 'three';
 import {worldSea, seaMotion, setSeaWeather, COAST_CELLS} from './target-water.js';
 import {worldLand} from './target-ground.js';
@@ -251,6 +252,11 @@ export function createWorldGround() {
       hill[2].set(wrap((mx + mz * .6) / 1700, 1), wrap((mz + mx * .6) / 1700, 1)); hill[3].set(wrap(mx / 23000, 256), wrap(mz / 23000, 256));
     }
     // the ground each scene lays for itself is left to it
+    // the region's rule for this frame, the cores nearest the picture, and whether the lamps are lit
+    { const region = regionTexture(frame, REGION_HALF), works = nearbyWorks(frame, aim), sunUp = weather?.sun?.y ?? 1;
+      land.uniforms.wfRegion.value = region.texture; land.uniforms.wfRegBox.value.fromArray(region.box);
+      land.uniforms.wfCores.value.forEach((v, i) => { const c = works.cores[i]; if (c) v.set(c[0], c[1], c[2]); else v.set(0, 0, 0); });
+      land.uniforms.wfLights.value = (1 - Math.max(0, Math.min(1, (sunUp + .14) / .11))) * (sunUp < -.2 && weather?.sun?.x > 0 ? .72 : 1); }
     land.uniforms.wfHole.value.forEach((hole, i) => {
       const m = mainlands[i];
       if (!m) return hole.set(1, 1, -1, -1);

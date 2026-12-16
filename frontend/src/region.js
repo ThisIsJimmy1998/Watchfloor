@@ -186,12 +186,14 @@ function settlements() {
   return built;
 }
 export const places = () => settlements().map(c => ({name: c.name, lat: c.lat, lon: c.lon, a: c.a, b: c.b, kind: c.kind}));
+const NOWHERE = Object.freeze({urban: 0, core: 0, name: null, kind: null});
 // How built-up a place is (0 open country, 1 the solid city), which settlement it belongs to, and how far into a
 // high-rise core it is (0 none, 1 its middle).
 export function urbanAt(lat, lon) {
   const all = settlements(), near = cells.get(Math.floor(lat / CELL) * 1000 + Math.floor(lon / CELL));
   let urban = 0, name = null, kind = null;
-  if (near) for (const i of near) {
+  if (!near) return NOWHERE;
+  for (const i of near) {
     const c = all[i], n = (lat - c.lat) * KM, e = (lon - c.lon) * KM * Math.cos(c.lat * RAD);
     const along = (n * c.c + e * c.s) / c.a, across = (e * c.c - n * c.s) / c.b, d = Math.hypot(along, across);
     const u = c.weight * (1 - smooth(.55, 1.25, d));
@@ -223,4 +225,6 @@ export function regionFields(lat, lon) {
 }
 // The share of the low ground round a place that is worked fields (kept for what read it before the region had a rule).
 export const countryAt = (lat, lon) => countryOf(lat, lon).worked;
+// (and all three shares of it: worked, ponds, mangrove)
+export const countryShares = countryOf;
 export const _test = {grid, countryOf, COUNTRY, TOP};
