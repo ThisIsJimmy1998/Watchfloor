@@ -165,7 +165,7 @@ test('a Reaper sent to an empty datum searches astern, finds the subject, holds 
   // found: the notice says which aircraft, which requirement, where, and that the sensor is the analyst's; not what it is
   assert.equal(call.severity, 'major');
   assert.match(call.title, /^MQ-9A 01 · PIR-\d · holding contact$/);
-  assert.match(call.detail, /^Contact: two vessels in company, \d+\.\d\d°N \d+\.\d\d°E, \d+ km \S+ of the datum\. Matches the last report; not identified\.\nDetected with the Lynx radar, examined with the turret\. Orbiting the contact; contact reports every five minutes\.$/);
+  assert.match(call.detail, /^Contact: two vessels in company, \d+\.\d\d°N \d+\.\d\d°E, \d+ km \S+ of the datum\. Matches the last report of PIR-\d; not identified\.\nDetected with the Lynx radar, examined with the turret\. Orbiting the contact; contact reports every five minutes\.$/);
   assert.doesNotMatch(call.detail + began.detail, /destroyer|warship|combatant|cable|tug|tender|submarine|merchant/i, 'nothing in the words says what the contact is');
   assert.ok(call.t - on.t < 3600, `found ${(call.t - on.t) / 60} minutes after arriving`);
   // the contact report is a datum: the estimate is on the subject from then, and stays there while the crew holds it
@@ -244,7 +244,7 @@ test('a camera in cloud can fail: with nothing to see through and no radar the s
   const ended = none.events.find(e => e.kind === 'search_exhausted');
   if (none.events.some(e => e.kind === 'crew_search' && e.asset === 'RQ180-1')) {
     assert.ok(ended && ended.t <= mover.deadline + 60);
-    assert.match(ended.detail, /^.+\. Holding at datum\.\n\d+ legs? of track-line search flown, out to \d+ km from datum; .+ examined and rejected\. A new locating report or fix restarts the search\.$/);
+    assert.match(ended.detail, /^.+\. Holding at datum\.\nNothing found matching the last report of PIR-\d\. \d+ legs? of track-line search flown, out to \d+ km from datum; .+ examined and rejected\. A new report or fix restarts the search\.$/);
     assert.equal(crewAt(none, 'RQ180-1', ended.t + 60).state, 'exhausted');
   }
 });
@@ -262,7 +262,7 @@ test('a merchant pair is examined and rejected by a crew with a camera, and can 
   // the Global Hawk has only its radar: the same pair is, to it, two vessels in company, and it holds them
   const hawk = simulate(w, {orders: [order('RQ4-1', 'standoff')]}), [wrong] = hawk.holds, call = hawk.events.find(e => e.kind === 'contact');
   assert.deepEqual([wrong.subject, wrong.key, wrong.by], [false, 'N-1+N-2', 'standoffRadar']);
-  assert.match(call.detail, /^Contact: two vessels in company, .+ Matches the last report; not identified\.\nDetected with the imaging radar, examined by radar alone\./);
+  assert.match(call.detail, /^Contact: two vessels in company, .+ Matches the last report of PIR-\d; not identified\.\nDetected with the imaging radar, examined by radar alone\./);
   const right = simulate(misled(70), {orders: [order('RQ4-1', 'standoff')]}).events.find(e => e.kind === 'contact');
   const shape = s => s.replace(/D1 \d{4}Z|\d+\.\d\d°[NE]|\d+ km \S+ of the datum|at the datum/g, '#');
   assert.equal(shape(call.detail), shape(right.detail), 'in the same words as a true contact');

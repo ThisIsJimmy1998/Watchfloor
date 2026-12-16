@@ -804,12 +804,12 @@ try {
   // the card: one requirement, two targets
   await page.evaluate(({t, id}) => { window.CA.test.seek(t); window.CA.test.openRequirement(id); }, {t: 600, id: two.id});
   const card = page.locator('.wf-req-body');
-  await expect(card.locator('.wf-req-parts')).toContainText('Asked in two parts.');
-  await expect(card.locator('.wf-req-parts')).toContainText(`This card is of ${two.parts.fixed.name}.`);
+  await expect(card.locator('.wf-req-parts')).toContainText('Two parts.');
+  await expect(card.locator('.wf-req-parts')).toContainText(`This card: ${two.parts.fixed.name}.`);
   await card.locator('[data-other-part]').click();
-  await expect(page.locator('.wf-req-body .wf-req-parts')).toContainText(`This card is of ${two.parts.moving.name}.`);
-  await expect(page.locator('.wf-req-body')).toContainText('No source holds a contact at sea. If the ships sailed when the indications began');
-  await expect(page.locator('.wf-req-body')).toContainText(/dead-reckoned [\d.]+ (min|h) from the reckoning/);
+  await expect(page.locator('.wf-req-body .wf-req-parts')).toContainText(`This card: ${two.parts.moving.name}.`);
+  await expect(page.locator('.wf-req-body')).toContainText('No contact held at sea. If the ships sailed when the indications began');
+  await expect(page.locator('.wf-req-body')).toContainText(/DR [\d.]+ (min|h) from reckoning/);
   await expect(page.locator('.wf-req-body .wf-req-live').first()).not.toContainText(/four large|fast craft|moorings/i);
   await page.keyboard.press('Escape');
   // Two aircraft, one for each target: the Triton to seaward, whose crew searches from the reckoning and finds the
@@ -824,8 +824,8 @@ try {
   // (a new requirement on the way holds the clock too, as it always does: run on from it)
   for (let i = 0; i < 6 && (await state()).t < found7.t; i++) { await button('Play').click(); await poll(async () => (await state()).playing).toBe(false); }
   expect((await state()).t).toBe(found7.t);
-  await expect(page.locator('.wf-alert strong')).toHaveText(`MQ-4C 01 holds a contact · ${part.id}`);
-  await expect(page.locator('.wf-alert p .tx-whole')).toContainText(new RegExp(`holds a contact matching the reckoning for ${part.id}: a column of vessels at [\\d.]+°N [\\d.]+°E`));
+  await expect(page.locator('.wf-alert strong')).toHaveText(`MQ-4C 01 · ${part.id} · holding contact`);
+  await expect(page.locator('.wf-alert p .tx-whole')).toContainText(new RegExp(`^Contact: a column of vessels, [\\d.]+°N [\\d.]+°E`));
   await expect(page.locator('.wf-alert p .tx-whole')).not.toContainText(/four|eight|large|fast/i);
   const taken = {};
   const expose7 = async (asset, target, t) => {
@@ -856,7 +856,7 @@ try {
     const key = answerKey(target, support, motionOf(world, [], target, shot, support, shot.t + 60));
     await page.evaluate(({t, id}) => { window.CA.test.seek(t); window.CA.test.openExploit(id); }, {t: Math.max((await state()).t, shot.availableAt + 60), id: shot.id});
     await expect(exploit).toBeVisible();
-    await expect(exploit.locator('.ex-parts')).toContainText(`asked in two parts: ${two.parts.fixed.name} and ${two.parts.moving.name}. This exposure was aimed at ${shot.pir === part.id ? two.parts.moving.name : two.parts.fixed.name}.`);
+    await expect(exploit.locator('.ex-parts')).toContainText(`Two parts: ${two.parts.fixed.name} and ${two.parts.moving.name}. This exposure was aimed at ${shot.pir === part.id ? two.parts.moving.name : two.parts.fixed.name}.`);
     await expect(exploit.locator('.ex-sheet fieldset')).toHaveCount(5);
     await expect(exploit.locator('.ex-sheet .ex-part')).toHaveText([two.parts.fixed.name, two.parts.fixed.name, two.parts.moving.name, two.parts.moving.name, two.parts.moving.name]);
     for (const row of key) await exploit.locator(`fieldset[data-observable="${row.id}"]`).getByLabel(row.answer, {exact: true}).check();
