@@ -6,6 +6,7 @@ import {random, finishGround} from './target-ground.js';
 import {yulin} from './scenes-yulin.js';
 import {fieryCross} from './scenes-reef.js';
 import {seas} from './scenes-sea.js';
+import {buildCountryScene} from './scenes-hainan.js';
 import {tracksLive, isMoving} from './tracks.js';
 
 const SCENES = {...yulin, ...fieryCross, ...seas};
@@ -26,6 +27,8 @@ export const placeOf = key => PLACES[key] || null;
 // own track (its hulls turn to their course and trail the wake of their speed), and the aircraft on an apron fly
 // the sorties the exercise gives them, lit by the exercise's own sun. Without it a scene is as it is first found.
 export function buildTargetScene(pir, ccd = false, {shared = false, world = null} = {}) {
+  // (the country round the sites is no requirement: country-places.js stands it in the world, scenes-hainan.js builds it)
+  if (pir.country) return buildCountryScene(pir, world);
   const group = new THREE.Group(), rnd = random(pir.key + '/' + pir.variant);
   group.name = pir.key;
   const live = world && tracksLive(world);

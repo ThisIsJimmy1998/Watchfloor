@@ -21,6 +21,7 @@ import {toLocal} from './world-frame.js';
 import {LIMITS, REACH, horizonDip, groundRange, drop} from './sensor-horizon.js';
 import {flightAt, blueNear, FLIGHT} from './blue-flight.js';
 import {basePlaces, airframeOf} from './blue-bases.js';
+import {withCountries} from './country-places.js';
 
 const RAD = Math.PI / 180, unit = v => Math.max(0, Math.min(1, v));
 export const FIELD_VIEW = {level: -1.2, lens: FREE.ahead, anchor: 800, anchorPerMetre: 30, seenWithin: 60, nearAim: 12};
@@ -34,9 +35,11 @@ export function basesInView(world, view) {
     return view.free ? km(p, view.free) <= FIELD_VIEW.seenWithin || d <= FIELD_VIEW.nearAim * 1000 : d <= view.extent * (plan ? .75 : 2.4) + p.extent_m / 2;
   });
 }
-// Add to a sight's view the bases it can see and the Blue aircraft drawn at them.
+// Add to a sight's view the bases it can see and the Blue aircraft drawn at them, and the country round the sites
+// that it can see (country-places.js).
 export function withBases(world, sim, t, sight) {
   if (!sight?.ok || !sight.view) return sight;
+  sight.view = withCountries(world, sight.view);
   const near = basesInView(world, sight.view);
   if (!near.length) return sight;
   sight.view = {...sight.view, scenes: [...sight.view.scenes, ...near.map(pir => ({pir, ccd: false}))], blue: blueNear(world, sim, t, new Set(near.map(p => p.base)))};

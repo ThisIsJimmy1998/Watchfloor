@@ -1,0 +1,130 @@
+// The country round the stationary sites (country-places.js, scenes-hainan.js): Sanya and Yulin at the south tip of
+// Hainan. It is no requirement: it holds no evidence, it leaves each requirement scene's ground to that scene and
+// stands nothing inside a site's frame, it is the same whatever way it is built, and it costs nothing in a picture
+// that cannot see it.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {world} from './helpers.js';
+
+// The ground paints its textures on a canvas. Nothing here looks at a texture, so a canvas that accepts every call will do.
+const anything = () => new Proxy(function () {}, {get: (t, k) => k === Symbol.toPrimitive ? () => 0 : anything(), apply: () => anything(), construct: () => anything(), set: () => true});
+const pixels = (w, h) => ({width: w, height: h, data: new Uint8ClampedArray(Math.max(4, w * h * 4))});
+globalThis.document ??= {createElement: () => ({width: 0, height: 0, style: {}, addEventListener() {}, toDataURL: () => '',
+  getContext: () => new Proxy({createImageData: (w, h) => pixels(w?.width ?? w, w?.height ?? h), getImageData: (x, y, w, h) => pixels(w, h), putImageData() {}},
+    {get: (t, k) => k in t ? t[k] : anything(), set: () => true})})};
+const {countryPlaces, countriesInView, withCountries, layoutOf, REF} = await import('../src/country-places.js');
+const {buildCountryScene, baseGround, subsGround} = await import('../src/scenes-hainan.js');
+const {buildTargetScene} = await import('../src/target-scenes.js');
+const {simulate} = await import('../src/game.js');
+const {sightOf} = await import('../src/blue-sight.js');
+const {viewOfShot} = await import('../src/sensor-aim.js');
+const {toLocal, toGeo} = await import('../src/world-frame.js');
+const {mainlandOf} = await import('../src/world-ground.js');
+
+// Exercises with the requirements at Yulin in each of the ways the exercises hold them (AMPHIB and SORTIE never together).
+const SITE = {AMPHIB: [18.221, 109.563, 2400], SORTIE: [18.196, 109.558, 4200], SUBS: [18.203, 109.694, 2000]};
+const withKeys = keys => ({...world, pirs: [...world.pirs.filter(p => !SITE[p.key]), ...keys.map((key, i) => ({...world.pirs.find(p => p.key === 'SUBS'), id: 'Y-' + i, key, lat: SITE[key][0], lon: SITE[key][1], extent_m: SITE[key][2]}))]});
+const EXERCISES = {'SORTIE+SUBS': world, 'AMPHIB+SUBS': withKeys(['AMPHIB', 'SUBS']), AMPHIB: withKeys(['AMPHIB']), SUBS: withKeys(['SUBS'])};
+const built = new Map();
+const country = name => { if (!built.has(name)) { const w = EXERCISES[name]; built.set(name, buildCountryScene(countryPlaces(w)[0], w)); } return built.get(name); };
+const triangles = g => { let n = 0; g.traverse(o => { if (o.isMesh) n += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; }); return n; };
+
+test('the place copies each Yulin scene\'s ground exactly where that scene lays it, and leaves it to the scene', () => {
+  for (const [name, w] of Object.entries(EXERCISES)) {
+    const lay = layoutOf(w);
+    for (const pir of w.pirs.filter(p => SITE[p.key])) {
+      const scene = buildTargetScene(pir), own = scene.group.userData.ground.lands.find(l => l.mainland).points;
+      const mine = pir.key === 'SUBS' ? subsGround() : baseGround().map(([x, z]) => [x, z + (pir.key === 'SORTIE' ? -1000 : 0)]);
+      assert.equal(mine.length, own.length, `${name}: ${pir.key}`);
+      mine.forEach((p, i) => { assert.ok(Math.abs(p[0] - own[i][0]) < 1e-9 && Math.abs(p[1] - own[i][1]) < 1e-9, `${name}: ${pir.key} point ${i}`); });
+      scene.dispose();
+    }
+    // the place's own point is half-way between the base and the submarine base
+    const site = key => { const p = toLocal(REF, w.pirs.find(q => q.key === key) || {lat: SITE[key][0], lon: SITE[key][1]}); return [p.x, p.z]; };
+    const main = lay.main || 'AMPHIB', a = site(main), b = site('SUBS');
+    assert.ok(Math.hypot(lay.origin[0] - (a[0] + b[0]) / 2, lay.origin[1] - (a[1] + b[1]) / 2) < 1e-6, name);
+  }
+});
+
+test('the place is no requirement: no evidence, no hulls, nothing standing in any site\'s frame, and the scenes\' ground left to them', () => {
+  for (const name of ['SORTIE+SUBS', 'AMPHIB+SUBS']) {
+    const w = EXERCISES[name], place = countryPlaces(w)[0], scn = country(name), frameOf = pir => { const p = toLocal(place, pir); return [p.x - pir.extent_m / 2, p.z - pir.extent_m / 2, p.x + pir.extent_m / 2, p.z + pir.extent_m / 2]; };
+    assert.deepEqual(scn.evidence, []); assert.deepEqual(scn.hulls, []);
+    scn.group.updateMatrixWorld(true);
+    for (const pir of w.pirs.filter(p => SITE[p.key])) {
+      const [x0, z0, x1, z1] = frameOf(pir), v = new THREE.Vector3();
+      let inside = 0;
+      scn.group.traverse(o => { if (!(o.isMesh || o.isPoints) || o.parent?.name === 'Yulin Naval Base') return; const p = o.geometry.attributes.position;
+        for (let i = 0; i < p.count; i += 3) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); if (v.x > x0 && v.x < x1 && v.z > z0 && v.z < z1) inside++; } });
+      assert.equal(inside, 0, `${name}: nothing of the place stands in ${pir.key}'s frame`);
+    }
+    // its mainland runs on to the north and west of its box; the sea is open to the south and east
+    const m = mainlandOf(scn.group.userData.ground);
+    assert.deepEqual(m.cut, [true, true, false, false], name);
+    // it gives the sea no chart: the scenes keep theirs, the world reads its coast from the place's mainland
+    assert.ok(!(scn.group.userData.ground.chart.cols > 1), name);
+  }
+});
+
+test('the place is a pure function of the exercise', () => {
+  const w = EXERCISES['AMPHIB+SUBS'], a = buildCountryScene(countryPlaces(w)[0], w), b = country('AMPHIB+SUBS');
+  const arrays = s => { const out = []; s.group.traverse(o => { if (o.isMesh || o.isPoints) out.push(o.name + ':' + o.geometry.attributes.position.count + ':' + o.geometry.attributes.position.array.slice(0, 600).join()); }); return out; };
+  assert.deepEqual(arrays(a), arrays(b));
+  a.dispose();
+  // with neither of the base's requirements in the exercise, the place lays the base itself, empty
+  const alone = country('SUBS');
+  assert.ok(alone.group.children.some(o => o.name === 'Yulin Naval Base'));
+  assert.ok(!country('AMPHIB+SUBS').group.children.some(o => o.name === 'Yulin Naval Base'));
+  assert.ok(triangles(country('AMPHIB').group) > 500000);
+});
+
+test('the place costs nothing in a picture that cannot see it, and stands in every picture that can', () => {
+  const sim = simulate(world, {orders: []}), place = countryPlaces(world)[0];
+  // every requirement's own picture away from Hainan, from a satellite and from a turret over it: no place
+  for (const pir of world.pirs.filter(p => !SITE[p.key])) {
+    const view = {at: {lat: pir.lat, lon: pir.lon}, orbital: true, mode: 'EO', extent: Math.max(pir.extent_m, 40000)};
+    assert.deepEqual(countriesInView(world, view), [], pir.id);
+    assert.deepEqual(countriesInView(world, {...view, orbital: false, extent: 6000, free: {lat: pir.lat, lon: pir.lon, alt: 7600}}), [], pir.id + ' from a turret over it');
+  }
+  // the pictures at Yulin have it, whichever way they are taken
+  for (const key of ['SORTIE', 'SUBS']) {
+    const pir = world.pirs.find(p => p.key === key), view = {at: {lat: pir.lat, lon: pir.lon}, orbital: true, mode: 'EO', extent: pir.extent_m};
+    assert.deepEqual(countriesInView(world, view).map(p => p.key), ['COUNTRY_SANYA'], key);
+    assert.deepEqual(countriesInView(world, {...view, mode: 'SAR', orbital: false}).map(p => p.key), ['COUNTRY_SANYA'], key + ' by radar');
+  }
+  // a free look toward it from 50 km off has it; from 100 km off it does not
+  const off = toGeo(place, place.box[2] + 50000, 0);
+  assert.equal(countriesInView(world, {at: off, free: {...off, alt: 7500}, orbital: false, extent: 9000}).length, 1);
+  assert.equal(countriesInView(world, {at: toGeo(place, 120000, 0), free: {...toGeo(place, 120000, 0), alt: 7500}, orbital: false, extent: 9000}).length, 0);
+  // through the console's own sights: a satellite over the theatre adds it only where it can see it
+  for (let t = 0; t < world.duration; t += 3600) for (const sat of world.satellites.slice(0, 3)) {
+    const s = sightOf(world, sim, sat, t, {size: {width: 1920, height: 1200}});
+    if (!s.ok) continue;
+    const has = s.view.scenes.some(x => x.pir.country), sees = countriesInView(world, {...s.view, scenes: []}).length > 0;
+    assert.equal(has, sees, `${sat.id} at ${t}`);
+  }
+  // an exposure drawn again at the desk stands the same country
+  const pir = world.pirs.find(p => p.key === 'SUBS'), again = viewOfShot(world, sim, {pir: pir.id, mode: 'EO', t: 1000, orbital: true, azimuth: 0, elevation: 60, slantKm: 600, gsd: .5, extent: pir.extent_m, crop: {zoom: 1, x: 0, y: 0, width: 1920, height: 1200}});
+  assert.ok(again.scenes.some(x => x.pir.country));
+  assert.deepEqual(withCountries(world, {at: {lat: 9.5, lon: 112.9}, orbital: true, mode: 'EO', extent: 5000, scenes: []}).scenes, []);
+});
+
+test('the place holds itself on the frame in a free look, and the scenes at Yulin with it', () => {
+  const scn = country('SORTIE+SUBS'), parent = new THREE.Group(), sortie = new THREE.Group(); sortie.name = 'SORTIE';
+  parent.add(sortie, scn.group); sortie.position.y = -14; scn.group.position.y = -9;
+  scn.animate(0);
+  assert.equal(scn.group.position.y, 0); assert.equal(sortie.position.y, 0);
+  // lamps come on with the dusk at the place
+  const lamps = scn.group.getObjectByName('country lights');
+  const at = h => { const t = ((((h - countryPlaces(world)[0].lon / 15) % 24) + 24) % 24) * 3600; scn.animate(t); return lamps.material.uniforms.uNight.value; };
+  assert.equal(at(12), 0); assert.ok(at(22) > .99);
+});
+
+test('with no requirement at the base the place lays the base and still lays all of its own ground', () => {
+  const alone = country('SUBS'), full = country('AMPHIB+SUBS'), lands = s => s.group.userData.ground.lands.length;
+  assert.equal(lands(alone), lands(full));
+  assert.ok(mainlandOf(alone.group.userData.ground));
+  const base = alone.group.getObjectByName('Yulin Naval Base');
+  assert.ok(base.userData.ground.lands.some(l => l.mainland), 'the base on ground of its own');
+});
