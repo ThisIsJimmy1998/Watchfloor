@@ -91,7 +91,7 @@ def test_the_watch_s_own_record_of_each_aircraft_names_every_sensor():
 
 
 def test_an_exercise_whose_profile_opens_on_a_sensor_the_aircraft_lacks_is_refused():
-    assert continuous.VERSION == "sentry-5"
+    assert continuous.VERSION == "sentry-6"
     scenario = copy.deepcopy(sentry.build_scenario(42))
     continuous._validate(scenario)
     broken = copy.deepcopy(scenario)

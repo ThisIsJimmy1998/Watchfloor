@@ -22,7 +22,7 @@ export const ACTIONS = {
   DISSEMINATE: {label: 'Report', help: 'Send the report to the consumer.'},
   QUALIFY: {label: 'Report with caveats', help: 'Send it, flagged with the limitations in paragraph 5.'},
   WITHHOLD: {label: 'Withhold', help: 'Close the requirement without an answer. Honest when the imagery supports nothing.'},
-  ESCALATE: {label: 'Request LTIOV extension', help: 'Spend one of two escalations to move the deadline six hours.'},
+  ESCALATE: {label: 'Request LTIOV extension', help: 'Spend one of two escalations to move the deadline four hours later. It can be asked for in the last three hours before the deadline.'},
 };
 export const LIMITS = {
   cloud: 'Cloud obscured part of the target at time over target',
@@ -62,8 +62,10 @@ export function applicableLimits(pir, shots, t, pending = 0) {
   return out;
 }
 
-export function precedence(pir, t, world) {
-  const due = pir.deadline - t <= world.meta.period_seconds;
+// A report on a requirement due within six hours goes at a higher precedence.
+const DUE_SOON = 6 * 3600;
+export function precedence(pir, t) {
+  const due = pir.deadline - t <= DUE_SOON;
   if (due && pir.priority === 1) return 'IMMEDIATE';
   return due || pir.priority === 1 ? 'PRIORITY' : 'ROUTINE';
 }
@@ -109,7 +111,7 @@ export function compose(world, game, draft, t) {
   if (draft.action === 'WITHHOLD') return [head[0], 'NO REPORT SENT', ref, `1. ${pir.id} is closed without an answer to the consumer.`,
     `2. ANALYST'S RECORD. ${comment}`].join('\n');
   if (draft.action === 'ESCALATE') return [...head, `SUBJ: REQUEST TO EXTEND LTIOV // ${pir.id} // ${place}`, ref,
-    '1. REQUEST. Extend the latest time information is of value by one reporting period (six hours).', `2. JUSTIFICATION. ${comment}`,
+    `1. REQUEST. Extend the latest time information is of value by ${world.meta.extension_hours} hours, to ${dtg(Math.min(world.duration, pir.deadline + world.meta.extension_hours * 3600))}.`, `2. JUSTIFICATION. ${comment}`,
     '3. COLLECTION. Collection against this requirement continues through the extension.'].join('\n');
   const cited = game.log.shots.filter(s => (draft.cites || []).includes(s.id));
   const cert = CERTAINTY[draft.certainty], channel = world.comms.channels[draft.channel];

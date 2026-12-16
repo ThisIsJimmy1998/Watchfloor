@@ -3,8 +3,11 @@
 The turn trainer (version 2.2.4) owns the exercise content: the requirement pool, the hidden variants,
 the air defences, the anti-satellite sites, the White Cell event pool, the weather patterns and the Red
 commander's doctrine. This module draws one exercise from that content with the trainer's own seeded
-draw and lays it out on a 24-hour clock: four six-hour reporting periods, requirements issued and due
-in seconds, and every table the browser needs to adjudicate collection, imagery and reporting.
+draw and lays it out on one continuous 24-hour clock: requirements issued and due at times of their own,
+White Cell events each at its own minute with an effect that lasts as long as what it models, and every
+table the browser needs to adjudicate collection, imagery and reporting. The trainer plays in four turns;
+the watch has none. What is drawn is the trainer's (which requirements, which variants, which events, in
+which order); when each falls is the watch's own, drawn by the seed below.
 
 Nothing here adjudicates. The browser plays the watch from this payload and the player's own decisions,
 so the same seed and the same decisions always give the same watch. No model is called.
@@ -20,8 +23,9 @@ from . import weather as wxm
 from .engine import Engine
 from .scenario import load_scenario, prepare_exercise
 
-PERIOD = 21_600
 DURATION = 86_400
+HOUR = 3600
+TURN = 6 * HOUR                # the length of one of the turn trainer's turns: used only to read its content
 LEVEL_OF_RES = {"medium": "identify", "high": "classify", "very_high": "target"}
 READING = {"true": "CONFIRMED", "benign": "NEGATIVE", "different": "OTHER_THREAT"}
 SHIP_ICONS = ("ship", "warship", "cruiser")
@@ -82,7 +86,7 @@ SATELLITE_SENSORS = {
                            "Umbra: X-band radar, spotlight at 0.25, 0.35, 0.5 and 1 m; no optical payload"),
 }
 # A counter-space site's standing chance of acting against one pass with ideal geometry. The trainer
-# resolves one tasking a period; in the watch the analyst rides every pass, and a laser that fired on
+# resolves one tasking a turn; in the watch the analyst rides every pass, and a laser that fired on
 # one pass in four seldom showed itself in a day. These are the watch's own figures; the trainer's
 # scenario file keeps its own.
 SITE_RISK = {"asat_laser": 0.45}
@@ -230,7 +234,7 @@ LOW_OBSERVABLE = [
              "has not been published; open estimates give about 50,000 ft and five to six hours' endurance. Low "
              "observability reduces the engagement risk inside a battery's reach; it does not remove it. One "
              "aircraft is forward at Basa Air Base, because that endurance would not cover the distance from Guam. "
-             "It leaves its orbit when it has only the fuel to get home, and the detachment needs two periods to "
+             "It leaves its orbit when it has only the fuel to get home, and the detachment needs twelve hours to "
              "turn it round. Every figure is a training value.",
      "quality_note": "Electro-optical/infrared full-motion video from a penetrating orbit at about 50,000 ft: high "
                      "(0.4 to 1 m) by day, enough to identify and classify but not to target; infrared at night or by "
@@ -260,7 +264,7 @@ BRIEFING = {
     "subtitle": "INDOPACOM Joint Intelligence Operations Center · D1 0000Z",
     "speakers": [
         {"name": "Capt. Mina Chen", "role": "J2 · Director of Intelligence", "label": "01   /   THE QUESTION",
-         "still": "Twenty-four hours", "note": "FOUR REPORTING PERIODS",
+         "still": "Twenty-four hours", "note": "ONE CONTINUOUS WATCH",
          "line": "Six hours ago OPFOR declared sea control drills across the South China Sea. I don't believe "
                  "the word drills. At zero hundred on day two the Commander decides whether to move U.S. forces, "
                  "and he decides on what your cell reports. My questions are my best guesses and some will be "
@@ -278,7 +282,8 @@ BRIEFING = {
          "line": "Optical sensors need a cloud-free line of sight and daylight. Radar sees through cloud and at "
                  "night, and it can identify but never classify or target. OPFOR will dazzle optical "
                  "satellites, jam downlinks and cover what it is doing when it knows a sensor is overhead. "
-                 "Take the picture, exploit it yourself, and file before the latest time the information is of value."},
+                 "Requirements and events arrive when they arrive, at any hour, and each requirement carries "
+                 "its own latest time of value. Take the picture, exploit it yourself, and file before that time."},
     ],
 }
 
@@ -296,25 +301,70 @@ def _order(seed, key: str, items) -> list:
     return sorted(items, key=lambda x: _roll(seed, f"{key}:{x}"))
 
 
-def _requirement(seed, p: dict, twist: dict | None, drawn: bool, sectors: dict) -> dict:
+# ------------------------------------------------------------------ when things fall
+# The watch has no turns. Each requirement and each White Cell event has a time of its own.
+#
+# How long an answer stays worth having, by what the requirement asks. A movement is perishable: ships
+# passing through a strait or putting to sea are somewhere else in a few hours. A build-up (a group forming,
+# units assembling, aircraft arriving, a fleet massing) takes most of a day to complete. Works (an emplacement,
+# reclamation, a barrier being laid) change slowly. The hours are drawn by the seed inside the band. A
+# priority-two requirement is wanted less urgently and is given three hours more. No answer is worth
+# anything after D2 0000Z, when the Commander decides, so no LTIOV is later than that.
+ASKS = {"COMBATANTS": "movement", "SORTIE": "movement", "SUBS": "movement",
+        "AMPHIB": "build-up", "SAG": "build-up", "FIGHTERS": "build-up", "MILITIA": "build-up",
+        "RADARS": "works", "DREDGE": "works", "BARRIER": "works"}
+VALUE_HOURS = {"movement": (6.0, 10.0), "build-up": (8.0, 13.0), "works": (13.0, 19.0)}
+PRIORITY_TWO_HOURS = 3.0
+LTIOV_STEP = 600               # an LTIOV is a date-time group to the ten minutes
+# Requirements the trainer injects after the start arrive at seeded times in this part of the watch: none in
+# the first hour and a half, while the starters are being worked, and none later than five and a half hours
+# before the decision, so that an aircraft can still be flown to any of them and a pass or two still come.
+INJECT_WINDOW = (5400, 66_600)
+INJECT_GAP = 2700              # and no two within forty-five minutes of each other
+
+
+def _between(band, u: float) -> float:
+    return band[0] + (band[1] - band[0]) * u
+
+
+def issue_times(seed, drawn: list[dict]) -> dict:
+    """When each injected requirement is issued: a seeded minute in the injection window, in the order the
+    trainer issued them (its turn, then its draw), no two within the gap of each other."""
+    lo, hi = INJECT_WINDOW
+    order = sorted(range(len(drawn)), key=lambda i: (int(drawn[i]["issued"]), i))
+    slot = (hi - lo) / max(1, len(order))
+    out = {}
+    for rank, i in enumerate(order):
+        # the k-th to arrive falls in the k-th share of the window, so they come through the watch and in order
+        a, b = lo + rank * slot + (INJECT_GAP / 2 if rank else 0), lo + (rank + 1) * slot - (INJECT_GAP / 2 if rank < len(order) - 1 else 0)
+        out[drawn[i]["id"]] = int(60 * round(_between((a, b), _roll(seed, f"issue:{drawn[i]['key']}")) / 60))
+    return out
+
+
+def ltiov(seed, key: str, priority: int, issued: int) -> int:
+    """The latest time an answer to this requirement is of value: issued plus how long what it asks stays
+    worth knowing, to the ten minutes, and never after the decision."""
+    hours = _between(VALUE_HOURS[ASKS[key]], _roll(seed, f"value:{key}")) + (PRIORITY_TWO_HOURS if priority >= 2 else 0)
+    return min(DURATION, LTIOV_STEP * round((issued + hours * HOUR) / LTIOV_STEP))
+
+
+def _requirement(seed, p: dict, twist: dict | None, drawn: bool, sectors: dict, issued: int = 0) -> dict:
     key = p["key"]
     site = SITES[key]
     cards = p.get("cards") or {}
     variant = twist["kind"] if twist else "true"
-    issued_turn, deadline_turn = int(p["issued"]), int(p["deadline"])
-    # an injected requirement arrives some minutes into its period, not on the stroke of the hour
-    offset = int(300 + 6300 * _roll(seed, f"issue:{key}")) if drawn else 0
+    deadline = ltiov(seed, key, int(p["priority"]), issued)
     icon = (p.get("feature") or {}).get("icon")
     eo = (twist or {}).get("cards", {}).get("EO") or cards.get("EO") or {}
     return {
         "id": p["id"], "key": key, "title": site["title"], "question": p["question"],
         "priority": int(p["priority"]), "sector": p["sector"], "sector_name": sectors[p["sector"]]["name"],
         "lat": site["lat"], "lon": site["lon"], "extent_m": site["extent_m"],
-        "issued": (issued_turn - 1) * PERIOD + offset, "deadline": deadline_turn * PERIOD,
+        "issued": issued, "deadline": deadline, "asks": ASKS[key],
         "min_res": p["min_res"], "level": LEVEL_OF_RES.get(p["min_res"], "identify"),
         "detect_res": p.get("detect_res", "low"), "feature": p.get("feature"), "injected": drawn,
         "inject_text": (p.get("inject") or "").replace("LTIOV: turn {deadline}", "LTIOV: {deadline}")
-        .format(id=p["id"], deadline=_dtg(deadline_turn * PERIOD)) if drawn else "",
+        .format(id=p["id"], deadline=_dtg(deadline)) if drawn else "",
         # radar can identify here only where size, outline and layout are enough (the trainer's SAR_ID cards)
         "sar_identifies": "SAR_ID" in cards, "isar_identifies": icon in SHIP_ICONS and p["min_res"] == "medium",
         "deceivable": "EO_deceived" in cards,
@@ -323,7 +373,7 @@ def _requirement(seed, p: dict, twist: dict | None, drawn: bool, sectors: dict) 
         "truth_label": (twist or {}).get("label", ""), "finding": eo.get("finding", ""),
         "deceived_finding": (cards.get("EO_deceived") or {}).get("finding", ""),
         # a subject under way: the locating reports the analyst is given and, hidden, its true track (tracks.py)
-        **tracks.compile_requirement(seed, key, variant, p["id"], (issued_turn - 1) * PERIOD + offset,
+        **tracks.compile_requirement(seed, key, variant, p["id"], issued,
                                      {"lat": site["lat"], "lon": site["lon"]},
                                      [{"lat": s["lat"], "lon": s["lon"]} for k, s in SITES.items() if k != key]),
     }
@@ -341,7 +391,7 @@ def _aircraft(scn: dict) -> list[dict]:
         hold = HOLDING.get(a["id"])
         start = hold or home
         alt = spec["cruise_alt_km"] if hold else 0
-        # a Reaper on the austere strip at Antonio Bautista takes a period longer to turn round
+        # a Reaper on the austere strip at Antonio Bautista takes three hours longer to turn round
         turnaround = spec["turnaround_hours"] + (3 if a["base"] == "BAUTISTA" else 0)
         out.append({
             "id": a["id"], "name": name, "kind": "aircraft", "side": "blue", "sensor": a["sensor"],
@@ -358,18 +408,75 @@ def _aircraft(scn: dict) -> list[dict]:
     return out
 
 
+# How long each White Cell event's effect lasts, in hours, from what it models, and the latest time of day it
+# may begin. The hours are drawn by the seed inside the band.
+#   SPACE_WX       equatorial scintillation under a severe geomagnetic storm lasts some hours, not a day
+#   CABLE          the trunk is not mended in a day; traffic is rerouted to the satellite backup in hours
+#   CONJUNCTION    the burn, the new ephemeris and re-acquisition: two or three revolutions
+#   PREEMPT        a national requirement elsewhere takes the satellite for a block of its day
+#   GROUND_ABORT   a turret changed and checked on the ramp
+#   AIRFIELD       a disabled aircraft towed off the runway and the surface inspected
+#   PED            a backlog in the radar cell: how long it lasts (`hours`) and how late it makes an image (`delay`)
+#   SURGE          a vendor's offer of priority tasking stands for most of a working day
+#   ROE            a restriction held while a round of talks is in session
+#   DEADLINE       the decision brief advanced: by how much (`shift`)
+#   PARTNER        a report: it has no duration
+# `latest` keeps an event from falling where it cannot matter: one that the analyst must answer with an
+# aircraft is not sprung in the last hours, an offer is not made when no image could come of it, and a report
+# that asks nothing of anyone may come almost to the end.
+EVENT_TIMING = {
+    "SPACE_WX": {"hours": (3.0, 6.0), "latest": 22.0},
+    "CABLE": {"hours": (5.0, 9.0), "latest": 22.0},
+    "CONJUNCTION": {"hours": (2.5, 4.5), "latest": 21.5},
+    "PREEMPT": {"hours": (3.0, 6.0), "latest": 21.5},
+    "GROUND_ABORT": {"hours": (3.0, 5.0), "latest": 20.0},
+    "AIRFIELD": {"hours": (1.5, 3.0), "latest": 20.0},
+    "PED": {"hours": (4.0, 7.0), "delay": (3.0, 5.0), "latest": 20.0},
+    "SURGE": {"hours": (5.0, 8.0), "latest": 16.5},
+    "ROE": {"hours": (3.0, 6.0), "latest": 21.0},
+    "DEADLINE": {"shift": (2.0, 4.0), "latest": 18.0},
+    "PARTNER": {"latest": 23.5},
+}
+EVENT_FROM = 1200              # no event in the first twenty minutes of the watch
+EVENT_GAP = 1800               # and no two within half an hour of each other
+# What the trainer's event texts say by the turn, said by the clock: the browser fills in the times.
+EVENT_WORDS = [
+    ("has offered priority tasking and direct downlink for this period. Imagery from {asset} tasked this period is delivered "
+     "{latency} period after collection instead of two.",
+     "has offered priority tasking and direct downlink until {until}. Imagery from {asset} collected before then is delivered "
+     "{latency} after collection instead of six hours."),
+    ("collected this period is delivered one period late", "collected before {until} is delivered {delay} late"),
+    ("is now turn {deadline}", "is now {deadline}"),
+    ("is closed this period:", "is closed until {until}:"),
+    ("this period", "until {until}"),
+]
+
+
 def _events(seed, scn: dict, eng: Engine, pirs: list[dict]) -> list[dict]:
-    """The White Cell's drawn events, one or two a period, with the seeded order in which each looks for
-    something to act on. The browser applies an event to the first candidate that fits the watch as it
-    stands when the period opens; an event with nothing to act on is dropped and never announced."""
+    """The White Cell's drawn events: the trainer's draw (which events, in its order), each at a seeded minute
+    of the watch with an effect that lasts as long as what it models, and the seeded order in which each
+    looks for something to act on. The browser applies an event, when its time comes, to the first candidate
+    that fits the watch as it then stands; an event with nothing to act on is dropped and never announced."""
     pool = {e["key"]: e for e in scn.get("event_pool", [])}
     sats = [s for s in scn["satellites"]]
-    out = []
-    for m in eng.s["modifiers"]:
+    out, times = [], []
+    for n, m in enumerate(eng.s["modifiers"]):
         spec = pool.get(m["key"])
         if not spec:
             continue
-        key, period = m["key"], int(m["turn"]) - 1
+        key = m["key"]
+        timing = EVENT_TIMING[key]
+        # The trainer lists the turns in which an event may be drawn. Read as times of day they bound when it
+        # may fall here: never before the first of them opens, never after the last has closed.
+        turns = spec.get("turns") or [1, 2, 3, 4]
+        lo = max(EVENT_FROM, (min(turns) - 1) * TURN)
+        hi = max(lo + 600, min(max(turns) * TURN, timing["latest"] * HOUR))
+        t = lo
+        for attempt in range(24):
+            t = int(60 * round(_between((lo, hi), _roll(seed, f"event:{n}:{key}:when:{attempt}")) / 60))
+            if all(abs(t - other) >= EVENT_GAP for other in times):
+                break
+        times.append(t)
         eff = spec.get("effect", {})
         cand: dict = {}
         if spec.get("sectors"):
@@ -385,10 +492,114 @@ def _events(seed, scn: dict, eng: Engine, pirs: list[dict]) -> list[dict]:
             cand["assets"] = _order(seed, f"{key}:vendor", [s["id"] for s in sats if not s.get("national")])
         if "deadline_shift" in eff or "partner_report" in eff:
             cand["pirs"] = _order(seed, f"{key}:pir", [p["id"] for p in pirs])
-        out.append({"id": f"WC-{period + 1}-{key}", "key": key, "period": period, "kind": spec["kind"],
-                    "group": spec.get("group", key), "title": spec["title"], "text": spec["text"],
-                    "rule": spec.get("rule", ""), "effect": copy.deepcopy(eff), "candidates": cand,
+        text = spec["text"]
+        for old, new in EVENT_WORDS:
+            text = text.replace(old, new)
+        seconds = lambda name: int(600 * round(_between(timing[name], _roll(seed, f"event:{n}:{key}:{name}")) * HOUR / 600)) if name in timing else 0
+        out.append({"key": key, "t": t, "duration": seconds("hours"), "delay": seconds("delay"), "shift": seconds("shift"),
+                    "kind": spec["kind"], "group": spec.get("group", key), "title": spec["title"], "text": text,
+                    "effect": copy.deepcopy(eff), "candidates": cand,
                     "tag": spec.get("tag", "")})
+    out.sort(key=lambda e: e["t"])
+    for n, e in enumerate(out):
+        e["id"] = f"WC-{n + 1}-{e['key']}"
+    return out
+
+
+# A commercial vendor delivers a tasked image six hours after collection, and two under a priority offer.
+COMMERCIAL_LATENCY_HOURS = 6
+SURGE_LATENCY_HOURS = 2
+# An extension of a requirement's LTIOV adds this much, can be asked for only in the last hours before the
+# LTIOV, and cannot carry it past the decision at D2 0000Z.
+EXTENSION_HOURS = 4
+EXTENSION_WINDOW_HOURS = 3
+# When the Commander's brief moves forward (the White Cell's DEADLINE event), the requirement it takes must
+# still have this long to run afterwards; one that has not is left alone.
+BRIEF_LEAVES_HOURS = 3
+# J2 reminds the watch of the decision this long before it.
+DECISION_NOTICE_HOURS = 6
+# METOC issues a forecast at the main synoptic hours, as a weather centre does. It is a schedule of briefs,
+# each good for the six hours that follow it; nothing else in the watch goes by it.
+METOC_HOURS = (0, 6, 12, 18)
+# The liaison officer's flight: a report sent by courier arrives this long after it leaves.
+COURIER_HOURS = 6
+
+# The Red commander's tempo in the watch (frontend/src/red-commander.js plays it; the trainer's doctrine.py,
+# which decides once a turn, is untouched). He looks at the picture every `review` minutes, drawn by the seed
+# each time, and can put one measure in motion at each look. A measure takes `ready` hours from the order to
+# come into force and stays in force for `hours`, each drawn by the seed inside its band, from what the
+# measure is: nets and decoys are rigged in under an hour and are good for a working shift; a jammer is on
+# in minutes; a closure is declared and holds while the fighters that enforce it can stay up; a
+# reconnaissance aircraft, a patrol, a destroyer or a battery has to get there first, and the heavier it is
+# the longer it takes and the longer it stays. An interruption is ordered against one pass and needs
+# `warning` minutes to lay the site on it.
+#   stages     when he passes from shaping to blinding and from blinding to denying, hours into the watch
+#   horizon    how far ahead he plans against the public orbits, hours
+#   lead       his movements begin this long before the adversary could ask about them, hours
+#   again      a measure he has just used against a target is worth less for this long after it ends, hours
+#   interrupt_every, channel_rest
+#              restraint: at most one satellite interrupted in this many hours; after one of his channel
+#              outages ends he leaves the channels alone this long, hours
+#   alert_after, alert_every
+#              a battery is at a raised state this long after an ISR aircraft is first detected in its sector,
+#              and an aircraft that stays is one more alert for each such span it stays, hours
+#   notice     a detection reaches the commander, as something he can act on, this long after it is made, hours
+RED_TEMPO = {
+    "review": (20, 40), "first_review": (10, 35),
+    "stages": {"blind": (5.0, 7.0), "deny": (11.0, 13.0)},
+    "horizon": 5.0, "lead": 8.0, "again": 3.0, "interrupt_every": 6.0, "channel_rest": 4.0,
+    "alert_after": 3.0, "alert_every": 6.0, "notice": (2.0, 4.0), "warning": 15,
+    "measures": {
+        "DECEPTION": {"ready": (0.5, 1.0), "hours": (4.0, 6.0)},
+        "DOWNLINK_DEGRADATION": {"ready": (0.1, 0.25), "hours": (3.0, 5.0)},
+        "COMMS_DISRUPTION": {"ready": (0.2, 0.5), "hours": (3.0, 5.0)},
+        "AIRBORNE_DENIAL": {"ready": (0.25, 0.5), "hours": (3.5, 5.5)},
+        "UAS_RECON": {"ready": (1.5, 2.5), "hours": (4.0, 6.0)},
+        "FIGHTER_CAP": {"ready": (0.75, 1.5), "hours": (3.0, 5.0)},
+        "SURFACE_PICKET": {"ready": (2.5, 4.0), "hours": (6.0, 9.0)},
+        "SAM_REDEPLOY": {"ready": (3.0, 5.0), "hours": (8.0, 12.0)},
+    },
+}
+
+
+# The trainer's content speaks of turns and reporting periods where it means a length of time. The watch has
+# neither, so those phrases are put as times here, in the content's own voice. A phrase is replaced wherever it
+# stands in the parts of the exercise the analyst reads; the trainer's own file is not touched.
+PLAIN_WORDS = [
+    ("The austere strip adds a period to every turnaround.", "The austere strip adds three hours to every turnaround."),
+    ("the small detachment adds a period to every turnaround", "the small detachment adds three hours to every turnaround"),
+    ("take most of a period to come home", "take five or six hours to come home"),
+    ("One period of turnaround after each sortie", "Three hours of turnaround after each sortie"),
+    ("two periods of turnaround after each sortie", "six hours of turnaround after each sortie"),
+    ("J6 expects the link back after the next reporting period.", "J6 expects the link back within hours."),
+    ("about one reporting period", "a matter of hours"),
+    ("within one reporting period", "within hours"),
+    ("the next liaison flight is one reporting period away", "the next liaison flight is six hours away"),
+    ("protect the main effort this period", "protect the main effort now"),
+    ("station over {sector} this period.", "station over {sector} until about {until}."),
+]
+
+
+def _plain(value):
+    """`value` with every turn or period phrase of PLAIN_WORDS put as a time, through lists and dicts."""
+    if isinstance(value, str):
+        for old, new in PLAIN_WORDS:
+            value = value.replace(old, new)
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    return value
+
+
+def _channels(scn: dict) -> dict:
+    """The reporting channels, with the courier's delay as a time."""
+    out = copy.deepcopy(scn["comms_channels"])
+    for ch in out.values():
+        turns = ch.pop("delay", 0)
+        ch["delay_hours"] = COURIER_HOURS * turns
+        ch["desc"] = ch["desc"].replace("arrives one turn after it leaves", f"arrives {COURIER_HOURS} hours after it leaves")
     return out
 
 
@@ -409,7 +620,8 @@ def build_scenario(seed: int = 42, load: str = "standard") -> dict:
     starters = [dict(p, **next(x for x in load_scenario()["pir_pool"] if x["key"] == p["key"]), id=p["id"],
                      issued=p["issued"], deadline=p["deadline"]) for p in scn["pirs"]]
     pirs = [_requirement(seed, p, twists.get(p["id"]), False, sectors) for p in starters]
-    pirs += [_requirement(seed, p, twists.get(p["id"]), True, sectors) for p in eng.s["drawn_pirs"]]
+    when = issue_times(seed, eng.s["drawn_pirs"])
+    pirs += [_requirement(seed, p, twists.get(p["id"]), True, sectors, when[p["id"]]) for p in eng.s["drawn_pirs"]]
     threats = []
     for sid, sec in scn["sectors"].items():
         threats += [dict(d, sector=sid) for d in sec.get("defences", [])]
@@ -433,29 +645,38 @@ def build_scenario(seed: int = 42, load: str = "standard") -> dict:
                    provenance="seeded synthetic exercise weather; not a forecast")
     meta = scn["meta"]
     return {
-        "sectors": sectors, "bases": copy.deepcopy(scn["bases"]), "pirs": pirs, "threats": threats, "asat": asat,
-        "event_systems": systems, "assets": _aircraft(scn), "weather": weather,
+        "sectors": sectors, "bases": _plain(scn["bases"]), "pirs": pirs, "threats": threats, "asat": asat,
+        "event_systems": _plain(systems), "assets": _plain(_aircraft(scn)), "weather": weather,
         # neutral shipping on the lanes through the moving requirements' waters (tracks.py); never marked
         "traffic": tracks.make_traffic(seed, [{"lat": s["lat"], "lon": s["lon"]} for s in SITES.values()]),
         "white_events": _events(seed, scn, eng, pirs),
-        "comms": {"channels": copy.deepcopy(scn["comms_channels"]), "geo": copy.deepcopy(scn.get("comms_geo", {}))},
+        "comms": {"channels": _plain(_channels(scn)), "geo": copy.deepcopy(scn.get("comms_geo", {}))},
         "narratives": copy.deepcopy(scn.get("effect_narratives", {})),
         "satellite_specs": {s["id"]: {"type": s["type"], "national": bool(s.get("national")),
-                                      "latency_periods": int(s.get("latency", 0)), "bump_risk": float(s.get("bump_risk", 0)),
+                                      "latency_hours": 0 if s.get("national") else COMMERCIAL_LATENCY_HOURS,
+                                      "bump_risk": float(s.get("bump_risk", 0)),
                                       "operator": s.get("operator", ""), "quality_note": s.get("quality_note", ""),
                                       **SATELLITE_SENSORS[s["id"]]} for s in scn["satellites"]},
         "briefing": copy.deepcopy(BRIEFING),
-        "doctrine": {"commander": doctrine.COMMANDER, "principles": doctrine.PRINCIPLES, "stages": doctrine.STAGES,
+        "doctrine": {"commander": doctrine.COMMANDER, "principles": _plain(doctrine.PRINCIPLES), "stages": doctrine.STAGES,
                      "moves": doctrine.MOVES, "delayed": list(doctrine.DELAYED), "lines": doctrine.LINES,
                      "sources": doctrine.SOURCES},
         "meta": {
             "scenario_id": meta["id"], "scenario_version": meta["version"], "title": meta["title"],
             "classification": meta["classification"], "source": meta["source"], "theatre": meta["theatre"],
-            "load": meta.get("load", "standard"), "period_seconds": PERIOD, "periods": DURATION // PERIOD,
-            "posture": list(meta.get("posture") or [1.0]), "escalations": int(meta.get("escalations", 2)),
+            "load": meta.get("load", "standard"),
+            # OPFOR's willingness to fire, as a multiple of each sector's own: the trainer's figure for each of
+            # its turns, held here at the hour that turn opens and rising evenly between (posture_hours)
+            "posture": list(meta.get("posture") or [1.0]), "posture_hours": TURN // HOUR,
+            "escalations": int(meta.get("escalations", 2)),
+            "extension_hours": EXTENSION_HOURS, "extension_window_hours": EXTENSION_WINDOW_HOURS,
+            "brief_leaves_hours": BRIEF_LEAVES_HOURS, "decision_notice_hours": DECISION_NOTICE_HOURS,
             "repair_hours": int(meta.get("repair_turns", 2)) * 6, "sat_disable_hours": int(meta.get("sat_disable_turns", 2)) * 6,
-            "red_budget": int(meta.get("red_budget_per_turn", 3)), "res_tiers": dict(meta.get("res_tiers", {})),
-            "commercial_latency_hours": 6, "weather_pattern": wx["pattern_name"],
+            # how many measures the Red commander can have in force or in preparation at once
+            "red_capacity": int(meta.get("red_budget_per_turn", 3)), "red": copy.deepcopy(RED_TEMPO),
+            "res_tiers": dict(meta.get("res_tiers", {})),
+            "commercial_latency_hours": COMMERCIAL_LATENCY_HOURS, "surge_latency_hours": SURGE_LATENCY_HOURS,
+            "metoc_hours": list(METOC_HOURS), "weather_pattern": wx["pattern_name"],
             # whether the watch is played against the moving subjects' estimates (tracks.LIVE) or, as before,
             # against each requirement's named site
             "moving_targets": bool(tracks.LIVE),

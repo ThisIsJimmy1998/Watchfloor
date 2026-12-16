@@ -4,6 +4,15 @@
 // forces and weather, what its radars and reconnaissance have seen. It never sees Blue's
 // imagery, reports or tasking.
 //
+// The watch has no turns. There the commander looks at the picture every half hour or so and is
+// handed a snapshot in time form: `t` (seconds into the watch), `stage` (the stage he is in, which
+// he reaches at an hour of his own), `end` (when the adversary's commander decides), `tempo` (his
+// reaction times and restraints, the exercise's meta.red), `capacity` (how many measures he can
+// have in force or in preparation at once) and `budget` (how many he may order at this look). His
+// measures still running are `own_measure` observations; what he has done is `own_history` with
+// the time of each. The trainer's form of the snapshot (`turn`, `max_turn`, a budget of moves for
+// the turn) is still read, and by the same rules, so the two can be held against each other.
+//
 // Two things make one exercise's commander differ from the next. The snapshot describes each
 // satellite pass as a threat (how sharp, how clear, which site could act against it), so the
 // weather, the day's orbits and the activity under way all move the choice. And each exercise
@@ -25,9 +34,12 @@ const RADAR_ALSO = .75;
 // What a collector carries, as the observation states it. The trainer's snapshots name one `sensor`.
 const camera = o => o.camera ?? (o.sensor || 'EO') === 'EO';
 const radar = o => o.radar ?? (o.sensor || 'EO') !== 'EO';
-// One satellite and one reporting channel a period: he wants the picture late and thin, not a
+// One satellite and one reporting channel at a time: he wants the picture late and thin, not a
 // headquarters gone silent, which would be read as the opening of something larger.
 const LIMIT = {SAT_INTERRUPTION: 1, COMMS_DISRUPTION: 1};
+const HOUR = 3600;
+// A measure is not ordered unless it could be in force this long before the adversary's commander decides.
+const WORTH_ORDERING = HOUR;
 const DISPOSITION = {
   information: 'attacks the links: satellites, downlinks and reporting channels',
   protect: 'hides the main effort: camouflage and closed airspace',
@@ -45,14 +57,17 @@ export function disposition(doctrine, seed) {
     text: `This commander ${DISPOSITION[favours] || 'favours ' + doctrine.lines[favours].name.toLowerCase()}.`};
 }
 
-function stageOf(doctrine, turn, maxTurn = 4) {
-  const stages = doctrine.stages;
+function stageOf(doctrine, snap) {
+  const stages = doctrine.stages, {turn, max_turn: maxTurn = 4} = snap;
+  if (snap.stage) return stages.find(s => s.key === snap.stage) || stages[0];
   if (turn <= 1) return stages[0];
   return turn <= Math.max(2, Math.floor((maxTurn + 1) / 2)) ? stages[1] : stages[2];
 }
+// The snapshot is in time form when it says what time it is.
+const timed = snap => snap.t != null;
 
 export function estimate(doctrine, snap) {
-  const obs = snap.observations, st = stageOf(doctrine, snap.turn, snap.max_turn);
+  const obs = snap.observations, st = stageOf(doctrine, snap);
   const of = k => obs.filter(o => o.kind === k);
   const acts = of('own_activity');
   const sorted = set => [...set].sort();
@@ -65,7 +80,7 @@ export function estimate(doctrine, snap) {
   const threatened = sorted(new Set(recon.flatMap(o => o.reach || [])));
   const lines = [], idle = sorted(new Set(acts.filter(o => o.active === false).map(o => o.sector)));
   if (main.length) lines.push(`Main effort to protect: sector(s) ${main.join(', ')}.` + (other.length ? ` Lesser activity in ${other.join(', ')}.` : '') +
-    (idle.length ? ` Nothing under way in ${idle.join(', ')} this period.` : ''));
+    (idle.length ? ` Nothing under way in ${idle.join(', ')} at present.` : ''));
   if (Object.keys(detections).length) lines.push('Adversary ISR aircraft were detected over ' +
     Object.entries(detections).sort().map(([s, n]) => `${s} (${n} time${n > 1 ? 's' : ''})`).join(', ') + '.');
   for (const o of recon) lines.push(`Reconnaissance of ${o.name}: ${(o.ready || []).join(', ') || 'nothing'} ready to fly; ` +
@@ -73,7 +88,7 @@ export function estimate(doctrine, snap) {
   const seen = sorted(new Set(of('comms_observed').map(o => o.channel)));
   if (seen.length) lines.push(`His reports have been observed moving on: ${seen.join(', ')}.`);
   const passes = of('public_pass');
-  if (passes.length) lines.push(`${passes.length} satellite pass(es) over the area this period are predictable from public orbits.`);
+  if (passes.length) lines.push(`${passes.length} satellite pass(es) over the area in the hours ahead are predictable from public orbits.`);
   // the pass that most threatens the main effort, as Red's own weather and the published sensor figures show it
   const worst = passes.filter(o => main.includes(o.sector) && o.threat != null).sort((a, b) => b.threat - a.threat || a.start - b.start)[0];
   if (worst) lines.push(`Greatest collection threat to the main effort: ${worst.asset} over sector ${worst.sector} at ${worst.time}` +
@@ -83,41 +98,61 @@ export function estimate(doctrine, snap) {
   const covered = passes.filter(o => camera(o) && !radar(o) && o.clear != null && o.clear < HIDDEN && main.includes(o.sector));
   if (covered.length) lines.push(`Cloud covers the main effort from ${[...new Set(covered.map(o => o.asset))].sort().join(', ')}; no measure is needed against those passes.`);
   const silent = sorted(new Set(of('link_silent').map(o => o.name || o.channel)));
-  if (silent.length) lines.push(`His ${silent.join(' and ')} ${silent.length > 1 ? 'are' : 'is'} already silent this period. The other link is left up: ` +
+  if (silent.length) lines.push(`His ${silent.join(' and ')} ${silent.length > 1 ? 'are' : 'is'} already silent. The other link is left up: ` +
     'a headquarters gone silent would be read as the opening of something larger.');
   const spent = of('own_history').filter(o => o.action === 'SAT_INTERRUPTION').length;
   if (spent) lines.push(`${spent} satellite${spent > 1 ? 's' : ''} already interrupted: a further interruption is a larger step, and is weighed as one.`);
+  const running = of('own_measure');
+  if (running.length) lines.push(`${running.length} measure${running.length > 1 ? 's' : ''} in force or in preparation` +
+    (snap.capacity ? ` of the ${snap.capacity} his forces can sustain at once.` : '.'));
   const temper = disposition(doctrine, snap.seed);
   if (temper.text) lines.push(temper.text);
   return {stage: st.key, stageName: st.name, intent: st.intent, mainEffort: main, otherActivity: other, detections, threatened, lines,
     disposition: temper.favours};
 }
 
-// Every move the commander considers this period, each with its worth to him and his reason.
+// Every move the commander considers at this look, each with its worth to him and his reason.
 export function candidates(doctrine, snap) {
   if (!Object.keys(LINE_OF).length) for (const [k, v] of Object.entries(doctrine.lines)) for (const m of v.moves) LINE_OF[m] = k;
-  const {observations: obs, turn} = snap, est = estimate(doctrine, snap), st = stageOf(doctrine, turn, snap.max_turn);
+  const {observations: obs, turn} = snap, est = estimate(doctrine, snap), st = stageOf(doctrine, snap);
+  const now = timed(snap), tempo = snap.tempo || {}, hours = name => (tempo[name] ?? 0) * HOUR;
   const main = new Set(est.mainEffort), lesser = new Set(est.otherActivity), det = est.detections;
   const own = Object.fromEntries(obs.filter(o => o.kind === 'own_sector').map(o => [o.sector, o]));
   const act = Object.fromEntries(obs.filter(o => o.kind === 'own_activity').map(o => [o.sector, o]));
-  // a sector where nothing is under way this period is worth little protection
+  // a sector where nothing is under way at present is worth little protection
   const wt = (s, hi = 1, mid = .7, lo = .45) => (main.has(s) ? hi : lesser.has(s) ? mid : lo) * (act[s]?.active === false ? .45 : 1);
   const temper = disposition(doctrine, snap.seed);
   const spent = obs.filter(o => o.kind === 'own_history' && o.action === 'SAT_INTERRUPTION').length;
   // with one link already silent he leaves the other alone
   const quiet = obs.some(o => o.kind === 'link_silent');
   const hist = obs.filter(o => o.kind === 'own_history');
-  const last = (type, target) => Math.max(-9, ...hist.filter(o => o.action === type && o.target === target).map(o => o.turn_used));
+  const used = (type, target) => hist.filter(o => o.action === type && o.target === target);
+  const last = (type, target) => Math.max(-9, ...used(type, target).map(o => o.turn_used));
   const final = turn >= (snap.max_turn ?? 4), out = [];
+  // Restraint, in the watch: one satellite interrupted in `interrupt_every` hours, and the channels left
+  // alone for `channel_rest` hours after one of his outages ends.
+  const interrupted = now && hist.some(o => o.action === 'SAT_INTERRUPTION' && snap.t - o.t_used < hours('interrupt_every'));
+  const resting = now && hist.some(o => o.action === 'COMMS_DISRUPTION' && snap.t < (o.until ?? o.t_used) + hours('channel_rest'));
   function add(type, target, provenance, score, why) {
     const mv = doctrine.moves[type];
     if (!mv || score <= 0) return;
     const family = mv.family === 'posture' ? st.posture : st[mv.family];
-    if (doctrine.delayed.includes(type) && final) return;    // a move that takes effect next period is wasted in the last
-    const repeat = last(type, target) === turn - 1 ? .55 : 1;   // the adversary has adapted to last period's measure
+    let repeat;
+    if (now) {
+      // A measure that could not be in force for an hour before the adversary's commander decides is wasted.
+      const ready = (tempo.measures?.[type]?.ready?.[1] ?? 0) * HOUR;
+      if (snap.end != null && snap.t + ready + WORTH_ORDERING > snap.end) return;
+      if (type === 'SAT_INTERRUPTION' && interrupted) return;
+      // the adversary has adapted to a measure used against the same target in the last few hours
+      repeat = used(type, target).some(o => snap.t - (o.until ?? o.t_used) < hours('again')) ? .55 : 1;
+    } else {
+      if (doctrine.delayed.includes(type) && final) return;    // a move that takes effect next turn is wasted in the last
+      repeat = last(type, target) === turn - 1 ? .55 : 1;      // the adversary has adapted to last turn's measure
+    }
     // Between options of nearly equal worth the commander's own judgment decides. It is drawn from
-    // the exercise seed, so one exercise always has the same commander.
-    const judgment = snap.seed == null ? 1 : .92 + .16 * roll(snap.seed, `red:${turn}:${type}:${target}`);
+    // the exercise seed, so one exercise always has the same commander. In the watch it is his judgment
+    // for the stage he is in: it does not change from one look to the next.
+    const judgment = snap.seed == null ? 1 : .92 + .16 * roll(snap.seed, `red:${now ? st.key : turn}:${type}:${target}`);
     out.push({type, target, provenance, score: Math.round(score * family * repeat * judgment * temper.weight(LINE_OF[type]) * 1000) / 1000, principle: mv.principle,
       rationale: doctrine.principles[mv.principle].title.split(':')[0] + ': ' + why});
   }
@@ -128,7 +163,7 @@ export function candidates(doctrine, snap) {
       const s = o.sector, eo = camera(o), sar = radar(o), also = eo && sar ? RADAR_ALSO : 1, nat = o.national ? 1.15 : 1;
       // A pass is worth acting against in proportion to the threat it poses: how sharp the sensor is
       // at that geometry, whether cloud already hides the target, how often the satellite returns
-      // this period, and whether the adversary's aircraft have shown interest in the sector.
+      // in the hours ahead, and whether the adversary's aircraft have shown interest in the sector.
       const threat = o.threat ?? 1, again = 1 + .08 * Math.min(3, (o.passes || 1) - 1), watched = 1 + .1 * Math.min(2, det[s] || 0);
       const w = wt(s) * watched, clear = o.clear ?? 1;
       // cloud that already hides the target does the work: no measure is spent on that pass
@@ -154,7 +189,7 @@ export function candidates(doctrine, snap) {
     } else if (o.kind === 'aircraft_detection') {
       const s = o.sector, w = wt(s, 1, .8, .6) * (1 + .2 * ((det[s] || 1) - 1));
       add('AIRBORNE_DENIAL', s, o.obs_id, .9 * w, `ISR aircraft have worked sector ${s}; close the airspace over it`);
-      add('FIGHTER_CAP', s, o.obs_id, .75 * w, `his aircraft return to sector ${s}; have a patrol waiting next period`);
+      add('FIGHTER_CAP', s, o.obs_id, .75 * w, `his aircraft return to sector ${s}; have a patrol waiting`);
       if (own[s] && (det[s] || 0) >= 2) add('SAM_REDEPLOY', s, o.obs_id, .95 * w, `repeated ISR flights over sector ${s}; bring a second battery forward`);
       // Camouflage defeats a camera whatever carries it. An aircraft that carries only a radar is not photographing
       // anything, and nets do nothing against it; one that carries both loses its camera's reading and keeps what
@@ -174,12 +209,12 @@ export function candidates(doctrine, snap) {
         `reconnaissance shows ${o.ready.length} aircraft ready at ${o.name}, within reach of sector ${s}`);
     } else if (o.kind === 'known_airfield') {
       // the airfield nearest the main effort is the one whose sorties matter most
-      add('UAS_RECON', o.base, o.obs_id, (last('UAS_RECON', o.base) < 0 ? .9 : .5) * (o.nearness == null ? 1 : .82 + .18 * o.nearness),
+      add('UAS_RECON', o.base, o.obs_id, (used('UAS_RECON', o.base).length ? .5 : .9) * (o.nearness == null ? 1 : .82 + .18 * o.nearness),
         `watch the flight line at ${o.name} to learn what will fly next`);
     } else if (o.kind === 'comms_observed') {
-      if (!quiet) add('COMMS_DISRUPTION', o.channel, o.obs_id, 1, `his reports move on ${o.channel}; cut the link and the report does not arrive`);
+      if (!quiet && !resting) add('COMMS_DISRUPTION', o.channel, o.obs_id, 1, `his reports move on ${o.channel}; cut the link and the report does not arrive`);
     } else if (o.kind === 'known_infrastructure') {
-      if (!quiet) add('COMMS_DISRUPTION', o.channel, o.obs_id, .5, `${o.channel} is fixed infrastructure and his first choice for reporting`);
+      if (!quiet && !resting) add('COMMS_DISRUPTION', o.channel, o.obs_id, .5, `${o.channel} is fixed infrastructure and his first choice for reporting`);
     }
   }
   for (const s of est.threatened.filter(s => own[s]).sort()) add('AIRBORNE_DENIAL', s, own[s].obs_id, .5 * (main.has(s) ? 1 : .6),
@@ -188,14 +223,24 @@ export function candidates(doctrine, snap) {
 }
 
 // The rule-based commander: the best move on each line of effort first (protect the main effort,
-// break the flow of information, counter-reconnaissance), then the next best within budget;
-// one move per target, at most two of a kind, and one satellite interruption and one reporting
-// channel a period.
+// break the flow of information, counter-reconnaissance), then the next best within budget; at most
+// two of a kind, and one satellite interruption and one reporting channel.
+//
+// In the trainer he decides once a turn: one move per target, up to the turn's budget. In the watch he
+// orders at each look no more than `budget` measures (one), and none when `capacity` are already in
+// force or in preparation. A line of effort that has a measure running has had its turn, so the line
+// without one comes first. He does not order the measure he already has running against a target, nor a
+// second measure for a target while the first is still being prepared.
 export function decide(doctrine, snap) {
   const order = (a, b) => b.score - a.score || (a.type < b.type ? -1 : a.type > b.type ? 1 : 0) ||
     (String(a.target) < String(b.target) ? -1 : String(a.target) > String(b.target) ? 1 : 0);
-  const cands = candidates(doctrine, snap).sort(order);
+  const running = timed(snap) ? snap.observations.filter(o => o.kind === 'own_measure') : [];
+  if (timed(snap) && running.length >= (snap.capacity ?? Infinity)) return [];
+  const open = c => !running.some(r => r.target === c.target && (r.action === c.type || r.state === 'preparing'));
+  const cands = candidates(doctrine, snap).filter(open).sort(order);
   const picked = [], kinds = {};
+  for (const r of running) kinds[r.action] = (kinds[r.action] || 0) + 1;
+  const room = () => picked.length < Math.min(snap.budget, (snap.capacity ?? Infinity) - running.length);
   const take = c => {
     if (picked.some(p => p.target === c.target) || (kinds[c.type] || 0) >= (LIMIT[c.type] ?? 2)) return false;
     kinds[c.type] = (kinds[c.type] || 0) + 1;
@@ -203,8 +248,11 @@ export function decide(doctrine, snap) {
       line: LINE_OF[c.type], score: c.score});
     return true;
   };
-  const tops = Object.keys(doctrine.lines).map(line => cands.find(c => LINE_OF[c.type] === line)).filter(Boolean);
-  for (const c of tops.sort(order)) if (picked.length < snap.budget) take(c);
-  for (const c of cands) { if (picked.length >= snap.budget) break; take(c); }
+  const served = new Set(running.map(r => LINE_OF[r.action]));
+  const fits = c => (kinds[c.type] || 0) < (LIMIT[c.type] ?? 2);
+  const tops = Object.keys(doctrine.lines).filter(line => !served.has(line))
+    .map(line => cands.find(c => LINE_OF[c.type] === line && (!timed(snap) || fits(c)))).filter(Boolean);
+  for (const c of tops.sort(order)) if (room()) take(c);
+  for (const c of cands) { if (!room()) break; take(c); }
   return picked;
 }

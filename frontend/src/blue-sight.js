@@ -15,7 +15,7 @@
 // collected; what a requirement in reach would be is still the rules' answer, passed through untouched.
 import {sightOf as ruledSight, turretOf, lensOf, lookFrom, FREE} from './sensor-aim.js';
 import {isSatellite, isRadar, sensorFor} from './sensors.js';
-import {targetsFor, periodOf} from './game.js';
+import {targetsFor, effectsAt} from './game.js';
 import {km, destination, sunElevation} from './geo.js';
 import {toLocal} from './world-frame.js';
 import {LIMITS, REACH, horizonDip, groundRange, drop} from './sensor-horizon.js';
@@ -71,7 +71,7 @@ function fieldSight(world, sim, source, t, flight, targets, {gaze, size, mode: w
   const free = {lat: eye.lat, lon: eye.lon, alt, agl, yaw, pitch, fov, ifov: lens.ifov};
   const from = {lat: eye.lat, lon: eye.lon, alt: alt / 1000}, profile = source.profiles[flight.profile] || Object.values(source.profiles)[0];
   const slant = Number.isFinite(reach) ? Math.hypot(reach, agl) : Infinity, across = 2 * Math.tan(fov * RAD / 2) * Math.min(slant, 4e5);
-  const look = {...lookFrom(world, source, from, mode, at, t, profile), mode, gsd: lens.ifov * Math.min(slant, 4e5), dazzle: 0, jam: 0, ccd: false, dark: false}, fx = sim.periods[periodOf(world, t)];
+  const look = {...lookFrom(world, source, from, mode, at, t, profile), mode, gsd: lens.ifov * Math.min(slant, 4e5), dazzle: 0, jam: 0, ccd: false, dark: false}, fx = effectsAt(sim, t);
   return {ok: true, orbital: false, kind: 'turret', free, forced: true, flight, targets, chosen: null, steer: {x: 0, z: 0}, at, look, profile, mode: wanted, field: across, auto: across, narrowest: lens.narrowest, widest: lens.widest,
     aim: {point: at, idle: at, cue: null, cueAt: null, weight: 0, phase: 'idle', from, profile, heading: flight.heading}, extent: across, zoom: 1, estimate: null,
     horizon: {dip: horizonDip(Math.max(1, alt)), reach, heading: flight.heading},

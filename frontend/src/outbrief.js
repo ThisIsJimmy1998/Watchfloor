@@ -7,7 +7,13 @@ import {trackReview, dtgOf, STOPPED_KN} from './tracks.js';
 import {supportOf, findCollector, TIER_TEXT, tierOf, MODE_TEXT} from './sensors.js';
 import {READINGS} from './reporting.js';
 import {answerKey} from './target-data.js';
-import {requirementState, pirsAt, reportsAt} from './game.js';
+import {requirementState, pirsAt, reportsAt, redStages} from './game.js';
+
+// The Red commander's day by the stages he passed through, each with the orders he gave in it.
+function stagesOf(world, sim) {
+  const at = redStages(world), edges = [0, at.blind, at.deny, world.duration];
+  return world.doctrine.stages.slice(0, 3).map((st, i) => ({...st, from: edges[i], until: edges[i + 1], orders: sim.red.filter(r => r.stage === st.key)}));
+}
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const STATE = {STRONG: 'Strong: identified at the level asked', MODERATE: 'Moderate: identified, below the level asked', WEAK: 'Weak: detected, not identified', NONE: 'None'};
@@ -79,9 +85,10 @@ export function outbriefHtml(world, game, t) {
     </article>`;
   }).join('');
   const red = `<section class="ob-red"><h3>The Red Cell: what the commander did, and why</h3><p class="wf-explainer">${esc(world.doctrine.commander.role)}. ${esc(world.doctrine.commander.objective)}</p>
-    ${sim.red.map(p => `<article><header><b>Period ${p.period + 1} · ${dtg(p.t)}</b><span>${esc(p.estimate.stageName)}</span></header><p>${esc(p.estimate.intent)}</p>
-      ${p.estimate.lines.length ? `<p class="ob-est">${p.estimate.lines.map(esc).join(' ')}</p>` : ''}
-      <ul>${p.moves.map(m => `<li><b>${esc(m.label)}</b> · ${esc(String(m.target))}<small>${esc(m.rationale)}</small><i>${esc(m.effect)}</i></li>`).join('') || '<li>No move.</li>'}</ul></article>`).join('')}
+    <p class="wf-explainer">He looked at the picture ${sim.reviews} times in the day, about every half hour, and could have ${world.meta.red_capacity} measures in force or in preparation at once. Each order below is given with the time he gave it; a measure takes time to come into force and lasts some hours.</p>
+    ${stagesOf(world, sim).map(st => `<article><header><b>${esc(st.name)} · ${dtg(st.from)} to ${dtg(st.until)}</b><span>${st.orders.length} order${st.orders.length === 1 ? '' : 's'}</span></header><p>${esc(st.intent)}</p>
+      ${st.orders.length ? `<p class="ob-est">${st.orders[0].estimate.lines.map(esc).join(' ')}</p>` : ''}
+      <ul>${st.orders.flatMap(p => p.moves.map(m => `<li><b>${dtg(p.t).slice(3)} · ${esc(m.label)}</b> · ${esc(String(m.target))}<small>${esc(m.rationale)}</small><i>${esc(m.effect)}</i></li>`)).join('') || '<li>No order.</li>'}</ul></article>`).join('')}
     <p class="wf-explainer">Red reads only what it could observe: public orbits, its own forces, the aircraft its radars detected, and the channels reports moved on. Doctrine sources: ${world.doctrine.sources.map(esc).join('; ')}.</p></section>`;
   const losses = sim.events.filter(e => ['aircraft_lost', 'aircraft_damaged', 'turned_away'].includes(e.kind));
   const air = losses.length ? `<section class="ob-air"><h3>Aircraft</h3><ul>${losses.map(e => `<li><time>${dtg(e.t)}</time> <b>${esc(e.title)}</b> ${esc(e.detail)}${e.risk ? `<small>${esc(e.risk.why)}</small>` : ''}</li>`).join('')}</ul></section>` : '';

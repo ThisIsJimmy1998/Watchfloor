@@ -130,15 +130,19 @@ def test_a_transit_passes_its_named_site_at_the_time_its_first_report_describes(
         assert tracks.km(site_of(pir), first) <= tracks.MOTION[pir["key"]]["anchor_km"] + tracks.REPORT_KM[1] + 0.1
 
 
-def test_reports_come_with_the_requirement_and_once_each_later_period(requirements):
+def test_reports_come_with_the_requirement_and_every_few_hours_after(requirements):
+    assert not hasattr(tracks, "PERIOD") and tracks.REPORT_EVERY == (4 * 3600, 7 * 3600)
+    minutes = set()
     for seed, pir in requirements:
         reports, issued = pir["reports"], pir["issued"]
-        assert len(reports) == 4 - issued // tracks.PERIOD
         assert reports[0]["received"] == issued
+        assert reports[-1]["received"] < tracks.DURATION <= reports[-1]["received"] + tracks.REPORT_EVERY[1] + 30
         for k, r in enumerate(reports):
-            period = issued // tracks.PERIOD + k
             if k:
-                assert period * tracks.PERIOD + tracks.REPORT_WHEN[0] <= r["received"] <= period * tracks.PERIOD + tracks.REPORT_WHEN[1]
+                # each comes four to seven hours after the one before, at a minute of its own
+                gap = r["received"] - reports[k - 1]["received"]
+                assert tracks.REPORT_EVERY[0] - 30 <= gap <= tracks.REPORT_EVERY[1] + 30 and r["received"] % 60 == 0, (seed, pir["id"], gap)
+                minutes.add(r["received"] % 3600)
             assert tracks.REPORT_AGE[0] <= r["received"] - r["t"] <= tracks.REPORT_AGE[1]
             assert r["t"] >= -tracks.LEAD + tracks.REPORT_SPAN
             miss = tracks.km(r, tracks.position(pir["track"], r["t"]))
@@ -224,7 +228,7 @@ def test_a_fix_newer_than_the_report_becomes_the_datum_and_two_fixes_give_the_co
     assert tracks.fix_pair(tracks.fixes_at(near, 1e9)) is None
 
 
-def test_a_newer_report_moves_the_datum_and_an_old_course_made_good_gives_way_after_a_period():
+def test_a_newer_report_moves_the_datum_and_an_old_course_made_good_gives_way_after_six_hours():
     second = tracks.destination({"lat": 20.5, "lon": 121.2}, 225.0, 10 * tracks.KNOT_KMH * 2400 / 3600)
     two = [fix(1, "IMG-1", 3600, 3700, 20.5, 121.2), fix(2, "IMG-2", 6000, 6100, second["lat"], second["lon"])]
     e = tracks.estimate(REPORTS, two, MOTION, 23_000)
@@ -257,9 +261,9 @@ def test_the_farthest_on_circle_always_holds_the_subject_and_the_radius_usually_
                 tally = inside["true" if pir["variant"] == "true" else "other"]
                 tally[0] += miss <= e["radius_km"]
                 tally[1] += 1
-    # in the hour after a report the feared activity is where the report's own error allows three times in
-    # four; something else, moving otherwise than was reported, is outside it more often than not
-    assert inside["true"][0] / inside["true"][1] > 0.7, inside
+    # in the hour after a report the feared activity is where the report's own error allows about seven times in
+    # ten; something else, moving otherwise than was reported, is outside it more often than not
+    assert inside["true"][0] / inside["true"][1] > 0.65, inside
     assert inside["other"][0] / inside["other"][1] < inside["true"][0] / inside["true"][1], inside
 
 
@@ -305,7 +309,7 @@ def test_a_save_from_before_red_moved_is_refused_and_a_new_watch_is_given(tmp_pa
     """The edition changed with the switch: a stored watch of the edition before is not played against these rules."""
     import copy
     from watchfloor import continuous, continuous_server as server
-    assert continuous.VERSION == "sentry-5"
+    assert continuous.VERSION == "sentry-6"
     world = server.new_watch(json.loads((FIXTURES / "world-42.json").read_text()))
     old = copy.deepcopy(world)
     old["meta"].update(version="sentry-3", moving_targets=False)

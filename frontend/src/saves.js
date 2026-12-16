@@ -9,7 +9,7 @@
 // Saves are kept apart from the watch in progress, under their own keys, so starting a new watch never touches
 // them. A save carries the identity of the exercise it was made in and is loaded only into that exercise.
 import {dtg} from './geo.js';
-import {periodOf, pirsAt, requirementState, shotsAt, delivered} from './game.js';
+import {pirsAt, requirementState, shotsAt, delivered} from './game.js';
 
 export const FORMAT = 1;
 const PREFIX = 'watchfloor.save.v1.', TEXT = 'WATCHFLOOR-SAVE-1', MAX_BYTES = 4 * 1024 * 1024;
@@ -33,11 +33,11 @@ export function defaultName(world, t, date = new Date()) {
   return `${title} · ${dtg(t)} · ${dateText(date)}`;
 }
 // What a row of the list says about a save, worked out from the analyst's own record at the save's latest time:
-// the period, how many of the requirements issued have a report delivered, the exposures and how many have been
+// the time left to the decision, how many of the requirements issued have a report delivered, the exposures and how many have been
 // exploited, and the reports filed.
 export function summarise(world, game, t) {
   const states = pirsAt(game.sim, t).map(p => requirementState(world, game, p.id, t)), shots = shotsAt(game, t).filter(s => !s.bumped);
-  return {period: periodOf(world, t) + 1, periods: world.meta.periods, requirements: states.length, answered: states.filter(s => s.status !== 'open').length,
+  return {left: Math.max(0, world.duration - t), requirements: states.length, answered: states.filter(s => s.status !== 'open').length,
     exposures: shots.length, exploited: shots.filter(s => delivered(s, t) && s.finding).length, reports: game.log.reports.filter(r => r.t <= t).length};
 }
 export const newId = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
