@@ -11,7 +11,9 @@ import {adjustPlayback} from './timeline.js';
 import {dtg, roll, pct, km, toward} from './geo.js';
 import {isSatellite, MODE_TEXT, MODE_SHORT, TIER_TEXT, tierOf, isRadar, passesFor, sensorsOf, modeOptions} from './sensors.js';
 import {lookAt, aircraftAt, satelliteStatus, periodOf, shotsAt, fuelLimit} from './game.js';
-import {sightOf, exposureOf, lookFrom, toLocal, toGeo, canGaze, gazeAt, FREE} from './sensor-aim.js';
+import {exposureOf, lookFrom, toLocal, toGeo, canGaze, gazeAt, FREE} from './sensor-aim.js';
+// (the sight of every collector, with an aircraft's own sight from its field while it is on or near it)
+import {sightOf, fieldWords, noPicture, aheadOf} from './blue-sight.js';
 import {horizonDip, LIMITS} from './sensor-horizon.js';
 import {truthAt, dtgOf, STOPPED_KN} from './tracks.js';
 import {destination} from './geo.js';
@@ -87,6 +89,9 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     }
     const at = aircraftAt(game.sim, source.id, t);
     if (!at || at.lost) return 'Aircraft lost';
+    // on its field, taking off or landing: what the aircraft is doing there, in plain words (blue-flight.js)
+    const doing = fieldWords(world, game.sim, source, t);
+    if (doing) return doing;
     const pir = at.pir ? ` · ${at.pir}` : '';
     // an aircraft with a fuel limit: the operator needs to know how long the picture will last
     const leave = at.phase === 'station' ? fuelLimit(source, at.launchedAt, at) : null;
@@ -100,7 +105,10 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     if (orbital) { const s = satelliteStatus(world, game.sim, source, t); return s.down ? [reasonText[s.code][0], `${s.why}. Back at ${dtg(s.until)}.`] : null; }
     const probe = aircraftAt(game.sim, source.id, t);
     if (!probe || probe.lost) return reasonText.lost;
-    if (!probe.airborne) return [status(t), 'Task the aircraft from the map to launch it.'];
+    // an aircraft on its field has the view from its turret; one with a radar and no camera has none there, and says why
+    const dark = noPicture(world, game.sim, source, t);
+    if (dark) return dark;
+    if (!probe.airborne && !canGaze(source)) return [status(t), 'Task the aircraft from the map to launch it.'];
     if (probe.damaged) return reasonText.damaged;
     return null;
   }
@@ -160,7 +168,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     if (gone) return blank(...gone);
     const swinging = swing(now);
     if (homing && !swinging) { gaze = gazing = null; homing = false; }     // back on the cued ground: the picture of it takes over
-    let s = read(t);
+    let s = onField(read(t), t);
     if (!s.ok) return blank(...reasonText.ground);
     // The sensor has gone to another requirement (a new access, the end of one): the operator's steering and
     // zoom belonged to the last one. The selection follows the sensor.
@@ -213,6 +221,35 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     last = now; lastT = t; dirty = false; sharp = draft === 1; drawn = {at: picture.at, key}; frames++; thinned = draft;
   }
 
+  // ---- On the field. While an aircraft is on the ground or on its drawn path near its base (blue-sight.js: a sight
+  // that is `forced`) the picture is the free look from its turret, ahead unless the operator has turned it. Coming
+  // home, the turret swings up from the ground it was on to the way ahead; leaving, the look ahead carries on as the
+  // turret's own free look when the drawn path joins the rules' route, so that neither moment is a cut.
+  let fielded = null;
+  function onField(s, t) {
+    if (s.ok && s.forced) {
+      if (!fielded && !gaze && sight && !sight.free && shown && !isRadar(sight.look.mode)) {
+        gazing = gazeAt(sight.aim.from, shown.at, shown.field); gazing.fov = Math.min(LIMITS.wide, gazing.fov);
+        gaze = aheadOf(s.flight, size()); homing = true; s = read(t);
+      }
+      fielded = {yaw: s.free.yaw, pitch: s.free.pitch, fov: s.free.fov, mode: s.look.mode};
+      return s;
+    }
+    if (fielded) {
+      const was = fielded; fielded = null;
+      if (s.ok && !gaze && canGaze(source)) {
+        gaze = gazing = {yaw: was.yaw, pitch: was.pitch, fov: was.fov};
+        let next = read(t);
+        // (a collector that opens on its radar keeps the camera it was looking through; M gives the radar back)
+        if (!next.free && !mode) { mode = was.mode; next = read(t); }
+        if (next.free) s = next; else gaze = gazing = null;
+      }
+    }
+    return s;
+  }
+  // The operator takes the turret in hand on the field: from here it points where it is put.
+  function adopt() { if (!gaze && sight?.forced) gaze = gazing = {yaw: sight.free.yaw, pitch: sight.free.pitch, fov: sight.free.fov}; }
+
   // ---- The free look. Move the turret toward where it is asked to point; says whether it is still on its way.
   function swing(now) {
     if (!gaze) return false;
@@ -239,7 +276,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       look.mode === 'EO' ? `SUN <b>${Math.round(look.sun)}°</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     const from = performance.now();
     ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, sensors: sensorsNow(s, t), canAhead: true, pitch: free.pitch, pitchTo: gaze ? gaze.pitch : free.pitch, data, notice: '', warn: false, target: '', seeking: 'Free look',
-      frame: box => view.frame(s.view, t, box, {draft}), canShoot: false, why: busy ? 'Saving the exposure…' : 'Free look · the shutter is offered when the sensor is on a target · R returns it', steered: true, exposure: 0, collects: '', off: true,
+      frame: box => view.frame(s.view, t, box, {draft}), canShoot: false, why: busy ? 'Saving the exposure…' : s.forced ? 'View from the turret · there is nothing to collect at a Blue base' : 'Free look · the shutter is offered when the sensor is on a target · R returns it', steered: true, exposure: 0, collects: '', off: true,
       level: Math.max(0, Math.min(1, Math.log(s.widest / free.fov) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: (free.fov < 10 ? free.fov.toFixed(1) : Math.round(free.fov)) + '°',
       cue: null, canMark: false, moving: false, north: -free.yaw, metres: null, free: true,
       condition: s.aim.cue && s.aim.phase !== 'release' ? `${s.aim.cue.id} · ${s.aim.cue.question}` : nextAccess(t)});
@@ -262,6 +299,8 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   }
   // Turn the turret to the way the aircraft is flying, with the horizon in the upper part of the picture.
   function ahead({cut = false, camera = false} = {}) {
+    // (on the field the turret looks ahead of itself when it is let go)
+    if (sight?.forced) { gaze = gazing = null; homing = false; dirty = true; update(performance.now(), true); return; }
     if (!liftOff({camera})) return;
     const box = size(), fov = FREE.ahead, from = sight.aim.from;
     gaze = {yaw: sight.aim.heading, pitch: -(horizonDip(from.alt * 1000) + fov * box.height / box.width / 4), fov};
@@ -270,6 +309,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   }
   // Lift or lower the line of sight by a step (+1 up, -1 down), or put it at a pitch ({to: degrees above level}).
   function pitch(dir) {
+    adopt();
     if (!liftOff()) return;
     gaze = {...gaze, pitch: Math.max(LIMITS.down, Math.min(LIMITS.up, typeof dir === 'object' ? dir.to : gaze.pitch + dir * Math.max(.02, gaze.fov * .18)))};
     dirty = true; update(performance.now(), true);
@@ -313,6 +353,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   // ---- the operator's hands
   function steer({from, to}) {
     if (!sight) return;
+    adopt();
     if (gaze) {
       homing = false;
       // a free look turns: what was under the pointer stays under it
@@ -330,6 +371,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   }
   function zoom({factor, level, u, v}) {
     if (!sight) return;
+    adopt();
     if (gaze) {
       homing = false;
       const s = sight, wide = s.widest ?? LIMITS.wide, narrow = s.narrowest ?? 1;

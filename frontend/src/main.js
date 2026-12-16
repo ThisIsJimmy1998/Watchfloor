@@ -12,6 +12,7 @@ import {aircraftIcon} from './tracking-art.js';
 import {createSound} from './sound.js';
 import {createWorld} from './world.js';
 import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playbackStatus, returnToLatest, RATES, DEFAULT_RATE, nearestRate, DURATION, clamp} from './timeline.js';
+import {drawnRoute} from './blue-flight.js';
 import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, periodOf, taskingOptions, fuelLimit, siteState, fixesOn} from './game.js';
 import {dtgOf, reportText, STOPPED_KN} from './tracks.js';
 import {isAircraft, isSatellite, collectors, findCollector, accessList, passesFor, TIER_TEXT, tierOf, isRadar, modesOf} from './sensors.js';
@@ -118,7 +119,8 @@ function syncDisplay() {
   const sim = S.game.sim;
   S.display = {...S.payload, pirs: [], collections: [], assets: S.payload.assets.map(a => {
     const ac = sim.aircraft.get(a.id);
-    return ac ? {...a, route: ac.route, lostAt: ac.lostAt, groundAt: t => !aircraftAt(sim, a.id, t).airborne, profileAt: t => aircraftAt(sim, a.id, t).profile} : a;
+    // (the map draws the aircraft's true path near its field: taxi, take-off, pattern and landing, blue-flight.js)
+    return ac ? {...a, route: drawnRoute(S.payload, sim, a), lostAt: ac.lostAt, groundAt: t => !aircraftAt(sim, a.id, t).airborne, profileAt: t => aircraftAt(sim, a.id, t).profile} : a;
   })};
   S.world?.setPayload(S.display);
   S.cues = null; S.sitesKey = null;
@@ -380,7 +382,7 @@ function lookAheadFrom(id) {
   const asset = findAsset(id);
   if (!asset || !isAircraft(asset) || !canGaze(asset) || S.camera || S.exploit || S.briefing || replaying()) return false;
   const at = aircraftAt(sim(), id, S.clock.t);
-  if (at.lost || !at.airborne) return false;
+  if (at.lost) return false;
   openCamera(id, undefined, {ahead: true});
   return !!S.camera;
 }
@@ -673,7 +675,6 @@ function openCamera(sourceId, preferred, {ahead = false} = {}) {
   if (isAircraft(source)) {
     const at = aircraftAt(sim(), sourceId, S.clock.t);
     if (at.lost) { toast(`${source.name} was shot down.`, true); return; }
-    if (!at.airborne) { openTasking(sourceId); return; }
   }
   closeModal(); hidePanel();
   S.selected = sourceId; S.world?.focus(sourceId, false); S.cardId = null;
@@ -828,7 +829,6 @@ function frame(now) {
   if (t < duration) S.endPending = false;
   else if (wasPlaying && S.clock.rate > 0) { if (S.camera) endCamera(); S.endPending = true; checkpoint(); }
   if (S.endPending && !S.exploit && !S.modal && !S.briefing) { S.endPending = false; showOutbrief(); }
-  if (S.camera && isAircraft(findAsset(S.cameraId)) && !aircraftAt(sim(), S.cameraId, t).airborne) { endCamera(); toast('The aircraft is no longer airborne.'); }
   if (!S.briefing && !S.exploit && !S.disposeHangar) {
     if (S.camera) { try { S.camera.update(now); } catch (error) { endCamera(); console.error(error); toast('Unable to render the sensor view.', true); } }
     else S.world?.update(t, mapOptions());

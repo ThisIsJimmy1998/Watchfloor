@@ -96,6 +96,7 @@ export function draft() {
   const k = kit(), frame = new THREE.Matrix4(), stack = [], local = new THREE.Matrix4(), world = new THREE.Matrix4();
   const q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
   const layers = new Map(), claims = [];
+  const squares = new Map(), SQUARE = 96, NEAR = 30;
   let turned = 0;
   const d = {
     kit: k, claims,
@@ -116,9 +117,17 @@ export function draft() {
     // Where a point of the frame in force lies on the site.
     where(x, z) { p.set(x, 0, z).applyMatrix4(frame); return [p.x, p.z]; },
     // Ground a structure stands on, so that trees and clutter can be kept off it.
-    claim(x, z, l, w, margin = 3, yaw = 0) { const [cx, cz] = d.where(x, z); claims.push([cx, cz, l / 2 + margin, w / 2 + margin, turned + yaw]); return d; },
+    claim(x, z, l, w, margin = 3, yaw = 0) {
+      const [cx, cz] = d.where(x, z), c = [cx, cz, l / 2 + margin, w / 2 + margin, turned + yaw], reach = Math.hypot(c[2], c[3]) + NEAR;
+      claims.push(c);
+      // (kept by the squares of ground it can reach, so that asking about a point looks at its own square and not at every claim)
+      for (let i = Math.floor((cx - reach) / SQUARE); i <= Math.floor((cx + reach) / SQUARE); i++) for (let j = Math.floor((cz - reach) / SQUARE); j <= Math.floor((cz + reach) / SQUARE); j++) {
+        const key = i + ',' + j, list = squares.get(key); if (list) list.push(c); else squares.set(key, [c]); }
+      return d;
+    },
     taken(x, z, margin = 0) {
-      return claims.some(([cx, cz, hl, hw, yaw]) => { const dx = x - cx, dz = z - cz, c = Math.cos(yaw), sn = Math.sin(yaw);
+      const near = margin <= NEAR ? squares.get(Math.floor(x / SQUARE) + ',' + Math.floor(z / SQUARE)) : claims;
+      return !!near && near.some(([cx, cz, hl, hw, yaw]) => { const dx = x - cx, dz = z - cz, c = Math.cos(yaw), sn = Math.sin(yaw);
         return Math.abs(dx * c - dz * sn) < hl + margin && Math.abs(dx * sn + dz * c) < hw + margin; });
     },
     box: (x, z, l, w, h, paintOf, y0 = 0, yaw = 0) => d.put(BOX, paintOf, x, y0 + h / 2, z, l, h, w, yaw),
