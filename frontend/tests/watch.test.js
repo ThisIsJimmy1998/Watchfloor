@@ -474,7 +474,7 @@ test('an escalation adds its hours to the latest time of value, once per require
   const game = newGame(), add = world.meta.extension_hours * HOUR, opens = world.meta.extension_window_hours * HOUR;
   const pir = world.pirs.find(p => p.deadline + add <= world.duration && p.deadline - p.issued > opens);
   assert.equal(canEscalate(world, game, pir.id, pir.issued + 60).ok, false, 'not while the deadline is still hours off');
-  assert.match(canEscalate(world, game, pir.id, pir.issued + 60).why, /opens three hours before the latest time of value, at D1 \d{4}Z/);
+  assert.match(canEscalate(world, game, pir.id, pir.issued + 60).why, /opens three hours before the LTIOV, at D1 \d{4}Z/);
   assert.equal(canEscalate(world, game, pir.id, pir.deadline - opens - 60).ok, false);
   assert.equal(canEscalate(world, game, pir.id, pir.deadline - opens).ok, true);
   const t = pir.deadline - 1800;
@@ -488,7 +488,7 @@ test('an escalation adds its hours to the latest time of value, once per require
   assert.ok(pirsAt(game.sim, t + 1).some(p => p.id === pir.id && p.escalated));
   // an extension cannot carry a requirement past the decision
   const end = world.pirs.find(p => p.deadline === world.duration);
-  if (end) assert.match(canEscalate(world, newGame(), end.id, end.deadline - 1800).why, /already runs to the Commander's decision/);
+  if (end) assert.match(canEscalate(world, newGame(), end.id, end.deadline - 1800).why, /already at the Commander's decision/);
   const late = {...world, pirs: world.pirs.map(p => p.id === pir.id ? {...p, deadline: world.duration - HOUR} : p)}, lateGame = newGame();
   const sim = simulate(late, {escalations: [{pir: pir.id, t: world.duration - 2 * HOUR}]});
   assert.equal(pirAt(sim, pir.id, world.duration).deadline, world.duration);

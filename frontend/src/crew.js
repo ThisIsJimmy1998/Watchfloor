@@ -187,7 +187,7 @@ export function makeCrews(world, sim, ctx) {
   }
   function words(ac, t) {
     const s = ac.crew.search, origin = frameAt(s.frame, t), from = close(ac) ? ac : s.point;
-    note(ac, t, 'search', `${ac.pir.id} · ${s.kind} search · ${SENSOR_WORDS[s.sensor].replace('the ', '')} · leg ${s.index + 1} · ${Math.round(km(origin, from))} km from datum`, {search: s.n, leg: s.index + 1});
+    note(ac, t, 'search', `${ac.pir.id} · ${s.kind} · ${SENSOR_WORDS[s.sensor].replace('the ', '')} · leg ${s.index + 1} · ${Math.round(km(origin, from))} km from datum`, {search: s.n, leg: s.index + 1});
   }
   function suspend(ac, t) {
     const crew = ac.crew;
@@ -309,7 +309,7 @@ export function makeCrews(world, sim, ctx) {
         release(ac, t, 'overruled', `${ac.asset.name} · ${ac.pir.id} · contact released by analyst`, `Contact rejected as not the subject of ${ac.pir.id}. Contact reports withdrawn; search resumed.`);
         return null;
       }
-      if (crew.hold) return 'the crew holds a contact: tell it the contact is not the subject, or task the aircraft elsewhere';
+      if (crew.hold) return 'crew holding contact: reject it or retask the aircraft';
       if (crew.search && crew.search.until == null) { crew.search.until = t; crew.search.end = 'stopped by the analyst'; }
       crew.target = null;
       if (o.crew === 'hold') {

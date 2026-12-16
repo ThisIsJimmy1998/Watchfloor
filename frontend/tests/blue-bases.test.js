@@ -340,7 +340,7 @@ test('an aircraft with a radar and no camera shows nothing on the ground, and sa
   const b = asset('RQ180-1'), [p] = plans('RQ180-1'), size = {width: 1440, height: 900};
   const ground = sightOf(world, sim, b, 100, {size});
   assert.equal(ground.ok, false); assert.equal(ground.radarOnly, true);
-  assert.match(noPicture(world, sim, b, 100)[0], /^Holding short of runway 24L/); assert.match(noPicture(world, sim, b, 100)[1], /radar and no camera.*does not transmit on the ground/);
+  assert.match(noPicture(world, sim, b, 100)[0], /^Holding short of runway 24L/); assert.match(noPicture(world, sim, b, 100)[1], /radar and no camera.*not transmitting on the ground/);
   assert.match(noPicture(world, sim, b, p.out.roll0 + 10)[0], /^Take-off roll, runway 24L/);
   assert.equal(sightOf(world, sim, b, p.out.lift + 5, {size}).ok, false, 'not below 600 m');
   let t = p.out.lift; while (at('RQ180-1', t).agl <= FLIGHT.radarOn) t += 1;

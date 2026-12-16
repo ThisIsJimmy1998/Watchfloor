@@ -59,13 +59,13 @@ export function workflow(world, game, t, {read = null} = {}) {
   }
   // (an aircraft whose crew holds a contact matching the report of a subject under way is named first: it is waiting for the analyst)
   const holding = inReach.filter(x => isAircraft(x.asset) && holdAt(sim, x.asset.id, t)?.pir === x.pir.id);
-  const sensors = holding.length ? {status: holding.length === 1 ? `${holding[0].asset.name} holds a contact` : `${holding.length} hold contacts`, waiting: inReach.length,
-      detail: holding.map(x => `${x.asset.name} holds a contact matching the report of ${x.pir.id}`).join('; ') + '.' +
+  const sensors = holding.length ? {status: holding.length === 1 ? `${holding[0].asset.name} holding contact` : `${holding.length} holding contacts`, waiting: inReach.length,
+      detail: holding.map(x => `${x.asset.name} holding contact, ${x.pir.id}`).join('; ') + '.' +
         (inReach.length > holding.length ? ' ' + inReach.filter(x => !holding.includes(x)).map(x => `${x.asset.name} has ${x.pir.id} in reach now`).join('; ') + '.' : '')}
     : inReach.length ? {status: inReach.length === 1 ? `${inReach[0].asset.name} in reach` : `${inReach.length} in reach`, waiting: inReach.length,
       detail: inReach.map(x => `${x.asset.name} has ${x.pir.id} in reach now`).join('; ') + '.'}
     : upcoming ? {status: `next ${hhmm(upcoming.t)}`, detail: `Nothing is in reach now. Next: ${upcoming.name} on ${upcoming.pir} at ${dtg(upcoming.t)}.`, waiting: 0}
-      : {status: 'no access', detail: 'No collector has an open requirement in reach, and none is on its way to one.', waiting: 0};
+      : {status: 'no access', detail: 'No collector has an open requirement in reach or is en route to one.', waiting: 0};
 
   // 4. exposures delivered and not yet exploited
   const shots = game.log.shots.filter(s => s.t <= t && !s.bumped), fresh = shots.filter(s => delivered(s, t) && !s.finding), onOrder = shots.filter(s => !delivered(s, t)).length;

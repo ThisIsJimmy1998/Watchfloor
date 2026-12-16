@@ -963,7 +963,7 @@ export function canEscalate(world, game, pirId, t) {
   if (used >= world.meta.escalations) return {ok: false, why: 'No escalations left this exercise'};
   if (game.log.escalations.some(e => e.pir === pirId)) return {ok: false, why: `${pirId} has already been escalated once`};
   if (t >= pir.deadline) return {ok: false, why: 'LTIOV passed'};
-  if (pir.deadline >= world.duration) return {ok: false, why: 'LTIOV is already the Commander\'s decision; no extension possible'};
+  if (pir.deadline >= world.duration) return {ok: false, why: 'LTIOV already at the Commander\'s decision; no extension possible'};
   if (t < pir.deadline - window * HOUR) return {ok: false, why: `Escalation opens ${hoursText(window)} before the LTIOV, at ${dtg(pir.deadline - window * HOUR)}`};
   return {ok: true, left: world.meta.escalations - used, hours: world.meta.extension_hours, deadline: Math.min(world.duration, pir.deadline + world.meta.extension_hours * HOUR)};
 }

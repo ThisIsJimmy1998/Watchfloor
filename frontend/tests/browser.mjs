@@ -130,9 +130,9 @@ try {
   await expect(requirement).toContainText(first.question);
   // a requirement whose subject is under way comes with its last report and the estimate reckoned from it
   if (isMoving(world, first)) {
-    await expect(requirement).toContainText('Subject under way. Last reported at');
+    await expect(requirement).toContainText('Subject under way. Last reported ');
     await expect(requirement).toContainText('Your estimate at D1 0000Z');
-    await expect(requirement.locator('.tk-option').first()).toContainText('this sensor searches');
+    await expect(requirement.locator('.tk-option').first()).toContainText('sensor reaches');
   }
   await expect(requirement.locator('.tk-asset')).toHaveCount(7);
   await expect(requirement.locator('.tk-passes tbody tr').first()).toBeVisible();
@@ -745,24 +745,28 @@ try {
   await button('1000 times speed').click();
   await button('Play').click();
   await poll(async () => { const now = await state(); return !now.playing && now.t; }).toBe(call.t);
-  await expect(page.locator('.wf-alert strong')).toHaveText(`${holder.name} holds a contact · ${sought.id}`);
+  await expect(page.locator('.wf-alert strong')).toHaveText(`${holder.name} · ${sought.id} · holding contact`);
   await expect(page.locator('.wf-alert small')).toContainText('CLOCK HELD');
   await expect(page.locator('.wf-alert-from')).toContainText('Collection Manager');
-  await expect(page.locator('.wf-alert p .tx-whole')).toContainText(/holds a contact matching the last report of PIR-\d: (two|four) vessels in company at [\d.]+°N [\d.]+°E/);
-  await expect(page.locator('.wf-alert p .tx-whole')).toContainText('It has not been identified: that is yours to establish. The sensor is yours.');
-  await expect(step('sensors').locator('small')).toHaveText(new RegExp(`^(${holder.name} holds a contact|\\d hold contacts)$`));
+  await expect(page.locator('.wf-alert p .tx-whole')).toContainText(/^Contact: (two|four) vessels in company, [\d.]+°N [\d.]+°E/);
+  await expect(page.locator('.wf-alert p .tx-whole')).toContainText('Matches the last report; not identified.');
+  // the notice is a line; the long form is behind a closed disclosure, and in the watch log
+  await expect(page.locator('.wf-alert details.wf-alert-more summary')).toHaveText('Details');
+  expect(await page.locator('.wf-alert details.wf-alert-more').evaluate(d => d.open)).toBe(false);
+  await expect(page.locator('.wf-alert details.wf-alert-more')).toContainText('examined');
+  await expect(step('sensors').locator('small')).toHaveText(new RegExp(`^(${holder.name} holding contact|\\d holding contacts)$`));
   await page.locator('.wf-alert').getByRole('button', {name: 'Operate the sensor'}).click();
   await expect(sensor).toBeVisible();
   await poll(async () => (await aim())?.chosen).toBe(sought.id);
   const onContact = await aim(), subject = truthAt(world, sought, call.t);
   expect(km(onContact.at, subject)).toBeLessThan(1.5);                                     // the sensor is on the contact, which is where the subject is
   await expect(sensor.locator('.cam-data')).toContainText(/EST crew's contact of \d{4}Z · \d+ min old · within \d+ km/);
-  await expect(sensor).toContainText(`Holding a contact matching the report of ${sought.id}`);
+  await expect(sensor).toContainText(`${sought.id} · holding contact`);
   await page.keyboard.press('Escape');
   await expect(sensor).toBeHidden();
   // the map marks the crew's contact as a datum of its own, and the selected aircraft's card offers the word that gives it up
   await page.evaluate(id => window.CA.test.select(id), holder.id);
-  await expect(page.locator('.wf-selected')).toContainText('Holding a contact matching the report');
+  await expect(page.locator('.wf-selected')).toContainText(`${sought.id} · holding contact`);
   await expect(page.locator('.wf-selected .wf-crew button')).toHaveText(['Not the subject']);
   const marks = await page.evaluate(() => [...document.querySelectorAll('.wf-site.contact b')].map(b => b.textContent));   // (one for each crew that holds it)
   expect(marks.length).toBeGreaterThan(0);
