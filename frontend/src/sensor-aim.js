@@ -17,7 +17,7 @@
 import {km, toward, bearing, destination, lookAngles, sunElevation} from './geo.js';
 import {positionAt} from './timeline.js';
 import {passesFor, isSatellite, reachOf, isRadar, tierOf, niirs, sensorFor, standardMode, sharpnessOf} from './sensors.js';
-import {aircraftAt, lookAt, targetsFor, effectsAt} from './game.js';
+import {aircraftAt, lookAt, targetsFor, effectsAt, siteState} from './game.js';
 import {cloudFraction, cflos} from './weather-field.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {aimPoint, SEARCH, searchKind} from './tracks.js';
@@ -231,7 +231,7 @@ export function viewOfShot(world, sim, shot) {
   return withCountries(world, {at, mode: shot.mode, orbital: !!shot.orbital, azimuth: shot.azimuth, elevation: shot.elevation, slantKm: shot.slantKm, gsd: shot.gsd, dark: !!shot.dark,
     dazzle: done.dazzle || 0, jam: done.jam || 0, flare: done.dazzle ? {lat: ref.lat, lon: ref.lon} : null, frameId: shot.frame || null,
     extent: shot.extent, zoom: shot.crop.zoom, cropX: shot.crop.x || 0, cropY: shot.crop.y || 0,
-    scenes: world.pirs.map(p => ({pir: p, ccd: p.id === pir.id ? !!done.ccd : !radar && fx.ccd.has(p.sector) && !!p.deceivable}))});
+    scenes: world.pirs.map(p => ({pir: p, ccd: p.id === pir.id ? !!done.ccd : !radar && fx.ccd.has(p.sector) && !!p.deceivable}))}, (site, at) => siteState(world, sim, site, at));
 }
 // The point of the Earth an exposure's record is laid out about: the site of a fixed requirement; for a subject
 // under way the estimate the sensor was cued to when the exposure was taken, which the record keeps (`ref`).
