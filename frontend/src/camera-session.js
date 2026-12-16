@@ -202,6 +202,8 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   // The console for a free look: the picture and what the operator needs to know of where the turret points.
   function around(now, t, base, s, force, moving) {
     const free = s.free, look = s.look, hz = s.horizon;
+    // (the lens and the gimbal have their stops: what was asked for beyond them is not kept)
+    if (gaze && !moving) gaze = gazing = {yaw: free.yaw, pitch: free.pitch, fov: free.fov};
     const key = [Math.floor(t * 4), clock.playing, clock.rate, free.yaw.toFixed(3), free.pitch.toFixed(3), free.fov.toFixed(4), base.shots, look.mode].join('/');
     if (!force && !dirty && sharp && !moving && key === drawn?.key) { lastT = t; return; }
     const draft = moving && cost > BUDGET ? Math.max(.4, Math.sqrt(BUDGET / cost)) : 1;
@@ -225,13 +227,13 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     if (gaze) return true;
     if (!sight) return false;
     if (!canGaze(source, sight.profile)) { onNotice?.(orbital ? 'A satellite\'s sensor looks at the ground of its pass: it has no view ahead.' : `${source.name} carries a radar and no camera: there is no view ahead to show.`, true); return false; }
-    gazing = gazeAt(sight.aim.from, shown?.at || sight.at, shown?.field || sight.field); gaze = {...gazing};
+    gazing = gazeAt(sight.aim.from, shown?.at || sight.at, shown?.field || sight.field); gazing.fov = Math.min(LIMITS.wide, gazing.fov); gaze = {...gazing};
     return true;
   }
   // Turn the turret to the way the aircraft is flying, with the horizon in the upper part of the picture.
   function ahead({cut = false} = {}) {
     if (!liftOff()) return;
-    const box = size(), fov = Math.max(sight.narrowest ?? 0, FREE.ahead), from = sight.aim.from;
+    const box = size(), fov = FREE.ahead, from = sight.aim.from;
     gaze = {yaw: sight.aim.heading, pitch: -(horizonDip(from.alt * 1000) + fov * box.height / box.width / 4), fov};
     if (cut) gazing = {...gaze};
     dirty = true; update(performance.now(), true);

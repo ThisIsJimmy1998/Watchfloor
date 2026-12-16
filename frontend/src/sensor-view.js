@@ -565,8 +565,9 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     wx.lit = view.mode === 'EO' && !reduced?.matches;
     wx.flash *= atmosphere.calm(t);
     // The world's own sea and country are drawn where a pixel is fine enough to want them: round the point looked
-    // at, out to where they give way to the Earth sensor-horizon.js draws. They shrink to nothing as the field widens.
-    const pixel = range * free.fov * RAD / width, met = groundRange(free.alt, free.pitch) <= REACH, share = met ? 1 - unit((pixel - 7) / 5) : 0;
+    // at, out to where they give way to the Earth sensor-horizon.js draws. They shrink to nothing as the field widens
+    // and as the look flattens toward the horizon (a sea seen at a grazing angle is the sky's mirror, which is the far sea's).
+    const pixel = range * free.fov * RAD / width, met = groundRange(free.alt, free.pitch) <= REACH, share = met ? (1 - unit((pixel - 7) / 5)) * unit((-free.pitch - 11) / 10) : 0;
     const to = Math.min(30000, pixel * width * 1.3 / Math.max(.3, Math.sin(Math.max(0, -free.pitch) * RAD))) * share, own = to > 400;
     ground.sea.visible = ground.land.visible = own;
     if (own) ground.update({frame, aim, footprint: {x: aim.x, z: aim.z, size: to * 2.2 + 600}, scenes: shown, t, weather: wx, tide: tideAt(view.at, wx.seed, t)});

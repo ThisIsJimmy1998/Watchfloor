@@ -159,7 +159,9 @@ vec3 sunThrough(float y, float mu) {
     if (low < 0.) return vec3(0.);
     col = 2. * airAt(low) * vec2(HR * 35.4, HM * 81.7) - rho / (-mu + vec2(1. / 35.4, 1. / 81.7));
   }
-  return exp(-(BR * col.x + 1.1 * hMie * col.y));
+  // (the ozone layer takes the orange out of a long slant: it is why a twilight sky is blue and not green)
+  float slant = (1. - mu * mu) * (RE + y) * (RE + y) / ((RE + 22000.) * (RE + 22000.));
+  return exp(-(BR * col.x + 1.1 * hMie * col.y + vec3(.65e-6, 1.88e-6, .085e-6) * 15000. * inversesqrt(max(1. - slant, .004))));
 }
 // the air between the camera and a point t metres along a ray, as columns of its two gases (the mean of a density
 // that falls off with height, taken along a straight climb)
@@ -227,6 +229,11 @@ void deckAt(vec2 m, float lod, out float a, out float core, out float top, out f
   // seen too broadly to hold single clouds, the deck is a layer as thick as its cover
   float depth = 200. + (700. + lie * TOPM) * cover * cover;
   a = cover; core = cover * cover; wet = fa.g;
+  if (cover > .02 && cover < .98) {
+    float grain = .5 + 1.5 * (.6 * textureLod(coarse, m / 31000. + vec2(.13, .71), max(0., lod - 6.)).r + .4 * textureLod(coarse, m / 9700. + vec2(.57, .29), max(0., lod - 4.3)).r - MEAN);
+    a = smoothstep(grain - .22, grain + .22, cover * 1.1 - .05);
+    depth *= .55 + .9 * a;
+  }
   #ifdef MASK
     float nearby = 1. - smoothstep(70000., 100000., length(m - hCentre));
     if (nearby > 0.) {
@@ -256,7 +263,7 @@ float cloudAt(vec3 p, float y, float lod, out float top, out float core, out flo
   #ifdef TOWERS
     if (top > DECK) top -= (top - DECK) * .55 * textureLod(coarse, m / 8300. + vec2(.31, .17), max(0., lod - 4.)).r;
   #endif
-  float dens = a * smoothstep(BASE - 150., BASE + 200., y) * (1. - smoothstep(mix(BASE, top, .7), top, y));
+  float dens = a * smoothstep(BASE - 150., BASE + 200., y) * (1. - smoothstep(mix(BASE, top, .88), top, y));
   #ifdef RAIN
     // rain hangs under what rains, in shafts
     if (wet > 0. && y < BASE + 100.) dens += .05 * wet * a * (.4 + 1.2 * textureLod(coarse, m / vec2(2900., 2100.) + vec2(.5, .2), max(0., lod - 2.5)).r);
@@ -264,7 +271,7 @@ float cloudAt(vec3 p, float y, float lod, out float top, out float core, out flo
   return dens;
 }
 // One stretch of a ray through cloud, front to back. S the light gathered, T what is still seen through.
-void stretch(vec3 d, float b, float ta, float tb, int n, float jitter, vec3 full, float fullT, inout vec3 S, inout float T) {
+void stretch(vec3 d, float b, float ta, float tb, int n, float jitter, vec3 full, vec3 fullT, inout vec3 S, inout float T) {
   if (tb <= ta || T < .02) return;
   ta = max(ta, min(1200., tb * .02));
   float ratio = tb / ta, cosS = dot(d, hSunDir);
@@ -307,8 +314,8 @@ void stretch(vec3 d, float b, float ta, float tb, int n, float jitter, vec3 full
           // and what stands tall farther toward the sun throws its shadow this far
           float far2 = 5000. + .05 * t;
           vec4 f2 = texture2D(hFar, (mapOf(p + hSunDir * far2) - hFarBox.xy) / hFarBox.zw);
-          float k2 = clamp((f2.r - .12) / .68, 0., 1.);
-          shade *= 1. - .7 * k2 * k2 * smoothstep(0., 900., BASE + f2.a * TOPM * .8 - (y + mu * far2));
+          float k2 = clamp((f2.r - .12) / .68, 0., 1.), c2 = k2 * k2 * (3. - 2. * k2);
+          shade *= 1. - .7 * c2 * smoothstep(300., 1500., BASE + 200. + (700. + f2.a * TOPM) * c2 * c2 - (max(y, top) + mu * far2));
         #endif
         direct = sunThrough(y, mu) * hSunL * shade * (.27 + .5 * pow(max(cosS, 0.), 12.) * (1. - core));
       #endif
@@ -316,7 +323,8 @@ void stretch(vec3 d, float b, float ta, float tb, int n, float jitter, vec3 full
       color = direct + hCloudAmb * mix(.38, 1., lift) * (1. - .35 * core);
       if (y < BASE) color *= .55;
       #ifdef FLASH
-        color += hFlash * vec3(1.6, 1.8, 2.3) * exp(-dot(mapOf(p) - hStrike, mapOf(p) - hStrike) / 6.0e7) * (.3 + .7 * a);
+        float off2 = dot(mapOf(p) - hStrike, mapOf(p) - hStrike);
+        color += hFlash * vec3(.10, .115, .15) * (exp(-off2 / 1.4e7) + .12 * exp(-off2 / 4.0e8)) * (.3 + .7 * a);
       #endif
     #endif
     // the air in front of it
@@ -326,7 +334,7 @@ void stretch(vec3 d, float b, float ta, float tb, int n, float jitter, vec3 full
       color = color * seen + vec3(.30 * (1. - seen));
     #else
       vec3 seen = exp(-(BR * col.x + 1.1 * hMie * col.y));
-      color = color * seen + full * min(1., (1. - lum(seen)) / max(.02, 1. - fullT));
+      color = color * seen + full * min(vec3(1.), (1. - seen) / max(vec3(.02), 1. - fullT));
     #endif
     S += T * through * color; T *= 1. - through;
     if (T < .02) break;
@@ -343,7 +351,8 @@ void main() {
   air(d, b, tEnd, scat, trans);
   vec3 S = vec3(0.); float T = 1., shade0 = 1.;
   #ifdef CLOUDS
-    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))), fullT = lum(trans);
+    float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    vec3 fullT = trans;
     float limit = ground ? s0 : 900000., u0, u1, k0, k1, c0, c1;
     bool upper = shell(b, hTop, u0, u1), inDeck = shell(b, DECK, k0, k1), inBase = shell(b, BASE, c0, c1);
     if (hAlt >= DECK) {
@@ -400,13 +409,13 @@ ${common}
 uniform sampler2D hAir, hAir2, hScene, hMask, hLand, hNoise;
 uniform vec4 hFarBox, hNear;       // hNear: the middle of the world's own ground on the map, where it starts to give way and where it has, how far it is trusted at all
 uniform vec3 hSkyE, hZenith, hHorizon, hDeep, hSunDisc;
-uniform vec2 hSunMap, hSeaAt, hAirCell;
-uniform float hRough, hExpo, hDay;
+uniform vec2 hSunMap, hSeaAt, hAirCell, hWind;
+uniform float hRough, hExpo, hDay, hDebug;
 void main() {
   vec3 d = rayOf(vUv);
   float b = dot(hCam, d), s0, s1;
   bool ground = shell(b, 0., s0, s1) && s0 > 0.;
-  vec2 e1 = hAirCell * vec2(.75, .3), e2 = hAirCell * vec2(-.3, .75);
+  vec2 e1 = hAirCell * vec2(.7, .28), e2 = hAirCell * vec2(-.28, .7);
   vec4 air = .25 * (texture2D(hAir, vUv + e1) + texture2D(hAir, vUv - e1) + texture2D(hAir, vUv + e2) + texture2D(hAir, vUv - e2));
   vec4 second = .25 * (texture2D(hAir2, vUv + e1) + texture2D(hAir2, vUv - e1) + texture2D(hAir2, vUv + e2) + texture2D(hAir2, vUv - e2));
   vec3 color = vec3(0.);
@@ -415,9 +424,12 @@ void main() {
     vec3 p = hCam + s0 * d, n = p / RE;
     vec2 m = mapOf(p);
     float mu = dot(n, hSunDir), muv = max(dot(n, -d), .015), px = s0 * hPix / muv;
-    vec4 land = texture2D(hLand, (m - hFarBox.xy) / hFarBox.zw);
     float lod = log2(max(px, 1.));
     vec2 q = m / 9000.;
+    // the map's coast has a point every few kilometres: a real one has bays and heads between them
+    vec2 bend = vec2(textureLod(hNoise, m / 21000. + vec2(.11, .63), lod - 5.4).r, textureLod(hNoise, m / 21000. + vec2(.71, .29), lod - 5.4).r) - .47;
+    vec2 bend2 = vec2(textureLod(hNoise, m / 5200. + vec2(.43, .17), lod - 3.3).r, textureLod(hNoise, m / 5200. + vec2(.83, .59), lod - 3.3).r) - .47;
+    vec4 land = texture2D(hLand, (m + 5200. * bend + 1300. * bend2 - hFarBox.xy) / hFarBox.zw);
     float n1 = textureLod(hNoise, q, lod - 4.1).r, n2 = textureLod(hNoise, q * 4.3 + .21, lod - 2.).r;
     float shore = smoothstep(.44, .56, land.r + (n2 - .5) * .22 * smoothstep(.02, .3, land.g));
     #ifdef THERMAL
@@ -428,17 +440,18 @@ void main() {
       vec3 sunl = hSunL * sunThrough(0., mu) * second.r, skyl = hSkyE * mix(.5, 1., second.r);
       float m0 = max(mu, 0.);
       // ---- the sea: its own colour from below, the sky mirrored in it more and more toward the horizon, and the sun's glitter
-      vec2 w = m / 2600. + hSeaAt;
-      float s1n = textureLod(hNoise, w, lod - 2.34).r, s2n = textureLod(hNoise, w * 6.7 + .37, lod + .4).r;
+      // the wind's hand on the water: streaks and slicks drawn out along it, lost with distance
+      vec2 w = vec2(dot(m, hWind), dot(m, vec2(-hWind.y, hWind.x)) * 3.2) / 9000. + hSeaAt;
+      float s1n = textureLod(hNoise, w, lod - 4.1).r, s2n = textureLod(hNoise, w * 5.3 + .37, lod - 1.7).r;
       float rough = hRough * clamp(1. + .36 * (s1n - .5) + .3 * (s2n - .5) * (1. - smoothstep(4., 8., lod)), .6, 1.5);
       vec3 h = normalize(hSunDir - d);
       float z = max(dot(h, n), .001), vh = max(dot(-d, h), .001), tan2 = (1. - z * z) / (z * z);
       float D = exp(-tan2 / rough) / (3.14159 * rough * z * z * z * z), G = min(1., min(2. * z * muv / vh, 2. * z * m0 / vh));
-      vec3 glint = sunl * (.02 + .98 * pow(1. - vh, 5.)) * D * G / (4. * max(muv, .04));
+      vec3 glint = .6 * sunl * (.02 + .98 * pow(1. - vh, 5.)) * D * G / (4. * max(muv, .04));
       float F = min(.02 + .98 * pow(1. - muv, 5.), .02 + .34 * (1. - muv));
-      vec3 mirror = mix(hHorizon, hZenith, pow(muv, .4)) * mix(.75, 1., second.r);
+      vec3 mirror = mix(hHorizon, hZenith, pow(muv, .4)) * mix(.75, 1., second.r) * (1. + .22 * (s1n - .5) + .16 * (s2n - .5));
       float shallow = smoothstep(.06, .5, land.g) * (.6 + .8 * (n1 - .5));
-      vec3 water = mix(hDeep, vec3(.02, .15, .15), clamp(shallow, 0., .8)) * (1. + .16 * (s1n - .5));
+      vec3 water = mix(hDeep, vec3(.02, .15, .15), clamp(shallow, 0., .8)) * (1. + .3 * (s1n - .5) + .2 * (s2n - .5));
       vec3 sea = water * (sunl * m0 + skyl) * .31831 * (1. - F) + mirror * F + glint;
       // ---- the land of the map: country by its colour, its relief lit from the sun's side
       float rise = textureLod(hNoise, q + hSunMap * .018, lod - 4.1).r;
@@ -470,9 +483,13 @@ void main() {
   #ifdef WORLD
     vec4 scene = texture2D(hScene, vUv);
     float thing = texture2D(hMask, vUv).r;
-    color = mix(color, scene.rgb * mix(.5, 1., second.r), scene.a * mix(1. - fade, 1., thing) * (ground ? 1. : thing));
+    // (the world's frame holds what was drawn into it already weighted by how much of the pixel it covers)
+    color = mix(color, color * (1. - scene.a) + scene.rgb * mix(.5, 1., second.r), mix(1. - fade, 1., thing) * (ground ? 1. : thing));
   #endif
   color = color * (1. - air.a) + air.rgb;
+  #ifdef WORLD
+  if (hDebug > .5) color = hDebug > 1.5 ? vec3(scene.a, thing, fade) : scene.rgb;
+  #endif
   gl_FragColor = vec4(color * hExpo, 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -494,8 +511,8 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   const white = new THREE.MeshBasicMaterial({color: 0xffffff});
   const u = {...atmosphere.uniforms};
   for (const key of ['hCam', 'hRight', 'hUp', 'hFwd', 'hSunDir', 'hSunL', 'hAmb', 'hCloudAmb', 'hSkyE', 'hZenith', 'hHorizon', 'hDeep', 'hSunDisc']) u[key] = {value: new THREE.Vector3()};
-  for (const key of ['hTan', 'hCentre', 'hSunMap', 'hStrike', 'hSeaAt', 'hAirCell']) u[key] = {value: new THREE.Vector2()};
-  for (const key of ['hC0', 'hMie', 'hPix', 'hAlt', 'hTop', 'hFlash', 'hNight', 'hRough', 'hExpo', 'hDay']) u[key] = {value: 0};
+  for (const key of ['hTan', 'hCentre', 'hSunMap', 'hStrike', 'hSeaAt', 'hAirCell', 'hWind']) u[key] = {value: new THREE.Vector2()};
+  for (const key of ['hDebug', 'hC0', 'hMie', 'hPix', 'hAlt', 'hTop', 'hFlash', 'hNight', 'hRough', 'hExpo', 'hDay']) u[key] = {value: 0};
   u.hFarBox = {value: new THREE.Vector4()}; u.hNear = {value: new THREE.Vector4()};
   u.hFar = {value: farMap}; u.hLand = {value: null}; u.hNoise = {value: noise};
   u.hAir = {value: air.textures[0]}; u.hAir2 = {value: air.textures[1]}; u.hScene = {value: scene.texture}; u.hMask = {value: things.texture};
@@ -539,22 +556,24 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     const flatSun = Math.hypot(s.x, s.z) || 1;
     u.hSunMap.value.set(s.x / flatSun, s.z / flatSun);
     const day = smooth(-.1, .12, s.y), dusk = smooth(-.3, -.08, s.y);
-    u.hSunL.value.setScalar(3.3);
+    // (a camera balanced for daylight: the high sun's light, after the air, is white)
+    u.hSunL.value.set(3.5, 3.8, 4.55);
     // more haze low down under thick weather and a slack humid sea; a little always
     u.hMie.value = 1.1e-5 * (1 + 1.6 * (wx.fog ?? 0));
     // light scattered more than once, and at night the little there is from the stars and the airglow
-    u.hAmb.value.set(.05, .075, .12).multiplyScalar(3.3 * (.08 + .92 * day) * (.25 + .75 * dusk)).addScalar(.0025);
-    u.hCloudAmb.value.set(.20, .25, .33).multiplyScalar(.04 + .96 * day).addScalar(.004 + .012 * dusk);
-    u.hSkyE.value.set(.42, .58, .88).multiplyScalar(.05 + .95 * day).addScalar(.008 + .02 * dusk);
-    u.hZenith.value.set(.045, .10, .24).multiplyScalar(.05 + .95 * day).addScalar(.003);
-    u.hHorizon.value.set(.42, .52, .66).multiplyScalar(.06 + .94 * day).addScalar(.004 + .03 * dusk);
-    u.hDeep.value.set(.0075, .034, .072);
-    u.hSunDisc.value.set(1, .96, .9).multiplyScalar(s.y > -.09 ? 260 : 0);
+    u.hAmb.value.set(.018, .027, .042).multiplyScalar(3.3 * (.02 + .98 * day) * (.02 + .98 * dusk)).addScalar(.0004);
+    u.hCloudAmb.value.set(.20, .25, .33).multiplyScalar(.004 + .996 * day).addScalar(.0009 + .012 * dusk);
+    u.hSkyE.value.set(.42, .58, .88).multiplyScalar(.004 + .996 * day).addScalar(.0015 + .02 * dusk);
+    u.hZenith.value.set(.045, .10, .24).multiplyScalar(.004 + .996 * day).addScalar(.0004);
+    u.hHorizon.value.set(.42, .52, .66).multiplyScalar(.005 + .995 * day).addScalar(.0008 + .03 * dusk);
+    u.hDeep.value.set(.006, .027, .058);
+    u.hSunDisc.value.set(1, .96, .9).multiplyScalar(s.y > -.09 ? 12 + 250 * smooth(.02, .3, s.y) : 0);
     u.hDay.value = thermal ? day : 1 - dusk;               // (to the thermal glass how warm the land is; to the stars how dark the sky)
     u.hRough.value = .003 + .00512 * Math.max(1, wx.wind?.speed ?? 6.5);
-    u.hSeaAt.value.set(0, 0);
+    u.hSeaAt.value.set(0, 0); u.hDebug.value = view.debug || 0;
+    { const wl = Math.hypot(wx.wind?.x ?? 1, wx.wind?.z ?? 0) || 1; u.hWind.value.set((wx.wind?.x ?? 1) / wl, (wx.wind?.z ?? 0) / wl); }
     // a camera that sets its own exposure: the day as it is, the dusk and the night brought up
-    u.hExpo.value = thermal ? 1 : 1 + 1.2 * (1 - smooth(-.03, .04, s.y)) + 12 * (1 - smooth(-.13, -.02, s.y)) + 60 * (1 - smooth(-.26, -.1, s.y));
+    u.hExpo.value = thermal ? 1 : 1 + 1.2 * (1 - smooth(-.03, .04, s.y)) + 12 * (1 - smooth(-.13, -.02, s.y)) + 30 * (1 - smooth(-.26, -.1, s.y));
     const lightning = !thermal && wx.lit && wx.flash > 0 && wx.strike;
     u.hFlash.value = lightning ? wx.flash : 0;
     if (lightning) { const p = toLocal(frame, wx.strike); u.hStrike.value.set(p.x, p.z); }

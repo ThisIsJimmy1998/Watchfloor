@@ -301,6 +301,37 @@ try {
   expect(km(await page.evaluate(({id, t}) => { const e = window.CA.test.game().sim.pirs.find(p => p.id === id).aim(t); return {lat: e.lat, lon: e.lon}; }, {id: hunt.pir.id, t: hunt.t}), fix)).toBeLessThan(.2);
   await page.keyboard.press('Escape');
   await expect(sensor).toBeHidden();
+  // An aircraft's turret lifts off the ground: H turns it ahead to the horizon, Page Up lifts the line of sight, the
+  // arrows look round, and nothing can be collected until R has put it back on the ground it was cued to.
+  await page.evaluate(() => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.openCamera('MQ4C-1'); });
+  await expect(sensor).toBeVisible();
+  await expect(sensor.locator('[data-action=ahead]')).toBeEnabled();
+  await page.keyboard.press('h');
+  await expect(sensor.locator('.cam-subject strong')).toHaveText('Free look');
+  await expect(sensor.locator('.cam-data')).toContainText('ahead');
+  await expect(sensor.locator('.cam-data')).toContainText(/HORIZON \d+ km|GROUND \d+ km/);
+  await expect(sensor.locator('[data-action=shutter]')).toBeDisabled();
+  await expect(sensor.locator('.cam-hint')).toContainText('Free look');
+  const pitchOf = async () => Number((await sensor.locator('.cam-data').innerText()).match(/PITCH\s*([+−])([\d.]+)°/).slice(1).join('').replace('−', '-').replace('+', ''));
+  await poll(pitchOf).toBeLessThan(-4);                                              // the horizon is below level from up here
+  const level = await pitchOf();
+  await page.keyboard.press('PageUp');
+  await poll(pitchOf).toBeGreaterThan(level + 1);
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect(sensor.locator('.cam-data')).toContainText('right');
+  // the glass shows a sky over a sea: the top of the picture is not the colour of its foot
+  const tones = await sensor.locator('canvas').evaluate(c => { const x = c.getContext('2d'), at = v => [...x.getImageData(c.width >> 1, Math.round(c.height * v), 1, 1).data].slice(0, 3); return [at(.04), at(.96)]; });
+  expect(Math.abs(tones[0][2] - tones[1][2]) + Math.abs(tones[0][0] - tones[1][0])).toBeGreaterThan(12);
+  await page.keyboard.press('r');
+  await expect(sensor.locator('.cam-data')).toContainText('GSD');
+  await page.keyboard.press('Escape');
+  await expect(sensor).toBeHidden();
+  // The globe's own first-person view of an aircraft that carries a camera is that camera, turned ahead.
+  await page.evaluate(() => { window.CA.test.select('MQ4C-1'); window.CA.test.setView('surface'); });
+  await expect(sensor).toBeVisible();
+  await expect(sensor.locator('.cam-subject strong')).toHaveText('Free look');
+  await page.keyboard.press('Escape');
+  await expect(sensor).toBeHidden();
   // On the desk the exposure carries its fix, and the worksheet of a subject under way asks its course and speed.
   await page.evaluate(id => window.CA.test.openExploit(id), found.id);
   await expect(exploit).toBeVisible();
@@ -367,7 +398,7 @@ try {
   await expect(outbrief.locator('.ob-track').first()).toContainText('1 on the subject');
 
   expect(errors, errors.join('\n')).toEqual([]);
-  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} onto ${ride.pir.id}, zoomed to the sensor's limit, steered and returned, exploited ${shot.id}, filed a report, rode ${hunt.sat.name} to the estimate of ${hunt.pir.id}, steered ${Math.round(km(hunt.est, hunt.here))} km to the subject, took ${found.id} and marked its fix on the console and on the desk, reloaded and read the outbrief.`);
+  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} onto ${ride.pir.id}, zoomed to the sensor's limit, steered and returned, exploited ${shot.id}, filed a report, rode ${hunt.sat.name} to the estimate of ${hunt.pir.id}, steered ${Math.round(km(hunt.est, hunt.here))} km to the subject, took ${found.id} and marked its fix on the console and on the desk, looked ahead from the Triton to the horizon and round, reloaded and read the outbrief.`);
 } finally {
   await browser.close();
 }
