@@ -27,6 +27,7 @@ import {maskSource, ALT} from './sensor-atmosphere.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {worldDensity} from './wide-weather.js';
 import {densityFor, topOf, rainOf, moonLocal} from './weather-visuals.js';
+import {landRings, lakeRings, regionFields, countryAt as countryOf} from './region.js';
 import {stars as starCatalogue, planets, skyTurn, milkyWay, GALACTIC, faintest, tintOf} from './star-catalogue.js';
 
 export const EARTH = 6371008.8;
@@ -129,7 +130,10 @@ export function farField(world, frame, t, fixed = null) {
 }
 // The map's land over the same square, drawn into a canvas: red the land itself, green the same blurred (how
 // near a coast the water is, for its shallows), blue the same blurred broadly (how far inland the land is, for its heights).
-export function landChart(frame, rings = globalThis.CA_GEO?.land50 || []) {
+export function landChart(frame, rings = null, lakes = null) {
+  // (the region's own fine coast, with its lakes cut out of the land; the map's coarse one only if that is missing)
+  if (!rings) { const fine = landRings(); rings = fine.length ? fine.map(r => r.points) : globalThis.CA_GEO?.land50 || []; lakes = fine.length ? lakeRings().map(r => r.points) : []; }
+  rings = rings.concat(lakes || []);
   const canvas = document.createElement('canvas'); canvas.width = canvas.height = LAND_CELLS;
   const ctx = canvas.getContext('2d'), half = FAR_NODES * FAR_STEP / 2, k = LAND_CELLS / (2 * half), reach = half / 111194.93 * 1.5;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, LAND_CELLS, LAND_CELLS);
@@ -142,9 +146,9 @@ export function landChart(frame, rings = globalThis.CA_GEO?.land50 || []) {
     path.closePath();
   }
   ctx.globalCompositeOperation = 'lighter';
-  ctx.fillStyle = '#f00'; ctx.fill(path);
-  ctx.filter = 'blur(5px)'; ctx.fillStyle = '#0f0'; ctx.fill(path);
-  ctx.filter = 'blur(22px)'; ctx.fillStyle = '#00f'; ctx.fill(path); ctx.filter = 'none';
+  ctx.fillStyle = '#f00'; ctx.fill(path, 'evenodd');
+  ctx.filter = 'blur(5px)'; ctx.fillStyle = '#0f0'; ctx.fill(path, 'evenodd');
+  ctx.filter = 'blur(22px)'; ctx.fillStyle = '#00f'; ctx.fill(path, 'evenodd'); ctx.filter = 'none';
   return canvas;
 }
 
@@ -808,7 +812,8 @@ void main() {
     // the map's coast has a point every few kilometres: a real one has bays and heads between them
     vec2 bend = vec2(textureLod(hNoise, m / 21000. + vec2(.11, .63), lod - 5.4).r, textureLod(hNoise, m / 21000. + vec2(.71, .29), lod - 5.4).r) - .47;
     vec2 bend2 = vec2(textureLod(hNoise, m / 5200. + vec2(.43, .17), lod - 3.3).r, textureLod(hNoise, m / 5200. + vec2(.83, .59), lod - 3.3).r) - .47;
-    vec2 crook = 5200. * bend + 1300. * bend2;
+    // (the region's coast has a point every kilometre or two: the bays and heads between them are smaller than they were)
+    vec2 crook = 1500. * bend + 650. * bend2;
     // (read by how broad a pixel is across the look, not along it: at a grazing look the chart would be read as one grey)
     float landLod = log2(max(s0 * hPix * ${f(LAND_CELLS)} / hFarBox.z, 1.));
     vec4 land = textureLod(hLand, (m + crook - hFarBox.xy) / hFarBox.zw, landLod);
