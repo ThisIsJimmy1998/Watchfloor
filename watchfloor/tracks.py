@@ -398,10 +398,15 @@ def compile_requirement(seed, key: str, variant: str, pir_id: str, issued: int, 
 # from its cue, which is the console's own figure (tracks.js SEARCH), in the conditions of the moment.
 #   settle        seconds on station at the datum before the crew calls it empty and begins the pattern
 #   examine       seconds to examine one candidate: with the camera, after closing to `examine_km`; by radar alone
-#   company       what each sensor can tell of "vessels in company": how far apart at most (km), and how nearly on
-#                 one course (degrees) and at one speed (knots). A camera sees a formation keeping station; a
-#                 maritime radar that tracks every contact comes near it; an imaging radar is coarser, and two
-#                 merchants following one another down a lane can be, to it, two vessels in company.
+#   detect        what a sweep shows as worth examining: as many returns as the report speaks of vessels, no farther
+#                 apart than this (km). An imaging radar and a camera at its widest give places and sizes, not
+#                 movement, so any such cluster is a candidate; the maritime radar tracks every contact, and to it
+#                 a candidate must also be on like courses (degrees) and at like speeds (knots).
+#   company       what an examination can tell of "vessels in company": how far apart at most (km), and how nearly
+#                 on one course (degrees) and at one speed (knots). A camera sees a formation keeping station; a
+#                 maritime radar that tracks every contact comes near it; an imaging radar watching for some
+#                 minutes is coarser, and two merchants following one another down a lane can be, to it, two
+#                 vessels in company.
 #   camera        a camera's sweep narrows as cloud covers the sea beneath (by the share of sky that is clear) and
 #                 sees nothing once `blind` of it is covered; infrared by night sweeps `night` of the daylight width
 #   contact_every while a crew holds a contact it reports the contact's position this often, seconds
@@ -415,6 +420,8 @@ def compile_requirement(seed, key: str, variant: str, pir_id: str, issued: int, 
 CREW = {
     "settle": 180,
     "examine": {"camera": 300, "radar": 240}, "examine_km": 10.0,
+    "detect": {"turret": {"km": 4.0}, "maritimeRadar": {"km": 5.0, "deg": 20.0, "kn": 3.0}, "standoffRadar": {"km": 10.0},
+               "radar": {"km": 10.0}, "tacticalRadar": {"km": 10.0}},
     "company": {"turret": {"km": 2.0, "deg": 10.0, "kn": 1.0}, "maritimeRadar": {"km": 3.0, "deg": 15.0, "kn": 1.5},
                 "standoffRadar": {"km": 6.0, "deg": 20.0, "kn": 3.0}, "radar": {"km": 6.0, "deg": 20.0, "kn": 3.0},
                 "tacticalRadar": {"km": 6.0, "deg": 20.0, "kn": 3.0}},

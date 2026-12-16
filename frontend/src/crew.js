@@ -21,7 +21,7 @@ const place = p => `${Math.abs(p.lat).toFixed(2)}°${p.lat >= 0 ? 'N' : 'S'} ${M
 const turn = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
 export const companyWords = n => `${NUMBER[n] ?? n} vessels in company`;
 // What the crew calls each sensor it searches or examines with.
-const SENSOR_WORDS = {turret: 'the turret', tacticalRadar: 'the Lynx radar', maritimeRadar: 'the maritime radar', standoffRadar: 'the imaging radar', radar: 'the imaging radar'};
+export const SENSOR_WORDS = {turret: 'the turret', tacticalRadar: 'the Lynx radar', maritimeRadar: 'the maritime radar', standoffRadar: 'the imaging radar', radar: 'the imaging radar'};
 
 // ---------------------------------------------------------------- the sensor and its sweep
 // The sweep width, in kilometres, of each sensor the aircraft carries, about `point` at time t, in the conditions
@@ -94,19 +94,20 @@ export function patternPoint(frame, axis, point, t) {
 }
 
 // ---------------------------------------------------------------- what the sweep shows
-// The candidates inside a sweep: sets of vessels that the sensor in use would call so many vessels in company.
-// The subject is always one (it is a group in company, whatever it is); neutral vessels are one when as many
-// of them as the report speaks of lie within the distance, and on courses and at speeds as alike, as that
-// sensor can tell (meta.crew.company). Each has a `key` that names its vessels, so the crew knows what it has
+// The candidates inside a sweep: what the sensor in use shows that is worth examining. The subject is always
+// one (it is a group in company, whatever it is); neutral vessels are one when as many of them as the report
+// speaks of lie as close together as that sensor's sweep can tell apart (meta.crew.detect), and, for a sensor
+// that tracks what it sees, on like courses at like speeds. Each has a `key` that names its vessels, so the crew knows what it has
 // examined; nothing in what the crew says or does depends on which candidate is the subject.
 export function candidates(world, pir, centre, radiusKm, kind, t, reach = () => true) {
-  const rule = world.meta.crew.company[kind] || world.meta.crew.company.turret, n = pir.motion.company || 2, out = [];
+  const rule = world.meta.crew.detect[kind] || world.meta.crew.detect.turret, n = pir.motion.company || 2, out = [];
+  const alike = (v, o) => rule.deg == null || (Math.max(v.kn, o.kn) < STOPPED_KN || turn(v.course, o.course) <= rule.deg) && Math.abs(v.kn - o.kn) <= rule.kn;
   const truth = trackState(pir.track, t);
   if (km(centre, truth) <= radiusKm && reach(truth)) out.push({key: 'S', subject: true, lat: truth.lat, lon: truth.lon, course: truth.course, kn: truth.kn, spanKm: 0, count: n});
   const seen = trafficNear(world, t, centre, radiusKm + rule.km).filter(v => reach(v)), keys = new Set();
   for (const v of seen) {
     if (km(centre, v) > radiusKm) continue;
-    const mates = seen.filter(o => o !== v && km(v, o) <= rule.km && (Math.max(v.kn, o.kn) < STOPPED_KN || turn(v.course, o.course) <= rule.deg) && Math.abs(v.kn - o.kn) <= rule.kn)
+    const mates = seen.filter(o => o !== v && km(v, o) <= rule.km && alike(v, o))
       .sort((a, b) => km(v, a) - km(v, b) || (a.id < b.id ? -1 : 1)).slice(0, n - 1);
     if (mates.length < n - 1) continue;
     const group = [v, ...mates].sort((a, b) => a.id < b.id ? -1 : 1), key = group.map(g => g.id).join('+');
@@ -161,7 +162,8 @@ export function makeCrews(world, sim, ctx) {
   // A search from the estimate as it stands: the sensor, the spacing and the pattern are settled now.
   function begin(ac, t, why = '') {
     const est = datumOf(ac, t), sensor = searchSensor(world, ac.asset, ac, ac.profile, close(ac) ? ac : est, t);
-    const crew = ac.crew = {...ac.crew, state: 'look', since: t, datum: est.datum.id, hold: null, target: null, search: null, examined: ac.crew?.examined || new Map(), stoodDown: false, following: false};
+    const crew = ac.crew ||= {examined: new Map()};
+    Object.assign(crew, {state: 'look', since: t, datum: est.datum.id, hold: null, target: null, search: null, stoodDown: false, following: false});
     crew.frame = {datum: {lat: est.datum.lat, lon: est.datum.lon, at: est.datum.at}, course: est.course, kn: est.kn};
     crew.limit0 = ctx.risk(ac, ac.centre, t) + figures.risk_margin;
     note(ac, t, 'look', `Looking for ${ac.pir.id} about the datum${why ? ' (' + why + ')' : ''}`);
@@ -276,6 +278,7 @@ export function makeCrews(world, sim, ctx) {
     arrive(ac, t) {
       ac.crew = null;
       if (!ac.pir?.aim) return;
+      if (t >= ac.pir.deadline) { ac.crew = {state: 'datum', examined: new Map(), stoodDown: true}; note(ac, t, 'datum', `At the estimate of ${ac.pir.id}: its latest time of value has passed and the crew is not searching`); return; }
       if (ac.order?.search === false) { ac.crew = {state: 'datum', examined: new Map(), stoodDown: true}; note(ac, t, 'datum', `At the estimate of ${ac.pir.id}: the crew is not searching`); return; }
       begin(ac, t);
     },

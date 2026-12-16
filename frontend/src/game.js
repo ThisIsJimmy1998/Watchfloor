@@ -14,7 +14,7 @@ import {decide, estimate} from './red-commander.js';
 import {cloudFraction, cflos, severe, metocBrief} from './weather-field.js';
 import {positionAt} from './timeline.js';
 import {tracksLive, isMoving, aimer, aimPoint, fixesAt, reportText, searchReachKm} from './tracks.js';
-import {makeCrews, crewAt, searchAt, holdAt} from './crew.js';
+import {makeCrews, crewAt, searchAt, holdAt, searchSensor, SENSOR_WORDS} from './crew.js';
 
 export const STEP = 60;
 const HOLD_RADIUS_KM = 18;
@@ -856,7 +856,10 @@ export function taskingOptions(world, sim, asset, pir, t) {
     // (the reach is that of the sensor the orbit opens on; `widestKm` that of the widest-searching sensor usable from it)
     const wide = pir.aim ? [look.ok ? {mode: look.mode, km: searchReachKm(asset, name, look.mode)} : null, ...others.filter(x => x.look.ok && !x.look.dark).map(x => ({mode: x.mode, km: searchReachKm(asset, name, x.mode)}))]
       .filter(Boolean).sort((a, b) => b.km - a.km)[0] : null;
-    const search = pir.aim ? {reachKm: searchReachKm(asset, name), radiusKm: pir.aim(Math.min(eta, world.duration), t).radiusKm, widestKm: wide?.km ?? searchReachKm(asset, name), widestMode: wide?.mode ?? null} : null;
+    // (and what its crew would search with if the subject is not there: the widest sweep it has in the conditions forecast)
+    const sweep = pir.aim && world.meta.crew ? searchSensor(world, asset, from, name, name === 'close' ? from : target, when) : null;
+    const search = pir.aim ? {reachKm: searchReachKm(asset, name), radiusKm: pir.aim(Math.min(eta, world.duration), t).radiusKm, widestKm: wide?.km ?? searchReachKm(asset, name), widestMode: wide?.mode ?? null,
+      crew: sweep ? {mode: sweep.mode, words: SENSOR_WORDS[sweep.kind], sweepKm: sweep.widthKm, radar: sweep.radar} : null} : null;
     return {profile: name, label: profile.label, station, distanceKm: distance, eta, late: eta >= pir.deadline, risk, look, others, blocked, fuel, search,
       denied: !!closure && eta < closure.until, deniedUntil: closure?.until ?? null, cloud,
       severe: severe(world.weather, onStation.lat, onStation.lon, eta / 3600)};

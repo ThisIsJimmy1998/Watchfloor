@@ -3,7 +3,9 @@
 // what was really at every target, how each image was rated, and what the Red commander did and why.
 import {dtg, pct} from './geo.js';
 import {assess, groundTruth, gradeSheet} from './scoring.js';
-import {trackReview, dtgOf, STOPPED_KN} from './tracks.js';
+import {trackReview, dtgOf, STOPPED_KN, trackState} from './tracks.js';
+import {SENSOR_WORDS} from './crew.js';
+import {km as kmBetween} from './geo.js';
 import {supportOf, findCollector, TIER_TEXT, tierOf, MODE_TEXT} from './sensors.js';
 import {READINGS} from './reporting.js';
 import {answerKey} from './target-data.js';
@@ -32,7 +34,15 @@ const way = (course, kn) => kn < STOPPED_KN ? 'drifting, ' + kn.toFixed(1) + ' k
 function trackHtml(world, game, pir, t) {
   const v = trackReview(world, game.log.fixes || [], game.log.shots, pir, t);
   if (!v) return '';
-  const all = [...v.points, ...v.reports, ...v.fixes], lat0 = (Math.min(...all.map(p => p.lat)) + Math.max(...all.map(p => p.lat))) / 2, lon0 = (Math.min(...all.map(p => p.lon)) + Math.max(...all.map(p => p.lon))) / 2;
+  // The aircraft crews' part: each contact they held (the first and last report of it, and whether it was the
+  // subject), and what they examined and passed over. Their contact reports are not the analyst's fixes.
+  const sim = game.sim, name = id => findCollector(world, id)?.name || id;
+  const holds = sim.holds.filter(h => h.pir === pir.id && h.from <= t).map(h => {
+    const mine = sim.contacts.filter(c => c.hold === h.n && c.t <= t), first = mine[0], last = mine.at(-1);
+    const truth = c => { const s = trackState(pir.track, c.at); return {lat: s.lat, lon: s.lon}; };
+    return {...h, first, last, reports: mine.length, firstTruth: truth(first), missKm: kmBetween(first, truth(first))};
+  });
+  const all = [...v.points, ...v.reports, ...v.fixes, ...holds.map(h => h.first)], lat0 = (Math.min(...all.map(p => p.lat)) + Math.max(...all.map(p => p.lat))) / 2, lon0 = (Math.min(...all.map(p => p.lon)) + Math.max(...all.map(p => p.lon))) / 2;
   const k = Math.cos(lat0 * Math.PI / 180), xy = p => [(p.lon - lon0) * 111.19 * k, -(p.lat - lat0) * 111.19];
   const span = Math.max(20, ...all.map(p => Math.abs(xy(p)[0])), ...all.map(p => Math.abs(xy(p)[1]) * 1.6)) * 1.15, W = 560, H = 350, sc = W / 2 / span;
   const at = p => { const [x, y] = xy(p); return [(W / 2 + x * sc).toFixed(1), (H / 2 + y * sc).toFixed(1)]; };
@@ -43,13 +53,20 @@ function trackHtml(world, game, pir, t) {
     ${v.reports.map(r => { const [x, y] = at(r), [tx, ty] = at(r.truth); return `<line x1="${x}" y1="${y}" x2="${tx}" y2="${ty}" stroke="#f1d2a0" stroke-width="1" stroke-dasharray="3 3"/><path d="M${x} ${+y - 6}l6 11h-12z" fill="none" stroke="#f1d2a0" stroke-width="1.5"/>`; }).join('')}
     ${v.fixes.map(f => { const [x, y] = at(f), [tx, ty] = at(f.truth), c = f.sound ? '#9dff7a' : '#ffffff'; return `<line x1="${x}" y1="${y}" x2="${tx}" y2="${ty}" stroke="${c}" stroke-width="1" stroke-dasharray="2 3"/><path d="M${+x - 5} ${+y - 5}l10 10m0-10l-10 10" stroke="${c}" stroke-width="2"/>`; }).join('')}
     <line x1="14" y1="${H - 14}" x2="${14 + bar * sc}" y2="${H - 14}" stroke="#cfdde4" stroke-width="2"/><text x="14" y="${H - 20}" fill="#cfdde4" font-size="10" font-family="ui-monospace,monospace">${bar} km</text>
-    <text x="${W - 12}" y="16" fill="#cfdde4" font-size="10" text-anchor="end" font-family="ui-monospace,monospace">N ↑ · true track ─ · report △ · your fix ✕</text></svg>`;
+    ${holds.map(h => { const [x, y] = at(h.first), c = h.subject ? '#75dcff' : '#ffffff'; return `<path d="M${x} ${+y - 6}l6 6l-6 6l-6-6z" fill="none" stroke="${c}" stroke-width="1.8"/>` +
+      (h.last !== h.first ? (([lx, ly]) => `<line x1="${x}" y1="${y}" x2="${lx}" y2="${ly}" stroke="${c}" stroke-width="1" stroke-dasharray="1 3"/>`)(at(h.last)) : ''); }).join('')}
+    <text x="${W - 12}" y="16" fill="#cfdde4" font-size="10" text-anchor="end" font-family="ui-monospace,monospace">N ↑ · true track ─ · report △ · your fix ✕ · crew's contact ◇</text></svg>`;
   const rows = [...v.reports.map(r => ({t: r.received, html: `<tr><td>${dtg(r.received)}</td><td>Report ${esc(r.id)}: the subject at ${dtgOf(r.t)}</td><td>${r.missKm.toFixed(1)} km from where it was</td>
       <td>reported ${r.kn < STOPPED_KN ? 'no way on' : `${String(r.course).padStart(3, '0')}° at ${r.kn} kt`}; over the three hours before it had made good ${way(r.trueCourse, r.trueKn)}</td></tr>`})),
     ...v.fixes.map(f => ({t: f.t, html: `<tr><td>${dtg(f.t)}</td><td>Your fix on ${esc(f.shot)}, exposed ${dtg(f.at)}</td><td>${f.missKm.toFixed(1)} km from where it was</td><td>${f.sound ? 'on the subject' : '<b>a mark on empty sea</b>: it misled your estimate'}</td></tr>`})),
+    ...holds.map(h => ({t: h.from, html: `<tr><td>${dtg(h.from)}</td><td>${esc(name(h.asset))}'s crew held a contact${h.until != null && h.until <= t ? ` until ${dtg(h.until)}` : ' to the end'}: ${h.reports} contact report${h.reports === 1 ? '' : 's'}</td>
+      <td>${h.subject ? `${h.missKm.toFixed(1)} km from where it was` : `${h.missKm.toFixed(0)} km from the subject`}</td><td>${h.subject ? 'the subject; found with ' + esc(SENSOR_WORDS[h.foundBy] || 'its sensor') + ', examined ' + (h.by === 'turret' ? 'with the turret' : 'by radar alone')
+        : '<b>not the subject</b>: neutral vessels close together, taken by radar alone for the group reported' + (h.end === 'overruled' ? '; you overruled the crew' : h.end === 'parted' ? '; given up when they parted' : h.end === 'report' ? '; given up on a new locating report' : '')}</td></tr>`})),
+    ...sim.rejections.filter(r => r.pir === pir.id && r.t <= t).map(r => ({t: r.t, html: `<tr><td>${dtg(r.t)}</td><td>${esc(name(r.asset))}'s crew examined a contact and passed it over</td><td>${kmBetween(r, trackState(pir.track, r.t)).toFixed(0)} km from the subject</td><td>neutral vessels close together, not in company</td></tr>`})),
     ...v.shots.map(s => ({t: s.t, html: `<tr><td>${dtg(s.t)}</td><td>Exposure ${esc(s.id)}</td><td></td><td>the subject was making ${way(s.course, s.kn)}: ${esc(s.answers.course)}, ${esc(s.answers.speed)}</td></tr>`}))].sort((a, b) => a.t - b.t);
   return `<div class="ob-track"><small style="display:block">WHERE IT REALLY WENT · ${dtgOf(v.from)} TO ${dtg(v.to)}</small>${svg}
     <p class="wf-explainer">${v.fixes.length ? `You held ${v.fixes.length} fix${v.fixes.length === 1 ? '' : 'es'}, ${v.fixes.filter(f => f.sound).length} on the subject.` : 'You made no fix on this subject.'}
+      ${holds.length ? `Aircraft crews held ${holds.length} contact${holds.length === 1 ? '' : 's'}, ${holds.filter(h => h.subject).length} of them the subject. A crew's contact report places a contact; it is not a fix of yours and identifies nothing.` : ''}
       Legs: ${v.legs.map(l => `${dtgOf(l.t).slice(3)} ${way(l.course, l.kn)}`).join('; ')}.</p>
     <table class="ob-shots"><thead><tr><th>When</th><th>What you held</th><th>Position</th><th>Course and speed</th></tr></thead><tbody>${rows.map(r => r.html).join('')}</tbody></table></div>`;
 }

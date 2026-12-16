@@ -10,7 +10,7 @@ import {conditions} from './weather-visuals.js';
 import {adjustPlayback} from './timeline.js';
 import {dtg, roll, pct, km, toward} from './geo.js';
 import {isSatellite, MODE_TEXT, MODE_SHORT, TIER_TEXT, tierOf, isRadar, passesFor, sensorsOf, modeOptions} from './sensors.js';
-import {lookAt, aircraftAt, satelliteStatus, shotsAt, fuelLimit, span} from './game.js';
+import {lookAt, aircraftAt, satelliteStatus, shotsAt, fuelLimit, span, crewAt} from './game.js';
 import {exposureOf, lookFrom, toLocal, toGeo, canGaze, gazeAt, FREE} from './sensor-aim.js';
 // (the sight of every collector, with an aircraft's own sight from its field while it is on or near it)
 import {sightOf, fieldWords, noPicture, aheadOf} from './blue-sight.js';
@@ -95,6 +95,9 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     const pir = at.pir ? ` · ${at.pir}` : '';
     // an aircraft with a fuel limit: the operator needs to know how long the picture will last
     const leave = at.phase === 'station' ? fuelLimit(source, at.launchedAt, at) : null;
+    // on station for a subject under way: what the crew is doing (searching, examining, holding a contact)
+    const crew = at.phase === 'station' ? crewAt(game.sim, source.id, t) : null;
+    if (crew?.words) return crew.words + (leave != null ? ` · fuel until ${dtg(leave)}` : '');
     if (leave != null) return `On station${pir} · fuel until ${dtg(leave)}`;
     return {parked: `Parked at ${source.home.name}`, turnaround: `Turning round until ${dtg(at.readyAt)}`, repair: `In repair until ${dtg(at.readyAt)}`,
       transit: `En route${pir} · ETA ${at.eta ? dtg(at.eta) : ''}`, station: `On station${pir} · ${at.profile === 'close' ? 'close orbit' : 'stand-off orbit'}`,
@@ -199,7 +202,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       `SLANT <b>${Math.round(look.slantKm)} km</b>`, radar ? 'CLOUD <b>n/a</b>' : `CLOUD <b>${pct(look.cloudField)}</b> · CFLOS <b>${pct(look.cflos)}</b>`,
       radar ? '' : `SUN <b>${Math.round(look.sun)}°</b>`, `AIM <b>${place(picture.at)}</b>`,
       // a subject under way: what the sensor is cued to is an estimate, this old and good to this
-      est ? `EST <b>${est.datum.kind === 'fix' ? 'fix' : 'report'} of ${dtgOf(est.datum.at).slice(3)}</b> · ${(est.age / 3600).toFixed(1)} h old · within <b>${Math.round(est.radiusKm)} km</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
+      est ? `EST <b>${est.datum.kind === 'fix' ? 'fix' : est.datum.kind === 'contact' ? 'crew\'s contact' : 'report'} of ${dtgOf(est.datum.at).slice(3)}</b> · ${est.age < 3600 ? Math.round(est.age / 60) + ' min' : (est.age / 3600).toFixed(1) + ' h'} old · within <b>${Math.round(est.radiusKm)} km</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     const notice = !pir ? '' : look.commercial ? `Commercial order: browse preview only. Full resolution is delivered ${Math.round(look.latency / 3600)} h after collection.`
       : look.dark ? (orbital ? 'No daylight at the target: an optical sensor has nothing to image.' : 'No daylight at the target: the daylight camera has nothing to image. M changes the sensor.')
       : look.dazzle ? 'Sensor dazzled: a ground laser is in the optics.' : look.jam ? 'Radar jammed: noise in the receive band.' : look.latency ? `Exploitation backlog: this image is delivered ${span(look.latency)} late.` : '';
@@ -324,7 +327,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     const circle = (centre, radiusKm, n) => Array.from({length: n + 1}, (_, i) => spot(destination(centre, i * 360 / n, radiusKm))).filter(Boolean);
     const way = est.kn < STOPPED_KN ? 'no way on' : `${String(Math.round(est.course) % 360).padStart(3, '0')}° ${Math.round(est.kn)} kt`;
     return {at: spot(est), datum: spot(est.datum), fix: est.datum.kind === 'fix', ring: circle(est, est.radiusKm, 72), far: circle(est.datum, est.farthestKm, 96),
-      label: `EST ${way} · ±${Math.round(est.radiusKm)} km`, from: `${est.datum.kind === 'fix' ? 'FIX' : 'REPORT'} ${dtgOf(est.datum.at).slice(3)}`};
+      label: `EST ${way} · ±${Math.round(est.radiusKm)} km`, from: `${est.datum.kind === 'fix' ? 'FIX' : est.datum.kind === 'contact' ? 'CREW\'S CONTACT' : 'REPORT'} ${dtgOf(est.datum.at).slice(3)}`};
   }
   // The exposure whose fix can be marked on the live picture: this sensor's last on the requirement it is cued
   // to, if that subject is under way, the exposure is in hand and the picture is still that moment's. Later than
