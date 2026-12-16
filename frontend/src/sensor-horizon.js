@@ -301,6 +301,7 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
   vec3 sh = sheetOf(place);
   vec2 turns = sh.xy * (geo.w / ROUND);
   vec2 wq = sh.xy * geo.w, wv = vec2(dot(wq, vec2(-windWay.y, windWay.x)), dot(wq, windWay));
+  float massR = -1.;
   #ifdef TOWERS
     // Deep convection has its own shape. It is not the fair-weather mask drawn up kilometres tall (which made walls
     // of pipes): where the weather convects and the sky under it is all cloud, a body stands from the deck's base to
@@ -319,6 +320,7 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
         vec2 wvB = wv - vec2(0., .5 * lean), qm = turn * (wvB / vec2(MASS, MASS * 1.5)) + cellAt[1];
         float lm = max(lod - 7.566, 5.), lc = max(lod - 6.39, 4.6);
         float massB = textureLod(soft, qm, lm).r;
+        massR = massB;
         // (the cells of a cluster, eight to fifteen kilometres across: the cloud tile again at a second size. The
         // deck's own cells are domes four kilometres across, too small to be a storm each)
         vec2 qc = wvB.yx / vec2(43000., 61000.) + cellAt[2] + vec2(.31, .77);
@@ -328,7 +330,7 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
         float carve = .7 * (1. - smoothstep(.45, .72, thick)) * nearby;
         float V = .42 * deepB + .24 * smoothstep(.86, .95, thickB) + .32 * (massB - .5) + .36 * (cellB - .5) - .6 * (1. - smoothstep(.7, .745, thickB)) - carve;
         float hRough = (y - BASE) / tallB;
-        if (brief == 0 && (abs(V - bodyAt(hRough)) < .16 || (hRough > .86 && V > .3))) {
+        if (brief == 0 && (abs(V - bodyAt(hRough)) < .12 || (hRough > .86 && hRough < 1.2 && V > .3))) {
           // Near its surface the body is read again smoothly: each of the things it is made from is a lattice, and
           // read plainly its faces are the lattice's own flat facets with a crease along every line of it.
           vec2 em = vec2(exp2(lm - 1.) / 512.), ec = vec2(exp2(lc - 1.) / 512.), ef = windWay * lean, eu = vec2(.5 * hFarBox.z / ${f(FAR_NODES)}, 0.);
@@ -373,8 +375,8 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
           }
         }
         // (under what rains: shafts of it, with clear air between them, and ragged shreds of scud under the base)
-        if (y < BASE && k.wet > 0. && lod < 11.) {
-          k.scud = smoothstep(.57, .7, textureLod(coarse, m / 1700. + drift[0], max(0., lod - 2.9)).r);
+        if (y < BASE && k.wet > 0. && lod < 11. && V > P - .04) {
+          if (y > BASE - 450. && lod < 9.) k.scud = smoothstep(.57, .7, textureLod(coarse, m / 1700. + drift[0], max(0., lod - 2.9)).r);
           // (shafts a few kilometres through, each under its own part of the base)
           k.thin = smoothstep(.47, .56, textureLod(soft, vec2(wv.x / 38000., wv.y / 52000.) + cellAt[3], max(lod - 6.2, 4.5)).r);
         }
@@ -410,7 +412,8 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
   if (brief == 1 || e < -w - .07) return k;                 // (no cloud stands here, and none of its heaps reaches)
   // the masses and the cells of the top, riding the wind
   // (read between the tile's levels: taken from the nearest one, a wall seen from far off shows each level as a shelf)
-  float mass = textureLod(soft, turn * (wv / vec2(MASS, MASS * 1.5)) + cellAt[1], max(lod - 7.566, 3.)).r;
+  // (where a body's own reading of the masses has been taken, the deck under it uses the same)
+  float mass = massR >= 0. ? massR : textureLod(soft, turn * (wv / vec2(MASS, MASS * 1.5)) + cellAt[1], max(lod - 7.566, 3.)).r;
   vec4 c = textureLod(lumps, wv / vec2(CELL0, CELL1) + cellAt[0] + vec2(.5, -.35) * (mass - .5), max(lod - 6.373, 2.));
   float pillow = smoothstep(.2, .95, c.r), fine = lod < 11.5 ? textureLod(lumps, turn * (wv / FINE) + cellAt[2] + .1 * (c.gb - .5), lod - 3.598).r : .5;
   // smaller heaps on the heaps, for a lens that can see them: a cloud's side is cauliflower, not a slope
@@ -431,7 +434,7 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
   }
   k.bump = bump;
   // (ragged shreds under the base of a deck that rains, for a camera near enough to see them)
-  if (y < BASE && k.wet > 0. && lod < 9.5) k.scud = max(k.scud, smoothstep(.6, .72, textureLod(coarse, m / 1700. + drift[0], max(0., lod - 2.9)).r));
+  if (y < BASE && y > BASE - 450. && k.wet > 0. && lod < 9.) k.scud = max(k.scud, smoothstep(.6, .72, textureLod(coarse, m / 1700. + drift[0], max(0., lod - 2.9)).r));
   // how deep the deck may be here: by the lie of the system, more on a cell's dome than in the lane beside it, and
   // by the mass it belongs to; and a cloud is about as tall as it is broad, a dome rising from its edge. (However deep
   // the weather, the deck itself is a deck: what stands kilometres tall in it is a body of its own, above.)
@@ -1180,7 +1183,8 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     // rain on the camera: where it rains at the aircraft and the aircraft is under the cloud, not in or over it
     u.hRainFall.value = thermal ? 0 : Math.min(1, 1.6 * (wx.rain ?? 0)) * (1 - smooth(BASE - 250, BASE + 50, free.alt));
     // and how much of the sky over the aircraft is cloud, for the air beneath it
-    u.hUnder.value = .85 * smooth(.55, .95, wx.cover ?? 0);
+    // (only for a camera under the cloud: from above it the air beneath is the deck's to hide)
+    u.hUnder.value = free.alt < BASE + 200 ? .85 * smooth(.55, .95, wx.cover ?? 0) : 0;
     const blows = Math.max(1, wx.wind?.speed ?? 6.5);
     u.hRough.value = .003 + .00512 * blows;
     // (Monahan's whitecap cover by the wind; the foam's pattern is cut where that share of it lies above)
