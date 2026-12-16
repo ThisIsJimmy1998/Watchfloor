@@ -9,7 +9,6 @@ import copy
 import json
 from pathlib import Path
 
-from .guardrails import assert_fictional_package
 
 DATA_DIR = Path(__file__).parent / "data"
 DEFAULT_SCENARIO = DATA_DIR / "scenario_scs.json"
@@ -49,8 +48,7 @@ def load_scenario(path: str | Path | None = None, overrides: dict | None = None)
 
 
 def validate_scenario(scn: dict) -> None:
-    """Fail closed on malformed or non-fictional packages."""
-    assert_fictional_package(scn)
+    """Fail closed on malformed packages."""
     meta = scn["meta"]
     for k in ("id", "version", "max_turn", "red_budget_per_turn"):
         if k not in meta:

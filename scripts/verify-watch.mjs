@@ -30,7 +30,6 @@ function load(file) {
 for (const file of files) {
   const world = load(file);
   assert.equal(world.view, 'continuous');
-  assert.equal(world.meta.fictional, true);
   assert.equal(world.duration, 86400);
   assert.equal(world.assets.filter(isAircraft).length, 7, 'seven aircraft to task');
   assert.deepEqual(world.assets.filter(a => a.susceptibility < .5).map(a => a.roster.type), ['RQ-170 Sentinel', 'RQ-180'], 'one of each low-observable aircraft');

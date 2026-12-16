@@ -40,8 +40,8 @@ def read_local(port: int, path: str, limit: int) -> bytes:
 
 
 def verify_world(world: dict) -> None:
-    if world.get("view") != "continuous" or world["meta"].get("fictional") is not True:
-        raise ValueError("Expected the fictional continuous game")
+    if world.get("view") != "continuous":
+        raise ValueError("Expected the continuous game")
     assets = world["assets"]
     blue = [a for a in assets if a["side"] == "blue"]
     if __package__ in (None, ""):

@@ -282,7 +282,6 @@ def test_opfor_white_cell_comms_and_briefing_come_with_the_exercise(world):
     speakers = world["briefing"]["speakers"]
     assert [s["name"] for s in speakers] == ["Capt. Mina Chen", "Maj. Eli Brooks", "Lt. Anika Rao"]
     assert all(len(s["line"]) > 120 for s in speakers)
-    assert world["meta"]["fictional"] is True and "FICTIONAL" in world["meta"]["classification"]
 
 
 def test_the_browser_weather_reference_is_the_python_field():

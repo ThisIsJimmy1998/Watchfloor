@@ -21,7 +21,7 @@ from pathlib import Path
 from . import config
 from .agents import LLMClient, check_connection, normalise_base_url
 from .engine import ASSESSMENTS, DECISIONS, GateError, RED_MENU
-from .guardrails import LABEL, GuardrailError, refuse_operational_input
+from .guardrails import LABEL, GuardrailError
 from .scenario import load_scenario, prepare_exercise
 from .scoring import build_aar, final_assessment, format_aar, format_assessment
 from .session import Session, autoplay_turn

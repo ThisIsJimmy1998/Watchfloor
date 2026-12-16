@@ -758,7 +758,7 @@ watchfloor/
   redview.py       the instructor's Red Cell view        tutorial.py   the first-turn guide
   orbits.py        element sets, validation, weekly update, pass computation
   config.py        environment and .env handling
-  guardrails.py    fictional-content checks and the network allow-list
+  guardrails.py    the network allow-list; scenario text passed to models as data
   app.py           Streamlit interface         cli.py   terminal interface
   mapdata.py, boarddata.py, assetdata.py, charts.py, viz.py, uikit.py   view data
   data/            scenario, coastline, stored element sets
@@ -792,4 +792,4 @@ docs/DESIGN.md     design notes: the map, the board, matching rules, evaluation
 
 - Outbound requests go only to the allow-listed model endpoint and to the orbit catalogues. The browser views make no network requests.
 - Secrets are read from the environment or `.env`, which is git-ignored. A key entered in the app stays in that browser session's memory and is never written to disk or to the log. Saved exercises and logs are written under `runs/`, also git-ignored.
-- Do not enter classified or operational information. The trainee's free-text inputs are screened and are sent to the configured model as data.
+- The trainee's free-text inputs are sent to the configured model as data.

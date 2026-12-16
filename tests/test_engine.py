@@ -12,7 +12,7 @@ import pytest
 from watchfloor.agents import LLMClient
 from watchfloor.engine import DETERMINISTIC_KINDS, Engine, GateError
 from watchfloor.evaluate import run_battery, summarize
-from watchfloor.guardrails import GuardrailError, assert_allowed_endpoint, refuse_operational_input
+from watchfloor.guardrails import GuardrailError, assert_allowed_endpoint
 from watchfloor.scenario import load_scenario, validate_scenario
 from watchfloor.scoring import build_aar, red_violations, score_pir
 from watchfloor.session import Session, autoplay_turn
@@ -452,17 +452,9 @@ def test_model_outage_uses_labelled_fallback_never_fabricates(scn):
 
 
 # ---------------------------------------------------------- guardrails
-def test_guardrails_refuse_operational_content(scn):
-    for bad in ("SECRET//NOFORN summary", "target at 16°30'00\"N", "15.12345, 117.76543",
-                "TLE for NORAD ID 25544"):
-        with pytest.raises(GuardrailError):
-            refuse_operational_input(bad)
+def test_only_allow_listed_endpoints_are_called(scn):
     with pytest.raises(GuardrailError):
         assert_allowed_endpoint("https://real-tasking.example.mil/api")
-    bad = copy.deepcopy(scn)
-    bad["meta"]["classification"] = "SECRET"
-    with pytest.raises(GuardrailError):
-        validate_scenario(bad)
 
 
 def test_audit_log_tamper_detected(scn):

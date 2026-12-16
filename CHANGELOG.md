@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: no content-tagging stipulation
+
+### Removed
+- **The fictional-content checks.** A scenario no longer has to be tagged `UNCLASSIFIED // FICTIONAL` to load
+  (`assert_fictional_package` is gone), the trainee's rationale and products are no longer screened for markings,
+  coordinates or tasking identifiers (`refuse_operational_input`, `scan_text`), the model-written narration, injects,
+  challenges and debrief are no longer screened the same way, and the continuous payload no longer carries
+  `meta.fictional`. The network allow-list and passing scenario text to models as data are unchanged.
+
 ## Unreleased: real climb rates, and a search that takes the time it takes
 
 Edition `sentry-8`: a watch stored under `sentry-7` is refused and a new one given.

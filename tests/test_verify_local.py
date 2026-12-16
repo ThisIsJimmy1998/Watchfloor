@@ -12,7 +12,7 @@ from watchfloor.sentry import build_scenario
 def roster():
     scenario = build_scenario()
     assets = [{**a, "route": [{}]} for a in scenario["assets"]]
-    return {"view": "continuous", "meta": {"fictional": True}, "assets": assets,
+    return {"view": "continuous", "meta": {}, "assets": assets,
             "pirs": scenario["pirs"], "threats": scenario["threats"], "asat": scenario["asat"],
             "doctrine": scenario["doctrine"],
             "satellites": [{"side": "blue", "kind": "satellite", "id": str(i), "route": [{}]} for i in range(8)]}

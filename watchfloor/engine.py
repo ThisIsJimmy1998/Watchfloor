@@ -16,7 +16,7 @@ import hashlib
 import json
 
 from .audit import AuditLog
-from .guardrails import LABEL, refuse_operational_input
+from .guardrails import LABEL
 from .scenario import conf_rank, res_rank, CONF_ORDER, RES_ORDER, LEVEL_OF_RES, LEVEL_BAR
 from . import risk as riskm
 from . import weather as wxm
@@ -584,7 +584,6 @@ class Engine:
         self._need("PLANNING")
         if not actor.startswith("trainee"):
             raise GateError("Only the human trainee can request a move.")
-        refuse_operational_input(rationale, "rationale")
         ok, why = self.can_relocate(aid, base)
         frm = self.base_of(aid) if aid in self.assets else None
         if not ok:
@@ -1668,7 +1667,6 @@ class Engine:
             raise GateError("decision must be approve | modify | reject")
         if not rationale or len(rationale.strip()) < 8:
             raise GateError("Collection gate: a recorded rationale (>= 8 chars) is required.")
-        refuse_operational_input(rationale, "rationale")
         draft = self.s["draft_plan"] or {"items": [], "hash": _h([]), "source": "none"}
         if decision == "approve":
             final = draft["items"]
@@ -2341,8 +2339,6 @@ class Engine:
                             f"(turn {p['deadline']}). Before then, simply do not report.")
         if not rationale or len(rationale.strip()) < 8:
             raise GateError("Product gate: a recorded rationale (>= 8 chars) is required.")
-        for f in (rationale, gaps, text):
-            refuse_operational_input(f, "product")
         if confidence not in CONF_ORDER:
             raise GateError(f"confidence must be one of {CONF_ORDER}")
         if assessment is not None and assessment not in ASSESSMENTS:

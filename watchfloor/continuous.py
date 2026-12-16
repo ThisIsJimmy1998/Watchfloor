@@ -266,7 +266,7 @@ def build_world(seed: int = 42, epoch=None, load: str = "standard") -> dict:
     scenario_fingerprint = _hash(scenario)
     identity = _hash({"seed": seed, "load": load, "scenario": scenario_fingerprint, "orbits": orbit_fingerprint})
     meta = scenario.pop("meta")
-    meta.update({"version": VERSION, "fictional": True, "scenario_fingerprint": scenario_fingerprint,
+    meta.update({"version": VERSION, "scenario_fingerprint": scenario_fingerprint,
                  "orbit_fingerprint": orbit_fingerprint, "orbit_exclusions": exclusions,
                  "orbit_sample_seconds": ORBIT_STEP,
                  "orbit_epoch_policy": "Exercise day drawn by the seed from the %d days after the newest validated "

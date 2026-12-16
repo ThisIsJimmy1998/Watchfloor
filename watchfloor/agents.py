@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .guardrails import LABEL, as_data, assert_allowed_endpoint, scan_text
+from .guardrails import LABEL, as_data, assert_allowed_endpoint
 from .scenario import res_rank, conf_rank
 from . import doctrine
 from . import config
@@ -388,9 +388,7 @@ def validate_challenge(obj: dict, concerns: list[dict]) -> None:
         if m:
             raise ValueError(f"{g.get('code')}: do not tell the trainee what to decide or what rating applies "
                              f"(found {m.group(0)!r}); ask a question about the fact instead")
-        if scan_text(q):
-            raise ValueError("non-fictional operational content")
-    if _TELLS.search(str(obj.get("note", ""))) or scan_text(str(obj.get("note", ""))):
+    if _TELLS.search(str(obj.get("note", ""))):
         raise ValueError("note must not tell the trainee what to decide")
 
 
@@ -651,8 +649,8 @@ def template_debrief(a: dict) -> str:
 
 def check_debrief(text: str, a: dict) -> None:
     """The model's debrief must carry the engine's score and band and stay inside the exercise."""
-    if not text or scan_text(text):
-        raise ValueError("empty or non-training content")
+    if not text:
+        raise ValueError("empty debrief")
     if len(text.split()) > 190:
         raise ValueError("too long: at most 150 words")
     if str(int(round(a["score"]))) not in text:
