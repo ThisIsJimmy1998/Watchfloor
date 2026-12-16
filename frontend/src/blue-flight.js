@@ -1,8 +1,9 @@
 // How a Blue aircraft leaves its airfield and comes back to it, as it is drawn.
 //
 // The rules (game.js) fly an aircraft as a point: the instant an order takes effect it is over its base at
-// cruising speed, its height rising in a straight line for ten minutes, and at the end of a sortie it is over the
-// base again and on the ground within the minute. Every time, position, access, risk and score in the game comes
+// cruising speed, its height rising on its type's climb (climb.js: half an hour to cruise for a Reaper), and at the
+// end of a sortie it comes down at its type's rate of descent to be over the base again and on the ground within the
+// minute (or, recalled too close to lose its height on the way, over the field until it has). Every time, position, access, risk and score in the game comes
 // from that route, and nothing here changes it. This file works out the aircraft's true path near the field, for
 // everything that shows it: on its parking place; engine start; the taxi to the runway in use (into the wind the
 // watch's weather gives); lined up; the take-off run at its own acceleration; the climb straight ahead, the turn on
@@ -176,7 +177,9 @@ function plansOf(world, sim, asset) {
     if (span < FLIGHT.abandon) {
       const top = air.unstick * .5, up = top / air.push, slow = (top - FLIGHT.taxi) / air.brake, d1 = .5 * air.push * up * up, d2 = top * slow - .5 * air.brake * slow * slow;
       const back = pathOf(wayIn(field, stand, dir, way.start, way.start + dir * (d1 + d2)).points), rest = travel(back.length - d1 - d2, FLIGHT.taxi, FLIGHT.taxiPush);
-      plan.out = {taxi: taxiOut, go, roll0, start: way.start, from: move0, abandoned: {top, up, slow, d1, d2, back, rest, until: roll0 + up + slow + rest.total + FLIGHT.shutDown}};
+      // (it is shut down on its stand until the rules have it down: one that climbed a little way before it was recalled
+      // spends a few minutes coming down over the field)
+      plan.out = {taxi: taxiOut, go, roll0, start: way.start, from: move0, abandoned: {top, up, slow, d1, d2, back, rest, until: Math.max(roll0 + up + slow + rest.total + FLIGHT.shutDown, sortie.on ?? -Infinity)}};
       continue;
     }
     // a sortie with room for a way out and a way home has each; one too short for both is one circuit, met at its middle
@@ -275,10 +278,13 @@ export function flightAt(world, sim, asset, t) {
   let row = record.timeline[0];
   for (const r of record.timeline) { if (r.t > t) break; row = r; }
   const lost = record.lostAt != null && t >= record.lostAt, rules = positionAt(record.route, t), id = asset.id, type = typeOf(asset), home = asset.home?.id;
+  // (its pitch is that of the rules' climb or descent, with the attitude the drawn path gives a climb (3 degrees) and a
+  // descent (1.5), going to level as the rate does: so the nose does not drop where the drawn path joins the rules' or leaves it)
   const asRules = phase => {
     const a = positionAt(record.route, t - 20), b = positionAt(record.route, t + 20), l = toLocal(a, b), moving = Math.hypot(l.x, l.z) > 5;
+    const v = asset.speed_kmh / 3.6, rate = (b.alt - a.alt) * 1000 / 40, pitch = Math.atan2(rate, v) / RAD + (rate >= 0 ? 3 * unit(rate / 2) : 1.5 * unit(-rate / 2));
     return {id, type, base: home, phase, words: null, lat: rules.lat, lon: rules.lon, alt: rules.alt, agl: field ? rules.alt * 1000 - field.surface : rules.alt * 1000, heading: moving ? (Math.atan2(l.x, -l.z) / RAD + 360) % 360 : 0,
-      pitch: 0, bank: 0, speed: asset.speed_kmh / 3.6, ground: false, drawn: false, gear: 0, state: null, rules: row.phase, profile: row.profile};
+      pitch: phase === 'lost' ? 0 : pitch, bank: 0, speed: v, ground: false, drawn: false, gear: 0, state: null, rules: row.phase, profile: row.profile};
   };
   if (lost) return {...asRules('lost'), speed: 0};
   if (!field) return asRules(AIR.has(row.phase) ? 'enroute' : 'parked');
@@ -334,16 +340,21 @@ export function flightAt(world, sim, asset, t) {
     const s = t - o.roll0, rollTime = air.unstick / air.push;
     if (t < o.lift) return {...tag, ...onField(field, base, 'roll', `Take-off roll, runway ${rn} · ${Math.round(air.push * s * KT)} kt`, o.start + plan.dir * .5 * air.push * s * s, rw.v, runwayWay, air.push * s,
       {pitch: 9 * unit((s - rollTime + 3.5) / 3.5)}), runway: rn};
-    const alt = o.height(t), speed = o.fly.speed(t - o.lift), d = o.fly.at(t - o.lift), rise = (o.height(t + 1) - o.height(t - 1)) / 2;
+    // (the rate of climb is taken on this side of the join: past it the drawn height is held, and the pitch would dip)
+    const alt = o.height(t), speed = o.fly.speed(t - o.lift), d = o.fly.at(t - o.lift), ahead = Math.min(t + 1, o.join), rise = (o.height(ahead) - o.height(t - 1)) / (ahead - t + 1);
     const agl = alt - field.surface, state = flying('climb', null, o.path, d, alt, speed);
     state.words = agl < 150 ? `Airborne · climbing out on runway heading · ${Math.round(agl)} m` : `Climbing · ${Math.abs(state.bank) > 3 ? 'turning on course' : 'on course'} · ${(alt / 1000).toFixed(1)} km`;
-    return {...state, pitch: Math.max(4, Math.atan2(rise, speed) / RAD + 3)};
+    // (`blend`: how far the picture from it is still the field's own, going to the rules' over the last minute before the join; blue-sight.js)
+    return {...state, pitch: Math.max(4, Math.atan2(rise, speed) / RAD + 3), blend: unit((o.join - t) / 60)};
   }
   if (h && t >= h.leave) {
     if (t < h.down) {
-      const d = h.fly.at(t - h.leave), alt = h.height(d), speed = h.fly.speed(t - h.leave), left = h.path.length - d, sink = (h.height(h.fly.at(t - h.leave + 1)) - h.height(h.fly.at(t - h.leave - 1))) / 2;
+      // (and the rate of descent on this side of the leaving)
+      const d = h.fly.at(t - h.leave), alt = h.height(d), speed = h.fly.speed(t - h.leave), left = h.path.length - d, back = Math.max(t - 1, h.leave);
+      const sink = (h.height(h.fly.at(t - h.leave + 1)) - h.height(h.fly.at(back - h.leave))) / (t + 1 - back);
       const final = left <= FLIGHT.glideFrom, words = final ? `On final, runway ${rn} · ${(left / 1000).toFixed(1)} km to run` : `Descending for ${name} · runway ${rn} · ${(alt / 1000).toFixed(1)} km`;
-      return {...flying(final ? 'final' : 'descent', words, h.path, d, alt, speed), pitch: Math.atan2(sink, speed) / RAD + (final ? 3 + 4 * unit(1 - (alt - field.surface) / 12) : 1.5), gear: unit((6000 - left) / 2500 + 1)};
+      return {...flying(final ? 'final' : 'descent', words, h.path, d, alt, speed), pitch: Math.atan2(sink, speed) / RAD + (final ? 3 + 4 * unit(1 - (alt - field.surface) / 12) : 1.5), gear: unit((6000 - left) / 2500 + 1),
+        blend: unit((t - h.leave) / 60)};
     }
     const s = t - h.down, touch = h.back.points[0][0];
     if (s < h.stopTime) return {...tag, ...onField(field, base, 'rollout', `Touchdown · rolling out on runway ${rn}`, touch + plan.dir * (air.over * s - .5 * air.brake * s * s), rw.v, runwayWay, air.over - air.brake * s, {pitch: 4 * unit(1 - s / 4)}), runway: rn};

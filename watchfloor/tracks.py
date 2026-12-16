@@ -396,8 +396,29 @@ def compile_requirement(seed, key: str, variant: str, pir_id: str, issued: int, 
 # has kept its speed is at the datum. With no way on reported, an expanding square. Track spacing is the sweep
 # width of the sensor the crew searches with (coverage factor 1): twice the distance that sensor can be steered
 # from its cue, which is the console's own figure (tracks.js SEARCH), in the conditions of the moment.
-#   settle        seconds on station at the datum before the crew calls it empty and begins the pattern
-#   examine       seconds to examine one candidate: with the camera, after closing to `examine_km`; by radar alone
+# Nothing in a search waits a set time for its own sake: every part of it takes the time it takes to fly or to
+# measure. The figures below are the geometry and the measurement that time follows from.
+#   look_orbits   the look about the datum before the pattern begins: an aircraft on a close orbit flies this
+#                 many orbits of its station with its sensor on the sea about it (2 pi r over its speed: about 11
+#                 minutes for a Reaper on its 9 km orbit, 8 to 11 for the jets). A stand-off radar's look about
+#                 the datum is the scan in which it first sees the sweep: no wait beyond the watch's minute
+#   examine_km    a crew with a camera closes a candidate to this range, then
+#   examine       `pass_orbits`: the turret's look is a pass abeam of the candidate, flown as this share of an orbit
+#                 round it at the station's radius (half: from one bow quarter round to the other quarter, so
+#                 the turret sees every hull from abeam and the formation from both sides): pi r over the
+#                 aircraft's speed, about 5.4 minutes for a Reaper, 4 to 4.6 for the jets.
+#                 `track`: a radar alone examines by tracking: how long it must watch for course and speed to be
+#                 known to the tolerance of its company rule (`company` below, knots). A track of positions each
+#                 good to sigma, one every `revisit_s` seconds, gives the speed to sigma * sqrt(12 * revisit) / T^1.5
+#                 after T seconds (least squares over the track), so T = (sigma * sqrt(12 * revisit) / dv)^(2/3).
+#                 sigma = hypot(fix_m, range * tan(azimuth_deg)): an imaging radar places a hull by its range and
+#                 Doppler, to some tens of metres whatever the range; a scanning maritime radar by its beam, so its
+#                 error grows with range. ASSUMED figures (nothing is published): 25 m and an image every 10 s for
+#                 the imaging radars (a Ku-band strip at 0.3 m from 30 km is a synthetic aperture of about 10 s:
+#                 lambda R / 2 v rho = 0.018 x 30,000 / (2 x 87 x 0.3)); 50 m, 0.2 degrees of azimuth and one sweep
+#                 of the antenna every 6 s for the AN/ZPY-3. So about half a minute for an imaging radar, and for
+#                 the maritime radar two and a half minutes at 50 km and five and a half at 150 km. The watch
+#                 steps by the minute, so a verdict comes at the first minute at or after that time.
 #   detect        what a sweep shows as worth examining: as many returns as the report speaks of vessels, no farther
 #                 apart than this (km). An imaging radar and a camera at its widest give places and sizes, not
 #                 movement, so any such cluster is a candidate; the maritime radar tracks every contact, and to it
@@ -418,8 +439,11 @@ def compile_requirement(seed, key: str, variant: str, pir_id: str, issued: int, 
 #   retry         a candidate that could not be examined (cloud) is looked at again after this long, seconds
 #   lost          seconds a camera may lose a held contact under cloud before the crew calls it lost
 CREW = {
-    "settle": 180,
-    "examine": {"camera": 300, "radar": 240}, "examine_km": 10.0,
+    "look_orbits": 1.0,
+    "examine": {"pass_orbits": 0.5,
+                "track": {"maritimeRadar": {"fix_m": 50.0, "azimuth_deg": 0.2, "revisit_s": 6.0}, "standoffRadar": {"fix_m": 25.0, "azimuth_deg": 0.0, "revisit_s": 10.0},
+                          "radar": {"fix_m": 25.0, "azimuth_deg": 0.0, "revisit_s": 10.0}, "tacticalRadar": {"fix_m": 25.0, "azimuth_deg": 0.0, "revisit_s": 10.0}}},
+    "examine_km": 10.0,
     "detect": {"turret": {"km": 4.0}, "maritimeRadar": {"km": 5.0, "deg": 20.0, "kn": 3.0}, "standoffRadar": {"km": 10.0},
                "radar": {"km": 10.0}, "tacticalRadar": {"km": 10.0}},
     "company": {"turret": {"km": 2.0, "deg": 10.0, "kn": 1.0}, "maritimeRadar": {"km": 3.0, "deg": 15.0, "kn": 1.5},

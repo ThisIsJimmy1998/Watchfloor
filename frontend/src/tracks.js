@@ -230,7 +230,12 @@ export const SEARCH = {
   maritimeRadar: {field: 200, steer: 150},      // AN/ZPY-3, stand-off
   standoffRadar: {field: 100, steer: 100},      // MP-RTIP, stand-off
   radar: {field: 60, steer: 60},                // an imaging radar on a close orbit
-  tacticalRadar: {field: 30, steer: 30},        // AN/APY-8 Lynx: a strip some kilometres wide, laid where the operator asks, inside 80 km
+  // AN/APY-8 Lynx: a strip laid where the operator asks. Its search band is the strip map's at full performance
+  // (Sandia, DTIC ADA529750, table 1: 7 to 30 km slant range, 5 to 60 degrees depression; GA-ASI's 2023 data sheet
+  // gives the same -5 to -60 degree field of regard): from a Reaper's 7.6 km it reaches from 4.4 km out (60 degrees)
+  // to 29 km (30 km slant), a band 25 km wide on either side. The field is one side's band and the steering the
+  // same, so the crew's sweep (twice the steering) is the band on both sides, and lower down `band` narrows it.
+  tacticalRadar: {field: 25, steer: 25, band: {slantKm: 30, steepest: 60, shallowest: 5}},
 };
 // Which of those a collector's sensor is: on the profile it is flying (given by name or as the profile itself),
 // through the sensor in use (`mode`), or with none named the one the profile opens on. The exercise names the

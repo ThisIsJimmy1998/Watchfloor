@@ -112,7 +112,8 @@ test('an aircraft looks at the ground ahead of it in transit and holds its turre
   assert.ok(g.order(reaper.id, pir.id, 'close', 0).ok);
   const row = g.sim.aircraft.get(reaper.id).timeline.find(r => r.phase === 'station');
   assert.ok(row, 'the aircraft reaches its station');
-  const far = row.t - 3 * 3600, transit = aircraftAim(world, g.sim, reaper, far), at = aircraftAt(g.sim, reaper.id, far);
+  // (ten minutes after launch: in the minute it launches it is still on the runway, as its climb has it)
+  const far = Math.max(600, row.t - 3 * 3600), transit = aircraftAim(world, g.sim, reaper, far), at = aircraftAt(g.sim, reaper.id, far);
   assert.equal(transit.phase, 'idle');
   close(km(transit.point, at), at.alt / Math.tan(AIM.turretDown * Math.PI / 180), .05, 'idle aim is ahead of and below the aircraft');
   close(Math.abs(((bearing(at, transit.point) - transit.heading + 540) % 360) - 180), 0, .5, 'and dead ahead');

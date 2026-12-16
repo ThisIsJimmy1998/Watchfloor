@@ -33,12 +33,18 @@ def test_the_crews_figures_are_compiled_into_every_exercise():
     world = sentry.build_scenario(42)
     assert json.loads(json.dumps(world["meta"]["crew"])) == json.loads(json.dumps(tracks.CREW))
     crew = tracks.CREW
-    # an examination with a camera takes longer than one by radar: the aircraft has to look, and it has closed first
-    assert crew["examine"]["camera"] > crew["examine"]["radar"] >= 120 and crew["examine_km"] > 5
-    assert crew["settle"] >= 60 and 60 <= crew["contact_every"] <= 600 and crew["contact_km"] <= tracks.FIX_KM
+    # nothing in a search waits a set time: the look about the datum is an orbit of the station, a turret's examination
+    # a pass abeam (part of an orbit round the candidate), a radar's the time its track takes to give course and speed
+    assert "settle" not in crew and set(crew["examine"]) == {"pass_orbits", "track"}
+    assert crew["look_orbits"] == 1.0 and 0 < crew["examine"]["pass_orbits"] <= 1 and crew["examine_km"] > 5
+    assert 60 <= crew["contact_every"] <= 600 and crew["contact_km"] <= tracks.FIX_KM
     # every sensor a crew can search with has a rule for what its sweep shows and for what its examination tells
     kinds = {"turret", "maritimeRadar", "standoffRadar", "radar", "tacticalRadar"}
-    assert set(crew["detect"]) == set(crew["company"]) == kinds
+    assert set(crew["detect"]) == set(crew["company"]) == kinds and set(crew["examine"]["track"]) == kinds - {"turret"}
+    # a radar's track: an imaging radar places a hull to some tens of metres at any range; a scanning radar by its beam
+    for kind, track in crew["examine"]["track"].items():
+        assert 10 <= track["fix_m"] <= 100 and 1 <= track["revisit_s"] <= 20 and 0 <= track["azimuth_deg"] < 1, kind
+    assert [k for k, v in crew["examine"]["track"].items() if v["azimuth_deg"]] == ["maritimeRadar"]
     for kind in kinds:
         # a sweep shows more than an examination accepts: what is worth a look is not yet a contact
         assert crew["detect"][kind]["km"] > crew["company"][kind]["km"], kind
@@ -126,7 +132,7 @@ def test_the_estimate_with_contacts_uses_no_float_sum():
 
 def test_a_watch_stored_before_crews_searched_is_refused(tmp_path):
     from watchfloor import continuous_server as server
-    assert continuous.VERSION == "sentry-7"
+    assert continuous.VERSION == "sentry-8"
     world = server.new_watch(json.loads((FIXTURES / "world-42.json").read_text()))
     assert world["meta"]["crew"]["contact_every"] == tracks.CREW["contact_every"]
     old = copy.deepcopy(world)

@@ -15,8 +15,10 @@ import {cloudFraction, cflos, severe, metocBrief} from './weather-field.js';
 import {positionAt} from './timeline.js';
 import {tracksLive, isMoving, aimer, aimPoint, fixesAt, reportText, searchReachKm} from './tracks.js';
 import {makeCrews, crewAt, searchAt, holdAt, searchSensor, SENSOR_WORDS} from './crew.js';
+import {lawOf, climbHeight, secondsToCruise, homeHeight} from './climb.js';
 
 export const STEP = 60;
+const AIRBORNE = new Set(['transit', 'station', 'hold', 'holding', 'rtb']);
 const HOLD_RADIUS_KM = 18;
 // A site can be ordered against a pass only with real geometry: at least this share of its full effect.
 const COUNTER_MIN = .2;
@@ -204,7 +206,8 @@ export function simulate(world, log = {}) {
   const air = new Map();
   for (const asset of world.assets.filter(isAircraft)) {
     const start = asset.route[0], airborne = start.alt > 0;
-    air.set(asset.id, {asset, phase: airborne ? 'holding' : 'parked', lat: start.lat, lon: start.lon, alt: start.alt,
+    // (`climb`: the time and height the climb it is on began from; `homing`: the time and height it turned for home)
+    air.set(asset.id, {asset, phase: airborne ? 'holding' : 'parked', lat: start.lat, lon: start.lon, alt: start.alt, climb: airborne ? {t: 0, km: start.alt} : null, homing: null,
       centre: airborne ? {lat: start.lat, lon: start.lon} : null, radius: HOLD_RADIUS_KM, angle: 0, profile: airborne ? 'standoff' : 'close',
       readyAt: 0, order: null, pir: null, route: [], timeline: [], checks: 0, nextCheck: Infinity, sorties: 0, detected: new Map()});
   }
@@ -450,6 +453,10 @@ export function simulate(world, log = {}) {
     // an aircraft with a fuel limit is not sent where it could not hold at all before turning for home
     const leave = fuelLimit(asset, parked ? t : ac.launchedAt, station.centre);
     if (leave != null && t + Math.max(0, km(ac, station.centre) - station.radius) / asset.speed_kmh * 3600 >= leave) return 'not enough fuel';
+    // its height: from the runway on its type's climb; one called back from its way home climbs again from the height it has
+    if (parked) ac.climb = {t, km: 0};
+    else if (ac.phase === 'rtb') ac.climb = {t, km: ac.alt};
+    ac.homing = null;
     if (parked) {
       ac.sorties++; ac.launchedAt = t;
       say(t, 'launch', `${asset.name} airborne`, `${asset.roster.type} launched from ${asset.home.name} for ${pir.id}, ${pir.title}.`, {side: 'blue', asset: asset.id, pir: pir.id});
@@ -477,6 +484,15 @@ export function simulate(world, log = {}) {
       say(t, 'aircraft_damaged', `${asset.name} mission-killed`, `${asset.roster.type} damaged by OPFOR air defences over ${sector} (${top.name}; six-hour risk ${pct(risk.p)}). ${story} ` +
         `It will be in repair for ${world.meta.repair_hours} hours after it lands.`, {severity: 'critical', side: 'blue', asset: asset.id, pir: ac.pir.id, risk});
     }
+  }
+
+  // An aircraft's height at time t where it now is (climb.js): on its climb, and on the way home no higher than a
+  // descent that brings it to the runway as it reaches its base.
+  function heightOf(ac, t) {
+    const law = lawOf(ac.asset), climbing = ac.climb ? climbHeight(law, ac.climb.km, t - ac.climb.t) : ac.alt;
+    if (ac.phase !== 'rtb') return climbing;
+    ac.homing ||= {t, km: climbing};
+    return homeHeight(law, climbing, ac.homing.km, t - ac.homing.t, km(ac, ac.asset.home) / ac.asset.speed_kmh * 3600);
   }
 
   function stepAircraft(ac, t) {
@@ -507,7 +523,6 @@ export function simulate(world, log = {}) {
         {severity: 'major', side: 'blue', asset: asset.id, pir: ac.pir.id});
       if (sector.defended) detect(ac, t);
     } else if (ac.phase === 'hold' && !barred) ac.phase = 'transit';
-    ac.alt = Math.min(asset.cruise_alt_km, ac.alt + asset.cruise_alt_km * STEP / 600);
     // On station for a subject under way the crew has a part: it may fly the aircraft along a search pattern or to
     // a contact (`true`), or choose the point the aircraft orbits ('centre'); otherwise the orbit is the estimate's.
     const crewed = ac.phase === 'station' && ac.pir?.aim ? crews.step(ac, t, move) : false;
@@ -523,9 +538,10 @@ export function simulate(world, log = {}) {
       if (d > move) Object.assign(ac, toward(ac, goal, move));
       else {
         Object.assign(ac, {lat: goal.lat, lon: goal.lon});
-        if (ac.phase === 'rtb') {
+        if (ac.phase === 'rtb' && heightOf(ac, t) > 0) { /* over its base with height still to lose: it comes down over the field */ }
+        else if (ac.phase === 'rtb') {
           const repair = ac.damaged;
-          Object.assign(ac, {phase: repair ? 'repair' : 'turnaround', alt: 0, pir: null, order: null, launchedAt: null,
+          Object.assign(ac, {phase: repair ? 'repair' : 'turnaround', alt: 0, climb: null, homing: null, pir: null, order: null, launchedAt: null,
             readyAt: t + (repair ? world.meta.repair_hours : asset.turnaround_hours) * 3600});
           say(t, 'landed', `${asset.name} recovered`, `${asset.roster.type} landed at ${asset.home.name}; ${repair ? 'in repair' : 'turning round'} until ${dtg(ac.readyAt)}.`,
             {side: 'blue', asset: asset.id});
@@ -549,6 +565,7 @@ export function simulate(world, log = {}) {
         ac.angle = bearing(ac.centre, ac);
       } else { ac.angle = angle; Object.assign(ac, next); }
     }
+    if (AIRBORNE.has(ac.phase)) ac.alt = heightOf(ac, t);
     if (ac.phase === 'station') {
       if (sector.defended) detect(ac, t);
       if (t >= ac.nextCheck) {
@@ -829,7 +846,10 @@ export function taskingOptions(world, sim, asset, pir, t) {
     // a closure in force now that will still be in force when the aircraft gets there
     const closure = fx.denied.get(pir.sector);
     const onStation = name === 'close' ? destination(station.centre, 0, station.radius) : station.centre;
-    const from = {...onStation, alt: asset.cruise_alt_km}, seen = {...aimed, isar_target: pir.isar_identifies}, when = Math.min(eta, world.duration);
+    // the height it will have on arrival: an aircraft still climbing looks from lower down, and so closer and less steeply
+    const law = lawOf(asset), now = at.airborne ? at.alt : 0, arrival = climbHeight(law, now, Math.max(0, eta - t));
+    const height = {km: arrival, cruiseKm: law.cruise_km, cruiseAt: t + secondsToCruise(law, now), climbing: arrival < law.cruise_km - 1e-6};
+    const from = {...onStation, alt: arrival}, seen = {...aimed, isar_target: pir.isar_identifies}, when = Math.min(eta, world.duration);
     const look = aircraftLook(world, asset, from, name, seen, when);
     // the other sensors the aircraft carries, as each would serve from this orbit: the operator chooses among them on station
     const others = sensorsOf(asset).filter(x => x.mode !== look.mode).map(x => ({mode: x.mode, label: x.label || MODE_TEXT[x.mode], look: aircraftLook(world, asset, from, name, seen, when, x.mode)}));
@@ -860,7 +880,7 @@ export function taskingOptions(world, sim, asset, pir, t) {
     const sweep = pir.aim && world.meta.crew ? searchSensor(world, asset, from, name, name === 'close' ? from : target, when) : null;
     const search = pir.aim ? {reachKm: searchReachKm(asset, name), radiusKm: pir.aim(Math.min(eta, world.duration), t).radiusKm, widestKm: wide?.km ?? searchReachKm(asset, name), widestMode: wide?.mode ?? null,
       crew: sweep ? {mode: sweep.mode, words: SENSOR_WORDS[sweep.kind], sweepKm: sweep.widthKm, radar: sweep.radar} : null} : null;
-    return {profile: name, label: profile.label, station, distanceKm: distance, eta, late: eta >= pir.deadline, risk, look, others, blocked, fuel, search,
+    return {profile: name, label: profile.label, station, distanceKm: distance, eta, late: eta >= pir.deadline, risk, look, others, blocked, fuel, search, height,
       denied: !!closure && eta < closure.until, deniedUntil: closure?.until ?? null, cloud,
       severe: severe(world.weather, onStation.lat, onStation.lon, eta / 3600)};
   });

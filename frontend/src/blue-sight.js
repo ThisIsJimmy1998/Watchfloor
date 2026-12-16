@@ -65,7 +65,9 @@ function fieldSight(world, sim, source, t, flight, targets, {gaze, size, mode: w
   const reach = groundRange(agl, pitch), out = Math.max(40, Math.min(cap, REACH, reach)), at = destination(eye, yaw, out / 1000);
   // (the renderer lowers a scene by the Earth's fall at the scene's own middle and the camera by the fall where the
   // camera is; near the ground the difference is metres, so the camera's height is given as its height above the field)
-  const home = source.home, a = toLocal(at, eye), o = toLocal(at, home), level = unit((5000 - flight.agl) / 3000);
+  // (and since an aircraft may now meet the rules' route, or leave it, below 5 km, the field's frame is let go over the minute
+  // before the join and taken up over the minute after the leaving: `blend`, from blue-flight.js)
+  const home = source.home, a = toLocal(at, eye), o = toLocal(at, home), level = unit((5000 - flight.agl) / 3000) * (flight.blend ?? 1);
   const alt = high + level * (drop(Math.hypot(a.x, a.z)) - drop(Math.hypot(o.x, o.z)));
   // (`agl`: the camera's height above the ground beneath it, for a renderer that must not clip the pavement it stands on)
   const free = {lat: eye.lat, lon: eye.lon, alt, agl, yaw, pitch, fov, ifov: lens.ifov};
