@@ -791,9 +791,10 @@ export function buildCountryScene(place, world = null) {
     if (group.position.y !== 0) { group.position.y = 0; group.updateMatrixWorld(true); }
     // The scenes at Yulin stand in holes in this ground. Lowered as a whole by the fall at their own points while the
     // ground round them is not, they would stand in pits, and under the world's flat sea, which paints the land its chart
-    // knows over them. While the place stands they are held on the frame with it. (No exposure is taken in a free look:
-    // nothing a worksheet reads is drawn differently. This is to go when the free look lowers by the fall at each point.)
-    for (const o of group.parent?.children || []) if (o !== group && YULIN.has(o.name) && o.visible && o.position.y !== 0) { o.position.y = 0; o.updateMatrixWorld(true); }
+    // knows over them white. Where that fall is more than a metre and a half (the scene is more than about 4.4 km from the
+    // point looked at) it is held on the frame with the place; nearer, it is drawn exactly as it always was. (No exposure
+    // is taken in a free look. This is to go when the free look lowers by the fall at each point: see the report.)
+    for (const o of group.parent?.children || []) if (o !== group && YULIN.has(o.name) && o.visible && o.position.y < -1.5) { o.position.y = 0; o.updateMatrixWorld(true); }
     const sun = epoch == null ? 30 : sunElevation(place.lat, place.lon, epoch + t * 1000), k = Math.max(0, Math.min(1, (3 - sun) / 9));
     lit.night.value = k * k * (3 - 2 * k);
     drive(t);
