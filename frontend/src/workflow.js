@@ -2,7 +2,7 @@
 // sensors, exploit the imagery, report. Each step is a page the game already has. This module only says, for a
 // moment of the watch, what is waiting at each step in a word, and which one step most needs the analyst now.
 // It decides nothing and blocks nothing: every page stays open to the analyst at any time, in any order.
-import {pirsAt, requirementState, aircraftAt, satelliteStatus, lookAt, delivered} from './game.js';
+import {pirsAt, requirementState, aircraftAt, satelliteStatus, lookAt, delivered, holdAt} from './game.js';
 import {isAircraft, isSatellite, accessList} from './sensors.js';
 import {dtg} from './geo.js';
 
@@ -57,7 +57,12 @@ export function workflow(world, game, t, {read = null} = {}) {
     }
     for (const [a, at] of fleet) if (at.phase === 'transit' && at.eta > t && open.some(s => s.pir.id === at.pir) && (!upcoming || at.eta < upcoming.t)) upcoming = {t: at.eta, name: a.name, pir: at.pir};
   }
-  const sensors = inReach.length ? {status: inReach.length === 1 ? `${inReach[0].asset.name} in reach` : `${inReach.length} in reach`, waiting: inReach.length,
+  // (an aircraft whose crew holds a contact matching the report of a subject under way is named first: it is waiting for the analyst)
+  const holding = inReach.filter(x => isAircraft(x.asset) && holdAt(sim, x.asset.id, t)?.pir === x.pir.id);
+  const sensors = holding.length ? {status: holding.length === 1 ? `${holding[0].asset.name} holds a contact` : `${holding.length} hold contacts`, waiting: inReach.length,
+      detail: holding.map(x => `${x.asset.name} holds a contact matching the report of ${x.pir.id}`).join('; ') + '.' +
+        (inReach.length > holding.length ? ' ' + inReach.filter(x => !holding.includes(x)).map(x => `${x.asset.name} has ${x.pir.id} in reach now`).join('; ') + '.' : '')}
+    : inReach.length ? {status: inReach.length === 1 ? `${inReach[0].asset.name} in reach` : `${inReach.length} in reach`, waiting: inReach.length,
       detail: inReach.map(x => `${x.asset.name} has ${x.pir.id} in reach now`).join('; ') + '.'}
     : upcoming ? {status: `next ${hhmm(upcoming.t)}`, detail: `Nothing is in reach now. Next: ${upcoming.name} on ${upcoming.pir} at ${dtg(upcoming.t)}.`, waiting: 0}
       : {status: 'no access', detail: 'No collector has an open requirement in reach, and none is on its way to one.', waiting: 0};

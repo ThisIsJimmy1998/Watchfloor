@@ -58,6 +58,18 @@ for (const file of files) {
     for (const e of silent) assert(effectsAt(sim, e.from).comms.has(e.target), 'an outage is in force from its own time');
   }
   for (const p of world.pirs) assert(p.deadline - p.issued >= 5 * 3600 && p.deadline <= world.duration, `${p.id} has ${(p.deadline - p.issued) / 3600} h to run`);
+  // The crews: nothing a crew says of a contact says what it is; a hold's contact reports come at their interval
+  // and stop when the hold does; and a contact report is a position on the sea, not the subject's truth by another name.
+  const crewSim = game.sim, every = world.meta.crew?.contact_every;
+  for (const e of crewSim.events.filter(e => /^(crew_|contact|search_)/.test(e.kind)))
+    assert(!/destroyer|warship|combatant|frigate|cable ship|tug\b|tender|submarine|merchant|tanker|bulk|replenishment/i.test(e.title + ' ' + e.detail), `"${e.title}" says what the contact is`);
+  for (const h of crewSim.holds) {
+    const mine = crewSim.contacts.filter(c => c.hold === h.n);
+    assert(mine.length === h.reports && mine[0].t === h.from, `hold ${h.n} begins with its first contact report`);
+    for (let i = 1; i < mine.length; i++) assert(mine[i].t - mine[i - 1].t >= every, `hold ${h.n}: contact reports closer than ${every} s`);
+    assert(h.until == null || mine.at(-1).t <= h.until, `hold ${h.n}: a contact report after the hold ended`);
+    if (!h.subject && h.until != null && ['overruled', 'parted', 'report'].includes(h.end)) assert(mine.every(c => c.void === h.until), `hold ${h.n}: a wrong contact's reports are withdrawn when it is given up`);
+  }
   const again = playWatch(world).result;
   assert.equal(again.score, result.score, 'the same play must give the same score');
   const reports = game.log.reports.filter(r => r.action !== 'ESCALATE');
@@ -71,6 +83,8 @@ for (const file of files) {
     `Scripted analyst ${result.score}/100 (${result.band}); ${answered} of ${world.pirs.length} answered in time, ` +
     `${game.log.shots.length} exposures, ${game.log.orders.length} orders (low-observable sorties: ${sorties(world, game) || 'none'}), ${result.aircraft.lost} aircraft lost; idle watch ${idle.score}/100.` +
     (notes.length ? ` Notes: ${notes.join('; ')}` : ''));
+  if (crewSim.holds.length || crewSim.searches.length) console.log(`  Aircraft crews: ${crewSim.searches.length} search pattern${crewSim.searches.length === 1 ? '' : 's'} flown, ${crewSim.holds.length} contact${crewSim.holds.length === 1 ? '' : 's'} held` +
+    ` (${crewSim.holds.filter(h => !h.subject).length} not the subject), ${crewSim.rejections.length} examined and rejected.`);
   // The subjects under way: the watch above was played against them, from the last report, by search. Every fix
   // the scripted analyst marks is a position, the shipping it searched among is in the exercise, and an exercise
   // compiled without tracks (a stored one from before) has neither and is played at its named sites.

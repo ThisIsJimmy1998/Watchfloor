@@ -724,6 +724,50 @@ try {
   const cues = await page.evaluate(({a, b}) => window.CA.test.game().sim.events.filter(e => e.t > a && e.t < b && ['pir_issued', 'white_event', 'locating'].includes(e.kind)).length, {a: kept.high, b: stopped.t});
   expect(cues).toBe(0);
 
+  // 5c. An aircraft's crew that searches for the subject of a moving requirement and finds it calls the analyst as
+  // a satellite reaching a target does: the clock is held whatever the holds are set to, the notice says which
+  // aircraft holds a contact matching the report and where, the dock names it, and the sensor opened from the
+  // notice is on the contact. The rules say when: the watch is replayed here from the browser's own record.
+  await page.keyboard.press('Escape');
+  const latest = (await state()).t;
+  const recordNow = () => page.evaluate(() => JSON.parse(JSON.stringify(window.CA.test.game().log)));
+  let ruled = simulate(world, await recordNow()), call = ruled.events.find(e => e.kind === 'contact' && e.t > latest + 180);
+  if (!call) {
+    // nothing is about to be found: send the Triton to a subject under way, whose crew finds it with the maritime radar
+    const wanted = ruled.pirs.filter(p => p.aim && p.issued <= latest && p.deadline > latest + 4 * 3600).sort((a, b) => b.deadline - a.deadline)[0] || ruled.pirs.filter(p => p.aim).at(-1);
+    const from = Math.max(latest, wanted.issued + 60);
+    await page.evaluate(({pir, t}) => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); const g = window.CA.test.game(); for (const id of ['MQ4C-1', 'RQ4-1']) if (g.order(id, pir, 'standoff', t).ok) break; }, {pir: wanted.id, t: from});
+    ruled = simulate(world, await recordNow()); call = ruled.events.find(e => e.kind === 'contact' && e.t > from);
+  }
+  expect(call, 'a crew finds a subject under way').toBeTruthy();
+  const holder = world.assets.find(a => a.id === call.asset), sought = ruled.pirs.find(p => p.id === call.pir);
+  await page.evaluate(t => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); }, call.t - 240);
+  await button('1000 times speed').click();
+  await button('Play').click();
+  await poll(async () => { const now = await state(); return !now.playing && now.t; }).toBe(call.t);
+  await expect(page.locator('.wf-alert strong')).toHaveText(`${holder.name} holds a contact · ${sought.id}`);
+  await expect(page.locator('.wf-alert small')).toContainText('CLOCK HELD');
+  await expect(page.locator('.wf-alert-from')).toContainText('Collection Manager');
+  await expect(page.locator('.wf-alert p .tx-whole')).toContainText(/holds a contact matching the last report of PIR-\d: (two|four) vessels in company at [\d.]+°N [\d.]+°E/);
+  await expect(page.locator('.wf-alert p .tx-whole')).toContainText('It has not been identified: that is yours to establish. The sensor is yours.');
+  await expect(step('sensors').locator('small')).toHaveText(new RegExp(`^(${holder.name} holds a contact|\\d hold contacts)$`));
+  await page.locator('.wf-alert').getByRole('button', {name: 'Operate the sensor'}).click();
+  await expect(sensor).toBeVisible();
+  await poll(async () => (await aim())?.chosen).toBe(sought.id);
+  const onContact = await aim(), subject = truthAt(world, sought, call.t);
+  expect(km(onContact.at, subject)).toBeLessThan(1.5);                                     // the sensor is on the contact, which is where the subject is
+  await expect(sensor.locator('.cam-data')).toContainText(/EST crew's contact of \d{4}Z · \d+ min old · within \d+ km/);
+  await expect(sensor).toContainText(`Holding a contact matching the report of ${sought.id}`);
+  await page.keyboard.press('Escape');
+  await expect(sensor).toBeHidden();
+  // the map marks the crew's contact as a datum of its own, and the selected aircraft's card offers the word that gives it up
+  await page.evaluate(id => window.CA.test.select(id), holder.id);
+  await expect(page.locator('.wf-selected')).toContainText('Holding a contact matching the report');
+  await expect(page.locator('.wf-selected .wf-crew button')).toHaveText(['Not the subject']);
+  const marks = await page.evaluate(() => [...document.querySelectorAll('.wf-site.contact b')].map(b => b.textContent));   // (one for each crew that holds it)
+  expect(marks.length).toBeGreaterThan(0);
+  for (const mark of marks) expect(mark).toMatch(new RegExp(`^${sought.id} CONTACT \\d{4}Z$`));
+
   // 6. At the end of the watch the outbrief shows the score and what was really there.
   await page.evaluate(d => { window.CA.test.seek(d); window.CA.test.showOutbrief(); }, world.duration);
   const outbrief = page.getByRole('dialog', {name: 'End of watch · outbrief'});

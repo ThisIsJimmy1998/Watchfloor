@@ -27,6 +27,7 @@
 .wf-site.patrol.alert span{background:#3a1410d9}
 .wf-site.laser{color:var(--laser)}.wf-site.jammer{color:var(--jam)}
 .wf-site.base,.wf-site.comms{color:#9fd8ea}
+.wf-site.contact,.wf-site.search{color:#9fe6ff}.wf-site.contact i,.wf-site.search i{width:16px;height:16px;font-size:10px;margin:2px}
 .wf-site.report,.wf-site.fix{color:#f1d2a0}.wf-site.report i,.wf-site.fix i{width:16px;height:16px;font-size:10px;margin:2px}.wf-site.fix{color:#fff3d6}
 .wf-site.bare span{display:none}
 .wf-site:not(.target){opacity:.9}
@@ -131,6 +132,8 @@
 .wf-shell .tk-option>button,.wf-shell .tk-rtb{flex-shrink:0;min-width:104px;max-width:220px;min-height:38px;padding:6px 14px;border:1px solid #c3dbd4;border-radius:3px;background:#d4e9e4;color:#101e23;font-size:11.5px;font-weight:650;white-space:normal;line-height:1.3}
 .wf-shell .tk-option>button:hover:enabled{background:#fff;color:#101e23}
 .wf-shell .tk-option>button:disabled{background:none;color:#9fb4c0;border-color:#33586a;opacity:.85}
+.wf-shell .tk-option>button.tk-hold{background:none;color:#cfdde4;border-color:#4a6472;font-size:11px;line-height:1.3;min-height:30px;max-width:150px}
+.wf-selected .wf-crew{display:inline-flex;gap:6px}.wf-selected .wf-crew button{font-size:11px}
 .wf-shell .tk-rtb{display:block;margin:0 14px 12px auto;background:none;color:#f1c9a0;border-color:#6c5a41;max-width:none}
 .tk-passes{width:100%;border-collapse:collapse;font-size:12px}
 .tk-passes th{font:600 9px/1.2 var(--mono);letter-spacing:.8px;text-transform:uppercase;color:#8ea3b0;text-align:left;padding:6px 8px;border-bottom:1px solid #2a4252}

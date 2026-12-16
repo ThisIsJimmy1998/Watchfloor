@@ -10,11 +10,17 @@
 // that radar's fixes fresh while a sharper sensor comes in on them, and widens the search when a look
 // finds nothing. It answers course and speed from the image, or from two fixes when the image cannot say.
 //
+// An aircraft's crew searches for a subject that is not at the estimate, holds the contact that matches the
+// report and says where it is (crew.js). The scripted analyst uses that as a player would: it sends an aircraft
+// whose crew would search by radar straight to a subject it could not be sure of finding at the estimate, where
+// before it sent a wide-area sensor ahead; it looks at what a crew holds; and when the picture shows that the
+// contact is not the subject it tells the crew so. It still exposes only on the subject and marks its own fixes.
+//
 // An aircraft's operator chooses among the sensors it carries. The scripted one uses the sensor the orbit opens
 // on unless another would show more at that moment: the radar under cloud or camouflage, where a radar can say
 // anything; the radar to find a subject that is beyond the camera's search and inside the radar's. It takes a
 // second exposure in the same hour only when a sensor shows more than the first did.
-import {openGame, forgetGames, aircraftAt, pirsAt, lookAt, taskingOptions, channelsAt, requirementState, canEscalate, delivered} from '../frontend/src/game.js';
+import {openGame, forgetGames, aircraftAt, pirsAt, lookAt, taskingOptions, channelsAt, requirementState, canEscalate, delivered, holdAt} from '../frontend/src/game.js';
 import {isAircraft, isSatellite, accessList, supportOf, levelRank, isRadar, modesOf} from '../frontend/src/sensors.js';
 import {fileReport, applicableLimits} from '../frontend/src/reporting.js';
 import {answerKey} from '../frontend/src/target-data.js';
@@ -80,6 +86,8 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
         taken.set(tried, 0);
         h.missed++; h.widest = Math.max(h.widest, reach);
         h.misses.push(`${dtg(t)} ${asset.name}: ${Math.round(miss)} km from the estimate, reach ${Math.round(reach)} km`);
+        // the estimate is a crew's contact, and the picture shows it is not the subject: the crew is told
+        for (const a of world.assets.filter(isAircraft)) if (holdAt(game.sim, a.id, t)?.pir === pir.id && game.crew(a.id, 'reject', t).ok) { h.overruled = (h.overruled || 0) + 1; freshen(pir, t).widest = 0; }
         return;
       }
       // steered onto it: the geometry, sharpness, sun and cloud are those of where the subject is; what OPFOR
@@ -174,7 +182,8 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
           // it arrives, and wider than a search that has already found nothing. One that cannot is still worth
           // sending where it risks nothing: its orbit follows the estimate, and the next fix brings it on.
           // (an aircraft searches as far as the widest-searching sensor it can use from that orbit)
-          const covers = !h || held || o.search.widestKm >= o.search.radiusKm, wider = !h || o.search.widestKm > h.widest;
+          // (an aircraft whose crew would search by radar finds what it is sent for by itself: it covers the estimate too)
+          const covers = !h || held || o.search.widestKm >= o.search.radiusKm || !!o.search.crew?.radar, wider = !h || o.search.widestKm > h.widest || !!o.search.crew?.radar;
           // (a sensor that can answer the question at the level asked is worth more than one that merely searches
           // wider: the Triton flown close finds with its radar and reads with a turret half as sharp as a Reaper's)
           const score = levelRank(reach.level) * 10 + (reach.meets ? 15 : 0) - o.risk.p * 20 - (o.eta - t) / 7200 - (covers ? 0 : 12);

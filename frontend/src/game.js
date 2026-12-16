@@ -14,6 +14,7 @@ import {decide, estimate} from './red-commander.js';
 import {cloudFraction, cflos, severe, metocBrief} from './weather-field.js';
 import {positionAt} from './timeline.js';
 import {tracksLive, isMoving, aimer, aimPoint, fixesAt, reportText, searchReachKm} from './tracks.js';
+import {makeCrews, crewAt, searchAt, holdAt, searchSensor, SENSOR_WORDS} from './crew.js';
 
 export const STEP = 60;
 const HOLD_RADIUS_KM = 18;
@@ -190,10 +191,15 @@ export function simulate(world, log = {}) {
   // where the reports received and the fixes marked by time t put it. Everything below that points at a
   // target (orbits, accesses, looks, weather, risk) goes through it; a fixed site has none and is itself.
   const fixes = tracksLive(world) ? [...(log.fixes || [])].sort((a, b) => a.t - b.t) : [];
-  for (const p of pirs) if (isMoving(world, p)) p.aim = aimer(p, fixes);
+  // An aircraft's crew that finds the subject reports it: `contacts` is those reports, added to as the watch is
+  // worked out, and the estimate reads them beside the locating reports and the analyst's fixes.
+  for (const p of pirs) if (isMoving(world, p)) { p.contacts = []; p.aim = aimer(p, fixes, p.contacts, world.meta.crew?.contact_km); }
   // effects: everything that lasts, each from one time to another    white: the White Cell's events as applied
   // red: the Red commander's orders, one record each                 reviews: how many times he has looked
-  const sim = {effects: [], events: [], red: [], reviews: 0, white: [], detections: [], satOutages: [], aircraft: new Map(), pirs, tips: [], rejected: [], fixes};
+  // crew: what each aircraft's crew was doing, in words     searches: the patterns flown     holds: the contacts held
+  // contacts: the crews' contact reports                     rejections: what they examined and passed over
+  const sim = {effects: [], events: [], red: [], reviews: 0, white: [], detections: [], satOutages: [], aircraft: new Map(), pirs, tips: [], rejected: [], fixes,
+    crew: new Map(), searches: [], holds: [], contacts: [], rejections: []};
   const say = (t, kind, title, detail, more = {}) => sim.events.push({id: kind + '-' + sim.events.length, t, side: 'white', kind, title, detail, severity: 'info', ...more});
   const air = new Map();
   for (const asset of world.assets.filter(isAircraft)) {
@@ -203,7 +209,7 @@ export function simulate(world, log = {}) {
       readyAt: 0, order: null, pir: null, route: [], timeline: [], checks: 0, nextCheck: Infinity, sorties: 0, detected: new Map()});
   }
   const redHistory = [];
-  let orderIndex = 0, escalationIndex = 0;
+  let orderIndex = 0, escalationIndex = 0, fixIndex = 0;
 
   // What is in force now. An effect is added with its times; `fx` is worked out again whenever one is added,
   // begins or ends. Things that are to happen at a time of their own (a White Cell event, one of Red's looks,
@@ -426,6 +432,11 @@ export function simulate(world, log = {}) {
     say(t, 'white_event', ev.title, `${dtg(t)}. ` + capital(fill(ev.text, values)), {severity: ev.kind === 'support' ? 'info' : 'moderate', key: ev.key, end: ev.duration ? until : null, tag: ev.tag});
   }
 
+  // The crews: what an aircraft on station for a subject under way does about finding it (crew.js).
+  const crews = makeCrews(world, sim, {say, aircraft: () => air.values(),
+    risk: (ac, centre, t) => stationRisk(world, sim, ac.asset, ac.pir, {centre, profile: ac.profile}, t, ac.profile, fx).p,
+    station: (ac, pir, point, t) => stationFor(world, ac.asset, ac, {...pir, aim: () => point}, ac.profile, t)});
+
   function launchOrRetask(ac, o, t) {
     const pir = pirById.get(o.pir), asset = ac.asset;
     if (!pir || !asset.profiles[o.profile] || pir.issued > o.t) return 'unknown requirement';
@@ -443,6 +454,7 @@ export function simulate(world, log = {}) {
       ac.sorties++; ac.launchedAt = t;
       say(t, 'launch', `${asset.name} airborne`, `${asset.roster.type} launched from ${asset.home.name} for ${pir.id}, ${pir.title}.`, {side: 'blue', asset: asset.id, pir: pir.id});
     }
+    crews.leave(ac, t, 'sent elsewhere');
     Object.assign(ac, {phase: 'transit', order: o, pir, profile: o.profile, centre: station.centre, radius: station.radius,
       entry: toward(station.centre, ac, station.radius), checks: 0, nextCheck: Infinity});
     ac.eta = t + km(ac, ac.entry) / asset.speed_kmh * 3600;
@@ -454,11 +466,13 @@ export function simulate(world, log = {}) {
     const sector = world.sectors[ac.pir.sector].name, top = risk.parts[0];
     if (kill) {
       const story = world.narratives.ENGAGED?.[0]?.text || '';
+      crews.leave(ac, t, 'shot down');
       Object.assign(ac, {phase: 'lost', lostAt: t, alt: 0, nextCheck: Infinity});
       say(t, 'aircraft_lost', `${asset.name} shot down`, `${asset.roster.type} shot down by OPFOR air defences over ${sector} (${top.name}; six-hour risk ${pct(risk.p)}). ` +
         `Airframe lost for the rest of the exercise. ${story}`, {severity: 'critical', side: 'blue', asset: asset.id, pir: ac.pir.id, risk});
     } else {
       const story = world.narratives.DAMAGED?.[0]?.text || '';
+      crews.leave(ac, t, 'damaged');
       Object.assign(ac, {phase: 'rtb', damaged: true, nextCheck: Infinity});
       say(t, 'aircraft_damaged', `${asset.name} mission-killed`, `${asset.roster.type} damaged by OPFOR air defences over ${sector} (${top.name}; six-hour risk ${pct(risk.p)}). ${story} ` +
         `It will be in repair for ${world.meta.repair_hours} hours after it lands.`, {severity: 'critical', side: 'blue', asset: asset.id, pir: ac.pir.id, risk});
@@ -474,6 +488,7 @@ export function simulate(world, log = {}) {
     const sector = ac.pir && world.sectors[ac.pir.sector];
     const limit = ac.phase === 'rtb' ? null : fuelLimit(asset, ac.launchedAt, ac);
     if (limit != null && t >= limit) {
+      crews.leave(ac, t, 'out of fuel');
       Object.assign(ac, {phase: 'rtb', nextCheck: Infinity, eta: null});
       say(t, 'fuel', `${asset.name} off station: fuel`, `${asset.roster.type} has the fuel to reach ${asset.home.name} and no more` +
         `${ac.pir ? `; it has left its orbit for ${ac.pir.id}` : ''}. It will be turning round for ${asset.turnaround_hours} hours after it lands.`,
@@ -483,6 +498,7 @@ export function simulate(world, log = {}) {
     const barred = !!(closure || restriction);
     if (ac.phase === 'station' && barred) {
       // turned away: withdraw to a hold outside the defended ring until the closure lifts
+      crews.leave(ac, t, 'turned away');
       ac.phase = 'hold'; ac.nextCheck = Infinity;
       ac.holdAt = toward(sector, asset.holding || asset.home, sector.ring_km + 90);
       say(t, 'turned_away', `${asset.name} turned away`, closure
@@ -492,7 +508,10 @@ export function simulate(world, log = {}) {
       if (sector.defended) detect(ac, t);
     } else if (ac.phase === 'hold' && !barred) ac.phase = 'transit';
     ac.alt = Math.min(asset.cruise_alt_km, ac.alt + asset.cruise_alt_km * STEP / 600);
-    if (ac.pir?.aim && (ac.phase === 'transit' || ac.phase === 'station')) {
+    // On station for a subject under way the crew has a part: it may fly the aircraft along a search pattern or to
+    // a contact (`true`), or choose the point the aircraft orbits ('centre'); otherwise the orbit is the estimate's.
+    const crewed = ac.phase === 'station' && ac.pir?.aim ? crews.step(ac, t, move) : false;
+    if (ac.pir?.aim && !crewed && (ac.phase === 'transit' || ac.phase === 'station')) {
       // the orbit is centred on the estimate and goes with it: a little each minute, or a long way at once
       // when a new report or a fix moves the estimate
       const station = stationFor(world, asset, ac, ac.pir, ac.profile, t);
@@ -514,11 +533,14 @@ export function simulate(world, log = {}) {
           if (barred) { ac.phase = 'station'; return stepAircraft(ac, t); }
           ac.phase = 'station'; ac.arrivedAt = t; ac.angle = bearing(ac.centre, ac); ac.eta = null; ac.ingress = true;
           ac.nextCheck = t + 120 + Math.floor(600 * roll(seed, `delay:${ac.order.id}:${ac.checks}`));
-          say(t, 'on_station', `${asset.name} on station`, `${asset.roster.type} established its ${ac.profile === 'close' ? 'close' : 'stand-off'} orbit for ${ac.pir.id}, ${ac.pir.title}.`,
+          say(t, 'on_station', `${asset.name} on station`, `${asset.roster.type} established its ${ac.profile === 'close' ? 'close' : 'stand-off'} orbit for ${ac.pir.id}, ${ac.pir.title}.` +
+            (ac.pir.aim ? (ac.order.search === false ? ' The crew will hold at the estimate and not search.' : ' The crew is looking for a contact matching the last report.') : ''),
             {side: 'blue', asset: asset.id, pir: ac.pir.id});
+          crews.arrive(ac, t);
         }
       }
-    } else {                                              // circling: on station, or the holding orbit
+    } else if (crewed === true) ac.angle = bearing(ac.centre, ac);   // the crew flew it this minute: along its pattern, or toward a contact
+    else {                                                // circling: on station, or the holding orbit
       const angle = (ac.angle + move / ac.radius * 180 / Math.PI) % 360, next = destination(ac.centre, angle, ac.radius);
       if (ac.pir?.aim && km(ac, next) > move * 1.02) {
         // the estimate has moved under it (a new report, a fix): it flies to the orbit's new place at its own
@@ -530,7 +552,8 @@ export function simulate(world, log = {}) {
     if (ac.phase === 'station') {
       if (sector.defended) detect(ac, t);
       if (t >= ac.nextCheck) {
-        const station = {centre: ac.centre, profile: ac.profile}, risk = stationRisk(world, sim, asset, ac.pir, station, t, ac.profile, fx);
+        // the risk is that of where it is flying: its orbit, or the leg of a search it is on
+        const station = {centre: crews.flying(ac) ? {lat: ac.lat, lon: ac.lon} : ac.centre, profile: ac.profile}, risk = stationRisk(world, sim, asset, ac.pir, station, t, ac.profile, fx);
         const k = ac.checks++, threshold = ac.ingress ? risk.ingress : risk.hourly;
         ac.nextCheck = (ac.ingress ? ac.arrivedAt : ac.nextCheck) + 3600;
         ac.ingress = false;
@@ -567,14 +590,20 @@ export function simulate(world, log = {}) {
     while (orderIndex < orders.length && orders[orderIndex].t <= t) {
       const o = orders[orderIndex++], ac = air.get(o.asset);
       if (!ac || ac.phase === 'lost') continue;
+      if (o.crew) {                                     // a word to the crew of an aircraft searching for a subject under way
+        const refused = crews.order(ac, o, t);
+        if (refused) sim.rejected.push({order: o.id, why: refused});
+        continue;
+      }
       if (o.rtb) {
-        if (['transit', 'station', 'hold', 'holding'].includes(ac.phase)) { ac.phase = 'rtb'; ac.nextCheck = Infinity;
+        if (['transit', 'station', 'hold', 'holding'].includes(ac.phase)) { crews.leave(ac, t, 'recalled'); ac.phase = 'rtb'; ac.nextCheck = Infinity;
           say(t, 'rtb', `${ac.asset.name} returning to base`, `${ac.asset.roster.type} is recovering to ${ac.asset.home.name}.`, {side: 'blue', asset: ac.asset.id}); }
         continue;
       }
       const refused = launchOrRetask(ac, o, t);
       if (refused) sim.rejected.push({order: o.id, why: refused});
     }
+    while (fixIndex < fixes.length && fixes[fixIndex].t <= t) crews.fixed(fixes[fixIndex++], t);
     for (const ac of air.values()) { stepAircraft(ac, t); mark(ac, t); sample(ac, t); }
   }
   say(0, 'inject', 'J2: Operation CORAL SENTRY', `${dtg(0)}. OPFOR has announced 'sea control drills' across the theater. INDOPACOM J2 issues ` +
@@ -827,7 +856,10 @@ export function taskingOptions(world, sim, asset, pir, t) {
     // (the reach is that of the sensor the orbit opens on; `widestKm` that of the widest-searching sensor usable from it)
     const wide = pir.aim ? [look.ok ? {mode: look.mode, km: searchReachKm(asset, name, look.mode)} : null, ...others.filter(x => x.look.ok && !x.look.dark).map(x => ({mode: x.mode, km: searchReachKm(asset, name, x.mode)}))]
       .filter(Boolean).sort((a, b) => b.km - a.km)[0] : null;
-    const search = pir.aim ? {reachKm: searchReachKm(asset, name), radiusKm: pir.aim(Math.min(eta, world.duration), t).radiusKm, widestKm: wide?.km ?? searchReachKm(asset, name), widestMode: wide?.mode ?? null} : null;
+    // (and what its crew would search with if the subject is not there: the widest sweep it has in the conditions forecast)
+    const sweep = pir.aim && world.meta.crew ? searchSensor(world, asset, from, name, name === 'close' ? from : target, when) : null;
+    const search = pir.aim ? {reachKm: searchReachKm(asset, name), radiusKm: pir.aim(Math.min(eta, world.duration), t).radiusKm, widestKm: wide?.km ?? searchReachKm(asset, name), widestMode: wide?.mode ?? null,
+      crew: sweep ? {mode: sweep.mode, words: SENSOR_WORDS[sweep.kind], sweepKm: sweep.widthKm, radar: sweep.radar} : null} : null;
     return {profile: name, label: profile.label, station, distanceKm: distance, eta, late: eta >= pir.deadline, risk, look, others, blocked, fuel, search,
       denied: !!closure && eta < closure.until, deniedUntil: closure?.until ?? null, cloud,
       severe: severe(world.weather, onStation.lat, onStation.lon, eta / 3600)};
@@ -854,14 +886,25 @@ export function openGame(world, storage = globalThis.localStorage) {
       try { storage?.setItem(key, JSON.stringify(this.log)); this.persistent = !!storage; } catch { this.persistent = false; }
     },
     nextId(prefix) { return prefix + '-' + String(++this.log.seq).padStart(3, '0'); },
-    order(asset, pir, profile, t) {
-      const o = {id: this.nextId('ORD'), t, asset, pir, profile};
+    // (`search: false` sends an aircraft to the estimate of a subject under way to hold there: its crew does not search)
+    order(asset, pir, profile, t, more = {}) {
+      const o = {id: this.nextId('ORD'), t, asset, pir, profile, ...(more.search === false ? {search: false} : {})};
       this.log.orders.push(o); this.save();
       const refused = this.sim.rejected.find(r => r.order === o.id);
       if (refused) { this.log.orders.pop(); this.save(); return {ok: false, why: refused.why}; }
       return {ok: true, order: o};
     },
     recall(asset, t) { this.log.orders.push({id: this.nextId('ORD'), t, asset, rtb: true}); this.save(); },
+    // A word to the crew of an aircraft on station for a subject under way: 'hold' (stop searching and hold where it
+    // is), 'datum' (stop searching and orbit the estimate), 'search' (search from the estimate as it stands), or
+    // 'reject' (the contact it holds is not the subject).
+    crew(asset, what, t) {
+      const o = {id: this.nextId('ORD'), t, asset, crew: what};
+      this.log.orders.push(o); this.save();
+      const refused = this.sim.rejected.find(r => r.order === o.id);
+      if (refused) { this.log.orders.pop(); this.save(); return {ok: false, why: refused.why}; }
+      return {ok: true, order: o};
+    },
     escalate(pir, t) {
       const check = canEscalate(this.world, this, pir, t);
       if (!check.ok) return check;
@@ -946,4 +989,4 @@ export function fixesOn(game, pirId, t) {
   return tracksLive(game.world) ? fixesAt(game.log.fixes.filter(f => f.pir === pirId), t) : [];
 }
 
-export {supportOf, tierOf, explainDazzle, explainJam, lookAngles};
+export {supportOf, tierOf, explainDazzle, explainJam, lookAngles, crewAt, searchAt, holdAt};

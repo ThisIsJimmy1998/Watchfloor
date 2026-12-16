@@ -46,6 +46,14 @@ test('the arithmetic is the Python module\'s: constants, positions on a track, t
       close(mine.course, e.course, 1e-7, label); close(mine.kn, e.kn, 1e-9, label);
       close(mine.radiusKm, e.radius_km, 1e-9, label); close(mine.farthestKm, e.farthest_km, 1e-9, label);
     }
+    // and with an aircraft crew's contact reports beside the reports and the fixes
+    for (const e of k.crewed) {
+      const mine = T.estimate(k.reports, k.fixes, k.motion, e.t, e.as_of ?? e.t, k.contacts, reference.constants.CREW.contact_km), label = `${k.seed}/${k.pir} with contacts at ${e.t}`;
+      assert.equal(mine.by, e.by, label); assert.equal(mine.datum.id, e.datum, label); assert.equal(mine.datum.kind, e.kind, label);
+      close(mine.lat, e.lat, 1e-9, label); close(mine.lon, e.lon, 1e-9, label);
+      close(mine.course, e.course, 1e-7, label); close(mine.kn, e.kn, 1e-9, label);
+      close(mine.radiusKm, e.radius_km, 1e-9, label); close(mine.farthestKm, e.farthest_km, 1e-9, label);
+    }
   }
   for (const [course, kn, answers] of reference.bands.course) assert.deepEqual(T.courseAnswers(course, kn), answers, `course ${course}`);
   for (const [kn, answers] of reference.bands.speed) assert.deepEqual(T.speedAnswers(kn), answers, `speed ${kn}`);
@@ -198,7 +206,8 @@ test('an aircraft is tasked to the estimate and its orbit goes with it, through 
   assert.ok(option.search.reachKm === 15 && option.search.radiusKm > 15, 'a turret sent on the report alone cannot be sure of finding it');
   close(option.search.radiusKm, pir0.aim(option.eta, 0).radiusKm, 1e-9, 'the estimate\'s radius at arrival, on what is known now');
   assert.ok(taskingOptions(live, game.sim, triton, pir0, 0).find(o => o.profile === 'standoff').search.reachKm > option.search.radiusKm);
-  assert.ok(game.order(reaper.id, mover.id, 'close', 0).ok);
+  // (sent to hold at the estimate, so that the orbit is seen to follow it; a crew left to itself searches: crew.test.js)
+  assert.ok(game.order(reaper.id, mover.id, 'close', 0, {search: false}).ok);
   let sim = game.sim, pir = sim.pirs.find(p => p.id === mover.id);
   const arrived = sim.events.find(e => e.kind === 'on_station' && e.asset === reaper.id).t, radius = reaper.profiles.close.orbit_km;
   const second = pir.reports[1].received;
@@ -369,7 +378,8 @@ test('the scripted analyst locates, fixes and reports the subjects under way, an
   assert.equal(a.result.score, b.result.score);
   assert.deepEqual(a.game.log.fixes, b.game.log.fixes);
   const hunt = a.hunt.find(h => h.key === 'COMBATANTS'), row = a.result.requirements.find(r => r.pir.key === 'COMBATANTS');
-  assert.ok(hunt.found >= 2 && a.game.log.fixes.length >= 2, 'it found the transit and fixed it more than once');
+  // (an aircraft's crew holds the transit and keeps the estimate on it, so the analyst needs no string of fixes to follow it)
+  assert.ok(hunt.found >= 1 && a.game.log.fixes.length >= 2 && a.game.sim.holds.some(h => h.pir === hunt.pir && h.subject), 'it found the transit and fixed it, and a crew held it');
   // every fix it marked is on the subject, and it never exposed on empty sea
   for (const f of a.game.log.fixes) assert.ok(km(f, T.truthAt(live, live.pirs.find(p => p.id === f.pir), f.at)) < .01);
   for (const s of a.game.log.shots.filter(s => live.pirs.find(p => p.id === s.pir).moving)) assert.ok(a.game.log.fixes.some(f => f.shot === s.id) || supportOf(live.pirs.find(p => p.id === s.pir), s).level === 'none');
