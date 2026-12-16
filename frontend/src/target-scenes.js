@@ -7,6 +7,7 @@ import {yulin} from './scenes-yulin.js';
 import {fieryCross} from './scenes-reef.js';
 import {seas} from './scenes-sea.js';
 import {buildCountryScene} from './scenes-hainan.js';
+import {buildSiteScene} from './scenes-sites.js';
 import {tracksLive, isMoving} from './tracks.js';
 
 const SCENES = {...yulin, ...fieryCross, ...seas};
@@ -29,6 +30,7 @@ export const placeOf = key => PLACES[key] || null;
 export function buildTargetScene(pir, ccd = false, {shared = false, world = null} = {}) {
   // (the country round the sites is no requirement: country-places.js stands it in the world, scenes-hainan.js builds it)
   if (pir.country) return buildCountryScene(pir, world);
+  if (pir.threat) return buildSiteScene(pir, world);
   const group = new THREE.Group(), rnd = random(pir.key + '/' + pir.variant);
   group.name = pir.key;
   const live = world && tracksLive(world);

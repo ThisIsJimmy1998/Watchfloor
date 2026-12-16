@@ -31,7 +31,7 @@ import {rampMesh} from './ramp-aircraft.js';
 import {shore, eastBase} from './scenes-yulin.js';
 import {toLocal} from './world-frame.js';
 import {sunElevation} from './geo.js';
-import {REF, SANYA_BOX, layoutOf} from './country-places.js';
+import {REF, SANYA_BOX, SAM_YULIN, layoutOf} from './country-places.js';
 
 const RAD = Math.PI / 180, FOREST = 0x5f6c4c, LAP = 40, YULIN = new Set(['AMPHIB', 'SORTIE', 'SUBS']);
 const rgb = (color, sar = .85, ir = .58) => tone(color, sar, ir);
@@ -599,6 +599,8 @@ function planOf(lay) {
   for (const [poly] of districts) R.fill(poly, CITY);
   const townBulk = bulk(), fastTown = fast(town, townBulk);
   const navy = draft(), B = lay.base;
+  // (the ground the air-defence battery at Yulin stands on is kept clear: country-places.js SAM_YULIN, scenes-sites.js)
+  R.fill(Array.from({length: 16}, (_, i) => [SAM_YULIN[0] + 320 * Math.cos(i / 8 * Math.PI), SAM_YULIN[1] + 320 * Math.sin(i / 8 * Math.PI)]), BUSY);
   const depots = [[...add(B, [3400, -3700]), .2, 6], [5200, -1900, .3, 5]];
   for (const [x, z] of depots) R.fill([[x - 220, z - 140], [x + 220, z - 140], [x + 220, z + 140], [x - 220, z + 140]], BUSY);
   const plan = {lay, ox, oz, specs, d, lights, expressway, coastRoad: roads[2][0], outputs: [], done: false, heightAt: null};
@@ -729,6 +731,8 @@ function planOf(lay) {
     for (const [x, z, yaw] of [[...add(B, [-FAR - 300, -600]), Math.PI / 2], [...add(B, [-500, -3000]), 0]]) navy.in(x, z, yaw, () => { navy.plate(0, 0, 22, 60, P.tarmac, .05); navy.plate(0, 0, 20, 12, P.roofBlue, 5.4); navy.box(0, 0, 2.6, 4, 2.8, P.cream); for (const k of [-1, 1]) navy.box(k * 5, -6, 7, .18, .18, P.red, 1); });
   });
   // the magazines in the valley north-east of the base, the fuel depot over the ridge with its pier on Yalong Bay's western shore
+  // (the ground the air-defence battery at Yulin stands on is kept clear: country-places.js SAM_YULIN, scenes-sites.js)
+  R.fill(Array.from({length: 16}, (_, i) => [SAM_YULIN[0] + 320 * Math.cos(i / 8 * Math.PI), SAM_YULIN[1] + 320 * Math.sin(i / 8 * Math.PI)]), BUSY);
   const depots = [[...add(B, [3400, -3700]), .2, 6], [5200, -1900, .3, 5]];
   for (const [x, z] of depots) R.fill([[x - 220, z - 140], [x + 220, z - 140], [x + 220, z + 140], [x - 220, z + 140]], BUSY);
   inRef(navy, () => {
@@ -910,3 +914,5 @@ export function buildCountryScene(place, world = null) {
     dispose() { group.traverse(o => { if (o.geometry && !o.geometry.userData.shared && o.geometry !== CAR && o.geometry.type !== 'BoxGeometry') o.geometry.dispose(); if (o.material?.isShaderMaterial) o.material.dispose(); }); }};
 }
 export const _test = {planOf, layoutOf};
+// (the kit the other places are built with: scenes-sites.js)
+export {bulk, fast, houses, lightsOf, lightMesh, fleetMesh, groveMesh};

@@ -91,8 +91,8 @@ test('the place costs nothing in a picture that cannot see it, and stands in eve
   // the pictures at Yulin have it, whichever way they are taken
   for (const key of ['SORTIE', 'SUBS']) {
     const pir = world.pirs.find(p => p.key === key), view = {at: {lat: pir.lat, lon: pir.lon}, orbital: true, mode: 'EO', extent: pir.extent_m};
-    assert.deepEqual(countriesInView(world, view).map(p => p.key), ['COUNTRY_SANYA'], key);
-    assert.deepEqual(countriesInView(world, {...view, mode: 'SAR', orbital: false}).map(p => p.key), ['COUNTRY_SANYA'], key + ' by radar');
+    assert.ok(countriesInView(world, view).some(p => p.key === 'COUNTRY_SANYA'), key);
+    assert.ok(countriesInView(world, {...view, mode: 'SAR', orbital: false}).some(p => p.key === 'COUNTRY_SANYA'), key + ' by radar');
   }
   // a free look toward it from 50 km off has it; from 100 km off it does not
   const off = toGeo(place, place.box[2] + 50000, 0);
@@ -143,4 +143,37 @@ test('the place is built in slices: its ground at once, the rest a slice a frame
   assert.ok(names().includes('city') && names().includes('trees') && names().includes('farmland'));
   // (generous bounds: the machine the tests run on is shared and slow)
   assert.ok(first < 4000 && worst < 1500, `first ${first.toFixed(0)} ms, worst slice ${worst.toFixed(0)} ms`);
+});
+
+// ---------------------------------------------------------------- the air-defence and laser sites in the world
+test('the Threat panel\'s batteries and laser sites stand on land, clear of every requirement\'s frame, doing what the watch says', async () => {
+  const {threatPlaces} = await import('../src/country-places.js');
+  const {buildSiteScene} = await import('../src/scenes-sites.js');
+  const {landAt} = await import('../src/region.js');
+  const {km} = await import('../src/geo.js');
+  const places = threatPlaces(world);
+  assert.deepEqual(places.map(p => p.site.id).sort(), ['HQ9-XW', 'HQ9-YL', 'LASER-ST', 'LASER-WC', 'LASER-ZJ', 'S400-ZJ'], 'every battery and laser site the viewer shows but the one on Fiery Cross Reef');
+  for (const p of places) {
+    assert.ok(landAt(p.lat, p.lon) || p.site.id === 'HQ9-YL', p.key + ' on land');
+    assert.ok(p.moved < 6000, p.key + ' near where the panel puts it');
+    for (const pir of Object.entries(SITE).map(([key, [lat, lon, extent]]) => ({key, lat, lon, extent}))) assert.ok(km(p, pir) * 1000 > pir.extent / 2 + 250, `${p.key} clear of ${pir.key}`);
+    const scn = buildSiteScene(p, world);
+    assert.deepEqual(scn.evidence, []);
+    // driven by the watch: launchers up as the readiness says, the radar on its aircraft; the laser's beam on its pass
+    if (p.threat === 'sam') {
+      const packs = []; scn.group.traverse(o => { if (o.name === 'canister pack') packs.push(o); });
+      p.stateAt = () => ({erected: 3, tracking: {bearing: 90}}); scn.animate(5000);
+      assert.equal(packs.length, 4);
+      assert.equal(packs.filter(m => Math.abs(m.rotation.z - Math.PI / 2) < 1e-6).length, 3, 'three of four launchers erected');
+      p.stateAt = () => ({erected: 0, tracking: null}); scn.animate(5000);
+      assert.equal(packs.filter(m => Math.abs(m.rotation.z) < 1e-6).length, 4, 'none erected');
+    } else {
+      const beam = scn.group.getObjectByName('beam');
+      p.stateAt = () => ({tracking: {bearing: 120, elevation: 40}, firing: {strength: .5}}); scn.animate(100);
+      assert.ok(beam.visible);
+      p.stateAt = () => ({tracking: null, firing: null}); scn.animate(100);
+      assert.ok(!beam.visible);
+    }
+    p.stateAt = null; scn.dispose();
+  }
 });

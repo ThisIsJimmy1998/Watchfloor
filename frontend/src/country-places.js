@@ -10,6 +10,7 @@
 import {km} from './geo.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {isRadar} from './sensors.js';
+import {landAt} from './region.js';
 
 // Every metre of the place is laid out east (x) and south (z) of one point: the east pier's site, where the AMPHIB
 // requirement stands. The scenes at Yulin stand where sentry.py puts them; SITE is the same table, for a place built
@@ -52,6 +53,44 @@ export function countryPlaces(world) {
   return out;
 }
 
+// ---- The air-defence batteries and the laser sites the Threat panel lists, standing where it says they are, doing what
+// the watch says they are doing (scenes-sites.js builds them; site-viewer.js shows the same sites in its own viewer).
+// They are no requirement either. Where the panel's point is not on the region's land (its coast is a 1:10m map) the
+// site stands on the nearest ground that is, at least 400 m from any shore; the battery the panel puts at Yulin, whose
+// point falls on the naval base's own ground, stands on the ridge east of the base's bay, on ground Sanya keeps for it.
+// The battery on Fiery Cross Reef is not stood up: the island has no ground outside the two requirements' frames and
+// their own works on which a battery would fit.
+export const SAM_YULIN = [4300, -900];                 // in REF's metres (scenes-hainan.js keeps this ground clear)
+const shown = site => site.kind === 'asat_laser' || (site.kind === 'sam' && /HQ-9|S-400/.test(site.name || ''));
+const onLand = (p, r) => landAt(p.lat, p.lon) && [0, 1, 2, 3, 4, 5, 6, 7].every(k => { const q = toGeo(p, Math.sin(k * Math.PI / 4) * r, Math.cos(k * Math.PI / 4) * r); return landAt(q.lat, q.lon); });
+function standOn(site) {
+  if (site.id === 'HQ9-YL' || (Math.abs(site.lat - 18.23) < .02 && Math.abs(site.lon - 109.55) < .02)) return toGeo(REF, ...SAM_YULIN);
+  if (/Fiery Cross/.test(site.name || '')) return null;
+  const at = {lat: site.lat, lon: site.lon};
+  if (onLand(at, 400)) return at;
+  for (let r = 300; r <= 8000; r += 300) for (let k = 0; k < 24; k++) { const q = toGeo(at, Math.sin(k * Math.PI / 12) * r, -Math.cos(k * Math.PI / 12) * r); if (onLand(q, 400)) return q; }
+  return null;
+}
+const sitePlaces = new WeakMap();
+export function threatPlaces(world) {
+  if (!world) return [];
+  let out = sitePlaces.get(world);
+  if (!out) {
+    out = [];
+    for (const site of [...(world.threats || []), ...(world.asat || [])]) {
+      if (!shown(site) || site.event) continue;
+      const at = standOn(site);
+      if (!at) continue;
+      // (the ground it is dressed with: about three kilometres each way)
+      out.push({id: 'SITE-' + site.id, key: 'SITE_' + site.id, threat: site.kind === 'asat_laser' ? 'laser' : 'sam', site, name: site.name, lat: at.lat, lon: at.lon,
+        moved: Math.round(km(site, at) * 1000), extent_m: 6000, box: [-3000, -3000, 3000, 3000], variant: 'true', issued: 0, deceivable: false, stateAt: null});
+    }
+    sitePlaces.set(world, out);
+  }
+  return out;
+}
+const placesOf = world => [...countryPlaces(world), ...threatPlaces(world)];
+
 // How far a point of the Earth is from a place's ground, in metres (0 on it).
 function offGround(place, point) {
   const p = toLocal(place, point), [x0, z0, x1, z1] = place.box;
@@ -62,11 +101,13 @@ function offGround(place, point) {
 export function countriesInView(world, view) {
   if (!view?.at) return [];
   const plan = view.orbital || isRadar(view.mode);
-  return countryPlaces(world).filter(p => view.free ? offGround(p, view.free) <= 60000 || offGround(p, view.at) <= 12000
+  return placesOf(world).filter(p => view.free ? offGround(p, view.free) <= 60000 || offGround(p, view.at) <= 12000
     : offGround(p, view.at) <= (view.extent || 0) * (plan ? .75 : 2.4) + 500 && km(p, view.at) < 400);
 }
-// A view's scenes with the country it can see added.
-export function withCountries(world, view) {
+// A view's scenes with the country and the sites it can see added. `stateOf(site, t)` is what the watch says a site is
+// doing (game.js siteState with the watch's own record); without it a site keeps its standing state.
+export function withCountries(world, view, stateOf = null) {
   const near = countriesInView(world, view);
+  if (stateOf) for (const p of near) if (p.site) p.stateAt = t => stateOf(p.site, t);
   return near.length ? {...view, scenes: [...(view.scenes || []), ...near.map(pir => ({pir, ccd: false}))]} : view;
 }

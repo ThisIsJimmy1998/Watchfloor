@@ -15,7 +15,7 @@
 // collected; what a requirement in reach would be is still the rules' answer, passed through untouched.
 import {sightOf as ruledSight, turretOf, lensOf, lookFrom, FREE} from './sensor-aim.js';
 import {isSatellite, isRadar, sensorFor} from './sensors.js';
-import {targetsFor, effectsAt} from './game.js';
+import {targetsFor, effectsAt, siteState} from './game.js';
 import {km, destination, sunElevation} from './geo.js';
 import {toLocal} from './world-frame.js';
 import {LIMITS, REACH, horizonDip, groundRange, drop} from './sensor-horizon.js';
@@ -39,7 +39,7 @@ export function basesInView(world, view) {
 // that it can see (country-places.js).
 export function withBases(world, sim, t, sight) {
   if (!sight?.ok || !sight.view) return sight;
-  sight.view = withCountries(world, sight.view);
+  sight.view = withCountries(world, sight.view, (site, at) => siteState(world, sim, site, at));
   const near = basesInView(world, sight.view);
   if (!near.length) return sight;
   sight.view = {...sight.view, scenes: [...sight.view.scenes, ...near.map(pir => ({pir, ccd: false}))], blue: blueNear(world, sim, t, new Set(near.map(p => p.base)))};
