@@ -172,6 +172,16 @@ function paddies(d, x0, z0, x1, z1, {seed = 1, keep = () => true, y = .04} = {})
     z += deep;
   }
 }
+// Whether a patch of cover is kept at (x, z): everywhere within `full` metres of the middle of a square ground,
+// nowhere beyond `none`, and between the two in irregular patches some hundreds of metres across that grow fewer.
+function patchy(x, z, full, none, seed = 1) {
+  const m = Math.max(Math.abs(x), Math.abs(z));
+  if (m <= full) return true;
+  if (m >= none) return false;
+  const size = 380, i = Math.floor(x / size), j = Math.floor(z / size), fx = x / size - i, fz = z / size - j, sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz);
+  const at = (a, b) => hash(seed * 101 + a, b * 7 + 11), n = (at(i, j) * (1 - sx) + at(i + 1, j) * sx) * (1 - sz) + (at(i, j + 1) * (1 - sx) + at(i + 1, j + 1) * sx) * sz;
+  return n > .08 + .84 * (m - full) / (none - full);
+}
 // The perimeter of a field: a patrol road with a fence outside it, round an outline given in the field's frame.
 function perimeter(d, outline) { const loop = [...outline, outline[0]]; d.road(loop, 5, P.gravel, .04); d.fence(loop.map(([u, v], i) => [u, v]), 2.6); }
 // The uncrewed aircraft detachment's ground station: shelters, a satellite terminal and its aerials.
@@ -266,12 +276,16 @@ function andersen(g, F, rnd) {
 function basa(g, F, rnd) {
   const top = F.elevation, site = p => toSite(F, p);
   // the Pampanga plain: every side of this ground is country that runs on
-  land(g, rect(-3500, -3500, 3500, 3500), {h: top, color: 0x5a6745, kind: 'grass', edge: 'none', mainland: true});
-  // the lahar river from the Zambales mountains: a broad bed of grey sand across the north-west corner
-  const bed = [[-3500, -1500], [-2600, -1900], [-1700, -2500], [-800, -2750], [200, -3250], [600, -3500], [-300, -3500], [-1000, -3150], [-1900, -2950], [-2800, -2350], [-3500, -2000]];
+  // (the same rough country as the sheet that carries it on, so that the cut does not show; the fields lie on it)
+  land(g, rect(-3500, -3500, 3500, 3500), {h: top, color: 0x5a6745, kind: 'scrub', edge: 'none', mainland: true});
+  // the lahar river from the Zambales mountains: a broad bed of grey sand across the north-west corner, drawn
+  // down to a thread toward the edges of this ground, beyond which nothing carries it on
+  const bed = [[-3380, -1750], [-2600, -1900], [-1700, -2500], [-800, -2750], [-100, -3150], [140, -3390], [100, -3400], [-300, -3260], [-1000, -3150], [-1900, -2950], [-2800, -2350], [-3390, -1800]];
   land(g, bed, {h: top + .04, color: 0xb9b3a2, kind: 'sand', edge: 'none'});
-  const pave = pavements(g, F), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), s = F.side, back = F.apron.far;
   const fenceLine = [[-1560, 240], [1560, 240], [1560, -330], [900, -700], [-900, -700], [-1560, -330]];
+  // the airfield's own ground inside the fence is mown
+  land(g, fenceLine.map(site), {h: top + .03, color: 0x5f6c48, kind: 'grass', edge: 'none'});
+  const pave = pavements(g, F), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), s = F.side, back = F.apron.far;
   d.in(0, 0, turn, () => {
     d.in(0, 0, 0, () => paintField(d, F), .3);
     // ---- the flight line on the western side: the air force's shelters and hangars, and the new apron's hangar
@@ -301,7 +315,8 @@ function basa(g, F, rnd) {
   town(d, -2700, 1650, 1300, 1700, {yaw: .5, seed: 2, fill: .82, keep: free, block: 58});
   town(d, -1050, 2550, 700, 600, {yaw: -.7, seed: 3, fill: .7, keep: free, block: 60}); town(d, 2450, -1050, 600, 500, {yaw: .3, seed: 4, fill: .7, keep: free, block: 60}); town(d, 1800, 2300, 500, 500, {yaw: 1.1, seed: 6, fill: .65, keep: free, block: 60});
   town(d, -2450, -850, 500, 700, {yaw: .2, seed: 7, fill: .7, keep: free, block: 60});
-  paddies(d, -3480, -3480, 3480, 3480, {seed: 3, keep: free});
+  // (the fields thin out in patches toward the edges of this ground: a straight edge of rice would show from the air)
+  paddies(d, -3480, -3480, 3480, 3480, {seed: 3, keep: (x, z) => free(x, z) && patchy(x, z, 2300, 3440, 3)});
   d.build(g, top);
   dress(g, rnd, -3450, -3450, 3450, 3450, {trees: 330, huts: 0, y: top, keep: (x, z) => !base(x, z) && !river(x, z) && (d.taken(x, z, 26) || hash(Math.round(x / 9), Math.round(z / 9)) < .16) && !d.taken(x, z, 4)});
   return {d, lights, turn, y: top + .3, tower: [600, -300, 31]};

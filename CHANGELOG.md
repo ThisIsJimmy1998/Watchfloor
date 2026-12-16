@@ -30,6 +30,9 @@ airfields") says what of each base is from the public record and what is fill.
 - An aircraft with a radar and no camera (the RQ-4B, the RQ-180) shows no picture on the ground or below 600 m and
   says why.
 - The map draws an aircraft along its drawn path near its field.
+- The free look cuts away the ground nearer than a quarter of the camera's height above the ground where the sight
+  gives one (a camera on Andersen's plateau stands two metres above the apron and 167 m above the sea); any other
+  free look is as it was.
 
 ## Unreleased: the horizon view, second pass: the lens, the real night sky, a pitch slider, and the look from the ground up
 

@@ -590,7 +590,9 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     const g = gazeOf(frame, free, width / height), flat = touching(aim), eye = flat.point(g.eye), range = eye.distanceTo(sight3.set(aim.x, 0, aim.z));
     camera.clearViewOffset();
     camera.fov = 2 * Math.atan(g.tanY) / RAD; camera.aspect = width / height; // (from an apron the world is metres away and the horizon five kilometres; from cruise, kilometres and four hundred)
-    camera.near = Math.max(.6, free.alt * .25); camera.far = Math.min(9e5, 3e4 + 4 * Math.sqrt(2 * EARTH * Math.max(1, free.alt)));
+    // (a sight that knows its height above the ground it stands on says so: on Andersen's plateau a camera two metres
+    // above the apron is 167 m above the sea, and the ground at its feet must not be cut away)
+    camera.near = Math.max(.6, (free.agl ?? free.alt) * .25); camera.far = Math.min(9e5, 3e4 + 4 * Math.sqrt(2 * EARTH * Math.max(1, free.alt)));
     camera.position.copy(eye); camera.up.copy(flat.way(g.top)); camera.lookAt(eye.clone().add(flat.way(g.fwd)));
     camera.userData.pose = {plan: false, lean: 0}; camera.userData.at = aim;
     camera.updateMatrixWorld(); camera.updateProjectionMatrix();
