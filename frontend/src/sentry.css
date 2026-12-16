@@ -399,5 +399,4 @@
 @media (max-width:1250px){.wf-step small{display:none}.wf-dock .wf-step{min-height:40px;align-items:center}.wf-shell .wf-panel{bottom:189px}.wf-shell .wf-live-feed{max-width:calc(100% - 600px)}}
 @media (max-width:700px),(max-height:650px){.wf-dock .wf-step{flex:auto;justify-content:center;padding:0 6px;gap:0 6px}.wf-step-name{display:none}.wf-step-short{display:block}.wf-step>i{width:18px;height:18px;font-size:10px}}
 @media (max-width:420px){.wf-step>i{border:0;width:auto;height:auto;background:none!important;color:var(--cyan)!important}.wf-dock .wf-step{padding:0 4px;gap:0 4px}}
-@media (max-width:760px){.wf-topnav button i{display:none}}
-.wf-topnav button i{font-style:normal}
+@media (max-width:760px){.wf-topnav button span{display:none}}

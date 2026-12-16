@@ -138,7 +138,7 @@ function build() {
   const audio = button('Toggle ambient audio', 'SOUND OFF', async () => {
     try { await S.sound.enable(!S.audioOn); S.audioOn = !S.audioOn; audio.textContent = S.audioOn ? 'SOUND ON' : 'SOUND OFF'; } catch { toast('Audio is unavailable in this browser.', true); }
   });
-  nav.append(button('Mission brief', 'MISSION BRIEF', () => showBriefing()), button('Save and load the watch (Ctrl+S saves)', 'SAVE<i> / LOAD</i>', showSaves), button('Outbrief and score', 'OUTBRIEF', showOutbrief),
+  nav.append(button('Mission brief', 'MISSION BRIEF', () => showBriefing()), button('Save and load the watch (Ctrl+S saves)', 'SAVE<span>&nbsp;/ LOAD</span>', showSaves), button('Outbrief and score', 'OUTBRIEF', showOutbrief),
     button('Data and sources', 'DATA & SOURCES', showSources), audio);
 
   const space = S.space = el('div', 'wf-space'); shell.append(space);
@@ -956,6 +956,7 @@ function quickSave() {
   const {save, kept} = saveWatch(), open = S.camera || S.exploit ? undefined : ['Saves', showSaves];
   if (kept) toast(`Saved · ${save.name}`, false, open);
   else toast('Saved for this visit only: this browser would not keep it. Export it from SAVE / LOAD to keep it.', true, open);
+  if (S.modal?.contains(S.savesDialog)) S.savesView.refresh();          // the list is on screen: the new save joins it
 }
 function saveKey(e) {
   if (!S || e.key.toLowerCase() !== 's' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
@@ -966,7 +967,8 @@ function showSaves() {
   if (S.camera || S.exploit || S.briefing) return;
   checkpoint(); hidePanel(); S.toast.classList.add('hidden');
   const dialog = openModal('Save and load', dtg(S.highWater) + ' · THE WATCH IS ALSO KEPT AUTOMATICALLY', 'wf-saves');
-  mountSaves(dialog, {world: world(), store: saveStore, current: () => watchNow({id: 'autosave', name: 'Autosave'}), canStart: !!S.api.local && !S.api.fixed,
+  S.savesDialog = dialog;
+  S.savesView = mountSaves(dialog, {world: world(), store: saveStore, current: () => watchNow({id: 'autosave', name: 'Autosave'}), canStart: !!S.api.local && !S.api.fixed,
     save: saveWatch, load: loadSave, start: startAndLoad});
 }
 // The watch being left is kept, once, as the save a load replaced: an undo for a load made by mistake.
