@@ -451,10 +451,10 @@ const countryBody = /* glsl */`
     // (where, and how high, is the region's rule: the same heights the horizon view marches and shades)
     vec2 ruv = (wp - wfRegBox.xy) / wfRegBox.zw;
     vec4 reg = texture2D(wfRegion, ruv);
-    float hReg = reg.r * reg.r * 4200., upland = smoothstep(100., 800., hReg);
+    // (its foot ragged: the rule's heights are smooth at a kilometre, and a range does not end along a ruled line)
+    float hReg = reg.r * reg.r * 4200., upland = smoothstep(100., 800., hReg * (.7 + .6 * district.r) + 160. * (wfGrain(gp / 7000. + wfHillShift[3] * 3.3).b - .5));
     float rise = wild * upland * (.5 + .5 * smoothstep(.3, .56, hgt + .12 * upland));
-    vec2 broad = vec2(texture2D(wfRegion, ruv + vec2(1800. / wfRegBox.z, 0.)).r, texture2D(wfRegion, ruv + vec2(0., 1800. / wfRegBox.w)).r);
-    wfRelief = rise * hs + wild * 1.3 * (broad * broad - reg.r * reg.r) * 4200. / 1800.;
+    wfRelief = rise * hs * (1. + .5 * smoothstep(600., 2200., hReg));
     col *= mix(1.06, .8, rise * smoothstep(.4, .7, hgt));                        // the high ground is the darkest forest; the slopes below it are lighter
     // The plain and the valley floors: plots of crop, stubble and orchard, their hedges, and here and there the pale roofs of a village.
     float plain = wild * (1. - smoothstep(.04, .3, rise)) * smoothstep(30., 240., inland + 120. * (n4.r - .5)) * smoothstep(.04, .55, reg.b);

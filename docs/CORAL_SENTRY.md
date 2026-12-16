@@ -1127,3 +1127,20 @@ puts the sea, the far land, the sky, the world's frame and the air together and 
   only as far as themselves; the world's frame is exposed as the ground picture is, so a floodlit apron at night is
   a dark field with pools of light; from low down the country has fields, tree lines, woods, roads and villages.
 - Everything shown is a pure function of the view, the watch's time and the picture's size.
+
+## The region (everything outside the hand-built scenes)
+
+`region.js` is the one rule for what is where: `regionAt(lat, lon)` (land, height, urban, core, worked, ponds,
+mangrove, kind), `heightAt`, `landAt`, the coast as rings (`landRings`, `lakeRings`, `rivers`) and tables of summits,
+cities, cores, airfields, roads and bridges. Data comes from `region-data.js` (built by `scripts/build_region.py`);
+the tables are from knowledge and say so. `region-maps.js` lays the rule on a frame's map as one RGBA texture
+(height, built-up, worked, ponds; 512 cells over the horizon view's 1,408 km square), which both the horizon view
+(`sensor-horizon.js`: `groundAt`, the relief march, the fabric of towns, lamps, ponds, runways) and the world's sheet
+(`worldLand` in `target-ground.js`, fed by `world-ground.js`) read, so the two agree.
+
+- The relief is shading and a marched skyline over a sheet at sea level, not a displaced mesh. A scene keeps its own
+  ground at its own height; its ground should be within tens of metres of `heightAt`; the pictures' fine relief is
+  drawn only above 120 m.
+- The coast of the pictures is the region's (1:10m). The coast of the rules is `geo.js`'s (1:50m) and is not touched.
+- Nothing in the region is evidence or a requirement, and no rule reads it.
+
