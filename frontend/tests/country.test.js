@@ -27,7 +27,7 @@ const SITE = {AMPHIB: [18.221, 109.563, 2400], SORTIE: [18.196, 109.558, 4200], 
 const withKeys = keys => ({...world, pirs: [...world.pirs.filter(p => !SITE[p.key]), ...keys.map((key, i) => ({...world.pirs.find(p => p.key === 'SUBS'), id: 'Y-' + i, key, lat: SITE[key][0], lon: SITE[key][1], extent_m: SITE[key][2]}))]});
 const EXERCISES = {'SORTIE+SUBS': world, 'AMPHIB+SUBS': withKeys(['AMPHIB', 'SUBS']), AMPHIB: withKeys(['AMPHIB']), SUBS: withKeys(['SUBS'])};
 const built = new Map();
-const country = name => { if (!built.has(name)) { const w = EXERCISES[name]; built.set(name, buildCountryScene(countryPlaces(w)[0], w)); } return built.get(name); };
+const country = name => { if (!built.has(name)) { const w = EXERCISES[name], scn = buildCountryScene(countryPlaces(w)[0], w); scn.finish(); built.set(name, scn); } return built.get(name); };
 const triangles = g => { let n = 0; g.traverse(o => { if (o.isMesh) n += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; }); return n; };
 
 test('the place copies each Yulin scene\'s ground exactly where that scene lays it, and leaves it to the scene', () => {
@@ -68,7 +68,8 @@ test('the place is no requirement: no evidence, no hulls, nothing standing in an
 });
 
 test('the place is a pure function of the exercise', () => {
-  const w = EXERCISES['AMPHIB+SUBS'], a = buildCountryScene(countryPlaces(w)[0], w), b = country('AMPHIB+SUBS');
+  const w = EXERCISES['AMPHIB+SUBS'], b = country('AMPHIB+SUBS'), a = buildCountryScene(countryPlaces(w)[0], w);
+  assert.ok(!a.pending, 'a second scene of the same place gets all of it at once');
   const arrays = s => { const out = []; s.group.traverse(o => { if (o.isMesh || o.isPoints) out.push(o.name + ':' + o.geometry.attributes.position.count + ':' + o.geometry.attributes.position.array.slice(0, 600).join()); }); return out; };
   assert.deepEqual(arrays(a), arrays(b));
   a.dispose();
@@ -127,4 +128,19 @@ test('with no requirement at the base the place lays the base and still lays all
   assert.ok(mainlandOf(alone.group.userData.ground));
   const base = alone.group.getObjectByName('Yulin Naval Base');
   assert.ok(base.userData.ground.lands.some(l => l.mainland), 'the base on ground of its own');
+});
+
+test('the place is built in slices: its ground at once, the rest a slice a frame, the same slices in the same order', () => {
+  const w = withKeys(['SORTIE']), place = countryPlaces(w)[0];
+  const t0 = performance.now(), scn = buildCountryScene(place, w), first = performance.now() - t0;
+  const names = () => { const out = []; scn.group.traverse(o => { if (o.isMesh) out.push(o.name); }); return out; };
+  assert.ok(scn.pending, 'something is left to add');
+  assert.ok(names().filter(n => n === 'land').length > 10, 'the ground is laid at once');
+  assert.ok(!names().includes('city') && !names().includes('trees'));
+  let frames = 0, worst = 0;
+  while (scn.pending && frames < 100) { const t = performance.now(); scn.animate(frames++); worst = Math.max(worst, performance.now() - t); }
+  assert.ok(!scn.pending && frames < 40, `${frames} frames`);
+  assert.ok(names().includes('city') && names().includes('trees') && names().includes('farmland'));
+  // (generous bounds: the machine the tests run on is shared and slow)
+  assert.ok(first < 4000 && worst < 1500, `first ${first.toFixed(0)} ms, worst slice ${worst.toFixed(0)} ms`);
 });

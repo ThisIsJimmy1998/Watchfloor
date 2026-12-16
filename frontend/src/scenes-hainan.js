@@ -37,7 +37,15 @@ const RAD = Math.PI / 180, FOREST = 0x5f6c4c, LAP = 40, YULIN = new Set(['AMPHIB
 const rgb = (color, sar = .85, ir = .58) => tone(color, sar, ir);
 const WATER = rgb(0x3d5e63, .05, .42), SAND = rgb(0xd9ccaa, .3, .54), MANGROVE = rgb(0x34452c, .55, .5), PAD = rgb(0x7f8a6a, .3, .52), DIRT = rgb(0xa48a66, .35, .55);
 const POOL = rgb(0x45a9c4, .04, .42), PITCH = rgb(0x5f8a45, .3, .5), WHITE = 0xe9eae4;
-const QUARRY = rgb(0xc4b292, .45, .58), TURF = rgb(0x56633f, .35, .5), TILE = rgb(0x8c5a4a, .6, .64), SHEET = rgb(0x6f8597, .92, .7);
+// A field's tone taken a share `k` of the way to the region's plots (the mean of its country as the pictures draw it
+// south of the place's northern edge: about 0x707856, and lighter fields within it).
+const REGION_PLOTS = [new THREE.Color(0x7e8458), new THREE.Color(0x8c8a5e), new THREE.Color(0x6a7650)], tinted = new Map();
+function paler(t, k) {
+  const q = Math.round(k * 8) / 8, key = t.color + '/' + q;
+  if (!tinted.has(key)) { const c = new THREE.Color(t.color).lerp(REGION_PLOTS[(t.color >> 3) % 3], q); tinted.set(key, rgb(c.getHex(), t.sar, t.ir)); }
+  return tinted.get(key);
+}
+const GARDEN = rgb(0x3c522f, .4, .5), PATH = rgb(0xb9b09a, .3, .55), QUARRY = rgb(0xc4b292, .45, .58), TURF = rgb(0x56633f, .35, .5), TILE = rgb(0x8c5a4a, .6, .64), SHEET = rgb(0x6f8597, .92, .7);
 const ROOFS = [P.roofFlat, P.roofFlat, P.roofGrey, SHEET, TILE, P.roofFlat, rgb(0xd3d0c6, .5, .6), rgb(0xb9b6ad, .5, .62), P.roofFlat];
 // A place on the Earth in REF's metres: the points the text above calls knowledge are given this way.
 const G = (lat, lon) => { const l = toLocal(REF, {lat, lon}); return [l.x, l.z]; };
@@ -215,10 +223,17 @@ function blocks(d, cx, cz, across, deep, {yaw = 0, seed = 1, keep, tower = .3, f
         for (let k = 0; k < n; k++) {
           const tx = x0 + bx * (k + .5) / n, tz = z0 + bz * (.42 + .12 * hash(seed + k, j)), [px, pz] = d.where(tx, tz);
           if (!keep(px, pz) || d.taken(px, pz, 4)) continue;
-          d.claim(tx, tz, 30, 20, 3); d.box(tx, tz, 30, 16, tall, wall); d.box(tx, tz, 14, 22, tall - 1.2, wall);
-          for (const f of [.3, .62, .9]) d.box(tx, tz, 30.3, 16.3, 1.2, P.glass, tall * f - 2);
-          d.box(tx, tz, 8, 6, 4, wall, tall); d.plate(tx, tz, 29.4, 15.4, P.roofFlat, tall + .03);
-          if (lights) for (let q = 0; q < 5; q++) lights.lamp(px + (hash(seed + k, q) - .5) * 26, pz + (q % 2 ? 9 : -9), q % 3 ? 'warm' : 'cool', .9, tall * hash(seed + q, k + 3));
+          // no two towers of a compound quite alike: their heights spread about the compound's, now and then one far
+          // taller; a plan that is a cross, a slab or a point; a crown that steps back, carries a frame or a pitched cap
+          const r = q => hash(seed * 31 + k * 7 + i * 3, j * 11 + q), landmark = r(1) < .05, ht = Math.min(170, tall * (landmark ? 1.5 + .4 * r(2) : .62 + .55 * r(2))), plan = Math.floor(r(3) * 3), crown = Math.floor(r(4) * 4);
+          const [L, W] = plan === 0 ? [30, 16] : plan === 1 ? [42, 13] : [22, 22], skin = r(5) < .2 ? rgb(0x9fb2bd, .85, .5) : wall;
+          d.claim(tx, tz, L, Math.max(W, 20), 3); d.box(tx, tz, L, W, ht, skin); if (plan === 0) d.box(tx, tz, 14, 22, ht - 1.2, skin);
+          for (const f of [.3, .62, .9]) d.box(tx, tz, L + .3, W + .3, 1.2, P.glass, ht * f - 2);
+          if (crown === 0) { d.box(tx, tz, L * .7, W * .7, 6, skin, ht); d.plate(tx, tz, L * .68, W * .68, P.roofFlat, ht + 6.03); }
+          else if (crown === 1) { for (const sx of [-1, 1]) d.box(tx + sx * L * .4, tz, .8, W * .9, 9, P.galv, ht); d.box(tx, tz, L * .85, .8, .8, P.galv, ht + 8.4); d.plate(tx, tz, L - .6, W - .6, P.roofFlat, ht + .03); }
+          else if (crown === 2) d.taper(tx, tz, L + .6, W + .6, 5, r(6) > .5 ? TILE : SHEET, ht, 0, .7, 0);
+          else { d.box(tx, tz, 8, 6, 4, skin, ht); d.plate(tx, tz, L - .6, W - .6, P.roofFlat, ht + .03); }
+          if (lights) for (let q = 0; q < 5; q++) lights.lamp(px + (hash(seed + k, q) - .5) * L * .85, pz + (q % 2 ? W / 2 + 1 : -W / 2 - 1), q % 3 ? 'warm' : 'cool', .9, ht * hash(seed + q, k + 3));
         }
         d.plate(x0 + bx / 2, z0 + bz / 2, bx - 16, bz - 16, P.lawn, .04);
       } else {
@@ -266,20 +281,25 @@ function zone(d, poly, {yaw = 0, block = 120, seed = 1, keep, mix = [.3, .4, .2,
 // compound of low villas; either with its lawns, pools, paths and palms down to the sand, and umbrellas on the beach.
 function resort(d, x, z, yaw, {seed = 1, floors = 8, wings = 3, lights, villas = false, width = 260} = {}) {
   d.in(x, z, yaw, () => {
-    const tall = floors * 3.3 + 1, h = n => hash(seed * 311, n), wall = [rgb(0xefe9dc, .7, .55), rgb(0xe6dccb, .7, .55), rgb(0xf3f1ea, .7, .55), rgb(0xd9c6a8, .7, .55)][Math.floor(h(1) * 4)];
+    const tall = floors * 3.3 + 1, h = n => hash(seed * 311, n), wall = [rgb(0xefe9dc, .7, .55), rgb(0xe3cfa8, .7, .55), rgb(0xf3f1ea, .7, .55), rgb(0xcfa98a, .7, .55), rgb(0xd9c6a8, .7, .55), rgb(0xc9d2cf, .7, .55)][Math.floor(h(1) * 6)];
+    const band = rgb(new THREE.Color(wall.color).multiplyScalar(.8).getHex(), .75, .55);
     const roof = [TILE, rgb(0x7a5a46, .6, .62), P.roofFlat, rgb(0x4f6a58, .6, .64)][Math.floor(h(2) * 4)];
-    d.plate(0, 10, width, 150, P.lawn, .05); d.claim(0, 0, width, 60, 0);
+    d.plate(0, 10, width, 150, GARDEN, .05); d.claim(0, 0, width, 60, 0);
     if (!villas) {
       for (let k = 0; k < wings; k++) {
         const a = (k - (wings - 1) / 2) * .26, wx = (k - (wings - 1) / 2) * 84, wz = Math.abs(k - (wings - 1) / 2) * 22 - 20;
-        d.in(wx, wz, -a, () => { d.box(0, 0, 86, 17, tall, wall); d.box(0, 8.6, 84, .3, tall * .72, P.glass, tall * .12); for (let b = -3; b <= 3; b++) d.box(b * 12, 9, .5, 2, tall - 2, wall, 1);
-          d.taper(0, 0, 87, 18, 2.8, roof, tall, 0, .92, 0); });
+        // each wing a little different in height and length; balconies in bands along the sea face; the plant on the roof
+        const wt = tall * (.8 + .35 * hash(seed, k + 40)), wl = 70 + 30 * hash(seed, k + 50);
+        d.in(wx, wz, -a, () => { d.box(0, 0, wl, 17, wt, wall); d.box(0, 8.6, wl - 2, .3, wt * .72, P.glass, wt * .12); for (let b = -3; b <= 3; b++) d.box(b * wl / 7, 9, .5, 2, wt - 2, wall, 1);
+          for (let f = 3.3; f < wt - 3; f += 3.3) d.box(0, 9.6, wl - 4, 2.2, .25, band, f);
+          if (hash(seed, k + 60) < .5) d.taper(0, 0, wl + 1, 18, 2.8, roof, wt, 0, .92, 0); else { d.plate(0, 0, wl - 1, 16, P.roofFlat, wt + .03); d.box(wl * .2, -2, 10, 6, 3, P.galv, wt); } });
         d.claim(wx, wz, 92, 22, 3);
       }
+      if (floors >= 7) for (const sx of [-1, 1]) d.in(sx * width * .3, -40, sx * .5, () => { d.box(0, 0, 60, 15, tall * .7, wall); for (let f = 3.3; f < tall * .7 - 3; f += 3.3) d.box(0, 8, 58, 2, .25, band, f); d.plate(0, 0, 59, 14, P.roofFlat, tall * .7 + .03); });
       d.box(0, -58, 50, 26, 10, wall); d.taper(0, -58, 52, 28, 4, roof, 10, 0, .7, 0); d.plate(0, -92, 80, 30, P.tarmac, .05); d.carPark(0, -94, 12, 1, {seed, fill: .5});
     } else {
       // villas among the gardens, each with its plunge pool
-      for (let i = 0; i < 22; i++) { const vx = -width / 2 + 16 + (width - 32) * h(10 + i), vz = -50 + 90 * h(40 + i); if (d.taken(...d.where(vx, vz), 4)) continue;
+      for (let i = 0; i < 40; i++) { const vx = -width / 2 + 16 + (width - 32) * hash(seed * 7 + i, 3), vz = -60 + 110 * hash(seed * 7 + i, 4); if (d.taken(...d.where(vx, vz), 4)) continue;
         d.box(vx, vz, 13, 10, 3.8, wall); d.taper(vx, vz, 14, 11, 2.6, roof, 3.8, 0, .4, 0); d.plate(vx, vz + 9, 6, 4, POOL, .07); d.claim(vx, vz, 15, 18, 2); }
       d.box(0, -70, 44, 20, 7, wall); d.taper(0, -70, 46, 22, 4, roof, 7, 0, .6, 0);
     }
@@ -287,7 +307,6 @@ function resort(d, x, z, yaw, {seed = 1, floors = 8, wings = 3, lights, villas =
     const pw = 40 + 30 * h(3);
     for (let k = 0; k < 4; k++) d.plate(-30 + 40 * h(5) + (k - 1.5) * pw * .3, 40 + 6 * Math.sin(k * 1.7 + seed), pw * .32, 14 + 8 * hash(seed, k), POOL, .07);
     d.plate(40 * h(4) - 50, 56, 22, 12, POOL, .07); d.plate(0, 42, pw + 20, 34, P.kerb, .06);
-    for (let k = -2; k <= 2; k++) d.run(k * width / 5, -10, k * width / 6, 75, 2.4, 0, P.kerb, .065);
     d.box(width * .3 * (h(6) - .5) * 2, 80, 10, 8, 3.2, P.timber); d.taper(width * .3 * (h(6) - .5) * 2, 80, 12, 10, 1.6, rgb(0xb8a77a, .3, .5), 3.2, 0, .1, .1);
     for (let i = 0; i < 26; i++) { const ux = -width / 2 + 10 + (width - 20) * i / 25 + (h(40 + i) - .5) * 3, uz = 98 + 7 * h(60 + i); d.pole(ux, uz, .06, 2.4, P.white); d.cone(ux, uz, 1.6, .6, hash(seed, i) > .5 ? P.white : rgb(0x2f6d8c, .3, .5), 2.2); }
     if (lights) { for (let k = 0; k < (villas ? 10 : wings * 6); k++) { const [lx, lz] = d.where(-width * .4 + width * .8 * hash(seed, k + 70), villas ? -40 + 80 * hash(seed, k + 90) : -12); lights.lamp(lx, lz, 'warm', .8, villas ? 3 : 3 + (k * 7) % tall); }
@@ -320,10 +339,17 @@ function hilltop(d, x, z, seed, {domes = 1, mast = true} = {}) {
     d.box(-8, 14, 18, 8, 3.5, P.cream); d.plate(-8, 14, 18.4, 8.4, P.roofFlat, 3.52); d.box(4, 16, 6, 4, 2.6, P.cream); });
 }
 // A coastal defence position: two or three launch or gun positions in revetments, a command bunker, a road in.
+// A coastal defence position: three anti-ship launcher trucks in earth revetments facing the sea (+z), a radar on its
+// mast, the command bunker, the track in. Each launcher is an 8x8 carrying a pack of two canisters, laid flat.
 function battery(d, x, z, yaw, seed) {
-  d.in(x, z, yaw, () => { d.plate(0, 0, 120, 70, rgb(0x7d7a60, .4, .52), .05);
-    for (let i = 0; i < 3; i++) { const px = -40 + i * 40; d.berm(px - 12, 14, px + 12, 14, {base: 7, h: 2.8, seed: seed + i, paintOf: rgb(0x6e7350, .45, .5)}); d.berm(px - 14, 0, px - 14, 14, {base: 6, h: 2.6, seed: seed + i + 9, paintOf: rgb(0x6e7350, .45, .5)}); d.plate(px, 4, 16, 16, P.concrete, .06); }
-    d.taper(0, -24, 22, 14, 3.5, rgb(0x6e7350, .45, .5), 0, 0, .5, .4); d.box(0, -16.5, 5, .6, 2.4, P.door); d.claim(0, 0, 124, 74); });
+  const earth = rgb(0x6e6a50, .45, .5), truck = rgb(0x56603f, .9, .6);
+  d.in(x, z, yaw, () => { d.plate(0, -6, 130, 64, rgb(0x857c5c, .4, .53), .05); d.road([[0, -38], [0, -120]], 5, P.gravel);
+    for (let i = 0; i < 3; i++) { const px = -42 + i * 42;
+      d.berm(px - 10, 16, px + 10, 16, {base: 7, h: 3, seed: seed + i, paintOf: earth}); d.berm(px - 11, -4, px - 11, 12, {base: 6, h: 2.8, seed: seed + i + 9, paintOf: earth}); d.berm(px + 11, -4, px + 11, 12, {base: 6, h: 2.8, seed: seed + i + 19, paintOf: earth});
+      d.in(px, 2, Math.PI / 2, () => { d.box(0, 0, 12, 2.9, 1.4, truck, .9); d.box(4.6, 0, 2.2, 2.8, 1.6, truck, 2.3); d.box(-1.5, 0, 8.4, 2.6, 1.9, truck, 2.3); d.box(-1.5, 0, 8.4, 2.7, .1, P.dark, 3.3);
+        for (const k of [-4.5, -1.5, 1.5, 4.5]) for (const sd of [-1.2, 1.2]) d.cyl(k, sd, .55, .5, P.rubber, .3); }); }
+    d.pole(48, -22, .3, 14, P.galv); d.box(48, -22, 5, .4, 2.2, P.white, 14); d.in(48, -30, 0, () => d.box(0, 0, 8, 2.5, 2.8, truck, .4));
+    d.taper(-20, -28, 22, 14, 3.5, earth, 0, 0, .5, .4); d.box(-20, -20.6, 5, .6, 2.4, P.door); d.claim(0, 0, 134, 80); });
 }
 // An earth-covered magazine group in its valley, behind its own double fence.
 function magazines(d, x, z, yaw, cols, seed) {
@@ -360,13 +386,13 @@ function lightsOf() {
   const row = (points, pitch, kind = 'street', size = .8, y = 9) => { for (let k = 1; k < points.length; k++) { const [ax, az] = points[k - 1], [bx, bz] = points[k], n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / pitch)); for (let i = 0; i < n; i++) lamp(ax + (bx - ax) * i / n, az + (bz - az) * i / n, kind, size, y); } };
   return {lamps, pools, lamp, row, pool: (x, z, r) => pools.push([x, z, r])};
 }
-function lightMesh(lights) {
+function lightMesh(lights, night = {value: 0}) {
   const n = lights.lamps.length / 7, at = new Float32Array(n * 3), color = new Float32Array(n * 3), size = new Float32Array(n);
   for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) { at[i * 3 + k] = lights.lamps[i * 7 + k]; color[i * 3 + k] = lights.lamps[i * 7 + 3 + k]; } size[i] = lights.lamps[i * 7 + 6]; }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(at, 3)); g.setAttribute('color', new THREE.BufferAttribute(color, 3)); g.setAttribute('size', new THREE.BufferAttribute(size, 1));
   g.computeBoundingSphere();
-  const night = {value: 0}, uniforms = {uNight: night, wfSensor: look.sensor};
+  const uniforms = {uNight: night, wfSensor: look.sensor};
   const points = new THREE.Points(g, new THREE.ShaderMaterial({uniforms, vertexShader: lampVertex, fragmentShader: lampFragment, transparent: true, depthWrite: false}));
   points.name = 'country lights'; points.renderOrder = 6;
   const pa = [], ps = [];
@@ -382,7 +408,7 @@ function lightMesh(lights) {
     mesh.onAfterRender = (renderer, scene, camera, geometry) => { geometry.setDrawRange(0, Infinity); };
   }
   const group = new THREE.Group(); group.add(points, pool); group.name = 'lighting'; group.position.y = 3.02;
-  return {group, night};
+  return group;
 }
 
 // Copies of vessels' shared models as one mesh (as rampMesh does for aircraft): `list` is [{geometry, x, z, heading}].
@@ -442,24 +468,25 @@ let CAR = null;
 function carGeometry() { if (!CAR) { const k = kit(), body = tone(0xd8d8d2, .85, .62); k.box(0, 0, 4.6, 1.8, .8, body, .3); k.box(-.3, 0, 2.4, 1.6, .6, tone(0x2d3f4b, .5, .5), 1.1); CAR = k.geometry(); } return CAR; }
 
 // ------------------------------------------------------------------------------------------------- the place
-// `place` is its entry in country-places.js countryPlaces(); `world` the exercise (which of the scenes at Yulin stand,
-// and the sun's hour for the lamps).
-export function buildCountryScene(place, world = null) {
-  const group = new THREE.Group(), rnd = random('country/SANYA');
-  group.name = place.key;
-  const lay = layoutOf(world), [ox, oz] = lay.origin, here = ([x, z]) => [x - ox, z - oz], back = (x, z) => [x + ox, z + oz];
-  const R = raster(), coast = coastOf(lay);
-  // With no requirement at the base in the exercise the place lays the base itself (below). It is finished first, on its
-  // own: finishing ground takes every record noted so far, so it must come before the place notes any of its own.
-  if (!lay.main) {
-    const base = new THREE.Group(); base.name = 'Yulin Naval Base'; base.position.set(lay.base[0] - ox, 0, lay.base[1] - oz); group.add(base);
-    eastBase(base, random('country/SANYA/base'), 0, {trees: 120}); finishGround(base, 2400);
-  }
-  // (no sea of its own, and so no chart: the world's sea reads the place's coast from its mainland (world-ground.js) and
-  // the scenes at Yulin keep their own charts of their own water, as they would without the place)
-  // The mainland, with the ground of the scenes at Yulin cut out of it. Within their ground the place's chart of the
-  // water is not the one the sea reads: a scene's own point is always nearer a picture of its ground than the place's
-  // is, so the sea there reads the scene's chart first and the place's beyond it.
+// The place is built in two parts so that it never holds up a picture for long. Its ground (the coast, the hills, the
+// beaches, the city's paved ground, the roads and the river) is laid when the scene is built, in a fraction of a
+// second; that is what a picture from far off resolves. Everything that stands on it (the city's blocks, the towns,
+// the hotels, the port, the airport, the naval town, the fields, the trees, the boats, the hilltop sites) is added a
+// slice at a time, one slice each time the scene is drawn, largest first: the city in the first frames after Hainan
+// comes into view, the trees last. A slice is a fixed amount of work, not a span of time, so the same frames always
+// show the same things. What is added is built once for the exercise and shared by every sensor view that draws the
+// place (the console's, the exploitation desk's, the pictures'), so a second view gets all of it at once.
+// `countryBuild.sync` builds everything at once (tests and tools that want the finished place in one picture).
+export const countryBuild = {sync: false};
+const plans = new Map();
+// What the place is, for one layout of the scenes at Yulin: the raster, the coast, the ground to lay, the roads, and
+// the work that adds the rest, with what it has added so far.
+function planOf(lay) {
+  if (plans.has(lay.key)) return plans.get(lay.key);
+  const [ox, oz] = lay.origin, here = ([x, z]) => [x - ox, z - oz], back = (x, z) => [x + ox, z + oz];
+  const R = raster(), coast = coastOf(lay), rnd = random('country/SANYA'), specs = [], group = null;
+  // (the ground is noted here and laid by each scene that draws the place: see buildCountryScene)
+  const land = (g, points, options) => { specs.push([points, options]); };
   land(group, coast.visible.map(here), {h: 3.02, color: FOREST, kind: 'scrub', edge: 'beach', mainland: true});
   R.fill(coast.visible, ON);
   for (const [a, b, c, e] of coast.allBoxes) { R.fill([[a - 30, b - 30], [c + 30, b - 30], [c + 30, e + 30], [a - 30, e + 30]], SCENE); R.fill([[a - 700, b - 700], [c + 700, b - 700], [c + 700, e + 700], [a - 700, e + 700]], FRINGE); }
@@ -487,7 +514,7 @@ export function buildCountryScene(place, world = null) {
   const hill = (x, z, rx, rz, relief, turn = 0) => {
     const pts = rounded(blob(0, 0, rx, rz, rnd, 22, .28), 3).map(([u, v]) => [x + u * Math.cos(turn) - v * Math.sin(turn), z + u * Math.sin(turn) + v * Math.cos(turn)]);
     if (!pts.every(([px, pz]) => (R.at(px, pz) & ON) && !(R.at(px, pz) & (SCENE | HILL)))) return;
-    land(group, pts.map(here), {h: 3.02, color: 0x56653f, kind: 'scrub', edge: 'none', relief, spacing: 55}); R.fill(pts, HILL); hills.push(pts);
+    land(group, pts.map(here), {h: 3.02, color: 0x56653f, kind: 'scrub', edge: 'none', relief, spacing: 55}); R.fill(pts, HILL); hills.push({pts, x, z, rx, rz, relief});
   };
   // (knowledge: Luhuitou's hill, the ridges either side of the base's bay, Yalong Bay's backing hills and those north of
   // the submarine base, the hills between the city and the expressway and beyond it. Their shapes and heights are fill.)
@@ -495,7 +522,8 @@ export function buildCountryScene(place, world = null) {
   hill(...add(lay.base, [300, -5300]), 2000, 1000, 330); hill(4050, -800, 820, 2150, 360, .1); hill(4750, 2250, 430, 600, 170, .5);
   hill(8800, -4700, 2900, 1650, 450, .05); hill(13700, -3500, 2100, 1500, 420); hill(16100, -8300, 1300, 2500, 380, .15); hill(11800, 5000, 330, 300, 110);
   hill(-4350, -3400, 620, 1350, 280, .15); hill(-5600, -7700, 1700, 1000, 320); hill(-1400, -7400, 1650, 1250, 470); hill(5400, -7600, 1700, 1150, 430, -.2);
-  hill(-9000, -12900, 2900, 1050, 380); hill(-2000, -12900, 3300, 1050, 520); hill(6000, -12600, 3300, 1300, 590); hill(13000, -12400, 2800, 1500, 520, .2); hill(-14500, -12700, 2400, 1000, 300);
+  // (none along the northern edge: the ground there runs on into the region's, and its heights are the region's skyline)
+  hill(-8600, -11600, 1500, 700, 260, .3); hill(4200, -11200, 1300, 600, 300, -.4); hill(12400, -11000, 1100, 800, 280, .2);
 
   // ---- the roads. The expressway round the north of the city (two carriageways), the railway, the coast roads, the
   // city's avenues, the roads over to Yalong Bay and on to the submarine base and Haitang Bay. Alignments are fill.
@@ -569,8 +597,19 @@ export function buildCountryScene(place, world = null) {
   // the city's own ground: worn, paved and built over, under the districts
   for (const [poly] of districts) land(group, poly.map(here), {h: 3.04, color: 0x8b887d, kind: 'concrete', edge: 'none'});
   for (const [poly] of districts) R.fill(poly, CITY);
-  const cityBulk = bulk(), townBulk = bulk(), fastCity = fast(city, cityBulk), fastTown = fast(town, townBulk);
-  inRef(city, () => { for (const [poly, yaw, block, mix, seed] of districts) zone(fastCity, poly, {yaw, block, seed, keep: urban, mix, lights: lamps}); });
+  const townBulk = bulk(), fastTown = fast(town, townBulk);
+  const navy = draft(), B = lay.base;
+  const depots = [[...add(B, [3400, -3700]), .2, 6], [5200, -1900, .3, 5]];
+  for (const [x, z] of depots) R.fill([[x - 220, z - 140], [x + 220, z - 140], [x + 220, z + 140], [x - 220, z + 140]], BUSY);
+  const plan = {lay, ox, oz, specs, d, lights, expressway, coastRoad: roads[2][0], outputs: [], done: false, heightAt: null};
+  // what a stage adds: a works draft or a mesh, built once and shared by every scene that draws the place
+  const emit = o => { o.traverse(m => { if (m.geometry) m.geometry.userData.shared = true; }); plan.outputs.push(o); };
+  plan.work = (function* () {
+    // the city, district by district
+    // (each district shows as soon as it is laid: the paved ground under it is never long bare)
+    for (const [poly, yaw, block, mix, seed] of districts) { const B = bulk(1 << 18); inRef(city, () => zone(fast(city, B), poly, {yaw, block, seed, keep: urban, mix, lights: lamps})); const m = B.mesh('city'); m.position.y = 3.02; emit(m); yield; }
+    emit(city.build(null, 3.02));
+    yield;
   inRef(town, () => {
     // Phoenix town by the airport, villages along the valleys, Jiyang, the villages east of the bays
     houses(fastTown, -13300, -9800, 1800, 1000, {yaw: .25, seed: 51, keep: urban, fill: .7, lights: lamps}); houses(fastTown, -11200, -8300, 1300, 900, {yaw: .74, seed: 52, keep: urban, fill: .6, lights: lamps});
@@ -579,7 +618,12 @@ export function buildCountryScene(place, world = null) {
       [-17700, -9100, 600, 450, 67], [-19500, -10000, 900, 600, 68], [-12300, -12000, 600, 500, 69], [10400, -1700, 450, 380, 70], [3700, -11500, 700, 450, 71]])
       houses(fastTown, x, z, a, b, {yaw: hash(s, 1) * .8 - .4, seed: s, keep: urban, fill: .66, ragged: 160, lights: lamps});
   });
+  // the families' housing: walk-ups in rows west of the barracks, a few towers, the older lanes east of the hospital
+  inRef(town, () => { blocks(fastTown, ...add(B, [-2200, -3650]), 900, 800, {seed: 82, keep: urban, tower: .15, lights: lamps}); houses(fastTown, ...add(B, [700, -3000]), 600, 320, {seed: 83, keep: urban, fill: .85, ragged: 60, lights: lamps}); });
+    { const m = townBulk.mesh('towns'); m.position.y = 3.02; emit(m); emit(town.build(null, 3.02)); }
+    yield;
   // ---- the beach hotels: Yalong Bay's strip, Dadonghai, Sanya Bay, Haitang Bay, Phoenix Island
+  const gardenPalms = [];
   inRef(resorts, () => {
     const strip = (beach, from, to, gap, back, seed) => {
       for (let i = 0, run = 0; i < beach.length - 1; i++) {
@@ -588,7 +632,8 @@ export function buildCountryScene(place, world = null) {
         run = 0;
         const nx = (bz - az) / l, nz = -(bx - ax) / l, x = ax - nx * back, z = az - nz * back, yaw = Math.atan2(-nx, -nz) - Math.PI;
         if (!R.clear(x, z, 60, HILL | SCENE | BUSY | WET)) continue;
-        resort(resorts, x, z, Math.atan2(nz, nx) + Math.PI / 2, {seed: seed + i, floors: 4 + Math.floor(hash(seed, i) * 8), wings: 2 + Math.floor(hash(seed, i + 9) * 3), villas: hash(seed, i + 5) < .3, width: 220 + 80 * hash(seed, i + 7), lights: lamps}); R.fill([[x - 150, z - 110], [x + 150, z - 110], [x + 150, z + 110], [x - 150, z + 110]], BUSY);
+        for (let q = 0; q < 40; q++) { const a = hash(seed + i, q + 200) * 2 * Math.PI, rr = 40 + 100 * hash(seed + i, q + 300); gardenPalms.push([x + Math.cos(a) * rr * 1.2, z + Math.sin(a) * rr * .6]); }
+        resort(resorts, x, z, Math.atan2(nz, nx) + Math.PI / 2, {seed: seed + i, floors: (seed >= 200 && seed < 400 ? 8 : 5) + Math.floor(hash(seed, i) * (seed >= 200 && seed < 400 ? 18 : 9)), wings: 2 + Math.floor(hash(seed, i + 9) * 3), villas: hash(seed, i + 5) < .3, width: 220 + 80 * hash(seed, i + 7), lights: lamps}); R.fill([[x - 150, z - 110], [x + 150, z - 110], [x + 150, z + 110], [x - 150, z + 110]], BUSY);
       }
     };
     strip(coast.beaches.yalong, .02, .98, 250, 185, 100); strip(coast.beaches.dadonghai, 0, 1, 240, 160, 200); strip(coast.beaches.bay, .02, .72, 330, 200, 300); strip(coast.beaches.haitang, .1, .75, 340, 190, 400);
@@ -605,6 +650,8 @@ export function buildCountryScene(place, world = null) {
     resorts.run(...bridge[0], ...bridge[1], 26, 1.5, P.concrete, 5); for (let k = 1; k < 8; k++) { const t = k / 8; resorts.cyl(bridge[0][0] + (bridge[1][0] - bridge[0][0]) * t, bridge[0][1] + (bridge[1][1] - bridge[0][1]) * t, 2, 5, P.concrete, -2); }
     lights.row(bridge, 25, 'white', .8, 12);
   });
+    emit(resorts.build(null, 3.02));
+    yield;
   // ---- the port at the river's mouth: the ferry and container berths on the Luhuitou side, the fishing harbour up the
   // river with its fleet rafted at the quays, the tank farm and the power station north of it
   const port = draft(), fleet = [];
@@ -638,6 +685,8 @@ export function buildCountryScene(place, world = null) {
       }
     }
   });
+    emit(port.build(null, 3.02));
+    yield;
   // ---- the airport: runway 08/26 with its taxiway and links, the apron and terminal on the north side, the tower,
   // the cargo sheds and the fuel farm; airliners at the gates
   const airport = draft(), planes = [];
@@ -661,7 +710,6 @@ export function buildCountryScene(place, world = null) {
   });
   // ---- the naval town north of the base: barracks round a parade ground, family housing, a hospital, the depots,
   // the helicopter pad, the gates on the roads in; the magazines and fuel set apart in valleys with their own piers
-  const navy = draft(), B = lay.base;
   inRef(navy, () => {
     navy.in(...add(B, [-900, -3450]), 0, () => {
       for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) navy.block(-260 + i * 110, -120 + j * 40, 90, 14, 4, {hip: true, roof: P.roofRed, seed: i * 4 + j});
@@ -680,8 +728,6 @@ export function buildCountryScene(place, world = null) {
     // the gates on the roads in
     for (const [x, z, yaw] of [[...add(B, [-FAR - 300, -600]), Math.PI / 2], [...add(B, [-500, -3000]), 0]]) navy.in(x, z, yaw, () => { navy.plate(0, 0, 22, 60, P.tarmac, .05); navy.plate(0, 0, 20, 12, P.roofBlue, 5.4); navy.box(0, 0, 2.6, 4, 2.8, P.cream); for (const k of [-1, 1]) navy.box(k * 5, -6, 7, .18, .18, P.red, 1); });
   });
-  // the families' housing: walk-ups in rows west of the barracks, a few towers, the older lanes east of the hospital
-  inRef(town, () => { blocks(fastTown, ...add(B, [-2200, -3650]), 900, 800, {seed: 82, keep: urban, tower: .15, lights: lamps}); houses(fastTown, ...add(B, [700, -3000]), 600, 320, {seed: 83, keep: urban, fill: .85, ragged: 60, lights: lamps}); });
   // the magazines in the valley north-east of the base, the fuel depot over the ridge with its pier on Yalong Bay's western shore
   const depots = [[...add(B, [3400, -3700]), .2, 6], [5200, -1900, .3, 5]];
   for (const [x, z] of depots) R.fill([[x - 220, z - 140], [x + 220, z - 140], [x + 220, z + 140], [x - 220, z + 140]], BUSY);
@@ -690,24 +736,44 @@ export function buildCountryScene(place, world = null) {
     navy.tankFarm(5150, 300, 2, 3, 13, 14); navy.road([[5150, 500], [5600, 900]], 7); navy.run(5600, 900, 5950, 1000, 8, 0, P.concrete, 3.1); for (let k = 0; k < 6; k++) navy.cyl(5650 + k * 55, 915 + k * 16, .8, 5, P.concrete, -2);
     navy.run(5600, 900, 5950, 1000, .7, .7, P.pipe, 4);
   });
+  if (!lay.subs) inRef(navy, () => navy.in(...lay.subsAt, 0, () => {
+    navy.plate(0, -285, 1400, 270, P.concrete, .1); navy.quay(-700, -150, 700, -150, {drop: 3}); for (const x of [-450, -250, -50, 150]) { navy.box(x, -60, 18, 180, 3.6, P.concrete, -1); navy.quay(x - 9, -150, x - 9, 30, {drop: 3}); }
+    for (const [x, z, l, w, h] of [[-560, -330, 130, 60, 16], [-230, -262, 110, 44, 11], [48, -366, 100, 44, 11], [330, -300, 120, 70, 22]]) navy.shed(x, z, l, w, h, {roof: P.roofBlue, doors: 4, seed: x});
+    navy.fence([[-756, -402], [-756, -558], [756, -558], [756, -402]], 2.8);
+  }));
+    emit(airport.build(null, 3.02)); emit(navy.build(null, 3.02));
+    emit(rampMesh(planes.map(([u, v, k]) => { const x = field[0] + u * Math.cos(turn) + v * Math.sin(turn), z = field[1] - u * Math.sin(turn) + v * Math.cos(turn); return {kind: ['airlinerBlue', 'airlinerYellow', 'airlinerRed', 'commuter'][k], x: x - ox, z: z - oz, heading: 76 - 90}; }), 3.1));
+    yield;
   // ---- the farmed valleys: paddies, vegetable plots, orchards of mango and betel palm, fallow, worked in plots on the
   // valley floors between the villages; shrimp ponds on the low coast north of Haitang Bay and west of the airport. Fill.
   const farm = draft(), farmBulk = bulk(1 << 17), fastFarm = fast(farm, farmBulk), FIELDS = [rgb(0x55693c, .35, .5), rgb(0x667a40, .3, .5), rgb(0x5a6a50, .12, .45), rgb(0x7d7656, .4, .55), rgb(0x7a6c55, .45, .56), rgb(0x5f7043, .32, .5), rgb(0x46583a, .6, .5), rgb(0x52653a, .5, .5)];
   const fieldOk = (x, z) => { const c = R.at(x, z); if (!(c & ON) || (c & (SCENE | HILL | WET | BUSY | CITY | FRINGE))) return false; const [sx, sz] = here([x, z]); return !town.taken(sx, sz, 12) && !navy.taken(sx, sz, 12) && !onField(x, z); };
-  inRef(farm, () => {
-    for (let bx = BX0; bx < BX1; bx += 700) for (let bz = BZ0; bz < BZ1; bz += 700) {
+  // (in bands of ten columns of plots, one band a slice)
+  for (let band = BX0; band < BX1; band += 7000) {
+    inRef(farm, () => {
+    for (let bx = band; bx < Math.min(BX1, band + 7000); bx += 700) for (let bz = BZ0; bz < BZ1; bz += 700) {
       const g = hash(Math.round(bx / 2100) + 400, Math.round(bz / 2100) + 900), use = hash(Math.round(bx / 1400) + 77, Math.round(bz / 1400) + 33), crop = hash(Math.round(bx / 700) + 11, Math.round(bz / 700) + 5);
-      if (use < .52 || !fieldOk(bx + 350, bz + 350)) continue;                                   // woodland and scrub: the ground's own texture
+      // Toward the place's northern and western edges, where the region's country takes over, the fields thicken and
+      // pale to its tone (region.js: south Hainan worked about a third, its plots lighter than this place's forest), a
+      // cell at a time, so that the place ends raggedly and not along a ruled line.
+      const edge = Math.max(0, 1 - Math.min(bz - BZ0, bx - BX0 + 2500) / 4500);
+      if ((use < .52 && hash(Math.round(bx / 700) + 3, Math.round(bz / 700) + 71) > edge * 1.4) || !fieldOk(bx + 350, bz + 350)) continue;   // woodland and scrub: the ground's own texture
       const turn = (g - .5) * 1.2, c = Math.cos(turn), sn = Math.sin(turn), pw = 60 + 50 * hash(g * 1e4, 1), pd = 35 + 30 * hash(g * 1e4, 2), orchard = use > .82;
       farm.in(bx + 350, bz + 350, turn, () => {
         for (let u = -380; u < 380; u += pw) for (let v = -380; v < 380; v += pd) {
           const [x, z] = [bx + 350 + u * c + v * sn, bz + 350 - u * sn + v * c], k = hash(Math.round(x), Math.round(z));
           if (!fieldOk(x, z) || k < .06) continue;
-          const tone = orchard ? FIELDS[6 + (k < .5 ? 0 : 1)] : FIELDS[(Math.floor(crop * 6) + (k < .55 ? 0 : k < .8 ? 1 : 3)) % 6];
-          fastFarm.plate(u + pw / 2, v + pd / 2, pw - 3, pd - 3, tone, .035);
+          const base = orchard ? FIELDS[6 + (k < .5 ? 0 : 1)] : FIELDS[(Math.floor(crop * 6) + (k < .55 ? 0 : k < .8 ? 1 : 3)) % 6];
+          const tone = edge > 0 ? paler(base, edge * (.4 + .5 * hash(Math.round(u), Math.round(v)))) : base;
+          // (a plot is worked in two strips of different growth)
+          fastFarm.plate(u + pw / 2, v + pd * .3, pw - 3, pd * .6 - 1.5, tone, .035); fastFarm.plate(u + pw / 2, v + pd * .78, pw - 3, pd * .44 - 1.5, paler(tone, .18 + .2 * hash(Math.round(v), Math.round(u))), .035);
         }
       });
     }
+    });
+    yield;
+  }
+  inRef(farm, () => {
     // shrimp ponds: rectangles of still water behind their dikes, the pump houses, the feed track along each row
     for (const [x0, z0, x1, z1, turn] of [[14600, -9200, 16800, -6200, .1], [15200, -4600, 17000, -2600, -.05], [-21500, -10200, -18800, -8600, .2]]) {
       farm.in((x0 + x1) / 2, (z0 + z1) / 2, turn, () => { for (let u = -(x1 - x0) / 2; u < (x1 - x0) / 2; u += 95) for (let v = -(z1 - z0) / 2; v < (z1 - z0) / 2; v += 65) {
@@ -716,9 +782,12 @@ export function buildCountryScene(place, world = null) {
         fastFarm.plate(u + 47, v + 32, 92, 62, rgb(0x9a9078, .35, .55), .036); fastFarm.plate(u + 47, v + 32, 84, 54, rgb(0x5b7a72, .05, .42), .045); if (hash(Math.round(v), Math.round(u)) < .25) fastFarm.box(u + 4, v + 4, 4, 3, 2.4, P.cream); } });
     }
   });
+    { const m = farmBulk.mesh('farmland'); m.position.y = 3.02; emit(m); emit(farm.build(null, 3.02)); }
+    yield;
   // ---- hilltop radars and signals sites, coastal defence positions on the headlands, quarries in the hills: placed now,
   // stood on their hills when the hills have been built
-  const tops = [[4100, -1200, 1, true], [-7950, 1050, 2, false], [8800, -5200, 1, true], [13600, -3900, 2, true], [-1400, -7500, 0, true]];
+  // (on the summits of the tallest hills the place has laid, a radar or a signals site on each of five of them)
+  const tops = plan.tops = hills.slice().sort((a, b) => b.relief * Math.min(b.rx, b.rz) - a.relief * Math.min(a.rx, a.rz)).slice(0, 5).map((hl, i) => [hl.x, hl.z, [1, 2, 0, 1, 2][i], i !== 1]);
   const batteries = [[...add(coast.BW, [-470, 600]), .4, 1], [4800, 2700, -.6, 2], [11650, 5000, .9, 3]];
   const quarries = [[-2900, -8200, 260, 180], [3900, -7000, 300, 200], [-8200, -11900, 260, 160]];
   // ---- trees: palms along the beaches and in the hotel gardens, shade trees along the city's streets, the forest's
@@ -728,47 +797,75 @@ export function buildCountryScene(place, world = null) {
   const plantAt = (x, z, r, palm = false, byRoad = false) => { if (flat(x, z) && !(R.at(x, z) & BUSY && !palm && !byRoad && hash(Math.round(x), Math.round(z)) < .7) && free(x, z, byRoad ? 1.5 : r * .8)) trees.push({x: x - ox, z: z - oz, y: 3.02, r, palm}); };
   const tr = random('country/SANYA/trees');
   // woods and orchards through the valleys and round the villages, thinning toward the city
-  for (let i = 0; i < 3000; i++) { const x = BX0 + tr() * (BX1 - BX0), z = BZ0 + tr() * (BZ1 - BZ0); if (!flat(x, z) || R.at(x, z) & CITY) continue;
+  for (let i = 0; i < 3000; i++) { if (i % 1000 === 999) yield; const x = BX0 + tr() * (BX1 - BX0), z = BZ0 + tr() * (BZ1 - BZ0); if (!flat(x, z) || R.at(x, z) & CITY) continue;
     const clump = 2 + Math.floor(tr() * 5); for (let k = 0; k < clump; k++) plantAt(x + (tr() - .5) * 40, z + (tr() - .5) * 40, 3 + tr() * 3.5); }
   // shade trees along the avenues
   for (const [pts, w, rail] of roads) if (!rail && w >= 14) for (let k = 1; k < pts.length; k++) { const [ax, az] = pts[k - 1], [bx, bz] = pts[k], l = Math.hypot(bx - ax, bz - az), n = Math.floor(l / 22);
     for (let i = 0; i < n; i++) for (const s of [-1, 1]) { const f = (i + .5) / n, off = s * (w / 2 + 4); plantAt(ax + (bx - ax) * f - (bz - az) / l * off, az + (bz - az) * f + (bx - ax) / l * off, 2.6 + hash(i, k) * 1.5, false, true); } }
   // coconut palms in a belt behind the beaches, and through the hotel gardens
+  for (const [x, z] of gardenPalms) { const [sx, sz] = here([x, z]); if ((R.at(x, z) & ON) && !resorts.taken(sx, sz, 3)) trees.push({x: sx, z: sz, y: 3.05, r: 3, palm: true}); }
   for (const beach of [coast.beaches.yalong, coast.beaches.dadonghai, coast.beaches.bay, coast.beaches.haitang]) for (let k = 1; k < beach.length; k++) {
     const [ax, az] = beach[k - 1], [bx, bz] = beach[k], l = Math.hypot(bx - ax, bz - az) || 1, nx = (bz - az) / l, nz = -(bx - ax) / l, side = R.at(ax + nx * 60, az + nz * 60) & ON ? 1 : -1;
     for (let i = 0; i < 4; i++) { const f = tr(), off = 32 + tr() * 70; plantAt(ax + (bx - ax) * f + side * nx * off, az + (bz - az) * f + side * nz * off, 3, true); }
   }
+    emit(groveMesh(trees));
+    yield;
   // ---- boats on the water: fishing boats working the bays, at anchor off the harbour, the tugs at the port
   const fishing = [];
   for (let i = 0; i < 14; i++) { const x = -15500 + 11000 * hash(i, 1), z = -6200 + 4300 * hash(i, 2) + (x + 15500) * .45; if (R.at(x, z) & ON) continue; fishing.push({geometry: shipModel('fishing', {tint: i, size: i % 3}).geometry, x, z, heading: 360 * hash(i, 3)}); }
   for (let i = 0; i < 7; i++) { const x = 7000 + 4500 * hash(i, 11), z = 800 + 3200 * hash(i, 12); if (R.at(x, z) & ON) continue; fishing.push({geometry: shipModel('fishing', {tint: i + 3, size: i % 3}).geometry, x, z, heading: 360 * hash(i, 13)}); }
   for (let i = 0; i < 6; i++) { const x = -7600 + 400 * hash(i, 21), z = -1300 + 900 * hash(i, 22); if (R.at(x, z) & ON) continue; fishing.push({geometry: shipModel('fishing', {tint: i + 6, size: i % 3}).geometry, x, z, heading: 360 * hash(i, 23)}); }
 
-  // ---- With no requirement at the base in the exercise, the base is still there: laid as the east pier's scene lays it
-  // (scenes-yulin.js eastBase), empty, on ground of its own in the hole left for it. With none at the submarine base,
-  // its wharf, piers and sheds as fill, on the place's own ground.
-  // (with no requirement at the base, the base was laid first: see the top of buildCountryScene)
-  if (!lay.subs) inRef(navy, () => navy.in(...lay.subsAt, 0, () => {
-    navy.plate(0, -285, 1400, 270, P.concrete, .1); navy.quay(-700, -150, 700, -150, {drop: 3}); for (const x of [-450, -250, -50, 150]) { navy.box(x, -60, 18, 180, 3.6, P.concrete, -1); navy.quay(x - 9, -150, x - 9, 30, {drop: 3}); }
-    for (const [x, z, l, w, h] of [[-560, -330, 130, 60, 16], [-230, -262, 110, 44, 11], [48, -366, 100, 44, 11], [330, -300, 120, 70, 22]]) navy.shed(x, z, l, w, h, {roof: P.roofBlue, doors: 4, seed: x});
-    navy.fence([[-756, -402], [-756, -558], [756, -558], [756, -402]], 2.8);
-  }));
-  // ---- built: the works, the boats and aircraft, then the ground (which plants the trees round all of them)
-  for (const w of [d, city, town, resorts, port, airport, navy, farm]) w.build(group, 3.02);
-  for (const [B, name] of [[cityBulk, 'city'], [townBulk, 'towns'], [farmBulk, 'farmland']]) { const m = B.mesh(name); m.position.y = 3.02; group.add(m); }
-  group.add(groveMesh(trees));
-  group.add(fleetMesh([...fleet, ...fishing].map(b => ({...b, x: b.x - ox, z: b.z - oz}))));
-  group.add(rampMesh(planes.map(([u, v, k]) => { const x = field[0] + u * Math.cos(turn) + v * Math.sin(turn), z = field[1] - u * Math.sin(turn) + v * Math.cos(turn); return {kind: ['airlinerBlue', 'airlinerYellow', 'airlinerRed', 'commuter'][k], x: x - ox, z: z - oz, heading: 76 - 90}; }), 3.1));
-  finishGround(group, 0);
-  const ground = group.userData.ground;
-  // ---- on the hills, now that they stand: the radar sites, the batteries, the quarries
+    emit(fleetMesh([...fleet, ...fishing].map(b => ({...b, x: b.x - ox, z: b.z - oz}))));
+    // on the hills, now that they stand (the first scene to draw the place has given the height of its ground)
+    const ground = {heightAt: plan.heightAt};
   const high = draft();
   for (const [x, z, domes, mast] of tops) { const [sx, sz] = here([x, z]), y = ground.heightAt(sx, sz); if (y > 20) high.in(sx, sz, 0, () => { hilltop(high, 0, 0, domes + 3, {domes, mast}); }, y - 3.02); }
   for (const [x, z, yaw, seed] of batteries) { const [sx, sz] = here([x, z]); if (R.at(x, z) & ON && !(R.at(x, z) & SCENE)) high.in(sx, sz, 0, () => battery(high, 0, 0, yaw, seed), Math.max(0, ground.heightAt(sx, sz) - 3.02)); }
   for (const [x, z, a, b] of quarries) { const [sx, sz] = here([x, z]), y = ground.heightAt(sx, sz); if (y > 10) high.in(sx, sz, .3, () => { for (let k = 0; k < 4; k++) high.taper(0, -k * 14, a - k * 30, b - k * 26, 6, QUARRY, -k * 6 + 1, 0, .9, .9); }, y - 3.02 - 18); }
-  high.build(group, 3.02);
-  // ---- the lamps, and the cars on the expressway and the coast road
-  const lit = lightMesh(lights); lit.group.position.x = -ox; lit.group.position.z = -oz; group.add(lit.group);
+    emit(high.build(null, 3.02));
+  })();
+  plans.set(lay.key, plan);
+  if (plans.size > 2) plans.delete(plans.keys().next().value);
+  return plan;
+}
+// One slice of the place's work (or all of it), shared by every scene that draws it.
+function advance(plan, all = false) {
+  while (!plan.done) { if (plan.work.next().done) plan.done = true; if (!all) break; }
+}
+
+// `place` is its entry in country-places.js countryPlaces(); `world` the exercise (which of the scenes at Yulin stand,
+// and the sun's hour for the lamps).
+export function buildCountryScene(place, world = null) {
+  const group = new THREE.Group();
+  group.name = place.key;
+  const lay = layoutOf(world), plan = planOf(lay), {ox, oz, lights} = plan, here = ([x, z]) => [x - ox, z - oz];
+  // With no requirement at the base in the exercise the place lays the base itself (below). It is finished first, on its
+  // own: finishing ground takes every record noted so far, so it must come before the place notes any of its own.
+  if (!lay.main) {
+    const base = new THREE.Group(); base.name = 'Yulin Naval Base'; base.position.set(lay.base[0] - ox, 0, lay.base[1] - oz); group.add(base);
+    eastBase(base, random('country/SANYA/base'), 0, {trees: 120}); finishGround(base, 2400);
+  }
+  // (no sea of its own, and so no chart: the world's sea reads the place's coast from its mainland (world-ground.js) and
+  // the scenes at Yulin keep their own charts of their own water, as they would without the place)
+  // The mainland, with the ground of the scenes at Yulin cut out of it. Within their ground the place's chart of the
+  // water is not the one the sea reads: a scene's own point is always nearer a picture of its ground than the place's
+  // is, so the sea there reads the scene's chart first and the place's beyond it.
+  for (const [points, options] of plan.specs) land(group, points, options);
+  finishGround(group, 0);
+  plan.heightAt ??= group.userData.ground.heightAt;
+  group.add(plan.d.build(null, 3.02));
+  // the lamps: one cloud, laid again as the work adds to it; the night it is lit by is the scene's own
+  const night = {value: 0}, lit = {night, group: null};
+  let lampCount = -1, shown = 0;
+  const relight = () => {
+    if (lights.lamps.length === lampCount) return;
+    if (lit.group) { group.remove(lit.group); lit.group.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); }
+    lit.group = lightMesh(lights, night); lit.group.position.x = -ox; lit.group.position.z = -oz; group.add(lit.group); lampCount = lights.lamps.length;
+  };
+  const attach = () => { for (; shown < plan.outputs.length; shown++) group.add(plan.outputs[shown].clone()); relight(); };
+  // ---- the cars on the expressway and the coast road
+  const expressway = plan.expressway, roads = [, , [plan.coastRoad]];
   const lanes = [expressway, roads[2][0]].map(pts => pts.map(here)), cars = new THREE.InstancedMesh(carGeometry(), kitMesh(carGeometry()).material, 160), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
   cars.name = 'traffic'; cars.frustumCulled = false; cars.castShadow = false; group.add(cars);
   const runs = lanes.map(pts => { const run = [0]; for (let i = 1; i < pts.length; i++) run.push(run[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); return {pts, run, length: run.at(-1)}; });
@@ -802,8 +899,14 @@ export function buildCountryScene(place, world = null) {
     lit.night.value = k * k * (3 - 2 * k);
     drive(t);
   };
+  if (countryBuild.sync) advance(plan, true);
+  attach();
   group.userData.animate(0);
   return {group, extent: place.extent_m, evidence: [], hulls: [],
-    animate(t) { group.userData.animate?.(t); },
+    // (one slice of the work each time the scene is drawn, until it is done)
+    animate(t) { if (!plan.done) advance(plan); if (shown < plan.outputs.length) attach(); group.userData.animate?.(t); },
+    get pending() { return !plan.done || shown < plan.outputs.length; },
+    finish() { advance(plan, true); attach(); },
     dispose() { group.traverse(o => { if (o.geometry && !o.geometry.userData.shared && o.geometry !== CAR && o.geometry.type !== 'BoxGeometry') o.geometry.dispose(); if (o.material?.isShaderMaterial) o.material.dispose(); }); }};
 }
+export const _test = {planOf, layoutOf};
