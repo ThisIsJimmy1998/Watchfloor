@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {adjustPlayback,makeClock,countdownText,togglePlayback,isReplaying,playbackStatus,returnToLatest,positionAt,eventsAt,clockText} from '../src/timeline.js';
+import {adjustPlayback,makeClock,countdownText,togglePlayback,isReplaying,playbackStatus,returnToLatest,positionAt,eventsAt,clockText,RATES,MAX_RATE,DEFAULT_RATE,nearestRate} from '../src/timeline.js';
 test('clock is independent of render frequency and reverses precisely', () => {
   const run = hz => {const c=makeClock();c.setRate(30);c.play();for(let i=0;i<=hz*10;i++)c.tick(i*1000/hz);return c;};
   assert.ok(Math.abs(run(30).t - run(144).t) < 1e-7);
@@ -97,34 +97,62 @@ test('new watches run at real time and manual speed steps preserve direction and
   clock.tick(0);
   assert.equal(clock.tick(2000),2);
   clock.seek(15000);
-  clock.setRate(-120);
+  clock.setRate(-50);
   adjustPlayback(clock,'faster');
-  assert.equal(clock.rate,-600);
+  assert.equal(clock.rate,-100);
   adjustPlayback(clock,'faster');
-  assert.equal(clock.rate,-3600);
+  assert.equal(clock.rate,-1000);
   clock.tick(2000);
   adjustPlayback(clock,'faster');
-  assert.equal(clock.tick(3000),11400);
+  assert.equal(clock.tick(3000),14000);
   adjustPlayback(clock,'toggle');
   adjustPlayback(clock,'slower');
-  assert.equal(clock.rate,-600);
-  assert.equal(clock.tick(5000),11400);
+  assert.equal(clock.rate,-100);
+  assert.equal(clock.tick(5000),14000);
   clock.setRate(2);
   adjustPlayback(clock,'slower');
   assert.equal(clock.rate,1);
   clock.setRate(2);
   adjustPlayback(clock,'faster');
-  assert.equal(clock.rate,30);
+  assert.equal(clock.rate,10);
   assert.equal(clock.playing,false);
+});
+
+test('the transport offers 1, 10, 50, 100 and 1000 times and nothing faster',()=>{
+  assert.deepEqual(RATES,[1,10,50,100,1000]);
+  assert.equal(MAX_RATE,1000);
+  assert.ok(RATES.includes(DEFAULT_RATE));
+  const clock=makeClock();
+  // every step up and down the list, in both directions, lands on an offered speed
+  for(const direction of [1,-1]){
+    clock.setRate(direction);
+    const seen=[clock.rate];
+    for(let i=0;i<6;i++){adjustPlayback(clock,'faster');seen.push(clock.rate);}
+    assert.deepEqual(seen,[1,10,50,100,1000,1000,1000].map(r=>r*direction));
+    for(let i=0;i<6;i++){adjustPlayback(clock,'slower');seen.push(clock.rate);}
+    assert.deepEqual(seen.slice(7),[100,50,10,1,1,1].map(r=>r*direction));
+  }
+  // the clock itself goes no faster than the fastest speed, whatever it is handed
+  clock.setRate(3600);assert.equal(clock.rate,1000);
+  clock.setRate(-1e9);assert.equal(clock.rate,-1000);
+  clock.seek(0);clock.setRate(1000);clock.play();clock.tick(0);
+  assert.equal(clock.tick(1000),1000);
+});
+
+test('a speed kept by an earlier build is brought to the nearest offered, in its own direction',()=>{
+  for(const [old,now] of [[1,1],[30,50],[120,100],[600,1000],[3600,1000],[-30,-50],[-120,-100],[-600,-1000],[-3600,-1000],
+    [10,10],[50,50],[100,100],[1000,1000],[2,1],[5,10],[22.3,10],[22.4,50],[1e9,1000],[.2,1]])assert.equal(nearestRate(old),now,String(old));
+  for(const none of [0,NaN,undefined,null,'fast',Infinity])assert.equal(nearestRate(none),DEFAULT_RATE,String(none));
+  assert.equal(nearestRate('120'),100);
 });
 
 test('the exact last frame stops the watch both ways at ordinary display refresh rates',()=>{
   for(const hz of [24,30,60,120,144]){
     const clock=makeClock();
     for(const direction of [1,-1]){
-      clock.setRate(direction*3600);
+      clock.setRate(direction*1000);
       clock.play();
-      for(let i=0;i<=24*hz;i++)clock.tick(1500+i*1000/hz);
+      for(let i=0;i<=87*hz;i++)clock.tick(1500+i*1000/hz);
       assert.equal(clock.t,direction===1?86400:0,hz+' Hz');
       assert.equal(clock.playing,false);
     }

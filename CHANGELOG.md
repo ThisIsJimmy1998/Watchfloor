@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased: speeds, typed briefers, saves, and the watch in five steps
+
+Five changes asked for after a play-through. The rules, the scoring and the exercise are unchanged.
+
+### Changed
+- **Playback speeds** are 1, 10, 50, 100 and 1000 times (they were 1, 30, 120, 600 and 3600), on the transport, in
+  the sensor console and on the exploitation desk. A new watch runs at 100. A speed kept by an earlier build is
+  brought to the nearest of these in its own direction (30 to 50, 120 to 100, 600 and 3600 to 1000) by the browser,
+  the standalone file and the server. The clock still stops exactly on every moment that needs the analyst.
+- **The briefers** no longer speak and their faces no longer move. The portraits are stills; the blinking, eye and
+  mouth animation (`portrait.js`) and the browser speech are removed. Each briefer comes up on a comms channel and
+  their words are typed into the transmission at about the pace of speech, with a cursor and a rest at each comma
+  and full stop. A click or Enter shows the whole line, the next press goes on, **Play briefing** runs the three
+  through, and **Skip to live exercise** is where it was. The whole sentence is on the page from the first moment,
+  so it can be selected and a screen reader reads it once and whole; under reduced motion it appears at once. The
+  notices that hold the clock are typed the same way, more quickly, and signed by the briefer whose traffic they
+  are: the J2 for requirements and OPFOR, the collection manager for the cell's own collectors, the METOC and
+  White Cell officer for periods and White Cell events. The game's optional ambient sound is untouched.
+- **The watch in five steps.** The three buttons at the bottom right (Requirements, Collection, Imagery) are now the
+  five steps of the work, numbered in order: 1 Requirements, 2 Tasking, 3 Sensors, 4 Imagery, 5 Report. Each opens
+  the page that already existed, says what is waiting there, and the one that most needs the analyst is marked.
+  Step 5 lists the requirements, nearest LTIOV first, and opens the report desk. Nothing else has moved and nothing
+  is locked. The first-run prompt and the README name the steps in the same words.
+
+### Added
+- **Save and load.** **SAVE / LOAD** in the header, and Ctrl+S anywhere in the watch, keep the watch as it stands
+  under a name: the record, the clock and the interface, a few kilobytes, with no ground truth and no pictures. The
+  dialog lists the autosave and every save with its exercise and seed, watch time, period, progress and when it was
+  saved; a save can be loaded, renamed, deleted (asked inside the page), exported as a file or as one line of text,
+  and imported from either. A save of another exercise or another version of this one is refused in plain words;
+  on the local server a save of another seed can start that exercise and load into it. A load keeps the watch it
+  replaced once, and a new watch never touches a named save. The exposures' pictures are drawn again from their
+  records when the browser does not hold them, which also restores the library in a browser that lost it.
+- The standalone file now starts in a sandboxed frame that is refused storage (it stopped on the first read of
+  `localStorage`), keeps the watch for the visit, and says so.
+- Host command `restore` (server, Streamlit and the standalone file): the one command that may move the latest
+  time back, sent when a save is loaded.
+
 ## Unreleased: the watch's weather, drawn everywhere
 
 The exercise's weather was one seeded field that the rules read anywhere, drawn as a chart over a box round the

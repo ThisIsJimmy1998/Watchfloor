@@ -33,7 +33,8 @@ outbrief. That is a rule of the game and not access control.
 | Command | Effect |
 | --- | --- |
 | `{type: "continuous_briefed"}` | Records that the briefing has been seen |
-| `{type: "checkpoint", t, high_water, rate, playing}` | Saves the clock. The high-water mark never moves back |
+| `{type: "checkpoint", t, high_water, rate, playing}` | Saves the clock. The high-water mark never moves back. `rate` is kept as the nearest of the speeds the transport offers: 1, 10, 50, 100, 1000 |
+| `{type: "restore", t, high_water, rate}` | The player has loaded a named save: the clock and the high-water mark become the save's, so here alone the high-water mark may move back. The watch is left held and briefed |
 | `{type: "reset", seed, load}` | Compiles a new exercise. `load` is `standard` or `heavy` |
 
 Any other command is refused. Orders to aircraft, exposures, worksheets and
@@ -84,5 +85,19 @@ picked up either.
 `pause()`, `setRate(r)`, `setView(name)`, `tab(name)`, `select(id)`, `skip()`,
 `hold({passes, events})`, `openCamera(collector, pir)`,
 `openRequirement(pir)`, `openExploit(shot)`, `openReport(pir)`,
-`showOutbrief()` and `showSites(site)`. `frontend/tests/browser.mjs` uses them to reach a pass
+`showOutbrief()` and `showSites(site)`, and `saves` (`store`, `now()`, `save(name)`, `load(save)`,
+`quick()`, `show()`, `pictures()`). `frontend/tests/browser.mjs` uses them to reach a pass
 without waiting for it.
+
+## Named saves
+
+`frontend/src/saves.js`. A save is `{watchfloor_save: 1, id, name, saved_at, build, exercise: {id, seed, load,
+epoch, title, version}, t, high_water, rate, summary, ui, log}`: the browser's record (`log`, whole, with any field
+this build does not know), where the clock stood, and the interface. `exercise.id` is the world's `id` without its
+`.watch.<token>` or `.offline.<run>` suffix, the fingerprint of seed, load, scenario and orbits; a save is loaded
+only where it matches. Saves are kept one to a key in `localStorage` (`watchfloor.save.v1.<id>`), apart from the
+record of the watch in progress. As text a save is `WATCHFLOOR-SAVE-1.<Z|J>.<base64url>.<check>` (deflated where
+the browser can); as a file it is the JSON. Loading replaces the log, replays it, and sends `restore`. The
+pictures are not in a save: `frontend/src/pictures.js` draws each exposure again from its record
+(`viewOfShot` and the sensor renderer) when the library holds no picture for it, or holds the picture of another
+exposure that had the same id on another line of the watch (each picture is marked with a hash of its record).

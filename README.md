@@ -29,15 +29,26 @@ the design note.
 
 ## A watch
 
-1. **Brief.** The J2, the collection manager and the METOC officer set out the
-   question, your collectors and the conditions. **Play briefing** reads the
-   lines aloud with your browser's own voice.
-2. **Read the requirements.** Three priority intelligence requirements (PIRs)
+The work of a watch is five steps, and the watch floor numbers them in that
+order at the bottom right: **1 Requirements, 2 Tasking, 3 Sensors, 4 Imagery,
+5 Report**. Each step opens its page and says in a word what is waiting there
+(requirements open, aircraft on task, the collector in reach or the next
+access, exposures to exploit, findings to report and the nearest deadline),
+and the one that most needs you is marked. Nothing is locked: every page can
+be opened at any time, in any order, from the steps or from where it always
+was.
+
+- **Brief.** The J2, the collection manager and the METOC officer set out the
+  question, your collectors and the conditions. Each comes up on a comms
+  channel and their words are typed out as they are said; nothing is spoken
+  aloud and the portraits are stills. A click or Enter shows the whole of the
+  line, the next press goes on, and **Play briefing** runs all three through.
+- **Step 1, Requirements.** Read the requirements. Three priority intelligence requirements (PIRs)
    are open at D1 0000Z; three more arrive during the day (eight in all on the
    heavy load, which forces triage). Each names a target, the level of
    knowledge asked (identify, classify or target), the sharpness that level
    needs, and the latest time the information is of value (LTIOV).
-3. **Task the aircraft.** Open a requirement and choose **Collect**, or use
+- **Step 2, Tasking.** Task the aircraft. Open a requirement and choose **Collect**, or use
    **Task aircraft**. Three MQ-9A Reapers are parked on Luzon and Palawan; an
    MQ-4C Triton and an RQ-4B Global Hawk hold over the Philippine Sea; and
    two low-observable aircraft wait on the ground, an RQ-170 at Basa and an
@@ -47,11 +58,12 @@ the design note.
    with its arithmetic. An aircraft flies at its own speed, holds where you
    send it, and stays until you recall it, it is turned away, or it is hit.
    The RQ-170 also leaves when it has only the fuel to get home.
-4. **Ride the orbits.** Eight satellites fly real orbits from public elements.
+- **Ride the orbits.** Eight satellites fly real orbits from public elements.
    They are never tasked. When one rises over an open requirement the clock
    holds and tells you how long the access lasts and when it peaks. **Next
-   event** runs the clock to the next moment that needs you.
-5. **Operate the sensor.** The console shows what the collector's sensor is
+   event** runs the clock to the next moment that needs you. The clock runs
+   at 1, 10, 50, 100 or 1000 times real time, forward or back.
+- **Step 3, Sensors.** Operate the sensors and take exposures. The console shows what the collector's sensor is
    pointed at now, in one continuous world: sea, coast and country, with
    every requirement's target standing in it where it really is. A satellite
    looks along its ground track and slews onto a target in the minute before
@@ -60,22 +72,29 @@ the design note.
    (**R** returns it to the target), wait for the top of the pass, and take
    the exposure. The picture is rendered from what is really there, as that
    sensor would see it at that moment.
-6. **Exploit the image.** Open an exposure from the library. Magnify it,
+- **Step 4, Imagery.** Exploit the imagery. Open an exposure from the library. Magnify it,
    adjust it, measure hulls and aircraft on the ground, compare it with
    another image of the target, and record what it shows on the worksheet.
    "Not determinable from this image" is an answer, and often the right one.
-7. **Report.** File an Initial Phase Interpretation Report (IPIR), or a
+- **Step 5, Report.** Report before the LTIOV. File an Initial Phase Interpretation Report (IPIR), or a
    Supplemental report (SUPIR) that supersedes it. Cite the images, state what
    they show, give your certainty (possible, probable, confirmed), list the
    limitations, and choose a reporting channel that is up. You may also report
    with caveats, withhold, or spend one of two LTIOV extensions.
-8. **Outbrief.** At D2 0000Z the watch closes. The outbrief shows your score
+- **Outbrief.** At D2 0000Z the watch closes. The outbrief shows your score
    against ICD 203, ICD 206 and collection doctrine, what was really at every
    target, what each image could support, and what the Red commander did and
    why. Save it as a single HTML file.
 
 Rewind at any time to review what happened. Decisions are made only at the
 latest time; the past is read-only.
+
+**Save / Load** keeps the watch as it stands under a name, at any moment, and
+goes back to it: the same clock time, orders, exposures, findings, fixes and
+reports. **Ctrl+S** (Cmd+S on a Mac) saves at once under the default name,
+from the sensor console and the exploitation desk as well. The watch in
+progress is also kept automatically, as before, and is listed as the autosave.
+See [Where your work is kept](#where-your-work-is-kept).
 
 **OPFOR sites** shows what threatens your collectors as it stands at the
 watch time. An HQ-9B battery erects its launchers by its readiness: two of
@@ -234,7 +253,27 @@ The server holds the compiled exercise and the clock. Your orders, exposures,
 worksheets and reports are kept in the browser that played the watch, with the
 pictures in the browser's own database. Clearing site data removes them. The
 watch is replayed from that record, so a reload, a rewind and the outbrief all
-give the same result. In Streamlit, **Export player ledger** downloads the
+give the same result.
+
+A named save (**Save / Load**) is that record, the time on the clock and where
+you had the interface, and nothing else: no ground truth and no pictures. It
+is a few kilobytes. Saves are kept in the browser under their own keys, so a
+new watch never touches them, and one is loaded only into the exercise it was
+made in (the same seed, load and exercise data); a save of anything else is
+refused with the reason. Loading a save keeps the watch you left, once, as
+"The watch you left", in case the load was a mistake. After a load the
+exposures' pictures are drawn again from their records where the browser does
+not hold the right ones, so the library and the exploitation desk work as they
+did. A watch gone back to and played the same way gives the same outbrief as
+one never saved.
+
+**Export** gives a save as a file and as one line of text to copy; **Import**
+takes either, and checks it before it joins the list. That moves a watch
+between browsers and keeps it through cleared storage. A page shown inside
+another site's frame is often not allowed to download a file or to keep
+storage: the game finds out what it can, offers the text first where a
+download would fail, says plainly when the browser is not keeping saves, and
+never opens a browser dialog. In Streamlit, **Export player ledger** downloads the
 requirements issued and due through the saved time; it never carries the
 ground truth or Red's decisions.
 
@@ -307,8 +346,10 @@ file.
 `watchfloor/tracks.py`. Run it after a change to what an exercise contains.
 
 To play the start of a watch in a real browser against a running local
-application (task an aircraft, ride a satellite pass, take an exposure,
-exploit it, file a report, reload, read the outbrief):
+application (the typed briefing, the five steps, the speeds, task an aircraft,
+ride a satellite pass, take an exposure, exploit it, file a report, save the
+watch, play on, go back to the save, export and import it, reload, read the
+outbrief):
 
 ```bash
 .venv/bin/python -m watchfloor.continuous_server &
@@ -345,6 +386,11 @@ frontend/src/world-frame.js, world-ground.js, sensor-aim.js
                                      the map round the targets, and where each sensor is pointed
 frontend/src/viewfinder.js, camera-session.js, exploit.js
                                      the sensor console and the exploitation bench
+frontend/src/cast.js, transmission.js
+                                     the mission briefing and the typed transmissions of the briefers
+frontend/src/workflow.js             the watch in five steps: what is waiting at each, and which needs the analyst
+frontend/src/saves.js, saves-ui.js, pictures.js
+                                     named saves, their dialog, and the exposures' pictures drawn again from the record
 frontend/src/reporting.js, report-desk.js, scoring.js, outbrief.js
                                      the report, its scoring and the outbrief
 frontend/src/site-viewer.js, shore-scene.js, defence-sites.js

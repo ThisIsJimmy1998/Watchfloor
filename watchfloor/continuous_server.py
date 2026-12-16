@@ -65,20 +65,42 @@ def _seed(value) -> int:
     return value
 
 
-def _checkpoint(world: dict, command: dict) -> dict:
-    """Return playback metadata; the furthest visited time never moves backward."""
+# The playback speeds the transport offers (frontend/src/timeline.js). A speed kept by an earlier build
+# (30, 120, 600 or 3600 times) is brought to the nearest of these by ratio, in its own direction.
+RATES = (1, 10, 50, 100, 1000)
+OLD_MAX_RATE = 3600
+
+
+def nearest_rate(rate: float) -> float:
+    speed = abs(rate)
+    best = RATES[0]
+    for candidate in RATES:
+        if abs(math.log(speed / candidate)) < abs(math.log(speed / best)) - 1e-9:
+            best = candidate
+    return math.copysign(float(best), rate)
+
+
+def _checkpoint(world: dict, command: dict, *, restore: bool = False) -> dict:
+    """Return playback metadata; the furthest visited time never moves backward.
+
+    The one exception is ``restore``: a save the player loads puts the watch back at the save's own
+    time, so the furthest visited time becomes the save's.
+    """
     meta = world["meta"]
     cursor = _time(world, meta.get("playback_time", 0), "saved cursor")
     t = _time(world, command.get("t", cursor))
-    high = max(cursor, _time(world, meta.get("playback_high_water", 0), "saved high water"),
-               _time(world, command.get("high_water", t), "high water"), t,
-               _time(world, meta.get("committed_time", 0), "committed time"))
+    committed = _time(world, meta.get("committed_time", 0), "committed time")
+    if restore:
+        high = max(t, _time(world, command.get("high_water", t), "high water"), committed)
+    else:
+        high = max(cursor, _time(world, meta.get("playback_high_water", 0), "saved high water"),
+                   _time(world, command.get("high_water", t), "high water"), t, committed)
     values = {"playback_time": t, "playback_high_water": high}
     if "rate" in command:
         rate = command["rate"]
-        if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not 1 <= abs(rate) <= 3600:
-            raise ValueError("playback speed must be between 1 and 3600 in either direction")
-        values["playback_rate"] = float(rate)
+        if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not 1 <= abs(rate) <= OLD_MAX_RATE:
+            raise ValueError("playback speed must be between 1 and %d in either direction" % RATES[-1])
+        values["playback_rate"] = nearest_rate(rate)
     play = command.get("play", command.get("playing"))
     if "play" in command or "playing" in command:
         if not isinstance(play, bool):
@@ -115,14 +137,19 @@ def handle_command(world: dict, command: dict) -> dict:
         out["meta"].update(playback_time=0, playback_high_water=0, playback_rate=1,
                            playback_playing=False, briefed=False, command_message="New exercise ready")
         return out
-    if kind not in {"continuous_briefed", "checkpoint"}:
+    if kind not in {"continuous_briefed", "checkpoint", "restore"}:
         raise ValueError("Unknown continuous command type")
-    checkpoint = _checkpoint(world, command)
+    if kind == "restore" and "t" not in command:
+        raise ValueError("A restored watch needs its time")
+    checkpoint = _checkpoint(world, command, restore=kind == "restore")
     out = copy.deepcopy(world)
     if kind == "continuous_briefed":
         out["meta"]["briefed"] = True
     else:
         out["meta"].update(checkpoint)
+        if kind == "restore":
+            # a save is loaded into a watch that is under way: it has been briefed, and it is held
+            out["meta"].update(briefed=True, playback_playing=False)
     out["meta"].pop("command_error", None)
     return out
 
@@ -176,7 +203,7 @@ def load_world(path: str | Path) -> dict:
                 meta.pop(name, None)
         rate = meta.pop("playback_rate", None)
         if type(rate) in (float, int) and 0 < abs(rate) <= 100000:
-            meta["playback_rate"] = math.copysign(min(3600, max(1, abs(rate))), rate)
+            meta["playback_rate"] = nearest_rate(math.copysign(min(OLD_MAX_RATE, max(1, abs(rate))), rate))
         return world
     except (KeyError, TypeError) as exc:
         raise ValueError("Incomplete continuous exercise save") from exc
