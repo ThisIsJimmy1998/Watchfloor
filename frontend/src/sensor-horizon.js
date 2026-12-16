@@ -395,7 +395,7 @@ float solidAt(Cloud k, float y, float lod, out float column) {
   #ifdef RAIN
     // rain hangs under what rains, in shafts, heaviest under a tower
     if (k.wet > 0. && y < BASE + 100.) {
-      dens += .11 * k.wet * k.a * (.12 + 1.5 * smoothstep(.42, .6, k.field)) * (1. + 1.5 * step(300., k.tall));
+      dens += .075 * k.wet * k.a * (.12 + 1.5 * smoothstep(.42, .6, k.field)) * (1. + 1.5 * step(300., k.tall));
       // and scud: ragged shreds hanging under the base of what rains, for a camera near enough to see them
       dens = max(dens, .6 * k.wet * k.a * smoothstep(50., 130., k.bump) * smoothstep(BASE - 380., BASE - 200., y));
     }
@@ -765,8 +765,22 @@ void main() {
       // whitecaps, as many as the wind raises: streaks of them where a pixel can hold one, a paler sea where it cannot
       // (two readings of the pattern at breadths and turns that never fall into step, or the sea shows a lattice)
       // (the pattern is small and repeats: each reading is pushed about by a broader one, or the sea shows a lattice)
-      float caps = capA * capB + .028 * (smoothstep(.38, .62, gust) - .6);
-      float foam = mix(hCaps.x * 1.4, smoothstep(hCaps.y, hCaps.y + .035, caps), 1. - smoothstep(6., 28., px));
+      // Each whitecap is its own: a wave breaks somewhere in a patch of sea a few boat-lengths long, spreads down the
+      // wind as a ragged streak and is gone in a few seconds. Which patches have one, where in the patch, and when,
+      // are drawn by lot for each patch (and more of them where the gusts are), so that no pattern repeats: a small
+      // tile cut at a level shows its own repeats as a lattice of dots at every height.
+      float caps = 0.;
+      vec2 wc = vec2(dot(m, hWind), dot(m, vec2(-hWind.y, hWind.x)));
+      float many = min(.92, hCaps.x * 7.5 * (.35 + 1.3 * smoothstep(.38, .62, gust)));
+      for (int i = 0; i < 2; i++) {
+        vec2 q = wc / (i == 0 ? vec2(36., 14.) : vec2(23., 9.5)) + (i == 0 ? vec2(0.) : vec2(17.3, 5.7)) + vec2(hClock * (i == 0 ? .11 : .16), 0.);
+        vec2 cell = floor(q), fq = fract(q);
+        float h1 = fract(sin(dot(cell + 31.7 * float(i), vec2(127.1, 311.7))) * 43758.5453), h2 = fract(h1 * 57.31), h3 = fract(h1 * 113.7);
+        float life = fract(hClock / (5. + 6. * h3) + h2);
+        vec2 off = (fq - vec2(.3 + .4 * h2, .3 + .4 * h3)) / vec2(.16 + .2 * life, .17);
+        caps = max(caps, step(1. - many, h1) * (1. - smoothstep(.45, 1., dot(off, off) + 1.1 * (capA - .45))) * smoothstep(0., .12, life) * (1. - smoothstep(.55, 1., life)));
+      }
+      float foam = mix(hCaps.x * 1.4, caps, 1. - smoothstep(6., 28., px));
       sea = mix(sea, vec3(.62) * (sunl * m0 + skyl) * .31831, clamp(foam, 0., 1.) * (1. - shore));
       // ---- the land of the map: country by its colour, its relief lit from the sun's side
       // forest on the hills, darker; fields and clearings on the low ground, paler and patched; bare rock high up
@@ -799,7 +813,8 @@ void main() {
         vec2 rq = m / 2700. + .6 * vec2(n2, n1);
         float road = min(abs(fract(rq.x) - .5), abs(fract(rq.y) - .5)) * 2700.;
         crop = mix(crop, vec3(.15, .14, .125), (1. - smoothstep(3.5, 5. + px, road)) * .85);
-        worked = mix(vec3(1.), clamp(crop / vec3(.085, .09, .042), .35, 2.6), nearby * lowness);
+        // (the world's own sheet of country is darker and rougher than fields are: the pattern is laid on it brighter)
+        worked = mix(vec3(1.), clamp(1.55 * crop / vec3(.085, .09, .042), .4, 3.6), nearby * lowness);
         veg = mix(veg, crop, nearby);
       }
       vec3 country = veg * (sunl * m0 * lie + skyl) * .31831;
@@ -874,10 +889,7 @@ void main() {
       scene.rgb = mix(scene.rgb, clamp(vec3(.17) + (scene.rgb - hLevel.x) * hLevel.y, .035, 4.) * scene.a, hLevel.z);
     #endif
     vec3 own = mix(scene.rgb / hExpo * mix(vec3(1.), worked, onLand * (1. - thing)) * mix(.5, 1., second.r), color * scene.a, graze * (1. - thing));
-    // (from low down the country is one country, near and far: the glass's own, not the world's sheet for some
-    // kilometres and then another beyond it; what stands on it, and any scene's own ground, is the world's as ever)
-    float sheet = 1. - onLand * (1. - smoothstep(800., 2500., hAlt));
-    color = mix(color, color * (1. - scene.a) + own, mix((1. - fade) * sheet, 1., thing) * (ground ? 1. : thing));
+    color = mix(color, color * (1. - scene.a) + own, mix(1. - fade, 1., thing) * (ground ? 1. : thing));
   #endif
   // What stands in the world above the horizon (an aircraft on the apron, a hangar, a tower) hides the sky behind
   // it, and is veiled by the air as far as itself and no farther: not by the whole sky's light, which would wipe it out.
