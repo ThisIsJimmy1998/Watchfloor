@@ -43,6 +43,27 @@ The renderer adds color and glow, attenuates lights over water and
 blends the night layer with daylight according to the exercise clock.
 The maps do not indicate present-day activity or changes in power supply.
 
+## The region: coast, lakes, rivers, places and heights
+
+The coast the sensor pictures draw outside the hand-built scenes, the lakes, the rivers, the positions and sizes of
+towns, and the land's height were reduced by `scripts/build_region.py` into `frontend/src/region-data.js` from files
+carried unmodified by the npm package `@sundownreel/mcp-geodata` 0.1.0 (fetched on 2026-12-16; none of that
+package's code is used):
+
+- [Natural Earth](https://www.naturalearthdata.com/) 5.1.2, 1:10m land, lakes, rivers and lake centerlines, and
+  populated places. Public domain. Kept for the theatre only (99 to 146 E, 3 S to 29 N), the coast to 1/1300 of a
+  degree, lakes over 8 km², rivers of rank 7 and above, places of 40,000 people and more. Made with Natural Earth.
+- Terrain Tiles (Mapzen/Tilezen `joerd`, hosted as AWS Open Data), zoom 4, Terrarium encoding. In this theatre the
+  tiles are built from SRTM and GMTED2010, courtesy of the U.S. Geological Survey, and ETOPO1, U.S. National Oceanic
+  and Atmospheric Administration (DOC/NOAA/NESDIS/NCEI): public domain, credit asked for. Kept: the land's height on
+  a lattice of 0.08 degrees (about nine kilometres, the data's own grain), in eight bits. Not for navigation.
+
+Everything finer is from knowledge of the places and says so in `frontend/src/region.js`: the heights of named
+summits, the outline and character of each metropolitan area and its high-rise cores, civil airfields and their
+runways, the main expressways and bridges, and what the low country is by place. No building is a model of a real
+one. The globe and the map still draw Natural Earth 1:50m (`watchfloor/web/geo.js`), which is also the coast the
+exercise's rules read.
+
 ## The night sky
 
 The stars seen from an aircraft's camera at night, and behind the globe, are the real ones: every star to

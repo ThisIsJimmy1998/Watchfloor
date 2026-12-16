@@ -426,6 +426,11 @@ const groundBump = /* glsl */`
 const countryPars = /* glsl */`
 uniform vec4 wfHole[4];
 uniform vec2 wfHillShift[4];
+// the region's rule on this frame's map (region-maps.js): height, how built-up, share worked, share of coast in ponds
+uniform sampler2D wfRegion;
+uniform vec4 wfRegBox;
+uniform vec3 wfCores[12];
+uniform float wfLights;
 vec2 wfRelief;
 `;
 const countryHead = /* glsl */`
@@ -445,12 +450,16 @@ const countryBody = /* glsl */`
     float hgt = .5 * r1.a + .32 * r2.a + .18 * r3.a;
     // Where the high ground is: whole districts of it, and a coastal plain of no fixed width in front.
     vec4 district = wfGrain(gp / 23000. + wfHillShift[3]);
-    float shelf = mix(250., 5200., district.g), upland = smoothstep(.3, .62, district.r + .35 * (wfGrain(gp / 7000. + wfHillShift[3] * 3.3).b - .5));
-    float rise = wild * upland * smoothstep(.15, 1., (inland - .25 * shelf) / shelf) * smoothstep(.3, .56, hgt + .12 * upland);
-    wfRelief = rise * hs;
+    // (where, and how high, is the region's rule: the same heights the horizon view marches and shades)
+    vec2 ruv = (wp - wfRegBox.xy) / wfRegBox.zw;
+    vec4 reg = texture2D(wfRegion, ruv);
+    // (its foot ragged: the rule's heights are smooth at a kilometre, and a range does not end along a ruled line)
+    float hReg = reg.r * reg.r * 4200., upland = smoothstep(100., 800., hReg * (.7 + .6 * district.r) + 160. * (wfGrain(gp / 7000. + wfHillShift[3] * 3.3).b - .5));
+    float rise = wild * upland * (.5 + .5 * smoothstep(.3, .56, hgt + .12 * upland));
+    wfRelief = rise * hs * (1. + .5 * smoothstep(600., 2200., hReg));
     col *= mix(1.06, .8, rise * smoothstep(.4, .7, hgt));                        // the high ground is the darkest forest; the slopes below it are lighter
     // The plain and the valley floors: plots of crop, stubble and orchard, their hedges, and here and there the pale roofs of a village.
-    float plain = wild * (1. - smoothstep(.04, .3, rise)) * smoothstep(30., 240., inland + 120. * (n4.r - .5));
+    float plain = wild * (1. - smoothstep(.04, .3, rise)) * smoothstep(30., 240., inland + 120. * (n4.r - .5)) * smoothstep(.04, .55, reg.b);
     if (plain > .01) {
       vec2 fp = gp + (n4.rg - .5) * 70. + (n3.ba - .5) * 9.;
       vec2 plotAt = fp / vec2(210., 130.), stripAt = fp / vec2(210., 26.);
@@ -471,6 +480,37 @@ const countryBody = /* glsl */`
       col = mix(col, crop, worked);
       radar = mix(radar, radar * (.45 + .5 * parcel.b), worked); heat += .05 * worked * (parcel.r - .3); lumpy *= 1. - .85 * worked;
     }
+    // Fishponds along the low coast of the deltas: dark water between pale bunds.
+    float pondy = wild * reg.a * (1. - smoothstep(1500., 7000., inland)) * (1. - smoothstep(12., 40., hReg)) * (1. - smoothstep(.2, .45, reg.g));
+    if (pondy > .03) {
+      vec2 pq = (wp + 60. * n4.rg) / vec2(260., 150.), pf = fract(pq);
+      float ph = fract(sin(dot(floor(pq), vec2(91.7, 263.3))) * 43758.5453), bund = min(min(pf.x, 1. - pf.x) * 260., min(pf.y, 1. - pf.y) * 150.), wet = step(ph, 1.25 * pondy) * smoothstep(.03, .12, pondy);
+      vec3 pond = mix(vec3(.1, .2, .2), vec3(.18, .3, .25), fract(ph * 13.3)) * smoothstep(3., 7. + wfPixel, bund) + vec3(.5, .47, .4) * (1. - smoothstep(3., 7. + wfPixel, bund));
+      col = mix(col, pond, wet); radar = mix(radar, .03 + .3 * (1. - smoothstep(3., 7. + wfPixel, bund)), wet); heat -= .06 * wet; lumpy *= 1. - wet;
+    }
+    // Towns and cities: blocks between streets, the grid turned district by district, pale sheds and dark parks among
+    // the roofs, towers in the cores; to a radar the brightest ground there is; warm; and by night lit along its streets.
+    float urb = wild * smoothstep(.3, .52, reg.g + .28 * (n4.b - .5) * step(.04, reg.g));
+    if (urb > 0.) {
+      float core = 0.;
+      for (int i = 0; i < 12; i++) if (wfCores[i].z > 0.) core = max(core, 1. - smoothstep(.35, 1., length(wp - wfCores[i].xy) / wfCores[i].z));
+      vec2 dq = floor(wp / 2600. + .5), dm = (fract(wp / 2600. + .5) - .5) * 2600.;
+      float ang = fract(sin(dot(dq, vec2(41.3, 289.1))) * 43758.5453) * 1.5708, ca = cos(ang), sa = sin(ang), size = mix(140., 80., core);
+      vec2 g = vec2(ca * wp.x - sa * wp.y, sa * wp.x + ca * wp.y), gf = fract(g / size);
+      float street = min(min(gf.x, 1. - gf.x), min(gf.y, 1. - gf.y)) * size, artery = min(min(abs(dm.x), abs(dm.y)), 1300. - max(abs(dm.x), abs(dm.y)));
+      float hsh = fract(sin(dot(floor(g / size) + 7. * dq, vec2(127.1, 311.7))) * 43758.5453), h2 = fract(hsh * 37.7), tall = step(.42, h2) * core;
+      vec3 roof = h2 > .88 ? vec3(.55, .6, .68) : h2 < .09 ? vec3(.16, .24, .12) : mix(vec3(.4, .38, .36), vec3(.68, .65, .61), hsh);
+      roof = mix(roof, mix(vec3(.5, .56, .63), vec3(.74, .74, .72), hsh), tall * .8) * (.85 + .3 * n1.b);
+      float built = smoothstep(4., 8. + wfPixel, street) * smoothstep(9., 15. + wfPixel, artery);
+      vec3 fabric = mix(vec3(.3, .3, .31), roof, built);
+      fabric = mix(vec3(.43, .42, .41) * (1. - .1 * core), fabric, 1. - smoothstep(22., 85., wfPixel));
+      col = mix(col, fabric, urb);
+      radar = mix(radar, mix(.8, mix(.25, .5 + .5 * hsh + .4 * tall, built * step(.09, h2)), 1. - smoothstep(22., 85., wfPixel)), urb);
+      heat += urb * (.07 + .09 * (hsh - .4) * built); lumpy *= 1. - urb; wfRelief *= 1. - urb;
+      float lamp = (1. - smoothstep(2., 6. + wfPixel, street)) * (.35 + .65 * hsh) + .9 * (1. - smoothstep(6., 14. + wfPixel, artery)) + 1.1 * tall * step(.5, fract(hsh * 91.));
+      float glow = mix(.3 + .55 * core, lamp * (1. - .9 * step(h2, .09)), 1. - smoothstep(18., 70., wfPixel));
+      if (wfSensor < .5) totalEmissiveRadiance += urb * wfLights * glow * .5 * mix(vec3(1., .7, .36), vec3(1., .93, .8), clamp(1.4 * core + .35 * h2, 0., 1.));
+    }
     // The beach the map's coast has wherever no scene says otherwise, wider on an open bay than under a headland.
     float strand = 9. + 26. * wild * n4.a;
     shoreV = vec2(1. - smoothstep(0., strand, inland + 3. * (n2.r - .5)), 0.);
@@ -487,6 +527,7 @@ export function worldLand(field) {
   const {grain, waves} = seaTiles();
   const uniforms = {...field, wfSensor: look.sensor, wfKind: {value: 0}, wfBase: {value: new THREE.Color(0x68735a)}, wfTone: {value: new THREE.Vector3(.28, .56, 0)},
     wfAlong: {value: new THREE.Vector2(1, 0)}, wfGrainMap: {value: grain}, wfWaves: {value: waves},
+    wfRegion: {value: null}, wfRegBox: {value: new THREE.Vector4(0, 0, 1, 1)}, wfCores: {value: Array.from({length: 12}, () => new THREE.Vector3())}, wfLights: {value: 0},
     wfHole: {value: Array.from({length: 4}, () => new THREE.Vector4(1, 1, -1, -1))}, wfHillShift: {value: Array.from({length: 4}, () => new THREE.Vector2())}};
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);

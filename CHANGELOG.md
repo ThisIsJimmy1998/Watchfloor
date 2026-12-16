@@ -60,6 +60,39 @@ requirement is rated and scored exactly as it was.
 ### Switch
 - `tracks.MIXED[key]["on"]`, one for each of the two requirements. Off, that requirement is compiled and played as one
   site, as before, and nothing else changes.
+## Unreleased: the region as a place: a finer coast, relief, country by place, and cities
+
+Outside the hand-built scenes the theatre is now drawn from one rule (`frontend/src/region.js`), from data where
+there is data and from knowledge, saying so, where there is not. The rules of the exercise, the evidence record and
+the scoring are unchanged; the coast the rules read is still the map's.
+
+### Added
+- **Data** (`scripts/build_region.py` makes `frontend/src/region-data.js`, 0.58 MB): Natural Earth 1:10m coast, lakes,
+  rivers and populated places for the theatre, and the land's height on a nine-kilometre lattice from open terrain
+  tiles (SRTM, GMTED2010, ETOPO1). Sources and licences are in `watchfloor/web/assets/ATTRIBUTION.md`. No new
+  dependency, nothing fetched at run time.
+- **The regional rule**: `regionAt(lat, lon)` gives land, height, how built-up, the city and whether a scene draws
+  it, high-rise core, share of open ground worked, ponds, mangrove and a one-word kind; `heightAt`, `landAt`,
+  `landRings`, `lakeRings`, `rivers`, and tables from knowledge of summits, cities, cores, airfields, trunk roads and
+  bridges. Hand-built scenes read it to match their edges.
+- **Relief**: the horizon view marches each look against the land's height (in the air pass, then again at the
+  picture's fineness), so ranges stand on the skyline with their true summits, end the air and the cloud behind
+  them, and are shaded by the real sun; forest, then grass and rock, with height.
+- **Cities**: fifty-five metropolitan areas and some hundred and seventy towns, each a footprint on its real coast:
+  street grids turned district by district, sheds, parks and wooded ground, towers with their shadows in the cores,
+  civil airfields with runways on their headings. By night their lamps, brighter toward the middle and thinner
+  after midnight, bloom in the lens and show from far off. To radar a town is the brightest ground; in infrared it
+  is warm.
+- **Country**: the share of open ground that is worked comes from the rule for the whole theatre (rice plains,
+  forested islands, upland), and fishponds line the low coasts of the deltas.
+
+### Changed
+- **The coast** in the sensor pictures (the world's sheet and the horizon view's far chart) is Natural Earth 1:10m
+  with its lakes: the Batanes, the Babuyan islands, Hong Kong's islands and Laguna de Bay are there. The globe and
+  the map keep the 1:50m coast, and so do the rules (ships keep 15 km off that one).
+- **The world's sheet** (the land behind a target picture) takes its high ground, its worked share, its ponds and
+  its towns from the same rule, so the country behind Yulin, the bases and every coastal site is that place's own.
+- In a free look the world's own sheet is drawn as the country beyond it at every height (it was only when low).
 
 ## Unreleased: an aircraft that searches for its subject
 

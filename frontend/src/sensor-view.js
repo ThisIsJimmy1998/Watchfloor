@@ -638,9 +638,9 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     scene.overrideMaterial = horizon.white;
     renderer.setRenderTarget(horizon.things(rw, rh)); renderer.clear(); renderer.render(scene, camera);
     scene.overrideMaterial = null;
-    // and from low down, the world's own sheet of country alone: where it is land, for the glass to draw as it draws
-    // the country beyond
-    if (own && free.alt < 2500) {
+    // and the world's own sheet of country alone: where it is land, for the glass to draw as it draws the country
+    // beyond (one land, near and far, at every height)
+    if (own) {
       const others = scene.children.filter(o => o.visible && o !== ground.land && !o.isLight);
       for (const o of others) o.visible = false;
       ground.land.visible = true;
