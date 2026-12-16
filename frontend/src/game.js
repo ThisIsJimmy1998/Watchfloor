@@ -13,7 +13,7 @@ import {passesFor, isSatellite, isAircraft, satelliteLook, aircraftLook, tierOf,
 import {decide, estimate} from './red-commander.js';
 import {cloudFraction, cflos, severe, metocBrief} from './weather-field.js';
 import {positionAt} from './timeline.js';
-import {tracksLive, isMoving, aimer, aimPoint, fixesAt, reportText, searchReachKm} from './tracks.js';
+import {tracksLive, isMoving, aimer, aimPoint, fixesAt, reportText, searchReachKm, movingPart, withParts} from './tracks.js';
 import {makeCrews, crewAt, searchAt, holdAt, searchSensor, SENSOR_WORDS} from './crew.js';
 
 export const STEP = 60;
@@ -185,7 +185,10 @@ export function simulate(world, log = {}) {
   const orders = [...(log.orders || [])].sort((a, b) => a.t - b.t);
   const reports = [...(log.reports || [])].sort((a, b) => a.t - b.t);
   const escalations = [...(log.escalations || [])].sort((a, b) => a.t - b.t);
-  const pirs = world.pirs.map(p => ({...p, baseDeadline: p.deadline, changes: []}));
+  const asked = world.pirs.map(p => ({...p, baseDeadline: p.deadline, changes: []}));
+  // The targets of the watch: each requirement and, after a requirement in two parts, its moving part as a target
+  // of its own (tracks.js). `sim.pirs` is all of them; a moving part names its requirement in `of`.
+  const pirs = withParts(world, asked);
   const pirById = new Map(pirs.map(p => [p.id, p]));
   // A requirement whose subject is under way is addressed through the analyst's estimate of it: `aim(t)` is
   // where the reports received and the fixes marked by time t put it. Everything below that points at a
@@ -607,7 +610,7 @@ export function simulate(world, log = {}) {
     for (const ac of air.values()) { stepAircraft(ac, t); mark(ac, t); sample(ac, t); }
   }
   say(0, 'inject', 'J2: Operation CORAL SENTRY', `${dtg(0)}. OPFOR has announced 'sea control drills' across the theater. INDOPACOM J2 issues ` +
-    `${pirs.filter(q => q.issued === 0).map(q => q.id).join(', ')}. Report by each requirement's latest time information is of value (LTIOV).`, {severity: 'major'});
+    `${asked.filter(q => q.issued === 0).map(q => q.id).join(', ')}. Report by each requirement's latest time information is of value (LTIOV).`, {severity: 'major'});
   // METOC's forecasts come at the synoptic hours, as a weather centre's do; nothing else in the watch goes by them
   for (const hour of world.meta.metoc_hours) {
     const brief = metocBrief(world, hour);
@@ -616,13 +619,14 @@ export function simulate(world, log = {}) {
   const notice = duration - world.meta.decision_notice_hours * HOUR;
   say(notice, 'inject', `J2: ${hoursText(world.meta.decision_notice_hours)} to the decision`, `${dtg(notice)}. At ${dtg(duration)} the Commander decides whether to move ` +
     'U.S. forces. Confirm reporting-path status before selecting the dissemination channel for each report.', {severity: 'major'});
-  for (const pir of pirs) {
-    // a subject under way comes with its last report, and a new one every few hours while the requirement is open
-    const reports = pir.aim ? pir.reports : [];
+  for (const pir of asked) {
+    // a subject under way comes with its last report, and a new one every few hours while the requirement is open;
+    // a requirement in two parts comes with what is known of its moving part, which is a target of its own
+    const subject = pir.aim ? pir : pirs.find(p => p.of === pir.id), reports = subject ? subject.reports : [];
     say(pir.issued, 'pir_issued', `New requirement · ${pir.id}`, (pir.inject_text || `${pir.id}: ${pir.question} LTIOV: ${dtg(pir.baseDeadline)}.`) +
-      (reports.length ? ' ' + reportText(reports[0], pir.motion) : ''), {pir: pir.id, severity: pir.priority === 1 ? 'major' : 'info'});
-    for (const r of reports.slice(1)) if (r.received < pir.deadline) say(r.received, 'locating', `J2: locating report · ${pir.id}`,
-      `${dtg(r.received)}. ${pir.id}, ${pir.title}. ${reportText(r, pir.motion)}`, {pir: pir.id, report: r.id});
+      (reports.length ? (subject === pir ? ' ' : ` ${subject.id}, ${subject.title}: `) + reportText(reports[0], subject.motion) : ''), {pir: pir.id, severity: pir.priority === 1 ? 'major' : 'info'});
+    for (const r of reports.slice(1)) if (r.received < pir.deadline) say(r.received, 'locating', `J2: locating report · ${subject.id}`,
+      `${dtg(r.received)}. ${subject.id}, ${subject.title}. ${reportText(r, subject.motion)}`, {pir: subject.id, report: r.id});
     say(pir.deadline, 'pir_deadline', `LTIOV · ${pir.id}`, `The latest time information is of value for ${pir.id} has passed.`, {pir: pir.id, severity: 'moderate'});
   }
   for (const tip of sim.tips) say(tip.t, 'tip', `Tipper · ${tip.pir}`, `${tip.text}. Low confidence, single source: a tipper, not imagery.`, {pir: tip.pir});
@@ -652,7 +656,13 @@ export function pirAt(sim, id, t) {
   for (const c of pir.changes) if (c.t <= t) deadline = c.deadline;
   return {...pir, deadline, escalated: pir.escalated != null && pir.escalated <= t};
 }
+// The requirements issued by time t, as they stand then. (A requirement in two parts is one requirement.)
 export function pirsAt(sim, t) {
+  return sim.pirs.filter(p => p.issued <= t && !p.of).map(p => pirAt(sim, p.id, t));
+}
+// The targets issued by time t: the requirements and, after each requirement in two parts, its moving part. This
+// is what a sensor can be pointed at and an aircraft sent to; `pirsAt` is what is asked and answered.
+export function targetsAt(sim, t) {
   return sim.pirs.filter(p => p.issued <= t).map(p => pirAt(sim, p.id, t));
 }
 
@@ -699,7 +709,7 @@ export function siteState(world, sim, site, t) {
   const fx = effectsAt(sim, t);
   if (site.kind === 'asat_laser') {
     let track = null, firing = null;
-    const open = pirsAt(sim, t);
+    const open = targetsAt(sim, t);
     for (const sat of world.satellites) {
       if (sat.sensor !== 'EO' || !isSatellite(sat)) continue;
       const a = lookAngles(site, positionAt(sat.route, t));
@@ -722,7 +732,7 @@ export function siteState(world, sim, site, t) {
     let jamming = null;
     for (const sat of world.satellites) {
       if (sat.sensor === 'EO' || !isSatellite(sat) || satelliteStatus(world, sim, sat, t).down) continue;
-      for (const pir of pirsAt(sim, t)) {
+      for (const pir of targetsAt(sim, t)) {
         const pass = passesFor(world, sat, pir).find(p => t >= p.start && t <= p.end);
         const e = pass && passEffects(world, sim, sat, pir, pass);
         if (e?.jam && e.site === site.id) jamming = {sat: sat.id, name: sat.name, pir: pir.id, until: pass.end, ordered: !!e.ordered};
@@ -791,7 +801,7 @@ export function lookAt(world, sim, asset, pir, t, mode = null) {
 // chosen or the one it opens on.
 export function targetsFor(world, sim, asset, t, mode = null) {
   const out = [];
-  for (const pir of pirsAt(sim, t)) {
+  for (const pir of targetsAt(sim, t)) {
     const look = lookAt(world, sim, asset, pir, t, mode);
     if (look.ok) out.push({pir, look});
   }
@@ -923,7 +933,7 @@ export function openGame(world, storage = globalThis.localStorage) {
     // the subject is. Nothing confirms it. It is the subject's position at the exposure's time, known from the
     // moment it is marked; marking the same exposure again replaces the mark from then on.
     markFix(shotId, place, t) {
-      const shot = this.log.shots.find(s => s.id === shotId), pir = shot && this.world.pirs.find(p => p.id === shot.pir);
+      const shot = this.log.shots.find(s => s.id === shotId), pir = shot && withParts(this.world, this.world.pirs).find(p => p.id === shot.pir);
       if (!shot || !isMoving(this.world, pir)) return {ok: false, why: 'A fix is marked on an exposure of a requirement whose subject is under way'};
       if (shot.bumped || t < shot.availableAt) return {ok: false, why: 'That exposure has not been delivered'};
       if (!Number.isFinite(place?.lat) || !Number.isFinite(place?.lon)) return {ok: false, why: 'A fix needs a position'};
@@ -944,8 +954,11 @@ export function openGame(world, storage = globalThis.localStorage) {
 }
 export function forgetGames() { games.clear(); }
 
+// The exposures taken by time t: all of them, or those of one requirement. A requirement in two parts has the
+// exposures of both its targets; asked for by its moving part's own name, that target's alone.
 export function shotsAt(game, t, pirId) {
-  return game.log.shots.filter(s => s.t <= t && (!pirId || s.pir === pirId));
+  const part = pirId && movingPart(game.world, game.world.pirs.find(p => p.id === pirId))?.id;
+  return game.log.shots.filter(s => s.t <= t && (!pirId || s.pir === pirId || s.pir === part));
 }
 // A shot reaches the analyst when it is delivered: at once for national systems and aircraft,
 // hours later for a commercial order.

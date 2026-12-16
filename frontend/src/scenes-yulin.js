@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import {M, C, ship, things, box, cyl, disc} from './target-models.js';
 import {random, rounded, sea, land, rect, dress, raised, shelf, blob, shallows, grid} from './target-ground.js';
 import {draft, inset, paint, hash, P} from './target-works.js';
+import {company} from './scenes-sea.js';
 
 const WHITE = 0xe9eae4, YELLOW = 0xd8a820, FOREST = 0x6b7559;
 const slab = {sar: .22, ir: .56}, white = paint(WHITE, slab), yellow = paint(YELLOW, slab);
@@ -155,7 +156,17 @@ export const yulin = {
     return [...xs.map(x => [x, -178, 120]), [-100, -420, 260]];
   },
   // ------------------------------------------------------------------ Yulin, basin and harbour mouth
-  SORTIE(g, v, ccd, rnd) {
+  // Asked in two parts (tracks.js), the scene is two. `part` 'moving' is what has put to sea, a column in open
+  // water steaming its own track, and nothing of Yulin. `part` 'fixed' is the harbour without it: the pier, the
+  // moorings and the mouth; in the variant where the large ships sail they lie alongside until `leaves`, the time
+  // they do. With no part the scene is whole, as it was first found.
+  SORTIE(g, v, ccd, rnd, {steam = null, part = null, leaves = null} = {}) {
+    if (part === 'moving') {
+      sea(g, 3600, 0x10344f, {wind: {from: 40, speed: 8}, swell: {from: 55, height: 1.6, length: 140}});
+      if (v === 'true') return company(g, steam, 180, [540, 180, -180, -540].map((z, i) => ['lhd', i % 2 ? 6 : -6, z, {speed: 15}]), [[0, 0, 700]]);
+      if (v === 'different') return company(g, steam, 180, Array.from({length: 8}, (_, i) => ['fac', i % 2 ? 11 : -11, 612 - i * 175, {speed: 30}]), [[0, 0, 700]]);
+      return [];
+    }
     sea(g, 4200);
     const oz = -1000, pier = QUAY + oz + 27, xs = BERTHS, moorings = [[-520, -520, 70], [-170, -360, 95], [230, -480, 80], [560, -300, 110]];
     // The storm moorings are fixtures: a buoy lies off each ship's bow when she is there and on its own when she is not.
@@ -165,10 +176,22 @@ export const yulin = {
     eastBase(g, rnd, oz, {alongside: xs.map(() => v === 'different' && !ccd), trees: 120, far: true, extra: buoys});
     const atPier = () => xs.map(x => g.add(ship('lhd', x, pier, 90)));
     const ev = [];
+    // what an image of the harbour must show to answer for the harbour, whatever is there: the pier and the moorings
+    const HARBOUR = [[0, -1168, 500], [0, -420, 650]];
     if (ccd) {                                           // netted hull shapes at the pier, smoke across the basin
       for (const x of xs) { box(g, x, pier, 230, 34, 12, M(0x8a8f8a, .06, .5)); things.net(g, x, pier, 262, 60); }
       things.smoke(g, 0, -600, 520, 16); things.smoke(g, 0, 80, 420, 12);
-      return [...xs.map(x => [x, -1168, 130]), [0, 300, 500]];
+      return part ? HARBOUR : [...xs.map(x => [x, -1168, 130]), [0, 300, 500]];
+    }
+    if (part) {
+      if (v === 'true' && leaves != null) {
+        // alongside until they sail; then the pier is empty and the column is the other scene
+        const hulls = xs.map(x => { const s = ship('lhd', x, pier, 90); g.add(s); return s; });
+        g.userData.animate = t => { for (const s of hulls) s.visible = t < leaves; };
+      }
+      if (v === 'benign') moorings.forEach(([x, z, h]) => g.add(ship('lhd', x, z, h, {awning: 14.4})));
+      if (v === 'different') atPier();
+      return HARBOUR;
     }
     if (v === 'true') { [420, 780, 1140, 1500].forEach((z, i) => g.add(ship('lhd', 30 + i * 14, z, 180, {speed: 15}))); ev.push([40, 900, 700], [0, -1168, 500]); }
     if (v === 'benign') { moorings.forEach(([x, z, h]) => g.add(ship('lhd', x, z, h, {awning: 14.4})));

@@ -126,7 +126,7 @@ def test_the_estimate_with_contacts_uses_no_float_sum():
 
 def test_a_watch_stored_before_crews_searched_is_refused(tmp_path):
     from watchfloor import continuous_server as server
-    assert continuous.VERSION == "sentry-7"
+    assert continuous.VERSION == "sentry-8"
     world = server.new_watch(json.loads((FIXTURES / "world-42.json").read_text()))
     assert world["meta"]["crew"]["contact_every"] == tracks.CREW["contact_every"]
     old = copy.deepcopy(world)

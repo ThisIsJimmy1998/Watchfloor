@@ -20,7 +20,7 @@ const start = w => { forgetGames(); return openGame(w, memoryStorage()); };
 const close = (a, b, tolerance, label) => assert.ok(Math.abs(a - b) <= tolerance, `${label}: ${a} against ${b}`);
 const turn = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
 const mover = live.pirs.find(p => p.key === 'COMBATANTS');
-const fixedPir = live.pirs.find(p => !p.moving);
+const fixedPir = live.pirs.find(p => !p.moving && !p.parts);
 const reaper = live.assets.find(a => a.id === 'MQ9-1'), triton = live.assets.find(a => a.id === 'MQ4C-1');
 // an exposure of a requirement at time t, as the console would record it, without a look to copy from
 const expose = (game, pir, t, more = {}) => shotFrom(game, live.satellites[0], pir, {mode: 'EO', gsd: .3, elevation: 60, azimuth: 0, slantKm: 600, sun: 40}, t, more);
@@ -83,7 +83,8 @@ test('with the switch off the watch is played at the named sites and nothing mov
 
 test('a moving requirement is addressed through the estimate; a fixed one is itself', () => {
   const sim = start(live).sim;
-  assert.deepEqual(sim.pirs.filter(p => p.aim).map(p => p.key), ['COMBATANTS', 'SAG']);
+  // (a requirement in two parts is addressed at its site, and its moving part, a target of its own, through an estimate)
+  assert.deepEqual(sim.pirs.filter(p => p.aim).map(p => p.of ? p.key + '/' + p.part : p.key), ['COMBATANTS', 'SORTIE/sea', 'SAG']);
   const pir = sim.pirs.find(p => p.id === mover.id), first = pir.reports[0];
   assert.ok(first.t < 0 && first.received === 0, 'the first report describes a time before the watch');
   const e = pir.aim(7200);

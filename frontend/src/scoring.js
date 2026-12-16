@@ -8,7 +8,7 @@ import {supportOf, levelRank, isRadar, isAircraft, findCollector} from './sensor
 import {gradeFinding} from './target-data.js';
 import {applicableLimits} from './reporting.js';
 import {aircraftAt, pirAt, pirsAt, shotsAt, reportsAt, delivered} from './game.js';
-import {motionKey, locatedShots} from './tracks.js';
+import {motionOf, locatedShots} from './tracks.js';
 
 export const FRAMEWORK = [
   {key: 'accuracy', group: 'Analytic tradecraft', name: 'Accuracy of judgments', weight: 15, standard: 'ICD 203, standard 9',
@@ -33,9 +33,20 @@ export const FRAMEWORK = [
 const DEFENSIBLE = {STRONG: ['DISSEMINATE', 'QUALIFY'], MODERATE: ['QUALIFY'], WEAK: ['QUALIFY', 'WITHHOLD'], NONE: ['WITHHOLD']};
 const CERT = ['POSSIBLE', 'PROBABLE', 'CONFIRMED'];
 const weightOf = pir => pir.priority === 1 ? 2 : 1;
+const partName = (pir, id) => pir.parts.fixed.id === id ? pir.parts.fixed.name : pir.parts.moving.name;
 
 // What a set of images, taken together, can support for one requirement.
+//
+// A requirement in two parts is read from its parts together. `pir.parts.shows` names the parts that have
+// something to show and the reading each supports by itself (hidden; watchfloor/tracks.py MIXED). The
+// requirement's own reading is supported when every one of those parts has been identified: then the certainty
+// is that of the weaker part, raised to confirmed, as for any requirement, by two kinds of sensor that both
+// identify, and the evidence is strong if each part was imaged to the level the requirement asks, or confirmed.
+// With one of two parts identified the evidence is partial: it supports what that part shows by itself
+// (`reading`), probable at most and never strong. An image that shows only a part with nothing to say by itself
+// bears on the question and identifies nothing.
 export function evidenceState(pir, shots) {
+  if (pir.parts) return partsState(pir, shots);
   const rated = shots.map(shot => ({shot, support: supportOf(pir, shot)})).filter(x => x.support.level !== 'none');
   if (!rated.length) return {state: 'NONE', best: null, level: 'none', readings: [], certainty: null, rated};
   const best = rated.reduce((a, b) => levelRank(b.support.level) > levelRank(a.support.level) ? b : a);
@@ -48,10 +59,38 @@ export function evidenceState(pir, shots) {
     deceived: rated.some(x => x.support.deceived)};
 }
 
+function partsState(pir, shots) {
+  const rated = shots.map(shot => ({shot, support: supportOf(pir, shot)})).filter(x => x.support.level !== 'none');
+  if (!rated.length) return {state: 'NONE', best: null, level: 'none', readings: [], certainty: null, rated, parts: {}, complete: false};
+  const best = rated.reduce((a, b) => levelRank(b.support.level) > levelRank(a.support.level) ? b : a);
+  const needed = Object.keys(pir.parts.shows), kindOf = x => isRadar(x.shot.mode) ? 'radar' : x.shot.mode, parts = {};
+  for (const id of [pir.parts.fixed.id, pir.parts.moving.id]) {
+    const seen = rated.map(x => ({shot: x.shot, support: x.support.parts[id]})).filter(x => x.support.level !== 'none');
+    const identified = seen.filter(x => levelRank(x.support.level) >= levelRank('identify') && !x.support.deceived);
+    const top = seen.length ? seen.reduce((a, b) => levelRank(b.support.level) > levelRank(a.support.level) ? b : a) : null;
+    parts[id] = {seen, identified, best: top, level: top ? top.support.level : 'none', certainty: identified.length ? top.support.certainty : null,
+      meets: seen.some(x => x.support.meets), needed: needed.includes(id), reading: pir.parts.shows[id] ?? null};
+  }
+  const got = needed.filter(id => parts[id].identified.length), complete = got.length === needed.length, deceived = rated.some(x => x.support.deceived);
+  if (!got.length) return {state: 'WEAK', best, level: best.support.level, readings: ['CONSISTENT'], certainty: 'POSSIBLE', rated, deceived, parts, complete: false};
+  const weakest = got.map(id => parts[id].certainty).reduce((a, b) => CERT.indexOf(b) < CERT.indexOf(a) ? b : a);
+  // the level the evidence reaches: of the parts it rests on, the one imaged least well
+  const level = got.map(id => parts[id].level).reduce((a, b) => levelRank(b) < levelRank(a) ? b : a);
+  if (!complete) {
+    const reading = parts[got[0]].reading;
+    return {state: 'MODERATE', best, level, readings: [reading, 'CONSISTENT'], reading, certainty: weakest === 'CONFIRMED' ? 'PROBABLE' : weakest, rated, deceived, parts, complete: false,
+      missing: needed.filter(id => !got.includes(id))};
+  }
+  let certainty = weakest;
+  if (certainty === 'PROBABLE' && new Set(got.flatMap(id => parts[id].identified.map(kindOf))).size >= 2) certainty = 'CONFIRMED';
+  const state = got.every(id => parts[id].meets) || certainty === 'CONFIRMED' ? 'STRONG' : 'MODERATE';
+  return {state, best, level, readings: [pir.reading, 'CONSISTENT'], reading: pir.reading, certainty, rated, deceived, parts, complete: true};
+}
+
 // One exposure's worksheet against what that exposure could show.
 export function gradeSheet(world, game, pir, shot) {
   const support = supportOf(pir, shot);
-  return gradeFinding(pir, support, shot.finding, motionKey(world, game.log.fixes || [], pir, shot, support, shot.finding?.t ?? Infinity));
+  return gradeFinding(pir, support, shot.finding, motionOf(world, game.log.fixes || [], pir, shot, support, shot.finding?.t ?? Infinity));
 }
 
 function reviewReport(world, game, pir, report, heldAtFiling) {
@@ -64,13 +103,17 @@ function reviewReport(world, game, pir, report, heldAtFiling) {
     return {report, ev: all, accuracy: ok ? 1 : all.state === 'MODERATE' ? .5 : 0, uncertainty: ok ? 1 : 0, sourcing: 1, distinction: 1, notes};
   }
   // accuracy: the reading against what the cited imagery can show
-  const identified = levelRank(ev.level) >= levelRank('identify') && ev.readings.includes(pir.reading);
+  // (what the cited imagery supports: the requirement's reading, or for a requirement in two parts of which only
+  // one was cited, what that part shows by itself)
+  const right = ev.reading ?? pir.reading;
+  const identified = levelRank(ev.level) >= levelRank('identify') && ev.readings.includes(right);
   let reading;
   if (ev.state === 'NONE') { reading = 0; notes.push('The cited imagery shows nothing usable; the report rests on no evidence.'); }
   else if (identified) {
-    reading = report.reading === pir.reading ? 1 : report.reading === 'CONSISTENT' ? .5 : 0;
+    reading = report.reading === right ? 1 : report.reading === 'CONSISTENT' ? .5 : 0;
     if (reading === .5) notes.push('Under-read: the cited imagery identified what was there.');
     if (!reading) notes.push('Misread: the cited imagery showed something else.');
+    if (ev.missing) notes.push(`The cited imagery shows one part of what was asked: nothing cited shows ${ev.missing.map(id => partName(pir, id)).join(' or ')}.`);
   } else {
     reading = report.reading === 'CONSISTENT' ? 1 : report.reading === pir.reading ? .25 : 0;
     if (reading === .25) notes.push('Right, but the cited imagery could not show it: a guess the evidence did not support.');

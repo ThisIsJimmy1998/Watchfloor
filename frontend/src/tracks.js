@@ -32,8 +32,39 @@ export const SPEED_TOLERANCE = 1;        // knots past a band's edge
 const RAD = Math.PI / 180;
 
 export const tracksLive = world => !!world?.meta?.moving_targets;
-// A requirement the analyst has to locate and track: its subject is under way and the switch is on.
-export const isMoving = (world, pir) => tracksLive(world) && !!pir?.moving && !!pir.track && !!pir.reports?.length;
+// A requirement the analyst has to locate and track: its subject is under way and the switch is on. (The moving
+// part of a requirement in two parts is one even where nothing is there: `absent`. It has an estimate and no track.)
+export const isMoving = (world, pir) => tracksLive(world) && !!pir?.moving && (!!pir.track || !!pir.absent) && !!pir.reports?.length;
+
+// ---------------------------------------------------------------- requirements in two parts
+// Some requirements are about a place and about something that may have left it (watchfloor/tracks.py MIXED).
+// The exercise carries such a requirement as its fixed site with `parts` beside it: the words for each part, the
+// moving part's own reports and (hidden) track, and (hidden) which parts have something to show. Here the moving
+// part becomes a target of its own, named after its requirement (PIR-3 and PIR-3b): a moving requirement in
+// everything that points a sensor or an aircraft, and one requirement with the other in everything that is
+// asked, answered and scored. `of` names its requirement; `absent` says nothing is there; `leaves` is when a
+// sortie puts to sea. Its LTIOV is its requirement's, whatever becomes of that.
+const partTargets = new WeakMap();
+export const inParts = (world, pir) => tracksLive(world) && !!pir?.parts;
+export function movingPart(world, pir) {
+  if (!inParts(world, pir) || pir.of) return null;
+  let target = partTargets.get(pir);
+  if (!target) {
+    const m = pir.parts.moving;
+    target = {...pir, id: m.target, of: pir.id, part: m.id, title: m.title, extent_m: m.extent_m, moving: true, motion: m.motion, reports: m.reports, track: m.track, axis: m.axis,
+      leaves: m.leaves ?? null, absent: !m.track, deceivable: false, sorties: [], inject_text: ''};
+    for (const k of ['deadline', 'escalated']) Object.defineProperty(target, k, {get: () => pir[k], enumerable: true});
+    partTargets.set(pir, target);
+  }
+  return target;
+}
+// The targets of the exercise: every requirement and, after each requirement in two parts, its moving part.
+export const withParts = (world, pirs) => pirs.flatMap(p => { const m = movingPart(world, p); return m ? [p, m] : [p]; });
+// The id of the requirement a target belongs to: its own, or for a moving part its requirement's.
+export const requirementId = pir => pir?.of || pir?.id;
+// Whether a target's subject is out in the world at time t. The subject of a moving part that does not exist never
+// is, and a sortie lies in harbour, part of the harbour's scene, until it leaves.
+export const afloat = (world, pir, t) => !isMoving(world, pir) || !!pir.track && (pir.leaves == null || t == null || t >= pir.leaves);
 
 // A date-time group that also reads before the watch opens: a first report describes an earlier time (D0 2140Z).
 export function dtgOf(t) {
@@ -68,8 +99,9 @@ export function headingAt(track, t) {
   return here;
 }
 // Where a requirement's subject truly is. For a fixed site, or with the switch off, that is the site.
+// (A moving part with nothing in it has no place: it is given its site, and `afloat` says it is not there.)
 export function truthAt(world, pir, t) {
-  return isMoving(world, pir) ? trackState(pir.track, t) : {lat: pir.lat, lon: pir.lon, course: 0, kn: 0};
+  return isMoving(world, pir) && pir.track ? trackState(pir.track, t) : {lat: pir.lat, lon: pir.lon, course: 0, kn: 0};
 }
 
 // ---------------------------------------------------------------- neutral shipping
@@ -165,7 +197,7 @@ export function locatedShots(world, fixes, pirs, asOf = Infinity) {
   const out = new Set();
   for (const f of fixesAt(fixes || [], asOf)) {
     const pir = pirs.find(p => p.id === f.pir);
-    if (pir && isMoving(world, pir) && km(f, positionAt(pir.track, f.at)) <= FIX_TRUE_KM) out.add(f.shot);
+    if (pir && isMoving(world, pir) && afloat(world, pir, f.at) && km(f, positionAt(pir.track, f.at)) <= FIX_TRUE_KM) out.add(f.shot);
   }
   return out;
 }
@@ -200,6 +232,8 @@ const RANK = {none: 0, detect: 1, identify: 2, classify: 3, target: 4};
 // `accept` lists the answers that earn each line; an empty list means the line is not determinable.
 export function motionKey(world, fixes, pir, shot, support, asOf = Infinity) {
   if (!isMoving(world, pir) || !shot) return null;
+  // (nothing is there, or it has not yet put to sea: neither line can be answered from anything)
+  if (!afloat(world, pir, shot.t)) return {course: null, kn: null, made: [], image: {course: false, speed: false}, accept: {course: [], speed: []}};
   const now = trackState(pir.track, shot.t);
   const image = !!support && !support.deceived && RANK[support.level] >= RANK.identify;
   const sound = fixesAt(fixes.filter(f => f.pir === pir.id), asOf).filter(f => km(f, positionAt(pir.track, f.at)) <= FIX_TRUE_KM), made = [];
@@ -215,6 +249,14 @@ export function motionKey(world, fixes, pir, shot, support, asOf = Infinity) {
   return {course: now.course, kn: now.kn, made, image: {course: image, speed: image},
     accept: {course: all([image ? courseAnswers(now.course, now.kn) : [], ...made.map(m => courseAnswers(m.course, m.kn))]),
       speed: all([image ? speedAnswers(now.kn) : [], ...made.map(m => speedAnswers(m.kn))])}};
+}
+
+// The same for any exposure of any requirement: of its own subject if that is under way; of the moving part of a
+// requirement in two parts, through the support the exposure gives that part; null for a fixed site.
+export function motionOf(world, fixes, pir, shot, support, asOf = Infinity) {
+  if (!inParts(world, pir)) return motionKey(world, fixes, pir, shot, support, asOf);
+  const target = pir.of ? pir : movingPart(world, pir);
+  return motionKey(world, fixes, target, shot, support?.parts ? support.parts[target.part] : support, asOf);
 }
 
 // ---------------------------------------------------------------- the search
@@ -257,7 +299,7 @@ export function searchReachKm(asset, profileName, mode = null) {
 // report against where the subject was and what it was doing, each fix against where the subject was, and
 // what each exposure would have shown of course and speed.
 export function trackReview(world, fixes, shots, pir, t = world.duration) {
-  if (!isMoving(world, pir)) return null;
+  if (!isMoving(world, pir) || !pir.track) return null;
   const from = Math.min(pir.reports[0].t, pir.issued), points = [];
   for (let at = Math.ceil(from / 1800) * 1800; at <= t; at += 1800) points.push({t: at, ...trackState(pir.track, at)});
   const legs = pir.track.slice(0, -1).filter((p, i) => pir.track[i + 1].t > from && p.t < t).map(p => { const s = trackState(pir.track, Math.max(p.t, from)); return {t: Math.max(p.t, from), course: s.course, kn: s.kn}; });
@@ -276,6 +318,18 @@ export function trackReview(world, fixes, shots, pir, t = world.duration) {
 
 // A report as the analyst reads it.
 export function reportText(report, motion) {
+  // A reckoning is no report of anything seen: it says where the feared activity would be if it had begun when the
+  // indications did, and it is worded so that it is true whatever is there.
+  if (report.kind === 'reckoned') {
+    const at = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? 'N' : 'S'} ${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? 'E' : 'W'}`;
+    return `No source holds a contact at sea. If the ships sailed when the indications began, they cleared ${at} at about ${dtgOf(report.t)}, ` +
+      `and a column leaving on the usual departure steers ${String(report.course).padStart(3, '0')}° at ${report.kn} kt. That is ${report.source}: reckoned, not observed. ` +
+      `If they sailed it is good to about ${motion.accuracy.km} km, ${motion.accuracy.deg}° and ${motion.accuracy.kn} kt. Not imagery.`;
+  }
+  if (report.kind === 'sighting') {
+    const at = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? 'N' : 'S'} ${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? 'E' : 'W'}`;
+    return `Last reported at ${at} at ${dtgOf(report.t)}, by ${report.source}. No course or speed was given. Good to about ${motion.accuracy.km} km. Not imagery.`;
+  }
   const lat = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? 'N' : 'S'}`, lon = `${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? 'E' : 'W'}`;
   const way = report.kn < STOPPED_KN ? 'no way on' : `course ${String(report.course).padStart(3, '0')}°, ${report.kn} kt`;
   return `Last reported at ${lat} ${lon} at ${dtgOf(report.t)}, ${way}, by ${report.source}. Good to about ${motion.accuracy.km} km, ` +

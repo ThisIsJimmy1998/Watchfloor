@@ -228,7 +228,7 @@ def test_an_exercise_that_still_goes_by_periods_or_has_an_event_outside_the_watc
 def test_a_watch_saved_under_the_periods_is_refused(tmp_path):
     import copy
     from watchfloor import continuous_server as server
-    assert continuous.VERSION == "sentry-7"
+    assert continuous.VERSION == "sentry-8"
     fixture = Path(__file__).resolve().parent.parent / "frontend" / "tests" / "fixtures" / "world-42.json"
     world = server.new_watch(json.loads(fixture.read_text()))
     old = copy.deepcopy(world)

@@ -22,11 +22,16 @@ export const MOTION = {
   ],
 };
 // The worksheet for one requirement: its own lines and recognition keys and, when its subject is under way
-// (`moving`), the course and speed lines with theirs.
+// (`moving`), the course and speed lines with theirs. A requirement in two parts has its own lines, each about
+// one part, and the course and speed of its moving part.
 export function worksheetFor(pir, moving = false) {
+  if (pir.parts) { const spec = PARTED[pir.key], id = pir.parts.moving.id;
+    return {...spec, parts: partWords(pir), observables: [...spec.observables, ...MOTION.observables.map(o => ({...o, part: id}))], keys: [...spec.keys, ...MOTION.keys]}; }
   const spec = TARGETS[pir.key];
   return moving ? {...spec, observables: [...spec.observables, ...MOTION.observables], keys: [...spec.keys, ...MOTION.keys]} : spec;
 }
+// The words for the two parts of a requirement, by part id, in the order fixed then moving.
+export const partWords = pir => pir.parts ? {[pir.parts.fixed.id]: pir.parts.fixed.name, [pir.parts.moving.id]: pir.parts.moving.name} : null;
 
 export const TARGETS = {
   AMPHIB: {
@@ -214,23 +219,62 @@ export const TARGETS = {
   },
 };
 
+// The same two requirements when they are asked in two parts (watchfloor/tracks.py MIXED): a place, and what may
+// have left it. Each line is about one part (`part`, the part's id) and is answered from an exposure that shows
+// that part; from an exposure of the other part its honest answer is "not determinable". Where the moving part
+// does not exist (`truth` has no entry for the variant) no exposure can show it, and the line never has another
+// answer. The course and speed lines are the moving part's.
+export const PARTED = {
+  SORTIE: {
+    place: 'East pier and moorings, Yulin Naval Base; and the sea to the south',
+    observables: [
+      {id: 'pier', part: 'harbour', level: 'detect', prompt: 'Large hulls alongside the east pier',
+        options: ['None: the pier is empty', 'One or two', 'Three or four'], truth: {true: 0, benign: 0, different: 2}},
+      {id: 'where', part: 'harbour', level: 'identify', prompt: 'Where the large ships are',
+        options: ['Not in the harbour: the pier and the storm moorings are empty', 'On the storm moorings inside the breakwater', 'Still alongside the pier'],
+        truth: {true: 0, benign: 1, different: 2}},
+      {id: 'sea', part: 'sea', level: 'identify', prompt: 'What is under way to seaward',
+        options: ['Four large ships in column, long wakes', 'A column of eight small fast craft'], truth: {true: 0, different: 1}},
+    ],
+    keys: TARGETS.SORTIE.keys,
+  },
+  BARRIER: {
+    place: 'Northern entrance, Bashi Channel; and the line reported there',
+    observables: [
+      {id: 'across', part: 'entrance', level: 'classify', prompt: 'What lies across the entrance',
+        options: ['A line of floats from the shore across the entrance, anchored', 'Nothing lies across the entrance'], truth: {true: 0, benign: 1, different: 1}},
+      {id: 'line', part: 'line', level: 'detect', prompt: 'The line reported',
+        options: ['A line of small objects with two vessels at one end', 'No line: two small craft working back and forth'], truth: {true: 0, benign: 0, different: 1}},
+      {id: 'what', part: 'line', level: 'classify', prompt: 'What the objects are',
+        options: ['Rectangular pontoons, linked end to end', 'Circular pens, in a string under tow', 'No floating objects; spheres on the craft\'s stern racks'],
+        truth: {true: 0, benign: 1, different: 2}},
+    ],
+    keys: TARGETS.BARRIER.keys,
+  },
+};
+
 const RANK = {none: 0, detect: 1, identify: 2, classify: 3, target: 4};
+const UNSEEN = {level: 'none', deceived: false};
 
 // The honest answers for one image: each observable's truth where the image can show it,
 // and "not determinable" where it cannot. Radar shows size, outline and layout, never markings,
 // so it stops at identify; an image deceived by camouflage shows nothing that can be relied on.
 //   motion: for an exposure of a subject under way, what it and the analyst's fixes can say of course and
 //           speed (motionKey); the two lines are keyed from it. Absent for a fixed site: nothing is added.
+//   in two parts: each line is answered from the support the exposure gives its own part (`support.parts`,
+//           sensors.js supportOf); a rating with no parts (a perfect image, for the outbrief) serves every line.
 export function answerKey(pir, support, motion = null) {
-  const spec = TARGETS[pir.key];
+  const parted = !!pir.parts, spec = parted ? PARTED[pir.key] : TARGETS[pir.key];
   const rows = spec.observables.map(o => {
-    const can = !support.deceived && RANK[support.level] >= RANK[o.level];
-    return {id: o.id, prompt: o.prompt, determinable: can, answer: can ? o.options[o.truth[pir.variant]] : UNDETERMINED};
+    const s = parted && support.parts ? support.parts[o.part] || UNSEEN : support, there = o.truth[pir.variant] != null;
+    const can = there && !s.deceived && RANK[s.level] >= RANK[o.level];
+    return {id: o.id, prompt: o.prompt, determinable: can, answer: can ? o.options[o.truth[pir.variant]] : UNDETERMINED, ...(parted ? {part: o.part} : {})};
   });
   if (motion) for (const o of MOTION.observables) {
     // a course near a sector's edge, or one read from the hull while another was made good between fixes, has more than one honest answer
     const accept = motion.accept[o.id];
-    rows.push({id: o.id, prompt: o.prompt, determinable: accept.length > 0, answer: accept[0] || UNDETERMINED, accept: accept.length ? accept : [UNDETERMINED]});
+    rows.push({id: o.id, prompt: o.prompt, determinable: accept.length > 0, answer: accept[0] || UNDETERMINED, accept: accept.length ? accept : [UNDETERMINED],
+      ...(parted ? {part: pir.parts.moving.id} : {})});
   }
   return rows;
 }

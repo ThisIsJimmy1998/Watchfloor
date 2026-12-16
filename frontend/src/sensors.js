@@ -206,14 +206,25 @@ const RES_FOR_LEVEL = {identify: 'medium', classify: 'high', target: 'very_high'
 // The highest level of intelligence one image supports for one requirement. This is the hidden
 // rating of the evidence: it is never shown during the watch and is revealed in the outbrief.
 //   visible: share of the scene's evidence in frame and unobscured (0 to 1)
+// A requirement in two parts (tracks.js) is rated part by part. An exposure belongs to one of its two targets
+// and records the share of that target's evidence it shows (`visible`) and, where the same picture shows the
+// other part as well, the share of that (`also`). `parts` gives the support for each part by its id; the
+// exposure's own level is the better of the two, since it bears on the requirement if it shows either.
+// Camouflage is laid over the place: it never covers what has left it.
 export function supportOf(pir, shot) {
+  if (!pir?.parts || !shot) return rate(pir, shot, shot?.visible ?? 0, true);
+  const moving = shot.pir ? shot.pir === pir.parts.moving.target : !!pir.of;
+  const own = rate(pir, shot, shot.visible ?? 0, !moving), other = rate(pir, shot, shot.also ?? 0, moving);
+  const best = levelRank(other.level) > levelRank(own.level) ? other : own;
+  return {...best, parts: {[pir.parts[moving ? 'moving' : 'fixed'].id]: own, [pir.parts[moving ? 'fixed' : 'moving'].id]: other}};
+}
+function rate(pir, shot, visible, covered) {
   const none = {level: 'none', meets: false, readings: [], deceived: false, why: ''};
   if (!shot || shot.bumped) return {...none, why: 'not collected'};
   const fx = shot.fx || {};
   if (shot.dark) return {...none, why: 'no daylight at the target'};
   if ((fx.dazzle || 0) >= .5) return {...none, why: 'sensor dazzled'};
   if ((fx.jam || 0) >= .5) return {...none, why: 'radar jammed'};
-  const visible = shot.visible ?? 0;
   if (visible < .25) return {...none, why: 'target obscured or out of frame'};
   const tier = tierOf(shot.gsd), radar = isRadar(shot.mode);
   let level;
@@ -229,7 +240,7 @@ export function supportOf(pir, shot) {
     if (shot.mode === 'IR' && levelRank(level) > levelRank('identify')) level = LEVELS[levelRank(level) - 1];
   }
   if (visible < .6 && levelRank(level) > levelRank('detect')) level = 'detect';
-  const deceived = !!fx.ccd && !radar;
+  const deceived = covered && !!fx.ccd && !radar;
   if (deceived) level = levelRank(level) >= levelRank('detect') ? 'detect' : 'none';
   if (level === 'none') return {...none, why: 'too coarse to show the activity'};
   const identified = levelRank(level) >= levelRank('identify');

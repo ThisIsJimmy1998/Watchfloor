@@ -12,7 +12,7 @@
 import {km, bearing, destination, toward, dtg} from './geo.js';
 import {aircraftLook, sensorsOf, isRadar} from './sensors.js';
 import {cloudFraction} from './weather-field.js';
-import {SEARCH, searchKind, KNOT_KMH, STOPPED_KN, trafficNear, trackState, deadReckon} from './tracks.js';
+import {SEARCH, searchKind, KNOT_KMH, STOPPED_KN, trafficNear, trackState, deadReckon, afloat} from './tracks.js';
 
 const NUMBER = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
 const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
@@ -102,8 +102,9 @@ export function patternPoint(frame, axis, point, t) {
 export function candidates(world, pir, centre, radiusKm, kind, t, reach = () => true) {
   const rule = world.meta.crew.detect[kind] || world.meta.crew.detect.turret, n = pir.motion.company || 2, out = [];
   const alike = (v, o) => rule.deg == null || (Math.max(v.kn, o.kn) < STOPPED_KN || turn(v.course, o.course) <= rule.deg) && Math.abs(v.kn - o.kn) <= rule.kn;
-  const truth = trackState(pir.track, t);
-  if (km(centre, truth) <= radiusKm && reach(truth)) out.push({key: 'S', subject: true, lat: truth.lat, lon: truth.lon, course: truth.course, kn: truth.kn, spanKm: 0, count: n});
+  // (the moving part of a requirement in two parts may have nothing in it, or not have put to sea yet)
+  const truth = afloat(world, pir, t) ? trackState(pir.track, t) : null;
+  if (truth && km(centre, truth) <= radiusKm && reach(truth)) out.push({key: 'S', subject: true, lat: truth.lat, lon: truth.lon, course: truth.course, kn: truth.kn, spanKm: 0, count: n});
   const seen = trafficNear(world, t, centre, radiusKm + rule.km).filter(v => reach(v)), keys = new Set();
   for (const v of seen) {
     if (km(centre, v) > radiusKm) continue;

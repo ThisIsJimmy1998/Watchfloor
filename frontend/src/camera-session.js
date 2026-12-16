@@ -425,6 +425,9 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       sun: look.sun, cloud: look.cloud, cflos: look.cflos, dark: !!look.dark, orbital, extent: pir.extent_m, crop: {zoom: taken.frame.zoom, x: 0, y: 0, ...shot},
       fx: {dazzle: look.dazzle || 0, jam: look.jam || 0, ccd: !!look.ccd}, availableAt: t + (look.latency || 0), commercial: !!look.commercial, bumped,
       visible: bumped ? 0 : seen};
+    // a requirement in two parts: the share of its other part's evidence that the same frame shows, where the two lie together
+    const mate = pir.parts ? game.sim.pirs.find(p => pir.of ? p.id === pir.of : p.of === pir.id) : null, also = mate && !bumped ? view.visible(taken.view, t, shot, mate) : 0;
+    if (also > 0) record.also = also;
     // where the sensor was aimed, when the operator had steered it off the target: the measuring tool needs it
     if (Math.hypot(taken.offset.x, taken.offset.z) > .01) record.aim = {x: Math.round(taken.offset.x * 100) / 100, z: Math.round(taken.offset.z * 100) / 100};
     // a subject under way: the estimate the sensor was cued to, which is the point the record is laid out about
