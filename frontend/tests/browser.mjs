@@ -138,27 +138,29 @@ try {
   await page.keyboard.press('r');
   await poll(async () => { const a = await aim(); return Math.round(a.field) === Math.round(site) && a.steer.x === 0 && a.steer.z === 0; }).toBe(true);
   await poll(() => page.evaluate(() => !window.CA.test.sensor().shown()?.slewing)).toBe(true);
+  // The sky and the sea are functions of the watch time alone. Wind the watch back a quarter of an hour and
+  // forward again while it is held: the same cloud, shadow and water are on the glass. (A few pixels of a hull's
+  // wake are not the same after any seek, with or without weather: one sample in five hundred may differ.)
+  const pixels = () => sensor.locator('canvas').evaluate(c => {
+    const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, out = [];
+    for (let i = 0; i < data.length; i += 4 * 113) out.push(data[i + 1]);
+    return out;
+  });
+  const apart = (a, b) => a.length !== b.length ? 1 : a.reduce((n, v, i) => n + (v !== b[i] ? 1 : 0), 0) / a.length;
+  const still = async () => { let last = await pixels(); for (;;) { await page.waitForTimeout(700); const now = await pixels(); if (apart(now, last) === 0) return now; last = now; } };
+  const held = await still(), heldAt = (await state()).t;
+  expect((await state()).playing).toBe(false);
+  await page.evaluate(t => window.CA.test.seek(t), heldAt - 900);
+  await poll(async () => apart(await pixels(), held)).toBeGreaterThan(.05);
+  await page.evaluate(t => window.CA.test.seek(t), heldAt);
+  await poll(async () => { const a = await aim(); return a.chosen === ride.pir.id && Math.round(a.field) === Math.round(site); }).toBe(true);
+  await poll(async () => apart(await pixels(), held)).toBeLessThan(.002);
   // Zoom in to look, and take the exposure from there: the sensor collects the whole site frame all the same.
   for (let i = 0; i < 6; i++) await page.keyboard.press('+');
   await poll(async () => (await aim()).field).toBeLessThan(site / 3);
   await expect(sensor.locator('.cam-hint')).toContainText('collects the whole');
   // the picture is drawn: not one flat colour
   await poll(picture).toBeGreaterThan(8);
-  // The sky and the sea are functions of the watch time alone. Wind the watch on a quarter of an hour and back
-  // while it is held: the same cloud, shadow and water are on the glass, pixel for pixel.
-  const pixels = () => sensor.locator('canvas').evaluate(c => {
-    const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-    let hash = 0;
-    for (let i = 0; i < data.length; i += 4 * 113) hash = Math.imul(hash ^ data[i + 1], 16777619);
-    return hash;
-  });
-  const still = async () => { let last = await pixels(); for (;;) { await page.waitForTimeout(700); const now = await pixels(); if (now === last) return now; last = now; } };
-  const held = await still();
-  await page.evaluate(t => window.CA.test.seek(t), ride.pass.tca + 900);
-  await poll(pixels).not.toBe(held);
-  await page.evaluate(t => window.CA.test.seek(t), ride.pass.tca);
-  await poll(async () => (await aim()).chosen).toBe(ride.pir.id);
-  await poll(pixels).toBe(held);
   await page.keyboard.press(' ');
   await poll(async () => (await log()).shots.length).toBe(1);
   const shot = (await log()).shots[0];
