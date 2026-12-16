@@ -692,7 +692,8 @@ void main() {
     vec3 fullT = trans;
     // the cloud the aircraft itself is in, if it is in one
     Cloud here;
-    float hereTop, inCloud = smoothstep(.03, .45, cloudAt(hCam, hAlt, 9.5, here, hereTop));
+    // (in cloud, that is: rain under the base, however heavy, is something seen through)
+    float hereTop, inCloud = hAlt > BASE - 120. ? smoothstep(.03, .45, cloudAt(hCam, hAlt, 9.5, here, hereTop)) : 0.;
     march(d, b, ground ? s0 : 900000., jitter, scat, fullT, S, T);
     if (inCloud > 0.) {
       // inside cloud there is no picture: one luminous grey, brighter toward its top, and wisps where it thins
