@@ -15,8 +15,8 @@ from it; the server never adjudicates.
 | `bases` | Airfields the aircraft fly from |
 | `pirs` | Requirements: `id`, `key`, `question`, `priority`, `sector`, target `lat`/`lon`/`extent_m`, `issued` and `deadline` in seconds, `min_res`, `level`, and the hidden `variant`, `reading`, `truth`, `finding`. A requirement whose subject is under way (`moving`) also has `motion` (`top_kn`, and the `accuracy` a locating report is good to: `km`, `deg`, `kn`), `reports` (each `id`, `received`, `t`, `lat`, `lon`, `course`, `kn`, `source`; `t` is the time described and may be before the watch) and the hidden `track`: waypoints `t`, `lat`, `lon` from seven hours before the watch to its end, joined by great circles at steady speed, and `axis`, the base course its formation is laid along (null for a group that drifts). A fixed site has `moving: false`, `motion: null`, `reports: []`, `track: null`, `axis: null`. `lat` and `lon` are always the named site. Every requirement has `sorties`: the flying programme of its apron, empty unless real aircraft stand on it. A sortie is `n`, `slots` (the stands it empties), `taxi`, `off`, `on`, `in` (seconds: leaving the stands, starting the take-off run, touching down, back on the stands), and its patrol: `bearing` and `range_km` of the racetrack's centre from the reef, `leg_km`, `alt_m`, `kn` |
 | `traffic` | Neutral shipping: each vessel `id`, `kind` (`bulk`, `tanker`, `roro`, `heavylift`, `survey`, `fishing`), `kn`, a `route` of waypoints `t`, `lat`, `lon` (it is in the world between the first and the last), and where the model needs them `L` (length), `tint`, `size`. Nothing in it relates a vessel to a requirement |
-| `assets` | Seven aircraft, the trainer's five first: `profiles` (sensor mode, ground sample distance, reach), `speed_kmh`, `cruise_alt_km`, `home`, `holding`, turnaround, susceptibility, `endurance_hours` (a number for an aircraft that must leave for fuel, otherwise null), and a starting `route`. A `close` profile has `orbit_km` (the radius flown round the target), `gsd` at `ref_km` of slant range (the range on that orbit) and `max_km`, the turret's farthest useful range; a `standoff` profile has `range_km` |
-| `satellites` | Eight satellites: `sensor`, nadir `gsd`, `national`, vendor `bump_risk`, element `provenance`, and a `route` sampled every 60 s |
+| `assets` | Seven aircraft, the trainer's five first: `sensors` (the sensing modes the aircraft carries, in the order the console steps through them: each `mode` of `EO`, `IR`, `SAR` or `ISAR`, `gsd`, `label`, `source`; a camera has `ref_km` and `max_km`, a radar `range_km`, `search` (its row of the search table) and where they apply `land_gsd` and `max_el`), `profiles` (the orbit, the `mode` it opens on and `night_mode`, with that sensor's ground sample distance and reach copied in), `speed_kmh`, `cruise_alt_km`, `home`, `holding`, turnaround, susceptibility, `endurance_hours` (a number for an aircraft that must leave for fuel, otherwise null), and a starting `route`. A `close` profile has `orbit_km` (the radius flown round the target), `gsd` at `ref_km` of slant range (the range on that orbit) and `max_km`, the turret's farthest useful range; a `standoff` profile has `range_km` |
+| `satellites` | Eight satellites: `sensor`, nadir `gsd`, `sensors` (a list of one: no satellite here carries a camera and a radar), `national`, vendor `bump_risk`, element `provenance`, and a `route` sampled every 60 s |
 | `threats`, `asat`, `event_systems` | Air defences; laser and jammer sites, each with the watch's own `risk` for one pass at ideal geometry (`sentry.SITE_RISK` for lasers); the systems Red can add |
 | `weather` | The seeded cloud field: pattern, flow, systems, noise seed, and the `box` it is drawn in |
 | `white_events` | The White Cell's drawn events by period, with seeded candidate targets |
@@ -54,7 +54,11 @@ of the frame its picture was drawn in. The exposure's `aim` and the measuring
 tool's metres are east and south of `ref` (of the site, for a fixed
 requirement), so a mark on the exposure is a place on the Earth, and the
 desk draws the exposure again where it was taken whatever the estimate has
-become since. An exposure without them is read as before. The pixels of
+become since. An exposure without them is read as before. An exposure's `mode` is the
+sensor it was taken through, which since `sentry-5` is the operator's choice
+among those the collector carries; `addShot` refuses a mode the collector
+does not carry. The choice itself is not logged: like the steering it is the
+console's state for one sitting, and the log holds what was taken. The pixels of
 each exposure are kept in IndexedDB (`watchfloor.imagery`) by shot id; if the
 browser refuses storage they last for the session.
 
@@ -65,7 +69,9 @@ drawn by the seed, close orbits are tight wheels, and laser sites carry the
 watch's own risk, so a 3.1 save describes a different exercise. It became
 `sentry-3` when requirements began to carry tracks and locating reports, and
 `sentry-4` when the watch began to be played against them, with neutral
-shipping and sorties compiled into the exercise. The
+shipping and sorties compiled into the exercise, and `sentry-5` when each
+collector began to carry a list of sensors for its operator to choose among.
+The
 browser's record is keyed by the exercise's `id`, which is a hash of the
 compiled scenario, so a record made against an earlier compilation is not
 picked up either.

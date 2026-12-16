@@ -58,7 +58,10 @@ the design note.
    the access opens; an aircraft looks ahead until its target is in reach.
    Zoom from a wide field to the sensor's limit, drag to steer the sensor
    (**R** returns it to the target), wait for the top of the pass, and take
-   the exposure. The picture is rendered from what is really there, as that
+   the exposure. An aircraft that carries more than one sensor shows them
+   beside its name: click one, or press **M** to step through them (a
+   Reaper's camera, infrared and radar). A collector with one sensor has no
+   such control. The picture is rendered from what is really there, as that
    sensor would see it at that moment.
 6. **Exploit the image.** Open an exposure from the library. Magnify it,
    adjust it, measure hulls and aircraft on the ground, compare it with
@@ -93,13 +96,25 @@ down or up.
 
 ## The seven aircraft
 
-| Aircraft | Starts | Sensor | Supports | Risk inside a battery's reach | Limit |
+| Aircraft | Starts | Sensors (the first is the one it opens on) | Supports | Risk inside a battery's reach | Limit |
 | --- | --- | --- | --- | --- | --- |
-| MQ-9A Reaper × 3 | Parked at Basa (two) and Antonio Bautista (one) | Turret video, 0.12 m | Identify, classify, target | Full: 27% a period over Fiery Cross Reef, 50% at Yulin | Slow: three to four hours to Yulin or Fiery Cross |
-| MQ-4C Triton | Holding, Philippine Sea | Maritime radar from stand-off; turret video, 0.6 m, on a close look | Radar identifies large ships; the close look classifies | Stand-off is low or none; the close look is 0.85 of a Reaper's | Radar does nothing ashore |
-| RQ-4B Global Hawk | Holding, Philippine Sea | Imaging radar, 0.6 m, from stand-off | Identify only | None outside the ring at the reefs; about 11% off Yulin | Radar never classifies or targets |
-| RQ-170 Sentinel | Parked at Basa | Video, 0.45 m, from a penetrating orbit at 50,000 ft | Identify and classify by day; identify at night | A quarter of a Reaper's: 7% over Fiery Cross Reef, 15% at Yulin | Six hours of fuel, twelve hours to turn round, one aircraft, cannot target |
-| RQ-180 | Parked at Andersen, Guam | Imaging radar, 0.3 m, from a penetrating orbit | Identify only, through cloud and at night | An eighth of a Reaper's: 3% over Fiery Cross Reef, 7% at Yulin | Four to five hours away at the start, twelve hours to turn round, one aircraft |
+| MQ-9A Reaper × 3 | Parked at Basa (two) and Antonio Bautista (one) | MTS-B turret: camera, 0.12 m, and infrared, 0.30 m. AN/APY-8 Lynx radar, 0.30 m, to 80 km | Camera: identify, classify, target. Infrared: a level lower. Radar: identify only, through cloud, darkness and camouflage | Full: 27% a period over Fiery Cross Reef, 50% at Yulin | Slow: three to four hours to Yulin or Fiery Cross. Every sensor needs the close orbit |
+| MQ-4C Triton | Holding, Philippine Sea | AN/ZPY-3 maritime radar from either orbit: ship imaging, 2 m, and a ground strip map, 3 m. MTS-B turret within 68 km: camera, 0.6 m, and infrared, 1.2 m | Ship radar identifies large ships; the strip map detects; the camera classifies | Stand-off is low or none; the close look is 0.85 of a Reaper's | The turret is out of reach from stand-off off a defended target. The radar identifies nothing ashore |
+| RQ-4B Global Hawk | Holding, Philippine Sea | MP-RTIP imaging radar, 0.6 m, from stand-off. Nothing else: the Block 40 has no camera | Identify only | None outside the ring at the reefs; about 11% off Yulin | Radar never classifies or targets |
+| RQ-170 Sentinel | Parked at Basa | Video from a penetrating orbit at 50,000 ft: camera, 0.45 m, and infrared, 0.90 m. No radar | Identify and classify by day; identify in infrared | A quarter of a Reaper's: 7% over Fiery Cross Reef, 15% at Yulin | Six hours of fuel, twelve hours to turn round, one aircraft, cannot target |
+| RQ-180 | Parked at Andersen, Guam | Imaging radar, 0.3 m, from a penetrating orbit. Nothing else | Identify only, through cloud and at night | An eighth of a Reaper's: 3% over Fiery Cross Reef, 7% at Yulin | Four to five hours away at the start, twelve hours to turn round, one aircraft |
+
+Each aircraft carries what its real counterpart is publicly documented to
+carry, and the operator of its sensor chooses among them. An aircraft opens
+on the sensor it always used: the camera by day and infrared at night on a
+close orbit, the radar from stand-off. The Reaper's radar is the new
+capability: under cloud, at night or over camouflage it still makes a
+picture, but a radar picture identifies by size, outline and layout and
+supports nothing finer, so it answers the requirements that ask you to
+identify and no others, and the Reaper still has to fly its close orbit
+inside the defences to use it. None of the eight satellites carries both a
+camera and a radar (WorldView Legion, Pléiades Neo and SkySat are optical;
+Capella, ICEYE and Umbra are radar), so no satellite has a choice.
 
 The two low-observable aircraft are there to give a choice, not an escape.
 The RQ-170 is the only aircraft that can classify inside a missile battery's
@@ -127,12 +142,12 @@ reporting. The Hangar says so under each model.
 | --- | --- | --- |
 | Look angle | A satellite low on the horizon sees a coarser, more oblique picture than one overhead. An aircraft on a close orbit wheels round the target and looks down at it from about 40°, from every side in turn; toward the sun the sea is washed out by glint. | Ground sample distance worsens off nadir; the level the image supports falls with it |
 | Cloud | The cloud deck over the target, from the same seeded field the map and the METOC table show, with its shadows | A target under cloud is not seen; a low look angle has more cloud to look through |
-| Darkness | An optical satellite has nothing to image without the sun. An aircraft turret switches to infrared | Infrared shows shape and heat, not markings: one level lower |
+| Darkness | An optical satellite has nothing to image without the sun. An aircraft turret opens on infrared; its daylight camera can still be chosen and shows the dark | Infrared shows shape and heat, not markings: one level lower. An exposure of the dark supports nothing |
 | Imaging radar | A plan view lit from the radar, through cloud and darkness | Radar shows size, outline and layout. It can identify, never classify or target |
 | Laser dazzle | A bright spot in the middle of the picture, larger the closer the laser is to the line of sight. Only targets near a laser site are exposed: in this laydown, those on Hainan | What is under the bloom is lost; a dazzle the Red commander orders also takes the payload offline for twelve hours |
 | Radar jamming | Noise bands across the image | A heavily jammed image supports nothing |
 | Downlink jamming | No connection to the satellite | No picture until the period ends |
-| Camouflage, concealment and deception | Nets, smoke and decoys over the target | An optical image supports detection at most; radar sees through it |
+| Camouflage, concealment and deception | Nets, smoke and decoys over the target | An optical image, camera or infrared, supports detection at most; radar sees through it, a satellite's or an aircraft's |
 | Commercial order | A browse preview while the pass lasts; the full image is delivered hours later, if the vendor does not give the pass to another customer | The image may arrive after the LTIOV |
 
 ## What works against you

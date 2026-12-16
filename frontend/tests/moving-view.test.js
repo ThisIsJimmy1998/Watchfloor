@@ -36,7 +36,7 @@ test('the console\'s widest field and its steering are the search table\'s: the 
   assert.deepEqual([AIM.wide.standoffRadar, AIM.steer.standoffRadar], [100000, 100000]);
   assert.deepEqual([AIM.wide.radar, AIM.steer.radar], [60000, 60000]);
   // what a sensor can be made to search is its steering and a quarter of its field more: the rules' own reach
-  for (const [kind, s] of Object.entries(T.SEARCH)) close(s.steer + s.field / 4, {satellite: 40, radarSatellite: 75, turret: 15, maritimeRadar: 200, standoffRadar: 125, radar: 75}[kind], 1e-9, kind);
+  for (const [kind, s] of Object.entries(T.SEARCH)) close(s.steer + s.field / 4, {satellite: 40, radarSatellite: 75, turret: 15, maritimeRadar: 200, standoffRadar: 125, radar: 75, tacticalRadar: 37.5}[kind], 1e-9, kind);
   assert.equal(steerLimit(sat('LEGION-4'), 'EO'), 30000);
   assert.equal(steerLimit(sat('CAPELLA-14'), 'SAR'), 50000);
   const triton = asset('MQ4C-1');

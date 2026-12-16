@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {blueMiniature,paletteFor,DESIGN_NOTES} from './blue-art.js';
 import {aircraftIcon} from './tracking-art.js';
-import {isAircraft as isDrone} from './sensors.js';
+import {isAircraft as isDrone,sensorsOf,MODE_TEXT} from './sensors.js';
 const cameraName=asset=>asset.name, droneClass=asset=>asset.roster?.class||'';
 import './hangar.css';
 
@@ -15,7 +15,9 @@ export function hangarEntries(world){
   for(const asset of world.assets){
     if(!isDrone(asset))continue;
     const {type,id}=asset.roster,style=paletteFor(asset);
-    const row=labels.get(type)||{title:type,style,level:droneClass(asset),ids:[],names:[],note:DESIGN_NOTES[style]||''};
+    // what the type carries: the sensors its operator chooses among in the console
+    const row=labels.get(type)||{title:type,style,level:droneClass(asset),ids:[],names:[],note:DESIGN_NOTES[style]||'',
+      sensors:sensorsOf(asset).map(s=>`${s.mode} ${(s.label||MODE_TEXT[s.mode])}`)};
     row.ids.push(id);
     row.names.push(cameraName(asset)||id);
     labels.set(type,row);
@@ -32,7 +34,7 @@ export function mountHangar(dialog,world){
   dialog.classList.add('wf-hangar');
   const stage=document.createElement('div');
   stage.className='hangar-scene';
-  stage.innerHTML='<div class="hangar-caption"><small></small><h3></h3><p></p><p class="hangar-note"></p></div><div class="hangar-controls"><span>Drag to rotate · Scroll to zoom</span><button type="button">Reset view</button></div>';
+  stage.innerHTML='<div class="hangar-caption"><small></small><h3></h3><p></p><p class="hangar-sensors"></p><p class="hangar-note"></p></div><div class="hangar-controls"><span>Drag to rotate · Scroll to zoom</span><button type="button">Reset view</button></div>';
   const nav=document.createElement('nav');
   nav.setAttribute('aria-label','Aircraft artwork');
   dialog.append(stage,nav);
@@ -162,6 +164,8 @@ export function mountHangar(dialog,world){
     title.textContent=entry.title;
     codes.textContent=entry.ids.length?entry.names.join('   ·   '):'This saved exercise was drawn before the aircraft joined the roster';
     note.textContent=entry.note||'';note.hidden=!entry.note;
+    const carried=stage.querySelector('.hangar-sensors');
+    carried.textContent=entry.sensors?.length?(entry.sensors.length>1?'Sensors, chosen at the console: ':'Sensor: ')+entry.sensors.join('  ·  '):'';carried.hidden=!entry.sensors?.length;
     for(const btn of nav.children)btn.setAttribute('aria-pressed',String(btn.dataset.style===entry.style));
     reset();
   }

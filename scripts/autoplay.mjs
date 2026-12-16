@@ -9,8 +9,13 @@
 // estimate could be out by when it arrives, a wide-area radar first when nothing narrower will do, keeps
 // that radar's fixes fresh while a sharper sensor comes in on them, and widens the search when a look
 // finds nothing. It answers course and speed from the image, or from two fixes when the image cannot say.
+//
+// An aircraft's operator chooses among the sensors it carries. The scripted one uses the sensor the orbit opens
+// on unless another would show more at that moment: the radar under cloud or camouflage, where a radar can say
+// anything; the radar to find a subject that is beyond the camera's search and inside the radar's. It takes a
+// second exposure in the same hour only when a sensor shows more than the first did.
 import {openGame, forgetGames, aircraftAt, pirsAt, lookAt, taskingOptions, channelsAt, requirementState, canEscalate, delivered} from '../frontend/src/game.js';
-import {isAircraft, isSatellite, accessList, supportOf, levelRank, isRadar} from '../frontend/src/sensors.js';
+import {isAircraft, isSatellite, accessList, supportOf, levelRank, isRadar, modesOf} from '../frontend/src/sensors.js';
 import {fileReport, applicableLimits} from '../frontend/src/reporting.js';
 import {answerKey} from '../frontend/src/target-data.js';
 import {assess} from '../frontend/src/scoring.js';
@@ -43,7 +48,7 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
     for (const pir of game.sim.pirs) if (pir.aim) for (const pass of accessList(world, pir, Math.max(t, pir.issued), duration)) if (pass.tca > t) { next = Math.min(next, pass.tca); break; }
     return next;
   };
-  const taken = new Set();
+  const taken = new Map();
   // What it has learned about each subject under way: the widest search that found nothing since the last
   // new information, and the tally the wider run reports.
   const hunt = new Map(world.pirs.filter(p => game.sim.pirs.find(q => q.id === p.id).aim).map(p => [p.id, {pir: p.id, key: p.key, variant: p.variant, found: 0, missed: 0, firstFound: null, widest: 0, news: 0, misses: []}]));
@@ -55,17 +60,24 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
 
   const best = (pir, t) => requirementState(world, game, pir.id, t).held.map(s => ({shot: s, support: supportOf(pir, s)}))
     .sort((a, b) => levelRank(b.support.level) - levelRank(a.support.level))[0];
+  // what an exposure through a look would support, as far as a look can tell before it is taken
+  const worthOf = (pir, look) => levelRank(supportOf(pir, {mode: look.mode, gsd: look.gsd, visible: visibleFor(look), fx: {dazzle: look.dazzle || 0, jam: look.jam || 0, ccd: !!look.ccd}}).level);
   function shoot(asset, pir, t, profile) {
-    let look = lookAt(world, game.sim, asset, pir, t);
-    if (!look.ok || look.dark) return;
-    const key = [asset.id, pir.id, Math.floor(t / 3600)].join();
-    if (taken.has(key)) return;
+    // the looks it has now: one for a satellite; for an aircraft one through each sensor it carries that can be
+    // used from here, the one the orbit opens on first
+    const usual = lookAt(world, game.sim, asset, pir, t);
+    let looks = (isAircraft(asset) ? [usual, ...modesOf(asset).map(m => lookAt(world, game.sim, asset, pir, t, m)).filter(l => l.mode !== usual.mode)] : [usual])
+      .filter(l => l.ok && !l.dark);
+    const worth = look => worthOf(pir, look);
+    if (!looks.length) return;
     if (pir.aim) {
-      const h = freshen(pir, t), truth = truthAt(world, pir, t), miss = km(pir.aim(t), truth), reach = searchReachKm(asset, profile);
-      if (miss > reach) {                                 // searched to the sensor's limit and found nothing
+      const h = freshen(pir, t), truth = truthAt(world, pir, t), miss = km(pir.aim(t), truth);
+      const reach = Math.max(...looks.map(l => searchReachKm(asset, profile, l.mode)));
+      looks = looks.filter(l => searchReachKm(asset, profile, l.mode) >= miss);
+      if (!looks.length) {                                // searched to the limit of every sensor it has and found nothing
         const tried = [asset.id, pir.id, Math.floor(t / 1800), 'miss'].join();
         if (taken.has(tried)) return;
-        taken.add(tried);
+        taken.set(tried, 0);
         h.missed++; h.widest = Math.max(h.widest, reach);
         h.misses.push(`${dtg(t)} ${asset.name}: ${Math.round(miss)} km from the estimate, reach ${Math.round(reach)} km`);
         return;
@@ -73,12 +85,22 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
       // steered onto it: the geometry, sharpness, sun and cloud are those of where the subject is; what OPFOR
       // is doing to the pass and the delivery stay the requirement's (as the console's steered look)
       const from = isSatellite(asset) ? positionAt(asset.route, t) : aircraftAt(game.sim, asset.id, t);
-      const here = lookFrom(world, asset, from, look.mode, truth, t, asset.profiles?.[profile] || null);
-      look = {...look, ...here, ...(isRadar(look.mode) ? {gsd: look.gsd, tier: look.tier, niirs: look.niirs} : {})};
-      if (look.dark) return;
-      h.found++; h.firstFound ??= t;
+      looks = looks.map(look => {
+        const here = lookFrom(world, asset, from, look.mode, truth, t, asset.profiles?.[profile] || null);
+        return {...look, ...here, ...(isRadar(look.mode) ? {gsd: look.gsd, tier: look.tier, niirs: look.niirs} : {})};
+      }).filter(l => !l.dark);
+      if (!looks.length) return;
     }
-    taken.add(key);
+    // the sensor that shows most; between equals, the one the orbit opens on. A sensor other than that one is
+    // used when it tells more than any image already held of the requirement, or when it is the one that can
+    // find a subject under way; otherwise the look is the orbit's own, as it always was.
+    let look = looks.reduce((best, l) => worth(l) > worth(best) ? l : best);
+    const held = levelRank(best(pir, t)?.support.level || 'none');
+    if (look.mode !== usual.mode && looks.some(l => l.mode === usual.mode) && worth(look) <= held) look = looks.find(l => l.mode === usual.mode);
+    const key = [asset.id, pir.id, Math.floor(t / 3600)].join();
+    if (taken.has(key) && taken.get(key) >= worth(look)) return;
+    taken.set(key, worth(look));
+    if (pir.aim) { const h = hunt.get(pir.id); h.found++; h.firstFound ??= t; }
     const shot = {id: game.nextId('IMG'), t, asset: asset.id, pir: pir.id, mode: look.mode, gsd: look.gsd, elevation: look.elevation, azimuth: look.azimuth, slantKm: look.slantKm,
       sun: look.sun, cloud: look.cloud, cflos: look.cflos, dark: false, orbital: isSatellite(asset), extent: pir.extent_m, crop: {zoom: 1, x: 0, y: 0, width: 1920, height: 1200},
       fx: {dazzle: look.dazzle || 0, jam: look.jam || 0, ccd: !!look.ccd}, availableAt: t + (look.latency || 0), commercial: !!look.commercial, bumped: false, visible: visibleFor(look)};
@@ -151,16 +173,19 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
           // Against a subject under way a sensor should be able to search what the estimate could be out by when
           // it arrives, and wider than a search that has already found nothing. One that cannot is still worth
           // sending where it risks nothing: its orbit follows the estimate, and the next fix brings it on.
-          const covers = !h || held || o.search.reachKm >= o.search.radiusKm, wider = !h || o.search.reachKm > h.widest;
-          const score = levelRank(reach.level) * 10 - o.risk.p * 20 - (o.eta - t) / 7200 - (covers ? 0 : 12);
+          // (an aircraft searches as far as the widest-searching sensor it can use from that orbit)
+          const covers = !h || held || o.search.widestKm >= o.search.radiusKm, wider = !h || o.search.widestKm > h.widest;
+          // (a sensor that can answer the question at the level asked is worth more than one that merely searches
+          // wider: the Triton flown close finds with its radar and reads with a turret half as sharp as a Reaper's)
+          const score = levelRank(reach.level) * 10 + (reach.meets ? 15 : 0) - o.risk.p * 20 - (o.eta - t) / 7200 - (covers ? 0 : 12);
           if (!reading && levelRank(reach.level) >= levelRank('identify') && (covers ? wider : o.risk.p <= .05) && (!pick || score > pick.score)) pick = {asset: a, option: o, score, covers};
-          if (h && !finders.has(pir.id) && o.search.reachKm >= o.search.radiusKm && wider && levelRank(reach.level) >= levelRank('detect'))
-            finding.push({asset: a, option: o, worth: o.search.reachKm / 50 - o.risk.p * 20 - (o.eta - t) / 3600});
+          if (h && !finders.has(pir.id) && o.search.widestKm >= o.search.radiusKm && wider && levelRank(reach.level) >= levelRank('detect'))
+            finding.push({asset: a, option: o, worth: o.search.widestKm / 50 - o.risk.p * 20 - (o.eta - t) / 3600});
         }
       }
       if (pick && game.order(pick.asset.id, pir.id, pick.option.profile, t).ok) {
         busy.set(pir.id, pick.asset.id); working.add(pick.asset.id);
-        if (h && pick.option.search.reachKm >= WIDE_AREA_KM) finders.set(pir.id, pick.asset.id);
+        if (h && pick.option.search.widestKm >= WIDE_AREA_KM) finders.set(pir.id, pick.asset.id);
       }
       // a wide-area sensor to find it and hold it, when the one sent to read it cannot be sure of finding it alone
       const finder = pick?.covers || finders.has(pir.id) ? null : finding.filter(f => f.asset.id !== pick?.asset.id).sort((x, y) => y.worth - x.worth)[0];
