@@ -7,19 +7,29 @@
 //
 // The figures are the exercise's (`meta.crew`, compiled from watchfloor/tracks.py CREW). The sweep width of a
 // sensor is twice the distance the console lets its operator steer it from its cue (tracks.js SEARCH), so a
-// crew sweeps what an operator could have searched from the same place. Everything here follows from the
-// exercise and the analyst's own orders, so a watch replays to the same search.
+// crew sweeps what an operator could have searched from the same place; a radar sweeping about the aircraft
+// itself sweeps no wider than it can see from the height the aircraft has (`sweepWidthKm`). Nothing in a search
+// waits a set time: the look about the datum is an orbit of the station, a camera's examination a pass abeam of
+// the candidate, a radar's the time its track takes to tell course and speed (`examineSeconds`), and the sweep
+// is looked at every minute. Everything here follows from the exercise and the analyst's own orders, so a
+// watch replays to the same search.
 import {km, bearing, destination, toward, dtg} from './geo.js';
 import {aircraftLook, sensorsOf, isRadar} from './sensors.js';
 import {cloudFraction} from './weather-field.js';
-import {SEARCH, searchKind, KNOT_KMH, STOPPED_KN, trafficNear, trackState, deadReckon} from './tracks.js';
+import {SEARCH, searchKind, KNOT_KMH, STOPPED_KN, trafficNear, trackState, deadReckon, afloat} from './tracks.js';
 
 const NUMBER = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
 const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
 const compass = deg => COMPASS[Math.round(((deg % 360) + 360) % 360 / 45) % 8];
 const place = p => `${Math.abs(p.lat).toFixed(2)}°${p.lat >= 0 ? 'N' : 'S'} ${Math.abs(p.lon).toFixed(2)}°${p.lon >= 0 ? 'E' : 'W'}`;
 const turn = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+const RAD = Math.PI / 180, KNOT_MS = 1852 / 3600;
 export const companyWords = n => `${NUMBER[n] ?? n} vessels in company`;
+// What the analyst was given to find a subject by, in the crew's words: a locating report, a sighting, or (where no
+// source holds a contact) the watch's own reckoning. And what the crew calls a contact it holds: so many vessels in
+// company, or, where the number is not the same whatever is there, the exercise's own words for the group.
+export const toldBy = pir => pir.reports?.[0]?.kind === 'reckoned' ? `the reckoning for ${pir.id}` : pir.reports?.[0]?.kind === 'sighting' ? `the last sighting of ${pir.id}` : `the last report of ${pir.id}`;
+const groupWords = (pir, n) => pir.motion.words || companyWords(n);
 // What the crew calls each sensor it searches or examines with.
 export const SENSOR_WORDS = {turret: 'the turret', tacticalRadar: 'the Lynx radar', maritimeRadar: 'the maritime radar', standoffRadar: 'the imaging radar', radar: 'the imaging radar'};
 
@@ -35,7 +45,7 @@ export function sweeps(world, asset, at, profileName, point, t) {
   return sensorsOf(asset).map(sensor => {
     const kind = searchKind(asset, profileName, sensor.mode), row = SEARCH[kind], radar = isRadar(sensor.mode);
     const look = aircraftLook(world, asset, at, profileName, own ? destination(at, 90, row.steer / 2) : point, t, sensor.mode);
-    let width = look.ok ? 2 * row.steer : 0, why = look.ok ? '' : 'out of reach';
+    let width = look.ok ? (own ? sweepWidthKm(row, radar, at.alt) : 2 * row.steer) : 0, why = look.ok ? (width ? '' : 'too low') : 'out of reach';
     if (width && !radar) {
       if (look.dark) { width = 0; why = 'dark'; }
       else if (cloud >= crew.camera.blind) { width = 0; why = 'cloud'; }
@@ -43,6 +53,39 @@ export function sweeps(world, asset, at, profileName, point, t) {
     }
     return {mode: sensor.mode, kind, radar, widthKm: width, why, cloud};
   });
+}
+// The sweep width of a sensor of search row `row` about an aircraft `altKm` up: twice its steering, and for a radar
+// no wider than it can see from that height. Every radar sees the sea only to its horizon (4/3 of the Earth's
+// radius for the bending of the beam: 4.12 km for the square root of each metre of height). An imaging radar with a
+// published imaging band (`row.band`: the Lynx's strip map) images the sea between the steepest depression it
+// works at and the nearer of its full-performance slant range and its shallowest depression, on either side of
+// the aircraft, so it sweeps twice the width of that band: 49 km from a Reaper's 7.6 km, 43 km from 2 km, 22 km
+// from 1 km. A camera's is its steering's, as it was.
+export function sweepWidthKm(row, radar, altKm) {
+  let width = 2 * row.steer;
+  if (!radar) return width;
+  const h = Math.max(0, altKm);
+  width = Math.min(width, 2 * 4.12 * Math.sqrt(h * 1000));
+  if (row.band) {
+    const near = h / Math.tan(row.band.steepest * RAD), far = Math.min(Math.sqrt(Math.max(0, row.band.slantKm ** 2 - h * h)), h / Math.tan(row.band.shallowest * RAD));
+    width = Math.min(width, 2 * Math.max(0, far - near));
+  }
+  return width;
+}
+// How long a crew takes to examine a candidate, in seconds, from what it does (meta.crew.examine): with the turret
+// a pass abeam, flown as part of an orbit round the candidate at the aircraft's orbit radius; with a radar alone, the
+// time its track of the candidate takes to tell course and speed to the tolerance of that radar's company rule.
+export function examineSeconds(world, asset, kind, radiusKm, rangeKm) {
+  const figures = world.meta.crew.examine;
+  if (kind === 'turret') return 2 * Math.PI * radiusKm * figures.pass_orbits / asset.speed_kmh * 3600;
+  const track = figures.track[kind] || figures.track.radar, dv = (world.meta.crew.company[kind] || world.meta.crew.company.radar).kn * KNOT_MS;
+  const sigma = Math.hypot(track.fix_m, rangeKm * 1000 * Math.tan(track.azimuth_deg * RAD));
+  return Math.max(2 * track.revisit_s, (sigma * Math.sqrt(12 * track.revisit_s) / dv) ** (2 / 3));
+}
+// How long the look about the datum takes before a pattern begins: an aircraft on a close orbit flies its station
+// round (`look_orbits` orbits); a stand-off radar sees the sweep in the scan it arrives on.
+export function lookSeconds(world, asset, profileName, radiusKm) {
+  return profileName === 'close' ? 2 * Math.PI * radiusKm * world.meta.crew.look_orbits / asset.speed_kmh * 3600 : 0;
 }
 // The sensor the crew searches with: the widest sweep it has at that moment; null if it has none.
 export function searchSensor(world, asset, at, profileName, point, t) {
@@ -102,8 +145,9 @@ export function patternPoint(frame, axis, point, t) {
 export function candidates(world, pir, centre, radiusKm, kind, t, reach = () => true) {
   const rule = world.meta.crew.detect[kind] || world.meta.crew.detect.turret, n = pir.motion.company || 2, out = [];
   const alike = (v, o) => rule.deg == null || (Math.max(v.kn, o.kn) < STOPPED_KN || turn(v.course, o.course) <= rule.deg) && Math.abs(v.kn - o.kn) <= rule.kn;
-  const truth = trackState(pir.track, t);
-  if (km(centre, truth) <= radiusKm && reach(truth)) out.push({key: 'S', subject: true, lat: truth.lat, lon: truth.lon, course: truth.course, kn: truth.kn, spanKm: 0, count: n});
+  // (the moving part of a requirement in two parts may have nothing in it, or not have put to sea yet)
+  const truth = afloat(world, pir, t) ? trackState(pir.track, t) : null;
+  if (truth && km(centre, truth) <= radiusKm && reach(truth)) out.push({key: 'S', subject: true, lat: truth.lat, lon: truth.lon, course: truth.course, kn: truth.kn, spanKm: 0, count: n});
   const seen = trafficNear(world, t, centre, radiusKm + rule.km).filter(v => reach(v)), keys = new Set();
   for (const v of seen) {
     if (km(centre, v) > radiusKm) continue;
@@ -163,7 +207,7 @@ export function makeCrews(world, sim, ctx) {
   function begin(ac, t, why = '') {
     const est = datumOf(ac, t), sensor = searchSensor(world, ac.asset, ac, ac.profile, close(ac) ? ac : est, t);
     const crew = ac.crew ||= {examined: new Map()};
-    Object.assign(crew, {state: 'look', since: t, datum: est.datum.id, hold: null, target: null, search: null, stoodDown: false, following: false});
+    Object.assign(crew, {state: 'look', since: t, looked: 0, datum: est.datum.id, hold: null, target: null, search: null, stoodDown: false, following: false});
     crew.frame = {datum: {lat: est.datum.lat, lon: est.datum.lon, at: est.datum.at}, course: est.course, kn: est.kn};
     crew.limit0 = ctx.risk(ac, ac.centre, t) + figures.risk_margin;
     note(ac, t, 'look', `Looking for ${ac.pir.id} about the datum${why ? ' (' + why + ')' : ''}`);
@@ -178,12 +222,21 @@ export function makeCrews(world, sim, ctx) {
       reached: [], skipped: 0, index: 0, point: {lat: est.lat, lon: est.lon}, end: null};
     sim.searches.push(crew.search);
     crew.state = 'search';
-    say(t, 'crew_search', `${ac.asset.name}: searching for ${ac.pir.id}`, `${dtg(t)}. Nothing matching the last report of ${ac.pir.id} is at the datum. The crew has begun ` +
-      (plan.kind === 'track line' ? `a track-line search along the reported course of ${String(Math.round(est.course)).padStart(3, '0')}°, astern of the datum first` : 'an expanding square search from the datum') +
+    say(t, 'crew_search', `${ac.asset.name}: searching for ${ac.pir.id}`, `${dtg(t)}. Nothing matching ${toldBy(ac.pir)} is at the datum. The crew has begun ` +
+      (plan.kind === 'track line' ? `a track-line search along the ${ac.pir.reports?.[0]?.kind === 'reckoned' ? 'reckoned' : 'reported'} course of ${String(Math.round(est.course)).padStart(3, '0')}°, astern of the datum first` : 'an expanding square search from the datum') +
       `, with ${SENSOR_WORDS[sensor.kind]}: sweep width ${Math.round(sensor.widthKm)} km` + (sensor.radar ? '' : `, under ${Math.round(sensor.cloud * 100)}% cloud`) +
       '. It will examine what it finds and call you when it holds a contact matching the report. The sensor is yours at any time.',
       {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
     words(ac, t);
+  }
+  // A circuit of the pattern is flown with nothing held: the crew says what it has covered so far and goes on. An
+  // empty sea is told as it is searched, not only when the search is over.
+  function covered(ac, t, circuits) {
+    const crew = ac.crew, s = crew.search, rejected = [...crew.examined.values()].filter(e => e.result === 'rejected').length;
+    say(t, 'search_covered', `${ac.asset.name}: nothing found so far · ${ac.pir.id}`, `${dtg(t)}. ${ac.asset.roster.type} has flown ${NUMBER[circuits] ?? circuits} circuit${circuits === 1 ? '' : 's'} of its ` +
+      `${s.kind} search with ${SENSOR_WORDS[s.sensor]}, sweep width ${Math.round(s.sweepKm)} km, out to ${Math.round(Math.max(0, ...s.reached.map(r => r.outKm)))} km from the datum, and holds nothing matching ${toldBy(ac.pir)}` +
+      (s.skipped ? `; ${s.skipped} leg${s.skipped === 1 ? '' : 's'} not flown, inside an air-defence envelope the tasking did not accept` : '') +
+      `; ${rejected ? NUMBER[rejected] ?? rejected : 'no'} contact${rejected === 1 ? '' : 's'} examined and rejected. The search goes on.`, {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
   }
   function words(ac, t) {
     const s = ac.crew.search, origin = frameAt(s.frame, t), from = close(ac) ? ac : s.point;
@@ -210,7 +263,7 @@ export function makeCrews(world, sim, ctx) {
     const flown = s ? `${s.reached.length} leg${s.reached.length === 1 ? '' : 's'} of ${s.kind === 'track line' ? 'a track-line' : 'an expanding square'} search flown, out to ${Math.round(Math.max(0, ...s.reached.map(r => r.outKm)))} km from the datum` +
       (s.skipped ? `; ${s.skipped} leg${s.skipped === 1 ? '' : 's'} not flown, inside an air-defence envelope the tasking did not accept` : '') : 'no pattern flown';
     const rejected = [...crew.examined.values()].filter(e => e.result === 'rejected').length;
-    say(t, 'search_exhausted', `${ac.asset.name}: search ended, nothing held`, `${dtg(t)}. ${ac.asset.roster.type} has not found a contact matching the last report of ${ac.pir.id}. ${capital(why)}. ` +
+    say(t, 'search_exhausted', `${ac.asset.name}: search ended, nothing held`, `${dtg(t)}. ${ac.asset.roster.type} has not found a contact matching ${toldBy(ac.pir)}. ${capital(why)}. ` +
       `${capital(flown)}; ${rejected ? NUMBER[rejected] ?? rejected : 'no'} contact${rejected === 1 ? '' : 's'} examined and rejected. ` +
       (stays ? 'It is holding at the estimate. A new report or a fix of yours will start it again, or task it elsewhere.' : 'The estimate is as it was.'),
       {side: 'blue', severity: 'moderate', asset: ac.asset.id, pir: ac.pir.id});
@@ -246,11 +299,11 @@ export function makeCrews(world, sim, ctx) {
       crew.hold = {n: sim.holds.length + 1, asset: ac.asset.id, pir: ac.pir.id, key: target.key, subject: !!target.subject, from: t, until: null, by: kind, foundBy: target.foundBy, reports: 0, last: null, unseen: 0, end: null};
       sim.holds.push(crew.hold);
       const c = contactReport(ac, t, now), n = ac.pir.motion.company || 2;
-      say(t, 'contact', `${ac.asset.name} holds a contact · ${ac.pir.id}`, `${dtg(t)}. ${ac.asset.roster.type} holds a contact matching the last report of ${ac.pir.id}: ${companyWords(n)} at ${place(c)}, ` +
+      say(t, 'contact', `${ac.asset.name} holds a contact · ${ac.pir.id}`, `${dtg(t)}. ${ac.asset.roster.type} holds a contact matching ${toldBy(ac.pir)}: ${groupWords(ac.pir, n)} at ${place(c)}, ` +
         `${offDatum(c, origin)}. Found with ${SENSOR_WORDS[target.foundBy]}, examined ${radar ? 'by radar alone' : 'with the turret'}. The crew is orbiting the contact and will report its position every ` +
         `${NUMBER[Math.round(figures.contact_every / 60)] ?? Math.round(figures.contact_every / 60)} minutes. It has not been identified: that is yours to establish. The sensor is yours.`,
         {side: 'blue', severity: 'major', asset: ac.asset.id, pir: ac.pir.id, contact: c.id});
-      note(ac, t, 'holding', `Holding a contact matching the report of ${ac.pir.id}`, {hold: crew.hold.n});
+      note(ac, t, 'holding', `Holding a contact matching ${ac.pir.reports?.[0]?.kind === 'reckoned' ? 'the reckoning for' : 'the report of'} ${ac.pir.id}`, {hold: crew.hold.n});
       return;
     }
     crew.examined.set(target.key, {t, result: 'rejected'});
@@ -263,7 +316,7 @@ export function makeCrews(world, sim, ctx) {
   function resume(ac, t) {
     const crew = ac.crew;
     if (crew.search && crew.search.until == null) { crew.state = 'search'; words(ac, t); }
-    else { crew.state = 'look'; crew.since = t; note(ac, t, 'look', `Looking for ${ac.pir.id} about the datum`); }
+    else { crew.state = 'look'; crew.since = t; crew.looked = 0; note(ac, t, 'look', `Looking for ${ac.pir.id} about the datum`); }
   }
   // The held contact is given up: every report of it is void from now, and the crew looks again.
   function release(ac, t, why, title, detail) {
@@ -350,7 +403,7 @@ export function makeCrews(world, sim, ctx) {
         if (est.datum.kind === 'contact') {
           if (!crew.following) {
             if (crew.search && crew.search.until == null) { crew.search.until = t; crew.search.end = 'another aircraft holds a contact'; }
-            Object.assign(crew, {state: 'look', since: t, following: true, target: null});
+            Object.assign(crew, {state: 'look', since: t, looked: 0, following: true, target: null});
             note(ac, t, 'look', `Joining the contact held for ${pir.id}`);
           }
           crew.datum = est.datum.id;
@@ -358,7 +411,7 @@ export function makeCrews(world, sim, ctx) {
         } else { crew.following = false; if (crew.search && crew.search.until == null) { crew.search.until = t; crew.search.end = 'new datum'; } begin(ac, t, est.datum.kind === 'fix' ? 'your fix' : 'new report'); }
       }
       // the other crew has stopped reporting: this one searches from its last contact report
-      if (crew.following && est.age > 2 * figures.contact_every) { crew.following = false; crew.since = t; }
+      if (crew.following && est.age > 2 * figures.contact_every) { crew.following = false; crew.since = t; crew.looked = 0; }
       if (crew.state === 'exhausted') return false;
       if (t >= pir.deadline && !crew.hold) { finish(ac, t, `the latest time of value for ${pir.id} has passed`); return false; }
 
@@ -399,12 +452,12 @@ export function makeCrews(world, sim, ctx) {
           const eye = camera ? examineSensor(world, asset, ac, ac.profile, now, t) : target.shy ? far : searchSensor(world, asset, ac, ac.profile, now, t);
           target.dwell += 60;
           if (!eye) {
-            if (target.dwell >= figures.examine.camera) {      // it could not be seen at all: leave it and come back to it later
+            if (target.dwell >= examineSeconds(world, asset, 'turret', ac.radius, 0)) {      // it could not be seen at all for a pass: leave it and come back to it later
               crew.examined.set(target.key, {t, result: 'unseen'}); crew.target = null;
               say(t, 'crew_rejected', `${asset.name}: contact could not be examined`, `${dtg(t)}. Cloud hid the contact from the turret and the aircraft carries nothing else to examine it with. The search goes on; the crew will look at it again.`, {side: 'blue', asset: asset.id, pir: pir.id});
               resume(ac, t);
             }
-          } else if (target.dwell >= (eye.radar ? figures.examine.radar : figures.examine.camera)) {
+          } else if (target.dwell >= examineSeconds(world, asset, eye.radar ? eye.kind : 'turret', ac.radius, km(ac, now))) {
             const by = eye.radar ? eye.kind : 'turret';
             verdict(ac, t, candidateAt(world, pir, target, by, t), by);
           }
@@ -419,13 +472,16 @@ export function makeCrews(world, sim, ctx) {
       const centre = close(ac) ? {lat: ac.lat, lon: ac.lon} : searching ? s.point : {lat: est.lat, lon: est.lon};
       const sensor = searchSensor(world, asset, ac, ac.profile, centre, t);
       if (!sensor) { suspend(ac, t); return false; }
-      if (crew.state === 'waiting') { if (s && s.until == null) { crew.state = 'search'; words(ac, t); } else { crew.state = 'look'; crew.since = t; } }
-      if (t % 120 === 0 || crew.state === 'look') {
-        const [found] = unexamined(ac, t, sensor, centre);
-        if (found) { examine(ac, t, found, sensor); return false; }
-      }
+      if (crew.state === 'waiting') { if (s && s.until == null) { crew.state = 'search'; words(ac, t); } else { crew.state = 'look'; crew.since = t; crew.looked = 0; } }
+      // the sweep is looked at every minute, on the pattern as about the datum
+      const [found] = unexamined(ac, t, sensor, centre);
+      if (found) { examine(ac, t, found, sensor); return false; }
       if (crew.state === 'look') {
-        if (!crew.following && t - crew.since >= figures.settle) pattern(ac, t);
+        // about the datum: a close orbit counts the time it has flown on its station (it may first have to fly there);
+        // a stand-off radar has seen the sweep in this scan
+        if (!close(ac)) crew.looked = Infinity;
+        else if (ac.centre && km(ac, ac.centre) <= ac.radius + move) crew.looked += 60;
+        if (!crew.following && crew.looked >= lookSeconds(world, asset, ac.profile, ac.radius)) pattern(ac, t);
         return false;
       }
       // the next point of the pattern: one the crew will not fly to (the threat) is passed over
@@ -448,6 +504,9 @@ export function makeCrews(world, sim, ctx) {
         break;
       }
       if (s.index >= s.points.length) { finish(ac, t, 'the pattern has covered the circle the subject could have reached'); return false; }
+      // (a circuit is six points of a track-line search and four legs of an expanding square)
+      const circuits = Math.floor(s.index / (s.kind === 'track line' ? 6 : 4));
+      if (circuits > (s.told || 0)) { s.told = circuits; if (s.reached.length) covered(ac, t, circuits); }
       if (!close(ac)) { ac.centre = ctx.station(ac, pir, s.point, t).centre; return 'centre'; }
       return true;
     },

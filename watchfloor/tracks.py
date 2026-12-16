@@ -99,9 +99,89 @@ MOTION = {
     },
 }
 
+# Requirements in two parts. Some requirements are about a place and about something that may have left it: the
+# large ships at Yulin and the column they would make at sea; the entrance to the Bashi Channel and the line of
+# buoys a merchant master reported across it. Such a requirement keeps its named site as its fixed part and is
+# given a second target, its moving part, which is located and tracked as COMBATANTS and SAG are: it has a
+# hidden true track (or none, where nothing is there), locating reports, an estimate, fixes and an uncertainty.
+# An exposure supports the observables of the parts it shows; a finding rests on the parts together.
+#
+# A requirement is here for every one of its variants or for none, and the words it is issued with are the
+# same in every variant: whether the moving part exists at all is part of what is asked.
+#   on        the switch for this key alone. Off, the requirement is compiled and played as one site, as it was
+#             before, and nothing else changes.
+#   fixed, moving   the two parts: an id, the words the worksheet and the desk use for it and, for the moving
+#             part, the title and frame of its own target
+#   shows     for each variant, the parts that have something to show: the reading each supports by itself, and
+#             whether it settles that reading by itself (`sure`). The requirement's own reading is supported only
+#             by all of them together. One of two is part of the answer: it supports its own reading, and the
+#             requirement is half satisfied. Where it is not sure the reading is probable at most: an empty pier
+#             says the ships have gone and not where; ships seen alongside have certainly not sailed
+#             (scoring.js).
+#   report    what the analyst is given about the moving part:
+#             "reckoned"  no source holds a contact. The watch reckons where the feared activity would be if it
+#                         had begun when the indications did: from the site at that time, on the course and at
+#                         the speed of a standard departure. It is given once, with the requirement; it is true
+#                         whatever is there, and where nothing has left it is an estimate of empty sea.
+#             "sighting"  a position and a time and nothing else: no course or speed is offered
+#   words     what a crew that holds a contact calls it, where the number of vessels is not the same in every
+#             variant and so cannot be said (`company` is then only how many returns a sweep must show together)
+#   depart_km a sortie's first leg, straight out of the harbour on its base course: inside the margins a track
+#             otherwise keeps from the coast and from other sites, which a ship leaving port cannot keep
+#   variants  as MOTION's, with two more stories: "sortie" (in harbour until the time it leaves, then a transit)
+#             and "moored" (it does not move); None where the moving part does not exist
+PART_SUFFIX = "b"             # the moving part's target is named after its requirement: PIR-3 and PIR-3b
+DEPART_ERROR = 1200           # a sortie leaves within twenty minutes of the time the reckoning assumes
+MIXED = {
+    "SORTIE": {
+        "on": True, "top_kn": 30, "area_km": 260, "anchor_km": 0, "company": 4, "words": "a column of vessels", "depart_km": 26, "report": "reckoned",
+        "source": "the watch's own reckoning from the surge in signals",
+        "fixed": {"id": "harbour", "name": "the harbour"},
+        "moving": {"id": "sea", "name": "to seaward", "title": "South of Yulin, to seaward", "extent_m": 3600},
+        "shows": {"true": {"harbour": {"reading": "CONFIRMED", "sure": False}, "sea": {"reading": "CONFIRMED", "sure": False}},
+                  "benign": {"harbour": {"reading": "NEGATIVE", "sure": True}},
+                  "different": {"harbour": {"reading": "NEGATIVE", "sure": True}, "sea": {"reading": "OTHER_THREAT", "sure": True}}},
+        "variants": {
+            # out by the swept channel and south into the South China Sea, clear of the Vietnamese coast and the Paracels
+            "true": {"story": "sortie", "base": (168, 190), "kn": (13, 16), "patrol_kn": (9, 12), "zig": (4, 12), "leg": (3600, 7200)},
+            "benign": None,
+            "different": {"story": "sortie", "base": (168, 190), "kn": (22, 27), "patrol_kn": (9, 13), "zig": (4, 12), "leg": (2700, 5400)},
+        },
+    },
+    "BARRIER": {
+        "on": True, "top_kn": 6, "area_km": 170, "anchor_km": 0, "company": 2, "report": "sighting",
+        "source": "a merchant master's sighting",
+        "fixed": {"id": "entrance", "name": "the entrance"},
+        "moving": {"id": "line", "name": "the line reported", "title": "Bashi Channel, the line reported", "extent_m": 3200},
+        # (where the line lies anchored the two parts are one picture; where craft are laying, the entrance by itself
+        # shows only the slicks of their runs, which settle nothing)
+        "shows": {"true": {"entrance": {"reading": "CONFIRMED", "sure": True}, "line": {"reading": "CONFIRMED", "sure": True}},
+                  "benign": {"entrance": {"reading": "NEGATIVE", "sure": False}, "line": {"reading": "NEGATIVE", "sure": True}},
+                  "different": {"line": {"reading": "OTHER_THREAT", "sure": True}}},
+        "variants": {
+            # a barrier is anchored: it lies where it was laid
+            "true": {"story": "moored"},
+            # a string of pens under tow makes three knots, down the channel toward the lee of the land
+            "benign": {"story": "transit", "base": (215, 238), "kn": (2.7, 3.4), "patrol_kn": (2.7, 3.4), "zig": (3, 10), "leg": (5400, 10_800)},
+            # two craft laying: runs of a mile across the entrance and back, in company
+            "different": {"story": "area", "base": (80, 100), "kn": (4.5, 5.5), "patrol_kn": (4.5, 5.5), "zig": (0, 0), "leg": (600, 780), "area_km": 3},
+        },
+    },
+}
+
 
 def moving(key: str) -> bool:
     return key in MOTION
+
+
+def mixed(key: str) -> bool:
+    """Whether a requirement is compiled in two parts: it is in the table, its own switch is on, and subjects
+    move at all (LIVE)."""
+    return bool(LIVE and MIXED.get(key, {}).get("on"))
+
+
+def _spec(key: str) -> dict:
+    return MOTION[key] if key in MOTION else MIXED[key]
 
 
 def _roll(seed, key: str) -> float:
@@ -271,13 +351,16 @@ def make_track(seed, key: str, variant: str, issued: int, site: dict, keep_out: 
     the variant. Every leg is tried against the coast, the theatre, the operating area and the other
     requirements' sites, and turned or shortened until it clears them.
     """
-    spec, v = MOTION[key], MOTION[key]["variants"][variant]
+    spec, v = _spec(key), _spec(key)["variants"][variant]
     tag = f"{key}:{variant}"
-    base = _between(v["base"], _roll(seed, f"{key}:base" if v["story"] != "drift" else f"{key}:set"))
     t0 = report_times(seed, key, issued)[0][1]
     anchor = destination(site, 360 * _roll(seed, f"{key}:anchor:bearing"), spec["anchor_km"] * _roll(seed, f"{key}:anchor:range"))
     anchor = {"lat": round(anchor["lat"], 6), "lon": round(anchor["lon"], 6)}
-    area = spec["area_km"]
+    if v["story"] == "moored":
+        return [{"t": -LEAD, **anchor}, {"t": DURATION, **anchor}]
+    base = _between(v["base"], _roll(seed, f"{key}:base" if v["story"] != "drift" else f"{key}:set"))
+    area = v.get("area_km", spec["area_km"])
+    start, started = dict(anchor), t0
 
     def leg(n, direction):
         """The n-th leg out from the anchor: its length in seconds, the zig off the base course, its speed."""
@@ -292,8 +375,8 @@ def make_track(seed, key: str, variant: str, issued: int, site: dict, keep_out: 
     def run(direction, until):
         """Lay legs from the anchor forward to the end of the watch, or backward to the track's start."""
         forward = direction == "fwd"
-        points, at, t, n, sense = [], dict(anchor), t0, 0, 1
-        patrol = v["story"] != "transit"           # a transit becomes a patrol when it reaches the edge of its area
+        points, at, t, n, sense = [], dict(start), started, 0, 1
+        patrol = v["story"] not in ("transit", "sortie")           # a transit becomes a patrol when it reaches the edge of its area
         while (t < until) if forward else (t > until):
             seconds, zig, speed = leg(n, direction)
             left = abs(until - t)
@@ -341,9 +424,21 @@ def make_track(seed, key: str, variant: str, issued: int, site: dict, keep_out: 
             points.append({"t": int(t), "lat": at["lat"], "lon": at["lon"]})
         return points
 
-    ahead = run("fwd", DURATION)
-    astern = run("back", -LEAD)
-    route = list(reversed(astern)) + [{"t": int(t0), **anchor}] + ahead
+    if v["story"] == "sortie":
+        # In harbour until it leaves: within twenty minutes of the time the reckoning assumes (the same for every
+        # variant). Then straight out on the base course at the speed of its first leg, until it is clear of the
+        # land, and from there a transit like any other.
+        left = int(t0 + 60 * round((2 * _roll(seed, f"{key}:depart") - 1) * DEPART_ERROR / 60))
+        kn = _between(v["kn"], leg(0, "fwd")[2])
+        out = destination(anchor, base, spec["depart_km"])
+        out = {"lat": round(out["lat"], 6), "lon": round(out["lon"], 6)}
+        assert not any(on_land(**position([{"t": 0, **anchor}, {"t": 1, **out}], f / 8)) for f in range(1, 9)), (key, variant, "the way out crosses land")
+        start, started = out, left + 60 * max(1, round(spec["depart_km"] / (kn * KNOT_KMH) * 60))
+        route = [{"t": -LEAD, **anchor}, {"t": left, **anchor}, {"t": int(started), **out}] + run("fwd", DURATION)
+    else:
+        ahead = run("fwd", DURATION)
+        astern = run("back", -LEAD)
+        route = list(reversed(astern)) + [{"t": int(t0), **anchor}] + ahead
     assert route[0]["t"] == -LEAD and route[-1]["t"] == DURATION, (key, variant, route[0], route[-1])
     return route
 
@@ -364,8 +459,58 @@ def make_reports(seed, key: str, pir_id: str, issued: int, truth: list[dict], fe
         kn = max(0.0, expected["kn"] + (2 * _roll(seed, f"{tag}:speed") - 1) * REPORT_KN)
         out.append({"id": f"{pir_id}-LR{k + 1}", "received": int(received), "t": int(t), "lat": round(at["lat"], 4), "lon": round(at["lon"], 4),
                     # a report gives a course to the nearest five degrees and a speed to the knot
-                    "course": int(5 * round(course / 5)) % 360, "kn": int(round(kn)), "source": MOTION[key]["source"]})
+                    "course": int(5 * round(course / 5)) % 360, "kn": int(round(kn)), "source": _spec(key)["source"]})
     return out
+
+
+def make_sightings(seed, key: str, target: str, issued: int, truth: list[dict]) -> list[dict]:
+    """Sightings of the moving part of a requirement in two parts: where it was and when, out by a few
+    kilometres, and no more. Whoever saw it offered no course or speed, so the estimate made from a sighting
+    stands where the sighting was and grows less sure with time."""
+    out = []
+    for k, (received, t) in enumerate(report_times(seed, key, issued)):
+        tag = f"{key}:report:{k}"
+        at = destination(position(truth, t), 360 * _roll(seed, f"{tag}:bearing"), _between(REPORT_KM, _roll(seed, f"{tag}:range")))
+        out.append({"id": f"{target}-LR{k + 1}", "kind": "sighting", "received": int(received), "t": int(t), "lat": round(at["lat"], 4), "lon": round(at["lon"], 4),
+                    "course": 0, "kn": 0, "source": MIXED[key]["source"]})
+    return out
+
+
+def make_reckoning(seed, key: str, target: str, issued: int, site: dict, feared: list[dict]) -> list[dict]:
+    """The one thing the analyst is given about a sortie that may not have happened: no contact, but where the
+    feared activity would be if it had begun when the indications did. The datum is the site at that time; the
+    course and speed are those of a standard departure (what the feared track makes good in its first three
+    hours at sea), out by the error any report's course and speed have. It says nothing of what is there."""
+    received, t = report_times(seed, key, issued)[0]
+    left = next(p["t"] for p, q in zip(feared, feared[1:]) if km(p, q) > 1e-6)
+    expected = made_good({**position(feared, left), "at": left}, {**position(feared, left + REPORT_SPAN), "at": left + REPORT_SPAN})
+    tag = f"{key}:report:0"
+    course = (expected["course"] + (2 * _roll(seed, f"{tag}:course") - 1) * REPORT_DEG) % 360
+    kn = max(0.0, expected["kn"] + (2 * _roll(seed, f"{tag}:speed") - 1) * REPORT_KN)
+    return [{"id": f"{target}-LR1", "kind": "reckoned", "received": int(received), "t": int(t), "lat": round(site["lat"], 4), "lon": round(site["lon"], 4),
+             "course": int(5 * round(course / 5)) % 360, "kn": int(round(kn)), "source": MIXED[key]["source"]}]
+
+
+def compile_parts(seed, key: str, variant: str, pir_id: str, issued: int, site: dict, keep_out: list[dict]) -> dict:
+    """The two parts of one requirement, as the exercise carries them: the words for each, the moving part's own
+    target (its name, its frame, its reports, what a report is good to and, hidden, its true track: none where
+    nothing is there, and `leaves` the time a sortie puts to sea), and, hidden, which parts have something to
+    show in this variant and what each supports by itself."""
+    spec, target = MIXED[key], pir_id + PART_SUFFIX
+    v = spec["variants"][variant]
+    truth = make_track(seed, key, variant, issued, site, keep_out) if v else None
+    if spec["report"] == "reckoned":
+        feared = truth if variant == "true" else make_track(seed, key, "true", issued, site, keep_out)
+        reports = make_reckoning(seed, key, target, issued, site, feared)
+    else:
+        reports = make_sightings(seed, key, target, issued, truth)
+    axis = None if not v or v["story"] in ("drift", "moored") else round(_between(v["base"], _roll(seed, f"{key}:base")), 1)
+    return {"fixed": dict(spec["fixed"]),
+            "moving": {**spec["moving"], "target": target, "report": spec["report"],
+                       "motion": {"top_kn": spec["top_kn"], "accuracy": dict(ACCURACY), "company": spec["company"], **({"words": spec["words"]} if "words" in spec else {})},
+                       "reports": reports, "track": truth, "axis": axis,
+                       "leaves": truth[1]["t"] if v and v["story"] == "sortie" else None},
+            "shows": {part: dict(what) for part, what in spec["shows"][variant].items()}}
 
 
 def compile_requirement(seed, key: str, variant: str, pir_id: str, issued: int, site: dict, keep_out: list[dict]) -> dict:
@@ -373,7 +518,9 @@ def compile_requirement(seed, key: str, variant: str, pir_id: str, issued: int, 
     reports, what a report is good to, the class's top speed, and (hidden) its true track."""
     sorties = make_sorties(seed, key, variant)
     if not moving(key):
-        return {"moving": False, "motion": None, "reports": [], "track": None, "axis": None, "sorties": sorties}
+        # (a fixed site; one in two parts keeps its site as its fixed part and carries the other beside it)
+        return {"moving": False, "motion": None, "reports": [], "track": None, "axis": None, "sorties": sorties,
+                "parts": compile_parts(seed, key, variant, pir_id, issued, site, keep_out) if mixed(key) else None}
     truth = make_track(seed, key, variant, issued, site, keep_out)
     feared = truth if variant == "true" else make_track(seed, key, "true", issued, site, keep_out)
     v = MOTION[key]["variants"][variant]
@@ -381,7 +528,7 @@ def compile_requirement(seed, key: str, variant: str, pir_id: str, issued: int, 
     # a transit or a racetrack. A group with no way on has none, and lies as its scene has it.
     axis = None if v["story"] == "drift" else round(_between(v["base"], _roll(seed, f"{key}:base")), 1)
     return {"moving": True, "motion": {"top_kn": MOTION[key]["top_kn"], "accuracy": dict(ACCURACY), "company": MOTION[key]["company"]},
-            "reports": make_reports(seed, key, pir_id, issued, truth, feared), "track": truth, "axis": axis, "sorties": sorties}
+            "reports": make_reports(seed, key, pir_id, issued, truth, feared), "track": truth, "axis": axis, "sorties": sorties, "parts": None}
 
 
 # ------------------------------------------------------------------ the crew's search
@@ -396,8 +543,29 @@ def compile_requirement(seed, key: str, variant: str, pir_id: str, issued: int, 
 # has kept its speed is at the datum. With no way on reported, an expanding square. Track spacing is the sweep
 # width of the sensor the crew searches with (coverage factor 1): twice the distance that sensor can be steered
 # from its cue, which is the console's own figure (tracks.js SEARCH), in the conditions of the moment.
-#   settle        seconds on station at the datum before the crew calls it empty and begins the pattern
-#   examine       seconds to examine one candidate: with the camera, after closing to `examine_km`; by radar alone
+# Nothing in a search waits a set time for its own sake: every part of it takes the time it takes to fly or to
+# measure. The figures below are the geometry and the measurement that time follows from.
+#   look_orbits   the look about the datum before the pattern begins: an aircraft on a close orbit flies this
+#                 many orbits of its station with its sensor on the sea about it (2 pi r over its speed: about 11
+#                 minutes for a Reaper on its 9 km orbit, 8 to 11 for the jets). A stand-off radar's look about
+#                 the datum is the scan in which it first sees the sweep: no wait beyond the watch's minute
+#   examine_km    a crew with a camera closes a candidate to this range, then
+#   examine       `pass_orbits`: the turret's look is a pass abeam of the candidate, flown as this share of an orbit
+#                 round it at the station's radius (half: from one bow quarter round to the other quarter, so
+#                 the turret sees every hull from abeam and the formation from both sides): pi r over the
+#                 aircraft's speed, about 5.4 minutes for a Reaper, 4 to 4.6 for the jets.
+#                 `track`: a radar alone examines by tracking: how long it must watch for course and speed to be
+#                 known to the tolerance of its company rule (`company` below, knots). A track of positions each
+#                 good to sigma, one every `revisit_s` seconds, gives the speed to sigma * sqrt(12 * revisit) / T^1.5
+#                 after T seconds (least squares over the track), so T = (sigma * sqrt(12 * revisit) / dv)^(2/3).
+#                 sigma = hypot(fix_m, range * tan(azimuth_deg)): an imaging radar places a hull by its range and
+#                 Doppler, to some tens of metres whatever the range; a scanning maritime radar by its beam, so its
+#                 error grows with range. ASSUMED figures (nothing is published): 25 m and an image every 10 s for
+#                 the imaging radars (a Ku-band strip at 0.3 m from 30 km is a synthetic aperture of about 10 s:
+#                 lambda R / 2 v rho = 0.018 x 30,000 / (2 x 87 x 0.3)); 50 m, 0.2 degrees of azimuth and one sweep
+#                 of the antenna every 6 s for the AN/ZPY-3. So about half a minute for an imaging radar, and for
+#                 the maritime radar two and a half minutes at 50 km and five and a half at 150 km. The watch
+#                 steps by the minute, so a verdict comes at the first minute at or after that time.
 #   detect        what a sweep shows as worth examining: as many returns as the report speaks of vessels, no farther
 #                 apart than this (km). An imaging radar and a camera at its widest give places and sizes, not
 #                 movement, so any such cluster is a candidate; the maritime radar tracks every contact, and to it
@@ -418,8 +586,11 @@ def compile_requirement(seed, key: str, variant: str, pir_id: str, issued: int, 
 #   retry         a candidate that could not be examined (cloud) is looked at again after this long, seconds
 #   lost          seconds a camera may lose a held contact under cloud before the crew calls it lost
 CREW = {
-    "settle": 180,
-    "examine": {"camera": 300, "radar": 240}, "examine_km": 10.0,
+    "look_orbits": 1.0,
+    "examine": {"pass_orbits": 0.5,
+                "track": {"maritimeRadar": {"fix_m": 50.0, "azimuth_deg": 0.2, "revisit_s": 6.0}, "standoffRadar": {"fix_m": 25.0, "azimuth_deg": 0.0, "revisit_s": 10.0},
+                          "radar": {"fix_m": 25.0, "azimuth_deg": 0.0, "revisit_s": 10.0}, "tacticalRadar": {"fix_m": 25.0, "azimuth_deg": 0.0, "revisit_s": 10.0}}},
+    "examine_km": 10.0,
     "detect": {"turret": {"km": 4.0}, "maritimeRadar": {"km": 5.0, "deg": 20.0, "kn": 3.0}, "standoffRadar": {"km": 10.0},
                "radar": {"km": 10.0}, "tacticalRadar": {"km": 10.0}},
     "company": {"turret": {"km": 2.0, "deg": 10.0, "kn": 1.0}, "maritimeRadar": {"km": 3.0, "deg": 15.0, "kn": 1.5},

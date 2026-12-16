@@ -1,5 +1,65 @@
 # Changelog
 
+## Unreleased: real climb rates, and a search that takes the time it takes
+
+Edition `sentry-8`: a watch stored under `sentry-7` is refused and a new one given.
+
+### Changed
+- **Climb and descent.** Each type climbs on its own law (rate proportional to the height still to gain, plus a floor;
+  `sentry.py` `CLIMB`, `climb.js`): a Reaper reaches 7.6 km in 30 minutes, the Triton 15.2 km in 35, the Global Hawk
+  18.3 km in 45, the RQ-170 15.2 km in 20 and the RQ-180 18.3 km in 25, where every aircraft used to reach cruise in
+  ten. It comes home on a steady descent of 20 to 30 minutes that lands it as it reaches its base, faster and over the
+  field if it is recalled close in. An aircraft re-tasked on its way home climbs again from the height it has.
+- **Looks predicted from the real height.** The tasking page's look, sharpness, elevation, cloud and search lines, and
+  the scripted analyst's choices, are from the height the aircraft will have on arrival; the page says when it will
+  still be climbing.
+- **The Lynx's sweep** is the band its strip map images on either side of the aircraft (60 degrees of depression to
+  30 km of slant range: 49 km from cruise, narrower lower down), from 60 km; its console field and steering are 25 km,
+  from 30. Every radar sweeping about the aircraft is held to its horizon.
+- **No set delays in a search.** The three-minute look about the datum is now one orbit of the station (a stand-off
+  radar: its first scan); the five-minute look with the turret a pass abeam, half an orbit round the candidate; the
+  four-minute radar examination the time its track needs to give course and speed to its company rule (half a minute
+  for an imaging radar; two and a half to five and a half minutes for the maritime radar, by range); and the sweep is
+  looked at every minute, not every two.
+- **The drawn path** meets the rules' climb and leaves its descent with no step in height or pitch (the rules'
+  aircraft has the pitch of its climb or descent; the turret's sight lets the field's frame go over a minute).
+
+## Unreleased: requirements in two parts
+
+Two requirements are now asked in two parts: a place, and what may have left it. The large ships at Yulin (SORTIE) are
+collected at the harbour, and the column they would make at sea is a target of its own; the line of buoys reported at
+the Bashi entrance (BARRIER) is a target apart from the entrance. The 100 points are unchanged, and every other
+requirement is rated and scored exactly as it was.
+
+### Added
+- **The moving part is a target of its own**, named after its requirement (PIR-3 and PIR-3b). It has a hidden track,
+  an estimate, fixes and searching aircraft, as COMBATANTS and SAG have. The requirement is still one: one question,
+  one LTIOV, one report, one row of the outbrief.
+- **What moves.** SORTIE: four large ships in column out of the harbour and south, or eight fast craft the same way,
+  or nothing. BARRIER: an anchored barrier that does not move, two craft working back and forth across the entrance,
+  or a string of pens under tow that goes on down the channel at three knots.
+- **Issued without giving the answer away.** SORTIE comes with a reckoning, not a report: where a column would be if
+  the ships sailed when the indications began. It is true whatever is there, and where nothing has left the estimate
+  is of empty sea. BARRIER comes with a sighting, a place and a time and no course or speed. The words, the first
+  report and the target are the same for every variant of a seed.
+- **Graded part by part.** An exposure supports the lines of the part it shows; the worksheet says which part each
+  line is about; the desk compares exposures of the two parts; a report cites both. One of two parts is part of the
+  answer: it supports its own reading and half satisfies the requirement.
+- **A crew says what it has covered** as each circuit of its pattern is flown with nothing held, and again when the
+  search ends. An empty sea is told while it can still be used.
+- **Two scenes.** The harbour without the column and the column without the harbour; the entrance and its island
+  apart from the line. Nothing carries a place's ground out to sea.
+
+### Changed
+- A crew that holds a contact for SORTIE calls it "a column of vessels": the number differs by variant and so is
+  not said.
+- The scripted analyst works both targets, stops looking for what the place shows has not left, and sends no second
+  aircraft to a moving part reported at the place itself.
+- `VERSION` is `sentry-9`; a watch stored before is refused and a new one started.
+
+### Switch
+- `tracks.MIXED[key]["on"]`, one for each of the two requirements. Off, that requirement is compiled and played as one
+  site, as before, and nothing else changes.
 ## Unreleased: the region as a place: a finer coast, relief, country by place, and cities
 
 Outside the hand-built scenes the theatre is now drawn from one rule (`frontend/src/region.js`), from data where

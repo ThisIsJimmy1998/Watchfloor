@@ -1,6 +1,7 @@
 // Open water and the shoals: the Bashi Channel (mid-strait and northern entrance) and Scarborough Shoal
 // (the lee of the bank, the waters east of it, the lagoon entrance).
 // x is east, z is south, in metres from the target's centre. Each scene returns its evidence anchors [x, z, radius].
+import * as THREE from 'three';
 import {M, C, ship, things, box} from './target-models.js';
 import {random, sea, land, dress, blob, shallows, reef, lagoon, channel, place, stand, curved, rounded, wake} from './target-ground.js';
 import {headingAt, trackState} from './tracks.js';
@@ -70,7 +71,7 @@ const spend = (rnd, n) => { for (let i = 0; i < n; i++) rnd(); };
 // axis, and from then on its ships turn together: each hull shows the course of the moment and the wake of the
 // leg's speed, and holds its place in the formation, which keeps its shape about the axis through every zig.
 // Returns the evidence anchors, turned with the company.
-function company(g, steam, drawn, vessels, anchors) {
+export function company(g, steam, drawn, vessels, anchors) {
   const turn = steam?.axis == null ? 0 : (steam.axis - drawn) * Math.PI / 180, c = Math.cos(turn), s = Math.sin(turn);
   const about = (x, z) => [x * c - z * s, x * s + z * c];                 // a turn clockwise on the chart (x east, z south)
   const hulls = vessels.map(([kind, x, z, options]) => { const hull = ship(kind, ...about(x, z), drawn + turn * 180 / Math.PI, options); hull.userData.speed = options.speed; g.add(hull); return hull; });
@@ -102,14 +103,24 @@ export const seas = {
   // ------------------------------------------------------------------ Bashi Channel, northern entrance
   // A steep volcanic island on the west side of the entrance and an islet to the south-east, each on a
   // narrow fringing reef, with deep water between them.
-  BARRIER(g, v, ccd, rnd) {
+  // Asked in two parts (tracks.js), the scene is two: `part` 'fixed' is the entrance itself, the islands and the
+  // water between them; 'moving' is the line reported and the vessels with it, which in one variant lies anchored
+  // where it was laid, in another works back and forth across the entrance, and in the third is a tow that has gone
+  // on down the channel. Each part draws the same numbers from the scene's stream, so the island is one island.
+  BARRIER(g, v, ccd, rnd, {steam = null, part = null} = {}) {
+    const site = part !== 'moving', line = part !== 'fixed';
     sea(g, 3200, 0x11374f, STRAIT);
-    const island = rounded(blob(-1750, -700, 520, 900, rnd, 20, .2));
-    land(g, island, {h: 5, color: 0x5f6f55, kind: 'scrub', edge: 'beach', relief: 190});
-    land(g, rounded(blob(1500, 900, 200, 140, rnd, 14, .25)), {h: 4, color: 0x5f6f55, kind: 'scrub', edge: 'beach', relief: 70});
-    shallows(g, -1750, -700, 640, 1040, 0x2b7480, .4, {depth: 5, reef: true}); shallows(g, 1500, 900, 300, 235, 0x2b7480, .4, {depth: 4, reef: true});
-    dress(g, rnd, -2100, -1500, -1250, 200, {trees: 230, huts: 0, y: 14}); dress(g, rnd, 1320, 780, 1680, 1020, {trees: 26, huts: 0, y: 9});
+    const island = rounded(blob(-1750, -700, 520, 900, rnd, 20, .2)), islet = rounded(blob(1500, 900, 200, 140, rnd, 14, .25));
+    if (site) {
+      land(g, island, {h: 5, color: 0x5f6f55, kind: 'scrub', edge: 'beach', relief: 190});
+      land(g, islet, {h: 4, color: 0x5f6f55, kind: 'scrub', edge: 'beach', relief: 70});
+      shallows(g, -1750, -700, 640, 1040, 0x2b7480, .4, {depth: 5, reef: true}); shallows(g, 1500, 900, 300, 235, 0x2b7480, .4, {depth: 4, reef: true});
+      dress(g, rnd, -2100, -1500, -1250, 200, {trees: 230, huts: 0, y: 14}); dress(g, rnd, 1320, 780, 1680, 1020, {trees: 26, huts: 0, y: 9});
+    }
+    // where a barrier across the entrance would lie: the water between the island's beach and mid-channel
+    const ENTRANCE = [-640, -200, 700];
     if (v === 'true') {
+      if (!line) return [ENTRANCE];
       // the barrier leaves the island's beach and runs straight across the entrance to the craft laying it
       const far = [-40, -142], dx = far[0] + 1500, dz = far[1] + 284, len = Math.hypot(dx, dz), ux = dx / len, uz = dz / len;
       let d = 0;
@@ -122,10 +133,23 @@ export const seas = {
       things.cable(g, [[shore[0] - ux * 14 + uz * 1, shore[1] - uz * 14 - ux * 1], [shore[0] + ux * 4 + uz * 1.4, shore[1] + uz * 4 - ux * 1.4]], 1.2);
       g.add(ship('workboat', -20, -150, 96)); g.add(ship('workboat', 40, -40, 80));
       for (let i = 0; i < 5; i++) things.pontoon(g, 30 + i * 3, -24 + i * 5, 1.2);
-      return [[-640, -200, 700]];
+      return [ENTRANCE];
     }
     if (v === 'benign') {
-      // ten pens in a string on one tow, running up the channel behind two tenders
+      if (!line) return [ENTRANCE];
+      // ten pens in a string on one tow, running along the channel behind two tenders
+      if (part === 'moving') {
+        // under way: the string about its own middle, the whole turned to the course of the moment
+        const tow = new THREE.Group(), DRAWN = 51, pens = Array.from({length: 10}, (_, i) => [-432 + i * 96, 351 - i * 78]);
+        for (const [x, z] of pens) things.pen(tow, x, z, {heading: DRAWN, speed: 3});
+        things.cable(tow, pens); things.cable(tow, [pens[9], [588 - 12, -449 + 9]]); things.cable(tow, [pens[9], [658 - 12, -379 + 9]]);
+        tow.add(ship('workboat', 588, -449, 52, {speed: 3})); tow.add(ship('workboat', 658, -379, 52, {speed: 3}));
+        g.add(tow);
+        const turned = heading => { tow.rotation.y = -(heading - DRAWN) * Math.PI / 180; };
+        turned(steam?.axis ?? DRAWN);
+        if (steam?.track) g.userData.animate = t => turned(headingAt(steam.track, t));
+        return [[0, 0, 640]];
+      }
       const pens = Array.from({length: 10}, (_, i) => [-620 + i * 96, 330 - i * 78]);
       for (const [x, z] of pens) things.pen(g, x, z, {heading: 51, speed: 4});
       things.cable(g, pens); things.cable(g, [pens[9], [400 - 12, -470 + 9]]); things.cable(g, [pens[9], [470 - 12, -400 + 9]]);
@@ -133,10 +157,14 @@ export const seas = {
       return [[-180, -20, 640]];
     }
     // two craft laying on parallel runs across the channel, each run a lane's width south of the last
-    g.add(ship('workboat', -420, -210, 90, {speed: 5, spheres: true})); g.add(ship('workboat', 330, 40, 270, {speed: 5, spheres: true}));
     const lanes = (rows, x0, x1, end) => { const pts = []; rows.forEach((z, i) => { const from = i % 2 ? x1 : x0, to = i % 2 ? x0 : x1; pts.push([from, z], [i === rows.length - 1 ? end : to, z]);
       if (i < rows.length - 1) pts.push([to + (to > from ? 62 : -62), (z + rows[i + 1]) / 2]); }); return pts; };
-    things.track(g, lanes([-470, -340, -210], -1050, 700, -445)); things.track(g, lanes([300, 170, 40], 700, -1050, 355));
+    // (the slicks of the runs already made lie on the water where they were made: they are the entrance's)
+    if (site) { things.track(g, lanes([-470, -340, -210], -1050, 700, -445)); things.track(g, lanes([300, 170, 40], 700, -1050, 355)); }
+    if (!line) return [ENTRANCE];
+    // (under way as one target they work in company, a lane apart, and turn together at the end of each run)
+    if (part === 'moving') return company(g, steam, 90, [['workboat', 40, -125, {speed: 5, spheres: true}], ['workboat', -40, 125, {speed: 5, spheres: true}]], [[0, 0, 560]]);
+    g.add(ship('workboat', -420, -210, 90, {speed: 5, spheres: true})); g.add(ship('workboat', 330, 40, 270, {speed: 5, spheres: true}));
     return [[-40, -90, 560]];
   },
   // ------------------------------------------------------------------ Scarborough Shoal, lee of the bank

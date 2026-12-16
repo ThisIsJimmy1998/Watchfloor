@@ -309,7 +309,7 @@ def test_a_save_from_before_red_moved_is_refused_and_a_new_watch_is_given(tmp_pa
     """The edition changed with the switch: a stored watch of the edition before is not played against these rules."""
     import copy
     from watchfloor import continuous, continuous_server as server
-    assert continuous.VERSION == "sentry-7"
+    assert continuous.VERSION == "sentry-9"
     world = server.new_watch(json.loads((FIXTURES / "world-42.json").read_text()))
     old = copy.deepcopy(world)
     old["meta"].update(version="sentry-3", moving_targets=False)

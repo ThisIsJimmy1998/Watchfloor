@@ -502,7 +502,7 @@ test('the score rewards what the cited imagery supports and never a lucky guess'
   assert.equal(idle.requirements.length, world.pirs.length);
 
   const play = certainty => {
-    const game = newGame(), pir = world.pirs.find(p => !p.moving), sat = world.satellites.find(s => s.national && s.sensor === 'EO');
+    const game = newGame(), pir = world.pirs.find(p => !p.moving && !p.parts), sat = world.satellites.find(s => s.national && s.sensor === 'EO');
     const t = Math.min(pir.deadline - 3600, 3 * 3600), look = {mode: 'EO', gsd: .35, elevation: 62, azimuth: 10, slantKm: 640, sun: 45, cloud: 0, cflos: 1};
     const shot = shotFrom(game, sat, pir, look, t), support = supportOf(pir, shot);
     game.updateShot(shot.id, {finding: {answers: answerKey(pir, support).map(k => ({id: k.id, prompt: k.prompt, answer: k.answer})), note: '', t}});
