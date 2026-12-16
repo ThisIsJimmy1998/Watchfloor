@@ -43,7 +43,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   let current = preferred || null, pan = {x: 0, z: 0}, field = null, cued = null;
   // The turret's free look, when the operator has lifted it off the target: where it is asked to point ({yaw,
   // pitch, fov} in degrees) and where it is pointing now. It swings from one to the other and never cuts.
-  let gaze = null, gazing = null;
+  let gaze = null, gazing = null, homing = false;
   // What is on the glass. It follows the sensor's true aim; when the aim leaps (another target, a held clock
   // released at speed, a seek) the picture slews to it over a moment of real time and never cuts.
   let shown = null, last = -Infinity, lastT = null, drawn = null, cost = 0, dirty = true, sharp = false, ui, disposed = false, busy = false, sight = null, frames = 0, thinned = 1;
@@ -138,6 +138,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     const gone = none(t);
     if (gone) return blank(...gone);
     const swinging = swing(now);
+    if (homing && !swinging) { gaze = gazing = null; homing = false; }     // back on the cued ground: the picture of it takes over
     let s = read(t);
     if (!s.ok) return blank(...reasonText.ground);
     // The sensor has gone to another requirement (a new access, the end of one): the operator's steering and
@@ -203,7 +204,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   function around(now, t, base, s, force, moving) {
     const free = s.free, look = s.look, hz = s.horizon;
     // (the lens and the gimbal have their stops: what was asked for beyond them is not kept)
-    if (gaze && !moving) gaze = gazing = {yaw: free.yaw, pitch: free.pitch, fov: free.fov};
+    if (gaze && !moving && !homing) gaze = gazing = {yaw: free.yaw, pitch: free.pitch, fov: free.fov};
     const key = [Math.floor(t * 4), clock.playing, clock.rate, free.yaw.toFixed(3), free.pitch.toFixed(3), free.fov.toFixed(4), base.shots, look.mode].join('/');
     if (!force && !dirty && sharp && !moving && key === drawn?.key) { lastT = t; return; }
     const draft = moving && cost > BUDGET ? Math.max(.4, Math.sqrt(BUDGET / cost)) : 1;
@@ -224,6 +225,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   }
   // Lift the turret off whatever it is on, keeping the line of sight it has: the free look starts as the same picture.
   function liftOff() {
+    homing = false;
     if (gaze) return true;
     if (!sight) return false;
     if (!canGaze(source, sight.profile)) { onNotice?.(orbital ? 'A satellite\'s sensor looks at the ground of its pass: it has no view ahead.' : `${source.name} carries a radar and no camera: there is no view ahead to show.`, true); return false; }
@@ -284,6 +286,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   function steer({from, to}) {
     if (!sight) return;
     if (gaze) {
+      homing = false;
       // a free look turns: what was under the pointer stays under it
       const box = size(), fov = gazing?.fov ?? gaze.fov;
       gaze = {...gaze, yaw: gaze.yaw + (from.u - to.u) * fov, pitch: Math.max(LIMITS.down, Math.min(LIMITS.up, gaze.pitch + (to.v - from.v) * fov * box.height / box.width))};
@@ -300,6 +303,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   function zoom({factor, level, u, v}) {
     if (!sight) return;
     if (gaze) {
+      homing = false;
       const s = sight, wide = s.widest ?? LIMITS.wide, narrow = s.narrowest ?? 1;
       const fov = Math.max(narrow, Math.min(wide, level != null ? wide * (narrow / wide) ** Math.max(0, Math.min(1, level)) : gaze.fov / factor));
       gaze = {...gaze, fov}; if (gazing) gazing = {...gazing, fov};
@@ -319,7 +323,17 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     if (shown) shown.field = now.field;                   // the operator's own zoom is not a slew: show it at once
     dirty = true; update(performance.now());
   }
-  function reset() { gaze = gazing = null; pan = {x: 0, z: 0}; field = null; dirty = true; if (shown) shown.slewing = true; update(performance.now(), true); }
+  function reset() {
+    pan = {x: 0, z: 0}; field = null; dirty = true;
+    if (gaze && gazing && !homing) {
+      // a free look swings back onto the ground the sensor is cued to, and only then gives way to the picture of it
+      const home = sightOf(world, game.sim, source, clock.t, {selected: current, size: size()});
+      if (home.ok) { gaze = gazeAt(home.aim.from, home.at, home.field); gaze.fov = Math.min(LIMITS.wide, gaze.fov); homing = true; update(performance.now(), true); return; }
+    }
+    gaze = gazing = null; homing = false;
+    if (shown) shown.slewing = true;
+    update(performance.now(), true);
+  }
 
   async function expose() {
     if (!sight?.chosen || busy || shown?.slewing) return;

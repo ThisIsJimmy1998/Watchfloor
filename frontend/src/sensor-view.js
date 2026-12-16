@@ -548,6 +548,17 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
   // the ground picture are drawn as they are by a camera standing where the aircraft is, each lowered by the
   // Earth's curve; the Earth beyond them, the sky and the cloud are sensor-horizon.js's.
   const sight3 = new THREE.Vector3();
+  // The sea's surface as nothing but a depth, following the Earth's curve: where the world's own sea is not drawn,
+  // what lies under the water (a reef's bed, a hull's bottom) is still under it.
+  const waterline = (() => {
+    const rings = 28, spokes = 48, at = [], index = [];
+    for (let i = 0; i <= rings; i++) for (let j = 0; j < spokes; j++) { const r = 6e5 * (i / rings) ** 2, a = j / spokes * 2 * Math.PI; at.push(r * Math.cos(a), -drop(r) - 1.5, r * Math.sin(a)); }
+    for (let i = 0; i < rings; i++) for (let j = 0; j < spokes; j++) { const a = i * spokes + j, b = i * spokes + (j + 1) % spokes; index.push(a, b, a + spokes, b, b + spokes, a + spokes); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3)); g.setIndex(index);
+    const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({colorWrite: false, side: THREE.DoubleSide}));
+    mesh.frustumCulled = false; mesh.renderOrder = -10; mesh.visible = false; scene.add(mesh);
+    return mesh;
+  })();
   function gaze(view, t, size, draft) {
     const width = Math.max(64, Math.round(size.width)), height = Math.max(64, Math.round(size.height)), free = view.free, thermal = view.mode === 'IR';
     // no more samples than the lens resolves, fewer for a picture on the move
@@ -566,9 +577,11 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     wx.flash *= atmosphere.calm(t);
     // The world's own sea and country are drawn where a pixel is fine enough to want them: round the point looked
     // at, out to where they give way to the Earth sensor-horizon.js draws. They shrink to nothing as the field widens
-    // and as the look flattens toward the horizon (a sea seen at a grazing angle is the sky's mirror, which is the far sea's).
-    const pixel = range * free.fov * RAD / width, met = groundRange(free.alt, free.pitch) <= REACH, share = met ? (1 - unit((pixel - 7) / 5)) * unit((-free.pitch - 11) / 10) : 0;
-    const to = Math.min(30000, pixel * width * 1.3 / Math.max(.3, Math.sin(Math.max(0, -free.pitch) * RAD))) * share, own = to > 400;
+    // and as the look flattens toward the horizon, where the picture's ground runs farther than they are good for.
+    const pixel = range * free.fov * RAD / width, met = groundRange(free.alt, free.pitch) <= REACH;
+    // (how far the picture's ground runs from the point looked at: half its width, and half its depth along a slanting look)
+    const run = Math.max(pixel * width / 2, pixel * height / 2 / Math.max(.05, Math.sin(Math.max(0, -free.pitch) * RAD)));
+    const share = met ? (1 - unit((pixel - 18) / 12)) * (1 - unit((run - 30000) / 14000)) : 0, to = Math.min(46000, run * 1.35 + 400) * share, own = to > 400;
     ground.sea.visible = ground.land.visible = own;
     if (own) ground.update({frame, aim, footprint: {x: aim.x, z: aim.z, size: to * 2.2 + 600}, scenes: shown, t, weather: wx, tide: tideAt(view.at, wx.seed, t)});
     const dir = light(view, t, wx);
@@ -587,7 +600,9 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     // the world, into a frame of its own; then what in it is a thing and not the ground
     const back = scene.background; scene.background = null;
     renderer.setClearColor(0x000000, 0);
+    waterline.position.set(aim.x, 0, aim.z); waterline.visible = true;
     renderer.setRenderTarget(horizon.scene(rw, rh)); renderer.clear(); renderer.render(scene, camera);
+    waterline.visible = false;
     const casts = sun.castShadow; sun.castShadow = false; ground.sea.visible = ground.land.visible = false;
     scene.overrideMaterial = horizon.white;
     renderer.setRenderTarget(horizon.things(rw, rh)); renderer.clear(); renderer.render(scene, camera);
@@ -688,7 +703,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     for (const t of built.values()) t.scn.dispose();
     for (const entry of fleet.values()) scrap(entry);
     blips.geometry.dispose(); blips.material.dispose();
-    horizon.dispose();
+    horizon.dispose(); waterline.geometry.dispose(); waterline.material.dispose();
     atmosphere.dispose();
     ground.dispose();
     renderer.dispose(); renderer.forceContextLoss();

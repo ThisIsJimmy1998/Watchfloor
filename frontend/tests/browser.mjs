@@ -317,7 +317,7 @@ try {
   const level = await pitchOf();
   await page.keyboard.press('PageUp');
   await poll(pitchOf).toBeGreaterThan(level + 1);
-  await page.keyboard.press('Shift+ArrowRight');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowRight');           // each a sixteenth of the lens's field
   await expect(sensor.locator('.cam-data')).toContainText('right');
   // the glass shows a sky over a sea: the top of the picture is not the colour of its foot
   const tones = await sensor.locator('canvas').evaluate(c => { const x = c.getContext('2d'), at = v => [...x.getImageData(c.width >> 1, Math.round(c.height * v), 1, 1).data].slice(0, 3); return [at(.04), at(.96)]; });

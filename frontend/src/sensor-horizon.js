@@ -349,6 +349,8 @@ void main() {
   if (ground) tEnd = s0; else { float e0, e1; shell(b, 60000., e0, e1); tEnd = max(e1, 1000.); }
   vec3 scat, trans;
   air(d, b, tEnd, scat, trans);
+  // (a turret's camera is filtered against the blue veil of a short look down: the far haze it cannot help)
+  if (ground) scat *= mix(.5, 1., smoothstep(12000., 70000., tEnd));
   vec3 S = vec3(0.); float T = 1., shade0 = 1.;
   #ifdef CLOUDS
     float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
@@ -410,7 +412,7 @@ uniform sampler2D hAir, hAir2, hScene, hMask, hLand, hNoise;
 uniform vec4 hFarBox, hNear;       // hNear: the middle of the world's own ground on the map, where it starts to give way and where it has, how far it is trusted at all
 uniform vec3 hSkyE, hZenith, hHorizon, hDeep, hSunDisc;
 uniform vec2 hSunMap, hSeaAt, hAirCell, hWind;
-uniform float hRough, hExpo, hDay, hDebug;
+uniform float hRough, hExpo, hDay;
 void main() {
   vec3 d = rayOf(vUv);
   float b = dot(hCam, d), s0, s1;
@@ -419,7 +421,7 @@ void main() {
   vec4 air = .25 * (texture2D(hAir, vUv + e1) + texture2D(hAir, vUv - e1) + texture2D(hAir, vUv + e2) + texture2D(hAir, vUv - e2));
   vec4 second = .25 * (texture2D(hAir2, vUv + e1) + texture2D(hAir2, vUv - e1) + texture2D(hAir2, vUv + e2) + texture2D(hAir2, vUv - e2));
   vec3 color = vec3(0.);
-  float fade = 1.;
+  float fade = 1., graze = 0.;
   if (ground) {
     vec3 p = hCam + s0 * d, n = p / RE;
     vec2 m = mapOf(p);
@@ -467,6 +469,8 @@ void main() {
       color *= seen / max(lum(seen), 1e-4);
     #endif
     fade = mix(1., smoothstep(hNear.z, hNear.w, length(m - hNear.xy)), step(.5, hNear.w));
+    // seen at a grazing angle the world's own water, like any water, is mostly the sky's mirror
+    graze = .78 * (1. - smoothstep(.1, .3, muv));
   } else {
     #ifndef THERMAL
       float cosS = dot(d, hSunDir);
@@ -484,12 +488,10 @@ void main() {
     vec4 scene = texture2D(hScene, vUv);
     float thing = texture2D(hMask, vUv).r;
     // (the world's frame holds what was drawn into it already weighted by how much of the pixel it covers)
-    color = mix(color, color * (1. - scene.a) + scene.rgb * mix(.5, 1., second.r), mix(1. - fade, 1., thing) * (ground ? 1. : thing));
+    vec3 own = mix(scene.rgb * mix(.5, 1., second.r), color * scene.a, graze * (1. - thing));
+    color = mix(color, color * (1. - scene.a) + own, mix(1. - fade, 1., thing) * (ground ? 1. : thing));
   #endif
   color = color * (1. - air.a) + air.rgb;
-  #ifdef WORLD
-  if (hDebug > .5) color = hDebug > 1.5 ? vec3(scene.a, thing, fade) : scene.rgb;
-  #endif
   gl_FragColor = vec4(color * hExpo, 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -512,7 +514,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   const u = {...atmosphere.uniforms};
   for (const key of ['hCam', 'hRight', 'hUp', 'hFwd', 'hSunDir', 'hSunL', 'hAmb', 'hCloudAmb', 'hSkyE', 'hZenith', 'hHorizon', 'hDeep', 'hSunDisc']) u[key] = {value: new THREE.Vector3()};
   for (const key of ['hTan', 'hCentre', 'hSunMap', 'hStrike', 'hSeaAt', 'hAirCell', 'hWind']) u[key] = {value: new THREE.Vector2()};
-  for (const key of ['hDebug', 'hC0', 'hMie', 'hPix', 'hAlt', 'hTop', 'hFlash', 'hNight', 'hRough', 'hExpo', 'hDay']) u[key] = {value: 0};
+  for (const key of ['hC0', 'hMie', 'hPix', 'hAlt', 'hTop', 'hFlash', 'hNight', 'hRough', 'hExpo', 'hDay']) u[key] = {value: 0};
   u.hFarBox = {value: new THREE.Vector4()}; u.hNear = {value: new THREE.Vector4()};
   u.hFar = {value: farMap}; u.hLand = {value: null}; u.hNoise = {value: noise};
   u.hAir = {value: air.textures[0]}; u.hAir2 = {value: air.textures[1]}; u.hScene = {value: scene.texture}; u.hMask = {value: things.texture};
@@ -570,7 +572,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     u.hSunDisc.value.set(1, .96, .9).multiplyScalar(s.y > -.09 ? 12 + 250 * smooth(.02, .3, s.y) : 0);
     u.hDay.value = thermal ? day : 1 - dusk;               // (to the thermal glass how warm the land is; to the stars how dark the sky)
     u.hRough.value = .003 + .00512 * Math.max(1, wx.wind?.speed ?? 6.5);
-    u.hSeaAt.value.set(0, 0); u.hDebug.value = view.debug || 0;
+    u.hSeaAt.value.set(0, 0);
     { const wl = Math.hypot(wx.wind?.x ?? 1, wx.wind?.z ?? 0) || 1; u.hWind.value.set((wx.wind?.x ?? 1) / wl, (wx.wind?.z ?? 0) / wl); }
     // a camera that sets its own exposure: the day as it is, the dusk and the night brought up
     u.hExpo.value = thermal ? 1 : 1 + 1.2 * (1 - smooth(-.03, .04, s.y)) + 12 * (1 - smooth(-.13, -.02, s.y)) + 30 * (1 - smooth(-.26, -.1, s.y));
