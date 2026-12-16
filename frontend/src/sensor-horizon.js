@@ -875,7 +875,9 @@ void main() {
     if (land.b > .03) {
       vec4 r2; float run = max(450., 2.5 * px);
       high = groundAt(m, lod, reg);
-      lie = clamp(1. - 2.2 * (groundAt(m + hSunMap * run, lod, r2) - high) / run / max(mu, .25), .22, 1.9);
+      // (told a little more strongly than the sun alone would: a camera's picture of hills from far off has the haze
+      // between them to part one ridge from the next, which this has not)
+      lie = clamp(1. - 3.8 * (groundAt(m + hSunMap * run, lod, r2) - high) / run / max(mu, .25), .16, 2.1);
     }
     float n1 = textureLod(hNoise, q, lod - 4.1).r, n2 = textureLod(hNoise, q * 4.3 + .21, lod - 2.).r;
     float shore = smoothstep(.44, .56, land.r + (n2 - .5) * .22 * smoothstep(.02, .3, land.g));
@@ -963,7 +965,8 @@ void main() {
         // woods and tree lines, dark and rough
         // (a field that is not worked is scrub or forest, its edge as ragged as the pattern is)
         bool wild = fract(pick * 7.77) > cty;
-        if (wild) crop = mix(vec3(.07, .095, .043), vec3(.034, .056, .024), smoothstep(.3, .7, pick2 + .5 * (fine - .5))) * (.75 + .5 * fine);
+        // (forest has no plots: its lights and darks are the canopy's own, not a field's)
+        if (wild) crop = mix(vec3(.07, .095, .043), vec3(.034, .056, .024), smoothstep(.3, .7, .55 * n2 + .45 * n1 + .5 * (fine - .5) + .25 * (pick2 - .5) * cty)) * (.75 + .5 * fine);
         float wood = max(smoothstep(.6, .68, textureLod(hNoise, m / 1300. + .31, max(0., lod - 3.)).r + .12 * (fine - .5) + .22 * (1. - cty)), (1. - smoothstep(.02, .05, rim + .03 * (fine - .5))) * step(.42, pick2) * (wild ? 0. : 1.));
         crop = mix(crop, vec3(.022, .042, .017) * (.7 + .8 * fine), wood);
         // a village: roofs and yards, pale and speckled; and the roads between
