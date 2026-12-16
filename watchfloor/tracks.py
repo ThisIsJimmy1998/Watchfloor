@@ -153,7 +153,7 @@ def position(route: list[dict], t: float) -> dict:
         return math.cos(la) * math.cos(lo_), math.cos(la) * math.sin(lo_), math.sin(la)
 
     av, bv = unit(a), unit(b)
-    omega = math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(av, bv)))))
+    omega = math.acos(max(-1.0, min(1.0, av[0] * bv[0] + av[1] * bv[1] + av[2] * bv[2])))
     so = math.sin(omega)
     if omega < 1e-7 or abs(so) < 1e-7:
         p = [x + (y - x) * f for x, y in zip(av, bv)]
@@ -517,7 +517,7 @@ def make_traffic(seed, sites: list[dict]) -> list[dict]:
         line = [{"lat": a, "lon": b} for a, b in lane["points"]]
         for way in ("up", "down"):
             pts = line if way == "up" else line[::-1]
-            length = sum(km(a, b) for a, b in zip(pts, pts[1:]))
+            length = math.fsum(km(a, b) for a, b in zip(pts, pts[1:]))  # fsum: the same on every Python (sum() changed in 3.12)
             t, n = -LEAD - length / (10 * KNOT_KMH) * 3600, 0
             while t < DURATION:
                 tag = f"lane:{lane['name']}:{way}:{n}"
