@@ -1,21 +1,24 @@
 // The watch as a whole: a pure replay of the analyst's decisions against the seeded exercise.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {simulate, aircraftAt, pirAt, pirsAt, lookAt, targetsFor, taskingOptions, satelliteStatus, channelsAt, requirementState, canEscalate, periodOf, delivered,
+import {simulate, aircraftAt, pirAt, pirsAt, lookAt, targetsFor, taskingOptions, satelliteStatus, channelsAt, requirementState, canEscalate, effectsAt, redReviews, redStages, redStageAt, postureAt, alertsAt, delivered,
   passEffects, siteState, launchersUp} from '../src/game.js';
 import {isAircraft, isSatellite, passesFor, accessList, supportOf} from '../src/sensors.js';
 import {compose, draftProblems, fileReport, reportType, applicableLimits} from '../src/reporting.js';
 import {assess, FRAMEWORK, evidenceState, groundTruth} from '../src/scoring.js';
 import {TARGETS, UNDETERMINED, answerKey, gradeFinding} from '../src/target-data.js';
 import {world, newGame, memoryStorage, shotFrom} from './helpers.js';
+import {dtg} from '../src/geo.js';
 
-const P = world.meta.period_seconds;
+const HOUR = 3600, tempo = world.meta.red;
+// every effect of one kind, in the order it came into force
+const effectsOf = (sim, kind) => sim.effects.filter(e => e.kind === kind).sort((a, b) => a.from - b.from);
 const first = (sim, kind, asset) => sim.events.find(e => e.kind === kind && (!asset || e.asset === asset));
 const plain = sim => JSON.stringify({events: sim.events, red: sim.red, out: sim.satOutages, air: [...sim.aircraft].map(([id, a]) => [id, a.timeline, a.lostAt])});
 
-test('the exercise is the trainer\'s own: four periods, the requirement pool, hidden truth and twists', () => {
+test('the exercise is the trainer\'s own requirement pool, hidden truth and twists, on one continuous day', () => {
   assert.equal(world.duration, 86400);
-  assert.equal(world.meta.periods, 4);
+  assert.ok(!('periods' in world.meta) && !('period_seconds' in world.meta), 'the day is not divided');
   assert.equal(world.label, 'Operation CORAL SENTRY');
   assert.ok(world.pirs.length >= 6);
   for (const p of world.pirs) {
@@ -47,8 +50,8 @@ test('every target scene can be answered and its truth is one of the choices off
 
 test('the same decisions replay to the same watch, and a watch with no decisions still runs', () => {
   const quiet = simulate(world, {});
-  assert.equal(quiet.periods.length, 4);
-  assert.equal(quiet.red.length, 4);
+  assert.ok(!('periods' in quiet), 'nothing is kept by period');
+  assert.ok(quiet.reviews >= 30 && quiet.red.length >= 6, `${quiet.reviews} looks, ${quiet.red.length} orders`);
   assert.ok(quiet.events.some(e => e.kind === 'metoc') && quiet.events.some(e => e.kind === 'pir_issued'));
   assert.equal(plain(simulate(world, {})), plain(quiet));
   const log = {orders: [{id: 'ORD-001', t: 600, asset: 'MQ9-1', pir: world.pirs[0].id, profile: 'close'}]};
@@ -158,7 +161,8 @@ test('the decision log survives a reload and a reset starts clean', () => {
 test('satellites need no tasking: every one offers its targets while it passes and nothing between', () => {
   const sim = simulate(world, {});
   let looked = 0;
-  for (const sat of world.satellites.filter(isSatellite)) for (const pir of world.pirs) {
+  // (a requirement whose subject is under way is addressed through the watch's estimate of it, so its passes are the watch's)
+  for (const sat of world.satellites.filter(isSatellite)) for (const pir of sim.pirs) {
     const pass = passesFor(world, sat, pir).find(p => p.start >= pir.issued && p.end < pir.deadline && !satelliteStatus(world, sim, sat, p.tca).down);
     if (!pass) continue;
     const look = lookAt(world, sim, sat, pir, pass.tca);
@@ -189,8 +193,7 @@ test('weather, darkness and OPFOR act on the look the sensor gets', () => {
 
 test('a satellite OPFOR blinds, jams or cuts off gives no picture until it recovers', () => {
   const sim = simulate(world, {});
-  const outages = sim.satOutages, cut = sim.periods.flatMap(fx => [...fx.downlink].map(id => ({id, fx})));
-  const down = sim.periods.flatMap(fx => [...fx.satDown].map(([id, e]) => ({id, fx, e})));
+  const outages = sim.satOutages, cut = effectsOf(sim, 'downlink'), down = effectsOf(sim, 'satDown');
   assert.ok(outages.length + cut.length + down.length > 0, 'this seed contests at least one satellite');
   for (const o of outages) {
     const sat = world.satellites.find(s => s.id === o.sat), t = o.passEnd + 60;
@@ -198,24 +201,55 @@ test('a satellite OPFOR blinds, jams or cuts off gives no picture until it recov
     assert.equal(lookAt(world, sim, sat, world.pirs[0], t).ok, false);
     assert.equal(satelliteStatus(world, sim, sat, Math.min(world.duration, o.until + 1)).code === 'offline', false);
   }
-  for (const {id, fx} of cut) {
-    const sat = world.satellites.find(s => s.id === id), look = lookAt(world, sim, sat, world.pirs[0], fx.start + 600);
+  for (const e of cut) {
+    const sat = world.satellites.find(s => s.id === e.target), look = lookAt(world, sim, sat, world.pirs[0], e.from + 600);
     assert.equal(look.ok, false);
     assert.ok(['downlink', 'offline'].includes(look.reason), look.reason);   // offline if its payload was already knocked out
+    assert.equal(satelliteStatus(world, sim, sat, e.from - 60).code === 'downlink' && !cut.some(x => x !== e && x.target === e.target && x.from <= e.from - 60 && x.until > e.from - 60), false, 'not before the jammer is on');
+    assert.equal(look.until, Math.max(...cut.filter(x => x.target === e.target && x.from <= e.from + 600 && x.until > e.from + 600).map(x => x.until)), 'and the status says when it will lift');
+  }
+  for (const e of down) {
+    const sat = world.satellites.find(s => s.id === e.target);
+    assert.equal(satelliteStatus(world, sim, sat, e.from + 60).down, true);
+    assert.equal(satelliteStatus(world, sim, sat, e.until + 60).code === e.why, false, 'the event lasts its own time and no longer');
   }
 });
 
-test('Red acts each period within its budget, and its moves reach the analyst as events', () => {
+test('Red acts through the watch within what he can sustain, and his measures reach the analyst as events', () => {
   const sim = simulate(world, {orders: [{id: 'ORD-001', t: 0, asset: 'MQ9-1', pir: world.pirs.find(p => world.sectors[p.sector].defended).id, profile: 'close'}]});
-  assert.equal(sim.red.length, world.meta.periods);
-  for (const turn of sim.red) {
-    assert.ok(turn.moves.length <= world.meta.red_budget);
-    assert.ok(turn.estimate.stageName && turn.estimate.intent);
-    for (const m of turn.moves) assert.ok(m.label && m.rationale && m.effect, JSON.stringify(m));
+  const looks = redReviews(world), rows = sim.red.flatMap(r => r.moves);
+  assert.equal(sim.reviews, looks.length);
+  assert.ok(looks[0] >= tempo.first_review[0] * 60 && looks[0] <= tempo.first_review[1] * 60, 'he first looks some minutes in');
+  for (let i = 1; i < looks.length; i++) assert.ok(looks[i] - looks[i - 1] >= tempo.review[0] * 60 && looks[i] - looks[i - 1] <= tempo.review[1] * 60, 'and then every half hour or so');
+  assert.ok(new Set(looks.map(t => t % 3600)).size > 20, 'at no fixed minute of the hour');
+  for (const [i, order] of sim.red.entries()) {
+    assert.ok(looks.includes(order.t) && (i === 0 || order.t > sim.red[i - 1].t), 'an order is given at one of his looks, one at a look');
+    assert.equal(order.moves.length, 1);
+    assert.equal(order.stage, redStageAt(world, order.t).key);
+    assert.ok(order.estimate.stageName && order.estimate.intent);
+    const [m] = order.moves, band = tempo.measures[m.type];
+    assert.ok(m.label && m.rationale && m.effect && m.ordered === order.t, JSON.stringify(m));
+    if (band) {
+      // the measure takes its reaction time to come into force and holds for its duration, each inside its band
+      assert.ok(m.from - m.ordered >= band.ready[0] * HOUR - 30 && m.from - m.ordered <= band.ready[1] * HOUR + 30, `${m.type} ready in ${(m.from - m.ordered) / HOUR} h`);
+      if (!m.calledOff) assert.ok(m.until - m.from >= band.hours[0] * HOUR - 30 && m.until - m.from <= band.hours[1] * HOUR + 30, `${m.type} lasts ${(m.until - m.from) / HOUR} h`);
+    } else assert.ok(m.type === 'SAT_INTERRUPTION' && m.from >= m.ordered + tempo.warning * 60 && m.from < m.ordered + tempo.horizon * HOUR, 'an interruption is laid on a pass in the hours ahead');
+    // never more in force or in preparation than his forces can sustain
+    assert.ok(rows.filter(x => x.ordered <= order.t && order.t < x.until).length <= world.meta.red_capacity, `at ${order.t}`);
+  }
+  // each measure is in force between its own times and at no other
+  for (const [kind, type] of [['ccd', 'DECEPTION'], ['denied', 'AIRBORNE_DENIAL'], ['downlink', 'DOWNLINK_DEGRADATION'], ['recon', 'UAS_RECON']]) for (const m of rows.filter(x => x.type === type)) {
+    assert.ok(effectsAt(sim, m.from)[kind].has(m.target) && effectsAt(sim, m.until - 60)[kind].has(m.target), `${type} on ${m.target} from ${m.from}`);
+    assert.ok(!effectsAt(sim, m.from - 60)[kind].has(m.target) || rows.some(x => x !== m && x.type === type && x.target === m.target && x.from < m.from && x.until >= m.from));
   }
   const kinds = new Set(sim.events.map(e => e.kind));
   assert.ok(['threat', 'airspace_closed', 'comms_down', 'sat_interrupted', 'counter_recon'].some(k => kinds.has(k)), [...kinds].join());
   assert.ok(kinds.has('white_event'), 'the White Cell injects events');
+  // he passes from stage to stage at hours of his own, inside the bands the exercise gives
+  const at = redStages(world);
+  assert.ok(at.blind >= tempo.stages.blind[0] * HOUR && at.blind <= tempo.stages.blind[1] * HOUR && at.deny >= tempo.stages.deny[0] * HOUR && at.deny <= tempo.stages.deny[1] * HOUR);
+  assert.deepEqual([0, at.blind - 60, at.blind, at.deny - 60, at.deny, world.duration].map(t => redStageAt(world, t).key), ['shape', 'shape', 'blind', 'blind', 'deny', 'deny']);
+  assert.ok(new Set([1, 2, 3, 4, 5, 6, 7, 8].map(seed => redStages({...world, seed}).blind)).size > 4, 'and another commander at other hours');
 });
 
 const target0 = () => world.pirs.find(p => p.sector === 'C' && p.issued === 0) || world.pirs.find(p => p.sector === 'C');
@@ -228,16 +262,17 @@ test('Red is a different commander in each exercise: reseeding changes what he d
   for (let seed = 1; seed <= 16; seed++) {
     const sim = simulate(reseeded(seed), {});
     assert.equal(plain(sim), plain(simulate(reseeded(seed), {})), 'and the same exercise always the same');
-    late.add(sim.red.slice(2).map(r => r.moves.map(m => m.type + ':' + m.target).sort().join()).join(' / '));
-    all.add(sim.red.map(r => r.moves.map(m => m.type + ':' + m.target).sort().join()).join(' / '));
+    late.add(sim.red.filter(r => r.t >= 12 * HOUR).map(r => r.moves.map(m => m.type + ':' + m.target).join()).sort().join(' / '));
+    all.add(sim.red.map(r => r.moves.map(m => m.type + ':' + m.target).join()).sort().join(' / '));
     leanings.add(sim.red[0].estimate.disposition);
-    for (const r of sim.red) {
-      assert.ok(r.moves.filter(m => m.type === 'SAT_INTERRUPTION').length <= 1, 'one interruption a period');
-      assert.ok(r.moves.filter(m => m.type === 'COMMS_DISRUPTION').length <= 1, 'one reporting channel a period');
-      assert.match(r.estimate.lines.join(' '), /This commander/);
-    }
+    for (const r of sim.red) assert.match(r.estimate.lines.join(' '), /This commander/);
+    // one satellite interrupted in `interrupt_every` hours, and never two reporting channels cut at once
+    const cuts = sim.red.filter(r => r.moves[0].type === 'SAT_INTERRUPTION').map(r => r.t);
+    for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i] - cuts[i - 1] >= tempo.interrupt_every * HOUR, `seed ${seed}: interruptions ordered ${(cuts[i] - cuts[i - 1]) / HOUR} h apart`);
+    const silent = effectsOf(sim, 'comms');
+    for (let i = 1; i < silent.length; i++) assert.ok(silent[i].from >= Math.max(...silent.slice(0, i).map(e => e.until)), `seed ${seed}: a second link cut while one was silent`);
   }
-  assert.ok(late.size >= 6, `${late.size} different last two periods in 16 exercises`);
+  assert.ok(late.size >= 6, `${late.size} different second halves in 16 exercises`);
   assert.ok(all.size >= 10, `${all.size} different watches in 16 exercises`);
   assert.equal(leanings.size, 3);
 });
@@ -258,13 +293,13 @@ test('Red acts against a satellite only where a site has the geometry, and never
       assert.equal(event.site, o.site);
     }
     for (const r of sim.red) for (const m of r.moves.filter(m => m.type === 'DOWNLINK_DEGRADATION')) {
-      const out = sim.satOutages.find(o => o.sat === m.target && o.passEnd < r.t && o.until >= r.t + P);
-      assert.equal(out, undefined, `${m.target} was offline for the whole period: jamming its downlink would be wasted`);
+      const out = sim.satOutages.find(o => o.sat === m.target && o.passEnd < m.from && o.until >= m.until);
+      assert.equal(out, undefined, `${m.target} was offline all the while: jamming its downlink would be wasted`);
     }
-    // with a reporting channel already down for the period, he leaves the other up
-    for (const fx of sim.periods) assert.ok(!(fx.comms.has('PRIMARY') && fx.comms.has('ALTERNATE')), `seed ${seed} period ${fx.index + 1}: an electronic channel stays up`);
+    // with a reporting channel already down, whoever took it down, the other is left up: at every minute of the day
+    for (let t = 0; t <= w.duration; t += 600) { const fx = effectsAt(sim, t); assert.ok(!(fx.comms.has('PRIMARY') && fx.comms.has('ALTERNATE')), `seed ${seed} at ${t}: an electronic channel stays up`); }
   }
-  assert.ok(interrupted >= 12, `${interrupted} interruptions in 12 exercises`);
+  assert.ok(interrupted >= 8, `${interrupted} interruptions in 12 exercises`);
 });
 
 test('an ordered dazzle is aimed at one scene: the satellite looking elsewhere on that pass is untouched', () => {
@@ -324,18 +359,28 @@ test('a battery shows its readiness in its launchers and turns its radar to the 
   assert.equal(standing.tracking, null);
   assert.match(standing.text, /^Readiness 0\.80: 2 of 4 launchers erected, its standing state\./);
   assert.match(standing.text, /No aircraft in its envelope\.$/);
-  // an ISR flight over its sector in an earlier period alerts it for the rest of the watch
-  const flown = {...quiet, detections: [{sector: 'C', period: 0, asset: 'MQ9-1', type: 'MQ-9A Reaper'}]};
-  assert.equal(siteState(world, flown, sam, 600).erected, 2, 'not in the period of the flight itself');
-  const alerted = siteState(world, flown, sam, P + 600);
+  // an ISR flight over its sector alerts it some hours after the flight is detected, and for the rest of the watch
+  const after = tempo.alert_after * HOUR, every = tempo.alert_every * HOUR;
+  const flown = {...quiet, detections: [{sector: 'C', t: 600, asset: 'MQ9-1', type: 'MQ-9A Reaper'}]};
+  assert.equal(siteState(world, flown, sam, 600 + after - 60).erected, 2, 'not until the alert has gone round');
+  const alerted = siteState(world, flown, sam, 600 + after);
   assert.ok(alerted.readiness > sam.readiness && alerted.erected === 3 && alerted.alert);
-  assert.match(alerted.text, /3 of 4 launchers erected, alerted by ISR flights over its sector in 1 earlier period\./);
-  const twice = {...quiet, detections: [...flown.detections, {sector: 'C', period: 1, asset: 'MQ9-1', type: 'MQ-9A Reaper'}]};
-  assert.equal(siteState(world, twice, sam, 2 * P + 600).erected, 4);
-  assert.equal(siteState(world, flown, world.threats.find(t => t.id === 'HQ9-FC'), P + 600).erected, 2, 'another sector\'s battery is not alerted by it');
+  assert.match(alerted.text, /3 of 4 launchers erected, alerted once by ISR flights over its sector\./);
+  assert.equal(siteState(world, flown, sam, world.duration).erected, 3);
+  // an aircraft still there, or another, `alert_every` hours on is a second alert; one sooner is the same alert
+  const twice = {...quiet, detections: [...flown.detections, {sector: 'C', t: 600 + every, asset: 'MQ9-1', type: 'MQ-9A Reaper'}]};
+  assert.equal(siteState(world, twice, sam, 600 + every + after - 60).erected, 3);
+  assert.equal(siteState(world, twice, sam, 600 + every + after).erected, 4);
+  assert.match(siteState(world, twice, sam, 600 + every + after).text, /alerted two times by ISR flights/);
+  const same = {...quiet, detections: [...flown.detections, {sector: 'C', t: 600 + every - 60, asset: 'MQ9-2', type: 'MQ-9A Reaper'}]};
+  assert.equal(alertsAt(world, same, 'C', world.duration), 1);
+  assert.equal(alertsAt(world, twice, 'C', world.duration), 2);
+  assert.equal(siteState(world, flown, world.threats.find(t => t.id === 'HQ9-FC'), 600 + after).erected, 2, 'another sector\'s battery is not alerted by it');
   // reconnaissance of an airfield raises the battery against sorties from that field only: told, not shown in the launchers
-  const watchedPeriod = quiet.periods.find(fx => [...fx.recon].some(b => world.assets.some(a => isAircraft(a) && a.home.id === b && a.profiles.close)));
-  assert.ok(watchedPeriod, 'this exercise has OPFOR reconnoitre a Reaper airfield');
+  const watched = effectsOf(quiet, 'recon').find(e => world.assets.some(a => isAircraft(a) && a.home.id === e.target && a.profiles.close));
+  assert.ok(watched, 'this exercise has OPFOR reconnoitre a Reaper airfield');
+  const watchedPeriod = {start: watched.from, recon: [watched.target]};
+  assert.equal(siteState(world, quiet, sam, watched.from - 60).forewarned, null, 'not before the reconnaissance aircraft is on station');
   const warned = siteState(world, quiet, sam, watchedPeriod.start + 600);
   assert.equal(warned.erected, 2);
   assert.ok(warned.forewarned > warned.readiness);
@@ -363,7 +408,7 @@ test('flying into an air-defence envelope is a gamble the simulation settles wit
   assert.ok(defended.length, 'a defended requirement at the start');
   const game = newGame(), reaper = world.assets.find(a => a.id === 'MQ9-2');
   const option = taskingOptions(world, game.sim, reaper, defended[0], 0).find(o => o.profile === 'close');
-  assert.ok(option.risk.p > .05, `period risk ${option.risk.p}`);
+  assert.ok(option.risk.p > .05, `six-hour risk ${option.risk.p}`);
   assert.ok(option.risk.ingress > 0 && option.risk.ingress < option.risk.p);
   assert.match(option.risk.why, /ready .* × fire/);
   const open = world.pirs.find(p => !world.sectors[p.sector].defended);
@@ -402,14 +447,18 @@ test('a report needs an action, cited and exploited imagery, a reading, a certai
   assert.ok([...applicableLimits(pir, [shot], t)].includes('single'));
 });
 
-test('a report sent on a dead channel does not arrive, and the courier arrives a period late', () => {
-  const game = newGame(), sim = game.sim, pir = world.pirs[0];
-  const outage = sim.periods.find(fx => fx.comms.size);
+test('a report sent on a dead channel does not arrive, and the courier arrives six hours later', () => {
+  const game = newGame(), sim = game.sim, pir = world.pirs[0], P = world.comms.channels.COURIER.delay_hours * HOUR;
+  const [outage] = effectsOf(sim, 'comms');
   assert.ok(outage, 'this seed takes a channel down');
-  const [channel] = outage.comms.keys(), t = outage.start + 1200;
+  const channel = outage.target, t = outage.from + 1200;
   const state = channelsAt(world, sim, t);
   assert.equal(state.find(c => c.id === channel).up, false);
+  assert.equal(state.find(c => c.id === channel).until, outage.until, 'down until its own time');
+  assert.equal(channelsAt(world, sim, outage.from - 60).find(c => c.id === channel).up, true);
+  assert.equal(channelsAt(world, sim, outage.until).find(c => c.id === channel).up, true);
   assert.ok(state.some(c => c.up), 'another path is always open');
+  assert.equal(P, 6 * HOUR);
   assert.equal(state.find(c => c.id === 'COURIER').delay, P);
   const sat = world.satellites.find(s => s.national), look = {mode: 'EO', gsd: .4, elevation: 60, azimuth: 0, slantKm: 600, sun: 40};
   const shot = shotFrom(game, sat, pir, look, t - 60, {finding: {answers: [], note: 'seen', t}});
@@ -421,17 +470,29 @@ test('a report sent on a dead channel does not arrive, and the courier arrives a
   if (couriered) { assert.equal(couriered.delivery.at, t + P); assert.equal(requirementState(world, game, pir.id, t).status, 'in transit'); }
 });
 
-test('an escalation buys one period, once per requirement and twice per exercise', () => {
-  const game = newGame(), pir = world.pirs.find(p => p.deadline + P <= world.duration);
-  assert.equal(canEscalate(world, game, pir.id, pir.issued + 60).ok, pir.deadline - pir.issued <= P);
+test('an escalation adds its hours to the latest time of value, once per requirement and twice per exercise', () => {
+  const game = newGame(), add = world.meta.extension_hours * HOUR, opens = world.meta.extension_window_hours * HOUR;
+  const pir = world.pirs.find(p => p.deadline + add <= world.duration && p.deadline - p.issued > opens);
+  assert.equal(canEscalate(world, game, pir.id, pir.issued + 60).ok, false, 'not while the deadline is still hours off');
+  assert.match(canEscalate(world, game, pir.id, pir.issued + 60).why, /opens three hours before the latest time of value, at D1 \d{4}Z/);
+  assert.equal(canEscalate(world, game, pir.id, pir.deadline - opens - 60).ok, false);
+  assert.equal(canEscalate(world, game, pir.id, pir.deadline - opens).ok, true);
   const t = pir.deadline - 1800;
-  assert.equal(canEscalate(world, game, pir.id, t).ok, true);
-  const filed = fileReport(world, game, {pir: pir.id, action: 'ESCALATE', comment: 'Cloud over the target all period.'}, t);
+  assert.deepEqual(canEscalate(world, game, pir.id, t), {ok: true, left: world.meta.escalations, hours: world.meta.extension_hours, deadline: pir.deadline + add});
+  const filed = fileReport(world, game, {pir: pir.id, action: 'ESCALATE', comment: 'Cloud over the target all morning.'}, t);
   assert.equal(filed.ok, true);
-  assert.equal(pirAt(game.sim, pir.id, t + 1).deadline, pir.deadline + P);
+  assert.match(filed.report.text, new RegExp(`Extend the latest time information is of value by ${world.meta.extension_hours} hours, to ${dtg(pir.deadline + add)}\\.`));
+  assert.equal(pirAt(game.sim, pir.id, t + 1).deadline, pir.deadline + add);
   assert.equal(pirAt(game.sim, pir.id, t - 1).deadline, pir.deadline, 'the earlier deadline still stands in replay');
   assert.equal(canEscalate(world, game, pir.id, t + 60).ok, false);
   assert.ok(pirsAt(game.sim, t + 1).some(p => p.id === pir.id && p.escalated));
+  // an extension cannot carry a requirement past the decision
+  const end = world.pirs.find(p => p.deadline === world.duration);
+  if (end) assert.match(canEscalate(world, newGame(), end.id, end.deadline - 1800).why, /already runs to the Commander's decision/);
+  const late = {...world, pirs: world.pirs.map(p => p.id === pir.id ? {...p, deadline: world.duration - HOUR} : p)}, lateGame = newGame();
+  const sim = simulate(late, {escalations: [{pir: pir.id, t: world.duration - 2 * HOUR}]});
+  assert.equal(pirAt(sim, pir.id, world.duration).deadline, world.duration);
+  assert.ok(lateGame);
 });
 
 test('the score rewards what the cited imagery supports and never a lucky guess', () => {
@@ -478,8 +539,6 @@ test('a commercial order is not in hand until the vendor delivers it', () => {
   assert.equal(delivered(shot, shot.t + 60), false);
   assert.equal(requirementState(world, game, pir.id, shot.t + 60).pending.length, 1);
   assert.equal(delivered(shot, shot.availableAt), true);
-  assert.equal(periodOf(world, 0), 0);
-  assert.equal(periodOf(world, world.duration), 3);
 });
 
 test('the watch does not depend on the order an exercise\'s fields were written in', () => {

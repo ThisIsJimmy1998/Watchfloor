@@ -45,7 +45,7 @@ test('the briefing is said at about the pace of speech and a notice on the watch
   }
   const whole = lines.reduce((sum, line) => sum + lasts(schedule(line)), 0) / 1000;
   assert.ok(whole > 30 && whole < 70, `the three briefers take ${whole.toFixed(0)} s`);
-  const notice = 'Maintenance: ground abort. MQ-9A 03 (MQ-9A Reaper) ground-aborted on a sensor-turret fault during pre-flight and is non-mission-capable this period.';
+  const notice = 'Maintenance: ground abort. MQ-9A 03 (MQ-9A Reaper) ground-aborted on a sensor-turret fault during pre-flight and is non-mission-capable until D1 0810Z.';
   assert.ok(lasts(schedule(notice, TRAFFIC), TRAFFIC) < 2600);
 });
 

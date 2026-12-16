@@ -161,16 +161,16 @@ def test_the_exercise_is_the_turn_trainers_own_draw(world):
     for pir in world["pirs"]:
         source = drawn[pir["id"]]
         assert pir["key"] == source["key"] and pir["priority"] == source["priority"] and pir["sector"] == source["sector"]
-        assert pir["deadline"] == source["deadline"] * sentry.PERIOD
-        # issued in the period the trainer issues it in: on the hour for a starter, minutes in for an inject
-        assert pir["issued"] // sentry.PERIOD == source["issued"] - 1
-        assert (pir["issued"] % sentry.PERIOD == 0) == (not pir["injected"])
+        # what is drawn is the trainer's; when it falls is the watch's own: a starter at the opening, an inject
+        # at its seeded minute, each due by the time that follows from what it asks (tests/test_timeline.py)
+        assert (pir["issued"] == 0) == (not pir["injected"])
+        assert pir["deadline"] == sentry.ltiov(42, pir["key"], pir["priority"], pir["issued"])
         twist = eng.s["twists"].get(pir["id"])
         assert pir["variant"] == (twist["kind"] if twist else "true")
         assert pir["reading"] == sentry.READING[pir["variant"]]
         assert pir["truth"] == (twist or source)["truth"]
     assert world["meta"]["weather_pattern"] == eng.weather()["pattern_name"]
-    assert world["meta"]["periods"] == 4 and world["meta"]["period_seconds"] == 21600
+    assert "periods" not in world["meta"] and "period_seconds" not in world["meta"]
     assert world["label"] == "Operation CORAL SENTRY"
 
 
@@ -185,7 +185,7 @@ def test_requirements_carry_a_site_a_standard_and_a_hidden_truth(load, count):
         assert box["lat"][0] < pir["lat"] < box["lat"][1] and box["lon"][0] < pir["lon"] < box["lon"][1]
         assert pir["level"] in ("identify", "classify", "target") and pir["min_res"] in ("medium", "high", "very_high")
         assert pir["variant"] in ("true", "benign", "different") and pir["truth"] and pir["finding"]
-        assert 0 <= pir["issued"] < pir["deadline"] <= c.DURATION and pir["deadline"] % sentry.PERIOD == 0
+        assert 0 <= pir["issued"] < pir["deadline"] <= c.DURATION and pir["deadline"] % sentry.LTIOV_STEP == 0
         assert pir["sector"] in world["sectors"] and pir["sector_name"] == world["sectors"][pir["sector"]]["name"]
     injected = [p for p in world["pirs"] if p["issued"] > 0]
     assert injected and all(p["inject_text"] and "LTIOV: D" in p["inject_text"] for p in injected)
@@ -274,11 +274,11 @@ def test_opfor_white_cell_comms_and_briefing_come_with_the_exercise(world):
     assert kinds == {"asat_laser", "asat_jammer"}
     assert set(world["event_systems"]) == {"CAP", "SAM_MOVE", "PICKET"}
     assert set(world["comms"]["channels"]) == {"PRIMARY", "ALTERNATE", "COURIER"}
-    assert world["comms"]["channels"]["COURIER"]["delay"] == 1
+    assert world["comms"]["channels"]["COURIER"]["delay_hours"] == 6 and "delay" not in world["comms"]["channels"]["COURIER"]
     doctrine = world["doctrine"]
     assert len(doctrine["stages"]) == 3 and doctrine["moves"] and doctrine["lines"] and doctrine["sources"]
-    assert world["meta"]["red_budget"] == 3 and world["meta"]["escalations"] == 2
-    assert world["white_events"] and all(0 <= e["period"] < 4 and e["title"] and e["text"] for e in world["white_events"])
+    assert world["meta"]["red_capacity"] == 3 and world["meta"]["escalations"] == 2
+    assert world["white_events"] and all(0 < e["t"] < c.DURATION and "period" not in e and e["title"] and e["text"] for e in world["white_events"])
     speakers = world["briefing"]["speakers"]
     assert [s["name"] for s in speakers] == ["Capt. Mina Chen", "Maj. Eli Brooks", "Lt. Anika Rao"]
     assert all(len(s["line"]) > 120 for s in speakers)

@@ -165,7 +165,7 @@ reporting. The Hangar says so under each model.
 | Imaging radar | A plan view lit from the radar, through cloud and darkness | Radar shows size, outline and layout. It can identify, never classify or target |
 | Laser dazzle | A bright spot in the middle of the picture, larger the closer the laser is to the line of sight. Only targets near a laser site are exposed: in this laydown, those on Hainan | What is under the bloom is lost; a dazzle the Red commander orders also takes the payload offline for twelve hours |
 | Radar jamming | Noise bands across the image | A heavily jammed image supports nothing |
-| Downlink jamming | No connection to the satellite | No picture until the period ends |
+| Downlink jamming | No connection to the satellite | No picture until the jamming lifts, three to five hours later; the console says when |
 | Camouflage, concealment and deception | Nets, smoke and decoys over the target | An optical image, camera or infrared, supports detection at most; radar sees through it, a satellite's or an aircraft's |
 | Commercial order | A browse preview while the pass lasts; the full image is delivered hours later, if the vendor does not give the pass to another customer | The image may arrive after the LTIOV |
 
@@ -176,14 +176,20 @@ reporting. The Hangar says so under each model.
   batteries on the mainland. The risk to an
   aircraft is computed from readiness, willingness to fire, the share of the
   orbit inside the envelope, kill probability, range and the aircraft itself.
-  Half the period's risk is taken crossing into the envelope and the rest hour
-  by hour. A hit shoots the aircraft down or sends it home for repair.
-- **The Red commander.** A rule-based model of a theatre commander acts at the
-  start of each six-hour period, within a budget of three moves, on what he
-  could observe: the public orbits, the aircraft his radars detected, the
-  channels your reports moved on, and reconnaissance of your airfields. He
-  shapes in the first period, blinds in the second and denies in the last
-  two: deception, counter-reconnaissance, downlink jamming, satellite dazzle
+  Half of a six-hour orbit's risk is taken crossing into the envelope and the
+  rest hour by hour. OPFOR's willingness to fire rises steadily through the
+  day, and a battery goes to a raised state three hours after an aircraft is
+  first detected in its sector. A hit shoots the aircraft down or sends it
+  home for repair.
+- **The Red commander.** A rule-based model of a theatre commander looks at
+  the picture every twenty to forty minutes and acts on what he could observe
+  by then: the public orbits, the aircraft his radars detected (a detection
+  takes two to four hours to reach him), the channels your reports moved on,
+  and reconnaissance of your airfields. At each look he can put one measure in
+  motion, and he can have three in force or in preparation at once. A measure
+  takes time to come into force (minutes for a jammer or a closure, hours for
+  a destroyer or a battery) and lasts some hours. He shapes for the first five
+  to seven hours, blinds until about midday and denies after that: deception, counter-reconnaissance, downlink jamming, satellite dazzle
   or jamming, airspace closures, a fighter patrol, a redeployed battery, a
   destroyer on picket, and attacks on your reporting channels. He weighs each
   satellite pass by the threat it poses: how sharp the sensor is at that
@@ -191,13 +197,26 @@ reporting. The Hangar says so under each model.
   be reported before his movements complete, and whether one of his lasers or
   jammers has the geometry to act. Each exercise draws its own commander, who
   favours one line of effort and neglects another, so two exercises seldom
-  see the same orders. He interrupts at most one satellite and cuts at most
-  one reporting channel a period, and leaves your last electronic channel up
+  see the same orders. He interrupts at most one satellite in six hours, cuts
+  one reporting channel at a time, and leaves your last electronic channel up
   when the other is already down.
 - **The White Cell.** Seeded friction and support: a ground abort, a closed
   airfield, an exploitation backlog, a stand-off restriction, a collision
   avoidance manoeuvre, a pre-empted satellite, a severed cable, a geomagnetic
   storm, a moved deadline, a partner's tipper, a surge of commercial capacity.
+  Each arrives at a time of its own, anywhere in the day, and lasts as long as
+  what it models: a fouled runway is cleared in two or three hours, a cut
+  cable takes most of a shift. The notice says until when.
+- **The clock.** The watch is one continuous 24 hours. Nothing in it happens
+  because a turn has come round. Requirements arrive through the day and each
+  is due by its own LTIOV, which follows from what it asks: six to ten hours
+  for a movement, eight to thirteen for a build-up, thirteen to nineteen for
+  works on the ground, and three hours more at priority two. METOC issues a
+  forecast at 0000Z, 0600Z, 1200Z and 1800Z. The line under the clock gives
+  the next requirement due, the next forecast and the time left; the marks
+  above the time bar are the LTIOVs of the requirements issued so far and the
+  forecasts. An LTIOV extension adds four hours and can be asked for in the
+  last three hours before the deadline.
 - **Weather.** One of five seeded patterns, from fair skies to a typhoon,
   moving with the wind through the day.
 - **The questions.** Some requirements are wrong: what is at the target is

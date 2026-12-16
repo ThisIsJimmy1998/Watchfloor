@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {playWatch} from './autoplay.mjs';
-import {simulate} from '../frontend/src/game.js';
+import {simulate, effectsAt} from '../frontend/src/game.js';
 import {TARGETS} from '../frontend/src/target-data.js';
 import {isAircraft} from '../frontend/src/sensors.js';
 
@@ -38,13 +38,26 @@ for (const file of files) {
   for (const pir of world.pirs) assert(TARGETS[pir.key], `no target scene for ${pir.key}`);
 
   const quiet = simulate(world, {});
-  assert.equal(quiet.red.length, world.meta.periods, 'Red decides every period');
+  assert(quiet.reviews >= 30 && quiet.red.length >= 6 && quiet.red.length <= quiet.reviews, `Red looked ${quiet.reviews} times and gave ${quiet.red.length} orders`);
   assert(quiet.events.some(e => e.kind === 'white_event'), 'the White Cell acts');
 
   const idle = playWatch(world, {idle: true}).result;
   assert(idle.score <= 10, `an idle watch scored ${idle.score}`);
 
   const {game, result, notes, hunt} = playWatch(world);
+  // One continuous clock, with the analyst playing and with nobody playing: nothing is kept or said by the period,
+  // Red never has more running than his forces can sustain, a reporting link is always up, and no requirement is
+  // left without hours to answer it in.
+  for (const sim of [quiet, game.sim]) {
+    assert(!('periods' in sim) && !('periods' in world.meta), 'the day is not divided');
+    for (const e of sim.events) assert(!/\b(reporting|this|next|last|each|one|a|the) period\b|\bperiod \d|\{\w+\}/i.test(e.title + ' ' + e.detail), `"${e.title}" names a period or has a blank left in it`);   // (METOC may speak of cloud-free periods)
+    const orders = sim.red.flatMap(r => r.moves);
+    for (const m of orders) assert(orders.filter(x => x.ordered <= m.ordered && m.ordered < x.until).length <= world.meta.red_capacity, `Red had more than ${world.meta.red_capacity} measures running at ${m.ordered}`);
+    const silent = sim.effects.filter(e => e.kind === 'comms' && e.target !== 'COURIER');
+    for (const a of silent) for (const b of silent) assert(a === b || a.target === b.target || a.until <= b.from || b.until <= a.from, `both electronic reporting links were down from ${Math.max(a.from, b.from)}`);
+    for (const e of silent) assert(effectsAt(sim, e.from).comms.has(e.target), 'an outage is in force from its own time');
+  }
+  for (const p of world.pirs) assert(p.deadline - p.issued >= 5 * 3600 && p.deadline <= world.duration, `${p.id} has ${(p.deadline - p.issued) / 3600} h to run`);
   const again = playWatch(world).result;
   assert.equal(again.score, result.score, 'the same play must give the same score');
   const reports = game.log.reports.filter(r => r.action !== 'ESCALATE');

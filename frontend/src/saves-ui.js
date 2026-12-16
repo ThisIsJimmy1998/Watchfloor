@@ -16,7 +16,8 @@ export function progressText(save) {
   if (Number.isFinite(s.reports)) parts.push(plural(s.reports, 'report'));
   return parts.join(' · ');
 }
-export const whenText = save => `${dtg(save.high_water)}${save.summary?.period ? ` · period ${save.summary.period} of ${save.summary.periods}` : ''}`;
+export const whenText = save => `${dtg(save.high_water)}${Number.isFinite(save.summary?.left) ? ` · ${leftText(save.summary.left)} to the decision` : ''}`;
+const leftText = s => { const m = Math.round(s / 60), h = Math.floor(m / 60); return h && m % 60 ? `${h} h ${m % 60} min` : h ? `${h} h` : `${m} min`; };
 export const exerciseText = save => `${String(save.exercise.title || 'Watchfloor')} · seed ${save.exercise.seed}${save.exercise.load && save.exercise.load !== 'standard' ? ' · ' + save.exercise.load + ' load' : ''}`;
 
 // ctx: world; store (saves.js); current() the watch in progress as a save; canStart, whether this host can start

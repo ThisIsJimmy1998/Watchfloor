@@ -1,8 +1,11 @@
 // The watch as a function of the seed and the player's recorded decisions. Nothing here keeps a
 // running state: `simulate` replays the day from the decision log, so rewinding shows what
-// happened and a reload resumes exactly where the player stopped. Red decides at the start of
-// each reporting period from what it could have observed by then, so a later decision by the
-// player never changes an earlier outcome.
+// happened and a reload resumes exactly where the player stopped. The watch is one continuous 24
+// hours: nothing in it happens because a turn has come round. Requirements, White Cell events,
+// locating reports and METOC's scheduled forecasts each fall at a time of their own; Red looks at
+// the picture every half hour or so and acts on what he could have observed by then, so a later
+// decision by the player never changes an earlier outcome; and everything that lasts (a closure,
+// an outage, camouflage, a patrol) is an effect in force from one time to another.
 import {km, bearing, destination, toward, roll, dtg, pct, lookAngles} from './geo.js';
 import {engagement, explainEngagement, ingressRisk, hourlyRisk, dazzle, jam, pctChange, explainDazzle, explainJam, readinessOf, MASK_MIN_EL} from './threat.js';
 import {passesFor, isSatellite, isAircraft, satelliteLook, aircraftLook, tierOf, niirs, supportOf, isRadar, carries, carriesCamera, carriesRadar, sensorsOf,
@@ -19,8 +22,69 @@ const COUNTER_MIN = .2;
 const first = (items, test) => (items || []).find(test);
 const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, k) => values[k] ?? '');
 
-export function periodOf(world, t) {
-  return Math.min(world.meta.periods - 1, Math.max(0, Math.floor(t / world.meta.period_seconds)));
+const HOUR = 3600;
+const between = (band, u) => band[0] + (band[1] - band[0]) * u;
+const minutes = seconds => 60 * Math.round(seconds / 60);
+// A length of time in words: "3 h 10 min", "45 min", "4 h".
+export const span = seconds => { const m = Math.round(seconds / 60), h = Math.floor(m / 60); return h && m % 60 ? `${h} h ${m % 60} min` : h ? `${h} h` : `${m} min`; };
+
+// ---------------------------------------------------------------- effects in force
+// Everything that lasts is an effect: {kind, target, from, until, ...}. The kinds:
+//   ccd          camouflage, concealment and deception over a sector
+//   denied       airspace over a sector closed to ISR aircraft        closeDenied  close orbits over a sector prohibited
+//   satDown      a satellite unavailable for imaging                  downlink     a satellite's downlink jammed
+//   comms        a reporting channel down                             system       an air-defence system moved forward
+//   baseClosed   an airfield closed                                   nmc          an aircraft not mission-capable
+//   ped          the radar exploitation cell backlogged               surge        a vendor's priority offer
+//   recon        an OPFOR reconnaissance aircraft off an airfield
+// `effectsAt(sim, t)` is what is in force at time t: for each kind a Map from the target to the effect (the one
+// that lasts longest, where two overlap), `systems` the systems themselves and `ped` the backlog or null. The
+// day is cut at every time an effect begins or ends and each piece is worked out once.
+const KINDS = ['ccd', 'denied', 'closeDenied', 'satDown', 'downlink', 'comms', 'baseClosed', 'nmc', 'surge', 'recon'];
+function inForce(list, t) {
+  const fx = Object.fromEntries(KINDS.map(k => [k, new Map()]));
+  fx.systems = []; fx.ped = null;
+  for (const e of list) {
+    if (e.from > t || e.until <= t) continue;
+    if (e.kind === 'system') fx.systems.push(e.system);
+    else if (e.kind === 'ped') { if (!fx.ped || e.until > fx.ped.until) fx.ped = e; }
+    else { const held = fx[e.kind].get(e.target); if (!held || e.until > held.until) fx[e.kind].set(e.target, e); }
+  }
+  return fx;
+}
+export function effectsAt(sim, t) {
+  if (!sim.done) return inForce(sim.effects, t);          // a watch still being worked out: nothing is kept
+  if (!sim.cuts) {
+    sim.cuts = [...new Set([-Infinity, ...sim.effects.flatMap(e => [e.from, e.until])])].sort((a, b) => a - b);
+    sim.pieces = new Array(sim.cuts.length);
+  }
+  let lo = 0, hi = sim.cuts.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (sim.cuts[mid] <= t) lo = mid; else hi = mid - 1; }
+  return sim.pieces[lo] ||= inForce(sim.effects, sim.cuts[lo] === -Infinity ? Math.min(t, (sim.cuts[1] ?? t + 1) - 1) : sim.cuts[lo]);
+}
+
+// The Red commander's stage at time t: he passes from shaping to blinding and from blinding to denying at
+// hours of his own, drawn by the seed inside the bands the exercise gives (meta.red.stages).
+export function redStages(world) {
+  const bands = world.meta.red.stages;
+  return {blind: minutes(between(bands.blind, roll(world.seed, 'red:stage:blind')) * HOUR), deny: minutes(between(bands.deny, roll(world.seed, 'red:stage:deny')) * HOUR)};
+}
+export function redStageAt(world, t) {
+  const at = redStages(world), stages = world.doctrine.stages;
+  return t < at.blind ? stages[0] : t < at.deny ? stages[1] : stages[2];
+}
+// How many times a sector's air defences have been alerted by time t. An ISR aircraft detected in the sector
+// raises their state `alert_after` hours later; one that stays, or others that follow within `alert_every`
+// hours of the detection that raised it, are the same alert.
+export function alertsAt(world, sim, sector, t) {
+  const tempo = world.meta.red;
+  let last = -Infinity, n = 0;
+  for (const d of sim.detections) {
+    if (d.sector !== sector || d.t < last + tempo.alert_every * HOUR) continue;
+    last = d.t;
+    if (d.t + tempo.alert_after * HOUR <= t) n++;
+  }
+  return n;
 }
 
 // Where an aircraft holds for a requirement: a close orbit round the target, or for a stand-off
@@ -51,29 +115,72 @@ function systemsFor(world, fx) {
   return [...world.threats, ...(fx?.systems || [])];
 }
 
-function willingness(world, pir, period) {
-  const posture = world.meta.posture;
-  return Math.min(.95, world.sectors[pir.sector].willingness * posture[Math.min(period, posture.length - 1)]);
+// OPFOR's willingness to fire on an uncrewed aircraft tightens as the crisis deepens: the exercise gives its
+// multiple at intervals through the day (meta.posture, every meta.posture_hours), and it rises evenly between.
+export function postureAt(world, t) {
+  const posture = world.meta.posture, x = Math.max(0, t / ((world.meta.posture_hours || 6) * HOUR)), i = Math.min(posture.length - 1, Math.floor(x));
+  const next = posture[Math.min(posture.length - 1, i + 1)];
+  return posture[i] + (next - posture[i]) * Math.min(1, x - i);
+}
+function willingness(world, pir, t) {
+  return Math.min(.95, world.sectors[pir.sector].willingness * postureAt(world, t));
 }
 
-// The engagement risk an aircraft takes holding this station in this period, with its arithmetic.
-export function stationRisk(world, sim, asset, pir, station, period, profileName = station.profile) {
-  const fx = sim.periods[period];
-  const alerts = new Set(sim.detections.filter(d => d.sector === pir.sector && d.period < period).map(d => d.period)).size +
-    (fx?.recon.has(asset.home.id) ? 1 : 0);
-  const e = engagement(systemsFor(world, fx), station.centre, willingness(world, pir, period), asset.susceptibility, alerts);
-  return {...e, alerts, warned: !!fx?.recon.has(asset.home.id), why: explainEngagement(e), ingress: ingressRisk(e.p), hourly: hourlyRisk(e.p),
+// The engagement risk an aircraft takes holding this station for six hours from time t, with its arithmetic.
+export function stationRisk(world, sim, asset, pir, station, t, profileName = station.profile, fx = effectsAt(sim, t)) {
+  const warned = fx.recon.has(asset.home.id);
+  const alerts = alertsAt(world, sim, pir.sector, t) + (warned ? 1 : 0);
+  const e = engagement(systemsFor(world, fx), station.centre, willingness(world, pir, t), asset.susceptibility, alerts);
+  return {...e, alerts, warned, why: explainEngagement(e), ingress: ingressRisk(e.p), hourly: hourlyRisk(e.p),
     killShare: profileName === 'close' ? asset.close_kill_share ?? asset.kill_share : asset.kill_share};
 }
 
-function emptyPeriod(index, start, end) {
-  return {index, start, end, ccd: new Set(), denied: new Set(), closeDenied: new Set(), satDown: new Map(), downlink: new Set(),
-    comms: new Map(), systems: [], baseClosed: new Set(), nmc: new Set(), ped: false, surge: new Set(), recon: new Set(),
-    red: null, white: []};
+// Every pass of every imaging satellite over every sector as the Red commander can work it out beforehand: the
+// orbit, the daylight, his own weather and the sensor's published resolution, and which of his sites could act
+// against it. None of it depends on what the player does, so it is worked out once for an exercise.
+const passThreats = new WeakMap();
+function threatsOf(world, sat, s) {
+  let all = passThreats.get(world);
+  if (!all) passThreats.set(world, all = new Map());
+  const key = sat.id + ':' + s.id;
+  if (all.has(key)) return all.get(key);
+  const optical = sat.sensor === 'EO', rows = [];
+  for (const x of passesFor(world, sat, s)) {
+    const look = satelliteLook(world, sat, s, x.tca);
+    if (!look.ok || look.dark) continue;
+    const clear = optical ? cflos(cloudFraction(world.weather, s.lat, s.lon, x.tca / 3600), look.elevation, world.weather.cloud_aspect) : 1;
+    // a radar identifies at any of these resolutions and can do no more, so sharpness counts for little;
+    // a camera's sharpness decides whether it can classify or target
+    const tier = tierOf(look.gsd), sharp = (optical ? {very_high: 1.1, high: 1, medium: .85} : {very_high: 1, high: 1, medium: .95})[tier] || .6;
+    // Imagery is a threat only if it can be read and reported before the movements complete: a pass in the
+    // last hours, or a commercial image still in delivery at the end, is not.
+    const delivery = sat.national ? 0 : world.meta.commercial_latency_hours * 3600;
+    const useful = Math.max(.25, Math.min(1, (world.duration - x.end - delivery) / (3 * 3600)));
+    const threat = sharp * (optical ? .3 + .7 * clear : 1) * useful;
+    // the site that could act against this pass: a laser near the sensor's line of sight, or a jammer near the scene
+    const reach = optical ? dazzle(world.asat, s, positionAt(sat.route, x.tca)) : jam(world.asat, s), site = reach.parts[0];
+    const share = site ? site.p / site.siteP : 0;
+    const counter = share >= COUNTER_MIN ? {site: site.id, name: site.name, p: site.p, share: Math.round(share * 100) / 100} : null;
+    rows.push({x, look, clear, threat, counter, useful});
+  }
+  all.set(key, rows);
+  return rows;
 }
 
+// The times at which the Red commander looks at the picture: the first some minutes into the watch, each of the
+// rest some minutes after the last, drawn by the seed (meta.red.first_review and meta.red.review, in minutes).
+export function redReviews(world) {
+  const tempo = world.meta.red, out = [];
+  let when = minutes(between(tempo.first_review, roll(world.seed, 'red:review:0')) * 60);
+  for (let k = 1; when < world.duration; k++) { out.push(when); when += minutes(between(tempo.review, roll(world.seed, `red:review:${k}`)) * 60); }
+  return out;
+}
+
+const NUMBER = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const hoursText = h => `${NUMBER[h] ?? h} hour${h === 1 ? '' : 's'}`;
+
 export function simulate(world, log = {}) {
-  const seed = world.seed, duration = world.duration, P = world.meta.period_seconds, periods = world.meta.periods;
+  const seed = world.seed, duration = world.duration, tempo = world.meta.red;
   const orders = [...(log.orders || [])].sort((a, b) => a.t - b.t);
   const reports = [...(log.reports || [])].sort((a, b) => a.t - b.t);
   const escalations = [...(log.escalations || [])].sort((a, b) => a.t - b.t);
@@ -84,17 +191,32 @@ export function simulate(world, log = {}) {
   // target (orbits, accesses, looks, weather, risk) goes through it; a fixed site has none and is itself.
   const fixes = tracksLive(world) ? [...(log.fixes || [])].sort((a, b) => a.t - b.t) : [];
   for (const p of pirs) if (isMoving(world, p)) p.aim = aimer(p, fixes);
-  const sim = {periods: [], events: [], red: [], detections: [], satOutages: [], aircraft: new Map(), pirs, tips: [], rejected: [], fixes};
+  // effects: everything that lasts, each from one time to another    white: the White Cell's events as applied
+  // red: the Red commander's orders, one record each                 reviews: how many times he has looked
+  const sim = {effects: [], events: [], red: [], reviews: 0, white: [], detections: [], satOutages: [], aircraft: new Map(), pirs, tips: [], rejected: [], fixes};
   const say = (t, kind, title, detail, more = {}) => sim.events.push({id: kind + '-' + sim.events.length, t, side: 'white', kind, title, detail, severity: 'info', ...more});
   const air = new Map();
   for (const asset of world.assets.filter(isAircraft)) {
     const start = asset.route[0], airborne = start.alt > 0;
     air.set(asset.id, {asset, phase: airborne ? 'holding' : 'parked', lat: start.lat, lon: start.lon, alt: start.alt,
       centre: airborne ? {lat: start.lat, lon: start.lon} : null, radius: HOLD_RADIUS_KM, angle: 0, profile: airborne ? 'standoff' : 'close',
-      readyAt: 0, order: null, pir: null, route: [], timeline: [], checks: 0, nextCheck: Infinity, sorties: 0, detected: new Set()});
+      readyAt: 0, order: null, pir: null, route: [], timeline: [], checks: 0, nextCheck: Infinity, sorties: 0, detected: new Map()});
   }
-  const pendingRed = [], redHistory = [];
-  let orderIndex = 0, escalationIndex = 0, fx = null;
+  const redHistory = [];
+  let orderIndex = 0, escalationIndex = 0;
+
+  // What is in force now. An effect is added with its times; `fx` is worked out again whenever one is added,
+  // begins or ends. Things that are to happen at a time of their own (a White Cell event, one of Red's looks,
+  // a measure coming into force) wait on the agenda and are run, in the order they were put there, at the
+  // first minute that reaches them.
+  let fx = inForce([], 0), stale = false, nextEdge = Infinity;
+  const effect = (kind, target, from, until, more = {}) => { const e = {kind, target, from, until, ...more}; sim.effects.push(e); stale = true; return e; };
+  const refresh = t => {
+    fx = inForce(sim.effects, t); nextEdge = Infinity; stale = false;
+    for (const e of sim.effects) { const edge = e.from > t ? e.from : e.until > t ? e.until : Infinity; if (edge < nextEdge) nextEdge = edge; }
+  };
+  const agenda = [];
+  const at = (time, run) => agenda.push({t: time, run});
 
   const mark = (ac, t) => {
     const last = ac.timeline.at(-1), row = {t, phase: ac.phase, pir: ac.pir?.id || null, profile: ac.profile, order: ac.order?.id || null,
@@ -106,29 +228,30 @@ export function simulate(world, log = {}) {
     if (last && last.t === t) Object.assign(last, {lat: ac.lat, lon: ac.lon, alt: ac.alt});
     else ac.route.push({t, lat: ac.lat, lon: ac.lon, alt: ac.alt});
   };
-  const riskText = (sector, system) => {
+  const riskText = (sector, system, t) => {
     // what a new system does to the risk for a Reaper over the sector and for a stand-off aircraft outside it
     const probe = world.pirs.find(p => p.sector === sector) || {sector, ...world.sectors[sector]};
     const reaper = world.assets.find(a => a.profiles.close && !a.profiles.standoff), hale = world.assets.find(a => a.profiles.standoff);
-    const p = fx.index, will = willingness(world, probe, p);
-    const at = (asset, profile) => stationFor(world, asset, asset.holding || asset.home, {...probe, lat: world.sectors[sector].lat, lon: world.sectors[sector].lon}, profile).centre;
-    const before = systemsFor(world, {systems: fx.systems.filter(s => s !== system)}), after = systemsFor(world, fx);
-    const change = (asset, profile) => asset ? pctChange(engagement(before, at(asset, profile), will, asset.susceptibility).p,
-      engagement(after, at(asset, profile), will, asset.susceptibility).p) : 'not applicable';
+    const will = willingness(world, probe, t);
+    const where = (asset, profile) => stationFor(world, asset, asset.holding || asset.home, {...probe, lat: world.sectors[sector].lat, lon: world.sectors[sector].lon}, profile).centre;
+    const before = systemsFor(world, {systems: fx.systems.filter(s => s !== system)}), after = [...before, system];
+    const change = (asset, profile) => asset ? pctChange(engagement(before, where(asset, profile), will, asset.susceptibility).p,
+      engagement(after, where(asset, profile), will, asset.susceptibility).p) : 'not applicable';
     return {risk_change: change(reaper, 'close'), standoff_change: change(hale, 'standoff')};
   };
 
-  function redSnapshot(p, t) {
-    const obs = [];
-    const add = (kind, row) => obs.push({obs_id: `OBS-${p + 1}-${String(obs.length + 1).padStart(2, '0')}`, kind, ...row});
+  // What the Red commander could observe at time t, in the time form of the snapshot (red-commander.js).
+  function redSnapshot(t) {
+    const obs = [], stamp = dtg(t).replace(/\D/g, '');
+    const add = (kind, row) => obs.push({obs_id: `OBS-${stamp}-${String(obs.length + 1).padStart(2, '0')}`, kind, ...row});
     const sectors = Object.values(world.sectors).sort((a, b) => a.id < b.id ? -1 : 1);
     for (const s of sectors) if (s.defended) add('own_sector', {sector: s.id, name: s.name});
-    // Red knows its own programme: where its sensitive movements are, and which are under way in
-    // this period (from a period before the adversary could ask about one until it completes).
+    // Red knows its own programme: where its sensitive movements are, and which are under way now (from
+    // `lead` hours before the adversary could ask about one until it completes).
     const mine = {}, now = {};
     for (const q of world.pirs) {
       mine[q.sector] = Math.min(mine[q.sector] ?? 9, q.priority);
-      if (q.issued - P < t + P && q.deadline > t) now[q.sector] = Math.min(now[q.sector] ?? 9, q.priority);
+      if (t >= q.issued - tempo.lead * HOUR && q.deadline > t) now[q.sector] = Math.min(now[q.sector] ?? 9, q.priority);
     }
     for (const id of Object.keys(mine).sort()) add('own_activity', {sector: id, name: world.sectors[id].name, active: id in now,
       sensitivity: (id in now ? now[id] : mine[id]) === 1 && (id in now || !Object.keys(now).length) ? 'high' : 'routine',
@@ -138,38 +261,23 @@ export function simulate(world, log = {}) {
     const live = Object.keys(now).length ? Object.keys(now) : Object.keys(mine);
     for (const b of bases) add('known_airfield', {base: b, name: world.bases[b].name,
       nearness: Math.round(Math.max(0, ...live.map(id => 1 - km(world.bases[b], world.sectors[id]) / 3500)) * 100) / 100});
-    for (const b of [...fx.recon].sort()) {
+    for (const b of [...fx.recon.keys()].sort()) {
       const ready = [...air.values()].filter(ac => ac.asset.home.id === b && ac.phase === 'parked' && ac.readyAt <= t);
       const reach = sectors.filter(s => ready.some(ac => km(ac.asset.home, s) <= ac.asset.speed_kmh * 5)).map(s => s.id);
       add('base_recon', {base: b, name: world.bases[b].name, ready: ready.map(ac => ac.asset.roster.type.split(' (')[0]).sort(), reach});
     }
-    // Each satellite's most threatening pass over each sector this period. Red can work out the
-    // orbit, the daylight, its own weather and the sensor's published resolution; it cannot know
-    // whether the pass will be used. A satellite it has already knocked out is no threat.
-    const passes = [];
+    // Each satellite's most threatening pass over each sector in the hours he plans ahead. He cannot know
+    // whether the pass will be used. A pass too near to act against, or by a satellite he has already
+    // knocked out, is left off.
+    const passes = [], soonest = t + tempo.warning * 60, latest = t + tempo.horizon * HOUR;
     for (const sat of world.satellites.filter(isSatellite)) for (const s of sectors) {
-      const optical = sat.sensor === 'EO';
       let best = null, count = 0;
-      for (const x of passesFor(world, sat, s)) {
-        if (x.start < t || x.start >= t + P) continue;
+      for (const row of threatsOf(world, sat, s)) {
+        const x = row.x;
+        if (x.start < soonest || x.start >= latest) continue;
         if (sim.satOutages.some(o => o.sat === sat.id && x.start > o.passEnd && x.start < o.until)) continue;
-        const look = satelliteLook(world, sat, s, x.tca);
-        if (!look.ok || look.dark) continue;
         count++;
-        const clear = optical ? cflos(cloudFraction(world.weather, s.lat, s.lon, x.tca / 3600), look.elevation, world.weather.cloud_aspect) : 1;
-        // a radar identifies at any of these resolutions and can do no more, so sharpness counts for little;
-        // a camera's sharpness decides whether it can classify or target
-        const tier = tierOf(look.gsd), sharp = (optical ? {very_high: 1.1, high: 1, medium: .85} : {very_high: 1, high: 1, medium: .95})[tier] || .6;
-        // Imagery is a threat only if it can be read and reported before the movements complete: a
-        // late pass in the last period, or a commercial image still in delivery at the end, is not.
-        const delivery = sat.national ? 0 : world.meta.commercial_latency_hours * 3600;
-        const useful = Math.max(.25, Math.min(1, (duration - x.end - delivery) / (3 * 3600)));
-        const threat = sharp * (optical ? .3 + .7 * clear : 1) * useful;
-        // the site that could act against this pass: a laser near the sensor's line of sight, or a jammer near the scene
-        const reach = optical ? dazzle(world.asat, s, positionAt(sat.route, x.tca)) : jam(world.asat, s), site = reach.parts[0];
-        const share = site ? site.p / site.siteP : 0;
-        const counter = share >= COUNTER_MIN ? {site: site.id, name: site.name, p: site.p, share: Math.round(share * 100) / 100} : null;
-        if (!best || threat > best.threat + 1e-9) best = {x, look, clear, threat, counter, useful};
+        if (!best || row.threat > best.threat + 1e-9) best = row;
       }
       if (best) passes.push({asset: sat.id, asset_type: sat.type, sector: s.id, time: dtg(best.x.start), sensor: sat.sensor, camera: carriesCamera(sat), radar: carriesRadar(sat),
         national: !!sat.national, start: best.x.start, end: best.x.end, elevation: Math.round(best.look.elevation), gsd: Math.round(best.look.gsd * 100) / 100,
@@ -178,134 +286,144 @@ export function simulate(world, log = {}) {
         note: 'public orbital geometry; tasking unknown'});
     }
     for (const row of passes.sort((a, b) => a.start - b.start || (a.asset < b.asset ? -1 : 1))) add('public_pass', row);
-    for (const d of sim.detections) if (d.period < p && world.sectors[d.sector].defended)
-      add('aircraft_detection', {asset_type: d.type, sector: d.sector, turn_detected: d.period + 1, camera: d.camera, radar: d.radar});
+    // a detection reaches him, as something he can act on, some hours after his radars make it
+    for (const d of sim.detections) if (d.noticed <= t && world.sectors[d.sector].defended)
+      add('aircraft_detection', {asset_type: d.type, sector: d.sector, t_detected: d.t, time: dtg(d.t), camera: d.camera, radar: d.radar});
     add('known_infrastructure', {channel: 'PRIMARY'});
     for (const ch of [...new Set(reports.filter(r => r.t < t && r.channel && r.action !== 'WITHHOLD').map(r => r.channel))].sort())
       add('comms_observed', {channel: ch});
-    // He listens to both links, so he knows when one has already fallen silent this period
-    // (weather, an outage): the White Cell's events are in force before he decides.
+    // He listens to both links, so he knows when one has fallen silent (weather, an outage, his own doing).
     for (const id of [...fx.comms.keys()].sort()) add('link_silent', {channel: id, name: world.comms.channels[id]?.name || id});
-    for (const h of redHistory) add('own_history', h);
-    return {turn: p + 1, max_turn: periods, budget: world.meta.red_budget, seed, observations: obs};
-  }
-
-  function applyRed(p, t, snapshot, moves) {
-    const record = {period: p, t, estimate: estimate(world.doctrine, snapshot), moves: [], observations: snapshot.observations.length};
-    for (const m of moves) {
-      const source = snapshot.observations.find(o => o.obs_id === m.provenance);
-      const row = {...m, label: world.doctrine.moves[m.type].label, effect: ''};
-      if (m.type === 'DECEPTION') { fx.ccd.add(m.target); row.effect = `Camouflage, concealment and deception over ${world.sectors[m.target].name} until ${dtg(t + P)}.`; }
-      else if (m.type === 'DOWNLINK_DEGRADATION') { fx.downlink.add(m.target); row.effect = `${m.target} downlink jammed until ${dtg(t + P)}.`; }
-      else if (m.type === 'SAT_INTERRUPTION') {
-        const sat = world.satellites.find(s => s.id === m.target);
-        const until = Math.min(duration, source.start + world.meta.sat_disable_hours * 3600);
-        const by = source.counter;
-        sim.satOutages.push({sat: m.target, kind: sat.sensor === 'EO' ? 'dazzle' : 'jam', from: source.start, passEnd: source.end, until, sector: source.sector,
-          site: by?.site || null, siteName: by?.name || null});
-        row.effect = `${m.target} ${sat.sensor === 'EO' ? 'dazzled' : 'jammed'} on its ${dtg(source.start)} pass${by ? ' by the ' + by.name : ''}; payload offline until ${dtg(until)}.`;
-        const story = first(world.narratives.SAT_INTERRUPTION?.[sat.sensor], x => x.fx === (sat.sensor === 'EO' ? 'dazzle' : 'jam'));
-        say(source.end, 'sat_interrupted', `${sat.name}: payload offline`, `${story?.text || ''} ${sat.name} is unavailable until ${dtg(until)}.`.trim(),
-          {severity: 'major', asset: sat.id, end: until, site: by?.site || null});
-      } else if (m.type === 'COMMS_DISRUPTION') {
-        const ch = world.comms.channels[m.target], stories = ch.disruptions || [];
-        const story = stories[Math.floor(roll(seed, `comms:${p}:${m.target}`) * stories.length)] || {title: 'Channel disrupted', how: '', effect: '', restore: ''};
-        fx.comms.set(m.target, {...story, source: 'red'});
-        row.effect = `${ch.name} down until ${dtg(t + P)}: ${story.title}.`;
-        say(t + 600, 'comms_down', `J6: ${ch.name} down`, `${story.title}. ${story.how} ${story.effect} The ${ch.name.toLowerCase()} is down until ${dtg(t + P)}.`,
-          {severity: 'major', channel: m.target, end: t + P});
-      } else if (m.type === 'AIRBORNE_DENIAL') {
-        fx.denied.add(m.target);
-        const stories = world.narratives.AIRBORNE_DENIAL || [], story = stories[Math.floor(roll(seed, `deny:${p}:${m.target}`) * stories.length)];
-        row.effect = `Airspace over ${world.sectors[m.target].name} closed to ISR aircraft until ${dtg(t + P)}.`;
-        say(t + 300, 'airspace_closed', `J2: air-defence closure over ${world.sectors[m.target].name}`,
-          `${story?.text || ''} Any aircraft holding an orbit for ${world.sectors[m.target].name} will be turned away until ${dtg(t + P)}. Satellites are unaffected.`.trim(),
-          {severity: 'major', sector: m.target, end: t + P});
-      } else {
-        pendingRed.push({type: m.type, target: m.target, period: p + 1});
-        row.effect = 'Ordered now; in force next period.';
-      }
-      redHistory.push({action: m.type, target: m.target, turn_used: p + 1});
-      record.moves.push(row);
+    for (const h of redHistory) {
+      add('own_history', {action: h.action, target: h.target, t_used: h.t_used, until: h.until});
+      if (t < h.until) add('own_measure', {action: h.action, target: h.target, state: t < h.from ? 'preparing' : 'in force', from: h.from, until: h.until});
     }
-    fx.red = record;
-    sim.red.push(record);
+    return {t, stage: redStageAt(world, t).key, end: duration, tempo, capacity: world.meta.red_capacity, budget: 1, seed, observations: obs};
   }
 
-  function openPeriod(p, t) {
-    fx = emptyPeriod(p, t, t + P);
-    sim.periods.push(fx);
-    // Red's orders from last period arrive, and the adversary sees them arrive
-    for (const m of pendingRed.filter(x => x.period === p)) {
-      if (m.type === 'UAS_RECON') {
-        fx.recon.add(m.target);
-        say(t + 120, 'counter_recon', 'J2: OPFOR reconnaissance UAS off your airfield',
-          `A PLA WZ-7 high-altitude, long-endurance (HALE) reconnaissance UAS held an orbit off ${world.bases[m.target].name} last period with line of sight to the flight line. ` +
-          'Assess that OPFOR has observed aircraft readiness at that base: air defences facing sorties from there are at a raised alert state this period.',
-          {severity: 'moderate', base: m.target, end: t + P});
-        continue;
-      }
-      const key = {FIGHTER_CAP: 'CAP', SAM_REDEPLOY: 'SAM_MOVE', SURFACE_PICKET: 'PICKET'}[m.type], spec = world.event_systems[key];
-      if (!spec) continue;
+  // One order of the Red commander's, given at time t. The measure comes into force after its reaction time
+  // and holds for its duration, both drawn by the seed inside the bands the exercise gives for that measure;
+  // an interruption is ordered against one pass and happens on it.
+  function applyRed(t, snapshot, m) {
+    const n = sim.red.length + 1, source = snapshot.observations.find(o => o.obs_id === m.provenance), spec = tempo.measures[m.type];
+    const draw = name => minutes(between(spec[name], roll(seed, `red:${n}:${m.type}:${m.target}:${name}`)) * HOUR);
+    const from = spec ? t + draw('ready') : source.start, until = spec ? from + draw('hours') : source.end;
+    const row = {...m, label: world.doctrine.moves[m.type].label, effect: '', ordered: t, from, until};
+    const past = {action: m.type, target: m.target, t_used: t, from, until};
+    const window = `from ${dtg(from)} until ${dtg(until)}`;
+    if (m.type === 'DECEPTION') { effect('ccd', m.target, from, until); row.effect = `Camouflage, concealment and deception over ${world.sectors[m.target].name} ${window}.`; }
+    else if (m.type === 'DOWNLINK_DEGRADATION') { effect('downlink', m.target, from, until); row.effect = `${m.target} downlink jammed ${window}.`; }
+    else if (m.type === 'SAT_INTERRUPTION') {
+      const sat = world.satellites.find(s => s.id === m.target);
+      const back = Math.min(duration, source.start + world.meta.sat_disable_hours * 3600);
+      const by = source.counter;
+      sim.satOutages.push({sat: m.target, kind: sat.sensor === 'EO' ? 'dazzle' : 'jam', from: source.start, passEnd: source.end, until: back, sector: source.sector,
+        site: by?.site || null, siteName: by?.name || null});
+      row.effect = `${m.target} ${sat.sensor === 'EO' ? 'dazzled' : 'jammed'} on its ${dtg(source.start)} pass${by ? ' by the ' + by.name : ''}; payload offline until ${dtg(back)}.`;
+      const story = first(world.narratives.SAT_INTERRUPTION?.[sat.sensor], x => x.fx === (sat.sensor === 'EO' ? 'dazzle' : 'jam'));
+      say(source.end, 'sat_interrupted', `${sat.name}: payload offline`, `${story?.text || ''} ${sat.name} is unavailable until ${dtg(back)}.`.trim(),
+        {severity: 'major', asset: sat.id, end: back, site: by?.site || null});
+    } else if (m.type === 'COMMS_DISRUPTION') {
+      const ch = world.comms.channels[m.target], stories = ch.disruptions || [];
+      const story = stories[Math.floor(roll(seed, `comms:${n}:${m.target}`) * stories.length)] || {title: 'Channel disrupted', how: '', effect: '', restore: ''};
+      row.effect = `${ch.name} down ${window}: ${story.title}.`;
+      // He means to thin the reporting, not to silence the headquarters: if another link has fallen silent by
+      // the time his own cut is ready, it is called off.
+      at(from, now => {
+        if (fx.comms.size) { past.until = row.until = now; row.calledOff = true; row.effect = `Called off at ${dtg(now)}: another of the adversary's links had already fallen silent.`; return; }
+        effect('comms', m.target, from, until, {...story, source: 'red'});
+        say(now, 'comms_down', `J6: ${ch.name} down`, `${story.title}. ${story.how} ${story.effect} The ${ch.name.toLowerCase()} is down until ${dtg(until)}.`,
+          {severity: 'major', channel: m.target, end: until});
+      });
+    } else if (m.type === 'AIRBORNE_DENIAL') {
+      effect('denied', m.target, from, until);
+      const stories = world.narratives.AIRBORNE_DENIAL || [], story = stories[Math.floor(roll(seed, `deny:${n}:${m.target}`) * stories.length)];
+      row.effect = `Airspace over ${world.sectors[m.target].name} closed to ISR aircraft ${window}.`;
+      say(from, 'airspace_closed', `J2: air-defence closure over ${world.sectors[m.target].name}`,
+        `${story?.text || ''} Any aircraft holding an orbit for ${world.sectors[m.target].name} will be turned away until ${dtg(until)}. Satellites are unaffected.`.trim(),
+        {severity: 'major', sector: m.target, end: until});
+    } else if (m.type === 'UAS_RECON') {
+      effect('recon', m.target, from, until);
+      row.effect = `Reconnaissance aircraft on station off ${world.bases[m.target].name} ${window}.`;
+      say(from, 'counter_recon', 'J2: OPFOR reconnaissance UAS off your airfield',
+        `${dtg(from)}. A PLA WZ-7 high-altitude, long-endurance (HALE) reconnaissance UAS has taken up an orbit off ${world.bases[m.target].name} with line of sight to the flight line. ` +
+        `Assess that OPFOR is observing aircraft readiness at that base: air defences facing sorties from there are at a raised alert state while it holds there, expected until about ${dtg(until)}.`,
+        {severity: 'moderate', base: m.target, end: until});
+    } else {
+      const key = {FIGHTER_CAP: 'CAP', SAM_REDEPLOY: 'SAM_MOVE', SURFACE_PICKET: 'PICKET'}[m.type], kit = world.event_systems[key];
+      if (!kit) return;
       const sector = world.sectors[m.target];
-      const system = {id: `${key}-${m.target}-${p + 1}`, name: spec.name, kind: spec.kind, range_km: spec.range_km, pk: spec.pk,
-        readiness: spec.readiness, lat: sector.lat + (spec.dlat || 0), lon: sector.lon + (spec.dlon || 0), event: true, sector: m.target, until: t + P};
-      fx.systems.push(system);
-      say(t + 120, 'threat', spec.title, `${dtg(t)}. ` + capital(fill(spec.text, {sector: sector.name, ...riskText(m.target, system)})),
-        {severity: 'major', sector: m.target, end: t + P});
+      const system = {id: `${key}-${m.target}-${n}`, name: kit.name, kind: kit.kind, range_km: kit.range_km, pk: kit.pk,
+        readiness: kit.readiness, lat: sector.lat + (kit.dlat || 0), lon: sector.lon + (kit.dlon || 0), event: true, sector: m.target, from, until};
+      row.effect = `${kit.name} at ${sector.name} ${window}.`;
+      // the adversary sees it arrive, and what it does to the risk is worked out as things stand when it does
+      at(from, now => {
+        const change = riskText(m.target, system, now);
+        effect('system', m.target, from, until, {system});
+        say(now, 'threat', kit.title, `${dtg(now)}. ` + capital(fill(kit.text, {sector: sector.name, until: dtg(until), ...change})) +
+          (/\{until\}/.test(kit.text) ? '' : ` Expected to remain until about ${dtg(until)}.`), {severity: 'major', sector: m.target, end: until});
+      });
     }
-    // the White Cell's drawn events, each applied to the first candidate that fits the watch as it stands
-    for (const ev of world.white_events.filter(e => e.period === p)) {
-      const eff = ev.effect, c = ev.candidates, values = {};
-      let ok = true;
-      if (eff.comms_down) {
-        const ch = world.comms.channels[eff.comms_down];
-        fx.comms.set(eff.comms_down, {title: ev.title, how: '', effect: '', restore: '', source: 'white', cause: eff.cause});
-        values.channel = ch.name.toLowerCase();
-      } else if (eff.asset_down?.kind === 'sat') {
-        const id = first(c.assets, a => !fx.satDown.has(a) && !sim.satOutages.some(o => o.sat === a && o.until > t));
-        const sat = world.satellites.find(s => s.id === id);
-        if (sat) { fx.satDown.set(id, {why: eff.asset_down.why, until: t + P}); Object.assign(values, {asset: sat.name, asset_type: sat.type}); }
-        ok = !!sat;
-      } else if (eff.asset_down?.kind === 'air') {
-        const id = first(c.assets, a => air.get(a)?.phase === 'parked' && air.get(a).readyAt <= t);
-        if (id) { const ac = air.get(id); fx.nmc.add(id); ac.readyAt = t + P; Object.assign(values, {asset: ac.asset.name, asset_type: ac.asset.roster.type}); }
-        ok = !!id;
-      } else if (eff.base_closed) {
-        const id = first(c.bases, b => [...air.values()].some(ac => ac.asset.home.id === b && ac.phase !== 'lost'));
-        if (id) { fx.baseClosed.add(id); values.base = world.bases[id].name; }
-        ok = !!id;
-      } else if (eff.latency?.vendor_pick) {
-        const sat = world.satellites.find(s => s.id === first(c.assets, a => world.satellites.some(s => s.id === a)));
-        if (sat) { fx.surge.add(sat.id); Object.assign(values, {asset: sat.name, asset_type: sat.type, latency: 'two hours'}); }
-        ok = !!sat;
-      } else if (eff.latency) fx.ped = true;
-      else if ('deadline_shift' in eff) {
-        const pir = pirById.get(first(c.pirs, id => { const q = pirById.get(id); return q.issued <= t && q.deadline - P > t && !reports.some(r => r.pir === id && r.t < t && r.action !== 'ESCALATE'); }));
-        if (pir) { pir.deadline -= P; pir.changes.push({t, deadline: pir.deadline, why: 'brief'}); Object.assign(values, {pir: pir.id, deadline: dtg(pir.deadline)}); }
-        ok = !!pir;
-      } else if (eff.close_denied) {
-        const id = first(c.sectors, s => world.sectors[s]);
-        fx.closeDenied.add(id); values.sector = world.sectors[id].name;
-      } else if (eff.partner_report) {
-        const pir = pirById.get(first(c.pirs, id => pirById.get(id).issued <= t && pirById.get(id).deadline > t));
-        if (pir) { sim.tips.push({t: t + 180, pir: pir.id, text: eff.partner_report}); Object.assign(values, {pir: pir.id, sector: world.sectors[pir.sector].name}); }
-        ok = !!pir;
+    redHistory.push(past);
+    sim.red.push({t, n, stage: snapshot.stage, estimate: estimate(world.doctrine, snapshot), moves: [row], observations: snapshot.observations.length});
+  }
+  function review(t) {
+    sim.reviews++;
+    const snapshot = redSnapshot(t), [move] = decide(world.doctrine, snapshot);
+    if (move) applyRed(t, snapshot, move);
+  }
+
+  // One of the White Cell's drawn events, at its own time: applied to the first candidate that fits the watch
+  // as it stands, for as long as what it models lasts. An event with nothing to act on is dropped unannounced.
+  function white(ev, t) {
+    const eff = ev.effect, c = ev.candidates, until = t + ev.duration, values = {until: dtg(until)};
+    let ok = true;
+    if (eff.comms_down) {
+      // The White Cell does not take a second link down while one is silent, whoever silenced it: the event
+      // waits until that link is restored, and is dropped if that leaves no time for it to matter.
+      if (fx.comms.size) {
+        const back = Math.max(...[...fx.comms.values()].map(e => e.until));
+        if (back + LATE_EVENT <= duration) at(back, now => white(ev, now));
+        return;
       }
-      if (!ok) continue;
-      const text = fill(ev.text.replace('turn {deadline}', '{deadline}').replace('{latency} period after collection instead of two', '{latency} after collection instead of six hours')
-        .replace(/this period/g, `until ${dtg(t + P)}`).replace(/one period late/g, 'six hours late'), values);
-      fx.white.push({...ev, values});
-      say(t + 180, 'white_event', ev.title, `${dtg(t)}. ` + capital(text), {severity: ev.kind === 'support' ? 'info' : 'moderate', key: ev.key, end: t + P, tag: ev.tag});
+      const ch = world.comms.channels[eff.comms_down];
+      effect('comms', eff.comms_down, t, until, {title: ev.title, how: '', effect: '', restore: '', source: 'white', cause: eff.cause});
+      values.channel = ch.name.toLowerCase();
+    } else if (eff.asset_down?.kind === 'sat') {
+      const id = first(c.assets, a => !fx.satDown.has(a) && !sim.satOutages.some(o => o.sat === a && o.until > t));
+      const sat = world.satellites.find(s => s.id === id);
+      if (sat) { effect('satDown', id, t, until, {why: eff.asset_down.why}); Object.assign(values, {asset: sat.name, asset_type: sat.type}); }
+      ok = !!sat;
+    } else if (eff.asset_down?.kind === 'air') {
+      const id = first(c.assets, a => air.get(a)?.phase === 'parked' && air.get(a).readyAt <= t);
+      if (id) { const ac = air.get(id); effect('nmc', id, t, until); ac.readyAt = until; Object.assign(values, {asset: ac.asset.name, asset_type: ac.asset.roster.type}); }
+      ok = !!id;
+    } else if (eff.base_closed) {
+      const id = first(c.bases, b => !fx.baseClosed.has(b) && [...air.values()].some(ac => ac.asset.home.id === b && ac.phase !== 'lost'));
+      if (id) { effect('baseClosed', id, t, until); values.base = world.bases[id].name; }
+      ok = !!id;
+    } else if (eff.latency?.vendor_pick) {
+      const sat = world.satellites.find(s => s.id === first(c.assets, a => world.satellites.some(s => s.id === a)));
+      if (sat) { effect('surge', sat.id, t, until); Object.assign(values, {asset: sat.name, asset_type: sat.type, latency: hoursText(world.meta.surge_latency_hours)}); }
+      ok = !!sat;
+    } else if (eff.latency) { effect('ped', 'SAR', t, until, {delay: ev.delay}); values.delay = span(ev.delay); }
+    else if ('deadline_shift' in eff) {
+      // the brief moves forward: an open requirement with no report yet, and one that is still answerable afterwards
+      const left = world.meta.brief_leaves_hours * HOUR;
+      const pir = pirById.get(first(c.pirs, id => { const q = pirById.get(id); return q.issued <= t && q.deadline - ev.shift >= t + left && !reports.some(r => r.pir === id && r.t < t && r.action !== 'ESCALATE'); }));
+      if (pir) { pir.deadline -= ev.shift; pir.changes.push({t, deadline: pir.deadline, why: 'brief'}); Object.assign(values, {pir: pir.id, deadline: dtg(pir.deadline)}); }
+      ok = !!pir;
+    } else if (eff.close_denied) {
+      const id = first(c.sectors, s => world.sectors[s]);
+      effect('closeDenied', id, t, until); values.sector = world.sectors[id].name;
+    } else if (eff.partner_report) {
+      const pir = pirById.get(first(c.pirs, id => pirById.get(id).issued <= t && pirById.get(id).deadline > t));
+      if (pir) { sim.tips.push({t, pir: pir.id, text: eff.partner_report}); Object.assign(values, {pir: pir.id, sector: world.sectors[pir.sector].name}); }
+      ok = !!pir;
     }
-    const snapshot = redSnapshot(p, t);
-    applyRed(p, t, snapshot, decide(world.doctrine, snapshot));
-    const brief = metocBrief(world, p);
-    say(t, 'metoc', `METOC: period ${p + 1}`, `${brief.pattern}. Winds aloft ${brief.wind}.`, {brief, period: p});
-    if (p === 0) say(0, 'inject', 'J2: Operation CORAL SENTRY', `${dtg(0)}. OPFOR has announced 'sea control drills' across the theater. INDOPACOM J2 issues ` +
-      `${pirs.filter(q => q.issued === 0).map(q => q.id).join(', ')}. Report by each requirement's latest time information is of value (LTIOV).`, {severity: 'major'});
-    if (p === periods - 1) say(t, 'inject', 'J2: final reporting period', `${dtg(t)}. Final reporting period. At ${dtg(duration)} the Commander decides whether to move ` +
-      'U.S. forces. Confirm reporting-path status before selecting the dissemination channel for each report.', {severity: 'major'});
+    if (!ok) return;
+    sim.white.push({...ev, at: t, until: ev.duration ? until : null, values});
+    say(t, 'white_event', ev.title, `${dtg(t)}. ` + capital(fill(ev.text, values)), {severity: ev.kind === 'support' ? 'info' : 'moderate', key: ev.key, end: ev.duration ? until : null, tag: ev.tag});
   }
 
   function launchOrRetask(ac, o, t) {
@@ -337,12 +455,12 @@ export function simulate(world, log = {}) {
     if (kill) {
       const story = world.narratives.ENGAGED?.[0]?.text || '';
       Object.assign(ac, {phase: 'lost', lostAt: t, alt: 0, nextCheck: Infinity});
-      say(t, 'aircraft_lost', `${asset.name} shot down`, `${asset.roster.type} shot down by OPFOR air defences over ${sector} (${top.name}; period risk ${pct(risk.p)}). ` +
+      say(t, 'aircraft_lost', `${asset.name} shot down`, `${asset.roster.type} shot down by OPFOR air defences over ${sector} (${top.name}; six-hour risk ${pct(risk.p)}). ` +
         `Airframe lost for the rest of the exercise. ${story}`, {severity: 'critical', side: 'blue', asset: asset.id, pir: ac.pir.id, risk});
     } else {
       const story = world.narratives.DAMAGED?.[0]?.text || '';
       Object.assign(ac, {phase: 'rtb', damaged: true, nextCheck: Infinity});
-      say(t, 'aircraft_damaged', `${asset.name} mission-killed`, `${asset.roster.type} damaged by OPFOR air defences over ${sector} (${top.name}; period risk ${pct(risk.p)}). ${story} ` +
+      say(t, 'aircraft_damaged', `${asset.name} mission-killed`, `${asset.roster.type} damaged by OPFOR air defences over ${sector} (${top.name}; six-hour risk ${pct(risk.p)}). ${story} ` +
         `It will be in repair for ${world.meta.repair_hours} hours after it lands.`, {severity: 'critical', side: 'blue', asset: asset.id, pir: ac.pir.id, risk});
     }
   }
@@ -361,16 +479,17 @@ export function simulate(world, log = {}) {
         `${ac.pir ? `; it has left its orbit for ${ac.pir.id}` : ''}. It will be turning round for ${asset.turnaround_hours} hours after it lands.`,
         {severity: 'moderate', side: 'blue', asset: asset.id, pir: ac.pir?.id});
     }
-    const barred = ac.pir && (fx.denied.has(ac.pir.sector) || fx.closeDenied.has(ac.pir.sector) && ac.profile === 'close');
+    const closure = ac.pir && fx.denied.get(ac.pir.sector), restriction = ac.pir && ac.profile === 'close' && fx.closeDenied.get(ac.pir.sector);
+    const barred = !!(closure || restriction);
     if (ac.phase === 'station' && barred) {
       // turned away: withdraw to a hold outside the defended ring until the closure lifts
       ac.phase = 'hold'; ac.nextCheck = Infinity;
       ac.holdAt = toward(sector, asset.holding || asset.home, sector.ring_km + 90);
-      say(t, 'turned_away', `${asset.name} turned away`, fx.denied.has(ac.pir.sector)
-        ? `${asset.roster.type} orbit for ${ac.pir.id} denied by the OPFOR air-defence closure over ${sector.name}; holding outside the ring until ${dtg(fx.end)}.`
-        : `${asset.roster.type} withdrew from its close orbit over ${sector.name} under the J3 stand-off restriction; holding until ${dtg(fx.end)}.`,
+      say(t, 'turned_away', `${asset.name} turned away`, closure
+        ? `${asset.roster.type} orbit for ${ac.pir.id} denied by the OPFOR air-defence closure over ${sector.name}; holding outside the ring until ${dtg(closure.until)}.`
+        : `${asset.roster.type} withdrew from its close orbit over ${sector.name} under the J3 stand-off restriction; holding until ${dtg(restriction.until)}.`,
         {severity: 'major', side: 'blue', asset: asset.id, pir: ac.pir.id});
-      if (sector.defended) detect(ac, fx.index);
+      if (sector.defended) detect(ac, t);
     } else if (ac.phase === 'hold' && !barred) ac.phase = 'transit';
     ac.alt = Math.min(asset.cruise_alt_km, ac.alt + asset.cruise_alt_km * STEP / 600);
     if (ac.pir?.aim && (ac.phase === 'transit' || ac.phase === 'station')) {
@@ -409,9 +528,9 @@ export function simulate(world, log = {}) {
       } else { ac.angle = angle; Object.assign(ac, next); }
     }
     if (ac.phase === 'station') {
-      if (sector.defended) detect(ac, fx.index);
+      if (sector.defended) detect(ac, t);
       if (t >= ac.nextCheck) {
-        const station = {centre: ac.centre, profile: ac.profile}, risk = stationRisk(world, sim, asset, ac.pir, station, fx.index);
+        const station = {centre: ac.centre, profile: ac.profile}, risk = stationRisk(world, sim, asset, ac.pir, station, t, ac.profile, fx);
         const k = ac.checks++, threshold = ac.ingress ? risk.ingress : risk.hourly;
         ac.nextCheck = (ac.ingress ? ac.arrivedAt : ac.nextCheck) + 3600;
         ac.ingress = false;
@@ -419,19 +538,31 @@ export function simulate(world, log = {}) {
       }
     }
   }
-  function detect(ac, period) {
-    const key = ac.pir.sector + ':' + period;
-    if (ac.detected.has(key)) return;
-    ac.detected.add(key);
+  // An ISR aircraft over a defended sector is detected when it arrives, and again for each `alert_every`
+  // hours it is found there. The detection reaches the Red commander some hours later (`notice`).
+  function detect(ac, t) {
+    const sector = ac.pir.sector, last = ac.detected.get(sector);
+    if (last != null && t < last + tempo.alert_every * HOUR) return;
+    ac.detected.set(sector, t);
     // (he knows the type he has detected, and what that type is published as carrying)
-    sim.detections.push({sector: ac.pir.sector, period, asset: ac.asset.id, type: ac.asset.roster.type, camera: carriesCamera(ac.asset), radar: carriesRadar(ac.asset)});
+    sim.detections.push({sector, t, noticed: t + minutes(between(tempo.notice, roll(seed, `red:notice:${ac.asset.id}:${sector}:${t}`)) * HOUR),
+      asset: ac.asset.id, type: ac.asset.roster.type, camera: carriesCamera(ac.asset), radar: carriesRadar(ac.asset)});
   }
 
+  for (const ev of world.white_events) at(ev.t, now => white(ev, now));
+  for (const when of redReviews(world)) at(when, review);
   for (let t = 0; t <= duration; t += STEP) {
-    if (t % P === 0 && t < duration) openPeriod(t / P, t);
+    if (stale || t >= nextEdge) refresh(t);
+    for (let i = 0; i < agenda.length;) {
+      if (agenda[i].t > t || t >= duration) { i++; continue; }
+      const [item] = agenda.splice(i, 1);
+      item.run(t);
+      if (stale) refresh(t);
+    }
     while (escalationIndex < escalations.length && escalations[escalationIndex].t <= t) {
+      // an extension adds its hours to the latest time of value, and cannot carry it past the decision
       const e = escalations[escalationIndex++], pir = pirById.get(e.pir);
-      if (pir && pir.deadline + P <= duration) { pir.deadline += P; pir.escalated = e.t; pir.changes.push({t: e.t, deadline: pir.deadline, why: 'escalated'}); }
+      if (pir && pir.deadline < duration) { pir.deadline = Math.min(duration, pir.deadline + world.meta.extension_hours * HOUR); pir.escalated = e.t; pir.changes.push({t: e.t, deadline: pir.deadline, why: 'escalated'}); }
     }
     while (orderIndex < orders.length && orders[orderIndex].t <= t) {
       const o = orders[orderIndex++], ac = air.get(o.asset);
@@ -446,8 +577,18 @@ export function simulate(world, log = {}) {
     }
     for (const ac of air.values()) { stepAircraft(ac, t); mark(ac, t); sample(ac, t); }
   }
+  say(0, 'inject', 'J2: Operation CORAL SENTRY', `${dtg(0)}. OPFOR has announced 'sea control drills' across the theater. INDOPACOM J2 issues ` +
+    `${pirs.filter(q => q.issued === 0).map(q => q.id).join(', ')}. Report by each requirement's latest time information is of value (LTIOV).`, {severity: 'major'});
+  // METOC's forecasts come at the synoptic hours, as a weather centre's do; nothing else in the watch goes by them
+  for (const hour of world.meta.metoc_hours) {
+    const brief = metocBrief(world, hour);
+    say(hour * HOUR, 'metoc', `METOC: ${dtg(hour * HOUR).slice(-5)} forecast`, `${brief.pattern}. Winds aloft ${brief.wind}.`, {brief, hour});
+  }
+  const notice = duration - world.meta.decision_notice_hours * HOUR;
+  say(notice, 'inject', `J2: ${hoursText(world.meta.decision_notice_hours)} to the decision`, `${dtg(notice)}. At ${dtg(duration)} the Commander decides whether to move ` +
+    'U.S. forces. Confirm reporting-path status before selecting the dissemination channel for each report.', {severity: 'major'});
   for (const pir of pirs) {
-    // a subject under way comes with its last report, and a new one each reporting period while the requirement is open
+    // a subject under way comes with its last report, and a new one every few hours while the requirement is open
     const reports = pir.aim ? pir.reports : [];
     say(pir.issued, 'pir_issued', `New requirement · ${pir.id}`, (pir.inject_text || `${pir.id}: ${pir.question} LTIOV: ${dtg(pir.baseDeadline)}.`) +
       (reports.length ? ' ' + reportText(reports[0], pir.motion) : ''), {pir: pir.id, severity: pir.priority === 1 ? 'major' : 'info'});
@@ -458,9 +599,12 @@ export function simulate(world, log = {}) {
   for (const tip of sim.tips) say(tip.t, 'tip', `Tipper · ${tip.pir}`, `${tip.text}. Low confidence, single source: a tipper, not imagery.`, {pir: tip.pir});
   sim.events.sort((a, b) => a.t - b.t);
   for (const ac of air.values()) sim.aircraft.set(ac.asset.id, {asset: ac.asset, route: ac.route, timeline: ac.timeline, lostAt: ac.lostAt ?? null, sorties: ac.sorties});
+  sim.done = true;
   return sim;
 }
 const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
+// A White Cell outage that has had to wait is dropped if it could not begin at least this long before the end.
+const LATE_EVENT = 1800;
 
 // ---------------------------------------------------------------- queries on a simulated watch
 export function aircraftAt(sim, id, t) {
@@ -484,12 +628,13 @@ export function pirsAt(sim, t) {
 }
 
 export function satelliteStatus(world, sim, sat, t) {
-  const fx = sim.periods[periodOf(world, t)];
+  const fx = effectsAt(sim, t);
   const out = sim.satOutages.find(o => o.sat === sat.id && t > o.passEnd && t < o.until);
   if (out) return {down: true, why: out.kind === 'dazzle' ? 'Focal plane safed after laser dazzle' : 'Radar payload offline after jamming', until: out.until, code: 'offline'};
   const event = fx.satDown.get(sat.id);
   if (event) return {down: true, why: event.why === 'manoeuvre' ? 'Collision-avoidance manoeuvre' : 'Re-tasked to a national requirement outside the theater', until: event.until, code: event.why};
-  if (fx.downlink.has(sat.id)) return {down: true, why: 'Downlink jammed: no connection to the satellite', until: fx.end, code: 'downlink'};
+  const jammed = fx.downlink.get(sat.id);
+  if (jammed) return {down: true, why: 'Downlink jammed: no connection to the satellite', until: jammed.until, code: 'downlink'};
   return {down: false};
 }
 
@@ -522,7 +667,7 @@ const compass = deg => COMPASS[Math.round(((deg % 360) + 360) % 360 / 45) % 8];
 // Nothing here looks ahead of t.
 export function siteState(world, sim, site, t) {
   t = Math.max(0, Math.min(world.duration, t));
-  const period = periodOf(world, t), fx = sim.periods[period];
+  const fx = effectsAt(sim, t);
   if (site.kind === 'asat_laser') {
     let track = null, firing = null;
     const open = pirsAt(sim, t);
@@ -556,12 +701,12 @@ export function siteState(world, sim, site, t) {
     }
     return {kind: 'jammer', jamming, alert: !!jamming, text: jamming ? `Jamming ${jamming.name} on its pass over ${jamming.pir} until ${dtg(jamming.until).slice(3)}.` : 'Not radiating against a pass.'};
   }
-  // An air-defence system: alerted by ISR flights over the sectors it covers in earlier periods.
+  // An air-defence system: alerted by ISR flights over the sectors it covers, some hours after each is detected.
   // Reconnaissance of an airfield raises it a further step against sorties from that field only,
   // so that is told apart from the state the launchers show.
   const sectors = site.sector ? [site.sector] : Object.values(world.sectors).filter(s => s.defended && km(site, s) <= site.range_km).map(s => s.id);
-  const flights = Math.max(0, ...sectors.map(id => new Set(sim.detections.filter(d => d.sector === id && d.period < period).map(d => d.period)).size));
-  const watched = t >= fx.start + 120 ? [...fx.recon].sort() : [];
+  const flights = Math.max(0, ...sectors.map(id => alertsAt(world, sim, id, t)));
+  const watched = [...fx.recon.keys()].sort();
   const readiness = readinessOf(site, flights), erected = launchersUp(readiness), forewarned = watched.length ? readinessOf(site, flights + 1) : null;
   let track = null;
   for (const asset of world.assets) {
@@ -572,7 +717,7 @@ export function siteState(world, sim, site, t) {
     if (d <= site.range_km && (!track || d < track.distanceKm)) track = {asset: asset.id, name: asset.name, distanceKm: d, bearing: bearing(site, at)};
   }
   const text = `Readiness ${readiness.toFixed(2)}: ${erected} of 4 launchers erected` +
-    (flights ? `, alerted by ISR flights over its sector in ${flights} earlier period${flights > 1 ? 's' : ''}.` : ', its standing state.') +
+    (flights ? `, alerted ${flights > 1 ? NUMBER[flights] + ' times' : 'once'} by ISR flights over its sector.` : ', its standing state.') +
     (forewarned != null && forewarned > readiness ? ` Forewarned by reconnaissance of ${watched.map(b => world.bases[b].name).join(' and ')}: ${forewarned.toFixed(2)} against sorties from there.` : '') +
     (track ? ` Engagement radar on ${track.name}, ${Math.round(track.distanceKm)} km to the ${compass(track.bearing)}.` : ' No aircraft in its envelope.');
   return {kind: 'sam', readiness, erected, flights, warned: watched, forewarned, tracking: track, text, alert: flights > 0 || !!track};
@@ -582,7 +727,7 @@ export function siteState(world, sim, site, t) {
 // has chosen (`mode`) or, with none chosen, the one the collector opens on. Cloud, darkness, dazzle, jamming and
 // camouflage are each the rule of the sensor the look is through.
 export function lookAt(world, sim, asset, pir, t, mode = null) {
-  const fx = sim.periods[periodOf(world, t)], hours = t / 3600;
+  const fx = effectsAt(sim, t), hours = t / 3600;
   let look, extra = {};
   if (isSatellite(asset)) {
     const status = satelliteStatus(world, sim, asset, t);
@@ -592,8 +737,10 @@ export function lookAt(world, sim, asset, pir, t, mode = null) {
     const pass = passesFor(world, asset, pir).find(p => t >= p.start && t <= p.end);
     const effects = pass ? passEffects(world, sim, asset, pir, pass) : {};
     extra = {pass, dazzle: effects.dazzle || 0, jam: effects.jam || 0, source: effects.source, commercial: !asset.national,
-      latency: asset.national ? (fx.ped && asset.sensor === 'SAR' ? world.meta.period_seconds : 0)
-        : (fx.surge.has(asset.id) ? 2 : world.meta.commercial_latency_hours) * 3600};
+      // delivery: at once from a national system, unless the radar exploitation cell is backlogged; hours later
+      // from a vendor, fewer under a priority offer
+      latency: asset.national ? (fx.ped && asset.sensor === 'SAR' ? fx.ped.delay : 0)
+        : (fx.surge.has(asset.id) ? world.meta.surge_latency_hours : world.meta.commercial_latency_hours) * 3600};
   } else {
     const at = aircraftAt(sim, asset.id, t);
     if (!at || at.lost) return {ok: false, reason: 'lost'};
@@ -624,19 +771,19 @@ export function targetsFor(world, sim, asset, t, mode = null) {
 
 const CHANNEL_ORDER = ['PRIMARY', 'ALTERNATE', 'COURIER'];
 export function channelsAt(world, sim, t) {
-  const fx = sim.periods[periodOf(world, t)];
+  const fx = effectsAt(sim, t);
   // a fixed order, so the same exercise reads the same however its fields were written out
   const rank = id => { const i = CHANNEL_ORDER.indexOf(id); return i < 0 ? CHANNEL_ORDER.length : i; };
   return Object.entries(world.comms.channels).sort(([a], [b]) => rank(a) - rank(b) || (a < b ? -1 : 1)).map(([id, ch]) => {
     const down = fx.comms.get(id);
-    return {id, name: ch.name, bearer: ch.bearer, desc: ch.desc, delay: (ch.delay || 0) * world.meta.period_seconds, up: !down,
-      until: down ? fx.end : null, cause: down?.title || ''};
+    return {id, name: ch.name, bearer: ch.bearer, desc: ch.desc, delay: (ch.delay_hours || 0) * 3600, up: !down,
+      until: down ? down.until : null, cause: down?.title || ''};
   });
 }
 
 // What tasking an aircraft against a requirement would mean, for each profile it can fly.
 export function taskingOptions(world, sim, asset, pir, t) {
-  const at = aircraftAt(sim, asset.id, t), period = periodOf(world, t), fx = sim.periods[period];
+  const at = aircraftAt(sim, asset.id, t), fx = effectsAt(sim, t);
   return Object.entries(asset.profiles).sort(([a], [b]) => (a < b ? 1 : -1)).map(([name, profile]) => {   // stand-off before close
     // Against a subject under way the aircraft is sent to the estimate and flies after it: the orbit it will
     // take up, and so its look, its weather and its risk, are worked out round where dead reckoning on what
@@ -649,8 +796,9 @@ export function taskingOptions(world, sim, asset, pir, t) {
     }
     const station = stationFor(world, asset, at, aimed, name, t), target = aimPoint(aimed, t);
     const distance = Math.max(0, km(at, station.centre) - station.radius), eta = t + distance / asset.speed_kmh * 3600;
-    const etaPeriod = periodOf(world, Math.min(eta, world.duration - 1));
-    const risk = stationRisk(world, sim, asset, pir, station, period, name);
+    const risk = stationRisk(world, sim, asset, pir, station, t, name);
+    // a closure in force now that will still be in force when the aircraft gets there
+    const closure = fx.denied.get(pir.sector);
     const onStation = name === 'close' ? destination(station.centre, 0, station.radius) : station.centre;
     const from = {...onStation, alt: asset.cruise_alt_km}, seen = {...aimed, isar_target: pir.isar_identifies}, when = Math.min(eta, world.duration);
     const look = aircraftLook(world, asset, from, name, seen, when);
@@ -663,8 +811,8 @@ export function taskingOptions(world, sim, asset, pir, t) {
     if (at.lost) blocked = 'Aircraft lost';
     else if (at.damaged) blocked = 'Mission-killed: recovering for repair';
     else if (at.phase === 'turnaround' || at.phase === 'repair' || at.phase === 'parked' && at.readyAt > t) blocked = `Not ready until ${dtg(at.readyAt)}`;
-    else if (at.phase === 'parked' && fx.baseClosed.has(asset.home.id)) blocked = `${asset.home.name} is closed until ${dtg(fx.end)}`;
-    else if (fx.closeDenied.has(pir.sector) && name === 'close') blocked = `J3 stand-off restriction over ${world.sectors[pir.sector].name} until ${dtg(fx.end)}`;
+    else if (at.phase === 'parked' && fx.baseClosed.has(asset.home.id)) blocked = `${asset.home.name} is closed until ${dtg(fx.baseClosed.get(asset.home.id).until)}`;
+    else if (fx.closeDenied.has(pir.sector) && name === 'close') blocked = `J3 stand-off restriction over ${world.sectors[pir.sector].name} until ${dtg(fx.closeDenied.get(pir.sector).until)}`;
     else if (!look.ok) blocked = look.reason === 'horizon' ? 'Target below the horizon from this orbit' : 'Target out of sensor range from this orbit';
     else if (fuel && !fuel.seconds) blocked = 'Not enough fuel to hold this orbit and return';
     let cloud = null;
@@ -681,7 +829,7 @@ export function taskingOptions(world, sim, asset, pir, t) {
       .filter(Boolean).sort((a, b) => b.km - a.km)[0] : null;
     const search = pir.aim ? {reachKm: searchReachKm(asset, name), radiusKm: pir.aim(Math.min(eta, world.duration), t).radiusKm, widestKm: wide?.km ?? searchReachKm(asset, name), widestMode: wide?.mode ?? null} : null;
     return {profile: name, label: profile.label, station, distanceKm: distance, eta, late: eta >= pir.deadline, risk, look, others, blocked, fuel, search,
-      denied: sim.periods[etaPeriod]?.denied.has(pir.sector) && etaPeriod === period, cloud,
+      denied: !!closure && eta < closure.until, deniedUntil: closure?.until ?? null, cloud,
       severe: severe(world.weather, onStation.lat, onStation.lon, eta / 3600)};
   });
 }
@@ -766,15 +914,15 @@ export function reportsAt(game, t, pirId) {
 }
 
 export function canEscalate(world, game, pirId, t) {
-  const pir = pirAt(game.sim, pirId, t), P = world.meta.period_seconds;
+  const pir = pirAt(game.sim, pirId, t), window = world.meta.extension_window_hours;
   const used = game.log.escalations.filter(e => e.t <= t).length;
   if (!pir) return {ok: false, why: 'Unknown requirement'};
   if (used >= world.meta.escalations) return {ok: false, why: 'No escalations left this exercise'};
   if (game.log.escalations.some(e => e.pir === pirId)) return {ok: false, why: `${pirId} has already been escalated once`};
   if (t >= pir.deadline) return {ok: false, why: 'The latest time of value has passed'};
-  if (t < pir.deadline - P) return {ok: false, why: 'Escalation answers a deadline you cannot meet: it opens in the requirement\'s final reporting period'};
-  if (pir.deadline + P > world.duration) return {ok: false, why: 'No reporting period remains, so an extension cannot be granted'};
-  return {ok: true, left: world.meta.escalations - used};
+  if (pir.deadline >= world.duration) return {ok: false, why: 'The requirement already runs to the Commander\'s decision, so no extension can be granted'};
+  if (t < pir.deadline - window * HOUR) return {ok: false, why: `Escalation answers a deadline you cannot meet: it opens ${hoursText(window)} before the latest time of value, at ${dtg(pir.deadline - window * HOUR)}`};
+  return {ok: true, left: world.meta.escalations - used, hours: world.meta.extension_hours, deadline: Math.min(world.duration, pir.deadline + world.meta.extension_hours * HOUR)};
 }
 
 // The state of each requirement at time t, as the player sees it.

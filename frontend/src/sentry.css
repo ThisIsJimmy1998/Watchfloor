@@ -55,9 +55,14 @@
 .wf-shell.cinematic .wf-alert{display:none}
 
 /* ---- timeline */
-.wf-period-bands{position:absolute;inset:-9px 0 auto;height:8px;pointer-events:none}
-.wf-period-bands i{position:absolute;top:0;height:100%;border-left:1px solid #5d7686;font-style:normal}
-.wf-period-bands b{position:absolute;left:5px;top:-5px;font:600 8px/1 var(--mono);color:#6f8898;letter-spacing:1px}
+/* The marks above the time bar: each issued requirement's LTIOV and METOC's scheduled forecasts. The line that says
+   what is due next sits a little higher, clear of them. */
+.wf-due-marks{position:absolute;inset:-9px 0 auto;height:8px;pointer-events:none}
+.wf-due-marks i{position:absolute;top:0;height:100%;border-left:1px solid #5d7686;font-style:normal}
+.wf-due-marks i.due{border-left-color:#d9a441}
+.wf-due-marks b{position:absolute;left:4px;top:-5px;font:600 8px/1 var(--mono);color:#6f8898;letter-spacing:1px;white-space:nowrap}
+.wf-due-marks i.due b{color:#d9a441}
+.wf-shell .wf-time-mode{transform:translateY(-12px)}
 .wf-event-ticks i.white{background:#d7b781aa}
 .wf-shell .wf-next-hold{height:34px;padding:0 13px;margin-left:10px;border:1px solid #8de1e466;border-radius:3px;color:var(--cyan);font:600 10px/1 var(--mono);letter-spacing:1px;display:flex;align-items:center;gap:8px}
 .wf-shell .wf-next-hold:hover{background:#8de1e422}

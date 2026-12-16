@@ -13,7 +13,7 @@ const round = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
 
 // How ready a battery is to fire: its standing readiness, raised a step by each alert it has had
 // (earlier ISR flights over its sector, reconnaissance of the airfield a sortie came from). A
-// battery that moved forward for the period is already as ready as it will be.
+// battery that has moved forward is already as ready as it will be.
 export function readinessOf(system, alerts = 0) {
   return Math.min(READINESS_CAP, (system.readiness ?? .7) + ALERT_STEP * alerts * (system.event ? 0 : 1));
 }
@@ -53,7 +53,7 @@ export function explainEngagement(e) {
 }
 
 // Risk taken on arrival and risk added by each further hour on station. A six-hour orbit carries
-// the whole period figure the trainer quotes; half of it is taken crossing into the envelope.
+// the whole figure the trainer quotes for a turn; half of it is taken crossing into the envelope.
 export const ingressRisk = p => 1 - (1 - p) ** .5;
 export const hourlyRisk = p => 1 - (1 - p) ** (1 / 12);
 

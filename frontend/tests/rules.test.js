@@ -276,7 +276,7 @@ test('a laser threatens only an optical pass in its view and a jammer only a nea
 });
 
 test('the Red commander spends no more than its budget and repeats itself exactly', () => {
-  const snapshot = turn => ({turn, max_turn: 4, budget: world.meta.red_budget, observations: [
+  const snapshot = turn => ({turn, max_turn: 4, budget: world.meta.red_capacity, observations: [
     {obs_id: 'OBS-1', kind: 'own_sector', sector: 'A', name: 'Fiery Cross Reef'}, {obs_id: 'OBS-2', kind: 'own_sector', sector: 'C', name: 'Yulin Naval Base'},
     {obs_id: 'OBS-3', kind: 'own_activity', sector: 'C', name: 'Yulin Naval Base', sensitivity: 'high'},
     {obs_id: 'OBS-4', kind: 'known_airfield', base: 'BASA', name: 'Basa Air Base'},
@@ -285,7 +285,7 @@ test('the Red commander spends no more than its budget and repeats itself exactl
     {obs_id: 'OBS-7', kind: 'known_infrastructure', channel: 'PRIMARY'}, {obs_id: 'OBS-8', kind: 'comms_observed', channel: 'PRIMARY'}]});
   for (const turn of [1, 2, 3, 4]) {
     const moves = decide(world.doctrine, snapshot(turn));
-    assert.ok(moves.length >= 1 && moves.length <= world.meta.red_budget, `turn ${turn} budget`);
+    assert.ok(moves.length >= 1 && moves.length <= world.meta.red_capacity, `turn ${turn} budget`);
     assert.deepEqual(moves, decide(world.doctrine, snapshot(turn)));
     assert.ok(estimate(world.doctrine, snapshot(turn)).stageName);
     for (const m of moves) { assert.ok(world.doctrine.moves[m.type], `known move ${m.type}`); assert.ok(m.rationale); }
@@ -293,9 +293,9 @@ test('the Red commander spends no more than its budget and repeats itself exactl
   }
 });
 
-// A period's snapshot as the watch hands it to the commander: one activity to protect at Yulin and
-// whatever passes and other observations a test adds.
-const redSees = (turn, more, seed = 7) => ({turn, max_turn: 4, budget: world.meta.red_budget, seed, observations: [
+// A snapshot in the trainer's form, by turns: one activity to protect at Yulin and whatever passes and other
+// observations a test adds. The commander reads it by the same rules as the watch's form, by time, below.
+const redSees = (turn, more, seed = 7) => ({turn, max_turn: 4, budget: world.meta.red_capacity, seed, observations: [
   {obs_id: 'OBS-1', kind: 'own_sector', sector: 'A', name: 'Fiery Cross Reef'}, {obs_id: 'OBS-2', kind: 'own_sector', sector: 'C', name: 'Yulin Naval Base'},
   {obs_id: 'OBS-3', kind: 'own_activity', sector: 'C', name: 'Yulin Naval Base', sensitivity: 'high', active: true},
   ...more.map((o, i) => ({obs_id: 'OBS-' + (10 + i), ...o}))]});
@@ -341,7 +341,7 @@ test('an interruption needs a site with the geometry, and a pass too late to mat
   assert.match(estimate(world.doctrine, redSees(4, [late])).lines.join(' '), /too late for the imagery to be read and reported/);
 });
 
-test('one satellite and one reporting channel a period, and each interruption makes the next a larger step', () => {
+test('one satellite and one reporting channel a turn, and each interruption makes the next a larger step', () => {
   const busy = [radarPass('CAPELLA-14'), radarPass('CAPELLA-13'), radarPass('UMBRA-07', {national: false}),
     {kind: 'comms_observed', channel: 'PRIMARY'}, {kind: 'comms_observed', channel: 'ALTERNATE'}, {kind: 'known_infrastructure', channel: 'PRIMARY'}];
   for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) for (const turn of [3, 4]) {
@@ -368,6 +368,73 @@ test('with one reporting link already silent the commander leaves the other alon
   }
   assert.match(estimate(world.doctrine, redSees(4, [...comms, {kind: 'link_silent', channel: 'ALTERNATE', name: 'Alternate SATCOM relay'}])).lines.join(' '),
     /Alternate SATCOM relay is already silent/);
+});
+
+// The same picture in the watch's form: the time, the stage he is in, when the adversary decides, his tempo,
+// how much he can have running at once and how much he may order at one look.
+const redNow = (hours, more, extra = {}) => ({t: hours * 3600, stage: hours < 6 ? 'shape' : hours < 12 ? 'blind' : 'deny', end: world.duration, tempo: world.meta.red,
+  capacity: world.meta.red_capacity, budget: 1, seed: 7, ...extra, observations: redSees(1, more).observations});
+const running = (action, target, state = 'in force') => ({kind: 'own_measure', action, target, state, from: 0, until: 9e9});
+const lineOf = type => Object.entries(world.doctrine.lines).find(([, v]) => v.moves.includes(type))[0];
+
+test('in the watch the commander orders one measure at a look, and none beyond what he can sustain', () => {
+  const busy = [opticalPass(1), radarPass('CAPELLA-14'), radarPass('UMBRA-07', {national: false}), {kind: 'known_airfield', base: 'BASA', name: 'Basa Air Base', nearness: .7},
+    {kind: 'comms_observed', channel: 'PRIMARY'}, {kind: 'aircraft_detection', asset_type: 'MQ-9A Reaper', sector: 'C', t_detected: 3600, camera: true, radar: false}];
+  for (const hours of [.5, 3, 7, 10, 13, 20]) {
+    const moves = decide(world.doctrine, redNow(hours, busy));
+    assert.equal(moves.length, 1, `one order at ${hours} h`);
+    assert.deepEqual(moves, decide(world.doctrine, redNow(hours, busy)), 'and the same one every time');
+    assert.equal(estimate(world.doctrine, redNow(hours, busy)).stage, redNow(hours, busy).stage, 'in the stage the watch says he has reached');
+  }
+  // the three he can sustain are running: he orders nothing, however good the opening
+  const full = [running('DECEPTION', 'A'), running('UAS_RECON', 'BASA'), running('DOWNLINK_DEGRADATION', 'UMBRA-07')];
+  assert.deepEqual(decide(world.doctrine, redNow(7, [...busy, ...full])), []);
+  assert.match(estimate(world.doctrine, redNow(7, [...busy, ...full])).lines.join(' '), /3 measures in force or in preparation of the 3/);
+  // with one free, the line of effort that has nothing running comes first
+  for (const [a, b] of [[full[0], full[1]], [full[0], full[2]], [full[1], full[2]]]) {
+    const [move] = decide(world.doctrine, redNow(7, [...busy, a, b])), served = [a, b].map(r => lineOf(r.action));
+    assert.ok(move && !served.includes(move.line), `${move?.type} is on a line already served (${served})`);
+  }
+  // never the measure already running against a target, nor a second order for a target while the first is being prepared
+  const first = decide(world.doctrine, redNow(7, busy))[0];
+  const second = decide(world.doctrine, redNow(7, [...busy, running(first.type, first.target)]))[0];
+  assert.ok(second.type !== first.type || second.target !== first.target);
+  const prepared = candidates(world.doctrine, redNow(13, busy)).filter(c => c.target === 'C').map(c => c.type);
+  assert.ok(new Set(prepared).size > 1, 'several measures are open to him at Yulin');
+  for (let look = 0, held = [running('FIGHTER_CAP', 'C', 'preparing')]; look < 2; look++) {
+    const [move] = decide(world.doctrine, redNow(13, [...busy, ...held]));
+    assert.notEqual(move.target, 'C', 'Yulin has a measure in preparation');
+    held.push(running(move.type, move.target));
+  }
+});
+
+test('his restraint in the watch is in hours: interruptions, channels, repeats and the end of the day', () => {
+  const tempo = world.meta.red, pass = radarPass('CAPELLA-14', {start: 15 * 3600, end: 15 * 3600 + 200});
+  const done = (action, target, hoursAgo, now, lasted = 0) => ({kind: 'own_history', action, target, t_used: (now - hoursAgo - lasted) * 3600, until: (now - hoursAgo) * 3600});
+  // one satellite interrupted in `interrupt_every` hours
+  assert.ok(worth(redNow(13, [pass]), 'SAT_INTERRUPTION', 'CAPELLA-14'));
+  assert.equal(worth(redNow(13, [pass, done('SAT_INTERRUPTION', 'LEGION-6', tempo.interrupt_every - 1, 13)]), 'SAT_INTERRUPTION'), undefined);
+  const later = worth(redNow(13, [pass, done('SAT_INTERRUPTION', 'LEGION-6', tempo.interrupt_every + 1, 13)]), 'SAT_INTERRUPTION', 'CAPELLA-14');
+  assert.ok(later > 0 && later < worth(redNow(13, [pass]), 'SAT_INTERRUPTION', 'CAPELLA-14') * .85, 'after that it is open again, as a larger step');
+  // after one of his channel outages ends, the channels are left alone for `channel_rest` hours
+  const comms = [{kind: 'comms_observed', channel: 'PRIMARY'}, {kind: 'known_infrastructure', channel: 'PRIMARY'}];
+  assert.ok(worth(redNow(13, comms), 'COMMS_DISRUPTION', 'PRIMARY'));
+  assert.equal(worth(redNow(13, [...comms, done('COMMS_DISRUPTION', 'ALTERNATE', tempo.channel_rest - .5, 13, 4)]), 'COMMS_DISRUPTION'), undefined);
+  assert.ok(worth(redNow(13, [...comms, done('COMMS_DISRUPTION', 'ALTERNATE', tempo.channel_rest + .5, 13, 4)]), 'COMMS_DISRUPTION', 'PRIMARY'));
+  assert.equal(worth(redNow(13, [...comms, {kind: 'link_silent', channel: 'ALTERNATE', name: 'Alternate SATCOM relay'}]), 'COMMS_DISRUPTION'), undefined, 'nor while a link is silent');
+  // a measure just used against a target is worth less for `again` hours after it ends
+  const fresh = worth(redNow(13, [pass]), 'DOWNLINK_DEGRADATION', 'CAPELLA-14');
+  const adapted = worth(redNow(13, [pass, done('DOWNLINK_DEGRADATION', 'CAPELLA-14', tempo.again - 1, 13, 4)]), 'DOWNLINK_DEGRADATION', 'CAPELLA-14');
+  assert.ok(Math.abs(adapted / fresh - .55) < .01, `${adapted} against ${fresh}`);
+  assert.equal(worth(redNow(13, [pass, done('DOWNLINK_DEGRADATION', 'CAPELLA-14', tempo.again + 1, 13, 4)]), 'DOWNLINK_DEGRADATION', 'CAPELLA-14'), fresh);
+  // a measure that could not be in force for an hour before the decision is not ordered: the slow ones stop first
+  const seen = [{kind: 'aircraft_detection', asset_type: 'MQ-9A Reaper', sector: 'C', t_detected: 3600}, {kind: 'aircraft_detection', asset_type: 'MQ-9A Reaper', sector: 'C', t_detected: 30000}];
+  const lastHour = type => 24 - tempo.measures[type].ready[1] - 1;
+  for (const type of ['SAM_REDEPLOY', 'FIGHTER_CAP', 'AIRBORNE_DENIAL']) {
+    assert.ok(worth(redNow(lastHour(type) - .1, seen), type, 'C'), `${type} is still worth ordering`);
+    assert.equal(worth(redNow(lastHour(type) + .1, seen), type, 'C'), undefined, `${type} is too late`);
+  }
+  assert.ok(lastHour('SAM_REDEPLOY') < lastHour('FIGHTER_CAP') && lastHour('FIGHTER_CAP') < lastHour('AIRBORNE_DENIAL'));
 });
 
 test('each exercise draws its own commander, and the same exercise always the same one', () => {

@@ -25,7 +25,7 @@ EARTH_KM = 6371.0088
 FALLBACK_EPOCH = datetime(2026, 12, 14, tzinfo=timezone.utc)
 SENSORS = {"LEGION-4": "EO", "LEGION-6": "EO", "CAPELLA-14": "SAR", "CAPELLA-13": "SAR",
            "PNEO-4": "EO", "SKYSAT-C3": "EO", "ICEYE-X49": "SAR", "UMBRA-07": "SAR"}
-VERSION = "sentry-5"
+VERSION = "sentry-6"
 # Each seed is played on its own day: one of this many, starting the day after the newest cached
 # elements. The orbits are the same real ones; what changes is where they are over the theater.
 DAY_SPREAD = 7
@@ -211,6 +211,19 @@ def _validate(scenario: dict):
         for one, two in zip(pir["sorties"], pir["sorties"][1:]):
             if not one["taxi"] < one["off"] < one["on"] < one["in"] <= two["taxi"]:
                 raise ValueError(f"{pir['id']}: sorties must follow one another")
+    # One continuous clock: every event has a time of its own inside the watch and a length that is not negative,
+    # and the exercise says what the watch goes by in place of periods.
+    for event in scenario["white_events"]:
+        if not 0 < event["t"] < DURATION or event["t"] % 60 or min(event["duration"], event["delay"], event["shift"]) < 0:
+            raise ValueError(f"{event['id']}: an event falls on a minute inside the watch and lasts a time that is not negative")
+    meta = scenario["meta"]
+    if "periods" in meta or "period_seconds" in meta:
+        raise ValueError("The continuous watch has no periods")
+    tempo = meta["red"]
+    if not 0 < tempo["review"][0] <= tempo["review"][1] or any(not 0 < band[k][0] <= band[k][1] for band in tempo["measures"].values() for k in ("ready", "hours")):
+        raise ValueError("The Red commander's tempo must be bands of positive times")
+    if not meta["metoc_hours"] or any(not 0 <= h < 24 for h in meta["metoc_hours"]):
+        raise ValueError("METOC's forecasts must be at hours of the day")
     for vessel in scenario["traffic"]:
         route = vessel["route"]
         if len(route) < 2 or any(a["t"] >= b["t"] for a, b in zip(route, route[1:])):

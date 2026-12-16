@@ -36,7 +36,7 @@ export function mountReportDesk(host, {world, game, pirId, clock, isReplay, onFi
       <div class="desk-grid"><form class="desk-form">
         <fieldset><legend>Action on this requirement</legend><div class="desk-choices">${Object.entries(ACTIONS).map(([id, a]) =>
           `<label title="${esc(a.help)}${id === 'ESCALATE' && !escalate.ok ? ' ' + esc(escalate.why) : ''}"><input type="radio" name="action" value="${id}" ${draft.action === id ? 'checked' : ''} ${id === 'ESCALATE' && !escalate.ok ? 'disabled' : ''}><span>${esc(a.label)}</span></label>`).join('')}</div>
-          <small>${draft.action ? esc(ACTIONS[draft.action].help) : 'Report, report with caveats, withhold, or ask for the deadline to move.'}${draft.action === 'ESCALATE' && escalate.ok ? ` ${escalate.left} of ${world.meta.escalations} escalations left.` : ''}</small></fieldset>
+          <small>${draft.action ? esc(ACTIONS[draft.action].help) : 'Report, report with caveats, withhold, or ask for the deadline to move.'}${draft.action === 'ESCALATE' && escalate.ok ? ` ${escalate.left} of ${world.meta.escalations} escalations left. The LTIOV would move to ${dtg(escalate.deadline)}.` : ''}</small></fieldset>
         <fieldset ${needs ? '' : 'hidden'}><legend>1 · Imagery and sources</legend>
           ${held.length ? `<div class="desk-sources">${held.map(s => `<label class="${s.finding ? '' : 'raw'}"><input type="checkbox" name="cite" value="${esc(s.id)}" ${draft.cites.includes(s.id) ? 'checked' : ''}>
             <img alt="" data-thumb="${esc(s.id)}"><span><b>${esc(sourceLine(world, s, t))}</b><small>${s.finding ? esc(findingLine(s)) : 'Not yet exploited.'}</small></span>

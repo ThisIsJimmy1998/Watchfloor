@@ -90,7 +90,9 @@ test('with several requirements in access the sensor stays on one until the oper
   for (const id of reach) { const aim = satelliteAim(world, sim, legion, t, id); assert.equal(aim.cue.id, id); close(km(aim.point, aim.cue), 0, 1e-6); }
   assert.equal(sightOf(world, sim, legion, t, {size, selected: reach[1]}).chosen.pir.id, reach[1]);
   // a pass that only grazes the elevation limit is inside its rounded times and out of reach: the sensor goes to what it can image
-  const umbra = sat('UMBRA-07'), grazing = sightOf(world, sim, umbra, 5900, {size, selected: 'PIR-1'});
+  // (the geometry alone: the same watch with none of OPFOR's measures in force, so the satellite is not jammed at that hour)
+  const calm = {...sim, effects: [], satOutages: [], cuts: null, pieces: null};
+  const umbra = sat('UMBRA-07'), grazing = sightOf(world, calm, umbra, 5900, {size, selected: 'PIR-1'});
   assert.deepEqual(grazing.targets.map(x => x.pir.id), ['PIR-2']);
   assert.equal(grazing.chosen.pir.id, 'PIR-2');
 });
