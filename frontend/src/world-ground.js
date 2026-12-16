@@ -19,7 +19,7 @@ import {worldLand} from './target-ground.js';
 import {toLocal, toGeo} from './world-frame.js';
 
 const CELLS = 256, SPAN = 96000, SNAP = 12000, FAR = 2e4;
-const BLEND = 5000, REACH = 26000, TAME = 2200, LAP = 16;
+const BLEND = 5000, REACH = 26000, TAME = 2200, CLEAR = 4000, LAP = 16;
 const unit = v => Math.max(0, Math.min(1, v));
 const smooth = (a, b, v) => { const t = unit((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 const RAD = Math.PI / 180;
@@ -153,7 +153,7 @@ export function coastField(frame, cx, cz, mainlands = []) {
     if (lake.box[2] < a - .1 || lake.box[0] > c + .1 || lake.box[3] < b - .1 || lake.box[1] > d + .1) continue;
     waters.push(lake.points.map(([lon, lat]) => { const p = toLocal(frame, {lat, lon}); return [p.x, p.z]; }));
   }
-  const charted = distances(outlines, x0, z0, cell, n, waters), shore = charted || new Float32Array(n * n).fill(FAR), wild = new Float32Array(n * n).fill(1);
+  const charted = distances(outlines, x0, z0, cell, n, waters), shore = charted || new Float32Array(n * n).fill(FAR), wild = new Float32Array(n * n).fill(1), clear = new Float32Array(n * n).fill(1);
   const near = mainlands.filter(m => m.x + m.box[2] > x0 - REACH && m.x + m.box[0] < x0 + SPAN + REACH && m.z + m.box[3] > z0 - REACH && m.z + m.box[1] < z0 + SPAN + REACH);
   if (near.length) {
     const own = near.map(m => distances([m.carried.map(([x, z]) => [x + m.x, z + m.z])], x0, z0, cell, n) || new Float32Array(n * n).fill(FAR));
@@ -168,7 +168,7 @@ export function coastField(frame, cx, cz, mainlands = []) {
         const w = dist < 1 ? 1e9 : (BLEND / dist) ** 2 * (1 - smooth(.6 * REACH, REACH, dist));
         sum += w * own[k][o]; weight += w;
       });
-      shore[o] = sum / weight; wild[o] = smooth(0, TAME, closest);
+      shore[o] = sum / weight; wild[o] = smooth(0, TAME, closest); clear[o] = Math.min(1, closest / CLEAR);
     }
   }
   const at = (x, z) => {
@@ -178,7 +178,7 @@ export function coastField(frame, cx, cz, mainlands = []) {
     const mix = f => (1 - fv) * ((1 - fu) * f[o] + fu * f[o + 1]) + fv * ((1 - fu) * f[o + n] + fu * f[o + n + 1]);
     return {shore: mix(shore), wild: mix(wild)};
   };
-  return {shore, wild, n, cell, box: [x0, z0, SPAN, SPAN], at, land: !!charted || near.length > 0};
+  return {shore, wild, clear, n, cell, box: [x0, z0, SPAN, SPAN], at, land: !!charted || near.length > 0};
 }
 
 // Wind, swell and water colour where the aim is: each scene's own sea at the scene, the open theatre's far
@@ -244,7 +244,7 @@ export function createWorldGround() {
       charted = key;
       current = coastField(frame, cx, cz, mainlands);
       const half = THREE.DataUtils.toHalfFloat;
-      for (let o = 0; o < CELLS * CELLS; o++) { data[o * 4] = half(Math.max(-FAR, Math.min(FAR, current.shore[o]))); data[o * 4 + 1] = half(current.wild[o]); }
+      for (let o = 0; o < CELLS * CELLS; o++) { data[o * 4] = half(Math.max(-FAR, Math.min(FAR, current.shore[o]))); data[o * 4 + 1] = half(current.wild[o]); data[o * 4 + 2] = half(current.clear[o]); }
       texture.needsUpdate = true;
       field.wfFieldBox.value.fromArray(current.box);
       field.wfGeoScale.value.fromArray(frame.mapScale);

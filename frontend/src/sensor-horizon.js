@@ -161,11 +161,28 @@ vec3 rayOf(vec2 uv) { return normalize(hFwd + (uv.x * 2. - 1.) * hTan.x * hRight
 uniform sampler2D hRegion, hNoise;
 uniform vec4 hRegBox;
 uniform float hReliefTop;
+// The ground of the hand-built places standing in this view (their rectangles on the map: west, north, east, south
+// edges in metres). Inside one the place lays all the land there is, with its own coast, hills and town; the region
+// draws nothing of its own there, and what the place leaves unlaid is sea.
+uniform vec4 hClaims[4];
+bool claimed(vec2 at) {
+  for (int i = 0; i < 4; i++) if (at.x > hClaims[i].x && at.y > hClaims[i].y && at.x < hClaims[i].z && at.y < hClaims[i].w) return true;
+  return false;
+}
 // The land's height at a place of the map, read 2^lodM metres broad: the region's own, smooth at a kilometre, with the
 // ridges and valleys finer than that cut into the high ground (none below 120 m: low ground is as flat as the rule has it).
+// How clear of every standing place a point is: 0 at a place's edge, 1 four kilometres out. A place lays its ground
+// flat to its cut edges, so the region's relief rises from nothing there: a range that began at its full height
+// would stand along the edge as a cliff.
+float clearOf(vec2 at) {
+  float c = 1.;
+  for (int i = 0; i < 4; i++) if (hClaims[i].z > hClaims[i].x) c = min(c, length(max(max(hClaims[i].xy - at, at - hClaims[i].zw), 0.)) / 4000.);
+  return c;
+}
 float groundAt(vec2 at, float lodM, out vec4 reg) {
   reg = texture2D(hRegion, (at - hRegBox.xy) / hRegBox.zw);
-  float base = reg.r * reg.r * 4200.;
+  if (claimed(at)) { reg = vec4(0.); return 0.; }
+  float base = reg.r * reg.r * 4200. * smoothstep(0., 1., clearOf(at));
   if (base < 120.) return base;
   float r1 = textureLod(hNoise, at / 23000. + vec2(.37, .81), max(0., lodM - 5.5)).r, r2 = textureLod(hNoise, at.yx / 6100. + vec2(.13, .47), max(0., lodM - 3.6)).r;
   return base * (1. - smoothstep(120., 600., base) * (.4 * abs(2. * r1 - 1.) + .16 * abs(2. * r2 - 1.)));
@@ -178,6 +195,25 @@ bool shell(float b, float h, out float t0, out float t1) {
   return true;
 }
 float altAt(float b, float t) { float e = hC0 + t * (2. * b + t); return e / (2. * RE) * (1. - e / (4. * RE * RE)); }
+// The country's own pattern. The cloud tile laid over land repeats every few kilometres, and to the horizon its
+// repeats are a quilt of squares; this has no tile in it, so no patch of country is another patch. Six sizes from
+// SIZE down, each turned from the last so that no line of the pattern runs with the map's, and each let go where a
+// pixel is broader than it is (so far off it is the mean, not a shimmer). About .47, spread as the tile's is.
+float hRand(vec2 p) { vec3 q = fract(p.xyx * vec3(.1031, .1030, .0973)); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float hValue(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(hRand(i), hRand(i + vec2(1., 0.)), f.x), mix(hRand(i + vec2(0., 1.)), hRand(i + 1.), f.x), f.y);
+}
+float hPatch(vec2 m, float size, float px, int sizes) {
+  float sum = 0., amp = 1.;
+  for (int i = 0; i < 6; i++) {
+    if (i >= sizes) break;
+    float keep = 1. - smoothstep(.25, .9, px / size);
+    if (keep > 0.) sum += amp * keep * (hValue(m / size) - .5);
+    m = vec2(.8 * m.x - .6 * m.y, .6 * m.x + .8 * m.y) + vec2(1731., -977.); size *= .47; amp *= .55;
+  }
+  return .47 + sum / 1.7;
+}
 // a point of space as a place on the frame's map
 vec2 mapOf(vec3 p) { vec2 q = p.xz / length(p); float s = dot(q, q); return q * RE * (1. + s * (.16666667 + s * .075)); }
 // (the haze is in two layers: the deep one, and the sea's own boundary layer under it, which is what limits how far
@@ -810,6 +846,7 @@ uniform vec4 hSunDisc;          // the disc's radiance, and how far it is flatte
 uniform vec4 hSwell;            // the swell: the way it runs on the map, its length in metres, its slope
 uniform vec2 hCaps;             // whitecaps: the share of the sea under them, and what the foam's pattern is cut at
 uniform vec2 hSunMap, hSeaAt, hAirCell, hWind;
+uniform vec4 hLandLight;
 uniform float hRough, hExpo, hDay, hClock, hRainFall, hCountry, hSheet, hLights;
 uniform vec3 hCores[12];           // the high-rise cores nearest the look: place on the map, radius
 uniform vec4 hFieldA[4], hFieldB[4];   // airfields: place and the runway's way on the map; its half-length and how many strips
@@ -869,6 +906,7 @@ void main() {
     // (read by how broad a pixel is across the look, not along it: at a grazing look the chart would be read as one grey)
     float landLod = log2(max(s0 * hPix * ${f(LAND_CELLS)} / hFarBox.z, 1.));
     vec4 land = textureLod(hLand, (m + crook - hFarBox.xy) / hFarBox.zw, landLod);
+    if (claimed(m)) land = vec4(0.);
     // The land's height here and how its slope lies to the sun (from the height a little way toward it): the region's
     // own, the same that the look was stopped by.
     float high = 0., lie = 1.;
@@ -880,7 +918,9 @@ void main() {
       // between them to part one ridge from the next, which this has not)
       lie = clamp(1. - 3.8 * (groundAt(m + hSunMap * run, lod, r2) - high) / run / max(mu, .25), .16, 2.1);
     }
-    float n1 = textureLod(hNoise, q, lod - 4.1).r, n2 = textureLod(hNoise, q * 4.3 + .21, lod - 2.).r;
+    // (two readings of the country's pattern, broad and fine: neither has a tile in it)
+    float pxm = s0 * hPix / sqrt(muv);
+    float n1 = hPatch(m, 2250., pxm, 6), n2 = hPatch(m.yx + vec2(5300., -2900.), 523., pxm, 6);
     float shore = smoothstep(.44, .56, land.r + (n2 - .5) * .22 * smoothstep(.02, .3, land.g));
     #ifdef THERMAL
       // the sea is one warmth; the land warmer than it by day and cooler by night
@@ -943,8 +983,10 @@ void main() {
       // forest on the hills, darker; fields and clearings on the low ground, paler and patched; bare rock high up
       // (as much of the low ground paler and patched as the country here is worked; the rest scrub and forest)
       float cty = reg.b;
-      vec3 veg = mix(mix(vec3(.045, .066, .027), vec3(.072, .095, .042), n1), vec3(.115, .105, .055), smoothstep(.4, .72, n2) * (1. - smoothstep(150., 700., high)) * min(1., 1.3 * cty));
-      veg = mix(veg, vec3(.026, .046, .019), smoothstep(200., 900., high) * (.6 + .4 * n1));
+      // (the paints are the standing places' own, measured side by side at Sanya's edges: forest and scrub olive, as a
+      // place's ground is; fields as pale against it as the fields a place lays)
+      vec3 veg = mix(mix(vec3(.09, .096, .022), vec3(.144, .138, .034), n1), vec3(.28, .21, .083), smoothstep(.4, .72, n2) * (1. - smoothstep(150., 700., high)) * min(1., 1.3 * cty));
+      veg = mix(veg, vec3(.052, .067, .015), smoothstep(200., 900., high) * (.6 + .4 * n1));
       // (montane forest thins to grass and bare rock on the highest ranges)
       veg = mix(veg, vec3(.085, .09, .06), smoothstep(2300., 3000., high) * .7);
       veg = mix(veg, vec3(.14, .135, .125), smoothstep(3000., 3700., high) * (.5 + .5 * n2));
@@ -958,7 +1000,7 @@ void main() {
         float pick = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453), pick2 = fract(pick * 17.31);
         float rim = min(min(in2.x, 1. - in2.x), min(in2.y, 1. - in2.y)), fine = textureLod(hNoise, m / 41., max(0., lod - 1.)).r;
         vec3 crop = pick < .34 ? mix(vec3(.062, .098, .034), vec3(.085, .115, .04), pick2) : pick < .62 ? mix(vec3(.13, .125, .06), vec3(.16, .14, .075), pick2) : pick < .8 ? vec3(.075, .09, .07) * (.8 + .4 * pick2) : mix(vec3(.10, .085, .06), vec3(.07, .10, .04), pick2);
-        crop *= mix(vec3(1.), vec3(1.5, 1.38, 1.3), smoothstep(.7, .95, cty));
+        crop *= vec3(3.2, 2.5, 1.9) * mix(vec3(1.), vec3(1.2, 1.15, 1.1), smoothstep(.7, .95, cty));
         // (and close to, the crop itself: tufts and clods a pace across, read as broadly across the look as along it)
         crop *= 1. + .4 * (textureLod(hNoise, m / 2.7, max(0., log2(max(px, .003) / .0053))).r - .5) * (1. - smoothstep(.15, 1.2, px));
         // (rows in a crop, the way each field was ploughed)
@@ -967,20 +1009,28 @@ void main() {
         // (a field that is not worked is scrub or forest, its edge as ragged as the pattern is)
         bool wild = fract(pick * 7.77) > cty;
         // (forest has no plots: its lights and darks are the canopy's own, not a field's)
-        if (wild) crop = mix(vec3(.07, .095, .043), vec3(.034, .056, .024), smoothstep(.3, .7, .55 * n2 + .45 * n1 + .5 * (fine - .5) + .25 * (pick2 - .5) * cty)) * (.75 + .5 * fine);
-        float wood = max(smoothstep(.6, .68, textureLod(hNoise, m / 1300. + .31, max(0., lod - 3.)).r + .12 * (fine - .5) + .22 * (1. - cty)), (1. - smoothstep(.02, .05, rim + .03 * (fine - .5))) * step(.42, pick2) * (wild ? 0. : 1.));
-        crop = mix(crop, vec3(.022, .042, .017) * (.7 + .8 * fine), wood);
+        if (wild) crop = mix(vec3(.14, .138, .034), vec3(.068, .081, .019), smoothstep(.3, .7, .55 * n2 + .45 * n1 + .5 * (fine - .5) + .25 * (pick2 - .5) * cty)) * (.75 + .5 * fine);
+        float wood = max(smoothstep(.6, .68, hPatch(m + vec2(-811., 4127.), 325., pxm, 4) + .12 * (fine - .5) + .22 * (1. - cty)), (1. - smoothstep(.02, .05, rim + .03 * (fine - .5))) * step(.42, pick2) * (wild ? 0. : 1.));
+        crop = mix(crop, vec3(.05, .063, .0126) * (.7 + .8 * fine), wood);
         // a village: roofs and yards, pale and speckled; and the roads between
-        float town = smoothstep(.86, .9, textureLod(hNoise, m / 5200. + .77, max(0., lod - 5.)).r) * (1. - wood);
+        float town = smoothstep(.72, .76, hPatch(m + vec2(9173., 3371.), 1300., pxm, 3)) * (1. - wood);
         crop = mix(crop, mix(vec3(.125, .12, .112), vec3(.06, .065, .055), smoothstep(.42, .58, textureLod(hNoise, m / 23., max(0., lod - 2.)).r)), .8 * town);
-        vec2 rq = m / 2700. + .6 * vec2(n2, n1);
-        float road = min(abs(fract(rq.x) - .5), abs(fract(rq.y) - .5)) * 2700.;
-        crop = mix(crop, vec3(.15, .14, .125), (1. - smoothstep(3.5, 5. + px, road)) * .85);
+        // (tracks and lanes wander: each follows the one level line of a pattern of its own, two patterns crossed, so
+        // none is ruled, none runs beside another, and there is no grid of them to see from far off; a pixel
+        // broader than a lane does not show it)
+        float road = 1e6;
+        for (int i = 0; i < 2; i++) {
+          vec2 ra = (i == 0 ? m : m.yx) + (i == 0 ? vec2(3100., -700.) : vec2(-9400., 5200.));
+          float rv = hPatch(ra, 5200., 0., 2);
+          vec2 rg = vec2(hPatch(ra + vec2(12., 0.), 5200., 0., 2) - rv, hPatch(ra + vec2(0., 12.), 5200., 0., 2) - rv) / 12.;
+          road = min(road, abs(rv - .47) / max(length(rg), 1e-6));
+        }
+        crop = mix(crop, vec3(.3, .28, .24), (1. - smoothstep(3.5, 5. + px, road)) * .85 * (1. - smoothstep(5., 22., pxm)));
         veg = mix(veg, crop, nearby);
       }
       vec3 emit = vec3(0.);
       // ---- ponds: along the low coast of the deltas the ground is cut into fishponds, dark water between pale bunds
-      float pondy = reg.a * (1. - smoothstep(.78, .97, land.g)) * (1. - smoothstep(12., 40., high)) * (1. - smoothstep(.2, .45, reg.g));
+      float pondy = reg.a * (1. - smoothstep(.78, .97, land.g)) * (1. - smoothstep(12., 40., reg.r * reg.r * 4200.)) * (1. - smoothstep(.2, .45, reg.g));
       if (pondy > .03) {
         vec2 pq = (m + 60. * vec2(n1, n2)) / vec2(260., 150.), pc = floor(pq), pf = fract(pq);
         float ph = fract(sin(dot(pc, vec2(91.7, 263.3))) * 43758.5453), bund = min(min(pf.x, 1. - pf.x) * 260., min(pf.y, 1. - pf.y) * 150.);
@@ -1046,7 +1096,9 @@ void main() {
         veg = mix(veg, vec3(.5), on * (1. - smoothstep(.6, 1.2 + .3 * px, lane)) * step(.5, fract(along / 60.)) * (1. - smoothstep(8., 20., px)));
         if (hLights > 0.) emit += hLights * .02 * (vec3(1., .95, .8) * (1. - smoothstep(1.5, 4. + px, abs(lane - 30.))) * step(.75, fract(along / 60.)) * (1. - smoothstep(fb.x, fb.x + px, abs(along))) + vec3(1., .8, .5) * .25 * apron) * (1. - smoothstep(40., 160., pxg));
       }
-      vec3 country = veg * (sunl * m0 * lie + skyl) * .31831 + emit;
+      // (the land is lit as the world's own scenes are, which the lens opened for the dusk and the night does not brighten:
+      // by night a standing place is dark ground with its lamps on, and the country round it is as dark, not moonlit)
+      vec3 country = veg * (sunl * m0 * lie * hLandLight.a + skyl / max(hSkyE, 1e-6) * hLandLight.rgb) * .31831 + emit;
       // the shore: sand and surf where the land meets the water, the water pale and green over the shallows
       float edge = 1. - smoothstep(0., .09, abs(land.r + (n2 - .5) * .22 * smoothstep(.02, .3, land.g) - .5));
       country = mix(country, vec3(.30, .27, .21) * (sunl * m0 + skyl) * .31831, .6 * edge * (1. - smoothstep(60., 900., px)));
@@ -1167,6 +1219,8 @@ void main() {
 // ---------------------------------------------------------------------------------------------- the horizon view
 // `tile` is the cloud tile (sensor-view.js), `layers` its three sizes, `atmosphere` the ground picture's own layer:
 // its uniforms are the mask's, and it is asked to bring them up to date for the ground round the aircraft.
+// How far the lens is opened for the dusk and the night, by the sun's height.
+const exposureOf = y => 1 + 1.2 * (1 - smooth(-.03, .04, y)) + 12 * (1 - smooth(-.13, -.02, y)) + 30 * (1 - smooth(-.26, -.1, y));
 export function createHorizon(renderer, tile, layers, atmosphere) {
   const half = THREE.DataUtils.toHalfFloat;
   const farData = new Uint16Array(FAR_NODES * FAR_NODES * 4), farMap = new THREE.DataTexture(farData, FAR_NODES, FAR_NODES, THREE.RGBAFormat, THREE.HalfFloatType);
@@ -1202,7 +1256,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   starShape.setAttribute('position', new THREE.BufferAttribute(starAt, 3)); starShape.setAttribute('tone', new THREE.BufferAttribute(starTone, 4));
   let wanderKey = null;
   u.hFar = {value: farMap}; u.hLand = {value: null}; u.hNoise = {value: noise};
-  u.hRegion = {value: null}; u.hRegBox = {value: new THREE.Vector4(0, 0, 1, 1)};
+  u.hRegion = {value: null}; u.hRegBox = {value: new THREE.Vector4(0, 0, 1, 1)}; u.hClaims = {value: Array.from({length: 4}, () => new THREE.Vector4(1, 1, -1, -1))}; u.hLandLight = {value: new THREE.Vector4(.42, .58, .88, 1)};
   u.hCores = {value: Array.from({length: 12}, () => new THREE.Vector3())}; u.hFieldA = {value: Array.from({length: 4}, () => new THREE.Vector4())}; u.hFieldB = {value: Array.from({length: 4}, () => new THREE.Vector4())};
   let worksKey = '', regionNow = null;
   u.hAir = {value: air.textures[0]}; u.hAir2 = {value: air.textures[1]}; u.hScene = {value: scene.texture}; u.hMask = {value: things.texture}; u.hMark = {value: mark.texture};
@@ -1235,7 +1289,8 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   // Bring everything that does not depend on the picture's size up to date: the far field, the land, the camera,
   // the light. `near` is what atmosphere.update() returned for the ground round the aircraft (its `needs`), `wx`
   // the conditions there. Returns the camera's geometry and what the shaders were compiled for.
-  function prepare({world, frame, view, t, size, near, wx, anchor, centre, ground}) {
+  function prepare({world, frame, view, t, size, near, wx, anchor, centre, ground, claims = []}) {
+    u.hClaims.value.forEach((v, i) => { const c = claims[i]; if (c) v.set(c[0], c[1], c[2], c[3]); else v.set(1, 1, -1, -1); });
     const free = view.free, thermal = view.mode === 'IR', g = gazeOf(frame, free, size.width / size.height);
     const far = farField(world, frame, t, view.cover ?? null);
     if (far.key !== farKey) {
@@ -1325,7 +1380,11 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     u.hSeaAt.value.set(0, 0);
     { const wl = Math.hypot(wx.wind?.x ?? 1, wx.wind?.z ?? 0) || 1; u.hWind.value.set((wx.wind?.x ?? 1) / wl, (wx.wind?.z ?? 0) / wl); }
     // a camera that sets its own exposure: the day as it is, the dusk and the night brought up
-    u.hExpo.value = thermal ? 1 : 1 + 1.2 * (1 - smooth(-.03, .04, s.y)) + 12 * (1 - smooth(-.13, -.02, s.y)) + 30 * (1 - smooth(-.26, -.1, s.y));
+    u.hExpo.value = thermal ? 1 : exposureOf(s.y);
+    // (what the scenes' own lights come to on the land: sensor-view.js light() gives them a sky of .12 + 1.15 by day,
+    // and no moon; none of it opened up by the lens)
+    { const upNow = Math.max(0, Math.min(1, wx.daylight ?? 1)), k = (.12 + 1.15 * upNow) / 1.27 / u.hExpo.value;
+      u.hLandLight.value.set(.42 * k, .58 * k, .88 * k, moonlit ? 0 : 1 / u.hExpo.value); }
     // (the short look's veil is the ground picture's own, which is already as bright as it is shown: it is not brought
     // up with the night a second time, or the ground at night is a pale wash)
     u.hVeil.value.w /= u.hExpo.value;

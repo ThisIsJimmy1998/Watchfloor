@@ -28,7 +28,7 @@ import {isRadar} from './sensors.js';
 import {cloudFraction} from './weather-field.js';
 import {frameFor, frameById, toLocal, METRES_PER_DEGREE} from './world-frame.js';
 import {truthAt, trafficNear, movingPart, afloat} from './tracks.js';
-import {createWorldGround} from './world-ground.js';
+import {createWorldGround, mainlandOf} from './world-ground.js';
 import {conditions, tideAt} from './weather-visuals.js';
 import {createAtmosphere} from './sensor-atmosphere.js';
 import {createHorizon, gazeOf, touching, drop, groundRange, reachFrom, EARTH} from './sensor-horizon.js';
@@ -627,7 +627,11 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     let near = null;
     if (!isRadar(view.mode)) near = atmosphere.update({world, frame, t, view: {...view, elevation: 90, orbital: true}, aim, spot: centre, site: coverField(world, frame, centre, t, view.cover), drift: driftOf(world, frame, t), weather: wx, flashes: wx.lit, pixel: null});
     atmosphere.mesh.visible = false;
-    const prepared = horizon.prepare({world, frame, view, t, size: {width, height}, near, wx, anchor: aim, centre, ground: own ? {from: .55 * to, to} : null});
+    // The hand-built places standing in this view claim their ground: any scene that lays a piece of the mainland (a
+    // base, a town and its country) lays all the land of its rectangle, and the region draws none of its own there.
+    const claims = [];
+    for (const e of shown) { const land = mainlandOf(e.ground); if (land && claims.length < 4) claims.push([e.x + land.box[0], e.z + land.box[1], e.x + land.box[2], e.z + land.box[3]]); }
+    const prepared = horizon.prepare({world, frame, view, t, size: {width, height}, near, wx, anchor: aim, centre, ground: own ? {from: .55 * to, to} : null, claims});
     returns(view, [], 1);
     renderer.toneMappingExposure = thermal ? .8 : 1.08;
     renderer.setPixelRatio(1); renderer.setSize(rw, rh, false);
