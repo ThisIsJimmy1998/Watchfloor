@@ -267,7 +267,7 @@ test('course and speed are graded against the true track: from the picture, or f
   const game = start(live), pir = game.sim.pirs.find(p => p.id === mover.id), t = 7200, now = T.trackState(pir.track, t);
   const sharp = {level: 'classify', deceived: false}, coarse = {level: 'detect', deceived: false};
   const course = T.courseAnswers(now.course, now.kn)[0], speed = T.speedAnswers(now.kn)[0];
-  const eo = expose(game, pir, t), radar = expose(game, pir, t, {mode: 'SAR', gsd: .4});
+  const eo = expose(game, pir, t), radar = expose(game, pir, t, {mode: 'SAR', gsd: .4, asset: live.satellites.find(x => x.sensor === 'SAR').id});
   const own = TARGETS.COMBATANTS.observables.map(o => ({id: o.id, answer: o.options[o.truth[pir.variant]]}));
   const sheet = (c, s) => ({answers: [...own, {id: 'course', answer: c}, {id: 'speed', answer: s}], t: t + 60});
   // an optical image that identifies shows both

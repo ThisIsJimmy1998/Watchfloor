@@ -296,3 +296,16 @@
 .wf-camera canvas.is-marking {cursor:crosshair}
 .wf-camera .cam-tools [data-action=fix][aria-pressed=true] {background:#ffe27a; color:#17130a}
 .wf-camera .cam-tools [data-action=fix][hidden] {display:none}
+
+/* The sensors a collector carries, where it carries more than one: the one in use is lit, one that cannot be used here is struck through. */
+.wf-camera .cam-modes {display:flex; gap:0; pointer-events:auto}
+.wf-camera .cam-bar .cam-modes button {border-radius:0; padding:0 12px; gap:7px; margin-left:-1px}
+.wf-camera .cam-bar .cam-modes button:first-child {border-radius:8px 0 0 8px; margin-left:0}
+.wf-camera .cam-bar .cam-modes button:last-child {border-radius:0 8px 8px 0}
+.wf-camera .cam-modes button b {font:600 12px/1 var(--mono); letter-spacing:.6px; color:var(--accent)}
+.wf-camera .cam-modes button span {font-size:13px; opacity:.86}
+.wf-camera .cam-bar .cam-modes button[aria-pressed=true] {background:#d9fbff; color:#06202a}
+.wf-camera .cam-modes button[aria-pressed=true] b {color:#06202a}
+.wf-camera .cam-modes button.is-off {opacity:.5}
+.wf-camera .cam-modes button.is-off span {text-decoration:line-through}
+@media (max-width: 900px) { .wf-camera .cam-modes button span {display:none} }

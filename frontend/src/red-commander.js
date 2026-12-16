@@ -18,6 +18,13 @@ const DAZZLE_STAGE = {shape: 1, blind: 1.6, deny: 1};
 const ESCALATION = .8;
 // Below this chance of a clear line of sight, cloud is hiding the target from an optical pass.
 const HIDDEN = .25;
+// What a measure against a camera is still worth when the collector also carries an imaging radar. Nets and a
+// laser deal with the camera and leave the radar, which can still say that something is there and roughly what
+// by its size and layout, but cannot classify it or support a target: most of the worth is kept, not all.
+const RADAR_ALSO = .75;
+// What a collector carries, as the observation states it. The trainer's snapshots name one `sensor`.
+const camera = o => o.camera ?? (o.sensor || 'EO') === 'EO';
+const radar = o => o.radar ?? (o.sensor || 'EO') !== 'EO';
 // One satellite and one reporting channel a period: he wants the picture late and thin, not a
 // headquarters gone silent, which would be read as the opening of something larger.
 const LIMIT = {SAT_INTERRUPTION: 1, COMMS_DISRUPTION: 1};
@@ -73,7 +80,7 @@ export function estimate(doctrine, snap) {
     ` (${worst.sensor === 'EO' ? `optical, about ${worst.gsd} m, ${Math.round(worst.clear * 100)}% chance of a clear line of sight` : `radar, about ${worst.gsd} m, unaffected by cloud`}).`);
   const late = sorted(new Set(passes.filter(o => o.useful != null && o.useful < .6).map(o => o.asset)));
   if (late.length) lines.push(`${late.join(', ')} pass${late.length > 1 ? '' : 'es'} too late for the imagery to be read and reported before the movements complete.`);
-  const covered = passes.filter(o => (o.sensor || 'EO') === 'EO' && o.clear != null && o.clear < HIDDEN && main.includes(o.sector));
+  const covered = passes.filter(o => camera(o) && !radar(o) && o.clear != null && o.clear < HIDDEN && main.includes(o.sector));
   if (covered.length) lines.push(`Cloud covers the main effort from ${[...new Set(covered.map(o => o.asset))].sort().join(', ')}; no measure is needed against those passes.`);
   const silent = sorted(new Set(of('link_silent').map(o => o.name || o.channel)));
   if (silent.length) lines.push(`His ${silent.join(' and ')} ${silent.length > 1 ? 'are' : 'is'} already silent this period. The other link is left up: ` +
@@ -116,18 +123,21 @@ export function candidates(doctrine, snap) {
   }
   for (const o of obs) {
     if (o.kind === 'public_pass') {
-      const s = o.sector, eo = (o.sensor || 'EO') === 'EO', nat = o.national ? 1.15 : 1;
+      // what the collector carries decides what will work against it: nets and a laser against a camera, a
+      // delayed downlink against a radar; one that carried both would keep its radar whatever is done to its camera
+      const s = o.sector, eo = camera(o), sar = radar(o), also = eo && sar ? RADAR_ALSO : 1, nat = o.national ? 1.15 : 1;
       // A pass is worth acting against in proportion to the threat it poses: how sharp the sensor is
       // at that geometry, whether cloud already hides the target, how often the satellite returns
       // this period, and whether the adversary's aircraft have shown interest in the sector.
       const threat = o.threat ?? 1, again = 1 + .08 * Math.min(3, (o.passes || 1) - 1), watched = 1 + .1 * Math.min(2, det[s] || 0);
       const w = wt(s) * watched, clear = o.clear ?? 1;
       // cloud that already hides the target does the work: no measure is spent on that pass
-      if (eo && clear < HIDDEN) continue;
-      if (eo && own[s]) add('DECEPTION', s, (act[s] || own[s]).obs_id, .95 * w * (.55 + .45 * Math.min(1, threat)),
+      if (eo && !sar && clear < HIDDEN) continue;
+      if (eo && own[s] && clear >= HIDDEN) add('DECEPTION', s, (act[s] || own[s]).obs_id, .95 * w * (.55 + .45 * Math.min(1, threat)) * also,
         `an optical satellite (${o.asset}) passes over sector ${s} at ${o.time || 'a known time'}` +
-        (o.clear != null ? ` with a ${Math.round(clear * 100)}% chance of a clear line of sight` : '') + '; cover the activity there');
-      if (!eo) add('DOWNLINK_DEGRADATION', o.asset, o.obs_id, .8 * w * nat * Math.min(1.1, threat) * again,
+        (o.clear != null ? ` with a ${Math.round(clear * 100)}% chance of a clear line of sight` : '') + '; cover the activity there' +
+        (sar ? ', though its radar will still see through the cover' : ''));
+      if (sar) add('DOWNLINK_DEGRADATION', o.asset, o.obs_id, .8 * w * nat * Math.min(1.1, threat) * again,
         `radar sees through camouflage, so delay what ${o.asset} collects over sector ${s}`);
       // Interrupting a satellite takes a site with the geometry to do it. Where the snapshot carries
       // no geometry (the trainer's form of it), any pass may be acted against.
@@ -135,9 +145,10 @@ export function candidates(doctrine, snap) {
       // ordered makes the next a larger step.
       const site = o.counter, can = o.threat == null || !!site;
       const sure = site ? .7 + .3 * Math.min(1, site.share ?? 1) : 1, step = ESCALATION ** spent;
-      if (can && eo) add('SAT_INTERRUPTION', o.asset, o.obs_id, .9 * w * nat * threat * again * sure * step * (DAZZLE_STAGE[st.key] ?? 1),
+      if (can && eo && clear >= HIDDEN) add('SAT_INTERRUPTION', o.asset, o.obs_id, .9 * w * nat * threat * again * sure * step * (DAZZLE_STAGE[st.key] ?? 1) * also,
         `${o.asset} has a sharp optical pass over sector ${s} at ${o.time || 'a known time'}` +
-        (o.clear != null ? ` with a ${Math.round(clear * 100)}% chance of a clear line of sight` : '') + (site ? `, inside the reach of the ${site.name}` : '') + '; dazzle it');
+        (o.clear != null ? ` with a ${Math.round(clear * 100)}% chance of a clear line of sight` : '') + (site ? `, inside the reach of the ${site.name}` : '') + '; dazzle it' +
+        (sar ? ', which leaves it its radar' : ''));
       else if (can) add('SAT_INTERRUPTION', o.asset, o.obs_id, .85 * w * nat * threat * again * sure * step,
         `${o.asset} is a key sensor node over sector ${s}` + (site ? `, within reach of the ${site.name}` : '') + '; take it out of the system');
     } else if (o.kind === 'aircraft_detection') {
@@ -145,8 +156,12 @@ export function candidates(doctrine, snap) {
       add('AIRBORNE_DENIAL', s, o.obs_id, .9 * w, `ISR aircraft have worked sector ${s}; close the airspace over it`);
       add('FIGHTER_CAP', s, o.obs_id, .75 * w, `his aircraft return to sector ${s}; have a patrol waiting next period`);
       if (own[s] && (det[s] || 0) >= 2) add('SAM_REDEPLOY', s, o.obs_id, .95 * w, `repeated ISR flights over sector ${s}; bring a second battery forward`);
-      // his aircraft carry cameras too, and camouflage defeats a camera whatever carries it
-      if (own[s] && act[s]) add('DECEPTION', s, act[s].obs_id, .7 * w, `his aircraft have been photographing sector ${s}; cover the activity there`);
+      // Camouflage defeats a camera whatever carries it. An aircraft that carries only a radar is not photographing
+      // anything, and nets do nothing against it; one that carries both loses its camera's reading and keeps what
+      // a radar can tell. (An observation that does not say what the aircraft carries is read as a camera.)
+      const lens = o.camera ?? true, both = lens && !!o.radar;
+      if (own[s] && act[s] && lens) add('DECEPTION', s, act[s].obs_id, .7 * w * (both ? RADAR_ALSO : 1),
+        `his aircraft have been photographing sector ${s}; cover the activity there` + (both ? ', though the radar they also carry will see through the cover' : ''));
     } else if (o.kind === 'own_activity') {
       const s = o.sector;
       if (!own[s]) {

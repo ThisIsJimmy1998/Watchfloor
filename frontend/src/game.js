@@ -5,7 +5,8 @@
 // player never changes an earlier outcome.
 import {km, bearing, destination, toward, roll, dtg, pct, lookAngles} from './geo.js';
 import {engagement, explainEngagement, ingressRisk, hourlyRisk, dazzle, jam, pctChange, explainDazzle, explainJam, readinessOf, MASK_MIN_EL} from './threat.js';
-import {passesFor, isSatellite, isAircraft, satelliteLook, aircraftLook, tierOf, niirs, supportOf, isRadar} from './sensors.js';
+import {passesFor, isSatellite, isAircraft, satelliteLook, aircraftLook, tierOf, niirs, supportOf, isRadar, carries, carriesCamera, carriesRadar, sensorsOf,
+  sensorFor, modeOptions, MODE_TEXT} from './sensors.js';
 import {decide, estimate} from './red-commander.js';
 import {cloudFraction, cflos, severe, metocBrief} from './weather-field.js';
 import {positionAt} from './timeline.js';
@@ -170,7 +171,7 @@ export function simulate(world, log = {}) {
         const counter = share >= COUNTER_MIN ? {site: site.id, name: site.name, p: site.p, share: Math.round(share * 100) / 100} : null;
         if (!best || threat > best.threat + 1e-9) best = {x, look, clear, threat, counter, useful};
       }
-      if (best) passes.push({asset: sat.id, asset_type: sat.type, sector: s.id, time: dtg(best.x.start), sensor: sat.sensor,
+      if (best) passes.push({asset: sat.id, asset_type: sat.type, sector: s.id, time: dtg(best.x.start), sensor: sat.sensor, camera: carriesCamera(sat), radar: carriesRadar(sat),
         national: !!sat.national, start: best.x.start, end: best.x.end, elevation: Math.round(best.look.elevation), gsd: Math.round(best.look.gsd * 100) / 100,
         clear: Math.round(best.clear * 100) / 100, threat: Math.round(best.threat * 1000) / 1000, useful: Math.round(best.useful * 100) / 100,
         passes: count, counter: best.counter,
@@ -178,7 +179,7 @@ export function simulate(world, log = {}) {
     }
     for (const row of passes.sort((a, b) => a.start - b.start || (a.asset < b.asset ? -1 : 1))) add('public_pass', row);
     for (const d of sim.detections) if (d.period < p && world.sectors[d.sector].defended)
-      add('aircraft_detection', {asset_type: d.type, sector: d.sector, turn_detected: d.period + 1});
+      add('aircraft_detection', {asset_type: d.type, sector: d.sector, turn_detected: d.period + 1, camera: d.camera, radar: d.radar});
     add('known_infrastructure', {channel: 'PRIMARY'});
     for (const ch of [...new Set(reports.filter(r => r.t < t && r.channel && r.action !== 'WITHHOLD').map(r => r.channel))].sort())
       add('comms_observed', {channel: ch});
@@ -422,7 +423,8 @@ export function simulate(world, log = {}) {
     const key = ac.pir.sector + ':' + period;
     if (ac.detected.has(key)) return;
     ac.detected.add(key);
-    sim.detections.push({sector: ac.pir.sector, period, asset: ac.asset.id, type: ac.asset.roster.type});
+    // (he knows the type he has detected, and what that type is published as carrying)
+    sim.detections.push({sector: ac.pir.sector, period, asset: ac.asset.id, type: ac.asset.roster.type, camera: carriesCamera(ac.asset), radar: carriesRadar(ac.asset)});
   }
 
   for (let t = 0; t <= duration; t += STEP) {
@@ -576,14 +578,16 @@ export function siteState(world, sim, site, t) {
   return {kind: 'sam', readiness, erected, flights, warned: watched, forewarned, tracking: track, text, alert: flights > 0 || !!track};
 }
 
-// Everything about one collector's look at one requirement's target at time t.
-export function lookAt(world, sim, asset, pir, t) {
+// Everything about one collector's look at one requirement's target at time t, through the sensor the operator
+// has chosen (`mode`) or, with none chosen, the one the collector opens on. Cloud, darkness, dazzle, jamming and
+// camouflage are each the rule of the sensor the look is through.
+export function lookAt(world, sim, asset, pir, t, mode = null) {
   const fx = sim.periods[periodOf(world, t)], hours = t / 3600;
   let look, extra = {};
   if (isSatellite(asset)) {
     const status = satelliteStatus(world, sim, asset, t);
     if (status.down) return {ok: false, reason: status.code, detail: status.why, until: status.until};
-    look = satelliteLook(world, asset, pir, t);
+    look = satelliteLook(world, asset, pir, t, mode);
     if (!look.ok) return look;
     const pass = passesFor(world, asset, pir).find(p => t >= p.start && t <= p.end);
     const effects = pass ? passEffects(world, sim, asset, pir, pass) : {};
@@ -596,7 +600,7 @@ export function lookAt(world, sim, asset, pir, t) {
     if (!at.airborne) return {ok: false, reason: 'ground'};
     if (at.damaged) return {ok: false, reason: 'damaged', detail: 'Sensor turret lost to battle damage'};
     if (severe(world.weather, at.lat, at.lon, hours)) return {ok: false, reason: 'weather', detail: 'Severe convection: the aircraft cannot hold a stable orbit here'};
-    look = aircraftLook(world, asset, at, at.profile, {...pir, isar_target: pir.isar_identifies}, t);
+    look = aircraftLook(world, asset, at, at.profile, {...pir, isar_target: pir.isar_identifies}, t, mode);
     if (!look.ok) return look;
     extra = {dazzle: 0, jam: 0, latency: 0, phase: at.phase};
   }
@@ -607,11 +611,12 @@ export function lookAt(world, sim, asset, pir, t) {
     ccd: !radar && fx.ccd.has(pir.sector) && pir.deceivable};
 }
 
-// The targets a collector can look at now: every issued, unexpired requirement in its reach.
-export function targetsFor(world, sim, asset, t) {
+// The targets a collector can look at now: every issued, unexpired requirement in its reach, through the sensor
+// chosen or the one it opens on.
+export function targetsFor(world, sim, asset, t, mode = null) {
   const out = [];
   for (const pir of pirsAt(sim, t)) {
-    const look = lookAt(world, sim, asset, pir, t);
+    const look = lookAt(world, sim, asset, pir, t, mode);
     if (look.ok) out.push({pir, look});
   }
   return out;
@@ -647,7 +652,10 @@ export function taskingOptions(world, sim, asset, pir, t) {
     const etaPeriod = periodOf(world, Math.min(eta, world.duration - 1));
     const risk = stationRisk(world, sim, asset, pir, station, period, name);
     const onStation = name === 'close' ? destination(station.centre, 0, station.radius) : station.centre;
-    const look = aircraftLook(world, asset, {...onStation, alt: asset.cruise_alt_km}, name, {...aimed, isar_target: pir.isar_identifies}, Math.min(eta, world.duration));
+    const from = {...onStation, alt: asset.cruise_alt_km}, seen = {...aimed, isar_target: pir.isar_identifies}, when = Math.min(eta, world.duration);
+    const look = aircraftLook(world, asset, from, name, seen, when);
+    // the other sensors the aircraft carries, as each would serve from this orbit: the operator chooses among them on station
+    const others = sensorsOf(asset).filter(x => x.mode !== look.mode).map(x => ({mode: x.mode, label: x.label || MODE_TEXT[x.mode], look: aircraftLook(world, asset, from, name, seen, when, x.mode)}));
     // an aircraft with a fuel limit: when it must leave this orbit, counted from its launch (now, if it is on the ground)
     const leave = fuelLimit(asset, at.airborne ? at.launchedAt : t, station.centre);
     const fuel = leave == null ? null : {leave, seconds: Math.max(0, leave - eta), hours: asset.endurance_hours};
@@ -668,8 +676,11 @@ export function taskingOptions(world, sim, asset, pir, t) {
     }
     // against a subject under way: how far out the estimate could be when the aircraft arrives, on what is
     // known now, beside how far from its cue this sensor can be made to search
-    const search = pir.aim ? {reachKm: searchReachKm(asset, name), radiusKm: pir.aim(Math.min(eta, world.duration), t).radiusKm} : null;
-    return {profile: name, label: profile.label, station, distanceKm: distance, eta, late: eta >= pir.deadline, risk, look, blocked, fuel, search,
+    // (the reach is that of the sensor the orbit opens on; `widestKm` that of the widest-searching sensor usable from it)
+    const wide = pir.aim ? [look.ok ? {mode: look.mode, km: searchReachKm(asset, name, look.mode)} : null, ...others.filter(x => x.look.ok && !x.look.dark).map(x => ({mode: x.mode, km: searchReachKm(asset, name, x.mode)}))]
+      .filter(Boolean).sort((a, b) => b.km - a.km)[0] : null;
+    const search = pir.aim ? {reachKm: searchReachKm(asset, name), radiusKm: pir.aim(Math.min(eta, world.duration), t).radiusKm, widestKm: wide?.km ?? searchReachKm(asset, name), widestMode: wide?.mode ?? null} : null;
+    return {profile: name, label: profile.label, station, distanceKm: distance, eta, late: eta >= pir.deadline, risk, look, others, blocked, fuel, search,
       denied: sim.periods[etaPeriod]?.denied.has(pir.sector) && etaPeriod === period, cloud,
       severe: severe(world.weather, onStation.lat, onStation.lon, eta / 3600)};
   });
@@ -709,7 +720,12 @@ export function openGame(world, storage = globalThis.localStorage) {
       this.log.escalations.push({pir, t}); this.save();
       return {ok: true};
     },
-    addShot(shot) { this.log.shots.push(shot); this.save(false); return shot; },
+    // An exposure is taken through a sensor the collector carries, and through no other.
+    addShot(shot) {
+      const collector = [...this.world.assets, ...this.world.satellites].find(a => a.id === shot.asset);
+      if (!collector || !carries(collector, shot.mode)) throw new Error(`${shot.asset} carries no ${MODE_TEXT[shot.mode] || shot.mode} sensor`);
+      this.log.shots.push(shot); this.save(false); return shot;
+    },
     updateShot(id, patch) { const s = this.log.shots.find(x => x.id === id); if (s) { Object.assign(s, patch); this.save(false); } return s; },
     fileReport(report) { this.log.reports.push(report); this.save(); return report; },
     // A fix: the analyst marks, on one delivered exposure of a requirement whose subject is under way, where

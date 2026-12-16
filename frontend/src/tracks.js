@@ -217,19 +217,25 @@ export const SEARCH = {
   maritimeRadar: {field: 200, steer: 150},      // AN/ZPY-3, stand-off
   standoffRadar: {field: 100, steer: 100},      // MP-RTIP, stand-off
   radar: {field: 60, steer: 60},                // an imaging radar on a close orbit
+  tacticalRadar: {field: 30, steer: 30},        // AN/APY-8 Lynx: a strip some kilometres wide, laid where the operator asks, inside 80 km
 };
-// Which of those a collector's sensor is, on the profile it is flying (given by name or as the profile itself).
-export function searchKind(asset, profile) {
+// Which of those a collector's sensor is: on the profile it is flying (given by name or as the profile itself),
+// through the sensor in use (`mode`), or with none named the one the profile opens on. The exercise names the
+// row for each sensor an aircraft carries; one compiled before it did is read by the profile, as it was.
+export function searchKind(asset, profile, mode = null) {
   if (asset.kind === 'satellite') return asset.sensor === 'EO' ? 'satellite' : 'radarSatellite';
-  const p = typeof profile === 'string' ? asset.profiles?.[profile] : profile;
-  if (p?.mode === 'ISAR') return 'maritimeRadar';
-  if (p?.mode === 'SAR') return p.orbit_km ? 'radar' : 'standoffRadar';
+  const p = typeof profile === 'string' ? asset.profiles?.[profile] : profile, m = mode || p?.mode;
+  if (m === 'EO' || m === 'IR') return 'turret';
+  const named = asset.sensors?.find(x => x.mode === m)?.search;
+  if (named && SEARCH[named]) return named;
+  if (m === 'ISAR') return 'maritimeRadar';
+  if (m === 'SAR') return p?.orbit_km ? 'radar' : 'standoffRadar';
   return 'turret';
 }
 // The radius about the cue inside which a competent operator finds a subject on one look: the steering
 // limit and a quarter of the widest field beyond it (the frame is as tall as it is wide only at its centre).
-export function searchReachKm(asset, profileName) {
-  const s = SEARCH[searchKind(asset, profileName)];
+export function searchReachKm(asset, profileName, mode = null) {
+  const s = SEARCH[searchKind(asset, profileName, mode)];
   return s.steer + s.field / 4;
 }
 
