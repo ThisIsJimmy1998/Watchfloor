@@ -366,7 +366,7 @@ export function simulate(world, log = {}) {
       at(from, now => {
         const change = riskText(m.target, system, now);
         effect('system', m.target, from, until, {system});
-        say(now, 'threat', kit.title, `${kit.name} at ${sector.name} until about ${dtg(until)}. Close-orbit engagement risk ${change.risk_change}.\n` + capital(fill(kit.text, {sector: sector.name, until: dtg(until), ...change})), {severity: 'major', sector: m.target, end: until});
+        say(now, 'threat', kit.title, `${kit.name} at ${sector.name} until about ${dtg(until)}. Engagement risk: close orbit ${change.risk_change}; stand-off ${change.standoff_change}.\n` + capital(fill(kit.text, {sector: sector.name, until: dtg(until), ...change})), {severity: 'major', sector: m.target, end: until});
       });
     }
     redHistory.push(past);

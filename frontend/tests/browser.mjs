@@ -719,7 +719,7 @@ try {
   await expect(page.locator('.wf-alert small')).toContainText('CLOCK HELD');
   await expect(page.locator('.wf-alert-from')).toHaveText(new RegExp('^(' + world.briefing.speakers.map(c => c.name.replace(/\./g, '\\.')).join('|') + ') · '));
   await expect(page.locator('.wf-alert p .tx-whole')).not.toBeEmpty();
-  await expect(page.locator('.wf-alert p')).toHaveAttribute('data-typing', 'false');   // short, and typed quickly: it has all arrived
+  await expect(page.locator('.wf-alert p').first()).toHaveAttribute('data-typing', 'false');   // short, and typed quickly: it has all arrived (the second, if any, is the closed Details)
   // and a second run from there stops again, later, having passed nothing by
   const cues = await page.evaluate(({a, b}) => window.CA.test.game().sim.events.filter(e => e.t > a && e.t < b && ['pir_issued', 'white_event', 'locating'].includes(e.kind)).length, {a: kept.high, b: stopped.t});
   expect(cues).toBe(0);
