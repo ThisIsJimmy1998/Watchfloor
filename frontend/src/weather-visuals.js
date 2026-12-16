@@ -29,6 +29,36 @@ export function densityFor(cover) {
 export const rainOf = d => smooth(.62, .88, d);
 export const convectionOf = (wx, d) => smooth(.72, wx.severe ?? .86, d);
 
+// How high the cloud top stands at a point, 0 (a low deck) to 1 (the canopy of the deepest convection), for the
+// look of the sky from above: showers stand over the deck, deep convection over the showers, a cyclone's central
+// overcast over everything with its tallest tops round the eye wall; a front's cloud lies in ropes along its
+// line and a cluster domes toward its middle. `d` is the density there. It follows the field: it is not a rule.
+const KM_PER_DEG = 111.2;
+export function topOf(wx, lat, lon, hours, d = density(wx, lat, lon, hours), systems = wx.systems) {
+  let h = .08 + .16 * smooth(.12, .62, d) + .3 * rainOf(d) + .2 * convectionOf(wx, d);
+  const cos = Math.cos(lat * Math.PI / 180);
+  for (const m of systems || []) {
+    const x = (hours - m.t0) / (m.t1 - m.t0), k = m.kind === 'typhoon' ? 1 : x <= 0 || x >= 1 ? 0 : Math.min(1, x / .3, (1 - x) / .3);
+    if (k <= 0) continue;
+    const dx = (lon - (m.lon0 + m.dlon * hours)) * KM_PER_DEG * cos, dy = (lat - (m.lat0 + m.dlat * hours)) * KM_PER_DEG, r = Math.hypot(dx, dy);
+    if (m.kind === 'typhoon') {
+      if (r > 2.2 * m.r_km) continue;
+      const canopy = Math.exp(-((r / (.42 * m.r_km)) ** 2)) * (1 - Math.exp(-((r / 26) ** 2))), wall = Math.exp(-(((r - 46) / 18) ** 2));
+      h += .14 * canopy * smooth(.5, .9, d) + .1 * wall * smooth(.5, .9, d);
+    } else if (m.kind === 'front') {
+      const c = Math.cos(m.rot), sn = Math.sin(m.rot), along = dx * c + dy * sn, across = -dx * sn + dy * c + (m.bend || 0) * along * along / m.len_km;
+      if (Math.abs(across) > 3 * m.wid_km || Math.abs(along) > 1.3 * m.len_km) continue;
+      h += .07 * k * Math.cos(2 * Math.PI * across / 34) * Math.exp(-((across / (1.4 * m.wid_km)) ** 2)) * smooth(.2, .6, d);
+    } else if (r < 2 * m.r_km) h += .1 * k * Math.exp(-((r / (.55 * m.r_km)) ** 2)) * smooth(.4, .8, d);
+  }
+  return unit(h);
+}
+// The cyclone of the exercise at a time, if it has one: where its eye is, how large it is, and how far its arms have turned.
+export function cycloneAt(wx, hours) {
+  const m = (wx.systems || []).find(s => s.kind === 'typhoon');
+  return m ? {lat: m.lat0 + m.dlat * hours, lon: m.lon0 + m.dlon * hours, km: m.r_km, turned: m.spin * hours + m.phase} : null;
+}
+
 // East and south in scene metres per second. Keep the unmodulated flow for advection:
 // multiplying time by a changing gust speed would make the deck jump when seeking.
 export function steeringWind(weather, lat) {
