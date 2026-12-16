@@ -226,6 +226,9 @@ export function createWorldGround() {
   const field = {wfField: {value: texture}, wfFieldBox: {value: new THREE.Vector4(-SPAN / 2, -SPAN / 2, SPAN, SPAN)}, wfGeoScale: {value: new THREE.Vector2(1, 1)},
     wfCoastShift: {value: COAST_CELLS.map(() => new THREE.Vector2())}};
   const sea = worldSea(field), land = worldLand(field);
+  // (cut fine enough to follow the Earth's curve in a free look, where every vertex falls by its own distance from
+  // the point looked at: a sheet of two triangles a hundred kilometres across would sink whole by its corners' fall)
+  { const fine = new THREE.PlaneGeometry(1, 1, 96, 96).rotateX(-Math.PI / 2); sea.mesh.geometry.dispose(); land.mesh.geometry.dispose(); sea.mesh.geometry = fine; land.mesh.geometry = fine; }
   land.mesh.position.y = 3.02;                     // a hair over a scene's own ground, which it laps at the cut edges
   land.mesh.renderOrder = -1; sea.mesh.renderOrder = -2;
   let charted = '', current = null, motionKey = '', motion = null;

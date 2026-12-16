@@ -110,11 +110,12 @@ test('the place costs nothing in a picture that cannot see it, and stands in eve
   assert.deepEqual(withCountries(world, {at: {lat: 9.5, lon: 112.9}, orbital: true, mode: 'EO', extent: 5000, scenes: []}).scenes, []);
 });
 
-test('the place holds itself on the frame in a free look, and the scenes at Yulin with it', () => {
+test('the place leaves its height to the picture (a free look curves the world per vertex), and its lamps follow the dusk', () => {
   const scn = country('SORTIE+SUBS'), parent = new THREE.Group(), sortie = new THREE.Group(); sortie.name = 'SORTIE';
   parent.add(sortie, scn.group); sortie.position.y = -14; scn.group.position.y = -9;
   scn.animate(0);
-  assert.equal(scn.group.position.y, 0); assert.equal(sortie.position.y, 0);
+  // (earth-curve.js lowers every vertex by its own distance from the point looked at: nothing here holds or moves a scene)
+  assert.equal(scn.group.position.y, -9); assert.equal(sortie.position.y, -14);
   // lamps come on with the dusk at the place
   const lamps = scn.group.getObjectByName('country lights');
   const at = h => { const t = ((((h - countryPlaces(world)[0].lon / 15) % 24) + 24) % 24) * 3600; scn.animate(t); return lamps.material.uniforms.uNight.value; };

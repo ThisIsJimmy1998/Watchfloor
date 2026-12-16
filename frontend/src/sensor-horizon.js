@@ -28,6 +28,7 @@ import {toLocal, toGeo} from './world-frame.js';
 import {worldDensity} from './wide-weather.js';
 import {densityFor, topOf, rainOf, moonLocal} from './weather-visuals.js';
 import {landRings, lakeRings, countryAt} from './region.js';
+import {CURVE} from './earth-curve.js';
 import {regionTexture, nearbyWorks, townNear, reliefInSight, REGION_HALF} from './region-maps.js';
 import {stars as starCatalogue, planets, skyTurn, milkyWay, GALACTIC, faintest, tintOf} from './star-catalogue.js';
 
@@ -1179,7 +1180,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   const mark = new THREE.WebGLRenderTarget(8, 8, {depthBuffer: false, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter});
   // What in the world's frame is a thing standing in it, and how far off it stands (red: a thing; green: its distance,
   // on a scale of doublings out to a thousand kilometres), for the glass to veil it by its own distance.
-  const white = new THREE.ShaderMaterial({
+  const white = new THREE.ShaderMaterial({uniforms: {wfCurve: {value: CURVE}},
     vertexShader: '#include <common>\nvarying float vFar;\nvoid main() {\n#include <begin_vertex>\n#include <project_vertex>\nvFar = length(mvPosition.xyz); }',
     fragmentShader: 'varying float vFar;\nvoid main() { gl_FragColor = vec4(1., clamp(log2(max(vFar, 1.)) / 20., 0., 1.), 0., 1.); }', toneMapped: false});
   const u = {...atmosphere.uniforms};

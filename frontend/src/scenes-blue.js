@@ -11,6 +11,7 @@
 // placed to be plausible: no building, taxiway or stand is surveyed.
 //
 // x is east, z is south, in metres from the base's point; the sea is y = 0.
+import {CURVE} from './earth-curve.js';
 import * as THREE from 'three';
 import {C, look, kit, kitMesh, tone} from './target-core.js';
 import {sea, land, rect, dress, shallows, rounded, random, finishGround} from './target-ground.js';
@@ -31,7 +32,8 @@ const link = (u, v0, v1, half = 11.5, flare = 16) => { const a = Math.min(v0, v1
 // ---- Airfield lighting: every lamp of a field is one point of one cloud, bright at night and faint by day.
 // A radar does not see a lamp; an infrared camera sees a small warm source.
 const lampVertex = `attribute vec3 color; attribute float size; uniform float uNight; varying vec3 vColor; varying float vSize;
-void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv; float px = size * projectionMatrix[1][1] * 520. / max(1., -mv.z);
+uniform vec3 wfCurve; vec4 wfCurved(vec4 w){ vec2 o = w.xz - wfCurve.xy; w.y -= wfCurve.z * dot(o, o); return w; }
+void main(){ vec4 mv = viewMatrix * wfCurved(modelMatrix * vec4(position, 1.)); gl_Position = projectionMatrix * mv; float px = size * projectionMatrix[1][1] * 520. / max(1., -mv.z);
   vColor = color; vSize = px; gl_PointSize = clamp(px, 2.2, 26.); }`;
 const lampFragment = `uniform float uNight; uniform float wfSensor; varying vec3 vColor; varying float vSize;
 void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = 1. - smoothstep(.35, 1., d);
@@ -40,7 +42,7 @@ void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = 1. - smoothste
   if (wfSensor > .5 && wfSensor < 1.5) discard;
   vec3 c = wfSensor > 1.5 ? vec3(.85) : vColor; float k = wfSensor > 1.5 ? .3 : mix(.1, 1., uNight);
   gl_FragColor = vec4(c, a * k * far); }`;
-const poolVertex = 'attribute vec2 spread; varying vec2 vSpread; void main(){ vSpread = spread; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }';
+const poolVertex = 'uniform vec3 wfCurve; vec4 wfCurved(vec4 w){ vec2 o = w.xz - wfCurve.xy; w.y -= wfCurve.z * dot(o, o); return w; } attribute vec2 spread; varying vec2 vSpread; void main(){ vSpread = spread; gl_Position = projectionMatrix * viewMatrix * wfCurved(modelMatrix * vec4(position, 1.)); }';
 const poolFragment = `uniform float uNight; uniform float wfSensor; varying vec2 vSpread;
 void main(){ if (wfSensor > .5) discard; float d = length(vSpread); float a = (1. - smoothstep(.1, 1., d)); gl_FragColor = vec4(vec3(1., .86, .62) * a * .34 * uNight, 1.); }`;
 const LAMP = {white: [1, .96, .86], blue: [.25, .45, 1], green: [.2, 1, .45], red: [1, .16, .12], amber: [1, .7, .25], flood: [1, .9, .72]};
@@ -74,13 +76,13 @@ function lightMeshes(lights, F, turn, y) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(at, 3)); g.setAttribute('color', new THREE.BufferAttribute(color, 3)); g.setAttribute('size', new THREE.BufferAttribute(size, 1));
   const night = {value: 0}, uniforms = {uNight: night, wfSensor: look.sensor};
-  const points = new THREE.Points(g, new THREE.ShaderMaterial({uniforms, vertexShader: lampVertex, fragmentShader: lampFragment, transparent: true, depthWrite: false}));
+  const points = new THREE.Points(g, new THREE.ShaderMaterial({uniforms: {...uniforms, wfCurve: {value: CURVE}}, vertexShader: lampVertex, fragmentShader: lampFragment, transparent: true, depthWrite: false}));
   points.name = 'airfield lights'; points.frustumCulled = false; points.renderOrder = 6;
   const pa = [], ps = [];
   for (const [u, v, r] of lights.pools) for (let i = 0; i < 20; i++) { const a = i / 20 * 2 * Math.PI, b = (i + 1) / 20 * 2 * Math.PI; pa.push(u, .16, v, u + r * Math.cos(a), .16, v + r * Math.sin(a), u + r * Math.cos(b), .16, v + r * Math.sin(b)); ps.push(0, 0, Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b)); }
   const pg = new THREE.BufferGeometry();
   pg.setAttribute('position', new THREE.Float32BufferAttribute(pa, 3)); pg.setAttribute('spread', new THREE.Float32BufferAttribute(ps, 2));
-  const pool = new THREE.Mesh(pg, new THREE.ShaderMaterial({uniforms, vertexShader: poolVertex, fragmentShader: poolFragment, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+  const pool = new THREE.Mesh(pg, new THREE.ShaderMaterial({uniforms: {...uniforms, wfCurve: {value: CURVE}}, vertexShader: poolVertex, fragmentShader: poolFragment, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     // (light is added to the colour of what it falls on and leaves that surface's own coverage as it was)
     blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, side: THREE.DoubleSide}));
   pool.name = 'flood pools'; pool.frustumCulled = false; pool.renderOrder = 5;

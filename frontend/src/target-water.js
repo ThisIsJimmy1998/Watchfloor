@@ -1043,7 +1043,10 @@ const wakeFragment = /* glsl */`
 let wakePaint;
 function wakeMaterial(hull, churn) {
   const m = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: 1, metalness: 0, transparent: true, depthWrite: false,
-    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2});
+    // (a wake changes the colour of the water under it and nothing else: it must leave the frame's own alpha alone,
+    // or drawn into a frame that is laid over another picture, as a free look's is, it blots out what is behind it
+    // wherever no sea was drawn beneath it, and the wake is a dark wedge)
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2});
   const uniforms = {wfSensor: look.sensor, wfEye: look.eye, wfWakeClock: wakeClock, wfGrainMap: {value: seaTiles().grain}, wfHull: {value: hull}, wfChurn: {value: churn}};
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);

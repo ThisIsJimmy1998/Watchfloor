@@ -22,6 +22,7 @@
 //
 // x is east, z is south, in metres from the place's own point (country-places.js layoutOf), the sea is y = 0. Everything
 // is written in the metres of REF, the east pier's site, and moved onto the place's point as it is laid.
+import {CURVE} from './earth-curve.js';
 import * as THREE from 'three';
 import {kit, kitMesh, tone, look} from './target-core.js';
 import {land, rounded, blob, random, finishGround} from './target-ground.js';
@@ -340,7 +341,8 @@ function magazines(d, x, z, yaw, cols, seed) {
 // ---- Lamps: every lamp of the place is one point of one cloud, bright at night and faint by day (the airfield's
 // lighting in scenes-blue.js is the same). A radar does not see a lamp; an infrared camera sees a small warm source.
 const lampVertex = `attribute vec3 color; attribute float size; varying vec3 vColor; varying float vSize;
-void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv; float px = size * projectionMatrix[1][1] * 520. / max(1., -mv.z);
+uniform vec3 wfCurve; vec4 wfCurved(vec4 w){ vec2 o = w.xz - wfCurve.xy; w.y -= wfCurve.z * dot(o, o); return w; }
+void main(){ vec4 mv = viewMatrix * wfCurved(modelMatrix * vec4(position, 1.)); gl_Position = projectionMatrix * mv; float px = size * projectionMatrix[1][1] * 520. / max(1., -mv.z);
   vColor = color; vSize = px; gl_PointSize = clamp(px, 1.6, 22.); }`;
 const lampFragment = `uniform float uNight; uniform float wfSensor; varying vec3 vColor; varying float vSize;
 void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = 1. - smoothstep(.3, 1., d);
@@ -349,7 +351,7 @@ void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = 1. - smoothste
   vec3 c = wfSensor > 1.5 ? vec3(.8) : vColor; float k = wfSensor > 1.5 ? .22 : uNight;
   if (k < .01) discard;
   gl_FragColor = vec4(c, a * k * far); }`;
-const poolVertex = 'attribute vec2 spread; varying vec2 vSpread; void main(){ vSpread = spread; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }';
+const poolVertex = 'uniform vec3 wfCurve; vec4 wfCurved(vec4 w){ vec2 o = w.xz - wfCurve.xy; w.y -= wfCurve.z * dot(o, o); return w; } attribute vec2 spread; varying vec2 vSpread; void main(){ vSpread = spread; gl_Position = projectionMatrix * viewMatrix * wfCurved(modelMatrix * vec4(position, 1.)); }';
 const poolFragment = `uniform float uNight; uniform float wfSensor; varying vec2 vSpread;
 void main(){ if (wfSensor > .5 || uNight < .01) discard; float d = length(vSpread); float a = (1. - smoothstep(.1, 1., d)); gl_FragColor = vec4(vec3(1., .82, .55) * a * .3 * uNight, 1.); }`;
 const LAMP = {warm: [1, .78, .45], white: [1, .96, .88], street: [1, .66, .3], cool: [.8, .9, 1], red: [1, .16, .12], green: [.2, 1, .45], pool: [.4, .85, 1], flood: [1, .93, .8], blue: [.3, .5, 1]};
@@ -367,13 +369,13 @@ function lightMesh(lights) {
   g.setAttribute('position', new THREE.BufferAttribute(at, 3)); g.setAttribute('color', new THREE.BufferAttribute(color, 3)); g.setAttribute('size', new THREE.BufferAttribute(size, 1));
   g.computeBoundingSphere();
   const night = {value: 0}, uniforms = {uNight: night, wfSensor: look.sensor};
-  const points = new THREE.Points(g, new THREE.ShaderMaterial({uniforms, vertexShader: lampVertex, fragmentShader: lampFragment, transparent: true, depthWrite: false}));
+  const points = new THREE.Points(g, new THREE.ShaderMaterial({uniforms: {...uniforms, wfCurve: {value: CURVE}}, vertexShader: lampVertex, fragmentShader: lampFragment, transparent: true, depthWrite: false}));
   points.name = 'country lights'; points.renderOrder = 6;
   const pa = [], ps = [];
   for (const [x, z, r] of lights.pools) for (let i = 0; i < 12; i++) { const a = i / 12 * 2 * Math.PI, b = (i + 1) / 12 * 2 * Math.PI; pa.push(x, .2, z, x + r * Math.cos(a), .2, z + r * Math.sin(a), x + r * Math.cos(b), .2, z + r * Math.sin(b)); ps.push(0, 0, Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b)); }
   const pg = new THREE.BufferGeometry();
   pg.setAttribute('position', new THREE.Float32BufferAttribute(pa, 3)); pg.setAttribute('spread', new THREE.Float32BufferAttribute(ps, 2)); pg.computeBoundingSphere();
-  const pool = new THREE.Mesh(pg, new THREE.ShaderMaterial({uniforms, vertexShader: poolVertex, fragmentShader: poolFragment, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+  const pool = new THREE.Mesh(pg, new THREE.ShaderMaterial({uniforms: {...uniforms, wfCurve: {value: CURVE}}, vertexShader: poolVertex, fragmentShader: poolFragment, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, side: THREE.DoubleSide}));
   pool.name = 'country pools'; pool.renderOrder = 5;
   // (light is not a thing: a pass that draws the scene with one material in place of every other draws none of it)
@@ -787,17 +789,6 @@ export function buildCountryScene(place, world = null) {
   const before = group.userData.animate;
   group.userData.animate = t => {
     before?.(t);
-    // A free look lowers a scene by the Earth's fall at its own point (sensor-view.js compose), which is right for a site a
-    // kilometre or two across. This place is the ground itself for forty kilometres about the point looked at, where the
-    // world's own sea and sheet of country are flat on the frame: lowered as a whole by the fall at its middle, it would
-    // sink below that sea wherever the middle is far from the aim. It stays on the frame, as flat as the sheet it replaces.
-    if (group.position.y !== 0) { group.position.y = 0; group.updateMatrixWorld(true); }
-    // The scenes at Yulin stand in holes in this ground. Lowered as a whole by the fall at their own points while the
-    // ground round them is not, they would stand in pits, and under the world's flat sea, which paints the land its chart
-    // knows over them white. Where that fall is more than a metre and a half (the scene is more than about 4.4 km from the
-    // point looked at) it is held on the frame with the place; nearer, it is drawn exactly as it always was. (No exposure
-    // is taken in a free look. This is to go when the free look lowers by the fall at each point: see the report.)
-    for (const o of group.parent?.children || []) if (o !== group && YULIN.has(o.name) && o.visible && o.position.y < -1.5) { o.position.y = 0; o.updateMatrixWorld(true); }
     const sun = epoch == null ? 30 : sunElevation(place.lat, place.lon, epoch + t * 1000), k = Math.max(0, Math.min(1, (3 - sun) / 9));
     lit.night.value = k * k * (3 - 2 * k);
     drive(t);
