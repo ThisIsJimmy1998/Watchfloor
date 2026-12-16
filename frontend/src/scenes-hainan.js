@@ -37,7 +37,7 @@ const RAD = Math.PI / 180, FOREST = 0x5f6c4c, LAP = 40, YULIN = new Set(['AMPHIB
 const rgb = (color, sar = .85, ir = .58) => tone(color, sar, ir);
 const WATER = rgb(0x3d5e63, .05, .42), SAND = rgb(0xd9ccaa, .3, .54), MANGROVE = rgb(0x34452c, .55, .5), PAD = rgb(0x7f8a6a, .3, .52), DIRT = rgb(0xa48a66, .35, .55);
 const POOL = rgb(0x45a9c4, .04, .42), PITCH = rgb(0x5f8a45, .3, .5), WHITE = 0xe9eae4;
-const QUARRY = rgb(0xc4b292, .45, .58), TURF = rgb(0x5d6b46, .35, .5), TILE = rgb(0x8c5a4a, .6, .64), SHEET = rgb(0x6f8597, .92, .7);
+const QUARRY = rgb(0xc4b292, .45, .58), TURF = rgb(0x56633f, .35, .5), TILE = rgb(0x8c5a4a, .6, .64), SHEET = rgb(0x6f8597, .92, .7);
 const ROOFS = [P.roofFlat, P.roofFlat, P.roofGrey, SHEET, TILE, P.roofFlat, rgb(0xd3d0c6, .5, .6), rgb(0xb9b6ad, .5, .62), P.roofFlat];
 // A place on the Earth in REF's metres: the points the text above calls knowledge are given this way.
 const G = (lat, lon) => { const l = toLocal(REF, {lat, lon}); return [l.x, l.z]; };
@@ -486,7 +486,7 @@ export function buildCountryScene(place, world = null) {
   // (knowledge: Luhuitou's hill, the ridges either side of the base's bay, Yalong Bay's backing hills and those north of
   // the submarine base, the hills between the city and the expressway and beyond it. Their shapes and heights are fill.)
   hill(-7950, 1150, 620, 820, 250, .3); hill(add(lay.base, [-550, -2300])[0], add(lay.base, [-550, -2300])[1], 420, 1050, 210);
-  hill(...add(lay.base, [0, -4300]), 2100, 1150, 330); hill(4050, -800, 820, 2150, 360, .1); hill(4750, 2250, 430, 600, 170, .5);
+  hill(...add(lay.base, [300, -5300]), 2000, 1000, 330); hill(4050, -800, 820, 2150, 360, .1); hill(4750, 2250, 430, 600, 170, .5);
   hill(8800, -4700, 2900, 1650, 450, .05); hill(13700, -3500, 2100, 1500, 420); hill(16100, -8300, 1300, 2500, 380, .15); hill(11800, 5000, 330, 300, 110);
   hill(-4350, -3400, 620, 1350, 280, .15); hill(-5600, -7700, 1700, 1000, 320); hill(-1400, -7400, 1650, 1250, 470); hill(5400, -7600, 1700, 1150, 430, -.2);
   hill(-9000, -12900, 2900, 1050, 380); hill(-2000, -12900, 3300, 1050, 520); hill(6000, -12600, 3300, 1300, 590); hill(13000, -12400, 2800, 1500, 520, .2); hill(-14500, -12700, 2400, 1000, 300);
@@ -589,6 +589,9 @@ export function buildCountryScene(place, world = null) {
     // Phoenix Island: five curved towers at the southern end, the cruise terminal and its berth on the western side, the bridge
     const [nx, nz] = phoenixN, at = t => [nx + along[0] * t, nz + along[1] * t], yaw = Math.atan2(-along[1], along[0]);
     for (let k = 0; k < 5; k++) { const [x, z] = at(.62 + k * .075); sail(resorts, x + uz * 40, z - ux * 40, yaw + Math.PI / 2, 140 + 40 * hash(k, 5), k); }
+    // the hotels and apartments down the middle of the island, the yacht marina on its eastern side
+    for (let k = 0; k < 6; k++) { const [x, z] = at(.12 + k * .075); resorts.in(x - uz * 30, z + ux * 30, yaw, () => { resorts.box(0, 0, 60, 22, 30 + 12 * hash(k, 9), rgb(0xe9e4d8, .75, .55)); resorts.box(0, 11.2, 58, .3, 26, P.glass, 3); resorts.plate(0, 0, 59, 21, P.roofFlat, 30 + 12 * hash(k, 9) + .05); resorts.plate(0, -26, 70, 24, P.lawn, .25); }); }
+    { const [x, z] = at(.5); resorts.in(x - uz * 210, z + ux * 210, yaw, () => { for (let k = 0; k < 6; k++) { resorts.box(-110 + k * 44, 0, 3, 60, 1.2, P.concrete, -.5); for (let b = 0; b < 8; b++) resorts.box(-110 + k * 44 + (b % 2 ? 6 : -6), -24 + b * 7, 11, 3.6, 1.6, P.white, -.4); } resorts.box(10, 34, 250, 4, 2, P.concrete, -.5); }); }
     resorts.in(...at(.3), yaw, () => { resorts.shed(0, 60, 220, 50, 14, {roof: P.roofGrey, style: 'vault', seed: 7}); resorts.plate(0, 0, 400, 60, P.concrete, .2); resorts.carPark(0, -60, 20, 2, {seed: 5, fill: .5}); resorts.plate(160, -40, 120, 80, P.lawn, .2); });
     const shoreSide = [-uz, ux];
     cruise(resorts, ...add(at(.42), [shoreSide[0] * 200, shoreSide[1] * 200]), yaw);
@@ -666,10 +669,13 @@ export function buildCountryScene(place, world = null) {
     // the hospital: a T of wards round a court, red cross on the roof
     navy.in(...add(B, [1250, -3500]), 0, () => { navy.block(0, 0, 120, 18, 6, {seed: 7}); navy.block(0, 50, 18, 80, 5, {seed: 8}); navy.plate(-40, 0, 24, 6, rgb(0xb5382c, .3, .55), 20.5); navy.plate(-40, 0, 6, 18, rgb(0xb5382c, .3, .55), 20.5); navy.carPark(60, -40, 20, 2, {seed: 9, fill: .6}); });
     blocks(navy, ...add(B, [1900, -4300]), 700, 500, {seed: 81, keep: urban, tower: .1, lights: lamps});
+
     navy.in(...add(B, [2400, -3150]), 0, () => { for (let i = 0; i < 4; i++) navy.shed(-150 + i * 100, 0, 80, 40, 10, {roof: P.roofBlue, doors: 4, seed: 40 + i, apron: 10}); navy.containers(250, 40, 6, 3, 2, {seed: 6}); navy.fence([[-210, -40], [330, -40], [330, 80], [-210, 80], [-210, -40]], 2.6); });
     // the gates on the roads in
     for (const [x, z, yaw] of [[...add(B, [-FAR - 300, -600]), Math.PI / 2], [...add(B, [-500, -3000]), 0]]) navy.in(x, z, yaw, () => { navy.plate(0, 0, 22, 60, P.tarmac, .05); navy.plate(0, 0, 20, 12, P.roofBlue, 5.4); navy.box(0, 0, 2.6, 4, 2.8, P.cream); for (const k of [-1, 1]) navy.box(k * 5, -6, 7, .18, .18, P.red, 1); });
   });
+  // the families' housing: walk-ups in rows west of the barracks, a few towers, the older lanes east of the hospital
+  inRef(town, () => { blocks(fastTown, ...add(B, [-2200, -3650]), 900, 800, {seed: 82, keep: urban, tower: .15, lights: lamps}); houses(fastTown, ...add(B, [700, -3000]), 600, 320, {seed: 83, keep: urban, fill: .85, ragged: 60, lights: lamps}); });
   // the magazines in the valley north-east of the base, the fuel depot over the ridge with its pier on Yalong Bay's western shore
   const depots = [[...add(B, [3400, -3700]), .2, 6], [5200, -1900, .3, 5]];
   for (const [x, z] of depots) R.fill([[x - 220, z - 140], [x + 220, z - 140], [x + 220, z + 140], [x - 220, z + 140]], BUSY);
@@ -716,7 +722,7 @@ export function buildCountryScene(place, world = null) {
   const plantAt = (x, z, r, palm = false, byRoad = false) => { if (flat(x, z) && !(R.at(x, z) & BUSY && !palm && !byRoad && hash(Math.round(x), Math.round(z)) < .7) && free(x, z, byRoad ? 1.5 : r * .8)) trees.push({x: x - ox, z: z - oz, y: 3.02, r, palm}); };
   const tr = random('country/SANYA/trees');
   // woods and orchards through the valleys and round the villages, thinning toward the city
-  for (let i = 0; i < 4500; i++) { const x = BX0 + tr() * (BX1 - BX0), z = BZ0 + tr() * (BZ1 - BZ0); if (!flat(x, z) || R.at(x, z) & CITY) continue;
+  for (let i = 0; i < 3000; i++) { const x = BX0 + tr() * (BX1 - BX0), z = BZ0 + tr() * (BZ1 - BZ0); if (!flat(x, z) || R.at(x, z) & CITY) continue;
     const clump = 2 + Math.floor(tr() * 5); for (let k = 0; k < clump; k++) plantAt(x + (tr() - .5) * 40, z + (tr() - .5) * 40, 3 + tr() * 3.5); }
   // shade trees along the avenues
   for (const [pts, w, rail] of roads) if (!rail && w >= 14) for (let k = 1; k < pts.length; k++) { const [ax, az] = pts[k - 1], [bx, bz] = pts[k], l = Math.hypot(bx - ax, bz - az), n = Math.floor(l / 22);

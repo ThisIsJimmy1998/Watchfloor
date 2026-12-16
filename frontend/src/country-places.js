@@ -27,8 +27,9 @@ export const SANYA_BOX = [-22000, -14000, 23000, 7000];
 // base: whichever of the three a picture is nearest, the place is never the farthest of them, so its chart of the
 // water is always one of the two the world's sea reads.
 export function layoutOf(world) {
-  const keys = new Set((world?.pirs || []).map(p => p.key));
-  const at = key => { const p = world?.pirs?.find(q => q.key === key) || SITE[key], l = toLocal(REF, p); return [l.x, l.z]; };
+  // (a requirement asked in two parts has a second record for what has left the place, `of` its own: the place is the other)
+  const here = (world?.pirs || []).filter(p => !p.of), keys = new Set(here.map(p => p.key));
+  const at = key => { const p = here.find(q => q.key === key) || SITE[key], l = toLocal(REF, p); return [l.x, l.z]; };
   const main = keys.has('AMPHIB') ? 'AMPHIB' : keys.has('SORTIE') ? 'SORTIE' : null;
   const site = at(main || 'AMPHIB'), base = main === 'SORTIE' ? [site[0], site[1] - 1000] : site, subs = at('SUBS');
   const origin = [(site[0] + subs[0]) / 2, (site[1] + subs[1]) / 2];
