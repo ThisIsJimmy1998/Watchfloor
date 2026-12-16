@@ -27,7 +27,6 @@ export function mountBriefing(container, {onLaunch, onSkip = onLaunch, world}) {
   root.setAttribute('role', 'dialog');
   root.setAttribute('aria-modal', 'true');
   root.setAttribute('aria-label', 'Operation Coral Sentry mission briefing');
-  root.setAttribute('aria-describedby', 'wf-fiction-notice');
   root.innerHTML = `
     <div class="cast-console">
       <div class="cast-top">
@@ -41,7 +40,6 @@ export function mountBriefing(container, {onLaunch, onSkip = onLaunch, world}) {
         <button type="button" data-play></button>
         <button type="button" data-skip title="Skip briefing (Esc)">SKIP TO LIVE EXERCISE ${glyph('M4 6l6 6-6 6m9-12 6 6-6 6')}</button>
       </div>
-      <aside id="wf-fiction-notice" class="cast-disclosure"><b>Fictional exercise</b><span>The places, bases and satellites are real. The crisis, the units and every image are invented for training. None of it is real intelligence.</span></aside>
       <div class="cast-main">
         <div class="cast-video">
           <div class="cast-face" aria-hidden="true"></div>

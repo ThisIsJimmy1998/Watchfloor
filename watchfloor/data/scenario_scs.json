@@ -3,7 +3,7 @@
   "id": "SCS-CORAL-SENTRY",
   "version": "8.0.0",
   "title": "Operation CORAL SENTRY",
-  "classification": "UNCLASSIFIED // FICTIONAL TRAINING CONTENT",
+  "classification": "UNCLASSIFIED",
   "source": "Authored for training use. The places, bases and satellites are real and named; the crisis, units, events and observations are invented for training. Aircraft and satellite performance follows public sources.",
   "turn_length_hours": 6,
   "max_turn": 4,

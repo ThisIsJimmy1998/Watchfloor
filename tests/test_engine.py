@@ -691,7 +691,7 @@ def test_no_item_is_individually_labelled_fictional(scn):
     blob = _j.dumps(body).lower()
     for word in ("(fictional)", "(notional)", "(simulated)", "fictional"):
         assert word not in blob, word
-    assert "FICTIONAL" in scn["meta"]["classification"]             # the package tag and the banner stay
+    assert scn["meta"]["classification"] == "UNCLASSIFIED"         # the classification line stays
     e = Engine(scn, 1)
     to_planning(e)
     assert not any("notional" in o["label"].lower() or "fictional" in o["label"].lower() for o in e.turn_options())

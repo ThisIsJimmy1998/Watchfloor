@@ -141,7 +141,7 @@ function build() {
   const shell = S.shell = el('main', 'wf-shell'); S.root.append(shell);
   const header = el('header', 'wf-header', `<div class="wf-brand">${icon('orbital', 28)}<div><strong>WATCHFLOOR<span> / ISR</span></strong><small>OPERATION CORAL SENTRY</small></div></div>
     <nav class="wf-topnav" aria-label="Watch"><span class="active"><i></i> ON WATCH</span></nav>
-    <div class="wf-header-right"><span class="wf-signal">${icon('satellite', 15)} SGP4 ORBITS</span><span class="wf-badge">FICTIONAL EXERCISE</span></div>`);
+    <div class="wf-header-right"><span class="wf-signal">${icon('satellite', 15)} SGP4 ORBITS</span><span class="wf-badge">UNCLASSIFIED</span></div>`);
   shell.append(header);
   const nav = header.querySelector('nav');
   const audio = button('Toggle ambient audio', 'SOUND OFF', async () => {
@@ -213,7 +213,7 @@ function build() {
   const ruler = el('div', 'wf-ruler');
   for (let h = 0; h <= 24; h += 3) ruler.append(button(`Review ${h}:00`, `${String(h).padStart(2, '0')}:00`, () => { S.clock.seek(Math.min(h * 3600, S.highWater)); updateUI(true); checkpoint(); }));
   timeline.append(ruler);
-  shell.append(el('footer', 'wf-footer', '<span>SELECT A TARGET OR COLLECTOR <i>·</i> SPACE TO PAUSE <i>·</i> SCROLL TO ZOOM</span><span>REAL PLACES AND ORBITS  ·  INVENTED CRISIS  ·  COMPUTER-GENERATED IMAGERY</span>'));
+  shell.append(el('footer', 'wf-footer', '<span>SELECT A TARGET OR COLLECTOR <i>·</i> SPACE TO PAUSE <i>·</i> SCROLL TO ZOOM</span>'));
   S.toast = el('div', 'wf-toast hidden'); S.toast.setAttribute('role', 'status'); shell.append(S.toast);
   updateUI(true);
 }

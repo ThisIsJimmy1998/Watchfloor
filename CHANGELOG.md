@@ -8,6 +8,10 @@
   coordinates or tasking identifiers (`refuse_operational_input`, `scan_text`), the model-written narration, injects,
   challenges and debrief are no longer screened the same way, and the continuous payload no longer carries
   `meta.fictional`. The network allow-list and passing scenario text to models as data are unchanged.
+- **The fictional-content labels.** The exercise's classification line is plain `UNCLASSIFIED` (report header,
+  exploitation banner and its saved images, outbrief, scorecard, map samples). The header badge reads `UNCLASSIFIED`;
+  the "Fictional exercise" notice on the briefing, the footer's disclaimer and the briefing's "fictional scenario"
+  tags are gone; the AI cells' instructions no longer call the exercise fictional or carry the label.
 
 ## Unreleased: real climb rates, and a search that takes the time it takes
 

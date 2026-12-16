@@ -74,7 +74,7 @@ def logo(width: str = "min(560px, 100%)", center: bool = True):
 config.ensure_loaded()
 _continuous_mode = (st.query_params.get("mode", os.environ.get("WATCHFLOOR_EXPERIENCE", "continuous")) != "trainer"
                     and not st.query_params.get("s"))
-# The continuous scene carries its own fictional-exercise label in the header.
+# The continuous scene carries its own classification line in the header.
 # Retain the original banner for the classic trainer without duplicating it.
 _banner = (f"<div style='background:#1b5e20;color:white;text-align:center;padding:4px;font-weight:600;"
            f"border-radius:4px'>{LABEL}</div>") if not _continuous_mode else ""

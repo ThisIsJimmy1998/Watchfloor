@@ -107,7 +107,7 @@ def limitation_options(engine, p: dict, ev: list[dict], cited: list[str]) -> lis
 
 def compose(engine, p: dict, draft: dict, ev: list[dict], version: int = 1, serial: int | None = None,
             origin: str = "FORWARD GEOINT CELL, LUZON", consumer: str = "INDOPACOM JIOC // J2",
-            label: str = "UNCLASSIFIED // FICTIONAL TRAINING CONTENT") -> str:
+            label: str = "UNCLASSIFIED") -> str:
     """The message as it would be filed, from the analyst's entries and the evidence the simulation produced."""
     from .orbits import sector_geo
     sec = engine.scn["sectors"][p["sector"]]

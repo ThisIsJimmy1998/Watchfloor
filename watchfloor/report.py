@@ -10,7 +10,7 @@ import html
 import io
 from datetime import datetime, timezone
 
-LABEL = "UNCLASSIFIED // FICTIONAL TRAINING CONTENT - NOT REAL INTELLIGENCE"
+LABEL = "UNCLASSIFIED"
 ASSESS = {"CONFIRMED": "confirmed", "CONSISTENT": "consistent, not identified", "NEGATIVE": "not a threat",
           "OTHER_THREAT": "a different threat", None: "no answer sent"}
 BAND_COLOUR = {"HIGHLY DEFENSIBLE": "#1a7f37", "DEFENSIBLE": "#1a7f37", "PARTLY DEFENSIBLE": "#9a6700",

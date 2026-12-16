@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from urllib.parse import urlparse
 
-LABEL = "[UNCLASSIFIED // FICTIONAL TRAINING CONTENT - NOT REAL INTELLIGENCE]"
+LABEL = "UNCLASSIFIED"
 
 
 class GuardrailError(ValueError):

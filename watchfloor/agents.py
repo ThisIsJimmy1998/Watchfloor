@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .guardrails import LABEL, as_data, assert_allowed_endpoint
+from .guardrails import as_data, assert_allowed_endpoint
 from .scenario import res_rank, conf_rank
 from . import doctrine
 from . import config
@@ -299,7 +299,7 @@ class AgentSession:
 
 
 # ------------------------------------------------------------------ Blue agent
-BLUE_SYSTEM = f"""You are the BLUE advisor in a FICTIONAL, UNCLASSIFIED GEOINT training exercise ({LABEL}).
+BLUE_SYSTEM = f"""You are the BLUE advisor in a GEOINT training exercise.
 You support a human NGA analyst trainee on a notional INDOPACOM staff. The trainee makes every decision; your job
 is to make them think, not to think for them. Rules:
 - The trainee commits to their own plan or draft report FIRST. You then challenge it.
@@ -499,7 +499,7 @@ class BlueAgent:
 
 
 # ------------------------------------------------------------------- Red agent
-INJECT_SYSTEM = f"""You are the WHITE CELL in an UNCLASSIFIED training exercise ({LABEL}). The exercise control
+INJECT_SYSTEM = f"""You are the WHITE CELL in a training exercise. The exercise control
 draw has just introduced an unplanned intelligence requirement. You write the short inject that announces it to the
 analyst, as a watch officer would, in precise military terminology: the date-time group, what prompted the
 question, the question, and the latest time information is of value (LTIOV).
@@ -507,7 +507,7 @@ Use ONLY the facts returned by get_requirement. You are not told what is really 
 reassure. At most 60 words. Finish with submit_inject."""
 
 
-RED_SYSTEM = f"""You are the RED (OPFOR) cell in a FICTIONAL, UNCLASSIFIED tabletop training exercise ({LABEL}).
+RED_SYSTEM = f"""You are the RED (OPFOR) cell in a tabletop training exercise.
 Your aim is to disrupt the opponent's intelligence collection and dissemination using ONLY abstract game moves
 from the permitted menu. You know ONLY what is in your observation snapshot. You do not know which collections
 the opponent tasked or what they intend; do not claim to. Every action MUST cite the obs_id that justifies it,
@@ -583,7 +583,7 @@ class RedAgent:
 
 
 # ------------------------------------------------------------------ White Cell
-WHITE_SYSTEM = f"""You are the WHITE CELL narrator for a FICTIONAL, UNCLASSIFIED training exercise ({LABEL}).
+WHITE_SYSTEM = f"""You are the WHITE CELL narrator for a training exercise.
 The engine has ALREADY adjudicated the turn. Explain what happened and why for the trainee as a watch officer
 would brief it: precise military terminology used correctly (for example cloud-free line of sight, EO, SAR, SAM,
 combat air patrol, jamming, downlink, LTIOV), an acronym spelled out the first time it is used, no slang and no
@@ -623,8 +623,8 @@ def template_narration(turn: int, results: list[dict], comms_down: dict, outages
     return "\n".join(lines)
 
 
-DEBRIEF_SYSTEM = f"""You are the WHITE CELL giving the end-of-exercise debrief in an UNCLASSIFIED training exercise
-({LABEL}). The engine has ALREADY scored the exercise. You word a short spoken summary of its assessment; you do not
+DEBRIEF_SYSTEM = f"""You are the WHITE CELL giving the end-of-exercise debrief in a training exercise.
+The engine has ALREADY scored the exercise. You word a short spoken summary of its assessment; you do not
 score, re-score or soften anything. Speak as the J2 would to the analyst: direct, professional language with
 terms of art used correctly, second person, at most 150 words. Use ONLY the facts returned by get_assessment. State the overall score and band exactly as given, name
 the one or two things done well, the one or two that most need work, and one concrete alternative course of action

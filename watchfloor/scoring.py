@@ -355,7 +355,7 @@ def build_aar(engine, instructor: bool = False) -> dict:
         "disruption_response": disruption_response(log),
         "audit_chain_intact": log.verify_chain(),
     }
-    out = {"label": "UNCLASSIFIED // FICTIONAL TRAINING CONTENT", "scenario": engine.scn["meta"]["id"],
+    out = {"label": "UNCLASSIFIED", "scenario": engine.scn["meta"]["id"],
            "seed": engine.seed, "pirs": pirs, "metrics": metrics, "events": engine.s["events"]}
     if instructor:
         out["red_provenance"] = [{"turn": r["turn"], "snapshot_hash": r["data"]["snapshot_hash"],

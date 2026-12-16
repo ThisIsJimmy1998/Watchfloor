@@ -4,7 +4,7 @@
    Plain ES2017, one IIFE, no libraries, no network, no image files. Every model is built procedurally
    from boxes, lofts, slabs and dishes and rasterised into a low-resolution buffer that is upscaled with
    smoothing off, so it reads as chunky pixel art like the briefing portraits.
-   UNCLASSIFIED // FICTIONAL training exercise. The view only shows what the payload carries. */
+   The view only shows what the payload carries. */
 (function () {
   'use strict';
   var CA = window.CA = window.CA || {}; CA.views = CA.views || {};

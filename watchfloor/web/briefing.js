@@ -65,7 +65,7 @@
     var mast = node('header', 'cab-mast');
     var brand = node('div', 'cab-wordmark'); brand.innerHTML = ORBIT;
     var brandText = node('div'); brandText.appendChild(node('div', '', 'WATCHFLOOR')); brandText.appendChild(node('div', 'cab-edition', 'MISSION BRIEFING / 03')); brand.appendChild(brandText); mast.appendChild(brand);
-    var security = node('div', 'cab-security'); security.appendChild(node('b', '', 'UNCLASSIFIED / FICTIONAL EXERCISE')); security.appendChild(node('span', '', S.payload.subtitle || 'South China Sea · Collection operations')); mast.appendChild(security); wrap.appendChild(mast);
+    var security = node('div', 'cab-security'); security.appendChild(node('b', '', 'UNCLASSIFIED')); security.appendChild(node('span', '', S.payload.subtitle || 'South China Sea · Collection operations')); mast.appendChild(security); wrap.appendChild(mast);
     S.content = node('main', 'cab-content'); wrap.appendChild(S.content);
     var footer = node('footer', 'cab-bottom');
     var progress = node('div', 'cab-progress-row'); S.step = node('span', 'cab-step'); progress.appendChild(S.step); S.steps = node('div', 'cab-steps'); S.steps.setAttribute('aria-label', 'Briefing chapters'); progress.appendChild(S.steps);
@@ -74,7 +74,7 @@
     S.back = button('BACK', 'cab-back', back); S.back.insertAdjacentHTML('afterbegin', ARROW); actions.appendChild(S.back);
     S.next = button('', 'cab-next', next); actions.appendChild(S.next);
     S.skip = button('SKIP BRIEFING', 'cab-skip', function () { finish(true); }); actions.appendChild(S.skip); footer.appendChild(actions);
-    var hint = node('div', 'cab-hint'); hint.appendChild(node('span', '', '← / → NAVIGATE  ·  SPACE CONTINUE  ·  ESC SKIP')); hint.appendChild(node('span', '', 'PUBLIC ORBITS / FICTIONAL SCENARIO')); footer.appendChild(hint); wrap.appendChild(footer);
+    var hint = node('div', 'cab-hint'); hint.appendChild(node('span', '', '← / → NAVIGATE  ·  SPACE CONTINUE  ·  ESC SKIP')); hint.appendChild(node('span', '', 'PUBLIC ORBITS')); footer.appendChild(hint); wrap.appendChild(footer);
     if (typeof ResizeObserver !== 'undefined') { S.observer = new ResizeObserver(layout); S.observer.observe(wrap); }
   }
   function renderChapter() {
@@ -94,7 +94,7 @@
     if (hasVoice() && !S.done) { S.voiceButton = button('', 'cab-voice', toggleVoice); chapter.appendChild(S.voiceButton); syncVoice(); }
     S.content.appendChild(chapter);
     var theatre = node('aside', 'cab-theatre'); theatre.setAttribute('aria-label', 'Areas discussed in this briefing');
-    theatre.appendChild(node('div', 'cab-theatre-title', 'THE COLLECTION THEATRE')); theatre.appendChild(node('div', 'cab-theatre-sub', 'South China Sea · Fictional scenario'));
+    theatre.appendChild(node('div', 'cab-theatre-title', 'THE COLLECTION THEATRE')); theatre.appendChild(node('div', 'cab-theatre-sub', 'South China Sea'));
     var sectors = array(S.payload.sectors).slice(0, 4), focus = array(line.focus);
     if (!sectors.length) theatre.appendChild(node('p', 'cab-theatre-copy', 'Keep the collection picture connected. Consider access, timing, weather and the limits of the evidence.'));
     sectors.forEach(function (sector) {
