@@ -278,6 +278,6 @@ export function trackReview(world, fixes, shots, pir, t = world.duration) {
 export function reportText(report, motion) {
   const lat = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? 'N' : 'S'}`, lon = `${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? 'E' : 'W'}`;
   const way = report.kn < STOPPED_KN ? 'no way on' : `course ${String(report.course).padStart(3, '0')}°, ${report.kn} kt`;
-  return `Last reported at ${lat} ${lon} at ${dtgOf(report.t)}, ${way}, by ${report.source}. Good to about ${motion.accuracy.km} km, ` +
-    `${motion.accuracy.deg}° and ${motion.accuracy.kn} kt; the course and speed are that source's estimate. Not imagery.`;
+  return `Last reported ${lat} ${lon} at ${dtgOf(report.t)}, ${way}, by ${report.source}.\nAccuracy about ${motion.accuracy.km} km, ` +
+    `${motion.accuracy.deg}°, ${motion.accuracy.kn} kt. Not imagery.`;
 }

@@ -267,23 +267,23 @@ BRIEFING = {
          "still": "Twenty-four hours", "note": "ONE CONTINUOUS WATCH",
          "line": "Six hours ago OPFOR declared sea control drills across the South China Sea. I don't believe "
                  "the word drills. At zero hundred on day two the Commander decides whether to move U.S. forces, "
-                 "and he decides on what your cell reports. My questions are my best guesses and some will be "
+                 "on what your cell reports. Some of my questions will be "
                  "wrong. Report what the imagery shows, how sure you are, and what you have not seen."},
         {"name": "Maj. Eli Brooks", "role": "Collection Manager", "label": "02   /   YOUR COLLECTORS",
          "still": "Fly the aircraft, ride the orbits", "note": "SEVEN AIRCRAFT · EIGHT SATELLITES",
-         "line": "Three Reapers are parked on Luzon and Palawan. The Triton and the Global Hawk are holding in "
-                 "the Philippine Sea. You task the aircraft. The satellites fly their orbits whether you ask or "
-                 "not, so know when each one passes and be on its sensor when it does. Yulin, Fiery Cross and "
-                 "Scarborough sit inside OPFOR air defences. Fly an aircraft in there and it may not come back. "
-                 "Two low-observable aircraft are much harder to hit, and you have one of each: an RQ-170 at "
-                 "Basa with six hours of fuel, and an RQ-180 on the ground at Andersen, four hours out."},
+         "line": "Three Reapers are on the ground on Luzon and Palawan; the Triton and the Global Hawk are holding in "
+                 "the Philippine Sea. You task the aircraft. The satellites fly their orbits regardless: know when "
+                 "each passes and be on its sensor. Yulin, Fiery Cross and "
+                 "Scarborough sit inside OPFOR air defences; an aircraft sent in may not come back. "
+                 "Two low-observable aircraft are much harder to hit: an RQ-170 at "
+                 "Basa with six hours of fuel, and an RQ-180 at Andersen, four hours out."},
         {"name": "Lt. Anika Rao", "role": "METOC and White Cell", "label": "03   /   THE PICTURE",
          "still": "You are the imagery analyst", "note": "WEATHER · LASERS · JAMMING · DECEPTION",
-         "line": "Optical sensors need a cloud-free line of sight and daylight. Radar sees through cloud and at "
-                 "night, and it can identify but never classify or target. OPFOR will dazzle optical "
-                 "satellites, jam downlinks and cover what it is doing when it knows a sensor is overhead. "
-                 "Requirements and events arrive when they arrive, at any hour, and each requirement carries "
-                 "its own latest time of value. Take the picture, exploit it yourself, and file before that time."},
+         "line": "Optical sensors need daylight and a cloud-free line of sight. Radar sees through cloud and "
+                 "darkness; it can identify, never classify or target. OPFOR will dazzle optical "
+                 "satellites, jam downlinks and conceal what it is doing when it knows a sensor is overhead. "
+                 "Requirements arrive at any hour, each with its own latest time of value. "
+                 "Collect, exploit, and report before it."},
     ],
 }
 
@@ -363,7 +363,7 @@ def _requirement(seed, p: dict, twist: dict | None, drawn: bool, sectors: dict, 
         "issued": issued, "deadline": deadline, "asks": ASKS[key],
         "min_res": p["min_res"], "level": LEVEL_OF_RES.get(p["min_res"], "identify"),
         "detect_res": p.get("detect_res", "low"), "feature": p.get("feature"), "injected": drawn,
-        "inject_text": (p.get("inject") or "").replace("LTIOV: turn {deadline}", "LTIOV: {deadline}")
+        "inject_text": (p.get("inject") or "").replace("LTIOV: turn {deadline}", "LTIOV: {deadline}").replace("New requirement {id}: ", "{id}: ")
         .format(id=p["id"], deadline=_dtg(deadline)) if drawn else "",
         # radar can identify here only where size, outline and layout are enough (the trainer's SAR_ID cards)
         "sar_identifies": "SAR_ID" in cards, "isar_identifies": icon in SHIP_ICONS and p["min_res"] == "medium",
@@ -441,6 +441,30 @@ EVENT_FROM = 1200              # no event in the first twenty minutes of the wat
 EVENT_GAP = 1800               # and no two within half an hour of each other
 # What the trainer's event texts say by the turn, said by the clock: the browser fills in the times.
 EVENT_WORDS = [
+    # The continuous watch's wording of each event, by the clock and in a line; the detail after the line break
+    # is shown in the watch log and behind the notice. (The trainer's own wording follows, for any event not here.)
+    ("a severe (G4) geomagnetic storm is in progress. Equatorial ionospheric scintillation is degrading narrowband SATCOM: the {channel} is down this period. Imaging satellites and the other reporting paths are unaffected.",
+     "{channel} down until {until}: G4 geomagnetic storm. Imaging satellites and other reporting paths unaffected.\nEquatorial ionospheric scintillation is degrading narrowband SATCOM."),
+    ("the undersea fibre-optic trunk has been cut. The {channel} is down this period.",
+     "{channel} down until {until}: undersea fibre-optic trunk cut."),
+    ("{asset} ({asset_type}) is executing a collision-avoidance manoeuvre against tracked debris and is unavailable for imaging this period.",
+     "{asset} unavailable until {until}: collision-avoidance manoeuvre against tracked debris."),
+    ("{asset} ({asset_type}) has been re-tasked against a higher-priority national requirement outside the theater and is unavailable for theater tasking this period.",
+     "{asset} retasked to a higher-priority national requirement outside the theater; unavailable until {until}."),
+    ("{asset} ({asset_type}) ground-aborted on a sensor-turret fault during pre-flight and is non-mission-capable this period.",
+     "{asset} ground abort, sensor-turret fault on preflight. NMC until {until}."),
+    ("{base} is closed this period: a disabled aircraft is fouling the runway. No sorties can launch from there.",
+     "{base} closed until {until}: disabled aircraft fouling the runway. No launches."),
+    ("the synthetic aperture radar (SAR) exploitation cell is saturated. SAR imagery from national tasking collected this period is delivered one period late.",
+     "SAR PED backlog: national SAR collected before {until} delivered {delay} late.\nThe synthetic aperture radar (SAR) exploitation cell is saturated."),
+    ("the operator of {asset_type} has offered priority tasking and direct downlink for this period. Imagery from {asset} tasked this period is delivered {latency} period after collection instead of two.",
+     "{asset} priority tasking and direct downlink until {until}: delivered {latency} after collection instead of six hours.\nOffered by the operator of {asset_type}."),
+    ("the Commander's decision brief has been advanced. The latest time information is of value (LTIOV) for {pir} is now turn {deadline}.",
+     "{pir} LTIOV now {deadline}: Commander's decision brief advanced."),
+    ("to avoid an incident while talks are under way, INDOPACOM J3 has prohibited unmanned aircraft system (UAS) orbits over {sector} this period. Stand-off and satellite collection are unaffected.",
+     "UAS close orbits over {sector} prohibited until {until}. Stand-off and satellite collection unaffected.\nINDOPACOM J3 restriction, to avoid an incident while talks are under way."),
+    ("a partner-nation maritime patrol aircraft has reported activity in the vicinity of {sector}. The report is logged against {pir} as low-confidence, single-source evidence: a tipper, not imagery.",
+     "partner-nation MPA reports activity near {sector}. Logged against {pir}: single-source tipper, low confidence; not imagery."),
     ("has offered priority tasking and direct downlink for this period. Imagery from {asset} tasked this period is delivered "
      "{latency} period after collection instead of two.",
      "has offered priority tasking and direct downlink until {until}. Imagery from {asset} collected before then is delivered "

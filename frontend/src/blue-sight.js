@@ -104,5 +104,5 @@ export function noPicture(world, sim, source, t) {
   const f = flightAt(world, sim, source, t);
   if (!f?.drawn || turretOf(source) || (!f.ground && f.agl > FLIGHT.radarOn)) return null;
   const what = f.ground ? 'on the ground' : `below ${FLIGHT.radarOn} m`;
-  return [f.words || (f.state === 'turnaround' ? 'Turning round' : f.state === 'repair' ? 'In repair' : `Parked at ${source.home.name}`), `${source.name} carries an imaging radar and no camera. The radar does not transmit ${what}: there is no picture to show.`];
+  return [f.words || (f.state === 'turnaround' ? 'Turnaround' : f.state === 'repair' ? 'In repair' : `Parked at ${source.home.name}`), `${source.name} carries an imaging radar and no camera. Radar not transmitting ${what}.`];
 }

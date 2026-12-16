@@ -327,7 +327,7 @@ export function simulate(world, log = {}) {
         site: by?.site || null, siteName: by?.name || null});
       row.effect = `${m.target} ${sat.sensor === 'EO' ? 'dazzled' : 'jammed'} on its ${dtg(source.start)} pass${by ? ' by the ' + by.name : ''}; payload offline until ${dtg(back)}.`;
       const story = first(world.narratives.SAT_INTERRUPTION?.[sat.sensor], x => x.fx === (sat.sensor === 'EO' ? 'dazzle' : 'jam'));
-      say(source.end, 'sat_interrupted', `${sat.name}: payload offline`, `${story?.text || ''} ${sat.name} is unavailable until ${dtg(back)}.`.trim(),
+      say(source.end, 'sat_interrupted', `${sat.name} · payload offline`, `Unavailable until ${dtg(back)}.\n${story?.text || ''}`.trim(),
         {severity: 'major', asset: sat.id, end: back, site: by?.site || null});
     } else if (m.type === 'COMMS_DISRUPTION') {
       const ch = world.comms.channels[m.target], stories = ch.disruptions || [];
@@ -338,7 +338,7 @@ export function simulate(world, log = {}) {
       at(from, now => {
         if (fx.comms.size) { past.until = row.until = now; row.calledOff = true; row.effect = `Called off at ${dtg(now)}: another of the adversary's links had already fallen silent.`; return; }
         effect('comms', m.target, from, until, {...story, source: 'red'});
-        say(now, 'comms_down', `J6: ${ch.name} down`, `${story.title}. ${story.how} ${story.effect} The ${ch.name.toLowerCase()} is down until ${dtg(until)}.`,
+        say(now, 'comms_down', `J6: ${ch.name} down`, `${story.title}. Down until ${dtg(until)}.\n${story.how} ${story.effect}`,
           {severity: 'major', channel: m.target, end: until});
       });
     } else if (m.type === 'AIRBORNE_DENIAL') {
@@ -346,14 +346,14 @@ export function simulate(world, log = {}) {
       const stories = world.narratives.AIRBORNE_DENIAL || [], story = stories[Math.floor(roll(seed, `deny:${n}:${m.target}`) * stories.length)];
       row.effect = `Airspace over ${world.sectors[m.target].name} closed to ISR aircraft ${window}.`;
       say(from, 'airspace_closed', `J2: air-defence closure over ${world.sectors[m.target].name}`,
-        `${story?.text || ''} Any aircraft holding an orbit for ${world.sectors[m.target].name} will be turned away until ${dtg(until)}. Satellites are unaffected.`.trim(),
+        `Aircraft orbits for ${world.sectors[m.target].name} denied until ${dtg(until)}. Satellites unaffected.\n${story?.text || ''}`.trim(),
         {severity: 'major', sector: m.target, end: until});
     } else if (m.type === 'UAS_RECON') {
       effect('recon', m.target, from, until);
       row.effect = `Reconnaissance aircraft on station off ${world.bases[m.target].name} ${window}.`;
       say(from, 'counter_recon', 'J2: OPFOR reconnaissance UAS off your airfield',
-        `${dtg(from)}. A PLA WZ-7 high-altitude, long-endurance (HALE) reconnaissance UAS has taken up an orbit off ${world.bases[m.target].name} with line of sight to the flight line. ` +
-        `Assess that OPFOR is observing aircraft readiness at that base: air defences facing sorties from there are at a raised alert state while it holds there, expected until about ${dtg(until)}.`,
+        `PLA WZ-7 on orbit off ${world.bases[m.target].name} until about ${dtg(until)}. Air defences at raised alert against sorties from there.\nThe WZ-7, a high-altitude, long-endurance (HALE) reconnaissance UAS, has line of sight to the flight line. ` +
+        `Assess OPFOR is observing aircraft readiness at that base.`,
         {severity: 'moderate', base: m.target, end: until});
     } else {
       const key = {FIGHTER_CAP: 'CAP', SAM_REDEPLOY: 'SAM_MOVE', SURFACE_PICKET: 'PICKET'}[m.type], kit = world.event_systems[key];
@@ -366,8 +366,8 @@ export function simulate(world, log = {}) {
       at(from, now => {
         const change = riskText(m.target, system, now);
         effect('system', m.target, from, until, {system});
-        say(now, 'threat', kit.title, `${dtg(now)}. ` + capital(fill(kit.text, {sector: sector.name, until: dtg(until), ...change})) +
-          (/\{until\}/.test(kit.text) ? '' : ` Expected to remain until about ${dtg(until)}.`), {severity: 'major', sector: m.target, end: until});
+        say(now, 'threat', kit.title, capital(fill(kit.text, {sector: sector.name, until: dtg(until), ...change})) +
+          (/\{until\}/.test(kit.text) ? '' : ` Expected until about ${dtg(until)}.`), {severity: 'major', sector: m.target, end: until});
       });
     }
     redHistory.push(past);
@@ -429,7 +429,7 @@ export function simulate(world, log = {}) {
     }
     if (!ok) return;
     sim.white.push({...ev, at: t, until: ev.duration ? until : null, values});
-    say(t, 'white_event', ev.title, `${dtg(t)}. ` + capital(fill(ev.text, values)), {severity: ev.kind === 'support' ? 'info' : 'moderate', key: ev.key, end: ev.duration ? until : null, tag: ev.tag});
+    say(t, 'white_event', ev.title, capital(fill(ev.text, values)), {severity: ev.kind === 'support' ? 'info' : 'moderate', key: ev.key, end: ev.duration ? until : null, tag: ev.tag});
   }
 
   // The crews: what an aircraft on station for a subject under way does about finding it (crew.js).
@@ -452,7 +452,7 @@ export function simulate(world, log = {}) {
     if (leave != null && t + Math.max(0, km(ac, station.centre) - station.radius) / asset.speed_kmh * 3600 >= leave) return 'not enough fuel';
     if (parked) {
       ac.sorties++; ac.launchedAt = t;
-      say(t, 'launch', `${asset.name} airborne`, `${asset.roster.type} launched from ${asset.home.name} for ${pir.id}, ${pir.title}.`, {side: 'blue', asset: asset.id, pir: pir.id});
+      say(t, 'launch', `${asset.name} airborne · ${pir.id}`, `Launched from ${asset.home.name} for ${pir.id}, ${pir.title}.`, {side: 'blue', asset: asset.id, pir: pir.id});
     }
     crews.leave(ac, t, 'sent elsewhere');
     Object.assign(ac, {phase: 'transit', order: o, pir, profile: o.profile, centre: station.centre, radius: station.radius,
@@ -468,14 +468,14 @@ export function simulate(world, log = {}) {
       const story = world.narratives.ENGAGED?.[0]?.text || '';
       crews.leave(ac, t, 'shot down');
       Object.assign(ac, {phase: 'lost', lostAt: t, alt: 0, nextCheck: Infinity});
-      say(t, 'aircraft_lost', `${asset.name} shot down`, `${asset.roster.type} shot down by OPFOR air defences over ${sector} (${top.name}; six-hour risk ${pct(risk.p)}). ` +
-        `Airframe lost for the rest of the exercise. ${story}`, {severity: 'critical', side: 'blue', asset: asset.id, pir: ac.pir.id, risk});
+      say(t, 'aircraft_lost', `${asset.name} shot down`, `Shot down over ${sector} by ${top.name} (six-hour risk ${pct(risk.p)}). ` +
+        `Airframe lost for the rest of the exercise.\n${story}`, {severity: 'critical', side: 'blue', asset: asset.id, pir: ac.pir.id, risk});
     } else {
       const story = world.narratives.DAMAGED?.[0]?.text || '';
       crews.leave(ac, t, 'damaged');
       Object.assign(ac, {phase: 'rtb', damaged: true, nextCheck: Infinity});
-      say(t, 'aircraft_damaged', `${asset.name} mission-killed`, `${asset.roster.type} damaged by OPFOR air defences over ${sector} (${top.name}; six-hour risk ${pct(risk.p)}). ${story} ` +
-        `It will be in repair for ${world.meta.repair_hours} hours after it lands.`, {severity: 'critical', side: 'blue', asset: asset.id, pir: ac.pir.id, risk});
+      say(t, 'aircraft_damaged', `${asset.name} mission-killed`, `Damaged over ${sector} by ${top.name} (six-hour risk ${pct(risk.p)}). RTB; ` +
+        `${world.meta.repair_hours} h in repair after landing.\n${story}`, {severity: 'critical', side: 'blue', asset: asset.id, pir: ac.pir.id, risk});
     }
   }
 
@@ -490,8 +490,8 @@ export function simulate(world, log = {}) {
     if (limit != null && t >= limit) {
       crews.leave(ac, t, 'out of fuel');
       Object.assign(ac, {phase: 'rtb', nextCheck: Infinity, eta: null});
-      say(t, 'fuel', `${asset.name} off station: fuel`, `${asset.roster.type} has the fuel to reach ${asset.home.name} and no more` +
-        `${ac.pir ? `; it has left its orbit for ${ac.pir.id}` : ''}. It will be turning round for ${asset.turnaround_hours} hours after it lands.`,
+      say(t, 'fuel', `${asset.name} off station · bingo fuel`, `RTB to ${asset.home.name}` +
+        `${ac.pir ? `; off station for ${ac.pir.id}` : ''}. ${asset.turnaround_hours} h turnaround after landing.`,
         {severity: 'moderate', side: 'blue', asset: asset.id, pir: ac.pir?.id});
     }
     const closure = ac.pir && fx.denied.get(ac.pir.sector), restriction = ac.pir && ac.profile === 'close' && fx.closeDenied.get(ac.pir.sector);
@@ -502,8 +502,8 @@ export function simulate(world, log = {}) {
       ac.phase = 'hold'; ac.nextCheck = Infinity;
       ac.holdAt = toward(sector, asset.holding || asset.home, sector.ring_km + 90);
       say(t, 'turned_away', `${asset.name} turned away`, closure
-        ? `${asset.roster.type} orbit for ${ac.pir.id} denied by the OPFOR air-defence closure over ${sector.name}; holding outside the ring until ${dtg(closure.until)}.`
-        : `${asset.roster.type} withdrew from its close orbit over ${sector.name} under the J3 stand-off restriction; holding until ${dtg(restriction.until)}.`,
+        ? `Orbit for ${ac.pir.id} denied by air-defence closure over ${sector.name}. Holding outside the ring until ${dtg(closure.until)}.`
+        : `Withdrew from close orbit over ${sector.name} under the J3 stand-off restriction. Holding until ${dtg(restriction.until)}.`,
         {severity: 'major', side: 'blue', asset: asset.id, pir: ac.pir.id});
       if (sector.defended) detect(ac, t);
     } else if (ac.phase === 'hold' && !barred) ac.phase = 'transit';
@@ -527,14 +527,14 @@ export function simulate(world, log = {}) {
           const repair = ac.damaged;
           Object.assign(ac, {phase: repair ? 'repair' : 'turnaround', alt: 0, pir: null, order: null, launchedAt: null,
             readyAt: t + (repair ? world.meta.repair_hours : asset.turnaround_hours) * 3600});
-          say(t, 'landed', `${asset.name} recovered`, `${asset.roster.type} landed at ${asset.home.name}; ${repair ? 'in repair' : 'turning round'} until ${dtg(ac.readyAt)}.`,
+          say(t, 'landed', `${asset.name} recovered`, `Landed at ${asset.home.name}; ${repair ? 'in repair' : 'turnaround'} until ${dtg(ac.readyAt)}.`,
             {side: 'blue', asset: asset.id});
         } else if (ac.phase === 'transit') {
           if (barred) { ac.phase = 'station'; return stepAircraft(ac, t); }
           ac.phase = 'station'; ac.arrivedAt = t; ac.angle = bearing(ac.centre, ac); ac.eta = null; ac.ingress = true;
           ac.nextCheck = t + 120 + Math.floor(600 * roll(seed, `delay:${ac.order.id}:${ac.checks}`));
-          say(t, 'on_station', `${asset.name} on station`, `${asset.roster.type} established its ${ac.profile === 'close' ? 'close' : 'stand-off'} orbit for ${ac.pir.id}, ${ac.pir.title}.` +
-            (ac.pir.aim ? (ac.order.search === false ? ' The crew will hold at the estimate and not search.' : ' The crew is looking for a contact matching the last report.') : ''),
+          say(t, 'on_station', `${asset.name} on station · ${ac.pir.id}`, `${ac.profile === 'close' ? 'Close' : 'Stand-off'} orbit, ${ac.pir.title}.` +
+            (ac.pir.aim ? (ac.order.search === false ? ' Holding at datum, no search.' : ' Searching at datum.') : ''),
             {side: 'blue', asset: asset.id, pir: ac.pir.id});
           crews.arrive(ac, t);
         }
@@ -597,7 +597,7 @@ export function simulate(world, log = {}) {
       }
       if (o.rtb) {
         if (['transit', 'station', 'hold', 'holding'].includes(ac.phase)) { crews.leave(ac, t, 'recalled'); ac.phase = 'rtb'; ac.nextCheck = Infinity;
-          say(t, 'rtb', `${ac.asset.name} returning to base`, `${ac.asset.roster.type} is recovering to ${ac.asset.home.name}.`, {side: 'blue', asset: ac.asset.id}); }
+          say(t, 'rtb', `${ac.asset.name} RTB`, `Returning to ${ac.asset.home.name}.`, {side: 'blue', asset: ac.asset.id}); }
         continue;
       }
       const refused = launchOrRetask(ac, o, t);
@@ -606,26 +606,26 @@ export function simulate(world, log = {}) {
     while (fixIndex < fixes.length && fixes[fixIndex].t <= t) crews.fixed(fixes[fixIndex++], t);
     for (const ac of air.values()) { stepAircraft(ac, t); mark(ac, t); sample(ac, t); }
   }
-  say(0, 'inject', 'J2: Operation CORAL SENTRY', `${dtg(0)}. OPFOR has announced 'sea control drills' across the theater. INDOPACOM J2 issues ` +
-    `${pirs.filter(q => q.issued === 0).map(q => q.id).join(', ')}. Report by each requirement's latest time information is of value (LTIOV).`, {severity: 'major'});
+  say(0, 'inject', 'J2: Operation CORAL SENTRY', `OPFOR has announced 'sea control drills' across the theater. J2 issues ` +
+    `${pirs.filter(q => q.issued === 0).map(q => q.id).join(', ')}. Report by each LTIOV.`, {severity: 'major'});
   // METOC's forecasts come at the synoptic hours, as a weather centre's do; nothing else in the watch goes by them
   for (const hour of world.meta.metoc_hours) {
     const brief = metocBrief(world, hour);
     say(hour * HOUR, 'metoc', `METOC: ${dtg(hour * HOUR).slice(-5)} forecast`, `${brief.pattern}. Winds aloft ${brief.wind}.`, {brief, hour});
   }
   const notice = duration - world.meta.decision_notice_hours * HOUR;
-  say(notice, 'inject', `J2: ${hoursText(world.meta.decision_notice_hours)} to the decision`, `${dtg(notice)}. At ${dtg(duration)} the Commander decides whether to move ` +
-    'U.S. forces. Confirm reporting-path status before selecting the dissemination channel for each report.', {severity: 'major'});
+  say(notice, 'inject', `J2: ${hoursText(world.meta.decision_notice_hours)} to the decision`, `Commander decides at ${dtg(duration)} whether to move ` +
+    'U.S. forces. Confirm reporting-path status before choosing each dissemination channel.', {severity: 'major'});
   for (const pir of pirs) {
     // a subject under way comes with its last report, and a new one every few hours while the requirement is open
     const reports = pir.aim ? pir.reports : [];
     say(pir.issued, 'pir_issued', `New requirement · ${pir.id}`, (pir.inject_text || `${pir.id}: ${pir.question} LTIOV: ${dtg(pir.baseDeadline)}.`) +
-      (reports.length ? ' ' + reportText(reports[0], pir.motion) : ''), {pir: pir.id, severity: pir.priority === 1 ? 'major' : 'info'});
+      (reports.length ? '\n' + reportText(reports[0], pir.motion) : ''), {pir: pir.id, severity: pir.priority === 1 ? 'major' : 'info'});
     for (const r of reports.slice(1)) if (r.received < pir.deadline) say(r.received, 'locating', `J2: locating report · ${pir.id}`,
-      `${dtg(r.received)}. ${pir.id}, ${pir.title}. ${reportText(r, pir.motion)}`, {pir: pir.id, report: r.id});
-    say(pir.deadline, 'pir_deadline', `LTIOV · ${pir.id}`, `The latest time information is of value for ${pir.id} has passed.`, {pir: pir.id, severity: 'moderate'});
+      `${pir.title}. ${reportText(r, pir.motion)}`, {pir: pir.id, report: r.id});
+    say(pir.deadline, 'pir_deadline', `LTIOV · ${pir.id}`, `${pir.id} LTIOV passed.`, {pir: pir.id, severity: 'moderate'});
   }
-  for (const tip of sim.tips) say(tip.t, 'tip', `Tipper · ${tip.pir}`, `${tip.text}. Low confidence, single source: a tipper, not imagery.`, {pir: tip.pir});
+  for (const tip of sim.tips) say(tip.t, 'tip', `Tipper · ${tip.pir}`, `${tip.text}. Single-source tipper, low confidence; not imagery.`, {pir: tip.pir});
   sim.events.sort((a, b) => a.t - b.t);
   for (const ac of air.values()) sim.aircraft.set(ac.asset.id, {asset: ac.asset, route: ac.route, timeline: ac.timeline, lostAt: ac.lostAt ?? null, sorties: ac.sorties});
   sim.done = true;
@@ -661,9 +661,9 @@ export function satelliteStatus(world, sim, sat, t) {
   const out = sim.satOutages.find(o => o.sat === sat.id && t > o.passEnd && t < o.until);
   if (out) return {down: true, why: out.kind === 'dazzle' ? 'Focal plane safed after laser dazzle' : 'Radar payload offline after jamming', until: out.until, code: 'offline'};
   const event = fx.satDown.get(sat.id);
-  if (event) return {down: true, why: event.why === 'manoeuvre' ? 'Collision-avoidance manoeuvre' : 'Re-tasked to a national requirement outside the theater', until: event.until, code: event.why};
+  if (event) return {down: true, why: event.why === 'manoeuvre' ? 'Collision-avoidance manoeuvre' : 'Retasked to a national requirement outside the theater', until: event.until, code: event.why};
   const jammed = fx.downlink.get(sat.id);
-  if (jammed) return {down: true, why: 'Downlink jammed: no connection to the satellite', until: jammed.until, code: 'downlink'};
+  if (jammed) return {down: true, why: 'Downlink jammed', until: jammed.until, code: 'downlink'};
   return {down: false};
 }
 
@@ -775,7 +775,7 @@ export function lookAt(world, sim, asset, pir, t, mode = null) {
     if (!at || at.lost) return {ok: false, reason: 'lost'};
     if (!at.airborne) return {ok: false, reason: 'ground'};
     if (at.damaged) return {ok: false, reason: 'damaged', detail: 'Sensor turret lost to battle damage'};
-    if (severe(world.weather, at.lat, at.lon, hours)) return {ok: false, reason: 'weather', detail: 'Severe convection: the aircraft cannot hold a stable orbit here'};
+    if (severe(world.weather, at.lat, at.lon, hours)) return {ok: false, reason: 'weather', detail: 'Severe convection: no stable orbit'};
     look = aircraftLook(world, asset, at, at.profile, {...pir, isar_target: pir.isar_identifies}, t, mode);
     if (!look.ok) return look;
     extra = {dazzle: 0, jam: 0, latency: 0, phase: at.phase};
@@ -924,7 +924,7 @@ export function openGame(world, storage = globalThis.localStorage) {
     // moment it is marked; marking the same exposure again replaces the mark from then on.
     markFix(shotId, place, t) {
       const shot = this.log.shots.find(s => s.id === shotId), pir = shot && this.world.pirs.find(p => p.id === shot.pir);
-      if (!shot || !isMoving(this.world, pir)) return {ok: false, why: 'A fix is marked on an exposure of a requirement whose subject is under way'};
+      if (!shot || !isMoving(this.world, pir)) return {ok: false, why: 'A fix applies only to a subject under way'};
       if (shot.bumped || t < shot.availableAt) return {ok: false, why: 'That exposure has not been delivered'};
       if (!Number.isFinite(place?.lat) || !Number.isFinite(place?.lon)) return {ok: false, why: 'A fix needs a position'};
       const fix = {id: this.nextId('FIX'), pir: pir.id, shot: shot.id, t, at: shot.t, lat: place.lat, lon: place.lon};
@@ -962,9 +962,9 @@ export function canEscalate(world, game, pirId, t) {
   if (!pir) return {ok: false, why: 'Unknown requirement'};
   if (used >= world.meta.escalations) return {ok: false, why: 'No escalations left this exercise'};
   if (game.log.escalations.some(e => e.pir === pirId)) return {ok: false, why: `${pirId} has already been escalated once`};
-  if (t >= pir.deadline) return {ok: false, why: 'The latest time of value has passed'};
-  if (pir.deadline >= world.duration) return {ok: false, why: 'The requirement already runs to the Commander\'s decision, so no extension can be granted'};
-  if (t < pir.deadline - window * HOUR) return {ok: false, why: `Escalation answers a deadline you cannot meet: it opens ${hoursText(window)} before the latest time of value, at ${dtg(pir.deadline - window * HOUR)}`};
+  if (t >= pir.deadline) return {ok: false, why: 'LTIOV passed'};
+  if (pir.deadline >= world.duration) return {ok: false, why: 'LTIOV is already the Commander\'s decision; no extension possible'};
+  if (t < pir.deadline - window * HOUR) return {ok: false, why: `Escalation opens ${hoursText(window)} before the LTIOV, at ${dtg(pir.deadline - window * HOUR)}`};
   return {ok: true, left: world.meta.escalations - used, hours: world.meta.extension_hours, deadline: Math.min(world.duration, pir.deadline + world.meta.extension_hours * HOUR)};
 }
 
