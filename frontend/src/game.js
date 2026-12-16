@@ -537,7 +537,7 @@ export function simulate(world, log = {}) {
           ac.phase = 'station'; ac.arrivedAt = t; ac.angle = bearing(ac.centre, ac); ac.eta = null; ac.ingress = true;
           ac.nextCheck = t + 120 + Math.floor(600 * roll(seed, `delay:${ac.order.id}:${ac.checks}`));
           say(t, 'on_station', `${asset.name} on station`, `${asset.roster.type} established its ${ac.profile === 'close' ? 'close' : 'stand-off'} orbit for ${ac.pir.id}, ${ac.pir.title}.` +
-            (ac.pir.aim ? (ac.order.search === false ? ' The crew will hold at the estimate and not search.' : ' The crew is looking for a contact matching the last report.') : ''),
+            (ac.pir.aim ? (ac.order.search === false ? ' The crew will hold at the estimate and not search.' : (ac.pir.reports?.[0]?.kind === 'reckoned' ? ' The crew is looking for a contact matching the reckoning.' : ' The crew is looking for a contact matching the last report.')) : ''),
             {side: 'blue', asset: asset.id, pir: ac.pir.id});
           crews.arrive(ac, t);
         }

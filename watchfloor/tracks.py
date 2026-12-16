@@ -124,6 +124,8 @@ MOTION = {
 #                         the speed of a standard departure. It is given once, with the requirement; it is true
 #                         whatever is there, and where nothing has left it is an estimate of empty sea.
 #             "sighting"  a position and a time and nothing else: no course or speed is offered
+#   words     what a crew that holds a contact calls it, where the number of vessels is not the same in every
+#             variant and so cannot be said (`company` is then only how many returns a sweep must show together)
 #   depart_km a sortie's first leg, straight out of the harbour on its base course: inside the margins a track
 #             otherwise keeps from the coast and from other sites, which a ship leaving port cannot keep
 #   variants  as MOTION's, with two more stories: "sortie" (in harbour until the time it leaves, then a transit)
@@ -132,7 +134,7 @@ PART_SUFFIX = "b"             # the moving part's target is named after its requ
 DEPART_ERROR = 1200           # a sortie leaves within twenty minutes of the time the reckoning assumes
 MIXED = {
     "SORTIE": {
-        "on": True, "top_kn": 30, "area_km": 260, "anchor_km": 0, "company": 4, "depart_km": 26, "report": "reckoned",
+        "on": True, "top_kn": 30, "area_km": 260, "anchor_km": 0, "company": 4, "words": "a column of vessels", "depart_km": 26, "report": "reckoned",
         "source": "the watch's own reckoning from the surge in signals",
         "fixed": {"id": "harbour", "name": "the harbour"},
         "moving": {"id": "sea", "name": "to seaward", "title": "South of Yulin, to seaward", "extent_m": 3600},
@@ -505,7 +507,7 @@ def compile_parts(seed, key: str, variant: str, pir_id: str, issued: int, site: 
     axis = None if not v or v["story"] in ("drift", "moored") else round(_between(v["base"], _roll(seed, f"{key}:base")), 1)
     return {"fixed": dict(spec["fixed"]),
             "moving": {**spec["moving"], "target": target, "report": spec["report"],
-                       "motion": {"top_kn": spec["top_kn"], "accuracy": dict(ACCURACY), "company": spec["company"]},
+                       "motion": {"top_kn": spec["top_kn"], "accuracy": dict(ACCURACY), "company": spec["company"], **({"words": spec["words"]} if "words" in spec else {})},
                        "reports": reports, "track": truth, "axis": axis,
                        "leaves": truth[1]["t"] if v and v["story"] == "sortie" else None},
             "shows": {part: dict(what) for part, what in spec["shows"][variant].items()}}

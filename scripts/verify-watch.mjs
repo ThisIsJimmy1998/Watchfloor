@@ -62,7 +62,7 @@ for (const file of files) {
   // and stop when the hold does; and a contact report is a position on the sea, not the subject's truth by another name.
   const crewSim = game.sim, every = world.meta.crew?.contact_every;
   for (const e of crewSim.events.filter(e => /^(crew_|contact|search_)/.test(e.kind)))
-    assert(!/destroyer|warship|combatant|frigate|cable ship|tug\b|tender|submarine|merchant|tanker|bulk|replenishment/i.test(e.title + ' ' + e.detail), `"${e.title}" says what the contact is`);
+    assert(!/destroyer|warship|combatant|frigate|cable ship|tug\b|tender|submarine|merchant|tanker|bulk|replenishment|amphibious|assault ship|fast attack|fast craft|pontoon|barrier|\bpens?\b|minelay|\bmines?\b/i.test(e.title + ' ' + e.detail), `"${e.title}" says what the contact is`);
   for (const h of crewSim.holds) {
     const mine = crewSim.contacts.filter(c => c.hold === h.n);
     assert(mine.length === h.reports && mine[0].t === h.from, `hold ${h.n} begins with its first contact report`);
@@ -88,11 +88,25 @@ for (const file of files) {
   // The subjects under way: the watch above was played against them, from the last report, by search. Every fix
   // the scripted analyst marks is a position, the shipping it searched among is in the exercise, and an exercise
   // compiled without tracks (a stored one from before) has neither and is played at its named sites.
-  if (world.meta.moving_targets && world.pirs.some(p => p.moving)) {
+  // A requirement asked in two parts: it is issued with the same kind of words whatever is there; where nothing
+  // has left, nothing is ever exposed or held as its moving part; and its report rests on the parts it cites.
+  for (const p of world.pirs.filter(q => q.parts && world.meta.moving_targets)) {
+    const part = crewSim.pirs.find(q => q.of === p.id), issue = crewSim.events.find(e => e.kind === 'pir_issued' && e.pir === p.id);
+    assert(part && part.aim && part.reports.length >= 1 && issue.detail.includes(part.id), `${p.id}: its moving part is a target with an estimate, named when the requirement is issued`);
+    assert(!/four large|eight|fast craft|moorings|alongside|pens|pontoon|mines?\b/i.test(issue.detail.slice((p.inject_text || '').length)), `${p.id}: what is said of the moving part says what is there`);
+    if (part.reports[0].kind === 'reckoned') assert(part.reports.length === 1 && Math.abs(part.reports[0].lat - p.lat) < 1e-3 && Math.abs(part.reports[0].lon - p.lon) < 1e-3, `${p.id}: a reckoning is one, from the site`);
+    if (part.absent) {
+      assert(!game.log.shots.some(s => s.pir === part.id) && !game.log.fixes.some(f => f.pir === part.id), `${p.id}: an exposure or a fix on a moving part that is not there`);
+      assert(!crewSim.holds.some(h => h.pir === part.id && h.subject), `${p.id}: a crew holds what is not there`);
+    }
+    const row = result.requirements.find(r => r.pir.id === p.id);
+    assert(row && row.state.parts && (row.state.state === 'NONE' || Object.keys(row.state.parts).length === 2), `${p.id} is scored as one requirement in two parts`);
+  }
+  if (world.meta.moving_targets && world.pirs.some(p => p.moving || p.parts)) {
     assert(Array.isArray(world.traffic) && world.traffic.length > 50, 'neutral shipping is compiled with the exercise');
     for (const f of game.log.fixes) assert(f.clear || Number.isFinite(f.lat) && Number.isFinite(f.lon), 'every fix has a position');
     console.log(`  Subjects under way, among ${world.traffic.length} neutral vessels: ` +
-      hunt.map(h => `${h.pir} ${h.key}: ${h.found ? `found on ${h.found} look${h.found === 1 ? '' : 's'}, first ${((h.firstFound - world.pirs.find(p => p.id === h.pir).issued) / 3600).toFixed(1)} h after issue` : h.missed ? 'never found' : 'no sensor had a look'}` +
+      hunt.map(h => `${h.pir} ${h.key}: ${h.found ? `found on ${h.found} look${h.found === 1 ? '' : 's'}, first ${((h.firstFound - crewSim.pirs.find(p => p.id === h.pir).issued) / 3600).toFixed(1)} h after issue` : crewSim.pirs.find(p => p.id === h.pir).absent ? 'nothing was there' : h.missed ? 'never found' : 'no sensor had a look'}` +
         `${h.missed ? `, ${h.missed} look${h.missed === 1 ? '' : 's'} found nothing` : ''}`).join('; ') + `; ${game.log.fixes.filter(f => !f.clear).length} fixes marked.`);
   }
 }

@@ -256,7 +256,7 @@ function movingSites(pir, t, alert, sub) {
   const out = [{id: pir.id, kind: 'target', lat: e.lat, lon: e.lon, ringKm: Math.max(1, Math.round(e.radiusKm)), dashed: true, label: `${pir.id} · P${pir.priority} · ESTIMATE`, alert: !!alert,
     sub: `${way} · within ${Math.round(e.radiusKm)} km · ${sub}`, path: [point(e.datum), point(e), ...ahead.map(point)]}];
   const fixes = fixesOn(S.game, pir.id, t).slice(-6), r = e.report;
-  out.push({id: pir.id + '-report', kind: 'report', lat: r.lat, lon: r.lon, label: `${pir.id} LAST REPORT ${dtgOf(r.t).slice(3)}`, sub: r.kn < STOPPED_KN ? 'no way on' : `${String(r.course).padStart(3, '0')}° ${r.kn} kt`,
+  out.push({id: pir.id + '-report', kind: 'report', lat: r.lat, lon: r.lon, label: `${pir.id} ${r.kind === 'reckoned' ? 'RECKONED FROM' : r.kind === 'sighting' ? 'LAST SIGHTING' : 'LAST REPORT'} ${dtgOf(r.t).slice(3)}`, sub: r.kn < STOPPED_KN ? 'no way on' : `${String(r.course).padStart(3, '0')}° ${r.kn} kt`,
     ringKm: e.datum.kind === 'report' ? Math.round(e.farthestKm) : 0, faint: true, dashed: true});
   for (const f of fixes) out.push({id: f.id, kind: 'fix', lat: f.lat, lon: f.lon, label: `${pir.id} FIX ${dtg(f.at).slice(3)}`, sub: '',
     ringKm: e.datum.id === f.id ? Math.round(e.farthestKm) : 0, faint: true, dashed: true});
@@ -299,7 +299,7 @@ function cueList() {
   const w = world(), list = [];
   for (const e of sim().events) {
     if (['on_station', 'aircraft_lost', 'aircraft_damaged', 'turned_away', 'fuel', 'sat_interrupted', 'comms_down', 'airspace_closed', 'threat', 'counter_recon', 'white_event', 'tip', 'locating', 'metoc', 'inject',
-      'crew_search', 'contact', 'contact_lost', 'contact_released', 'search_exhausted', 'search_suspended'].includes(e.kind) && e.t > 0)
+      'crew_search', 'contact', 'contact_lost', 'contact_released', 'search_exhausted', 'search_suspended', 'search_covered'].includes(e.kind) && e.t > 0)
       list.push({t: e.t, kind: 'event', event: e});
     if (e.kind === 'pir_issued' && e.t > 0) list.push({t: e.t, kind: 'pir', pir: e.pir, event: e});
   }
@@ -341,7 +341,7 @@ function describe(cue) {
   if (e.kind === 'on_station') actions.push(['Operate the sensor', () => openCamera(e.asset, e.pir)]);
   else if (e.kind === 'contact') actions.push(['Operate the sensor', () => openCamera(e.asset, e.pir)], ['Open the requirement', () => openRequirement(e.pir)]);
   else if (e.kind === 'crew_search') actions.push(['Watch from the sensor', () => openCamera(e.asset, e.pir)], ['Stop the search', () => crewWord(e.asset, 'hold')]);
-  else if (e.kind === 'search_exhausted' || e.kind === 'contact_lost' || e.kind === 'contact_released' || e.kind === 'search_suspended') actions.push(['Task this aircraft', () => openTasking(e.asset)], ['Open the requirement', () => openRequirement(e.pir)]);
+  else if (e.kind === 'search_exhausted' || e.kind === 'contact_lost' || e.kind === 'contact_released' || e.kind === 'search_suspended' || e.kind === 'search_covered') actions.push(['Task this aircraft', () => openTasking(e.asset)], ['Open the requirement', () => openRequirement(e.pir)]);
   else if (e.kind === 'threat' || e.kind === 'airspace_closed' || e.kind === 'comms_down' || e.kind === 'sat_interrupted' || e.kind === 'metoc') actions.push([e.kind === 'metoc' ? 'Read the forecast' : 'Threat picture', () => setTab('threat')]);
   else if (e.pir) actions.push(['Open the requirement', () => openRequirement(e.pir)]);
   return {tone: e.severity === 'critical' ? 'red' : e.side === 'blue' ? 'blue' : e.severity === 'major' ? 'amber' : 'white', title: e.title, detail: e.detail, actions};
