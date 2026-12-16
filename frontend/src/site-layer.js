@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import {destination} from './geo.js';
 
-const TONES = {target: 0xf1d2a0, sam: 0xff6b55, patrol: 0xff9a55, laser: 0x9dff7a, jammer: 0xc79bff, base: 0x75dcff, comms: 0x8fb7c9, report: 0xf1d2a0, fix: 0xfff3d6, contact: 0x75dcff, search: 0x75dcff};
+const TONES = {target: 0xf1d2a0, sam: 0xff6b55, patrol: 0xff9a55, laser: 0xff2f5b, jammer: 0xff8a1f, base: 0x75dcff, comms: 0x8fb7c9, report: 0xf1d2a0, fix: 0xfff3d6, contact: 0x75dcff, search: 0x75dcff};
 const GLYPH = {target: '◎', sam: '▲', patrol: '✈', laser: '✦', jammer: '≋', base: '⌂', comms: '⇄', report: '△', fix: '✕', contact: '◆', search: '⌖'};
 
 export function createSites(scene, labelLayer, geodeticPosition, onSite) {

@@ -1,7 +1,7 @@
 /* Operation CORAL SENTRY: the collection, exploitation and reporting layers of the watch.
    Colours and type follow the watch floor's own: navy glass, cyan for Blue, gold for the
    requirement, red for OPFOR. Green, yellow and red on a row always mean fit for the task. */
-.wf-shell{--green:#8fd6a0;--yellow:#e6cf7e;--amber:#f1c58b;--laser:#9dff7a;--jam:#c79bff;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace}
+.wf-shell{--green:#8fd6a0;--yellow:#e6cf7e;--amber:#f1c58b;--laser:#ff2f5b;--jam:#ff8a1f;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace}
 .wf-shell .late{color:var(--red)!important;font-style:normal}
 .wf-shell [hidden]{display:none!important}
 .wf-panel-tabs{grid-template-columns:repeat(5,1fr)!important}
