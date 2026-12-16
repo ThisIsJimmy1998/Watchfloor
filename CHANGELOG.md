@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased: Blue's airfields, and aircraft that leave and return to them
+
+Blue's three bases are places in the world, Blue's aircraft stand on them, and each sortie begins with a taxi and a
+take-off and ends with an approach and a landing, all seen from the aircraft's own sensor. The rules, the replayed
+route, the scoring, the evidence rule, saves and the world payload are unchanged. `docs/CORAL_SENTRY.md` ("Blue's
+airfields") says what of each base is from the public record and what is fill.
+
+### Added
+- **Andersen, Basa and Antonio Bautista** (`blue-bases.js`, `scenes-blue.js`), built as the target scenes are:
+  the real runways (two parallel at Andersen on its plateau above the cliffs; one among the rice fields at Basa;
+  Puerto Princesa's one runway between the town and the sea), taxiways, aprons and stands, hangars, tower, fuel,
+  the base, a perimeter, and the country round each. Airfield lighting comes on at dusk. A base is stood up only
+  for a picture that can see it.
+- **Blue's aircraft on the ground** (`blue-aircraft.js`): the Hangar's models at true size on their own parking
+  places, with ground equipment for parked, turning round and in repair, visible from overhead and from each other.
+- **The drawn flight** (`blue-flight.js`): engine start, taxi to the runway into the wind, the take-off run at the
+  type's own performance, the climb and the turn on course to a join with the rules' route; and home by a descent,
+  a three-degree final, touchdown at the rules' minute, the landing run, the taxi in and the shut-down.
+- **The view from the field** (`blue-sight.js`): the sensor of an aircraft on the ground or near its base is the
+  free look from its turret, ahead unless the operator turns it, and carries on into the en-route free look
+  without a cut. The console's status line says what the aircraft is doing.
+
+### Changed
+- The sensor of an aircraft on the ground opens its console (it opened the tasking dialog), and the console stays
+  open when the aircraft lands (it closed with "The aircraft is no longer airborne"). The console's Task button
+  tasks it as before.
+- The Surface view of a selected aircraft with a camera works on the ground as in the air.
+- An aircraft with a radar and no camera (the RQ-4B, the RQ-180) shows no picture on the ground or below 600 m and
+  says why.
+- The map draws an aircraft along its drawn path near its field.
+
 ## Unreleased: speeds, typed briefers, saves, and the watch in five steps
 
 Five changes asked for after a play-through. The rules, the scoring and the exercise are unchanged.

@@ -1,0 +1,119 @@
+// Blue's three airfields as numbers: where each runway, taxiway, apron and parking place lies, and how each type of
+// aircraft gets from its parking place to the runway and back. Nothing here draws anything (scenes-blue.js builds
+// the places from these numbers and a test holds the two together) and nothing here knows the time.
+//
+// Each field has its own frame, in metres about the base's point on the map: u along the runway toward its
+// higher-numbered end's heading (`bearing`, degrees true), v to the right of that. So a point (u, v) is
+// u sin B + v cos B east and -u cos B + v sin B south of the base's point.
+//
+// What is from knowledge and what is fill: the runways' number, designators, headings and lengths are the real
+// fields' as far as they are publicly listed; which side the aprons and the base lie on follows the real places.
+// Every taxiway, stand, building and distance within the field is laid out to be plausible, not surveyed.
+import {toGeo, toLocal} from './world-frame.js';
+
+const RAD = Math.PI / 180;
+// (stands: the centre of an aircraft parked there, facing the taxi lane in front of it)
+export const FIELDS = {
+  // Andersen Air Force Base, Guam: two parallel runways, 06L/24R (3,218 m) and 06R/24L (3,409 m), on the limestone
+  // plateau at the island's north end, 180 m above the sea; the long main apron and the base lie south of them.
+  ANDERSEN: {
+    id: 'ANDERSEN', bearing: 66, elevation: 165, surface: 165.3,
+    runways: [{v: 380, a: -1705, b: 1705, width: 61, low: '06R', high: '24L'}, {v: -380, a: -1609, b: 1609, width: 61, low: '06L', high: '24R'}],
+    taxiway: 570, links: [-1665, -900, 0, 900, 1665], side: 1,
+    apron: {a: -1500, b: 1300, near: 640, far: 930}, lane: 668, back: 880, throats: [-1380, -700, 0, 700, 1180],
+    stands: [[-1230, 780], [-1110, 780], [-990, 780], [-870, 780]], spacing: 120,
+    // (the north side: the cross taxiways to the far runway, its own taxiway and the north ramp)
+    north: {taxiway: -570, cross: [-1560, 0, 1560], apron: {a: -700, b: 300, near: -640, far: -860}},
+  },
+  // Basa Air Base, Floridablanca, Pampanga: one runway, 03/21, on the plain below Mount Arayat; the base and its
+  // aprons are on the western side.
+  BASA: {
+    id: 'BASA', bearing: 28, elevation: 3, surface: 3.3,
+    runways: [{v: 0, a: -1300, b: 1300, width: 45, low: '03', high: '21'}],
+    taxiway: -170, links: [-1262, -500, 300, 1262], side: -1,
+    apron: {a: -560, b: 520, near: -225, far: -430}, lane: -248, back: -402, throats: [-500, 300],
+    stands: [[-330, -325], [-250, -325], [-170, -325], [-90, -325]], spacing: 80,
+  },
+  // Antonio Bautista Air Base, Puerto Princesa, Palawan: the air force's side of Puerto Princesa's one runway,
+  // 09/27, which runs from the town to the shore of the Sulu Sea; the airport terminal is on the north side.
+  BAUTISTA: {
+    id: 'BAUTISTA', bearing: 89, elevation: 3, surface: 3.3,
+    runways: [{v: 0, a: -1500, b: 1100, width: 45, low: '09', high: '27'}],
+    taxiway: 150, links: [-1462, -400, 500, 1062], side: 1,
+    apron: {a: -330, b: 560, near: 200, far: 395}, lane: 222, back: 372, throats: [-250, 500],
+    stands: [[40, 297], [120, 297], [200, 297]], spacing: 80,
+    civil: {apron: {a: -760, b: -120, near: -150, far: -330}, links: [-640, -220]},
+  },
+};
+export const fieldOf = base => FIELDS[base?.id || base] || null;
+
+// A point of a field's frame as metres east and south of the base's point, and back; and as a place on the Earth.
+export function toSite(field, [u, v]) { const b = field.bearing * RAD; return [u * Math.sin(b) + v * Math.cos(b), -u * Math.cos(b) + v * Math.sin(b)]; }
+export function toField(field, [x, z]) { const b = field.bearing * RAD; return [x * Math.sin(b) - z * Math.cos(b), x * Math.cos(b) + z * Math.sin(b)]; }
+export function placeOf(field, base, p) { const [x, z] = toSite(field, p); return toGeo(base, x, z); }
+export function fieldPoint(field, base, place) { const l = toLocal(base, place); return toField(field, [l.x, l.z]); }
+
+// How each type flies near the ground, in metres and seconds: its acceleration down the runway and the speed it
+// leaves the ground at, its speed over the threshold and its braking, the radius of its turns in the pattern, how
+// steeply it first climbs, how fast it comes down from its cruising height, and where its turret is: metres ahead
+// of the aircraft's middle and above the pavement. A Reaper is slow and takes a long run; the two big high-altitude
+// aircraft and the flying wings leave the ground faster. The figures are plausible, not any manual's.
+export const AIRFRAMES = {
+  MQ9: {push: 1.45, unstick: 58, over: 56, brake: 1.5, turn: 1500, climb: 5, sink: 14, nose: 4.4, eye: 1.15, span: 20, length: 11},
+  MQ4: {push: 1.9, unstick: 70, over: 64, brake: 1.4, turn: 2600, climb: 9, sink: 19, nose: 6.2, eye: 1.3, span: 39.9, length: 14.5},
+  RQ4: {push: 2.0, unstick: 68, over: 62, brake: 1.4, turn: 2600, climb: 11, sink: 19, nose: 6.2, eye: 1.3, span: 39.9, length: 14.5},
+  RQ170: {push: 2.3, unstick: 72, over: 66, brake: 1.9, turn: 2400, climb: 8, sink: 18, nose: 1.9, eye: 1.0, span: 11.6, length: 4.5},
+  RQ180: {push: 2.0, unstick: 76, over: 68, brake: 1.6, turn: 3200, climb: 9, sink: 19, nose: 5.5, eye: 1.4, span: 40, length: 14},
+};
+export function typeOf(asset) {
+  const tag = String(asset.roster?.id ?? asset.id ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return Object.keys(AIRFRAMES).sort((a, b) => b.length - a.length).find(k => tag.startsWith(k)) || 'MQ9';
+}
+export const airframeOf = asset => AIRFRAMES[typeOf(asset)];
+
+// The parking place of each aircraft homed at a base: the base's stands in the order the exercise lists its aircraft.
+export function standOf(world, asset) {
+  const field = fieldOf(asset.home);
+  if (!field) return null;
+  const mates = world.assets.filter(a => a.home?.id === asset.home.id && a.kind !== 'satellite'), i = Math.max(0, mates.findIndex(a => a.id === asset.id));
+  const stand = field.stands[i % field.stands.length];
+  return {u: stand[0], v: stand[1], index: i % field.stands.length};
+}
+
+// The runway in use: into the wind. `wind` is the air's motion in metres a second east and south
+// (weather-visuals.js steeringWind). Returns +1 to take off and land toward +u (the low-numbered end's heading),
+// -1 toward -u, and the designator painted at the end the run starts from.
+export function runwayInUse(field, wind) {
+  const [wu] = toField(field, [wind?.x || 0, wind?.z || 0]), dir = wu > 0 ? -1 : 1, rw = field.runways[0];
+  return {dir, name: dir > 0 ? rw.low : rw.high, heading: (field.bearing + (dir > 0 ? 0 : 180)) % 360, headwind: -wu * dir};
+}
+
+export const LINE_UP = 55;            // metres down the runway from its end at which an aircraft is on the centreline, ready to roll
+export const AIM_POINT = 320;         // metres in from the threshold at which the wheels meet the runway
+// The way out, as points of the field's frame: off the stand to the lane in front, along it to the throat nearest
+// the way to go, down the parallel taxiway to the link at the runway's end, and round onto the centreline.
+export function wayOut(field, stand, dir) {
+  const rw = field.runways[0], end = dir > 0 ? rw.a : rw.b, link = dir > 0 ? field.links[0] : field.links.at(-1), start = end + dir * LINE_UP;
+  const throat = nearest(field.throats, stand.u + (link - stand.u) * .2);
+  return {start, points: [[stand.u, stand.v], [stand.u, field.lane], [throat, field.lane], [throat, field.taxiway], [link, field.taxiway], [link, rw.v + field.side * 26], [start, rw.v]]};
+}
+// The way in from where the landing run ends (`stop`, in u): on to the next link, back along the taxiway, round
+// the back of the stands and into the parking place from behind, so that the aircraft stops facing the lane.
+export function wayIn(field, stand, dir, touch, stop) {
+  const rw = field.runways[0], ahead = field.links.filter(l => (l - stop) * dir >= 30), off = ahead.length ? (dir > 0 ? Math.min(...ahead) : Math.max(...ahead)) : (dir > 0 ? field.links.at(-1) : field.links[0]);
+  const throat = nearest(field.throats, stand.u + (off - stand.u) * .2), beside = stand.u + (throat > stand.u ? 1 : -1) * field.spacing / 2;
+  return {off, points: [[touch, rw.v], [off - dir * 30, rw.v], [off, rw.v + field.side * 30], [off, field.taxiway], [throat, field.taxiway], [throat, field.lane], [beside, field.lane], [beside, field.back], [stand.u, field.back], [stand.u, stand.v]]};
+}
+const nearest = (list, to) => list.reduce((best, x) => Math.abs(x - to) < Math.abs(best - to) ? x : best, list[0]);
+
+// The three bases of an exercise as places that stand in the world: each has the shape the sensor view asks of
+// anything it stands up (an id, a point, the width of its ground) and is marked as no requirement.
+export const BASE_EXTENT = {ANDERSEN: 9000, BASA: 7000, BAUTISTA: 7000};
+const places = new WeakMap();
+export function basePlaces(world) {
+  if (!world?.bases) return [];
+  let out = places.get(world.bases);
+  if (!out) places.set(world.bases, out = Object.entries(world.bases).filter(([id]) => FIELDS[id]).map(([id, b]) =>
+    ({id: 'BASE-' + id, key: 'BASE_' + id, base: id, name: b.name, lat: b.lat, lon: b.lon, extent_m: BASE_EXTENT[id], variant: 'true', issued: 0, deceivable: false})));
+  return out;
+}

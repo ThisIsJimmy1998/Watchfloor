@@ -31,6 +31,8 @@ import {createWorldGround} from './world-ground.js';
 import {conditions, tideAt} from './weather-visuals.js';
 import {createAtmosphere} from './sensor-atmosphere.js';
 import {createHorizon, gazeOf, touching, drop, groundRange, REACH} from './sensor-horizon.js';
+import {buildBaseScene} from './scenes-blue.js';
+import {blueAircraft, crewMesh} from './blue-aircraft.js';
 
 const CLOUD_ALT = 1700, TILE = 512;                     // (the deck's height is sensor-atmosphere.js's ALT: the same number)
 // the cloud tile at three sizes, each turned: [metres across, cos and sin of its turn, share]
@@ -326,7 +328,8 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     let entry = built.get(key);
     if (!entry) {
       // a requirement that shares its place with the place's host is built without the place
-      const scn = build(pir, ccd, {shared: placeHost(world, pir).id !== pir.id, world});
+      // (one of Blue's own bases is a place and no requirement: scenes-blue.js builds it)
+      const scn = pir.base ? buildBaseScene(pir, world) : build(pir, ccd, {shared: placeHost(world, pir).id !== pir.id, world});
       // the world has one sea: the scene keeps its chart and gives up its own sheet of water
       scn.group.traverse(o => { if (o.userData.sea) o.visible = false; });
       scn.group.visible = false; scene.add(scn.group);
@@ -368,7 +371,27 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     shown.sort((a, b) => a.distance - b.distance);
     retire();
     sail(view, t, aim);
+    park(view, t, aim);
     return {aim, shown};
+  }
+  // ---- Blue's own aircraft near their bases (`view.blue`, from blue-flight.js through blue-sight.js): each where it
+  // is drawn at this moment, on its parking place with the equipment its state calls for, on the taxiway, on the
+  // runway or in the air, at true size. A model is made when its aircraft first comes into a picture.
+  const flock = new Map();
+  function park(view, t, aim) {
+    for (const entry of flock.values()) entry.holder.visible = false;
+    for (const a of view.blue || []) {
+      let entry = flock.get(a.id);
+      if (!entry) { const made = blueAircraft(a.type), holder = new THREE.Group(); holder.add(made.group); made.group.rotation.order = 'ZYX'; holder.userData.blue = a.id; scene.add(holder); flock.set(a.id, entry = {holder, ...made, crew: null, state: null}); }
+      const at = toLocal(frame, a);
+      entry.holder.position.set(at.x, a.alt * 1000 - (view.free ? drop(Math.hypot(at.x - aim.x, at.z - aim.z)) : 0), at.z);
+      entry.holder.rotation.y = (90 - a.heading) * RAD;
+      entry.group.rotation.set((a.bank || 0) * RAD, 0, (a.pitch || 0) * RAD);
+      if (entry.gear) entry.gear.visible = a.gear > .5;
+      // the ground equipment that goes with its state: about it when it is parked, turning round or in repair, gone when it moves
+      if (entry.state !== (a.state || null)) { if (entry.crew) entry.holder.remove(entry.crew); entry.crew = a.state ? crewMesh(a.type, a.state) : null; if (entry.crew) entry.holder.add(entry.crew); entry.state = a.state || null; }
+      entry.holder.visible = true; entry.holder.updateMatrixWorld(true);
+    }
   }
   // ---- the merchant ships and fishing boats of the exercise that are near enough to be in the picture: each
   // where it is at this moment, on its course, with the wake of its speed. A model is made when its vessel
@@ -704,6 +727,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     for (const entry of fleet.values()) scrap(entry);
     blips.geometry.dispose(); blips.material.dispose();
     horizon.dispose(); waterline.geometry.dispose(); waterline.material.dispose();
+    for (const entry of flock.values()) scene.remove(entry.holder); flock.clear();
     atmosphere.dispose();
     ground.dispose();
     renderer.dispose(); renderer.forceContextLoss();
