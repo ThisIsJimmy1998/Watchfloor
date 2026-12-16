@@ -29,7 +29,7 @@ const LEE = [-9017, -3002];
 // The crest of the rim, going round from the east lip of the entrance: up the east side, over the north point,
 // down the west side and back along the south to the west lip. The first points and the last two are the
 // entrance as DREDGE has always had it; the run past LEE is the bank as MILITIA has always had it.
-const RIM = [[-130, 363], [495, 255], [915, -140], [975, -700], [1000, -1400], [960, -2600], [700, -4300], [150, -6600], [-700, -9000], [-1900, -11300], [-3400, -13300], [-5000, -14700], [-6300, -15150],
+export const RIM = [[-130, 363], [495, 255], [915, -140], [975, -700], [1000, -1400], [960, -2600], [700, -4300], [150, -6600], [-700, -9000], [-1900, -11300], [-3400, -13300], [-5000, -14700], [-6300, -15150],
   [-7500, -14800], [-8900, -13500], [-10300, -11600], [-11600, -9300], [-12600, -7200], [-13150, -5600], [-13100, -4600], [-12450, -3980], [-11500, -3740],
   [LEE[0] - 1500, LEE[1] - 640], [LEE[0] - 760, LEE[1] - 575], [LEE[0] - 60, LEE[1] - 545], [LEE[0] + 640, LEE[1] - 585], [LEE[0] + 1350, LEE[1] - 560], [LEE[0] + 2300, LEE[1] - 250],
   [-5300, -2200], [-3800, -1050], [-2500, -160], [-1500, 340], [-490, 398]];

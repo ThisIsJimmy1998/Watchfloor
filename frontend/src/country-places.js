@@ -89,7 +89,13 @@ export function threatPlaces(world) {
   }
   return out;
 }
-const placesOf = world => [...countryPlaces(world), ...threatPlaces(world)];
+// ---- The reefs beyond their requirement scenes (scenes-reefs.js): Fiery Cross Reef's long reef and anchorage, laid out
+// in the FIGHTERS site's metres; Scarborough Shoal's wrecks, in the DREDGE site's. They stand whatever the exercise holds.
+const REEFS = [{reef: 'FIERY', name: 'Fiery Cross Reef', lat: 9.548, lon: 112.888, box: [-2500, -17000, 23200, 4000]},
+  {reef: 'SCARBOROUGH', name: 'Scarborough Shoal', lat: 15.108, lon: 117.826, box: [-13600, -15600, 1600, 1000]}];
+const reefList = REEFS.map(r => ({id: 'REEF-' + r.reef, key: 'REEF_' + r.reef, ...r, extent_m: Math.max(r.box[2] - r.box[0], r.box[3] - r.box[1]), variant: 'true', issued: 0, deceivable: false}));
+export const reefPlaces = () => reefList;
+const placesOf = world => [...countryPlaces(world), ...threatPlaces(world), ...reefPlaces()];
 
 // How far a point of the Earth is from a place's ground, in metres (0 on it).
 function offGround(place, point) {

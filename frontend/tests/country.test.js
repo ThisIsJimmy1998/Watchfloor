@@ -21,6 +21,7 @@ const {sightOf} = await import('../src/blue-sight.js');
 const {viewOfShot} = await import('../src/sensor-aim.js');
 const {toLocal, toGeo} = await import('../src/world-frame.js');
 const {mainlandOf} = await import('../src/world-ground.js');
+const {km} = await import('../src/geo.js');
 
 // Exercises with the requirements at Yulin in each of the ways the exercises hold them (AMPHIB and SORTIE never together).
 const SITE = {AMPHIB: [18.221, 109.563, 2400], SORTIE: [18.196, 109.558, 4200], SUBS: [18.203, 109.694, 2000]};
@@ -85,8 +86,10 @@ test('the place costs nothing in a picture that cannot see it, and stands in eve
   // every requirement's own picture away from Hainan, from a satellite and from a turret over it: no place
   for (const pir of world.pirs.filter(p => !SITE[p.key])) {
     const view = {at: {lat: pir.lat, lon: pir.lon}, orbital: true, mode: 'EO', extent: Math.max(pir.extent_m, 40000)};
-    assert.deepEqual(countriesInView(world, view), [], pir.id);
-    assert.deepEqual(countriesInView(world, {...view, orbital: false, extent: 6000, free: {lat: pir.lat, lon: pir.lon, alt: 7600}}), [], pir.id + ' from a turret over it');
+    // (Sanya and the sites are nowhere near; the reefs stand only about their own requirements)
+    const near = v => countriesInView(world, v).filter(p => !(p.reef && km(p, pir) < 40));
+    assert.deepEqual(near(view), [], pir.id);
+    assert.deepEqual(near({...view, orbital: false, extent: 6000, free: {lat: pir.lat, lon: pir.lon, alt: 7600}}), [], pir.id + ' from a turret over it');
   }
   // the pictures at Yulin have it, whichever way they are taken
   for (const key of ['SORTIE', 'SUBS']) {
@@ -108,7 +111,7 @@ test('the place costs nothing in a picture that cannot see it, and stands in eve
   // an exposure drawn again at the desk stands the same country
   const pir = world.pirs.find(p => p.key === 'SUBS'), again = viewOfShot(world, sim, {pir: pir.id, mode: 'EO', t: 1000, orbital: true, azimuth: 0, elevation: 60, slantKm: 600, gsd: .5, extent: pir.extent_m, crop: {zoom: 1, x: 0, y: 0, width: 1920, height: 1200}});
   assert.ok(again.scenes.some(x => x.pir.country));
-  assert.deepEqual(withCountries(world, {at: {lat: 9.5, lon: 112.9}, orbital: true, mode: 'EO', extent: 5000, scenes: []}).scenes, []);
+  assert.deepEqual(withCountries(world, {at: {lat: 12, lon: 115}, orbital: true, mode: 'EO', extent: 5000, scenes: []}).scenes, []);
 });
 
 test('the place holds itself on the frame in a free look, and the scenes at Yulin with it', () => {
@@ -176,4 +179,24 @@ test('the Threat panel\'s batteries and laser sites stand on land, clear of ever
     }
     p.stateAt = null; scn.dispose();
   }
+});
+
+test('the reefs beyond their scenes: Fiery Cross Reef\'s long reef and anchorage, Scarborough\'s wrecks, clear of every frame', async () => {
+  const {reefPlaces, countriesInView} = await import('../src/country-places.js');
+  const {buildReefScene} = await import('../src/scenes-reefs.js');
+  const FRAMES = {RADARS: [9.563, 112.893, 1400], FIGHTERS: [9.548, 112.888, 1200], MILITIA: [15.135, 117.742, 2200], DREDGE: [15.108, 117.826, 2400]};
+  for (const place of reefPlaces()) {
+    const scn = buildReefScene(place), v = new THREE.Vector3();
+    assert.deepEqual(scn.evidence, []);
+    scn.group.updateMatrixWorld(true);
+    for (const [key, [lat, lon, extent]] of Object.entries(FRAMES)) {
+      const c = toLocal(place, {lat, lon}); let inside = 0;
+      scn.group.traverse(o => { if (!o.isMesh) return; const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); if (Math.abs(v.x - c.x) < extent / 2 + 50 && Math.abs(v.z - c.z) < extent / 2 + 50) inside++; } });
+      assert.equal(inside, 0, `${place.key} in ${key}'s frame`);
+    }
+    scn.dispose();
+  }
+  // and only in pictures that can see them
+  assert.deepEqual(countriesInView(world, {at: {lat: 18.2, lon: 109.6}, orbital: true, mode: 'EO', extent: 40000}).filter(p => p.reef), []);
+  assert.deepEqual(countriesInView(world, {at: {lat: 9.56, lon: 112.89}, orbital: true, mode: 'EO', extent: 1400}).map(p => p.key), ['REEF_FIERY']);
 });
