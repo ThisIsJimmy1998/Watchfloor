@@ -276,8 +276,9 @@ ${reader('pattern', 3, 'tile', false)}
 // The same read soft, for the shadow on a wide field ('lod' is log2 of the metres of deck under one pixel: where
 // a pixel spans several texels it reads their mean).
 ${reader('patternSoft', 3, 'soft', true)}
-// The finest size alone, read a few pixels broad: the lie of the cloud top, which the broader sizes barely tilt.
-${reader('bank', 1, 'soft', true)}
+// The two finer sizes, read a few pixels broad: the lie of the cloud top. (The broadest size barely tilts it. One
+// size alone would do for a single cloud, and would show its own repeat as a weave across a wide deck.)
+${reader('bank', 2, 'soft', true)}
 // Where a place lies on the world sheet, in metres from the frame's origin, and the octave it calls for.
 vec3 sheetOf(vec2 place) {
   return vec3(RK * place.y, -RK * (merc(place.x) - merc0), log2(K0 / cos(place.x)));
@@ -367,9 +368,9 @@ void main() {
     float lie = bank(cloud, sheet.xy, sheet.z, sky.g, lod + 2.2);
     float drop = lie - bank(cloud + sunWay * reach, sheet.xy + sunWay * (reach * stretch), sheet.z, sky.g, lod + 2.2);
     // deep convection stands higher: its towers throw more light and more shade
-    float slope = (9. + 6. * deep) * drop;
-    float lee = (.3 + .2 * deep) * smoothstep(.0, .085, -drop - .002 - sun.y * .014);
-    vec2 warp = vec2(d, lie * 2.5) - .5;
+    float slope = (6. + 4. * deep) * drop;
+    float lee = (.3 + .2 * deep) * smoothstep(.0, .13, -drop - .003 - sun.y * .022);
+    vec2 warp = vec2(d, lie * 1.4) - .5;
     #endif
     vec3 a = textureLod(lobes, world / ${g(LOBES[0])} + lobeAt[0] + .55 * warp, blur - ${Math.log2(LOBES[0]).toFixed(3)}).rgb - .5;
     float tuft = .58 * a.r;
