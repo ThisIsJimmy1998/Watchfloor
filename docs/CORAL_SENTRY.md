@@ -967,6 +967,11 @@ puts the sea, the far land, the sky, the world's frame and the air together and 
   a scatter of specks; its tops have the plan view's masses and cells, with billows at three sizes shown only where
   a pixel of the lens can hold them; towers and anvils stand where the weather convects. A cloud's face is found by
   a march, taken as a face, and lit by how it lies to the sun. The evidence rule (`evidenceShown`) is not touched.
+- **Deep convection** is a body of its own (`deckAt` in `sensor-horizon.js`, under `TOWERS`): where the field to the
+  horizon says the weather convects, its outline is cut from the weather's density and the cloud tile read broadly
+  (never from the fine mask), with towers, shoulders, storeyed turrets, a flat base, rain shafts and an anvil that
+  is crossed as a sheet. The deck's own depth is capped. The body is gated by the weather's density, so in a
+  cyclone's wall it is whole where the rule's cover is a little under one.
 - **The night sky** (`star-catalogue.js`, data in `star-catalogue-data.js`, made by
   `scripts/build_star_catalogue.py`): 2,851 stars to magnitude 5.5 placed by sidereal time with precession, the
   Milky Way from a real outline catalogue, five planets from Keplerian elements, the Moon as seen from the aircraft

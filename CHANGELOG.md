@@ -37,6 +37,32 @@ knowledge of the place and what is fill.
   round the base is gone.
 - Andersen's plateau is 188 m high (it was drawn at 165 m).
 - `wayOut` (stand to runway in one go) is gone from `blue-bases.js`; the routes are stand to pad and pad to runway.
+## Unreleased: the horizon view, fourth pass: deep convection with its own shape
+
+The rules, the evidence record, the scoring and the ground picture are unchanged.
+
+### Changed
+- **Deep convection is a body of its own**, not the fair-weather mask drawn up kilometres tall (which made walls of
+  pipes). Where the weather convects, a body stands from the deck's base to the weather's top: its outline from the
+  weather's own broad terms (kilometres to tens of kilometres across), towers where it is strongest and lower
+  shoulders round them, turrets on its sides at three sizes rounded upward as well as sideways, a flat base, and an
+  anvil crossed as a thin sheet with a rim drawn into fibres down the wind. A cyclone's wall is solid, its eye cut
+  out. The deck under and round it stays a deck (never more than about two kilometres deep). The body is gated by
+  the weather's density, not by the rule's cover: in a cyclone's wall, where the rule's cover is 85 to 95 percent,
+  the free look shows it whole. The evidence rule and the ground picture do not use any of this.
+- **Rain** hangs in shafts a few kilometres through under a body's base, with scud under what rains; heavy rain at
+  the camera is seen through and no longer taken for cloud.
+- **Cumulus** has a flat, slightly ragged, darker base that the cloud draws in to, and a silver edge against the sun.
+- **The overcast from beneath** has lighter and darker patches by how deep the deck is overhead, and the air beyond
+  the overcast's edge is sunlit, so the horizon under the edge is bright.
+- **From low down the world's own sheet of land is drawn as the country beyond it** (the same fields, woods and
+  roads of the same place; its coast is still the world's), so there is no change of kind or tone where the sheet
+  ends and no pale blotches; Guam's north is forest and scrub and Palawan forest in the picture. Close to, a crop
+  has texture.
+- **Infrared over an airfield**: what stands on the skyline is no longer black (sun-warmed by day, cool by night).
+  Lamps at night are bright enough for the lens to bloom them a little.
+- **The air and cloud are drawn at a quarter of the picture's samples from every height again** (above 11 km it had
+  been coarser); the cost was found in striding down to a canopy from above.
 
 ## Unreleased: one continuous clock
 
