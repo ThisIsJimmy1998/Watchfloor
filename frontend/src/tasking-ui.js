@@ -52,8 +52,11 @@ export function taskingHtml(world, game, pir, t, only) {
           <span>${Math.round(o.distanceKm)} km · on station <b>${dtg(o.eta)}</b>${o.late ? ' · <i class="late">after the LTIOV</i>' : ''}</span>
           <span>${look.ok ? `${esc(MODE_TEXT[look.mode])}, GSD ${look.gsd.toFixed(2)} m · ${esc(f.text)}` : esc(f.text)}</span>
           ${o.cloud ? `<span>CFLOS on arrival ${pct(o.cloud.first)} at ${Math.round(look.elevation)}° elevation; ${pct(o.cloud.fourHours)} for at least one clear look in four hours</span>` : look.ok ? '<span>Radar: cloud and darkness are not a factor</span>' : ''}
+          ${look.ok && o.others?.length ? `<span class="tk-modes">The operator can change sensor on station: ${o.others.map(x => x.look.ok
+            ? `${esc(MODE_TEXT[x.mode])}, GSD ${x.look.gsd.toFixed(2)} m · ${esc(x.look.dark ? 'no daylight then' : fit(pir, x.mode, x.look.tier).text)}`
+            : `${esc(MODE_TEXT[x.mode])}: not from this orbit (${esc(x.look.why || 'no look')})`).join('; ')}</span>` : ''}
           ${o.fuel ? `<span${o.fuel.seconds < 3600 ? ' class="late"' : ''}>Fuel: ${o.fuel.seconds ? `${hm(o.fuel.seconds)} on station; it leaves for ${esc(asset.home.name)} at <b>${dtg(o.fuel.leave)}</b>` : 'none left for this orbit'} (${o.fuel.hours} h endurance)</span>` : ''}
-          ${o.search ? `<span${o.search.reachKm < o.search.radiusKm ? ' class="late"' : ''}>Subject under way: the estimate could be out by ${Math.round(o.search.radiusKm)} km on arrival; this sensor searches ${Math.round(o.search.reachKm)} km from its cue</span>` : ''}
+          ${o.search ? `<span${o.search.reachKm < o.search.radiusKm ? ' class="late"' : ''}>Subject under way: the estimate could be out by ${Math.round(o.search.radiusKm)} km on arrival; this sensor searches ${Math.round(o.search.reachKm)} km from its cue${o.search.widestKm > o.search.reachKm + .5 ? `, its ${isRadar(o.search.widestMode) ? 'radar' : 'camera'} ${Math.round(o.search.widestKm)} km` : ''}</span>` : ''}
           ${o.severe ? '<span class="late">Severe convection over the station on arrival</span>' : ''}
           <span class="tk-risk">Engagement risk <b>${pct(o.risk.ingress)}</b> on arrival, <b>${pct(o.risk.p)}</b> over a six-hour orbit${o.risk.p ? `; if hit, ${pct(o.risk.killShare)} shot down` : ''}</span>
           <small>${esc(o.risk.why)}${o.risk.warned ? '; the defences were forewarned by UAS reconnaissance of ' + esc(asset.home.name) : ''}${o.risk.alerts ? `; alert state raised by ${o.risk.alerts} earlier detection(s)` : ''}</small>

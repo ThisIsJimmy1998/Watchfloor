@@ -3,7 +3,7 @@
 // An isolated browser context owns the test save. Set WATCHFLOOR_URL to test another address and
 // WATCHFLOOR_CHROME to use an installed Chrome instead of Playwright's own Chromium.
 import { chromium, expect as baseExpect } from '@playwright/test';
-import { accessList, isSatellite } from '../src/sensors.js';
+import { accessList, isSatellite, isRadar, sensorsOf, MODE_TEXT } from '../src/sensors.js';
 import { simulate, satelliteStatus, passEffects, siteState, lookAt } from '../src/game.js';
 import { UNDETERMINED } from '../src/target-data.js';
 import { truthAt, isMoving, SEARCH, searchKind } from '../src/tracks.js';
@@ -117,6 +117,7 @@ try {
   const sensor = page.getByRole('dialog', {name: 'Sensor console'});
   await expect(sensor).toBeVisible();
   await expect(sensor.getByRole('button', {name: /Wide view/})).toHaveCount(0);
+  await expect(sensor.locator('.cam-modes')).toHaveCount(0);                          // a satellite carries one sensor: there is nothing to choose
   if ((await aim()).cue === ride.pir.id && !(await aim()).chosen) {
     await expect(sensor.locator('.cam-subject strong')).toHaveText('Cueing ' + ride.pir.id);
     await expect(sensor.locator('[data-action=shutter]')).toBeDisabled();
@@ -301,12 +302,11 @@ try {
   expect(km(await page.evaluate(({id, t}) => { const e = window.CA.test.game().sim.pirs.find(p => p.id === id).aim(t); return {lat: e.lat, lon: e.lon}; }, {id: hunt.pir.id, t: hunt.t}), fix)).toBeLessThan(.2);
   await page.keyboard.press('Escape');
   await expect(sensor).toBeHidden();
-  // An aircraft's turret lifts off the ground: H turns it ahead to the horizon, Page Up lifts the line of sight, the
-  // arrows look round, and nothing can be collected until R has put it back on the ground it was cued to.
-  await page.evaluate(() => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.openCamera('MQ4C-1'); });
+  // An aircraft's turret lifts off the ground. The globe's own first-person view of an aircraft that carries a camera
+  // is that camera turned ahead to the horizon; Page Up lifts the line of sight, the arrows look round, and nothing
+  // can be collected until R has put it back on the ground it was cued to. A radar has no such view.
+  await page.evaluate(() => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.select('MQ4C-1'); window.CA.test.setView('surface'); });
   await expect(sensor).toBeVisible();
-  await expect(sensor.locator('[data-action=ahead]')).toBeEnabled();
-  await page.keyboard.press('h');
   await expect(sensor.locator('.cam-subject strong')).toHaveText('Free look');
   await expect(sensor.locator('.cam-data')).toContainText('ahead');
   await expect(sensor.locator('.cam-data')).toContainText(/HORIZON \d+ km|GROUND \d+ km/);
@@ -322,14 +322,19 @@ try {
   // the glass shows a sky over a sea: the top of the picture is not the colour of its foot
   const tones = await sensor.locator('canvas').evaluate(c => { const x = c.getContext('2d'), at = v => [...x.getImageData(c.width >> 1, Math.round(c.height * v), 1, 1).data].slice(0, 3); return [at(.04), at(.96)]; });
   expect(Math.abs(tones[0][2] - tones[1][2]) + Math.abs(tones[0][0] - tones[1][0])).toBeGreaterThan(12);
+  // R swings the turret back onto the ground; with the camera still chosen, H turns it ahead again
   await page.keyboard.press('r');
   await expect(sensor.locator('.cam-data')).toContainText('GSD');
+  await expect(sensor.locator('[data-action=ahead]')).toBeEnabled();
+  await page.keyboard.press('h');
+  await expect(sensor.locator('.cam-subject strong')).toHaveText('Free look');
   await page.keyboard.press('Escape');
   await expect(sensor).toBeHidden();
-  // The globe's own first-person view of an aircraft that carries a camera is that camera, turned ahead.
-  await page.evaluate(() => { window.CA.test.select('MQ4C-1'); window.CA.test.setView('surface'); });
+  // opened on its radar, as the Triton's console is, the look ahead is not offered
+  await page.evaluate(() => window.CA.test.openCamera('MQ4C-1'));
   await expect(sensor).toBeVisible();
-  await expect(sensor.locator('.cam-subject strong')).toHaveText('Free look');
+  await expect(sensor.locator('.cam-data')).toContainText('GSD');
+  await expect(sensor.locator('[data-action=ahead]')).toBeDisabled();
   await page.keyboard.press('Escape');
   await expect(sensor).toBeHidden();
   // On the desk the exposure carries its fix, and the worksheet of a subject under way asks its course and speed.
@@ -351,6 +356,62 @@ try {
   await page.keyboard.press('Escape');
   await expect(exploit).toBeHidden();
 
+  // 4c. A choice of sensor. The aircraft tasked in step 2 carries more than one. On station its console offers
+  // them, M steps through them, the picture and the data follow, and an exposure is taken in the sensor chosen
+  // and drawn again in it on the desk.
+  const flown = await page.evaluate(() => { const g = window.CA.test.game(), o = g.log.orders[0]; return {asset: o.asset, on: g.sim.events.find(e => e.asset === o.asset && e.kind === 'on_station')?.t}; });
+  const carrier = world.assets.find(a => a.id === flown.asset), carried = sensorsOf(carrier).map(x => x.mode);
+  expect(carried.length, `${carrier.name} carries a choice of sensors`).toBeGreaterThan(1);
+  expect(carried.some(isRadar) && carried.some(m => !isRadar(m))).toBe(true);
+  expect(flown.on, 'it reaches its station').toBeGreaterThan(0);
+  await page.evaluate(({t, id}) => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); window.CA.test.openCamera(id); }, {t: flown.on + 240, id: flown.asset});
+  await expect(sensor).toBeVisible();
+  const using = () => page.evaluate(() => window.CA.test.sensor()?.sight()?.look.mode || null);
+  await poll(using).not.toBe(null);
+  await expect(sensor.locator('.cam-modes button')).toHaveCount(carried.length);
+  const opened = await using();
+  expect(isRadar(opened)).toBe(false);                                               // it opens on its camera, as it always did
+  await expect(sensor.locator('.cam-modes button[aria-pressed=true]')).toHaveAttribute('data-mode', opened);
+  const stepped = [opened];
+  for (let i = 0; i < carried.length && !isRadar(stepped.at(-1)); i++) {
+    const before = stepped.at(-1);
+    await page.keyboard.press('m');
+    await poll(using).not.toBe(before);
+    stepped.push(await using());
+  }
+  const radar = stepped.at(-1);
+  expect(isRadar(radar), `M stepped ${stepped.join(' → ')}`).toBe(true);
+  await expect(sensor.locator('.cam-modes button[aria-pressed=true]')).toHaveAttribute('data-mode', radar);
+  await expect(sensor.locator('.cam-data')).toContainText(MODE_TEXT[radar]);
+  await expect(sensor.locator('.cam-data')).toContainText('CLOUD n/a');
+  await expect(sensor).toHaveAttribute('data-mode', radar);
+  await poll(picture).toBeGreaterThan(8);                                             // a radar picture, not a blank
+  // back to the camera with the control itself, then to the radar again
+  await sensor.locator(`.cam-modes button[data-mode="${opened}"]`).click();
+  await poll(using).toBe(opened);
+  await sensor.locator(`.cam-modes button[data-mode="${radar}"]`).click();
+  await poll(using).toBe(radar);
+  await poll(() => page.evaluate(() => !window.CA.test.sensor().shown()?.slewing)).toBe(true);
+  await expect(sensor.locator('[data-action=shutter]')).toBeEnabled();
+  await page.keyboard.press(' ');
+  await poll(async () => (await log()).shots.length).toBe(3);
+  const chosen = (await log()).shots[2];
+  expect(chosen).toMatchObject({asset: flown.asset, mode: radar, cloud: 0, dark: false});
+  expect(chosen.fx.ccd).toBe(false);                                                 // a radar picture is never one of camouflage
+  await page.keyboard.press('Escape');
+  await expect(sensor).toBeHidden();
+  await page.evaluate(id => window.CA.test.openExploit(id), chosen.id);
+  await expect(exploit).toBeVisible();
+  await expect(exploit.locator('.ex-facts')).toContainText(MODE_TEXT[radar]);
+  await expect(exploit.locator('.ex-facts')).toContainText('not a factor');           // cloud, to a radar
+  await expect(exploit.locator('.ex-stage img')).toHaveJSProperty('complete', true);
+  const desk3 = await exploit.locator('.ex-view').boundingBox();
+  await page.mouse.move(desk3.x + desk3.width * .5, desk3.y + desk3.height * .5);
+  for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -160);
+  await expect(exploit.locator('.ex-sharp')).toBeVisible();                           // drawn again from the record, in the mode it was taken in
+  await page.keyboard.press('Escape');
+  await expect(exploit).toBeHidden();
+
   // 5. The record survives a reload, and the briefing does not come back.
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
   await page.reload();
@@ -358,13 +419,14 @@ try {
   await expect(page.getByRole('dialog', {name: 'Operation Coral Sentry mission briefing'})).toBeHidden();
   const after = await log();
   expect(after.orders).toBe(1);
-  expect(after.shots.length).toBe(2);
+  expect(after.shots.length).toBe(3);
+  expect(after.shots[2].mode).toBe(radar);                                           // the mode is in the log
   expect(after.shots[0].finding.answers.length).toBeGreaterThanOrEqual(2);
   expect((await fixes()).length).toBe(3);
   expect(after.reports.length).toBe(1);
   await button('Imagery library').click();
-  await expect(page.locator('.wf-shot')).toHaveCount(2);
-  await expect(page.locator('.wf-shot em').filter({hasText: 'Exploited'})).toHaveCount(2);       // both have been on the desk
+  await expect(page.locator('.wf-shot')).toHaveCount(3);
+  await expect(page.locator('.wf-shot em').filter({hasText: 'Exploited'})).toHaveCount(3);       // all three have been on the desk
 
   // The site scenes show the watch. In the first period nothing the analyst did has reached OPFOR
   // yet, so the rules can say what a laser is doing: find one firing, or failing that tracking.
@@ -398,7 +460,7 @@ try {
   await expect(outbrief.locator('.ob-track').first()).toContainText('1 on the subject');
 
   expect(errors, errors.join('\n')).toEqual([]);
-  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} onto ${ride.pir.id}, zoomed to the sensor's limit, steered and returned, exploited ${shot.id}, filed a report, rode ${hunt.sat.name} to the estimate of ${hunt.pir.id}, steered ${Math.round(km(hunt.est, hunt.here))} km to the subject, took ${found.id} and marked its fix on the console and on the desk, looked ahead from the Triton to the horizon and round, reloaded and read the outbrief.`);
+  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} onto ${ride.pir.id}, zoomed to the sensor's limit, steered and returned, exploited ${shot.id}, filed a report, rode ${hunt.sat.name} to the estimate of ${hunt.pir.id}, steered ${Math.round(km(hunt.est, hunt.here))} km to the subject, took ${found.id} and marked its fix on the console and on the desk, stepped ${carrier.name}'s sensor ${stepped.join(' → ')} and took ${chosen.id} in it, looked ahead from the Triton to the horizon and round, reloaded and read the outbrief.`);
 } finally {
   await browser.close();
 }

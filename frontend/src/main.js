@@ -13,7 +13,7 @@ import {createWorld} from './world.js';
 import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playbackStatus, returnToLatest, RATES, DURATION, clamp} from './timeline.js';
 import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, periodOf, taskingOptions, fuelLimit, siteState, fixesOn} from './game.js';
 import {dtgOf, reportText, STOPPED_KN} from './tracks.js';
-import {isAircraft, isSatellite, collectors, findCollector, accessList, passesFor, TIER_TEXT, tierOf, isRadar} from './sensors.js';
+import {isAircraft, isSatellite, collectors, findCollector, accessList, passesFor, TIER_TEXT, tierOf, isRadar, modesOf} from './sensors.js';
 import {canGaze} from './sensor-aim.js';
 import {startCamera} from './camera-session.js';
 import {mountExploitation} from './exploit.js';
@@ -352,7 +352,7 @@ function setView(name) {
 }
 function lookAheadFrom(id) {
   const asset = findAsset(id);
-  if (!asset || !isAircraft(asset) || !canGaze(asset, null) || S.camera || S.exploit || S.briefing || replaying()) return false;
+  if (!asset || !isAircraft(asset) || !canGaze(asset) || S.camera || S.exploit || S.briefing || replaying()) return false;
   const at = aircraftAt(sim(), id, S.clock.t);
   if (at.lost || !at.airborne) return false;
   openCamera(id, undefined, {ahead: true});
@@ -399,7 +399,7 @@ function showSelected() {
     if (isAircraft(a)) card.append(button('Task this aircraft', 'Task', () => openTasking(a.id), 'wf-snap'));
     card.append(button('Clear selection', icon('close', 16), () => { S.selected = null; S.world?.focus(null); showSelected(); }));
   }
-  card.querySelector('small').textContent = isSatellite(a) ? `${a.sensor} · ${a.national ? 'NATIONAL' : 'COMMERCIAL ORDER'} · AUTOMATIC ORBIT` : `${a.roster.class} · ${Object.values(a.profiles).map(p => p.mode).join(' / ')}`;
+  card.querySelector('small').textContent = isSatellite(a) ? `${a.sensor} · ${a.national ? 'NATIONAL' : 'COMMERCIAL ORDER'} · AUTOMATIC ORBIT` : `${a.roster.class} · ${modesOf(a).join(' / ')}`;
   card.querySelector('.wf-track-name span').textContent = assetStatus(a, t);
 }
 
@@ -632,7 +632,7 @@ function sensorMenu(pirId) {
       const reach = targetsFor(w, sim(), a, t), lost = isAircraft(a) && aircraftAt(sim(), a.id, t).lost;
       const card = el('div', 'wf-camera-row');
       const open = button('Open ' + a.name, `<div class="wf-cam-id">${assetIcon(a, isAircraft(a) ? 34 : 20)}<div><b>${esc(a.name)}</b><small>${esc(assetStatus(a, t))}</small></div></div>
-        <div class="wf-cam-meta"><span>${esc(shortType(a))} · ${isAircraft(a) ? Object.values(a.profiles).map(p => p.mode).join(' + ') : a.sensor}</span><span class="${reach.length ? 'in-range' : ''}">${reach.length ? reach.map(x => x.pir.id).join(', ') + ' in reach' : 'Nothing in reach'}</span></div>`,
+        <div class="wf-cam-meta"><span>${esc(shortType(a))} · ${isAircraft(a) ? modesOf(a).join(' + ') : a.sensor}</span><span class="${reach.length ? 'in-range' : ''}">${reach.length ? reach.map(x => x.pir.id).join(', ') + ' in reach' : 'Nothing in reach'}</span></div>`,
         () => openCamera(a.id, pirId));
       open.disabled = lost; card.append(open); grid.append(card);
     }

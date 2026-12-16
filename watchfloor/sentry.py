@@ -41,14 +41,45 @@ SITES = {
     "DREDGE": {"title": "Scarborough Shoal, lagoon entrance", "lat": 15.108, "lon": 117.826, "extent_m": 2400},
 }
 
-# What each collector can produce. Ground sample distance (GSD) is in metres at the reference geometry:
-# straight down for a satellite, the stated slant range for an aircraft. Values follow the public class
-# of each sensor as the trainer describes it; they are training values, not performance data.
+# What each collector carries. A collector has one or more sensing modes and the operator of its sensor chooses
+# among them: EO (daylight camera), IR (infrared camera), SAR (imaging radar), ISAR (a maritime radar imaging
+# ships by their motion). Ground sample distance (GSD) is in metres at the reference geometry: straight down
+# for a satellite, the stated slant range for an aircraft's camera, anywhere inside its range for a radar.
+#
+# What each system carries is taken from the public record, named beside it. The figures are training values
+# set inside the public class of each sensor so that the collectors keep their places in the trainer's table
+# of resolution tiers (very high under 0.4 m, high to 1 m, medium to 2.5 m); they are not performance data.
+# Where the record gives no figure the entry says NOTIONAL. Nothing is listed that the record does not support:
+# no satellite here carries both a camera and a radar, so none is given both.
+#
+# A satellite's bands are not separate modes. Each optical satellite here collects a panchromatic band and a
+# coarser multispectral set together (WorldView Legion 0.34 m and eight bands at 1.36 m; Pleiades Neo 0.30 m
+# and six at 1.2 m; SkySat about 0.5 m and four), and none carries short-wave infrared. The picture the game
+# draws is the pan-sharpened product of both, and its rules (sharpness, cloud, daylight, dazzle, camouflage)
+# say nothing that differs between one band and another, so a second choice would be a label with no effect.
+# A radar satellite's spotlight, strip and scan modes are the console's own zoom from a wide field to the
+# sensor's limit, not a second sensor.
+def _satellite(mode: str, gsd: float, label: str, source: str) -> dict:
+    return {"mode": mode, "gsd": gsd, "sensors": [{"mode": mode, "gsd": gsd, "label": label, "source": source}]}
+
+
 SATELLITE_SENSORS = {
-    "LEGION-4": {"mode": "EO", "gsd": 0.30}, "LEGION-6": {"mode": "EO", "gsd": 0.30},
-    "PNEO-4": {"mode": "EO", "gsd": 0.30}, "SKYSAT-C3": {"mode": "EO", "gsd": 0.50},
-    "CAPELLA-14": {"mode": "SAR", "gsd": 0.40}, "CAPELLA-13": {"mode": "SAR", "gsd": 0.40},
-    "ICEYE-X49": {"mode": "SAR", "gsd": 0.80}, "UMBRA-07": {"mode": "SAR", "gsd": 0.35},
+    "LEGION-4": _satellite("EO", 0.30, "Optical telescope, panchromatic with eight-band multispectral",
+                           "Maxar/Vantor WorldView Legion data sheet: 34 cm panchromatic and 1.36 m eight-band VNIR at nadir; no radar"),
+    "LEGION-6": _satellite("EO", 0.30, "Optical telescope, panchromatic with eight-band multispectral",
+                           "Maxar/Vantor WorldView Legion data sheet: 34 cm panchromatic and 1.36 m eight-band VNIR at nadir; no radar"),
+    "PNEO-4": _satellite("EO", 0.30, "Optical telescope, panchromatic with six-band multispectral",
+                         "Airbus Pleiades Neo: 30 cm panchromatic and 1.2 m six-band multispectral at nadir; no radar"),
+    "SKYSAT-C3": _satellite("EO", 0.50, "Optical telescope, panchromatic with four-band multispectral",
+                            "Planet SkySat: 50 cm orthorectified product, panchromatic with blue, green, red and near-infrared; no radar"),
+    "CAPELLA-14": _satellite("SAR", 0.40, "X-band synthetic aperture radar",
+                             "Capella Space: X-band radar, spotlight to 0.5 m ground resolution (0.25 m azimuth); no optical payload"),
+    "CAPELLA-13": _satellite("SAR", 0.40, "X-band synthetic aperture radar",
+                             "Capella Space: X-band radar, spotlight to 0.5 m ground resolution (0.25 m azimuth); no optical payload"),
+    "ICEYE-X49": _satellite("SAR", 0.80, "X-band synthetic aperture radar",
+                            "ICEYE: X-band radar, Spot 1 m and Spot Fine 0.5 m, Strip 3 m, Scan 15 m; no optical payload"),
+    "UMBRA-07": _satellite("SAR", 0.35, "X-band synthetic aperture radar",
+                           "Umbra: X-band radar, spotlight at 0.25, 0.35, 0.5 and 1 m; no optical payload"),
 }
 # A counter-space site's standing chance of acting against one pass with ideal geometry. The trainer
 # resolves one tasking a period; in the watch the analyst rides every pass, and a laser that fired on
@@ -56,41 +87,130 @@ SATELLITE_SENSORS = {
 # scenario file keeps its own.
 SITE_RISK = {"asat_laser": 0.45}
 
-# A close orbit is a tight wheel over the target, so the turret looks down at it from about 40 degrees:
-# 9 km round the target from 7.6 km up for the Reaper, 15 km from 15.2 km up for the Triton. `gsd` is the
-# sharpness at `ref_km` of slant range, which is the range on that orbit; it coarsens in proportion out
-# to `max_km`, the farthest the turret is any use, so a neighbouring target can still be looked at from
-# the same orbit, shallower and coarser.
+# The sensors of each aircraft type, in the order the console steps through them.
+#   gsd, ref_km, max_km   a camera: its sharpness at `ref_km` of slant range, coarsening in proportion out to
+#                         `max_km`, the farthest the turret is any use
+#   gsd, range_km         a radar: its sharpness anywhere inside its range
+#   land_gsd              the maritime radar's ship-imaging mode against anything that is not a ship
+#   max_el                the steepest look the radar can image at, where the record gives one
+#   search                which row of the search table (tracks.js SEARCH) the sensor has against a subject
+#                         under way: how wide a field it shows and how far the operator may steer it
+SENSORS = {
+    # MTS-B turret and Lynx radar. General Atomics, MQ-9A and Lynx Multi-mode Radar data sheets: the AN/APY-8 is
+    # a Ku-band radar with spotlight and stripmap imaging, "very fine to 3 m", to 80 km. Sandia National
+    # Laboratories (Tsunoda and others, "Lynx: a high-resolution synthetic aperture radar", 1999): 0.1 m
+    # spotlight and 0.3 m stripmap, at depression angles of 5 to 60 degrees. The radar is given the stripmap
+    # figure. Like every imaging radar here it identifies by size, outline and layout and can do no more.
+    "MQ-9A Reaper": [
+        {"mode": "EO", "gsd": 0.12, "ref_km": 12, "max_km": 60, "label": "MTS-B turret, daylight television",
+         "source": "Raytheon AN/DAS-1 MTS-B on the MQ-9A (U.S. Air Force fact sheet); the figure is the trainer's"},
+        {"mode": "IR", "gsd": 0.30, "ref_km": 12, "max_km": 60, "label": "MTS-B turret, infrared",
+         "source": "Raytheon AN/DAS-1 MTS-B, mid-wave infrared; the figure is the trainer's"},
+        {"mode": "SAR", "gsd": 0.30, "range_km": 80, "max_el": 60, "search": "tacticalRadar", "label": "AN/APY-8 Lynx imaging radar",
+         "source": "General Atomics Lynx data sheet (SAR to 80 km); Sandia 1999 (0.3 m stripmap, 5 to 60 degrees depression)"},
+    ],
+    # AN/ZPY-3 Multi-Function Active Sensor and AN/DAS-3 MTS-B turret. Northrop Grumman and U.S. Navy: an X-band
+    # radar turning through 360 degrees with a maritime surface search mode, inverse synthetic aperture radar
+    # for classifying ships, and spot and strip synthetic aperture modes for the ground; with an electro-optical
+    # and infrared turret, an AIS receiver and electronic support measures (not modelled). No resolution is
+    # published for any radar mode. ISAR keeps the trainer's figures. The ground-imaging mode is NOTIONAL: a
+    # maritime radar's strip map is given 3 m, which detects ashore and identifies nothing, so the Triton does
+    # not become a second Global Hawk.
+    "MQ-4C Triton": [
+        {"mode": "ISAR", "gsd": 2.0, "land_gsd": 8.0, "range_km": 320, "search": "maritimeRadar", "label": "AN/ZPY-3 maritime radar, ship imaging",
+         "source": "Northrop Grumman AN/ZPY-3 MFAS: maritime surface search and inverse synthetic aperture modes; figures are the trainer's"},
+        {"mode": "SAR", "gsd": 3.0, "range_km": 320, "search": "standoffRadar", "label": "AN/ZPY-3 maritime radar, ground strip map",
+         "source": "Northrop Grumman AN/ZPY-3 MFAS: spot and strip synthetic aperture modes; NOTIONAL figure, none is published"},
+        {"mode": "EO", "gsd": 0.60, "ref_km": 22, "max_km": 68, "label": "MTS-B turret, daylight television",
+         "source": "Raytheon AN/DAS-3 MTS-B on the MQ-4C (U.S. Navy); the figure is the trainer's"},
+        {"mode": "IR", "gsd": 1.20, "ref_km": 22, "max_km": 68, "label": "MTS-B turret, infrared",
+         "source": "Raytheon AN/DAS-3 MTS-B, infrared; the figure is the trainer's"},
+    ],
+    # AN/ZPY-2 MP-RTIP. U.S. Air Force and DOT&E annual reports: the Block 40 carries this radar alone, imaging
+    # and tracking moving targets at once. It has no camera. (The Block 30, retired in 2022, carried the
+    # Enhanced Integrated Sensor Suite: a camera, an infrared sensor and an imaging radar. The roster is the
+    # trainer's and names the Block 40.) Moving-target indication makes no picture and is not a mode here.
+    "RQ-4B Global Hawk (Block 40)": [
+        {"mode": "SAR", "gsd": 0.60, "range_km": 300, "search": "standoffRadar", "label": "AN/ZPY-2 MP-RTIP imaging radar",
+         "source": "U.S. Air Force and DOT&E: the Block 40's only sensor is the MP-RTIP radar; the figure is the trainer's"},
+    ],
+    # The two low-observable aircraft. Neither has a published specification. The Air Force fact sheet for the
+    # RQ-170 names no sensor; analysts have long assessed a stabilised electro-optical and infrared turret, which
+    # is what it is given, and have also supposed an imaging radar, which is not confirmed and is not given. The
+    # RQ-180 is reported to carry an imaging radar and passive electronic sensors; it is given the radar. Every
+    # figure for both is NOTIONAL, chosen to sit consistently in the table above: the RQ-170 flies twice as high
+    # as a Reaper behind a smaller aperture, so its video resolves the "high" tier (classify), not the Reaper's
+    # "very high" (target); the RQ-180's radar is given the one-foot class that open sources publish for
+    # airborne spotlight radars, and like every imaging radar here it stops at identify.
+    "RQ-170 Sentinel": [
+        {"mode": "EO", "gsd": 0.45, "ref_km": 22, "max_km": 68, "label": "Electro-optical full-motion video",
+         "source": "NOTIONAL: assessed by analysts, never published"},
+        {"mode": "IR", "gsd": 0.90, "ref_km": 22, "max_km": 68, "label": "Infrared full-motion video",
+         "source": "NOTIONAL: assessed by analysts, never published"},
+    ],
+    "RQ-180": [
+        {"mode": "SAR", "gsd": 0.30, "range_km": 120, "search": "radar", "label": "Imaging radar",
+         "source": "NOTIONAL: press reporting of an imaging radar; nothing is published"},
+    ],
+}
+
+# How each type is flown. A profile fixes the orbit; the sensor it opens on is its `mode` (`night_mode` in the
+# dark), and the operator may change to any other the aircraft carries that can be used from there. A close
+# orbit is a tight wheel over the target, so the turret looks down at it from about 40 degrees: 9 km round the
+# target from 7.6 km up for the Reaper, 15 km from 15.2 km up for the Triton, 22 km from 18.3 km up for the
+# RQ-180. A stand-off orbit is held outside the defences at nine tenths of the radar's range. The profile's own
+# sensor figures in a compiled exercise are copied from its sensors (`_profiles`), so there is one source.
 AIRCRAFT = {
     "MQ-9A Reaper": {
         "label": "MQ-9A", "cruise_alt_km": 7.6, "turnaround_hours": 3,
-        "profiles": {"close": {"mode": "EO", "gsd": 0.12, "ref_km": 12, "max_km": 60, "night_mode": "IR", "night_gsd": 0.30,
-                               "orbit_km": 9, "label": "Close orbit, MTS-B turret"}}},
+        "profiles": {"close": {"mode": "EO", "night_mode": "IR", "orbit_km": 9, "label": "Close orbit, MTS-B turret"}}},
     "MQ-4C Triton": {
         "label": "MQ-4C", "cruise_alt_km": 15.2, "turnaround_hours": 6,
-        "profiles": {"standoff": {"mode": "ISAR", "gsd": 2.0, "land_gsd": 8.0, "range_km": 320,
-                                  "label": "Stand-off, AN/ZPY-3 maritime radar"},
-                     "close": {"mode": "EO", "gsd": 0.60, "ref_km": 22, "max_km": 68, "night_mode": "IR", "night_gsd": 1.20,
-                               "orbit_km": 15, "label": "Close look, MTS-B turret"}}},
+        "profiles": {"standoff": {"mode": "ISAR", "label": "Stand-off, AN/ZPY-3 maritime radar"},
+                     "close": {"mode": "EO", "night_mode": "IR", "orbit_km": 15, "label": "Close look, MTS-B turret"}}},
     "RQ-4B Global Hawk (Block 40)": {
         "label": "RQ-4B", "cruise_alt_km": 18.3, "turnaround_hours": 6,
-        "profiles": {"standoff": {"mode": "SAR", "gsd": 0.60, "range_km": 300,
-                                  "label": "Stand-off, MP-RTIP imaging radar"}}},
-    # The two low-observable aircraft. Neither has a published specification, so these are training values
-    # chosen to sit consistently in the table above, not estimates of the real sensors. The RQ-170 flies
-    # twice as high as a Reaper behind a smaller aperture: its video resolves the "high" tier (classify),
-    # not the Reaper's "very high" (target). The RQ-180's radar is given the one-foot class that open
-    # sources publish for airborne spotlight radars; like every imaging radar here it stops at identify.
+        "profiles": {"standoff": {"mode": "SAR", "label": "Stand-off, MP-RTIP imaging radar"}}},
     "RQ-170 Sentinel": {
         "label": "RQ-170", "cruise_alt_km": 15.2, "turnaround_hours": 12, "endurance_hours": 6,
-        "profiles": {"close": {"mode": "EO", "gsd": 0.45, "ref_km": 22, "max_km": 68, "night_mode": "IR", "night_gsd": 0.90,
-                               "orbit_km": 15, "label": "Penetrating orbit, EO/IR full-motion video"}}},
+        "profiles": {"close": {"mode": "EO", "night_mode": "IR", "orbit_km": 15, "label": "Penetrating orbit, EO/IR full-motion video"}}},
     "RQ-180": {
         "label": "RQ-180", "cruise_alt_km": 18.3, "turnaround_hours": 12,
-        # the same tight wheel as the turrets fly, 22 km round the target from 18.3 km up; the radar reaches 120 km
-        "profiles": {"close": {"mode": "SAR", "gsd": 0.30, "range_km": 120, "ref_km": 29, "max_km": 120, "orbit_km": 22,
-                               "label": "Penetrating orbit, imaging radar"}}},
+        # the slant range on that orbit, and the farthest the radar is any use
+        "profiles": {"close": {"mode": "SAR", "ref_km": 29, "max_km": 120, "orbit_km": 22, "label": "Penetrating orbit, imaging radar"}}},
 }
+
+
+def _profiles(kind: str) -> dict:
+    """An aircraft type's profiles as a compiled exercise carries them: each with the figures of the sensor it
+    opens on (and of its night sensor), in the fields the rules have always read."""
+    carried = {s["mode"]: s for s in SENSORS[kind]}
+    out = {}
+    for name, profile in AIRCRAFT[kind]["profiles"].items():
+        sensor, row = carried[profile["mode"]], {"mode": profile["mode"]}
+        row.update({k: sensor[k] for k in ("gsd", "land_gsd", "ref_km", "max_km", "range_km") if k in sensor})
+        if "night_mode" in profile:
+            row.update(night_mode=profile["night_mode"], night_gsd=carried[profile["night_mode"]]["gsd"])
+        row.update({k: v for k, v in profile.items() if k not in ("mode", "night_mode")})
+        out[name] = row
+    return out
+
+
+# What the watch says of each of the trainer's five aircraft now that the operator chooses the sensor. The
+# trainer's own records (its scenario file) describe the turn trainer, where the Reaper's radar is not used,
+# and are left as they are.
+QUALITY = {
+    "MQ-9A Reaper": "MTS-B turret from a close orbit: daylight television, very high (0.12 m), enough to target; infrared at "
+                    "night or by choice, a level lower. AN/APY-8 Lynx imaging radar, through cloud, darkness and camouflage, "
+                    "out to 80 km: identifies by size, outline and layout where those are enough; cannot classify or target",
+    "MQ-4C Triton": "AN/ZPY-3 maritime radar from stand-off or close in: tracks every surface contact and, by inverse "
+                    "synthetic aperture radar, identifies large ships; its ground strip map detects ashore and identifies "
+                    "nothing. MTS-B turret within 68 km, so on a close look inside the defences: daylight television, high "
+                    "(0.6 m), identifies and classifies; infrared a level lower",
+    "RQ-4B Global Hawk (Block 40)": "MP-RTIP imaging radar from stand-off, the Block 40's only sensor: identifies by size, "
+                                    "outline and layout, through cloud and at night; cannot classify or target. No camera",
+}
+
 # The watch adds one of each to the trainer's five aircraft. They are listed here and not in the trainer's
 # scenario file because the turn trainer's rules, saved exercises and seeded draws are built on its roster of
 # five; on the 24-hour clock these two are ordinary aircraft and every rule applies to them unchanged.
@@ -113,8 +233,8 @@ LOW_OBSERVABLE = [
              "It leaves its orbit when it has only the fuel to get home, and the detachment needs two periods to "
              "turn it round. Every figure is a training value.",
      "quality_note": "Electro-optical/infrared full-motion video from a penetrating orbit at about 50,000 ft: high "
-                     "(0.4 to 1 m) by day, enough to identify and classify but not to target; infrared at night, a "
-                     "level lower. Low-observable: a quarter of a Reaper's engagement risk. Six hours of fuel, "
+                     "(0.4 to 1 m) by day, enough to identify and classify but not to target; infrared at night or by "
+                     "choice, a level lower. No radar. Low-observable: a quarter of a Reaper's engagement risk. Six hours of fuel, "
                      "twelve hours to turn round, one aircraft"},
     {"id": "RQ180-1", "type": "RQ-180", "class": "LO HALE", "sensor": "SAR", "base": "ANDERSEN", "speed_kmh": 740,
      "susceptibility": 0.12, "kill_share": 0.5,
@@ -125,8 +245,8 @@ LOW_OBSERVABLE = [
              "size, outline and layout, through cloud and at night, and can never classify or target. One "
              "aircraft, on the ground at Andersen Air Force Base on Guam when the watch opens: four to five hours "
              "from any target. Every figure is a training value drawn from press reporting.",
-     "quality_note": "Imaging radar from a penetrating orbit, through cloud and at night: identifies by size, "
-                     "outline and layout; cannot classify or target. Very low-observable: an eighth of a Reaper's "
+     "quality_note": "Imaging radar from a penetrating orbit, through cloud and at night, its only sensor here: "
+                     "identifies by size, outline and layout; cannot classify or target. Very low-observable: an eighth of a Reaper's "
                      "engagement risk. Starts on the ground at Andersen, four to five hours away; twelve hours to "
                      "turn round, one aircraft"},
 ]
@@ -230,8 +350,8 @@ def _aircraft(scn: dict) -> list[dict]:
             "susceptibility": a.get("susceptibility", 1.0), "kill_share": a.get("kill_share", 0.6),
             "close_kill_share": (a.get("close_look") or {}).get("kill_share", a.get("kill_share", 0.6)),
             "turnaround_hours": turnaround, "endurance_hours": spec.get("endurance_hours"),
-            "profiles": copy.deepcopy(spec["profiles"]),
-            "description": a.get("note", ""), "quality_note": a.get("quality_note", ""),
+            "profiles": _profiles(a["type"]), "sensors": copy.deepcopy(SENSORS[a["type"]]),
+            "description": a.get("note", ""), "quality_note": QUALITY.get(a["type"]) or a.get("quality_note", ""),
             "route": [{"t": 0, "lat": start["lat"], "lon": start["lon"], "alt": alt},
                       {"t": DURATION, "lat": start["lat"], "lon": start["lon"], "alt": alt}],
         })

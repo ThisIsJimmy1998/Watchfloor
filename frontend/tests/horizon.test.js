@@ -69,22 +69,30 @@ test('a free look is for seeing: it has no target, a camera\'s lens and the mode
   close(s.free.lat, base.aim.from.lat, 1e-12); close(km(s.free, s.at) * 1000, Math.min(REACH, groundRange(s.free.alt, -6)), 5);
   assert.equal(s.horizon.heading, base.aim.heading); close(s.horizon.dip, horizonDip(7600), 1e-9);
   // the lens and the gimbal have their stops
-  const lens = lensOf(turretOf(reaper, base.profile), 'EO', size.width);
+  const lens = lensOf(turretOf(reaper, 'EO'), size.width);
   const wide = sightOf(world, sim, reaper, t, {size, gaze: {yaw: 400, pitch: 60, fov: 170}}).free, tight = sightOf(world, sim, reaper, t, {size, gaze: {yaw: -10, pitch: -120, fov: .001}}).free;
   assert.deepEqual([wide.fov, wide.pitch, wide.yaw], [LIMITS.wide, LIMITS.up, 40]); assert.deepEqual([tight.fov, tight.pitch, tight.yaw], [lens.narrowest, LIMITS.down, 350]);
   assert.ok(lens.narrowest < 1 && lens.ifov > 0);
-  // in the dark the turret is its infrared, through the twilight still its television
-  const night = [...Array(96)].map((_, i) => i * 900).find(x => aircraftAt(simulate(world, {}), 'MQ4C-1', x).airborne && sunElevation(aircraftAt(simulate(world, {}), 'MQ4C-1', x).lat, aircraftAt(simulate(world, {}), 'MQ4C-1', x).lon, Date.parse(world.epoch) + x * 1000) < FREE.twilight - 2);
-  assert.equal(sightOf(world, simulate(world, {}), triton, night, {size, gaze: {yaw: 0, pitch: -5, fov: 26}}).look.mode, 'IR');
+  // left to itself the turret is its television through the twilight and its infrared in the dark
+  const sunAt = x => { const a = aircraftAt(sim, 'MQ9-1', x); return a.airborne ? sunElevation(a.lat, a.lon, Date.parse(world.epoch) + x * 1000) : null; };
+  const times = [...Array(40)].map((_, i) => 33000 + i * 300), dusk = times.find(x => sunAt(x) != null && sunAt(x) < 0 && sunAt(x) > FREE.twilight + 1), dark = times.find(x => sunAt(x) != null && sunAt(x) < FREE.twilight - 1);
+  assert.ok(dusk && dark, 'the Reaper is still flying at dusk and after dark');
+  assert.equal(sightOf(world, sim, reaper, dusk, {size, gaze: {yaw: 0, pitch: -5, fov: 26}}).look.mode, 'EO');
+  assert.equal(sightOf(world, sim, reaper, dark, {size, gaze: {yaw: 0, pitch: -5, fov: 26}}).look.mode, 'IR');
+  // and whichever of them the operator has chosen (the television at night shows the stars and the lightning)
+  assert.equal(sightOf(world, sim, reaper, dark, {size, mode: 'EO', gaze: {yaw: 0, pitch: -5, fov: 26}}).look.mode, 'EO');
+  assert.equal(sightOf(world, sim, reaper, dusk, {size, mode: 'IR', gaze: {yaw: 0, pitch: -5, fov: 26}}).look.mode, 'IR');
+  assert.ok(!sightOf(world, sim, reaper, dusk, {size, mode: 'SAR', gaze: {yaw: 0, pitch: -5, fov: 26}}).free, 'with its radar chosen there is no free look');
 });
 
-test('the Triton looks ahead through its turret while its radar searches; a radar with no camera and a satellite have no such look', () => {
+test('the Triton looks ahead through its turret when its camera is chosen; its radar, a radar with no camera and a satellite have no such look', () => {
   const plain = simulate(world, {}), t = 5400;
-  assert.ok(canGaze(triton, triton.profiles.standoff) && turretOf(triton, triton.profiles.standoff) === triton.profiles.close);
+  assert.ok(canGaze(triton) && turretOf(triton).mode === 'EO' && turretOf(triton, 'IR').mode === 'IR');
   const sat = collectors(world).find(isSatellite);
-  assert.ok(!canGaze(hawk, hawk.profiles.standoff)); assert.ok(!canGaze(sat, null));
-  const s = sightOf(world, plain, triton, t, {size, gaze: {yaw: 10, pitch: -8, fov: 30}});
+  assert.ok(!canGaze(hawk)); assert.ok(!canGaze(sat));
+  const s = sightOf(world, plain, triton, t, {size, mode: 'EO', gaze: {yaw: 10, pitch: -8, fov: 30}});
   assert.ok(s.free && s.look.mode === 'EO');
+  assert.ok(!sightOf(world, plain, triton, t, {size, gaze: {yaw: 10, pitch: -8, fov: 30}}).free, 'on its radar, which it opens on, it has none');
   const h = sightOf(world, plain, hawk, t, {size, gaze: {yaw: 10, pitch: -8, fov: 30}});
   assert.ok(h.ok && !h.free, 'the Global Hawk keeps its radar picture');
   const o = sightOf(world, plain, sat, t, {size, gaze: {yaw: 10, pitch: -8, fov: 30}});

@@ -18,7 +18,7 @@ const paths = {
 const icon = name => `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 const button = (action, label, inside = icon(action)) => `<button type="button" data-action="${action}" title="${label}" aria-label="${label}">${inside}</button>`;
 
-export function mountViewfinder(container, {source, sourceType, mode, onExit, onShutter, onCycle, onTime, onSource, onTask, onZoom, onSteer, onReset, onResize, onMark, onAhead, onPitch}) {
+export function mountViewfinder(container, {source, sourceType, mode, onExit, onShutter, onCycle, onTime, onSource, onTask, onZoom, onSteer, onReset, onResize, onMark, sensors = [], onMode, onAhead, onPitch}) {
   const previous = document.activeElement, root = document.createElement('section');
   root.className = 'wf-camera';
   root.tabIndex = -1;
@@ -35,6 +35,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
       ${button('exit', 'Back to the map (Esc)', icon('exit') + '<span>Map</span>')}
       ${button('source', 'Choose another collector', '<b></b><span></span>' + icon('source'))}
       ${onTask ? button('task', 'Task this aircraft', icon('task') + '<span>Task</span>') : ''}
+      ${sensors.length > 1 ? `<div class="cam-modes" role="group" aria-label="Sensor (M steps through)">${sensors.map(x => `<button type="button" data-mode="${x.mode}" aria-pressed="false" title="${x.label}"><b>${x.mode}</b><span>${x.short}</span></button>`).join('')}</div>` : ''}
       <div class="cam-clock"><small></small><time></time></div>
     </div>
     <div class="cam-condition"></div>
@@ -134,7 +135,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     buttons.shutter.disabled = !state.frame || !state.canShoot;
     buttons.reset.disabled = !state.frame || !state.steered;
     buttons.reset.classList.toggle('is-off', !!state.steered);
-    if (buttons.ahead) { buttons.ahead.disabled = !state.frame; buttons.ahead.setAttribute('aria-pressed', String(!!state.free)); }
+    if (buttons.ahead) { buttons.ahead.disabled = !state.frame || state.canAhead === false; buttons.ahead.setAttribute('aria-pressed', String(!!state.free)); }
     // marking a fix: only against a subject under way, and only while the exposure just taken is still what the picture shows
     buttons.fix.hidden = !state.moving; buttons.fix.disabled = !state.frame || !state.canMark;
     if (marking && buttons.fix.disabled) setMarking(false);
@@ -147,6 +148,12 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     root.classList.toggle('is-waiting', !frame);
     root.classList.toggle('is-playing', !!playing);
     root.classList.toggle('is-searching', !!frame && !state.target);
+    // the sensors the collector carries: the one in use, and any that cannot be used on this target with the reason
+    for (const b of root.querySelectorAll('.cam-modes button')) {
+      const o = (state.sensors || []).find(x => x.mode === b.dataset.mode), base = sensors.find(x => x.mode === b.dataset.mode)?.label || '';
+      b.setAttribute('aria-pressed', String(!!o?.on)); b.classList.toggle('is-off', !!o && !o.ok); b.setAttribute('aria-disabled', String(!!o && !o.ok));
+      b.title = o && !o.ok ? `${base} · cannot be used here: ${o.why}` : o?.dark ? `${base} · ${o.why}` : `${base}${o?.usual ? ' · the sensor this orbit opens on' : ''} (M steps through)`;
+    }
     root.dataset.mode = state.mode || mode;
     label(find('[data-action=source] b'), state.mode || mode);
     label(find('.cam-condition'), frame ? state.condition || '' : '');
@@ -197,6 +204,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     const b = e.target.closest('button');
     if (!b || b.hidden || b.disabled) return;
     if (e.detail) root.focus({preventScroll: true});
+    if (b.dataset.mode) { onMode?.({to: b.dataset.mode}); return; }
     actions[b.dataset.action]?.();
   });
   range.addEventListener('input', () => onZoom?.({level: range.valueAsNumber / 100}));
@@ -246,6 +254,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     }
     if (onPitch && state.frame && (e.key === 'PageUp' || e.key === 'PageDown')) { e.preventDefault(); onPitch(e.key === 'PageUp' ? 1 : -1); return; }
     if (e.key.toLowerCase() === 'c') { e.preventDefault(); if (!e.repeat) actions.cue(); return; }
+    if (e.key.toLowerCase() === 'm' && sensors.length > 1) { e.preventDefault(); if (!e.repeat && state.frame) onMode?.({next: true}); return; }
     const action = {escape: 'exit', ' ': 'shutter', '+': 'plus', '=': 'plus', '-': 'minus', p: 'toggle', g: 'grid', r: 'reset', f: 'fix', h: 'ahead',
       arrowleft: 'prev', arrowright: 'next', arrowup: 'faster', arrowdown: 'slower'}[e.key.toLowerCase()];
     if (!action) return;
