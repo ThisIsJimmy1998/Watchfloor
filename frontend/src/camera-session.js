@@ -11,7 +11,8 @@ import {adjustPlayback} from './timeline.js';
 import {dtg, roll, pct, km, toward} from './geo.js';
 import {isSatellite, MODE_TEXT, TIER_TEXT, tierOf, isRadar, passesFor} from './sensors.js';
 import {lookAt, aircraftAt, satelliteStatus, periodOf, shotsAt, fuelLimit} from './game.js';
-import {sightOf, exposureOf, lookFrom, toLocal, toGeo} from './sensor-aim.js';
+import {sightOf, exposureOf, lookFrom, toLocal, toGeo, canGaze, gazeAt, FREE} from './sensor-aim.js';
+import {horizonDip, LIMITS} from './sensor-horizon.js';
 import {truthAt, dtgOf, STOPPED_KN} from './tracks.js';
 import {destination} from './geo.js';
 
@@ -29,16 +30,20 @@ const SHOT_WIDTH = 1920;
 const SETTLE = .22;            // seconds (of the wall clock) in which the picture closes most of the way onto a new aim
 const TRAIL_KM = 1500;         // the picture never trails the sensor by more than this, however fast the watch is run
 const BUDGET = 70;             // milliseconds a moving picture may cost before it is drawn with fewer pixels
+const GAZE_SETTLE = .28;       // seconds (of the wall clock) in which the turret swings most of the way to where it is asked to look
 const MARK_WITHIN = 30;        // seconds of the watch after an exposure in which its fix can be marked on the live picture
 const fieldText = m => m >= 10000 ? Math.round(m / 1000) + ' km' : m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m';
 const place = p => `${Math.abs(p.lat).toFixed(3)}°${p.lat >= 0 ? 'N' : 'S'} ${Math.abs(p.lon).toFixed(3)}°${p.lon >= 0 ? 'E' : 'W'}`;
 
-export function startCamera(shell, {world, game, clock}, source, {preferred, onExit, onSource, onTask, onShutter, onNotice, onPlayback, canRecord, onFix}) {
+export function startCamera(shell, {world, game, clock}, source, {preferred, onExit, onSource, onTask, onShutter, onNotice, onPlayback, canRecord, onFix, ahead: openAhead = false}) {
   const orbital = isSatellite(source);
   const view = createSensorView(world);
   // What the operator has set: the target chosen among those in reach, the steering off the cued point in
   // metres, and the field asked for (null: the sensor frames its own target).
   let current = preferred || null, pan = {x: 0, z: 0}, field = null, cued = null;
+  // The turret's free look, when the operator has lifted it off the target: where it is asked to point ({yaw,
+  // pitch, fov} in degrees) and where it is pointing now. It swings from one to the other and never cuts.
+  let gaze = null, gazing = null;
   // What is on the glass. It follows the sensor's true aim; when the aim leaps (another target, a held clock
   // released at speed, a seek) the picture slews to it over a moment of real time and never cuts.
   let shown = null, last = -Infinity, lastT = null, drawn = null, cost = 0, dirty = true, sharp = false, ui, disposed = false, busy = false, sight = null, frames = 0, thinned = 1;
@@ -47,7 +52,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   // (a vendor's satellite is never the operator's to look through at full quality: on the way to a target as on it)
   const preview = look => look.commercial || (orbital && !source.national) ? {...look, gsd: Math.max(look.gsd * 5, 2.6)} : look;
   const size = () => ui.size();
-  const read = t => sightOf(world, game.sim, source, t, {selected: current, pan, field, size: size()});
+  const read = t => sightOf(world, game.sim, source, t, {selected: current, pan, field, size: size(), gaze: gazing});
 
   function status(t, s) {
     if (orbital) {
@@ -132,6 +137,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     const blank = (title, detail) => { sight = null; shown = null; drawn = null; last = now; lastT = t; dirty = false; sharp = true; ui.update({...base, targets: 0, status: status(t), frame: null, emptyTitle: title, emptyDetail: detail}); };
     const gone = none(t);
     if (gone) return blank(...gone);
+    const swinging = swing(now);
     let s = read(t);
     if (!s.ok) return blank(...reasonText.ground);
     // The sensor has gone to another requirement (a new access, the end of one): the operator's steering and
@@ -141,6 +147,8 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     if (s.chosen) current = s.chosen.pir.id;
     sight = s;
     foresee(s, t);
+    if (s.free) return around(now, t, base, s, force, swinging);
+    if (gazing) { gaze = gazing = null; }                 // (the aircraft has no free look any more: it has landed its turret's profile)
     const on = follow(s, now, t), {pir} = s.chosen || {}, look = on.look, radar = isRadar(look.mode), arrived = on.arrived;
     const picture = {...on.view, ...preview(look), at: on.view.at}, meta = metaOf(picture);
     // a laser blinds a patch of the frame being collected, whatever part of it the console is showing
@@ -181,6 +189,60 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     last = now; lastT = t; dirty = false; sharp = draft === 1; drawn = {at: picture.at, key}; frames++; thinned = draft;
   }
 
+  // ---- The free look. Move the turret toward where it is asked to point; says whether it is still on its way.
+  function swing(now) {
+    if (!gaze) return false;
+    if (!gazing) { gazing = {...gaze}; return false; }
+    const dt = Math.min(.25, Math.max(0, (now - last) / 1000)), k = 1 - Math.exp(-dt / GAZE_SETTLE);
+    const turn = ((gaze.yaw - gazing.yaw + 540) % 360) - 180, lift = gaze.pitch - gazing.pitch, lens = Math.log(gaze.fov / gazing.fov);
+    if (Math.abs(turn) < .004 * gazing.fov && Math.abs(lift) < .004 * gazing.fov && Math.abs(lens) < .004) { gazing = {...gaze}; return false; }
+    gazing = {yaw: gazing.yaw + turn * k, pitch: gazing.pitch + lift * k, fov: gazing.fov * Math.exp(lens * k)};
+    return true;
+  }
+  // The console for a free look: the picture and what the operator needs to know of where the turret points.
+  function around(now, t, base, s, force, moving) {
+    const free = s.free, look = s.look, hz = s.horizon;
+    const key = [Math.floor(t * 4), clock.playing, clock.rate, free.yaw.toFixed(3), free.pitch.toFixed(3), free.fov.toFixed(4), base.shots, look.mode].join('/');
+    if (!force && !dirty && sharp && !moving && key === drawn?.key) { lastT = t; return; }
+    const draft = moving && cost > BUDGET ? Math.max(.4, Math.sqrt(BUDGET / cost)) : 1;
+    const off = ((free.yaw - hz.heading + 540) % 360) - 180, side = Math.abs(off) < 2 ? 'ahead' : Math.abs(off) > 178 ? 'astern' : `${Math.round(Math.abs(off))}° ${off > 0 ? 'right' : 'left'}`;
+    const data = [`<b>${look.mode}</b> ${MODE_TEXT[look.mode]}`, `LOOK <b>${String(Math.round(free.yaw) % 360).padStart(3, '0')}°</b> ${side}`,
+      `PITCH <b>${free.pitch >= 0 ? '+' : '−'}${Math.abs(free.pitch).toFixed(1)}°</b>`, `LENS <b>${free.fov < 10 ? free.fov.toFixed(1) : Math.round(free.fov)}°</b>`,
+      `ALT <b>${(free.alt / 1000).toFixed(1)} km</b>`, `HDG <b>${String(Math.round(hz.heading) % 360).padStart(3, '0')}°</b>`,
+      Number.isFinite(hz.reach) ? `GROUND <b>${Math.round(hz.reach / 1000)} km</b> off` : `HORIZON <b>${Math.round(Math.sqrt(2 * 6371 * free.alt / 1000))} km</b> · dip ${hz.dip.toFixed(1)}°`,
+      look.mode === 'EO' ? `SUN <b>${Math.round(look.sun)}°</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
+    const from = performance.now();
+    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, data, notice: '', warn: false, target: '', seeking: 'Free look',
+      frame: box => view.frame(s.view, t, box, {draft}), canShoot: false, why: busy ? 'Saving the exposure…' : 'Free look · the shutter is offered when the sensor is on a target · R returns it', steered: true, exposure: 0, collects: '', off: true,
+      level: Math.max(0, Math.min(1, Math.log(s.widest / free.fov) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: (free.fov < 10 ? free.fov.toFixed(1) : Math.round(free.fov)) + '°',
+      cue: null, canMark: false, moving: false, north: -free.yaw, metres: null, free: true,
+      condition: s.aim.cue && s.aim.phase !== 'release' ? `${s.aim.cue.id} · ${s.aim.cue.question}` : nextAccess(t)});
+    cost = cost ? .6 * cost + .4 * (performance.now() - from) / (draft * draft) : performance.now() - from;
+    last = now; lastT = t; dirty = false; sharp = draft === 1; drawn = {at: s.at, key}; frames++; thinned = draft; shown = null;
+  }
+  // Lift the turret off whatever it is on, keeping the line of sight it has: the free look starts as the same picture.
+  function liftOff() {
+    if (gaze) return true;
+    if (!sight) return false;
+    if (!canGaze(source, sight.profile)) { onNotice?.(orbital ? 'A satellite\'s sensor looks at the ground of its pass: it has no view ahead.' : `${source.name} carries a radar and no camera: there is no view ahead to show.`, true); return false; }
+    gazing = gazeAt(sight.aim.from, shown?.at || sight.at, shown?.field || sight.field); gaze = {...gazing};
+    return true;
+  }
+  // Turn the turret to the way the aircraft is flying, with the horizon in the upper part of the picture.
+  function ahead({cut = false} = {}) {
+    if (!liftOff()) return;
+    const box = size(), fov = Math.max(sight.narrowest ?? 0, FREE.ahead), from = sight.aim.from;
+    gaze = {yaw: sight.aim.heading, pitch: -(horizonDip(from.alt * 1000) + fov * box.height / box.width / 4), fov};
+    if (cut) gazing = {...gaze};
+    dirty = true; update(performance.now(), true);
+  }
+  // Lift or lower the line of sight by a step: +1 up, -1 down.
+  function pitch(dir) {
+    if (!liftOff()) return;
+    gaze = {...gaze, pitch: Math.max(LIMITS.down, Math.min(LIMITS.up, gaze.pitch + dir * Math.max(.02, gaze.fov * .18)))};
+    dirty = true; update(performance.now(), true);
+  }
+
   // The cue as console graphics, for a subject under way: where dead reckoning puts it, the ring it could be out
   // by, the datum it is reckoned from and the circle about the datum that its top speed cannot have left, each
   // as places in the picture. They are drawn over the glass and are no part of the image: an exposure and the
@@ -219,6 +281,14 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   // ---- the operator's hands
   function steer({from, to}) {
     if (!sight) return;
+    if (gaze) {
+      // a free look turns: what was under the pointer stays under it
+      const box = size(), fov = gazing?.fov ?? gaze.fov;
+      gaze = {...gaze, yaw: gaze.yaw + (from.u - to.u) * fov, pitch: Math.max(LIMITS.down, Math.min(LIMITS.up, gaze.pitch + (to.v - from.v) * fov * box.height / box.width))};
+      gazing = {...gaze, fov};
+      dirty = true; update(performance.now());
+      return;
+    }
     // the ground that was under the pointer stays under it
     const meta = metaOf(sight.view), a = groundPoint(meta, from.u, from.v), b = groundPoint(meta, to.u, to.v);
     pan = {x: sight.steer.x + a.x - b.x, z: sight.steer.z + a.z - b.z};
@@ -227,6 +297,13 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   }
   function zoom({factor, level, u, v}) {
     if (!sight) return;
+    if (gaze) {
+      const s = sight, wide = s.widest ?? LIMITS.wide, narrow = s.narrowest ?? 1;
+      const fov = Math.max(narrow, Math.min(wide, level != null ? wide * (narrow / wide) ** Math.max(0, Math.min(1, level)) : gaze.fov / factor));
+      gaze = {...gaze, fov}; if (gazing) gazing = {...gazing, fov};
+      dirty = true; update(performance.now());
+      return;
+    }
     const s = sight, before = s.field;
     const next = level != null ? s.widest * (s.narrowest / s.widest) ** Math.max(0, Math.min(1, level)) : before / factor;
     field = Math.max(s.narrowest, Math.min(s.widest, next));
@@ -240,7 +317,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     if (shown) shown.field = now.field;                   // the operator's own zoom is not a slew: show it at once
     dirty = true; update(performance.now());
   }
-  function reset() { pan = {x: 0, z: 0}; field = null; dirty = true; if (shown) shown.slewing = true; update(performance.now(), true); }
+  function reset() { gaze = gazing = null; pan = {x: 0, z: 0}; field = null; dirty = true; if (shown) shown.slewing = true; update(performance.now(), true); }
 
   async function expose() {
     if (!sight?.chosen || busy || shown?.slewing) return;
@@ -292,11 +369,12 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       if (ids.length) current = ids[(Math.max(0, ids.indexOf(current)) + ids.length + dir) % ids.length];
       pan = {x: 0, z: 0}; field = null; dirty = true; update(performance.now(), true);
     },
-    onZoom: zoom, onSteer: steer, onReset: reset, onMark: mark, onResize: () => { dirty = true; if (ui) update(performance.now(), true); },
+    onZoom: zoom, onSteer: steer, onReset: reset, onMark: mark, onAhead: orbital ? undefined : () => ahead(), onPitch: orbital ? undefined : pitch, onResize: () => { dirty = true; if (ui) update(performance.now(), true); },
     onShutter: () => { expose(); },
   });
   update(performance.now(), true);
-  return {update, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset, mark, expose, stats: () => ({frames, cost, draft: thinned, ...view.stats()}),
+  if (openAhead && !orbital) ahead({cut: true});
+  return {update, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset, mark, expose, ahead, pitch, gaze: () => gazing && {...gazing}, stats: () => ({frames, cost, draft: thinned, ...view.stats()}),
     // The weather under the sensor's aim, for the optional ambient mix: an aircraft's turret hears the place it watches.
     ambience: () => !orbital && sight && !isRadar(sight.look.mode) ? conditions(world, sight.at, clock.t, sight.look.cloudField) : null,
     dispose() { disposed = true; ui.dispose(); view.dispose(); }};

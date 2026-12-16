@@ -21,6 +21,7 @@ import {aircraftAt, lookAt, targetsFor, periodOf} from './game.js';
 import {cloudFraction, cflos} from './weather-field.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {aimPoint, SEARCH, searchKind} from './tracks.js';
+import {anchorOf, groundRange, horizonDip, LIMITS} from './sensor-horizon.js';
 
 export const AIM = {
   lead: 60,          // seconds before an access opens that a satellite's sensor leaves the ground track for the target
@@ -144,10 +145,14 @@ export function steeredLook(world, source, from, base, pir, pan, t, profile = nu
 // the same thing. `pan` is the operator's steering in metres east and south of the cued point; `field` is the
 // width of ground the operator has asked for, or null to let the sensor frame its own target.
 //   size   {width, height} of the picture in pixels (the frame's shape, and where the zoom must stop)
-export function sightOf(world, sim, source, t, {selected = null, pan = {x: 0, z: 0}, field = null, size = {width: 1920, height: 1200}} = {}) {
+//   gaze   an aircraft's turret lifted off the ground: {yaw, pitch, fov} in degrees (yaw a true bearing, pitch above
+//          level, fov the lens's field across the picture), or null for the look at the cued point. A free look is for
+//          seeing: it has no target chosen, so nothing can be collected through it.
+export function sightOf(world, sim, source, t, {selected = null, pan = {x: 0, z: 0}, field = null, size = {width: 1920, height: 1200}, gaze = null} = {}) {
   const orbital = isSatellite(source), targets = targetsFor(world, sim, source, t);
   const aim = orbital ? satelliteAim(world, sim, source, t, selected, new Set(targets.map(x => x.pir.id))) : aircraftAim(world, sim, source, t, selected, targets);
   if (!aim) return {ok: false, orbital, targets, aim: null};
+  if (gaze && !orbital) { const free = freeSight(world, sim, source, t, aim, targets, gaze, size); if (free) return free; }
   const profile = aim.profile || null, chosen = aim.cue && aim.weight >= 1 ? targets.find(x => x.pir.id === aim.cue.id) || null : null;
   const mode = orbital ? source.sensor : chosen ? chosen.look.mode : null;
   const steer = clampSteer(source, mode || profile?.mode, pan, profile);
@@ -169,6 +174,40 @@ export function sightOf(world, sim, source, t, {selected = null, pan = {x: 0, z:
     view: {...look, at, orbital, extent, zoom: extent * shape / (4 * shown), flare: chosen && look.dazzle ? {...aim.cueAt} : null,
       // camouflage is laid against the eye and the camera; a radar sees through it
       scenes: world.pirs.map(pir => ({pir, ccd: !isRadar(look.mode) && fx.ccd.has(pir.sector) && !!pir.deceivable}))}};
+}
+// ---- The free look. A turret is a camera on a gimbal: lifted off its target it sees the sea to the horizon and
+// the sky over it, from where the aircraft is. Its television camera serves from full day down through the
+// twilight; in the dark it is the infrared. A radar has no such view.
+export const FREE = {twilight: -6, ahead: 26};       // degrees: the sun's elevation below which the turret goes over to infrared; the lens's field when first turned ahead
+// The camera a free look is through: the turret of the profile being flown, or the one the aircraft carries
+// beside its radar (the Triton's, on a stand-off orbit). An aircraft with a radar and no camera has none.
+export const turretOf = (source, profile) => isSatellite(source) ? null : profile?.mode === 'EO' ? profile : Object.values(source.profiles || {}).find(p => p.mode === 'EO') || null;
+export const canGaze = (source, profile) => !!turretOf(source, profile);
+// The lens of a free look: the angle one sample spans (radians) and the narrowest field worth showing (degrees).
+export function lensOf(profile, mode, width) {
+  const ifov = (mode === 'EO' ? profile.gsd : profile.night_gsd ?? profile.gsd * 2) / ((profile.ref_km || 15) * 1000);
+  return {ifov, narrowest: Math.min(LIMITS.wide, ifov / 3 * width * 180 / Math.PI), widest: LIMITS.wide};
+}
+// The turret's line of sight when it is on the ground point `at`, as a free look would hold it: for lifting off a
+// target without a jump.
+export function gazeAt(from, at, fieldMetres) {
+  const a = lookAngles(at, from), alt = from.alt * 1000, level = km(from, at) * 1000;
+  return {yaw: bearing(from, at), pitch: -Math.atan2(alt + level * level / 12742017.6, Math.max(1, level)) * 180 / Math.PI, fov: Math.max(.05, 2 * Math.atan(fieldMetres / 2 / (a.slantKm * 1000)) * 180 / Math.PI)};
+}
+function freeSight(world, sim, source, t, aim, targets, gaze, size) {
+  const profile = turretOf(source, aim.profile);
+  if (!profile) return null;
+  const from = aim.from, sunHere = sunElevation(from.lat, from.lon, Date.parse(world.epoch) + t * 1000), mode = sunHere > FREE.twilight ? 'EO' : profile.night_mode || 'IR';
+  const lens = lensOf(profile, mode, size.width), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const free = {lat: from.lat, lon: from.lon, alt: from.alt * 1000, yaw: ((gaze.yaw % 360) + 360) % 360, pitch: clamp(gaze.pitch, LIMITS.down, LIMITS.up), fov: clamp(gaze.fov, lens.narrowest, lens.widest), ifov: lens.ifov};
+  const at = anchorOf(free), base = lookFrom(world, source, from, mode, at, t, profile), fx = sim.periods[periodOf(world, t)];
+  const reach = groundRange(free.alt, free.pitch), slant = Number.isFinite(reach) ? Math.hypot(reach, free.alt) : Infinity;
+  // (the ground across the picture where the line of sight comes down, for everything that asks how wide a view is)
+  const across = 2 * Math.tan(free.fov * Math.PI / 360) * Math.min(slant, 4e5), look = {...base, mode, gsd: lens.ifov * Math.min(slant, 4e5), dazzle: 0, jam: 0, ccd: false, dark: false};
+  return {ok: true, orbital: false, kind: 'turret', free, targets, aim, chosen: null, steer: {x: 0, z: 0}, at, look, profile, field: across, auto: across, narrowest: lens.narrowest, widest: lens.widest,
+    extent: across, zoom: 1, estimate: null, horizon: {dip: horizonDip(free.alt), reach, heading: aim.heading},
+    view: {...look, at, orbital: false, extent: across, zoom: 1, free, flare: null,
+      scenes: world.pirs.map(pir => ({pir, ccd: fx.ccd.has(pir.sector) && !!pir.deceivable}))}};
 }
 // The frame an exposure records: the requirement's site frame centred on the point the sensor is aimed at,
 // whatever the console's zoom. The sensor collects that frame at its ground sample distance; zoom on the
