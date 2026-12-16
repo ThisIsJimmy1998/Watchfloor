@@ -6,7 +6,8 @@ import {EARTH, REACH, LIMITS, FAR_NODES, FAR_STEP, FAR_SECONDS, solid, groundRan
 import {sightOf, gazeAt, canGaze, turretOf, lensOf, FREE} from '../src/sensor-aim.js';
 import {maskSource} from '../src/sensor-atmosphere.js';
 import {worldDensity} from '../src/wide-weather.js';
-import {topOf, rainOf} from '../src/weather-visuals.js';
+import {topOf, rainOf, moonLocal} from '../src/weather-visuals.js';
+import {sunLocal} from '../src/geo.js';
 import {simulate, aircraftAt} from '../src/game.js';
 import {findCollector, collectors, isSatellite} from '../src/sensors.js';
 import {standing} from '../src/sensor-view.js';
@@ -129,5 +130,18 @@ test('the weather to the horizon is the exercise\'s own field, read every five m
   const fixed = farField(world, frame, 5760, .5).values; close(fixed[0], fixed[4 * 9000], 1e-9);
   // the mask the volume is cut from is the ground picture's own: its readers, by name
   const glsl = maskSource([[5200, .956, .292, .4], [8300, .616, .788, .33], [37000, .423, -.906, .27]], .5, 2);
-  for (const name of ['float pattern(', 'float deck(', 'float thresholdOf(', 'float coverAt(', 'vec3 sheetOf(', '#define PATTERN 2']) assert.ok(glsl.includes(name), name);
+  for (const name of ['float pattern(', 'float deck(', 'float deckSheet(', 'float glance(', 'float glanceSheet(', 'float thresholdOf(', 'float coverAt(', 'vec3 sheetOf(', '#define PATTERN 2']) assert.ok(glsl.includes(name), name);
+});
+
+test('the moon is where the almanac puts it: opposite the sun and whole when full, beside it and dark when new', () => {
+  const at = {lat: 15, lon: 119}, dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+  const full = Date.UTC(2026, 11, 24, 1, 28), dark = Date.UTC(2026, 11, 9, 0, 52), quarter = Date.UTC(2026, 11, 17, 5, 43);
+  const f = moonLocal(at.lat, at.lon, full), n = moonLocal(at.lat, at.lon, dark), q = moonLocal(at.lat, at.lon, quarter);
+  for (const m of [f, n, q]) close(Math.hypot(m.x, m.y, m.z), 1, 1e-9, 'a direction');
+  assert.ok(f.lit > .985 && dot(f, sunLocal(at.lat, at.lon, full)) < -.985, `full: lit ${f.lit.toFixed(3)}`);
+  assert.ok(n.lit < .015 && dot(n, sunLocal(at.lat, at.lon, dark)) > .985, `new: lit ${n.lit.toFixed(3)}`);
+  close(q.lit, .5, .06, 'first quarter');
+  // through a night it crosses the sky from the east to the west as the sun does by day
+  const rising = [...Array(48)].map((_, i) => full + i * 1800e3).map(ms => moonLocal(at.lat, at.lon, ms)), up = rising.filter(m => m.y > .2);
+  assert.ok(up.length > 10 && up[0].x > .3 && up.at(-1).x < -.3, 'east at its rising, west at its setting');
 });

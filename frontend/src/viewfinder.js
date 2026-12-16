@@ -10,7 +10,7 @@ const paths = {
   task: 'M12 22s7-8 7-13a7 7 0 1 0-14 0c0 5 7 13 7 13zM15 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
   exit: 'M20 12H4m7-7-7 7 7 7', source: 'M6 10l6 6 6-6', prev: 'M15 18l-6-6 6-6', next: 'M9 6l6 6-6 6',
   slower: 'M11 6l-8 6 8 6zM21 6l-8 6 8 6z', faster: 'M3 6l8 6-8 6zM13 6l8 6-8 6z', pause: 'M8 5v14M16 5v14', play: 'M7 4l12 8-12 8z',
-  plus: 'M4 12h16M12 4v16', minus: 'M4 12h16', grid: 'M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18', reset: 'M3 11a9 9 0 1 1 2 7M3 5v6h6', ahead: 'M2 15h20M5 15a7 7 0 0 1 14 0M12 4v2M4.5 7.5l1.4 1.4M19.5 7.5l-1.4 1.4M9 19h6',
+  plus: 'M4 12h16M12 4v16', minus: 'M4 12h16', grid: 'M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18', reset: 'M3 11a9 9 0 1 1 2 7M3 5v6h6', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', ahead: 'M2 15h20M5 15a7 7 0 0 1 14 0M12 4v2M4.5 7.5l1.4 1.4M19.5 7.5l-1.4 1.4M9 19h6',
   film: 'M6 3h15v14H6zM3 7v14h14M6 14l5-5 4 4 2-2 4 4M16 7h1',
   fix: 'M12 3v5M12 16v5M3 12h5M16 12h5M12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 1 0 0-3',
   iris: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M13.7 2.2l-6.3 11M21.4 8.4H9M19.8 18.2l-6.2-10.8M10.3 21.8l6.3-11M2.6 15.6H15M4.2 5.8l6.2 10.8',
@@ -52,6 +52,12 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
       <span></span>
       ${button('minus', 'Zoom out (−)')}
     </div>
+    ${onPitch ? `<div class="cam-zoom cam-pitch cam-glass" role="group" aria-label="Pitch controls" hidden>
+      ${button('up', 'Lift the line of sight (Page Up)')}
+      <div class="cam-scale-track cam-scale"><input type="range" min="0" max="90" step="1" value="0" aria-label="Line of sight: level at the top, straight down at the bottom" aria-orientation="vertical"></div>
+      <span></span>
+      ${button('down', 'Lower the line of sight (Page Down)')}
+    </div>` : ''}
     <div class="cam-subject" role="group" aria-label="Targets in reach">
       <div class="cam-glass">${button('prev', 'Previous target (←)')}${button('next', 'Next target (→)')}</div>
       <div aria-live="polite"><small></small><strong></strong></div>
@@ -136,6 +142,20 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     buttons.reset.disabled = !state.frame || !state.steered;
     buttons.reset.classList.toggle('is-off', !!state.steered);
     if (buttons.ahead) { buttons.ahead.disabled = !state.frame || state.canAhead === false; buttons.ahead.setAttribute('aria-pressed', String(!!state.free)); }
+    if (pitchBox) {
+      // a readout as much as a control: it follows the line of sight however that is moved. Above level the mark stays
+      // at the top of its track and the figure says how far above.
+      const p = state.pitch;
+      pitchBox.hidden = !state.frame || state.canAhead === false || p == null;
+      if (p != null) {
+        const down = Math.max(0, Math.min(90, -p));
+        // (the mark and the figure are where the line of sight is now; the control's own value is where it is going)
+        pitchRange.value = String(Math.round(90 - Math.max(0, Math.min(90, -(state.pitchTo ?? p)))));
+        pitchBox.querySelector('.cam-scale-track').style.setProperty('--level', ((90 - down) / .9) + '%');
+        label(pitchBox.querySelector('span'), (p > .5 ? '+' : p < -.5 ? '−' : '') + Math.round(Math.abs(p)) + '°');
+        buttons.up.disabled = p >= 13.9; buttons.down.disabled = p <= -89;
+      }
+    }
     // marking a fix: only against a subject under way, and only while the exposure just taken is still what the picture shows
     buttons.fix.hidden = !state.moving; buttons.fix.disabled = !state.frame || !state.canMark;
     if (marking && buttons.fix.disabled) setMarking(false);
@@ -193,7 +213,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     exit: onExit, task: onTask, source: onSource, switch: onSource, shutter,
     prev: () => onCycle(-1), next: () => onCycle(1),
     toggle: () => onTime('toggle'), slower: () => onTime('slower'), faster: () => onTime('faster'),
-    reset: () => onReset?.(true), ahead: () => onAhead?.(),
+    reset: () => onReset?.(true), ahead: () => onAhead?.(), up: () => onPitch?.(1), down: () => onPitch?.(-1),
     // a step of the buttons and the keys is a quarter less, or a third more, ground across the picture
     plus: () => onZoom?.({factor: 4 / 3}), minus: () => onZoom?.({factor: 3 / 4}),
     grid: () => { grid.hidden = !grid.hidden; buttons.grid.setAttribute('aria-pressed', String(!grid.hidden)); },
@@ -208,6 +228,9 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     actions[b.dataset.action]?.();
   });
   range.addEventListener('input', () => onZoom?.({level: range.valueAsNumber / 100}));
+  // the pitch of the line of sight: the top of its track is level, the bottom straight down
+  const pitchBox = find('.cam-pitch'), pitchRange = pitchBox?.querySelector('input');
+  pitchRange?.addEventListener('input', () => onPitch?.({to: pitchRange.valueAsNumber - 90}));
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
     const box = canvas.getBoundingClientRect(), delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.height : 1);
@@ -244,7 +267,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
       return;
     }
     if (e.key === ' ' && e.target.tagName === 'BUTTON') return;
-    if (e.target === range && e.key.startsWith('Arrow')) return;
+    if ((e.target === range || e.target === pitchRange) && e.key.startsWith('Arrow')) return;
     if (e.shiftKey && state.frame && e.key.startsWith('Arrow')) {
       // the arrow says which way the sensor looks next: the picture moves the other way
       e.preventDefault();

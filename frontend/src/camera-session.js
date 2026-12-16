@@ -210,7 +210,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     // zoom: wider than that, a box marks it; closer, the picture is a look inside it.
     const across = pixel * meta.crop.width, shape = Math.min(4, 3 * meta.crop.width / meta.crop.height), site = pir ? pir.extent_m * shape / 4 : 0, exposure = pir ? site / across : 0;
     const from = performance.now();
-    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, sensors: sensorsNow(s, t), canAhead: !orbital && !radar && canGaze(source), data, notice, warn: !!(pir && (look.dark || look.dazzle || look.jam)),
+    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, sensors: sensorsNow(s, t), canAhead: !orbital && !radar && canGaze(source), pitch: !orbital && !radar && canGaze(source) ? gazeAt(s.aim.from, picture.at, across).pitch : null, data, notice, warn: !!(pir && (look.dark || look.dazzle || look.jam)),
       target: pir ? `${pir.id} · ${pir.title}` : '', seeking: s.aim.cue ? `${s.aim.phase === 'release' ? 'Leaving' : 'Cueing'} ${s.aim.cue.id}` : orbital ? 'Ground track' : 'Looking ahead',
       frame: box => view.frame(picture, t, box, {draft}), canShoot: !!pir && !busy && arrived, why, steered, exposure, collects: pir && exposure > 1.03 ? fieldText(site) : '', off: !!(pan.x || pan.z),
       level: Math.max(0, Math.min(1, Math.log(s.widest / across) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: fieldText(across),
@@ -275,7 +275,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       Number.isFinite(hz.reach) ? `GROUND <b>${Math.round(hz.reach / 1000)} km</b> off` : `HORIZON <b>${Math.round(Math.sqrt(2 * 6371 * free.alt / 1000))} km</b> · dip ${hz.dip.toFixed(1)}°`,
       look.mode === 'EO' ? `SUN <b>${Math.round(look.sun)}°</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     const from = performance.now();
-    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, sensors: sensorsNow(s, t), canAhead: true, data, notice: '', warn: false, target: '', seeking: 'Free look',
+    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, sensors: sensorsNow(s, t), canAhead: true, pitch: free.pitch, pitchTo: gaze ? gaze.pitch : free.pitch, data, notice: '', warn: false, target: '', seeking: 'Free look',
       frame: box => view.frame(s.view, t, box, {draft}), canShoot: false, why: busy ? 'Saving the exposure…' : s.forced ? 'View from the turret · there is nothing to collect at a Blue base' : 'Free look · the shutter is offered when the sensor is on a target · R returns it', steered: true, exposure: 0, collects: '', off: true,
       level: Math.max(0, Math.min(1, Math.log(s.widest / free.fov) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: (free.fov < 10 ? free.fov.toFixed(1) : Math.round(free.fov)) + '°',
       cue: null, canMark: false, moving: false, north: -free.yaw, metres: null, free: true,
@@ -307,11 +307,11 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     if (cut) gazing = {...gaze};
     dirty = true; update(performance.now(), true);
   }
-  // Lift or lower the line of sight by a step: +1 up, -1 down.
+  // Lift or lower the line of sight by a step (+1 up, -1 down), or put it at a pitch ({to: degrees above level}).
   function pitch(dir) {
     adopt();
     if (!liftOff()) return;
-    gaze = {...gaze, pitch: Math.max(LIMITS.down, Math.min(LIMITS.up, gaze.pitch + dir * Math.max(.02, gaze.fov * .18)))};
+    gaze = {...gaze, pitch: Math.max(LIMITS.down, Math.min(LIMITS.up, typeof dir === 'object' ? dir.to : gaze.pitch + dir * Math.max(.02, gaze.fov * .18)))};
     dirty = true; update(performance.now(), true);
   }
 

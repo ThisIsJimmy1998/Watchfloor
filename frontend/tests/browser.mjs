@@ -438,6 +438,21 @@ try {
   const level = await pitchOf();
   await page.keyboard.press('PageUp');
   await poll(pitchOf).toBeGreaterThan(level + 1);
+  // The pitch slider beside the zoom slider is a readout and a control: level at the top of its track, straight down
+  // at the bottom. It follows the keys, and moving it moves the line of sight.
+  const slider = sensor.locator('.cam-pitch'), sliderAt = async () => Number((await slider.locator('span').innerText()).replace('−', '-').replace('°', ''));
+  await expect(slider).toBeVisible();
+  await poll(async () => Math.abs(await sliderAt() - await pitchOf())).toBeLessThan(.6);
+  await slider.locator('input').focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown');                  // a degree each
+  await poll(pitchOf).toBeLessThan(level - .5);
+  await poll(async () => Math.abs(await sliderAt() - await pitchOf())).toBeLessThan(.6);
+  await slider.locator('[data-action=up]').click();
+  for (let i = 0; i < 12; i++) await page.keyboard.press('PageUp');                    // the keys go above level; the track ends at it
+  await poll(pitchOf).toBeGreaterThan(5);
+  await expect(slider.locator('input')).toHaveValue('90');
+  await expect(slider.locator('span')).toHaveText(/^\+\d+°$/);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('PageDown');
   for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowRight');           // each a sixteenth of the lens's field
   await expect(sensor.locator('.cam-data')).toContainText('right');
   // the glass shows a sky over a sea: the top of the picture is not the colour of its foot
@@ -447,6 +462,8 @@ try {
   await page.keyboard.press('r');
   await expect(sensor.locator('.cam-data')).toContainText('GSD');
   await expect(sensor.locator('[data-action=ahead]')).toBeEnabled();
+  await expect(slider).toBeVisible();                                                // on a target it reads the look's own depression
+  await poll(sliderAt).toBeLessThan(-8);
   await page.keyboard.press('h');
   await expect(sensor.locator('.cam-subject strong')).toHaveText('Free look');
   await page.keyboard.press('Escape');
@@ -456,6 +473,7 @@ try {
   await expect(sensor).toBeVisible();
   await expect(sensor.locator('.cam-data')).toContainText('GSD');
   await expect(sensor.locator('[data-action=ahead]')).toBeDisabled();
+  await expect(sensor.locator('.cam-pitch')).toBeHidden();                           // nor the pitch slider: a radar's beam is not a line of sight to lift
   await page.keyboard.press('Escape');
   await expect(sensor).toBeHidden();
   // On the desk the exposure carries its fix, and the worksheet of a subject under way asks its course and speed.

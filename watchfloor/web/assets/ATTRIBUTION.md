@@ -43,6 +43,42 @@ The renderer adds color and glow, attenuates lights over water and
 blends the night layer with daylight according to the exercise clock.
 The maps do not indicate present-day activity or changes in power supply.
 
+## The night sky
+
+The stars seen from an aircraft's camera at night, and behind the globe, are the real ones: every star to
+magnitude 5.5 (2,851 of them) with its place at J2000, its magnitude and its B−V colour, and the Milky Way's band.
+Both were reduced from the data files of [d3-celestial](https://github.com/ofrohn/d3-celestial) 0.7.35
+(`data/stars.6.json`, `data/mw.json`; npm package `d3-celestial`, fetched on 2026-12-15) by
+`scripts/build_star_catalogue.py` into `frontend/src/star-catalogue-data.js`. None of that project's code is used.
+
+- Stars: XHIP: An Extended Hipparcos Compilation, Anderson E. & Francis C. (2012),
+  [VizieR V/137D](http://cdsarc.u-strasbg.fr/viz-bin/Cat?V/137D), as packaged by d3-celestial. Kept: right ascension
+  and declination to a fiftieth of a degree, magnitude to a thirty-sixth, B−V to a hundredth; stars fainter than 5.5 dropped.
+- Milky Way: [Milky Way Outline Catalog](http://www.skymap.com/milkyway_cat.htm), Jose R. Vieira, as packaged by
+  d3-celestial (outlines at five brightnesses). Drawn once into a 480 × 64 picture in galactic coordinates and softened.
+- The planets are placed from E. M. Standish's "Keplerian Elements for Approximate Positions of the Major Planets"
+  (JPL Solar System Dynamics), and the Moon from the largest terms of the lunar theory as tabulated in J. Meeus,
+  *Astronomical Algorithms*. Both are computed in the game; no ephemeris file is bundled.
+
+The stars turn with the exercise's clock (sidereal time, with precession from J2000). They are placed without
+proper motion, nutation, aberration or refraction: good to a few hundredths of a degree, which is not a
+navigation almanac.
+
+d3-celestial and its data files are distributed under the BSD 3-Clause License:
+
+> Copyright (c) 2015, Olaf Frohn
+> All rights reserved.
+>
+> Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+>
+> 1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+>
+> 2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+>
+> 3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+>
+> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
 ## Briefing background
 
 - Local file: `earth-night.jpg` — 4096 × 2048 JPEG.
