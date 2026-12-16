@@ -141,20 +141,20 @@ try {
   await expect(page.locator('.wf-toast')).toContainText('tasked to ' + first.id);
   await page.keyboard.press('Escape');
 
-  // 2a. Blue's own airfields. An aircraft on the ground has a picture: the view from its turret on its parking
-  // place, level and ahead, with nothing to collect. One with a radar and no camera has none there and says why.
-  // The aircraft just tasked, if it was on the ground, is on the runway at the minute its order takes effect, rolls,
-  // and leaves the ground, seen through the same camera.
+  // 2a. Blue's own airfields. An aircraft on the ground has a picture: the view from its turret where it waits (on
+  // the holding pad when it is ready, on its stand when it is not), level and ahead, with nothing to collect. One with
+  // a radar and no camera has none there and says why. The aircraft just tasked, if it was on the ground, moves
+  // onto the runway at the minute its order takes effect, rolls, and leaves the ground, seen through the same camera.
   {
     const console38 = page.getByRole('dialog', {name: 'Sensor console'}), status38 = console38.locator(".cam-flight");
     const read38 = () => page.evaluate(() => { const s = window.CA.test.sensor()?.sight(); return s && {ok: s.ok, forced: !!s.forced, free: s.free && {...s.free}, phase: s.flight?.phase, ground: s.flight?.ground, agl: s.flight?.agl, chosen: !!s.chosen}; });
     await page.evaluate(() => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.pause(); window.CA.test.openCamera('MQ9-3'); });
     await expect(console38).toBeVisible();
-    await expect(status38).toContainText('Parked at Antonio Bautista Air Base');
+    await expect(status38).toContainText(/Holding short of runway (09|27) · ready|Parked at Antonio Bautista Air Base|In repair/);
     await expect(console38.locator('.cam-subject strong')).toHaveText('Free look');
     await expect(console38.locator('[data-action=shutter]')).toBeDisabled();
     const parked38 = await read38();
-    expect(parked38.forced && parked38.ground && parked38.phase === 'parked').toBe(true);
+    expect(parked38.forced && parked38.ground && ['hold', 'parked'].includes(parked38.phase)).toBe(true);
     expect(parked38.free.agl).toBeLessThan(2); expect(Math.abs(parked38.free.pitch + 1.2)).toBeLessThan(.01);
     // the operator's hands work on the ground: the turret turns, and R lets it go again
     await page.evaluate(() => window.CA.test.sensor().steer({from: {u: .5, v: .5}, to: {u: .3, v: .5}}));
@@ -165,7 +165,7 @@ try {
     await expect(console38).toBeHidden();
     await page.evaluate(() => window.CA.test.openCamera('RQ180-1'));
     await expect(console38.locator('.cam-empty')).toContainText('carries an imaging radar and no camera');
-    await expect(console38.locator('.cam-empty h2')).toContainText('Parked at Andersen');
+    await expect(console38.locator('.cam-empty h2')).toContainText(/Holding short of runway|Parked at Andersen/);
     await page.keyboard.press('Escape');
     await expect(console38).toBeHidden();
     const go38 = await page.evaluate(() => { const g = window.CA.test.game(), o = g.log.orders[0], rec = g.sim.aircraft.get(o.asset), row = rec.timeline.find(r => r.launchedAt != null);
@@ -173,9 +173,17 @@ try {
     if (go38.off != null && go38.camera) {
       await page.evaluate(({id, t}) => { window.CA.test.seek(t); window.CA.test.openCamera(id); }, {id: go38.asset, t: go38.off + 6});
       await expect(console38).toBeVisible();
-      await expect(status38).toContainText('Take-off roll, runway');
+      await expect(status38).toContainText('entering runway');
       expect((await read38()).ground).toBe(true);
-      await page.evaluate(t => window.CA.test.seek(t), go38.off + 75);
+      // (a second before the launch it was holding on the pad, a few metres from where it is now: no cut)
+      const moving38 = (await read38()).free;
+      await page.evaluate(t => window.CA.test.seek(t), go38.off - 1);
+      await expect(status38).toContainText('Holding short of runway');
+      const held38 = (await read38()).free;
+      expect(Math.hypot((held38.lat - moving38.lat) * 111200, (held38.lon - moving38.lon) * 111200 * Math.cos(held38.lat * Math.PI / 180))).toBeLessThan(60);
+      await page.evaluate(t => window.CA.test.seek(t), go38.off + 48);
+      await expect(status38).toContainText(/Take-off roll, runway|Airborne/);
+      await page.evaluate(t => window.CA.test.seek(t), go38.off + 120);
       await expect(status38).toContainText(/Airborne|Climbing/);
       const up38 = await read38();
       expect(up38.forced && !up38.ground && up38.agl > 30 && up38.free.alt > 30 && !up38.chosen).toBe(true);
