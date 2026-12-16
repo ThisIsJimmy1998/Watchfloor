@@ -1,0 +1,133 @@
+// The free look: an aircraft's turret lifted off the ground to the horizon (sensor-horizon.js, sensor-aim.js).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {EARTH, REACH, LIMITS, FAR_NODES, FAR_STEP, FAR_SECONDS, solid, groundRange, horizonDip, anchorOf, gazeOf, touching, drop, farField} from '../src/sensor-horizon.js';
+import {sightOf, gazeAt, canGaze, turretOf, lensOf, FREE} from '../src/sensor-aim.js';
+import {maskSource} from '../src/sensor-atmosphere.js';
+import {worldDensity} from '../src/wide-weather.js';
+import {topOf, rainOf} from '../src/weather-visuals.js';
+import {simulate, aircraftAt} from '../src/game.js';
+import {findCollector, collectors, isSatellite} from '../src/sensors.js';
+import {standing} from '../src/sensor-view.js';
+import {toGeo, toLocal} from '../src/world-frame.js';
+import {km, bearing, sunElevation} from '../src/geo.js';
+
+const world = JSON.parse(readFileSync(new URL('./fixtures/world-42.json', import.meta.url)));
+const close = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what || ''} ${a} is not within ${tol} of ${b}`);
+const size = {width: 1600, height: 1000};
+const sim = simulate(world, {orders: [{id: 'O2', asset: 'MQ9-1', pir: 'PIR-4', profile: 'close', t: 23200}]});
+const reaper = findCollector(world, 'MQ9-1'), triton = findCollector(world, 'MQ4C-1'), hawk = findCollector(world, 'RQ4-1');
+
+test('the horizon dips and a line of sight comes down where the sphere says', () => {
+  close(horizonDip(7600), 2.797, .01); close(horizonDip(18300), 4.338, .01);
+  assert.equal(groundRange(7600, -2), Infinity); assert.equal(groundRange(7600, 5), Infinity);
+  close(groundRange(7600, -90), 0, 1e-6);
+  // just under the horizon the ground is nearly the horizon's distance off
+  close(groundRange(7600, -2.8), Math.sqrt(2 * EARTH * 7600), 16000);
+  // a steep look is the flat Earth's: height over the tangent, less a little for the curve
+  close(groundRange(7600, -45), 7600, 12);
+  const free = {lat: 15, lon: 118, alt: 7600, yaw: 90, pitch: -30, fov: 26};
+  close(km(free, anchorOf(free)) * 1000, groundRange(7600, -30), 5); close(bearing(free, anchorOf(free)), 90, .01);
+  // level and above, the picture is laid out about a point as far ahead as a frame reaches
+  close(km(free, anchorOf({...free, pitch: 3})) * 1000, REACH, 5);
+});
+
+test('the flat world touches the Earth at the anchor and falls away from it by the curve', () => {
+  const anchor = {x: 30000, z: -40000}, flat = touching(anchor);
+  const here = flat.point(solid(anchor, 120));
+  close(here.x, 30000, .01); close(here.y, 120, .01); close(here.z, -40000, .01);
+  const far = flat.point(solid({x: 30000, z: -140000}, 0));
+  close(far.y, -drop(100000), 1); close(far.x, 30000, 20); close(far.z, -140000, 20);
+  close(drop(100000), 784.8, .1);
+  // a direction keeps its length, and up at the anchor is up
+  close(flat.way(solid(anchor, 0).normalize()).y, 1, 1e-9);
+});
+
+test('the turret is level with the horizon wherever the aircraft is, and looks where its yaw and pitch say', () => {
+  const frame = {lat: 15, lon: 118, id: 'open:15:118'}, free = {lat: 15.6, lon: 118.9, alt: 15200, yaw: 0, pitch: 0, fov: 30};
+  const g = gazeOf(frame, free, 1.6);
+  close(g.eye.length() - EARTH, 15200, .01); close(g.up.dot(g.eye.clone().normalize()), 1, 1e-12);
+  close(g.fwd.dot(g.up), 0, 1e-9, 'a level look'); close(g.right.dot(g.up), 0, 1e-9, 'a level horizon');
+  close(g.fwd.dot(g.north), 1, 1e-9); close(g.right.dot(g.east), 1, 1e-9);
+  // north there is toward the pole: a step along it gains latitude and no longitude
+  const step = toGeo(frame, toLocal(frame, free).x + g.north.x * 1000, toLocal(frame, free).z + g.north.z * 1000);
+  close(step.lon, free.lon, 2e-4); assert.ok(step.lat > free.lat + .008);
+  const down = gazeOf(frame, {...free, yaw: 135, pitch: -40}, 1.6);
+  close(down.fwd.dot(down.up), -Math.sin(40 * Math.PI / 180), 1e-9);
+  close(Math.atan2(down.fwd.dot(down.east), down.fwd.dot(down.north)) * 180 / Math.PI, 135, 1e-6);
+  close(g.tanY * 1.6, g.tanX, 1e-12); close(g.c0, 15200 * (2 * EARTH + 15200), 1);
+});
+
+test('a free look is for seeing: it has no target, a camera\'s lens and the mode the light allows', () => {
+  const t = 26500, base = sightOf(world, sim, reaper, t, {size});
+  assert.ok(base.ok && !base.free);
+  const s = sightOf(world, sim, reaper, t, {size, gaze: {yaw: base.aim.heading, pitch: -6, fov: 26}});
+  assert.ok(s.ok && s.free && s.view.free === s.free);
+  assert.equal(s.chosen, null, 'nothing is chosen, so nothing can be collected');
+  assert.equal(s.look.mode, 'EO'); assert.equal(s.free.alt, base.aim.from.alt * 1000);
+  close(s.free.lat, base.aim.from.lat, 1e-12); close(km(s.free, s.at) * 1000, Math.min(REACH, groundRange(s.free.alt, -6)), 5);
+  assert.equal(s.horizon.heading, base.aim.heading); close(s.horizon.dip, horizonDip(7600), 1e-9);
+  // the lens and the gimbal have their stops
+  const lens = lensOf(turretOf(reaper, 'EO'), size.width);
+  const wide = sightOf(world, sim, reaper, t, {size, gaze: {yaw: 400, pitch: 60, fov: 170}}).free, tight = sightOf(world, sim, reaper, t, {size, gaze: {yaw: -10, pitch: -120, fov: .001}}).free;
+  assert.deepEqual([wide.fov, wide.pitch, wide.yaw], [LIMITS.wide, LIMITS.up, 40]); assert.deepEqual([tight.fov, tight.pitch, tight.yaw], [lens.narrowest, LIMITS.down, 350]);
+  assert.ok(lens.narrowest < 1 && lens.ifov > 0);
+  // left to itself the turret is its television through the twilight and its infrared in the dark
+  const sunAt = x => { const a = aircraftAt(sim, 'MQ9-1', x); return a.airborne ? sunElevation(a.lat, a.lon, Date.parse(world.epoch) + x * 1000) : null; };
+  const times = [...Array(40)].map((_, i) => 33000 + i * 300), dusk = times.find(x => sunAt(x) != null && sunAt(x) < 0 && sunAt(x) > FREE.twilight + 1), dark = times.find(x => sunAt(x) != null && sunAt(x) < FREE.twilight - 1);
+  assert.ok(dusk && dark, 'the Reaper is still flying at dusk and after dark');
+  assert.equal(sightOf(world, sim, reaper, dusk, {size, gaze: {yaw: 0, pitch: -5, fov: 26}}).look.mode, 'EO');
+  assert.equal(sightOf(world, sim, reaper, dark, {size, gaze: {yaw: 0, pitch: -5, fov: 26}}).look.mode, 'IR');
+  // and whichever of them the operator has chosen (the television at night shows the stars and the lightning)
+  assert.equal(sightOf(world, sim, reaper, dark, {size, mode: 'EO', gaze: {yaw: 0, pitch: -5, fov: 26}}).look.mode, 'EO');
+  assert.equal(sightOf(world, sim, reaper, dusk, {size, mode: 'IR', gaze: {yaw: 0, pitch: -5, fov: 26}}).look.mode, 'IR');
+  assert.ok(!sightOf(world, sim, reaper, dusk, {size, mode: 'SAR', gaze: {yaw: 0, pitch: -5, fov: 26}}).free, 'with its radar chosen there is no free look');
+});
+
+test('the Triton looks ahead through its turret when its camera is chosen; its radar, a radar with no camera and a satellite have no such look', () => {
+  const plain = simulate(world, {}), t = 5400;
+  assert.ok(canGaze(triton) && turretOf(triton).mode === 'EO' && turretOf(triton, 'IR').mode === 'IR');
+  const sat = collectors(world).find(isSatellite);
+  assert.ok(!canGaze(hawk)); assert.ok(!canGaze(sat));
+  const s = sightOf(world, plain, triton, t, {size, mode: 'EO', gaze: {yaw: 10, pitch: -8, fov: 30}});
+  assert.ok(s.free && s.look.mode === 'EO');
+  assert.ok(!sightOf(world, plain, triton, t, {size, gaze: {yaw: 10, pitch: -8, fov: 30}}).free, 'on its radar, which it opens on, it has none');
+  const h = sightOf(world, plain, hawk, t, {size, gaze: {yaw: 10, pitch: -8, fov: 30}});
+  assert.ok(h.ok && !h.free, 'the Global Hawk keeps its radar picture');
+  const o = sightOf(world, plain, sat, t, {size, gaze: {yaw: 10, pitch: -8, fov: 30}});
+  assert.ok(!o.free);
+});
+
+test('lifting off a target starts from the same line of sight: the same point, the same ground across the picture', () => {
+  for (const t of [26500, 28000, 30000]) {
+    const base = sightOf(world, sim, reaper, t, {size});
+    const s = sightOf(world, sim, reaper, t, {size, gaze: gazeAt(base.aim.from, base.at, base.field)});
+    assert.ok(km(base.at, s.at) * 1000 < Math.max(40, .004 * base.look.slantKm * 1000), `the anchor at ${t} is the point looked at (${(km(base.at, s.at) * 1000).toFixed(1)} m off)`);
+    close(s.field / base.field, 1, .02, 'the field');
+  }
+});
+
+test('a free look stands the scenes round the aircraft as well as those round what it looks at', () => {
+  const t = 26500, base = sightOf(world, sim, reaper, t, {size});
+  const away = sightOf(world, sim, reaper, t, {size, gaze: {yaw: bearing(base.aim.from, world.pirs[3]) + 180, pitch: -3, fov: 26}});
+  assert.ok(km(away.at, world.pirs[3]) > 100 && km(base.aim.from, world.pirs[3]) < 110);
+  assert.ok(standing(world, away.view, t).some(x => x.pir.id === 'PIR-4'), 'looking away, the reef behind still stands');
+  assert.ok(!standing(world, {...away.view, free: null}, t).some(x => x.pir.id === 'PIR-4'));
+});
+
+test('the weather to the horizon is the exercise\'s own field, read every five minutes', () => {
+  const frame = {lat: 17, lon: 126, id: 'open:17:126'}, far = farField(world, frame, 5760), n = FAR_NODES;
+  assert.equal(far.values.length, n * n * 4); assert.equal(far.box[2], n * FAR_STEP);
+  const hours = Math.floor(5760 / FAR_SECONDS) * FAR_SECONDS / 3600;
+  for (const [i, j] of [[3, 5], [64, 64], [100, 20], [127, 127]]) {
+    const g = toGeo(frame, (i + .5) * FAR_STEP + far.box[0], (j + .5) * FAR_STEP + far.box[1]), o = (j * n + i) * 4, d = worldDensity(world.weather, g.lat, g.lon, hours);
+    close(far.values[o], d, 1e-6); close(far.values[o + 1], rainOf(d), 1e-6); close(far.values[o + 3], topOf(world.weather, g.lat, g.lon, hours, d), 1e-6);
+  }
+  assert.equal(farField(world, frame, 5999).key, far.key); assert.notEqual(farField(world, frame, 6000).key, far.key);
+  // a picture drawn with one share of sky has that sky to the horizon
+  const fixed = farField(world, frame, 5760, .5).values; close(fixed[0], fixed[4 * 9000], 1e-9);
+  // the mask the volume is cut from is the ground picture's own: its readers, by name
+  const glsl = maskSource([[5200, .956, .292, .4], [8300, .616, .788, .33], [37000, .423, -.906, .27]], .5, 2);
+  for (const name of ['float pattern(', 'float deck(', 'float thresholdOf(', 'float coverAt(', 'vec3 sheetOf(', '#define PATTERN 2']) assert.ok(glsl.includes(name), name);
+});

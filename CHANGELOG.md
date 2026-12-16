@@ -37,6 +37,36 @@ Five changes asked for after a play-through. The rules, the scoring and the exer
   `localStorage`), keeps the watch for the visit, and says so.
 - Host command `restore` (server, Streamlit and the standalone file): the one command that may move the latest
   time back, sent when a save is loaded.
+## Unreleased: look up
+
+From an aircraft that carries a camera, the operator can lift the turret's line of sight off the ground: ahead to
+the horizon, round in azimuth and a little above level. Collection is unchanged: an exposure is still the
+requirement's site frame round the aim point on the ground, under the same rules; a free look has no target chosen,
+the shutter is not offered in it, and the console says so. The evidence rule, scoring, saves and the world payload
+are unchanged, and a satellite's picture is the plan view it was.
+
+### Added
+- **The free look** (`sensor-horizon.js`). The camera stands where the aircraft is on its replayed route and is
+  level with the horizon. It sees the curved Earth to the horizon (300 km off from a Reaper's height, 440 km from
+  the Triton's), the sea with the sun's glitter and the wind's streaks, the map's coasts and land, the scenes and
+  the ships where they are, and a sky worked out from the air itself: Rayleigh and haze scattering through an
+  atmosphere that thins with height, the sun reddened by the air and the ozone it crosses and cut off by the
+  Earth's shadow, so that sunrise, sunset and twilight follow from the real sun. Infrared shows the same scene
+  in its own terms (a warm sea, cold cloud, a dark sky); at night the television camera shows stars and the
+  lightning inside a storm's cells.
+- **The weather from the side.** Cloud is marched as a volume cut from the picture's own mask: where a line of
+  sight crosses the deck's height the volume is solid where the evidence rule's cloud is, so the look straight
+  down agrees with the target picture and a wall of cloud seen ahead is over the ground it will hide. A cumulus
+  field stands as separate clouds with flat bases and heaped tops, thinning to a layer toward the horizon; towers
+  and a cyclone's canopy stand as high as the field says; rain hangs under what rains.
+- **Controls.** In the sensor console of an aircraft: H (or the horizon button) turns the turret ahead; Page Up
+  and Page Down lift and lower the line of sight from wherever it is; dragging and Shift with the arrow keys turn
+  it; the wheel and + and − change the lens's field; R swings it back onto the cued ground. On the globe, the
+  Surface view of a selected aircraft that carries a camera is now that aircraft's own sensor turned ahead.
+- A radar has no such view. With a radar the sensor in use, the look ahead is not offered (the button is off, and H
+  says why); an aircraft with a radar and no camera (the RQ-4B, the RQ-180) has none. The Triton opens on its
+  radar: choose its camera (M) and it looks ahead through the turret it carries; the globe's Surface view chooses
+  the camera itself. In a free look M steps between the television and the infrared camera.
 ## Unreleased: a choice of sensor on each collector
 
 Each collector carries the sensors its real counterpart is publicly documented to carry, and the operator chooses

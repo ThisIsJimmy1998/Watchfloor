@@ -15,6 +15,7 @@ import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playba
 import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, periodOf, taskingOptions, fuelLimit, siteState, fixesOn} from './game.js';
 import {dtgOf, reportText, STOPPED_KN} from './tracks.js';
 import {isAircraft, isSatellite, collectors, findCollector, accessList, passesFor, TIER_TEXT, tierOf, isRadar, modesOf} from './sensors.js';
+import {canGaze} from './sensor-aim.js';
 import {startCamera} from './camera-session.js';
 import {mountExploitation} from './exploit.js';
 import {mountReportDesk} from './report-desk.js';
@@ -368,10 +369,20 @@ function setTab(name) {
 }
 function setView(name) {
   if (!S.viewButtons[name]) return;
+  // the first-person view from an aircraft that carries a camera is its own sensor, turned ahead to the horizon
+  if (name === 'surface' && lookAheadFrom(S.selected)) return;
   S.view = name;
   if (name !== 'surface') { S.selected = null; S.world?.focus(null); showSelected(); }
   S.world?.setView(name);
   for (const [n, b] of Object.entries(S.viewButtons)) b.classList.toggle('active', n === name);
+}
+function lookAheadFrom(id) {
+  const asset = findAsset(id);
+  if (!asset || !isAircraft(asset) || !canGaze(asset) || S.camera || S.exploit || S.briefing || replaying()) return false;
+  const at = aircraftAt(sim(), id, S.clock.t);
+  if (at.lost || !at.airborne) return false;
+  openCamera(id, undefined, {ahead: true});
+  return !!S.camera;
 }
 function selectAsset(id) {
   const asset = findAsset(id);
@@ -655,7 +666,7 @@ function sensorMenu(pirId) {
 }
 function setBusy(active) { for (const node of S.shell.querySelectorAll('.wf-header,.wf-space,.wf-timeline')) node.inert = active; }
 function endCamera() { setBusy(false); S.camera?.dispose(); S.camera = null; S.cameraId = null; updateUI(true); }
-function openCamera(sourceId, preferred) {
+function openCamera(sourceId, preferred, {ahead = false} = {}) {
   const source = findAsset(sourceId);
   if (!source || S.camera || S.exploit || S.briefing) return;
   if (replaying()) { toast('Return to the latest time to operate a sensor.', true); return; }
@@ -670,7 +681,7 @@ function openCamera(sourceId, preferred) {
   const run = S;
   try {
     S.camera = startCamera(S.shell, {world: world(), game: S.game, clock: S.clock}, source, {
-      preferred, onExit: endCamera, canRecord: () => !replaying(),
+      preferred, ahead, onExit: endCamera, canRecord: () => !replaying(),
       onTask: isAircraft(source) ? () => { endCamera(); openTasking(sourceId); } : undefined,
       onSource: pir => { endCamera(); sensorMenu(pir); },
       onPlayback: checkpoint, onNotice: (msg, bad) => toast(msg, bad),
@@ -1007,8 +1018,12 @@ function loadSave(save, {keep = true} = {}) {
   syncDisplay();
   for (const [k, v] of Object.entries(ui.options || {})) if (k in S.options && k !== 'cinematic' && typeof v === typeof S.options[k]) S.options[k] = v;
   for (const [k, v] of Object.entries(ui.hold || {})) if (k in S.hold && typeof v === typeof S.hold[k]) S.hold[k] = v;
+  // (nothing is selected while the view is set: the first-person view from a selected aircraft is its sensor,
+  // and a load opens no sensor)
+  S.selected = null; S.world?.focus(null);
   setView(S.viewButtons[ui.view] ? ui.view : S.view);
   if (ui.selected && findAsset(ui.selected)) selectAsset(ui.selected);
+  showSelected();
   if (ui.panel && S.tabButtons[ui.tab]) setTab(ui.tab);
   const cue = ui.alert && cueList().find(c => c.key === ui.alert);
   if (cue && holds(cue)) { S.raised.add(cue.key); S.alert = {...describe(cue), t: cue.t, key: cue.key, from: senderOf(cue)}; }
