@@ -138,13 +138,13 @@ test('the Triton\'s radar works from either orbit and its turret only close in; 
 
 test('the search a sensor has is that of the mode in use', () => {
   assert.equal(searchKind(reaper, 'close'), 'turret'); assert.equal(searchKind(reaper, 'close', 'IR'), 'turret'); assert.equal(searchKind(reaper, 'close', 'SAR'), 'tacticalRadar');
-  assert.equal(searchReachKm(reaper, 'close'), 15); assert.equal(searchReachKm(reaper, 'close', 'SAR'), 37.5);
-  assert.deepEqual(SEARCH.tacticalRadar, {field: 30, steer: 30});
+  assert.equal(searchReachKm(reaper, 'close'), 15); assert.equal(searchReachKm(reaper, 'close', 'SAR'), 31.25);
+  assert.deepEqual(SEARCH.tacticalRadar, {field: 25, steer: 25, band: {slantKm: 30, steepest: 60, shallowest: 5}});
   assert.equal(searchKind(triton, 'standoff'), 'maritimeRadar'); assert.equal(searchKind(triton, 'close'), 'turret'); assert.equal(searchKind(triton, 'close', 'ISAR'), 'maritimeRadar');
   assert.equal(searchKind(triton, 'standoff', 'SAR'), 'standoffRadar');
   assert.equal(searchKind(hawk, 'standoff'), 'standoffRadar'); assert.equal(searchKind(rq180, 'close'), 'radar'); assert.equal(searchKind(sentinel, 'close'), 'turret');
-  assert.equal(steerLimit(reaper, 'SAR', reaper.profiles.close), 30000); assert.equal(steerLimit(reaper, 'EO', reaper.profiles.close), 12000);
-  assert.equal(AIM.wide.tacticalRadar, 30000);
+  assert.equal(steerLimit(reaper, 'SAR', reaper.profiles.close), 25000); assert.equal(steerLimit(reaper, 'EO', reaper.profiles.close), 12000);
+  assert.equal(AIM.wide.tacticalRadar, 25000);
   for (const kind of Object.keys(SEARCH)) assert.ok(AIM.idle[kind] > 0 && AIM.idle[kind] <= AIM.wide[kind], `${kind} has an idle field inside its widest`);
   // an exercise without the list reads the kind off the profile, as before
   assert.equal(searchKind({...rq180, sensors: undefined}, 'close'), 'radar'); assert.equal(searchKind({...hawk, sensors: undefined}, 'standoff'), 'standoffRadar');
@@ -164,7 +164,7 @@ test('in a watch: the chosen sensor decides the look, the picture, the exposure 
     assert.equal(look.dazzle, 0); assert.equal(look.jam, 0);
     const sight = sightOf(world, game.sim, reaper, t, {size, mode});
     assert.equal(sight.mode, mode); assert.equal(sight.look.mode, mode); assert.equal(sight.view.mode, mode, 'the picture learns the mode from the look');
-    assert.equal(sight.kind, radar ? 'tacticalRadar' : 'turret'); assert.equal(sight.widest, radar ? 30000 : 12000);
+    assert.equal(sight.kind, radar ? 'tacticalRadar' : 'turret'); assert.equal(sight.widest, radar ? 25000 : 12000);
     assert.ok(Number.isFinite(sight.field) && Number.isFinite(sight.zoom) && sight.field <= sight.widest, 'a field the picture can be drawn at');
     assert.ok(sight.view.scenes.every(x => !radar || !x.ccd), 'a radar picture shows no camouflage');
     const taken = exposureOf(world, game.sim, reaper, t, sight, {width: 1920, height: 1152}, () => 1);
@@ -206,7 +206,7 @@ test('the tasking option says what else the aircraft carries and how far its wid
   assert.ok(radar.look.ok && radar.look.gsd === .3 && radar.label.includes('Lynx'));
   assert.equal(option.search, null);
   const chase = taskingOptions(world, game.sim, reaper, mover, 0)[0];
-  assert.equal(chase.search.reachKm, 15); assert.equal(chase.search.widestKm, 37.5); assert.equal(chase.search.widestMode, 'SAR');
+  assert.equal(chase.search.reachKm, 15); assert.equal(chase.search.widestKm, 31.25); assert.equal(chase.search.widestMode, 'SAR');
   const [standoff, closeIn] = taskingOptions(world, game.sim, triton, mover, 0);
   assert.equal(standoff.profile, 'standoff'); assert.equal(standoff.search.widestKm, 200);
   // stand-off is held outside the defences: off Yulin that is beyond the turret; over an undefended strait it is not
