@@ -18,6 +18,7 @@ const createSkyStage = () => () => {}, createTransitLight = () => () => {}, crea
  * The globe and photography view share the historical imagery and keep independent clocks.
  */
 import * as THREE from 'three';
+import {stars as starCatalogue, siderealTime, tintOf} from './star-catalogue.js';
 import { coastShader, coastTexture } from './coast.js';
 import {photoScreen, photoVertex, planetCoordinates} from './planet-ray.js';
 
@@ -765,11 +766,13 @@ export function createWorld(container, payload, callbacks = {}) {
   const sunLight = new THREE.DirectionalLight(0xfff0d7, 2.8);
   scene.add(sunLight, new THREE.AmbientLight(0x7397bc, .7));
 
-  const rand = seededRandom(payload.seed || 42), starVertices = [], starColors = [];
-  for (let i = 0; i < 3400; i++) {
-    const y = rand() * 2 - 1, angle = rand() * Math.PI * 2, r = 650 + rand() * 300;
-    starVertices.push(Math.sqrt(1 - y * y) * Math.cos(angle) * r, y * r, Math.sqrt(1 - y * y) * Math.sin(angle) * r);
-    const brightness = 0.2 + rand() * 0.65; starColors.push(brightness * 0.75, brightness * 0.84, brightness);
+  // The stars behind the globe are the real ones (star-catalogue.js), each over the place on the Earth it stands
+  // above when the equinox is over Greenwich; the whole sky is then turned by the sidereal time (see update()).
+  const sky = starCatalogue(), starVertices = [], starColors = [];
+  for (let i = 0; i < sky.count; i++) {
+    const p = geodeticPosition(sky.dec[i] * 180 / Math.PI, sky.ra[i] * 180 / Math.PI).normalize().multiplyScalar(800);
+    starVertices.push(p.x, p.y, p.z);
+    const brightness = Math.min(1, 1.1 * 10 ** (-.16 * (sky.mag[i] + .5))), tint = tintOf(sky.bv[i]); starColors.push(brightness * tint[0], brightness * tint[1], brightness * tint[2]);
   }
   const starGeometry = new THREE.BufferGeometry(); starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starVertices, 3)); starGeometry.setAttribute('color', new THREE.Float32BufferAttribute(starColors, 3));
   const stars = new THREE.Points(starGeometry, new THREE.PointsMaterial({ size: 0.65, vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false, sizeAttenuation: true })); scene.add(stars);
@@ -1103,6 +1106,7 @@ export function createWorld(container, payload, callbacks = {}) {
     if (quality !== requestedQuality) { quality = requestedQuality; renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality === 'low' ? 1 : (quality === 'medium' || quality === 'balanced') ? 1.4 : 1.8)); resize(); }
     chart.sunDir.value.copy(sunDirection(epochMillis, time));
     sunLight.position.copy(chart.sunDir.value).multiplyScalar(400);
+    stars.rotation.y = -siderealTime(epochMillis + time * 1000);
     mapState.time.value=time;
     contacts = options.contacts || visibilityAt(payload,time);
     if (selected && !available(tracks.get(selected)?.asset)) selected = null;
