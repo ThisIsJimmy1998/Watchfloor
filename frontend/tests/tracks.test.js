@@ -13,7 +13,7 @@ import {km, lookAngles, bearing} from '../src/geo.js';
 import {positionAt} from '../src/timeline.js';
 import {cloudFraction} from '../src/weather-field.js';
 import {playWatch} from '../../scripts/autoplay.mjs';
-import {world as live, still as world, memoryStorage, shotFrom} from './helpers.js';
+import {world as live, still as world, whole, memoryStorage, shotFrom} from './helpers.js';
 
 const reference = JSON.parse(readFileSync(new URL('./fixtures/tracks-reference.json', import.meta.url), 'utf8'));
 const start = w => { forgetGames(); return openGame(w, memoryStorage()); };
@@ -382,8 +382,10 @@ test('the scripted analyst locates, fixes and reports the subjects under way, an
   // (an aircraft's crew holds the transit and keeps the estimate on it, so the analyst needs no string of fixes to follow it)
   assert.ok(hunt.found >= 1 && a.game.log.fixes.length >= 2 && a.game.sim.holds.some(h => h.pir === hunt.pir && h.subject), 'it found the transit and fixed it, and a crew held it');
   // every fix it marked is on the subject, and it never exposed on empty sea
-  for (const f of a.game.log.fixes) assert.ok(km(f, T.truthAt(live, live.pirs.find(p => p.id === f.pir), f.at)) < .01);
-  for (const s of a.game.log.shots.filter(s => live.pirs.find(p => p.id === s.pir).moving)) assert.ok(a.game.log.fixes.some(f => f.shot === s.id) || supportOf(live.pirs.find(p => p.id === s.pir), s).level === 'none');
+  // (the targets are the watch's: a requirement in two parts has a moving part that is one of them)
+  const target = id => a.game.sim.pirs.find(p => p.id === id);
+  for (const f of a.game.log.fixes) assert.ok(km(f, T.truthAt(live, target(f.pir), f.at)) < .01);
+  for (const s of a.game.log.shots.filter(s => target(s.pir).moving)) assert.ok(a.game.log.fixes.some(f => f.shot === s.id) || supportOf(target(s.pir), s).level === 'none');
   assert.equal(row.state.state, 'STRONG'); assert.equal(row.timeliness, 1); assert.ok(row.review.accuracy > .99);
   // its worksheets answered course and speed, and were given full credit
   const cited = a.game.log.shots.filter(s => row.latest.cites.includes(s.id));
@@ -393,6 +395,8 @@ test('the scripted analyst locates, fixes and reports the subjects under way, an
   // with the switch off it plays the watch it played before the tracks were added
   assert.equal(playWatch(world).result.score, 89);
   assert.deepEqual(playWatch(world).hunt, []);
+  // and with only the requirements in two parts switched off, the watch it played before they were
+  assert.equal(playWatch(whole).result.score, 89);
 });
 
 test('a narrow sensor sent late to a stale report finds nothing; the right sensor finds it', () => {

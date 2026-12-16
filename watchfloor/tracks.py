@@ -112,9 +112,12 @@ MOTION = {
 #             before, and nothing else changes.
 #   fixed, moving   the two parts: an id, the words the worksheet and the desk use for it and, for the moving
 #             part, the title and frame of its own target
-#   shows     for each variant, the parts that have something to show and the reading each supports by itself.
-#             The requirement's own reading is supported only by all of them together; with one of two, the
-#             evidence is partial (scoring.js).
+#   shows     for each variant, the parts that have something to show: the reading each supports by itself, and
+#             whether it settles that reading by itself (`sure`). The requirement's own reading is supported only
+#             by all of them together. One of two is part of the answer: it supports its own reading, and the
+#             requirement is half satisfied. Where it is not sure the reading is probable at most: an empty pier
+#             says the ships have gone and not where; ships seen alongside have certainly not sailed
+#             (scoring.js).
 #   report    what the analyst is given about the moving part:
 #             "reckoned"  no source holds a contact. The watch reckons where the feared activity would be if it
 #                         had begun when the indications did: from the site at that time, on the course and at
@@ -133,8 +136,9 @@ MIXED = {
         "source": "the watch's own reckoning from the surge in signals",
         "fixed": {"id": "harbour", "name": "the harbour"},
         "moving": {"id": "sea", "name": "to seaward", "title": "South of Yulin, to seaward", "extent_m": 3600},
-        "shows": {"true": {"harbour": "CONFIRMED", "sea": "CONFIRMED"}, "benign": {"harbour": "NEGATIVE"},
-                  "different": {"harbour": "NEGATIVE", "sea": "OTHER_THREAT"}},
+        "shows": {"true": {"harbour": {"reading": "CONFIRMED", "sure": False}, "sea": {"reading": "CONFIRMED", "sure": False}},
+                  "benign": {"harbour": {"reading": "NEGATIVE", "sure": True}},
+                  "different": {"harbour": {"reading": "NEGATIVE", "sure": True}, "sea": {"reading": "OTHER_THREAT", "sure": True}}},
         "variants": {
             # out by the swept channel and south into the South China Sea, clear of the Vietnamese coast and the Paracels
             "true": {"story": "sortie", "base": (168, 190), "kn": (13, 16), "patrol_kn": (9, 12), "zig": (4, 12), "leg": (3600, 7200)},
@@ -147,8 +151,11 @@ MIXED = {
         "source": "a merchant master's sighting",
         "fixed": {"id": "entrance", "name": "the entrance"},
         "moving": {"id": "line", "name": "the line reported", "title": "Bashi Channel, the line reported", "extent_m": 3200},
-        "shows": {"true": {"entrance": "CONFIRMED", "line": "CONFIRMED"}, "benign": {"entrance": "NEGATIVE", "line": "NEGATIVE"},
-                  "different": {"entrance": "OTHER_THREAT", "line": "OTHER_THREAT"}},
+        # (where the line lies anchored the two parts are one picture; where craft are laying, the entrance by itself
+        # shows only the slicks of their runs, which settle nothing)
+        "shows": {"true": {"entrance": {"reading": "CONFIRMED", "sure": True}, "line": {"reading": "CONFIRMED", "sure": True}},
+                  "benign": {"entrance": {"reading": "NEGATIVE", "sure": False}, "line": {"reading": "NEGATIVE", "sure": True}},
+                  "different": {"line": {"reading": "OTHER_THREAT", "sure": True}}},
         "variants": {
             # a barrier is anchored: it lies where it was laid
             "true": {"story": "moored"},
@@ -501,7 +508,7 @@ def compile_parts(seed, key: str, variant: str, pir_id: str, issued: int, site: 
                        "motion": {"top_kn": spec["top_kn"], "accuracy": dict(ACCURACY), "company": spec["company"]},
                        "reports": reports, "track": truth, "axis": axis,
                        "leaves": truth[1]["t"] if v and v["story"] == "sortie" else None},
-            "shows": dict(spec["shows"][variant])}
+            "shows": {part: dict(what) for part, what in spec["shows"][variant].items()}}
 
 
 def compile_requirement(seed, key: str, variant: str, pir_id: str, issued: int, site: dict, keep_out: list[dict]) -> dict:

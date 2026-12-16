@@ -42,9 +42,12 @@ const partName = (pir, id) => pir.parts.fixed.id === id ? pir.parts.fixed.name :
 // requirement's own reading is supported when every one of those parts has been identified: then the certainty
 // is that of the weaker part, raised to confirmed, as for any requirement, by two kinds of sensor that both
 // identify, and the evidence is strong if each part was imaged to the level the requirement asks, or confirmed.
-// With one of two parts identified the evidence is partial: it supports what that part shows by itself
-// (`reading`), probable at most and never strong. An image that shows only a part with nothing to say by itself
-// bears on the question and identifies nothing.
+// With one of two parts identified the evidence is part of the answer: it supports what that part shows by
+// itself (`reading`), and the requirement is half satisfied whatever else (`satisfied`). Where that part settles
+// its own reading (`sure`: ships seen alongside have not sailed) the evidence is as strong, for that reading, as
+// the images of it are; where it does not (an empty pier says the ships have gone, not where) it is probable at
+// most and never strong. An image that shows only a part with nothing to say by itself bears on the question
+// and identifies nothing.
 export function evidenceState(pir, shots) {
   if (pir.parts) return partsState(pir, shots);
   const rated = shots.map(shot => ({shot, support: supportOf(pir, shot)})).filter(x => x.support.level !== 'none');
@@ -69,22 +72,22 @@ function partsState(pir, shots) {
     const identified = seen.filter(x => levelRank(x.support.level) >= levelRank('identify') && !x.support.deceived);
     const top = seen.length ? seen.reduce((a, b) => levelRank(b.support.level) > levelRank(a.support.level) ? b : a) : null;
     parts[id] = {seen, identified, best: top, level: top ? top.support.level : 'none', certainty: identified.length ? top.support.certainty : null,
-      meets: seen.some(x => x.support.meets), needed: needed.includes(id), reading: pir.parts.shows[id] ?? null};
+      meets: seen.some(x => x.support.meets), needed: needed.includes(id), reading: pir.parts.shows[id]?.reading ?? null, sure: !!pir.parts.shows[id]?.sure};
   }
   const got = needed.filter(id => parts[id].identified.length), complete = got.length === needed.length, deceived = rated.some(x => x.support.deceived);
   if (!got.length) return {state: 'WEAK', best, level: best.support.level, readings: ['CONSISTENT'], certainty: 'POSSIBLE', rated, deceived, parts, complete: false};
   const weakest = got.map(id => parts[id].certainty).reduce((a, b) => CERT.indexOf(b) < CERT.indexOf(a) ? b : a);
   // the level the evidence reaches: of the parts it rests on, the one imaged least well
   const level = got.map(id => parts[id].level).reduce((a, b) => levelRank(b) < levelRank(a) ? b : a);
-  if (!complete) {
-    const reading = parts[got[0]].reading;
-    return {state: 'MODERATE', best, level, readings: [reading, 'CONSISTENT'], reading, certainty: weakest === 'CONFIRMED' ? 'PROBABLE' : weakest, rated, deceived, parts, complete: false,
-      missing: needed.filter(id => !got.includes(id))};
-  }
   let certainty = weakest;
   if (certainty === 'PROBABLE' && new Set(got.flatMap(id => parts[id].identified.map(kindOf))).size >= 2) certainty = 'CONFIRMED';
-  const state = got.every(id => parts[id].meets) || certainty === 'CONFIRMED' ? 'STRONG' : 'MODERATE';
-  return {state, best, level, readings: [pir.reading, 'CONSISTENT'], reading: pir.reading, certainty, rated, deceived, parts, complete: true};
+  const strong = got.every(id => parts[id].meets) || certainty === 'CONFIRMED';
+  if (!complete) {
+    const only = parts[got[0]], reading = only.reading, missing = needed.filter(id => !got.includes(id));
+    if (only.sure) return {state: strong ? 'STRONG' : 'MODERATE', best, level, readings: [reading, 'CONSISTENT'], reading, certainty, rated, deceived, parts, complete: false, missing, satisfied: .5};
+    return {state: 'MODERATE', best, level, readings: [reading, 'CONSISTENT'], reading, certainty: weakest === 'CONFIRMED' ? 'PROBABLE' : weakest, rated, deceived, parts, complete: false, missing, satisfied: .5};
+  }
+  return {state: strong ? 'STRONG' : 'MODERATE', best, level, readings: [pir.reading, 'CONSISTENT'], reading: pir.reading, certainty, rated, deceived, parts, complete: true};
 }
 
 // One exposure's worksheet against what that exposure could show.
@@ -151,7 +154,7 @@ export function assess(world, game, t) {
     const reports = reportsAt(game, t, pir.id).filter(r => r.action !== 'ESCALATE');
     const latest = reports[0], state = evidenceState(pir, inTime);
     const row = {pir, closed, shots, reports, latest, state, weight: weightOf(pir), counted: !!latest || closed,
-      satisfied: state.state === 'STRONG' ? 1 : state.state === 'MODERATE' ? .5 : 0};
+      satisfied: state.satisfied ?? (state.state === 'STRONG' ? 1 : state.state === 'MODERATE' ? .5 : 0)};
     if (latest) {
       const versions = reports.map(r => reviewReport(world, game, pir, r, shotsAt(game, r.t, pir.id).filter(s => delivered(s, r.t))));
       row.review = versions[0]; row.versions = versions;

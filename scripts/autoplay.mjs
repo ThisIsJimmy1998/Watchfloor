@@ -20,12 +20,22 @@
 // on unless another would show more at that moment: the radar under cloud or camouflage, where a radar can say
 // anything; the radar to find a subject that is beyond the camera's search and inside the radar's. It takes a
 // second exposure in the same hour only when a sensor shows more than the first did.
-import {openGame, forgetGames, aircraftAt, pirsAt, lookAt, taskingOptions, channelsAt, requirementState, canEscalate, delivered, holdAt} from '../frontend/src/game.js';
+//
+// A requirement in two parts (tracks.js) has two targets, and it works both as a player would: the site as a fixed
+// requirement, the moving part as a subject under way. It reads the place perfectly, so once an image of the place
+// settles the question by itself (the ships are still there) it stops looking for what would have left; where the
+// place leaves the question open it goes on searching. It never exposes on empty sea, so where nothing has left it
+// finds nothing, and reports what the place shows. It reports when the parts together answer, or at the last.
+// Where the moving part is last reported at the place itself it does not send a second aircraft: the one sent to
+// the place looks there first and can be turned onto either target, and when the place's own picture shows what
+// was reported it takes no separate exposure of it. Only when the place has been read and the thing reported is
+// not there does it go looking.
+import {openGame, forgetGames, aircraftAt, pirsAt, targetsAt, lookAt, taskingOptions, channelsAt, requirementState, canEscalate, delivered, holdAt} from '../frontend/src/game.js';
 import {isAircraft, isSatellite, accessList, supportOf, levelRank, isRadar, modesOf} from '../frontend/src/sensors.js';
 import {fileReport, applicableLimits} from '../frontend/src/reporting.js';
 import {answerKey} from '../frontend/src/target-data.js';
-import {assess} from '../frontend/src/scoring.js';
-import {truthAt, motionKey, searchReachKm, fixesAt, fixPair} from '../frontend/src/tracks.js';
+import {assess, evidenceState} from '../frontend/src/scoring.js';
+import {truthAt, motionOf, searchReachKm, fixesAt, fixPair, afloat, requirementId} from '../frontend/src/tracks.js';
 import {lookFrom} from '../frontend/src/sensor-aim.js';
 import {positionAt} from '../frontend/src/timeline.js';
 import {km, dtg} from '../frontend/src/geo.js';
@@ -34,6 +44,9 @@ import {km, dtg} from '../frontend/src/geo.js';
 const TURRET_SURE_KM = 9;
 // A sensor that searches this far from its cue is a wide-area sensor: it finds a subject the others must be led to.
 const WIDE_AREA_KM = 75;
+// The moving part of a requirement in two parts is "at the place" while its estimate lies this near its site: one
+// collector serves both.
+const AT_PLACE_KM = 40;
 function memory() { const rows = new Map(); return {getItem: k => rows.get(k) ?? null, setItem: (k, v) => rows.set(k, String(v))}; }
 // The share of the target a look would show: the console works this out from the rendered scene;
 // here it is read from the cloud over the target.
@@ -47,7 +60,7 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
   // a subject under way are those over its estimate, which move when a fix is marked, so they are read as it goes.
   const grid = new Set([0]);
   for (let t = 600; t < duration; t += 1800) grid.add(t);
-  for (const pir of world.pirs.filter(p => !game.sim.pirs.find(q => q.id === p.id).aim)) for (const pass of accessList(world, pir, pir.issued, duration)) grid.add(pass.tca);
+  for (const pir of game.sim.pirs.filter(p => !p.aim)) for (const pass of accessList(world, pir, pir.issued, duration)) grid.add(pass.tca);
   const fixed = [...grid].sort((a, b) => a - b);
   const nextTime = t => {
     let next = fixed.find(x => x > t) ?? Infinity;
@@ -57,15 +70,32 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
   const taken = new Map();
   // What it has learned about each subject under way: the widest search that found nothing since the last
   // new information, and the tally the wider run reports.
-  const hunt = new Map(world.pirs.filter(p => game.sim.pirs.find(q => q.id === p.id).aim).map(p => [p.id, {pir: p.id, key: p.key, variant: p.variant, found: 0, missed: 0, firstFound: null, widest: 0, news: 0, misses: []}]));
+  const hunt = new Map(game.sim.pirs.filter(p => p.aim).map(p => [p.id, {pir: p.id, key: p.key, variant: p.variant, found: 0, missed: 0, firstFound: null, widest: 0, news: 0, misses: []}]));
   const freshen = (pir, t) => {                           // a new report or a new fix: what was searched before says nothing now
     const h = hunt.get(pir.id), news = pir.reports.filter(r => r.received <= t).length * 1000 + fixesAt(game.log.fixes.filter(f => f.pir === pir.id), t).length;
     if (h.news !== news) { h.news = news; h.widest = 0; }
     return h;
   };
 
-  const best = (pir, t) => requirementState(world, game, pir.id, t).held.map(s => ({shot: s, support: supportOf(pir, s)}))
+  // the best image held of a target. For a target of a requirement in two parts that is the best image of its own
+  // part, among the images of both targets: the same picture can show both where they lie together.
+  const own = (pir, support) => support.parts ? support.parts[pir.of ? pir.parts.moving.id : pir.parts.fixed.id] : support;
+  const stateOf = (pir, t) => requirementState(world, game, requirementId(pir), t);
+  const best = (pir, t) => stateOf(pir, t).held.map(s => ({shot: s, support: own(pir, supportOf(pir, s))})).filter(x => !pir.parts || x.support.level !== 'none')
     .sort((a, b) => levelRank(b.support.level) - levelRank(a.support.level))[0];
+  // what the images held of a requirement in two parts support together, and whether the place has settled the question by itself
+  const together = (pir, t) => evidenceState(pir, stateOf(pir, t).held);
+  const settled = (pir, t) => { if (!pir.parts) return false; const ev = together(pir, t), place = ev.parts?.[pir.parts.fixed.id]; return !!ev.complete || !!place?.identified.length && place.sure; };
+  // a target still wants collecting while its requirement is open and no image yet answers for it
+  const wanted = (pir, t) => !best(pir, t)?.support.meets && !(pir.of && settled(pir, t));
+  // the moving part of a requirement in two parts, while it is reported at the place and the place has not been read:
+  // whatever is sent to the place looks for it there first
+  const placeRead = (pir, t) => !!together(pir, t).parts?.[pir.parts.fixed.id]?.identified.length;
+  const atPlace = (pir, t) => !!pir.of && km(pir.aim(t), pir) <= AT_PLACE_KM;
+  // and once a picture of the place has shown it, the place's pictures are its pictures
+  const inPlace = (pir, t) => !!pir.of && stateOf(pir, t).held.some(s => s.pir === pir.of && (s.also ?? 0) >= .25);
+  // (two targets of one requirement)
+  const asked = id => requirementId(game.sim.pirs.find(p => p.id === id)), sameAsked = (a, b) => !!a && !!b && a !== b && asked(a) === asked(b);
   // what an exposure through a look would support, as far as a look can tell before it is taken
   const worthOf = (pir, look) => levelRank(supportOf(pir, {mode: look.mode, gsd: look.gsd, visible: visibleFor(look), fx: {dazzle: look.dazzle || 0, jam: look.jam || 0, ccd: !!look.ccd}}).level);
   function shoot(asset, pir, t, profile) {
@@ -77,7 +107,8 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
     const worth = look => worthOf(pir, look);
     if (!looks.length) return;
     if (pir.aim) {
-      const h = freshen(pir, t), truth = truthAt(world, pir, t), miss = km(pir.aim(t), truth);
+      // (the moving part of a requirement in two parts may have nothing in it: then every search finds nothing)
+      const h = freshen(pir, t), truth = truthAt(world, pir, t), miss = afloat(world, pir, t) ? km(pir.aim(t), truth) : Infinity;
       const reach = Math.max(...looks.map(l => searchReachKm(asset, profile, l.mode)));
       looks = looks.filter(l => searchReachKm(asset, profile, l.mode) >= miss);
       if (!looks.length) {                                // searched to the limit of every sensor it has and found nothing
@@ -85,7 +116,7 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
         if (taken.has(tried)) return;
         taken.set(tried, 0);
         h.missed++; h.widest = Math.max(h.widest, reach);
-        h.misses.push(`${dtg(t)} ${asset.name}: ${Math.round(miss)} km from the estimate, reach ${Math.round(reach)} km`);
+        h.misses.push(`${dtg(t)} ${asset.name}: ${Number.isFinite(miss) ? Math.round(miss) + ' km from the estimate' : 'nothing there'}, reach ${Math.round(reach)} km`);
         // the estimate is a crew's contact, and the picture shows it is not the subject: the crew is told
         for (const a of world.assets.filter(isAircraft)) if (holdAt(game.sim, a.id, t)?.pir === pir.id && game.crew(a.id, 'reject', t).ok) { h.overruled = (h.overruled || 0) + 1; freshen(pir, t).widest = 0; }
         return;
@@ -112,6 +143,9 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
     const shot = {id: game.nextId('IMG'), t, asset: asset.id, pir: pir.id, mode: look.mode, gsd: look.gsd, elevation: look.elevation, azimuth: look.azimuth, slantKm: look.slantKm,
       sun: look.sun, cloud: look.cloud, cflos: look.cflos, dark: false, orbital: isSatellite(asset), extent: pir.extent_m, crop: {zoom: 1, x: 0, y: 0, width: 1920, height: 1200},
       fx: {dazzle: look.dazzle || 0, jam: look.jam || 0, ccd: !!look.ccd}, availableAt: t + (look.latency || 0), commercial: !!look.commercial, bumped: false, visible: visibleFor(look)};
+    // a requirement in two parts: the same frame shows the other part too where the two lie within a kilometre
+    if (pir.parts) { const mate = game.sim.pirs.find(p => pir.of ? p.id === pir.of : p.of === pir.id), centre = truthAt(world, pir, t);
+      if (afloat(world, mate, t) && km(truthAt(world, mate, t), centre) <= 1) shot.also = shot.visible; }
     game.addShot(shot);
   }
   function exploit(t) {
@@ -119,13 +153,13 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
       if (!delivered(shot, t)) continue;
       const pir = game.sim.pirs.find(p => p.id === shot.pir), support = supportOf(pir, shot);
       // a delivered exposure that shows the subject is marked with its fix, where the subject is in it
-      if (pir.aim && support.level !== 'none' && !game.log.fixes.some(f => f.shot === shot.id)) {
+      if (pir.aim && own(pir, support).level !== 'none' && !game.log.fixes.some(f => f.shot === shot.id)) {
         const truth = truthAt(world, pir, shot.t);
         game.markFix(shot.id, {lat: truth.lat, lon: truth.lon}, t);
       }
       // the worksheet; for a subject under way it is recorded again when a later fix lets it say more of course and speed
-      const answers = answerKey(pir, support, motionKey(world, game.log.fixes, pir, shot, support, t)).map(k => ({id: k.id, prompt: k.prompt, answer: k.answer}));
-      if (!shot.finding || pir.aim && JSON.stringify(shot.finding.answers) !== JSON.stringify(answers)) game.updateShot(shot.id, {finding: {answers, note: '', t}});
+      const answers = answerKey(pir, support, motionOf(world, game.log.fixes, pir, shot, support, t)).map(k => ({id: k.id, prompt: k.prompt, answer: k.answer}));
+      if (!shot.finding || (pir.aim || pir.parts) && JSON.stringify(shot.finding.answers) !== JSON.stringify(answers)) game.updateShot(shot.id, {finding: {answers, note: '', t}});
     }
   }
   function report(pir, t, final) {
@@ -133,17 +167,19 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
     if (state.status !== 'open' && state.status !== 'not delivered') return;
     const channels = channelsAt(world, game.sim, t).filter(c => c.up && t + c.delay <= pir.deadline).sort((a, b) => a.delay - b.delay);
     if (!top || top.support.level === 'none') { if (final) fileReport(world, game, {pir: pir.id, action: 'WITHHOLD', comment: 'No image held shows the target.'}, t); return; }
-    if (!top.support.meets && !final) return;
-    if (!channels.length) { notes.push(`${pir.id}: no channel could deliver before the deadline`); return; }
-    const identified = levelRank(top.support.level) >= levelRank('identify');
     const cites = state.held.filter(s => s.finding && supportOf(pir, s).level !== 'none').map(s => s.id);
     const shots = state.held.filter(s => cites.includes(s.id));
-    const result = fileReport(world, game, {pir: pir.id, action: top.support.meets ? 'DISSEMINATE' : 'QUALIFY', cites, reading: identified ? pir.reading : 'CONSISTENT',
-      certainty: top.support.certainty, limits: [...applicableLimits(pir, shots, t, state.pending.length)], comment: 'Reported as observed on the cited imagery.', channel: channels[0].id}, t);
+    // in two parts: what the cited images support together; it reports when the parts answer or the place has settled it
+    const ev = pir.parts ? evidenceState(pir, shots) : null;
+    if (ev ? !(ev.state === 'STRONG' && settled(pir, t)) && !final : !top.support.meets && !final) return;
+    if (!channels.length) { notes.push(`${pir.id}: no channel could deliver before the deadline`); return; }
+    const identified = levelRank(top.support.level) >= levelRank('identify');
+    const result = fileReport(world, game, {pir: pir.id, action: (ev ? ev.state === 'STRONG' : top.support.meets) ? 'DISSEMINATE' : 'QUALIFY', cites, reading: ev ? ev.reading ?? 'CONSISTENT' : identified ? pir.reading : 'CONSISTENT',
+      certainty: ev ? ev.certainty : top.support.certainty, limits: [...applicableLimits(pir, shots, t, state.pending.length)], comment: 'Reported as observed on the cited imagery.', channel: channels[0].id}, t);
     if (!result.ok) notes.push(`${pir.id}: ${result.problems.join(' ')}`);
   }
   function task(t) {
-    const open = pirsAt(game.sim, t).filter(p => t < p.deadline - 1800 && requirementState(world, game, p.id, t).status === 'open' && !best(p, t)?.support.meets)
+    const open = targetsAt(game.sim, t).filter(p => t < p.deadline - 1800 && stateOf(p, t).status === 'open' && wanted(p, t) && !(atPlace(p, t) && !placeRead(p, t)) && !inPlace(p, t))
       .sort((a, b) => a.priority - b.priority || a.deadline - b.deadline);
     // which aircraft is working each requirement. Against a subject under way there can be two: one whose
     // sensor finds and fixes it without being able to say what it is, and one that reads it.
@@ -159,7 +195,8 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
           // a wide-area sensor working a subject under way holds it, whether or not it can also read it
           if (pir.aim && searchReachKm(a, at.profile) >= WIDE_AREA_KM) finders.set(pir.id, a.id);
           if (!pir.aim || look?.ok && canRead(a, pir, at.profile, look)) busy.set(pir.id, a.id); else finders.set(pir.id, a.id);
-        } else if (at.phase !== 'transit' || !open.length) game.recall(a.id, t);   // its requirement is answered or dead
+        } else if (open.some(p => sameAsked(p.id, at.pir))) { /* the other target of its requirement is still wanted: it is free to be turned onto it */ }
+        else if (at.phase !== 'transit' || !open.length) game.recall(a.id, t);   // its requirement is answered or dead
       }
     }
     for (const pir of open) {
@@ -206,18 +243,19 @@ export function playWatch(world, {maxRisk = .2, idle = false} = {}) {
     exploit(t);
     for (const pir of pirsAt(game.sim, t)) {
       if (t >= pir.deadline) continue;
-      if (t >= pir.deadline - 2400 && !best(pir, t)?.support.meets && canEscalate(world, game, pir.id, t).ok && pir.priority === 1)
+      if (t >= pir.deadline - 2400 && (pir.parts ? together(pir, t).state !== 'STRONG' : !best(pir, t)?.support.meets) && canEscalate(world, game, pir.id, t).ok && pir.priority === 1)
         fileReport(world, game, {pir: pir.id, action: 'ESCALATE', comment: 'No image sharp enough is held; collection continues.'}, t);
     }
     task(t);
     // Sensors that find a subject under way without reading it look first and their fixes are marked, so that
     // a sharper sensor looking at the same moment is cued by them: the radar holds the contact for the turret.
     for (const pass of ['find', 'read']) {
-      for (const pir of pirsAt(game.sim, t)) {
-        if (t >= pir.deadline || requirementState(world, game, pir.id, t).status === 'reported') continue;
+      for (const pir of targetsAt(game.sim, t)) {
+        if (t >= pir.deadline || stateOf(pir, t).status === 'reported' || pir.of && (settled(pir, t) || inPlace(pir, t))) continue;
         const reads = look => look.ok && levelRank(supportOf(pir, {mode: look.mode, gsd: look.gsd, visible: 1, fx: {}}).level) >= levelRank('identify');
         const fixes = pir.aim ? fixesAt(game.log.fixes.filter(f => f.pir === pir.id), t) : [];
-        const on = world.assets.filter(isAircraft).map(a => [a, aircraftAt(game.sim, a.id, t)]).filter(([, at]) => at.phase === 'station' && at.pir === pir.id);
+        // (an aircraft on station for either target of a requirement in two parts can be turned onto the other when it is in reach)
+        const on = world.assets.filter(isAircraft).map(a => [a, aircraftAt(game.sim, a.id, t)]).filter(([, at]) => at.phase === 'station' && (at.pir === pir.id || pir.parts && sameAsked(at.pir, pir.id)));
         const reader = pir.aim && on.some(([a]) => reads(lookAt(world, game.sim, a, pir, t)));
         for (const sat of world.satellites.filter(isSatellite)) {
           if (pir.aim ? (pass === 'find') === !reads(lookAt(world, game.sim, sat, pir, t)) : pass === 'find') shoot(sat, pir, t);
