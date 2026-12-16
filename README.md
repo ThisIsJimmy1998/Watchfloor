@@ -261,12 +261,14 @@ ground truth or Red's decisions.
   alone, where a short endurance is the point of the aircraft; every other
   aircraft holds as long as it is left. Air traffic and basing rights are not
   modelled.
-- **Red's ships stand still, for now.** The rules for subjects under way
-  (true tracks for the Bashi Channel combatants and the group east of
-  Scarborough Shoal, last reports, a dead-reckoned estimate, fixes, course
-  and speed on the worksheet) are built and tested and are switched off in
-  this build, because the sensor console cannot yet follow an estimate or
-  mark a fix. Every requirement is collected at its named site. See "Red
+- **Some of Red moves, not all.** The Bashi Channel combatants and the group
+  east of Scarborough Shoal are under way: the analyst is given a last
+  report, searches for them among merchant and fishing traffic, marks fixes,
+  and reports their course and speed. The aircraft at Fiery Cross fly
+  sorties. The warships at Yulin and the towed pens in the Bashi Channel's
+  northern entrance still stand at their sites, a subject keeps its named
+  sector however far it steams, and neutral shipping is seeded traffic on
+  four lanes and two fishing grounds, not a model of real sailings. See "Red
   moves" in the [design note](docs/CORAL_SENTRY.md).
 - **Red and White are rules.** The Red commander and the White Cell follow
   the turn trainer's doctrine model and event pool with seeded choices. No
@@ -295,14 +297,14 @@ of a watch, reporting and scoring. `scripts/release_offline.py` builds
 standalone files for seeds 42 and 73 in a temporary directory, checks that
 each is self-contained, and plays each to the end with a scripted analyst
 (`scripts/verify-watch.mjs`): the watch must run, an idle watch must lose and
-the scripted analyst must score at least 55. It then plays each again with
-the moving subjects switched on, where the analyst must search for them, and
-prints that score beneath. Only then does it write the requested file.
+the scripted analyst must score at least 55. Under each watch it prints how
+the subjects under way were found. Only then does it write the requested
+file.
 
 `scripts/make_fixtures.py` rewrites the stored exercise the Node tests play
 (`frontend/tests/fixtures/world-42.json`) and the reference values that hold
-`frontend/src/tracks.js` to `watchfloor/tracks.py`. Run it after a change to
-what an exercise contains.
+`frontend/src/tracks.js` and `frontend/src/sorties.js` to
+`watchfloor/tracks.py`. Run it after a change to what an exercise contains.
 
 To play the start of a watch in a real browser against a running local
 application (task an aircraft, ride a satellite pass, take an exposure,
@@ -324,7 +326,7 @@ sample with a separate calculation.
 watchfloor/sentry.py                 Operation CORAL SENTRY drawn for one seed from the trainer's scenario,
                                      each aircraft's sensors, and the two low-observable aircraft
 watchfloor/tracks.py                 subjects under way: true tracks, locating reports and the estimate's
-                                     arithmetic, and the switch that turns them on
+                                     arithmetic; neutral shipping; sorties from Fiery Cross; and the switch
 watchfloor/continuous.py             the compiled exercise: scenario plus pinned SGP4 orbits
 watchfloor/continuous_server.py      local application, sessions, saves and the clock checkpoint
 watchfloor/continuous_app.py         Streamlit host
@@ -333,7 +335,9 @@ watchfloor/engine.py, risk.py, weather.py, doctrine.py, scoring.py
 frontend/src/game.js                 the watch: a replay of the analyst's decisions against the exercise
 frontend/src/sensors.js, threat.js, weather-field.js, red-commander.js
                                      access and resolution, air defence and counter-space, cloud, Red
-frontend/src/tracks.js               the estimate of a subject under way, fixes, course and speed, search reach
+frontend/src/tracks.js               the estimate of a subject under way, fixes, course and speed, search reach,
+                                     and the neutral vessels near a place
+frontend/src/sorties.js              where each aircraft of a sortie is at a time: stand, taxiway, runway, patrol
 frontend/src/target-scenes.js, target-models.js, sensor-view.js
                                      what is at each target and how each sensor sees it
 frontend/src/world-frame.js, world-ground.js, sensor-aim.js

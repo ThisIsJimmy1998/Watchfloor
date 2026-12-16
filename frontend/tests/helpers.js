@@ -3,6 +3,10 @@ import {readFileSync} from 'node:fs';
 import {openGame, forgetGames} from '../src/game.js';
 
 export const world = JSON.parse(readFileSync(new URL('./fixtures/world-42.json', import.meta.url), 'utf8'));
+// The same exercise with the subjects of its moving requirements held at their named sites: what the watch was
+// before Red moved, and what an exercise compiled without tracks still is. The rules of a fixed requirement
+// are tested on it, so that they are seen not to have changed.
+export const still = {...world, meta: {...world.meta, moving_targets: false}};
 
 export function memoryStorage() {
   const rows = new Map();
@@ -12,6 +16,10 @@ export function memoryStorage() {
 export function newGame(storage = memoryStorage()) {
   forgetGames();
   return openGame(world, storage);
+}
+export function stillGame(storage = memoryStorage()) {
+  forgetGames();
+  return openGame(still, storage);
 }
 // A shot record as the sensor console writes it, for a look the rules have produced.
 export function shotFrom(game, asset, pir, look, t, more = {}) {

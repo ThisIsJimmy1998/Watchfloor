@@ -15,6 +15,7 @@ const RAD = Math.PI / 180;
 const LINK_KM = 70;          // sites this close together share a frame
 const HOME_KM = 150;         // within this of a group of sites, the picture is drawn in that group's frame
 const LATTICE = .5;          // degrees
+const HOLD = 1.15;           // a frame in use is kept this much beyond the ground it would be chosen for
 export const METRES_PER_DEGREE = 111194.93;
 // The latitude at which the map's own metres are true: the country the shaders paint is laid out on the map,
 // not on the frame, so it is the same country from whichever frame it is seen.
@@ -55,12 +56,31 @@ export function siteGroups(world) {
   groups.set(world.pirs, out);
   return out;
 }
-// The frame for a picture aimed at `at` ({lat, lon}).
-export function frameFor(world, at) {
-  let best = null, nearest = HOME_KM;
-  for (const group of siteGroups(world)) for (const site of group.sites) { const d = km(site, at); if (d < nearest) { nearest = d; best = group; } }
+// The frame for a picture aimed at `at` ({lat, lon}). `previous` is the frame the same picture had a moment ago:
+// a sensor following a ship crosses from one frame's ground to the next, and at the line between them the origin
+// must not flick back and forth, nor change at all sooner than it has to. So a frame in use is kept until the aim
+// is well inside another's ground: a site's frame to 15% beyond its home ground, a lattice frame to 0.425 degrees
+// from its point (and until the aim is that far inside a site's).
+export function frameFor(world, at, previous = null) {
+  let best = null, nearest = HOME_KM, held = Infinity;
+  for (const group of siteGroups(world)) for (const site of group.sites) {
+    const d = km(site, at);
+    if (d < nearest) { nearest = d; best = group; }
+    if (previous && group.frame.id === previous.id) held = Math.min(held, d);
+  }
+  if (previous) {
+    if (held < HOME_KM * HOLD) return previous;
+    if (previous.id.startsWith('open:') && (!best || nearest > HOME_KM / HOLD) && Math.abs(at.lat - previous.lat) < LATTICE * .85 && Math.abs(at.lon - previous.lon) < LATTICE * .85) return previous;
+  }
   if (best) return best.frame;
   const lat = Math.round(at.lat / LATTICE) * LATTICE, lon = Math.round(at.lon / LATTICE) * LATTICE;
   return make(lat, lon, `open:${lat}:${lon}`);
 }
-export const _test = {LINK_KM, HOME_KM, MAP_LAT};
+// A frame from its name: an exposure records the frame it was drawn in, so that it is drawn again in the same one.
+export function frameById(world, id) {
+  const group = siteGroups(world).find(g => g.frame.id === id);
+  if (group) return group.frame;
+  const m = /^open:(-?[\d.]+):(-?[\d.]+)$/.exec(id || '');
+  return m ? make(+m[1], +m[2], id) : null;
+}
+export const _test = {LINK_KM, HOME_KM, MAP_LAT, LATTICE, HOLD};

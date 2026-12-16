@@ -65,7 +65,8 @@ test('an order cannot change what happened before it was given', () => {
 });
 
 test('a tasked aircraft flies at its own speed, arrives when promised and can be recalled', () => {
-  const game = newGame(), pir = world.pirs.find(p => p.key === 'COMBATANTS'), reaper = world.assets.find(a => a.id === 'MQ9-1');
+  // the requirement as the watch holds it: its subject is under way, and the aircraft is sent to the estimate
+  const game = newGame(), pir = game.sim.pirs.find(p => p.key === 'COMBATANTS'), reaper = world.assets.find(a => a.id === 'MQ9-1');
   assert.equal(aircraftAt(game.sim, reaper.id, 0).phase, 'parked');
   const option = taskingOptions(world, game.sim, reaper, pir, 0).find(o => o.profile === 'close');
   assert.equal(option.blocked, null);
@@ -88,7 +89,7 @@ test('a tasked aircraft flies at its own speed, arrives when promised and can be
 });
 
 test('the RQ-170 has six hours of fuel: it leaves its orbit in time to land, and is not sent where it could not hold', () => {
-  const game = newGame(), near = world.pirs.find(p => p.key === 'COMBATANTS'), far = world.pirs.find(p => p.key === 'RADARS');
+  const game = newGame(), near = game.sim.pirs.find(p => p.key === 'COMBATANTS'), far = world.pirs.find(p => p.key === 'RADARS');
   const rq170 = world.assets.find(a => a.id === 'RQ170-1'), reaper = world.assets.find(a => a.id === 'MQ9-1');
   assert.equal(rq170.endurance_hours, 6);
   const option = taskingOptions(world, game.sim, rq170, near, 0)[0];
@@ -100,7 +101,8 @@ test('the RQ-170 has six hours of fuel: it leaves its orbit in time to land, and
   assert.equal(game.order(reaper.id, near.id, 'close', 0).ok, true);
   const arrived = first(game.sim, 'on_station', rq170.id), bingo = first(game.sim, 'fuel', rq170.id), home = first(game.sim, 'landed', rq170.id);
   assert.ok(arrived && bingo && home);
-  assert.ok(Math.abs(bingo.t - option.fuel.leave) < 400, `left at ${bingo.t}, promised ${option.fuel.leave}`);
+  // the orbit follows the estimate, so the hour it must leave moves with the subject: toward home here, and later
+  assert.ok(Math.abs(bingo.t - option.fuel.leave) < 900, `left at ${bingo.t}, promised ${option.fuel.leave}`);
   assert.equal(aircraftAt(game.sim, rq170.id, bingo.t - 120).phase, 'station');
   assert.equal(aircraftAt(game.sim, rq170.id, bingo.t + 120).phase, 'rtb');
   assert.equal(lookAt(world, game.sim, rq170, near, bingo.t - 120).ok, true);
@@ -285,7 +287,7 @@ test('a laser site fires when, and only when, it is dazzling a pass', () => {
   for (let seed = 1; seed <= 8; seed++) {
     const w = reseeded(seed), sim = simulate(w, {});
     // every dazzled pass over an issued requirement shows as a beam at the site that did it
-    for (const sat of w.satellites.filter(s => s.sensor === 'EO')) for (const pir of w.pirs) for (const pass of passesFor(w, sat, pir)) {
+    for (const sat of w.satellites.filter(s => s.sensor === 'EO')) for (const pir of sim.pirs) for (const pass of passesFor(w, sat, pir)) {
       if (pass.tca < pir.issued || satelliteStatus(w, sim, sat, pass.tca).down) continue;
       const e = passEffects(w, sim, sat, pir, pass);
       if (!e.dazzle) continue;
@@ -293,7 +295,7 @@ test('a laser site fires when, and only when, it is dazzling a pass', () => {
       assert.ok(state.firing, `seed ${seed}: ${e.site} is firing at ${sat.id} over ${pir.id}`);
       assert.match(state.text, /^Beam on: dazzling/);
       assert.ok(state.tracking.elevation >= 15, 'it can only reach a satellite above its horizon mask');
-      assert.equal(lookAt(w, sim, w.satellites.find(s => s.id === state.firing.sat), w.pirs.find(p => p.id === state.firing.pir), pass.tca).dazzle > 0, true);
+      assert.equal(lookAt(w, sim, w.satellites.find(s => s.id === state.firing.sat), sim.pirs.find(p => p.id === state.firing.pir), pass.tca).dazzle > 0, true);
       beams++;
     }
     // and a beam means a dazzled look, whenever the site is watched
@@ -301,7 +303,7 @@ test('a laser site fires when, and only when, it is dazzling a pass', () => {
       const state = siteState(w, sim, site, t);
       assert.equal(state.kind, 'laser');
       if (state.firing) {
-        const look = lookAt(w, sim, w.satellites.find(s => s.id === state.firing.sat), w.pirs.find(p => p.id === state.firing.pir), t);
+        const look = lookAt(w, sim, w.satellites.find(s => s.id === state.firing.sat), sim.pirs.find(p => p.id === state.firing.pir), t);
         assert.ok(look.ok && look.dazzle > 0, `${site.id} at ${t}`);
         assert.equal(state.alert, true);
       } else if (state.tracking) { assert.match(state.text, /Beam off/); tracked++; }
@@ -439,7 +441,7 @@ test('the score rewards what the cited imagery supports and never a lucky guess'
   assert.equal(idle.requirements.length, world.pirs.length);
 
   const play = certainty => {
-    const game = newGame(), pir = world.pirs[0], sat = world.satellites.find(s => s.national && s.sensor === 'EO');
+    const game = newGame(), pir = world.pirs.find(p => !p.moving), sat = world.satellites.find(s => s.national && s.sensor === 'EO');
     const t = Math.min(pir.deadline - 3600, 3 * 3600), look = {mode: 'EO', gsd: .35, elevation: 62, azimuth: 10, slantKm: 640, sun: 45, cloud: 0, cflos: 1};
     const shot = shotFrom(game, sat, pir, look, t), support = supportOf(pir, shot);
     game.updateShot(shot.id, {finding: {answers: answerKey(pir, support).map(k => ({id: k.id, prompt: k.prompt, answer: k.answer})), note: '', t}});
@@ -455,7 +457,7 @@ test('the score rewards what the cited imagery supports and never a lucky guess'
   assert.ok(good.total.score > idle.score + 15, `${good.total.score} against ${idle.score}`);
 
   // the same answer with no image behind it is a guess, and scores as one
-  const game = newGame(), pir = world.pirs[0], sat = world.satellites.find(s => s.national && s.sensor === 'EO');
+  const game = newGame(), pir = world.pirs.find(p => !p.moving), sat = world.satellites.find(s => s.national && s.sensor === 'EO');
   const fog = shotFrom(game, sat, pir, {mode: 'EO', gsd: .35, elevation: 62, azimuth: 10, slantKm: 640, sun: 45, cloud: .95, cflos: .02}, 7200, {visible: .05, finding: {answers: [], note: 'cloud', t: 7200}});
   fileReport(world, game, {pir: pir.id, action: 'DISSEMINATE', cites: [fog.id], limits: [], comment: 'Guess.', reading: pir.reading, certainty: 'CONFIRMED', channel: 'ALTERNATE'}, 7200);
   const guess = assess(world, game, world.duration).requirements.find(r => r.pir.id === pir.id);

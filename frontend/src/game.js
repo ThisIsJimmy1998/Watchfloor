@@ -496,7 +496,8 @@ export function passEffects(world, sim, sat, pir, pass) {
   // an ordered dazzle or jam is aimed at one scene: the same satellite looking elsewhere on that pass is untouched
   const red = sim.satOutages.find(o => o.sat === sat.id && pass.end >= o.from && pass.start <= o.passEnd && (!o.sector || o.sector === pir.sector));
   if (red) return {[red.kind]: 1, source: red.siteName || 'OPFOR counter-space action', site: red.site, ordered: true};
-  const key = `asat:${sat.id}:${pir.key}:${pass.start}`, at = aimPoint(pir, pass.tca);
+  // the draw is the pass's own: its start for a fixed site, its revolution for a subject under way (sensors.js)
+  const key = `asat:${sat.id}:${pir.key}:${pass.key ?? pass.start}`, at = aimPoint(pir, pass.tca);
   if (sat.sensor === 'EO') {
     const d = dazzle(world.asat, at, positionAt(sat.route, pass.tca));
     if (d.p > 0 && roll(world.seed, key) < d.p) return {dazzle: .55 + .45 * Math.max(...d.parts.map(x => x.falloff)), source: d.parts[0].name, site: d.parts[0].id, risk: d};

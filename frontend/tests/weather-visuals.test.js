@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {world} from './helpers.js';
+import {world, still} from './helpers.js';
 import {km, sunLocal} from '../src/geo.js';
 import {cloudFraction, density} from '../src/weather-field.js';
 import {conditions, coverOf, densityFor, steeringWind, tideAt, topOf, cycloneAt} from '../src/weather-visuals.js';
@@ -83,7 +83,9 @@ test('the cloud the picture draws is the cloud the evidence rule samples, at sha
       for (let x = -1100; x <= 1100; x += 220) {
         const z = .43 * x, cx = site.x + x + east, cz = site.z + z + south, drawn = drawnCloud(tile, LAYERS, over, cx, cz);
         // the rule itself, asked about this one point
-        const shown = evidenceShown(world, view, t, size, pir, [{x, z, r: 0}]);
+        // (asked of the exercise with every subject at its named site: this is about the sky over a place, and
+        // the evidence of a subject under way is counted where the subject is, which is not this place)
+        const shown = evidenceShown(still, view, t, size, pir, [{x, z, r: 0}]);
         assert.equal(drawn.weight, 0, 'this near a site the layout is the site\'s own');
         assert.equal(drawn.cover, over.site.at(cx, cz)); assert.equal(drawn.threshold, tile.threshold(over.site.at(cx, cz)));
         if (drawn.cover >= .012) assert.equal(drawn.value, tile.sample(cx, cz, over.drift));

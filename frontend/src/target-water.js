@@ -649,7 +649,9 @@ const seaMain = /* glsl */`
   // ---- the surface: wind sea at four sizes and a swell of four trains. Each layer gives the slope this pixel
   // can resolve and the variance of the slopes it cannot; the first drives the shading, the second the glitter.
   // gusts a few hundred metres across, within the broader streets of wind a wide swath shows
-  float gust = .68 * wfGrain(wp / 520. + wfGust).b + .32 * wfGrain(vec2(.866 * wp.x + .5 * wp.y, -.5 * wp.x + .866 * wp.y) / 2900. + wfGust * .18).g, shallow = smoothstep(.15, 1.2, depth);
+  // (two sizes of gust, each laid at its own angle: one lattice of noise laid square to the picture shows its squares in a wide field)
+  float gust = .4 * wfGrain(vec2(.857 * wp.x + .515 * wp.y, -.515 * wp.x + .857 * wp.y) / 470. + wfGust).b + .28 * wfGrain(vec2(.682 * wp.x - .731 * wp.y, .731 * wp.x + .682 * wp.y) / 830. - wfGust * .6).r
+    + .32 * wfGrain(vec2(.866 * wp.x + .5 * wp.y, -.5 * wp.x + .866 * wp.y) / 2900. + wfGust * .18).g, shallow = smoothstep(.15, 1.2, depth);
   float energy = (.06 + .94 * expWind) * (.5 + gust) * shallow * wfWeather.x;
   vec2 slope = vec2(0.), swellSlope = vec2(0.);
   float rough = .0022, crest = 0.;
@@ -773,7 +775,8 @@ const seaFragment = /* glsl */`
   } else if (wfSensor < 1.5) {
     // Radar: backscatter from wind ripples. Rough water is a little brighter, sheltered water is darkest;
     // the long waves show by tilting the ripples toward and away from the radar; breaking water is bright.
-    float ripple = wfTone.x * (.9 + 2.4 * energy);
+    // (a gust changes the backscatter by a shade, not by half: sea clutter is even, and what shows in it is the long waves and the speckle)
+    float ripple = wfTone.x * (.9 + 2.4 * (.06 + .94 * expWind) * (.82 + .36 * gust) * shallow * wfWeather.x);
     #if NUM_DIR_LIGHTS > 0
       vec3 radarWay = inverseTransformDirection(directionalLights[0].direction, viewMatrix);
       ripple *= 1. + clamp(5. * dot(slope, radarWay.xz), -.75, 2.);
@@ -1025,7 +1028,8 @@ const wakeFragment = /* glsl */`
     // Radar: the smooth scar returns nothing, a dark line with a bright edge; the arms are thin bright lines.
     float edge = (1. - smoothstep(0., scarHalf * .5 + pixel, abs(abs(q.y) - scarHalf))) * smoothstep(0., L * .1, astern) * fade * smoothstep(.8, 3., U);
     diffuseColor.rgb = vec3(pow(.5, 1.6));
-    wfAdd = vec3(pow(clamp(.03 * edge + .9 * abs(slopeHere.x + slopeHere.y), 0., 1.), 1.6));
+    // (a face tilted toward the radar is bright and the face behind it dark: one bright crest to a wavelength)
+    wfAdd = vec3(pow(clamp(.03 * edge + .7 * max(slopeHere.x + slopeHere.y, 0.), 0., 1.), 1.6));
     wfKeep = 1. - .75 * scar - .3 * (1. - scar) * clamp(-6. * (slopeHere.x + slopeHere.y), 0., 1.);
     foamHere *= .9 * exp(-max(astern, 0.) / (life * .35));
   } else {

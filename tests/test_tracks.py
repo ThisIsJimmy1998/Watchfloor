@@ -35,14 +35,16 @@ def legs(track):
         yield a, b, dist / ((b["t"] - a["t"]) / 3600) / tracks.KNOT_KMH, tracks.bearing(a, b) if dist > 1e-6 else None
 
 
-def test_the_switch_is_off_and_the_watch_is_played_at_the_named_sites():
-    """Phase 1: the tracks and reports ride in the exercise; nothing is played against them yet."""
-    assert tracks.LIVE is False
+def test_the_switch_is_on_and_an_exercise_says_so():
+    """The watch is played against the estimates. The named site stays the requirement's reference: where its
+    first report's story begins, and the place an exercise compiled without tracks would still be played at."""
+    assert tracks.LIVE is True
     scenario = sentry.build_scenario(42)
-    assert scenario["meta"]["moving_targets"] is False
+    assert scenario["meta"]["moving_targets"] is True
     for pir in scenario["pirs"]:
         site = sentry.SITES[pir["key"]]
         assert (pir["lat"], pir["lon"], pir["extent_m"]) == (site["lat"], site["lon"], site["extent_m"])
+        assert pir["axis"] is None or pir["moving"]
 
 
 def test_which_requirements_move_is_decided_by_the_requirement_and_never_by_its_variant():
@@ -293,6 +295,123 @@ def test_the_browser_reference_is_what_tracks_py_computes():
 def test_the_stored_exercise_carries_the_tracks_the_exercise_is_compiled_with():
     fixture = json.loads((FIXTURES / "world-42.json").read_text())
     scenario = json.loads(json.dumps(sentry.build_scenario(42)))
-    assert fixture["meta"]["moving_targets"] is False
-    assert [(p["id"], p["moving"], p["reports"], p["track"]) for p in fixture["pirs"]] == [(p["id"], p["moving"], p["reports"], p["track"]) for p in scenario["pirs"]]
+    assert fixture["meta"]["moving_targets"] is True
+    assert [(p["id"], p["moving"], p["reports"], p["track"], p["axis"], p["sorties"]) for p in fixture["pirs"]] == [(p["id"], p["moving"], p["reports"], p["track"], p["axis"], p["sorties"]) for p in scenario["pirs"]]
+    assert fixture["traffic"] == scenario["traffic"]
     assert [p["key"] for p in fixture["pirs"] if p["moving"]] == ["COMBATANTS", "SAG"]
+
+
+def test_a_save_from_before_red_moved_is_refused_and_a_new_watch_is_given(tmp_path):
+    """The edition changed with the switch: a stored watch of the edition before is not played against these rules."""
+    import copy
+    from watchfloor import continuous, continuous_server as server
+    assert continuous.VERSION == "sentry-4"
+    world = server.new_watch(json.loads((FIXTURES / "world-42.json").read_text()))
+    old = copy.deepcopy(world)
+    old["meta"].update(version="sentry-3", moving_targets=False)
+    server.save_world(old, tmp_path / "old.json")
+    with pytest.raises(ValueError, match="earlier edition"):
+        server.load_world(tmp_path / "old.json")
+    store = server.SessionStore(tmp_path / "saves", world_factory=lambda: server.new_watch(copy.deepcopy(world)))
+    with store.acquire(None) as (sid, session, _):
+        store.commit(sid, session, old)
+    with server.SessionStore(tmp_path / "saves", world_factory=lambda: server.new_watch(copy.deepcopy(world))).acquire(sid) as (_, fresh, created):
+        assert fresh.world["meta"]["version"] == "sentry-4" and fresh.world["meta"]["moving_targets"] is True
+        # the browser keeps its record of a watch under the watch's own name, so the old decisions are not replayed here
+        assert server.browser_world(fresh.world)["id"] != server.browser_world(old)["id"]
+
+
+# ------------------------------------------------------------------ neutral shipping
+@pytest.fixture(scope="module")
+def shipping():
+    sites = [{"lat": v["lat"], "lon": v["lon"]} for v in sentry.SITES.values()]
+    return {seed: tracks.make_traffic(seed, sites) for seed in SEEDS}, sites
+
+
+def test_neutral_shipping_is_drawn_by_the_seed_alone_and_rides_in_the_exercise(shipping):
+    fleets, sites = shipping
+    assert tracks.make_traffic(7, sites) == fleets[7] != fleets[8]
+    scenario = sentry.build_scenario(7)
+    assert scenario["traffic"] == fleets[7]
+    kinds = {name for name, _, _ in tracks.MERCHANTS} | {"fishing"}
+    for seed, fleet in fleets.items():
+        assert len({v["id"] for v in fleet}) == len(fleet)
+        assert {v["kind"] for v in fleet} <= kinds
+        # nothing in a vessel's record says what it is to the requirement: there is no flag, name or side
+        assert all(set(v) <= {"id", "kind", "kn", "route", "L", "tint", "size"} for v in fleet)
+        assert 110 <= len(fleet) <= 220, f"seed {seed}: {len(fleet)} vessels"
+
+
+def test_a_vessel_keeps_to_the_sea_and_off_every_site_at_its_own_speed(shipping):
+    fleets, sites = shipping
+    for seed in (1, 7, 19, 40):
+        for v in fleets[seed]:
+            route = v["route"]
+            assert all(a["t"] < b["t"] for a, b in zip(route, route[1:]))
+            for a, b in zip(route, route[1:]):
+                dist, hours = tracks.km(a, b), (b["t"] - a["t"]) / 3600
+                kn = dist / hours / tracks.KNOT_KMH
+                if v["kind"] == "fishing":
+                    assert kn < 9, f"{v['id']} fishes at {kn:.1f} kt"
+                else:
+                    assert abs(kn - v["kn"]) < 0.3, f"{v['id']} makes {kn:.1f} kt against {v['kn']}"
+                for i in range(0, max(1, int(dist / 10)) + 1):
+                    p = tracks.position([a, b], a["t"] + (b["t"] - a["t"]) * i / max(1, int(dist / 10)))
+                    assert not tracks.on_land(p["lat"], p["lon"]), f"seed {seed} {v['id']} ashore"
+                    assert tracks.coast_km(p["lat"], p["lon"], 5) >= 5, f"seed {seed} {v['id']} on the coast"
+                    assert all(tracks.km(p, q) >= tracks.TRAFFIC_SITE_KM - 0.5 for q in sites), f"seed {seed} {v['id']} over a site"
+
+
+def test_a_wide_field_over_a_moving_subject_holds_several_vessels_and_a_narrow_one_few(shipping, requirements):
+    """The density the search is played against: counted round the true place of every moving subject."""
+    fleets, _ = shipping
+    wide, narrow = [], []
+    for seed, pir in requirements:
+        for t in range(max(0, pir["issued"]), tracks.DURATION, 7200):
+            here = tracks.position(pir["track"], t)
+            near = [tracks.km(here, tracks.position(v["route"], t)) for v in fleets[seed] if v["route"][0]["t"] <= t <= v["route"][-1]["t"]]
+            wide.append(sum(d <= 100 for d in near))
+            narrow.append(sum(d <= 15 for d in near))
+    wide.sort(), narrow.sort()
+    assert 5 <= wide[len(wide) // 2] <= 15, f"median {wide[len(wide) // 2]} vessels within 100 km"
+    assert wide[len(wide) // 10] >= 1, "a wide field is seldom empty"
+    assert narrow[len(narrow) // 2] <= 1 and narrow[-1] <= 5, "a field narrowed on the subject seldom holds another vessel"
+
+
+# ------------------------------------------------------------------ sorties
+def test_real_aircraft_fly_and_decoys_never():
+    assert tracks.make_sorties(3, "FIGHTERS", "benign") == []
+    assert tracks.make_sorties(3, "SAG", "true") == []
+    assert tracks.make_sorties(3, "FIGHTERS", "true") == tracks.make_sorties(3, "FIGHTERS", "true")
+    seen = set()
+    for seed in SEEDS:
+        for pir in sentry.build_scenario(seed)["pirs"]:
+            assert bool(pir["sorties"]) == (pir["key"] == "FIGHTERS" and pir["variant"] in ("true", "different"))
+            if pir["sorties"]:
+                seen.add(pir["variant"])
+                assert pir["sorties"] == tracks.make_sorties(seed, "FIGHTERS", pir["variant"])
+    assert seen == {"true", "different"}
+
+
+@pytest.mark.parametrize("variant,ship", [("true", 2), ("different", 1)])
+def test_one_sortie_is_away_at_a_time_and_the_apron_count_stays_in_its_band(variant, ship):
+    """Five to eight on the apron is the worksheet's answer for every variant: checked each minute of every watch."""
+    for seed in SEEDS:
+        sorties = tracks.make_sorties(seed, "FIGHTERS", variant)
+        assert len(sorties) >= 3
+        for one, two in zip(sorties, sorties[1:]):
+            assert one["taxi"] < one["off"] < one["on"] < one["in"] <= two["taxi"]
+        for s in sorties:
+            assert len(s["slots"]) == ship and all(0 <= k < tracks.APRON for k in s["slots"])
+            assert all(s[k] % 60 == 0 for k in ("taxi", "off", "on", "in"))
+            # the racetrack is flown from the reef: near enough to be the reef's aircraft, far enough to be off the airfield
+            assert 20 <= s["range_km"] <= 45 and 15 <= s["leg_km"] <= 35 and 5000 <= s["alt_m"] <= 8000
+        up = 0
+        for t in range(0, tracks.DURATION + 1, 60):
+            away = tracks.away(sorties, t)
+            assert away in (0, ship), f"seed {seed} at {t}: {away} away"
+            assert 5 <= tracks.APRON - away <= 8
+            up += bool(away)
+        assert 0.2 < up / 1441 < 0.9, f"seed {seed}: aircraft away {up / 14.41:.0f}% of the watch"
+        # successive sorties do not always empty the same stands
+        assert len({tuple(s["slots"]) for s in sorties}) > 1

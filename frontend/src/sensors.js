@@ -48,7 +48,18 @@ export function satelliteLook(world, sat, pir, t) {
 // Every interval in the day when the satellite is high enough over the target to image it. For a subject
 // under way the target is the estimate as it stood at each moment, so the passes are those of this watch's
 // own record of fixes: they are kept with the estimate and worked out again when it changes.
-const passCache = new WeakMap(), movingCache = new WeakMap();
+const passCache = new WeakMap(), movingCache = new WeakMap(), nodeCache = new WeakMap();
+// The satellite's revolution at a time: how many times it has crossed the equator northbound. A pass over a
+// subject under way opens a few seconds sooner or later as the estimate moves, but it is the same revolution,
+// and the draws that belong to a pass (a laser's, a commercial bump) are made on that, so that marking a fix
+// cannot change what Red did to a pass. A fixed site's passes never move and keep their start as their name.
+function revolution(sat, t) {
+  let nodes = nodeCache.get(sat.route);
+  if (!nodes) { nodes = []; for (let i = 1; i < sat.route.length; i++) if (sat.route[i - 1].lat < 0 && sat.route[i].lat >= 0) nodes.push(sat.route[i].t); nodeCache.set(sat.route, nodes); }
+  let n = 0;
+  while (n < nodes.length && nodes[n] <= t) n++;
+  return n;
+}
 export function passesFor(world, sat, target) {
   let bySat, key;
   if (target.aim) {
@@ -80,6 +91,7 @@ export function passesFor(world, sat, target) {
     }
   }
   if (open) passes.push({sat: sat.id, start: open.start, end: world.duration, tca: best.t, maxElevation: best.e});
+  if (target.aim) for (const pass of passes) pass.key = 'rev' + revolution(sat, pass.tca);
   bySat.set(key, passes);
   return passes;
 }
