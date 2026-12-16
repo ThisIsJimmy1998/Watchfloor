@@ -27,6 +27,7 @@ import {maskSource, ALT} from './sensor-atmosphere.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {worldDensity} from './wide-weather.js';
 import {densityFor, topOf, rainOf, moonLocal} from './weather-visuals.js';
+import {stars as starCatalogue, planets, skyTurn, milkyWay, GALACTIC, faintest, tintOf} from './star-catalogue.js';
 
 export const EARTH = 6371008.8;
 const RAD = Math.PI / 180;
@@ -58,8 +59,12 @@ export const horizonDip = alt => Math.acos(EARTH / (EARTH + alt)) / RAD;
 // The point of the Earth a free look's picture is laid out about: where the line of sight meets the sea, or as
 // far toward it as the frame reaches.
 export function anchorOf(free) {
-  return toGeoAlong(free, free.yaw, Math.min(REACH, groundRange(free.alt, free.pitch)));
+  return toGeoAlong(free, free.yaw, Math.min(reachFrom(free.alt), groundRange(free.alt, free.pitch)));
 }
+// How far ahead of the camera the picture's frame may be anchored: as far as a frame reaches from a cruising
+// aircraft; from low down no farther than most of the way to a horizon that is itself near (five kilometres off
+// from two metres up), so that the ground in front of a camera on an apron is the ground the picture is laid out on.
+export const reachFrom = alt => Math.min(REACH, 400 + .6 * Math.sqrt(2 * EARTH * Math.max(0, alt)));
 function toGeoAlong(place, bearing, metres) { return toGeo(place, Math.sin(bearing * RAD) * metres, -Math.cos(bearing * RAD) * metres); }
 // The camera of a free look in a frame: where it is in space, and its level axes there (east, north, up), its line
 // of sight and the picture's right and up. `aspect` is the picture's width over its height.
@@ -150,7 +155,9 @@ bool shell(float b, float h, out float t0, out float t1) {
 float altAt(float b, float t) { float e = hC0 + t * (2. * b + t); return e / (2. * RE) * (1. - e / (4. * RE * RE)); }
 // a point of space as a place on the frame's map
 vec2 mapOf(vec3 p) { vec2 q = p.xz / length(p); float s = dot(q, q); return q * RE * (1. + s * (.16666667 + s * .075)); }
-vec2 airAt(float y) { return exp(-max(y, 0.) / vec2(HR, HM)); }
+// (the haze is in two layers: the deep one, and the sea's own boundary layer under it, which is what limits how far
+// one sees from the ground and veils the horizon from height)
+vec2 airAt(float y) { y = max(y, 0.); return vec2(exp(-y / HR), exp(-y / HM) + 1.8 * exp(-y / 800.)); }
 // the sun's light at a height where the sun stands at cosine mu from the zenith: what the air it has crossed leaves of it
 vec3 sunThrough(float y, float mu) {
   vec2 rho = airAt(y) * vec2(HR, HM), col;
@@ -215,7 +222,8 @@ void air(vec3 d, float b, float tEnd, out vec3 scat, out vec3 trans) {
       #ifdef LIT
         sunl = sunThrough(y, dot(hCam + t * d, hSunDir) / (RE + y)) * hSunL;
       #endif
-      scat += T * (sunl * (BR * rho.x * pr + hMie * rho.y * pm) + hAmb * (BR * rho.x + hMie * rho.y)) * dt;
+      // (haze is lit many times over by its own scattering: it is pale, not the colour of the light that reached it once)
+      scat += T * (sunl * (BR * rho.x * pr + hMie * rho.y * pm) + hAmb * (BR * rho.x + 2.4 * hMie * rho.y)) * dt;
       od += rho * dt;
     }
     trans = exp(-(BR * od.x + 1.1 * hMie * od.y));
@@ -290,7 +298,7 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
   if (brief == 2) {
     // how far what towers are cut from falls short of a tower at this height (-1: none can stand here at all)
     float tall = towers * (lie * TOPM * .5 + 2200. * towers), h = (y - (BASE + 420. + lie * TOPM * .44)) / max(tall, 1.);
-    k.field = tall > 800. && h < 1. ? mass + .2 * (c.r - .5) - towerAt(max(h, 0.)) : -1.;
+    k.field = tall > 2000. && h < 1. ? mass + .2 * (c.r - .5) - towerAt(max(h, 0.)) : -1.;
     return k;
   }
   float pillow = smoothstep(.2, .95, c.r), fine = lod < 11.5 ? textureLod(lumps, turn * (wv / FINE) + cellAt[2] + .1 * (c.gb - .5), lod - 3.598).r : .5;
@@ -323,7 +331,7 @@ float solidAt(Cloud k, float y, float lod, out float column) {
   float soft = mix(.04, .12, smoothstep(5., 9., lod));
   float dens = k.a * smoothstep(BASE - 150., BASE + 200., y) * (1. - smoothstep(mix(BASE, k.top, 1. - soft), k.top, y));
   #ifdef TOWERS
-    if (k.tall > 800.) {
+    if (k.tall > 2000.) {
       float h = (y - k.foot) / k.tall, s = mix(.012, .06, smoothstep(8., 12., lod));
       column = max(k.top, k.foot + k.tall * smoothstep(.5, .62, k.field) * k.core);
       if (h < 1. && h > -.6) {
@@ -331,7 +339,7 @@ float solidAt(Cloud k, float y, float lod, out float column) {
         float th = towerAt(h);
         // (the anvil is thin and frays toward its rim)
         float fray = smoothstep(.7, .8, h);
-        dens = max(dens, smoothstep(800., 2500., k.tall) * k.core * smoothstep(th - s, th + s + .05 * fray, k.field) * (1. - smoothstep(.9, 1., h)) * mix(1., .5 * smoothstep(th - s, th + .12, k.field), fray));
+        dens = max(dens, smoothstep(2000., 4000., k.tall) * k.core * smoothstep(th - s, th + s + .05 * fray, k.field) * (1. - smoothstep(.9, 1., h)) * mix(1., .5 * smoothstep(th - s, th + .12, k.field), fray));
       }
     }
   #endif
@@ -511,6 +519,39 @@ void main() {
 }`;
 
 // The glass: the Earth's own surface and the sky behind everything, the world laid on it, and the air over all.
+// The stars: a point each, where the turn of the sky puts it, as bright as its magnitude beside the faintest the
+// camera shows, hidden by the Earth, dimmed by the air and the cloud on the way (the air pass's own answer where the
+// point falls) and covered by whatever of the world stands before it. One too bright for the picture spreads.
+const starVertex = /* glsl */`
+${common}
+uniform mat3 hSky;                // a direction of the J2000 equator as one of space
+uniform vec3 hStar;               // the faintest magnitude shown, a faint point's width in samples, how bright the faintest is
+uniform sampler2D hAir, hScene, hMask;
+attribute vec4 tone;              // colour, magnitude
+varying vec3 vStar;
+void main() {
+  vec3 d = hSky * position;
+  float ahead = dot(d, hFwd), b = dot(hCam, d), s0, s1;
+  vec2 at = vec2(dot(d, hRight), dot(d, hUp)) / (max(ahead, 1e-4) * hTan);
+  bool hidden = ahead <= 0. || abs(at.x) > 1.03 || abs(at.y) > 1.04 || (shell(b, 0., s0, s1) && s0 > 0.);
+  vec2 uv = clamp(at * .5 + .5, 0., 1.);
+  float see = hidden ? 0. : (1. - texture2D(hAir, uv).a) * (1. - texture2D(hScene, uv).a * texture2D(hMask, uv).r);
+  float flux = hStar.z * pow(10., -.4 * (tone.a - hStar.x)) * smoothstep(hStar.x + .5, hStar.x - .7, tone.a) * see;
+  float peak = min(flux, 2.), wide = pow(flux / max(peak, 1e-5), .34);
+  vStar = tone.rgb * peak;
+  vUv = uv;
+  gl_PointSize = hStar.y * wide;
+  gl_Position = flux < .006 ? vec4(2., 2., 2., 1.) : vec4(at, 0., 1.);
+}`;
+const starFragment = /* glsl */`
+varying vec3 vStar;
+void main() {
+  vec2 q = gl_PointCoord * 2. - 1.;
+  float r2 = dot(q, q);
+  gl_FragColor = vec4(vStar * exp(-5. * r2) * (1. - smoothstep(.7, 1., r2)), 1.);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
 const glassShader = ({thermal = false, world = true, stars = false}) => /* glsl */`
 ${thermal ? '#define THERMAL' : ''}
 ${world ? '#define WORLD' : ''}
@@ -524,6 +565,18 @@ uniform vec4 hSwell;            // the swell: the way it runs on the map, its le
 uniform vec2 hCaps;             // whitecaps: the share of the sea under them, and what the foam's pattern is cut at
 uniform vec2 hSunMap, hSeaAt, hAirCell, hWind;
 uniform float hRough, hExpo, hDay;
+uniform vec4 hMoonDisc, hPhase;    // the Moon's disc: its radiance and flattening; the way from it to the Sun across the sky, and the cosine of its phase
+uniform vec3 hMoonDir, hMilky;
+uniform mat3 hGal;                 // a direction of space as one of the galaxy's
+uniform sampler2D hMilkyMap;
+// a disc of the Sun's size about a direction: how far a look is from its middle in radii, squared (flattened by the
+// air where it stands on the horizon), and how far along and across a given way over the sky
+float discAt(vec3 d, vec3 middle, float flatten, vec3 upHere, vec3 way, out float along) {
+  vec3 off = d - middle;
+  float lift = dot(off, upHere);
+  along = dot(off, way) / .00465;
+  return (dot(off, off) - lift * lift + lift * lift / (flatten * flatten)) / 2.16e-5;
+}
 void main() {
   vec3 d = rayOf(vUv);
   float b = dot(hCam, d), s0, s1;
@@ -619,22 +672,29 @@ void main() {
     #endif
     fade = mix(1., smoothstep(hNear.z, hNear.w, length(m - hNear.xy)), step(.5, hNear.w));
     // seen at a grazing angle the world's own water, like any water, is mostly the sky's mirror
-    graze = .78 * (1. - smoothstep(.1, .3, muv));
+    graze = .78 * (1. - smoothstep(.1, .3, muv)) * (1. - shore);
   } else {
     // the disc of the sun (or at night the moon): flattened where it stands on the horizon, darker toward its limb. It
     // is far brighter than anything a picture can hold: what the lens makes of it is the lens's business (below).
-    vec3 upHere = hCam / length(hCam), off = d - hSunDir;
-    float lift = dot(off, upHere), r2 = (dot(off, off) - lift * lift + lift * lift / (hSunDisc.a * hSunDisc.a)) / 2.16e-5;
+    vec3 upHere = hCam / length(hCam);
+    float along, r2 = discAt(d, hSunDir, hSunDisc.a, upHere, hPhase.xyz, along);
     float disc = (1. - smoothstep(.88, 1.06, r2)) * (1. - .35 * min(r2, 1.));
+    // The Moon wherever it is in the sky, by day or night, with the part of it the Sun lights: the edge of that part
+    // is half an ellipse across the disc, as wide as the cosine of the phase (and the rest of it is not quite black).
+    float m2 = discAt(d, hMoonDir, hMoonDisc.a, upHere, hPhase.xyz, along);
+    float moon = (1. - smoothstep(.9, 1.05, m2)) * (1. - .22 * min(m2, 1.));
+    moon *= mix(.008, 1., smoothstep(-.07, .07, along + hPhase.w * sqrt(max(0., 1. - max(0., m2 - along * along)))));
     #ifdef THERMAL
-      color = vec3(hSunDisc.r * disc);
+      color = vec3(hSunDisc.r * disc + hMoonDisc.r * moon);
     #else
       vec3 through = sunThrough(hAlt, dot(hCam, hSunDir) / (RE + hAlt));
       color = hSunDisc.rgb * through / max(lum(through), 1e-4) * disc;
+      if (moon > 0.) { vec3 past = sunThrough(hAlt, dot(hCam, hMoonDir) / (RE + hAlt)); color += hMoonDisc.rgb * past / max(lum(past), 1e-4) * moon; }
       #ifdef STARS
-        vec3 cell = floor(d * 380.);
-        float star = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-        color += vec3(.9, .95, 1.) * hDay * smoothstep(.9965, 1., star) * (.4 + 2.5 * fract(star * 91.7));
+        // the Milky Way: the galaxy's own light where the catalogue's outlines put it, when the sky is dark enough
+        vec3 gq = hGal * d;
+        float gb = asin(clamp(gq.z, -1., 1.)) / ${f(0.41887902)};
+        if (abs(gb) < 1.) { float glow = texture2D(hMilkyMap, vec2(atan(gq.y, gq.x) / 6.2831853 + 1., gb * .5 + .5)).r; color += hMilky * glow * (.35 + .65 * glow) * (1. - smoothstep(.8, 1., abs(gb))); }
       #endif
     #endif
   }
@@ -646,6 +706,10 @@ void main() {
     color = mix(color, color * (1. - scene.a) + own, mix(1. - fade, 1., thing) * (ground ? 1. : thing));
   #endif
   color = color * (1. - air.a) + air.rgb;
+  #ifndef THERMAL
+    // (a camera opened up for the night has little colour left in what it sees)
+    color = mix(color, vec3(lum(color)), .6 * hDay);
+  #endif
   gl_FragColor = vec4(color * hExpo, 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -671,11 +735,25 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   for (const key of ['hTan', 'hCentre', 'hSunMap', 'hStrike', 'hSeaAt', 'hAirCell', 'hWind']) u[key] = {value: new THREE.Vector2()};
   for (const key of ['hC0', 'hMie', 'hPix', 'hAlt', 'hTop', 'hFlash', 'hNight', 'hRough', 'hExpo', 'hDay']) u[key] = {value: 0};
   u.hFarBox = {value: new THREE.Vector4()}; u.hNear = {value: new THREE.Vector4()}; u.hVeil = {value: new THREE.Vector4()};
+  u.hMoonDisc = {value: new THREE.Vector4(0, 0, 0, 1)}; u.hPhase = {value: new THREE.Vector4(1, 0, 0, 1)}; u.hMoonDir = {value: new THREE.Vector3(0, -1, 0)};
+  u.hMilky = {value: new THREE.Vector3()}; u.hGal = {value: new THREE.Matrix3()}; u.hSky = {value: new THREE.Matrix3()}; u.hStar = {value: new THREE.Vector3()};
+  // the Milky Way's picture, and the stars and planets as points (the planets are the last five, placed for the hour)
+  const galaxy = milkyWay(), milkyMap = new THREE.DataTexture(Uint8Array.from(galaxy.cells, v => v * 17), galaxy.width, galaxy.height, THREE.RedFormat);
+  milkyMap.magFilter = milkyMap.minFilter = THREE.LinearFilter; milkyMap.wrapS = THREE.RepeatWrapping; milkyMap.wrapT = THREE.ClampToEdgeWrapping; milkyMap.needsUpdate = true;
+  u.hMilkyMap = {value: milkyMap};
+  const sky = starCatalogue(), WANDERERS = 5, starAt = new Float32Array(3 * (sky.count + WANDERERS)), starTone = new Float32Array(4 * (sky.count + WANDERERS));
+  starAt.set(sky.unit);
+  for (let i = 0; i < sky.count; i++) starTone.set([...tintOf(sky.bv[i]), sky.mag[i]], 4 * i);
+  const starShape = new THREE.BufferGeometry();
+  starShape.setAttribute('position', new THREE.BufferAttribute(starAt, 3)); starShape.setAttribute('tone', new THREE.BufferAttribute(starTone, 4));
+  let wanderKey = null;
   u.hFar = {value: farMap}; u.hLand = {value: null}; u.hNoise = {value: noise};
   u.hAir = {value: air.textures[0]}; u.hAir2 = {value: air.textures[1]}; u.hScene = {value: scene.texture}; u.hMask = {value: things.texture};
   const plane = new THREE.PlaneGeometry(2, 2), flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const airMesh = new THREE.Mesh(plane), glassMesh = new THREE.Mesh(plane), airScene = new THREE.Scene(), glassScene = new THREE.Scene();
   airMesh.frustumCulled = glassMesh.frustumCulled = false; airScene.add(airMesh); glassScene.add(glassMesh);
+  const starPoints = new THREE.Points(starShape, new THREE.ShaderMaterial({uniforms: u, vertexShader: starVertex, fragmentShader: starFragment, depthTest: false, depthWrite: false, transparent: true, blending: THREE.AdditiveBlending, toneMapped: true}));
+  starPoints.frustumCulled = false; starPoints.renderOrder = 1; starPoints.visible = false; glassScene.add(starPoints);
   const made = new Map();
   // the lens's own frames and passes
   const frameOf = () => new THREE.WebGLRenderTarget(8, 8, {type: THREE.HalfFloatType, depthBuffer: false, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter});
@@ -722,14 +800,18 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     u.hCentre.value.set(centre.x, centre.z);
     // the sun where the aircraft is, as a direction of space
     // Well after dusk, with the sun's last light gone, the lamp of the picture is the moon if it is up.
-    const s = wx.sun, moon = !thermal && s.y < -.24 ? moonLocal(free.lat, free.lon, Date.parse(world.epoch) + t * 1000) : null, moonlit = !!moon && moon.y > -.04;
-    const lamp = moonlit ? moon : s, sunDir = new THREE.Vector3().addScaledVector(g.east, lamp.x).addScaledVector(g.up, lamp.y).addScaledVector(g.north, -lamp.z).normalize();
+    const ms = Date.parse(world.epoch) + t * 1000, s = wx.sun, moon = moonLocal(free.lat, free.lon, ms), moonlit = !thermal && s.y < -.24 && moon.y > -.04;
+    const spaceOf = v => new THREE.Vector3().addScaledVector(g.east, v.x).addScaledVector(g.up, v.y).addScaledVector(g.north, -v.z).normalize();
+    const lamp = moonlit ? moon : s, sunDir = spaceOf(lamp), moonDir = spaceOf(moon), sunTrue = spaceOf(s);
+    // the Moon's own disc, wherever it is: where it stands, and which way across the sky the Sun that lights it lies
+    u.hMoonDir.value.copy(moonDir);
+    { const way = sunTrue.clone().addScaledVector(moonDir, -sunTrue.dot(moonDir)).normalize(); u.hPhase.value.set(way.x, way.y, way.z, Math.cos(moon.phase)); }
     u.hSunDir.value.copy(sunDir);
     const flatSun = Math.hypot(lamp.x, lamp.z) || 1;
     u.hSunMap.value.set(lamp.x / flatSun, lamp.z / flatSun);
     const day = smooth(-.1, .12, s.y), dusk = smooth(-.3, -.08, s.y);
     // (a camera balanced for daylight: the high sun's light, after the air, is white; the moon's is the sun's, far fainter)
-    u.hSunL.value.set(3.5, 3.8, 4.55).multiplyScalar(moonlit ? .0032 * (.15 + .85 * moon.lit) : 1);
+    u.hSunL.value.set(3.5, 3.8, 4.55).multiplyScalar(moonlit ? .0032 * (.04 + .96 * moon.lit ** 1.5) : 1);
     // more haze low down under thick weather and a slack humid sea; a little always
     u.hMie.value = 1.1e-5 * (1 + 1.6 * (wx.fog ?? 0));
     // light scattered more than once, and at night the little there is from the stars and the airglow
@@ -745,7 +827,13 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     // the disc: what the air leaves of it is the shader's to work out; where it stands on the horizon it is flattened by a fifth
     const rise = Math.asin(Math.max(-1, Math.min(1, lamp.y))) / RAD + horizonDip(free.alt);
     u.hSunDisc.value.set(1, .97, .92, 1 - .2 * (1 - smooth(0, 4, rise))).multiplyScalar(1);
-    { const power = thermal ? (s.y > -.09 ? 900 : 0) : moonlit ? 26 * (.15 + .85 * moon.lit) : s.y > -.09 ? 1500 : 0, d4 = u.hSunDisc.value; d4.x *= power; d4.y *= power; d4.z *= power; }
+    { const power = moonlit || s.y <= -.09 ? 0 : thermal ? 900 : 1500, d4 = u.hSunDisc.value; d4.x *= power; d4.y *= power; d4.z *= power; }
+    // (the Moon by day is a pale thing no brighter than the sky round it; to a camera opened up for the night it is far
+    // beyond what the picture holds; to a thermal camera a warm disc)
+    const moonRise = Math.asin(Math.max(-1, Math.min(1, moon.y))) / RAD + horizonDip(free.alt), moonFill = .222 / ((2 * Math.atan(g.tanX) / RAD) * (2 * Math.atan(g.tanY) / RAD));
+    // (a camera sets its exposure by the whole frame: the more of it the Moon fills, the less the Moon is burnt out)
+    const moonPower = moonRise < -.6 ? 0 : thermal ? .9 : Math.min(.15 + 25.85 * (1 - dusk), Math.max(.025, .09 / moonFill / (1 + 43 * (1 - dusk))));
+    u.hMoonDisc.value.set(moonPower, .98 * moonPower, .93 * moonPower, 1 - .2 * (1 - smooth(0, 4, moonRise)));
     u.hDay.value = thermal ? day : 1 - dusk;               // (to the thermal glass how warm the land is; to the stars how dark the sky)
     const blows = Math.max(1, wx.wind?.speed ?? 6.5);
     u.hRough.value = .003 + .00512 * blows;
@@ -761,7 +849,8 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     // the frame, its glitter on the sea below it, a discharge at night.
     const off = Math.acos(Math.max(-1, Math.min(1, sunDir.dot(g.fwd)))) / RAD, corner = Math.atan(Math.hypot(g.tanX, g.tanY)) / RAD, up = rise > -.6;
     const turn = Math.abs(((Math.atan2(lamp.x, -lamp.z) / RAD - free.yaw + 540) % 360) - 180);
-    const bright = (up && off < corner + 10) || (up && !thermal && free.pitch < 4 && turn < Math.atan(g.tanX) / RAD + 30 && lamp.y > .01) || !!lightning;
+    const moonOff = Math.acos(Math.max(-1, Math.min(1, moonDir.dot(g.fwd)))) / RAD;
+    const bright = (moonPower * u.hExpo.value > 1.2 && moonOff < corner + 8) || (up && off < corner + 10) || (up && !thermal && free.pitch < 4 && turn < Math.atan(g.tanX) / RAD + 30 && lamp.y > .01) || !!lightning;
     u.hFlash.value = lightning ? wx.flash : 0;
     if (lightning) { const p = toLocal(frame, wx.strike); u.hStrike.value.set(p.x, p.z); }
     // what stands highest anywhere the picture can see
@@ -771,8 +860,26 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     u.hNear.value.set(anchor.x, anchor.z, ground ? ground.from : 0, ground ? ground.to : 0);
     const needs = {pattern: near?.needs?.pattern ?? 1, mask: !!near && !(near.needs.clear), clouds, towers: clouds && (convects || BASE + 770 + .585 * farTop * TOPM > BASE + DECK - 200), rain: clouds && farMost > .62, thermal, lit: !thermal && (s.y > -.3 || moonlit), flash: !!lightning};
     airMesh.material = material('air', needs, n => airShader(layers, tile.mean, n));
-    glassMesh.material = material('glass', {thermal, world: true, stars: !thermal && s.y < .02}, glassShader);
-    return {gaze: g, needs, bright, moonlit};
+    // The night sky: the turn from the catalogue's frame to space for this place and instant, the faintest star the
+    // sky's own brightness leaves to the camera, and the planets where they are this ten minutes.
+    const faint = thermal ? -9 : faintest(Math.asin(Math.max(-1, Math.min(1, s.y))) / RAD, moon, wx.fog ?? 0, free.alt);
+    starPoints.visible = faint > -4.5;
+    if (starPoints.visible) {
+      const T = skyTurn(free.lat, free.lon, ms), E = g.east.toArray(), U = g.up.toArray(), N = g.north.toArray();
+      const M = [0, 1, 2].flatMap(r => [0, 1, 2].map(c => E[r] * T[c] + U[r] * T[3 + c] - N[r] * T[6 + c]));
+      u.hSky.value.set(...M);
+      u.hGal.value.set(...[0, 1, 2].flatMap(r => [0, 1, 2].map(c => GALACTIC[3 * r] * M[3 * c] + GALACTIC[3 * r + 1] * M[3 * c + 1] + GALACTIC[3 * r + 2] * M[3 * c + 2])));
+      u.hStar.value.set(faint, 3.2, .09);
+      u.hMilky.value.set(.75, .83, 1).multiplyScalar(.13 * smooth(4.7, 5.8, faint) / u.hExpo.value);
+      const key = Math.floor(ms / 600000);
+      if (key !== wanderKey) {
+        wanderKey = key;
+        planets(key * 600000).forEach((p, i) => { starAt.set(p.unit, 3 * (sky.count + i)); starTone.set([...p.tint, p.mag], 4 * (sky.count + i)); });
+        starShape.attributes.position.needsUpdate = starShape.attributes.tone.needsUpdate = true;
+      }
+    }
+    glassMesh.material = material('glass', {thermal, world: true, stars: faint > 4.7}, glassShader);
+    return {gaze: g, needs, bright, moonlit, faint};
   }
   // Draw the air for a picture of this many samples, then (after the caller has drawn the world into scene() and
   // the things in it into things()) the glass onto the renderer's own canvas.
@@ -788,6 +895,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   // frame. The picture is drawn into a frame that can hold it, what is too bright is taken from it and spread at
   // three breadths, and the sum is what the sensor reads. Skipped when nothing that bright can be in the frame.
   function drawGlass(rw, rh, bright) {
+    u.hStar.value.y = 3.2 * Math.max(1, rh / 800);
     if (!bright) { renderer.setRenderTarget(null); renderer.render(glassScene, flat); return; }
     fit(hdr, rw, rh);
     renderer.setRenderTarget(hdr); renderer.render(glassScene, flat);
@@ -809,7 +917,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   }
   function dispose() {
     for (const m of made.values()) m.dispose();
-    farMap.dispose(); landMap?.dispose(); noise.dispose(); air.dispose(); scene.dispose(); things.dispose(); plane.dispose(); white.dispose();
+    farMap.dispose(); landMap?.dispose(); noise.dispose(); milkyMap.dispose(); starShape.dispose(); starPoints.material.dispose(); air.dispose(); scene.dispose(); things.dispose(); plane.dispose(); white.dispose();
     hdr.dispose(); for (const pair of spread) for (const f of pair) f.dispose(); for (const m of [excess, shrink, blur, sum]) m.dispose();
   }
   return {prepare, drawAir, drawGlass, scene: (rw, rh) => fit(scene, rw, rh), things: (rw, rh) => fit(things, rw, rh), white, uniforms: u, dispose};

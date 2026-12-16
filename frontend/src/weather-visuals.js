@@ -6,6 +6,7 @@
 // function of latitude, longitude and watch time alone.
 import {cloudFraction, density} from './weather-field.js';
 import {roll, sunLocal, km} from './geo.js';
+import {moonPlace} from './star-catalogue.js';
 
 const unit = v => Math.max(0, Math.min(1, v));
 const smooth = (a, b, x) => {
@@ -118,19 +119,9 @@ export function conditions(world, {lat, lon}, t, cover, fixed = false) {
   return {seed, sun, wind, cover, local, daylight, rain, convection, fog, ...lightning(seed, {lat, lon}, t, deep)};
 }
 
-// The moon in a place's sky at an instant, the way sunLocal() gives the sun (x east, y up, z south), with the share
-// of its disc that is lit. Low-precision theory: good to about a degree, which is what a picture of it needs.
-export function moonLocal(lat, lon, epochMillis) {
-  const RAD = Math.PI / 180, days = epochMillis / 86400000 - 10957.5;
-  const longitude = (218.316 + 13.176396 * days + 6.289 * Math.sin((134.963 + 13.064993 * days) * RAD)) * RAD, latitude = 5.128 * Math.sin((93.272 + 13.22935 * days) * RAD) * RAD;
-  const tilt = (23.439 - 4e-7 * days) * RAD;
-  const x = Math.cos(latitude) * Math.cos(longitude), y = Math.cos(tilt) * Math.cos(latitude) * Math.sin(longitude) - Math.sin(tilt) * Math.sin(latitude);
-  const declination = Math.asin(Math.sin(tilt) * Math.cos(latitude) * Math.sin(longitude) + Math.cos(tilt) * Math.sin(latitude)), ascension = Math.atan2(y, x);
-  const hour = ((280.46061837 + 360.98564736629 * days) % 360 + lon) * RAD - ascension, la = lat * RAD;
-  const anomaly = (357.528 + .9856003 * days) * RAD, sun = ((280.46 + .9856474 * days) % 360 + 1.915 * Math.sin(anomaly) + .02 * Math.sin(2 * anomaly)) * RAD;
-  return {x: -Math.cos(declination) * Math.sin(hour), y: Math.sin(la) * Math.sin(declination) + Math.cos(la) * Math.cos(declination) * Math.cos(hour),
-    z: -(Math.cos(la) * Math.sin(declination) - Math.sin(la) * Math.cos(declination) * Math.cos(hour)), lit: (1 - Math.cos(longitude - sun) * Math.cos(latitude)) / 2};
-}
+// The Moon in a place's sky at an instant, the way sunLocal() gives the sun (x east, y up, z south), as seen from the
+// place, with the share of its disc that is lit and its phase angle (see star-catalogue.js).
+export const moonLocal = (lat, lon, epochMillis) => moonPlace(lat, lon, epochMillis);
 
 // Fictional mixed tide, in metres about mean level. The lunar and solar semidiurnal constituents beat
 // against each other and the diurnal term makes the two highs unequal.

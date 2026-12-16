@@ -30,7 +30,7 @@ import {truthAt, trafficNear} from './tracks.js';
 import {createWorldGround} from './world-ground.js';
 import {conditions, tideAt} from './weather-visuals.js';
 import {createAtmosphere} from './sensor-atmosphere.js';
-import {createHorizon, gazeOf, touching, drop, groundRange, REACH} from './sensor-horizon.js';
+import {createHorizon, gazeOf, touching, drop, groundRange, reachFrom, EARTH} from './sensor-horizon.js';
 
 const CLOUD_ALT = 1700, TILE = 512;                     // (the deck's height is sensor-atmosphere.js's ALT: the same number)
 // the cloud tile at three sizes, each turned: [metres across, cos and sin of its turn, share]
@@ -566,7 +566,8 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     const {aim, shown} = compose({...view, extent: 75000}, t);
     const g = gazeOf(frame, free, width / height), flat = touching(aim), eye = flat.point(g.eye), range = eye.distanceTo(sight3.set(aim.x, 0, aim.z));
     camera.clearViewOffset();
-    camera.fov = 2 * Math.atan(g.tanY) / RAD; camera.aspect = width / height; camera.near = Math.max(30, free.alt * .4); camera.far = 9e5;
+    camera.fov = 2 * Math.atan(g.tanY) / RAD; camera.aspect = width / height; // (from an apron the world is metres away and the horizon five kilometres; from cruise, kilometres and four hundred)
+    camera.near = Math.max(.6, free.alt * .25); camera.far = Math.min(9e5, 3e4 + 4 * Math.sqrt(2 * EARTH * Math.max(1, free.alt)));
     camera.position.copy(eye); camera.up.copy(flat.way(g.top)); camera.lookAt(eye.clone().add(flat.way(g.fwd)));
     camera.userData.pose = {plan: false, lean: 0}; camera.userData.at = aim;
     camera.updateMatrixWorld(); camera.updateProjectionMatrix();
@@ -578,7 +579,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     // The world's own sea and country are drawn where a pixel is fine enough to want them: round the point looked
     // at, out to where they give way to the Earth sensor-horizon.js draws. They shrink to nothing as the field widens
     // and as the look flattens toward the horizon, where the picture's ground runs farther than they are good for.
-    const pixel = range * free.fov * RAD / width, met = groundRange(free.alt, free.pitch) <= REACH;
+    const pixel = range * free.fov * RAD / width, met = groundRange(free.alt, free.pitch) <= reachFrom(free.alt) || free.alt < 1500;
     // (how far the picture's ground runs from the point looked at: half its width, and half its depth along a slanting look)
     const run = Math.max(pixel * width / 2, pixel * height / 2 / Math.max(.05, Math.sin(Math.max(0, -free.pitch) * RAD)));
     const share = met ? (1 - unit((pixel - 18) / 12)) * (1 - unit((run - 30000) / 14000)) : 0, to = Math.min(46000, run * 1.35 + 400) * share, own = to > 400;
