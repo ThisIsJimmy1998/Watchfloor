@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased: real climb rates, and a search that takes the time it takes
+
+Edition `sentry-8`: a watch stored under `sentry-7` is refused and a new one given.
+
+### Changed
+- **Climb and descent.** Each type climbs on its own law (rate proportional to the height still to gain, plus a floor;
+  `sentry.py` `CLIMB`, `climb.js`): a Reaper reaches 7.6 km in 30 minutes, the Triton 15.2 km in 35, the Global Hawk
+  18.3 km in 45, the RQ-170 15.2 km in 20 and the RQ-180 18.3 km in 25, where every aircraft used to reach cruise in
+  ten. It comes home on a steady descent of 20 to 30 minutes that lands it as it reaches its base, faster and over the
+  field if it is recalled close in. An aircraft re-tasked on its way home climbs again from the height it has.
+- **Looks predicted from the real height.** The tasking page's look, sharpness, elevation, cloud and search lines, and
+  the scripted analyst's choices, are from the height the aircraft will have on arrival; the page says when it will
+  still be climbing.
+- **The Lynx's sweep** is the band its strip map images on either side of the aircraft (60 degrees of depression to
+  30 km of slant range: 49 km from cruise, narrower lower down), from 60 km; its console field and steering are 25 km,
+  from 30. Every radar sweeping about the aircraft is held to its horizon.
+- **No set delays in a search.** The three-minute look about the datum is now one orbit of the station (a stand-off
+  radar: its first scan); the five-minute look with the turret a pass abeam, half an orbit round the candidate; the
+  four-minute radar examination the time its track needs to give course and speed to its company rule (half a minute
+  for an imaging radar; two and a half to five and a half minutes for the maritime radar, by range); and the sweep is
+  looked at every minute, not every two.
+- **The drawn path** meets the rules' climb and leaves its descent with no step in height or pitch (the rules'
+  aircraft has the pitch of its climb or descent; the turret's sight lets the field's frame go over a minute).
+
 ## Unreleased: an aircraft that searches for its subject
 
 An aircraft sent to the estimate of a subject under way that does not find it there searches for it, as a crew would,
