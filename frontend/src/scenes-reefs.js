@@ -14,6 +14,7 @@
 // monsoon; supply ships and dredgers lie in its lee. Scarborough Shoal's rim carries stranded hulks. Fill: the reef's
 // outline beyond the island, every patch reef, which ships lie at anchor and where, and the wrecks' places and kinds.
 import * as THREE from 'three';
+import {CURVE, CURVE_GLSL, CURVE_EYE} from './earth-curve.js';
 import {kitMesh, tone, look} from './target-core.js';
 import {random} from './target-ground.js';
 import {draft, hash, P} from './target-works.js';
@@ -25,7 +26,7 @@ const rgb = (color, sar = .85, ir = .58) => tone(color, sar, ir);
 
 // ---- A sheet of shoal colour on the sea: each vertex carries its optical colour and opacity, its radar return and its
 // infrared brightness; the sensor in use picks which (target-core.js `look.sensor`: 0 optical, 1 radar, 2 infrared).
-const vertex = `attribute vec4 tint; attribute vec2 tones; varying vec4 vTint; varying vec2 vTones; void main(){ vTint = tint; vTones = tones; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`;
+const vertex = `${CURVE_GLSL}attribute vec4 tint; attribute vec2 tones; varying vec4 vTint; varying vec2 vTones; void main(){ vTint = tint; vTones = tones; gl_Position = projectionMatrix * ${CURVE_EYE}; }`;
 const fragment = `uniform float wfSensor; varying vec4 vTint; varying vec2 vTones;
 void main(){ if (wfSensor < .5) gl_FragColor = vTint; else if (wfSensor < 1.5) gl_FragColor = vec4(vec3(pow(vTones.x, 1.6)), vTint.a * .9); else gl_FragColor = vec4(vec3(.08 + .8 * vTones.y), vTint.a * .6); }`;
 function sheet(name) {
@@ -46,7 +47,7 @@ function sheet(name) {
     mesh() {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3)); g.setAttribute('tint', new THREE.Float32BufferAttribute(tint, 4)); g.setAttribute('tones', new THREE.Float32BufferAttribute(tones, 2)); g.computeBoundingSphere();
-      const m = new THREE.Mesh(g, new THREE.ShaderMaterial({uniforms: {wfSensor: look.sensor}, vertexShader: vertex, fragmentShader: fragment, transparent: true, depthWrite: false, side: THREE.DoubleSide}));
+      const m = new THREE.Mesh(g, new THREE.ShaderMaterial({uniforms: {wfSensor: look.sensor, wfCurve: {value: CURVE}}, vertexShader: vertex, fragmentShader: fragment, transparent: true, depthWrite: false, side: THREE.DoubleSide}));
       m.name = name; m.renderOrder = 2; m.frustumCulled = false;
       // (water is not a thing standing in the world: a pass that draws everything with one material draws none of it)
       m.onBeforeRender = (renderer, scene, camera, geometry, material) => { if (material !== m.material) geometry.setDrawRange(0, 0); };
