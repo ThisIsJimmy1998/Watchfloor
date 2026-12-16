@@ -19,6 +19,7 @@
 //   cover         optional: one share of sky covered for the whole picture, in place of the theatre's weather (tests, tools)
 //   part          optional: draw only a region of that picture, {u0, v0, u1, v1, width, height} (see windowOf)
 //   detector      optional: metres across the frame the sensor is collecting, when the picture shows more or less than it (dazzleRadius)
+import {createCities} from './city-build.js';
 import {setCurve, followCurve} from './earth-curve.js';
 import * as THREE from 'three';
 import {buildTargetScene, placeOf} from './target-scenes.js';
@@ -316,6 +317,8 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
   scene.add(atmosphere.mesh);
   // an aircraft's free look: the Earth to the horizon, the sky and the cloud from the side (sensor-horizon.js)
   const horizon = createHorizon(renderer, tile, CLOUD_LAYERS, atmosphere);
+  // the region's cities as buildings, near the camera of a free look (city-build.js)
+  const cities = createCities(); cities.group.visible = false; scene.add(cities.group);
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const ground = createWorldGround();
   // drawn after everything that stands on them, so that what is hidden under a hull or a quay is never shaded
@@ -524,6 +527,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
   }
   // Stand the camera and everything that follows the camera. Returns what the grade and the hidden rating need.
   function aimAt(view, t, crop) {
+    cities.group.visible = false;             // (a plan picture is of its own site: the cities stand up only for a free look)
     const {aim, shown} = compose(view, t);
     setMode(view.mode === 'ISAR' ? 'SAR' : view.mode);
     // the water works out its own glint: tell it where the collector really is, which the plan camera does not show
@@ -632,6 +636,9 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     const claims = [];
     for (const e of shown) { const land = mainlandOf(e.ground); if (land && claims.length < 4) claims.push([e.x + land.box[0], e.z + land.box[1], e.x + land.box[2], e.z + land.box[3]]); }
     const prepared = horizon.prepare({world, frame, view, t, size: {width, height}, near, wx, anchor: aim, centre, ground: own ? {from: .55 * to, to} : null, claims});
+    // (the cities stand up near the camera: not for radar's free look, which has none, and lit as the painted lamps are)
+    { const yaw = free.yaw * RAD;
+      cities.update({frame, eye: {x: under.x, z: under.z, alt: free.alt}, aim, fwd: {x: Math.sin(yaw), z: -Math.cos(yaw)}, half: free.fov * RAD * Math.max(1, width / height) / 2, night: view.mode === 'EO' ? horizon.uniforms.hLights.value : 0, claims}); }
     returns(view, [], 1);
     renderer.toneMappingExposure = thermal ? .8 : 1.08;
     renderer.setPixelRatio(1); renderer.setSize(rw, rh, false);
@@ -753,6 +760,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
   }
 
   function dispose() {
+    cities.dispose();
     for (const t of built.values()) t.scn.dispose();
     for (const entry of fleet.values()) scrap(entry);
     blips.geometry.dispose(); blips.material.dispose();

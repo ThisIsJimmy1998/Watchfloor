@@ -27,9 +27,10 @@ import {maskSource, ALT} from './sensor-atmosphere.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {worldDensity} from './wide-weather.js';
 import {densityFor, topOf, rainOf, moonLocal} from './weather-visuals.js';
+import {LATTICE_GLSL} from './city-build.js';
 import {landRings, lakeRings, countryAt} from './region.js';
 import {CURVE} from './earth-curve.js';
-import {regionTexture, nearbyWorks, townNear, reliefInSight, REGION_HALF} from './region-maps.js';
+import {regionTexture, nearbyWorks, nearbyWays, townNear, reliefInSight, REGION_HALF} from './region-maps.js';
 import {stars as starCatalogue, planets, skyTurn, milkyWay, GALACTIC, faintest, tintOf} from './star-catalogue.js';
 
 export const EARTH = 6371008.8;
@@ -195,6 +196,7 @@ bool shell(float b, float h, out float t0, out float t1) {
   return true;
 }
 float altAt(float b, float t) { float e = hC0 + t * (2. * b + t); return e / (2. * RE) * (1. - e / (4. * RE * RE)); }
+${LATTICE_GLSL}
 // The country's own pattern. The cloud tile laid over land repeats every few kilometres, and to the horizon its
 // repeats are a quilt of squares; this has no tile in it, so no patch of country is another patch. Six sizes from
 // SIZE down, each turned from the last so that no line of the pattern runs with the map's, and each let go where a
@@ -849,6 +851,7 @@ uniform vec2 hSunMap, hSeaAt, hAirCell, hWind;
 uniform vec4 hLandLight;
 uniform float hRough, hExpo, hDay, hClock, hRainFall, hCountry, hSheet, hLights;
 uniform vec3 hCores[12];           // the high-rise cores nearest the look: place on the map, radius
+uniform vec4 hWays[24];              // trunk roads and bridges nearest the aim: a straight piece each (a bridge's x0 is offset by 1e7)
 uniform vec4 hFieldA[4], hFieldB[4];   // airfields: place and the runway's way on the map; its half-length and how many strips
 uniform sampler2D hMark;           // where the world's own sheet of country is land, when the camera is low
 uniform vec4 hMoonDisc, hPhase;    // the Moon's disc: its radiance and flattening; the way from it to the Sun across the sky, and the cosine of its phase
@@ -1025,7 +1028,7 @@ void main() {
           vec2 rg = vec2(hPatch(ra + vec2(12., 0.), 5200., 0., 2) - rv, hPatch(ra + vec2(0., 12.), 5200., 0., 2) - rv) / 12.;
           road = min(road, abs(rv - .47) / max(length(rg), 1e-6));
         }
-        crop = mix(crop, vec3(.3, .28, .24), (1. - smoothstep(3.5, 5. + px, road)) * .85 * (1. - smoothstep(5., 22., pxm)));
+        crop = mix(crop, vec3(.3, .28, .24), (1. - smoothstep(2.2, 3.2 + .7 * px, road)) * .7 * (1. - smoothstep(4., 16., pxm)));
         veg = mix(veg, crop, nearby);
       }
       vec3 emit = vec3(0.);
@@ -1045,7 +1048,11 @@ void main() {
         float core = 0.;
         for (int i = 0; i < 12; i++) if (hCores[i].z > 0.) core = max(core, 1. - smoothstep(.35, 1., length(m - hCores[i].xy) / hCores[i].z));
         vec2 dq = floor(m / 2600. + .5), dm = (fract(m / 2600. + .5) - .5) * 2600.;
-        float ang = fract(sin(dot(dq, vec2(41.3, 289.1))) * 43758.5453) * 1.5708, ca = cos(ang), sa = sin(ang), size = mix(140., 80., core);
+        // (the lattice city-build.js stands its buildings on: a district's angle and its block size, in arithmetic that is
+        // the same here as there)
+        float coreD = 0.;
+        for (int i = 0; i < 12; i++) if (hCores[i].z > 0.) coreD = max(coreD, 1. - smoothstep(.35, 1., length(dq * 2600. - hCores[i].xy) / hCores[i].z));
+        float ang = hLat(dq) * 1.5708, ca = cos(ang), sa = sin(ang), size = coreD > .2 ? 80. : 140.;
         vec2 g = vec2(ca * m.x - sa * m.y, sa * m.x + ca * m.y), cellId = floor(g / size), gf = fract(g / size);
         float street = min(min(gf.x, 1. - gf.x), min(gf.y, 1. - gf.y)) * size, artery = min(min(abs(dm.x), abs(dm.y)), 1300. - max(abs(dm.x), abs(dm.y)));
         float hs = fract(sin(dot(cellId + 7. * dq, vec2(127.1, 311.7))) * 43758.5453), h2 = fract(hs * 37.7);
@@ -1062,13 +1069,13 @@ void main() {
         // (from far off: the grey of roofs and streets run together, mottled district by district as a real city is,
         // lighter where sheds and concrete are, darker where the blocks are old and close)
         float mottle = textureLod(hNoise, m / 23000. + .15, max(3.6, lod - 5.5)).r, fleck = textureLod(hNoise, m.yx / 9000. + .7, max(2.5, lod - 4.1)).r;
-        vec3 far = mix(vec3(.105, .108, .112), vec3(.23, .225, .215), clamp(.5 + 1.5 * (mottle - .5) + .9 * (fleck - .5), 0., 1.)) * (1. - .15 * core);
+        vec3 far = mix(vec3(.1, .106, .112), vec3(.205, .212, .215), clamp(.5 + 1.5 * (mottle - .5) + .9 * (fleck - .5), 0., 1.)) * (1. - .15 * core);
         fabric = mix(far, fabric, 1. - smoothstep(22., 85., pxg));
         // (no city is all roofs: wooded hills, parks and unbuilt ground stand in it, more of them toward its edge, and
         // one district is not the colour of the next)
-        float leafy = smoothstep(.56, .74, textureLod(hNoise, m / 37000. + .4, max(4.6, lod - 6.2)).r + .32 * (1. - smoothstep(.5, .95, reg.g)) - .25 * core);
+        float leafy = smoothstep(.56, .74, .47 + .6 * (hLatNoise(m / 6500. + 40.) - .5) + .32 * (1. - smoothstep(.5, .95, reg.g)) - .25 * core);
         float ward = smoothstep(.3, .7, textureLod(hNoise, m.yx / 61000. + .63, max(5., lod - 6.9)).r);
-        fabric *= mix(vec3(.82, .8, .78), vec3(1.12, 1.08, 1.02), ward);
+        fabric *= mix(vec3(.8, .8, .8), vec3(1.08, 1.08, 1.07), ward);
         urb *= 1. - .88 * leafy;
         veg = mix(veg, fabric, urb);
         lie = mix(lie, 1., urb);
@@ -1076,7 +1083,8 @@ void main() {
           float lamp = (1. - smoothstep(2., 6. + px, street)) * (.35 + .65 * hs) + .9 * (1. - smoothstep(6., 14. + px, artery)) + 1.1 * tall * step(.5, fract(hs * 91.));
           // (brighter toward a city's middle, district by district, and never an even sheet)
           float dense = mix(.22, 1., smoothstep(.45, .95, reg.g)) * (.45 + 1.1 * ward) * (.55 + .9 * textureLod(hNoise, m / 47000. + .2, max(4.4, lod - 6.5)).r);
-          float glow = mix((.3 + .3 * core) * clamp(.35 + 2.2 * (mottle - .42) + 1.3 * (fleck - .5), .08, 2.), lamp * (1. - .9 * step(h2, .09)), 1. - smoothstep(18., 70., pxg)) * dense;
+          // (far off a core is not a pale disc: its light is its districts', brighter and darker one by one)
+          float glow = mix((.3 + .22 * core * (.4 + 1.2 * hLat(dq))) * clamp(.35 + 2.2 * (mottle - .42) + 1.3 * (fleck - .5), .08, 2.), lamp * (1. - .9 * step(h2, .09)), 1. - smoothstep(18., 70., pxg)) * dense;
           emit = urb * hLights * glow * .0085 * mix(vec3(1., .56, .2), vec3(1., .88, .66), clamp(1.4 * core + .3 * h2, 0., 1.));
           lit = 1.;
         }
@@ -1103,6 +1111,20 @@ void main() {
       float edge = 1. - smoothstep(0., .09, abs(land.r + (n2 - .5) * .22 * smoothstep(.02, .3, land.g) - .5));
       country = mix(country, vec3(.30, .27, .21) * (sunl * m0 + skyl) * .31831, .6 * edge * (1. - smoothstep(60., 900., px)));
       sea += vec3(.55) * (sunl * m0 + skyl) * .31831 * .5 * edge * (1. - smoothstep(40., 700., px));
+      // ---- the trunk roads and the great bridges: a pale ribbon over the land, and a bridge's over the water too
+      // (its deck, and its shadow on the sea beside it), where a pixel is fine enough to hold one
+      float wayRoad = 0., wayBridge = 0.;
+      if (pxm < 90.) for (int i = 0; i < 24; i++) {
+        vec4 w = hWays[i];
+        if (w.z == w.x && w.w == w.y) continue;
+        bool bridge = w.x > 5e6; if (bridge) w.x -= 1e7;
+        vec2 ab = w.zw - w.xy, am = m - w.xy; float along = clamp(dot(am, ab) / dot(ab, ab), 0., 1.), off = length(am - along * ab);
+        float on = (1. - smoothstep(bridge ? 16. : 11., (bridge ? 17. : 12.) + pxm, off)) * (1. - smoothstep(25., 90., pxm));
+        if (bridge) wayBridge = max(wayBridge, on); else wayRoad = max(wayRoad, on);
+      }
+      vec3 wayTone = vec3(.36, .355, .34) * (sunl * m0 + skyl * hLandLight.rgb / max(hSkyE, 1e-6)) * .31831;
+      country = mix(country, wayTone, max(wayRoad, wayBridge) * .9);
+      sea = mix(sea, wayTone, wayBridge * .95);
       color = mix(sea, country, shore); onLand = shore; countryC = country;
     #endif
     // what the camera has lost of each colour on the way, beside what the air pass takes of all of them alike
@@ -1159,6 +1181,10 @@ void main() {
     vec4 scene = texture2D(hScene, vUv);
     vec4 mask = texture2D(hMask, vUv);
     float thing = mask.r;
+    #ifdef RELIEF
+      // (what stands behind high ground is hidden by it: a town beyond a ridge is not drawn over the ridge)
+      if (ground && thing > 0. && exp2(mask.g / max(thing, .02) * 20.) > s0 * 1.04 + 60.) { thing = 0.; scene = vec4(0.); mask = vec4(0.); }
+    #endif
     // (the world's frame holds what was drawn into it already weighted by how much of the pixel it covers)
     // In a free look the world's own sheet of country is drawn as the country beyond it is: the same fields, woods and
     // roads of the same place, in the same tones. The sheet still says where the land is (its coast is the world's)
@@ -1257,7 +1283,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   let wanderKey = null;
   u.hFar = {value: farMap}; u.hLand = {value: null}; u.hNoise = {value: noise};
   u.hRegion = {value: null}; u.hRegBox = {value: new THREE.Vector4(0, 0, 1, 1)}; u.hClaims = {value: Array.from({length: 4}, () => new THREE.Vector4(1, 1, -1, -1))}; u.hLandLight = {value: new THREE.Vector4(.42, .58, .88, 1)};
-  u.hCores = {value: Array.from({length: 12}, () => new THREE.Vector3())}; u.hFieldA = {value: Array.from({length: 4}, () => new THREE.Vector4())}; u.hFieldB = {value: Array.from({length: 4}, () => new THREE.Vector4())};
+  u.hCores = {value: Array.from({length: 12}, () => new THREE.Vector3())}; u.hFieldA = {value: Array.from({length: 4}, () => new THREE.Vector4())}; u.hWays = {value: Array.from({length: 24}, () => new THREE.Vector4())}; u.hFieldB = {value: Array.from({length: 4}, () => new THREE.Vector4())};
   let worksKey = '', regionNow = null;
   u.hAir = {value: air.textures[0]}; u.hAir2 = {value: air.textures[1]}; u.hScene = {value: scene.texture}; u.hMask = {value: things.texture}; u.hMark = {value: mark.texture};
   const plane = new THREE.PlaneGeometry(2, 2), flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -1315,6 +1341,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
         worksKey = key;
         const works = nearbyWorks(frame, anchor);
         u.hCores.value.forEach((v, i) => { const c = works.cores[i]; if (c) v.set(c[0], c[1], c[2]); else v.set(0, 0, 0); });
+        { const ways = nearbyWays(frame, anchor); u.hWays.value.forEach((v, i) => { const w = ways[i]; if (w) v.set(w[0] + (w[4] ? 1e7 : 0), w[1], w[2], w[3]); else v.set(0, 0, 0, 0); }); }
         u.hFieldA.value.forEach((v, i) => { const f = works.fields[i]; if (f) { v.set(f[0], f[1], f[2], f[3]); u.hFieldB.value[i].set(f[4], f[5], 0, 0); } else u.hFieldB.value[i].set(0, 0, 0, 0); });
       } }
     u.hCam.value.copy(g.eye); u.hRight.value.copy(g.right); u.hUp.value.copy(g.top); u.hFwd.value.copy(g.fwd);

@@ -5,7 +5,7 @@
 // sheet read the same one, so what a climbing aircraft leaves is what it later sees on the skyline.
 import * as THREE from 'three';
 import {toGeo} from './world-frame.js';
-import {heightAt, urbanAt, countryShares, places, CORES, AIRFIELDS, inRegion} from './region.js';
+import {heightAt, urbanAt, countryShares, places, CORES, AIRFIELDS, ROADS, BRIDGES, inRegion} from './region.js';
 import {toLocal} from './world-frame.js';
 
 export const REGION_CELLS = 512, REGION_TOP = 4200, REGION_HALF = 704000;   // (the half-breadth is the horizon view's far field's: 128 nodes of 11 km)
@@ -64,6 +64,16 @@ export function nearbyWorks(frame, at, cores = 12, fields = 4) {
   const c = by(CORES).slice(0, cores).map(q => [q.p.x, q.p.z, q.e[2] * 500]);
   const f = by(AIRFIELDS.map(a => [a[1], a[2], a[3], a[4], a[5]])).slice(0, fields).map(q => [q.p.x, q.p.z, Math.sin(q.e[2] * Math.PI / 180), -Math.cos(q.e[2] * Math.PI / 180), q.e[3] / 2, q.e[4]]);
   return {cores: c, fields: f};
+}
+// The trunk roads and the great bridges nearest a point of a frame, as straight pieces [x0, z0, x1, z1, bridge] in
+// the frame's metres: the `count` nearest within 150 km.
+export function nearbyWays(frame, at, count = 24) {
+  const out = [];
+  const add = (lines, bridge) => { for (const line of lines) { const p = line.map(([lat, lon]) => toLocal(frame, {lat, lon}));
+    for (let i = 0; i + 1 < p.length; i++) { const a = p[i], b = p[i + 1], dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz, u = L > 0 ? Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.z - a.z) * dz) / L)) : 0;
+      out.push({d: Math.hypot(a.x + u * dx - at.x, a.z + u * dz - at.z), way: [a.x, a.z, b.x, b.z, bridge]}); } } };
+  add(BRIDGES, 1); add(ROADS, 0);
+  return out.filter(w => w.d < 150000).sort((a, b) => a.d - b.d).slice(0, count).map(w => w.way);
 }
 // Is any town's footprint within `km` of a place (for a night picture to know there may be lights in it)?
 export function townNear(lat, lon, km) { return places().some(p => Math.abs(p.lat - lat) * 111.2 < km + p.a && Math.hypot((p.lat - lat) * 111.2, (p.lon - lon) * 111.2 * Math.cos(lat * Math.PI / 180)) < km + p.a); }
