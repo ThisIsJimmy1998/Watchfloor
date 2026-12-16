@@ -1066,6 +1066,133 @@ found before their LTIOV (54 before), half within 1.0 hour of issue (1.2) and
 Reaper's on 11. Eleven aircraft are lost in the 42 watches (14 before), one of
 them while flying a pattern.
 
+## Requirements in two parts
+
+Two requirements were about a place and about something that may have left it.
+At Yulin the question is whether the large ships have put to sea: the pier and
+the moorings are a place, and a column at sea is not. At the northern entrance
+to the Bashi Channel a merchant master has reported a line of buoys: the
+entrance is a place, and the line may be an anchored barrier, two craft laying
+mines, or a string of fish pens under tow that has long since gone on. Each was
+one scene at one site, so the ships steamed for ever within a kilometre of the
+harbour mouth and the tow never left the entrance. Each is now asked in two
+parts.
+
+**One requirement, two targets.** The requirement keeps its site: that is its
+fixed part, and it is collected as every fixed requirement is. Its moving part
+is a target of its own, named after it (PIR-3 and PIR-3b), and is located and
+tracked as COMBATANTS and SAG are: it has a hidden true track, an estimate with
+the radius it could be out by, fixes, and aircraft that fly to the estimate and
+search. A sensor is pointed at either target and an aircraft is sent to either.
+Everything asked, answered and scored is the one requirement: one question, one
+LTIOV, one report, one row of the outbrief.
+
+**What moves, and what does not.**
+
+| Requirement | Variant | The place | The moving part |
+| --- | --- | --- | --- |
+| SORTIE | the ships have sailed | pier and moorings empty | four large ships in column, out by the swept channel and south at 13 to 16 kt |
+| SORTIE | storm moorings | pier empty, four ships on the moorings | nothing: it does not exist |
+| SORTIE | fast craft | four ships still alongside | eight fast craft in column, the same way at 22 to 27 kt |
+| BARRIER | barrier | the entrance, with the barrier across it | the barrier and its two tenders, anchored: it does not move |
+| BARRIER | fish pens | the entrance, empty | ten pens under tow at 3 kt down the channel, tens of kilometres off within hours |
+| BARRIER | minelaying | the entrance, with the slicks of the runs made | two craft working runs of a mile across the entrance and back |
+
+A sortie lies in harbour until it leaves, within twenty minutes of the time the
+watch assumes, and its first leg runs straight out for 26 km inside the margins
+a track otherwise keeps from the coast and from other sites. Nothing is made to
+move that the worksheet says is anchored. The craft laying at the entrance move
+within the site and need no locating; the tow does.
+
+**How it is issued.** Whether the moving part exists at all is part of what is
+asked, so nothing said of it may depend on what is there.
+
+- SORTIE comes with a *reckoning*, not a report. No source holds a contact.
+  The watch says where a column would be if the ships sailed when the
+  indications began: from the harbour mouth at that time, on the course and at
+  the speed of a standard departure. It is given once and it is true whatever
+  is there. The estimate is dead reckoning from it, and where nothing has left
+  it is an estimate of empty sea. No later report comes: any report that placed
+  a contact would be false where nothing sailed, and its absence would say so.
+- BARRIER comes with a *sighting*: a place and a time, and no course or speed.
+  The first is the same in every variant, because the thing reported was at the
+  entrance then whatever it was. Later sightings come four to seven hours
+  apart, each where the thing then is.
+
+The exercise compiled for each variant of the same seed gives the analyst the
+same words, the same first report and the same target; `tests/test_parts.py`
+holds that for both requirements.
+
+**An honest search of empty sea.** An aircraft sent to the moving part does the
+honest thing: its crew looks about the datum, flies its pattern, and, where
+something is there, holds it and calls. Its words are the same whatever it
+holds: "a column of vessels" for SORTIE, where the number differs, and "two
+vessels in company" for BARRIER, where it does not. Where nothing has left, it
+finds nothing. A crew now says what it has covered as each circuit of its
+pattern is flown, and again when the search ends, so an empty sea is told while
+it can still be used. That is information the analyst earns, as an empty pier
+is. It is not imagery: an exposure of empty sea shows no part of the
+requirement, supports nothing, and should not be cited.
+
+**The worksheet** has its own lines for a requirement in two parts, and says in
+plain words which part each line is about. SORTIE asks two things of the
+harbour (hulls alongside; where the ships are) and three of what is to seaward
+(what is under way, its course, its speed). BARRIER asks one of the entrance
+(what lies across it) and four of the line (what was reported, what the objects
+are, its course, its speed). A line is answered from an exposure that shows its
+part. From an exposure of the other part its honest answer is "not determinable
+from this image", which earns full credit, and a guess earns none. The desk's
+compare list offers the exposures of both targets, each named by its part.
+
+**Grading.** An exposure belongs to one target and records the share of that
+part's evidence it shows; where the same frame shows the other part too (the
+anchored barrier lies in the entrance) it records that share as well.
+`supportOf` rates each part by the rule every exposure is rated by. What the
+exposures support together is worked out from the parts (`evidenceState`):
+
+- Each variant names the parts that have something to show, the reading each
+  supports by itself, and whether it settles that reading by itself.
+- The requirement's own reading is supported when every such part has been
+  identified. The certainty is that of the weaker part, raised to confirmed by
+  two kinds of sensor as for any requirement. The evidence is strong if each
+  part was imaged to the level asked.
+- One of two parts is part of the answer. It supports its own reading, and the
+  requirement is half satisfied. Where the part settles its reading (ships seen
+  alongside have not sailed) the report is judged as on any strong evidence.
+  Where it does not (an empty pier says the ships have gone and not where) the
+  reading is probable at most and the report should carry caveats.
+- A report is judged against the reading its cited exposures support, so an
+  analyst who saw only the harbour is not marked against fast craft he could
+  not have seen. He loses half the collection credit for that requirement, and
+  the outbrief tells him what was at sea.
+
+So a player who images only the pier and reports it empty has part of the
+answer: a probable, a caveated report, half the requirement satisfied. A player
+who images the ships on their moorings has all of it.
+
+**A requirement in one place is unchanged.** Every rule above is entered only
+for a requirement that carries `parts`. The evidence record of 69,120 views
+(`visible-record.mjs`) is byte for byte what it was. Each of the two
+requirements has its own switch, `tracks.MIXED[key]["on"]`. Off, the
+requirement is compiled as one site and the exercise is exactly the one
+compiled before; `tests/test_parts.py` holds that for each switch alone and
+for both, and the scripted analyst then scores what it scored before on every
+one of the 42 watches.
+
+**In the world.** Each part is its own scene. The harbour is built without the
+column, and the column without the harbour, in open water at its true place,
+turned to its course with the wake of its speed, so that nothing carries
+Yulin's ground out to sea. The entrance and its island are the place's; the
+barrier, the tow and the craft are the line's. The ships that will sail lie
+alongside until they do.
+
+**The scripted analyst** works both targets. It reads the place perfectly, so
+once an image of the place settles the question it stops looking for what would
+have left; where the place leaves the question open it searches. It sends no
+second aircraft to a moving part reported at the place itself. Over the 42
+watches it scores 78 to 96 with the parts, against 78 to 95 with every
+requirement in one place; the median is 86.5 either way.
+
 ## Where the rules live
 
 | Rule | Trainer (Python) | Game (JavaScript) | Held to the trainer by |
@@ -1080,6 +1207,7 @@ them while flying a pattern.
 | Report | `reportfmt.py` | `reporting.js` | `frontend/tests/watch.test.js` |
 | Score | `scoring.py` | `scoring.js` | weights sum to 100; guess, withhold and supported cases |
 | Tracks, reports, the estimate | `tracks.py` (the watch's own; the trainer has none) | `tracks.js` | stored reference values checked from both sides (`scripts/make_fixtures.py`) |
+| Requirements in two parts: the switch for each key, what moves, what is issued, what each part supports | `tracks.py` `MIXED`, `compile_parts`, `make_reckoning`, `make_sightings` | `tracks.js` `movingPart`, `afloat`; `sensors.js` `supportOf`; `scoring.js` `evidenceState`; `target-data.js` `PARTED` | `tests/test_parts.py` (the same words in every variant; each switch alone and both); `frontend/tests/parts.test.js`, `parts-scenes.test.js` |
 | Neutral shipping | `tracks.py` `make_traffic` | `tracks.js` `trafficNear`; drawn by `sensor-view.js` | stored positions checked from both sides; land, site and speed tests in `tests/test_tracks.py` |
 | What each collector carries | `sentry.py` `SENSORS`, `SATELLITE_SENSORS`, `_profiles` (the watch's own; the trainer's roster names one sensor) | `sensors.js` `sensorsOf`, `sensorLook`, `modeOptions` | `tests/test_sensors.py` (the tables, and the profiles compiled from them unchanged); `frontend/tests/modes.test.js` (a look left alone is the look it was, for every aircraft, profile and range) |
 | Sorties from Fiery Cross | `tracks.py` `make_sorties`, `away` | `sorties.js`; drawn by `scenes-reef.js` | the apron count through stored programmes, checked from both sides; every minute of forty watches in `tests/test_tracks.py` |

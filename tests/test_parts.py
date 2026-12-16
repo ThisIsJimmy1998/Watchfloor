@@ -46,7 +46,7 @@ def test_the_table_and_the_switches():
     assert tracks.MIXED["SORTIE"]["variants"]["benign"] is None, "nothing has left: the moving part does not exist"
     assert tracks.MIXED["SORTIE"]["shows"]["benign"] == {"harbour": {"reading": "NEGATIVE", "sure": True}}
     assert tracks.MIXED["SORTIE"]["shows"]["true"]["harbour"]["sure"] is False, "an empty pier does not say where the ships are"
-    assert continuous.VERSION == "sentry-8"
+    assert continuous.VERSION == "sentry-9"
 
 
 @pytest.mark.parametrize("key", sorted(tracks.MIXED))
