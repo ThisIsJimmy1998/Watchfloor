@@ -6,6 +6,7 @@
 import {mountViewfinder} from './viewfinder.js';
 import {createSensorView, groundScale, groundPoint} from './sensor-view.js';
 import {saveImage} from './library.js';
+import {conditions} from './weather-visuals.js';
 import {adjustPlayback} from './timeline.js';
 import {dtg, roll, pct, km, toward} from './geo.js';
 import {isSatellite, MODE_TEXT, TIER_TEXT, tierOf, isRadar, passesFor} from './sensors.js';
@@ -250,6 +251,8 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   });
   update(performance.now(), true);
   return {update, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset, stats: () => ({frames, cost, draft: thinned}),
+    // The weather under the sensor's aim, for the optional ambient mix: an aircraft's turret hears the place it watches.
+    ambience: () => !orbital && sight && !isRadar(sight.look.mode) ? conditions(world, sight.at, clock.t, sight.look.cloudField) : null,
     dispose() { disposed = true; ui.dispose(); view.dispose(); }};
 }
 export {periodOf};
