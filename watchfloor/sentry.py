@@ -671,6 +671,8 @@ def build_scenario(seed: int = 42, load: str = "standard") -> dict:
             "escalations": int(meta.get("escalations", 2)),
             "extension_hours": EXTENSION_HOURS, "extension_window_hours": EXTENSION_WINDOW_HOURS,
             "brief_leaves_hours": BRIEF_LEAVES_HOURS, "decision_notice_hours": DECISION_NOTICE_HOURS,
+            # what an aircraft's crew goes by when it searches for a subject under way (tracks.py)
+            "crew": copy.deepcopy(tracks.CREW),
             "repair_hours": int(meta.get("repair_turns", 2)) * 6, "sat_disable_hours": int(meta.get("sat_disable_turns", 2)) * 6,
             # how many measures the Red commander can have in force or in preparation at once
             "red_capacity": int(meta.get("red_budget_per_turn", 3)), "red": copy.deepcopy(RED_TEMPO),

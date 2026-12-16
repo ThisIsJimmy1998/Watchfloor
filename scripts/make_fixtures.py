@@ -46,8 +46,24 @@ def reference() -> dict:
                 e = tracks.estimate(reports, fixes, motion, t, as_of)
                 estimates.append({"t": t, "as_of": as_of, "lat": e["lat"], "lon": e["lon"], "course": e["course"], "kn": e["kn"], "by": e["by"],
                                   "datum": e["datum"]["id"], "radius_km": e["radius_km"], "farthest_km": e["farthest_km"]})
+            # A crew's contact reports beside them: a hold of forty minutes reported every five, on the subject; a later
+            # hold of a wrong contact 30 km off, voided when the crew releases it; and one report long after.
+            def contact(n, at, off_km=0.0, **more):
+                p = tracks.destination(tracks.position(track, at), 200.0, off_km)
+                return {"id": f"CR-{n:03d}", "pir": pir["id"], "asset": "MQ9-1", "t": at, "at": at, "lat": round(p["lat"], 5), "lon": round(p["lon"], 5), **more}
+
+            contacts = [contact(n + 1, issued + 7200 + 300 * n) for n in range(9)] + [contact(20 + n, issued + 14_400 + 300 * n, 30.0, void=issued + 15_600) for n in range(4)] + \
+                       [contact(30, min(86_000, issued + 26_000))]
+            asks = [(issued + 7100, None), (issued + 7200, None), (issued + 7500, None), (issued + 8500, None), (issued + 9200, None), (issued + 9700, None),
+                    (issued + 12_100, None), (issued + 14_500, None), (issued + 15_500, None), (issued + 15_600, None), (issued + 20_000, issued + 15_000),
+                    (issued + 20_000, None), (min(86_400, issued + 27_000), None), (min(86_400, issued + 40_000), None)]
+            crewed = []
+            for t, as_of in asks:
+                e = tracks.estimate(reports, fixes, motion, t, as_of, contacts)
+                crewed.append({"t": t, "as_of": as_of, "lat": e["lat"], "lon": e["lon"], "course": e["course"], "kn": e["kn"], "by": e["by"],
+                               "datum": e["datum"]["id"], "kind": e["datum"]["kind"], "radius_km": e["radius_km"], "farthest_km": e["farthest_km"]})
             cases.append({"seed": seed, "pir": pir["id"], "key": pir["key"], "variant": pir["variant"], "issued": issued, "track": track, "reports": reports,
-                          "motion": motion, "states": states, "fixes": fixes, "estimates": estimates})
+                          "motion": motion, "states": states, "fixes": fixes, "estimates": estimates, "contacts": contacts, "crewed": crewed})
     # the flying programmes of the apron at Fiery Cross, with how many aircraft are off their stands through a watch
     flying = []
     for seed in (3, 11):
@@ -64,7 +80,7 @@ def reference() -> dict:
         "constants": {"KNOT_KMH": tracks.KNOT_KMH, "REPORT_SPAN": tracks.REPORT_SPAN, "FIX_KM": tracks.FIX_KM, "MIN_BASELINE": tracks.MIN_BASELINE, "MAX_BASELINE": tracks.MAX_BASELINE,
                       "CMG_STALE": tracks.CMG_STALE, "CMG_ACCURACY": tracks.CMG_ACCURACY, "FIX_TRUE_KM": tracks.FIX_TRUE_KM, "FIX_NEAR": tracks.FIX_NEAR,
                       "COMPASS": tracks.COMPASS, "NO_COURSE": tracks.NO_COURSE, "SPEEDS": [list(s) for s in tracks.SPEEDS], "STOPPED_KN": tracks.STOPPED_KN,
-                      "COURSE_TOLERANCE": tracks.COURSE_TOLERANCE, "SPEED_TOLERANCE": tracks.SPEED_TOLERANCE},
+                      "COURSE_TOLERANCE": tracks.COURSE_TOLERANCE, "SPEED_TOLERANCE": tracks.SPEED_TOLERANCE, "CREW": tracks.CREW},
         "cases": cases,
         "apron": tracks.APRON, "flying": flying, "vessels": vessels,
         "bands": {"course": [[c, 12.0, tracks.course_answers(c, 12.0)] for c in courses] + [[200, 1.0, tracks.course_answers(200, 1.0)]],

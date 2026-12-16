@@ -112,34 +112,47 @@ export function madeGood(a, b) {
   const d = km(a, b);
   return {course: d > 1e-6 ? bearing(a, b) : 0, kn: d / ((b.at - a.at) / 3600) / KNOT_KMH};
 }
+// The crews' contact reports that stand at a moment: those sent by then and not since voided (the crew released
+// the contact as the wrong one, or the analyst overruled it); in order of the times they describe.
+export function contactsAt(contacts, asOf) {
+  return contacts.filter(c => c.t <= asOf && !(c.void != null && c.void <= asOf)).sort((a, b) => a.at - b.at || a.t - b.t);
+}
 // Where the analyst's information puts the subject at time t, knowing what was known at `asOf`: dead
-// reckoning from the newer of the last report received and the last fix made, on the course and speed last
-// reported or, once two fixes stand, the course and speed made good between them. `radiusKm` is how far out
-// it could be: the datum's own error, growing with the time since it at the rate the error in course and
-// speed allows. `farthestKm` is the circle about the datum that the class's top speed cannot have left.
-export function estimate(reports, fixes, motion, t, asOf = t) {
+// reckoning from the newest of the last report received, the last fix made and the last contact report of an
+// aircraft's crew (a fix before a contact report of the same time), on the course and speed last reported or,
+// once two of the fixes and contact reports stand twenty minutes to three hours apart, the course and speed
+// made good between them. `radiusKm` is how far out it could be: the datum's own error, growing with the time
+// since it at the rate the error in course and speed allows. `farthestKm` is the circle about the datum that
+// the class's top speed cannot have left. `contactKm` is what a crew's contact report is good to (meta.crew).
+export function estimate(reports, fixes, motion, t, asOf = t, contacts = [], contactKm = FIX_KM) {
   const known = reports.filter(r => r.received <= asOf), report = known.at(-1) || reports[0];
-  const held = fixesAt(fixes, asOf), newest = held.at(-1);
-  const datum = newest && newest.at >= report.t ? {kind: 'fix', id: newest.id, at: newest.at, lat: newest.lat, lon: newest.lon}
+  const held = [...fixesAt(fixes, asOf).map(f => ({...f, kind: 'fix'})), ...contactsAt(contacts, asOf).map(c => ({...c, kind: 'contact'}))]
+    .sort((a, b) => a.at - b.at || (a.kind === 'contact' ? 0 : 1) - (b.kind === 'contact' ? 0 : 1) || a.t - b.t);
+  const newest = held.at(-1);
+  const datum = newest && newest.at >= report.t ? {kind: newest.kind, id: newest.id, at: newest.at, lat: newest.lat, lon: newest.lon, ...(newest.kind === 'contact' ? {asset: newest.asset} : {})}
     : {kind: 'report', id: report.id, at: report.t, lat: report.lat, lon: report.lon};
   const pair = fixPair(held), own = pair && datum.at - pair[1].at <= CMG_STALE;
   const way = own ? madeGood(...pair) : {course: report.course, kn: report.kn}, acc = own ? CMG_ACCURACY : motion.accuracy;
-  const hours = Math.max(0, t - datum.at) / 3600, start = datum.kind === 'report' ? motion.accuracy.km : FIX_KM;
+  const hours = Math.max(0, t - datum.at) / 3600, start = datum.kind === 'report' ? motion.accuracy.km : datum.kind === 'contact' ? contactKm : FIX_KM;
   const growth = Math.hypot(way.kn * Math.sin(acc.deg * RAD), acc.kn) * KNOT_KMH, farthest = start + motion.top_kn * KNOT_KMH * hours;
   const at = deadReckon(datum, way.course, way.kn, t);
-  return {lat: at.lat, lon: at.lon, course: way.course, kn: way.kn, by: own ? 'fixes' : 'report', datum, report,
+  return {lat: at.lat, lon: at.lon, course: way.course, kn: way.kn, by: !own ? 'report' : pair.some(p => p.kind === 'fix') ? 'fixes' : 'contacts', datum, report,
     radiusKm: Math.min(start + growth * hours, farthest), farthestKm: farthest, age: Math.max(0, t - datum.at)};
 }
 // The estimate of one requirement through the watch, as the rules use it: at each moment, what was known at
-// that moment. A fix marked later never moves where the sensor was pointed earlier.
-export function aimer(pir, fixes) {
+// that moment. A fix marked later never moves where the sensor was pointed earlier. `contacts` is the list of
+// the crews' contact reports on this requirement, which the watch adds to as it is worked out: `forget` is
+// called when it does, so that nothing reckoned before the report is kept.
+export function aimer(pir, fixes, contacts = [], contactKm = FIX_KM) {
   const mine = fixes.filter(f => f.pir === pir.id), memo = new Map();
-  return (t, asOf = t) => {
+  const aim = (t, asOf = t) => {
     const key = t === asOf ? t : t + '|' + asOf;
     let e = memo.get(key);
-    if (!e) { if (memo.size > 6000) memo.clear(); memo.set(key, e = estimate(pir.reports, mine, pir.motion, t, asOf)); }
+    if (!e) { if (memo.size > 6000) memo.clear(); memo.set(key, e = estimate(pir.reports, mine, pir.motion, t, asOf, contacts, contactKm)); }
     return e;
   };
+  aim.forget = () => memo.clear();
+  return aim;
 }
 // The point the analyst's actions against a target are addressed to at time t: the estimate of a moving
 // requirement (simulate attaches `aim` to it), and otherwise the place itself.

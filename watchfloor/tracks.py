@@ -75,9 +75,11 @@ SITE_MARGIN_KM = 22.0         # and this far from every other requirement's site
 #             "drift": no way on; set by wind and current
 #   area_km   the subject stays within this of its named site for the whole watch, so the requirement's
 #             sector (the air-defence picture, Red's programme, the closures) goes on describing it
+#   company   how many vessels the report speaks of, in company: the same in every variant, so that a crew told to
+#             find "the group reported" is told nothing of what the group is
 MOTION = {
     "COMBATANTS": {
-        "top_kn": 30, "area_km": 300, "anchor_km": 0, "source": "a partner nation's coastal surveillance radar",
+        "top_kn": 30, "area_km": 300, "anchor_km": 0, "company": 2, "source": "a partner nation's coastal surveillance radar",
         "variants": {
             # southbound through the Luzon Strait into the South China Sea, clear of Luzon and the Babuyan Islands
             "true": {"story": "transit", "base": (208, 224), "kn": (16, 20), "patrol_kn": (10, 13), "zig": (8, 18), "leg": (3600, 7200)},
@@ -86,7 +88,7 @@ MOTION = {
         },
     },
     "SAG": {
-        "top_kn": 30, "area_km": 42, "anchor_km": 10, "source": "a maritime patrol aircraft's radar sweep",
+        "top_kn": 30, "area_km": 42, "anchor_km": 10, "company": 4, "source": "a maritime patrol aircraft's radar sweep",
         "variants": {
             # forming up: a racetrack inside a small operating area, a turn every hour to hour and a half
             "true": {"story": "area", "base": (0, 360), "kn": (10, 13), "patrol_kn": (10, 13), "zig": (0, 25), "leg": (3600, 5400)},
@@ -378,8 +380,54 @@ def compile_requirement(seed, key: str, variant: str, pir_id: str, issued: int, 
     # `axis` is the line the formation keeps its shape about while its ships turn together: the base course of
     # a transit or a racetrack. A group with no way on has none, and lies as its scene has it.
     axis = None if v["story"] == "drift" else round(_between(v["base"], _roll(seed, f"{key}:base")), 1)
-    return {"moving": True, "motion": {"top_kn": MOTION[key]["top_kn"], "accuracy": dict(ACCURACY)},
+    return {"moving": True, "motion": {"top_kn": MOTION[key]["top_kn"], "accuracy": dict(ACCURACY), "company": MOTION[key]["company"]},
             "reports": make_reports(seed, key, pir_id, issued, truth, feared), "track": truth, "axis": axis, "sorties": sorties}
+
+
+# ------------------------------------------------------------------ the crew's search
+# An aircraft sent to the estimate of a subject under way that does not find it there searches for it, as a crew
+# does: out from the datum on a pattern, examining what it finds, until it holds a contact that matches the last
+# report. The flying is the watch's own (frontend/src/game.js); these are the figures it goes by.
+#
+# The pattern is laid about the datum as it moves on the course and speed last reported (IAMSAR Manual vol. II,
+# ch. 5: datum search patterns). With a course reported, a track-line search: along the reported track astern of
+# the datum and ahead of it, half a track spacing to either side, then again a spacing farther out and a spacing
+# longer; astern first, because a contact that has slowed is astern of where dead reckoning puts it and one that
+# has kept its speed is at the datum. With no way on reported, an expanding square. Track spacing is the sweep
+# width of the sensor the crew searches with (coverage factor 1): twice the distance that sensor can be steered
+# from its cue, which is the console's own figure (tracks.js SEARCH), in the conditions of the moment.
+#   settle        seconds on station at the datum before the crew calls it empty and begins the pattern
+#   examine       seconds to examine one candidate: with the camera, after closing to `examine_km`; by radar alone
+#   company       what each sensor can tell of "vessels in company": how far apart at most (km), and how nearly on
+#                 one course (degrees) and at one speed (knots). A camera sees a formation keeping station; a
+#                 maritime radar that tracks every contact comes near it; an imaging radar is coarser, and two
+#                 merchants following one another down a lane can be, to it, two vessels in company.
+#   camera        a camera's sweep narrows as cloud covers the sea beneath (by the share of sky that is clear) and
+#                 sees nothing once `blind` of it is covered; infrared by night sweeps `night` of the daylight width
+#   contact_every while a crew holds a contact it reports the contact's position this often, seconds
+#   contact_km    and that position is good to this, kilometres
+#   disagree_km   a fix the analyst marks farther than this from the crew's contact overrules the crew
+#   release_km    a new locating report farther than this from the held contact releases it
+#   risk_margin   the crew does not take the pattern where the six-hour engagement risk is more than this above
+#                 the risk of the orbit it was sent to
+#   retry         a candidate that could not be examined (cloud) is looked at again after this long, seconds
+#   lost          seconds a camera may lose a held contact under cloud before the crew calls it lost
+CREW = {
+    "settle": 180,
+    "examine": {"camera": 300, "radar": 240}, "examine_km": 10.0,
+    "company": {"turret": {"km": 2.0, "deg": 10.0, "kn": 1.0}, "maritimeRadar": {"km": 3.0, "deg": 15.0, "kn": 1.5},
+                "standoffRadar": {"km": 6.0, "deg": 20.0, "kn": 3.0}, "radar": {"km": 6.0, "deg": 20.0, "kn": 3.0},
+                "tacticalRadar": {"km": 6.0, "deg": 20.0, "kn": 3.0}},
+    "camera": {"blind": 0.6, "night": 0.6},
+    "contact_every": 300, "contact_km": 1.0, "disagree_km": 5.0, "release_km": 30.0,
+    "risk_margin": 0.05, "retry": 1800, "lost": 900,
+}
+
+
+def contacts_at(contacts: list[dict], as_of: float) -> list[dict]:
+    """The crews' contact reports that stand at a moment: those sent by then and not since voided (the crew
+    released the contact as the wrong one, or the analyst overruled it); in order of the times they describe."""
+    return sorted((c for c in contacts if c["t"] <= as_of and not (c.get("void") is not None and c["void"] <= as_of)), key=lambda c: (c["at"], c["t"]))
 
 
 # ------------------------------------------------------------------ the analyst's estimate
@@ -414,29 +462,33 @@ def made_good(a: dict, b: dict) -> dict:
     return {"course": bearing(a, b) if km(a, b) > 1e-6 else 0.0, "kn": km(a, b) / ((b["at"] - a["at"]) / 3600) / KNOT_KMH}
 
 
-def estimate(reports: list[dict], fixes: list[dict], motion: dict, t: float, as_of: float | None = None) -> dict:
+def estimate(reports: list[dict], fixes: list[dict], motion: dict, t: float, as_of: float | None = None, contacts: list[dict] | None = None) -> dict:
     """Where the analyst's information puts the subject at time t, knowing what was known at `as_of`.
 
-    Dead reckoning from the newer of the last report received and the last fix made, on the course and
-    speed last reported or, once two fixes stand, the course and speed made good between them. With it goes
-    the radius the estimate could be out by: the datum's own error, growing with the time since it at the
-    rate the error in course and speed allows, and never more than the class's top speed could carry it.
+    Dead reckoning from the newest of the last report received, the last fix made and the last contact report
+    of an aircraft's crew (a fix before a contact report of the same time), on the course and speed last
+    reported or, once two of the fixes and contact reports stand twenty minutes to three hours apart, the
+    course and speed made good between them. With it goes the radius the estimate could be out by: the datum's
+    own error, growing with the time since it at the rate the error in course and speed allows, and never more
+    than the class's top speed could carry it.
     """
     as_of = t if as_of is None else as_of
     known = [r for r in reports if r["received"] <= as_of] or reports[:1]
     report = known[-1]
-    held = fixes_at(fixes, as_of)
+    # the positions held: the analyst's fixes and the crews' contact reports, in order of the times they describe
+    held = sorted([{**f, "kind": "fix"} for f in fixes_at(fixes, as_of)] + [{**c, "kind": "contact"} for c in contacts_at(contacts or [], as_of)],
+                  key=lambda p: (p["at"], 0 if p["kind"] == "contact" else 1, p["t"]))
     datum = {"kind": "report", "id": report["id"], "at": report["t"], "lat": report["lat"], "lon": report["lon"]}
     if held and held[-1]["at"] >= report["t"]:
         f = held[-1]
-        datum = {"kind": "fix", "id": f["id"], "at": f["at"], "lat": f["lat"], "lon": f["lon"]}
+        datum = {"kind": f["kind"], "id": f["id"], "at": f["at"], "lat": f["lat"], "lon": f["lon"]}
     pair = fix_pair(held)
     if pair and datum["at"] - pair[1]["at"] <= CMG_STALE:
-        way, by, acc = made_good(*pair), "fixes", CMG_ACCURACY
+        way, by, acc = made_good(*pair), ("fixes" if "fix" in (pair[0]["kind"], pair[1]["kind"]) else "contacts"), CMG_ACCURACY
     else:
         way, by, acc = {"course": float(report["course"]), "kn": float(report["kn"])}, "report", motion["accuracy"]
     hours = max(0.0, t - datum["at"]) / 3600
-    start = motion["accuracy"]["km"] if datum["kind"] == "report" else FIX_KM
+    start = motion["accuracy"]["km"] if datum["kind"] == "report" else CREW["contact_km"] if datum["kind"] == "contact" else FIX_KM
     growth = math.hypot(way["kn"] * math.sin(math.radians(acc["deg"])), acc["kn"]) * KNOT_KMH
     farthest = start + motion["top_kn"] * KNOT_KMH * hours
     at = dead_reckon(datum, way["course"], way["kn"], t)

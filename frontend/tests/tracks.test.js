@@ -46,6 +46,14 @@ test('the arithmetic is the Python module\'s: constants, positions on a track, t
       close(mine.course, e.course, 1e-7, label); close(mine.kn, e.kn, 1e-9, label);
       close(mine.radiusKm, e.radius_km, 1e-9, label); close(mine.farthestKm, e.farthest_km, 1e-9, label);
     }
+    // and with an aircraft crew's contact reports beside the reports and the fixes
+    for (const e of k.crewed) {
+      const mine = T.estimate(k.reports, k.fixes, k.motion, e.t, e.as_of ?? e.t, k.contacts, reference.constants.CREW.contact_km), label = `${k.seed}/${k.pir} with contacts at ${e.t}`;
+      assert.equal(mine.by, e.by, label); assert.equal(mine.datum.id, e.datum, label); assert.equal(mine.datum.kind, e.kind, label);
+      close(mine.lat, e.lat, 1e-9, label); close(mine.lon, e.lon, 1e-9, label);
+      close(mine.course, e.course, 1e-7, label); close(mine.kn, e.kn, 1e-9, label);
+      close(mine.radiusKm, e.radius_km, 1e-9, label); close(mine.farthestKm, e.farthest_km, 1e-9, label);
+    }
   }
   for (const [course, kn, answers] of reference.bands.course) assert.deepEqual(T.courseAnswers(course, kn), answers, `course ${course}`);
   for (const [kn, answers] of reference.bands.speed) assert.deepEqual(T.speedAnswers(kn), answers, `speed ${kn}`);
