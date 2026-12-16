@@ -790,7 +790,6 @@ docs/DESIGN.md     design notes: the map, the board, matching rules, evaluation
 
 ### Security and data handling
 
-- Scenario content must be tagged unclassified and fictional or the engine refuses to load it (`guardrails.py`).
 - Outbound requests go only to the allow-listed model endpoint and to the orbit catalogues. The browser views make no network requests.
 - Secrets are read from the environment or `.env`, which is git-ignored. A key entered in the app stays in that browser session's memory and is never written to disk or to the log. Saved exercises and logs are written under `runs/`, also git-ignored.
 - Do not enter classified or operational information. The trainee's free-text inputs are screened and are sent to the configured model as data.
