@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased: Blue's bases built out, aircraft that wait at the runway, and other units on the ramps
+
+A second pass on Blue's three airfields. The rules, the replayed route, the scoring, the evidence rule, saves and
+the world payload are unchanged. `docs/CORAL_SENTRY.md` ("Blue's airfields") says again what of each base is from
+knowledge of the place and what is fill.
+
+### Added
+- **The bases as bases** (`scenes-blue.js`). Each now has holding pads and turning pads, numbered stands, sunshades
+  and hardened shelters, an engine test cell, a bunded fuel farm with a pipeline to hydrants on the ramp, munitions
+  magazines behind banks in their own double fence, a fire station, operations and squadron buildings, barracks,
+  family housing, a chapel, an exchange, sports grounds, a vehicle park, water towers, gates with a guard post, a
+  localiser beyond each runway end, glide-path aerials, windsocks, a beacon and a surveillance radar that turns.
+  Andersen is the north end of Guam: the cliff line, Tarague's beach, Pati and Ritidian Points, Northwest Field,
+  Mount Santa Rosa, Yigo. Antonio Bautista has the city's airport on its north side, airliners at the terminal, and
+  Puerto Princesa against its fence with the port on the bay. Basa stands in Floridablanca's rice plain with the
+  town, barangays, roads, canals and the lahar river.
+- **Far relief** (`relief()` in `scenes-blue.js`): Mount Arayat, Pinatubo and the Zambales range and Mount Natib
+  from Basa; Palawan's mountains behind Puerto Princesa. They stand on the skyline of the free look.
+- **Other units' aircraft on the ramps** (`ramp-aircraft.js`): bombers, tankers, airlifters, Hercules, fighters and
+  helicopters at Andersen; the Philippine Air Force's light fighters and visiting transports at Basa; airliners, a
+  commuter turboprop, patrol aircraft, light fighters and helicopters at Puerto Princesa. Scenery: no rule reads them.
+- **The holding pad** (`blue-bases.js` `padOf`, `wayOn`, `wayToPad`, `wayFromPad`). An aircraft that is ready waits
+  on its own place beside the end of the runway in use with its engine running.
+- On Blue's own aircraft (`blue-aircraft.js`): undercarriage that goes up after take-off and comes down on the
+  approach, the Reaper's propeller, navigation lights, beacon and strobes, and the engine's heat in infrared.
+- A truck on each base's perimeter road and main street.
+
+### Changed
+- **No jump at the order.** The aircraft used to be drawn on its stand until an order and then on the runway. It
+  now moves off the pad at the second the rules launch it and rolls about half a minute later; its start-up and
+  taxi from the stand happen when it becomes ready, not when it is ordered.
+- An aircraft is on its stand only while it is turning round, in repair or unserviceable. The console's status for
+  a ready aircraft is `Holding short of runway 21 · ready`.
+- Basa's ground is the world's own sheet of country: the scene lays ground only inside the fence. The dark square
+  round the base is gone.
+- Andersen's plateau is 188 m high (it was drawn at 165 m).
+- `wayOut` (stand to runway in one go) is gone from `blue-bases.js`; the routes are stand to pad and pad to runway.
 ## Unreleased: the horizon view, fourth pass: deep convection with its own shape
 
 The rules, the evidence record, the scoring and the ground picture are unchanged.

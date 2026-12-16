@@ -4,13 +4,18 @@
 // the scenes' own kind (target-core.js kit: every vertex carries its colour, its radar return and its infrared
 // brightness, so the three sensors read it as they read everything else) and scaled from the Hangar's arbitrary
 // units to the type's real span. That is twenty to thirty thousand triangles an aircraft, made once for each type
-// the first time one is in a picture and shared by every copy; a base holds four at most. The Hangar's models of
-// the two high-altitude aircraft and the two flying wings are drawn in flight, so their undercarriage is added
-// here, a separate small mesh that is shown on the ground and low in the air.
+// the first time one is in a picture and shared by every copy; a base holds four at most.
+//
+// What moves is kept apart from the airframe so that it can: the undercarriage (the Hangar's own legs on the Reaper
+// and the two flying wings, plain legs made here for the Global Hawk and the Triton, whose Hangar models have none)
+// is shown on the ground and low in the air and gone once the aircraft has climbed away; the Reaper's propeller
+// turns while its engine runs; the navigation lights and the red beacon burn while the engine runs; and an
+// infrared camera sees the engine's heat while it runs and for a while after.
 //
 // Everything is in metres: x forward along the nose, z to starboard, y up from the pavement the wheels stand on.
 import * as THREE from 'three';
-import {kit, kitMesh, tone, C} from './target-core.js';
+import {kit, kitMesh, tone, C, M, look} from './target-core.js';
+import {sunElevation} from './geo.js';
 import {blueMiniature} from './blue-art.js';
 import {AIRFRAMES} from './blue-bases.js';
 
@@ -19,38 +24,60 @@ const STYLE = {MQ9: 'cloud', MQ4: 'mist', RQ4: 'dusk', RQ170: 'graphite', RQ180:
 const TONES = {MQ9: [.9, .6], MQ4: [.9, .6], RQ4: [.9, .6], RQ170: [.07, .52], RQ180: [.05, .52]};
 // Where the wheels are on the types whose Hangar model has none: [metres ahead of the middle, metres out from the
 // centreline, height of the leg]. The Reaper's own model stands on its undercarriage already.
-const GEAR = {MQ4: {nose: 4.6, main: -.9, track: 3.2, leg: 1.25}, RQ4: {nose: 4.6, main: -.9, track: 3.2, leg: 1.25}, RQ170: {nose: 1.5, main: -.5, track: 2.4, leg: 1.0}, RQ180: {nose: 4.8, main: -.4, track: 6.4, leg: 1.6}};
+const GEAR = {MQ4: {nose: 4.6, main: -.9, track: 3.2, leg: 1.25}, RQ4: {nose: 4.6, main: -.9, track: 3.2, leg: 1.25}};
+// Where the engine's heat shows, in the aircraft's own metres from its tail and its lowest skin: [ahead of the tail,
+// above the wheels, length, breadth, how warm an infrared camera finds it]. A turboprop's cowling and exhaust are
+// plain to see; a turbofan in a pod on the spine likewise; the two flying wings bury theirs and shield the exhaust.
+const HEAT = {MQ9: [1.5, 1.45, 2.6, .9, .97], MQ4: [3.4, 2.75, 4.6, 1.5, .95], RQ4: [3.4, 2.75, 4.6, 1.5, .95], RQ170: [.9, 1.5, 1.4, 1.0, .72], RQ180: [1.6, 2.0, 2.2, 2.4, .7]};
+// The lights: [x as a share of the way from tail to nose, z as a share of the half-span, height above the wheels, colour, size, how it flashes].
+const LIGHTS = [[.45, -1, 1.3, [1, .12, .1], 1.1, 0], [.45, 1, 1.3, [.15, 1, .4], 1.1, 0], [0, 0, 1.6, [1, 1, .95], 1, 0], [.5, 0, 2.3, [1, .1, .08], 1.8, 1], [.45, -1, 1.35, [1, 1, 1], 1.7, 2], [.45, 1, 1.35, [1, 1, 1], 1.7, 2]];
 
 const made = new Map();
 // The geometry of one type: the airframe, and its undercarriage where that is separate. `nose` is how far ahead of
 // the model's middle its foremost point is, `sits` how high its lowest skin is above the pavement.
 export function blueModel(type) {
   if (made.has(type)) return made.get(type);
-  const source = blueMiniature(STYLE[type] || 'cloud', 'world'), spec = AIRFRAMES[type] || AIRFRAMES.MQ9, [sar, ir] = TONES[type] || TONES.MQ9;
+  // (the Hangar's standing pose: the Reaper and the two flying wings on their own undercarriage)
+  const source = blueMiniature(STYLE[type] || 'cloud', 'studio'), spec = AIRFRAMES[type] || AIRFRAMES.MQ9, [sar, ir] = TONES[type] || TONES.MQ9;
   source.updateMatrixWorld(true);
-  const box = new THREE.Box3(), parts = [];
-  source.traverse(o => { if (o.isMesh && !o.material.transparent) { parts.push(o); box.union(new THREE.Box3().setFromObject(o)); } });
-  const scale = spec.span / (box.max.x - box.min.x), leg = GEAR[type]?.leg || 0, mid = (box.max.z + box.min.z) / 2;
+  const box = new THREE.Box3(), frame = new THREE.Box3(), parts = [], legs = [], blades = [];
+  source.traverse(o => {
+    if (!o.isMesh) return;
+    if (o.name === 'spinning-art') { blades.push(o); return; }
+    if (o.material.transparent) return;
+    if (o.name === 'display-wheels') legs.push(o); else { parts.push(o); frame.union(new THREE.Box3().setFromObject(o)); }
+    box.union(new THREE.Box3().setFromObject(o));
+  });
+  const scale = spec.span / (frame.max.x - frame.min.x), leg = GEAR[type]?.leg || 0, mid = (frame.max.z + frame.min.z) / 2;
   // the Hangar's axes (nose along +z, port on +x) to the world's (nose along +x, starboard on +z), on its wheels
   const turn = new THREE.Matrix4().set(0, 0, scale, -mid * scale, 0, scale, 0, -box.min.y * scale + leg, -scale, 0, 0, 0, 0, 0, 0, 1);
-  const position = [], normal = [], color = [], tones = [], v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
-  for (const mesh of parts) {
-    const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry, m = new THREE.Matrix4().multiplyMatrices(turn, mesh.matrixWorld);
-    nm.getNormalMatrix(m);
-    const p = g.attributes.position, q = g.attributes.normal, c = g.attributes.color;
-    for (let i = 0; i < p.count; i++) {
-      v.fromBufferAttribute(p, i).applyMatrix4(m); position.push(v.x, v.y, v.z);
-      n.fromBufferAttribute(q, i).applyMatrix3(nm).normalize(); normal.push(n.x, n.y, n.z);
-      color.push(c ? c.getX(i) : .7, c ? c.getY(i) : .7, c ? c.getZ(i) : .7); tones.push(sar, ir);
+  const v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
+  // some of the Hangar's meshes as one geometry of the scenes' kind, in the world's axes; `about` is taken off every point
+  const gather = (meshes, about = null) => {
+    const position = [], normal = [], color = [], tones = [];
+    for (const mesh of meshes) {
+      const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry, m = new THREE.Matrix4().multiplyMatrices(turn, mesh.matrixWorld);
+      nm.getNormalMatrix(m);
+      const p = g.attributes.position, q = g.attributes.normal, c = g.attributes.color;
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i).applyMatrix4(m); if (about) v.sub(about); position.push(v.x, v.y, v.z);
+        n.fromBufferAttribute(q, i).applyMatrix3(nm).normalize(); normal.push(n.x, n.y, n.z);
+        color.push(c ? c.getX(i) : .7, c ? c.getY(i) : .7, c ? c.getZ(i) : .7); tones.push(sar, ir);
+      }
+      if (g !== mesh.geometry) g.dispose();
     }
-    if (g !== mesh.geometry) g.dispose();
-  }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); out.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+    out.setAttribute('color', new THREE.Float32BufferAttribute(color, 3)); out.setAttribute('tone', new THREE.Float32BufferAttribute(tones, 2));
+    out.computeBoundingSphere(); out.computeBoundingBox(); out.userData.shared = true;
+    return out;
+  };
+  const body = gather(parts), position = body.attributes.position.array;
+  // the propeller, about its own hub: it is turned about the aircraft's long axis
+  let prop = null, hub = null;
+  if (blades.length) { hub = new THREE.Vector3().setFromMatrixPosition(blades[0].matrixWorld).applyMatrix4(turn); prop = gather(blades, hub); }
+  let gear = legs.length ? gather(legs) : null;
   source.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose?.(); } });
-  const body = new THREE.BufferGeometry();
-  body.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); body.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
-  body.setAttribute('color', new THREE.Float32BufferAttribute(color, 3)); body.setAttribute('tone', new THREE.Float32BufferAttribute(tones, 2));
-  body.computeBoundingSphere(); body.computeBoundingBox(); body.userData.shared = true;
-  let gear = null;
   if (GEAR[type]) {
     const k = kit(), w = GEAR[type], strut = tone(0xb9bec2, .9, .55), tyre = tone(0x1d1e20, .3, .55), r = type === 'RQ170' ? .28 : .42;
     for (const [x, z] of [[w.nose, 0], [w.main, -w.track / 2], [w.main, w.track / 2]]) {
@@ -60,19 +87,69 @@ export function blueModel(type) {
     }
     gear = k.geometry();
   }
-  const out = {body, gear, span: spec.span, length: (box.max.z - box.min.z) * scale, nose: (box.max.z - mid) * scale, sits: leg, triangles: position.length / 9};
+  const out = {body, gear, prop, hub, span: spec.span, length: (frame.max.z - frame.min.z) * scale, nose: (frame.max.z - mid) * scale, sits: leg, triangles: position.length / 9};
   made.set(type, out);
   return out;
 }
 
-// One aircraft: its airframe and undercarriage as a group to be placed, turned and banked.
+// The lights of an aircraft: points, as an airfield's lamps are (a radar sees none; an infrared camera a faint warm dot).
+const lightVertex = `attribute vec3 color; attribute float size; varying vec3 vColor; varying float vSize;
+void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv; float px = size * projectionMatrix[1][1] * 420. / max(1., -mv.z); vColor = color; vSize = px; gl_PointSize = clamp(px, 2., 22.); }`;
+const lightFragment = `uniform float uNight; uniform float wfSensor; varying vec3 vColor; varying float vSize;
+void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = 1. - smoothstep(.3, 1., d); if (wfSensor > .5 && wfSensor < 1.5) discard;
+  gl_FragColor = vec4(wfSensor > 1.5 ? vec3(.8) : vColor, a * (wfSensor > 1.5 ? .25 : mix(.35, 1., uNight)) * clamp(vSize / 2., .5, 1.)); }`;
+// Whether an aircraft's engine is running in the state it is drawn in: not while it stands on its parking place.
+const running = a => !a.ground || !(a.phase === 'parked' || a.phase === 'shutdown' || a.phase === 'lost');
+
+// One aircraft: its airframe, and what moves or changes on it, as a group to be placed, turned and banked.
+// `update(a, t, world)` sets them for the aircraft as it is drawn at time t (blue-flight.js flightAt).
 export function blueAircraft(type) {
-  const model = blueModel(type), group = new THREE.Group(), body = kitMesh(model.body);
+  const model = blueModel(type), group = new THREE.Group(), body = kitMesh(model.body), spec = AIRFRAMES[type] || AIRFRAMES.MQ9;
   group.add(body);
-  let gear = null;
+  let gear = null, prop = null, disc = null;
   if (model.gear) { gear = kitMesh(model.gear); group.add(gear); }
+  if (model.prop) {
+    prop = kitMesh(model.prop); prop.position.copy(model.hub); group.add(prop);
+    // turning, the blades are a faint disc
+    disc = new THREE.Mesh(new THREE.CircleGeometry(model.prop.boundingSphere.radius, 20).rotateY(Math.PI / 2), M(0x8a8d8f, .95, .55, {transparent: true, opacity: .2, side: THREE.DoubleSide, depthWrite: false}));
+    disc.position.copy(model.hub); disc.castShadow = false; group.add(disc);
+  }
+  const tail = model.nose - model.length, half = model.span / 2, [hx, hy, hl, hw, warm] = HEAT[type] || HEAT.MQ9;
+  // the engine's heat: seen by an infrared camera alone
+  const heat = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6).scale(hl / 2, hw / 2, hw / 2), M(0x808080, .5, warm, {hide: {EO: true, SAR: true}}));
+  heat.position.set(tail + hx, model.sits + hy, 0); heat.castShadow = false; group.add(heat);
+  const plume = new THREE.Mesh(new THREE.ConeGeometry(hw * .32, hl * 1.4, 8).rotateZ(-Math.PI / 2), M(0x808080, .5, warm * .92, {hide: {EO: true, SAR: true}, transparent: true, opacity: .55, depthWrite: false}));
+  plume.position.set(tail + hx - hl * 1.1, model.sits + hy, 0); plume.castShadow = false; group.add(plume);
+  const at = new Float32Array(LIGHTS.length * 3), colour = new Float32Array(LIGHTS.length * 3), size = new Float32Array(LIGHTS.length);
+  LIGHTS.forEach(([fx, fz, y, c, sz], i) => { at.set([tail + model.length * fx, model.sits + (type === 'MQ9' ? y : y + .5), fz * half * (fz && fx ? .98 : 1)], i * 3); colour.set(c, i * 3); size[i] = sz; });
+  const lg = new THREE.BufferGeometry();
+  lg.setAttribute('position', new THREE.BufferAttribute(at, 3)); lg.setAttribute('color', new THREE.BufferAttribute(colour, 3)); lg.setAttribute('size', new THREE.BufferAttribute(size, 1));
+  const night = {value: 0}, lights = new THREE.Points(lg, new THREE.ShaderMaterial({uniforms: {uNight: night, wfSensor: look.sensor}, vertexShader: lightVertex, fragmentShader: lightFragment, transparent: true, depthWrite: false}));
+  lights.frustumCulled = false; lights.renderOrder = 6; lights.name = 'aircraft lights';
+  // (a light is not a thing: drawn with any material but its own it draws nothing; see scenes-blue.js)
+  lights.onBeforeRender = (renderer, scene, camera, geometry, material) => { if (material !== lights.material) geometry.setDrawRange(0, 0); };
+  lights.onAfterRender = (renderer, scene, camera, geometry) => { geometry.setDrawRange(0, Infinity); };
+  group.add(lights);
   group.userData.blue = type;
-  return {group, gear, model};
+  const epochOf = new WeakMap();
+  function update(a, t, world) {
+    const on = running(a);
+    if (gear) gear.visible = a.gear > .5;
+    if (prop) { prop.rotation.x = on ? t * 41 : .5; prop.visible = !on || a.ground && a.speed < 3; disc.visible = on; }
+    // (warm for as long as the engine runs, and cooling on the stand for some minutes after it stops)
+    heat.visible = plume.visible = on; plume.visible = on && !(a.ground && a.speed < 1 && a.phase === 'start');
+    lights.visible = on;
+    if (on) {
+      let epoch = world ? epochOf.get(world) : null;
+      if (world && epoch == null) epochOf.set(world, epoch = Date.parse(world.epoch));
+      const sun = epoch == null ? 30 : sunElevation(a.lat, a.lon, epoch + t * 1000), k = Math.max(0, Math.min(1, (4 - sun) / 8));
+      night.value = k * k * (3 - 2 * k);
+      const beat = t % 1.2, flash = [1, beat < .12 ? 1.8 : .01, beat > .55 && beat < .62 || beat > .7 && beat < .77 ? 1.7 : .01];
+      LIGHTS.forEach(([, , , , sz, kind], i) => { size[i] = kind ? flash[kind] : sz; });
+      lg.attributes.size.needsUpdate = true;
+    }
+  }
+  return {group, gear, model, update, spec};
 }
 
 // ---- Ground equipment, each kind one small mesh shared by every copy. Laid out about an aircraft parked at the
@@ -110,6 +187,8 @@ function trolley(k, x, z, yaw) { const c = Math.cos(yaw), s = Math.sin(yaw); k.b
 function tug(k, x, z, yaw) { const c = Math.cos(yaw), s = Math.sin(yaw), at = (a, b) => [x + a * c + b * s, z - a * s + b * c]; k.box(...at(0, 0), 3.2, 1.8, .9, white, .35, yaw); k.box(...at(-.5, 0), 1.2, 1.5, .8, glass, 1.25, yaw);
   for (const [a, b] of [[-1, -.8], [1, -.8], [-1, .8], [1, .8]]) k.box(...at(a, b), .8, .3, .8, rubber, 0, yaw); k.box(...at(3.4, 0), 3.6, .1, .1, yellow, .4, yaw); }
 
+// (where the wheels of the types that stand on the Hangar's own legs are, for the chocks)
+const WHEELS = {MQ9: {nose: 3.2, main: -.6, track: 2.6}, RQ170: {nose: 1.5, main: -.5, track: 2.4}, RQ180: {nose: 4.8, main: -.4, track: 6.4}};
 const crews = new Map();
 // The equipment about an aircraft of `type` in a `state`: parked (ready: chocked, a power cart and an extinguisher by
 // the nose, cones at the wingtips), start (the cart alone, plugged in), turnaround (a refueller alongside, the cart,
@@ -117,8 +196,10 @@ const crews = new Map();
 export function groundCrew(type, state) {
   const key = type + '/' + state;
   if (crews.has(key)) return crews.get(key);
-  const spec = AIRFRAMES[type] || AIRFRAMES.MQ9, g = GEAR[type] || {nose: 3.2, main: -.6, track: 2.6}, half = spec.span / 2, nose = spec.nose, k = kit();
+  const spec = AIRFRAMES[type] || AIRFRAMES.MQ9, g = GEAR[type] || WHEELS[type] || WHEELS.MQ9, half = spec.span / 2, nose = spec.nose, k = kit();
   const wheels = [[g.nose, 0], [g.main, -g.track / 2], [g.main, g.track / 2]];
+  // ready on the pad with its engine running: nothing about it but the crew's truck and an extinguisher, well clear
+  if (state === 'ready') { pickup(k, -spec.length / 2 - 9, half * .5 + 6, .6); bottle(k, -spec.length / 2 - 6, half * .5 + 4); const geometry = k.geometry(); crews.set(key, geometry); return geometry; }
   if (state !== 'start') chocks(k, wheels);
   cart(k, nose - 2.2, 6.2, .5); bottle(k, nose - 3.4, -(Math.min(half, 8) * .5 + 2.2));
   if (state === 'parked') cones(k, [[-1, half + 1], [-1, -half - 1], [nose + 2, 0]]);

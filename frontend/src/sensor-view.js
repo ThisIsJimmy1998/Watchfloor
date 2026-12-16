@@ -387,7 +387,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
       entry.holder.position.set(at.x, a.alt * 1000 - (view.free ? drop(Math.hypot(at.x - aim.x, at.z - aim.z)) : 0), at.z);
       entry.holder.rotation.y = (90 - a.heading) * RAD;
       entry.group.rotation.set((a.bank || 0) * RAD, 0, (a.pitch || 0) * RAD);
-      if (entry.gear) entry.gear.visible = a.gear > .5;
+      entry.update(a, t, world);
       // the ground equipment that goes with its state: about it when it is parked, turning round or in repair, gone when it moves
       if (entry.state !== (a.state || null)) { if (entry.crew) entry.holder.remove(entry.crew); entry.crew = a.state ? crewMesh(a.type, a.state) : null; if (entry.crew) entry.holder.add(entry.crew); entry.state = a.state || null; }
       entry.holder.visible = true; entry.holder.updateMatrixWorld(true);
