@@ -95,6 +95,21 @@ export function touching(anchor) {
 // How far the Earth has fallen away under the flat world, metres, this far from where it touches.
 export const drop = metres => metres * metres / (2 * EARTH);
 
+// What kind of country the land round a place is: the share of its low ground that is worked fields (the rest is
+// forest and scrub). Central Luzon is a rice plain; the north of Guam limestone forest and scrub; Palawan forest
+// behind its towns; elsewhere a mixture. From knowledge of the places, not from a survey.
+// (the warmth the thermal picture gives open ground by night and by day, measured from its own frames)
+const LEVEL = [.47, .47];
+const COUNTRY = [[15.25, 120.7, 75, .94], [13.5, 144.85, 45, .1], [9.9, 118.6, 190, .24]];
+export function countryAt(lat, lon) {
+  let share = .55;
+  for (const [la, lo, km, worked] of COUNTRY) {
+    const d = Math.hypot((lat - la) * 111.2, (lon - lo) * 111.2 * Math.cos(la * RAD)), w = 1 - smooth(km, 1.7 * km, d);
+    share += (worked - share) * w;
+  }
+  return share;
+}
+
 // ------------------------------------------------------------------------------------------------- the far field
 // The weather to the horizon on a lattice of the frame's map: density, rain and how high the top stands.
 export function farField(world, frame, t, fixed = null) {
@@ -253,12 +268,6 @@ struct Cloud { float a; float core; float top; float wet; float tall; float fiel
 // ('brief' 1: only the mask's edge is wanted; 2: that and what towers are cut from)
 Cloud deckAt(vec2 m, float y, float lod, int brief) {
   Cloud k = Cloud(0., 0., BASE, 0., 0., 0., BASE, -1., 0.);
-  // A cloud is not a pillar: its sides roll in and out as they climb. The place is read a little aside by its height
-  // (and not at all at the height the evidence rule takes the deck to stand at, where the cloud is the rule's own).
-  if (lod < 8.6) {
-    float sway = (1. - smoothstep(7.4, 8.6, lod)) * min(1., abs(y - ALT) / 300.), ph = dot(floor(m / 2300.), vec2(1.7, 2.9));
-    m += sway * (70. * vec2(sin(y / 190. + ph), cos(y / 250. + 1.3 * ph)) + 28. * vec2(cos(y / 71. + 2. * ph), sin(y / 83.)));
-  }
   vec4 fa = texture2D(hFar, (m - hFarBox.xy) / hFarBox.zw);
   float kf = clamp((fa.r - .12) / .68, 0., 1.), cover = kf * kf * (3. - 2. * kf), lie = fa.a, thick = fa.r, weight = 1., nearby = 0.;
   k.wet = fa.g;
@@ -494,9 +503,9 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
           float run = reach * ch + 1., rise = (ks.top - k0.top) / run, flank = (ks.edge - k0.edge) * 2500. / run;
           float side = smoothstep(.12, .45, (k0.top - y) / max(k0.top - BASE, 250.));
           #ifdef TOWERS
-            if (k0.tall > 2000. && y > k0.top + 60.) { flank = (ks.field - k0.field) * 16000. / run; side = smoothstep(.02, .12, (k0.foot + k0.tall - y) / k0.tall); rise = 0.; }
+            if (k0.tall > 2000. && y > k0.top + 60.) { flank = (ks.field - k0.field) * 5000. / run; side = smoothstep(.02, .12, (k0.foot + k0.tall - y) / k0.tall); rise = 0.; }
           #endif
-          lastLit = mix(max(0., (mu - rise * ch) / sqrt(1. + rise * rise)), clamp(-flank, 0., 1.) * ch + .25 * mu, side);
+          lastLit = mix(max(0., (mu - rise * ch) / sqrt(1. + rise * rise)), clamp(.45 - flank, 0., 1.) * ch + .25 * mu, side);
         }
         // lit where it faces the sun and nothing of the cloud stands before it; deep in, by what comes through
         float depth = max(0., top - y) / max(mu, .18), shade = (.06 + .94 * lastLit * (1. - .9 * inside)) * exp(-min(depth / 2600., .5));
@@ -637,9 +646,9 @@ uniform vec4 hSunDisc;          // the disc's radiance, and how far it is flatte
 uniform vec4 hSwell;            // the swell: the way it runs on the map, its length in metres, its slope
 uniform vec2 hCaps;             // whitecaps: the share of the sea under them, and what the foam's pattern is cut at
 uniform vec2 hSunMap, hSeaAt, hAirCell, hWind;
-uniform float hRough, hExpo, hDay, hClock, hRainFall;
+uniform float hRough, hExpo, hDay, hClock, hRainFall, hCountry;
 uniform vec4 hMoonDisc, hPhase;    // the Moon's disc: its radiance and flattening; the way from it to the Sun across the sky, and the cosine of its phase
-uniform vec3 hMoonDir, hMoonUp, hMilky;
+uniform vec3 hMoonDir, hMoonUp, hMilky, hLevel;
 uniform mat3 hGal;                 // a direction of space as one of the galaxy's
 uniform sampler2D hMilkyMap;
 // a disc of the Sun's size about a direction: how far a look is from its middle in radii, squared (flattened by the
@@ -744,7 +753,8 @@ void main() {
       sea = mix(sea, vec3(.62) * (sunl * m0 + skyl) * .31831, clamp(foam, 0., 1.) * (1. - shore));
       // ---- the land of the map: country by its colour, its relief lit from the sun's side
       // forest on the hills, darker; fields and clearings on the low ground, paler and patched; bare rock high up
-      vec3 veg = mix(vec3(.060, .078, .030), vec3(.115, .105, .055), smoothstep(.4, .72, n2) * (1. - smoothstep(150., 700., high)));
+      // (as much of the low ground paler and patched as the country here is worked; the rest scrub and forest)
+      vec3 veg = mix(mix(vec3(.045, .066, .027), vec3(.072, .095, .042), n1), vec3(.115, .105, .055), smoothstep(.4, .72, n2) * (1. - smoothstep(150., 700., high)) * min(1., 1.3 * hCountry));
       veg = mix(veg, vec3(.026, .046, .019), smoothstep(200., 900., high) * (.6 + .4 * n1));
       veg = mix(veg, vec3(.10, .095, .08), smoothstep(1700., 2500., high));
       // From low down the land is most of the picture, and it is worked land: fields a few hundred metres across,
@@ -757,10 +767,14 @@ void main() {
         float pick = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453), pick2 = fract(pick * 17.31);
         float rim = min(min(in2.x, 1. - in2.x), min(in2.y, 1. - in2.y)), fine = textureLod(hNoise, m / 41., max(0., lod - 1.)).r;
         vec3 crop = pick < .34 ? mix(vec3(.062, .098, .034), vec3(.085, .115, .04), pick2) : pick < .62 ? mix(vec3(.13, .125, .06), vec3(.16, .14, .075), pick2) : pick < .8 ? vec3(.075, .09, .07) * (.8 + .4 * pick2) : mix(vec3(.10, .085, .06), vec3(.07, .10, .04), pick2);
+        crop *= mix(vec3(1.), vec3(1.5, 1.38, 1.3), smoothstep(.7, .95, hCountry));
         // (rows in a crop, the way each field was ploughed)
         crop *= .9 + .2 * fine + .06 * sin(dot(m, pick2 < .5 ? vec2(.9, .436) : vec2(-.436, .9)) * .9) * (1. - smoothstep(.6, 2.5, px));
         // woods and tree lines, dark and rough
-        float wood = max(smoothstep(.6, .68, textureLod(hNoise, m / 1300. + .31, max(0., lod - 3.)).r + .12 * (fine - .5)), (1. - smoothstep(.02, .05, rim + .03 * (fine - .5))) * step(.42, pick2));
+        // (a field that is not worked is scrub or forest, its edge as ragged as the pattern is)
+        bool wild = fract(pick * 7.77) > hCountry;
+        if (wild) crop = mix(vec3(.07, .095, .043), vec3(.034, .056, .024), smoothstep(.3, .7, pick2 + .5 * (fine - .5))) * (.75 + .5 * fine);
+        float wood = max(smoothstep(.6, .68, textureLod(hNoise, m / 1300. + .31, max(0., lod - 3.)).r + .12 * (fine - .5) + .22 * (1. - hCountry)), (1. - smoothstep(.02, .05, rim + .03 * (fine - .5))) * step(.42, pick2) * (wild ? 0. : 1.));
         crop = mix(crop, vec3(.022, .042, .017) * (.7 + .8 * fine), wood);
         // a village: roofs and yards, pale and speckled; and the roads between
         float town = smoothstep(.86, .9, textureLod(hNoise, m / 5200. + .77, max(0., lod - 5.)).r) * (1. - wood);
@@ -836,8 +850,17 @@ void main() {
     // (from low down the world's own plain country is given the fields' pattern too: it is the same land)
     // (the world's frame is lit and exposed as the ground picture is: what the glass does for the dusk and the night
     // is not done to it a second time, or a floodlit apron burns out)
+    #ifdef THERMAL
+      // A thermal camera low over an airfield sets its level and gain by what fills its picture, which is warm ground:
+      // that goes to the middle of the scale and what is warmer or cooler than it is spread either side, so that
+      // pavement, grass, roofs, engines and lamps stand apart. (From height the frame is left as the ground picture has it.)
+      scene.rgb = mix(scene.rgb, clamp(vec3(.17) + (scene.rgb - hLevel.x) * hLevel.y, .035, 4.) * scene.a, hLevel.z);
+    #endif
     vec3 own = mix(scene.rgb / hExpo * mix(vec3(1.), worked, onLand * (1. - thing)) * mix(.5, 1., second.r), color * scene.a, graze * (1. - thing));
-    color = mix(color, color * (1. - scene.a) + own, mix(1. - fade, 1., thing) * (ground ? 1. : thing));
+    // (from low down the country is one country, near and far: the glass's own, not the world's sheet for some
+    // kilometres and then another beyond it; what stands on it, and any scene's own ground, is the world's as ever)
+    float sheet = 1. - onLand * (1. - smoothstep(800., 2500., hAlt));
+    color = mix(color, color * (1. - scene.a) + own, mix((1. - fade) * sheet, 1., thing) * (ground ? 1. : thing));
   #endif
   // What stands in the world above the horizon (an aircraft on the apron, a hangar, a tower) hides the sky behind
   // it, and is veiled by the air as far as itself and no farther: not by the whole sky's light, which would wipe it out.
@@ -895,10 +918,10 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   for (const key of ['hCam', 'hRight', 'hUp', 'hFwd', 'hSunDir', 'hSunL', 'hAmb', 'hCloudAmb', 'hSkyE', 'hZenith', 'hHorizon', 'hDeep']) u[key] = {value: new THREE.Vector3()};
   u.hSunDisc = {value: new THREE.Vector4(0, 0, 0, 1)}; u.hSwell = {value: new THREE.Vector4(-.883, .469, 120, .034)}; u.hCaps = {value: new THREE.Vector2()};
   for (const key of ['hTan', 'hCentre', 'hSunMap', 'hStrike', 'hSeaAt', 'hAirCell', 'hWind']) u[key] = {value: new THREE.Vector2()};
-  for (const key of ['hC0', 'hMie', 'hPix', 'hAlt', 'hTop', 'hFlash', 'hNight', 'hRough', 'hExpo', 'hDay', 'hClock', 'hRainFall', 'hUnder']) u[key] = {value: 0};
+  for (const key of ['hC0', 'hMie', 'hPix', 'hAlt', 'hTop', 'hFlash', 'hNight', 'hRough', 'hExpo', 'hDay', 'hClock', 'hRainFall', 'hUnder', 'hCountry']) u[key] = {value: 0};
   u.hFarBox = {value: new THREE.Vector4()}; u.hNear = {value: new THREE.Vector4()}; u.hVeil = {value: new THREE.Vector4()};
   u.hMoonDisc = {value: new THREE.Vector4(0, 0, 0, 1)}; u.hPhase = {value: new THREE.Vector4(1, 0, 0, 1)}; u.hMoonDir = {value: new THREE.Vector3(0, -1, 0)}; u.hMoonUp = {value: new THREE.Vector3(0, 0, 1)};
-  u.hMilky = {value: new THREE.Vector3()}; u.hGal = {value: new THREE.Matrix3()}; u.hSky = {value: new THREE.Matrix3()}; u.hStar = {value: new THREE.Vector3()};
+  u.hMilky = {value: new THREE.Vector3()}; u.hLevel = {value: new THREE.Vector3(.5, 1, 0)}; u.hGal = {value: new THREE.Matrix3()}; u.hSky = {value: new THREE.Matrix3()}; u.hStar = {value: new THREE.Vector3()};
   // the Milky Way's picture, and the stars and planets as points (the planets are the last five, placed for the hour)
   const galaxy = milkyWay(), milkyMap = new THREE.DataTexture(Uint8Array.from(galaxy.cells, v => v * 17), galaxy.width, galaxy.height, THREE.RedFormat);
   milkyMap.magFilter = milkyMap.minFilter = THREE.LinearFilter; milkyMap.wrapS = THREE.RepeatWrapping; milkyMap.wrapT = THREE.ClampToEdgeWrapping; milkyMap.needsUpdate = true;
@@ -1002,6 +1025,8 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     u.hDay.value = thermal ? day : 1 - dusk;               // (to the thermal glass how warm the land is; to the stars how dark the sky)
     // the clock the sea's caps and the rain's streaks move by (a pure function of the watch's time)
     u.hClock.value = t % 3600;
+    u.hCountry.value = countryAt(free.lat, free.lon);
+    u.hLevel.value.set(LEVEL[0] + (LEVEL[1] - LEVEL[0]) * smooth(-.1, .12, wx.sun.y), 1.7, 1 - smooth(800, 2500, free.alt));
     // rain on the camera: where it rains at the aircraft and the aircraft is under the cloud, not in or over it
     u.hRainFall.value = thermal ? 0 : Math.min(1, 1.6 * (wx.rain ?? 0)) * (1 - smooth(BASE - 250, BASE + 50, free.alt));
     // and how much of the sky over the aircraft is cloud, for the air beneath it
@@ -1026,7 +1051,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     // bearing, drawn out toward the horizon when the lamp is low)
     const mirror = sunDir.clone().addScaledVector(g.up, -2 * sunDir.dot(g.up)), glitter = Math.acos(Math.max(-1, Math.min(1, mirror.dot(g.fwd)))) / RAD;
     const moonOff = Math.acos(Math.max(-1, Math.min(1, moonDir.dot(g.fwd)))) / RAD;
-    const bright = (moonPower * u.hExpo.value > 1.2 && moonOff < corner + 8) || (up && off < corner + 10) || (up && !thermal && lamp.y > .01 && glitter < corner + 14 + 10 * (1 - smooth(.1, .5, lamp.y))) || !!lightning;
+    const bright = (!thermal && s.y < -.1 && free.alt < 4000 && !!ground) || (moonPower * u.hExpo.value > 1.2 && moonOff < corner + 8) || (up && off < corner + 10) || (up && !thermal && lamp.y > .01 && glitter < corner + 14 + 10 * (1 - smooth(.1, .5, lamp.y))) || !!lightning;
     u.hFlash.value = lightning ? wx.flash : 0;
     if (lightning) { const p = toLocal(frame, wx.strike); u.hStrike.value.set(p.x, p.z); }
     // what stands highest anywhere the picture can see
