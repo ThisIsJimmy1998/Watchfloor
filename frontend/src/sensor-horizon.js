@@ -814,7 +814,7 @@ void main() {
         float road = min(abs(fract(rq.x) - .5), abs(fract(rq.y) - .5)) * 2700.;
         crop = mix(crop, vec3(.15, .14, .125), (1. - smoothstep(3.5, 5. + px, road)) * .85);
         // (the world's own sheet of country is darker and rougher than fields are: the pattern is laid on it brighter)
-        worked = mix(vec3(1.), clamp(1.55 * crop / vec3(.085, .09, .042), .4, 3.6), nearby * lowness);
+        worked = mix(vec3(1.), clamp(crop / vec3(.085, .09, .042), .4, 2.8), nearby * lowness);
         veg = mix(veg, crop, nearby);
       }
       vec3 country = veg * (sunl * m0 * lie + skyl) * .31831;
@@ -1028,7 +1028,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     u.hSunMap.value.set(lamp.x / flatSun, lamp.z / flatSun);
     const day = smooth(-.1, .12, s.y), dusk = smooth(-.3, -.08, s.y);
     // (a camera balanced for daylight: the high sun's light, after the air, is white; the moon's is the sun's, far fainter)
-    u.hSunL.value.set(3.5, 3.8, 4.55).multiplyScalar(moonlit ? .0058 * (.04 + .96 * moon.lit ** 1.5) : 1);
+    u.hSunL.value.set(3.5, 3.8, 4.55).multiplyScalar(moonlit ? .012 * (.04 + .96 * moon.lit ** 1.5) : 1);
     // more haze low down under thick weather and a slack humid sea; a little always
     u.hMie.value = 1.1e-5 * (1 + 1.6 * (wx.fog ?? 0));
     // light scattered more than once, and at night the little there is from the stars and the airglow
