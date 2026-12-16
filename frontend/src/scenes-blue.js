@@ -189,6 +189,17 @@ function groundStation(d, u, v, yaw = 0) {
     d.dish(13, -6, 3.2, .8); d.dish(15, 6, 2.2, 2.2); d.aerial(-18, 8, 18); d.box(2, 7, 6, 2.4, 2.4, P.galv, .1); d.fence([[-23, -15], [23, -15], [23, 15], [-23, 15], [-23, -15]], 2.4); d.claim(0, 0, 50, 34); });
 }
 
+// A line of points with its corners cut, twice over; its two ends stay where they are.
+function eased(points, times = 2) {
+  let p = points;
+  for (let k = 0; k < times; k++) { const q = [p[0]]; for (let i = 0; i < p.length - 1; i++) { const [a, b] = p[i], [c, e] = p[i + 1]; q.push([a * .75 + c * .25, b * .75 + e * .25], [a * .25 + c * .75, b * .25 + e * .75]); } q.push(p.at(-1)); p = q; }
+  return p;
+}
+// The built-up middle of a base: a grid of streets and the lesser buildings that stand along them, wherever nothing
+// named already stands. In the frame in force.
+function quarter(d, u, v, across, deep, seed, {block = 96, fill = .55, tall = .45} = {}) {
+  town(d, u, v, across, deep, {seed, block, fill, tall, keep: () => true, roofs: [P.roofGrey, P.roofFlat, P.roofRed, P.roofBlue, P.roofGrey, P.roofFlat]});
+}
 // ---- What an air base has, each drawn about its own point of the frame in force and turned by `yaw`.
 const GRASSED = rgb(0x66714e, .45, .5), WATER = rgb(0x4d6b69, .05, .42), SAND = rgb(0xcbbf9d, .3, .54), CLAY = rgb(0xa6694a, .25, .58);
 // An earth-covered magazine: a grassed mound, its concrete front and steel door on the `face` side, the loading
@@ -329,13 +340,13 @@ function andersen(g, F, rnd) {
   // Guam north of Yigo: the island's whole north end, cut where it runs on to the south
   const coast = [[-9900, 5600], [-9950, 3000], [-9500, 600], [-9150, -2300], [-8700, -5200], [-8250, -6900], [-7800, -7700], [-7000, -7350], [-5900, -6300], [-4700, -5200], [-3500, -4250], [-2300, -3650], [-900, -3150], [600, -2650],
     [1900, -2150], [3050, -1650], [3900, -1150], [4050, -350], [3800, 900], [3500, 2300], [3050, 3700], [2500, 5600]];
-  land(g, coast, {h: 3, color: 0x6a7557, kind: 'scrub', edge: 'beach', mainland: true});
+  land(g, eased(coast), {h: 3, color: 0x6a7557, kind: 'scrub', edge: 'beach', mainland: true});
   for (const [x, z, rx, rz] of [[-7700, -8050, 900, 380], [-5200, -5950, 1500, 330], [-2600, -4050, 1500, 330], [200, -3050, 1500, 320], [2900, -2000, 1300, 330], [4350, -300, 330, 1300], [3950, 2300, 330, 1500], [-9750, -1500, 330, 2600], [-10250, 3200, 330, 2400]])
     shallows(g, x, z, rx, rz, 0x4fb3ad, .5, {depth: 1.6, reef: true});
   // the plateau: limestone cliffs above the terrace, all the way round, and forest on top
   const rim = [[-9350, 5600], [-9400, 3000], [-8950, 600], [-8600, -2300], [-8150, -5000], [-7750, -6300], [-7250, -6700], [-6500, -6250], [-5400, -5300], [-4250, -4350], [-3150, -3500], [-2050, -2950], [-750, -2500], [650, -2050],
     [1850, -1600], [2850, -1150], [3350, -750], [3450, -150], [3250, 900], [2950, 2300], [2500, 3700], [1950, 5600]];
-  const plateau = rounded(rim, 3);
+  const plateau = eased(rim);
   land(g, plateau, {h: top, color: 0x566447, kind: 'scrub', edge: 'wall'});
   // Mount Santa Rosa, the one hill on the plateau, south of the field
   land(g, rounded([[1150, 3900], [1700, 3500], [2150, 4000], [2000, 4700], [1350, 4800]], 4), {h: top + 62, color: 0x526043, kind: 'scrub', edge: 'beach', relief: 22});
@@ -425,6 +436,7 @@ function andersen(g, F, rnd) {
     for (const [u, v, r] of [[1500, -1320, 9], [1580, -1250, 6], [1420, -1260, 6]]) { d.cyl(u, v, r * .6, 3, P.cream); d.ball(u, v, r, P.white, 3 + r * .7); d.claim(u, v, r * 2 + 6, r * 2 + 6); }
     d.shed(1500, -1420, 40, 16, 5, {style: 'flat', seed: 23});
     perimeter(d, fenceLine);
+    quarter(d, -100, 1745, 3300, 1150, 44);
     // family housing: two neighbourhoods on streets of their own, south of the base's centre
     town(d, -1250, 2800, 1100, 700, {seed: 41, block: 74, fill: .9, tall: 0, keep: () => true, roofs: [P.roofGrey, P.roofRed, P.roofFlat, P.roofGrey]});
     town(d, 950, 2800, 1100, 700, {seed: 42, block: 74, fill: .9, tall: 0, keep: () => true, roofs: [P.roofRed, P.roofGrey, P.roofGreen, P.roofGrey]});
@@ -529,6 +541,7 @@ function basa(g, F, rnd) {
     town(d, 870, -730, 300, 130, {seed: 21, block: 60, fill: .95, tall: 0, keep: () => true, roofs: [P.roofRed, P.roofGrey]});
     town(d, 500, -870, 1500, 100, {seed: 22, block: 52, fill: .9, tall: 0, keep: () => true, roofs: [P.roofRed, P.roofGrey, P.roofGreen]});
     waterTower(d, 1150, -700, 22); d.aerial(-1060, -600, 30);
+    quarter(d, 0, -690, 2100, 400, 45, {block: 70, fill: .45, tall: .3});
     // the main gate on the road to Floridablanca, and the northern gate
     gate(d, -400, -960, 0); gate(d, 1620, -700, Math.PI / 2);
     // ---- east of the runway: old dispersals grown over, the surveillance radar, the beacon, glide paths, windsocks
@@ -618,6 +631,7 @@ function bautista(g, F, rnd) {
     d.block(-60, 545, 80, 15, 3, {seed: 5}); d.plate(-60, 585, 90, 40, P.lawn, .05); d.pole(-60, 585, .18, 16, P.white); d.block(200, 548, 80, 13, 2, {hip: true, roof: P.roofRed, seed: 6}); d.shed(540, 545, 50, 24, 7, {roof: P.roofBlue, doors: 2, seed: 7});
     barracks(d, 240, 700, 2, 2, {du: 90, dv: 34, floors: 2, seed: 31}); chapel(d, -180, 700, 0); d.court(-420, 560); d.court(-420, 590); motorPool(d, -480, 700, 110, 50, 0, 5); pitch(d, 620, 700, 0);
     town(d, 880, 690, 240, 150, {seed: 26, block: 56, fill: .95, tall: 0, keep: () => true, roofs: [P.roofRed, P.roofGrey]}); waterTower(d, 1010, 560, 20);
+    quarter(d, 150, 640, 1700, 300, 46, {block: 66, fill: .45, tall: .3});
     gate(d, 420, 820, 0); gate(d, -760, 600, Math.PI / 2);
     // ---- the airport on the north side: terminal with its pier along the apron, forecourt, car park, tower, fire
     // station, freight shed, the fuel depot and the light-aircraft hangars

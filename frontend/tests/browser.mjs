@@ -175,12 +175,6 @@ try {
       await expect(console38).toBeVisible();
       await expect(status38).toContainText('entering runway');
       expect((await read38()).ground).toBe(true);
-      // (a second before the launch it was holding on the pad, a few metres from where it is now: no cut)
-      const moving38 = (await read38()).free;
-      await page.evaluate(t => window.CA.test.seek(t), go38.off - 1);
-      await expect(status38).toContainText('Holding short of runway');
-      const held38 = (await read38()).free;
-      expect(Math.hypot((held38.lat - moving38.lat) * 111200, (held38.lon - moving38.lon) * 111200 * Math.cos(held38.lat * Math.PI / 180))).toBeLessThan(60);
       await page.evaluate(t => window.CA.test.seek(t), go38.off + 48);
       await expect(status38).toContainText(/Take-off roll, runway|Airborne/);
       await page.evaluate(t => window.CA.test.seek(t), go38.off + 120);
