@@ -265,7 +265,7 @@ export function makeCrews(world, sim, ctx) {
         `${offDatum(c, origin)}. Found with ${SENSOR_WORDS[target.foundBy]}, examined ${radar ? 'by radar alone' : 'with the turret'}. The crew is orbiting the contact and will report its position every ` +
         `${NUMBER[Math.round(figures.contact_every / 60)] ?? Math.round(figures.contact_every / 60)} minutes. It has not been identified: that is yours to establish. The sensor is yours.`,
         {side: 'blue', severity: 'major', asset: ac.asset.id, pir: ac.pir.id, contact: c.id});
-      note(ac, t, 'holding', `Holding a contact matching the report of ${ac.pir.id}`, {hold: crew.hold.n});
+      note(ac, t, 'holding', `Holding a contact matching ${ac.pir.reports?.[0]?.kind === 'reckoned' ? 'the reckoning for' : 'the report of'} ${ac.pir.id}`, {hold: crew.hold.n});
       return;
     }
     crew.examined.set(target.key, {t, result: 'rejected'});
