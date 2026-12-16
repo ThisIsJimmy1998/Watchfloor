@@ -387,7 +387,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
       entry.holder.position.set(at.x, a.alt * 1000 - (view.free ? drop(Math.hypot(at.x - aim.x, at.z - aim.z)) : 0), at.z);
       entry.holder.rotation.y = (90 - a.heading) * RAD;
       entry.group.rotation.set((a.bank || 0) * RAD, 0, (a.pitch || 0) * RAD);
-      if (entry.gear) entry.gear.visible = a.gear > .5;
+      entry.update(a, t, world);
       // the ground equipment that goes with its state: about it when it is parked, turning round or in repair, gone when it moves
       if (entry.state !== (a.state || null)) { if (entry.crew) entry.holder.remove(entry.crew); entry.crew = a.state ? crewMesh(a.type, a.state) : null; if (entry.crew) entry.holder.add(entry.crew); entry.state = a.state || null; }
       entry.holder.visible = true; entry.holder.updateMatrixWorld(true);
@@ -592,7 +592,10 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     camera.fov = 2 * Math.atan(g.tanY) / RAD; camera.aspect = width / height; // (from an apron the world is metres away and the horizon five kilometres; from cruise, kilometres and four hundred)
     // (a sight that knows its height above the ground it stands on says so: on Andersen's plateau a camera two metres
     // above the apron is 167 m above the sea, and the ground at its feet must not be cut away)
-    camera.near = Math.max(.6, (free.agl ?? free.alt) * .25); camera.far = Math.min(9e5, 3e4 + 4 * Math.sqrt(2 * EARTH * Math.max(1, free.alt)));
+    // (the nearest thing the camera must not cut away is the ground it stands over: a quarter of its height above that,
+    // which a sight on an airfield gives as `agl` because the field may stand well above the sea; never under 0.6 m,
+    // for the pavement under a parked aircraft's turret, and never so far that an aircraft alongside is cut)
+    camera.near = Math.max(.6, Math.min(600, (free.agl ?? free.alt) * .25)); camera.far = Math.min(9e5, 3e4 + 4 * Math.sqrt(2 * EARTH * Math.max(1, free.alt)));
     camera.position.copy(eye); camera.up.copy(flat.way(g.top)); camera.lookAt(eye.clone().add(flat.way(g.fwd)));
     camera.userData.pose = {plan: false, lean: 0}; camera.userData.at = aim;
     camera.updateMatrixWorld(); camera.updateProjectionMatrix();

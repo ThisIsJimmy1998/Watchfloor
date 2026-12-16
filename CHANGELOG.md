@@ -44,6 +44,43 @@ sensor never goes to the truth by itself. The 100 points and their meaning are u
 - Seed 42 scores 89 (89) and seed 73 scores 91 (93); idle 5. Seeds 1 to 40 with those two: 78 to 95, median 86.5 (78
   to 94, median 86). All 54 moving requirements are found before their LTIOV, half within 1.0 hour of issue (1.2),
   50 within two hours (48). Eleven aircraft are lost (14).
+## Unreleased: Blue's bases built out, aircraft that wait at the runway, and other units on the ramps
+
+A second pass on Blue's three airfields. The rules, the replayed route, the scoring, the evidence rule, saves and
+the world payload are unchanged. `docs/CORAL_SENTRY.md` ("Blue's airfields") says again what of each base is from
+knowledge of the place and what is fill.
+
+### Added
+- **The bases as bases** (`scenes-blue.js`). Each now has holding pads and turning pads, numbered stands, sunshades
+  and hardened shelters, an engine test cell, a bunded fuel farm with a pipeline to hydrants on the ramp, munitions
+  magazines behind banks in their own double fence, a fire station, operations and squadron buildings, barracks,
+  family housing, a chapel, an exchange, sports grounds, a vehicle park, water towers, gates with a guard post, a
+  localiser beyond each runway end, glide-path aerials, windsocks, a beacon and a surveillance radar that turns.
+  Andersen is the north end of Guam: the cliff line, Tarague's beach, Pati and Ritidian Points, Northwest Field,
+  Mount Santa Rosa, Yigo. Antonio Bautista has the city's airport on its north side, airliners at the terminal, and
+  Puerto Princesa against its fence with the port on the bay. Basa stands in Floridablanca's rice plain with the
+  town, barangays, roads, canals and the lahar river.
+- **Far relief** (`relief()` in `scenes-blue.js`): Mount Arayat, Pinatubo and the Zambales range and Mount Natib
+  from Basa; Palawan's mountains behind Puerto Princesa. They stand on the skyline of the free look.
+- **Other units' aircraft on the ramps** (`ramp-aircraft.js`): bombers, tankers, airlifters, Hercules, fighters and
+  helicopters at Andersen; the Philippine Air Force's light fighters and visiting transports at Basa; airliners, a
+  commuter turboprop, patrol aircraft, light fighters and helicopters at Puerto Princesa. Scenery: no rule reads them.
+- **The holding pad** (`blue-bases.js` `padOf`, `wayOn`, `wayToPad`, `wayFromPad`). An aircraft that is ready waits
+  on its own place beside the end of the runway in use with its engine running.
+- On Blue's own aircraft (`blue-aircraft.js`): undercarriage that goes up after take-off and comes down on the
+  approach, the Reaper's propeller, navigation lights, beacon and strobes, and the engine's heat in infrared.
+- A truck on each base's perimeter road and main street.
+
+### Changed
+- **No jump at the order.** The aircraft used to be drawn on its stand until an order and then on the runway. It
+  now moves off the pad at the second the rules launch it and rolls about half a minute later; its start-up and
+  taxi from the stand happen when it becomes ready, not when it is ordered.
+- An aircraft is on its stand only while it is turning round, in repair or unserviceable. The console's status for
+  a ready aircraft is `Holding short of runway 21 · ready`.
+- Basa's ground is the world's own sheet of country: the scene lays ground only inside the fence. The dark square
+  round the base is gone.
+- Andersen's plateau is 188 m high (it was drawn at 165 m).
+- `wayOut` (stand to runway in one go) is gone from `blue-bases.js`; the routes are stand to pad and pad to runway.
 
 ## Unreleased: one continuous clock
 
@@ -103,6 +140,38 @@ requirements, which variants, which White Cell events); when each falls is now t
   within two points of what they were. The largest rises are seeds 6 and 42 (+7), whose late requirements now arrive
   hours earlier; the largest falls are seeds 30 (−9), 13 and 28 (−8), each with a movement requirement that had
   twelve hours or all day and now has six to ten.
+## Unreleased: the horizon view, third pass: cloud as a solid thing, the look from an airfield, the sea and the land from low down
+
+The rules, the evidence record, the scoring and the ground picture are unchanged.
+
+### Fixed
+- **Things standing above the horizon vanished in a ground-level free look** (a parked aircraft's fuselage, hangars,
+  the tower): the whole sky's light was laid over them. They now hide the sky and are veiled by the air only as far
+  as themselves.
+- **A lit airfield at night burnt out** in the optical camera: the world's own frame and the short look's veil were
+  brightened with the night a second time. It is now a dark field with pools of floodlight and points of light.
+- **Small clouds near the camera were drawn as a scatter of dots**, and thin edges in stripes: a broad pre-test of
+  the mask stepped over them on some rays. It is now used only far off.
+
+### Changed
+- **Cloud is lit as a solid**: the face a ray finds is taken as a face and lit by how it lies to the sun, with a
+  soft shadow from the cloud toward the sun and darker creases; billows at three sizes, in metres, are shown only
+  where the lens can hold them. Under a narrow lens a cumulus has crisp, billowed edges.
+- **From beneath**: the overcast is a grey ceiling with texture and no blue cast (the air under it is not sunlit);
+  rain falls past the lens where it rains on the aircraft; inside cloud is a neutral grey by day and near black by night.
+- **The sea**: no train of wind waves (it drew a net); each whitecap is drawn by lot in its own patch of sea, comes
+  and goes with the clock, and there are more of them where the gusts are. No lattice of dots at any height.
+- **The land from low down**: fields, tree lines, woods, roads and villages round an airfield, and the same pattern
+  on the world's own plain country.
+- **The Moon** has a clean limb, an elliptical terminator and its seas; moonlight is a little brighter.
+- **Convection**: a tower's trunk stands whole above the deck whatever lanes the mask has under it; its side has
+  heads two to four kilometres across stacked by height; rain hangs in shafts under the cells, with scud under what rains.
+- **The country by its place**: central Luzon is a rice plain, the north of Guam limestone forest and scrub, Palawan
+  forest behind its towns (`countryAt` in `sensor-horizon.js`; from knowledge of the places, not a survey).
+- **Infrared over an airfield** has a level and gain when the camera is low, so that pavement, grass, roofs and
+  lamps stand apart; lamps bloom a little in the optical camera at night.
+- The free look's near plane follows the camera's height above the ground beneath it (`agl` from a field sight).
+
 ## Unreleased: Blue's airfields, and aircraft that leave and return to them
 
 Blue's three bases are places in the world, Blue's aircraft stand on them, and each sortie begins with a taxi and a

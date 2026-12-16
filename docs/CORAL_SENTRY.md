@@ -708,48 +708,71 @@ and no evidence.
 Antonio Bautista Air Base at Puerto Princesa are built where the exercise puts them, by the same ground, water
 and works engines as the target scenes, and are stood up only for a picture that can see them.
 
-| Base | From the public record | Fill |
+| Base | From knowledge of the place | Fill |
 |---|---|---|
-| Andersen | Two parallel runways, 06L/24R (3,218 m) and 06R/24L (3,409 m), about 066 degrees true, on a limestone plateau above sea cliffs at Guam's north end; the main apron and the base south of the runways, a ramp and the munitions area north of them | The plateau is drawn 165 m high (the field is at 188 m) and ends in a sheer cliff on every side, inland too; every taxiway, stand, hangar and building |
-| Basa | One runway, 03/21, on the Pampanga plain among rice fields; the base on its western side; Floridablanca beside it; a lahar river from the Zambales range | Runway length (2,600 m), the true bearing (028), the parallel taxiway, every building; Mount Arayat and the Zambales range are not drawn; the field is drawn at the level of the plain, not at its 46 m |
-| Antonio Bautista | Puerto Princesa's single runway, 09/27 (2,600 m), from the town to the shore of the Sulu Sea; the airport terminal on its north side and the air force on its south; the bay to the south-west | The shape of both coasts, the town's streets, the port, every building |
+| Andersen | Two parallel runways, 06L/24R (3,218 m) and 06R/24L (3,409 m), about 066 degrees true, on a limestone plateau about 188 m up that ends in cliffs above a narrow coastal terrace; the main ramp and the base south of the runways, a second ramp north of them with a helicopter squadron; a large munitions area in the forest; Tarague's beach under the cliffs to the north, Pati Point to the east, Ritidian Point at the island's north-west tip, the wartime Northwest Field west of the base with a tracking station and a missile-defence battery on it, Mount Santa Rosa south of the field, the village of Yigo on the road south. A bomber base: bombers, tankers and transports on rotation, fighters deployed | The coast and the cliff line are drawn from memory of the map, not surveyed, and are set out about the exercise's point for the base (which is a few kilometres south-west of the real runways); every taxiway, stand, hangar, street and building; how many of each aircraft stand on the ramp (four bombers, four tankers, two airlifters, two Hercules, six fighters, four helicopters) |
+| Basa | One runway, 03/21, on the Pampanga plain among rice fields; the base on its western side; the Philippine Air Force's fighter wing (FA-50s) lives here; a large new apron, fuel storage and a warehouse built for visiting transports; Floridablanca to the south-west; a lahar river from the Zambales range; Mount Pinatubo and that range to the west, Mount Natib to the south, Mount Arayat (1,026 m) alone on the plain 36 km to the north-east | Runway length (2,600 m), the true bearing (028), every taxiway, stand, shelter, building, street, canal and village; the mountains are plain cones with spurs, set at their true bearings, distances and heights; the field is drawn at the level of the plain's sheet, not at its 46 m |
+| Antonio Bautista | Puerto Princesa's single runway, 09/27 (2,600 m), from the town to the shore of the Sulu Sea, shared by the city's airport (terminal and apron on the north side, along the main avenue) and the air base (south side); the city on every landward side; the port on the bay to the south-west; Palawan's mountains behind the city (Thumb Peak, Mount Beaufort) | The shape of both coasts, the town's streets, the port, every building; which airliners stand at the terminal (three A320-size jets in made-up colours and a commuter turboprop) and what stands on the air force's aprons (two patrol aircraft, a Hercules, two light fighters, two helicopters); the field is drawn at 3 m, not its 22 m |
 
-Each has runway, taxiway and stand markings, a tower, hangars, fuel, the detachment's ground station, a perimeter
-road and fence, and airfield lighting that comes on with the dusk at that place: white runway edges, green
-thresholds and red ends, approach bars, a slope indicator, blue taxiway edges, apron floodlights and a beacon.
+Each base has what such a base has: a parallel taxiway with links, holding positions and a holding pad at each end
+of the runway; numbered stands; hangars with doors and aprons; sunshades and hardened shelters; an engine test cell
+on a pad of its own; a fuel farm in its bund with a pipeline to hydrant pits on the ramp; munitions magazines in
+rows behind banks inside a double fence, set apart; a fire station with its tenders out; the tower; operations and
+squadron buildings; barracks, family housing on its own streets, a chapel, an exchange, a gymnasium, courts, a
+pitch and track; a vehicle park; water towers; a perimeter road, a fence, gates with a guard post and blocks to
+weave through; a localiser beyond each runway end, glide-path aerials, windsocks, a beacon and a surveillance radar
+whose aerial turns; and airfield lighting that comes on with the dusk. A patrol truck drives the perimeter road.
 
-**The aircraft** (`blue-aircraft.js`). Each of Blue's aircraft stands on its own parking place whenever the rules
-have it on the ground, as the Hangar's model at true span, with ground equipment for its state: chocks, a power
-cart and wingtip cones when ready; a refueller and a crew truck while turning round; a platform, tool trolleys
-and a tug while in repair. A conventional airframe is a strong radar return and the two flying wings nearly none.
+**The ground and the relief.** Basa lays ground of its own only inside its fence (and for the river bed): the plain
+round it is the world's own sheet of country, fields and all, so there is no square of anything round the base and
+nothing to match. Andersen and Antonio Bautista stand on coasts and lay their own ground, forest and scrub, which
+is what is there. Andersen's plateau is at its true height. Basa and Antonio Bautista are at the height of the
+world's sheet (3 m): that sheet and the far land beyond it are flat, so a field raised to 46 m or 22 m would
+stand on a step that is not there in life. Far relief is drawn by each scene as things of its own (`relief()`):
+low cones with spurs in forest tones, tens of kilometres off, which the free look hazes and stands on the skyline.
+
+**The aircraft** (`blue-aircraft.js`, `ramp-aircraft.js`). Each of Blue's aircraft is the Hangar's model at true
+span. Its undercarriage is down on the ground and low in the air and gone once it has climbed away; the Reaper's
+propeller turns while its engine runs; red, green and white navigation lights, a red beacon and white strobes burn
+while the engine runs; and an infrared camera sees the engine's heat and its exhaust while it runs. Ground
+equipment goes with its state: on the pad, ready, only the crew's truck and an extinguisher well clear; on its
+stand, chocks, a power cart and cones; a refueller and a crew truck while turning round; a platform, tool trolleys
+and a tug while in repair. The other aircraft on the ramps are scenery built from each type's true length and span.
 
 **The flight** (`blue-flight.js`). The rules fly a point: at the minute an order takes effect it is over the base at
 cruising speed, and at the end it is over the base again and down within the minute. The drawn aircraft:
 
-- is lined up on the runway in use (into the wind of the watch's weather) when the order takes effect and starts
-  its take-off run at that second. Its engine start and taxi are drawn in the minutes before, which a watch
-  played forward never saw (the order did not exist) and a rewound one does;
-- accelerates at its type's own rate (a Reaper leaves the ground at 58 m/s after forty seconds; the high-altitude
-  aircraft sooner and steeper), climbs straight ahead, turns on course and catches the rules' point, which had a
-  minute's head start at cruising speed, by flying at most 1.3 times the rules' speed. They meet in position,
-  height and heading six to fourteen minutes after the run begins; from there the drawn aircraft is the rules';
-- on the way home leaves the rules' route in time to descend at its own rate (ten minutes for a Reaper, seventeen
-  for a Global Hawk), flies round to a straight final approach three degrees steep, and touches down at the
-  second the rules land it. The landing run, the taxi in and the shut-down fall in the first minutes of its
-  turn-round;
+- waits, when it is ready, on the holding pad beside the end of the runway in use (into the wind of the watch's
+  weather), on its own numbered place, engine running. It is on its stand only while it is not available: turning
+  round, in repair, or unserviceable. It starts up and taxies out to the pad in the last minutes before the rules
+  have it ready, and taxies back to its stand if it goes unserviceable while it waits;
+- at the second the rules launch it (the first whole minute at or after the order) moves off the pad, down the
+  link and round onto the centreline, and rolls: about half a minute from moving off to brakes off. Nothing it has
+  done before that depended on the order, so a watch played forward sees no jump;
+- accelerates at its type's own rate, climbs straight ahead, turns on course and catches the rules' point by flying
+  at most 1.3 times the rules' speed. They meet in position, height and heading six to fifteen minutes after the
+  run begins; from there the drawn aircraft is the rules';
+- on the way home leaves the rules' route in time to descend at its own rate, flies round to a straight final
+  approach three degrees steep, and touches down at the second the rules land it. The landing run, the taxi in to
+  its stand and the shut-down fall in the first minutes of its turn-round;
 - flies one circuit if it is recalled within minutes, and abandons its take-off on the runway if recalled within
-  seven minutes of launching. Two aircraft of one base that the rules launch in the same minute roll 35 seconds apart.
+  seven minutes of launching. Two aircraft of one base that the rules launch in the same minute go 35 seconds apart.
 
 The map's marker and track follow the drawn path near the field (`drawnRoute`).
 
+What is still not true to life: the climb. The rules raise an aircraft to its cruising height in ten minutes
+whatever it is, and the drawn path must meet that height at the join, so a Reaper is drawn climbing four or five
+times as fast as one does.
+
 **The view** (`blue-sight.js`). Opening the sensor of an aircraft on the ground shows the airfield from its turret,
 a metre or so above the pavement, level and ahead: it is the free look, with its controls, and nothing can be
-collected through it. It looks along the taxiway, then the runway, then ahead and a little down in the climb, and
-when the drawn path joins the rules' route the same line of sight carries on as the turret's ordinary free look
-(R returns it to the cued ground). Coming home the turret swings up from the ground it was on to the way ahead.
-The status line says what the aircraft is doing: `Taxiing to runway 21`, `Take-off roll, runway 21 · 62 kt`,
-`On final, runway 21 · 2.3 km to run`. The Triton, which opens on its radar, shows its turret's camera on the
-field and keeps it until M gives the radar back.
+collected through it. It looks across the pad at the runway, then along the runway, then ahead and a little down
+in the climb, and when the drawn path joins the rules' route the same line of sight carries on as the turret's
+ordinary free look (R returns it to the cued ground). Coming home the turret swings up from the ground it was on
+to the way ahead. The status line says what the aircraft is doing: `Holding short of runway 21 · ready`,
+`Cleared for take-off · entering runway 21`, `Take-off roll, runway 21 · 62 kt`, `On final, runway 21 · 2.3 km to
+run`. The Triton, which opens on its radar, shows its turret's camera on the field and keeps it until M gives the
+radar back.
 
 The RQ-4B and the RQ-180 carry an imaging radar and no camera. Their operator has no picture on the ground or
 below 600 m, where a radar does not transmit; the console says so and gives the status in words. Above that the
@@ -1072,3 +1095,30 @@ With the two low-observable aircraft added, the two release seeds, 42 and 73,
 score 82 and 90 and an idle watch still scores 5; the scripted analyst flies
 the RQ-170 on both and loses it on seed 73. Over seeds 1 to 40 with seven
 aircraft it scores between 73 and 95, with a median of 85.
+
+## The horizon view (free look)
+
+`sensor-horizon.js` draws what an aircraft's camera sees when it is lifted off its target: a true perspective camera
+at the aircraft's place and height over a spherical Earth. `freeSight`/`gazeAt` in `sensor-aim.js` give the look;
+the free-look path of `sensor-view.js` draws the world's own ground and scenes near the point looked at into a
+frame, the air and cloud into another at about a quarter of the picture's samples, and a last pass (the glass)
+puts the sea, the far land, the sky, the world's frame and the air together and passes the result through a lens
+(bloom from whatever is brighter than the picture can hold).
+
+- **Controls** (`camera-session.js`, `viewfinder.js`): H, Page Up and Page Down, Shift + arrows, drag, zoom, R, and
+  the pitch slider (level at the top of its track, straight down at the bottom; the keys go to 14° above level).
+  Only for an aircraft's camera; never for a radar in use or a satellite. No exposure can be taken in a free look.
+- **Cloud** is one model from the aircraft to the horizon: where it stands is the evidence mask's own pattern
+  (`sensor-atmosphere.js`), read a little broadly so that the mask's last cell of speckle is an eroded edge and not
+  a scatter of specks; its tops have the plan view's masses and cells, with billows at three sizes shown only where
+  a pixel of the lens can hold them; towers and anvils stand where the weather convects. A cloud's face is found by
+  a march, taken as a face, and lit by how it lies to the sun. The evidence rule (`evidenceShown`) is not touched.
+- **The night sky** (`star-catalogue.js`, data in `star-catalogue-data.js`, made by
+  `scripts/build_star_catalogue.py`): 2,851 stars to magnitude 5.5 placed by sidereal time with precession, the
+  Milky Way from a real outline catalogue, five planets from Keplerian elements, the Moon as seen from the aircraft
+  with its phase and seas. Checked against an independent ephemeris in `frontend/tests/sky.test.js`. The globe's
+  star background (`world.js`) uses the same catalogue.
+- **From the ground up**: things standing in the world above the horizon line hide the sky and are veiled by the air
+  only as far as themselves; the world's frame is exposed as the ground picture is, so a floodlit apron at night is
+  a dark field with pools of light; from low down the country has fields, tree lines, woods, roads and villages.
+- Everything shown is a pure function of the view, the watch's time and the picture's size.

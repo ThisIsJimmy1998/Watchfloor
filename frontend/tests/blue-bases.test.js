@@ -12,7 +12,7 @@ globalThis.document ??= {createElement: () => ({width: 0, height: 0, style: {}, 
     {get: (t, k) => k in t ? t[k] : anything(), set: () => true})})};
 const {simulate, aircraftAt, targetsFor} = await import('../src/game.js');
 const {flightAt, drawnRoute, sortiesOf, turnOnto, pathOf, blueNear, FLIGHT, _test: flight} = await import('../src/blue-flight.js');
-const {FIELDS, AIRFRAMES, toSite, toField, fieldPoint, airframeOf, typeOf, standOf, runwayInUse, wayOut, wayIn, basePlaces} = await import('../src/blue-bases.js');
+const {FIELDS, AIRFRAMES, toSite, toField, fieldPoint, airframeOf, typeOf, standOf, runwayInUse, wayIn, padOf, bayOf, wayOn, wayToPad, wayFromPad, basePlaces} = await import('../src/blue-bases.js');
 const {sightOf, basesInView, noPicture, fieldWords} = await import('../src/blue-sight.js');
 const {sightOf: ruledSight} = await import('../src/sensor-aim.js');
 const {standing} = await import('../src/sensor-view.js');
@@ -54,16 +54,17 @@ test('the sorties of a replayed watch: when each left the ground, landed or was 
   assert.deepEqual(sortiesOf(sim.aircraft.get('RQ4-1')).map(s => s.off), [null], 'airborne when the watch opened: no way out to draw');
   assert.ok(sortiesOf(sim.aircraft.get('RQ4-1'))[0].on > 3000);
   assert.deepEqual(sortiesOf(sim.aircraft.get('MQ9-3')), [], 'never tasked: on its stand all day');
-  // an order given at the watch's first second: the aircraft is rolling at 0000Z, not already away
-  const early = simulate(world, {orders: [order('E1', 0, 'MQ9-1')]}), first = flightAt(world, early, asset('MQ9-1'), 0);
+  // an order given at the watch's first second: the aircraft is moving onto the runway at 0000Z, not already away
+  const early = simulate(world, {orders: [order('E1', 0, 'MQ9-1')]}), first = flightAt(world, early, asset('MQ9-1'), 0.5);
   assert.equal(sortiesOf(early.aircraft.get('MQ9-1'))[0].off, 0);
-  assert.equal(first.phase, 'roll'); assert.equal(first.ground, true); assert.equal(flightAt(world, early, asset('MQ9-1'), 75).ground, false);
+  assert.equal(first.phase, 'taxi'); assert.match(first.words, /entering runway/); assert.equal(first.ground, true);
+  assert.equal(flightAt(world, early, asset('MQ9-1'), 40).phase, 'roll'); assert.equal(flightAt(world, early, asset('MQ9-1'), 110).ground, false);
 });
 
 test('the drawn path is continuous in position, height and heading through every phase, for every aircraft', () => {
   for (const a of world.assets.filter(x => !isSatellite(x))) {
     let prev = null; const seen = new Set();
-    for (let t = 0; t <= 24000; t += .5) {
+    for (let t = 0; t <= 27200; t += .5) {
       const f = at(a.id, t);
       seen.add(f.phase);
       if (prev && (f.drawn || prev.drawn)) {
@@ -76,26 +77,29 @@ test('the drawn path is continuous in position, height and heading through every
       if (f.ground) assert.equal(f.agl, 0);
       prev = f;
     }
-    if (a.id === 'MQ9-1') for (const phase of ['parked', 'start', 'taxi', 'lineup', 'roll', 'climb', 'enroute', 'descent', 'final', 'rollout', 'taxi-in', 'shutdown']) assert.ok(seen.has(phase), `MQ9-1 was never in ${phase}`);
+    if (a.id === 'MQ9-1') for (const phase of ['hold', 'parked', 'start', 'taxi', 'lineup', 'roll', 'climb', 'enroute', 'descent', 'final', 'rollout', 'taxi-in', 'shutdown']) assert.ok(seen.has(phase), `MQ9-1 was never in ${phase}`);
   }
 });
 
-test('leaving: lined up when the order takes effect, rolling at that second at the type\'s own acceleration, and meeting the rules\' route exactly', () => {
-  const [p] = plans('MQ9-1'), o = p.out, air = AIRFRAMES.MQ9, reaper = asset('MQ9-1'), v = reaper.speed_kmh / 3.6;
-  assert.equal(o.roll0, 660, 'the minute the order of 610 s takes effect');
-  assert.equal(at('MQ9-1', 659).phase, 'lineup'); assert.match(at('MQ9-1', 655).words, /^Lined up on runway \d\d · rolling in 5 s$/);
-  const start = at('MQ9-1', 660), mid = at('MQ9-1', 680), stand = standOf(world, reaper);
+test('leaving: it waits on the pad, moves onto the runway at the second the order takes effect with no jump, rolls at the type\'s own acceleration, and meets the rules\' route exactly', () => {
+  const [p] = plans('MQ9-1'), o = p.out, air = AIRFRAMES.MQ9, reaper = asset('MQ9-1'), v = reaper.speed_kmh / 3.6, F = FIELDS.BASA, bay = bayOf(F, p.dir, standOf(world, reaper).index);
+  assert.equal(o.from, 660, 'the minute the order of 610 s takes effect');
+  // until then it holds on its own place on the pad, engine running, and has done since the watch opened
+  for (const t of [0, 10, 609, 611, 659.9]) { const f = at('MQ9-1', t), [u, w] = fieldPoint(F, reaper.home, f);
+    assert.equal(f.phase, 'hold'); assert.equal(f.state, 'ready'); assert.match(f.words, /^Holding short of runway \d\d · ready$/); assert.ok(Math.abs(u - bay.u) < .01 && Math.abs(w - bay.v) < .01 && swing(f.heading, bay.heading) < .01); }
+  // the order changes nothing that has already been seen: the aircraft is where it was, and moves off from there
+  assert.ok(apart(at('MQ9-1', 659.9), at('MQ9-1', 660.2)) < .5);
+  assert.equal(at('MQ9-1', 665).phase, 'taxi'); assert.match(at('MQ9-1', 665).words, /^Cleared for take-off · entering runway \d\d$/);
+  assert.ok(o.roll0 > 660 + 15 && o.roll0 < 660 + 60, `rolling ${o.roll0 - 660} s after the launch`);
+  assert.equal(at('MQ9-1', o.roll0 - 1).phase, 'lineup'); assert.ok(swing(at('MQ9-1', o.roll0 - FLIGHT.hold - .5).heading, p.heading) < 3, 'it has come round onto the runway heading before it stops');
+  const start = at('MQ9-1', o.roll0), mid = at('MQ9-1', o.roll0 + 20);
   assert.equal(start.phase, 'roll'); assert.equal(start.speed, 0);
   assert.ok(Math.abs(mid.speed - air.push * 20) < 1e-9 && Math.abs(apart(start, mid) - .5 * air.push * 400) < .5, 'half a times a times t squared down the runway');
-  assert.ok(Math.abs(o.lift - 660 - air.unstick / air.push) < 1e-9);
+  assert.ok(Math.abs(o.lift - o.roll0 - air.unstick / air.push) < 1e-9);
   assert.equal(at('MQ9-1', o.lift - .01).ground, true); assert.equal(at('MQ9-1', o.lift + .5).ground, false);
   assert.ok(Math.abs(at('MQ9-1', o.lift + .01).speed - air.unstick) < .2, 'it leaves the ground at its unstick speed');
-  // before the run: engine start on the stand, then the taxi, in the minutes a watch played forward never saw
-  assert.ok(o.from < 660 - 120 && at('MQ9-1', o.from + 1).phase === 'start' && at('MQ9-1', o.from - 1).phase === 'parked');
-  const parked = at('MQ9-1', 10), [u, w] = fieldPoint(FIELDS.BASA, reaper.home, parked);
-  assert.ok(Math.abs(u - stand.u) < .01 && Math.abs(w - stand.v) < .01);
-  // the join: the same place, height and heading as the rules' aircraft, within six to fourteen minutes, and never faster than 1.3 times its speed
-  assert.ok(o.join >= 660 + FLIGHT.joinFrom && o.join <= 660 + FLIGHT.joinBy);
+  // the join: the same place, height and heading as the rules' aircraft, within three to twenty minutes of the run, and never faster than 1.3 times its speed
+  assert.ok(o.join >= o.roll0 + FLIGHT.joinFrom && o.join <= o.roll0 + FLIGHT.joinBy);
   assert.ok(o.fly.steady <= FLIGHT.fastest * v + 1e-9 && o.fly.steady > v);
   const before = at('MQ9-1', o.join - .05), after = at('MQ9-1', o.join), rules = aircraftAt(sim, 'MQ9-1', o.join);
   assert.equal(before.drawn, true); assert.equal(after.drawn, false);
@@ -125,11 +129,19 @@ test('returning: off the rules\' route in time to come down, a straight final th
   const [u, w] = fieldPoint(FIELDS.BASA, reaper.home, touch), rw = FIELDS.BASA.runways[0];
   assert.ok(Math.abs(w - rw.v) < .01 && u > rw.a + 200 && u < rw.b - 200, 'on the runway, past the threshold');
   // the landing run, the taxi in and the shut-down, ending where it started the day, facing the same way
-  const done = at('MQ9-1', h.until + 1), first = at('MQ9-1', 10);
+  const done = at('MQ9-1', h.until + 1), stand = standOf(world, reaper), [su, sv] = fieldPoint(FIELDS.BASA, reaper.home, done);
   assert.equal(done.phase, 'parked'); assert.equal(done.state, 'turnaround');
-  assert.ok(apart(done, first) < .01 && swing(done.heading, first.heading) < .01);
+  assert.ok(Math.abs(su - stand.u) < .01 && Math.abs(sv - stand.v) < .01, 'on its own stand');
   const last = at('MQ9-1', h.until - FLIGHT.shutDown - .5);
-  assert.equal(last.phase, 'taxi-in'); assert.ok(apart(last, first) < 3 && swing(last.heading, first.heading) < 12, 'it arrives on its stand facing the way it parks');
+  assert.equal(last.phase, 'taxi-in'); assert.ok(apart(last, done) < 3 && swing(last.heading, done.heading) < 12, 'it arrives on its stand facing the way it parks');
+  // turned round, it starts up and taxies out to the pad so as to be there, ready, at the second the rules say it is
+  const ready = done.readyAt, bay = bayOf(FIELDS.BASA, p.dir, stand.index);
+  assert.ok(ready > h.until + 600);
+  assert.equal(at('MQ9-1', ready - 600).phase, 'parked'); assert.equal(at('MQ9-1', ready - 60).phase, 'taxi'); assert.match(at('MQ9-1', ready - 60).words, /holding pad/);
+  const waiting = at('MQ9-1', ready + 1), [bu, bv] = fieldPoint(FIELDS.BASA, reaper.home, waiting);
+  assert.equal(waiting.phase, 'hold'); assert.ok(Math.abs(bu - bay.u) < .01 && Math.abs(bv - bay.v) < .01);
+  let starting = false; for (let t = ready - 400; t < ready; t += 5) starting ||= at('MQ9-1', t).phase === 'start';
+  assert.ok(starting, 'an engine start on the stand before it moves');
   // an aircraft that was in the air when the watch opened has a way home and no way out
   const [g] = plans('RQ4-1');
   assert.equal(g.out, null); assert.ok(g.home && at('RQ4-1', g.home.until + 5).phase === 'parked' && at('RQ4-1', g.home.until + 5).base === 'ANDERSEN');
@@ -147,7 +159,8 @@ test('the runway in use is the one into the wind the watch\'s weather gives', ()
   assert.equal(p.runway, runwayInUse(FIELDS.BASA, wind).name);
   // turn the wind round and the same sortie rolls the other way, from the other end
   const turned = {...world, weather: {...world.weather, flow: {...world.weather.flow, u: -world.weather.flow.u, v: -world.weather.flow.v}}};
-  const there = simulate(turned, {orders: ORDERS}), a = flightAt(turned, there, asset('MQ9-1'), 660), b = flightAt(turned, there, asset('MQ9-1'), 690), here = at('MQ9-1', 690), was = at('MQ9-1', 660);
+  const there = simulate(turned, {orders: ORDERS}), r0 = p.out.roll0, r1 = flight.plansOf(turned, there, asset('MQ9-1'))[0].out.roll0;
+  const a = flightAt(turned, there, asset('MQ9-1'), r1), b = flightAt(turned, there, asset('MQ9-1'), r1 + 30), here = at('MQ9-1', r0 + 30), was = at('MQ9-1', r0);
   assert.ok(swing(a.heading, was.heading) > 179 && apart(a, was) > 2000);
   const run = (p, q) => { const l = toLocal(p, q); return Math.atan2(l.x, -l.z) * 180 / Math.PI; };
   assert.ok(swing(run(a, b), run(was, here)) > 179);
@@ -163,8 +176,9 @@ test('a sortie recalled at once never leaves the ground; one recalled within min
   assert.equal(circuit.out.join, circuit.home.leave, 'the way out and the way home meet at the middle of the sortie');
   assert.ok(circuit.out.join > circuit.out.lift && circuit.home.down > circuit.home.leave);
   // the second Reaper of the base, launched by the rules in the same minute, rolls when the first is clear
-  assert.equal(plans('MQ9-1')[0].out.roll0, 660); assert.equal(circuit.out.roll0, 660 + FLIGHT.gap);
-  assert.ok(apart(at('MQ9-1', 664), at('MQ9-2', 664)) < 1 === false || at('MQ9-2', 664).phase === 'lineup');
+  assert.equal(plans('MQ9-1')[0].out.from, 660); assert.equal(circuit.out.from, 660 + FLIGHT.gap);
+  assert.equal(at('MQ9-2', 664).phase, 'hold'); assert.equal(at('MQ9-1', 664).phase, 'taxi');
+  assert.ok(apart(at('MQ9-1', 10), at('MQ9-2', 10)) > 30, 'each on its own place on the pad');
 });
 
 test('turns are never tighter than the type\'s own, and a path knows its length', () => {
@@ -181,11 +195,21 @@ test('turns are never tighter than the type\'s own, and a path knows its length'
 test('the map\'s route is the rules\' route with the drawn path in its place near the field, and nowhere else different', () => {
   const reaper = asset('MQ9-1'), route = drawnRoute(world, sim, reaper), rules = sim.aircraft.get('MQ9-1').route, [p] = plans('MQ9-1');
   for (let i = 1; i < route.length; i++) assert.ok(route[i].t > route[i - 1].t);
-  const outside = route.filter(q => (q.t < p.out.from || q.t > p.out.join) && (q.t < p.home.leave || q.t > p.home.until));
+  const moving = flight.plansOf(world, sim, reaper).ground.filter(m => m.path), outside = route.filter(q => (q.t < p.out.from || q.t > p.out.join) && (q.t < p.home.leave || q.t > p.home.until) && !moving.some(m => q.t >= m.t0 - 1 && q.t <= m.t1 + 1));
   for (const q of outside) assert.deepEqual(q, rules.find(r => r.t === q.t));
-  const rolling = route.filter(q => q.t >= 660 && q.t <= p.out.lift);
+  const rolling = route.filter(q => q.t >= p.out.roll0 && q.t <= p.out.lift);
   assert.ok(rolling.length >= 6 && rolling.every(q => q.alt === 0 && km(q, reaper.home) < 3), 'on the runway, not six kilometres out');
-  assert.equal(drawnRoute(world, sim, asset('MQ9-3')), sim.aircraft.get('MQ9-3').route, 'an aircraft that never flew has the rules\' route itself');
+  // an aircraft that never flew is drawn only where it taxied, between its stand and the pad, and never off its field
+  const idle = asset('MQ9-3'), stayed = drawnRoute(world, sim, idle);
+  assert.ok(stayed.every(q => q.alt === 0 && km(q, idle.home) < 3));
+  // one that goes unserviceable while it waits on the pad taxies back to its stand, and out again in time to be ready
+  const back = flight.plansOf(world, sim, idle).ground.find(m => m.to === 'stand' && m.path);
+  if (back) {
+    const during = at('MQ9-3', back.t0 + 20), parked = at('MQ9-3', back.t1 + 60), stand = standOf(world, idle), [u, v] = fieldPoint(FIELDS.BAUTISTA, idle.home, parked);
+    assert.equal(at('MQ9-3', back.t0 - 1).phase, 'hold'); assert.equal(during.phase, 'taxi-in'); assert.match(during.words, /not available/);
+    assert.equal(parked.phase, 'parked'); assert.equal(parked.state, 'repair'); assert.ok(Math.abs(u - stand.u) < .01 && Math.abs(v - stand.v) < .01);
+    assert.equal(at('MQ9-3', parked.readyAt + 1).phase, 'hold');
+  }
 });
 
 test('the fields: real runways, every stand on its apron, and ways out and in that keep to the pavement', () => {
@@ -206,9 +230,18 @@ test('the fields: real runways, every stand on its apron, and ways out and in th
     const [x, z] = toSite(F, [1000, 0]), back = toField(F, [x, z]);
     assert.ok(Math.abs(back[0] - 1000) < 1e-9 && Math.abs(back[1]) < 1e-9 && Math.abs(Math.atan2(x, -z) * 180 / Math.PI - F.bearing) < 1e-9);
     for (const dir of [1, -1]) for (const stand of stands) {
-      const out = wayOut(F, stand, dir), rw = F.runways[0];
-      assert.deepEqual(out.points[0], [stand.u, stand.v]); assert.deepEqual(out.points.at(-1), [out.start, rw.v]);
-      assert.ok(out.start > rw.a && out.start < rw.b);
+      // each aircraft has its own place on the pad at the end the runway is used from, behind the holding position
+      const pad = padOf(F, dir), bay = bayOf(F, dir, stand.index), rw = F.runways[0], line = rw.v + F.side * (rw.width / 2 + 42);
+      assert.ok(pad.bays.length >= mates.length && (bay.v - line) * F.side > airframeOf(mates[0]).span / 2 * .7, `${F.id}: the place is clear of the runway's holding position`);
+      assert.ok((bay.u - pad.link) * dir > 0 && Math.abs(bay.u - (dir > 0 ? rw.a : rw.b)) < 500, 'beside the end of the runway');
+      const toPad = wayToPad(F, stand, bay, dir), fromPad = wayFromPad(F, stand, bay, dir), out = wayOn(F, bay, dir);
+      assert.deepEqual(toPad.points[0], [stand.u, stand.v]); assert.deepEqual(toPad.points.at(-1), [bay.u, bay.v]);
+      assert.deepEqual(fromPad.points[0], [bay.u, bay.v]); assert.deepEqual(fromPad.points.at(-1), [stand.u, stand.v]);
+      assert.deepEqual(out.points[0], [bay.u, bay.v]); assert.deepEqual(out.points.at(-1), [out.start, rw.v]);
+      assert.ok(out.start > rw.a && out.start < rw.b && (out.start - out.points.at(-2)[0]) * dir >= 10, 'it straightens on the centreline before the run');
+      // it drives onto its place and off it without turning round: the way in and the way out make one line through it
+      const pIn = toPad.points.at(-2), pOut = out.points[1];
+      assert.ok(Math.abs(Math.atan2(bay.v - pIn[1], bay.u - pIn[0]) - Math.atan2(pOut[1] - bay.v, pOut[0] - bay.u)) < 1e-6);
       const home = wayIn(F, stand, dir, out.start + dir * 300, out.start + dir * 1500);
       assert.deepEqual(home.points.at(-1), [stand.u, stand.v]); assert.ok(F.links.includes(home.off) && (home.off - (out.start + dir * 1500)) * dir >= 0, 'it leaves the runway at a link ahead of where it stopped');
       // the last leg comes onto the stand from behind, so the aircraft stops facing the lane
@@ -225,7 +258,11 @@ test('each base is built as a place: its runways, taxiways, apron and stands are
     for (const rw of F.runways) for (const u of [rw.a + 10, 0, rw.b - 10]) assert.ok(Math.abs(high(u, rw.v) - F.surface) < 1e-6, `${place.base}: the runway at ${u}`);
     assert.ok(Math.abs(high(0, F.taxiway) - F.surface) < 1e-6);
     for (const [u, v] of F.stands) assert.ok(Math.abs(high(u, v) - F.surface) < 1e-6, `${place.base}: the stand at ${u}, ${v}`);
-    for (const dir of [1, -1]) { const way = pathOf(wayOut(F, {u: F.stands[0][0], v: F.stands[0][1]}, dir).points); for (let d = 0; d <= way.length; d += 15) { const [u, v] = way.at(d); assert.ok(Math.abs(high(u, v) - F.surface) < 1e-6, `${place.base}: the way out leaves the pavement at ${u.toFixed(0)}, ${v.toFixed(0)}`); } }
+    for (const dir of [1, -1]) for (const index of [0, F.pad.bays - 1]) {
+      const stand = {u: F.stands[index % F.stands.length][0], v: F.stands[index % F.stands.length][1], index}, bay = bayOf(F, dir, index);
+      for (const [name, route] of [['to the pad', wayToPad(F, stand, bay, dir)], ['onto the runway', wayOn(F, bay, dir)], ['back from the pad', wayFromPad(F, stand, bay, dir)]]) {
+        const way = pathOf(route.points); for (let d = 0; d <= way.length; d += 9) { const [u, v] = way.at(d); assert.ok(Math.abs(high(u, v) - F.surface) < 1e-6, `${place.base}: the way ${name} leaves the pavement at ${u.toFixed(0)}, ${v.toFixed(0)}`); } }
+    }
     const way = pathOf(wayIn(F, {u: F.stands[0][0], v: F.stands[0][1]}, 1, F.runways[0].a + 320, F.runways[0].a + 1500).points);
     for (let d = 0; d <= way.length; d += 15) { const [u, v] = way.at(d); assert.ok(Math.abs(high(u, v) - F.surface) < 1e-6, `${place.base}: the way in leaves the pavement at ${u.toFixed(0)}, ${v.toFixed(0)}`); }
     // the grass beside the runway is the field's own level, a step below its pavement
@@ -233,7 +270,7 @@ test('each base is built as a place: its runways, taxiways, apron and stands are
     // cost: one merged mesh of fixed works, its lamps one cloud, within the scene limits
     let meshes = 0, triangles = 0;
     scene.group.traverse(o => { if (o.isMesh || o.isPoints) { meshes++; const g = o.geometry; triangles += (g.index ? g.index.count : g.attributes.position.count) / 3; } });
-    assert.ok(meshes <= 60 && triangles < 450000, `${place.base}: ${meshes} draw calls, ${Math.round(triangles)} triangles`);
+    assert.ok(meshes <= 95 && triangles < 560000, `${place.base}: ${meshes} draw calls, ${Math.round(triangles)} triangles`);
     assert.ok(scene.group.getObjectByName('airfield lights').geometry.attributes.position.count > 300);
     // the lamps come on with the dusk at the base and go off with the day
     const night = scene.group.getObjectByName('airfield lights').material.uniforms.uNight, noon = ((12 - place.lon / 15 + 24) % 24) * 3600;
@@ -241,9 +278,9 @@ test('each base is built as a place: its runways, taxiways, apron and stands are
     scene.animate((noon + 43200) % 86400); assert.equal(night.value, 1);
     scene.dispose();
   }
-  // Andersen stands on its plateau, 165 m above a coastal terrace and the sea; the other two are on low ground
+  // Andersen stands on its plateau, 188 m above a coastal terrace and the sea; the other two are on low ground
   const guam = buildBaseScene(basePlaces(world).find(p => p.base === 'ANDERSEN'), world).group.userData.ground;
-  assert.ok(Math.abs(guam.heightAt(...toSite(FIELDS.ANDERSEN, [350, 0])) - 165) < .1 && guam.heightAt(3300, -400) < 4 && guam.heightAt(3300, -400) > 0 && guam.heightAt(4300, -400) === 0);
+  assert.ok(Math.abs(guam.heightAt(...toSite(FIELDS.ANDERSEN, [350, 0])) - 188) < .1 && guam.heightAt(3750, -400) < 4 && guam.heightAt(3750, -400) > 0 && guam.heightAt(4900, -400) === 0);
 });
 
 test('the aircraft are the Hangar\'s models at true size, and each state has its ground equipment', () => {
@@ -252,13 +289,15 @@ test('the aircraft are the Hangar\'s models at true size, and each state has its
     assert.ok(Math.abs(box.max.z - box.min.z - spec.span) < spec.span * .01, `${type}: a span of ${box.max.z - box.min.z} m`);
     assert.ok(Math.abs(m.length - spec.length) < spec.length * .1, `${type}: ${m.length} m long`);
     assert.ok(Math.abs(box.max.x + box.min.x) < .01 && box.max.x > 0, 'nose along +x, about its middle');
-    assert.ok(box.min.y >= m.sits - .01 && (m.gear ? m.sits > .8 : box.min.y < .05), 'on its wheels');
+    m.gear.computeBoundingBox();
+    assert.ok(m.gear && Math.abs(m.gear.boundingBox.min.y) < .08 && box.min.y > .15, `${type}: on its wheels, its skin ${box.min.y.toFixed(2)} m clear of the pavement`);
+    assert.equal(!!m.prop, type === 'MQ9', 'only the Reaper has a propeller');
     assert.ok(m.triangles > 15000 && m.triangles < 35000);
     assert.equal(blueModel(type), m, 'made once and shared');
     assert.equal(m.body.attributes.tone.count, m.body.attributes.position.count);
     // a conventional airframe returns radar strongly; the two flying wings hardly at all
     assert.equal(m.body.attributes.tone.getX(0) < .1, type === 'RQ170' || type === 'RQ180');
-    for (const state of ['parked', 'start', 'turnaround', 'repair']) assert.ok(groundCrew(type, state).attributes.position.count > 30);
+    for (const state of ['ready', 'parked', 'start', 'turnaround', 'repair']) assert.ok(groundCrew(type, state).attributes.position.count > 30);
     const size = s => groundCrew(type, s).attributes.position.count;
     assert.ok(size('start') < size('parked') && size('parked') < size('turnaround') && size('turnaround') < size('repair'), 'more about it the longer it is to stay');
   }
@@ -280,7 +319,7 @@ test('the sensor of an aircraft on its field: the view from the turret, ahead an
   const turned = sightOf(world, sim, reaper, 10, {size, gaze: {yaw: 300, pitch: -4, fov: 12}});
   assert.deepEqual([turned.free.yaw, turned.free.pitch, turned.free.fov], [300, -4, 12]);
   // along the runway on the run, and down a little once it is up
-  const [p] = plans('MQ9-1'), roll = sightOf(world, sim, reaper, 680, {size}), up = sightOf(world, sim, reaper, p.out.lift + 60, {size});
+  const [p] = plans('MQ9-1'), roll = sightOf(world, sim, reaper, p.out.roll0 + 12, {size}), up = sightOf(world, sim, reaper, p.out.lift + 60, {size});
   assert.ok(swing(roll.free.yaw, p.heading) < .01 && roll.free.pitch === -1.2);
   assert.ok(up.forced && up.free.pitch < -3 && up.free.alt > 150);
   // the camera never jumps: from the stand to the join it moves no faster than the aircraft, and at the join the
@@ -294,14 +333,14 @@ test('the sensor of an aircraft on its field: the view from the turret, ahead an
   }
   const joined = sightOf(world, sim, reaper, p.out.join + 5, {size, gaze: {yaw: 10, pitch: -5, fov: 26}});
   assert.ok(joined.free && !joined.forced && Math.abs(joined.free.alt - aircraftAt(sim, 'MQ9-1', p.out.join + 5).alt * 1000) < 1e-6, 'past the join the sight is the rules\' own');
-  assert.equal(fieldWords(world, sim, reaper, p.out.join + 5), null); assert.match(fieldWords(world, sim, reaper, 500), /^Taxiing to runway/);
+  assert.equal(fieldWords(world, sim, reaper, p.out.join + 5), null); assert.match(fieldWords(world, sim, reaper, 500), /^Holding short of runway/); assert.match(fieldWords(world, sim, reaper, 670), /entering runway/);
 });
 
 test('an aircraft with a radar and no camera shows nothing on the ground, and says why; in the air its radar picture is the rules\' own', () => {
   const b = asset('RQ180-1'), [p] = plans('RQ180-1'), size = {width: 1440, height: 900};
   const ground = sightOf(world, sim, b, 100, {size});
   assert.equal(ground.ok, false); assert.equal(ground.radarOnly, true);
-  assert.match(noPicture(world, sim, b, 100)[0], /^Parked at Andersen/); assert.match(noPicture(world, sim, b, 100)[1], /radar and no camera.*does not transmit on the ground/);
+  assert.match(noPicture(world, sim, b, 100)[0], /^Holding short of runway 24L/); assert.match(noPicture(world, sim, b, 100)[1], /radar and no camera.*does not transmit on the ground/);
   assert.match(noPicture(world, sim, b, p.out.roll0 + 10)[0], /^Take-off roll, runway 24L/);
   assert.equal(sightOf(world, sim, b, p.out.lift + 5, {size}).ok, false, 'not below 600 m');
   let t = p.out.lift; while (at('RQ180-1', t).agl <= FLIGHT.radarOn) t += 1;
@@ -326,6 +365,6 @@ test('a base costs nothing in a picture that cannot see it', () => {
   // and near: a satellite's picture of the base has it, with what is parked there
   const over = basesInView(world, {at: world.bases.BASA, orbital: true, mode: 'EO', extent: 7000});
   assert.deepEqual(over.map(p => p.base), ['BASA']);
-  assert.deepEqual(blueNear(world, sim, 10, new Set(['BASA'])).map(b => [b.id, b.phase, b.state]), [['MQ9-1', 'parked', 'parked'], ['MQ9-2', 'parked', 'parked'], ['RQ170-1', 'parked', 'parked']]);
+  assert.deepEqual(blueNear(world, sim, 10, new Set(['BASA'])).map(b => [b.id, b.phase, b.state]), [['MQ9-1', 'hold', 'ready'], ['MQ9-2', 'hold', 'ready'], ['RQ170-1', 'hold', 'ready']]);
   assert.deepEqual(blueNear(world, sim, 6000, new Set(['BASA'])).map(b => [b.id, b.state]), [['MQ9-2', 'turnaround'], ['RQ170-1', 'turnaround']], 'the first Reaper is away; the two that came back stand there, turning round');
 });
