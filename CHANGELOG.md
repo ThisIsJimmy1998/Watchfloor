@@ -19,11 +19,18 @@ The rules, the evidence record, the scoring and the ground picture are unchanged
   where the lens can hold them. Under a narrow lens a cumulus has crisp, billowed edges.
 - **From beneath**: the overcast is a grey ceiling with texture and no blue cast (the air under it is not sunlit);
   rain falls past the lens where it rains on the aircraft; inside cloud is a neutral grey by day and near black by night.
-- **The sea**: no train of wind waves (it drew a net); whitecaps come and go with the clock and gather in the wind's
-  gusts.
+- **The sea**: no train of wind waves (it drew a net); each whitecap is drawn by lot in its own patch of sea, comes
+  and goes with the clock, and there are more of them where the gusts are. No lattice of dots at any height.
 - **The land from low down**: fields, tree lines, woods, roads and villages round an airfield, and the same pattern
   on the world's own plain country.
 - **The Moon** has a clean limb, an elliptical terminator and its seas; moonlight is a little brighter.
+- **Convection**: a tower's trunk stands whole above the deck whatever lanes the mask has under it; its side has
+  heads two to four kilometres across stacked by height; rain hangs in shafts under the cells, with scud under what rains.
+- **The country by its place**: central Luzon is a rice plain, the north of Guam limestone forest and scrub, Palawan
+  forest behind its towns (`countryAt` in `sensor-horizon.js`; from knowledge of the places, not a survey).
+- **Infrared over an airfield** has a level and gain when the camera is low, so that pavement, grass, roofs and
+  lamps stand apart; lamps bloom a little in the optical camera at night.
+- The free look's near plane follows the camera's height above the ground beneath it (`agl` from a field sight).
 
 ## Unreleased: Blue's airfields, and aircraft that leave and return to them
 

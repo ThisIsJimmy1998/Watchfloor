@@ -145,3 +145,13 @@ test('the moon is where the almanac puts it: opposite the sun and whole when ful
   const rising = [...Array(48)].map((_, i) => full + i * 1800e3).map(ms => moonLocal(at.lat, at.lon, ms)), up = rising.filter(m => m.y > .2);
   assert.ok(up.length > 10 && up[0].x > .3 && up.at(-1).x < -.3, 'east at its rising, west at its setting');
 });
+
+test('the country round a place is of the place: a rice plain in Pampanga, forest and scrub on Guam and Palawan', async () => {
+  const {countryAt} = await import('../src/sensor-horizon.js');
+  assert.ok(countryAt(14.99, 120.49) > .85, 'Basa stands in worked fields');
+  assert.ok(countryAt(13.55, 144.9) < .2, 'the north of Guam is forest and scrub');
+  assert.ok(countryAt(9.74, 118.75) < .35, 'Palawan is forest behind its towns');
+  assert.ok(Math.abs(countryAt(20, 110) - .55) < 1e-9, 'elsewhere a mixture');
+  assert.equal(countryAt(14.99, 120.49), countryAt(14.99, 120.49));
+  for (let lon = 119; lon < 123; lon += .1) { const v = countryAt(15.2, lon); assert.ok(v >= .1 && v <= .94); }
+});

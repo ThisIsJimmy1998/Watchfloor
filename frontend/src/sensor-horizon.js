@@ -243,7 +243,7 @@ void air(vec3 d, float b, float tEnd, out vec3 scat, out vec3 trans) {
       // and so is what a long path lets through of it: a horizon seen through much haze is white, not the colour of a sunset
       // (by day: with the sun on the horizon the long path's own colour is the colour of the dusk)
       vec3 Tp = mix(T, vec3(dot(T, vec3(.3333))), .75 * smoothstep(.02, .3, dot(hSunDir, hCam) / length(hCam)));
-      scat += (mix(T, Tp, .4) * sunl * (BR * rho.x * pr + hMie * rho.y * pm) + Tp * mix(hAmb, vec3(lum(hAmb)), hUnder) * (BR * rho.x + 2.4 * hMie * rho.y)) * dt;
+      scat += (mix(T, Tp, .4) * sunl * (BR * rho.x * pr + hMie * rho.y * pm) + Tp * mix(hAmb, vec3(lum(hAmb)), hUnder) * (1. + 1.6 * hUnder) * (BR * rho.x + 2.4 * hMie * rho.y)) * dt;
       od += rho * dt;
     }
     trans = exp(-(BR * od.x + 1.1 * hMie * od.y));
