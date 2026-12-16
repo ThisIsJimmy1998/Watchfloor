@@ -225,7 +225,8 @@ void air(vec3 d, float b, float tEnd, out vec3 scat, out vec3 trans) {
       #endif
       // (haze is lit many times over by its own scattering: it is pale, not the colour of the light that reached it once)
       // and so is what a long path lets through of it: a horizon seen through much haze is white, not the colour of a sunset
-      vec3 Tp = mix(T, vec3(dot(T, vec3(.3333))), .75);
+      // (by day: with the sun on the horizon the long path's own colour is the colour of the dusk)
+      vec3 Tp = mix(T, vec3(dot(T, vec3(.3333))), .75 * smoothstep(.02, .3, dot(hSunDir, hCam) / length(hCam)));
       scat += (mix(T, Tp, .4) * sunl * (BR * rho.x * pr + hMie * rho.y * pm) + Tp * hAmb * (BR * rho.x + 2.4 * hMie * rho.y)) * dt;
       od += rho * dt;
     }
@@ -605,7 +606,9 @@ void main() {
   vec4 second = .25 * (texture2D(hAir2, vUv + e1) + texture2D(hAir2, vUv - e1) + texture2D(hAir2, vUv + e2) + texture2D(hAir2, vUv - e2));
   vec3 color = vec3(0.);
   float fade = 1., graze = 0.;
-  if (ground) {
+  // (under cloud or in it nothing behind shows: none of it is worked out)
+  if (air.a > .992) {
+  } else if (ground) {
     vec3 p = hCam + s0 * d, n = p / RE;
     vec2 m = mapOf(p);
     float mu = dot(n, hSunDir), muv = max(dot(n, -d), .015), px = s0 * hPix / muv;
@@ -875,9 +878,11 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     // Whether anything far brighter than the picture can hold may be in it, for the lens to bloom: the disc in or near
     // the frame, its glitter on the sea below it, a discharge at night.
     const off = Math.acos(Math.max(-1, Math.min(1, sunDir.dot(g.fwd)))) / RAD, corner = Math.atan(Math.hypot(g.tanX, g.tanY)) / RAD, up = rise > -.6;
-    const turn = Math.abs(((Math.atan2(lamp.x, -lamp.z) / RAD - free.yaw + 540) % 360) - 180);
+    // (the glitter lies about where the sea would mirror the lamp: as far below level as the lamp is above it, on its
+    // bearing, drawn out toward the horizon when the lamp is low)
+    const mirror = sunDir.clone().addScaledVector(g.up, -2 * sunDir.dot(g.up)), glitter = Math.acos(Math.max(-1, Math.min(1, mirror.dot(g.fwd)))) / RAD;
     const moonOff = Math.acos(Math.max(-1, Math.min(1, moonDir.dot(g.fwd)))) / RAD;
-    const bright = (moonPower * u.hExpo.value > 1.2 && moonOff < corner + 8) || (up && off < corner + 10) || (up && !thermal && free.pitch < 4 && turn < Math.atan(g.tanX) / RAD + 30 && lamp.y > .01) || !!lightning;
+    const bright = (moonPower * u.hExpo.value > 1.2 && moonOff < corner + 8) || (up && off < corner + 10) || (up && !thermal && lamp.y > .01 && glitter < corner + 14 + 10 * (1 - smooth(.1, .5, lamp.y))) || !!lightning;
     u.hFlash.value = lightning ? wx.flash : 0;
     if (lightning) { const p = toLocal(frame, wx.strike); u.hStrike.value.set(p.x, p.z); }
     // what stands highest anywhere the picture can see
@@ -911,7 +916,8 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   // Draw the air for a picture of this many samples, then (after the caller has drawn the world into scene() and
   // the things in it into things()) the glass onto the renderer's own canvas.
   function drawAir(rw, rh) {
-    const w = Math.max(96, Math.round(rw / 3.5)), h = Math.max(72, Math.round(rh / 3.5));
+    // (from far above everything the cloud is far off and its picture can be a little coarser)
+    const part = u.hAlt.value > 11000 ? 4.1 : 3.5, w = Math.max(96, Math.round(rw / part)), h = Math.max(72, Math.round(rh / part));
     if (air.width !== w || air.height !== h) air.setSize(w, h);
     u.hAirCell.value.set(1 / w, 1 / h);
     renderer.setRenderTarget(air); renderer.render(airScene, flat); renderer.setRenderTarget(null);

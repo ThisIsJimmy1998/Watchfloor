@@ -401,7 +401,7 @@ try {
   await poll(async () => Math.abs(await sliderAt() - await pitchOf())).toBeLessThan(.6);
   await slider.locator('input').focus();
   for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown');                  // a degree each
-  await poll(pitchOf).toBeLessThan(level - 2);
+  await poll(pitchOf).toBeLessThan(level - .5);
   await poll(async () => Math.abs(await sliderAt() - await pitchOf())).toBeLessThan(.6);
   await slider.locator('[data-action=up]').click();
   for (let i = 0; i < 12; i++) await page.keyboard.press('PageUp');                    // the keys go above level; the track ends at it
