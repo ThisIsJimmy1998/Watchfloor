@@ -28,7 +28,7 @@ import {toLocal, toGeo} from './world-frame.js';
 import {worldDensity} from './wide-weather.js';
 import {densityFor, topOf, rainOf, moonLocal} from './weather-visuals.js';
 import {landRings, lakeRings, countryAt} from './region.js';
-import {regionTexture, nearbyWorks, townNear, REGION_HALF} from './region-maps.js';
+import {regionTexture, nearbyWorks, townNear, reliefInSight, REGION_HALF} from './region-maps.js';
 import {stars as starCatalogue, planets, skyTurn, milkyWay, GALACTIC, faintest, tintOf} from './star-catalogue.js';
 
 export const EARTH = 6371008.8;
@@ -1024,7 +1024,7 @@ void main() {
         }
       }
       // ---- airfields: the runway on its true heading, its markings, an apron beside it; by night its edge lights
-      for (int i = 0; i < 4; i++) {
+      if (land.b > .03) for (int i = 0; i < 4; i++) {
         vec4 fa = hFieldA[i], fb = hFieldB[i];
         if (fb.x <= 0.) continue;
         vec2 rel = m - fa.xy; float along = dot(rel, fa.zw), across = dot(rel, vec2(-fa.w, fa.z));
@@ -1246,7 +1246,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     }
     // the region's rule on this frame's map, and the cores and airfields nearest where the camera looks
     regionNow = regionTexture(frame, REGION_HALF);
-    u.hRegion.value = regionNow.texture; u.hRegBox.value.fromArray(regionNow.box); u.hReliefTop.value = regionNow.top + 80;
+    u.hRegion.value = regionNow.texture; u.hRegBox.value.fromArray(regionNow.box); { const at = toLocal(frame, free); regionNow.seen = reliefInSight(regionNow, at.x, at.z, free.alt); u.hReliefTop.value = regionNow.seen + 80; }
     { const key = [frame.id, Math.round(anchor.x / 15000), Math.round(anchor.z / 15000)].join('/');
       if (key !== worksKey) {
         worksKey = key;
@@ -1338,7 +1338,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     const convects = farMost > .55;
     u.hTop.value = BASE + 900 + Math.max(farTop, .1) * TOPM * 1.09 + (convects ? 2200 : 0) + 200;
     u.hNear.value.set(anchor.x, anchor.z, ground ? ground.from : 0, ground ? ground.to : 0);
-    const relief = regionNow.top > 20;
+    const relief = regionNow.seen > 5;
     const needs = {relief, low: free.alt < BASE + 300, pattern: near?.needs?.pattern ?? 1, mask: !!near && !(near.needs.clear), clouds, towers: clouds && (convects || BASE + 770 + .585 * farTop * TOPM > BASE + DECK - 200), rain: clouds && farMost > .62, thermal, lit: !thermal && (s.y > -.3 || moonlit), flash: !!lightning};
     airMesh.material = material('air', needs, n => airShader(layers, tile.mean, n));
     // The night sky: the turn from the catalogue's frame to space for this place and instant, the faintest star the

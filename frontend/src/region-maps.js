@@ -36,7 +36,11 @@ export function regionField(frame, half) {
       data[o + 2] = Math.round(255 * mix(worked) * (1 - Math.min(1, Math.max(0, (h - 140) / 480)))); data[o + 3] = Math.round(255 * mix(ponds));
     }
   }
-  out = {key, data, box: [-half, -half, 2 * half, 2 * half], top, urban};
+  // the highest ground in each of 64 by 64 parts of the square, for asking what high ground a camera could see
+  const C = 64, per = n / C, coarse = new Float32Array(C * C);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const v = data[(j * n + i) * 4], o = Math.floor(j / per) * C + Math.floor(i / per); if (v > coarse[o]) coarse[o] = v; }
+  for (let o = 0; o < C * C; o++) coarse[o] = (coarse[o] / 255) ** 2 * REGION_TOP;
+  out = {key, data, box: [-half, -half, 2 * half, 2 * half], top, urban, coarse, half};
   kept.set(key, out);
   if (kept.size > 4) kept.delete(kept.keys().next().value);
   return out;
@@ -63,3 +67,16 @@ export function nearbyWorks(frame, at, cores = 12, fields = 4) {
 }
 // Is any town's footprint within `km` of a place (for a night picture to know there may be lights in it)?
 export function townNear(lat, lon, km) { return places().some(p => Math.abs(p.lat - lat) * 111.2 < km + p.a && Math.hypot((p.lat - lat) * 111.2, (p.lon - lon) * 111.2 * Math.cos(lat * Math.PI / 180)) < km + p.a); }
+// The highest ground a camera at (x, z) of the frame and `alt` metres up could have in its line of sight: land whose
+// top stands over the camera's horizon. Nought when there is none (open sea far from any coast: nothing to march).
+export function reliefInSight(field, x, z, alt) {
+  const C = 64, cell = 2 * field.half / C, R = 6371008.8, own = Math.sqrt(2 * R * Math.max(2, alt));
+  let top = 0;
+  for (let j = 0, o = 0; j < C; j++) for (let i = 0; i < C; i++, o++) {
+    const h = field.coarse[o];
+    if (h <= top || h < 3) continue;
+    const d = Math.max(0, Math.hypot(-field.half + (i + .5) * cell - x, -field.half + (j + .5) * cell - z) - .75 * cell);
+    if (d < own + Math.sqrt(2 * R * h)) top = h;
+  }
+  return top;
+}
