@@ -51,6 +51,7 @@ export function taskingHtml(world, game, pir, t, only) {
         return `<div class="tk-option ${f.tone}"><div><strong>${esc(o.label)}</strong>
           <span>${Math.round(o.distanceKm)} km · on station <b>${dtg(o.eta)}</b>${o.late ? ' · <i class="late">after the LTIOV</i>' : ''}</span>
           <span>${look.ok ? `${esc(MODE_TEXT[look.mode])}, GSD ${look.gsd.toFixed(2)} m · ${esc(f.text)}` : esc(f.text)}</span>
+          ${o.height?.climbing ? `<span>Still climbing on arrival: ${o.height.km.toFixed(1)} km of its ${o.height.cruiseKm.toFixed(1)} km, at cruise by ${dtg(o.height.cruiseAt)}. The look is from the height it will have.</span>` : ''}
           ${o.cloud ? `<span>CFLOS on arrival ${pct(o.cloud.first)} at ${Math.round(look.elevation)}° elevation; ${pct(o.cloud.fourHours)} for at least one clear look in four hours</span>` : look.ok ? '<span>Radar: cloud and darkness are not a factor</span>' : ''}
           ${look.ok && o.others?.length ? `<span class="tk-modes">The operator can change sensor on station: ${o.others.map(x => x.look.ok
             ? `${esc(MODE_TEXT[x.mode])}, GSD ${x.look.gsd.toFixed(2)} m · ${esc(x.look.dark ? 'no daylight then' : fit(pir, x.mode, x.look.tier).text)}`

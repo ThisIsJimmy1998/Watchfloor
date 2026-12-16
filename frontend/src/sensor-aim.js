@@ -36,7 +36,7 @@ export const AIM = {
   // imaging radars). `idle` is the field shown when nothing is cued.
   wide: Object.fromEntries(Object.entries(SEARCH).map(([k, v]) => [k, v.field * 1000])),
   steer: Object.fromEntries(Object.entries(SEARCH).map(([k, v]) => [k, v.steer * 1000])),
-  idle: {satellite: 40000, radarSatellite: 40000, turret: 6000, maritimeRadar: 40000, standoffRadar: 40000, radar: 40000, tacticalRadar: 30000},
+  idle: {satellite: 40000, radarSatellite: 40000, turret: 6000, maritimeRadar: 40000, standoffRadar: 40000, radar: 40000, tacticalRadar: 25000},
   cover: 2.6,        // left alone, the sensor arrives on a subject under way showing this many times the radius its estimate could be out by
   floor: 20,         // a satellite's sensor is not steered below this elevation
 };
