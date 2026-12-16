@@ -68,8 +68,9 @@ test('the operator steers about the estimate, and an aircraft on station holds i
   const {sat: s, pass} = access('EO'), t = pass.tca, est = mover.aim(t);
   const off = sightOf(world, sim, s, t, {size, selected: mover.id, pan: {x: 9000, z: -4000}});
   close(toLocal(est, off.at).x, 9000, 1); close(toLocal(est, off.at).z, -4000, 1);
-  const g = newGame(), triton = asset('MQ4C-1'), pir = g.sim.pirs.find(p => p.id === mover.id);
-  assert.ok(g.order(triton.id, pir.id, 'standoff', 0).ok);
+  const g = newGame(), triton = asset('MQ4C-1');
+  assert.ok(g.order(triton.id, mover.id, 'standoff', 0).ok);
+  const pir = g.sim.pirs.find(p => p.id === mover.id);        // (the estimate of the watch as ordered: its crew's contact reports are in it)
   const on = g.sim.events.find(e => e.asset === triton.id && e.kind === 'on_station').t;
   let previous = null;
   for (let t2 = on + 300; t2 <= on + 3900; t2 += 600) {

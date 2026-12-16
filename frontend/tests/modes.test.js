@@ -260,7 +260,9 @@ test('the scripted analyst uses the sensors as an operator would, and a watch ca
   for (const s of a.game.log.shots) assert.ok(carried(s.asset).includes(s.mode), `${s.asset} ${s.mode}`);
   // somewhere in the watch an aircraft was used through a sensor other than the one its orbit opens on
   const orders = a.game.log.orders.filter(o => !o.rtb), opened = s => { const o = orders.filter(x => x.asset === s.asset && x.t <= s.t).at(-1), p = o && world.assets.find(x => x.id === s.asset).profiles[o.profile]; return p && [p.mode, p.night_mode].filter(Boolean); };
-  assert.ok(a.game.log.shots.some(s => opened(s) && !opened(s).includes(s.mode)), 'a sensor was chosen');
+  // (by its operator for an exposure, or by its crew to find a subject under way: a Reaper's radar, where its orbit opens on the camera)
+  const crewChose = a.game.sim.holds.some(h => h.foundBy === 'tacticalRadar') || a.game.sim.searches.some(x => x.sensor === 'tacticalRadar');
+  assert.ok(a.game.log.shots.some(s => opened(s) && !opened(s).includes(s.mode)) || crewChose, 'a sensor was chosen');
   assert.ok(a.result.score >= 70 && a.result.score <= 95, `scored ${a.result.score}`);
   assert.equal(playWatch(world, {idle: true}).result.score, 5);
   assert.equal(still.meta.moving_targets, false);

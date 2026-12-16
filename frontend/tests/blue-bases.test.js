@@ -25,7 +25,8 @@ const {isSatellite} = await import('../src/sensors.js');
 
 const world = JSON.parse(readFileSync(new URL('./fixtures/world-42.json', import.meta.url), 'utf8'));
 const asset = id => world.assets.find(a => a.id === id), pir0 = world.pirs.find(p => p.issued === 0).id;
-const order = (id, t, a, profile = 'close') => ({id, t, asset: a, pir: pir0, profile}), recall = (id, t, a) => ({id, t, asset: a, rtb: true});
+// (sent to hold at the estimate: what a crew does on station about a subject under way is another test's, crew.test.js)
+const order = (id, t, a, profile = 'close') => ({id, t, asset: a, pir: pir0, profile, search: false}), recall = (id, t, a) => ({id, t, asset: a, rtb: true});
 // One watch with every kind of sortie in it: a long one, a second from the same base in the same minute recalled after
 // eleven minutes, one recalled at once, a high-altitude aircraft from Guam, and one that was airborne when the watch opened.
 const ORDERS = [order('O1', 610, 'MQ9-1'), recall('O2', 9000, 'MQ9-1'), order('O3', 615, 'MQ9-2'), recall('O4', 1300, 'MQ9-2'), order('O5', 1800, 'RQ180-1'), recall('O6', 12000, 'RQ180-1'),
