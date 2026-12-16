@@ -926,3 +926,30 @@ With the two low-observable aircraft added, the two release seeds, 42 and 73,
 score 82 and 90 and an idle watch still scores 5; the scripted analyst flies
 the RQ-170 on both and loses it on seed 73. Over seeds 1 to 40 with seven
 aircraft it scores between 73 and 95, with a median of 85.
+
+## The horizon view (free look)
+
+`sensor-horizon.js` draws what an aircraft's camera sees when it is lifted off its target: a true perspective camera
+at the aircraft's place and height over a spherical Earth. `freeSight`/`gazeAt` in `sensor-aim.js` give the look;
+the free-look path of `sensor-view.js` draws the world's own ground and scenes near the point looked at into a
+frame, the air and cloud into another at about a quarter of the picture's samples, and a last pass (the glass)
+puts the sea, the far land, the sky, the world's frame and the air together and passes the result through a lens
+(bloom from whatever is brighter than the picture can hold).
+
+- **Controls** (`camera-session.js`, `viewfinder.js`): H, Page Up and Page Down, Shift + arrows, drag, zoom, R, and
+  the pitch slider (level at the top of its track, straight down at the bottom; the keys go to 14° above level).
+  Only for an aircraft's camera; never for a radar in use or a satellite. No exposure can be taken in a free look.
+- **Cloud** is one model from the aircraft to the horizon: where it stands is the evidence mask's own pattern
+  (`sensor-atmosphere.js`), read a little broadly so that the mask's last cell of speckle is an eroded edge and not
+  a scatter of specks; its tops have the plan view's masses and cells, with billows at three sizes shown only where
+  a pixel of the lens can hold them; towers and anvils stand where the weather convects. A cloud's face is found by
+  a march, taken as a face, and lit by how it lies to the sun. The evidence rule (`evidenceShown`) is not touched.
+- **The night sky** (`star-catalogue.js`, data in `star-catalogue-data.js`, made by
+  `scripts/build_star_catalogue.py`): 2,851 stars to magnitude 5.5 placed by sidereal time with precession, the
+  Milky Way from a real outline catalogue, five planets from Keplerian elements, the Moon as seen from the aircraft
+  with its phase and seas. Checked against an independent ephemeris in `frontend/tests/sky.test.js`. The globe's
+  star background (`world.js`) uses the same catalogue.
+- **From the ground up**: things standing in the world above the horizon line hide the sky and are veiled by the air
+  only as far as themselves; the world's frame is exposed as the ground picture is, so a floodlit apron at night is
+  a dark field with pools of light; from low down the country has fields, tree lines, woods, roads and villages.
+- Everything shown is a pure function of the view, the watch's time and the picture's size.

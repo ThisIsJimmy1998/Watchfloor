@@ -58,6 +58,38 @@ requirements, which variants, which White Cell events); when each falls is now t
   within two points of what they were. The largest rises are seeds 6 and 42 (+7), whose late requirements now arrive
   hours earlier; the largest falls are seeds 30 (−9), 13 and 28 (−8), each with a movement requirement that had
   twelve hours or all day and now has six to ten.
+## Unreleased: the horizon view, third pass: cloud as a solid thing, the look from an airfield, the sea and the land from low down
+
+The rules, the evidence record, the scoring and the ground picture are unchanged.
+
+### Fixed
+- **Things standing above the horizon vanished in a ground-level free look** (a parked aircraft's fuselage, hangars,
+  the tower): the whole sky's light was laid over them. They now hide the sky and are veiled by the air only as far
+  as themselves.
+- **A lit airfield at night burnt out** in the optical camera: the world's own frame and the short look's veil were
+  brightened with the night a second time. It is now a dark field with pools of floodlight and points of light.
+- **Small clouds near the camera were drawn as a scatter of dots**, and thin edges in stripes: a broad pre-test of
+  the mask stepped over them on some rays. It is now used only far off.
+
+### Changed
+- **Cloud is lit as a solid**: the face a ray finds is taken as a face and lit by how it lies to the sun, with a
+  soft shadow from the cloud toward the sun and darker creases; billows at three sizes, in metres, are shown only
+  where the lens can hold them. Under a narrow lens a cumulus has crisp, billowed edges.
+- **From beneath**: the overcast is a grey ceiling with texture and no blue cast (the air under it is not sunlit);
+  rain falls past the lens where it rains on the aircraft; inside cloud is a neutral grey by day and near black by night.
+- **The sea**: no train of wind waves (it drew a net); each whitecap is drawn by lot in its own patch of sea, comes
+  and goes with the clock, and there are more of them where the gusts are. No lattice of dots at any height.
+- **The land from low down**: fields, tree lines, woods, roads and villages round an airfield, and the same pattern
+  on the world's own plain country.
+- **The Moon** has a clean limb, an elliptical terminator and its seas; moonlight is a little brighter.
+- **Convection**: a tower's trunk stands whole above the deck whatever lanes the mask has under it; its side has
+  heads two to four kilometres across stacked by height; rain hangs in shafts under the cells, with scud under what rains.
+- **The country by its place**: central Luzon is a rice plain, the north of Guam limestone forest and scrub, Palawan
+  forest behind its towns (`countryAt` in `sensor-horizon.js`; from knowledge of the places, not a survey).
+- **Infrared over an airfield** has a level and gain when the camera is low, so that pavement, grass, roofs and
+  lamps stand apart; lamps bloom a little in the optical camera at night.
+- The free look's near plane follows the camera's height above the ground beneath it (`agl` from a field sight).
+
 ## Unreleased: Blue's airfields, and aircraft that leave and return to them
 
 Blue's three bases are places in the world, Blue's aircraft stand on them, and each sortie begins with a taxi and a
