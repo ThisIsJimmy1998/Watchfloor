@@ -13,7 +13,7 @@ const slab = {sar: .22, ir: .56}, white = paint(WHITE, slab), yellow = paint(YEL
 const rgb = (color, sar = .85, ir = .58) => ({color, sar, ir});
 // A natural shore through a few control points: a smooth curve, then the small bays and points every real coast has.
 // The wander is a fixed function of the distance along the shore, so the coast is the same coast in every variant and at every scale.
-function shore(points, rough = 10, seed = 1, step = 50) {
+export function shore(points, rough = 10, seed = 1, step = 50) {
   const out = []; let s = 0;
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[Math.max(0, i - 1)], b = points[i], c = points[i + 1], e = points[Math.min(points.length - 1, i + 2)], n = Math.max(1, Math.round(Math.hypot(c[0] - b[0], c[1] - b[1]) / step));

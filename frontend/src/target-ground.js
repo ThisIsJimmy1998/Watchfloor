@@ -37,10 +37,12 @@ function kindOf(kind, color, sar) {
 // `h` so that anything a scene stands on it sits true. Where the outline lies inside other ground the edge is
 // only a soft step up from that ground's top. `relief` (metres) lets natural ground with a rounded outline
 // rise into hills above `h`: use it for an island nothing is built on, or lay such a piece on other ground
-// (it rises from that ground's top) to put a hill behind a base without lifting the base.
+// (it rises from that ground's top) to put a hill behind a base without lifting the base. `spacing` (metres) is how far
+// apart the points round such a hill's rim are: by default close enough for a shore, which a range of hills kilometres
+// across laid inland does not need.
 // `mainland` says this ground does not end where its outline is cut off square: it is a piece of a coast that
 // runs on. The continuous world carries the country on from those edges and the shore on from where it leaves them.
-function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kind, edge, relief = 0, mainland = false, ofPlace = false} = {}) {
+function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kind, edge, relief = 0, mainland = false, ofPlace = false, spacing = 0} = {}) {
   kind = kindOf(kind, color, sar);
   edge = ['beach', 'riprap', 'wall', 'none'].includes(edge) ? edge : MADE.has(kind) ? 'wall' : 'beach';
   const mesh = new THREE.Mesh(new THREE.BufferGeometry());
@@ -48,7 +50,7 @@ function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kin
   g.add(mesh);
   // how far this shore lets the sea break on it, for the chart
   const surf = edge === 'beach' ? kind === 'rock' ? .55 : 1 : edge === 'riprap' ? .55 : 0;
-  note(g, {type: 'land', points, h, y, top: y + h, color, sar, ir, kind, edge, relief, surf, mesh, mainland, ofPlace});
+  note(g, {type: 'land', points, h, y, top: y + h, color, sar, ir, kind, edge, relief, surf, mesh, mainland, ofPlace, spacing});
   return mesh;
 }
 const rect = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
@@ -196,7 +198,7 @@ function build(land, lands) {
   if (land.relief > 0 && starShaped(points, m.centre)) {
     // An island, or a hill laid on other ground: rings shrinking from the outline to the middle, a shore
     // round the rim where it stands in the sea, and hills within.
-    const [cx, cz] = m.centre, spokes = resample(ordered, Math.max(3, Math.min(14, m.perimeter / 150))), n = spokes.length;
+    const [cx, cz] = m.centre, spokes = resample(ordered, land.spacing || Math.max(3, Math.min(14, m.perimeter / 150))), n = spokes.length;
     const floor = baseAt(cx, cz), afloat = floor < .01, radius = spokes.reduce((s, [x, z]) => s + Math.hypot(x - cx, z - cz), 0) / n;
     const rise = Math.max(.3, top - floor), width = Math.min(Math.max(2, rise * runOf(land, rise)), radius * .3), w = width / radius;
     const hills = hillsOf(`hills/${Math.round(cx)}/${Math.round(cz)}`);
