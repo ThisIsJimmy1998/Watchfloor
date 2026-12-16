@@ -351,8 +351,8 @@ export function simulate(world, log = {}) {
     } else if (m.type === 'UAS_RECON') {
       effect('recon', m.target, from, until);
       row.effect = `Reconnaissance aircraft on station off ${world.bases[m.target].name} ${window}.`;
-      say(from, 'counter_recon', 'J2: OPFOR reconnaissance UAS off your airfield',
-        `PLA WZ-7 on orbit off ${world.bases[m.target].name} until about ${dtg(until)}. Air defences at raised alert against sorties from there.\nThe WZ-7, a high-altitude, long-endurance (HALE) reconnaissance UAS, has line of sight to the flight line. ` +
+      say(from, 'counter_recon', `J2: OPFOR reconnaissance UAS off ${world.bases[m.target].name}`,
+        `PLA WZ-7 on orbit until about ${dtg(until)}. Air defences at raised alert against sorties from this base.\nThe WZ-7, a high-altitude, long-endurance (HALE) reconnaissance UAS, has line of sight to the flight line. ` +
         `Assess OPFOR is observing aircraft readiness at that base.`,
         {severity: 'moderate', base: m.target, end: until});
     } else {
@@ -366,8 +366,7 @@ export function simulate(world, log = {}) {
       at(from, now => {
         const change = riskText(m.target, system, now);
         effect('system', m.target, from, until, {system});
-        say(now, 'threat', kit.title, capital(fill(kit.text, {sector: sector.name, until: dtg(until), ...change})) +
-          (/\{until\}/.test(kit.text) ? '' : ` Expected until about ${dtg(until)}.`), {severity: 'major', sector: m.target, end: until});
+        say(now, 'threat', kit.title, `${kit.name} at ${sector.name} until about ${dtg(until)}. Close-orbit engagement risk ${change.risk_change}.\n` + capital(fill(kit.text, {sector: sector.name, until: dtg(until), ...change})), {severity: 'major', sector: m.target, end: until});
       });
     }
     redHistory.push(past);

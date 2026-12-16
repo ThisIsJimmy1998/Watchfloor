@@ -265,25 +265,20 @@ BRIEFING = {
     "speakers": [
         {"name": "Capt. Mina Chen", "role": "J2 · Director of Intelligence", "label": "01   /   THE QUESTION",
          "still": "Twenty-four hours", "note": "ONE CONTINUOUS WATCH",
-         "line": "Six hours ago OPFOR declared sea control drills across the South China Sea. I don't believe "
-                 "the word drills. At zero hundred on day two the Commander decides whether to move U.S. forces, "
-                 "on what your cell reports. Some of my questions will be "
-                 "wrong. Report what the imagery shows, how sure you are, and what you have not seen."},
+         "line": "OPFOR declared sea control drills six hours ago. I don't believe the word. At zero hundred on "
+                 "day two the Commander decides whether to move U.S. forces. Some of my questions will be wrong. "
+                 "Report what the imagery shows, how sure you are, and what you have not seen."},
         {"name": "Maj. Eli Brooks", "role": "Collection Manager", "label": "02   /   YOUR COLLECTORS",
          "still": "Fly the aircraft, ride the orbits", "note": "SEVEN AIRCRAFT · EIGHT SATELLITES",
-         "line": "Three Reapers are on the ground on Luzon and Palawan; the Triton and the Global Hawk are holding in "
-                 "the Philippine Sea. You task the aircraft. The satellites fly their orbits regardless: know when "
-                 "each passes and be on its sensor. Yulin, Fiery Cross and "
-                 "Scarborough sit inside OPFOR air defences; an aircraft sent in may not come back. "
-                 "Two low-observable aircraft are much harder to hit: an RQ-170 at "
-                 "Basa with six hours of fuel, and an RQ-180 at Andersen, four hours out."},
+         "line": "Three Reapers wait on Luzon and Palawan; the Triton and Global Hawk hold over the Philippine "
+                 "Sea. You task the aircraft; satellites fly their orbits regardless. Aircraft sent to Yulin, "
+                 "Fiery Cross or Scarborough may not return. The low-observable RQ-170 and RQ-180 are much harder "
+                 "to hit."},
         {"name": "Lt. Anika Rao", "role": "METOC and White Cell", "label": "03   /   THE PICTURE",
          "still": "You are the imagery analyst", "note": "WEATHER · LASERS · JAMMING · DECEPTION",
          "line": "Optical sensors need daylight and a cloud-free line of sight. Radar sees through cloud and "
-                 "darkness; it can identify, never classify or target. OPFOR will dazzle optical "
-                 "satellites, jam downlinks and conceal what it is doing when it knows a sensor is overhead. "
-                 "Requirements arrive at any hour, each with its own latest time of value. "
-                 "Collect, exploit, and report before it."},
+                 "darkness; it can identify, never classify or target. OPFOR will dazzle satellites, jam downlinks "
+                 "and conceal activity when a sensor is overhead. Report before each latest time of value."},
     ],
 }
 

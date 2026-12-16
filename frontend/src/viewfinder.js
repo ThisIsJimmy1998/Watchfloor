@@ -187,7 +187,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     flight.hidden = !state.status;
     if (!flight.hidden) { label(find('.cam-flight'), state.status); const req = find('.cam-requirement'); req.hidden = !state.notice; if (state.notice) { label(req, state.notice); req.dataset.mismatch = String(!!state.warn); } }
     empty.hidden = !!frame;
-    if (!frame) { label(find('.cam-empty h2'), state.emptyTitle || 'No picture'); label(find('.cam-empty p'), state.emptyDetail || ''); }
+    if (!frame) { label(find('.cam-empty h2'), state.emptyTitle || 'No sensor view'); label(find('.cam-empty p'), state.emptyDetail || ''); }
     buttons.switch.hidden = !!frame;
     label(find('.cam-clock small'), !playing ? 'Paused' : rate < 0 ? 'Replay' : 'Live');
     label(find('.cam-clock time'), clockText(t) + ' UTC');
