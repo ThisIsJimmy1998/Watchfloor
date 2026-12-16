@@ -1005,7 +1005,11 @@ void main() {
           fabric = mix(fabric, mix(vec3(.26, .3, .35), vec3(.4, .4, .39), hs), tall * .8 * smoothstep(8., 14., street * 2.));
           fabric *= 1. - .5 * tallS * (1. - tall) * m0;
         }
-        fabric = mix(vec3(.175, .17, .165) * (1. - .12 * core), fabric, 1. - smoothstep(22., 85., pxg));
+        // (from far off: the grey of roofs and streets run together, mottled district by district as a real city is,
+        // lighter where sheds and concrete are, darker where the blocks are old and close)
+        float mottle = textureLod(hNoise, m / 23000. + .15, max(3.6, lod - 5.5)).r, fleck = textureLod(hNoise, m.yx / 9000. + .7, max(2.5, lod - 4.1)).r;
+        vec3 far = mix(vec3(.105, .108, .112), vec3(.23, .225, .215), clamp(.5 + 1.5 * (mottle - .5) + .9 * (fleck - .5), 0., 1.)) * (1. - .15 * core);
+        fabric = mix(far, fabric, 1. - smoothstep(22., 85., pxg));
         // (no city is all roofs: wooded hills, parks and unbuilt ground stand in it, more of them toward its edge, and
         // one district is not the colour of the next)
         float leafy = smoothstep(.56, .74, textureLod(hNoise, m / 37000. + .4, max(4.6, lod - 6.2)).r + .32 * (1. - smoothstep(.5, .95, reg.g)) - .25 * core);
@@ -1018,7 +1022,7 @@ void main() {
           float lamp = (1. - smoothstep(2., 6. + px, street)) * (.35 + .65 * hs) + .9 * (1. - smoothstep(6., 14. + px, artery)) + 1.1 * tall * step(.5, fract(hs * 91.));
           // (brighter toward a city's middle, district by district, and never an even sheet)
           float dense = mix(.22, 1., smoothstep(.45, .95, reg.g)) * (.45 + 1.1 * ward) * (.55 + .9 * textureLod(hNoise, m / 47000. + .2, max(4.4, lod - 6.5)).r);
-          float glow = mix(.3 + .55 * core, lamp * (1. - .9 * step(h2, .09)), 1. - smoothstep(18., 70., pxg)) * dense;
+          float glow = mix((.3 + .3 * core) * clamp(.35 + 2.2 * (mottle - .42) + 1.3 * (fleck - .5), .08, 2.), lamp * (1. - .9 * step(h2, .09)), 1. - smoothstep(18., 70., pxg)) * dense;
           emit = urb * hLights * glow * .0085 * mix(vec3(1., .56, .2), vec3(1., .88, .66), clamp(1.4 * core + .3 * h2, 0., 1.));
           lit = 1.;
         }
