@@ -526,7 +526,7 @@ function updatePanel(force = false) {
     const air = w.assets.filter(isAircraft), sats = w.satellites.filter(isSatellite);
     const schedule = openNow(t).flatMap(p => passRows(w, S.game, p, t, 4).filter(r => !r.late).map(r => ({...r, pir: p}))).sort((a, b) => a.pass.start - b.pass.start).slice(0, 10);
     html = `<div class="wf-section-head"><div><small>COLLECTION MANAGEMENT</small><h2>Your collectors</h2></div><span class="wf-count">${air.length + sats.length}</span></div>
-      <p class="wf-panel-intro">Aircraft are tasked; satellites fly fixed orbits. Be on the sensor during each access.</p>
+      <p class="wf-panel-intro">Aircraft are tasked; satellites fly automatic orbits. Be on the sensor during each access.</p>
       <h3 class="wf-group-label">Aircraft · you task these</h3>${air.map(a => { const at = aircraftAt(sim(), a.id, t);
         return `<div class="wf-collector ${at.lost ? 'lost' : ''}"><button class="wf-asset-row" data-asset="${esc(a.id)}"><span class="wf-asset-glyph blue">${assetIcon(a, 28)}</span><span><b>${esc(a.name)} · ${esc(shortType(a))}</b><small>${esc(assetStatus(a, t))}</small></span></button>
           <span class="wf-collector-actions"><button data-sensor="${esc(a.id)}" ${at.airborne && !at.damaged ? '' : 'disabled'}>Sensor</button><button data-task="${esc(a.id)}" ${at.lost ? 'disabled' : ''}>Task</button></span></div>`; }).join('')}
@@ -661,7 +661,7 @@ function openRequirement(pirId) {
       ${live.length ? `<div class="wf-req-live">${live.map(a => `<button class="wf-primary" data-sensor="${esc(a.id)}" data-for="${esc(p.id)}">${icon('eye', 16)} ${esc(a.name)} · target in reach · operate the sensor</button>`).join('')}</div>` : ''}
       <h3 class="wf-group-label">Imagery held</h3><div class="wf-shots row">${st.shots.slice().reverse().map(s => shotRow(s, now)).join('') || '<p class="wf-empty">None yet.</p>'}</div>
       <h3 class="wf-group-label">Aircraft · you task these</h3>${replaying() ? '<p class="wf-notice">Reviewing the past. Return to the latest time to task an aircraft.</p>' : ''}<div class="tk-aircraft">${options.aircraft}</div>
-      <h3 class="wf-group-label">Satellites · fixed orbits</h3>${options.sats}
+      <h3 class="wf-group-label">Satellites · automatic orbits</h3>${options.sats}
       <div class="wf-req-actions"><button class="wf-primary" data-open-report>${icon('report', 16)} ${st.latest ? 'Supplement the report' : 'Report on this requirement'}</button></div>`;
     body.querySelector('[data-open-report]').onclick = () => openReport(pirId);
     for (const img of body.querySelectorAll('[data-thumb]')) thumbFor(w, img.dataset.thumb).then(src => { if (src && img.isConnected) img.src = src; });

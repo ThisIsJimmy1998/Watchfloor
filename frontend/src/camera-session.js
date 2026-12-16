@@ -85,7 +85,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       if (s?.chosen) return `In access · ${s.chosen.pir.id} · ${Math.max(0, Math.ceil((s.chosen.look.pass || s.aim.pass).end - t))} s left`;
       if (s?.aim.phase === 'approach') return `Slewing to ${s.aim.cue.id} · access in ${Math.max(0, Math.ceil(Math.max(s.aim.pass.start, s.aim.cue.issued) - t))} s`;
       if (s?.aim.phase === 'hold') return `On ${s.aim.cue.id} · access opening`;
-      return s?.aim.phase === 'release' ? 'Returning to the ground track' : 'Fixed orbit · looking along the ground track';
+      return s?.aim.phase === 'release' ? 'Returning to the ground track' : 'Automatic orbit · looking along the ground track';
     }
     const at = aircraftAt(game.sim, source.id, t);
     if (!at || at.lost) return 'Aircraft lost';

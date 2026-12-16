@@ -204,15 +204,13 @@ def _profiles(kind: str) -> dict:
 # trainer's own records (its scenario file) describe the turn trainer, where the Reaper's radar is not used,
 # and are left as they are.
 QUALITY = {
-    "MQ-9A Reaper": "MTS-B turret from a close orbit: daylight television, very high (0.12 m), enough to target; infrared at "
-                    "night or by choice, a level lower. AN/APY-8 Lynx imaging radar, through cloud, darkness and camouflage, "
-                    "out to 80 km: identifies by size, outline and layout where those are enough; cannot classify or target",
-    "MQ-4C Triton": "AN/ZPY-3 maritime radar from stand-off or close in: tracks every surface contact and, by inverse "
-                    "synthetic aperture radar, identifies large ships; its ground strip map detects ashore and identifies "
-                    "nothing. MTS-B turret within 68 km, so on a close look inside the defences: daylight television, high "
-                    "(0.6 m), identifies and classifies; infrared a level lower",
-    "RQ-4B Global Hawk (Block 40)": "MP-RTIP imaging radar from stand-off, the Block 40's only sensor: identifies by size, "
-                                    "outline and layout, through cloud and at night; cannot classify or target. No camera",
+    "MQ-9A Reaper": "MTS-B turret, close orbit: daylight TV 0.12 m, to target; infrared a level lower. AN/APY-8 Lynx "
+                    "imaging radar to 80 km, through cloud and darkness: identifies by size and outline; cannot classify or target",
+    "MQ-4C Triton": "AN/ZPY-3 maritime radar, stand-off or close: tracks surface contacts; ISAR identifies large ships; "
+                    "detect only ashore. MTS-B turret within 68 km (close look): daylight TV 0.6 m, identifies and "
+                    "classifies; infrared a level lower",
+    "RQ-4B Global Hawk (Block 40)": "MP-RTIP imaging radar from stand-off, through cloud and darkness: identifies by size "
+                                    "and outline; cannot classify or target. No camera",
 }
 
 # The watch adds one of each to the trainer's five aircraft. They are listed here and not in the trainer's
@@ -236,10 +234,9 @@ LOW_OBSERVABLE = [
              "aircraft is forward at Basa Air Base, because that endurance would not cover the distance from Guam. "
              "It leaves its orbit when it has only the fuel to get home, and the detachment needs twelve hours to "
              "turn it round. Every figure is a training value.",
-     "quality_note": "Electro-optical/infrared full-motion video from a penetrating orbit at about 50,000 ft: high "
-                     "(0.4 to 1 m) by day, enough to identify and classify but not to target; infrared at night or by "
-                     "choice, a level lower. No radar. Low-observable: a quarter of a Reaper's engagement risk. Six hours of fuel, "
-                     "twelve hours to turn round, one aircraft"},
+     "quality_note": "EO/IR full-motion video, penetrating orbit at about 50,000 ft: 0.4 to 1 m by day, identifies and "
+                     "classifies, cannot target; infrared a level lower. No radar. Engagement risk a quarter of a "
+                     "Reaper's. Six hours' fuel; 12 h turnaround"},
     {"id": "RQ180-1", "type": "RQ-180", "class": "LO HALE", "sensor": "SAR", "base": "ANDERSEN", "speed_kmh": 740,
      "susceptibility": 0.12, "kill_share": 0.5,
      "note": "The aircraft the press calls the RQ-180: a large, very low-observable, high-altitude, long-endurance "
@@ -249,10 +246,9 @@ LOW_OBSERVABLE = [
              "size, outline and layout, through cloud and at night, and can never classify or target. One "
              "aircraft, on the ground at Andersen Air Force Base on Guam when the watch opens: four to five hours "
              "from any target. Every figure is a training value drawn from press reporting.",
-     "quality_note": "Imaging radar from a penetrating orbit, through cloud and at night, its only sensor here: "
-                     "identifies by size, outline and layout; cannot classify or target. Very low-observable: an eighth of a Reaper's "
-                     "engagement risk. Starts on the ground at Andersen, four to five hours away; twelve hours to "
-                     "turn round, one aircraft"},
+     "quality_note": "Imaging radar, penetrating orbit, its only sensor here: identifies by size and outline through "
+                     "cloud and darkness; cannot classify or target. Engagement risk an eighth of a Reaper's. On the "
+                     "ground at Andersen, four to five hours out; 12 h turnaround"},
 ]
 # The Triton and the Global Hawk fly the long leg from Guam. The crisis began six hours before the watch,
 # so both are already airborne on a holding orbit in the Philippine Sea when it opens.
