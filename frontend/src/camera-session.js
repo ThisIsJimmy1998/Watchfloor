@@ -202,7 +202,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       `SLANT <b>${Math.round(look.slantKm)} km</b>`, radar ? 'CLOUD <b>n/a</b>' : `CLOUD <b>${pct(look.cloudField)}</b> · CFLOS <b>${pct(look.cflos)}</b>`,
       radar ? '' : `SUN <b>${Math.round(look.sun)}°</b>`, `AIM <b>${place(picture.at)}</b>`,
       // a subject under way: what the sensor is cued to is an estimate, this old and good to this
-      est ? `EST <b>${est.datum.kind === 'fix' ? 'fix' : est.datum.kind === 'contact' ? 'crew\'s contact' : 'report'} of ${dtgOf(est.datum.at).slice(3)}</b> · ${est.age < 3600 ? Math.round(est.age / 60) + ' min' : (est.age / 3600).toFixed(1) + ' h'} old · within <b>${Math.round(est.radiusKm)} km</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
+      est ? `EST <b>${est.datum.kind === 'fix' ? 'fix' : est.datum.kind === 'contact' ? 'crew\'s contact' : 'report'} of ${dtgOf(est.datum.at).slice(3)}</b> · ${est.datum.kind === 'contact' ? Math.round(est.age / 60) + ' min' : (est.age / 3600).toFixed(1) + ' h'} old · within <b>${Math.round(est.radiusKm)} km</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     const notice = !pir ? '' : look.commercial ? `Commercial order: browse preview only. Full resolution is delivered ${Math.round(look.latency / 3600)} h after collection.`
       : look.dark ? (orbital ? 'No daylight at the target: an optical sensor has nothing to image.' : 'No daylight at the target: the daylight camera has nothing to image. M changes the sensor.')
       : look.dazzle ? 'Sensor dazzled: a ground laser is in the optics.' : look.jam ? 'Radar jammed: noise in the receive band.' : look.latency ? `Exploitation backlog: this image is delivered ${span(look.latency)} late.` : '';

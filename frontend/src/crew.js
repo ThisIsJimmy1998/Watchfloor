@@ -223,9 +223,10 @@ export function makeCrews(world, sim, ctx) {
       .sort((a, b) => km(origin, a) - km(origin, b) || (a.key < b.key ? -1 : 1));
   }
   function examine(ac, t, cand, sensor) {
-    const crew = ac.crew, origin = frameAt(crew.frame, t), camera = carriesCamera(ac.asset) && close(ac);
+    // (it does not close a contact that lies where the threat is more than the tasking accepted: it examines that one by radar from where it is, if it has one)
+    const crew = ac.crew, origin = frameAt(crew.frame, t), shy = ctx.risk(ac, cand, t) > crew.limit0, camera = carriesCamera(ac.asset) && close(ac) && !shy;
     crew.state = 'examine';
-    crew.target = {...cand, foundBy: sensor.kind, since: t, dwell: 0, by: null};
+    crew.target = {...cand, foundBy: sensor.kind, since: t, dwell: 0, by: null, shy};
     const what = `${sensor.radar ? NUMBER[cand.count] + ' returns' : NUMBER[cand.count] + ' vessels'} close together`;
     say(t, 'crew_examine', `${ac.asset.name}: contact, closing to examine`, `${dtg(t)}. ${capital(SENSOR_WORDS[sensor.kind])} shows ${what} ${offDatum(cand, origin)}. ` +
       (camera ? 'The crew is closing to examine them with the turret.' : 'The crew is examining them by radar.'), {side: 'blue', asset: ac.asset.id, pir: ac.pir.id});
@@ -380,7 +381,7 @@ export function makeCrews(world, sim, ctx) {
       }
 
       if (crew.state === 'examine') {
-        const target = crew.target, kind = target.foundBy, now = candidateAt(world, pir, target, kind, t), camera = carriesCamera(asset) && close(ac);
+        const target = crew.target, kind = target.foundBy, now = candidateAt(world, pir, target, kind, t), camera = carriesCamera(asset) && close(ac) && !target.shy;
         target.lat = now.lat; target.lon = now.lon;
         let flew = false;
         if (camera && km(ac, now) > figures.examine_km) {            // closing
@@ -388,7 +389,8 @@ export function makeCrews(world, sim, ctx) {
           flew = true;
         }
         if (!camera || km(ac, now) <= figures.examine_km + 1) {
-          const eye = camera ? examineSensor(world, asset, ac, ac.profile, now, t) : searchSensor(world, asset, ac, ac.profile, now, t);
+          const far = sweeps(world, asset, ac, ac.profile, now, t).filter(x => x.radar && x.widthKm > 0).sort((a, b) => b.widthKm - a.widthKm)[0] || null;
+          const eye = camera ? examineSensor(world, asset, ac, ac.profile, now, t) : target.shy ? far : searchSensor(world, asset, ac, ac.profile, now, t);
           target.dwell += 60;
           if (!eye) {
             if (target.dwell >= figures.examine.camera) {      // it could not be seen at all: leave it and come back to it later
