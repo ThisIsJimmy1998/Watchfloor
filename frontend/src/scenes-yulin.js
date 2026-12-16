@@ -47,7 +47,7 @@ const QUAY = -196, BERTHS = [-405, -135, 135, 405], DECK = 4.2, YARD = 3.15, FAR
 // Laid out with the quay face at z = QUAY; `oz` moves the whole base north for the wider harbour scene.
 // `alongside` says which berths have a hull at them (a brow is only rigged to a ship; a number is where the
 // after brow stands, in metres from amidships, for a hull too short for the usual one); `extra` draws on the water in scene coordinates.
-function eastBase(g, rnd, oz, {alongside = [], trees = 150, far = false, extra} = {}) {
+export function eastBase(g, rnd, oz, {alongside = [], trees = 150, far = false, extra} = {}) {
   const coast = shore([[FAR, 1480], [2350, 1430], [2020, 1310], [1850, 1160], [1800, 1000], [1870, 700], [1830, 380], [1640, 100], [1380, -150], [1100, -280], [900, -326], [770, -336],
     [640, -338], [-640, -338], [-760, -332], [-950, -300], [-1200, -200], [-1480, 20], [-1700, 330], [-1800, 700], [-1760, 1000], [-1810, 1165], [-2000, 1330], [-2300, 1440], [-FAR, 1500]], 9, 2);
   const ground = shift([[-FAR, -2600], [FAR, -2600], ...coast], oz), yard = rect(-790, -900 + oz, 905, -342 + oz);

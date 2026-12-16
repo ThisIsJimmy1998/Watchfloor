@@ -28,16 +28,17 @@ import {land, rounded, blob, random, finishGround} from './target-ground.js';
 import {draft, paint, hash, P} from './target-works.js';
 import {shipModel} from './target-ships.js';
 import {rampMesh} from './ramp-aircraft.js';
-import {shore} from './scenes-yulin.js';
+import {shore, eastBase} from './scenes-yulin.js';
 import {toLocal} from './world-frame.js';
 import {sunElevation} from './geo.js';
 import {REF, SANYA_BOX, layoutOf} from './country-places.js';
 
-const RAD = Math.PI / 180, FOREST = 0x5f6c4c, LAP = 40;
+const RAD = Math.PI / 180, FOREST = 0x5f6c4c, LAP = 40, YULIN = new Set(['AMPHIB', 'SORTIE', 'SUBS']);
 const rgb = (color, sar = .85, ir = .58) => tone(color, sar, ir);
 const WATER = rgb(0x3d5e63, .05, .42), SAND = rgb(0xd9ccaa, .3, .54), MANGROVE = rgb(0x34452c, .55, .5), PAD = rgb(0x7f8a6a, .3, .52), DIRT = rgb(0xa48a66, .35, .55);
 const POOL = rgb(0x45a9c4, .04, .42), PITCH = rgb(0x5f8a45, .3, .5), WHITE = 0xe9eae4;
-const QUARRY = rgb(0xc4b292, .45, .58), ROOFS = [P.roofFlat, P.roofFlat, P.roofGrey, P.roofBlue, P.roofRed, P.roofFlat, rgb(0xd3d0c6, .5, .6)];
+const QUARRY = rgb(0xc4b292, .45, .58), TURF = rgb(0x5d6b46, .35, .5), TILE = rgb(0x8c5a4a, .6, .64), SHEET = rgb(0x6f8597, .92, .7);
+const ROOFS = [P.roofFlat, P.roofFlat, P.roofGrey, SHEET, TILE, P.roofFlat, rgb(0xd3d0c6, .5, .6), rgb(0xb9b6ad, .5, .62), P.roofFlat];
 // A place on the Earth in REF's metres: the points the text above calls knowledge are given this way.
 const G = (lat, lon) => { const l = toLocal(REF, {lat, lon}); return [l.x, l.z]; };
 const within = (poly, x, z) => { let hit = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, zi] = poly[i], [xj, zj] = poly[j];
@@ -60,7 +61,7 @@ const BASE_BOX = [-FAR, -2600, FAR, 1500], SUBS_BOX = [-2600, -2400, 2600, 2400]
 
 // ---- A raster of the place in REF's metres, for asking quickly what a point is: land, the scenes' ground, a hill, water.
 const CELL = 20, [BX0, BZ0, BX1, BZ1] = SANYA_BOX, NX = Math.ceil((BX1 - BX0) / CELL), NZ = Math.ceil((BZ1 - BZ0) / CELL);
-const ON = 1, SCENE = 2, HILL = 4, WET = 8, BUSY = 16, CITY = 32;
+const ON = 1, SCENE = 2, HILL = 4, WET = 8, BUSY = 16, CITY = 32, FRINGE = 64;
 function raster() {
   const cells = new Uint8Array(NX * NZ);
   const fill = (poly, bit, set = true) => {
@@ -113,9 +114,64 @@ function coastOf(lay) {
   const baseNotch = [BE, add(B, [FAR - LAP, 1480]), add(B, [FAR - LAP, -2600 + LAP]), add(B, [-FAR + LAP, -2600 + LAP]), add(B, [-FAR + LAP, 1500]), BW];
   const subsNotch = [SE, add(S, [2600 - LAP, -330]), add(S, [2600 - LAP, -2400 + LAP]), add(S, [-2600 + LAP, -2400 + LAP]), add(S, [-2600 + LAP, 2400 - LAP]), add(S, [-1200 - .05 * LAP, 2400 - LAP]), SS];
   const outline = (b, s) => join(corners, haitang, s, arm, yalong, ridge, b, head, dadonghai, luhuitou, bay);
-  return {full: outline(baseCoast, subsCoast), visible: outline(lay.main ? baseNotch : baseCoast, lay.subs ? subsNotch : subsCoast),
+  return {full: outline(baseCoast, subsCoast), visible: outline(baseNotch, lay.subs ? subsNotch : subsCoast),
     boxes: [...(lay.main ? [[B[0] + BASE_BOX[0], B[1] + BASE_BOX[1], B[0] + BASE_BOX[2], B[1] + BASE_BOX[3]]] : []), ...(lay.subs ? [[S[0] + SUBS_BOX[0], S[1] + SUBS_BOX[1], S[0] + SUBS_BOX[2], S[1] + SUBS_BOX[3]]] : [])],
+    allBoxes: [[B[0] + BASE_BOX[0], B[1] + BASE_BOX[1], B[0] + BASE_BOX[2], B[1] + BASE_BOX[3]], [S[0] + SUBS_BOX[0], S[1] + SUBS_BOX[1], S[0] + SUBS_BOX[2], S[1] + SUBS_BOX[3]]],
     beaches: {yalong, dadonghai, bay, haitang}, BE, BW};
+}
+
+// ---- The bulk of a city in one mesh, written straight into typed arrays: walls, roofs and paving by the ten thousand.
+// (A works draft merges any part by its matrix, which is the right tool for a base and too slow for a city.) `fast`
+// wraps a draft so that its boxes, roofs and plates go here while its claims, frames and every other part stay its own.
+function bulk(cap = 1 << 19) {
+  let n = 0, pos = new Float32Array(cap * 3), nor = new Float32Array(cap * 3), col = new Float32Array(cap * 3), ton = new Float32Array(cap * 2);
+  const linear = new Map(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), fn = new THREE.Vector3();
+  const colourOf = hex => { let v = linear.get(hex); if (!v) linear.set(hex, v = new THREE.Color(hex)); return v; };
+  const grow = k => { if (n + k <= cap) return; while (n + k > cap) cap *= 2; const r = (a, w) => { const b = new Float32Array(cap * w); b.set(a); return b; }; pos = r(pos, 3); nor = r(nor, 3); col = r(col, 3); ton = r(ton, 2); };
+  // one triangle, wound to face `out` (any vector on its outer side)
+  const tri = (p, q, r, out, t, shade = 1) => {
+    grow(3); e1.set(q[0] - p[0], q[1] - p[1], q[2] - p[2]); e2.set(r[0] - p[0], r[1] - p[1], r[2] - p[2]); fn.crossVectors(e1, e2);
+    if (fn.dot(out) < 0) { [q, r] = [r, q]; fn.negate(); }
+    fn.normalize(); const c = colourOf(t.color);
+    for (const v of [p, q, r]) { const o = n * 3; pos[o] = v[0]; pos[o + 1] = v[1]; pos[o + 2] = v[2]; nor[o] = fn.x; nor[o + 1] = fn.y; nor[o + 2] = fn.z; col[o] = c.r * shade; col[o + 1] = c.g * shade; col[o + 2] = c.b * shade; ton[n * 2] = t.sar; ton[n * 2 + 1] = t.ir; n++; }
+  };
+  const out = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+  const quad = (p, q, r, s, o, t, shade) => { tri(p, q, r, o, t, shade); tri(p, r, s, o, t, shade); };
+  // the corners of a rectangle l along yaw and w across it, about (x, z), at height y
+  const corners = (x, z, l, w, yaw, y) => { const ux = Math.cos(yaw), uz = -Math.sin(yaw), vx = Math.sin(yaw), vz = Math.cos(yaw);
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + ux * a * l / 2 + vx * b * w / 2, y, z + uz * a * l / 2 + vz * b * w / 2]); };
+  return {
+    get count() { return n; },
+    box(x, z, l, w, h, t, y0 = 0, yaw = 0) {
+      const lo = corners(x, z, l, w, yaw, y0), hi = corners(x, z, l, w, yaw, y0 + h);
+      quad(hi[0], hi[1], hi[2], hi[3], UP, t, 1);
+      for (let k = 0; k < 4; k++) { const j = (k + 1) % 4; out.set((lo[k][0] + lo[j][0]) / 2 - x, 0, (lo[k][2] + lo[j][2]) / 2 - z); quad(lo[k], lo[j], hi[j], hi[k], out, t, .92); }
+    },
+    // a roof on a block: hipped to a ridge `ridge` of its length (1: a gable)
+    roof(x, z, l, w, h, t, y0 = 0, yaw = 0, ridge = .6) {
+      const lo = corners(x, z, l, w, yaw, y0), ux = Math.cos(yaw), uz = -Math.sin(yaw), a = [x - ux * l * ridge / 2, y0 + h, z - uz * l * ridge / 2], b = [x + ux * l * ridge / 2, y0 + h, z + uz * l * ridge / 2];
+      out.set(lo[0][0] + lo[1][0] - 2 * x, h, lo[0][2] + lo[1][2] - 2 * z); quad(lo[0], lo[1], b, a, out, t, 1);
+      out.set(lo[2][0] + lo[3][0] - 2 * x, h, lo[2][2] + lo[3][2] - 2 * z); quad(lo[2], lo[3], a, b, out, t, .9);
+      out.set(lo[1][0] + lo[2][0] - 2 * x, h, lo[1][2] + lo[2][2] - 2 * z); tri(lo[1], lo[2], b, out, t, .95);
+      out.set(lo[3][0] + lo[0][0] - 2 * x, h, lo[3][2] + lo[0][2] - 2 * z); tri(lo[3], lo[0], a, out, t, .95);
+    },
+    plate(x, z, l, w, t, y = .05, yaw = 0) { const p = corners(x, z, l, w, yaw, y); quad(p[0], p[1], p[2], p[3], UP, t, 1); },
+    mesh(name) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos.slice(0, n * 3), 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor.slice(0, n * 3), 3));
+      g.setAttribute('color', new THREE.BufferAttribute(col.slice(0, n * 3), 3)); g.setAttribute('tone', new THREE.BufferAttribute(ton.slice(0, n * 2), 2)); g.computeBoundingSphere();
+      const m = kitMesh(g); m.name = name; return m;
+    },
+  };
+}
+function fast(d, B) {
+  const yawNow = () => { const [ax, az] = d.where(0, 0), [bx, bz] = d.where(1, 0); return Math.atan2(-(bz - az), bx - ax); };
+  const f = Object.create(d);
+  f.box = (x, z, l, w, h, t, y0 = 0, yaw = 0) => { const [px, pz] = d.where(x, z); B.box(px, pz, l, w, h, t, y0, yawNow() + yaw); return f; };
+  f.plate = (x, z, l, w, t, y = .05, yaw = 0) => { const [px, pz] = d.where(x, z); B.plate(px, pz, l, w, t, y, yawNow() + yaw); return f; };
+  f.taper = (x, z, l, w, h, t, y0 = 0, yaw = 0, topL = 1) => { const [px, pz] = d.where(x, z); B.roof(px, pz, l, w, h, t, y0, yawNow() + yaw, topL); return f; };
+  f.run = (x0, z0, x1, z1, w, h, t, y0 = 0) => { const l = Math.hypot(x1 - x0, z1 - z0), yaw = Math.atan2(z0 - z1, x1 - x0); return h ? f.box((x0 + x1) / 2, (z0 + z1) / 2, l, w, h, t, y0, yaw) : f.plate((x0 + x1) / 2, (z0 + z1) / 2, l, w, t, y0, yaw); };
+  return f;
 }
 
 // ---- Buildings. Each is drawn about its own point in the frame in force; `keep(x, z)` (in the scene's metres, as
@@ -136,9 +192,9 @@ function houses(d, cx, cz, across, deep, {yaw = 0, block = 46, seed = 1, fill = 
       const l = 9 + 7 * h(5), w = 7 + 5 * h(6), n = floors[0] + Math.floor(h(7) * (floors[1] - floors[0] + 1)), high = n * 3.1 + .4, turn = h(8) > .5 ? 0 : Math.PI / 2;
       const wall = [P.cream, P.render, P.wall, rgb(0xd8d3c6, .7, .55), rgb(0xc9b9a0, .7, .55), rgb(0xb7c2c4, .7, .55)][Math.floor(h(11) * 6)], roof = ROOFS[Math.floor(h(9) * ROOFS.length)];
       d.claim(x, z, l, w, 1.5, turn); d.box(x, z, l, w, high, wall, 0, turn);
-      if (roof === P.roofRed || roof === P.roofBlue) d.taper(x, z, l + .8, w + .8, 1 + w * .12, roof, high, turn, Math.max(.1, 1 - w / l), 0);
+      if (roof === TILE || roof === SHEET) d.taper(x, z, l + .8, w + .8, 1 + w * .12, roof, high, turn, Math.max(.1, 1 - w / l), 0);
       else { d.plate(x, z, l - .4, w - .4, roof, high + .03, turn); if (h(13) > .6) d.box(x + (h(14) - .5) * l * .4, z, 2.6, 2.2, 2.4, wall, high, turn); }
-      if (lights && h(15) > .55) lights.lamp(wx, wz, 'warm', .55, high * .7);
+      if (lights && h(15) > .4) lights.lamp(wx, wz, 'warm', .75, high * .7);
     }
   });
 }
@@ -162,7 +218,7 @@ function blocks(d, cx, cz, across, deep, {yaw = 0, seed = 1, keep, tower = .3, f
           d.claim(tx, tz, 30, 20, 3); d.box(tx, tz, 30, 16, tall, wall); d.box(tx, tz, 14, 22, tall - 1.2, wall);
           for (const f of [.3, .62, .9]) d.box(tx, tz, 30.3, 16.3, 1.2, P.glass, tall * f - 2);
           d.box(tx, tz, 8, 6, 4, wall, tall); d.plate(tx, tz, 29.4, 15.4, P.roofFlat, tall + .03);
-          if (lights) for (let q = 0; q < 3; q++) lights.lamp(px + (hash(seed + k, q) - .5) * 26, pz + 9, 'warm', .7, tall * hash(seed + q, k + 3));
+          if (lights) for (let q = 0; q < 5; q++) lights.lamp(px + (hash(seed + k, q) - .5) * 26, pz + (q % 2 ? 9 : -9), q % 3 ? 'warm' : 'cool', .9, tall * hash(seed + q, k + 3));
         }
         d.plate(x0 + bx / 2, z0 + bz / 2, bx - 16, bz - 16, P.lawn, .04);
       } else {
@@ -173,8 +229,8 @@ function blocks(d, cx, cz, across, deep, {yaw = 0, seed = 1, keep, tower = .3, f
           if (!keep(px, pz) || d.taken(px, pz, 4)) continue;
           d.claim(x0 + bx / 2, tz, l, 12, 3); d.box(x0 + bx / 2, tz, l, 12, tall, wall);
           d.box(x0 + bx / 2, tz + 6.05, l - 2, .1, tall * .55, P.glass, tall * .2);
-          if (h(6) > .5) d.taper(x0 + bx / 2, tz, l + .8, 12.8, 2.4, h(7) > .5 ? P.roofRed : P.roofBlue, tall, 0, .9, 0); else d.plate(x0 + bx / 2, tz, l - .5, 11.5, P.roofFlat, tall + .03);
-          if (lights) for (let q = 0; q < 2; q++) lights.lamp(px + (q - .5) * l * .6, pz + 6, 'warm', .6, tall * .6);
+          if (h(6) > .8) d.taper(x0 + bx / 2, tz, l + .8, 12.8, 2.4, h(7) > .5 ? TILE : SHEET, tall, 0, .9, 0); else d.plate(x0 + bx / 2, tz, l - .5, 11.5, P.roofFlat, tall + .03);
+          if (lights) for (let q = 0; q < 3; q++) lights.lamp(px + (q - 1) * l * .35, pz + 6, 'warm', .8, tall * (.3 + .25 * q));
         }
       }
     }
@@ -191,7 +247,10 @@ function zone(d, poly, {yaw = 0, block = 120, seed = 1, keep, mix = [.3, .4, .2,
     const [x, z] = toWorld(u + block / 2, v + block / 2), [sx, sz] = d.where(x, z);
     if (!inside(u + block / 2, v + block / 2) || !keep(sx, sz)) continue;
     // the street along this block's north and west sides
-    for (const [a, b, e, f] of [[u, v, u + block, v], [u, v, u, v + block]]) { const p = toWorld(a, b), q = toWorld(e, f), m = toWorld((a + e) / 2, (b + f) / 2); if (keep(...d.where(...m))) d.run(...p, ...q, (i + j) % 4 ? street : street + 6, 0, P.tarmac, .055); }
+    for (const [a, b, e, f] of [[u, v, u + block, v], [u, v, u, v + block]]) { const p = toWorld(a, b), q = toWorld(e, f), m = toWorld((a + e) / 2, (b + f) / 2), main = (a === u ? i : j) % 4 === 0;
+      if (!keep(...d.where(...m))) continue;
+      d.run(...p, ...q, main ? street + 6 : street, 0, P.tarmac, .055);
+      if (lights) { const sp = d.where(...p), sq = d.where(...q); for (let t = .2; t < 1; t += main ? .3 : .45) { const x = sp[0] + (sq[0] - sp[0]) * t, z = sp[1] + (sq[1] - sp[1]) * t; lights.lamp(x, z, 'street', main ? 1 : .8, 8); if (main) lights.pool(x, z, 26); } } }
     const pick = hash(seed * 1013 + i, j) * sum, g = hash(seed * 7 + j, i * 3), turn = -yaw;
     if (pick < mix[0]) blocks(d, x, z, block - street, block - street, {yaw: turn, seed: seed * 977 + i * 31 + j, keep, tower: 1, lights, high, pitch: [block - street, block - street], streets: false});
     else if (pick < mix[0] + mix[1]) blocks(d, x, z, block - street, block - street, {yaw: turn, seed: seed * 977 + i * 31 + j, keep, tower: 0, lights, floors, pitch: [block - street, block - street], streets: false});
@@ -199,27 +258,40 @@ function zone(d, poly, {yaw = 0, block = 120, seed = 1, keep, mix = [.3, .4, .2,
     else d.in(x, z, turn, () => {
       if (g < .35) { d.plate(0, 0, block - street - 8, block - street - 8, P.fresh, .05); d.plate(0, 10, 100, 64, PITCH, .06); for (const s of [-1, 1]) d.run(-50, 10 + s * 32, 50, 10 + s * 32, .25, 0, paint(WHITE, P.lawn), .07); d.block(0, -40, 70, 14, 4, {seed: i + j}); d.claim(0, 0, block - street, block - street, 0); }
       else if (g < .7) { d.plate(0, 0, block - street - 6, block - street - 6, P.lawn, .05); d.plate(0, 0, 30, 18, POOL, .06); d.claim(0, 0, 24, 24, 0); }
-      else { d.shed(0, 0, block - street - 30, (block - street) * .55, 9, {roof: P.roofBlue, style: 'vault', seed: i * 7 + j}); d.carPark(0, (block - street) * .38, Math.round((block - street) / 6), 1, {seed: i + j, fill: .7}); }
+      else { d.shed(0, 0, block - street - 30, (block - street) * .55, 9, {roof: P.roofBlue, style: 'vault', seed: i * 7 + j}); d.carPark(0, (block - street) * .38, Math.round((block - street) / 6), 1, {seed: i + j, fill: .4}); }
     });
   }
 }
-// A resort hotel on the beach: a long bent slab facing the sea, its pool and gardens before it and its villas about.
-function resort(d, x, z, yaw, {seed = 1, floors = 8, wings = 3, lights} = {}) {
+// A resort hotel on the beach, facing the sea (+z in its frame): a long bent block of rooms with its lobby behind, or a
+// compound of low villas; either with its lawns, pools, paths and palms down to the sand, and umbrellas on the beach.
+function resort(d, x, z, yaw, {seed = 1, floors = 8, wings = 3, lights, villas = false, width = 260} = {}) {
   d.in(x, z, yaw, () => {
     const tall = floors * 3.3 + 1, h = n => hash(seed * 311, n), wall = [rgb(0xefe9dc, .7, .55), rgb(0xe6dccb, .7, .55), rgb(0xf3f1ea, .7, .55), rgb(0xd9c6a8, .7, .55)][Math.floor(h(1) * 4)];
-    // (the frame's +z is the sea: the rooms look that way)
-    for (let k = 0; k < wings; k++) {
-      const a = (k - (wings - 1) / 2) * .32, wx = (k - (wings - 1) / 2) * 62, wz = Math.abs(k - (wings - 1) / 2) * 16;
-      d.in(wx, wz, -a, () => { d.box(0, 0, 66, 15, tall, wall); d.box(0, 7.6, 64, .3, tall * .7, P.glass, tall * .12); d.taper(0, 0, 67, 16, 2.6, h(2) > .5 ? P.roofRed : rgb(0x7a5a46, .6, .62), tall, 0, .92, 0); });
-      d.claim(wx, wz, 70, 20, 3);
+    const roof = [TILE, rgb(0x7a5a46, .6, .62), P.roofFlat, rgb(0x4f6a58, .6, .64)][Math.floor(h(2) * 4)];
+    d.plate(0, 10, width, 150, P.lawn, .05); d.claim(0, 0, width, 60, 0);
+    if (!villas) {
+      for (let k = 0; k < wings; k++) {
+        const a = (k - (wings - 1) / 2) * .26, wx = (k - (wings - 1) / 2) * 84, wz = Math.abs(k - (wings - 1) / 2) * 22 - 20;
+        d.in(wx, wz, -a, () => { d.box(0, 0, 86, 17, tall, wall); d.box(0, 8.6, 84, .3, tall * .72, P.glass, tall * .12); for (let b = -3; b <= 3; b++) d.box(b * 12, 9, .5, 2, tall - 2, wall, 1);
+          d.taper(0, 0, 87, 18, 2.8, roof, tall, 0, .92, 0); });
+        d.claim(wx, wz, 92, 22, 3);
+      }
+      d.box(0, -58, 50, 26, 10, wall); d.taper(0, -58, 52, 28, 4, roof, 10, 0, .7, 0); d.plate(0, -92, 80, 30, P.tarmac, .05); d.carPark(0, -94, 12, 1, {seed, fill: .5});
+    } else {
+      // villas among the gardens, each with its plunge pool
+      for (let i = 0; i < 22; i++) { const vx = -width / 2 + 16 + (width - 32) * h(10 + i), vz = -50 + 90 * h(40 + i); if (d.taken(...d.where(vx, vz), 4)) continue;
+        d.box(vx, vz, 13, 10, 3.8, wall); d.taper(vx, vz, 14, 11, 2.6, roof, 3.8, 0, .4, 0); d.plate(vx, vz + 9, 6, 4, POOL, .07); d.claim(vx, vz, 15, 18, 2); }
+      d.box(0, -70, 44, 20, 7, wall); d.taper(0, -70, 46, 22, 4, roof, 7, 0, .6, 0);
     }
-    d.box(0, -22, 40, 22, 8, wall); d.plate(0, -22, 39, 21, P.roofFlat, 8.03); d.plate(0, -50, 60, 26, P.tarmac, .05); d.carPark(0, -50, 10, 1, {seed, fill: .5});
-    d.plate(0, 42, 130, 50, P.lawn, .05); d.plate(-10 + 30 * h(3), 40, 46, 18, POOL, .07); d.plate(40 * h(4) - 20, 52, 18, 10, POOL, .07); d.plate(0, 42, 52, 22, P.kerb, .06);
-    for (let i = 0; i < 6; i++) { const vx = -80 + i * 32, vz = 30 + 22 * h(10 + i); if (h(20 + i) > .4) { d.box(vx, vz, 12, 10, 3.6, wall); d.taper(vx, vz, 13, 11, 2.2, P.roofRed, 3.6, 0, .4, 0); d.claim(vx, vz, 14, 12, 2); } }
-    // umbrellas on the sand in front
-    for (let i = 0; i < 14; i++) { const ux = -70 + i * 10 + (h(40 + i) - .5) * 3, uz = 80 + 6 * h(60 + i); d.pole(ux, uz, .06, 2.4, P.white); d.cone(ux, uz, 1.6, .6, hash(seed, i) > .5 ? P.white : rgb(0x2f6d8c, .3, .5), 2.2); }
-    if (lights) { for (let k = 0; k < wings; k++) for (let q = 0; q < 5; q++) { const [lx, lz] = d.where((k - (wings - 1) / 2) * 62 + (q - 2) * 12, 8); lights.lamp(lx, lz, 'warm', .8, 4 + q * 5 % tall); }
-      const [px, pz] = d.where(0, 42); lights.lamp(px, pz, 'pool', 1.4, 1.2); }
+    // the gardens: a main pool of free shape, a second, the paths, the bar on the sand
+    const pw = 40 + 30 * h(3);
+    for (let k = 0; k < 4; k++) d.plate(-30 + 40 * h(5) + (k - 1.5) * pw * .3, 40 + 6 * Math.sin(k * 1.7 + seed), pw * .32, 14 + 8 * hash(seed, k), POOL, .07);
+    d.plate(40 * h(4) - 50, 56, 22, 12, POOL, .07); d.plate(0, 42, pw + 20, 34, P.kerb, .06);
+    for (let k = -2; k <= 2; k++) d.run(k * width / 5, -10, k * width / 6, 75, 2.4, 0, P.kerb, .065);
+    d.box(width * .3 * (h(6) - .5) * 2, 80, 10, 8, 3.2, P.timber); d.taper(width * .3 * (h(6) - .5) * 2, 80, 12, 10, 1.6, rgb(0xb8a77a, .3, .5), 3.2, 0, .1, .1);
+    for (let i = 0; i < 26; i++) { const ux = -width / 2 + 10 + (width - 20) * i / 25 + (h(40 + i) - .5) * 3, uz = 98 + 7 * h(60 + i); d.pole(ux, uz, .06, 2.4, P.white); d.cone(ux, uz, 1.6, .6, hash(seed, i) > .5 ? P.white : rgb(0x2f6d8c, .3, .5), 2.2); }
+    if (lights) { for (let k = 0; k < (villas ? 10 : wings * 6); k++) { const [lx, lz] = d.where(-width * .4 + width * .8 * hash(seed, k + 70), villas ? -40 + 80 * hash(seed, k + 90) : -12); lights.lamp(lx, lz, 'warm', .8, villas ? 3 : 3 + (k * 7) % tall); }
+      for (const p of [[0, 42], [-width * .3, 70], [width * .3, 70]]) { const [px, pz] = d.where(...p); lights.lamp(px, pz, 'pool', 1.3, 1.2); } }
   });
 }
 // A curved tower of Phoenix Island's kind: a sail of glass in plan, stepped up to its crown.
@@ -341,7 +413,7 @@ function crownShape() {
 }
 function groveMesh(list) {
   const crown = crownShape(), cp = crown.attributes.position, cn = crown.attributes.normal, c = new THREE.Color();
-  const count = list.reduce((n, t) => n + (t.palm ? 18 + 36 : cp.count), 0), position = new Float32Array(count * 3), normal = new Float32Array(count * 3), color = new Float32Array(count * 3), tones = new Float32Array(count * 2).fill(.42);
+  const count = list.reduce((n, t) => n + (t.palm ? 18 + 48 : cp.count), 0), position = new Float32Array(count * 3), normal = new Float32Array(count * 3), color = new Float32Array(count * 3), tones = new Float32Array(count * 2).fill(.42);
   let o = 0;
   const push = (x, y, z, nx, ny, nz, col, k) => { position[o * 3] = x; position[o * 3 + 1] = y; position[o * 3 + 2] = z; normal[o * 3] = nx; normal[o * 3 + 1] = ny; normal[o * 3 + 2] = nz; color[o * 3] = col.r * k; color[o * 3 + 1] = col.g * k; color[o * 3 + 2] = col.b * k; o++; };
   list.forEach((t, i) => {
@@ -356,7 +428,7 @@ function groveMesh(list) {
     for (let k = 0; k < 3; k++) { const a = k / 3 * 6.28, b = (k + 1) / 3 * 6.28, ax = Math.cos(a) * .22, az = Math.sin(a) * .22, bx = Math.cos(b) * .22, bz = Math.sin(b) * .22;
       for (const [px, py, pz] of [[t.x + ax, t.y, t.z + az], [hx + bx, hy, hz + bz], [t.x + bx, t.y, t.z + bz], [t.x + ax, t.y, t.z + az], [hx + ax, hy, hz + az], [hx + bx, hy, hz + bz]]) push(px, py, pz, Math.cos(a), .2, Math.sin(a), c, 1); }
     c.setHex(FRONDS[i % 3]);
-    for (let k = 0; k < 6; k++) { const a = turn + k / 6 * 6.28, ox = Math.cos(a), oz = Math.sin(a), sx = -oz * .5, sz = ox * .5, L = 4 + 1.5 * hash(i, 40 + k);
+    for (let k = 0; k < 8; k++) { const a = turn + k / 8 * 6.28, ox = Math.cos(a), oz = Math.sin(a), sx = -oz * 1.1, sz = ox * 1.1, L = 4.4 + 1.6 * hash(i, 40 + k);
       const mid = [hx + ox * L * .5, hy + .5, hz + oz * L * .5], tip = [hx + ox * L, hy - 1.6, hz + oz * L];
       for (const [px, py, pz] of [[hx, hy, hz], [mid[0] + sx, mid[1], mid[2] + sz], [mid[0] - sx, mid[1], mid[2] - sz], [mid[0] - sx, mid[1], mid[2] - sz], [mid[0] + sx, mid[1], mid[2] + sz], tip]) push(px, py, pz, 0, 1, 0, c, .9 + .2 * hash(i, k)); }
   });
@@ -384,7 +456,14 @@ export function buildCountryScene(place, world = null) {
   // is, so the sea there reads the scene's chart first and the place's beyond it.
   land(group, coast.visible.map(here), {h: 3.02, color: FOREST, kind: 'scrub', edge: 'beach', mainland: true});
   R.fill(coast.visible, ON);
-  for (const [a, b, c, e] of coast.boxes) R.fill([[a - 30, b - 30], [c + 30, b - 30], [c + 30, e + 30], [a - 30, e + 30]], SCENE);
+  for (const [a, b, c, e] of coast.allBoxes) { R.fill([[a - 30, b - 30], [c + 30, b - 30], [c + 30, e + 30], [a - 30, e + 30]], SCENE); R.fill([[a - 700, b - 700], [c + 700, b - 700], [c + 700, e + 700], [a - 700, e + 700]], FRINGE); }
+  // ---- the beaches: a band of sand above the swash, wide and white at Yalong Bay, narrower and greyer at Sanya Bay
+  const sands = (beach, from, to, color, mid) => {
+    const k = R.at(...beside([beach[mid], beach[mid + 1]], 120)[0]) & ON ? 1 : -1, near = beside(beach, k * from), far = beside(beach, k * to);
+    land(group, [...near, ...far.reverse()].map(here), {h: 3.05, color, kind: 'sand', edge: 'none'});
+  };
+  for (const [beach, w, color] of [[coast.beaches.yalong, 80, 0xe8e1cd], [coast.beaches.dadonghai, 60, 0xe0d6bc], [coast.beaches.bay.filter(([x]) => x < -7500), 70, 0xd6caae], [coast.beaches.haitang.slice(6, -3), 55, 0xddd3b8]])
+    sands(beach, 12, w, color, Math.floor(beach.length / 2));
   // ---- the islands: Phoenix Island (made ground, a terrace of towers), the two Mao islets, Yezhu in Yalong Bay, Wuzhizhou
   const phoenixN = G(18.2385, 109.4875), phoenixS = G(18.228, 109.4835), along = [phoenixS[0] - phoenixN[0], phoenixS[1] - phoenixN[1]], len = Math.hypot(...along), ux = along[0] / len, uz = along[1] / len;
   const phoenix = [];
@@ -415,6 +494,8 @@ export function buildCountryScene(place, world = null) {
   // ---- the roads. The expressway round the north of the city (two carriageways), the railway, the coast roads, the
   // city's avenues, the roads over to Yalong Bay and on to the submarine base and Haitang Bay. Alignments are fill.
   const d = draft(), lights = lightsOf();
+  // (a draft's `where` gives the scene's metres; the lamps are laid in REF's: this takes the one and lays the other)
+  const lamps = {lamp: (x, z, ...r) => lights.lamp(x + ox, z + oz, ...r), pool: (x, z, r) => lights.pool(x + ox, z + oz, r), row: (pts, ...r) => lights.row(pts.map(([x, z]) => [x + ox, z + oz]), ...r)};
   const inRef = (dr, fn) => dr.in(-ox, -oz, 0, fn);
   const keepOf = (bits, r = 0) => (x, z) => { const [a, b] = back(x, z); return r ? R.clear(a, b, r, bits) : ((R.at(a, b) & ON) && !(R.at(a, b) & bits)); };
   const expressway = [[BX0, -12000], [-18500, -11300], [-15000, -11000], [-11500, -10500], [-8000, -10000], [-4000, -10150], [0, -9750], [3500, -9850], [7500, -9600], [12000, -9500], [15000, -10000], [17500, -12000], [18600, BZ0]];
@@ -423,9 +504,9 @@ export function buildCountryScene(place, world = null) {
   const coastRoad = inland(coast.beaches.bay.filter((_, i) => i % 3 === 0), 150).filter(([x]) => x < -7500).reverse();
   const roads = [
     [expressway, 26, 0], [railway, 12, 1],
-    [[[-7400, -2350], ...coastRoad.slice(0)].reverse(), 24, 0],                                                           // Sanya Bay Road along the beach
+    [[...coastRoad, [-7400, -2350]], 24, 0],                                                                                // Sanya Bay Road along the beach
     [[[-7350, -2400], [-7500, -4200], [-7700, -6200], [-7500, -9050]], 22, 0],                                               // Jiefang Road through Hexi to the station
-    [[[-8200, -3500], [-10200, -5600], [-12600, -7600], [-15000, -9250], [-15700, -9600]], 22, 0],                          // Yingbin Road to the airport
+    [[[-8200, -3500], [-10200, -5600], [-12600, -7600], [-14300, -9200], [-15100, -9900]], 22, 0],                          // Yingbin Road to the airport
     [[[-6450, -1700], [-6100, -3000], [-5950, -4500], [-6300, -6400], [-7500, -9050]], 18, 0],                               // Hedong's avenue north
     [[[-6200, -1500], [-5600, -900], [-4600, -700], add(coast.BW, [-300, -2050]), add(coast.BW, [0, -2055])], 16, 0],       // the road to Dadonghai and on into the base
     [[[-4600, -700], [-4300, -2000], [-3300, -2950], [-1000, -3000], [2600, -2950], [5000, -3150], [6300, -2300], [9000, -2400], [10800, -1400], [11300, 1556]], 14, 0],   // over to Yalong Bay and Longpo
@@ -482,14 +563,15 @@ export function buildCountryScene(place, world = null) {
   // the city's own ground: worn, paved and built over, under the districts
   for (const [poly] of districts) land(group, poly.map(here), {h: 3.04, color: 0x8b887d, kind: 'concrete', edge: 'none'});
   for (const [poly] of districts) R.fill(poly, CITY);
-  inRef(city, () => { for (const [poly, yaw, block, mix, seed] of districts) zone(city, poly, {yaw, block, seed, keep: urban, mix, lights}); });
+  const cityBulk = bulk(), townBulk = bulk(), fastCity = fast(city, cityBulk), fastTown = fast(town, townBulk);
+  inRef(city, () => { for (const [poly, yaw, block, mix, seed] of districts) zone(fastCity, poly, {yaw, block, seed, keep: urban, mix, lights: lamps}); });
   inRef(town, () => {
     // Phoenix town by the airport, villages along the valleys, Jiyang, the villages east of the bays
-    houses(town, -13300, -9800, 1800, 1000, {yaw: .25, seed: 51, keep: urban, fill: .7, lights}); houses(town, -11200, -8300, 1300, 900, {yaw: .74, seed: 52, keep: urban, fill: .6, lights});
-    blocks(town, 2300, -5500, 1500, 1200, {yaw: .1, seed: 53, keep: urban, tower: .2, lights}); houses(town, 2600, -4100, 1400, 900, {yaw: .05, seed: 54, keep: urban, lights});
+    houses(fastTown, -13300, -9800, 1800, 1000, {yaw: .25, seed: 51, keep: urban, fill: .7, lights: lamps}); houses(fastTown, -11200, -8300, 1300, 900, {yaw: .74, seed: 52, keep: urban, fill: .6, lights: lamps});
+    blocks(fastTown, 2300, -5500, 1500, 1200, {yaw: .1, seed: 53, keep: urban, tower: .2, lights: lamps}); houses(fastTown, 2600, -4100, 1400, 900, {yaw: .05, seed: 54, keep: urban, lights: lamps});
     for (const [x, z, a, b, s] of [[-3900, -5600, 700, 500, 61], [-9000, -9200, 600, 500, 62], [800, -8100, 700, 500, 63], [9600, -7400, 600, 500, 64], [13300, -7600, 700, 450, 65], [15800, -1500, 700, 500, 66],
       [-17700, -9100, 600, 450, 67], [-19500, -10000, 900, 600, 68], [-12300, -12000, 600, 500, 69], [10400, -1700, 450, 380, 70], [3700, -11500, 700, 450, 71]])
-      houses(town, x, z, a, b, {yaw: hash(s, 1) * .8 - .4, seed: s, keep: urban, fill: .66, ragged: 160, lights});
+      houses(fastTown, x, z, a, b, {yaw: hash(s, 1) * .8 - .4, seed: s, keep: urban, fill: .66, ragged: 160, lights: lamps});
   });
   // ---- the beach hotels: Yalong Bay's strip, Dadonghai, Sanya Bay, Haitang Bay, Phoenix Island
   inRef(resorts, () => {
@@ -500,10 +582,10 @@ export function buildCountryScene(place, world = null) {
         run = 0;
         const nx = (bz - az) / l, nz = -(bx - ax) / l, x = ax - nx * back, z = az - nz * back, yaw = Math.atan2(-nx, -nz) - Math.PI;
         if (!R.clear(x, z, 60, HILL | SCENE | BUSY | WET)) continue;
-        resort(resorts, x, z, Math.atan2(nz, nx) + Math.PI / 2, {seed: seed + i, floors: 4 + Math.floor(hash(seed, i) * 7), wings: 2 + Math.floor(hash(seed, i + 9) * 3), lights}); R.fill([[x - 120, z - 70], [x + 120, z - 70], [x + 120, z + 70], [x - 120, z + 70]], BUSY);
+        resort(resorts, x, z, Math.atan2(nz, nx) + Math.PI / 2, {seed: seed + i, floors: 4 + Math.floor(hash(seed, i) * 8), wings: 2 + Math.floor(hash(seed, i + 9) * 3), villas: hash(seed, i + 5) < .3, width: 220 + 80 * hash(seed, i + 7), lights: lamps}); R.fill([[x - 150, z - 110], [x + 150, z - 110], [x + 150, z + 110], [x - 150, z + 110]], BUSY);
       }
     };
-    strip(coast.beaches.yalong, .02, .98, 240, 175, 100); strip(coast.beaches.dadonghai, 0, 1, 180, 150, 200); strip(coast.beaches.bay, .02, .7, 330, 175, 300); strip(coast.beaches.haitang, .1, .75, 380, 190, 400);
+    strip(coast.beaches.yalong, .02, .98, 250, 185, 100); strip(coast.beaches.dadonghai, 0, 1, 240, 160, 200); strip(coast.beaches.bay, .02, .72, 330, 200, 300); strip(coast.beaches.haitang, .1, .75, 340, 190, 400);
     // Phoenix Island: five curved towers at the southern end, the cruise terminal and its berth on the western side, the bridge
     const [nx, nz] = phoenixN, at = t => [nx + along[0] * t, nz + along[1] * t], yaw = Math.atan2(-along[1], along[0]);
     for (let k = 0; k < 5; k++) { const [x, z] = at(.62 + k * .075); sail(resorts, x + uz * 40, z - ux * 40, yaw + Math.PI / 2, 140 + 40 * hash(k, 5), k); }
@@ -551,7 +633,7 @@ export function buildCountryScene(place, world = null) {
   // the cargo sheds and the fuel farm; airliners at the gates
   const airport = draft(), planes = [];
   airport.in(field[0] - ox, field[1] - oz, turn, () => {
-    airport.plate(0, -260, 4200, 1050, rgb(0x6f7a55, .35, .5), .03);
+    airport.plate(0, -260, 4200, 1050, TURF, .03);
     airport.plate(0, 0, 3400, 45, P.tarmac, .06); airport.runway(-1700, 1700, 0, 45, {surface: P.tarmac, numbers: ['08', '26'], seed: 5});
     for (const e of [-1, 1]) airport.plate(e * 1775, 0, 150, 45, P.tarmac, .06);
     airport.plate(0, -180, 3300, 23, P.concrete, .06); airport.line(-1650, -180, 1650, -180, .3, paint(0xd8a820, P.concrete), .08);
@@ -583,7 +665,7 @@ export function buildCountryScene(place, world = null) {
     });
     // the hospital: a T of wards round a court, red cross on the roof
     navy.in(...add(B, [1250, -3500]), 0, () => { navy.block(0, 0, 120, 18, 6, {seed: 7}); navy.block(0, 50, 18, 80, 5, {seed: 8}); navy.plate(-40, 0, 24, 6, rgb(0xb5382c, .3, .55), 20.5); navy.plate(-40, 0, 6, 18, rgb(0xb5382c, .3, .55), 20.5); navy.carPark(60, -40, 20, 2, {seed: 9, fill: .6}); });
-    blocks(navy, ...add(B, [1900, -4300]), 700, 500, {seed: 81, keep: urban, tower: .1, lights});
+    blocks(navy, ...add(B, [1900, -4300]), 700, 500, {seed: 81, keep: urban, tower: .1, lights: lamps});
     navy.in(...add(B, [2400, -3150]), 0, () => { for (let i = 0; i < 4; i++) navy.shed(-150 + i * 100, 0, 80, 40, 10, {roof: P.roofBlue, doors: 4, seed: 40 + i, apron: 10}); navy.containers(250, 40, 6, 3, 2, {seed: 6}); navy.fence([[-210, -40], [330, -40], [330, 80], [-210, 80], [-210, -40]], 2.6); });
     // the gates on the roads in
     for (const [x, z, yaw] of [[...add(B, [-FAR - 300, -600]), Math.PI / 2], [...add(B, [-500, -3000]), 0]]) navy.in(x, z, yaw, () => { navy.plate(0, 0, 22, 60, P.tarmac, .05); navy.plate(0, 0, 20, 12, P.roofBlue, 5.4); navy.box(0, 0, 2.6, 4, 2.8, P.cream); for (const k of [-1, 1]) navy.box(k * 5, -6, 7, .18, .18, P.red, 1); });
@@ -596,6 +678,32 @@ export function buildCountryScene(place, world = null) {
     navy.tankFarm(5150, 300, 2, 3, 13, 14); navy.road([[5150, 500], [5600, 900]], 7); navy.run(5600, 900, 5950, 1000, 8, 0, P.concrete, 3.1); for (let k = 0; k < 6; k++) navy.cyl(5650 + k * 55, 915 + k * 16, .8, 5, P.concrete, -2);
     navy.run(5600, 900, 5950, 1000, .7, .7, P.pipe, 4);
   });
+  // ---- the farmed valleys: paddies, vegetable plots, orchards of mango and betel palm, fallow, worked in plots on the
+  // valley floors between the villages; shrimp ponds on the low coast north of Haitang Bay and west of the airport. Fill.
+  const farm = draft(), farmBulk = bulk(1 << 17), fastFarm = fast(farm, farmBulk), FIELDS = [rgb(0x55693c, .35, .5), rgb(0x667a40, .3, .5), rgb(0x5a6a50, .12, .45), rgb(0x7d7656, .4, .55), rgb(0x7a6c55, .45, .56), rgb(0x5f7043, .32, .5), rgb(0x46583a, .6, .5), rgb(0x52653a, .5, .5)];
+  const fieldOk = (x, z) => { const c = R.at(x, z); if (!(c & ON) || (c & (SCENE | HILL | WET | BUSY | CITY | FRINGE))) return false; const [sx, sz] = here([x, z]); return !town.taken(sx, sz, 12) && !navy.taken(sx, sz, 12) && !onField(x, z); };
+  inRef(farm, () => {
+    for (let bx = BX0; bx < BX1; bx += 700) for (let bz = BZ0; bz < BZ1; bz += 700) {
+      const g = hash(Math.round(bx / 2100) + 400, Math.round(bz / 2100) + 900), use = hash(Math.round(bx / 1400) + 77, Math.round(bz / 1400) + 33), crop = hash(Math.round(bx / 700) + 11, Math.round(bz / 700) + 5);
+      if (use < .52 || !fieldOk(bx + 350, bz + 350)) continue;                                   // woodland and scrub: the ground's own texture
+      const turn = (g - .5) * 1.2, c = Math.cos(turn), sn = Math.sin(turn), pw = 60 + 50 * hash(g * 1e4, 1), pd = 35 + 30 * hash(g * 1e4, 2), orchard = use > .82;
+      farm.in(bx + 350, bz + 350, turn, () => {
+        for (let u = -380; u < 380; u += pw) for (let v = -380; v < 380; v += pd) {
+          const [x, z] = [bx + 350 + u * c + v * sn, bz + 350 - u * sn + v * c], k = hash(Math.round(x), Math.round(z));
+          if (!fieldOk(x, z) || k < .06) continue;
+          const tone = orchard ? FIELDS[6 + (k < .5 ? 0 : 1)] : FIELDS[(Math.floor(crop * 6) + (k < .55 ? 0 : k < .8 ? 1 : 3)) % 6];
+          fastFarm.plate(u + pw / 2, v + pd / 2, pw - 3, pd - 3, tone, .035);
+        }
+      });
+    }
+    // shrimp ponds: rectangles of still water behind their dikes, the pump houses, the feed track along each row
+    for (const [x0, z0, x1, z1, turn] of [[14600, -9200, 16800, -6200, .1], [15200, -4600, 17000, -2600, -.05], [-21500, -10200, -18800, -8600, .2]]) {
+      farm.in((x0 + x1) / 2, (z0 + z1) / 2, turn, () => { for (let u = -(x1 - x0) / 2; u < (x1 - x0) / 2; u += 95) for (let v = -(z1 - z0) / 2; v < (z1 - z0) / 2; v += 65) {
+        const [x, z] = [(x0 + x1) / 2 + u * Math.cos(turn) + v * Math.sin(turn), (z0 + z1) / 2 - u * Math.sin(turn) + v * Math.cos(turn)];
+        if (!fieldOk(x, z) || hash(Math.round(u), Math.round(v)) < .1) continue;
+        fastFarm.plate(u + 47, v + 32, 92, 62, rgb(0x9a9078, .35, .55), .036); fastFarm.plate(u + 47, v + 32, 84, 54, rgb(0x5b7a72, .05, .42), .045); if (hash(Math.round(v), Math.round(u)) < .25) fastFarm.box(u + 4, v + 4, 4, 3, 2.4, P.cream); } });
+    }
+  });
   // ---- hilltop radars and signals sites, coastal defence positions on the headlands, quarries in the hills: placed now,
   // stood on their hills when the hills have been built
   const tops = [[4100, -1200, 1, true], [-7950, 1050, 2, false], [8800, -5200, 1, true], [13600, -3900, 2, true], [-1400, -7500, 0, true]];
@@ -605,14 +713,14 @@ export function buildCountryScene(place, world = null) {
   // edge round the hills, orchards and woods through the valleys
   const trees = [], free = (x, z, r = 6) => { const [sx, sz] = here([x, z]); return !d.taken(sx, sz, r) && !city.taken(sx, sz, r) && !town.taken(sx, sz, r) && !resorts.taken(sx, sz, r) && !port.taken(sx, sz, r) && !navy.taken(sx, sz, r) && !onField(x, z); };
   const flat = (x, z) => { const c = R.at(x, z); return (c & ON) && !(c & (SCENE | HILL | WET)); };
-  const plantAt = (x, z, r, palm = false) => { if (flat(x, z) && !(R.at(x, z) & BUSY && !palm && hash(Math.round(x), Math.round(z)) < .7) && free(x, z, r * .8)) trees.push({x: x - ox, z: z - oz, y: 3.02, r, palm}); };
+  const plantAt = (x, z, r, palm = false, byRoad = false) => { if (flat(x, z) && !(R.at(x, z) & BUSY && !palm && !byRoad && hash(Math.round(x), Math.round(z)) < .7) && free(x, z, byRoad ? 1.5 : r * .8)) trees.push({x: x - ox, z: z - oz, y: 3.02, r, palm}); };
   const tr = random('country/SANYA/trees');
   // woods and orchards through the valleys and round the villages, thinning toward the city
-  for (let i = 0; i < 9000; i++) { const x = BX0 + tr() * (BX1 - BX0), z = BZ0 + tr() * (BZ1 - BZ0); if (!flat(x, z) || R.at(x, z) & CITY) continue;
+  for (let i = 0; i < 4500; i++) { const x = BX0 + tr() * (BX1 - BX0), z = BZ0 + tr() * (BZ1 - BZ0); if (!flat(x, z) || R.at(x, z) & CITY) continue;
     const clump = 2 + Math.floor(tr() * 5); for (let k = 0; k < clump; k++) plantAt(x + (tr() - .5) * 40, z + (tr() - .5) * 40, 3 + tr() * 3.5); }
   // shade trees along the avenues
-  for (const [pts, w, rail] of roads) if (!rail && w >= 14) for (let k = 1; k < pts.length; k++) { const [ax, az] = pts[k - 1], [bx, bz] = pts[k], l = Math.hypot(bx - ax, bz - az), n = Math.floor(l / 16);
-    for (let i = 0; i < n; i++) for (const s of [-1, 1]) { const f = (i + .5) / n, off = s * (w / 2 + 4); plantAt(ax + (bx - ax) * f - (bz - az) / l * off, az + (bz - az) * f + (bx - ax) / l * off, 2.6 + hash(i, k) * 1.5); } }
+  for (const [pts, w, rail] of roads) if (!rail && w >= 14) for (let k = 1; k < pts.length; k++) { const [ax, az] = pts[k - 1], [bx, bz] = pts[k], l = Math.hypot(bx - ax, bz - az), n = Math.floor(l / 22);
+    for (let i = 0; i < n; i++) for (const s of [-1, 1]) { const f = (i + .5) / n, off = s * (w / 2 + 4); plantAt(ax + (bx - ax) * f - (bz - az) / l * off, az + (bz - az) * f + (bx - ax) / l * off, 2.6 + hash(i, k) * 1.5, false, true); } }
   // coconut palms in a belt behind the beaches, and through the hotel gardens
   for (const beach of [coast.beaches.yalong, coast.beaches.dadonghai, coast.beaches.bay, coast.beaches.haitang]) for (let k = 1; k < beach.length; k++) {
     const [ax, az] = beach[k - 1], [bx, bz] = beach[k], l = Math.hypot(bx - ax, bz - az) || 1, nx = (bz - az) / l, nz = -(bx - ax) / l, side = R.at(ax + nx * 60, az + nz * 60) & ON ? 1 : -1;
@@ -624,8 +732,21 @@ export function buildCountryScene(place, world = null) {
   for (let i = 0; i < 7; i++) { const x = 7000 + 4500 * hash(i, 11), z = 800 + 3200 * hash(i, 12); if (R.at(x, z) & ON) continue; fishing.push({geometry: shipModel('fishing', {tint: i + 3, size: i % 3}).geometry, x, z, heading: 360 * hash(i, 13)}); }
   for (let i = 0; i < 6; i++) { const x = -7600 + 400 * hash(i, 21), z = -1300 + 900 * hash(i, 22); if (R.at(x, z) & ON) continue; fishing.push({geometry: shipModel('fishing', {tint: i + 6, size: i % 3}).geometry, x, z, heading: 360 * hash(i, 23)}); }
 
+  // ---- With no requirement at the base in the exercise, the base is still there: laid as the east pier's scene lays it
+  // (scenes-yulin.js eastBase), empty, on ground of its own in the hole left for it. With none at the submarine base,
+  // its wharf, piers and sheds as fill, on the place's own ground.
+  if (!lay.main) {
+    const base = new THREE.Group(); base.name = 'Yulin Naval Base'; base.position.set(lay.base[0] - ox, 0, lay.base[1] - oz); group.add(base);
+    eastBase(base, random('country/SANYA/base'), 0, {trees: 120}); finishGround(base, 2400);
+  }
+  if (!lay.subs) inRef(navy, () => navy.in(...lay.subsAt, 0, () => {
+    navy.plate(0, -285, 1400, 270, P.concrete, .1); navy.quay(-700, -150, 700, -150, {drop: 3}); for (const x of [-450, -250, -50, 150]) { navy.box(x, -60, 18, 180, 3.6, P.concrete, -1); navy.quay(x - 9, -150, x - 9, 30, {drop: 3}); }
+    for (const [x, z, l, w, h] of [[-560, -330, 130, 60, 16], [-230, -262, 110, 44, 11], [48, -366, 100, 44, 11], [330, -300, 120, 70, 22]]) navy.shed(x, z, l, w, h, {roof: P.roofBlue, doors: 4, seed: x});
+    navy.fence([[-756, -402], [-756, -558], [756, -558], [756, -402]], 2.8);
+  }));
   // ---- built: the works, the boats and aircraft, then the ground (which plants the trees round all of them)
-  for (const w of [d, city, town, resorts, port, airport, navy]) w.build(group, 3.02);
+  for (const w of [d, city, town, resorts, port, airport, navy, farm]) w.build(group, 3.02);
+  for (const [B, name] of [[cityBulk, 'city'], [townBulk, 'towns'], [farmBulk, 'farmland']]) { const m = B.mesh(name); m.position.y = 3.02; group.add(m); }
   group.add(groveMesh(trees));
   group.add(fleetMesh([...fleet, ...fishing].map(b => ({...b, x: b.x - ox, z: b.z - oz}))));
   group.add(rampMesh(planes.map(([u, v, k]) => { const x = field[0] + u * Math.cos(turn) + v * Math.sin(turn), z = field[1] - u * Math.sin(turn) + v * Math.cos(turn); return {kind: ['airlinerBlue', 'airlinerYellow', 'airlinerRed', 'commuter'][k], x: x - ox, z: z - oz, heading: 76 - 90}; }), 3.1));
@@ -662,6 +783,11 @@ export function buildCountryScene(place, world = null) {
     // world's own sea and sheet of country are flat on the frame: lowered as a whole by the fall at its middle, it would
     // sink below that sea wherever the middle is far from the aim. It stays on the frame, as flat as the sheet it replaces.
     if (group.position.y !== 0) { group.position.y = 0; group.updateMatrixWorld(true); }
+    // The scenes at Yulin stand in holes in this ground. Lowered as a whole by the fall at their own points while the
+    // ground round them is not, they would stand in pits, and under the world's flat sea, which paints the land its chart
+    // knows over them. While the place stands they are held on the frame with it. (No exposure is taken in a free look:
+    // nothing a worksheet reads is drawn differently. This is to go when the free look lowers by the fall at each point.)
+    for (const o of group.parent?.children || []) if (o !== group && YULIN.has(o.name) && o.visible && o.position.y !== 0) { o.position.y = 0; o.updateMatrixWorld(true); }
     const sun = epoch == null ? 30 : sunElevation(place.lat, place.lon, epoch + t * 1000), k = Math.max(0, Math.min(1, (3 - sun) / 9));
     lit.night.value = k * k * (3 - 2 * k);
     drive(t);
