@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from 'three';
-import {world, newGame} from './helpers.js';
+// `world` in the tests of the fixed frame is the exercise with every subject at its named site; `live` is the
+// exercise as it ships, with the subjects of some requirements under way.
+import {world as live, still as world, newGame as liveGame, stillGame as newGame} from './helpers.js';
 import {km, bearing, lookAngles} from '../src/geo.js';
 import {passesFor, isSatellite, satelliteLook, supportOf} from '../src/sensors.js';
 import {targetsFor, lookAt, aircraftAt, simulate} from '../src/game.js';

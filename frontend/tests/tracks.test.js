@@ -1,11 +1,11 @@
 // Red moves: the true tracks, the last reports, the analyst's estimate, fixes, and what the rules do with
 // them. The arithmetic is held to watchfloor/tracks.py by a stored reference (scripts/make_fixtures.py).
-// The stored exercise has the switch off, as the game ships; the rules are tested with it on.
+// The stored exercise has the switch on, as the game ships; `world` here is the same exercise with it off.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as T from '../src/tracks.js';
-import {simulate, openGame, forgetGames, aircraftAt, pirAt, pirsAt, lookAt, taskingOptions, stationFor, estimateAt, fixesOn, requirementState} from '../src/game.js';
+import {simulate, openGame, forgetGames, aircraftAt, pirAt, pirsAt, lookAt, taskingOptions, stationFor, estimateAt, fixesOn, requirementState, passEffects} from '../src/game.js';
 import {isAircraft, isSatellite, passesFor, accessList, satelliteLook, supportOf} from '../src/sensors.js';
 import {assess, gradeSheet, FRAMEWORK} from '../src/scoring.js';
 import {TARGETS, MOTION, UNDETERMINED, answerKey, gradeFinding, worksheetFor} from '../src/target-data.js';
@@ -13,11 +13,9 @@ import {km, lookAngles, bearing} from '../src/geo.js';
 import {positionAt} from '../src/timeline.js';
 import {cloudFraction} from '../src/weather-field.js';
 import {playWatch} from '../../scripts/autoplay.mjs';
-import {world, memoryStorage, shotFrom} from './helpers.js';
+import {world as live, still as world, memoryStorage, shotFrom} from './helpers.js';
 
 const reference = JSON.parse(readFileSync(new URL('./fixtures/tracks-reference.json', import.meta.url), 'utf8'));
-// the exercise as it will be played when the sensor side is built
-const live = {...world, meta: {...world.meta, moving_targets: true}};
 const start = w => { forgetGames(); return openGame(w, memoryStorage()); };
 const close = (a, b, tolerance, label) => assert.ok(Math.abs(a - b) <= tolerance, `${label}: ${a} against ${b}`);
 const turn = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
@@ -280,10 +278,10 @@ test('course and speed are graded against the true track: from the picture, or f
   const other = T.COMPASS.find(c => !key.accept.course.includes(c));
   assert.equal(gradeFinding(pir, sharp, sheet(other, 'Over 25 kt'), key).rate, 3 / 5, 'a wrong course and speed earn nothing');
   assert.equal(answerKey(pir, sharp, key).length, 5); assert.equal(answerKey(pir, sharp).length, 3);
-  // a radar image shows the hull's heading and not a wake to measure
+  // a radar image that identifies shows the heading and the wake as an optical one does: the pictures draw both to the same rule
   key = T.motionKey(live, game.log.fixes, pir, radar, {level: 'identify', deceived: false}, t + 60);
-  assert.deepEqual(key.image, {course: true, speed: false}); assert.deepEqual(key.accept.speed, []);
-  assert.equal(answerKey(pir, {level: 'identify', deceived: false}, key).at(-1).answer, UNDETERMINED);
+  assert.deepEqual(key.image, {course: true, speed: true}); assert.ok(key.accept.speed.includes(speed));
+  assert.equal(answerKey(pir, {level: 'identify', deceived: false}, key).at(-1).answer, speed);
   // an image that only detects shows neither: the honest answer is that it cannot be determined, and a right guess is a guess
   key = T.motionKey(live, game.log.fixes, pir, eo, coarse, t + 60);
   assert.deepEqual(key.accept, {course: [], speed: []});
@@ -396,4 +394,60 @@ test('a narrow sensor sent late to a stale report finds nothing; the right senso
     n++; turret += miss <= T.searchReachKm(reaper, 'close'); wide += miss <= T.searchReachKm(triton, 'standoff');
   }
   assert.ok(n >= 4 && turret <= n / 2 && wide === n, `${turret} of ${n} within a turret's reach, ${wide} within the maritime radar's`);
+});
+
+// ---------------------------------------------------------------- what phase two added to the rules
+test('a radar exposure on which the subject was truly fixed is a sensor matched to its task; a mark on empty sea is not', () => {
+  const matching = game => assess(live, game, 20000).components.find(c => c.key === 'matching');
+  const radar = {mode: 'ISAR', gsd: 8, elevation: 12, azimuth: 40, slantKm: 70, sun: 40}, sat = live.satellites[0];
+  // a wide-area radar picture identifies nothing: half credit as a detection, as it always was
+  const plain = start(live), p1 = plain.sim.pirs.find(p => p.id === mover.id), s1 = shotFrom(plain, triton, p1, radar, 9000);
+  assert.equal(supportOf(p1, s1).level, 'detect');
+  assert.equal(matching(plain).rate, .5);
+  // marked on the subject, it is the work the radar was sent for
+  truthFix(plain, p1, s1, 9100);
+  assert.deepEqual([...T.locatedShots(live, plain.log.fixes, plain.sim.pirs)], [s1.id]);
+  assert.equal(matching(plain).rate, 1);
+  assert.match(matching(plain).detail, /1 radar exposures fixed a subject under way/);
+  // marked thirty kilometres off, or withdrawn, it is a detection again
+  truthFix(plain, p1, s1, 9200, 30);
+  assert.equal(matching(plain).rate, .5);
+  truthFix(plain, p1, s1, 9300); plain.clearFix(s1.id, 9400);
+  assert.equal(matching(plain).rate, .5);
+  // as it stood at the time asked, like everything else in the score
+  assert.equal(assess(live, plain, 9150).components.find(c => c.key === 'matching').rate, 1);
+  // an optical exposure earns what it identifies and no more for carrying a fix
+  const optical = start(live), p2 = optical.sim.pirs.find(p => p.id === mover.id), s2 = expose(optical, p2, 9000, {gsd: 5});
+  const before = matching(optical).rate;
+  truthFix(optical, p2, s2, 9100);
+  assert.equal(matching(optical).rate, before);
+  // and nothing changes for a fixed requirement, or with the switch off
+  assert.equal(T.locatedShots(world, plain.log.fixes, plain.sim.pirs).size, 0);
+  assert.equal(FRAMEWORK.reduce((s, c) => s + c.weight, 0), 100);
+});
+
+test('the draws that belong to a satellite pass are made on its revolution, so a fix cannot change what Red did to it', () => {
+  const quiet = start(live), pir = quiet.sim.pirs.find(p => p.id === mover.id);
+  const fixed = quiet.sim.pirs.find(p => !p.moving);
+  let moved = 0, n = 0;
+  for (const sat of live.satellites) {
+    for (const pass of passesFor(live, sat, fixed)) assert.equal(pass.key, undefined, 'a fixed site\'s passes are named by their start, as before');
+    const before = passesFor(live, sat, pir);
+    for (const pass of before) assert.match(pass.key, /^rev\d+$/);
+    assert.equal(new Set(before.map(p => p.key)).size, before.length, 'one access to a revolution');
+    // fix the subject early in the watch: the estimate moves, and with it the second each later access opens
+    const g = start(live), p = g.sim.pirs.find(x => x.id === mover.id), shot = expose(g, p, 1800);
+    truthFix(g, p, shot, 1860, 6);
+    const after = passesFor(live, sat, g.sim.pirs.find(x => x.id === mover.id));
+    for (const pass of after.filter(x => x.start > 1900)) {
+      const same = before.find(b => b.key === pass.key);
+      if (!same) continue;
+      n++;
+      if (same.start !== pass.start) moved++;
+      const mine = g.sim.pirs.find(x => x.id === mover.id), a = passEffects(live, quiet.sim, sat, pir, same), b = passEffects(live, g.sim, sat, mine, pass);
+      // the same draw decides both: where the chance itself is unchanged, so is the outcome
+      if (Math.abs((a.risk?.p ?? 0) - (b.risk?.p ?? 0)) < 1e-9) assert.equal(!!(a.dazzle || a.jam), !!(b.dazzle || b.jam), `${sat.id} ${pass.key}`);
+    }
+  }
+  assert.ok(n > 5 && moved > 0, `${moved} of ${n} accesses opened at a different second after the fix`);
 });

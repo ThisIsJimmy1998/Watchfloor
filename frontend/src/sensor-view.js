@@ -12,17 +12,21 @@
 //   mode, orbital, azimuth, elevation, slantKm, gsd      the look at that point (sensor-aim.js, the rules)
 //   extent, zoom  the camera: a 4:3 frame `extent` metres wide, magnified `zoom` times
 //   scenes        [{pir, ccd}] the requirements of the exercise and which face each shows this sensor now
+//                 (a requirement whose subject is under way stands where it truly is at the time of the picture,
+//                 and the merchant ships and fishing boats of the exercise are where they are: tracks.js)
+//   frameId       optional: the frame an exposure was drawn in, to draw it again in the same one
 //   dazzle, jam, dark, flare ({lat, lon} where a dazzling laser sits in the picture)
 //   cover         optional: one share of sky covered for the whole picture, in place of the theatre's weather (tests, tools)
 //   part          optional: draw only a region of that picture, {u0, v0, u1, v1, width, height} (see windowOf)
 //   detector      optional: metres across the frame the sensor is collecting, when the picture shows more or less than it (dazzleRadius)
 import * as THREE from 'three';
 import {buildTargetScene, placeOf} from './target-scenes.js';
-import {setMode, setLook} from './target-models.js';
+import {setMode, setLook, ship} from './target-models.js';
 import {km} from './geo.js';
 import {isRadar} from './sensors.js';
 import {cloudFraction} from './weather-field.js';
-import {frameFor, toLocal, METRES_PER_DEGREE} from './world-frame.js';
+import {frameFor, frameById, toLocal, METRES_PER_DEGREE} from './world-frame.js';
+import {truthAt, trafficNear} from './tracks.js';
 import {createWorldGround} from './world-ground.js';
 import {conditions, tideAt} from './weather-visuals.js';
 import {createAtmosphere} from './sensor-atmosphere.js';
@@ -34,6 +38,8 @@ const NEIGHBOUR_KM = 70;                 // scenes this near the aim stand in th
 const KEEP = 5;                          // built scenes kept when they are out of the neighbourhood
 const SHADOWS_TO = 3600, SHADOWS_FADE = 2400;   // metres of ground across which cast shadows are still worth a shadow map
 const COVER_STEP = 16000, COVER_NODES = 12, COVER_SECONDS = 120;
+const TRAFFIC_KEPT = 48;                 // vessels' models kept when they have sailed out of the picture
+const RETURNS = 384;                     // radar returns drawn as points in one picture, at most
 const RAD = Math.PI / 180;
 const unit = v => Math.max(0, Math.min(1, v));
 
@@ -168,6 +174,24 @@ export function groundPoint(meta, u, v) {
   return {x: near.x + (far.x - near.x) * k, z: near.z + (far.z - near.z) * k};
 }
 
+// And back: where a ground point of that record (metres east and south of the requirement's target) falls in
+// the image, as fractions from its top-left corner. For drawing a mark on an exposure, or a cue on the console.
+export function screenPoint(meta, x, z) {
+  const camera = new THREE.PerspectiveCamera();
+  place(camera, meta.extent, meta, meta.aim || HERE);
+  setCrop(camera, meta.crop);
+  const p = new THREE.Vector3(x, 0, z).project(camera);
+  return {u: (p.x + 1) / 2, v: (1 - p.y) / 2};
+}
+
+// The same for many points of one picture: a function from ground metres to image fractions.
+export function projectorOf(meta) {
+  const camera = new THREE.PerspectiveCamera(), p = new THREE.Vector3();
+  place(camera, meta.extent, meta, meta.aim || HERE);
+  setCrop(camera, meta.crop);
+  return (x, z) => { p.set(x, 0, z).project(camera); return {u: (p.x + 1) / 2, v: (1 - p.y) / 2, ahead: p.z < 1}; };
+}
+
 let noiseTile;
 function noise() {
   if (noiseTile) return noiseTile;
@@ -220,8 +244,9 @@ function dazzleRadius(view, extent, crop) {
 // A frame that shows none of it is a picture of something else, or of the sea. Nothing here needs a
 // renderer: it is the arithmetic of where the frame lies, and the same cloud the picture draws.
 const probe = new THREE.PerspectiveCamera(), probed = new THREE.Vector3();
-export function evidenceShown(world, view, t, size, pir, evidence) {
-  const frame = frameFor(world, view.at), aim = toLocal(frame, view.at), site = toLocal(frame, pir), radar = isRadar(view.mode), w = size.width, h = size.height;
+export function evidenceShown(world, view, t, size, pir, evidence, frame = frameFor(world, view.at)) {
+  // (the evidence of a subject under way is where the subject truly is at that moment, not where it is thought to be)
+  const aim = toLocal(frame, view.at), site = toLocal(frame, truthAt(world, pir, t)), radar = isRadar(view.mode), w = size.width, h = size.height;
   place(probe, view.extent, view, aim);
   const crop = cropOf(view, size);
   setCrop(probe, crop);
@@ -259,8 +284,9 @@ export function placeHost(world, pir) {
 // The scenes that stand in the world for a view, each with the face it shows this sensor and whether it is
 // built on another's ground: those near the aim, and with any of them every other scene of its place, so that
 // a place is never half there.
-export function standing(world, view) {
-  const all = view.scenes || [], near = all.filter(x => km(x.pir, view.at) <= NEIGHBOUR_KM), places = new Set(near.map(x => placeOf(x.pir.key)).filter(Boolean));
+export function standing(world, view, t = null) {
+  const where = pir => t == null ? pir : truthAt(world, pir, t);
+  const all = view.scenes || [], near = all.filter(x => km(where(x.pir), view.at) <= NEIGHBOUR_KM), places = new Set(near.map(x => placeOf(x.pir.key)).filter(Boolean));
   const out = all.filter(x => near.includes(x) || places.has(placeOf(x.pir.key))).map(x => ({pir: x.pir, ccd: !!x.ccd, shared: placeHost(world, x.pir).id !== x.pir.id}));
   // a guest never stands without its host, even when the caller did not list it
   for (const x of [...out]) { const host = placeHost(world, x.pir); if (x.shared && !out.some(y => y.pir.id === host.id)) out.push({pir: host, ccd: false, shared: false}); }
@@ -295,11 +321,13 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     let entry = built.get(key);
     if (!entry) {
       // a requirement that shares its place with the place's host is built without the place
-      const scn = build(pir, ccd, {shared: placeHost(world, pir).id !== pir.id});
+      const scn = build(pir, ccd, {shared: placeHost(world, pir).id !== pir.id, world});
       // the world has one sea: the scene keeps its chart and gives up its own sheet of water
       scn.group.traverse(o => { if (o.userData.sea) o.visible = false; });
       scn.group.visible = false; scene.add(scn.group);
-      built.set(key, entry = {key, pir, ccd, scn, used: 0, place: placeOf(pir.key) || pir.id});
+      const hulls = [];
+      scn.group.traverse(o => { if (o.userData.kind && o.userData.L) hulls.push(o); });
+      built.set(key, entry = {key, pir, ccd, scn, hulls, used: 0, place: placeOf(pir.key) || pir.id});
     }
     entry.used = ++stamp;
     return entry;
@@ -320,11 +348,12 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
 
   // Put the world together for a view: its frame, the scenes near the aim, and where the aim is in that frame.
   function compose(view, t) {
-    frame = frameFor(world, view.at);
+    frame = view.frameId && frameById(world, view.frameId) || frameFor(world, view.at, frame);
     const aim = toLocal(frame, view.at), shown = [];
     for (const entry of built.values()) entry.scn.group.visible = false;
-    for (const {pir, ccd} of standing(world, view)) {
-      const entry = stand(pir, ccd), at = toLocal(frame, pir);
+    for (const {pir, ccd} of standing(world, view, t)) {
+      // a subject under way stands where it truly is now; its scene turns its own hulls to their course
+      const entry = stand(pir, ccd), at = toLocal(frame, truthAt(world, pir, t));
       const g = entry.scn.group;
       if (g.position.x !== at.x || g.position.z !== at.z) { g.position.set(at.x, 0, at.z); g.updateMatrixWorld(true); }
       g.visible = true;
@@ -333,7 +362,64 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     }
     shown.sort((a, b) => a.distance - b.distance);
     retire();
+    sail(view, t);
     return {aim, shown};
+  }
+  // ---- the merchant ships and fishing boats of the exercise that are near enough to be in the picture: each
+  // where it is at this moment, on its course, with the wake of its speed. A model is made when its vessel
+  // first comes near and kept a while after it has gone.
+  const fleet = new Map();
+  function scrap(entry) {
+    scene.remove(entry.group);
+    entry.group.traverse(o => { if (o.name === 'wake') { o.geometry.dispose(); o.material.dispose(); } });
+  }
+  function sail(view, t) {
+    // how far from the aim the picture can reach: a plan view its own frame, a shallow look well beyond it
+    const plan = isRadar(view.mode) || view.orbital, reach = Math.min(170, view.extent / 1000 * (plan ? .66 : 2.2) + 5);
+    for (const entry of fleet.values()) entry.group.visible = false;
+    for (const v of trafficNear(world, t, view.at, reach)) {
+      const key = v.kind + '/' + v.kn.toFixed(1);
+      let entry = fleet.get(v.id);
+      if (!entry || entry.key !== key) {
+        if (entry) scrap(entry);
+        const group = ship(v.kind, 0, 0, 0, {speed: v.kn > .5 ? v.kn : 0, L: v.L, tint: v.tint, size: v.size});
+        group.userData.traffic = v.id; scene.add(group);
+        fleet.set(v.id, entry = {key, group});
+      }
+      const at = toLocal(frame, v);
+      entry.group.position.set(at.x, 0, at.z); entry.group.rotation.y = (90 - v.course) * RAD; entry.group.visible = true; entry.used = ++stamp;
+    }
+    if (fleet.size > TRAFFIC_KEPT) for (const [id, entry] of [...fleet].filter(([, e]) => !e.group.visible).sort((a, b) => a[1].used - b[1].used).slice(0, fleet.size - TRAFFIC_KEPT)) { scrap(entry); fleet.delete(id); }
+  }
+  // ---- radar returns. A hull is a strong reflector: in a field so wide that it is smaller than the radar's
+  // sample it is still a bright return, a point whose size says something of the ship's and nothing of its
+  // shape. As the field is narrowed and the hull comes to cover several samples the point gives way to the
+  // hull itself, and its length can be measured. (An optical picture has no such thing: a hull smaller than a
+  // pixel is not seen, only its wake.)
+  const returnsAt = new Float32Array(RETURNS * 3), returnsSize = new Float32Array(RETURNS * 2);
+  const blips = new THREE.Points(new THREE.BufferGeometry(), new THREE.ShaderMaterial({transparent: true, depthTest: false, depthWrite: false,
+    vertexShader: 'attribute vec2 strength; varying float glow; void main(){ glow = strength.y; gl_PointSize = strength.x; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.); }',
+    fragmentShader: 'varying float glow; void main(){ float d = length(gl_PointCoord - .5) * 2.; gl_FragColor = vec4(vec3(1.), glow * (1. - smoothstep(.55, 1., d))); }'}));
+  blips.geometry.setAttribute('position', new THREE.BufferAttribute(returnsAt, 3)); blips.geometry.setAttribute('strength', new THREE.BufferAttribute(returnsSize, 2));
+  blips.frustumCulled = false; blips.renderOrder = 30; blips.visible = false; scene.add(blips);
+  const hullAt = new THREE.Vector3();
+  function returns(view, shown, sample) {
+    let n = 0;
+    if (isRadar(view.mode)) {
+      const mark = o => {
+        const across = o.userData.L / sample;                           // the hull's length in the radar's samples as drawn
+        if (n >= RETURNS || across >= 12) return;
+        o.getWorldPosition(hullAt);
+        returnsAt.set([hullAt.x, 4, hullAt.z], n * 3);
+        // a fishing boat a point of three or four samples, a tanker of nearly seven; fading out as the hull itself takes over
+        returnsSize.set([Math.max(across * .55, 3.2 + Math.min(3.6, o.userData.L / 55)), 1 - unit((across - 6) / 6)], n * 2); n++;
+      };
+      for (const s of shown) for (const o of s.entry.hulls) mark(o);
+      for (const entry of fleet.values()) if (entry.group.visible) { entry.group.updateMatrixWorld(); mark(entry.group); }
+    }
+    blips.visible = n > 0;
+    if (!n) return;
+    blips.geometry.setDrawRange(0, n); blips.geometry.attributes.position.needsUpdate = true; blips.geometry.attributes.strength.needsUpdate = true;
   }
   // Where the picture falls on the ground: the middle and the reach of the camera's view, for everything that
   // has to cover it (the sea, the country, the cloud, the shadow map).
@@ -431,7 +517,8 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     const radar = isRadar(view.mode);
     scene.background = new THREE.Color(radar ? 0x000000 : view.mode === 'IR' ? 0x1d1d1d : 0x7f9bb0);
     renderer.toneMappingExposure = radar ? 1.5 : view.mode === 'IR' ? .8 : 1.08;   // infrared keeps headroom: warm ground must not crowd out what is hot
-    const {k, width: rw, height: rh} = sampling(view, {width, height}, draft);
+    const {k, metres, width: rw, height: rh} = sampling(view, {width, height}, draft);
+    returns(view, placed.shown, metres * k);
     renderer.setPixelRatio(1); renderer.setSize(rw, rh, false);
     renderer.render(scene, camera);
     out ??= document.createElement('canvas');
@@ -521,15 +608,20 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
   // The share of a requirement's evidence that this view shows (evidenceShown, above), for the scene as built.
   function visible(view, t, size, pir) {
     const ccd = !!(view.scenes || []).find(x => x.pir.id === pir.id)?.ccd;
-    return km(pir, view.at) > NEIGHBOUR_KM ? 0 : evidenceShown(world, view, t, size, pir, stand(pir, ccd).scn.evidence);
+    // (in the frame the picture itself is drawn in, so that the cloud counted is the cloud shown)
+    return km(truthAt(world, pir, t), view.at) > NEIGHBOUR_KM ? 0
+      : evidenceShown(world, view, t, size, pir, stand(pir, ccd).scn.evidence, view.frameId && frameById(world, view.frameId) || frameFor(world, view.at, frame));
   }
 
   function dispose() {
     for (const t of built.values()) t.scn.dispose();
+    for (const entry of fleet.values()) scrap(entry);
+    blips.geometry.dispose(); blips.material.dispose();
     atmosphere.dispose();
     ground.dispose();
     renderer.dispose(); renderer.forceContextLoss();
   }
-  return {frame: draw, visible, prepare, dispose, stats: () => ({calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, scenes: [...built.keys()], frame: frame?.id})};
+  return {frame: draw, visible, prepare, dispose, frameId: () => frame?.id || null,
+    stats: () => ({calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, scenes: [...built.keys()], frame: frame?.id, vessels: [...fleet.values()].filter(e => e.group.visible).length})};
 }
 export const _test = {pose, clouds, coverField, place, setCrop, windowOf, NEIGHBOUR_KM};

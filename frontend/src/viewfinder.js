@@ -12,18 +12,20 @@ const paths = {
   slower: 'M11 6l-8 6 8 6zM21 6l-8 6 8 6z', faster: 'M3 6l8 6-8 6zM13 6l8 6-8 6z', pause: 'M8 5v14M16 5v14', play: 'M7 4l12 8-12 8z',
   plus: 'M4 12h16M12 4v16', minus: 'M4 12h16', grid: 'M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18', reset: 'M3 11a9 9 0 1 1 2 7M3 5v6h6',
   film: 'M6 3h15v14H6zM3 7v14h14M6 14l5-5 4 4 2-2 4 4M16 7h1',
+  fix: 'M12 3v5M12 16v5M3 12h5M16 12h5M12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 1 0 0-3',
   iris: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M13.7 2.2l-6.3 11M21.4 8.4H9M19.8 18.2l-6.2-10.8M10.3 21.8l6.3-11M2.6 15.6H15M4.2 5.8l6.2 10.8',
 };
 const icon = name => `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 const button = (action, label, inside = icon(action)) => `<button type="button" data-action="${action}" title="${label}" aria-label="${label}">${inside}</button>`;
 
-export function mountViewfinder(container, {source, sourceType, mode, onExit, onShutter, onCycle, onTime, onSource, onTask, onZoom, onSteer, onReset, onResize}) {
+export function mountViewfinder(container, {source, sourceType, mode, onExit, onShutter, onCycle, onTime, onSource, onTask, onZoom, onSteer, onReset, onResize, onMark}) {
   const previous = document.activeElement, root = document.createElement('section');
   root.className = 'wf-camera';
   root.tabIndex = -1;
   root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Sensor console');
   root.innerHTML = `
     <canvas aria-label="Sensor picture. Zoom with plus and minus. Hold Shift and use the arrow keys to steer the sensor. R returns it to its target."></canvas>
+    <svg class="cam-cue" aria-hidden="true" hidden></svg>
     <div class="cam-grid" aria-hidden="true" hidden></div>
     <div class="cam-shade"></div>
     <div class="cam-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -55,7 +57,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     </div>
     <div class="cam-tools">
       <div class="cam-hint" role="status"></div>
-      ${button('grid', 'Grid (G)')}${button('shutter', 'Take the exposure (Space)', '<i></i>')}${button('reset', 'Return to the target (R)')}
+      ${button('grid', 'Grid (G)')}${button('fix', 'Mark the fix on the exposure just taken (F)')}${button('shutter', 'Take the exposure (Space)', '<i></i>')}${button('reset', 'Return to the target (R)')}
     </div>
     <div class="cam-count">${icon('film')}<span></span></div>
     <div class="cam-empty" hidden>${icon('iris')}<h2></h2><p></p>${button('switch', 'Choose another collector', 'Choose another collector' + icon('source'))}</div>
@@ -68,7 +70,23 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   label(find('[data-action=source] b'), mode);
   label(find('[data-action=source] span'), source);
   buttons.source.title = `${source} · ${sourceType} · Choose another collector`;
-  buttons.grid.setAttribute('aria-pressed', 'false');
+  buttons.grid.setAttribute('aria-pressed', 'false'); buttons.fix.setAttribute('aria-pressed', 'false'); buttons.fix.hidden = true;
+  // The cue for a subject under way is drawn over the picture, not in it: C hides it and shows it again.
+  const cue = find('.cam-cue');
+  let cueShown = true, marking = false, pressed = null;
+  function setMarking(on) { marking = on && !buttons.fix.disabled; buttons.fix.setAttribute('aria-pressed', String(marking)); canvas.classList.toggle('is-marking', marking); }
+  function drawCue() {
+    const c = state.cue, w = canvas.clientWidth, h = canvas.clientHeight;
+    const off = !state.frame || !c || !cueShown || !w;
+    cue.toggleAttribute('hidden', off);                   // (an SVG element has no `hidden` property of its own)
+    if (off) return;
+    cue.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    const line = pts => pts.map(([u, v]) => (u * w).toFixed(1) + ',' + (v * h).toFixed(1)).join(' '), inside = p => p && p[0] > -.02 && p[0] < 1.02 && p[1] > -.02 && p[1] < 1.02;
+    const mark = (p, shape, text, below = -9) => !inside(p) ? '' : `<g transform="translate(${(p[0] * w).toFixed(1)} ${(p[1] * h).toFixed(1)})">${shape}<text x="13" y="${below}">${text}</text></g>`;
+    cue.innerHTML = (c.far.length > 2 ? `<polyline class="far" points="${line(c.far)}"/>` : '') + (c.ring.length > 2 ? `<polyline class="ring" points="${line(c.ring)}"/>` : '')
+      + (c.at && c.datum ? `<line class="run" x1="${c.datum[0] * w}" y1="${c.datum[1] * h}" x2="${c.at[0] * w}" y2="${c.at[1] * h}"/>` : '')
+      + mark(c.datum, c.fix ? '<path d="M-6-6 6 6M6-6-6 6"/>' : '<path d="M0-8 7 5H-7z"/>', c.from) + mark(c.at, '<circle r="9"/><path d="M-15 0h8M7 0h8M0-15v8M0 7v8"/>', c.label, 26);
+  }
   container.append(root);
 
   const pointers = new Map(), touch = window.matchMedia('(pointer:coarse)').matches;
@@ -92,6 +110,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     const box = find('.cam-frame'), share = state.exposure;
     box.hidden = !(share > 0 && share < .97);
     if (!box.hidden) { box.style.width = share * 100 + '%'; box.style.height = share * 100 + '%'; }
+    drawCue();
   }
   function size() {
     const w = root.clientWidth, h = root.clientHeight;
@@ -115,6 +134,9 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     buttons.shutter.disabled = !state.frame || !state.canShoot;
     buttons.reset.disabled = !state.frame || !state.steered;
     buttons.reset.classList.toggle('is-off', !!state.steered);
+    // marking a fix: only against a subject under way, and only while the exposure just taken is still what the picture shows
+    buttons.fix.hidden = !state.moving; buttons.fix.disabled = !state.frame || !state.canMark;
+    if (marking && buttons.fix.disabled) setMarking(false);
   }
   function update(next) {
     if (disposed) return;
@@ -147,8 +169,8 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     label(find('.cam-subject strong'), state.target || state.seeking || 'No target in reach');
     label(find('.cam-count span'), state.shots === 1 ? '1 exposure' : state.shots + ' exposures');
     buttons.prev.disabled = buttons.next.disabled = state.targets < 2;
-    label(hint, !frame ? '' : state.why ? state.why : state.collects ? `Looking close · the exposure collects the whole ${state.collects} frame round this point` + (state.off ? ' · R returns to the target' : state.canShoot ? ' · Space takes it' : '')
-      : state.steered ? 'Steered off the cued point · R returns to it'
+    label(hint, !frame ? '' : marking ? 'Click the subject in the picture to mark its fix on the exposure just taken · F cancels' : state.why ? state.why : state.collects ? `Looking close · the exposure collects the whole ${state.collects} frame round this point` + (state.off ? ' · R returns to the target' : state.canShoot ? ' · Space takes it' : '')
+      : state.off ? 'Steered off the cued point · R returns to it' : state.steered ? 'Field set by hand · R returns to the sensor\'s own frame'
       : touch ? 'Drag to steer · Pinch to zoom' + (state.canShoot ? ' · Tap the shutter' : '') : 'Drag to steer · Scroll to zoom' + (state.canShoot ? ' · Space takes the exposure' : ''));
     if (had !== !!frame) pointers.clear();
     controls();
@@ -167,6 +189,8 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     // a step of the buttons and the keys is a quarter less, or a third more, ground across the picture
     plus: () => onZoom?.({factor: 4 / 3}), minus: () => onZoom?.({factor: 3 / 4}),
     grid: () => { grid.hidden = !grid.hidden; buttons.grid.setAttribute('aria-pressed', String(!grid.hidden)); },
+    fix: () => { setMarking(!marking); update({}); },
+    cue: () => { cueShown = !cueShown; drawCue(); },
   };
   root.addEventListener('click', e => {
     const b = e.target.closest('button');
@@ -183,6 +207,12 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   canvas.addEventListener('pointerdown', e => {
     if (e.button !== 0 || pointers.size >= 2) return;
     root.focus({preventScroll: true}); canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, e);
+    pressed = {x: e.clientX, y: e.clientY, id: e.pointerId};
+  });
+  // a press and release in one place, while marking, is the mark
+  canvas.addEventListener('pointerup', e => {
+    if (marking && pressed?.id === e.pointerId && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 5) { setMarking(false); onMark?.(fraction(e.clientX, e.clientY)); update({}); }
+    pressed = null;
   });
   const gesture = () => { const [a, b = a] = pointers.values(); return {cx: (a.clientX + b.clientX) / 2, cy: (a.clientY + b.clientY) / 2, d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)}; };
   canvas.addEventListener('pointermove', e => {
@@ -213,7 +243,8 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
       onSteer?.({from: {u: .5 + du, v: .5 + dv}, to: {u: .5, v: .5}});
       return;
     }
-    const action = {escape: 'exit', ' ': 'shutter', '+': 'plus', '=': 'plus', '-': 'minus', p: 'toggle', g: 'grid', r: 'reset',
+    if (e.key.toLowerCase() === 'c') { e.preventDefault(); if (!e.repeat) actions.cue(); return; }
+    const action = {escape: 'exit', ' ': 'shutter', '+': 'plus', '=': 'plus', '-': 'minus', p: 'toggle', g: 'grid', r: 'reset', f: 'fix',
       arrowleft: 'prev', arrowright: 'next', arrowup: 'faster', arrowdown: 'slower'}[e.key.toLowerCase()];
     if (!action) return;
     e.preventDefault();

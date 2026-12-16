@@ -4,7 +4,8 @@
 
 frontend/tests/fixtures/world-42.json is `build_world(42)` as the server hands it over. tracks-reference.json
 is what watchfloor/tracks.py computes for the moving requirements of a few seeds: positions on the true
-tracks, the estimate from the reports and from a set of fixes, and the worksheet's course and speed bands.
+tracks, the estimate from the reports and from a set of fixes, the worksheet's course and speed bands, the
+flying programmes of the apron at Fiery Cross and where some of the neutral vessels are.
 Both sides test against it: tests/test_tracks.py that it is still what tracks.py computes, and
 frontend/tests/tracks.test.js that frontend/src/tracks.js computes the same.
 """
@@ -47,6 +48,16 @@ def reference() -> dict:
                                   "datum": e["datum"]["id"], "radius_km": e["radius_km"], "farthest_km": e["farthest_km"]})
             cases.append({"seed": seed, "pir": pir["id"], "key": pir["key"], "variant": pir["variant"], "issued": issued, "track": track, "reports": reports,
                           "motion": motion, "states": states, "fixes": fixes, "estimates": estimates})
+    # the flying programmes of the apron at Fiery Cross, with how many aircraft are off their stands through a watch
+    flying = []
+    for seed in (3, 11):
+        for variant in ("true", "different", "benign"):
+            sorties = tracks.make_sorties(seed, "FIGHTERS", variant)
+            flying.append({"seed": seed, "variant": variant, "sorties": sorties, "away": [[t, tracks.away(sorties, t)] for t in range(30, 86_400, 900)]})
+    # where some of the stored exercise's neutral vessels are at a few times
+    fleet = sentry.build_scenario(42)["traffic"]
+    vessels = [[v["id"], t, *(tracks.position(v["route"], t)[k] for k in ("lat", "lon"))]
+               for v in fleet[::9] for t in (0, 21_600, 50_000, 86_400) if v["route"][0]["t"] <= t <= v["route"][-1]["t"]]
     courses = [0, 12, 22.4, 31, 33, 45, 90, 135, 157, 180, 200, 213, 225, 270, 315, 337.4, 348, 359.9]
     speeds = [0, 0.8, 1.6, 1.9, 2.4, 6, 7.2, 8.5, 9.5, 12, 14.2, 15.9, 18, 24.5, 25.5, 31]
     return {
@@ -55,6 +66,7 @@ def reference() -> dict:
                       "COMPASS": tracks.COMPASS, "NO_COURSE": tracks.NO_COURSE, "SPEEDS": [list(s) for s in tracks.SPEEDS], "STOPPED_KN": tracks.STOPPED_KN,
                       "COURSE_TOLERANCE": tracks.COURSE_TOLERANCE, "SPEED_TOLERANCE": tracks.SPEED_TOLERANCE},
         "cases": cases,
+        "apron": tracks.APRON, "flying": flying, "vessels": vessels,
         "bands": {"course": [[c, 12.0, tracks.course_answers(c, 12.0)] for c in courses] + [[200, 1.0, tracks.course_answers(200, 1.0)]],
                   "speed": [[k, tracks.speed_answers(k)] for k in speeds]},
     }

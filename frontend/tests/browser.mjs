@@ -4,8 +4,11 @@
 // WATCHFLOOR_CHROME to use an installed Chrome instead of Playwright's own Chromium.
 import { chromium, expect as baseExpect } from '@playwright/test';
 import { accessList, isSatellite } from '../src/sensors.js';
-import { simulate, satelliteStatus, passEffects, siteState } from '../src/game.js';
+import { simulate, satelliteStatus, passEffects, siteState, lookAt } from '../src/game.js';
 import { UNDETERMINED } from '../src/target-data.js';
+import { truthAt, isMoving, SEARCH, searchKind } from '../src/tracks.js';
+import { km } from '../src/geo.js';
+import { toLocal } from '../src/world-frame.js';
 
 // Software WebGL is slow to start on a build machine: give every check time.
 const expect = baseExpect.configure({timeout: 30_000});
@@ -52,6 +55,12 @@ try {
   await page.locator(`.wf-case-actions [data-pir="${first.id}"]`).click();
   const requirement = page.getByRole('dialog', {name: new RegExp('^' + first.id)});
   await expect(requirement).toContainText(first.question);
+  // a requirement whose subject is under way comes with its last report and the estimate reckoned from it
+  if (isMoving(world, first)) {
+    await expect(requirement).toContainText('Subject under way. Last reported at');
+    await expect(requirement).toContainText('Your estimate at D1 0000Z');
+    await expect(requirement.locator('.tk-option').first()).toContainText('this sensor searches');
+  }
   await expect(requirement.locator('.tk-asset')).toHaveCount(7);
   await expect(requirement.locator('.tk-passes tbody tr').first()).toBeVisible();
   await requirement.locator('.tk-option button:enabled').first().click();
@@ -81,13 +90,25 @@ try {
   // Find a daylight pass of a national optical satellite that OPFOR leaves alone, and ride it.
   const quiet = simulate(world, {});
   let ride = null;
-  for (const pir of world.pirs.filter(p => p.issued === 0)) for (const pass of accessList(world, pir, 600, pir.deadline - 600)) {
+  // (of a fixed site: the frame, the zoom and the exposure of a site are what they always were)
+  for (const pir of quiet.pirs.filter(p => p.issued === 0 && !isMoving(world, p))) for (const pass of accessList(world, pir, 600, pir.deadline - 600)) {
     const sat = world.satellites.find(s => s.id === pass.sat);
-    if (ride || !isSatellite(sat) || !sat.national || pass.mode !== 'EO' || pass.dark || satelliteStatus(world, quiet, sat, pass.tca).down) continue;
+    if (!isSatellite(sat) || !sat.national || pass.mode !== 'EO' || pass.dark || satelliteStatus(world, quiet, sat, pass.tca).down) continue;
     const fx = passEffects(world, quiet, sat, pir, pass);
-    if (!fx.dazzle) ride = {pir, pass, sat};
+    if (!fx.dazzle && (!ride || pass.tca < ride.pass.tca)) ride = {pir, pass, sat};
   }
   expect(ride, 'a usable optical pass').toBeTruthy();
+  // And an access of a subject under way, later than that one, in which the subject is within the sensor's
+  // steering of where dead reckoning puts it: the hunt of section 4b. (No fix is marked before it, so the
+  // estimate the browser holds then is this untouched replay's.)
+  let hunt = null;
+  for (const pir of quiet.pirs.filter(p => p.issued === 0 && isMoving(world, p))) for (const pass of accessList(world, pir, ride.pass.tca + 60, pir.deadline - 600)) {
+    const sat = world.satellites.find(s => s.id === pass.sat), t = Math.min(pass.end - 15, Math.max(pass.start + 15, pass.tca)), look = lookAt(world, quiet, sat, pir, t);
+    if (hunt || !isSatellite(sat) || !sat.national || pass.dark || !look.ok || look.dazzle || look.jam || look.cloud > .05 || satelliteStatus(world, quiet, sat, t).down) continue;
+    const est = pir.aim(t), here = truthAt(world, pir, t), off = toLocal(est, here);
+    if (km(est, here) < SEARCH[searchKind(sat)].steer - 3 && km(est, here) * 1000 > pir.extent_m) hunt = {pir, pass, sat, t, off, est, here};
+  }
+  expect(hunt, 'an access of a subject under way, with the subject in reach of the sensor').toBeTruthy();
   // Sit at the sensor before the access opens: it is on its way to the target across the one world, and the
   // shutter has nothing to take until the access is open.
   const aim = () => page.evaluate(() => { const s = window.CA.test.sensor()?.sight(); return s && {phase: s.aim.phase, cue: s.aim.cue?.id || null, chosen: s.chosen?.pir.id || null, field: s.field, steer: s.steer, at: s.at}; });
@@ -206,7 +227,7 @@ try {
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * .6, box.y + box.height * .5, {steps: 4});
   await page.mouse.up();
-  await expect(exploit.locator('.ex-overlay text')).toContainText(/\d\s?(m|km)$/);
+  await expect(exploit.locator('.ex-overlay text')).toContainText(/\d\s?(m|km) · \d{3}°$/);        // a length on the ground and a true bearing
   await exploit.getByRole('button', {name: /Record and open the report/}).click();
   const desk = page.getByRole('dialog', {name: new RegExp('^Report · ' + ride.pir.id)});
   await expect(desk).toBeVisible();
@@ -224,6 +245,81 @@ try {
   await poll(async () => (await log()).reports.length).toBe(1);
   expect((await log()).reports[0]).toMatchObject({action: 'QUALIFY', type: 'IPIR'});
 
+  // 4b. A subject under way. The satellite is cued to the estimate; the cue is drawn over the glass and is no
+  // part of the picture; the operator steers to the subject, takes it, and marks the fix; the estimate is then
+  // reckoned from the fix, and the desk asks the course and the speed.
+  await page.keyboard.press('Escape');
+  await page.evaluate(({t, sat, pir}) => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); window.CA.test.openCamera(sat, pir); }, {t: hunt.t, sat: hunt.sat.id, pir: hunt.pir.id});
+  await expect(sensor).toBeVisible();
+  await poll(async () => (await aim())?.chosen).toBe(hunt.pir.id);
+  await poll(() => page.evaluate(() => !window.CA.test.sensor().shown()?.slewing)).toBe(true);
+  const cued = await aim();
+  expect(km(cued.at, hunt.est)).toBeLessThan(.05);                                    // aimed at the estimate
+  expect(km(cued.at, hunt.here) * 1000).toBeGreaterThan(hunt.pir.extent_m);          // which is not where the subject is
+  await expect(sensor.locator('.cam-data')).toContainText(/EST report of \d{4}Z · [\d.]+ h old · within \d+ km/);
+  const cue = sensor.locator('svg.cam-cue');
+  await expect(cue).toBeVisible();
+  await expect(cue.locator('.ring')).toHaveCount(1);
+  await expect(cue.locator('text').last()).toContainText(/^EST .* · ±\d+ km$/);
+  await page.keyboard.press('c');
+  await expect(cue).toBeHidden();
+  await page.keyboard.press('c');
+  await expect(cue).toBeVisible();
+  await expect(sensor.locator('[data-action=fix]')).toBeDisabled();                   // nothing to mark a fix on yet
+  // Steer to the subject. A satellite's picture is north up: the metres east and south are the drag.
+  const glass = await sensor.locator('canvas').boundingBox(), scale = glass.width / cued.field;
+  let left = {x: hunt.off.x * scale, y: hunt.off.z * scale};
+  while (Math.hypot(left.x, left.y) > 2) {
+    const step = Math.min(1, .4 * glass.height / Math.hypot(left.x, left.y)), dx = left.x * step, dy = left.y * step;
+    await page.mouse.move(glass.x + glass.width / 2 + dx / 2, glass.y + glass.height / 2 + dy / 2);
+    await page.mouse.down();
+    await page.mouse.move(glass.x + glass.width / 2 - dx / 2, glass.y + glass.height / 2 - dy / 2, {steps: 4});
+    await page.mouse.up();
+    left = {x: left.x - dx, y: left.y - dy};
+  }
+  await poll(async () => km((await aim()).at, hunt.here)).toBeLessThan(.6);
+  await poll(() => page.evaluate(() => !window.CA.test.sensor().shown()?.slewing)).toBe(true);
+  await page.keyboard.press(' ');
+  await poll(async () => (await log()).shots.length).toBe(2);
+  const found = (await log()).shots[1];
+  expect(found.pir).toBe(hunt.pir.id);
+  expect(found.visible).toBeGreaterThan(.9);                                         // the subject is in the frame collected
+  expect(km(found.ref, hunt.est)).toBeLessThan(.05);                                 // laid out about the estimate of the moment
+  expect(Math.hypot(found.aim.x - hunt.off.x, found.aim.z - hunt.off.z)).toBeLessThan(700);
+  expect(found.frame).toMatch(/^(site|open):/);
+  // Mark the fix on the exposure just taken: F, then a click on the subject in the picture.
+  await expect(sensor.locator('[data-action=fix]')).toBeEnabled();
+  await page.keyboard.press('f');
+  await expect(sensor.locator('.cam-hint')).toContainText('Click the subject');
+  await page.mouse.click(glass.x + glass.width / 2, glass.y + glass.height / 2);
+  const fixes = () => page.evaluate(() => window.CA.test.game().log.fixes);
+  await poll(async () => (await fixes()).length).toBe(1);
+  const fix = (await fixes())[0];
+  expect(fix).toMatchObject({pir: hunt.pir.id, shot: found.id, at: found.t});
+  expect(km(fix, hunt.here)).toBeLessThan(1.5);
+  await expect(sensor.locator('.cam-data')).toContainText(/EST fix of \d{4}Z/);
+  expect(km(await page.evaluate(({id, t}) => { const e = window.CA.test.game().sim.pirs.find(p => p.id === id).aim(t); return {lat: e.lat, lon: e.lon}; }, {id: hunt.pir.id, t: hunt.t}), fix)).toBeLessThan(.2);
+  await page.keyboard.press('Escape');
+  await expect(sensor).toBeHidden();
+  // On the desk the exposure carries its fix, and the worksheet of a subject under way asks its course and speed.
+  await page.evaluate(id => window.CA.test.openExploit(id), found.id);
+  await expect(exploit).toBeVisible();
+  await expect(exploit.locator('.ex-track')).toContainText(`Fix marked on ${found.id}`);
+  await expect(exploit.locator('.ex-overlay g text')).toHaveText('FIX');
+  await expect(exploit.locator('.ex-sheet fieldset[data-observable=course] legend')).toContainText('Course');
+  await expect(exploit.locator('.ex-sheet fieldset[data-observable=speed] legend')).toContainText('Speed');
+  await exploit.locator('.ex-tools [data-unfix]').click();
+  await poll(async () => (await fixes()).length).toBe(2);                            // a withdrawal is a record too
+  await expect(exploit.locator('.ex-track')).toContainText('No fix is marked');
+  await exploit.locator('.ex-tools [data-fix]').click();
+  const stage = await exploit.locator('.ex-stage').boundingBox();
+  await page.mouse.click(stage.x + stage.width / 2, stage.y + stage.height / 2);    // the exposure was centred on the subject
+  await poll(async () => (await fixes()).length).toBe(3);
+  expect(km((await fixes())[2], hunt.here)).toBeLessThan(1.5);
+  await expect(exploit.locator('.ex-track')).toContainText(`Fix marked on ${found.id}`);
+  await page.keyboard.press('Escape');
+  await expect(exploit).toBeHidden();
+
   // 5. The record survives a reload, and the briefing does not come back.
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
   await page.reload();
@@ -231,12 +327,13 @@ try {
   await expect(page.getByRole('dialog', {name: 'Operation Coral Sentry mission briefing'})).toBeHidden();
   const after = await log();
   expect(after.orders).toBe(1);
-  expect(after.shots.length).toBe(1);
+  expect(after.shots.length).toBe(2);
   expect(after.shots[0].finding.answers.length).toBeGreaterThanOrEqual(2);
+  expect((await fixes()).length).toBe(3);
   expect(after.reports.length).toBe(1);
   await button('Imagery library').click();
-  await expect(page.locator('.wf-shot')).toHaveCount(1);
-  await expect(page.locator('.wf-shot em')).toHaveText('Exploited');
+  await expect(page.locator('.wf-shot')).toHaveCount(2);
+  await expect(page.locator('.wf-shot em').filter({hasText: 'Exploited'})).toHaveCount(2);       // both have been on the desk
 
   // The site scenes show the watch. In the first period nothing the analyst did has reached OPFOR
   // yet, so the rules can say what a laser is doing: find one firing, or failing that tracking.
@@ -266,9 +363,11 @@ try {
   await expect(outbrief.locator('.ob-req')).toHaveCount(world.pirs.length);
   await expect(outbrief).toContainText(world.pirs[0].truth);
   await expect(outbrief.locator('.ob-red article')).toHaveCount(world.meta.periods);
+  // the true track of the subject under way, beside the fix that was held
+  await expect(outbrief.locator('.ob-track').first()).toContainText('1 on the subject');
 
   expect(errors, errors.join('\n')).toEqual([]);
-  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} onto ${ride.pir.id}, zoomed to the sensor's limit, steered and returned, exploited ${shot.id}, filed a report, reloaded and read the outbrief.`);
+  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} onto ${ride.pir.id}, zoomed to the sensor's limit, steered and returned, exploited ${shot.id}, filed a report, rode ${hunt.sat.name} to the estimate of ${hunt.pir.id}, steered ${Math.round(km(hunt.est, hunt.here))} km to the subject, took ${found.id} and marked its fix on the console and on the desk, reloaded and read the outbrief.`);
 } finally {
   await browser.close();
 }

@@ -8,8 +8,8 @@
 // The estimate's arithmetic is repeated here because the watch is adjudicated in the browser; a stored
 // reference computed by tracks.py holds the two together (frontend/tests/tracks.test.js).
 //
-// One switch: `world.meta.moving_targets`, set from tracks.LIVE. While it is off nothing here is used and
-// every requirement is collected at its named site, as before.
+// One switch: `world.meta.moving_targets`, set from tracks.LIVE. With it off nothing here is used and every
+// requirement is collected at its named site.
 import {km, bearing, destination} from './geo.js';
 import {positionAt} from './timeline.js';
 
@@ -49,9 +49,44 @@ export function trackState(track, t) {
   const a = track[i], b = track[i + 1], d = km(a, b), at = positionAt(track, t);
   return {lat: at.lat, lon: at.lon, course: d > 1e-6 ? bearing(a, b) : 0, kn: d / ((b.t - a.t) / 3600) / KNOT_KMH};
 }
+// The heading a hull shows at time t. On a leg it is the leg's course; through a change of course the ships
+// put their helms over together and come round at a degree and a half a second, so a picture taken in the
+// turn shows them part way round. (The worksheet's course is the leg's: truth for grading does not use this.)
+export function headingAt(track, t) {
+  let i = 0;
+  for (let k = 0; k < track.length - 1; k++) if (track[k].t <= t) i = k;
+  const leg = k => { const a = track[k], b = track[k + 1]; return km(a, b) > 1e-6 ? bearing(a, b) : null; };
+  const here = leg(i);
+  if (here == null) return 0;
+  for (const [from, to, at] of [[i - 1, i, track[i].t], [i, i + 1, track[i + 1].t]]) {
+    if (from < 0 || to > track.length - 2) continue;
+    const a = leg(from), b = leg(to);
+    if (a == null || b == null) continue;
+    const swing = ((b - a + 540) % 360) - 180, seconds = Math.max(20, Math.abs(swing) / 1.5), f = (t - at + seconds / 2) / seconds;
+    if (f > 0 && f < 1) return (a + swing * f * f * (3 - 2 * f) + 360) % 360;
+  }
+  return here;
+}
 // Where a requirement's subject truly is. For a fixed site, or with the switch off, that is the site.
 export function truthAt(world, pir, t) {
   return isMoving(world, pir) ? trackState(pir.track, t) : {lat: pir.lat, lon: pir.lon, course: 0, kn: 0};
+}
+
+// ---------------------------------------------------------------- neutral shipping
+// The merchant ships and fishing boats within `radiusKm` of a place at time t, each where it is with its course
+// and speed. A vessel is in the world between the first and last points of its route. They are in every sensor's
+// picture and nothing marks them.
+export function trafficNear(world, t, place, radiusKm) {
+  const out = [];
+  if (!tracksLive(world)) return out;
+  for (const v of world.traffic || []) {
+    const route = v.route;
+    if (t < route[0].t || t > route.at(-1).t) continue;
+    const s = trackState(route, t);
+    if (km(place, s) > radiusKm) continue;
+    out.push({id: v.id, kind: v.kind, L: v.L, tint: v.tint, size: v.size, lat: s.lat, lon: s.lon, course: s.course, kn: s.kn});
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- the analyst's estimate
@@ -110,6 +145,18 @@ export function aimer(pir, fixes) {
 // requirement (simulate attaches `aim` to it), and otherwise the place itself.
 export const aimPoint = (target, t) => target.aim ? target.aim(t) : target;
 
+// The exposures on which the analyst fixed a subject under way, and fixed it truly: the mark that stands on the
+// exposure is on the subject. A wide-area radar picture that found the group is such an exposure though it
+// identified nothing, and the score counts it as a sensor well matched to its task (scoring.js).
+export function locatedShots(world, fixes, pirs, asOf = Infinity) {
+  const out = new Set();
+  for (const f of fixesAt(fixes || [], asOf)) {
+    const pir = pirs.find(p => p.id === f.pir);
+    if (pir && isMoving(world, pir) && km(f, positionAt(pir.track, f.at)) <= FIX_TRUE_KM) out.add(f.shot);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- the worksheet's course and speed
 // The compass points that earn the course line for a true course: the sector it lies in and, within the
 // tolerance of a sector's edge, its neighbour. A hull with no way on has no course.
@@ -131,16 +178,16 @@ export function speedAnswers(kn) {
 const RANK = {none: 0, detect: 1, identify: 2, classify: 3, target: 4};
 // What one exposure of a moving requirement, with the fixes the analyst held when the worksheet was recorded,
 // can honestly say of the subject's course and speed. Null for a fixed site or with the switch off.
-//   from the picture   an image that identifies shows the hulls' heading; an optical or infrared one also
-//                      shows the wake, whose transverse waves lie 2 pi V^2 / g apart, so the speed. A radar
-//                      image shows the hull and not a wake that can be measured.
+//   from the picture   an image that identifies shows the hulls' heading and their wake, whose transverse waves
+//                      lie 2 pi V^2 / g apart, so the speed: optical, infrared or radar (the pictures draw the
+//                      wake to that rule for all three, and a radar that identifies is fine enough to show it).
 //   from two fixes     any two of the analyst's fixes that are on the subject, their exposures twenty minutes
 //                      to three hours apart and this exposure no more than three hours outside them: the
 //                      course and speed made good between them.
 // `accept` lists the answers that earn each line; an empty list means the line is not determinable.
 export function motionKey(world, fixes, pir, shot, support, asOf = Infinity) {
   if (!isMoving(world, pir) || !shot) return null;
-  const now = trackState(pir.track, shot.t), radar = shot.mode === 'SAR' || shot.mode === 'ISAR';
+  const now = trackState(pir.track, shot.t);
   const image = !!support && !support.deceived && RANK[support.level] >= RANK.identify;
   const sound = fixesAt(fixes.filter(f => f.pir === pir.id), asOf).filter(f => km(f, positionAt(pir.track, f.at)) <= FIX_TRUE_KM), made = [];
   for (let i = 0; i < sound.length; i++) for (let j = i + 1; j < sound.length; j++) {
@@ -152,9 +199,9 @@ export function motionKey(world, fixes, pir, shot, support, asOf = Infinity) {
   }
   made.sort((x, y) => x.off - y.off);
   const all = lists => [...new Set(lists.flat())];
-  return {course: now.course, kn: now.kn, made, image: {course: image, speed: image && !radar},
+  return {course: now.course, kn: now.kn, made, image: {course: image, speed: image},
     accept: {course: all([image ? courseAnswers(now.course, now.kn) : [], ...made.map(m => courseAnswers(m.course, m.kn))]),
-      speed: all([image && !radar ? speedAnswers(now.kn) : [], ...made.map(m => speedAnswers(m.kn))])}};
+      speed: all([image ? speedAnswers(now.kn) : [], ...made.map(m => speedAnswers(m.kn))])}};
 }
 
 // ---------------------------------------------------------------- the search
@@ -171,11 +218,12 @@ export const SEARCH = {
   standoffRadar: {field: 100, steer: 100},      // MP-RTIP, stand-off
   radar: {field: 60, steer: 60},                // an imaging radar on a close orbit
 };
-export function searchKind(asset, profileName) {
+// Which of those a collector's sensor is, on the profile it is flying (given by name or as the profile itself).
+export function searchKind(asset, profile) {
   if (asset.kind === 'satellite') return asset.sensor === 'EO' ? 'satellite' : 'radarSatellite';
-  const profile = asset.profiles?.[profileName] || {};
-  if (profile.mode === 'ISAR') return 'maritimeRadar';
-  if (profile.mode === 'SAR') return profileName === 'standoff' ? 'standoffRadar' : 'radar';
+  const p = typeof profile === 'string' ? asset.profiles?.[profile] : profile;
+  if (p?.mode === 'ISAR') return 'maritimeRadar';
+  if (p?.mode === 'SAR') return p.orbit_km ? 'radar' : 'standoffRadar';
   return 'turret';
 }
 // The radius about the cue inside which a competent operator finds a subject on one look: the steering

@@ -25,7 +25,7 @@ EARTH_KM = 6371.0088
 FALLBACK_EPOCH = datetime(2026, 12, 14, tzinfo=timezone.utc)
 SENSORS = {"LEGION-4": "EO", "LEGION-6": "EO", "CAPELLA-14": "SAR", "CAPELLA-13": "SAR",
            "PNEO-4": "EO", "SKYSAT-C3": "EO", "ICEYE-X49": "SAR", "UMBRA-07": "SAR"}
-VERSION = "sentry-3"
+VERSION = "sentry-4"
 # Each seed is played on its own day: one of this many, starting the day after the newest cached
 # elements. The orbits are the same real ones; what changes is where they are over the theater.
 DAY_SPREAD = 7
@@ -207,6 +207,14 @@ def _validate(scenario: dict):
                 raise ValueError(f"{pir['id']}: a locating report must describe a time before it is received")
         elif pir["track"] is not None or pir["reports"]:
             raise ValueError(f"{pir['id']}: a fixed site has no track and no locating report")
+        # a flying programme takes one sortie's aircraft off the apron at a time, each from stands of its own
+        for one, two in zip(pir["sorties"], pir["sorties"][1:]):
+            if not one["taxi"] < one["off"] < one["on"] < one["in"] <= two["taxi"]:
+                raise ValueError(f"{pir['id']}: sorties must follow one another")
+    for vessel in scenario["traffic"]:
+        route = vessel["route"]
+        if len(route) < 2 or any(a["t"] >= b["t"] for a, b in zip(route, route[1:])):
+            raise ValueError(f"{vessel['id']}: a vessel's route must run forward in time")
     for asset in scenario["assets"]:
         route = asset["route"]
         if len(route) < 2 or route[0]["t"] != 0 or route[-1]["t"] != DURATION:

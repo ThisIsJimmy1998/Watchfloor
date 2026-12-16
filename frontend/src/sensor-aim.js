@@ -7,6 +7,10 @@
 // goes back to the track afterwards. An aircraft looks at the ground ahead of and below it until its target
 // comes within reach of its sensor, and its aim runs out to the target as the range closes.
 //
+// A requirement whose subject is under way is cued where the analyst's estimate puts it (tracks.js), never where
+// it is: the sensor arrives on the dead-reckoned position framing what the estimate could be out by, and the
+// operator widens the field and steers to search. The wide-area radars have the search fields to do it.
+//
 // Everything here is a function of the exercise, the decision log and the watch time, so a replayed,
 // rewound or reloaded watch points every sensor where it pointed before. Nothing here decides what an
 // exposure is worth: access, reach and resolution are the rules' (sensors.js, game.js).
@@ -16,6 +20,7 @@ import {passesFor, isSatellite, reachOf, isRadar, tierOf, niirs} from './sensors
 import {aircraftAt, lookAt, targetsFor, periodOf} from './game.js';
 import {cloudFraction, cflos} from './weather-field.js';
 import {toLocal, toGeo} from './world-frame.js';
+import {aimPoint, SEARCH, searchKind} from './tracks.js';
 
 export const AIM = {
   lead: 60,          // seconds before an access opens that a satellite's sensor leaves the ground track for the target
@@ -24,10 +29,14 @@ export const AIM = {
   ahead: 20,         // seconds of flight ahead of the satellite that it looks when nothing is tasked
   runIn: .35,        // an aircraft's aim starts for its target this fraction of the sensor's reach before the target is in reach
   turretDown: 38, radarDown: 25,   // depression of an aircraft's idle look, degrees
-  // the widest field each kind of sensor shows, and how far the operator may steer from the cued point, in metres
-  wide: {satellite: 40000, turret: 12000, radar: 40000},
-  idle: {satellite: 40000, turret: 6000, radar: 40000},
-  steer: {satellite: 30000, turret: 12000, radar: 30000},
+  // The widest field each kind of sensor shows and how far the operator may steer from the cued point, in metres:
+  // the search table of tracks.js. An optical satellite and a turret have what they always had; the radars are
+  // wide-area sensors (a radar satellite's wide swath, the Triton's maritime radar, the stand-off and penetrating
+  // imaging radars). `idle` is the field shown when nothing is cued.
+  wide: Object.fromEntries(Object.entries(SEARCH).map(([k, v]) => [k, v.field * 1000])),
+  steer: Object.fromEntries(Object.entries(SEARCH).map(([k, v]) => [k, v.steer * 1000])),
+  idle: {satellite: 40000, radarSatellite: 40000, turret: 6000, maritimeRadar: 40000, standoffRadar: 40000, radar: 40000},
+  cover: 2.6,        // left alone, the sensor arrives on a subject under way showing this many times the radius its estimate could be out by
   floor: 20,         // a satellite's sensor is not steered below this elevation
 };
 const unit = v => Math.max(0, Math.min(1, v));
@@ -35,7 +44,9 @@ const smooth = v => { const t = unit(v); return t * t * (3 - 2 * t); };
 // Leaving quickly and arriving slowly: three quarters of the way in half the time, the last fortieth in the last quarter.
 export const arrive = s => 1 - (1 - smooth(s)) ** 2;
 
-export const kindOf = (source, mode) => isSatellite(source) ? 'satellite' : isRadar(mode) ? 'radar' : 'turret';
+// Which kind of sensor a look is through: a satellite's by its sensor, an aircraft's by the profile it is flying
+// (its turret also when it has gone over to infrared for the night).
+export const kindOf = (source, mode, profile = null) => isSatellite(source) || profile ? searchKind(source, profile) : isRadar(mode) ? 'radar' : 'turret';
 
 // The cue weight of one pass at time t: 0 on the ground track, 1 on the target.
 function passWeight(pass, from, t) {
@@ -63,8 +74,9 @@ export function satelliteAim(world, sim, sat, t, selected = null, reach = null) 
       if (r > rank || r === rank && (r === 0 ? w > weight : r < 3 && from < opened)) { cue = pir; weight = w; pass = p; rank = r; opened = from; phase = t < from ? 'approach' : inAccess ? 'hold' : 'release'; }
     }
   }
-  const point = cue ? toward(idle, cue, km(idle, cue) * weight) : {lat: idle.lat, lon: idle.lon};
-  return {point: {lat: point.lat, lon: point.lon}, idle: {lat: idle.lat, lon: idle.lon}, cue, weight, phase, pass, from: positionAt(sat.route, t)};
+  // (a subject under way is cued at its estimate, which is where its accesses were worked out)
+  const cueAt = cue ? aimPoint(cue, t) : null, point = cue ? toward(idle, cueAt, km(idle, cueAt) * weight) : {lat: idle.lat, lon: idle.lon};
+  return {point: {lat: point.lat, lon: point.lon}, idle: {lat: idle.lat, lon: idle.lon}, cue, cueAt: cueAt && {lat: cueAt.lat, lon: cueAt.lon}, weight, phase, pass, from: positionAt(sat.route, t)};
 }
 
 // An aircraft's aim. Returns null when it is not flying.
@@ -81,17 +93,17 @@ export function aircraftAim(world, sim, asset, t, selected = null, targets = nul
   if (pick) { cue = pick.pir; weight = 1; phase = 'hold'; }
   else if (at.pir) {
     const pir = sim.pirs.find(p => p.id === at.pir), reach = reachOf(profile);
-    if (pir) { const slant = lookAngles(pir, at).slantKm; weight = arrive(1 - (slant - reach) / (AIM.runIn * reach)); if (weight > 0) { cue = pir; phase = 'approach'; } }
+    if (pir) { const slant = lookAngles(aimPoint(pir, t), at).slantKm; weight = arrive(1 - (slant - reach) / (AIM.runIn * reach)); if (weight > 0) { cue = pir; phase = 'approach'; } }
   }
-  const point = cue ? toward(idle, cue, km(idle, cue) * weight) : idle;
-  return {point: {lat: point.lat, lon: point.lon}, idle: {lat: idle.lat, lon: idle.lon}, cue, weight, phase, from: at, profile, heading};
+  const cueAt = cue ? aimPoint(cue, t) : null, point = cue ? toward(idle, cueAt, km(idle, cueAt) * weight) : idle;
+  return {point: {lat: point.lat, lon: point.lon}, idle: {lat: idle.lat, lon: idle.lon}, cue, cueAt: cueAt && {lat: cueAt.lat, lon: cueAt.lon}, weight, phase, from: at, profile, heading};
 }
 
 // How far the operator may steer from the cued point: a satellite's body slews tens of kilometres off a
 // tasked point without re-planning the pass; a turret is held to the neighbourhood of what it is orbiting.
-export function steerLimit(source, mode) { return AIM.steer[kindOf(source, mode)]; }
-export function clampSteer(source, mode, pan) {
-  const limit = steerLimit(source, mode), d = Math.hypot(pan.x, pan.z);
+export function steerLimit(source, mode, profile = null) { return AIM.steer[kindOf(source, mode, profile)]; }
+export function clampSteer(source, mode, pan, profile = null) {
+  const limit = steerLimit(source, mode, profile), d = Math.hypot(pan.x, pan.z);
   return d <= limit ? {x: pan.x, z: pan.z} : {x: pan.x * limit / d, z: pan.z * limit / d};
 }
 
@@ -118,8 +130,9 @@ export function lookFrom(world, source, from, mode, point, t, profile = null) {
 // untouched. Steered, the geometry, sharpness, sun and cloud are those of the point looked at; what OPFOR is
 // doing to the pass, the delivery and the deception belong to the requirement and stay.
 export function steeredLook(world, source, from, base, pir, pan, t, profile = null) {
-  if (!pan || (!pan.x && !pan.z)) return {...base, at: {lat: pir.lat, lon: pir.lon}};
-  const at = toGeo(pir, pan.x, pan.z);
+  const cue = aimPoint(pir, t);
+  if (!pan || (!pan.x && !pan.z)) return {...base, at: {lat: cue.lat, lon: cue.lon}};
+  const at = toGeo(cue, pan.x, pan.z);
   // a radar's sharpness against this requirement is the rules' (a ship-imaging radar is coarse ashore): only its geometry moves
   const here = lookFrom(world, source, from, base.mode, at, t, profile), keep = isRadar(base.mode) ? {gsd: base.gsd, tier: base.tier, niirs: base.niirs} : {};
   return {...base, ...here, ...keep, at};
@@ -137,19 +150,23 @@ export function sightOf(world, sim, source, t, {selected = null, pan = {x: 0, z:
   if (!aim) return {ok: false, orbital, targets, aim: null};
   const profile = aim.profile || null, chosen = aim.cue && aim.weight >= 1 ? targets.find(x => x.pir.id === aim.cue.id) || null : null;
   const mode = orbital ? source.sensor : chosen ? chosen.look.mode : null;
-  const steer = clampSteer(source, mode || profile?.mode, pan);
+  const steer = clampSteer(source, mode || profile?.mode, pan, profile);
   let look, at;
   if (chosen) { look = steeredLook(world, source, aim.from, chosen.look, chosen.pir, steer, t, profile); at = look.at; }
   else { at = steer.x || steer.z ? toGeo(aim.point, steer.x, steer.z) : aim.point; look = {...lookFrom(world, source, aim.from, null, at, t, profile), dazzle: 0, jam: 0, ccd: false}; }
-  const kind = kindOf(source, look.mode), shape = Math.min(4, 3 * size.width / size.height);
-  // Left alone, the sensor shows a wide field on the way and closes on its target as the target comes into it.
-  const site = aim.cue?.extent_m * shape / 4, away = aim.cue ? km(aim.point, aim.cue) * 1000 : Infinity;
+  const kind = kindOf(source, look.mode, profile), shape = Math.min(4, 3 * size.width / size.height);
+  // Left alone, the sensor shows a wide field on the way and closes on its target as the target comes into it:
+  // on a fixed site to the site's own frame, on a subject under way to the area its estimate could be out by.
+  const estimate = aim.cue?.aim ? aim.cue.aim(t) : null;
+  // (the field is the picture's width: the ring of the uncertainty has to fit its height)
+  const site = aim.cue ? Math.max(aim.cue.extent_m * shape / 4, estimate ? Math.min(AIM.wide[kind], AIM.cover * estimate.radiusKm * 1000 * Math.max(1, size.width / size.height)) : 0) : 0;
+  const away = aim.cue ? km(aim.point, aim.cueAt) * 1000 : Infinity;
   const self = aim.cue ? site * (AIM.idle[kind] / site) ** smooth(away / (.45 * AIM.idle[kind])) : AIM.idle[kind];
   // More zoom than three screen pixels to a sample shows nothing more.
   const narrowest = Math.min(look.gsd / 3 * size.width, AIM.wide[kind]), shown = Math.max(narrowest, Math.min(AIM.wide[kind], field ?? self));
   const extent = Math.max(aim.cue ? aim.cue.extent_m : 0, shown * 4 / shape), fx = sim.periods[periodOf(world, t)];
-  return {ok: true, orbital, kind, targets, aim, chosen, steer, at, look, profile, field: shown, auto: self, narrowest, widest: AIM.wide[kind], extent, zoom: extent * shape / (4 * shown),
-    view: {...look, at, orbital, extent, zoom: extent * shape / (4 * shown), flare: chosen && look.dazzle ? {lat: chosen.pir.lat, lon: chosen.pir.lon} : null,
+  return {ok: true, orbital, kind, targets, aim, chosen, steer, at, look, profile, field: shown, auto: self, narrowest, widest: AIM.wide[kind], extent, zoom: extent * shape / (4 * shown), estimate,
+    view: {...look, at, orbital, extent, zoom: extent * shape / (4 * shown), flare: chosen && look.dazzle ? {...aim.cueAt} : null,
       // camouflage is laid against the eye and the camera; a radar sees through it
       scenes: world.pirs.map(pir => ({pir, ccd: !isRadar(look.mode) && fx.ccd.has(pir.sector) && !!pir.deceivable}))}};
 }
@@ -165,24 +182,32 @@ export function exposureFrame(sight, pir) {
 // Everything that made the picture is in the record or follows from the exercise and the time it was taken.
 export function viewOfShot(world, sim, shot) {
   const pir = sim.pirs.find(p => p.id === shot.pir), radar = isRadar(shot.mode), fx = sim.periods[periodOf(world, shot.t)], done = shot.fx || {};
-  const at = shot.aim ? toGeo(pir, shot.aim.x, shot.aim.z) : {lat: pir.lat, lon: pir.lon};
+  const ref = refOf(pir, shot), at = shot.aim ? toGeo(ref, shot.aim.x, shot.aim.z) : {lat: ref.lat, lon: ref.lon};
   return {at, mode: shot.mode, orbital: !!shot.orbital, azimuth: shot.azimuth, elevation: shot.elevation, slantKm: shot.slantKm, gsd: shot.gsd, dark: !!shot.dark,
-    dazzle: done.dazzle || 0, jam: done.jam || 0, flare: done.dazzle ? {lat: pir.lat, lon: pir.lon} : null,
+    dazzle: done.dazzle || 0, jam: done.jam || 0, flare: done.dazzle ? {lat: ref.lat, lon: ref.lon} : null, frameId: shot.frame || null,
     extent: shot.extent, zoom: shot.crop.zoom, cropX: shot.crop.x || 0, cropY: shot.crop.y || 0,
     scenes: world.pirs.map(p => ({pir: p, ccd: p.id === pir.id ? !!done.ccd : !radar && fx.ccd.has(p.sector) && !!p.deceivable}))};
 }
+// The point of the Earth an exposure's record is laid out about: the site of a fixed requirement; for a subject
+// under way the estimate the sensor was cued to when the exposure was taken, which the record keeps (`ref`).
+// The measuring tool's metres and the exposure's `aim` are east and south of this point, so a mark on the
+// exposure is a place on the Earth.
+export const refOf = (pir, shot) => shot.ref || {lat: pir.lat, lon: pir.lon};
+// The place on the Earth of a ground point of an exposure given in the measuring tool's metres.
+export const placeOn = (pir, shot, point) => toGeo(refOf(pir, shot), point.x, point.z);
+
 // Which requirement an exposure belongs to, and what it records. It is the one the sensor is cued to unless the
 // operator has steered onto another that is also in reach: an exposure belongs to the requirement whose evidence
 // it shows. A frame that shows none of any is a picture of the sea, kept against the cued requirement and worth
 // nothing. `visible(view, pir)` is the share of a requirement's evidence a view shows (sensor-view.js).
 export function exposureOf(world, sim, source, t, sight, size, visible) {
   const offer = x => {
-    const own = x.pir.id === sight.chosen.pir.id, offset = own ? sight.steer : toLocal(x.pir, sight.at);
+    const ref = aimPoint(x.pir, t), own = x.pir.id === sight.chosen.pir.id, offset = own ? sight.steer : toLocal(ref, sight.at);
     const look = own ? sight.look : sightOf(world, sim, source, t, {selected: x.pir.id, pan: offset, field: sight.field, size}).look, frame = exposureFrame(sight, x.pir);
     // (a requirement whose sensor limits do not let it look here is not offered)
     if (!own && (!look.at || km(look.at, sight.at) > .05)) return null;
-    const view = {...sight.view, ...look, at: sight.at, ...frame, flare: look.dazzle ? {lat: x.pir.lat, lon: x.pir.lon} : null};
-    return {pir: x.pir, look, offset, frame, view, seen: visible(view, x.pir)};
+    const view = {...sight.view, ...look, at: sight.at, ...frame, flare: look.dazzle ? {lat: ref.lat, lon: ref.lon} : null};
+    return {pir: x.pir, look, offset, frame, view, seen: visible(view, x.pir), ref: x.pir.aim ? {lat: ref.lat, lon: ref.lon} : null};
   };
   let taken = offer(sight.chosen);
   if (!taken.seen) for (const other of sight.targets) {
