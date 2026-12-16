@@ -99,6 +99,8 @@
   flex-direction:column; border-radius:26px; font-size:13px;
 }
 .wf-camera .cam-zoom button {border-radius:50%}
+.wf-camera .cam-pitch {right:calc(var(--pad) + var(--size) + 20px)}
+.wf-camera .cam-pitch[hidden] {display:none}
 .wf-camera .cam-zoom span {padding-top:6px; color:var(--accent)}
 .wf-camera .cam-scale {
   width:var(--size); height:clamp(72px,14cqh,170px); position:relative; margin:5px 0;

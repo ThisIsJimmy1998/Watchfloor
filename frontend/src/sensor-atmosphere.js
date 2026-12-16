@@ -280,8 +280,8 @@ vec3 sheetOf(vec2 place) {
 `;
 // The mask on its own, for another shader that has to draw the same cloud (sensor-horizon.js, which sees it from
 // the side): the readers of the picture's own mask (`pattern`, the tile itself) and of the same pattern read a
-// given breadth across (`deck`, from the tile's coarser levels). It is given this layer's uniforms.
-export const maskSource = (layers, mean, pattern) => `#define PATTERN ${pattern}\n${maskHead(mean)}${readersOf(layers)('pattern', 3, 'tile', false)}${readersOf(layers)('deck', 3, 'soft', true)}\n${SHEET_OF}`;
+// given breadth across (`deck`, from the tile's coarser levels; `glance` the same from the nearest one of them, for a look that only asks whether cloud is near). It is given this layer's uniforms.
+export const maskSource = (layers, mean, pattern) => `#define PATTERN ${pattern}\n${maskHead(mean)}${readersOf(layers)('pattern', 3, 'tile', false)}${readersOf(layers)('deck', 3, 'soft', true)}${readersOf(layers)('glance', 3, 'coarse', true)}\n${SHEET_OF}`;
 // The shader is compiled for what a picture needs and no more (a software renderer runs every branch it is
 // given): `pattern` 0 the site's own layout over the whole picture, 1 the world's at one octave, 2 both of those
 // and the fade between, 3 that and the fade from one octave to the next (high latitudes only); `shadow` whether cloud shadow falls (not at night, not in infrared); `thermal` an infrared

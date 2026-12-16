@@ -6,6 +6,7 @@
 // function of latitude, longitude and watch time alone.
 import {cloudFraction, density} from './weather-field.js';
 import {roll, sunLocal, km} from './geo.js';
+import {moonPlace} from './star-catalogue.js';
 
 const unit = v => Math.max(0, Math.min(1, v));
 const smooth = (a, b, x) => {
@@ -117,6 +118,10 @@ export function conditions(world, {lat, lon}, t, cover, fixed = false) {
   const deep = fixed ? () => convection : (la, lo) => convectionOf(wx, density(wx, la, lo, hours));
   return {seed, sun, wind, cover, local, daylight, rain, convection, fog, ...lightning(seed, {lat, lon}, t, deep)};
 }
+
+// The Moon in a place's sky at an instant, the way sunLocal() gives the sun (x east, y up, z south), as seen from the
+// place, with the share of its disc that is lit and its phase angle (see star-catalogue.js).
+export const moonLocal = (lat, lon, epochMillis) => moonPlace(lat, lon, epochMillis);
 
 // Fictional mixed tide, in metres about mean level. The lunar and solar semidiurnal constituents beat
 // against each other and the diurnal term makes the two highs unequal.

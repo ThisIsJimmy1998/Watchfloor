@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased: the horizon view, second pass: the lens, the real night sky, a pitch slider, and the look from the ground up
+
+A second pass on the view from an aircraft's turret. The rules, the evidence record, the scoring and the ground
+picture are unchanged; satellites' pictures are untouched.
+
+### Added
+- **A pitch slider** beside the zoom slider in the sensor console, with the same look and behaviour (drag, a click on
+  the track, the arrow keys when it has the focus, the chevrons, a readout). The top of its track is level, straight
+  ahead at 0°; the bottom is 90°, straight down. It is a readout as much as a control: it follows Page Up and Page
+  Down, H, R and the swing onto a target, and moving it lifts the look off a target exactly as Page Up does. The keys
+  still lift the line of sight up to 14° above level; the mark then stays at the top of the track and the readout
+  says how far above (`+14°`). It is shown for an aircraft's camera only: not for a radar in use, and not for a satellite.
+- **The real night sky.** The stars in the free look are the real ones in their places for the camera's latitude and
+  longitude and the watch's date and time: every star to magnitude 5.5 (2,851) with its magnitude and colour, turned
+  by the sidereal time with precession from J2000, dimmed toward the horizon by the same air that dims the sun, by
+  cloud, twilight, moonlight and haze. The Milky Way's band is drawn where a real outline catalogue puts it, when the
+  sky is dark enough. The five naked-eye planets are placed from Keplerian elements. The Moon is in its true place
+  (as seen from the aircraft, parallax included) and phase, by day and by night, lights the sea and the cloud by how
+  much of it is lit, and shows its phase under a narrow lens. `frontend/src/star-catalogue.js` (the arithmetic) and
+  `star-catalogue-data.js` (the data, 44 kB, made by `scripts/build_star_catalogue.py`); no new dependency and
+  nothing fetched at run time. Sources and licence are in `watchfloor/web/assets/ATTRIBUTION.md`, which the
+  standalone edition's credits include. A thermal camera shows no stars.
+- **The globe's star background** is the same catalogue, turned with the clock (it was a seeded random field).
+- **The lens.** The sun (and at night the Moon) blooms: what is brighter than the picture can hold spreads in the
+  glass at three breadths and veils the frame; the disc is flattened and reddened on the horizon and cut by cloud and
+  the Earth; a thermal camera sees it as a saturating source.
+
+### Changed
+- **Cloud in the free look** is one model from the aircraft to the horizon: the evidence mask's own pattern at every
+  range (no hand-over between a near mask and a far lattice), tops with the plan view's masses and cells, towers with
+  hard sides and anvils where the weather convects, detail keyed to what a pixel of the lens can hold.
+- **The sea** to the horizon: whitecaps by the local wind, swell at a low sun, cloud shadows that break the glitter,
+  a darker band of mirrored sky near the horizon. **Far land** has aerial perspective, relief shading, a surf line
+  and shallows.
+- **The first free frame** after lifting off a target matches the target picture in colour and contrast.
+- **From the ground up.** The free look holds from two metres above the ground to cruise height: the horizon at eye
+  height, the land read properly at a grazing look, haze that is pale rather than brown, the cloud's underside lit by
+  what comes down through it (white where thin, grey where deep), a uniform grey inside the deck.
+
 ## Unreleased: speeds, typed briefers, saves, and the watch in five steps
 
 Five changes asked for after a play-through. The rules, the scoring and the exercise are unchanged.
