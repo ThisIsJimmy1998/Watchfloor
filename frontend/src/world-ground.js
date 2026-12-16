@@ -12,7 +12,7 @@
 //                  beyond it, and there is no strip of sea behind the base.
 //   createWorldGround()  the two meshes and their upkeep as the aim moves.
 import * as THREE from 'three';
-import {worldSea, seaMotion, COAST_CELLS} from './target-water.js';
+import {worldSea, seaMotion, setSeaWeather, COAST_CELLS} from './target-water.js';
 import {worldLand} from './target-ground.js';
 import {toLocal, toGeo} from './world-frame.js';
 
@@ -170,7 +170,10 @@ export function coastField(frame, cx, cz, mainlands = []) {
 
 // Wind, swell and water colour where the aim is: each scene's own sea at the scene, the open theatre's far
 // from any, and between two scenes whichever is nearer, turning from one to the other about half way.
-function seaAt(aim, scenes) {
+// `weather` (conditions() at the aim, weather-visuals.js) is the wind of the watch: over the open theatre the sea
+// runs before it, with a swell to match; a scene keeps the wind its coast was charted for, freshened as the
+// weather freshens. With no weather it is the sea of the open theatre as it always was.
+function seaAt(aim, scenes, weather = null) {
   const blank = () => ({wx: 0, wz: 0, speed: 0, sx: 0, sz: 0, height: 0, length: 0, r: 0, g: 0, b: 0, sar: 0, ir: 0});
   const add = (sum, s, w) => {
     sum.wx += w * Math.sin(s.wind.from * RAD); sum.wz += w * Math.cos(s.wind.from * RAD); sum.speed += w * s.wind.speed;
@@ -187,8 +190,16 @@ function seaAt(aim, scenes) {
   }
   const open = total ? smooth(10000, 40000, nearest) : 1;
   for (const key of Object.keys(mix)) mix[key] = total ? local[key] / total * (1 - open) : 0;
-  add(mix, OPEN_SEA, open);
   const deg = (x, z) => (Math.atan2(x, z) / RAD + 360) % 360;
+  let far = OPEN_SEA, fresh = 1;
+  if (weather) {
+    const w = weather.wind, from = deg(-w.x, w.z), speed = Math.max(1.5, w.steady ?? w.baseSpeed);
+    far = {...OPEN_SEA, wind: {from, speed}, swell: {from: (from + 12) % 360, height: Math.min(4.5, 1.3 * (speed / 6.5) ** 1.2), length: Math.min(260, 120 * Math.sqrt(speed / 6.5))}};
+    fresh = speed / Math.max(1.5, w.baseSpeed);
+  }
+  add(mix, far, open);
+  // (the freshening is the weather's wherever the sea is: a squall over a harbour roughens the harbour)
+  mix.speed = (mix.speed - open * far.wind.speed) * fresh + open * far.wind.speed;
   return {wind: {from: deg(mix.wx, mix.wz), speed: mix.speed}, swell: {from: deg(mix.sx, mix.sz), height: mix.height, length: mix.length},
     deep: new THREE.Color(mix.r, mix.g, mix.b), tone: [mix.sar, mix.ir]};
 }
@@ -208,7 +219,7 @@ export function createWorldGround() {
 
   // Bring the sea and the country to this picture: `frame` from world-frame.js, `aim` and the `footprint` of
   // the picture on the ground in frame metres, `scenes` the built scenes in view [{x, z, ground}] nearest first.
-  function update({frame, aim, footprint, scenes, t}) {
+  function update({frame, aim, footprint, scenes, t, weather = null, tide = 0}) {
     const mainlands = [];
     for (const s of scenes) { const m = mainlandOf(s.ground); if (m) mainlands.push({...m, x: s.x, z: s.z, key: s.key}); }
     const cx = Math.round(aim.x / SNAP) * SNAP, cz = Math.round(aim.z / SNAP) * SNAP;
@@ -247,7 +258,8 @@ export function createWorldGround() {
     give(withChart[0], sea.uniforms.wfChart, sea.uniforms.wfBed, sea.uniforms.wfChartBox);
     give(withChart[1], sea.uniforms.wfChartB, sea.uniforms.wfBedB, sea.uniforms.wfChartBoxB);
     sea.uniforms.wfUseB.value = withChart[1] ? 1 : 0;
-    const state = seaAt(aim, scenes), k = [state.wind.from, state.wind.speed, state.swell.from, state.swell.height, state.swell.length].map(v => v.toFixed(3)).join();
+    setSeaWeather(weather ? {gust: weather.wind.gust * weather.wind.baseSpeed / Math.max(1.5, weather.wind.steady), rain: weather.rain, tide} : {});
+    const state = seaAt(aim, scenes, weather), k = [state.wind.from, state.wind.speed, state.swell.from, state.swell.height, state.swell.length].map(v => v.toFixed(3)).join();
     if (k !== motionKey) { motionKey = k; motion = seaMotion(state.wind, state.swell); motion.set(sea.uniforms); }
     sea.uniforms.wfDeep.value.copy(state.deep); sea.uniforms.wfTone.value.fromArray(state.tone);
     motion.animate(sea.uniforms, t);

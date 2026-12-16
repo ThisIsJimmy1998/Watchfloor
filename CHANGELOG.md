@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased: the watch's weather, drawn everywhere
+
+The exercise's weather was one seeded field that the rules read anywhere, drawn as a chart over a box round the
+theatre and, in the sensor console, as a flat deck of cloud. It is now the weather of the whole world the game
+draws. Codex's weather graphics (written for the old single-site sensor picture and the old Wide view) are carried
+into the continuous world. The weather rules, the evidence rule, scoring and the world payload are unchanged.
+
+### Changed
+- **The sensor's sky.** Cloud tops have relief and shade under the real sun, warm at a low sun; their shadow falls
+  on sea and ground down-sun of them; rain murks the gaps under dense cells; marine haze thickens at shallow looks
+  and in mist; a thin veil surrounds storms; lightning lights strong cells from inside (optical only, and left out
+  under reduced motion); infrared shows cold tops; a radar shows none of it. The cloud that hides a target is
+  exactly the cloud the evidence rule samples. Far from any site the sky is laid out on the Earth itself, so it is
+  the same sky however the sensor came to a place and does not shift when the world changes frame under a moving
+  sensor. It reads as weather across a 40 km field and resolves into single clouds as the operator zooms.
+- **The globe.** Its cloud and cloud shadow are the exercise's field over the whole Earth, moving with the watch
+  clock, the cyclone, fronts and clusters where the rules put them. The stock cloud photograph is no longer drawn.
+  The weather chart covers the globe: it has no box and no edge, at the antimeridian or the poles. The field is
+  worked out on the graphics card with the rules' own arithmetic and agrees with `density()` to the last step a
+  texel can hold. The Weather layer shows both; with the map controls hidden the cloud is seen alone.
+- **The sea** runs before the watch's wind over the open theatre, whitens in gusts and gales, goes grey and matt in
+  rain, and deepens and shoals over a reef with a mixed tide. Nothing afloat and no shoreline moves with the tide.
+- **Sound.** With sound on, an aircraft's sensor carries the rain and wind under its aim, and thunder after lightning.
+
 ## Unreleased: one continuous world in the sensor console
 
 The sensor console showed one of two unrelated pictures: the globe's Earth texture seen from the collector

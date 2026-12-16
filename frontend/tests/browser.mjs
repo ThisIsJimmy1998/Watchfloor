@@ -40,6 +40,13 @@ try {
   await expect(briefing).toBeHidden();
   await poll(async () => (await state()).webgl).toBe(true);
   expect((await state()).playing).toBe(false);
+  // The globe's weather is the exercise's own field over the whole Earth, worked out on the graphics card: read
+  // back, it is the rules' density() to the last step an 8-bit texel can hold, inside the forecast area and out.
+  await poll(async () => (await page.evaluate(() => window.CA.test.weatherCheck(160)))?.points).toBe(160);
+  const sky = await page.evaluate(() => window.CA.test.weatherCheck(160));
+  expect(sky.worstInForecastArea).toBeLessThan(.006);
+  expect(sky.worst).toBeLessThan(.006);
+  expect((await state()).textures.clouds).toBe('seeded');
   await expect(page.locator('.wf-alert')).toContainText('The watch is yours');
 
   // 2. Requirements are listed; an aircraft is tasked from a requirement's own dialog.
@@ -152,6 +159,23 @@ try {
   await page.keyboard.press('r');
   await poll(async () => { const a = await aim(); return Math.round(a.field) === Math.round(site) && a.steer.x === 0 && a.steer.z === 0; }).toBe(true);
   await poll(() => page.evaluate(() => !window.CA.test.sensor().shown()?.slewing)).toBe(true);
+  // The sky and the sea are functions of the watch time alone. Wind the watch back a quarter of an hour and
+  // forward again while it is held: the same cloud, shadow and water are on the glass. (A few pixels of a hull's
+  // wake are not the same after any seek, with or without weather: one sample in five hundred may differ.)
+  const pixels = () => sensor.locator('canvas').evaluate(c => {
+    const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, out = [];
+    for (let i = 0; i < data.length; i += 4 * 113) out.push(data[i + 1]);
+    return out;
+  });
+  const apart = (a, b) => a.length !== b.length ? 1 : a.reduce((n, v, i) => n + (v !== b[i] ? 1 : 0), 0) / a.length;
+  const still = async () => { let last = await pixels(); for (;;) { await page.waitForTimeout(700); const now = await pixels(); if (apart(now, last) === 0) return now; last = now; } };
+  const held = await still(), heldAt = (await state()).t;
+  expect((await state()).playing).toBe(false);
+  await page.evaluate(t => window.CA.test.seek(t), heldAt - 900);
+  await poll(async () => apart(await pixels(), held)).toBeGreaterThan(.05);
+  await page.evaluate(t => window.CA.test.seek(t), heldAt);
+  await poll(async () => { const a = await aim(); return a.chosen === ride.pir.id && Math.round(a.field) === Math.round(site); }).toBe(true);
+  await poll(async () => apart(await pixels(), held)).toBeLessThan(.002);
   // Zoom in to look, and take the exposure from there: the sensor collects the whole site frame all the same.
   for (let i = 0; i < 6; i++) await page.keyboard.press('+');
   await poll(async () => (await aim()).field).toBeLessThan(site / 3);

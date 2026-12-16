@@ -94,7 +94,9 @@ function render(root, payload, api) {
     seek: t => { S.clock.seek(t); S.highWater = Math.max(S.highWater, S.clock.t); updateUI(true); }, play: () => S.clock.play(), pause: () => S.clock.pause(), setRate: r => S.clock.setRate(r),
     setView, select: selectAsset, skip: launch, tab: setTab, hold: h => Object.assign(S.hold, h), openCamera, openRequirement, openReport, openExploit, showOutbrief, showSites,
     // the sitting at a sensor, while one is open: where it is aimed, and the operator's hands on it
-    sensor: () => S.camera};
+    sensor: () => S.camera,
+    // the globe's baked weather against the rules' density(), read back from the graphics card
+    weatherCheck: points => S.world?.weatherCheck?.(points)};
 }
 
 // The map draws each aircraft from its replayed route. A new order changes the replay, so the
@@ -790,7 +792,12 @@ function frame(now) {
     if (S.camera) { try { S.camera.update(now); } catch (error) { endCamera(); console.error(error); toast('Unable to render the sensor view.', true); } }
     else S.world?.update(t, mapOptions());
   }
-  if (now - S.lastUI > 200) { S.sound.update(t, sim().events, ['director', 'surface', 'focus'].includes(S.view), S.clock.playing); updateUI(); S.lastUI = now; }
+  if (now - S.lastUI > 200) {
+    // the weather under the sensor's aim, for the optional ambient mix (nothing is worked out with the sound off)
+    S.sound.update(t, sim().events, ['director', 'surface', 'focus'].includes(S.view), S.clock.playing,
+      S.audioOn ? S.camera?.ambience() : null);
+    updateUI(); S.lastUI = now;
+  }
   if (now - S.lastCheckpoint > 10000 && !S.firstBriefing) { checkpoint(); S.lastCheckpoint = now; }
 }
 function checkpoint() {
