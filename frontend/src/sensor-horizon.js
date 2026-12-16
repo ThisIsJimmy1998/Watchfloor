@@ -235,15 +235,19 @@ void air(vec3 d, float b, float tEnd, out vec3 scat, out vec3 trans) {
       float t = (float(i) + .5) * dt, y = altAt(b, t);
       vec2 rho = airAt(y), mid = od + rho * dt * .5;
       vec3 T = exp(-(BR * mid.x + 1.1 * hMie * mid.y)), sunl = vec3(0.);
+      float under = hUnder;
       #ifdef LIT
         // (under an overcast the air is lit by the cloud's grey underside, not by the sun: it is not blue)
-        sunl = sunThrough(y, dot(hCam + t * d, hSunDir) / (RE + y)) * hSunL * (1. - hUnder * (1. - smoothstep(BASE - 300., BASE + 200., y)));
+        // (by the cover over each part of the look: beyond the overcast's edge the air is in the sun again, and the
+        // horizon under the edge is the brightest thing in the picture)
+        if (hUnder > 0. && t > 6000.) { float kf = clamp((texture2D(hFar, (mapOf(hCam + t * d) - hFarBox.xy) / hFarBox.zw).r - .12) / .68, 0., 1.); under = .85 * smoothstep(.55, .95, kf * kf * (3. - 2. * kf)); }
+        sunl = sunThrough(y, dot(hCam + t * d, hSunDir) / (RE + y)) * hSunL * (1. - under * (1. - smoothstep(BASE - 300., BASE + 200., y)));
       #endif
       // (haze is lit many times over by its own scattering: it is pale, not the colour of the light that reached it once)
       // and so is what a long path lets through of it: a horizon seen through much haze is white, not the colour of a sunset
       // (by day: with the sun on the horizon the long path's own colour is the colour of the dusk)
       vec3 Tp = mix(T, vec3(dot(T, vec3(.3333))), .75 * smoothstep(.02, .3, dot(hSunDir, hCam) / length(hCam)));
-      scat += (mix(T, Tp, .4) * sunl * (BR * rho.x * pr + hMie * rho.y * pm) + Tp * mix(hAmb, vec3(lum(hAmb)), hUnder) * (1. + 1.6 * hUnder) * (BR * rho.x + 2.4 * hMie * rho.y)) * dt;
+      scat += (mix(T, Tp, .4) * sunl * (BR * rho.x * pr + hMie * rho.y * pm) + Tp * mix(hAmb, vec3(lum(hAmb)), under) * (1. + 1.6 * under) * (BR * rho.x + 2.4 * hMie * rho.y)) * dt;
       od += rho * dt;
     }
     trans = exp(-(BR * od.x + 1.1 * hMie * od.y));
@@ -369,7 +373,8 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
         // (under what rains: shafts of it, with clear air between them, and ragged shreds of scud under the base)
         if (y < BASE && k.wet > 0. && lod < 11.) {
           k.scud = smoothstep(.57, .7, textureLod(coarse, m / 1700. + drift[0], max(0., lod - 2.9)).r);
-          k.thin = smoothstep(.44, .6, textureLod(soft, vec2(wv.x / 5200., wv.y / 7800.) + cellAt[3], max(0., lod - 3.7)).r);
+          // (shafts a few kilometres through, each under its own part of the base)
+          k.thin = smoothstep(.47, .56, textureLod(soft, vec2(wv.x / 38000., wv.y / 52000.) + cellAt[3], max(lod - 6.2, 4.5)).r);
         }
       }
     }
@@ -423,6 +428,8 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
       + (lod < 4. ? 24. * (1. - smoothstep(2.6, 4., lod)) * (abs(2. * textureLod(lumps, (m.yx + up * vec2(.6, -.4)) / 190., max(0., lod + .93)).r - 1.) - .28) : 0.));
   }
   k.bump = bump;
+  // (ragged shreds under the base of a deck that rains, for a camera near enough to see them)
+  if (y < BASE && k.wet > 0. && lod < 9.5) k.scud = max(k.scud, smoothstep(.6, .72, textureLod(coarse, m / 1700. + drift[0], max(0., lod - 2.9)).r));
   // how deep the deck may be here: by the lie of the system, more on a cell's dome than in the lane beside it, and
   // by the mass it belongs to; and a cloud is about as tall as it is broad, a dome rising from its edge. (However deep
   // the weather, the deck itself is a deck: what stands kilometres tall in it is a body of its own, above.)
@@ -464,11 +471,12 @@ float solidAt(Cloud k, float y, float lod, out float column) {
     // rain hangs under what rains: a veil under the deck, and under a body's core a shaft that hides what is behind it
     if (k.wet > 0. && y < BASE + 100.) {
       dens += .03 * k.wet * k.a;
+      dens = max(dens, .55 * k.wet * k.a * k.scud * smoothstep(BASE - 400., BASE - 240., y));
       #ifdef TOWERS
         if (k.tall > 2000.) {
           float under = smoothstep(-.02, .1, k.field - k.prof);
           // (below the base 'thin' is the pattern the shafts are cut from)
-          dens += k.wet * under * (.05 + 1.9 * k.thin * smoothstep(.02, .14, k.field - k.prof));
+          dens += k.wet * under * (.03 + 2.6 * k.thin);
           dens = max(dens, .7 * k.wet * under * k.scud * smoothstep(BASE - 430., BASE - 250., y));
         }
       #endif
@@ -626,17 +634,21 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
           shade *= 1. - .45 * c2 * smoothstep(300., 1500., BASE + 200. + (700. + f2.a * TOPM) * c2 * c2 - (max(y, top) + mu * far2));
         #endif
         direct = sunThrough(y, mu) * hSunL * shade * (.25 + .5 * pow(max(cosS, 0.), 12.) * (1. - k.core));
+        // (looked at against the sun a cloud's thin edge is silver with what comes through it, whichever way it faces,
+        // and its body grey; and its flat base is in its own shade)
+        if (!trunk) direct += sunThrough(y, mu) * hSunL * .4 * pow(max(cosS, 0.), 5.) * (1. - smoothstep(.0, .14, k.edge)) * (1. - k.core);
+        direct *= .25 + .75 * smoothstep(BASE + 20., BASE + 280., y);
         #ifdef LOW
           // Seen from beneath, a cloud is lit by what comes down through it: white where it is thin, grey where it is
           // deep, and never the blue of the sky it hides.
-          if (hAlt < y) direct = sunThrough(top, mu) * hSunL * max(mu, .12) * .31831 * mix(.62, .1, smoothstep(80., 2600., top - y)) * (1. + .3 * pow(max(cosS, 0.), 6.));
+          if (hAlt < y) direct = sunThrough(top, mu) * hSunL * max(mu, .12) * .31831 * mix(.74, .07, smoothstep(250., 2300., k.top - BASE)) * (1. + .0016 * k.bump) * (1. + .3 * pow(max(cosS, 0.), 6.));
         #endif
       #endif
       float lift = smoothstep(BASE, max(top, BASE + 600.), y);
       // (the sky's light and the light of the cloud round it: what the sun does not reach is grey, not the sky's blue)
       // (and the creases between a cloud's heads are darker than the heads)
       float crease = trunk ? mix(.58, 1., smoothstep(-.014, .004, k.turret)) : mix(.62, 1., smoothstep(-80., 30., k.bump));
-      color = (direct + mix(hCloudAmb, vec3(lum(hCloudAmb)), .7) * 1.15 * mix(.42, 1., lift) * (1. - .25 * k.core)) * crease;
+      color = (direct + mix(hCloudAmb, vec3(lum(hCloudAmb)), .9) * 1.15 * mix(.42, 1., lift) * (1. - .25 * k.core)) * crease;
       if (y < BASE) color *= .55;
       #ifdef FLASH
         float off2 = dot(mapOf(p) - hStrike, mapOf(p) - hStrike);
