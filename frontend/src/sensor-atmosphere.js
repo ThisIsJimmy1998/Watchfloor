@@ -208,24 +208,9 @@ void main() {
 }`;
 
 const g = v => Number.isInteger(v) ? v + '.' : String(v);
-// The shader is compiled for what a picture needs and no more (a software renderer runs every branch it is
-// given): `pattern` 0 the site's own layout over the whole picture, 1 the world's at one octave, 2 both of those
-// and the fade between, 3 that and the fade from one octave to the next (high latitudes only); `shadow` whether cloud shadow falls (not at night, not in infrared); `thermal` an infrared
-// picture, which has cold tops and no sunlit relief to work out; `veil` and `rain` whether anything near the
-// picture is dense enough for the high veil, or for rain; `slant` an aircraft's oblique look, which resolves a
-// shower into streamers; `detail` how many sizes of billow a pixel of this picture can hold (1 to 3: the smaller
-// ones average away as the field widens); `near` a picture close enough to light a cloud by
-// its own outline, `wide` one wide enough that the deck's cells and masses throw shadows worth following (between
-// the two a picture has both, each faded into the other); `raking` a wide picture under a sun low enough for long
-// shadows; `cyclone` a picture within a cyclone's arms (2: wholly within its canopy and clear of its eye); `bank2` see the readers below; `clear` a
-// sky with no cloud anywhere near the picture, where only the haze is left to draw.
-const fragmentShader = (layers, mean, {pattern = 2, shadow = true, thermal = false, veil = true, rain = true, slant = true, detail = 3, near = true, bank2 = true, wide = true, raking = false, cyclone = 0, clear = false} = {}) => {
+// The readers of the cloud tile, as GLSL: one for each way of reading it (see the fragment shader below).
+function readersOf(layers) {
   const world3 = worldLayers(layers);
-  // The tile is read three ways. The mask and its shadow read the tile itself (`tile`: no coarser levels), exactly
-  // as the evidence rule's sample() does. The lie of a cloud's own top reads `soft`, the same tile with its coarser
-  // levels, at the level a few pixels span. What is broad and faint (the deck's masses, a rain band) reads
-  // `coarse`, the same again taking the one nearest level: half the work, and nothing there to show the step.
-  // The billow tile likewise: `lobes` for a cloud's own billows, `lumps` for the deck's cells.
   const look = (map, uv, lod) => lod ? `textureLod(${map}, ${uv}, ${lod}).r` : `texture2D(${map}, ${uv}).r`;
   const own = (count, map, lod, from = 0) => layers.slice(from, count).map(([size, c, sn, share], k, list, i = k + from) => `${share.toFixed(2)} * ${look(map, `vec2(${c.toFixed(4)} * p.x + ${sn.toFixed(4)} * p.y, ${(-sn).toFixed(4)} * p.x + ${c.toFixed(4)} * p.y) / ${size.toFixed(1)} + drift[${i}]`, lod && `${lod} - ${Math.log2(size / 512).toFixed(3)}`)}`).join(' + ');
   const shared = (count, map, lod, from = 0) => world3.slice(from, count).map((l, k, list, i = k + from) => `${l.share.toFixed(2)} * ${look(map, `vec2(${g(l.a)} * q.x + ${g(l.b)} * q.y, ${g(-l.b)} * q.x + ${g(l.a)} * q.y) + at[${i}]`, lod && `${lod} - ${Math.log2(layers[i][0] / 512).toFixed(3)}`)}`).join(' + ');
@@ -251,22 +236,11 @@ float ${name}(vec2 p, vec2 q, float o, float weight${soft ? ', float lod' : ''})
     return weight <= 0. ? mine : weight >= 1. ? world : ${count === 3 ? 'join' : 'mix'}(mine, world, weight);
   #endif
 }`;
-  return /* glsl */`
-#define PATTERN ${pattern}
-${shadow ? '#define SHADOW' : ''}
-${thermal ? '#define THERMAL' : ''}
-${veil ? '#define VEIL' : ''}
-${rain ? '#define RAIN' : ''}
-${slant ? '#define SLANT' : ''}
-${near ? '#define NEAR' : ''}
-${wide ? '#define WIDE' : ''}
-${raking ? '#define RAKING' : ''}
-${cyclone ? '#define CYCLONE ' + cyclone : ''}
-${bank2 ? '#define BANK2' : ''}
-#define DETAIL ${detail}
-${clear ? '#define CLEAR' : ''}
-varying vec2 ground;
-uniform sampler2D tile, soft, coarse, quantile, lobes, lumps, skyMap, siteMap;
+  return reader;
+}
+// What every reading of the mask needs first: the samplers and the lie of the frame, the weather lattice, the cover
+// and the threshold it sets. `mean` is the tile's own mean.
+const maskHead = mean => `uniform sampler2D tile, soft, coarse, quantile, lobes, lumps, skyMap, siteMap;
 uniform vec4 skyBox, siteBox, geo;                   // geo: latitude of the frame's origin, its tangent, its secant; 1 / (octave scale)
 uniform vec2 drift[3], origin[3], origin2[3], lobeAt[3], cellAt[4], shaftAt, windWay, fall, fallClock;
 uniform vec4 storm;                                  // a cyclone: its eye in the frame's metres, its radius, how far its arms have turned
@@ -298,6 +272,51 @@ float thresholdOf(float cover) {
   return cover < .012 ? 2. : texture2D(quantile, vec2(cover * ${(255 / 256).toFixed(5)} + ${(.5 / 256).toFixed(5)}, .5)).r;
 }
 float join(float a, float b, float k) { return MEAN + ((1. - k) * (a - MEAN) + k * (b - MEAN)) * inversesqrt(k * k + (1. - k) * (1. - k)); }
+`;
+const SHEET_OF = `// Where a place lies on the world sheet, in metres from the frame's origin, and the octave it calls for.
+vec3 sheetOf(vec2 place) {
+  return vec3(RK * place.y, -RK * (merc(place.x) - merc0), log2(K0 / cos(place.x)));
+}
+`;
+// The mask on its own, for another shader that has to draw the same cloud (sensor-horizon.js, which sees it from
+// the side): the readers of the picture's own mask (`pattern`, the tile itself) and of the same pattern read a
+// given breadth across (`deck`, from the tile's coarser levels). It is given this layer's uniforms.
+export const maskSource = (layers, mean, pattern) => `#define PATTERN ${pattern}\n${maskHead(mean)}${readersOf(layers)('pattern', 3, 'tile', false)}${readersOf(layers)('deck', 3, 'soft', true)}\n${SHEET_OF}`;
+// The shader is compiled for what a picture needs and no more (a software renderer runs every branch it is
+// given): `pattern` 0 the site's own layout over the whole picture, 1 the world's at one octave, 2 both of those
+// and the fade between, 3 that and the fade from one octave to the next (high latitudes only); `shadow` whether cloud shadow falls (not at night, not in infrared); `thermal` an infrared
+// picture, which has cold tops and no sunlit relief to work out; `veil` and `rain` whether anything near the
+// picture is dense enough for the high veil, or for rain; `slant` an aircraft's oblique look, which resolves a
+// shower into streamers; `detail` how many sizes of billow a pixel of this picture can hold (1 to 3: the smaller
+// ones average away as the field widens); `near` a picture close enough to light a cloud by
+// its own outline, `wide` one wide enough that the deck's cells and masses throw shadows worth following (between
+// the two a picture has both, each faded into the other); `raking` a wide picture under a sun low enough for long
+// shadows; `cyclone` a picture within a cyclone's arms (2: wholly within its canopy and clear of its eye); `bank2` see the readers below; `clear` a
+// sky with no cloud anywhere near the picture, where only the haze is left to draw.
+const fragmentShader = (layers, mean, {pattern = 2, shadow = true, thermal = false, veil = true, rain = true, slant = true, detail = 3, near = true, bank2 = true, wide = true, raking = false, cyclone = 0, clear = false} = {}) => {
+  const world3 = worldLayers(layers);
+  // The tile is read three ways. The mask and its shadow read the tile itself (`tile`: no coarser levels), exactly
+  // as the evidence rule's sample() does. The lie of a cloud's own top reads `soft`, the same tile with its coarser
+  // levels, at the level a few pixels span. What is broad and faint (the deck's masses, a rain band) reads
+  // `coarse`, the same again taking the one nearest level: half the work, and nothing there to show the step.
+  // The billow tile likewise: `lobes` for a cloud's own billows, `lumps` for the deck's cells.
+  const reader = readersOf(layers);
+  return /* glsl */`
+#define PATTERN ${pattern}
+${shadow ? '#define SHADOW' : ''}
+${thermal ? '#define THERMAL' : ''}
+${veil ? '#define VEIL' : ''}
+${rain ? '#define RAIN' : ''}
+${slant ? '#define SLANT' : ''}
+${near ? '#define NEAR' : ''}
+${wide ? '#define WIDE' : ''}
+${raking ? '#define RAKING' : ''}
+${cyclone ? '#define CYCLONE ' + cyclone : ''}
+${bank2 ? '#define BANK2' : ''}
+#define DETAIL ${detail}
+${clear ? '#define CLEAR' : ''}
+varying vec2 ground;
+${maskHead(mean)}
 // The mask: the tile itself at its three sizes, as the evidence rule reads it.
 ${reader('pattern', 3, 'tile', false)}
 // The two finer sizes, each read a few pixels broad: the lie of a cloud's own top, for a picture close enough to
@@ -305,11 +324,7 @@ ${reader('pattern', 3, 'tile', false)}
 // the field widens, where one size would show its own repeat as a weave.)
 ${reader('bank', 1, 'soft', true)}
 ${bank2 ? reader('bankB', 2, 'soft', true, 1) : ''}
-// Where a place lies on the world sheet, in metres from the frame's origin, and the octave it calls for.
-vec3 sheetOf(vec2 place) {
-  return vec3(RK * place.y, -RK * (merc(place.x) - merc0), log2(K0 / cos(place.x)));
-}
-
+${SHEET_OF}
 // The relief of the cloud top, in kilometres over the lie of the system, laid in the wind's frame and drawn out
 // along it. 'Masses' ten to twenty-five kilometres across are read from the cloud tile's coarser levels (the
 // turbulence the clouds themselves are cut from). On them stand 'cells' at two sizes, some four kilometres and
