@@ -255,13 +255,13 @@ now costs a little less than one among five did.
 
 ## Red moves: locate and track
 
-The rules for this are built and tested and are **switched off** in this build
-(`tracks.LIVE` in `watchfloor/tracks.py`, carried to the browser as
-`meta.moving_targets`). With the switch off every requirement is collected at
-its named site exactly as before, and the tracks and reports ride in the
-exercise unused. The switch waits for the sensor side: a console that cues to
-an estimate, a scene that moves along its track, and a way to mark a fix.
-What follows is how the watch is played when it is on.
+The subjects of two requirements are under way, and the analyst has to find
+them and keep track of them. One switch turns this on (`tracks.LIVE` in
+`watchfloor/tracks.py`, carried to the browser as `meta.moving_targets`), and
+it is on. An exercise compiled with it off, or stored before it existed, is
+played with every subject at its named site exactly as before; the tests
+keep that exercise beside the live one so that a fixed requirement is seen to
+be, show and score what it always did.
 
 **Which subjects move.** A requirement is tracked for every one of its
 variants or for none, so that being tracked says nothing about what is there.
@@ -278,7 +278,12 @@ crosses the charted coast (15 km clear of the 1:50m coastline the game
 draws), never leaves the theatre, and keeps 22 km from every other
 requirement's site. The requirement's sector does not change: the air-defence
 picture, Red's programme and the closures are the sector's, and the operating
-area is sized so that they still describe the subject.
+area is sized so that they still describe the subject. That is a
+simplification with a visible edge. A transit that has run its 300 km from
+the Bashi Channel is off the north-west of Luzon, and an airspace closure or
+a stand-off restriction declared for "the Bashi Channel" still applies to the
+aircraft sent after it, though the engagement risk it flies through is
+worked out where it actually is.
 
 SORTIE at Yulin and the towed pens of BARRIER's benign variant are left as
 fixed sites. Each has a fixed part (piers, an island) and a part that would
@@ -343,8 +348,9 @@ field beyond.
 | RQ-4B imaging radar, stand-off | 100 km | 100 km | 125 km |
 | RQ-180 imaging radar | 60 km | 60 km | 75 km |
 
-The optical satellites' and the turrets' figures are the console's today. The
-radars' are proposed with these rules and are not yet in the console: a
+These are the sensor console's own limits (`SEARCH` in `tracks.js`, which
+`sensor-aim.js` reads). The optical satellites and the turrets have what they
+always had. The radars were given their wide fields with these rules: a
 wide-area radar's part in the watch is to find. On seed 42 a Reaper sent from
 Basa on the report alone arrives two hours later at an estimate that could be
 45 km out, with a sensor that searches 15 km; the Triton's radar covers the
@@ -364,14 +370,118 @@ rate inside the accuracy component and the outbrief still totals 100. A fixed
 requirement's worksheet and score are unchanged. The answers are the true
 track's: the course and speed of the leg under way at the exposure's time,
 with a neighbouring band also right within 10° or 1 kt of its edge. They can
-be had two ways. An image that identifies shows the heading of the hulls, and
-an optical or infrared one shows the wake, whose transverse waves lie
-2πV²/g apart (11 m at 8 kt, 38 m at 15 kt, 106 m at 25 kt); a radar image
-shows the hull and not a wake that can be measured. Or two of the analyst's
+be had two ways. An image that identifies shows the heading of the hulls and
+their wake, whose transverse waves lie 2πV²/g apart (11 m at 8 kt, 38 m at
+15 kt, 106 m at 25 kt); that holds for an optical, an infrared or a radar
+image, because the pictures draw the wake to that rule for all three and a
+radar fine enough to identify is fine enough to show it. Or two of the analyst's
 fixes, both within 3 km of the subject, twenty minutes to three hours apart
 and no more than three hours from the exposure, give the course and speed
 made good, whatever the image. Where neither serves, "not determinable" is
 the right answer and a correct band is a guess. Custody is not scored.
+
+**Asset matched to requirement.** An exposure counts as a sensor well matched
+when it identifies the activity, and for half when it only detects. A radar
+exposure on which the analyst fixed a subject under way, and fixed it truly
+(the mark that stands on it is within 3 km of the subject), now counts as
+matched in full: finding the group is what a wide-area radar is sent to do.
+A radar exposure with a mark on empty sea, or with its fix withdrawn, is a
+detection as before, and an optical exposure earns nothing extra for carrying
+a fix. The component is still 10 of the 100 points.
+
+**Red's counter-space draws.** Whether a laser dazzles or a jammer spoils one
+satellite pass is one seeded draw for that pass. A fixed site's passes never
+move, and the draw is named by the pass's start as before. A pass over a
+subject under way opens a few seconds sooner or later whenever the estimate
+moves, so its draw is named by the satellite's revolution instead: marking a
+fix cannot re-roll what Red did to a pass. (The chance itself is that of the
+point looked at, so a fix that moves the estimate nearer a laser still raises
+it.) A commercial vendor's bump is drawn the same way.
+
+### What the sensors show
+
+**The cue is on the glass.** For a subject under way the sensor is cued to
+the estimate. On arrival it shows a field wide enough to hold the ring the
+estimate could be out by, or its widest field if that is narrower, and the
+console draws over the picture: a marker where dead reckoning puts the
+subject, with its course, speed and the radius; the ring of that radius; a
+line back to the datum (a triangle for a report, a cross for a fix); and the
+farthest-on circle about the datum. The data line gives the datum, its age
+and the radius. **C** hides the cue and shows it again. It is console
+graphics drawn over the glass from the estimate alone: it knows nothing of
+where the subject is, and none of it is in a recorded exposure or in the
+desk's redraw of one.
+
+**The subject is where it is.** Its scene stands in the world at its true
+place at each moment and nowhere else, so a frame on the estimate may show
+open sea, and the evidence an exposure holds is counted where the subject
+truly was. The hulls of a group under way turn together to the course of the
+leg, coming round at a degree and a half a second through a change of course,
+and keep their stations; each trails the wake of the leg's speed, drawn to
+the Kelvin rule. A group that is stopped lies as it was first found, with no
+wake. The frame a picture is drawn in does not change at a boundary until the
+sensor is well past it, and an exposure names its frame and is drawn again in
+it.
+
+**Finding with radar.** A hull is a strong reflector. In a radar field so
+wide that a ship is smaller than a sample it is still a bright return: a
+point whose size says a little of the ship's and nothing of its shape. As the
+field is narrowed the point gives way to the hull, and its length can be
+measured. An optical picture has no such thing: in a 40 km field a ship is
+its wake. The radar's open sea is wind clutter that reads the same at every
+field.
+
+**Neutral shipping.** Merchant ships and fishing boats share the water. Each
+exercise compiles them from its seed (`make_traffic` in `tracks.py`, carried
+as `traffic`): bulk carriers, tankers, vehicle carriers, heavy-lift and
+survey ships on four lanes (the trunk route through the Bashi Channel, the
+Balintang Channel, the lane up the west of Luzon past Scarborough Shoal, and
+Manila to Hong Kong), keeping to the right of the lane at 8 to 20 kt, and
+eight fishing boats on each of two grounds working short legs at a few knots.
+A vessel keeps 7 km off the charted coast and 14 km from every requirement's
+site. They are in every sensor's picture, each on its course with the wake of
+its speed, and nothing marks them: there are no labels, and nothing in a
+vessel's record says what it is to a requirement. Over forty seeds a moving
+subject has a median of seven merchant ships within 100 km of it and two
+within 50 km; near Scarborough Shoal the fishing fleet adds eight and three.
+So the Triton's 200 km field shows around ten to fifteen returns and a radar
+satellite's 100 km field three or four, and within 15 km of the subject there
+is usually no other vessel and never more than five. A pair of returns close
+together is the clue; narrowing the field settles it. Shipping changes
+nothing the rules decide: accesses, risk and the replay are the same with it
+taken out. The scripted analyst does not search among it (it tells the
+subject apart as a competent reader would once a sensor that can find it is
+on it), so the scores below are not lowered by it.
+
+**Marking a fix.** On the console, within half a minute of taking an exposure
+of a subject under way, **F** and a click on the subject marks the fix on
+that exposure; the estimate is at once reckoned from it, the sensor re-centres
+on it, and the aircraft following the estimate, the satellite accesses and
+the map are worked out again. At any later time the same is done on the
+exploitation desk (**Mark fix**, then a click), where the fix that stands on
+an exposure is drawn on it and can be withdrawn. A fix needs a delivered
+exposure, so a commercial image is fixed when the vendor delivers it. On the
+desk the measuring line gives a length and a true bearing from where it
+starts to where it ends: laid along a hull from stern to bow it is the
+heading. Beside the worksheet the desk says what the fixes give: the course
+and speed made good between this exposure's fix and the nearest other, or
+between this exposure's and that of the image it is compared with.
+
+**Aircraft fly.** Where the aircraft on the Fiery Cross apron are real they
+fly a programme the exercise compiles from its seed (`make_sorties` in
+`tracks.py`, carried on the requirement as `sorties`): a pair of fighters in
+the feared variant, one of the large uncrewed aircraft in the different one.
+A sortie leaves its stands, taxies to the far end, takes off, flies a
+racetrack 22 to 45 km from the reef at 5 to 8 km of height, comes back down a
+three-degree approach, lands and taxies in; the next does not start until it
+is back and turned round. So one pair is away at a time, six to eight
+aircraft stand on the apron at every moment of every watch (seven or eight
+of the uncrewed), and the worksheet's "five to eight" is always the answer.
+Fighters are up for an hour to an hour and a half, the uncrewed aircraft for
+two and a half to four and a half. An aircraft in the air is drawn at its height: an optical
+picture displaces it by its height over the tangent of the look, and its
+shadow lies apart from it on the ground. Any sensor that is looking at the
+right place at the right time catches it. Decoys do not fly.
 
 **The scripted analyst** searches as a competent operator would. It finds the
 subject when the subject lies within the sensor's search reach of the
@@ -383,21 +493,21 @@ the search when a look finds nothing, and sends a turret after the estimate
 anyway where that risks nothing. It answers course and speed from the image,
 or from two fixes where the image cannot say.
 
-With the orbit data of 15 December 2026 and the switch on, the two release
-seeds score 83 (seed 42) and 91 (seed 73), against 82 and 90 at the named
-sites; an idle watch scores 5 either way. Over seeds 1 to 40, with seven
-aircraft, the scripted analyst scores between 73 and 95 with a median of 85
-at the named sites, and between 73 and 95 with a median of 86 against the
-moving subjects; 20 of the 42 watches score the same, the largest fall is 7
-points and the largest rise 2. Those forty watches hold 50 moving
-requirements. The analyst found 49 of them, half within 1.2 hours of issue
-and 46 within two. The ones that went wrong:
+With the orbit data of 15 December 2026 the two release seeds score 84
+(seed 42) and 92 (seed 73), against 82 and 90 when the same exercises are
+played at the named sites; an idle watch scores 5 either way. Over seeds 1 to
+40 with those two, with seven aircraft, the scripted analyst scores between
+73 and 95 with a median of 85 at the named sites, and between 73 and 95 with
+a median of 87 against the moving subjects; 15 of the 42 watches score the
+same, the largest fall is 6 points and the largest rise 3. Most of the rise
+is the matching rule above: a radar exposure that fixed the subject no longer
+counts as half a use. Those watches hold 54 moving requirements. The analyst
+found 52 of them, half within 1.2 hours of issue and 48 within two. The ones
+that went wrong:
 
 - **Seed 17**, a cable ship and tug issued in the last period and reported at
-  a destroyer's speed. The wide-area aircraft were turning round. An RQ-170
-  flew after the estimate and found nothing on seven looks, and two
-  satellite passes searched to their limit while the subject lay 113 and
-  162 km from the estimate. Withheld.
+  a destroyer's speed. The wide-area aircraft were turning round, and nine
+  looks at the estimate found nothing. Withheld.
 - **Seed 2**, a tender and submarine reported at 17 kt and making 10, while
   the Triton held the SAG. A Reaper orbited the estimate from the second
   hour and found nothing on 35 looks. A radar satellite found the subject at
@@ -406,13 +516,13 @@ and 46 within two. The ones that went wrong:
 - **Seeds 5, 35 and 40**, combatants issued in the last period: found by radar
   within an hour and a half, and no image sharp enough to classify before
   the LTIOV. On seed 40 the Reaper sent from Palawan to read them was shot
-  down on the way to an image, which is the 7-point fall.
+  down on the way to an image, which is the 6-point fall.
 - **Seed 19**, a SAG issued four hours before the end whose one access came in
-  the last five minutes. **Seed 42**, a SAG under an airspace closure: no
-  sensor had a look. Both went the same way at the named site.
+  the last minutes. **Seed 42**, a SAG under an airspace closure: no sensor
+  had a look. Both went the same way at the named site.
 
-`scripts/release_offline.py` plays both release seeds against the moving
-subjects on every run and prints the result under each watch's own line.
+`scripts/release_offline.py` plays both release seeds on every run and prints,
+under each watch's own line, how each subject under way was found.
 
 
 ## Where the rules live
@@ -427,6 +537,8 @@ subjects on every run and prints the result under each watch's own line.
 | Report | `reportfmt.py` | `reporting.js` | `frontend/tests/watch.test.js` |
 | Score | `scoring.py` | `scoring.js` | weights sum to 100; guess, withhold and supported cases |
 | Tracks, reports, the estimate | `tracks.py` (the watch's own; the trainer has none) | `tracks.js` | stored reference values checked from both sides (`scripts/make_fixtures.py`) |
+| Neutral shipping | `tracks.py` `make_traffic` | `tracks.js` `trafficNear`; drawn by `sensor-view.js` | stored positions checked from both sides; land, site and speed tests in `tests/test_tracks.py` |
+| Sorties from Fiery Cross | `tracks.py` `make_sorties`, `away` | `sorties.js`; drawn by `scenes-reef.js` | the apron count through stored programmes, checked from both sides; every minute of forty watches in `tests/test_tracks.py` |
 
 `scripts/verify-watch.mjs` plays whole watches with a scripted analyst that
 reads every image perfectly. With the orbit data of 15 December 2026, on seeds

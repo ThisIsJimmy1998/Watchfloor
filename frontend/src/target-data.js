@@ -17,7 +17,7 @@ export const MOTION = {
   keys: [
     ['Course from one image', 'Lay the measuring tool along a hull from stern to bow and read its bearing; the wake trails astern. A formation steers one course.'],
     ['Speed from one image', 'Behind a hull under way the transverse waves of the wake lie one wavelength apart: 2πV²/g, about 11 m at 8 kt, 38 m at 15 kt, ' +
-      '106 m at 25 kt. Measure crest to crest along the track. No wake at all: stopped or drifting. Optical and infrared only: a radar image shows the hull, not a wake that can be measured.'],
+      '106 m at 25 kt. Measure crest to crest along the track, in an image fine enough to show the crests. No wake at all: stopped or drifting.'],
     ['Course and speed made good', 'Two fixes on the subject from exposures twenty minutes to three hours apart: the bearing and the distance between them over the time between them.'],
   ],
 };

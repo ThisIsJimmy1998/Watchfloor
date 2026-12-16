@@ -2,7 +2,8 @@
 // (the lee of the bank, the waters east of it, the lagoon entrance).
 // x is east, z is south, in metres from the target's centre. Each scene returns its evidence anchors [x, z, radius].
 import {M, C, ship, things, box} from './target-models.js';
-import {random, sea, land, dress, blob, shallows, reef, lagoon, channel, place, stand, curved, rounded} from './target-ground.js';
+import {random, sea, land, dress, blob, shallows, reef, lagoon, channel, place, stand, curved, rounded, wake} from './target-ground.js';
+import {headingAt, trackState} from './tracks.js';
 
 // The north-east monsoon: a fresh breeze and a long swell down the Luzon Strait, a moderate one over the shoal.
 const STRAIT = {wind: {from: 42, speed: 9}, swell: {from: 52, height: 2, length: 150}};
@@ -63,14 +64,40 @@ export const SCARBOROUGH = place('scarborough', {
 // what it still lays from that stream lies where it always has.
 const spend = (rnd, n) => { for (let i = 0; i < n; i++) rnd(); };
 
+// Vessels in company, laid out as first found on the course `drawn` (degrees), each [kind, x, z, options] with the
+// speed its wake is drawn for. Standing at its site the company is exactly that. Under way (`steam` is the
+// requirement, with its true track and the axis its formation keeps) the company is turned as a whole to the
+// axis, and from then on its ships turn together: each hull shows the course of the moment and the wake of the
+// leg's speed, and holds its place in the formation, which keeps its shape about the axis through every zig.
+// Returns the evidence anchors, turned with the company.
+function company(g, steam, drawn, vessels, anchors) {
+  const turn = steam?.axis == null ? 0 : (steam.axis - drawn) * Math.PI / 180, c = Math.cos(turn), s = Math.sin(turn);
+  const about = (x, z) => [x * c - z * s, x * s + z * c];                 // a turn clockwise on the chart (x east, z south)
+  const hulls = vessels.map(([kind, x, z, options]) => { const hull = ship(kind, ...about(x, z), drawn + turn * 180 / Math.PI, options); hull.userData.speed = options.speed; g.add(hull); return hull; });
+  if (steam?.track) {
+    let shown = null;
+    g.userData.animate = t => {
+      const heading = headingAt(steam.track, t), kn = Math.round(trackState(steam.track, t).kn * 10) / 10;
+      for (const hull of hulls) {
+        hull.rotation.y = (90 - heading) * Math.PI / 180; hull.userData.heading = heading;
+        if (kn === shown) continue;
+        // a new leg at a new speed: the old wake goes and the wake of this speed is laid
+        for (const old of hull.children.filter(o => o.name === 'wake')) { hull.remove(old); old.geometry.dispose(); old.material.dispose(); }
+        wake(hull, {L: hull.userData.L, B: hull.userData.B}, kn);
+      }
+      shown = kn;
+    };
+  }
+  return anchors.map(([x, z, r]) => [...about(x, z), r]);
+}
+
 export const seas = {
   // ------------------------------------------------------------------ Bashi Channel, mid-strait
-  COMBATANTS(g, v) {
+  COMBATANTS(g, v, ccd, rnd, {steam = null} = {}) {
     sea(g, 3600, 0x10344f, STRAIT);
-    if (v === 'true') { g.add(ship('destroyer', -40, -420, 184, {speed: 16})); g.add(ship('destroyer', 30, 470, 184, {speed: 16, helicopter: true})); return [[0, 20, 700]]; }
-    if (v === 'benign') { g.add(ship('cable', 0, -60, 186, {speed: 6})); g.add(ship('tug', 150, 120, 186, {speed: 6})); return [[60, 20, 420]]; }
-    g.add(ship('tender', -20, -260, 184, {speed: 9})); g.add(ship('submarine', 40, 240, 184, {speed: 9}));
-    return [[10, 0, 520]];
+    if (v === 'true') return company(g, steam, 184, [['destroyer', -40, -420, {speed: 16}], ['destroyer', 30, 470, {speed: 16, helicopter: true}]], [[0, 20, 700]]);
+    if (v === 'benign') return company(g, steam, 186, [['cable', 0, -60, {speed: 6}], ['tug', 150, 120, {speed: 6}]], [[60, 20, 420]]);
+    return company(g, steam, 184, [['tender', -20, -260, {speed: 9}], ['submarine', 40, 240, {speed: 9}]], [[10, 0, 520]]);
   },
   // ------------------------------------------------------------------ Bashi Channel, northern entrance
   // A steep volcanic island on the west side of the entrance and an islet to the south-east, each on a
@@ -143,13 +170,10 @@ export const seas = {
     return ev;
   },
   // ------------------------------------------------------------------ east of Scarborough Shoal
-  SAG(g, v, ccd, rnd) {
+  SAG(g, v, ccd, rnd, {steam = null} = {}) {
     sea(g, 5200, 0x0f3350, {wind: {from: 48, speed: 7.5}, swell: {from: 58, height: 1.6, length: 135}});
-    if (v === 'true') {
-      g.add(ship('cruiser', 0, 0, 120, {speed: 12, helicopter: true}));
-      for (const [x, z, h] of [[-760, -560, true], [-620, 640, false], [820, 250, true]]) g.add(ship('frigate', x, z, 120, {speed: 12, helicopter: h}));
-      return [[0, 0, 1100]];
-    }
+    if (v === 'true') return company(g, steam, 120, [['cruiser', 0, 0, {speed: 12, helicopter: true}],
+      ...[[-760, -560, true], [-620, 640, false], [820, 250, true]].map(([x, z, h]) => ['frigate', x, z, {speed: 12, helicopter: h}])], [[0, 0, 1100]]);
     if (v === 'benign') { [[-700, -480, 40, 210], [420, -620, 135, 225], [-300, 560, 250, 190], [900, 380, 10, 200]].forEach(([x, z, h, L]) => g.add(ship('bulk', x, z, h, {L}))); return [[60, -40, 1100]]; }
     for (const [x, z, h] of [[-520, -220, 80], [560, 260, 100]]) {
       g.add(ship('replenishment', x, z, h)); g.add(ship('tanker', x + 40, z + 190, h));

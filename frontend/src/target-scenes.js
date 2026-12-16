@@ -6,6 +6,7 @@ import {random, finishGround} from './target-ground.js';
 import {yulin} from './scenes-yulin.js';
 import {fieryCross} from './scenes-reef.js';
 import {seas} from './scenes-sea.js';
+import {tracksLive, isMoving} from './tracks.js';
 
 const SCENES = {...yulin, ...fieryCross, ...seas};
 
@@ -21,10 +22,15 @@ export const placeOf = key => PLACES[key] || null;
 // can apply it. `shared` says another requirement's scene is drawing this place's common ground.
 // Returns the scene, the width of ground it covers and the evidence anchors [x, z, radius] the
 // hidden rating checks for frame and cloud.
-export function buildTargetScene(pir, ccd = false, {shared = false} = {}) {
+// `world` is the exercise the scene stands in. With it a scene knows what moves: a subject under way steams its
+// own track (its hulls turn to their course and trail the wake of their speed), and the aircraft on an apron fly
+// the sorties the exercise gives them, lit by the exercise's own sun. Without it a scene is as it is first found.
+export function buildTargetScene(pir, ccd = false, {shared = false, world = null} = {}) {
   const group = new THREE.Group(), rnd = random(pir.key + '/' + pir.variant);
   group.name = pir.key;
-  const evidence = SCENES[pir.key](group, pir.variant, ccd && pir.deceivable, rnd, {shared}) || [[0, 0, pir.extent_m / 4]];
+  const live = world && tracksLive(world);
+  const evidence = SCENES[pir.key](group, pir.variant, ccd && pir.deceivable, rnd, {shared, steam: live && isMoving(world, pir) ? pir : null,
+    flying: live && pir.sorties?.length ? {sorties: pir.sorties, epoch: Date.parse(world.epoch), lat: pir.lat, lon: pir.lon} : null}) || [[0, 0, pir.extent_m / 4]];
   finishGround(group, pir.extent_m);
   const spinners = [];
   group.traverse(o => { if (o.userData.spin) spinners.push(o); });

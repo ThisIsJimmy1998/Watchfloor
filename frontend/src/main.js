@@ -646,6 +646,8 @@ function openCamera(sourceId, preferred) {
       onTask: isAircraft(source) ? () => { endCamera(); openTasking(sourceId); } : undefined,
       onSource: pir => { endCamera(); sensorMenu(pir); },
       onPlayback: checkpoint, onNotice: (msg, bad) => toast(msg, bad),
+      // a fix moves the estimate: the aircraft following it, the accesses over it and the map are worked out again
+      onFix: () => { if (S !== run) return; syncDisplay(); checkpoint(); },
       onShutter: shot => {
         if (S !== run) return;
         run.sound.shutter?.(); S.cues = null; checkpoint();
@@ -667,6 +669,7 @@ async function openExploit(shotId, {back} = {}) {
   const others = shotsAt(S.game, S.clock.t, shot.pir).filter(s => s.id !== shotId && delivered(s, S.clock.t));
   S.exploit = mountExploitation(S.shell, {world: w, game: S.game, shot, url: stored.url, clock: S.clock, readOnly: false, compare: others,
     loadImage: id => loadImage(w, id), onPlayback: checkpoint,
+    onFix: () => { if (S !== run) return; syncDisplay(); S.panelSignature = null; checkpoint(); },
     onSaved: finding => { S.game.updateShot(shotId, {finding}); S.panelSignature = null; },
     onClose: () => { finish(); back?.(); },
     onReport: () => { finish(); openReport(shot.pir, shotId); }});

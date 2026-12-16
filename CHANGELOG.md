@@ -50,11 +50,37 @@ of one world for every collector at every moment. The rules, scores, worksheet a
   out to match.
 - The separate Wide view is gone; the wide end of the zoom replaces it.
 
-### Added, and switched off: Red moves
-The rules for locating and tracking a subject under way are built and tested. They are off in this build
-(`tracks.LIVE`, carried as `meta.moving_targets`): the sensor console cannot yet cue to an estimate, move a scene
-along its track or mark a fix, so every requirement is still collected at its named site and the watch plays
-and scores exactly as before. `docs/CORAL_SENTRY.md` ("Red moves") gives the rules in full.
+### Added: Red moves
+The subjects of two requirements are under way, and the analyst locates and tracks them. The rules were built
+first (`tracks.LIVE`, carried as `meta.moving_targets`) and the switch is now on; `VERSION` is `sentry-4`, and a
+watch saved under an earlier edition is refused and replaced with a new one. A fixed requirement is, shows and
+scores what it did. `docs/CORAL_SENTRY.md` ("Red moves") gives the rules in full.
+
+- **On the console.** A sensor cued to a subject under way goes to the estimate and shows a field that holds the
+  area the estimate could be out by. The cue is drawn over the glass: the dead-reckoned position, the ring of
+  its uncertainty, the datum and the farthest-on circle, with the datum's age and the radius in the data line.
+  **C** hides it. It is never part of an exposure. The subject's scene stands where the subject truly is, its
+  hulls on their course with the wake of their speed, so a frame on the estimate may show open sea.
+- **Wide-area radar.** A radar satellite shows a field of up to 100 km and steers 50; the Triton's maritime
+  radar 200 and 150; the RQ-4B's 100 and 100; the RQ-180's 60 and 60. In a wide field a hull is a bright point
+  return; narrowed, it becomes a hull whose length can be measured. Open sea in radar is even wind clutter at
+  every field (it used to break into square blocks in a field of tens of kilometres).
+- **Neutral shipping.** Seeded merchant ships and fishing boats on four lanes and two fishing grounds are in
+  every sensor's picture, unmarked: around ten to fifteen returns in the Triton's widest field over a subject.
+- **Fixes.** **F** and a click marks the subject on the exposure just taken; the exploitation desk does the same
+  at any time, shows the fix on the exposure, and says what two fixes give as course and speed made good. The
+  measuring line reads a true bearing with its length. The worksheet of a subject under way asks course and
+  speed.
+- **Aircraft fly.** Real aircraft at Fiery Cross fly sorties, one pair of fighters (or one large uncrewed
+  aircraft) at a time, so six to eight stand on the apron at any moment; an aircraft in the air is displaced by
+  its height in an optical picture and throws a detached shadow. Decoys stay.
+- **Score.** A radar exposure on which a subject under way was truly fixed counts as a sensor matched to its
+  task. A radar image sharp enough to identify gives the speed from its wake as an optical one does: the radar
+  picture's wake used to show two bright crests to a wavelength and now shows one. Red's dazzle, jam and vendor
+  bump draws for a pass over a subject under way are made on the satellite's revolution, so marking a fix
+  cannot change them.
+
+The rules beneath, added in the phase before:
 
 - **True tracks.** COMBATANTS (Bashi Channel) and SAG (east of Scarborough Shoal) carry a hidden track for the
   whole watch in every variant: a transit on a base course with zig-zags, a racetrack inside an operating area,

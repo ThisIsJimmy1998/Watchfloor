@@ -315,6 +315,8 @@ def build_scenario(seed: int = 42, load: str = "standard") -> dict:
     return {
         "sectors": sectors, "bases": copy.deepcopy(scn["bases"]), "pirs": pirs, "threats": threats, "asat": asat,
         "event_systems": systems, "assets": _aircraft(scn), "weather": weather,
+        # neutral shipping on the lanes through the moving requirements' waters (tracks.py); never marked
+        "traffic": tracks.make_traffic(seed, [{"lat": s["lat"], "lon": s["lon"]} for s in SITES.values()]),
         "white_events": _events(seed, scn, eng, pirs),
         "comms": {"channels": copy.deepcopy(scn["comms_channels"]), "geo": copy.deepcopy(scn.get("comms_geo", {}))},
         "narratives": copy.deepcopy(scn.get("effect_narratives", {})),

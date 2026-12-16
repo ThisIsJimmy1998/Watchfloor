@@ -4,13 +4,15 @@
 // jamming, deception). The shutter turns what is in front of the sensor into a recorded exposure with its
 // picture saved; what the exposure is worth is the rules' business.
 import {mountViewfinder} from './viewfinder.js';
-import {createSensorView, groundScale, groundPoint} from './sensor-view.js';
+import {createSensorView, groundScale, groundPoint, projectorOf} from './sensor-view.js';
 import {saveImage} from './library.js';
 import {adjustPlayback} from './timeline.js';
 import {dtg, roll, pct, km, toward} from './geo.js';
 import {isSatellite, MODE_TEXT, TIER_TEXT, tierOf, isRadar, passesFor} from './sensors.js';
 import {lookAt, aircraftAt, satelliteStatus, periodOf, shotsAt, fuelLimit} from './game.js';
-import {sightOf, exposureOf, lookFrom} from './sensor-aim.js';
+import {sightOf, exposureOf, lookFrom, toLocal, toGeo} from './sensor-aim.js';
+import {truthAt, dtgOf, STOPPED_KN} from './tracks.js';
+import {destination} from './geo.js';
 
 const reasonText = {
   ground: ['On the ground', 'Task the aircraft to launch it.'],
@@ -26,10 +28,11 @@ const SHOT_WIDTH = 1920;
 const SETTLE = .22;            // seconds (of the wall clock) in which the picture closes most of the way onto a new aim
 const TRAIL_KM = 1500;         // the picture never trails the sensor by more than this, however fast the watch is run
 const BUDGET = 70;             // milliseconds a moving picture may cost before it is drawn with fewer pixels
+const MARK_WITHIN = 30;        // seconds of the watch after an exposure in which its fix can be marked on the live picture
 const fieldText = m => m >= 10000 ? Math.round(m / 1000) + ' km' : m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m';
 const place = p => `${Math.abs(p.lat).toFixed(3)}°${p.lat >= 0 ? 'N' : 'S'} ${Math.abs(p.lon).toFixed(3)}°${p.lon >= 0 ? 'E' : 'W'}`;
 
-export function startCamera(shell, {world, game, clock}, source, {preferred, onExit, onSource, onTask, onShutter, onNotice, onPlayback, canRecord}) {
+export function startCamera(shell, {world, game, clock}, source, {preferred, onExit, onSource, onTask, onShutter, onNotice, onPlayback, canRecord, onFix}) {
   const orbital = isSatellite(source);
   const view = createSensorView(world);
   // What the operator has set: the target chosen among those in reach, the steering off the cued point in
@@ -114,7 +117,8 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   function foresee(s, t) {
     let next = s.aim.cue;
     if (!next && orbital) for (const pir of game.sim.pirs) for (const pass of passesFor(world, source, pir)) if (pass.end > t && pass.start - t < 900 && pir.issued <= pass.end) next ??= pir;
-    const want = s.view.scenes.filter(x => !foreseen.has(x.pir.id + x.ccd) && (km(x.pir, s.at) < 70 || next && km(x.pir, next) < 70));
+    // (a subject under way is laid out where it is, which is where the sensor will find it or not)
+    const want = s.view.scenes.filter(x => { const where = truthAt(world, x.pir, t); return !foreseen.has(x.pir.id + x.ccd) && (km(where, s.at) < 70 || next && km(where, s.aim.cueAt || next) < 70); });
     if (!want.length) return;
     for (const x of want) foreseen.add(x.pir.id + x.ccd);
     setTimeout(() => { if (!disposed) view.prepare(want); }, 0);
@@ -148,10 +152,13 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     // a picture on the move that the machine cannot keep up with is drawn with fewer pixels; a still one never is
     const draft = (slid > 2 || !arrived) && cost > BUDGET ? Math.max(.4, Math.sqrt(BUDGET / cost)) : 1;
     const steered = !!(pan.x || pan.z || field != null);
+    const est = s.estimate, markable = lastExposure(t);
     const data = [`<b>${look.mode}</b> ${MODE_TEXT[look.mode]}`, `GSD <b>${picture.gsd.toFixed(2)} m</b> ${TIER_TEXT[tierOf(picture.gsd)]}`,
       `NIIRS <b>${(5 - 3.32 * Math.log10(picture.gsd / .63)).toFixed(1)}</b>`, `EL <b>${Math.round(look.elevation)}°</b>`, `AZ <b>${String(Math.round(look.azimuth)).padStart(3, '0')}°</b>`,
       `SLANT <b>${Math.round(look.slantKm)} km</b>`, radar ? 'CLOUD <b>n/a</b>' : `CLOUD <b>${pct(look.cloudField)}</b> · CFLOS <b>${pct(look.cflos)}</b>`,
-      radar ? '' : `SUN <b>${Math.round(look.sun)}°</b>`, `AIM <b>${place(picture.at)}</b>`].filter(Boolean).map(x => `<span>${x}</span>`).join('');
+      radar ? '' : `SUN <b>${Math.round(look.sun)}°</b>`, `AIM <b>${place(picture.at)}</b>`,
+      // a subject under way: what the sensor is cued to is an estimate, this old and good to this
+      est ? `EST <b>${est.datum.kind === 'fix' ? 'fix' : 'report'} of ${dtgOf(est.datum.at).slice(3)}</b> · ${(est.age / 3600).toFixed(1)} h old · within <b>${Math.round(est.radiusKm)} km</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     const notice = !pir ? '' : look.commercial ? `Commercial order: browse preview only. Full resolution is delivered ${Math.round(look.latency / 3600)} h after collection.`
       : look.dark ? 'No daylight at the target: an optical sensor has nothing to image.'
       : look.dazzle ? 'Sensor dazzled: a ground laser is in the optics.' : look.jam ? 'Radar jammed: noise in the receive band.' : look.latency ? 'Exploitation backlog: this image is delivered six hours late.' : '';
@@ -166,10 +173,46 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       target: pir ? `${pir.id} · ${pir.title}` : '', seeking: s.aim.cue ? `${s.aim.phase === 'release' ? 'Leaving' : 'Cueing'} ${s.aim.cue.id}` : orbital ? 'Ground track' : 'Looking ahead',
       frame: box => view.frame(picture, t, box, {draft}), canShoot: !!pir && !busy && arrived, why, steered, exposure, collects: pir && exposure > 1.03 ? fieldText(site) : '', off: !!(pan.x || pan.z),
       level: Math.max(0, Math.min(1, Math.log(s.widest / across) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: fieldText(across),
+      cue: est ? cueGraphics(est, picture, meta) : null, canMark: !!markable && arrived && !busy, moving: !!est,
       north: radar || orbital ? 0 : -(look.azimuth + 180), metres: radar || orbital ? pixel : null,
       condition: pir ? `${pir.id} · ${pir.question}` : s.aim.cue && s.aim.phase !== 'release' ? `${s.aim.cue.id} · ${s.aim.cue.question}` : nextAccess(t)});
     cost = cost ? .6 * cost + .4 * (performance.now() - from) / (draft * draft) : performance.now() - from;
     last = now; lastT = t; dirty = false; sharp = draft === 1; drawn = {at: picture.at, key}; frames++; thinned = draft;
+  }
+
+  // The cue as console graphics, for a subject under way: where dead reckoning puts it, the ring it could be out
+  // by, the datum it is reckoned from and the circle about the datum that its top speed cannot have left, each
+  // as places in the picture. They are drawn over the glass and are no part of the image: an exposure and the
+  // desk's redraw of it have none of them. Nothing here knows where the subject is.
+  function cueGraphics(est, picture, meta) {
+    const project = projectorOf(meta), spot = p => { const l = toLocal(picture.at, p), q = project(l.x, l.z); return q.ahead ? [q.u, q.v] : null; };
+    const circle = (centre, radiusKm, n) => Array.from({length: n + 1}, (_, i) => spot(destination(centre, i * 360 / n, radiusKm))).filter(Boolean);
+    const way = est.kn < STOPPED_KN ? 'no way on' : `${String(Math.round(est.course) % 360).padStart(3, '0')}° ${Math.round(est.kn)} kt`;
+    return {at: spot(est), datum: spot(est.datum), fix: est.datum.kind === 'fix', ring: circle(est, est.radiusKm, 72), far: circle(est.datum, est.farthestKm, 96),
+      label: `EST ${way} · ±${Math.round(est.radiusKm)} km`, from: `${est.datum.kind === 'fix' ? 'FIX' : 'REPORT'} ${dtgOf(est.datum.at).slice(3)}`};
+  }
+  // The exposure whose fix can be marked on the live picture: this sensor's last on the requirement it is cued
+  // to, if that subject is under way, the exposure is in hand and the picture is still that moment's. Later than
+  // that the ships have moved on, and the fix is marked on the exploitation desk, on the exposure itself.
+  function lastExposure(t) {
+    const pir = sight?.chosen?.pir || sight?.aim?.cue;
+    if (!pir?.aim) return null;
+    const shot = game.log.shots.findLast(x => x.asset === source.id && x.pir === pir.id && !x.bumped);
+    return shot && shot.t <= t && t - shot.t <= MARK_WITHIN && shot.availableAt <= t ? shot : null;
+  }
+  function mark({u, v}) {
+    const t = clock.t, shot = lastExposure(t);
+    if (!sight || !shot) { onNotice?.('Take an exposure first: a fix is marked on an exposure, within half a minute of taking it here or at any time on the exploitation desk.', true); return; }
+    if (canRecord && !canRecord()) { onNotice?.('You are reviewing the past. Return to the latest time to mark a fix.', true); return; }
+    const g = groundPoint(metaOf(sight.view), u, v), at = toGeo(sight.at, g.x, g.z);
+    const pir = game.sim.pirs.find(p => p.id === shot.pir), centre = shot.aim ? toGeo(shot.ref || pir, shot.aim.x, shot.aim.z) : shot.ref || pir;
+    if (km(centre, at) * 1000 > shot.extent * .7) { onNotice?.(`That point is outside ${shot.id}'s frame. Mark the fix inside the exposure.`, true); return; }
+    const done = game.markFix(shot.id, at, t);
+    if (!done.ok) { onNotice?.(done.why, true); return; }
+    onNotice?.(`Fix marked on ${shot.id}: ${place(at)} at ${dtg(shot.t)}. The estimate is now reckoned from it.`);
+    onFix?.(done.fix);
+    // the cue has moved to the fix: the operator's steering was toward what is now the centre
+    pan = {x: 0, z: 0}; dirty = true; update(performance.now(), true);
   }
 
   // ---- the operator's hands
@@ -210,13 +253,15 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     // with it is that frame at the size of a screen; the exploitation desk draws any part of it again, from this
     // record, at the sensor's own sharpness.
     // a commercial vendor can pre-empt an order: one draw for each pass, however often the shutter is pressed
-    const bumped = !!look.commercial && roll(world.seed, `bump:${source.id}:${pir.key}:${look.pass?.start}`) < (source.bump_risk || 0);
+    const bumped = !!look.commercial && roll(world.seed, `bump:${source.id}:${pir.key}:${look.pass?.key ?? look.pass?.start}`) < (source.bump_risk || 0);
     const record = {id, t, asset: source.id, pir: pir.id, mode: look.mode, gsd: look.gsd, elevation: look.elevation, azimuth: look.azimuth, slantKm: look.slantKm,
       sun: look.sun, cloud: look.cloud, cflos: look.cflos, dark: !!look.dark, orbital, extent: pir.extent_m, crop: {zoom: taken.frame.zoom, x: 0, y: 0, ...shot},
       fx: {dazzle: look.dazzle || 0, jam: look.jam || 0, ccd: !!look.ccd}, availableAt: t + (look.latency || 0), commercial: !!look.commercial, bumped,
       visible: bumped ? 0 : seen};
     // where the sensor was aimed, when the operator had steered it off the target: the measuring tool needs it
     if (Math.hypot(taken.offset.x, taken.offset.z) > .01) record.aim = {x: Math.round(taken.offset.x * 100) / 100, z: Math.round(taken.offset.z * 100) / 100};
+    // a subject under way: the estimate the sensor was cued to, which is the point the record is laid out about
+    if (taken.ref) record.ref = {lat: Math.round(taken.ref.lat * 1e6) / 1e6, lon: Math.round(taken.ref.lon * 1e6) / 1e6};
     if (bumped) {
       game.addShot(record);
       onNotice?.(`${source.name}: the vendor allocated this pass to a higher-priority customer. The order was not collected.`, true);
@@ -226,6 +271,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     busy = true;
     update(performance.now(), true);
     const image = view.frame(taken.view, t, shot), copy = document.createElement('canvas');
+    record.frame = view.frameId();                        // the frame of the world it was drawn in, to draw it again in the same one
     copy.width = image.width; copy.height = image.height;
     copy.getContext('2d').drawImage(image, 0, 0);
     const stored = await saveImage(world, id, copy);
@@ -245,11 +291,11 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       if (ids.length) current = ids[(Math.max(0, ids.indexOf(current)) + ids.length + dir) % ids.length];
       pan = {x: 0, z: 0}; field = null; dirty = true; update(performance.now(), true);
     },
-    onZoom: zoom, onSteer: steer, onReset: reset, onResize: () => { dirty = true; if (ui) update(performance.now(), true); },
+    onZoom: zoom, onSteer: steer, onReset: reset, onMark: mark, onResize: () => { dirty = true; if (ui) update(performance.now(), true); },
     onShutter: () => { expose(); },
   });
   update(performance.now(), true);
-  return {update, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset, stats: () => ({frames, cost, draft: thinned}),
+  return {update, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset, mark, expose, stats: () => ({frames, cost, draft: thinned, ...view.stats()}),
     dispose() { disposed = true; ui.dispose(); view.dispose(); }};
 }
 export {periodOf};

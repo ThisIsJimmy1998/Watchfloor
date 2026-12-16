@@ -13,6 +13,8 @@ import * as THREE from 'three';
 import {M, C, ship, things, box, cyl, disc} from './target-models.js';
 import {sea, land, rect, dress, raised, shelf, blob, shallows, reef, grid, random} from './target-ground.js';
 import {draft, inset, paint, hash, P} from './target-works.js';
+import {sunLocal} from './geo.js';
+import {apronAt} from './sorties.js';
 
 const WHITE = 0xe9eae4, YELLOW = 0xd8a820;
 const tone8 = (color, sar = .85, ir = .58) => ({color, sar, ir});
@@ -36,6 +38,8 @@ export const toIsland = ([x, z], [ox, oz] = SITES.FIGHTERS) => { const a = x + o
 const fromSpit = p => toIsland(p, SITES.RADARS);            // a point given in RADARS-scene metres, in island metres
 
 const RW = 165, TW = 75, WEST = -1600, EAST = 1400;         // the runway's and the taxiway's centrelines, and the runway's two ends
+// (what sorties.js needs to know of the airfield to fly from it: a test holds its copy to these)
+export const AIRFIELD = {runway: RW, taxiway: TW, west: WEST, east: EAST, bearing: BEARING};
 const LINKS = [WEST + 30, -700, -300, 440, 900, EAST - 30], BASIN = [[925, -400], [925, -372], [822, -372], [822, -262], [1180, -262], [1180, -372], [1077, -372], [1077, -400]];
 // The head of the island in RADARS-scene metres (its sides run north-south and east-west there), and the ground on it.
 const HEAD = [[-352, 60], [-345, -190], [-290, -245], [270, -250], [340, -185], [352, 60]];
@@ -264,17 +268,39 @@ export const fieryCross = {
   },
   // ------------------------------------------------------------------ Fiery Cross Reef, apron
   // Its own: what stands on the apron. The apron's own frame is the island's, so the stands are given as they are painted.
-  FIGHTERS(g, v, ccd, rnd, {shared = false} = {}) {
+  // Where the aircraft are real and the exercise gives them a flying programme (`flying`), they fly it: an aircraft
+  // away on a sortie is off its stand and wherever sorties.js puts it at that moment, on the taxiway, on the runway
+  // or kilometres out on its patrol at its height, with its shadow on the sea below where the sun throws it.
+  FIGHTERS(g, v, ccd, rnd, {shared = false, flying = null} = {}) {
     if (!shared) layIsland(g, 'FIGHTERS');
-    const spots = [], top = raised(g, PAVED), [x0, z0] = toSite([0, 0]);
+    const spots = [], top = raised(g, PAVED), [x0, z0] = toSite([0, 0]), craft = [];
     top.position.x = x0; top.position.z = z0; top.rotation.y = TURN; top.name = 'apron';
     grid(8, 4, -150, -80, 100, 80, (x, z, i) => spots.push([x, z, i]));
     for (const [x, z, i] of spots) {
-      if (v === 'true') { things.fighter(top, x, z, Math.PI / 2 + .04 * (i % 3 - 1)); things.bowser(top, x + 22, z + 12, .3); things.trolley(top, x - 14, z + 9); things.trolley(top, x - 14, z - 9); }
+      if (v === 'true') { craft.push(things.fighter(top, x, z, Math.PI / 2 + .04 * (i % 3 - 1))); things.bowser(top, x + 22, z + 12, .3); things.trolley(top, x - 14, z + 9); things.trolley(top, x - 14, z - 9); }
       if (v === 'benign') things.fighter(top, x, z, Math.PI / 2 + .3 * (rnd() - .5), true, i === 2 || i === 5);
-      if (v === 'different') things.uav(top, x, z, Math.PI / 2);
+      if (v === 'different') craft.push(things.uav(top, x, z, Math.PI / 2));
     }
     if (v === 'different') for (const x of [-210, 0, 210]) things.van(top, x, -128, 0);
+    if (flying && craft.length === spots.length) {
+      const stands = spots.map(([x, z]) => [x, z]), parked = craft.map(m => m.rotation.y);
+      // a shadow for an aircraft in the air: its own plan, flat on the sea, seen by a camera and by nothing else
+      const dark = M(0x05090c, 0, 0, {transparent: true, opacity: .5, depthWrite: false, hide: {SAR: true, IR: true}});
+      const shadows = craft.map(m => { const s = new THREE.Mesh(m.geometry, dark); s.scale.y = .001; s.visible = false; s.renderOrder = 3; top.add(s); return s; });
+      const sun = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+      g.userData.animate = t => {
+        const light = sunLocal(flying.lat, flying.lon, flying.epoch + t * 1000);
+        sun.set(light.x, light.y, light.z).applyAxisAngle(up, -TURN);              // the sun's direction in the apron's own frame
+        apronAt(flying.sorties, t, stands).forEach((a, i) => {
+          const m = craft[i], s = shadows[i];
+          m.position.set(a.u, a.y, a.v); m.rotation.y = a.heading == null ? parked[i] : -a.heading * Math.PI / 180;
+          m.userData.flight = a.phase === 'parked' ? null : a;
+          s.visible = a.y > 3 && light.y > .06;
+          if (s.visible) { s.position.set(a.u - sun.x / sun.y * a.y, .3 - PAVED, a.v - sun.z / sun.y * a.y); s.rotation.y = m.rotation.y; }
+        });
+      };
+      g.userData.stands = stands;
+    }
     return [[0, -40, 230]];
   },
 };

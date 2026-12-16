@@ -21,10 +21,11 @@ import math
 from functools import lru_cache
 from pathlib import Path
 
-# The one switch. While it is False the watch is played exactly as before: every requirement is collected
-# at its named site, the scene stands there, and the tracks and reports ride in the exercise unused. It
-# turns True when the sensor side can cue to an estimate, move a scene along its track and take a fix.
-LIVE = False
+# The one switch. While it is False the watch is played as it was before subjects moved: every requirement
+# is collected at its named site, the scene stands there, and the tracks, reports, traffic and sorties ride
+# in the exercise unused. It is on: the sensor console cues to the estimate, a scene steams along its track,
+# and the analyst marks fixes.
+LIVE = True
 
 PERIOD = 21_600
 DURATION = 86_400
@@ -367,12 +368,17 @@ def make_reports(seed, key: str, pir_id: str, issued: int, truth: list[dict], fe
 def compile_requirement(seed, key: str, variant: str, pir_id: str, issued: int, site: dict, keep_out: list[dict]) -> dict:
     """What the exercise carries for one requirement: nothing for a fixed site; for a subject under way its
     reports, what a report is good to, the class's top speed, and (hidden) its true track."""
+    sorties = make_sorties(seed, key, variant)
     if not moving(key):
-        return {"moving": False, "motion": None, "reports": [], "track": None}
+        return {"moving": False, "motion": None, "reports": [], "track": None, "axis": None, "sorties": sorties}
     truth = make_track(seed, key, variant, issued, site, keep_out)
     feared = truth if variant == "true" else make_track(seed, key, "true", issued, site, keep_out)
+    v = MOTION[key]["variants"][variant]
+    # `axis` is the line the formation keeps its shape about while its ships turn together: the base course of
+    # a transit or a racetrack. A group with no way on has none, and lies as its scene has it.
+    axis = None if v["story"] == "drift" else round(_between(v["base"], _roll(seed, f"{key}:base")), 1)
     return {"moving": True, "motion": {"top_kn": MOTION[key]["top_kn"], "accuracy": dict(ACCURACY)},
-            "reports": make_reports(seed, key, pir_id, issued, truth, feared), "track": truth}
+            "reports": make_reports(seed, key, pir_id, issued, truth, feared), "track": truth, "axis": axis, "sorties": sorties}
 
 
 # ------------------------------------------------------------------ the analyst's estimate
@@ -461,3 +467,159 @@ def speed_answers(kn: float) -> list[str]:
         if lo - below <= kn < hi + above:
             out.append((0 if lo <= kn < hi else 1, name))
     return [name for _, name in sorted(out)]
+
+
+# ------------------------------------------------------------------ neutral shipping
+# The Luzon Strait and the waters west of Luzon are busy. Merchant ships run the lanes below in both
+# directions through the operating areas of the moving requirements, and fishing boats work the banks, so a
+# wide radar field over an estimate shows several returns and the analyst must go and look. Each vessel is a
+# route like a subject's track, compiled with the exercise and present in the world for every sensor. Nothing
+# marks one. A lane is waypoints (lat, lon); vessels are scattered `spread_km` either side of it.
+LANES = [
+    # the trunk route between the South China Sea and Japan, through the Bashi Channel
+    {"name": "bashi", "points": [(16.6, 117.9), (19.4, 119.95), (21.33, 121.42), (23.7, 124.3)], "spread_km": 14, "per_hour": 0.36},
+    # the same traffic by the Balintang Channel, south of the Batanes
+    {"name": "balintang", "points": [(16.9, 118.6), (19.25, 120.15), (19.95, 122.1), (21.4, 125.6)], "spread_km": 10, "per_hour": 0.24},
+    # the lane up the west side of Luzon, which passes east of Scarborough Shoal
+    {"name": "west-luzon", "points": [(11.2, 116.9), (13.6, 118.05), (15.3, 118.72), (17.4, 119.3)], "spread_km": 22, "per_hour": 0.36},
+    # Manila and Subic to Hong Kong, across the north of the shoal's waters
+    {"name": "manila-hong-kong", "points": [(14.3, 120.05), (15.55, 118.5), (18.2, 115.9), (21.3, 114.7)], "spread_km": 16, "per_hour": 0.24},
+]
+# What sails a lane: the ship kit's kind, the share of the traffic, knots, and (bulk carriers) the lengths built.
+MERCHANTS = [("bulk", 0.34, (11, 14.5)), ("tanker", 0.3, (11.5, 15)), ("roro", 0.2, (15, 20)), ("heavylift", 0.08, (10, 13)), ("survey", 0.08, (8, 11))]
+BULK_LENGTHS = (190, 210, 225)
+# Where the boats fish: a centre, a radius, and how many. They keep off the requirements' own sites.
+FISHING = [{"name": "bashi", "lat": 21.15, "lon": 121.6, "radius_km": 85, "boats": 8}, {"name": "scarborough", "lat": 15.3, "lon": 118.2, "radius_km": 85, "boats": 8}]
+TRAFFIC_COAST_KM = 7.0        # a vessel keeps this far off the charted coast
+TRAFFIC_SITE_KM = 14.0        # and this far from every requirement's site
+
+
+def _free(a: dict, b: dict, sites: list[dict]) -> bool:
+    steps = max(1, math.ceil(km(a, b) / 6.0))
+    for i in range(steps + 1):
+        p = position([{"t": 0, **a}, {"t": 1, **b}], i / steps)
+        if coast_km(p["lat"], p["lon"], TRAFFIC_COAST_KM) < TRAFFIC_COAST_KM or any(km(p, q) < TRAFFIC_SITE_KM for q in sites):
+            return False
+    return True
+
+
+def make_traffic(seed, sites: list[dict]) -> list[dict]:
+    """The merchant ships and fishing boats of one exercise: `{id, kind, kn, route}` and, where the model
+    needs them, `L`, `tint` and `size`. A route is waypoints `{t, lat, lon}`; a vessel is in the world only
+    between its first and last. Drawn by the seed alone, whatever requirements the exercise holds."""
+    out = []
+
+    def add(kind, kn, route, **more):
+        out.append({"id": f"T-{len(out) + 1:03d}", "kind": kind, "kn": round(kn, 1), **more,
+                    "route": [{"t": int(round(t)), "lat": round(p["lat"], 5), "lon": round(p["lon"], 5)} for t, p in route]})
+
+    for lane in LANES:
+        line = [{"lat": a, "lon": b} for a, b in lane["points"]]
+        for way in ("up", "down"):
+            pts = line if way == "up" else line[::-1]
+            length = sum(km(a, b) for a, b in zip(pts, pts[1:]))
+            t, n = -LEAD - length / (10 * KNOT_KMH) * 3600, 0
+            while t < DURATION:
+                tag = f"lane:{lane['name']}:{way}:{n}"
+                n += 1
+                t += 3600 / lane["per_hour"] * (0.35 + 1.3 * _roll(seed, f"{tag}:gap"))       # the next ship along
+                pick, kind, speeds = _roll(seed, f"{tag}:kind"), MERCHANTS[-1][0], MERCHANTS[-1][2]
+                for name, share, band in MERCHANTS:
+                    if pick < share:
+                        kind, speeds = name, band
+                        break
+                    pick -= share
+                kn = _between(speeds, _roll(seed, f"{tag}:kn"))
+                for attempt in range(4):
+                    off = (2 * _roll(seed, f"{tag}:off:{attempt}") - 1) * lane["spread_km"]
+                    # the lane's own line, moved bodily to one side: ships keep to the right of those coming the other way
+                    course = bearing(pts[0], pts[-1])
+                    moved = [destination(p, course + 90, off) for p in pts]
+                    if all(_free(a, b, sites) for a, b in zip(moved, moved[1:])):
+                        break
+                else:
+                    continue
+                at, route = t, []
+                for i, p in enumerate(moved):
+                    if i:
+                        at += km(moved[i - 1], p) / (kn * KNOT_KMH) * 3600
+                    route.append((at, p))
+                if route[-1][0] <= -LEAD or route[0][0] >= DURATION:
+                    continue
+                add(kind, kn, route, **({"L": BULK_LENGTHS[int(3 * _roll(seed, f"{tag}:L")) % 3]} if kind == "bulk" else {}))
+    for ground in FISHING:
+        centre = {"lat": ground["lat"], "lon": ground["lon"]}
+        for n in range(ground["boats"]):
+            tag = f"fishing:{ground['name']}:{n}"
+            at = None
+            for attempt in range(8):
+                p = destination(centre, 360 * _roll(seed, f"{tag}:brg:{attempt}"), ground["radius_km"] * math.sqrt(_roll(seed, f"{tag}:rng:{attempt}")))
+                if _free(p, p, sites):
+                    at = p
+                    break
+            if at is None:
+                continue
+            # a boat shoots and hauls on short legs at a few knots, and lies to between them
+            t, route, leg = -LEAD, [(-LEAD, at)], 0
+            while t < DURATION:
+                seconds = min(1800 + 5400 * _roll(seed, f"{tag}:{leg}:seconds"), DURATION - t)
+                kn = 0.0 if _roll(seed, f"{tag}:{leg}:rest") < 0.3 else 2.5 + 4 * _roll(seed, f"{tag}:{leg}:kn")
+                nxt = at
+                for attempt in range(5):
+                    q = destination(at, 360 * _roll(seed, f"{tag}:{leg}:course:{attempt}"), kn * KNOT_KMH * seconds / 3600)
+                    if km(centre, q) <= ground["radius_km"] and _free(at, q, sites):
+                        nxt = q
+                        break
+                t, at, leg = t + seconds, nxt, leg + 1
+                route.append((t, at))
+            add("fishing", 4.0, route, tint=int(15 * _roll(seed, f"{tag}:tint")), size=int(3 * _roll(seed, f"{tag}:size")))
+    return out
+
+
+# ------------------------------------------------------------------ sorties from Fiery Cross
+# Where the aircraft on the apron are real they fly: a pair of fighters, or one of the large uncrewed
+# aircraft, taxis out, takes off, flies a patrol racetrack some tens of kilometres from the reef, recovers
+# and is turned round, and only then does the next go. So the apron is never short of more than one
+# sortie's aircraft, and the count on it stays in the band the worksheet gives. Decoys do not fly.
+APRON = 8                      # aircraft stands on the apron, all filled
+SORTIES = {
+    "FIGHTERS": {
+        "true": {"ship": 2, "taxi": (360, 480), "task": (3300, 5400), "taxi_in": (300, 420), "gap": (1500, 4200),
+                 "range_km": (22, 40), "alt_m": (5500, 8000), "kn": (380, 460), "leg_km": (18, 28)},
+        "different": {"ship": 1, "taxi": (420, 600), "task": (9000, 16_200), "taxi_in": (360, 480), "gap": (2400, 6000),
+                      "range_km": (25, 45), "alt_m": (5000, 7000), "kn": (150, 190), "leg_km": (22, 34)},
+    },
+}
+
+
+def make_sorties(seed, key: str, variant: str) -> list[dict]:
+    """The flying programme of one requirement's apron for the watch, or none. Each sortie names the
+    stands it empties (`slots`), when its aircraft leave them (`taxi`), start their take-off run (`off`),
+    touch down (`on`) and are back on their stands (`in`), and its patrol: the bearing and range of the
+    racetrack's centre from the reef, the length of its legs, the height and the speed."""
+    spec = SORTIES.get(key, {}).get(variant)
+    if not spec:
+        return []
+    order = sorted(range(APRON // spec["ship"]), key=lambda i: _roll(seed, f"{key}:sortie:order:{i}"))
+    out, n = [], 0
+    t = -5400 + 7200 * _roll(seed, f"{key}:sortie:first")          # the first may already be up when the watch opens
+    while t < DURATION:
+        tag = f"{key}:{variant}:sortie:{n}"
+        taxi = 60 * round(_between(spec["taxi"], _roll(seed, f"{tag}:taxi")) / 60)
+        task = 60 * round(_between(spec["task"], _roll(seed, f"{tag}:task")) / 60)
+        back = 60 * round(_between(spec["taxi_in"], _roll(seed, f"{tag}:in")) / 60)
+        unit = order[n % len(order)]
+        start = 60 * round(t / 60)
+        out.append({"n": n, "slots": [unit * spec["ship"] + k for k in range(spec["ship"])], "taxi": int(start), "off": int(start + taxi),
+                    "on": int(start + taxi + task), "in": int(start + taxi + task + back),
+                    "bearing": round(360 * _roll(seed, f"{tag}:bearing"), 1), "range_km": round(_between(spec["range_km"], _roll(seed, f"{tag}:range")), 1),
+                    "leg_km": round(_between(spec["leg_km"], _roll(seed, f"{tag}:leg")), 1), "alt_m": int(50 * round(_between(spec["alt_m"], _roll(seed, f"{tag}:alt")) / 50)),
+                    "kn": int(round(_between(spec["kn"], _roll(seed, f"{tag}:kn"))))})
+        t = out[-1]["in"] + _between(spec["gap"], _roll(seed, f"{tag}:gap"))
+        n += 1
+    return out
+
+
+def away(sorties: list[dict], t: float) -> int:
+    """How many aircraft are off their stands at time t."""
+    return sum(len(s["slots"]) for s in sorties if s["taxi"] <= t < s["in"])

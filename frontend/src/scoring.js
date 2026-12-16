@@ -8,7 +8,7 @@ import {supportOf, levelRank, isRadar, isAircraft, findCollector} from './sensor
 import {gradeFinding} from './target-data.js';
 import {applicableLimits} from './reporting.js';
 import {aircraftAt, pirAt, pirsAt, shotsAt, reportsAt, delivered} from './game.js';
-import {motionKey} from './tracks.js';
+import {motionKey, locatedShots} from './tracks.js';
 
 export const FRAMEWORK = [
   {key: 'accuracy', group: 'Analytic tradecraft', name: 'Accuracy of judgments', weight: 15, standard: 'ICD 203, standard 9',
@@ -126,7 +126,11 @@ export function assess(world, game, t) {
   const mean = pick => counted.reduce((s, r) => s + r.weight * pick(r), 0) / total;
   const all = shotsAt(game, t);
   const rated = all.map(s => { const pir = sim.pirs.find(p => p.id === s.pir); return pir ? supportOf(pir, s) : {level: 'none'}; });
-  const matching = all.length ? rated.reduce((s, r) => s + (levelRank(r.level) >= levelRank('identify') ? 1 : r.level === 'detect' ? .5 : 0), 0) / all.length : 0;
+  // A radar exposure on which a subject under way was truly fixed did the work it was sent for, whatever it
+  // could identify: finding the group is what a wide-area radar is matched to.
+  const located = locatedShots(world, game.log.fixes, sim.pirs, t), found = all.map(s => isRadar(s.mode) && located.has(s.id));
+  const matched = (r, i) => levelRank(r.level) >= levelRank('identify') || found[i];
+  const matching = all.length ? rated.reduce((s, r, i) => s + (matched(r, i) ? 1 : r.level === 'detect' ? .5 : 0), 0) / all.length : 0;
   const share = p => { const set = counted.filter(r => r.pir.priority === p); return set.length ? set.reduce((s, r) => s + r.satisfied, 0) / set.length : null; };
   const p1 = share(1), p2 = share(2), inversion = p1 != null && p2 != null && p2 > p1 + .01;
   const corroborated = counted.filter(r => r.latest && r.latest.action !== 'WITHHOLD');
@@ -140,7 +144,8 @@ export function assess(world, game, t) {
     distinction: [mean(r => r.review.distinction), 'Limitations stated against limitations that applied'],
     timeliness: [mean(r => r.timeliness), `${counted.filter(r => r.timeliness).length} of ${counted.length} answered before the LTIOV`],
     satisfaction: [mean(r => r.satisfied), `${counted.filter(r => r.satisfied === 1).length} of ${counted.length} requirements held imagery sharp enough to answer`],
-    matching: [matching, all.length ? `${rated.filter(r => levelRank(r.level) >= levelRank('identify')).length} of ${all.length} exposures identified the activity` : 'No imagery taken'],
+    matching: [matching, all.length ? `${rated.filter(r => levelRank(r.level) >= levelRank('identify')).length} of ${all.length} exposures identified the activity` +
+      (found.some(Boolean) ? `; ${found.filter((f, i) => f && levelRank(rated[i].level) < levelRank('identify')).length} radar exposures fixed a subject under way` : '') : 'No imagery taken'],
     strategy: [counted.length ? .5 * (inversion ? 0 : 1) + .5 * multi : 0, (inversion ? 'A priority two requirement was served better than priority one. ' : 'Priority one served first. ') +
       `${Math.round(multi * 100)}% of answers had a second source`],
     preservation: [all.length || lost || damaged ? Math.max(0, 1 - (lost + .5 * damaged) / aircraft.length) : 0, `${lost} lost, ${damaged} mission-killed of ${aircraft.length} aircraft`],

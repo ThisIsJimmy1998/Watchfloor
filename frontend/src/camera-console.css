@@ -284,3 +284,15 @@
 @container finder (max-height:360px) {
   .wf-camera .cam-requirement[data-mismatch=false] {display:none}
 }
+
+/* The cue for a subject under way: console graphics over the picture, never part of an exposure. */
+.wf-camera .cam-cue {position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:hidden; z-index:1}
+.wf-camera .cam-cue[hidden] {display:none}
+.wf-camera .cam-cue :is(polyline,line,path,circle) {fill:none; stroke:#ffd98a; stroke-width:1.4; vector-effect:non-scaling-stroke}
+.wf-camera .cam-cue .ring {stroke-dasharray:7 5}
+.wf-camera .cam-cue .far {stroke:#ffd98a99; stroke-dasharray:2 7}
+.wf-camera .cam-cue .run {stroke:#ffd98acc; stroke-dasharray:10 4 2 4}
+.wf-camera .cam-cue text {fill:#ffe9b8; font:600 11px/1 ui-monospace,monospace; letter-spacing:.4px; paint-order:stroke; stroke:#04111a; stroke-width:3px; stroke-linejoin:round}
+.wf-camera canvas.is-marking {cursor:crosshair}
+.wf-camera .cam-tools [data-action=fix][aria-pressed=true] {background:#ffe27a; color:#17130a}
+.wf-camera .cam-tools [data-action=fix][hidden] {display:none}
