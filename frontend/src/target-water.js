@@ -1029,7 +1029,7 @@ const wakeFragment = /* glsl */`
     float edge = (1. - smoothstep(0., scarHalf * .5 + pixel, abs(abs(q.y) - scarHalf))) * smoothstep(0., L * .1, astern) * fade * smoothstep(.8, 3., U);
     diffuseColor.rgb = vec3(pow(.5, 1.6));
     // (a face tilted toward the radar is bright and the face behind it dark: one bright crest to a wavelength)
-    wfAdd = vec3(pow(clamp(.03 * edge + 1.2 * max(slopeHere.x + slopeHere.y, 0.), 0., 1.), 1.6));
+    wfAdd = vec3(pow(clamp(.03 * edge + .7 * max(slopeHere.x + slopeHere.y, 0.), 0., 1.), 1.6));
     wfKeep = 1. - .75 * scar - .3 * (1. - scar) * clamp(-6. * (slopeHere.x + slopeHere.y), 0., 1.);
     foamHere *= .9 * exp(-max(astern, 0.) / (life * .35));
   } else {
