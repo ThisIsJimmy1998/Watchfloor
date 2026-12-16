@@ -89,7 +89,8 @@ test('the place costs nothing in a picture that cannot see it, and stands in eve
     // (Sanya and the sites are nowhere near; the reefs stand only about their own requirements)
     const near = v => countriesInView(world, v).filter(p => !(p.reef && km(p, pir) < 40));
     assert.deepEqual(near(view), [], pir.id);
-    assert.deepEqual(near({...view, orbital: false, extent: 6000, free: {lat: pir.lat, lon: pir.lon, alt: 7600}}), [], pir.id + ' from a turret over it');
+    // (from a turret the Batanes may stand on the horizon, but never within 30 km of the requirement)
+    assert.deepEqual(near({...view, orbital: false, extent: 6000, free: {lat: pir.lat, lon: pir.lon, alt: 7600}}).filter(p => !(p.island && km(p, pir) > 30)), [], pir.id + ' from a turret over it');
   }
   // the pictures at Yulin have it, whichever way they are taken
   for (const key of ['SORTIE', 'SUBS']) {
@@ -199,4 +200,20 @@ test('the reefs beyond their scenes: Fiery Cross Reef\'s long reef and anchorage
   // and only in pictures that can see them
   assert.deepEqual(countriesInView(world, {at: {lat: 18.2, lon: 109.6}, orbital: true, mode: 'EO', extent: 40000}).filter(p => p.reef), []);
   assert.deepEqual(countriesInView(world, {at: {lat: 9.56, lon: 112.89}, orbital: true, mode: 'EO', extent: 1400}).map(p => p.key), ['REEF_FIERY']);
+});
+
+test('the Batanes: Batan with Basco, its strip and Iraya; Itbayat on its cliffs; Mavulis; each on its own island and standing where it can be seen', async () => {
+  const {islandPlaces, countriesInView} = await import('../src/country-places.js');
+  const {buildIslandScene} = await import('../src/scenes-batanes.js');
+  for (const place of islandPlaces()) {
+    const scn = buildIslandScene(place, world), box = new THREE.Box3().setFromObject(scn.group);
+    assert.deepEqual(scn.evidence, []);
+    if (place.island === 'BATAN') assert.ok(box.max.y > 950 && box.max.y < 1100, `Iraya stands about 1,009 m: ${box.max.y.toFixed(0)}`);
+    if (place.island === 'ITBAYAT') assert.ok(scn.group.userData.ground.lands.some(l => l.edge === 'wall' && l.top >= 40), 'cliffs');
+    scn.dispose();
+  }
+  // Batan is up in a free look from the channel; nothing of the islands in a picture of the channel's sites
+  const chan = {lat: 21.30, lon: 121.55};
+  assert.ok(countriesInView(world, {at: chan, free: {...chan, alt: 7500}, orbital: false, extent: 9000}).some(p => p.key === 'ISLE_BATAN'));
+  assert.deepEqual(countriesInView(world, {at: chan, orbital: true, mode: 'EO', extent: 40000}).filter(p => p.island), []);
 });

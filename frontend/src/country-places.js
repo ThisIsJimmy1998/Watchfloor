@@ -95,7 +95,14 @@ const REEFS = [{reef: 'FIERY', name: 'Fiery Cross Reef', lat: 9.548, lon: 112.88
   {reef: 'SCARBOROUGH', name: 'Scarborough Shoal', lat: 15.108, lon: 117.826, box: [-13600, -15600, 1600, 1000]}];
 const reefList = REEFS.map(r => ({id: 'REEF-' + r.reef, key: 'REEF_' + r.reef, ...r, extent_m: Math.max(r.box[2] - r.box[0], r.box[3] - r.box[1]), variant: 'true', issued: 0, deceivable: false}));
 export const reefPlaces = () => reefList;
-const placesOf = world => [...countryPlaces(world), ...threatPlaces(world), ...reefPlaces()];
+// ---- The Batanes (scenes-batanes.js): Batan about Basco, Itbayat about its middle, Mavulis. Batan is stood up from as far
+// off as the sensor view stands any scene round an aircraft (110 km), so that Iraya is on a crew's skyline from the channel.
+const ISLES = [{island: 'BATAN', name: 'Batan', lat: 20.448, lon: 121.969, box: [-6000, -4800, 7200, 11600], reach: 110000},
+  {island: 'ITBAYAT', name: 'Itbayat', lat: 20.765, lon: 121.834, box: [-5500, -8500, 5500, 8500]},
+  {island: 'MAVULIS', name: 'Mavulis', lat: 21.1145, lon: 121.9515, box: [-1000, -1000, 1000, 1000]}];
+const isleList = ISLES.map(r => ({id: 'ISLE-' + r.island, key: 'ISLE_' + r.island, ...r, extent_m: Math.max(r.box[2] - r.box[0], r.box[3] - r.box[1]), variant: 'true', issued: 0, deceivable: false}));
+export const islandPlaces = () => isleList;
+const placesOf = world => [...countryPlaces(world), ...threatPlaces(world), ...reefPlaces(), ...islandPlaces()];
 
 // How far a point of the Earth is from a place's ground, in metres (0 on it).
 function offGround(place, point) {
@@ -107,7 +114,7 @@ function offGround(place, point) {
 export function countriesInView(world, view) {
   if (!view?.at) return [];
   const plan = view.orbital || isRadar(view.mode);
-  return placesOf(world).filter(p => view.free ? offGround(p, view.free) <= 60000 || offGround(p, view.at) <= 12000
+  return placesOf(world).filter(p => view.free ? offGround(p, view.free) <= (p.reach || 60000) || offGround(p, view.at) <= 12000
     : offGround(p, view.at) <= (view.extent || 0) * (plan ? .75 : 2.4) + 500 && km(p, view.at) < 400);
 }
 // A view's scenes with the country and the sites it can see added. `stateOf(site, t)` is what the watch says a site is

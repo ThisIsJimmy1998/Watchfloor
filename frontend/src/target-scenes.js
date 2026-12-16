@@ -9,6 +9,7 @@ import {seas} from './scenes-sea.js';
 import {buildCountryScene} from './scenes-hainan.js';
 import {buildSiteScene} from './scenes-sites.js';
 import {buildReefScene} from './scenes-reefs.js';
+import {buildIslandScene} from './scenes-batanes.js';
 import {tracksLive, isMoving} from './tracks.js';
 
 const SCENES = {...yulin, ...fieryCross, ...seas};
@@ -33,6 +34,7 @@ export function buildTargetScene(pir, ccd = false, {shared = false, world = null
   if (pir.country) return buildCountryScene(pir, world);
   if (pir.threat) return buildSiteScene(pir, world);
   if (pir.reef) return buildReefScene(pir);
+  if (pir.island) return buildIslandScene(pir, world);
   const group = new THREE.Group(), rnd = random(pir.key + '/' + pir.variant);
   group.name = pir.key;
   const live = world && tracksLive(world);
