@@ -13,14 +13,14 @@ import {km, lookAngles, bearing} from '../src/geo.js';
 import {positionAt} from '../src/timeline.js';
 import {cloudFraction} from '../src/weather-field.js';
 import {playWatch} from '../../scripts/autoplay.mjs';
-import {world as live, still as world, memoryStorage, shotFrom} from './helpers.js';
+import {world as live, still as world, whole, memoryStorage, shotFrom} from './helpers.js';
 
 const reference = JSON.parse(readFileSync(new URL('./fixtures/tracks-reference.json', import.meta.url), 'utf8'));
 const start = w => { forgetGames(); return openGame(w, memoryStorage()); };
 const close = (a, b, tolerance, label) => assert.ok(Math.abs(a - b) <= tolerance, `${label}: ${a} against ${b}`);
 const turn = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
 const mover = live.pirs.find(p => p.key === 'COMBATANTS');
-const fixedPir = live.pirs.find(p => !p.moving);
+const fixedPir = live.pirs.find(p => !p.moving && !p.parts);
 const reaper = live.assets.find(a => a.id === 'MQ9-1'), triton = live.assets.find(a => a.id === 'MQ4C-1');
 // an exposure of a requirement at time t, as the console would record it, without a look to copy from
 const expose = (game, pir, t, more = {}) => shotFrom(game, live.satellites[0], pir, {mode: 'EO', gsd: .3, elevation: 60, azimuth: 0, slantKm: 600, sun: 40}, t, more);
@@ -83,7 +83,8 @@ test('with the switch off the watch is played at the named sites and nothing mov
 
 test('a moving requirement is addressed through the estimate; a fixed one is itself', () => {
   const sim = start(live).sim;
-  assert.deepEqual(sim.pirs.filter(p => p.aim).map(p => p.key), ['COMBATANTS', 'SAG']);
+  // (a requirement in two parts is addressed at its site, and its moving part, a target of its own, through an estimate)
+  assert.deepEqual(sim.pirs.filter(p => p.aim).map(p => p.of ? p.key + '/' + p.part : p.key), ['COMBATANTS', 'SORTIE/sea', 'SAG']);
   const pir = sim.pirs.find(p => p.id === mover.id), first = pir.reports[0];
   assert.ok(first.t < 0 && first.received === 0, 'the first report describes a time before the watch');
   const e = pir.aim(7200);
@@ -381,8 +382,10 @@ test('the scripted analyst locates, fixes and reports the subjects under way, an
   // (an aircraft's crew holds the transit and keeps the estimate on it, so the analyst needs no string of fixes to follow it)
   assert.ok(hunt.found >= 1 && a.game.log.fixes.length >= 2 && a.game.sim.holds.some(h => h.pir === hunt.pir && h.subject), 'it found the transit and fixed it, and a crew held it');
   // every fix it marked is on the subject, and it never exposed on empty sea
-  for (const f of a.game.log.fixes) assert.ok(km(f, T.truthAt(live, live.pirs.find(p => p.id === f.pir), f.at)) < .01);
-  for (const s of a.game.log.shots.filter(s => live.pirs.find(p => p.id === s.pir).moving)) assert.ok(a.game.log.fixes.some(f => f.shot === s.id) || supportOf(live.pirs.find(p => p.id === s.pir), s).level === 'none');
+  // (the targets are the watch's: a requirement in two parts has a moving part that is one of them)
+  const target = id => a.game.sim.pirs.find(p => p.id === id);
+  for (const f of a.game.log.fixes) assert.ok(km(f, T.truthAt(live, target(f.pir), f.at)) < .01);
+  for (const s of a.game.log.shots.filter(s => target(s.pir).moving)) assert.ok(a.game.log.fixes.some(f => f.shot === s.id) || supportOf(target(s.pir), s).level === 'none');
   assert.equal(row.state.state, 'STRONG'); assert.equal(row.timeliness, 1); assert.ok(row.review.accuracy > .99);
   // its worksheets answered course and speed, and were given full credit
   const cited = a.game.log.shots.filter(s => row.latest.cites.includes(s.id));
@@ -392,6 +395,8 @@ test('the scripted analyst locates, fixes and reports the subjects under way, an
   // with the switch off it plays the watch it played before the tracks were added
   assert.equal(playWatch(world).result.score, 89);
   assert.deepEqual(playWatch(world).hunt, []);
+  // and with only the requirements in two parts switched off, the watch it played before they were
+  assert.equal(playWatch(whole).result.score, 89);
 });
 
 test('a narrow sensor sent late to a stale report finds nothing; the right sensor finds it', () => {

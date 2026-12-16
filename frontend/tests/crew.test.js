@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {simulate, openGame, forgetGames, aircraftAt, crewAt, searchAt, holdAt, taskingOptions} from '../src/game.js';
-import {sweeps, searchSensor, searchPattern, patternPoint, frameAt, candidates, candidateAt, companyWords} from '../src/crew.js';
+import {sweeps, searchSensor, searchPattern, patternPoint, frameAt, candidates, candidateAt, companyWords, sweepWidthKm, examineSeconds, lookSeconds} from '../src/crew.js';
 import * as T from '../src/tracks.js';
 import {isAircraft} from '../src/sensors.js';
 import {positionAt} from '../src/timeline.js';
@@ -38,7 +38,9 @@ function lane(w, gap, off, {kn = [12, 12.5], course = 40} = {}) {
 test('the crew searches with the widest sweep it has in the conditions: a radar through anything, a camera through what cloud there is', () => {
   const at = {lat: 20.5, lon: 121.0, alt: 7.6}, reaper = asset('MQ9-1'), sentinel = asset('RQ170-1');
   const all = sweeps(world, reaper, at, 'close', at, 30000), lynx = all.find(s => s.mode === 'SAR'), eo = all.find(s => s.mode === 'EO'), ir = all.find(s => s.mode === 'IR');
-  assert.equal(lynx.widthKm, 2 * T.SEARCH.tacticalRadar.steer, 'a radar sweeps twice what its operator could steer it from its cue');
+  // the Lynx sweeps its strip map's band on either side: from 60 degrees of depression out to 30 km of slant range
+  assert.ok(Math.abs(lynx.widthKm - 2 * (Math.sqrt(30 ** 2 - 7.6 ** 2) - 7.6 / Math.tan(Math.PI / 3))) < 1e-9 && Math.round(lynx.widthKm) === 49, `the Lynx from cruise: ${lynx.widthKm}`);
+  assert.ok(lynx.widthKm <= 2 * T.SEARCH.tacticalRadar.steer, 'and no more than twice what its operator could steer it from its cue');
   assert.equal(searchSensor(world, reaper, at, 'close', at, 30000).mode, 'SAR');
   for (const t of [3600, 20000, 30000, 50000, 70000]) for (const place of [{lat: 20.5, lon: 121}, {lat: 15, lon: 118.5}, {lat: 18.2, lon: 109.6}]) {
     const from = {...place, alt: 15.2}, s = sweeps(world, sentinel, from, 'close', from, t), cam = s.find(x => x.mode === 'EO'), heat = s.find(x => x.mode === 'IR'), full = 2 * T.SEARCH.turret.steer;
@@ -56,7 +58,42 @@ test('the crew searches with the widest sweep it has in the conditions: a radar 
   assert.equal(searchSensor(world, asset('MQ4C-1'), off, 'standoff', point, 3600).widthKm, 300);
   // and the tasking page says what the crew would search with
   const sim = simulate(world, {}), option = taskingOptions(world, sim, reaper, sim.pirs.find(p => p.id === mover.id), 600)[0];
-  assert.deepEqual([option.search.crew.mode, option.search.crew.sweepKm, option.search.crew.radar, option.search.crew.words], ['SAR', 60, true, 'the Lynx radar']);
+  assert.deepEqual([option.search.crew.mode, Math.round(option.search.crew.sweepKm), option.search.crew.radar, option.search.crew.words], ['SAR', 49, true, 'the Lynx radar']);
+});
+
+test('a radar sweeping about the aircraft sweeps what it can see from the height the aircraft has', () => {
+  const lynx = T.SEARCH.tacticalRadar, reaper = asset('MQ9-1'), at = h => ({lat: 20.5, lon: 121.0, alt: h});
+  const widths = [0.3, 1, 2, 2.6, 4, 7.6].map(h => sweepWidthKm(lynx, true, h));
+  // low down the 5 degree floor of its field of regard brings the far edge in; higher, the 30 km slant range and the 60 degree near edge
+  assert.ok(Math.abs(widths[1] - 2 * (1 / Math.tan(5 * Math.PI / 180) - 1 / Math.tan(60 * Math.PI / 180))) < 1e-9, `from 1 km: ${widths[1]}`);
+  assert.ok(widths[0] < widths[1] && widths[1] < widths[2] && widths[2] < widths[3] && widths[3] > widths[5] && widths[5] > 45, widths.join(', '));
+  assert.ok(widths.every(w => w <= 2 * lynx.steer));
+  // in the simulation: a Reaper a few minutes into its climb sweeps a narrower band than at cruise
+  const low = sweeps(world, reaper, at(1.0), 'close', at(1.0), 30000).find(s => s.mode === 'SAR'), high = sweeps(world, reaper, at(7.6), 'close', at(7.6), 30000).find(s => s.mode === 'SAR');
+  assert.ok(low.widthKm < high.widthKm / 2 && low.widthKm > 0);
+  // every radar is held to its horizon: the Triton's 300 km sweep needs 1.3 km of height
+  const triton = T.SEARCH.maritimeRadar;
+  assert.equal(sweepWidthKm(triton, true, 15.2), 300);
+  assert.ok(Math.abs(sweepWidthKm(triton, true, 0.5) - 2 * 4.12 * Math.sqrt(500)) < 1e-9);
+  // a camera's sweep does not go by height
+  assert.equal(sweepWidthKm(T.SEARCH.turret, false, 0.5), 2 * T.SEARCH.turret.steer);
+});
+
+test('nothing in a search waits a set time: each part takes what it takes to fly or to measure', () => {
+  const reaper = asset('MQ9-1'), triton = asset('MQ4C-1'), sentinel = asset('RQ170-1');
+  // the look about the datum: one orbit of the station at the aircraft's speed; a stand-off radar's first scan
+  assert.ok(Math.abs(lookSeconds(world, reaper, 'close', 9) - 2 * Math.PI * 9 / reaper.speed_kmh * 3600) < 1e-9);
+  assert.equal(lookSeconds(world, triton, 'standoff', 18), 0);
+  // a turret's examination: a pass abeam, half an orbit round the candidate
+  assert.ok(Math.abs(examineSeconds(world, reaper, 'turret', 9, 0) - Math.PI * 9 / reaper.speed_kmh * 3600) < 1e-9);
+  assert.ok(examineSeconds(world, sentinel, 'turret', 15, 0) < examineSeconds(world, reaper, 'turret', 9, 0), 'a faster aircraft flies its pass sooner');
+  // a radar alone: the time its track takes to give course and speed to its company rule; a maritime radar's grows with range
+  const imaging = examineSeconds(world, reaper, 'tacticalRadar', 9, 20);
+  assert.ok(imaging > 20 && imaging < 60, `an imaging radar: ${imaging} s`);
+  const near = examineSeconds(world, triton, 'maritimeRadar', 18, 50), far = examineSeconds(world, triton, 'maritimeRadar', 18, 150);
+  assert.ok(near > 120 && near < 200 && far > 280 && far < 360, `the maritime radar: ${near} s at 50 km, ${far} s at 150 km`);
+  for (const k of ['settle']) assert.equal(crew[k], undefined, `no ${k} in the figures`);
+  assert.equal(typeof crew.examine.camera, 'undefined');
 });
 
 test('the pattern: a track-line search astern first where a course is reported, an expanding square where none is', () => {
@@ -106,13 +143,15 @@ test('a Reaper sent to an empty datum searches astern, finds the subject, holds 
   assert.deepEqual(kinds(sim, 'MQ9-1').slice(0, 3), ['crew_search', 'crew_examine', 'contact']);
   const on = sim.events.find(e => e.kind === 'on_station' && e.asset === 'MQ9-1'), began = sim.events.find(e => e.kind === 'crew_search'), call = sim.events.find(e => e.kind === 'contact');
   assert.match(on.detail, /Searching at datum\.$/);
-  assert.equal(began.t, on.t + crew.settle, 'it looks about the datum first');
+  // it looks about the datum first: one orbit of its station, flown at its speed (counted by the minute)
+  const orbit = lookSeconds(world, reaper, 'close', reaper.profiles.close.orbit_km);
+  assert.ok(began.t - on.t >= orbit && began.t - on.t <= orbit + 120, `the pattern began ${(began.t - on.t) / 60} minutes after arriving; an orbit is ${orbit / 60}`);
   assert.match(began.title, /^MQ-9A 01 · PIR-\d · negative contact at datum$/);
-  assert.match(began.detail, /^Commencing track-line search, \d{3}°\.\nTrack line on the reported course, astern of the datum first; the Lynx radar, sweep width 60 km\./);
+  assert.match(began.detail, /^Commencing track-line search, \d{3}°\.\nTrack line on the reported course, astern of the datum first; the Lynx radar, sweep width 49 km\./);
   assert.ok(km(pir.aim(on.t, on.t), T.trackState(mover.track, on.t)) > 35, 'the subject was far from the estimate: out of the first sweep');
   // the search: one pattern, flown leg by leg, the aircraft where the pattern says
   const [search] = sim.searches;
-  assert.deepEqual([search.asset, search.pir, search.kind, search.sensor, search.spacingKm, search.end], ['MQ9-1', mover.id, 'track line', 'tacticalRadar', 60, 'contact']);
+  assert.deepEqual([search.asset, search.pir, search.kind, search.sensor, Math.round(search.spacingKm), search.end], ['MQ9-1', mover.id, 'track line', 'tacticalRadar', 49, 'contact']);
   assert.ok(searchAt(sim, 'MQ9-1', began.t + 120).active && searchAt(sim, 'MQ9-1', began.t + 120).done === 0);
   assert.match(crewAt(sim, 'MQ9-1', began.t + 120).words, /^PIR-\d · track line · Lynx radar · leg 1 · \d+ km from datum$/);
   // (half a spacing abeam of the datum first, then astern along the reported track)
@@ -177,7 +216,9 @@ test('a radar finds what a turret must be led to: the Triton holds the same subj
   const w = misled(70);
   const triton = simulate(w, {orders: [order('MQ4C-1', 'standoff')]}), on = triton.events.find(e => e.kind === 'on_station').t, call = triton.events.find(e => e.kind === 'contact');
   assert.deepEqual(kinds(triton, 'MQ4C-1'), ['crew_examine', 'contact'], 'no pattern: the subject is inside its first sweep');
-  assert.equal(call.t - on, 60 + crew.examine.radar);
+  // seen on the first scan, then tracked for as long as its range makes the track take to give course and speed
+  const range = km(aircraftAt(triton, 'MQ4C-1', call.t), T.trackState(mover.track, call.t));
+  assert.equal(call.t - on, 60 + 60 * Math.ceil(examineSeconds(world, asset('MQ4C-1'), 'maritimeRadar', 18, range) / 60), `held ${(call.t - on) / 60} minutes after arriving, ${Math.round(range)} km off`);
   assert.match(call.detail, /Detected with the maritime radar, examined by radar alone\./);
   assert.deepEqual([triton.holds[0].subject, triton.holds[0].by, triton.searches.length], [true, 'maritimeRadar', 0]);
   // the aircraft stays on its stand-off station: the radar does the searching

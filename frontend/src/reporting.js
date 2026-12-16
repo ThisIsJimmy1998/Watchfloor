@@ -83,11 +83,20 @@ export function reportType(version) {
   return version <= 1 ? ['IPIR', 'INITIAL PHASE INTERPRETATION REPORT (FIRST PHASE)'] : ['SUPIR', 'SUPPLEMENTAL INTERPRETATION REPORT'];
 }
 
+// Of a requirement asked in two parts, the part an exposure was aimed at, in the requirement's own words; '' for
+// an exposure of any other requirement.
+export function partOfShot(world, shot) {
+  if (world.meta.moving_targets) for (const p of world.pirs) if (p.parts) {
+    if (shot.pir === p.id) return p.parts.fixed.name;
+    if (shot.pir === p.parts.moving.target) return p.parts.moving.name;
+  }
+  return '';
+}
 // One source the way ICD 206 asks for it: what it is, when it was collected, how good it is.
 export function sourceLine(world, shot, t) {
-  const asset = findCollector(world, shot.asset);
+  const asset = findCollector(world, shot.asset), part = partOfShot(world, shot);
   const age = Math.max(0, t - shot.t), hours = Math.floor(age / 3600);
-  return `${shot.id} // ${asset?.name || shot.asset} (${(asset?.roster?.type || asset?.type || '').split(' (')[0]}) // ${MODE_TEXT[shot.mode].toLowerCase()} // ` +
+  return `${shot.id} // ${part ? 'of ' + part + ' // ' : ''}${asset?.name || shot.asset} (${(asset?.roster?.type || asset?.type || '').split(' (')[0]}) // ${MODE_TEXT[shot.mode].toLowerCase()} // ` +
     `collected ${dtg(shot.t)}${hours ? ', ' + hours + ' h old' : ''} // GSD ${shot.gsd.toFixed(2)} m (${TIER_TEXT[tierOf(shot.gsd)]}), ` +
     `elevation ${Math.round(shot.elevation)}°${isRadar(shot.mode) ? '' : ', cloud ' + Math.round(shot.cloud * 100) + '%'}`;
 }

@@ -151,7 +151,7 @@ test('the country round a place is of the place: a rice plain in Pampanga, fores
   assert.ok(countryAt(14.99, 120.49) > .85, 'Basa stands in worked fields');
   assert.ok(countryAt(13.55, 144.9) < .2, 'the north of Guam is forest and scrub');
   assert.ok(countryAt(9.74, 118.75) < .35, 'Palawan is forest behind its towns');
-  assert.ok(Math.abs(countryAt(20, 110) - .55) < 1e-9, 'elsewhere a mixture');
+  assert.ok(Math.abs(countryAt(27, 140) - .5) < 1e-9, 'elsewhere a mixture');
   assert.equal(countryAt(14.99, 120.49), countryAt(14.99, 120.49));
-  for (let lon = 119; lon < 123; lon += .1) { const v = countryAt(15.2, lon); assert.ok(v >= .1 && v <= .94); }
+  for (let lon = 119; lon < 123; lon += .1) { const v = countryAt(15.2, lon); assert.ok(v >= .1 && v <= .95); }
 });

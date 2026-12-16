@@ -21,6 +21,7 @@ import {toLocal} from './world-frame.js';
 import {LIMITS, REACH, horizonDip, groundRange, drop} from './sensor-horizon.js';
 import {flightAt, blueNear, FLIGHT} from './blue-flight.js';
 import {basePlaces, airframeOf} from './blue-bases.js';
+import {withCountries} from './country-places.js';
 
 const RAD = Math.PI / 180, unit = v => Math.max(0, Math.min(1, v));
 export const FIELD_VIEW = {level: -1.2, lens: FREE.ahead, anchor: 800, anchorPerMetre: 30, seenWithin: 60, nearAim: 12};
@@ -34,9 +35,11 @@ export function basesInView(world, view) {
     return view.free ? km(p, view.free) <= FIELD_VIEW.seenWithin || d <= FIELD_VIEW.nearAim * 1000 : d <= view.extent * (plan ? .75 : 2.4) + p.extent_m / 2;
   });
 }
-// Add to a sight's view the bases it can see and the Blue aircraft drawn at them.
+// Add to a sight's view the bases it can see and the Blue aircraft drawn at them, and the country round the sites
+// that it can see (country-places.js).
 export function withBases(world, sim, t, sight) {
   if (!sight?.ok || !sight.view) return sight;
+  sight.view = withCountries(world, sight.view);
   const near = basesInView(world, sight.view);
   if (!near.length) return sight;
   sight.view = {...sight.view, scenes: [...sight.view.scenes, ...near.map(pir => ({pir, ccd: false}))], blue: blueNear(world, sim, t, new Set(near.map(p => p.base)))};
@@ -65,7 +68,9 @@ function fieldSight(world, sim, source, t, flight, targets, {gaze, size, mode: w
   const reach = groundRange(agl, pitch), out = Math.max(40, Math.min(cap, REACH, reach)), at = destination(eye, yaw, out / 1000);
   // (the renderer lowers a scene by the Earth's fall at the scene's own middle and the camera by the fall where the
   // camera is; near the ground the difference is metres, so the camera's height is given as its height above the field)
-  const home = source.home, a = toLocal(at, eye), o = toLocal(at, home), level = unit((5000 - flight.agl) / 3000);
+  // (and since an aircraft may now meet the rules' route, or leave it, below 5 km, the field's frame is let go over the minute
+  // before the join and taken up over the minute after the leaving: `blend`, from blue-flight.js)
+  const home = source.home, a = toLocal(at, eye), o = toLocal(at, home), level = unit((5000 - flight.agl) / 3000) * (flight.blend ?? 1);
   const alt = high + level * (drop(Math.hypot(a.x, a.z)) - drop(Math.hypot(o.x, o.z)));
   // (`agl`: the camera's height above the ground beneath it, for a renderer that must not clip the pavement it stands on)
   const free = {lat: eye.lat, lon: eye.lon, alt, agl, yaw, pitch, fov, ifov: lens.ifov};

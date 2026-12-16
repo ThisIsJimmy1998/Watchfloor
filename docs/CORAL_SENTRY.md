@@ -357,8 +357,9 @@ targets; a radar report is "probable" at best and lists radar as a limitation.
 The exposure records the mode, the desk draws it again in that mode, and an
 exposure cannot be recorded in a mode the collector does not carry. The
 search against a subject under way is the mode's: a Reaper's camera searches
-15 km from its cue and its radar 37.5 km (a 30 km field, steered 30 km: a
-Lynx strip laid where the operator asks, inside 80 km); the Triton's ship
+15 km from its cue and its radar 31 km (a 25 km field, steered 25 km: the
+band a Lynx strip map images from a Reaper's height, laid where the operator
+asks, inside 80 km); the Triton's ship
 radar searches 200 km from either orbit.
 
 Lasers and jammers act on satellites only, as before. No laser in the laydown
@@ -378,7 +379,7 @@ the operator's among those usable from it. What this does to the trade-offs:
   camera and a clear sky. It must fly the same close orbit at the same full
   risk to use the radar; the Global Hawk gets the same answer from stand-off
   at none, and the RQ-180 at an eighth. Its radar also finds: a subject under
-  way that is beyond the camera's search and inside 37.5 km is found and
+  way that is beyond the camera's search and inside 31 km is found and
   fixed by the Reaper itself.
 - **The Triton** flown close keeps its radar, so on a close look it finds a
   ship with the radar and reads it with the turret, by day to the level of
@@ -517,7 +518,7 @@ field beyond.
 | MQ-4C maritime radar, stand-off | 200 km | 150 km | 200 km |
 | RQ-4B imaging radar, stand-off | 100 km | 100 km | 125 km |
 | RQ-180 imaging radar | 60 km | 60 km | 75 km |
-| MQ-9A Lynx radar, when its operator chooses it | 30 km | 30 km | 37.5 km |
+| MQ-9A Lynx radar, when its operator chooses it | 25 km | 25 km | 31 km |
 
 These are the sensor console's own limits (`SEARCH` in `tracks.js`, which
 `sensor-aim.js` reads), and they go by the sensor in use: the Triton flown
@@ -740,7 +741,8 @@ stand, chocks, a power cart and cones; a refueller and a crew truck while turnin
 and a tug while in repair. The other aircraft on the ramps are scenery built from each type's true length and span.
 
 **The flight** (`blue-flight.js`). The rules fly a point: at the minute an order takes effect it is over the base at
-cruising speed, and at the end it is over the base again and down within the minute. The drawn aircraft:
+cruising speed, climbing on its type's climb, and at the end it comes down at its type's rate to be over the base
+again and down within the minute (see "Height" below). The drawn aircraft:
 
 - waits, when it is ready, on the holding pad beside the end of the runway in use (into the wind of the watch's
   weather), on its own numbered place, engine running. It is on its stand only while it is not available: turning
@@ -760,9 +762,10 @@ cruising speed, and at the end it is over the base again and down within the min
 
 The map's marker and track follow the drawn path near the field (`drawnRoute`).
 
-What is still not true to life: the climb. The rules raise an aircraft to its cruising height in ten minutes
-whatever it is, and the drawn path must meet that height at the join, so a Reaper is drawn climbing four or five
-times as fast as one does.
+The drawn path meets the rules' climb at the join, and leaves the rules' descent, with no step in height or in
+pitch: the rules' aircraft is given the pitch of its own climb or descent, and the sight from the turret lets go of
+the field's frame over the minute before the join and takes it up over the minute after the leaving. Measured on
+every type, the two rates agree within 4% at the join and at the leaving and the pitch within 0.1°.
 
 **The view** (`blue-sight.js`). Opening the sensor of an aircraft on the ground shows the airfield from its turret,
 a metre or so above the pavement, level and ahead: it is the free look, with its controls, and nothing can be
@@ -932,8 +935,11 @@ does: search out from the datum, find the contact, hold it, and call the
 analyst.
 
 **It starts by itself.** An aircraft that arrives on station for a moving
-requirement looks about the datum for three minutes. If nothing matching the
-report is there it begins a search and says so. The setting to hold instead is
+requirement looks about the datum: one on a close orbit flies its station
+round once with its sensor on the sea (the time is the orbit's circumference
+over its speed: eleven minutes for a Reaper, eight to eleven for the jets); a
+stand-off radar sees the whole sweep in the scan it arrives on. If nothing
+matching the report is there it begins a search and says so. The setting to hold instead is
 on the tasking page: beside Launch or Retask there is "to hold at the
 estimate, no search", and an aircraft sent that way does what every aircraft
 did before. An aircraft tasked to a fixed requirement is unchanged, and
@@ -952,14 +958,17 @@ with (coverage factor 1).
 
 **Sweep width** is twice the distance the console lets an operator steer that
 sensor from its cue, so a crew sweeps what an operator could have searched
-from the same place. The crew uses the widest sweep it has at that moment.
+from the same place, and a radar sweeping about the aircraft itself sweeps no
+wider than it can see from the height the aircraft has: no farther than its
+horizon, and the Lynx only across the band its strip map images. The crew uses
+the widest sweep it has at that moment, and looks at it every minute.
 
 | Sensor | Sweep width | In the conditions of the moment |
 | --- | --- | --- |
 | MQ-4C maritime radar (stand-off) | 300 km | cloud and darkness do not matter |
 | RQ-4B imaging radar (stand-off) | 200 km | the same |
 | RQ-180 imaging radar | 120 km | the same |
-| MQ-9A Lynx radar | 60 km | the same |
+| MQ-9A Lynx radar | 49 km from cruise; 43 km from 2 km up, 22 km from 1 km | the same |
 | Turret camera (MQ-9A, RQ-170, MQ-4C close) | 24 km | times the share of sky that is clear; nothing once 60% is covered; nothing in the dark |
 | Turret infrared | 14 km | times the share of sky that is clear; nothing once 60% is covered |
 
@@ -968,10 +977,13 @@ on a stand-off orbit keeps its station and moves the radar's search point
 along the pattern, shifting its station only when the point leaves the radar's
 range. The difference the search fields taught is kept: sent alone to each of
 the 54 moving requirements of the 42 exercises, the Triton's radar holds the
-subject five minutes after arriving every time; a Reaper finds 51 of 52,
-half within eight minutes and the slowest after three and a half hours; the
-RQ-170, with a turret and no radar, finds 38 of 53, is stopped by cloud on 19
-and runs out of fuel still searching on 18.
+subject within seven minutes of arriving every time (half within five); a
+Reaper finds 50 of 52, half within ten minutes and the slowest after four
+and three-quarter hours; the RQ-170, with a turret and no radar, finds 42 of
+53, is stopped by cloud on 16 and gives up the search on 14. The Reaper's
+second miss is a cable ship reported at a destroyer's speed and lying 112 km
+astern of the datum: on the narrower sweep the pattern had not reached it when
+the LTIOV passed.
 
 **What a crew can tell.** The sea holds 110 to 220 neutral vessels. A report
 speaks of so many vessels in company (two for the transit, four for the
@@ -981,9 +993,16 @@ of, close together. An imaging radar and a camera at its widest give places,
 not movement, so any such cluster within 10 km (4 km for a camera) is worth a
 look; the maritime radar tracks every contact and passes over a pair that is
 not on like courses at like speeds. The crew examines candidates nearest the
-datum first. A crew with a camera closes to 10 km and looks for five minutes;
-a crew with radar alone watches for four. An examination tells whether the
-vessels are in company:
+datum first. A crew with a camera closes to 10 km and flies a pass abeam of
+the vessels with the turret on them: half an orbit round them, from one bow
+quarter to the other, which takes five and a half minutes in a Reaper and four
+to four and a half in the jets. A crew with radar alone watches its track of
+them until course and speed are known to the tolerance below: about half a
+minute for an imaging radar, which places a hull to some tens of metres at
+any range, and for the maritime radar, whose bearing error grows with range,
+two and a half minutes at 50 km and five and a half at 150 km. Nothing in a
+search waits a set time: each part takes what it takes to fly or to measure.
+An examination tells whether the vessels are in company:
 
 | Examined with | In company means |
 | --- | --- |
@@ -1066,6 +1085,214 @@ found before their LTIOV (54 before), half within 1.0 hour of issue (1.2) and
 Reaper's on 11. Eleven aircraft are lost in the 42 watches (14 before), one of
 them while flying a pattern.
 
+## Height: the climb and the descent
+
+An aircraft used to reach its cruising height ten minutes after launch whatever
+it was, and to stay there until it landed; every look the tasking page
+predicted was made from cruise. Each type now climbs and comes down at its own
+rate, and every look the rules predict is from the height the aircraft will
+really have.
+
+**The law** (`CLIMB` and `climb_law` in `watchfloor/sentry.py`, flown by
+`frontend/src/climb.js`). The rate of climb is proportional to the height
+still to gain, plus a floor: dh/dt = k (H − h) + r, so an aircraft climbs
+fastest off the runway and ever more slowly as it nears cruise. Its solution
+is closed, so a height is the same function of the time since launch whatever
+step the watch is worked out in, and a climb resumed from any height carries
+on along the same curve. A descent is flown at a steady rate, timed to reach
+the runway as the aircraft reaches its base; one recalled too close to its base
+to lose its height that way comes down faster, and over the field if it must,
+before it lands.
+
+| Type | Cruise | To cruise | First rate | At cruise | Climbing for | Descent |
+| --- | --- | --- | --- | --- | --- | --- |
+| MQ-9A Reaper | 7.6 km | 30 min | 6 m/s | 2.8 m/s | 157 km | 20 min |
+| MQ-4C Triton | 15.2 km | 35 min | 15 m/s | 2.8 m/s | 356 km | 25 min |
+| RQ-4B Global Hawk | 18.3 km | 45 min | 15 m/s | 2.3 m/s | 431 km | 30 min |
+| RQ-170 Sentinel | 15.2 km | 20 min | 20 m/s | 7.4 m/s | 233 km | 20 min |
+| RQ-180 | 18.3 km | 25 min | 20 m/s | 6.8 m/s | 308 km | 25 min |
+
+No rate of climb or time to height is published for any of the five. The
+times to cruise are training figures, kept because nothing public contradicts
+them; the first rates and the descents are assumed, and marked so in
+`sentry.py`. The Air Force gives the Global Hawk a ceiling of 60,000 ft, the
+height it flies here, so its rate near cruise is small; in service a heavy one
+climbs in steps as it burns fuel.
+
+**What reads the height.** The look from an aircraft (`aircraftLook`: elevation,
+slant range and so sharpness, the horizon, the radar's steepness limit, the
+airborne test), and so every look the rules take in the watch, were already
+from the height the aircraft had. What predicts a look now predicts it from the
+height on arrival: the tasking page's options, its GSD, elevation and cloud
+lines and their warnings (and it says when the aircraft will still be climbing
+on arrival), its search line, and the scripted analyst, which chooses from those
+options. A crew's sweep is from the height the aircraft has. Engagement risk
+and Red's detection of an aircraft do not read height, so a climbing aircraft
+is neither safer nor more exposed for it.
+
+**Where it matters.** No requirement in the 42 exercises lies within a
+Reaper's climb of its base (the nearest, a group of ships off Luzon, passes
+215 km from Basa), and the Triton and the Global Hawk open the watch at cruise
+on their holding orbits. So in these exercises the climb changes the pictures
+of the first half hour of a sortie, the descent home, and a target that a
+player puts near a base, not the scores. A test puts a requirement 60 km from
+Basa: the Reaper arrives ten minutes after launch at 3.1 km, and its turret
+looks from 9.5 km of slant range at 19° instead of 11.8 km at 40°, so the
+picture is sharper (9.5 cm against 11.8) and the line of sight through broken
+cloud is longer.
+
+**The search.** The Lynx's sweep was twice its 30 km steering, 60 km. It is now
+the band its strip map images at full performance, on either side of the
+aircraft: from 60° of depression (4.4 km out from 7.6 km up) to 30 km of slant
+range (29 km out), so 49 km from cruise (Sandia's Lynx specification, DTIC
+ADA529750, table 1: 7 to 30 km slant range at full performance, 5° to 60°
+depression; GA-ASI's 2023 data sheet gives the same field of regard). Lower
+down the 5° floor brings the far edge in: 43 km from 2 km up, 22 km from 1 km.
+The console's field and steering for it are 25 km, one side's band. GA-ASI also
+publishes a maritime surveillance range of 300 km for the Lynx; that is a
+detection range for ships, not the width in which a crew can tell a pair in
+company from merchants by imaging radar, and it is not modelled. The look about
+the datum, the examination of a candidate and the minute-by-minute look at the
+sweep are set out in "An aircraft that searches" above.
+
+**The balance.** With the orbit data of 15 December 2026, seed 42 scores 89 (89
+before) and seed 73 scores 91 (91); an idle watch scores 5. Over seeds 1 to 40
+with those two the range is 78 to 96 with a median of 87 (78 to 95, median
+86.5); 38 of the 42 watches score the same. Seed 12 rises ten points, and not by
+any change to the requirement that moved: the Reaper searching for one subject
+found it 21 minutes later, its aircraft came home later, and the scripted
+analyst reported another requirement from an image both watches hold instead of
+waiting for an aircraft that never came. All 54 moving requirements are still
+found before their LTIOV, half within 1.1 hours of issue (1.0) and 50 within
+two hours (50). Ten aircraft are lost in the 42 watches (eleven).
+
+## Requirements in two parts
+
+Two requirements were about a place and about something that may have left it.
+At Yulin the question is whether the large ships have put to sea: the pier and
+the moorings are a place, and a column at sea is not. At the northern entrance
+to the Bashi Channel a merchant master has reported a line of buoys: the
+entrance is a place, and the line may be an anchored barrier, two craft laying
+mines, or a string of fish pens under tow that has long since gone on. Each was
+one scene at one site, so the ships steamed for ever within a kilometre of the
+harbour mouth and the tow never left the entrance. Each is now asked in two
+parts.
+
+**One requirement, two targets.** The requirement keeps its site: that is its
+fixed part, and it is collected as every fixed requirement is. Its moving part
+is a target of its own, named after it (PIR-3 and PIR-3b), and is located and
+tracked as COMBATANTS and SAG are: it has a hidden true track, an estimate with
+the radius it could be out by, fixes, and aircraft that fly to the estimate and
+search. A sensor is pointed at either target and an aircraft is sent to either.
+Everything asked, answered and scored is the one requirement: one question, one
+LTIOV, one report, one row of the outbrief.
+
+**What moves, and what does not.**
+
+| Requirement | Variant | The place | The moving part |
+| --- | --- | --- | --- |
+| SORTIE | the ships have sailed | pier and moorings empty | four large ships in column, out by the swept channel and south at 13 to 16 kt |
+| SORTIE | storm moorings | pier empty, four ships on the moorings | nothing: it does not exist |
+| SORTIE | fast craft | four ships still alongside | eight fast craft in column, the same way at 22 to 27 kt |
+| BARRIER | barrier | the entrance, with the barrier across it | the barrier and its two tenders, anchored: it does not move |
+| BARRIER | fish pens | the entrance, empty | ten pens under tow at 3 kt down the channel, tens of kilometres off within hours |
+| BARRIER | minelaying | the entrance, with the slicks of the runs made | two craft working runs of a mile across the entrance and back |
+
+A sortie lies in harbour until it leaves, within twenty minutes of the time the
+watch assumes, and its first leg runs straight out for 26 km inside the margins
+a track otherwise keeps from the coast and from other sites. Nothing is made to
+move that the worksheet says is anchored. The craft laying at the entrance move
+within the site and need no locating; the tow does.
+
+**How it is issued.** Whether the moving part exists at all is part of what is
+asked, so nothing said of it may depend on what is there.
+
+- SORTIE comes with a *reckoning*, not a report. No source holds a contact.
+  The watch says where a column would be if the ships sailed when the
+  indications began: from the harbour mouth at that time, on the course and at
+  the speed of a standard departure. It is given once and it is true whatever
+  is there. The estimate is dead reckoning from it, and where nothing has left
+  it is an estimate of empty sea. No later report comes: any report that placed
+  a contact would be false where nothing sailed, and its absence would say so.
+- BARRIER comes with a *sighting*: a place and a time, and no course or speed.
+  The first is the same in every variant, because the thing reported was at the
+  entrance then whatever it was. Later sightings come four to seven hours
+  apart, each where the thing then is.
+
+The exercise compiled for each variant of the same seed gives the analyst the
+same words, the same first report and the same target; `tests/test_parts.py`
+holds that for both requirements.
+
+**An honest search of empty sea.** An aircraft sent to the moving part does the
+honest thing: its crew looks about the datum, flies its pattern, and, where
+something is there, holds it and calls. Its words are the same whatever it
+holds: "a column of vessels" for SORTIE, where the number differs, and "two
+vessels in company" for BARRIER, where it does not. Where nothing has left, it
+finds nothing. A crew now says what it has covered as each circuit of its
+pattern is flown, and again when the search ends, so an empty sea is told while
+it can still be used. That is information the analyst earns, as an empty pier
+is. It is not imagery: an exposure of empty sea shows no part of the
+requirement, supports nothing, and should not be cited.
+
+**The worksheet** has its own lines for a requirement in two parts, and says in
+plain words which part each line is about. SORTIE asks two things of the
+harbour (hulls alongside; where the ships are) and three of what is to seaward
+(what is under way, its course, its speed). BARRIER asks one of the entrance
+(what lies across it) and four of the line (what was reported, what the objects
+are, its course, its speed). A line is answered from an exposure that shows its
+part. From an exposure of the other part its honest answer is "not determinable
+from this image", which earns full credit, and a guess earns none. The desk's
+compare list offers the exposures of both targets, each named by its part.
+
+**Grading.** An exposure belongs to one target and records the share of that
+part's evidence it shows; where the same frame shows the other part too (the
+anchored barrier lies in the entrance) it records that share as well.
+`supportOf` rates each part by the rule every exposure is rated by. What the
+exposures support together is worked out from the parts (`evidenceState`):
+
+- Each variant names the parts that have something to show, the reading each
+  supports by itself, and whether it settles that reading by itself.
+- The requirement's own reading is supported when every such part has been
+  identified. The certainty is that of the weaker part, raised to confirmed by
+  two kinds of sensor as for any requirement. The evidence is strong if each
+  part was imaged to the level asked.
+- One of two parts is part of the answer. It supports its own reading, and the
+  requirement is half satisfied. Where the part settles its reading (ships seen
+  alongside have not sailed) the report is judged as on any strong evidence.
+  Where it does not (an empty pier says the ships have gone and not where) the
+  reading is probable at most and the report should carry caveats.
+- A report is judged against the reading its cited exposures support, so an
+  analyst who saw only the harbour is not marked against fast craft he could
+  not have seen. He loses half the collection credit for that requirement, and
+  the outbrief tells him what was at sea.
+
+So a player who images only the pier and reports it empty has part of the
+answer: a probable, a caveated report, half the requirement satisfied. A player
+who images the ships on their moorings has all of it.
+
+**A requirement in one place is unchanged.** Every rule above is entered only
+for a requirement that carries `parts`. The evidence record of 69,120 views
+(`visible-record.mjs`) is byte for byte what it was. Each of the two
+requirements has its own switch, `tracks.MIXED[key]["on"]`. Off, the
+requirement is compiled as one site and the exercise is exactly the one
+compiled before; `tests/test_parts.py` holds that for each switch alone and
+for both, and the scripted analyst then scores what it scored before on every
+one of the 42 watches.
+
+**In the world.** Each part is its own scene. The harbour is built without the
+column, and the column without the harbour, in open water at its true place,
+turned to its course with the wake of its speed, so that nothing carries
+Yulin's ground out to sea. The entrance and its island are the place's; the
+barrier, the tow and the craft are the line's. The ships that will sail lie
+alongside until they do.
+
+**The scripted analyst** works both targets. It reads the place perfectly, so
+once an image of the place settles the question it stops looking for what would
+have left; where the place leaves the question open it searches. It sends no
+second aircraft to a moving part reported at the place itself. Over the 42
+watches it scores 78 to 96 with the parts, against 78 to 95 with every
+requirement in one place; the median is 86.5 either way.
+
 ## Where the rules live
 
 | Rule | Trainer (Python) | Game (JavaScript) | Held to the trainer by |
@@ -1080,8 +1307,10 @@ them while flying a pattern.
 | Report | `reportfmt.py` | `reporting.js` | `frontend/tests/watch.test.js` |
 | Score | `scoring.py` | `scoring.js` | weights sum to 100; guess, withhold and supported cases |
 | Tracks, reports, the estimate | `tracks.py` (the watch's own; the trainer has none) | `tracks.js` | stored reference values checked from both sides (`scripts/make_fixtures.py`) |
+| Requirements in two parts: the switch for each key, what moves, what is issued, what each part supports | `tracks.py` `MIXED`, `compile_parts`, `make_reckoning`, `make_sightings` | `tracks.js` `movingPart`, `afloat`; `sensors.js` `supportOf`; `scoring.js` `evidenceState`; `target-data.js` `PARTED` | `tests/test_parts.py` (the same words in every variant; each switch alone and both); `frontend/tests/parts.test.js`, `parts-scenes.test.js` |
 | Neutral shipping | `tracks.py` `make_traffic` | `tracks.js` `trafficNear`; drawn by `sensor-view.js` | stored positions checked from both sides; land, site and speed tests in `tests/test_tracks.py` |
 | What each collector carries | `sentry.py` `SENSORS`, `SATELLITE_SENSORS`, `_profiles` (the watch's own; the trainer's roster names one sensor) | `sensors.js` `sensorsOf`, `sensorLook`, `modeOptions` | `tests/test_sensors.py` (the tables, and the profiles compiled from them unchanged); `frontend/tests/modes.test.js` (a look left alone is the look it was, for every aircraft, profile and range) |
+| An aircraft's climb and descent | `sentry.py` `CLIMB`, `climb_law`, `climb_height` (the watch's own) | `climb.js`; flown by `game.js` | `tests/test_climb.py`; the stored reference of heights, checked from both sides (`frontend/tests/climb.test.js`) |
 | Sorties from Fiery Cross | `tracks.py` `make_sorties`, `away` | `sorties.js`; drawn by `scenes-reef.js` | the apron count through stored programmes, checked from both sides; every minute of forty watches in `tests/test_tracks.py` |
 
 `scripts/verify-watch.mjs` plays whole watches with a scripted analyst that
@@ -1127,3 +1356,20 @@ puts the sea, the far land, the sky, the world's frame and the air together and 
   only as far as themselves; the world's frame is exposed as the ground picture is, so a floodlit apron at night is
   a dark field with pools of light; from low down the country has fields, tree lines, woods, roads and villages.
 - Everything shown is a pure function of the view, the watch's time and the picture's size.
+
+## The region (everything outside the hand-built scenes)
+
+`region.js` is the one rule for what is where: `regionAt(lat, lon)` (land, height, urban, core, worked, ponds,
+mangrove, kind), `heightAt`, `landAt`, the coast as rings (`landRings`, `lakeRings`, `rivers`) and tables of summits,
+cities, cores, airfields, roads and bridges. Data comes from `region-data.js` (built by `scripts/build_region.py`);
+the tables are from knowledge and say so. `region-maps.js` lays the rule on a frame's map as one RGBA texture
+(height, built-up, worked, ponds; 512 cells over the horizon view's 1,408 km square), which both the horizon view
+(`sensor-horizon.js`: `groundAt`, the relief march, the fabric of towns, lamps, ponds, runways) and the world's sheet
+(`worldLand` in `target-ground.js`, fed by `world-ground.js`) read, so the two agree.
+
+- The relief is shading and a marched skyline over a sheet at sea level, not a displaced mesh. A scene keeps its own
+  ground at its own height; its ground should be within tens of metres of `heightAt`; the pictures' fine relief is
+  drawn only above 120 m.
+- The coast of the pictures is the region's (1:10m). The coast of the rules is `geo.js`'s (1:50m) and is not touched.
+- Nothing in the region is evidence or a requirement, and no rule reads it.
+

@@ -25,7 +25,7 @@ EARTH_KM = 6371.0088
 FALLBACK_EPOCH = datetime(2026, 12, 14, tzinfo=timezone.utc)
 SENSORS = {"LEGION-4": "EO", "LEGION-6": "EO", "CAPELLA-14": "SAR", "CAPELLA-13": "SAR",
            "PNEO-4": "EO", "SKYSAT-C3": "EO", "ICEYE-X49": "SAR", "UMBRA-07": "SAR"}
-VERSION = "sentry-7"
+VERSION = "sentry-9"
 # Each seed is played on its own day: one of this many, starting the day after the newest cached
 # elements. The orbits are the same real ones; what changes is where they are over the theater.
 DAY_SPREAD = 7

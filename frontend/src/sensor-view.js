@@ -26,7 +26,7 @@ import {km} from './geo.js';
 import {isRadar} from './sensors.js';
 import {cloudFraction} from './weather-field.js';
 import {frameFor, frameById, toLocal, METRES_PER_DEGREE} from './world-frame.js';
-import {truthAt, trafficNear} from './tracks.js';
+import {truthAt, trafficNear, movingPart, afloat} from './tracks.js';
 import {createWorldGround} from './world-ground.js';
 import {conditions, tideAt} from './weather-visuals.js';
 import {createAtmosphere} from './sensor-atmosphere.js';
@@ -291,7 +291,9 @@ export function placeHost(world, pir) {
 export function standing(world, view, t = null) {
   const where = pir => t == null ? pir : truthAt(world, pir, t);
   // (a free look from an aircraft also has what stands round the aircraft itself: it can turn to it)
-  const all = view.scenes || [], near = all.filter(x => km(where(x.pir), view.at) <= NEIGHBOUR_KM || view.free && km(where(x.pir), view.free) <= GAZE_KM), places = new Set(near.map(x => placeOf(x.pir.key)).filter(Boolean));
+  // (a requirement in two parts stands as two scenes: its site, and after it what has left the site, where that
+  // truly is; a moving part with nothing in it, or still in harbour, has no scene of its own)
+  const all = (view.scenes || []).flatMap(x => { const m = movingPart(world, x.pir); return m ? [x, {pir: m, ccd: false}] : [x]; }).filter(x => afloat(world, x.pir, t)), near = all.filter(x => km(where(x.pir), view.at) <= NEIGHBOUR_KM || view.free && km(where(x.pir), view.free) <= GAZE_KM), places = new Set(near.map(x => placeOf(x.pir.key)).filter(Boolean));
   const out = all.filter(x => near.includes(x) || places.has(placeOf(x.pir.key))).map(x => ({pir: x.pir, ccd: !!x.ccd, shared: placeHost(world, x.pir).id !== x.pir.id}));
   // a guest never stands without its host, even when the caller did not list it
   for (const x of [...out]) { const host = placeHost(world, x.pir); if (x.shared && !out.some(y => y.pir.id === host.id)) out.push({pir: host, ccd: false, shared: false}); }
@@ -436,7 +438,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     if (isRadar(view.mode)) {
       const mark = o => {
         const across = o.userData.L / sample;                           // the hull's length in the radar's samples as drawn
-        if (n >= RETURNS || across >= 12) return;
+        if (n >= RETURNS || across >= 12 || !o.visible) return;          // (a hull that has sailed from its berth is not there to return anything)
         o.getWorldPosition(hullAt);
         returnsAt.set([hullAt.x, 4, hullAt.z], n * 3);
         // a fishing boat a point of three or four samples, a tanker of nearly seven; fading out as the hull itself takes over
@@ -636,9 +638,9 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     scene.overrideMaterial = horizon.white;
     renderer.setRenderTarget(horizon.things(rw, rh)); renderer.clear(); renderer.render(scene, camera);
     scene.overrideMaterial = null;
-    // and from low down, the world's own sheet of country alone: where it is land, for the glass to draw as it draws
-    // the country beyond
-    if (own && free.alt < 2500) {
+    // and the world's own sheet of country alone: where it is land, for the glass to draw as it draws the country
+    // beyond (one land, near and far, at every height)
+    if (own) {
       const others = scene.children.filter(o => o.visible && o !== ground.land && !o.isLight);
       for (const o of others) o.visible = false;
       ground.land.visible = true;
@@ -736,7 +738,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
   function visible(view, t, size, pir) {
     const ccd = !!(view.scenes || []).find(x => x.pir.id === pir.id)?.ccd;
     // (in the frame the picture itself is drawn in, so that the cloud counted is the cloud shown)
-    return km(truthAt(world, pir, t), view.at) > NEIGHBOUR_KM ? 0
+    return !afloat(world, pir, t) || km(truthAt(world, pir, t), view.at) > NEIGHBOUR_KM ? 0
       : evidenceShown(world, view, t, size, pir, stand(pir, ccd).scn.evidence, view.frameId && frameById(world, view.frameId) || frameFor(world, view.at, frame));
   }
 

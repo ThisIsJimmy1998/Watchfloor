@@ -7,7 +7,7 @@ import {trackReview, dtgOf, STOPPED_KN, trackState} from './tracks.js';
 import {SENSOR_WORDS} from './crew.js';
 import {km as kmBetween} from './geo.js';
 import {supportOf, findCollector, TIER_TEXT, tierOf, MODE_TEXT} from './sensors.js';
-import {READINGS} from './reporting.js';
+import {READINGS, partOfShot} from './reporting.js';
 import {answerKey} from './target-data.js';
 import {requirementState, pirsAt, reportsAt, redStages} from './game.js';
 
@@ -83,21 +83,28 @@ export function outbriefHtml(world, game, t) {
     <p class="wf-explainer">Each report is judged against what the imagery it cites can support, never against ground truth the analyst could not have seen. The weights are a design choice of the trainer, not part of any standard.</p></section>`;
   const reqs = a.requirements.map(r => {
     const truth = groundTruth(r.pir), rep = r.latest;
+    // a requirement asked in two parts: the words for its parts, its moving part as the target it was, and what each part came to
+    const parted = r.pir.parts || null, words = parted ? {[parted.fixed.id]: parted.fixed.name, [parted.moving.id]: parted.moving.name} : null, subject = parted ? sim.pirs.find(p => p.of === r.pir.id) : null;
     const shots = r.shots.map(s => { const sup = supportOf(r.pir, s), asset = findCollector(world, s.asset), grade = s.finding ? gradeSheet(world, game, r.pir, s) : null;
-      return `<tr><td>${esc(s.id)}</td><td>${esc(asset?.name || s.asset)} · ${esc(s.mode)}</td><td>${dtg(s.t)}</td><td>${s.gsd.toFixed(2)} m · ${esc(TIER_TEXT[tierOf(s.gsd)])}</td>
-        <td><b>${esc(sup.level)}</b>${sup.why ? ' · ' + esc(sup.why) : ''}${s.fx?.ccd ? ' · CCD' : ''}${s.fx?.dazzle ? ' · dazzled' : ''}${s.fx?.jam ? ' · jammed' : ''}</td>
+      const byPart = sup.parts ? Object.entries(sup.parts).filter(([, v]) => v.level !== 'none').map(([id, v]) => `${esc(words[id])}: <b>${esc(v.level)}</b>`).join('; ') : '';
+      return `<tr><td>${esc(s.id)}${parted ? `<small> of ${esc(partOfShot(world, s))}</small>` : ''}</td><td>${esc(asset?.name || s.asset)} · ${esc(s.mode)}</td><td>${dtg(s.t)}</td><td>${s.gsd.toFixed(2)} m · ${esc(TIER_TEXT[tierOf(s.gsd)])}</td>
+        <td>${byPart || `<b>${esc(sup.level)}</b>`}${sup.why ? ' · ' + esc(sup.why) : ''}${s.fx?.ccd ? ' · CCD' : ''}${s.fx?.dazzle ? ' · dazzled' : ''}${s.fx?.jam ? ' · jammed' : ''}</td>
         <td>${grade ? Math.round(grade.rate * 100) + '% of worksheet' : 'not exploited'}</td></tr>`; }).join('');
     const best = r.shots.map(s => supportOf(r.pir, s)).sort((x, y) => ['none', 'detect', 'identify', 'classify', 'target'].indexOf(y.level) - ['none', 'detect', 'identify', 'classify', 'target'].indexOf(x.level))[0];
     const key = best ? answerKey(r.pir, {level: 'target', deceived: false}) : [];
     return `<article class="ob-req ${truth.twist ? 'twist' : ''}"><header><span class="wf-priority p${r.pir.priority}">P${r.pir.priority}</span><b>${esc(r.pir.id)}</b><span>${esc(r.pir.title)}</span><time>LTIOV ${dtg(r.pir.deadline)}</time></header>
       <h4>${esc(r.pir.question)}</h4>
       <div class="ob-truth"><small>WHAT WAS REALLY THERE${truth.twist ? ' · NOT WHAT THE QUESTION ASSUMED' : ''}</small><p>${esc(truth.truth)}</p><p class="ob-finding">A clear image at the sharpness asked shows: ${esc(truth.finding)}</p>
-        <p class="ob-key">${key.map(k => `<span>${esc(k.prompt)}: <b>${esc(k.answer)}</b></span>`).join('')}</p></div>
+        <p class="ob-key">${key.map(k => `<span>${k.part ? `<i>${esc(words[k.part])}</i> · ` : ''}${esc(k.prompt)}: <b>${esc(k.determinable ? k.answer : 'nothing was there to show')}</b></span>`).join('')}</p>
+        ${parted ? `<p class="ob-parts">Asked in two parts. ${[parted.fixed.id, parted.moving.id].map(id => { const shown = parted.shows[id], got = r.state.parts?.[id];
+          return `<b>${esc(words[id][0].toUpperCase() + words[id].slice(1))}</b>: ${!shown ? (id === parted.moving.id && subject?.absent ? 'nothing was there; no image could show it, and none was needed' : 'by itself it settled nothing') :
+            `by itself it supports "${esc(READINGS[shown.reading].label)}"${shown.sure ? ' and settles that' : ', probable at most'}`}; ${got?.identified.length ? 'you identified it' : got?.seen.length ? 'you imaged it and could not identify it' : 'you held no image of it'}.`; }).join(' ')}
+          ${r.state.complete ? 'The parts you held answer the requirement together.' : r.state.missing ? `You held part of the answer: the requirement is half satisfied.` : ''}</p>` : ''}</div>
       <div class="ob-yours"><small>YOUR REPORT</small><p>${rep ? (rep.action === 'WITHHOLD' ? 'Withheld.' : `<b>${esc(READINGS[rep.reading]?.label)}</b>, ${esc(rep.certainty?.toLowerCase())}. `) + esc(r.delivery) + '.' : 'No report filed.'}
         ${rep && rep.action !== 'WITHHOLD' ? (rep.reading === r.pir.reading ? ' <i class="ok">Matches the ground truth.</i>' : ' <i class="miss">The ground truth was: ' + esc(READINGS[r.pir.reading].label) + '.</i>') : ''}</p>
         <p>Imagery held by the deadline: <b>${esc(STATE[r.state.state])}</b>.</p>
         ${(r.review?.notes || []).length ? `<ul>${r.review.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}</div>
-      ${trackHtml(world, game, r.pir, t)}
+      ${trackHtml(world, game, subject || r.pir, t)}
       ${shots ? `<table class="ob-shots"><thead><tr><th>Image</th><th>Collector</th><th>Collected</th><th>Sharpness</th><th>What it could support</th><th>Your exploitation</th></tr></thead><tbody>${shots}</tbody></table>` : '<p class="wf-empty">No imagery was collected.</p>'}
     </article>`;
   }).join('');

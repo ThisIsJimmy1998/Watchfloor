@@ -22,6 +22,7 @@ import {cloudFraction, cflos} from './weather-field.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {aimPoint, SEARCH, searchKind} from './tracks.js';
 import {anchorOf, groundRange, horizonDip, LIMITS} from './sensor-horizon.js';
+import {withCountries} from './country-places.js';
 
 export const AIM = {
   lead: 60,          // seconds before an access opens that a satellite's sensor leaves the ground track for the target
@@ -36,7 +37,7 @@ export const AIM = {
   // imaging radars). `idle` is the field shown when nothing is cued.
   wide: Object.fromEntries(Object.entries(SEARCH).map(([k, v]) => [k, v.field * 1000])),
   steer: Object.fromEntries(Object.entries(SEARCH).map(([k, v]) => [k, v.steer * 1000])),
-  idle: {satellite: 40000, radarSatellite: 40000, turret: 6000, maritimeRadar: 40000, standoffRadar: 40000, radar: 40000, tacticalRadar: 30000},
+  idle: {satellite: 40000, radarSatellite: 40000, turret: 6000, maritimeRadar: 40000, standoffRadar: 40000, radar: 40000, tacticalRadar: 25000},
   cover: 2.6,        // left alone, the sensor arrives on a subject under way showing this many times the radius its estimate could be out by
   floor: 20,         // a satellite's sensor is not steered below this elevation
 };
@@ -226,10 +227,11 @@ export function exposureFrame(sight, pir) {
 export function viewOfShot(world, sim, shot) {
   const pir = sim.pirs.find(p => p.id === shot.pir), radar = isRadar(shot.mode), fx = effectsAt(sim, shot.t), done = shot.fx || {};
   const ref = refOf(pir, shot), at = shot.aim ? toGeo(ref, shot.aim.x, shot.aim.z) : {lat: ref.lat, lon: ref.lon};
-  return {at, mode: shot.mode, orbital: !!shot.orbital, azimuth: shot.azimuth, elevation: shot.elevation, slantKm: shot.slantKm, gsd: shot.gsd, dark: !!shot.dark,
+  // (the country round the sites that the picture saw is drawn again with it: country-places.js)
+  return withCountries(world, {at, mode: shot.mode, orbital: !!shot.orbital, azimuth: shot.azimuth, elevation: shot.elevation, slantKm: shot.slantKm, gsd: shot.gsd, dark: !!shot.dark,
     dazzle: done.dazzle || 0, jam: done.jam || 0, flare: done.dazzle ? {lat: ref.lat, lon: ref.lon} : null, frameId: shot.frame || null,
     extent: shot.extent, zoom: shot.crop.zoom, cropX: shot.crop.x || 0, cropY: shot.crop.y || 0,
-    scenes: world.pirs.map(p => ({pir: p, ccd: p.id === pir.id ? !!done.ccd : !radar && fx.ccd.has(p.sector) && !!p.deceivable}))};
+    scenes: world.pirs.map(p => ({pir: p, ccd: p.id === pir.id ? !!done.ccd : !radar && fx.ccd.has(p.sector) && !!p.deceivable}))});
 }
 // The point of the Earth an exposure's record is laid out about: the site of a fixed requirement; for a subject
 // under way the estimate the sensor was cued to when the exposure was taken, which the record keeps (`ref`).

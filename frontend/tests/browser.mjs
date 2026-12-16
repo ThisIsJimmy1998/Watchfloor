@@ -5,9 +5,10 @@
 // WATCHFLOOR_CHROME to use an installed Chrome instead of Playwright's own Chromium.
 import { chromium, expect as baseExpect } from '@playwright/test';
 import { accessList, isSatellite, isRadar, sensorsOf, MODE_TEXT } from '../src/sensors.js';
-import { simulate, satelliteStatus, passEffects, siteState, lookAt } from '../src/game.js';
-import { UNDETERMINED } from '../src/target-data.js';
-import { truthAt, isMoving, SEARCH, searchKind } from '../src/tracks.js';
+import { simulate, satelliteStatus, passEffects, siteState, lookAt, supportOf } from '../src/game.js';
+import { assess } from '../src/scoring.js';
+import { UNDETERMINED, answerKey } from '../src/target-data.js';
+import { truthAt, isMoving, SEARCH, searchKind, motionOf } from '../src/tracks.js';
 import { km } from '../src/geo.js';
 import { toLocal } from '../src/world-frame.js';
 
@@ -224,7 +225,8 @@ try {
   const quiet = simulate(world, {});
   let ride = null;
   // (of a fixed site: the frame, the zoom and the exposure of a site are what they always were)
-  for (const pir of quiet.pirs.filter(p => p.issued === 0 && !isMoving(world, p))) for (const pass of accessList(world, pir, 600, pir.deadline - 600)) {
+  // (and of a requirement that is all in one place: one asked in two parts is played at the end, in a watch of its own)
+  for (const pir of quiet.pirs.filter(p => p.issued === 0 && !isMoving(world, p) && !p.parts)) for (const pass of accessList(world, pir, 600, pir.deadline - 600)) {
     const sat = world.satellites.find(s => s.id === pass.sat);
     if (!isSatellite(sat) || !sat.national || pass.mode !== 'EO' || pass.dark || satelliteStatus(world, quiet, sat, pass.tca).down) continue;
     const fx = passEffects(world, quiet, sat, pir, pass);
@@ -235,7 +237,7 @@ try {
   // steering of where dead reckoning puts it: the hunt of section 4b. (No fix is marked before it, so the
   // estimate the browser holds then is this untouched replay's.)
   let hunt = null;
-  for (const pir of quiet.pirs.filter(p => p.issued === 0 && isMoving(world, p))) for (const pass of accessList(world, pir, ride.pass.tca + 60, pir.deadline - 600)) {
+  for (const pir of quiet.pirs.filter(p => p.issued === 0 && isMoving(world, p) && !p.of)) for (const pass of accessList(world, pir, ride.pass.tca + 60, pir.deadline - 600)) {
     const sat = world.satellites.find(s => s.id === pass.sat), t = Math.min(pass.end - 15, Math.max(pass.start + 15, pass.tca)), look = lookAt(world, quiet, sat, pir, t);
     if (hunt || !isSatellite(sat) || !sat.national || pass.dark || !look.ok || look.dazzle || look.jam || look.cloud > .05 || satelliteStatus(world, quiet, sat, t).down) continue;
     const est = pir.aim(t), here = truthAt(world, pir, t), off = toLocal(est, here);
@@ -734,7 +736,7 @@ try {
   let ruled = simulate(world, await recordNow()), call = ruled.events.find(e => e.kind === 'contact' && e.t > latest + 180);
   if (!call) {
     // nothing is about to be found: send the Triton to a subject under way, whose crew finds it with the maritime radar
-    const wanted = ruled.pirs.filter(p => p.aim && p.issued <= latest && p.deadline > latest + 4 * 3600).sort((a, b) => b.deadline - a.deadline)[0] || ruled.pirs.filter(p => p.aim).at(-1);
+    const wanted = ruled.pirs.filter(p => p.aim && !p.of && p.issued <= latest && p.deadline > latest + 4 * 3600).sort((a, b) => b.deadline - a.deadline)[0] || ruled.pirs.filter(p => p.aim && !p.of).at(-1);
     const from = Math.max(latest, wanted.issued + 60);
     await page.evaluate(({pir, t}) => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); const g = window.CA.test.game(); for (const id of ['MQ4C-1', 'RQ4-1']) if (g.order(id, pir, 'standoff', t).ok) break; }, {pir: wanted.id, t: from});
     ruled = simulate(world, await recordNow()); call = ruled.events.find(e => e.kind === 'contact' && e.t > from);
@@ -748,8 +750,8 @@ try {
   await expect(page.locator('.wf-alert strong')).toHaveText(`${holder.name} · ${sought.id} · holding contact`);
   await expect(page.locator('.wf-alert small')).toContainText('CLOCK HELD');
   await expect(page.locator('.wf-alert-from')).toContainText('Collection Manager');
-  await expect(page.locator('.wf-alert p .tx-whole')).toContainText(/^Contact: (two|four) vessels in company, [\d.]+°N [\d.]+°E/);
-  await expect(page.locator('.wf-alert p .tx-whole')).toContainText('Matches the last report; not identified.');
+  await expect(page.locator('.wf-alert p .tx-whole')).toContainText(/^Contact: ((two|four) vessels in company|a column of vessels), [\d.]+°N [\d.]+°E/);
+  await expect(page.locator('.wf-alert p .tx-whole')).toContainText(/Matches (the last report of PIR-\d|the reckoning for PIR-\db); not identified\./);
   // the notice is a line; the long form is behind a closed disclosure, and in the watch log
   await expect(page.locator('.wf-alert details.wf-alert-more summary')).toHaveText('Details');
   expect(await page.locator('.wf-alert details.wf-alert-more').evaluate(d => d.open)).toBe(false);
@@ -784,8 +786,131 @@ try {
   // the true track of the subject under way, beside the fix that was held
   await expect(outbrief.locator('.ob-track').first()).toContainText('1 on the subject');
 
+  // 7. A requirement asked in two parts, answered from two exposures, in a watch of its own. The exercise asks whether
+  // the large ships at Yulin have put to sea: the harbour is a place, and what may have left it is a target of its
+  // own, reckoned and not reported, searched for like any subject under way. The card says so and leads from one
+  // part to the other; an exposure is taken of each; the worksheet says which part each line is about; the desk
+  // compares the two; the report cites both; and the outbrief says the parts answered together.
+  const two = world.pirs.find(p => p.parts && p.parts.moving.track && p.issued === 0);
+  expect(two, 'the test exercise asks a requirement in two parts whose moving part is at sea').toBeTruthy();
+  await outbrief.getByRole('button', {name: 'Start a new exercise'}).click();
+  const again7 = page.getByRole('dialog', {name: 'Start a new exercise?'});
+  await again7.locator('input[type=number]').fill(String(world.seed));               // the same exercise, from D1 0000Z
+  await again7.getByRole('button', {name: 'Replace this exercise'}).click();
+  await poll(async () => page.evaluate(() => !!window.CA?.test?.state && window.CA.test.game().log.shots.length === 0 && window.CA.test.state().t === 0)).toBe(true);
+  await page.evaluate(() => { if (window.CA.test.state().briefing) window.CA.test.skip(); window.CA.test.hold({passes: 'off', events: false}); });
+  await expect(page.getByRole('dialog', {name: 'Operation Coral Sentry mission briefing'})).toBeHidden();
+  const fresh = simulate(world, {}), place = fresh.pirs.find(p => p.id === two.id), part = fresh.pirs.find(p => p.of === two.id);
+  // the card: one requirement, two targets
+  await page.evaluate(({t, id}) => { window.CA.test.seek(t); window.CA.test.openRequirement(id); }, {t: 600, id: two.id});
+  const card = page.locator('.wf-req-body');
+  await expect(card.locator('.wf-req-parts')).toContainText('Asked in two parts.');
+  await expect(card.locator('.wf-req-parts')).toContainText(`This card is of ${two.parts.fixed.name}.`);
+  await card.locator('[data-other-part]').click();
+  await expect(page.locator('.wf-req-body .wf-req-parts')).toContainText(`This card is of ${two.parts.moving.name}.`);
+  await expect(page.locator('.wf-req-body')).toContainText('No source holds a contact at sea. If the ships sailed when the indications began');
+  await expect(page.locator('.wf-req-body')).toContainText(/dead-reckoned [\d.]+ (min|h) from the reckoning/);
+  await expect(page.locator('.wf-req-body .wf-req-live').first()).not.toContainText(/four large|fast craft|moorings/i);
+  await page.keyboard.press('Escape');
+  // Two aircraft, one for each target: the Triton to seaward, whose crew searches from the reckoning and finds the
+  // column; the Global Hawk to stand off the harbour with its radar. (The exercise's first order of the day is
+  // engaged as it arrives, by the seed's own draw: the orders here are the second and third.)
+  await page.evaluate(({place, part, t}) => { window.CA.test.seek(t); const g = window.CA.test.game(); g.nextId('ORD'); g.order('MQ4C-1', part, 'standoff', t); g.order('RQ4-1', place, 'standoff', t); }, {place: place.id, part: part.id, t: 600});
+  const flown7 = simulate(world, await recordNow()), found7 = flown7.events.find(e => e.kind === 'contact' && e.pir === part.id && e.asset === 'MQ4C-1'), there = flown7.events.find(e => e.kind === 'on_station' && e.asset === 'RQ4-1');
+  expect(found7 && there && found7.t < place.deadline - 3600 && there.t < place.deadline - 3600, 'the crew finds the column and the radar reaches the harbour in time').toBeTruthy();
+  // the crew's call: the same words whatever is at sea, and the sensor opened from it is on the contact
+  await page.evaluate(t => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); }, found7.t - 240);
+  await button('1000 times speed').click();
+  // (a new requirement on the way holds the clock too, as it always does: run on from it)
+  for (let i = 0; i < 6 && (await state()).t < found7.t; i++) { await button('Play').click(); await poll(async () => (await state()).playing).toBe(false); }
+  expect((await state()).t).toBe(found7.t);
+  await expect(page.locator('.wf-alert strong')).toHaveText(`MQ-4C 01 holds a contact · ${part.id}`);
+  await expect(page.locator('.wf-alert p .tx-whole')).toContainText(new RegExp(`holds a contact matching the reckoning for ${part.id}: a column of vessels at [\\d.]+°N [\\d.]+°E`));
+  await expect(page.locator('.wf-alert p .tx-whole')).not.toContainText(/four|eight|large|fast/i);
+  const taken = {};
+  const expose7 = async (asset, target, t) => {
+    if (t != null) await page.evaluate(({t, asset, pir}) => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); window.CA.test.openCamera(asset, pir); }, {t, asset, pir: target.id});
+    await expect(sensor).toBeVisible();
+    await poll(async () => (await aim())?.chosen).toBe(target.id);
+    await poll(() => page.evaluate(() => !window.CA.test.sensor().shown()?.slewing)).toBe(true);
+    const on = await aim(), before = (await log()).shots.length;
+    await page.keyboard.press(' ');
+    await poll(async () => (await log()).shots.length).toBe(before + 1);
+    taken[target.id] = (await log()).shots.at(-1);
+    await page.keyboard.press('Escape');
+    await expect(sensor).toBeHidden();
+    return on;
+  };
+  await page.locator('.wf-alert').getByRole('button', {name: 'Operate the sensor'}).click();
+  const onColumn = await expose7('MQ4C-1', part, null);
+  expect(km(onColumn.at, truthAt(world, part, found7.t))).toBeLessThan(1.5);              // on the contact, which is the column
+  expect(km(onColumn.at, place) * 1000).toBeGreaterThan(20 * place.extent_m);            // and far from the harbour
+  await expose7('RQ4-1', place, Math.max(found7.t, there.t) + 300);
+  const harbourShot = taken[place.id], seaShot = taken[part.id];
+  expect([harbourShot.pir, seaShot.pir]).toEqual([place.id, part.id]);
+  expect(harbourShot.visible).toBeGreaterThan(.6); expect(harbourShot.also ?? 0).toBe(0);            // the harbour, and nothing of the column
+  expect(seaShot.visible).toBeGreaterThan(.9); expect(seaShot.also ?? 0).toBe(0);                     // the column, and nothing of the harbour
+  // each on the desk: the worksheet says which part each line is about, and each is answered from its own exposure
+  const answer = async shot => {
+    const target = shot.pir === part.id ? part : place, support = supportOf(target, shot);
+    const key = answerKey(target, support, motionOf(world, [], target, shot, support, shot.t + 60));
+    await page.evaluate(({t, id}) => { window.CA.test.seek(t); window.CA.test.openExploit(id); }, {t: Math.max((await state()).t, shot.availableAt + 60), id: shot.id});
+    await expect(exploit).toBeVisible();
+    await expect(exploit.locator('.ex-parts')).toContainText(`asked in two parts: ${two.parts.fixed.name} and ${two.parts.moving.name}. This exposure was aimed at ${shot.pir === part.id ? two.parts.moving.name : two.parts.fixed.name}.`);
+    await expect(exploit.locator('.ex-sheet fieldset')).toHaveCount(5);
+    await expect(exploit.locator('.ex-sheet .ex-part')).toHaveText([two.parts.fixed.name, two.parts.fixed.name, two.parts.moving.name, two.parts.moving.name, two.parts.moving.name]);
+    for (const row of key) await exploit.locator(`fieldset[data-observable="${row.id}"]`).getByLabel(row.answer, {exact: true}).check();
+    return key;
+  };
+  const ofHarbour = await answer(harbourShot);
+  expect(ofHarbour.filter(k => k.determinable).map(k => k.part)).toEqual([two.parts.fixed.id, two.parts.fixed.id]);   // the harbour's two lines and no other
+  await exploit.getByRole('button', {name: 'Record findings'}).click();
+  // the desk compares the two exposures of the two parts
+  const compare = exploit.locator('select[data-compare]');
+  await expect(compare.locator('option')).toContainText(['Compare with', `${seaShot.id} · ${two.parts.moving.name}`]);
+  await compare.selectOption(seaShot.id);
+  await expect(exploit.locator('.ex-stage img')).toHaveJSProperty('complete', true);
+  await compare.selectOption('');
+  await page.keyboard.press('Escape');
+  await expect(exploit).toBeHidden();
+  const ofSea = await answer(seaShot);
+  expect(ofSea.filter(k => k.determinable).map(k => k.id)).toEqual(['sea', 'course', 'speed']);          // what is at sea, and its course and speed from the picture
+  await exploit.getByRole('button', {name: /Record and open the report/}).click();
+  // the report is on the requirement, whichever target it was opened from, and cites both
+  const desk2 = page.getByRole('dialog', {name: new RegExp('^Report · ' + two.id + '\\b')});
+  await expect(desk2).toBeVisible();
+  await expect(desk2.locator('.desk-sources label')).toHaveCount(2);
+  await expect(desk2.locator('.desk-sources')).toContainText(`of ${two.parts.fixed.name} //`);
+  await expect(desk2.locator('.desk-sources')).toContainText(`of ${two.parts.moving.name} //`);
+  await desk2.locator('input[name=action][value=DISSEMINATE]').check({force: true});
+  await expect(desk2.locator(`input[name=cite][value="${seaShot.id}"]`)).toBeChecked();
+  await desk2.locator(`input[name=cite][value="${harbourShot.id}"]`).check();
+  await desk2.locator(`input[name=reading][value=${two.reading}]`).check({force: true});
+  await desk2.locator('input[name=certainty][value=PROBABLE]').check({force: true});
+  await desk2.locator('input[name=channel]:not(:disabled)').first().check({force: true});
+  await desk2.locator('textarea[name=comment]').fill('The pier and the moorings are empty and a column of four large ships is at sea to the south.');
+  await expect(desk2.locator('.desk-message')).toContainText(harbourShot.id);
+  await expect(desk2.locator('.desk-message')).toContainText(seaShot.id);
+  await desk2.locator('[data-file]').click();
+  await poll(async () => (await log()).reports.length).toBe(1);
+  // by the rules: one requirement, both parts identified, the report resting on the two exposures
+  const record = await recordNow(), played = {world, log: record, sim: simulate(world, record)};
+  const row = assess(world, played, world.duration).requirements.find(r => r.pir.id === two.id);
+  expect(row.latest.cites.slice().sort()).toEqual([harbourShot.id, seaShot.id].sort());
+  expect(row.state.complete).toBe(true);
+  expect(row.review.accuracy).toBeGreaterThan(.99);
+  expect(row.satisfied).toBeGreaterThanOrEqual(.5);
+  // and the outbrief says so
+  await page.keyboard.press('Escape');
+  await page.evaluate(d => { window.CA.test.seek(d); window.CA.test.showOutbrief(); }, world.duration);
+  const mine2 = outbrief.locator('.ob-req').filter({hasText: two.question});
+  await expect(mine2.locator('.ob-parts')).toContainText('Asked in two parts.');
+  await expect(mine2.locator('.ob-parts')).toContainText('The parts you held answer the requirement together.');
+  await expect(mine2.locator('.ob-shots').last()).toContainText(`of ${two.parts.moving.name}`);
+  await expect(mine2.locator('.ob-track')).toContainText(part.id);                       // the column's true track beside the reckoning
+
   expect(errors, errors.join('\n')).toEqual([]);
-  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} onto ${ride.pir.id}, zoomed to the sensor's limit, steered and returned, exploited ${shot.id}, filed a report, saved the watch and went back to it, rode ${hunt.sat.name} to the estimate of ${hunt.pir.id}, steered ${Math.round(km(hunt.est, hunt.here))} km to the subject, took ${found.id} and marked its fix on the console and on the desk, stepped ${carrier.name}'s sensor ${stepped.join(' → ')} and took ${chosen.id} in it, looked ahead from the Triton to the horizon and round, reloaded and read the outbrief.`);
+  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} onto ${ride.pir.id}, zoomed to the sensor's limit, steered and returned, exploited ${shot.id}, filed a report, saved the watch and went back to it, rode ${hunt.sat.name} to the estimate of ${hunt.pir.id}, steered ${Math.round(km(hunt.est, hunt.here))} km to the subject, took ${found.id} and marked its fix on the console and on the desk, stepped ${carrier.name}'s sensor ${stepped.join(' → ')} and took ${chosen.id} in it, looked ahead from the Triton to the horizon and round, reloaded and read the outbrief; then, in a new watch, answered ${two.id} from an exposure of each of its two parts (${harbourShot.id} of ${two.parts.fixed.name}, ${seaShot.id} of ${two.parts.moving.name}).`);
 } finally {
   await browser.close();
 }

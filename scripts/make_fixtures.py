@@ -82,6 +82,10 @@ def reference() -> dict:
                       "COMPASS": tracks.COMPASS, "NO_COURSE": tracks.NO_COURSE, "SPEEDS": [list(s) for s in tracks.SPEEDS], "STOPPED_KN": tracks.STOPPED_KN,
                       "COURSE_TOLERANCE": tracks.COURSE_TOLERANCE, "SPEED_TOLERANCE": tracks.SPEED_TOLERANCE, "CREW": tracks.CREW},
         "cases": cases,
+        # each type's climb: the law's figures and heights along it from the ground and from part way up (sentry.climb_height)
+        "climb": {kind: {"law": sentry.climb_law(kind), "heights": [[h0, s, sentry.climb_height(sentry.climb_law(kind), h0, s)]
+                                                                     for h0 in (0.0, 1.5, 6.0) for s in (0, 1, 59, 60, 61, 300, 600, 1200, 1800, 2400, 3000, 4000)]}
+                  for kind in sentry.CLIMB},
         "apron": tracks.APRON, "flying": flying, "vessels": vessels,
         "bands": {"course": [[c, 12.0, tracks.course_answers(c, 12.0)] for c in courses] + [[200, 1.0, tracks.course_answers(200, 1.0)]],
                   "speed": [[k, tracks.speed_answers(k)] for k in speeds]},

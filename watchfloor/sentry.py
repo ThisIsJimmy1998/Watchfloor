@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import math
 
 from . import doctrine
 from . import tracks
@@ -183,6 +184,85 @@ AIRCRAFT = {
         # the slant range on that orbit, and the farthest the radar is any use
         "profiles": {"close": {"mode": "SAR", "ref_km": 29, "max_km": 120, "orbit_km": 22, "label": "Penetrating orbit, imaging radar"}}},
 }
+
+
+# How each type climbs to its cruising height and comes down from it. An aircraft climbs fastest low down and
+# ever more slowly as it rises, because the thrust or power left over for climbing falls with the thinning
+# air. The law used is the simplest that does that honestly: the rate of climb is proportional to the height
+# still to gain, plus a floor,
+#     dh/dt = k (H - h) + r_top,   h <= H,
+# so the rate is `sea_level_mps` (= k H + r_top) leaving the runway and `r_top` arriving at cruise. Given the
+# first and the time to cruise, k and r_top follow (`climb_law`). Its solution is closed: with
+# u = H - h + r_top / k, u falls as exp(-k t), so the height is the same function of the time since the
+# climb began whatever step a simulation takes, and a climb broken off and resumed from any height carries on
+# along the same curve.
+#   minutes          time from brake release to cruising height
+#   sea_level_mps    rate of climb on leaving the ground
+#   descent_mps      the steady rate of a normal descent from cruise to the runway (a descent is flown at a
+#                    near-constant rate on reduced power; 15 to 30 minutes from cruise for these types)
+#   fastest_mps      the steepest descent the rules allow when an aircraft is recalled close to its base and
+#                    must lose its height quickly; one that still arrives over its base too high descends
+#                    over the field at this rate before it lands
+# Sources and confidence. No manufacturer or service publishes a rate of climb or a time to height for any of
+# these five types. The times to cruise are the training figures set when Blue's airfields were built, kept
+# because nothing public contradicts them:
+#   MQ-9A    about 30 minutes to 25,000 ft (an average near 4 m/s, about 800 ft/min). The TPE331-10 turboprop
+#            (U.S. Air Force MQ-9 fact sheet: 900 shp class, 50,000 ft ceiling) leaves a climb rate that is
+#            still useful at 25,000 ft, half way to the ceiling. The sea-level rate of 6 m/s (1,200 ft/min) is
+#            ASSUMED.
+#   MQ-4C    about 35 minutes to 50,000 ft. ASSUMED, by likeness to the Global Hawk airframe it is built on.
+#   RQ-4B    about 45 minutes to 60,000 ft (U.S. Air Force fact sheet: ceiling 60,000 ft, so the rate is small
+#            near cruise). ASSUMED. A heavy Global Hawk in service climbs in steps as it burns fuel and may
+#            not reach 60,000 ft for hours; the trainer flies it at 60,000 ft from the start and so does this.
+#   RQ-170   about 20 minutes to 50,000 ft. ASSUMED: nothing is published.
+#   RQ-180   about 25 minutes to 60,000 ft. ASSUMED: nothing is published.
+#   The sea-level rates of the four jets (15 m/s for the two Global Hawk airframes, 20 m/s for the two
+#   low-observable aircraft) are ASSUMED, as are every descent figure: a normal descent of 20 to 30 minutes,
+#   and a steepest descent kept below the rate at which the drawn aircraft (blue-bases.js `sink`) comes down.
+CLIMB = {
+    "MQ-9A Reaper": {"minutes": 30, "sea_level_mps": 6.0, "descent_minutes": 20, "fastest_mps": 12.0},
+    "MQ-4C Triton": {"minutes": 35, "sea_level_mps": 15.0, "descent_minutes": 25, "fastest_mps": 16.0},
+    "RQ-4B Global Hawk (Block 40)": {"minutes": 45, "sea_level_mps": 15.0, "descent_minutes": 30, "fastest_mps": 16.0},
+    "RQ-170 Sentinel": {"minutes": 20, "sea_level_mps": 20.0, "descent_minutes": 20, "fastest_mps": 16.0},
+    "RQ-180": {"minutes": 25, "sea_level_mps": 20.0, "descent_minutes": 25, "fastest_mps": 16.0},
+}
+
+
+def climb_law(kind: str) -> dict:
+    """A type's climb and descent as a compiled exercise carries them: the law's two constants (k per second,
+    r_top in metres a second) from its time to cruise and its first rate of climb, solved by bisection, and
+    the descent rates. Rounded so that both languages read the same figures."""
+    spec, cruise_m = CLIMB[kind], AIRCRAFT[kind]["cruise_alt_km"] * 1000.0
+    r0, seconds = spec["sea_level_mps"], spec["minutes"] * 60.0
+    if seconds * r0 <= cruise_m:
+        raise ValueError(f"{kind}: a climb to cruise in {spec['minutes']} min needs more than {r0} m/s at the start")
+
+    def time_to_cruise(k: float) -> float:
+        return math.log(r0 / (r0 - k * cruise_m)) / k
+
+    lo, hi = 1e-12, r0 / cruise_m * (1 - 1e-12)
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        if time_to_cruise(mid) < seconds:
+            lo = mid
+        else:
+            hi = mid
+    k = float(f"{(lo + hi) / 2:.9g}")
+    return {"cruise_km": AIRCRAFT[kind]["cruise_alt_km"], "minutes": spec["minutes"], "sea_level_mps": r0,
+            "k_per_s": k, "top_mps": round(r0 - k * cruise_m, 6),
+            "descent_mps": round(cruise_m / (spec["descent_minutes"] * 60.0), 6), "fastest_mps": spec["fastest_mps"]}
+
+
+def climb_height(law: dict, from_km: float, seconds: float) -> float:
+    """Height in kilometres `seconds` into a climb begun (or resumed) at `from_km`, by `climb_law`'s law.
+    The reference for frontend/src/climb.js, which flies it."""
+    top, k, r = law["cruise_km"] * 1000.0, law["k_per_s"], law["top_mps"]
+    h0 = min(max(from_km * 1000.0, 0.0), top)
+    if h0 >= top or seconds <= 0:
+        return h0 / 1000.0
+    u0, end = top - h0 + r / k, r / k
+    u = u0 * math.exp(-k * seconds)
+    return top / 1000.0 if u <= end else (top + end - u) / 1000.0
 
 
 def _profiles(kind: str) -> dict:
@@ -390,7 +470,7 @@ def _aircraft(scn: dict) -> list[dict]:
             "home": home, "holding": hold, "speed_kmh": a["speed_kmh"], "cruise_alt_km": spec["cruise_alt_km"],
             "susceptibility": a.get("susceptibility", 1.0), "kill_share": a.get("kill_share", 0.6),
             "close_kill_share": (a.get("close_look") or {}).get("kill_share", a.get("kill_share", 0.6)),
-            "turnaround_hours": turnaround, "endurance_hours": spec.get("endurance_hours"),
+            "turnaround_hours": turnaround, "endurance_hours": spec.get("endurance_hours"), "climb": climb_law(a["type"]),
             "profiles": _profiles(a["type"]), "sensors": copy.deepcopy(SENSORS[a["type"]]),
             "description": a.get("note", ""), "quality_note": QUALITY.get(a["type"]) or a.get("quality_note", ""),
             "route": [{"t": 0, "lat": start["lat"], "lon": start["lon"], "alt": alt},

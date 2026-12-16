@@ -11,6 +11,8 @@
 //                  map's coast takes over with distance: the scene is the authority on its own ground, the map
 //                  beyond it, and there is no strip of sea behind the base.
 //   createWorldGround()  the two meshes and their upkeep as the aim moves.
+import {landRings, lakeRings} from './region.js';
+import {regionTexture, nearbyWorks, REGION_HALF} from './region-maps.js';
 import * as THREE from 'three';
 import {worldSea, seaMotion, setSeaWeather, COAST_CELLS} from './target-water.js';
 import {worldLand} from './target-ground.js';
@@ -27,6 +29,9 @@ const COUNTRY = {color: new THREE.Color(0x68735a), tone: [.28, .56]};
 
 let ringCache = null;
 function rings() {
+  // (the region's own fine coast where the pictures are drawn; the map's coarse one only if that is missing)
+  const fine = landRings();
+  if (fine.length) return fine;
   const source = globalThis.CA_GEO?.land50;
   if (!source?.length) return [];
   if (ringCache?.source === source) return ringCache.rings;
@@ -49,10 +54,13 @@ export function landAt(lat, lon) {
 // The outlines are filled along each row, their edges are sampled, and each cell learns its nearest sample
 // from its neighbours in two sweeps (the chart of a scene is drawn the same way). Returns null when no outline
 // comes near the grid and none covers it: open water.
-function distances(outlines, x0, z0, cell, n) {
+function distances(outlines, x0, z0, cell, n, holes = []) {
   const total = n * n, cover = new Uint8Array(total), x1 = x0 + n * cell, z1 = z0 + n * cell, pad = cell * 3, xs = [];
   let px = new Float32Array(1024), pz = new Float32Array(1024), count = 0, covered = false;
-  for (const points of outlines) {
+  // (`holes` are outlines of water inside the land, lakes: filled after the land, as not covered)
+  let turn = 0;
+  for (const points of holes.length ? outlines.concat(holes) : outlines) {
+    const mark = turn++ < outlines.length ? 1 : 0;
     // only the edges that cross the grid's rows matter to it, however long the outline is
     const edges = [];
     for (let i = 0, k = points.length - 1; i < points.length; k = i++) { const a = points[i], b = points[k]; if (Math.max(a[1], b[1]) >= z0 && Math.min(a[1], b[1]) <= z1) edges.push(a[0], a[1], b[0], b[1]); }
@@ -65,7 +73,7 @@ function distances(outlines, x0, z0, cell, n) {
       xs.sort((p, q) => p - q);
       for (let k = 0; k + 1 < xs.length; k += 2) {
         const i0 = Math.max(0, Math.ceil((xs[k] - x0) / cell - .5)), i1 = Math.min(n - 1, Math.floor((xs[k + 1] - x0) / cell - .5));
-        for (let i = i0; i <= i1; i++) { cover[j * n + i] = 1; covered = true; }
+        for (let i = i0; i <= i1; i++) { cover[j * n + i] = mark; if (mark) covered = true; }
       }
     }
     for (let e = 0; e < edges.length; e += 4) {
@@ -140,7 +148,12 @@ export function coastField(frame, cx, cz, mainlands = []) {
     ring.points ??= ring.ring.points.map(([lon, lat]) => { const p = toLocal(frame, {lat, lon}); return [p.x, p.z]; });
     outlines.push(ring.points);
   }
-  const charted = distances(outlines, x0, z0, cell, n), shore = charted || new Float32Array(n * n).fill(FAR), wild = new Float32Array(n * n).fill(1);
+  const waters = [];
+  for (const lake of lakeRings()) {
+    if (lake.box[2] < a - .1 || lake.box[0] > c + .1 || lake.box[3] < b - .1 || lake.box[1] > d + .1) continue;
+    waters.push(lake.points.map(([lon, lat]) => { const p = toLocal(frame, {lat, lon}); return [p.x, p.z]; }));
+  }
+  const charted = distances(outlines, x0, z0, cell, n, waters), shore = charted || new Float32Array(n * n).fill(FAR), wild = new Float32Array(n * n).fill(1);
   const near = mainlands.filter(m => m.x + m.box[2] > x0 - REACH && m.x + m.box[0] < x0 + SPAN + REACH && m.z + m.box[3] > z0 - REACH && m.z + m.box[1] < z0 + SPAN + REACH);
   if (near.length) {
     const own = near.map(m => distances([m.carried.map(([x, z]) => [x + m.x, z + m.z])], x0, z0, cell, n) || new Float32Array(n * n).fill(FAR));
@@ -237,8 +250,14 @@ export function createWorldGround() {
       const [mx, mz] = frame.mapAt, hill = land.uniforms.wfHillShift.value;
       hill[0].set(wrap(mx / 19000, 1), wrap(mz / 19000, 1)); hill[1].set(wrap(mz / 6100, 1), wrap(mx / 6100, 1));
       hill[2].set(wrap((mx + mz * .6) / 1700, 1), wrap((mz + mx * .6) / 1700, 1)); hill[3].set(wrap(mx / 23000, 256), wrap(mz / 23000, 256));
+      // the region's rule for this frame and the cores nearest the window
+      { const region = regionTexture(frame, REGION_HALF), works = nearbyWorks(frame, {x: cx, z: cz});
+        land.uniforms.wfRegion.value = region.texture; land.uniforms.wfRegBox.value.fromArray(region.box);
+        land.uniforms.wfCores.value.forEach((v, i) => { const c = works.cores[i]; if (c) v.set(c[0], c[1], c[2]); else v.set(0, 0, 0); }); }
     }
     // the ground each scene lays for itself is left to it
+    // (whether the lamps are lit: on at dusk, thinner after midnight)
+    { const sunUp = weather?.sun?.y ?? 1; land.uniforms.wfLights.value = (1 - Math.max(0, Math.min(1, (sunUp + .14) / .11))) * (sunUp < -.2 && weather?.sun?.x > 0 ? .72 : 1); }
     land.uniforms.wfHole.value.forEach((hole, i) => {
       const m = mainlands[i];
       if (!m) return hole.set(1, 1, -1, -1);

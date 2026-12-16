@@ -13,8 +13,8 @@ import {createSound} from './sound.js';
 import {createWorld} from './world.js';
 import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playbackStatus, returnToLatest, RATES, DEFAULT_RATE, nearestRate, DURATION, clamp} from './timeline.js';
 import {drawnRoute} from './blue-flight.js';
-import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, effectsAt, span, taskingOptions, fuelLimit, siteState, fixesOn, crewAt, searchAt, holdAt, lookAt} from './game.js';
-import {dtgOf, reportText, STOPPED_KN} from './tracks.js';
+import {openGame, aircraftAt, pirAt, pirsAt, targetsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, effectsAt, span, taskingOptions, fuelLimit, siteState, fixesOn, crewAt, searchAt, holdAt, lookAt} from './game.js';
+import {dtgOf, reportText, STOPPED_KN, requirementId} from './tracks.js';
 import {isAircraft, isSatellite, collectors, findCollector, accessList, passesFor, TIER_TEXT, tierOf, isRadar, modesOf} from './sensors.js';
 import {canGaze} from './sensor-aim.js';
 import {startCamera} from './camera-session.js';
@@ -129,6 +129,12 @@ const world = () => S.payload, sim = () => S.game.sim;
 const replaying = () => isReplaying(S.clock.t, S.highWater);
 const findAsset = id => findCollector(S.payload, id);
 const openNow = t => pirsAt(sim(), t).filter(p => t < p.deadline);
+// What a sensor can be pointed at and an aircraft sent to: the open requirements and, after a requirement in two
+// parts, its moving part, which is a target of its own (tracks.js). `asked` is the requirement a target belongs to.
+const openTargets = t => targetsAt(sim(), t).filter(p => t < p.deadline);
+const asked = id => requirementId(sim().pirs.find(p => p.id === id)) || id;
+const partOf = id => sim().pirs.find(p => p.of === id) || null;
+const partName = p => p.parts ? (p.of ? p.parts.moving.name : p.parts.fixed.name) : '';
 
 // ---------------------------------------------------------------- the shell
 function build() {
@@ -218,8 +224,8 @@ function mapOptions() {
   if (key !== S.sitesKey) {
     S.sitesKey = key;
     const w = world(), fx = effectsAt(sim(), t), sites = [];
-    for (const pir of pirsAt(sim(), t)) {
-      const st = requirementState(w, S.game, pir.id, t);
+    for (const pir of targetsAt(sim(), t)) {
+      const st = requirementState(w, S.game, asked(pir.id), t);
       if (t >= pir.deadline && st.status !== 'open') continue;
       if (t >= pir.deadline + 3600) continue;
       const live = collectorsOn(pir, t), sub = live.length ? live.map(a => a.name).join(', ') + ' in reach' : t >= pir.deadline ? 'LTIOV passed' : st.status === 'open' ? 'LTIOV ' + dtg(pir.deadline).slice(3) : st.status;
@@ -250,7 +256,7 @@ function movingSites(pir, t, alert, sub) {
   const out = [{id: pir.id, kind: 'target', lat: e.lat, lon: e.lon, ringKm: Math.max(1, Math.round(e.radiusKm)), dashed: true, label: `${pir.id} · P${pir.priority} · ESTIMATE`, alert: !!alert,
     sub: `${way} · within ${Math.round(e.radiusKm)} km · ${sub}`, path: [point(e.datum), point(e), ...ahead.map(point)]}];
   const fixes = fixesOn(S.game, pir.id, t).slice(-6), r = e.report;
-  out.push({id: pir.id + '-report', kind: 'report', lat: r.lat, lon: r.lon, label: `${pir.id} LAST REPORT ${dtgOf(r.t).slice(3)}`, sub: r.kn < STOPPED_KN ? 'no way on' : `${String(r.course).padStart(3, '0')}° ${r.kn} kt`,
+  out.push({id: pir.id + '-report', kind: 'report', lat: r.lat, lon: r.lon, label: `${pir.id} ${r.kind === 'reckoned' ? 'RECKONED FROM' : r.kind === 'sighting' ? 'LAST SIGHTING' : 'LAST REPORT'} ${dtgOf(r.t).slice(3)}`, sub: r.kn < STOPPED_KN ? 'no way on' : `${String(r.course).padStart(3, '0')}° ${r.kn} kt`,
     ringKm: e.datum.kind === 'report' ? Math.round(e.farthestKm) : 0, faint: true, dashed: true});
   for (const f of fixes) out.push({id: f.id, kind: 'fix', lat: f.lat, lon: f.lon, label: `${pir.id} FIX ${dtg(f.at).slice(3)}`, sub: '',
     ringKm: e.datum.id === f.id ? Math.round(e.farthestKm) : 0, faint: true, dashed: true});
@@ -293,13 +299,13 @@ function cueList() {
   const w = world(), list = [];
   for (const e of sim().events) {
     if (['on_station', 'aircraft_lost', 'aircraft_damaged', 'turned_away', 'fuel', 'sat_interrupted', 'comms_down', 'airspace_closed', 'threat', 'counter_recon', 'white_event', 'tip', 'locating', 'metoc', 'inject',
-      'crew_search', 'contact', 'contact_lost', 'contact_released', 'search_exhausted', 'search_suspended'].includes(e.kind) && e.t > 0)
+      'crew_search', 'contact', 'contact_lost', 'contact_released', 'search_exhausted', 'search_suspended', 'search_covered'].includes(e.kind) && e.t > 0)
       list.push({t: e.t, kind: 'event', event: e});
     if (e.kind === 'pir_issued' && e.t > 0) list.push({t: e.t, kind: 'pir', pir: e.pir, event: e});
   }
   for (const pir of sim().pirs) {
     for (const pass of accessList(w, pir, pir.issued, w.duration)) list.push({t: pass.start, kind: 'pass', pass, pir: pir.id});
-    for (const c of [{t: pir.baseDeadline}, ...pir.changes.map(x => ({t: x.deadline}))]) if (c.t - 3600 > pir.issued) list.push({t: c.t - 3600, kind: 'ltiov', pir: pir.id});
+    if (!pir.of) for (const c of [{t: pir.baseDeadline}, ...pir.changes.map(x => ({t: x.deadline}))]) if (c.t - 3600 > pir.issued) list.push({t: c.t - 3600, kind: 'ltiov', pir: pir.id});
   }
   for (const s of S.game.log.shots) if (!s.bumped && s.availableAt > s.t) list.push({t: s.availableAt, kind: 'delivery', shot: s.id, pir: s.pir});
   const rank = {pir: 0, event: 1, ltiov: 2, pass: 3, delivery: 4};
@@ -315,7 +321,7 @@ function holds(cue) {
     const pir = pirAt(sim(), cue.pir, t), sat = w.satellites.find(s => s.id === cue.pass.sat);
     if (!pir || t >= pir.deadline || (S.hold.passes === 'p1' && pir.priority !== 1)) return false;
     if (cue.pass.dark || satelliteStatus(w, sim(), sat, t + 1).down) return false;
-    return requirementState(w, S.game, pir.id, t).status === 'open';
+    return requirementState(w, S.game, asked(pir.id), t).status === 'open';
   }
   if (cue.kind === 'ltiov') { const pir = pirAt(sim(), cue.pir, t); return Math.abs(pir.deadline - 3600 - t) < 1 && requirementState(w, S.game, pir.id, t).status === 'open'; }
   // (a crew that holds a contact matching the report calls the analyst as a satellite reaching a target does: always)
@@ -335,7 +341,7 @@ function describe(cue) {
   if (e.kind === 'on_station') actions.push(['Operate the sensor', () => openCamera(e.asset, e.pir)]);
   else if (e.kind === 'contact') actions.push(['Operate the sensor', () => openCamera(e.asset, e.pir)], ['Open the requirement', () => openRequirement(e.pir)]);
   else if (e.kind === 'crew_search') actions.push(['Watch from the sensor', () => openCamera(e.asset, e.pir)], ['Stop the search', () => crewWord(e.asset, 'hold')]);
-  else if (e.kind === 'search_exhausted' || e.kind === 'contact_lost' || e.kind === 'contact_released' || e.kind === 'search_suspended') actions.push(['Task this aircraft', () => openTasking(e.asset)], ['Open the requirement', () => openRequirement(e.pir)]);
+  else if (e.kind === 'search_exhausted' || e.kind === 'contact_lost' || e.kind === 'contact_released' || e.kind === 'search_suspended' || e.kind === 'search_covered') actions.push(['Task this aircraft', () => openTasking(e.asset)], ['Open the requirement', () => openRequirement(e.pir)]);
   else if (e.kind === 'threat' || e.kind === 'airspace_closed' || e.kind === 'comms_down' || e.kind === 'sat_interrupted' || e.kind === 'metoc') actions.push([e.kind === 'metoc' ? 'Read the forecast' : 'Threat picture', () => setTab('threat')]);
   else if (e.pir) actions.push(['Open the requirement', () => openRequirement(e.pir)]);
   return {tone: e.severity === 'critical' ? 'red' : e.side === 'blue' ? 'blue' : e.severity === 'major' ? 'amber' : 'white', title: e.title, detail: e.detail, actions};
@@ -439,7 +445,7 @@ function assetStatus(asset, t) {
 }
 function nextAccess(sat, t) {
   let best = null;
-  for (const pir of openNow(t)) for (const pass of passesFor(world(), sat, pir)) if (pass.end > t && pass.start < pir.deadline && (!best || pass.start < best.pass.start)) { best = {pass, pir}; break; }
+  for (const pir of openTargets(t)) for (const pass of passesFor(world(), sat, pir)) if (pass.end > t && pass.start < pir.deadline && (!best || pass.start < best.pass.start)) { best = {pass, pir}; break; }
   return best;
 }
 function showSelected() {
@@ -491,7 +497,11 @@ function pirCard(st, t) {
     .map(([a, at]) => `${a.name} ${at.phase === 'station' ? 'on station' : at.phase === 'hold' ? 'turned away' : 'ETA ' + dtg(at.eta).slice(3)}`);
   const next = closed ? [] : passRows(w, S.game, p, t, 3).filter(r => !r.late && !r.status.down).slice(0, 2).map(r => `${r.sat.name} ${dtg(r.pass.start).slice(3)} ${r.pass.mode}${r.pass.dark ? ' (night)' : ''}`);
   const exploited = st.held.filter(s => s.finding).length;
+  // a requirement in two parts: its moving part is a target of its own, with an estimate and aircraft of its own
+  const part = partOf(p.id), est = part?.aim ? part.aim(t) : null;
+  const sent = part ? w.assets.filter(isAircraft).map(a => [a, aircraftAt(sim(), a.id, t)]).filter(([, at]) => at.pir === part.id && ['transit', 'station', 'hold'].includes(at.phase)).map(([a, at]) => `${a.name} ${at.phase === 'station' ? 'on station' : 'en route'}`) : [];
   const lines = [`Asks you to <b>${esc(p.level)}</b> · needs ${esc(TIER_TEXT[p.min_res])} resolution`,
+    part ? `In two parts: <b>${esc(p.parts.fixed.name)}</b> (${esc(p.id)}) and <b>${esc(p.parts.moving.name)}</b> (${esc(part.id)}, estimate within ${Math.round(est.radiusKm)} km${sent.length ? '; ' + sent.map(esc).join(', ') : ''})` : '',
     `Imagery: <b>${st.held.length}</b> held${st.held.length ? `, ${exploited} exploited` : ''}${st.pending.length ? ` · ${st.pending.length} on order` : ''}`,
     tasked.length ? 'Aircraft: ' + tasked.map(esc).join(', ') : '', next.length ? 'Next access: ' + next.map(esc).join(' · ') : ''].filter(Boolean);
   return `<article class="wf-case ${closed ? 'closed' : ''}" data-status="${esc(st.status)}"><button class="wf-pir-card ${closed ? 'expired' : ''}" data-pir="${esc(p.id)}"><div><span class="wf-priority p${p.priority}">P${p.priority}</span><small>${esc(p.id)} · ${esc(p.sector_name)}</small>
@@ -524,7 +534,7 @@ function updatePanel(force = false) {
       ${done.length ? `<details class="wf-expired" data-key="done"><summary>${done.length} past the LTIOV</summary>${done.map(s => pirCard(s, t)).join('')}</details>` : ''}`;
   } else if (S.tab === 'collection') {
     const air = w.assets.filter(isAircraft), sats = w.satellites.filter(isSatellite);
-    const schedule = openNow(t).flatMap(p => passRows(w, S.game, p, t, 4).filter(r => !r.late).map(r => ({...r, pir: p}))).sort((a, b) => a.pass.start - b.pass.start).slice(0, 10);
+    const schedule = openTargets(t).flatMap(p => passRows(w, S.game, p, t, 4).filter(r => !r.late).map(r => ({...r, pir: p}))).sort((a, b) => a.pass.start - b.pass.start).slice(0, 10);
     html = `<div class="wf-section-head"><div><small>COLLECTION MANAGEMENT</small><h2>Your collectors</h2></div><span class="wf-count">${air.length + sats.length}</span></div>
       <p class="wf-panel-intro">Aircraft are tasked; satellites fly automatic orbits. Be on the sensor during each access.</p>
       <h3 class="wf-group-label">Aircraft · you task these</h3>${air.map(a => { const at = aircraftAt(sim(), a.id, t);
@@ -544,7 +554,7 @@ function updatePanel(force = false) {
     const reaper = w.assets.find(a => isAircraft(a) && a.profiles.close && !a.profiles.standoff), hale = w.assets.find(a => isAircraft(a) && a.profiles.standoff);
     // the low-observable aircraft take the same orbit as a Reaper at a fraction of its risk: show the difference
     const stealth = w.assets.filter(a => isAircraft(a) && a.profiles.close && a.susceptibility < .5);
-    const risk = openNow(t).map(pir => { const row = (asset, name) => { const o = asset && taskingOptions(w, sim(), asset, pir, t).find(x => x.profile === name); return o ? pct(o.risk.p) : '—'; };
+    const risk = openTargets(t).map(pir => { const row = (asset, name) => { const o = asset && taskingOptions(w, sim(), asset, pir, t).find(x => x.profile === name); return o ? pct(o.risk.p) : '—'; };
       return `<tr><td><b>${esc(pir.id)}</b><small>${esc(pir.sector_name)}</small></td><td>${row(reaper, 'close')}</td><td>${row(hale, 'standoff')}</td>${stealth.map(a => `<td>${row(a, 'close')}</td>`).join('')}</tr>`; }).join('');
     const known = fx.systems, closures = [...fx.denied];
     const down = w.satellites.filter(isSatellite).map(s => [s, satelliteStatus(w, sim(), s, t)]).filter(([, st]) => st.down);
@@ -644,18 +654,24 @@ function wireTasking(host, again) {
 function openRequirement(pirId) {
   const t = S.clock.t, w = world(), pir = pirAt(sim(), pirId, t);
   if (!pir || pir.issued > t || S.camera || S.exploit || S.briefing) return;
-  hidePanel(); S.readPirs?.add(pirId);
+  hidePanel(); S.readPirs?.add(asked(pirId));
   const dialog = openModal(`${pir.id} · ${pir.title}`, `PRIORITY ${pir.priority} · ${pir.sector_name.toUpperCase()} · LTIOV ${dtg(pir.deadline)}`, 'wf-requirement');
   const body = el('div', 'wf-req-body'); dialog.append(body);
   const paint = () => {
-    const now = S.clock.t, st = requirementState(w, S.game, pirId, now), p = st.pir, live = collectorsOn(p, now), options = taskingHtml(w, S.game, p, now);
+    // (the card is of one target; what is held and reported is the requirement's, whichever target the card is of)
+    const now = S.clock.t, st = requirementState(w, S.game, asked(pirId), now), p = pirAt(sim(), pirId, now), live = collectorsOn(p, now), options = taskingHtml(w, S.game, p, now);
     body.dataset.pir = pirId;
     const est = p.aim ? p.aim(now) : null, standing = est ? fixesOn(S.game, p.id, now) : [];
-    const locating = est ? `<div class="wf-req-live"><p class="wf-explainer"><b>Subject under way.</b> ${esc(reportText(est.report, p.motion))}</p>
+    // a requirement in two parts: which part this card is of, and the way to the other
+    const mate = p.parts ? sim().pirs.find(q => p.of ? q.id === p.of : q.of === p.id) : null;
+    const twoParts = mate ? `<div class="wf-req-parts"><p class="wf-explainer"><b>Two parts.</b> ${esc(p.parts.fixed.name[0].toUpperCase() + p.parts.fixed.name.slice(1))}: a fixed site, collected there. ${esc(p.parts.moving.name[0].toUpperCase() + p.parts.moving.name.slice(1))}: located and tracked as a subject under way; may not be present. Each exposure answers for the part it shows; the report rests on both. This card: <b>${esc(partName(p))}</b>.</p>
+      <button type="button" data-other-part="${esc(mate.id)}">${icon('arrow', 14)} ${esc(mate.id)} · ${esc(partName(mate))}</button></div>` : '';
+    const datumWord = est?.report.kind === 'reckoned' ? 'reckoning' : est?.report.kind === 'sighting' ? 'last sighting' : 'last report';
+    const locating = est ? `<div class="wf-req-live"><p class="wf-explainer"><b>${p.of ? esc(partName(p)[0].toUpperCase() + partName(p).slice(1)) + '.' : 'Subject under way.'}</b> ${esc(reportText(est.report, p.motion))}</p>
       <p class="wf-explainer" title="Aircraft are sent to the estimate and follow it; satellite accesses are those over it.">Your estimate at ${dtg(now)}: ${Math.abs(est.lat).toFixed(2)}°${est.lat >= 0 ? 'N' : 'S'} ${Math.abs(est.lon).toFixed(2)}°${est.lon >= 0 ? 'E' : 'W'}, ${est.kn < STOPPED_KN ? 'no way on' : `${String(Math.round(est.course)).padStart(3, '0')}° at ${Math.round(est.kn)} kt`},
-        DR ${est.age < 3600 ? Math.round(est.age / 60) + ' min' : (est.age / 3600).toFixed(1) + ' h'} from ${est.datum.kind === 'fix' ? 'fix ' + dtg(est.datum.at) : est.datum.kind === 'contact' ? `${esc(findAsset(est.datum.asset)?.name || 'aircraft')} contact report ${dtg(est.datum.at)} (unidentified)` : 'last report'}${est.by === 'fixes' ? ', course and speed made good between the last two positions' : est.by === 'contacts' ? ', course and speed made good between contact reports' : ''}.
+        DR ${est.age < 3600 ? Math.round(est.age / 60) + ' min' : (est.age / 3600).toFixed(1) + ' h'} from ${est.datum.kind === 'fix' ? 'fix ' + dtg(est.datum.at) : est.datum.kind === 'contact' ? `${esc(findAsset(est.datum.asset)?.name || 'aircraft')} contact report ${dtg(est.datum.at)} (unidentified)` : datumWord}${est.by === 'fixes' ? ', course and speed made good between the last two positions' : est.by === 'contacts' ? ', course and speed made good between contact reports' : ''}.
         Within <b>${Math.round(est.radiusKm)} km</b> · ${standing.length} fix${standing.length === 1 ? '' : 'es'} held.</p></div>` : '';
-    body.innerHTML = `<p class="wf-req-question">${esc(p.question)}</p>${locating}
+    body.innerHTML = `<p class="wf-req-question">${esc(p.question)}</p>${twoParts}${locating}
       <div class="wf-req-facts"><span>Asks you to <b>${esc(p.level)}</b></span><span>Needs <b>${esc(w.meta.res_tiers[p.min_res] || TIER_TEXT[p.min_res])}</b></span><span class="${now >= p.deadline ? 'late' : ''}"><b>${left(p.deadline - now)}</b></span>
         <span>Status <b>${esc(st.status)}</b></span></div>
       ${live.length ? `<div class="wf-req-live">${live.map(a => `<button class="wf-primary" data-sensor="${esc(a.id)}" data-for="${esc(p.id)}">${icon('eye', 16)} ${esc(a.name)} · target in reach · operate the sensor</button>`).join('')}</div>` : ''}
@@ -664,6 +680,7 @@ function openRequirement(pirId) {
       <h3 class="wf-group-label">Satellites · automatic orbits</h3>${options.sats}
       <div class="wf-req-actions"><button class="wf-primary" data-open-report>${icon('report', 16)} ${st.latest ? 'Supplement the report' : 'Report on this requirement'}</button></div>`;
     body.querySelector('[data-open-report]').onclick = () => openReport(pirId);
+    const other = body.querySelector('[data-other-part]'); if (other) other.onclick = () => { closeModal(); openRequirement(other.dataset.otherPart); };
     for (const img of body.querySelectorAll('[data-thumb]')) thumbFor(w, img.dataset.thumb).then(src => { if (src && img.isConnected) img.src = src; });
     S.reqKey = [Math.floor(now / 60), S.game.revision, S.game.log.shots.length].join();
   };
@@ -694,7 +711,7 @@ function openTasking(assetId) {
   if (replaying()) { replayNotice(dialog, () => openTasking(assetId)); return; }
   const body = el('div', 'wf-req-body'); dialog.append(body);
   const paint = () => {
-    const now = S.clock.t, pirs = openNow(now).sort((a, b) => a.priority - b.priority || a.deadline - b.deadline);
+    const now = S.clock.t, pirs = openTargets(now).sort((a, b) => a.priority - b.priority || a.deadline - b.deadline);
     body.innerHTML = pirs.map(p => `<section data-pir="${esc(p.id)}"><h3 class="wf-group-label"><span class="wf-priority p${p.priority}">P${p.priority}</span> ${esc(p.id)} · ${esc(p.title)} · LTIOV ${dtg(p.deadline)}</h3>
       <p class="wf-req-question small">${esc(p.question)}</p>${taskingHtml(w, S.game, p, now, assetId).aircraft}</section>`).join('') || '<p class="wf-empty">No requirement is open.</p>';
   };
@@ -760,7 +777,8 @@ async function openExploit(shotId, {back} = {}) {
   if (!stored) { toast(`Image ${shotId} is not stored in this browser; its record and findings are kept.`, true); return; }
   closeModal(); hidePanel(); setBusy(true); S.toast.classList.add('hidden');
   const finish = () => { setBusy(false); S.exploit = null; updateUI(true); };
-  const others = shotsAt(S.game, S.clock.t, shot.pir).filter(s => s.id !== shotId && delivered(s, S.clock.t));
+  // (the other exposures of the same requirement: of both its targets, where it is asked in two parts)
+  const others = shotsAt(S.game, S.clock.t, asked(shot.pir)).filter(s => s.id !== shotId && delivered(s, S.clock.t));
   S.exploit = mountExploitation(S.shell, {world: w, game: S.game, shot, url: stored.url, clock: S.clock, readOnly: false, compare: others,
     loadImage: id => loadImage(w, id), onPlayback: checkpoint,
     onFix: () => { if (S !== run) return; syncDisplay(); S.panelSignature = null; checkpoint(); },
@@ -769,6 +787,7 @@ async function openExploit(shotId, {back} = {}) {
     onReport: () => { finish(); openReport(shot.pir, shotId); }});
 }
 function openReport(pirId, cite) {
+  pirId = asked(pirId);                                    // (a report is on the requirement, whichever of its targets it was opened from)
   if (S.camera || S.exploit) return;
   hidePanel();
   const pir = pirAt(sim(), pirId, S.clock.t);

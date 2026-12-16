@@ -202,7 +202,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       `SLANT <b>${Math.round(look.slantKm)} km</b>`, radar ? 'CLOUD <b>n/a</b>' : `CLOUD <b>${pct(look.cloudField)}</b> · CFLOS <b>${pct(look.cflos)}</b>`,
       radar ? '' : `SUN <b>${Math.round(look.sun)}°</b>`, `AIM <b>${place(picture.at)}</b>`,
       // a subject under way: what the sensor is cued to is an estimate, this old and good to this
-      est ? `EST <b>${est.datum.kind === 'fix' ? 'fix' : est.datum.kind === 'contact' ? 'crew\'s contact' : 'report'} of ${dtgOf(est.datum.at).slice(3)}</b> · ${est.datum.kind === 'contact' ? Math.round(est.age / 60) + ' min' : (est.age / 3600).toFixed(1) + ' h'} old · within <b>${Math.round(est.radiusKm)} km</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
+      est ? `EST <b>${est.datum.kind === 'fix' ? 'fix' : est.datum.kind === 'contact' ? 'crew\'s contact' : est.report?.kind === 'reckoned' ? 'reckoning' : est.report?.kind === 'sighting' ? 'sighting' : 'report'} of ${dtgOf(est.datum.at).slice(3)}</b> · ${est.datum.kind === 'contact' ? Math.round(est.age / 60) + ' min' : (est.age / 3600).toFixed(1) + ' h'} old · within <b>${Math.round(est.radiusKm)} km</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     const notice = !pir ? '' : look.commercial ? `Commercial order: browse preview only; full resolution ${Math.round(look.latency / 3600)} h after collection.`
       : look.dark ? (orbital ? 'No daylight at target: EO cannot image.' : 'No daylight at target: daylight camera cannot image. M changes sensor.')
       : look.dazzle ? 'Sensor dazzled by ground laser.' : look.jam ? 'Radar jammed: noise in the receive band.' : look.latency ? `PED backlog: delivery ${span(look.latency)} late.` : '';
@@ -327,7 +327,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     const circle = (centre, radiusKm, n) => Array.from({length: n + 1}, (_, i) => spot(destination(centre, i * 360 / n, radiusKm))).filter(Boolean);
     const way = est.kn < STOPPED_KN ? 'no way on' : `${String(Math.round(est.course) % 360).padStart(3, '0')}° ${Math.round(est.kn)} kt`;
     return {at: spot(est), datum: spot(est.datum), fix: est.datum.kind === 'fix', ring: circle(est, est.radiusKm, 72), far: circle(est.datum, est.farthestKm, 96),
-      label: `EST ${way} · ±${Math.round(est.radiusKm)} km`, from: `${est.datum.kind === 'fix' ? 'FIX' : est.datum.kind === 'contact' ? 'CREW\'S CONTACT' : 'REPORT'} ${dtgOf(est.datum.at).slice(3)}`};
+      label: `EST ${way} · ±${Math.round(est.radiusKm)} km`, from: `${est.datum.kind === 'fix' ? 'FIX' : est.datum.kind === 'contact' ? 'CREW\'S CONTACT' : est.report?.kind === 'reckoned' ? 'RECKONED FROM' : est.report?.kind === 'sighting' ? 'SIGHTING' : 'REPORT'} ${dtgOf(est.datum.at).slice(3)}`};
   }
   // The exposure whose fix can be marked on the live picture: this sensor's last on the requirement it is cued
   // to, if that subject is under way, the exposure is in hand and the picture is still that moment's. Later than
@@ -425,6 +425,9 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       sun: look.sun, cloud: look.cloud, cflos: look.cflos, dark: !!look.dark, orbital, extent: pir.extent_m, crop: {zoom: taken.frame.zoom, x: 0, y: 0, ...shot},
       fx: {dazzle: look.dazzle || 0, jam: look.jam || 0, ccd: !!look.ccd}, availableAt: t + (look.latency || 0), commercial: !!look.commercial, bumped,
       visible: bumped ? 0 : seen};
+    // a requirement in two parts: the share of its other part's evidence that the same frame shows, where the two lie together
+    const mate = pir.parts ? game.sim.pirs.find(p => pir.of ? p.id === pir.of : p.of === pir.id) : null, also = mate && !bumped ? view.visible(taken.view, t, shot, mate) : 0;
+    if (also > 0) record.also = also;
     // where the sensor was aimed, when the operator had steered it off the target: the measuring tool needs it
     if (Math.hypot(taken.offset.x, taken.offset.z) > .01) record.aim = {x: Math.round(taken.offset.x * 100) / 100, z: Math.round(taken.offset.z * 100) / 100};
     // a subject under way: the estimate the sensor was cued to, which is the point the record is laid out about
