@@ -184,8 +184,9 @@ float lum(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
 // The air and the cloud. 'mask' whether the picture's own cloud mask is read near at hand (false: the far field
 // alone, a sky with no cloud close by), 'clouds' whether there is any cloud to march, 'towers' whether anything
 // stands above the low deck, 'rain', 'thermal' an infrared picture, 'lit' a sun or a twilight to light it by.
-const airShader = (layers, mean, {pattern = 1, mask = true, clouds = true, towers = true, rain = true, thermal = false, lit = true, flash = false}) => /* glsl */`
+const airShader = (layers, mean, {pattern = 1, mask = true, clouds = true, towers = true, rain = true, thermal = false, lit = true, flash = false, low = false}) => /* glsl */`
 ${mask ? '#define MASK' : ''}
+${low ? '#define LOW' : ''}
 ${clouds ? '#define CLOUDS' : ''}
 ${towers ? '#define TOWERS' : ''}
 ${rain ? '#define RAIN' : ''}
@@ -223,7 +224,9 @@ void air(vec3 d, float b, float tEnd, out vec3 scat, out vec3 trans) {
         sunl = sunThrough(y, dot(hCam + t * d, hSunDir) / (RE + y)) * hSunL;
       #endif
       // (haze is lit many times over by its own scattering: it is pale, not the colour of the light that reached it once)
-      scat += T * (sunl * (BR * rho.x * pr + hMie * rho.y * pm) + hAmb * (BR * rho.x + 2.4 * hMie * rho.y)) * dt;
+      // and so is what a long path lets through of it: a horizon seen through much haze is white, not the colour of a sunset
+      vec3 Tp = mix(T, vec3(dot(T, vec3(.3333))), .75);
+      scat += (mix(T, Tp, .4) * sunl * (BR * rho.x * pr + hMie * rho.y * pm) + Tp * hAmb * (BR * rho.x + 2.4 * hMie * rho.y)) * dt;
       od += rho * dt;
     }
     trans = exp(-(BR * od.x + 1.1 * hMie * od.y));
@@ -293,7 +296,12 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
   if (brief == 1 || e < -w - .07) return k;                 // (no cloud stands here, and none of its heaps reaches)
   // the masses and the cells of the top, riding the wind
   vec2 wq = sh.xy * geo.w, wv = vec2(dot(wq, vec2(-windWay.y, windWay.x)), dot(wq, windWay));
-  float mass = textureLod(coarse, turn * (wv / vec2(MASS, MASS * 1.5)) + cellAt[1], max(lod - 7.566, 3.)).r;
+  #ifdef LOW
+    // (from under the deck its whole underside is in view at a slant: read between the levels, or each shows where it starts)
+    float mass = brief > 0 ? textureLod(coarse, turn * (wv / vec2(MASS, MASS * 1.5)) + cellAt[1], max(lod - 7.566, 3.)).r : textureLod(soft, turn * (wv / vec2(MASS, MASS * 1.5)) + cellAt[1], max(lod - 7.566, 3.)).r;
+  #else
+    float mass = textureLod(coarse, turn * (wv / vec2(MASS, MASS * 1.5)) + cellAt[1], max(lod - 7.566, 3.)).r;
+  #endif
   vec4 c = textureLod(lumps, wv / vec2(CELL0, CELL1) + cellAt[0] + vec2(.5, -.35) * (mass - .5), max(lod - 6.373, 2.));
   if (brief == 2) {
     // how far what towers are cut from falls short of a tower at this height (-1: none can stand here at all)
@@ -313,7 +321,7 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
   // by the mass it belongs to; and a cloud is about as tall as it is broad, a dome rising from its edge
   float cap = 420. + lie * TOPM * (.34 + .2 * pillow + .09 * (fine - .5)) + 350. * clamp((mass - .3) * 2.5, 0., 1.);
   float x = clamp(heap / .16, 0., 1.), rise = 2600. + 2.6 * lie * TOPM;
-  float sharp = min(cap, 180. + .16 * rise * x * (2. - x) + 1.5 * max(heap - .16, 0.) * 2.6 * lie * TOPM);
+  float sharp = min(cap, 50. + 130. * smoothstep(0., .03, heap) + .16 * rise * x * (2. - x) + 1.5 * max(heap - .16, 0.) * 2.6 * lie * TOPM);
   k.a = mix(smoothstep(-w, w, e), cover, blur);
   k.core = mix(smoothstep(0., .13, e), cover * cover, blur);
   k.top = BASE + mix(sharp, (200. + cap) * cover * (.5 + .5 * cover), blur);
@@ -418,7 +426,8 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
     if (hits > 5.) pace *= pow(1.3, hits - 5.);
     // (a long pace through thin cloud is thin cloud, not a wall)
     // (a cloud's edge is a few tens of metres of thinning, not hundreds: what is partly cloud is mostly cloud)
-    float through = 1. - exp(-(y < BASE ? dens / 2600. : smoothstep(.02, .45, dens) / 85.) * min(pace, 1400.));
+    // (and the flecks at its very edge are thin stuff one sees through, not grains)
+    float through = 1. - exp(-(y < BASE ? dens / 2600. : smoothstep(.02, .45, dens) * mix(.2, 1., smoothstep(0., .05, k.edge)) / 85.) * min(pace, 1400.));
     vec3 color;
     #ifdef THERMAL
       // cold, and colder the higher it stands
@@ -431,6 +440,11 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
         // (worked out for the samples that count: the first few of a ray, while they still show)
         float inside = lastInside;
         if (hits < 1.5) lastTop = top;
+        #ifdef LOW
+          // seen from beneath, a cloud is as dark as it is deep overhead: thin, it is bright with the sun through it
+          if (hAlt < y) inside = lastInside = 1.;
+          else
+        #endif
         if (hits < 5. && T * through > .04) { inside = lastInside = min(1., solidAt(deckAt(mapOf(p + hSunDir * reach), y2, lod + 1.5, 0), y2, lod + 1.5, top2) * step(BASE, y2)); lastTop = top2; }
         // lit through its top, or through its side where the sun's side of it is open
         float depth = max(0., top - y) / max(mu, .18), shade = exp(-inside * (2.1 + depth / 900.) - (1. - inside) * min(depth / 2600., .5));
@@ -444,6 +458,11 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
         // (and the lie of the top there: what rises toward the sun faces away from it)
         float facing = clamp(1. - .55 * (lastTop - top) / (reach * sqrt(max(1. - mu * mu, .04))), .45, 1.25);
         direct = sunThrough(y, mu) * hSunL * shade * facing * (.25 + .5 * pow(max(cosS, 0.), 12.) * (1. - k.core));
+        #ifdef LOW
+          // Seen from beneath, a cloud is lit by what comes down through it: white where it is thin, grey where it is
+          // deep, and never the blue of the sky it hides.
+          if (hAlt < y) direct = sunThrough(top, mu) * hSunL * max(mu, .12) * .31831 * mix(.62, .1, smoothstep(80., 2600., top - y)) * (1. + .3 * pow(max(cosS, 0.), 6.));
+        #endif
       #endif
       float lift = smoothstep(BASE, max(top, BASE + 600.), y);
       color = direct + hCloudAmb * mix(.32, 1., lift) * (1. - .35 * k.core);
@@ -596,22 +615,27 @@ void main() {
     vec2 bend = vec2(textureLod(hNoise, m / 21000. + vec2(.11, .63), lod - 5.4).r, textureLod(hNoise, m / 21000. + vec2(.71, .29), lod - 5.4).r) - .47;
     vec2 bend2 = vec2(textureLod(hNoise, m / 5200. + vec2(.43, .17), lod - 3.3).r, textureLod(hNoise, m / 5200. + vec2(.83, .59), lod - 3.3).r) - .47;
     vec2 crook = 5200. * bend + 1300. * bend2;
-    vec4 land = texture2D(hLand, (m + crook - hFarBox.xy) / hFarBox.zw);
+    // (read by how broad a pixel is across the look, not along it: at a grazing look the chart would be read as one grey)
+    float landLod = log2(max(s0 * hPix * ${f(LAND_CELLS)} / hFarBox.z, 1.));
+    vec4 land = textureLod(hLand, (m + crook - hFarBox.xy) / hFarBox.zw, landLod);
     float high = 0., lie = 1.;
     #ifndef THERMAL
     if (land.b > .03) {
       // Land has height: ranges inland, ridged, falling to the coast. A look that comes down at a slant meets the
       // high ground before it would the sea, so the place seen is nearer along the look by the height there.
-      vec2 back = normalize(d.xz + vec2(1e-6)) * sqrt(max(1. - muv * muv, 0.)) / muv;
+      // (a camera low over the land is among its hills, not above them: the heights count for less the lower it flies,
+      // and never bring the place seen more than most of the way back to the camera)
+      vec2 back = normalize(d.xz + vec2(1e-6)) * sqrt(max(1. - muv * muv, 0.)) / muv * smoothstep(1200., 6000., hAlt);
+      float span = .8 * length(m - mapOf(hCam));
       vec2 at = m;
       for (int i = 0; i < 3; i++) {
-        vec4 l2 = texture2D(hLand, (at + crook - hFarBox.xy) / hFarBox.zw);
+        vec4 l2 = textureLod(hLand, (at + crook - hFarBox.xy) / hFarBox.zw, landLod);
         float r1 = textureLod(hNoise, at / 61000. + vec2(.37, .81), max(0., lod - 6.9)).r, r2 = textureLod(hNoise, at / 11000. + vec2(.13, .47), max(0., lod - 4.4)).r;
         high = smoothstep(.12, .85, l2.b) * (300. + 2300. * smoothstep(.3, .75, r1)) * (.35 + .65 * (1. - abs(2. * r2 - 1.)));
-        at = m - back * high;
+        at = m - back * min(high, span / max(length(back), 1e-3));
       }
       m = at; q = m / 9000.;
-      land = texture2D(hLand, (m + crook - hFarBox.xy) / hFarBox.zw);
+      land = textureLod(hLand, (m + crook - hFarBox.xy) / hFarBox.zw, landLod);
       // (how its slope lies to the sun, from the height a little way toward it)
       vec2 toSun = m + hSunMap * 700.;
       float r1s = textureLod(hNoise, toSun / 61000. + vec2(.37, .81), max(0., lod - 6.9)).r, r2s = textureLod(hNoise, toSun / 11000. + vec2(.13, .47), max(0., lod - 4.4)).r;
@@ -649,7 +673,10 @@ void main() {
       vec3 water = mix(hDeep, vec3(.02, .15, .15), clamp(shallow, 0., .8)) * (1. + .3 * (s1n - .5) + .2 * (s2n - .5));
       vec3 sea = water * (sunl * m0 + skyl) * .31831 * (1. - F) + mirror * F + glint;
       // whitecaps, as many as the wind raises: streaks of them where a pixel can hold one, a paler sea where it cannot
-      float caps = textureLod(hNoise, w * 230. + .11, max(0., lod - 5.3)).r * textureLod(hNoise, m / 47. + .53, max(0., lod - .5)).r;
+      // (two readings of the pattern at breadths and turns that never fall into step, or the sea shows a lattice)
+      // (the pattern is small and repeats: each reading is pushed about by a broader one, or the sea shows a lattice)
+      vec2 push = vec2(textureLod(hNoise, m / 263. + .7, max(0., lod - 2.5)).r, s2n) - .5;
+      float caps = textureLod(hNoise, w * 230. + .11 + 2.6 * push, max(0., lod - 5.3)).r * textureLod(hNoise, (m * mat2(.8, .6, -.6, .8)) / 53. + .53 + 2.1 * push.yx, max(0., lod - .5)).r;
       float foam = mix(hCaps.x * 1.4, smoothstep(hCaps.y, hCaps.y + .035, caps), 1. - smoothstep(6., 28., px));
       sea = mix(sea, vec3(.62) * (sunl * m0 + skyl) * .31831, clamp(foam, 0., 1.) * (1. - shore));
       // ---- the land of the map: country by its colour, its relief lit from the sun's side
@@ -858,7 +885,7 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
     const convects = farMost > .55;
     u.hTop.value = BASE + 900 + Math.max(farTop, .1) * TOPM * 1.09 + (convects ? 2200 : 0) + 200;
     u.hNear.value.set(anchor.x, anchor.z, ground ? ground.from : 0, ground ? ground.to : 0);
-    const needs = {pattern: near?.needs?.pattern ?? 1, mask: !!near && !(near.needs.clear), clouds, towers: clouds && (convects || BASE + 770 + .585 * farTop * TOPM > BASE + DECK - 200), rain: clouds && farMost > .62, thermal, lit: !thermal && (s.y > -.3 || moonlit), flash: !!lightning};
+    const needs = {low: free.alt < BASE + 300, pattern: near?.needs?.pattern ?? 1, mask: !!near && !(near.needs.clear), clouds, towers: clouds && (convects || BASE + 770 + .585 * farTop * TOPM > BASE + DECK - 200), rain: clouds && farMost > .62, thermal, lit: !thermal && (s.y > -.3 || moonlit), flash: !!lightning};
     airMesh.material = material('air', needs, n => airShader(layers, tile.mean, n));
     // The night sky: the turn from the catalogue's frame to space for this place and instant, the faintest star the
     // sky's own brightness leaves to the camera, and the planets where they are this ten minutes.
