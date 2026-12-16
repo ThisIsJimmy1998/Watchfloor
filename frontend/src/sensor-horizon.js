@@ -259,7 +259,7 @@ const float EDGE_LOD = 7.2, MASS = 97000., CELL0 = 30000., CELL1 = 42000., FINE 
 // What a tower is cut at, by how far up it the height is (0 its foot, 1 its top): a trunk that narrows a little as
 // it climbs, an anvil that spreads where it stops.
 float towerAt(float h) { return .52 + .1 * smoothstep(0., .7, h) - .08 * smoothstep(.76, .9, h); }
-struct Cloud { float a; float core; float top; float wet; float tall; float field; float foot; float edge; float bump; };
+struct Cloud { float a; float core; float top; float wet; float tall; float field; float foot; float edge; float bump; float broad; };
 // 'y' is the height asked about (nothing is worked out for a height no cloud here reaches) and 'lod' the breadth
 // of the reading, log2 metres. The mask is the picture's own everywhere: near the aircraft read with the picture's
 // own lattices, beyond them with the field to the horizon, the same pattern on the same sheet of the world, so
@@ -267,7 +267,7 @@ struct Cloud { float a; float core; float top; float wet; float tall; float fiel
 // (sensor-atmosphere.js): masses of different height, cells with lanes between, drawn out along the wind.
 // ('brief' 1: only the mask's edge is wanted; 2: that and what towers are cut from)
 Cloud deckAt(vec2 m, float y, float lod, int brief) {
-  Cloud k = Cloud(0., 0., BASE, 0., 0., 0., BASE, -1., 0.);
+  Cloud k = Cloud(0., 0., BASE, 0., 0., 0., BASE, -1., 0., 0.);
   vec4 fa = texture2D(hFar, (m - hFarBox.xy) / hFarBox.zw);
   float kf = clamp((fa.r - .12) / .68, 0., 1.), cover = kf * kf * (3. - 2. * kf), lie = fa.a, thick = fa.r, weight = 1., nearby = 0.;
   k.wet = fa.g;
@@ -280,6 +280,8 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
     }
   #endif
   if (cover < .012) return k;
+  // (how much of the country round is under cloud: a tower's trunk stands by this, not by the mask's every lane)
+  k.broad = smoothstep(.45, .8, cover);
   float towers = smoothstep(.6, .84, thick);
   if (y > BASE + 900. + lie * TOPM * 1.09 + 2200. * towers) return k;
   vec3 sh = sheetOf(place);
@@ -307,7 +309,8 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
   }
   float e = value - thresholdOf(cover), blur = smoothstep(9.5, 13., lod), w = mix(.012, .1, blur);
   k.edge = e;
-  if (brief == 1 || e < -w - .07) return k;                 // (no cloud stands here, and none of its heaps reaches)
+  // (no cloud of the deck stands here, and none of its heaps reaches; but over the deck a tower may)
+  if (brief == 1 || (e < -w - .07 && (towers <= 0. || y < BASE + 420. + lie * TOPM * .44))) return k;
   // the masses and the cells of the top, riding the wind
   vec2 wq = sh.xy * geo.w, wv = vec2(dot(wq, vec2(-windWay.y, windWay.x)), dot(wq, windWay));
   // (read between the tile's levels: taken from the nearest one, a tall wall seen from far off shows each level
@@ -349,14 +352,21 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
   k.top = BASE + mix(sharp, (200. + cap) * cover * (.5 + .5 * cover), blur);
   k.tall = towers * (lie * TOPM * .5 + 2200. * towers);
   k.foot = BASE + 420. + lie * TOPM * .44;
-  // (a tower's sides have the cells' heads on them for a lens that can hold them; from far off its broad form only)
-  k.field = mass + .2 * (c.r - .5) * (1. - .75 * smoothstep(5.8, 7.6, lod)) + 1.3 * (heap - e) + bump / 20000.;
-  // (a tower's own heads are bigger)
-  // (a tower's own heads are two to four kilometres across, stacked up its side: two readings, each a different way
-  // aside by the height)
+  // What towers are cut from: the masses and the cells, and on a tower's side its own heads, two to four kilometres
+  // across and as tall as they are broad, stacked: the pattern is read afresh every 1,700 m of height and eased from
+  // one reading to the next, so that a wall is turrets one on another and neither a curtain hung from its outline
+  // nor a thicket of spikes. (The deck's small billows have no part in a tower's side.)
+  k.field = mass + .2 * (c.r - .5);
+  if (towers > 0.) {
+    // (the cells read broadly: their fine grain, the same at every height, would stand up a tower's side as pipes)
+    k.field = mass + .2 * (textureLod(lumps, wv / vec2(CELL0, CELL1) + cellAt[0] + vec2(.5, -.35) * (mass - .5), max(lod - 6.373, 5.2)).r - .5);
+  }
   if (towers > 0. && lod < 11.) {
-    float ta = textureLod(soft, (m + up * vec2(.55, -.6)) / 14000. + drift[0], max(0., lod - 5.8)).r, tb = textureLod(soft, (m.yx + up * vec2(-.65, .4)) / 9500. + drift[0].yx, max(0., lod - 5.2)).r;
-    k.field += .11 * (1. - smoothstep(9.5, 11., lod)) * (.5 * (abs(2. * ta - 1.) + abs(2. * tb - 1.)) - .28);
+    float storey = max(up, 0.) / 1700., s0 = floor(storey), sf = fract(storey), lt = max(0., lod - 5.8);
+    sf = sf * sf * (3. - 2. * sf);
+    vec2 o0 = vec2(.37, .71) * s0, o1 = o0 + vec2(.37, .71), qa = m / 14000. + drift[0], qb = m.yx / 9500. + drift[0].yx;
+    float ha = mix(textureLod(soft, qa + o0, lt).r, textureLod(soft, qa + o1, lt).r, sf), hb = mix(textureLod(soft, qb + 1.7 * o0.yx, lt + .6).r, textureLod(soft, qb + 1.7 * o1.yx, lt + .6).r, sf);
+    k.field += .12 * (1. - smoothstep(9.5, 11., lod)) * (.5 * (abs(2. * ha - 1.) + abs(2. * hb - 1.)) - .28);
   }
   k.edge = heap;
   return k;
@@ -366,25 +376,29 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
 // it stops. Sets 'column' to the top of what stands here, for the light.
 float solidAt(Cloud k, float y, float lod, out float column) {
   column = k.top;
-  if (k.a <= .003) return 0.;
-  float soft = mix(.04, .12, smoothstep(5., 9., lod));
-  float dens = k.a * smoothstep(BASE - 150., BASE + 200., y) * (1. - smoothstep(mix(BASE, k.top, 1. - soft), k.top, y));
+  float soft = mix(.04, .12, smoothstep(5., 9., lod)), dens = 0.;
+  if (k.a > .003) dens = k.a * smoothstep(BASE - 150., BASE + 200., y) * (1. - smoothstep(mix(BASE, k.top, 1. - soft), k.top, y));
   #ifdef TOWERS
     if (k.tall > 2000.) {
       float h = (y - k.foot) / k.tall, s = mix(.012, .06, smoothstep(8., 12., lod));
-      column = max(k.top, k.foot + k.tall * smoothstep(.5, .62, k.field) * k.core);
+      // A tower stands on the deck's own cloud at its foot; above that its trunk is whole, whatever lanes the mask
+      // has under it (cut by every one of them it was a row of organ pipes).
+      float stand = mix(k.core, k.broad, smoothstep(0., .22, h));
+      column = max(k.top, k.foot + k.tall * smoothstep(.5, .62, k.field) * stand);
       if (h < 1. && h > -.6) {
-        // (the anvil is thin toward its rim and does not reach far from its trunk)
-        float th = towerAt(h);
-        // (the anvil is thin and frays toward its rim)
-        float fray = smoothstep(.7, .8, h);
-        dens = max(dens, smoothstep(2000., 4000., k.tall) * k.core * smoothstep(th - s, th + s + .05 * fray, k.field) * (1. - smoothstep(.9, 1., h)) * mix(1., .5 * smoothstep(th - s, th + .12, k.field), fray));
+        // (the anvil is thin and frays toward its rim, and does not reach far from its trunk)
+        float th = towerAt(h), fray = smoothstep(.7, .8, h);
+        dens = max(dens, smoothstep(2000., 4000., k.tall) * stand * smoothstep(th - s, th + s + .05 * fray, k.field) * (1. - smoothstep(.9, 1., h)) * mix(1., .5 * smoothstep(th - s, th + .12, k.field), fray));
       }
     }
   #endif
   #ifdef RAIN
     // rain hangs under what rains, in shafts, heaviest under a tower
-    if (k.wet > 0. && y < BASE + 100.) dens += .05 * k.wet * k.a * (.4 + 1.2 * smoothstep(.4, .65, k.field)) * (1. + 1.5 * step(300., k.tall));
+    if (k.wet > 0. && y < BASE + 100.) {
+      dens += .11 * k.wet * k.a * (.12 + 1.5 * smoothstep(.42, .6, k.field)) * (1. + 1.5 * step(300., k.tall));
+      // and scud: ragged shreds hanging under the base of what rains, for a camera near enough to see them
+      dens = max(dens, .6 * k.wet * k.a * smoothstep(50., 130., k.bump) * smoothstep(BASE - 380., BASE - 200., y));
+    }
   #endif
   return dens;
 }
@@ -437,7 +451,8 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
     if (open && t >= nearUntil && !last && (high || pace > 260.)) {
       float span = high ? max(8. * pace, 3000.) : 2.2 * pace;
       Cloud kb = deckAt(mapOf(p), y, log2(span) - 1., high ? 2 : 1);
-      if (high ? kb.field < -.1 : kb.edge < -.1) { before = t; t += span * (.6 + .35 * jitter); continue; }
+      // (with room for a tower's own heads, which the broad look does not read)
+      if (high ? kb.field < -.22 : kb.edge < -.1) { before = t; t += span * (.6 + .35 * jitter); continue; }
       nearUntil = t + span;
     }
     // (close to the camera a cloud is wisps, not grains: read it broadly)
@@ -449,7 +464,7 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
       // nothing here; well inside a cloud's outline and above its top, come down most of the room there is
       before = t; open = true;
       // (and clear of any cloud's outline, as far as the mask says the nearest edge is)
-      t += k.core > .6 && y > top ? max(pace, min(.6 * (y - top) / max(-climb, .06), 1200. + .03 * t)) : max(pace, min(-1200. * k.edge, 1500.));
+      t += k.tall > 2000. && y > k.foot ? max(pace, clamp(6000. * (towerAt(clamp((y - k.foot) / k.tall, 0., 1.)) - k.field - .04), 150., 1500.)) : k.core > .6 && y > top ? max(pace, min(.6 * (y - top) / max(-climb, .06), 1200. + .03 * t)) : max(pace, min(-1200. * k.edge, 1500.));
       continue;
     }
     if (open && t - before > 60.) {
@@ -474,7 +489,9 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
     // (the face of a cloud is where it was found, and it is a face: what is taken there does not hang on how far into
     // its thinning edge the search happened to stop, or each ray would shade it for itself)
     bool face = hits < 1.5 && y >= BASE;
-    float through = face ? .9 * smoothstep(-.004, .012, k.edge + (k.tall > 2000. ? max(0., k.field - .5) : 0.)) + .05 : 1. - exp(-(y < BASE ? dens / 2600. : smoothstep(.02, .45, dens) * mix(.5, 1., smoothstep(0., .03, k.edge)) / 85.) * min(pace, 1400.));
+    // (a tower's side over the deck is whole: the mask's lanes under it are not windows in it)
+    bool trunk = k.tall > 2000. && y > top + 60.;
+    float through = face ? (trunk ? .95 : .9 * smoothstep(-.004, .012, k.edge) + .05) : 1. - exp(-(y < BASE ? dens / 2600. : smoothstep(.02, .45, dens) * mix(.5, 1., smoothstep(0., .03, k.edge)) / 85.) * min(pace, 1400.));
     vec3 color;
     #ifdef THERMAL
       // cold, and colder the higher it stands
@@ -526,8 +543,8 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
       float lift = smoothstep(BASE, max(top, BASE + 600.), y);
       // (the sky's light and the light of the cloud round it: what the sun does not reach is grey, not the sky's blue)
       // (and the creases between a cloud's heads are darker than the heads)
-      float crease = mix(.62, 1., smoothstep(-80., 30., k.bump));
-      color = (direct + mix(hCloudAmb, vec3(lum(hCloudAmb)), .45) * 1.15 * mix(.42, 1., lift) * (1. - .25 * k.core)) * crease;
+      float crease = trunk ? 1. : mix(.62, 1., smoothstep(-80., 30., k.bump));
+      color = (direct + mix(hCloudAmb, vec3(lum(hCloudAmb)), .7) * 1.15 * mix(.42, 1., lift) * (1. - .25 * k.core)) * crease;
       if (y < BASE) color *= .55;
       #ifdef FLASH
         float off2 = dot(mapOf(p) - hStrike, mapOf(p) - hStrike);
