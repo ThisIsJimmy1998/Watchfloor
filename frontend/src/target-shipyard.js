@@ -30,6 +30,34 @@ export function seeded(seed) {
   return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
 }
 
+// Follow a deckhouse's sloping walls and clipped corners. The wall shows
+// between the panes as mullions. A paler upper section picks up the sky.
+function glaze(m, lo, hi, y, height, {glass, sill, h, aft = false}) {
+  const centre = lo.reduce(([x, z], p) => [x + p[0] / lo.length, z + p[1] / lo.length], [0, 0]);
+  for (let i = 0; i < lo.length; i++) {
+    const j = (i + 1) % lo.length;
+    const dx = lo[j][0] - lo[i][0], dz = lo[j][1] - lo[i][1], length = Math.hypot(dx, dz);
+    if (aft ? dz > 0 : dz < 0) continue;
+    const portion = dz ? 1 : Math.min(1, 9 / length);
+    const start = !dz && (aft ? dx < 0 : dx > 0) ? 1 - portion : 0;
+    const panes = Math.max(1, Math.round(portion * length / (1.55 * h)));
+    // Interpolate along the two uprights at the window height, then across.
+    const point = (along, rise) => {
+      const f = (sill + rise * h) / height, t = start + along * portion;
+      const coord = k => (lo[i][k] * (1 - f) + hi[i][k] * f) * (1 - t) + (lo[j][k] * (1 - f) + hi[j][k] * f) * t;
+      return [coord(0) + .05 * dz / length, y + sill + rise * h, coord(1) - .05 * dx / length];
+    };
+    const sky = painted(dx && dz ? 0x809aa7 : 0x526e80, glass);
+    for (let n = 0; n < panes; n++) {
+      const a = (n + .075) / panes, b = (n + .925) / panes;
+      const pane = (bottom, top, paint) => m.face(paint,
+        [point(a, bottom), point(b, bottom), point(b, top), point(a, top)], [centre[0], y + sill, centre[1]]);
+      pane(0, .72, glass);
+      pane(.72, 1, sky);
+    }
+  }
+}
+
 export function yard() {
   const k = kit(), soups = new Map();
   const soup = paint => { const key = paint.color + ',' + paint.sar + ',' + paint.ir; let s = soups.get(key); if (!s) soups.set(key, s = {paint, p: [], n: []}); return s; };
@@ -73,11 +101,13 @@ export function yard() {
     },
     // A deckhouse: a rectangle from x0 (aft) to x1 (forward), half-width hw, whose top is drawn in by `a` aft,
     // `f` forward and `s` each side, with its corners cut by `cut`. Faceted warship structures are these.
-    house(x0, x1, hw, y0, h, paint, {f = 0, a = 0, s = 0, cut = 0, top = paint, z = 0} = {}) {
+    house(x0, x1, hw, y0, h, paint, {f = 0, a = 0, s = 0, cut = 0, top = paint, z = 0, glazing} = {}) {
       const outline = (xa, xb, r, c) => c > 0 ? [[xa, z - r + c], [xa + c, z - r], [xb - c, z - r], [xb, z - r + c], [xb, z + r - c], [xb - c, z + r], [xa + c, z + r], [xa, z + r - c]]
         : [[xa, z - r], [xb, z - r], [xb, z + r], [xa, z + r]];
       const r1 = Math.max(.05, hw - s);
-      return m.prism(outline(x0, x1, hw, cut), outline(x0 + a, x1 - f, r1, cut > 0 ? Math.min(cut, r1 * .6) : 0), y0, y0 + h, paint, top);
+      const lo = outline(x0, x1, hw, cut), hi = outline(x0 + a, x1 - f, r1, cut > 0 ? Math.min(cut, r1 * .6) : 0);
+      if (glazing) glaze(m, lo, hi, y0, h, glazing);
+      return m.prism(lo, hi, y0, y0 + h, paint, top);
     },
     // A round or many-sided bar between two points: masts, booms, barrels, pipes, spuds.
     tube(p, q, r, paint, n = 6, r2 = r) {
@@ -178,7 +208,12 @@ export function loft(model, form, paints) {
   for (const r of [...raised, ...bulwark]) for (const x of [r.from, r.to]) if (Math.abs(x) < L / 2 - .1) xs.push(x - .03, x + .03);
   xs.sort((a, b) => a - b);
   const st = xs.filter((x, i) => i === 0 || x - xs[i - 1] > .02);
-  const n = st.length, rows = st.map(x => { const d = deckY(x); return [-below / d, 0, boot / d, .5, .8, 1]; });
+  // The lower paint can extend just above the sea. Keep the original loft
+  // stations and normals, including the taper around the bow and transom.
+  const n = st.length, rows = st.map(x => {
+    const d = deckY(x);
+    return [-below / d, (form.antiRise ?? 0) / d, boot / d, .5, .8, 1];
+  });
   const band = [paints.anti ?? paints.boot, paints.boot, paints.low ?? paints.side, paints.side, paints.side];
   for (const side of [-1, 1]) {
     const P = st.map((x, i) => rows[i].map(s => shell(x, s, side)));

@@ -11,9 +11,9 @@ import {apron, utilityStation, yardLamp} from './industrial-structures.js';
 import {axle, localFrame, yardVehicle} from './yard-vehicles.js';
 
 const tau=2*Math.PI, both=[-1,1];
-const olive=0x65714c, moss=0x4a5639, band=0x3b452d, cap=0xb3aa88;
+const olive=0x697658, moss=0x4c5946, band=0x333e36, cap=0xb3aa88;
 const sand=0xa89c70, joint=0x303b40, steel=0x657376, zinc=0x98a4a2, iron=0x39454a;
-const concrete=0xb8b3a1, render=0x8f8b7d, shell=0xe7e8e2, gore=0xd6dad6, dark=0x10171c;
+const concrete=0xbcb5a3, render=0x989487, shell=0xebeae2, gore=0xcdd3d0, dark=0x10171c;
 const rubber=0x202528, chrome=0xb4bcba, pane=0x1b3340, amber=0xee9b26, brake=0xb23a2a;
 const hatch=0x58643f, cooler=0x6c7758;
 const vector=p=>new THREE.Vector3(...p);
@@ -895,7 +895,7 @@ function operationsBuilding(ctx,bx,bz){
 function trackerPier({box,rod,shade},x,z){
   const pier=[x,apron+.52,z];
   shade(x,z,.5,.5,.8);
-  box(0x8f8b7d,x,apron+.008,z,.66,.016,.66);
+  box(0x989487,x,apron+.008,z,.66,.016,.66);
   box(concrete,x,apron+.24,z,.5,.48,.5);
   box(0x77756b,x,apron+.03,z,.52,.06,.52);
   box(render,x,apron+.5,z,.6,.04,.6);

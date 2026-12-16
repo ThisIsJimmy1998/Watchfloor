@@ -8,7 +8,7 @@
 // sights at the moment the drawn path joins the rules' route, from the same place, so nothing jumps.
 //
 // An aircraft with an imaging radar and no camera (the RQ-4B, the RQ-180) has no such picture: its radar does not
-// transmit on the ground or below 600 m, and the console says what the aircraft is doing in words. Above that its
+// transmit on the ground or below 600 m, and the console can instead show an unrecordable airfield view. Above that its
 // radar picture is the rules' own.
 //
 // Nothing here decides what an exposure is worth. In a sight from the field no target is chosen and nothing can be
@@ -16,9 +16,10 @@
 import {sightOf as ruledSight, turretOf, lensOf, lookFrom, FREE} from './sensor-aim.js';
 import {isSatellite, isRadar, sensorFor} from './sensors.js';
 import {targetsFor, effectsAt, siteState} from './game.js';
-import {km, destination, sunElevation} from './geo.js';
+import {km, bearing, destination, sunElevation} from './geo.js';
 import {toLocal} from './world-frame.js';
 import {LIMITS, REACH, horizonDip, groundRange, drop} from './sensor-horizon.js';
+import {trafficAt} from './blue-traffic.js';
 import {flightAt, blueNear, FLIGHT} from './blue-flight.js';
 import {basePlaces, airframeOf} from './blue-bases.js';
 import {withCountries} from './country-places.js';
@@ -42,7 +43,8 @@ export function withBases(world, sim, t, sight) {
   sight.view = withCountries(world, sight.view, (site, at) => siteState(world, sim, site, at));
   const near = basesInView(world, sight.view);
   if (!near.length) return sight;
-  sight.view = {...sight.view, scenes: [...sight.view.scenes, ...near.map(pir => ({pir, ccd: false}))], blue: blueNear(world, sim, t, new Set(near.map(p => p.base)))};
+  sight.view = {...sight.view, scenes: [...sight.view.scenes, ...near.map(pir => ({pir, ccd: false}))],
+    traffic: near.flatMap(p => trafficAt(world, sim, t, p.base)), blue: blueNear(world, sim, t, new Set(near.map(p => p.base)))};
   return sight;
 }
 
@@ -58,7 +60,7 @@ export function aheadOf(flight, size, fov = FIELD_VIEW.lens) {
 function fieldSight(world, sim, source, t, flight, targets, {gaze, size, mode: wanted}) {
   const epoch = Date.parse(world.epoch), day = sunElevation(flight.lat, flight.lon, epoch + t * 1000) > FREE.twilight;
   const mode = wanted && !isRadar(wanted) && sensorFor(source, wanted) ? wanted : day && sensorFor(source, 'EO') ? 'EO' : sensorFor(source, 'IR') ? 'IR' : 'EO';
-  const lens = lensOf(turretOf(source, mode), size.width), spec = airframeOf(source), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lens = lensOf(turretOf(source, mode) || {gsd: .2, ref_km: 1}, size.width), spec = airframeOf(source), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const want = gaze || aheadOf(flight, size), yaw = ((want.yaw % 360) + 360) % 360, pitch = clamp(want.pitch, LIMITS.down, LIMITS.up), fov = clamp(want.fov, lens.narrowest, lens.widest);
   // the turret: under the nose, ahead of the aircraft's middle, lifted with the nose when the aircraft is
   const eye = destination(flight, flight.heading, spec.nose / 1000), high = flight.alt * 1000 + spec.eye + spec.nose * Math.sin((flight.pitch || 0) * RAD);
@@ -83,6 +85,22 @@ function fieldSight(world, sim, source, t, flight, targets, {gaze, size, mode: w
     view: {...look, at, orbital: false, extent: across, zoom: 1, free, flare: null, own: source.id, scenes: world.pirs.map(pir => ({pir, ccd: fx.ccd.has(pir.sector) && !!pir.deceivable}))}};
 }
 
+// From a stationary aircraft, follow a passing visitor until it clears the field.
+// This is a visual cue only. Dragging or zooming takes control immediately.
+// Ease back onto the nose as the visitor moves away.
+function rampGaze(world, sim, source, flight, t) {
+  if (!['hold', 'parked'].includes(flight.phase)) return null;
+  const eye = destination(flight, flight.heading, airframeOf(source).nose / 1000);
+  const candidates = trafficAt(world, sim, t, flight.base).filter(a => a.phase !== 'parked');
+  const nearest = candidates.map(a => ({a, d: km(a, eye) * 1000})).sort((a, b) => a.d - b.d)[0];
+  if (!nearest || nearest.d > 3500) return null;
+  const {a, d} = nearest, offset = (bearing(eye, a) - flight.heading + 540) % 360 - 180;
+  const f = unit((3500 - d) / 1300), weight = f * f * (3 - 2 * f);
+  const pitch = a.ground ? FIELD_VIEW.level : Math.atan2(a.agl, d) / RAD;
+  return {yaw: flight.heading + offset * weight, pitch: FIELD_VIEW.level + (pitch - FIELD_VIEW.level) * weight,
+    fov: Math.max(FIELD_VIEW.lens, Math.min(56, 2 * Math.atan2(/^F/.test(a.type) ? 17 : 34, d) / RAD))};
+}
+
 // The whole sight at one moment, for every collector: sensor-aim.js's sight, or the sight from the field while an
 // aircraft is on the ground or on its drawn path. The options are sensor-aim.js sightOf's.
 export function sightOf(world, sim, source, t, options = {}) {
@@ -90,12 +108,17 @@ export function sightOf(world, sim, source, t, options = {}) {
   const flight = flightAt(world, sim, source, t);
   if (!flight || !flight.drawn) { const s = ruledSight(world, sim, source, t, options); s.flight = flight; return withBases(world, sim, t, s); }
   const size = options.size || {width: 1920, height: 1200};
+  const gaze = options.gaze || (options.airfield && rampGaze(world, sim, source, flight, t)) || null;
   if (!turretOf(source)) {
-    // a radar and no camera: nothing to show until the radar is on, and then the rules' own radar picture
+    // A local taxi view is scenery only. It never adds a camera, target or evidence to the roster.
+    if (options.airfield && (flight.ground || flight.agl <= FLIGHT.radarOn)) {
+      const taxi = fieldSight(world, sim, source, t, flight, [], {gaze, size});
+      return withBases(world, sim, t, {...taxi, airfield: true});
+    }
     if (!flight.ground && flight.agl > FLIGHT.radarOn) { const s = ruledSight(world, sim, source, t, options); s.flight = flight; if (s.ok) return withBases(world, sim, t, s); }
     return {ok: false, orbital: false, targets: [], aim: null, flight, radarOnly: true};
   }
-  return withBases(world, sim, t, fieldSight(world, sim, source, t, flight, targetsFor(world, sim, source, t, options.mode ?? null), {gaze: options.gaze || null, size, mode: options.mode ?? null}));
+  return withBases(world, sim, t, fieldSight(world, sim, source, t, flight, targetsFor(world, sim, source, t, options.mode ?? null), {gaze, size, mode: options.mode ?? null}));
 }
 
 // What the console says of an aircraft while it is drawn on or near its field, or null when the rules' own status

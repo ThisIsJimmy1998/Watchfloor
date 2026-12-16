@@ -41,14 +41,16 @@ export function taskingHtml(world, game, pir, t, only) {
   const sector = world.sectors[pir.sector];
   const aircraft = world.assets.filter(isAircraft).filter(a => !only || a.id === only).map(asset => {
     const at = aircraftAt(game.sim, asset.id, t), options = taskingOptions(world, game.sim, asset, pir, t);
-    const here = at.pir === pir.id && ['transit', 'station', 'hold'].includes(at.phase);
+    const queued = at.phase === 'queued';
+    const here = at.pir === pir.id && ['transit', 'station', 'hold', 'queued'].includes(at.phase);
     return `<article class="tk-asset"><header><b>${esc(asset.name)}</b><span>${esc(asset.roster.type)}</span>
-      <em>${at.lost ? 'Lost' : here ? (at.phase === 'station' ? 'On station here' : at.phase === 'hold' ? 'Turned away, holding' : 'En route here') : esc({parked: 'Parked · ' + asset.home.name, turnaround: 'Turnaround until ' + dtg(at.readyAt),
+      <em>${at.lost ? 'Lost' : queued ? `Queued · ${esc(at.pir)} · release ${dtg(at.launchAt)}` : here ? (at.phase === 'station' ? 'On station here' : at.phase === 'hold' ? 'Turned away, holding' : 'En route here') : esc({parked: 'Parked · ' + asset.home.name, turnaround: 'Turnaround until ' + dtg(at.readyAt),
         repair: 'In repair until ' + dtg(at.readyAt), holding: 'Holding · Philippine Sea', transit: 'En route · ' + (at.pir || ''), station: 'On station · ' + (at.pir || ''), hold: 'Turned away · ' + (at.pir || ''), rtb: 'RTB'}[at.phase] || '')}</em></header>
       ${options.map(o => {
         const look = o.look, f = look.ok ? fit(pir, look.mode, look.tier) : {tone: 'red', text: 'No line of sight from this station'};
         const same = here && at.profile === o.profile;
         return `<div class="tk-option ${f.tone}"><div><strong>${esc(o.label)}</strong>
+          ${o.queue && !o.blocked ? `<span>Runway ${esc(o.queue.runway)} · behind ${esc(o.queue.queueFor)} · release <b>${dtg(o.queue.launchAt)}</b> (+${Math.ceil((o.queue.launchAt - t) / 60)} min)</span>` : ''}
           <span>${Math.round(o.distanceKm)} km · on station <b>${dtg(o.eta)}</b>${o.late ? ' · <i class="late">after the LTIOV</i>' : ''}</span>
           <span>${look.ok ? `${esc(MODE_TEXT[look.mode])}, GSD ${look.gsd.toFixed(2)} m · ${esc(f.text)}` : esc(f.text)}</span>
           ${o.height?.climbing ? `<span>Still climbing on arrival: ${o.height.km.toFixed(1)} of ${o.height.cruiseKm.toFixed(1)} km; at cruise by ${dtg(o.height.cruiseAt)}. Look shown at arrival height.</span>` : ''}
@@ -63,9 +65,10 @@ export function taskingHtml(world, game, pir, t, only) {
           <span class="tk-risk">Engagement risk <b>${pct(o.risk.ingress)}</b> on arrival, <b>${pct(o.risk.p)}</b> over a six-hour orbit${o.risk.p ? `; if hit, ${pct(o.risk.killShare)} shot down` : ''}</span>
           <small>${esc(o.risk.why)}${o.risk.warned ? '; defences forewarned by OPFOR UAS reconnaissance of ' + esc(asset.home.name) : ''}${o.risk.alerts ? `; alert state raised by ${o.risk.alerts} earlier detection(s)` : ''}</small>
           ${o.denied ? `<span class="late">Air-defence closure over ${esc(sector.name)} until ${dtg(o.deniedUntil)}: aircraft will be turned away</span>` : ''}</div>
-          <button type="button" data-task="${esc(asset.id)}" data-profile="${esc(o.profile)}" ${o.blocked || same ? 'disabled' : ''}>${same ? 'Tasked' : o.blocked ? esc(o.blocked) : at.airborne ? 'Retask' : 'Launch'}</button>
-          ${o.search && !o.blocked && !same ? `<button type="button" class="tk-hold" data-task="${esc(asset.id)}" data-profile="${esc(o.profile)}" data-hold="1" title="Orbits the datum; the crew does not search. Search with the sensor yourself.">${at.airborne ? 'Retask' : 'Launch'}: hold at datum, no search</button>` : ''}</div>`;
+          <button type="button" data-task="${esc(asset.id)}" data-profile="${esc(o.profile)}" ${o.blocked || same ? 'disabled' : ''}>${same ? 'Tasked' : o.blocked ? esc(o.blocked) : at.airborne || queued ? 'Retask' : 'Launch'}</button>
+          ${o.search && !o.blocked && !same ? `<button type="button" class="tk-hold" data-task="${esc(asset.id)}" data-profile="${esc(o.profile)}" data-hold="1" title="Orbits the datum; the crew does not search. Search with the sensor yourself.">${at.airborne || queued ? 'Retask' : 'Launch'}: hold at datum, no search</button>` : ''}</div>`;
       }).join('')}
+      ${queued ? `<button type="button" class="tk-rtb" data-rtb="${esc(asset.id)}">Cancel launch</button>` : ''}
       ${at.airborne && !at.damaged && at.phase !== 'rtb' ? `<button type="button" class="tk-rtb" data-rtb="${esc(asset.id)}">Return ${esc(asset.name)} to base</button>` : ''}</article>`;
   }).join('');
   const passes = passRows(world, game, pir, t, 8);

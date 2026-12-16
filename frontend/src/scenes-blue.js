@@ -19,6 +19,8 @@ import {draft, paint, hash, P} from './target-works.js';
 import {sunElevation} from './geo.js';
 import {FIELDS, toSite, toField, padOf} from './blue-bases.js';
 import {rampMesh} from './ramp-aircraft.js';
+import {groveMesh} from './scenes-hainan.js';
+import {seaTiles} from './target-water.js';
 
 const WHITE = 0xe9eae4, YELLOW = 0xd8a820, RAD = Math.PI / 180;
 const slab = {sar: .16, ir: .56}, white = paint(WHITE, slab), yellow = paint(YELLOW, slab);
@@ -34,13 +36,14 @@ const link = (u, v0, v1, half = 11.5, flare = 16) => { const a = Math.min(v0, v1
 const lampVertex = `attribute vec3 color; attribute float size; uniform float uNight; varying vec3 vColor; varying float vSize;
 uniform vec3 wfCurve; vec4 wfCurved(vec4 w){ vec2 o = w.xz - wfCurve.xy; w.y -= wfCurve.z * dot(o, o); return w; }
 void main(){ vec4 mv = viewMatrix * wfCurved(modelMatrix * vec4(position, 1.)); gl_Position = projectionMatrix * mv; float px = size * projectionMatrix[1][1] * 520. / max(1., -mv.z);
-  vColor = color; vSize = px; gl_PointSize = clamp(px, 2.2, 26.); }`;
+  // By day only the lens is visible. The soft halo blooms as the light fades.
+  vColor = color; vSize = px; gl_PointSize = mix(clamp(px * .12, 1., 3.), clamp(px, 2.2, 20.), uNight); }`;
 const lampFragment = `uniform float uNight; uniform float wfSensor; varying vec3 vColor; varying float vSize;
 void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = 1. - smoothstep(.35, 1., d);
   // a lamp smaller than a pixel is as much dimmer as it is smaller
-  float far = clamp(vSize / 2.2, .5, 1.);
+  float far = clamp(vSize / 2.2, .5 * uNight, 1.);
   if (wfSensor > .5 && wfSensor < 1.5) discard;
-  vec3 c = wfSensor > 1.5 ? vec3(.85) : vColor; float k = wfSensor > 1.5 ? .3 : mix(.1, 1., uNight);
+  vec3 c = wfSensor > 1.5 ? vec3(.85) : vColor; float k = wfSensor > 1.5 ? .3 : mix(.035, 1., uNight);
   gl_FragColor = vec4(c, a * k * far); }`;
 const poolVertex = 'uniform vec3 wfCurve; vec4 wfCurved(vec4 w){ vec2 o = w.xz - wfCurve.xy; w.y -= wfCurve.z * dot(o, o); return w; } attribute vec2 spread; varying vec2 vSpread; void main(){ vSpread = spread; gl_Position = projectionMatrix * viewMatrix * wfCurved(modelMatrix * vec4(position, 1.)); }';
 const poolFragment = `uniform float uNight; uniform float wfSensor; varying vec2 vSpread;
@@ -185,6 +188,63 @@ function town(d, cx, cz, across, deep, {yaw = 0, block = 64, seed = 1, fill = .7
 }
 // The perimeter of a field: a patrol road with a fence outside it, round an outline given in the field's frame.
 function perimeter(d, outline) { const loop = [...outline, outline[0]]; d.road(loop, 5, P.gravel, .04); d.fence(loop.map(([u, v], i) => [u, v]), 2.6); }
+
+// Low, uneven tree lines seen beyond the field from a parked aircraft. Work
+// in runway metres, including where the regional plain supplies the floor.
+// Leave the approach clear and break the rows up into groves and grassy gaps.
+function fieldEdge(g, d, F, bands, keep = () => true) {
+  const rnd = random('field edge/' + F.id), trees = [], bark = rgb(0x615540, .3, .46);
+  const y = F.id === 'BASA' ? 3.02 : F.elevation;
+  for (const [a, b, v, width, count] of bands) {
+    for (let i = 0; i < count; i++) {
+      const u = a + (b - a) * rnd(), side = v + width * rnd();
+      const tall = 4 + 3 * rnd() + 1.5 * Math.sin(u / 76);
+      for (let j = 0; j < 6; j++) {
+        const [x, z] = toSite(F, [u + (rnd() - .5) * 68, side + (rnd() - .5) * 35]);
+        if (!keep(x, z) || d.taken(x, z, 5)) continue;
+        const palm = rnd() < .13, r = tall * (.7 + .66 * rnd());
+        trees.push({x, z, y, r, palm, near: Math.abs(v) < 500 && r > 5});
+        if (!palm) {
+          d.box(x, z, .48, .48, r * .88, bark, y - F.elevation);
+          trees.push({x: x + 2, z: z - 1.5, y: y - .55, r: r * .36});
+        }
+      }
+    }
+  }
+  if (trees.length) {
+    const mesh = groveMesh(trees);
+    mesh.material = fieldLeaves(mesh.material);
+    g.add(mesh);
+  }
+}
+
+// Break the close canopy into sunlit boughs and fine sprays. The projections
+// cross at different angles so the grain follows both sides and tops of trees.
+// Mip filtering closes up the silhouettes when a tree is only a few pixels.
+let leaves;
+function fieldLeaves(shared) {
+  if (leaves) return leaves;
+  leaves = shared.clone();
+  leaves.customProgramCacheKey = () => 'wf-field-leaves';
+  leaves.onBeforeCompile = shader => {
+    shared.onBeforeCompile(shader);
+    shader.uniforms.wfLeafMap = {value: seaTiles().grain};
+    shader.vertexShader = 'varying vec3 wfBranch;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nwfBranch = position;');
+    shader.fragmentShader = 'varying vec3 wfBranch;\nuniform sampler2D wfLeafMap;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      vec2 canopy = wfBranch.xz + wfBranch.y * vec2(.63, -.92);
+      float clump = texture2D(wfLeafMap, canopy / 391.).r;
+      float leaf = texture2D(wfLeafMap, (wfBranch.zy + wfBranch.x * vec2(.47, .74)) / 109.).g;
+      float fleck = texture2D(wfLeafMap, canopy / 38.).b;
+      float spray = .36 * clump + .42 * leaf + .22 * fleck;
+      float facing = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+      if (spray < .48 - .48 * facing) discard;
+      diffuseColor.rgb *= mix(vec3(.25, .31, .36), vec3(2.05, 1.87, 1.47), smoothstep(.31, .72, spray));
+    `);
+  };
+  return leaves;
+}
 // The uncrewed aircraft detachment's ground station: shelters, a satellite terminal and its aerials.
 function groundStation(d, u, v, yaw = 0) {
   d.in(u, v, yaw, () => { d.plate(0, 0, 46, 30, P.fresh, .04); for (const x of [-12, 0]) { d.box(x, -4, 9, 2.6, 2.7, rgb(0xb9b5a8, .9, .6), .2); d.plate(x, -4, 8.6, 2.3, P.roofGrey, 2.92); }
@@ -336,6 +396,37 @@ const extras = F => {
 // island's north-west tip, the wartime Northwest Field beyond the forest, and the village of Yigo to the south. A
 // bomber base: heavy bombers, tankers and transports stand on its ramp, a helicopter squadron on the north ramp.
 // Fill: every building, street, stand and distance; the coast is drawn from memory of the map, not from a survey.
+// The distinctive double row of pale parking bays at Andersen. Each stretch between
+// crossways has a single outline so the seams, weathering and shadows run across it.
+function centralRamp(pave, d, north, lights) {
+  const half = 22;
+  for (let j = 1; j < north.cross.length; j++) {
+    const a = north.cross[j - 1] + 11.5, b = north.cross[j] - 11.5;
+    const edge = sign => {
+      const at = (u, v) => [u, sign * v];
+      const row = [at(a, half + 25), at(a + 25, half)];
+      for (let i = 0; i < 16; i++) {
+        const u = a + 100 + 86 * i;
+        const small = hash(u, sign) < .24, w = small ? 14 : 32, depth = small ? 78 : 96;
+        if (hash(u, sign + 6) < .1) continue;
+        row.push(at(u - w - 7, half), at(u - w, half + 7), at(u - w, depth - 6),
+          at(u - w + 6, depth), at(u + w - 6, depth), at(u + w, depth - 6),
+          at(u + w, half + 7), at(u + w + 7, half));
+        const stop = sign * (depth - 16);
+        d.line(u, 0, u, stop, .32, yellow);
+        d.line(u - 5, stop, u + 5, stop, .42, yellow);
+        d.stain('grime', u, stop * .75, 1.6 * w, 44, 0, true);
+        d.stain('oil', u + 3, stop * .8, 4, 5, hash(i, j), true);
+        lights.lamp(u + w - 3, sign * (depth + 1), 'blue', .64);
+      }
+      return row.concat([at(b - 25, half), at(b, half + 25)]);
+    };
+    pave.lay([...edge(-1), ...edge(1).reverse()], {...pave.concrete, color: 0xb8b5ab});
+    d.line(a - 11.5, 0, b + 11.5, 0, .38, yellow);
+    d.stain('rubber', (a + b) / 2, 0, b - a, 2, 0, false, .03);
+  }
+}
+
 function andersen(g, F, rnd) {
   const site = p => toSite(F, p), top = F.elevation, X = extras(F);
   sea(g, 16000, 0x163f5c);
@@ -354,7 +445,7 @@ function andersen(g, F, rnd) {
   land(g, rounded([[1150, 3900], [1700, 3500], [2150, 4000], [2000, 4700], [1350, 4800]], 4), {h: top + 62, color: 0x526043, kind: 'scrub', edge: 'beach', relief: 22});
   // the airfield itself is kept mown; the base behind it stands in clearings of the forest
   land(g, box(-2060, -720, 2060, 640).map(site), {h: top + .03, color: 0x5f6c48, kind: 'grass', edge: 'none'});
-  const pave = pavements(g, F), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), N = F.north, s = F.side, back = F.apron.far, r1 = F.runways[1];
+  const pave = pavements(g, F, {runwayColor: 0xaaa8a1}), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), N = F.north, s = F.side, back = F.apron.far, r1 = F.runways[1];
   // the far runway's side: cross taxiways between the two runways, its parallel taxiway, the north ramp and the dispersals west of it
   for (const u of N.cross) pave.lay(link(u, r1.v + 30.5, F.runways[0].v - 30.5), pave.concrete);
   pave.lay(box(N.cross[0] - 11.5, N.taxiway - 11.5, N.cross.at(-1) + 11.5, N.taxiway + 11.5), pave.concrete);
@@ -369,6 +460,7 @@ function andersen(g, F, rnd) {
   d.in(0, 0, turn, () => {
     d.in(0, 0, 0, () => {
       paintField(d, F);
+      centralRamp(pave, d, N, lights);
       d.line(N.cross[0], N.taxiway, N.cross.at(-1), N.taxiway, .3, yellow);
       for (const u of N.cross) d.line(u, r1.v, u, F.runways[0].v, .3, yellow);
       for (const u of [-700, 700]) d.line(u, N.taxiway, u, r1.v, .3, yellow);
@@ -434,7 +526,7 @@ function andersen(g, F, rnd) {
     // navigation aids: a localiser beyond each end of each runway, glide paths beside the touchdown zones, windsocks,
     // the surveillance radar, the beacon, and the satellite station on the cliff side
     for (const rw of F.runways) { localiser(d, rw.a - 330, rw.v); localiser(d, rw.b + 330, rw.v); glideSlope(d, rw.a + 330, rw.v - Math.sign(rw.v) * 130); glideSlope(d, rw.b - 330, rw.v - Math.sign(rw.v) * 130); }
-    windsock(d, -1200, 0); windsock(d, 1200, 0); X.spin(radarTower(d, 300, 0, 20)); beacon(d, 1100, -980); d.aerial(1250, -1150, 30);
+    windsock(d, -1200, 185); windsock(d, 1200, 185); X.spin(radarTower(d, 300, -185, 20)); beacon(d, 1100, -980); d.aerial(1250, -1150, 30);
     for (const [u, v, r] of [[1500, -1320, 9], [1580, -1250, 6], [1420, -1260, 6]]) { d.cyl(u, v, r * .6, 3, P.cream); d.ball(u, v, r, P.white, 3 + r * .7); d.claim(u, v, r * 2 + 6, r * 2 + 6); }
     d.shed(1500, -1420, 40, 16, 5, {style: 'flat', seed: 23});
     perimeter(d, fenceLine);
@@ -470,6 +562,8 @@ function andersen(g, F, rnd) {
   low.road([[-2900, -3700], [-2300, -3420], [-1300, -2950]], 5, P.gravel); for (let i = 0; i < 6; i++) { low.box(-2700 + i * 190, -3640 + i * 96, 14, 8, 3, P.cream); low.plate(-2700 + i * 190, -3640 + i * 96, 15, 9, P.roofGreen, 3.02); }
   low.carPark(-2500, -3470, 16, 1, {seed: 3, fill: .3, yaw: -.45}); low.cyl(-7500, -7250, 3, 22, P.white); low.cone(-7500, -7250, 3.4, 4, P.red, 22); low.box(-7470, -7220, 14, 8, 3.2, P.cream);
   low.build(g, 3);
+  fieldEdge(g, d, F, [[-1680, 1300, -1000, -330, 94], [-1840, 1540, 1170, 120, 50]],
+    (x, z) => onTop(x, z) && !e.taken(x, z, 8));
   d.build(g, top);
   const field = (x, z) => { const [u, v] = toField(F, [x, z]); return u > -2100 && u < 2100 && v > -800 && v < 660; };
   dress(g, rnd, -4200, -3400, 3400, 4800, {trees: 420, huts: 0, y: top, keep: (x, z) => onTop(x, z) && !field(x, z) && !d.taken(x, z, 9) && !e.taken(x, z, 9) && !inBase(x, z)});
@@ -560,7 +654,25 @@ function basa(g, F, rnd) {
   d.road(highway, 9); d.road([[-1880, -250], site([-400, -1000])], 7); d.road([[-2500, 900], [-900, 2100], [600, 3450]], 7); d.road([[1500, -3450], [2100, -1200], [3450, -300]], 6);
   d.road([[-900, 2100], [900, 1500], [2300, 2000], [3450, 1700]], 6); d.road([[2100, -1200], [1500, 300], [900, 1500]], 5, P.gravel); d.road([site([1700, -700]), [2100, -1200]], 6);
   // braided channels down the river bed, and the road bridge over it
-  for (const o of [-60, 30, 110]) d.road(bed.slice(0, 6).map(([x, z], i) => [x + 60 * Math.sin(i * 1.3 + o), z + 230 + o * .6 + 40 * Math.sin(i * 2.1 + o)]), 14 + (o > 0 ? 8 : 0), WATER, .12);
+  // Follow cross sections of the two banks. Broad, pale shingle bars separate
+  // narrow strands of water which split and rejoin as the valley widens.
+  for (let k = 0; k < 4; k++) {
+    const path = [];
+    for (let i = 0; i <= 80; i++) {
+      const j = Math.min(4, Math.floor(i / 16)), f = i / 16 - j;
+      const split = .5 + .33 * Math.sin(i * .14 + k * 2) * Math.sin(i * .09) + .08 * Math.sin(i * .58 + k);
+      path.push([0, 1].map(axis => {
+        const cross = n => bed[n][axis] * (1 - split) + bed[11 - n][axis] * split;
+        return (1 - f) * cross(j) + f * cross(j + 1);
+      }));
+    }
+    for (let i = 1; i < path.length; i++) {
+      const w = (k === 0 ? 18 : 8) * (1 + .4 * Math.sin(i * .33 + k));
+      d.run(...path[i - 1], ...path[i], w * 2.8, 0, rgb(0xc9c1b0, .24), .02);
+      d.run(...path[i - 1], ...path[i], w, 0, WATER, .06);
+      d.spot(...path[i], w / 2, WATER, .06);
+    }
+  }
   d.run(-1820, -2420, -1960, -2900, 10, 1.2, P.concrete, .3);
   canal(d, [[3450, -2500], [2300, -700], [1900, 900], [1500, 2200], [900, 3450]]); canal(d, [[2300, -700], [1200, -1500], [300, -2100], [-200, -2700]], 5); canal(d, [[1900, 900], [600, 800], [-600, 1300], [-1700, 1250]], 5);
   canal(d, [[-3450, -300], [-2600, -500], [-2050, -700]], 5);
@@ -570,13 +682,25 @@ function basa(g, F, rnd) {
     d.shed(90, 10, 60, 36, 6, {roof: P.roofGrey, style: 'flat', seed: 4}); d.block(-100, 20, 60, 12, 2, {seed: 5}); d.court(-100, 50); });
   for (const [x, z, a, b, yaw, sd] of [[-1050, 2550, 700, 500, -.7, 3], [2450, -1050, 600, 400, .3, 4], [1850, 2250, 500, 420, 1.1, 6], [-2450, -850, 420, 700, .2, 7], [2900, 1500, 420, 520, -.2, 8], [700, -2850, 620, 380, .4, 9], [-300, 3000, 520, 380, .1, 10], [3000, -2300, 420, 420, 0, 11]])
     town(d, x, z, a, b, {yaw, seed: sd, fill: .7, keep: free, ragged: 170, block: 58, tall: .03});
+  // Farm lanes and scattered pale roofs beyond the eastern fence.
+  d.in(0, 0, turn, () => {
+    d.road([[-2140, 521], [-860, 559], [524, 554], [1600, 618], [2450, 571]], 5, P.gravel);
+    for (const [u, v] of [[-1780, 480], [-1210, 508], [-589, 513], [440, 516], [1340, 548], [1740, 565], [1890, 560], [2270, 524]]) {
+      if (d.taken(...d.where(u, v), 23)) continue;
+      d.shed(u, v, 22 + 16 * hash(u), 13, 6, {roof: hash(v) > .4 ? P.roofGrey : P.roofRed, seed: u, plant: false});
+      d.run(u + 6, v + 6, u + 6, v + 50, 4, 0, P.gravel, .05);
+    }
+  }, 3.02 - top);
+  fieldEdge(g, d, F, [[-2370, 2530, 320, 140, 202], [-2500, 2700, 760, 500, 250],
+    [-2400, 2300, 1470, 560, 210], [-2000, 2000, -1160, -580, 130]], free);
   d.build(g, top);
   dress(g, rnd, -3450, -3450, 3450, 3450, {trees: 420, huts: 0, y: top, keep: (x, z) => !base(x, z) && !river(x, z) && (d.taken(x, z, 30) && !d.taken(x, z, 4))});
   // the base's own trees: along its streets and round its buildings, none on the airfield
   dress(g, rnd, -2300, -2300, 2300, 2300, {trees: 520, huts: 0, y: top, keep: (x, z) => { const [u, v] = toField(F, [x, z]); return within(inner, x, z) && v < -445 && !d.taken(x, z, 5) && (u < 1100 || v < -900); }});
   // Mount Arayat alone on the plain to the north-east; Pinatubo and the Zambales range along the west; Natib to the south
   relief(g, [[26900, -23800, 6200, 1026], [-15000, -16700, 9500, 1486], [-21000, -15500, 9000, 1580], [-20000, -25000, 9000, 1350], [-24500, -8000, 9000, 1150], [-26000, 1500, 9500, 950], [-23000, 10000, 9000, 760],
-    [-9700, 31000, 10500, 1253], [-30000, -18000, 11000, 1400], [-31000, -4000, 11000, 1100]], 7, top - 30);
+    [-9700, 31000, 10500, 1253], [-30000, -18000, 11000, 1400], [-31000, -4000, 11000, 1100],
+    [24700, -16400, 8400, 390], [27300, -9800, 6900, 260], [23700, -4700, 6200, 225], [28500, 2200, 8100, 290]], 7, top - 30);
   return {d, lights, turn, y: top + .3, tower: [600, -330, 31], extras: X};
 }
 
@@ -595,6 +719,11 @@ function bautista(g, F, rnd) {
   shallows(g, 2300, 0, 620, 3400, 0x3a9c9c, .5, {depth: 3, reef: true}); shallows(g, -2300, 2500, 1500, 1200, 0x2f8f96, .5, {depth: 6});
   const fenceLine = [[-1880, -110], [-800, -110], [-800, -500], [-60, -500], [-60, -110], [1560, -110], [1560, 640], [1300, 820], [-760, 820], [-760, 270], [-1880, 270]];
   land(g, fenceLine.map(site), {h: top + .03, color: 0x64714b, kind: 'grass', edge: 'none'});
+  // Longer, drier grass toward the sea and a line of shaded properties
+  // behind the smaller apron on the airport side of the field.
+  land(g, [[260, -109], [1559, -109], [1559, 182], [1140, 182],
+    [1030, 105], [750, 82], [534, 26], [467, -28], [257, -45]].map(site),
+    {h: top + .045, color: 0x8c805e, kind: 'grass', edge: 'none'});
   const pave = pavements(g, F, {runwayKind: 'tarmac', runwayColor: 0x5b5f62}), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), back = F.apron.far, V = F.civil;
   // the airport's side: its apron and the two links to the runway; a small apron for light aircraft east of it
   pave.lay(box(V.apron.a, V.apron.near, V.apron.b, V.apron.far), pave.concrete);
@@ -643,7 +772,22 @@ function bautista(g, F, rnd) {
     d.shed(-190, V.apron.far - 40, 50, 26, 8, {roof: P.roofBlue, doors: 2, seed: 10, apron: 10}); fireStation(d, -110, -210, Math.PI / 2);
     for (let u = V.apron.a + 60; u < V.apron.b; u += 160) { d.mast(u, V.apron.far - 6, 24, Math.PI / 2); lights.lamp(u, V.apron.far - 6, 'flood', 2.6, 24); lights.pools.push([u, V.apron.far + 34, 78]); }
     d.tankFarm(-760, -200, 1, 2, 6, 8); for (const u of [-150, -110]) { d.shed(u + 300, -160, 30, 26, 7, {roof: P.roofGrey, style: 'vault', doors: 1, seed: 27 + u, yaw: 0, apron: 8}); }
-    pave.lay(box(120, -110, 420, -150), pave.concrete);
+    pave.lay(box(120, -120, 312, -150), pave.concrete);
+    pave.lay([[312, -120], [404, -120], [434, -145], [542, -145], [542, -228], [392, -228], [392, -150], [312, -150]],
+      {...pave.concrete, color: 0xb8b0a1});
+    pave.lay(link(482, -145, -22.5, 10, 13), pave.asphalt);
+    d.line(482, -22.5, 482, -167, .26, yellow, .36);
+    d.line(412, -167, 517, -167, .26, yellow, .36);
+    for (let i = 0; i < 4; i++) {
+      const u = 412 + 35 * i;
+      d.shed(u, -241, 29, 24, 7, {roof: i === 1 ? P.roofGrey : P.white, doors: 2, plant: false, seed: i + 40});
+      d.line(u, -167, u, -210, .26, yellow, .36);
+      d.stain('grime', u, -199, 18, 24, 0, true, .34);
+    }
+    d.road([[-58, -479], [595, -430], [1040, -449], [1660, -395]], 5.5, P.gravel);
+    d.road([[594, -430], [567, -240], [544, -202]], 5.5, P.gravel);
+    town(d, 212, -350, 420, 118, {seed: 161, block: 50, fill: .7, tall: .04});
+    town(d, 1330, -320, 393, 116, {seed: 163, block: 53, fill: .76, tall: .04});
     // navigation aids
     localiser(d, -1830, 0); localiser(d, 1430, 0); glideSlope(d, -1180, -100); glideSlope(d, 780, -100); windsock(d, -1300, -80); windsock(d, 900, -80, 2); X.spin(radarTower(d, 1300, -60, 18)); beacon(d, 1480, 200);
     perimeter(d, fenceLine);
@@ -665,6 +809,10 @@ function bautista(g, F, rnd) {
   d.in(-1500, 1280, .35, () => { d.plate(0, 0, 90, 70, P.lawn, .06); d.shed(0, -60, 54, 22, 12, {wall: P.cream, roof: P.roofBlue, plant: false, seed: 14}); for (const x of [-22, 22]) { d.box(x, -44, 7, 7, 24, P.cream); d.cone(x, -44, 5, 8, P.roofBlue, 24); } });
   d.road([[-1650, 1450], [-1300, 1900], [-950, 2600]], 8); d.in(-2500, -300, .12, () => { d.cyl(0, 0, 60, 9, P.cream); d.cyl(0, 0, 44, 1, P.lawn, 9); d.carPark(0, 90, 40, 2, {seed: 15, fill: .4}); });
   d.shed(-600, -900, 160, 90, 12, {roof: P.roofFlat, style: 'flat', seed: 16, yaw: .1}); d.carPark(-600, -800, 56, 2, {seed: 17, fill: .7, yaw: .1}); d.shed(-1650, 500, 90, 60, 7, {roof: P.roofGrey, style: 'flat', seed: 18, yaw: .1});
+  town(d, -1330, 533, 960, 411, {yaw: -.06, seed: 112, fill: .89, keep: free, ragged: 50, block: 42, tall: .05});
+  town(d, 1028, -815, 1100, 560, {yaw: .07, seed: 113, fill: .82, keep: free, ragged: 80, block: 45, tall: .04});
+  fieldEdge(g, d, F, [[-1740, -875, -194, -212, 88], [20, 1590, -273, -157, 160],
+    [-1600, -830, 335, 175, 52]], free);
   d.build(g, top);
   dress(g, rnd, -3450, -3450, 1900, 3450, {trees: 520, huts: 0, y: top, keep: (x, z) => free(x, z) && !d.taken(x, z, 5) && hash(Math.round(x / 7), Math.round(z / 7)) < .5});
   dress(g, rnd, -1000, -200, 1700, 1000, {trees: 260, huts: 0, y: top, keep: (x, z) => { const [u, v] = toField(F, [x, z]); return within(inner, x, z) && v > 450 && !d.taken(x, z, 5); }});

@@ -7,6 +7,7 @@
 // by eye) and every copy on a ramp shares it; all the copies of a base are merged into one mesh. Nose along +x,
 // starboard +z, wheels on y = 0.
 import * as THREE from 'three';
+import {trafficModel} from './traffic-aircraft.js';
 import {kit, kitMesh, tone} from './target-core.js';
 
 const TAU = Math.PI * 2;
@@ -82,45 +83,6 @@ const TYPES = {
     wings(k, {x: -14.6, y: y + .9, z0: .8, half: 6.2, root: 5.2, tip: 2.2, sweep: 35, thick: .08}, c);
     tube(k, -13.5, -21.5, y - 1.5, 0, .28, DARK, .6);
   },
-  // Boeing C-17A: 53 m long, 51.8 m span, 16.8 m to the top of its T-tail; high wing, four engines.
-  airlifter(k) {
-    const c = tone(0x70767b, .95, .57), y = 3.6;
-    body(k, [[26.5, y - .8, .3, .3], [24.5, y - .3, 2.0, 1.9], [21, y + .1, 3.2, 3.2], [-6, y + .1, 3.3, 3.25], [-17, y + 1.3, 2.2, 2.2], [-26.5, y + 2.7, .6, .6]], c, 10);
-    k.box(23.4, 0, 1.6, 3.4, .6, GLASS, y + 1.9);
-    k.box(-1, 0, 13, 7.6, 2.2, c, y - 2.9);
-    wings(k, {x: 7.4, y: y + 3.1, z0: 2.6, half: 25.9, root: 11.4, tip: 3.6, sweep: 25, rise: -1.6, thick: .12}, c);
-    for (const side of [-1, 1]) {
-      for (const [f, dx] of [[.3, -3.2], [.56, -6.4]]) { const z = side * 25.9 * f, yy = y + 3.1 - 1.6 * f - 2.0; tube(k, 7.4 + dx + 4.4, 7.4 + dx - 1.6, yy, z, 1.25, PALE, .8); k.box(7.4 + dx, z, 3.6, .28, 1.2, c, yy + .9); }
-      for (const x of [-.5, -3]) wheels(k, x, side * 3.9, .65, y - 2.6);
-    }
-    wheels(k, 20.5, 0, .55, y - 2.6);
-    fin(k, {x: -15.5, y: y + 3.3, height: 9.0, root: 9.4, tip: 6.0, sweep: 40}, c);
-    wings(k, {x: -20.4, y: y + 12.2, z0: .2, half: 9.9, root: 5.6, tip: 2.6, sweep: 27, thick: .09}, c);
-  },
-  // Lockheed C-130J: 29.8 m long, 40.4 m span, 11.8 m high; straight high wing, four turboprops.
-  hercules(k) {
-    const c = tone(0x767c7f, .95, .56), y = 2.6;
-    body(k, [[14.9, y - .6, .3, .3], [13.4, y - .2, 1.5, 1.4], [11, y, 2.1, 2.05], [-3.5, y, 2.15, 2.1], [-10, y + 1.1, 1.3, 1.2], [-14.9, y + 2.0, .4, .4]], c, 10);
-    k.box(12.6, 0, 1.2, 2.6, .5, GLASS, y + 1.15);
-    wings(k, {x: 5.2, y: y + 2.0, z0: 1.6, half: 20.2, root: 4.9, tip: 2.6, sweep: 2, thick: .15}, c);
-    for (const side of [-1, 1]) {
-      for (const f of [.25, .5]) { const z = side * 20.2 * f; tube(k, 7.4, 2.6, y + 1.6, z, .62, c, .7); propeller(k, 7.55, y + 1.6, z, 2.05); }
-      k.box(-.6, side * 2.35, 6, 1, 1.5, c, y - 2.2); wheels(k, -.6, side * 2.2, .62, y - 1.4);
-    }
-    wheels(k, 10.8, 0, .45, y - 1.6);
-    fin(k, {x: -8.8, y: y + 1.7, height: 7.3, root: 6.6, tip: 2.8, sweep: 26}, c);
-    wings(k, {x: -10.6, y: y + 2.2, z0: .5, half: 8.05, root: 4.3, tip: 2.0, sweep: 8, thick: .1}, c);
-  },
-  // A twin-finned air-superiority fighter of the F-22's size: 18.9 m long, 13.6 m span, 5.1 m high.
-  fighter(k) {
-    const c = tone(0x7b8085, .9, .58), y = 1.9;
-    body(k, [[9.45, y, .05, .05], [7.5, y + .05, .55, .6], [5, y + .15, .85, 1.0], [1, y + .1, .85, 1.9], [-5, y + .05, .7, 2.0], [-8.6, y, .5, 1.7]], c, 10);
-    body(k, [[6.3, y + .75, .05, .3], [5.2, y + 1.0, .32, .42], [3.6, y + .95, .3, .44], [2.4, y + .75, .05, .3]], GLASS, 8);
-    wings(k, {x: 2.8, y, z0: 1.8, half: 6.8, root: 7.6, tip: 1.6, sweep: 42, thick: .05}, c);
-    wings(k, {x: -5.6, y, z0: 1.7, half: 4.4, root: 3.6, tip: 1.2, sweep: 42, thick: .05}, c);
-    for (const side of [-1, 1]) { fin(k, {x: -4.2, y: y + .5, height: 3.1, root: 4.2, tip: 1.6, sweep: 30, z: side * 1.7, lean: side * .45}, c); tube(k, -8.2, -9.45, y, side * .8, .55, PIPE, .9); wheels(k, -1.4, side * 1.6, .38, y - .6); }
-    wheels(k, 5.2, 0, .3, y - .6);
-  },
   // KAI FA-50PH, the Philippine Air Force's light fighter: 13.1 m long, 9.45 m span, 4.8 m high; one engine, one fin.
   lightFighter(k) {
     const c = tone(0x8a9095, .9, .57), y = 1.75;
@@ -175,35 +137,65 @@ const TYPES = {
   },
 };
 const VARIANTS = {
-  bomber: k => TYPES.bomber(k), tanker: k => TYPES.tanker(k), airlifter: k => TYPES.airlifter(k), hercules: k => TYPES.hercules(k), fighter: k => TYPES.fighter(k),
+  bomber: k => TYPES.bomber(k), tanker: k => TYPES.tanker(k),
   lightFighter: k => TYPES.lightFighter(k), helicopter: k => TYPES.helicopter(k),
   airlinerBlue: k => TYPES.airliner(k, 0x1f4f8f), airlinerYellow: k => TYPES.airliner(k, 0xe0b422), airlinerRed: k => TYPES.airliner(k, 0xb32d2a),
   commuter: k => TYPES.turboprop(k, WHITE, true), patrol: k => TYPES.turboprop(k, tone(0x7d8387, .95, .56), false),
 };
-export const RAMP_TYPES = Object.keys(VARIANTS);
+// Parked copies share the visitors' shapes. Their wheels are down and the
+// propellers are at rest, so every part can go into the static ramp batch.
+const PARKED = {airlifter: 'C17', hercules: 'KC130', fighter: 'F22'};
+export const RAMP_TYPES = [...Object.keys(VARIANTS), ...Object.keys(PARKED)];
 // The true size of each, metres: [length, span], for laying out the bays they stand in.
 export const RAMP_SIZE = {bomber: [48.5, 56.4], tanker: [41.5, 39.9], airlifter: [53, 51.8], hercules: [29.8, 40.4], fighter: [18.9, 13.6], lightFighter: [13.1, 9.45], helicopter: [19.8, 16.4],
   airlinerBlue: [37.6, 35.8], airlinerYellow: [37.6, 35.8], airlinerRed: [37.6, 35.8], commuter: [27.2, 27], patrol: [27.2, 27]};
 const built = new Map();
 export function rampModel(kind) {
-  if (!built.has(kind)) { const k = kit(); VARIANTS[kind](k); built.set(kind, k.geometry()); }
+  if (built.has(kind)) return built.get(kind);
+  if (PARKED[kind]) {
+    const {body, gear, hubs, prop} = trafficModel(PARKED[kind]);
+    const parts = [body, ...gear.map(g => g.geometry)].map(geometry => ({geometry}));
+    for (const [x, y, z] of hubs || []) parts.push({geometry: prop, x, y, z});
+    const g = join(parts);
+    g.userData.shared = true;
+    built.set(kind, g);
+  } else {
+    const k = kit();
+    VARIANTS[kind](k);
+    built.set(kind, k.geometry());
+  }
   return built.get(kind);
 }
-// Every aircraft of a ramp as one mesh. `list` is [{kind, x, z, heading}] in the scene's metres, heading in
-// degrees true; `y` the height of the pavement.
-export function rampMesh(list, y) {
-  const position = [], normal = [], color = [], tones = [], m = new THREE.Matrix4(), n3 = new THREE.Matrix3(), v = new THREE.Vector3();
-  for (const a of list) {
-    const g = rampModel(a.kind), p = g.attributes.position, n = g.attributes.normal;
-    m.makeRotationY((90 - a.heading) * Math.PI / 180).setPosition(a.x, y, a.z); n3.getNormalMatrix(m);
-    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m); position.push(v.x, v.y, v.z); v.fromBufferAttribute(n, i).applyMatrix3(n3); normal.push(v.x, v.y, v.z); }
-    color.push(...g.attributes.color.array); tones.push(...g.attributes.tone.array);
+
+// These kits are unindexed, with matching attributes. Copy directly into the
+// final arrays, including on the heavy ramp where there are many copies.
+function join(parts) {
+  const count = parts.reduce((n, p) => n + p.geometry.attributes.position.count, 0);
+  const g = new THREE.BufferGeometry(), m = new THREE.Matrix4(), v = new THREE.Vector3();
+  for (const attr of ['position', 'normal', 'color', 'tone']) {
+    const n = attr === 'tone' ? 2 : 3;
+    g.setAttribute(attr, new THREE.BufferAttribute(new Float32Array(count*n), n));
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3)); g.setAttribute('tone', new THREE.Float32BufferAttribute(tones, 2));
+  const out = g.attributes;
+  let offset = 0;
+  for (const {geometry, x = 0, y = 0, z = 0, heading = 90} of parts) {
+    const {position, normal, color, tone} = geometry.attributes;
+    m.makeRotationY((90 - heading) * Math.PI / 180).setPosition(x, y, z);
+    for (let i = 0; i < position.count; i++) {
+      v.fromBufferAttribute(position, i).applyMatrix4(m).toArray(out.position.array, 3*(offset+i));
+      v.fromBufferAttribute(normal, i).transformDirection(m).toArray(out.normal.array, 3*(offset+i));
+    }
+    out.color.array.set(color.array, 3*offset);
+    out.tone.array.set(tone.array, 2*offset);
+    offset += position.count;
+  }
   g.computeBoundingSphere();
-  const mesh = kitMesh(g);
-  mesh.name = 'ramp aircraft'; mesh.castShadow = true;
+  return g;
+}
+
+// Every parked aircraft of a ramp as one mesh, at pavement height y.
+export function rampMesh(list, y) {
+  const mesh = kitMesh(join(list.map(a => ({...a, y, geometry: rampModel(a.kind)}))));
+  mesh.name = 'ramp aircraft';
   return mesh;
 }

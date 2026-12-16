@@ -11,7 +11,7 @@
 // airfield apron north past the harbour to the head of the island, where the new works are.
 import * as THREE from 'three';
 import {M, C, ship, things, box, cyl, disc} from './target-models.js';
-import {sea, land, rect, dress, raised, shelf, blob, shallows, reef, grid, random} from './target-ground.js';
+import {sea, land, rect, dress, raised, shelf, blob, shallows, reef, channel, grid, random} from './target-ground.js';
 import {draft, inset, paint, hash, P} from './target-works.js';
 import {sunLocal} from './geo.js';
 import {apronAt} from './sorties.js';
@@ -53,11 +53,54 @@ export const OUTLINE = [[-1710, 40], [-1670, 0], [-800, 0], [-745, -55], [-745, 
 // The seawall's concrete crest and the patrol road inside it, round the outline but not through the harbour.
 function seawall(d, outline) {
   const open = points => { const keep = points.filter((p, i) => !BASIN.slice(1, -1).includes(outline[i])), cut = outline.indexOf(BASIN[BASIN.length - 1]) - (BASIN.length - 2); return [...keep.slice(cut), ...keep.slice(0, cut)]; };
-  d.wall(open(inset(outline, 9)), .9, 1.2, P.kerb); d.road(open(inset(outline, 21)), 5.5, P.gravel, .04);
+  const crest = open(inset(outline, 9));
+  // The lagoon fills now meet this side. Leave the road through to both arms.
+  const join = open(outline).indexOf(outline.at(-3));
+  d.wall(crest.slice(0, join + 1), .9, 1.2, P.kerb);
+  d.wall([[1322, 241], [-120, 241]], .9, 1.2, P.kerb);
+  d.wall([[-1430, 241], ...crest.slice(join + 1)], .9, 1.2, P.kerb);
+  d.road(open(inset(outline, 21)), 5.5, P.gravel, .04);
 }
 
 // Lay the island in a scene whose origin is `site`'s: the reef flat, the fill, every pavement and fixed work, the trees.
 // Nothing here depends on a variant: this is the place, and it is the same place from either site.
+// The long, narrow outer arm and its rounded end define the lagoon side in
+// the aerial references. Stand the port district on a separate piece of
+// reclaimed ground. The original airfield, head and small basin stay intact.
+const OUTER_ARM = [[-1430, 238], [-118, 238], [-118, 563], [-67, 617],
+  [34, 626], [636, 623], [918, 599], [1220, 578], [1340, 587],
+  [1370, 612], [1380, 666], [1350, 705], [1270, 728], [947, 682],
+  [643, 666], [-345, 677], [-996, 624], [-1320, 534], [-1430, 398]];
+const HEADLAND = [[1320, 239], [1733, 239], [1730, 416], [1705, 476],
+  [1660, 508], [1580, 528], [1506, 520], [1450, 488], [1368, 419]];
+function lagoonSide(d) {
+  for (const part of [OUTER_ARM, HEADLAND]) {
+    const rim = inset(part, 6);
+    d.wall([...rim.slice(1), rim[0]], 1.1, .7, P.kerb);
+  }
+  for (const x of [-1287, -762, -195]) d.road([[x, 229], [x, 292]], 7, P.old);
+  d.road([[-1320, 292], [-195, 292], [-195, 564], [-111, 641],
+    [624, 644], [919, 620], [1220, 599], [1310, 608], [1322, 678]], 7, P.old);
+  d.road([[-1300, 459], [-195, 459]], 9);
+  for (let i = 0; i < 6; i++) {
+    const u = -1210 + 175 * i;
+    d.road([[u - 77, 292], [u - 77, i ? 541 : 459]], 7);
+    d.plate(u, 370, 139, 128, i % 2 ? P.old : P.lawn, .03);
+    d.shed(u, 337, 110, 35, 8, {roof: i % 2 ? P.roofFlat : P.roofGrey, doors: 4, seed: 196 + i, apron: 12});
+    if (i % 2) d.containers(u, 412, 9, 8, 2, {seed: 162 + i});
+    else d.block(u, 409, 106, 16, 3, {seed: 178 + i});
+    if (i) d.shed(u, 509, 92, 38, 7, {roof: P.roofGrey, doors: 3, seed: 170 + i, apron: 8});
+  }
+  d.plate(1285, 655, 120, 74, P.old, .05);
+  d.plate(1064, 647, 154, 40, P.lawn, .05);
+  d.shed(1253, 656, 36, 18, 6, {seed: 188, roof: P.white});
+  d.road([[1410, 230], [1410, 368], [1490, 448], [1614, 449], [1672, 392], [1672, 227]], 7, P.old);
+  d.plate(1540, 345, 210, 159, P.lawn, .04);
+  d.plate(1575, 350, 111, 122, P.old, .06);
+  d.shed(1575, 314, 87, 32, 7, {seed: 189, roof: P.white, doors: 3});
+  d.carPark(1575, 378, 24, 2, {seed: 195, fill: .38});
+}
+
 function layIsland(g, site) {
   const origin = SITES[site], at = p => toSite(p, origin), lay = (points, options) => land(g, points.map(at), options);
   const [sx, sz] = [SITES.RADARS[0] - origin[0], SITES.RADARS[1] - origin[1]], laySpit = (points, options) => land(g, points.map(([x, z]) => [x + sx, z + sz]), options);
@@ -69,6 +112,9 @@ function layIsland(g, site) {
   for (const [u, v, rx, rz, depth] of [[-1480, 190, 520, 600, 3.8], [-720, 170, 600, 680, 3.5], [40, 150, 630, 700, 3.3], [800, 250, 590, 690, 3.5], [1480, 110, 620, 620, 3.3], [1880, -170, 600, 540, 3.1], [650, 720, 660, 820, 3.9]])
     shallows(g, ...at([u, v]), rx, rz, 0x4fb3ad, .5, {depth, reef: true});
   lay(OUTLINE, {h: GROUND, kind: 'fill', edge: 'riprap'});
+  for (const points of [OUTER_ARM, HEADLAND]) lay(points, {h: GROUND + .02, color: 0xccbea8, kind: 'fill', edge: 'riprap'});
+  reef(g, [[-1230, 537], [-510, 701], [330, 687], [1000, 713], [1340, 752]].map(at), 182, {depth: 2.1});
+  channel(g, [[220, 455], [1190, 417], [1550, 561], [1940, 642]].map(at), 336, 22);
   lay(rect(WEST, RW - 30, EAST, RW + 30), {...concrete, color: 0x8b8d8a});
   for (const [x0, x1] of [[WEST - 70, WEST], [EAST, EAST + 75]]) lay(rect(x0, RW - 30, x1, RW + 30), asphalt);
   lay(rect(WEST, TW - 11.5, EAST + 11.5, TW + 11.5), concrete);
@@ -158,6 +204,7 @@ function layIsland(g, site) {
     d.road([[-735, -226], [1500, -226], [1560, -150], fromSpit([-40, 96])], 8); d.road([[-735, -300], [360, -300]], 7); d.road([[590, -140], [1500, -140], [1500, -226]], 7);
     for (const [x, a, b, w] of [[-320, -226, -384, 6], [70, -226, -384, 6], [360, -226, -384, 7], [-640, -226, 0, 6], [330, -226, 12, 6], [590, -226, -40, 6], [726, -226, -300, 6], [820, -226, -140, 6], [1215, -226, -140, 6]]) d.road([[x, a], [x, b]], w);
     seawall(d, OUTLINE);
+    d.in(0, 0, 0, () => lagoonSide(d), .02);
       // power station: the sets run day and night, so its stacks are the hottest thing on the island
       d.shed(-540, -262, 44, 22, 9, {roof: P.roofGrey, doors: 2, seed: 31});
       for (let i = 0; i < 4; i++) { d.cyl(-555 + i * 10, -247.5, .7, 5, P.hot, 9); d.box(-555 + i * 10, -246, 2.4, 2, 2.2, P.hot, 0); }

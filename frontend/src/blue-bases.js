@@ -17,7 +17,7 @@ export const FIELDS = {
   // Andersen Air Force Base, Guam: two parallel runways, 06L/24R (3,218 m) and 06R/24L (3,409 m), on the limestone
   // plateau at the island's north end, about 188 m above the sea; the long main apron and the base lie south of them.
   ANDERSEN: {
-    id: 'ANDERSEN', bearing: 66, elevation: 188, surface: 188.3, pad: {pitch: 62, bays: 4, lane: 95, first: 70},
+    id: 'ANDERSEN', bearing: 66, elevation: 188, surface: 188.3, pad: {pitch: 62, bays: 4, lane: 69, first: 70},
     runways: [{v: 380, a: -1705, b: 1705, width: 61, low: '06R', high: '24L'}, {v: -380, a: -1609, b: 1609, width: 61, low: '06L', high: '24R'}],
     taxiway: 570, links: [-1665, -900, 0, 900, 1665], side: 1,
     apron: {a: -1500, b: 1300, near: 640, far: 930}, lane: 668, back: 880, throats: [-1380, -700, 0, 700, 1180],
@@ -37,7 +37,7 @@ export const FIELDS = {
   // Antonio Bautista Air Base, Puerto Princesa, Palawan: the air force's side of Puerto Princesa's one runway,
   // 09/27, which runs from the town to the shore of the Sulu Sea; the airport terminal is on the north side.
   BAUTISTA: {
-    id: 'BAUTISTA', bearing: 89, elevation: 3, surface: 3.3, pad: {pitch: 40, bays: 3, lane: 62, first: 56},
+    id: 'BAUTISTA', bearing: 89, elevation: 3, surface: 3.3, pad: {pitch: 40, bays: 3, lane: 54, first: 56},
     runways: [{v: 0, a: -1500, b: 1100, width: 45, low: '09', high: '27'}],
     taxiway: 150, links: [-1462, -400, 500, 1062], side: 1,
     apron: {a: -330, b: 560, near: 200, far: 395}, lane: 222, back: 372, throats: [-250, 500],
@@ -100,7 +100,7 @@ export function wayIn(field, stand, dir, touch, stop) {
 
 // ---- The holding pad at each end of the runway: a paved bay between the parallel taxiway and the runway, just
 // inboard of the end link, where an aircraft that is ready waits with its engine running. Each aircraft has its own
-// place on it (the same number as its stand), set at a slant so that it drives in from the taxiway and out again
+// place on it (the same number as its stand), clear of passing traffic on the taxiway, set at a slant so that it drives in from the taxiway and out again
 // toward the runway without turning round. `dir` is the way the runway is in use (+1 toward +u).
 export function padOf(field, dir) {
   const rw = field.runways[0], s = field.side, P = field.pad, link = dir > 0 ? field.links[0] : field.links.at(-1);

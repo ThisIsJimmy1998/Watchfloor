@@ -18,7 +18,7 @@ const paths = {
 const icon = name => `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 const button = (action, label, inside = icon(action)) => `<button type="button" data-action="${action}" title="${label}" aria-label="${label}">${inside}</button>`;
 
-export function mountViewfinder(container, {source, sourceType, mode, onExit, onShutter, onCycle, onTime, onSource, onTask, onZoom, onSteer, onReset, onResize, onMark, sensors = [], onMode, onAhead, onPitch}) {
+export function mountViewfinder(container, {source, sourceType, mode, onExit, onMenu, onShutter, onCycle, onTime, onSource, onTask, onZoom, onSteer, onReset, onResize, onMark, sensors = [], onMode, onAhead, onPitch}) {
   const previous = document.activeElement, root = document.createElement('section');
   root.className = 'wf-camera';
   root.tabIndex = -1;
@@ -32,13 +32,15 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     <div class="cam-reticle" aria-hidden="true"></div>
     <div class="cam-frame" aria-hidden="true" hidden><span>Exposure frame</span></div>
     <div class="cam-bar">
-      ${button('exit', 'Back to the map (Esc)', icon('exit') + '<span>Map</span>')}
+      ${button('exit', 'Back to the map', icon('exit') + '<span>Map</span>')}
       ${button('source', 'Choose another collector', '<b></b><span></span>' + icon('source'))}
       ${onTask ? button('task', 'Task this aircraft', icon('task') + '<span>Task</span>') : ''}
       ${sensors.length > 1 ? `<div class="cam-modes" role="group" aria-label="Sensor (M steps through)">${sensors.map(x => `<button type="button" data-mode="${x.mode}" aria-pressed="false" title="${x.label}"><b>${x.mode}</b><span>${x.short}</span></button>`).join('')}</div>` : ''}
       <div class="cam-clock"><small></small><time></time></div>
     </div>
     <div class="cam-condition"></div>
+    <div class="cam-radio" role="status" hidden></div>
+    ${onMenu ? button('menu', 'Game menu (Esc)', '<span aria-hidden="true">☰</span>') : ''}
     <div class="cam-data" aria-live="off"></div>
     <div class="cam-north" aria-hidden="true"><i>N</i></div>
     <div class="cam-ruler" hidden><i></i><span></span></div>
@@ -133,7 +135,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   }
   function controls() {
     const l = state.level ?? 0;
-    buttons.minus.disabled = !state.frame || l <= 0; buttons.plus.disabled = !state.frame || l >= 1;
+    buttons.minus.disabled = !state.frame || l <= 1e-9; buttons.plus.disabled = !state.frame || l >= 1 - 1e-9;
     label(find('.cam-zoom span'), state.fieldText || '');
     if (document.activeElement !== range) range.value = String(Math.round(l * 100));
     find('.cam-scale-track').style.setProperty('--level', (l * 100) + '%');
@@ -210,7 +212,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     onShutter({width: canvas.width, height: canvas.height});
   }
   const actions = {
-    exit: onExit, task: onTask, source: onSource, switch: onSource, shutter,
+    exit: onExit, menu: onMenu, task: onTask, source: onSource, switch: onSource, shutter,
     prev: () => onCycle(-1), next: () => onCycle(1),
     toggle: () => onTime('toggle'), slower: () => onTime('slower'), faster: () => onTime('faster'),
     reset: () => onReset?.(true), ahead: () => onAhead?.(), up: () => onPitch?.(1), down: () => onPitch?.(-1),
@@ -278,7 +280,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     if (onPitch && state.frame && (e.key === 'PageUp' || e.key === 'PageDown')) { e.preventDefault(); onPitch(e.key === 'PageUp' ? 1 : -1); return; }
     if (e.key.toLowerCase() === 'c') { e.preventDefault(); if (!e.repeat) actions.cue(); return; }
     if (e.key.toLowerCase() === 'm' && sensors.length > 1) { e.preventDefault(); if (!e.repeat && state.frame) onMode?.({next: true}); return; }
-    const action = {escape: 'exit', ' ': 'shutter', '+': 'plus', '=': 'plus', '-': 'minus', p: 'toggle', g: 'grid', r: 'reset', f: 'fix', h: 'ahead',
+    const action = {escape: onMenu ? 'menu' : 'exit', ' ': 'shutter', '+': 'plus', '=': 'plus', '-': 'minus', p: 'toggle', g: 'grid', r: 'reset', f: 'fix', h: 'ahead',
       arrowleft: 'prev', arrowright: 'next', arrowup: 'faster', arrowdown: 'slower'}[e.key.toLowerCase()];
     if (!action) return;
     e.preventDefault();

@@ -48,6 +48,11 @@ export function countryPlaces(world) {
     // (`box`: the place's ground about its own point, for working out whether a picture can see any of it)
     out = [{id: 'COUNTRY-SANYA', key: 'COUNTRY_SANYA', country: 'SANYA', name: 'Sanya and Yulin', lat: o.lat, lon: o.lon, extent_m: Math.max(x1 - x0, z1 - z0),
       box: [x0 - lay.origin[0], z0 - lay.origin[1], x1 - lay.origin[0], z1 - lay.origin[1]], layout: lay.key, variant: 'true', issued: 0, deceivable: false}];
+    // A fictional industrial yard on the western side of the bay. Its own
+    // small footprint keeps it separate from the city and airport opposite.
+    out.push({id: 'COUNTRY-SUBIC', key: 'COUNTRY_SUBIC', country: 'SUBIC', name: 'Subic Bay',
+      lat: 14.82, lon: 120.20, extent_m: 4200, box: [-2250, -2100, 500, 2100],
+      variant: 'true', issued: 0, deceivable: false});
     places.set(world, out);
   }
   return out;

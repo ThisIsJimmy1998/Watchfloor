@@ -35,6 +35,18 @@ test('the fighter measures 22 m by 15 m, as its recognition key says, and the dr
   assert.ok(Math.abs(mean(wing.map(p => p.x)) - mean(root.map(p => p.x))) < 1.5);
 });
 
+test('the fighter and both parked variants carry the forward planes and swept delta of the exercise artwork', () => {
+  for (const group of [fighter, decoy, flat]) {
+    const vertices = points(meshes(group)[0]);
+    for (const side of [-1, 1]) {
+      assert.ok(vertices.some(p => p.x > 1 && p.x < 3 && p.z*side > 3.8), 'foreplane');
+      assert.ok(vertices.some(p => p.x < -4 && p.z*side > 5.7), 'swept wing');
+    }
+  }
+  const tips = points(meshes(fighter)[0]).filter(p => p.y > 5.5);
+  assert.ok(tips.length && tips.every(p => Math.abs(p.z) > 3), 'outward-canted fins');
+});
+
 test('the fighter stands on its undercarriage with a gap beneath; the decoy lies on the apron all round', () => {
   const real = meshes(fighter)[0], fake = meshes(decoy)[0], burst = meshes(flat)[0];
   assert.ok(grounded(real) < .06, `only the wheels touch: ${grounded(real)}`);

@@ -8,11 +8,11 @@ import {build} from 'esbuild';
 // the same ID across checkout directories, fresh standalone exports and CI.
 export function buildFingerprint(root = 'frontend/src') {
   const names = readdirSync(root, {recursive:true})
-    .filter(name => /\.(js|css)$/.test(name))
+    .filter(name => /\.(js|css|mp3)$/.test(name))
     .map(name => name.split(sep).join('/')).sort();
   const hash = createHash('sha256');
   for (const name of names) {
-    const text = readFileSync(join(root,name),'utf8').replace(/\r\n?/g,'\n');
+    const text = name.endsWith('.mp3') ? readFileSync(join(root,name)).toString('base64') : readFileSync(join(root,name),'utf8').replace(/\r\n?/g,'\n');
     hash.update(JSON.stringify([name,text]));
   }
   return hash.digest('hex').slice(0,8).toUpperCase();
@@ -20,7 +20,7 @@ export function buildFingerprint(root = 'frontend/src') {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const fingerprint = buildFingerprint();
-  await build({entryPoints:['frontend/src/main.js'], bundle:true, minify:true, sourcemap:false,
+  await build({entryPoints:['frontend/src/main.js'], bundle:true, loader:{'.mp3':'base64'}, minify:true, sourcemap:false,
     define:{__WATCHFLOOR_BUILD__:JSON.stringify(fingerprint)},
     target:['es2020'], outfile:'watchfloor/web/continuous.js', format:'iife', legalComments:'linked', external:['assets/*']});
   console.log('Watchfloor build ' + fingerprint);

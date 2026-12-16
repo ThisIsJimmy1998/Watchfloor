@@ -55,6 +55,10 @@ export function eastBase(g, rnd, oz, {alongside = [], trees = 150, far = false, 
   land(g, ground, {color: FOREST, kind: 'scrub', edge: 'beach', mainland: true});
   { const hr = random('yulin/hills'); for (const [x, z, rx, rz, relief] of [[-1750, -1750, 950, 620, 80], [0, -1950, 1100, 560, 110], [1750, -1800, 950, 640, 90]]) land(g, rounded(blob(x, z + oz, rx, rz, hr, 14, .22)), {h: 3.02, color: FOREST, kind: 'scrub', relief}); }
   shelf(g, -1500, -330 + oz, -700, -190 + oz); shelf(g, 800, -330 + oz, 1500, -180 + oz);
+  // Patchy blue-green water on the open flanks of the bay, grey water at the quay.
+  for (const [x, z, rx, rz] of [[-1550, 460, 330, 375], [-1310, 95, 330, 200], [1560, 240, 295, 210], [1680, 740, 265, 365]]) {
+    shallows(g, x, z + oz, rx, rz, 0x368787, .5, {depth: 7, reef: true});
+  }
   land(g, yard, {h: YARD, color: 0x8f8f86, sar: .22, kind: 'concrete', edge: 'none'});
   land(g, rect(-640, -520 + oz, 640, QUAY + oz), {h: DECK, color: C.concrete, sar: .22, kind: 'concrete', edge: 'wall'});
   land(g, rect(706, -350 + oz, 744, 270 + oz), {h: 3.6, color: 0x8d8e8a, sar: .22, kind: 'concrete', edge: 'wall'});
@@ -139,7 +143,7 @@ export function eastBase(g, rnd, oz, {alongside = [], trees = 150, far = false, 
 export const yulin = {
   // ------------------------------------------------------------------ Yulin, east pier
   AMPHIB(g, v, ccd, rnd) {
-    sea(g, 2400);
+    sea(g, 2400, 0x245164);
     const fleet = {true: ['lhd', 'lhd', 'lhd', 'lhd'], benign: ['roro', 'roro', 'hospital', 'roro'], different: ['minelayer', 'auxiliary', 'minelayer', 'auxiliary']}[v];
     // the minelayer and the ammunition ship end about 60 m abaft amidships: their after brow stands further forward
     eastBase(g, rnd, 0, {alongside: fleet.map(kind => ({minelayer: -45, auxiliary: -45}[kind] ?? true)), trees: 120});
@@ -167,7 +171,7 @@ export const yulin = {
       if (v === 'different') return company(g, steam, 180, Array.from({length: 8}, (_, i) => ['fac', i % 2 ? 11 : -11, 612 - i * 175, {speed: 30}]), [[0, 0, 700]]);
       return [];
     }
-    sea(g, 4200);
+    sea(g, 4200, 0x245164);
     const oz = -1000, pier = QUAY + oz + 27, xs = BERTHS, moorings = [[-520, -520, 70], [-170, -360, 95], [230, -480, 80], [560, -300, 110]];
     // The storm moorings are fixtures: a buoy lies off each ship's bow when she is there and on its own when she is not.
     const buoys = d => { for (const [x, z, h] of moorings) { const a = h * Math.PI / 180, bx = x + Math.sin(a) * 136, bz = z - Math.cos(a) * 136;
@@ -201,12 +205,14 @@ export const yulin = {
   },
   // ------------------------------------------------------------------ Yulin, submarine piers
   SUBS(g, v, ccd, rnd) {
-    sea(g, 2000);
+    sea(g, 2000, 0x205168);
     const coast = shore([[2600, -330], [1600, -310], [1000, -256], [780, -248], [670, -262], [670, -400], [-670, -400], [-670, -262], [-800, -232], [-1000, -180], [-1130, -70], [-1160, 60], [-1080, 170],
       [-900, 228], [-700, 244], [-590, 262], [-566, 300], [-566, 600], [-620, 660], [-800, 720], [-1000, 840], [-1100, 1000], [-1150, 1400], [-1200, 2400]], 7, 5);
     const ground = [[-2600, 2400], [-2600, -2400], [2600, -2400], ...coast], camps = [rect(-760, -562, 760, -398), rect(-866, 270, -655, 622)];
     land(g, ground, {color: 0x68735a, kind: 'scrub', edge: 'beach', mainland: true});
     shelf(g, 760, -250, 1400, -140); shallows(g, -120, -40, 760, 150, 0x2f7f8d, .5); shallows(g, -470, 420, 260, 130, 0x2f7f8d, .5); shallows(g, -860, 30, 260, 150, 0x2f7f8d, .45);
+    shallows(g, 1180, -85, 550, 250, 0x368787, .5, {depth: 5.3, reef: true});
+    shallows(g, -850, 870, 300, 340, 0x368787, .5, {depth: 6.4, reef: true});
     for (const camp of camps) land(g, camp, {h: 3.2, color: 0x8f8f86, sar: .22, kind: 'concrete', edge: 'none'});
     // The wharf, with the two dry docks cut into it from the quay face.
     const docks = [-330, -130], HEAD = -345, FACE = -150, mouth = x => [[x + 20, FACE], [x + 20, HEAD], [x - 20, HEAD], [x - 20, FACE]];

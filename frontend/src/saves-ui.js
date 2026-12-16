@@ -144,7 +144,7 @@ export function mountSaves(dialog, ctx) {
     const keep = {name: body.querySelector('.wf-save-new input')?.value, paste: body.querySelector('.wf-save-paste')?.value, top: dialog.scrollTop, focus: placeOf(document.activeElement)};
     const now = ctx.current(), saves = store.list();
     body.replaceChildren();
-    body.append(el('p', 'wf-explainer', 'A save keeps the watch as it stands: the clock, your orders, exposures, findings, fixes and reports. Load it to go back to that moment and play on from there. Saves are kept in this browser and are not touched by a new watch.'));
+    body.append(el('p', 'wf-explainer', 'Saved games keep the clock, orders, exposures, findings, fixes and reports. This browser keeps them across watches.'));
     if (!store.kept) body.append(el('p', 'wf-notice wf-save-warn', 'This browser is not keeping saves (its storage is blocked or full). A save you make now lasts until the page is closed: export it as text to keep it.'));
     const form = el('form', 'wf-save-new wf-save-form', `<label><span>Save the watch as it stands · ${esc(dtg(now.high_water))}</span><input type="text" maxlength="80" aria-label="Name of the new save"></label>`);
     form.querySelector('input').value = keep.name ?? defaultName(world, now.high_water);
@@ -156,7 +156,7 @@ export function mountSaves(dialog, ctx) {
       open = null; paint();
       body.querySelector('.wf-save-new input').value = defaultName(world, ctx.current().high_water);
     });
-    body.append(form);
+    if (!ctx.loadOnly) body.append(form);
     const status = el('p', 'wf-save-status' + (note?.bad ? ' bad' : ''), esc(note?.message || '')); status.setAttribute('role', 'status'); body.append(status);
     body.append(el('h3', 'wf-group-label', `Saved watches · ${saves.length} and the autosave`));
     const list = el('div', 'wf-save-list'); body.append(list);

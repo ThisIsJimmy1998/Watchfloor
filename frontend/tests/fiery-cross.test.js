@@ -57,6 +57,7 @@ test('the island drawn from either site is the same ground, the same works and t
   assert.ok(worst < .02, `heights differ by up to ${worst}`);
   assert.ok(land > 400 && sea > 1500);
   const levels = [[[0, 0], 2.9, 'the apron'], [[-1000, 165], 2.9, 'the runway'], [[700, 75], 2.9, 'the taxiway'], [[1100, -20], 2.9, 'the second apron'], [[0, -300], 2.6, 'the fill of the base'], [[1000, -250], 3, 'the harbour quay'],
+    [[800, 645], 2.62, 'the outer arm'], [[1540, 345], 2.62, 'the headland'], [[800, 430], 0, 'the lagoon'],
     [[1000, -320], 0, 'the harbour basin'], [[0, -600], 0, 'the sea'], [toIsland(PADS[0], SITES.RADARS), 2.8, 'the graded ground of the first pad'], [toIsland(PADS[1], SITES.RADARS), 2.8, 'and of the second']];
   for (const [p, h, what] of levels) for (const [g, key] of [[f, 'FIGHTERS'], [r, 'RADARS']]) assert.ok(Math.abs(g.heightAt(...toSite(p, SITES[key])) - h) < 1e-6, `${what} from ${key}`);
   // the fixed works, vertex for vertex, once the 548 m and 1,668 m between the two origins are taken out

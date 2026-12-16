@@ -645,6 +645,14 @@ const seaMain = /* glsl */`
   float shore = chart.r, expWind = chart.b, expSwell = chart.a, turbid = bed.r, reef = bed.g, surfable = bed.b;
   vec4 lump = wfGrain(wp / 37.), broad = wfGrain(wp / 210. + 3.7);
   float depth = max(.05, chart.g * (.8 + .4 * broad.r) - .5 * (lump.g - .5) * smoothstep(1., 4., chart.g) + wfWeather.z * smoothstep(.25, 1.2, chart.g));
+  #ifdef WF_WORLD
+    // On the open coast the shelf widens in broken patches. Leave the local
+    // charts in charge of the water around every hand-built harbour and reef.
+    float bank = smoothstep(.34, .72, .67 * broad.g + .33 * lump.a) * (1. - charted);
+    bank *= (1. - smoothstep(130., 460., shore)) * smoothstep(8., 90., shore);
+    depth = mix(depth, min(depth, 3.4 + 9. * broad.a), bank);
+    reef = max(reef, bank);
+  #endif
 
   // ---- the surface: wind sea at four sizes and a swell of four trains. Each layer gives the slope this pixel
   // can resolve and the variance of the slopes it cannot; the first drives the shading, the second the glitter.
@@ -712,8 +720,8 @@ const seaMain = /* glsl */`
   vec3 sand = mix(vec3(.25, .23, .17), vec3(.56, .51, .39), reef) * (.86 + .28 * lump.r);
   // coral heads stand in clusters on a reef: dark olive knolls from a few metres to a few tens across, each in a halo of clean sand
   float knoll = .5 * head.r + .3 * fine.g + .2 * lump.b, cluster = smoothstep(.42, .62, wfGrain(wp / 150. + 9.).a);
-  float heads = smoothstep(.66, .74, knoll) * cluster * smoothstep(.6, 1.6, depth);
-  float halo = smoothstep(.58, .66, knoll) * cluster * (1. - heads);
+  float heads = smoothstep(.59, .73, knoll) * cluster * smoothstep(.6, 1.6, depth);
+  float halo = smoothstep(.53, .63, knoll) * cluster * (1. - heads);
   float grass = smoothstep(.56, .74, .65 * wfGrain(wp / 95. + 5.).g + .35 * lump.b) * smoothstep(1.2, 3., depth) * (1. - reef) * .5;
   // a reef flat is pavement and rubble in wading depth: brown and olive with algae, streaked with sand, darkest at its seaward crest
   vec2 warped = wp + (fine.rg - .5) * 9. + (head.ba - .5) * 22.;
@@ -731,6 +739,15 @@ const seaMain = /* glsl */`
   // harbour murk is grey-green; fines from coral sand are milky and bright
   vec3 body = mix(mix(wfDeep, vec3(.2, .23, .16), murk * .35), vec3(.4, .5, .44), clamp(turbid * wisps, 0., 1.));
   vec3 column = body + (floorTint - body) * exp(-2.1 * clarity * depth);
+  // The broad turquoise inner slope, darker blue holes in the lagoon
+  // and the pale green tongues of sand beside the reef flat. Reuse the
+  // seabed grain so the two sizes of colour follow the same ledges.
+  float shelf = smoothstep(.65, 3.1, depth) * (1. - smoothstep(7., 22., depth));
+  float pools = smoothstep(.4, .74, .52 * broad.a + .3 * lump.g + .18 * turf.b);
+  float clearReef = reef * (1. - silt);
+  column *= 1. - .35 * pools * clearReef * smoothstep(4., 14., depth);
+  column = mix(column, vec3(.028, .385, .38), shelf * clearReef * (.42 - .21 * pools) * (1. - heads));
+  column += vec3(.025, .043, .047) * clearReef * halo * shelf;
 `;
 const seaFragment = /* glsl */`
   ${seaMain}

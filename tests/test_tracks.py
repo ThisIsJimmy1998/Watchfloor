@@ -288,7 +288,23 @@ def test_the_browser_reference_is_what_tracks_py_computes():
     sys.path.insert(0, str(ROOT / "scripts"))
     import make_fixtures
     stored = json.loads((FIXTURES / "tracks-reference.json").read_text())
-    assert stored == json.loads(json.dumps(make_fixtures.reference()))
+    # libm trigonometry on macOS/arm64 can differ from the Linux fixture by
+    # a few trillionths of a degree. Keep every other comparison exact.
+    def check(expected, actual):
+        if isinstance(expected, dict):
+            assert expected.keys() == actual.keys()
+            for key in expected:
+                check(expected[key], actual[key])
+        elif isinstance(expected, list):
+            assert len(expected) == len(actual)
+            for item, other in zip(expected, actual):
+                check(item, other)
+        elif isinstance(expected, float):
+            assert actual == pytest.approx(expected, rel=0, abs=1e-11)
+        else:
+            assert actual == expected
+
+    check(stored, json.loads(json.dumps(make_fixtures.reference())))
     kinds = {(c["key"], c["variant"]) for c in stored["cases"]}
     assert {k for k, _ in kinds} == {"COMBATANTS", "SAG"} and {v for _, v in kinds} == {"true", "benign", "different"}
     for case in stored["cases"]:

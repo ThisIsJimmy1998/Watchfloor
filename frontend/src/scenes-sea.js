@@ -35,12 +35,22 @@ export const RIM = [[-130, 363], [495, 255], [915, -140], [975, -700], [1000, -1
   [-5300, -2200], [-3800, -1050], [-2500, -160], [-1500, 340], [-490, 398]];
 export const SCARBOROUGH = place('scarborough', {
   sites: {DREDGE: {x: 0, z: 0, extent: 2400}, MILITIA: {x: LEE[0], z: LEE[1], extent: 2200}},
-  sea: {color: 0x134058, ...SHOAL},
+  sea: {color: 0x14325a, ...SHOAL},
 }, g => {
   const rnd = random('scarborough'), rim = curved(RIM, 60);
   // the lagoon, shoaling to an apron of sand inside the reef; the reef flat awash, and the slope it stands on
   lagoon(g, rim, {depth: 15, rim, apron: {depth: 5.5, width: 950}});
   reef(g, rim, 400, {depth: 5.5}); reef(g, rim, 215, {depth: .38});
+  // Uneven sand tongues and subsidiary coral patches off the inner slope.
+  // Use a separate random stream so the central lagoon and cays stay fixed.
+  const fans = random('scarborough/sand');
+  for (let i = 8; i < rim.length - 8; i += 6 + Math.floor(fans() * 12)) {
+    const [x, z] = rim[i], dx = rim[i + 1][0] - rim[i - 1][0], dz = rim[i + 1][1] - rim[i - 1][1];
+    const offset = (320 + fans() * 295) / Math.hypot(dx, dz);
+    const u = x + offset * dz, v = z - offset * dx;
+    if (Math.hypot(u, v) < 2350 || Math.hypot(u - LEE[0], v - LEE[1]) < 2100 || !within(rim, u, v)) continue;
+    shallows(g, u, v, 105 + fans() * 250, 160 + fans() * 160, undefined, undefined, {depth: 2.6 + 2 * fans(), reef: true});
+  }
   // the entrance: 360 m between the lips, swept to eleven metres by the tide
   channel(g, [[-350, 40], [-312, 385], [-290, 700]], 170, 11);
   // patch reefs in the lagoon, thicker in some parts of it than others; none where a ship works at the entrance

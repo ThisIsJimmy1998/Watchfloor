@@ -1,5 +1,12 @@
 # Changelog
 
+## Airfield traffic and game menu · 2026-12-16
+
+- Added F-35, F-16, F-22, KC-130, E-3 and C-17 traffic at all three Blue bases. Runway reservations now affect departure times and tasking estimates. Earlier orders retain their original timing when replayed.
+- Added local tower, ground and crew voices, timed captions and separate volume controls. The offline game includes the voice clips.
+- Added an Escape menu with pause, resume, save, load, audio and a route back to the map from a sensor feed.
+- Updated airfield surfaces and lighting, coastal terrain, trees, reefs, harbours, vessels, aircraft and sensor imagery. Ground feeds open in real time and can follow passing traffic. Fixed rapid zoom input and pavement visibility near the camera.
+
 ## Unreleased: no content-tagging stipulation
 
 ### Removed

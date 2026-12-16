@@ -12,7 +12,7 @@ import {aircraftIcon} from './tracking-art.js';
 import {createSound} from './sound.js';
 import {createWorld} from './world.js';
 import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playbackStatus, returnToLatest, RATES, DEFAULT_RATE, nearestRate, DURATION, clamp} from './timeline.js';
-import {drawnRoute} from './blue-flight.js';
+import {drawnRoute, flightAt} from './blue-flight.js';
 import {openGame, aircraftAt, pirAt, pirsAt, targetsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, effectsAt, span, taskingOptions, fuelLimit, siteState, fixesOn, crewAt, searchAt, holdAt, lookAt} from './game.js';
 import {dtgOf, reportText, STOPPED_KN, requirementId} from './tracks.js';
 import {isAircraft, isSatellite, collectors, findCollector, accessList, passesFor, TIER_TEXT, tierOf, isRadar, modesOf} from './sensors.js';
@@ -24,7 +24,9 @@ import {outbriefHtml, downloadOutbrief} from './outbrief.js';
 import {taskingHtml, passRows} from './tasking-ui.js';
 import {loadImage, thumbFor} from './library.js';
 import {createStore, snapshot, fits, safeStorage, PREVIOUS} from './saves.js';
-import {mountSaves} from './saves-ui.js';
+import {openPauseMenu} from './pause-menu.js';
+import {createRadio} from './airfield-radio.js';
+import radioBank from './radio-bank.mp3';
 import {createPictures} from './pictures.js';
 import {STEPS, workflow} from './workflow.js';
 import {dtg, pct} from './geo.js';
@@ -74,6 +76,16 @@ function render(root, payload, api) {
       options: {coverage: true, weather: true, orbits: true, labels: true, trails: true, threats: true, counterspace: true, cinematic: false, quality: 'high'},
       hold: {passes: 'all', events: true}, raf: 0, lastUI: 0, lastPanel: 0, briefing: !payload.meta?.briefed, modal: null, lastCheckpoint: performance.now(),
       highWater: Math.max(payload.meta?.committed_time || 0, payload.meta?.playback_high_water || 0), alert: null, raised: new Set()};
+    S.radio = createRadio(radioBank, safeStorage(), S.sound);
+    S.unlockAudio = () => {
+      const {ambient} = S.radio.settings;
+      S.sound.level(ambient);
+      if (ambient) void S.sound.enable(true).catch(() => {});
+      window.removeEventListener('pointerdown', S.unlockAudio, true);
+      window.removeEventListener('keydown', S.unlockAudio, true);
+    };
+    window.addEventListener('pointerdown', S.unlockAudio, true);
+    window.addEventListener('keydown', S.unlockAudio, true);
     S.clock.seek(payload.meta?.playback_time || 0);
     S.clock.setRate(S.briefing ? DEFAULT_RATE : nearestRate(payload.meta?.playback_rate));
     root.replaceChildren();
@@ -85,7 +97,7 @@ function render(root, payload, api) {
     S.keyHandler = keyboard; window.addEventListener('keydown', S.keyHandler);
     S.saveOnExit = () => { if (S && !S.firstBriefing) checkpoint(); };
     window.addEventListener('pagehide', S.saveOnExit);
-    S.visibilityHandler = () => { if (document.hidden) S?.saveOnExit(); };
+    S.visibilityHandler = () => { if (document.hidden) { S?.radio.reset(); S?.saveOnExit(); } };
     document.addEventListener('visibilitychange', S.visibilityHandler);
     if (!S.briefing) S.raf = requestAnimationFrame(frame);
     watchOpened();
@@ -144,11 +156,9 @@ function build() {
     <div class="wf-header-right"><span class="wf-signal">${icon('satellite', 15)} SGP4 ORBITS</span><span class="wf-badge">UNCLASSIFIED</span></div>`);
   shell.append(header);
   const nav = header.querySelector('nav');
-  const audio = button('Toggle ambient audio', 'SOUND OFF', async () => {
-    try { await S.sound.enable(!S.audioOn); S.audioOn = !S.audioOn; audio.textContent = S.audioOn ? 'SOUND ON' : 'SOUND OFF'; } catch { toast('Audio is unavailable in this browser.', true); }
-  });
-  nav.append(button('Mission brief', 'MISSION BRIEF', () => showBriefing()), button('Save and load the watch (Ctrl+S saves)', 'SAVE<span>&nbsp;/ LOAD</span>', showSaves), button('Outbrief and score', 'OUTBRIEF', showOutbrief),
-    button('Data and sources', 'DATA & SOURCES', showSources), audio);
+  nav.append(button('Mission brief', 'MISSION BRIEF', () => showBriefing()), button('Outbrief and score', 'OUTBRIEF', showOutbrief),
+    button('Data and sources', 'DATA & SOURCES', showSources),
+    button('Game menu', 'MENU <kbd>Esc</kbd>', () => pauseMenu(), 'wf-menu-launch'));
 
   const space = S.space = el('div', 'wf-space'); shell.append(space);
   S.stage = el('div', 'wf-stage'); space.append(S.stage);
@@ -410,9 +420,9 @@ function setView(name) {
 }
 function lookAheadFrom(id) {
   const asset = findAsset(id);
-  if (!asset || !isAircraft(asset) || !canGaze(asset) || S.camera || S.exploit || S.briefing || replaying()) return false;
+  if (!asset || !isAircraft(asset) || S.camera || S.exploit || S.briefing || replaying()) return false;
   const at = aircraftAt(sim(), id, S.clock.t);
-  if (at.lost) return false;
+  if (at.lost || (!canGaze(asset) && at.airborne)) return false;
   openCamera(id, undefined, {ahead: true});
   return !!S.camera;
 }
@@ -439,6 +449,7 @@ function assetStatus(asset, t) {
   const crew = at.phase === 'station' ? crewAt(sim(), asset.id, t) : null;
   if (crew?.words) return crew.words + (leave != null ? ` · fuel until ${dtg(leave).slice(3)}` : '');
   if (leave != null) return `On station${pir} · fuel until ${dtg(leave).slice(3)}`;
+  if (at.phase === 'queued') return `Runway ${at.runway} · queued until ${dtg(at.launchAt)}${pir}`;
   return {parked: at.readyAt > t ? `Not ready until ${dtg(at.readyAt).slice(3)}` : `Ready · ${asset.home.name}`, turnaround: `Turnaround until ${dtg(at.readyAt).slice(3)}`, repair: `In repair until ${dtg(at.readyAt).slice(3)}`,
     transit: `En route${pir}${at.eta ? ' · ETA ' + dtg(at.eta).slice(3) : ''}`, station: `On station${pir} · ${at.profile === 'close' ? 'close orbit' : 'stand-off'}`, hold: `Turned away${pir} · holding`,
     holding: `Holding · ${asset.holding?.name || 'on patrol'}`, rtb: at.damaged ? 'Mission-killed · RTB' : 'RTB'}[at.phase] || '';
@@ -493,13 +504,13 @@ function crewWord(assetId, what) {
 function left(seconds) { return seconds <= 0 ? 'LTIOV PASSED' : seconds < 3600 ? `${Math.ceil(seconds / 60)} MIN LEFT` : `${(seconds / 3600).toFixed(1)} H LEFT`; }
 function pirCard(st, t) {
   const p = st.pir, w = world(), closed = t >= p.deadline;
-  const tasked = w.assets.filter(isAircraft).map(a => [a, aircraftAt(sim(), a.id, t)]).filter(([, at]) => at.pir === p.id && ['transit', 'station', 'hold'].includes(at.phase))
-    .map(([a, at]) => `${a.name} ${at.phase === 'station' ? 'on station' : at.phase === 'hold' ? 'turned away' : 'ETA ' + dtg(at.eta).slice(3)}`);
+  const tasked = w.assets.filter(isAircraft).map(a => [a, aircraftAt(sim(), a.id, t)]).filter(([, at]) => at.pir === p.id && ['queued', 'transit', 'station', 'hold'].includes(at.phase))
+    .map(([a, at]) => `${a.name} ${at.phase === 'station' ? 'on station' : at.phase === 'hold' ? 'turned away' : at.phase === 'queued' ? 'queued · ETA ' + dtg(at.eta).slice(3) : 'ETA ' + dtg(at.eta).slice(3)}`);
   const next = closed ? [] : passRows(w, S.game, p, t, 3).filter(r => !r.late && !r.status.down).slice(0, 2).map(r => `${r.sat.name} ${dtg(r.pass.start).slice(3)} ${r.pass.mode}${r.pass.dark ? ' (night)' : ''}`);
   const exploited = st.held.filter(s => s.finding).length;
   // a requirement in two parts: its moving part is a target of its own, with an estimate and aircraft of its own
   const part = partOf(p.id), est = part?.aim ? part.aim(t) : null;
-  const sent = part ? w.assets.filter(isAircraft).map(a => [a, aircraftAt(sim(), a.id, t)]).filter(([, at]) => at.pir === part.id && ['transit', 'station', 'hold'].includes(at.phase)).map(([a, at]) => `${a.name} ${at.phase === 'station' ? 'on station' : 'en route'}`) : [];
+  const sent = part ? w.assets.filter(isAircraft).map(a => [a, aircraftAt(sim(), a.id, t)]).filter(([, at]) => at.pir === part.id && ['queued', 'transit', 'station', 'hold'].includes(at.phase)).map(([a, at]) => `${a.name} ${at.phase === 'station' ? 'on station' : at.phase === 'queued' ? 'queued' : 'en route'}`) : [];
   const lines = [`Asks you to <b>${esc(p.level)}</b> · needs ${esc(TIER_TEXT[p.min_res])} resolution`,
     part ? `In two parts: <b>${esc(p.parts.fixed.name)}</b> (${esc(p.id)}) and <b>${esc(p.parts.moving.name)}</b> (${esc(part.id)}, estimate within ${Math.round(est.radiusKm)} km${sent.length ? '; ' + sent.map(esc).join(', ') : ''})` : '',
     `Imagery: <b>${st.held.length}</b> held${st.held.length ? `, ${exploited} exploited` : ''}${st.pending.length ? ` · ${st.pending.length} on order` : ''}`,
@@ -539,7 +550,7 @@ function updatePanel(force = false) {
       <p class="wf-panel-intro">Aircraft are tasked; satellites fly automatic orbits. Be on the sensor during each access.</p>
       <h3 class="wf-group-label">Aircraft · you task these</h3>${air.map(a => { const at = aircraftAt(sim(), a.id, t);
         return `<div class="wf-collector ${at.lost ? 'lost' : ''}"><button class="wf-asset-row" data-asset="${esc(a.id)}"><span class="wf-asset-glyph blue">${assetIcon(a, 28)}</span><span><b>${esc(a.name)} · ${esc(shortType(a))}</b><small>${esc(assetStatus(a, t))}</small></span></button>
-          <span class="wf-collector-actions"><button data-sensor="${esc(a.id)}" ${at.airborne && !at.damaged ? '' : 'disabled'}>Sensor</button><button data-task="${esc(a.id)}" ${at.lost ? 'disabled' : ''}>Task</button></span></div>`; }).join('')}
+          <span class="wf-collector-actions"><button data-sensor="${esc(a.id)}" ${!at.lost && (!at.airborne || !at.damaged) ? '' : 'disabled'}>Sensor</button><button data-task="${esc(a.id)}" ${at.lost ? 'disabled' : ''}>Task</button></span></div>`; }).join('')}
       <h3 class="wf-group-label">Satellites · automatic orbits</h3>${sats.map(a => `<div class="wf-collector"><button class="wf-asset-row" data-asset="${esc(a.id)}"><span class="wf-asset-glyph blue">${icon('satellite', 20)}</span>
         <span><b>${esc(a.name)} · ${esc(a.sensor)}${a.national ? '' : ' · commercial'}</b><small>${esc(assetStatus(a, t))}</small></span></button><span class="wf-collector-actions"><button data-sensor="${esc(a.id)}">Sensor</button></span></div>`).join('')}
       <h3 class="wf-group-label">Next satellite access to open requirements</h3><table class="wf-schedule"><tbody>${schedule.map(r => `<tr class="${r.fit.tone}"><td>${dtg(r.pass.start).slice(3)}</td><td><b>${esc(r.sat.name)}</b><small>${r.pass.mode} · ${Math.round(r.pass.maxElevation)}°${r.pass.dark ? ' · night' : ''}${r.status.down ? ' · ' + esc(r.status.why) : ''}</small></td>
@@ -630,14 +641,17 @@ function order(assetId, pirId, profile, more = {}) {
   if (!result.ok) { toast(`${asset.name}: ${result.why}`, true); return; }
   syncDisplay();
   const at = aircraftAt(sim(), assetId, S.clock.t + 61);
-  toast(`${asset.name} tasked to ${pirId}${at.eta ? ' · on station ' + dtg(at.eta) : ''}`);
+  const slot = aircraftAt(sim(), assetId, Math.ceil(S.clock.t / 60) * 60);
+  const wait = slot.phase === 'queued' ? ` · runway ${slot.runway} at ${dtg(slot.launchAt)}` : '';
+  toast(`${asset.name} tasked to ${pirId}${wait}${at.eta ? ' · on station ' + dtg(at.eta) : ''}`);
   S.selected = assetId; S.world?.focus(assetId, false); S.cardId = null;
   checkpoint(); updateUI(true);
 }
 function recall(assetId) {
   if (replaying()) { toast('Return to the latest time to recall an aircraft.', true); return; }
+  const queued = aircraftAt(sim(), assetId, S.clock.t).phase === 'queued';
   S.game.recall(assetId, S.clock.t); syncDisplay();
-  toast(`${findAsset(assetId).name} RTB`);
+  toast(`${findAsset(assetId).name} ${queued ? 'launch cancelled' : 'RTB'}`);
   checkpoint(); updateUI(true);
 }
 function wireTasking(host, again) {
@@ -736,7 +750,12 @@ function sensorMenu(pirId) {
   }
 }
 function setBusy(active) { for (const node of S.shell.querySelectorAll('.wf-header,.wf-space,.wf-timeline')) node.inert = active; }
-function endCamera() { setBusy(false); S.camera?.dispose(); S.camera = null; S.cameraId = null; updateUI(true); }
+function endCamera() {
+  S.radio.attach(null); setBusy(false); S.camera?.dispose(); S.camera = null; S.cameraId = null;
+  if (S.mapRate && S.clock.rate === 1) S.clock.setRate(S.mapRate);
+  S.mapRate = null;
+  updateUI(true);
+}
 function openCamera(sourceId, preferred, {ahead = false} = {}) {
   const source = findAsset(sourceId);
   if (!source || S.camera || S.exploit || S.briefing) return;
@@ -748,13 +767,18 @@ function openCamera(sourceId, preferred, {ahead = false} = {}) {
   closeModal(); hidePanel();
   S.selected = sourceId; S.world?.focus(sourceId, false); S.cardId = null;
   setBusy(true); S.cameraId = sourceId; S.toast.classList.add('hidden');
+  // Let a departure play in real time. Leave the map speed alone unless the
+  // player explicitly changes it in the console.
+  if (isAircraft(source) && S.clock.rate > 1 && flightAt(world(), sim(), source, S.clock.t)?.ground) {
+    S.mapRate = S.clock.rate; S.clock.setRate(1);
+  }
   const run = S;
   try {
     S.camera = startCamera(S.shell, {world: world(), game: S.game, clock: S.clock}, source, {
-      preferred, ahead, onExit: endCamera, canRecord: () => !replaying(),
+      preferred, ahead, onMenu: () => pauseMenu(), onExit: endCamera, canRecord: () => !replaying(),
       onTask: isAircraft(source) ? () => { endCamera(); openTasking(sourceId); } : undefined,
       onSource: pir => { endCamera(); sensorMenu(pir); },
-      onPlayback: checkpoint, onNotice: (msg, bad) => toast(msg, bad),
+      onPlayback: action => { if (action !== 'toggle') S.mapRate = null; checkpoint(); }, onNotice: (msg, bad) => toast(msg, bad),
       // a fix moves the estimate: the aircraft following it, the accesses over it and the map are worked out again
       onFix: () => { if (S !== run) return; syncDisplay(); checkpoint(); },
       onShutter: shot => {
@@ -764,6 +788,7 @@ function openCamera(sourceId, preferred, {ahead = false} = {}) {
         if (delivered(shot, S.clock.t)) toast(`${shot.id} saved · ${shot.pir}`, false, ['Exploit it now', () => { endCamera(); openExploit(shot.id); }]);
         else toast(`${shot.id} ordered · the vendor delivers it at ${dtg(shot.availableAt)}`);
       }});
+    if (isAircraft(source)) S.radio.attach(S.shell.querySelector('.cam-radio'));
   } catch (error) { console.error('Sensor unavailable', error); endCamera(); toast('The sensor view needs WebGL. Enable it to operate a sensor.', true); }
 }
 // First-phase exploitation of one delivered image.
@@ -890,6 +915,7 @@ function launch() {
 function frame(now) {
   if (!S) return;
   S.raf = requestAnimationFrame(frame);
+  if (S.menu) return;
   const wasPlaying = S.clock.playing, from = S.clock.t, duration = world().duration || DURATION;
   let t = S.clock.tick(now);
   if (wasPlaying && S.clock.rate > 0 && t > from && t > S.highWater) {
@@ -907,7 +933,8 @@ function frame(now) {
   if (now - S.lastUI > 200) {
     // the weather under the sensor's aim, for the optional ambient mix (nothing is worked out with the sound off)
     S.sound.update(t, sim().events, ['director', 'surface', 'focus'].includes(S.view), S.clock.playing,
-      S.audioOn ? S.camera?.ambience() : null);
+      S.radio.settings.ambient ? S.camera?.ambience() : null);
+    if (S.camera) S.radio.update(S.camera.sight(), world().bases, S.clock);
     updateUI(); S.lastUI = now;
   }
   if (now - S.lastCheckpoint > 10000 && !S.firstBriefing) { checkpoint(); S.lastCheckpoint = now; }
@@ -915,10 +942,11 @@ function frame(now) {
 function checkpoint() {
   if (!S) return;
   S.highWater = Math.max(S.highWater, S.clock.t);
-  const state = [S.clock.t, S.highWater, S.clock.rate, S.clock.playing].join();
+  const rate = S.mapRate ?? S.clock.rate;
+  const state = [S.clock.t, S.highWater, rate, S.clock.playing].join();
   if (state === S.saved) return;
   S.saved = state;
-  S.api.setValue({type: 'checkpoint', t: S.clock.t, high_water: S.highWater, rate: S.clock.rate, playing: false, nonce: playerId()});
+  S.api.setValue({type: 'checkpoint', t: S.clock.t, high_water: S.highWater, rate, playing: false, nonce: playerId()});
 }
 // What lies ahead, in a line under the clock: the next requirement due with no report on it, METOC's next
 // scheduled forecast, and the time left to the Commander's decision (which the line over the map also gives, with the time elapsed).
@@ -1049,7 +1077,7 @@ function watchNow(more) {
   const ui = {tab: S.tab, panel: S.space.classList.contains('board-open'), view: S.view, selected: S.selected, hold: {...S.hold}, options: {...S.options, cinematic: false},
     // the holds already answered at the latest time, so that going back does not raise them a second time
     raised: cueList().filter(c => c.t >= S.highWater - 1 && S.raised.has(c.key)).map(c => c.key), alert: S.alert?.key || null};
-  return snapshot(world(), S.game, {t: S.clock.t, highWater: S.highWater, rate: Math.abs(S.clock.rate), build: __WATCHFLOOR_BUILD__, ui}, more);
+  return snapshot(world(), S.game, {t: S.clock.t, highWater: S.highWater, rate: Math.abs(S.mapRate ?? S.clock.rate), build: __WATCHFLOOR_BUILD__, ui}, more);
 }
 function saveWatch(name) {
   checkpoint();
@@ -1061,21 +1089,30 @@ function quickSave() {
   if (!S || S.briefing) return;
   const {save, kept} = saveWatch(), open = S.camera || S.exploit ? undefined : ['Saves', showSaves];
   if (kept) toast(`Saved · ${save.name}`, false, open);
-  else toast('Saved for this visit only: this browser would not keep it. Export it from SAVE / LOAD to keep it.', true, open);
-  if (S.modal?.contains(S.savesDialog)) S.savesView.refresh();          // the list is on screen: the new save joins it
+  else toast('Saved for this visit only: this browser would not keep it. Export it from Menu → Load game to keep it.', true, open);
+  S.menu?.refresh();
 }
 function saveKey(e) {
   if (!S || e.key.toLowerCase() !== 's' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
   e.preventDefault(); e.stopPropagation();
   if (!e.repeat) quickSave();
 }
-function showSaves() {
-  if (S.camera || S.exploit || S.briefing) return;
-  checkpoint(); hidePanel(); S.toast.classList.add('hidden');
-  const dialog = openModal('Save and load', dtg(S.highWater) + ' · THE WATCH IS ALSO KEPT AUTOMATICALLY', 'wf-saves');
-  S.savesDialog = dialog;
-  S.savesView = mountSaves(dialog, {world: world(), store: saveStore, current: () => watchNow({id: 'autosave', name: 'Autosave'}), canStart: !!S.api.local && !S.api.fixed,
-    save: saveWatch, load: loadSave, start: startAndLoad});
+function showSaves() { pauseMenu('save'); }
+function pauseMenu(initial = 'menu') {
+  if (!S || S.menu || S.exploit || S.briefing || S.modal) return;
+  const run = S, resume = S.clock.playing;
+  S.clock.pause(); S.radio.stop(); checkpoint(); S.toast.classList.add('hidden');
+  S.menu = openPauseMenu(S.shell, {
+    initial, clock: S.clock, audio: S.radio, onMap: S.camera ? endCamera : null,
+    saves: {world: world(), store: saveStore, current: () => watchNow({id: 'autosave', name: 'Autosave'}),
+      canStart: !!S.api.local && !S.api.fixed, save: saveWatch, load: loadSave, start: startAndLoad},
+    onClose(restore) {
+      if (S !== run) return;
+      S.menu = null; S.radio.stop();
+      if (restore && resume) S.clock.play();
+      updateUI(true);
+    }
+  });
 }
 // The watch being left is kept, once, as the save a load replaced: an undo for a load made by mistake.
 function keepLeft() {
@@ -1086,7 +1123,7 @@ function keepLeft() {
 // Go back to a save: the record, the clock, the latest time and the interface are the save's, and the host is told
 // so that a reload opens the same moment. The replay of the record is the watch, so everything else follows.
 function loadSave(save, {keep = true} = {}) {
-  if (!S || S.camera || S.exploit) return false;
+  if (!S || (S.camera && !S.menu) || S.exploit) return false;
   const fit = fits(save, world());
   if (!fit.ok) { toast(fit.why, true); return false; }
   // the watch being left, kept once as an undo for a load made by mistake (see keepLeft)
@@ -1103,6 +1140,8 @@ function loadSave(save, {keep = true} = {}) {
   }
   const kept = !!wasBefore && (wasBefore.high_water > 0 || before.orders.length > 0 || before.shots.length > 0 || before.reports.length > 0);
   if (kept) saveStore.put(wasBefore);
+  S.menu?.close(false);
+  if (S.camera) endCamera();
   closeModal(); hidePanel();
   const ui = save.ui || {};
   S.loaded = true;
@@ -1126,11 +1165,13 @@ function loadSave(save, {keep = true} = {}) {
   S.api.setValue({type: 'restore', t: S.clock.t, high_water: S.highWater, rate: S.clock.rate, nonce: playerId()});
   updateUI(true);
   pictures().reconcile(known).then(n => { if (n && S) toast(`Loaded “${save.name}”. Drawing ${n} exposure${n === 1 ? '' : 's'} again from the record.`); });
-  toast(`Loaded “${save.name}” · ${dtg(save.high_water)}${kept ? ' · the watch you left is kept in SAVE / LOAD' : ''}`);
+  toast(`Loaded “${save.name}” · ${dtg(save.high_water)}${kept ? ' · the watch you left is kept in Menu → Load game' : ''}`);
   return true;
 }
 // A save of another exercise, where the host can start exercises: start that one, then load the save into it.
 function startAndLoad(save) {
+  S.menu?.close(false);
+  if (S.camera) endCamera();
   keepLeft();
   pendingLoad = save; S.pendingReset = true;
   S.api.setValue({type: 'reset', seed: save.exercise.seed, load: save.exercise.load || 'standard', nonce: playerId()});
@@ -1155,7 +1196,7 @@ function watchOpened() {
 // In the dialog that starts a new watch: named saves outlive it, and the watch about to be replaced can be saved first.
 function savedFirst() {
   const row = el('p', 'wf-panel-intro wf-saved-first', `Named saves are kept. The watch in progress (${dtg(S.highWater)}) is not, unless you save it: `);
-  row.append(button('Save the watch in progress first', 'save it now', () => { const {save, kept} = saveWatch(); row.textContent = kept ? `Saved as “${save.name}”.` : 'This browser would not keep the save. Export it from SAVE / LOAD before starting again.'; }));
+  row.append(button('Save the watch in progress first', 'save it now', () => { const {save, kept} = saveWatch(); row.textContent = kept ? `Saved as “${save.name}”.` : 'This browser would not keep the save. Export it from Menu → Load game before starting again.'; }));
   return row;
 }
 function toggleWatch() { togglePlayback(S.clock); if (S.clock.playing && S.alert && !S.alert.until) dismissAlert(); updateUI(true); checkpoint(); }
@@ -1166,10 +1207,14 @@ function toast(text, error = false, action) {
   S.toastTimer = setTimeout(() => { if (S) S.toast.classList.add('hidden'); }, error ? 9000 : action ? 8000 : 4500);
 }
 function keyboard(e) {
-  if (!S || S.camera || S.exploit || S.briefing || e.defaultPrevented) return;
+  if (!S || S.menu || S.camera || S.exploit || S.briefing || e.defaultPrevented) return;
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
   if (e.key.toLowerCase() === 'p' && !e.altKey && !e.metaKey && !e.ctrlKey && !typing) { e.preventDefault(); if (!e.repeat) toggleWatch(); return; }
-  if (e.key === 'Escape') { if (S.modal) closeModal(); else { hidePanel(); S.options.cinematic = false; S.shell.classList.remove('cinematic'); } return; }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (!e.repeat) { if (S.modal) closeModal(); else pauseMenu(); }
+    return;
+  }
   if (S.modal || typing || /^(BUTTON|SUMMARY)$/.test(e.target.tagName)) return;
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) toggleWatch(); }
   if (e.key === 'ArrowLeft') { S.clock.seek(S.clock.t - 300); updateUI(true); }
@@ -1181,6 +1226,8 @@ function destroy() {
   S.disposeBriefing?.(); S.disposeHangar?.(); S.camera?.dispose(); S.exploit?.(); S.pictures?.dispose(); S.alertHand?.dispose();
   window.removeEventListener('keydown', saveKey, true);
   window.removeEventListener('pagehide', S.saveOnExit); window.removeEventListener('keydown', S.keyHandler); document.removeEventListener('visibilitychange', S.visibilityHandler);
-  S.sound.destroy(); S.world?.destroy(); S.root.replaceChildren(); S = null;
+  window.removeEventListener('pointerdown', S.unlockAudio, true);
+  window.removeEventListener('keydown', S.unlockAudio, true);
+  S.radio.destroy(); S.sound.destroy(); S.world?.destroy(); S.root.replaceChildren(); S = null;
 }
 CA.views.continuous = {render, destroy};

@@ -1,7 +1,7 @@
 // Generated locally after a user gesture. The simulation clock never depends on audio.
 export function createSound(){
   let ctx, bus, noise, swell, foam, breeze, rain, rumble, score, last, lastPulse=-10;
-  let enabled=false, destroyed=false;
+  let enabled=false, destroyed=false, volume=1;
 
   function gainTo(output,value=0){
     const node=ctx.createGain();
@@ -42,7 +42,7 @@ export function createSound(){
     const Audio=globalThis.AudioContext || globalThis.webkitAudioContext;
     if(!Audio)throw new Error('Web Audio unavailable');
     ctx=new Audio();
-    bus=gainTo(ctx.destination,.13);
+    bus=gainTo(ctx.destination,.13*volume);
     // A shared noise bed at independent rates keeps the surf from repeating in sync.
     noise=ctx.createBuffer(1,ctx.sampleRate*7,ctx.sampleRate);
     const samples=noise.getChannelData(0);
@@ -89,18 +89,21 @@ export function createSound(){
   }
 
   return {
+    level(percent){
+      volume=percent/100;
+      if(bus)bus.gain.setTargetAtTime(.13*volume,ctx.currentTime,.02);
+    },
     async enable(on){
       if(destroyed || enabled===on)return;
+      enabled=on;
       if(!on){
-        enabled=false;
         await ctx.suspend();
         return;
       }
       try{
         if(!ctx)setup();
         await ctx.resume();
-        if(destroyed)return;
-        enabled=true;
+        if(destroyed || !enabled)return;
         last=undefined;
         chime(330);
       }catch(error){

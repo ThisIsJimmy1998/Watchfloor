@@ -202,95 +202,69 @@ function stand(g, geometry, x, z, heading = 0, y = 0) {
 }
 
 // ------------------------------------------------------------------ the fighter
-// A twin-engined, twin-finned air-superiority fighter of the J-11 family: 22.0 m from radome to tail sting,
-// 15.0 m across the wingtip rails, standing 5.9 m to the fin tips. Nose along +x, starboard is +z. The key's
-// first test is the shadow: the airframe stands on its undercarriage, the wing 2.5 m clear of the apron.
+// A canard delta drawn from the supplied J-20 photos. Keep the exercise's
+// existing 22 by 15 m footprint, wheel stance and sensor palette.
 const JET = {
-  skin: tone(0x69727a, .95, .62), warm: tone(0x69727a, .95, .8), warmBelly: tone(0x8a939a, .95, .78), panel: tone(0x626b73, .95, .62), belly: tone(0x8a939a, .95, .6), radome: tone(0x4a5157, .7, .58),
-  glass: tone(0x18212a, .6, .4), frame: tone(0x3d444a, .9, .6), metal: tone(0x4f4d4b, 1, .92), petal: tone(0x2a2928, 1, .98),
-  pipe: tone(0x0e0d0d, .3, 1), duct: tone(0x121416, .25, .5), cap: tone(0x9ba3a7, .6, .58), leg: tone(0xbfc4c6, .95, .5),
-  mark: tone(0x7d5552, .95, .62), number: tone(0x9aa3aa, .95, .62), store: tone(0xb9bec0, .95, .5), rail: tone(0x50575d, .95, .6),
-  line: tone(0x555d64, .95, .62),
+  skin: tone(0x747e89, .95, .62), panel: tone(0x606a78, .95, .62), belly: tone(0x929ba2, .95, .6), radome: tone(0x495561, .7, .58),
+  glass: tone(0x1a2231, .6, .4), glint: tone(0x58677c, .6, .4), frame: tone(0x373f49, .9, .6), metal: tone(0x4f4d4b, 1, .92),
+  petal: tone(0x2a2928, 1, .98), pipe: tone(0x0e0d0d, .3, 1), duct: tone(0x121416, .25, .5),
+  cap: tone(0xc1c9cc, .9, .58), leg: tone(0xbfc4c6, .95, .5), mark: tone(0xa4adb1, .95, .62), line: tone(0x414c56, .95, .62),
 };
-// Planform shared by the aircraft and its decoy: [span from the root, leading edge x, trailing edge x].
-const WING = {root: 1.9, y: 2.62, stations: [[0, 1.6, -4.25, .3], [5.3, -3.17, -5.1, .1]]};
-const TAILPLANE = {root: 2.25, y: 2.62, stations: [[0, -6.35, -9.85, .2], [2.7, -9.05, -10.4, .08]]};
-const FIN = {z: 2.15, y: 2.95, stations: [[0, -4.7, -8.5, .22], [2.55, -6.84, -8.62, .12], [3, -7.3, -8.5, .1]]};
+// [lateral station, leading x, trailing x, thickness] for both silhouettes.
+const DELTA = [[1.92, .92, -8.55, .51], [7.5, -4.68, -6.39, .11]];
+const CANARD = [[1.52, 4.69, 1.18, .22], [4.76, 2.25, 1.39, .08]];
 
 function fighterModel(k) {
   const s = skin(), c = JET;
-  const coat = (p, n) => p[0] > 8.45 ? c.radome : n[1] < -.35 ? c.belly : hash(7, Math.floor(p[0] / 1.7), Math.floor(p[2] / 1.2 + 9)) > .7 ? c.panel : c.skin;
-  // forebody and dorsal spine
-  body(s, [[11, 2.42, 0, 0, 0], [10.8, 2.43, .1, .1, .1], [10, 2.48, .3, .3, .3], [9.2, 2.55, .44, .44, .44], [8.4, 2.62, .54, .56, .54], [7.6, 2.7, .62, .62, .62],
-    [6.5, 2.75, .68, .7, .7], [5.5, 2.78, .72, .8, .78], [4.5, 2.8, .74, .9, .8], [3, 2.8, .78, .88, .75], [1, 2.8, .74, .7, .6], [-1, 2.8, .62, .5, .5], [-3, 2.85, .4, .26, .4], [-4.6, 2.9, .1, .1, .2]],
-    (p, n) => p[0] < 8.4 && p[0] > 7.65 && n[1] > .75 ? c.frame : coat(p, n), {n: 14, step: .45, caps: [false, false]});
-  // the lifting centre body: leading-edge extensions sharpening forward into the cockpit sides
-  body(s, [[6.6, 2.72, .7, .05, .05, 1.4], [5.5, 2.72, .95, .1, .1, 1.4], [4.5, 2.72, 1.22, .18, .16, 1.5], [3.5, 2.72, 1.62, .28, .24, 1.7], [2.5, 2.72, 1.95, .36, .32, 2.2],
-    [1.5, 2.72, 2.05, .4, .36, 2.6], [0, 2.72, 2.08, .42, .38, 3], [-3, 2.72, 2.1, .4, .38, 3], [-5.5, 2.7, 2.1, .34, .34, 3], [-6.8, 2.68, 2.1, .26, .28, 3], [-7.5, 2.68, 2.02, .2, .22, 3]],
-    (p, n) => p[0] < -6.1 && n[1] > -.35 && Math.abs(p[2]) < 1.95 ? c.metal : coat(p, n), {n: 16, step: .6, caps: [false, true], capPaint: c.metal});
-  // the sting between the engines, carrying the brake parachute
-  body(s, [[-6.6, 2.7, .55, .3, .3, 2.5], [-9, 2.7, .42, .26, .26, 2.5], [-10.3, 2.7, .3, .2, .2, 2.3], [-10.9, 2.7, .16, .12, .12], [-11, 2.7, 0, 0, 0]], (p, n) => p[0] < -10.3 ? c.cap : coat(p, n), {n: 10, step: .7, caps: [false, false]});
+  const coat = (p, n) => n[1] < -.32 ? c.belly : lump(7, p[0]*.55, p[2]*.82) > .57 ? c.panel : c.skin;
+  // A pointed, creased forebody flowing into the broad shoulder behind the glass.
+  body(s, [[11, 2.32, .02, .02, .02], [10.04, 2.43, .51, .43, .38, 1.55], [8.5, 2.52, .91, .74, .68, 1.62],
+    [7, 2.56, 1.03, .84, .8, 1.63], [5.1, 2.61, 1.14, .94, .84, 1.68], [3.5, 2.62, 1.71, .98, .9, 2.25],
+    [1.2, 2.62, 2.09, .95, .97, 2.46], [-2, 2.62, 2.34, .85, 1, 2.52], [-6.4, 2.57, 2.29, .71, .87, 2.46],
+    [-8.22, 2.49, 1.98, .51, .66, 2.82], [-8.33, 2.48, 1.42, .29, .32]],
+    (p, n) => p[0] > 8.45 ? c.radome : coat(p, n), {n: 20, step: .54});
+  // The hood sits above the long chine, with narrow blue reflections on the crown.
+  const hood = [[7.75, .12, .08], [7.1, .48, .52], [6.39, .56, .76], [5.29, .57, .75], [4.71, .46, .54], [4.3, .22, .22], [4.16, .13, .09]];
+  loft(s, hood.map(([x, w, h]) => section(x, 3.28 + (7.75 - x)*.062, 0, w, h, .23, 16)),
+    (p, n, i, j) => i === 5 || n[1] < .1 ? c.frame : j === 1 || j === 14 ? c.glint : c.glass, {caps: [true, true]});
+  // Pale perimeter strips on both the main wing and the smaller foreplane.
+  const chord = [0, .067, .08, .32, .63, .745, .758, .92, 1];
+  const coatFoil = (p, n, i, j) => j === 0 || j === 7 || j === 8 || j === 15 ? c.cap :
+    j === 5 ? c.line : n[1] < -.25 ? c.belly : coat(p, n);
   for (const side of SIDES) {
-    const z = side * 1.32;
-    // engine nacelle from the raked intake to the nozzle; the after part is bare, heat-stained metal
-    body(s, [[2.9, 1.74, .56, .52, .62, 5], [1.5, 1.74, .6, .6, .66, 4], [-1, 1.76, .66, .66, .68, 3], [-4, 1.78, .68, .68, .68, 2.3], [-7, 1.8, .66, .66, .66], [-8.3, 1.8, .62, .62, .62]],
-      (p, n) => p[0] < -6.4 ? c.metal : p[0] < -3 ? n[1] < -.35 ? c.warmBelly : c.warm : n[1] < -.35 ? c.belly : c.skin, {z, n: 12, step: .8, caps: [false, false]});
-    slab(s, 3.02, 2.24, z, .5, .06, 1.12, c.skin);                                  // the intake's upper lip runs forward of the lower
-    loft(s, [section(2.9, 1.74, z, .56, .52, .62, 12, 5), section(2.84, 1.72, z, .48, .44, .54, 12, 5), section(2.3, 1.72, z, .44, .4, .5, 12, 5)], c.duct, {caps: [false, true]});
-    // the nozzle: dark petals closing to a hot pipe
-    const ring = (x, r) => section(x, 1.8, z, r, r, r, 12);
-    loft(s, [ring(-8.3, .62), ring(-8.9, .6), ring(-9.6, .47), ring(-9.58, .42)], (p, n, i) => i < 1 ? c.metal : c.petal);
-    loft(s, [ring(-9.58, .42), ring(-8.9, .4)], c.pipe, {caps: [false, true]});
-    // the boom outboard of the engine that carries the fin and the tailplane
-    body(s, [[-4.4, 2.68, .34, .3, .3, 3], [-7.5, 2.66, .34, .24, .24, 3], [-9, 2.64, .28, .16, .16, 2.5], [-9.5, 2.64, .1, .06, .06]], coat, {z: side * 2.14, n: 8, step: 1.3, caps: [true, true]});
-    // wing, with a slight droop to the tip
-    const wing = (x, h, sp) => [x, WING.y + h - sp * .034, side * (WING.root + sp)];
-    surface(s, WING.stations, wing, (p, n) => n[1] < 0 ? c.belly : c.skin);
-    const top = (sp, x) => { const t = sp / 5.3, lead = lerp(1.6, -3.17, t), trail = lerp(-4.25, -5.1, t), v = clamp((x - lead) / (trail - lead), .001, .999);
-      return wing(x, lerp(.3, .1, t) / 2 * foil(v) + .03, sp); };
-    // slat and flaperon hinge lines, and the national marking in subdued paint, on the upper skin
-    const strip = (s0, v0, s1, v1, w, paint) => { const at = (sp, v) => { const t = sp / 5.3; return lerp(lerp(1.6, -3.17, t), lerp(-4.25, -5.1, t), v); };
-      facing(s, [top(s0, at(s0, v0)), top(s1, at(s1, v1)), top(s1, at(s1, v1) - w), top(s0, at(s0, v0) - w)], [0, 1, 0], paint); };
-    strip(.25, .1, 5.2, .16, .07, c.line); strip(.2, .72, 3.6, .7, .07, c.line); strip(3.6, .7, 5.2, .66, .07, c.line);
-    const mark = (sp, x, r) => { const o = top(sp, x); disc(s, o[0], o[1] + .012, o[2], r, c.mark, 8); for (const d of [-1, 1]) decal(s, o[1] + .012, [[o[0] - r * .3, o[2] + d * r * 1.2], [o[0] + r * .3, o[2] + d * r * 1.2], [o[0] + r * .3, o[2] + d * r * 2.3], [o[0] - r * .3, o[2] + d * r * 2.3]], c.mark); };
-    mark(3.15, -3, .34);
-    // wingtip launch rail and its missile: the span is measured across the rails
-    slab(s, -3.9, 2.4, side * 7.36, 3.4, .16, .28, c.rail);
-    tube(s, [-2.35, 2.22, side * 7.36], [-5.3, 2.22, side * 7.36], .085, .085, 6, c.store, {capPaint: c.rail});
-    tube(s, [-2.05, 2.22, side * 7.36], [-2.35, 2.22, side * 7.36], .02, .085, 6, c.rail, {caps: [false, false]});
-    slab(s, -5.05, 2.22, side * 7.36, .4, .4, .03, c.store); slab(s, -5.05, 2.22, side * 7.36, .4, .03, .26, c.store);
-    // underwing pylons; the inboard pair carry medium-range missiles
-    for (const [zp, xp, armed] of [[3.7, -1.5, true], [5.3, -2.7, false]]) {
-      slab(s, xp, 2.27, side * zp, 2.3, .26, .13, c.rail);
-      if (!armed) continue;
-      tube(s, [xp + 1.75, 2.02, side * zp], [xp - 1.95, 2.02, side * zp], .1, .1, 6, c.store, {capPaint: c.rail});
-      tube(s, [xp + 2.1, 2.02, side * zp], [xp + 1.75, 2.02, side * zp], .02, .1, 6, c.radome, {caps: [false, false]});
-      for (const xf of [xp - 1.7, xp - .1]) { slab(s, xf, 2.02, side * zp, .45, .5, .03, c.store); slab(s, xf, 2.02, side * zp, .45, .03, .5, c.store); }
-    }
-    // all-moving tailplane
-    surface(s, TAILPLANE.stations, (x, h, sp) => [x, TAILPLANE.y + h, side * (TAILPLANE.root + sp)], (p, n) => n[1] < 0 ? c.belly : c.skin);
-    // fin, with its dielectric cap, and the ventral strake under the boom
-    surface(s, FIN.stations, (x, h, sp) => [x, FIN.y + sp, side * FIN.z + h], p => p[1] > FIN.y + 2.5 ? c.cap : c.skin);
-    surface(s, [[0, -6.3, -8.35, .1], [.85, -6.95, -8.25, .05]], (x, h, sp) => [x, 2.42 - sp, side * 2.14 + h], c.skin);
-    for (const face of [-1, 1]) {                                                  // the marking on each face of the fin
-      const zf = side * FIN.z + face * .1;
-      disc2(s, [-7.1, 4.5, zf], [0, 0, face], .24, c.mark, 8);
-      for (const d of SIDES) facing(s, [[-7.1 + d * .3, 4.43], [-7.1 + d * .62, 4.43], [-7.1 + d * .62, 4.57], [-7.1 + d * .3, 4.57]].map(([x, y]) => [x, y, zf]), [0, 0, face], c.mark);
-    }
+    const z = side * 1.23;
+    // Recessed shoulder inlets, separate rounded rear fairings and dark collars.
+    const mouth = (x, w, h) => section(x, 2.41, side*1.49, w, h, h, 12, 3.3)
+      .map(([u, v, d]) => [u + (v-2.41)*.42, v, d + side*(v-2.41)*.27]);
+    loft(s, [mouth(4.65, .47, .51), mouth(4.49, .54, .58), section(2.73, 2.5, side*1.37, .83, .69, .81, 12, 3),
+      section(-.52, 2.52, side*1.29, .92, .77, .82, 12, 3)], (p, n, i) => i ? coat(p, n) : c.mark);
+    loft(s, [mouth(4.65, .47, .51), mouth(4.47, .39, .43)], c.duct);
+    facing(s, mouth(4.47, .39, .43), [1, 0, 0], c.duct);
+    body(s, [[-2.1, 2.57, .64, .65, .69], [-5, 2.52, .96, .87, .91], [-7.04, 2.47, .9, .85, .88],
+      [-8.79, 2.39, .79, .77, .79], [-9.82, 2.37, .7, .7, .7]],
+      (p, n) => p[0] < -8.12 ? c.metal : coat(p, n), {z, n: 16, step: .68});
+    const ring = (x, r) => section(x, 2.37, z, r, r, r, 16);
+    loft(s, [ring(-9.82, .7), ring(-10.12, .69), ring(-11, .55)], (p, n, i, j) => !i || j%2 ? c.metal : c.petal, {caps: [false, true], capPaint: c.pipe});
+    const wing = (x, h, d) => [x, 2.68 + h - (d - 1.92)*.025, side*d];
+    const station = t => DELTA[0].map((v, j) => lerp(v, DELTA[1][j], t));
+    surface(s, [0, .23, .53, .79, .965, 1].map(station), wing, (p, n, i, j) => i === 4 ? c.cap : coatFoil(p, n, i, j), {chord});
+    surface(s, CANARD, (x, h, d) => [x, 2.91 + h + (d-1.52)*.041, side*d], coatFoil, {chord});
+    const [d, a, b, h] = station(.58), x = lerp(a, b, .49), y = wing(x, .5*h + .033, d)[1];
+    disc(s, x, y, side*d, .26, c.mark, 8);
+    for (const sign of SIDES) slab(s, x, y, side*d + sign*.56, .13, .02, .54, c.mark);
+    // The twin fins splay outward above the shoulders. Short ventral fins echo them below.
+    body(s, [[-5.98, 2.65, .23, .24, .21], [-8.12, 2.71, .32, .25, .19], [-9.54, 2.72, .09, .14, .13]],
+      coat, {z: side*1.98, n: 8, step: 1});
+    surface(s, [[0, -5.97, -9.42, .24], [2.84, -8.54, -9.88, .12], [3.1, -8.82, -9.91, .08]],
+      (x, h, d) => [x, 2.8 + d, side*(2 + d*.52) + h], (p, n, i, j) => i ? c.cap : coatFoil(p, n, i, j), {chord});
+    surface(s, [[0, -6.11, -9.41, .16], [1.16, -8.01, -9.51, .06]], (x, h, d) => [x, 2.49 - d, side*(1.95 + .41*d) + h], c.panel);
     // main undercarriage: one large wheel outboard of each nacelle, its leg raked up into the wing root
     wheel(s, -.9, side * 2.2, .52, .36, side, {hub: c.leg, n: 12});
     tube(s, [-.9, .52, side * 1.96], [-.55, 2.38, side * 2.02], .1, .12, 6, c.leg);
     tube(s, [-.9, .52, side * 1.9], [-.9, .52, side * 2.24], .07, .07, 5, c.leg);
     tube(s, [-.75, 1.3, side * 1.98], [.35, 2.3, side * 1.75], .05, .05, 4, c.leg);     // drag brace
-    slab(s, -.2, 1.9, side * 2.42, 1.7, .9, .04, c.belly, {pitch: .12});               // the leg's door hangs open beside it
-    // tactical number on the nose, in pale outline paint
-    for (let d = 0; d < 4; d++) { const x = 8.2 - d * .34, z = side * (lerp(.57, .66, d / 4) + .03);
-      facing(s, [[x, 2.5, z], [x - .24, 2.5, z], [x - .24, 2.92, z], [x, 2.92, z]], [0, 0, side], c.number); }
+    slab(s, -.67, 2.13, side * 2.36, 1.7, 1.02, .04, c.belly, {pitch: .04});               // the leg's door hangs open beside it
   }
-  // canopy over a single seat, the windscreen frame, and the search-and-track ball ahead of it
-  const hood = [[7.78, .05, .02], [7.3, .38, .3], [6.8, .47, .52], [6.2, .5, .62], [5.5, .48, .58], [4.9, .42, .42], [4.35, .3, .16]];
-  loft(s, hood.map(([x, w, h]) => section(x, 3.22 + (7.6 - x) * .115, 0, w, h, .2, 12)), (p, n, i) => i === 1 || i === 5 ? c.frame : c.glass, {caps: [false, false]});
-  loft(s, [section(7.95, 3.32, .12, .11, .1, .05, 8), section(7.85, 3.33, .12, .11, .13, .05, 8)], c.glass, {caps: [true, true]});
   // nose undercarriage: a single wheel with its mudguard, leg and landing lamp
   wheel(s, 5.3, 0, .34, .22, 1, {hub: c.leg, n: 10});
   tube(s, [5.3, .34, -.14], [5.3, .34, .14], .05, .05, 5, c.leg);
@@ -299,8 +273,6 @@ function fighterModel(k) {
   slab(s, 5.3, .74, .11, .7, .05, .28, c.leg);
   slab(s, 5.6, 1.55, 0, .12, .2, .2, c.cap);
   slab(s, 5.9, 1.7, .34, 1.2, .62, .04, c.belly);
-  // blade aerials on the spine, and the airbrake's outline behind the cockpit
-  slab(s, 2.2, 3.72, 0, .5, .3, .04, c.rail); slab(s, -1.6, 3.32, 0, .4, .25, .04, c.rail);
   s.into(k);
 }
 
@@ -326,16 +298,20 @@ function decoyModel(k, collapsed) {
     // jet pipes: two stub tubes with painted ends
     const ring = (x, r) => section(x, r, side * 1.32, r, r, r, 10);
     loft(s, [ring(-7.2, .5), ring(-8.6, .5), ring(-9.5, .42)], c.skin, {caps: [false, true], capPaint: c.pipe});
-    // wing and tailplane: fat cushions lying on the apron, a touch too blunt at the tip
+    // Rounded cushion versions of the same wing and foreplane.
     const beams = (stations, n) => Array.from({length: n + 1}, (_, i) => { const t = i / n, [s0, l0, t0, h0] = stations[0], [s1, l1, t1, h1] = stations[1];
       return [lerp(s0, s1, t), lerp(l0, l1, t), lerp(t0, t1, t), lerp(h0, h1, t) * (i % 2 ? 1 : .8)]; });
-    surface(s, beams([[0, 1.6, -4.3, .62], [5.45, -3.05, -5.25, .4]], 12), (x, h, sp) => [x, lerp(.31, .2, sp / 5.45) + h, side * (1.9 + sp)], ribbed, {profile: pillow, chord: [0, .04, .14, .32, .55, .78, .94, 1]});
-    surface(s, beams([[0, -6.35, -9.85, .46], [2.7, -8.95, -10.45, .32]], 6), (x, h, sp) => [x, lerp(.23, .16, sp / 2.7) + h, side * (2.2 + sp)], ribbed, {profile: pillow, chord: [0, .05, .2, .5, .8, .95, 1]});
-    // fin: short, thick and soft, leaning downwind; flat on the tailplane once the air is out
+    for (const plan of [DELTA, CANARD]) {
+      const stations = plan.map(([d, a, b], i) => [d, a, b, i ? .4 : .62]);
+      surface(s, beams(stations, plan === DELTA ? 12 : 6), (x, h, d) =>
+        [x, .31 - .11*(d - plan[0][0])/(plan[1][0] - plan[0][0]) + h, side*d],
+        ribbed, {profile: pillow, chord: [0, .04, .14, .32, .55, .78, .94, 1]});
+    }
+    // fin: short, thick and soft, leaning downwind; flat against the body once the air is out
     const lean = collapsed ? side * 1.2 + .25 : .3, cosL = Math.cos(lean), sinL = Math.sin(lean);
-    surface(s, [[0, -4.9, -8.4, .4], [1.1, -5.9, -8.55, .36], [2.2, -6.9, -8.5, .26]], (x, h, sp) => [x, .8 + sp * cosL - h * sinL, side * 2.1 + sp * sinL + h * cosL], ribbed, {profile: pillow, chord: [0, .08, .3, .6, .9, 1]});
+    surface(s, [[0, -6, -9.4, .4], [1.1, -7, -9.5, .36], [2.2, -8.2, -9.72, .26]], (x, h, sp) => [x, .8 + sp * cosL - h * sinL, side * 2.1 + sp * sinL + h * cosL], ribbed, {profile: pillow, chord: [0, .08, .3, .6, .9, 1]});
     // ballast bags and their tie-down lines at the wingtip and tail
-    for (const [bx, bz, tx, tz] of [[-4.3, 8.3, -4.2, 7.2], [-10.3, 5.7, -9.8, 4.8]]) {
+    for (const [bx, bz, tx, tz] of [[-5.3, 8.3, -5.4, 7.4], [-9.8, 3.72, -8.1, 2.7]]) {
       slab(s, bx, .09, side * bz, .6, .18, .4, c.bag, {yaw: side * .5});
       decal(s, .03, [[bx, side * bz - .03], [bx, side * bz + .03], [tx, side * tz + .03], [tx, side * tz - .03]], c.rope);
     }
@@ -345,8 +321,9 @@ function decoyModel(k, collapsed) {
   for (let i = 0; i < xs.length - 1; i += 2) { const a = xs[i], b = xs[Math.min(xs.length - 1, i + 2)], wa = tubeAt(a)[1] * 1.07 + rim, wb = tubeAt(b)[1] * 1.07 + rim; ground([[a + (i ? 0 : rim), -wa], [a + (i ? 0 : rim), wa], [b, wb], [b, -wb]]); }
   ground([[6.5, -.8], [6.5, .8], [2.5, 2.1 + rim], [-7.4 - rim, 2.2 + rim], [-7.4 - rim, -2.2 - rim], [2.5, -2.1 - rim]]);
   for (const side of SIDES) {
-    ground([[1.6 + rim * 1.5, side * 1.9], [-3.05 + rim * 1.5, side * (7.35 + rim)], [-5.25 - rim, side * (7.35 + rim)], [-4.3 - rim, side * 1.9]]);
-    ground([[-6.35 + rim * 1.5, side * 2.2], [-8.95 + rim * 1.5, side * (4.9 + rim)], [-10.45 - rim, side * (4.9 + rim)], [-9.85 - rim, side * 2.2]]);
+    for (const [[root, a, b], [tip, x, y]] of [DELTA, CANARD]) {
+      ground([[a + rim, side*root], [x + rim, side*(tip + rim)], [y - rim, side*(tip + rim)], [b - rim, side*root]]);
+    }
     ground([[-7.2, side * (1.32 - .5 - rim)], [-7.2, side * (1.32 + .5 + rim)], [-9.5 - rim, side * (1.32 + .45 + rim)], [-9.5 - rim, side * (1.32 - .45 - rim)]]);
   }
   slab(s, 11.9, .09, .2, .6, .18, .4, c.bag, {yaw: .3}); decal(s, .03, [[11.9, .17], [11.9, .23], [10.7, .03], [10.7, -.03]], c.rope);

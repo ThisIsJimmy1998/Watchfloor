@@ -200,4 +200,13 @@ The export combines those layers in the browser.
 
 ## Mission dialogue
 
-The briefing lines are original scripted dialogue for fictional characters, written with each exercise. They are spoken by the browser's own speech synthesis. The game carries no recorded voice.
+The briefing lines are original scripted dialogue for fictional characters, written with each exercise. They are spoken by the browser's own speech synthesis. The briefing uses no voice recordings.
+
+## Airfield radio
+
+The tower, ground and crew dialogue is original scripted game audio. The voices
+were synthesized locally using [Kokoro v1.0](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0).
+The generator in `scripts/build_radio.py` applies radio filtering and encodes
+independent MP3 clips into `frontend/src/radio-bank.mp3`. The corresponding
+captions and byte ranges are in `frontend/src/radio-lines.js`. The game uses
+only those rendered clips and generates the channel noise during playback.

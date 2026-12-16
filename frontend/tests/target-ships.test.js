@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {ship, shipModel, buildShip, SHIP_KINDS} from '../src/target-ships.js';
-import {paintMaterial} from '../src/target-core.js';
+import {paintMaterial, tone} from '../src/target-core.js';
+import {yard} from '../src/target-shipyard.js';
 import {TARGETS} from '../src/target-data.js';
 
 // What the recognition keys in target-data.js say each kind measures: [length range, beam (null where the key gives none)].
@@ -140,4 +141,20 @@ test('the three tones say what each thing is made of', () => {
   assert.ok(mean(tones('trawler').sar) > mean(tones('fishing').sar) + .3);
   assert.ok(mean(tones('ssbn').sar) < .3 && mean(tones('submarine').sar) < .3);
   assert.ok(mean(tones('destroyer').sar) > .6);
+});
+
+test('window panes follow the tapered wheelhouse on both sides and at the front', () => {
+  const m = yard(), glass = tone(0x122131, .4, .3);
+  m.house(-5, 5, 4, 0, 4, tone(0xabb5bb, .9, .6), {s: 1, f: 2, z: 3, glazing: {glass, sill: 2, h: 1}});
+  const {position: p, normal: n, tone: t, color: c} = m.geometry().attributes;
+  const faces = new Set(), colors = new Set();
+  for (let i = 0; i < p.count; i++) {
+    if (Math.abs(t.getX(i) - glass.sar) > .001) continue;
+    const y = p.getY(i), side = Math.round(n.getZ(i));
+    const offset = side ? side * (p.getZ(i) - 3) - (4 - y / 4) : p.getX(i) - (5 - y / 2);
+    assert.ok(y >= 2 && y <= 3 && Math.abs(offset - .05) < .001);
+    faces.add(side); colors.add(c.getZ(i));
+  }
+  assert.equal(faces.size, 3);
+  assert.equal(colors.size, 2, 'dark panes with a band of reflected sky');
 });

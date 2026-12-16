@@ -138,7 +138,7 @@
   position:absolute; bottom:calc(100% + 13px); left:50%; transform:translateX(-50%); text-align:center;
   white-space:nowrap; font-size:13px; color:#f1fcff; text-shadow:0 1px 4px #000,0 1px 12px #000;
 }
-.wf-camera .cam-count {right:var(--pad); bottom:calc(var(--top) + 29px); gap:12px}
+.wf-camera .cam-count {right:calc(var(--pad) + var(--size) + 14px); bottom:calc(var(--top) + 29px); gap:12px}
 .wf-camera .cam-count svg {color:var(--accent)}
 .wf-camera.is-waiting {
   background:repeating-radial-gradient(ellipse 78% 74% at 50% 45%,transparent 0 calc(5% - 1px),#d3f6ff0a calc(5% - 1px) 5%),
@@ -311,3 +311,20 @@
 .wf-camera .cam-modes button.is-off {opacity:.5}
 .wf-camera .cam-modes button.is-off span {text-decoration:line-through}
 @media (max-width: 900px) { .wf-camera .cam-modes button span {display:none} }
+
+.wf-camera .cam-radio {
+  position:absolute; left:50%; transform:translateX(-50%); bottom:calc(var(--top) + 137px);
+  width:max-content; max-width:min(510px,72%); padding:7px 12px; pointer-events:none;
+  border-left:2px solid var(--accent); background:#06131be0; color:#d9fff9;
+  font:500 13px/1.4 var(--mono); text-wrap:balance; text-align:center;
+}
+.wf-camera [data-action=menu] {
+  position:absolute; bottom:var(--top); right:var(--pad); z-index:3;
+  background:var(--glass); font-size:17px; border:1px solid var(--line);
+}
+@container finder (max-width:720px) {
+  .wf-camera .cam-radio {bottom:calc(var(--top) + 234px); max-width:80%; font-size:11px}
+}
+@container finder (max-height:530px) {
+  .wf-camera .cam-radio {bottom:calc(var(--top) + 80px); font-size:11px}
+}

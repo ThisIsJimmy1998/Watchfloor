@@ -52,9 +52,9 @@ const landAt = (lat, lon) => band && lat >= band.lo && lat <= band.hi ? inBand(b
 
 const RAD = Math.PI / 180, Y = 3.02;
 const rgb = (color, sar = .85, ir = .58) => tone(color, sar, ir);
-const OLIVE = rgb(0x5d6a45, .92, .6), OLIVE2 = rgb(0x4b5739, .92, .6), CANISTER = rgb(0x6d7a52, .95, .6), ARRAY = rgb(0x3d463a, .95, .62), EARTH = rgb(0x7a6e52, .45, .52);
-const GRAVEL = rgb(0x847d68, .35, .55), TURF = rgb(0x5f6b48, .3, .5), WATER = rgb(0x4f6a66, .05, .42), DIKE = rgb(0x9a9078, .35, .55), REDSOIL = rgb(0x9a5a3a, .4, .58), PINEAPPLE = rgb(0x5a6e48, .4, .5);
-const PADDY = [rgb(0x5f7a40, .3, .5), rgb(0x6d8644, .3, .5), rgb(0x55704a, .15, .46), rgb(0x7f7a52, .4, .55)];
+const OLIVE = rgb(0x697658, .92, .6), OLIVE2 = rgb(0x4c5946, .92, .6), CANISTER = rgb(0x6d7a52, .95, .6), ARRAY = rgb(0x3d463a, .95, .62), EARTH = rgb(0x7a6e52, .45, .52);
+const GRAVEL = rgb(0x8d826e, .35, .55), TURF = rgb(0x5f6b48, .3, .5), WATER = rgb(0x4f6a66, .05, .42), DIKE = rgb(0x9a9078, .35, .55), REDSOIL = rgb(0x9a5a3a, .4, .58), PINEAPPLE = rgb(0x5a6e48, .4, .5);
+const PADDY = [rgb(0x728947, .3, .5), rgb(0x9c9d53, .3, .5), rgb(0x547153, .15, .46), rgb(0x7f7a52, .4, .55)];
 const pure = parts => { const k = kit(); parts(k); return k.geometry(); };
 
 // ---- Moving parts, each its own small mesh, built once and shared.
@@ -68,7 +68,7 @@ function shapes() {
   // the acquisition radar: a tall narrow planar antenna on its turntable
   const search = pure(k => { k.cyl(0, 0, .6, .4, OLIVE2); k.box(0, 0, .5, 7.5, 2.2, ARRAY, .6); k.box(-.6, 0, .9, 1, 1, OLIVE, .4); });
   // the laser's slit dome (the slit toward +x) and its tracker's dome
-  const dome = pure(k => { k.part(new THREE.SphereGeometry(5.6, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), rgb(0xe7e8e2, .95, .55)); k.box(3.2, 0, 4.6, 1.6, 4.4, rgb(0x10171c, .9, .5), 1.4); });
+  const dome = pure(k => { k.part(new THREE.SphereGeometry(5.6, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), rgb(0xebeae2, .95, .55)); k.box(3.2, 0, 4.6, 1.6, 4.4, rgb(0x10171c, .9, .5), 1.4); });
   const tracker = pure(k => { k.part(new THREE.SphereGeometry(2.8, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), rgb(0xd6dad6, .95, .55)); k.box(1.7, 0, 2, .8, 2, rgb(0x10171c, .9, .5), .8); });
   return SHAPES = {pack, head, search, dome, tracker};
 }

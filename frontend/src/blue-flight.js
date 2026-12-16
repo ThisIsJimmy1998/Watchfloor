@@ -18,7 +18,7 @@
 //              and taxies out to the pad in the last minutes before it is ready, and taxies back to its stand if
 //              it goes unserviceable while it waits. Nothing it does on the ground depends on an order that has
 //              not yet been given, so a watch played forward never sees it jump.
-//   leaving    the rules' launch is at the minute the order takes effect (`off`). At that second the drawn
+//   leaving    the rules' launch is at the minute the runway is available (`off`). At that second the drawn
 //              aircraft moves off the pad, onto the runway and round onto the centreline (about half a minute),
 //              and starts its run. It is behind the rules' point from the start (that point is already at
 //              cruising speed, a minute's flight out) and catches it up by flying at most 1.3 times the rules'
@@ -45,7 +45,7 @@ export const FLIGHT = {
   fastest: 1.3,                                       // times the rules' speed that the drawn aircraft may fly to make its join
   joinFrom: 180, joinBy: 1200, leaveFrom: 300, leaveBy: 2100, step: 30,   // seconds: the search for the join after the run starts and the leaving before touchdown
   glideFrom: 9000, glide: Math.tan(3 * Math.PI / 180), flare: 9,          // the final approach: three degrees for the last nine kilometres, rounded out over the last metres of height
-  shutDown: 45, gap: 35, gapLanding: 60,              // seconds to shut down; seconds between two aircraft of one base on the runway
+  shutDown: 45,                                       // seconds to shut down
   abandon: 420,                                       // a sortie shorter than this never leaves the ground
   radarOn: 600,                                       // metres above the field below which an imaging radar is not transmitting
 };
@@ -159,24 +159,32 @@ function plansOf(world, sim, asset) {
     const p = positionAt(route, t), a = toLocal(base, positionAt(route, t - 2)), b = toLocal(base, positionAt(route, t + 2)), here = toLocal(base, p);
     return {at: [here.x, here.z], alt: p.alt * 1000, way: Math.hypot(b.x - a.x, b.z - a.z) > .5 ? Math.atan2(b.z - a.z, b.x - a.x) : null, rate: (positionAt(route, t + 2).alt - positionAt(route, t - 2).alt) * 250};
   };
-  // other aircraft of the same base that the rules launch or land in the same minute go one after another
-  const mates = world.assets.filter(a => a.home?.id === base.id && a.kind !== 'satellite'), rank = mates.findIndex(a => a.id === asset.id);
-  const sameMinute = key => t => mates.slice(0, Math.max(0, rank)).filter(a => { const r = sim.aircraft.get(a.id); return r && sortiesOf(r).some(s => s[key] === t); }).length;
-  const before = {off: sameMinute('off'), on: sameMinute('on')};
-
+  // Old saves can include simultaneous launches and recoveries. Retain their
+  // original visual spacing, while current orders are already spaced by the rules.
+  const stagger = (key, t, gap) => {
+    if (t == null || !sim.legacyTraffic) return t;
+    const index = world.assets.indexOf(asset);
+    const before = world.assets.slice(0, index).filter(a => a.home?.id === base.id && sim.aircraft.has(a.id) &&
+      sortiesOf(sim.aircraft.get(a.id)).some(s => s[key] === t));
+    return t + before.length * gap;
+  };
   for (const sortie of sortiesOf(record)) {
     const plan = {sortie, runway: use.name, dir, heading: (heading + 360) % 360, out: null, home: null};
     plans.push(plan);
     const span = sortie.off != null && sortie.on != null ? sortie.on - sortie.off : Infinity;
     // (it moves off the pad at the launch's own second, one aircraft of a base after another, and rolls when it is lined up)
     const way = sortie.off != null ? wayOn(field, bay, dir) : null, taxiOut = way && pathOf(way.points), go = way && travel(taxiOut.length, FLIGHT.enter, FLIGHT.enterPush);
-    const move0 = sortie.off != null ? sortie.off + FLIGHT.gap * before.off(sortie.off) : null, roll0 = move0 != null ? move0 + go.total + FLIGHT.hold : null, end = sortie.on ?? sortie.lost ?? world.duration;
-    const down = sortie.on != null ? sortie.on + FLIGHT.gapLanding * before.on(sortie.on) : null;
+    const move0 = stagger('off', sortie.off, 35), roll0 = move0 != null ? move0 + go.total + FLIGHT.hold : null, end = sortie.on ?? sortie.lost ?? world.duration;
+    const down = stagger('on', sortie.on, 60);
     const rollTime = air.unstick / air.push, rollLength = air.unstick ** 2 / (2 * air.push), touch = (dir > 0 ? rw.a : rw.b) + dir * AIM_POINT;
-    // ---- a sortie recalled almost at once: the run is abandoned at half its speed and the aircraft taxies back
+    // An abandoned takeoff brakes to taxi speed just before the first link.
+    // Clearing there keeps the runway free for the aircraft behind it.
     if (span < FLIGHT.abandon) {
-      const top = air.unstick * .5, up = top / air.push, slow = (top - FLIGHT.taxi) / air.brake, d1 = .5 * air.push * up * up, d2 = top * slow - .5 * air.brake * slow * slow;
-      const back = pathOf(wayIn(field, stand, dir, way.start, way.start + dir * (d1 + d2)).points), rest = travel(back.length - d1 - d2, FLIGHT.taxi, FLIGHT.taxiPush);
+      const run = Math.min(...field.links.map(u => (u - way.start) * dir).filter(d => d > 0)) - 65;
+      const top = Math.sqrt((2 * run + FLIGHT.taxi ** 2 / air.brake) / (1 / air.push + 1 / air.brake)), up = top / air.push, slow = (top - FLIGHT.taxi) / air.brake, d1 = .5 * air.push * up * up, d2 = top * slow - .5 * air.brake * slow * slow;
+      const back = pathOf(wayIn(field, stand, dir, way.start, way.start + dir * run).points);
+      const ramp = FLIGHT.taxi / FLIGHT.taxiPush, total = (back.length - run) / FLIGHT.taxi + ramp / 2;
+      const rest = {...flown(back.length - run, total, FLIGHT.taxi, 0, 0, ramp), total};
       // (it is shut down on its stand until the rules have it down: one that climbed a little way before it was recalled
       // spends a few minutes coming down over the field)
       plan.out = {taxi: taxiOut, go, roll0, start: way.start, from: move0, abandoned: {top, up, slow, d1, d2, back, rest, until: Math.max(roll0 + up + slow + rest.total + FLIGHT.shutDown, sortie.on ?? -Infinity)}};
@@ -297,7 +305,8 @@ export function flightAt(world, sim, asset, t) {
     for (const m of plans.ground || []) { if (m.t0 > t) break; move = m; }
     const serviced = row.phase === 'repair' || t < (row.readyAt ?? 0) && row.phase !== 'turnaround' ? 'repair' : row.phase === 'turnaround' ? 'turnaround' : 'parked';
     const onStand = () => ({...tag, ...onField(field, base, 'parked', null, stand.u, stand.v, facing, 0), state: serviced, readyAt: row.readyAt});
-    const onPad = () => ({...tag, ...onField(field, base, 'hold', `Holding short of runway ${rn0} · ready`, bay.u, bay.v, bay.heading, 0), state: 'ready', runway: rn0, readyAt: row.readyAt});
+    const status = row.phase === 'queued' ? `Queued for runway ${rn0} · behind ${row.queueFor} · release in ${Math.ceil(row.launchAt - t)} s` : `Holding short of runway ${rn0} · ready`;
+    const onPad = () => ({...tag, ...onField(field, base, 'hold', status, bay.u, bay.v, bay.heading, 0), state: 'ready', runway: rn0, readyAt: row.readyAt});
     if (!move || !bay) return onStand();
     if (t >= move.t1 || !move.path) return move.to === 'pad' ? onPad() : onStand();
     const s = t - move.t0;
@@ -325,7 +334,6 @@ export function flightAt(world, sim, asset, t) {
   };
   if (o && t < (o.abandoned ? o.abandoned.until : o.join ?? -Infinity)) {
     const begin = o.from;
-    // (the rules have launched it, and another aircraft of its base has the runway: it waits its turn where it stands)
     if (t < begin) return {...tag, ...onField(field, base, 'hold', `Cleared for take-off · runway ${rn} in ${Math.ceil(begin - t)} s`, bay.u, bay.v, bay.heading, 0), state: 'ready', runway: rn};
     if (t < o.roll0 - FLIGHT.hold) { const d = o.go.at(t - begin), p = fieldPose(field, o.taxi, d, bay.heading); return {...tag, ...onField(field, base, 'taxi', `Cleared for take-off · entering runway ${rn}`, p.u, p.v, p.heading, (o.go.at(t - begin + .5) - o.go.at(t - begin - .5))), runway: rn}; }
     if (t < o.roll0) return {...tag, ...onField(field, base, 'lineup', `Lined up on runway ${rn} · rolling`, o.start, rw.v, runwayWay, 0), runway: rn};
@@ -334,7 +342,7 @@ export function flightAt(world, sim, asset, t) {
       if (s < x.up) return {...tag, ...onField(field, base, 'roll', `Take-off roll, runway ${rn} · ${Math.round(air.push * s * KT)} kt`, o.start + plan.dir * .5 * air.push * s * s, rw.v, runwayWay, air.push * s), runway: rn};
       if (s < x.up + x.slow) { const b = s - x.up; return {...tag, ...onField(field, base, 'rollout', words, o.start + plan.dir * (x.d1 + x.top * b - .5 * air.brake * b * b), rw.v, runwayWay, x.top - air.brake * b), runway: rn}; }
       const b = s - x.up - x.slow;
-      if (b < x.rest.total) { const p = fieldPose(field, x.back, x.d1 + x.d2 + x.rest.at(b), runwayWay); return {...tag, ...onField(field, base, 'taxi-in', words, p.u, p.v, p.heading, FLIGHT.taxi), runway: rn}; }
+      if (b < x.rest.total) { const p = fieldPose(field, x.back, x.d1 + x.d2 + x.rest.at(b), runwayWay); return {...tag, ...onField(field, base, 'taxi-in', words, p.u, p.v, p.heading, x.rest.speed(b)), runway: rn}; }
       return {...tag, ...onField(field, base, 'shutdown', 'Shutting down', stand.u, stand.v, facing, 0), state: 'start'};
     }
     const s = t - o.roll0, rollTime = air.unstick / air.push;

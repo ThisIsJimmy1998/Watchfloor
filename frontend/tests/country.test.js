@@ -31,6 +31,25 @@ const built = new Map();
 const country = name => { if (!built.has(name)) { const w = EXERCISES[name], scn = buildCountryScene(countryPlaces(w)[0], w); scn.finish(); built.set(name, scn); } return built.get(name); };
 const triangles = g => { let n = 0; g.traverse(o => { if (o.isMesh) n += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; }); return n; };
 
+test('Subic has a working waterfront, open water and the opposite bank of the bay', async () => {
+  const {coastField} = await import('../src/world-ground.js');
+  const {frameFor} = await import('../src/world-frame.js');
+  const place = countryPlaces(world).find(p => p.country === 'SUBIC');
+  const scene = buildTargetScene(place), ground = scene.group.userData.ground;
+  assert.deepEqual(scene.evidence, []);
+  assert.ok(countriesInView(world, {at: place, orbital: true, extent: 4000}).includes(place));
+  assert.equal(ground.heightAt(180, 120), 3.8, 'loading apron');
+  assert.equal(ground.heightAt(40, -150), 0, 'water between arms');
+  assert.ok(ground.chart.at(720, 0).shore > 200);
+  assert.ok(triangles(scene.group) < 190000);
+  const frame = frameFor(world, place), pos = toLocal(frame, place);
+  const coast = coastField(frame, pos.x, pos.z, [{...mainlandOf(ground), ...pos}]);
+  for (const [metres, land] of [[-3500, true], [2600, false], [11000, true]]) {
+    assert.equal(coast.at(pos.x + metres, pos.z).shore < 0, land);
+  }
+  scene.dispose();
+});
+
 test('the place copies each Yulin scene\'s ground exactly where that scene lays it, and leaves it to the scene', () => {
   for (const [name, w] of Object.entries(EXERCISES)) {
     const lay = layoutOf(w);

@@ -30,6 +30,7 @@ import {draft, paint, hash, P} from './target-works.js';
 import {shipModel} from './target-ships.js';
 import {rampMesh} from './ramp-aircraft.js';
 import {shore, eastBase} from './scenes-yulin.js';
+import {buildSubicScene} from './scenes-subic.js';
 import {toLocal} from './world-frame.js';
 import {sunElevation} from './geo.js';
 import {REF, SANYA_BOX, SAM_YULIN, layoutOf} from './country-places.js';
@@ -308,6 +309,21 @@ function resort(d, x, z, yaw, {seed = 1, floors = 8, wings = 3, lights, villas =
     const pw = 40 + 30 * h(3);
     for (let k = 0; k < 4; k++) d.plate(-30 + 40 * h(5) + (k - 1.5) * pw * .3, 40 + 6 * Math.sin(k * 1.7 + seed), pw * .32, 14 + 8 * hash(seed, k), POOL, .07);
     d.plate(40 * h(4) - 50, 56, 22, 12, POOL, .07); d.plate(0, 42, pw + 20, 34, P.kerb, .06);
+    // Raised borders and pale paths from the rooms through the pool court.
+    // Paired loungers and flowering hedges give the gardens a human scale.
+    if (!villas) {
+      for (const side of [-1, 1]) {
+        const lane = side * (pw * .5 + 22);
+        d.path([[lane, 11], [lane, 61], [side * 94, 74], [side * 94, 99]], 2.6, PATH, .08);
+        for (let k = 0; k < 8; k++) {
+          const x = lane + side * 4, z = 18 + k * 5.6;
+          d.box(x, z, 1.6, 5, 1, GARDEN, .09);
+          if (hash(seed, k) > .33) d.box(x, z, 1.45, 4.6, .24, rgb(0x954063, .4, .47), 1.08);
+          d.plate((k - 3.5) * 4, 42 + side * 14, 1.1, 2.3, P.white, .35);
+        }
+      }
+      d.path([[-94, 74], [0, 67], [94, 74]], 2.2, PATH, .08);
+    }
     d.box(width * .3 * (h(6) - .5) * 2, 80, 10, 8, 3.2, P.timber); d.taper(width * .3 * (h(6) - .5) * 2, 80, 12, 10, 1.6, rgb(0xb8a77a, .3, .5), 3.2, 0, .1, .1);
     for (let i = 0; i < 26; i++) { const ux = -width / 2 + 10 + (width - 20) * i / 25 + (h(40 + i) - .5) * 3, uz = 98 + 7 * h(60 + i); d.pole(ux, uz, .06, 2.4, P.white); d.cone(ux, uz, 1.6, .6, hash(seed, i) > .5 ? P.white : rgb(0x2f6d8c, .3, .5), 2.2); }
     if (lights) { for (let k = 0; k < (villas ? 10 : wings * 6); k++) { const [lx, lz] = d.where(-width * .4 + width * .8 * hash(seed, k + 70), villas ? -40 + 80 * hash(seed, k + 90) : -12); lights.lamp(lx, lz, 'warm', .8, villas ? 3 : 3 + (k * 7) % tall); }
@@ -431,34 +447,46 @@ function fleetMesh(list) {
 // head of drooping fronds). `list` is [{x, z, y, r, palm}] in the scene's metres. Each is a few dozen triangles: there
 // are thousands of them, and from any height but the lowest the forest is the ground's own texture.
 const LEAVES = [0x33492f, 0x3d5535, 0x2b3f2a, 0x46592f, 0x2f4a33, 0x4a5a34], FRONDS = [0x4a6234, 0x3c5a2e, 0x55703a];
-let CROWN = null;
-function crownShape() {
-  if (CROWN) return CROWN;
-  const g = new THREE.IcosahedronGeometry(1, 0), p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setY(i, (y < 0 ? y * .4 : y) * .85 + .45); }
-  g.computeVertexNormals();
-  return CROWN = g;
-}
+// Large trees close to a parked camera get a second ring of branches. Share
+// the two templates and vary the profile once per branch, across face seams.
+const crowns = [0, 1].map(level => {
+  const p = new THREE.IcosahedronGeometry(1, level).attributes.position;
+  return Array.from({length: p.count}, (_, i) => {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    return {x, y, z, branch: Math.round(x * 100 + y * 10000 + z * 1000000)};
+  });
+});
 function groveMesh(list) {
-  const crown = crownShape(), cp = crown.attributes.position, cn = crown.attributes.normal, c = new THREE.Color();
-  const count = list.reduce((n, t) => n + (t.palm ? 18 + 48 : cp.count), 0), position = new Float32Array(count * 3), normal = new Float32Array(count * 3), color = new Float32Array(count * 3), tones = new Float32Array(count * 2).fill(.42);
+  const c = new THREE.Color();
+  const count = list.reduce((n, t) => n + (t.palm ? 18 + 48 : crowns[t.near ? 1 : 0].length), 0), position = new Float32Array(count * 3), normal = new Float32Array(count * 3), color = new Float32Array(count * 3), tones = new Float32Array(count * 2).fill(.42);
   let o = 0;
   const push = (x, y, z, nx, ny, nz, col, k) => { position[o * 3] = x; position[o * 3 + 1] = y; position[o * 3 + 2] = z; normal[o * 3] = nx; normal[o * 3 + 1] = ny; normal[o * 3 + 2] = nz; color[o * 3] = col.r * k; color[o * 3 + 1] = col.g * k; color[o * 3 + 2] = col.b * k; o++; };
   list.forEach((t, i) => {
     const turn = hash(i, 31) * 6.28, cs = Math.cos(turn), sn = Math.sin(turn);
     if (!t.palm) {
       const r = t.r, tall = r * (1.1 + .5 * hash(i, 32)), wide = .8 + .4 * hash(i, 33); c.setHex(LEAVES[i % LEAVES.length]);
-      for (let v = 0; v < cp.count; v++) { const lx = cp.getX(v) * r, ly = cp.getY(v) * tall, lz = cp.getZ(v) * r * wide; push(t.x + lx * cs - lz * sn, t.y + ly + tall * .2, t.z + lx * sn + lz * cs, cn.getX(v), Math.abs(cn.getY(v)) + .15, cn.getZ(v), c, .75 + .5 * Math.max(0, cp.getY(v))); }
+      for (const {x, y, z, branch} of crowns[t.near ? 1 : 0]) {
+        const bud = hash(i, branch), length = .79 + .4 * bud, h = .65 + y * (y < 0 ? .37 : .82) * length;
+        const nx = x * cs - z * sn, nz = x * sn + z * cs;
+        push(t.x + (x * cs - z * wide * sn) * r * length, t.y + h * tall, t.z + (x * sn + z * wide * cs) * r * length,
+          nx, y + .18, nz, c, (.44 + .58 * h) * (.66 + .66 * bud));
+      }
       return;
     }
-    // a palm: trunk leaning a little, six fronds hanging from its head
+    // A palm with a leaning trunk. Its eight fronds reach different heights.
     const h = 7 + 6 * hash(i, 34), lean = .12 * hash(i, 35), hx = t.x + cs * h * lean, hz = t.z + sn * h * lean, hy = t.y + h; c.setHex(0x6b5a45);
     for (let k = 0; k < 3; k++) { const a = k / 3 * 6.28, b = (k + 1) / 3 * 6.28, ax = Math.cos(a) * .22, az = Math.sin(a) * .22, bx = Math.cos(b) * .22, bz = Math.sin(b) * .22;
       for (const [px, py, pz] of [[t.x + ax, t.y, t.z + az], [hx + bx, hy, hz + bz], [t.x + bx, t.y, t.z + bz], [t.x + ax, t.y, t.z + az], [hx + ax, hy, hz + az], [hx + bx, hy, hz + bz]]) push(px, py, pz, Math.cos(a), .2, Math.sin(a), c, 1); }
     c.setHex(FRONDS[i % 3]);
-    for (let k = 0; k < 8; k++) { const a = turn + k / 8 * 6.28, ox = Math.cos(a), oz = Math.sin(a), sx = -oz * 1.1, sz = ox * 1.1, L = 4.4 + 1.6 * hash(i, 40 + k);
-      const mid = [hx + ox * L * .5, hy + .5, hz + oz * L * .5], tip = [hx + ox * L, hy - 1.6, hz + oz * L];
-      for (const [px, py, pz] of [[hx, hy, hz], [mid[0] + sx, mid[1], mid[2] + sz], [mid[0] - sx, mid[1], mid[2] - sz], [mid[0] - sx, mid[1], mid[2] - sz], [mid[0] + sx, mid[1], mid[2] + sz], tip]) push(px, py, pz, 0, 1, 0, c, .9 + .2 * hash(i, k)); }
+    for (let k = 0; k < 8; k++) {
+      const a = turn + k / 8 * 6.28 + .29 * hash(i, k), ox = Math.cos(a), oz = Math.sin(a);
+      const fan = .55 + .48 * hash(i, 50 + k), sx = -oz * fan, sz = ox * fan, L = 3.5 + 2.4 * hash(i, 40 + k);
+      const lift = .3 + 1.4 * hash(i, 60 + k), drop = 2.2 * hash(i, 70 + k);
+      const mid = [hx + ox * L * .5, hy + lift, hz + oz * L * .5], tip = [hx + ox * L, hy - drop, hz + oz * L];
+      const a1 = [mid[0] + sx, mid[1], mid[2] + sz], a2 = [mid[0] - sx, mid[1], mid[2] - sz];
+      for (const [px, py, pz] of [[hx, hy, hz], a1, a2]) push(px, py, pz, -ox * .4, .92, -oz * .4, c, .66 + .25 * hash(i, k));
+      for (const [px, py, pz] of [a2, a1, tip]) push(px, py, pz, ox * .72, .7, oz * .72, c, .88 + .4 * hash(i, k));
+    }
   });
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
@@ -634,10 +662,12 @@ function planOf(lay) {
         const [ax, az] = beach[i], [bx, bz] = beach[i + 1], l = Math.hypot(bx - ax, bz - az); run += l;
         if (run < gap || i < from * beach.length || i > to * beach.length) continue;
         run = 0;
-        const nx = (bz - az) / l, nz = -(bx - ax) / l, x = ax - nx * back, z = az - nz * back, yaw = Math.atan2(-nx, -nz) - Math.PI;
+        // Local +z faces out across the beach. The frame's positive yaw
+        // rotates +z toward east, so measure this angle from south.
+        const nx = (bz - az) / l, nz = -(bx - ax) / l, x = ax - nx * back, z = az - nz * back, yaw = Math.atan2(nx, nz);
         if (!R.clear(x, z, 60, HILL | SCENE | BUSY | WET)) continue;
         for (let q = 0; q < 40; q++) { const a = hash(seed + i, q + 200) * 2 * Math.PI, rr = 40 + 100 * hash(seed + i, q + 300); gardenPalms.push([x + Math.cos(a) * rr * 1.2, z + Math.sin(a) * rr * .6]); }
-        resort(resorts, x, z, Math.atan2(nz, nx) + Math.PI / 2, {seed: seed + i, floors: (seed >= 200 && seed < 400 ? 8 : 5) + Math.floor(hash(seed, i) * (seed >= 200 && seed < 400 ? 18 : 9)), wings: 2 + Math.floor(hash(seed, i + 9) * 3), villas: hash(seed, i + 5) < .3, width: 220 + 80 * hash(seed, i + 7), lights: lamps}); R.fill([[x - 150, z - 110], [x + 150, z - 110], [x + 150, z + 110], [x - 150, z + 110]], BUSY);
+        resort(resorts, x, z, yaw, {seed: seed + i, floors: (seed >= 200 && seed < 400 ? 8 : 5) + Math.floor(hash(seed, i) * (seed >= 200 && seed < 400 ? 18 : 9)), wings: 2 + Math.floor(hash(seed, i + 9) * 3), villas: hash(seed, i + 5) < .3, width: 220 + 80 * hash(seed, i + 7), lights: lamps}); R.fill([[x - 150, z - 110], [x + 150, z - 110], [x + 150, z + 110], [x - 150, z + 110]], BUSY);
       }
     };
     strip(coast.beaches.yalong, .02, .98, 250, 185, 100); strip(coast.beaches.dadonghai, 0, 1, 240, 160, 200); strip(coast.beaches.bay, .02, .72, 330, 200, 300); strip(coast.beaches.haitang, .1, .75, 340, 190, 400);
@@ -843,6 +873,7 @@ function advance(plan, all = false) {
 // `place` is its entry in country-places.js countryPlaces(); `world` the exercise (which of the scenes at Yulin stand,
 // and the sun's hour for the lamps).
 export function buildCountryScene(place, world = null) {
+  if (place.country === 'SUBIC') return buildSubicScene(place);
   const group = new THREE.Group();
   group.name = place.key;
   const lay = layoutOf(world), plan = planOf(lay), {ox, oz, lights} = plan, here = ([x, z]) => [x - ox, z - oz];

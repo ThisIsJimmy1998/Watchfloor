@@ -1260,9 +1260,11 @@ export function createHorizon(renderer, tile, layers, atmosphere) {
   const mark = new THREE.WebGLRenderTarget(8, 8, {depthBuffer: false, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter});
   // What in the world's frame is a thing standing in it, and how far off it stands (red: a thing; green: its distance,
   // on a scale of doublings out to a thousand kilometres), for the glass to veil it by its own distance.
+  // Interpolate positions before measuring range. A large triangle can pass
+  // under the lens even when all three corners are far beyond the runway.
   const white = new THREE.ShaderMaterial({uniforms: {wfCurve: {value: CURVE}},
-    vertexShader: '#include <common>\nvarying float vFar;\nvoid main() {\n#include <begin_vertex>\n#include <project_vertex>\nvFar = length(mvPosition.xyz); }',
-    fragmentShader: 'varying float vFar;\nvoid main() { gl_FragColor = vec4(1., clamp(log2(max(vFar, 1.)) / 20., 0., 1.), 0., 1.); }', toneMapped: false});
+    vertexShader: '#include <common>\nvarying vec3 vEyePoint;\nvoid main() {\n#include <begin_vertex>\n#include <project_vertex>\nvEyePoint = mvPosition.xyz; }',
+    fragmentShader: 'varying vec3 vEyePoint;\nvoid main() { gl_FragColor = vec4(1., clamp(log2(max(length(vEyePoint), 1.)) / 20., 0., 1.), 0., 1.); }', toneMapped: false});
   const u = {...atmosphere.uniforms};
   for (const key of ['hCam', 'hRight', 'hUp', 'hFwd', 'hSunDir', 'hSunL', 'hAmb', 'hCloudAmb', 'hSkyE', 'hZenith', 'hHorizon', 'hDeep']) u[key] = {value: new THREE.Vector3()};
   u.hSunDisc = {value: new THREE.Vector4(0, 0, 0, 1)}; u.hSwell = {value: new THREE.Vector4(-.883, .469, 120, .034)}; u.hCaps = {value: new THREE.Vector2()};

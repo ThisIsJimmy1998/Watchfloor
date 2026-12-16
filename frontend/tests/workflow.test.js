@@ -84,7 +84,7 @@ test('through a whole watch at most one step is marked, and at its end nothing i
     assert.equal(steps.length, 5);
     assert.ok(marked(steps).length <= 1, dtg(t) + ': ' + marked(steps));
     const s = by(steps), fleet = world.assets.filter(isAircraft).map(a => aircraftAt(game.sim, a.id, t));
-    assert.equal(s.tasking.waiting, fleet.filter(at => at.pir && ['transit', 'station', 'hold'].includes(at.phase)).length);
+    assert.equal(s.tasking.waiting, fleet.filter(at => at.pir && ['queued', 'transit', 'station', 'hold'].includes(at.phase)).length);
     assert.equal(s.imagery.waiting, game.log.shots.filter(x => x.t <= t && !x.bumped && x.availableAt <= t && !x.finding).length);
   }
   const end = by(workflow(world, game, world.duration, {read: all(game)}));

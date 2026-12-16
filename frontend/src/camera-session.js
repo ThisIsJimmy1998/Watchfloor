@@ -37,7 +37,7 @@ const MARK_WITHIN = 30;        // seconds of the watch after an exposure in whic
 const fieldText = m => m >= 10000 ? Math.round(m / 1000) + ' km' : m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m';
 const place = p => `${Math.abs(p.lat).toFixed(3)}°${p.lat >= 0 ? 'N' : 'S'} ${Math.abs(p.lon).toFixed(3)}°${p.lon >= 0 ? 'E' : 'W'}`;
 
-export function startCamera(shell, {world, game, clock}, source, {preferred, onExit, onSource, onTask, onShutter, onNotice, onPlayback, canRecord, onFix, ahead: openAhead = false}) {
+export function startCamera(shell, {world, game, clock}, source, {preferred, onExit, onMenu, onSource, onTask, onShutter, onNotice, onPlayback, canRecord, onFix, ahead: openAhead = false}) {
   const orbital = isSatellite(source);
   const view = createSensorView(world);
   // What the operator has set: the target chosen among those in reach, the steering off the cued point in
@@ -58,7 +58,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   // camera, and its infrared camera in the dark). It is the console's own state, like the steering; what it
   // decides is the mode of the look, and so of any exposure taken, which the exposure records.
   let mode = null;
-  const read = t => sightOf(world, game.sim, source, t, {selected: current, pan, field, size: size(), mode, gaze: gazing});
+  const read = t => sightOf(world, game.sim, source, t, {selected: current, pan, field, size: size(), mode, gaze: gazing, airfield: true});
   // What the collector carries, for the control: each sensor usable or not against what the sensor is cued to.
   function sensorsNow(s, t) {
     if (orbital || sensorsOf(source).length < 2) return [];
@@ -108,9 +108,9 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     if (orbital) { const s = satelliteStatus(world, game.sim, source, t); return s.down ? [reasonText[s.code][0], `${s.why}. Back at ${dtg(s.until)}.`] : null; }
     const probe = aircraftAt(game.sim, source.id, t);
     if (!probe || probe.lost) return reasonText.lost;
-    // an aircraft on its field has the view from its turret; one with a radar and no camera has none there, and says why
+    // When radar is off near the field, show only the non-recordable taxi view.
     const dark = noPicture(world, game.sim, source, t);
-    if (dark) return dark;
+    if (dark) return null;
     if (!probe.airborne && !canGaze(source)) return [status(t), 'Task the aircraft from the map to launch it.'];
     if (probe.damaged) return reasonText.damaged;
     return null;
@@ -268,18 +268,18 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     const free = s.free, look = s.look, hz = s.horizon;
     // (the lens and the gimbal have their stops: what was asked for beyond them is not kept)
     if (gaze && !moving && !homing) gaze = gazing = {yaw: free.yaw, pitch: free.pitch, fov: free.fov};
-    const key = [Math.floor(t * 4), clock.playing, clock.rate, free.yaw.toFixed(3), free.pitch.toFixed(3), free.fov.toFixed(4), base.shots, look.mode].join('/');
+    const key = [Math.floor(t * (s.forced ? 30 : 4)), clock.playing, clock.rate, free.yaw.toFixed(3), free.pitch.toFixed(3), free.fov.toFixed(4), base.shots, look.mode].join('/');
     if (!force && !dirty && sharp && !moving && key === drawn?.key) { lastT = t; return; }
-    const draft = moving && cost > BUDGET ? Math.max(.4, Math.sqrt(BUDGET / cost)) : 1;
+    const draft = (moving || (clock.playing && s.forced)) && cost > BUDGET ? Math.max(.4, Math.sqrt(BUDGET / cost)) : 1;
     const off = ((free.yaw - hz.heading + 540) % 360) - 180, side = Math.abs(off) < 2 ? 'ahead' : Math.abs(off) > 178 ? 'astern' : `${Math.round(Math.abs(off))}° ${off > 0 ? 'right' : 'left'}`;
-    const data = [`<b>${look.mode}</b> ${MODE_TEXT[look.mode]}`, `LOOK <b>${String(Math.round(free.yaw) % 360).padStart(3, '0')}°</b> ${side}`,
+    const data = [s.airfield ? '<b>FIELD</b> Radar off' : `<b>${look.mode}</b> ${MODE_TEXT[look.mode]}`, `LOOK <b>${String(Math.round(free.yaw) % 360).padStart(3, '0')}°</b> ${side}`,
       `PITCH <b>${free.pitch >= 0 ? '+' : '−'}${Math.abs(free.pitch).toFixed(1)}°</b>`, `LENS <b>${free.fov < 10 ? free.fov.toFixed(1) : Math.round(free.fov)}°</b>`,
       `ALT <b>${(free.alt / 1000).toFixed(1)} km</b>`, `HDG <b>${String(Math.round(hz.heading) % 360).padStart(3, '0')}°</b>`,
       Number.isFinite(hz.reach) ? `GROUND <b>${Math.round(hz.reach / 1000)} km</b> off` : `HORIZON <b>${Math.round(Math.sqrt(2 * 6371 * free.alt / 1000))} km</b> · dip ${hz.dip.toFixed(1)}°`,
       look.mode === 'EO' ? `SUN <b>${Math.round(look.sun)}°</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     const from = performance.now();
-    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, sensors: sensorsNow(s, t), canAhead: true, pitch: free.pitch, pitchTo: gaze ? gaze.pitch : free.pitch, data, notice: '', warn: false, target: '', seeking: 'Free look',
-      frame: box => view.frame(s.view, t, box, {draft}), canShoot: false, why: busy ? 'Saving the exposure…' : s.forced ? 'Turret view · nothing to collect at base' : 'Free look · shutter available on a target · R returns', steered: true, exposure: 0, collects: '', off: true,
+    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: s.airfield ? 'FIELD' : look.mode, sensors: sensorsNow(s, t), canAhead: true, pitch: free.pitch, pitchTo: gaze ? gaze.pitch : free.pitch, data, notice: '', warn: false, target: '', seeking: s.airfield ? 'Airfield view' : 'Free look',
+      frame: box => view.frame(s.view, t, box, {draft}), canShoot: false, why: busy ? 'Saving the exposure…' : s.airfield ? 'Airfield view only · radar off' : s.forced ? 'Turret view · nothing to collect at base' : 'Free look · shutter available on a target · R returns', steered: true, exposure: 0, collects: '', off: true,
       level: Math.max(0, Math.min(1, Math.log(s.widest / free.fov) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: (free.fov < 10 ? free.fov.toFixed(1) : Math.round(free.fov)) + '°',
       cue: null, canMark: false, moving: false, north: -free.yaw, metres: null, free: true,
       condition: s.aim.cue && s.aim.phase !== 'release' ? `${s.aim.cue.id} · ${s.aim.cue.question}` : nextAccess(t)});
@@ -383,7 +383,8 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       dirty = true; update(performance.now());
       return;
     }
-    const s = sight, before = s.field;
+    // Successive wheel ticks or keypresses can arrive between drawn frames.
+    const s = sight, before = field ?? s.field;
     const next = level != null ? s.widest * (s.narrowest / s.widest) ** Math.max(0, Math.min(1, level)) : before / factor;
     field = Math.max(s.narrowest, Math.min(s.widest, next));
     if (u != null && field !== before) {
@@ -398,6 +399,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   }
   function reset() {
     pan = {x: 0, z: 0}; field = null; dirty = true;
+    if (sight?.forced) { gaze = gazing = null; homing = false; update(performance.now(), true); return; }
     if (gaze && gazing && !homing) {
       // a free look swings back onto the ground the sensor is cued to, and only then gives way to the picture of it
       const home = sightOf(world, game.sim, source, clock.t, {selected: current, size: size()});
@@ -458,8 +460,8 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     sensors: orbital || sensorsOf(source).length < 2 ? [] : sensorsOf(source).map(x => ({mode: x.mode,
       // (an aircraft whose radar has a ship mode and a ground mode: say which is which)
       short: x.mode === 'SAR' && sensorsOf(source).some(y => y.mode === 'ISAR') ? 'Ground radar' : MODE_SHORT[x.mode], label: x.label || MODE_TEXT[x.mode]})), onMode: setMode,
-    onExit, onTask: orbital ? undefined : onTask, onSource: () => onSource?.(current),
-    onTime: action => { adjustPlayback(clock, action); onPlayback?.(); update(performance.now(), true); },
+    onExit, onMenu, onTask: orbital ? undefined : onTask, onSource: () => onSource?.(current),
+    onTime: action => { adjustPlayback(clock, action); onPlayback?.(action); update(performance.now(), true); },
     onCycle: dir => {
       const ids = (sight?.targets || []).map(x => x.pir.id);
       if (ids.length) current = ids[(Math.max(0, ids.indexOf(current)) + ids.length + dir) % ids.length];

@@ -334,12 +334,23 @@ const groundFragment = /* glsl */`
   float radar = wfTone.x, heat = wfTone.y, lumpy = 0., lumpSize = 20.;
   if (wfKind < .5) {
     // Scrub and forest: crowns and the dark gaps between them, thicker and thinner cover, bare earth showing through.
-    float crown = .55 * wfGrain(wp / 6.3).r + .45 * wfGrain(wp / 2.9 + 5.).g, cover = smoothstep(.3, .72, .6 * n4.g + .4 * n3.b);
-    col = wfBase * mix(vec3(.86, .85, .74), vec3(.34, .41, .31), cover) * (.42 + 1.1 * crown * crown);
-    col = mix(col, vec3(.3, .25, .17), smoothstep(.76, .9, .7 * n3.g + .3 * n2.a) * .5);
+    // Warp the crown pattern by the stand of trees. A cooler understory in
+    // closed forest, sunlit olive tops and ochre clearings in the open scrub.
+    vec2 canopy = wp + 8. * (n3.rg - .5) + 2. * (n2.ba - .5);
+    vec4 bough = wfGrain(canopy / 6.3);
+    float crown = .49 * bough.r + .32 * wfGrain(canopy / 2.9 + 5.).g + .19 * n1.b;
+    float cover = smoothstep(.28, .74, .48 * n4.g + .32 * n3.b + .2 * n2.a);
+    vec3 leaves = mix(vec3(.84, .91, .62), vec3(.20, .43, .45), cover);
+    float light = smoothstep(.22, .79, crown + .12 * (n2.r - .5));
+    col = wfBase * leaves * (.33 + .85 * light) * (.82 + .36 * bough.a);
+    col = mix(col, vec3(.25, .20, .13), smoothstep(.71, .93, .62 * n3.g + .38 * n2.a) * (.28 + .3 * n1.a));
     radar *= .7 + .6 * crown; heat *= .86 + .2 * crown; lumpy = .9; lumpSize = 17.;
   } else if (wfKind < 1.5) {
-    col = wfBase * mix(vec3(1.12, 1.1, .92), vec3(.84, .96, .8), n3.r) * (.88 + .24 * n1.g) * (.94 + .12 * wfGrain(along / vec2(60., 2.5)).b);
+    // Irregular burnt patches and the finer parallel swaths of mown infields.
+    float dry = smoothstep(.40, .77, .48 * n4.b + .31 * n3.r + .21 * n2.g);
+    float swath = wfGrain(along / vec2(95., 3.8)).b;
+    col = wfBase * mix(vec3(.65, .83, .79), vec3(1.46, 1.01, .96), dry);
+    col *= (.83 + .34 * n1.g) * (.91 + .18 * swath) * (.78 + .38 * n3.b);
     radar *= .85 + .3 * n1.r; lumpy = .2; lumpSize = 30.;
   } else if (wfKind < 2.5) {
     // Natural sand: wind ripple, damp hollows, a thin scatter of creeping plants.
@@ -350,7 +361,8 @@ const groundFragment = /* glsl */`
   } else if (wfKind < 3.5) {
     // Fresh fill: brighter and blanker than any natural sand, scraped in the direction the plant worked, damp where it lies low.
     float scrape = wfGrain(along / vec2(34., 2.2)).g, pond = smoothstep(.62, .8, .55 * n4.r + .45 * n3.a);
-    col = wfBase * (.93 + .09 * n3.r + .05 * scrape + .04 * n1.r) * (1. - .16 * pond);
+    col = wfBase * (.76 + .18 * n3.r + .08 * scrape + .08 * n1.r) * (1. - .26 * pond);
+    col *= mix(vec3(.91, .96, 1.), vec3(.68, .78, .66), smoothstep(.43, .8, .55 * n4.g + .45 * n2.a));
     radar *= .9 + .2 * n1.g; lumpy = .08; lumpSize = 40.;
   } else if (wfKind < 4.5) {
     // Rock: blocks and the shadowed joints between them.
@@ -366,14 +378,28 @@ const groundFragment = /* glsl */`
     float gap = min(min(fract(slab.x), 1. - fract(slab.x)), min(fract(slab.y), 1. - fract(slab.y))) * 7.5;
     float joint = (1. - smoothstep(.05, .1 + wfPixel, gap)) * clamp(.3 / wfPixel, .22, 1.) * (1. - smoothstep(2.4, 4.5, wfPixel));
     float stain = smoothstep(.58, .82, .55 * n3.a + .45 * n2.b), run = wfGrain(along / vec2(3., 26.)).r;
-    col = wfBase * (.93 + .055 * pour.r + .04 * n1.r + .05 * n4.r) * (1. - .13 * stain - .05 * smoothstep(.6, .9, run)) * (1. - .22 * joint);
-    col = mix(col, wfBase * .8, step(.975, pour.g) * .6);                                   // a slab relaid
+    // A whole run of slabs ages together. Repairs and patchy runoff are
+    // visible at medium scale even when individual joints are subpixel.
+    vec4 batch = texture2D(wfGrainMap, (floor(slab / vec2(8., 3.)) + .5) / 256.);
+    float age = mix(.5, batch.r, 1. - smoothstep(7., 24., wfPixel));
+    float panel = mix(.5, pour.r, 1. - smoothstep(2., 7.5, wfPixel));
+    float streaks = wfGrain(along / vec2(37., 1.4) + 12.).b;
+    col = wfBase * (.85 + .16 * panel + .1 * n1.r + .15 * n4.r + .24 * age);
+    col *= (1. - .22 * stain - .09 * smoothstep(.6, .9, run)) * (1. - .36 * joint) * (.94 + .12 * streaks);
+    col *= mix(vec3(.97, 1., 1.05), vec3(1.08, 1., .88), age);
+    col *= 1. - .22 * step(.961, pour.g) * (1. - smoothstep(1.5, 6., wfPixel));
+    // Aggregate in the foreground of a low angle view, filtered out at height.
+    col *= .78 + .44 * texture2D(wfGrainMap, along / 12.8).r;
     radar *= .9 + .2 * n1.g + .5 * joint; heat *= .96 + .06 * pour.r - .05 * stain; lumpy = .03;
   } else {
     // Tarmac: aggregate polished pale along the wheel paths, darker patching, sealed cracks.
     float lane = wfGrain(vec2(along.x / 70., along.y / 2.6)).r, seam = wfGrain(vec2(along.x / 9., along.y / 40.)).g;
     vec4 patchy = texture2D(wfGrainMap, (floor(along / vec2(46., 11.)) + .5) / 256.);
-    col = wfBase * (.84 + .22 * lane + .1 * n1.r + .08 * n4.g) * (1. - .16 * step(.86, patchy.r)) * (1. - .1 * smoothstep(.7, .85, seam));
+    float roll = wfGrain(along / vec2(18., .7)).b;
+    float seal = (1. - smoothstep(.01, .025 + .1 * wfPixel, abs(seam + .08 * n1.g - .57))) * (1. - smoothstep(.15, 1., wfPixel));
+    col = wfBase * (.62 + .31 * lane + .18 * n1.r + .14 * n4.g + .13 * roll);
+    col *= 1. - .24 * step(.86, patchy.r) * (1. - smoothstep(4., 14., wfPixel));
+    col *= 1. - .11 * smoothstep(.7, .85, seam) - .22 * seal;
     radar *= .9 + .2 * n1.g; heat *= 1. + .04 * lane; lumpy = .03;
   }
   float height = wfWorld.y, flatness = wfUp.y;
@@ -389,7 +415,9 @@ const groundFragment = /* glsl */`
       radar = max(radar, .5) * (.7 + .6 * tint.g); lumpy = .8; lumpSize = 5.;
     } else if (wfKind < 1.5) {
       float sandy = smoothstep(.12, .42, shoreV.x + .3 * (n2.g - .5));
-      col = mix(col, vec3(.69, .59, .4) * (.9 + .2 * n2.r), sandy);
+      float wrack = (1. - smoothstep(.015, .07, abs(shoreV.x + .16 * (n2.g - .5) - .52))) * smoothstep(.34, .73, n1.r);
+      vec3 strand = mix(vec3(.44, .39, .28), vec3(.73, .64, .48), n3.a) * (.86 + .28 * n2.r);
+      col = mix(col, strand * (1. - .42 * wrack), sandy);
       radar = mix(radar, .25, sandy); lumpy *= 1. - sandy;
     }
     float wet = (1. - smoothstep(.1, .75 + .5 * n2.b, height)) * step(.001, shoreV.x);
@@ -430,6 +458,7 @@ uniform vec2 wfHillShift[4];
 uniform sampler2D wfRegion;
 uniform vec4 wfRegBox;
 uniform vec3 wfCores[12];
+uniform vec2 wfLuzon;
 uniform float wfLights;
 vec2 wfRelief;
 `;
@@ -445,7 +474,8 @@ const countryBody = /* glsl */`
     float wild = smoothstep(.18, .72, wfShore.y + .5 * (wfGrain(gp / 1300. + 7.).g - .5)) * step(.001, wfShore.y), inland = -wfShore.x;
     // Hills. The wave tile is a field of heights and slopes like any other, and three sizes of it crossed have
     // no grain: ranges a few kilometres apart, the spurs that run off them, the gullies that cut the spurs.
-    vec4 r1 = texture2D(wfWaves, gp / 19000. + wfHillShift[0]), r2 = texture2D(wfWaves, gp.yx / 6100. + wfHillShift[1]), r3 = texture2D(wfWaves, (gp + gp.yx * .6) / 1700. + wfHillShift[2]);
+    vec2 ridges = gp + (n4.rg - .5) * 160. + (n3.ba - .5) * 30.;
+    vec4 r1 = texture2D(wfWaves, ridges / 19000. + wfHillShift[0]), r2 = texture2D(wfWaves, ridges.yx / 6100. + wfHillShift[1]), r3 = texture2D(wfWaves, (ridges + ridges.yx * .6) / 1700. + wfHillShift[2]);
     vec2 hs = (r1.rg - .5) * 1.3 + (r2.gr - .5) + ((r3.rg - .5) + .6 * (r3.gr - .5)) * .5;
     float hgt = .5 * r1.a + .32 * r2.a + .18 * r3.a;
     // Where the high ground is: whole districts of it, and a coastal plain of no fixed width in front.
@@ -460,15 +490,26 @@ const countryBody = /* glsl */`
     upland *= smoothstep(.1, .8, texture2D(wfField, clamp((wp - wfFieldBox.xy) / wfFieldBox.zw, 0., 1.)).b + .4 * (district.g - .5));
     float rise = wild * upland * (.5 + .5 * smoothstep(.3, .56, hgt + .12 * upland));
     wfRelief = rise * hs * (1. + .5 * smoothstep(600., 2200., hReg));
-    col *= mix(1.06, .8, rise * smoothstep(.4, .7, hgt));                        // the high ground is the darkest forest; the slopes below it are lighter
+    // Cool, dark folds in the foothills, open grass and earth at the crests.
+    float spur = smoothstep(.39, .78, .53 * r1.a + .27 * r2.a + .20 * r3.a);
+    col *= mix(vec3(1.03), mix(vec3(.4, .63, .66), vec3(1.2, 1.22, .94), spur), rise);
+    col = mix(col, vec3(.23, .19, .115), rise * smoothstep(.7, .87, .56 * spur + .44 * n3.g) * .56);
     // The plain and the valley floors: plots of crop, stubble and orchard, their hedges, and here and there the pale roofs of a village.
     float plain = wild * (1. - smoothstep(.04, .3, rise)) * smoothstep(30., 240., inland + 120. * (n4.r - .5)) * smoothstep(.04, .55, reg.b);
     if (plain > .01) {
-      vec2 fp = gp + (n4.rg - .5) * 70. + (n3.ba - .5) * 9.;
+      // Follow the slow turns of the plain. Paddy bunds are much finer than
+      // the surrounding parcel boundaries and disappear first as we climb.
+      vec2 fp = mat2(.951, .309, -.309, .951) * gp + (n4.rg - .5) * 78. + (n3.ba - .5) * 9.;
       vec2 plotAt = fp / vec2(210., 130.), stripAt = fp / vec2(210., 26.);
       vec4 parcel = texture2D(wfGrainMap, (floor(plotAt) + .5) / 256.), strip = texture2D(wfGrainMap, (floor(stripAt) + .5) / 256.);
-      vec3 crop = mix(vec3(.21, .26, .12), vec3(.36, .33, .2), parcel.r);
-      crop = mix(crop, vec3(.13, .19, .11), step(.7, parcel.g));               // orchard and wet paddy
+      vec3 crop = mix(vec3(.105, .16, .074), vec3(.32, .27, .154), parcel.r);
+      crop = mix(crop, vec3(.057, .102, .066), step(.7, parcel.g));               // orchard and wet paddy
+      float irrigated = smoothstep(.55, .92, reg.b) * smoothstep(.26, .62, n4.a);
+      float flooded = smoothstep(.54, .66, .56 * strip.r + .44 * parcel.a);
+      vec2 rowEdge = .5 - abs(fract(stripAt * vec2(3., 1.)) - .5);
+      float bund = 1. - smoothstep(.45, 1.6 + wfPixel, min(rowEdge.x * 70., rowEdge.y * 26.));
+      vec3 rice = mix(crop, vec3(.11, .155, .143) * (.7 + .7 * n3.g), flooded);
+      crop = mix(crop, mix(rice, col * .68, bund * (1. - smoothstep(2., 10., wfPixel))), irrigated);
       crop *= (.9 + .2 * strip.b) * (.93 + .14 * n1.g);
       // seen close, each plot is drilled in rows, one way or the other
       crop *= 1. + .16 * (wfGrain(parcel.a > .5 ? vec2(fp.x / .9, fp.y / 55.) : vec2(fp.x / 55., fp.y / .9)).r - .5) * (1. - smoothstep(.5, 1.6, wfPixel));
@@ -506,6 +547,17 @@ const countryBody = /* glsl */`
       roof = mix(roof, mix(vec3(.5, .56, .63), vec3(.74, .74, .72), hsh), tall * .8) * (.85 + .3 * n1.b);
       float built = smoothstep(4., 8. + wfPixel, street) * smoothstep(9., 15. + wfPixel, artery);
       vec3 fabric = mix(vec3(.3, .3, .31), roof, built);
+      // Break up each large block into small corrugated roofs, shaded gaps
+      // and back gardens. Preserve the broad block at long range.
+      vec2 lot = g / vec2(17., 12.) + floor(g.y / 24.) * vec2(.42, 0.);
+      vec4 tin = texture2D(wfGrainMap, (floor(lot) + .5) / 256.);
+      vec2 setback = (.5 - abs(fract(lot) - .5)) * vec2(17., 12.);
+      float house = smoothstep(.6, 1.6 + wfPixel, min(setback.x, setback.y));
+      vec3 iron = mix(roof * (.48 + .72 * tin.b), vec3(.32, .15, .10), step(.91, tin.r));
+      iron = mix(iron, vec3(.115, .196, .26), step(.93, tin.a));
+      vec3 lotColor = mix(vec3(.055, .062, .055), iron, house);
+      lotColor = mix(lotColor, col, step(.82, tin.g));
+      fabric = mix(fabric, lotColor, built * (1. - tall) * (1. - smoothstep(2., 11., wfPixel)));
       fabric = mix(vec3(.43, .42, .41) * (1. - .1 * core), fabric, 1. - smoothstep(22., 85., wfPixel));
       col = mix(col, fabric, urb);
       radar = mix(radar, mix(.8, mix(.25, .5 + .5 * hsh + .4 * tall, built * step(.09, h2)), 1. - smoothstep(22., 85., wfPixel)), urb);
@@ -517,6 +569,28 @@ const countryBody = /* glsl */`
     // The beach the map's coast has wherever no scene says otherwise, wider on an open bay than under a headland.
     float strand = 9. + 26. * wild * n4.a;
     shoreV = vec2(1. - smoothstep(0., strand, inland + 3. * (n2.r - .5)), 0.);
+    // Synthetic alluvial fans on western Luzon. A meandering centre with
+    // two braids cut into a wide pale deposit. Taper above the coastal plain
+    // and cede all ground to a hand-built scene where the two meet.
+    vec2 west = wp - wfLuzon;
+    if (abs(west.y) < 47000. && abs(west.x) < 36000. && wild > .01) {
+      float reach = wild * (1. - smoothstep(37000., 47000., abs(west.y))) * (1. - smoothstep(19000., 35000., abs(west.x)));
+      vec4 basin = wfGrain(west / vec2(6100., 15800.));
+      vec4 bend = wfGrain(west / vec2(1700., 5400.) + basin.rg * .5);
+      float across = west.y + 5700. * (basin.b - .5) + 1740. * (bend.g - .5) + 250. * (n4.r - .5);
+      float line = mod(across + 6800., 13600.) - 6800.;
+      float span = (125. + 305. * bend.r) * (1. - .74 * smoothstep(3000., 26000., west.x));
+      float dist = line + 40. * (n3.b - .5) + 9. * (n2.g - .5);
+      float bar = 1. - smoothstep(span * .59, span + wfPixel, abs(dist));
+      float braid = min(abs(dist + span * (n4.a - .5)), abs(dist + span * (bend.a - .5)));
+      float water = 1. - smoothstep(span * .04, span * .08 + wfPixel, braid);
+      vec3 sand = mix(vec3(.26, .23, .18), vec3(.71, .63, .50), .64 * n3.r + .36 * n2.g);
+      float valley = reach * (1. - smoothstep(span, 2.1 * span, abs(dist)));
+      col = mix(col, mix(sand, vec3(.067, .148, .14), water), bar * reach);
+      wfRelief *= 1. - valley;
+      lumpy *= 1. - bar * reach;
+      shoreV.x *= 1. - bar * reach;
+    }
     height = min(3., inland * .22);
   }
 `;
@@ -531,6 +605,7 @@ export function worldLand(field) {
   const uniforms = {...field, wfSensor: look.sensor, wfKind: {value: 0}, wfBase: {value: new THREE.Color(0x68735a)}, wfTone: {value: new THREE.Vector3(.28, .56, 0)},
     wfAlong: {value: new THREE.Vector2(1, 0)}, wfGrainMap: {value: grain}, wfWaves: {value: waves},
     wfRegion: {value: null}, wfRegBox: {value: new THREE.Vector4(0, 0, 1, 1)}, wfCores: {value: Array.from({length: 12}, () => new THREE.Vector3())}, wfLights: {value: 0},
+    wfLuzon: {value: new THREE.Vector2(1e7, 1e7)},
     wfHole: {value: Array.from({length: 4}, () => new THREE.Vector4(1, 1, -1, -1))}, wfHillShift: {value: Array.from({length: 4}, () => new THREE.Vector2())}};
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);

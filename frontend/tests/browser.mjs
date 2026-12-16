@@ -144,7 +144,7 @@ try {
 
   // 2a. Blue's own airfields. An aircraft on the ground has a picture: the view from its turret where it waits (on
   // the holding pad when it is ready, on its stand when it is not), level and ahead, with nothing to collect. One with
-  // a radar and no camera has none there and says why. The aircraft just tasked, if it was on the ground, moves
+  // radar-only collector has a non-recordable airfield view. The aircraft just tasked, if it was on the ground, moves
   // onto the runway at the minute its order takes effect, rolls, and leaves the ground, seen through the same camera.
   {
     const console38 = page.getByRole('dialog', {name: 'Sensor console'}), status38 = console38.locator(".cam-flight");
@@ -155,6 +155,12 @@ try {
     await expect(console38.locator('.cam-subject strong')).toHaveText('Free look');
     await expect(console38.locator('[data-action=shutter]')).toBeDisabled();
     const parked38 = await read38();
+    expect((await state()).rate).toBe(1);
+    await poll(() => page.evaluate(() => CA.test.sensor().stats().traffic)).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    await expect(button('Return to map')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(console38).toBeVisible();
     expect(parked38.forced && parked38.ground && ['hold', 'parked'].includes(parked38.phase)).toBe(true);
     expect(parked38.free.agl).toBeLessThan(2); expect(Math.abs(parked38.free.pitch + 1.2)).toBeLessThan(.01);
     // the operator's hands work on the ground: the turret turns, and R lets it go again
@@ -162,12 +168,14 @@ try {
     expect(Math.abs((await read38()).free.yaw - parked38.free.yaw)).toBeGreaterThan(3);
     await page.keyboard.press('r');
     await poll(async () => Math.abs((await read38()).free.yaw - parked38.free.yaw) < .5).toBe(true);
-    await page.keyboard.press('Escape');
+    await page.locator('.wf-camera [data-action=exit]').click();
     await expect(console38).toBeHidden();
+    expect((await state()).rate).toBe(100);
     await page.evaluate(() => window.CA.test.openCamera('RQ180-1'));
-    await expect(console38.locator('.cam-empty')).toContainText('carries an imaging radar and no camera');
-    await expect(console38.locator('.cam-empty h2')).toContainText(/Holding short of runway|Parked at Andersen/);
-    await page.keyboard.press('Escape');
+    await expect(console38.locator('.cam-subject strong')).toHaveText('Airfield view');
+    await expect(console38.locator('[data-action=shutter]')).toBeDisabled();
+    await expect(status38).toContainText(/Holding short of runway|Parked at Andersen|Queued for runway/);
+    await page.locator('.wf-camera [data-action=exit]').click();
     await expect(console38).toBeHidden();
     const go38 = await page.evaluate(() => { const g = window.CA.test.game(), o = g.log.orders[0], rec = g.sim.aircraft.get(o.asset), row = rec.timeline.find(r => r.launchedAt != null);
       return {asset: o.asset, off: row?.launchedAt ?? null, camera: window.CA.test.world().assets.find(a => a.id === o.asset).sensors.some(x => x.mode === 'EO')}; });
@@ -182,7 +190,7 @@ try {
       await expect(status38).toContainText(/Airborne|Climbing/);
       const up38 = await read38();
       expect(up38.forced && !up38.ground && up38.agl > 30 && up38.free.alt > 30 && !up38.chosen).toBe(true);
-      await page.keyboard.press('Escape');
+      await page.locator('.wf-camera [data-action=exit]').click();
       await expect(console38).toBeHidden();
     }
     await page.evaluate(() => window.CA.test.hold({passes: 'all', events: true}));
@@ -201,8 +209,22 @@ try {
   await page.keyboard.press('Escape');
   await expect(sites).toBeHidden();
 
-  // 2b. Each speed button sets its speed.
+  // Escape freezes the watch, including keyboard transport, and restores the previous state.
+  await expect(page.locator('.wf-topnav')).not.toContainText('SAVE');
   await page.keyboard.press('Escape');
+  await expect(button('Save game')).toBeVisible();
+  await button('Audio').click();
+  await button('Radio check').click();
+  await expect(page.locator('.wf-mixer [role=status]')).toContainText('loud and clear');
+  await page.keyboard.press('Escape');
+  await button('Save game').click();
+  await expect(page.getByLabel('Name of the new save')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  expect((await state()).playing).toBe(false);
+
+  // 2b. Each speed button sets its speed.
+
   for (const rate of [1, 10, 50, 1000, 100]) { await button(rate + ' times speed').click(); expect((await state()).rate).toBe(rate); }
 
   // 2c. One continuous clock: the line under it says what is due next, METOC's next forecast and the time left;
@@ -330,7 +352,7 @@ try {
   expect(shot.crop.zoom).toBe(1);                         // the site frame, as the rules have always known it, however closely the console was looking
   expect(shot.aim).toBeUndefined();
   expect(shot.visible).toBe(await page.evaluate(() => 1));        // a clear pass over an undefended strait: all of the evidence is in the frame collected
-  await page.keyboard.press('Escape');
+  await page.locator('.wf-camera [data-action=exit]').click();
   await expect(sensor).toBeHidden();
 
   // 4. The analyst exploits the image, then files a report that cites it.
@@ -385,7 +407,7 @@ try {
   // 4b. A subject under way. The satellite is cued to the estimate; the cue is drawn over the glass and is no
   // part of the picture; the operator steers to the subject, takes it, and marks the fix; the estimate is then
   // reckoned from the fix, and the desk asks the course and the speed.
-  await page.keyboard.press('Escape');
+  await expect(desk).toBeHidden();
   await page.evaluate(({t, sat, pir}) => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); window.CA.test.openCamera(sat, pir); }, {t: hunt.t, sat: hunt.sat.id, pir: hunt.pir.id});
   await expect(sensor).toBeVisible();
   await poll(async () => (await aim())?.chosen).toBe(hunt.pir.id);
@@ -436,7 +458,7 @@ try {
   expect(km(fix, hunt.here)).toBeLessThan(1.5);
   await expect(sensor.locator('.cam-data')).toContainText(/EST fix of \d{4}Z/);
   expect(km(await page.evaluate(({id, t}) => { const e = window.CA.test.game().sim.pirs.find(p => p.id === id).aim(t); return {lat: e.lat, lon: e.lon}; }, {id: hunt.pir.id, t: hunt.t}), fix)).toBeLessThan(.2);
-  await page.keyboard.press('Escape');
+  await page.locator('.wf-camera [data-action=exit]').click();
   await expect(sensor).toBeHidden();
   // An aircraft's turret lifts off the ground. The globe's own first-person view of an aircraft that carries a camera
   // is that camera turned ahead to the horizon; Page Up lifts the line of sight, the arrows look round, and nothing
@@ -481,7 +503,7 @@ try {
   await poll(sliderAt).toBeLessThan(-8);
   await page.keyboard.press('h');
   await expect(sensor.locator('.cam-subject strong')).toHaveText('Free look');
-  await page.keyboard.press('Escape');
+  await page.locator('.wf-camera [data-action=exit]').click();
   await expect(sensor).toBeHidden();
   // opened on its radar, as the Triton's console is, the look ahead is not offered
   await page.evaluate(() => window.CA.test.openCamera('MQ4C-1'));
@@ -489,7 +511,7 @@ try {
   await expect(sensor.locator('.cam-data')).toContainText('GSD');
   await expect(sensor.locator('[data-action=ahead]')).toBeDisabled();
   await expect(sensor.locator('.cam-pitch')).toBeHidden();                           // nor the pitch slider: a radar's beam is not a line of sight to lift
-  await page.keyboard.press('Escape');
+  await page.locator('.wf-camera [data-action=exit]').click();
   await expect(sensor).toBeHidden();
   // On the desk the exposure carries its fix, and the worksheet of a subject under way asks its course and speed.
   await page.evaluate(id => window.CA.test.openExploit(id), found.id);
@@ -552,7 +574,7 @@ try {
   const chosen = (await log()).shots[2];
   expect(chosen).toMatchObject({asset: flown.asset, mode: radar, cloud: 0, dark: false});
   expect(chosen.fx.ccd).toBe(false);                                                 // a radar picture is never one of camouflage
-  await page.keyboard.press('Escape');
+  await page.locator('.wf-camera [data-action=exit]').click();
   await expect(sensor).toBeHidden();
   await page.evaluate(id => window.CA.test.openExploit(id), chosen.id);
   await expect(exploit).toBeVisible();
@@ -566,17 +588,18 @@ try {
   await page.keyboard.press('Escape');
   await expect(exploit).toBeHidden();
 
-  // 4d. Saving the watch. A save is made at any moment with Ctrl+S or from SAVE / LOAD, named, listed with the
+  // 4d. Saving the watch. A save is made at any moment with Ctrl+S or from the game menu, named, listed with the
   // autosave, exported as text and imported again; and a watch gone back to, played the same way, is the same watch.
   const tools = () => page.evaluate(() => { const s = window.CA.test.saves, now = s.now(); return {t: now.t, high: now.high_water, log: JSON.stringify(now.log), saves: s.store.list().map(x => ({id: x.id, name: x.name, high: x.high_water}))}; });
-  const savesDialog = page.getByRole('dialog', {name: 'Save and load'}), rows = savesDialog.locator('.wf-save:not(.auto)');
+  const savesDialog = page.getByRole('dialog', {name: 'Load game'}), rows = savesDialog.locator('.wf-save:not(.auto)');
   const outbriefText = async () => { await page.evaluate(d => { window.CA.test.seek(d); window.CA.test.showOutbrief(); }, world.duration); const text = await page.locator('.wf-outbrief-body').innerText(); await page.keyboard.press('Escape'); return text; };
   const kept = await tools();
   expect(kept.saves).toEqual([]);
   await page.keyboard.press('Control+s');
   await expect(page.locator('.wf-toast')).toContainText('Saved · CORAL SENTRY · D1 ');
   expect((await tools()).saves.length).toBe(1);
-  await button('Save and load the watch (Ctrl+S saves)').click();
+  await button('Game menu').click();
+  await button('Load game').click();
   await expect(savesDialog.locator('.wf-save.auto')).toContainText('Autosave');
   await expect(savesDialog.locator('.wf-save.auto')).toContainText(`seed ${world.seed}`);
   await expect(savesDialog.locator('.wf-save.auto')).toContainText(/\d of \d requirements answered · 3 exposures, 1 exploited · 1 report/);
@@ -586,6 +609,7 @@ try {
   await rows.first().getByRole('button', {name: 'Rename', exact: true}).last().click();
   await expect(rows.first().locator('header b')).toHaveText('Before the second tasking');
   await expect(savesDialog.locator('.wf-save-status')).toContainText('Renamed');
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   // play on: a second aircraft is tasked, and the watch is run to its end
   const second = world.pirs.filter(p => p.issued === 0 && p.id !== first.id).sort((a, b) => a.priority - b.priority)[0];
@@ -602,7 +626,8 @@ try {
   expect(playedOn.log).not.toBe(kept.log);
   // go back: the clock, the latest time and the record are the save's, the pictures are still in the library,
   // and the host has been told, so a reload would open the same moment
-  await button('Save and load the watch (Ctrl+S saves)').click();
+  await button('Game menu').click();
+  await button('Load game').click();
   await rows.filter({hasText: 'Before the second tasking'}).getByRole('button', {name: 'Load', exact: true}).click();
   await expect(savesDialog).toBeHidden();
   await expect(page.locator('.wf-toast')).toContainText('Loaded “Before the second tasking”');
@@ -619,7 +644,8 @@ try {
   expect((await tools()).log).toBe(playedOn.log);
   expect(await outbriefText()).toBe(brief1);
   // export as text, delete (asked inside the page), import the text again, and go back to it
-  await button('Save and load the watch (Ctrl+S saves)').click();
+  await button('Game menu').click();
+  await button('Load game').click();
   const mine = rows.filter({hasText: 'Before the second tasking'});
   await mine.getByRole('button', {name: 'Export', exact: true}).click();
   await expect(mine.locator('.wf-save-text')).toHaveValue(/^WATCHFLOOR-SAVE-1\.[ZJ]\.[\w-]+\.[0-9a-f]{8}$/);
@@ -697,7 +723,7 @@ try {
     if (s.firing || !live && s.tracking) live = {site, t, state: s};
   }
   expect(live, 'a laser with a satellite overhead in the first six hours').toBeTruthy();
-  await page.keyboard.press('Escape');
+
   await page.evaluate(({t, id}) => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); window.CA.test.showSites(id); }, {t: live.t, id: live.site.id});
   const scene = page.getByRole('dialog', {name: 'OPFOR sites'});
   await expect(scene.locator('.sites-caption h3')).toHaveText(live.site.name);
@@ -710,7 +736,7 @@ try {
 
   // 5b. At the fastest speed the clock still stops on the next moment that needs the analyst (a satellite reaching
   // a target, a locating report, an LTIOV, a White Cell event, a METOC forecast), and the notice is typed in as its sender's transmission.
-  await page.keyboard.press('Escape');
+
   await page.evaluate(t => { window.CA.test.seek(t); window.CA.test.hold({passes: 'all', events: true}); }, kept.high);
   await button('1000 times speed').click();
   await button('Play').click();
@@ -730,7 +756,7 @@ try {
   // a satellite reaching a target does: the clock is held whatever the holds are set to, the notice says which
   // aircraft holds a contact matching the report and where, the dock names it, and the sensor opened from the
   // notice is on the contact. The rules say when: the watch is replayed here from the browser's own record.
-  await page.keyboard.press('Escape');
+
   const latest = (await state()).t;
   const recordNow = () => page.evaluate(() => JSON.parse(JSON.stringify(window.CA.test.game().log)));
   let ruled = simulate(world, await recordNow()), call = ruled.events.find(e => e.kind === 'contact' && e.t > latest + 180);
@@ -764,7 +790,7 @@ try {
   expect(km(onContact.at, subject)).toBeLessThan(1.5);                                     // the sensor is on the contact, which is where the subject is
   await expect(sensor.locator('.cam-data')).toContainText(/EST crew's contact of \d{4}Z · \d+ min old · within \d+ km/);
   await expect(sensor).toContainText(`${sought.id} · holding contact`);
-  await page.keyboard.press('Escape');
+  await page.locator('.wf-camera [data-action=exit]').click();
   await expect(sensor).toBeHidden();
   // the map marks the crew's contact as a datum of its own, and the selected aircraft's card offers the word that gives it up
   await page.evaluate(id => window.CA.test.select(id), holder.id);
@@ -837,7 +863,7 @@ try {
     await page.keyboard.press(' ');
     await poll(async () => (await log()).shots.length).toBe(before + 1);
     taken[target.id] = (await log()).shots.at(-1);
-    await page.keyboard.press('Escape');
+    await page.locator('.wf-camera [data-action=exit]').click();
     await expect(sensor).toBeHidden();
     return on;
   };
@@ -901,7 +927,7 @@ try {
   expect(row.review.accuracy).toBeGreaterThan(.99);
   expect(row.satisfied).toBeGreaterThanOrEqual(.5);
   // and the outbrief says so
-  await page.keyboard.press('Escape');
+  await expect(desk2).toBeHidden();
   await page.evaluate(d => { window.CA.test.seek(d); window.CA.test.showOutbrief(); }, world.duration);
   const mine2 = outbrief.locator('.ob-req').filter({hasText: two.question});
   await expect(mine2.locator('.ob-parts')).toContainText('Asked in two parts.');

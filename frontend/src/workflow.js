@@ -33,7 +33,7 @@ export function workflow(world, game, t, {read = null} = {}) {
 
   // 2. the aircraft: on a task, or free to take one
   const fleet = world.assets.filter(isAircraft).map(a => [a, aircraftAt(sim, a.id, t)]);
-  const onTask = fleet.filter(([, at]) => at.pir && ['transit', 'station', 'hold'].includes(at.phase)).length;
+  const onTask = fleet.filter(([, at]) => at.pir && ['queued', 'transit', 'station', 'hold'].includes(at.phase)).length;
   const ready = fleet.filter(([, at]) => !at.lost && !at.damaged && ((at.phase === 'parked' && at.readyAt <= t) || at.phase === 'holding')).length;
   const tasking = {status: `${onTask || 'none'} on task`, detail: `${onTask} of ${fleet.length} aircraft ${onTask === 1 ? 'is' : 'are'} on a task; ${ready} ${ready === 1 ? 'is' : 'are'} ready to be tasked.`, waiting: onTask};
 
@@ -57,7 +57,7 @@ export function workflow(world, game, t, {read = null} = {}) {
       if (!upcoming || pass.start < upcoming.t) upcoming = {t: pass.start, name: sat.name, pir: p.id};
       break;
     }
-    for (const [a, at] of fleet) if (at.phase === 'transit' && at.eta > t && targets.some(p => p.id === at.pir) && (!upcoming || at.eta < upcoming.t)) upcoming = {t: at.eta, name: a.name, pir: at.pir};
+    for (const [a, at] of fleet) if (['queued', 'transit'].includes(at.phase) && at.eta > t && targets.some(p => p.id === at.pir) && (!upcoming || at.eta < upcoming.t)) upcoming = {t: at.eta, name: a.name, pir: at.pir};
   }
   // (an aircraft whose crew holds a contact matching the report of a subject under way is named first: it is waiting for the analyst)
   const holding = inReach.filter(x => isAircraft(x.asset) && holdAt(sim, x.asset.id, t)?.pir === x.pir.id);

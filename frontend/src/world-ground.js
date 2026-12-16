@@ -132,7 +132,7 @@ export function mainlandOf(ground) {
   const on = [x => Math.abs(x[0] - b[0]) < .5, x => Math.abs(x[1] - b[1]) < .5, x => Math.abs(x[0] - b[2]) < .5, x => Math.abs(x[1] - b[3]) < .5];
   const cut = on.map(side => p.some((v, i) => side(v) && side(p[(i + 1) % p.length])));
   const BIG = 150000, carried = p.map(v => [cut[0] && on[0](v) ? -BIG : cut[2] && on[2](v) ? BIG : v[0], cut[1] && on[1](v) ? -BIG : cut[3] && on[3](v) ? BIG : v[1]]);
-  return {box: b, cut, carried, color: land.color, tone: [land.sar, land.ir]};
+  return {box: b, cut, carried, color: land.color, tone: [land.sar, land.ir], reach: ground.coastReach ?? REACH};
 }
 
 // The chart of the map's coast round (cx, cz) in a frame. `mainlands` are [{x, z, box, carried}] in frame
@@ -163,9 +163,10 @@ export function coastField(frame, cx, cz, mainlands = []) {
       near.forEach((m, k) => {
         const dist = Math.hypot(Math.max(m.x + m.box[0] - x, 0, x - m.x - m.box[2]), Math.max(m.z + m.box[1] - z, 0, z - m.z - m.box[3]));
         closest = Math.min(closest, dist);
-        if (dist >= REACH) return;
+        const reach = m.reach ?? REACH;
+        if (dist >= reach) return;
         // the scene's word is law on its own ground and fades with distance from it
-        const w = dist < 1 ? 1e9 : (BLEND / dist) ** 2 * (1 - smooth(.6 * REACH, REACH, dist));
+        const w = dist < 1 ? 1e9 : (BLEND / dist) ** 2 * (1 - smooth(.6 * reach, reach, dist));
         sum += w * own[k][o]; weight += w;
       });
       shore[o] = sum / weight; wild[o] = smooth(0, TAME, closest); clear[o] = Math.min(1, closest / CLEAR);
@@ -251,6 +252,8 @@ export function createWorldGround() {
       const wrap = (v, period) => ((v % period) + period) % period;
       COAST_CELLS.forEach((cell, i) => field.wfCoastShift.value[i].set(wrap(frame.mapAt[0] / cell, 256), wrap(frame.mapAt[1] / cell, 256)));
       const [mx, mz] = frame.mapAt, hill = land.uniforms.wfHillShift.value;
+      const west = toLocal(frame, {lat: 15.36, lon: 120});
+      land.uniforms.wfLuzon.value.set(west.x, west.z);
       hill[0].set(wrap(mx / 19000, 1), wrap(mz / 19000, 1)); hill[1].set(wrap(mz / 6100, 1), wrap(mx / 6100, 1));
       hill[2].set(wrap((mx + mz * .6) / 1700, 1), wrap((mz + mx * .6) / 1700, 1)); hill[3].set(wrap(mx / 23000, 256), wrap(mz / 23000, 256));
       // the region's rule for this frame and the cores nearest the window
@@ -264,7 +267,9 @@ export function createWorldGround() {
     land.uniforms.wfHole.value.forEach((hole, i) => {
       const m = mainlands[i];
       if (!m) return hole.set(1, 1, -1, -1);
-      hole.set(m.x + m.box[0] + (m.cut[0] ? LAP : -1e5), m.z + m.box[1] + (m.cut[1] ? LAP : -1e5), m.x + m.box[2] - (m.cut[2] ? LAP : -1e5), m.z + m.box[3] - (m.cut[3] ? LAP : -1e5));
+      // A small yard on one side of a narrow bay must leave the other shore visible.
+      const beyond = m.reach < REACH ? -m.reach : -1e5;
+      hole.set(m.x + m.box[0] + (m.cut[0] ? LAP : beyond), m.z + m.box[1] + (m.cut[1] ? LAP : beyond), m.x + m.box[2] - (m.cut[2] ? LAP : beyond), m.z + m.box[3] - (m.cut[3] ? LAP : beyond));
     });
     // the country takes the colour of the nearest scene's own ground, so the joint does not show
     const home = mainlands.find(m => Math.hypot(m.x - aim.x, m.z - aim.z) < 60000);

@@ -106,12 +106,32 @@ was.
 Rewind at any time to review what happened. Decisions are made only at the
 latest time; the past is read-only.
 
-**Save / Load** keeps the watch as it stands under a name, at any moment, and
-goes back to it: the same clock time, orders, exposures, findings, fixes and
-reports. **Ctrl+S** (Cmd+S on a Mac) saves at once under the default name,
+**Esc** opens the game menu from the map or sensor console and pauses the watch.
+**Save game** names a snapshot. **Load game** restores the clock, orders,
+exposures, findings, fixes and reports, then leaves the watch paused. Use
+**Resume game** or press Esc again to return to your previous view and play
+state. If another dialog is open, Esc closes it first. Use **Map** to leave a
+sensor feed. **Ctrl+S** (Cmd+S on a Mac) saves at once under the default name,
 from the sensor console and the exploitation desk as well. The watch in
 progress is also kept automatically, as before, and is listed as the autosave.
 See [Where your work is kept](#where-your-work-is-kept).
+
+**Airfield traffic.** Open a Reaper feed at the start of the watch and press
+**P** to run the clock. The view follows nearby traffic until you steer it.
+Press **R** to let it follow again. A ground feed opens at **1×** so you can
+watch the takeoff and hear the full radio exchange. The map keeps its previous
+speed unless you adjust the rate with **↑** or **↓** in the feed. At higher
+speeds the radio samples current calls and skips missed transmissions.
+
+Visitors share the runway at Basa, Antonio Bautista and Andersen. Check the
+wait and arrival estimate when tasking a collector. You can change or cancel
+a queued launch. A radar-only aircraft gets a scenery view while the radar
+is off at the field. You cannot take an exposure from that view.
+
+Under **Esc → Audio**, set the volume of local radio calls and ambient effects
+separately, toggle captions or run a radio check. Synthetic voices and the
+airfield scenery work offline. The visiting flights follow a fictional schedule
+and the landscape is an artistic reconstruction.
 
 **OPFOR sites** shows what threatens your collectors as it stands at the
 watch time. An HQ-9B battery erects its launchers by its readiness: two of
@@ -326,7 +346,7 @@ pictures in the browser's own database. Clearing site data removes them. The
 watch is replayed from that record, so a reload, a rewind and the outbrief all
 give the same result.
 
-A named save (**Save / Load**) is that record, the time on the clock and where
+A named save (**Esc → Save game**) is that record, the time on the clock and where
 you had the interface, and nothing else: no ground truth and no pictures. It
 is a few kilobytes. Saves are kept in the browser under their own keys, so a
 new watch never touches them, and one is loaded only into the exercise it was

@@ -34,6 +34,7 @@ import {conditions, tideAt} from './weather-visuals.js';
 import {createAtmosphere} from './sensor-atmosphere.js';
 import {createHorizon, gazeOf, touching, drop, groundRange, reachFrom, EARTH} from './sensor-horizon.js';
 import {buildBaseScene} from './scenes-blue.js';
+import {trafficAircraft} from './traffic-aircraft.js';
 import {blueAircraft, crewMesh} from './blue-aircraft.js';
 
 const CLOUD_ALT = 1700, TILE = 512;                     // (the deck's height is sensor-atmosphere.js's ALT: the same number)
@@ -371,7 +372,13 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
       // (in a free look the Earth's fall is each point's own, in the projection of every vertex: earth-curve.js)
       const g = entry.scn.group, y = 0;
       // (and what the scene lays in faces kilometres across is cut, once, fine enough to follow that fall)
-      if (view.free && !entry.curved) { g.updateMatrixWorld(true); followCurve(g); entry.curved = true; }
+      if (view.free && !entry.curved) {
+        // A long slab can sag through its paint when viewed at wheel height.
+        // Keep the chord error on a field below four millimetres.
+        g.updateMatrixWorld(true);
+        followCurve(g, pir.base ? 420 : undefined);
+        entry.curved = true;
+      }
       if (g.position.x !== at.x || g.position.y !== y || g.position.z !== at.z) { g.position.set(at.x, y, at.z); g.updateMatrixWorld(true); }
       g.visible = true;
       entry.scn.animate(t);
@@ -389,9 +396,17 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
   const flock = new Map();
   function park(view, t, aim) {
     for (const entry of flock.values()) entry.holder.visible = false;
-    for (const a of view.blue || []) {
-      let entry = flock.get(a.id);
-      if (!entry) { const made = blueAircraft(a.type), holder = new THREE.Group(); holder.add(made.group); made.group.rotation.order = 'ZYX'; holder.userData.blue = a.id; scene.add(holder); flock.set(a.id, entry = {holder, ...made, crew: null, state: null}); }
+    for (const a of [...(view.blue || []), ...(view.traffic || [])]) {
+      if (a.id === view.own) continue;
+      // Visits have unique flight IDs. Reuse the same airframe when it comes back.
+      const key = a.callsign ? a.base + '/' + a.type : a.id;
+      let entry = flock.get(key);
+      if (!entry) {
+        const made = a.callsign ? trafficAircraft(a.type) : blueAircraft(a.type), holder = new THREE.Group();
+        holder.add(made.group); made.group.rotation.order = 'ZYX'; scene.add(holder);
+        flock.set(key, entry = {holder, ...made, visitor: !!a.callsign, crew: null, state: null});
+      }
+      entry.holder.userData.blue = a.id;
       const at = toLocal(frame, a);
       entry.holder.position.set(at.x, a.alt * 1000, at.z);
       entry.holder.rotation.y = (90 - a.heading) * RAD;
@@ -703,10 +718,12 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     if (radar) {                                          // speckle: multiplicative grain on every return
       const size = Math.max(1, Math.min(4, k * .8));
       ctx.scale(size, size);
-      ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = view.mode === 'ISAR' ? .82 : .7; ctx.fillRect(0, 0, (w + 512) / size, (h + 512) / size);
-      ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = .1; ctx.fillRect(0, 0, (w + 512) / size, (h + 512) / size);
+      ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = view.mode === 'ISAR' ? .88 : .76; ctx.fillRect(0, 0, (w + 512) / size, (h + 512) / size);
+      // Keep open water nearly black and let the brightest returns stand
+      // clear of the speckle, as in the harbour and airstrip references.
+      ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = .035; ctx.fillRect(0, 0, (w + 512) / size, (h + 512) / size);
     } else {
-      ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = view.mode === 'IR' ? .22 : .09 + .05 * Math.min(3, k);
+      ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = view.mode === 'IR' ? .14 : view.free ? .037 : .046 + .018 * Math.min(3, k);
       ctx.fillRect(0, 0, w + 512, h + 512);
     }
     ctx.restore();
@@ -765,12 +782,13 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     for (const entry of fleet.values()) scrap(entry);
     blips.geometry.dispose(); blips.material.dispose();
     horizon.dispose(); waterline.geometry.dispose(); waterline.material.dispose();
-    for (const entry of flock.values()) scene.remove(entry.holder); flock.clear();
+    for (const entry of flock.values()) { scene.remove(entry.holder); entry.dispose?.(); }
+    flock.clear();
     atmosphere.dispose();
     ground.dispose();
     renderer.dispose(); renderer.forceContextLoss();
   }
   return {frame: draw, visible, prepare, dispose, frameId: () => frame?.id || null,
-    stats: () => ({calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, scenes: [...built.keys()], frame: frame?.id, vessels: [...fleet.values()].filter(e => e.group.visible).length})};
+    stats: () => ({traffic: [...flock.values()].filter(e => e.holder.visible && e.visitor).length, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, scenes: [...built.keys()], frame: frame?.id, vessels: [...fleet.values()].filter(e => e.group.visible).length})};
 }
 export const _test = {pose, clouds, coverField, place, setCrop, windowOf, NEIGHBOUR_KM};
