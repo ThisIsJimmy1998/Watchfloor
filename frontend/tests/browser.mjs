@@ -1,4 +1,5 @@
-// Play the start of a watch in a real browser against a local instance:
+// Play the start of a watch in a real browser against a local instance (the typed briefing, the five steps, the
+// playback speeds, a watch saved, left, gone back to, exported and imported, and the rest of the watch):
 //   python -m watchfloor.continuous_server &    then    npm run test:browser
 // An isolated browser context owns the test save. Set WATCHFLOOR_URL to test another address and
 // WATCHFLOOR_CHROME to use an installed Chrome instead of Playwright's own Chromium.
@@ -35,7 +36,37 @@ try {
   const briefing = page.getByRole('dialog', {name: 'Operation Coral Sentry mission briefing'});
   await expect(briefing).toBeVisible();
   for (const speaker of world.briefing.speakers) await expect(briefing.getByRole('button', {name: new RegExp(speaker.name)})).toBeVisible();
+  // The briefers do not speak and their faces do not move: each one's words are typed into the transmission as
+  // if said. The whole sentence is on the page from the first moment for a screen reader; a click shows the rest
+  // of the line at once, a second press goes on, and Play briefing takes it through by itself.
+  const cast = page.locator('.wf-cast'), line = cast.locator('.cast-line'), said = () => line.locator('.tx-said').textContent();
   await button('Play briefing').waitFor();
+  await expect(cast.locator('canvas')).toHaveCount(0);
+  expect(await page.evaluate(() => !!window.speechSynthesis?.speaking || !!window.speechSynthesis?.pending)).toBe(false);
+  await expect(cast.locator('h2')).toHaveText(world.briefing.speakers[0].name);
+  await expect(cast.locator('.cast-role span')).toHaveText(world.briefing.speakers[0].role);
+  await expect(line.locator('.tx-whole')).toHaveText(world.briefing.speakers[0].line);
+  await expect(line.locator('.tx-seen')).toHaveAttribute('aria-hidden', 'true');
+  await expect(cast).toHaveAttribute('data-typing', 'true');
+  await poll(async () => (await said()).length).toBeGreaterThan(8);
+  const partly = await said();
+  expect(world.briefing.speakers[0].line.startsWith(partly) && partly.length < world.briefing.speakers[0].line.length).toBe(true);
+  await expect(cast.locator('.cast-live span')).toHaveText('RECEIVING');
+  await line.click();                                                               // a click shows the whole line; it does not move on
+  await expect(cast).toHaveAttribute('data-typing', 'false');
+  expect(await said()).toBe(world.briefing.speakers[0].line);
+  await expect(cast.locator('h2')).toHaveText(world.briefing.speakers[0].name);
+  await page.keyboard.press('Enter');                                               // the line is whole: this press goes on
+  await expect(cast.locator('h2')).toHaveText(world.briefing.speakers[1].name);
+  await expect(cast).toHaveAttribute('data-typing', 'true');
+  await page.keyboard.press('ArrowRight');                                          // the first press shows the rest of this line
+  await expect(cast).toHaveAttribute('data-typing', 'false');
+  await expect(cast.locator('h2')).toHaveText(world.briefing.speakers[1].name);
+  await button('Play briefing').click();                                            // and from here it runs through by itself
+  await expect(button('Stop briefing')).toBeVisible();
+  await expect(cast.locator('h2')).toHaveText(world.briefing.speakers[2].name);
+  await button('Stop briefing').click();
+  await expect(button('Play briefing')).toBeVisible();
   await page.getByRole('button', {name: /SKIP TO LIVE EXERCISE/}).click();
   await expect(briefing).toBeHidden();
   await poll(async () => (await state()).webgl).toBe(true);
@@ -48,6 +79,48 @@ try {
   expect(sky.worst).toBeLessThan(.006);
   expect((await state()).textures.clouds).toBe('seeded');
   await expect(page.locator('.wf-alert')).toContainText('The watch is yours');
+  await expect(page.locator('.wf-alert')).toContainText('1 Requirements, 2 Tasking, 3 Sensors, 4 Imagery, 5 Report');
+
+  // 1b. The watch in five steps, numbered in the order the work is done. Each opens the page the game already had
+  // and says what is waiting there; the one that most needs the analyst is marked; nothing else has moved.
+  const steps = page.locator('.wf-dock .wf-step'), step = id => page.locator(`.wf-step[data-step=${id}]`);
+  await expect(steps).toHaveCount(5);
+  expect(await steps.evaluateAll(list => list.map(b => b.querySelector('i').textContent + ' ' + b.querySelector('.wf-step-name').textContent)))
+    .toEqual(['1 Requirements', '2 Tasking', '3 Sensors', '4 Imagery', '5 Report']);
+  const open0 = world.pirs.filter(p => p.issued === 0).length;
+  await expect(step('requirements').locator('small')).toHaveText(open0 + ' open');
+  await expect(step('tasking').locator('small')).toHaveText('none on task');
+  await expect(step('sensors').locator('small')).toHaveText(/^(next \d{4}Z|.+ in reach|no access)$/);
+  await expect(step('imagery').locator('small')).toHaveText('none waiting');
+  await expect(step('report').locator('small')).toHaveText(/^due \d{4}Z$/);
+  // the requirements are open in the panel and so have been read: with nothing tasked, tasking is next
+  await expect(step('requirements')).toHaveClass(/open/);
+  if (!/in reach/.test(await step('sensors').locator('small').textContent())) await expect(step('tasking')).toHaveAttribute('aria-current', 'step');
+  await expect(page.locator('.wf-step[aria-current=step]')).toHaveCount(1);
+  await step('tasking').click();
+  expect((await state()).tab).toBe('collection');
+  await expect(page.locator('.wf-panel')).toContainText('Your collectors');
+  await step('sensors').click();
+  await expect(page.getByRole('dialog', {name: 'Operate a sensor'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await step('imagery').click();
+  expect((await state()).tab).toBe('imagery');
+  await step('report').click();
+  const reports = page.getByRole('dialog', {name: 'File a report'});
+  await expect(reports.locator('.wf-report-list button')).toHaveCount(open0);
+  await reports.locator('.wf-report-list button').first().click();
+  await expect(page.getByRole('dialog', {name: /^Report · PIR-/})).toBeVisible();   // the report desk the requirement's own button opens
+  await page.keyboard.press('Escape');
+  await step('requirements').click();
+  expect((await state()).tab).toBe('requirements');
+  // every way in that was there before is still there
+  for (const name of ['Task an aircraft', 'Operate a sensor', 'Blue hangar', 'OPFOR sites', 'Map layers and holds', 'Mission brief', 'Outbrief and score']) expect(await page.getByRole('button', {name, exact: true}).count()).toBeGreaterThan(0);
+  for (const tab of ['PIRs', 'Collect', 'Imagery', 'Threat', 'Log']) await expect(page.locator('.wf-panel-tabs').getByRole('button', {name: tab, exact: true})).toBeVisible();
+
+  // 1c. The playback speeds are 1, 10, 50, 100 and 1000 times, and a new watch runs at 100.
+  expect(await page.locator('.wf-rates button').allTextContents()).toEqual(['1×', '10×', '50×', '100×', '1000×']);
+  expect((await state()).rate).toBe(100);
+  await expect(button('100 times speed')).toHaveAttribute('aria-pressed', 'true');
 
   // 2. Requirements are listed; an aircraft is tasked from a requirement's own dialog.
   const first = world.pirs.filter(p => p.issued === 0).sort((a, b) => a.priority - b.priority)[0];
@@ -80,6 +153,10 @@ try {
   await expect(sites.locator('.sites-state')).toContainText(/Beam o(n|ff)|Domes parked/);
   await page.keyboard.press('Escape');
   await expect(sites).toBeHidden();
+
+  // 2b. Each speed button sets its speed.
+  await page.keyboard.press('Escape');
+  for (const rate of [1, 10, 50, 1000, 100]) { await button(rate + ' times speed').click(); expect((await state()).rate).toBe(rate); }
 
   // 3. Satellites are never tasked: the clock holds when one reaches a target.
   await button('Run the clock to the next event that needs you').click();
@@ -412,6 +489,100 @@ try {
   await page.keyboard.press('Escape');
   await expect(exploit).toBeHidden();
 
+  // 4d. Saving the watch. A save is made at any moment with Ctrl+S or from SAVE / LOAD, named, listed with the
+  // autosave, exported as text and imported again; and a watch gone back to, played the same way, is the same watch.
+  const tools = () => page.evaluate(() => { const s = window.CA.test.saves, now = s.now(); return {t: now.t, high: now.high_water, log: JSON.stringify(now.log), saves: s.store.list().map(x => ({id: x.id, name: x.name, high: x.high_water}))}; });
+  const savesDialog = page.getByRole('dialog', {name: 'Save and load'}), rows = savesDialog.locator('.wf-save:not(.auto)');
+  const outbriefText = async () => { await page.evaluate(d => { window.CA.test.seek(d); window.CA.test.showOutbrief(); }, world.duration); const text = await page.locator('.wf-outbrief-body').innerText(); await page.keyboard.press('Escape'); return text; };
+  const kept = await tools();
+  expect(kept.saves).toEqual([]);
+  await page.keyboard.press('Control+s');
+  await expect(page.locator('.wf-toast')).toContainText('Saved · CORAL SENTRY · D1 ');
+  expect((await tools()).saves.length).toBe(1);
+  await button('Save and load the watch (Ctrl+S saves)').click();
+  await expect(savesDialog.locator('.wf-save.auto')).toContainText('Autosave');
+  await expect(savesDialog.locator('.wf-save.auto')).toContainText(`seed ${world.seed}`);
+  await expect(savesDialog.locator('.wf-save.auto')).toContainText(/\d of \d requirements answered · 3 exposures, 1 exploited · 1 report/);
+  await expect(rows).toHaveCount(1);
+  await rows.first().getByRole('button', {name: 'Rename'}).click();
+  await rows.first().getByLabel('New name for this save').fill('Before the second tasking');
+  await rows.first().getByRole('button', {name: 'Rename', exact: true}).last().click();
+  await expect(rows.first().locator('header b')).toHaveText('Before the second tasking');
+  await expect(savesDialog.locator('.wf-save-status')).toContainText('Renamed');
+  await page.keyboard.press('Escape');
+  // play on: a second aircraft is tasked, and the watch is run to its end
+  const second = world.pirs.filter(p => p.issued === 0 && p.id !== first.id).sort((a, b) => a.priority - b.priority)[0];
+  const ordersBefore = (await log()).orders;
+  const taskSecond = async () => {
+    await page.evaluate(id => window.CA.test.openRequirement(id), second.id);
+    const dialog = page.getByRole('dialog', {name: new RegExp('^' + second.id)});
+    await dialog.locator('.tk-option button:enabled').first().click();
+    await poll(async () => (await log()).orders).toBe(ordersBefore + 1);
+    await page.keyboard.press('Escape');
+  };
+  await taskSecond();
+  const playedOn = await tools(), brief1 = await outbriefText();
+  expect(playedOn.log).not.toBe(kept.log);
+  // go back: the clock, the latest time and the record are the save's, the pictures are still in the library,
+  // and the host has been told, so a reload would open the same moment
+  await button('Save and load the watch (Ctrl+S saves)').click();
+  await rows.filter({hasText: 'Before the second tasking'}).getByRole('button', {name: 'Load', exact: true}).click();
+  await expect(savesDialog).toBeHidden();
+  await expect(page.locator('.wf-toast')).toContainText('Loaded “Before the second tasking”');
+  const back = await tools();
+  expect([back.t, back.high, back.log]).toEqual([kept.t, kept.high, kept.log]);
+  expect(back.saves.map(x => x.id)).toContain('previous');                            // the watch that was left is kept, once
+  expect((await state()).playing).toBe(false);
+  await poll(() => page.evaluate(() => window.CA.test.world().meta.playback_high_water)).toBe(kept.high);
+  await step('imagery').click();
+  await expect(page.locator('.wf-shot')).toHaveCount(3);
+  await poll(() => page.locator('.wf-shot img').evaluateAll(list => list.length === 3 && list.every(i => i.complete && i.naturalWidth > 0))).toBe(true);
+  // the same order at the same moment gives the same record and the same outbrief as the watch never saved
+  await taskSecond();
+  expect((await tools()).log).toBe(playedOn.log);
+  expect(await outbriefText()).toBe(brief1);
+  // export as text, delete (asked inside the page), import the text again, and go back to it
+  await button('Save and load the watch (Ctrl+S saves)').click();
+  const mine = rows.filter({hasText: 'Before the second tasking'});
+  await mine.getByRole('button', {name: 'Export', exact: true}).click();
+  await expect(mine.locator('.wf-save-text')).toHaveValue(/^WATCHFLOOR-SAVE-1\.[ZJ]\.[\w-]+\.[0-9a-f]{8}$/);
+  const asText = await mine.locator('.wf-save-text').inputValue();
+  expect(asText.length).toBeLessThan(12000);
+  await expect(mine.getByRole('button', {name: 'Download the file'})).toBeVisible();
+  await mine.getByRole('button', {name: 'Delete', exact: true}).click();
+  await expect(mine.locator('.wf-save-ask')).toContainText('It cannot be brought back');
+  await mine.getByRole('button', {name: 'Keep it'}).click();
+  await expect(mine).toHaveCount(1);
+  await mine.getByRole('button', {name: 'Delete', exact: true}).click();
+  await mine.getByRole('button', {name: 'Delete this save'}).click();
+  await expect(mine).toHaveCount(0);
+  const paste = savesDialog.getByLabel('Paste the text of a save');
+  await paste.fill(asText.slice(0, -30));
+  await savesDialog.getByRole('button', {name: 'Import the pasted text'}).click();
+  await expect(savesDialog.locator('.wf-save-status')).toContainText('not a complete Watchfloor save');
+  await expect(mine).toHaveCount(0);
+  // a save of this seed made before the exercise changed is refused in plain words
+  const stale = await page.evaluate(() => { const now = window.CA.test.saves.now(); return JSON.stringify({...now, id: 'stale', exercise: {...now.exercise, id: 'sentry-0000000000000000'}}); });
+  await paste.fill(stale);
+  await savesDialog.getByRole('button', {name: 'Import the pasted text'}).click();
+  await expect(savesDialog.locator('.wf-save-status')).toContainText('earlier version of this exercise');
+  await paste.fill('  ' + asText.replace(/(.{80})/g, '$1\n') + '  ');                // as a mail program would leave it
+  await savesDialog.getByRole('button', {name: 'Import the pasted text'}).click();
+  await expect(savesDialog.locator('.wf-save-status')).toContainText('Imported “Before the second tasking”');
+  await expect(mine).toHaveCount(1);
+  await mine.getByRole('button', {name: 'Load', exact: true}).click();
+  await expect(savesDialog).toBeHidden();
+  const again = await tools();
+  expect([again.t, again.high, again.log]).toEqual([kept.t, kept.high, kept.log]);
+  // a new watch never touches a named save: the dialog that starts one says so and offers to save first
+  await page.evaluate(() => window.CA.test.showOutbrief());
+  await button('Start a new exercise').click();
+  await expect(page.getByRole('dialog', {name: 'Start a new exercise?'})).toContainText('Named saves are kept');
+  await page.keyboard.press('Escape');
+  // The library's pictures are drawn again from the exposures' records when the browser no longer holds them.
+  await page.evaluate(() => new Promise((resolve, reject) => { const open = indexedDB.open('watchfloor.imagery', 1);
+    open.onerror = () => reject(open.error); open.onsuccess = () => { const tx = open.result.transaction('shots', 'readwrite'); tx.objectStore('shots').clear(); tx.oncomplete = () => { open.result.close(); resolve(); }; tx.onerror = () => reject(tx.error); }; }));
+
   // 5. The record survives a reload, and the briefing does not come back.
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
   await page.reload();
@@ -424,9 +595,21 @@ try {
   expect(after.shots[0].finding.answers.length).toBeGreaterThanOrEqual(2);
   expect((await fixes()).length).toBe(3);
   expect(after.reports.length).toBe(1);
-  await button('Imagery library').click();
+  expect((await state()).t).toBe(kept.t);                                             // the save that was loaded, not the end of the day it was left at
+  expect((await state()).rate).toBe(100);
+  await page.locator('.wf-step[data-step=imagery]').click();
   await expect(page.locator('.wf-shot')).toHaveCount(3);
+  // the browser's copies were thrown away before the reload: all three pictures are back, drawn from their records,
+  // the radar's in the mode it was taken in
+  await expect.poll(() => page.evaluate(() => window.CA.test.saves.pictures().pending), {timeout: 180_000}).toBe(0);
+  await poll(() => page.locator('.wf-shot img').evaluateAll(list => list.length === 3 && list.every(i => i.complete && i.naturalWidth > 0))).toBe(true);
+
   await expect(page.locator('.wf-shot em').filter({hasText: 'Exploited'})).toHaveCount(3);       // all three have been on the desk
+  await page.evaluate(id => window.CA.test.openExploit(id), after.shots[0].id);
+  await expect(page.getByRole('dialog', {name: 'Image exploitation'}).locator('.ex-stage img')).toHaveJSProperty('complete', true);
+  expect(await page.getByRole('dialog', {name: 'Image exploitation'}).locator('.ex-stage img').evaluate(i => i.naturalWidth)).toBe(after.shots[0].crop.width);
+  await page.getByRole('dialog', {name: 'Image exploitation'}).press('Escape');
+  await expect(page.getByRole('dialog', {name: 'Image exploitation'})).toBeHidden();
 
   // The site scenes show the watch. In the first period nothing the analyst did has reached OPFOR
   // yet, so the rules can say what a laser is doing: find one firing, or failing that tracking.
@@ -448,6 +631,24 @@ try {
   await page.evaluate(() => window.CA.test.tab('threat'));
   await expect(page.locator('.wf-site-now')).toHaveCount(world.threats.filter(s => /HQ-9B battery/.test(s.name)).length + world.asat.length);
 
+  // 5b. At the fastest speed the clock still stops on the next moment that needs the analyst (a satellite reaching
+  // a target, a locating report, an LTIOV, a new period), and the notice is typed in as its sender's transmission.
+  await page.keyboard.press('Escape');
+  await page.evaluate(t => { window.CA.test.seek(t); window.CA.test.hold({passes: 'all', events: true}); }, kept.high);
+  await button('1000 times speed').click();
+  await button('Play').click();
+  await poll(async () => { const now = await state(); return now.t > kept.high && !now.playing; }).toBe(true);
+  const stopped = await state();
+  expect(stopped.t).toBeLessThan(world.duration);
+  expect(stopped.alert).toBeTruthy();
+  await expect(page.locator('.wf-alert small')).toContainText('CLOCK HELD');
+  await expect(page.locator('.wf-alert-from')).toHaveText(new RegExp('^(' + world.briefing.speakers.map(c => c.name.replace(/\./g, '\\.')).join('|') + ') · '));
+  await expect(page.locator('.wf-alert p .tx-whole')).not.toBeEmpty();
+  await expect(page.locator('.wf-alert p')).toHaveAttribute('data-typing', 'false');   // short, and typed quickly: it has all arrived
+  // and a second run from there stops again, later, having passed nothing by
+  const cues = await page.evaluate(({a, b}) => window.CA.test.game().sim.events.filter(e => e.t > a && e.t < b && ['pir_issued', 'white_event', 'locating'].includes(e.kind)).length, {a: kept.high, b: stopped.t});
+  expect(cues).toBe(0);
+
   // 6. At the end of the watch the outbrief shows the score and what was really there.
   await page.evaluate(d => { window.CA.test.seek(d); window.CA.test.showOutbrief(); }, world.duration);
   const outbrief = page.getByRole('dialog', {name: 'End of watch · outbrief'});
@@ -460,7 +661,7 @@ try {
   await expect(outbrief.locator('.ob-track').first()).toContainText('1 on the subject');
 
   expect(errors, errors.join('\n')).toEqual([]);
-  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} onto ${ride.pir.id}, zoomed to the sensor's limit, steered and returned, exploited ${shot.id}, filed a report, rode ${hunt.sat.name} to the estimate of ${hunt.pir.id}, steered ${Math.round(km(hunt.est, hunt.here))} km to the subject, took ${found.id} and marked its fix on the console and on the desk, stepped ${carrier.name}'s sensor ${stepped.join(' → ')} and took ${chosen.id} in it, looked ahead from the Triton to the horizon and round, reloaded and read the outbrief.`);
+  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} onto ${ride.pir.id}, zoomed to the sensor's limit, steered and returned, exploited ${shot.id}, filed a report, saved the watch and went back to it, rode ${hunt.sat.name} to the estimate of ${hunt.pir.id}, steered ${Math.round(km(hunt.est, hunt.here))} km to the subject, took ${found.id} and marked its fix on the console and on the desk, stepped ${carrier.name}'s sensor ${stepped.join(' → ')} and took ${chosen.id} in it, looked ahead from the Triton to the horizon and round, reloaded and read the outbrief.`);
 } finally {
   await browser.close();
 }

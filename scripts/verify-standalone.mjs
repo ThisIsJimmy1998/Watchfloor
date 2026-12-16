@@ -119,7 +119,7 @@ for (const name of ['earth-day.jpg', 'earth-lights.jpg', 'earth-lights-small.jpg
   assert(assets[name], `Missing globe texture: ${name}`);
 }
 
-const checkpoint = { type: 'checkpoint', t: 120, high_water: 300, rate: 2, playing: true };
+const checkpoint = { type: 'checkpoint', t: 120, high_water: 300, rate: 10, playing: true };
 const initial = renders[0];
 const blue = initial.world.assets.filter(record => record.side === 'blue');
 assert.deepEqual(Array.from(blue, record => record.name),
@@ -142,6 +142,20 @@ assert.equal(meta.playback_time, checkpoint.t);
 assert.equal(meta.playback_high_water, checkpoint.high_water);
 assert.equal(meta.playback_rate, checkpoint.rate);
 assert.equal(meta.playback_playing, checkpoint.playing);
+
+// The speeds are 1, 10, 50, 100 and 1000 times: one kept by an earlier build becomes the nearest of them.
+// A save the player loads puts the watch back at its own time, which alone may move the latest time back.
+for (const [old, now] of [[30, 50], [-120, -100], [600, 1000], [3600, 1000], [1000, 1000]]) {
+  resumed[0].bridge.setValue({ type: 'checkpoint', t: 130, rate: old });
+  assert.equal(boot(storage).renders[0].world.meta.playback_rate, now, `speed ${old}`);
+}
+resumed[0].bridge.setValue({ type: 'checkpoint', t: 250, high_water: 400, rate: 10, playing: true });
+resumed[0].bridge.setValue({ type: 'restore', t: 60, high_water: 90, rate: 100 });
+const restored = boot(storage).renders[0].world.meta;
+assert.deepEqual([restored.playback_time, restored.playback_high_water, restored.playback_rate, restored.playback_playing, restored.briefed], [60, 90, 100, false, true]);
+resumed[0].bridge.setValue({ type: 'restore', t: -5, high_water: 90 });
+assert.equal(boot(storage).renders[0].world.meta.playback_time, 60, 'a restore without a valid time changes nothing');
+resumed[0].bridge.setValue(checkpoint);
 
 function checkReset(history) {
   history[0].bridge.setValue({ type: 'reset' });

@@ -41,9 +41,13 @@
 .wf-alert[data-tone=amber]{border-left-color:var(--amber)}.wf-alert[data-tone=red]{border-left-color:var(--red);background:#2a1512f2}.wf-alert[data-tone=white]{border-left-color:#cfd8dc}
 .wf-alert small{font:600 9px/1 var(--mono);letter-spacing:1.4px;color:var(--gold)}
 .wf-alert strong{display:block;font-size:17px;font-weight:500;margin:7px 0 5px;line-height:1.25}
-.wf-alert p{font-size:12.5px;line-height:1.5;color:#c3d4dd;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.wf-alert p{font-size:12.5px;line-height:1.5;color:#c3d4dd;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
 .wf-alert em{display:block;font:600 11px/1 var(--mono);font-style:normal;color:var(--cyan);margin-top:7px}
 .wf-alert em:empty{display:none}
+.wf-alert-from{display:flex;align-items:center;gap:7px;margin-top:9px;font:600 9px/1 var(--mono);letter-spacing:1.4px;text-transform:uppercase;color:var(--cyan)}
+.wf-alert-from:before{content:"";width:12px;height:2px;background:currentColor}
+.wf-alert-from+strong{margin-top:6px}
+.wf-alert:has(.tx-line[data-typing=true]) .wf-alert-from:before{animation:tx-blink 1.06s steps(1) infinite}
 .wf-alert-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .wf-shell .wf-alert-actions button{min-height:34px;padding:0 12px;border:1px solid var(--line);border-radius:3px;font-size:11px;font-weight:600;color:#cfe3ea;display:flex;align-items:center;gap:8px}
 .wf-shell .wf-alert-actions .wf-primary{margin:0;width:auto;min-height:34px;padding:0 14px;font-size:11px!important;letter-spacing:.4px;gap:8px;box-shadow:none}
@@ -331,3 +335,68 @@
   .desk-grid{grid-template-columns:1fr}.desk-side{position:static}.desk-choices.tall{grid-template-columns:1fr}
   .tk-option{flex-direction:column;align-items:stretch}
 }
+
+/* ---- save and load: the dialog's rows are the tasking dialog's cards */
+.wf-modal.wf-saves{width:min(760px,100%)}
+.wf-saves .wf-explainer{margin:0 0 16px;max-width:70ch}
+.wf-save-form{display:flex;gap:10px;align-items:flex-end}
+.wf-save-form label{flex:1;min-width:0;display:grid;gap:7px}
+.wf-save-form label span{font:600 9px/1.2 var(--mono);letter-spacing:1.2px;text-transform:uppercase;color:#8ea3b0}
+.wf-shell .wf-save-form input,.wf-shell .wf-save-text{width:100%;padding:11px 12px;background:#06121b;border:1px solid var(--line);border-radius:3px;color:#eef4f6;font-size:13px}
+.wf-shell .wf-save-text{display:block;resize:vertical;min-height:64px;font:11px/1.45 var(--mono);color:#b7c8d2;word-break:break-all;margin:8px 0 10px}
+.wf-shell .wf-save-form .wf-primary{margin:0;width:auto;flex:none;min-height:42px;padding:0 20px;font-size:10px!important;letter-spacing:1.1px;box-shadow:none;white-space:nowrap}
+.wf-save-status{min-height:18px;margin:10px 0 0;font-size:12px;line-height:1.5;color:var(--green)}
+.wf-save-status.bad{color:var(--amber)}
+.wf-save-status:empty{min-height:0;margin:0}
+.wf-save-warn{color:#e7d2b0!important;border-left-color:var(--amber)!important;background:#f1c58b12!important;font-size:12px!important;line-height:1.5!important}
+.wf-save-list{display:grid;gap:8px}
+.wf-save{border:1px solid #223a49;border-radius:5px;background:#0a1823;padding:11px 14px 12px}
+.wf-save.auto{border-style:dashed;background:#0a182399}
+.wf-save.other{opacity:.82}
+.wf-save>header{display:grid;gap:5px}
+.wf-save>header b{font-size:14px;font-weight:600;color:#eef4f6;overflow-wrap:anywhere}
+.wf-save>header div{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.wf-save>header span{color:#93a9b6;font-size:12px}
+.wf-save>header em{margin-left:auto;font:600 10.5px/1.3 var(--mono);font-style:normal;color:var(--cyan);white-space:nowrap}
+.wf-save>p{margin:6px 0 3px;font-size:12px;line-height:1.45;color:#b7c8d2}
+.wf-save>small{display:block;font-size:11px;color:#7f97a5}
+.wf-save .wf-save-why{color:var(--amber);margin-top:7px}
+.wf-save-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.wf-shell .wf-save-actions button,.wf-shell .wf-save-form button:not(.wf-primary){border:1px solid #33586a;border-radius:3px;min-height:32px;padding:0 12px;font-size:11px;font-weight:600;color:#a8dbe4;white-space:nowrap}
+.wf-shell .wf-save-actions button:hover:enabled,.wf-shell .wf-save-form button:not(.wf-primary):hover{background:#8de1e426;color:#fff}
+.wf-shell :is(.wf-save-actions,.wf-save-form) button.wf-save-load{border-color:#c3dbd4;background:#d4e9e4;color:#101e23}
+.wf-shell :is(.wf-save-actions,.wf-save-form) button.wf-save-load:hover:enabled{background:#fff;color:#101e23}
+.wf-shell .wf-save-actions button.wf-save-danger{border-color:#8a4a41;color:#f6b3a8}
+.wf-shell .wf-save-actions button.wf-save-danger:hover{background:#f28c7f26;color:#fff}
+.wf-save-size{margin-left:auto;font:500 10px/1 var(--mono);color:#7f97a5}
+.wf-save-more{margin-top:11px;padding-top:11px;border-top:1px solid #1b2e3b}
+.wf-save-more .wf-save-actions{margin-top:0}
+.wf-save-more .wf-save-form{align-items:flex-end}
+.wf-save-ask{margin:0 0 9px;font-size:12px;line-height:1.5;color:#c7d8e3}
+.wf-save-ask b{color:#fff;font-weight:600}
+.wf-save-import .wf-save-text{margin-top:0}
+.wf-saved-first button{color:var(--cyan);text-decoration:underline;font-size:inherit}
+@media (max-width:640px){.wf-save-form{flex-wrap:wrap}.wf-save-form label{flex-basis:100%}.wf-save>header em{margin-left:0}}
+
+/* ---- the watch in five steps: the dock's buttons, numbered, each with what is waiting there */
+.wf-shell .wf-dock{gap:5px;align-items:stretch}
+.wf-dock .wf-step{display:grid;grid-template-columns:auto auto;justify-content:start;gap:0 9px;text-align:left;min-height:44px;padding:4px 13px 4px 9px;position:relative}
+.wf-step>i{display:grid;place-items:center;width:21px;height:21px;border:1px solid #88c7c966;border-radius:50%;font:600 11px/1 var(--mono);font-style:normal;color:#b9d2da;transition:background .2s,color .2s,border-color .2s}
+.wf-step>span{display:grid;gap:3px;min-width:0}
+.wf-step-name{font-size:13px;font-weight:500;line-height:1.1}
+.wf-step-short{display:none;font-size:11px;font-weight:500;line-height:1.1}
+.wf-step small{font:500 10px/1.1 var(--mono);letter-spacing:.2px;color:var(--cyan);white-space:nowrap}
+.wf-dock .wf-step:hover small{color:#0b3a44}
+.wf-dock .wf-step:hover>i{color:#071d29;border-color:#071d2966}
+/* the step whose page is open, and the one step that most needs the analyst: the same cyan the watch uses for what is live */
+.wf-dock .wf-step.open{border-color:#79cfd6}
+.wf-dock .wf-step.next>i{background:#a2eced;border-color:#c6f5f5;color:#09222b}
+.wf-dock .wf-step.next:after{content:"";position:absolute;left:9px;right:9px;top:-1px;height:2px;background:var(--cyan);border-radius:1px}
+.wf-shell .wf-panel{bottom:193px}
+.wf-shell .wf-live-feed{max-width:calc(100% - 760px)}
+.wf-report-list .wf-priority{justify-self:center}
+.wf-flight-list button.late{opacity:.6}
+@media (max-width:1250px){.wf-step small{display:none}.wf-dock .wf-step{min-height:40px;align-items:center}.wf-shell .wf-panel{bottom:189px}.wf-shell .wf-live-feed{max-width:calc(100% - 600px)}}
+@media (max-width:700px),(max-height:650px){.wf-dock .wf-step{flex:auto;justify-content:center;padding:0 6px;gap:0 6px}.wf-step-name{display:none}.wf-step-short{display:block}.wf-step>i{width:18px;height:18px;font-size:10px}}
+@media (max-width:420px){.wf-step>i{border:0;width:auto;height:auto;background:none!important;color:var(--cyan)!important}.wf-dock .wf-step{padding:0 4px;gap:0 4px}}
+@media (max-width:760px){.wf-topnav button span{display:none}}

@@ -32,13 +32,37 @@ function thumbnail(canvas) {
 }
 
 // Keep one exposure. Returns 'saved', or 'session' when the browser will not store it.
-export async function saveImage(world, id, canvas) {
+// `mark` says which exposure the picture is of (pictures.js): an image id is used again when a save is loaded and
+// the watch goes another way, and the mark is how a picture left from the other way is told from the right one.
+export async function saveImage(world, id, canvas, mark) {
   const key = keyFor(world, id), thumb = thumbnail(canvas);
   const image = await new Promise(resolve => canvas.toBlob(resolve, JPEG, .92));
   if (!image) return 'failed';
-  memory.set(key, {image, thumb});
-  try { await store('readwrite', s => s.put({image, thumb}, key)); return 'saved'; }
+  const row = mark ? {image, thumb, mark} : {image, thumb};
+  forget(key);
+  memory.set(key, row);
+  try { await store('readwrite', s => s.put(row, key)); return 'saved'; }
   catch { return 'session'; }
+}
+// A picture that has been replaced or removed is not shown again from an address handed out earlier.
+function forget(key) {
+  memory.delete(key);
+  if (urls.has(key)) { URL.revokeObjectURL(urls.get(key)); urls.delete(key); }
+}
+// The mark on the picture kept for an exposure: null when no picture is kept, '' when one is kept unmarked
+// (every picture taken before saves existed).
+export async function imageMark(world, id) { const row = await record(world, id); return row ? row.mark || '' : null; }
+export async function markImage(world, id, mark) {
+  const key = keyFor(world, id), row = await record(world, id);
+  if (!row || row.mark === mark) return;
+  const next = {...row, mark};
+  memory.set(key, next);
+  try { await store('readwrite', s => s.put(next, key)); } catch { /* this session only */ }
+}
+export async function dropImage(world, id) {
+  const key = keyFor(world, id);
+  forget(key);
+  try { await store('readwrite', s => s.delete(key)); } catch { /* nothing was stored */ }
 }
 async function record(world, id) {
   const key = keyFor(world, id);
