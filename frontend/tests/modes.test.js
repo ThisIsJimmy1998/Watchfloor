@@ -7,7 +7,7 @@ import {world, still, newGame, shotFrom} from './helpers.js';
 import {destination, lookAngles, sunElevation} from '../src/geo.js';
 import {sensorsOf, modesOf, carries, carriesCamera, carriesRadar, sensorFor, standardMode, aircraftLook, satelliteLook, modeOptions, supportOf, tierOf, isRadar,
   isAircraft, isSatellite, reachOf, sensorReach, longestReach, MODE_TEXT, MODE_SHORT} from '../src/sensors.js';
-import {lookAt, targetsFor, taskingOptions, aircraftAt, periodOf} from '../src/game.js';
+import {lookAt, targetsFor, taskingOptions, aircraftAt} from '../src/game.js';
 import {searchKind, searchReachKm, SEARCH} from '../src/tracks.js';
 import {sightOf, exposureOf, lookFrom, steerLimit, AIM} from '../src/sensor-aim.js';
 import {candidates, decide} from '../src/red-commander.js';
@@ -217,8 +217,8 @@ test('the tasking option says what else the aircraft carries and how far its wid
   for (const a of [hawk, rq180]) assert.deepEqual(taskingOptions(world, game.sim, a, fixed, 0)[0].others, []);
 });
 
-// A period's snapshot as the watch hands it to the commander: one activity to protect at Yulin.
-const redSees = more => ({turn: 2, max_turn: 4, budget: world.meta.red_budget, seed: 7, observations: [
+// A snapshot in the trainer's form, by turns, which the commander reads by the same rules as the watch's: one activity to protect at Yulin.
+const redSees = more => ({turn: 2, max_turn: 4, budget: world.meta.red_capacity, seed: 7, observations: [
   {obs_id: 'OBS-1', kind: 'own_sector', sector: 'C', name: 'Yulin Naval Base'},
   {obs_id: 'OBS-2', kind: 'own_activity', sector: 'C', name: 'Yulin Naval Base', sensitivity: 'high', active: true}, ...more]});
 const worth = (snap, type, target) => Math.max(0, ...candidates(world.doctrine, snap).filter(c => c.type === type && c.target === target).map(c => c.score));
@@ -263,5 +263,5 @@ test('the scripted analyst uses the sensors as an operator would, and a watch ca
   assert.ok(a.game.log.shots.some(s => opened(s) && !opened(s).includes(s.mode)), 'a sensor was chosen');
   assert.ok(a.result.score >= 70 && a.result.score <= 95, `scored ${a.result.score}`);
   assert.equal(playWatch(world, {idle: true}).result.score, 5);
-  assert.ok(periodOf(world, 0) === 0 && still.meta.moving_targets === false);
+  assert.equal(still.meta.moving_targets, false);
 });

@@ -10,7 +10,7 @@ import {conditions} from './weather-visuals.js';
 import {adjustPlayback} from './timeline.js';
 import {dtg, roll, pct, km, toward} from './geo.js';
 import {isSatellite, MODE_TEXT, MODE_SHORT, TIER_TEXT, tierOf, isRadar, passesFor, sensorsOf, modeOptions} from './sensors.js';
-import {lookAt, aircraftAt, satelliteStatus, periodOf, shotsAt, fuelLimit} from './game.js';
+import {lookAt, aircraftAt, satelliteStatus, shotsAt, fuelLimit, span} from './game.js';
 import {sightOf, exposureOf, lookFrom, toLocal, toGeo, canGaze, gazeAt, FREE} from './sensor-aim.js';
 import {horizonDip, LIMITS} from './sensor-horizon.js';
 import {truthAt, dtgOf, STOPPED_KN} from './tracks.js';
@@ -194,7 +194,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       est ? `EST <b>${est.datum.kind === 'fix' ? 'fix' : 'report'} of ${dtgOf(est.datum.at).slice(3)}</b> · ${(est.age / 3600).toFixed(1)} h old · within <b>${Math.round(est.radiusKm)} km</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     const notice = !pir ? '' : look.commercial ? `Commercial order: browse preview only. Full resolution is delivered ${Math.round(look.latency / 3600)} h after collection.`
       : look.dark ? (orbital ? 'No daylight at the target: an optical sensor has nothing to image.' : 'No daylight at the target: the daylight camera has nothing to image. M changes the sensor.')
-      : look.dazzle ? 'Sensor dazzled: a ground laser is in the optics.' : look.jam ? 'Radar jammed: noise in the receive band.' : look.latency ? 'Exploitation backlog: this image is delivered six hours late.' : '';
+      : look.dazzle ? 'Sensor dazzled: a ground laser is in the optics.' : look.jam ? 'Radar jammed: noise in the receive band.' : look.latency ? `Exploitation backlog: this image is delivered ${span(look.latency)} late.` : '';
     const stormy = !pir && !orbital && lookAt(world, game.sim, source, world.pirs[0], t).reason === 'weather';
     const why = busy ? 'Saving the exposure…' : !arrived ? 'Slewing…' : pir ? '' : stormy ? reasonText.weather[1]
       : s.aim.cue && s.aim.phase !== 'release' ? (orbital ? `${s.aim.cue.id} is not yet in access` : `${s.aim.cue.id} is not yet in reach of the sensor`) : '';
@@ -427,4 +427,3 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     ambience: () => !orbital && sight && !isRadar(sight.look.mode) ? conditions(world, sight.at, clock.t, sight.look.cloudField) : null,
     dispose() { disposed = true; ui.dispose(); view.dispose(); }};
 }
-export {periodOf};

@@ -74,8 +74,10 @@ test('a save is the record, the clock and the interface, and nothing the analyst
   // a whole watch is a few tens of kilobytes as kept, and a few as text
   const whole = snapshot(world, played.game, {t: world.duration, highWater: world.duration, rate: 1000, ui: {}});
   assert.ok(toFile(whole).length < 60_000, 'a whole watch: ' + toFile(whole).length + ' bytes');
-  assert.match(progressText(save), /^\d of 3 requirements answered · \d+ exposures, \d+ exploited · \d+ reports?$/);
-  assert.equal(whenText(save), 'D1 0500Z · period 1 of 4');
+  assert.match(progressText(save), /^\d of 4 requirements answered · \d+ exposures, \d+ exploited · \d+ reports?$/);
+  assert.equal(whenText(save), 'D1 0500Z · 19 h to the decision');
+  assert.equal(whenText({high_water: 15120, summary: {left: 71280}}), 'D1 0412Z · 19 h 48 min to the decision');
+  assert.equal(whenText({high_water: 15120, summary: {period: 1, periods: 4}}), 'D1 0412Z', 'a save from before the continuous clock names no period');
   assert.equal(exerciseText(save), 'Operation CORAL SENTRY · seed 42');
 });
 

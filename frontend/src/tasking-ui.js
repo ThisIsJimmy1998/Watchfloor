@@ -2,7 +2,7 @@
 // its risk, and when each satellite next passes. The analyst tasks the aircraft; the satellites
 // fly their orbits whether asked or not.
 import {dtg, pct} from './geo.js';
-import {taskingOptions, aircraftAt, pirAt, satelliteStatus, passEffects, periodOf} from './game.js';
+import {taskingOptions, aircraftAt, pirAt, satelliteStatus, passEffects} from './game.js';
 import {accessList, isAircraft, isSatellite, TIER_TEXT, MODE_TEXT, isRadar, levelRank, tierRank} from './sensors.js';
 import {cflos, cloudFraction} from './weather-field.js';
 import {aimPoint} from './tracks.js';
@@ -38,7 +38,7 @@ export function passRows(world, game, pir, t, limit = 6) {
 }
 
 export function taskingHtml(world, game, pir, t, only) {
-  const period = periodOf(world, t), sector = world.sectors[pir.sector];
+  const sector = world.sectors[pir.sector];
   const aircraft = world.assets.filter(isAircraft).filter(a => !only || a.id === only).map(asset => {
     const at = aircraftAt(game.sim, asset.id, t), options = taskingOptions(world, game.sim, asset, pir, t);
     const here = at.pir === pir.id && ['transit', 'station', 'hold'].includes(at.phase);
@@ -60,7 +60,7 @@ export function taskingHtml(world, game, pir, t, only) {
           ${o.severe ? '<span class="late">Severe convection over the station on arrival</span>' : ''}
           <span class="tk-risk">Engagement risk <b>${pct(o.risk.ingress)}</b> on arrival, <b>${pct(o.risk.p)}</b> over a six-hour orbit${o.risk.p ? `; if hit, ${pct(o.risk.killShare)} shot down` : ''}</span>
           <small>${esc(o.risk.why)}${o.risk.warned ? '; the defences were forewarned by UAS reconnaissance of ' + esc(asset.home.name) : ''}${o.risk.alerts ? `; alert state raised by ${o.risk.alerts} earlier detection(s)` : ''}</small>
-          ${o.denied ? `<span class="late">OPFOR has closed the airspace over ${esc(sector.name)} until ${dtg(game.sim.periods[period].end)}: the aircraft will be turned away</span>` : ''}</div>
+          ${o.denied ? `<span class="late">OPFOR has closed the airspace over ${esc(sector.name)} until ${dtg(o.deniedUntil)}: the aircraft will be turned away</span>` : ''}</div>
           <button type="button" data-task="${esc(asset.id)}" data-profile="${esc(o.profile)}" ${o.blocked || same ? 'disabled' : ''}>${same ? 'Tasked' : o.blocked ? esc(o.blocked) : at.airborne ? 'Retask' : 'Launch'}</button></div>`;
       }).join('')}
       ${at.airborne && !at.damaged && at.phase !== 'rtb' ? `<button type="button" class="tk-rtb" data-rtb="${esc(asset.id)}">Return ${esc(asset.name)} to base</button>` : ''}</article>`;

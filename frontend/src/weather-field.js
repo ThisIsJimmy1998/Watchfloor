@@ -91,9 +91,14 @@ export function severe(wx, lat, lon, hours) {
   return density(wx, lat, lon, hours) >= (wx.severe ?? .86);
 }
 
-// One period's METOC table: cloud-free line of sight at nadir for each sector at three times.
-export function metocBrief(world, period) {
-  const hours = [0, 3, 5.5].map(h => period * 6 + h), wx = world.weather;
+// METOC's scheduled forecasts: one at each of the exercise's synoptic hours (meta.metoc_hours). `briefHour` is
+// the hour of the forecast in hand at time t, `nextBriefHour` the hour of the one to come (null after the last).
+export const briefHour = (world, t) => world.meta.metoc_hours.filter(h => h * 3600 <= t).at(-1) ?? world.meta.metoc_hours[0];
+export const nextBriefHour = (world, t) => world.meta.metoc_hours.find(h => h * 3600 > t) ?? null;
+// The forecast issued at `hour`: cloud-free line of sight at nadir for each sector then, three hours on and
+// five and a half hours on.
+export function metocBrief(world, hour) {
+  const hours = [0, 3, 5.5].map(h => hour + h), wx = world.weather;
   const rows = Object.values(world.sectors).sort((a, b) => (a.id < b.id ? -1 : 1)).map(s => ({sector: s.id, name: s.name,
     clear: hours.map(h => cflos(cloudFraction(wx, s.lat, s.lon, h), 90, wx.cloud_aspect)),
     severe: hours.some(h => severe(wx, s.lat, s.lon, h))}));

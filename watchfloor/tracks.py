@@ -4,7 +4,7 @@ analyst is given about them, and the arithmetic of the analyst's own estimate.
 A requirement whose subject is a group at sea gets a *track*: where it truly is at every second of the
 watch, as legs at a steady course and speed. The track is hidden with the rest of the ground truth. What
 the analyst is given instead is a *last report* from another source, some hours old and never exact, renewed
-once each reporting period. From the reports received and the fixes the analyst has made on the analyst's
+every four to seven hours. From the reports received and the fixes the analyst has made on the analyst's
 own exposures, the *estimate* is dead reckoning: where the subject should be now, and how far out that could
 be. Everything the analyst does to a moving requirement is addressed to the estimate; whether the subject is
 in the picture depends on where it truly is.
@@ -27,7 +27,6 @@ from pathlib import Path
 # and the analyst marks fixes.
 LIVE = True
 
-PERIOD = 21_600
 DURATION = 86_400
 LEAD = 25_200                 # a track begins seven hours before the watch: a first report describes an earlier time
 EARTH_KM = 6371.0088
@@ -36,7 +35,7 @@ BOX = {"lon": (104.5, 127.5), "lat": (4.5, 25.5)}        # the theatre: the box 
 
 # A locating report, as the analyst receives it.
 REPORT_AGE = (3600, 14_400)   # one to four hours old when it arrives
-REPORT_WHEN = (600, 2400)     # a period's report arrives ten to forty minutes into the period
+REPORT_EVERY = (14_400, 25_200)   # after the first, a new report comes four to seven hours after the last
 REPORT_KM = (2.0, 8.0)        # its position is two to eight kilometres out
 REPORT_DEG = 20.0             # its course within twenty degrees
 REPORT_KN = 3.0               # its speed within three knots
@@ -48,7 +47,7 @@ ACCURACY = {"km": 8.0, "deg": 20.0, "kn": 3.0}
 FIX_KM = 1.0                  # a fix marked on an exposure is good to a kilometre
 MIN_BASELINE = 1200           # two fixes give a course and speed only if their exposures are twenty minutes apart
 MAX_BASELINE = 10_800         # and no more than three hours: the two most recent such fixes are used
-CMG_STALE = 21_600            # and a course made good is used for one reporting period after its later fix
+CMG_STALE = 21_600            # and a course made good is used for six hours after its later fix
 CMG_ACCURACY = {"deg": 15.0, "kn": 2.0}
 # A fix is on the subject if it lies within this of the truth at the exposure's time (a formation is a few
 # kilometres across; a fix beyond this is a mark on empty sea).
@@ -250,12 +249,14 @@ def _clear(a: dict, b: dict, site: dict, area_km: float, keep_out: list[dict]) -
 # ------------------------------------------------------------------ the truth
 def report_times(seed, key: str, issued: int) -> list[tuple[int, int]]:
     """(received, time described) for each locating report on a requirement: one with the requirement, then
-    one in each later reporting period."""
-    out = []
-    for k, period in enumerate(range(issued // PERIOD, DURATION // PERIOD)):
-        received = issued if k == 0 else period * PERIOD + 60 * round(_between(REPORT_WHEN, _roll(seed, f"{key}:report:{period}:when")) / 60)
-        age = 60 * round(_between(REPORT_AGE, _roll(seed, f"{key}:report:{period}:age")) / 60)
+    another four to seven hours after each, by the seed, to the end of the watch. The source reports when it
+    has something, not by anyone's clock."""
+    out, received, k = [], issued, 0
+    while received < DURATION:
+        age = 60 * round(_between(REPORT_AGE, _roll(seed, f"{key}:report:{k}:age")) / 60)
         out.append((received, received - age))
+        k += 1
+        received += 60 * round(_between(REPORT_EVERY, _roll(seed, f"{key}:report:{k}:when")) / 60)
     return out
 
 
@@ -351,7 +352,7 @@ def make_reports(seed, key: str, pir_id: str, issued: int, truth: list[dict], fe
     right, within their error, only when that is what is there."""
     out = []
     for k, (received, t) in enumerate(report_times(seed, key, issued)):
-        tag = f"{key}:report:{issued // PERIOD + k}"
+        tag = f"{key}:report:{k}"
         at = destination(position(truth, t), 360 * _roll(seed, f"{tag}:bearing"), _between(REPORT_KM, _roll(seed, f"{tag}:range")))
         # what the source saw the feared activity make good while it held it: a zig-zag averages out, and a
         # group working an area is reported as nearly stationary, not as steaming off on its present leg

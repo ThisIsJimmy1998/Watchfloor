@@ -58,7 +58,7 @@ test('with the switch off the watch is played at the named sites and nothing mov
   assert.ok(sim.pirs.every(p => !p.aim) && !sim.fixes.length);
   assert.ok(!sim.events.some(e => e.kind === 'locating') && !sim.events.some(e => /Last reported/.test(e.detail)));
   const pir = sim.pirs.find(p => p.key === 'COMBATANTS');
-  assert.ok(pir.moving && pir.track.length > 5 && pir.reports.length === 4, 'the track and the reports ride in the exercise');
+  assert.ok(pir.moving && pir.track.length > 5 && pir.reports.length >= 4, 'the track and the reports ride in the exercise');
   assert.deepEqual(T.truthAt(world, pir, 30000), {lat: pir.lat, lon: pir.lon, course: 0, kn: 0});
   assert.deepEqual(stationFor(world, reaper, reaper.home, pir, 'close', 30000).centre, {lat: pir.lat, lon: pir.lon});
   assert.equal(estimateAt(sim, pir.id, 3600), null);
@@ -234,7 +234,7 @@ test('an order still cannot change what happened before it, with subjects under 
   assert.deepEqual(JSON.stringify(simulate(live, a.log).events), JSON.stringify(simulate(live, JSON.parse(JSON.stringify(a.log))).events), 'and the record replays');
 });
 
-test('the requirement comes with its last report, and J2 sends another each period while it is open', () => {
+test('the requirement comes with its last report, and J2 sends another every few hours while it is open', () => {
   const sim = start(live).sim, pir = sim.pirs.find(p => p.id === mover.id);
   const issued = sim.events.find(e => e.kind === 'pir_issued' && e.pir === pir.id);
   assert.match(issued.detail, /Last reported at 21\.\d\d°N 121\.\d\d°E at D0 \d{4}Z, course \d{3}°, \d+ kt, by a partner nation's coastal surveillance radar\. Good to about 8 km, 20° and 3 kt/);
@@ -380,7 +380,7 @@ test('the scripted analyst locates, fixes and reports the subjects under way, an
   assert.ok(cited.some(s => T.COMPASS.includes(s.finding.answers.at(-2).answer) && /kt$/.test(s.finding.answers.at(-1).answer)));
   assert.ok(a.result.score >= 70 && a.result.score <= 95, `scored ${a.result.score}`);
   // with the switch off it plays the watch it played before the tracks were added
-  assert.equal(playWatch(world).result.score, 82);
+  assert.equal(playWatch(world).result.score, 89);
   assert.deepEqual(playWatch(world).hunt, []);
 });
 

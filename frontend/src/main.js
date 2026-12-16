@@ -12,7 +12,7 @@ import {aircraftIcon} from './tracking-art.js';
 import {createSound} from './sound.js';
 import {createWorld} from './world.js';
 import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playbackStatus, returnToLatest, RATES, DEFAULT_RATE, nearestRate, DURATION, clamp} from './timeline.js';
-import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, periodOf, taskingOptions, fuelLimit, siteState, fixesOn} from './game.js';
+import {openGame, aircraftAt, pirAt, pirsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, effectsAt, span, taskingOptions, fuelLimit, siteState, fixesOn} from './game.js';
 import {dtgOf, reportText, STOPPED_KN} from './tracks.js';
 import {isAircraft, isSatellite, collectors, findCollector, accessList, passesFor, TIER_TEXT, tierOf, isRadar, modesOf} from './sensors.js';
 import {canGaze} from './sensor-aim.js';
@@ -27,7 +27,7 @@ import {mountSaves} from './saves-ui.js';
 import {createPictures} from './pictures.js';
 import {STEPS, workflow} from './workflow.js';
 import {dtg, pct} from './geo.js';
-import {metocBrief} from './weather-field.js';
+import {metocBrief, briefHour, nextBriefHour} from './weather-field.js';
 import './style.css';
 import './immersive.css';
 import './sentry.css';
@@ -145,7 +145,7 @@ function build() {
   const space = S.space = el('div', 'wf-space'); shell.append(space);
   S.stage = el('div', 'wf-stage'); space.append(S.stage);
   S.status = el('div', 'wf-render-status', 'Loading Earth imagery…'); space.append(S.status);
-  S.overview = el('section', 'wf-overview', '<div class="wf-eyebrow"><span class="wf-live-dot"></span> <span data-period></span></div><h1>South China Sea</h1><p data-metoc></p>'); space.append(S.overview);
+  S.overview = el('section', 'wf-overview', '<div class="wf-eyebrow"><span class="wf-live-dot"></span> <span data-watch></span></div><h1>South China Sea</h1><p data-metoc></p>'); space.append(S.overview);
   S.alertBox = el('aside', 'wf-alert'); S.alertBox.hidden = true; S.alertBox.setAttribute('role', 'status'); space.append(S.alertBox);
 
   const dock = el('div', 'wf-dock'); space.append(dock);
@@ -196,7 +196,7 @@ function build() {
   const rates = el('div', 'wf-rates'); transport.append(rates); S.rateButtons = [];
   for (const rate of RATES) { const b = button(`${rate} times speed`, `${rate}×`, () => { S.clock.setRate(rate * (S.clock.rate < 0 ? -1 : 1)); updateUI(true); checkpoint(); }); rates.append(b); S.rateButtons.push([rate, b]); }
   const wrap = el('div', 'wf-scrub-wrap'); timeline.append(wrap);
-  S.periodBands = el('div', 'wf-period-bands'); wrap.append(S.periodBands);
+  S.dueMarks = el('div', 'wf-due-marks'); wrap.append(S.dueMarks);
   S.eventTicks = el('div', 'wf-event-ticks'); wrap.append(S.eventTicks);
   S.scrub = el('input', 'wf-scrub'); Object.assign(S.scrub, {type: 'range', min: 0, max: world().duration || DURATION, step: 1, value: 0}); S.scrub.setAttribute('aria-label', 'Scrub exercise time'); wrap.append(S.scrub);
   S.scrub.addEventListener('change', checkpoint);
@@ -215,7 +215,7 @@ function mapOptions() {
   const t = S.clock.t, key = [Math.floor(t / 60), S.game.revision, S.options.threats, S.options.counterspace, S.game.log.reports.length].join();
   if (key !== S.sitesKey) {
     S.sitesKey = key;
-    const w = world(), fx = sim().periods[periodOf(w, t)], sites = [];
+    const w = world(), fx = effectsAt(sim(), t), sites = [];
     for (const pir of pirsAt(sim(), t)) {
       const st = requirementState(w, S.game, pir.id, t);
       if (t >= pir.deadline && st.status !== 'open') continue;
@@ -226,9 +226,9 @@ function mapOptions() {
     }
     if (S.options.threats) {
       for (const s of w.threats) sites.push({id: s.id, kind: 'sam', lat: s.lat, lon: s.lon, ringKm: s.range_km, label: s.short || s.name, sub: `${s.range_km} km`});
-      if (t >= fx.start + 120) for (const s of fx.systems) sites.push({id: s.id, kind: s.kind === 'fighters' ? 'patrol' : 'sam', lat: s.lat, lon: s.lon, ringKm: s.range_km, dashed: true,
+      for (const s of fx.systems) sites.push({id: s.id, kind: s.kind === 'fighters' ? 'patrol' : 'sam', lat: s.lat, lon: s.lon, ringKm: s.range_km, dashed: true,
         label: s.name, sub: 'until ' + dtg(s.until).slice(3), alert: true});
-      if (t >= fx.start + 300) for (const id of fx.denied) { const s = w.sectors[id]; sites.push({id: 'closed-' + id, kind: 'patrol', lat: s.lat + .35, lon: s.lon, label: 'AIRSPACE CLOSED', sub: 'until ' + dtg(fx.end).slice(3), alert: true}); }
+      for (const [id, closure] of fx.denied) { const s = w.sectors[id]; sites.push({id: 'closed-' + id, kind: 'patrol', lat: s.lat + .35, lon: s.lon, label: 'AIRSPACE CLOSED', sub: 'until ' + dtg(closure.until).slice(3), alert: true}); }
     }
     if (S.options.counterspace) for (const s of w.asat) sites.push({id: s.id, kind: s.kind === 'asat_laser' ? 'laser' : 'jammer', lat: s.lat, lon: s.lon, ringKm: s.ring_km, faint: true, dashed: true,
       label: s.short, sub: s.name.split(',')[1]?.split('(')[0].trim() || ''});
@@ -267,19 +267,18 @@ function collectorsOn(pir, t) {
 // ---------------------------------------------------------------- holds: the moments that stop the clock
 function cueList() {
   if (S.cues && S.cuesShots === S.game.log.shots.length) return S.cues;
-  const w = world(), P = w.meta.period_seconds, list = [];
+  const w = world(), list = [];
   for (const e of sim().events) {
-    if (['on_station', 'aircraft_lost', 'aircraft_damaged', 'turned_away', 'fuel', 'sat_interrupted', 'comms_down', 'airspace_closed', 'threat', 'counter_recon', 'white_event', 'tip', 'locating'].includes(e.kind) && e.t > 0)
+    if (['on_station', 'aircraft_lost', 'aircraft_damaged', 'turned_away', 'fuel', 'sat_interrupted', 'comms_down', 'airspace_closed', 'threat', 'counter_recon', 'white_event', 'tip', 'locating', 'metoc', 'inject'].includes(e.kind) && e.t > 0)
       list.push({t: e.t, kind: 'event', event: e});
     if (e.kind === 'pir_issued' && e.t > 0) list.push({t: e.t, kind: 'pir', pir: e.pir, event: e});
   }
-  for (let p = 1; p < w.meta.periods; p++) list.push({t: p * P, kind: 'period', period: p});
   for (const pir of sim().pirs) {
     for (const pass of accessList(w, pir, pir.issued, w.duration)) list.push({t: pass.start, kind: 'pass', pass, pir: pir.id});
     for (const c of [{t: pir.baseDeadline}, ...pir.changes.map(x => ({t: x.deadline}))]) if (c.t - 3600 > pir.issued) list.push({t: c.t - 3600, kind: 'ltiov', pir: pir.id});
   }
   for (const s of S.game.log.shots) if (!s.bumped && s.availableAt > s.t) list.push({t: s.availableAt, kind: 'delivery', shot: s.id, pir: s.pir});
-  const rank = {pir: 0, event: 1, ltiov: 2, pass: 3, delivery: 4, period: 5};
+  const rank = {pir: 0, event: 1, ltiov: 2, pass: 3, delivery: 4};
   for (const c of list) c.key = [c.kind, c.t, c.pir || '', c.pass?.sat || '', c.event ? c.event.kind + (c.event.asset || '') + c.event.title : '', c.shot || ''].join(':');
   S.cues = list.sort((a, b) => a.t - b.t || rank[a.kind] - rank[b.kind]); S.cuesShots = S.game.log.shots.length;
   return S.cues;
@@ -295,7 +294,7 @@ function holds(cue) {
     return requirementState(w, S.game, pir.id, t).status === 'open';
   }
   if (cue.kind === 'ltiov') { const pir = pirAt(sim(), cue.pir, t); return Math.abs(pir.deadline - 3600 - t) < 1 && requirementState(w, S.game, pir.id, t).status === 'open'; }
-  return S.hold.events || cue.kind === 'pir' || cue.kind === 'period';
+  return S.hold.events || cue.kind === 'pir';
 }
 function describe(cue) {
   const w = world(), t = cue.t;
@@ -305,12 +304,11 @@ function describe(cue) {
       until: cue.pass.end, actions: [['Operate the sensor', () => openCamera(sat.id, pir.id)]]};
   }
   if (cue.kind === 'pir') return {tone: 'amber', title: cue.event.title, detail: cue.event.detail, actions: [['Open the requirement', () => openRequirement(cue.pir)]]};
-  if (cue.kind === 'period') { const brief = metocBrief(w, cue.period); return {tone: 'white', title: `Reporting period ${cue.period + 1} of ${w.meta.periods}`, detail: `${brief.pattern}. New J2 and White Cell reporting is in the log.`, actions: [['Read the log', () => setTab('log')]]}; }
   if (cue.kind === 'ltiov') { const pir = pirAt(sim(), cue.pir, t); return {tone: 'amber', title: `${pir.id}: one hour to the LTIOV`, detail: `No report is filed on ${pir.id}. ${pir.question}`, actions: [['Report', () => openReport(pir.id)], ['Open the requirement', () => openRequirement(pir.id)]]}; }
   if (cue.kind === 'delivery') return {tone: 'blue', title: `${cue.shot} delivered`, detail: `The commercial order on ${cue.pir} has arrived in the imagery library.`, actions: [['Exploit the image', () => openExploit(cue.shot)]]};
   const e = cue.event, actions = [];
   if (e.kind === 'on_station') actions.push(['Operate the sensor', () => openCamera(e.asset, e.pir)]);
-  else if (e.kind === 'threat' || e.kind === 'airspace_closed' || e.kind === 'comms_down' || e.kind === 'sat_interrupted') actions.push(['Threat picture', () => setTab('threat')]);
+  else if (e.kind === 'threat' || e.kind === 'airspace_closed' || e.kind === 'comms_down' || e.kind === 'sat_interrupted' || e.kind === 'metoc') actions.push([e.kind === 'metoc' ? 'Read the forecast' : 'Threat picture', () => setTab('threat')]);
   else if (e.pir) actions.push(['Open the requirement', () => openRequirement(e.pir)]);
   return {tone: e.severity === 'critical' ? 'red' : e.side === 'blue' ? 'blue' : e.severity === 'major' ? 'amber' : 'white', title: e.title, detail: e.detail, actions};
 }
@@ -340,11 +338,11 @@ function paintAlert() {
 function dismissAlert() { S.alert = null; paintAlert(); }
 // Who is on the net when the clock is held. The three briefers each own a kind of traffic for the whole watch:
 // the J2 the requirements and what is known of OPFOR, the collection manager the cell's own collectors, and the
-// METOC and White Cell officer the periods and the White Cell's events. The exercise names them; a briefing
+// METOC and White Cell officer the scheduled forecasts and the White Cell's events. The exercise names them; a briefing
 // without one of them leaves that traffic unsigned.
 function senderOf(cue) {
   const kind = cue.event?.kind, crew = world().briefing?.speakers || [];
-  const role = cue.kind === 'period' || kind === 'white_event' ? /white cell|metoc/i
+  const role = kind === 'metoc' || kind === 'white_event' ? /white cell|metoc/i
     : cue.kind === 'pass' || cue.kind === 'delivery' || cue.event?.side === 'blue' ? /collection/i : /\bJ2\b/;
   const who = crew.find(c => role.test(c.role));
   return who ? `${who.name} · ${who.role.split(' · ')[0]}` : null;
@@ -486,20 +484,20 @@ function updatePanel(force = false) {
       <p class="wf-panel-intro">Every exposure you take is kept here. Open one to exploit it: magnify, measure, and record what it shows. A report can cite only exploited imagery.</p>
       <div class="wf-shots">${shots.map(s => shotRow(s, t)).join('') || '<p class="wf-empty">No imagery yet. Operate a sensor while a collector has a target in reach.</p>'}</div>`;
   } else if (S.tab === 'threat') {
-    const p = periodOf(w, t), fx = sim().periods[p], brief = metocBrief(w, p);
+    const fx = effectsAt(sim(), t), issued = briefHour(w, t), next = nextBriefHour(w, t), brief = metocBrief(w, issued);
     const reaper = w.assets.find(a => isAircraft(a) && a.profiles.close && !a.profiles.standoff), hale = w.assets.find(a => isAircraft(a) && a.profiles.standoff);
     // the low-observable aircraft take the same orbit as a Reaper at a fraction of its risk: show the difference
     const stealth = w.assets.filter(a => isAircraft(a) && a.profiles.close && a.susceptibility < .5);
     const risk = openNow(t).map(pir => { const row = (asset, name) => { const o = asset && taskingOptions(w, sim(), asset, pir, t).find(x => x.profile === name); return o ? pct(o.risk.p) : '—'; };
       return `<tr><td><b>${esc(pir.id)}</b><small>${esc(pir.sector_name)}</small></td><td>${row(reaper, 'close')}</td><td>${row(hale, 'standoff')}</td>${stealth.map(a => `<td>${row(a, 'close')}</td>`).join('')}</tr>`; }).join('');
-    const known = t >= fx.start + 120 ? fx.systems : [], closures = t >= fx.start + 300 ? [...fx.denied] : [];
+    const known = fx.systems, closures = [...fx.denied];
     const down = w.satellites.filter(isSatellite).map(s => [s, satelliteStatus(w, sim(), s, t)]).filter(([, st]) => st.down);
-    html = `<div class="wf-section-head"><div><small>PERIOD ${p + 1} OF ${w.meta.periods} · ${dtg(fx.start)}–${dtg(fx.end).slice(3)}</small><h2>Threat and conditions</h2></div></div>
+    html = `<div class="wf-section-head"><div><small>AS OF ${dtg(t)} · FORECAST OF ${dtg(issued * 3600).slice(3)}${next == null ? '' : ' · NEXT AT ' + dtg(next * 3600).slice(3)}</small><h2>Threat and conditions</h2></div></div>
       <h3 class="wf-group-label">METOC · cloud-free line of sight at nadir</h3><p class="wf-panel-intro">${esc(brief.pattern)}. Winds aloft ${esc(brief.wind)}.</p>
       <table class="wf-metoc"><thead><tr><th>Sector</th>${brief.hours.map(h => `<th>${dtg(h * 3600).slice(3)}</th>`).join('')}</tr></thead><tbody>${brief.rows.map(r => `<tr><td>${esc(r.name)}${r.severe ? ' <i class="late">severe convection</i>' : ''}</td>${r.clear.map(c => `<td class="${c > .6 ? 'green' : c > .3 ? 'yellow' : 'red'}">${pct(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>
-      <h3 class="wf-group-label">Engagement risk this period, six-hour orbit</h3><table class="wf-metoc"><thead><tr><th>Requirement</th><th>${esc(reaper ? shortType(reaper) : '')} close</th><th>${esc(hale ? shortType(hale) : '')} stand-off</th>${stealth.map(a => `<th>${esc(a.name.replace(/ \d+$/, ''))} close</th>`).join('')}</tr></thead><tbody>${risk || `<tr><td colspan="${3 + stealth.length}">No open requirement.</td></tr>`}</tbody></table>
+      <h3 class="wf-group-label">Engagement risk now, six-hour orbit</h3><table class="wf-metoc"><thead><tr><th>Requirement</th><th>${esc(reaper ? shortType(reaper) : '')} close</th><th>${esc(hale ? shortType(hale) : '')} stand-off</th>${stealth.map(a => `<th>${esc(a.name.replace(/ \d+$/, ''))} close</th>`).join('')}</tr></thead><tbody>${risk || `<tr><td colspan="${3 + stealth.length}">No open requirement.</td></tr>`}</tbody></table>
       <h3 class="wf-group-label">OPFOR air defences</h3>${[...w.threats, ...known].map(s => `<article class="wf-ledger-entry red"><h3>${esc(s.name)}</h3><p>${esc(w.sectors[s.sector]?.name || '')} · reach ${s.range_km} km${s.event ? ' · until ' + dtg(s.until) : ''}</p>${!s.event && sceneFor(s) ? `<p class="wf-site-now">${esc(siteState(w, sim(), s, t).text)}</p><button data-site="${esc(s.id)}">View the site</button>` : ''}</article>`).join('')}
-      ${closures.map(id => `<article class="wf-ledger-entry red"><h3>Airspace closed · ${esc(w.sectors[id].name)}</h3><p>ISR aircraft are turned away until ${dtg(fx.end)}. Satellites are unaffected.</p></article>`).join('')}
+      ${closures.map(([id, closure]) => `<article class="wf-ledger-entry red"><h3>Airspace closed · ${esc(w.sectors[id].name)}</h3><p>ISR aircraft are turned away until ${dtg(closure.until)}. Satellites are unaffected.</p></article>`).join('')}
       <h3 class="wf-group-label">Counter-space</h3>${down.map(([s, st]) => `<article class="wf-ledger-entry red"><h3>${esc(s.name)} unavailable</h3><p>${esc(st.why)} · until ${dtg(st.until)}</p></article>`).join('')}
       ${w.asat.map(s => `<article class="wf-ledger-entry"><h3>${esc(s.name)}</h3><p>${s.kind === 'asat_laser' ? 'Dazzles optical satellites imaging nearby targets' : 'Jams radar satellites imaging nearby targets'} · base chance ${pct(s.risk)} a pass</p>${(st => `<p class="wf-site-now${st.alert ? ' alert' : ''}">${esc(st.text)}</p>`)(siteState(w, sim(), s, t))}${sceneFor(s) ? `<button data-site="${esc(s.id)}">View the site</button>` : ''}</article>`).join('')}
       <h3 class="wf-group-label">Reporting channels</h3>${channelsAt(w, sim(), t).map(c => `<article class="wf-ledger-entry ${c.up ? '' : 'red'}"><h3>${esc(c.name)} · ${c.up ? 'UP' : 'DOWN until ' + dtg(c.until)}</h3><p>${esc(c.up ? c.desc : c.cause)}${c.delay ? ' Arrives ' + c.delay / 3600 + ' h after it leaves.' : ''}</p></article>`).join('')}`;
@@ -770,10 +768,10 @@ function showSources() {
   const w = world(), m = openModal('About this exercise', 'DATA & SIMULATION'), body = el('div', 'wf-source-body'); m.append(body);
   body.innerHTML = `<p class="wf-panel-intro">Build ${__WATCHFLOOR_BUILD__} · seed ${w.seed} · ${esc(w.meta.load)} load · weather pattern: ${esc(w.meta.weather_pattern)}</p>
     <p>${esc(w.meta.source)}</p>
-    <h3>What is simulated</h3><p>The clock runs one 24-hour day in four six-hour reporting periods. Satellite paths replay public orbital elements with SGP4; a satellite can image a target only while it is above its minimum elevation, and its ground sample distance worsens off nadir.
+    <h3>What is simulated</h3><p>The clock runs one continuous 24-hour day. Requirements, White Cell events and locating reports arrive at times of their own, each requirement is due by its own latest time of value, and METOC issues a forecast at 0000Z, 0600Z, 1200Z and 1800Z. Satellite paths replay public orbital elements with SGP4; a satellite can image a target only while it is above its minimum elevation, and its ground sample distance worsens off nadir.
       Aircraft fly great-circle routes at their cruise speeds and hold where you send them. Weather is one seeded cloud field: the map, the METOC table and every image look through the same clouds.
       Each image is rendered from a hidden scene of what is really at the target, at the sensor's resolution, look angle, sun and cloud, with any laser dazzle, radar jamming or camouflage OPFOR has applied. All imagery is computer-generated.</p>
-    <h3>The Red Cell and the White Cell</h3><p>A rule-based OPFOR commander acts at the start of each period on what it could observe: public orbits, the aircraft its radars detected, the channels your reports moved on. The White Cell injects friction and support from a seeded draw. Neither sees your reports' content. Their decisions are revealed in the outbrief.</p>
+    <h3>The Red Cell and the White Cell</h3><p>A rule-based OPFOR commander looks at the picture every half hour or so and acts on what it could observe by then: public orbits, the aircraft its radars detected, the channels your reports moved on. Each of its measures takes time to come into force and lasts some hours. The White Cell injects friction and support through the day from a seeded draw. Neither sees your reports' content. Their decisions are revealed in the outbrief.</p>
     <h3>Scoring</h3><p>Reports are scored against ICD 203 and ICD 206 tradecraft and against collection-management doctrine: a report is judged against what the imagery it cites can support, not against ground truth you could not have seen.</p>
     <h3>Assumptions</h3><ul>${(w.meta.assumptions || []).map(a => `<li>${esc(a)}</li>`).join('')}</ul>
     <h3>Orbital data</h3><p>${esc(w.epoch?.slice(0, 10))} UTC · ${w.satellites.length} satellites · ${esc(w.meta.orbit_source || 'Skyfield / SGP4')}</p>
@@ -849,18 +847,42 @@ function checkpoint() {
   S.saved = state;
   S.api.setValue({type: 'checkpoint', t: S.clock.t, high_water: S.highWater, rate: S.clock.rate, playing: false, nonce: playerId()});
 }
+// What lies ahead, in a line under the clock: the next requirement due with no report on it, METOC's next
+// scheduled forecast, and the time left to the Commander's decision (which the line over the map also gives, with the time elapsed).
+function aheadText(w, t, duration) {
+  const open = pirsAt(sim(), t).filter(p => p.deadline > t && requirementState(w, S.game, p.id, t).status === 'open').sort((a, b) => a.deadline - b.deadline)[0];
+  const next = nextBriefHour(w, t);
+  return [open ? `Next due ${open.id} ${dtg(open.deadline).slice(3)}, in ${span(open.deadline - t)}` : 'Nothing due',
+    next == null ? null : `METOC ${dtg(next * 3600).slice(3)}`, `${span(Math.max(0, duration - t))} left`].filter(Boolean).join(' · ');
+}
+// The marks above the time bar: each issued requirement's latest time of value, and METOC's scheduled forecasts.
+// A requirement not yet issued has no mark. A label reads to the right of its mark; where the next mark is too
+// near for that, it reads to the left, and a third in the same place is set a line higher.
+function dueMarks(w, t, duration) {
+  const marks = [...w.meta.metoc_hours.filter(h => h > 0).map(h => ({t: h * 3600, label: 'WX', title: `METOC forecast at ${dtg(h * 3600).slice(3)}`})),
+    ...pirsAt(sim(), t).filter(p => p.deadline <= duration).map(p => ({t: p.deadline, due: true, label: p.id, title: `${p.id} is due by ${dtg(p.deadline)}`}))].sort((a, b) => a.t - b.t);
+  for (const [i, m] of marks.entries()) {
+    if (m.t > duration * .95) m.left = true;
+    const before = marks[i - 1];
+    if (!before || m.t - before.t >= duration * .035) continue;
+    if (before.kept || before.left) m.raised = true; else before.left = true;
+    m.kept = true;
+  }
+  return marks.map(m => { const style = [m.raised ? 'top:-14px' : '', m.left ? 'left:auto;right:4px' : ''].filter(Boolean).join(';');
+    return `<i${m.due ? ' class="due"' : ''} title="${esc(m.title)}" style="left:${clamp(100 * m.t / duration, 0, 100)}%"><b${style ? ` style="${style}"` : ''}>${esc(m.label)}</b></i>`; }).join('');
+}
 function updateUI(force = false) {
   S.refreshModal?.();
   S.exploit?.updateTime?.();
   if (!S.clockEl) return;
-  const t = S.clock.t, w = world(), duration = w.duration || DURATION, P = w.meta.period_seconds, period = periodOf(w, t);
+  const t = S.clock.t, w = world(), duration = w.duration || DURATION;
   S.clockEl.textContent = clockText(t);
   const date = new Date(Date.parse(w.epoch) + t * 1000);
   S.dateEl.textContent = (Number.isFinite(+date) ? date.toISOString().slice(0, 10) + ' · ' : '') + dtg(t);
   const status = playbackStatus(S.clock, S.highWater, duration), label = S.clock.playing ? 'Pause' : 'Play';
   S.playButton.innerHTML = icon(S.clock.playing ? 'pause' : 'play', 23); S.playButton.title = label; S.playButton.setAttribute('aria-label', label);
   S.modeEl.textContent = status;
-  S.modeEl.nextElementSibling.textContent = `Reporting period ${period + 1} of ${w.meta.periods} · next at ${dtg(Math.min(duration, (period + 1) * P)).slice(3)}`;
+  S.modeEl.nextElementSibling.textContent = aheadText(w, t, duration);
   S.latestButton.hidden = !replaying();
   S.rateButtons.forEach(([r, b]) => { const on = Math.abs(S.clock.rate) === r; b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); });
   S.scrub.value = Math.floor(t);
@@ -868,13 +890,13 @@ function updateUI(force = false) {
   S.scrub.style.setProperty('--progress', `${100 * t / duration}%`);
   S.scrub.style.setProperty('--latest', `${100 * S.highWater / duration}%`);
   paintSteps();
-  S.overview.querySelector('[data-period]').textContent = `PERIOD ${period + 1} OF ${w.meta.periods} · ${w.meta.weather_pattern.toUpperCase()}`;
+  S.overview.querySelector('[data-watch]').textContent = `${span(t).toUpperCase()} ELAPSED · ${span(Math.max(0, duration - t)).toUpperCase()} TO THE DECISION · ${w.meta.weather_pattern.toUpperCase()}`;
   const events = sim().events.filter(e => e.t <= t);
   S.feed.innerHTML = events.slice(-2).reverse().map(e => `<div class="wf-feed-item"><span class="wf-event-dot ${esc(e.side || 'white')}"></span><time>${dtg(e.t).slice(3)}</time><span>${esc(e.title)}</span></div>`).join('');
   if (force || S.lastEventCount !== events.length) {
     S.lastEventCount = events.length;
     S.eventTicks.innerHTML = events.filter(e => e.kind !== 'metoc').map(e => `<i title="${esc(e.title)}" class="${esc(e.side || 'white')}" style="left:${clamp(100 * e.t / duration, 0, 100)}%"></i>`).join('');
-    S.periodBands.innerHTML = Array.from({length: w.meta.periods}, (_, i) => `<i style="left:${100 * i * P / duration}%;width:${100 * P / duration}%"><b>P${i + 1}</b></i>`).join('');
+    S.dueMarks.innerHTML = dueMarks(w, t, duration);
   }
   paintAlert(); showSelected(); updatePanel(force);
 }

@@ -158,6 +158,16 @@ try {
   await page.keyboard.press('Escape');
   for (const rate of [1, 10, 50, 1000, 100]) { await button(rate + ' times speed').click(); expect((await state()).rate).toBe(rate); }
 
+  // 2c. One continuous clock: the line under it says what is due next, METOC's next forecast and the time left;
+  // the marks above the time bar are the issued requirements' LTIOVs and the forecasts; and nothing names a period.
+  await expect(page.locator('[data-mode] + *')).toHaveText(/^Next due PIR-\d \d{4}Z, in \d+ h( \d+ min)? · METOC 0600Z · \d+ h( \d+ min)? left$/);
+  expect((await page.locator('.wf-due-marks b').allTextContents()).sort()).toEqual([...world.meta.metoc_hours.filter(h => h).map(() => 'WX'), ...world.pirs.filter(p => p.issued === 0 && p.deadline <= world.duration).map(p => p.id)].sort());
+  await expect(page.locator('.wf-shell')).not.toContainText(/reporting period|period \d of \d/i);
+  await page.evaluate(() => window.CA.test.tab('threat'));
+  await expect(page.locator('.wf-section-head small').first()).toHaveText(/^AS OF D1 \d{4}Z · FORECAST OF 0000Z · NEXT AT 0600Z$/);
+  await expect(page.locator('.wf-shell')).not.toContainText(/(reporting|this|next|each|the) period|period \d/i);
+  await page.evaluate(() => window.CA.test.tab('requirements'));
+
   // 3. Satellites are never tasked: the clock holds when one reaches a target.
   await button('Run the clock to the next event that needs you').click();
   await poll(async () => (await state()).t).toBeGreaterThan(0);
@@ -189,8 +199,9 @@ try {
   // Sit at the sensor before the access opens: it is on its way to the target across the one world, and the
   // shutter has nothing to take until the access is open.
   const aim = () => page.evaluate(() => { const s = window.CA.test.sensor()?.sight(); return s && {phase: s.aim.phase, cue: s.aim.cue?.id || null, chosen: s.chosen?.pir.id || null, field: s.field, steer: s.steer, at: s.at}; });
+  // (The clock may have held on this very pass: the sensor is operated at the latest time, not in replay.)
   await page.evaluate(({t, sat}) => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); window.CA.test.openCamera(sat); },
-    {t: ride.pass.start - 40, sat: ride.sat.id});
+    {t: Math.max((await state()).high ?? (await state()).t, ride.pass.start - 40), sat: ride.sat.id});
   const sensor = page.getByRole('dialog', {name: 'Sensor console'});
   await expect(sensor).toBeVisible();
   await expect(sensor.getByRole('button', {name: /Wide view/})).toHaveCount(0);
@@ -611,15 +622,15 @@ try {
   await page.getByRole('dialog', {name: 'Image exploitation'}).press('Escape');
   await expect(page.getByRole('dialog', {name: 'Image exploitation'})).toBeHidden();
 
-  // The site scenes show the watch. In the first period nothing the analyst did has reached OPFOR
+  // The site scenes show the watch. In the first six hours nothing the analyst did has reached OPFOR
   // yet, so the rules can say what a laser is doing: find one firing, or failing that tracking.
   const untouched = simulate(world, {});
   let live = null;
-  for (let t = 300; t < world.meta.period_seconds && !live?.state.firing; t += 60) for (const site of world.asat.filter(s => s.kind === 'asat_laser')) {
+  for (let t = 300; t < 6 * 3600 && !live?.state.firing; t += 60) for (const site of world.asat.filter(s => s.kind === 'asat_laser')) {
     const s = siteState(world, untouched, site, t);
     if (s.firing || !live && s.tracking) live = {site, t, state: s};
   }
-  expect(live, 'a laser with a satellite overhead in the first period').toBeTruthy();
+  expect(live, 'a laser with a satellite overhead in the first six hours').toBeTruthy();
   await page.keyboard.press('Escape');
   await page.evaluate(({t, id}) => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); window.CA.test.showSites(id); }, {t: live.t, id: live.site.id});
   const scene = page.getByRole('dialog', {name: 'OPFOR sites'});
@@ -632,7 +643,7 @@ try {
   await expect(page.locator('.wf-site-now')).toHaveCount(world.threats.filter(s => /HQ-9B battery/.test(s.name)).length + world.asat.length);
 
   // 5b. At the fastest speed the clock still stops on the next moment that needs the analyst (a satellite reaching
-  // a target, a locating report, an LTIOV, a new period), and the notice is typed in as its sender's transmission.
+  // a target, a locating report, an LTIOV, a White Cell event, a METOC forecast), and the notice is typed in as its sender's transmission.
   await page.keyboard.press('Escape');
   await page.evaluate(t => { window.CA.test.seek(t); window.CA.test.hold({passes: 'all', events: true}); }, kept.high);
   await button('1000 times speed').click();
@@ -656,7 +667,8 @@ try {
   await expect(outbrief.locator('.ob-total')).toContainText('/ 100');
   await expect(outbrief.locator('.ob-req')).toHaveCount(world.pirs.length);
   await expect(outbrief).toContainText(world.pirs[0].truth);
-  await expect(outbrief.locator('.ob-red article')).toHaveCount(world.meta.periods);
+  await expect(outbrief.locator('.ob-red article')).toHaveCount(3);                    // one for each stage the commander passed through
+  await expect(outbrief.locator('.ob-red')).not.toContainText(/period/i);
   // the true track of the subject under way, beside the fix that was held
   await expect(outbrief.locator('.ob-track').first()).toContainText('1 on the subject');
 

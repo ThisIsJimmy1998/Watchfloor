@@ -13,17 +13,17 @@ from it; the server never adjudicates.
 | `id`, `seed`, `epoch`, `duration`, `label` | Identity of the exercise. `duration` is 86,400 s. `epoch` is the UTC start of the exercise day: with no `epoch` argument, one of the `DAY_SPREAD` (7) days after the newest cached element epoch, drawn by the seed, and never a day on which an element set would go stale before the watch ends |
 | `sectors` | Fiery Cross Reef, Scarborough Shoal, Yulin, Bashi Channel: position, defended ring, willingness to fire |
 | `bases` | Airfields the aircraft fly from |
-| `pirs` | Requirements: `id`, `key`, `question`, `priority`, `sector`, target `lat`/`lon`/`extent_m`, `issued` and `deadline` in seconds, `min_res`, `level`, and the hidden `variant`, `reading`, `truth`, `finding`. A requirement whose subject is under way (`moving`) also has `motion` (`top_kn`, and the `accuracy` a locating report is good to: `km`, `deg`, `kn`), `reports` (each `id`, `received`, `t`, `lat`, `lon`, `course`, `kn`, `source`; `t` is the time described and may be before the watch) and the hidden `track`: waypoints `t`, `lat`, `lon` from seven hours before the watch to its end, joined by great circles at steady speed, and `axis`, the base course its formation is laid along (null for a group that drifts). A fixed site has `moving: false`, `motion: null`, `reports: []`, `track: null`, `axis: null`. `lat` and `lon` are always the named site. Every requirement has `sorties`: the flying programme of its apron, empty unless real aircraft stand on it. A sortie is `n`, `slots` (the stands it empties), `taxi`, `off`, `on`, `in` (seconds: leaving the stands, starting the take-off run, touching down, back on the stands), and its patrol: `bearing` and `range_km` of the racetrack's centre from the reef, `leg_km`, `alt_m`, `kn` |
+| `pirs` | Requirements: `id`, `key`, `question`, `priority`, `sector`, target `lat`/`lon`/`extent_m`, `issued` and `deadline` in seconds (the starters at 0, the rest at seeded minutes; the deadline is the LTIOV, which follows from `asks`, one of `movement`, `build-up`, `works`, and from the priority), `min_res`, `level`, and the hidden `variant`, `reading`, `truth`, `finding`. A requirement whose subject is under way (`moving`) also has `motion` (`top_kn`, and the `accuracy` a locating report is good to: `km`, `deg`, `kn`), `reports` (each `id`, `received`, `t`, `lat`, `lon`, `course`, `kn`, `source`; `t` is the time described and may be before the watch) and the hidden `track`: waypoints `t`, `lat`, `lon` from seven hours before the watch to its end, joined by great circles at steady speed, and `axis`, the base course its formation is laid along (null for a group that drifts). A fixed site has `moving: false`, `motion: null`, `reports: []`, `track: null`, `axis: null`. `lat` and `lon` are always the named site. Every requirement has `sorties`: the flying programme of its apron, empty unless real aircraft stand on it. A sortie is `n`, `slots` (the stands it empties), `taxi`, `off`, `on`, `in` (seconds: leaving the stands, starting the take-off run, touching down, back on the stands), and its patrol: `bearing` and `range_km` of the racetrack's centre from the reef, `leg_km`, `alt_m`, `kn` |
 | `traffic` | Neutral shipping: each vessel `id`, `kind` (`bulk`, `tanker`, `roro`, `heavylift`, `survey`, `fishing`), `kn`, a `route` of waypoints `t`, `lat`, `lon` (it is in the world between the first and the last), and where the model needs them `L` (length), `tint`, `size`. Nothing in it relates a vessel to a requirement |
 | `assets` | Seven aircraft, the trainer's five first: `sensors` (the sensing modes the aircraft carries, in the order the console steps through them: each `mode` of `EO`, `IR`, `SAR` or `ISAR`, `gsd`, `label`, `source`; a camera has `ref_km` and `max_km`, a radar `range_km`, `search` (its row of the search table) and where they apply `land_gsd` and `max_el`), `profiles` (the orbit, the `mode` it opens on and `night_mode`, with that sensor's ground sample distance and reach copied in), `speed_kmh`, `cruise_alt_km`, `home`, `holding`, turnaround, susceptibility, `endurance_hours` (a number for an aircraft that must leave for fuel, otherwise null), and a starting `route`. A `close` profile has `orbit_km` (the radius flown round the target), `gsd` at `ref_km` of slant range (the range on that orbit) and `max_km`, the turret's farthest useful range; a `standoff` profile has `range_km` |
 | `satellites` | Eight satellites: `sensor`, nadir `gsd`, `sensors` (a list of one: no satellite here carries a camera and a radar), `national`, vendor `bump_risk`, element `provenance`, and a `route` sampled every 60 s |
 | `threats`, `asat`, `event_systems` | Air defences; laser and jammer sites, each with the watch's own `risk` for one pass at ideal geometry (`sentry.SITE_RISK` for lasers); the systems Red can add |
 | `weather` | The seeded cloud field: pattern, flow, systems, noise seed, and the `box` it is drawn in |
-| `white_events` | The White Cell's drawn events by period, with seeded candidate targets |
-| `comms` | Reporting channels, their delays and the ways each can fail |
+| `white_events` | The White Cell's drawn events in time order: `id`, `key`, `t` (the second it falls, on a minute), `duration`, `delay` and `shift` in seconds (how long its effect lasts; how late a backlog makes a picture; how much a moved brief takes off an LTIOV; 0 where the kind has none), `kind`, `title`, `text` with the blanks the browser fills (`{until}`, `{delay}`, `{deadline}`, `{latency}` and the thing acted on), `effect`, and seeded `candidates` to act on |
+| `comms` | Reporting channels, each with `delay_hours` (6 for the courier) and the ways it can fail |
 | `doctrine` | The Red commander's principles, stages, moves and sources |
 | `narratives`, `briefing` | Text for outcomes, and the three briefing speakers |
-| `meta` | `version`, `load`, `moving_targets` (whether the watch is played against the moving subjects' estimates; true), period length, Red's budget, escalations, rules (minimum elevations, minimum sun), assumptions, orbit provenance, and the saved clock: `briefed`, `playback_time`, `playback_high_water`, `playback_rate` |
+| `meta` | `version`, `load`, `moving_targets` (whether the watch is played against the moving subjects' estimates; true), the figures the continuous clock goes by (below), `escalations`, rules (minimum elevations, minimum sun), assumptions, orbit provenance, and the saved clock: `briefed`, `playback_time`, `playback_high_water`, `playback_rate` |
 
 The payload includes the ground truth. The interface withholds it until the
 outbrief. That is a rule of the game and not access control.
@@ -72,8 +72,9 @@ watch's own risk, so a 3.1 save describes a different exercise. It became
 `sentry-4` when the watch began to be played against them, with neutral
 shipping and sorties compiled into the exercise, and `sentry-5` when each
 collector began to carry a list of sensors for its operator to choose among.
-The
-browser's record is keyed by the exercise's `id`, which is a hash of the
+It became `sentry-6` when the periods went: the exercise carries times and
+durations where it carried periods, so nothing made before can be replayed in
+it. The browser's record is keyed by the exercise's `id`, which is a hash of the
 compiled scenario, so a record made against an earlier compilation is not
 picked up either.
 
@@ -94,6 +95,45 @@ picked up either.
 `showOutbrief()` and `showSites(site)`, and `saves` (`store`, `now()`, `save(name)`, `load(save)`,
 `quick()`, `show()`, `pictures()`). `frontend/tests/browser.mjs` uses them to reach a pass
 without waiting for it.
+
+## The continuous clock
+
+The watch is one continuous 24 hours and the exercise has no `periods` and no
+`period_seconds`. What it goes by is in `meta`, in hours unless said otherwise:
+
+| Field | Meaning |
+| --- | --- |
+| `metoc_hours` | The hours at which METOC issues a forecast: `[0, 6, 12, 18]` |
+| `extension_hours`, `extension_window_hours` | What an extension adds to an LTIOV (4), and how long before the LTIOV it can be asked for (3). It cannot carry the LTIOV past `duration` |
+| `brief_leaves_hours` | When the Commander's brief moves forward, the requirement it takes must still have this long to run (3) |
+| `decision_notice_hours` | J2 gives notice of the decision this long before it (6) |
+| `commercial_latency_hours`, `surge_latency_hours` | Delivery of a commercial image (6), and under a vendor's priority offer (2). A satellite's own `latency_hours` is 0 for national tasking |
+| `repair_hours`, `sat_disable_hours` | An aircraft in repair (12); a payload offline after an ordered interruption (12) |
+| `posture`, `posture_hours` | OPFOR's willingness to fire as a multiple of each sector's own: the figures, and the hours between them (6). The browser takes the value at a time by going evenly from one figure to the next |
+| `red_capacity` | How many measures the Red commander can have in force or in preparation at once (3) |
+| `red` | His tempo: `review` and `first_review` (minutes between looks, and before the first), `stages` (`blind`, `deny`: the bands of hours in which he reaches each), `horizon` (how far ahead he plans against the public orbits), `lead` (how long before a requirement's issue its activity is under way), `again` (how long after a measure ends it is worth less against the same target), `interrupt_every`, `channel_rest`, `alert_after`, `alert_every`, `notice` (a band: how long a detection takes to reach him), `warning` (minutes needed to lay a site on a pass), and `measures`: for each measure a `ready` band and an `hours` band |
+
+The browser draws every time inside a band with `roll(seed, label)`, so the
+same exercise always has the same schedule. `simulate` keeps what lasts as
+`effects`: `{kind, target, from, until}` with `kind` one of `ccd`, `denied`,
+`closeDenied`, `satDown`, `downlink`, `comms`, `baseClosed`, `nmc`, `ped`,
+`surge`, `recon`, `system`. `effectsAt(sim, t)` gives what is in force at a
+time. `sim.red` is the Red commander's orders, one record each with the time
+it was given, his stage and estimate, and the measure with `ordered`, `from`
+and `until`; `sim.reviews` is how many times he looked; `sim.white` is the
+White Cell's events as applied, with `at` and `until`.
+
+The snapshot the Red commander is handed is in time form: `t`, `stage`, `end`,
+`tempo` (the exercise's `meta.red`), `capacity`, `budget` (1 at a look) and
+`seed`, with `observations` as before and three changes: an
+`aircraft_detection` carries `t_detected`, an `own_history` row carries
+`t_used` and `until`, and each measure still running is an `own_measure` with
+`state` (`preparing` or `in force`), `from` and `until`. The trainer's form
+(`turn`, `max_turn`, a budget for the turn, `turn_detected`, `turn_used`) is
+still read by `red-commander.js`, by the same rules.
+
+A save's `summary` has `left`, the seconds to the decision at the save's
+latest time, where it had `period` and `periods`.
 
 ## Named saves
 

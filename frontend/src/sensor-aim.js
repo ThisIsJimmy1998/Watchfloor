@@ -17,7 +17,7 @@
 import {km, toward, bearing, destination, lookAngles, sunElevation} from './geo.js';
 import {positionAt} from './timeline.js';
 import {passesFor, isSatellite, reachOf, isRadar, tierOf, niirs, sensorFor, standardMode, sharpnessOf} from './sensors.js';
-import {aircraftAt, lookAt, targetsFor, periodOf} from './game.js';
+import {aircraftAt, lookAt, targetsFor, effectsAt} from './game.js';
 import {cloudFraction, cflos} from './weather-field.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {aimPoint, SEARCH, searchKind} from './tracks.js';
@@ -170,7 +170,7 @@ export function sightOf(world, sim, source, t, {selected = null, pan = {x: 0, z:
   const self = aim.cue ? site * (AIM.idle[kind] / site) ** smooth(away / (.45 * AIM.idle[kind])) : AIM.idle[kind];
   // More zoom than three screen pixels to a sample shows nothing more.
   const narrowest = Math.min(look.gsd / 3 * size.width, AIM.wide[kind]), shown = Math.max(narrowest, Math.min(AIM.wide[kind], field ?? self));
-  const extent = Math.max(aim.cue ? aim.cue.extent_m : 0, shown * 4 / shape), fx = sim.periods[periodOf(world, t)];
+  const extent = Math.max(aim.cue ? aim.cue.extent_m : 0, shown * 4 / shape), fx = effectsAt(sim, t);
   return {ok: true, orbital, kind, targets, aim, chosen, steer, at, look, profile, mode: wanted, field: shown, auto: self, narrowest, widest: AIM.wide[kind], extent, zoom: extent * shape / (4 * shown), estimate,
     view: {...look, at, orbital, extent, zoom: extent * shape / (4 * shown), flare: chosen && look.dazzle ? {...aim.cueAt} : null,
       // camouflage is laid against the eye and the camera; a radar sees through it
@@ -204,7 +204,7 @@ function freeSight(world, sim, source, t, aim, targets, gaze, size, wanted) {
   const day = sunHere > FREE.twilight, mode = wanted || (day && sensorFor(source, 'EO') ? 'EO' : sensorFor(source, 'IR') ? 'IR' : 'EO');
   const lens = lensOf(turretOf(source, mode), size.width), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const free = {lat: from.lat, lon: from.lon, alt: from.alt * 1000, yaw: ((gaze.yaw % 360) + 360) % 360, pitch: clamp(gaze.pitch, LIMITS.down, LIMITS.up), fov: clamp(gaze.fov, lens.narrowest, lens.widest), ifov: lens.ifov};
-  const at = anchorOf(free), base = lookFrom(world, source, from, mode, at, t, profile), fx = sim.periods[periodOf(world, t)];
+  const at = anchorOf(free), base = lookFrom(world, source, from, mode, at, t, profile), fx = effectsAt(sim, t);
   const reach = groundRange(free.alt, free.pitch), slant = Number.isFinite(reach) ? Math.hypot(reach, free.alt) : Infinity;
   // (the ground across the picture where the line of sight comes down, for everything that asks how wide a view is)
   const across = 2 * Math.tan(free.fov * Math.PI / 360) * Math.min(slant, 4e5), look = {...base, mode, gsd: lens.ifov * Math.min(slant, 4e5), dazzle: 0, jam: 0, ccd: false, dark: false};
@@ -224,7 +224,7 @@ export function exposureFrame(sight, pir) {
 // shows any part of an exposure at the sensor's own resolution by asking the renderer for the same picture.
 // Everything that made the picture is in the record or follows from the exercise and the time it was taken.
 export function viewOfShot(world, sim, shot) {
-  const pir = sim.pirs.find(p => p.id === shot.pir), radar = isRadar(shot.mode), fx = sim.periods[periodOf(world, shot.t)], done = shot.fx || {};
+  const pir = sim.pirs.find(p => p.id === shot.pir), radar = isRadar(shot.mode), fx = effectsAt(sim, shot.t), done = shot.fx || {};
   const ref = refOf(pir, shot), at = shot.aim ? toGeo(ref, shot.aim.x, shot.aim.z) : {lat: ref.lat, lon: ref.lon};
   return {at, mode: shot.mode, orbital: !!shot.orbital, azimuth: shot.azimuth, elevation: shot.elevation, slantKm: shot.slantKm, gsd: shot.gsd, dark: !!shot.dark,
     dazzle: done.dazzle || 0, jam: done.jam || 0, flare: done.dazzle ? {lat: ref.lat, lon: ref.lon} : null, frameId: shot.frame || null,

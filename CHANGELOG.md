@@ -1,5 +1,64 @@
 # Changelog
 
+## Unreleased: one continuous clock
+
+The watch ran on one clock but was still cut into four six-hour periods under it. The periods are gone: the watch is
+one continuous 24 hours in which nothing happens because a turn has come round. The turn trainer (`?mode=trainer`)
+keeps its turns and its rules exactly. What is drawn for an exercise is still the trainer's own draw (which
+requirements, which variants, which White Cell events); when each falls is now the watch's own.
+
+### Changed
+- **Requirements** are issued through the day and due by a time. The starters come at 0000Z and the rest at seeded
+  minutes between 0130Z and 1830Z, in the order the trainer issued them. Each LTIOV follows from what the requirement
+  asks and its priority (six to ten hours for a movement, eight to thirteen for a build-up, thirteen to nineteen for
+  works on the ground, three more at priority two), is rounded to ten minutes and is never after the decision, so the
+  last to arrive still has five and a half hours. Deadlines are shown as a date-time group and a countdown.
+- **White Cell events** arrive throughout, each at a seeded minute: none in the first twenty minutes, no two within
+  half an hour, none so late it could not matter. Each lasts as long as what it models (a fouled runway 1.5 to 3
+  hours, a ground abort 3 to 5, a storm on the relay 3 to 6, a cut cable 5 to 9, and so on), and its notice says
+  until when. An exploitation backlog delays a picture by its own three to five hours; the Commander's brief moving
+  forward takes two to four hours off one requirement that can spare them. An event with nothing to act on is still
+  dropped unannounced. The White Cell does not take a second reporting link down while one is silent: the outage
+  waits for the link to come back.
+- **The Red commander** acts through the watch on what he sees when he sees it. He looks at the picture every twenty
+  to forty minutes, puts at most one measure in motion at a look, and has at most three in force or in preparation.
+  Each measure has a reaction time and a duration that suit it (a jammed downlink is on in minutes for three to five
+  hours; a redeployed battery takes three to five hours to arrive and stays eight to twelve). A detection reaches
+  him two to four hours after it is made. He changes stage at seeded hours (about 0600Z and 1200Z). He still favours
+  one line of effort, interrupts at most one satellite in six hours and never silences both electronic links. His
+  variety across exercises is about what it was; the figures are in `docs/CORAL_SENTRY.md`.
+- **Air defences.** OPFOR's willingness to fire rises evenly through the day where it stepped up every six hours. A
+  battery is alerted three hours after an ISR aircraft is first detected in its sector, where it was alerted at the
+  next period.
+- **METOC** issues a scheduled forecast at 0000Z, 0600Z, 1200Z and 1800Z, titled by its time. It is the only thing
+  on a schedule.
+- **An LTIOV extension** adds four hours (it added a period), can be asked for in the last three hours before the
+  deadline, and cannot carry a requirement past the decision. The request names the new LTIOV.
+- **Locating reports** on a subject under way come four to seven hours after the last (they came once a period).
+- **The interface** names no period. The line under the clock gives the next requirement due, METOC's next forecast
+  and the time left. The time bar is marked with the LTIOV of each requirement issued so far and with the forecasts,
+  where it had the bands P1 to P4. The threat page is headed with the time and the forecast in hand. The line over
+  the map gives time elapsed and time to the decision. A save's row says how long was left. The outbrief sets out
+  Red's day by his three stages, each order with the time he gave it. The briefers no longer speak of four
+  reporting periods.
+- The exercise payload: `meta.periods`, `meta.period_seconds` and `meta.red_budget` are gone; times and durations are
+  stated in hours (see `docs/CONTINUOUS_CONTRACT.md`). `white_events` carry `t`, `duration`, `delay` and `shift`;
+  channels carry `delay_hours`. `simulate` keeps `effects` (each in force from one time to another) where it kept
+  `periods`, and `effectsAt(sim, t)` replaces `sim.periods[periodOf(world, t)]`.
+- `VERSION` is `sentry-6`. A watch stored by an earlier build is refused and a new one started; a named save of the
+  same seed made before is refused with "This save was made in an earlier version of this exercise".
+
+### Unchanged
+- The scoring, the sensors, the tracks, the routes, turn-round and repair times, and the trainer's `doctrine.py`,
+  `risk.py`, `weather.py` and `scoring.py`.
+
+### Balance
+- The scripted analyst scores 89 on seed 42 (it was 82) and 93 on seed 73 (93); an idle watch scores 5. Over seeds 1
+  to 40 with those two the range is 78 to 94 with a median of 86 (73 to 94, median 85). 33 of the 42 watches are
+  within two points of what they were. The largest rises are seeds 6 and 42 (+7), whose late requirements now arrive
+  hours earlier; the largest falls are seeds 30 (−9), 13 and 28 (−8), each with a movement requirement that had
+  twelve hours or all day and now has six to ten.
+
 ## Unreleased: speeds, typed briefers, saves, and the watch in five steps
 
 Five changes asked for after a play-through. The rules, the scoring and the exercise are unchanged.

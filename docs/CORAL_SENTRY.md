@@ -38,19 +38,23 @@ both editions; a test holds it to that.
 
 ## From turns to a clock
 
-The trainer had four six-hour turns. The game keeps them as four reporting
-periods on one clock, because the Red commander, the White Cell, the METOC
-brief and the reporting channels all work by the period.
+The trainer has four six-hour turns. The game first kept them as four
+reporting periods on one clock, because the Red commander, the White Cell, the
+METOC brief and the reporting channels all worked by the period. It no longer
+does: the watch is one continuous 24 hours, and nothing in it happens because a
+turn has come round. The section *One continuous clock*, below, says what each
+thing goes by instead and why.
 
 | In the trainer | In the game |
 | --- | --- |
-| A requirement is issued on a turn and due at the end of a turn | Issued at a time (an injected requirement arrives some minutes into its period) and due at the end of a period: its LTIOV |
+| A requirement is issued on a turn and due at the end of a turn | The starters are issued at the opening and the rest at seeded minutes through the day. Each is due by its own latest time of value (LTIOV), a date-time group that follows from what it asks and its priority |
 | An aircraft is on station for the turn it is tasked | It flies a great-circle route at its cruise speed, climbs, holds an orbit, and stays until recalled, turned away or hit. A Reaper from Basa needs about two hours to reach the Bashi Channel |
-| Engagement is rolled once a turn | The same period probability *p* is split: 1 − (1 − p)^0.5 on entering the orbit and 1 − (1 − p)^(1/12) for each further hour, so six hours on station carry exactly *p* |
+| Engagement is rolled once a turn | The same six-hour probability *p* is split: 1 − (1 − p)^0.5 on entering the orbit and 1 − (1 − p)^(1/12) for each further hour, so six hours on station carry exactly *p* |
 | A satellite pass is tasked and yields a finding if the weather allows | Passes are computed to the second from the orbit. Nobody tasks them. The player must be on the sensor during the pass and take the exposure |
-| Red acts once a turn on a snapshot of what it could observe | The same, at the start of each period. Moves that take time (a fighter patrol, a redeployed battery, a picket, reconnaissance of an airfield) take effect a period later |
-| A report goes out on a channel at the end of the turn | A report is filed at any time and arrives at once, a period later by courier, or not at all if the channel is down |
-| The turn ends when the player says so | The clock runs. It holds itself when a satellite reaches an open requirement, when a requirement arrives, an aircraft arrives or is engaged, and when J2 or the White Cell reports |
+| Red acts once a turn on a snapshot of what it could observe | He looks at the picture every twenty to forty minutes and can put one measure in motion at each look, with no more than three in force or in preparation at once. Each measure takes its own time to come into force and lasts its own time |
+| The White Cell's events are drawn for a turn and last the turn | The same events are drawn. Each falls at a seeded minute and lasts as long as what it models |
+| A report goes out on a channel at the end of the turn | A report is filed at any time and arrives at once, six hours later by courier, or not at all if the channel is down |
+| The turn ends when the player says so | The clock runs. It holds itself when a satellite reaches an open requirement, when a requirement arrives, an aircraft arrives or is engaged, and when J2, METOC or the White Cell reports |
 
 The watch is a pure function of the seed and the player's log of decisions
 (orders, exposures, reports, escalations). Every random outcome is a hash of
@@ -99,7 +103,7 @@ laser, rising to full effect at 35°), times exp(−(θ/25°)²) for the angle �
 the satellite between the target and the laser. A dazzled picture has a bloom at
 its centre whose size grows with the effect. The watch sets a laser site's
 base risk at 0.45 (`sentry.SITE_RISK`); the trainer's scenario file keeps its
-0.25. The trainer resolves one tasking a period, and at that figure a player
+0.25. The trainer resolves one tasking a turn, and at that figure a player
 who rides every pass met a dazzle in about one watch in three. At 0.45, over
 43 seeds with a scripted analyst playing, two watches in three have at least
 one dazzled daylight pass over a requirement; 12% of all daylight optical
@@ -111,8 +115,8 @@ payload is offline for the next twelve hours.
 
 **Jamming.** A jammer near a radar scene puts noise bands across the image,
 with the same distance falloff as the trainer. Downlink jamming is different:
-the Red commander denies one satellite's downlink for a period, and the
-console shows no connection.
+the Red commander denies one satellite's downlink for three to five hours,
+and the console shows no connection.
 
 ## The Red commander in the watch
 
@@ -120,11 +124,12 @@ console shows no connection.
 lines of effort, moves and budget. The trainer's commander saw a pass as a
 satellite, a sector and a time. On the watch's fixed constellation that gave
 him the same picture on every seed, and he gave the same orders: in the third
-period he interrupted CAPELLA-14 on every seed tried, and in the fourth
-CAPELLA-13. The watch's commander differs in four ways.
+turn he interrupted CAPELLA-14 on every seed tried, and in the fourth
+CAPELLA-13. The watch's commander differs in five ways. (His tempo, which is
+the sixth, is under *One continuous clock*.)
 
 - **The pass as a threat.** The snapshot gives each satellite's most
-  threatening pass over each sector this period with what Red could work out
+  threatening pass over each sector in the five hours ahead with what Red could work out
   for himself: elevation and sharpness from the public orbit and the
   published sensor, the chance of a clear line of sight from his own weather,
   how much time remains to read and report the image before his movements
@@ -132,8 +137,9 @@ CAPELLA-13. The watch's commander differs in four ways.
   act. A camera's sharpness counts; a radar's hardly does, since radar
   identifies and no more. Cloud under a quarter clear means no measure is
   spent on that pass. A satellite he has already knocked out is not offered.
-- **His own programme.** He knows which of his activities are under way this
-  period. A sector with nothing under way is worth little protection.
+- **His own programme.** He knows which of his activities are under way: each
+  from eight hours before the adversary could ask about it until it is
+  complete. A sector with nothing under way is worth little protection.
 - **A disposition.** Each exercise draws a commander who favours one of the
   three lines of effort (×1.14) and neglects another (×0.9), and whose
   judgment moves each option by up to 8% either way. Both come from the seed,
@@ -150,20 +156,24 @@ CAPELLA-13. The watch's commander differs in four ways.
   cannot classify it. The same factor would apply to dazzling a satellite
   that carried both; no satellite in the game does. The trainer's
   observations, which name one sensor, read as they did.
-- **Restraint.** One satellite interruption a period, each one already
+- **Restraint.** One satellite interrupted in six hours, each one already
   ordered making the next worth a fifth less; a dazzle only from the second
   stage on; an interruption only where a site has at least a fifth of its
-  full effect on that pass; one reporting channel a period; and no channel
-  cut at all when one is already down for the period, whatever took it down.
-  Before this last rule, in 9 of 43 scripted watches weather or an outage had
-  one channel down in the final period while Red cut the other, and no report
-  on a requirement issued in that period could arrive in time.
+  full effect on that pass; one reporting channel cut at a time, and none for
+  four hours after one of his outages ends; and no channel cut at all while
+  one is silent, whatever silenced it. The White Cell keeps the same rule from
+  its side: an outage it has drawn waits until a link that is already down
+  comes back. Before this rule, in 9 of 43 scripted watches weather or an
+  outage had one channel down in the last six hours while Red cut the other,
+  and no report on a requirement issued then could arrive in time. Now, in
+  all 42 watches of the scripted run, played and unplayed, there is no minute
+  at which both electronic links are down.
 
-Over 43 seeds with a scripted analyst playing, the commonest set of satellite
-moves in the third period is now made on 42% of seeds and in the fourth on
-53%, from 100% in both; the commonest whole set of orders in either period is
-made on 7% and 19%. The exercise day also varies by seed (below), which moves
-the passes themselves.
+Variety was measured when the watch ran by periods (the commonest set of
+satellite moves in the third period on 42% of seeds and in the fourth on 53%,
+from 100% in both) and again on the continuous clock; the second set of
+figures is under *One continuous clock*. The exercise day also varies by seed
+(below), which moves the passes themselves.
 
 ## What was changed on purpose
 
@@ -263,7 +273,7 @@ the day. No other aircraft has the field, so no other aircraft changed.
 
 Two simplifications are left as they were. OPFOR detects a low-observable
 aircraft on station in a defended sector as it detects any other, so its
-presence still raises the sector's alert state in later periods. And the
+presence still raises the sector's alert state some hours later. And the
 score's force-preservation component counts aircraft, so one loss among seven
 now costs a little less than one among five did.
 
@@ -451,7 +461,7 @@ leave it, and one exposure is graded on how much of one site's evidence it
 shows; splitting them needs a change to how findings are graded.
 
 **What the analyst is given.** A last report comes with the requirement and a
-new one ten to forty minutes into each later period while the requirement is
+new one four to seven hours after the last while the requirement is
 open: a position, a time, a course and a speed from another source. It is one
 to four hours old when it arrives. The position is the subject's own, two to
 eight kilometres out. The course and speed are what the source saw the
@@ -466,7 +476,7 @@ looking.
 and the last fix made, on the course and speed last reported or, once two
 fixes stand whose exposures are twenty minutes to three hours apart, the
 course and speed made good between the two most recent. A course made good is
-used for one reporting period after its later fix. With the estimate goes a
+used for six hours after its later fix. With the estimate goes a
 radius: 8 km for a report or 1 km for a fix, growing each hour by
 √((v·sin σ)² + δ²), with σ and δ the error in course and speed (20° and 3 kt
 reported, 15° and 2 kt made good). About the datum lies the farthest-on
@@ -667,7 +677,7 @@ counts as half a use. Those watches hold 54 moving requirements. The analyst
 found 52 of them, half within 1.2 hours of issue and 48 within two. The ones
 that went wrong:
 
-- **Seed 17**, a cable ship and tug issued in the last period and reported at
+- **Seed 17**, a cable ship and tug issued in the last six hours and reported at
   a destroyer's speed. The wide-area aircraft were turning round, and nine
   looks at the estimate found nothing. Withheld.
 - **Seed 2**, a tender and submarine reported at 17 kt and making 10, while
@@ -675,7 +685,7 @@ that went wrong:
   hour and found nothing on 35 looks. A radar satellite found the subject at
   16 hours, the Triton held it, the Reaper read it, and the report went out
   in time.
-- **Seeds 5, 35 and 40**, combatants issued in the last period: found by radar
+- **Seeds 5, 35 and 40**, combatants issued in the last six hours: found by radar
   within an hour and a half, and no image sharp enough to classify before
   the LTIOV. On seed 40 the Reaper sent from Palawan to read them was shot
   down on the way to an image, which is the 6-point fall.
@@ -687,6 +697,149 @@ that went wrong:
 under each watch's own line, how each subject under way was found.
 
 
+## One continuous clock
+
+The watch ran on one clock from the start, but under it the day was still cut
+into four six-hour periods: a requirement was due at the end of a period, the
+White Cell's events began three minutes into one and ended with it, Red gave
+three orders as each opened, and the timeline carried the bands P1 to P4.
+With no turn to proceed to, that was machinery showing through. The periods
+are gone. Each thing below now goes by a time of its own, drawn by the seed,
+in hours and minutes that suit what it is.
+
+**What is drawn is still the trainer's; when it falls is the watch's.**
+`sentry.py` still calls the trainer's own draw, so a seed deals the same
+requirements, the same variants and the same White Cell events in both
+editions, and a test holds it to that. The trainer says which turn each falls
+in. The watch reads that only as an order (the requirement the trainer issues
+first arrives first) and as a bound (an event the trainer's pool allows in
+turns 2 to 4 is not drawn before 0600Z). The minute is the watch's.
+
+**Requirements.** The starters are issued at 0000Z. The rest arrive between
+0130Z and 1830Z, each at a seeded minute in its own share of that window and
+never within 45 minutes of another; over the 42 exercises of the scripted run
+one arrives in every hour of the window. The LTIOV follows from what the
+requirement asks:
+
+| What it asks | Requirements | Of value for |
+| --- | --- | --- |
+| A movement: is it under way, has it sailed | COMBATANTS, SORTIE, SUBS | 6 to 10 hours |
+| A build-up: is a force assembling | AMPHIB, SAG, FIGHTERS, MILITIA | 8 to 13 hours |
+| Works: is something being built or laid | RADARS, DREDGE, BARRIER | 13 to 19 hours |
+
+A priority-two requirement has three hours more: the staff can wait longer
+for it. The time is drawn by the seed inside the band, counted from issue,
+rounded to ten minutes, and never later than the decision at D2 0000Z. So the
+latest a requirement can arrive still leaves it five and a half hours, which
+is why the window closes at 1830Z. The requirement, the report desk, the map
+and the tasking page give the LTIOV as a date-time group and the time left;
+the timeline carries a mark at each issued requirement's LTIOV.
+
+**An extension** adds four hours, can be asked for in the last three hours
+before the LTIOV, and cannot carry it past the decision. It was "one period".
+Four hours is long enough to matter (one more pass, or a sortie already
+airborne arriving) and short enough that two of them do not cover a day.
+
+**White Cell events** come through the day: none in the first twenty minutes,
+no two within half an hour, and none after the hour past which that kind could
+no longer matter. Each lasts as long as what it models.
+
+| Event | Lasts | Not after | Why |
+| --- | --- | --- | --- |
+| Airfield closed (a fouled runway) | 1.5 to 3 h | 2000Z | The time to tow an aircraft clear and sweep |
+| Ground abort (a turret fault) | 3 to 5 h | 2000Z | A line replacement and a ground run |
+| Collision-avoidance manoeuvre | 2.5 to 4.5 h | 2130Z | A burn, then the payload is recalibrated over a couple of orbits |
+| Satellite pre-empted | 3 to 6 h | 2130Z | A higher-priority collection deck, then back |
+| Stand-off restriction | 3 to 6 h | 2100Z | A commander's restriction stands until the next review |
+| Geomagnetic storm (relay down) | 3 to 6 h | 2200Z | The main phase of a storm |
+| Cable cut (primary network down) | 5 to 9 h | 2200Z | Re-homing traffic onto a leased transponder |
+| Exploitation backlog | 4 to 7 h, images 3 to 5 h late | 2000Z | A shift's queue |
+| Vendor's priority offer | 5 to 8 h | 1630Z | An offer has to leave time to use it |
+| The Commander's brief moves forward | takes 2 to 4 h off one LTIOV | 1800Z | Only a requirement that still has three hours afterwards is taken |
+| Partner's tipper | at once | 2330Z | Needs no response |
+
+An event with nothing to act on is still dropped and never announced.
+
+**The Red commander** looks at the picture every twenty to forty minutes, the
+first time ten to thirty-five minutes in, and can put one measure in motion at
+each look. He can have three in force or in preparation at once: the
+trainer's budget of three a turn, read as what his staff and forces can
+sustain. A line of effort with nothing running comes first, so in the first
+hour and a half he usually has one measure on each line, as he had in the
+first turn. Each measure has a reaction time and a duration:
+
+| Measure | Ready in | Lasts |
+| --- | --- | --- |
+| Downlink jamming | 6 to 15 min | 3 to 5 h |
+| Channel disruption | 12 to 30 min | 3 to 5 h |
+| Airspace closure | 15 to 30 min | 3.5 to 5.5 h |
+| Camouflage and decoys | 30 to 60 min | 4 to 6 h |
+| Fighter patrol | 45 to 90 min | 3 to 5 h |
+| Reconnaissance of an airfield | 1.5 to 2.5 h | 4 to 6 h |
+| Destroyer on picket | 2.5 to 4 h | 6 to 9 h |
+| Battery redeployed | 3 to 5 h | 8 to 12 h |
+| Satellite interruption | laid on one pass 15 min to 5 h ahead | payload offline 12 h |
+
+What is switched on or declared is quick; what has to get somewhere takes
+longer, and the heavier it is the longer it stays. A measure that could not
+be in force for an hour before the decision is not ordered. He passes from
+shaping to blinding at a seeded hour between 0500Z and 0700Z, and from
+blinding to denying between 1100Z and 1300Z. A detection by his radars reaches
+him, as something he can act on, two to four hours after it is made; with the
+closure's own reaction time that gives an aircraft some hours on station
+before the airspace is closed on it, where it used to have whatever was left
+of the period. A measure used against a target is worth 0.55 as much for
+three hours after it ends. `doctrine.py`, which decides once a turn for the
+trainer, is untouched; `red-commander.js` reads the trainer's form of the
+snapshot and the watch's by the same rules, and tests hold both.
+
+Over the 42 exercises with the scripted analyst playing he gives 11 to 15
+orders a watch (median 13; by the period it was always 12). The commonest set
+of satellite moves is made on 19% of seeds in the first six hours, 50% from
+0600Z to 1200Z, 21% from 1200Z to 1800Z and 38% in the last six (where the
+commonest set is none: a late pass is no threat); the commonest whole set of
+orders in any of those windows is made on 5% to 10%. By the period the same
+script gave 48%, 48%, 38% and 60%, and 7% to 21%. He interrupts fewer
+satellites (37 against 52 in the 42 watches) and cuts more channels for
+shorter times (72 outages of four hours against 44 of six).
+
+**Air defences.** OPFOR's willingness to fire is the trainer's figure for each
+turn, held at the hour that turn opens and rising evenly between, with no
+step. A battery goes to a raised state three hours after an ISR aircraft is
+first detected in its sector, and an aircraft found there six hours on is a
+second alert. The risk quoted for an orbit is the six-hour risk as things
+stand at that minute.
+
+**METOC** is the one thing on a schedule, because a weather centre is:
+forecasts at 0000Z, 0600Z, 1200Z and 1800Z, each for the six hours after it.
+Nothing else goes by them.
+
+**The rest.** The courier takes six hours. A commercial image is delivered six
+hours after collection, two under a vendor's offer. A locating report on a
+subject under way comes four to seven hours after the last. Turn-round and
+repair were already hours and are unchanged (3 hours for a Reaper, 6 from
+Palawan and for the high-altitude aircraft, 12 for the low-observable two; 12
+hours in repair), and so are the routes and launch timings. J2 gives notice
+six hours before the decision. A report's precedence rises when its
+requirement is due within six hours. In the score, a report is timely if it
+arrives by its requirement's LTIOV, as before; nothing there went by the
+period.
+
+**The balance.** With the same scripted analyst, seed 42 scores 89 (82 by the
+period) and seed 73 scores 93 (93); an idle watch scores 5. Over seeds 1 to 40
+with those two the range is 78 to 94 with a median of 86 (73 to 94, median 85);
+33 of the 42 watches are within two points of what they were and ten are
+unchanged. The watches that move most are the ones whose requirements were
+badly served by the period's ends. Seeds 6 and 42 rise seven points: each had
+two or three requirements issued after 1800Z with under six hours to run,
+which now arrive hours earlier. Seeds 30, 13 and 28 fall eight or nine: each
+had a requirement about a movement (submarines, a sortie from Yulin) that the
+period gave all day or twelve hours and that is now due in six to ten, before
+a sharp enough image could be had. Fourteen aircraft are lost in the 42
+watches against eleven.
+
+The trainer (`?mode=trainer`) keeps its turns and its rules exactly.
+
 ## Where the rules live
 
 | Rule | Trainer (Python) | Game (JavaScript) | Held to the trainer by |
@@ -694,7 +847,8 @@ under each watch's own line, how each subject under way was found.
 | Scenario draw | `scenario.py`, `engine.py` | compiled by `sentry.py` | `tests/test_continuous.py` |
 | Cloud field, CFLOS | `weather.py` | `weather-field.js` | stored reference values checked from both sides |
 | Engagement, dazzle, jamming | `risk.py` | `threat.js` | `frontend/tests/rules.test.js`; engagement risk for every aircraft over every defended sector is stored from `risk.py` and checked from both sides |
-| Red commander | `doctrine.py` | `red-commander.js`, which now differs as set out above | budget, stage and repeatability tests; threat, restraint and disposition tests |
+| Red commander | `doctrine.py` | `red-commander.js`, which now differs as set out above | budget, stage and repeatability tests on the trainer's form of the snapshot; threat, restraint, disposition and tempo tests |
+| When things fall: issue times, LTIOVs, event times and durations, Red's tempo | `sentry.py` `issue_times`, `ltiov`, `EVENT_TIMING`, `RED_TEMPO` (the watch's own; the trainer goes by turns) | `game.js` `simulate`, `effectsAt` | `tests/test_timeline.py` (42 exercises); `frontend/tests/continuous-clock.test.js`, `watch.test.js`; `scripts/verify-watch.mjs` on every watch it plays |
 | Access and resolution | `orbits.py` | `sensors.js` | pass and look tests |
 | Report | `reportfmt.py` | `reporting.js` | `frontend/tests/watch.test.js` |
 | Score | `scoring.py` | `scoring.js` | weights sum to 100; guess, withhold and supported cases |
