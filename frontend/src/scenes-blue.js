@@ -79,8 +79,17 @@ function lightMeshes(lights, F, turn, y) {
   for (const [u, v, r] of lights.pools) for (let i = 0; i < 20; i++) { const a = i / 20 * 2 * Math.PI, b = (i + 1) / 20 * 2 * Math.PI; pa.push(u, .16, v, u + r * Math.cos(a), .16, v + r * Math.sin(a), u + r * Math.cos(b), .16, v + r * Math.sin(b)); ps.push(0, 0, Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b)); }
   const pg = new THREE.BufferGeometry();
   pg.setAttribute('position', new THREE.Float32BufferAttribute(pa, 3)); pg.setAttribute('spread', new THREE.Float32BufferAttribute(ps, 2));
-  const pool = new THREE.Mesh(pg, new THREE.ShaderMaterial({uniforms, vertexShader: poolVertex, fragmentShader: poolFragment, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, side: THREE.DoubleSide}));
+  const pool = new THREE.Mesh(pg, new THREE.ShaderMaterial({uniforms, vertexShader: poolVertex, fragmentShader: poolFragment, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+    // (light is added to the colour of what it falls on and leaves that surface's own coverage as it was)
+    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, side: THREE.DoubleSide}));
   pool.name = 'flood pools'; pool.frustumCulled = false; pool.renderOrder = 5;
+  // Light is not a thing. A renderer that draws the scene again with one material in place of every other, to find
+  // what in the picture is an object standing on the ground (the free look does), must not find the lamps and the
+  // pools of light among them: drawn with any material but their own they draw nothing.
+  for (const mesh of [points, pool]) {
+    mesh.onBeforeRender = (renderer, scene, camera, geometry, material) => { if (material !== mesh.material) geometry.setDrawRange(0, 0); };
+    mesh.onAfterRender = (renderer, scene, camera, geometry) => { geometry.setDrawRange(0, Infinity); };
+  }
   const group = new THREE.Group();
   group.add(points, pool); group.rotation.y = turn; group.position.y = y; group.name = 'lighting';
   return {group, night, beacon: null};
