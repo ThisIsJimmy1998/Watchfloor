@@ -9,7 +9,7 @@ import {saveImage} from './library.js';
 import {conditions} from './weather-visuals.js';
 import {adjustPlayback} from './timeline.js';
 import {dtg, roll, pct, km, toward} from './geo.js';
-import {isSatellite, MODE_TEXT, TIER_TEXT, tierOf, isRadar, passesFor} from './sensors.js';
+import {isSatellite, MODE_TEXT, MODE_SHORT, TIER_TEXT, tierOf, isRadar, passesFor, sensorsOf, modeOptions} from './sensors.js';
 import {lookAt, aircraftAt, satelliteStatus, periodOf, shotsAt, fuelLimit} from './game.js';
 import {sightOf, exposureOf, lookFrom, toLocal, toGeo} from './sensor-aim.js';
 import {truthAt, dtgOf, STOPPED_KN} from './tracks.js';
@@ -47,7 +47,28 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
   // (a vendor's satellite is never the operator's to look through at full quality: on the way to a target as on it)
   const preview = look => look.commercial || (orbital && !source.national) ? {...look, gsd: Math.max(look.gsd * 5, 2.6)} : look;
   const size = () => ui.size();
-  const read = t => sightOf(world, game.sim, source, t, {selected: current, pan, field, size: size()});
+  // The sensor the operator has chosen among those the collector carries, or null: the one it opens on (its
+  // camera, and its infrared camera in the dark). It is the console's own state, like the steering; what it
+  // decides is the mode of the look, and so of any exposure taken, which the exposure records.
+  let mode = null;
+  const read = t => sightOf(world, game.sim, source, t, {selected: current, pan, field, size: size(), mode});
+  // What the collector carries, for the control: each sensor usable or not against what the sensor is cued to.
+  function sensorsNow(s, t) {
+    if (orbital || sensorsOf(source).length < 2) return [];
+    const at = aircraftAt(game.sim, source.id, t), pir = s.chosen?.pir || (s.aim.cue && s.aim.phase !== 'release' ? s.aim.cue : null);
+    return modeOptions(world, source, at, at.profile, pir && {...pir, isar_target: pir.isar_identifies}, t).map(o => ({...o, on: o.mode === s.look.mode}));
+  }
+  // Choose a sensor by name, or step to the next that can be used (`next`). Choosing the one the collector
+  // would be using anyway hands the choice back to it.
+  function setMode({to = null, next = false} = {}) {
+    if (!sight) return;
+    const list = sensorsNow(sight, clock.t), usable = list.filter(o => o.ok);
+    const pick = next ? usable[(usable.findIndex(o => o.on) + 1) % (usable.length || 1)] : list.find(o => o.mode === to);
+    if (!pick || pick.on) return;
+    if (!pick.ok) { onNotice?.(`${MODE_SHORT[pick.mode]} cannot be used here: ${pick.why}.`, true); return; }
+    mode = pick.usual ? null : pick.mode;
+    dirty = true; update(performance.now(), true);
+  }
 
   function status(t, s) {
     if (orbital) {
@@ -138,6 +159,8 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     // zoom belonged to the last one. The selection follows the sensor.
     const cue = s.aim.cue?.id || null;
     if (cue !== cued) { cued = cue; if (pan.x || pan.z || field != null) { pan = {x: 0, z: 0}; field = null; s = read(t); } }
+    // a sensor chosen that cannot look at what the collector is now cued to (out of its range, too steep for it) is let go
+    if (mode && !orbital && s.aim.cue && s.aim.phase !== 'release' && sensorsNow(s, t).some(o => o.mode === mode && !o.ok)) { mode = null; s = read(t); }
     if (s.chosen) current = s.chosen.pir.id;
     sight = s;
     foresee(s, t);
@@ -148,7 +171,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     // How far the picture has slid since it was last drawn, in pixels. A sensor holding a target is redrawn
     // four times a second of the watch, for the sea and the cloud; one that is moving is redrawn as it moves.
     const pixel = groundScale(meta.extent, meta.crop), slid = drawn ? km(drawn.at, picture.at) * 1000 / pixel : Infinity;
-    const key = [Math.floor(t * 4), clock.playing, clock.rate, current, s.targets.length, base.shots, busy, picture.zoom.toFixed(4), picture.extent, !!pir].join('/');
+    const key = [Math.floor(t * 4), clock.playing, clock.rate, current, s.targets.length, base.shots, busy, picture.zoom.toFixed(4), picture.extent, !!pir, look.mode].join('/');
     if (!force && !dirty && sharp && arrived && slid < .5 && key === drawn?.key) { lastT = t; return; }
     // a picture on the move that the machine cannot keep up with is drawn with fewer pixels; a still one never is
     const draft = (slid > 2 || !arrived) && cost > BUDGET ? Math.max(.4, Math.sqrt(BUDGET / cost)) : 1;
@@ -161,7 +184,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       // a subject under way: what the sensor is cued to is an estimate, this old and good to this
       est ? `EST <b>${est.datum.kind === 'fix' ? 'fix' : 'report'} of ${dtgOf(est.datum.at).slice(3)}</b> · ${(est.age / 3600).toFixed(1)} h old · within <b>${Math.round(est.radiusKm)} km</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     const notice = !pir ? '' : look.commercial ? `Commercial order: browse preview only. Full resolution is delivered ${Math.round(look.latency / 3600)} h after collection.`
-      : look.dark ? 'No daylight at the target: an optical sensor has nothing to image.'
+      : look.dark ? (orbital ? 'No daylight at the target: an optical sensor has nothing to image.' : 'No daylight at the target: the daylight camera has nothing to image. M changes the sensor.')
       : look.dazzle ? 'Sensor dazzled: a ground laser is in the optics.' : look.jam ? 'Radar jammed: noise in the receive band.' : look.latency ? 'Exploitation backlog: this image is delivered six hours late.' : '';
     const stormy = !pir && !orbital && lookAt(world, game.sim, source, world.pirs[0], t).reason === 'weather';
     const why = busy ? 'Saving the exposure…' : !arrived ? 'Slewing…' : pir ? '' : stormy ? reasonText.weather[1]
@@ -170,7 +193,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     // zoom: wider than that, a box marks it; closer, the picture is a look inside it.
     const across = pixel * meta.crop.width, shape = Math.min(4, 3 * meta.crop.width / meta.crop.height), site = pir ? pir.extent_m * shape / 4 : 0, exposure = pir ? site / across : 0;
     const from = performance.now();
-    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, data, notice, warn: !!(pir && (look.dark || look.dazzle || look.jam)),
+    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, sensors: sensorsNow(s, t), data, notice, warn: !!(pir && (look.dark || look.dazzle || look.jam)),
       target: pir ? `${pir.id} · ${pir.title}` : '', seeking: s.aim.cue ? `${s.aim.phase === 'release' ? 'Leaving' : 'Cueing'} ${s.aim.cue.id}` : orbital ? 'Ground track' : 'Looking ahead',
       frame: box => view.frame(picture, t, box, {draft}), canShoot: !!pir && !busy && arrived, why, steered, exposure, collects: pir && exposure > 1.03 ? fieldText(site) : '', off: !!(pan.x || pan.z),
       level: Math.max(0, Math.min(1, Math.log(s.widest / across) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: fieldText(across),
@@ -285,6 +308,10 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
 
   ui = mountViewfinder(shell, {
     source: source.name, sourceType: source.roster?.type || source.type || '', mode: orbital ? source.sensor : 'EO',
+    // (a collector with one sensor has no control at all)
+    sensors: orbital || sensorsOf(source).length < 2 ? [] : sensorsOf(source).map(x => ({mode: x.mode,
+      // (an aircraft whose radar has a ship mode and a ground mode: say which is which)
+      short: x.mode === 'SAR' && sensorsOf(source).some(y => y.mode === 'ISAR') ? 'Ground radar' : MODE_SHORT[x.mode], label: x.label || MODE_TEXT[x.mode]})), onMode: setMode,
     onExit, onTask: orbital ? undefined : onTask, onSource: () => onSource?.(current),
     onTime: action => { adjustPlayback(clock, action); onPlayback?.(); update(performance.now(), true); },
     onCycle: dir => {
@@ -296,7 +323,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     onShutter: () => { expose(); },
   });
   update(performance.now(), true);
-  return {update, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset, mark, expose, stats: () => ({frames, cost, draft: thinned, ...view.stats()}),
+  return {update, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset, mark, expose, setMode, sensors: () => sight ? sensorsNow(sight, clock.t) : [], stats: () => ({frames, cost, draft: thinned, ...view.stats()}),
     // The weather under the sensor's aim, for the optional ambient mix: an aircraft's turret hears the place it watches.
     ambience: () => !orbital && sight && !isRadar(sight.look.mode) ? conditions(world, sight.at, clock.t, sight.look.cloudField) : null,
     dispose() { disposed = true; ui.dispose(); view.dispose(); }};

@@ -66,7 +66,9 @@ from one to five minutes. An optical satellite's ground sample distance is its
 nadir figure divided by sin(elevation)^1.3, so the picture is sharpest at the
 top of the pass. An aircraft's is its reference figure scaled by slant range.
 Optical sensors need the sun at least 10° above the horizon at the target; an
-aircraft turret switches to infrared at night, a tier coarser.
+aircraft turret opens on infrared at night, a tier coarser. Which sensor an
+aircraft looks through is its operator's choice among those it carries ("A
+choice of sensor", below).
 
 **The picture.** Each requirement has a scene of what is really there, built
 from the trainer's truth for the variant drawn: ships with measurable hulls,
@@ -136,6 +138,18 @@ CAPELLA-13. The watch's commander differs in four ways.
   three lines of effort (×1.14) and neglects another (×0.9), and whose
   judgment moves each option by up to 8% either way. Both come from the seed,
   so one exercise always has the same commander.
+- **What the collector carries.** Each pass and each detected aircraft is
+  reported to him with whether the collector carries a camera, a radar or
+  both, which is what its type is published as carrying. Nets and a laser are
+  measures against a camera; a delayed downlink is the measure against a
+  radar. He no longer covers an activity on account of an aircraft that
+  carries only a radar (the Global Hawk, the RQ-180): before, any detected
+  aircraft was taken to be photographing. Against a collector that carries
+  both (a Reaper, the Triton) camouflage keeps three quarters of its worth:
+  the radar will still say that something is there and roughly what, and
+  cannot classify it. The same factor would apply to dazzling a satellite
+  that carried both; no satellite in the game does. The trainer's
+  observations, which name one sensor, read as they did.
 - **Restraint.** One satellite interruption a period, each one already
   ordered making the next worth a fifth less; a dazzle only from the second
   stage on; an interruption only where a site has at least a fifth of its
@@ -253,6 +267,152 @@ presence still raises the sector's alert state in later periods. And the
 score's force-preservation component counts aircraft, so one loss among seven
 now costs a little less than one among five did.
 
+## A choice of sensor
+
+A collector used to have one sensor, fixed by how it was tasked and by the
+sun. Each now carries the sensors its real counterpart is publicly documented
+to carry (`SENSORS` and `SATELLITE_SENSORS` in `watchfloor/sentry.py`, each
+entry with its source), and the operator of its sensor chooses among them in
+the console. The figures are training values set inside the public class of
+each sensor so that the collectors keep their places in the trainer's table of
+tiers; where the record gives no figure the entry is marked notional.
+
+| Collector | Sensors, in the order the console steps through them | Source | Notional |
+| --- | --- | --- | --- |
+| MQ-9A Reaper | Camera (EO) 0.12 m at 12 km, to 60 km. Infrared (IR) 0.30 m. Radar (SAR) 0.30 m, to 80 km, not steeper than 60° | MTS-B turret: U.S. Air Force fact sheet. AN/APY-8 Lynx: General Atomics data sheet (imaging to 80 km, "very fine to 3 m"); Sandia 1999 (0.1 m spotlight, 0.3 m strip map, depression 5° to 60°) | The turret figures are the trainer's. The radar is given the published strip-map figure |
+| MQ-4C Triton | Ship radar (ISAR) 2 m on a ship, 8 m on anything else, to 320 km. Ground strip map (SAR) 3 m, to 320 km. Camera 0.60 m at 22 km, to 68 km. Infrared 1.20 m | AN/ZPY-3 MFAS: Northrop Grumman and U.S. Navy (maritime surface search, inverse synthetic aperture, spot and strip synthetic aperture modes). AN/DAS-3 MTS-B turret | No resolution is published for any radar mode. ISAR keeps the trainer's figures; the strip map's 3 m is notional |
+| RQ-4B Global Hawk (Block 40) | Radar (SAR) 0.60 m, to 300 km | U.S. Air Force and DOT&E annual reports: the Block 40's only sensor is the AN/ZPY-2 MP-RTIP radar | The figure is the trainer's |
+| RQ-170 Sentinel | Camera 0.45 m at 22 km, to 68 km. Infrared 0.90 m | The Air Force fact sheet names no sensor; analysts assess an electro-optical and infrared turret | Everything |
+| RQ-180 | Radar (SAR) 0.30 m, to 120 km | Press reporting of an imaging radar and passive electronic sensors | Everything |
+| WorldView Legion 4, 6 | Camera 0.30 m at nadir | Data sheet: 34 cm panchromatic, 1.36 m eight-band multispectral | |
+| Pléiades Neo 4 | Camera 0.30 m | Airbus: 30 cm panchromatic, 1.2 m six-band multispectral | |
+| SkySat-C3 | Camera 0.50 m | Planet: 50 cm product, panchromatic and four bands | |
+| Capella-13, -14 | Radar 0.40 m | Capella Space: X-band, spotlight to 0.5 m | |
+| ICEYE-X49 | Radar 0.80 m | ICEYE: X-band, Spot 1 m, Spot Fine 0.5 m | |
+| Umbra-07 | Radar 0.35 m | Umbra: X-band, spotlight 0.25 to 1 m | |
+
+**No satellite has a choice.** None of the eight carries both a camera and a
+radar: three types are optical telescopes and three are radars, and no
+payload is invented for a real satellite. An optical satellite's bands are
+not offered as modes either. Each collects its panchromatic band and a
+coarser multispectral set together, none carries short-wave infrared, and the
+game's rules (sharpness, cloud, daylight, dazzle, camouflage) say nothing that
+differs between one band and another: the picture drawn is already the
+pan-sharpened product of both, so a second position would be a label with no
+effect. A radar satellite's spotlight, strip and scan modes are the console's
+zoom from a wide field to the sensor's limit.
+
+**Three aircraft have a choice; two do not.** The Reaper has three sensors,
+the Triton four and the RQ-170 two. The Global Hawk in the trainer's roster is
+a Block 40, which carries a radar and no camera (the Block 30, retired in
+2022, carried a camera, an infrared sensor and a radar), and the RQ-180 is
+given the radar it is reported to carry and nothing else.
+
+**The control.** In the console an aircraft that carries more than one
+sensor shows them beside its name, the one in use lit. A click chooses one;
+**M** steps through those that can be used. A collector with one sensor has
+no control. On opening, the sensor is the one the game always used: the
+profile's own, and infrared in the dark where the profile's is a camera.
+Choosing that one again hands the choice back, so a console left alone at
+dusk goes over to infrared as before, and a player who never touches the
+control plays the game he played. The choice is the console's own state, like
+the steering: it belongs to the sitting, and what the log keeps is the mode
+of each exposure taken.
+
+What can and cannot be chosen:
+
+- A sensor **out of range** of what the aircraft is cued to is struck
+  through with the reason, and cannot be chosen: the Triton's turret from
+  stand-off off a defended target ("beyond the camera's 68 km"), a Reaper's
+  camera past 60 km where its radar still reaches.
+- A radar asked to look **steeper than it can** is struck through the same
+  way. Only the Lynx has a published limit (60° of depression); a close orbit
+  looks at 40°.
+- The **daylight camera in the dark** can be chosen and is honest: the
+  picture is dark, the console says there is no daylight at the target, and
+  an exposure taken supports nothing.
+- **Infrared by day** can be chosen. It is a level below the camera, as at
+  night.
+- A sensor chosen that cannot look at a new target the aircraft is cued to is
+  let go, and the console returns to the one it opens on.
+
+**The rules follow the mode.** Nothing was added but the choice. A look is
+through one sensor, and every rule that already went by the mode goes by the
+mode chosen: a camera's sharpness coarsens with range and a radar's does not;
+cloud hides from the camera and the infrared camera and not from a radar;
+camouflage holds a camera or infrared image to detection and a radar sees
+through it; infrared is a level below the same optical image; a radar image
+identifies where size, outline and layout are enough and never classifies or
+targets; a radar report is "probable" at best and lists radar as a limitation.
+The exposure records the mode, the desk draws it again in that mode, and an
+exposure cannot be recorded in a mode the collector does not carry. The
+search against a subject under way is the mode's: a Reaper's camera searches
+15 km from its cue and its radar 37.5 km (a 30 km field, steered 30 km: a
+Lynx strip laid where the operator asks, inside 80 km); the Triton's ship
+radar searches 200 km from either orbit.
+
+Lasers and jammers act on satellites only, as before. No laser in the laydown
+can reach an aircraft's turret (they stand on the mainland and on Hainan, and
+their beams go up), and a jammer's effect is drawn for a satellite pass. So
+the game has no dazzled look that can be changed to radar: the collectors
+that are dazzled have one sensor. The countermeasures an aircraft can answer
+by changing sensor are cloud, darkness and camouflage.
+
+**Close and stand-off.** The profile still fixes the orbit; the sensor is
+the operator's among those usable from it. What this does to the trade-offs:
+
+- **The Reaper** gains an answer to cloud, darkness and camouflage, and only
+  to the question "what is there": its radar identifies on the four
+  requirements a radar can identify (AMPHIB, DREDGE, SAG, SORTIE) and detects
+  on the other six, which ask it to classify or target and still need the
+  camera and a clear sky. It must fly the same close orbit at the same full
+  risk to use the radar; the Global Hawk gets the same answer from stand-off
+  at none, and the RQ-180 at an eighth. Its radar also finds: a subject under
+  way that is beyond the camera's search and inside 37.5 km is found and
+  fixed by the Reaper itself.
+- **The Triton** flown close keeps its radar, so on a close look it finds a
+  ship with the radar and reads it with the turret, by day to the level of
+  classify. That is one aircraft doing two jobs where the defences let it fly
+  close, and at 0.85 of a Reaper's risk where they do not. Its turret is half
+  as sharp as a Reaper's and at night identifies only. From stand-off over an
+  undefended strait the station is close enough for the turret; off a
+  defended target it is not. Its ground strip map detects ashore and
+  identifies nothing, so it does not replace the Global Hawk.
+- **The RQ-170** chooses between its camera and infrared and has no radar.
+  Analysts have supposed one; it is not confirmed and is not given.
+
+**Tasking and the hangar.** A tasking option names the other sensors the
+aircraft carries with what each would give from that orbit, and for a
+subject under way how far its widest-searching sensor reaches. The hangar
+lists each type's sensors. The watch's own record of each of the trainer's
+five aircraft is rewritten to name every sensor; the trainer's scenario file,
+which says the Reaper's radar is "not used in this exercise", describes the
+turn trainer and is left as it is.
+
+**The scripted analyst** uses the sensor an orbit opens on unless another
+tells more than any image already held of the requirement, or is the one that
+can find a subject under way. It takes a second exposure in an hour only when
+a sensor shows more than the first did, and it prefers an aircraft that can
+answer at the level asked to one that merely searches wider. Over the two
+release seeds and seeds 1 to 40 it took 441 exposures from aircraft and chose
+a sensor for 48 of them: the Reaper's radar 32 times (21 identifications on
+SAG and DREDGE, 11 detections under cloud on requirements a radar cannot
+read) and the Triton's ship radar from a close orbit 16 times, nearly all to
+fix a subject under way for its own turret.
+
+With the orbit data of 15 December 2026 the two release seeds score 82
+(seed 42) and 93 (seed 73), from 84 and 92 before the choice; an idle watch
+scores 5. Over those two and seeds 1 to 40 the scripted analyst scores
+between 73 and 94 with a median of 85 and a mean of 86.0, from 73 to 95, 86.5
+and 86.0; 14 of the 42 watches score the same, 13 rise (the most by 6) and 15
+fall (the most by 4). Nine watches score 90 or more, from ten. The choice has
+not removed the weather and countermeasure problem: a radar answers under
+cloud only where a radar can answer at all. Where a watch falls it is mostly
+the score's own arithmetic: a requirement answered early by one Reaper's
+radar has no second source, and an aircraft sent close is sometimes lost
+(eleven aircraft in the 42 watches, from nine). The figures in "Red moves"
+below are those of the edition before.
+
 ## Red moves: locate and track
 
 The subjects of two requirements are under way, and the analyst has to find
@@ -347,9 +507,11 @@ field beyond.
 | MQ-4C maritime radar, stand-off | 200 km | 150 km | 200 km |
 | RQ-4B imaging radar, stand-off | 100 km | 100 km | 125 km |
 | RQ-180 imaging radar | 60 km | 60 km | 75 km |
+| MQ-9A Lynx radar, when its operator chooses it | 30 km | 30 km | 37.5 km |
 
 These are the sensor console's own limits (`SEARCH` in `tracks.js`, which
-`sensor-aim.js` reads). The optical satellites and the turrets have what they
+`sensor-aim.js` reads), and they go by the sensor in use: the Triton flown
+close has its turret's 15 km until its operator changes to the radar. The optical satellites and the turrets have what they
 always had. The radars were given their wide fields with these rules: a
 wide-area radar's part in the watch is to find. On seed 42 a Reaper sent from
 Basa on the report alone arrives two hours later at an estimate that could be
@@ -538,6 +700,7 @@ under each watch's own line, how each subject under way was found.
 | Score | `scoring.py` | `scoring.js` | weights sum to 100; guess, withhold and supported cases |
 | Tracks, reports, the estimate | `tracks.py` (the watch's own; the trainer has none) | `tracks.js` | stored reference values checked from both sides (`scripts/make_fixtures.py`) |
 | Neutral shipping | `tracks.py` `make_traffic` | `tracks.js` `trafficNear`; drawn by `sensor-view.js` | stored positions checked from both sides; land, site and speed tests in `tests/test_tracks.py` |
+| What each collector carries | `sentry.py` `SENSORS`, `SATELLITE_SENSORS`, `_profiles` (the watch's own; the trainer's roster names one sensor) | `sensors.js` `sensorsOf`, `sensorLook`, `modeOptions` | `tests/test_sensors.py` (the tables, and the profiles compiled from them unchanged); `frontend/tests/modes.test.js` (a look left alone is the look it was, for every aircraft, profile and range) |
 | Sorties from Fiery Cross | `tracks.py` `make_sorties`, `away` | `sorties.js`; drawn by `scenes-reef.js` | the apron count through stored programmes, checked from both sides; every minute of forty watches in `tests/test_tracks.py` |
 
 `scripts/verify-watch.mjs` plays whole watches with a scripted analyst that

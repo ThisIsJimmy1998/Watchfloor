@@ -37,6 +37,36 @@ Five changes asked for after a play-through. The rules, the scoring and the exer
   `localStorage`), keeps the watch for the visit, and says so.
 - Host command `restore` (server, Streamlit and the standalone file): the one command that may move the latest
   time back, sent when a save is loaded.
+## Unreleased: a choice of sensor on each collector
+
+Each collector carries the sensors its real counterpart is publicly documented to carry, and the operator chooses
+among them in the sensor console. `VERSION` is `sentry-5`; a watch saved under an earlier edition is refused and
+replaced. `docs/CORAL_SENTRY.md` ("A choice of sensor") has the table, the sources and what is notional.
+
+### Added
+- **The control.** An aircraft with more than one sensor shows them beside its name in the console; a click
+  chooses one and **M** steps through those that can be used. One that cannot be used on the target is struck
+  through with the reason (out of range, too steep for the radar). The daylight camera can be chosen in the dark
+  and shows the dark. A collector with one sensor has no control. Left alone, every collector looks through the
+  sensor it always did.
+- **What each carries.** MQ-9A: MTS-B camera and infrared, and the AN/APY-8 Lynx radar (0.30 m, to 80 km). MQ-4C:
+  the AN/ZPY-3 radar's ship-imaging mode and a ground strip map from either orbit, and the MTS-B camera and
+  infrared within 68 km. RQ-170: camera and infrared. RQ-4B Block 40 and RQ-180: a radar and nothing else. The
+  eight satellites: one sensor each; none carries both a camera and a radar, so none has a choice.
+- **The rules go by the mode chosen**: sharpness, cloud, darkness, camouflage, and what a radar image can support.
+  A Reaper's radar identifies through cloud, darkness and camouflage where a radar can identify at all, and never
+  classifies or targets. The search against a subject under way is the mode's: 37.5 km for the Lynx.
+- **Tasking, the map cards and the hangar** name every sensor an aircraft carries; a tasking option says what each
+  would give from that orbit.
+
+### Changed
+- **The Red commander** is told whether each collector carries a camera, a radar or both. He no longer camouflages
+  an activity on account of an aircraft that carries only a radar, and camouflage against an aircraft that carries
+  both is worth three quarters of what it was.
+- **An exposure cannot be recorded in a mode its collector lacks.**
+- **The scripted analyst** chooses a sensor where another tells more than the one the orbit opens on. Release seeds
+  score 82 (seed 42) and 93 (seed 73), from 84 and 92; over 42 seeds 73 to 94 with a median of 85, from 73 to 95
+  and 86.5.
 
 ## Unreleased: the watch's weather, drawn everywhere
 

@@ -25,7 +25,7 @@ EARTH_KM = 6371.0088
 FALLBACK_EPOCH = datetime(2026, 12, 14, tzinfo=timezone.utc)
 SENSORS = {"LEGION-4": "EO", "LEGION-6": "EO", "CAPELLA-14": "SAR", "CAPELLA-13": "SAR",
            "PNEO-4": "EO", "SKYSAT-C3": "EO", "ICEYE-X49": "SAR", "UMBRA-07": "SAR"}
-VERSION = "sentry-4"
+VERSION = "sentry-5"
 # Each seed is played on its own day: one of this many, starting the day after the newest cached
 # elements. The orbits are the same real ones; what changes is where they are over the theater.
 DAY_SPREAD = 7
@@ -221,6 +221,10 @@ def _validate(scenario: dict):
             raise ValueError(f"{asset['id']}: route must span 24 hours")
         if not asset["profiles"]:
             raise ValueError(f"{asset['id']}: no collection profile")
+        # every profile opens on a sensor the aircraft carries, and names its night sensor only if it carries one
+        carried = [x["mode"] for x in asset["sensors"]]
+        if len(set(carried)) != len(carried) or any(p["mode"] not in carried or p.get("night_mode", p["mode"]) not in carried for p in asset["profiles"].values()):
+            raise ValueError(f"{asset['id']}: a profile must open on a sensor the aircraft carries")
 
 
 def build_world(seed: int = 42, epoch=None, load: str = "standard") -> dict:

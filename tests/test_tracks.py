@@ -305,7 +305,7 @@ def test_a_save_from_before_red_moved_is_refused_and_a_new_watch_is_given(tmp_pa
     """The edition changed with the switch: a stored watch of the edition before is not played against these rules."""
     import copy
     from watchfloor import continuous, continuous_server as server
-    assert continuous.VERSION == "sentry-4"
+    assert continuous.VERSION == "sentry-5"
     world = server.new_watch(json.loads((FIXTURES / "world-42.json").read_text()))
     old = copy.deepcopy(world)
     old["meta"].update(version="sentry-3", moving_targets=False)
@@ -316,7 +316,7 @@ def test_a_save_from_before_red_moved_is_refused_and_a_new_watch_is_given(tmp_pa
     with store.acquire(None) as (sid, session, _):
         store.commit(sid, session, old)
     with server.SessionStore(tmp_path / "saves", world_factory=lambda: server.new_watch(copy.deepcopy(world))).acquire(sid) as (_, fresh, created):
-        assert fresh.world["meta"]["version"] == "sentry-4" and fresh.world["meta"]["moving_targets"] is True
+        assert fresh.world["meta"]["version"] == continuous.VERSION and fresh.world["meta"]["moving_targets"] is True
         # the browser keeps its record of a watch under the watch's own name, so the old decisions are not replayed here
         assert server.browser_world(fresh.world)["id"] != server.browser_world(old)["id"]
 
