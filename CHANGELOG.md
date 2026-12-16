@@ -58,6 +58,78 @@ requirements, which variants, which White Cell events); when each falls is now t
   within two points of what they were. The largest rises are seeds 6 and 42 (+7), whose late requirements now arrive
   hours earlier; the largest falls are seeds 30 (−9), 13 and 28 (−8), each with a movement requirement that had
   twelve hours or all day and now has six to ten.
+## Unreleased: Blue's airfields, and aircraft that leave and return to them
+
+Blue's three bases are places in the world, Blue's aircraft stand on them, and each sortie begins with a taxi and a
+take-off and ends with an approach and a landing, all seen from the aircraft's own sensor. The rules, the replayed
+route, the scoring, the evidence rule, saves and the world payload are unchanged. `docs/CORAL_SENTRY.md` ("Blue's
+airfields") says what of each base is from the public record and what is fill.
+
+### Added
+- **Andersen, Basa and Antonio Bautista** (`blue-bases.js`, `scenes-blue.js`), built as the target scenes are:
+  the real runways (two parallel at Andersen on its plateau above the cliffs; one among the rice fields at Basa;
+  Puerto Princesa's one runway between the town and the sea), taxiways, aprons and stands, hangars, tower, fuel,
+  the base, a perimeter, and the country round each. Airfield lighting comes on at dusk. A base is stood up only
+  for a picture that can see it.
+- **Blue's aircraft on the ground** (`blue-aircraft.js`): the Hangar's models at true size on their own parking
+  places, with ground equipment for parked, turning round and in repair, visible from overhead and from each other.
+- **The drawn flight** (`blue-flight.js`): engine start, taxi to the runway into the wind, the take-off run at the
+  type's own performance, the climb and the turn on course to a join with the rules' route; and home by a descent,
+  a three-degree final, touchdown at the rules' minute, the landing run, the taxi in and the shut-down.
+- **The view from the field** (`blue-sight.js`): the sensor of an aircraft on the ground or near its base is the
+  free look from its turret, ahead unless the operator turns it, and carries on into the en-route free look
+  without a cut. The console's status line says what the aircraft is doing.
+
+### Changed
+- The sensor of an aircraft on the ground opens its console (it opened the tasking dialog), and the console stays
+  open when the aircraft lands (it closed with "The aircraft is no longer airborne"). The console's Task button
+  tasks it as before.
+- The Surface view of a selected aircraft with a camera works on the ground as in the air.
+- An aircraft with a radar and no camera (the RQ-4B, the RQ-180) shows no picture on the ground or below 600 m and
+  says why.
+- The map draws an aircraft along its drawn path near its field.
+- The free look cuts away the ground nearer than a quarter of the camera's height above the ground where the sight
+  gives one (a camera on Andersen's plateau stands two metres above the apron and 167 m above the sea); any other
+  free look is as it was.
+
+## Unreleased: the horizon view, second pass: the lens, the real night sky, a pitch slider, and the look from the ground up
+
+A second pass on the view from an aircraft's turret. The rules, the evidence record, the scoring and the ground
+picture are unchanged; satellites' pictures are untouched.
+
+### Added
+- **A pitch slider** beside the zoom slider in the sensor console, with the same look and behaviour (drag, a click on
+  the track, the arrow keys when it has the focus, the chevrons, a readout). The top of its track is level, straight
+  ahead at 0°; the bottom is 90°, straight down. It is a readout as much as a control: it follows Page Up and Page
+  Down, H, R and the swing onto a target, and moving it lifts the look off a target exactly as Page Up does. The keys
+  still lift the line of sight up to 14° above level; the mark then stays at the top of the track and the readout
+  says how far above (`+14°`). It is shown for an aircraft's camera only: not for a radar in use, and not for a satellite.
+- **The real night sky.** The stars in the free look are the real ones in their places for the camera's latitude and
+  longitude and the watch's date and time: every star to magnitude 5.5 (2,851) with its magnitude and colour, turned
+  by the sidereal time with precession from J2000, dimmed toward the horizon by the same air that dims the sun, by
+  cloud, twilight, moonlight and haze. The Milky Way's band is drawn where a real outline catalogue puts it, when the
+  sky is dark enough. The five naked-eye planets are placed from Keplerian elements. The Moon is in its true place
+  (as seen from the aircraft, parallax included) and phase, by day and by night, lights the sea and the cloud by how
+  much of it is lit, and shows its phase under a narrow lens. `frontend/src/star-catalogue.js` (the arithmetic) and
+  `star-catalogue-data.js` (the data, 44 kB, made by `scripts/build_star_catalogue.py`); no new dependency and
+  nothing fetched at run time. Sources and licence are in `watchfloor/web/assets/ATTRIBUTION.md`, which the
+  standalone edition's credits include. A thermal camera shows no stars.
+- **The globe's star background** is the same catalogue, turned with the clock (it was a seeded random field).
+- **The lens.** The sun (and at night the Moon) blooms: what is brighter than the picture can hold spreads in the
+  glass at three breadths and veils the frame; the disc is flattened and reddened on the horizon and cut by cloud and
+  the Earth; a thermal camera sees it as a saturating source.
+
+### Changed
+- **Cloud in the free look** is one model from the aircraft to the horizon: the evidence mask's own pattern at every
+  range (no hand-over between a near mask and a far lattice), tops with the plan view's masses and cells, towers with
+  hard sides and anvils where the weather convects, detail keyed to what a pixel of the lens can hold.
+- **The sea** to the horizon: whitecaps by the local wind, swell at a low sun, cloud shadows that break the glitter,
+  a darker band of mirrored sky near the horizon. **Far land** has aerial perspective, relief shading, a surf line
+  and shallows.
+- **The first free frame** after lifting off a target matches the target picture in colour and contrast.
+- **From the ground up.** The free look holds from two metres above the ground to cruise height: the horizon at eye
+  height, the land read properly at a grazing look, haze that is pale rather than brown, the cloud's underside lit by
+  what comes down through it (white where thin, grey where deep), a uniform grey inside the deck.
 
 ## Unreleased: speeds, typed briefers, saves, and the watch in five steps
 

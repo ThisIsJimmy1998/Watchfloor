@@ -697,6 +697,64 @@ that went wrong:
 under each watch's own line, how each subject under way was found.
 
 
+## Blue's airfields: leaving and coming home
+
+Blue's three bases stand in the world as places, and each sortie begins and ends at one as a flight seen from
+the aircraft's own sensor. None of this is a rule: the replayed route, every access, risk, fuel figure and score
+are what they were (the scripted analyst scores what it scored), and a base is no requirement, has no worksheet
+and no evidence.
+
+**The places** (`blue-bases.js`, `scenes-blue.js`). Andersen Air Force Base on Guam, Basa Air Base on Luzon and
+Antonio Bautista Air Base at Puerto Princesa are built where the exercise puts them, by the same ground, water
+and works engines as the target scenes, and are stood up only for a picture that can see them.
+
+| Base | From the public record | Fill |
+|---|---|---|
+| Andersen | Two parallel runways, 06L/24R (3,218 m) and 06R/24L (3,409 m), about 066 degrees true, on a limestone plateau above sea cliffs at Guam's north end; the main apron and the base south of the runways, a ramp and the munitions area north of them | The plateau is drawn 165 m high (the field is at 188 m) and ends in a sheer cliff on every side, inland too; every taxiway, stand, hangar and building |
+| Basa | One runway, 03/21, on the Pampanga plain among rice fields; the base on its western side; Floridablanca beside it; a lahar river from the Zambales range | Runway length (2,600 m), the true bearing (028), the parallel taxiway, every building; Mount Arayat and the Zambales range are not drawn; the field is drawn at the level of the plain, not at its 46 m |
+| Antonio Bautista | Puerto Princesa's single runway, 09/27 (2,600 m), from the town to the shore of the Sulu Sea; the airport terminal on its north side and the air force on its south; the bay to the south-west | The shape of both coasts, the town's streets, the port, every building |
+
+Each has runway, taxiway and stand markings, a tower, hangars, fuel, the detachment's ground station, a perimeter
+road and fence, and airfield lighting that comes on with the dusk at that place: white runway edges, green
+thresholds and red ends, approach bars, a slope indicator, blue taxiway edges, apron floodlights and a beacon.
+
+**The aircraft** (`blue-aircraft.js`). Each of Blue's aircraft stands on its own parking place whenever the rules
+have it on the ground, as the Hangar's model at true span, with ground equipment for its state: chocks, a power
+cart and wingtip cones when ready; a refueller and a crew truck while turning round; a platform, tool trolleys
+and a tug while in repair. A conventional airframe is a strong radar return and the two flying wings nearly none.
+
+**The flight** (`blue-flight.js`). The rules fly a point: at the minute an order takes effect it is over the base at
+cruising speed, and at the end it is over the base again and down within the minute. The drawn aircraft:
+
+- is lined up on the runway in use (into the wind of the watch's weather) when the order takes effect and starts
+  its take-off run at that second. Its engine start and taxi are drawn in the minutes before, which a watch
+  played forward never saw (the order did not exist) and a rewound one does;
+- accelerates at its type's own rate (a Reaper leaves the ground at 58 m/s after forty seconds; the high-altitude
+  aircraft sooner and steeper), climbs straight ahead, turns on course and catches the rules' point, which had a
+  minute's head start at cruising speed, by flying at most 1.3 times the rules' speed. They meet in position,
+  height and heading six to fourteen minutes after the run begins; from there the drawn aircraft is the rules';
+- on the way home leaves the rules' route in time to descend at its own rate (ten minutes for a Reaper, seventeen
+  for a Global Hawk), flies round to a straight final approach three degrees steep, and touches down at the
+  second the rules land it. The landing run, the taxi in and the shut-down fall in the first minutes of its
+  turn-round;
+- flies one circuit if it is recalled within minutes, and abandons its take-off on the runway if recalled within
+  seven minutes of launching. Two aircraft of one base that the rules launch in the same minute roll 35 seconds apart.
+
+The map's marker and track follow the drawn path near the field (`drawnRoute`).
+
+**The view** (`blue-sight.js`). Opening the sensor of an aircraft on the ground shows the airfield from its turret,
+a metre or so above the pavement, level and ahead: it is the free look, with its controls, and nothing can be
+collected through it. It looks along the taxiway, then the runway, then ahead and a little down in the climb, and
+when the drawn path joins the rules' route the same line of sight carries on as the turret's ordinary free look
+(R returns it to the cued ground). Coming home the turret swings up from the ground it was on to the way ahead.
+The status line says what the aircraft is doing: `Taxiing to runway 21`, `Take-off roll, runway 21 · 62 kt`,
+`On final, runway 21 · 2.3 km to run`. The Triton, which opens on its radar, shows its turret's camera on the
+field and keeps it until M gives the radar back.
+
+The RQ-4B and the RQ-180 carry an imaging radar and no camera. Their operator has no picture on the ground or
+below 600 m, where a radar does not transmit; the console says so and gives the status in words. Above that the
+radar picture is the rules' own.
+
 ## One continuous clock
 
 The watch ran on one clock from the start, but under it the day was still cut
