@@ -592,7 +592,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     let near = null;
     if (!isRadar(view.mode)) near = atmosphere.update({world, frame, t, view: {...view, elevation: 90, orbital: true}, aim, spot: centre, site: coverField(world, frame, centre, t, view.cover), drift: driftOf(world, frame, t), weather: wx, flashes: wx.lit, pixel: null});
     atmosphere.mesh.visible = false;
-    horizon.prepare({world, frame, view, t, size: {width, height}, near, wx, anchor: aim, centre, ground: own ? {from: .55 * to, to} : null});
+    const prepared = horizon.prepare({world, frame, view, t, size: {width, height}, near, wx, anchor: aim, centre, ground: own ? {from: .55 * to, to} : null});
     returns(view, [], 1);
     renderer.toneMappingExposure = thermal ? .8 : 1.08;
     renderer.setPixelRatio(1); renderer.setSize(rw, rh, false);
@@ -607,7 +607,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     scene.overrideMaterial = horizon.white;
     renderer.setRenderTarget(horizon.things(rw, rh)); renderer.clear(); renderer.render(scene, camera);
     scene.overrideMaterial = null; sun.castShadow = casts; scene.background = back;
-    horizon.drawGlass();
+    horizon.drawGlass(rw, rh, prepared.bright);
     out ??= document.createElement('canvas');
     if (out.width !== width || out.height !== height) { out.width = width; out.height = height; }
     const ctx = out.getContext('2d', {alpha: false});
