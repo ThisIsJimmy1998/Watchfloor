@@ -1,8 +1,9 @@
 // Collection options: what each aircraft could do against a requirement, with the arithmetic of
 // its risk, and when each satellite next passes. The analyst tasks the aircraft; the satellites
 // fly their orbits whether asked or not.
-import {dtg, pct} from './geo.js';
-import {taskingOptions, aircraftAt, pirAt, satelliteStatus, passEffects} from './game.js';
+import {flightAt} from './blue-flight.js';
+import {dtg, hhmm, pct} from './geo.js';
+import {STEP, taskingOptions, aircraftAt, pirAt, satelliteStatus, passEffects} from './game.js';
 import {accessList, isAircraft, isSatellite, TIER_TEXT, MODE_TEXT, isRadar, levelRank, tierRank} from './sensors.js';
 import {cflos, cloudFraction} from './weather-field.js';
 import {aimPoint} from './tracks.js';
@@ -35,6 +36,30 @@ export function passRows(world, game, pir, t, limit = 6) {
     const provisional = !!pir.aim && pir.reports.some(r => r.received > t && r.received <= pass.start);
     return {pass, sat, status, cloud, risk, provisional, late: pass.start >= pir.deadline, fit: fit(pir, pass.mode, pass.tier)};
   }).slice(0, limit);
+}
+
+// The player can give an order between simulation ticks. Show the accepted
+// order immediately, then use the aircraft timeline (including diversions,
+// recall and loss) and the same runway animation the sensor follows.
+export function collectorTask(world, game, asset, t, at = aircraftAt(game.sim, asset.id, t)) {
+  if (!at || at.lost) return null;
+  const tick = Math.floor(t / STEP) * STEP;
+  const pending = game.log.orders.findLast(o => o.asset === asset.id && !o.crew && o.t > tick && o.t <= t);
+  if (pending) {
+    if (pending.rtb) return {stage:'recall', detail:at.phase === 'queued' ? 'Launch cancellation requested' : 'Recall requested'};
+    return {pir:pending.pir, stage:'pending', detail:'Order accepted · starts ' + hhmm(tick + STEP)};
+  }
+  const pir = at.pir;
+  if (!pir || !['queued','transit','station','hold'].includes(at.phase)) return null;
+  if (at.phase === 'queued') return {pir, stage:'queued', detail:`Queued · RWY ${at.runway} · release ${hhmm(at.launchAt)}`};
+  if (at.phase === 'transit') {
+    const f = flightAt(world, game.sim, asset, t);
+    const ground = {hold:'Cleared', start:'Starting', taxi:'Taxiing', lineup:'Lined up', roll:'Takeoff roll'}[f?.phase];
+    if (ground) return {pir, stage:f.phase, detail:ground + (f.runway ? ' · RWY ' + f.runway : '')};
+    const climbing = f?.phase === 'climb';
+    return {pir, stage:climbing ? 'climb' : 'transit', detail:(climbing ? 'Climbing' : 'En route') + (at.eta ? ' · ETA ' + hhmm(at.eta) : '')};
+  }
+  return {pir,stage:at.phase};
 }
 
 export function taskingHtml(world, game, pir, t, only) {

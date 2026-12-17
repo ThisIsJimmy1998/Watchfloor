@@ -2,7 +2,28 @@
 // vegetation. Slopes are analytic derivatives within each noise cell.
 import {regionField, REGION_HALF, REGION_CELLS} from './region-maps.js';
 import {BASA_BED} from './country-river.js';
-import {toLocal} from './world-frame.js';
+import {toLocal, METRES_PER_DEGREE} from './world-frame.js';
+import {R_EARTH} from './geo.js';
+
+// Keep the lane network fixed when a flight leaves an airfield frame.
+// Use metres relative to the central Luzon plain, with the same local
+// correction for meridian convergence as the ground shader.
+export function ruralGrid(frame) {
+  const east = (frame.lon - 120.49) * METRES_PER_DEGREE * Math.cos(Math.PI / 12);
+  const south = (14.99 - frame.lat) * METRES_PER_DEGREE;
+  const scale = frame.mapScale[0], bend = Math.tan(frame.lat * Math.PI / 180) / (1000 * R_EARTH);
+  return {
+    transform: [east, south, scale, bend],
+    u: (x,z) => east + scale * x * (1 - bend * z),
+    v: (x,z) => south + z + .5 * bend * x * x,
+    local(u,v) {
+      let x = (u - east) / scale;
+      const z = v - south - .5 * bend * x * x;
+      x /= 1 - bend * z;
+      return [x, v - south - .5 * bend * x * x];
+    },
+  };
+}
 
 export const TILE = 768;
 const fract = x => x - Math.floor(x);
@@ -29,12 +50,19 @@ export function contour(x, z, slope = null) {
 
 
 const slopeA = [0,0], slopeB = [0,0];
-export function laneDistance(x,z) {
+export function laneDistance(x,z,normal = null) {
   const a = contour(x/5200,z/5200,slopeA);
   const b = contour((.8*x-.6*z+1731)/2444,(.6*x+.8*z-977)/2444,slopeB);
   const dx = slopeA[0]+(.55/.47)*(.8*slopeB[0]+.6*slopeB[1]);
   const dz = slopeA[1]+(.55/.47)*(-.6*slopeB[0]+.8*slopeB[1]);
-  return Math.abs(a+.55*b)*5200/Math.max(.008,Math.hypot(dx,dz));
+  const length = Math.max(.008, Math.hypot(dx,dz));
+  const distance = (a+.55*b)*5200 / length;
+  if (normal) {
+    normal.x = dx / length;
+    normal.z = dz / length;
+    normal.distance = distance;
+  }
+  return Math.abs(distance);
 }
 
 // Preserve the dry bars and the channels of the broad mountain river.

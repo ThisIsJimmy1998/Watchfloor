@@ -29,13 +29,15 @@
 .wf-shell .wf-topnav .wf-menu-launch {color:#aae8dd;white-space:nowrap}
 @media(max-width:760px){.wf-shell .wf-topnav kbd{display:none}}
 
-.wf-pause-actions button[data-choice=restart] {margin-top:7px;color:#ffceae}
+.wf-pause-actions button[data-choice=new] {margin-top:7px}
+.wf-pause-actions button[data-choice=restart] {color:#ffceae}
+.wf-shell .wf-restart button[data-new-game] {color:#052923;background:#81dfd2;font-weight:600}
 .wf-restart p {font:14px/1.55 var(--sans, system-ui);color:#c6d7de;margin:0 0 13px}
 .wf-restart>div {display:flex;justify-content:flex-end;gap:10px;margin-top:24px}
 .wf-shell .wf-restart button {padding:12px 16px;background:#213844;border-radius:4px;color:#eaf5fa;font-size:14px}
 .wf-shell .wf-restart button[data-restart] {color:#341b0c;background:#ffc09a;font-weight:600}
 .wf-shell .wf-restart button:hover {filter:brightness(1.18)}
-@media(max-height:530px) {
+@media(max-height:608px) {
   .wf-shell .wf-pause:not(.wf-saves){width:500px;padding:14px 16px;max-height:calc(100dvh - 16px)}
   .wf-shell .wf-pause>header{margin-bottom:12px;padding-bottom:10px}
   .wf-pause>header h2{font-size:22px;margin-top:2px}

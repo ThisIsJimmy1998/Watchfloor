@@ -64,6 +64,7 @@ export function buildMetro(place,world) {
   d.build(group,elevation,finish);
   const city=batch.mesh('park and avenues');
   city.material=finish;
+  city.userData.blockMetres = 250;
   city.position.y=elevation;
   group.add(city);
   const leaves=fieldLeaves(paintMaterial({side:THREE.DoubleSide,roughness:.9}));

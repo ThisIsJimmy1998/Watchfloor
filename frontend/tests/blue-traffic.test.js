@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {world, memoryStorage, newGame} from './helpers.js';
 import {simulate, aircraftAt, taskingOptions} from '../src/game.js';
-import {taskingHtml} from '../src/tasking-ui.js';
+import {collectorTask, taskingHtml} from '../src/tasking-ui.js';
 import {trafficAt} from '../src/blue-traffic.js';
 import {flightAt} from '../src/blue-flight.js';
 import {FIELDS, padOf} from '../src/blue-bases.js';
@@ -77,6 +77,38 @@ test('a three-minute wait appears in the options, delays actual transit, and sur
     assert.deepEqual(trafficAt(world, sim, at, 'BASA'), trafficAt(world, again, at, 'BASA'));
     assert.deepEqual(aircraftAt(sim, id, at), aircraftAt(again, id, at));
   }
+});
+
+test('the collection board tracks an accepted order through the queue, departure and station, including seeks', () => {
+  const game = newGame(), id = reaper.id;
+  const status = t => collectorTask(world,game,reaper,t);
+  assert.ok(game.order(id,fixed.id,'close',239.5).ok);
+  assert.equal(status(239),null);
+  assert.equal(status(239.5).stage,'pending');
+  assert.equal(status(239.5).pir,fixed.id);
+  assert.equal(status(240).stage,'queued');
+  assert.match(status(300).detail,/Queued .*RWY .*0007Z/);
+  const phases = new Set();
+  for(let t=420;t<700;t+=2) {
+    const task = status(t);
+    assert.equal(task.pir,fixed.id);
+    phases.add(task.stage);
+  }
+  for(const phase of ['taxi','roll','climb']) assert.ok(phases.has(phase),phase);
+  const station = game.sim.events.find(e=>e.kind==='on_station' && e.asset===id);
+  assert.equal(status(station.t).stage,'station');
+  assert.equal(status(station.t-60).stage,'transit');
+  assert.match(status(station.t-60).detail,/En route .*ETA/);
+  assert.equal(status(410).stage,'queued');
+  const second=world.pirs.find(p=>p.id!==fixed.id && !p.issued);
+  assert.ok(game.order(id,second.id,'close',301).ok);
+  assert.equal(status(300).pir,fixed.id);
+  assert.equal(status(301).pir,second.id);
+  assert.equal(status(360).pir,second.id);
+  game.recall(id,361);
+  assert.equal(status(361).stage,'recall');
+  assert.equal(status(420),null);
+  assert.equal(status(305).pir,second.id);
 });
 
 test('a retask keeps the slot, a recall frees it, and neither rewrites a prior preview', () => {

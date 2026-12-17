@@ -53,6 +53,7 @@ export function buildManila(place,world) {
   surfaces.push(batch.mesh(upland?'Northern avenues':'Pasig crossings'));
   for(const mesh of surfaces) {
     mesh.material=material;
+    mesh.userData.blockMetres = 250;
     mesh.position.y=elevation;
     group.add(mesh);
   }

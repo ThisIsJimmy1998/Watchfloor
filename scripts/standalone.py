@@ -61,6 +61,24 @@ def credits():
     return '\n\n'.join(escape(p.read_text(encoding='utf-8'), quote=False) for p in sources)
 
 
+def exercise_bank(first, load, count=32):
+    """Store full engine draws, sharing unchanged fields and identical orbit tables."""
+    routes, games = [first['satellites']], []
+    # Keep both release seeds available for cross-seed saves in either edition.
+    for seed in (42, 73, *range(1, count + 1)):
+        if len(games) + 1 >= count:
+            break
+        if seed == first['seed']:
+            continue
+        other = build_world(seed, load=load)
+        satellites = other['satellites']
+        if satellites not in routes:
+            routes.append(satellites)
+        changes = {k: v for k, v in other.items() if k != 'satellites' and v != first.get(k)}
+        games.append({'route': routes.index(satellites), 'changes': changes})
+    return {'routes': routes[1:], 'games': games}
+
+
 def bundle(path, seed=42, load='standard'):
     notices = credits()
     # The retired cargo-ship briefing backdrop is retained for the legacy
@@ -93,6 +111,7 @@ def bundle(path, seed=42, load='standard'):
 <script>window.CA_EMBEDDED={as_js(assets)};</script>
 <script>{inline_script(script)}</script>
 <script>const exercise={as_js(world)};
+const exerciseBank={as_js(exercise_bank(world, load))};
 {inline_script(runtime)}</script></body></html>"""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(html, encoding='utf-8', newline='\n')

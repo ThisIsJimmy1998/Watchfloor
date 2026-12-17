@@ -5,7 +5,7 @@ import {bindSpill} from './airfield-lighting.js';
 import {compactModel, roadVan} from './airfield-vehicles.js';
 import {headlightGeometry,headlights,lampSurfaces} from './model-lights.js';
 import {actor,vehiclePaint} from './street-actors.js';
-import {paintMaterial} from './target-core.js';
+import {kit,paintMaterial,tone} from './target-core.js';
 import {inSight,observerLens} from './observed.js';
 
 let car,commercial;
@@ -48,8 +48,25 @@ function model(kind) {
   return built;
 }
 
-function batch(group,kind,capacity) {
-  const {body,finish,lenses}=model(kind);
+// Beyond about eight pixels the windows, bodywork and roof occupy a
+// handful of samples. Keep the same footprint, paint, lights and motion.
+function distantBody(truck) {
+  const shape=kit(), body=tone(0xffffff,.86,.59), glass=tone(0x32434a,.34,.36);
+  if (truck) {
+    shape.box(0,0,6.08,2.15,1.15,body,.19);
+    shape.box(-.72,0,4.52,2.12,1.55,body,1.34);
+    shape.box(2.17,0,1.26,1.98,.94,glass,1.34);
+  } else {
+    shape.box(0,0,4.38,1.89,.78,body,.16);
+    shape.box(-.21,0,2.57,1.71,.41,glass,.94);
+    shape.box(-.21,0,2.17,1.57,.12,body,1.35);
+  }
+  return shape.geometry();
+}
+
+function batch(group,kind,capacity,distant) {
+  const vehicle=model(kind), {finish,lenses}=vehicle;
+  const body=distant ? (vehicle.far ??= distantBody(kind!=='car')) : vehicle.body;
   const cars=new THREE.InstancedMesh(body,finish,capacity);
   cars.name='passing '+kind+'s';
   cars.castShadow=cars.receiveShadow=true;
@@ -163,10 +180,13 @@ export function movingCars(group,{capacity=256,highDetail=16}={}) {
       vehicle.pose(p);
       return;
     }
-    let row=rows.get(kind);
+    const distant=view.preview && lens && ((x-lens.x)**2+(z-lens.z)**2+(y-lens.alt)**2)*lens.sample**2 >
+      (kind==='car' ? .55 : .8)**2;
+    const key=distant ? kind+'-far' : kind;
+    let row=rows.get(key);
     if (!row || row.cars.count>=row.capacity) {
       const old=row;
-      row=batch(layer,kind,old?2*old.capacity:Math.max(1,capacity));
+      row=batch(layer,kind,old?2*old.capacity:Math.max(1,capacity),distant);
       if (old) {
         const {cars}=old;
         row.cars.instanceMatrix.array.set(cars.instanceMatrix.array);
@@ -175,7 +195,7 @@ export function movingCars(group,{capacity=256,highDetail=16}={}) {
         row.cars.count=cars.count;
         old.dispose();
       }
-      rows.set(kind,row);
+      rows.set(key,row);
     }
     const {cars}=row;
     matrix.makeRotationFromEuler(rotation);

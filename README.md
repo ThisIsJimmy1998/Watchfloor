@@ -109,8 +109,9 @@ Rewind at any time to review what happened. Decisions are made only at the
 latest time; the past is read-only.
 
 **Esc** opens the game menu from the map or sensor console and pauses the watch.
-**Restart game** asks for confirmation before clearing the current watch
-and returning to 00:00 UTC on the same exercise. Named saves stay available.
+**New Game** draws a different seed with a new PIR lineup, issue times and
+weather pattern. **Restart Game** replays the current seed. Both ask for
+confirmation and start at 00:00 UTC at 1×. Named saves stay available.
 **Load game → The watch you left** recovers the last watch with progress.
 **Save game** names a snapshot. **Load game** restores the clock, orders,
 exposures, findings, fixes and reports, then leaves the watch paused. Use
@@ -120,6 +121,10 @@ sensor feed. **Ctrl+S** (Cmd+S on a Mac) saves at once under the default name,
 from the sensor console and the exploitation desk as well. The watch in
 progress is also kept automatically, as before, and is listed as the autosave.
 See [Where your work is kept](#where-your-work-is-kept).
+
+**Collection Management** marks each assigned aircraft with **Tasked** and its PIR.
+The row shows the runway queue and release time, departure phase, en route ETA
+or on-station activity. Select **Retask** to change the assignment.
 
 **Airfield traffic.** Open a Reaper feed at the start of the watch and press
 **P** to run the clock. The view follows nearby traffic and zooms gently
@@ -353,6 +358,11 @@ Open [the watch](http://localhost:8501), or
 requirement load. A seed fixes the requirements, their ground truth, the
 weather, the day the satellites' orbits are flown on, the Red commander's
 disposition, the White Cell's events and every roll of the dice.
+
+The offline HTML includes 32 engine-generated seeds at the chosen requirement
+load. New Game favours unplayed seeds. The active seed survives a reload when
+browser storage is available. Load game can switch back to a bundled seed to
+open a matching save. The local server draws from the full seed range.
 
 To make one self-contained HTML file that plays in a browser with no server:
 

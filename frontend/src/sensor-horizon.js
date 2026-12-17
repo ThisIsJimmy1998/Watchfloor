@@ -32,6 +32,7 @@ import {worldDensity} from './wide-weather.js';
 import {densityFor, topOf, rainOf, moonLocal} from './weather-visuals.js';
 import {LATTICE_GLSL, STREET_GLSL} from './city-pattern.js';
 import {pedestrianPose} from './pedestrians.js';
+import {ruralGrid} from './regional-zones.js';
 import {fieldsGLSL} from './country-fields.js';
 import {branchMotion, canopyWind} from './tree-wind.js';
 import {leafMap, leafCut, leafCover} from './airfield-foliage.js';
@@ -49,9 +50,8 @@ const smooth = (a, b, x) => { const k = unit((x - a) / (b - a)); return k * k * 
 export const BASE = 1150, DECK = 3000, TOPM = 11000;      // metres: the cloud base, the depth of the low deck's own band, the height `topOf` spans above it
 export const FAR_NODES = 128, FAR_STEP = 11000, FAR_SECONDS = 300;   // the field to the horizon: nodes, metres between them, seconds between readings
 const LAND_CELLS = 2048;
-// Coverage and the most significant part of log distance must divide
-// exactly when a multisample pixel contains one, two or three hits.
-export const RANGE_STEPS = 63, COVERAGE_MAX = RANGE_STEPS * 4;
+import {RANGE_STEPS, COVERAGE_MAX, rangeFragment} from './sensor-range.js';
+export {RANGE_STEPS, COVERAGE_MAX};
 const VEIL = .23;                                         // how much of the ground picture's veil a short look down is seen through (matched to its pictures)
 export const REACH = 150000;                             // metres: the picture's frame is anchored no farther than this ahead of the aircraft
 export const LIMITS = {up: 14, down: -89.5, wide: 42};    // degrees: how far the line of sight lifts above level and drops, and the lens's widest field
@@ -1362,14 +1362,11 @@ void main() {
       // (montane forest thins to grass and bare rock on the highest ranges)
       veg = mix(veg, vec3(.085, .09, .06), smoothstep(2300., 3000., high) * .7);
       veg = mix(veg, vec3(.14, .135, .125), smoothstep(3000., 3700., high) * (.5 + .5 * n2));
-      // From low down the land is most of the picture, and it is worked land: fields a few hundred metres across,
-      // each its own crop or fallow or flooded, tree lines along some of their edges, woods in clumps, tracks and a
-      // road every few kilometres, and here and there the roofs of a village. Flat ground, not flat colour. Only
-      // where a pixel can hold it, and on the low ground.
+      // Resolve individual crops, field boundaries and country roads on
+      // the low ground. The village mesh owns the streets and houses.
       float pxg = s0 * hPix / sqrt(muv), lowness = 1. - smoothstep(800., 2500., hAlt), nearby = (1. - smoothstep(12., 110., pxg)) * mix(1. - smoothstep(700., 1500., high), 1., lowness);
       vec3 emit = vec3(0.);
-      if (nearby > 0.) veg = mix(veg, groundFields(m, pxg, n1, n2, cty, high, m0, muv, emit), nearby);
-      emit *= nearby;
+      if (nearby > 0.) veg = mix(veg, groundFields(m, pxg, n2, cty, high, m0, muv), nearby);
       // The grazing footprint on a forested slope can be far shorter
       // than on the flats below. Follow gullies in the relief, varying
       // the grain from wooded ravines to exposed spurs and talus.
@@ -1863,8 +1860,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     fragmentShader: /* glsl */ `
       varying vec3 vEyePoint;
       void main() {
-        float depth = clamp(log2(max(length(vEyePoint), 1.)) / 20., 0., 1.) * ${RANGE_STEPS}.;
-        gl_FragColor = vec4(${COVERAGE_MAX}., 4. * floor(depth), ${COVERAGE_MAX}. * fract(depth), 0.) / 255.;
+        ${rangeFragment}
       }`, toneMapped: false, side: THREE.DoubleSide});
   // Let the air behind a tree show through the same holes as in its colour
   // image. Otherwise a transparent corner of a branch hides the distance
@@ -1920,8 +1916,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   let wanderKey = null;
   u.hFar = {value: farMap}; u.hLand = {value: null}; u.hNoise = {value: noise};
   u.hGroundGrain = {value: seaTiles().grain};
-  u.hRuralEye = {value: new THREE.Vector3()};
-  u.hRuralFocus = {value: new THREE.Vector3()};
+  u.hLaneGrid = {value: new THREE.Vector4()};
   Object.assign(u, coast);
   u.hWindow = {value: 0};
   u.hRainVector = {value: new THREE.Vector3()};
@@ -1997,6 +1992,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     u.hFarBox.value.fromArray(far.box);
     if (frame.id !== landKey) {
       landKey = frame.id; landMap?.dispose();
+      u.hLaneGrid.value.fromArray(ruralGrid(frame).transform);
       landMap = new THREE.CanvasTexture(landChart(frame));
       landMap.magFilter = THREE.LinearFilter; landMap.minFilter = THREE.LinearMipmapLinearFilter; landMap.generateMipmaps = true; landMap.wrapS = landMap.wrapT = THREE.ClampToEdgeWrapping; landMap.flipY = false;
       u.hLand.value = landMap;
@@ -2147,7 +2143,11 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   }
   // Draw the air for a picture of this many samples, then (after the caller has drawn the world into scene() and
   // the things in it into things()) the glass onto the renderer's own canvas.
-  function drawAir(rw, rh, settled) {
+  let coverageSamples = 0;
+  function drawAir(rw, rh, settled, fullWidth = rw, fullHeight = rh) {
+    // Keep the same sample count through a change of live resolution.
+    // Compiling a second pipeline mid-pan can cost more than the frame.
+    coverageSamples = sceneSamples(renderer,fullWidth,fullHeight);
     // (from far above everything the cloud is far off and its picture can be a little coarser)
     const part = settled && u.hAlt.value < 5000 ? 2.6 : 4, w = Math.max(96, Math.round(rw / part)), h = Math.max(72, Math.round(rh / part));
     if (air.width !== w || air.height !== h) air.setSize(w, h);
@@ -2155,10 +2155,15 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     renderer.setRenderTarget(air); renderer.render(airScene, flat); renderer.setRenderTarget(null);
   }
   function fit(target, rw, rh) {
-    if (target.width !== rw || target.height !== rh) {
-      if (target === scene || target === things) target.samples = sceneSamples(renderer, rw, rh);
-      target.setSize(rw, rh);
+    // Use matching coverage for the scene and the range mask.
+    if (target === scene || target === things) {
+      const samples = coverageSamples;
+      if (target.samples !== samples) {
+        target.samples = samples;
+        if (target.width === rw && target.height === rh) target.dispose();
+      }
     }
+    if (target.width !== rw || target.height !== rh) target.setSize(rw,rh);
     return target;
   }
   // Relinquish the large renderbuffers while using a plan-view sensor.

@@ -1,10 +1,8 @@
 // The cities of the region as buildings. From height a city is its painted fabric (sensor-horizon.js): streets, roofs,
 // lamps. Near the camera that is a grey floor, so here the same blocks stand up: the high-rise of the cores, the
 // mid-rise fabric round them, the low roofs of the towns. Built a district (2.6 km) at a time, only for districts
-// within sight and reach of the camera of a free look, kept while they stay near, and levelled by distance: every
-// building inside a few kilometres, only the towers out to thirty, and each district rising from the painted floor
-// as it comes into range so that nothing switches on. Nothing here is random at run time: a district is a pure
-// function of the frame and its own place.
+// within sight of the camera. Keep the actual building heights and hillside elevations at every range. A zoom lens
+// can resolve individual houses outside the usual near band. Distant districts provide just the skyline.
 //
 // The blocks are the painted ones. `cityGrid` below is the lattice the shader paints (a district's streets turned by
 // its own angle, 80 m blocks in a core and 140 m outside), in arithmetic that is exact in a shader's floats and in
@@ -55,6 +53,10 @@ export function buildDistrict(frame, di, dj, cores, claims = [], layer = 'all', 
     return ((field.data[o] * (1 - a) + field.data[o + 4] * a) * (1 - b) + (field.data[o + n * 4] * (1 - a) + field.data[o + n * 4 + 4] * a) * b) / 255;
   };
   const cx = di * DISTRICT, cz = dj * DISTRICT, H = DISTRICT / 2;
+  // A named scene can already own the entire district. Avoid building
+  // the coastline grid and testing thousands of lots just to reject all.
+  if (claims.some(([x0,z0,x1,z1]) => x0 <= cx-H && x1 >= cx+H && z0 <= cz-H && z1 >= cz+H))
+    return {low:null,tall:null};
   if (Math.max(read(cx, cz, 1), read(cx - H, cz - H, 1), read(cx + H, cz - H, 1), read(cx - H, cz + H, 1), read(cx + H, cz + H, 1)) < .5) return {low: null, tall: null};
   // where the district is land: a lattice of true answers, and a building stands only where all round it is land
   const L = 15, land = new Uint8Array(L * L); let dry = 0;
@@ -157,6 +159,20 @@ export function cityWriter(accept = null, landHeight = null) {
   };
   return {
     get count() { return n; },
+    // Paving shares the buildings' sensor material. Subdivide on the
+    // relief grid so a side street follows the hillside between blocks.
+    surface(x, z, l, w, ca, sa, colour, lift, surfaceId = -1) {
+      const c = colourOf(colour), columns = Math.ceil(l / 14), rows = Math.ceil(w / 14);
+      for (let i=0;i<columns;i++) for (let j=0;j<rows;j++) {
+        if (n + 6 > cap) grow();
+        for (const a of [0,2,1,0,3,2]) {
+          const u = l * ((i + Number(a===1 || a===2)) / columns - .5);
+          const v = w * ((j + Number(a>=2)) / rows - .5);
+          const px=x+ca*u+sa*v, pz=z-sa*u+ca*v;
+          put(px,landHeight(px,pz)+3.02+lift,pz,0,1,0,c,1,.58,.39,u,v,surfaceId);
+        }
+      }
+    },
     // l along (ca, -sa), w across it, standing on y0
     box(x, z, l, w, h, wall, roof, y0, ca, sa, id, roofline = true, atGrade = true) {
       if (atGrade && accept && !accept(x, z, l, w)) return;
@@ -233,7 +249,20 @@ export function cityMaterial(lights) {
       // hashing it, or a single window can have thousands of different
       // blind positions across its panes as the eye moves.
       float wfBuilding = floor(vFace.z + .5);
-      if (vFace.y > -.5) {
+      if (wfBuilding < 0.) {
+        // Earth yards, side lanes and mains. Pool the light only on
+        // developed streets, in the local coordinates of each segment.
+        vec2 p = vFace.xy;
+        float grain = sin(.71 * p.x + sin(p.y)) * cos(1.19 * p.y + sin(.31 * p.x));
+        diffuseColor.rgb *= 1. + .087 * grain * (1. - smoothstep(.5, 3., fwidth(p.x) + fwidth(p.y)));
+        if (wfBuilding < -1.5) {
+          bool mainStreet = wfBuilding < -2.5;
+          float u = mainStreet ? abs(p.x) - 17. : p.x;
+          float v = p.y - (mainStreet ? 2.1 : -1.35);
+          float pool = exp(-.016 * u*u - .052 * v*v);
+          wfLitPane = (mainStreet ? .145 : .057) * pool + .002;
+        }
+      } else if (vFace.y > -.5) {
         // Frame, glass, splash course and partial blinds in a mixture of
         // residential, commercial and glazed facades. Keep the glass faces
         // and the night lights on the same window grid.
@@ -303,29 +332,45 @@ export function createCities() {
   const lights = {value: 0}, material = cityMaterial(lights), kept = new Map();
   let frameId = null, cores = [];
   const NEAR = 6500, FAR = 30000, KEEP = 90;
+  const frustum = new THREE.Frustum(), projection = new THREE.Matrix4(), bounds = new THREE.Sphere();
   // `eye` {x, z, alt} the camera over the frame, `aim` the ground point looked at, `fwd` the look's direction on the
   // ground (unit, or null), `night` 0..1 how far the lamps are lit, `claims` the standing places' rectangles.
-  function update({frame, eye, aim, fwd = null, half = .6, night = 0, claims = [], chart = null, budget = 7}) {
+  function update({frame, eye, aim, camera, anglePerPixel = .001, fwd = null, half = .6, night = 0, claims = [], chart = null, budget = 7}) {
     lights.value = night;
     if (frame.id !== frameId) { clear(); frameId = frame.id; cores = CORES.map(c => { const p = toLocal(frame, {lat: c[0], lon: c[1]}); return [p.x, p.z, c[2] * 500]; }).filter(c => Math.hypot(c[0], c[1]) < REGION_HALF); }
     const field = regionField(frame, REGION_HALF);
     group.visible = field.urban && eye.alt < 20000;
     if (!group.visible) return;
-    const wanted = [], reach = FAR, d0 = Math.round(eye.x / DISTRICT), d1 = Math.round(eye.z / DISTRICT), span = Math.ceil(reach / DISTRICT);
-    for (let dj = d1 - span; dj <= d1 + span; dj++) for (let di = d0 - span; di <= d0 + span; di++) {
-      const x = di * DISTRICT - eye.x, z = dj * DISTRICT - eye.z, d = Math.hypot(x, z);
-      if (d > reach) continue;
-      // (in sight: ahead of the camera, or close enough to be under it)
-      if (fwd && d > 4000 && (x * fwd.x + z * fwd.z) / d < Math.cos(Math.min(Math.PI, half + .5))) continue;
-      wanted.push({key: di + '/' + dj, di, dj, d});
+    if (camera) frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    const wanted = [], reach = THREE.MathUtils.clamp(6 / anglePerPixel, NEAR, 12500);
+    const focus = aim || eye;
+    function search(origin, radius, beyond = false) {
+      const d0 = Math.round(origin.x / DISTRICT), d1 = Math.round(origin.z / DISTRICT);
+      const span = Math.ceil(radius / DISTRICT);
+      for (let dj = d1-span; dj <= d1+span; dj++) for (let di = d0-span; di <= d0+span; di++) {
+        const cx = di * DISTRICT, cz = dj * DISTRICT;
+        const x = cx - eye.x, z = cz - eye.z, d = Math.hypot(x, z);
+        const target = Math.hypot(cx - focus.x, cz - focus.z);
+        if (beyond ? (d <= FAR || target > radius) : d > FAR) continue;
+        if (camera) {
+          bounds.center.set(cx, chart?.relief?.heightAt(cx, cz) || 0, cz);
+          bounds.radius = 2100;
+          if (!frustum.intersectsSphere(bounds)) continue;
+        } else if (fwd && d > 4000 && (x*fwd.x + z*fwd.z)/d < Math.cos(Math.min(Math.PI,half+.5))) continue;
+        const resolved = Math.hypot(d, eye.alt) * anglePerPixel < 9;
+        const close = d < reach || (target < 4600 && resolved);
+        wanted.push({key: di + '/' + dj, di, dj, d, close, priority: Math.min(d, target * .83)});
+      }
     }
-    wanted.sort((a, b) => a.d - b.d);
+    search(eye, FAR);
+    if (Math.hypot(focus.x-eye.x,focus.z-eye.z) > FAR-4600) search(focus,4600,true);
+    wanted.sort((a,b) => a.priority-b.priority);
     const t0 = performance.now(), seen = new Set();
     const ownership = claims.map(c => c.map(Math.round).join('/')).sort().join(';');
     const chartBox = chart?.box;
     for (const w of wanted) {
       let e = kept.get(w.key);
-      const close = w.d < NEAR;
+      const close = w.close;
       const useChart = chartBox && Math.abs(w.di * DISTRICT - chartBox[0] - chartBox[2] / 2) < chartBox[2] * .45 &&
         Math.abs(w.dj * DISTRICT - chartBox[1] - chartBox[3] / 2) < chartBox[3] * .45;
       if (e && (e.ownership !== ownership || (useChart && !e.charted))) {
@@ -348,15 +393,13 @@ export function createCities() {
       if (!e) continue;
       // Hysteresis avoids rebuilding the block when the aircraft turns
       // over the boundary. A long flight need not keep every house.
-      if (e.detailed && w.d > NEAR * 1.4) {
+      if (e.detailed && !close && w.d > reach * 1.35) {
         if (e.low) { group.remove(e.low); e.low.geometry.dispose(); e.low = null; }
         e.detailed = false;
       }
       seen.add(w.key); e.used = t0;
-      // rising from the painted floor as it comes into range: the fabric inside a few kilometres, the towers out to thirty
-      const low = 1 - smooth(.72 * NEAR, NEAR, w.d), tall = 1 - smooth(.8 * FAR, FAR, w.d);
-      if (e.low) { e.low.visible = low > .01; e.low.scale.y = Math.max(.01, low); e.low.castShadow = w.d < 4000; }
-      if (e.tall) { e.tall.visible = tall > .01; e.tall.scale.y = Math.max(.01, tall); }
+      if (e.low) { e.low.visible = close; e.low.castShadow = w.priority < 4000; }
+      if (e.tall) e.tall.visible = true;
     }
     for (const [key, e] of kept) if (!seen.has(key)) { if (e.low) e.low.visible = false; if (e.tall) e.tall.visible = false; }
     if (kept.size > KEEP) for (const [key, e] of [...kept].sort((a, b) => a[1].used - b[1].used).slice(0, kept.size - KEEP)) { if (seen.has(key)) continue; drop(e); kept.delete(key); }

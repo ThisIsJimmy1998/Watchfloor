@@ -22,16 +22,25 @@ test('the terrain mesh has the same heights as the ground queries, including bet
   const v = geometry.attributes.position, a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   const {start, count} = geometry.drawRange;
   let samples = 0;
-  for (let i = start + 3; i < start + count; i += 3 * 43) {
+  // Every submitted triangle must be inside the padded footprint. Check
+  // both halves of every cell now that distant columns are excluded.
+  assert.ok(count < 6 * 46 * 46);
+  for (let i = start; i < start + count; i += 3) {
     a.fromBufferAttribute(v, geometry.index.getX(i));
     b.fromBufferAttribute(v, geometry.index.getX(i + 1));
     c.fromBufferAttribute(v, geometry.index.getX(i + 2));
     const p = a.multiplyScalar(.17).addScaledVector(b, .52).addScaledVector(c, .31);
+    assert.ok(Math.max(Math.abs(p.x),Math.abs(p.z)) < 7000 + 3*chart.cell);
     const height = chart.relief.heightAt(p.x + cx, p.z + cz);
     assert.ok(Math.abs(height - p.y) < .002);
     if (height > 25) samples++;
   }
   assert.ok(samples > 40);
+  const initial = geometry.index.array.slice(0,count);
+  fit(chart,{x:cx+22000,z:cz+7200,size:1800});
+  assert.ok(geometry.drawRange.count < count);
+  fit(chart,{x:cx,z:cz,size:14000});
+  assert.deepEqual(geometry.index.array.slice(0,count),initial);
   geometry.dispose();
 });
 

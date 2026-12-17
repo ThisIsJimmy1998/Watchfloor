@@ -92,15 +92,20 @@ export function elevations(frame, chart, levelled = []) {
 }
 
 // The same topology is kept across camera movements. Only replace heights
-// on crossing to another coast chart. Cull unused rows when looking close.
+// on crossing to another coast chart. Submit the local rectangle in one
+// draw, keeping the original triangle diagonal and full-grid normals.
 export function reliefSurface(n, cell) {
   const span = cell * (n - 1);
   const geometry = new THREE.PlaneGeometry(span, span, n - 1, n - 1).rotateX(-Math.PI / 2);
   const positions = geometry.attributes.position;
-  let current;
+  const index = geometry.index.setUsage(THREE.DynamicDrawUsage);
+  const full = index.array.slice();
+  let current, left, right, first, last;
   function fit(chart, footprint) {
     const {box, relief} = chart;
     if (current !== relief) {
+      index.array.set(full);
+      left = null;
       for (let i = 0; i < positions.count; i++) positions.setY(i, relief.samples[i]);
       positions.needsUpdate = true;
       geometry.computeVertexNormals();
@@ -108,10 +113,25 @@ export function reliefSurface(n, cell) {
       current = relief;
     }
     const row = (footprint.z - box[1]) / cell - .5, half = footprint.size * .5 / cell + 2;
-    const first = Math.min(n - 1, Math.max(0, Math.floor(row - half)));
-    const last = Math.min(n - 1, Math.max(first, Math.ceil(row + half)));
-    const stride = (n - 1) * 6;
-    geometry.setDrawRange(first * stride, (last - first) * stride);
+    const col = (footprint.x - box[0]) / cell - .5;
+    const clamp = v => Math.min(n-1, Math.max(0,v));
+    const a = clamp(Math.floor(col-half)), b = clamp(Math.ceil(col+half));
+    const c = clamp(Math.floor(row-half)), d = clamp(Math.ceil(row+half));
+    if (left===a && right===b && first===c && last===d) return;
+    left=a; right=b; first=c; last=d;
+    const stride = (n-1)*6, length = (b-a)*6;
+    let offset = 0;
+    for (let j=c;j<d;j++) {
+      const start = j*stride+a*6;
+      index.array.set(full.subarray(start,start+length),offset);
+      offset += length;
+    }
+    geometry.setDrawRange(0,offset);
+    index.clearUpdateRanges();
+    if (offset) {
+      index.addUpdateRange(0,offset);
+      index.needsUpdate = true;
+    }
   }
   return {geometry, fit};
 }

@@ -48,9 +48,11 @@ export function addBlocks(group, mesh, span = 228, shade = 70, maxHeight = Infin
   lod.add(mesh);
   mesh.frustumCulled = false;
   const reach = mesh.userData.instanceReach;
-  const last = reach && {pose: new THREE.Matrix4(), projection: new THREE.Matrix4(),
+  // The colour pass and range mask share the same camera. Even blocks
+  // without per-instance reach can reuse their first frustum test.
+  const last = {pose: new THREE.Matrix4(), projection: new THREE.Matrix4(),
     model: new THREE.Matrix4(), curve: new THREE.Vector3()};
-  let revision, omitted = false;
+  let revision, omitted = true;
   lod.update = camera => {
     // Orthographic photographs have one scale across all blocks, even
     // on a high plateau. Opt in only small fittings, not the structures.
@@ -65,17 +67,14 @@ export function addBlocks(group, mesh, span = 228, shade = 70, maxHeight = Infin
     let changed = omitted || view?.revision !== revision;
     omitted = false;
     revision = view?.revision;
-    if (last) {
-      // The colour and range passes often draw the same lens twice.
-      if (!changed && last.pose.equals(camera.matrixWorldInverse) &&
-          last.projection.equals(camera.projectionMatrix) && last.model.equals(mesh.matrixWorld) &&
-          last.curve.x === CURVE[0] && last.curve.y === CURVE[1] && last.curve.z === CURVE[2]) return;
-      last.pose.copy(camera.matrixWorldInverse);
-      last.projection.copy(camera.projectionMatrix);
-      last.model.copy(mesh.matrixWorld);
-      last.curve.fromArray(CURVE);
-      changed = true;
-    }
+    if (!changed && last.pose.equals(camera.matrixWorldInverse) &&
+        last.projection.equals(camera.projectionMatrix) && last.model.equals(mesh.matrixWorld) &&
+        last.curve.x === CURVE[0] && last.curve.y === CURVE[1] && last.curve.z === CURVE[2]) return;
+    last.pose.copy(camera.matrixWorldInverse);
+    last.projection.copy(camera.projectionMatrix);
+    last.model.copy(mesh.matrixWorld);
+    last.curve.fromArray(CURVE);
+    if (reach) changed = true;
     frustum.setFromProjectionMatrix(m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     // Optionally drop fittings that project to a fraction of a pixel.
     // Measure the vertical field in metres at the front of each block,

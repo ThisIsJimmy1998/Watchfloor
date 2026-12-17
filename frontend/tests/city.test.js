@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {latticeRand, latticeNoise, cityGrid, coreAt, leafyAt, buildDistrict, DISTRICT, LATTICE_GLSL} from '../src/city-build.js';
+import {PerspectiveCamera} from 'three';
+import {createCities, latticeRand, latticeNoise, cityGrid, coreAt, leafyAt, buildDistrict, DISTRICT, LATTICE_GLSL} from '../src/city-build.js';
 import {frameFor, toLocal} from '../src/world-frame.js';
 import {CORES} from '../src/region.js';
 import {shoreInset} from '../src/regional-relief.js';
@@ -95,4 +96,31 @@ test('Olongapo leaves the irregular rendered shore clear of buildings', () => {
   assert.ok(roofs > 0);
   assert.ok(wet > 100, 'the map and the detailed shoreline differ along this bay');
   assert.equal(fixed, 0, 'every surviving footprint stands on the detailed land');
+});
+
+test('Makati stays at full height through an oblique zoom beyond the near district boundary', () => {
+  const centre = {lat:14.555,lon:121.022}, frame = frameFor(world,centre);
+  const at = toLocal(frame,centre);
+  const aim = {x: Math.round(at.x/DISTRICT)*DISTRICT, z: Math.round(at.z/DISTRICT)*DISTRICT};
+  const cities = createCities();
+  function look(range, fov) {
+    const eye = {x:aim.x, z:aim.z+range, alt:2200};
+    const camera = new PerspectiveCamera(fov,1.6,1,range+3500);
+    camera.position.set(eye.x,eye.alt,eye.z);
+    camera.lookAt(aim.x,0,aim.z);
+    camera.updateMatrixWorld();
+    cities.update({frame,aim,eye,camera,anglePerPixel:2/(camera.projectionMatrix.elements[0]*1200),budget:Infinity});
+    return cities.group.children.filter(m=>m.visible &&
+      Math.hypot(m.geometry.boundingSphere.center.x-aim.x,m.geometry.boundingSphere.center.z-aim.z)<1550);
+  }
+  try {
+    const first = look(5600,18);
+    assert.equal(first.length,2);
+    for (const m of first) assert.equal(m.scale.y,1);
+    const next = look(14400,6);
+    assert.equal(next.length,first.length);
+    for (const m of first) assert.ok(next.includes(m) && m.scale.y===1);
+  } finally {
+    cities.dispose();
+  }
 });

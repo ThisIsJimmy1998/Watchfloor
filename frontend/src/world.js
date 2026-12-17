@@ -1,4 +1,5 @@
 import {aircraftIcon, aircraftPinSize, aircraftRotation, chartAtlas, chartFragment} from './tracking-art.js';
+import {previewPace} from './preview-pace.js';
 import {saveWorldStill} from './world-still.js';
 import {createCoverage} from './coverage.js';
 import {createSites} from './site-layer.js';
@@ -611,6 +612,7 @@ export function createWorld(container, payload, callbacks = {}) {
     callbacks.onStatus?.('WebGL 2 unavailable — timeline mode');
     return { update() {}, resize() {}, setView() {}, focus() {}, setPayload() { return false; }, renderCameraEarth() { return null; }, diagnostics: () => ({ webgl: false, error: String(error) }), destroy() { notice.remove(); } };
   }
+  const pace = previewPace(renderer.getContext());
   const canvas = renderer.domElement;
   canvas.setAttribute('aria-label', 'Operations map. Drag to orbit, scroll to zoom. Select a parked aircraft to task it, or an airborne aircraft or a satellite to open its sensor.');
   canvas.setAttribute('role', 'img'); canvas.tabIndex = 0;
@@ -630,7 +632,7 @@ export function createWorld(container, payload, callbacks = {}) {
   const drawMapPass = createMapPass(passOverlay);
   const camera = new THREE.PerspectiveCamera(43, 1, 0.002, 1800);
   const labelLayer = document.createElement('div'); labelLayer.className = 'world-labels'; labelLayer.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:2'; container.appendChild(labelLayer);
-  let disposed = false, contextLost = false, time = 0, selected = null, quality = null, lastFrame = performance.now(), fps = 60;
+  let disposed = false, contextLost = false, time = 0, selected = null, quality = null, lastFrame = performance.now(), lastDraw = lastFrame, fps = 60;
   const epoch = Date.parse(payload.epoch);
   const epochMillis = Number.isFinite(epoch) ? epoch : Date.UTC(2026, 0, 1);
   const textureState = { day: 'loading', pacific: 'loading', clouds: 'seeded', night: 'loading' };
@@ -1003,7 +1005,7 @@ export function createWorld(container, payload, callbacks = {}) {
     if (e.key === '-') zoomBy(1.25);
   }
   function lost(e) { e.preventDefault(); contextLost = true; callbacks.onStatus?.('Graphics context interrupted — timeline continues. Reload to restore 3D.'); }
-  function restored() { contextLost = false; frames.invalidate(); if (photoCanvas) callbacks.onCameraEarthChange?.(); callbacks.onStatus?.('Graphics restored'); }
+  function restored() { pace.dispose(); contextLost = false; frames.invalidate(); if (photoCanvas) callbacks.onCameraEarthChange?.(); callbacks.onStatus?.('Graphics restored'); }
   canvas.addEventListener('pointerdown', pointerDown); canvas.addEventListener('pointermove', pointerMove); canvas.addEventListener('pointerup', pointerUp); canvas.addEventListener('pointercancel', pointerUp);
   canvas.addEventListener('lostpointercapture', pointerUp);
   canvas.addEventListener('wheel', wheel, { passive: false }); canvas.addEventListener('dblclick', doubleClick); canvas.addEventListener('keydown', keyDown);
@@ -1100,7 +1102,7 @@ export function createWorld(container, payload, callbacks = {}) {
   function update(t, options = {}) {
     if (disposed || contextLost) return;
     time = clamp(Number.isFinite(t) ? t : 0, 0, payload.duration || 86400);
-    const now = performance.now(), dt = Math.min(0.1, Math.max(0.001, (now - lastFrame) / 1000)); lastFrame = now; fps += (1 / dt - fps) * 0.035;
+    const now = performance.now(), dt = Math.min(0.1, Math.max(0.001, (now - lastFrame) / 1000)); lastFrame = now;
     const requestedQuality = options.quality || 'high';
     if (quality !== requestedQuality) { quality = requestedQuality; renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality === 'low' ? 1 : (quality === 'medium' || quality === 'balanced') ? 1.4 : 1.8)); resize(); }
     chart.sunDir.value.copy(sunDirection(epochMillis, time));
@@ -1114,7 +1116,12 @@ export function createWorld(container, payload, callbacks = {}) {
       if (viewName !== 'director') setView('theatre');
     }
     updateCamera(dt, options);
-    if (!frames.changed(time,cameraState,selected,options)) return;
+    // Ease input and advance the watch even when the GPU is still
+    // finishing a map. Leave invalidations pending until we can draw.
+    if (!pace.ready(now) || !frames.changed(time,cameraState,selected,options)) return;
+    const interval = now - lastDraw;
+    if (interval > 0 && interval < 1000) fps += (1000 / interval - fps) * .035;
+    lastDraw = now;
     const chartMix=chartWeight(cameraState.range,textureState.day==='ready');
     closeChart.visible=chartMix>0;
     closeChart.material.blendAlpha=chartMix;
@@ -1279,6 +1286,7 @@ export function createWorld(container, payload, callbacks = {}) {
     selection.visible = !options.cinematic && !!tracks.get(selected)?.screen;
     if (selection.visible) { const track = tracks.get(selected); selection.position.copy(track.p); selection.quaternion.copy(camera.quaternion); selection.scale.setScalar(track.p.distanceTo(camera.position) * 12 / height); selection.material.opacity = 0.55 + 0.2 * Math.sin(time * 0.4); }
     updateBeams(time); renderer.render(scene, camera);
+    pace.submitted(now,false);
   }
   function setPayload(nextPayload) {
     // Streamlit replaces the payload after each command. Retain camera, scene,
@@ -1298,6 +1306,7 @@ export function createWorld(container, payload, callbacks = {}) {
     for (const [event, fn] of [['pointerdown', pointerDown], ['pointermove', pointerMove], ['pointerup', pointerUp], ['pointercancel', pointerUp], ['wheel', wheel], ['dblclick', doubleClick], ['keydown', keyDown], ['webglcontextlost', lost], ['webglcontextrestored', restored]]) canvas.removeEventListener(event, fn);
     const geometries = new Set(), materials = new Set(); for (const root of [scene, photoScene]) root.traverse(o => { if (o.geometry) geometries.add(o.geometry); for (const material of (Array.isArray(o.material) ? o.material : [o.material])) if (material) materials.add(material); });
     for (const g of geometries) g.dispose(); for (const m of materials) m.dispose(); for (const t of textures) t.dispose();
+    pace.dispose();
     wideWeather.dispose();
     renderer.dispose(); renderer.forceContextLoss(); canvas.remove(); labelLayer.remove();
   }

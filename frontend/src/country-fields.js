@@ -6,7 +6,7 @@ import {riverGLSL, riverOrigin} from './country-river.js';
 export const fieldsGLSL = /* glsl */`
 uniform sampler2D hGroundGrain;
 uniform vec2 hWash;
-uniform vec3 hRuralEye, hRuralFocus;
+uniform vec4 hLaneGrid;
 ${riverGLSL}
 
 // A two-octave contour in hPatch defines the local road. Compute its slope
@@ -26,14 +26,16 @@ vec3 fieldRoad(vec2 p) {
   vec2 slope = a.yz + (.55 / .47) * (b.yz * turn);
   return vec3((a.x + .55 * b.x) * 5200., slope) / max(.008, length(slope));
 }
-vec3 nearestLane(vec2 m) {
+vec3 nearestLane(vec2 local) {
+  vec2 m = hLaneGrid.xy + vec2(local.x*hLaneGrid.z*(1.-hLaneGrid.w*local.y),
+                               local.y+.5*hLaneGrid.w*local.x*local.x);
   vec3 a = fieldRoad(m + vec2(3100., -700.));
   vec3 b = fieldRoad(m.yx + vec2(-9400., 5200.)).xzy;
   return abs(a.x) < abs(b.x) ? a : b;
 }
 
-// In the foreground the hand-placed streets, buildings and bridges stand
-// in for flat distant roads and roofs. Keep the crops and orchard rows.
+// Leave the foreground around the airfield to its own roads and bridges.
+// The surrounding crops and orchard rows can continue across the boundary.
 float plainRange(vec2 m) {
   return length(m - hWash + vec2(${riverOrigin(0, 0).map(x => x.toFixed(1)).join(', ')}));
 }
@@ -66,72 +68,8 @@ vec3 fieldRiver(vec2 m, float pixel, float viewUp, vec3 land) {
 
 const mat2 fieldTurn = mat2(.913, .408, -.408, .913);
 const vec2 fieldSize = vec2(227., 153.);
-float fieldBox(vec2 p, vec2 span, float aa) {
-  vec2 edge = abs(p) - span;
-  return 1. - smoothstep(-aa, aa, max(edge.x, edge.y));
-}
 
-// The paint and the raised village share the two quantised centres and
-// magnification of canopyScale. A near roof should have a shadow beneath
-// it, not a second bright rectangle at ground height.
-float ruralDetail(vec2 p, vec3 focus) {
-  vec2 delta = p - focus.xy;
-  return focus.z * (1. - smoothstep(565.*565., 1340.*1340., dot(delta, delta)));
-}
-
-// Ragged strips of dwellings and fruit trees along the lanes. Choose the
-// plots from their centres so a partial plot never makes a translucent roof.
-vec3 fieldVillage(vec2 lanes, float pixel, float sun, vec3 trees, float gravel,
-                  vec3 road, float population, vec3 field, float detail3D) {
-  vec2 size = vec2(20., 23.);
-  vec2 q = lanes / size;
-  q.x += .43 * mod(floor(q.y), 2.);
-  vec4 lot = texelFetch(hGroundGrain, ivec2(floor(q)) & ivec2(255), 0);
-  vec2 centre = (fract(q) - .5) * size;
-  float reach = abs(road.x - dot(centre, fieldTurn * road.yz));
-  vec2 canal = (lanes - centre) / fieldSize;
-  vec2 bank = (.5 - abs(fract(canal) - .5)) * fieldSize;
-  float farm = smoothstep(.68, .88, hRand(floor(canal))) * (1. - smoothstep(20., 52., length(bank)))
-    * step(9., min(bank.x, bank.y));
-  float town = population * (1. - smoothstep(28., 146., reach));
-  float crowd = max(farm, town);
-  if (crowd < .09 || reach < 7.) return field;
-  vec2 clear = .5 * size - abs(centre);
-  float edge = smoothstep(.3, 4.7, min(clear.x, clear.y) + 2.8 * (gravel - .5));
-  float density = smoothstep(.09, .36, crowd) * mix(edge, 1., smoothstep(.31, .72, town));
-  float access = 1. - smoothstep(.8, 1.3 + .55 * pixel, .5 * size.y - abs(centre.y));
-  vec3 yard = mix(trees, vec3(.23, .184, .115) * (.73 + .55 * gravel), .77 * smoothstep(.12, .53, lot.y));
-  if (lot.w < .45 - .32 * crowd) yard = trees;
-  yard = mix(yard, vec3(.245, .213, .141), access * smoothstep(.3, .9, town));
-  yard = mix(field, yard, density);
-  if (lot.w < .45 - .32 * crowd) return yard;
-
-  // The eaves cast shade onto the yard opposite the sun. Some houses have
-  // a smaller wing or a lean-to over the porch. Each roof has two pitches.
-  vec2 p = centre + 5. * (lot.xy - .5);
-  vec2 span = vec2(2.65, 4.1) + 2.9 * lot.zw;
-  vec2 dir = fieldTurn * hSunMap;
-  if (lot.y < .47) { p = p.yx; dir = dir.yx; }
-  float aa = .35 + .36 * pixel;
-  float roof = fieldBox(p, span, aa);
-  vec2 porch = p - vec2(span.x, -1.);
-  vec2 awning = vec2(2.45, 1.7 + 1.7 * lot.y);
-  float annex = step(.48, lot.w) * fieldBox(porch, awning, aa);
-  vec2 offset = dir * mix(4.2, .9, sun);
-  float shadow = fieldBox(p + offset, span + .65, .6 + aa);
-  shadow = max(shadow, step(.48, lot.w) * fieldBox(porch + offset, awning, .6 + aa));
-  vec3 tin = mix(vec3(.29, .094, .056), vec3(.35, .37, .35), smoothstep(.08, .24, lot.x));
-  if (lot.z > .86) tin *= vec3(.34, .57, .76);
-  tin *= (.61 + .81 * lot.w) * (1. + .4 * sign(p.x) * dir.x);
-  tin *= 1. + .16 * (1. - smoothstep(.08, .4 + aa, abs(p.x)));
-  vec3 built = mix(yard * (1. - .69 * shadow), tin * .69, annex);
-  built = mix(built, tin, roof);
-  float recess = smoothstep(.035, .34, detail3D);
-  built = mix(built, yard * (1. - .34 * shadow), recess);
-  return mix(yard, built, smoothstep(.12, .21, crowd));
-}
-
-vec3 groundFields(vec2 m, float pixel, float n1, float n2, float worked, float high, float sun, float viewUp, inout vec3 emit) {
+vec3 groundFields(vec2 m, float pixel, float n2, float worked, float high, float sun, float viewUp) {
   float detail = 1. - smoothstep(2., 15., pixel);
   float lod = log2(max(.05, pixel * mix(1., inversesqrt(max(.06, viewUp)), .3)));
   // Rotate and warp each scale differently. The same fine grain tile also
@@ -212,33 +150,11 @@ vec3 groundFields(vec2 m, float pixel, float n1, float n2, float worked, float h
     crop = mix(crop, grove, detail * smoothstep(.6, 4., bund) * (1. - smoothstep(1., 4., pixel)));
   }
   crop = mix(crop, trees, wood);
-  // Houses congregate around the road. Smaller farms have the occasional
-  // stand of trees and sheds beside a channel.
+  // The village pass owns every roof, yard and window. Only the roads
+  // between settlements belong to the country texture.
   detail *= ruralFill(m);
   if (detail > 0.) {
-    vec3 nearest = nearestLane(m);
-    float road = abs(nearest.x);
-    float town = smoothstep(.52, .7, n1 + .16 * n2);
-    if (road < 165. || length(bank) < 70.) {
-      // Roofs beside the lane have the same metric grid as the 3D
-      // houses. Leave the field boundary warp to isolated farm sheds.
-      vec2 lotsAt = road < 165. ? catchment : lanes;
-      float detail3D = road < 165. ? max(ruralDetail(m, hRuralEye), ruralDetail(m, hRuralFocus)) : 0.;
-      vec3 homes = fieldVillage(lotsAt, pixel, sun, trees, tufts.w, nearest, town, crop, detail3D);
-      crop = mix(crop, homes, detail * (1. - smoothstep(.15, .84, wild) * smoothstep(30., 80., road)));
-    }
-    if (hLights > 0. && road<92.) {
-      vec2 towns = catchment / vec2(20.,23.);
-      towns.x += .43 * mod(floor(towns.y),2.);
-      vec4 lot = texelFetch(hGroundGrain,ivec2(floor(towns))&ivec2(255),0);
-      vec2 off = (fract(towns)-.5)*vec2(20.,23.) + 5.*(lot.xy-.5);
-      off.y -= 7.8;
-      float porch = (1.-smoothstep(.85,4.7+pixel,length(off))) * step(.61,lot.w);
-      float laneLight = .5+.5*cos(m.x*.107+m.y*.124);
-      float edge = (1.-smoothstep(.25,7.+pixel,abs(road-3.4))) * pow(laneLight,4.);
-      float inhabited=town*(1.-smoothstep(16.,91.,road))*(1.-smoothstep(490.,900.,high));
-      emit += hLights*detail*inhabited*vec3(1.,.51,.17)*(.0078*porch+.0032*edge+.000138);
-    }
+    float road = abs(nearestLane(m).x);
     float shoulder = 1. - smoothstep(4., 8. + pixel, road);
     float way = 1. - smoothstep(2.5, 3.7 + .42 * pixel, road);
     float stripe = 1. - smoothstep(.05, .14 + .57 * pixel, abs(road - 2.7));

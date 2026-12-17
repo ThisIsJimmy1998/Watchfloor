@@ -7,7 +7,7 @@ const runtime = readFileSync(new URL('../offline.js', import.meta.url), 'utf8');
 const key = 'watchfloor.offline.v1.example';
 const exercise = {id:'example', duration:600, meta:{committed_time:0}};
 
-function boot({saved=null, images={}, storage, legacy=false, scenario=exercise} = {}) {
+function boot({saved=null, images={}, storage, legacy=false, scenario=exercise, exerciseBank} = {}) {
   const renders = [], styles = new Map(), blobs = [];
   const window = {
     CA_EMBEDDED:images,
@@ -29,7 +29,7 @@ function boot({saved=null, images={}, storage, legacy=false, scenario=exercise} 
   // The runtime is a classic inline script sharing the page with other scripts.
   const prefix = 'const root=1, key=2, state=3, start=4, persist=5;';
   runInNewContext(prefix + (legacy ? 'Uint8Array.fromBase64=undefined;' : '') + runtime, {
-    exercise:scenario, window, document, localStorage, atob, Blob,
+    exercise:scenario, exerciseBank, window, document, localStorage, atob, Blob,
     URL:{createObjectURL(blob) { blobs.push(blob); return 'blob:test/' + blobs.length; }},
   });
   return {renders, styles, blobs, read:() => JSON.parse(saved)};
@@ -144,4 +144,34 @@ test('a stale tab cannot revive the previous watch after another tab resets', ()
   assert.equal(reloaded.id,'example.offline.5');
   assert.equal(reloaded.meta.playback_time,30);
   assert.equal(reloaded.meta.playback_playing,false);
+});
+
+test('New Game selects different weather and PIRs, resumes the right watch and can load the original seed', () => {
+  const seed = (id,pattern,keys) => ({
+    id:id===42 ? exercise.id : 'other'+id, seed:id,
+    weather:{pattern,noise_seed:id}, pirs:keys.map((key,i)=>({key,issued:i*30})),
+  });
+  const scenario={...exercise,...seed(42,'typhoon',['A','B']),satellites:['a']};
+  const exerciseBank={routes:[['b']],games:[
+    {route:0,changes:seed(1,'typhoon',['C','D'])},
+    {route:0,changes:seed(2,'fair',['A','C'])},
+    {route:0,changes:seed(3,'rain',['B','A'])},
+    {route:1,changes:seed(4,'fair',['C','A'])},
+  ]};
+  const {renders,read}=boot({scenario,exerciseBank});
+  renders[0].send({type:'checkpoint',t:200,high_water:230,rate:100});
+  renders[0].send({type:'reset',new_game:true});
+  assert.equal(renders[1].world.seed,4);
+  assert.deepEqual(renders[1].world.satellites,['b']);
+  assert.equal(renders[1].world.meta.playback_time,undefined);
+  renders[1].send({type:'checkpoint',t:90});
+  renders[0].send({type:'checkpoint',t:550});
+  const session=boot({scenario,exerciseBank,saved:JSON.stringify(read())});
+  assert.equal(session.renders[0].world.seed,4);
+  assert.equal(session.renders[0].world.meta.playback_time,90);
+  session.renders[0].send({type:'reset',seed:42,load:'standard'});
+  assert.deepEqual(session.renders[1].world.satellites,['a']);
+  assert.deepEqual(session.renders[1].world.pirs,scenario.pirs);
+  assert.equal(session.renders[1].world.seed,42);
+  assert.equal(session.renders[1].world.meta.playback_time,undefined);
 });

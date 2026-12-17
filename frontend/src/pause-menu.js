@@ -4,10 +4,10 @@ import './pause-menu.css';
 
 // This dialog lives above the globe or the still-mounted sensor. Browser modal
 // focus handling keeps the console inert and restores the last focused control.
-export function openPauseMenu(shell, {clock, audio, saves, onClose, onMap, onRestart, initial = 'menu'}) {
+export function openPauseMenu(shell, {clock, audio, saves, onClose, onMap, onRestart, onNewGame, initial = 'menu'}) {
   const dialog = document.createElement('dialog');
   shell.append(dialog);
-  const titles = {menu: 'Game menu', save: 'Save game', load: 'Load game', audio: 'Audio', restart: 'Restart game?'};
+  const titles = {menu: 'Game menu', save: 'Save game', load: 'Load game', audio: 'Audio', restart: 'Restart Game?', new: 'New Game?'};
   let page, saveView;
   function close(resume = true) {
     if (!dialog.isConnected) return;
@@ -22,20 +22,23 @@ export function openPauseMenu(shell, {clock, audio, saves, onClose, onMap, onRes
     dialog.className = 'wf-modal wf-pause' + (files ? ' wf-saves' : '');
     dialog.setAttribute('aria-label', titles[page]);
     dialog.innerHTML = `<header>
-      <div><small>WATCH PAUSED &nbsp; / &nbsp; ${clockText(clock.t)}Z</small><h2>${titles[page]}</h2></div>
+      <div><small>WATCH PAUSED &nbsp; / &nbsp; ${clockText(clock.t)}Z &nbsp; / &nbsp; SEED ${Number(saves.world.seed)}</small><h2>${titles[page]}</h2></div>
       <button type="button" data-back>${page === 'menu' ? 'Resume' : 'Back'} <kbd>Esc</kbd></button>
     </header>`;
     dialog.querySelector('[data-back]').onclick = back;
     if (files) {
       saveView = mountSaves(dialog, {...saves, loadOnly: page === 'load'});
-    } else if (page === 'restart') {
+    } else if (page === 'restart' || page === 'new') {
+      const fresh = page === 'new';
       const body = document.createElement('div');
       body.className = 'wf-restart';
-      body.innerHTML = `<p>Start this exercise again at 00:00 UTC and 1× speed. Your current orders, exposures and reports will be cleared.</p>
-        <p>Named saves stay available. You can recover your last watch under <b>Load game</b>.</p>
-        <div><button type="button" data-cancel>Cancel</button><button type="button" data-restart>Restart game</button></div>`;
+      body.innerHTML = `<p>${fresh
+        ? 'Start a different seed with a new set of PIRs, issue times and weather.'
+        : 'Replay seed ' + Number(saves.world.seed) + ' with the same PIRs, issue times and weather.'} The clock starts at 00:00 UTC at 1×.</p>
+        <p>Your orders, exposures and reports will reset. Named saves and your last watch are available under <b>Load game</b>.</p>
+        <div><button type="button" data-cancel>Cancel</button><button type="button" ${fresh ? 'data-new-game' : 'data-restart'}>${fresh ? 'New Game' : 'Restart Game'}</button></div>`;
       body.querySelector('[data-cancel]').onclick = back;
-      body.querySelector('[data-restart]').onclick = onRestart;
+      body.querySelector('[data-restart], [data-new-game]').onclick = fresh ? onNewGame : onRestart;
       dialog.append(body);
     } else if (page === 'audio') {
       const body = document.createElement('div');
@@ -79,7 +82,8 @@ export function openPauseMenu(shell, {clock, audio, saves, onClose, onMap, onRes
       choice('load', titles.load, '›', () => show('load'));
       choice('audio', titles.audio, '›', () => show('audio'));
       if (onMap) choice('map', 'Return to map', '↵', () => { close(); onMap(); });
-      choice('restart', 'Restart game', '↻', () => show('restart'));
+      choice('new', 'New Game', 'New seed', () => show('new'));
+      choice('restart', 'Restart Game', 'Same seed', () => show('restart'));
       dialog.append(menu);
     }
     dialog.scrollTop = 0;

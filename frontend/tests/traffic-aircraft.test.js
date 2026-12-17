@@ -1034,3 +1034,47 @@ test('the high-altitude aircraft’s gear pivots are inside the wing fairings or
     a.dispose();
   }
 });
+
+test('afterburners follow the fighter nozzles through roll, climb and rewind', () => {
+  for (const [type, [x,y,offset]] of Object.entries({F35:[-7.2,2,0],F16:[-7.5,1.92,0],F22:[-8.85,2,.89]})) {
+    const a=trafficAircraft(type), jet=a.group.getObjectByName('afterburner');
+    const {power,clockPhase,maskPass}=jet.material.uniforms;
+    assert.equal(jet.visible,false);
+    assert.equal(jet.geometry.attributes.position.count,offset?72:36);
+    const box=new THREE.Box3().setFromObject(jet);
+    close(box.max.x,x);
+    close(box.getCenter(new THREE.Vector3()).y,y);
+    assert.equal(jet.material.depthWrite,false);
+    assert.equal(jet.material.allowOverride,false);
+    jet.onBeforeRender(null,{overrideMaterial:{}});
+    assert.equal(maskPass.value,true);
+    jet.onBeforeRender(null,{});
+    assert.equal(maskPass.value,false);
+    const roll={phase:'roll',speed:45,ground:true};
+    a.update(roll,130);
+    const first=clockPhase.value;
+    assert.equal(power.value,1);
+    assert.equal(jet.visible,true);
+    a.update({phase:'climb',agl:12},140);
+    assert.notEqual(first,clockPhase.value);
+    assert.equal(power.value,1);
+    a.update({phase:'climb',agl:310},155);
+    assert.ok(power.value>0 && power.value<1);
+    for (const phase of ['climb','final','rollout','taxi-in','parked','taxi','lineup']) {
+      a.update({phase,agl:600},190);
+      assert.equal(jet.visible,false);
+    }
+    a.update(roll,130);
+    assert.equal(first,clockPhase.value);
+    let released=false;
+    jet.geometry.addEventListener('dispose',()=>released=true);
+    a.dispose();
+    assert.ok(released);
+  }
+  for(const type of ['KC130','E3','C17']) {
+    const a=trafficAircraft(type);
+    a.update({phase:'roll',speed:60},65);
+    assert.equal(a.group.getObjectByName('afterburner'),undefined);
+    a.dispose();
+  }
+});

@@ -1,0 +1,66 @@
+// Live sensor pacing. A WebGL draw can return long before it reaches the
+// screen. Poll one fence from the normal animation loop, never wait on the
+// main thread, and let the next frame use the newest simulation and input.
+const STEPS = [1,.86,.72,.60,.50,.42,.35,.30];
+
+export function previewPace(gl, balanced = false) {
+  let fence = null, start = 0, waiting = false, active = false;
+  let level = -1, slow = 0, fast = 0, floor = 0, ceiling = 0, cost = 0;
+  function release() {
+    if (fence) gl.deleteSync(fence);
+    fence = null;
+    waiting = false;
+  }
+
+  // Only change sizes after a run of comparable frames. This avoids
+  // reallocating every offscreen target in response to timing noise.
+  function sample(ms) {
+    cost = .75 * (cost || ms) + .25 * ms;
+    if (!active) return;
+    slow = ms > 43 ? slow + 1 : 0;
+    fast = ms < 25 ? fast + 1 : 0;
+    if (slow >= 2) {
+      level = Math.min(floor,level+(ms>85 ? 2 : 1));
+      slow = 0;
+    } else if (fast >= 18) {
+      level = Math.max(ceiling,level-1);
+      fast = 0;
+    }
+  }
+  function ready(now) {
+    if (!waiting) return true;
+    const elapsed = now-start;
+    if (fence && elapsed < 1500 &&
+        gl.clientWaitSync(fence,0,0) === gl.TIMEOUT_EXPIRED) return false;
+    // Even a multi-second frame should back off on a slow machine. Ignore
+    // long interruptions and bound the influence of one compilation stall.
+    if (!globalThis.document?.hidden && elapsed < 8000) sample(Math.min(250,elapsed));
+    release();
+    return true;
+  }
+  function submitted(from, moving) {
+    release();
+    start = from;
+    active = moving;
+    waiting = true;
+    if (gl?.fenceSync && !gl.isContextLost()) {
+      fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+      if (fence) gl.flush();
+    }
+  }
+  function scale({width,height}, moving) {
+    if (!moving) return 1;
+    const pixels = width*height;
+    const tier = cap => {
+      const index = STEPS.findIndex(k => pixels*k*k <= cap);
+      return index === -1 ? STEPS.length-1 : index;
+    };
+    ceiling = balanced ? tier(950000) : 0;
+    // Keep enough samples to follow a moving subject on small screens.
+    floor = Math.max(ceiling,tier(balanced ? 210000 : 320000));
+    if (level < 0) level = tier(balanced ? 640000 : 1450000);
+    level = Math.min(floor, Math.max(ceiling, level));
+    return STEPS[level];
+  }
+  return {ready,submitted,scale,dispose:release,get cost(){return cost;}};
+}

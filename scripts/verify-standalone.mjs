@@ -27,7 +27,25 @@ const markup = html.replace(/<script>([\s\S]*?)<\/script>/gi, (_, source) => {
     assert(source === game, 'Embedded game differs from the web build');
   }
   if (scripts.length === 3) {
-    checkAssignment(source, 'const exercise=', ';\n' + inline('../../frontend/offline.js'));
+    const divider = source.indexOf(';\nconst exerciseBank=');
+    assert(divider > 0, 'Missing seed bank');
+    checkAssignment(source.slice(0, divider+1), 'const exercise=', ';');
+    const suffix = ';\n' + inline('../../frontend/offline.js');
+    checkAssignment(source.slice(divider+2), 'const exerciseBank=', suffix);
+    const first = JSON.parse(source.slice('const exercise='.length, divider));
+    const bank = JSON.parse(source.slice(divider + ';\nconst exerciseBank='.length, -suffix.length));
+    const routes = [first.satellites, ...bank.routes];
+    const draws = [first, ...bank.games.map(({route,changes})=>({...first,...changes,satellites:routes[route]}))];
+    assert.equal(draws.length,32);
+    assert.equal(new Set(draws.map(w=>w.seed)).size,32);
+    assert.equal(new Set(draws.map(w=>w.weather.pattern)).size,5);
+    assert.equal(new Set(draws.map(w=>w.pirs.map(p=>p.key).join('/'))).size,32);
+    for (const w of draws) {
+      assert(w.satellites?.length && w.satellites.every(s=>s.route?.length));
+      assert.equal(w.pirs.length, first.pirs.length);
+      assert(w.pirs.every(p=>p.issued < p.deadline && p.deadline <= w.duration));
+      assert(w.pirs.some(p=>p.issued>0));
+    }
   }
   scripts.push(new vm.Script(source, {
     filename: `${file}:script-${scripts.length + 1}`, displayErrors: false,
@@ -125,7 +143,7 @@ const blue = initial.world.assets.filter(record => record.side === 'blue');
 assert.deepEqual(Array.from(blue, record => record.name),
   ['MQ-9A 01', 'MQ-9A 02', 'MQ-9A 03', 'MQ-4C 01', 'RQ-4B 01', 'RQ-170 01', 'RQ-180 01'], 'Unexpected Blue aircraft');
 assert.equal(initial.world.label, 'Operation CORAL SENTRY');
-assert.equal(initial.bridge.fixed, true, 'A standalone file carries one exercise');
+assert.equal(initial.bridge.fixed, false);
 assert(initial.world.pirs.length >= 6 && initial.world.pirs.every(pir => pir.truth && pir.reading), 'Missing requirements or their ground truth');
 assert(initial.world.briefing?.speakers?.length === 3, 'Missing the briefing');
 assert.match(initial.world.id, /^.+\.offline\.0$/);
@@ -170,9 +188,25 @@ checkReset(resumed);
 resumed[0].bridge.setValue(checkpoint);
 assert.deepEqual(JSON.parse(records.get(saveKey)), { run: 1 }, 'Stale callback changed the new run');
 assert.equal(boot(storage).renders[0].world.id, resumed[1].world.id, 'Reset did not persist');
+const active = resumed[1], previous = active.world;
+active.bridge.setValue({type:'reset', new_game:true});
+const fresh = resumed[2].world;
+assert.notEqual(fresh.seed,previous.seed);
+assert.notEqual(fresh.weather.noise_seed,previous.weather.noise_seed);
+assert.notEqual(fresh.weather.pattern,previous.weather.pattern);
+const lineup = (w, opening) => Array.from(w.pirs.filter(p => !opening || !p.issued),p=>p.key).sort();
+assert.notDeepEqual(lineup(fresh),lineup(previous));
+assert.notDeepEqual(lineup(fresh,true),lineup(previous,true));
+assert.equal(fresh.meta.playback_time,undefined);
+assert.equal(boot(storage).renders[0].world.id, fresh.id);
+assert(resumed[2].bridge.canStart({seed:previous.seed, id:previous.id.split('.offline.')[0],load:previous.meta.load}));
+resumed[2].bridge.setValue({type:'reset',seed:previous.seed,load:previous.meta.load});
+assert.equal(resumed[3].world.seed,previous.seed);
+assert.deepEqual(resumed[3].world.weather,previous.weather);
+assert.deepEqual(resumed[3].world.pirs,previous.pirs);
 records.set(saveKey, '{');
 assert.equal(boot(storage).renders[0].world.id, initial.world.id, 'Damaged save prevented startup');
 const unavailable = boot().renders;
 unavailable[0].bridge.setValue(checkpoint);
 checkReset(unavailable);
-console.log(`Verified ${scripts.length} scripts, ${images.length} images, ${cssFiles.size} backgrounds, favicon, credits, ${blue.length} Blue records, startup, checkpoint and reset.`);
+console.log(`Verified ${scripts.length} scripts, ${images.length} images, ${cssFiles.size} backgrounds, favicon, credits, ${blue.length} Blue records, startup, checkpoint, seed change and replay.`);

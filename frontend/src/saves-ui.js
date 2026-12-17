@@ -24,6 +24,7 @@ export const exerciseText = save => `${String(save.exercise.title || 'Watchfloor
 // another exercise; save(name) -> {save, kept}; load(save); start(save); say(text, bad) for a word after the dialog closes.
 export function mountSaves(dialog, ctx) {
   const {world, store} = ctx;
+  const canStart = save => typeof ctx.canStart === 'function' ? ctx.canStart(save.exercise) : ctx.canStart;
   const body = document.createElement('div'); body.className = 'wf-saves-body'; dialog.append(body);
   let open = null;                                        // the one row that is showing its rename, delete or export, as {id, what}
   let note = null;                                        // the last thing that happened, said under the form
@@ -39,11 +40,11 @@ export function mountSaves(dialog, ctx) {
     card.innerHTML = `<header><b>${esc(title)}</b><div><span>${esc(exerciseText(save))}</span><em>${esc(whenText(save))}</em></div></header>
       <p>${esc(progressText(save))}</p>
       <small>${auto ? 'The watch in progress, kept by this browser as you play.' : 'Saved ' + esc(dateText(new Date(save.saved_at)))}${save.id === PREVIOUS ? ' · kept automatically when a save was loaded over it' : ''}</small>
-      ${fit.ok ? '' : `<p class="wf-save-why">${esc(fit.why)}${fit.kind === 'exercise' && !ctx.canStart ? ' It can be loaded only where that exercise is open.' : ''}</p>`}`;
+      ${fit.ok ? '' : `<p class="wf-save-why">${esc(fit.why)}${fit.kind === 'exercise' && !canStart(save) ? ' It can be loaded only where that exercise is open.' : ''}</p>`}`;
     const actions = el('div', 'wf-save-actions'); card.append(actions);
     const toggle = what => () => { open = open?.id === save.id && open.what === what ? null : {id: save.id, what}; text = null; paint(); if (open?.what === 'export') exportOf(save); };
     if (!auto && fit.ok) actions.append(press('Load', () => ctx.load(save), 'wf-save-load'));
-    if (!auto && !fit.ok && fit.kind === 'exercise' && ctx.canStart) actions.append(press('Start that exercise and load', () => ctx.start(save)));
+    if (!auto && !fit.ok && fit.kind === 'exercise' && canStart(save)) actions.append(press('Start that exercise and load', () => ctx.start(save)));
     if (!auto) actions.append(press('Rename', toggle('rename')));
     actions.append(press('Export', toggle('export')));
     if (!auto) actions.append(press('Delete', toggle('delete')));
@@ -115,7 +116,7 @@ export function mountSaves(dialog, ctx) {
       const save = await fromText(source), fit = fits(save, world);
       // a save of another exercise is taken only where that exercise can be started; a save of an exercise that has
       // since changed can be replayed nowhere
-      if (!fit.ok && !(fit.kind === 'exercise' && ctx.canStart)) { tell(fit.why + (fit.kind === 'exercise' ? ' It was not imported.' : ''), true); paint(); return; }
+      if (!fit.ok && !(fit.kind === 'exercise' && canStart(save))) { tell(fit.why + (fit.kind === 'exercise' ? ' It was not imported.' : ''), true); paint(); return; }
       if (save.id === PREVIOUS) save.id = 'i' + Date.now().toString(36);
       const kept = store.put(save);
       open = null;

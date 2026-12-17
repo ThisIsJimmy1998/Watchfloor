@@ -9,8 +9,8 @@ import {woodland} from './airfield-foliage.js';
 import {shoreInset} from './regional-relief.js';
 import {corridors} from './regional-corridors.js';
 import {cityMaterial} from './city-build.js';
-import {roadside,villageMesh} from './regional-village.js';
-import {TILE,contour,laneDistance,coverReader,riverMargin} from './regional-zones.js';
+import {villageLayer} from './regional-village.js';
+import {TILE,ruralGrid,contour,laneDistance,coverReader,riverMargin} from './regional-zones.js';
 
 const COUNT = 29;
 const atRoad = (x,z) => laneDistance(x,z)<26;
@@ -39,7 +39,7 @@ export function grove(frame, chart, i, j, claims, home = null) {
   const middle = chart.at(x0+TILE/2,z0+TILE/2);
   if (middle.shore>2600) return [];
   const roads = corridors(frame,x0+TILE/2,z0+TILE/2,TILE);
-  const nearRiver = riverMargin(frame,home);
+  const nearRiver = riverMargin(frame,home), grid = ruralGrid(frame);
   const read = coverReader(frame);
   const result = [];
   const seed = Math.imul(i,257891)^Math.imul(j,831611);
@@ -55,7 +55,8 @@ export function grove(frame, chart, i, j, claims, home = null) {
     if (altitude>2270 || (altitude<44 && read(x,z,3)>.24)) continue;
     const strength = treesAt(x,z,read(x,z,2),altitude);
     if (strength<.603+.036*hash(seed,k+2)) continue;
-    if (atRoad(x+3100,z-700) || atRoad(z-9400,x+5200)) continue;
+    const u=grid.u(x,z), v=grid.v(x,z);
+    if (atRoad(u+3100,v-700) || atRoad(v-9400,u+5200)) continue;
     const radius = (5.7+4.13*hash(seed,k+3)) * (altitude>1450 ? .68 : 1);
     const n = 2 + Math.floor(2.8*hash(seed,k+4));
     for (let t=0; t<n; t++) {
@@ -79,7 +80,6 @@ export function canopyScale() {
   const coverage = (x,z) => 1 - THREE.MathUtils.smoothstep(x*x+z*z, 565*565, 1340*1340);
   return {
     revision: 0,
-    eyeData: new THREE.Vector3(), aimData: new THREE.Vector3(),
     prepare(eye, aim, pixel) {
       // Quantise the centres slightly. A stationary camera or tiny change
       // in bearing need not upload every visible transform again.
@@ -90,8 +90,6 @@ export function canopyScale() {
       if (x===ax && z===az && u===ex && v===ez && low===here && detail===magnified) return;
       ax=x; az=z; ex=u; ez=v;
       low=here; magnified=detail;
-      this.eyeData.set(ex,ez,magnified*low);
-      this.aimData.set(ax,az,magnified);
       this.revision++;
     },
     scale(x,z) {
@@ -105,6 +103,11 @@ export function regionalWood(home) {
   const group = new THREE.Group(), tiles = new Map();
   group.name = 'regional woodland';
   const view = canopyScale(), night={value:0}, homes=cityMaterial(night);
+  const villages=villageLayer(home,homes,(mesh,trees)=>{
+    if (!trees.length) return;
+    const leaves=fieldLeaves(paintMaterial({roughness:.9,side:THREE.DoubleSide}));
+    woodland(mesh,[trees],leaves,true,true,8200);
+  });
   let identity = '', chartInUse;
   const clearTile = tile => {
     group.remove(tile);
@@ -115,18 +118,23 @@ export function regionalWood(home) {
   };
   function clear() {
     for (const tile of tiles.values()) clearTile(tile);
+    villages.clear();
     tiles.clear();
     chartInUse = null;
   }
-  function update({frame,chart,claims,aim,pixel,eye,sync=false}) {
-    group.visible = false;
-    if (!chart?.relief || pixel>3.6 || eye.alt>18000) return;
+  function update(options) {
+    const {frame,chart,claims,aim,pixel,eye,sync=false}=options;
+    group.visible = villages.group.visible = false;
+    if (!chart?.relief || pixel>=16 || eye.alt>20000) return;
     const key = frame.id+'/'+claims.map(q=>q.map(Math.round).join(',')).sort().join('/');
     if (key!==identity || chart!==chartInUse) {
       clear();
       identity=key;
       chartInUse=chart;
     }
+    villages.group.visible = true;
+    villages.update(options);
+    if (pixel>3.6 || eye.alt>18000) return;
     group.visible = true;
     const wanted = new Set(), pending = [];
     view.prepare(eye,aim,pixel);
@@ -151,15 +159,8 @@ export function regionalWood(home) {
     for (const {i,j,label} of pending) {
       if (!sync && performance.now()-start>3) break;
       const tile = new THREE.Group();
-      const plots = roadside(frame,chart,i,j,claims,home);
-      const village = villageMesh(plots,chart,homes);
-      if (village) tile.add(village);
-      let trees = grove(frame,chart,i,j,claims,home);
-      if (plots.length) {
-        trees = trees.filter(([x,,z,r])=>!plots.some(p=>
-          Math.abs(p.x-x)<16 && Math.abs(p.z-z)<16 &&
-          (p.x-x)**2+(p.z-z)**2 < (7.3+.64*r)**2));
-      }
+      const trees = grove(frame,chart,i,j,claims,home)
+        .filter(([x,,z,r])=>villages.canPlant(x,z,r));
       if (trees.length) {
         const leaves = fieldLeaves(paintMaterial({roughness:.9,side:THREE.DoubleSide}));
         woodland(tile,[trees],leaves,true,true,Infinity, mesh => {
@@ -183,12 +184,11 @@ export function regionalWood(home) {
     }
     for (const [id,tile] of tiles) {
       tile.visible=wanted.has(id);
-      if (tile.visible) tile.children[0]?.userData.zoom?.(view);
       if (!tile.visible && tiles.size>44) {
         clearTile(tile);
         tiles.delete(id);
       }
     }
   }
-  return {group, update, night, view, dispose() {clear(); homes.dispose();}};
+  return {group, settlements:villages.group, update, night, view, dispose() {clear(); homes.dispose();}};
 }

@@ -120,6 +120,24 @@ def browser_world(world: dict) -> dict:
     return {**world, "id": world["meta"].get("watch_id", world["id"])}
 
 
+def draw_new_game(world: dict, load: str) -> dict:
+    """Draw a contrasting exercise without changing deterministic seed replay."""
+    def lineup(w, opening=False):
+        return {p["key"] for p in w["pirs"] if not opening or not p["issued"]}
+
+    for _ in range(16):
+        seed = 1 + secrets.randbelow(2147483646)
+        if seed == world["seed"]:
+            continue
+        candidate = build_world(seed=seed, load=load)
+        if (candidate["weather"]["pattern"] != world["weather"]["pattern"]
+                and candidate["weather"]["noise_seed"] != world["weather"]["noise_seed"]
+                and lineup(candidate) != lineup(world)
+                and lineup(candidate, True) != lineup(world, True)):
+            return candidate
+    raise ValueError("Could not draw a different exercise. Please try New Game again.")
+
+
 def handle_command(world: dict, command: dict) -> dict:
     """Shared server/Streamlit command boundary; errors leave the input untouched.
 
@@ -133,7 +151,10 @@ def handle_command(world: dict, command: dict) -> dict:
         load = command.get("load", world["meta"].get("load", "standard"))
         if load not in ("standard", "heavy"):
             raise ValueError("load must be 'standard' or 'heavy'")
-        out = new_watch(build_world(seed=_seed(command.get("seed", world.get("seed", 42))), load=load))
+        if command.get("new_game") is True:
+            out = new_watch(draw_new_game(world, load))
+        else:
+            out = new_watch(build_world(seed=_seed(command.get("seed", world.get("seed", 42))), load=load))
         out["meta"].update(playback_time=0, playback_high_water=0, playback_rate=1,
                            playback_playing=False, briefed=False, command_message="New exercise ready")
         return out

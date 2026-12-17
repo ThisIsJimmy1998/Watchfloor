@@ -424,6 +424,7 @@ export function streetSurface(group, ways, height) {
   g.setIndex(indices);
   const mesh = new THREE.Mesh(g, tarmac());
   mesh.name = 'residential streets';
+  mesh.userData.blockMetres = 320;
   mesh.position.y = height;
   mesh.receiveShadow = true;
   group.add(mesh);

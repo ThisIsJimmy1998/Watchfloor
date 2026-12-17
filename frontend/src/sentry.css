@@ -78,6 +78,24 @@
 .wf-collector{display:flex;align-items:center;gap:6px;border-bottom:1px solid #1b2e3b}
 .wf-collector .wf-asset-row{flex:1;min-width:0;border:0!important;margin:0}
 .wf-collector.lost{opacity:.5}
+.wf-collector.assigned{
+  --task-accent:#87d6f9;
+  box-shadow:inset 3px 0 0 var(--task-accent);
+  background:linear-gradient(90deg,#74c9ef12,transparent);
+}
+.wf-collector:is([data-stage=pending],[data-stage=queued]){--task-accent:#ffcf83}
+.wf-collector[data-stage=station]{--task-accent:#84e5c9}
+.wf-collector .wf-task-badge{
+  display:inline-flex;align-self:flex-start;align-items:center;gap:6px;padding:3px 6px;
+  font:700 10px/1.25 ui-monospace,monospace;letter-spacing:.45px;text-transform:uppercase;
+  color:var(--task-accent);background:#051624;border-radius:3px;
+}
+.wf-collector .wf-task-badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.wf-collector .wf-asset-row small{line-height:1.4;color:#a7bfcc;overflow-wrap:anywhere}
+@media(max-width:520px){
+  .wf-collector .wf-asset-row{gap:6px}
+  .wf-collector-actions{flex-direction:column;align-items:stretch}
+}
 .wf-collector-actions{display:flex;gap:5px;flex-shrink:0}
 .wf-shell .wf-collector-actions button,.wf-shell .wf-schedule button,.wf-shell .wf-ledger-entry button{border:1px solid #33586a;border-radius:3px;padding:6px 9px;font-size:10.5px;font-weight:600;color:#a8dbe4}
 .wf-shell .wf-collector-actions button:hover:enabled,.wf-shell .wf-schedule button:hover,.wf-shell .wf-ledger-entry button:hover{background:#8de1e426;color:#fff}

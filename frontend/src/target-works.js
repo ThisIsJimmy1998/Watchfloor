@@ -204,6 +204,7 @@ export function draft({lights} = {}) {
       const group = new THREE.Group(), geometry = d.kit.geometry();
       geometry.userData.shared = false;
       const solid = kitMesh(geometry);
+      solid.userData.blockMetres = 184;
       if (material) solid.material = material;
       group.add(solid);
       for (const [kind, position] of layers) {

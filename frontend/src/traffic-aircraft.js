@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import {COAT, aircraftKit as kit, aircraftTone as tone,
   aircraftMesh as kitMesh, stencil, lampCover, landingLens, aircraftStrut, aircraftWheel, gearLinkage, propellerBlur, canopyMesh} from './aircraft-finish.js';
 import {aircraftLights} from './blue-aircraft.js';
+import {afterburner} from './afterburner.js';
 import {landingLight} from './model-lights.js';
 import {airframeGroup, indexAirframe} from './aircraft-lod.js';
 
@@ -900,6 +901,12 @@ function chin(k) {
     patch(k,s>0 ? points : points.reverse(),stripe);
   }
 }
+// The metal nozzle and the exhaust volume share the same exit stations.
+const outlets = {
+  F35: [[-7.2, 2, 0, .75]],
+  F16: [[-7.5, 1.92, 0, .63]],
+  F22: sides.map(s => [-8.85, 2, .89*s, .83, true])
+};
 export function exhaust(k, x, y, z, r, flat = false) {
   const n = flat ? 48 : 64, h = flat ? r*.47 : r;
   const curve = u => flat ? Math.sign(u)*Math.abs(u)**.32 : u;
@@ -949,7 +956,7 @@ function f35(k, glazing) {
     fin(k, [[2.04,-3.54,-5.98,1.34,.143],[2.36,-3.81,-6.05,1.461,.131],
       [4.25,-5.11,-7.04,2.18,.061],[4.38,-5.2,-7.11,2.23,.038]], skin35, grey, s, '31');
   }
-  exhaust(k, -7.2, 2, 0, .75);
+  exhaust(k, ...outlets.F35[0]);
   return {flaps, nose: [4.25, 1.67, .29], main: [-1.08, 1.54, .39, 1.52], lamps: [[-2.38, 2.105, 5.284], [-6.53, 4.38, 2.23], [0, 2.947, 0]]};
 }
 
@@ -982,7 +989,7 @@ function f22(k, glazing) {
     hull(k,[[.57,2.34,.12,.05],[-.48,2.33,.36,.39],[-1.977,2.31,.626,.578],
       [-4.35,2.221,.925,.736],[-5.391,2.188,.89,.669],[-6.14,2.16,.832,.513],[-7.634,2.076,.807,.411]],
       skin22,{z:.89*s,n:24,steps:4});
-    exhaust(k, -8.85, 2, .89*s, .83, true);
+    exhaust(k, ...outlets.F22[s < 0 ? 0 : 1]);
   }
   return {flaps, nose: [4.56, 1.67, .3], main: [-1.46, 1.83, .405, 1.69], lamps: [[-2.5, 2.128, 6.736], [-7.13, 5.1, 3.24], [.2, 3.056, 0]]};
 }
@@ -1042,7 +1049,7 @@ function f16(k, glazing) {
     [4.88,-4.832,-6.925,0,.04]], grey, stripe, 1, '21');
   for (const s of sides) fin(k, [[.74, -4.79, -5.32, 1.11, .04], [.81, -4.73, -5.3, 1.07, .04],
     [1.83, -3.33, -4.86, .74, .086]], grey, grey, s);
-  exhaust(k, -7.5, 1.92, 0, .63);
+  exhaust(k, ...outlets.F16[0]);
   return {flaps, nose: [2.422, .823, .25], main: [-1.05, 1.37, .36, 1.19], lamps: [[-1.94, 2.053, 4.939], [-6.116, 4.88, 0], [-.579, 2.75, 0]]};
 }
 
@@ -1614,6 +1621,8 @@ export function trafficAircraft(type) {
   group.rotation.order = 'ZYX';
   const lamps = aircraftLights(...model.lamps);
   body.name='airframe';
+  const plume = outlets[type] && afterburner(outlets[type]);
+  if (plume) group.add(plume.mesh);
   const noseLamp=landingLight(model.landingLight);
   group.add(body, gear, lamps.lights,noseLamp);
   if (model.canopy) group.add(canopyMesh(model.canopy));
@@ -1647,6 +1656,7 @@ export function trafficAircraft(type) {
     gear.children[2].rotation.x = fold;
     flaps.update(a,down);
     lamps.update(a, t, world);
+    plume?.update(a, t);
     const running = lamps.lights.visible;
     noseLamp.pose(a,running);
     if (dish) dish.rotation.y = running ? t * .59 : 0;
@@ -1656,5 +1666,5 @@ export function trafficAircraft(type) {
       rotor.rotation.x = blur.rotation.x = .44*i + (running ? t*(38+.021*i) : 0);
     });
   }
-  return {group, gear, model, update, dispose() { flaps.dispose(); lamps.dispose(); }};
+  return {group, gear, model, update, dispose() { flaps.dispose(); lamps.dispose(); plume?.dispose(); }};
 }

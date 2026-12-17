@@ -71,9 +71,9 @@ export function ward(town, d, keep, x, z, nx, nz, yaw, seed, fill, density) {
   (housing(d).wards ??= []).push(boundary);
 }
 
-// The first development outside a town follows the road. Shops have broad
-// gravel frontages, cottages sit amid trees, a garden or part of a grove
-// may reach the road where a house or two is missing from the row.
+// Concentrate shops and cottages at the entrances to the built wards.
+// Leave both sides of rural stretches open together so that fields and
+// orchard belts can reach the road between settlements.
 export function roadside(d, keep) {
   const lots = housing(d), links = lots.ways.filter(w => w[4] === 2);
   const fields = parcels();
@@ -83,10 +83,21 @@ export function roadside(d, keep) {
     const yaw = Math.atan2(z - v, u - x), run = Math.hypot(x - u, z - v);
     const lane = (x + u) * .5, bank = (z + v) * .5;
     if (!available(lane, bank)) continue;
+    const fringe = lots.wards.some(inside =>
+      inside(lane-165,bank) || inside(lane+165,bank) ||
+      inside(lane,bank-165) || inside(lane,bank+165));
+    // Neighbouring segments on both sides share a clearing or a hamlet.
+    const east = (lane+.37*bank)/540, south = (bank-.37*lane)/565;
+    const patch = Math.floor(east)*173 + Math.floor(south);
+    const hamlet = hash(patch, 81);
+    const du = east-Math.floor(east)-.4-.2*hash(patch, 82);
+    const dv = south-Math.floor(south)-.4-.2*hash(patch, 83);
+    // Taper within a patch, even when the next patch is developed too.
+    const settled = fringe || (hamlet > .28 && Math.hypot(du,dv) < .27+.12*hamlet);
     d.in(lane, bank, yaw, () => {
       for (const s of [-1, 1]) {
         const close = .5 * width + 2;
-        const cluster = hash(Math.floor(lane / 430) * 71 + Math.floor(bank / 350), s);
+        const cluster = .47*hamlet + .53*hash(patch, s);
         const n = cluster > .74 ? 4 : cluster < .22 ? 2 : 3;
         const pitch = (run - 2) / n;
         for (let i = 0; i < n; i++) {
@@ -99,11 +110,11 @@ export function roadside(d, keep) {
             if (!available(...d.where(a + offset * pitch, s * r))) fits = false;
           if (!fits) continue;
           lots.ways.push([near, far, pitch, h(7), -4]);
-          const commercial = pitch > 25 && h(4) < .38;
+          const commercial = pitch > 25 && h(4) < (fringe ? .51 : .16);
           const l = commercial ? pitch - 7 : 10 + 6 * h(10), w = commercial ? 14 + h(12) * 5 : 9 + 3 * h(12);
           const b = s * (close + .5 * w + 5.5 + h(11) * 8);
           const centre = d.where(a, b);
-          if (h(3) < .27 + .81 * cluster && !d.taken(...centre) && available(...centre)) {
+          if (settled && h(3) < .24 + .81 * cluster && !d.taken(...centre) && available(...centre)) {
             let free = true;
             for (const k of [-.56, .56]) for (const j of [-.58, .58]) {
               const p = d.where(a + k * l, b + j * w);

@@ -28,6 +28,29 @@
     }
   }
 
+  // Each entry is an actual Python engine draw. Orbit tables are the largest
+  // item, so all watches from the same exercise day can share one copy.
+  const games = [exercise];
+  if (typeof exerciseBank !== 'undefined') {
+    const routes = [exercise.satellites, ...exerciseBank.routes];
+    for (const {route, changes} of exerciseBank.games) {
+      games.push({...exercise, ...changes, satellites: routes[route]});
+    }
+  }
+  const loadOf = w => w.meta?.load || 'standard';
+  const find = seed => games.find(w => w.seed === seed);
+  const canStart = ex => games.some(w => w.seed === ex.seed && w.id === ex.id && loadOf(w) === (ex.load || 'standard'));
+  const lineup = (w, opening) => w.pirs.filter(p => !opening || !p.issued).map(p => p.key).sort().join('/');
+  function draw(current, recent) {
+    const candidates = games.filter(w => w.seed !== current.seed &&
+      w.weather.pattern !== current.weather.pattern && w.weather.noise_seed !== current.weather.noise_seed &&
+      lineup(w, true) !== lineup(current, true) && lineup(w) !== lineup(current));
+    // Prefer an unseen seed. Once the bank is in use, rotate out the oldest.
+    const unused = candidates.filter(w => !recent.includes(w.seed));
+    if (unused.length) return unused[Math.floor(Math.random() * unused.length)];
+    return candidates.sort((a,b) => recent.indexOf(a.seed) - recent.indexOf(b.seed))[0];
+  }
+  // Keep the original file's storage key so older autosaves still open.
   const key = 'watchfloor.offline.v1.' + exercise.id;
   const root = document.getElementById('root');
   const validTime = t => Number.isFinite(t) && t >= 0 && t <= exercise.duration;
@@ -55,6 +78,8 @@
       const saved = JSON.parse(localStorage.getItem(key));
       if (Number.isSafeInteger(saved?.run) && saved.run >= 0) {
         const state = {run:saved.run};
+        if (Number.isInteger(saved.seed) && find(saved.seed)) state.seed = saved.seed;
+        if (Array.isArray(saved.recent)) state.recent = saved.recent.filter(seed => find(seed)).slice(-games.length);
         if (typeof saved.briefed === 'boolean') state.briefed = saved.briefed;
         checkpoint(state, saved.playback_time, saved.playback_high_water,
           saved.playback_rate, saved.playback_playing);
@@ -77,9 +102,10 @@
 
   function start() {
     const run = state.run;
-    const world = {...exercise, id:exercise.id + '.offline.' + run, meta:{...exercise.meta, ...state}};
+    const current = find(state.seed) || exercise;
+    const world = {...current, id:current.id + '.offline.' + run, meta:{...current.meta, ...state}};
     window.CA.views.continuous.render(root, world, {
-      local:true, fixed:true, setHeight() {},
+      local:true, fixed:games.length === 1, canStart, setHeight() {},
       setValue(command) {
         if (run !== state.run) return; // Ignore late callbacks from an earlier watch.
         // A different tab may have started another run. Never write over it
@@ -95,11 +121,19 @@
           }
         }
         switch (command?.type) {
-          case 'reset':
+          case 'reset': {
+            const recent = state.recent || [current.seed];
+            const next = command.new_game ? draw(current, recent) : command.seed == null ? current : find(command.seed);
+            if (!next || (command.load && loadOf(next) !== command.load)) return;
             state = {run:run === Number.MAX_SAFE_INTEGER ? 0 : run + 1};
+            if (games.length > 1 && (next !== exercise || recent.length > 1 || command.new_game)) {
+              state.seed = next.seed;
+              state.recent = [...recent.filter(seed => seed !== next.seed), next.seed];
+            }
             persist();
             start();
             return;
+          }
           case 'continuous_briefed':
             state.briefed = true;
             break;

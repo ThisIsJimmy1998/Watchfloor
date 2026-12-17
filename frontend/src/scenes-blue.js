@@ -422,6 +422,7 @@ function relief(g, peaks, seed, base = 0) {
   geo.computeVertexNormals();
   const mesh = kitMesh(geo);
   mesh.name = 'far relief';
+  mesh.userData.blockMetres = 2900;
   mesh.castShadow = mesh.receiveShadow = false;
   // This mesh already follows the terrain at roughly kilometre intervals.
   // It never meets the apron and does not need its millimetre tolerance.

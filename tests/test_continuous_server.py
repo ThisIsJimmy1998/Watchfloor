@@ -358,3 +358,23 @@ def test_an_incomplete_save_fails_cleanly(world, tmp_path, field):
     server.save_world(world, path)
     with pytest.raises(ValueError):
         server.load_world(path)
+
+
+@pytest.mark.parametrize("load", ["standard", "heavy"])
+def test_new_game_changes_weather_and_requirements_while_exact_seed_replays(monkeypatch, load):
+    # Re-draw the current seed and then a second typhoon before a different pattern.
+    rolls = iter([42, 4, 73, 1, 2, 3])
+    monkeypatch.setattr(server.secrets, "randbelow", lambda _: next(rolls) - 1)
+    a = server.build_world(42, load=load)
+    b = server.handle_command(a, {"type": "reset", "new_game": True})
+    assert b["seed"] not in (42, 4)
+    assert b["meta"]["load"] == load
+    assert b["meta"]["playback_time"] == b["meta"]["playback_high_water"] == 0
+    assert b["meta"]["playback_rate"] == 1 and not b["meta"]["briefed"]
+    assert a["weather"]["pattern"] != b["weather"]["pattern"]
+    assert a["weather"]["noise_seed"] != b["weather"]["noise_seed"]
+    assert {p["key"] for p in a["pirs"]} != {p["key"] for p in b["pirs"]}
+    assert [p["key"] for p in a["pirs"] if not p["issued"]] != [p["key"] for p in b["pirs"] if not p["issued"]]
+    replay = server.handle_command(b, {"type": "reset", "seed": a["seed"]})
+    for key in ("weather", "pirs", "epoch", "satellites", "white_events", "traffic"):
+        assert replay[key] == a[key]

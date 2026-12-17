@@ -19,10 +19,11 @@ import {dtgOf, reportText, STOPPED_KN, requirementId} from './tracks.js';
 import {isAircraft, isSatellite, collectors, findCollector, accessList, passesFor, TIER_TEXT, tierOf, isRadar, modesOf} from './sensors.js';
 import {canGaze} from './sensor-aim.js';
 import {startCamera} from './camera-session.js';
+import {cameraCache} from './sensor-view.js';
 import {mountExploitation} from './exploit.js';
 import {mountReportDesk} from './report-desk.js';
 import {outbriefHtml, downloadOutbrief} from './outbrief.js';
-import {taskingHtml, passRows} from './tasking-ui.js';
+import {collectorTask, taskingHtml, passRows} from './tasking-ui.js';
 import {loadImage, thumbFor} from './library.js';
 import {createStore, snapshot, fits, safeStorage, PREVIOUS} from './saves.js';
 import {openPauseMenu} from './pause-menu.js';
@@ -68,6 +69,16 @@ let S = null;
 
 // ---------------------------------------------------------------- start, and what the map is handed
 function render(root, payload, api) {
+  // Checkpoint replies queued before a New Game can arrive before the
+  // reset. Only a new watch ID authorizes replacing the current record.
+  if (S?.pendingReset && S.payload.id === payload.id) {
+    if (payload.meta?.command_error) {
+      pendingLoad = null;
+      S.pendingReset = false;
+      toast(payload.meta.command_error, true);
+    }
+    return;
+  }
   const fresh = !!S?.pendingReset;
   if (!S || S.root !== root || S.payload.id !== payload.id || fresh) {
     if (S) destroy();
@@ -536,7 +547,13 @@ function shotRow(s, t) {
 function updatePanel(force = false) {
   if (!S.space.classList.contains('board-open')) return;
   const now = performance.now(), t = S.clock.t, w = world();
-  const signature = [S.tab, Math.floor(t / 60), S.game.revision, S.game.log.shots.length, S.game.log.shots.filter(s => s.finding).length, S.selected].join();
+  // The runway phase and orders can change within a single watch minute.
+  const aircraft = S.tab === 'collection' ? w.assets.filter(isAircraft).map(a => {
+    const at = aircraftAt(sim(), a.id, t);
+    return {a, at, task: collectorTask(w, S.game, a, t, at)};
+  }) : [];
+  const assignments = aircraft.map(({task}) => task ? task.stage + (task.pir || '') : '').join('/');
+  const signature = [S.tab, assignments, Math.floor(t / 60), S.game.revision, S.game.log.shots.length, S.game.log.shots.filter(s => s.finding).length, S.selected].join();
   if (!force && (signature === S.panelSignature || now - S.lastPanel < 700)) return;
   if (!force && S.panelBody.contains(document.activeElement) && document.activeElement.tagName !== 'BUTTON') return;
   S.panelSignature = signature; S.lastPanel = now;
@@ -551,13 +568,17 @@ function updatePanel(force = false) {
       <div class="wf-pir-list">${live.map(s => pirCard(s, t)).join('') || '<p class="wf-empty">No requirement is open.</p>'}</div>
       ${done.length ? `<details class="wf-expired" data-key="done"><summary>${done.length} past the LTIOV</summary>${done.map(s => pirCard(s, t)).join('')}</details>` : ''}`;
   } else if (S.tab === 'collection') {
-    const air = w.assets.filter(isAircraft), sats = w.satellites.filter(isSatellite);
+    const tasked = aircraft.filter(({task}) => task?.pir).length, sats = w.satellites.filter(isSatellite);
     const schedule = openTargets(t).flatMap(p => passRows(w, S.game, p, t, 4).filter(r => !r.late).map(r => ({...r, pir: p}))).sort((a, b) => a.pass.start - b.pass.start).slice(0, 10);
-    html = `<div class="wf-section-head"><div><small>COLLECTION MANAGEMENT</small><h2>Your collectors</h2></div><span class="wf-count">${air.length + sats.length}</span></div>
+    html = `<div class="wf-section-head"><div><small>COLLECTION MANAGEMENT</small><h2>Your collectors</h2></div><span class="wf-count">${aircraft.length + sats.length}</span></div>
       <p class="wf-panel-intro">Aircraft are tasked; satellites fly automatic orbits. Be on the sensor during each access.</p>
-      <h3 class="wf-group-label">Aircraft · you task these</h3>${air.map(a => { const at = aircraftAt(sim(), a.id, t);
-        return `<div class="wf-collector ${at.lost ? 'lost' : ''}"><button class="wf-asset-row" data-asset="${esc(a.id)}"><span class="wf-asset-glyph blue">${assetIcon(a, 28)}</span><span><b>${esc(a.name)} · ${esc(shortType(a))}</b><small>${esc(assetStatus(a, t))}</small></span></button>
-          <span class="wf-collector-actions"><button data-sensor="${esc(a.id)}" ${!at.lost && (!at.airborne || !at.damaged) ? '' : 'disabled'}>Sensor</button><button data-task="${esc(a.id)}" ${at.lost ? 'disabled' : ''}>Task</button></span></div>`; }).join('')}
+      <h3 class="wf-group-label">Aircraft · ${tasked} of ${aircraft.length} tasked</h3>${aircraft.map(({a, at, task}) => {
+        const badge = task?.pir ? `<span class="wf-task-badge">Tasked · ${esc(task.pir)}</span>` : '';
+        return `<div class="wf-collector ${at.lost ? 'lost' : badge ? 'assigned' : ''}" data-stage="${esc(task?.stage || '')}">
+          <button class="wf-asset-row" data-asset="${esc(a.id)}"><span class="wf-asset-glyph blue">${assetIcon(a, 28)}</span>
+            <span><b>${esc(a.name)} · ${esc(shortType(a))}</b>${badge}<small>${esc(task?.detail ?? assetStatus(a, t))}</small></span>
+          </button>
+          <span class="wf-collector-actions"><button data-sensor="${esc(a.id)}" ${!at.lost && (!at.airborne || !at.damaged) ? '' : 'disabled'}>Sensor</button><button data-task="${esc(a.id)}" ${at.lost ? 'disabled' : ''}>${badge ? 'Retask' : 'Task'}</button></span></div>`; }).join('')}
       <h3 class="wf-group-label">Satellites · automatic orbits</h3>${sats.map(a => `<div class="wf-collector"><button class="wf-asset-row" data-asset="${esc(a.id)}"><span class="wf-asset-glyph blue">${icon('satellite', 20)}</span>
         <span><b>${esc(a.name)} · ${esc(a.sensor)}${a.national ? '' : ' · commercial'}</b><small>${esc(assetStatus(a, t))}</small></span></button><span class="wf-collector-actions"><button data-sensor="${esc(a.id)}">Sensor</button></span></div>`).join('')}
       <h3 class="wf-group-label">Next satellite access to open requirements</h3><table class="wf-schedule"><tbody>${schedule.map(r => `<tr class="${r.fit.tone}"><td>${dtg(r.pass.start).slice(3)}</td><td><b>${esc(r.sat.name)}</b><small>${r.pass.mode} · ${Math.round(r.pass.maxElevation)}°${r.pass.dark ? ' · night' : ''}${r.status.down ? ' · ' + esc(r.status.why) : ''}</small></td>
@@ -781,7 +802,7 @@ function openCamera(sourceId, preferred, {ahead = false} = {}) {
   }
   const run = S;
   try {
-    S.camera = startCamera(S.shell, {world: world(), game: S.game, clock: S.clock}, source, {
+    S.camera = startCamera(S.shell, {world: world(), game: S.game, clock: S.clock, quality: S.options.quality, cache: S.cameraCache ??= cameraCache()}, source, {
       preferred, ahead, onMenu: () => pauseMenu(), onExit: endCamera, canRecord: () => !replaying(),
       onTask: isAircraft(source) ? () => { endCamera(); openTasking(sourceId); } : undefined,
       onSource: pir => { endCamera(); sensorMenu(pir); },
@@ -796,7 +817,7 @@ function openCamera(sourceId, preferred, {ahead = false} = {}) {
         else toast(`${shot.id} ordered · the vendor delivers it at ${dtg(shot.availableAt)}`);
       }});
     if (isAircraft(source)) S.radio.attach(S.shell.querySelector('.cam-radio'));
-  } catch (error) { console.error('Sensor unavailable', error); endCamera(); toast('The sensor view needs WebGL. Enable it to operate a sensor.', true); }
+  } catch (error) { console.error('Sensor unavailable', error); endCamera(); S.cameraCache?.clear(); toast('The sensor view needs WebGL. Enable it to operate a sensor.', true); }
 }
 // First-phase exploitation of one delivered image.
 async function openExploit(shotId, {back} = {}) {
@@ -848,11 +869,10 @@ function showOutbrief() {
 }
 function newExercise() {
   const w = world(), confirm = openModal('Start a new exercise?', 'NEW EXERCISE');
-  if (S.api.fixed) {
-    // a standalone file carries one exercise: the watch can only be replayed from the start
-    confirm.append(el('p', 'wf-panel-intro', 'This replaces the current watch and replays this exercise from D1 0000Z. This file carries one exercise; run the local application to draw a different seed.'));
+  if (S.api.canStart) {
+    confirm.append(el('p', 'wf-panel-intro', 'A different seed draws new requirements, weather and events.'));
     confirm.append(savedFirst());
-    confirm.append(button('Replace this watch', 'START THE WATCH AGAIN', () => { S.pendingReset = true; S.api.setValue({type: 'reset', nonce: playerId()}); }, 'wf-primary'));
+    confirm.append(button('New Game', 'NEW GAME', newGame, 'wf-primary'));
     return;
   }
   confirm.append(el('p', 'wf-panel-intro', 'This replaces the current watch. A new seed draws different requirements, ground truth, weather and White Cell events.'));
@@ -934,7 +954,7 @@ function frame(now) {
   else if (wasPlaying && S.clock.rate > 0) { if (S.camera) endCamera(); S.endPending = true; checkpoint(); }
   if (S.endPending && !S.exploit && !S.modal && !S.briefing) { S.endPending = false; showOutbrief(); }
   if (!S.briefing && !S.exploit && !S.disposeHangar) {
-    if (S.camera) { try { S.camera.update(now); } catch (error) { endCamera(); console.error(error); toast('Unable to render the sensor view.', true); } }
+    if (S.camera) { try { S.camera.update(now); } catch (error) { endCamera(); S.cameraCache?.clear(); console.error(error); toast('Unable to render the sensor view.', true); } }
     else S.world?.update(t, mapOptions());
   }
   if (now - S.lastUI > 200) {
@@ -942,7 +962,10 @@ function frame(now) {
     S.sound.update(t, sim().events, ['director', 'surface', 'focus'].includes(S.view), S.clock.playing,
       S.radio.settings.ambient ? S.camera?.ambience() : null);
     if (S.camera) S.radio.update(S.camera.sight(), world().bases, S.clock);
-    updateUI(); S.lastUI = now;
+    // The sensor has its own clock, controls and status. Its exit path
+    // refreshes the underlying map and event panels in full.
+    if (!S.camera || S.modal || S.alert) updateUI();
+    S.lastUI = now;
   }
   if (now - S.lastCheckpoint > 10000 && !S.firstBriefing) { checkpoint(); S.lastCheckpoint = now; }
 }
@@ -1113,9 +1136,9 @@ function pauseMenu(initial = 'menu') {
   const run = S, resume = S.clock.playing;
   S.clock.pause(); S.radio.stop(); checkpoint(); S.toast.classList.add('hidden');
   S.menu = openPauseMenu(S.shell, {
-    initial, clock: S.clock, audio: S.radio, onMap: S.camera ? endCamera : null, onRestart: restartGame,
+    initial, clock: S.clock, audio: S.radio, onMap: S.camera ? endCamera : null, onRestart: restartGame, onNewGame: newGame,
     saves: {world: world(), store: saveStore, current: () => watchNow({id: 'autosave', name: 'Autosave'}),
-      canStart: !!S.api.local && !S.api.fixed, save: saveWatch, load: loadSave, start: startAndLoad},
+      canStart: S.api.canStart ?? !S.api.fixed, save: saveWatch, load: loadSave, start: startAndLoad},
     onClose(restore) {
       if (S !== run) return;
       S.menu = null; S.radio.stop();
@@ -1137,6 +1160,16 @@ function loadSave(save, {keep = true} = {}) {
   const fit = fits(save, world());
   if (!fit.ok) { toast(fit.why, true); return false; }
   return restoreWatch(save, keep);
+}
+
+function newGame() {
+  if (S.pendingReset) return;
+  S.menu?.close(false);
+  if (S.camera) endCamera();
+  S.clock.pause();
+  keepLeft();
+  S.pendingReset = true;
+  S.api.setValue({type: 'reset', new_game: true, load: world().meta.load || 'standard', nonce: playerId()});
 }
 
 // Restart on the same compiled exercise. Reuse the load path so every host,
@@ -1164,6 +1197,7 @@ function restoreWatch(save, keep) {
   if (kept) saveStore.put(wasBefore);
   S.menu?.close(false);
   if (S.camera) endCamera();
+  S.cameraCache?.clear();
   closeModal(); hidePanel();
   const ui = save.ui || {};
   S.loaded = true;
@@ -1253,7 +1287,7 @@ function keyboard(e) {
 function destroy() {
   if (!S) return;
   cancelAnimationFrame(S.raf); clearTimeout(S.toastTimer);
-  S.disposeBriefing?.(); S.disposeHangar?.(); S.camera?.dispose(); S.exploit?.(); S.pictures?.dispose(); S.alertHand?.dispose();
+  S.disposeBriefing?.(); S.disposeHangar?.(); S.camera?.dispose(); S.cameraCache?.clear(); S.exploit?.(); S.pictures?.dispose(); S.alertHand?.dispose();
   window.removeEventListener('keydown', saveKey, true);
   window.removeEventListener('pagehide', S.saveOnExit); window.removeEventListener('keydown', menuKey, true); window.removeEventListener('keydown', keyboard); document.removeEventListener('visibilitychange', S.visibilityHandler);
   window.removeEventListener('pointerdown', S.unlockAudio, true);

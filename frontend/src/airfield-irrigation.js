@@ -111,6 +111,7 @@ export function watercourses() {
       mesh.position.y = floor;
       mesh.receiveShadow = true;
       mesh.name = 'irrigation and riverbanks';
+      mesh.userData.blockMetres = 320;
       g.add(mesh);
     }
   };

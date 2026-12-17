@@ -117,9 +117,9 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   const fraction = (clientX, clientY) => { const box = canvas.getBoundingClientRect(); return {u: (clientX - box.left) / box.width, v: (clientY - box.top) / box.height}; };
   function paint() {
     if (disposed || !state.frame) return;
-    const image = state.frame({width: canvas.width, height: canvas.height});
+    const image = state.frame({width: canvas.width, height: canvas.height}, canvas);
     if (!image) return;
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    if (image !== canvas) ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
     const scale = find('.cam-ruler'), metres = state.metres;
     scale.hidden = !metres;
     if (metres) {                                         // a round length that fits in about a fifth of the picture
@@ -141,6 +141,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     // the eye's gain; a picture on the move is thinned by the sitting when the machine cannot keep up.)
     const factor = Math.min(window.devicePixelRatio || 1, Math.sqrt(2560 * 1600 / (w * h)));
     const width = Math.max(1, Math.round(w * factor)), height = Math.max(1, Math.round(h * factor));
+    if (canvas.width === width && canvas.height === height) return;
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
     onResize?.();                                         // a new shape of picture: the sitting redraws it

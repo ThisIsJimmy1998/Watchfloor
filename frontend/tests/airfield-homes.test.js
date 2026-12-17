@@ -195,6 +195,14 @@ test('irregular rear planting leaves sloped side streets and rural shop entrance
     assert.ok(trees.every(([x,z,r])=>edge(x,z) && lots.plots.planting(x,z,.28*r)));
     for (const [x,z,r] of hedges) assert.ok(Math.abs(z)>.28*r+7);
     assert.equal(lots.ways.filter(w=>w[4]===-1).length,lots.homes.flat().length);
+    const front=lots.homes.flat().filter(([,z])=>Math.abs(z)<50).map(([x])=>x).sort((a,b)=>a-b);
+    assert.ok(front.length>10);
+    let clusterStart=front[0], gaps=0;
+    for (let i=1;i<front.length;i++) {
+      if (front[i]-front[i-1]>120) { clusterStart=front[i]; gaps++; }
+      assert.ok(front[i]-clusterStart<550,'houses cannot run along the entire avenue');
+    }
+    assert.ok(gaps>0,'open ground separates neighbouring clusters on both sides');
     return {trees,homes:lots.homes};
   }
   assert.deepEqual(build(), build());
