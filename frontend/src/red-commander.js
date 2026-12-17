@@ -83,7 +83,11 @@ export function estimate(doctrine, snap) {
     (idle.length ? ` Nothing under way in ${idle.join(', ')} at present.` : ''));
   if (Object.keys(detections).length) lines.push('Adversary ISR aircraft were detected over ' +
     Object.entries(detections).sort().map(([s, n]) => `${s} (${n} time${n > 1 ? 's' : ''})`).join(', ') + '.');
-  for (const o of recon) lines.push(`Reconnaissance of ${o.name}: ${(o.ready || []).join(', ') || 'nothing'} ready to fly; ` +
+  const forecast = of('anticipated_activity');
+  for (const p of forecast.slice(0,2)) lines.push(`Red expects activity in sector ${p.sector} with ${Math.round(100*p.confidence)}% confidence from ${p.sources.join(' and ')} reports.`);
+  for (const o of recon) if (o.seen != null) {
+    lines.push(`${o.source} saw ${o.seen} aircraft on the ground at ${o.name}. Their tasking and readiness are unknown.`);
+  } else lines.push(`Reconnaissance of ${o.name}: ${(o.ready || []).join(', ') || 'nothing'} ready to fly; ` +
     `within reach of sector(s) ${(o.reach || []).join(', ') || 'none'}.`);
   const seen = sorted(new Set(of('comms_observed').map(o => o.channel)));
   if (seen.length) lines.push(`His reports have been observed moving on: ${seen.join(', ')}.`);
@@ -108,7 +112,7 @@ export function estimate(doctrine, snap) {
   const temper = disposition(doctrine, snap.seed);
   if (temper.text) lines.push(temper.text);
   return {stage: st.key, stageName: st.name, intent: st.intent, mainEffort: main, otherActivity: other, detections, threatened, lines,
-    disposition: temper.favours};
+    disposition: temper.favours, ...(forecast.length ? {forecast} : {})};
 }
 
 // Every move the commander considers at this look, each with its worth to him and his reason.
@@ -117,6 +121,7 @@ export function candidates(doctrine, snap) {
   const {observations: obs, turn} = snap, est = estimate(doctrine, snap), st = stageOf(doctrine, snap);
   const now = timed(snap), tempo = snap.tempo || {}, hours = name => (tempo[name] ?? 0) * HOUR;
   const main = new Set(est.mainEffort), lesser = new Set(est.otherActivity), det = est.detections;
+  const likely = Object.fromEntries((est.forecast || []).map(p=>[p.sector,p.confidence]));
   const own = Object.fromEntries(obs.filter(o => o.kind === 'own_sector').map(o => [o.sector, o]));
   const act = Object.fromEntries(obs.filter(o => o.kind === 'own_activity').map(o => [o.sector, o]));
   // a sector where nothing is under way at present is worth little protection
@@ -143,6 +148,10 @@ export function candidates(doctrine, snap) {
       const ready = (tempo.measures?.[type]?.ready?.[1] ?? 0) * HOUR;
       if (snap.end != null && snap.t + ready + WORTH_ORDERING > snap.end) return;
       if (type === 'SAT_INTERRUPTION' && interrupted) return;
+      // Allow time to fly again after a restriction lifts. A new
+      // cruiser or a patrol can cover the intervening watch.
+      if (type === 'AIRBORNE_DENIAL' && obs.some(o=>o.source==='radar') &&
+          used(type,target).some(o=>snap.t-o.until<hours('again'))) return;
       // the adversary has adapted to a measure used against the same target in the last few hours
       repeat = used(type, target).some(o => snap.t - (o.until ?? o.t_used) < hours('again')) ? .55 : 1;
     } else {
@@ -165,7 +174,7 @@ export function candidates(doctrine, snap) {
       // at that geometry, whether cloud already hides the target, how often the satellite returns
       // in the hours ahead, and whether the adversary's aircraft have shown interest in the sector.
       const threat = o.threat ?? 1, again = 1 + .08 * Math.min(3, (o.passes || 1) - 1), watched = 1 + .1 * Math.min(2, det[s] || 0);
-      const w = wt(s) * watched, clear = o.clear ?? 1;
+      const w = wt(s) * watched * (1 + .58 * (likely[s] || 0)), clear = o.clear ?? 1;
       // cloud that already hides the target does the work: no measure is spent on that pass
       if (eo && !sar && clear < HIDDEN) continue;
       if (eo && own[s] && clear >= HIDDEN) add('DECEPTION', s, (act[s] || own[s]).obs_id, .95 * w * (.55 + .45 * Math.min(1, threat)) * also,
@@ -187,16 +196,25 @@ export function candidates(doctrine, snap) {
       else if (can) add('SAT_INTERRUPTION', o.asset, o.obs_id, .85 * w * nat * threat * again * sure * step,
         `${o.asset} is a key sensor node over sector ${s}` + (site ? `, within reach of the ${site.name}` : '') + '; take it out of the system');
     } else if (o.kind === 'aircraft_detection') {
-      const s = o.sector, w = wt(s, 1, .8, .6) * (1 + .2 * ((det[s] || 1) - 1));
-      add('AIRBORNE_DENIAL', s, o.obs_id, .9 * w, `ISR aircraft have worked sector ${s}; close the airspace over it`);
+      const s = o.sector, w = wt(s, 1, .8, .6) * (1 + .2 * ((det[s] || 1) - 1)) *
+        (o.source ? .42 + .74 * (likely[s] || 0) : 1);
+      // A glimpse from orbit cannot close an undefended region. Let
+      // a patrol investigate it before imposing any restrictions.
+      if (!o.source || (own[s] && o.source==='radar')) add('AIRBORNE_DENIAL', s, o.obs_id, .9 * w, `ISR aircraft have worked sector ${s}; close the airspace over it`);
       add('FIGHTER_CAP', s, o.obs_id, .75 * w, `his aircraft return to sector ${s}; have a patrol waiting`);
-      if (own[s] && (det[s] || 0) >= 2) add('SAM_REDEPLOY', s, o.obs_id, .95 * w, `repeated ISR flights over sector ${s}; bring a second battery forward`);
+      if (own[s] && (!o.source || o.source==='radar') && (det[s] || 0) >= 2) add('SAM_REDEPLOY', s, o.obs_id, .95 * w, `repeated ISR flights over sector ${s}; bring a second battery forward`);
       // Camouflage defeats a camera whatever carries it. An aircraft that carries only a radar is not photographing
       // anything, and nets do nothing against it; one that carries both loses its camera's reading and keeps what
       // a radar can tell. (An observation that does not say what the aircraft carries is read as a camera.)
-      const lens = o.camera ?? true, both = lens && !!o.radar;
+      const lens = o.camera ?? !o.source, both = lens && !!o.radar;
       if (own[s] && act[s] && lens) add('DECEPTION', s, act[s].obs_id, .7 * w * (both ? RADAR_ALSO : 1),
         `his aircraft have been photographing sector ${s}; cover the activity there` + (both ? ', though the radar they also carry will see through the cover' : ''));
+    } else if (o.kind === 'anticipated_activity') {
+      const s = o.sector, basis = o.sources.join(' and ');
+      const why = `${basis} reports suggest another flight near sector ${s} (${Math.round(100*o.confidence)}% confidence)`;
+      if (o.confidence >= .17) add('FIGHTER_CAP',s,o.obs_id,1.28*o.confidence*wt(s,1,.89,.76),why);
+      if (o.confidence >= .38) add('SURFACE_PICKET',s,o.obs_id,1.55*o.confidence*wt(s,1,.97,.92),
+        why + '. Send a patrol ship to the sector');
     } else if (o.kind === 'own_activity') {
       const s = o.sector;
       if (!own[s]) {
@@ -205,6 +223,7 @@ export function candidates(doctrine, snap) {
         add('FIGHTER_CAP', s, o.obs_id, .55 * live, `cover the undefended activity in sector ${s} with a patrol`);
       }
     } else if (o.kind === 'base_recon') {
+      if (o.seen != null) continue;  // a parked silhouette says nothing about readiness
       for (const s of o.reach || []) if ((o.ready || []).length) add('FIGHTER_CAP', s, o.obs_id, .85 * (main.has(s) ? 1 : .5),
         `reconnaissance shows ${o.ready.length} aircraft ready at ${o.name}, within reach of sector ${s}`);
     } else if (o.kind === 'known_airfield') {
@@ -217,7 +236,7 @@ export function candidates(doctrine, snap) {
       if (!quiet && !resting) add('COMMS_DISRUPTION', o.channel, o.obs_id, .5, `${o.channel} is fixed infrastructure and his first choice for reporting`);
     }
   }
-  for (const s of est.threatened.filter(s => own[s]).sort()) add('AIRBORNE_DENIAL', s, own[s].obs_id, .5 * (main.has(s) ? 1 : .6),
+  for (const s of est.threatened.filter(s => own[s] && obs.some(o=>o.kind==='base_recon' && o.seen==null && o.reach?.includes(s))).sort()) add('AIRBORNE_DENIAL', s, own[s].obs_id, .5 * (main.has(s) ? 1 : .6),
     `aircraft seen readying within reach of sector ${s}`);
   return out;
 }

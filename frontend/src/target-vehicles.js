@@ -6,6 +6,9 @@
 // another. Each is one merged mesh (see kit() in target-core.js) whose geometry is built once and shared by
 // every copy, so a hardstand of a hundred vehicles is a hundred draw calls and one geometry.
 import * as THREE from 'three';
+import {COAT, aircraftMaterial, aircraftWheel, gearLinkage, stencil} from './aircraft-finish.js';
+import {closeDetail} from './aircraft-lod.js';
+import {ferryCrowd} from './ferry-crowd.js';
 import {M, C, kit, kitMesh, tone} from './target-core.js';
 
 const TAU = Math.PI * 2, SIDES = [-1, 1];
@@ -78,7 +81,7 @@ const pick = paint => typeof paint === 'function' ? paint : () => paint;
 
 // A skin stretched over a row of closed rings of equal count. Each face is turned to look away from the
 // body's axis, so a mirrored part needs no care. `paint` is a tone, or (centre, normal, i, j) => tone.
-function loft(s, rings, paint, {caps = [false, false], capPaint, flat = false} = {}) {
+function loft(s, rings, paint, {caps = [false, false], capPaint, flat = false, crease} = {}) {
   s.smooth();
   const at = pick(paint), mids = rings.map(centre), n = rings[0].length;
   for (let i = 0; i < rings.length - 1; i++) {
@@ -91,7 +94,9 @@ function loft(s, rings, paint, {caps = [false, false], capPaint, flat = false} =
       const m = [(a[0] + b[0] + c[0] + d[0]) / 4, (a[1] + b[1] + c[1] + d[1]) / 4, (a[2] + b[2] + c[2] + d[2]) / 4];
       const out = nx * (m[0] - axis[0]) + ny * (m[1] - axis[1]) + nz * (m[2] - axis[2]) >= 0, sign = out ? 1 : -1;
       const p = at(m, [sign * nx / l, sign * ny / l, sign * nz / l], i, j);
-      if (out) s.quad(a, b, c, d, p, flat); else s.quad(d, c, b, a, p, flat);
+      // Keep the normals of opposite skins separate at a sharp trailing edge.
+      const sharp = flat || j === crease || k === crease;
+      if (out) s.quad(a, b, c, d, p, sharp); else s.quad(d, c, b, a, p, sharp);
     }
   }
   caps.forEach((on, e) => {
@@ -139,11 +144,11 @@ const foil = v => 2.598 * Math.sqrt(v) * (1 - v), pillow = v => (1 - (2 * v - 1)
 const CHORD = [0, .03, .12, .3, .55, .8, 1];
 // A wing, tailplane or fin through stations [span, lead x, trail x, thickness, lift]. `place(x, h, span)` puts
 // a point of the flat surface into the model: a wing lies in the horizontal, a fin stands up.
-function surface(s, stations, place, paint, {profile = foil, chord = CHORD, tip = true, root = false} = {}) {
+function surface(s, stations, place, paint, {profile = foil, chord = CHORD, tip = true, root = false, crease} = {}) {
   const rings = stations.map(([span, lead, trail, thick, lift = 0]) => [
     ...chord.map(v => place(lerp(lead, trail, v), lift + thick / 2 * profile(v), span)),
     ...chord.slice(1, -1).reverse().map(v => place(lerp(lead, trail, v), lift - thick / 2 * profile(v), span))]);
-  loft(s, rings, paint, {caps: [root, tip]});
+  loft(s, rings, paint, {caps: [root, tip], crease});
 }
 // A round bar or cone from a to b. `turn` twists the ring, so a four-sided tube can present flats or edges.
 function tube(s, a, b, r0, r1, n, paint, {caps = [true, true], capPaint, turn = 0} = {}) {
@@ -206,7 +211,7 @@ function stand(g, geometry, x, z, heading = 0, y = 0) {
 // existing 22 by 15 m footprint, wheel stance and sensor palette.
 const JET = {
   skin: tone(0x747e89, .95, .62), panel: tone(0x606a78, .95, .62), belly: tone(0x929ba2, .95, .6), radome: tone(0x495561, .7, .58),
-  glass: tone(0x1a2231, .6, .4), glint: tone(0x58677c, .6, .4), frame: tone(0x373f49, .9, .6), metal: tone(0x4f4d4b, 1, .92),
+  glass: tone(0x1a2231, .6, .4), frame: tone(0x373f49, .9, .6), metal: tone(0x4f4d4b, 1, .92),
   petal: tone(0x2a2928, 1, .98), pipe: tone(0x0e0d0d, .3, 1), duct: tone(0x121416, .25, .5),
   cap: tone(0xc1c9cc, .9, .58), leg: tone(0xbfc4c6, .95, .5), mark: tone(0xa4adb1, .95, .62), line: tone(0x414c56, .95, .62),
 };
@@ -214,65 +219,325 @@ const JET = {
 const DELTA = [[1.92, .92, -8.55, .51], [7.5, -4.68, -6.39, .11]];
 const CANARD = [[1.52, 4.69, 1.18, .22], [4.76, 2.25, 1.39, .08]];
 
-function fighterModel(k) {
-  const s = skin(), c = JET;
-  const coat = (p, n) => n[1] < -.32 ? c.belly : lump(7, p[0]*.55, p[2]*.82) > .57 ? c.panel : c.skin;
-  // A pointed, creased forebody flowing into the broad shoulder behind the glass.
-  body(s, [[11, 2.32, .02, .02, .02], [10.04, 2.43, .51, .43, .38, 1.55], [8.5, 2.52, .91, .74, .68, 1.62],
-    [7, 2.56, 1.03, .84, .8, 1.63], [5.1, 2.61, 1.14, .94, .84, 1.68], [3.5, 2.62, 1.71, .98, .9, 2.25],
-    [1.2, 2.62, 2.09, .95, .97, 2.46], [-2, 2.62, 2.34, .85, 1, 2.52], [-6.4, 2.57, 2.29, .71, .87, 2.46],
-    [-8.22, 2.49, 1.98, .51, .66, 2.82], [-8.33, 2.48, 1.42, .29, .32]],
-    (p, n) => p[0] > 8.45 ? c.radome : coat(p, n), {n: 20, step: .54});
-  // The hood sits above the long chine, with narrow blue reflections on the crown.
-  const hood = [[7.75, .12, .08], [7.1, .48, .52], [6.39, .56, .76], [5.29, .57, .75], [4.71, .46, .54], [4.3, .22, .22], [4.16, .13, .09]];
-  loft(s, hood.map(([x, w, h]) => section(x, 3.28 + (7.75 - x)*.062, 0, w, h, .23, 16)),
-    (p, n, i, j) => i === 5 || n[1] < .1 ? c.frame : j === 1 || j === 14 ? c.glint : c.glass, {caps: [true, true]});
-  // Pale perimeter strips on both the main wing and the smaller foreplane.
-  const chord = [0, .067, .08, .32, .63, .745, .758, .92, 1];
-  const coatFoil = (p, n, i, j) => j === 0 || j === 7 || j === 8 || j === 15 ? c.cap :
-    j === 5 ? c.line : n[1] < -.25 ? c.belly : coat(p, n);
+// Bake an irregular two-tone finish into the existing colour stream. Use
+// positions in metres so the same patch continues over adjoining fairings.
+// The greys come from the daylight reference, with darker outer panels.
+function jetLivery(geometry) {
+  if (geometry.userData.livery) return;
+  const {position:p,color}=geometry.attributes;
+  const ref=new THREE.Color(JET.skin.color);
+  const dark=new THREE.Color(0x535c68), light=new THREE.Color(0x7e8791);
+  const colour=new THREE.Color(), smooth=THREE.MathUtils.smoothstep;
+  const glazing=new THREE.Color(JET.glass.color), reflected=new THREE.Color(0x65778b);
+  for(let i=0;i<p.count;i++) {
+    colour.fromBufferAttribute(color,i);
+    const x=p.getX(i),z=p.getZ(i),y=p.getY(i);
+    if(Math.abs(colour.r-glazing.r)+Math.abs(colour.b-glazing.b)<1e-6) {
+      const edge=Math.abs(z);
+      const amplitude=(.136+.547*smooth(x,4.61,6.57))*(1-smooth(x,6.79,7.48));
+      const glint=Math.exp(-((edge-.27)**2)*67.)*amplitude*smooth(y,3.378,3.834);
+      colour.lerp(reflected,glint);
+      color.setXYZ(i,colour.r,colour.g,colour.b);
+      continue;
+    }
+    if (Math.abs(colour.r-ref.r)+Math.abs(colour.b-ref.b)>1e-6) continue;
+    const u=x*.391+z*.214+Math.sin(.63*x+.51*z)*.273;
+    const v=z*.67+y*.391+Math.sin(x*1.013)*.37;
+    const patch=.73*lump(127,u,v)+.27*lump(42,u*2.61,v*2.24);
+    const amount=patch+.102*smooth(Math.abs(z),3.7,6.1)+.215*smooth(y,3.51,5.1);
+    colour.copy(light).lerp(dark,.083+.736*smooth(amount,.487,.57));
+    colour.multiplyScalar(.92+.116*lump(3560,x*.65,z*.96));
+    color.setXYZ(i,colour.r,colour.g,colour.b);
+  }
+  geometry.userData.livery=true;
+}
+
+// The flyby uses its own restrained markings and a closed belly. The
+// parked version keeps its original palette, markings and undercarriage.
+export function airborneFighter(body) {
+  fighterModel(body,true);
+  const result=body.geometry();
+  jetLivery(result);
+  return result;
+}
+
+function fighterModel(k,flying=false) {
+  const s=skin(), c=flying ? {
+    ...JET,
+    glass:{...JET.glass,coat:COAT.glass},
+    metal:{...JET.metal,coat:COAT.alloy},
+    petal:{...JET.petal,coat:COAT.alloy},
+  } : JET;
+  const accent=flying ? tone(0x8c403d,.95,.62) : c.mark;
+  const coat = (p,n) => n[1]<-.32 ? c.belly : c.skin;
+  // A pointed, creased forebody. The ridge at each shoulder rises into
+  // the rear fairing, with a broad shallow trough between the two.
+  const forward = [[11,2.32,.018,.012,.013,1.69],[10.46,2.375,.367,.289,.234,1.69],
+    [9.51,2.466,.745,.574,.512,1.72],[8.37,2.521,.932,.726,.675,1.67],
+    [7.51,2.54,1.004,.794,.701,1.63],[6.08,2.558,1.074,.849,.812,1.64],
+    [5.07,2.59,1.183,.928,.846,1.74],[3.5,2.62,1.654,.98,.9,2.04],
+    [1.53,2.62,2.121,.971,.91,2.31],[-.28,2.62,2.279,.907,.954,2.55],
+    [-2.34,2.62,2.369,.845,1,2.66],[-4.71,2.57,2.339,.819,.908,2.67],
+    [-6.47,2.532,2.271,.797,.872,2.666],[-8.073,2.497,2.023,.584,.698,2.81],
+    [-8.553,2.461,1.748,.418,.573,2.92],[-8.687,2.47,1.5,.27,.423,2.795]];
+  const contour=spline(forward);
+  const smooth=THREE.MathUtils.smoothstep;
+  function at(x,angle,lift=.014) {
+    const [,y,w,up,down,e]=contour(x),u=Math.sin(angle),v=Math.cos(angle);
+    const z=(w+lift)*Math.sign(u)*Math.abs(u)**(2/e);
+    const crest=smooth(-x,-1.5,6.1)*smooth(x,-8.82,-7.75);
+    const ridge=d=>Math.exp(-d*d);
+    const relief=.093*ridge((Math.abs(z)-1.24)/.39)-.316*ridge(z/.915);
+    const h=(v>=0 ? up+lift : -down-lift)*Math.abs(v)**(2/e);
+    return [x,y+h+crest*relief*smooth(v,.08,.704),z];
+  }
+  const ring=(x,lift=0)=>Array.from({length:36},(_,i)=>at(x,TAU*i/36,lift));
+  const stations=forward.flatMap(([x],i)=> {
+    const next=forward[i+1]?.[0];
+    if (next==null) return [x];
+    const count=Math.ceil((x-next)/.318);
+    return Array.from({length:count},(_,j)=>lerp(x,next,j/count));
+  });
+  loft(s,stations.map(x=>ring(x)),(p,n)=>p[0]>8.37 ? c.radome : coat(p,n),{caps:[true,true]});
+  for(const u of [8.37,3.702,-.32,-5.97]) loft(s,[ring(u+.014,.01),ring(u-.014,.01)],c.line);
+  // The dark sill is sunk into the skin. Give the acrylic a narrow lip,
+  // a copper highlight over the windscreen and two tapered canopy hoops.
+  const hood=[[7.691,.164,.064],[7.415,.344,.256],[6.998,.514,.507],
+    [6.306,.603,.671],[5.496,.614,.68],[4.781,.527,.511],
+    [4.175,.384,.303],[3.887,.259,.182],[3.712,.137,.059]];
+  const arch=spline(hood);
+  const hoodRows=Array.from({length:27},(_,i)=>{
+    const [x,w,h]=arch(lerp(7.691,3.712,i/26));
+    const base=3.263+(7.691-x)*.062;
+    return Array.from({length:19},(_,j)=>{
+      const a=(j-9)*.191;
+      return [x,base+h*Math.cos(a),w*Math.sin(a)];
+    });
+  });
+  const copper=tone(0x4a4746,.6,.4);
+  loft(s,hoodRows,(p,n,i,j)=>{
+    if (j===0||j>=17||i===4||i===20||i>=24) return c.frame;
+    if (i===3&&j>5&&j<12) return copper;
+    return c.glass;
+  },{caps:[true,true]});
+  function hub(x,z,r,w,side) {
+    const at=(a,d)=>[x+r*d*Math.sin(a),r+r*d*Math.cos(a),z+side*w*.467];
+    for(let i=0;i<8;i++) {
+      const angle=i*TAU/8;
+      for(const [d,size,paint] of [[.365,.067,c.line],[.223,.041,c.leg]]) {
+        const [u,h,b]=at(angle,d);
+        facing(s,Array.from({length:7},(_,j)=>[u+size*r*Math.cos(j*TAU/7),h+size*r*Math.sin(j*TAU/7),b]),
+          [0,0,side],paint);
+      }
+    }
+  }
+  // Clipped corners follow the sloping lower skin. Raised ribs and the
+  // diagonal braces catch the sun underneath a parked aircraft.
+  function door(x,y,z,side,l,h) {
+    const place=(u,v,b=0)=>[x+l*(u-.5-.105*v),y-h*v,z+side*(.307*v+b)];
+    const corners=[[0,0],[1,0],[.973,.736],[.815,1],[.167,.916],[.032,.768]];
+    const shell=corners.map(([u,v])=>place(u,v));
+    const back=corners.map(([u,v])=>place(u,v,-.049));
+    facing(s,shell,[0,.307,side],c.belly);
+    facing(s,back,[0,-.307,-side],c.line);
+    for(let i=0;i<corners.length;i++) {
+      const j=(i+1)%corners.length;
+      facing(s,[shell[i],shell[j],back[j],back[i]],[i<3?1:-1,i===0?1:-1,0],c.mark);
+    }
+    for(const u of [.232,.768]) {
+      tube(s,place(u,.058,-.079),place(u,.824,-.073),.03,.023,6,c.leg);
+      tube(s,place(u-.073,.04,.014),place(u+.075,.04,.014),.026,.026,6,c.line);
+    }
+    tube(s,place(.18,.235,-.073),place(.81,.263,-.073),.024,.024,6,c.leg);
+    tube(s,place(.31,.695,-.073),place(.737,.21,-.073),.024,.024,6,c.leg);
+  }
+  // Thin pale perimeter, a recessed trailing joint and segmented centre panels.
+  const chord = [0,.012,.026,.064,.072,.11,.18,.27,.39,.54,.69,.744,.75,.757,.82,.92,.93,.982,1];
+  const coatFoil = (p,n,i,j) => {
+    const f = chord[Math.min(j,36-j)];
+    if (f < .065 || f >= .93) return c.cap;
+    if (f >= .744 && f < .757) return c.line;
+    return n[1] < -.25 ? c.belly : coat(p,n);
+  };
   for (const side of SIDES) {
     const z = side * 1.23;
+    // Small subdued serial, step pad and a pair of removable cheek panels.
+    k.part(stencil(flying?'R8':'1208',.235,(u,v) => at(6.69+side*u,side*(1.36-v),.022)),c.mark);
+    for (const [x,a,w,h] of [[5.22,1.17,.72,.4],[1.42,.25,1.38,.31],[-4.88,.31,1.15,.32]]) {
+      const path = [[.13,0],[.88,0],[1,.18],[1,.82],[.88,1],[.13,1],[0,.81],[0,.19],[.13,0]];
+      for (let i=1; i<path.length; i++) {
+        const pt = ([u,v]) => at(x+u*w,side*(a+v*h));
+        tube(s,pt(path[i-1]),pt(path[i]),.014,.014,5,c.line,{caps:[false,false]});
+      }
+      for(const u of [.11,.89]) for(const v of [.096,.904]) {
+        const x0=x+u*w,t=side*(a+v*h);
+        facing(s,Array.from({length:7},(_,j)=>at(x0+.029*Math.sin(TAU*j/7),t+.023*Math.cos(TAU*j/7),.026)),
+          [0,Math.cos(t),Math.sin(t)],c.mark);
+      }
+    }
+    // A slim raised bead along the edge of the dark sill.
+    const bead=j=>hoodRows[j][side>0 ? 18 : 0];
+    for(let j=1;j<=25;j+=2) tube(s,bead(j-1),bead(j+1),.019,.019,6,c.line,{caps:[false,false]});
+    // Small pale labels by the cockpit and down the crown, with a line
+    // of rectangular service panels around the broad wing fairing.
+    const patch=(u,a,w,h,paint)=>{
+      const corners=[[-.44,-.5],[.38,-.5],[.5,-.261],[.5,.441],[.401,.5],[-.5,.5]];
+      const points=corners.map(([t,v])=>at(u+w*t,side*(a+h*v),.016));
+      facing(s,points,[0,Math.cos(a),side*Math.sin(a)],paint);
+    };
+    for(const [u,a,w,h] of [[8.06,.263,.144,.157],[3.318,.279,.373,.119],
+      [1.672,.116,.239,.068],[-2.267,.617,.188,.059],[-6.82,1.173,.225,.091]]) patch(u,a,w,h,c.cap);
+    for (const [u,a] of [[3.101,.587],[.319,.226],[-3.17,.389],[-6.615,.832]]) patch(u,a,.264,.069,c.panel);
+    for(let j=0;j<5;j++) {
+      patch(-2.7+j*.084,.11,.048,.099,c.line);
+      patch(4.11+j*.063,.494,.042,.079,c.line);
+    }
     // Recessed shoulder inlets, separate rounded rear fairings and dark collars.
-    const mouth = (x, w, h) => section(x, 2.41, side*1.49, w, h, h, 12, 3.3)
+    const mouth = (x, w, h) => section(x, 2.41, side*1.49, w, h, h, 24, 3.3)
       .map(([u, v, d]) => [u + (v-2.41)*.42, v, d + side*(v-2.41)*.27]);
-    loft(s, [mouth(4.65, .47, .51), mouth(4.49, .54, .58), section(2.73, 2.5, side*1.37, .83, .69, .81, 12, 3),
-      section(-.52, 2.52, side*1.29, .92, .77, .82, 12, 3)], (p, n, i) => i ? coat(p, n) : c.mark);
+    loft(s, [mouth(4.65, .47, .51), mouth(4.49, .54, .58), section(2.73, 2.5, side*1.37, .83, .69, .81, 24, 3),
+      section(-.52, 2.52, side*1.29, .92, .77, .82, 24, 3)], (p, n, i) => i ? coat(p, n) : c.mark);
     loft(s, [mouth(4.65, .47, .51), mouth(4.47, .39, .43)], c.duct);
     facing(s, mouth(4.47, .39, .43), [1, 0, 0], c.duct);
     body(s, [[-2.1, 2.57, .64, .65, .69], [-5, 2.52, .96, .87, .91], [-7.04, 2.47, .9, .85, .88],
       [-8.79, 2.39, .79, .77, .79], [-9.82, 2.37, .7, .7, .7]],
-      (p, n) => p[0] < -8.12 ? c.metal : coat(p, n), {z, n: 16, step: .68});
-    const ring = (x, r) => section(x, 2.37, z, r, r, r, 16);
-    loft(s, [ring(-9.82, .7), ring(-10.12, .69), ring(-11, .55)], (p, n, i, j) => !i || j%2 ? c.metal : c.petal, {caps: [false, true], capPaint: c.pipe});
-    const wing = (x, h, d) => [x, 2.68 + h - (d - 1.92)*.025, side*d];
-    const station = t => DELTA[0].map((v, j) => lerp(v, DELTA[1][j], t));
-    surface(s, [0, .23, .53, .79, .965, 1].map(station), wing, (p, n, i, j) => i === 4 ? c.cap : coatFoil(p, n, i, j), {chord});
-    surface(s, CANARD, (x, h, d) => [x, 2.91 + h + (d-1.52)*.041, side*d], coatFoil, {chord});
-    const [d, a, b, h] = station(.58), x = lerp(a, b, .49), y = wing(x, .5*h + .033, d)[1];
-    disc(s, x, y, side*d, .26, c.mark, 8);
-    for (const sign of SIDES) slab(s, x, y, side*d + sign*.56, .13, .02, .54, c.mark);
+      (p,n)=>p[0]<-9.142 || p[0]<-8.12 && n[1]<.47 ? c.metal : coat(p,n),{z,n:28,step:.44});
+    const collar=(x,r,offset=0)=>section(x,2.37,z,r,r,r,40)
+      .map(([u,v,d],i)=>[u+offset*(1+Math.cos(i*Math.PI/2)),v,d]);
+    loft(s,[collar(-9.82,.7),collar(-9.87,.72),collar(-10.19,.69),collar(-10.35,.68,.034),
+      collar(-11,.55,.061)],(p,n,i,j)=>i<2||j%4<2 ? c.metal : c.petal);
+    // Give the recessed centres an inward-facing wall and a dark back
+    // face so that the background never shows through the collars.
+    const tip=collar(-11,.55,.061),rim=collar(-11,.49,.061),core=collar(-10.64,.455);
+    for(let j=0;j<tip.length;j++) {
+      const next=(j+1)%tip.length;
+      facing(s,[tip[j],tip[next],rim[next],rim[j]],[-1,0,0],c.metal);
+      facing(s,[rim[j],rim[next],core[next],core[j]],[0,2.37-rim[j][1],z-rim[j][2]],c.pipe);
+    }
+    facing(s,core,[-1,0,0],c.pipe);
+    loft(s,[collar(-9.232,.786),collar(-9.161,.792)],c.petal);
+    // Preserve the slim constant-width pale border all the way from root
+    // to tip. Each section has its own chord fraction at the paint break.
+    function panel(rows,base,rise,seams) {
+      const sections=rows.map(([d,lead,trail,h])=>{
+        const border=Math.min(.144,.194/(lead-trail));
+        const t=[0,.018,border,.167,.224,.318,.397,.46,.55,.634,.703,.744,.752,.812,.853,1-border*.69,.988,1];
+        const vertex=(v,direction)=>[lerp(lead,trail,v),base+(d-rows[0][0])*rise+direction*h*.5*foil(v),side*d];
+        return [...t.map(v=>vertex(v,1)),...t.slice(1,-1).reverse().map(v=>vertex(v,-1))];
+      });
+      loft(s,sections,(p,n,i,j)=>{
+        const edge=Math.min(j,33-j);
+        if(i===rows.length-2 || edge<=1 || edge>=15) return c.cap;
+        if(edge===11 || edge>10 && seams.includes(i)) return c.line;
+        return coat(p,n);
+      },{caps:[false,true],capPaint:c.cap,crease:17});
+    }
+    const station=t=>DELTA[0].map((v,j)=>lerp(v,DELTA[1][j],t));
+    const breaks=[0,.082,.158,.21,.215,.267,.316,.368,.419,.486,.525,.53,.597,.65,.701,.77,.775,.829,.896,.961,1];
+    panel(breaks.map(station),2.68,-.025,[3,10,15]);
+    panel([0,.082,.22,.354,.54,.76,.929,1].map(t=>CANARD[0].map((u,j)=>lerp(u,CANARD[1][j],t))),2.91,.041,[]);
+    // The wing marks are traced on the surface so their leading corner
+    // follows the camber at close range and the bars stay level in plan.
+    const stamp=(x,d,offset=.014)=>{
+      const [,lead,trail,h]=station((d-1.92)/(7.5-1.92));
+      return [x,2.68+offset+.5*h*foil((lead-x)/(lead-trail))-(d-1.92)*.025,side*d];
+    };
+    const cx=-5.178, span=5.624;
+    for(const sign of SIDES) {
+      const rect=(u,v,dx,dz,shade,lift)=>{
+        const corner=(a,b)=>stamp(cx+u+a*dx,span+v+b*dz,lift);
+        facing(s,[corner(-1,-1),corner(1,-1),corner(1,1),corner(-1,1)],[0,1,0],shade);
+      };
+      rect(0,.507*sign,.068,.312,c.mark,.017);
+      rect(0,.507*sign,.033,.272,c.panel,.024);
+    }
+    const star=i=>{
+      const a=i*TAU/10,r=i%2 ? .113 : .243;
+      return stamp(cx+r*Math.cos(a),span+r*Math.sin(a),.028);
+    };
+    if(flying) {
+      // Red diamond over two bars, drawn only on the flyby model.
+      for(const sign of SIDES) {
+        const triangle=[[.328,0],[-.284,.34*sign],[-.147,0]];
+        facing(s,triangle.map(([u,v])=>stamp(cx+u,span+v,.026)),[0,1,0],accent);
+      }
+    } else {
+      for(let i=0;i<10;i++) facing(s,[stamp(cx,span,.025),star(i),star(i+1)],[0,1,0],c.mark);
+    }
+    for(const u of [-4.843,-6.211]) {
+      const point=(x,d)=>stamp(u+x,7.187+d,.014);
+      facing(s,[point(-.036,-.182),point(.036,-.182),point(.036,.164),point(-.036,.164)],[0,1,0],c.panel);
+    }
+    // Small white rectangles break up the dark perimeter near each tip.
+    for(const u of [-4.873,-5.824]) {
+      const at=(x,d)=>stamp(u+x,7.224+d,.018);
+      facing(s,[at(-.052,-.027),at(.052,-.027),at(.052,.027),at(-.052,.027)],[0,1,0],c.cap);
+    }
+    const lamp=side>0 ? tone(0x45705d,.54,.52) : tone(0xa4443d,.54,.52);
+    if (flying) lamp.coat=COAT.glass;
+    ball(s,...stamp(-4.975,7.167),.055,lamp,8,4);
     // The twin fins splay outward above the shoulders. Short ventral fins echo them below.
     body(s, [[-5.98, 2.65, .23, .24, .21], [-8.12, 2.71, .32, .25, .19], [-9.54, 2.72, .09, .14, .13]],
       coat, {z: side*1.98, n: 8, step: 1});
     surface(s, [[0, -5.97, -9.42, .24], [2.84, -8.54, -9.88, .12], [3.1, -8.82, -9.91, .08]],
-      (x, h, d) => [x, 2.8 + d, side*(2 + d*.52) + h], (p, n, i, j) => i ? c.cap : coatFoil(p, n, i, j), {chord});
-    surface(s, [[0, -6.11, -9.41, .16], [1.16, -8.01, -9.51, .06]], (x, h, d) => [x, 2.49 - d, side*(1.95 + .41*d) + h], c.panel);
+      (x, h, d) => [x, 2.8 + d, side*(2 + d*.52) + h], (p, n, i, j) => i ? (flying ? accent : c.cap) : coatFoil(p, n, i, j), {chord,crease:chord.length-1});
+    surface(s, [[0, -6.11, -9.41, .16], [1.16, -8.01, -9.51, .06]], (x, h, d) => [x, 2.49 - d, side*(1.95 + .41*d) + h], c.panel, {chord,crease:chord.length-1});
+    if(flying) {
+      // Flush belly seams replace the wheels and open doors. Follow the
+      // narrowing underside, including the flat ahead of the wing.
+      for(const [x,a,length,width] of [[4.47,.003,1.79,.358],[-2.438,.706,2.351,.409]]) {
+        const point=(u,v)=>at(x+u*length,Math.PI-side*(a+v*width),.008);
+        const sideDir=[0,-1,side*Math.sin(a)];
+        for(const edge of [0,1]) {
+          for(let i=0;i<12;i++) {
+            const lo=i/12, hi=(i+1)/12;
+            facing(s,[point(lo,edge),point(hi,edge),point(hi,edge+.021),point(lo,edge+.021)],sideDir,c.line);
+          }
+          for(let i=0;i<5;i++) {
+            const lo=i/5, hi=(i+1)/5;
+            facing(s,[point(edge,lo),point(edge+.006,lo),point(edge+.006,hi),point(edge,hi)],sideDir,c.line);
+          }
+        }
+      }
+      continue;
+    }
     // main undercarriage: one large wheel outboard of each nacelle, its leg raked up into the wing root
-    wheel(s, -.9, side * 2.2, .52, .36, side, {hub: c.leg, n: 12});
+    aircraftWheel(k,-.9,side*2.2,.52,.36,false,TYRE,24);
+    hub(-.9,side*2.2,.52,.36,side);
+    gearLinkage(k,-.9,side*1.96,.52,[-.55,2.38,side*2.02]);
     tube(s, [-.9, .52, side * 1.96], [-.55, 2.38, side * 2.02], .1, .12, 6, c.leg);
     tube(s, [-.9, .52, side * 1.9], [-.9, .52, side * 2.24], .07, .07, 5, c.leg);
     tube(s, [-.75, 1.3, side * 1.98], [.35, 2.3, side * 1.75], .05, .05, 4, c.leg);     // drag brace
-    slab(s, -.67, 2.13, side * 2.36, 1.7, 1.02, .04, c.belly, {pitch: .04});               // the leg's door hangs open beside it
+    door(-.667,2.535,side*2.305,side,1.64,.997);
   }
+  if(flying) {s.into(k); return;}
   // nose undercarriage: a single wheel with its mudguard, leg and landing lamp
-  wheel(s, 5.3, 0, .34, .22, 1, {hub: c.leg, n: 10});
+  aircraftWheel(k,5.3,0,.34,.22,false,TYRE,24);
+  for(const side of SIDES) hub(5.3,0,.34,.22,side);
+  gearLinkage(k,5.3,-.14,.34,[5.45,2.1,0]);
   tube(s, [5.3, .34, -.14], [5.3, .34, .14], .05, .05, 5, c.leg);
   tube(s, [5.3, .34, -.14], [5.45, 2.1, 0], .07, .09, 6, c.leg);
   tube(s, [5.42, 1.2, 0], [4.5, 2.05, 0], .045, .045, 4, c.leg);
-  slab(s, 5.3, .74, .11, .7, .05, .28, c.leg);
-  slab(s, 5.6, 1.55, 0, .12, .2, .2, c.cap);
-  slab(s, 5.9, 1.7, .34, 1.2, .62, .04, c.belly);
+  // A curved cover carried by the fork, with a turned edge along both
+  // sides. The circular face of the nose lamp is recessed in its casing.
+  const cover=(angle,r,z)=>[5.3+r*Math.sin(angle),.34+r*Math.cos(angle),z];
+  for(let j=0;j<10;j++) {
+    const a=-.738+j*.121,b=a+.121;
+    for(const r of [.385,.409]) {
+      const n=r>.4?1:-1;
+      facing(s,[cover(a,r,-.151),cover(a,r,.151),cover(b,r,.151),cover(b,r,-.151)],
+        [n*Math.sin(a),n*Math.cos(a),0],r>.4?c.belly:c.line);
+    }
+    for(const side of SIDES) {
+      const z=side*.151;
+      facing(s,[cover(a,.385,z),cover(a,.409,z),cover(b,.409,z),cover(b,.385,z)],[0,0,side],c.leg);
+    }
+  }
+  tube(s,[5.31,.574,-.132],[5.103,.69,-.142],.033,.023,6,c.leg);
+  tube(s,[5.412,1.53,-.035],[5.623,1.531,0],.087,.111,10,c.line);
+  tube(s,[5.622,1.531,0],[5.647,1.531,0],.087,.079,10,c.cap);
+  tube(s,[5.493,1.532,0],[5.345,1.19,-.042],.029,.025,6,c.leg);
+  door(5.838,1.918,.346,1,1.363,.651);
   s.into(k);
 }
 
@@ -287,33 +552,41 @@ function decoyModel(k, collapsed) {
   const s = skin(), c = DECOY, ribbed = (p, n) => n[1] < -.2 ? c.seam : c.skin;
   // a round-nosed body tube resting on the ground, bulging between its seams
   const bulge = x => 1 + .07 * Math.cos(x * TAU / 1.5);
-  const xs = Array.from({length: 61}, (_, i) => 10.85 - i * .3625);
+  const xs = Array.from({length: 117}, (_, i) => 10.85 - i * .1875);
   const tubeAt = spline([[10.85, 0, 0], [10.6, .34, .3], [10, .52, .48], [8.4, .64, .6], [6.5, .74, .7], [4.5, .8, .74], [1, .8, .7], [-3, .7, .62], [-6.6, .56, .5], [-9.5, .4, .36], [-10.6, .26, .24], [-10.9, 0, 0]]);
-  loft(s, xs.map(x => { const [, w, h] = tubeAt(x), b = bulge(x); return section(x, h * b, 0, w * b, h * b, h * b, 12, 2.4); }),
+  loft(s, xs.map(x => { const [, w, h] = tubeAt(x), b = bulge(x); return section(x, h * b, 0, w * b, h * b, h * b, 20, 2.4); }),
     (p, n) => Math.cos(p[0] * TAU / 1.5) < -.93 ? c.seam : p[0] > 8.4 ? c.nose : p[0] > 4.6 && p[0] < 7.7 && n[1] > .55 ? c.glass : c.skin);
   // the centre body: one broad cushion
   body(s, [[6.4, .35, .7, .3, .35, 2], [5.5, .4, .98, .36, .4, 2.2], [4.5, .42, 1.25, .4, .42, 2.4], [3.5, .45, 1.64, .43, .45, 2.6], [2.5, .47, 1.97, .45, .47, 2.8], [0, .48, 2.12, .46, .48, 3], [-5.5, .46, 2.12, .44, .46, 3], [-7.4, .4, 2.05, .36, .4, 3]],
-    (p, n) => Math.cos((p[0] + .4) * TAU / 1.5) < -.9 ? c.seam : c.skin, {n: 16, step: .45, caps: [true, true]});
+    (p, n) => Math.cos((p[0] + .4) * TAU / 1.5) < -.9 ? c.seam : c.skin, {n: 24, step: .31, caps: [true, true]});
   for (const side of SIDES) {
     // jet pipes: two stub tubes with painted ends
-    const ring = (x, r) => section(x, r, side * 1.32, r, r, r, 10);
-    loft(s, [ring(-7.2, .5), ring(-8.6, .5), ring(-9.5, .42)], c.skin, {caps: [false, true], capPaint: c.pipe});
+    const ring = (x, r) => section(x, r, side * 1.32, r, r, r, 18);
+    loft(s, [ring(-7.2, .5), ring(-7.86,.56), ring(-8.22,.44), ring(-8.31,.44), ring(-8.82,.5), ring(-9.5, .42)], (p,n,i)=>i===2 ? c.seam : c.skin, {caps: [false, true], capPaint: c.pipe});
     // Rounded cushion versions of the same wing and foreplane.
-    const beams = (stations, n) => Array.from({length: n + 1}, (_, i) => { const t = i / n, [s0, l0, t0, h0] = stations[0], [s1, l1, t1, h1] = stations[1];
-      return [lerp(s0, s1, t), lerp(l0, l1, t), lerp(t0, t1, t), lerp(h0, h1, t) * (i % 2 ? 1 : .8)]; });
+    // A short, dark weld followed by a soft bulge between each pair of ribs.
     for (const plan of [DELTA, CANARD]) {
-      const stations = plan.map(([d, a, b], i) => [d, a, b, i ? .4 : .62]);
-      surface(s, beams(stations, plan === DELTA ? 12 : 6), (x, h, d) =>
-        [x, .31 - .11*(d - plan[0][0])/(plan[1][0] - plan[0][0]) + h, side*d],
-        ribbed, {profile: pillow, chord: [0, .04, .14, .32, .55, .78, .94, 1]});
+      const [[root, lead, trail], [tip, a, b]] = plan, ribs = plan === DELTA ? 7 : 3;
+      const stations = [];
+      for (let i=0; i<ribs; i++) for (const f of [0,.09,.31,.62,.83]) {
+        const t = (i+f)/ribs, depth = lerp(.31,.2,t), h = depth*(.72+.28*Math.sin(f*Math.PI)**.6);
+        stations.push([lerp(root,tip,t),lerp(lead,a,t),lerp(trail,b,t),2*h,h]);
+      }
+      stations.push([tip,a,b,.29,.145]);
+      surface(s, stations, (x,h,d) => [x,h,side*d],
+        (p,n,i) => i%5===0 || n[1]<-.25 ? c.seam : c.skin,
+        {profile:pillow, chord:[0,.022,.078,.15,.28,.41,.59,.75,.86,.94,.98,1]});
     }
     // fin: short, thick and soft, leaning downwind; flat against the body once the air is out
     const lean = collapsed ? side * 1.2 + .25 : .3, cosL = Math.cos(lean), sinL = Math.sin(lean);
     surface(s, [[0, -6, -9.4, .4], [1.1, -7, -9.5, .36], [2.2, -8.2, -9.72, .26]], (x, h, sp) => [x, .8 + sp * cosL - h * sinL, side * 2.1 + sp * sinL + h * cosL], ribbed, {profile: pillow, chord: [0, .08, .3, .6, .9, 1]});
     // ballast bags and their tie-down lines at the wingtip and tail
     for (const [bx, bz, tx, tz] of [[-5.3, 8.3, -5.4, 7.4], [-9.8, 3.72, -8.1, 2.7]]) {
-      slab(s, bx, .09, side * bz, .6, .18, .4, c.bag, {yaw: side * .5});
-      decal(s, .03, [[bx, side * bz - .03], [bx, side * bz + .03], [tx, side * tz + .03], [tx, side * tz - .03]], c.rope);
+      const bag = [[.32,.02,.04],[.25,.16,.1],[0,.21,.09],[-.25,.17,.1],[-.32,.02,.04]];
+      loft(s, bag.map(([x,w,h]) => section(bx+x,h,side*(bz-x*.45),w,h,h,10,2.9)),c.bag,{caps:[true,true]});
+      const knot = [bx,.2,side*bz], slack = [lerp(bx,tx,.52),.048,side*lerp(bz,tz,.52)];
+      tube(s,knot,slack,.027,.024,6,c.rope);
+      tube(s,slack,[tx,.13,side*tz],.024,.024,6,c.rope);
     }
   }
   // Where a soft skin meets the apron there is always a dark crease: the outline is ringed by its own contact shadow.
@@ -346,31 +619,102 @@ const UAV = {skin: tone(0xb9bec1, .8, .6), belly: tone(0xc9cdcf, .8, .56), dark:
   prop: tone(0x1c1d1f, .5, .5), leg: tone(0xd3d6d6, .9, .5), ball: tone(0x23282c, .7, .5), store: tone(0x8a9093, .9, .5), mark: tone(0xa65a52, .8, .55), exhaust: tone(0x1a1716, .6, 1)};
 function uavModel(k) {
   const s = skin(), c = UAV, coat = (p, n) => n[1] < -.35 ? c.belly : c.skin;
-  body(s, [[5.5, 1.62, 0, 0, 0], [5.38, 1.63, .13, .13, .13], [4.9, 1.68, .34, .4, .34], [4.1, 1.72, .46, .7, .44], [3.2, 1.74, .52, .78, .5], [2.2, 1.75, .55, .6, .54, 2.4], [.5, 1.75, .56, .52, .56, 2.6],
-    [-2, 1.75, .54, .5, .54, 2.6], [-3.6, 1.76, .5, .48, .5, 2.3], [-4.6, 1.78, .44, .44, .44], [-5.02, 1.78, .36, .36, .36]],
-    (p, n) => p[0] > 4.95 ? c.nose : p[0] < -3.9 ? c.engine : p[0] > 2.6 && p[0] < 4.7 && n[1] > .8 ? c.nose : coat(p, n), {n: 12, step: .42, caps: [false, true], capPaint: c.engine});
-  // pusher propeller: spinner and three blades
-  tube(s, [-5.02, 1.78, 0], [-5.5, 1.78, 0], .2, .03, 8, c.dark, {caps: [false, true]});
-  for (let b = 0; b < 3; b++) { const a = .5 + b * TAU / 3, tip = [-5.2, 1.78 + Math.cos(a) * 1.15, Math.sin(a) * 1.15];
-    tube(s, [-5.2, 1.78, 0], tip, .09, .05, 4, c.prop, {turn: .5}); }
-  // exhaust stubs and the cooling scoop on the engine cowl
-  for (const side of SIDES) slab(s, -4.2, 1.95, side * .5, .5, .14, .1, c.exhaust);
-  slab(s, -3.4, 2.32, 0, 1, .16, .3, c.dark);
+  const hull = [[5.5, 1.62, 0, 0, 0], [5.38, 1.63, .13, .13, .13], [4.9, 1.68, .34, .4, .34], [4.1, 1.72, .46, .7, .44], [3.2, 1.74, .52, .78, .5], [2.2, 1.75, .55, .6, .54, 2.4], [.5, 1.75, .56, .52, .56, 2.6],
+    [-2, 1.75, .54, .5, .54, 2.6], [-3.6, 1.76, .5, .48, .5, 2.3], [-4.6, 1.78, .44, .44, .44], [-5.02, 1.78, .36, .36, .36]];
+  body(s,hull,(p,n) => p[0]>4.95 ? c.nose : p[0]<-3.9 ? c.engine :
+    p[0]>2.6 && p[0]<4.7 && n[1]>.8 ? c.nose : coat(p,n),
+    {n:32,step:.19,caps:[false,true],capPaint:c.engine});
+  const contour = spline(hull.map(([x,y,w,u,d,e=2]) => [x,y,w,u,d,e]));
+  for (const u of [4.95,2.55,1.35,-1.18,-2.92,-3.91,-4.75]) {
+    const seam = [u-.012,u+.012].map(x => {
+      const [,y,w,up,down,e] = contour(x);
+      return section(x,y,0,w+.009,up+.009,down+.009,32,e);
+    });
+    loft(s,seam,c.dark);
+  }
+  // Swept propeller blades twist from a thick hub to narrow pale tips.
+  body(s,[[-5.02,1.78,.205,.205,.205],[-5.23,1.78,.2,.2,.2],[-5.43,1.78,.12,.12,.12],
+    [-5.5,1.78,.015,.015,.015]],c.dark,{n:24,step:.06});
+  for (let b=0;b<3;b++) {
+    const angle=.5+b*TAU/3, cos=Math.cos(angle), sin=Math.sin(angle);
+    const sections = [[.15,.058,0],[.34,.094,.01],[.59,.102,.055],[.87,.087,.067],[1.04,.064,.029],[1.13,.052,.01],[1.15,.028,0]];
+    const blade=sections.map(([r,w,skew]) => Array.from({length:12},(_,i) => {
+      const t=i*TAU/12, chord=w*Math.cos(t), d=skew+chord;
+      return [-5.21+chord*(.75-r*.42)+w*.14*Math.sin(t),1.78+r*cos-d*sin,r*sin+d*cos];
+    }));
+    loft(s,blade,(p,n,i) => i<4 ? c.prop : c.leg,{caps:[false,true]});
+  }
+  // A raised cooling fairing with a lipped scoop and recessed grilles.
+  const scoop=(x,y,w,h) => section(x,y,0,w,h,h,20,2.8);
+  loft(s,[scoop(-2.92,2.32,.16,.077),scoop(-3.04,2.32,.19,.105),
+    scoop(-3.66,2.29,.2,.14),scoop(-4.14,2.19,.08,.04)],c.skin);
+  facing(s,scoop(-2.92,2.32,.16,.077),[1,0,0],c.ball);
+  const chord=[0,.01,.03,.06,.11,.17,.28,.42,.56,.7,.744,.76,.87,.98,1];
   for (const side of SIDES) {
-    // the wing: high aspect ratio, a little dihedral, an upturned tip
-    const wing = (x, h, sp) => [x, 1.52 + sp * .045 + h, side * (.45 + sp)];
-    surface(s, [[0, .95, -.75, .2], [4.5, .72, -.58, .15], [9.4, .42, -.36, .09]], wing, coat);
-    surface(s, [[0, .4, -.36, .06], [.5, .2, -.3, .04]], (x, h, sp) => [x, 1.52 + 9.4 * .045 + sp, side * (9.84 + sp * .28) + h], c.skin);
-    // flap and aileron hinge line, and the marking
-    const y = sp => 1.52 + sp * .045 + .1;
-    decal(s, y(1) , [[-.38, side * 1.45], [-.33, side * 1.45], [-.2, side * 9.6], [-.25, side * 9.6]], c.dark);
-    disc(s, .1, y(6.2) - .02, side * 6.6, .3, c.mark, 8);
-    // V tail
-    const cant = .7, cosC = Math.cos(cant), sinC = Math.sin(cant);
-    surface(s, [[0, -3.3, -4.5, .12], [3.05, -4.35, -5.05, .07]], (x, h, sp) => [x, 1.95 + sp * sinC + h * cosC, side * (.3 + sp * cosC) - side * h * sinC], c.skin);
-    // main undercarriage on sprung legs splayed from the fuselage
-    wheel(s, -.7, side * 1.5, .26, .16, side, {hub: c.leg, n: 8});
-    tube(s, [-.6, 1.4, side * .45], [-.7, .3, side * 1.42], .07, .05, 5, c.leg);
+    for (let i=0;i<6;i++) {
+      const x=-3.91-i*.117, [,y,w]=contour(x);
+      tube(s,[x,y+.08,side*w],[x-.027,y+.196,side*(w-.022)],.029,.025,8,c.exhaust);
+    }
+    // Fine lines around the curved service covers are drawn on the skin,
+    // including a slanted top edge that follows the taper toward the nose.
+    function skinPoint(x,t,lift=.009) {
+      const [,y,w,up,down,e]=contour(x),a=Math.sin(t),b=Math.cos(t);
+      return [x,y+Math.sign(b)*((b>0?up:down)+lift)*Math.abs(b)**(2/e),
+        side*(w+lift)*Math.sign(a)*Math.abs(a)**(2/e)];
+    }
+    const seal=tone(0x777e86,.8,.59);
+    for(const [u,len,a,h] of [[3.83,.583,.75,.476],[1.494,.841,.906,.601],
+      [-2.134,.614,.62,.465],[-3.672,.545,1.105,.433]]) {
+      const shape=[[.053,0],[.915,0],[1,.121],[1,.893],[.934,1],
+        [.111,1],[.018,.878],[0,.194],[.053,0]];
+      const pt=([du,dv])=>skinPoint(u+du*len,a+dv*h);
+      for(let j=0;j<shape.length-1;j++) tube(s,pt(shape[j]),pt(shape[j+1]),.0065,.0065,5,seal,{caps:[false,false]});
+      const lip=[[.08,.215],[.124,.215],[.124,.388],[.08,.388]];
+      facing(s,lip.map(pt),[0,Math.cos(a),side*Math.sin(a)],c.dark);
+    }
+    for(const [u,colour] of [[.445,c.mark],[1.236,c.dark],[-2.76,c.dark]]) {
+      facing(s,[[u,.092],[u+.211,.092],[u+.211,.209],[u,.209]].map(([x,t])=>skinPoint(x,t)),
+        [0,1,side*.15],colour);
+    }
+    k.part(stencil('207',.18,(u,v) => {
+      const x=3.24+u*side,[,y,w]=contour(x);
+      return [x,y+v+.054,side*(w+.007-v*v*.62)];
+    }),c.dark);
+    const wing = (x,h,sp) => [x,1.52+sp*.045+h,side*(.45+sp)];
+    const shape=spline([[0,.95,-.75,.2],[4.5,.72,-.58,.15],[9.4,.42,-.36,.09]]);
+    const stations=[0,.38,1.9,1.93,3.6,3.63,4.5,5.01,5.04,6.46,6.49,7.95,7.98,9.32,9.4];
+    const panel=(p,n,i,j) => j===10 || j===17 ? c.dark : i===13 ? c.mark :
+      (i>0 && i%2===0 && i!==6) || j===0 ? c.nose : coat(p,n);
+    surface(s,stations.map(shape),wing,panel,{chord});
+    surface(s,[[0,.4,-.36,.06],[.1,.36,-.34,.055],[.45,.22,-.3,.04],[.5,.2,-.3,.04]],
+      (x,h,sp) => [x,1.52+9.4*.045+sp,side*(9.84+sp*.28)+h],(p,n,i) => i===2 ? c.mark : c.skin,{chord});
+    const badge = Array.from({length:24},(_,i) => {
+      const x=.085+.285*Math.cos(i*TAU/24), sp=6.2+.285*Math.sin(i*TAU/24);
+      const [,a,b,h]=shape(sp);
+      return wing(x,h*.5*foil((x-a)/(b-a))+.011,sp);
+    });
+    loft(s,[badge,badge.map(([x,y,z]) => [x,y-.028,z])],c.mark,{caps:[true,false]});
+    const badgePoint=(u,v)=>{
+      const x=.085+u,d=6.2+v,[,a,b,h]=shape(d);
+      return wing(x,h*.5*foil((x-a)/(b-a))+.017,d);
+    };
+    const star=j=>{
+      const r=j%2 ? .076 : .191;
+      return badgePoint(r*Math.cos(j*TAU/10),r*Math.sin(j*TAU/10));
+    };
+    for(let j=0;j<10;j++) facing(s,[badgePoint(0,0),star(j),star(j+1)],[0,1,0],c.leg);
+    const cant=.7, cosC=Math.cos(cant), sinC=Math.sin(cant);
+    k.part(stencil('207',.157,(u,v)=>{
+      const d=2.337+v;
+      return [-4.523+u*side,1.95+d*sinC-.051*cosC,side*(.3+d*cosC+.051*sinC)];
+    }),c.dark);
+    surface(s,[[0,-3.3,-4.5,.12],[1.9,-3.95,-4.85,.09],[2.9,-4.3,-5.03,.07],[3.05,-4.35,-5.05,.065]],
+      (x,h,sp) => [x,1.95+sp*sinC+h*cosC,side*(.3+sp*cosC)-side*h*sinC],
+      (p,n,i,j) => i===2 || j===10 ? c.nose : c.skin,{chord});
+    aircraftWheel(k,-.7,side*1.5,.26,.16,false,TYRE,20);
+    gearLinkage(k,-.7,side*1.4,.26,[-.6,1.4,side*.45]);
+    tube(s,[-.6,1.4,side*.45],[-.7,.26,side*1.4],.07,.05,12,c.leg);
+    tube(s,[-.7,.26,side*1.36],[-.7,.26,side*1.51],.048,.048,12,c.dark);
     // two pylons a side, each with a pair of small air-to-surface missiles
     for (const zp of [2.7, 4.3]) {
       slab(s, .1, 1.52 + (zp - .45) * .045 - .2, side * zp, .9, .22, .08, c.dark);
@@ -378,12 +722,17 @@ function uavModel(k) {
         tube(s, [.95, ym, zm], [-.75, ym, zm], .085, .085, 5, c.store, {capPaint: c.dark}); tube(s, [1.15, ym, zm], [.95, ym, zm], .02, .085, 5, c.ball, {caps: [false, false]}); }
     }
   }
-  slab(s, -4.3, 1.1, 0, .9, .6, .05, c.skin);                                        // ventral fin
-  // nose leg, and the sensor ball under the chin
-  wheel(s, 3.5, 0, .22, .14, 1, {hub: c.leg, n: 8});
-  tube(s, [3.5, .22, -.1], [3.55, 1.3, 0], .045, .06, 5, c.leg);
-  ball(s, 4.45, 1.12, 0, .27, c.ball);
-  slab(s, 1.6, 2.36, 0, .3, .22, .03, c.dark); slab(s, -1.2, 2.33, 0, .3, .2, .03, c.dark);
+  surface(s,[[0,-3.62,-4.75,.085],[.6,-4.17,-4.81,.04],[.7,-4.33,-4.82,.025]],
+    (x,h,sp) => [x,1.45-sp,h],c.skin,{chord});
+  aircraftWheel(k,3.5,0,.22,.14,false,TYRE,20);
+  gearLinkage(k,3.5,-.1,.22,[3.55,1.3,0]);
+  tube(s,[3.5,.22,-.1],[3.55,1.3,0],.045,.06,12,c.leg);
+  tube(s,[3.5,.22,-.12],[3.5,.22,.02],.036,.036,8,c.dark);
+  tube(s,[4.45,1.34,0],[4.45,1.24,0],.24,.245,24,c.dark);
+  ball(s,4.45,1.12,0,.27,(p,n) => n[0]>.59 && n[1]<.03 ? c.ball : c.nose,28,15);
+  k.part(new THREE.TorusGeometry(.245,.016,8,28).rotateX(Math.PI/2).translate(4.45,1.23,0),c.leg);
+  for (const [x,y] of [[1.6,2.25],[-1.2,2.22]]) surface(s,[[0,x+.16,x-.16,.04],[.2,x+.04,x-.14,.025]],
+    (u,h,sp) => [u,y+sp,h],c.dark);
   s.into(k);
 }
 
@@ -412,13 +761,69 @@ function chassis(s, x0, x1, axles, {r = .56, w = .36, track = 2.1, y = .95, n = 
   for (const x of axles) { slab(s, x, r, 0, .22, .22, track, STEEL); for (const side of SIDES) wheel(s, x, side * track / 2, r, w, side, {n}); }
 }
 
+// Fine detail on civilian and airfield traffic. Short strips sit directly
+// on the skin. A profiled wheel replaces overlapping flat tyre and hub caps.
+const rim=tone(0x9b9f9d,.86,.54), marker=tone(0xe69431,.71,.55), tailLight=tone(0x9d271d,.71,.55);
+function roadWheel(s,x,side,r=.56) {
+  const pts=(depth,scale)=>Array.from({length:12},(_,j)=>{
+    const a=j*TAU/12;
+    return [x+Math.sin(a)*r*scale,r+Math.cos(a)*r*scale,side*depth];
+  });
+  loft(s,[pts(.881,1),pts(1.201,1),pts(1.251,.911)],
+    TYRE,{caps:[true,false]});
+  loft(s,[pts(1.251,.911),pts(1.269,.574),pts(1.296,.464)],
+    (p,n,i)=>i?rim:TYRE,{caps:[false,true],capPaint:HUB,flat:true});
+}
+function paintSide(s,side,z,colour,corners) {
+  facing(s,corners.map(([x,y])=>[x,y,side*z]),[0,0,side],colour);
+}
+function paintEnd(s,x,side,colour,y,z,h,w) {
+  facing(s,outline(x,[[z-w/2,y-h/2],[z+w/2,y-h/2],[z+w/2,y+h/2],[z-w/2,y+h/2]]),[side,0,0],colour);
+}
+function serviceLorry(s,front,axles,body,roof) {
+  const back=front-2.165;
+  slab(s,.068,.891,0,front*1.86,.234,.989,STEEL);
+  for(const x of axles) {
+    slab(s,x,.56,0,.218,.197,1.894,STEEL,{skip:'zZ'});
+    for(const side of SIDES) roadWheel(s,x,side);
+  }
+  // A clipped roofline, broad A-pillars and a raked split windscreen.
+  const shell=(x,h,w,d)=>outline(x,[[-w,1.04],[w,1.04],[w,h-d],[w-.11,h],[-w+.11,h],[-w,h-d]]);
+  loft(s,[shell(back,2.819,1.191,.144),shell(back+.157,2.88,1.23,.139),
+    shell(front-.454,2.88,1.23,.139),shell(front-.053,1.927,1.203,.119),
+    shell(front,1.833,1.089,.113)],(p,n)=>n[1]>.94?roof:body,{caps:[true,true],flat:true});
+  const screen=(y,z)=>[front-.051-(y-1.927)*.421,y,z];
+  for (const side of SIDES) {
+    facing(s,[screen(2.005,side*.023),screen(2.005,side*1.127),
+      screen(2.769,side*1.078),screen(2.769,side*.023)],[1,.462,0],GLASS);
+    const sidewall=(z,paint,xy)=>paintSide(s,side,z,paint,xy.map(([a,h])=>[front+a,h]));
+    sidewall(1.242,GLASS,[[-.212,1.98],[-1.783,1.98],[-1.783,2.673],[-.517,2.673]]);
+    sidewall(1.244,body,[[-1.439,1.979],[-1.387,1.979],[-1.387,2.679],[-1.439,2.679]]);
+    sidewall(1.238,STEEL,[[-1.826,1.183],[-1.795,1.183],[-1.795,2.72],[-1.826,2.72]]);
+    sidewall(1.238,STEEL,[[-1.713,1.752],[-1.419,1.752],[-1.419,1.828],[-1.713,1.828]]);
+    sidewall(1.237,marker,[[-.276,1.438],[-.133,1.438],[-.133,1.556],[-.276,1.556]]);
+    slab(s,front-.367,2.216,side*1.28,.136,.369,.111,STEEL);
+    slab(s,front-.298,.816,side*1.03,.567,.107,.559,rim,{skip:side<0?'Z':'z'});
+    slab(s,front-.525,1.006,side*1.08,.061,.304,.281,STEEL,{skip:'yY'});
+    paintEnd(s,front+.012,1,LAMP,1.313,.853*side,.241,.384);
+    paintEnd(s,front+.013,1,marker,1.19,.841*side,.074,.372);
+  }
+  slab(s,front+.076,.958,0,.22,.314,2.457,STEEL);
+  paintEnd(s,front+.017,1,STEEL,1.506,0,.593,1.255);
+  paintEnd(s,front+.193,1,LAMP,.961,0,.143,.421);
+  for(let i=0;i<6;i++)paintEnd(s,front+.024,1,HUB,1.285+i*.089,0,.037,1.183);
+}
+
 // A 6x6 cargo lorry, 9 m long. It carries a canvas tilt over its load bed, or, as a launcher's reload vehicle
 // (load 'canisters'), two spare missile canisters in cradles with a loading crane folded behind the cab.
 function truckModel(k, color, load) {
   const s = skin(), body = tone(color, .9, .6), hot = tone(color, .9, .78), bed = tone(shade(color, .82), .9, .58), canvas = tone(shade(color, 1.12), .55, .55), bow = tone(shade(color, .98), .55, .55);
   under(s, -4.45, 4.6, 2.5);
-  chassis(s, -4.4, 4.3, [3.05, -1.75, -3.15]);
-  cab(s, 4.5, 2.15, 2.5, 1.02, 1.85, (p, n) => n[1] > .9 ? hot : body);
+  if (load === 'tilt') serviceLorry(s,4.5,[3.05,-1.75,-3.15],body,hot);
+  else {
+    chassis(s, -4.4, 4.3, [3.05, -1.75, -3.15]);
+    cab(s, 4.5, 2.15, 2.5, 1.02, 1.85, (p, n) => n[1] > .9 ? hot : body);
+  }
   slab(s, 2.02, 1.75, -.55, .3, 1.15, 1.15, STEEL, {skip: 'y'});                    // spare wheel behind the cab
   slab(s, .4, .82, 1.02, 1.3, .5, .5, STEEL);                                       // fuel tank
   slab(s, -1.2, 1.3, 0, 6.5, .3, 2.5, bed);
@@ -432,9 +837,28 @@ function truckModel(k, color, load) {
     tube(s, [1.9, 1.45, .8], [1.9, 3.3, .8], .14, .12, 6, STEEL); slab(s, .5, 3.25, .8, 3, .2, .2, STEEL);      // loading crane, folded
   } else {
     slab(s, -1.2, 1.75, 1.22, 6.5, .6, .06, bed); slab(s, -1.2, 1.75, -1.22, 6.5, .6, .06, bed); slab(s, -4.43, 1.75, 0, .06, .6, 2.5, bed);
-    // the tilt sags a little between its hoops
-    const hoop = (x, lift) => outline(x, [[-1.25, 1.5], [1.25, 1.5], [1.25, 2.85], [.8, 3.2 + lift], [-.8, 3.2 + lift], [-1.25, 2.85]]);
-    loft(s, [1.95, .9, -.2, -1.25, -2.3, -3.35, -4.4].map((x, i) => hoop(x, i % 2 ? -.06 : 0)), (p, n, i) => i % 2 ? bow : canvas, {caps: [true, true]});
+    // A soft canvas roof held by transverse hoops. Offset the lower hem
+    // from the boards and turn in the sides slightly between the hoops.
+    const hoop=(x,d)=>outline(x,[[-1.243,2.014],[1.243,2.014],[1.24-d*.3,2.391],
+      [1.223-d*.4,2.813],[1.151,2.948-d*.5],[.778,3.156-d], [0,3.218-d],
+      [-.778,3.156-d],[-1.151,2.948-d*.5],[-1.223+d*.4,2.813],[-1.24+d*.3,2.391]]);
+    loft(s,Array.from({length:11},(_,i)=>hoop(1.975-i*.636,i%2 ? .067 : 0)),
+      (p,n,i)=>n[1]>.3||i%2 ? canvas : bow,{caps:[true,true],flat:true});
+    for (const side of SIDES) {
+      for(let i=0;i<6;i++) {
+        const u=1.918-i*1.262;
+        paintSide(s,side,1.265,STEEL,[[u-.044,1.531],[u+.044,1.531],[u+.044,2.005],[u-.044,2.005]]);
+        paintSide(s,side,1.261,bed,[[u-.019,2.017],[u+.019,2.017],[u+.019,2.793],[u-.019,2.793]]);
+        if(i<5) paintSide(s,side,1.26,TYRE,[[u-.039,1.987],[u-.611,1.612],[u-.631,1.641],[u-.044,2.024]]);
+      }
+      paintSide(s,side,1.26,STEEL,[[-4.421,1.949],[1.963,1.949],[1.963,2.026],[-4.421,2.026]]);
+      for(let j=0;j<3;j++) paintSide(s,side,1.27,marker,
+        [[-4.297+j*2.94,1.303],[-4.124+j*2.94,1.303],[-4.124+j*2.94,1.379],[-4.297+j*2.94,1.379]]);
+      paintEnd(s,-4.469,-1,tailLight,1.288,side*.941,.187,.413);
+      for (const z of [.15,.84]) paintEnd(s,-4.466,-1,STEEL,1.755,side*z,.512,.071);
+      slab(s,-3.911,.794,side*1.097,.049,.687,.318,TYRE);
+    }
+    paintEnd(s,-4.474,-1,LAMP,1.257,0,.147,.428);
   }
   s.into(k);
 }
@@ -442,15 +866,28 @@ function truckModel(k, color, load) {
 function bowserModel(k) {
   const s = skin(), body = tone(C.olive, .9, .7), tank = tone(0xa7aa9c, .9, .6), walk = tone(0x7d8176, .9, .6), band = tone(0xb5502f, .9, .6);
   under(s, -4.6, 5, 2.5);
-  chassis(s, -4.5, 4.7, [3.4, -1.9, -3.3]);
-  cab(s, 4.95, 2.1, 2.5, 1.02, 1.8, body);
+  serviceLorry(s,4.95,[3.4,-1.9,-3.3],body,body);
   const ring = (x, k2) => section(x, 2.2, 0, 1.2 * k2, .92 * k2, .92 * k2, 14, 2.4);
-  loft(s, [ring(2.55, .55), ring(2.4, .9), ring(2.2, 1), ring(-3.1, 1), ring(-3.3, .9), ring(-3.45, .55)], (p, n, i) => p[0] > .1 && p[0] < .5 ? band : tank, {caps: [true, true]});
+  loft(s, [ring(2.55, .55), ring(2.4, .9), ring(2.2, 1), ring(-3.1, 1), ring(-3.3, .9), ring(-3.45, .55)], tank, {caps: [true, true]});
+  for(const u of [-2.681,-.641,1.691]) loft(s,[ring(u-.067,1.013),ring(u+.067,1.013)],body);
   slab(s, -.45, 3.15, 0, 5.4, .06, .7, walk);
   for (const x of [1.3, -.4, -2.1]) tube(s, [x, 3.1, 0], [x, 3.3, 0], .3, .3, 8, walk);
   slab(s, -4.05, 1.85, 0, 1.1, 1.5, 2.4, body);                                     // pump and hose-reel cabinet
   facing(s, [[-4.61, 1.3, -1], [-4.61, 1.3, 1], [-4.61, 2.4, 1], [-4.61, 2.4, -1]], [-1, 0, 0], STEEL);
   slab(s, -.4, 1.25, 0, 5.6, .3, 2.3, STEEL);
+  for (const side of SIDES) {
+    paintSide(s,side,1.226,band,[[-3.109,1.962],[2.172,1.962],[2.172,2.111],[-3.109,2.111]]);
+    for (let j=0;j<7;j++) {
+      const y=1.566+.109*j;
+      paintSide(s,side,1.212,STEEL,[[-4.472,y],[-3.636,y],[-3.636,y+.061],[-4.472,y+.061]]);
+    }
+    paintEnd(s,-4.617,-1,tailLight,1.217,side*.917,.156,.31);
+    paintEnd(s,-4.619,-1,walk,1.896,side*.901,.967,.057);
+    for(const u of [-2.901,-.621,1.947]) slab(s,u,3.227,side*.339,.069,.296,.067,walk,{skip:'yY'});
+    slab(s,-.471,3.372,side*.339,5.012,.055,.056,walk);
+    for(let j=0;j<5;j++) paintEnd(s,-4.623,-1,walk,1.55+j*.161,side*.552,.057,.429);
+  }
+  paintEnd(s,-4.626,-1,LAMP,1.205,0,.145,.432);
   s.into(k);
 }
 // A parabolic dish of radius r opening along `axis` from its vertex at c, with its feed on three struts.
@@ -510,19 +947,111 @@ function trolleyModel(k, load) {
 }
 // A 12 m coach.
 function busModel(k, color) {
-  const s = skin(), body = tone(color, .9, .6), roof = tone(shade(color, .9), .9, .62), skirt = tone(shade(color, .55), .9, .6), unit = tone(0xd8dad6, .9, .7);
-  under(s, -6, 6, 2.55);
-  const ring = (x, top = 3.2, y0 = .42) => outline(x, [[-1.27, y0], [1.27, y0], [1.27, top - .32], [1.02, top], [-1.02, top], [-1.27, top - .32]]);
-  loft(s, [ring(-6), ring(5.8), ring(6, 2.95)], (p, n) => n[1] > .5 ? roof : p[1] < .95 ? skirt : body, {caps: [true, true], flat: true});
+  const s=skin(), body=tone(color,.9,.6), roof=tone(shade(color,.91),.9,.62);
+  const skirt=tone(shade(color,.59),.9,.6), unit=tone(0xd8dad6,.9,.7);
+  const stripe=tone(color===C.white?0x2d627e:0x334459,.86,.59);
+  const pane=tone(0x31444e,.52,.45);
+  const glassEdge=tone(0x536877,.52,.45);
+  under(s,-6,6,2.47);
+  // The upper shell rounds over the luggage lockers. Both ends tuck in
+  // to meet the window gaskets and the rounded corners of the bumpers.
+  const shell=(a,d,h,lean)=>outline(a,[[-d+.093,.392],[d-.093,.392],[d,.512],[d,2.846],
+    [d-.049,h-.132],[d-.187,h-.022],[0,h],[-d+.187,h-.022],[-d+.049,h-.132],[-d,2.846],[-d,.512]])
+    .map(([x,y,z])=>[x-Math.max(0,y-1.185)*lean,y,z]);
+  loft(s,[shell(-5.98,1.071,3.081,-.045),shell(-5.893,1.184,3.17,-.052),
+    shell(-5.718,1.212,3.21,0),shell(5.364,1.212,3.21,0),
+    shell(5.799,1.212,3.189,.151),shell(5.94,1.146,3.113,.151),shell(6,1.048,3.047,.151)],
+    (p,n)=>n[1]>.64?roof:p[1]<.525?skirt:body,{caps:[true,true],flat:true});
   for (const side of SIDES) {
-    for (let i = 0; i < 7; i++) facing(s, [[4.5 - i * 1.48, 1.7, side * 1.29], [3.2 - i * 1.48, 1.7, side * 1.29], [3.2 - i * 1.48, 2.62, side * 1.29], [4.5 - i * 1.48, 2.62, side * 1.29]], [0, 0, side], GLASS);
-    for (const x of [3.9, -3.5]) wheel(s, x, side * 1.08, .5, .34, side, {n: 8});
-    slab(s, 6.02, .85, side * .9, .04, .22, .4, LAMP);
+    const paint=(d,c,corners)=>paintSide(s,side,d,c,corners);
+    const panel=(x,h,w,t,d,c)=>paint(d,c,[[x-w/2,h-t/2],[x+w/2,h-t/2],[x+w/2,h+t/2],[x-w/2,h+t/2]]);
+    paint(1.22,TYRE,[[-5.629,1.661],[5.566,1.661],[5.397,2.812],[-5.627,2.812]]);
+    for (let i=0;i<7;i++) {
+      const x=-4.837+i*1.425;
+      paint(1.23,i%3===2?GLASS:pane,[[x-.661,1.764],[x+.66,1.764],[x+.66,2.645],
+        [x+.596,2.716],[x-.589,2.716],[x-.661,2.643]]);
+      panel(x,2.489,1.329,.034,1.237,TYRE);
+      panel(x,2.524,1.329,.017,1.237,glassEdge);
+    }
+    // Front entrance, luggage hatch locks and the rear ventilation grille.
+    const entry=side>0;
+    if(entry) {
+      panel(4.942,1.603,1.068,2.281,1.23,TYRE);
+      for(const d of SIDES) {
+        panel(4.942+d*.242,1.624,.416,2.105,1.242,skirt);
+        panel(4.942+d*.242,1.979,.341,1.214,1.248,GLASS);
+        panel(4.942+d*.242,.936,.341,.477,1.248,pane);
+      }
+    } else {
+      paint(1.234,pane,[[4.466,1.766],[5.541,1.766],[5.343,2.715],[4.466,2.715]]);
+    }
+    paint(1.22,stripe,[[-5.691,1.455],[-3.173,1.455],[-3.132,1.619],[-5.691,1.619]]);
+    paint(1.22,stripe,[[-3.173,1.455],[-2.56,1.229],[-2.523,1.372],[-3.132,1.619]]);
+    paint(1.22,stripe,[[-2.56,1.229],[4.361,1.229],[4.361,1.372],[-2.523,1.372]]);
+    panel(-4.457,1.397,2.464,.048,1.221,skirt);
+    panel(.928,1.158,6.852,.036,1.221,skirt);
+    for(let j=0;j<6;j++) {
+      const u=-2.62+1.139*j;
+      panel(u,.818,.025,.612,1.223,skirt);
+      if(j<5) panel(u+.549,1.023,.199,.055,1.224,STEEL);
+      panel(-4.961,.699+j*.096,1.197,.047,1.223,STEEL);
+    }
+    for(const x of [3.81,-3.504]) {
+      const arch=Array.from({length:11},(_,j)=>[x+.611*Math.cos(j*Math.PI/10),.531+.607*Math.sin(j*Math.PI/10)]);
+      paint(1.22,TYRE,arch);
+      roadWheel(s,x,side,.522);
+    }
+    for (const x of [-5.612,-2.489,1.81,5.603]) panel(x,.616,.143,.079,1.24,marker);
+    slab(s,5.618,2.519,side*1.203,.132,.056,.151,STEEL);
+    slab(s,5.611,2.344,side*1.287,.147,.347,.104,STEEL);
+    paintEnd(s,6.008,1,STEEL,.881,.795*side,.301,.456);
+    paintEnd(s,6.014,1,LAMP,.914,.773*side,.161,.346);
+    paintEnd(s,6.02,1,marker,.785,.857*side,.046,.231);
+    paintEnd(s,-5.986,-1,tailLight,1.048,.94*side,.749,.139);
+    paintEnd(s,-5.997,-1,marker,1.203,.94*side,.148,.145);
+    paintEnd(s,-5.997,-1,LAMP,.983,.94*side,.104,.145);
   }
-  facing(s, [[6.02, 1.45, -1.12], [6.02, 1.45, 1.12], [6.02, 2.58, 1.05], [6.02, 2.58, -1.05]], [1, 0, 0], GLASS);
-  facing(s, [[-6.02, 1.9, -1], [-6.02, 1.9, 1], [-6.02, 2.7, 1], [-6.02, 2.7, -1]], [-1, 0, 0], GLASS);
-  slab(s, -1.2, 3.33, 0, 2.6, .26, 1.6, unit);
-  for (const x of [2.6, -4.2]) slab(s, x, 3.24, 0, .8, .08, .8, skirt);
+  const screen=(y,z)=>[6.019-.151*(y-1.185),y,z];
+  const glass=(z,y,w,h,c,delta=0)=>{
+    const corners=[[y,z],[y,z+w],[y+h,z+w],[y+h,z]];
+    facing(s,corners.map(([v,a])=>{const [x]=screen(v,a);return [x+delta,v,a];}),[1,.151,0],c);
+  };
+  glass(-1.041,1.246,2.082,1.593,TYRE);
+  glass(-.987,1.327,1.974,1.071,pane,.008);
+  glass(-.953,1.388,1.906,.829,GLASS,.013);
+  glass(-.02,1.3,.04,1.149,TYRE,.019);
+  for(const side of SIDES) {
+    const wiper=(u,a)=>{
+      const [x,y,z]=screen(u,a+.462*side);
+      return [x+.044,y,z];
+    };
+    tube(s,wiper(1.456,-.389),wiper(1.563,.379),.017,.017,4,TYRE,{caps:[false,false]});
+    glass(side*.828-.126,2.629,.254,.092,marker,.012);
+  }
+  k.part(stencil('AIR SERVICE',.114,(u,h)=>{
+    const [x,y,z]=screen(2.654+h,-u);
+    return [x+.022,y,z];
+  }),marker);
+  paintEnd(s,6.01,1,STEEL,.821,0,.279,.913);
+  paintEnd(s,6.017,1,LAMP,.843,0,.132,.41);
+  const rear=(y,z)=>[-6+.045*(y-1.185),y,z];
+  facing(s,[rear(1.919,-.995),rear(1.919,.995),rear(2.721,.995),rear(2.721,-.995)],[-1,0,0],GLASS);
+  for(let j=0;j<7;j++) paintEnd(s,-5.99,-1,HUB,.826+.081*j,0,.041,1.437);
+  paintEnd(s,-6,-1,LAMP,.693,0,.152,.451);
+  for(const d of SIDES) slab(s,d*5.981,.524,0,.139,.141,2.172,skirt);
+  slab(s,-1.2,3.316,0,2.6,.243,1.6,unit);
+  for(const x of [-1.758,-.625]) {
+    disc(s,x,3.446,0,.46,STEEL,14);
+    disc(s,x,3.454,0,.15,rim,10);
+    for(let j=-3;j<=3;j++) {
+      const a=x+j*.111;
+      decal(s,3.46,[[a-.014,-.415],[a+.014,-.415],[a+.014,.415],[a-.014,.415]],unit);
+    }
+  }
+  for(const x of [2.6,-4.2]) {
+    slab(s,x,3.237,0,.8,.08,.8,skirt);
+    slab(s,x,3.281,0,.688,.034,.684,roof);
+  }
   s.into(k);
 }
 
@@ -564,26 +1093,16 @@ function disc2(s, c, dir, r, paint, n = 6) {
 }
 
 // ------------------------------------------------------------------ people
-// A loose crowd on foot: knots of two to six with stragglers between, as passengers wait for a ferry. One mesh for
-// the whole crowd. People are faint on radar and warm in infrared.
-const CLOTHES = [0xc9c2b2, 0x8a6f5e, 0x4f6f8a, 0xb24a3a, 0x2f3338, 0xe3e1da, 0x5b6b4a, 0x9a8f3f].map(c => tone(c, .1, .8)), HAIR = tone(0x1d1a18, .1, .78), LUGGAGE = [0x2a2c30, 0x7a2f2a, 0x2f4a6a].map(c => tone(c, .2, .5));
-function crowdModel(k, n, spread) {
-  const s = skin();
-  let i = 0, knot = 0;
-  while (i < n) {
-    const size = Math.min(n - i, 1 + Math.floor(hash(11, knot) ** 1.6 * 6)), a = knot * 2.4 + hash(12, knot), r = spread * Math.sqrt((knot + .6) / (n / 2.6)) * (.75 + .5 * hash(13, knot));
-    const kx = Math.cos(a) * Math.min(r, spread), kz = Math.sin(a) * Math.min(r, spread);
-    for (let m = 0; m < size; m++, i++) {
-      const b = m * 2.1 + hash(14, i) * 2, d = size > 1 ? .45 + .55 * Math.sqrt(m) * (.7 + .5 * hash(15, i)) : 0, x = kx + Math.cos(b) * d, z = kz + Math.sin(b) * d;
-      const tall = 1.5 + .3 * hash(16, i), turn = hash(17, i) * TAU, cloth = CLOTHES[Math.floor(hash(18, i) * CLOTHES.length)], legs = CLOTHES[4 + Math.floor(hash(19, i) * 2) * 2 % 4];
-      const ring = (y, w, t) => [[w, t], [-w, t], [-w, -t], [w, -t]].map(([px, pz]) => [x + px * Math.cos(turn) + pz * Math.sin(turn), y, z - px * Math.sin(turn) + pz * Math.cos(turn)]);
-      loft(s, [ring(0, .11, .16), ring(tall * .5, .12, .19), ring(tall * .52, .13, .24), ring(tall * .84, .12, .24)], (p, nn, seg) => seg ? cloth : legs, {caps: [false, true], flat: true});
-      loft(s, [ring(tall * .86, .09, .09), ring(tall, .1, .1)], HAIR, {caps: [false, true], flat: true});
-      if (hash(20, i) > .72) slab(s, x + .4 * Math.cos(turn + 1.2), .3, z + .4 * Math.sin(turn + 1.2), .28, .6, .42, LUGGAGE[i % 3], {yaw: turn});
-    }
-    knot++;
-  }
-  s.into(k);
+// Waiting passengers on the public wharf, one mesh for the whole party.
+const passengers=new Map();
+function crowd(g,x,z,n,spread) {
+  const key=n+'/'+spread;
+  if(!passengers.has(key)) passengers.set(key,ferryCrowd(n,spread,hash));
+  const {wide,detail}=passengers.get(key), mesh=kitMesh(wide);
+  mesh.position.set(x,0,z);
+  mesh.rotation.y=hash(91,Math.round(x),Math.round(z))*TAU;
+  g.add(closeDetail(mesh,156,detail));
+  return mesh;
 }
 
 // ------------------------------------------------------------------ mines on rail cradles
@@ -913,7 +1432,7 @@ export const vehicles = {
   vehicle(g, x, z, h) { return stand(g, shared('ifv', ifvModel), x, z, h); },
   bus(g, x, z, h) { const color = BUS_COLOURS[Math.abs(Math.round(x + z)) % 3]; return stand(g, shared('bus/' + color, k => busModel(k, color)), x, z, h); },
   // n people within about `spread` metres; crowds of one size share a model and are turned so no two look alike
-  crowd(g, x, z, n, spread) { return stand(g, shared('crowd/' + n + '/' + spread, k => crowdModel(k, n, spread)), x, z, hash(91, Math.round(x), Math.round(z)) * TAU); },
+  crowd,
   // `rows` rails 5 m apart running east-west, `n` mines on each
   mines(g, x, z, rows, n) { return stand(g, shared('mines/' + rows + '/' + n, k => minesModel(k, rows, n)), x, z); },
   mobileCrane(g, x, z, angle, y = 0) { return stand(g, shared('crane/' + angle, k => craneModel(k, angle)), x, z, 0, y); },
@@ -929,9 +1448,18 @@ export const vehicles = {
   },
   // Decoys come inflated or collapsed; each kind is built once.
   fighter(g, x, z, h, decoy = false, collapsed = false) {
-    return stand(g, shared(decoy ? collapsed ? 'decoy/flat' : 'decoy' : 'fighter', k => decoy ? decoyModel(k, collapsed) : fighterModel(k)), x, z, h);
+    const plane = stand(g, shared(decoy ? collapsed ? 'decoy/flat' : 'decoy' : 'fighter', k => decoy ? decoyModel(k, collapsed) : fighterModel(k)), x, z, h);
+    if (!decoy) {
+      jetLivery(plane.geometry);
+      plane.material = aircraftMaterial();
+    }
+    return plane;
   },
-  uav(g, x, z, h) { return stand(g, shared('uav', uavModel), x, z, h); },
+  uav(g, x, z, h) {
+    const plane = stand(g, shared('uav', uavModel), x, z, h);
+    plane.material = aircraftMaterial();
+    return plane;
+  },
   van(g, x, z, h) { return stand(g, shared('van', vanModel), x, z, h); },
   bowser(g, x, z, h) { return stand(g, shared('bowser', bowserModel), x, z, h); },
   trolley(g, x, z, h = 0) { const load = hash(92, Math.round(x), Math.round(z)) > .5 ? 1 : 0; return stand(g, shared('trolley/' + load, k => trolleyModel(k, load)), x, z, h); },

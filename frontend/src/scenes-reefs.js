@@ -14,23 +14,19 @@
 // monsoon; supply ships and dredgers lie in its lee. Scarborough Shoal's rim carries stranded hulks. Fill: the reef's
 // outline beyond the island, every patch reef, which ships lie at anchor and where, and the wrecks' places and kinds.
 import * as THREE from 'three';
-import {CURVE, CURVE_GLSL, CURVE_EYE} from './earth-curve.js';
-import {kitMesh, tone, look} from './target-core.js';
-import {random} from './target-ground.js';
-import {draft, hash, P} from './target-works.js';
+import {strandedHull} from './reef-hulks.js';
+import {reefSurface} from './reef-surface.js';
+import {random, finishGround} from './target-ground.js';
+import {hash} from './target-works.js';
 import {shipModel} from './target-ships.js';
 import {fleetMesh} from './scenes-hainan.js';
-import {RIM} from './scenes-sea.js';
-
-const rgb = (color, sar = .85, ir = .58) => tone(color, sar, ir);
+import {RIM, SCARBOROUGH, shoal} from './scenes-sea.js';
+import {SITES, layIsland} from './scenes-reef.js';
 
 // ---- A sheet of shoal colour on the sea: each vertex carries its optical colour and opacity, its radar return and its
 // infrared brightness; the sensor in use picks which (target-core.js `look.sensor`: 0 optical, 1 radar, 2 infrared).
-const vertex = `${CURVE_GLSL}attribute vec4 tint; attribute vec2 tones; varying vec4 vTint; varying vec2 vTones; void main(){ vTint = tint; vTones = tones; gl_Position = projectionMatrix * ${CURVE_EYE}; }`;
-const fragment = `uniform float wfSensor; varying vec4 vTint; varying vec2 vTones;
-void main(){ if (wfSensor < .5) gl_FragColor = vTint; else if (wfSensor < 1.5) gl_FragColor = vec4(vec3(pow(vTones.x, 1.6)), vTint.a * .9); else gl_FragColor = vec4(vec3(.08 + .8 * vTones.y), vTint.a * .6); }`;
 function sheet(name) {
-  const at = [], tint = [], tones = [];
+  const at = [], tint = [], tones = [], layer = [];
   const c = new THREE.Color();
   const api = {
     // a ribbon between two lines of points (the same count), coloured hex with opacity a, radar s, infrared i
@@ -39,7 +35,7 @@ function sheet(name) {
       const put = (row, k, strength) => {
         const [x, z] = row[k], fade = Math.min(1, k / 8, (row.length - 1 - k) / 6);
         const fleck = .46 + .73 * hash(Math.floor(x), Math.floor(z));
-        at.push(x, y, z); tint.push(c.r, c.g, c.b, strength * fade * fleck); tones.push(s, i);
+        at.push(x, y, z); tint.push(c.r, c.g, c.b, strength * fade * fleck); tones.push(s, i); layer.push(0);
       };
       for (let k = 1; k < left.length; k++) {
         put(left, k - 1, a); put(right, k - 1, end); put(right, k, end);
@@ -55,13 +51,15 @@ function sheet(name) {
         return [x + co * u - si * v, z + si * u + co * v];
       });
       for (let k = 0; k < n; k++) for (const v of [centre, pts[k], pts[(k + 1) % n]]) {
-        at.push(v[0], y, v[1]); tint.push(c.r, c.g, c.b, v === centre ? a : 0); tones.push(s, i);
+        at.push(v[0], y, v[1]); tint.push(c.r, c.g, c.b, v === centre ? a : 0); tones.push(s, i); layer.push(y > .1 ? 2 : 1);
       }
     },
     mesh() {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3)); g.setAttribute('tint', new THREE.Float32BufferAttribute(tint, 4)); g.setAttribute('tones', new THREE.Float32BufferAttribute(tones, 2)); g.computeBoundingSphere();
-      const m = new THREE.Mesh(g, new THREE.ShaderMaterial({uniforms: {wfSensor: look.sensor, wfCurve: {value: CURVE}}, vertexShader: vertex, fragmentShader: fragment, transparent: true, depthWrite: false, side: THREE.DoubleSide}));
+      g.setAttribute('layer',new THREE.Uint8BufferAttribute(layer,1));
+      const m = new THREE.Mesh(g,reefSurface(UX,UZ));
+      g.addEventListener('dispose', () => m.material.dispose());
       m.name = name; m.renderOrder = 2; m.frustumCulled = false;
       // (water is not a thing standing in the world: a pass that draws everything with one material draws none of it)
       m.onBeforeRender = (renderer, scene, camera, geometry, material) => { if (material !== m.material) geometry.setDrawRange(0, 0); };
@@ -77,7 +75,7 @@ function sheet(name) {
 const AXIS = 55 * Math.PI / 180, UX = Math.sin(AXIS), UZ = -Math.cos(AXIS), NX = -UZ, NZ = UX;
 function fiery(group, rnd) {
   const S = sheet('far reef'), along = (s, v) => [s * UX + v * NX, -40 + s * UZ + v * NZ];
-  const s0 = 3200, s1 = 25000, n = 214;
+  const s0 = 3200, s1 = 25000, n = 632;
   // half-width of the reef at distance s along the axis, and the crest's wander; the north-west side (v < 0) is the windward
   const half = s => 2900 * Math.pow(Math.sin(Math.PI * Math.min(1, (s + 1500) / (s1 + 1800))), .7) * (1 + .12 * Math.sin(s / 2300 + 1.3));
   const wob = (s, k) => 120 * Math.sin(s / 700 + k) + 60 * Math.sin(s / 260 + 2 * k);
@@ -91,7 +89,8 @@ function fiery(group, rnd) {
     const surf = side < 0 ? 70 : 35;                                      // the windward side's surf is wider
     // the outer slope's green, the surf's white, the reef flat awash, the inner slope to the lagoon
     S.band(line(side, -450), line(side, 0), 0x2f8f96, 0, .05, .45, .08, .43);
-    S.band(line(side, 0), line(side, surf), 0xd7e3de, .48, .55, .5, .1, .18);
+    S.band(line(side, -8), line(side, surf * .44), 0xe3ece6, .72, .55, .5, .1, .24);
+    S.band(line(side, surf * .44), line(side, surf * 1.3), 0x99d0c4, .36, .18, .48, .095, .21);
     S.band(line(side, surf), line(side, 520), 0x63b6b4, .45, .12, .47, .08, .34);
     S.band(line(side, 520), line(side, 820), 0x3fa7a5, .43, .07, .45, .08, .14);
   }
@@ -99,6 +98,19 @@ function fiery(group, rnd) {
   S.band(line(-1, 820), line(1, 820), 0x297d95, .22, .04, .45, .07);
   for (let k = 0; k < 160; k++) { const s = s0 + 1500 + rnd() * (s1 - s0 - 3000), v = (rnd() - .5) * 2 * Math.max(0, half(s) - 1000), r = 40 + 180 * rnd() ** 2;
     S.blob(...along(s, v), r, r * (.5 + .6 * rnd()), rnd() * 6, 0x8fd8cc, .55, .1, .47, rnd); }
+  // Broken lace behind the surf. Use a separate random stream from
+  // the patches of coral so their locations are unchanged.
+  const spray = random('outer-foam');
+  for (const side of [-1, 1]) {
+    const edge = line(side, side < 0 ? 42 : 21);
+    for (let i = 15; i < edge.length - 8; i++) {
+      const [x, z] = edge[i], k = spray();
+      if (k < .23) continue;
+      S.blob(x, z, 48 + 96 * k, 7 + 29 * spray(), AXIS - Math.PI / 2, 0xe8f3e8, .44 * k, .52, .5, spray, .115);
+      S.blob(x - NX * side * 185, z - NZ * side * 185, 140 * k, 84 * spray() + 16,
+        AXIS - Math.PI / 2, k < .48 ? 0x3c6665 : 0x97d6bc, .38, .12, .47, spray, .105);
+    }
+  }
   group.add(S.mesh());
   // the anchorage in the reef's lee, five to seven kilometres out: a replenishment ship, a heavy-lift ship and a dredger
   // laid up, a tug by them
@@ -110,22 +122,38 @@ function fiery(group, rnd) {
 // ---- Scarborough: in the DREDGE site's metres. Hulks stranded on the rim: a fishing boat's, a small freighter's and a
 // trawler's, rusted, listing, half on the reef flat; none within either requirement's frame.
 function scarborough(group) {
-  const d = draft(), rust = rgb(0x7d4a34, .88, .55), dark = rgb(0x3b3430, .85, .55);
   for (const [share, L, B, list] of [[.18, 48, 9, .18], [.42, 72, 12, .12], [.7, 34, 7, .25]]) {
     const i = Math.round(share * (RIM.length - 1)), [x, z] = RIM[i], [x2, z2] = RIM[Math.min(RIM.length - 1, i + 1)], yaw = Math.atan2(-(z2 - z), x2 - x) + .5;
-    d.in(x + 40, z - 30, yaw, () => {
-      d.put(new THREE.BoxGeometry(1, 1, 1).toNonIndexed(), rust, 0, .9, 0, L, 3, B, 0, 0, list);
-      d.box(-L * .3, 0, L * .22, B * .7, 4, dark, 2.2); d.box(L * .2, 0, L * .3, B * .8, 1, rust, 2.4); d.pole(L * .1, 0, .2, 8, dark, 2.4);
-    });
+    const hulk = strandedHull(L,B,list);
+    hulk.rotation.y = yaw;
+    hulk.position.set(x + 40,0,z - 30);
+    group.add(hulk);
   }
-  d.build(group, 0);
 }
 
-// `place` is its entry in country-places.js reefPlaces().
-export function buildReefScene(place) {
+// A reef with no requirement has no other scene to draw its permanent
+// ground. Use the same origin, native chart resolution and fixed scenery
+// as a hosted reef. Never introduce a variant or any of its activity.
+// Without a world this builder still returns just the surrounding scenery.
+export function buildReefScene(place, world = null) {
   const group = new THREE.Group(), rnd = random('reef/' + place.reef);
   group.name = place.key;
-  if (place.reef === 'FIERY') fiery(group, rnd); else scarborough(group);
-  return {group, extent: place.extent_m, evidence: [], hulls: [], animate() {},
-    dispose() { group.traverse(o => { if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); if (o.material?.isShaderMaterial) o.material.dispose(); }); }};
+  const isFiery = place.reef === 'FIERY', sites = isFiery ? SITES : SCARBOROUGH.sites;
+  if (world?.pirs && !world.pirs.some(p => Object.hasOwn(sites, p.key))) {
+    if (isFiery) layIsland(group, 'FIGHTERS');
+    else shoal(group, 'DREDGE', false);
+    finishGround(group, isFiery ? 1400 : SCARBOROUGH.sites.DREDGE.extent);
+  }
+  if (isFiery) fiery(group, rnd); else scarborough(group);
+  return {group, extent: place.extent_m, evidence: [], hulls: [],
+    animate(t,observed) { group.userData.animate?.(t,observed); },
+    dispose() {
+      group.userData.disposeTraffic?.();
+      group.traverse(o => {
+        if (o.isInstancedMesh) o.dispose();
+        const g = o.geometry;
+        if (g && !g.userData.shared && g.type !== 'BoxGeometry' && g.type !== 'CylinderGeometry'
+          && g.type !== 'CircleGeometry' && g.type !== 'RingGeometry' && g.type !== 'SphereGeometry') g.dispose();
+      });
+    }};
 }

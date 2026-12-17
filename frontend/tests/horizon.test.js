@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {EARTH, REACH, LIMITS, FAR_NODES, FAR_STEP, FAR_SECONDS, solid, groundRange, horizonDip, anchorOf, gazeOf, touching, drop, farField} from '../src/sensor-horizon.js';
+import {EARTH, REACH, LIMITS, RANGE_STEPS, COVERAGE_MAX, FAR_NODES, FAR_STEP, FAR_SECONDS, wavePhases, solid, groundRange, horizonDip, anchorOf, gazeOf, touching, drop, farField} from '../src/sensor-horizon.js';
 import {sightOf, gazeAt, canGaze, turretOf, lensOf, FREE} from '../src/sensor-aim.js';
 import {maskSource} from '../src/sensor-atmosphere.js';
 import {worldDensity} from '../src/wide-weather.js';
@@ -10,7 +10,7 @@ import {topOf, rainOf, moonLocal} from '../src/weather-visuals.js';
 import {sunLocal} from '../src/geo.js';
 import {simulate, aircraftAt} from '../src/game.js';
 import {findCollector, collectors, isSatellite} from '../src/sensors.js';
-import {standing} from '../src/sensor-view.js';
+import {standing, _test as scene} from '../src/sensor-view.js';
 import {toGeo, toLocal} from '../src/world-frame.js';
 import {km, bearing, sunElevation} from '../src/geo.js';
 
@@ -19,6 +19,29 @@ const close = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what || 
 const size = {width: 1600, height: 1000};
 const sim = simulate(world, {orders: [{id: 'O2', asset: 'MQ9-1', pir: 'PIR-4', profile: 'close', t: 23200}]});
 const reaper = findCollector(world, 'MQ9-1'), triton = findCollector(world, 'MQ4C-1'), hawk = findCollector(world, 'RQ4-1');
+
+test('a close ramp shadow follows local height, covers the apron and expands smoothly on tilt up', () => {
+  let previous;
+  const eye = {x:-230, z:108};
+  for (let range=0; range<=900; range++) {
+    const aim = {x:eye.x+.8*range,z:eye.z-.6*range};
+    const a = scene.gazeShadow({alt:190.2,agl:1.9,fov:39},eye,aim,180);
+    const b = scene.gazeShadow({alt:5,agl:1.9,fov:39},eye,aim,180);
+    close(a.height,188.3,1e-5);
+    assert.deepEqual({...a,height:b.height},b);
+    assert.ok(Math.hypot(a.x-eye.x,a.z-eye.z)<a.radius);
+    if (range<=255) assert.ok(Math.hypot(a.x-aim.x,a.z-aim.z)<a.radius);
+    if (range<121) assert.ok(a.radius<110);
+    if (previous) {
+      assert.ok(Math.abs(a.radius-previous.radius)<5);
+      assert.ok(Math.abs(a.local-previous.local)<.01);
+      assert.ok(Math.hypot(a.x-previous.x,a.z-previous.z)<3);
+    }
+    previous=a;
+  }
+  const high = scene.gazeShadow({alt:3200,agl:2840,fov:30},eye,{x:40,z:3},1700);
+  assert.deepEqual(high,{x:40,z:3,height:0,radius:1275,whole:true});
+});
 
 test('the horizon dips and a line of sight comes down where the sphere says', () => {
   close(horizonDip(7600), 2.797, .01); close(horizonDip(18300), 4.338, .01);
@@ -154,4 +177,57 @@ test('the country round a place is of the place: a rice plain in Pampanga, fores
   assert.ok(Math.abs(countryAt(27, 140) - .5) < 1e-9, 'elsewhere a mixture');
   assert.equal(countryAt(14.99, 120.49), countryAt(14.99, 120.49));
   for (let lon = 119; lon < 123; lon += .1) { const v = countryAt(15.2, lon); assert.ok(v >= .1 && v <= .95); }
+});
+
+test('overlapping map frames agree on the moving swell, including across the hour', () => {
+  const frame = {mapAt: [12980000, -1695401], mapScale: [1.012, 1]};
+  const [dx, dz] = [31200, -37400];
+  const shifted = {...frame, mapAt: [frame.mapAt[0] + dx * frame.mapScale[0], frame.mapAt[1] + dz]};
+  for (const t of [0, 3599.995, 3600, 170015.72]) {
+    const a = wavePhases(frame, t), b = wavePhases(shifted, t);
+    assert.equal(a.length, 4);
+    for (const [i, band] of a.entries()) {
+      const {x, y, z, w} = band;
+      assert.ok(Math.abs(z) <= Math.PI * 2 && w > 0);
+      close(Math.cos(x * dx + y * dz + z), Math.cos(b[i].z), 1e-8);
+    }
+  }
+  const phases = wavePhases(frame, 3599.999), previous = phases.map(v => v.z);
+  assert.equal(wavePhases(frame, 3600.001, phases), phases);
+  assert.ok(phases.every((v, i) => Math.abs(Math.sin((v.z - previous[i]) / 2)) < .002));
+  assert.notDeepEqual(wavePhases(frame, 0), wavePhases(frame, 3600));
+});
+
+test('resolving a partial silhouette preserves the air path in an eight-bit target', () => {
+  for (const samples of [1,2,4]) for (let hits=1;hits<=samples;hits++) {
+    const resolve = b => Math.round(Math.round(b) * hits / samples);
+    const coverage = resolve(COVERAGE_MAX);
+    assert.equal(coverage / COVERAGE_MAX, hits / samples);
+    for (let r=1; r<1e6; r*=1.031) {
+      const d = Math.log2(r) / 20 * RANGE_STEPS;
+      const hi = resolve(Math.floor(d) * 4);
+      const lo = resolve(COVERAGE_MAX * (d - Math.floor(d)));
+      const back = 2 ** (20 * (hi + lo / RANGE_STEPS) / coverage);
+      assert.ok(Math.abs(back/r - 1) < .003, 'range error at '+r);
+    }
+  }
+});
+
+test('terrain and objects share a depth pass with separate coverage for exposed dry ground', async () => {
+  const {createWorldGround}=await import('../src/world-ground.js');
+  const terrain=createWorldGround();
+  let released=false;
+  try {
+    const mask=terrain.landMask, shader={uniforms:{},vertexShader:'',fragmentShader:''};
+    terrain.land.material.onBeforeCompile(shader);
+    assert.equal(mask.allowOverride,false);
+    assert.equal(mask.depthWrite,true);
+    assert.equal(mask.depthTest,true);
+    for (const name of ['wfHole','wfField','wfCoastShift','wfGrainMap','wfFieldBox'])
+      assert.equal(mask.uniforms[name],shader.uniforms[name]);
+    assert.match(mask.fragmentShader,/wfShore\.x > 0\.\) discard/);
+    assert.match(mask.fragmentShader,/vec4\(0\.,0\.,0\.,1\.\)/);
+    mask.addEventListener('dispose',()=>{released=true;});
+  } finally { terrain.dispose(); }
+  assert.ok(released);
 });

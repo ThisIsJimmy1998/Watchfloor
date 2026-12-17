@@ -121,6 +121,8 @@ test('new watches run at real time and manual speed steps preserve direction and
 test('the transport offers 1, 10, 50, 100 and 1000 times and nothing faster',()=>{
   assert.deepEqual(RATES,[1,10,50,100,1000]);
   assert.equal(MAX_RATE,1000);
+  assert.equal(DEFAULT_RATE, 1);
+  assert.equal(makeClock().rate, 1);
   assert.ok(RATES.includes(DEFAULT_RATE));
   const clock=makeClock();
   // every step up and down the list, in both directions, lands on an offered speed

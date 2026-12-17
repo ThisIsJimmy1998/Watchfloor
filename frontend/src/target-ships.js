@@ -7,7 +7,9 @@
 // The classes themselves are in target-ships-naval.js, target-ships-merchant.js and target-ships-small.js;
 // the hull loft and the fittings they share are in target-shipyard.js.
 import * as THREE from 'three';
-import {kitMesh} from './target-core.js';
+import {compactKit} from './coastal-batches.js';
+import {deckLight, hullFinish, cabinPanes} from './hull-finish.js';
+import {afloatHull} from './hull-reflection.js';
 import {wake} from './target-ground.js';
 import {yard, awning} from './target-shipyard.js';
 import {naval} from './target-ships-naval.js';
@@ -23,6 +25,7 @@ const VARIANT = {
   trawler: o => [flag(o.cargo), wrap(o.tint, 3)], fishing: o => [wrap(o.tint, 15), wrap(o.size, 3)], workboat: o => [flag(o.spheres)],
   bulk: o => [o.L ?? 210], replenishment: o => [flag(o.helicopter)], hospital: o => [flag(o.helicopter)], heavylift: o => [flag(o.cargo)], ssbn: o => [flag(o.dock)], ssn: o => [flag(o.dock)], submarine: o => [flag(o.dock)],
 };
+const cabins = new Set(['roro', 'bulk', 'tanker', 'heavylift', 'cable', 'dredger', 'cranebarge', 'survey', 'tug', 'fishing', 'trawler']);
 const models = new Map();
 // The shared geometry and the measured size of one kind of vessel with these options.
 export function shipModel(kind, options = {}) {
@@ -35,7 +38,13 @@ export function buildShip(kind, options = {}) {
   const m = yard(), size = SHIPS[kind](m, options);
   // an awning rigged over the after part of the deck, for a ship lying to a storm mooring
   if (options.awning) awning(m, -size.L * .2, 0, size.L * .3, size.B * .8, Math.max(options.awning, (size.deck ?? 0) + .1));
-  return {geometry: m.geometry(), L: size.L, B: size.B};
+  // Bake the deck light before packing. Equal corners can share a
+  // vertex only if their shadows, paint and both tones agree.
+  const raw = deckLight(m.geometry(), size.L, size.B);
+  const geometry = compactKit(raw);
+  if (cabins.has(kind)) cabinPanes(geometry);
+  raw.dispose();
+  return {geometry, L: size.L, B: size.B};
 }
 export const SHIP_KINDS = Object.keys(SHIPS);
 
@@ -49,8 +58,13 @@ export const SHIP_KINDS = Object.keys(SHIPS);
 // Options a kind does not know are ignored.
 export function ship(kind, x, z, h, options = {}) {
   const g = new THREE.Group(), {geometry, L, B} = shipModel(kind, options);
-  g.add(kitMesh(geometry));
-  if (options.speed && !options.dock) wake(g, {L, B}, options.speed);
+  const hull = new THREE.Mesh(geometry, hullFinish());
+  hull.castShadow = hull.receiveShadow = true;
+  g.add(hull);
+  if (!options.dock) {
+    afloatHull(g, geometry, L, B);
+    if (options.speed) wake(g, {L, B}, options.speed);
+  }
   g.position.set(x, 0, z);
   g.rotation.y = (90 - h) * Math.PI / 180;
   g.userData = {kind, L, B, x, z, heading: h};

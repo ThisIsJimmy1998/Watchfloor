@@ -55,6 +55,18 @@ test('the evidence anchors stand where the evidence is', () => {
   assert.ok(Math.hypot(middle[0] + 640, middle[1] + 200) < 200);
 });
 
+test('unloading a ship scene retires its own wake geometry and materials once', () => {
+  const scene = build('SAG', 'true');
+  const resources = named(scene, 'wake').flatMap(o => [o.geometry, o.material]);
+  const disposed = new Map(resources.map(resource => [resource, 0]));
+  assert.equal(disposed.size, 8);
+  for (const resource of resources) {
+    resource.addEventListener('dispose', () => disposed.set(resource, disposed.get(resource) + 1));
+  }
+  scene.dispose();
+  for (const [resource, count] of disposed) assert.equal(count, 1, resource.type);
+});
+
 test('vessels under way leave wakes and stopped vessels leave none', () => {
   for (const variant of VARIANTS) assert.equal(wakes(build('COMBATANTS', variant)).length, 2, `two vessels in company under way (${variant})`);
   assert.equal(wakes(build('SAG', 'true')).length, 4, 'a surface action group under way');

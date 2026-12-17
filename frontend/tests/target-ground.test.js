@@ -159,6 +159,26 @@ test('made ground is a flat top on vertical walls; natural ground shelves from t
   close(where.heightAt(650, 118), 4.6, 1e-6, 'the crest of the mole');
 });
 
+test('slanted shores meeting along a flat strip keep finite unit normals after float32 upload', () => {
+  const rotate = points => points.map(([u, v]) => [.871 * u + .492 * v - 493, -.492 * u + .871 * v + 1391]);
+  const g = laid(group => {
+    land(group, rotate(rect(-1445, -80, 1445, 112)), {kind: 'sand', h: 2.62});
+    land(group, rotate(rect(-1791, -296, 1720, 32)), {kind: 'grass', h: 2.62});
+  }, 7300);
+  for (const shore of g.children.filter(o => o.name === 'land')) {
+    const normal = shore.geometry.attributes.normal;
+    for (let i = 0; i < normal.count; i++) {
+      const n = new THREE.Vector3().fromBufferAttribute(normal, i);
+      close(n.length(), 1, 1e-5, 'unit shore normal');
+      assert.ok(n.y >= 0, 'no inverted bands at the edge of the flat top');
+    }
+    for (const n of faces(shore)) {
+      assert.ok(n.lengthSq() > 0, 'omit collapsed strips');
+      assert.ok(n.y >= 0, 'winding survives float rounding');
+    }
+  }
+});
+
 test('an island with relief rises into hills, and a hill laid on other ground rises from that ground', () => {
   const rnd = random('island'), outline = rounded(blob(0, 0, 500, 700, rnd, 18, .2));
   const g = laid(group => {

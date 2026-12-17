@@ -51,8 +51,10 @@ export function mountHangar(dialog,world){
   rim.position.set(3,.6,1);
   scene.add(sky,key,rim);
   const caption=stage.querySelector('.hangar-caption'),controls=stage.querySelector('.hangar-controls');
+  const carried=stage.querySelector('.hangar-sensors');
   const bounds=new THREE.Box3(),point=new THREE.Vector3(),projection=new THREE.Matrix4();
   let model,zoom,yaw,tilt,drag,width,height,spin,rotor,selected;
+  let outline=new Float32Array(0);
   const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
   let profile=false,lastTurn=-Infinity;
   // Every model is shown in daylight over the cloud deck, with its shadow.
@@ -87,27 +89,58 @@ export function mountHangar(dialog,world){
     camera.updateMatrixWorld();
     model.updateMatrixWorld();
     bounds.makeEmpty();
-    model.traverse(obj=>{
+    let used=0;
+    model.traverseVisible(obj=>{
       const vertices=obj.geometry?.attributes.position;
       if(!vertices||obj===rotor||!obj.visible)return;
       projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(obj.matrixWorld);
       for(let i=0;i<vertices.count;i++){
         bounds.expandByPoint(point.fromBufferAttribute(vertices,i).applyMatrix4(projection));
+        outline[used++]=point.x;
+        outline[used++]=point.y;
       }
     });
     const {min,max}=bounds;
-    const stacked=width<660||camera.aspect<1.6;
+    // Side-on the tail is directly under the roster on every model.
+    // Give that pose the entire clear strip between caption and controls.
+    const stacked=profile||width<660||camera.aspect<1.6;
     // A design with a note has a taller caption: start the model lower and
     // further right so the text and the aircraft keep clear of each other.
     const noted=!stacked&&!!selected?.note;
     const top=stacked?caption.offsetTop+caption.offsetHeight+8:height*(noted ? .2 : .1);
-    const bottom=stacked?controls.offsetTop-8:height*.9;
-    const span=stacked ? .9 : THREE.MathUtils.clamp(1.05-.155*camera.aspect,.66,.8);
-    const fit=Math.min(2*span/(max.x-min.x),2*Math.max(.25,(bottom-top)/height)/(max.y-min.y));
-    camera.zoom=fit*zoom*(isDaylight()?1.055:1);
-    const shiftX=(min.x+max.x)*camera.zoom/4-(stacked?0:noted ? .085 : .055);
-    const shiftY=-(min.y+max.y)*camera.zoom/4;
-    camera.setViewOffset(width,height,width*shiftX,height*shiftY+(height-top-bottom)/2,width,height);
+    const bottom=stacked?controls.offsetTop-8:Math.min(height*.9,controls.offsetTop-5);
+    const span=stacked ? .9 : THREE.MathUtils.clamp(1.05-.155*camera.aspect,.66,.775);
+    let fit=Math.min(2*span/(max.x-min.x),2*Math.max(.25,(bottom-top)/height)/(max.y-min.y));
+    let cx=width*(stacked ? .5 : noted ? .58 : .572), cy=(top+bottom)/2;
+    const midX=(min.x+max.x)/2,midY=(min.y+max.y)/2;
+    if(!stacked){
+      // A swept wing can reach behind the caption when turned. First
+      // find the largest scale that lets it clear the caption with the
+      // aircraft against the right and lower limits of the drawing area.
+      const right=width-18, floor=controls.offsetTop-8;
+      const labelWidth=noted ? Math.max(note.offsetWidth,carried.offsetWidth) : caption.offsetWidth;
+      const labelX=caption.offsetLeft+labelWidth+10;
+      const labelY=caption.offsetTop+caption.offsetHeight+10;
+      const spaceX=2*(right-labelX)/width, spaceY=2*(floor-labelY)/height;
+      for(let i=0;i<used;i+=2){
+        const x=max.x-outline[i],y=outline[i+1]-min.y;
+        if(x*fit>spaceX && y*fit>spaceY)fit=Math.max(spaceX/x,spaceY/y);
+      }
+      // Slide only as far as necessary. The normal three-quarter views
+      // keep their framing, and intentional user zoom remains independent.
+      const sx=width*fit/2,sy=height*fit/2;
+      const roomX=Math.max(0,right-cx-(max.x-midX)*sx);
+      for(let i=0;i<used;i+=2){
+        if(cx+roomX+(outline[i]-midX)*sx<labelX-.05)cy=Math.max(cy,labelY+(outline[i+1]-midY)*sy);
+      }
+      for(let i=0;i<used;i+=2){
+        if(cy+(midY-outline[i+1])*sy<labelY-.05)cx=Math.max(cx,labelX+(midX-outline[i])*sx);
+      }
+    }
+    camera.zoom=fit*zoom;
+    const shiftX=width*(.5+midX*camera.zoom/2)-cx;
+    const shiftY=height*(.5-midY*camera.zoom/2)-cy;
+    camera.setViewOffset(width,height,shiftX,shiftY,width,height);
     renderer.render(scene,camera);
   }
   function reset(){
@@ -132,7 +165,7 @@ export function mountHangar(dialog,world){
     hint.textContent='Drag to rotate · Scroll to zoom';
     if(renderer){
       renderer.shadowMap.enabled=isDaylight();
-      renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+      renderer.shadowMap.type=THREE.PCFShadowMap;
       key.castShadow=isDaylight();
       if(isDaylight()){
         key.position.set(2.8,4,-.8);
@@ -148,6 +181,9 @@ export function mountHangar(dialog,world){
     if(!models.has(entry.style))models.set(entry.style,blueMiniature(entry.style));
     model=models.get(entry.style);
     model.userData.style=entry.style;
+    let count=0;
+    model.traverse(o=>{count+=o.geometry?.attributes.position.count||0;});
+    if(outline.length<count*2)outline=new Float32Array(count*2);
     rotor=model.getObjectByName('spinning-art');motion();
     scene.add(model);
     const display=model.getObjectByName('display-wheels');
@@ -164,7 +200,6 @@ export function mountHangar(dialog,world){
     title.textContent=entry.title;
     codes.textContent=entry.ids.length?entry.names.join('   ·   '):'This saved exercise was drawn before the aircraft joined the roster';
     note.textContent=entry.note||'';note.hidden=!entry.note;
-    const carried=stage.querySelector('.hangar-sensors');
     carried.textContent=entry.sensors?.length?(entry.sensors.length>1?'Sensors, chosen at the console: ':'Sensor: ')+entry.sensors.join('  ·  '):'';carried.hidden=!entry.sensors?.length;
     for(const btn of nav.children)btn.setAttribute('aria-pressed',String(btn.dataset.style===entry.style));
     reset();

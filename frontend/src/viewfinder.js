@@ -18,13 +18,13 @@ const paths = {
 const icon = name => `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 const button = (action, label, inside = icon(action)) => `<button type="button" data-action="${action}" title="${label}" aria-label="${label}">${inside}</button>`;
 
-export function mountViewfinder(container, {source, sourceType, mode, onExit, onMenu, onShutter, onCycle, onTime, onSource, onTask, onZoom, onSteer, onReset, onResize, onMark, sensors = [], onMode, onAhead, onPitch}) {
+export function mountViewfinder(container, {source, sourceType, mode, onExit, onMenu, onShutter, onCycle, onTime, onSource, onTask, onZoom, onSteer, onReset, onResize, onMark, sensors = [], onMode, onAhead, onPitch, onYaw}) {
   const previous = document.activeElement, root = document.createElement('section');
   root.className = 'wf-camera';
   root.tabIndex = -1;
   root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Sensor console');
   root.innerHTML = `
-    <canvas aria-label="Sensor picture. Zoom with plus and minus. Hold Shift and use the arrow keys to steer the sensor. From an aircraft, H looks ahead to the horizon and Page Up and Page Down lift and lower the line of sight. R returns it to its target."></canvas>
+    <canvas aria-label="Sensor picture. Click or hold the arrows to look around. Zoom with plus and minus. Hold Shift and use the arrow keys to steer the sensor. From an aircraft, H looks ahead to the horizon and Page Up and Page Down lift and lower the line of sight. R returns it to its target."></canvas>
     <svg class="cam-cue" aria-hidden="true" hidden></svg>
     <div class="cam-grid" aria-hidden="true" hidden></div>
     <div class="cam-shade"></div>
@@ -48,18 +48,30 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     <div class="cam-time cam-glass" role="group" aria-label="Playback">
       ${button('slower', 'Slower playback')}${button('toggle', 'Play (P)', icon('play'))}${button('faster', 'Faster playback')}<span></span>
     </div>
-    <div class="cam-zoom cam-glass" role="group" aria-label="Zoom controls">
+    <div class="cam-gimbal cam-glass" role="group" aria-label="Camera controls">
+    <div class="cam-zoom" role="group" aria-label="Zoom controls">
+      <small>Zoom</small>
       ${button('plus', 'Zoom in (+)')}
       <div class="cam-scale-track cam-scale"><input type="range" min="0" max="100" step="1" value="0" aria-label="Zoom" aria-orientation="vertical"></div>
       <span></span>
       ${button('minus', 'Zoom out (−)')}
     </div>
-    ${onPitch ? `<div class="cam-zoom cam-pitch cam-glass" role="group" aria-label="Pitch controls" hidden>
+    ${onPitch ? `<div class="cam-zoom cam-pitch" role="group" aria-label="Pitch controls" hidden>
+      <small>Pitch</small>
       ${button('up', 'Lift the line of sight (Page Up)')}
       <div class="cam-scale-track cam-scale"><input type="range" min="0" max="90" step="1" value="0" aria-label="Line of sight: level at the top, straight down at the bottom" aria-orientation="vertical"></div>
       <span></span>
       ${button('down', 'Lower the line of sight (Page Down)')}
     </div>` : ''}
+    <div class="cam-swivel" role="group" aria-label="Swivel controls">
+      ${button('left', 'Swivel left (A)', icon('prev'))}
+      <div class="cam-bearing"><small>Yaw</small><output></output></div>
+      ${button('right', 'Swivel right (D)', icon('next'))}
+      <div class="cam-compass"><input type="range" min="0" max="359" step="1" aria-label="Camera bearing in degrees" title="Click a bearing · North, east, south, west, north"></div>
+      <div class="cam-cardinals" aria-hidden="true"><i>N</i><i>E</i><i>S</i><i>W</i><i>N</i></div>
+      ${button('panUp', 'Pan up', icon('up'))}${button('panDown', 'Pan down', icon('down'))}
+    </div>
+    </div>
     <div class="cam-subject" role="group" aria-label="Targets in reach">
       <div class="cam-glass">${button('prev', 'Previous target (←)')}${button('next', 'Next target (→)')}</div>
       <div aria-live="polite"><small></small><strong></strong></div>
@@ -158,6 +170,19 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
         buttons.up.disabled = p >= 13.9; buttons.down.disabled = p <= -89;
       }
     }
+    const yaw = state.yaw, canTurn = !!frameForYaw();
+    swivel.classList.toggle('is-plan', !canTurn);
+    swivel.setAttribute('aria-label', canTurn ? 'Swivel controls' : 'Pan controls');
+    for (const [b, word] of [[buttons.left, 'left'], [buttons.right, 'right']]) {
+      const title = (canTurn ? 'Swivel ' : 'Pan ') + word + (word === 'left' ? ' (A)' : ' (D)');
+      if (b.title !== title) { b.title = title; b.setAttribute('aria-label', title); }
+    }
+    if (canTurn) {
+      const degrees = Math.round((yaw % 360 + 360) % 360) % 360;
+      label(swivel.querySelector('output'), String(degrees).padStart(3, '0') + '°');
+      yawRange.value = String((Math.round(state.yawTo ?? yaw) % 360 + 360) % 360);
+      swivel.style.setProperty('--bearing', (degrees / 3.6) + '%');
+    }
     // marking a fix: only against a subject under way, and only while the exposure just taken is still what the picture shows
     buttons.fix.hidden = !state.moving; buttons.fix.disabled = !state.frame || !state.canMark;
     if (marking && buttons.fix.disabled) setMarking(false);
@@ -201,7 +226,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     buttons.prev.disabled = buttons.next.disabled = state.targets < 2;
     label(hint, !frame ? '' : marking ? 'Click the subject to mark its fix · F cancels' : state.why ? state.why : state.collects ? `Exposure collects the whole ${state.collects} frame` + (state.off ? ' · R returns to target' : state.canShoot ? ' · Space to expose' : '')
       : state.off ? 'Off the cue point · R returns' : state.steered ? 'Manual field of view · R resets'
-      : touch ? 'Drag to steer · Pinch to zoom' + (state.canShoot ? ' · Tap the shutter' : '') : 'Drag to steer · Scroll to zoom' + (state.canShoot ? ' · Space takes the exposure' : ''));
+      : touch ? 'Tap the arrows to steer · Pinch to zoom' + (state.canShoot ? ' · Tap the shutter' : '') : 'Click or hold the arrows to steer · Scroll to zoom' + (state.canShoot ? ' · Space takes the exposure' : ''));
     if (had !== !!frame) pointers.clear();
     controls();
     paint();
@@ -211,7 +236,13 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     if (!reduced.matches) find('.cam-flash').animate([{opacity: .65}, {opacity: 0}], {duration: 220});
     onShutter({width: canvas.width, height: canvas.height});
   }
+  const swivel = find('.cam-swivel'), yawRange = swivel.querySelector('input');
+  const frameForYaw = () => state.frame && onYaw && state.canAhead && Number.isFinite(state.yaw);
+  // A down-looking plan picture pans over the ground instead of rotating.
+  const panBy = (du, dv) => onSteer?.({from: {u: .5 + du, v: .5 + dv}, to: {u: .5, v: .5}});
+  const turn = dir => frameForYaw() ? onYaw(dir) : panBy(dir * .18, 0);
   const actions = {
+    left: () => turn(-1), right: () => turn(1), panUp: () => panBy(0, -.18), panDown: () => panBy(0, .18),
     exit: onExit, menu: onMenu, task: onTask, source: onSource, switch: onSource, shutter,
     prev: () => onCycle(-1), next: () => onCycle(1),
     toggle: () => onTime('toggle'), slower: () => onTime('slower'), faster: () => onTime('faster'),
@@ -222,13 +253,35 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     fix: () => { setMarking(!marking); update({}); },
     cue: () => { cueShown = !cueShown; drawCue(); },
   };
+  // Click for one increment, or hold for repeat. Route a long press
+  // through the same actions as a click and suppress its trailing click.
+  let held, repeated, timer;
+  function release() { clearTimeout(timer); held = null; }
+  const gimbal = find('.cam-gimbal');
+  gimbal.addEventListener('pointerdown', e => {
+    const b = e.target.closest('button');
+    if (!b || b.disabled || !e.isPrimary || e.button !== 0) return;
+    release(); repeated = null;
+    held = b; b.setPointerCapture(e.pointerId);
+    const step = () => {
+      if (!held || held.disabled || !held.getClientRects().length || document.hidden || root.closest('.wf-shell')?.querySelector('dialog[open]')) return release();
+      repeated = held;
+      actions[held.dataset.action]();
+      if (held) timer = setTimeout(step, 90);
+    };
+    timer = setTimeout(step, 290);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) gimbal.addEventListener(type, release);
+  window.addEventListener('blur', release);
   root.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b || b.hidden || b.disabled) return;
+    if (e.detail && repeated === b) { repeated = null; return; }
     if (e.detail) root.focus({preventScroll: true});
     if (b.dataset.mode) { onMode?.({to: b.dataset.mode}); return; }
     actions[b.dataset.action]?.();
   });
+  yawRange.addEventListener('input', () => { if (frameForYaw()) onYaw({to: yawRange.valueAsNumber}); });
   range.addEventListener('input', () => onZoom?.({level: range.valueAsNumber / 100}));
   // the pitch of the line of sight: the top of its track is level, the bottom straight down
   const pitchBox = find('.cam-pitch'), pitchRange = pitchBox?.querySelector('input');
@@ -269,7 +322,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
       return;
     }
     if (e.key === ' ' && e.target.tagName === 'BUTTON') return;
-    if ((e.target === range || e.target === pitchRange) && e.key.startsWith('Arrow')) return;
+    if ((e.target === range || e.target === pitchRange || e.target === yawRange) && e.key.startsWith('Arrow')) return;
     if (e.shiftKey && state.frame && e.key.startsWith('Arrow')) {
       // the arrow says which way the sensor looks next: the picture moves the other way
       e.preventDefault();
@@ -280,12 +333,12 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     if (onPitch && state.frame && (e.key === 'PageUp' || e.key === 'PageDown')) { e.preventDefault(); onPitch(e.key === 'PageUp' ? 1 : -1); return; }
     if (e.key.toLowerCase() === 'c') { e.preventDefault(); if (!e.repeat) actions.cue(); return; }
     if (e.key.toLowerCase() === 'm' && sensors.length > 1) { e.preventDefault(); if (!e.repeat && state.frame) onMode?.({next: true}); return; }
-    const action = {escape: onMenu ? 'menu' : 'exit', ' ': 'shutter', '+': 'plus', '=': 'plus', '-': 'minus', p: 'toggle', g: 'grid', r: 'reset', f: 'fix', h: 'ahead',
+    const action = {a: 'left', d: 'right', escape: onMenu ? 'menu' : 'exit', ' ': 'shutter', '+': 'plus', '=': 'plus', '-': 'minus', p: 'toggle', g: 'grid', r: 'reset', f: 'fix', h: 'ahead',
       arrowleft: 'prev', arrowright: 'next', arrowup: 'faster', arrowdown: 'slower'}[e.key.toLowerCase()];
     if (!action) return;
     e.preventDefault();
     const b = buttons[action];
-    if (!b || b.disabled || !b.getClientRects().length || (e.repeat && !['plus', 'minus'].includes(action))) return;
+    if (!b || b.disabled || !b.getClientRects().length || (e.repeat && !['plus', 'minus', 'left', 'right'].includes(action))) return;
     actions[action]();
   }
   const observer = new ResizeObserver(size);
@@ -296,6 +349,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   return {update, size: () => ({width: canvas.width, height: canvas.height}), dispose() {
     if (disposed) return;
     disposed = true;
+    release(); window.removeEventListener('blur', release);
     observer.disconnect(); window.removeEventListener('keydown', key, true); pointers.clear();
     const restore = root.contains(document.activeElement);
     root.remove();

@@ -29,7 +29,9 @@ for (const theme of ['yard', 'solar', 'wind']) {
         assert.doesNotMatch(shader.vertexShader + shader.fragmentShader, /undefined/);
       }
     });
-    assert.ok(meshes > 0 && meshes < 10);
+    const trees = group.getObjectByName('Coastal foliage');
+    assert.equal(!!trees, theme !== 'yard');
+    assert.ok(meshes > 0 && meshes - (trees ? 1 : 0) < 10);
     const shore = group.getObjectByName('Waterfront');
     assert.ok(shore.castShadow && shore.receiveShadow);
     const spill = group.getObjectByName('Apron light');

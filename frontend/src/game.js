@@ -10,6 +10,9 @@ import {km, bearing, destination, toward, roll, dtg, pct, lookAngles} from './ge
 import {engagement, explainEngagement, ingressRisk, hourlyRisk, dazzle, jam, pctChange, explainDazzle, explainJam, readinessOf, MASK_MIN_EL} from './threat.js';
 import {passesFor, isSatellite, isAircraft, satelliteLook, aircraftLook, tierOf, niirs, supportOf, isRadar, carries, carriesCamera, carriesRadar, sensorsOf,
   sensorFor, modeOptions, MODE_TEXT} from './sensors.js';
+import {deployPicket, positioned} from './red-patrols.js';
+import {scoutAt} from './red-sky.js';
+import {createRedWatch} from './red-watch.js';
 import {decide, estimate} from './red-commander.js';
 import {cloudFraction, cflos, severe, metocBrief} from './weather-field.js';
 import {positionAt} from './timeline.js';
@@ -81,13 +84,17 @@ export function redStageAt(world, t) {
 // How many times a sector's air defences have been alerted by time t. An ISR aircraft detected in the sector
 // raises their state `alert_after` hours later; one that stays, or others that follow within `alert_every`
 // hours of the detection that raised it, are the same alert.
-export function alertsAt(world, sim, sector, t) {
+export function alertsAt(world, sim, sector, t, times = null) {
   const tempo = world.meta.red;
   let last = -Infinity, n = 0;
   for (const d of sim.detections) {
     if (d.sector !== sector || d.t < last + tempo.alert_every * HOUR) continue;
     last = d.t;
-    if (d.t + tempo.alert_after * HOUR <= t) n++;
+    const raised=d.t + tempo.alert_after * HOUR;
+    if (raised <= t) {
+      n++;
+      if (times) times[n-1]=Math.min(times[n-1]??Infinity,raised);
+    }
   }
   return n;
 }
@@ -116,8 +123,9 @@ export function fuelLimit(asset, launchedAt, from) {
   return launchedAt + asset.endurance_hours * 3600 - homeSeconds(asset, from) - RESERVE;
 }
 
-function systemsFor(world, fx) {
-  return [...world.threats, ...(fx?.systems || [])];
+function systemsFor(world, fx, sim, t) {
+  const all = [...world.threats, ...(fx?.systems || [])];
+  return sim?.redWatch ? all.map(s => positioned(sim,s,t)) : all;
 }
 
 // OPFOR's willingness to fire on an uncrewed aircraft tightens as the crisis deepens: the exercise gives its
@@ -135,7 +143,7 @@ function willingness(world, pir, t) {
 export function stationRisk(world, sim, asset, pir, station, t, profileName = station.profile, fx = effectsAt(sim, t)) {
   const warned = fx.recon.has(asset.home.id);
   const alerts = alertsAt(world, sim, pir.sector, t) + (warned ? 1 : 0);
-  const e = engagement(systemsFor(world, fx), station.centre, willingness(world, pir, t), asset.susceptibility, alerts);
+  const e = engagement(systemsFor(world, fx, sim, t), station.centre, willingness(world, pir, t), asset.susceptibility, alerts);
   return {...e, alerts, warned, why: explainEngagement(e), ingress: ingressRisk(e.p), hourly: hourlyRisk(e.p),
     killShare: profileName === 'close' ? asset.close_kill_share ?? asset.kill_share : asset.kill_share};
 }
@@ -216,6 +224,14 @@ export function simulate(world, log = {}) {
       centre: airborne ? {lat: start.lat, lon: start.lon} : null, radius: HOLD_RADIUS_KM, angle: 0, profile: airborne ? 'standoff' : 'close',
       readyAt: 0, order: null, pir: null, route: [], timeline: [], checks: 0, nextCheck: Infinity, sorties: 0, detected: new Map()});
   }
+  // Preserve the decisions of watches already in progress when the
+  // observation model changed. New watches use physical contacts only.
+  const watch = log.v === 1 && !log.redWatch ? null : createRedWatch(world);
+  if (watch) sim.redWatch = watch.state;
+  // The receiving station can notice a transmission, never its subject
+  // or contents. A paper courier and an unsent report make no signal.
+  const signals = watch && reports.filter(r=>r.channel && r.channel!=='COURIER' && r.action!=='WITHHOLD')
+    .map(r=>({channel:r.channel,t:r.t+300}));
   const redHistory = [];
   let orderIndex = 0, escalationIndex = 0, fixIndex = 0;
 
@@ -249,7 +265,7 @@ export function simulate(world, log = {}) {
     const reaper = world.assets.find(a => a.profiles.close && !a.profiles.standoff), hale = world.assets.find(a => a.profiles.standoff);
     const will = willingness(world, probe, t);
     const where = (asset, profile) => stationFor(world, asset, asset.holding || asset.home, {...probe, lat: world.sectors[sector].lat, lon: world.sectors[sector].lon}, profile).centre;
-    const before = systemsFor(world, {systems: fx.systems.filter(s => s !== system)}), after = [...before, system];
+    const before = systemsFor(world, {systems: fx.systems.filter(s => s !== system)}, sim, t), after = [...before, positioned(sim,system,t)];
     const change = (asset, profile) => asset ? pctChange(engagement(before, where(asset, profile), will, asset.susceptibility).p,
       engagement(after, where(asset, profile), will, asset.susceptibility).p) : 'not applicable';
     return {risk_change: change(reaper, 'close'), standoff_change: change(hale, 'standoff')};
@@ -276,7 +292,8 @@ export function simulate(world, log = {}) {
     const live = Object.keys(now).length ? Object.keys(now) : Object.keys(mine);
     for (const b of bases) add('known_airfield', {base: b, name: world.bases[b].name,
       nearness: Math.round(Math.max(0, ...live.map(id => 1 - km(world.bases[b], world.sectors[id]) / 3500)) * 100) / 100});
-    for (const b of [...fx.recon.keys()].sort()) {
+    if (watch) watch.observe(t, add);
+    else for (const b of [...fx.recon.keys()].sort()) {
       const ready = [...air.values()].filter(ac => ac.asset.home.id === b && ac.phase === 'parked' && ac.readyAt <= t);
       const reach = sectors.filter(s => ready.some(ac => km(ac.asset.home, s) <= ac.asset.speed_kmh * 5)).map(s => s.id);
       add('base_recon', {base: b, name: world.bases[b].name, ready: ready.map(ac => ac.asset.roster.type.split(' (')[0]).sort(), reach});
@@ -302,10 +319,11 @@ export function simulate(world, log = {}) {
     }
     for (const row of passes.sort((a, b) => a.start - b.start || (a.asset < b.asset ? -1 : 1))) add('public_pass', row);
     // a detection reaches him, as something he can act on, some hours after his radars make it
-    for (const d of sim.detections) if (d.noticed <= t && world.sectors[d.sector].defended)
+    if (!watch) for (const d of sim.detections) if (d.noticed <= t && world.sectors[d.sector].defended)
       add('aircraft_detection', {asset_type: d.type, sector: d.sector, t_detected: d.t, time: dtg(d.t), camera: d.camera, radar: d.radar});
     add('known_infrastructure', {channel: 'PRIMARY'});
-    for (const ch of [...new Set(reports.filter(r => r.t < t && r.channel && r.action !== 'WITHHOLD').map(r => r.channel))].sort())
+    const heard = watch ? signals.filter(r=>r.t<=t) : reports.filter(r=>r.t<t && r.channel && r.action!=='WITHHOLD');
+    for (const ch of [...new Set(heard.map(r => r.channel))].sort())
       add('comms_observed', {channel: ch});
     // He listens to both links, so he knows when one has fallen silent (weather, an outage, his own doing).
     for (const id of [...fx.comms.keys()].sort()) add('link_silent', {channel: id, name: world.comms.channels[id]?.name || id});
@@ -359,8 +377,14 @@ export function simulate(world, log = {}) {
         {severity: 'major', sector: m.target, end: until});
     } else if (m.type === 'UAS_RECON') {
       effect('recon', m.target, from, until);
+      const type = world.bases[m.target].hosts?.includes('MALE') && n % 2 ? 'MALE' : 'HALE';
+      if (watch) {
+        watch.launch(type, m.target, from, until, t, 'SCOUT-' + n);
+        row.scout = type;
+      }
       row.effect = `Reconnaissance aircraft on station off ${world.bases[m.target].name} ${window}.`;
       say(from, 'counter_recon', `J2: OPFOR reconnaissance UAS off ${world.bases[m.target].name}`,
+        watch ? `A ${type} scout is circling near the field. Flight line activity may be visible through gaps in the clouds until about ${dtg(until)}.` :
         `PLA WZ-7 on orbit until about ${dtg(until)}. Air defences at raised alert against sorties from this base.\nThe WZ-7, a high-altitude, long-endurance (HALE) reconnaissance UAS, has line of sight to the flight line. ` +
         `Assess OPFOR is observing aircraft readiness at that base.`,
         {severity: 'moderate', base: m.target, end: until});
@@ -370,6 +394,14 @@ export function simulate(world, log = {}) {
       const sector = world.sectors[m.target];
       const system = {id: `${key}-${m.target}-${n}`, name: kit.name, kind: kit.kind, range_km: kit.range_km, pk: kit.pk,
         readiness: kit.readiness, lat: sector.lat + (kit.dlat || 0), lon: sector.lon + (kit.dlon || 0), event: true, sector: m.target, from, until};
+      if (watch && key === 'CAP') {
+        system.sortie = watch.scramble(system,t);
+        row.sortie = system.sortie;
+      }
+      if (watch && key === 'PICKET') {
+        system.patrol = deployPicket(watch.state.fleet,m.target,t,from,until,m.provenance);
+        row.patrol = system.patrol;
+      }
       row.effect = `${kit.name} at ${sector.name} ${window}.`;
       // the adversary sees it arrive, and what it does to the risk is worked out as things stand when it does
       at(from, now => {
@@ -556,7 +588,7 @@ export function simulate(world, log = {}) {
         ? `Orbit for ${ac.pir.id} denied by air-defence closure over ${sector.name}. Holding outside the ring until ${dtg(closure.until)}.`
         : `Withdrew from close orbit over ${sector.name} under the J3 stand-off restriction. Holding until ${dtg(restriction.until)}.`,
         {severity: 'major', side: 'blue', asset: asset.id, pir: ac.pir.id});
-      if (sector.defended) detect(ac, t);
+      if (!watch && sector.defended) detect(ac, t);
     } else if (ac.phase === 'hold' && !barred) ac.phase = 'transit';
     // On station for a subject under way the crew has a part: it may fly the aircraft along a search pattern or to
     // a contact (`true`), or choose the point the aircraft orbits ('centre'); otherwise the orbit is the estimate's.
@@ -622,7 +654,7 @@ export function simulate(world, log = {}) {
     }
     if (AIRBORNE.has(ac.phase)) ac.alt = heightOf(ac, t);
     if (ac.phase === 'station') {
-      if (sector.defended) detect(ac, t);
+      if (!watch && sector.defended) detect(ac, t);
       if (t >= ac.nextCheck) {
         // the risk is that of where it is flying: its orbit, or the leg of a search it is on
         const station = {centre: crews.flying(ac) ? {lat: ac.lat, lon: ac.lon} : ac.centre, profile: ac.profile}, risk = stationRisk(world, sim, asset, ac.pir, station, t, ac.profile, fx);
@@ -642,6 +674,48 @@ export function simulate(world, log = {}) {
     // (he knows the type he has detected, and what that type is published as carrying)
     sim.detections.push({sector, t, noticed: t + minutes(between(tempo.notice, roll(seed, `red:notice:${ac.asset.id}:${sector}:${t}`)) * HOUR),
       asset: ac.asset.id, type: ac.asset.roster.type, camera: carriesCamera(ac.asset), radar: carriesRadar(ac.asset)});
+  }
+
+  // The observer sees silhouettes. It cannot tell a turnaround from a
+  // ready aircraft or read which target a passing aircraft is assigned.
+  const lastAlert = new Map(), seenScouts = new Set();
+  // This is a Blue encounter report. Keep its coordinates frozen at the
+  // time of sighting. Never publish a future route, a patrol's assignment
+  // or a new mark on every simulation tick.
+  function encounter(ac,t) {
+    if (ac.alt<.28 || !AIRBORNE.has(ac.phase)) return;
+    for (const flight of watch.state.flights) {
+      if (t<flight.start || t>=flight.end || seenScouts.has(flight.id)) continue;
+      if (Math.abs(ac.alt-flight.alt)>12.6) continue;
+      const p=scoutAt(flight,t);
+      if (!p || Math.abs(p.lat-ac.lat)>.12) continue;
+      const range=Math.hypot(km(p,ac),ac.alt-p.alt);
+      if (range>15) continue;
+      const clouds=world.weather ? cloudFraction(world.weather,p.lat,p.lon,t/HOUR) : 0;
+      const probability=(1-range/17)*(.54-.48*clouds);
+      if (roll(seed,'encounter:'+flight.id+':'+ac.asset.id+':'+t)>probability) continue;
+      seenScouts.add(flight.id);
+      const direction=Math.round(bearing(ac,p))%360;
+      const altitude=ac.alt>p.alt+.3?'below':ac.alt<p.alt-.3?'above':'near level';
+      say(t,'air_contact',ac.asset.name+' · unidentified aircraft',
+        'Crew reports a possible reconnaissance drone '+altitude+' on bearing '+
+        String(direction).padStart(3,'0')+'°, about '+Math.max(1,Math.round(range))+
+        ' km away. Last sighting marked for five minutes. No positive identification.',
+        {side:'blue',asset:ac.asset.id,lat:p.lat,lon:p.lon,end:t+300,severity:'moderate'});
+    }
+  }
+  const light = [];
+  function observe(t) {
+    light.length = 0;
+    for (const ac of air.values()) if (ac.phase !== 'lost') {
+      light.push({lat:ac.lat, lon:ac.lon, airborne:AIRBORNE.has(ac.phase) && ac.alt > 0});
+      encounter(ac,t);
+    }
+    for (const r of watch.scan(t,light)) {
+      if (t < (lastAlert.get(r.sector) ?? -Infinity) + tempo.alert_every * HOUR) continue;
+      lastAlert.set(r.sector,t);
+      sim.detections.push({sector:r.sector,t,noticed:r.noticed,source:r.observer});
+    }
   }
 
   for (const ev of world.white_events) at(ev.t, now => white(ev, now));
@@ -678,6 +752,7 @@ export function simulate(world, log = {}) {
     }
     while (fixIndex < fixes.length && fixes[fixIndex].t <= t) crews.fixed(fixes[fixIndex++], t);
     for (const ac of air.values()) { stepAircraft(ac, t); mark(ac, t); sample(ac, t); }
+    if (watch && t<duration) observe(t);
   }
   say(0, 'inject', 'J2: Operation CORAL SENTRY', `OPFOR has announced 'sea control drills' across the theater. J2 issues ` +
     `${asked.filter(q => q.issued === 0).map(q => q.id).join(', ')}. Report by each LTIOV.`, {severity: 'major'});
@@ -701,6 +776,17 @@ export function simulate(world, log = {}) {
   }
   for (const tip of sim.tips) say(tip.t, 'tip', `Tipper · ${tip.pir}`, `${tip.text}. Single-source tipper, low confidence; not imagery.`, {pir: tip.pir});
   sim.events.sort((a, b) => a.t - b.t);
+  // Insertion order includes future reactions. A change this afternoon
+  // must not renumber a message already seen in the morning.
+  if (watch) {
+    const ids=new Map();
+    for (const event of sim.events) {
+      const prefix=event.kind+'-'+event.t;
+      const n=ids.get(prefix)||0;
+      ids.set(prefix,n+1);
+      event.id=prefix+'-'+n;
+    }
+  }
   for (const ac of air.values()) sim.aircraft.set(ac.asset.id, {asset: ac.asset, route: ac.route, timeline: ac.timeline, lostAt: ac.lostAt ?? null, sorties: ac.sorties});
   sim.done = true;
   return sim;
@@ -817,7 +903,15 @@ export function siteState(world, sim, site, t) {
   // Reconnaissance of an airfield raises it a further step against sorties from that field only,
   // so that is told apart from the state the launchers show.
   const sectors = site.sector ? [site.sector] : Object.values(world.sectors).filter(s => s.defended && km(site, s) <= site.range_km).map(s => s.id);
-  const flights = Math.max(0, ...sectors.map(id => alertsAt(world, sim, id, t)));
+  const times=[];
+  const flights = Math.max(0, ...sectors.map(id => alertsAt(world, sim, id, t, times)));
+  // The site keeps the highest alert count across its sectors. For each
+  // new level, use the first sector to reach it, including during replay.
+  const raisedAt=Array(launchersUp(readinessOf(site,0))).fill(null);
+  times.forEach((when,i)=>{
+    const number=launchersUp(readinessOf(site,i+1));
+    while(raisedAt.length<number) raisedAt.push(when);
+  });
   const watched = [...fx.recon.keys()].sort();
   const readiness = readinessOf(site, flights), erected = launchersUp(readiness), forewarned = watched.length ? readinessOf(site, flights + 1) : null;
   let track = null;
@@ -832,7 +926,7 @@ export function siteState(world, sim, site, t) {
     (flights ? `, alerted ${flights > 1 ? NUMBER[flights] + ' times' : 'once'} by ISR flights over its sector.` : ', its standing state.') +
     (forewarned != null && forewarned > readiness ? ` Forewarned by reconnaissance of ${watched.map(b => world.bases[b].name).join(' and ')}: ${forewarned.toFixed(2)} against sorties from there.` : '') +
     (track ? ` Engagement radar on ${track.name}, ${Math.round(track.distanceKm)} km to the ${compass(track.bearing)}.` : ' No aircraft in its envelope.');
-  return {kind: 'sam', readiness, erected, flights, warned: watched, forewarned, tracking: track, text, alert: flights > 0 || !!track};
+  return {kind: 'sam', readiness, erected, raisedAt, flights, warned: watched, forewarned, tracking: track, text, alert: flights > 0 || !!track};
 }
 
 // Everything about one collector's look at one requirement's target at time t, through the sensor the operator
@@ -958,7 +1052,7 @@ export function taskingOptions(world, sim, asset, pir, t) {
 }
 
 // ---------------------------------------------------------------- the player's record
-const EMPTY = () => ({v: 1, orders: [], shots: [], reports: [], escalations: [], fixes: [], seq: 0});
+const EMPTY = () => ({v: 1, redWatch: 1, orders: [], shots: [], reports: [], escalations: [], fixes: [], seq: 0});
 const keyFor = world => 'watchfloor.sentry.v1.' + JSON.stringify([world.id, world.seed, world.epoch]);
 const games = new Map();
 
@@ -966,7 +1060,7 @@ export function openGame(world, storage = globalThis.localStorage) {
   const key = keyFor(world);
   if (games.has(key)) { const g = games.get(key); g.world = world; return g; }
   let log = EMPTY();
-  try { const saved = JSON.parse(storage?.getItem(key)); if (saved?.v === 1 && Array.isArray(saved.orders)) log = {...EMPTY(), ...saved}; } catch { /* start a fresh record */ }
+  try { const saved = JSON.parse(storage?.getItem(key)); if (saved?.v === 1 && Array.isArray(saved.orders)) log = {...EMPTY(), redWatch: 0, ...saved}; } catch { /* start a fresh record */ }
   const game = {world, log, revision: 0, persistent: true, _sim: null, _simRevision: -1,
     get sim() {
       if (this._simRevision !== this.revision) { this._sim = simulate(this.world, this.log); this._simRevision = this.revision; }

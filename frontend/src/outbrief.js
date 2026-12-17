@@ -2,6 +2,7 @@
 // whether it arrived. When the watch closes it shows the score against the published standards,
 // what was really at every target, how each image was rated, and what the Red commander did and why.
 import {dtg, pct} from './geo.js';
+import {pictureHtml} from './outbrief-picture.js';
 import {assess, groundTruth, gradeSheet} from './scoring.js';
 import {trackReview, dtgOf, STOPPED_KN, trackState} from './tracks.js';
 import {SENSOR_WORDS} from './crew.js';
@@ -109,11 +110,12 @@ export function outbriefHtml(world, game, t) {
     </article>`;
   }).join('');
   const red = `<section class="ob-red"><h3>The Red Cell: what the commander did, and why</h3><p class="wf-explainer">${esc(world.doctrine.commander.role)}. ${esc(world.doctrine.commander.objective)}</p>
-    <p class="wf-explainer">He looked at the picture ${sim.reviews} times in the day, about every half hour, and could have ${world.meta.red_capacity} measures in force or in preparation at once. Each order below is given with the time he gave it; a measure takes time to come into force and lasts some hours.</p>
+    <p class="wf-explainer">Red reviewed the situation ${sim.reviews} times during the watch and could prepare or carry out ${world.meta.red_capacity} measures at once. The times below show when the commander issued each order. Its effects begin after a delay.</p>
+    ${pictureHtml(world,sim.redWatch,esc)}
     ${stagesOf(world, sim).map(st => `<article><header><b>${esc(st.name)} · ${dtg(st.from)} to ${dtg(st.until)}</b><span>${st.orders.length} order${st.orders.length === 1 ? '' : 's'}</span></header><p>${esc(st.intent)}</p>
       ${st.orders.length ? `<p class="ob-est">${st.orders[0].estimate.lines.map(esc).join(' ')}</p>` : ''}
       <ul>${st.orders.flatMap(p => p.moves.map(m => `<li><b>${dtg(p.t).slice(3)} · ${esc(m.label)}</b> · ${esc(String(m.target))}<small>${esc(m.rationale)}</small><i>${esc(m.effect)}</i></li>`)).join('') || '<li>No order.</li>'}</ul></article>`).join('')}
-    <p class="wf-explainer">Red reads only what it could observe: public orbits, its own forces, the aircraft its radars detected, and the channels reports moved on. Doctrine sources: ${world.doctrine.sources.map(esc).join('; ')}.</p></section>`;
+    <p class="wf-explainer">Red also followed public orbits, its own forces and the channels used for Blue reports. Doctrine draws on ${world.doctrine.sources.map(esc).join(', ')}.</p></section>`;
   const losses = sim.events.filter(e => ['aircraft_lost', 'aircraft_damaged', 'turned_away'].includes(e.kind));
   const air = losses.length ? `<section class="ob-air"><h3>Aircraft</h3><ul>${losses.map(e => `<li><time>${dtg(e.t)}</time> <b>${esc(e.title)}</b> ${esc(e.detail)}${e.risk ? `<small>${esc(e.risk.why)}</small>` : ''}</li>`).join('')}</ul></section>` : '';
   return score + `<section class="ob-reqs"><h3>Every requirement against what was really there</h3>${reqs}</section>` + air + red;
@@ -123,6 +125,7 @@ export function outbriefHtml(world, game, t) {
 export function downloadOutbrief(world, game, t) {
   const reports = reportsAt(game, t).reverse().map(r => `<article><h4>${esc(r.id)} · ${esc(r.pir)} · ${dtg(r.t)}</h4><pre>${esc(r.text)}</pre></article>`).join('');
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Watchfloor outbrief · seed ${world.seed}</title><style>
+    .ob-picture{break-inside:avoid}.ob-picture summary{cursor:pointer}.ob-picture td{vertical-align:top}
     body{font:14px/1.5 system-ui,sans-serif;max-width:980px;margin:32px auto;padding:0 20px;color:#14202a}h1{font-size:22px}h3{margin-top:28px;border-bottom:1px solid #c8d3da;padding-bottom:4px}
     table{border-collapse:collapse;width:100%;margin:10px 0}td,th{border-bottom:1px solid #dbe3e8;padding:5px 8px;text-align:left;vertical-align:top;font-size:13px}caption{text-align:left;font-weight:700;margin-top:10px}
     small{display:block;color:#5b6b76}.ob-total strong{font-size:44px}.ob-req{border:1px solid #c8d3da;padding:12px 16px;margin:12px 0;break-inside:avoid}.ob-req.twist{border-color:#b8862e}

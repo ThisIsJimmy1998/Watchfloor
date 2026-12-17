@@ -680,10 +680,10 @@ export function createWorld(container, payload, callbacks = {}) {
   const lights = nightAtlas(renderer.capabilities.maxTextureSize, navigator.deviceMemory);
   loadTexture(lights, 'night', uniforms.nightMap);
   const screen = photoScreen();
-  const earthGeo = new THREE.SphereGeometry(R, 192, 128);
-  const cloudGeo = new THREE.SphereGeometry(R + .12, 144, 96);
+  const earthGeo = new THREE.SphereGeometry(R, 384, 256);
+  const cloudGeo = new THREE.SphereGeometry(R + .12, 288, 192);
   const shells = [[100.3,.4],[101.3,.13]].map(([radius,strength]) =>
-    ({geometry:new THREE.SphereGeometry(radius,128,80),strength}));
+    ({geometry:new THREE.SphereGeometry(radius,216,144),strength}));
   // Both views stream into the same texture uniforms. A transit photo must
   // never hide the globe's atmosphere or change its time, even while paused.
   function addPlanet(parent, state, tracking) {
@@ -848,7 +848,7 @@ export function createWorld(container, payload, callbacks = {}) {
   const wx = payload.weather?.flow ? payload.weather : null;
   const weatherInk = {opacity: {value: .9}, cloudInk: {value: 1}, rainInk: {value: 1}};
   if (wx) {
-    const sheetMesh = new THREE.Mesh(new THREE.SphereGeometry(R + 9 * KM, 192, 128), new THREE.ShaderMaterial({
+    const sheetMesh = new THREE.Mesh(new THREE.SphereGeometry(R + 9 * KM, 288, 192), new THREE.ShaderMaterial({
       uniforms: {wxFieldA: wideWeather.uniforms.wxFieldA, wxFieldB: wideWeather.uniforms.wxFieldB, wxBlend: wideWeather.uniforms.wxBlend, ...weatherInk},
       vertexShader: weatherChartVertex, fragmentShader: weatherChartFragment, transparent: true, depthWrite: false}));
     sheetMesh.renderOrder = -1; weatherGroup.add(sheetMesh);
@@ -993,7 +993,7 @@ export function createWorld(container, payload, callbacks = {}) {
   function doubleClick() { if (!choosingStop && selected) focus(selected); }
   function keyDown(e) {
     if (e.target !== canvas) return;
-    if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','-','Escape'].includes(e.key)) { e.preventDefault(); lastUserMove = performance.now(); }
+    if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','-'].includes(e.key)) { e.preventDefault(); lastUserMove = performance.now(); }
     // Camera arrows must not also trigger the page's timeline shortcuts.
     if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','-'].includes(e.key)) e.stopPropagation();
     const step = clamp(desired.range / 50, 0.02, 4);
@@ -1001,7 +1001,6 @@ export function createWorld(container, payload, callbacks = {}) {
     if (e.key === 'ArrowUp') desired.lat = clamp(desired.lat + step, -85, 85); if (e.key === 'ArrowDown') desired.lat = clamp(desired.lat - step, -85, 85);
     if (e.key === '+') zoomBy(.8);
     if (e.key === '-') zoomBy(1.25);
-    if (e.key === 'Escape') setView('theatre');
   }
   function lost(e) { e.preventDefault(); contextLost = true; callbacks.onStatus?.('Graphics context interrupted — timeline continues. Reload to restore 3D.'); }
   function restored() { contextLost = false; frames.invalidate(); if (photoCanvas) callbacks.onCameraEarthChange?.(); callbacks.onStatus?.('Graphics restored'); }

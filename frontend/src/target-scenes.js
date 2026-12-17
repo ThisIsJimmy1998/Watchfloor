@@ -9,7 +9,15 @@ import {seas} from './scenes-sea.js';
 import {buildCountryScene} from './scenes-hainan.js';
 import {buildSiteScene} from './scenes-sites.js';
 import {buildReefScene} from './scenes-reefs.js';
+import {buildSubiScene} from './scenes-subi.js';
+import {buildBankScene} from './scenes-north-banks.js';
+import {buildManila} from './scenes-manila.js';
+import {buildMetro} from './scenes-quezon.js';
+import {buildValley} from './scenes-ilocos.js';
+import {buildCoastTown} from './scenes-la-union.js';
+import {buildChannelScene} from './scenes-romblon.js';
 import {buildIslandScene} from './scenes-batanes.js';
+import {buildAirfieldDistrict} from './scenes-airports.js';
 import {tracksLive, isMoving} from './tracks.js';
 
 const SCENES = {...yulin, ...fieryCross, ...seas};
@@ -33,8 +41,16 @@ export function buildTargetScene(pir, ccd = false, {shared = false, world = null
   // (the country round the sites is no requirement: country-places.js stands it in the world, scenes-hainan.js builds it)
   if (pir.country) return buildCountryScene(pir, world);
   if (pir.threat) return buildSiteScene(pir, world);
-  if (pir.reef) return buildReefScene(pir);
+  if (pir.subi) return buildSubiScene(pir, world);
+  if (pir.bank) return buildBankScene(pir, world);
+  if (pir.reef) return buildReefScene(pir, world);
+  if (pir.metro === 'MANILA' || pir.metro === 'LA_MESA') return buildManila(pir, world);
+  if (pir.metro === 'QUEZON') return buildMetro(pir, world);
+  if (pir.coast === 'ILOCOS') return buildValley(pir, world);
+  if (pir.coast === 'UNION') return buildCoastTown(pir, world);
+  if (pir.bay === 'ROMBLON') return buildChannelScene(pir, world);
   if (pir.island) return buildIslandScene(pir, world);
+  if (pir.airport) return buildAirfieldDistrict(pir, world);
   const group = new THREE.Group(), rnd = random(pir.key + '/' + pir.variant);
   group.name = pir.key;
   const live = world && tracksLive(world);
@@ -48,8 +64,11 @@ export function buildTargetScene(pir, ccd = false, {shared = false, world = null
   const spinners = [];
   group.traverse(o => { if (o.userData.spin) spinners.push(o); });
   return {group, extent: pir.extent_m, evidence: evidence.map(([x, z, r]) => ({x, z, r})),
-    animate(t) { for (const o of spinners) o.rotation.y = t * o.userData.spin; group.userData.animate?.(t); },
-    dispose() { group.traverse(o => { if (o.geometry && !o.geometry.userData.shared && o.geometry.type !== 'BoxGeometry' && o.geometry.type !== 'CylinderGeometry'
+    animate(t, observed) { for (const o of spinners) o.rotation.y = t * o.userData.spin; group.userData.animate?.(t, observed); },
+    dispose() { group.userData.disposeTraffic?.(); group.traverse(o => {
+      if (o.isInstancedMesh) o.dispose();
+      if (o.userData.wake) o.material.dispose();
+      if (o.geometry && !o.geometry.userData.shared && o.geometry.type !== 'BoxGeometry' && o.geometry.type !== 'CylinderGeometry'
       && o.geometry.type !== 'CircleGeometry' && o.geometry.type !== 'RingGeometry' && o.geometry.type !== 'SphereGeometry') o.geometry.dispose(); }); }};
 }
 export const SCENE_KEYS = Object.keys(SCENES);

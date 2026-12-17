@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {latticeRand, latticeNoise, cityGrid, coreAt, leafyAt, buildDistrict, DISTRICT, LATTICE_GLSL} from '../src/city-build.js';
 import {frameFor, toLocal} from '../src/world-frame.js';
 import {CORES} from '../src/region.js';
+import {shoreInset} from '../src/regional-relief.js';
+import {coastField} from '../src/world-ground.js';
 
 const world = {meta: {}, pirs: [], bases: []};
 
@@ -31,4 +33,66 @@ test('a district of Makati stands as towers and fabric on land; a district of op
   const claimed = buildDistrict(frame, di, dj, cores, [[at.x - 5000, at.z - 5000, at.x + 5000, at.z + 5000]]);
   assert.equal(claimed.low, null); assert.equal(claimed.tall, null);
   assert.ok(leafyAt(at.x, at.z, 1, 1) < .3, 'a core is built, not park');
+});
+
+test('a skyline built before its neighbourhood has exactly the same towers and rooflines', () => {
+  const at = {lat: 14.555, lon: 121.022}, frame = frameFor(world, at), aim = toLocal(frame, at);
+  const di = Math.round(aim.x / DISTRICT), dj = Math.round(aim.z / DISTRICT);
+  const cores = [[aim.x, aim.z, 1920]];
+  const district = layer => buildDistrict(frame, di, dj, cores, [], layer);
+  const all = district('all'), street = district('low'), skyline = district('tall');
+  assert.equal(street.tall, null);
+  assert.equal(skyline.low, null);
+  for (const [name, mesh] of [['low', street.low], ['tall', skyline.tall]]) {
+    const attributes = mesh.attributes;
+    for (const key in attributes) assert.deepEqual(attributes[key].array, all[name].attributes[key].array);
+    const bytes = Object.values(attributes).reduce((n, a) => n + a.array.byteLength, 0);
+    assert.ok(bytes <= 32 * attributes.position.count);
+    for (const key of ['normal', 'tone', 'color']) assert.equal(attributes[key].normalized, true);
+    mesh.dispose(); all[name].dispose();
+  }
+});
+
+test('city roof slopes and walls face outward and use unit length normals after packing', () => {
+  const at = {lat: 14.605, lon: 121.022}, frame = frameFor(world, at), aim = toLocal(frame, at);
+  const {low} = buildDistrict(frame, Math.round(aim.x / DISTRICT), Math.round(aim.z / DISTRICT), [], [], 'low');
+  const {position: p, normal: n} = low.attributes;
+  let pitched = 0, incorrect = 0;
+  for (let i = 0; i < p.count; i += 3) {
+    const ax = p.getX(i + 1) - p.getX(i), ay = p.getY(i + 1) - p.getY(i), az = p.getZ(i + 1) - p.getZ(i);
+    const bx = p.getX(i + 2) - p.getX(i), by = p.getY(i + 2) - p.getY(i), bz = p.getZ(i + 2) - p.getZ(i);
+    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const length = Math.hypot(nx, ny, nz);
+    if (ny > .01 * length && ny < .999 * length) pitched++;
+    if (!length || Math.abs(1 - (n.getX(i) * nx + n.getY(i) * ny + n.getZ(i) * nz) / length) > .008) incorrect++;
+  }
+  assert.ok(pitched > 100, 'low houses have sloped roofs');
+  assert.equal(incorrect, 0);
+  low.dispose();
+});
+
+test('Olongapo leaves the irregular rendered shore clear of buildings', () => {
+  const frame = frameFor(world, {lat: 14.835, lon: 120.28});
+  const at = toLocal(frame, {lat: 14.835, lon: 120.28});
+  const chart = coastField(frame, Math.round(at.x / 12000) * 12000, Math.round(at.z / 12000) * 12000);
+  const di = Math.round(at.x / DISTRICT), dj = Math.round(at.z / DISTRICT);
+  let roofs = 0, wet = 0, fixed = 0;
+  for (let i = di - 1; i <= di + 1; i++) for (let j = dj - 1; j <= dj + 1; j++) {
+    for (const coast of [null, chart]) {
+      const g = buildDistrict(frame, i, j, [], [], 'low', coast).low;
+      if (!g) continue;
+      const p = g.attributes.position;
+      for (let k = 0; k < p.count; k += 3) {
+        if (coast) roofs++;
+        if (shoreInset(frame, chart, p.getX(k), p.getZ(k)) > 0) {
+          if (coast) fixed++;
+          else wet++;
+        }
+      }
+      g.dispose();
+    }
+  }
+  assert.ok(roofs > 0);
+  assert.ok(wet > 100, 'the map and the detailed shoreline differ along this bay');
+  assert.equal(fixed, 0, 'every surviving footprint stands on the detailed land');
 });

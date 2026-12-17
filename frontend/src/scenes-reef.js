@@ -10,10 +10,17 @@
 // two sites lie on the map). The southern third is the runway alone; the base is built along its western side from the
 // airfield apron north past the harbour to the head of the island, where the new works are.
 import * as THREE from 'three';
+import {weatheredWorks} from './surface-finish.js';
 import {M, C, ship, things, box, cyl, disc} from './target-models.js';
 import {sea, land, rect, dress, raised, shelf, blob, shallows, reef, channel, grid, random} from './target-ground.js';
 import {draft, inset, paint, hash, P} from './target-works.js';
+import {centralCourts, coastStrip, eastCourts, headland, outerYards, playingField, streetGrid, verges} from './reef-works.js';
 import {sunLocal} from './geo.js';
+import {lightsOf, harbourLights} from './coastal-lighting.js';
+import {runwayLights} from './airfield-lighting.js';
+import {compactKit} from './coastal-batches.js';
+import {islandStreet,harbourLantern,islandAmenities} from './reef-streets.js';
+import {islandLife} from './reef-life.js';
 import {apronAt} from './sorties.js';
 
 const WHITE = 0xe9eae4, YELLOW = 0xd8a820;
@@ -77,31 +84,109 @@ function lagoonSide(d) {
   for (const part of [OUTER_ARM, HEADLAND]) {
     const rim = inset(part, 6);
     d.wall([...rim.slice(1), rim[0]], 1.1, .7, P.kerb);
+    // Buff coral fill breaks through between adjacent precast wall
+    // sections. Follow the angles of the existing island perimeter.
+    for (let i = 1; i < rim.length; i++) {
+      const [x, z] = rim[i], [tx, tz] = rim[(i + 1) % rim.length];
+      const len = Math.hypot(tx - x, tz - z), count = Math.ceil(len / 12);
+      d.in(x, z, Math.atan2(z - tz, tx - x), () => {
+        for (let j = 0; j < count; j++) {
+          const a = (j + .5) * len / count, k = i * 391 + j;
+          d.box(a, 0, len / count - .22, 1.23, .21, hash(k, 2) > .58 ? P.fresh : P.old, .68);
+          d.taper(a, -1.4, 4 + 4 * hash(k, 1), 2.8, .42 + .78 * hash(k, 3),
+            hash(k, 4) > .4 ? P.coral : P.gravel, -.28, -.42 + .84 * hash(k), .65, .51);
+        }
+      });
+    }
   }
-  for (const x of [-1287, -762, -195]) d.road([[x, 229], [x, 292]], 7, P.old);
-  d.road([[-1320, 292], [-195, 292], [-195, 564], [-111, 641],
-    [624, 644], [919, 620], [1220, 599], [1310, 608], [1322, 678]], 7, P.old);
-  d.road([[-1300, 459], [-195, 459]], 9);
+  outerYards(d);
+  d.road([[-195, 564], [-111, 641], [624, 644], [919, 620], [1220, 599], [1310, 608], [1322, 678]], 7, P.old);
   for (let i = 0; i < 6; i++) {
     const u = -1210 + 175 * i;
-    d.road([[u - 77, 292], [u - 77, i ? 541 : 459]], 7);
     d.plate(u, 370, 139, 128, i % 2 ? P.old : P.lawn, .03);
     d.shed(u, 337, 110, 35, 8, {roof: i % 2 ? P.roofFlat : P.roofGrey, doors: 4, seed: 196 + i, apron: 12});
-    if (i % 2) d.containers(u, 412, 9, 8, 2, {seed: 162 + i});
-    else d.block(u, 409, 106, 16, 3, {seed: 178 + i});
+    if (i % 2) {
+      d.containers(u, 412, 9, 8, 2, {detailed: true, seed: 162 + i});
+      for (const z of [395, 429]) d.line(u - 61, z, u + 61, z, .26, paint(0xf1e1b2), .067, 4, 2);
+      for (const side of [-1, 1]) {
+        d.stain('rubber', u + 62 * side, 397, 2.1, 62, 0, false, .25);
+        d.line(u + 59 * side, 372, u + 59 * side, 428, .32, paint(0xe9eeec), .066);
+      }
+    } else {
+      d.block(u, 409, 106, 16, 3, {seed: 178 + i});
+      d.path([[u, 419], [u, 438], [u + 61, 438], [u + 61, 458]], 2.75, P.fresh, .061);
+      for (const side of [-1, 1]) {
+        d.plate(u + side * 31, 387, 51, 15, P.graded, .048);
+        for (let j = 0; j < 5; j++) d.plate(u + side * 31, 381 + j * 3, 49, 2.21, j % 2 ? P.lawn : P.earth, .064);
+      }
+    }
     if (i) d.shed(u, 509, 92, 38, 7, {roof: P.roofGrey, doors: 3, seed: 170 + i, apron: 8});
   }
   d.plate(1285, 655, 120, 74, P.old, .05);
   d.plate(1064, 647, 154, 40, P.lawn, .05);
   d.shed(1253, 656, 36, 18, 6, {seed: 188, roof: P.white});
-  d.road([[1410, 230], [1410, 368], [1490, 448], [1614, 449], [1672, 392], [1672, 227]], 7, P.old);
-  d.plate(1540, 345, 210, 159, P.lawn, .04);
-  d.plate(1575, 350, 111, 122, P.old, .06);
-  d.shed(1575, 314, 87, 32, 7, {seed: 189, roof: P.white, doors: 3});
-  d.carPark(1575, 378, 24, 2, {seed: 195, fill: .38});
+  d.road([[1410, 230], [1410, 368], [1490, 448], [1614, 449], [1672, 392], [1672, 227]], 7, P.old, .119);
+  coastStrip(d);
+  headland(d);
 }
 
-function layIsland(g, site) {
+// All of the island's lamps belong to the host scenery. The same batched
+// points and pools are present when this is an otherwise empty district.
+function reefLighting(lights, at, lightRoad) {
+  runwayLights(lights, at([WEST,RW]), at([EAST,RW]), 60,
+    {reach:[90,93], phase:.73, y:.84});
+  for (const side of [-1,1]) {
+    for (let x=WEST+21; x<EAST; x+=47) {
+      if (LINKS.some(u => Math.abs(x-u)<18)) continue;
+      lights.bulb(...at([x,TW+side*12.12]),'blue',.88,.71);
+    }
+    for (const x of LINKS)
+      lights.bulb(...at([x+side*12,TW+32]),'blue',.81,.66);
+    const x=1001+side*84;
+    for (const [u,v] of [[.522,0],[-.522,0],[0,.522],[0,-.522]])
+      lights.bulb(...at([x+u,-386+v]),side < 0 ? 'red' : 'green',1.55,8.62);
+  }
+  const row = (points, options) => lightRoad(points.map(at),options);
+  row([[-735,-226],[1500,-226]],{bulbs:false});
+  row([[-683,-300],[360,-300]],{width:7});
+  row([[820,-140],[1500,-140]],{width:7});
+  row([[-640,-226],[-640,-51],[-320,-51],[-320,-226]],{gain:.084});
+  row([[-640,-109],[-320,-109]],{width:6,spacing:43});
+  row([[330,-226],[330,12],[590,12],[590,-226]],{width:6});
+  row([[330,-156],[590,-156]],{width:6,spacing:36});
+  row([[424,-226],[424,12]],{width:6});
+  row([[1215,-226],[1215,-365],[1397,-365],[1397,-226]],{width:6});
+  row([[529,-373],[529,-297],[709,-297]],{width:7});
+  row([[-320,-226],[-320,-371],[260,-371]],{width:6});
+  row([[360,-371],[360,-226]],{width:7});
+  row([[1335,-226],[1335,-38],[1490,-38],[1490,-140]],{kind:'warm'});
+  row([[-1326,292],[-195,292],[-195,554]],{level:.02});
+  row([[-1326,459],[-195,459]],{level:.02,kind:'warm'});
+  row([[-1112,554],[-195,554]],{level:.02,width:6});
+  row([[-195,564],[-111,641],[624,644],[919,620],[1220,599],[1310,608],[1322,678]],
+    {spacing:55,width:6,gain:.078,level:.02});
+  row([[1410,230],[1410,368],[1490,448],[1614,449],[1672,392],[1672,227]],
+    {spacing:55,width:6,gain:.094,level:.02});
+  row([[1410,354],[1672,354]],{kind:'cool'});
+  for (const x of [-1287,-1112,-762,-412])
+    row([[x,292],[x,459]],{kind:'warm',level:.02});
+  for (const x of [-1210,-1035,-860,-685,-510,-335]) for (const s of [-1,1]) {
+    lights.pool(...at([x+s*34,363]),29,{kind:'cool',gain:.134,aspect:.69,yaw:TURN});
+  }
+  // Warm pools under the doorways, cooler floodlight across the open
+  // aprons. Keep the basin's reflections on the concrete quay lips.
+  for (const x of [-286,-124,-17,86,128,286]) {
+    lights.pool(...at([x,-137]),67,{kind:'flood',gain:.16,y:.48,yaw:TURN,aspect:.72});
+    lights.pool(...at([x,11]),62,{kind:'cool',gain:.128,y:.48,yaw:TURN,aspect:.8});
+  }
+  for (const x of [894,1071,1152,1301])
+    lights.pool(...at([x,-23]),70,{kind:'cool',gain:.17,y:.48,yaw:TURN,aspect:.71});
+  row([[826,-250],[1174,-250]],{level:.4,width:12,kind:'flood',gain:.14,spacing:56});
+  for (const x of [809,1192]) row([[x,-366],[x,-246]],
+    {level:.4,width:11,gain:.133,spacing:47,kind:'cool'});
+}
+
+export function layIsland(g, site) {
   const origin = SITES[site], at = p => toSite(p, origin), lay = (points, options) => land(g, points.map(at), options);
   const [sx, sz] = [SITES.RADARS[0] - origin[0], SITES.RADARS[1] - origin[1]], laySpit = (points, options) => land(g, points.map(([x, z]) => [x + sx, z + sz]), options);
   const rnd = random('fiery-cross');
@@ -125,7 +210,9 @@ function layIsland(g, site) {
   // The head: weathered fill grown over with scrub, and inside it the ground cleared and graded this season, paler than anything round it.
   laySpit(SCRUB, {h: GROUND + .08, color: 0xcdc59e, sar: .32, kind: 'scrub', edge: 'none'});
   laySpit(GRADED, {h: CLEARED, color: 0xd6cba9, kind: 'fill', edge: 'none'});
-  const slab = {sar: .16, ir: .56}, d = draft(), yellow = paint(YELLOW, slab), white = paint(WHITE, slab), cols = [-250, -150, -50, 50, 150, 250], rows = [-80, 0], links = LINKS;
+  const lights = lightsOf();
+  const slab = {sar: .16, ir: .56}, d = draft({lights}), yellow = paint(YELLOW, slab), white = paint(WHITE, slab), cols = [-250, -150, -50, 50, 150, 250], rows = [-80, 0], links = LINKS;
+  const {crowns,finish,columns}=islandStreet(g,d,lights,GROUND,at);
   d.in(...at([0, 0]), TURN, () => {
       d.in(0, 0, 0, () => {
         // ---- the runway and its taxiways
@@ -201,8 +288,11 @@ function layIsland(g, site) {
     d.blastFence(EAST + 104, 196, EAST + 104, 134, 4.5);
     for (let i = 0; i < 2; i++) for (let j = -2; j <= 2; j++) d.box(EAST + 82 + i * 12, RW + j * 2.6, .5, .5, .6 + i * .12, P.orange);
     // ---- the roads: one behind the hangars the length of the base and on to the works, a service road behind the second flight line, the cross streets
-    d.road([[-735, -226], [1500, -226], [1560, -150], fromSpit([-40, 96])], 8); d.road([[-735, -300], [360, -300]], 7); d.road([[590, -140], [1500, -140], [1500, -226]], 7);
-    for (const [x, a, b, w] of [[-320, -226, -384, 6], [70, -226, -384, 6], [360, -226, -384, 7], [-640, -226, 0, 6], [330, -226, 12, 6], [590, -226, -40, 6], [726, -226, -300, 6], [820, -226, -140, 6], [1215, -226, -140, 6]]) d.road([[x, a], [x, b]], w);
+    d.road([[1500, -226], [1560, -150], fromSpit([-40, 96])], 8);
+    streetGrid(d);
+    verges(d);
+    centralCourts(d);
+    eastCourts(d);
     seawall(d, OUTLINE);
     d.in(0, 0, 0, () => lagoonSide(d), .02);
       // power station: the sets run day and night, so its stacks are the hottest thing on the island
@@ -240,23 +330,33 @@ function layIsland(g, site) {
     d.tankFarm(726, -342, 2, 2, 8, 10);
     // the harbour: a basin behind two moles, quays on three sides, a crane, transit sheds and a container yard behind
     d.in(0, 0, 0, () => {
-      d.quay(1178, -264, 824, -264, {drop: 3}); d.quay(824, -264, 824, -372, {drop: 3}); d.quay(1178, -372, 1178, -264, {drop: 3});
+      const face = {drop: 3, dressed: true};
+      d.quay(1178, -264, 824, -264, face);
+      d.quay(824, -264, 824, -372, face);
+      d.quay(1178, -372, 1178, -264, face);
+      // The three civilian boats below lie alongside these two faces.
+      const post = i => 1174 - i * 346 / 14;
+      for (const side of [-1, 1]) {
+        const fore = side > 0, z = fore ? -269.16 : -268.12, y = fore ? .83 : .47;
+        d.mooring(post(11 - side), -262.9, .56, 900 + side * 12.46, z, y, .24, P.timber);
+        d.mooring(post(11 - side), -262.9, .36, 900 + side * 11.74, z, y - .12, .23, P.cable);
+        d.mooring(post(side > 0 ? 3 : 6), -262.9, .61, 1060 + side * 27, -267, .75, .18, P.timber);
+        d.mooring(822.9, side > 0 ? -318 : -343, .43, 827.08, -330 + side * 6, -.76, .17);
+      }
       d.rails(842, -251, 1160, -251); d.portalCrane(948, -251, {slew: Math.PI}); d.stain('grime', 1000, -251, 320, 13);
       d.shed(1192, -306, 34, 14, 5, {style: 'flat', seed: 104, yaw: Math.PI / 2}); d.containers(810, -318, 4, 2, 2, {seed: 6, yaw: Math.PI / 2, length: 6.1}); d.materials(1192, -352, 'pallets', {n: 9, seed: 7});
       for (const [x, z] of [[806, -246], [1000, -241], [1196, -246], [806, -366], [1196, -366]]) d.mast(x, z, 24);
       d.claim(1001, -251, 372, 30, 2); d.claim(810, -306, 30, 140, 2); d.claim(1192, -306, 30, 140, 2);
     }, 3 - GROUND);
-    for (const s of [-1, 1]) { const [x, z] = [1001 + s * 84, -386]; d.cyl(x, z, 2, .6, P.concrete); d.pole(x, z, .5, 7, P.white, .6); d.cyl(x, z, .7, 1.2, s < 0 ? P.red : P.green, 7.6); }
+    for (const side of [-1, 1]) harbourLantern(d,1001 + side * 84,-386,side < 0 ? P.red : P.green);
     d.shed(872, -184, 72, 34, 9, {roof: P.roofBlue, doors: 3, seed: 105, apron: 9}); d.shed(958, -184, 72, 34, 9, {roof: P.roofBlue, doors: 3, seed: 106, apron: 9}); d.shed(1044, -184, 72, 34, 9, {roof: P.roofGrey, doors: 3, seed: 107, apron: 9});
-    d.plate(1146, -184, 92, 50, P.concrete, .04); d.containers(1146, -190, 5, 5, 2, {seed: 13}); d.lorry(1118, -164, .1, 0x7c8a90, true); d.lorry(1172, -163, 3.2, 0x5b6148, false);
+    d.plate(1146, -184, 92, 50, P.concrete, .04); d.containers(1146, -190, 5, 5, 2, {detailed: true, seed: 13}); d.lorry(1118, -164, .1, 0x7c8a90, true); d.lorry(1172, -163, 3.2, 0x5b6148, false);
     // quarters for the garrison at the north end of the base, with their mess and courts
     for (const x of [1272, 1350]) for (const z of [-262, -292, -322]) d.block(x, z, 62, 13, 4, {hip: true, roof: P.roofRed, seed: Math.round(x - z)});
     d.shed(1438, -270, 44, 26, 7, {roof: P.roofGreen, style: 'hip', seed: 111, wall: P.cream}); d.plate(1438, -332, 44, 52, P.concrete, .05); d.court(1438, -344); d.court(1438, -321); d.carPark(1311, -352, 14, 1, {seed: 21, fill: .45});
     // the sports ground, and the solar field that helps carry the island's load by day
-    d.plate(1408, -78, 124, 70, P.lawn, .04);
-    for (const s of [-1, 1]) { d.line(1378, -78 + s * 24, 1438, -78 + s * 24, 7, P.track, .06); d.arc(1408 + s * 30, -78, 24, s > 0 ? -Math.PI / 2 : Math.PI / 2, s > 0 ? Math.PI / 2 : Math.PI * 1.5, 7, P.track, .06, 12); }
-    for (let i = 0; i < 9; i++) { d.box(1408, -24 + i * 6.4, 118, 3.6, .25, tone8(0x22344c, .8, .72), 1.1); for (const x of [1352, 1380, 1408, 1436, 1464]) d.box(x, -24 + i * 6.4, .2, .2, 1.1, P.galv); }
-    d.claim(1408, 2, 124, 62, 2); d.claim(1408, -78, 130, 76, 2);
+    playingField(d);
+    islandAmenities(d,lights);
     // ---- the head of the island, drawn square to the compass as the works on it are set out: the contractor's fence and gate,
     // the haul road, the wheel tracks to each formation, spoil, materials, plant. Whatever is being built, this is the site.
     d.in(...fromSpit([0, 0]), -TURN, () => {
@@ -278,16 +378,23 @@ function layIsland(g, site) {
         d.fence([[-262, 96], [-48, 96]], 2, P.galv); d.fence([[-32, 96], [250, 96]], 2, P.galv); d.box(-48, 96, .6, .6, 2.6, P.orange); d.box(-32, 96, .6, .6, 2.6, P.orange);
     }, CLEARED - GROUND);
   });
-  d.build(g, GROUND);
+  const [works]=d.build(g,GROUND,weatheredWorks()).children;
+  works.geometry=compactKit(works.geometry,{adjacent:true});
+  reefLighting(lights,at,columns());
+  harbourLights(g, lights, GROUND);
+  finish();
   // palms among the buildings of the base and salt scrub on the head; none on the airfield, where nothing is let grow
   const box = OUTLINE.map(at).reduce((b, [x, z]) => [Math.min(b[0], x), Math.min(b[1], z), Math.max(b[2], x), Math.max(b[3], z)], [Infinity, Infinity, -Infinity, -Infinity]);
-  dress(g, rnd, ...box, {trees: 900, huts: 0, y: GROUND, keep: (x, z) => { const [u, v] = toIsland([x, z], origin), [hx, hz] = [x - sx, z - sz];
+  dress(g, rnd, ...box, {trees: 900, crowns, huts: 0, y: GROUND, keep: (x, z) => { const [u, v] = toIsland([x, z], origin), [hx, hz] = [x - sx, z - sz];
     return !d.taken(x, z, 7) && (within(SCRUB, hx, hz) ? !within(GRADED, hx, hz) && hash(Math.round(u), Math.round(v)) < .5 : u > -735 && u < 1500 && v < -212 && v > -392 && !(u > 780 && u < 1220 && v < -232)); }});
-  // harbour craft at the quays
+  // Harbour craft at the quays.
+  const boats=[];
   for (const [kind, u, v, side, heading] of [['tug', 900, -264, -1, BEARING], ['barge', 1060, -264, -1, BEARING + 180], ['workboat', 824, -330, 1, BEARING + 90]]) {
     const s = ship(kind, 0, 0, heading), off = 2.2 + s.userData.B / 2, [x, z] = at(side < 0 ? [u, v - off] : [u + off, v]);
     s.position.set(x, 0, z); Object.assign(s.userData, {x, z}); g.add(s);
+    boats.push(s);
   }
+  islandLife(g,at,boats);
 }
 
 export const fieryCross = {
@@ -335,7 +442,9 @@ export const fieryCross = {
       const dark = M(0x05090c, 0, 0, {transparent: true, opacity: .5, depthWrite: false, hide: {SAR: true, IR: true}});
       const shadows = craft.map(m => { const s = new THREE.Mesh(m.geometry, dark); s.scale.y = .001; s.visible = false; s.renderOrder = 3; top.add(s); return s; });
       const sun = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-      g.userData.animate = t => {
+      const existing=g.userData.animate;
+      g.userData.animate = (t,observed) => {
+        existing?.(t,observed);
         const light = sunLocal(flying.lat, flying.lon, flying.epoch + t * 1000);
         sun.set(light.x, light.y, light.z).applyAxisAngle(up, -TURN);              // the sun's direction in the apron's own frame
         apronAt(flying.sorties, t, stands).forEach((a, i) => {

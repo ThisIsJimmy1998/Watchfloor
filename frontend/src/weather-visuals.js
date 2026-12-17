@@ -94,6 +94,20 @@ function lightning(seed, at, t, strength) {
   return {flash, strike, thunder, strikeKm: distance};
 }
 
+// Rain at ground level leaves a film even after the moving cell has
+// cleared the site. Read the same preceding 32 minutes on every seek.
+// Using the current time as the end of the integration interval also
+// avoids visible steps as the simulation crosses a whole minute.
+export function residualWater(wx,lat,lon,hours,rain) {
+  let film=rain;
+  for(const age of [1.5,4,8,13,19,25,32]) {
+    const recent=rainOf(density(wx,lat,lon,hours-age/60));
+    const balance=age/32;
+    film=Math.max(film,recent*(1-balance)*(1-balance*balance));
+  }
+  return film;
+}
+
 // The conditions at a place and time. `cover` is the share of sky covered there if the caller already
 // has it (the rules' look carries it); `fixed` true means the whole picture is drawn with that cover in
 // place of the exercise's weather (tests, tools), so the rain is the rain that goes with that much cloud.
@@ -115,8 +129,9 @@ export function conditions(world, {lat, lon}, t, cover, fixed = false) {
   const seaMist = (1 - smooth(6, 12, wind.speed)) * smooth(.12, .55, local)
     * (1 - smooth(.02, .32, sun.y)) * (.5 + .5 * smooth(-.22, .02, sun.y));
   const fog = Math.min(1, seaMist + .62 * rain + .13 * cover);
+  const wetness = fixed ? rain : residualWater(wx,lat,lon,hours,rain);
   const deep = fixed ? () => convection : (la, lo) => convectionOf(wx, density(wx, la, lo, hours));
-  return {seed, sun, wind, cover, local, daylight, rain, convection, fog, ...lightning(seed, {lat, lon}, t, deep)};
+  return {seed, sun, wind, cover, local, daylight, rain, wetness, convection, fog, ...lightning(seed, {lat, lon}, t, deep)};
 }
 
 // The Moon in a place's sky at an instant, the way sunLocal() gives the sun (x east, y up, z south), as seen from the

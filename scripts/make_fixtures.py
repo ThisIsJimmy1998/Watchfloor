@@ -92,7 +92,14 @@ def reference() -> dict:
     }
 
 
+def write_weather_cases():
+    """Weather fields for the ten visual replay cases, including both monsoon directions."""
+    cases = {seed: sentry.build_scenario(seed)["weather"] for seed in (1, 2, 4, 7, 11, 38, 42, 58, 73, 93)}
+    (FIXTURES / "weather-cases.json").write_text(json.dumps(cases, sort_keys=True, indent=2, allow_nan=False) + "\n")
+
+
 def main():
+    write_weather_cases()
     world = continuous.build_world(seed=42)
     (FIXTURES / "world-42.json").write_text(json.dumps(world, sort_keys=True, separators=(",", ":"), allow_nan=False))
     (FIXTURES / "tracks-reference.json").write_text(json.dumps(reference(), sort_keys=True, separators=(",", ":"), allow_nan=False))

@@ -1,0 +1,67 @@
+// Metre coordinates shared by the field shader, rural buildings and
+// vegetation. Slopes are analytic derivatives within each noise cell.
+import {regionField, REGION_HALF, REGION_CELLS} from './region-maps.js';
+import {BASA_BED} from './country-river.js';
+import {toLocal} from './world-frame.js';
+
+export const TILE = 768;
+const fract = x => x - Math.floor(x);
+const fade = v => v*v*(3-2*v);
+const f = Math.fround;
+// Match hRand in the shader, including single-precision multiplication.
+// The second component of q.yzx is z, the third is x.
+export function h(x, z) {
+  const a = fract(f(x * f(.1031))), b = fract(f(z * f(.103))), c = fract(f(x * f(.0973)));
+  const k = f(33.33);
+  const d = f(f(f(a * f(b + k)) + f(b * f(c + k))) + f(c * f(a + k)));
+  return fract(f(f(f(a + d) + f(b + d)) * f(c + d)));
+}
+export function contour(x, z, slope = null) {
+  const i = Math.floor(x), j = Math.floor(z), u = x-i, v = z-j;
+  const a = h(i,j), b = h(i+1,j), c = h(i,j+1), d = h(i+1,j+1);
+  const fx = fade(u), fz = fade(v);
+  if (slope) {
+    slope[0] = 6*u*(1-u)*((b-a)*(1-fz)+(d-c)*fz);
+    slope[1] = 6*v*(1-v)*((c-a)*(1-fx)+(d-b)*fx);
+  }
+  return ((1-fx)*a+fx*b)*(1-fz)+((1-fx)*c+fx*d)*fz-.5;
+}
+
+
+const slopeA = [0,0], slopeB = [0,0];
+export function laneDistance(x,z) {
+  const a = contour(x/5200,z/5200,slopeA);
+  const b = contour((.8*x-.6*z+1731)/2444,(.6*x+.8*z-977)/2444,slopeB);
+  const dx = slopeA[0]+(.55/.47)*(.8*slopeB[0]+.6*slopeB[1]);
+  const dz = slopeA[1]+(.55/.47)*(-.6*slopeB[0]+.8*slopeB[1]);
+  return Math.abs(a+.55*b)*5200/Math.max(.008,Math.hypot(dx,dz));
+}
+
+// Preserve the dry bars and the channels of the broad mountain river.
+// Its two extensions can turn as much as 700 m off the centre line.
+export function riverMargin(frame, home) {
+  if (!home) return () => false;
+  const origin = toLocal(frame, home);
+  const mid = (i,k) => .5*(BASA_BED[i][k]+BASA_BED.at(-i-1)[k]);
+  const dx = mid(5,0)-mid(0,0), dz = mid(5,1)-mid(0,1);
+  const ox = origin.x+mid(0,0), oz = origin.z+mid(0,1);
+  const span = Math.hypot(dx,dz), a = dx/span, b = dz/span;
+  return (x,z) => {
+    const t = (x-ox)*a+(z-oz)*b;
+    const away = Math.max(0,-t,t-span);
+    if (away > (t<0 ? 14700 : 17800)) return false;
+    return Math.abs((z-oz)*a-(x-ox)*b-(t<0 ? .12 : -.49)*away) < (away>0 ? 1010 : 520);
+  };
+}
+
+export function coverReader(frame) {
+  const {data} = regionField(frame, REGION_HALF);
+  const n = REGION_CELLS, scale = n/(REGION_HALF*2);
+  return (x,z,ch) => {
+    const u = (x+REGION_HALF)*scale-.5, v = (z+REGION_HALF)*scale-.5;
+    const i = Math.floor(u), j = Math.floor(v), fx = u-i, fz = v-j;
+    if (i<0 || j<0 || i>=n-1 || j>=n-1) return 0;
+    const p = 4*(j*n+i)+ch;
+    return (((1-fx)*data[p]+fx*data[p+4])*(1-fz)+((1-fx)*data[p+4*n]+fx*data[p+4*n+4])*fz)/255;
+  };
+}

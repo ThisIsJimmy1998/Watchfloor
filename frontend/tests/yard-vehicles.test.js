@@ -32,14 +32,17 @@ function model(kind,yaw){
   return {points,shadows,lights,wheels,triangles};
 }
 
-for(const kind of ['van','truck','tanker','forklift','handler']){
+// The long-wheelbase vehicles have six dressed wheels and a detailed
+// loading body. Keep the two compact yard vehicles below 3,000 each.
+const budgets={van:3000,truck:4400,tanker:4900,forklift:3000,handler:3600};
+for(const kind of Object.keys(budgets)){
   test(kind+' rotates as one model, including glazing, wheel contact, lamps and shadows',()=>{
     const original=model(kind,0), turn=model(kind,Math.PI/2);
     const {points,wheels,shadows,lights,triangles}=original;
     assert.equal(wheels.length,kind==='truck'||kind==='tanker'?6:4);
     assert.equal(shadows.length,wheels.length+1);
     assert.ok(lights.length>=2);
-    assert.ok(triangles<3000);
+    assert.ok(triangles<budgets[kind], kind+' uses '+triangles+' triangles');
     assert.deepEqual(turn.shadows,shadows.map(([w,d])=>[d,w]));
     assert.equal(points.length,turn.points.length);
     for(const [i,[x,y,z]] of points.entries()){
@@ -117,3 +120,24 @@ test('the lifts have a ram between the uprights, and the handler an exhaust stac
   }
 });
 
+
+test('tanker shoulders join a continuous smooth shell when the vehicle turns',()=>{
+  for(const yaw of [0,.71]){
+    const faces=[],none=()=>{};
+    yardVehicle({box:none,lamps:{box:none},face:none,shade:none,rod:none,
+      smoothFace(color,...corners){faces.push(corners);}},'tanker',2,-3,yaw);
+    const rows=faces.slice(0,9*24);
+    assert.equal(rows.length,9*24);
+    for(let i=0;i<rows.length;i++) {
+      const [a,b,c,d]=rows[i];
+      const next=rows[i%24===23?i-23:i+1];
+      assert.equal(b,next[0]);
+      assert.equal(c,next[3]);
+      if(i+24<rows.length)assert.equal(d,rows[i+24][0]);
+      const [x,y,z]=a;
+      const radial=(x-2)*Math.cos(yaw)-(z+3)*Math.sin(yaw);
+      const radius=Math.hypot(radial,y-.24-.353);
+      assert.ok(radius>.078 && radius<.178);
+    }
+  }
+});

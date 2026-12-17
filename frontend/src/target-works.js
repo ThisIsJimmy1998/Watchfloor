@@ -92,18 +92,18 @@ export function inset(points, by) {
 const up = new THREE.Vector3(0, 1, 0);
 // ---- A draft of a site. Places are (x east, z south) on the ground the draft will stand on; `y0` is height above it.
 // `yaw` turns a part anticlockwise seen from above, as a mesh's rotation.y does.
-export function draft() {
-  const k = kit(), frame = new THREE.Matrix4(), stack = [], local = new THREE.Matrix4(), world = new THREE.Matrix4();
+export function draft({lights} = {}) {
+  const frame = new THREE.Matrix4(), stack = [], local = new THREE.Matrix4(), world = new THREE.Matrix4();
   const q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
   const layers = new Map(), claims = [];
   const squares = new Map(), SQUARE = 96, NEAR = 30;
   let turned = 0;
   const d = {
-    kit: k, claims,
+    kit: kit(), claims,
     // Any unit shape, placed, sized and turned in the frame in force.
     put(geometry, paintOf, x, y, z, sx, sy, sz, yaw = 0, tilt = 0, roll = 0) {
       local.compose(p.set(x, y, z), q.setFromEuler(e.set(roll, yaw, tilt, 'YZX')), s.set(sx, sy, sz));
-      k.part(geometry, paintOf, world.multiplyMatrices(frame, local));
+      d.kit.part(geometry, paintOf, world.multiplyMatrices(frame, local));
       return d;
     },
     // Build a part in its own frame: origin at (x, z), turned by yaw, raised by y.
@@ -114,8 +114,16 @@ export function draft() {
       [, turned] = stack[stack.length - 1]; frame.copy(stack.pop()[0]);
       return d;
     },
+    // Elevation of the current deck for scenery sharing the site frame.
+    get level() { return frame.elements[13]; },
     // Where a point of the frame in force lies on the site.
     where(x, z) { p.set(x, 0, z).applyMatrix4(frame); return [p.x, p.z]; },
+    // Optional lamps share the frame of a permanent fixture in a
+    // district. Scene-local elevations may include several raised decks.
+    bulb(x, z, kind, size, y) {
+      if (lights) lights.bulb(...d.where(x, z), kind, size, frame.elements[13] + y);
+      return d;
+    },
     // Ground a structure stands on, so that trees and clutter can be kept off it.
     claim(x, z, l, w, margin = 3, yaw = 0) {
       const [cx, cz] = d.where(x, z), c = [cx, cz, l / 2 + margin, w / 2 + margin, turned + yaw], reach = Math.hypot(c[2], c[3]) + NEAR;
@@ -182,11 +190,22 @@ export function draft() {
       for (let i = 0; i < a.count; i++) { p.fromBufferAttribute(a, i).applyMatrix4(world); out.push(p.x, p.y, p.z); }
       return d;
     },
+    // A district can need its occupied lots for many more passes after
+    // its last wall is up. Return the finished geometry and release the
+    // expanded corner lists, retaining the claims and placement frame.
+    flush(g, y = 0, material = null) {
+      const group = d.build(g, y, material);
+      d.kit = kit();
+      layers.clear();
+      return group;
+    },
     // The finished site: one mesh, and one more for each kind of stain. It belongs to its scene alone.
-    build(g, y = 0) {
-      const group = new THREE.Group(), geometry = k.geometry();
+    build(g, y = 0, material = null) {
+      const group = new THREE.Group(), geometry = d.kit.geometry();
       geometry.userData.shared = false;
-      group.add(kitMesh(geometry));
+      const solid = kitMesh(geometry);
+      if (material) solid.material = material;
+      group.add(solid);
       for (const [kind, position] of layers) {
         const [color, sar, ir, opacity] = STAINS[kind], flatGeometry = new THREE.BufferGeometry();
         flatGeometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); flatGeometry.setAttribute('normal', new THREE.Float32BufferAttribute(position.map((v, i) => i % 3 === 1 ? 1 : 0), 3));
@@ -199,15 +218,79 @@ export function draft() {
       return group;
     },
   };
-  return Object.assign(d, parts(d));
+  return Object.assign(d, parts(d, lights));
 }
 // colour, radar, infrared, opacity. Radar does not see a stain: these layers are hidden from it.
 const STAINS = {rubber: [0x18191b, .1, .74, .17], oil: [0x24221f, .1, .6, .34], grime: [0x3c3a36, .2, .6, .16], pale: [0xf3ecd6, .3, .5, .4], damp: [0x55492f, .3, .44, .36], scuff: [0xdad9d2, .2, .5, .22], rut: [0x6a5c41, .3, .47, .2]};
 
 // ---- The parts of a base. Each is drawn about its own (x, z), turned by `yaw`.
-function parts(d) {
+function parts(d, lights) {
   const cars = [0xdcdcd6, 0xb9bcbf, 0x2b2d30, 0x8d2f2a, 0x3d566e, 0xc9c5b4, 0x55595c, 0xe8e8e4];
   const boxes = [0x9a3b32, 0x2e6a83, 0x8a7a55, 0x3f6b4f, 0xb9b5a8, 0x345a7a, 0xa5562c, 0x6b6f72];
+  // Single-sided metal sheets, signs and panes. Local +z is the street
+  // face. Use two triangles wherever a sheet sits flush on a wall.
+  const panel = (x, z, width, y, height, side, finish) =>
+    d.put(QUAD, finish, x, y + height * .5, z, width, 1, height, 0, 0, side * Math.PI / 2);
+  // A straight member in the local vertical plane of a truss.
+  const spar = (x0, y0, x1, y1, z, t, finish) =>
+    d.put(BOX, finish, (x0 + x1) * .5, (y0 + y1) * .5, z, Math.hypot(x1 - x0, y1 - y0), t, t, 0, Math.atan2(y1 - y0, x1 - x0));
+  const rib = shade(P.galv, .73);
+  // Fitted within the existing rail gauge and slewing envelope. Flat
+  // stripes and the ladder rungs share the side panels' draw.
+  function craneLegs() {
+    for (const s of [-1,1]) for (const u of [-5,5]) {
+      const v=5.25*s;
+      for (let j=-2;j<=2;j++) {
+        const x=u+.564*j;
+        d.put(QUAD,P.dark,x,1.47,v+.792*s,.249,1,.614,0,.479*s,s*Math.PI/2);
+      }
+      panel(u,v+.524*s,.39,2.08,.637,s,P.plant);
+      for (const x of [-.94,.94]) {
+        panel(u+x,v+.631*s,.718,.14,.742,s,P.rubber);
+        panel(u+x,v+.655*s,.352,.317,.391,s,P.steel);
+      }
+      d.box(u,v,1.18,1.18,.25,P.steel,5.87);
+      d.box(u-.278,v+.49*s,.186,.158,6.1,P.steel,5.96);
+    }
+    const x=5, z=5.997;
+    for (const u of [-.31,.31]) {
+      d.box(x+u,z,.078,.107,11.8,P.galv,1.91);
+      for (const h of [2.17,6.11,10.71]) d.box(x+u,z-.137,.08,.335,.082,rib,h);
+    }
+    for (let i=0;i<37;i++) panel(x,z,.648,2.08+i*.297,.059,1,P.galv);
+    // A folding step and a short platform beside the slewing ring.
+    d.box(4.96,4.94,1.79,2.07,.185,P.steel,13.11);
+    for (const h of [13.67,14.14]) d.box(5.791,4.976,.072,2.13,.072,P.plant,h);
+    for (const v of [3.94,5.88]) d.box(5.791,v,.082,.082,1.14,P.plant,13.1);
+  }
+
+  function craneHouse(paintOf,tip,rise) {
+    // Projecting cabin, sill, mullions, sun visor and an access walk
+    // across the slatted motor housing.
+    d.box(2.41,2,2.33,1.78,.59,paintOf,15.36);
+    for (const side of [-1,1]) {
+      d.box(2.48,2+side*.785,2.193,.114,.117,P.steel,16.91);
+      for (const x of [1.43,2.594,3.465])
+        d.box(x,2+side*.793,.121,.124,1.729,paintOf,15.89);
+      for (const y of [14.98,15.52]) d.box(-2.97,side*3.151,9.14,.073,.073,P.plant,y);
+      for (const x of [-7.437,-5.22,-2.97,-.75,1.54])
+        d.box(x,side*3.151,.086,.086,1.09,P.steel,14.46);
+      const z=side*2.815;
+      panel(-2.229,z,1.18,14.54,2.39,side,P.door);
+      panel(-2.229,z+side*.038,.83,15.913,.714,side,P.glass);
+      panel(.067,z,1.958,16.082,1.093,side,P.dark);
+      for (let j=0;j<6;j++) panel(.067,z+side*.039,1.864,16.104+j*.172,.07,side,P.steel);
+      for (let k=0;k<4;k++) panel(-8.16,side*2.334,2.58,14.536+.534*k,.082,side,rib);
+      d.bulb(-5.12,side*3.11,'flood',1.06,14.13);
+      d.box(-5.12,side*3.11,.68,.29,.154,P.white,14.082);
+    }
+    d.box(3.504,2,.083,.074,1.672,paintOf,15.9);
+    d.box(-5.189,0,1.66,1.974,.552,P.steel,18.71);
+    d.plate(-5.189,0,1.413,1.716,P.roofDark,19.28);
+    for (let j=-2;j<=2;j++) d.plate(-5.189+j*.281,0,.079,1.76,P.galv,19.301);
+    d.bulb(3.503,2.73,'warm',.774,17.367);
+    d.bulb(tip,0,'red',1.12,18.706+rise);
+  }
   return {
     // A shed or workshop: `style` is 'pitch' (ridge along its length), 'vault', 'hip' or 'flat'. `doors` roller doors open on its +z side.
     shed(x, z, l, w, h, {yaw = 0, wall = P.wall, roof = P.roofBlue, style = 'pitch', doors = 0, seed = 1, plant = true, apron = 0} = {}) {
@@ -220,6 +303,21 @@ function parts(d) {
           d.box(0, 0, l * .82, 1, .45, shade(roof, .8), h + rise - .2);
           // replaced and translucent sheets: a metal roof is never one even colour
           const slope = Math.atan2(rise, w / 2 + .7);
+          const sheets = Math.min(40, Math.max(2, Math.round(l / 3.6))), span = (w * .5 + .7) / Math.cos(slope);
+          const seam = shade(roof, .69), skylight = shade(P.galv, 1.26);
+          for (const side of [-1, 1]) {
+            const skin = (x, u, width, depth, paintOf) => d.put(QUAD, paintOf, x, h + rise * (1 - u) + (paintOf === skylight ? .12 : .095),
+              side * u * (w * .5 + .7), width, 1, depth * span, 0, 0, side * slope);
+            for (let i = 0; i < sheets; i++) {
+              const dx = l / sheets, x0 = -l * .5 + i * dx;
+              skin(x0, .5, .13, .97, seam);
+              if (i % 3 === 1 && w > 14) {
+                skin(x0 + dx * .49, .42, dx * .62, .33, rib);
+                skin(x0 + dx * .49, .42, dx * .52, .28, skylight);
+              }
+            }
+            d.box(0, side * (w * .5 + .55), l + .4, .4, .32, seam, h - .27);
+          }
           for (let i = 0; i < Math.round(l / 14); i++) { const side = hash(seed, i) > .5 ? 1 : -1, px = (hash(seed + 7, i) - .5) * (l - 8), pz = side * w * (.18 + .12 * hash(seed + 3, i));
             d.put(QUAD, hash(seed + 5, i) > .45 ? shade(roof, 1.22) : shade(roof, .82), px, h + rise * (1 - Math.abs(pz) / (w / 2 + .7)) + .06, pz, 2 + 4 * hash(seed + 9, i), 1, w * .2, 0, 0, side * slope); }
         } else if (style === 'hip') d.taper(0, 0, l + 1, w + 1, rise, roof, h, 0, Math.max(.05, 1 - w / l * .9), 0);
@@ -228,11 +326,46 @@ function parts(d) {
           d.plate(0, 0, l - .8, w - .8, roof, h + .02);
           for (const [bx, bz, bl, bw] of [[0, -w / 2 + .2, l, .4], [0, w / 2 - .2, l, .4], [-l / 2 + .2, 0, .4, w], [l / 2 - .2, 0, .4, w]]) d.box(bx, bz, bl, bw, .7, wall, h);
           if (plant) for (let i = 0; i < Math.max(1, Math.round(l * w / 420)); i++) { const px = (hash(seed, i) - .5) * (l - 6), pz = (hash(seed + 2, i) - .5) * (w - 5);
-            if (hash(seed + 4, i) > .4) d.box(px, pz, 2.4, 1.6, 1.3, P.galv, h); else d.box(px, pz, 3.6, 3, 2.4, wall, h); }
+            if (hash(seed + 4, i) > .4) {
+              d.box(px, pz, 2.4, 1.6, 1.3, P.galv, h);
+              d.spot(px, pz, .62, P.dark, h + 1.34);
+              d.plate(px, pz, 1.4, .16, P.steel, h + 1.4, seed);
+            } else {
+              d.box(px, pz, 3.6, 3, 2.4, wall, h);
+              d.plate(px, pz, 3.75, 3.15, P.roofGrey, h + 2.42);
+              panel(px, pz + 1.53, 1.2, h + .2, 1.96, 1, P.door);
+            } }
+          for (let u = 6; u < l - 2; u += 6) d.plate(u - l / 2, 0, .12, w - .9, shade(roof, .68), h + .04);
+        }
+        // High strip windows and standing seams on the sides of sheds.
+        if (style === 'pitch' || style === 'vault') {
+          const bays = Math.min(20, Math.max(2, Math.round(l / 7)));
+          for (const side of [-1, 1]) {
+            d.box(0, side * (w / 2 + .06), l - .3, .22, .48, P.render);
+            for (let i = 0; i < bays; i++) {
+              const bx = ((i + .5) / bays - .5) * l, z = side * (w / 2 + .04);
+              panel(bx - l * .45 / bays, z, .23, .4, h - .41, side, rib);
+              if (h > 4.5) {
+                panel(bx, z, l * .74 / bays, h * .8, h * .125, side, P.glass);
+                panel(bx, z + side * .036, .19, h * .8, h * .125, side, P.galv);
+              }
+            }
+          }
         }
         if (plant && style !== 'flat') for (let i = 0; i < Math.round(l / 22); i++) d.cyl(-l / 2 + (i + .5) * l / Math.round(l / 22), 0, .55, .7, P.galv, h + rise);
         for (let i = 0; i < doors; i++) { const dx = -l / 2 + (i + .5) * l / doors, dw = Math.min(7, l / doors * .6), dh = Math.min(5.5, h * .72);
-          d.box(dx, w / 2 + .08, dw, .16, dh, hash(seed + 11, i) > .7 ? P.void : P.door); if (apron) d.plate(dx, w / 2 + apron / 2, dw + 3, apron, P.fresh, .04); }
+          const open = hash(seed + 11, i) > .7;
+          d.box(dx, w / 2 + .08, dw, .16, dh, open ? P.void : P.door);
+          if (!open) for (let row = 1; row < 6; row++) panel(dx, w / 2 + .19, dw, dh * row / 6, .075, 1, P.dark);
+          d.box(dx, w / 2 + .48, dw + .6, 1.12, .26, P.roofDark, dh);
+          if (apron) {
+            d.plate(dx, w / 2 + apron / 2, dw + 3, apron, P.fresh, .04);
+            for (const side of [-1, 1]) {
+              d.plate(dx + side * (dw / 2 + .5), w / 2 + apron / 2, .2, apron, paint(WHITE), .07);
+              d.box(dx + side * (dw / 2 + .3), w / 2 + .31, .3, .38, 1, P.plant);
+            }
+          }
+        }
       });
     },
     // A multi-storey block (barracks, headquarters, offices): bands of windows down the long sides, a flat roof with plant or a hipped one.
@@ -240,7 +373,20 @@ function parts(d) {
       const h = floors * 3.3 + .6;
       return d.in(x, z, yaw, () => {
         d.shed(0, 0, l, w, h, {wall, roof, style: hip ? 'hip' : 'flat', seed});
-        for (let f = 0; f < floors; f++) for (const sz of [-1, 1]) d.box(0, sz * (w / 2 + .04), l - 3, .08, 1.3, P.glass, f * 3.3 + 1.3);
+        const bays = Math.max(2, Math.round((l - 3) / 4.3)), pitch = (l - 3) / bays;
+        for (const side of [-1, 1]) {
+          const edge = side * (w / 2 + .055);
+          for (let f = 0; f < floors; f++) {
+            const sill = f * 3.3 + 1.3;
+            d.box(0, edge, l - 2.1, .74, .22, P.kerb, sill - .22);
+            for (let i = 0; i < bays; i++) {
+              const x = ((i + .5) - bays / 2) * pitch;
+              panel(x, edge, pitch * .78, sill, 1.56, side, hash(seed + f, i) > .8 ? P.steel : P.glass);
+              panel(x, edge + side * .025, .15, sill, 1.56, side, wall);
+            }
+          }
+          d.box(-l * .21, edge, 1.32, .68, h - .4, shade(wall, .76), .4);
+        }
         if (!hip) { d.box(-l * .3, 0, 4, 3.4, 2.6, wall, h); d.box(l * .3, 0, 4, 3.4, 2.6, wall, h); }
         d.box(0, w / 2 + 1.2, 5, 2.4, 3.2, wall); d.plate(0, w / 2 + 4.4, 7, 4, P.fresh, .04);
       });
@@ -258,6 +404,10 @@ function parts(d) {
           d.box(bx, depth / 2 + .1, bayW - 4.5, .2, h - 1, open.includes(i) ? P.void : P.door);
           if (!open.includes(i)) for (const k of [-1, 0, 1]) d.box(bx + k * (bayW - 4.5) / 4, depth / 2 + .22, .18, .06, h - 1, P.dark);
           d.box(bx, depth / 2 + .9, bayW - 3, 1.8, .5, shade(roof, .8), h - .2);
+          for (let j = -2; j <= 2; j++) {
+            d.vault(bx, depth * j * .18, .28, bayW + .18, h * .2 + .16, rib, h, Math.PI / 2);
+            panel(bx + j * bayW * .15, depth / 2 + .13, bayW * .122, h + .21, h * .056, 1, P.glass);
+          }
           d.cyl(bx, -depth * .2, .6, .9, P.galv, h + h * .2 - .15);
         }
       });
@@ -270,6 +420,14 @@ function parts(d) {
         d.box(0, w / 2 + .3, l + 14, .5, .5, P.steel, h * .78);
         const leaf = (l - 4) / 4;
         for (let i = 0; i < 4; i++) { const slid = i < 2 ? -open : open; d.box(-l / 2 + 2 + (i + .5) * leaf + slid * leaf * .9, w / 2 + .3 + (i % 2) * .35, leaf, .3, h * .78, P.door); }
+        for (let i = 0; i < 4; i++) {
+          const bx = -l / 2 + 2 + (i + .5) * leaf + (i < 2 ? -open : open) * leaf * .9;
+          const z = w / 2 + .49 + (i % 2) * .35;
+          for (let j = -2; j <= 2; j++) {
+            panel(bx + j * leaf / 5, z, leaf * .148, h * .57, h * .091, 1, P.glass);
+            panel(bx + (j - .46) * leaf / 5, z, .21, 0, h * .75, 1, P.galv);
+          }
+        }
         if (open) d.box(0, w / 2 + .1, leaf * 1.8 * open, .1, h * .76, P.void);
       });
     },
@@ -288,6 +446,19 @@ function parts(d) {
       d.claim(x, z, r * 2, r * 2, 2);
       d.cyl(x, z, r, h, paintOf); d.cone(x, z, r, r * .16, shade(paintOf, .94), h); d.cyl(x, z, r + .12, .28, shade(paintOf, .7), h - .3);
       d.box(x + r * .72, z + r * .72, 1, 1, h, P.galv, 0, Math.PI / 4); d.cyl(x, z, .5, .5, P.galv, h + r * .16 - .1);
+      if (r >= 5) {
+        // Rim guard, vent covers and fine radial seams on the silver roof.
+        const rim = .96 * r, chord = 2 * rim * Math.sin(Math.PI / 16);
+        for (let i = 0; i < 16; i++) {
+          const a = i * Math.PI / 8, mid = a + Math.PI / 16;
+          const point = (theta, radius) => [x + Math.sin(theta) * radius, z + Math.cos(theta) * radius];
+          d.box(...point(a, rim), .11, .11, 1.08, P.steel, h);
+          d.box(...point(mid, rim * Math.cos(Math.PI / 16)), chord, .12, .13, P.steel, h + 1, mid);
+          d.put(BOX, rib, x + Math.sin(a) * rim / 2, h + .09 * r, z + Math.cos(a) * rim / 2, rim, .08, .1, a - Math.PI / 2, -.158);
+        }
+        d.pole(x, z - r * .65, .72, .34, P.dark, h + r * .06);
+        d.pole(x, z - r * .65, .9, .2, paintOf, h + r * .06 + .34);
+      }
       return d;
     },
     // A bunded farm of tanks with its pipe manifold and pump house; `rows` of tanks along x, `cols` across.
@@ -304,8 +475,12 @@ function parts(d) {
       });
     },
     // A high floodlight mast: thin, so it shows in imagery as a base, a head and a long shadow.
-    mast(x, z, h = 26, yaw = 0) { d.box(x, z, 1.6, 1.6, .5, P.concrete); d.pole(x, z, .38, h, P.galv); d.box(x, z, 4.2, 1.1, .5, P.steel, h, yaw); d.box(x, z, 4.6, .3, .9, P.dark, h - .5, yaw); return d; },
-    lamps(x0, z0, x1, z1, n, h = 9) { for (let i = 0; i < n; i++) { const f = n > 1 ? i / (n - 1) : .5, x = x0 + (x1 - x0) * f, z = z0 + (z1 - z0) * f; d.pole(x, z, .12, h, P.galv); d.box(x, z, 1.6, .3, .18, P.galv, h); } return d; },
+    mast(x, z, h = 26, yaw = 0) { d.box(x, z, 1.6, 1.6, .5, P.concrete); d.pole(x, z, .38, h, P.galv); d.box(x, z, 4.2, 1.1, .5, P.steel, h, yaw); d.box(x, z, 4.6, .3, .9, P.dark, h - .5, yaw);
+      if (lights) for (const s of [-1, 1]) d.bulb(x + s * 1.54 * Math.cos(yaw),
+        z - s * 1.54 * Math.sin(yaw), 'flood', 1.91, h + .57);
+      return d; },
+    lamps(x0, z0, x1, z1, n, h = 9) { for (let i = 0; i < n; i++) { const f = n > 1 ? i / (n - 1) : .5, x = x0 + (x1 - x0) * f, z = z0 + (z1 - z0) * f; d.pole(x, z, .12, h, P.galv); d.box(x, z, 1.6, .3, .18, P.galv, h);
+      d.bulb(x, z, 'street', 1.1, h + .2); } return d; },
     // A lattice aerial mast with guy anchors.
     aerial(x, z, h = 30) { d.pole(x, z, .3, h, P.galv); d.box(x, z, 2.4, .2, .2, P.galv, h * .8); d.box(x, z, .2, 2.4, .2, P.galv, h * .6); for (let i = 0; i < 3; i++) d.box(x + Math.cos(i * 2.1) * h * .4, z + Math.sin(i * 2.1) * h * .4, 1, 1, .4, P.concrete); return d; },
     // A satellite dish on a pedestal, looking up toward `yaw`.
@@ -336,16 +511,58 @@ function parts(d) {
     lorry(x, z, yaw = 0, colour = 0x7c8a90, boxed = false) { const body = tone(colour, .9, .6); return d.in(x, z, yaw, () => { d.box(2.3, 0, 1.9, 2.3, 2.3, body, .4); d.plate(2.3, 0, 1.2, 2, P.glass, 2.72); d.box(-1, 0, 4.6, 2.3, boxed ? 2.4 : .5, boxed ? P.white : P.steel, .9);
       for (const wx of [2.2, -1.8]) d.box(wx, 0, .9, 2.4, .9, P.rubber); }); },
     // A stack of shipping containers: `cols` along x, `rows` across, up to `tiers` high.
-    containers(x, z, cols, rows, tiers = 2, {yaw = 0, seed = 1, length = 12.2} = {}) {
+    containers(x, z, cols, rows, tiers = 2, {yaw = 0, seed = 1, length = 12.2, detailed = false} = {}) {
       return d.in(x, z, yaw, () => { d.claim(0, 0, cols * (length + .6), rows * 2.9, 2);
-        for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) { const n = Math.floor(hash(seed + c * 7, r) * (tiers + 1));
-          for (let t = 0; t < n; t++) d.box((c - (cols - 1) / 2) * (length + .6), (r - (rows - 1) / 2) * 2.9, length, 2.44, 2.59, tone(boxes[Math.floor(hash(seed + c * 13 + t * 5, r + 3) * boxes.length)], .95, .6), t * 2.59); } });
+        const height = (c, r) => c >= 0 && r >= 0 && c < cols && r < rows ? Math.floor(hash(seed + c * 7, r) * (tiers + 1)) : 0;
+        for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
+          const n = height(c, r);
+          const cx = (c - (cols - 1) / 2) * (length + .6), cz = (r - (rows - 1) / 2) * 2.9;
+          for (let t = 0; t < n; t++) {
+            const metal = tone(boxes[Math.floor(hash(seed + c * 13 + t * 5, r + 3) * boxes.length)], .95, .6);
+            const y = t * 2.59;
+            d.box(cx, cz, length, 2.44, 2.59, metal, y);
+            if (t === n - 1) {
+              const top = y + 2.63, fold = shade(metal, .7);
+              d.plate(cx, cz, length - .35, 2.09, shade(metal, 1.28), top);
+              for (let j = -1; j <= 1; j++) d.plate(cx + length * j / 3.5, cz, .11, 1.98, fold, top + .024);
+            }
+            // Only exposed walls need door locks, corrugations and labels.
+            const lip = shade(metal, .52);
+            for (const side of [-1, 1]) {
+              if (height(c, r + side) <= t) {
+                const face = cz + side * 1.26;
+                panel(cx, face, length - .21, y + .04, .15, side, lip);
+                panel(cx - length * .31, face + side * .035, length * .18, y + 1.63, .48, side, P.cream);
+                if (detailed) {
+                  const repeats = Math.round(length / .71);
+                  for (let j = 0; j < repeats; j++) panel(cx + ((j + .5) / repeats - .5) * length, face, .11, y + .17, 2.22, side, lip);
+                  panel(cx, face, length - .13, y + 2.42, .13, side, shade(metal, 1.38));
+                }
+              }
+              if (detailed && height(c + side, r) <= t) d.in(cx + side * (length / 2 + .03), cz, side * Math.PI / 2, () => {
+                panel(0, 0, 2.15, y + .15, 2.27, 1, lip);
+                for (const a of [-1, 1]) {
+                  panel(.52 * a, .025, .97, y + .19, 2.18, 1, metal);
+                  panel(.77 * a, .046, .085, y + .12, 2.35, 1, P.galv);
+                  panel(.58 * a, .047, .38, y + .73, .11, 1, P.dark);
+                }
+              });
+            }
+          }
+        }
+      });
     },
     // A rail-mounted portal crane on the quay: four legs on a gauge of 10.5 m, a slewing house and a luffing lattice jib, here slewed to `slew` (0 along +x).
     portalCrane(x, z, {yaw = 0, slew = 0, paintOf = P.crane, jib = 38} = {}) {
       return d.in(x, z, yaw, () => {
         for (const lx of [-5, 5]) for (const lz of [-5.25, 5.25]) { d.box(lx, lz, 1, 1, 13, paintOf); d.box(lx, lz, 3.4, 1.2, 1.2, P.dark); }
         for (const lz of [-5.25, 5.25]) d.box(0, lz, 11, .9, 1.1, paintOf, 12); for (const lx of [-5, 5]) d.box(lx, 0, .9, 11.4, 1.1, paintOf, 12);
+        for (const side of [-1, 1]) {
+          spar(-5, 6, 0, 12.4, side * 5.25, .54, paintOf);
+          spar(5, 6, 0, 12.4, side * 5.25, .54, paintOf);
+          for (const sx of [-1, 1]) d.box(5 * sx, side * 5.25, 3, 1.54, .66, P.plant, 1.14);
+        }
+        craneLegs();
         d.cyl(0, 0, 3.2, 1.2, P.dark, 13.1);
         d.in(0, 0, slew, () => {
           d.box(-2.5, 0, 9, 5.4, 4.4, paintOf, 14.3); d.plate(-2.5, 0, 8.6, 5, P.roofGrey, 18.72); d.box(-8, 0, 3, 4.6, 2.4, P.dark, 14.3); d.box(2.4, 2, 2.2, 1.6, 2.2, P.glass, 15.4);
@@ -353,24 +570,93 @@ function parts(d) {
           for (const sz of [-1.1, 1.1]) d.put(BOX, paintOf, 1 + run / 2, 18 + rise / 2, sz, jib, .5, .5, 0, lift);
           for (let i = 1; i < 9; i++) d.put(BOX, paintOf, 1 + run * i / 9, 18 + rise * i / 9, 0, .4, .4, 2.6, 0, lift);
           d.box(1 + run, 0, 1.6, 1.2, 1.2, P.craneRed, 18 + rise - .6); d.box(1 + run + .3, 0, .16, .16, rise + 6, P.cable, 12);
-          d.put(BOX, paintOf, -1, 23, 0, 11, .6, .6, 0, 1.1); d.put(BOX, P.cable, 1 + run / 2 - 2.4, 21 + rise / 2 + 2, 0, jib * .86, .14, .14, 0, lift + .13);
+          const peak = 28, tip = 1 + run;
+          for (const side of [-1, 1]) {
+            const z = side * 1.1;
+            spar(-5, 18, -2, peak, z, .46, paintOf);
+            spar(1, 18, -2, peak, z, .46, paintOf);
+            spar(-2, peak, tip, 18 + rise, z, .13, P.cable);
+            spar(-2, peak, 1 + run * .62, 18 + rise * .62, z, .12, P.cable);
+            spar(1, 20, tip, 18 + rise, z, .25, paintOf);
+            for (let i = 0; i < 12; i++) {
+              const point = j => [1 + run * j / 12, 18 + rise * j / 12 + (j % 2 ? 2 - j / 6 : 0)];
+              spar(...point(i), ...point(i + 1), z, .24, paintOf);
+            }
+            for (let j = 0; j < 6; j++) panel(-5.9 + j * .65, side * 2.75, .36, 15.2, 2.1, side, rib);
+            d.box(1 + run, z * .48, .14, .13, rise + 6, P.cable, 12);
+          }
+          d.box(-2, 0, .56, 2.66, .48, P.dark, peak - .21);
+          d.box(2.4, 2, 2.6, 2.1, .22, paintOf, 17.61);
+          d.box(tip, 0, 1.1, 1.42, .9, P.dark, 11.15);
+          d.box(tip, 0, .7, .48, .85, P.plant, 10.36);
+          d.box(-2, 0, 11, 6.4, .25, rib, 14.23);
+          craneHouse(paintOf,tip,rise);
         });
       });
     },
     // Crane rails let into a quay or dock side: two dark lines a gauge apart.
     rails(x0, z0, x1, z1, gauge = 10.5, y = .06) { const l = Math.hypot(x1 - x0, z1 - z0), nx = -(z1 - z0) / l * gauge / 2, nz = (x1 - x0) / l * gauge / 2;
       for (const sgn of [-1, 1]) d.run(x0 + nx * sgn, z0 + nz * sgn, x1 + nx * sgn, z1 + nz * sgn, .5, 0, P.dark, y); return d; },
+    // Short mooring lines. Heights are relative to the wharf deck.
+    mooring(x0, z0, y0, x1, z1, y1, sag = .24, color = P.timber) {
+      const length = Math.hypot(x1 - x0, z1 - z0);
+      const point = f => [x0 + (x1 - x0) * f, z0 + (z1 - z0) * f,
+        y0 + (y1 - y0) * f - 4 * f * (1 - f) * sag];
+      const yaw = Math.atan2(z0 - z1, x1 - x0), n = Math.max(3, Math.ceil(length / 3.6));
+      for (let i = 0; i < n; i++) {
+        const [x, z, y] = point(i / n), [xx, zz, yy] = point((i + 1) / n);
+        d.put(BOX, color, (x + xx) * .5, (y + yy) * .5, (z + zz) * .5,
+          Math.hypot(length / n, yy - y) + .024, .113, .113, yaw, Math.atan2(yy - y, length / n));
+      }
+      return d;
+    },
     // Mooring bollards along a quay edge.
     bollards(x0, z0, x1, z1, n, paintOf = P.black) { for (let i = 0; i < n; i++) { const f = n > 1 ? i / (n - 1) : .5, x = x0 + (x1 - x0) * f, z = z0 + (z1 - z0) * f; d.cyl(x, z, .42, .7, paintOf); d.cyl(x, z, .62, .22, paintOf, .7); } return d; },
     // The furniture of a quay face running from (x0, z0) to (x1, z1) with the water on its right hand: coping, a yellow safety line,
     // bollards, and rubber fenders hung down the face. `drop` is the height of the deck above the water.
-    quay(x0, z0, x1, z1, {drop = 4.2, spacing = 26, fenders = true, coping = true} = {}) {
+    quay(x0, z0, x1, z1, {drop = 4.2, spacing = 26, fenders = true, coping = true, dressed = false} = {}) {
       const l = Math.hypot(x1 - x0, z1 - z0);
       return d.in(x0, z0, Math.atan2(z0 - z1, x1 - x0), () => {
         if (coping) { d.plate(l / 2, -.7, l, 1.4, P.kerb, .07); d.plate(l / 2, -2.6, l, .3, paint(YELLOW), .07); }
         const n = Math.max(2, Math.round(l / spacing) + 1);
         d.bollards(4, -1.1, l - 4, -1.1, n);
-        if (fenders) for (let i = 0; i < Math.round(l / 9); i++) d.box(4.5 + i * (l - 9) / Math.max(1, Math.round(l / 9) - 1), .35, 1.1, .7, Math.min(3, drop - .8), P.rubber, .5 - drop + .3);
+        if (coping) for (let i = 0; i < n; i++) {
+          const x = 4 + i * (l - 8) / (n - 1);
+          d.plate(x, -1.18, 2.55, 2.22, P.old, .105);
+          for (const s of [-1, 1]) d.plate(x + s * 1.32, -.7, .46, 1.27, paint(YELLOW), .12, -.36);
+          if (i > 0) {
+            const j = x - .5 * (l - 8) / (n - 1);
+            d.plate(j, -1.45, .18, 2.83, P.joint, .095);
+            d.box(j, -.23, 3.2, .4, .28, P.fresh);
+            d.plate(j, -1.17, 2.47, .68, P.dark, .12);
+            for (let k = -3; k <= 3; k++) d.plate(j + k * .29, -1.17, .1, .68, P.steel, .15);
+          }
+        }
+        if (fenders) for (let i = 0; i < Math.round(l / 9); i++) {
+          const x = 4.5 + i * (l - 9) / Math.max(1, Math.round(l / 9) - 1);
+          const h = Math.min(3, drop - .8), base = .8 - drop;
+          d.box(x, .35, 1.1, .7, h, P.rubber, base);
+          if (!dressed) continue;
+          d.box(x, .72, .87, .09, h - .21, P.dark, base + .11);
+          d.box(x, .78, .12, .06, h - .29, P.rubber, base + .15);
+          d.box(x, .064, 1.56, .23, .23, P.steel, -.34);
+          if (i % 3) {
+            d.box(x + .87, .026, .32 + .28 * Math.cos(i), .08, h * .78, P.joint, -.27 - .78 * h);
+            continue;
+          }
+          // Short ladders are recessed between fenders, capped with yellow
+          // handholds. A darker tide line follows the wall beneath them.
+          for (const s of [-1, 1]) {
+            d.box(x + 3.2 + s * .43, .26, .077, .12, drop + .55, P.steel, -drop + .18);
+            d.box(x + 3.2 + s * .43, .05, .105, .52, .119, P.plant, .673);
+          }
+          for (let j = 0; j < Math.floor(drop / .36); j++) d.box(x + 3.2, .26, .86, .11, .088, P.galv, -.21 - j * .36);
+        }
+        if (dressed) {
+          d.box(l / 2, .04, l, .13, .56, P.rockDark, -drop - .04);
+          d.box(l / 2, .044, l, .16, .19, P.old, -.19);
+          for (let j = 0; j < l / 16 - .5; j++) d.box(7.3 + j * 16, .069, .09, .08, drop - .64, P.joint, -drop + .51);
+        }
       });
     },
     // A floating pneumatic fender between a hull and the quay, and the steel camel that holds a big ship off.
@@ -380,7 +666,8 @@ function parts(d) {
     brow(x, z, length, rise, yaw = 0) { const a = Math.atan2(rise, length), l = Math.hypot(length, rise);
       return d.in(x, z, yaw, () => { d.put(BOX, P.galv, length / 2, rise / 2 + .15, 0, l, .3, 1.6, 0, a); for (const sz of [-.8, .8]) d.put(BOX, P.white, length / 2, rise / 2 + .8, sz, l, 1, .08, 0, a); d.box(-1.6, 0, 3.2, 2.4, .5, P.galv); }); },
     // The light at a breakwater head: a banded tower with a lantern.
-    light(x, z, colour = P.red, h = 11) { d.cyl(x, z, 3, .8, P.concrete); d.cyl(x, z, 1.5, h, P.white, .8); d.cyl(x, z, 1.56, h * .3, colour, .8 + h * .35); d.cyl(x, z, 2.1, .3, P.dark, h + .8); d.cyl(x, z, 1, 1.8, colour, h + 1.1); d.cone(x, z, 1.2, .9, P.dark, h + 2.9); return d; },
+    light(x, z, colour = P.red, h = 11) { d.cyl(x, z, 3, .8, P.concrete); d.cyl(x, z, 1.5, h, P.white, .8); d.cyl(x, z, 1.56, h * .3, colour, .8 + h * .35); d.cyl(x, z, 2.1, .3, P.dark, h + .8); d.cyl(x, z, 1, 1.8, colour, h + 1.1); d.cone(x, z, 1.2, .9, P.dark, h + 2.9);
+      return d.bulb(x, z, colour === P.green ? 'green' : 'red', 2.38, h + 3.74); },
     // A jet-blast fence: a leaning louvred steel face on braced frames, between two points, throwing the blast up from its (left-hand) face.
     blastFence(x0, z0, x1, z1, h = 4) {
       const l = Math.hypot(x1 - x0, z1 - z0);

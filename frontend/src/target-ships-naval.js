@@ -4,7 +4,7 @@
 // the 094, 093 and diesel boats. Each lays its class's deck features out where the real ship has them: that
 // order along the deck, with the length and beam, is what the recognition keys ask the player to read.
 import {tone} from './target-core.js';
-import {loft, pressureHull, fairing, shade, painted, seeded, gun, ciws, cells, funnel, latticeMast, poleMast, deckCrane, boat, helicopter, landingSpot, kingposts, wall, rafts} from './target-shipyard.js';
+import {loft, rail, pressureHull, fairing, shade, painted, seeded, gun, ciws, cells, funnel, latticeMast, poleMast, deckCrane, boat, helicopter, landingSpot, kingposts, wall, rafts} from './target-shipyard.js';
 
 // Navy paint: haze-grey sides and upperworks, darker non-skid decks, black boot-topping. Steel is bright on
 // radar; decks, which turn the beam away, less so. Funnels and uptakes are the hot parts.
@@ -44,6 +44,31 @@ function seamanship(m, h, xs, seed, {count = 22, x0, x1} = {}) {
 function arrays(m, x0, x1, hw, y, size, paint = N.panel) {
   for (const [x, dir] of [[x1, 1], [x0, -1]]) for (const s of [-1, 1]) m.box(x, s * hw, .3, size, size, paint, y, -s * (dir > 0 ? 1 : 3) * Math.PI / 4);
 }
+// A narrow gallery, access door, vents and handrails along the
+// accommodation tier. Set the fittings into its sloping sides.
+function gallery(m, x0, x1, z, hw, y, height, taper) {
+  const span = x1 - x0, n = Math.ceil(span / 3.2);
+  for (const side of [-1, 1]) {
+    const edge = dy => z + side * (hw - dy / height * taper);
+    const lip = edge(height) + side * .39;
+    m.box((x0 + x1) * .5, lip - side * .37, span, .84, .21, N.panel, y + height - .21);
+    const point = i => [x0 + span * i / n, y + height, lip];
+    for (let i = 0; i < n; i++) rail(m, point(i), point(i + 1), N.house, i === n - 1);
+    const panel = (x, w, bottom, h, paint, offset = .055) => {
+      const p = (u, v) => [x + u * w, y + v, edge(v) + side * offset];
+      m.face(paint, [p(0, bottom), p(1, bottom), p(1, bottom + h), p(0, bottom + h)], [x, y, z]);
+    };
+    panel(x0 + .4, 1.45, .23, 2.23, N.inner);
+    panel(x0 + .53, 1.19, .34, 2.01, N.house, .085);
+    panel(x0 + .85, .56, 1.73, .36, N.glass, .115);
+    for (let i = 0; i < Math.floor((span - 3.6) / 5); i++) {
+      const x = x0 + 3.6 + i * 5;
+      panel(x, 3.3, 1.45, 1.04, N.inner);
+      for (let j = 0; j < 3; j++) panel(x, 3.3, 1.6 + j * .31, .14, N.panel, .083);
+      m.box(x + 1.65, edge(2.51), 3.56, .57, .13, N.house, y + 2.5);
+    }
+  }
+}
 // The hangar, its door, and the flight deck from it to the stern with the landing circle and deck-edge lines.
 function aviation(m, h, L, x0, x1, hw, hh, o, {door = 6.6, doors = [0], spot = 5.6} = {}) {
   const d = h.deckY(x1), aft = -L / 2, mid = (x0 + aft) / 2 - .5, y = h.deckY(mid);
@@ -74,6 +99,23 @@ function aviation(m, h, L, x0, x1, hw, hh, o, {door = 6.6, doors = [0], spot = 5
     for (let i = 0; i < 6; i++) {
       const x = aft + 2 + i * (x0 - aft - 4) / 5;
       m.plate(x, side * (h.half(x) - 1.44), .66, .24, yellow(N.flight), y + .08);
+    }
+  }
+  // Gallery above the hangar doors, grab rails and raised service hatches.
+  for (const s of [-1, 1]) {
+    const z = s * (hw - .81), roof = d + hh;
+    for (let i = 0; i < 6; i++) {
+      const point = j => [x0 + 1 + j * (x1 - x0 - 2) / 6, roof, z];
+      rail(m, point(i), point(i + 1), N.house, i === 5);
+    }
+    for (const x of [x0 + 3.5, x0 + 6.5]) {
+      m.box(x, z * .57, 1.86, 1.34, .19, N.panel, roof);
+      m.box(x, z * .57, 2, 1.46, .14, N.house, roof + .19);
+    }
+    for (let j = 0; j < 3; j++) {
+      const x = x0 + 1.5 + j * 3;
+      m.box(x, z, .43, .46, .42, N.inner, roof);
+      m.box(x, z, .32, .32, .28, j === 1 ? N.dome : N.glass, roof + .42);
     }
   }
   h.patch(N.flight, aft + .35, x0, {inset: .35});
@@ -135,6 +177,7 @@ export const naval = {
     cells(m, 38.6, 0, y(38.6), o.big ? 6 : 4, 8, {pitch: 1.3});                                   // `big`: the later ships' longer fields
     m.house(27.4, 31.6, 4.4, y(29.5), 2.7, N.house, {f: 1, s: .5, top: N.roof}); ciws(m, 29.3, 0, y(29.5) + 2.7, N.house);
     m.house(2, 27.5, 7.7, d, 5.4, N.house, {f: 1.2, a: .6, s: .7, cut: 1.2, top: N.roof, glazing: panes(3.7, 1)});
+    gallery(m, 4, 24, 0, 7.7, d, 5.4, .7);
     m.house(6, 25.4, 6.6, d + 5.4, 4.8, N.house, {f: 2.2, a: 1, s: 1, cut: 2.8, top: N.roof});
     arrays(m, 7.9, 23.4, 5.05, d + 5.9, 3.5);
     m.house(9.5, 19.5, 3.6, d + 10.2, 3.4, N.house, {f: 1, a: .8, s: .7, cut: 1, top: N.roof});
@@ -143,6 +186,7 @@ export const naval = {
     m.dome(21.5, 0, 1.2, N.dome, d + 10.2); m.dome(8.6, 3, .9, N.dome, d + 10.2); m.dome(8.6, -3, .9, N.dome, d + 10.2);
     // boat deck and funnel
     m.house(-21, 2, 6.5, d, 3.2, N.house, {s: .4, top: N.roof});
+    gallery(m, -19.5, -7, 0, 6.5, d, 3.2, .4);
     funnel(m, -11.5, 0, d + 3.2, 10, 6.6, 9.6, N.stack, {rake: .1});
     for (const s of [-1, 1]) { boat(m, -1.5, s * 4.6, d + 3.2, 7.2, tone(0x3b4046, .8, .5), {cover: tone(0x2a2d31, .8, .5)}); rafts(m, -20, s * 5.8, d + 3.2, 4); m.box(-.6, s * 6.56, 8.5, .12, 2.2, N.dark, d + .5); }
     m.box(-23.5, 0, 2.6, 4, 1.6, N.house, d);
@@ -166,6 +210,7 @@ export const naval = {
     gun(m, 46.5, 0, y(46.5), N.house, {l: 4.6, w: 3.7, h: 2.4, barrel: 4.8});
     m.house(31, 41.6, 5.6, y(36), 1.8, N.house, {f: 1, s: .5, top: N.deck}); cells(m, 36.4, 0, y(36) + 1.8, 4, 8, {pitch: 1.2});
     m.house(9, 31, 7.1, d, 4.6, N.house, {f: .9, a: .5, s: .6, cut: 1, top: N.roof});
+    gallery(m, 11, 28, 0, 7.1, d, 4.6, .6);
     m.house(13, 28.6, 5.9, d + 4.6, 3.3, N.house, {f: .7, a: .4, s: .5, cut: 1.3, top: N.roof, glazing: panes(1.8, 1)});
     m.dome(25.4, 0, 1.3, N.dome, d + 7.9, 1.2);
     m.house(15.2, 22, 2.7, d + 7.9, 9.4, N.house, {f: 1.6, a: 1.4, s: 1.3, cut: .8, top: N.roof});
@@ -173,6 +218,7 @@ export const naval = {
     m.tube([18.4, d + 14.6, -3.4], [18.4, d + 14.6, 3.4], .12, N.house, 4);
     // anti-ship canisters in two crossed packs of four, between the masts
     m.house(-19, 9, 6.2, d, 2.8, N.house, {s: .3, top: N.roof});
+    gallery(m, -17, 7, 0, 6.2, d, 2.8, .3);
     for (const [x, s] of [[3.6, 1], [-.4, -1]]) for (let i = 0; i < 4; i++)
       m.tube([x + (i >> 1) * 1.15 - .55, d + 3.5 + (i & 1) * 1, s * 3.4], [x + (i >> 1) * 1.15 - .55, d + 5 + (i & 1) * 1, -s * 2.6], .46, N.panel, 6);
     funnel(m, -10.5, 0, d + 2.8, 8.6, 5.8, 8.2, N.stack, {rake: .1});
@@ -194,6 +240,7 @@ export const naval = {
     cells(m, 48.5, 0, y(48.5), 8, 8, {pitch: 1.36});
     m.house(35.6, 40.4, 5, y(38), 3, N.house, {f: 1.1, s: .6, top: N.roof}); ciws(m, 38, 0, y(38) + 3, N.house);
     m.house(-2, 36, 9.3, d, 5.6, N.house, {f: 1.4, a: .6, s: .8, cut: 1.4, top: N.roof, glazing: panes(3.9, 1)});
+    gallery(m, 0, 32, 0, 9.3, d, 5.6, .8);
     m.house(3, 33.4, 8.1, d + 5.6, 5.4, N.house, {f: 2.6, a: 1.2, s: 1.1, cut: 3.4, top: N.roof});
     arrays(m, 5.4, 30.8, 6.2, d + 6.1, 4.3);
     m.house(8, 27, 5, d + 11, 3.6, N.house, {f: 1.2, a: 1, s: .9, cut: 1.4, top: N.roof});
@@ -229,9 +276,21 @@ export const naval = {
       for (const s of [-1, 1]) { m.plate(x, z + s * wd / 2, l, .35, yellow(F), y + .01); m.plate(x + s * l / 2, z, .35, wd, yellow(F), y + .01); }
     }
     for (let i = 0; i < 9; i++) m.plate(-100 + i * 23 + (i % 3) * 4, 2 + (i % 4) * 2.6, 9 + (i % 3) * 3, 1.6, shade(F, i % 2 ? .9 : 1.12), y - .02, .05 * (i % 3 - 1));   // tyre and exhaust wear
+    // Repainted sections of non-skid and long expansion joints retain
+    // the deck markings above them. Tie-downs are flush with the surface.
+    const wear = seeded(481);
+    for (let i = 0; i < 27; i++) {
+      const x = -112 + i * 7.5;
+      m.plate(x, 0, .11, 32, shade(F, .76), D + .029);
+      for (const z of [-13.7, -.7, 7.5]) {
+        m.plate(x + 3.5, z, 6.96, 2.56, shade(F, .91 + wear() * .19), D + .024);
+        m.plate(x + 2, z, .3, .3, shade(F, .45), D + .052);
+      }
+    }
     // the island: three tiers to starboard, two raked uptakes, an enclosed mast and a pole mast
     const z = 12.9, I = {z};
     m.house(-16, 48, 4.4, D, 6, N.house, {...I, f: 1, a: .6, s: .2, cut: .8, top: N.roof});
+    gallery(m, 8, 31, z, 4.4, D, 6, .2);
     m.house(-12, 44, 4.1, D + 6, 5, N.house, {...I, f: 2, a: 1, s: .3, cut: .8, top: N.roof});
     m.house(22, 42, 4.3, D + 11, 3.6, N.house, {...I, f: 1.2, a: .6, s: .3, cut: 1, top: N.roof, glazing: panes(1.6, 1.1)});
     m.house(-11, 0, 4.2, D + 11, 3.2, N.house, {...I, f: .5, a: .8, s: .3, cut: .8, top: N.roof, glazing: panes(1.3, 1, true)});
@@ -277,6 +336,24 @@ export const naval = {
     // the bridge deck between them, drawn in to a centre bow that stops short of the hull bows
     const plan = [[-21.5, -6], [9, -6], [14.5, -3.4], [18.6, 0], [14.5, 3.4], [9, 6], [-21.5, 6]], under = [[-21.5, -5.6], [9, -5.6], [13.5, -3], [16.4, 0], [13.5, 3], [9, 5.6], [-21.5, 5.6]];
     m.prism(under, plan, 1.5, 3.3, blue, deck);
+    for (const s of [-1, 1]) {
+      const path = [[-21, 5.8], [9, 5.8], [14.5, 3.2], [18.2, 0]];
+      for (let i = 1; i < path.length; i++) {
+        const [a, b] = path[i - 1], [c, d] = path[i], n = Math.ceil((c - a) / 1.95);
+        const point = j => [a + (c - a) * j / n, 3.3, s * (b + (d - b) * j / n)];
+        for (let j = 0; j < n; j++) rail(m, point(j), point(j + 1), pale, j === n - 1);
+      }
+      for (let i = 0; i < 12; i++) m.plate(-19 + 2.45 * i, s * 5.5, 1.4, .16, white(deck), 3.4);
+      for (const x of [-19.4, -5.4, 8.6]) {
+        m.box(x, s * 4.98, 1.34, .69, .19, navy, 3.3);
+        for (const dx of [-.32, .32]) m.post(x + dx, s * 4.98, .17, .38, pale, 3.45, 8);
+      }
+      for (let i = 0; i < 9; i++) {
+        const x = -20 + i * 3.27;
+        m.box(x, s * 5.86, 1.6, .18, .32, navy, 2.64);
+        m.box(x, s * 5.96, 1.68, .18, .1, pale, 2.96);
+      }
+    }
     for (const [x, z, l, w, c, yaw] of [[-2, -3.3, 7, 3, navy, .2], [8, 2.6, 7, 2.6, pale, -.4], [-15, 3.6, 6, 2.4, pale, .2], [-17, -3, 5, 3, navy, -.2], [13, -1.4, 4.4, 2, navy, .5]]) m.plate(x, z, l, w, painted(c.color, deck), 3.36, yaw);
     // the bridge, mast and gun
     m.house(-3.5, 9, 3.7, 3.3, 2.9, blue, {f: 2.8, a: .8, s: .9, cut: 1.1, top: tone(0x4b5f72, .8, .5), glazing: panes(2, 0.55)}); m.plate(1.5, -1.2, 4, 1.6, painted(navy.color, deck), 6.24, .4);
@@ -297,6 +374,7 @@ export const naval = {
     h.edge(shade(N.deck, 1.3), -L / 2 + 2, L / 2 - 8, 0, .25);
     gun(m, 11.6, 0, y(11.6), N.house, {l: 3, w: 2.6, h: 1.7, barrel: 2.8});
     m.house(-6.5, 7.4, 3.2, d, 2.5, N.house, {f: .5, a: .3, s: .3, cut: .5, top: N.roof});
+    gallery(m, -5, 5, 0, 3.2, d, 2.5, .3);
     m.house(.4, 6.2, 2.6, d + 2.5, 2.2, N.house, {f: .5, a: .3, s: .3, cut: .5, top: N.roof, glazing: panes(0.9, 0.7)});
     latticeMast(m, -.6, 0, d + 2.5, 7, N.house, {spread: .8, yard: 3.4}); m.dome(3.2, 0, .6, N.dome, d + 4.7);
     funnel(m, -4.4, 0, d + 2.5, 2.6, 1.8, 1.9, N.stack, {rake: .1});
@@ -314,6 +392,7 @@ export const naval = {
     seamanship(m, h, [48, 38, 4, -30, -54], 1081, {count: 16, x0: 36, x1: 50});
     gun(m, 40, 0, y(40), A.house, {l: 3.6, w: 3.2, h: 2, barrel: 3.4});
     m.house(7, 36, 6.4, d, 3, A.house, {f: .6, a: .4, s: .4, cut: .8, top: A.roof});
+    gallery(m, 9, 32, 0, 6.4, d, 3, .4);
     m.house(16, 34, 5.6, d + 3, 2.8, A.house, {f: .5, a: .4, s: .4, cut: .8, top: A.roof});
     m.house(22, 33, 5, d + 5.8, 2.7, A.house, {f: .5, a: .3, s: .3, cut: .8, top: A.roof, glazing: panes(1.2, 0.9)});
     latticeMast(m, 24.5, 0, d + 8.5, 10, A.house, {spread: 1.3, yard: 5}); m.box(24.5, 0, .5, 3.6, 1.1, A.panel, d + 18.7); m.dome(30.5, 0, .9, A.dome, d + 8.5);
@@ -346,6 +425,7 @@ export const naval = {
     for (const s of [-1, 1]) for (const x of [24, 0, -11]) m.box(x, s * 7, 1.6, 1.2, 1, A.dark, d);        // winches
     // the after house: three tiers, the bridge on top, the funnel at its after end
     m.house(-56, -31, 7.4, d, 3, A.house, {s: .2, cut: .6, top: A.roof});
+    gallery(m, -54, -32.5, 0, 7.4, d, 3, .2);
     m.house(-53, -32, 6.6, d + 3, 2.8, A.house, {f: .3, s: .2, cut: .6, top: A.roof});
     m.house(-46, -33, 6.2, d + 5.8, 2.8, A.house, {f: .4, s: .2, cut: .6, top: A.roof, glazing: panes(1.2, 1)});
     for (const s of [-1, 1]) { m.box(-39.5, s * 7.4, 3, 2.4, .25, A.house, d + 8.4); boat(m, -50, s * 5.6, d + 3, 7, tone(0xc9652a, .8, .5)); rafts(m, -44, s * 5.9, d + 5.8, 3); }
@@ -365,6 +445,7 @@ export const naval = {
     m.box(80, 0, 2.6, 6, 1.3, A.dark, y(80)); for (const s of [-1, 1]) m.plate(83.5, s * 1.6, 5, .3, A.dark, y(83) + .05);
     // the forward house and bridge
     m.house(47, 68, 10.4, d + 2.6 * 0, 5.6, A.house, {f: .5, s: .3, cut: .8, top: A.roof});
+    gallery(m, 48, 66, 0, 10.4, d, 5.6, .3);
     m.house(49, 66, 9.6, d + 5.6, 3, A.house, {f: .5, a: .3, s: .3, cut: .8, top: A.roof});
     m.house(52, 65, 9, d + 8.6, 3, A.house, {f: .6, a: .3, s: .3, cut: 1, top: A.roof, glazing: panes(1.3, 1)});
     for (const s of [-1, 1]) m.box(60, s * 11, 3.4, 3, .3, A.house, d + 11.3);
@@ -384,6 +465,7 @@ export const naval = {
     }
     // the after house, funnel, hangar and flight deck
     m.house(-66, -38, 10.6, d, 5.6, A.house, {s: .3, cut: .8, top: A.roof});
+    gallery(m, -64, -40, 0, 10.6, d, 5.6, .3);
     m.house(-52, -39, 9, d + 5.6, 3, A.house, {f: .5, a: .3, s: .3, cut: .8, top: A.roof, glazing: panes(1.2, 1)});
     funnel(m, -47, 0, d + 8.6, 8.5, 6, 8.5, A.stack, {rake: .12});
     for (const s of [-1, 1]) { boat(m, -44, s * 9.2, d + 5.6, 8, tone(0xc9652a, .8, .5)); rafts(m, -56, s * 9.4, d + 5.6, 4); m.box(-62, s * 6.5, 3, 3, 1.6, A.house, d + 5.6); }

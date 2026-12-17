@@ -6,6 +6,7 @@
 // recognition aids; their placement at each real site is notional.
 import * as THREE from 'three';
 import {createShoreScene, updateShoreScene} from './shore-scene.js';
+import {shoreLens, shoreOrbit} from './shore-orbit.js';
 import {createOcean} from './ocean.js';
 import {sunLocal, dtg} from './geo.js';
 
@@ -65,7 +66,7 @@ export function mountSiteViewer(dialog, {world, clock, initial, state = null}) {
   const drawOcean = createOcean(scene, {aerial: true, shadow: shade}), openWater = new THREE.Object3D(), origin = new THREE.Vector3(), ray = new THREE.Vector3();
   scene.fog = new THREE.Fog(0x9fc3d8, 30, 120);
   if (renderer) {
-    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.domElement.setAttribute('aria-label', 'Three-dimensional view of the site. Drag to turn, scroll to zoom.');
     renderer.domElement.tabIndex = 0;
@@ -79,15 +80,15 @@ export function mountSiteViewer(dialog, {world, clock, initial, state = null}) {
   let now = null, read = -Infinity;
   const status = stage.querySelector('.sites-state');
 
-  function frame(now) {
+  function frame(timestamp) {
     if (disposed) return;
     raf = requestAnimationFrame(frame);
-    if (!renderer || !model || document.hidden || now - last < 1000 / 30) return;
-    last = now;
+    if (!renderer || !model || document.hidden || timestamp - last < 1000 / 30) return;
+    last = timestamp;
     // the site's own sun at the watch time; the machinery keeps moving while the clock is held
     const light = sunLocal(current.site.lat, current.site.lon, Date.parse(world.epoch) + clock.t * 1000);
     const up = light.y, daylight = THREE.MathUtils.smoothstep(up, -.09, .12), low = 1 - THREE.MathUtils.smoothstep(up, .02, .4);
-    const moving = reduced.matches ? 0 : (now - opened) / 1000;
+    const moving = reduced.matches ? 0 : (timestamp - opened) / 1000;
     // the site's condition is read from the watch a few times a second, not every frame
     if (state && (performance.now() - read > 250 || now?.site !== current.site.id || now.t !== clock.t)) {
       read = performance.now();
@@ -105,8 +106,11 @@ export function mountSiteViewer(dialog, {world, clock, initial, state = null}) {
     backdrop.copy(dark).lerp(day, daylight);
     scene.fog.color.copy(backdrop);
     renderer.toneMappingExposure = 1 + .35 * (1 - daylight);
-    const d = reach / zoom;
-    camera.position.set(centre.x + Math.sin(yaw) * Math.cos(tilt) * d, centre.y + Math.sin(tilt) * d, centre.z + Math.cos(yaw) * Math.cos(tilt) * d);
+    const lens = shoreLens(current.scene, zoom);
+    if (camera.zoom !== lens) { camera.zoom = lens; camera.updateProjectionMatrix(); }
+    const d = reach * lens / zoom, elevation = model.userData.orbit(yaw, tilt, d);
+    camera.position.set(centre.x + Math.sin(yaw) * Math.cos(elevation) * d, centre.y + Math.sin(elevation) * d,
+      centre.z + Math.cos(yaw) * Math.cos(elevation) * d);
     camera.lookAt(centre);
     shade.material.opacity = .27 * THREE.MathUtils.smoothstep(up, .025, .24);
     drawOcean({p: origin, model: openWater, shore: current.scene, coast: model.userData.shoreline, hull: false, moving: false},
@@ -136,6 +140,7 @@ export function mountSiteViewer(dialog, {world, clock, initial, state = null}) {
     const box = model.userData.photoBounds;
     box.getCenter(centre); centre.y = (box.min.y + box.max.y) * .35;
     reach = box.getSize(new THREE.Vector3()).length() * 1.55;
+    model.userData.orbit ??= shoreOrbit(model, centre, reach / .6, entry.scene);
     reset();
     const info = NOTES[entry.scene];
     stage.querySelector('small').textContent = info.kind.toUpperCase();

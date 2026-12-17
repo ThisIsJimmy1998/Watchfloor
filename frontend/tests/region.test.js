@@ -6,7 +6,7 @@ import {landRings, lakeRings, rivers, landAt, heightAt, regionAt, urbanAt, count
 test('the coast is the fine one: small islands the coarse coast loses are land, and the lakes are water', () => {
   assert.ok(landRings().length > 600 && lakeRings().length >= 10 && rivers().length > 50);
   for (const [name, lat, lon] of [['Batan (Batanes)', 20.43, 121.97], ['Calayan (Babuyan)', 19.3, 121.47], ['Hong Kong Island', 22.26, 114.19], ['Lantau', 22.26, 113.95], ['Guam', 13.45, 144.77], ['Luzon', 16, 121], ['Hainan', 19.2, 109.7], ['Taiwan', 23.8, 121]]) assert.ok(landAt(lat, lon), name);
-  for (const [name, lat, lon] of [['the South China Sea', 15, 115], ['Manila Bay', 14.6, 120.8], ['Laguna de Bay', 14.33, 121.22], ['the Bashi Channel', 21.3, 121.5], ['Qiongzhou Strait', 20.18, 110.2]]) assert.ok(!landAt(lat, lon), name);
+  for (const [name, lat, lon] of [['Scarborough lagoon', 15.152, 117.7535], ['the South China Sea', 15, 115], ['Manila Bay', 14.6, 120.8], ['Laguna de Bay', 14.33, 121.22], ['the Bashi Channel', 21.3, 121.5], ['Qiongzhou Strait', 20.18, 110.2]]) assert.ok(!landAt(lat, lon), name);
   for (const ring of landRings().slice(0, 40)) for (const [lon, lat] of ring.points.filter((_, i) => i % 50 === 0)) assert.ok(inRegion(lat, lon));
 });
 

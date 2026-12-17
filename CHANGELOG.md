@@ -1,5 +1,19 @@
 # Changelog
 
+## Terrain, weather and the Red watch · 2026-12-17
+
+- Expanded Metro Manila, Quezon City and La Mesa, the Luzon coast and uplands, the Batanes, Romblon, Subic, Hainan and the offshore banks. Added the new Subi, Loaita and North Danger scenes.
+- Reworked the three Blue airfields, working ports, fleet and aircraft models. Added local traffic and pedestrian animation in observed areas, light spilling from buildings and aprons, and timed runway lights.
+- Connected clouds, mist and shadows to ridge height. Added wind-driven rain and waves, wet ground and optical lightning. Reduced motion suppresses lightning flashes.
+- Added Red reconnaissance flights, satellite windows, local radar reports and moving patrols. The computer opponent uses delayed observations and can make mistakes. The outbrief shows the reports behind its estimates. Older watches retain their original decisions.
+
+## Camera controls, restart and visual detail · 2026-12-16
+
+- Grouped pitch, zoom and yaw in the sensor console. Click or hold the controls, click a compass bearing or swivel with A and D. Downward plan views have four pan buttons.
+- Moved deadlines below the timeline controls and kept playback visible in short windows. New, reloaded and restarted watches open paused at 1×. Loading a save also resets speed to 1×.
+- Fixed Escape handling when the map or a sensor control has focus. Added a confirmed restart of the same exercise with the previous watch recoverable from Load game.
+- Rebuilt aircraft, vehicles, ships, airfields and shore facilities with more detailed geometry. Improved close-up surfaces, vegetation, the skyline, atmospheric lighting and the appearance of collected images.
+
 ## Airfield traffic and game menu · 2026-12-16
 
 - Added F-35, F-16, F-22, KC-130, E-3 and C-17 traffic at all three Blue bases. Runway reservations now affect departure times and tasking estimates. Earlier orders retain their original timing when replayed.

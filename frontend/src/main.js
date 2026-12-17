@@ -11,8 +11,9 @@ import {typeOut, TRAFFIC} from './transmission.js';
 import {aircraftIcon} from './tracking-art.js';
 import {createSound} from './sound.js';
 import {createWorld} from './world.js';
-import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playbackStatus, returnToLatest, RATES, DEFAULT_RATE, nearestRate, DURATION, clamp} from './timeline.js';
+import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playbackStatus, returnToLatest, RATES, DEFAULT_RATE, DURATION, clamp} from './timeline.js';
 import {drawnRoute, flightAt} from './blue-flight.js';
+import {positioned} from './red-patrols.js';
 import {openGame, aircraftAt, pirAt, pirsAt, targetsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, effectsAt, span, taskingOptions, fuelLimit, siteState, fixesOn, crewAt, searchAt, holdAt, lookAt} from './game.js';
 import {dtgOf, reportText, STOPPED_KN, requirementId} from './tracks.js';
 import {isAircraft, isSatellite, collectors, findCollector, accessList, passesFor, TIER_TEXT, tierOf, isRadar, modesOf} from './sensors.js';
@@ -87,14 +88,16 @@ function render(root, payload, api) {
     window.addEventListener('pointerdown', S.unlockAudio, true);
     window.addEventListener('keydown', S.unlockAudio, true);
     S.clock.seek(payload.meta?.playback_time || 0);
-    S.clock.setRate(S.briefing ? DEFAULT_RATE : nearestRate(payload.meta?.playback_rate));
+    // A new session never inherits fast-forward or rewind from the previous one.
+    S.clock.setRate(DEFAULT_RATE);
     root.replaceChildren();
     build();
     syncDisplay();
     S.world = createWorld(S.stage, S.display, {onSelect: selectAsset, onSite: id => openRequirement(id),
       onStatus: text => { if (S) S.status.textContent = text; }});
     if (S.briefing) showBriefing(true);
-    S.keyHandler = keyboard; window.addEventListener('keydown', S.keyHandler);
+    window.addEventListener('keydown', menuKey, true);
+    window.addEventListener('keydown', keyboard);
     S.saveOnExit = () => { if (S && !S.firstBriefing) checkpoint(); };
     window.addEventListener('pagehide', S.saveOnExit);
     S.visibilityHandler = () => { if (document.hidden) { S?.radio.reset(); S?.saveOnExit(); } };
@@ -210,7 +213,7 @@ function build() {
   transport.append(button('Rewind', icon('back'), () => { S.clock.setRate(-Math.abs(S.clock.rate)); S.clock.play(); updateUI(true); checkpoint(); }, 'wf-rewind'));
   S.playButton = button('Play', icon('play', 23), toggleWatch, 'wf-play'); transport.append(S.playButton);
   transport.append(button('Play forward', icon('forward'), () => { S.clock.setRate(Math.abs(S.clock.rate)); S.clock.play(); updateUI(true); checkpoint(); }));
-  transport.append(button('Run the clock to the next event that needs you', 'NEXT EVENT ' + icon('arrow', 15), nextHold, 'wf-next-hold'));
+  transport.append(button('Run the clock to the next event that needs you', '<span>NEXT EVENT</span>' + icon('arrow', 15), nextHold, 'wf-next-hold'));
   const rates = el('div', 'wf-rates'); transport.append(rates); S.rateButtons = [];
   for (const rate of RATES) { const b = button(`${rate} times speed`, `${rate}×`, () => { S.clock.setRate(rate * (S.clock.rate < 0 ? -1 : 1)); updateUI(true); checkpoint(); }); rates.append(b); S.rateButtons.push([rate, b]); }
   const wrap = el('div', 'wf-scrub-wrap'); timeline.append(wrap);
@@ -243,9 +246,13 @@ function mapOptions() {
       sites.push({id: pir.id, kind: 'target', lat: pir.lat, lon: pir.lon, label: `${pir.id} · P${pir.priority}`, alert: !!live.length, sub});
     }
     if (S.options.threats) {
-      for (const s of w.threats) sites.push({id: s.id, kind: 'sam', lat: s.lat, lon: s.lon, ringKm: s.range_km, label: s.short || s.name, sub: `${s.range_km} km`});
-      for (const s of fx.systems) sites.push({id: s.id, kind: s.kind === 'fighters' ? 'patrol' : 'sam', lat: s.lat, lon: s.lon, ringKm: s.range_km, dashed: true,
+      for (const s of w.threats.map(o=>positioned(sim(),o,t))) sites.push({id: s.id, kind: 'sam', lat: s.lat, lon: s.lon, ringKm: s.range_km, label: s.short || s.name, sub: `${s.range_km} km`});
+      for (const s of fx.systems.map(o=>positioned(sim(),o,t))) sites.push({id: s.id, kind: s.kind === 'fighters' ? 'patrol' : 'sam', lat: s.lat, lon: s.lon, ringKm: s.range_km, dashed: true,
         label: s.name, sub: 'until ' + dtg(s.until).slice(3), alert: true});
+      for (const e of sim().events) if (e.kind==='air_contact' && t>=e.t && t<e.end) {
+        sites.push({id:e.id,kind:'patrol',lat:e.lat,lon:e.lon,label:'POSSIBLE UAS',
+          sub:'Last seen '+dtg(e.t).slice(3),alert:true});
+      }
       for (const [id, closure] of fx.denied) { const s = w.sectors[id]; sites.push({id: 'closed-' + id, kind: 'patrol', lat: s.lat + .35, lon: s.lon, label: 'AIRSPACE CLOSED', sub: 'until ' + dtg(closure.until).slice(3), alert: true}); }
     }
     if (S.options.counterspace) for (const s of w.asat) sites.push({id: s.id, kind: s.kind === 'asat_laser' ? 'laser' : 'jammer', lat: s.lat, lon: s.lon, ringKm: s.ring_km, faint: true, dashed: true,
@@ -308,7 +315,7 @@ function cueList() {
   if (S.cues && S.cuesShots === S.game.log.shots.length) return S.cues;
   const w = world(), list = [];
   for (const e of sim().events) {
-    if (['on_station', 'aircraft_lost', 'aircraft_damaged', 'turned_away', 'fuel', 'sat_interrupted', 'comms_down', 'airspace_closed', 'threat', 'counter_recon', 'white_event', 'tip', 'locating', 'metoc', 'inject',
+    if (['on_station', 'aircraft_lost', 'aircraft_damaged', 'turned_away', 'fuel', 'sat_interrupted', 'comms_down', 'airspace_closed', 'threat', 'counter_recon', 'air_contact', 'white_event', 'tip', 'locating', 'metoc', 'inject',
       'crew_search', 'contact', 'contact_lost', 'contact_released', 'search_exhausted', 'search_suspended', 'search_covered'].includes(e.kind) && e.t > 0)
       list.push({t: e.t, kind: 'event', event: e});
     if (e.kind === 'pir_issued' && e.t > 0) list.push({t: e.t, kind: 'pir', pir: e.pir, event: e});
@@ -965,7 +972,7 @@ function dueMarks(w, t, duration) {
   for (const [i, m] of marks.entries()) {
     if (m.t > duration * .95) m.left = true;
     const before = marks[i - 1];
-    if (!before || m.t - before.t >= duration * .035) continue;
+    if (!before || m.t - before.t >= duration * .08) continue;
     if (before.kept || before.left) m.raised = true; else before.left = true;
     m.kept = true;
   }
@@ -981,7 +988,10 @@ function updateUI(force = false) {
   const date = new Date(Date.parse(w.epoch) + t * 1000);
   S.dateEl.textContent = (Number.isFinite(+date) ? date.toISOString().slice(0, 10) + ' · ' : '') + dtg(t);
   const status = playbackStatus(S.clock, S.highWater, duration), label = S.clock.playing ? 'Pause' : 'Play';
-  S.playButton.innerHTML = icon(S.clock.playing ? 'pause' : 'play', 23); S.playButton.title = label; S.playButton.setAttribute('aria-label', label);
+  if (S.playButton.title !== label) {
+    S.playButton.innerHTML = icon(S.clock.playing ? 'pause' : 'play', 23);
+    S.playButton.title = label; S.playButton.setAttribute('aria-label', label);
+  }
   S.modeEl.textContent = status;
   S.modeEl.nextElementSibling.textContent = aheadText(w, t, duration);
   S.latestButton.hidden = !replaying();
@@ -1103,7 +1113,7 @@ function pauseMenu(initial = 'menu') {
   const run = S, resume = S.clock.playing;
   S.clock.pause(); S.radio.stop(); checkpoint(); S.toast.classList.add('hidden');
   S.menu = openPauseMenu(S.shell, {
-    initial, clock: S.clock, audio: S.radio, onMap: S.camera ? endCamera : null,
+    initial, clock: S.clock, audio: S.radio, onMap: S.camera ? endCamera : null, onRestart: restartGame,
     saves: {world: world(), store: saveStore, current: () => watchNow({id: 'autosave', name: 'Autosave'}),
       canStart: !!S.api.local && !S.api.fixed, save: saveWatch, load: loadSave, start: startAndLoad},
     onClose(restore) {
@@ -1126,11 +1136,23 @@ function loadSave(save, {keep = true} = {}) {
   if (!S || (S.camera && !S.menu) || S.exploit) return false;
   const fit = fits(save, world());
   if (!fit.ok) { toast(fit.why, true); return false; }
-  // the watch being left, kept once as an undo for a load made by mistake (see keepLeft)
+  return restoreWatch(save, keep);
+}
+
+// Restart on the same compiled exercise. Reuse the load path so every host,
+// including a single offline file, replaces its high-water mark and picture index.
+function restartGame() {
+  return restoreWatch({t: 0, high_water: 0, ui: {
+    tab: 'requirements', panel: true, view: 'theatre', hold: {passes: 'all', events: true}
+  }}, true);
+}
+function restoreWatch(save, keep) {
+  const restart = !save.log;
+  // the watch being left, kept once as an undo for a load or restart
   const before = S.game.log, known = pictures().marks(), wasBefore = keep ? watchNow({id: PREVIOUS, name: 'The watch you left · ' + dtg(S.highWater)}) : null;
   try {
     S.game.reset();
-    Object.assign(S.game.log, structuredClone(save.log)); S.game.save();
+    if (!restart) { Object.assign(S.game.log, {redWatch: 0}, structuredClone(save.log)); S.game.save(); }
     void S.game.sim.events.length;                        // the record must replay before anything is shown from it
   } catch (error) {
     console.error('The save could not be replayed', error);
@@ -1145,7 +1167,8 @@ function loadSave(save, {keep = true} = {}) {
   closeModal(); hidePanel();
   const ui = save.ui || {};
   S.loaded = true;
-  S.clock.pause(); S.clock.setRate(Math.abs(nearestRate(save.rate)));
+  S.options.cinematic = false; S.shell.classList.remove('cinematic');
+  S.clock.pause(); S.clock.setRate(DEFAULT_RATE);
   S.highWater = save.high_water; S.clock.seek(save.t);
   S.cues = null; S.sitesKey = null; S.panelSignature = null; S.endPending = false; S.alert = null; S.readPirs = null; S.stepsKey = null;
   S.raised = new Set(Array.isArray(ui.raised) ? ui.raised : []);
@@ -1165,7 +1188,8 @@ function loadSave(save, {keep = true} = {}) {
   S.api.setValue({type: 'restore', t: S.clock.t, high_water: S.highWater, rate: S.clock.rate, nonce: playerId()});
   updateUI(true);
   pictures().reconcile(known).then(n => { if (n && S) toast(`Loaded “${save.name}”. Drawing ${n} exposure${n === 1 ? '' : 's'} again from the record.`); });
-  toast(`Loaded “${save.name}” · ${dtg(save.high_water)}${kept ? ' · the watch you left is kept in Menu → Load game' : ''}`);
+  const message = restart ? 'Watch restarted · 00:00:00 UTC · 1×' : `Loaded “${save.name}” · ${dtg(save.high_water)}`;
+  toast(message + (kept ? ' · Previous watch in Menu → Load game' : ''));
   return true;
 }
 // A save of another exercise, where the host can start exercises: start that one, then load the save into it.
@@ -1206,15 +1230,21 @@ function toast(text, error = false, action) {
   clearTimeout(S.toastTimer);
   S.toastTimer = setTimeout(() => { if (S) S.toast.classList.add('hidden'); }, error ? 9000 : action ? 8000 : 4500);
 }
+// Own Escape before the map canvas or a range input can consume it. A focused
+// dialog gets first refusal. Suppress native dialog cancellation on held keys.
+function menuKey(e) {
+  if (!S || e.key !== 'Escape' || e.isComposing || S.briefing || S.exploit) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (e.repeat) return;
+  if (S.menu) S.menu.back();
+  else if (S.modal) closeModal();
+  else pauseMenu();
+}
 function keyboard(e) {
   if (!S || S.menu || S.camera || S.exploit || S.briefing || e.defaultPrevented) return;
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
   if (e.key.toLowerCase() === 'p' && !e.altKey && !e.metaKey && !e.ctrlKey && !typing) { e.preventDefault(); if (!e.repeat) toggleWatch(); return; }
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    if (!e.repeat) { if (S.modal) closeModal(); else pauseMenu(); }
-    return;
-  }
   if (S.modal || typing || /^(BUTTON|SUMMARY)$/.test(e.target.tagName)) return;
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) toggleWatch(); }
   if (e.key === 'ArrowLeft') { S.clock.seek(S.clock.t - 300); updateUI(true); }
@@ -1225,7 +1255,7 @@ function destroy() {
   cancelAnimationFrame(S.raf); clearTimeout(S.toastTimer);
   S.disposeBriefing?.(); S.disposeHangar?.(); S.camera?.dispose(); S.exploit?.(); S.pictures?.dispose(); S.alertHand?.dispose();
   window.removeEventListener('keydown', saveKey, true);
-  window.removeEventListener('pagehide', S.saveOnExit); window.removeEventListener('keydown', S.keyHandler); document.removeEventListener('visibilitychange', S.visibilityHandler);
+  window.removeEventListener('pagehide', S.saveOnExit); window.removeEventListener('keydown', menuKey, true); window.removeEventListener('keydown', keyboard); document.removeEventListener('visibilitychange', S.visibilityHandler);
   window.removeEventListener('pointerdown', S.unlockAudio, true);
   window.removeEventListener('keydown', S.unlockAudio, true);
   S.radio.destroy(); S.sound.destroy(); S.world?.destroy(); S.root.replaceChildren(); S = null;

@@ -391,7 +391,7 @@ function barrier({box,face,shade,rand},x0,z0,x1,z1){
 // cradle the pack rests on in travel, hinge blocks at the tail, the
 // trunnions of the erecting rams, stabilisers down, and one launch pack.
 // The deck stops at the hinge so the erected canisters stand clear of it.
-function launcher(ctx,x,z,yaw,pack){
+function launcher(ctx,x,z,yaw,pack,legs=ctx){
   const v=localFrame(ctx,x,z,yaw), seed=camoSeed(x,z), hinge=-.715;
   heavyCarrier(v,seed,hinge-.03);
   camoBox(v.face,seed+50,0,.319,.215,.44,.172,.15,'N');
@@ -409,7 +409,7 @@ function launcher(ctx,x,z,yaw,pack){
   for(const z of [-.5,-.2])v.box(joint,0,.2475,z,.3,.029,.026);
   v.box(moss,0,.262,.085,.32,.058,.03);
   v.rod(steel,[-.2,.262,hinge],[.2,.262,hinge],.013,.013,6);
-  jacks(v,[hinge+.015,.045],.252);
+  jacks(legs===ctx ? v : localFrame(legs,x,z,yaw),[hinge+.015,.045],.252);
   const pivot=pack.clone();
   pivot.position.set(...seat(x,z,yaw,[0,.262,hinge]));
   pivot.rotation.order='YXZ';
@@ -1048,3 +1048,7 @@ export function laserSite(ctx){
   };
   return new THREE.Box3(vector([-2.72,apron,-2.86]),vector([2.72,1.58,1.2]));
 }
+
+// The live sensor uses the same vehicles and optics as the site viewer.
+// The camera environments supply their own finish, placement and timing.
+export {launcher,launchPack,radarVehicle,searchVehicle,commandPost,beamDirector};

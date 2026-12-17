@@ -76,15 +76,17 @@ was.
    They are never tasked. When one rises over an open requirement the clock
    holds and tells you how long the access lasts and when it peaks. **Next
    event** runs the clock to the next moment that needs you. The clock runs
-   at 1, 10, 50, 100 or 1000 times real time, forward or back.
+   at 1, 10, 50, 100 or 1000 times real time, forward or back. The watch
+   starts paused at **1×**, including after a reload or a saved game.
+   Click **Play** or press **P**. Deadline markers sit below the controls.
 - **Step 3, Sensors.** Operate the sensors and take exposures. The console shows what the collector's sensor is
    pointed at now, in one continuous world: sea, coast and country, with
    every requirement's target standing in it where it really is. A satellite
    looks along its ground track and slews onto a target in the minute before
    the access opens; an aircraft looks ahead until its target is in reach.
-   Zoom from a wide field to the sensor's limit, drag to steer the sensor
-   (**R** returns it to the target), wait for the top of the pass, and take
-   the exposure. An aircraft that carries more than one sensor shows them
+   Use the camera panel to zoom and steer. Click an arrow for one step or
+   hold it for repeated movement. **R** returns to the target. Wait for the
+   top of the pass and take the exposure. An aircraft that carries more than one sensor shows them
    beside its name: click one, or press **M** to step through them (a
    Reaper's camera, infrared and radar). A collector with one sensor has no
    such control. The picture is rendered from what is really there, as that
@@ -107,6 +109,9 @@ Rewind at any time to review what happened. Decisions are made only at the
 latest time; the past is read-only.
 
 **Esc** opens the game menu from the map or sensor console and pauses the watch.
+**Restart game** asks for confirmation before clearing the current watch
+and returning to 00:00 UTC on the same exercise. Named saves stay available.
+**Load game → The watch you left** recovers the last watch with progress.
 **Save game** names a snapshot. **Load game** restores the clock, orders,
 exposures, findings, fixes and reports, then leaves the watch paused. Use
 **Resume game** or press Esc again to return to your previous view and play
@@ -117,7 +122,8 @@ progress is also kept automatically, as before, and is listed as the autosave.
 See [Where your work is kept](#where-your-work-is-kept).
 
 **Airfield traffic.** Open a Reaper feed at the start of the watch and press
-**P** to run the clock. The view follows nearby traffic until you steer it.
+**P** to run the clock. The view follows nearby traffic and zooms gently
+as an aircraft takes off or approaches. Any manual adjustment takes over.
 Press **R** to let it follow again. A ground feed opens at **1×** so you can
 watch the takeoff and hear the full radio exchange. The map keeps its previous
 speed unless you adjust the rate with **↑** or **↓** in the feed. At higher
@@ -215,11 +221,15 @@ reporting. The Hangar says so under each model.
   day, and a battery goes to a raised state three hours after an aircraft is
   first detected in its sector. A hit shoots the aircraft down or sends it
   home for repair.
-- **The Red commander.** A rule-based model of a theatre commander looks at
-  the picture every twenty to forty minutes and acts on what he could observe
-  by then: the public orbits, the aircraft his radars detected (a detection
-  takes two to four hours to reach him), the channels your reports moved on,
-  and reconnaissance of your airfields. At each look he can put one measure in
+- **The Red commander.** A computer opponent reviews the picture every
+  twenty to forty minutes. Red scouts can see a change in how many aircraft
+  are parked at a Blue airfield. Local radars and occasional satellite looks
+  can pick up aircraft in flight. Reports take time to arrive and lose value
+  as they age. The commander uses these reports, public orbits and evidence
+  of channel use to anticipate where you might fly. Your orders, intended
+  targets and photographs stay private. Ships can change course in response
+  to that estimate even when the player is looking elsewhere.
+  At each review the commander can put one measure in
   motion, and he can have three in force or in preparation at once. A measure
   takes time to come into force (minutes for a jammer or a closure, hours for
   a destroyer or a battery) and lasts some hours. He shapes for the first five
@@ -233,7 +243,11 @@ reporting. The Hangar says so under each model.
   favours one line of effort and neglects another, so two exercises seldom
   see the same orders. He interrupts at most one satellite in six hours, cuts
   one reporting channel at a time, and leaves your last electronic channel up
-  when the other is already down.
+  when the other is already down. After the watch, expand the review
+  history under **Where Red expected Blue aircraft** in the outbrief to see
+  which reports reached Red, where the commander expected activity and
+  when patrols changed course. Watches saved before this update retain
+  their original opponent behaviour for replay.
 - **The White Cell.** Seeded friction and support: a ground abort, a closed
   airfield, an exploitation backlog, a stand-off restriction, a collision
   avoidance manoeuvre, a pre-empted satellite, a severed cable, a geomagnetic
@@ -251,8 +265,12 @@ reporting. The Hangar says so under each model.
   above the time bar are the LTIOVs of the requirements issued so far and the
   forecasts. An LTIOV extension adds four hours and can be asked for in the
   last three hours before the deadline.
-- **Weather.** One of five seeded patterns, from fair skies to a typhoon,
-  moving with the wind through the day.
+- **Weather.** A seed selects fair skies, showers, a front, monsoon or a
+  typhoon. A mountain can be visible from below the deck while its summit
+  disappears into cloud. Overcast softens shadows. Wind carries rain across
+  the lens and raises whitecaps at sea. Storms can light up the cloud deck
+  in an optical feed. The system’s reduced motion setting disables lightning
+  flashes.
 - **The questions.** Some requirements are wrong: what is at the target is
   benign, or is a different threat from the one asked about. Report what the
   imagery shows.
@@ -262,9 +280,13 @@ reporting. The Hangar says so under each model.
 An aircraft's camera is on a turret and can look anywhere, not only at its target. In the sensor console of an
 airborne aircraft with a camera in use (optical or infrared):
 
-- **H** turns the camera ahead to the horizon; the globe's Surface view of such an aircraft opens the same way.
-  **Page Up** and **Page Down** lift and lower the line of sight, **Shift + arrows** look round, the wheel and
-  **+ / −** change the lens, and a drag turns the turret. **R** puts it back on the target.
+- **Pitch, zoom and yaw** share a panel on the right. Click or hold the arrows,
+  use **A** and **D** to swivel, or click a bearing on the compass strip. The
+  yaw readout shows the current heading in degrees. In a plan view, the
+  arrows pan across the picture.
+- **H** turns the camera ahead to the horizon. The globe's Surface view of such an aircraft opens the same way.
+  **Page Up** and **Page Down** lift and lower the line of sight. **Shift + arrows** or a drag looks around.
+  The wheel and **+ / −** change the lens. **R** puts it back on the target.
 - **The pitch slider** beside the zoom slider reads and sets the line of sight: the top of its track is level (0°),
   the bottom straight down (90°). It follows every other way the look moves. The keys go 14° above level; the mark
   then stays at the top and the readout says how far above.
@@ -279,6 +301,25 @@ Way, the five planets the eye can see and the Moon in its true place and phase. 
 low down it shows the airfield and the country round it, the cloud's underside, and rain past the lens where it
 rains. It is a picture, not evidence: the evidence rule, the scoring and the pictures of targets are unchanged by it.
 Sources for the star data are in `watchfloor/web/assets/ATTRIBUTION.md`.
+
+### Places to look for
+
+- From the northern strait, follow the Batanes south past the lighthouse on
+  Mavulis, Itbayat’s limestone cliffs and the airstrip under Mount Iraya.
+  The west coast of Luzon has river crossings, wooded hills and villages.
+- In Metro Manila, follow the port inland to the river bridges, then look
+  for the circular park and monument in Quezon City. The hills and reservoir
+  of La Mesa lie farther north.
+- Compare the coral banks around Loaita and North Danger with the long
+  reclaimed strip on Subi. At night, look for the difference between
+  runway approach lights, the quays and residential streets.
+
+These are original, procedural scenes. The regional coastline, photographs
+and charted locations guide the layouts. Individual buildings, streets,
+vegetation and intervening terrain are artistic approximations. Nearby
+vehicles and pedestrians are drawn when a crew is watching. Their positions
+come from the watch clock, so returning to a view or rewinding it preserves
+continuity. Parked vehicles and static displays stay put.
 
 ## Quick start
 
@@ -382,24 +423,23 @@ ground truth or Red's decisions.
   watch. The interface withholds it until the outbrief; that is a rule of the
   game, not access control. Do not use the game where a trainee must be
   prevented from reading the answers.
-- **Illustrative imagery.** Target scenes are simple 3D models rendered at
-  the sensor's resolution and geometry. They are built to be told apart by
-  the features an interpreter uses: length, outline, layout, wake, shadow.
-  They are not a calibrated simulation of any sensor.
+- **Illustrative imagery.** The game renders original 3D models at the
+  sensor's resolution and viewing angle. Length, outline, layout, wake and
+  shadow help an interpreter distinguish them. The sensor responses and
+  terrain are approximations for play.
 - **Simple flight.** Aircraft fly great-circle routes at a cruise speed, with
   turnaround and repair times. Fuel and endurance are modelled for the RQ-170
   alone, where a short endurance is the point of the aircraft; every other
-  aircraft holds as long as it is left. Air traffic and basing rights are not
-  modelled.
-- **Some of Red moves, not all.** The Bashi Channel combatants and the group
-  east of Scarborough Shoal are under way: the analyst is given a last
-  report, searches for them among merchant and fishing traffic, marks fixes,
-  and reports their course and speed. The aircraft at Fiery Cross fly
-  sorties. The warships at Yulin and the towed pens in the Bashi Channel's
-  northern entrance still stand at their sites, a subject keeps its named
-  sector however far it steams, and neutral shipping is seeded traffic on
-  four lanes and two fishing grounds, not a model of real sailings. See "Red
-  moves" in the [design note](docs/CORAL_SENTRY.md).
+  aircraft holds as long as it is left. The three Blue airfields share
+  runway time between local air traffic and collectors. Flight clearances
+  and basing rights beyond those airfields are simplified.
+- **Mobile and fixed subjects.** Red patrols, scouts and deployments
+  follow the watch clock, including when no camera is on them. At a fixed
+  installation, moving crews and vehicles can change the picture while
+  the site stays in place. Some requirements depend on seeing what
+  remains moored or parked. A subject keeps its named sector as it moves.
+  The analyst searches among fishing and merchant traffic, marks fixes
+  and reports course and speed. Civilian sailings are fictional.
 - **Red and White are rules.** The Red commander and the White Cell follow
   the turn trainer's doctrine model and event pool with seeded choices. No
   language model plays either role in this edition, and there is no Blue

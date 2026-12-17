@@ -6,6 +6,10 @@
 // finishGround(), because a shoreline cannot be drawn until every outline is known: where one piece of
 // ground is buried in another it has no shore, and the sea needs the whole coast for its chart.
 import * as THREE from 'three';
+import {CURVE} from './earth-curve.js';
+import {LATTICE_GLSL, STREET_GLSL} from './city-pattern.js';
+import {inside, beachDistance} from './land-outlines.js';
+import {shadePars, shadeUniforms} from './aircraft-shade.js';
 import {C, look, paintMaterial} from './target-core.js';
 import {works} from './target-works.js';
 import {random, sea, wake, note, taken, gathered, finishWater, seaTiles, worldPars} from './target-water.js';
@@ -42,22 +46,25 @@ function kindOf(kind, color, sar) {
 // across laid inland does not need.
 // `mainland` says this ground does not end where its outline is cut off square: it is a piece of a coast that
 // runs on. The continuous world carries the country on from those edges and the shore on from where it leaves them.
-function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kind, edge, relief = 0, mainland = false, ofPlace = false, spacing = 0} = {}) {
+// A custom surface can supply the same geometry and height query when an
+// outline has several levels, as on the Guam limestone terraces. An optional
+// finish(material) decorates either the default ground or that custom surface.
+function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kind, edge, relief = 0, mainland = false, ofPlace = false, spacing = 0, surface = null, chartPoints = null, surf = null, finish = null} = {}) {
   kind = kindOf(kind, color, sar);
   edge = ['beach', 'riprap', 'wall', 'none'].includes(edge) ? edge : MADE.has(kind) ? 'wall' : 'beach';
   const mesh = new THREE.Mesh(new THREE.BufferGeometry());
   mesh.receiveShadow = true; mesh.castShadow = h > 1.5 || relief > 0; mesh.name = 'land';
   g.add(mesh);
   // how far this shore lets the sea break on it, for the chart
-  const surf = edge === 'beach' ? kind === 'rock' ? .55 : 1 : edge === 'riprap' ? .55 : 0;
-  note(g, {type: 'land', points, h, y, top: y + h, color, sar, ir, kind, edge, relief, surf, mesh, mainland, ofPlace, spacing});
+  surf ??= edge === 'beach' ? kind === 'rock' ? .55 : 1 : edge === 'riprap' ? .55 : 0;
+  note(g, {type: 'land', points, h, y, top: y + h, color, sar, ir, kind, edge, relief, surf, mesh, mainland, ofPlace, spacing, surface, chartPoints, finish});
   return mesh;
 }
 const rect = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
 // Scatter tree clumps and small buildings over a rectangle of ground. Each stands on whatever ground lies
 // under it (`y` is used only where the scene has laid none); none is put on water, on a beach or on paving.
-function dress(g, rnd, x0, z0, x1, z1, {trees = 60, huts = 8, y = 3, keep = () => true} = {}) {
-  note(g, {type: 'dress', seed: `dress/${rnd()}`, x0, z0, x1, z1, trees, huts, y, keep});
+function dress(g, rnd, x0, z0, x1, z1, {trees = 60, huts = 8, y = 3, keep = () => true, crowns} = {}) {
+  note(g, {type: 'dress', seed: `dress/${rnd()}`, x0, z0, x1, z1, trees, huts, y, keep, crowns});
 }
 const raised = (g, y) => { const top = new THREE.Group(); top.position.y = y; g.add(top); return top; };
 // Shoal water. The colour that used to be painted on the sea is read as a depth: the paler and greener, the
@@ -136,14 +143,6 @@ function grid(n, perRow, x0, z0, dx, dz, place) { for (let i = 0; i < n; i++) pl
 
 // ---------------------------------------------------------------------------------------------------
 // Outlines.
-const inside = (points, x, z) => {
-  let odd = false;
-  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-    const [ax, az] = points[i], [bx, bz] = points[j];
-    if ((az > z) !== (bz > z) && x < ax + (bx - ax) * (z - az) / (bz - az)) odd = !odd;
-  }
-  return odd;
-};
 function measure(points) {
   let area = 0, perimeter = 0, cx = 0, cz = 0, longest = 0, along = [1, 0];
   for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
@@ -154,14 +153,6 @@ function measure(points) {
   const b = points.reduce((q, [x, z]) => [Math.min(q[0], x), Math.min(q[1], z), Math.max(q[2], x), Math.max(q[3], z)], [Infinity, Infinity, -Infinity, -Infinity]);
   return {area: Math.abs(area), turn: Math.sign(area) || 1, perimeter, centre: area ? [cx / area, cz / area] : [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], along, bounds: b};
 }
-const nearestEdge = (points, x, z) => {
-  let best = Infinity;
-  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-    const [ax, az] = points[j], [bx, bz] = points[i], ux = bx - ax, uz = bz - az, f = unit(((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1));
-    best = Math.min(best, Math.hypot(x - ax - f * ux, z - az - f * uz));
-  }
-  return best;
-};
 // The shape of a shore in section, 0 at the waterline to 1 at the top: a beach is steep at the swash and
 // flattens to its berm; stone is laid at one slope.
 const profile = (f, stone) => stone ? unit(f) : 1 - (1 - unit(f)) ** 1.7;
@@ -183,13 +174,22 @@ function build(land, lands) {
   // the level of the ground just outside an outline point: 0 is the sea
   const baseAt = (x, z) => { let b = 0; for (const o of others) { const q = o.shape.bounds; if (x >= q[0] && x <= q[2] && z >= q[1] && z <= q[3] && o.top > b && inside(o.points, x, z)) b = o.top; } return b; };
   const position = [], coast = [], index = [];
-  const push = (x, yy, z, s, stone) => { position.push(x, yy, z); coast.push(s, stone); return position.length / 3 - 1; };
-  // triangles are wound so that a face seen from above, or from outside a wall, is its front
+  // Decide the winding at the precision used by the GPU. On long, nearly
+  // straight shores, rounding the vertices after triangulation can turn a
+  // sliver over and cancel its neighbour's normal at their common vertex.
+  const push = (x, yy, z, s, stone) => {
+    position.push(Math.fround(x), Math.fround(yy), Math.fround(z));
+    coast.push(s, stone);
+    return position.length / 3 - 1;
+  };
   const tri = (a, b, c) => {
-    const ax = position[a * 3], ay = position[a * 3 + 1], az = position[a * 3 + 2], ux = position[b * 3] - ax, uy = position[b * 3 + 1] - ay, uz = position[b * 3 + 2] - az, vx = position[c * 3] - ax, vy = position[c * 3 + 1] - ay, vz = position[c * 3 + 2] - az;
+    const ax = position[a * 3], ay = position[a * 3 + 1], az = position[a * 3 + 2];
+    const ux = position[b * 3] - ax, uy = position[b * 3 + 1] - ay, uz = position[b * 3 + 2] - az;
+    const vx = position[c * 3] - ax, vy = position[c * 3 + 1] - ay, vz = position[c * 3 + 2] - az;
     const ny = uz * vx - ux * vz;
-    if (ny < -1e-9) index.push(a, c, b); else index.push(a, b, c);
-    return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    // Adjacent contours coincide at a buried shoreline.
+    if (ny === 0 && uy * vz === uz * vy && ux * vy === uy * vx) return;
+    if (ny < 0) index.push(a, c, b); else index.push(a, b, c);
   };
   const quad = (a, b, c, d) => { tri(a, b, c); tri(a, c, d); };
   const stone = edge === 'riprap' || kind === 'rock' ? 1 : 0, jitter = random(`stone/${points[0]}`);
@@ -255,7 +255,12 @@ function build(land, lands) {
       const nx = -(az + bz), nz = ax + bx, len = Math.hypot(nx, nz) || 1, cosHalf = Math.max(.4, Math.sqrt(unit((1 + ax * bx + az * bz) / 2)));
       return [nx / len / cosHalf, nz / len / cosHalf];
     });
-    const base = rim.map(([x, z], i) => baseAt(x - inward[i][0] * .6, z - inward[i][1] * .6));
+    const base = rim.map(([x, z], i) => {
+      const u = x - inward[i][0] * .6, v = z - inward[i][1] * .6;
+      // At a handoff to the regional land there is no sandy bank. Keep
+      // the local ground level where the wider outline still covers it.
+      return land.chartPoints && inside(land.chartPoints, u, v) ? top : baseAt(u, v);
+    });
     const widths = base.map(b => b >= top - .02 ? 0 : Math.max(.8, Math.min(limit, (top - b) * runOf(land, top - b))));
     let below = null;
     for (const f of [-.4, 0, .2, .45, .72, 1]) {
@@ -274,13 +279,16 @@ function build(land, lands) {
     for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(capPoints, [])) tri(below[a], below[b], below[c]);
     // the height of the surface anywhere on this ground, for what is planted on it
     const steps = base.some((b, i) => b > .01 && widths[i] > 0), widest = Math.max(...widths);
+    const nearest = widest > 0 && beachDistance(points, widest);
     land.heightAt = (x, z) => {
       // well inland of every shore the ground is its flat top: the chart says how far the water is without a search
       if (!steps && land.chart && -land.chart.at(x, z).shore > widest + 2 * land.chart.cell) return top;
+      const distance = widest > 0 ? nearest(x, z) : 0;
+      if (distance >= widest) return top;
       let best = Infinity, at = 0;
       for (let i = 0; i < n; i++) { const d = (rim[i][0] - x) ** 2 + (rim[i][1] - z) ** 2; if (d < best) { best = d; at = i; } }
       const wide = widths[at];
-      return wide ? base[at] + (top - base[at]) * profile(nearestEdge(points, x, z) / wide, stone) : top;
+      return wide ? base[at] + (top - base[at]) * profile(distance / wide, stone) : top;
     };
     land.shoreWidth = Math.max(...widths);
   }
@@ -289,6 +297,12 @@ function build(land, lands) {
   geometry.setAttribute('coast', new THREE.Float32BufferAttribute(coast, 2));
   geometry.setIndex(index);
   geometry.computeVertexNormals();
+  // The collapsed rings still have slots in the buffer. Give any unused
+  // or cancelling vertex a well-defined up direction for both shader passes.
+  const normal = geometry.attributes.normal;
+  for (let i = 0; i < normal.count; i++) {
+    if (!(normal.getX(i) || normal.getY(i) || normal.getZ(i))) normal.setY(i, 1);
+  }
   return geometry;
 }
 // Points along a closed outline no further apart than `spacing`, keeping every corner.
@@ -375,8 +389,9 @@ const groundFragment = /* glsl */`
     // Concrete: slabs cast one at a time, each a shade off its neighbours, with sealed joints, stains and patching.
     vec2 slab = along / 7.5;
     vec4 pour = texture2D(wfGrainMap, (floor(slab) + .5) / 256.);
-    float gap = min(min(fract(slab.x), 1. - fract(slab.x)), min(fract(slab.y), 1. - fract(slab.y))) * 7.5;
-    float joint = (1. - smoothstep(.05, .1 + wfPixel, gap)) * clamp(.3 / wfPixel, .22, 1.) * (1. - smoothstep(2.4, 4.5, wfPixel));
+    vec2 corner = (.5 - abs(fract(slab) - .5)) * 7.5;
+    float gap = min(corner.x, corner.y);
+    float joint = (1. - smoothstep(.008, .026 + .65 * wfPixel, gap)) * min(.085 / max(wfPixel, .001), 1.);
     float stain = smoothstep(.58, .82, .55 * n3.a + .45 * n2.b), run = wfGrain(along / vec2(3., 26.)).r;
     // A whole run of slabs ages together. Repairs and patchy runoff are
     // visible at medium scale even when individual joints are subpixel.
@@ -385,11 +400,20 @@ const groundFragment = /* glsl */`
     float panel = mix(.5, pour.r, 1. - smoothstep(2., 7.5, wfPixel));
     float streaks = wfGrain(along / vec2(37., 1.4) + 12.).b;
     col = wfBase * (.85 + .16 * panel + .1 * n1.r + .15 * n4.r + .24 * age);
-    col *= (1. - .22 * stain - .09 * smoothstep(.6, .9, run)) * (1. - .36 * joint) * (.94 + .12 * streaks);
+    col *= (1. - .29 * stain - .12 * smoothstep(.6, .9, run)) * (1. - .67 * joint) * (.94 + .12 * streaks);
     col *= mix(vec3(.97, 1., 1.05), vec3(1.08, 1., .88), age);
     col *= 1. - .22 * step(.961, pour.g) * (1. - smoothstep(1.5, 6., wfPixel));
-    // Aggregate in the foreground of a low angle view, filtered out at height.
-    col *= .78 + .44 * texture2D(wfGrainMap, along / 12.8).r;
+    // On older slabs the margins are chipped, with the occasional diagonal
+    // crack from a corner. Fine aggregates and brushed scoring at wheel height.
+    vec4 grit = texture2D(wfGrainMap, along / 8.1);
+    vec4 abrasion = texture2D(wfGrainMap, along / vec2(4., 47.));
+    float close = 1. - smoothstep(.15, .94, wfPixel);
+    float lip = 1. - smoothstep(.016, .08 + .21 * grit.b, gap);
+    float split = abs(corner.x * (.54 + pour.a) + corner.y - .45 - .84 * pour.b
+      + .085 * (grit.g - .5) + .39 * (n1.r - .5));
+    float crack = (1. - smoothstep(.004, .02 + wfPixel * .35, split)) * step(.72, pour.a);
+    col *= 1. - (.42 * crack + lip * (.08 + .24 * grit.g)) * close;
+    col *= .57 + .37 * grit.r + .24 * grit.b + .25 * abrasion.a;
     radar *= .9 + .2 * n1.g + .5 * joint; heat *= .96 + .06 * pour.r - .05 * stain; lumpy = .03;
   } else {
     // Tarmac: aggregate polished pale along the wheel paths, darker patching, sealed cracks.
@@ -431,8 +455,15 @@ const groundFragment = /* glsl */`
     col = mix(col, vec3(.045, .055, .04), (1. - smoothstep(.35, 1.3, height + .5 * (n1.g - .5))) * step(height, 1.6));
     lumpy = 0.;
   }
+  /*wf-site-finish*/
   if (wfSensor < .5) diffuseColor.rgb = col;
-  else if (wfSensor < 1.5) diffuseColor.rgb = vec3(pow(clamp(radar, 0., 1.), 1.6));
+  else if (wfSensor < 1.5) {
+    // Keep the same surface texture in the monochrome image. Vegetation
+    // varies across crown and field boundaries. Slabs are smoother.
+    float variation = mix(.42, .16, step(4.5, wfKind));
+    float textureGain = .48 * n2.g + .33 * n3.b + .19 * n1.r;
+    diffuseColor.rgb = vec3(pow(clamp(radar, 0., 1.), 1.6) * max(.35, 1. + variation * (textureGain - .5) * 3.2));
+  }
   else diffuseColor.rgb = vec3(.08 + .8 * clamp(heat, 0., 1.));
 `;
 // Rough ground catches the light unevenly: tilt the normal by a field of lumps (the wave tile is a field of
@@ -458,6 +489,8 @@ uniform vec2 wfHillShift[4];
 uniform sampler2D wfRegion;
 uniform vec4 wfRegBox;
 uniform vec3 wfCores[12];
+${LATTICE_GLSL}
+${STREET_GLSL}
 uniform vec2 wfLuzon;
 uniform float wfLights;
 vec2 wfRelief;
@@ -539,26 +572,20 @@ const countryBody = /* glsl */`
       float core = 0.;
       for (int i = 0; i < 12; i++) if (wfCores[i].z > 0.) core = max(core, 1. - smoothstep(.35, 1., length(wp - wfCores[i].xy) / wfCores[i].z));
       vec2 dq = floor(wp / 2600. + .5), dm = (fract(wp / 2600. + .5) - .5) * 2600.;
-      float ang = fract(sin(dot(dq, vec2(41.3, 289.1))) * 43758.5453) * 1.5708, ca = cos(ang), sa = sin(ang), size = mix(140., 80., core);
+      float coreD = 0.;
+      for (int i = 0; i < 12; i++) if (wfCores[i].z > 0.) coreD = max(coreD, 1. - smoothstep(.35, 1., length(dq * 2600. - wfCores[i].xy) / wfCores[i].z));
+      float ang = (hLatNoise(dq * .25 + vec2(30.,-17.)) - .5) * 1.12 + (hLat(dq) - .5) * .35;
+      float ca = cos(ang), sa = sin(ang), size = coreD > .2 ? 80. : 140.;
       vec2 g = vec2(ca * wp.x - sa * wp.y, sa * wp.x + ca * wp.y), gf = fract(g / size);
       float street = min(min(gf.x, 1. - gf.x), min(gf.y, 1. - gf.y)) * size, artery = min(min(abs(dm.x), abs(dm.y)), 1300. - max(abs(dm.x), abs(dm.y)));
       float hsh = fract(sin(dot(floor(g / size) + 7. * dq, vec2(127.1, 311.7))) * 43758.5453), h2 = fract(hsh * 37.7), tall = step(.42, h2) * core;
-      vec3 roof = h2 > .88 ? vec3(.55, .6, .68) : h2 < .09 ? vec3(.16, .24, .12) : mix(vec3(.4, .38, .36), vec3(.68, .65, .61), hsh);
-      roof = mix(roof, mix(vec3(.5, .56, .63), vec3(.74, .74, .72), hsh), tall * .8) * (.85 + .3 * n1.b);
       float built = smoothstep(4., 8. + wfPixel, street) * smoothstep(9., 15. + wfPixel, artery);
-      vec3 fabric = mix(vec3(.3, .3, .31), roof, built);
-      // Break up each large block into small corrugated roofs, shaded gaps
-      // and back gardens. Preserve the broad block at long range.
-      vec2 lot = g / vec2(17., 12.) + floor(g.y / 24.) * vec2(.42, 0.);
-      vec4 tin = texture2D(wfGrainMap, (floor(lot) + .5) / 256.);
-      vec2 setback = (.5 - abs(fract(lot) - .5)) * vec2(17., 12.);
-      float house = smoothstep(.6, 1.6 + wfPixel, min(setback.x, setback.y));
-      vec3 iron = mix(roof * (.48 + .72 * tin.b), vec3(.32, .15, .10), step(.91, tin.r));
-      iron = mix(iron, vec3(.115, .196, .26), step(.93, tin.a));
-      vec3 lotColor = mix(vec3(.055, .062, .055), iron, house);
-      lotColor = mix(lotColor, col, step(.82, tin.g));
-      fabric = mix(fabric, lotColor, built * (1. - tall) * (1. - smoothstep(2., 11., wfPixel)));
-      fabric = mix(vec3(.43, .42, .41) * (1. - .1 * core), fabric, 1. - smoothstep(22., 85., wfPixel));
+      vec3 fabric = smallLots(g,street,artery,hsh,n3.a,wfPixel,col);
+      vec3 roof = mix(vec3(.168,.152,.134),vec3(.347,.327,.304),hsh);
+      fabric = mix(fabric,roof,tall*built*.72);
+      fabric *= (.85+.31*n1.b)*(.69+.47*n2.b+.17*n4.r);
+      vec3 distant = mix(vec3(.111,.097,.092),vec3(.205,.193,.181),n3.g);
+      fabric = mix(fabric,distant,smoothstep(24.,72.,wfPixel));
       col = mix(col, fabric, urb);
       radar = mix(radar, mix(.8, mix(.25, .5 + .5 * hsh + .4 * tall, built * step(.09, h2)), 1. - smoothstep(22., 85., wfPixel)), urb);
       heat += urb * (.07 + .09 * (hsh - .4) * built); lumpy *= 1. - urb; wfRelief *= 1. - urb;
@@ -618,19 +645,46 @@ export function worldLand(field) {
   m.customProgramCacheKey = () => 'wf-country';
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), m);
   mesh.receiveShadow = true; mesh.name = 'world land'; mesh.frustumCulled = false;
-  return {mesh, uniforms};
+  // During the range pass the terrain writes its own depth and a single
+  // coverage channel. Using the identical projection and shoreline cuts
+  // hides buried foundations without also covering the water or a pier.
+  // Reuse the mutable uniforms so a camera move updates both passes.
+  const mask = new THREE.ShaderMaterial({
+    uniforms: {...uniforms, wfCurve:{value:CURVE}}, toneMapped:false,
+    vertexShader: /* glsl */ `
+      #include <common>
+      varying vec3 wfWorld;
+      void main() {
+        #include <begin_vertex>
+        wfWorld = (modelMatrix * vec4(transformed,1.)).xyz;
+        #include <project_vertex>
+      }`,
+    fragmentShader: /* glsl */ `
+      ${groundPars}
+      ${worldPars}
+      uniform vec4 wfHole[4];
+      void main() {
+        vec2 wp = wfWorld.xz;
+        float wfPixel = max(length(dFdx(wp)), length(dFdy(wp)));
+        ${countryHead}
+        gl_FragColor = vec4(0.,0.,0.,1.);
+      }`,
+  });
+  mask.allowOverride = false;
+  return {mesh, uniforms, mask};
 }
 
 function groundMaterial(land) {
   const m = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: .95, metalness: 0});
   const {grain, waves} = seaTiles();
-  const uniforms = {wfSensor: look.sensor, wfKind: {value: KINDS.indexOf(land.kind)}, wfBase: {value: new THREE.Color(land.color)}, wfTone: {value: new THREE.Vector3(land.sar, land.ir, 0)},
+  const uniforms = {...shadeUniforms, wfSensor: look.sensor, wfKind: {value: KINDS.indexOf(land.kind)}, wfBase: {value: new THREE.Color(land.color)}, wfTone: {value: new THREE.Vector3(land.sar, land.ir, 0)},
     wfAlong: {value: new THREE.Vector2(...land.shape.along)}, wfGrainMap: {value: grain}, wfWaves: {value: waves}};
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = 'attribute vec2 coast;\nvarying vec3 wfWorld, wfUp;\nvarying vec2 wfCoast;\n' + shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\nwfWorld = (modelMatrix * vec4(transformed, 1.)).xyz; wfUp = normalize(mat3(modelMatrix) * objectNormal); wfCoast = coast;');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + groundPars).replace('#include <color_fragment>', groundFragment)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + groundPars + shadePars)
+      .replace('#include <color_fragment>', groundFragment + '\nif (wfKind > 4.5 && wfSensor < .5 && wfOnRamp > 0) diffuseColor.rgb *= wfRampShade(wfWorld.xz);')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + groundBump);
   };
   m.customProgramCacheKey = () => 'wf-ground';
@@ -713,6 +767,12 @@ function plant(recs, lands) {
       works.building(d.g, x, z, l, w, tall, [0xb9b5a8, 0xa9a59a, 0x9aa0a3, 0xb7a58f][i % 4], turn).position.y += high;
     }
     if (!items.length) continue;
+    // A scene with its own instanced canopy can reuse the placement,
+    // including the grade, beach and pavement checks above.
+    if (d.crowns) {
+      d.crowns(d.g, items.filter(t => d.keep(t.x, t.z)));
+      continue;
+    }
     const total = items.reduce((s, it) => s + it.shape.count, 0), position = new Float32Array(total * 3), normal = new Float32Array(total * 3), color = new Float32Array(total * 3), tones = new Float32Array(total * 2);
     let o = 0;
     for (const it of items) {
@@ -744,19 +804,30 @@ function plant(recs, lands) {
 // drawn, the sea is given it, and the land and what grows on it are built.
 function finishGround(group, extent) {
   const records = taken(group), lands = records.filter(r => r.type === 'land');
-  const water = finishWater(group, extent, records);
-  for (const l of lands) { l.shape = measure(l.points); l.chart = water.chart; }
+  for (const l of lands) l.shape = measure(l.points);
+  // A patch of mainland may continue past the physical mesh. Use that
+  // outline for the water chart so the join does not become a reef. Keep
+  // the high-resolution window centred on the actual local geometry.
+  const chart = records.map(r => r.chartPoints ? {...r, points: r.chartPoints, chartBounds: r.shape.bounds} : r);
+  const water = finishWater(group, extent, chart);
+  for (const l of lands) { l.bounds ??= l.shape.bounds; l.chart = water.chart; }
   for (const l of lands) {
-    l.mesh.geometry = build(l, lands);
+    if (l.surface) {
+      l.mesh.geometry = l.surface.geometry;
+      l.heightAt = l.surface.heightAt;
+    } else l.mesh.geometry = build(l, lands);
     l.mesh.material = groundMaterial(l);
+    l.surface?.finish?.(l.mesh.material);
+    l.finish?.(l.mesh.material);
     l.mesh.geometry.addEventListener('dispose', () => l.mesh.material.dispose());
   }
   plant(records.filter(r => r.type === 'dress'), lands);
   const before = group.userData.animate;
-  group.userData.animate = t => { before?.(t); water.animate(t); };
+  group.userData.animate = (t, observed) => { before?.(t, observed); water.animate(t); };
   // `place` says which place the scene stands in, where, and whether it left the place's ground to another scene
   const stood = records.find(r => r.type === 'place'), where = stood ? {name: stood.place.name, site: stood.site, x: stood.place.sites[stood.site].x, z: stood.place.sites[stood.site].z, shared: stood.shared} : null;
   group.userData.ground = {chart: water.chart, wind: water.wind, swell: water.swell, sea: water.sea, lands, place: where, heightAt: (x, z) => lands.reduce((h, l) => inside(l.points, x, z) ? Math.max(h, l.heightAt(x, z)) : h, 0)};
+  group.userData.onGroundReady?.();
 }
 
 export {random, sea, land, rect, dress, raised, shelf, blob, shallows, reef, lagoon, channel, place, stand, curved, rounded, grid, wake, finishGround};

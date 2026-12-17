@@ -22,6 +22,7 @@ import {LIMITS, REACH, horizonDip, groundRange, drop} from './sensor-horizon.js'
 import {trafficAt} from './blue-traffic.js';
 import {flightAt, blueNear, FLIGHT} from './blue-flight.js';
 import {basePlaces, airframeOf} from './blue-bases.js';
+import {nearbyRed} from './red-patrols.js';
 import {withCountries} from './country-places.js';
 
 const RAD = Math.PI / 180, unit = v => Math.max(0, Math.min(1, v));
@@ -41,6 +42,7 @@ export function basesInView(world, view) {
 export function withBases(world, sim, t, sight) {
   if (!sight?.ok || !sight.view) return sight;
   sight.view = withCountries(world, sight.view, (site, at) => siteState(world, sim, site, at));
+  sight.view = {...sight.view, ...nearbyRed(sim,sight.view,t)};
   const near = basesInView(world, sight.view);
   if (!near.length) return sight;
   sight.view = {...sight.view, scenes: [...sight.view.scenes, ...near.map(pir => ({pir, ccd: false}))],
@@ -86,7 +88,7 @@ function fieldSight(world, sim, source, t, flight, targets, {gaze, size, mode: w
 }
 
 // From a stationary aircraft, follow a passing visitor until it clears the field.
-// This is a visual cue only. Dragging or zooming takes control immediately.
+// Any manual camera adjustment, including a single button press, takes control immediately.
 // Ease back onto the nose as the visitor moves away.
 function rampGaze(world, sim, source, flight, t) {
   if (!['hold', 'parked'].includes(flight.phase)) return null;
@@ -96,9 +98,18 @@ function rampGaze(world, sim, source, flight, t) {
   if (!nearest || nearest.d > 3500) return null;
   const {a, d} = nearest, offset = (bearing(eye, a) - flight.heading + 540) % 360 - 180;
   const f = unit((3500 - d) / 1300), weight = f * f * (3 - 2 * f);
-  const pitch = a.ground ? FIELD_VIEW.level : Math.atan2(a.agl, d) / RAD;
+  // Start wide enough to see the apron. Follow a departing flight
+  // through rotation with a gradual optical zoom, then pull back before
+  // swinging to the nose. All distances here are for the spectator view.
+  const wide = FIELD_VIEW.lens, fighter = /^F/.test(a.type);
+  const proximity = 2 * Math.atan2(fighter ? 17 : 34, d) / RAD;
+  const close = unit((d - 130) / 230), lock = close * close * (3 - 2 * close);
+  const long = Math.max(4, Math.min(wide, 2 * Math.atan2(fighter ? 47 : 86, d) / RAD));
+  const easing = unit((2650 - d) / 580);
+  const zoom = lock * easing * easing * (3 - 2 * easing);
+  const pitch = Math.atan2(a.agl, d) / RAD + FIELD_VIEW.level * (1 - lock);
   return {yaw: flight.heading + offset * weight, pitch: FIELD_VIEW.level + (pitch - FIELD_VIEW.level) * weight,
-    fov: Math.max(FIELD_VIEW.lens, Math.min(56, 2 * Math.atan2(/^F/.test(a.type) ? 17 : 34, d) / RAD))};
+    fov: Math.min(56, Math.max(proximity, wide + zoom * (long - wide)))};
 }
 
 // The whole sight at one moment, for every collector: sensor-aim.js's sight, or the sight from the field while an

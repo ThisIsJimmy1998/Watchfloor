@@ -52,7 +52,7 @@
 .wf-camera button:disabled {opacity:.48; cursor:default}
 .wf-camera :is(button,input):focus-visible {outline:2px solid var(--accent); outline-offset:3px}
 .wf-camera svg {display:block; flex-shrink:0}
-.wf-camera :is(.cam-bar,.cam-subject,.cam-tools,.cam-count,.cam-time,.cam-zoom,.cam-clock) {
+.wf-camera :is(.cam-bar,.cam-subject,.cam-tools,.cam-count,.cam-time,.cam-clock) {
   position:absolute; display:flex; align-items:center;
 }
 .wf-camera .cam-bar {inset:var(--top) var(--pad) auto; gap:8px; padding-right:calc(3 * var(--size) + 215px)}
@@ -94,16 +94,49 @@
 .wf-camera .cam-time {right:var(--pad); top:var(--top)}
 .wf-camera .cam-time span {width:62px; border-left:1px solid var(--line); text-align:center; font-size:12px; color:var(--accent)}
 .wf-camera [data-action=toggle] svg {stroke-width:2.5px}
-.wf-camera .cam-zoom {
-  right:var(--pad); top:49%; transform:translateY(-50%); padding:2px;
-  flex-direction:column; border-radius:26px; font-size:13px;
+.wf-camera .cam-gimbal {
+  --size:clamp(36px,3cqw,44px); position:absolute; right:var(--pad); top:49%; transform:translateY(-50%);
+  display:grid; grid-template-columns:repeat(2,1fr); padding:11px 7px 8px;
+  width:clamp(146px,11.5cqw,182px); border-radius:14px;
+  color:var(--ink); background:linear-gradient(160deg,#10232fdd,#04111dca);
 }
-.wf-camera .cam-zoom button {border-radius:50%}
-.wf-camera .cam-pitch {right:calc(var(--pad) + var(--size) + 20px)}
-.wf-camera .cam-pitch[hidden] {display:none}
-.wf-camera .cam-zoom span {padding-top:6px; color:var(--accent)}
+.wf-camera .cam-gimbal button {border-radius:8px; touch-action:none; justify-content:center; padding:0}
+.wf-camera .cam-gimbal button:active {background:#97eee649;color:var(--accent)}
+.wf-camera .cam-gimbal small {font-size:9px;letter-spacing:.13em;color:#bed1d8;text-align:center}
+.wf-camera .cam-zoom {
+  display:flex;align-items:center;flex-direction:column;grid-column:2;grid-row:1;
+  font-size:12px
+}
+.wf-camera .cam-pitch {grid-column:1;border-right:1px solid #d5ecf42b}
+.wf-camera .cam-zoom span {padding-top:5px; color:var(--accent)}
+.wf-camera .cam-swivel {
+  display:grid; grid-column:1 / -1; grid-template-columns:var(--size) 1fr var(--size);
+  align-items:center; margin-top:5px; border-top:1px solid #d5ecf42d; padding-top:6px;
+}
+.wf-camera .cam-bearing output {display:block; margin-top:4px; text-align:center; font:500 13px/1 var(--mono);color:var(--accent)}
+.wf-camera .cam-compass {
+  position:relative;grid-column:1 / -1;height:22px;margin:0 9px;
+  background:repeating-linear-gradient(to right,#b8cedb87 0 1px,transparent 1px 6.25%) left center/100% 5px no-repeat;
+}
+.wf-camera .cam-compass::before {
+  content:'';position:absolute;left:var(--bearing);width:2px;top:4px;bottom:4px;
+  background:var(--accent);box-shadow:0 0 5px #8ff6f6b0;
+}
+.wf-camera .cam-compass input {width:calc(100% + 16px);height:100%;opacity:0;cursor:pointer;margin:0 -8px}
+.wf-camera .cam-compass:focus-within {outline:2px solid var(--accent)}
+.wf-camera .cam-cardinals {display:flex;justify-content:space-between;grid-column:1 / -1;margin:0 5px 2px;color:#bee0e2}
+.wf-camera .cam-cardinals i {font:500 10px/1 var(--mono)}
+.wf-camera .cam-swivel:not(.is-plan) :is([data-action=panUp],[data-action=panDown]),
+.wf-camera .cam-swivel.is-plan :is(.cam-bearing,.cam-compass,.cam-cardinals) {display:none}
+.wf-camera .cam-gimbal:has(.is-plan) {width:calc(3 * var(--size) + 18px)}
+.wf-camera .cam-gimbal:has(.is-plan) .cam-zoom {grid-column:1 / -1}
+.wf-camera .cam-swivel.is-plan {justify-items:center;grid-template-columns:repeat(3,1fr)}
+.wf-camera .is-plan [data-action=panUp] {grid-area:1 / 2}
+.wf-camera .is-plan [data-action=panDown] {grid-area:3 / 2}
+.wf-camera .is-plan [data-action=left] {grid-area:2 / 1}
+.wf-camera .is-plan [data-action=right] {grid-area:2 / 3}
 .wf-camera .cam-scale {
-  width:var(--size); height:clamp(72px,14cqh,170px); position:relative; margin:5px 0;
+  width:var(--size); height:clamp(66px,11cqh,145px); position:relative; margin:5px 0;
   background:repeating-linear-gradient(to top,#ebf6faa3 0 1px,transparent 1px 10%) center/11px 100% no-repeat;
 }
 .wf-camera .cam-scale::before {
@@ -144,7 +177,7 @@
   background:repeating-radial-gradient(ellipse 78% 74% at 50% 45%,transparent 0 calc(5% - 1px),#d3f6ff0a calc(5% - 1px) 5%),
     radial-gradient(ellipse at 50% 46%,#163c49,#081e2e 56%,#05101a);
 }
-.wf-camera.is-waiting :is(canvas,.cam-grid,.cam-tools,.cam-subject,.cam-zoom) {display:none}
+.wf-camera.is-waiting :is(canvas,.cam-grid,.cam-tools,.cam-subject,.cam-gimbal) {display:none}
 .wf-camera.is-waiting .cam-corners {bottom:calc(var(--top) + 70px)}
 .wf-camera .cam-empty {
   position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
@@ -173,7 +206,7 @@
   .wf-camera [data-action=source] b {padding-right:7px}
   .wf-camera .cam-corners {display:none}
   .wf-camera .cam-subject {bottom:calc(var(--top) + 110px); gap:14px}
-  .wf-camera .cam-zoom {top:44%}
+  .wf-camera .cam-gimbal {top:47%;width:134px}
   .wf-camera .cam-count {bottom:calc(var(--top) + 123px); top:auto}
   .wf-camera .cam-subject {max-width:calc(100% - 2 * var(--pad) - 115px)}
   .wf-camera .cam-tools {bottom:var(--top)}
@@ -189,7 +222,7 @@
   .wf-camera .cam-subject {max-width:calc(100% - 2 * var(--pad))}
   .wf-camera .cam-count {bottom:calc(var(--top) + 165px); left:var(--pad); gap:7px}
   .wf-camera .cam-count svg {width:16px}
-  .wf-camera .cam-zoom {top:43%}
+  .wf-camera .cam-gimbal {top:45%}
 }
 @container finder (max-height:620px) {
   .wf-camera .cam-scale {height:48px}
@@ -203,7 +236,7 @@
   .wf-camera .cam-count {display:none}
   .wf-camera .cam-subject {bottom:var(--top); max-width:calc(50% - 120px)}
   .wf-camera .cam-subject strong {font-size:15px}
-  .wf-camera .cam-zoom {top:54%}
+  .wf-camera .cam-gimbal {top:54%}
   .wf-camera .cam-empty {top:62%}
 }
 @media (max-height:570px) {
@@ -327,4 +360,16 @@
 }
 @container finder (max-height:530px) {
   .wf-camera .cam-radio {bottom:calc(var(--top) + 80px); font-size:11px}
+}
+
+@container finder (max-height:690px) or (max-width:620px) {
+  .wf-camera .cam-gimbal {--size:34px;padding:8px 4px 5px}
+  .wf-camera .cam-gimbal .cam-scale {height:48px}
+  .wf-camera .cam-compass {height:18px}
+  .wf-camera .cam-swivel {padding-top:3px;margin-top:3px}
+  .wf-camera .cam-radio {left:var(--pad);transform:none;max-width:calc(100% - 2 * var(--pad) - 152px);text-align:left}
+}
+@container finder (max-height:540px) {
+  .wf-camera .cam-gimbal {--size:30px;top:51%;width:122px}
+  .wf-camera .cam-gimbal :is(.cam-scale,.cam-cardinals,.cam-compass) {display:none}
 }

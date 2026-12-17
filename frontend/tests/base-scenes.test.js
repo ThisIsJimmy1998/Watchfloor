@@ -36,7 +36,9 @@ test('every shore scene builds, clear and camouflaged, as one merged site within
     let triangles = 0;
     scene.group.traverse(o => { if (!o.isMesh) return; const g = o.geometry; triangles += (g.index ? g.index.count : g.attributes.position.count) / 3;
       if (o.parent === site) assert.ok(g.attributes.position.array.every(Number.isFinite), label); });
-    assert.ok(triangles < 700000, `${label}: ${triangles} triangles`);
+    // The amphibious dock combines the full-size air group and ships.
+    const budget = key === 'AMPHIB' ? 745000 : 700000;
+    assert.ok(triangles < budget, `${label}: ${triangles} triangles`);
     assert.equal(named(scene.group, 'building').length, 0, `${label}: buildings are part of the site mesh, not meshes of their own`);
     scene.dispose();
   }

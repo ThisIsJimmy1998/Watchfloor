@@ -9,7 +9,7 @@
   dem/4/{x}/{y}.png: "Terrain Tiles" in the Terrarium encoding at zoom 4 (Mapzen/Tilezen joerd, hosted as AWS Open
       Data; in this theatre from SRTM and GMTED2010, courtesy of the U.S. Geological Survey, and ETOPO1, NOAA: public
       domain, credit asked for).
-Kept, for the theatre only (99 to 146 E, 3 S to 29 N): the coast to 1/1300 of a degree with rings under two
+Kept, for the theatre only (99 to 146 E, 3 S to 35 N): the coast to 1/1300 of a degree with rings under two
 kilometres across dropped only if they have fewer than four points, the lakes over 8 km2, the rivers Natural Earth
 ranks 7 and above, the places of 40,000 people and more, and the land's height on a lattice of 0.08 degrees (about
 nine kilometres: the data's own grain) in eight bits. Needs Pillow for the tiles. Nothing here is random.
@@ -17,7 +17,7 @@ nine kilometres: the data's own grain) in eight bits. Needs Pillow for the tiles
 import base64, json, math, struct, sys
 from PIL import Image
 src = sys.argv[1]
-W, S, E, N, Q, STEP = 99., -3., 146., 29., 1300, .08
+W, S, E, N, Q, STEP = 99., -3., 146., 35., 1300, .08
 
 def clip(ring):
     """Sutherland-Hodgman against the theatre's rectangle."""

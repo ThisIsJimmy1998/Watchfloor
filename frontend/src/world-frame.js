@@ -43,6 +43,25 @@ function make(lat, lon, id) {
     mapScale: [stretch, 1], mapAt: [lon * METRES_PER_DEGREE * Math.cos(MAP_LAT * RAD), -lat * METRES_PER_DEGREE]};
 }
 
+// A runway can straddle the boundary between two lattice cells. Turning
+// back across that boundary used to move the centreline under the camera
+// because each cell has a slightly different local north. Keep airfield
+// origins separate from collection sites. The latter also control the
+// cloud mask used to judge an exposure.
+const airfields = new WeakMap();
+const FIELD_KM = 22;
+function fieldFrames(world) {
+  if (!world.bases) return [];
+  let frames = airfields.get(world.bases);
+  if (!frames) {
+    frames = Object.entries(world.bases)
+      .filter(([,p])=>Number.isFinite(p?.lat) && Number.isFinite(p?.lon))
+      .map(([id,p])=>make(p.lat,p.lon,'field:'+id));
+    airfields.set(world.bases,frames);
+  }
+  return frames;
+}
+
 const groups = new WeakMap();
 // The exercise's sites gathered into neighbourhoods, each with the site its frame is fixed to.
 export function siteGroups(world) {
@@ -61,7 +80,11 @@ export function siteGroups(world) {
 // must not flick back and forth, nor change at all sooner than it has to. So a frame in use is kept until the aim
 // is well inside another's ground: a site's frame to 15% beyond its home ground, a lattice frame to 0.425 degrees
 // from its point (and until the aim is that far inside a site's).
-export function frameFor(world, at, previous = null) {
+export function frameFor(world, at, previous = null, eye = null) {
+  for (const field of fieldFrames(world)) {
+    const radius = previous?.id === field.id ? FIELD_KM * HOLD : FIELD_KM;
+    if (km(at,field) < radius || (eye?.agl < 2000 && km(eye,field) < radius)) return field;
+  }
   let best = null, nearest = HOME_KM, held = Infinity;
   for (const group of siteGroups(world)) for (const site of group.sites) {
     const d = km(site, at);
@@ -78,6 +101,7 @@ export function frameFor(world, at, previous = null) {
 }
 // A frame from its name: an exposure records the frame it was drawn in, so that it is drawn again in the same one.
 export function frameById(world, id) {
+  if (id?.startsWith('field:')) return fieldFrames(world).find(f=>f.id===id) ?? null;
   const group = siteGroups(world).find(g => g.frame.id === id);
   if (group) return group.frame;
   const m = /^open:(-?[\d.]+):(-?[\d.]+)$/.exec(id || '');

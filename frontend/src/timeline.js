@@ -2,7 +2,7 @@ export const DURATION = 86400;
 // The playback speeds, in seconds of the watch for each second of the wall clock. Every speed control offers
 // these and no other; the fastest is the limit of the clock in either direction.
 export const RATES = [1, 10, 50, 100, 1000];
-export const MAX_RATE = RATES.at(-1), DEFAULT_RATE = 100;
+export const MAX_RATE = RATES.at(-1), DEFAULT_RATE = 1;
 // A speed kept by an earlier build (30, 120, 600 or 3600 times) is brought to the nearest of these by
 // ratio, keeping its direction: 30 becomes 50, 120 becomes 100, 600 and 3600 become 1000. Anything that is
 // not a speed at all becomes the default.

@@ -4,10 +4,10 @@ import './pause-menu.css';
 
 // This dialog lives above the globe or the still-mounted sensor. Browser modal
 // focus handling keeps the console inert and restores the last focused control.
-export function openPauseMenu(shell, {clock, audio, saves, onClose, onMap, initial = 'menu'}) {
+export function openPauseMenu(shell, {clock, audio, saves, onClose, onMap, onRestart, initial = 'menu'}) {
   const dialog = document.createElement('dialog');
   shell.append(dialog);
-  const titles = {menu: 'Game menu', save: 'Save game', load: 'Load game', audio: 'Audio'};
+  const titles = {menu: 'Game menu', save: 'Save game', load: 'Load game', audio: 'Audio', restart: 'Restart game?'};
   let page, saveView;
   function close(resume = true) {
     if (!dialog.isConnected) return;
@@ -28,6 +28,15 @@ export function openPauseMenu(shell, {clock, audio, saves, onClose, onMap, initi
     dialog.querySelector('[data-back]').onclick = back;
     if (files) {
       saveView = mountSaves(dialog, {...saves, loadOnly: page === 'load'});
+    } else if (page === 'restart') {
+      const body = document.createElement('div');
+      body.className = 'wf-restart';
+      body.innerHTML = `<p>Start this exercise again at 00:00 UTC and 1× speed. Your current orders, exposures and reports will be cleared.</p>
+        <p>Named saves stay available. You can recover your last watch under <b>Load game</b>.</p>
+        <div><button type="button" data-cancel>Cancel</button><button type="button" data-restart>Restart game</button></div>`;
+      body.querySelector('[data-cancel]').onclick = back;
+      body.querySelector('[data-restart]').onclick = onRestart;
+      dialog.append(body);
     } else if (page === 'audio') {
       const body = document.createElement('div');
       body.className = 'wf-mixer';
@@ -70,11 +79,12 @@ export function openPauseMenu(shell, {clock, audio, saves, onClose, onMap, initi
       choice('load', titles.load, '›', () => show('load'));
       choice('audio', titles.audio, '›', () => show('audio'));
       if (onMap) choice('map', 'Return to map', '↵', () => { close(); onMap(); });
+      choice('restart', 'Restart game', '↻', () => show('restart'));
       dialog.append(menu);
     }
     dialog.scrollTop = 0;
     if (!dialog.open) dialog.showModal();
-    const target = dialog.querySelector(`[data-choice="${focus || 'resume'}"], .wf-save-new input, [data-level], .wf-save:not(.auto) button`);
+    const target = dialog.querySelector(`[data-choice="${focus || 'resume'}"], .wf-save-new input, [data-level], [data-cancel], .wf-save:not(.auto) button`);
     (target || dialog.querySelector('[data-back]')).focus({preventScroll: true});
   }
   dialog.addEventListener('cancel', e => { e.preventDefault(); back(); });
@@ -88,5 +98,5 @@ export function openPauseMenu(shell, {clock, audio, saves, onClose, onMap, initi
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) back();
   });
   show(initial);
-  return {close, refresh: () => saveView?.refresh()};
+  return {close, back, refresh: () => saveView?.refresh()};
 }

@@ -213,7 +213,9 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     // zoom: wider than that, a box marks it; closer, the picture is a look inside it.
     const across = pixel * meta.crop.width, shape = Math.min(4, 3 * meta.crop.width / meta.crop.height), site = pir ? pir.extent_m * shape / 4 : 0, exposure = pir ? site / across : 0;
     const from = performance.now();
-    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, sensors: sensorsNow(s, t), canAhead: !orbital && !radar && canGaze(source), pitch: !orbital && !radar && canGaze(source) ? gazeAt(s.aim.from, picture.at, across).pitch : null, data, notice, warn: !!(pir && (look.dark || look.dazzle || look.jam)),
+    const pointing = !orbital && !radar && canGaze(source) ? gazeAt(s.aim.from, picture.at, across) : null;
+    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, sensors: sensorsNow(s, t), canAhead: !!pointing,
+      pitch: pointing?.pitch, pitchTo: null, yaw: pointing?.yaw, yawTo: null, data, notice, warn: !!(pir && (look.dark || look.dazzle || look.jam)),
       target: pir ? `${pir.id} · ${pir.title}` : '', seeking: s.aim.cue ? `${s.aim.phase === 'release' ? 'Leaving' : 'Cueing'} ${s.aim.cue.id}` : orbital ? 'Ground track' : 'Looking ahead',
       frame: box => view.frame(picture, t, box, {draft}), canShoot: !!pir && !busy && arrived, why, steered, exposure, collects: pir && exposure > 1.03 ? fieldText(site) : '', off: !!(pan.x || pan.z),
       level: Math.max(0, Math.min(1, Math.log(s.widest / across) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: fieldText(across),
@@ -258,7 +260,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     if (!gaze) return false;
     if (!gazing) { gazing = {...gaze}; return false; }
     const dt = Math.min(.25, Math.max(0, (now - last) / 1000)), k = 1 - Math.exp(-dt / GAZE_SETTLE);
-    const turn = ((gaze.yaw - gazing.yaw + 540) % 360) - 180, lift = gaze.pitch - gazing.pitch, lens = Math.log(gaze.fov / gazing.fov);
+    const turn = ((gaze.yaw - gazing.yaw) % 360 + 540) % 360 - 180, lift = gaze.pitch - gazing.pitch, lens = Math.log(gaze.fov / gazing.fov);
     if (Math.abs(turn) < .004 * gazing.fov && Math.abs(lift) < .004 * gazing.fov && Math.abs(lens) < .004) { gazing = {...gaze}; return false; }
     gazing = {yaw: gazing.yaw + turn * k, pitch: gazing.pitch + lift * k, fov: gazing.fov * Math.exp(lens * k)};
     return true;
@@ -270,7 +272,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     if (gaze && !moving && !homing) gaze = gazing = {yaw: free.yaw, pitch: free.pitch, fov: free.fov};
     const key = [Math.floor(t * (s.forced ? 30 : 4)), clock.playing, clock.rate, free.yaw.toFixed(3), free.pitch.toFixed(3), free.fov.toFixed(4), base.shots, look.mode].join('/');
     if (!force && !dirty && sharp && !moving && key === drawn?.key) { lastT = t; return; }
-    const draft = (moving || (clock.playing && s.forced)) && cost > BUDGET ? Math.max(.4, Math.sqrt(BUDGET / cost)) : 1;
+    const draft = (moving || (clock.playing && s.forced)) && cost > BUDGET ? Math.max(s.forced ? .67 : .52, Math.sqrt(BUDGET / cost)) : 1;
     const off = ((free.yaw - hz.heading + 540) % 360) - 180, side = Math.abs(off) < 2 ? 'ahead' : Math.abs(off) > 178 ? 'astern' : `${Math.round(Math.abs(off))}° ${off > 0 ? 'right' : 'left'}`;
     const data = [s.airfield ? '<b>FIELD</b> Radar off' : `<b>${look.mode}</b> ${MODE_TEXT[look.mode]}`, `LOOK <b>${String(Math.round(free.yaw) % 360).padStart(3, '0')}°</b> ${side}`,
       `PITCH <b>${free.pitch >= 0 ? '+' : '−'}${Math.abs(free.pitch).toFixed(1)}°</b>`, `LENS <b>${free.fov < 10 ? free.fov.toFixed(1) : Math.round(free.fov)}°</b>`,
@@ -278,7 +280,7 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       Number.isFinite(hz.reach) ? `GROUND <b>${Math.round(hz.reach / 1000)} km</b> off` : `HORIZON <b>${Math.round(Math.sqrt(2 * 6371 * free.alt / 1000))} km</b> · dip ${hz.dip.toFixed(1)}°`,
       look.mode === 'EO' ? `SUN <b>${Math.round(look.sun)}°</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     const from = performance.now();
-    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: s.airfield ? 'FIELD' : look.mode, sensors: sensorsNow(s, t), canAhead: true, pitch: free.pitch, pitchTo: gaze ? gaze.pitch : free.pitch, data, notice: '', warn: false, target: '', seeking: s.airfield ? 'Airfield view' : 'Free look',
+    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: s.airfield ? 'FIELD' : look.mode, sensors: sensorsNow(s, t), canAhead: true, pitch: free.pitch, pitchTo: gaze?.pitch, yaw: free.yaw, yawTo: gaze?.yaw, data, notice: '', warn: false, target: '', seeking: s.airfield ? 'Airfield view' : 'Free look',
       frame: box => view.frame(s.view, t, box, {draft}), canShoot: false, why: busy ? 'Saving the exposure…' : s.airfield ? 'Airfield view only · radar off' : s.forced ? 'Turret view · nothing to collect at base' : 'Free look · shutter available on a target · R returns', steered: true, exposure: 0, collects: '', off: true,
       level: Math.max(0, Math.min(1, Math.log(s.widest / free.fov) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: (free.fov < 10 ? free.fov.toFixed(1) : Math.round(free.fov)) + '°',
       cue: null, canMark: false, moving: false, north: -free.yaw, metres: null, free: true,
@@ -315,6 +317,16 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
     adopt();
     if (!liftOff()) return;
     gaze = {...gaze, pitch: Math.max(LIMITS.down, Math.min(LIMITS.up, typeof dir === 'object' ? dir.to : gaze.pitch + dir * Math.max(.02, gaze.fov * .18)))};
+    dirty = true; update(performance.now(), true);
+  }
+
+  // Small turns stay proportional to the field visible through the lens.
+  // Larger turns on the bearing scale take the short way across north.
+  function swivel(dir) {
+    adopt();
+    if (!liftOff()) return;
+    const yaw = typeof dir === 'object' ? dir.to : gaze.yaw + dir * Math.max(.02, .24 * gaze.fov);
+    gaze = {...gaze, yaw: (yaw % 360 + 360) % 360};
     dirty = true; update(performance.now(), true);
   }
 
@@ -467,12 +479,12 @@ export function startCamera(shell, {world, game, clock}, source, {preferred, onE
       if (ids.length) current = ids[(Math.max(0, ids.indexOf(current)) + ids.length + dir) % ids.length];
       pan = {x: 0, z: 0}; field = null; dirty = true; update(performance.now(), true);
     },
-    onZoom: zoom, onSteer: steer, onReset: reset, onMark: mark, onAhead: orbital ? undefined : () => ahead(), onPitch: orbital ? undefined : pitch, onResize: () => { dirty = true; if (ui) update(performance.now(), true); },
+    onZoom: zoom, onSteer: steer, onReset: reset, onMark: mark, onAhead: orbital ? undefined : () => ahead(), onPitch: orbital ? undefined : pitch, onYaw: orbital ? undefined : swivel, onResize: () => { dirty = true; if (ui) update(performance.now(), true); },
     onShutter: () => { expose(); },
   });
   update(performance.now(), true);
   if (openAhead && !orbital) ahead({cut: true, camera: true});
-  return {update, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset, mark, expose, ahead, pitch, gaze: () => gazing && {...gazing}, setMode, sensors: () => sight ? sensorsNow(sight, clock.t) : [], stats: () => ({frames, cost, draft: thinned, ...view.stats()}),
+  return {update, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset, mark, expose, ahead, pitch, swivel, gaze: () => gazing && {...gazing}, setMode, sensors: () => sight ? sensorsNow(sight, clock.t) : [], stats: () => ({frames, cost, draft: thinned, ...view.stats()}),
     // The weather under the sensor's aim, for the optional ambient mix: an aircraft's turret hears the place it watches.
     ambience: () => !orbital && sight && !isRadar(sight.look.mode) ? conditions(world, sight.at, clock.t, sight.look.cloudField) : null,
     dispose() { disposed = true; ui.dispose(); view.dispose(); }};

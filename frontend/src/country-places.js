@@ -10,6 +10,8 @@
 import {km} from './geo.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {isRadar} from './sensors.js';
+import {subi} from './subi-place.js';
+import {banks} from './bank-places.js';
 import {landAt} from './region.js';
 
 // Every metre of the place is laid out east (x) and south (z) of one point: the east pier's site, where the AMPHIB
@@ -52,6 +54,12 @@ export function countryPlaces(world) {
     // small footprint keeps it separate from the city and airport opposite.
     out.push({id: 'COUNTRY-SUBIC', key: 'COUNTRY_SUBIC', country: 'SUBIC', name: 'Subic Bay',
       lat: 14.82, lon: 120.20, extent_m: 4200, box: [-2250, -2100, 500, 2100],
+      variant: 'true', issued: 0, deceivable: false});
+    // Separate from the western yard. Keep the more populous city out
+    // of distant ground-level airfield views unless the eye turns here.
+    out.push({id: 'COUNTRY-OLONGAPO', key: 'COUNTRY_OLONGAPO', country: 'OLONGAPO',
+      name: 'Olongapo waterfront', lat: 14.815, lon: 120.283, extent_m: 11450,
+      box: [-6340, -6040, 4540, 5410], reach: 18200,
       variant: 'true', issued: 0, deceivable: false});
     places.set(world, out);
   }
@@ -107,7 +115,38 @@ const ISLES = [{island: 'BATAN', name: 'Batan', lat: 20.448, lon: 121.969, box: 
   {island: 'MAVULIS', name: 'Mavulis', lat: 21.1145, lon: 121.9515, box: [-1000, -1000, 1000, 1000]}];
 const isleList = ISLES.map(r => ({id: 'ISLE-' + r.island, key: 'ISLE_' + r.island, ...r, extent_m: Math.max(r.box[2] - r.box[0], r.box[3] - r.box[1]), variant: 'true', issued: 0, deceivable: false}));
 export const islandPlaces = () => isleList;
-const placesOf = world => [...countryPlaces(world), ...threatPlaces(world), ...reefPlaces(), ...islandPlaces()];
+// Scenic airfields use the same terrain anchors as the other districts.
+// These are artistic layouts for the landscape, with no orders or scoring.
+const airports = [
+  {airport: 'JIANQIAO', name: 'Jianqiao', lat: 30.32, lon: 120.23, box: [-3000, -2300, 3000, 2300]},
+  {airport: 'LINGSHUI', name: 'Lingshui', lat: 18.5, lon: 110, box: [-2450, -2950, 2450, 2950]},
+].map(p => ({...p, id: 'FIELD-' + p.airport, key: 'FIELD_' + p.airport, reach: 27500,
+  extent_m: Math.max(p.box[2] - p.box[0], p.box[3] - p.box[1]), variant: 'true', issued: 0, deceivable: false}));
+export const airfieldPlaces = () => airports;
+
+// Scenic islands in open water. The regional land mask remains authoritative
+// for the surrounding main islands.
+export const romblon = {id:'BAY-ROMBLON', key:'BAY_ROMBLON', name:'Romblon Channel', lat:12.552, lon:122.207,
+  bay:'ROMBLON', box:[-3000,-3640,1280,1100], reach:36000, extent_m:4740, variant:'true', issued:0, deceivable:false};
+
+export const laUnion = {id:'COAST-UNION', key:'COAST_UNION', name:'La Union coast', lat:16.666, lon:120.306,
+  coast:'UNION', box:[-910,-3350,4580,3910], reach:33000, extent_m:7260, variant:'true', issued:0, deceivable:false};
+
+export const ilocos = {id:'VALLEY-ILOCOS', key:'VALLEY_ILOCOS', name:'Ilocos valley', lat:17.53, lon:120.365,
+  coast:'ILOCOS', box:[-3910,-7450,14700,7720], reach:38500, extent_m:18610, variant:'true', issued:0, deceivable:false};
+
+export const quezon = {id:'CITY-QUEZON', key:'CITY_QUEZON', name:'Quezon City', lat:14.651, lon:121.049,
+  metro:'QUEZON', box:[-8192,-3072,3072,5120], reach:22600, extent_m:11264, variant:'true', issued:0, deceivable:false};
+
+// The coast and inner district use one tangent origin so their roads
+// and cut edges stay coincident even in a camera based over the bay.
+export const manila = {id:'CITY-MANILA', key:'CITY_MANILA', name:'Manila Bay', lat:quezon.lat, lon:quezon.lon,
+  metro:'MANILA', box:[-13824,-3072,8704,14336], reach:22600, extent_m:22528, variant:'true', issued:0, deceivable:false};
+
+export const mesa = {id:'CITY-LA-MESA', key:'CITY_LA_MESA', name:'La Mesa watershed', lat:quezon.lat, lon:quezon.lon,
+  metro:'LA_MESA', box:[-8192,-15360,8704,-3072], reach:17200, extent_m:16896, variant:'true', issued:0, deceivable:false};
+
+const placesOf = world => [subi, ...banks, romblon, laUnion, ilocos, quezon, manila, mesa, ...countryPlaces(world), ...threatPlaces(world), ...reefPlaces(), ...islandPlaces(), ...airfieldPlaces()];
 
 // How far a point of the Earth is from a place's ground, in metres (0 on it).
 function offGround(place, point) {
@@ -119,8 +158,10 @@ function offGround(place, point) {
 export function countriesInView(world, view) {
   if (!view?.at) return [];
   const plan = view.orbital || isRadar(view.mode);
-  return placesOf(world).filter(p => view.free ? offGround(p, view.free) <= (p.reach || 60000) || offGround(p, view.at) <= 12000
+  const visible=placesOf(world).filter(p => view.free ? offGround(p, view.free) <= (p.reach || 60000) || offGround(p, view.at) <= 12000
     : offGround(p, view.at) <= (view.extent || 0) * (plan ? .75 : 2.4) + 500 && km(p, view.at) < 400);
+  if (view.free && visible.includes(manila) && !visible.includes(quezon)) visible.push(quezon);
+  return visible;
 }
 // A view's scenes with the country and the sites it can see added. `stateOf(site, t)` is what the watch says a site is
 // doing (game.js siteState with the watch's own record); without it a site keeps its standing state.

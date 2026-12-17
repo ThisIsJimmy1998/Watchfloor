@@ -272,7 +272,7 @@ test('each base is built as a place: its runways, taxiways, apron and stands are
     // cost: one merged mesh of fixed works, its lamps one cloud, within the scene limits
     let meshes = 0, triangles = 0;
     scene.group.traverse(o => { if (o.isMesh || o.isPoints) { meshes++; const g = o.geometry; triangles += (g.index ? g.index.count : g.attributes.position.count) / 3; } });
-    assert.ok(meshes <= 95 && triangles < 560000, `${place.base}: ${meshes} draw calls, ${Math.round(triangles)} triangles`);
+    assert.ok(meshes <= 105 && triangles < 800000, `${place.base}: ${meshes} draw calls, ${Math.round(triangles)} triangles`);
     assert.ok(scene.group.getObjectByName('airfield lights').geometry.attributes.position.count > 300);
     const trees = scene.group.getObjectByName('trees'), shader = {...THREE.ShaderLib.standard, uniforms: {}};
     trees.material.onBeforeCompile(shader);
@@ -309,7 +309,7 @@ test('the aircraft are the Hangar\'s models at true size, and each state has its
     m.gear.computeBoundingBox();
     assert.ok(m.gear && Math.abs(m.gear.boundingBox.min.y) < .08 && box.min.y > .15, `${type}: on its wheels, its skin ${box.min.y.toFixed(2)} m clear of the pavement`);
     assert.equal(!!m.prop, type === 'MQ9', 'only the Reaper has a propeller');
-    assert.ok(m.triangles > 15000 && m.triangles < 35000);
+    assert.ok(m.triangles >= 30000 && m.triangles < 45000);
     assert.equal(blueModel(type), m, 'made once and shared');
     assert.equal(m.body.attributes.tone.count, m.body.attributes.position.count);
     // a conventional airframe returns radar strongly; the two flying wings hardly at all

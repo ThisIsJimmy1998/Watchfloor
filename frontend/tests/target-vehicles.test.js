@@ -47,6 +47,33 @@ test('the fighter and both parked variants carry the forward planes and swept de
   assert.ok(tips.length && tips.every(p => Math.abs(p.z) > 3), 'outward-canted fins');
 });
 
+test('the painted aircraft have continuous upper contours and finite per-vertex colours', () => {
+  const mesh=meshes(fighter)[0];
+  const elevation=(x,z)=>{
+    const ray=new THREE.Raycaster(new THREE.Vector3(x,8,z),new THREE.Vector3(0,-1,0));
+    return ray.intersectObject(mesh)[0].point.y;
+  };
+  for(const x of [-6,-7,-7.8]) {
+    const mid=elevation(x,0),left=elevation(x,-1.26),right=elevation(x,1.26);
+    near(left,right,.01);
+    assert.ok(left>mid+.19,'the rear shoulders rise above the shallow centre');
+  }
+  for(const plane of [mesh,meshes(uav)[0]]) {
+    const {position,normal,color,tone}=plane.geometry.attributes;
+    for(const attr of [position,normal,color,tone]) {
+      assert.equal(attr.count,position.count);
+      assert.ok(attr.array.every(Number.isFinite));
+    }
+  }
+  const {position,color}=mesh.geometry.attributes,paint=new THREE.Color(),shades=new Set();
+  for(let i=0;i<position.count;i++) {
+    if (Math.abs(position.getZ(i))>4 && position.getY(i)>2.49) {
+      shades.add(paint.fromBufferAttribute(color,i).getHex());
+    }
+  }
+  assert.ok(shades.size>24,'blended grey panels stay in the shared wing mesh');
+});
+
 test('the fighter stands on its undercarriage with a gap beneath; the decoy lies on the apron all round', () => {
   const real = meshes(fighter)[0], fake = meshes(decoy)[0], burst = meshes(flat)[0];
   assert.ok(grounded(real) < .06, `only the wheels touch: ${grounded(real)}`);
@@ -90,7 +117,7 @@ test('copies share one geometry, and each kind is its own', () => {
 
 test('every model is one draw call and holds its triangle budget', () => {
   const budgets = {
-    fighter: [fighter, 6000], decoy: [decoy, 6000], collapsed: [flat, 6000], uav: [uav, 6000],
+    fighter: [fighter, 20_000], decoy: [decoy, 14_000], collapsed: [flat, 14_000], uav: [uav, 14_000],
     vehicle: [alone(g => vehicles.vehicle(g, 0, 0, 0)), 800], bus: [alone(g => vehicles.bus(g, 0, 0, 0)), 1500], truck: [alone(g => vehicles.truck(g, 0, 0, 0)), 1500],
     van: [alone(g => vehicles.van(g, 0, 0, 0)), 1500], bowser: [alone(g => vehicles.bowser(g, 0, 0, 0)), 1500], trolley: [alone(g => vehicles.trolley(g, 0, 0)), 600],
     tel: [alone(g => vehicles.tel(g, 0, 0, 0)), 6000], crane: [alone(g => vehicles.mobileCrane(g, 0, 0, 30)), 3000], crowd: [alone(g => vehicles.crowd(g, 0, 0, 70, 34)), 4000],
@@ -105,6 +132,25 @@ test('every model is one draw call and holds its triangle budget', () => {
   assert.ok(triangles(radar) <= 6000);
   const mines = alone(g => vehicles.mines(g, 0, 0, 6, 34));
   assert.equal(meshes(mines).length, 1); assert.ok(triangles(mines) < 40000);
+});
+
+test('airfield coaches, cargo trucks and refuellers rest on paired tyres', () => {
+  for (const [kind,axles] of [['bus',2],['truck',3],['bowser',3]]) {
+    const first=vehicles[kind](new THREE.Group(),0,0,0);
+    const second=vehicles[kind](new THREE.Group(),0,0,.5);
+    assert.equal(first.geometry,second.geometry);
+    assert.ok(first.geometry.userData.shared);
+    const vertices=points(first);
+    assert.ok(vertices.every(p=>p.y>=-.0001));
+    const wheels=new Map();
+    for(const p of vertices) if(p.y<.001) {
+      const axle=p.x.toFixed(3);
+      if (!wheels.has(axle)) wheels.set(axle,new Set());
+      wheels.get(axle).add(Math.sign(p.z));
+    }
+    assert.equal(wheels.size,axles,kind+' has all axles on the pavement');
+    for(const sides of wheels.values()) assert.deepEqual(sides,new Set([-1,1]));
+  }
 });
 
 test('ground vehicles are the sizes the scenes space them for', () => {
@@ -173,6 +219,69 @@ test('people are faint on radar and warm in infrared, one mesh a crowd', () => {
   assert.ok(span(g, 'y') < 1.9 && span(g, 'y') > 1.6);
   const reach = Math.max(...p.map(q => Math.hypot(q.x, q.z)));
   assert.ok(reach > 20 && reach < 34 * 1.2, `the crowd spreads ${reach.toFixed(0)} m`);
+});
+
+test('a closer view of the ferry queue retains its footprint, clothes and baggage in one draw',()=>{
+  const group=new THREE.Group();
+  const a=vehicles.crowd(group,0,0,70,34), b=vehicles.crowd(group,164,0,70,34);
+  assert.equal(meshes(group).length,2);
+  const wide=a.geometry;
+  assert.equal(b.geometry,wide);
+  group.updateMatrixWorld(true);
+  function observe(camera,x) {
+    camera.position.set(x,108,36);
+    camera.lookAt(x,0,0);
+    camera.updateMatrixWorld(true);
+    for(const mesh of [a,b]) mesh.parent.update(camera);
+  }
+  const distant=new THREE.OrthographicCamera(-200,200,120,-120,.1,900);
+  const close=new THREE.OrthographicCamera(-55,55,33,-33,.1,900);
+  observe(distant,0);
+  assert.equal(a.geometry,wide);
+  observe(close,0);
+  const near=a.geometry;
+  assert.notEqual(near,wide);
+  assert.equal(b.geometry,wide);
+  assert.ok(near.index.count/3>56000 && near.index.count/3<74000);
+  const soles=[];
+  for(const geometry of [wide,near]) {
+    assert.ok(geometry.userData.shared);
+    const {position,tone,normal}=geometry.attributes;
+    for(const attr of Object.values(geometry.attributes)) {
+      assert.equal(attr.count,position.count);
+      assert.ok(attr.array.every(Number.isFinite));
+    }
+    const feet=[];
+    let warm=0,cases=0;
+    for(let i=0;i<position.count;i++) {
+      assert.ok(position.getY(i)>=0 && position.getY(i)<1.9);
+      assert.ok(tone.getX(i)<.21);
+      if(tone.getY(i)>.7) {
+        warm++;
+        if(position.getY(i)<.001) feet.push([position.getX(i),position.getZ(i)]);
+      } else if(tone.getY(i)<.51) cases++;
+    }
+    assert.ok(warm>position.count*.9 && cases>100);
+    soles.push(feet);
+    const u=new THREE.Vector3(),v=u.clone(),w=u.clone(),n=u.clone();
+    const ids=geometry.index.array;
+    for(let i=0;i<ids.length;i+=3) {
+      u.fromBufferAttribute(position,ids[i]);
+      v.fromBufferAttribute(position,ids[i+1]).sub(u);
+      w.fromBufferAttribute(position,ids[i+2]).sub(u);
+      v.cross(w).normalize();
+      for(let j=i;j<i+3;j++) assert.ok(v.dot(n.fromBufferAttribute(normal,ids[j]))>0);
+    }
+  }
+  // The broad silhouette has two triangular feet per traveller. No close
+  // shoe should be more than its width from that standing position.
+  assert.equal(soles[0].length,70*2*3);
+  for(const [x,z] of soles[1]) assert.ok(soles[0].some(([u,v])=>(x-u)**2+(z-v)**2<.145**2));
+  observe(new THREE.PerspectiveCamera(31,1.6,.1,900),164);
+  assert.equal(a.geometry,wide);
+  assert.equal(b.geometry,near);
+  observe(distant,0);
+  assert.equal(b.geometry,wide);
 });
 
 test('nets, tarpaulins and covers hide from a camera and not from radar; smoke is thin in infrared', () => {

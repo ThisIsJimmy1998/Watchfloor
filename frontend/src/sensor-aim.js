@@ -22,6 +22,7 @@ import {cloudFraction, cflos} from './weather-field.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {aimPoint, SEARCH, searchKind} from './tracks.js';
 import {anchorOf, groundRange, horizonDip, LIMITS} from './sensor-horizon.js';
+import {nearbyRed} from './red-patrols.js';
 import {withCountries} from './country-places.js';
 
 export const AIM = {
@@ -228,7 +229,7 @@ export function viewOfShot(world, sim, shot) {
   const pir = sim.pirs.find(p => p.id === shot.pir), radar = isRadar(shot.mode), fx = effectsAt(sim, shot.t), done = shot.fx || {};
   const ref = refOf(pir, shot), at = shot.aim ? toGeo(ref, shot.aim.x, shot.aim.z) : {lat: ref.lat, lon: ref.lon};
   // (the country round the sites that the picture saw is drawn again with it: country-places.js)
-  return withCountries(world, {at, mode: shot.mode, orbital: !!shot.orbital, azimuth: shot.azimuth, elevation: shot.elevation, slantKm: shot.slantKm, gsd: shot.gsd, dark: !!shot.dark,
+  return withCountries(world, {...nearbyRed(sim,{at,extent:shot.extent,orbital:!!shot.orbital},shot.t),at, mode: shot.mode, orbital: !!shot.orbital, azimuth: shot.azimuth, elevation: shot.elevation, slantKm: shot.slantKm, gsd: shot.gsd, dark: !!shot.dark,
     dazzle: done.dazzle || 0, jam: done.jam || 0, flare: done.dazzle ? {lat: ref.lat, lon: ref.lon} : null, frameId: shot.frame || null,
     extent: shot.extent, zoom: shot.crop.zoom, cropX: shot.crop.x || 0, cropY: shot.crop.y || 0,
     scenes: world.pirs.map(p => ({pir: p, ccd: p.id === pir.id ? !!done.ccd : !radar && fx.ccd.has(p.sector) && !!p.deceivable}))}, (site, at) => siteState(world, sim, site, at));

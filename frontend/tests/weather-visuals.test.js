@@ -3,6 +3,7 @@
 // sky as one thing whichever frame it is drawn in, and the wind on the sea. None of it is a rule: the rules are
 // tested in rules.test.js and must not notice any of this.
 import test from 'node:test';
+import {CustomBlending, OneFactor, OneMinusSrcAlphaFactor, ZeroFactor} from 'three';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
@@ -329,6 +330,11 @@ test('a wide picture is given the top\'s own relief and its shadows, a close one
   const inCanopy = {lat: eye.lat, lon: eye.lon + 1.1}, inArms = {lat: eye.lat, lon: eye.lon + 3}, far = world.pirs[0];
   const noon = hours * 3600;
   let n = needs(inCanopy, 28, 25000, noon);
+  // A plan view must not reproduce the silhouettes of structures in
+  // an opaque cloud. Only unoccluded ground keeps its contact strength.
+  const m = layer.mesh.material;
+  assert.deepEqual([m.blending, m.blendSrc, m.blendDst, m.blendSrcAlpha, m.blendDstAlpha],
+    [CustomBlending, OneFactor, OneMinusSrcAlphaFactor, ZeroFactor, OneMinusSrcAlphaFactor]);
   assert.deepEqual([n.near, n.wide, n.cyclone, n.detail], [false, true, 2, 1]);
   assert.match(layer.mesh.material.fragmentShader, /#define CYCLONE 2/); assert.match(layer.mesh.material.fragmentShader, /#define WIDE/); assert.doesNotMatch(layer.mesh.material.fragmentShader, /#define NEAR/);
   close(layer.uniforms.storm.value.z, eye.km * 1000, 1e-3); close(Math.hypot(layer.uniforms.storm.value.x, layer.uniforms.storm.value.y), km(frameFor(world, inCanopy), eye) * 1000, 2);

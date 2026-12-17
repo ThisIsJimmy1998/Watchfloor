@@ -37,7 +37,11 @@ function unpack(text, ranked = false) {
 let land = null, lakes = null, streams = null;
 // The land of the theatre as closed rings of [lon, lat], largest first, each with its box [west, south, east, north];
 // the lakes likewise (water inside the land); the rivers as lines with Natural Earth's rank (lower is greater).
-export const landRings = () => land ??= unpack(LAND_BYTES);
+// The coarse four-point symbol for Scarborough in the source lies in open
+// lagoon water in our higher-detail shoal. Keep the actual cays in scenes-sea.
+const lagoonMarker = ({box: [west, south, east, north], points}) =>
+  points.length === 4 && west > 117.747 && east < 117.759 && south > 15.145 && north < 15.158;
+export const landRings = () => land ??= unpack(LAND_BYTES).filter(r => !lagoonMarker(r));
 export const lakeRings = () => lakes ??= unpack(LAKE_BYTES);
 export const rivers = () => streams ??= unpack(RIVER_BYTES, true);
 const inside = (rings, lat, lon) => {
@@ -97,6 +101,16 @@ export function heightAt(lat, lon) {
 // bearing of its length (degrees from north), kind]. A footprint is an ellipse with a ragged edge, cut by its own
 // coast and rivers in the pictures. `kind` says who draws it close to: 'scene' is a hand-built scene's own.
 export const CITIES = [
+  // The run of towns across Guam is much narrower than the forested
+  // highlands. Break the line at the low saddles and the west bays.
+  ['Hagåtña', 13.467, 144.751, 2.92, 1.48, 79], ['Tamuning', 13.491, 144.787, 3.25, 1.79, 60],
+  ['Mangilao', 13.452, 144.797, 2.27, 1.28, 51], ['Barrigada', 13.466, 144.799, 2.8, 1.46, 75],
+  ['Ordot', 13.443, 144.768, 2.48, 1.2, 73], ['Santa Rita', 13.397, 144.682, 1.82, .79, 65],
+  ['Dededo', 13.51, 144.828, 2.32, 1.67, 61],
+  // The new northern land tiles contain the whole Hangzhou plain.
+  ['Hangzhou', 30.261, 120.172, 16.2, 10.9, 57], ['Xiaoshan', 30.18, 120.265, 8.65, 4.51, 80],
+  ['Linping', 30.419, 120.301, 6.27, 4.22, 53], ['Xiasha', 30.307, 120.347, 5.9, 3.8, 86],
+  ['Lingshui', 18.521, 110.037, 2.67, 1.93, 21], ['Yingzhou', 18.41, 109.881, 2.44, .94, 42],
   ['Metro Manila', 14.58, 121.02, 25, 13, 5], ['Angeles and Clark', 15.15, 120.59, 7, 5, 30], ['San Fernando', 15.03, 120.69, 4, 3, 0], ['Olongapo and Subic', 14.83, 120.28, 4, 2.5, 60],
   ['Baguio', 16.41, 120.6, 4, 3, 0], ['Laoag', 18.2, 120.59, 3.5, 2.5, 0], ['Cebu', 10.31, 123.89, 12, 4, 30], ['Batangas', 13.76, 121.06, 4, 3, 0], ['Dagupan', 16.04, 120.34, 4, 3, 90],
   ['Puerto Princesa', 9.745, 118.74, 4, 2, 40, 'scene'], ['Davao', 7.07, 125.61, 8, 5, 30], ['Iloilo', 10.7, 122.56, 5, 3.5, 60], ['Bacolod', 10.67, 122.95, 5, 3.5, 0],
@@ -113,6 +127,8 @@ export const CITIES = [
 // Their high-rise cores: [lat, lon, kilometres across]. Towers in kind where the real ones cluster; no building is a
 // model of a real one.
 export const CORES = [
+  [30.256, 120.181, 2.35], [30.271, 120.149, 1.48], [30.246, 120.217, 2.09],
+  [30.192, 120.254, 1.15], [30.304, 120.35, 1.39], [30.413, 120.293, 1.03],
   [14.555, 121.022, 2.6], [14.549, 121.05, 1.9], [14.586, 121.06, 1.9], [14.596, 120.978, 1.8], [14.535, 120.985, 1.4], [14.652, 121.035, 1.4], [10.318, 123.905, 1.5],
   [22.281, 114.158, 2.2], [22.279, 114.183, 1.9], [22.288, 114.21, 1.6], [22.299, 114.172, 1.7], [22.318, 114.168, 1.6], [22.312, 114.222, 1.6], [22.37, 114.115, 1.2], [22.382, 114.19, 1.1],
   [22.54, 114.058, 3], [22.543, 114.115, 2.2], [22.52, 113.94, 2.8], [22.55, 113.89, 1.8], [22.61, 114.03, 1.6], [23.12, 113.325, 3.2], [23.13, 113.265, 2], [23.02, 113.75, 1.8], [23.02, 113.12, 1.8],
@@ -130,6 +146,13 @@ export const AIRFIELDS = [
 ];
 // The main expressways and trunk roads, and the great bridges, as lines of [lat, lon] through the places they join.
 export const ROADS = [
+  [[13.392,144.681],[13.418,144.699],[13.439,144.713],[13.464,144.748],[13.477,144.775],[13.493,144.791],[13.509,144.827],[13.534,144.857]],
+  [[13.464,144.748],[13.471,144.743],[13.484,144.748],[13.48668,144.75868]],
+  [[13.454,144.8],[13.473,144.809],[13.509,144.827]], [[13.464,144.748],[13.459,144.781],[13.454,144.8]],
+  [[13.454,144.8],[13.441,144.776],[13.413,144.75],[13.367,144.762],[13.329,144.745],[13.289,144.696]],
+  [[30.159,120.051],[30.224,120.118],[30.292,120.167],[30.336,120.216],[30.39,120.277],[30.429,120.336],[30.501,120.566]],
+  [[30.322,120.058],[30.282,120.145],[30.252,120.185],[30.196,120.239],[30.122,120.289]],
+  [[30.304,120.174],[30.287,120.213],[30.296,120.301],[30.302,120.362],[30.331,120.413]],
   [[14.66, 121.0], [14.86, 120.82], [15.03, 120.69], [15.16, 120.6], [15.49, 120.59], [15.98, 120.57], [16.23, 120.49]],
   [[15.21, 120.56], [15.04, 120.47], [14.87, 120.46], [14.83, 120.3]], [[14.5, 121.03], [14.33, 121.07], [14.2, 121.15], [13.95, 121.16], [13.78, 121.06]], [[14.6, 121.0], [14.55, 121.02], [14.5, 121.03]],
   [[23.1, 113.35], [22.95, 113.68], [22.75, 113.8], [22.6, 113.88], [22.56, 113.95], [22.53, 114.11]], [[23.12, 113.3], [22.8, 113.45], [22.52, 113.4], [22.28, 113.55]], [[23.37, 116.69], [22.95, 115.65], [22.8, 114.9], [22.68, 114.3], [22.56, 114.1]],
@@ -146,6 +169,7 @@ export const BRIDGES = [
 // The low country by place, from knowledge: [lat, lon, reach km, share of it worked, share of its coast in ponds,
 // share of its sheltered coast in mangrove]. The first that holds wins; they fade into the default at their edges.
 const COUNTRY = [
+  [30.32, 120.24, 65, .84, .25, .05], [30.52, 120.8, 56, .72, .47, .07],
   [22.32, 114.15, 26, .06, .05, .1], [22.2, 113.55, 9, .1, .1, .2], [24.48, 118.1, 9, .15, .1, .1],
   [15.3, 120.72, 62, .95, .75, .25], [16.95, 121.75, 75, .85, 0, 0], [17.6, 120.45, 60, .7, .1, 0], [14.05, 121.2, 55, .72, .15, .05], [13.5, 123.4, 80, .6, .1, .1],
   [10.6, 122.9, 120, .78, .3, .1], [10.4, 123.9, 60, .5, .1, .1], [7.5, 125.3, 260, .5, .05, .1], [9.9, 118.6, 230, .2, .02, .5], [12.9, 121.1, 90, .4, .05, .15], [13.5, 144.8, 60, .1, 0, .05],

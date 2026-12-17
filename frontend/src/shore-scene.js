@@ -1,3 +1,5 @@
+import {batch} from './shore-batch.js';
+import {woodland} from './shore-woodland.js';
 import {yardVehicle} from './yard-vehicles.js';
 import {mooredFloatplane} from './floatplane.js';
 import {apron, workshop, fabricationHall, freightDepot, portCrane, travellingGantry,
@@ -39,11 +41,10 @@ function paint(theme='yard') {
   // The colours are written into the program, so each site needs its own.
   material.customProgramCacheKey=()=>'shore-'+theme;
   material.onBeforeCompile = shader => {
-    const inputs = 'varying vec3 shoreUV;\nvarying vec2 shoreFinish;\nvarying vec3 shoreAt;\nvarying vec2 shoreSoft;\n';
+    const inputs = 'varying float shoreAcross;\nvarying vec2 shoreFinish;\nvarying vec3 shoreAt;\nvarying vec2 shoreSoft;\n';
     shader.vertexShader = 'attribute float shoreKind;\nattribute vec2 shoreEdge;\n' + inputs + shader.vertexShader.replace(
       '#include <begin_vertex>', `#include <begin_vertex>
-      shoreUV = vec3(abs(normal.x) > .75 ? position.z : position.x,
-                     abs(normal.y) > .65 ? position.z : position.y, position.y);
+      shoreAcross = abs(normal.x);
       shoreFinish = vec2(abs(normal.y),shoreKind);
       shoreAt = position;
       shoreSoft = shoreEdge;`);
@@ -82,12 +83,16 @@ function paint(theme='yard') {
       #include <roughnessmap_fragment>
       int kind=int(shoreFinish.y+.5);
       bool natural=kind>=${surface.ground} && kind<=${surface.ruts};
-      vec2 uvShore = natural ? shoreAt.xz : shoreUV.xy;
+      // Choose the projection after interpolation. A curved hull can
+      // cross a projection seam within a single face. Mixing coordinates
+      // from two axes would stretch the rust and grain over that face.
+      vec2 uvShore = natural || shoreFinish.x > .65 ? shoreAt.xz
+        : shoreAcross > .75 ? shoreAt.zy : shoreAt.xy;
       float patches=mottling(uvShore*3.7);
       float pixelSpan=length(fwidth(uvShore));
       float detail=1.-smoothstep(.004,.015,pixelSpan);
       float grit=mottling(uvShore*185.)*detail;
-      float wet=1.-smoothstep(.055,.21,shoreUV.z+.065*patches+.018*grit);
+      float wet=1.-smoothstep(.055,.21,shoreAt.y+.065*patches+.018*grit);
       float wear;
       if(kind!=0) {
         // World-aligned layers cross the old slab edges. Fade fine aggregate
@@ -122,8 +127,8 @@ function paint(theme='yard') {
           patches*=.5;
         } else if(kind==${surface.rock}) {
           // Armour stone: a dark wet band at the waterline and weed above it.
-          float damp=1.-smoothstep(.03,.15,shoreUV.z+.05*patches);
-          float weed=1.-smoothstep(.0,.05,abs(shoreUV.z-.07+.03*mid));
+          float damp=1.-smoothstep(.03,.15,shoreAt.y+.05*patches);
+          float weed=1.-smoothstep(.0,.05,abs(shoreAt.y-.07+.03*mid));
           diffuseColor.rgb*=1.+.3*mid+.3*stone;
           diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.055,.075,.04),.45*weed);
           wear=-.3*damp;
@@ -174,136 +179,18 @@ function paint(theme='yard') {
   return material;
 }
 
-// Bake the small fittings and repeated structural elements into one indexed
-// mesh per finish. Independent corners preserve crisp folds on painted sheet.
-function batch() {
-  const vertices = [], colors = [], indices = [];
-  const finishes = [], soft = [];
-  const tint = new THREE.Color();
-  const sharedNormals = new Map();
-  function face(color, a,b,c,d) {
-    const start=vertices.length/3;
-    tint.set(color);
-    for (const point of d ? [a,b,c,d] : [a,b,c]) {
-      vertices.push(...point);
-      colors.push(tint.r,tint.g,tint.b);
-    }
-    indices.push(start,start+1,start+2);
-    if (d) indices.push(start,start+2,start+3);
-  }
-  // Smooth only explicitly shared corners. Adjacent painted planks keep
-  // separate colours, while reflections follow the continuous hull curve.
-  function smoothFace(color,...points) {
-    const start=vertices.length/3;
-    face(color,...points);
-    points.forEach((point,i)=>{
-      if(!sharedNormals.has(point))sharedNormals.set(point,[]);
-      sharedNormals.get(point).push(start+i);
-    });
-  }
-  function bridge(color, a,b) {
-    a.forEach((p,i)=>{
-      const j=(i+1)%a.length;
-      face(color,p,a[j],b[j],b[i]);
-    });
-  }
-  function box(color,x,y,z,w,h,d,rx=0,ry=0,rz=0) {
-    const rotate = rx || ry || rz ? new THREE.Euler(rx,ry,rz,'YXZ') : null;
-    function corner(i,j,k) {
-      const p = new THREE.Vector3(i*w/2,j*h/2,k*d/2);
-      if (rotate) p.applyEuler(rotate);
-      return [x+p.x,y+p.y,z+p.z];
-    }
-    const [a,b] = both.map(j=>[corner(-1,j,-1),corner(-1,j,1),corner(1,j,1),corner(1,j,-1)]);
-    bridge(color,a,b);
-    face(color,...a.reverse());
-    face(color,...b);
-  }
-  function rod(color, a,b,r,top=r,n=8) {
-    const axis=vector(b).sub(vector(a)).normalize();
-    const u=vector(Math.abs(axis.y)>.9 ? [1,0,0] : [0,1,0]).cross(axis).normalize();
-    const v=axis.clone().cross(u), base=[], end=[];
-    for(let i=0;i<n;i++){
-      const angle=i*tau/n;
-      const ray=u.clone().multiplyScalar(Math.cos(angle)).addScaledVector(v,Math.sin(angle));
-      base.push(vector(a).addScaledVector(ray,r).toArray());
-      end.push(vector(b).addScaledVector(ray,top).toArray());
-    }
-    bridge(color,base,end);
-    for(let i=2;i<n;i++){
-      face(color,base[0],base[i],base[i-1]);
-      face(color,end[0],end[i-1],end[i]);
-    }
-  }
-  function mesh(name,material) {
-    const geo=new THREE.BufferGeometry();
-    geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
-    geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-    if(finishes.length){
-      const kinds=new Uint8Array(vertices.length/3);
-      for(const [first,kind,count] of finishes)kinds.fill(kind,first,first+count);
-      geo.setAttribute('shoreKind',new THREE.BufferAttribute(kinds,1));
-      const edges=new Float32Array(vertices.length/3*2);
-      for(const [first,values] of soft)edges.set(values,first*2);
-      geo.setAttribute('shoreEdge',new THREE.BufferAttribute(edges,2));
-    }
-    geo.setIndex(indices);
-    geo.computeVertexNormals();
-    const normal=geo.attributes.normal, mean=new THREE.Vector3(), sample=new THREE.Vector3();
-    for(const corners of sharedNormals.values()){
-      mean.set(0,0,0);
-      for(const i of corners)mean.add(sample.fromBufferAttribute(normal,i));
-      mean.normalize();
-      for(const i of corners)normal.setXYZ(i,mean.x,mean.y,mean.z);
-    }
-    const result=new THREE.Mesh(geo,material);
-    result.name=name;
-    result.castShadow=result.receiveShadow=!material.isMeshBasicMaterial;
-    return result;
-  }
-  function strip(color,x,y,z,w,d,kind=0) {
-    if(kind)finishes.push([vertices.length/3,kind,4]);
-    face(color,[x-w/2,y,z-d/2],[x-w/2,y,z+d/2],[x+w/2,y,z+d/2],[x+w/2,y,z-d/2]);
-  }
-  // Everything `build` adds takes one surface finish.
-  function finished(kind,build) {
-    const first=vertices.length/3;
-    build();
-    finishes.push([first,kind,vertices.length/3-first]);
-  }
-  // A flat triangle or quad in one finish, turned to face up. Each corner
-  // may carry [distance across a track, 1 on a soft edge and 0 inside].
-  function patch(color,kind,points,edges) {
-    const [a,b,c]=points;
-    const up=(b[2]-a[2])*(c[0]-a[0])-(b[0]-a[0])*(c[2]-a[2]);
-    if(up<0){
-      points=[...points].reverse();
-      edges=edges && [...edges].reverse();
-    }
-    const first=vertices.length/3;
-    finishes.push([first,kind,points.length]);
-    if(edges)soft.push([first,edges.flat()]);
-    face(color,...points);
-  }
-  // Rolling ground: corners shared by reference shade as one surface.
-  function sward(color,kind,...points) {
-    finishes.push([vertices.length/3,kind,points.length]);
-    smoothFace(color,...points);
-  }
-  return {face,smoothFace,bridge,box,rod,mesh,strip,finished,patch,sward};
-}
-
 // Soft grounding remains visible under overcast skies and beyond the
 // directional light's shadow camera. Feather each ellipse to zero opacity.
 function groundPatches(light=false) {
   const points=[],rgba=[],index=[];
   const tint=light ? [1,.61,.28] : [.008,.015,.021];
-  function shade(x,z,rx,rz,alpha=.5,y=apron+.004) {
+  function shade(x,z,rx,rz,alpha=.5,y=apron+.004,terrain=null) {
     const center=points.length/3;
     points.push(x,y,z);
     rgba.push(...tint,alpha);
     for(let i=0;i<20;i++){
-      points.push(x+rx*Math.cos(tau*i/20),y,z+rz*Math.sin(tau*i/20));
+      const px=x+rx*Math.cos(tau*i/20), pz=z+rz*Math.sin(tau*i/20);
+      points.push(px,terrain ? terrain(px,pz)+.006 : y,pz);
       rgba.push(...tint,0);
       index.push(center,center+1+(i+1)%20,center+1+i);
     }
@@ -663,6 +550,25 @@ function landscape({sward,face,finished},shore) {
     for(let i=0;i+1<xs.length;i++)skirt(grid[0][i],grid[0][i+1]);
     for(let j=0;j+1<zs.length;j++)for(const row of [0,xs.length-1])skirt(grid[j][row],grid[j+1][row]);
   });
+
+  // On the wooded hills, the visible surface joins samples as much
+  // as a full unit apart. Root each plant on one of the two triangles
+  // of that actual cell, so that a trunk cannot float above a crest.
+  function cellAt(axis,value) {
+    let lo=0,hi=axis.length-1;
+    while(hi-lo>1){
+      const mid=(lo+hi)>>1;
+      if(axis[mid]<=value)lo=mid;
+      else hi=mid;
+    }
+    return lo;
+  }
+  return (x,z)=>{
+    const i=cellAt(xs,x),j=cellAt(zs,z);
+    const u=(x-xs[i])/(xs[i+1]-xs[i]),v=(z-zs[j])/(zs[j+1]-zs[j]);
+    const a=grid[j][i][1],b=grid[j+1][i][1],c=grid[j+1][i+1][1],d=grid[j][i+1][1];
+    return u<v ? a+(b-a)*v+(c-b)*u : a+(d-a)*u+(c-d)*v;
+  };
 }
 
 // Irregular wave-worn boulder with a buried base and a slanted crown.
@@ -878,49 +784,6 @@ function sweep(corners,step=.35) {
   return [...path,corners.at(-1)];
 }
 
-// A conifer of three drooping tiers.
-function tree({rod,shade,face},x,y,z,h,i,detail) {
-  const foliage=[0x30493d,0x40553f,0x364e42,0x506047,0x435d50];
-  const lean=h*(detail()*.15-.044);
-  const width=.22+detail()*.12;
-  rod(0x544632,[x,y-.04,z],[x,y+.22+h*.26,z],.023+h*.012,.02,4);
-  shade(x,z,h*width*1.4,h*width,.65,y+.003);
-  // Offset, drooping branch tips break up the silhouette at each tier.
-  const tint=new THREE.Color(foliage[i%foliage.length]);
-  for(let j=0;j<3;j++) {
-    const base=j*.239, r=h*width*(1-j*.216);
-    const tip=[x+lean*(base+.52),y+.16+h*(base+.52),z];
-    const core=[x+lean*base,y+.16+h*(base+.065),z];
-    const branches=Array.from({length:8},(_,k)=>{
-      const a=tau*(k/8+j*.19+i*.37), reach=r*(k%2 ? .57 : .87+detail()*.31);
-      return [core[0]+reach*Math.cos(a),core[1]-h*detail()*.15,z+reach*Math.sin(a)];
-    });
-    const underside=tint.clone().multiplyScalar(.54);
-    for(let k=0;k<8;k++){
-      const p=branches[k],q=branches[(k+1)%8];
-      face(tint,q,p,tip);
-      face(underside,p,q,core);
-    }
-    tint.multiplyScalar(1.18);
-  }
-}
-
-// A low, lumpy bush.
-function bush({face},x,y,z,r,i,detail) {
-  const tint=new THREE.Color([0x4a5d38,0x55653d,0x3f5636,0x62693f][i%4]).multiplyScalar(.85+.3*detail());
-  const lit=tint.clone().multiplyScalar(1.28);
-  const ring=(scale,h)=>Array.from({length:6},(_,k)=>{
-    const a=tau*(k/6+i*.13), reach=r*scale*(.75+.5*detail());
-    return [x+reach*Math.cos(a),y+h*(.8+.4*detail()),z+reach*Math.sin(a)];
-  });
-  const foot=ring(1,0).map(p=>[p[0],y-.02,p[2]]), waist=ring(.72,r*.7), top=[x+r*.3*(detail()-.5),y+r*1.05,z];
-  for(let k=0;k<6;k++){
-    const j=(k+1)%6;
-    face(tint,foot[k],foot[j],waist[j],waist[k]);
-    face(lit,waist[k],waist[j],top);
-  }
-}
-
 // Behind every site but the harbour: the coast road, a line of workshops
 // with paved doorways, and woods on the hills. `clear` lists the plots
 // [x0, z0, x1, z1] where bushes must not grow.
@@ -942,22 +805,7 @@ function hinterland(ctx,theme,clear=[]) {
     workshop(ctx,x,z,w,1.6,height,
       i%2 ? 0x87776a : 0xa29e87,i%3 ? 0x556369 : 0x8e5144);
   }
-  // Keep branch variation independent of the layout seed used by the yard.
-  let seed=7231;
-  const detail=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
-  for(let i=0;i<170;i++) {
-    const x=rand()*40-20,z=line(x)-3.9-rand()*10.5,h=.45+rand()*1.67;
-    tree(ctx,x,shore.height(x,z),z,h,i,detail);
-  }
-  // Bushes and the odd tree on open ground between the road and the shore.
-  const open=(x,z)=>shore.height(x,z)>level-.005 && Math.abs(z-line(x))>1.1
-    && !clear.some(([x0,z0,x1,z1])=>x>x0 && x<x1 && z>z0 && z<z1);
-  for(let i=0;i<300;i++) {
-    const x=rand()*40-20, z=line(x)-1+rand()*9.5, grown=rand()<.1, size=rand();
-    if(!open(x,z))continue;
-    if(grown)tree(ctx,x,level,z,.45+size*.75,i,detail);
-    else bush(ctx,x,level,z,.06+size*.09,i,detail);
-  }
+  woodland(ctx,clear,level);
 }
 
 function stores({box,rod,shade},x,z) {
@@ -1253,7 +1101,7 @@ export function createShoreScene(theme) {
   ctx.fence=path=>fence(ctx,path);
   ctx.gate=(a,b,inward)=>gate(ctx,a,b,inward);
   ctx.sentry=(x,z)=>sentry(ctx,x,z);
-  landscape(ctx,shore);
+  ctx.groundHeight=landscape(ctx,shore);
   armour(ctx,shore);
   const subject={wind:windFarm,solar:solarField,sam:samBattery,laser:laserSite}[theme] ?? boatyard;
   group.userData.photoBounds=subject(ctx);

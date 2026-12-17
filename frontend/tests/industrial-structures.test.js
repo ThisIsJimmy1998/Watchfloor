@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {apron, fabricationHall, travellingGantry, utilityStation, workshop, yardLamp} from '../src/industrial-structures.js';
+import {apron, fabricationHall, freightDepot, portCrane, travellingGantry, utilityStation, workshop, yardLamp} from '../src/industrial-structures.js';
 
 // Record what a builder draws through the batch API: each part with its
 // colour, the two ends or the centre, and the triangles it would add.
@@ -105,5 +105,35 @@ test('a yard lamp has a base plate, a control box and a brace under its arm, on 
     assert.ok(brace && brace.a[1]<brace.b[1] && Math.sign(brace.b[2]-2)===direction && brace.b[1]<1.994);
     const box=parts.find(({kind,size})=>kind==='box' && size[1]===.13);
     assert.ok(box && Math.sign(box.at[2]-2)===-direction, 'away from the lit side');
+  }
+});
+
+test('the portal crane has four bearing plates, two cable falls and an open curved hook below the block',()=>{
+  const {parts,lights,triangles}=drawn(ctx=>portCrane(ctx,2,-3));
+  const feet=parts.filter(({kind,at,size})=>kind==='box' && size[0]>.3 && at[1]<.28);
+  assert.equal(new Set(feet.map(({at})=>Math.sign(at[0]-2)+'/'+Math.sign(at[2]+3))).size,4);
+  const falls=rods(parts,({a,b})=>a[1]>3.8 && b[1]<1.6 && a[2]>-.2 && b[2]>-.2);
+  assert.equal(falls.length,2);
+  for(const {a,b} of falls) assert.ok(Math.abs(b[0]-2)<Math.abs(a[0]-2));
+  const hook=rods(parts,({a,b})=>a[1]<1.31 && b[1]<1.31 && a[2]>-.3 && b[2]>-.3);
+  assert.ok(hook.length>10 && hook.some(({a,b})=>b[1]>a[1]) && hook.some(({a,b})=>b[1]<a[1]));
+  assert.ok(lights.some(([,x,y,z])=>x>2.2 && y>2 && z>-2.5));
+  assert.ok(triangles<6400);
+});
+
+test('freight sheds repeat a lit canopy, landing plate and two bumpers across each frontage',()=>{
+  for(const [w,h] of [[5.7,1.77],[9.93,1.22],[12.67,1.36]]){
+    const {parts,lights,triangles}=drawn(ctx=>freightDepot(ctx,0,0,w,3.5,h));
+    const bays=Math.round(w/1.51), front=1.75;
+    assert.equal(lights.length,bays);
+    for(const [,u,y,z] of lights){
+      assert.ok(y>1 && y<h+.23 && z>front);
+      const own=parts.filter(({kind,at})=>kind==='box' && Math.abs(at[0]-u)<w/(2*bays) && at[2]>front);
+      assert.ok(own.some(({at,size})=>at[1]<.27 && size[0]>.6));
+      const bumpers=own.filter(({at,size})=>at[1]<.4 && size[1]===.16);
+      assert.equal(bumpers.length,2);
+      assert.ok(bumpers[0].at[0]<u && bumpers[1].at[0]>u);
+    }
+    assert.ok(triangles<850*bays+650);
   }
 });

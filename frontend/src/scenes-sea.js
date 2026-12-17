@@ -3,7 +3,13 @@
 // x is east, z is south, in metres from the target's centre. Each scene returns its evidence anchors [x, z, radius].
 import * as THREE from 'three';
 import {M, C, ship, things, box} from './target-models.js';
-import {random, sea, land, dress, blob, shallows, reef, lagoon, channel, place, stand, curved, rounded, wake} from './target-ground.js';
+import {random, sea, land, blob, shallows, reef, lagoon, channel, place, stand, curved, rounded, wake} from './target-ground.js';
+import {hash} from './target-works.js';
+import {brokenShore} from './coastal-groves.js';
+import {reefStone} from './reef-surface.js';
+import {islandThickets} from './island-thickets.js';
+import {beachFinish} from './beach-finish.js';
+import {sandBank} from './shoal-sand.js';
 import {headingAt, trackState} from './tracks.js';
 
 // The north-east monsoon: a fresh breeze and a long swell down the Luzon Strait, a moderate one over the shoal.
@@ -67,10 +73,39 @@ export const SCARBOROUGH = place('scarborough', {
   // the rocks that stay dry: three by the entrance, and one here and there round the rim
   const rocks = [[905, -330, 11], [-980, 372, 8], [150, 318, 6]];
   for (const share of [.12, .2, .29, .385, .47, .56, .64, .9]) { const [x, z] = rim[Math.round(share * (rim.length - 1))]; rocks.push([x + 60 * (rnd() - .5), z + 60 * (rnd() - .5), 5 + 9 * rnd()]); }
-  for (const [x, z, r] of rocks) land(g, rounded(blob(x, z, r, r * .7, rnd, 9, .3), 2), {h: 1.5, color: 0x6e6b63, kind: 'rock', sar: .5});
+  for (const [x, z, r] of rocks) land(g, rounded(blob(x, z, r, r * .7, rnd, 9, .3), 2), {h: 1.5, color: 0x6e6b63, kind: 'rock', sar: .5, finish: reefStone});
   // a sand cay on the south side of the bank
-  land(g, rounded(blob(LEE[0] - 380, LEE[1] - 590, 190, 40, rnd, 16, .2)), {h: 1.4, color: 0xe2d6b4, kind: 'sand', edge: 'beach'});
+  land(g, rounded(blob(LEE[0] - 380, LEE[1] - 590, 190, 40, rnd, 16, .2)), {h: 1.4, color: 0xe2d6b4, kind: 'sand', edge: 'beach', finish: beachFinish});
 });
+// A broken crown of coral on each outcrop. Start in the common
+// atoll frame so the same rock always has the same ridges and facets.
+export function shoal(g, key, shared) {
+  const at = stand(g, SCARBOROUGH, key, {shared});
+  if (shared) return;
+  const rocks = [];
+  for (const {kind, points} of SCARBOROUGH.records.lands) {
+    if (kind !== 'rock') continue;
+    const [x, z] = points.reduce(([u, v], [a, b]) => [u + a / points.length, v + b / points.length], [0, 0]);
+    const r = Math.min(...points.map(([a, b]) => Math.hypot(x - a, z - b)));
+    for (let i = 0; i < 31; i++) {
+      const a = i*2.4, edge = Math.sqrt(i/31);
+      const out = r*.88*edge;
+      const size = Math.min(2.1,r*(.17+.24*hash(i,x)))*(1.-.51*edge);
+      rocks.push([x + out*Math.cos(a),1.48-.84*edge**3,z + out*Math.sin(a),
+        size,a*.37 + 2.1*hash(i,z)]);
+    }
+    // Smaller pieces lie in the swash along the outside of the lip.
+    points.forEach(([u,v],i) => {
+      const size = .28 + hash(i,x)*.66;
+      rocks.push([u,.14,v,size,hash(i,z)*6.28]);
+    });
+  }
+  const ledges = new THREE.Group();
+  ledges.name = 'coral outcrops';
+  ledges.position.set(-at.x,0,-at.z);
+  brokenShore(ledges,rocks);
+  g.add(ledges);
+}
 // A scene that used to lay ground from its own stream of chance draws as many numbers as it did then, so that
 // what it still lays from that stream lies where it always has.
 const spend = (rnd, n) => { for (let i = 0; i < n; i++) rnd(); };
@@ -122,10 +157,14 @@ export const seas = {
     sea(g, 3200, 0x11374f, STRAIT);
     const island = rounded(blob(-1750, -700, 520, 900, rnd, 20, .2)), islet = rounded(blob(1500, 900, 200, 140, rnd, 14, .25));
     if (site) {
-      land(g, island, {h: 5, color: 0x5f6f55, kind: 'scrub', edge: 'beach', relief: 190});
-      land(g, islet, {h: 4, color: 0x5f6f55, kind: 'scrub', edge: 'beach', relief: 70});
+      for (const [edge,h,relief] of [[island,5,190],[islet,4,70]]) {
+        const seed = rnd();
+        const terrain = land(g,edge,{h,relief,color:0x5f6f55,kind:'scrub',edge:'beach',finish(material) {
+          beachFinish(material);
+          islandThickets(g,terrain.geometry,seed);
+        }});
+      }
       shallows(g, -1750, -700, 640, 1040, 0x2b7480, .4, {depth: 5, reef: true}); shallows(g, 1500, 900, 300, 235, 0x2b7480, .4, {depth: 4, reef: true});
-      dress(g, rnd, -2100, -1500, -1250, 200, {trees: 230, huts: 0, y: 14}); dress(g, rnd, 1320, 780, 1680, 1020, {trees: 26, huts: 0, y: 9});
     }
     // where a barrier across the entrance would lie: the water between the island's beach and mid-channel
     const ENTRANCE = [-640, -200, 700];
@@ -139,8 +178,8 @@ export const seas = {
       things.boom(g, [shore[0] + ux * 3, shore[1] + uz * 3], far);
       // made fast ashore: a deadman on the berm and two chains down the beach
       box(g, shore[0] - ux * 14, shore[1] - uz * 14, 3, 3, 1.6, M(C.concrete, .6, .5), 2.6).rotation.y = -Math.atan2(uz, ux);
-      things.cable(g, [[shore[0] - ux * 14 - uz * 1, shore[1] - uz * 14 + ux * 1], [shore[0] + ux * 4 - uz * 1.4, shore[1] + uz * 4 + ux * 1.4]], 1.2);
-      things.cable(g, [[shore[0] - ux * 14 + uz * 1, shore[1] - uz * 14 - ux * 1], [shore[0] + ux * 4 + uz * 1.4, shore[1] + uz * 4 - ux * 1.4]], 1.2);
+      things.shoreChain(g, [shore[0] - ux * 14 - uz * 1, shore[1] - uz * 14 + ux * 1], [shore[0] + ux * 4 - uz * 1.4, shore[1] + uz * 4 + ux * 1.4]);
+      things.shoreChain(g, [shore[0] - ux * 14 + uz * 1, shore[1] - uz * 14 - ux * 1], [shore[0] + ux * 4 + uz * 1.4, shore[1] + uz * 4 - ux * 1.4]);
       g.add(ship('workboat', -20, -150, 96)); g.add(ship('workboat', 40, -40, 80));
       for (let i = 0; i < 5; i++) things.pontoon(g, 30 + i * 3, -24 + i * 5, 1.2);
       return [ENTRANCE];
@@ -152,8 +191,9 @@ export const seas = {
         // under way: the string about its own middle, the whole turned to the course of the moment
         const tow = new THREE.Group(), DRAWN = 51, pens = Array.from({length: 10}, (_, i) => [-432 + i * 96, 351 - i * 78]);
         for (const [x, z] of pens) things.pen(tow, x, z, {heading: DRAWN, speed: 3});
-        things.cable(tow, pens); things.cable(tow, [pens[9], [588 - 12, -449 + 9]]); things.cable(tow, [pens[9], [658 - 12, -379 + 9]]);
-        tow.add(ship('workboat', 588, -449, 52, {speed: 3})); tow.add(ship('workboat', 658, -379, 52, {speed: 3}));
+        const tenders = [[588, -449], [658, -379]];
+        things.penTow(tow, pens, tenders, 52);
+        for (const [x, z] of tenders) tow.add(ship('workboat', x, z, 52, {speed: 3}));
         g.add(tow);
         const turned = heading => { tow.rotation.y = -(heading - DRAWN) * Math.PI / 180; };
         turned(steam?.axis ?? DRAWN);
@@ -162,8 +202,9 @@ export const seas = {
       }
       const pens = Array.from({length: 10}, (_, i) => [-620 + i * 96, 330 - i * 78]);
       for (const [x, z] of pens) things.pen(g, x, z, {heading: 51, speed: 4});
-      things.cable(g, pens); things.cable(g, [pens[9], [400 - 12, -470 + 9]]); things.cable(g, [pens[9], [470 - 12, -400 + 9]]);
-      g.add(ship('workboat', 400, -470, 52, {speed: 4})); g.add(ship('workboat', 470, -400, 52, {speed: 4}));
+      const tenders = [[400, -470], [470, -400]];
+      things.penTow(g, pens, tenders, 52);
+      for (const [x, z] of tenders) g.add(ship('workboat', x, z, 52, {speed: 4}));
       return [[-180, -20, 640]];
     }
     // two craft laying on parallel runs across the channel, each run a lane's width south of the last
@@ -182,7 +223,7 @@ export const seas = {
   // cay, then deep water in its lee where the vessels lie. All of that is the place's; the vessels are this
   // requirement's.
   MILITIA(g, v, ccd, rnd, {shared = false} = {}) {
-    stand(g, SCARBOROUGH, 'MILITIA', {shared});
+    shoal(g, 'MILITIA', shared);
     spend(rnd, 16);
     const ev = [], centres = [[-520, -190], [60, -40], [560, -260]];
     if (v === 'benign' || ccd) {
@@ -225,7 +266,7 @@ export const seas = {
   // north-west of it and deep water outside. That is the place's. This requirement's own are the vessels and
   // whatever is being done to the reef: fill, pipelines and the plume they raise, a wreck, a platform.
   DREDGE(g, v, ccd, rnd, {shared = false} = {}) {
-    stand(g, SCARBOROUGH, 'DREDGE', {shared});
+    shoal(g, 'DREDGE', shared);
     spend(rnd, 27);
     const ev = [];
     if (ccd) {
@@ -234,13 +275,23 @@ export const seas = {
     }
     if (v === 'true') {
       // three dredgers cutting inside the entrance, each pumping down a floating line to the fill on the rim
-      land(g, rounded(blob(640, 150, 170, 110, rnd, 14, .25)), {h: 2, color: 0xefe6c6, sar: .4, kind: 'fill', edge: 'beach'});
+      const fill = rounded(blob(640, 150, 170, 110, rnd, 14, .25));
+      const outlets = [[568,228],[608,168],[648,108]];
+      const bank = sandBank(fill, outlets);
+      land(g, fill, {h: 2, color: 0xefe6c6, sar: .4, kind: 'fill', edge: 'beach', finish: bank.finish});
       [[-560, 120, 60], [-330, -20, 75], [-80, -150, 55]].forEach(([x, z, h], i) => {
         g.add(ship('dredger', x, z, h));
-        const ashore = [520 + i * 40, 250 - i * 60];
-        things.pipeline(g, [[x - 40, z + 40, .15], [x + 120 + i * 60, z + 190 - i * 20, .15], [ashore[0] - 60, ashore[1] + 6, .15], [ashore[0], ashore[1], 2.4], [ashore[0] + 48, ashore[1] - 22, 2.4]]);
+        const [endX, endZ] = outlets[i], ashore = [endX - 48, endZ + 22];
+        // The short elbow at the stern follows the vessel's yaw. Then
+        // the flexible line falls to the water and bends around the quarter.
+        const a = h * Math.PI / 180, sn = Math.sin(a), cs = Math.cos(a);
+        const pipe = (dx, dz, y) => [x + dx * sn + dz * cs, z - dx * cs + dz * sn, y];
+        things.pipeline(g, [pipe(-59.7, 6.8, 6), pipe(-62.7, 6.8, 5.5), pipe(-64, 8.2, 2.3),
+          pipe(-63, 11.3, .21), pipe(-59, 14.7, .15), pipe(-47, 21.6, .15), [x + 120 + i * 60, z + 190 - i * 20, .15], [ashore[0] - 60, ashore[1] + 6, .15], [ashore[0], ashore[1], 2.4], [endX, endZ, 2.4]], bank);
         // slurry spreading where the line discharges, and the cloud each cutter raises
-        things.patch(g, ashore[0] + 66, ashore[1] - 30, 34, 22, 0x8f8468, .75, 2.06, .3).rotation.z = .4;
+        const stain = things.patch(g, endX + 18, endZ - 8, 34, 22, 0x8f8468, .75, 2.06, .3);
+        stain.rotation.z = .4;
+        bank.settle(stain);
         things.plume(g, x + 62 * Math.sin(h * Math.PI / 180), z - 62 * Math.cos(h * Math.PI / 180), {heading: 238, length: 260, width: 26, strength: .5});
       });
       // fines washing off the fresh fill and streaming away down the outside of the reef

@@ -13,8 +13,8 @@ import { km } from '../src/geo.js';
 import { toLocal } from '../src/world-frame.js';
 
 // Software WebGL is slow to start on a build machine: give every check time.
-const expect = baseExpect.configure({timeout: 30_000});
-const poll = check => expect.poll(check, {timeout: 30_000});
+const expect = baseExpect.configure({timeout: 90_000});
+const poll = check => expect.poll(check, {timeout: 90_000});
 const url = process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8765/';
 const chrome = process.env.WATCHFLOOR_CHROME;
 const browser = await chromium.launch(chrome
@@ -23,6 +23,7 @@ const browser = await chromium.launch(chrome
 try {
   const context = await browser.newContext({viewport: {width: 1366, height: 820}});
   const page = await context.newPage();
+  page.setDefaultTimeout(90_000);
   const button = name => page.getByRole('button', {name, exact: true});
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -120,8 +121,8 @@ try {
 
   // 1c. The playback speeds are 1, 10, 50, 100 and 1000 times, and a new watch runs at 100.
   expect(await page.locator('.wf-rates button').allTextContents()).toEqual(['1×', '10×', '50×', '100×', '1000×']);
-  expect((await state()).rate).toBe(100);
-  await expect(button('100 times speed')).toHaveAttribute('aria-pressed', 'true');
+  expect((await state()).rate).toBe(1);
+  await expect(button('1 times speed')).toHaveAttribute('aria-pressed', 'true');
 
   // 2. Requirements are listed; an aircraft is tasked from a requirement's own dialog.
   const first = world.pirs.filter(p => p.issued === 0).sort((a, b) => a.priority - b.priority)[0];
@@ -148,6 +149,7 @@ try {
   // onto the runway at the minute its order takes effect, rolls, and leaves the ground, seen through the same camera.
   {
     const console38 = page.getByRole('dialog', {name: 'Sensor console'}), status38 = console38.locator(".cam-flight");
+    await button('100 times speed').click();
     const read38 = () => page.evaluate(() => { const s = window.CA.test.sensor()?.sight(); return s && {ok: s.ok, forced: !!s.forced, free: s.free && {...s.free}, phase: s.flight?.phase, ground: s.flight?.ground, agl: s.flight?.agl, chosen: !!s.chosen}; });
     await page.evaluate(() => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.pause(); window.CA.test.openCamera('MQ9-3'); });
     await expect(console38).toBeVisible();
@@ -163,9 +165,15 @@ try {
     await expect(console38).toBeVisible();
     expect(parked38.forced && parked38.ground && ['hold', 'parked'].includes(parked38.phase)).toBe(true);
     expect(parked38.free.agl).toBeLessThan(2); expect(Math.abs(parked38.free.pitch + 1.2)).toBeLessThan(.01);
+    // A click alone must slew the turret, even before take-off.
+    await console38.locator('[data-action=right]').click();
+    await poll(async () => Math.abs((await read38()).free.yaw - parked38.free.yaw)).toBeGreaterThan(.5);
+    await console38.locator('[data-action=left]').click();
+    await poll(async () => Math.abs((await read38()).free.yaw - parked38.free.yaw)).toBeLessThan(.5);
     // the operator's hands work on the ground: the turret turns, and R lets it go again
     await page.evaluate(() => window.CA.test.sensor().steer({from: {u: .5, v: .5}, to: {u: .3, v: .5}}));
-    expect(Math.abs((await read38()).free.yaw - parked38.free.yaw)).toBeGreaterThan(3);
+    // A drag arriving inside the camera's 30 ms update interval takes effect on the next frame.
+    await poll(async () => Math.abs((await read38()).free.yaw - parked38.free.yaw)).toBeGreaterThan(3);
     await page.keyboard.press('r');
     await poll(async () => Math.abs((await read38()).free.yaw - parked38.free.yaw) < .5).toBe(true);
     await page.locator('.wf-camera [data-action=exit]').click();
@@ -699,7 +707,7 @@ try {
   expect((await fixes()).length).toBe(3);
   expect(after.reports.length).toBe(1);
   expect((await state()).t).toBe(kept.t);                                             // the save that was loaded, not the end of the day it was left at
-  expect((await state()).rate).toBe(100);
+  expect((await state()).rate).toBe(1);
   await page.locator('.wf-step[data-step=imagery]').click();
   await expect(page.locator('.wf-shot')).toHaveCount(3);
   // the browser's copies were thrown away before the reload: all three pictures are back, drawn from their records,
@@ -934,6 +942,56 @@ try {
   await expect(mine2.locator('.ob-parts')).toContainText('The parts you held answer the requirement together.');
   await expect(mine2.locator('.ob-shots').last()).toContainText(`of ${two.parts.moving.name}`);
   await expect(mine2.locator('.ob-track')).toContainText(part.id);                       // the column's true track beside the reckoning
+
+  // Escape must work with the map focused. Cancelling a restart leaves
+  // the current watch intact. Confirming starts paused at real time.
+  await page.keyboard.press('Escape');
+  await expect(outbrief).toBeHidden();
+  await page.locator('.wf-stage canvas').first().focus();
+  await page.keyboard.press('Escape');
+  const restart = page.locator('[data-choice=restart]');
+  await expect(restart).toBeVisible();
+  await restart.click();
+  await page.keyboard.press('Escape');
+  await expect(restart).toBeVisible();
+  expect((await log()).reports.length).toBe(1);
+  await restart.click();
+  await page.locator('[data-restart]').click();
+  await poll(async () => (await state()).t).toBe(0);
+  expect((await state()).rate).toBe(1);
+  expect((await log()).reports.length).toBe(0);
+  const play = page.locator('.wf-play');
+  expect(await play.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) &&
+      [...document.querySelectorAll('.wf-due-marks b')].every(b => b.getBoundingClientRect().top >= r.bottom);
+  })).toBe(true);
+  await play.click();
+  await poll(async () => (await state()).t).toBeGreaterThan(0);
+  await page.keyboard.press('Escape');
+  await expect(restart).toBeVisible();
+  expect((await state()).playing).toBe(false);
+  await page.keyboard.press('Escape');
+  await expect(restart).toBeHidden();
+  expect((await state()).playing).toBe(true);
+  await play.click();
+  expect((await state()).playing).toBe(false);
+
+  // A compact phone and a landscape screen must be able to start the clock
+  // without autoscrolling. No deadline or event label can take its click.
+  for (const [width, height] of [[320, 640], [844, 390], [1024, 600]]) {
+    await page.setViewportSize({width, height});
+    await poll(() => play.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth &&
+        [.2, .5, .8].every(x => el.contains(document.elementFromPoint(r.x + r.width * x, r.y + r.height / 2)));
+    })).toBe(true);
+    await play.click();
+    await poll(async () => (await state()).playing).toBe(true);
+    await play.click();
+    await poll(async () => (await state()).playing).toBe(false);
+    expect((await state()).rate).toBe(1);
+  }
 
   expect(errors, errors.join('\n')).toEqual([]);
   console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} onto ${ride.pir.id}, zoomed to the sensor's limit, steered and returned, exploited ${shot.id}, filed a report, saved the watch and went back to it, rode ${hunt.sat.name} to the estimate of ${hunt.pir.id}, steered ${Math.round(km(hunt.est, hunt.here))} km to the subject, took ${found.id} and marked its fix on the console and on the desk, stepped ${carrier.name}'s sensor ${stepped.join(' → ')} and took ${chosen.id} in it, looked ahead from the Triton to the horizon and round, reloaded and read the outbrief; then, in a new watch, answered ${two.id} from an exposure of each of its two parts (${harbourShot.id} of ${two.parts.fixed.name}, ${seaShot.id} of ${two.parts.moving.name}).`);

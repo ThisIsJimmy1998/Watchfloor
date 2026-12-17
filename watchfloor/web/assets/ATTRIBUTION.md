@@ -51,7 +51,7 @@ carried unmodified by the npm package `@sundownreel/mcp-geodata` 0.1.0 (fetched 
 package's code is used):
 
 - [Natural Earth](https://www.naturalearthdata.com/) 5.1.2, 1:10m land, lakes, rivers and lake centerlines, and
-  populated places. Public domain. Kept for the theatre only (99 to 146 E, 3 S to 29 N), the coast to 1/1300 of a
+  populated places. Public domain. Kept for the theatre only (99 to 146 E, 3 S to 35 N), the coast to 1/1300 of a
   degree, lakes over 8 km², rivers of rank 7 and above, places of 40,000 people and more. Made with Natural Earth.
 - Terrain Tiles (Mapzen/Tilezen `joerd`, hosted as AWS Open Data), zoom 4, Terrarium encoding. In this theatre the
   tiles are built from SRTM and GMTED2010, courtesy of the U.S. Geological Survey, and ETOPO1, U.S. National Oceanic

@@ -625,7 +625,12 @@ export function createAtmosphere(tile, layers) {
   const materialFor = needs => {
     const key = needs.clear ? 'clear' + (needs.thermal ? '/ir' : '') : [needs.pattern, needs.shadow ? 'shadow' : '', needs.thermal ? 'ir' : '', needs.veil ? 'veil' : '', needs.rain ? 'rain' : '', needs.slant ? 'slant' : '', needs.near ? 'near' : '', needs.wide ? 'wide' : '', needs.raking ? 'raking' : '', needs.cyclone ? 'cyclone' + needs.cyclone : '', needs.bank2 ? 'bank2' : '', needs.detail].join('/');
     if (!materials.has(key)) materials.set(key, new THREE.ShaderMaterial({vertexShader, fragmentShader: fragmentShader(layers, tile.mean, needs), uniforms,
-      transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false, name: 'atmosphere/' + key}));
+      // The optical film reads the sheet's alpha as the strength of
+      // ground contact shadows. Cloud extinguishes that signal along
+      // with the light from the ground, even when its own RGB is bright.
+      transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, name: 'atmosphere/' + key}));
     return materials.get(key);
   };
   // Project on the ground, then displace the cloud lookup towards the observer.

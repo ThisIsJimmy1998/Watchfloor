@@ -13,7 +13,11 @@
 //   worldSea()     the one sea of the continuous world: the same surface, reading the charts of the scenes in
 //                  view and, where no scene has charted the water, the coast of the map (world-ground.js)
 import * as THREE from 'three';
+import {inside} from './land-outlines.js';
 import {look} from './target-core.js';
+import {showerPars,showerFragment} from './water-rain.js';
+import {wakeClock, foamPars} from './water-foam.js';
+import {hullReflections} from './hull-reflection.js';
 
 export function random(seed) {
   let s = 0;
@@ -34,7 +38,15 @@ const SLOW = 1 / 200;
 // shoals the water over a reef; the shoreline and everything afloat stay where the scene put them).
 // Left alone it is a steady breeze, no rain and mean tide: the sea as it was before there was weather.
 const seaWeather = {value: new THREE.Vector4(1, 0, 0, 0)};
-export function setSeaWeather({gust = 0, rain = 0, tide = 0} = {}) { seaWeather.value.set(Math.max(.55, Math.min(1.6, 1 + 1.6 * gust)), unit(rain), tide, 0); }
+// Air blowing over a sheltered bay need not come from the direction
+// of its swell. Retain both and leave a calm default for still previews.
+const air = {value:new THREE.Vector3()};
+export function setSeaWeather({gust=0,rain=0,tide=0,wind}={}) {
+  seaWeather.value.set(Math.max(.55, Math.min(1.6, 1 + 1.6 * gust)), unit(rain), tide, 0);
+  const speed=wind && Math.hypot(wind.x,wind.z);
+  if (speed>.001) air.value.set(wind.x/speed,wind.z/speed,wind.speed ?? speed);
+  else air.value.set(0,0,0);
+}
 
 // ---------------------------------------------------------------------------------------------------
 // What a scene says about its coast while it is being laid out. finishGround() collects it.
@@ -102,14 +114,6 @@ export function seaTiles() {
 
 // ---------------------------------------------------------------------------------------------------
 // The chart of one scene's coast.
-const inside = (points, x, z) => {
-  let odd = false;
-  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-    const [ax, az] = points[i], [bx, bz] = points[j];
-    if ((az > z) !== (bz > z) && x < ax + (bx - ax) * (z - az) / (bz - az)) odd = !odd;
-  }
-  return odd;
-};
 const boundsOf = points => points.reduce((b, [x, z]) => [Math.min(b[0], x), Math.min(b[1], z), Math.max(b[2], x), Math.max(b[3], z)], [Infinity, Infinity, -Infinity, -Infinity]);
 const DEEP = 90;                       // metres: deeper than any colour can tell
 // How far the bed lies below the waterline `d` metres off each kind of shore.
@@ -256,7 +260,9 @@ function fieldsOn(grid, {lands = [], shoals = [], lagoons = [], channels = [], p
       const w = smooth(1.18, .72, rho);
       if (w <= 0) return;
       depth[o] = Math.min(depth[o], s.depth * (DEEP / s.depth) ** (1 - w));        // the slope steepens as it falls away
-      if (s.reef) reef[o] = Math.max(reef[o], smooth(.25, .8, w));
+      // A mixed seabed may specify partial coral cover. This masks
+      // the tint of the bottom without changing the charted depth.
+      if (s.reef) reef[o] = Math.max(reef[o], Number(s.reef) * smooth(.08, .94, w));
     };
     if (s.path) {
       // a reef drawn as a band along a path is charted like any other shoal, by its distance from the path
@@ -284,6 +290,9 @@ function fieldsOn(grid, {lands = [], shoals = [], lagoons = [], channels = [], p
   }
   // A lagoon: everything inside an outline, its floor rolling a little, shoaling over an apron of sand to the
   // reef that rings it. The reef itself is a band along `rim`; where the rim is broken the apron is too.
+  // Pack the distance into a coral lagoon in bed.a. High island
+  // charts use that channel for hills and have no lagoon record.
+  const basin = lagoons.some(l => l.reef && l.rim) ? new Uint8Array(n) : null;
   for (const lagoon of lagoons) {
     lagoon.bounds ??= boundsOf(lagoon.outline);
     const q = lagoon.bounds;
@@ -301,7 +310,10 @@ function fieldsOn(grid, {lands = [], shoals = [], lagoons = [], channels = [], p
         let d = floor;
         if (from && from[o] < apron.width) { const rise = 1 - smooth(0, apron.width, from[o]); d = floor - (floor - apron.depth) * rise * Math.sqrt(rise); }
         if (d < depth[o]) depth[o] = d;
-        if (lagoon.reef) reef[o] = 1;
+        if (lagoon.reef) {
+          reef[o] = 1;
+          if (from) basin[o] = Math.round(255 * smooth(.21, .98, from[o] / apron.width));
+        }
       }
     }
   }
@@ -343,7 +355,7 @@ function fieldsOn(grid, {lands = [], shoals = [], lagoons = [], channels = [], p
       if (c > turbid[j * cols + i]) turbid[j * cols + i] = c;
     }
   }
-  return {shore, depth: bedDepth, rawDepth: depth, surf: soft, reef: softReef, turbid};
+  return {shore, depth: bedDepth, rawDepth: depth, surf: soft, reef: softReef, turbid, basin};
 }
 
 // Exposure. Waves arrive from a spread of bearings about the wind and about the swell; land and drying
@@ -408,7 +420,8 @@ function written(fields, grid, slot = 0, slots = 1, into = null) {
   for (let j = 0, o = 0; j < rows; j++) for (let i = 0; i < cols; i++, o++) {
     const k = (j * wide + slot * cols + i) * 4;
     half[k] = toHalf(Math.max(-400, Math.min(1000, fields.shore[o]))); half[k + 1] = toHalf(fields.depth[o]); half[k + 2] = toHalf(fields.wind[o]); half[k + 3] = toHalf(fields.swell[o]);
-    bedData[k] = Math.round(255 * unit(fields.turbid[o])); bedData[k + 1] = Math.round(255 * unit(fields.reef[o])); bedData[k + 2] = Math.round(255 * unit(fields.surf[o])); bedData[k + 3] = 255;
+    bedData[k] = Math.round(255 * unit(fields.turbid[o])); bedData[k + 1] = Math.round(255 * unit(fields.reef[o])); bedData[k + 2] = Math.round(255 * unit(fields.surf[o]));
+    bedData[k + 3] = fields.basin ? 255 - fields.basin[o] : 255;
   }
   return {half, bedData, wide, rows};
 }
@@ -447,6 +460,11 @@ export function chartOf({lands = [], shoals = [], lagoons = [], channels = [], p
   for (const l of lagoons) grow(...boundsOf(l.outline));
   for (const p of plumes) grow(p.x - p.length, p.z - p.length, p.x + p.length, p.z + p.length);
   const pad = 80 + extent * .08, limit = whole ? extent * 4 : extent * 1.05;
+  // A coastline may continue across a district boundary. Trace it in full
+  // but fade this chart past the detailed district's own waterline. Beyond
+  // that overlap the regional coast must control both the sea and the land.
+  const window = lands.find(l => l.chartBounds)?.chartBounds;
+  if (window) b = [Math.max(b[0], window[0]), Math.max(b[1], window[1]), Math.min(b[2], window[2]), Math.min(b[3], window[3])];
   b = [Math.max(-limit, b[0] - pad), Math.max(-limit, b[1] - pad), Math.min(limit, b[2] + pad), Math.min(limit, b[3] + pad)];
   const [x0, z0] = b, width = b[2] - b[0], height = b[3] - b[1];
   if (!(width > 0 && height > 0)) return open();
@@ -574,8 +592,10 @@ const WAVE_SIZES = [293, 79, 21.3, 5.7], WAVE_TURNS = [0, .37, -.29, .61], WAVE_
 const TRAINS = [[0, 1, .45], [.21, .78, .3], [-.16, 1.31, .3], [-.38, .57, .2]];      // bearing offset, wavelength, share of the swell height
 
 const seaPars = /* glsl */`
+${foamPars}
 uniform float wfSensor;
 uniform vec3 wfEye, wfDeep;
+uniform float wfIsland, wfEstuary;
 uniform sampler2D wfWaves, wfGrainMap, wfChart, wfBed, wfInset, wfInsetBed;
 uniform vec4 wfChartBox, wfInsetBox[2], wfWind, wfAxis[4], wfTrain[4];
 uniform vec2 wfShift[4], wfGust, wfTone, wfSwellFrom;
@@ -607,13 +627,39 @@ void wfLay(sampler2D chartMap, sampler2D bedMap, vec4 box, sampler2D insetMap, s
 const seaReach = world => /* glsl */`
 vec2 wfOpenAt(vec2 p) {
   vec2 e = vec2(1.);
-  ${world ? `vec2 bv = (p - wfChartBoxB.xy) / wfChartBoxB.zw, be = abs(bv - .5) * 2.;
+  ${world ? `if (wfChartBoxC.z > 0.) {
+    vec2 cv = (p - wfChartBoxC.xy) / wfChartBoxC.zw, ce = abs(cv - .5) * 2.;
+    float wc = 1. - smoothstep(.93, 1., max(ce.x, ce.y));
+    if (wc > 0.) e = mix(e, texture2D(wfInsetB, clamp(cv, 0., 1.)).ba, wc);
+  }
+  vec2 bv = (p - wfChartBoxB.xy) / wfChartBoxB.zw, be = abs(bv - .5) * 2.;
   float wb = (1. - smoothstep(.93, 1., max(be.x, be.y))) * wfUseB;
   if (wb > 0.) e = mix(e, texture2D(wfChartB, clamp(bv, 0., 1.)).ba, wb);` : ''}
   vec2 uv = (p - wfChartBox.xy) / wfChartBox.zw, ue = abs(uv - .5) * 2.;
   float w = 1. - smoothstep(.93, 1., max(ue.x, ue.y));
   if (w > 0.) e = mix(e, texture2D(wfChart, clamp(uv, 0., 1.)).ba, w);
   return e;
+}
+`;
+// The bed chart can also store the heights of wooded shores. Estimate
+// the angle subtended by the coast along the reflected direction. The
+// samples are in scene metres and move with the surface normals, so even
+// a shallow view from the other side of the bay picks up the right ridge.
+const seaReflection = /* glsl */`
+float wfHills(sampler2D bedMap, vec4 box, vec2 wp, vec3 bounce, float shore, float spread) {
+  vec2 uv = (wp - box.xy) / box.zw;
+  float run = max(.03, length(bounce.xz));
+  vec2 stepUV = bounce.xz / (run * box.zw);
+  float grade = abs(bounce.y) / run;
+  float d = max(13., shore * 1.07);
+  float top = 0.;
+  for (int i = 0; i < 10; i++) {
+    float h = texture2D(bedMap, uv + d * stepUV).a;
+    top = max(top, h * 255. / d);
+    d = d * 1.41 + 12.;
+  }
+  float m = .034 + .61 * spread;
+  return smoothstep(-m, m, top - grade) * smoothstep(0., m, top);
 }
 `;
 const seaMain = /* glsl */`
@@ -627,6 +673,11 @@ const seaMain = /* glsl */`
     float wfShoreW = wfMapCoast(wp, wfPixel).x;
     chart = vec4(min(wfShoreW, 1e3), wfShoreW < 60. ? .04 + .05 * max(wfShoreW, 0.) : min(${DEEP}., 3. + (wfShoreW - 60.) * .32), 1., 1.);
     bed = vec4(0., 0., 1. - smoothstep(300., 400., wfShoreW), 0.);
+    // A third island fits a broad shot. Its chart borrows the second
+    // inset pair only when those detail windows are not in use.
+    if (wfChartBoxC.z > 0.) {
+      wfLay(wfInsetB, wfInsetBedB, wfChartBoxC, wfInsetB, wfInsetBedB, wfInsetBoxB, 1., wp, chart, bed, charted);
+    }
     // Two scenes' charts may cover this water. The closer study goes on top: a scene's chart of its own site
     // over another's chart of the whole place, otherwise the chart of the scene the sensor is on.
     if (wfBOver > .5) {
@@ -642,8 +693,19 @@ const seaMain = /* glsl */`
     wfLay(wfChart, wfBed, wfChartBox, wfInset, wfInsetBed, wfInsetBox, 1., wp, chart, bed, charted);
     float coastal = charted;
   #endif
+  float clearBay = 0.;
+  if (wfIsland > .5) {
+    vec4 box = wfChartBox;
+    #ifdef WF_WORLD
+    if (wfIsland > 1.5) box = wfChartBoxB;
+    #endif
+    vec2 side = abs((wp - box.xy) / box.zw - .5);
+    clearBay = 1. - smoothstep(.35,.5,max(side.x,side.y));
+  }
   float shore = chart.r, expWind = chart.b, expSwell = chart.a, turbid = bed.r, reef = bed.g, surfable = bed.b;
-  vec4 lump = wfGrain(wp / 37.), broad = wfGrain(wp / 210. + 3.7);
+  vec2 seaXY = mat2(.809, .588, -.588, .809) * wp;
+  vec4 broad = wfGrain(seaXY / 210. + 3.7);
+  vec4 lump = wfGrain((wp + 34. * broad.bg) / 37.);
   float depth = max(.05, chart.g * (.8 + .4 * broad.r) - .5 * (lump.g - .5) * smoothstep(1., 4., chart.g) + wfWeather.z * smoothstep(.25, 1.2, chart.g));
   #ifdef WF_WORLD
     // On the open coast the shelf widens in broken patches. Leave the local
@@ -661,11 +723,15 @@ const seaMain = /* glsl */`
   float gust = .4 * wfGrain(vec2(.857 * wp.x + .515 * wp.y, -.515 * wp.x + .857 * wp.y) / 470. + wfGust).b + .28 * wfGrain(vec2(.682 * wp.x - .731 * wp.y, .731 * wp.x + .682 * wp.y) / 830. - wfGust * .6).r
     + .32 * wfGrain(vec2(.866 * wp.x + .5 * wp.y, -.5 * wp.x + .866 * wp.y) / 2900. + wfGust * .18).g, shallow = smoothstep(.15, 1.2, depth);
   float energy = (.06 + .94 * expWind) * (.5 + gust) * shallow * wfWeather.x;
+  // Gentle refraction and small differences in travel time keep wave
+  // trains coherent at close range and break up the tile at wide scales.
+  vec2 drift = (broad.ba - .5) * 52. + (lump.ar - .5) * 6.2;
+  vec2 waveXY = wp + drift;
   vec2 slope = vec2(0.), swellSlope = vec2(0.);
   float rough = .0022, crest = 0.;
   for (int i = 0; i < 4; i++) {
     vec2 ua = wfAxis[i].xy, va = vec2(-ua.y, ua.x);
-    vec4 t = texture2D(wfWaves, vec2(dot(wp, ua), dot(wp, va)) * wfAxis[i].z + wfShift[i]);
+    vec4 t = texture2D(wfWaves, vec2(dot(waveXY, ua), dot(waveXY, va)) * wfAxis[i].z + wfShift[i]);
     vec2 s = (t.rg - .5) * 8.;
     float share = wfAxis[i].w * energy;
     slope += sqrt(share) * (s.x * ua + s.y * va);
@@ -675,7 +741,7 @@ const seaMain = /* glsl */`
   float swellEnergy = expSwell * smoothstep(.3, 2.5, depth) * (1. + .8 * smoothstep(14., 3., depth));
   for (int i = 0; i < 4; i++) {
     float k = length(wfTrain[i].xy), seen = 1. - smoothstep(.16, .42, wfPixel * k / 6.2832), a = wfTrain[i].z * swellEnergy;
-    swellSlope += wfTrain[i].xy / k * a * seen * cos(dot(wp, wfTrain[i].xy) - wfTrain[i].w);
+    swellSlope += wfTrain[i].xy / k * a * seen * cos(dot(waveXY, wfTrain[i].xy) - wfTrain[i].w);
     rough += .5 * a * a * (1. - seen * seen);
   }
   slope += swellSlope;
@@ -687,7 +753,7 @@ const seaMain = /* glsl */`
   float capsAt = mix(.81, .7, clamp((wfWind.z - 3.) / 9., 0., 1.)) - .07 * clamp((wfWind.z - 12.) / 10., 0., 1.) - .06 * (wfWeather.x - 1.) + .16 * (1. - expWind) - .05 * (gust - .5);
   float foam = smoothstep(capsAt, capsAt + .035, crest) * (.55 + .6 * lace) * shallow;
   // a crest that has broken leaves a streak of thinning foam upwind of itself
-  vec2 back = wp - wfWind.xy * 3.5;
+  vec2 back = waveXY - wfWind.xy * 3.5;
   float behind = .5 * texture2D(wfWaves, vec2(dot(back, wfAxis[0].xy), dot(back, vec2(-wfAxis[0].y, wfAxis[0].x))) * wfAxis[0].z + wfShift[0]).a
     + .32 * texture2D(wfWaves, vec2(dot(back, wfAxis[1].xy), dot(back, vec2(-wfAxis[1].y, wfAxis[1].x))) * wfAxis[1].z + wfShift[1]).a + .09;
   foam += smoothstep(capsAt - .004, capsAt + .05, behind) * .2 * lace * shallow;
@@ -697,7 +763,12 @@ const seaMain = /* glsl */`
     vec2 off = wfOpenAt(wp + wfSwellFrom * 50.), far = wfOpenAt(wp + wfSwellFrom * 120.);
     seaward = max(sea, mix(1., max(off.y * .8 + off.x * .2, .85 * (far.y * .8 + far.x * .2)), charted));
   }
-  float along = wfGrain(wp / 61.).a;
+  float along = wfGrain((seaXY + 24. * broad.ga) / 61.).a;
+  // Crossing roughness shoulders the crests. On the near side, thin
+  // broken scallops run up a beach in a different rhythm to the swell.
+  vec2 rollXY = vec2(dot(waveXY, wfSwellFrom), dot(waveXY, vec2(-wfSwellFrom.y, wfSwellFrom.x)));
+  vec4 current = wfGrain(rollXY / vec2(38., 6.4) + .32 * lump.ga);
+  float spray = smoothstep(.29, .78, .49 * current.a + .28 * lace + .23 * lump.g);
   if (shore < 160.) {
     float reach = 10. + 70. * seaward;                                      // how far out the swell starts to break
     // lines of surf are broken along their length and come only to a shore that shelves; stone and rock just wash at the foot
@@ -706,48 +777,130 @@ const seaMain = /* glsl */`
     float surf = roll * smoothstep(reach, reach * .35, shore) * smoothstep(1.5, 6., shore) * smoothstep(.12, .5, seaward) * smoothstep(.75, .95, surfable);
     float swash = (1. - smoothstep(1.2 + 7. * seaward, 2.5 + 11. * seaward, shore + 3.5 * (lace - .5)));
     float edge = (1. - smoothstep(.0, 1.6, shore)) * .5;                    // even the calmest beach has a wet white line
-    foam += surfable * ((surf * (.35 + .9 * lace) + swash * (.45 + .75 * lace)) * (.25 + .75 * seaward) + edge * surfable);
+    float lipDist = 5.5 + 8. * seaward + (lump.r - .5) * 5. + spray * 3.;
+    float sweep = abs(shore - lipDist - 2. * sin(wfGust.x * 450. + along * 5.));
+    float trace = (1. - smoothstep(.13, 2.14, sweep)) * spray * (.33 + .64 * seaward);
+    foam += surfable * ((surf * (.35 + .9 * lace) + swash * (.45 + .75 * lace)) *
+      (.25 + .75 * seaward) + edge * surfable + trace * surfable);
   }
   // a reef rim or a bar breaks the swell wherever the water shoals to wading depth with the sea behind it
   float breaking = seaward * (1. - smoothstep(.45, 1.35, depth)) * smoothstep(.02, .3, depth) * smoothstep(.25, .7, seaward) * step(1.5, shore);
-  foam += breaking * (.3 + 1.1 * lace) * (.6 + .6 * along);
+  // Receding foam is torn into islands, then drawn off the bank
+  // in fine streaks. Average sub-pixel flecks out of wide shots.
+  float bubbly = mix(smoothstep(.28, .69, lace), .53, smoothstep(1., 5., wfPixel));
+  float washover = smoothstep(.42, .72, .46 * along + .32 * lump.b + .22 * bubbly);
+  float rim = smoothstep(.55, 1.2, depth) * (1. - smoothstep(1.2, 2.9, depth));
+  // White lace along the crest, tapering into streaks over the flat.
+  float crestDepth = depth + .15 * (spray - .48) + .2 * (bubbly - .5);
+  float lips = smoothstep(.43, .73, crestDepth) * (1. - smoothstep(.81, 1.48, crestDepth));
+  float comb = smoothstep(.36, .78, .39 * current.g + .34 * crest + .27 * lace);
+  foam += breaking * (.22 + .87 * bubbly) * (.47 + .87 * along) *
+    (.019 + .9 * lips + .14 * comb + .48 * spray * lips);
+  foam += reef * rim * seaward * washover * (.23 + .64 * bubbly);
   foam = clamp(foam, 0., 1.);
 
   // ---- what the water column sends back: the bed seen through the depth of water over it, or the colour of
   // deep water where the bed is out of sight. Red light dies in the first few metres, green carries, blue carries furthest.
-  vec4 fine = wfGrain(wp / 4.3), head = wfGrain(wp / 13. + 11.);
+  vec2 rockXY = wp + (lump.rb - .5) * 16. + (broad.ga - .5) * 37.;
+  vec4 fine = wfGrain((seaXY + .9 * drift) / 4.3), head = wfGrain(rockXY / 13. + 11.);
   // coral sand is nearly white; the bed of a mainland harbour is grey-brown mud
-  vec3 sand = mix(vec3(.25, .23, .17), vec3(.56, .51, .39), reef) * (.86 + .28 * lump.r);
+  vec3 sand = mix(vec3(.25, .23, .17), vec3(.49, .45, .32), reef) * (.86 + .28 * lump.r);
   // coral heads stand in clusters on a reef: dark olive knolls from a few metres to a few tens across, each in a halo of clean sand
-  float knoll = .5 * head.r + .3 * fine.g + .2 * lump.b, cluster = smoothstep(.42, .62, wfGrain(wp / 150. + 9.).a);
-  float heads = smoothstep(.59, .73, knoll) * cluster * smoothstep(.6, 1.6, depth);
-  float halo = smoothstep(.53, .63, knoll) * cluster * (1. - heads);
+  float knoll = .48 * head.r + .28 * fine.g + .24 * lump.b;
+  float cluster = smoothstep(.34, .68, wfGrain((rockXY + drift) / 122. + 9.).a);
+  float heads = smoothstep(.53, .77, knoll) * cluster * smoothstep(.6, 1.6, depth);
+  float halo = smoothstep(.49, .62, knoll) * cluster * (1. - heads);
   float grass = smoothstep(.56, .74, .65 * wfGrain(wp / 95. + 5.).g + .35 * lump.b) * smoothstep(1.2, 3., depth) * (1. - reef) * .5;
   // a reef flat is pavement and rubble in wading depth: brown and olive with algae, streaked with sand, darkest at its seaward crest
-  vec2 warped = wp + (fine.rg - .5) * 9. + (head.ba - .5) * 22.;
+  vec2 warped = rockXY + (fine.rg - .5) * 5. + (head.ba - .5) * 15.;
   vec4 turf = wfGrain(warped / 27. + 4.), rubble = wfGrain(wp / 1.3 + 2.), gravel = wfGrain(warped / 3.1);
   float algal = smoothstep(.34, .66, .34 * turf.r + .22 * lump.a + .2 * gravel.b + .14 * fine.b + .1 * rubble.r);
-  vec3 pavement = mix(vec3(.25, .21, .13), vec3(.1, .11, .065), algal) * (.7 + .35 * rubble.g + .25 * gravel.r);
+  float fingers = smoothstep(.14, .81, .45 * current.b + .38 * current.g + .17 * turf.r);
+  vec3 pavement = mix(vec3(.19, .19, .153), vec3(.071, .104, .09), algal) *
+    (.51 + .31 * rubble.g + .24 * gravel.r + .39 * fingers);
   pavement = mix(pavement, sand * .8, smoothstep(.6, .78, .45 * broad.b + .35 * turf.g + .2 * gravel.g) * .7);
-  float flat_ = reef * (1. - smoothstep(.8, 2.2, depth)) * (.8 + .2 * broad.g);
+  float flat_ = reef * (1. - smoothstep(.66, 2.25, depth + 1.21 * (fingers - .5))) * (.92 + .08 * broad.g);
   vec3 floorTint = mix(sand * (1. + .12 * halo), pavement, flat_);
   floorTint = mix(floorTint, vec3(.085, .1, .055), max(reef * heads * .8, grass));
   float wisps = .55 + .9 * wfGrain(wp / 140. + lump.rg * .6).r;
-  float murk = (1. - reef) * (.1 + .35 * (1. - expSwell)) * smoothstep(700., 0., shore) * coastal;       // harbour and inshore water is never clear
+  float murk = (1. - reef) * (.085 + .25 * (1. - expSwell)) * (1. - smoothstep(0., 700., shore)) * coastal;       // harbour and inshore water is never clear
+  murk *= 1. - .86 * clearBay;
   float silt = clamp(turbid * wisps + murk, 0., 1.);
   vec3 clarity = vec3(.34, .062, .036) + silt * vec3(.5, .55, .7);
   // harbour murk is grey-green; fines from coral sand are milky and bright
   vec3 body = mix(mix(wfDeep, vec3(.2, .23, .16), murk * .35), vec3(.4, .5, .44), clamp(turbid * wisps, 0., 1.));
-  vec3 column = body + (floorTint - body) * exp(-2.1 * clarity * depth);
+  // Deep blue gullies cut between the banks. Sunlit lobes of sand and
+  // olive coral darken towards the drop-off instead of ending in a disc.
+  vec2 groove = mat2(.45, .893, -.893, .45) * (rockXY + 11. * turf.rg);
+  vec4 ridges = wfGrain(groove / vec2(114., 32.));
+  float gutter = smoothstep(.27, .76, .52 * ridges.a + .31 * broad.g + .17 * turf.b);
+  float transition = smoothstep(1.4, 4.1, depth) * smoothstep(8., 206., shore);
+  float cleft = smoothstep(.32, .84, .33 * broad.g + .27 * turf.g + .4 * ridges.r);
+  float highBank = smoothstep(3.6, 9., depth) * (1. - smoothstep(400., 830., shore));
+  float lagoon = smoothstep(8., 14., depth) * (1. - smoothstep(21., 30., depth));
+  float lens = 1. + reef * transition * (.22 + .82 * gutter + 1.28 * cleft);
+  lens = mix(lens, 1.2 + .65 * gutter, lagoon);
+  lens += 1.2 * reef * highBank * (1. - smoothstep(.3, .56, surfable));
+  vec3 attenuation = exp(-2.1 * clarity * depth * lens);
+  // Fine sediment from an inland river absorbs blue light. Use the
+  // chart's plume for the river's meanders and its fan at the mouth.
+  if (wfEstuary > .5) {
+    float mud = smoothstep(.025,.51,turbid * (.73+.27*wisps));
+    // The river has only a short fetch. Keep the bright line of
+    // breakers on the open strand and let it die out upriver.
+    foam *= 1. - .984 * mud * (1. - smoothstep(.08,.62,expSwell));
+    vec3 clay = mix(vec3(.046,.07,.064),vec3(.105,.068,.054),smoothstep(.38,.83,.65*broad.r+.35*ridges.a));
+    if (wfEstuary > 1.5) clay = mix(vec3(.079,.188,.168),vec3(.253,.357,.288),.54*broad.g+.46*ridges.b);
+    body = mix(body,clay*(.69+.39*wisps),mud);
+    floorTint = mix(floorTint,vec3(.108,.078,.042)*(.82+.27*turf.b),mud);
+  }
+  vec3 column = body + (floorTint - body) * attenuation;
   // The broad turquoise inner slope, darker blue holes in the lagoon
   // and the pale green tongues of sand beside the reef flat. Reuse the
   // seabed grain so the two sizes of colour follow the same ledges.
-  float shelf = smoothstep(.65, 3.1, depth) * (1. - smoothstep(7., 22., depth));
-  float pools = smoothstep(.4, .74, .52 * broad.a + .3 * lump.g + .18 * turf.b);
+  float shelf = smoothstep(.65, 3.1, depth) * (1. - smoothstep(6., 22., depth * lens));
+  float pools = smoothstep(.32, .77, .35 * broad.a + .2 * lump.g + .2 * turf.b + .25 * ridges.g);
   float clearReef = reef * (1. - silt);
   column *= 1. - .35 * pools * clearReef * smoothstep(4., 14., depth);
-  column = mix(column, vec3(.028, .385, .38), shelf * clearReef * (.42 - .21 * pools) * (1. - heads));
+  column = mix(column, vec3(.01, .218, .255), shelf * clearReef * (.42 - .21 * pools) * (1. - heads));
   column += vec3(.025, .043, .047) * clearReef * halo * shelf;
+  // Dissolved minerals lend deeper lagoon water a cool translucent blue.
+  column += vec3(.001, .019, .027) * clearReef * lagoon * (1. - pools);
+  // Sand channels run across the shelf between broken coral heads.
+  // Warp both scales by the same bed contours so they join naturally.
+  float beach = smoothstep(.43, .71, .38 * turf.a + .36 * head.b + .26 * fine.r);
+  float clearShelf = shelf * clearReef * (1. - heads);
+  column = mix(column, vec3(.048, .394, .389), .37 * clearShelf * beach * (1. - pools));
+  column = mix(column, vec3(.012, .12, .22), .34 * clearShelf * pools);
+  // Blue water drops away sharply on the exposed side. Fine pale sand
+  // settled behind the same crest colours the bottom of sheltered pools.
+  float oceanSide = smoothstep(.52, .93, seaward) * smoothstep(32., 193., shore);
+  float apron = smoothstep(1.2, 3.8, depth) * (1. - smoothstep(6., 10., depth));
+  column = mix(column, wfDeep, .64 * clearReef * apron * oceanSide);
+  column = mix(column, vec3(.014, .281, .276), .38 * clearReef * apron *
+    (1. - oceanSide) * (1. - heads) * smoothstep(42., 214., shore));
+  // Backlit sand, troughs and small sparkles moving over the floor.
+  // Thin patterns are averaged into the broad colour in wide pictures.
+  float focus = 1. - smoothstep(.12, 1.2, wfPixel);
+  float shafts = 1. - smoothstep(.5, 6.7, depth);
+  float waveLens = smoothstep(.63, .95, .58 * gravel.a + .24 * fine.g + .18 * crest);
+  float ray = 1. - smoothstep(.018, .125, abs(.41 * rubble.g + .29 * gravel.a + .3 * lace - .48));
+  column *= 1. + (waveLens * .29 + (ray - .25) * .16) * shafts * focus * (1. - silt);
+  // The tideline shadows the foot of an exposed wall or stone beach.
+  float wall = 1. - smoothstep(0., 3.8 + 3.2 * lump.r, abs(shore));
+  column *= 1. - .48 * wall * (1. - surfable * .75);
+  // A little yellow light makes it through to the white coral sand
+  // under the knee-deep tidal flats in a clear tropical bay.
+  float tidalFlat = clearBay * (1. - smoothstep(.45, 2.5, depth)) * (1. - grass);
+  column *= vec3(1. + .19 * tidalFlat, 1. + .12 * tidalFlat, 1. - .21 * tidalFlat);
+  // Long streaks of reflected sky between darker gusts. Use a wind
+  // frame to keep the streaks fixed to the sea when the camera turns.
+  vec2 windUV = vec2(dot(wp, wfWind.xy), dot(wp, vec2(-wfWind.y, wfWind.x)));
+  vec4 lanes = wfGrain(windUV / vec2(82., 8.) + 1.6 * lump.rg + wfGust * 4.);
+  float line = smoothstep(.53, .92, .67 * lanes.r + .33 * lace);
+  float glitterLane = line * smoothstep(.1, .82, energy) * (1. - smoothstep(4., 15., wfPixel));
+  column *= .85 + .18 * gust + .11 * broad.b + .18 * glitterLane;
+  column += vec3(.006, .013, .014) * glitterLane;
 `;
 const seaFragment = /* glsl */`
   ${seaMain}
@@ -757,6 +910,70 @@ const seaFragment = /* glsl */`
   float wet = wfWeather.y * (.75 + .5 * wfGrain(wp / 9. + wfGust * 60.).b);
   rough += .05 * wet;
   if (wfSensor < .5) {
+    ${showerFragment}
+    if (wfIsland < .5 && wfEstuary < .5 && charted > .01 && clearReef > .02) {
+      // The inner shelf runs underwater for some distance behind the
+      // crest. Farther in, only crowns of the small reefs catch the sun.
+      float inner = max(0., charted - bed.a);
+      if (inner > 0.) {
+        float cover = smoothstep(.32,.78,.54*broad.g+.31*ridges.g+.15*turf.b);
+        float crowns = smoothstep(.52,.77,.34*broad.b+.37*lump.a+.29*head.r);
+        float tint = mix(.71,.96,cover) * (1. - .61*crowns);
+        vec3 blue = mix(vec3(.007,.061,.117),wfDeep,.58*cover);
+        // Sand plumes spill past the apron, breaking the outline of the
+        // shallow heads while the channels retain their dark blue colour.
+        float spill = smoothstep(.02,.13,inner) * (1.-smoothstep(.31,.83,inner));
+        vec3 cyan = mix(vec3(.014,.256,.258),vec3(.01,.16,.21),cover);
+        float tongue = spill * clearReef * smoothstep(1.,3.,depth) * (1.-smoothstep(7.2,14.,depth));
+        column = mix(column,cyan,tongue*(.68-.33*heads));
+        float pool = smoothstep(.18,.83,inner+.22*(gutter-.5)+.12*(turf.b-.5));
+        column = mix(column,blue,clearReef*pool*tint);
+      }
+      // Close enough to see through individual moving ripples. Small
+      // shell fragments sit on the sand, in the gaps between algae.
+      if (wfPixel < .77 && depth < 4.) {
+        vec2 bedXY = wp + slope * (.08+.23*depth);
+        vec4 chips = wfGrain(bedXY/.44 + .31*rubble.rb);
+        vec4 flecks = wfGrain(bedXY/.137);
+        float lines = dot(chips.ag-.5,vec2(.46,.54)) + .24*(rubble.b-.5);
+        float sandLine = 1.-smoothstep(.012,.076,abs(lines));
+        float detail = (1.-smoothstep(.15,.77,wfPixel)) *
+          (1.-smoothstep(.68,4.,depth)) * clearReef;
+        float cracks = smoothstep(.44,.72,.57*chips.b+.23*rubble.b+.2*flecks.r);
+        float shelly = smoothstep(.59,.86,.45*chips.r+.55*flecks.g);
+        column *= 1.+detail*(.24-.43*cracks+.18*sandLine+.17*(flecks.b-.5));
+        column += vec3(.132,.118,.076)*shelly*detail*(.45+.55*flat_);
+      }
+    }
+    // Resolve isolated breaking crests into spray, then milky windrows.
+    // The two scales merge into the ordinary whitecap at a distance.
+    if (wfPixel < .85 && depth > 4. && shore > 30. && crest > capsAt - .095) {
+      float scale = (1. - smoothstep(.08, .85, wfPixel)) * smoothstep(4., 13., depth)
+        * smoothstep(30., 72., shore) * smoothstep(capsAt - .095, capsAt - .028, crest);
+      vec2 capUV = windUV;
+      vec4 torn = wfGrain(capUV / vec2(.38, .91) + vec2(wfShoreClock * 3., 0.) + 1.18 * rubble.gb);
+      vec4 droplets = wfGrain(capUV / vec2(.097, .16) + vec2(wfShoreClock * 11., 0.) + .92 * torn.bg);
+      float fissure = abs(.55 * torn.a + .25 * lace + .2 * droplets.g - .48);
+      float glisten = 1. - smoothstep(.012, .076, fissure);
+      float broken = smoothstep(.29, .8, .41 * torn.g + .42 * droplets.b + .17 * lace);
+      float fresh = .15 + .47 * broken + .27 * glisten + .26 * droplets.a;
+      float mist = (.06 + .19 * torn.r + .26 * broken) * smoothstep(.39, .85, droplets.g);
+      foam = mix(foam, clamp(foam * fresh + mist, 0., 1.), scale);
+      column += vec3(.019, .052, .057) * scale * (.49 + .51 * torn.b);
+    }
+    // In a close view an unbroken band of white at the chart's
+    // waterline can look like paint. Open small holes in the foam:
+    // the same fragments continue up the bank on the sandy islands.
+    if (shore < 22. && surfable > .43 && wfPixel < 1.2 && wfEstuary < .5 && wfIsland < .5) {
+      vec2 foamEdge = wfLace(wfGrainMap,wp);
+      float beach = (1. - smoothstep(10.,22.,shore)) *
+        (1. - smoothstep(.18,1.2,wfPixel)) * smoothstep(.43,.82,surfable);
+      float sheet = 1. - smoothstep(.31,1.83,shore + .4*(lace-.5));
+      float surf = clamp(.29+.93*foamEdge.x+.36*foamEdge.y,0.,1.);
+      float fringe = clamp(.60+.42*foamEdge.x+.20*foamEdge.y,0.,1.);
+      foam = mix(foam, mix(foam*surf,fringe,sheet), beach);
+      column = mix(column,vec3(.24,.276,.243),beach*sheet);
+    }
     diffuseColor.rgb = mix(mix(column, vec3(.33, .39, .42), .32 * wet), vec3(.82, .84, .84), foam);
     #if NUM_DIR_LIGHTS > 0
       vec3 toEye = normalize(wfEye - wfWorld);
@@ -780,10 +997,24 @@ const seaFragment = /* glsl */`
       vec2 need = -halfWay.xz / max(halfWay.y, .05) - slope;
       float glint = exp(-dot(need, need) / rough) / (3.1416 * rough);
       // single glints show only where a pixel is a few facets wide: tens of metres of sea average to an even sheen
-      float sparkle = mix(.45 + 1.1 * wfGrain(wp / max(wfPixel * 1.6, .35) + wfGust * 300.).a, 1., smoothstep(3., 14., wfPixel));
+      float fleck = wfGrain(wp / max(wfPixel * 1.6, .35) + wfGust * 300.).a;
+      float sparkle = mix(.52 + 2.9 * fleck * fleck * fleck * fleck, 1., smoothstep(3., 14., wfPixel));
       float towardSun = .02 + .98 * pow(1. - clamp(dot(toEye, halfWay), 0., 1.), 5.);
       // (the full figure would saturate any detector; the picture keeps a share of it, enough to burn out the middle of the path)
       vec3 glitter = sunLight * towardSun * min(.4 * glint * sparkle / (4. * max(toEye.y, .06) * pow(max(halfWay.y, .3), 4.)), 9.);
+      if (clearBay > .0 && shore < 1600.) {
+        float reflected;
+        #ifdef WF_WORLD
+        if (wfIsland > 1.5)
+          reflected = wfHills(wfBedB,wfChartBoxB,wp,bounce,shore,rough);
+        else
+        #endif
+          reflected = wfHills(wfBed,wfChartBox,wp,bounce,shore,rough);
+        reflected *= clearBay * (1. - smoothstep(950.,1600.,shore));
+        vec3 slopeTint = skyLight * vec3(.045,.077,.042) * (.72 + .44 * broad.g);
+        heaven = mix(heaven, slopeTint, reflected * .93);
+        glitter *= 1. - .91 * reflected;
+      }
       wfShine = (heaven * mirror + glitter) * (1. - foam) * (1. - .55 * wet);
       wfThrough = 1. - mirror * (1. - foam);
       // Wave faces turned to the sun are a little brighter than those turned away, in or out of the glitter.
@@ -798,7 +1029,8 @@ const seaFragment = /* glsl */`
       vec3 radarWay = inverseTransformDirection(directionalLights[0].direction, viewMatrix);
       ripple *= 1. + clamp(5. * dot(slope, radarWay.xz), -.75, 2.);
     #endif
-    diffuseColor.rgb = vec3(pow(clamp(ripple + .5 * foam, 0., 1.), 1.6));
+    ripple *= .86 + .26 * lanes.b + .18 * glitterLane;
+    diffuseColor.rgb = vec3(pow(clamp(ripple + .54 * foam, 0., 1.), 1.6));
   } else {
     // Infrared: the sea is one cool temperature. Shoal water and foam differ by a shade, no more.
     diffuseColor.rgb = vec3(.08 + .8 * (wfTone.y + .025 * (1. - smoothstep(0., 5., depth)) * coastal + .05 * foam + .15 * slope.x * slope.y - .012 * wet));
@@ -812,7 +1044,7 @@ function seaMaterial(uniforms, name, world = false) {
     shader.vertexShader = 'varying vec3 wfWorld;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nwfWorld = (modelMatrix * vec4(transformed, 1.)).xyz;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\n' + (world ? '#define WF_WORLD\n' : '') + seaPars
-        + (world ? worldPars + 'uniform sampler2D wfChartB, wfBedB, wfInsetB, wfInsetBedB;\nuniform vec4 wfChartBoxB, wfInsetBoxB[2];\nuniform float wfUseB, wfBOver;\n' : '') + seaReach(world))
+        + (world ? worldPars + 'uniform sampler2D wfChartB, wfBedB, wfInsetB, wfInsetBedB;\nuniform vec4 wfChartBoxB, wfInsetBoxB[2], wfChartBoxC;\nuniform float wfUseB, wfBOver;\n' : '') + seaReach(world) + seaReflection + showerPars)
       .replace('#include <normal_pars_fragment>', '#include <normal_pars_fragment>\n')
       .replace('#include <color_fragment>', seaFragment)
       .replace('#include <opaque_fragment>', 'outgoingLight = totalDiffuse * wfThrough + wfShine;\n#include <opaque_fragment>');
@@ -827,11 +1059,11 @@ function seaMaterial(uniforms, name, world = false) {
 function seaUniforms(color) {
   const {grain, waves} = seaTiles();
   return {
-    wfSensor: look.sensor, wfEye: look.eye,
-    wfWaves: {value: waves}, wfGrainMap: {value: grain}, wfChart: {value: null}, wfBed: {value: null}, wfChartBox: {value: new THREE.Vector4(-1e7, -1e7, 2e7, 2e7)},
+    wfSensor: look.sensor, wfEye: look.eye, wfIsland: {value: 0}, wfEstuary: {value: 0},
+    wfShoreClock: wakeClock, wfWaves: {value: waves}, wfGrainMap: {value: grain}, wfChart: {value: null}, wfBed: {value: null}, wfChartBox: {value: new THREE.Vector4(-1e7, -1e7, 2e7, 2e7)},
     wfDeep: {value: new THREE.Color(color).multiplyScalar(.82)}, wfWind: {value: new THREE.Vector4()}, wfTone: {value: new THREE.Vector2(.035, .055)},
     wfAxis: {value: WAVE_SIZES.map(() => new THREE.Vector4())}, wfTrain: {value: TRAINS.map(() => new THREE.Vector4())}, wfShift: {value: WAVE_SIZES.map(() => new THREE.Vector2())},
-    wfGust: {value: new THREE.Vector2()}, wfSwellFrom: {value: new THREE.Vector2()}, wfWeather: seaWeather,
+    wfGust: {value: new THREE.Vector2()}, wfSwellFrom: {value: new THREE.Vector2()}, wfWeather: seaWeather, wfAir: air, wfImpact: {value:new THREE.Vector2()},
     wfInset: {value: openTextures().chart}, wfInsetBed: {value: openTextures().bed}, wfInsetBox: {value: [new THREE.Vector4(), new THREE.Vector4()]}, wfInsetGuard: {value: 0},
   };
 }
@@ -840,7 +1072,17 @@ function seaUniforms(color) {
 // the scene stands.
 function lodge(uniforms, slot, info, placed) {
   const boxes = uniforms['wfInsetBox' + slot].value, inset = info?.inset;
-  if (!inset) { for (const b of boxes) b.set(0, 0, 0, 0); return; }
+  if (!inset) {
+    for (const b of boxes) b.set(0, 0, 0, 0);
+    // The renderer still binds samplers whose windows are closed. Drop the
+    // previous coast's textures unless a third chart is using this pair.
+    if (slot !== 'B' || !uniforms.wfChartBoxC.value.z) {
+      const {chart, bed} = openTextures();
+      uniforms['wfInset' + slot].value = chart;
+      uniforms['wfInsetBed' + slot].value = bed;
+    }
+    return;
+  }
   const ox = placed.x - info.box[0], oz = placed.y - info.box[1];
   uniforms['wfInset' + slot].value = inset.chart; uniforms['wfInsetBed' + slot].value = inset.bed; uniforms.wfInsetGuard.value = inset.guard;
   boxes.forEach((b, i) => { const q = inset.boxes[i]; if (q) b.set(q[0] + ox, q[1] + oz, q[2], q[3]); else b.set(0, 0, 0, 0); });
@@ -862,31 +1104,64 @@ export function seaMotion(wind, swell) {
     animate(uniforms, t) {
       layers.forEach((l, i) => uniforms.wfShift.value[i].set((-l.speed * t * SLOW / l.size) % 1, 0));
       trains.forEach((w, i) => uniforms.wfTrain.value[i].set(w.kx, w.kz, w.slope, (w.omega * t * SLOW) % (2 * Math.PI)));
+      // Short-lived drops run on the watch itself. Wrap on the CPU so
+      // a late still has the same precision as the opening picture.
+      uniforms.wfImpact.value.set((1.37*t)%256,(1.79*t)%256);
       uniforms.wfGust.value.set((wx * t * SLOW * 3 / 520) % 256, (wz * t * SLOW * 3 / 520) % 256);
     },
   };
 }
 export const setWakeClock = t => { wakeClock.value = (t * SLOW * .2) % 256; };
 
-// The sea of the continuous world: one surface for the whole picture. It reads the chart of the scene the
-// sensor is on (wfChart), of one neighbour whose chart overlaps the picture (wfChartB), and beyond both the
-// coast of the map (worldPars, fed by world-ground.js). The caller sets its wind, swell and colour from the
-// scenes about and moves it with seaMotion().
+// The continuous world has one sea. A and B have their own inset charts
+// for close views. In a wide overview a third, distant, chart C can take
+// the place of B's fine windows. This does not need any new samplers,
+// texture copies or extra passes. The map supplies the rest of the coast.
 export function worldSea(field) {
   const {chart, bed} = openTextures();
   const uniforms = {...seaUniforms(0x143a55), ...field, wfChartB: {value: chart}, wfBedB: {value: bed}, wfChartBoxB: {value: new THREE.Vector4(-1e7, -1e7, 2e7, 2e7)}, wfUseB: {value: 0},
     wfInsetB: {value: chart}, wfInsetBedB: {value: bed}, wfInsetBoxB: {value: [new THREE.Vector4(), new THREE.Vector4()]}, wfBOver: {value: 0}};
+  uniforms.wfChartBoxC = {value: new THREE.Vector4(0,0,0,0)};
   uniforms.wfChart.value = chart; uniforms.wfBed.value = bed;
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), seaMaterial(uniforms, 'wf-sea-world', true));
   mesh.receiveShadow = true; mesh.name = 'world sea'; mesh.frustumCulled = false;
+  function outerChart(scene, aim, span) {
+    const box = uniforms.wfChartBoxC.value;
+    // Release the last binding even when the new neighbour has no insets.
+    if (box.z > 0) {
+      box.set(0,0,0,0);
+      uniforms.wfInsetB.value = chart;
+      uniforms.wfInsetBedB.value = bed;
+    }
+    if (!scene) return;
+    const c = scene.ground.chart, info = c.chart.userData.wf;
+    // Height and sediment maps have their own interpretation of bed.a.
+    if (info?.heights || info?.sediment) return;
+    const second = uniforms.wfChartB.value.userData.wf;
+    if (second?.inset) {
+      if (span < 50000) return;
+      const placed = uniforms.wfChartBoxB.value;
+      const x = aim.x - placed.x + second.box[0];
+      const z = aim.z - placed.y + second.box[1];
+      for (const [u,v,w,h] of second.inset.boxes) {
+        if (Math.abs(x-u-w/2) < w/2 + 8000 && Math.abs(z-v-h/2) < h/2 + 8000) return;
+      }
+    }
+    box.set(c.box[0]+scene.x,c.box[1]+scene.z,c.box[2],c.box[3]);
+    uniforms.wfInsetB.value = c.chart;
+    uniforms.wfInsetBedB.value = c.bed;
+  }
   // Whoever hands this sea a chart hands it a texture and a box. The windows a chart carries, and which of two
   // charts is the closer study, ride on the texture (tagged()): find them as the picture is drawn.
   mesh.onBeforeRender = () => {
     const a = uniforms.wfChart.value?.userData.wf, b = uniforms.wfUseB.value > 0 ? uniforms.wfChartB.value?.userData.wf : null;
-    lodge(uniforms, '', a, uniforms.wfChartBox.value); lodge(uniforms, 'B', b, uniforms.wfChartBoxB.value);
+    lodge(uniforms, '', a, uniforms.wfChartBox.value);
+    lodge(uniforms, 'B', uniforms.wfChartBoxC.value.z > 0 ? null : b, uniforms.wfChartBoxB.value);
+    uniforms.wfIsland.value = a?.heights ? 1 : b?.heights ? 2 : 0;
+    uniforms.wfEstuary.value = a?.sediment || b?.sediment || 0;
     uniforms.wfBOver.value = (b?.level || 0) > (a?.level || 0) ? 1 : 0;
   };
-  return {mesh, uniforms, open: {chart, bed}};
+  return {mesh, uniforms, outerChart, open: {chart, bed}};
 }
 let openPair;
 function openTextures() {
@@ -940,7 +1215,8 @@ export function finishWater(group, extent, records) {
     motion.set(uniforms);
   }
   // Wave phase as a function of the watch time alone.
-  const animate = t => { for (const {uniforms} of seas) motion.animate(uniforms, t); setWakeClock(t); };
+  const reflect = hullReflections(group, seaTiles().grain, wakeClock, wind);
+  const animate = t => { for (const {uniforms} of seas) motion.animate(uniforms, t); setWakeClock(t); reflect?.(); };
   animate(0);
   // the chart goes when the scene goes: with its sea, or, for a scene that has none of its own, with a keeper left in the group
   const own = chart.own || (chart.cols > 1 ? [chart.chart, chart.bed] : []), release = () => { for (const t of own) t.dispose(); };
@@ -959,7 +1235,7 @@ export function finishWater(group, extent, records) {
 //   the bow wave        broken water thrown off the stem along the first of the divergent crests
 // It blends as light added to the sea and light taken from it, so it sits correctly on deep water or shoal.
 const KNOT = .5144;
-const wakeClock = {value: 0};
+
 const wakePars = /* glsl */`
 uniform float wfSensor, wfWakeClock;
 uniform vec3 wfEye;
@@ -989,7 +1265,14 @@ vec3 wfKelvin(vec2 q, float x0, float k0, float pixel, float gain) {
   float side = sign(q.y);
   vec2 nt = normalize(vec2(-1., side * tt)), nd = normalize(vec2(-1., side * td));
   vec2 slope = st * nt + sd * nd;
-  float lip = pow(max(0., sin(pd + .8)), 4.) * ad * smoothstep(.6, .1, root) * exp(-xi / (wfHull.x * 1.3));        // the crests along the arms break, near the hull
+  float lip = pow(max(0., sin(pd + .8)), 4.) * ad * (1. - smoothstep(.1, .6, root)) * exp(-xi / (wfHull.x * 1.3));        // the crests along the arms break, near the hull
+  if (wfSensor < .5) {
+    // Fade the last fraction of a crest into the adjoining water. The
+    // analytic solution stops abruptly where its two branches coincide.
+    float edge = smoothstep(.0, .29, root);
+    slope *= edge;
+    lip *= edge;
+  }
   return vec3(slope, lip);
 }
 `;
@@ -998,8 +1281,22 @@ const wakeFragment = /* glsl */`
   float L = wfHull.x, B = wfHull.y, U = wfHull.z, pixel = max(length(dFdx(q)), length(dFdy(q)));
   float k0 = 9.81 / (U * U), froude = U / sqrt(9.81 * L);
   float astern = -L * .5 - q.x, run = astern / wfHull.w, fade = 1. - smoothstep(.55, 1., run);
+  // Wind bends wavelets away from a perfect V. Break up the optical
+  // reflections with a long swell and independent ripples. Restrict drift
+  // near the stem so white water stays attached to the hull.
+  vec4 swell = vec4(.5), ripples = vec4(.5);
+  vec2 waveAt = q;
+  if (wfSensor < .5) {
+    vec2 p = vec2(.93 * q.x + .37 * q.y, -.37 * q.x + .93 * q.y);
+    swell = wfGrain(p / vec2(34., 29.) + vec2(wfWakeClock, 0.));
+    ripples = wfGrain(p / vec2(9.4, 5.2) + .71 * swell.ba + vec2(wfWakeClock * 2., 0.));
+    float spread = smoothstep(.1, .97, (.5 * L - q.x) / L);
+    vec2 drift = (swell.rg - .5) * vec2(4.4, 3.7) + (ripples.ga - .5) * vec2(1.4, 1.63);
+    waveAt += drift * (.27 + .6 * spread);
+    q += drift * smoothstep(-.21, .17, astern / L) * vec2(.19, .66 + .88 * run);
+  }
   float waves = smoothstep(.07, .34, froude) * (1. - .6 * smoothstep(.42, .85, froude));      // a planing hull makes less wave for its speed
-  vec3 bow = wfKelvin(q, L * .42, k0, pixel, .6 * waves), stern = wfKelvin(q, -L * .46, k0, pixel, .34 * waves);
+  vec3 bow = wfKelvin(waveAt, L * .42, k0, pixel, .6 * waves), stern = wfKelvin(waveAt, -L * .46, k0, pixel, .34 * waves);
   vec2 slopeHere = (bow.xy + stern.xy) * fade;
   // the churned water astern
   vec4 streak = wfGrain(vec2(q.x / 14. + wfWakeClock, q.y / 2.2)), lace = wfGrain(vec2(q.x / 3.1 + wfWakeClock * 4., q.y / 1.3));
@@ -1014,13 +1311,68 @@ const wakeFragment = /* glsl */`
   float ahead = L * .5 - q.x, crestAt = .3536 * max(ahead - L * .05, 0.) + B * .5 * (1. - exp(-max(ahead, 0.) / (L * .16)));
   float thrown = wfChurn * smoothstep(2.5, 9., U) * exp(-max(ahead, 0.) / (L * (.14 + .4 * waves))) * smoothstep(-L * .01, L * .03, ahead);   // the white dies within a ship's length
   float spray = (1. - smoothstep(0., B * (.1 + .25 * thrown) + .6, abs(abs(q.y) - crestAt - B * .06))) * thrown * (.3 + .8 * lace.r);
-  float foamHere = clamp(churn + spray + (bow.z + stern.z) * fade * .9 * (.4 + lace.b), 0., 1.);   // breaking crests on the arms: thinner than the wake astern
+  // The narrow shoulder of white water stays close to the ship while
+  // the bow wave peels away. Trails on opposite sides break independently.
+  vec4 eddy = wfGrain(vec2(q.x / 8. + wfWakeClock * 2., q.y / 4.) + streak.ba);
+  float detail = 1. - smoothstep(.7, 4., pixel);
+  float bubbles = mix(.52, smoothstep(.32, .71, .64 * lace.a + .36 * eddy.g), detail);
+  float fringe = (.55 * streak.b + .45 * eddy.r - .5) * B;
+  float abeam = abs(q.y) - B * (.045 + .46 * smoothstep(0., L * .23, ahead));
+  float shoulder = 1. - smoothstep(.025 * B, .18 * B + .4, abs(abeam + .25 * fringe));
+  float flow = wfChurn * smoothstep(1.6, 6.5, U) * smoothstep(-L * .01, L * .055, ahead);
+  shoulder *= flow * (1. - smoothstep(.0, .32 * L, astern)) * (.36 + .53 * bubbles);
+  float curl = abs(abs(q.y) - crestAt + B * .07 + fringe * .34);
+  float sprayLine = (1. - smoothstep(.05, .09 * B + .44, curl)) * thrown * (.34 + .89 * bubbles);
+  // Separate braids of prop wash widen, then lose their boundaries.
+  float trail = max(astern, 0.) / L;
+  float braid = abs(abs(q.y + fringe * .64) - B * (.18 + .12 * sqrt(trail)));
+  float froth = (1. - smoothstep(.0, B * (.18 + .09 * trail), braid)) * flow * white;
+  churn = mix(churn, froth * (1.04 + .76 * bubbles), .53);
+  float foamHere = clamp(churn + spray + sprayLine + shoulder + (bow.z + stern.z) * fade * .9 * (.4 + lace.b), 0., 1.);
+  float mist = scar * (.45 + .55 * eddy.a) * (.34 + .66 * white);
   vec3 wfAdd = vec3(0.);
   float wfKeep = 1.;
   // slopes into the world's frame: the group's heading is in the model matrix
   vec2 worldSlope = slopeHere.x * wfAhead + slopeHere.y * vec2(-wfAhead.y, wfAhead.x);
   if (wfSensor < .5) {
-    diffuseColor.rgb = vec3(.84, .86, .86);
+    // Deeper bubbles leave a green-blue patch. Fresh foam curls around
+    // translucent holes in the wash and shreds into narrow wind streaks.
+    float breaker = smoothstep(.18, .68, .47 * swell.a + .53 * ripples.b);
+    worldSlope *= (.04 + .61 * breaker) * (.26 + .93 * eddy.g);
+    vec2 shear = vec2(q.x / 1.16 + wfWakeClock * 8., q.y / .56);
+    vec4 fines = wfGrain(shear + 2.23 * lace.rg + .73 * eddy.ab);
+    float zoom = 1. - smoothstep(.14, .91, pixel);
+    vec4 suds = wfGrain(q / vec2(.31, .19) + vec2(wfWakeClock * 23., 0.) + 1.21 * fines.rg);
+    float tooth = clamp(.5 + zoom * (1.17 * suds.b - .585) + detail * .66 * (fines.g - .5), 0., 1.);
+    vec2 wiggle = vec2(.86 * q.x + .51 * q.y, -.51 * q.x + .86 * q.y);
+    vec4 rolls = wfGrain(wiggle / vec2(4.81, 1.63) + vec2(wfWakeClock * 3., wfWakeClock) + 1.32 * eddy.ba);
+    float sprayNoise = dot(fines.rgb, vec3(.3, .49, .21));
+    float stipple = mix(.5, .57 * sprayNoise + .43 * tooth, detail);
+    float swirls = smoothstep(.22, .79, .59 * lace.b + .22 * ripples.g + .19 * streak.a);
+    float pores = smoothstep(.21, .81, .63 * stipple + .37 * swirls);
+    float groove = (swirls - .42) * 6.;
+    float ribbon = exp(-groove * groove) * eddy.r * detail;
+    float dieOff = .32 + .68 * exp(-.84 * trail);
+    float whorl = smoothstep(.22, .71, .59 * rolls.r + .21 * eddy.r + .2 * fines.g);
+    float whiteCap = clamp(.22 + .57 * pores + .33 * ribbon + .31 * whorl, .14, 1.);
+    float bowRim = smoothstep(.27, .73, .37 * eddy.r + .35 * fines.b + .28 * streak.b);
+    float bowFlecks = (1. - smoothstep(.11 * B, .34 * B + .91, curl)) * thrown * bowRim;
+    float whiteTails = churn * (.57 + .52 * dieOff) * (.57 + .54 * swirls + .21 * whorl);
+    float rawFoam = whiteTails + (.46 * spray + .79 * sprayLine + .68 * bowFlecks)
+      + shoulder * (.7 + .34 * pores) + (bow.z + stern.z) * fade * breaker * (.46 + lace.g);
+    float radiance = clamp((.39 * whiteCap + .61 * stipple) * 1.58 + .23 * rawFoam, 0., 1.);
+    float film = smoothstep(.025, .97, rawFoam * (.73 + .69 * whiteCap));
+    float tufts = smoothstep(.56, .94, .54 * tooth + .46 * fines.r);
+    float flung = smoothstep(.51, .91, .63 * lace.r + .37 * rolls.b);
+    float flanks = (1. - smoothstep(B * .32, B * .68, abs(q.y))) * white * flow;
+    float sideSpray = thrown * (1. - smoothstep(.17 * B, .48 * B + .53, curl));
+    float flecks = (flanks + sideSpray) * (.26 + .43 * flung) * tufts;
+    float wash = rawFoam * (.32 + .56 * whiteCap) + .084 * film + flecks;
+    foamHere = min(.974, wash * (.82 + .29 * tooth) + .16 * wash * whorl);
+    vec3 waterTint = mix(vec3(.135, .41, .5), vec3(.29, .63, .67), radiance);
+    float whites = smoothstep(.31, .98, .39 * radiance + .26 * film + .19 * whorl + .24 * tooth + .34 * tufts);
+    diffuseColor.rgb = mix(waterTint, vec3(.98, .995, .97), whites);
+    mist *= (.64 + .87 * ripples.a) * (1. - .21 * swirls);
     #if NUM_DIR_LIGHTS > 0
       vec3 toEye = normalize(wfEye - wfWorld);
       vec3 sunWay = inverseTransformDirection(directionalLights[0].direction, viewMatrix), sunLight = directionalLights[0].color;
@@ -1038,8 +1390,10 @@ const wakeFragment = /* glsl */`
       wfAdd = (skyLight * vec3(.034, .05, .066) + sunLight * .012 * inGlint) * clamp(facing, 0., 4.);
       wfKeep = 1. - clamp(-facing, 0., 1.) * .38;
       // the scar: water stirred smooth and aerated, a shade lighter and greener than the sea beside it
-      wfAdd += skyLight * vec3(.008, .02, .022) * scar * (.6 + .8 * streak.b);
-      wfKeep *= 1. - .12 * scar;
+      wfAdd += skyLight * vec3(.019, .073, .084) * mist * (.58 + .84 * streak.b);
+      float cloud = (flanks + sideSpray) * (.58 + .53 * rolls.b) * (1. - .89 * foamHere);
+      wfAdd += skyLight * vec3(.025, .117, .136) * cloud;
+      wfKeep *= 1. - .18 * mist;
     #endif
   } else if (wfSensor < 1.5) {
     // Radar: the smooth scar returns nothing, a dark line with a bright edge; the arms are thin bright lines.

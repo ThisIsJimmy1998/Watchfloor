@@ -16,6 +16,7 @@ import {regionTexture, nearbyWorks, REGION_HALF} from './region-maps.js';
 import * as THREE from 'three';
 import {worldSea, seaMotion, setSeaWeather, COAST_CELLS} from './target-water.js';
 import {worldLand} from './target-ground.js';
+import {elevations, reliefSurface} from './regional-relief.js';
 import {toLocal, toGeo} from './world-frame.js';
 
 const CELLS = 256, SPAN = 96000, SNAP = 12000, FAR = 2e4;
@@ -126,13 +127,18 @@ function outlinesIn(frame) {
 // that rectangle is a cut through country that runs on, and the same outline with those sides carried far off,
 // so that its shore continues from the points where it left the rectangle.
 export function mainlandOf(ground) {
-  const land = ground?.lands?.find(l => l.mainland);
+  // A complete island owns its coast too, but has no cut sides. Two vertices
+  // on an almost vertical stretch must never extend a promontory to infinity.
+  const land = ground?.island ? ground.lands[0] : ground?.lands?.find(l => l.mainland);
   if (!land) return null;
   const p = land.points, b = p.reduce((q, [x, z]) => [Math.min(q[0], x), Math.min(q[1], z), Math.max(q[2], x), Math.max(q[3], z)], [Infinity, Infinity, -Infinity, -Infinity]);
   const on = [x => Math.abs(x[0] - b[0]) < .5, x => Math.abs(x[1] - b[1]) < .5, x => Math.abs(x[0] - b[2]) < .5, x => Math.abs(x[1] - b[3]) < .5];
-  const cut = on.map(side => p.some((v, i) => side(v) && side(p[(i + 1) % p.length])));
-  const BIG = 150000, carried = p.map(v => [cut[0] && on[0](v) ? -BIG : cut[2] && on[2](v) ? BIG : v[0], cut[1] && on[1](v) ? -BIG : cut[3] && on[3](v) ? BIG : v[1]]);
-  return {box: b, cut, carried, color: land.color, tone: [land.sar, land.ir], reach: ground.coastReach ?? REACH};
+  // A gently rounded beach can have several successive samples within
+  // half a metre of its westernmost point. Honour explicit mesh edges
+  // where a district supplies them.
+  const cut = ground.cutSides ?? on.map(side => !ground.island && p.some((v, i) => side(v) && side(p[(i + 1) % p.length])));
+  const BIG = 150000, carried = land.chartPoints ?? p.map(v => [cut[0] && on[0](v) ? -BIG : cut[2] && on[2](v) ? BIG : v[0], cut[1] && on[1](v) ? -BIG : cut[3] && on[3](v) ? BIG : v[1]]);
+  return {box: b, cut, carried, continuousCity: !!ground.continuousCity, metroOuter: !!ground.metroOuter, color: land.color, tone: [land.sar, land.ir], reach: ground.coastReach ?? REACH};
 }
 
 // The chart of the map's coast round (cx, cz) in a frame. `mainlands` are [{x, z, box, carried}] in frame
@@ -159,17 +165,20 @@ export function coastField(frame, cx, cz, mainlands = []) {
     const own = near.map(m => distances([m.carried.map(([x, z]) => [x + m.x, z + m.z])], x0, z0, cell, n) || new Float32Array(n * n).fill(FAR));
     for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o++) {
       const x = x0 + (i + .5) * cell, z = z0 + (j + .5) * cell;
-      let sum = shore[o], weight = 1, closest = Infinity;
+      let sum = shore[o], weight = 1, closest = Infinity, natural = Infinity;
       near.forEach((m, k) => {
         const dist = Math.hypot(Math.max(m.x + m.box[0] - x, 0, x - m.x - m.box[2]), Math.max(m.z + m.box[1] - z, 0, z - m.z - m.box[3]));
         closest = Math.min(closest, dist);
+        // A city inside a larger conurbation meets the neighbouring streets
+        // at grade. Only rural/coastal edges need a belt of scrub.
+        if (!m.continuousCity) natural = Math.min(natural, dist);
         const reach = m.reach ?? REACH;
         if (dist >= reach) return;
         // the scene's word is law on its own ground and fades with distance from it
         const w = dist < 1 ? 1e9 : (BLEND / dist) ** 2 * (1 - smooth(.6 * reach, reach, dist));
         sum += w * own[k][o]; weight += w;
       });
-      shore[o] = sum / weight; wild[o] = smooth(0, TAME, closest); clear[o] = Math.min(1, closest / CLEAR);
+      shore[o] = sum / weight; wild[o] = smooth(0, TAME, natural); clear[o] = Math.min(1, closest / CLEAR);
     }
   }
   const at = (x, z) => {
@@ -230,22 +239,26 @@ export function createWorldGround() {
   // (cut fine enough to follow the Earth's curve in a free look, where every vertex falls by its own distance from
   // the point looked at: a sheet of two triangles a hundred kilometres across would sink whole by its corners' fall)
   { const fine = new THREE.PlaneGeometry(1, 1, 96, 96).rotateX(-Math.PI / 2); sea.mesh.geometry.dispose(); land.mesh.geometry.dispose(); sea.mesh.geometry = fine; land.mesh.geometry = fine; }
+  const flat = land.mesh.geometry, surface = reliefSurface(CELLS, SPAN / CELLS);
   land.mesh.position.y = 3.02;                     // a hair over a scene's own ground, which it laps at the cut edges
   land.mesh.renderOrder = -1; sea.mesh.renderOrder = -2;
   let charted = '', current = null, motionKey = '', motion = null;
 
-  // Bring the sea and the country to this picture: `frame` from world-frame.js, `aim` and the `footprint` of
-  // the picture on the ground in frame metres, `scenes` the built scenes in view [{x, z, ground}] nearest first.
-  function update({frame, aim, footprint, scenes, t, weather = null, tide = 0}) {
+  // Wide pictures can retire both meshes and still need the shoreline
+  // where a local piece of ground joins the country. Keep one chart for
+  // both paths, cached by frame, centre and the scenes that shape it.
+  function chart({frame, aim, scenes}) {
     const mainlands = [];
     for (const s of scenes) { const m = mainlandOf(s.ground); if (m) mainlands.push({...m, x: s.x, z: s.z, key: s.key}); }
     const cx = Math.round(aim.x / SNAP) * SNAP, cz = Math.round(aim.z / SNAP) * SNAP;
-    const key = [frame.id, cx, cz, mainlands.map(m => m.key).join('+')].join('/');
+    const levelled = scenes.filter(s => s.ground?.levelRadius).map(s => [s.x, s.z, s.ground.levelRadius]);
+    const key = [frame.id, cx, cz, mainlands.map(m => m.key).join('+'), ...levelled].join('/');
     if (key !== charted) {
       charted = key;
       current = coastField(frame, cx, cz, mainlands);
+      current.relief = current.land ? elevations(frame, current, levelled) : null;
       const half = THREE.DataUtils.toHalfFloat;
-      for (let o = 0; o < CELLS * CELLS; o++) { data[o * 4] = half(Math.max(-FAR, Math.min(FAR, current.shore[o]))); data[o * 4 + 1] = half(current.wild[o]); data[o * 4 + 2] = half(current.clear[o]); }
+      for (let o = 0; o < CELLS * CELLS; o++) { data[o * 4] = half(Math.max(-FAR, Math.min(FAR, current.shore[o]))); data[o * 4 + 1] = half(current.wild[o]); data[o * 4 + 2] = half(current.clear[o]); data[o * 4 + 3] = current.relief ? half(current.relief.samples[o]) : 0; }
       texture.needsUpdate = true;
       field.wfFieldBox.value.fromArray(current.box);
       field.wfGeoScale.value.fromArray(frame.mapScale);
@@ -261,6 +274,13 @@ export function createWorldGround() {
         land.uniforms.wfRegion.value = region.texture; land.uniforms.wfRegBox.value.fromArray(region.box);
         land.uniforms.wfCores.value.forEach((v, i) => { const c = works.cores[i]; if (c) v.set(c[0], c[1], c[2]); else v.set(0, 0, 0); }); }
     }
+    return {mainlands, cx, cz};
+  }
+
+  // Bring the sea and the country to this picture: `frame` from world-frame.js, `aim` and the `footprint` of
+  // the picture on the ground in frame metres, `scenes` the built scenes in view [{x, z, ground}] nearest first.
+  function update({frame, aim, footprint, scenes, t, weather = null, tide = 0, free = false}) {
+    const {mainlands, cx, cz} = chart({frame, aim, scenes});
     // the ground each scene lays for itself is left to it
     // (whether the lamps are lit: on at dusk, thinner after midnight)
     { const sunUp = weather?.sun?.y ?? 1; land.uniforms.wfLights.value = (1 - Math.max(0, Math.min(1, (sunUp + .14) / .11))) * (sunUp < -.2 && weather?.sun?.x > 0 ? .72 : 1); }
@@ -269,14 +289,18 @@ export function createWorldGround() {
       if (!m) return hole.set(1, 1, -1, -1);
       // A small yard on one side of a narrow bay must leave the other shore visible.
       const beyond = m.reach < REACH ? -m.reach : -1e5;
-      hole.set(m.x + m.box[0] + (m.cut[0] ? LAP : beyond), m.z + m.box[1] + (m.cut[1] ? LAP : beyond), m.x + m.box[2] - (m.cut[2] ? LAP : beyond), m.z + m.box[3] - (m.cut[3] ? LAP : beyond));
+      // Urban sheets already meet at the same elevation and share
+      // vertices along their cuts. A strip of regional ground between
+      // them would write over both sheets in the distance buffer.
+      const lap = m.continuousCity || m.metroOuter ? 0 : LAP;
+      hole.set(m.x + m.box[0] + (m.cut[0] ? lap : beyond), m.z + m.box[1] + (m.cut[1] ? lap : beyond), m.x + m.box[2] - (m.cut[2] ? lap : beyond), m.z + m.box[3] - (m.cut[3] ? lap : beyond));
     });
     // the country takes the colour of the nearest scene's own ground, so the joint does not show
     const home = mainlands.find(m => Math.hypot(m.x - aim.x, m.z - aim.z) < 60000);
     land.uniforms.wfBase.value.copy(home ? new THREE.Color(home.color) : COUNTRY.color);
     land.uniforms.wfTone.value.set(...(home ? home.tone : COUNTRY.tone), 0);
     land.mesh.visible = current.land;
-    // the water: the charts of the two nearest scenes that have one, then the map
+    // Two nearby shore charts, a third when space permits, then the map.
     const withChart = scenes.filter(s => s.ground?.chart?.cols > 1);
     const give = (s, chart, bed, box) => {
       if (!s) { chart.value = sea.open.chart; bed.value = sea.open.bed; box.value.set(-1e7, -1e7, 1, 1); return; }
@@ -285,15 +309,34 @@ export function createWorldGround() {
     give(withChart[0], sea.uniforms.wfChart, sea.uniforms.wfBed, sea.uniforms.wfChartBox);
     give(withChart[1], sea.uniforms.wfChartB, sea.uniforms.wfBedB, sea.uniforms.wfChartBoxB);
     sea.uniforms.wfUseB.value = withChart[1] ? 1 : 0;
-    setSeaWeather(weather ? {gust: weather.wind.gust * weather.wind.baseSpeed / Math.max(1.5, weather.wind.steady), rain: weather.rain, tide} : {});
+    sea.outerChart(withChart[2], aim, footprint.size);
+    setSeaWeather(weather ? {gust: weather.wind.gust * weather.wind.baseSpeed / Math.max(1.5, weather.wind.steady), rain: weather.rain, tide, wind: weather.wind} : {});
     const state = seaAt(aim, scenes, weather), k = [state.wind.from, state.wind.speed, state.swell.from, state.swell.height, state.swell.length].map(v => v.toFixed(3)).join();
     if (k !== motionKey) { motionKey = k; motion = seaMotion(state.wind, state.swell); motion.set(sea.uniforms); }
     sea.uniforms.wfDeep.value.copy(state.deep); sea.uniforms.wfTone.value.fromArray(state.tone);
     motion.animate(sea.uniforms, t);
-    for (const mesh of [sea.mesh, land.mesh]) { mesh.position.x = footprint.x; mesh.position.z = footprint.z; mesh.scale.set(footprint.size, 1, footprint.size); }
+    sea.mesh.position.x = footprint.x;
+    sea.mesh.position.z = footprint.z;
+    sea.mesh.scale.set(footprint.size, 1, footprint.size);
+    if (free && current.relief?.top > .1) {
+      surface.fit(current, footprint);
+      land.mesh.geometry = surface.geometry;
+      land.mesh.position.set(cx, 3.02, cz);
+      land.mesh.scale.set(1, 1, 1);
+    } else {
+      land.mesh.geometry = flat;
+      land.mesh.position.set(footprint.x, 3.02, footprint.z);
+      land.mesh.scale.copy(sea.mesh.scale);
+    }
     return current;
   }
-  function dispose() { texture.dispose(); for (const m of [sea.mesh, land.mesh]) { m.geometry.dispose(); m.material.dispose(); } }
-  return {sea: sea.mesh, land: land.mesh, update, dispose, field: () => current};
+  function dispose() {
+    texture.dispose();
+    flat.dispose();
+    surface.geometry.dispose();
+    land.mask.dispose();
+    for (const m of [sea.mesh, land.mesh]) m.material.dispose();
+  }
+  return {sea: sea.mesh, land: land.mesh, landMask: land.mask, chart, update, dispose, coast: field, field: () => current};
 }
 export const _test = {distances, seaAt, CELLS, SPAN, LAP};

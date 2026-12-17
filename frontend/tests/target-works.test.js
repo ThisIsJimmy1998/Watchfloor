@@ -171,3 +171,49 @@ test('weathering is repeatable: the same seed gives the same number on every mac
   const twice = [0, 1].map(() => { const d = draft(); d.berm(0, 0, 60, 0, {seed: 4}).heap(10, 10, 6, 3, P.spoil, 2).materials(0, 20, 'pallets', {seed: 3}); return Array.from(positions(d.build(null).children[0]).array); });
   assert.deepEqual(twice[0], twice[1]);
 });
+
+test('quay crane lamps stay with the rotated cabin, side walkways and the end of the jib',()=>{
+  for (const [angle,slew,jib] of [[0,Math.PI,38],[Math.PI/2,-1.6,51],[-.65,.84,40]]) {
+    const lamps=[];
+    const d=draft({lights:{bulb:(...args)=>lamps.push(args)}});
+    d.in(-270,-251,angle,()=>d.portalCrane(20,0,{slew,jib}),3);
+    const [mesh]=d.build(null).children;
+    const p=mesh.geometry.attributes.position;
+    assert.ok(d.kit.triangles<1850);
+    assert.ok(p.array.every(Number.isFinite));
+    assert.deepEqual(lamps.map(l=>l[2]),['flood','flood','warm','red']);
+    const [x,z,,size,y]=lamps[3], r=1+jib*Math.cos(.62);
+    assert.ok(Math.abs(x-(-270+20*Math.cos(angle)+r*Math.cos(angle+slew)))<1e-6);
+    assert.ok(Math.abs(z-(-251-20*Math.sin(angle)-r*Math.sin(angle+slew)))<1e-6);
+    assert.ok(Math.abs(y-3-18.706-jib*Math.sin(.62))<1e-6);
+    assert.ok(size>1);
+    const bounds=extent(mesh);
+    assert.ok(y>bounds.max.y && y<bounds.max.y+.17);
+    for(const [u,v,,,height] of lamps.slice(0,3)) {
+      let distance=Infinity;
+      for(let i=0;i<p.count;i++) distance=Math.min(distance,
+        Math.hypot(u-p.getX(i),height-p.getY(i),v-p.getZ(i)));
+      assert.ok(distance<.45);
+    }
+  }
+});
+
+test('flushing a district releases faces and stains but preserves its frame and occupied lots', () => {
+  const d = draft();
+  d.in(52, 76, Math.PI / 2, () => {
+    d.claim(2, 0, 3, 4);
+    d.box(2, 0, 3, 4, 2, P.brick);
+    d.stain('oil', 2, 0, 2, 2);
+    const first = d.flush(null, 2.6);
+    assert.equal(first.children.length, 2);
+    assert.equal(first.position.y, 2.6);
+    assert.equal(d.kit.triangles, 0);
+    assert.ok(d.taken(52, 74, .5));
+    d.box(13, 0, 1, 1, 1, P.white);
+    const second = d.build(null);
+    assert.equal(second.children.length, 1);
+    assert.equal(extent(first.children[0]).getCenter(new THREE.Vector3()).z, 74);
+    assert.equal(extent(second.children[0]).getCenter(new THREE.Vector3()).z, 63);
+    for (const group of [first, second]) group.traverse(o => o.geometry?.dispose());
+  });
+});

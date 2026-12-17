@@ -1,5 +1,5 @@
 /* Keep the globe underneath the entire watch. The drawer opens only on request. */
-.wf-shell{height:max(570px,100dvh);--edge:clamp(14px,2.15vw,40px);--glass:rgba(6,18,27,.84);--line:rgba(173,212,223,.23)}
+.wf-shell{height:100dvh;--edge:clamp(14px,2.15vw,40px);--glass:rgba(6,18,27,.84);--line:rgba(173,212,223,.23)}
 .wf-space,.wf-shell .wf-stage{position:absolute;inset:0;height:auto}
 .wf-space::before{background:linear-gradient(180deg,#010c17b5,transparent 25%,transparent 68%,#010b17d9),linear-gradient(90deg,#05101c6b,transparent 26%)}
 .wf-shell .wf-header,.wf-shell .wf-timeline{position:absolute;left:0;right:0;backdrop-filter:blur(12px)}
@@ -308,7 +308,7 @@
  .wf-stop-list button small span {font-size:10px;letter-spacing:0}
 }
 
-/* The chart normally extends to at least 570px. On a landscape phone keep
+/* On short screens, including landscape phones, keep
    both task steps inside the visible screen, even after the page scrolls.
    Size the chart and its picker together so the map labels still line up. */
 @media(max-height:570px){

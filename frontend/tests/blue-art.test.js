@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Box3, Color, ShaderLib, Vector3} from 'three';
+import {Box3, Color, Raycaster, ShaderLib, Vector3} from 'three';
 import {blueMiniature, paletteFor, DESIGN_NOTES} from '../src/blue-art.js';
 import {galleryAircraft, galleryWing} from '../src/gallery-aircraft.js';
 
@@ -45,6 +45,9 @@ test('all three roster sculptures have distinct surfaces with indexed geometry a
       assert.match(shader.vertexShader, /lacquerPosition\s*=\s*position/);
       assert.match(shader.fragmentShader, /lacquerNoise\(/);
       assert.match(shader.fragmentShader, /roughnessFactor\s*=\s*clamp\(/);
+      assert.match(shader.fragmentShader, /lacquerSlope/);
+      assert.doesNotMatch(shader.fragmentShader,/wfSurfaceWet|wfRainNow/);
+      assert.match(shader.fragmentShader, /normal\s*=\s*normalize\(normal\s*-/);
     });
   }
   for (const name of ['enamel-shell', 'sculpted-wing', 'trim-inlays']) {
@@ -72,6 +75,55 @@ test('gallery finishes stay subdued and rounded trim has valid normals at close 
     const skin = group.getObjectByName('enamel-shell').material;
     const trim = group.getObjectByName('trim-inlays').material;
     assert.ok(skin.roughness > trim.roughness && skin.metalness < trim.metalness);
+  }
+});
+
+test('trailing edges, tip curves and recessed rims have no folded or collapsed facets', () => {
+  const a=new Vector3(),b=new Vector3(),c=new Vector3(),direction=new Vector3();
+  for (const style of ['cloud','mist','dusk','graphite','pearl']) {
+    for (const mesh of blueMiniature(style,'studio').children) {
+      const {attributes:{position,normal},index}=mesh.geometry;
+      for(let i=0;i<index.count;i+=3) {
+        a.fromBufferAttribute(position,index.getX(i));
+        b.fromBufferAttribute(position,index.getX(i+1)).sub(a);
+        c.fromBufferAttribute(position,index.getX(i+2)).sub(a);
+        const face=b.cross(c);
+        if(!face.lengthSq()) assert.fail(style+' collapsed '+mesh.name+' triangle '+i/3);
+        for(let j=i;j<i+3;j++) {
+          direction.fromBufferAttribute(normal,index.getX(j));
+          if(face.dot(direction)<=0) assert.fail(style+' folded '+mesh.name+' triangle '+i/3);
+        }
+      }
+    }
+  }
+});
+
+test('backlit airframes close at the tips, tail roots and rims of the castings', () => {
+  for(const style of ['cloud','mist','dusk','graphite','pearl']) {
+    const group=blueMiniature(style,'studio');
+    // Hard joins have two normals at one location. Weld positions to
+    // within a few microns, then find a return edge for each skin edge.
+    const ids=new Map(),edges=new Set();
+    function trace(name) {
+      const {attributes:{position},index}=group.getObjectByName(name).geometry;
+      const key=Array.from({length:position.count},(_,i)=>{
+        const point=[position.getX(i),position.getY(i),position.getZ(i)]
+          .map(v=>Math.round(v*1e6)).join(',');
+        if(!ids.has(point)) ids.set(point,ids.size);
+        return ids.get(point);
+      });
+      for(let i=0;i<index.count;i+=3) for(let j=0;j<3;j++) {
+        const a=key[index.getX(i+j)], b=key[index.getX(i+(j+1)%3)];
+        if(!edges.delete(b+','+a) && name!=='trim-inlays') edges.add(a+','+b);
+      }
+    }
+    trace('sculpted-wing');
+    assert.equal(edges.size,0,style+' wing edges');
+    trace('enamel-shell');
+    // Painted stripes are flat, but the lip behind the trim must meet
+    // the last station of the enamel shell, with no daylight in between.
+    trace('trim-inlays');
+    assert.equal(edges.size,0,style+' open shell edges');
   }
 });
 
@@ -120,6 +172,34 @@ test('the RQ-170 and RQ-180 are built to the same finish as the three roster mod
   assert.notEqual(a.material.color.getHex(), b.material.color.getHex());
   // an unknown style still falls back to a roster model, as before
   assert.ok(blueMiniature('no-such-style').getObjectByName('spinning-art'));
+});
+
+test('wing fasteners and markings sit on the curved skin at grazing angles', () => {
+  const ray=new Raycaster(), p=new Vector3(), q=new Vector3();
+  ray.ray.direction.set(0,-1,0);
+  for(const [style,scale] of [['graphite',.4],['pearl',.122],['cloud',.2099],['mist',.1229],['dusk',.1229]]) {
+    const flyingWing=style==='graphite' || style==='pearl';
+    const group=blueMiniature(style,'studio'), wing=group.getObjectByName('sculpted-wing');
+    const {index,attributes:{position}}=group.getObjectByName('trim-inlays').geometry;
+    group.updateMatrixWorld(true);
+    let samples=0;
+    for(let i=0;i<index.count;i+=3*(flyingWing?29:11)) {
+      p.setScalar(0);
+      for(let j=0;j<3;j++) p.add(q.fromBufferAttribute(position,index.getX(i+j)));
+      p.multiplyScalar(1/3);
+      // Flying wings carry raised panels across both outer sections.
+      // Conventional types have the painted emblems on the outboard panels.
+      const x=Math.abs(p.x);
+      if(flyingWing ? x<.79 || x>2.153 : x<1.224 || x>1.77 || Math.abs(p.z)>.213) continue;
+      ray.ray.origin.set(p.x,1,p.z);
+      const hits=ray.intersectObject(wing,false);
+      assert.ok(hits.length>=2,style+' missing skin');
+      const gap=Math.max(p.y-hits[0].point.y,hits.at(-1).point.y-p.y)/scale;
+      assert.ok(gap>=0 && gap<.015,style+' trim height '+gap+' m');
+      samples++;
+    }
+    assert.ok(samples>(flyingWing?100:24),style+' trim samples '+samples);
+  }
 });
 
 test('the two flying wings keep the proportions the public record supports', () => {
@@ -262,4 +342,68 @@ test('the wing of each roster model has a dark gap at the ends of its flaps and 
     const gaps = [...darkest].filter(([,level]) => level<.87*hinge).length;
     assert.ok(gaps>=3, style+' has '+gaps+' gaps');
   }
+});
+
+test('the Hangar can show the full wheel stance on both high-altitude aircraft', () => {
+  for(const style of ['mist','dusk']) {
+    const sculpture=blueMiniature(style,'studio');
+    const wheels=sculpture.getObjectByName('display-wheels');
+    assert.ok(wheels?.isMesh);
+    assert.equal(wheels.visible,false,'begin with the in-flight profile');
+    assert.ok(wheels.geometry.index.count>0);
+    assert.equal(blueMiniature(style,'map').getObjectByName('display-wheels'),undefined);
+    const {position}=wheels.geometry.attributes;
+    const box=new Box3().setFromObject(sculpture);
+    const scale=39.9/(box.max.x-box.min.x);
+    const mid=(box.min.z+box.max.z)/2;
+    const feet=[];
+    for(let i=0;i<position.count;i++) if(position.getY(i)-box.min.y<.0001) {
+      const x=(position.getZ(i)-mid)*scale, z=position.getX(i)*scale;
+      feet.push({x,z});
+    }
+    for(const side of [-1,1]) {
+      assert.ok(feet.some(({x,z})=>Math.abs(x+.534)<.01&&side*z>1.5));
+      assert.ok(feet.some(({x,z})=>Math.abs(x-4.636)<.01&&side*z>0));
+    }
+  }
+});
+
+test('the curved deck leaves the recessed fan face clear on both high-altitude models', () => {
+  const ray=new Raycaster();
+  ray.ray.direction.set(0,0,-1);
+  for(const style of ['mist','dusk']) {
+    const model=galleryAircraft(style,'studio'), shell=model.getObjectByName('enamel-shell');
+    model.updateMatrixWorld(true);
+    const dusk=style==='dusk';
+    const y=dusk?.155:.158, width=dusk?.074:.076, top=dusk?.059:.061, front=dusk?-.291:-.286;
+    for(const radius of [.12,.36,.59,.784]) for(let j=0;j<24;j++) {
+      const angle=j*Math.PI/12;
+      ray.ray.origin.set(width*radius*Math.cos(angle),y+radius*(j<12?top:.053)*Math.sin(angle),front+.18);
+      const hit=ray.intersectObject(shell,false)[0];
+      assert.ok(!hit || hit.point.z<front-.098, style+' deck intrudes at '+angle);
+    }
+  }
+});
+
+test('the two high-altitude airframes retain their different finishes and recessed engine openings', () => {
+  const green=[];
+  for (const style of ['mist','dusk']) {
+    const model=galleryAircraft(style,'studio');
+    const paint=model.getObjectByName('enamel-shell').geometry.attributes.color;
+    let average=0;
+    for(let i=0;i<paint.count;i++) average+=paint.getY(i)/paint.count;
+    green.push(average);
+    const {position,color}=model.getObjectByName('trim-inlays').geometry.attributes;
+    const depths=new Set(), sides=new Set();
+    for(let i=0;i<position.count;i++) {
+      const x=position.getX(i), y=position.getY(i), z=position.getZ(i);
+      if (Math.abs(x)<.063 && y>.099 && y<.194 && z<-.291 && z>-.36 && color.getX(i)<.1) {
+        depths.add(Math.round(z*1000));
+        sides.add(Math.sign(x));
+      }
+    }
+    assert.ok(depths.size>=8);
+    assert.ok(sides.has(-1) && sides.has(1));
+  }
+  assert.ok(green[0]>green[1]*2,'pale naval paint and slate-grey land-based paint');
 });

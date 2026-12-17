@@ -4,10 +4,10 @@ import {readFileSync} from 'node:fs';
 
 const css = readFileSync(new URL('../src/immersive.css', import.meta.url), 'utf8');
 
-test('both task steps use the viewport below the chart minimum height', () => {
-  const [,minimum] = css.match(/\.wf-shell\s*\{\s*height:\s*max\((\d+)px,\s*100dvh\)/);
-  const start = css.indexOf('@media(max-height:' + minimum + 'px)');
-  assert.notEqual(start, -1, 'short-screen rules cover the full gap below the chart minimum');
+test('the chart and both task steps fit the visible viewport on short screens', () => {
+  assert.match(css, /\.wf-shell\s*\{\s*height:\s*100dvh\s*;/, 'no fixed minimum can push playback below the screen');
+  const start = css.indexOf('@media(max-height:570px)');
+  assert.notEqual(start, -1, 'short-screen rules cover landscape screens');
   const short = css.slice(start,css.indexOf('\n}',start));
   const rule = selector => {
     const match = short.split('}').find(block => block.split('{').at(-2)?.includes(selector));
