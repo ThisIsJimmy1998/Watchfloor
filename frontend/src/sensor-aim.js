@@ -174,7 +174,12 @@ export function sightOf(world, sim, source, t, {selected = null, pan = {x: 0, z:
   const narrowest = Math.min(look.gsd / 3 * size.width, AIM.wide[kind]), shown = Math.max(narrowest, Math.min(AIM.wide[kind], field ?? self));
   const extent = Math.max(aim.cue ? aim.cue.extent_m : 0, shown * 4 / shape), fx = effectsAt(sim, t);
   return {ok: true, orbital, kind, targets, aim, chosen, steer, at, look, profile, mode: wanted, field: shown, auto: self, narrowest, widest: AIM.wide[kind], extent, zoom: extent * shape / (4 * shown), estimate,
-    view: {...look, at, orbital, extent, zoom: extent * shape / (4 * shown), flare: chosen && look.dazzle ? {...aim.cueAt} : null,
+    view: {...look, at, orbital, extent, zoom: extent * shape / (4 * shown),
+      // A stand-off orbit can cover all headings while its bearing from
+      // the target changes only a few degrees. The display follows the
+      // route tangent, independent of the antenna's look direction.
+      radarTrack: !orbital && isRadar(look.mode) ? aim.heading : undefined,
+      flare: chosen && look.dazzle ? {...aim.cueAt} : null,
       // camouflage is laid against the eye and the camera; a radar sees through it
       scenes: world.pirs.map(pir => ({pir, ccd: !isRadar(look.mode) && fx.ccd.has(pir.sector) && !!pir.deceivable}))}};
 }
@@ -232,7 +237,7 @@ export function viewOfShot(world, sim, shot) {
   // (the country round the sites that the picture saw is drawn again with it: country-places.js)
   return withCountries(world, {...nearbyRed(sim,{at,extent:shot.extent,orbital:!!shot.orbital},shot.t),at, mode: shot.mode, orbital: !!shot.orbital, azimuth: shot.azimuth, elevation: shot.elevation, slantKm: shot.slantKm, gsd: shot.gsd, dark: !!shot.dark,
     dazzle: done.dazzle || 0, jam: done.jam || 0, flare: done.dazzle ? {lat: ref.lat, lon: ref.lon} : null, frameId: shot.frame || null,
-    extent: shot.extent, zoom: shot.crop.zoom, cropX: shot.crop.x || 0, cropY: shot.crop.y || 0,
+    radarTrack: shot.radarTrack, extent: shot.extent, zoom: shot.crop.zoom, cropX: shot.crop.x || 0, cropY: shot.crop.y || 0,
     scenes: world.pirs.map(p => ({pir: p, ccd: p.id === pir.id ? !!done.ccd : !radar && fx.ccd.has(p.sector) && !!p.deceivable}))}, (site, at) => siteState(world, sim, site, at));
 }
 // The point of the Earth an exposure's record is laid out about: the site of a fixed requirement; for a subject

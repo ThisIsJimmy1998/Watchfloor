@@ -23,12 +23,12 @@ import {cameraCache} from './sensor-view.js';
 import {mountExploitation} from './exploit.js';
 import {mountReportDesk} from './report-desk.js';
 import {outbriefHtml, downloadOutbrief} from './outbrief.js';
-import {collectorTask, taskingHtml, passRows} from './tasking-ui.js';
+import {collectorTask, taskingHtml, sensorTaskingHtml, passRows, priorityBadge} from './tasking-ui.js';
 import {loadImage, thumbFor} from './library.js';
 import {createStore, snapshot, fits, safeStorage, PREVIOUS} from './saves.js';
 import {openPauseMenu} from './pause-menu.js';
 import {lines as radioLines} from './radio-lines.js';
-import {createRadio} from './airfield-radio.js';
+import {atField, createRadio} from './airfield-radio.js';
 import radioBank from './radio-bank.mp3';
 import {createPictures} from './pictures.js';
 import {STEPS, workflow} from './workflow.js';
@@ -192,7 +192,6 @@ function build() {
     button('Operate a sensor', icon('eye') + '<span>SENSORS</span>', () => sensorMenu(), 'wf-tool wf-camera-open'),
     button('Blue hangar', aircraftIcon({}, 22) + '<span>HANGAR</span>', showHangar, 'wf-tool'),
     button('OPFOR sites', icon('target') + '<span>OPFOR SITES</span>', () => showSites(), 'wf-tool'));
-  const tour = button('Director camera', icon('eye') + '<span>DIRECTOR</span>', () => setView('director'), 'wf-tool'); tools.append(tour); S.viewButtons.director = tour;
   tools.append(button('Map layers and alerts', `${icon('layers')}<span>LAYERS</span>`, showLayers, 'wf-tool'));
   mountStillButton(tools, async () => {
     const run = S;
@@ -249,7 +248,7 @@ function mapOptions() {
       if (t >= pir.deadline + 3600) continue;
       const live = collectorsOn(pir, t), sub = live.length ? live.map(a => a.name).join(', ') + ' in reach' : t >= pir.deadline ? 'LTIOV passed' : st.status === 'open' ? 'LTIOV ' + dtg(pir.deadline).slice(3) : st.status;
       if (pir.aim) { sites.push(...movingSites(pir, t, live.length, sub), ...crewSites(pir, t)); continue; }
-      sites.push({id: pir.id, kind: 'target', lat: pir.lat, lon: pir.lon, label: `${pir.id} · P${pir.priority}`, alert: !!live.length, sub});
+      sites.push({id: pir.id, kind: 'target', lat: pir.lat, lon: pir.lon, label: `${pir.id} · Priority ${pir.priority}`, alert: !!live.length, sub});
     }
     if (S.options.threats) {
       for (const s of w.threats.map(o=>positioned(sim(),o,t))) sites.push({id: s.id, kind: 'sam', lat: s.lat, lon: s.lon, ringKm: s.range_km, label: s.short || s.name, sub: `${s.range_km} km`});
@@ -276,7 +275,7 @@ function mapOptions() {
 function movingSites(pir, t, alert, sub) {
   const e = pir.aim(t), ahead = [1800, 3600, 5400, 7200].map(s => pir.aim(Math.min(world().duration, t + s), t)), point = p => ({lat: p.lat, lon: p.lon});
   const way = e.kn < STOPPED_KN ? 'no way on' : `${String(Math.round(e.course)).padStart(3, '0')}° ${Math.round(e.kn)} kt`;
-  const out = [{id: pir.id, kind: 'target', lat: e.lat, lon: e.lon, ringKm: Math.max(1, Math.round(e.radiusKm)), dashed: true, label: `${pir.id} · P${pir.priority} · ESTIMATE`, alert: !!alert,
+  const out = [{id: pir.id, kind: 'target', lat: e.lat, lon: e.lon, ringKm: Math.max(1, Math.round(e.radiusKm)), dashed: true, label: `${pir.id} · Priority ${pir.priority} · ESTIMATE`, alert: !!alert,
     sub: `${way} · within ${Math.round(e.radiusKm)} km · ${sub}`, path: [point(e.datum), point(e), ...ahead.map(point)]}];
   const fixes = fixesOn(S.game, pir.id, t).slice(-6), r = e.report;
   out.push({id: pir.id + '-report', kind: 'report', lat: r.lat, lon: r.lon, label: `${pir.id} ${r.kind === 'reckoned' ? 'RECKONED FROM' : r.kind === 'sighting' ? 'LAST SIGHTING' : 'LAST REPORT'} ${dtgOf(r.t).slice(3)}`, sub: r.kn < STOPPED_KN ? 'no way on' : `${String(r.course).padStart(3, '0')}° ${r.kn} kt`,
@@ -530,8 +529,7 @@ function pirCard(st, t) {
     part ? `In two parts: <b>${esc(p.parts.fixed.name)}</b> (${esc(p.id)}) and <b>${esc(p.parts.moving.name)}</b> (${esc(part.id)}, estimate within ${Math.round(est.radiusKm)} km${sent.length ? '; ' + sent.map(esc).join(', ') : ''})` : '',
     `Imagery: <b>${st.held.length}</b> held${st.held.length ? `, ${exploited} exploited` : ''}${st.pending.length ? ` · ${st.pending.length} on order` : ''}`,
     tasked.length ? 'Aircraft: ' + tasked.map(esc).join(', ') : '', next.length ? 'Next access: ' + next.map(esc).join(' · ') : ''].filter(Boolean);
-  return `<article class="wf-case ${closed ? 'closed' : ''}" data-status="${esc(st.status)}"><button class="wf-pir-card ${closed ? 'expired' : ''}" data-pir="${esc(p.id)}"><div><span class="wf-priority p${p.priority}">P${p.priority}</span><small>${esc(p.id)} · ${esc(p.sector_name)}</small>
-    <time>${left(p.deadline - t)}</time></div><h3>${esc(p.title)}</h3><p>${esc(p.question)}</p><span class="wf-pir-flights">${lines.join('<br>')}</span>
+  return `<article class="wf-case ${closed ? 'closed' : ''}" data-status="${esc(st.status)}"><button class="wf-pir-card ${closed ? 'expired' : ''}" data-pir="${esc(p.id)}"><div class="wf-pir-heading"><b>${esc(p.id)}</b>${priorityBadge(p)}<time>${left(p.deadline - t)}</time></div><small>${esc(p.sector_name)}</small><h3>${esc(p.title)}</h3><p>${esc(p.question)}</p><span class="wf-pir-flights">${lines.join('<br>')}</span>
     <footer><span class="wf-status ${esc(st.status.replace(' ', '-'))}">${esc(st.status.toUpperCase())}${st.latest ? ' · ' + esc(st.latest.id) : ''}</span><span>LTIOV ${dtg(p.deadline)} ${icon('arrow', 13)}</span></footer></button>
     <div class="wf-case-actions">${closed ? '' : `<button data-plan-pir="${esc(p.id)}">Collect</button>`}<button data-report="${esc(p.id)}">${st.latest ? 'Supplement' : 'Report'}</button></div></article>`;
 }
@@ -661,6 +659,7 @@ function openModal(title, subtitle, cls = '') {
 function closeModal() {
   if (!S) return;
   S.disposeHangar?.(); S.disposeHangar = null;
+  if (S.modal?.classList.contains('wf-camera-task-layer')) S.shell.querySelector('.wf-camera').inert = false;
   S.modal?.remove(); S.modal = null; S.refreshModal = null;
   if (S.modalTrigger?.isConnected) S.modalTrigger.focus({preventScroll: true});
   S.modalTrigger = null;
@@ -671,6 +670,8 @@ function replayNotice(dialog, again) {
 }
 function order(assetId, pirId, profile, more = {}) {
   if (replaying()) { toast('Return to the latest time to task an aircraft.', true); return; }
+  // The watch can cross a deadline while a tasking panel is open.
+  if (!openTargets(S.clock.t).some(p => p.id === pirId)) { toast('This requirement has closed.', true); return; }
   const asset = findAsset(assetId), result = S.game.order(assetId, pirId, profile, S.clock.t, more);
   if (!result.ok) { toast(`${asset.name}: ${result.why}`, true); return; }
   syncDisplay();
@@ -678,8 +679,9 @@ function order(assetId, pirId, profile, more = {}) {
   const slot = aircraftAt(sim(), assetId, Math.ceil(S.clock.t / 60) * 60);
   const wait = slot.phase === 'queued' ? ` · runway ${slot.runway} at ${dtg(slot.launchAt)}` : '';
   toast(`${asset.name} tasked to ${pirId}${wait}${at.eta ? ' · on station ' + dtg(at.eta) : ''}`);
-  S.selected = assetId; S.world?.focus(assetId, false); S.cardId = null;
+  if (!S.camera) { S.selected = assetId; S.world?.focus(assetId, false); S.cardId = null; }
   checkpoint(); updateUI(true);
+  return true;
 }
 function recall(assetId) {
   if (replaying()) { toast('Return to the latest time to recall an aircraft.', true); return; }
@@ -687,13 +689,16 @@ function recall(assetId) {
   S.game.recall(assetId, S.clock.t); syncDisplay();
   toast(`${findAsset(assetId).name} ${queued ? 'launch cancelled' : 'RTB'}`);
   checkpoint(); updateUI(true);
+  return true;
 }
 function wireTasking(host, again) {
   host.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
-    if (b.dataset.task && b.dataset.profile) { order(b.dataset.task, host.dataset.pir || b.closest('[data-pir]')?.dataset.pir, b.dataset.profile, b.dataset.hold ? {search: false} : {}); again(); }
-    else if (b.dataset.rtb) { recall(b.dataset.rtb); again(); }
+    if (b.dataset.task && b.dataset.profile) {
+      const pir = host.dataset.pir || b.closest('[data-pir]')?.dataset.pir;
+      again(order(b.dataset.task, pir, b.dataset.profile, b.dataset.hold ? {search: false} : {}));
+    } else if (b.dataset.rtb) again(recall(b.dataset.rtb));
     else if (b.dataset.sensor) openCamera(b.dataset.sensor, b.dataset.for);
     else if (b.dataset.shot) openExploit(b.dataset.shot, {back: again});
   });
@@ -785,6 +790,45 @@ function refreshPir(paint) {
   };
   paint();
 }
+// Keep the active camera, clock and audio session mounted behind the orders.
+function openSensorTasking(withdrawing = false) {
+  if (!S.camera || S.modal || S.menu || replaying()) return;
+  const asset = findAsset(S.cameraId), feed = S.shell.querySelector('.wf-camera');
+  if (!asset || !isAircraft(asset) || aircraftAt(sim(), asset.id, S.clock.t)?.lost) return;
+  S.camera.dismissSpeeds();
+  S.toast.classList.add('hidden');
+  const dialog = openModal(asset.name + ' · ' + shortType(asset), 'TASK THIS AIRCRAFT', 'wf-camera-task');
+  S.modal.classList.add('wf-camera-task-layer');
+  feed.inert = true;
+  const close = dialog.querySelector('header button');
+  close.title = 'Return to sensor (Esc)';
+  if (withdrawing) dialog.append(el('p','wf-notice','Withdrawing. Choose a new assignment or continue home.'));
+  const body = el('div', 'wf-req-body');
+  dialog.append(body);
+  function paint() {
+    const now = S.clock.t;
+    if (aircraftAt(sim(), asset.id, now).lost) { closeModal(); return; }
+    const targets = openTargets(now).sort((a,b) => a.priority-b.priority || a.deadline-b.deadline);
+    // Keep keyboard focus and scroll position when a new minute updates ETAs.
+    const active = document.activeElement, pir = active.closest('[data-pir]')?.dataset.pir;
+    const scroll = body.scrollTop;
+    const focused = body.contains(active);
+    body.innerHTML = sensorTaskingHtml(world(), S.game, asset, targets, now);
+    if (focused) {
+      const match = [...body.querySelectorAll('button:enabled')].find(b =>
+        b.closest('[data-pir]')?.dataset.pir === pir && b.dataset.profile === active.dataset.profile &&
+        b.dataset.hold === active.dataset.hold);
+      (match || close).focus({preventScroll:true});
+    }
+    body.scrollTop = scroll;
+  }
+  wireTasking(body, accepted => {
+    if (accepted) closeModal();
+    else paint();
+  });
+  refreshPir(paint);
+}
+
 // One aircraft: every open requirement it could fly against.
 function openTasking(assetId) {
   hidePanel();
@@ -808,7 +852,7 @@ function openTasking(assetId) {
   const body = el('div', 'wf-req-body'); dialog.append(body);
   const paint = () => {
     const now = S.clock.t, pirs = openTargets(now).sort((a, b) => a.priority - b.priority || a.deadline - b.deadline);
-    body.innerHTML = pirs.map(p => `<section data-pir="${esc(p.id)}"><h3 class="wf-group-label"><span class="wf-priority p${p.priority}">P${p.priority}</span> ${esc(p.id)} · ${esc(p.title)} · LTIOV ${dtg(p.deadline)}</h3>
+    body.innerHTML = pirs.map(p => `<section data-pir="${esc(p.id)}"><h3 class="wf-task-heading"><b>${esc(p.id)}</b>${priorityBadge(p)}<span>${esc(p.title)}</span><time>LTIOV ${dtg(p.deadline)}</time></h3>
       <p class="wf-req-question small">${esc(p.question)}</p>${taskingHtml(w, S.game, p, now, assetId).aircraft}</section>`).join('') || '<p class="wf-empty">No requirement is open.</p>';
   };
   wireTasking(body, () => { if (S.modal?.contains(body)) paint(); });
@@ -834,6 +878,7 @@ function sensorMenu(pirId) {
 }
 function setBusy(active) { for (const node of S.shell.querySelectorAll('.wf-header,.wf-space,.wf-timeline')) node.inert = active; }
 function endCamera() {
+  if (S.modal?.classList.contains('wf-camera-task-layer')) closeModal();
   S.interceptPanel = null;
   S.radio.attach(null); setBusy(false); S.camera?.dispose(); S.camera = null; S.cameraId = null;
   if (S.mapRate && S.clock.rate === 1) S.clock.setRate(S.mapRate);
@@ -847,6 +892,7 @@ function checkIntercept(t) {
   const call = S.game.intercept(S.cameraId,t);
   if (!call) { S.interceptPanel?.remove(); S.interceptPanel = null; return; }
   if (!S.interceptPanel) {
+    if (S.modal && !call.choice) closeModal();
     syncDisplay();
     const panel = S.interceptPanel = el('section','cam-intercept');
     const feed = S.shell.querySelector('.wf-camera');
@@ -862,8 +908,8 @@ function checkIntercept(t) {
         if (!S.game.respond(call,choice,S.clock.t)) return;
         syncDisplay(); checkpoint();
         if (choice === 'retask') {
-          endCamera(); openTasking(call.asset);
-          toast('Withdrawing. Choose a new assignment or continue home.');
+          checkIntercept(S.clock.t);
+          openSensorTasking(true);
         } else checkIntercept(S.clock.t);
       };
       const controls = panel.querySelector('div');
@@ -894,7 +940,7 @@ function openCamera(sourceId, preferred, {ahead = false} = {}) {
   try {
     S.camera = startCamera(S.shell, {world: world(), game: S.game, clock: S.clock, quality: S.options.quality, cache: S.cameraCache ??= cameraCache()}, source, {
       preferred, ahead, onMenu: () => pauseMenu(), onExit: endCamera, canRecord: () => !replaying(),
-      onTask: isAircraft(source) ? () => { endCamera(); openTasking(sourceId); } : undefined,
+      onTask: isAircraft(source) ? openSensorTasking : undefined,
       onSource: pir => { endCamera(); sensorMenu(pir); },
       onPlayback: () => { S.mapRate = null; checkpoint(); }, onNotice: (msg, bad) => toast(msg, bad),
       // a fix moves the estimate: the aircraft following it, the accesses over it and the map are worked out again
@@ -1054,12 +1100,16 @@ function frame(now) {
   }
   if (now - S.lastUI > 200) {
     // the weather under the sensor's aim, for the optional ambient mix (nothing is worked out with the sound off)
-    S.sound.update(t, sim().events, ['director', 'surface', 'focus'].includes(S.view), S.clock.playing,
+    S.sound.update(t, sim().events, ['surface', 'focus'].includes(S.view), S.clock.playing,
       S.radio.settings.ambient ? S.camera?.ambience() : null);
-    if (S.camera) S.radio.update(S.camera.sight(), world().bases, S.clock);
+    if (S.camera) {
+      const source = findAsset(S.cameraId);
+      if (isAircraft(source)) S.radio.update(atField(world(), sim(), source, t), world().bases, S.clock);
+    }
     // The sensor has its own clock, controls and status. Its exit path
     // refreshes the underlying map and event panels in full.
-    if (!S.camera || S.modal || S.alert) updateUI();
+    if (!S.camera || S.alert) updateUI();
+    else S.refreshModal?.();
     S.lastUI = now;
   }
   if (now - S.lastCheckpoint > 10000 && !S.firstBriefing) { checkpoint(); S.lastCheckpoint = now; }
@@ -1181,7 +1231,7 @@ function reportMenu() {
   const list = el('div', 'wf-flight-list wf-report-list'); dialog.append(list);
   for (const st of states) {
     const p = st.pir, exploited = st.held.filter(x => x.finding).length, late = t >= p.deadline;
-    const row = button(`${st.latest ? 'Supplement the report on' : 'Report on'} ${p.id}`, `<span class="wf-priority p${p.priority}">P${p.priority}</span>
+    const row = button(`${st.latest ? 'Supplement the report on' : 'Report on'} ${p.id}`, `${priorityBadge(p)}
       <div><strong>${esc(p.id)}</strong> <span>${esc(p.sector_name)}</span><small>${esc(p.title)}</small></div>
       <div><b class="${exploited ? '' : 'at-base'}">${exploited ? `${exploited} exploited image${exploited === 1 ? '' : 's'} to cite` : st.held.length ? `${st.held.length} image${st.held.length === 1 ? '' : 's'} held, none exploited` : 'No imagery held yet'}</b>
         <small>${esc(st.status.toUpperCase())}${st.latest ? ' · ' + esc(st.latest.id) : ''} · LTIOV ${dtg(p.deadline)} · ${left(p.deadline - t)}</small></div>
@@ -1296,6 +1346,7 @@ function restoreWatch(save, keep) {
   S.options.cinematic = false; S.shell.classList.remove('cinematic');
   S.clock.setRate(DEFAULT_RATE);
   S.highWater = save.high_water; S.clock.seek(save.high_water); S.clock.play();
+  S.radio.reset(S.highWater);
   S.cues = null; S.sitesKey = null; S.panelSignature = null; S.endPending = false; S.alert = null; S.readPirs = null; S.stepsKey = null;
   S.raised = new Set(Array.isArray(ui.raised) ? ui.raised : []);
   syncDisplay();
@@ -1364,7 +1415,7 @@ function menuKey(e) {
   if (e.repeat) return;
   if (S.menu) S.menu.back();
   else if (S.modal) closeModal();
-  else pauseMenu();
+  else if (!S.camera?.dismissSpeeds()) pauseMenu();
 }
 function destroy() {
   if (!S) return;

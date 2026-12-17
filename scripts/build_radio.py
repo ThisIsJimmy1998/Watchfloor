@@ -34,30 +34,41 @@ DIGITS = dict(zip('0123456789LR', 'zero one two three four five six seven eight 
 
 def lines():
     for key, (call, voice) in CREWS.items():
-        yield key, TOWER, call + ','
-        yield key + '.ready', voice, f'Tower, {call}, ready for departure.'
-        yield key + '.inbound', voice, f'Tower, {call}, inbound, full stop.'
-        yield key + '.air', voice, f'Switching departure, {call}.'
-        yield key + '.clear', voice, f'Ground, {call}, clear of the active, request taxi.'
-        if key.startswith(('MQ', 'RQ')):
-            yield key + '.holding', voice, f'Holding short, {call}.'
+        # Record each flight number in the voice of the person speaking.
+        # A visitor keeps the same call from approach through departure.
+        collector = key.startswith(('MQ', 'RQ'))
+        stem, number = call.split()
+        for visit in range(1 if collector else 24):
+            label = key if not visit else f'{key}.{visit}'
+            address = f'{stem} {int(number) + visit:02},'
+            yield label, TOWER, address
+            yield label + '.ground', GROUND, address
+            yield label + '.pilot', voice, address
+        yield key + '.ready', voice, 'ready for departure.'
+        yield key + '.inbound', voice, 'inbound, full stop.'
+        yield key + '.air', voice, 'switching departure.'
+        yield key + '.clear', voice, 'clear of the active, request taxi.'
+        if collector:
+            yield key + '.holding', voice, 'holding short.'
     for field, (name, runways) in FIELDS.items():
         yield field + '.check', GROUND, f'{name} ground, radio check.'
         yield field + '.tower', TOWER, f'{name} tower, loud and clear.'
         for rw in runways:
             yield rw + '.go', TOWER, f'{name} tower, runway {rw}, cleared for takeoff.'
             yield rw + '.land', TOWER, f'{name} tower, runway {rw}, cleared to land.'
+            yield rw + '.depart', TOWER, f'Runway {rw}, cleared for takeoff.'
+            yield rw + '.arrive', TOWER, f'Runway {rw}, cleared to land.'
             yield rw + '.wait', TOWER, f'Hold short of runway {rw}, traffic on the runway.'
             yield rw + '.line', TOWER, f'Runway {rw}, line up and wait.'
     yield 'hold', TOWER, 'Hold short, expect a short delay for traffic.'
-    yield 'next', TOWER, 'Number two, continue holding short.'
     yield 'contact', TOWER, 'Contact departure, good day.'
     yield 'continue', TOWER, 'Continue approach, expect landing clearance on final.'
     yield 'vacate', TOWER, 'Turn off when able, contact ground off the runway.'
-    yield 'taxi', GROUND, 'Roger, taxi to parking, give way to ramp traffic.'
+    yield 'departure', TOWER, 'Contact departure.'
+    yield 'approach', TOWER, 'Continue approach.'
+    yield 'exit', TOWER, 'Exit when able, then contact ground.'
+    yield 'taxi', GROUND, 'Taxi to parking.'
     yield 'monitor', GROUND, 'Monitor tower at the hold line.'
-    yield 'patrol', GROUND, 'Operations, ground. Next patrol flight is on the move.'
-    yield 'readback', 'am_onyx', 'Copy, ground. We have the traffic in sight.'
     yield 'J20.warning', 'zm_yunjian', '前方无人机，你正在进入限制空域。立即转向，离开该空域！'
 
 

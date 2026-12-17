@@ -51,12 +51,16 @@ export function contour(x, z, slope = null) {
 
 const slopeA = [0,0], slopeB = [0,0];
 export function laneDistance(x,z,normal = null) {
-  const a = contour(x/5200,z/5200,slopeA);
-  const b = contour((.8*x-.6*z+1731)/2444,(.6*x+.8*z-977)/2444,slopeB);
-  const dx = slopeA[0]+(.55/.47)*(.8*slopeB[0]+.6*slopeB[1]);
-  const dz = slopeA[1]+(.55/.47)*(-.6*slopeB[0]+.8*slopeB[1]);
-  const length = Math.max(.008, Math.hypot(dx,dz));
-  const distance = (a+.55*b)*5200 / length;
+  // Every cross-section has one through road per band. The minimum
+  // derivative in z is > .65, so a bend cannot fold into a loop or a spur.
+  // Match fieldRoad in country-fields.js, including the signed normal.
+  const a = contour(x/8800, z/12000, slopeA);
+  const b = contour((x+1731)/2850, (z-977)/4800, slopeB);
+  const dx = .138 + (1900/8800)*slopeA[0] + (325/2850)*slopeB[0];
+  const dz = 1 + (1900/12000)*slopeA[1] + (325/4800)*slopeB[1];
+  const length = Math.hypot(dx,dz);
+  const station = z + .138*x + 1900*a + 325*b;
+  const distance = (station - 4520*Math.round(station/4520)) / length;
   if (normal) {
     normal.x = dx / length;
     normal.z = dz / length;

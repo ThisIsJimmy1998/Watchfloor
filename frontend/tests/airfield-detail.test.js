@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {FIELDS, padOf, toSite, toField} from '../src/blue-bases.js';
+import {perimeter, yardAccess, yardOf} from '../src/airfield-detail.js';
 import {buildBaseScene} from '../src/scenes-blue.js';
 import {BASA_BED, riverOrigin, riverGLSL, floodPoint, floodBank, floodClearance, span as riverSpan} from '../src/country-river.js';
 import {fieldsGLSL} from '../src/country-fields.js';
@@ -23,6 +24,25 @@ import {localObservation} from '../src/observed.js';
 const stub = new Proxy(() => stub, {get: () => stub});
 globalThis.document ??= {createElement: () => ({getContext: () => stub})};
 
+test('both workshop drives reach a service road at each airfield', () => {
+  for (const F of Object.values(FIELDS)) {
+    const paths = [];
+    yardAccess({road: path => paths.push(path)}, F);
+    for (const dir of [-1, 1]) {
+      const {u,v} = yardOf(F, dir);
+      const joins = paths.filter(path => [path[0],path.at(-1)].some(([x,z]) =>
+        Math.abs(x-u) === 132 && z === v + 33 * F.side));
+      assert.ok(joins.length, F.id + ' missing yard access at ' + u);
+    }
+    if (F.id === 'BASA') {
+      for (const bay of [-800, -300, 400, 900]) {
+        assert.ok(paths.some(path => path.some(([x,z],i) => i && z === 90 && path[i-1][1] === 90 &&
+          path[i-1][0] <= bay && x >= bay)));
+      }
+    }
+  }
+});
+
 test('the river profile and both bank edges use the same coordinate frame', () => {
   const front = BASA_BED.length / 2;
   assert.ok(Number.isInteger(front) && front > 2);
@@ -34,6 +54,21 @@ test('the river profile and both bank edges use the same coordinate frame', () =
       assert.ok(Math.abs(floodClearance(x, z) - d) < .0001);
       assert.equal(inside(BASA_BED, x, z), d < 0);
     }
+  }
+});
+
+test('both fence rails and uprights leave gate lanes open on diagonal edges', () => {
+  const rails = [], posts = [];
+  perimeter({
+    road() {},
+    run(x,z,u,v) { rails.push([x,z,u,v]); },
+    box(x,z) { posts.push([x,z]); },
+  }, [[0,0], [100,100], [100,0]], [[30,30,9], [70,70,7]]);
+  assert.equal(rails.length, 10);
+  for (const [mid, radius] of [[30,9], [70,7]]) {
+    for (const [x,z] of posts) assert.ok(Math.hypot(x-mid,z-mid) >= radius - .001);
+    for (const [x,z,u,v] of rails) if (x === z && u === v)
+      assert.ok(u <= mid-radius/Math.SQRT2+.001 || x >= mid+radius/Math.SQRT2-.001);
   }
 });
 
@@ -473,7 +508,7 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
   assert.match(surface.fragmentShader, /wfCourse.y >= -\.5/);
   assert.doesNotMatch(surface.fragmentShader,/WF_PAVED|WF_ROUGH/);
   const treatment = new Set(), lanes = new Set();
-  const drives = new Map();
+  const drives = new Map(), ends = new Map();
   for (const street of g.getObjectsByProperty('name', 'residential streets')) {
     const {position: kerb, wfStyle, wfRoad} = street.geometry.attributes;
     assert.ok(kerb.array.every(Number.isFinite));
@@ -492,6 +527,11 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
       }
       const run = Math.hypot(kerb.getX(i + 2) - kerb.getX(i), kerb.getZ(i + 2) - kerb.getZ(i));
       if (wfStyle.getY(i) >= 5) {
+        for (const j of [i, i+2]) {
+          const x = (kerb.getX(j)+kerb.getX(j+1))/2, z = (kerb.getZ(j)+kerb.getZ(j+1))/2;
+          const key = toField(F, [x,z]).map(Math.round).join(',');
+          ends.set(key, (ends.get(key) ?? 0) + 1);
+        }
         const flags = wfStyle.getY(i) - 5;
         lanes.add(flags & 1);
         assert.ok(run <= 175.01);
@@ -513,6 +553,15 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
   }
   if (F.id === 'ANDERSEN') assert.ok(drives.get(3).length > 1000 && drives.get(F.elevation).length > 1000);
   for (const style of [-2, -1, 0, 1]) assert.ok(treatment.has(style));
+  // Only the transitions onto gravel, a gate pad or a different
+  // pavement mesh can end without a second service segment.
+  const transfers = {
+    ANDERSEN: ['2100,1090'],
+    BASA: ['-1000,-930','-700,-930','-400,-930','-100,-930','200,-930','500,-930','800,-930','1100,-930','1530,-930','1600,-700'],
+    BAUTISTA: ['420,800','-740,600','-780,-544','-80,-470'],
+  };
+  const loose = [...ends.keys()].filter(key => ends.get(key) === 1);
+  assert.deepEqual(loose.sort(), transfers[F.id].sort());
   assert.ok(lanes.has(0) && lanes.has(1));
   assert.match(surface.fragmentShader,/float gully =/);
   const grid = surface.uniforms.wfLampUV.value, posts = g.getObjectByName('residential lamps');

@@ -210,10 +210,10 @@ export function camp(d,seed){
   // outside the swept width of the moving carriers and walking loops.
   d.plate(-37,-125,105,38,P.gravel,.044);
   d.plate(69,-121,41,13,P.old,.051);
-  tracks(d,[1,-119],[1,-41],5.9,seed);
+  tracks(d,[1,-119],[1,-30],5.9,seed);
   tracks(d,[-152,-113],[82,-113],5.1,seed+1);
-  tracks(d,[0,157],[-12,93],6.4,seed+2);
-  tracks(d,[-12,93],[-12,39],6.2,seed+3);
+  tracks(d,[0,160],[-12,93],6.4,seed+2);
+  tracks(d,[-12,93],[-12,28],6.2,seed+3);
   tracks(d,[-12,72],[8,72],5.9,seed+4);
   d.plate(0,70,21,16,P.old,.054);
   d.plate(0,70,17,12,P.concrete,.057);

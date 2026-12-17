@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {world, memoryStorage, newGame} from './helpers.js';
 import {simulate, aircraftAt, taskingOptions} from '../src/game.js';
-import {collectorTask, taskingHtml} from '../src/tasking-ui.js';
+import {collectorTask, sensorTaskingHtml, taskingHtml} from '../src/tasking-ui.js';
 import {trafficAt} from '../src/blue-traffic.js';
 import {flightAt} from '../src/blue-flight.js';
 import {FIELDS, padOf} from '../src/blue-bases.js';
@@ -13,6 +13,25 @@ const fixed = world.pirs.find(p => !p.moving && !p.issued);
 const order = (asset, t, id = asset) => ({id, asset, t, pir: fixed.id, profile: 'close'});
 const types = ['C17', 'E3', 'F16', 'F22', 'F35', 'KC130'];
 const difference = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+
+test('the sensor console tracks accepted, queued and changed orders on the same collector', () => {
+  const game = newGame();
+  const next = world.pirs.find(p => !p.issued && p.id !== fixed.id);
+  const panel = t => sensorTaskingHtml(world, game, reaper, [fixed,next], t);
+  const current = t => collectorTask(world, game, reaper, t);
+  assert.match(panel(0), />Launch</);
+  game.order(reaper.id, fixed.id, 'close', 239.5);
+  assert.equal(current(239.5).stage, 'pending');
+  assert.match(panel(239.5), /Order accepted/);
+  assert.match(panel(239.5), /disabled>Tasked</);
+  assert.equal(current(240).stage, 'queued');
+  assert.match(panel(240), /Cancel launch/);
+  assert.match(panel(240), />Retask</);
+  game.order(reaper.id, next.id, 'close', 301);
+  assert.equal(current(301).pir, next.id);
+  assert.equal(current(360).pir, next.id);
+  assert.match(panel(360).split('data-pir="' + next.id + '"')[1], /disabled>Tasked</);
+});
 
 test('the opening jet crosses the ready camera and the timetable follows the wind', () => {
   const flow = world.weather.flow;

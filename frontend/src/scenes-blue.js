@@ -279,17 +279,31 @@ function igloo(d, u, v, face = 1) {
 }
 // A munitions storage area: rows of magazines facing each other across a road, inside its own double fence, with a
 // guarded gate and lightning masts.
-function magazines(d, u0, v0, cols, rows, {du = 66, dv = 124, lights = null} = {}) {
+function magazines(d, u0, v0, cols, rows, {du = 66, dv = 124, lights = null, through = null} = {}) {
   for (let j = 0; j < rows; j++) {
     const v = v0 + j * dv;
     for (let i = 0; i < cols; i++) igloo(d, u0 + i * du, v, j % 2 ? -1 : 1);
-    if (j % 2 === 0) d.road([[u0 - 50, v + 31], [u0 + (cols - 1) * du + 50, v + 31]], 6);
+    const lane = v + (j % 2 ? -31 : 31);
+    d.road([[u0 - 50, lane], [u0 + (cols - 1) * du + 50, lane]], 6);
   }
   const a = u0 - 62, b = u0 + (cols - 1) * du + 62, c = v0 - 40, e = v0 + (rows - 1) * dv + (rows % 2 ? 66 : 40);
-  d.road([[a + 12, c + 10], [a + 12, e - 10]], 6); d.road([[b - 12, c + 10], [b - 12, e - 10]], 6);
-  for (const inset of [0, 7]) d.fence([[a - inset, c - inset], [b + inset, c - inset], [b + inset, e + inset], [a - inset, e + inset], [a - inset, c - inset]], 2.8);
+  // Return along the opposite row of loading pads. Only open the
+  // far fence when the common access road continues to the next group.
+  const entry = through ?? v0 + 31;
+  for (const x of [a + 12, b - 12])
+    d.road([[x, v0 + 31], [x, v0 + (rows - 1) * dv - 31]], 6);
+  for (const inset of [0, 7]) {
+    const left = a - inset, right = b + inset;
+    const top = [[left, entry-5], [left, c-inset], [right, c-inset]];
+    const bottom = [[right, e+inset], [left, e+inset], [left, entry+5]];
+    if (through == null) d.fence([...top, ...bottom], 2.8);
+    else {
+      d.fence([...top, [right, entry-5]], 2.8);
+      d.fence([[right, entry+5], ...bottom], 2.8);
+    }
+  }
   for (const [x, z] of [[a + 4, c + 4], [b - 4, c + 4], [a + 4, e - 4], [b - 4, e - 4], [(a + b) / 2, c + 4], [(a + b) / 2, e - 4]]) { d.pole(x, z, .2, 24, P.galv); lights?.lamp(x, z, 'red', .8, 24.5); }
-  d.box(a - 12, (c + e) / 2, 5, 4, 3, P.cream); d.plate(a - 12, (c + e) / 2, 5.6, 4.6, P.roofFlat, 3.02);
+  d.box(a - 12, entry + 10, 5, 4, 3, P.cream); d.plate(a - 12, entry + 10, 5.6, 4.6, P.roofFlat, 3.02);
   return [a, c, b, e];
 }
 // An engine test cell: the house the aircraft or the engine stands in, the exhaust tube behind it and the deflector
@@ -575,8 +589,8 @@ function andersen(g, F, rnd) {
     // the exchange and commissary, chapel, school, gymnasium, sports grounds, the family housing and the golf course
     serviceRoad(d, housing(d), [-1850, 1090], [2100, 1090], 9);
     for (const v of [1420, 1800, 2360]) serviceRoad(d, housing(d), [-1850,v], [1650,v], 7);
-    serviceRoad(d, housing(d), [-1950,3230], [1700,3230], 6);
-    for (const u of [-1700, -1100, -500, 100, 700, 1300])
+    serviceRoad(d, housing(d), [-1850,3230], [1650,3230], 6);
+    for (const u of [-1850, -1700, -1100, -500, 100, 700, 1300, 1650])
       serviceRoad(d, housing(d), [u,1090], [u,3230], u % 600 ? 6 : 7);
     d.road([[2100, 1090], [2180, 300], [2160, -900], [1950, -1750]], 7); d.road([[-1850, 1090], [-2280, 400], [-2280, -1000], [-2000, -1750]], 7); d.road([[-2000, -1750], [1950, -1750]], 6);
     office(d, -1400, 1180, 120, 20, 4, {seed: 11, walkTo:23.4});
@@ -593,21 +607,23 @@ function andersen(g, F, rnd) {
     office(d, 1050, 2130, 80, 16, 2, {seed: 19}); office(d, 1050, 2200, 80, 16, 2, {seed: 20}); pitch(d, 1220, 2230, Math.PI / 2); d.court(950, 2290);
     d.shed(-1500, 1960, 60, 30, 8, {roof: P.roofGrey, seed: 33}); d.box(-1560, 1960, 8, 8, 12, P.cream); for (const v of [1940, 1980]) d.cyl(-1440, v, 5, 7, P.tank);
     // the main gate on the road south to Yigo, and the back gate toward the north-west
+    d.road([[-2330,300],[-2280,300]], 7);
     gate(d, -500, 3264, 0); gate(d, -2330, 300, Math.PI / 2);
     // ---- north of the far runway: the north ramp's hangars, the helicopter squadron, and the munitions area in three
     // groups, earth-covered magazines in rows behind banks, set apart in the forest
     for (const u of [-520, -300]) d.hall(u, N.apron.far - 50, 80, 60, 18, {roof: P.roofGrey}); d.shed(-60, N.apron.far - 34, 70, 30, 9, {roof: P.roofBlue, doors: 3, seed: 21, apron: 10}); d.shed(180, N.apron.far - 30, 50, 24, 7, {style: 'flat', seed: 22});
     for (let u = N.apron.a + 60; u < N.apron.b; u += 190)
       apronMast(d, lights, u, N.apron.far - 6, 24, N.apron.far + 34);
-    magazines(d, -1960, -1250, 7, 4, {lights}); magazines(d, -1300, -1250, 6, 4, {lights}); magazines(d, 380, -1250, 6, 2, {lights});
-    d.road([[-2030, -1080], [800, -1080]], 7); d.road([[-640, -1080], [-560, -880]], 6); d.road([[800, -1080], [820, -900]], 6);
+    magazines(d, -1960, -1250, 7, 4, {lights, through:-1080}); magazines(d, -1300, -1250, 6, 4, {lights, through:-1080}); magazines(d, 380, -1250, 6, 2, {lights});
+    d.road([[-2280, -1000], [-2170, -1080], [800, -1080]], 7);
+    d.road([[240,-1080], [240,-1219], [330,-1219]], 6); d.road([[-640, -1080], [-560, -880]], 6); d.road([[800, -1080], [820, -900]], 6);
     // navigation aids: a localiser beyond each end of each runway, glide paths beside the touchdown zones, windsocks,
     // the surveillance radar, the beacon, and the satellite station on the cliff side
     for (const rw of F.runways) { localiser(d, rw.a - 330, rw.v); localiser(d, rw.b + 330, rw.v); glideSlope(d, rw.a + 330, rw.v - Math.sign(rw.v) * 130); glideSlope(d, rw.b - 330, rw.v - Math.sign(rw.v) * 130); }
     X.sock(d, -1200, 185); X.sock(d, 1200, 185); X.spin(radarTower(d, 300, -185, 20)); beacon(d, 1100, -980); d.aerial(1250, -1150, 30);
     for (const [u, v, r] of [[1500, -1320, 9], [1580, -1250, 6], [1420, -1260, 6]]) { d.cyl(u, v, r * .6, 3, P.cream); d.ball(u, v, r, P.white, 3 + r * .7); d.claim(u, v, r * 2 + 6, r * 2 + 6); }
     d.shed(1500, -1420, 40, 16, 5, {style: 'flat', seed: 23});
-    perimeter(d, fenceLine);
+    perimeter(d, fenceLine, [[-500,3300,12], [-2385,300,8], [-518,-1820,6]]);
     airside(d, F, lights);
     reserveCircuits(F, housing(d).plots);
     quarter(d, -100, 1745, 3300, 1150, 44);
@@ -632,7 +648,7 @@ function andersen(g, F, rnd) {
     e.plate(300, -760, 240, 150, P.gravel, .05); for (let i = 0; i < 5; i++) e.lorry(210 + i * 44, -770, .3, 0x6a7153, true); e.fence([[170, -850], [430, -850], [430, -670], [170, -670], [170, -850]], 2.8);
     for (const [u, v, r] of [[-900, -820, 12], [-820, -900, 8], [-980, -900, 8]]) { e.cyl(u, v, r * .6, 4, P.cream); e.ball(u, v, r, P.white, 4 + r * .7); } e.shed(-900, -960, 60, 18, 5, {style: 'flat', seed: 51});
   });
-  e.road([[-3400, 300], [-4800, -900], [-5600, -1900]], 7); e.road([site([-2330, 300]), [-3400, 300]], 7);
+  e.road([[-3400, 300], [-4800, -900], [-5600, -1900]], 7); e.road([site([-2330, 300]), site([-2450, 300]), [-3400, 300]], 7);
   // the road down the cliff to Tarague, and the beach's pavilions; the road on to Ritidian and its lighthouse
   const [tarague, beach] = bluff.road(0), [ritidian, cape] = bluff.road(1);
   e.road([site([-640, -1080]), [-1500, -2550], tarague], 6);
@@ -713,18 +729,22 @@ function basa(g, F, rnd) {
     for (const u of [760, 950, 1140]) apronMast(d, lights, u, -426, 24, -350);
     for (const u of [-960, -760]) apronMast(d, lights, u, -336, 20, -280, 56);
     // the engine test cell at the southern end, its exhaust toward the fields; the fuel farm and its pipeline to the apron
-    testCell(d, -1330, -520, Math.PI); d.road([[-1260, -520], [-1010, -300]], 8, P.concrete);
+    testCell(d, -1330, -520);
+    d.road([[-1272, -520], [-1254, -520], [-1010, -300]], 8, P.concrete);
+    d.road([[-1700, -430], [-1420, -430], [-1294, -470], [-1254, -520], [-1000, -520]], 6, P.tarmac, .093);
     fuelFarm(d, -800, -560, 2, 2, 8, 10, [[-760, -530], [-640, -530], [-640, -527], null, [-640, -513], [-640, -410], [-500, -410]]);
     // the munitions area in the northern corner, behind its banks and its own fence
-    magazines(d, 1250, -640, 4, 2, {lights}); d.road([[1130, -470], [1175, -600]], 6);
+    magazines(d, 1250, -640, 4, 2, {lights}); d.road([[1100, -520], [1120, -565], [1150, -609], [1200, -609]], 6);
     // ---- the base behind the flight line: headquarters and parade ground, barracks, family housing, chapel, school,
     // hospital, exchange, gymnasium, sports grounds, the motor pool, power house and water tower
-    serviceRoad(d, housing(d), [-1100,-520], [1100,-520], 8);
-    serviceRoad(d, housing(d), [-1100,-660], [1100,-660], 6);
-    serviceRoad(d, housing(d), [-1100,-800], [1500,-800], 6);
-    d.road([[-1120, -930], [1540, -930]], 5, P.gravel);
+    serviceRoad(d, housing(d), [-1000,-520], [1100,-520], 8);
+    serviceRoad(d, housing(d), [-1000,-660], [1100,-660], 6);
+    serviceRoad(d, housing(d), [-1000,-800], [1530,-800], 6);
+    d.road([[-1000, -930], [1530, -930]], 5, P.gravel);
+    serviceRoad(d, housing(d), [1530,-930], [1530,-700], 6);
+    serviceRoad(d, housing(d), [1530,-700], [1600,-700], 7, {green:false});
     for (const u of [-1000, -700, -400, -100, 200, 500, 800, 1100])
-      serviceRoad(d, housing(d), [u,-930], [u,-470], u % 300 ? 5 : 6);
+      serviceRoad(d, housing(d), [u,-930], [u,-520], u % 300 ? 5 : 6);
     office(d, -250, -575, 90, 16, 3, {seed: 7, walkTo:17.4});
     parking(d, -250, -545, 22, 1, {seed: 4, fill: .5});
     d.claim(-250, -615, 110, 40);
@@ -747,7 +767,7 @@ function basa(g, F, rnd) {
     for (const [u, v] of [[-800, 170], [-300, 190], [400, 180], [900, 165]]) { d.plate(u, v, 46, 40, P.old, .05); d.plate(u, 90 + (v - 90) / 2, 12, v - 90, P.old, .05); d.stain('grime', u, v, 40, 30, 0, true); }
     glideSlope(d, -960, 125); glideSlope(d, 960, 125); X.sock(d, -1150, 95); X.sock(d, 1150, 95); X.spin(radarTower(d, 100, 205)); beacon(d, -500, 215);
     localiser(d, -1610, 0); localiser(d, 1610, 0);
-    perimeter(d, fenceLine);
+    perimeter(d, fenceLine, [[-400,-960,12], [1629,-700,13]]);
     airside(d, F, lights);
   });
   // ---- the country: the highway west of the base, Floridablanca, the barangays along the roads, irrigation canals, farm tracks
@@ -825,11 +845,12 @@ function bautista(g, F, rnd) {
     d.plate(1120, 250, 60, 60, P.concrete, .05); d.blastFence(1150, 222, 1150, 278, 4); d.road([[1062, F.taxiway], [1100, 240]], 9, P.concrete);
     magazines(d, 1230, 420, 3, 2, {du: 62, dv: 118, lights});
     // the base behind: the wing's headquarters and parade ground, barracks, chapel, courts, motor pool, quarters
-    serviceRoad(d, housing(d), [-700,500], [1060,500], 7);
-    serviceRoad(d, housing(d), [-700,640], [960,640], 6);
+    d.road([[1080,500], [1120,451], [1180,451]], 6);
+    serviceRoad(d, housing(d), [-700,500], [1080,500], 7);
+    serviceRoad(d, housing(d), [-700,640], [1080,640], 6);
     serviceRoad(d, housing(d), [-700,770], [1080,770], 5);
-    for (const u of [-600, -300, 60, 420, 740])
-      serviceRoad(d, housing(d), [u,770], [u,Math.min(back+100,500)], 6);
+    for (const u of [-700, -600, -300, 60, 420, 740, 1080])
+      serviceRoad(d, housing(d), [u,770], [u,500], 6);
     office(d, -60, 545, 80, 15, 3, {seed: 5, walkTo:31});
     d.claim(-60, 585, 90, 40);
     d.plate(-60, 585, 90, 40, P.lawn, .05);
@@ -844,10 +865,13 @@ function bautista(g, F, rnd) {
     town(d, 880, 690, 240, 150, {seed: 26, block: 56, fill: .95, tall: 0, keep: () => true, roofs: [P.roofRed, P.roofGrey]}); waterTower(d, 1010, 560, 20);
     reserveCircuits(F, housing(d).plots);
     quarter(d, 150, 640, 1700, 300, 46, {block: 66, fill: .45, tall: .3});
+    serviceRoad(d, housing(d), [420,770], [420,800], 7, {green:false});
+    serviceRoad(d, housing(d), [-700,600], [-740,600], 7, {green:false});
     gate(d, 420, 820, 0); gate(d, -760, 600, Math.PI / 2);
     // ---- the airport on the north side: terminal with its pier along the apron, forecourt, car park, tower, fire
     // station, freight shed, the fuel depot and the light-aircraft hangars
     hall(d, F, lights, garden);
+    serviceRoad(d, housing(d), [-780,-470], [-780,-544], 7, {green:false});
     serviceRoad(d, housing(d), [-780,-470], [-80,-470], 8, {green:false});
     const turnoff = V.apron.far - 112;
     for (const u of [-700,-180]) d.spot(u,turnoff,3.5,P.tarmac,.047);
@@ -872,13 +896,24 @@ function bautista(g, F, rnd) {
       d.line(u, -167, u, -210, .26, yellow, .36);
       d.stain('grime', u, -199, 18, 24, 0, true, .34);
     }
-    d.road([[-58, -479], [595, -430], [1040, -449], [1660, -395]], 5.5, P.gravel);
+    const terminalRoad = [[-80, -470], [594, -430], [1040, -449], [1524, -490]];
+    d.road(terminalRoad, 5.5, P.gravel);
+    // Extend cross streets from the two blocks behind the hangars to the
+    // actual verge of the sloping terminal road and the workshop drive.
+    const connect = (leg, x, z) => {
+      const [a,b] = terminalRoad[leg], [c,e] = terminalRoad[leg+1];
+      d.road([[x,z], [x,b+(e-b)*(x-a)/(c-a)]], 5.5, P.tarmac, .095);
+    };
+    connect(0, 102, -409);
+    connect(0, 352, -409);
+    connect(2, 1398.5, -378);
+    d.road([[1040,-325],[1133.5,-325]], 5.5, P.tarmac, .095);
     d.road([[594, -430], [567, -240], [544, -202]], 5.5, P.gravel);
     town(d, 212, -350, 420, 118, {seed: 161, block: 50, fill: .7, tall: .04});
     town(d, 1330, -320, 393, 116, {seed: 163, block: 53, fill: .76, tall: .04});
     // navigation aids
     localiser(d, -1830, 0); localiser(d, 1430, 0); glideSlope(d, -1180, -100); glideSlope(d, 780, -100); X.sock(d, -1300, -80); X.sock(d, 900, -80); X.spin(radarTower(d, 1300, -60, 18)); beacon(d, 1480, 200);
-    perimeter(d, fenceLine);
+    perimeter(d, fenceLine, [[420,820,12], [-760,600,12], [-780,-500,7], [-60,-469,6]]);
     airside(d, F, lights);
   });
   // ---- the city, pressing against the fence on every side: the avenue along the airport's side and round the runway's

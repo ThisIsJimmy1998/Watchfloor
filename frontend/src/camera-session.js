@@ -4,6 +4,7 @@
 // jamming, deception). The shutter turns what is in front of the sensor into a recorded exposure with its
 // picture saved; what the exposure is worth is the rules' business.
 import {previewPace} from './preview-pace.js';
+import {collectorTask} from './tasking-ui.js';
 import {mountViewfinder} from './viewfinder.js';
 import {createSensorView, groundScale, groundPoint, projectorOf} from './sensor-view.js';
 import {saveImage} from './library.js';
@@ -93,7 +94,10 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     if (!at || at.lost) return 'Aircraft lost';
     // on its field, taking off or landing: what the aircraft is doing there, in plain words (blue-flight.js)
     const doing = fieldWords(world, game.sim, source, t);
-    if (doing) return doing;
+    const task = collectorTask(world, game, source, t, at);
+    if (task?.stage === 'pending') return `${task.pir} · ${task.detail}`;
+    if (task?.stage === 'recall') return task.detail;
+    if (doing) return task?.pir ? `${task.pir} · ${doing}` : doing;
     const pir = at.pir ? ` · ${at.pir}` : '';
     // an aircraft with a fuel limit: the operator needs to know how long the picture will last
     const leave = at.phase === 'station' ? fuelLimit(source, at.launchedAt, at) : null;
@@ -117,7 +121,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     // When radar is off near the field, show only the non-recordable taxi view.
     const dark = noPicture(world, game.sim, source, t);
     if (dark) return null;
-    if (!probe.airborne && !canGaze(source)) return [status(t), 'Task the aircraft from the map to launch it.'];
+    if (!probe.airborne && !canGaze(source)) return [status(t), 'Select Task to assign a requirement and launch this aircraft.'];
     if (probe.damaged) return reasonText.damaged;
     return null;
   }
@@ -130,7 +134,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
 
   // The record of a view for the measuring tool's arithmetic: what groundPoint() needs to turn a place in the
   // picture into a place on the ground.
-  const metaOf = v => ({extent: v.extent, crop: {zoom: v.zoom, x: 0, y: 0, ...size()}, orbital, mode: v.mode, azimuth: v.azimuth, elevation: v.elevation});
+  const metaOf = v => ({extent: v.extent, crop: {zoom: v.zoom, x: 0, y: 0, ...size()}, orbital, mode: v.mode, azimuth: v.azimuth, elevation: v.elevation, radarTrack: v.radarTrack});
   // Move the picture toward the true aim. Returns the view to draw and whether it has arrived.
   function follow(s, now, t) {
     const dt = Math.min(.25, Math.max(0, (now - last) / 1000)), truth = s.at;
@@ -172,7 +176,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     if (disposed) return;
     const ready = pace.ready(performance.now());
     if (!force && (!ready || now - last < 30)) return;
-    const t = clock.t, base = {t, locked, lost: false, playing: clock.playing, rate: clock.rate, shots: shots()};
+    const t = clock.t, base = {t, locked, lost: false, free: false, playing: clock.playing, rate: clock.rate, shots: shots()};
     const blank = (title, detail) => { sight = null; shown = null; drawn = null; last = now; lastT = t; dirty = false; sharp = true; ui.update({...base, targets: 0, status: status(t), frame: null, emptyTitle: title, emptyDetail: detail}); };
     const gone = none(t);
     if (gone) { base.lost = gone[0] === 'Feed Lost'; return blank(...gone); }
@@ -199,15 +203,21 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     // How far the picture has slid since it was last drawn, in pixels. A sensor holding a target is redrawn
     // four times a second of the watch, for the sea and the cloud; one that is moving is redrawn as it moves.
     const pixel = groundScale(meta.extent, meta.crop), slid = drawn ? km(drawn.at, picture.at) * 1000 / pixel : Infinity;
+    const track = picture.radarTrack;
+    // When the aim is held, motion can still be several pixels at the
+    // edge of the frame. Test angular travel across the 360° wrap too.
+    const arc = track == null || drawn?.track == null ? 0 :
+      Math.abs(Math.sin((track - drawn.track) * Math.PI / 360)) * Math.hypot(meta.crop.width, meta.crop.height);
     const key = [Math.floor(t * 4), clock.playing, clock.rate, current, s.targets.length, base.shots, busy, picture.zoom.toFixed(4), picture.extent, !!pir, look.mode].join('/');
-    if (!force && !dirty && sharp && arrived && slid < .5 && key === drawn?.key) { lastT = t; return; }
+    if (!force && !dirty && sharp && arrived && slid < .5 && arc < .5 && key === drawn?.key) { lastT = t; return; }
     // a picture on the move that the machine cannot keep up with is drawn with fewer pixels; a still one never is
-    const active = !arrived || (slid > 2 && (clock.playing || dirty));
+    const active = !arrived || (Math.max(slid, arc) > 2 && (clock.playing || dirty));
     const draft = pace.scale(size(), active);
     const steered = !!(pan.x || pan.z || field != null);
     const est = s.estimate, markable = lastExposure(t);
     const data = [`<b>${look.mode}</b> ${MODE_TEXT[look.mode]}`, `GSD <b>${picture.gsd.toFixed(2)} m</b> ${TIER_TEXT[tierOf(picture.gsd)]}`,
       `NIIRS <b>${(5 - 3.32 * Math.log10(picture.gsd / .63)).toFixed(1)}</b>`, `EL <b>${Math.round(look.elevation)}°</b>`, `AZ <b>${String(Math.round(look.azimuth)).padStart(3, '0')}°</b>`,
+      track != null ? `TRACK UP <b>${String(Math.round(track) % 360).padStart(3, '0')}°</b>` : '',
       `SLANT <b>${Math.round(look.slantKm)} km</b>`, radar ? 'CLOUD <b>n/a</b>' : `CLOUD <b>${pct(look.cloudField)}</b> · CFLOS <b>${pct(look.cflos)}</b>`,
       radar ? '' : `SUN <b>${Math.round(look.sun)}°</b>`, `AIM <b>${place(picture.at)}</b>`,
       // a subject under way: what the sensor is cued to is an estimate, this old and good to this
@@ -229,10 +239,10 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
       frame: (box,destination) => view.frame(picture, t, box, {draft,destination}), canShoot: !!pir && !busy && arrived, why, steered, exposure, collects: pir && exposure > 1.03 ? fieldText(site) : '', off: !!(pan.x || pan.z),
       level: Math.max(0, Math.min(1, Math.log(s.widest / across) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: fieldText(across),
       cue: est ? cueGraphics(est, picture, meta) : null, canMark: !!markable && arrived && !busy, moving: !!est,
-      north: radar || orbital ? 0 : -(look.azimuth + 180), metres: radar || orbital ? pixel : null,
+      north: track != null ? -track : radar || orbital ? 0 : -(look.azimuth + 180), metres: radar || orbital ? pixel : null,
       condition: pir ? `${pir.id} · ${pir.question}` : s.aim.cue && s.aim.phase !== 'release' ? `${s.aim.cue.id} · ${s.aim.cue.question}` : nextAccess(t)});
     pace.submitted(from,active);
-    last = now; lastT = t; dirty = false; sharp = draft === 1; drawn = {at: picture.at, key}; frames++; thinned = draft;
+    last = now; lastT = t; dirty = false; sharp = draft === 1; drawn = {at: picture.at, key, track}; frames++; thinned = draft;
   }
 
   // ---- On the field. While an aircraft is on the ground or on its drawn path near its base (blue-sight.js: a sight
@@ -290,8 +300,8 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
       Number.isFinite(hz.reach) ? `GROUND <b>${Math.round(hz.reach / 1000)} km</b> off` : `HORIZON <b>${Math.round(Math.sqrt(2 * 6371 * free.alt / 1000))} km</b> · dip ${hz.dip.toFixed(1)}°`,
       look.mode === 'EO' ? `SUN <b>${Math.round(look.sun)}°</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     const from = performance.now();
-    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: s.airfield ? 'FIELD' : look.mode, sensors: sensorsNow(s, t), canAhead: true, canLock: true, pitch: free.pitch, pitchTo: gaze?.pitch, yaw: free.yaw, yawTo: gaze?.yaw, data, notice: '', warn: false, target: '', seeking: s.airfield ? 'Airfield view' : 'Free look',
-      frame: (box,destination) => view.frame(s.view, t, box, {draft,destination}), canShoot: false, why: busy ? 'Saving the exposure…' : s.airfield ? 'Airfield view only · radar off' : s.forced ? 'Turret view · nothing to collect at base' : 'Free look · shutter available on a target · R returns', steered: true, exposure: 0, collects: '', off: true,
+    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: s.airfield ? 'FIELD' : look.mode, sensors: sensorsNow(s, t), canAhead: true, canLock: true, pitch: free.pitch, pitchTo: gaze?.pitch, yaw: free.yaw, yawTo: gaze?.yaw, data, notice: '', warn: false, target: '', seeking: s.airfield ? 'Airfield view' : '',
+      frame: (box,destination) => view.frame(s.view, t, box, {draft,destination}), canShoot: false, why: busy ? 'Saving the exposure…' : s.airfield ? 'Airfield view only · radar off' : s.forced ? 'Turret view · nothing to collect at base' : locked ? 'Unlock the camera to return to a target' : 'Shutter available on a target · R returns', steered: true, exposure: 0, collects: '', off: true,
       level: Math.max(0, Math.min(1, Math.log(s.widest / free.fov) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: (free.fov < 10 ? free.fov.toFixed(1) : Math.round(free.fov)) + '°',
       cue: null, canMark: false, moving: false, north: -free.yaw, metres: null, free: true,
       condition: s.aim.cue && s.aim.phase !== 'release' ? `${s.aim.cue.id} · ${s.aim.cue.question}` : nextAccess(t)});
@@ -468,6 +478,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
       sun: look.sun, cloud: look.cloud, cflos: look.cflos, dark: !!look.dark, orbital, extent: pir.extent_m, crop: {zoom: taken.frame.zoom, x: 0, y: 0, ...shot},
       fx: {dazzle: look.dazzle || 0, jam: look.jam || 0, ccd: !!look.ccd}, availableAt: t + (look.latency || 0), commercial: !!look.commercial, bumped,
       visible: bumped ? 0 : seen};
+    if (taken.view.radarTrack != null) record.radarTrack = taken.view.radarTrack;
     // a requirement in two parts: the share of its other part's evidence that the same frame shows, where the two lie together
     const mate = pir.parts ? game.sim.pirs.find(p => pir.of ? p.id === pir.of : p.of === pir.id) : null, also = mate && !bumped ? view.visible(taken.view, t, shot, mate) : 0;
     if (also > 0) record.also = also;
@@ -515,7 +526,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
   });
   update(performance.now(), true);
   if (openAhead && !orbital) ahead({cut: true, camera: true});
-  return {update, locked: () => locked, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset, mark, expose, ahead, pitch, swivel, gaze: () => gazing && {...gazing}, setMode, sensors: () => sight ? sensorsNow(sight, clock.t) : [], stats: () => ({frames, cost: pace.cost, draft: thinned, ...view.stats()}),
+  return {update, dismissSpeeds: ui.dismissSpeeds, locked: () => locked, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset, mark, expose, ahead, pitch, swivel, gaze: () => gazing && {...gazing}, setMode, sensors: () => sight ? sensorsNow(sight, clock.t) : [], stats: () => ({frames, cost: pace.cost, draft: thinned, ...view.stats()}),
     // The weather under the sensor's aim, for the optional ambient mix: an aircraft's turret hears the place it watches.
     ambience: () => !orbital && sight && !isRadar(sight.look.mode) ? conditions(world, sight.at, clock.t, sight.look.cloudField) : null,
     dispose() {

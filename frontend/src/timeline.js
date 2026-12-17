@@ -36,6 +36,7 @@ export function togglePlayback(clock) {
 // and play state, including for an older save with a nonstandard rate.
 export function adjustPlayback(clock, action) {
   if (action === 'toggle') return togglePlayback(clock);
+  if (RATES.includes(action)) return clock.setRate(Math.sign(clock.rate) * action);
   const speed = Math.abs(clock.rate);
   const next = action === 'faster' ? RATES.find(n => n > speed) :
     action === 'slower' ? RATES.filter(n => n < speed).at(-1) : undefined;

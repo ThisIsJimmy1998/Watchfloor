@@ -297,8 +297,9 @@ export function flightAt(world, sim, asset, t) {
   if (lost) return {...asRules('lost'), speed: 0};
   if (!field) return asRules(AIR.has(row.phase) ? 'enroute' : 'parked');
   const base = asset.home, stand = standOf(world, asset), plans = plansOf(world, sim, asset), air = airframeOf(asset), name = base.name, rw = field.runways[0];
-  const tag = {id, type, base: home, rules: row.phase, profile: row.profile}, facing = field.bearing + (field.side > 0 ? -90 : 90);           // parked, it faces the lane and the runway beyond
+  const tag = {id, type, t, base: home, rules: row.phase, profile: row.profile}, facing = field.bearing + (field.side > 0 ? -90 : 90);           // parked, it faces the lane and the runway beyond
   const rn0 = plans.runway, bay = plans.bay;
+  if (row.phase === 'queued') tag.movement = {queued: row.t, release: row.launchAt};
   // on the ground between sorties: on its stand, on the pad, or taxiing from one to the other
   const parked = () => {
     let move = null;
@@ -334,6 +335,11 @@ export function flightAt(world, sim, asset, t) {
   };
   if (o && t < (o.abandoned ? o.abandoned.until : o.join ?? -Infinity)) {
     const begin = o.from;
+    tag.movement = {taxi: begin, roll: o.roll0, lift: o.lift};
+    if (o.abandoned) {
+      const down = o.roll0 + o.abandoned.up;
+      if (t >= down) tag.movement = {down, exit: down + o.abandoned.slow};
+    }
     if (t < begin) return {...tag, ...onField(field, base, 'hold', `Cleared for take-off · runway ${rn} in ${Math.ceil(begin - t)} s`, bay.u, bay.v, bay.heading, 0), state: 'ready', runway: rn};
     if (t < o.roll0 - FLIGHT.hold) { const d = o.go.at(t - begin), p = fieldPose(field, o.taxi, d, bay.heading); return {...tag, ...onField(field, base, 'taxi', `Cleared for take-off · entering runway ${rn}`, p.u, p.v, p.heading, (o.go.at(t - begin + .5) - o.go.at(t - begin - .5))), runway: rn}; }
     if (t < o.roll0) return {...tag, ...onField(field, base, 'lineup', `Lined up on runway ${rn} · rolling`, o.start, rw.v, runwayWay, 0), runway: rn};
@@ -356,6 +362,7 @@ export function flightAt(world, sim, asset, t) {
     return {...state, pitch: Math.max(4, Math.atan2(rise, speed) / RAD + 3), blend: unit((o.join - t) / 60)};
   }
   if (h && t >= h.leave) {
+    tag.movement = {approach: h.leave, down: h.down, exit: h.down + h.stopTime};
     if (t < h.down) {
       // (and the rate of descent on this side of the leaving)
       const d = h.fly.at(t - h.leave), alt = h.height(d), speed = h.fly.speed(t - h.leave), left = h.path.length - d, back = Math.max(t - 1, h.leave);

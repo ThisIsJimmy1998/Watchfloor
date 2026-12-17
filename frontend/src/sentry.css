@@ -126,6 +126,33 @@
 
 /* ---- dialogs: a requirement, tasking, the report desk, the outbrief */
 .wf-modal.wf-requirement{width:min(960px,100%)}
+/* A task from the sensor keeps the live picture visible to the right. */
+.wf-shell .wf-camera-task-layer {
+  z-index:70; justify-content:flex-start; align-items:stretch; padding:clamp(8px,1.7vw,22px);
+  background:linear-gradient(90deg,#020a1266,transparent 70%); backdrop-filter:none;
+}
+.wf-shell .wf-camera-task {
+  display:flex; flex-direction:column; width:min(444px,100%); max-height:100%; padding:0;
+  overflow:hidden; background:#091925; box-shadow:0 10px 50px #0006;
+}
+.wf-camera-task>header {margin:0; padding:18px 18px 14px; align-items:center; flex:none}
+.wf-camera-task>header small {color:var(--cyan); font-size:10px}
+.wf-camera-task>header h2 {font-size:18px; margin-top:5px}
+.wf-camera-task>header button {width:36px; height:36px; border:1px solid #9cc8df40; border-radius:5px; color:#c1dbe8}
+.wf-camera-task .wf-req-body {overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; padding:0 18px 16px}
+.wf-camera-task .tk-current {display:flex; align-items:center; justify-content:space-between; gap:8px; padding:12px 0; border-bottom:1px solid #aad0de30; font:500 12px/1.5 var(--mono); color:var(--cyan)}
+.wf-shell .wf-camera-task .tk-rtb {margin:0; padding:6px 9px}
+.wf-camera-task h4 {font-size:15px; margin:0 0 5px; font-weight:600}
+.wf-camera-task section>p {color:#bdd1dc; font-size:13px; line-height:1.4; margin:0 0 10px}
+.wf-camera-task .tk-option {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; padding:11px; border-left:none}
+.wf-camera-task .tk-option>div {gap:2px}
+.wf-camera-task .tk-option>button {max-width:115px; white-space:normal}
+.wf-shell .wf-camera-task .tk-option>button.tk-hold {grid-column:1/-1;max-width:none}
+.wf-shell .wf-camera-task .tk-option>button[data-blocked] {grid-column:1/-1;max-width:none}
+@media(max-width:400px) {
+  .wf-camera-task .tk-option {grid-template-columns:1fr}
+  .wf-shell .wf-camera-task .tk-option>button {max-width:none}
+}
 .wf-modal.wf-pir-brief{width:min(780px,100%)}
 .wf-brief-area{border-top:1px solid var(--line);margin-top:18px}
 .wf-brief-area .wf-group-label{margin:16px 0 8px}
@@ -462,7 +489,26 @@
 .wf-dock .wf-step.next:after{content:"";position:absolute;left:9px;right:9px;top:-1px;height:2px;background:var(--cyan);border-radius:1px}
 .wf-shell .wf-panel{bottom:193px}
 .wf-shell .wf-live-feed{max-width:calc(100% - 760px)}
-.wf-report-list .wf-priority{justify-self:center}
+.wf-shell .wf-priority,.wf-modal .wf-priority {
+  display:inline-block; white-space:nowrap; padding:3px 6px; border-radius:4px; margin:0;
+  font:600 11px/1.2 var(--mono); letter-spacing:0; text-transform:none;
+}
+.wf-pir-card .wf-pir-heading,.wf-task-heading {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px;
+  font:500 13px/1.4 var(--mono); color:#e3f3fc;
+}
+.wf-pir-card .wf-pir-heading time,.wf-task-heading time {margin-left:auto; font:500 10px/1.3 var(--mono); color:#b3c8d3; white-space:nowrap}
+.wf-pir-card>small {display:block; margin-top:10px; color:#a6c2d2; font-size:10px; text-transform:uppercase}
+.wf-pir-card>small+h3 {margin-top:4px}
+.wf-req-body .wf-task-heading {margin:20px 0 7px}
+.wf-task-heading>span:not(.wf-priority) {color:#b5d0dd; font-family:Inter,Arial,sans-serif}
+.wf-report-list button>.wf-priority {grid-column:1; width:auto; justify-self:start; margin-left:0}
+.wf-flight-list.wf-report-list button {grid-template-columns:auto minmax(120px,.85fr) 1fr auto}
+@media (max-width:730px) {
+  .wf-flight-list.wf-report-list button {grid-template-columns:auto minmax(0,1fr)}
+  .wf-report-list button>div:last-of-type,.wf-report-list button>em {grid-column:1/-1}
+  .wf-task-heading>span:not(.wf-priority) {order:1;flex-basis:100%}
+}
 .wf-flight-list button.late{opacity:.6}
 @media (max-width:1250px){.wf-step small{display:none}.wf-dock .wf-step{min-height:40px;align-items:center}.wf-shell .wf-panel{bottom:189px}.wf-shell .wf-live-feed{max-width:calc(100% - 600px)}}
 @media (max-width:700px),(max-height:650px){.wf-dock .wf-step{flex:auto;justify-content:center;padding:0 6px;gap:0 6px}.wf-step-name{display:none}.wf-step-short{display:block}.wf-step>i{width:18px;height:18px;font-size:10px}}

@@ -65,7 +65,7 @@ const GRAVEL = rgb(0x8d826e, .35, .55), TURF = rgb(0x5f6b48, .3, .5);
 function sam(d, group, {s400 = false, seed = 1} = {}) {
   const parts = {...radarTrucks(group,Y+.05,s400),launchers:[]};
   // (the site is mown grass inside its fence, hardstanding only where the vehicles stand and drive)
-  d.plate(0, 0, 380, 320, TURF, .035); d.plate(0, 0, 110, 90, GRAVEL, .04); d.road([[0, 160], [0, 600]], 6, P.gravel);
+  d.plate(0, 0, 380, 320, TURF, .035); d.plate(0, 0, 110, 90, GRAVEL, .04); d.road([[0, 160], [0, 300]], 6, P.gravel);
   d.fence([[-190, -160], [190, -160], [190, 160], [10, 160]], 2.6); d.fence([[-10, 160], [-190, 160], [-190, -160]], 2.6); checkpoint(d,160);
   // the wheel tracks: a loop round the radar and a spoke out to each launcher
   const loop = Array.from({length: 25}, (_, i) => [Math.cos(i / 24 * 2 * Math.PI) * 40, Math.sin(i / 24 * 2 * Math.PI) * 30]);
@@ -98,7 +98,7 @@ function sam(d, group, {s400 = false, seed = 1} = {}) {
 // on its pier, the cooling plant and its tanks, the power containers, the fence. Returns the domes and the beam.
 function laser(d, group) {
 
-  d.plate(0, 0, 220, 170, TURF, .035); d.plate(0, 0, 80, 56, GRAVEL, .04); d.plate(37, -30, 16, 16, GRAVEL, .04); d.road([[0, 85], [0, 600]], 7);
+  d.plate(0, 0, 220, 170, TURF, .035); d.plate(0, 0, 80, 56, GRAVEL, .04); d.plate(37, -30, 16, 16, GRAVEL, .04); d.road([[0, 85], [0, 300]], 7);
   d.fence([[-110, -85], [110, -85], [110, 85], [8, 85]], 2.6); d.fence([[-8, 85], [-110, 85], [-110, -85]], 2.6); checkpoint(d,85);
   opticsWorks(d);
   siteRoads(d);
@@ -117,6 +117,21 @@ function laser(d, group) {
   return {dome, tracker, beam};
 }
 
+// A village meets the feeder at one corner of its street grid. Signed
+// block counts put the buildings on the outside of the bends. Both
+// coastal laser sites sit on narrow strips with water to the south.
+export function villageCircuit(place) {
+  const villages = /Wenchang/.test(place.name)
+    ? [[-770, 870, 6, 4], [-1750, 1540, -9, 6], [-1400, 420, -9, -6]]
+    : place.threat === 'laser' && /Zhanjiang/.test(place.name)
+      ? [[280, 420, 6, -4], [-90, 850, -6, 5], [-270, 410, -3, -4]]
+      : [[1100, 990, 9, -6], [400, 2250, 9, 6], [-1100, 1500, -9, 6]];
+  const junction = [0, 300];
+  const works = /Wenchang/.test(place.name)
+    ? [[-1400, 144], [-1190, -310], [-340, -890], [315, -910]] : null;
+  return {villages, works, path: [junction, ...villages.map(([x, z]) => [x, z]), junction]};
+}
+
 // ---- The country about a site, in kind, read from the region (region.js) a point at a time: fields where it is worked,
 // fish ponds on the low coast, a village or two on the roads, groves and woods; and the landmark of each place.
 function country(place, d, F, trees, lights, rnd, routes) {
@@ -130,46 +145,40 @@ function country(place, d, F, trees, lights, rnd, routes) {
     if (!r.land || Math.hypot(cx, cz) < 260 || !free(cx, cz, 40) || h(2) < r.worked * .8 + r.ponds * .5) continue;
     for (let k = 0; k < 18; k++) trees.push({x: cx + (rnd() - .5) * 280, z: cz + (rnd() - .5) * 280, y: Y, r: 3 + rnd() * 3, palm: palms && rnd() < .7});
   }
-  // roads, cut where they would cross water, and the villages along them
-  const onLand = (x, z) => landAt(...(g => [g.lat, g.lon])(toGeo(place, x, z)));
-  let seed=1238;
-  function road(pts,w) {
-    let run=[];
-    function finish() {
-      if(run.length>1){
-        d.road(run,w);
-        lights.row(run,60,'street',.7,8);
-        routes.road(run,{height:Y+.05,width:w,seed:seed++,period:34,speed:9.7});
-      }
-      run=[];
-    }
-    for(let k=1;k<pts.length;k++){
-      const [ax,az]=pts[k-1],[bx,bz]=pts[k],n=Math.ceil(Math.hypot(bx-ax,bz-az)/100);
-      for(let q=k===1 ? 0 : 1;q<=n;q++){
-        const p=[ax+(bx-ax)*q/n,az+(bz-az)*q/n];
-        if(onLand(...p)) run.push(p);
-        else finish();
-      }
-    }
-    finish();
+  // Lay out each full grid before claiming its entrance, so the
+  // occupancy check cannot suppress either of the two joining streets.
+  const {villages, works, path} = villageCircuit(place);
+  villages.forEach(([x, z, cols, rows], i) => {
+    const w = cols * 46, h = rows * 46;
+    houses(FF, x + w/2, z + h/2, Math.abs(w), Math.abs(h),
+      {seed: 18 + i*13, keep: (a, b) => free(a, b, 4), fill: .7, ragged: 40, lights});
+    d.claim(x + w/2, z + h/2, Math.abs(w), Math.abs(h), 3);
+  });
+  if (works) {
+    d.road(works, 7);
+    launchSite(d);
   }
-  road([[0, 600], [700, 1400], [900, 3000]], 7); road([[-3000, 1500], [3000, 1300]], 8);
-  for (const [x, z, s] of [[-1300, 1650, 1], [1500, 1150, 2], [400, 2500, 3]]) if (at(x, z).r.land && onLand(x, z)) houses(FF, x, z, 420, 300, {seed: s * 13 + 5, keep: (a, b) => free(a, b, 4), fill: .7, ragged: 110, lights});
+  d.road(path, 7, P.tarmac, .057);
+  lights.row(path, 60, 'street', .7, 8);
+  routes.road(path, {height: Y+.057, width: 7, seed: 1238, period: 34, speed: 9.7});
 }
 
 // Wenchang: the launch site's two pads with their service towers and the tall assembly building, toward the coast.
-function launchSite(d, toward, reach) {
-  const [ux, uz] = toward, side = [-uz, ux], far = Math.max(900, reach - 350);
-  for (const [k, off] of [[0, far * .7], [1, far]]) {
-    const cx = ux * off + side[0] * (k ? 500 : -350), cz = uz * off + side[1] * (k ? 500 : -350);
-    d.in(cx, cz, Math.atan2(-uz, ux), () => { d.plate(0, 0, 160, 120, P.concrete, .05); d.box(-30, 0, 30, 24, 8, P.concrete, -6);
+function launchSite(d) {
+  // North of the gate the coast bends east, leaving room for both pads.
+  const pads = [[630, -1900], [900, -1050]];
+  for (const [cx, cz] of pads) {
+    d.in(cx, cz, 0, () => { d.plate(0, 0, 160, 120, P.concrete, .05); d.box(-30, 0, 30, 24, 8, P.concrete, -6);
       for (const [a, b] of [[-6, -6], [6, -6], [-6, 6], [6, 6]]) d.pole(14 + a, b, .5, 92, rgb(0xb8bcbb, .98, .58)); for (let y = 6; y < 92; y += 6) d.box(14, 0, 13, 13, .4, rgb(0xb8bcbb, .98, .58), y);
       d.box(14, 0, 6, 6, 12, P.white, 92); d.pole(0, -40, .6, 120, P.galv); d.pole(0, 40, .6, 120, P.galv); d.claim(0, 0, 170, 130); });
   }
   // the vehicle assembly building and its rail line out to the pads
-  const ax = ux * far * .35 + side[0] * 600, az = uz * far * .35 + side[1] * 600;
-  d.in(ax, az, Math.atan2(-uz, ux), () => { d.box(0, 0, 90, 60, 96, P.white); d.box(0, 30.2, 30, .3, 80, P.door); d.plate(0, 0, 89, 59, P.roofGrey, 96.05); d.claim(0, 0, 100, 70); });
-  d.road([[ax, az], [ux * far * .7 + side[0] * -350, uz * far * .7 + side[1] * -350]], 10, P.concrete); d.road([[ax, az], [ux * far + side[0] * 500, uz * far + side[1] * 500]], 10, P.concrete);
+  d.plate(315, -950, 140, 110, P.concrete, .044);
+  d.box(315, -950, 90, 60, 96, P.white);
+  d.box(315, -919.8, 30, .3, 80, P.door);
+  d.plate(315, -950, 89, 59, P.roofGrey, 96.05);
+  d.claim(315, -950, 140, 110);
+  for (const pad of pads) d.road([[375, -950], pad], 10, P.concrete);
 }
 // Zhanjiang: the navy's piers across the water, with warships alongside, and the harbour's cranes beyond.
 function navalPiers(d, place, toward, fleet) {
@@ -217,7 +226,7 @@ function yardLighting(d, lights, battery) {
   const pads=battery ? [[-58,-113],[63,-109],[-34,12],[19,63],[-106,92],[106,92],
     [-126,-82],[126,-82],[-130,-121]] : [[-73,53],[-31,19],[-29,-42],[37,24],[17,-33]];
   for (const [x,z] of pads) post(x,z,8.25,Math.atan2(z,-x),x>0?'cool':'flood',1.45);
-  for(let z=gate+47;z<585;z+=62) post(-5,z,6.3,0,'street',.91);
+  for(let z=gate+47;z<295;z+=62) post(-5,z,6.3,0,'street',.91);
 }
 
 // `place` is its entry in country-places.js threatPlaces(); `world` the exercise (the sun's hour for the lamps).
@@ -234,11 +243,15 @@ export function buildSiteScene(place, world = null) {
   const kind = place.threat, parts = kind === 'sam' ? sam(d, group, {s400: /S-400/.test(place.name), seed: Math.floor(rnd()*197)}) : laser(d, group);
   // the site's own lamps: the gate and the fence, the floods on the pads
   yardLighting(d,lights,kind==='sam');
-  const sea = seaward(place);
-  if (/Wenchang/.test(place.name) && sea) launchSite(d, sea.dir, sea.s);
-  if (/Zhanjiang/.test(place.name) && kind === 'laser' && sea) navalPiers(d, place, sea.dir, fleet);
+  if (/Zhanjiang/.test(place.name) && kind === 'laser') {
+    const sea = seaward(place);
+    if (sea) navalPiers(d, place, sea.dir, fleet);
+  }
   // (the battery at Yulin stands on Sanya's ground, which is dressed already: scenes-hainan.js)
-  if (!/Yulin/.test(place.name)) country(place, d, F, trees, lights, rnd, routes);
+  if (/Yulin/.test(place.name)) {
+    d.road([[0, 300], [0, 600]], 6, P.gravel);
+    lights.row([[0, 300], [0, 600]], 62, 'street', .7, 8);
+  } else country(place, d, F, trees, lights, rnd, routes);
   const seeded=Math.round(place.lat*251);
   for(const side of [-1,1]) {
     const x=side*(kind==='sam' ? 182 : 102), z=kind==='sam' ? 151 : 77;

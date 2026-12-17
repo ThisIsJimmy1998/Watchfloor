@@ -765,6 +765,27 @@ function onAttach(build, ...data) {
 }
 const mainlandFinish = material => beachFinish(material, true);
 
+// Match the gates in eastBase and SUBS in their own frames. The main
+// wharf shifts with SORTIE and Longpo may only have a background quay.
+function portLinks(lay) {
+  const west = add(lay.base, [-FAR, -555]), east = add(lay.base, [FAR, -555]);
+  const longpo = add(lay.subsAt, [-2600, -440]);
+  const haitang = add(lay.subsAt, [2600, -440]);
+  const gate = add(SAM_YULIN, [0, 600]);
+  const roads = [
+    [[[-6200, -1500], [-5600, -900], [-4600, -700], add(west, [-300, -45]), west], 16, 0, 'beach'],
+    [[east, add(east, [170, 0]), [3570, 40], [3950, -170], gate, [4920, -300],
+      [5380, -825], [5500, -1820], [5000, -3150]], 9, 0],
+    [[[4920, -300], [4980, 265], [5050, 460], [5150, 500]], 7, 0],
+    [[[10800, -1400], longpo], 14, 0],
+    [[haitang, [16900, 1150], [17350, 0], [17200, -3000], [17600, -6000],
+      [17900, -10000], [17500, -12000]], 12, 0],
+  ];
+  if (lay.subs) roads.push([[longpo, add(lay.subsAt, [-2670, 10]), add(lay.subsAt, [-2600, 500])], 7, 0]);
+  else roads.push([[longpo, haitang], 8, 0]);
+  return roads;
+}
+
 // What the place is, for one layout of the scenes at Yulin: the raster, the coast, the ground to lay, the roads, and
 // the work that adds the rest, with what it has added so far.
 function planOf(lay) {
@@ -809,7 +830,7 @@ function planOf(lay) {
   // (knowledge: Luhuitou's hill, the ridges either side of the base's bay, Yalong Bay's backing hills and those north of
   // the submarine base, the hills between the city and the expressway and beyond it. Their shapes and heights are fill.)
   hill(-7950, 1150, 620, 820, 250, .3); hill(add(lay.base, [-550, -2300])[0], add(lay.base, [-550, -2300])[1], 420, 1050, 210);
-  hill(...add(lay.base, [300, -5300]), 2000, 1000, 330); hill(4050, -800, 820, 2150, 360, .1); hill(4750, 2250, 430, 600, 170, .5);
+  hill(...add(lay.base, [300, -5300]), 2000, 1000, 330); hill(3650, -1560, 290, 890, 185, .1); hill(4750, 2250, 430, 600, 170, .5);
   hill(8800, -4700, 2900, 1650, 368, .05); hill(13700, -3500, 2100, 1500, 420); hill(16100, -8300, 1300, 2500, 380, .15); hill(11800, 5000, 330, 300, 110);
   hill(-4350, -3400, 620, 1350, 280, .15); hill(-5600, -7700, 1650, 1000, 320); hill(-1400, -7400, 1650, 1250, 470); hill(5400, -7600, 1700, 1150, 430, -.2);
   // (none along the northern edge: the ground there runs on into the region's, and its heights are the region's skyline)
@@ -840,9 +861,8 @@ function planOf(lay) {
     [[[-7350, -2400], [-7500, -4200], [-7700, -6200], [-7500, -9050]], 22, 0, 'station'],                                               // Jiefang Road through Hexi to the station
     [[[-8200, -3500], [-10200, -5600], [-12600, -7600], ...access], 22, 0, 'airport'],                          // Yingbin Road to the airport
     [[[-6450, -1700], [-6100, -3000], [-5950, -4500], [-6300, -6400], [-7500, -9050]], 18, 0, 'east'],                               // Hedong's avenue north
-    [[[-6200, -1500], [-5600, -900], [-4600, -700], add(coast.BW, [-300, -2050]), add(coast.BW, [0, -2055])], 16, 0, 'beach'],       // the road to Dadonghai and on into the base
-    [[[-4600, -700], [-4300, -2000], [-3300, -2950], [-1000, -3000], [2600, -2950], [5000, -3150], [6300, -2300], [9000, -2400], [10800, -1400], [11300, 1556]], 14, 0],   // over to Yalong Bay and Longpo
-    [[[11300, 1556], [11300, 2496]], 8, 0], [[[16452, 1556], [16900, 1150], [17350, 0], [17200, -3000], [17100, -6000], [17400, -10000], [18000, -13000]], 12, 0],          // Longpo to Haitang
+    ...portLinks(lay),
+    [[[-4600, -700], [-4300, -2000], [-3300, -2950], [-1000, -3000], [2600, -2950], [5000, -3150], [6300, -2300], [9000, -2400], [10800, -1400]], 14, 0],   // over to Yalong Bay and Longpo
     [[[-1000, -3000], [-800, -6000], [1500, -6800], [3000, -9800]], 12, 0], [[[6300, -2300], [6600, -6000], [7300, -8450]], 12, 0],                                       // north to the expressway
     [[[-6050, -3600], [-3000, -3700]], 12, 0], [[[-7700, -6200], [-11000, -7000], [-14000, -8400]], 10, 0, 'market'], [[[-5950, -4500], [-1000, -4800]], 10, 0],
     [[[-6337, 700], [-7200, 1400], [-8200, 1900]], 8, 0],                                                                     // Luhuitou's road
@@ -855,9 +875,6 @@ function planOf(lay) {
     [[[-13900, -7450], [-11600, -7655], [-9800, -7730], [-7650, -7130]], 14, 0, 'gardens'],
     [[[-7720, -5370], [-6120, -5260]], 12, 0, 'fork'],        // western crossing above the fork
   ];
-  // the base's own roads leave its ground here: carry them on (scenes-yulin.js: the coast road along the back of the wharf)
-  const baseRoadW = add(lay.base, [-FAR, -555]), baseRoadE = add(lay.base, [FAR, -555]);
-  roads.push([[baseRoadW, add(baseRoadW, [-260, -40]), add(coast.BW, [-300, -2050])], 9, 0], [[baseRoadE, add(baseRoadE, [120, 0])], 9, 0]);
   for (const [pts, w] of roads) R.band(pts, w + 16, BUSY);
   // The estuary and its two forks cut through the mainland. Keep a
   // waterfront strip clear of the ordinary city lots on both banks.
@@ -1088,7 +1105,9 @@ function planOf(lay) {
   if (!lay.subs) inRef(navy, () => navy.in(...lay.subsAt, 0, () => {
     navy.plate(0, -285, 1400, 270, P.concrete, .1); navy.quay(-700, -150, 700, -150, {drop: 3}); for (const x of [-450, -250, -50, 150]) { navy.box(x, -60, 18, 180, 3.6, P.concrete, -1); navy.quay(x - 9, -150, x - 9, 30, {drop: 3}); }
     for (const [x, z, l, w, h] of [[-560, -330, 130, 60, 16], [-230, -262, 110, 44, 11], [48, -366, 100, 44, 11], [330, -300, 120, 70, 22]]) navy.shed(x, z, l, w, h, {roof: P.roofBlue, doors: 4, seed: x});
-    navy.fence([[-756, -402], [-756, -558], [756, -558], [756, -402]], 2.8);
+    navy.fence([[-756, -446], [-756, -558], [756, -558], [756, -446]], 2.8);
+    for (const x of [-756, 756]) navy.fence([[x, -434], [x, -402]], 2.8);
+    navy.road([[0, -440], [0, -406]], 7);
   }));
     emit(airport.flush(null, 3.02, weatheredWorks())); emit(navy.flush(null, 3.02));
     emit(rampMesh(planes.map(([u,v,k]) => {
@@ -1288,6 +1307,6 @@ export function buildCountryScene(place, world = null) {
       });
     }};
 }
-export const _test = {planOf, layoutOf};
+export const _test = {planOf, layoutOf, portLinks, within};
 // (the kit the other places are built with: scenes-sites.js)
 export {bulk, fast, houses, lightsOf, lightMesh, fleetMesh, groveMesh};

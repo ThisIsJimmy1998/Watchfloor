@@ -6,7 +6,7 @@ import {simulate} from '../src/game.js';
 import {sightOf} from '../src/blue-sight.js';
 import {flightAt} from '../src/blue-flight.js';
 import {trafficAt} from '../src/blue-traffic.js';
-import {createRadio, mixerSettings, transmissions} from '../src/airfield-radio.js';
+import {atField, createRadio, mixerSettings, transmissions} from '../src/airfield-radio.js';
 import {lines} from '../src/radio-lines.js';
 
 const sim = simulate(world);
@@ -42,21 +42,97 @@ test('stationary MALE and HALE views share the traffic in their own field, witho
   assert.equal(bases.size, 3);
 });
 
-test('each visitor type has inbound, landing, rollout and taxi calls on the local channel', () => {
-  const flight = flightAt(world, sim, reaper, 0), types = new Set();
-  for (let t = 0; t < 9000; t += 5) {
+test('each visit has one callsign and timed arrival, runway and departure calls for its real position', () => {
+  const flight = flightAt(world, sim, reaper, 0);
+  const byVisit = new Map(), names = new Set();
+  for (let t = 0; t < world.duration; t += 2) {
     for (const a of trafficAt(world, sim, t, flight.base)) {
-      const text = phrases({flight, view: {traffic: [a]}});
-      if (a.phase === 'final') {
-        assert.ok(text.includes(a.callsign));
-        assert.ok(text.includes(a.agl > 300 ? 'inbound' : 'runway ' + a.runway + ', cleared to land'));
-        types.add(a.type);
+      if (!byVisit.has(a.id)) {
+        assert.ok(!names.has(a.callsign), a.callsign);
+        names.add(a.callsign);
+        byVisit.set(a.id, {calls: new Set(), name:a.callsign});
       }
-      if (a.phase === 'rollout') assert.match(text, /contact ground/);
-      if (a.phase === 'taxi-in') assert.match(text, /taxi to parking/);
+      const record = byVisit.get(a.id);
+      assert.equal(a.callsign,record.name);
+      for (const c of transmissions({flight, view:{traffic:[a]}}, world.bases, t)) {
+        assert.ok(c.text.startsWith(a.callsign + ','), c.text);
+        const event = c.key.split('/').at(-1);
+        record.calls.add(event);
+        if (event === 'land') {
+          assert.equal(a.phase,'final');
+          assert.ok(a.agl <= 300);
+          assert.ok(c.text.toLowerCase().includes('runway '+a.runway.toLowerCase()+', cleared to land'));
+        }
+        if (event === 'vacate') assert.equal(a.phase,'rollout');
+        if (event === 'clear') {
+          assert.equal(a.phase,'taxi-in');
+          assert.ok(Math.abs(a.v) > 37, 'the jet is clear of the runway');
+        }
+        if (event === 'go') assert.ok(Math.abs(a.movement.roll-t) <= 8);
+        if (event === 'air') assert.equal(a.phase,'climb');
+      }
     }
   }
-  assert.equal(types.size, 6);
+  assert.ok(names.size > 60);
+  for (const visit of [...byVisit.values()].slice(1,-1)) {
+    assert.deepEqual(visit.calls,new Set(['inbound','continue','land','vacate','clear','taxi','monitor','ready','go','contact','air']),visit.name);
+  }
+});
+
+test('retuning, changing collectors, idle holds and accelerated playback cannot replay a call', async () => {
+  const game = newGame();
+  assert.ok(game.order(reaper.id,'PIR-2','close',0).ok);
+  const other = world.assets.find(a => a.id === 'MQ9-2');
+  let now = 0;
+  const messages = [], radio = createRadio('', memoryStorage(), {}, () => now);
+  const caption = {set textContent(text) { messages.push(text); }};
+  await radio.set('radio',0);
+  await radio.set('jets',0);
+  const tune = (t, asset = reaper, rate = 1) => {
+    now += 6000;
+    radio.update(atField(world,game.sim,asset,t),world.bases,{playing:true,t,rate});
+  };
+  try {
+    globalThis.document = {hidden:false};
+    radio.attach(caption);
+    tune(0);
+    assert.match(messages[0],/Reaper 01, Hold short/);
+    tune(5);
+    radio.attach(null);
+    radio.attach(caption);
+    tune(6,other);
+    tune(16,other);
+    const first = messages.length;
+    assert.match(messages.at(-1),/Lightning 31, .*cleared for takeoff/);
+    radio.reset();
+    tune(18);
+    tune(21);
+    tune(51,reaper,1000);
+    tune(1510,reaper,1000);
+    tune(17);
+    assert.equal(messages.length,first);
+    assert.equal(messages.filter(m => m.includes('Hold short')).length,1);
+    assert.equal(new Set(messages).size,messages.length);
+    radio.reset(0); // new game on the same seed
+    tune(0);
+    assert.equal(messages.at(-1),messages[0]);
+  } finally { delete globalThis.document; radio.destroy(); }
+});
+
+test('tuning in late skips the earlier exchange and never produces a pilot reply by itself', async () => {
+  const messages = [], radio = createRadio('',memoryStorage(),{});
+  await radio.set('radio',0);
+  await radio.set('jets',0);
+  try {
+    globalThis.document = {hidden:false};
+    radio.attach({set textContent(text) { messages.push(text); }});
+    for (const t of [31,70,160,220]) {
+      radio.update(atField(world,sim,reaper,t),world.bases,{playing:true,t,rate:1});
+    }
+    assert.deepEqual(messages,[]);
+    radio.update(atField(world,sim,reaper,270),world.bases,{playing:true,t:270,rate:1});
+    assert.match(messages.at(-1),/cleared to land/);
+  } finally { delete globalThis.document; radio.destroy(); }
 });
 
 test('the Reaper hears a hold and readback, a runway clearance, then a handoff and silence outside the field', () => {

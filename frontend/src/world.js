@@ -900,7 +900,7 @@ export function createWorld(container, payload, callbacks = {}) {
   let viewName = 'theatre', width = 1, height = 1, focusId = null, lastUserMove = performance.now();
   camera.position.copy(geodeticPosition(23, 118, 3900)); camera.lookAt(geodeticPosition(13, 115));
   function setView(name) {
-    viewName = ['theatre', 'orbital', 'surface', 'globe', 'director'].includes(name) ? name : 'theatre';
+    viewName = ['theatre', 'orbital', 'surface', 'globe'].includes(name) ? name : 'theatre';
     lastUserMove = performance.now();
     focusId = viewName === 'surface' ? (available(tracks.get(selected)?.asset) ? selected : subjects()[0]?.id) : null;
     if (viewName === 'globe') Object.assign(desired, { lat: 18, lon: 115, range: globeRange(camera.aspect), tilt: 0, heading: 0, origin: 1, targetAlt: 0 });
@@ -931,7 +931,6 @@ export function createWorld(container, payload, callbacks = {}) {
   Object.assign(cameraState,desired);
   let pointer = null, secondPointer = null, dragging = false;
   function zoomBy(factor) {
-    if (viewName === 'director') viewName = 'focus';
     lastUserMove = performance.now();
     // Globe range starts at Earth's centre. Zoom relative to the surface so
     // the camera never stalls against the globe on its way to a close-up.
@@ -969,7 +968,6 @@ export function createWorld(container, payload, callbacks = {}) {
     if (Math.hypot(e.clientX - pointer.startX, e.clientY - pointer.startY) > 4) dragging = true;
     if (dragging) {
       lastUserMove = performance.now();
-      if (viewName === 'director') viewName = 'focus';
       if (e.shiftKey || (focusId && desired.range < 12)) { desired.heading -= dx * 0.006; desired.tilt = clamp(desired.tilt + dy * 0.006, 0, 1.4); }
       else { focusId = null; const speed = clamp(desired.range / 320, 0.001, 0.25); desired.lon -= dx * speed; desired.lat = clamp(desired.lat + dy * speed, -85, 85); }
     }
@@ -1013,25 +1011,16 @@ export function createWorld(container, payload, callbacks = {}) {
 
   const cameraTarget = new THREE.Vector3(), camPosition = new THREE.Vector3(), cameraUp = new THREE.Vector3();
   function updateCamera(dt, options) {
-    const cast = viewName === 'director' ? subjects() : [];
-    const directing = cast.length > 0;
-    if (directing) {
-      // Cut on shot boundaries, with a continuous dolly and orbit within a shot.
-      const shot = time / 1800, phase = shot % 1;
-      focusId = cast[Math.floor(shot) % cast.length].id;
-      Object.assign(desired, { origin: 0, range: 13 + 4 * Math.cos(phase * Math.PI),
-        heading: .52 + 1.9 * phase + Math.floor(shot) * 2.4, tilt: .74 - .27 * Math.sin(phase * Math.PI) });
-    }
     if (focusId && tracks.has(focusId)) {
       const p = interpolateRoute(tracks.get(focusId).asset.route, time);
       desired.lat = p.lat; desired.lon = p.lon; desired.targetAlt = Math.max(.25, p.alt || 0);
       // Follow high playback speeds and seeks without drifting past the subject.
-      if (directing || cameraState.range < 12) {
+      if (cameraState.range < 12) {
         cameraState.lat = p.lat; cameraState.lon = p.lon; cameraState.targetAlt = desired.targetAlt;
       }
     }
-    if (!directing && options.cinematic && !pointer && performance.now() - lastUserMove > 5000) desired.heading += dt * 0.025;
-    const blend = directing ? 1 : 1 - Math.exp(-dt * 5.4);
+    if (options.cinematic && !pointer && performance.now() - lastUserMove > 5000) desired.heading += dt * 0.025;
+    const blend = 1 - Math.exp(-dt * 5.4);
     for (const key of ['lat', 'range', 'tilt', 'targetAlt', 'origin']) cameraState[key] += (desired[key] - cameraState[key]) * blend;
     const turn = desired.heading - cameraState.heading;
     cameraState.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * blend;
@@ -1113,7 +1102,7 @@ export function createWorld(container, payload, callbacks = {}) {
     if (selected && !available(tracks.get(selected)?.asset)) selected = null;
     if (focusId && !available(tracks.get(focusId)?.asset)) {
       focusId = null;
-      if (viewName !== 'director') setView('theatre');
+      setView('theatre');
     }
     updateCamera(dt, options);
     // Ease input and advance the watch even when the GPU is still

@@ -93,6 +93,29 @@ export function nearbyWorks(frame, at, cores = 12, fields = 4) {
   const f = by(AIRFIELDS.map(a => [a[1], a[2], a[3], a[4], a[5]])).slice(0, fields).map(q => [q.p.x, q.p.z, Math.sin(q.e[2] * Math.PI / 180), -Math.cos(q.e[2] * Math.PI / 180), q.e[3] / 2, q.e[4]]);
   return {cores: c, fields: f};
 }
+// Ease sharp turns through tangent points, keeping the actual junctions,
+// bridge abutments and the straight approaches to the airfields fixed.
+const nodes = new Map();
+for (const line of [...ROADS,...BRIDGES]) for (const point of line) {
+  const key = point.join();
+  nodes.set(key,(nodes.get(key) || 0) + 1);
+}
+const trunkRoads = ROADS.map(line => line.flatMap(([lat,lon],i) => {
+  if (!i || i === line.length-1 || nodes.get([lat,lon].join()) > 1) return [[lat,lon]];
+  const ca = Math.cos(lat*Math.PI/180);
+  const leg = ([a,b]) => {
+    const length = Math.hypot(a-lat,(b-lon)*ca);
+    return [(a-lat)/length,(b-lon)/length,length];
+  };
+  const [ax,az,al] = leg(line[i-1]), [bx,bz,bl] = leg(line[i+1]);
+  if (ax*bx + az*bz*ca*ca < -.965) return [[lat,lon]];
+  const reach = Math.min(.004,al*.18,bl*.18);
+  return [0,.5,1].map(t => [
+    lat + reach*(ax*(1-t)**2 + bx*t*t),
+    lon + reach*(az*(1-t)**2 + bz*t*t)
+  ]);
+}));
+
 // The trunk roads and the great bridges nearest a point of a frame, as straight pieces [x0, z0, x1, z1, bridge] in
 // the frame's metres: the `count` nearest within 150 km.
 export function nearbyWays(frame, at, count = 24) {
@@ -100,7 +123,7 @@ export function nearbyWays(frame, at, count = 24) {
   const add = (lines, bridge) => { for (const line of lines) { const p = line.map(([lat, lon]) => toLocal(frame, {lat, lon}));
     for (let i = 0; i + 1 < p.length; i++) { const a = p[i], b = p[i + 1], dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz, u = L > 0 ? Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.z - a.z) * dz) / L)) : 0;
       out.push({d: Math.hypot(a.x + u * dx - at.x, a.z + u * dz - at.z), way: [a.x, a.z, b.x, b.z, bridge]}); } } };
-  add(BRIDGES, 1); add(ROADS, 0);
+  add(BRIDGES, 1); add(trunkRoads, 0);
   return out.filter(w => w.d < 150000).sort((a, b) => a.d - b.d).slice(0, count).map(w => w.way);
 }
 // Is any town's footprint within `km` of a place (for a night picture to know there may be lights in it)?

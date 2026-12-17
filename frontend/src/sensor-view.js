@@ -134,9 +134,11 @@ function clouds() {
 // How a look is presented. A satellite image is delivered rectified: the ground is a north-up
 // plan and anything with height leans away from the sensor (relief displacement), so the camera
 // stands overhead and the lean is a shear along the line of sight. A radar image is a plan view
-// with no lean. An aircraft's video is the oblique view from its orbit.
+// with no lean. Airborne radar is track-up. Orbital radar and older
+// exposures without a track stay north-up. Video is oblique from orbit.
 function pose(look) {
-  if (isRadar(look.mode)) return {azimuth: 0, elevation: 90, plan: true, lean: 0, bearing: 0};
+  if (isRadar(look.mode)) return {azimuth: 0, elevation: 90, plan: true, lean: 0, bearing: 0,
+    track: !look.orbital && Number.isFinite(look.radarTrack) ? look.radarTrack : 0};
   if (look.orbital) return {azimuth: 0, elevation: 90, plan: true, lean: 1 / Math.tan(Math.max(20, look.elevation) * RAD), bearing: look.azimuth};
   return {azimuth: look.azimuth, elevation: Math.max(4, look.elevation), plan: false, lean: 0, bearing: look.azimuth};
 }
@@ -147,7 +149,11 @@ function place(camera, extent, look, at = HERE) {
   camera.fov = 2 * Math.atan(extent / 2 / (4 / 3) / d) / RAD;
   camera.aspect = 4 / 3; camera.near = d - extent * 6; camera.far = d + extent * 9;
   camera.position.set(at.x + Math.sin(a) * Math.cos(e) * d, Math.sin(e) * d, at.z - Math.cos(a) * Math.cos(e) * d);
-  camera.up.set(0, p.plan ? 0 : 1, p.plan ? -1 : 0);
+  // Rotate the projection itself so that cueing, panning, replay crops
+  // and ground measurements all use the same axes as the live picture.
+  const track = (p.track || 0) * RAD;
+  if (p.plan) camera.up.set(Math.sin(track), 0, -Math.cos(track));
+  else camera.up.set(0, 1, 0);
   camera.lookAt(at.x, 0, at.z);
   camera.userData.pose = p; camera.userData.at = at;
   camera.updateMatrixWorld();

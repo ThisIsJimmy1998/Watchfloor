@@ -1,6 +1,9 @@
 // One local channel per field. Lines are picked from the aircraft actually
 // present, never from a timer advancing independently of the watch.
 import {km} from './geo.js';
+import {fieldOf} from './blue-bases.js';
+import {flightAt, blueNear} from './blue-flight.js';
+import {trafficAt} from './blue-traffic.js';
 import {departureSound, jetEngine} from './jet-sound.js';
 import {lines} from './radio-lines.js';
 
@@ -16,53 +19,89 @@ function onChannel(f, bases) {
   return f?.drawn && f.phase !== 'lost' && bases?.[f.base] && f.agl <= 2400 && km(f, bases[f.base]) <= 22;
 }
 
-export function transmissions(sight, bases) {
+// A slow renderer can be several watch seconds behind. Sample the same
+// routes and timetable directly at the radio clock, even when looking away.
+export function atField(world, sim, source, t) {
+  const flight = flightAt(world, sim, source, t);
+  if (!onChannel(flight, world.bases)) return null;
+  const base = flight.base;
+  return {flight, view: {
+    traffic: trafficAt(world, sim, t, base),
+    blue: blueNear(world, sim, t, new Set([base]), 22)
+  }};
+}
+
+export function transmissions(sight, bases, t = sight?.flight?.t) {
   const f = sight?.flight, base = f?.base;
   if (!onChannel(f, bases)) return [];
-  const calls = [];
-  const add = (a, channel, ...parts) => {
-    if (parts.every(k => Object.hasOwn(lines, k))) calls.push({
-      base, key: [a.id, ...parts].join('/'), channel, parts, text: parts.map(k => lines[k][2]).join(' ')
-    });
-  };
+  const runway = fieldOf(base)?.runways[0];
   const visitors = (sight.view?.traffic || []).filter(a => a.base === base);
-  for (const a of [f, ...visitors]) {
-    const key = a === f ? a.id : a.type, rw = a.runway, tower = word => add(a, 'Tower', key, word);
-    const crew = word => add(a, 'Pilot', key + '.' + word);
-    switch (a.phase) {
-      case 'hold':
-        if (a.rules === 'queued') {
-          tower(visitors.some(v => ['lineup','roll','rollout'].includes(v.phase)) ? rw + '.wait' : 'hold');
-          crew('holding');
+  const local = (sight.view?.blue || []).filter(a => a.id !== f.id && a.base === base && onChannel(a, bases));
+  const aircraft = [f, ...local, ...visitors];
+  const onRunway = a => ['lineup','roll','rollout'].includes(a.phase) ||
+    (runway && a.ground && a.phase.startsWith('taxi') && Math.abs(a.v - runway.v) <= runway.width/2 + 15);
+  const calls = [];
+  for (const a of aircraft) {
+    const m = a.movement;
+    if (!m) continue;
+    const id = a.radioId || a.id, crew = a.radioId ? a.type : a.id, rw = a.runway;
+    // Each movement has its own identity. A queue remains a single hold
+    // even as the preceding aircraft moves onto and off the runway.
+    const movement = [base, a.id, m.release ?? m.roll ?? m.down].join('/');
+    const key = event => movement + '/' + event;
+    const alternate = a.sequence % 2 === 1;
+    const add = (event, channel, from, until, priority, parts, replyTo) => {
+      if (!(t >= from && t < until) || !parts.every(k => Object.hasOwn(lines,k))) return;
+      calls.push({base, key: key(event), channel, parts, until, priority,
+        replyTo: replyTo && key(replyTo), text: parts.map(k => lines[k][2]).join(' ')});
+    };
+    const tower = (event, from, until, word, replyTo) =>
+      add(event, 'Tower', from, until, replyTo ? 1 : 0, [id,word], replyTo);
+    const pilot = (event, from, until, replyTo) =>
+      add(event, 'Pilot', from, until, replyTo ? 1 : 2, [id+'.pilot',crew+'.'+event], replyTo);
+    const ground = (event, from, until, replyTo) =>
+      add(event, 'Ground', from, until, 3, [id+'.ground',event], replyTo);
+
+    if (a.phase === 'hold' && m.queued != null) {
+      const traffic = aircraft.some(other => other !== a && other.runway === rw && onRunway(other));
+      tower('hold', m.queued, Math.min(m.release, m.queued+12), traffic ? rw+'.wait' : 'hold');
+      pilot('holding', m.queued, Math.min(m.release, m.queued+18), 'hold');
+    } else if (['taxi','lineup','roll'].includes(a.phase) && m.roll != null) {
+      if (a.phase === 'taxi') {
+        if (a.radioId) {
+          ground('monitor', m.taxi, Math.min(m.taxi+12, m.roll-11));
+          pilot('ready', m.roll-17, m.roll-6);
+        } else {
+          tower('line', m.taxi, Math.min(m.roll-7, m.taxi+12), rw+'.line');
         }
-        break;
-      case 'taxi':
-        if (a === f && a.rules === 'transit') tower(rw + '.line');
-        else {
-          add(a, 'Ground', 'monitor');
-          if (a !== f) crew('ready');
-        }
-        break;
-      case 'lineup': case 'roll': tower(rw + '.go'); break;
-      case 'climb': tower('contact'); crew('air'); break;
-      case 'descent': crew('inbound'); tower('continue'); break;
-      case 'final':
-        if (a.agl > 300) { crew('inbound'); tower('continue'); }
-        else tower(rw + '.land');
-        break;
-      case 'rollout': tower('vacate'); break;
-      case 'taxi-in': crew('clear'); add(a, 'Ground', 'taxi'); break;
+      }
+      tower('go', m.roll-5, m.roll+8, rw+(alternate ? '.depart' : '.go'));
+    } else if (a.phase === 'climb') {
+      tower('contact', m.lift+3, m.lift+26, alternate ? 'departure' : 'contact');
+      pilot('air', m.lift+3, m.lift+34, 'contact');
+    } else if (a.phase === 'descent' || a.phase === 'final') {
+      if (a.agl > 300) {
+        // Collectors may first come within radio range during the descent.
+        const from = a.radioId ? m.approach : Math.max(m.approach, m.down-240);
+        pilot('inbound', from, Math.min(from+30,m.down-78));
+        tower('continue', from, Math.min(from+40,m.down-72), alternate ? 'approach' : 'continue', 'inbound');
+      } else if (a.phase === 'final') {
+        tower('land', m.down-72, m.down-22, rw+(alternate ? '.arrive' : '.land'));
+      }
+    } else if (a.phase === 'rollout') {
+      tower('vacate', m.exit-18, m.exit, alternate ? 'exit' : 'vacate');
+    } else if (a.phase === 'taxi-in' && !onRunway(a)) {
+      // The first part of the taxi path still lies on the centreline.
+      pilot('clear', m.exit, m.exit+40);
+      ground('taxi', m.exit, m.exit+50, 'clear');
     }
   }
-  if (visitors.some(a => a.phase === 'taxi' && /^F/.test(a.type))) {
-    add(f, 'Ground', 'patrol'); add(f, 'Operations', 'readback');
-  }
-  return calls;
+  return calls.sort((a,b) => a.priority-b.priority || a.until-b.until);
 }
 
 // The bank contains independent small MP3s. Decode only the phrases used,
 // retaining a few seconds of audio instead of the whole programme as PCM.
-export function createRadio(encoded, storage, sound) {
+export function createRadio(encoded, storage, sound, wallTime = () => performance.now()) {
   const settings = mixerSettings(storage);
   let roar, roaring = false, warningUntil = 0;
   let ctx, gain, bytes, caption, active, generation = 0, next = 0, previous, station, checking = false;
@@ -89,16 +128,25 @@ export function createRadio(encoded, storage, sound) {
     }
     return decoded.get(key);
   }
-  function stop() {
-    if (roaring) roar(null);
-    roaring = false; warningUntil = 0;
+  function silence() {
+    next = 0; warningUntil = 0;
     generation++;
     for (const source of sources) source.stop();
     sources.clear(); active = null; checking = false;
     if (caption) caption.hidden = true;
   }
-  function reset() {
-    stop(); heard.clear(); previous = station = null; next = 0;
+  function stop() {
+    silence();
+    if (roaring) roar(null);
+    roaring = false;
+  }
+  function reset(restoreTime) {
+    stop(); previous = station = null;
+    // Changing feeds or hiding the window never rewinds a tower. Only
+    // loading an earlier point in the watch can make future calls new.
+    if (restoreTime != null) {
+      for (const [key, t] of heard) if (t >= restoreTime) heard.delete(key);
+    }
   }
   function play(buffer, start, level) {
     const source = ctx.createBufferSource();
@@ -107,7 +155,7 @@ export function createRadio(encoded, storage, sound) {
   }
   async function say(call, status) {
     const id = ++generation;
-    const now = performance.now();
+    const now = wallTime();
     active = call;
     next = now + 4800;
     if (caption && settings.captions && !status) {
@@ -134,11 +182,11 @@ export function createRadio(encoded, storage, sound) {
       filter.connect(gain); play(staticBed, start, filter);
       let at = start + .055;
       for (const b of clips) { play(b, at, gain); at += b.duration - .04; }
-      next = performance.now() + 1000 * (duration + 1.35);
+      next = wallTime() + 1000 * (duration + 1.35);
     } catch { if (generation === id) status?.('Voice playback unavailable. Radio captions still work.'); }
   }
   function update(sight, bases, clock) {
-    if (checking || performance.now() < warningUntil) return;
+    if (checking || wallTime() < warningUntil) return;
     const base = sight?.flight?.base, t = clock.t;
     if (base && (station !== base || t < previous || t - previous > Math.max(12, clock.rate * 2))) reset();
     station = base; previous = t;
@@ -151,17 +199,18 @@ export function createRadio(encoded, storage, sound) {
       if (active) stop();
       return;
     }
-    const now = performance.now();
+    const now = wallTime();
     if (now >= next - 650 && caption) caption.hidden = true;
-    const calls = transmissions(sight, bases);
-    if (!calls.length) {
-      if (active && !onChannel(sight.flight, bases)) reset();
-      return;
-    }
+    const calls = transmissions(sight, bases, t);
+    if (active && !calls.some(c => c.key === active.key)) silence();
     if (now < next) return;
-    // At high rates sample the live channel. Never queue calls missed in fast forward.
-    for (const [k, at] of heard) if (t - at > 900) heard.delete(k);
-    const call = calls.find(c => !heard.has(c.key));
+    // Each line must fit the current flight phase at the selected speed.
+    // The offline bank is fixed at 32 kbit/s. Missed calls are never queued.
+    const call = calls.find(c => {
+      if (heard.has(c.key) || (c.replyTo && !heard.has(c.replyTo))) return false;
+      const seconds = .15 + c.parts.reduce((sum, k) => sum + lines[k][1] / 4000, 0);
+      return t + seconds * clock.rate < c.until;
+    });
     if (call) { heard.set(call.key, t); void say(call); }
   }
   async function set(key, value) {
@@ -174,7 +223,7 @@ export function createRadio(encoded, storage, sound) {
       if (value) await unlock();
       return;
     }
-    if (!value) stop();
+    if (!value) silence();
     else await unlock();
     if (gain) gain.gain.setTargetAtTime(settings.radio / 100, ctx.currentTime, .015);
   }
@@ -182,10 +231,10 @@ export function createRadio(encoded, storage, sound) {
     settings, set, update, stop, reset,
     attach(node) { reset(); caption = node; if (node) void unlock().catch(() => {}); },
     warning() {
-      stop(); warningUntil = performance.now() + 6000;
+      stop(); warningUntil = wallTime() + 6000;
       void say({text: lines['J20.warning'][2], parts:['J20.warning']}, () => {});
     },
     check(status) { stop(); checking = true; void say({text: lines['BASA.tower'][2], parts: ['BASA.tower']}, status); },
-    destroy() { reset(); decoded.clear(); ctx?.close().catch(() => {}); }
+    destroy() { reset(); heard.clear(); decoded.clear(); ctx?.close().catch(() => {}); }
   };
 }

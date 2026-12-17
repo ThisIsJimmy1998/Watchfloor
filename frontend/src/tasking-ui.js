@@ -9,6 +9,11 @@ import {cflos, cloudFraction} from './weather-field.js';
 import {aimPoint} from './tracks.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+export function priorityBadge(pir) {
+  const rank = esc(pir.priority);
+  return `<span class="wf-priority p${rank}" title="Priority 1 is highest. The PIR number identifies the requirement.">Priority ${rank}</span>`;
+}
+
 const LEVEL_FOR = ['detect', 'identify', 'classify', 'target'];
 const hm = seconds => `${Math.floor(seconds / 3600)} h ${String(Math.floor(seconds % 3600 / 60)).padStart(2, '0')} min`;
 
@@ -47,7 +52,7 @@ export function collectorTask(world, game, asset, t, at = aircraftAt(game.sim, a
   const pending = game.log.orders.findLast(o => o.asset === asset.id && !o.crew && o.t > tick && o.t <= t);
   if (pending) {
     if (pending.rtb) return {stage:'recall', detail:at.phase === 'queued' ? 'Launch cancellation requested' : 'Recall requested'};
-    return {pir:pending.pir, stage:'pending', detail:'Order accepted · starts ' + hhmm(tick + STEP)};
+    return {pir:pending.pir, profile:pending.profile, stage:'pending', detail:'Order accepted · starts ' + hhmm(tick + STEP)};
   }
   const pir = at.pir;
   if (!pir || !['queued','transit','station','hold'].includes(at.phase)) return null;
@@ -60,6 +65,48 @@ export function collectorTask(world, game, asset, t, at = aircraftAt(game.sim, a
     return {pir, stage:climbing ? 'climb' : 'transit', detail:(climbing ? 'Climbing' : 'En route') + (at.eta ? ' · ETA ' + hhmm(at.eta) : '')};
   }
   return {pir,stage:at.phase};
+}
+
+function orderButtons(asset, o, same, retask) {
+  const verb = retask ? 'Retask' : 'Launch';
+  return `<button type="button" data-task="${esc(asset.id)}" data-profile="${esc(o.profile)}" ${same ? 'disabled' : o.blocked ? 'disabled data-blocked' : ''}>${same ? 'Tasked' : o.blocked ? esc(o.blocked) : verb}</button>
+          ${o.search && !o.blocked && !same ? `<button type="button" class="tk-hold" data-task="${esc(asset.id)}" data-profile="${esc(o.profile)}" data-hold="1" title="Orbits the datum; the crew does not search. Search with the sensor yourself.">${verb}: hold at datum, no search</button>` : ''}`;
+}
+
+// Keep the picture visible alongside a short list of options for this aircraft.
+// Use the same forecasts, restrictions and order controls as the planning board.
+export function sensorTaskingHtml(world, game, asset, targets, t) {
+  const at = aircraftAt(game.sim, asset.id, t);
+  if (!at || at.lost) return '';
+  const task = collectorTask(world, game, asset, t, at);
+  const retask = !!task || at.airborne;
+  const recall = at.phase === 'queued' ? 'Cancel launch' :
+    at.airborne && !at.damaged && at.phase !== 'rtb' ? 'Return to base' : '';
+  const status = task?.detail || ({station:'On station',hold:'Holding',rtb:'Returning to base'}[at.phase]);
+  const assignment = task?.pir || status || recall ? `<div class="tk-current">
+    <span>${task?.pir ? `<b>${esc(task.pir)}</b> · ` : ''}${esc(status)}</span>
+    ${recall && task?.stage !== 'recall' ? `<button class="tk-rtb" data-rtb="${esc(asset.id)}">${recall}</button>` : ''}
+  </div>` : '';
+  return assignment + (targets.map(pir => {
+    const options = taskingOptions(world, game.sim, asset, pir, t);
+    const plans = options.map(o => {
+      const same = task?.pir === pir.id && (task.profile ?? at.profile) === o.profile;
+      const look = o.look;
+      const note = o.blocked || same ? '' : `
+        ${o.queue ? `<span>Runway ${esc(o.queue.runway)} · release ${dtg(o.queue.launchAt)}</span>` : ''}
+        <span>ETA <b>${dtg(o.eta)}</b>${o.late ? ' · <i class="late">after deadline</i>' : ''} · ${Math.round(o.distanceKm)} km</span>
+        <span>${esc(MODE_TEXT[look.mode])} · ${esc(fit(pir, look.mode, look.tier).text)}</span>
+        <span class="tk-risk">Engagement risk ${pct(o.risk.ingress)} on arrival · ${pct(o.risk.p)} over 6 h</span>
+        ${o.denied ? `<span class="late">Airspace closed until ${dtg(o.deniedUntil)}</span>` : ''}
+        ${o.severe ? '<span class="late">Severe convection on arrival</span>' : ''}`;
+      return `<div class="tk-option"><div><strong>${esc(o.label)}</strong>${note}</div>
+        ${orderButtons(asset, o, same, retask)}</div>`;
+    }).join('');
+    return `<section data-pir="${esc(pir.id)}">
+      <h3 class="wf-task-heading"><b>${esc(pir.id)}</b>${priorityBadge(pir)}<time>Due ${dtg(pir.deadline)}</time></h3>
+      <h4>${esc(pir.title)}</h4><p>${esc(pir.question)}</p>
+      <div class="tk-asset">${plans}</div></section>`;
+  }).join('') || '<p class="wf-empty">No requirement is open.</p>');
 }
 
 export function taskingHtml(world, game, pir, t, only) {
@@ -90,8 +137,7 @@ export function taskingHtml(world, game, pir, t, only) {
           <span class="tk-risk">Engagement risk <b>${pct(o.risk.ingress)}</b> on arrival, <b>${pct(o.risk.p)}</b> over a six-hour orbit${o.risk.p ? `; if hit, ${pct(o.risk.killShare)} shot down` : ''}</span>
           <small>${esc(o.risk.why)}${o.risk.warned ? '; defences forewarned by OPFOR UAS reconnaissance of ' + esc(asset.home.name) : ''}${o.risk.alerts ? `; alert state raised by ${o.risk.alerts} earlier detection(s)` : ''}</small>
           ${o.denied ? `<span class="late">Air-defence closure over ${esc(sector.name)} until ${dtg(o.deniedUntil)}: aircraft will be turned away</span>` : ''}</div>
-          <button type="button" data-task="${esc(asset.id)}" data-profile="${esc(o.profile)}" ${o.blocked || same ? 'disabled' : ''}>${same ? 'Tasked' : o.blocked ? esc(o.blocked) : at.airborne || queued ? 'Retask' : 'Launch'}</button>
-          ${o.search && !o.blocked && !same ? `<button type="button" class="tk-hold" data-task="${esc(asset.id)}" data-profile="${esc(o.profile)}" data-hold="1" title="Orbits the datum; the crew does not search. Search with the sensor yourself.">${at.airborne || queued ? 'Retask' : 'Launch'}: hold at datum, no search</button>` : ''}</div>`;
+          ${orderButtons(asset, o, same, at.airborne || queued)}</div>`;
       }).join('')}
       ${queued ? `<button type="button" class="tk-rtb" data-rtb="${esc(asset.id)}">Cancel launch</button>` : ''}
       ${at.airborne && !at.damaged && at.phase !== 'rtb' ? `<button type="button" class="tk-rtb" data-rtb="${esc(asset.id)}">Return ${esc(asset.name)} to base</button>` : ''}</article>`;

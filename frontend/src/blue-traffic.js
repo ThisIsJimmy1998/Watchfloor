@@ -63,7 +63,11 @@ function timetable(world, id) {
   const entry = outbound.length / TAXI + RAMP, back = inbound.length / TAXI + RAMP / 2;
   let rollAt = (75 + field.pad.first + (id === 'ANDERSEN' ? 15 : 0) - 12) / TAXI + RAMP / 2 + 2;
   for (let i = 0; ; i++) {
-    const type = types[i % types.length], spec = TYPES[type], callsign = spec.callsign;
+    const type = types[i % types.length], spec = TYPES[type], visit = Math.floor(i / types.length);
+    // Keep the flight number on the runway booking, model and local radio identical.
+    const [stem, number] = spec.callsign.split(' ');
+    const callsign = stem + ' ' + (Number(number) + visit);
+    const radioId = visit ? type + '.' + visit : type;
     const runOut = Math.abs(exit - touch) - 125, braking = 2 * runOut / (spec.over + TAXI);
     const down = i ? rollAt + (i === 1 ? 225 : 340) + Math.round(205 * random('approach' + i)) : rollAt - 780;
     const from = down - 240;
@@ -71,7 +75,7 @@ function timetable(world, id) {
     const clear = down + braking, parked = clear + back;
     if (i) rollAt = parked + (i === 1 ? 205 : 45) + Math.round(135 * random('stop' + i)) + entry + 2;
     const lift = rollAt + 2 * spec.run / spec.lift;
-    visits.push({id: 'VISIT-' + id + '-' + i, type, callsign, from, down, clear, parked, taxi: rollAt - 2 - entry, rollAt, lift, until: lift + 170});
+    visits.push({id: 'VISIT-' + id + '-' + i, type, callsign, radioId, sequence: i, from, down, clear, parked, taxi: rollAt - 2 - entry, rollAt, lift, until: lift + 170});
     slots.push({arrival: from, from: down - 35, until: clear + 20, callsign}, {arrival: from, from: rollAt - 28, until: lift + 15, callsign});
   }
   const table = {field, base, dir, runway: name, heading, touch, line, inbound, outbound, visits, slots};
@@ -163,7 +167,10 @@ export function trafficAt(world, sim, t, baseId) {
     // A visitor due while the field is closed diverts before entering the scene.
     if (diverted(sim, baseId, visit.from)) continue;
     const p = pose(table, visit, t), {id, type, callsign} = visit, agl = p.agl ?? 0;
-    out.push({id, type, callsign, base: baseId, runway: table.runway, bank: 0, pitch: 0, gear: 1, ...p,
+    const movement = t < visit.parked
+      ? {approach: visit.from, down: visit.down, exit: visit.clear}
+      : {taxi: Math.max(0, visit.taxi), roll: visit.rollAt, lift: visit.lift};
+    out.push({id, type, callsign, radioId: visit.radioId, sequence: visit.sequence, movement, base: baseId, runway: table.runway, bank: 0, pitch: 0, gear: 1, ...p,
       ...placeOf(table.field, table.base, [p.u, p.v]), heading: ((p.heading ?? table.heading) + 360) % 360,
       alt: (table.field.surface + agl) / 1000, agl, ground: agl === 0, drawn: true});
   }

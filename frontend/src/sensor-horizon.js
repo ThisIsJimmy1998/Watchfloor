@@ -1116,6 +1116,7 @@ uniform vec2 hSunMap, hSeaAt, hAirCell, hWind;
 uniform vec4 hLandLight;
 uniform float hRough, hExpo, hDay, hClock, hRainFall, hCountry, hLights;
 uniform vec3 hCores[12];           // the high-rise cores nearest the look: place on the map, radius
+uniform vec3 hWayRange;             // centre and guaranteed radius of the loaded road segments
 uniform vec4 hWays[24];              // trunk roads and bridges nearest the aim: a straight piece each (a bridge's x0 is offset by 1e7)
 uniform vec4 hFieldA[4], hFieldB[4];   // airfields: place and the runway's way on the map; its half-length and how many strips
 uniform vec4 hMoonDisc, hPhase;    // the Moon's disc: its radiance and flattening; the way from it to the Sun across the sky, and the cosine of its phase
@@ -1424,7 +1425,8 @@ void main() {
       // the low ground. The village mesh owns the streets and houses.
       float pxg = s0 * hPix / sqrt(muv), lowness = 1. - smoothstep(800., 2500., hAlt), nearby = (1. - smoothstep(12., 110., pxg)) * mix(1. - smoothstep(700., 1500., high), 1., lowness);
       vec3 emit = vec3(0.);
-      if (nearby > 0.) veg = mix(veg, groundFields(m, pxg, n2, cty, high, m0, muv), nearby);
+      vec3 roadPixel = vec3(s0 * hPix, px * d.xz);
+      if (nearby > 0.) veg = mix(veg, groundFields(m, pxg, n2, cty, high, m0, muv, roadPixel), nearby);
       // The grazing footprint on a forested slope can be far shorter
       // than on the flats below. Follow gullies in the relief, varying
       // the grain from wooded ravines to exposed spurs and talus.
@@ -1603,7 +1605,7 @@ void main() {
           lit = 1.;
         }
       }
-      veg = fieldRiver(m, pxg, muv, veg);
+      veg = fieldRiver(m, pxg, muv, roadPixel, veg);
       // ---- airfields: the runway on its true heading, its markings, an apron beside it; by night its edge lights
       if (land.b > .03) for (int i = 0; i < 4; i++) {
         vec4 fa = hFieldA[i], fb = hFieldB[i];
@@ -1639,7 +1641,7 @@ void main() {
       sea += vec3(.55) * (sunl * m0 + skyl) * .31831 * .5 * edge * (1. - smoothstep(40., 700., px));
       // ---- the trunk roads and the great bridges: a pale ribbon over the land, and a bridge's over the water too
       // (its deck, and its shadow on the sea beside it), where a pixel is fine enough to hold one
-      float wayRoad = 0., wayBridge = 0.;
+      float wayRoad = 0., wayBridge = 0., median = 0., edging = 0.;
       // Match the single carriageway in the local meshes. Carry the
       // marked surface all the way to their ends, even where the land
       // beneath it fades into the surrounding woodland.
@@ -1650,15 +1652,31 @@ void main() {
         if (w.z == w.x && w.w == w.y) continue;
         bool bridge = w.x > 5e6; if (bridge) w.x -= 1e7;
         vec2 ab = w.zw - w.xy, am = m - w.xy; float along = clamp(dot(am, ab) / dot(ab, ab), 0., 1.), off = length(am - along * ab);
-        float on = (1. - smoothstep(bridge ? 16. : roadWidth, (bridge ? 17. : roadWidth + 1.) + pxm, off)) * (1. - smoothstep(25., 90., pxm));
+        // Reject distant segments before evaluating subpixel coverage.
+        if (off > 18. + px) continue;
+        vec2 normal = vec2(-ab.y,ab.x) * inversesqrt(dot(ab,ab));
+        float radius = roadRadius(roadPixel, normal);
+        float width = bridge ? 16. : roadWidth;
+        float on = roadCover(off, width, radius);
         if (bridge) wayBridge = max(wayBridge, on); else wayRoad = max(wayRoad, on);
+        if (on > 0. && radius < 4.) {
+          // Keep the local single carriageways, divide the wider expressways.
+          median = max(median, roadCover(off,1.2,radius) * smoothstep(7.,10.,width));
+          edging = max(edging, roadCover(abs(off-width+1.),.16,radius));
+        }
       }
       // The local inland highway detours to a raised bridge, rejoining the
       // regional line at both ends. Beyond the detailed view use that line.
-      wayRoad *= throughRoad(m, pxm);
+      // The GPU stores only the nearest segments. Fade the chart as a
+      // whole before an omitted segment could leave a detached stub.
+      float chartWeight = (1.-smoothstep(25.,90.,pxm)) *
+        (1.-smoothstep(.73*hWayRange.z,hWayRange.z,length(m-hWayRange.xy)));
+      wayRoad *= throughRoad(m, pxm) * chartWeight;
+      wayBridge *= chartWeight;
       sheetBlend = max(sheetBlend, wayRoad);
       vec3 wayTone = mix(vec3(.163, .161, .15), vec3(.085, .087, .083), approach * wayRoad) * (.81 + .33 * n1 + .23 * (n2 - .5)) *
         (sunl * m0 * hLandLight.a + skyl * hLandLight.rgb / max(hSkyE, 1e-6)) * .31831;
+      wayTone *= 1. + .74*edging - .52*median;
       if (hLights>0. && max(wayRoad,wayBridge)>0.) {
         float sequence=.5+.5*cos((m.x+.77*m.y)*.1346+5.1*n1);
         float lamps=mix(.22,pow(sequence,4.),1.-smoothstep(5.,42.,pxm));
@@ -1666,7 +1684,8 @@ void main() {
         wayTone += vec3(1.,.59,.23)*hLights*lamps*.0047*segment;
       }
       country = mix(country, wayTone, max(wayRoad, wayBridge) * .9);
-      sea = mix(sea, wayTone, wayBridge * .95);
+      // Carry the surface across inlets between mapped abutments.
+      sea = mix(sea, wayTone, max(wayBridge,wayRoad) * .95);
       color = mix(sea, country, shore); onLand = shore; countryC = country;
     #endif
     // what the camera has lost of each colour on the way, beside what the air pass takes of all of them alike
@@ -1977,6 +1996,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   u.hFar = {value: farMap}; u.hLand = {value: null}; u.hNoise = {value: noise};
   u.hGroundGrain = {value: seaTiles().grain};
   u.hLaneGrid = {value: new THREE.Vector4()};
+  u.hWayRange = {value: new THREE.Vector3()};
   Object.assign(u, coast);
   u.hWindow = {value: 0};
   u.hRainVector = {value: new THREE.Vector3()};
@@ -2069,7 +2089,20 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
           u.hWash.value.fromArray(riverOrigin(p.x, p.z));
         }
         u.hCores.value.forEach((v, i) => { const c = works.cores[i]; if (c) v.set(c[0], c[1], c[2]); else v.set(0, 0, 0); });
-        { const ways = nearbyWays(frame, anchor); u.hWays.value.forEach((v, i) => { const w = ways[i]; if (w) v.set(w[0] + (w[4] ? 1e7 : 0), w[1], w[2], w[3]); else v.set(0, 0, 0, 0); }); }
+        const slots = u.hWays.value, ways = nearbyWays(frame, anchor, slots.length + 1);
+        const cutoff = ways[slots.length];
+        let radius = 150000;
+        if (cutoff) {
+          const [x,z,a,b] = cutoff, dx = a-x, dz = b-z;
+          const along = Math.max(0, Math.min(1, ((anchor.x-x)*dx + (anchor.z-z)*dz)/(dx*dx+dz*dz)));
+          radius = Math.hypot(x+dx*along-anchor.x,z+dz*along-anchor.z);
+        }
+        u.hWayRange.value.set(anchor.x,anchor.z,Math.max(1,radius));
+        slots.forEach((v,i) => {
+          const w = ways[i];
+          if (w) v.set(w[0] + (w[4] ? 1e7 : 0), w[1], w[2], w[3]);
+          else v.set(0,0,0,0);
+        });
         u.hFieldA.value.forEach((v, i) => { const f = works.fields[i]; if (f) { v.set(f[0], f[1], f[2], f[3]); u.hFieldB.value[i].set(f[4], f[5], 0, 0); } else u.hFieldB.value[i].set(0, 0, 0, 0); });
       } }
     u.hCam.value.copy(g.eye); u.hRight.value.copy(g.right); u.hUp.value.copy(g.top); u.hFwd.value.copy(g.fwd);

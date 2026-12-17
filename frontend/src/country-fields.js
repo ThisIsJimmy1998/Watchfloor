@@ -20,11 +20,14 @@ vec3 fieldContour(vec2 p) {
   return vec3(mix(mix(a, b, u.x), mix(c, d, u.x), u.y) - .5, slope);
 }
 vec3 fieldRoad(vec2 p) {
-  mat2 turn = mat2(.8, .6, -.6, .8);
-  vec3 a = fieldContour(p / 5200.);
-  vec3 b = fieldContour((turn * p + vec2(1731., -977.)) / (5200. * .47));
-  vec2 slope = a.yz + (.55 / .47) * (b.yz * turn);
-  return vec3((a.x + .55 * b.x) * 5200., slope) / max(.008, length(slope));
+  // Warp long continuous routes instead of tracing closed noise contours.
+  // Match laneDistance in regional-zones.js for lots and tree clearances.
+  vec2 broad = vec2(8800., 12000.), local = vec2(2850., 4800.);
+  vec3 a = fieldContour(p / broad);
+  vec3 b = fieldContour((p + vec2(1731., -977.)) / local);
+  vec2 slope = vec2(.138, 1.) + 1900. * a.yz / broad + 325. * b.yz / local;
+  float station = p.y + .138*p.x + 1900.*a.x + 325.*b.x;
+  return vec3(mod(station + 2260., 4520.) - 2260., slope) / length(slope);
 }
 vec3 nearestLane(vec2 local) {
   vec2 m = hLaneGrid.xy + vec2(local.x*hLaneGrid.z*(1.-hLaneGrid.w*local.y),
@@ -46,20 +49,31 @@ float throughRoad(vec2 m, float pixel) {
   return max(smoothstep(3760., 4590., plainRange(m)), smoothstep(16., 35., pixel));
 }
 
-vec3 fieldRiver(vec2 m, float pixel, float viewUp, vec3 land) {
+// A grazing ray covers much more ground along the view than across it.
+// Project that footprint onto the road normal, then integrate both edges
+// of the strip. A distant crossing stays faint instead of breaking into dots.
+float roadRadius(vec3 footprint, vec2 normal) {
+  float along = dot(footprint.yz, normal);
+  return .25 + .78 * sqrt(footprint.x*footprint.x + along*along);
+}
+float roadCover(float dist, float halfWidth, float radius) {
+  return smoothstep(-radius, radius, halfWidth-dist) - smoothstep(-radius, radius, -halfWidth-dist);
+}
+vec3 fieldRiver(vec2 m, float pixel, float viewUp, vec3 footprint, vec3 land) {
   if (pixel > 90. || distance(m, hWash) > 26000.) return land;
   float running;
   vec4 bed = wfRiver(m - hWash, pixel, viewUp, hGroundGrain, running);
-  if (bed.a > 0. && pixel < 15.) {
+  if (bed.a > 0. && pixel < 33.) {
     // A pale deck and two guard rails link the ends of a lane across the
     // gravel. Its shadow falls to one side of the water at low sun.
     vec3 lane = nearestLane(m);
     float way = abs(lane.x);
     float shade = abs(lane.x + 6.3 * dot(lane.yz, hSunMap));
-    float shadow = 1. - smoothstep(3., 5. + .55 * pixel, shade);
-    float deck = 1. - smoothstep(3.25, 4.4 + .46 * pixel, way);
-    float rail = 1. - smoothstep(.14, .5 + .41 * pixel, abs(way - 3.54));
-    float detail = ruralFill(m) * (1. - smoothstep(2., 15., pixel));
+    float radius = roadRadius(footprint, lane.yz);
+    float shadow = roadCover(shade, 4., radius);
+    float deck = roadCover(way, 3.85, radius);
+    float rail = roadCover(abs(way - 3.54), .25, radius);
+    float detail = ruralFill(m) * (1. - smoothstep(8., 33., pixel));
     vec3 concrete = vec3(.325, .31, .279) * (1. + .8 * rail * (1. - smoothstep(.45, 2.3, pixel)));
     bed.rgb = mix(bed.rgb * (1. - .49 * shadow * detail), concrete, deck * detail);
   }
@@ -69,7 +83,7 @@ vec3 fieldRiver(vec2 m, float pixel, float viewUp, vec3 land) {
 const mat2 fieldTurn = mat2(.913, .408, -.408, .913);
 const vec2 fieldSize = vec2(227., 153.);
 
-vec3 groundFields(vec2 m, float pixel, float n2, float worked, float high, float sun, float viewUp) {
+vec3 groundFields(vec2 m, float pixel, float n2, float worked, float high, float sun, float viewUp, vec3 footprint) {
   float detail = 1. - smoothstep(2., 15., pixel);
   float lod = log2(max(.05, pixel * mix(1., inversesqrt(max(.06, viewUp)), .3)));
   // Rotate and warp each scale differently. The same fine grain tile also
@@ -152,12 +166,13 @@ vec3 groundFields(vec2 m, float pixel, float n2, float worked, float high, float
   crop = mix(crop, trees, wood);
   // The village pass owns every roof, yard and window. Only the roads
   // between settlements belong to the country texture.
-  detail *= ruralFill(m);
+  detail = ruralFill(m) * (1. - smoothstep(8., 33., pixel));
   if (detail > 0.) {
-    float road = abs(nearestLane(m).x);
-    float shoulder = 1. - smoothstep(4., 8. + pixel, road);
-    float way = 1. - smoothstep(2.5, 3.7 + .42 * pixel, road);
-    float stripe = 1. - smoothstep(.05, .14 + .57 * pixel, abs(road - 2.7));
+    vec3 lane = nearestLane(m);
+    float road = abs(lane.x), radius = roadRadius(footprint, lane.yz);
+    float shoulder = roadCover(road, 5.8, radius + 1.2);
+    float way = roadCover(road, 3.35, radius);
+    float stripe = roadCover(abs(road - 2.7), .105, radius);
     vec3 tar = mix(vec3(.184, .174, .153), vec3(.36, .33, .27), .22 + .54 * fine);
     tar *= 1. + .45 * mulch + .47 * stripe * (1. - smoothstep(.1, 1., pixel));
     crop *= 1. - .43 * shoulder * detail;

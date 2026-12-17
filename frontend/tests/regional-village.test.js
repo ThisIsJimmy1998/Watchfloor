@@ -4,7 +4,7 @@ import {frameFor,toLocal,toGeo} from '../src/world-frame.js';
 import {coastField} from '../src/world-ground.js';
 import {elevations,shoreInset} from '../src/regional-relief.js';
 import {corridors} from '../src/regional-corridors.js';
-import {ruralGrid,riverMargin} from '../src/regional-zones.js';
+import {ruralGrid,riverMargin,laneDistance} from '../src/regional-zones.js';
 import {planVillage,roadDistance,villageLayer,SPACING} from '../src/regional-village.js';
 import {cityMaterial} from '../src/city-build.js';
 import {parcels} from '../src/airfield-parcels.js';
@@ -16,6 +16,23 @@ chart.relief=elevations(frame,chart);
 const plan=(i,j,claims=[])=>planVillage(frame,chart,i,j,claims,home,grid);
 const bend=plan(-6,-1);
 const distance=(x,z)=>roadDistance(grid.u(x,z),grid.v(x,z));
+
+test('rural routes continue through bends without folding back or breaking off', () => {
+  const normal = {};
+  for (let band = -3; band <= 3; band++) {
+    let z = band * 4520 + .138 * 50000;
+    for (let x = -50000; x <= 50000; x += 100) {
+      const before = z;
+      for (let i = 0; i < 5; i++) {
+        laneDistance(x, z, normal);
+        z -= normal.distance / normal.z;
+      }
+      assert.ok(laneDistance(x, z, normal) < .01);
+      assert.ok(normal.z > .69);
+      if (x !== -50000) assert.ok(Math.abs(z - before) < 100);
+    }
+  }
+});
 
 test('the Basa flight passes compact settlements with unbuilt country between them',()=>{
   const sizes=new Set(), centres=[];

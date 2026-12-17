@@ -3,13 +3,12 @@
 // between the targets in reach, and takes the exposure. Where the sensor is pointed, how wide it
 // looks and what the picture shows are the sitting's business (camera-session.js), not this module's:
 // the console holds no framing of its own, so the picture it shows is always the sensor's.
-import {clamp, clockText, countdownText} from './timeline.js';
+import {clamp, clockText, countdownText, RATES} from './timeline.js';
 import './camera-console.css';
 
 const paths = {
   task: 'M12 22s7-8 7-13a7 7 0 1 0-14 0c0 5 7 13 7 13zM15 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
   exit: 'M20 12H4m7-7-7 7 7 7', source: 'M6 10l6 6 6-6', prev: 'M15 18l-6-6 6-6', next: 'M9 6l6 6-6 6',
-  slower: 'M11 6l-8 6 8 6zM21 6l-8 6 8 6z', faster: 'M3 6l8 6-8 6zM13 6l8 6-8 6z', pause: 'M8 5v14M16 5v14', play: 'M7 4l12 8-12 8z',
   plus: 'M4 12h16M12 4v16', minus: 'M4 12h16', grid: 'M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18', reset: 'M3 11a9 9 0 1 1 2 7M3 5v6h6', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', ahead: 'M2 15h20M5 15a7 7 0 0 1 14 0M12 4v2M4.5 7.5l1.4 1.4M19.5 7.5l-1.4 1.4M9 19h6',
   film: 'M6 3h15v14H6zM3 7v14h14M6 14l5-5 4 4 2-2 4 4M16 7h1',
   fix: 'M12 3v5M12 16v5M3 12h5M16 12h5M12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 1 0 0-3',
@@ -46,7 +45,10 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     <div class="cam-ruler" hidden><i></i><span></span></div>
     <div class="cam-assignment" hidden><div class="cam-flight"></div><div class="cam-requirement" role="status" hidden></div></div>
     <div class="cam-time cam-glass" role="group" aria-label="Playback">
-      ${button('slower', 'Slower playback')}${button('faster', 'Faster playback')}<span></span>
+      <button type="button" data-action="speed" aria-expanded="false" title="Change game speed"><span></span>${icon('down')}</button>
+      <div class="cam-speeds cam-glass" role="group" aria-label="Game speed" hidden>
+        ${RATES.map(r => `<button type="button" data-rate="${r}">${r}×</button>`).join('')}
+      </div>
     </div>
     <div class="cam-gimbal cam-glass" role="group" aria-label="Camera controls">
     ${onLock ? button('lock','Lock camera forward (L)','Lock forward') : ''}
@@ -86,6 +88,23 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     <div class="cam-flash"></div>`;
   const find = s => root.querySelector(s);
   const buttons = Object.fromEntries([...root.querySelectorAll('button')].map(b => [b.dataset.action, b]));
+  const speeds = find('.cam-speeds'), choices = [...speeds.children];
+  function showSpeeds(open) {
+    speeds.hidden = !open;
+    buttons.speed.setAttribute('aria-expanded', String(open));
+    if (open) (speeds.querySelector('[aria-pressed=true]') || choices[0]).focus({preventScroll:true});
+  }
+  function dismissSpeeds() {
+    if (speeds.hidden) return false;
+    showSpeeds(false);
+    buttons.speed.focus({preventScroll:true});
+    return true;
+  }
+  const outsideSpeed = e => {
+    if (!speeds.hidden && !e.target.closest('[data-action=speed],.cam-speeds')) showSpeeds(false);
+  };
+  root.addEventListener('pointerdown', outsideSpeed);
+  root.addEventListener('focusin', outsideSpeed);
   const canvas = find('canvas'), ctx = canvas.getContext('2d', {alpha: false});
   const range = find('input'), grid = find('.cam-grid'), empty = find('.cam-empty'), hint = find('.cam-hint');
   const label = (el, text) => { if (el.textContent !== text) el.textContent = text; };
@@ -245,9 +264,17 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     buttons.switch.hidden = !!frame;
     label(find('.cam-clock small'), playing ? 'Live' : 'End');
     label(find('.cam-clock time'), clockText(t) + ' UTC');
-    label(find('.cam-time span'), rate + '×');
+    if (buttons.speed.dataset.rateShown !== String(rate)) {
+      buttons.speed.dataset.rateShown = rate;
+      label(buttons.speed.querySelector('span'), rate + '×');
+      buttons.speed.setAttribute('aria-label', `Change game speed, currently ${rate}×`);
+      for (const choice of choices) choice.setAttribute('aria-pressed', String(Number(choice.dataset.rate) === Math.abs(rate)));
+    }
     label(find('.cam-subject small'), state.targets === 1 ? '1 target in reach' : state.targets + ' targets in reach');
-    label(find('.cam-subject strong'), state.target || state.seeking || 'No target in reach');
+    const subject = find('.cam-subject strong');
+    const live = !!(frame && state.free && !state.target && !state.seeking);
+    subject.classList.toggle('cam-live', live);
+    label(subject, live ? 'Live' : state.target || state.seeking || 'No target in reach');
     label(find('.cam-count span'), state.shots === 1 ? '1 exposure' : state.shots + ' exposures');
     buttons.prev.disabled = buttons.next.disabled = state.targets < 2;
     label(hint, !frame ? '' : marking ? 'Click the subject to mark its fix · F cancels' : state.why ? state.why : state.collects ? `Exposure collects the whole ${state.collects} frame` + (state.off ? ' · R returns to target' : state.canShoot ? ' · Space to expose' : '')
@@ -271,7 +298,6 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     left: () => turn(-1), right: () => turn(1), panUp: () => panBy(0, -.18), panDown: () => panBy(0, .18),
     lock: onLock, exit: onExit, menu: onMenu, task: onTask, source: onSource, switch: onSource, shutter,
     prev: () => onCycle(-1), next: () => onCycle(1),
-    slower: () => onTime('slower'), faster: () => onTime('faster'),
     reset: () => onReset?.(true), ahead: () => onAhead?.(), up: () => onPitch?.(1), down: () => onPitch?.(-1),
     // a step of the buttons and the keys is a quarter less, or a third more, ground across the picture
     plus: () => onZoom?.({factor: 4 / 3}), minus: () => onZoom?.({factor: 3 / 4}),
@@ -303,6 +329,13 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     const b = e.target.closest('button');
     if (!b || b.hidden || b.disabled) return;
     if (e.detail && repeated === b) { repeated = null; return; }
+    if (b === buttons.speed) { showSpeeds(speeds.hidden); return; }
+    if (b.dataset.rate) {
+      dismissSpeeds();
+      onTime(Number(b.dataset.rate));
+      if (e.detail) root.focus({preventScroll:true});
+      return;
+    }
     if (e.detail) root.focus({preventScroll: true});
     if (b.dataset.mode) { onMode?.({to: b.dataset.mode}); return; }
     actions[b.dataset.action]?.();
@@ -338,9 +371,16 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, e => pointers.delete(e.pointerId));
   function key(e) {
+    if (root.inert) return;
     if (e.target !== window && e.target !== document.body && e.target !== document && !root.contains(e.target)) return;
     e.stopPropagation();
     if (e.metaKey || e.altKey || e.ctrlKey) return;
+    if (!speeds.hidden && e.key.startsWith('Arrow')) {
+      e.preventDefault();
+      const dir = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : -1;
+      choices[clamp(choices.indexOf(e.target) + dir, 0, choices.length-1)].focus({preventScroll:true});
+      return;
+    }
     if (e.key === 'Tab') {
       const list = [...root.querySelectorAll('button:enabled,input')].filter(el => el.getClientRects().length), i = list.indexOf(document.activeElement);
       e.preventDefault();
@@ -359,8 +399,14 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     if (onPitch && state.frame && (e.key === 'PageUp' || e.key === 'PageDown')) { e.preventDefault(); onPitch(e.key === 'PageUp' ? 1 : -1); return; }
     if (e.key.toLowerCase() === 'c') { e.preventDefault(); if (!e.repeat) actions.cue(); return; }
     if (e.key.toLowerCase() === 'm' && sensors.length > 1) { e.preventDefault(); if (!e.repeat && state.frame) onMode?.({next: true}); return; }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const faster = e.key === 'ArrowUp', rate = Math.abs(state.rate);
+      if (!e.repeat && (faster ? rate < RATES.at(-1) : rate > RATES[0])) onTime(faster ? 'faster' : 'slower');
+      return;
+    }
     const action = {a: 'left', d: 'right', l: 'lock', escape: onMenu ? 'menu' : 'exit', ' ': 'shutter', '+': 'plus', '=': 'plus', '-': 'minus', g: 'grid', r: 'reset', f: 'fix', h: 'ahead',
-      arrowleft: 'prev', arrowright: 'next', arrowup: 'faster', arrowdown: 'slower'}[e.key.toLowerCase()];
+      arrowleft: 'prev', arrowright: 'next'}[e.key.toLowerCase()];
     if (!action) return;
     e.preventDefault();
     const b = buttons[action];
@@ -372,7 +418,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   size(); update({});
   root.focus({preventScroll: true});
   window.addEventListener('keydown', key, true);
-  return {update, size: () => ({width: canvas.width, height: canvas.height}), dispose() {
+  return {update, dismissSpeeds, size: () => ({width: canvas.width, height: canvas.height}), dispose() {
     if (disposed) return;
     disposed = true;
     release(); window.removeEventListener('blur', release);

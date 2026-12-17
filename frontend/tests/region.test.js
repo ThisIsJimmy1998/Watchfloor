@@ -1,7 +1,15 @@
 // The region as a place: its coast, heights, country and cities are where the real ones are.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {landRings, lakeRings, rivers, landAt, heightAt, regionAt, urbanAt, countryAt, places, inRegion, PEAKS, CITIES, CORES, AIRFIELDS, ROADS} from '../src/region.js';
+import {landRings, lakeRings, rivers, landAt, heightAt, regionAt, urbanAt, countryAt, places, inRegion, PEAKS, CITIES, CORES, AIRFIELDS, ROADS, BRIDGES} from '../src/region.js';
+
+test('both ends of each regional bridge share a node with an approach road', () => {
+  const nodes = new Set(ROADS.flat().map(p => p.join()));
+  for (const [lat, lon] of ROADS.flat()) assert.ok(landAt(lat, lon), 'offshore road node at ' + [lat,lon]);
+  for (const line of BRIDGES) {
+    for (const end of [line[0], line.at(-1)]) assert.ok(nodes.has(end.join()), 'missing approach at ' + end);
+  }
+});
 
 test('the coast is the fine one: small islands the coarse coast loses are land, and the lakes are water', () => {
   assert.ok(landRings().length > 600 && lakeRings().length >= 10 && rivers().length > 50);

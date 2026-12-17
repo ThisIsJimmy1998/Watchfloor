@@ -2,6 +2,7 @@
 // whether it arrived. When the watch closes it shows the score against the published standards,
 // what was really at every target, how each image was rated, and what the Red commander did and why.
 import {dtg, pct} from './geo.js';
+import {priorityBadge} from './tasking-ui.js';
 import {pictureHtml} from './outbrief-picture.js';
 import {assess, groundTruth, gradeSheet} from './scoring.js';
 import {trackReview, dtgOf, STOPPED_KN, trackState} from './tracks.js';
@@ -24,7 +25,7 @@ const STATE = {STRONG: 'Strong: identified at the level asked', MODERATE: 'Moder
 function standing(world, game, t) {
   const rows = pirsAt(game.sim, t).map(p => requirementState(world, game, p.id, t));
   return `<section class="ob-standing"><h3>Requirements at ${dtg(t)}</h3><table><thead><tr><th>Requirement</th><th>LTIOV</th><th>Imagery held</th><th>Report</th></tr></thead><tbody>${rows.map(r =>
-    `<tr><td><b>${esc(r.pir.id)}</b> P${r.pir.priority} · ${esc(r.pir.title)}</td><td>${dtg(r.pir.deadline)}</td><td>${r.held.length}${r.pending.length ? ' (+' + r.pending.length + ' on order)' : ''}</td>
+    `<tr><td><b>${esc(r.pir.id)}</b> · Priority ${r.pir.priority} · ${esc(r.pir.title)}</td><td>${dtg(r.pir.deadline)}</td><td>${r.held.length}${r.pending.length ? ' (+' + r.pending.length + ' on order)' : ''}</td>
       <td>${esc(r.status)}${r.latest ? ' · ' + esc(r.latest.id) : ''}</td></tr>`).join('')}</tbody></table>
     <p class="wf-explainer">The score, the ground truth and Red's decisions are revealed when the watch closes at ${dtg(world.duration)}. The simulation's rating of each image is not shown during play.</p></section>`;
 }
@@ -93,7 +94,7 @@ export function outbriefHtml(world, game, t) {
         <td>${grade ? Math.round(grade.rate * 100) + '% of worksheet' : 'not exploited'}</td></tr>`; }).join('');
     const best = r.shots.map(s => supportOf(r.pir, s)).sort((x, y) => ['none', 'detect', 'identify', 'classify', 'target'].indexOf(y.level) - ['none', 'detect', 'identify', 'classify', 'target'].indexOf(x.level))[0];
     const key = best ? answerKey(r.pir, {level: 'target', deceived: false}) : [];
-    return `<article class="ob-req ${truth.twist ? 'twist' : ''}"><header><span class="wf-priority p${r.pir.priority}">P${r.pir.priority}</span><b>${esc(r.pir.id)}</b><span>${esc(r.pir.title)}</span><time>LTIOV ${dtg(r.pir.deadline)}</time></header>
+    return `<article class="ob-req ${truth.twist ? 'twist' : ''}"><header><b>${esc(r.pir.id)}</b>${priorityBadge(r.pir)}<span>${esc(r.pir.title)}</span><time>LTIOV ${dtg(r.pir.deadline)}</time></header>
       <h4>${esc(r.pir.question)}</h4>
       <div class="ob-truth"><small>WHAT WAS REALLY THERE${truth.twist ? ' · NOT WHAT THE QUESTION ASSUMED' : ''}</small><p>${esc(truth.truth)}</p><p class="ob-finding">A clear image at the sharpness asked shows: ${esc(truth.finding)}</p>
         <p class="ob-key">${key.map(k => `<span>${k.part ? `<i>${esc(words[k.part])}</i> · ` : ''}${esc(k.prompt)}: <b>${esc(k.determinable ? k.answer : 'nothing was there to show')}</b></span>`).join('')}</p>

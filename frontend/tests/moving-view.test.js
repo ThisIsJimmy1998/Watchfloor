@@ -125,6 +125,42 @@ test('an exposure of a subject under way records the estimate it was laid out ab
   const g = newGame(); g.addShot(record); g.markFix(record.id, here, t + 60);
   close(km(viewOfShot(world, g.sim, record).at, sight.at), 0, 1e-4);
 });
+test('Global Hawk on the Fiery Cross stand-off orbit holds the reef and turns the live SAR frame with the route', () => {
+  const g = newGame(), hawk = asset('RQ4-1');
+  g.order(hawk.id, 'PIR-3', 'standoff', 150);
+  const read = t => sightOf(world, g.sim, hawk, t, {size});
+  const start = read(8340), later = read(8460);
+  const crop = {...size, zoom: 1, x: 0, y: 0};
+  for (const s of [start, later]) {
+    assert.equal(s.aim.from.phase, 'station');
+    assert.equal(s.chosen.pir.id, 'PIR-3');
+    assert.equal(s.view.mode, 'SAR');
+    assert.equal(s.view.radarTrack, s.aim.heading);
+    const centre = screenPoint({...s.view, crop}, 0, 0);
+    close(centre.u, .5, 1e-6);
+    close(centre.v, .5, 1e-6);
+  }
+  assert.ok(km(start.at,later.at) < .001);
+  assert.ok(km(start.aim.from,later.aim.from) > 10);
+  assert.ok(turn(start.view.radarTrack,later.view.radarTrack) > 45);
+  assert.ok(turn(start.view.azimuth,later.view.azimuth) < 5);
+  const north = s => screenPoint({...s.view, crop}, 0, -200);
+  assert.ok(Math.abs(north(start).u - north(later).u) > .07);
+  const taken = exposureOf(world, g.sim, hawk, 8340, start, size, () => 1);
+  const shot = shotFrom(g, hawk, taken.pir, taken.look, 8340, {crop, radarTrack: taken.view.radarTrack});
+  const saved = viewOfShot(world, g.sim, JSON.parse(JSON.stringify(shot)));
+  assert.equal(saved.radarTrack, start.aim.heading);
+  const p = groundPoint(shot, north(start).u, north(start).v);
+  close(p.x, 0, .001);
+  close(p.z, -200, .001);
+  // Older captures lack a track. Satellite images are always north-up.
+  for (const image of [{...shot, radarTrack: undefined}, {...shot, orbital:true}]) {
+    const mark = screenPoint(image, 0, -200);
+    close(mark.u, .5, 1e-6);
+    assert.ok(mark.v < .5);
+  }
+});
+
 test('a mark on an exposure is a place on the Earth: through the picture and back within two per cent', () => {
   const t = 9000, here = truth(t), est = mover.aim(t), offset = toLocal(est, here);
   for (const meta of [

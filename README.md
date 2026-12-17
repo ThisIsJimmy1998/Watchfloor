@@ -120,6 +120,10 @@ from the sensor console and the exploitation desk as well. The watch in
 progress is also kept automatically, as before, and is listed as the autosave.
 See [Where your work is kept](#where-your-work-is-kept).
 
+**Requirements** shows each requirement’s ID and priority separately.
+For example, **PIR-2** identifies the question and **Priority 1** gives it
+the highest priority. The ID stays the same regardless of priority.
+
 **Collection Management** marks each assigned aircraft with **Tasked** and its PIR.
 The row shows the runway queue and release time, departure phase, en route ETA
 or on-station activity. Select **Retask** to change the assignment.
@@ -129,8 +133,15 @@ The view follows nearby traffic and zooms gently
 as an aircraft takes off or approaches. Any manual adjustment takes over.
 Press **R** to let it follow again. A ground feed opens at **1×** so you can
 watch the takeoff and hear the full radio exchange. The map keeps its previous
-speed unless you adjust the rate with **↑** or **↓** in the feed. At higher
-speeds the radio samples current calls and skips missed transmissions.
+speed unless you choose a speed in the feed. Click the speed readout to
+choose **1×**, **10×**, **50×**, **100×** or **1000×** without closing the
+camera. Use **↑** or **↓** to step between speeds.
+Your choice carries back to the map. At higher speeds the radio samples
+current calls and skips missed transmissions.
+Each visiting flight keeps its callsign from approach through departure.
+Switching feeds at the same field won’t replay a clearance. F-16, F-22 and
+F-35 engines build from a low rumble as they line up, grow louder on the
+runway and fade into the distance after liftoff.
 
 Visitors share the runway at Basa, Antonio Bautista and Andersen. Check the
 wait and arrival estimate when tasking a collector. You can change or cancel
@@ -213,7 +224,7 @@ reporting. The Hangar says so under each model.
 | Look angle | A satellite low on the horizon sees a coarser, more oblique picture than one overhead. An aircraft on a close orbit wheels round the target and looks down at it from about 40°, from every side in turn; toward the sun the sea is washed out by glint. | Ground sample distance worsens off nadir; the level the image supports falls with it |
 | Cloud | The cloud deck over the target, from the same seeded field the map and the METOC table show, with its shadows | A target under cloud is not seen; a low look angle has more cloud to look through |
 | Darkness | An optical satellite has nothing to image without the sun. An aircraft turret opens on infrared; its daylight camera can still be chosen and shows the dark | Infrared shows shape and heat, not markings: one level lower. An exposure of the dark supports nothing |
-| Imaging radar | A plan view lit from the radar, through cloud and darkness | Radar shows size, outline and layout. It can identify, never classify or target |
+| Imaging radar | Aircraft radar follows the flight track. Satellite radar stays north-up. Both image through cloud and darkness | Radar shows size, outline and layout. It can identify, never classify or target |
 | Laser dazzle | A bright spot in the middle of the picture, larger the closer the laser is to the line of sight. Only targets near a laser site are exposed: in this laydown, those on Hainan | What is under the bloom is lost; a dazzle the Red commander orders also takes the payload offline for twelve hours |
 | Radar jamming | Noise bands across the image | A heavily jammed image supports nothing |
 | Downlink jamming | No connection to the satellite | No picture until the jamming lifts, three to five hours later; the console says when |
@@ -301,8 +312,21 @@ airborne aircraft with a camera in use (optical or infrared):
 - **The pitch slider** beside the zoom slider reads and sets the line of sight: the top of its track is level (0°),
   the bottom straight down (90°). It follows every other way the look moves. The keys go 14° above level; the mark
   then stays at the top and the readout says how far above.
-- Nothing can be collected in a free look. The shutter is offered again when the sensor is back on a target.
+- **Task** opens the current aircraft's orders beside its live feed. You can launch, retask,
+  cancel a queued launch or recall the aircraft here. **Esc** closes the panel. The game clock
+  continues to run. Click the speed at the top right to change it without leaving the feed.
+- The red dot and **Live** mark the view ahead. Return to a target to use the shutter.
 - A radar has no view ahead, and a satellite's sensor looks only at the ground of its pass.
+
+On an aircraft radar feed, **TRACK UP** shows the direction of travel at the top of the image.
+The compass points north as the aircraft turns. A Global Hawk can circle a stand-off station
+while keeping the reef centred. **AZ** is the bearing from the reef to the aircraft. Each
+exposure keeps the orientation at capture. Previously recorded radar pictures remain north-up.
+
+For a flyover of Metro Manila in the seed 42 watch, task **MQ-4C 01** to **PIR-3, Fiery Cross Reef**
+using **Close look, MTS-B turret** at 00:02:30 UTC on day one. Choose EO, unlock the camera and look nearly
+straight down. At 1× from 00:59 UTC, watch for Quezon Memorial Circle around 01:00 and the port
+of Manila around 01:01. Order time, seed and cloud cover affect what you see.
 
 What it shows is the world from where the aircraft is, over a round Earth: the horizon and its dip, the sun with the
 glare a lens makes of it, cloud as a solid thing with the same outline the evidence rule uses, the sea with the

@@ -1,5 +1,22 @@
 # Changelog
 
+## In-flight tasking, aircraft radar and road connections · 2026-12-17
+
+- Fixed the apparently stationary RQ-4B view on a stand-off orbit. Aircraft radar now turns with the flight track. The north arrow, cue, shutter and measuring tools share the same orientation. Older captures and satellite radar stay north-up.
+
+- **Task** opens orders for the aircraft in the current feed. Pick a requirement, change an order, cancel a queued launch or recall an aircraft while the picture stays open. The intercept warning uses the same panel for retasking.
+- The speed indicator opens all five clock speeds. Removed the separate slower and faster buttons from the camera.
+- Connected workshop drives, gate approaches and service roads at the three Blue airfields. Repaired the roads at Yulin, Longpo, Fiery Cross and the coastal sites. Adjusted the Yulin ridge and Wenchang pad locations to keep approaches clear of hills and water.
+- Connected regional bridges to roads on both banks, rounded sharp bends and kept rural routes from curling back on themselves. Distant road surfaces now account for the camera angle so they remain visible through shallow crossings.
+
+## Airfield audio and sensor display · 2026-12-17
+
+- Click the speed in the sensor console to change the game clock and keep watching the same collector.
+- Separated the requirement ID from its priority in Requirements and aircraft tasking. Priority labels now spell out the rank across the watch.
+- Replaced the fighter takeoff hiss with a low, pulsing exhaust sound that follows engine power, position and motion.
+- Matched tower and ground transmissions to the flight schedule, runway occupancy and each aircraft’s movement. Changing feeds no longer restarts a call.
+- Added a red dot and Live label in the sensor view and removed the Director button from the planning map.
+
 ## Mountain rendering, planning and live flight operations · 2026-12-17
 
 - The live watch starts at 1×. Notifications and menus leave it running. Removed the pause and rewind controls.

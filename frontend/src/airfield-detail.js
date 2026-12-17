@@ -1,7 +1,7 @@
 // Airside scenery in each field's u, v frame. All premises, numbers, colours
 // and heights here are invented. The field and its aircraft own their paths.
 import * as THREE from 'three';
-import {padOf, toSite} from './blue-bases.js';
+import {padOf, toSite, toField} from './blue-bases.js';
 import {draft, P, hash, paint} from './target-works.js';
 import {tone, kitMesh} from './target-core.js';
 import {seaTiles} from './target-water.js';
@@ -16,17 +16,37 @@ const panel = new THREE.PlaneGeometry().toNonIndexed();
 
 // The former continuous steel face made the perimeter look like a breakwater
 // from a low camera. A light rail and individual uprights leave daylight through.
-export function perimeter(d, outline) {
+export function perimeter(d, outline, openings = []) {
   const loop = [...outline, outline[0]];
   d.road(loop, 5, P.gravel, .04);
   for (let i = 1; i < loop.length; i++) {
     const [a, b] = loop[i - 1], [c, e] = loop[i];
-    const n = Math.ceil(Math.hypot(c - a, e - b) / 9);
-    d.run(a, b, c, e, .1, .12, P.joint, .03);
-    d.run(a, b, c, e, .052, .045, sill, 2.24);
-    for (let j = 0; j < n; j++) {
-      const x = a + (c - a) * j / n, z = b + (e - b) * j / n;
-      d.box(x, z, .094, .094, 2.46, j % 7 ? sill : P.galv);
+    const length = Math.hypot(c - a, e - b);
+    const dx = (c - a) / length, dz = (e - b) / length;
+    // Keep the gravel patrol route continuous, but break both rails
+    // and the post line where a road passes through the perimeter.
+    const gaps = [];
+    for (const [x, z, radius] of openings) {
+      const along = (x-a)*dx + (z-b)*dz;
+      const offset = (x-a)*dz - (z-b)*dx;
+      if (Math.abs(offset) >= radius) continue;
+      const half = Math.sqrt(radius*radius - offset*offset);
+      if (along+half > 0 && along-half < length) gaps.push([along-half, along+half]);
+    }
+    gaps.sort((l,r) => l[0]-r[0]);
+    let start = 0;
+    for (const [end, next] of [...gaps, [length, length]]) {
+      if (end > start) {
+        const x = a + start*dx, z = b + start*dz;
+        const u = a + end*dx, v = b + end*dz;
+        d.run(x, z, u, v, .1, .12, P.joint, .03);
+        d.run(x, z, u, v, .052, .045, sill, 2.24);
+        const n = Math.ceil((end-start)/9);
+        for (let j = 0; j < n; j++)
+          d.box(x + (u-x)*j/n, z + (v-z)*j/n, .094, .094, 2.46, j % 7 ? sill : P.galv);
+        if (end < length) d.box(u, v, .094, .094, 2.46, P.galv);
+      }
+      start = Math.max(start, next);
     }
   }
 }
@@ -70,6 +90,7 @@ export function lettering(d, word, x, y, z, height, color) {
 }
 
 export function airside(d, F, lights) {
+  yardAccess(d, F);
   for (const dir of [1, -1]) {
     directionSigns(d, F, dir);
     const pad = padOf(F, dir);
@@ -379,6 +400,28 @@ function yardBuildings(d, F, dir, parts = shells) {
     }
   });
 }
+// Continue the drives at the ends of both workshop yards. The route at
+// Basa also picks up the old dispersal bays on the far side of the runway.
+const driveHalf = 132, driveOffset = 33;
+export function yardAccess(d, F) {
+  const edge = (dir, sign) => {
+    const {u,v} = yardOf(F, dir);
+    return [u + sign * driveHalf, v + F.side * driveOffset];
+  };
+  const link = points => d.road(points, 6, P.tarmac, .117);
+  if (F.id === 'BASA') {
+    link([edge(1,1), [-1340,177], [-1210,122], [-1080,90], [1080,90], [1210,122], [1340,177], edge(-1,-1)]);
+    link([edge(1,-1), [-1700,177]]);
+    link([edge(-1,1), [1700,177]]);
+  } else if (F.id === 'ANDERSEN') {
+    link([edge(1,-1), [-2160,161], [-2280,205]]);
+    link([edge(-1,1), [2177.68,161]]);
+  } else {
+    link([edge(1,-1), [-1850,-147], [-1910,-212], [-1938,-395], toField(F, [-1970,-570])]);
+    link([edge(-1,-1), [1084,-147], [1040,-201], [1040,-449]]);
+  }
+}
+
 function serviceYard(d, F, dir, lights) {
   const {u, v, guam, luzon} = yardOf(F, dir), s = F.side;
   yardBuildings(d, F, dir);
@@ -386,7 +429,7 @@ function serviceYard(d, F, dir, lights) {
     const number = (dir < 0 ? 14 : 23) + (luzon ? 4 : 0);
     d.plate(-9, 16, 238, 48, P.gravel, .057);
     d.plate(6, 9, 193, 51, P.old, .072);
-    d.road([[-132, 33], [132, 33]], 6, P.tarmac, .118);
+    d.road([[-driveHalf, driveOffset], [driveHalf, driveOffset]], 6, P.tarmac, .118);
     if (guam) d.shed(-55, 3, 9, 12, 6, {roof: P.roofGrey, seed: 12});
     stairs(d, guam ? -63 : 76, 21, -.5);
     if (!guam) d.shed(-59, 2, 14, 17, 4, {roof: P.roofGrey, doors: 2, seed: 12});

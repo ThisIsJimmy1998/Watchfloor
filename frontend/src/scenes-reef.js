@@ -100,7 +100,9 @@ function lagoonSide(d) {
     }
   }
   outerYards(d);
-  d.road([[-195, 564], [-111, 641], [624, 644], [919, 620], [1220, 599], [1310, 608], [1322, 678]], 7, P.old);
+  d.road([[-195, 564], [-111, 641], [624, 644], [919, 620], [1220, 599], [1310, 608], [1322, 678]], 7, P.old, .104);
+  // Return along the loading apron to the entrance by the stores.
+  d.road([[1322, 678], [1280, 678], [1220, 672], [1220, 599]], 6, P.old, .104);
   for (let i = 0; i < 6; i++) {
     const u = -1210 + 175 * i;
     d.plate(u, 370, 139, 128, i % 2 ? P.old : P.lawn, .03);
@@ -147,7 +149,7 @@ function reefLighting(lights, at, lightRoad) {
       lights.bulb(...at([x+u,-386+v]),side < 0 ? 'red' : 'green',1.55,8.62);
   }
   const row = (points, options) => lightRoad(points.map(at),options);
-  row([[-735,-226],[1500,-226]],{bulbs:false});
+  row([[-724,-226],[1500,-226]],{bulbs:false});
   row([[-683,-300],[360,-300]],{width:7});
   row([[820,-140],[1500,-140]],{width:7});
   row([[-640,-226],[-640,-51],[-320,-51],[-320,-226]],{gain:.084});
@@ -156,8 +158,8 @@ function reefLighting(lights, at, lightRoad) {
   row([[330,-156],[590,-156]],{width:6,spacing:36});
   row([[424,-226],[424,12]],{width:6});
   row([[1215,-226],[1215,-365],[1397,-365],[1397,-226]],{width:6});
-  row([[529,-373],[529,-297],[709,-297]],{width:7});
-  row([[-320,-226],[-320,-371],[260,-371]],{width:6});
+  row([[529,-379],[529,-297],[726,-297]],{width:7});
+  row([[-320,-226],[-320,-371],[249,-371],[249,-300]],{width:6});
   row([[360,-371],[360,-226]],{width:7});
   row([[1335,-226],[1335,-38],[1490,-38],[1490,-140]],{kind:'warm'});
   row([[-1326,292],[-195,292],[-195,554]],{level:.02});
@@ -288,7 +290,8 @@ export function layIsland(g, site) {
     d.blastFence(EAST + 104, 196, EAST + 104, 134, 4.5);
     for (let i = 0; i < 2; i++) for (let j = -2; j <= 2; j++) d.box(EAST + 82 + i * 12, RW + j * 2.6, .5, .5, .6 + i * .12, P.orange);
     // ---- the roads: one behind the hangars the length of the base and on to the works, a service road behind the second flight line, the cross streets
-    d.road([[1500, -226], [1560, -150], fromSpit([-40, 96])], 8);
+    // Bring the haul road along the normal to the gap in the contractor's fence.
+    d.road([[1500, -226], [1560, -150], fromSpit([-41, 118]), fromSpit([-40, 96])], 8, P.tarmac, .116);
     streetGrid(d);
     verges(d);
     centralCourts(d);
@@ -364,7 +367,12 @@ export function layIsland(g, site) {
         const routes = [[[-40, 96], [-36, 30], [-30, -30], [-70, -62], [-150, -78], [-150, -92]], [[-30, -30], [40, -52], [130, -62], [130, -80]], [[-70, -62], [-110, -30], [-215, -34], [-240, -90]], [[40, -52], [200, -30], [232, -100], [215, -170]],
           [[-30, -30], [-10, -110], [-20, -190]], [[-240, -90], [-232, -160], [-190, -196], [-60, -202], [-20, -190], [60, -186], [180, -196], [215, -170]]];
         routes.forEach((r, i) => { d.tracks(r, 2.3, 'rut', i * 7); if (i < 2) d.tracks(r.map(([x, z]) => [x + 3.4, z + 1.2]), 2.3, 'rut', i * 7 + 3); });
-        for (const r of [[[-36, 60], [-34, 0]], [[-30, -30], [-70, -62], [-150, -80]], [[-30, -30], [40, -52], [130, -66]]]) for (let i = 1; i < r.length; i++) d.run(...r[i - 1], ...r[i], 8, 0, P.graded, .03);
+        // The tracks alone are too narrow to read as a road through the scrub.
+        // Lay the gravel bed from the gate to both pads and the site cabins.
+        for (const r of [routes[0], routes[1], [[-36, 30], [6, 16], [64, 10]]]) {
+          for (let i = 1; i < r.length; i++) d.run(...r[i - 1], ...r[i], 9, 0, P.gravel, .012);
+          for (const [x, z] of r.slice(1, -1)) d.spot(x, z, 4.5, P.gravel, .012);
+        }
         // spoil from the grading, heaped clear of the pads, and stockpiled coral aggregate
         d.heap(-236, -52, 10, 4.2, P.spoil, 1); d.heap(-222, -66, 7, 3, P.spoil, 2); d.heap(228, -182, 9, 3.8, P.spoil, 3); d.heap(-28, -204, 8, 3.4, P.spoil, 4);
         d.heap(52, -148, 6.5, 3, P.coral, 5); d.heap(64, -140, 5, 2.4, P.coral, 6); d.heap(30, -160, 5.5, 2.6, P.gravel, 7);

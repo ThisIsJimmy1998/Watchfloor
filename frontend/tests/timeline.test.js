@@ -118,6 +118,18 @@ test('new watches run at real time and manual speed steps preserve direction and
   assert.equal(clock.playing,false);
 });
 
+test('direct speed selection changes the running clock and ignores unsupported rates',()=>{
+  const clock = makeClock();
+  clock.play();
+  for (const rate of [1000,1,50,10,100]) {
+    adjustPlayback(clock,rate);
+    assert.equal(clock.rate,rate);
+    assert.equal(clock.playing,true);
+  }
+  for (const value of [0,30,9999]) adjustPlayback(clock,value);
+  assert.equal(clock.rate,100);
+});
+
 test('the transport offers 1, 10, 50, 100 and 1000 times and nothing faster',()=>{
   assert.deepEqual(RATES,[1,10,50,100,1000]);
   assert.equal(MAX_RATE,1000);
