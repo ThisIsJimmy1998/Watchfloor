@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {elevations, reliefSurface, shoreInset} from '../src/regional-relief.js';
+import {terrainCeilings} from '../src/region-maps.js';
 import {coastField} from '../src/world-ground.js';
 import {frameFor, toLocal} from '../src/world-frame.js';
 import {buildDistrict, DISTRICT} from '../src/city-build.js';
@@ -13,6 +14,25 @@ const at = toLocal(frame, location);
 const cx = Math.round(at.x / 12000) * 12000, cz = Math.round(at.z / 12000) * 12000;
 const chart = coastField(frame, cx, cz);
 chart.relief = elevations(frame, chart);
+
+test('the skyline search cannot skip a summit, even across a region cell corner or map edge', () => {
+  const n = 23, data = new Uint8Array(n*n*4).fill(255);
+  for (let i=0; i<n*n; i++) data[4*i] = ((i*127) ^ (i>>2)) % 197;
+  data[0] = 240;
+  data[4*(n*n-1)] = 241;
+  data[4*(10*n+12)] = 247;
+  const ceilings = terrainCeilings(data,n);
+  for (let y=0; y<n; y++) for (let x=0; x<n; x++) {
+    for (let level=0; level<4; level++) {
+      const r = 1<<level;
+      let peak = 0;
+      for (let j=Math.max(0,y-r); j<=Math.min(n-1,y+r); j++) {
+        for (let i=Math.max(0,x-r); i<=Math.min(n-1,x+r); i++) peak = Math.max(peak,data[4*(j*n+i)]);
+      }
+      assert.equal(ceilings[4*(y*n+x)+level],peak, [x,y,r].join(','));
+    }
+  }
+});
 
 test('the terrain mesh has the same heights as the ground queries, including between vertices', () => {
   const {geometry, fit} = reliefSurface(chart.n, chart.cell);

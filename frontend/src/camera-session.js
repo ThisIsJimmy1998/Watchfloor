@@ -8,7 +8,7 @@ import {mountViewfinder} from './viewfinder.js';
 import {createSensorView, groundScale, groundPoint, projectorOf} from './sensor-view.js';
 import {saveImage} from './library.js';
 import {conditions} from './weather-visuals.js';
-import {adjustPlayback} from './timeline.js';
+import {adjustPlayback, clockText} from './timeline.js';
 import {dtg, roll, pct, km, toward} from './geo.js';
 import {isSatellite, MODE_TEXT, MODE_SHORT, TIER_TEXT, tierOf, isRadar, passesFor, sensorsOf, modeOptions} from './sensors.js';
 import {lookAt, aircraftAt, satelliteStatus, shotsAt, fuelLimit, span, crewAt} from './game.js';
@@ -46,7 +46,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
   let current = preferred || null, pan = {x: 0, z: 0}, field = null, cued = null;
   // The turret's free look, when the operator has lifted it off the target: where it is asked to point ({yaw,
   // pitch, fov} in degrees) and where it is pointing now. It swings from one to the other and never cuts.
-  let gaze = null, gazing = null, homing = false;
+  let gaze = null, gazing = null, homing = false, locked = false;
   // What is on the glass. It follows the sensor's true aim; when the aim leaps (another target, a held clock
   // released at speed, a seek) the picture slews to it over a moment of real time and never cuts.
   let shown = null, last = -Infinity, lastT = null, drawn = null, dirty = true, sharp = false, ui, disposed = false, busy = false, sight = null, frames = 0, thinned = 1;
@@ -59,7 +59,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
   // camera, and its infrared camera in the dark). It is the console's own state, like the steering; what it
   // decides is the mode of the look, and so of any exposure taken, which the exposure records.
   let mode = null;
-  const read = t => sightOf(world, game.sim, source, t, {selected: current, pan, field, size: size(), mode, gaze: gazing, airfield: true});
+  const read = t => sightOf(world, game.sim, source, t, {selected: current, pan, field, size: size(), mode, gaze: locked ? {...gazing, locked} : gazing, airfield: true});
   // What the collector carries, for the control: each sensor usable or not against what the sensor is cued to.
   function sensorsNow(s, t) {
     if (orbital || sensorsOf(source).length < 2) return [];
@@ -74,6 +74,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     const pick = next ? usable[(usable.findIndex(o => o.on) + 1) % (usable.length || 1)] : list.find(o => o.mode === to);
     if (!pick || pick.on) return;
     if (!pick.ok) { onNotice?.(`${MODE_SHORT[pick.mode]} cannot be used here: ${pick.why}.`, true); return; }
+    if (isRadar(pick.mode)) locked = false;
     mode = pick.usual ? null : pick.mode;
     dirty = true; update(performance.now(), true);
   }
@@ -108,7 +109,11 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
   function none(t) {
     if (orbital) { const s = satelliteStatus(world, game.sim, source, t); return s.down ? [reasonText[s.code][0], `${s.why}. Back at ${dtg(s.until)}.`] : null; }
     const probe = aircraftAt(game.sim, source.id, t);
-    if (!probe || probe.lost) return reasonText.lost;
+    if (probe?.lost) {
+      const lostAt = game.sim.aircraft.get(source.id).lostAt;
+      return ['Feed Lost', source.name + ' · ' + dtg(lostAt).split(' ')[0] + ' ' + clockText(lostAt) + ' UTC'];
+    }
+    if (!probe) return reasonText.lost;
     // When radar is off near the field, show only the non-recordable taxi view.
     const dark = noPicture(world, game.sim, source, t);
     if (dark) return null;
@@ -167,10 +172,10 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     if (disposed) return;
     const ready = pace.ready(performance.now());
     if (!force && (!ready || now - last < 30)) return;
-    const t = clock.t, base = {t, playing: clock.playing, rate: clock.rate, shots: shots()};
+    const t = clock.t, base = {t, locked, lost: false, playing: clock.playing, rate: clock.rate, shots: shots()};
     const blank = (title, detail) => { sight = null; shown = null; drawn = null; last = now; lastT = t; dirty = false; sharp = true; ui.update({...base, targets: 0, status: status(t), frame: null, emptyTitle: title, emptyDetail: detail}); };
     const gone = none(t);
-    if (gone) return blank(...gone);
+    if (gone) { base.lost = gone[0] === 'Feed Lost'; return blank(...gone); }
     const swinging = swing(now);
     if (homing && !swinging) { gaze = gazing = null; homing = false; }     // back on the cued ground: the picture of it takes over
     let s = onField(read(t), t);
@@ -185,6 +190,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     sight = s;
     foresee(s, t);
     if (s.free) return around(now, t, base, s, force, swinging);
+    if (locked) base.locked = locked = false;
     if (gazing) { gaze = gazing = null; }                 // (the aircraft has no free look any more: it has landed its turret's profile)
     const on = follow(s, now, t), {pir} = s.chosen || {}, look = on.look, radar = isRadar(look.mode), arrived = on.arrived;
     const picture = {...on.view, ...preview(look), at: on.view.at}, meta = metaOf(picture);
@@ -217,7 +223,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     const across = pixel * meta.crop.width, shape = Math.min(4, 3 * meta.crop.width / meta.crop.height), site = pir ? pir.extent_m * shape / 4 : 0, exposure = pir ? site / across : 0;
     const from = performance.now();
     const pointing = !orbital && !radar && canGaze(source) ? gazeAt(s.aim.from, picture.at, across) : null;
-    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, sensors: sensorsNow(s, t), canAhead: !!pointing,
+    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, sensors: sensorsNow(s, t), canAhead: !!pointing, canLock: !orbital && canGaze(source),
       pitch: pointing?.pitch, pitchTo: null, yaw: pointing?.yaw, yawTo: null, data, notice, warn: !!(pir && (look.dark || look.dazzle || look.jam)),
       target: pir ? `${pir.id} · ${pir.title}` : '', seeking: s.aim.cue ? `${s.aim.phase === 'release' ? 'Leaving' : 'Cueing'} ${s.aim.cue.id}` : orbital ? 'Ground track' : 'Looking ahead',
       frame: (box,destination) => view.frame(picture, t, box, {draft,destination}), canShoot: !!pir && !busy && arrived, why, steered, exposure, collects: pir && exposure > 1.03 ? fieldText(site) : '', off: !!(pan.x || pan.z),
@@ -245,7 +251,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     }
     if (fielded) {
       const was = fielded; fielded = null;
-      if (s.ok && !gaze && canGaze(source)) {
+      if (s.ok && canGaze(source) && (!gaze || (locked && !s.free))) {
         gaze = gazing = {yaw: was.yaw, pitch: was.pitch, fov: was.fov};
         let next = read(t);
         // (a collector that opens on its radar keeps the camera it was looking through; M gives the radar back)
@@ -284,7 +290,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
       Number.isFinite(hz.reach) ? `GROUND <b>${Math.round(hz.reach / 1000)} km</b> off` : `HORIZON <b>${Math.round(Math.sqrt(2 * 6371 * free.alt / 1000))} km</b> · dip ${hz.dip.toFixed(1)}°`,
       look.mode === 'EO' ? `SUN <b>${Math.round(look.sun)}°</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     const from = performance.now();
-    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: s.airfield ? 'FIELD' : look.mode, sensors: sensorsNow(s, t), canAhead: true, pitch: free.pitch, pitchTo: gaze?.pitch, yaw: free.yaw, yawTo: gaze?.yaw, data, notice: '', warn: false, target: '', seeking: s.airfield ? 'Airfield view' : 'Free look',
+    ui.update({...base, targets: s.targets.length, status: status(t, s), mode: s.airfield ? 'FIELD' : look.mode, sensors: sensorsNow(s, t), canAhead: true, canLock: true, pitch: free.pitch, pitchTo: gaze?.pitch, yaw: free.yaw, yawTo: gaze?.yaw, data, notice: '', warn: false, target: '', seeking: s.airfield ? 'Airfield view' : 'Free look',
       frame: (box,destination) => view.frame(s.view, t, box, {draft,destination}), canShoot: false, why: busy ? 'Saving the exposure…' : s.airfield ? 'Airfield view only · radar off' : s.forced ? 'Turret view · nothing to collect at base' : 'Free look · shutter available on a target · R returns', steered: true, exposure: 0, collects: '', off: true,
       level: Math.max(0, Math.min(1, Math.log(s.widest / free.fov) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: (free.fov < 10 ? free.fov.toFixed(1) : Math.round(free.fov)) + '°',
       cue: null, canMark: false, moving: false, north: -free.yaw, metres: null, free: true,
@@ -307,7 +313,20 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     return true;
   }
   // Turn the turret to the way the aircraft is flying, with the horizon in the upper part of the picture.
+  function toggleLock() {
+    if (orbital || !sight) return;
+    if (!locked && !sight.forced && !liftOff({camera:true})) return;
+    const fov = sight.free?.fov ?? FREE.ahead;
+    locked = !locked;
+    // Unlock at the current bearing, even after a long turn.
+    gaze = gazing = {yaw: sight.horizon?.heading ?? sight.aim.heading, pitch: 0, fov};
+    homing = false;
+    dirty = true;
+    update(performance.now(), true);
+  }
+
   function ahead({cut = false, camera = false} = {}) {
+    if (locked) return;
     // (on the field the turret looks ahead of itself when it is let go)
     if (sight?.forced) { gaze = gazing = null; homing = false; dirty = true; update(performance.now(), true); return; }
     if (!liftOff({camera})) return;
@@ -318,6 +337,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
   }
   // Lift or lower the line of sight by a step (+1 up, -1 down), or put it at a pitch ({to: degrees above level}).
   function pitch(dir) {
+    if (locked) return;
     adopt();
     if (!liftOff()) return;
     gaze = {...gaze, pitch: Math.max(LIMITS.down, Math.min(LIMITS.up, typeof dir === 'object' ? dir.to : gaze.pitch + dir * Math.max(.02, gaze.fov * .18)))};
@@ -327,6 +347,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
   // Small turns stay proportional to the field visible through the lens.
   // Larger turns on the bearing scale take the short way across north.
   function swivel(dir) {
+    if (locked) return;
     adopt();
     if (!liftOff()) return;
     const yaw = typeof dir === 'object' ? dir.to : gaze.yaw + dir * Math.max(.02, .24 * gaze.fov);
@@ -371,6 +392,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
 
   // ---- the operator's hands
   function steer({from, to}) {
+    if (locked) return;
     if (!sight) return;
     adopt();
     if (gaze) {
@@ -416,6 +438,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     dirty = true; update(performance.now());
   }
   function reset() {
+    if (locked) return;
     pan = {x: 0, z: 0}; field = null; dirty = true;
     if (sight?.forced) { gaze = gazing = null; homing = false; update(performance.now(), true); return; }
     if (gaze && gazing && !homing) {
@@ -481,16 +504,18 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     onExit, onMenu, onTask: orbital ? undefined : onTask, onSource: () => onSource?.(current),
     onTime: action => { adjustPlayback(clock, action); onPlayback?.(action); update(performance.now(), true); },
     onCycle: dir => {
+      if (locked) return;
       const ids = (sight?.targets || []).map(x => x.pir.id);
       if (ids.length) current = ids[(Math.max(0, ids.indexOf(current)) + ids.length + dir) % ids.length];
       pan = {x: 0, z: 0}; field = null; dirty = true; update(performance.now(), true);
     },
+    onLock: orbital ? null : toggleLock,
     onZoom: zoom, onSteer: steer, onReset: reset, onMark: mark, onAhead: orbital ? undefined : () => ahead(), onPitch: orbital ? undefined : pitch, onYaw: orbital ? undefined : swivel, onResize: () => { dirty = true; if (ui) update(performance.now(), true); },
     onShutter: () => { expose(); },
   });
   update(performance.now(), true);
   if (openAhead && !orbital) ahead({cut: true, camera: true});
-  return {update, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset, mark, expose, ahead, pitch, swivel, gaze: () => gazing && {...gazing}, setMode, sensors: () => sight ? sensorsNow(sight, clock.t) : [], stats: () => ({frames, cost: pace.cost, draft: thinned, ...view.stats()}),
+  return {update, locked: () => locked, target: () => current, sight: () => sight, shown: () => shown, steer, zoom, reset, mark, expose, ahead, pitch, swivel, gaze: () => gazing && {...gazing}, setMode, sensors: () => sight ? sensorsNow(sight, clock.t) : [], stats: () => ({frames, cost: pace.cost, draft: thinned, ...view.stats()}),
     // The weather under the sensor's aim, for the optional ambient mix: an aircraft's turret hears the place it watches.
     ambience: () => !orbital && sight && !isRadar(sight.look.mode) ? conditions(world, sight.at, clock.t, sight.look.cloudField) : null,
     dispose() {

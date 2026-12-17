@@ -279,7 +279,7 @@ def build_world(seed: int = 42, epoch=None, load: str = "standard") -> dict:
                                 "weather": "Seeded synthetic field, not a weather forecast",
                                 "imagery": "Computer-generated from the exercise's hidden ground truth"}})
     meta["assumptions"] = list(meta.get("assumptions", [])) + [
-        "Rewinding replays recorded decisions and never draws a new outcome.",
+        "Loading a watch replays its recorded decisions without drawing new outcomes.",
         "Satellite routes are sampled every 60 seconds from SGP4.",
         "No orbital sample is fabricated when cached elements are missing, stale or invalid.",
     ]

@@ -11,7 +11,7 @@ import {typeOut, TRAFFIC} from './transmission.js';
 import {aircraftIcon} from './tracking-art.js';
 import {createSound} from './sound.js';
 import {createWorld} from './world.js';
-import {makeClock, clockText, countdownText, togglePlayback, isReplaying, playbackStatus, returnToLatest, RATES, DEFAULT_RATE, DURATION, clamp} from './timeline.js';
+import {makeClock, clockText, countdownText, isReplaying, playbackStatus, returnToLatest, RATES, DEFAULT_RATE, DURATION, clamp} from './timeline.js';
 import {drawnRoute, flightAt} from './blue-flight.js';
 import {positioned} from './red-patrols.js';
 import {openGame, aircraftAt, pirAt, pirsAt, targetsAt, satelliteStatus, targetsFor, channelsAt, requirementState, shotsAt, delivered, reportsAt, effectsAt, span, taskingOptions, fuelLimit, siteState, fixesOn, crewAt, searchAt, holdAt, lookAt} from './game.js';
@@ -27,6 +27,7 @@ import {collectorTask, taskingHtml, passRows} from './tasking-ui.js';
 import {loadImage, thumbFor} from './library.js';
 import {createStore, snapshot, fits, safeStorage, PREVIOUS} from './saves.js';
 import {openPauseMenu} from './pause-menu.js';
+import {lines as radioLines} from './radio-lines.js';
 import {createRadio} from './airfield-radio.js';
 import radioBank from './radio-bank.mp3';
 import {createPictures} from './pictures.js';
@@ -98,7 +99,7 @@ function render(root, payload, api) {
     };
     window.addEventListener('pointerdown', S.unlockAudio, true);
     window.addEventListener('keydown', S.unlockAudio, true);
-    S.clock.seek(payload.meta?.playback_time || 0);
+    S.clock.seek(Math.max(S.highWater, payload.meta?.playback_time || 0));
     // A new session never inherits fast-forward or rewind from the previous one.
     S.clock.setRate(DEFAULT_RATE);
     root.replaceChildren();
@@ -108,12 +109,11 @@ function render(root, payload, api) {
       onStatus: text => { if (S) S.status.textContent = text; }});
     if (S.briefing) showBriefing(true);
     window.addEventListener('keydown', menuKey, true);
-    window.addEventListener('keydown', keyboard);
     S.saveOnExit = () => { if (S && !S.firstBriefing) checkpoint(); };
     window.addEventListener('pagehide', S.saveOnExit);
     S.visibilityHandler = () => { if (document.hidden) { S?.radio.reset(); S?.saveOnExit(); } };
     document.addEventListener('visibilitychange', S.visibilityHandler);
-    if (!S.briefing) S.raf = requestAnimationFrame(frame);
+    if (!S.briefing) { S.clock.play(); S.raf = requestAnimationFrame(frame); }
     watchOpened();
   } else {
     S.payload = payload; S.api = api; S.game.world = payload;
@@ -193,7 +193,7 @@ function build() {
     button('Blue hangar', aircraftIcon({}, 22) + '<span>HANGAR</span>', showHangar, 'wf-tool'),
     button('OPFOR sites', icon('target') + '<span>OPFOR SITES</span>', () => showSites(), 'wf-tool'));
   const tour = button('Director camera', icon('eye') + '<span>DIRECTOR</span>', () => setView('director'), 'wf-tool'); tools.append(tour); S.viewButtons.director = tour;
-  tools.append(button('Map layers and holds', `${icon('layers')}<span>LAYERS</span>`, showLayers, 'wf-tool'));
+  tools.append(button('Map layers and alerts', `${icon('layers')}<span>LAYERS</span>`, showLayers, 'wf-tool'));
   mountStillButton(tools, async () => {
     const run = S;
     try { run.world.update(run.clock.t, mapOptions()); const {width, height} = await run.world.saveStill(); if (S === run) toast(`PNG download started · ${width} × ${height}`); }
@@ -216,28 +216,23 @@ function build() {
 
   const timeline = el('section', 'wf-timeline'); shell.append(timeline);
   const top = el('div', 'wf-timeline-top', `<div class="wf-clock-block"><span>EXERCISE TIME · UTC</span><strong data-clock>00:00:00</strong><small data-date></small></div><div class="wf-transport"></div>
-    <div class="wf-time-mode"><b data-mode>PAUSED</b><span></span></div>`);
+    <div class="wf-time-mode"><b data-mode>LIVE PLAYBACK</b><span></span></div>`);
   timeline.append(top); S.clockEl = top.querySelector('[data-clock]'); S.dateEl = top.querySelector('[data-date]'); S.modeEl = top.querySelector('[data-mode]');
-  S.latestButton = button('Go to latest time', 'REPLAY · GO TO LATEST', () => { returnToLatest(S.clock, S.highWater); updateUI(true); checkpoint(); S.playButton.focus({preventScroll: true}); }, 'wf-latest');
+  S.latestButton = button('Go to latest time', 'REPLAY · GO TO LATEST', () => { returnToLatest(S.clock, S.highWater); updateUI(true); checkpoint(); S.clock.play(); S.rateButtons[0][1].focus({preventScroll: true}); }, 'wf-latest');
   S.clockEl.before(S.latestButton);
   const transport = top.querySelector('.wf-transport');
-  transport.append(button('Rewind', icon('back'), () => { S.clock.setRate(-Math.abs(S.clock.rate)); S.clock.play(); updateUI(true); checkpoint(); }, 'wf-rewind'));
-  S.playButton = button('Play', icon('play', 23), toggleWatch, 'wf-play'); transport.append(S.playButton);
-  transport.append(button('Play forward', icon('forward'), () => { S.clock.setRate(Math.abs(S.clock.rate)); S.clock.play(); updateUI(true); checkpoint(); }));
   transport.append(button('Run the clock to the next event that needs you', '<span>NEXT EVENT</span>' + icon('arrow', 15), nextHold, 'wf-next-hold'));
   const rates = el('div', 'wf-rates'); transport.append(rates); S.rateButtons = [];
-  for (const rate of RATES) { const b = button(`${rate} times speed`, `${rate}×`, () => { S.clock.setRate(rate * (S.clock.rate < 0 ? -1 : 1)); updateUI(true); checkpoint(); }); rates.append(b); S.rateButtons.push([rate, b]); }
+  for (const rate of RATES) { const b = button(`${rate} times speed`, `${rate}×`, () => { S.clock.setRate(rate); updateUI(true); checkpoint(); }); rates.append(b); S.rateButtons.push([rate, b]); }
   const wrap = el('div', 'wf-scrub-wrap'); timeline.append(wrap);
   S.dueMarks = el('div', 'wf-due-marks'); wrap.append(S.dueMarks);
   S.eventTicks = el('div', 'wf-event-ticks'); wrap.append(S.eventTicks);
-  S.scrub = el('input', 'wf-scrub'); Object.assign(S.scrub, {type: 'range', min: 0, max: world().duration || DURATION, step: 1, value: 0}); S.scrub.setAttribute('aria-label', 'Scrub exercise time'); wrap.append(S.scrub);
-  S.scrub.addEventListener('change', checkpoint);
-  // the scrubber reviews what has happened; only the clock itself moves the watch forward
-  S.scrub.addEventListener('input', () => { S.clock.seek(Math.min(+S.scrub.value, S.highWater)); updateUI(true); });
+  S.scrub = el('input', 'wf-scrub'); Object.assign(S.scrub, {type: 'range', min: 0, max: world().duration || DURATION, step: 1, value: 0}); S.scrub.setAttribute('aria-label', 'Exercise progress'); wrap.append(S.scrub);
+  S.scrub.disabled = true;
   const ruler = el('div', 'wf-ruler');
-  for (let h = 0; h <= 24; h += 3) ruler.append(button(`Review ${h}:00`, `${String(h).padStart(2, '0')}:00`, () => { S.clock.seek(Math.min(h * 3600, S.highWater)); updateUI(true); checkpoint(); }));
+  for (let h = 0; h <= 24; h += 3) ruler.append(el('span', '', String(h).padStart(2, '0') + ':00'));
   timeline.append(ruler);
-  shell.append(el('footer', 'wf-footer', '<span>SELECT A TARGET OR COLLECTOR <i>·</i> SPACE TO PAUSE <i>·</i> SCROLL TO ZOOM</span>'));
+  shell.append(el('footer', 'wf-footer', '<span>SELECT A TARGET OR COLLECTOR <i>·</i> ESC FOR MENU <i>·</i> SCROLL TO ZOOM</span>'));
   S.toast = el('div', 'wf-toast hidden'); S.toast.setAttribute('role', 'status'); shell.append(S.toast);
   updateUI(true);
 }
@@ -321,9 +316,9 @@ function collectorsOn(pir, t) {
   return out;
 }
 
-// ---------------------------------------------------------------- holds: the moments that stop the clock
+// ---------------------------------------------------------------- notifications during the watch
 function cueList() {
-  if (S.cues && S.cuesShots === S.game.log.shots.length) return S.cues;
+  if (S.cues && S.cuesRevision === S.game.revision && S.cuesShots === S.game.log.shots.length) return S.cues;
   const w = world(), list = [];
   for (const e of sim().events) {
     if (['on_station', 'aircraft_lost', 'aircraft_damaged', 'turned_away', 'fuel', 'sat_interrupted', 'comms_down', 'airspace_closed', 'threat', 'counter_recon', 'air_contact', 'white_event', 'tip', 'locating', 'metoc', 'inject',
@@ -338,10 +333,11 @@ function cueList() {
   for (const s of S.game.log.shots) if (!s.bumped && s.availableAt > s.t) list.push({t: s.availableAt, kind: 'delivery', shot: s.id, pir: s.pir});
   const rank = {pir: 0, event: 1, ltiov: 2, pass: 3, delivery: 4};
   for (const c of list) c.key = [c.kind, c.t, c.pir || '', c.pass?.sat || '', c.event ? c.event.kind + (c.event.asset || '') + c.event.title : '', c.shot || ''].join(':');
+  S.cuesRevision = S.game.revision;
   S.cues = list.sort((a, b) => a.t - b.t || rank[a.kind] - rank[b.kind]); S.cuesShots = S.game.log.shots.length;
   return S.cues;
 }
-// Whether a cue should stop the clock, given what the analyst has already done.
+// Whether a cue should raise an alert, given what the analyst has already done.
 function holds(cue) {
   const w = world(), t = cue.t;
   if (cue.kind === 'pass') {
@@ -379,7 +375,7 @@ function raise(cue) {
   S.raised.add(cue.key);
   S.alert = {...d, t: cue.t, key: cue.key, from: senderOf(cue)};
   S.sound.airCue?.(d.tone === 'red' ? 'cut' : 'pass');
-  if (S.camera || S.exploit) toast(`${d.title} · clock held`);
+  if (S.camera || S.exploit) toast(d.title);
   paintAlert();
 }
 function paintAlert() {
@@ -388,17 +384,17 @@ function paintAlert() {
   box.hidden = false;
   if (box.dataset.key !== a.key) {
     box.dataset.key = a.key; box.dataset.tone = a.tone;
-    box.innerHTML = `<div><small>${dtg(a.t)} · CLOCK HELD</small>${a.from ? `<span class="wf-alert-from">${esc(a.from)}</span>` : ''}<strong>${esc(a.title)}</strong><p>${esc(a.detail.split('\n')[0])}</p>${a.detail.includes('\n') ? `<details class="wf-alert-more"><summary>Details</summary><p>${esc(a.detail.split('\n').slice(1).join(' '))}</p></details>` : ''}<em></em></div><div class="wf-alert-actions"></div>`;
+    box.innerHTML = `<div><small>${dtg(a.t)} · LIVE WATCH</small>${a.from ? `<span class="wf-alert-from">${esc(a.from)}</span>` : ''}<strong>${esc(a.title)}</strong><p>${esc(a.detail.split('\n')[0])}</p>${a.detail.includes('\n') ? `<details class="wf-alert-more"><summary>Details</summary><p>${esc(a.detail.split('\n').slice(1).join(' '))}</p></details>` : ''}<em></em></div><div class="wf-alert-actions"></div>`;
     transmitAlert(box, a);
     const row = box.lastChild;
     for (const [label, run] of a.actions) row.append(button(label, esc(label) + icon('arrow', 14), () => { dismissAlert(); run(); }, 'wf-primary'));
-    row.append(button('Continue the watch', 'Continue', () => { dismissAlert(); S.clock.play(); updateUI(true); }), button('Dismiss', icon('close', 14), dismissAlert));
+    row.append(button('Dismiss', icon('close', 14), dismissAlert));
   }
-  box.querySelector('small').textContent = `${dtg(a.t)} · ${S.clock.playing ? 'CLOCK RUNNING' : 'CLOCK HELD'}`;
+  box.querySelector('small').textContent = `${dtg(a.t)} · ${S.clock.playing ? 'CLOCK RUNNING' : 'LIVE WATCH'}`;
   box.querySelector('em').textContent = a.until ? `Access closes in ${countdownText(Math.max(0, a.until - S.clock.t))}` : '';
 }
 function dismissAlert() { S.alert = null; paintAlert(); }
-// Who is on the net when the clock is held. The three briefers each own a kind of traffic for the whole watch:
+// Who is on the net for each alert. The three briefers each own a kind of traffic for the whole watch:
 // the J2 the requirements and what is known of OPFOR, the collection manager the cell's own collectors, and the
 // METOC and White Cell officer the scheduled forecasts and the White Cell's events. The exercise names them; a briefing
 // without one of them leaves that traffic unsigned.
@@ -423,6 +419,7 @@ function hidePanel() { S.space.classList.remove('board-open'); S.panel.inert = t
 function togglePanel(name) { if (S.tab === name && S.space.classList.contains('board-open')) hidePanel(); else setTab(name); }
 function setTab(name) {
   if (!S.tabButtons[name]) return;
+  if (name !== S.tab) S.panelBody.scrollTop = 0;
   S.panel.inert = false; S.space.classList.add('board-open'); S.tab = name;
   for (const [n, b] of Object.entries(S.tabButtons)) b.classList.toggle('active', n === name);
   updatePanel(true);
@@ -440,14 +437,14 @@ function lookAheadFrom(id) {
   const asset = findAsset(id);
   if (!asset || !isAircraft(asset) || S.camera || S.exploit || S.briefing || replaying()) return false;
   const at = aircraftAt(sim(), id, S.clock.t);
-  if (at.lost || (!canGaze(asset) && at.airborne)) return false;
+  if (!canGaze(asset) && at.airborne) return false;
   openCamera(id, undefined, {ahead: true});
   return !!S.camera;
 }
 function selectAsset(id) {
   const asset = findAsset(id);
   if (!asset || S.camera || S.exploit || S.briefing) return;
-  if (isAircraft(asset) && aircraftAt(sim(), id, S.clock.t).lost) return;
+  if (isAircraft(asset) && aircraftAt(sim(), id, S.clock.t).lost) return openCamera(id);
   S.selected = id; S.world?.focus(id, false); S.cardId = null;
   showSelected();
 }
@@ -536,7 +533,7 @@ function pirCard(st, t) {
   return `<article class="wf-case ${closed ? 'closed' : ''}" data-status="${esc(st.status)}"><button class="wf-pir-card ${closed ? 'expired' : ''}" data-pir="${esc(p.id)}"><div><span class="wf-priority p${p.priority}">P${p.priority}</span><small>${esc(p.id)} · ${esc(p.sector_name)}</small>
     <time>${left(p.deadline - t)}</time></div><h3>${esc(p.title)}</h3><p>${esc(p.question)}</p><span class="wf-pir-flights">${lines.join('<br>')}</span>
     <footer><span class="wf-status ${esc(st.status.replace(' ', '-'))}">${esc(st.status.toUpperCase())}${st.latest ? ' · ' + esc(st.latest.id) : ''}</span><span>LTIOV ${dtg(p.deadline)} ${icon('arrow', 13)}</span></footer></button>
-    <div class="wf-case-actions"><button data-pir="${esc(p.id)}">Collect</button><button data-report="${esc(p.id)}">${st.latest ? 'Supplement' : 'Report'}</button></div></article>`;
+    <div class="wf-case-actions">${closed ? '' : `<button data-plan-pir="${esc(p.id)}">Collect</button>`}<button data-report="${esc(p.id)}">${st.latest ? 'Supplement' : 'Report'}</button></div></article>`;
 }
 function shotRow(s, t) {
   const a = findAsset(s.asset), state = s.bumped ? ['bumped', 'Not collected: vendor pre-empted'] : !delivered(s, t) ? ['pending', `On order · delivered ${dtg(s.availableAt)}`]
@@ -553,7 +550,8 @@ function updatePanel(force = false) {
     return {a, at, task: collectorTask(w, S.game, a, t, at)};
   }) : [];
   const assignments = aircraft.map(({task}) => task ? task.stage + (task.pir || '') : '').join('/');
-  const signature = [S.tab, assignments, Math.floor(t / 60), S.game.revision, S.game.log.shots.length, S.game.log.shots.filter(s => s.finding).length, S.selected].join();
+  const ready = S.tab === 'collection' ? S.stepsNow?.find(step => step.id === 'tasking')?.inReach || [] : [];
+  const signature = [S.tab, assignments, ready.map(r => r.asset + '/' + r.pir).join(), Math.floor(t / 60), S.game.revision, S.game.log.shots.length, S.game.log.shots.filter(s => s.finding).length, S.selected].join();
   if (!force && (signature === S.panelSignature || now - S.lastPanel < 700)) return;
   if (!force && S.panelBody.contains(document.activeElement) && document.activeElement.tagName !== 'BUTTON') return;
   S.panelSignature = signature; S.lastPanel = now;
@@ -569,20 +567,26 @@ function updatePanel(force = false) {
       ${done.length ? `<details class="wf-expired" data-key="done"><summary>${done.length} past the LTIOV</summary>${done.map(s => pirCard(s, t)).join('')}</details>` : ''}`;
   } else if (S.tab === 'collection') {
     const tasked = aircraft.filter(({task}) => task?.pir).length, sats = w.satellites.filter(isSatellite);
-    const schedule = openTargets(t).flatMap(p => passRows(w, S.game, p, t, 4).filter(r => !r.late).map(r => ({...r, pir: p}))).sort((a, b) => a.pass.start - b.pass.start).slice(0, 10);
+    const targets = openTargets(t).sort((a,b) => a.deadline-b.deadline || a.priority-b.priority);
+    const schedule = targets.flatMap(p => passRows(w, S.game, p, t, 4).filter(r => !r.late).map(r => ({...r, pir: p}))).sort((a, b) => a.pass.start - b.pass.start).slice(0, 10);
     html = `<div class="wf-section-head"><div><small>COLLECTION MANAGEMENT</small><h2>Your collectors</h2></div><span class="wf-count">${aircraft.length + sats.length}</span></div>
-      <p class="wf-panel-intro">Aircraft are tasked; satellites fly automatic orbits. Be on the sensor during each access.</p>
+      <div class="wf-planning">
+        <div class="wf-plan-header"><h3 class="wf-group-label">Plan by PIR</h3>
+          <button data-overview>${icon('eye',15)} Sensor overview</button></div>
+        <div class="wf-plan-targets">${targets.map(p => `<button data-plan-pir="${esc(p.id)}" title="${esc(p.title)} · LTIOV ${dtg(p.deadline)}">${esc(p.id)}</button>`).join('') || 'No open requirements'}</div>
+        ${ready.map(({asset,pir}) => `<button class="wf-plan-live" data-sensor="${esc(asset)}" data-for="${esc(pir)}">${icon('eye',15)} ${esc(findAsset(asset).name)} · ${esc(pir)} in reach</button>`).join('')}
+      </div>
       <h3 class="wf-group-label">Aircraft · ${tasked} of ${aircraft.length} tasked</h3>${aircraft.map(({a, at, task}) => {
         const badge = task?.pir ? `<span class="wf-task-badge">Tasked · ${esc(task.pir)}</span>` : '';
         return `<div class="wf-collector ${at.lost ? 'lost' : badge ? 'assigned' : ''}" data-stage="${esc(task?.stage || '')}">
           <button class="wf-asset-row" data-asset="${esc(a.id)}"><span class="wf-asset-glyph blue">${assetIcon(a, 28)}</span>
             <span><b>${esc(a.name)} · ${esc(shortType(a))}</b>${badge}<small>${esc(task?.detail ?? assetStatus(a, t))}</small></span>
           </button>
-          <span class="wf-collector-actions"><button data-sensor="${esc(a.id)}" ${!at.lost && (!at.airborne || !at.damaged) ? '' : 'disabled'}>Sensor</button><button data-task="${esc(a.id)}" ${at.lost ? 'disabled' : ''}>${badge ? 'Retask' : 'Task'}</button></span></div>`; }).join('')}
+          <span class="wf-collector-actions"><button data-sensor="${esc(a.id)}" ${at.airborne && at.damaged ? 'disabled' : ''}>Sensor</button><button data-task="${esc(a.id)}" ${at.lost ? 'disabled' : ''}>${badge ? 'Retask' : 'Task'}</button></span></div>`; }).join('')}
       <h3 class="wf-group-label">Satellites · automatic orbits</h3>${sats.map(a => `<div class="wf-collector"><button class="wf-asset-row" data-asset="${esc(a.id)}"><span class="wf-asset-glyph blue">${icon('satellite', 20)}</span>
         <span><b>${esc(a.name)} · ${esc(a.sensor)}${a.national ? '' : ' · commercial'}</b><small>${esc(assetStatus(a, t))}</small></span></button><span class="wf-collector-actions"><button data-sensor="${esc(a.id)}">Sensor</button></span></div>`).join('')}
       <h3 class="wf-group-label">Next satellite access to open requirements</h3><table class="wf-schedule"><tbody>${schedule.map(r => `<tr class="${r.fit.tone}"><td>${dtg(r.pass.start).slice(3)}</td><td><b>${esc(r.sat.name)}</b><small>${r.pass.mode} · ${Math.round(r.pass.maxElevation)}°${r.pass.dark ? ' · night' : ''}${r.status.down ? ' · ' + esc(r.status.why) : ''}</small></td>
-        <td><button data-pir="${esc(r.pir.id)}">${esc(r.pir.id)}</button><small>${esc(r.fit.text)}</small></td></tr>`).join('') || '<tr><td>No access to an open requirement remains.</td></tr>'}</tbody></table>`;
+        <td><button data-plan-pir="${esc(r.pir.id)}">${esc(r.pir.id)}</button><small>${esc(r.fit.text)}</small></td></tr>`).join('') || '<tr><td>No access to an open requirement remains.</td></tr>'}</tbody></table>`;
   } else if (S.tab === 'imagery') {
     const shots = shotsAt(S.game, t).slice().reverse();
     html = `<div class="wf-section-head"><div><small>IMAGERY LIBRARY</small><h2>Your exposures</h2></div><span class="wf-count">${shots.filter(s => delivered(s, t)).length}</span></div>
@@ -623,7 +627,9 @@ function panelClick(e) {
   const d = b.dataset;
   if (d.report) openReport(d.report);
   else if (d.pir) openRequirement(d.pir);
-  else if (d.sensor) openCamera(d.sensor);
+  else if (d.planPir) openCollectionFor(d.planPir);
+  else if (b.hasAttribute('data-overview')) sensorMenu();
+  else if (d.sensor) openCamera(d.sensor, d.for);
   else if (d.task) openTasking(d.task);
   else if (d.asset) selectAsset(d.asset);
   else if (d.shot) openExploit(d.shot);
@@ -661,7 +667,7 @@ function closeModal() {
 }
 function replayNotice(dialog, again) {
   dialog.append(el('p', 'wf-notice', 'Reviewing the past. Return to the latest time to task, collect or report.'));
-  dialog.append(button('Return to the present', 'Return to ' + dtg(S.highWater), () => { returnToLatest(S.clock, S.highWater); updateUI(true); again(); }, 'wf-primary'));
+  dialog.append(button('Return to the present', 'Return to ' + dtg(S.highWater), () => { returnToLatest(S.clock, S.highWater); S.clock.play(); updateUI(true); again(); }, 'wf-primary'));
 }
 function order(assetId, pirId, profile, more = {}) {
   if (replaying()) { toast('Return to the latest time to task an aircraft.', true); return; }
@@ -692,17 +698,16 @@ function wireTasking(host, again) {
     else if (b.dataset.shot) openExploit(b.dataset.shot, {back: again});
   });
 }
-// One requirement: the question, what is held on it, and every way to collect against it.
+// Show the issued question and the analyst's evidence, including only known positions.
 function openRequirement(pirId) {
   const t = S.clock.t, w = world(), pir = pirAt(sim(), pirId, t);
   if (!pir || pir.issued > t || S.camera || S.exploit || S.briefing) return;
-  hidePanel(); S.readPirs?.add(asked(pirId));
-  const dialog = openModal(`${pir.id} · ${pir.title}`, `PRIORITY ${pir.priority} · ${pir.sector_name.toUpperCase()} · LTIOV ${dtg(pir.deadline)}`, 'wf-requirement');
+  S.readPirs?.add(asked(pirId));
+  const dialog = openModal(`${pir.id} · ${pir.title}`, `PRIORITY ${pir.priority} · ${pir.sector_name.toUpperCase()} · LTIOV ${dtg(pir.deadline)}`, 'wf-requirement wf-pir-brief');
   const body = el('div', 'wf-req-body'); dialog.append(body);
   const paint = () => {
     // (the card is of one target; what is held and reported is the requirement's, whichever target the card is of)
-    const now = S.clock.t, st = requirementState(w, S.game, asked(pirId), now), p = pirAt(sim(), pirId, now), live = collectorsOn(p, now), options = taskingHtml(w, S.game, p, now);
-    body.dataset.pir = pirId;
+    const now = S.clock.t, st = requirementState(w, S.game, asked(pirId), now), p = pirAt(sim(), pirId, now);
     const est = p.aim ? p.aim(now) : null, standing = est ? fixesOn(S.game, p.id, now) : [];
     // a requirement in two parts: which part this card is of, and the way to the other
     const mate = p.parts ? sim().pirs.find(q => p.of ? q.id === p.of : q.of === p.id) : null;
@@ -713,22 +718,71 @@ function openRequirement(pirId) {
       <p class="wf-explainer" title="Aircraft are sent to the estimate and follow it; satellite accesses are those over it.">Your estimate at ${dtg(now)}: ${Math.abs(est.lat).toFixed(2)}°${est.lat >= 0 ? 'N' : 'S'} ${Math.abs(est.lon).toFixed(2)}°${est.lon >= 0 ? 'E' : 'W'}, ${est.kn < STOPPED_KN ? 'no way on' : `${String(Math.round(est.course)).padStart(3, '0')}° at ${Math.round(est.kn)} kt`},
         DR ${est.age < 3600 ? Math.round(est.age / 60) + ' min' : (est.age / 3600).toFixed(1) + ' h'} from ${est.datum.kind === 'fix' ? 'fix ' + dtg(est.datum.at) : est.datum.kind === 'contact' ? `${esc(findAsset(est.datum.asset)?.name || 'aircraft')} contact report ${dtg(est.datum.at)} (unidentified)` : datumWord}${est.by === 'fixes' ? ', course and speed made good between the last two positions' : est.by === 'contacts' ? ', course and speed made good between contact reports' : ''}.
         Within <b>${Math.round(est.radiusKm)} km</b> · ${standing.length} fix${standing.length === 1 ? '' : 'es'} held.</p></div>` : '';
-    body.innerHTML = `<p class="wf-req-question">${esc(p.question)}</p>${twoParts}${locating}
-      <div class="wf-req-facts"><span>Asks you to <b>${esc(p.level)}</b></span><span>Needs <b>${esc(w.meta.res_tiers[p.min_res] || TIER_TEXT[p.min_res])}</b></span><span class="${now >= p.deadline ? 'late' : ''}"><b>${left(p.deadline - now)}</b></span>
-        <span>Status <b>${esc(st.status)}</b></span></div>
-      ${live.length ? `<div class="wf-req-live">${live.map(a => `<button class="wf-primary" data-sensor="${esc(a.id)}" data-for="${esc(p.id)}">${icon('eye', 16)} ${esc(a.name)} · target in reach · operate the sensor</button>`).join('')}</div>` : ''}
-      <h3 class="wf-group-label">Imagery held</h3><div class="wf-shots row">${st.shots.slice().reverse().map(s => shotRow(s, now)).join('') || '<p class="wf-empty">None yet.</p>'}</div>
-      <h3 class="wf-group-label">Aircraft · you task these</h3>${replaying() ? '<p class="wf-notice">Reviewing the past. Return to the latest time to task an aircraft.</p>' : ''}<div class="tk-aircraft">${options.aircraft}</div>
-      <h3 class="wf-group-label">Satellites · automatic orbits</h3>${options.sats}
-      <div class="wf-req-actions"><button class="wf-primary" data-open-report>${icon('report', 16)} ${st.latest ? 'Supplement the report' : 'Report on this requirement'}</button></div>`;
-    body.querySelector('[data-open-report]').onclick = () => openReport(pirId);
-    const other = body.querySelector('[data-other-part]'); if (other) other.onclick = () => { closeModal(); openRequirement(other.dataset.otherPart); };
-    for (const img of body.querySelectorAll('[data-thumb]')) thumbFor(w, img.dataset.thumb).then(src => { if (src && img.isConnected) img.src = src; });
-    S.reqKey = [Math.floor(now / 60), S.game.revision, S.game.log.shots.length].join();
+    const location = est ? locating : `<p class="wf-brief-location"><b>Fixed site</b> ${Math.abs(p.lat).toFixed(3)}°${p.lat >= 0 ? 'N' : 'S'} &nbsp;${Math.abs(p.lon).toFixed(3)}°${p.lon >= 0 ? 'E' : 'W'}</p>`;
+    const exploited = st.held.filter(shot => shot.finding).length;
+    const guidance = {
+      identify: 'Look for a clear outline and enough detail to identify the subject or activity.',
+      classify: 'Look for distinguishing features that separate the subject from similar types.',
+      target: 'Look for fine details that establish the exact position and layout of the activity.',
+    };
+    const issue = st.pir.inject_text;
+    body.innerHTML = `<p class="wf-req-question">${esc(p.question)}</p>
+      ${issue ? `<p class="wf-issue"><b>Original J2 message</b> ${esc(issue)}</p>` : ''}
+      ${twoParts}
+      <section class="wf-brief-area"><h3 class="wf-group-label">Area of interest · ${esc(p.sector_name)}</h3>
+        ${location}</section>
+      <dl class="wf-pir-details">
+        <div><dt>Reporting window</dt><dd>${dtg(p.issued)} – ${dtg(p.deadline)}</dd>
+          <dd class="${now >= p.deadline ? 'late' : ''}">${left(p.deadline - now)}${p.escalated ? ' · LTIOV extended' : ''}</dd></div>
+        <div><dt>Information needed · ${esc(p.asks === 'works' ? 'Site activity' : p.asks)}</dt><dd>${esc(p.level.toUpperCase())} · ${esc(TIER_TEXT[p.min_res])} resolution</dd>
+          <dd>${esc(w.meta.res_tiers[p.min_res]?.replace(/^[^,]+, /, '') || TIER_TEXT[p.min_res])}</dd></div>
+        <div><dt>Imagery</dt><dd>${st.held.length} held · ${exploited} exploited · ${st.pending.length} on order</dd>
+          <dd>${st.held.length ? 'Latest exposure ' + dtg(Math.max(...st.held.map(shot => shot.t))) : 'No imagery delivered yet'}</dd></div>
+        <div><dt>Report status</dt><dd>${esc(st.status.toUpperCase())}</dd>
+          <dd>${st.latest ? esc(st.latest.id) + ' · ' + dtg(st.latest.t) : 'No report filed'}</dd></div>
+      </dl>
+      <p class="wf-explainer">${esc(guidance[p.level] || '')} Keep at least 60% of the subject visible. A partially obscured image may only establish presence.</p>
+      ${now < p.deadline ? `<div class="wf-req-actions"><button class="wf-primary" data-plan-pir="${esc(p.id)}">Tasking &amp; Sensors · ${esc(p.id)} ${icon('arrow',16)}</button></div>` : ''}`;
+    const plan = body.querySelector('[data-plan-pir]');
+    if (plan) plan.onclick = () => openCollectionFor(pirId);
+    const other = body.querySelector('[data-other-part]');
+    if (other) other.onclick = () => openRequirement(other.dataset.otherPart);
   };
-  wireTasking(body, () => { if (S.modal?.contains(body)) paint(); else openRequirement(pirId); });
-  let painted = performance.now();
-  S.refreshModal = () => { const now = performance.now(); if (S.clock.playing && now - painted > 1500 && [Math.floor(S.clock.t / 60), S.game.revision, S.game.log.shots.length].join() !== S.reqKey) { painted = now; paint(); } };
+  refreshPir(paint);
+}
+
+// Compare all collectors for one target from the same board as the per-aircraft plans.
+function openCollectionFor(pirId) {
+  const w = world(), pir = pirAt(sim(), pirId, S.clock.t);
+  if (!pir || pir.issued > S.clock.t || S.camera || S.exploit || S.briefing) return;
+  closeModal();
+  if (S.tab !== 'collection' || !S.space.classList.contains('board-open')) setTab('collection');
+  const dialog = openModal(`${pir.id} · ${pir.title}`, 'TASKING & SENSORS · LTIOV ' + dtg(pir.deadline), 'wf-requirement wf-plan');
+  const body = el('div', 'wf-req-body'); body.dataset.pir = pirId; dialog.append(body);
+  if (replaying()) { replayNotice(dialog, () => openCollectionFor(pirId)); return; }
+  const paint = () => {
+    const now = S.clock.t, p = pirAt(sim(), pirId, now);
+    if (now >= p.deadline) { body.innerHTML = '<p class="wf-notice">The LTIOV has passed.</p>'; return; }
+    const live = collectorsOn(p, now), options = taskingHtml(w, S.game, p, now);
+    body.innerHTML = `<p class="wf-req-question small">${esc(p.question)}</p>
+      <div class="wf-req-facts"><span>Priority <b>${p.priority}</b></span><span>${esc(p.level)} · <b>${esc(TIER_TEXT[p.min_res])} resolution</b></span><span>${left(p.deadline - now)}</span></div>
+      ${live.length ? `<div class="wf-req-live">${live.map(a => `<button class="wf-primary" data-sensor="${esc(a.id)}" data-for="${esc(p.id)}">${icon('eye', 16)} ${esc(a.name)} · target in reach · operate the sensor</button>`).join('')}</div>` : ''}
+      <h3 class="wf-group-label">Aircraft · you task these</h3><div class="tk-aircraft">${options.aircraft}</div>
+      <h3 class="wf-group-label">Satellites · automatic orbits</h3>${options.sats}`;
+  };
+  wireTasking(body, paint);
+  refreshPir(paint);
+}
+
+function refreshPir(paint) {
+  const key = () => [Math.floor(S.clock.t / 60), S.game.revision, S.game.log.shots.length].join();
+  let painted = performance.now(), last = key();
+  S.refreshModal = () => {
+    const now = performance.now();
+    if ((!S.clock.playing || now - painted > 1500) && key() !== last) {
+      painted = now; last = key(); paint();
+    }
+  };
   paint();
 }
 // One aircraft: every open requirement it could fly against.
@@ -761,7 +815,7 @@ function openTasking(assetId) {
   paint();
 }
 function sensorMenu(pirId) {
-  hidePanel();
+  if (S.tab !== 'collection') hidePanel();
   const w = world(), t = S.clock.t, dialog = openModal('Operate a sensor', dtg(t) + ' · COLLECTORS', 'wf-camera-menu');
   dialog.append(el('p', 'wf-explainer', 'A target is in reach while a satellite is in access or an aircraft is on station.'));
   for (const [label, group] of [['Aircraft', w.assets.filter(isAircraft)], ['Satellites · automatic orbits', w.satellites.filter(isSatellite)]]) {
@@ -773,25 +827,61 @@ function sensorMenu(pirId) {
       const open = button('Open ' + a.name, `<div class="wf-cam-id">${assetIcon(a, isAircraft(a) ? 34 : 20)}<div><b>${esc(a.name)}</b><small>${esc(assetStatus(a, t))}</small></div></div>
         <div class="wf-cam-meta"><span>${esc(shortType(a))} · ${isAircraft(a) ? modesOf(a).join(' + ') : a.sensor}</span><span class="${reach.length ? 'in-range' : ''}">${reach.length ? reach.map(x => x.pir.id).join(', ') + ' in reach' : 'Nothing in reach'}</span></div>`,
         () => openCamera(a.id, pirId));
-      open.disabled = lost; card.append(open); grid.append(card);
+      if (lost) open.title = 'Feed Lost';
+      card.append(open); grid.append(card);
     }
   }
 }
 function setBusy(active) { for (const node of S.shell.querySelectorAll('.wf-header,.wf-space,.wf-timeline')) node.inert = active; }
 function endCamera() {
+  S.interceptPanel = null;
   S.radio.attach(null); setBusy(false); S.camera?.dispose(); S.camera = null; S.cameraId = null;
   if (S.mapRate && S.clock.rate === 1) S.clock.setRate(S.mapRate);
   S.mapRate = null;
   updateUI(true);
 }
+// Follow a challenge on the shared clock, including when the player leaves
+// this feed. The simulation handles the outcome and records the time of loss.
+function checkIntercept(t) {
+  if (!S.camera || replaying() || !isAircraft(findAsset(S.cameraId))) return;
+  const call = S.game.intercept(S.cameraId,t);
+  if (!call) { S.interceptPanel?.remove(); S.interceptPanel = null; return; }
+  if (!S.interceptPanel) {
+    syncDisplay();
+    const panel = S.interceptPanel = el('section','cam-intercept');
+    const feed = S.shell.querySelector('.wf-camera');
+    panel.setAttribute('aria-label','J-20 airspace warning');
+    panel.innerHTML = '<strong>OPFOR / J-20</strong><p role="alert" lang="zh-CN"></p><small></small><div></div>';
+    panel.querySelector('p').textContent = radioLines['J20.warning'][2];
+    feed.append(panel);
+    if (!call.choice) {
+      // Give the player real seconds to act even during fast-forward.
+      S.mapRate = null; S.clock.setRate(1);
+      S.radio.warning();
+      const respond = choice => {
+        if (!S.game.respond(call,choice,S.clock.t)) return;
+        syncDisplay(); checkpoint();
+        if (choice === 'retask') {
+          endCamera(); openTasking(call.asset);
+          toast('Withdrawing. Choose a new assignment or continue home.');
+        } else checkIntercept(S.clock.t);
+      };
+      const controls = panel.querySelector('div');
+      controls.append(button('Proceed','Proceed',()=>respond('proceed')),button('Retask','Retask',()=>respond('retask')));
+    }
+    checkpoint();
+  }
+  const panel = S.interceptPanel, left = countdownText(call.lossAt-t);
+  panel.classList.toggle('committed',!!call.choice);
+  const text = (call.choice ? 'Proceeding · Feed loss in ' : 'Retask to withdraw · Staying on course risks loss in ') + left;
+  const note = panel.querySelector('small');
+  if (note.textContent !== text) note.textContent = text;
+}
+
 function openCamera(sourceId, preferred, {ahead = false} = {}) {
   const source = findAsset(sourceId);
   if (!source || S.camera || S.exploit || S.briefing) return;
   if (replaying()) { toast('Return to the latest time to operate a sensor.', true); return; }
-  if (isAircraft(source)) {
-    const at = aircraftAt(sim(), sourceId, S.clock.t);
-    if (at.lost) { toast(`${source.name} was shot down.`, true); return; }
-  }
   closeModal(); hidePanel();
   S.selected = sourceId; S.world?.focus(sourceId, false); S.cardId = null;
   setBusy(true); S.cameraId = sourceId; S.toast.classList.add('hidden');
@@ -806,7 +896,7 @@ function openCamera(sourceId, preferred, {ahead = false} = {}) {
       preferred, ahead, onMenu: () => pauseMenu(), onExit: endCamera, canRecord: () => !replaying(),
       onTask: isAircraft(source) ? () => { endCamera(); openTasking(sourceId); } : undefined,
       onSource: pir => { endCamera(); sensorMenu(pir); },
-      onPlayback: action => { if (action !== 'toggle') S.mapRate = null; checkpoint(); }, onNotice: (msg, bad) => toast(msg, bad),
+      onPlayback: () => { S.mapRate = null; checkpoint(); }, onNotice: (msg, bad) => toast(msg, bad),
       // a fix moves the estimate: the aircraft following it, the accesses over it and the map are worked out again
       onFix: () => { if (S !== run) return; syncDisplay(); checkpoint(); },
       onShutter: shot => {
@@ -816,7 +906,7 @@ function openCamera(sourceId, preferred, {ahead = false} = {}) {
         if (delivered(shot, S.clock.t)) toast(`${shot.id} saved · ${shot.pir}`, false, ['Exploit it now', () => { endCamera(); openExploit(shot.id); }]);
         else toast(`${shot.id} ordered · the vendor delivers it at ${dtg(shot.availableAt)}`);
       }});
-    if (isAircraft(source)) S.radio.attach(S.shell.querySelector('.cam-radio'));
+    if (isAircraft(source)) { S.radio.attach(S.shell.querySelector('.cam-radio')); checkIntercept(S.clock.t); }
   } catch (error) { console.error('Sensor unavailable', error); endCamera(); S.cameraCache?.clear(); toast('The sensor view needs WebGL. Enable it to operate a sensor.', true); }
 }
 // First-phase exploitation of one delivered image.
@@ -906,14 +996,14 @@ function showSources() {
   if (document.getElementById('credits')) { const link = el('a', '', 'Image credits and software licenses'); link.href = '#credits'; body.querySelector('.wf-source-links').prepend(link); }
 }
 function showLayers() {
-  const m = openModal('Map layers and clock holds', 'SETTINGS'), body = el('div', 'wf-layer-settings'); m.append(body);
+  const m = openModal('Map layers and alerts', 'SETTINGS'), body = el('div', 'wf-layer-settings'); m.append(body);
   for (const [name, label] of [['threats', 'OPFOR air defences and closures'], ['counterspace', 'Laser and jammer sites'], ['coverage', 'Collector reach'], ['weather', 'Weather'], ['orbits', 'Satellite orbits'], ['trails', 'Movement trails'], ['labels', 'Labels']]) {
     const row = el('label', 'wf-toggle', `<span>${label}</span><input type="checkbox" ${S.options[name] ? 'checked' : ''}>`);
     row.querySelector('input').onchange = e => { S.options[name] = e.target.checked; S.sitesKey = null; }; body.append(row);
   }
-  const hold = el('label', 'wf-quality', '<span>HOLD THE CLOCK AT EACH SATELLITE ACCESS</span><select><option value="all">Every open requirement</option><option value="p1">Priority one requirements only</option><option value="off">Never</option></select>');
+  const hold = el('label', 'wf-quality', '<span>SATELLITE ACCESS ALERTS</span><select><option value="all">Every open requirement</option><option value="p1">Priority one requirements only</option><option value="off">Never</option></select>');
   hold.querySelector('select').value = S.hold.passes; hold.querySelector('select').onchange = e => { S.hold.passes = e.target.value; }; body.append(hold);
-  const events = el('label', 'wf-toggle', `<span>Hold the clock for J2, White Cell and aircraft events</span><input type="checkbox" ${S.hold.events ? 'checked' : ''}>`);
+  const events = el('label', 'wf-toggle', `<span>Show J2, White Cell and aircraft alerts</span><input type="checkbox" ${S.hold.events ? 'checked' : ''}>`);
   events.querySelector('input').onchange = e => { S.hold.events = e.target.checked; }; body.append(events);
   const quality = el('label', 'wf-quality', '<span>RENDER QUALITY</span><select><option value="high">High</option><option value="balanced">Balanced · lower resolution</option></select>');
   quality.querySelector('select').value = S.options.quality; quality.querySelector('select').onchange = e => { S.options.quality = e.target.value; }; body.append(quality);
@@ -930,9 +1020,10 @@ function launch() {
   S.disposeBriefing?.(); S.disposeBriefing = null; S.briefing = false;
   if (!S.firstBriefing) return;
   S.firstBriefing = false;
+  S.clock.play();
   S.raf = requestAnimationFrame(frame);
   setView('theatre'); setTab('requirements');
-  S.alert = {tone: 'amber', t: 0, key: 'start', title: 'The watch is yours', detail: `Clock held. Work the steps at bottom right in order: ${STEPS.map(x => x.n + ' ' + x.name).join(', ')}. Task aircraft, then press play.`,
+  S.alert = {tone: 'amber', t: 0, key: 'start', title: 'The watch is yours', detail: `The clock is running. Follow the four steps at bottom right. ${STEPS.map(x => x.n + ' ' + x.name).join(', ')}. Adjust speed on the timeline.`,
     actions: [['Task an aircraft', () => openTasking()]]};
   S.api.setValue({type: 'continuous_briefed', nonce: playerId()});
   updateUI(true);
@@ -942,19 +1033,23 @@ function launch() {
 function frame(now) {
   if (!S) return;
   S.raf = requestAnimationFrame(frame);
-  if (S.menu) return;
   const wasPlaying = S.clock.playing, from = S.clock.t, duration = world().duration || DURATION;
-  let t = S.clock.tick(now);
+  const t = S.clock.tick(now);
   if (wasPlaying && S.clock.rate > 0 && t > from && t > S.highWater) {
     const cue = cueList().find(c => c.t >= from && c.t <= t && !S.raised.has(c.key) && holds(c));
-    if (cue) { S.clock.seek(cue.t); S.clock.pause(); t = cue.t; raise(cue); checkpoint(); }
+    if (cue) raise(cue);
   }
   S.highWater = Math.max(S.highWater, t);
   if (t < duration) S.endPending = false;
   else if (wasPlaying && S.clock.rate > 0) { if (S.camera) endCamera(); S.endPending = true; checkpoint(); }
+  if (S.menu) {
+    S.menu.updateTime();
+    if (now - S.lastCheckpoint > 10000) { checkpoint(); S.lastCheckpoint = now; }
+    return;
+  }
   if (S.endPending && !S.exploit && !S.modal && !S.briefing) { S.endPending = false; showOutbrief(); }
   if (!S.briefing && !S.exploit && !S.disposeHangar) {
-    if (S.camera) { try { S.camera.update(now); } catch (error) { endCamera(); S.cameraCache?.clear(); console.error(error); toast('Unable to render the sensor view.', true); } }
+    if (S.camera) { try { checkIntercept(t); S.camera.update(now); } catch (error) { endCamera(); S.cameraCache?.clear(); console.error(error); toast('Unable to render the sensor view.', true); } }
     else S.world?.update(t, mapOptions());
   }
   if (now - S.lastUI > 200) {
@@ -1010,11 +1105,7 @@ function updateUI(force = false) {
   S.clockEl.textContent = clockText(t);
   const date = new Date(Date.parse(w.epoch) + t * 1000);
   S.dateEl.textContent = (Number.isFinite(+date) ? date.toISOString().slice(0, 10) + ' · ' : '') + dtg(t);
-  const status = playbackStatus(S.clock, S.highWater, duration), label = S.clock.playing ? 'Pause' : 'Play';
-  if (S.playButton.title !== label) {
-    S.playButton.innerHTML = icon(S.clock.playing ? 'pause' : 'play', 23);
-    S.playButton.title = label; S.playButton.setAttribute('aria-label', label);
-  }
+  const status = playbackStatus(S.clock, S.highWater, duration);
   S.modeEl.textContent = status;
   S.modeEl.nextElementSibling.textContent = aheadText(w, t, duration);
   S.latestButton.hidden = !replaying();
@@ -1023,7 +1114,7 @@ function updateUI(force = false) {
   S.scrub.setAttribute('aria-valuetext', clockText(t) + ' UTC · ' + status);
   S.scrub.style.setProperty('--progress', `${100 * t / duration}%`);
   S.scrub.style.setProperty('--latest', `${100 * S.highWater / duration}%`);
-  paintSteps();
+  paintSteps(force);
   S.overview.querySelector('[data-watch]').textContent = `${span(t).toUpperCase()} ELAPSED · ${span(Math.max(0, duration - t)).toUpperCase()} TO THE DECISION · ${w.meta.weather_pattern.toUpperCase()}`;
   const events = sim().events.filter(e => e.t <= t);
   S.feed.innerHTML = events.slice(-2).reverse().map(e => `<div class="wf-feed-item"><span class="wf-event-dot ${esc(e.side || 'white')}"></span><time>${dtg(e.t).slice(3)}</time><span>${esc(e.title)}</span></div>`).join('');
@@ -1037,39 +1128,41 @@ function updateUI(force = false) {
 // Skip the quiet time: put the clock at the next moment that needs a decision.
 function nextHold() {
   if (S.camera || S.exploit || S.briefing) return;
-  if (replaying()) returnToLatest(S.clock, S.highWater);
+  if (replaying()) S.clock.seek(S.highWater);
   const duration = world().duration || DURATION, from = S.highWater;
   const cue = cueList().find(c => c.t >= from && !S.raised.has(c.key) && holds(c));
-  S.clock.pause(); S.clock.seek(cue ? cue.t : duration); S.highWater = S.clock.t;
-  if (cue) raise(cue); else { S.alert = null; S.endPending = true; }
+  S.clock.seek(cue ? cue.t : duration); S.highWater = S.clock.t;
+  if (cue) { S.clock.play(); raise(cue); }
+  else { S.alert = null; S.endPending = true; }
   checkpoint(); updateUI(true);
 }
 
-// ---------------------------------------------------------------- the watch in five steps
+// ---------------------------------------------------------------- the watch in four steps
 // The dock at the bottom right is the work in order: requirements, tasking, sensors, imagery, report (workflow.js).
 // Each step opens the page the game already has for it and says in a word what is waiting there; the one that most
 // needs the analyst is quietly marked. Nothing is closed off: every page is reached as it always was.
-const stepPages = {requirements: () => togglePanel('requirements'), tasking: () => togglePanel('collection'), sensors: () => sensorMenu(), imagery: () => togglePanel('imagery'), report: () => reportMenu()};
+const stepPages = {requirements: () => togglePanel('requirements'), tasking: () => togglePanel('collection'), imagery: () => togglePanel('imagery'), report: () => reportMenu()};
 const stepTabs = {requirements: 'requirements', tasking: 'collection', imagery: 'imagery'};
 function buildSteps(dock) {
-  dock.setAttribute('role', 'group'); dock.setAttribute('aria-label', 'The watch in five steps');
+  dock.setAttribute('role', 'group'); dock.setAttribute('aria-label', 'The watch in four steps');
   S.steps = {};
   for (const step of STEPS) {
-    const b = button(step.does, `<i>${step.n}</i><span><span class="wf-step-name">${step.name}</span><span class="wf-step-short">${step.short}</span><small></small></span>`, () => stepPages[step.id](), 'wf-step');
+    const b = button(step.does, `<i>${step.n}</i><span><span class="wf-step-name">${esc(step.name)}</span><span class="wf-step-short">${step.short}</span><small></small></span>`, () => stepPages[step.id](), 'wf-step');
     b.dataset.step = step.id; dock.append(b); S.steps[step.id] = b;
   }
 }
-function paintSteps() {
+function paintSteps(force) {
   const t = S.clock.t, w = world(), tab = S.space.classList.contains('board-open') ? S.tab : null;
   // a watch that is resumed has had its requirements read; one that is starting has not
   S.readPirs ??= new Set(S.highWater > 0 ? pirsAt(sim(), S.highWater).map(p => p.id) : []);
   if (tab === 'requirements') for (const p of pirsAt(sim(), t)) S.readPirs.add(p.id);
   const log = S.game.log, key = [Math.floor(t / 20), S.game.revision, log.shots.length, log.shots.filter(x => x.finding).length, S.readPirs.size].join();
-  if (key !== S.stepsKey) { S.stepsKey = key; S.stepsNow = workflow(w, S.game, t, {read: S.readPirs}); }
+  if (force || key !== S.stepsKey) { S.stepsKey = key; S.stepsNow = workflow(w, S.game, t, {read: S.readPirs}); }
   for (const step of S.stepsNow) {
     const b = S.steps[step.id], label = `Step ${step.n} of ${STEPS.length} · ${step.name} · ${step.status}${step.next ? ' · needs you now' : ''}`;
-    if (b.getAttribute('aria-label') !== label) {
-      b.setAttribute('aria-label', label); b.title = `${step.n}. ${step.does}. ${step.detail}`;
+    const title = `${step.n}. ${step.does}. ${step.detail}`;
+    if (b.getAttribute('aria-label') !== label || b.title !== title) {
+      b.setAttribute('aria-label', label); b.title = title;
       b.querySelector('small').textContent = step.status;
       b.classList.toggle('next', step.next);
       if (step.next) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
@@ -1077,7 +1170,7 @@ function paintSteps() {
     b.classList.toggle('open', !!tab && stepTabs[step.id] === tab);
   }
 }
-// Step 5. A report answers one requirement: choose which, nearest LTIOV first. Each row opens the report desk
+// Step 4. A report answers one requirement: choose which, nearest LTIOV first. Each row opens the report desk
 // that the requirement's own Report button opens.
 function reportMenu() {
   if (S.camera || S.exploit || S.briefing) return;
@@ -1105,7 +1198,7 @@ function reportMenu() {
 // under their own keys and outlive it.
 const saveStore = createStore();
 let pendingLoad = null;                 // a save waiting for the exercise it belongs to: the host has been asked to start it
-function pictures() { return S.pictures ??= createPictures(world(), S.game, {idle: () => !!S && !S.camera && !S.exploit, onDrawn: () => { if (S) { S.panelSignature = null; S.reqKey = null; } }}); }
+function pictures() { return S.pictures ??= createPictures(world(), S.game, {idle: () => !!S && !S.camera && !S.exploit, onDrawn: () => { if (S) { S.panelSignature = null; } }}); }
 function watchNow(more) {
   const ui = {tab: S.tab, panel: S.space.classList.contains('board-open'), view: S.view, selected: S.selected, hold: {...S.hold}, options: {...S.options, cinematic: false},
     // the holds already answered at the latest time, so that going back does not raise them a second time
@@ -1133,16 +1226,15 @@ function saveKey(e) {
 function showSaves() { pauseMenu('save'); }
 function pauseMenu(initial = 'menu') {
   if (!S || S.menu || S.exploit || S.briefing || S.modal) return;
-  const run = S, resume = S.clock.playing;
-  S.clock.pause(); S.radio.stop(); checkpoint(); S.toast.classList.add('hidden');
+  const run = S;
+  S.radio.stop(); checkpoint(); S.toast.classList.add('hidden');
   S.menu = openPauseMenu(S.shell, {
     initial, clock: S.clock, audio: S.radio, onMap: S.camera ? endCamera : null, onRestart: restartGame, onNewGame: newGame,
     saves: {world: world(), store: saveStore, current: () => watchNow({id: 'autosave', name: 'Autosave'}),
       canStart: S.api.canStart ?? !S.api.fixed, save: saveWatch, load: loadSave, start: startAndLoad},
-    onClose(restore) {
+    onClose() {
       if (S !== run) return;
       S.menu = null; S.radio.stop();
-      if (restore && resume) S.clock.play();
       updateUI(true);
     }
   });
@@ -1202,8 +1294,8 @@ function restoreWatch(save, keep) {
   const ui = save.ui || {};
   S.loaded = true;
   S.options.cinematic = false; S.shell.classList.remove('cinematic');
-  S.clock.pause(); S.clock.setRate(DEFAULT_RATE);
-  S.highWater = save.high_water; S.clock.seek(save.t);
+  S.clock.setRate(DEFAULT_RATE);
+  S.highWater = save.high_water; S.clock.seek(save.high_water); S.clock.play();
   S.cues = null; S.sitesKey = null; S.panelSignature = null; S.endPending = false; S.alert = null; S.readPirs = null; S.stepsKey = null;
   S.raised = new Set(Array.isArray(ui.raised) ? ui.raised : []);
   syncDisplay();
@@ -1257,7 +1349,6 @@ function savedFirst() {
   row.append(button('Save the watch in progress first', 'save it now', () => { const {save, kept} = saveWatch(); row.textContent = kept ? `Saved as “${save.name}”.` : 'This browser would not keep the save. Export it from Menu → Load game before starting again.'; }));
   return row;
 }
-function toggleWatch() { togglePlayback(S.clock); if (S.clock.playing && S.alert && !S.alert.until) dismissAlert(); updateUI(true); checkpoint(); }
 function toast(text, error = false, action) {
   S.toast.textContent = text; S.toast.className = 'wf-toast' + (error ? ' error' : '');
   if (action) S.toast.append(button(action[0], esc(action[0]), () => { S.toast.classList.add('hidden'); action[1](); }));
@@ -1275,21 +1366,12 @@ function menuKey(e) {
   else if (S.modal) closeModal();
   else pauseMenu();
 }
-function keyboard(e) {
-  if (!S || S.menu || S.camera || S.exploit || S.briefing || e.defaultPrevented) return;
-  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
-  if (e.key.toLowerCase() === 'p' && !e.altKey && !e.metaKey && !e.ctrlKey && !typing) { e.preventDefault(); if (!e.repeat) toggleWatch(); return; }
-  if (S.modal || typing || /^(BUTTON|SUMMARY)$/.test(e.target.tagName)) return;
-  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) toggleWatch(); }
-  if (e.key === 'ArrowLeft') { S.clock.seek(S.clock.t - 300); updateUI(true); }
-  if (e.key === 'ArrowRight') { S.clock.seek(Math.min(S.clock.t + 300, S.highWater)); updateUI(true); }
-}
 function destroy() {
   if (!S) return;
   cancelAnimationFrame(S.raf); clearTimeout(S.toastTimer);
   S.disposeBriefing?.(); S.disposeHangar?.(); S.camera?.dispose(); S.cameraCache?.clear(); S.exploit?.(); S.pictures?.dispose(); S.alertHand?.dispose();
   window.removeEventListener('keydown', saveKey, true);
-  window.removeEventListener('pagehide', S.saveOnExit); window.removeEventListener('keydown', menuKey, true); window.removeEventListener('keydown', keyboard); document.removeEventListener('visibilitychange', S.visibilityHandler);
+  window.removeEventListener('pagehide', S.saveOnExit); window.removeEventListener('keydown', menuKey, true); document.removeEventListener('visibilitychange', S.visibilityHandler);
   window.removeEventListener('pointerdown', S.unlockAudio, true);
   window.removeEventListener('keydown', S.unlockAudio, true);
   S.radio.destroy(); S.sound.destroy(); S.world?.destroy(); S.root.replaceChildren(); S = null;

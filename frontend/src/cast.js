@@ -53,7 +53,7 @@ export function mountBriefing(container, {onLaunch, onSkip = onLaunch, world}) {
             <div class="cast-role"><span></span><b></b></div>
             <h2></h2>
             <p class="cast-line" title="Click, or press Enter, to show the whole message"></p>
-            <p class="cast-steps" hidden><b>Your watch</b>${STEPS.map(x => `<span><i>${x.n}</i>${x.name}</span>`).join('')}</p>
+            <p class="cast-steps" hidden><b>Your watch</b>${STEPS.map(x => `<span><i>${x.n}</i>${esc(x.name)}</span>`).join('')}</p>
           </div>
           <div class="cast-still">
             <div aria-hidden="true" class="cast-landscape"></div>
@@ -92,7 +92,7 @@ export function mountBriefing(container, {onLaunch, onSkip = onLaunch, world}) {
     const live = !!hand && !hand.done, last = index === crew.length - 1;
     root.dataset.typing = String(live);
     get('.cast-live span').textContent = live ? 'RECEIVING' : 'CHANNEL OPEN';
-    // the last briefer hands over the watch: once she has finished, the five steps it is worked in, in the interface's own words
+    // the last briefer hands over the watch: once she has finished, the four steps it is worked in, in the interface's own words
     get('.cast-steps').hidden = !last; get('.cast-steps').dataset.shown = String(last && !live);
     get('.cast-state').innerHTML = live ? 'TRANSMITTING<i> · ENTER SHOWS ALL</i>' : running && !last ? 'NEXT SPEAKER FOLLOWS' : 'END OF TRANSMISSION';
   }

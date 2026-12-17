@@ -1,4 +1,4 @@
-// Play the start of a watch in a real browser against a local instance (the typed briefing, the five steps, the
+// Play the start of a watch in a real browser against a local instance (the typed briefing, the four steps, the
 // playback speeds, a watch saved, left, gone back to, exported and imported, and the rest of the watch):
 //   python -m watchfloor.continuous_server &    then    npm run test:browser
 // An isolated browser context owns the test save. Set WATCHFLOOR_URL to test another address and
@@ -34,7 +34,7 @@ try {
   const state = () => page.evaluate(() => window.CA.test.state());
   const log = () => page.evaluate(() => { const g = window.CA.test.game(); return {orders: g.log.orders.length, shots: g.log.shots, reports: g.log.reports.map(r => ({id: r.id, action: r.action, type: r.type, status: r.delivery?.status}))}; });
 
-  // 1. The briefing is the exercise's own, and the watch starts held at D1 0000Z.
+  // 1. The briefing is the exercise's own, and the clock starts when the analyst enters the watch.
   const briefing = page.getByRole('dialog', {name: 'Operation Coral Sentry mission briefing'});
   await expect(briefing).toBeVisible();
   for (const speaker of world.briefing.speakers) await expect(briefing.getByRole('button', {name: new RegExp(speaker.name)})).toBeVisible();
@@ -49,6 +49,9 @@ try {
   await expect(cast.locator('.cast-role span')).toHaveText(world.briefing.speakers[0].role);
   await expect(line.locator('.tx-whole')).toHaveText(world.briefing.speakers[0].line);
   await expect(line.locator('.tx-seen')).toHaveAttribute('aria-hidden', 'true');
+  // Start the timing assertion from a fresh transmission even when loading
+  // the WebGL scene took longer than the first speaker's entire line.
+  await cast.locator('[data-chapter="0"]').click();
   await expect(cast).toHaveAttribute('data-typing', 'true');
   await poll(async () => (await said()).length).toBeGreaterThan(8);
   const partly = await said();
@@ -72,7 +75,12 @@ try {
   await page.getByRole('button', {name: /SKIP TO LIVE EXERCISE/}).click();
   await expect(briefing).toBeHidden();
   await poll(async () => (await state()).webgl).toBe(true);
-  expect((await state()).playing).toBe(false);
+  expect((await state()).rate).toBe(1);
+  await page.keyboard.press('p');
+  await poll(async () => (await state()).t).toBeGreaterThan(0);
+  expect((await state()).playing).toBe(true);
+  // Freeze only through the test harness for reproducible frames and exact saved times.
+  await page.evaluate(() => window.CA.test.pause());
   // The globe's weather is the exercise's own field over the whole Earth, worked out on the graphics card: read
   // back, it is the rules' density() to the last step an 8-bit texel can hold, inside the forecast area and out.
   await poll(async () => (await page.evaluate(() => window.CA.test.weatherCheck(160)))?.points).toBe(160);
@@ -81,28 +89,29 @@ try {
   expect(sky.worst).toBeLessThan(.006);
   expect((await state()).textures.clouds).toBe('seeded');
   await expect(page.locator('.wf-alert')).toContainText('The watch is yours');
-  await expect(page.locator('.wf-alert')).toContainText('1 Requirements, 2 Tasking, 3 Sensors, 4 Imagery, 5 Report');
+  await expect(page.locator('.wf-alert')).toContainText('1 Requirements, 2 Tasking & Sensors, 3 Imagery, 4 Report');
 
-  // 1b. The watch in five steps, numbered in the order the work is done. Each opens the page the game already had
+  // 1b. The watch in four steps, numbered in the order the work is done. Each opens the page the game already had
   // and says what is waiting there; the one that most needs the analyst is marked; nothing else has moved.
   const steps = page.locator('.wf-dock .wf-step'), step = id => page.locator(`.wf-step[data-step=${id}]`);
-  await expect(steps).toHaveCount(5);
+  await expect(steps).toHaveCount(4);
   expect(await steps.evaluateAll(list => list.map(b => b.querySelector('i').textContent + ' ' + b.querySelector('.wf-step-name').textContent)))
-    .toEqual(['1 Requirements', '2 Tasking', '3 Sensors', '4 Imagery', '5 Report']);
+    .toEqual(['1 Requirements', '2 Tasking & Sensors', '3 Imagery', '4 Report']);
   const open0 = world.pirs.filter(p => p.issued === 0).length;
   await expect(step('requirements').locator('small')).toHaveText(open0 + ' open');
-  await expect(step('tasking').locator('small')).toHaveText('none on task');
-  await expect(step('sensors').locator('small')).toHaveText(/^(next \d{4}Z|.+ in reach|no access)$/);
+  await expect(step('sensors')).toHaveCount(0);
+  await expect(step('tasking').locator('small')).toHaveText(/^(next \d{4}Z|.+ in reach|no access)$/);
   await expect(step('imagery').locator('small')).toHaveText('none waiting');
   await expect(step('report').locator('small')).toHaveText(/^due \d{4}Z$/);
   // the requirements are open in the panel and so have been read: with nothing tasked, tasking is next
   await expect(step('requirements')).toHaveClass(/open/);
-  if (!/in reach/.test(await step('sensors').locator('small').textContent())) await expect(step('tasking')).toHaveAttribute('aria-current', 'step');
+  if (!/in reach/.test(await step('tasking').locator('small').textContent())) await expect(step('tasking')).toHaveAttribute('aria-current', 'step');
   await expect(page.locator('.wf-step[aria-current=step]')).toHaveCount(1);
   await step('tasking').click();
   expect((await state()).tab).toBe('collection');
   await expect(page.locator('.wf-panel')).toContainText('Your collectors');
-  await step('sensors').click();
+  await expect(page.locator('.wf-plan-targets [data-plan-pir]').first()).toBeVisible();
+  await page.locator('[data-overview]').click();
   await expect(page.getByRole('dialog', {name: 'Operate a sensor'})).toBeVisible();
   await page.keyboard.press('Escape');
   await step('imagery').click();
@@ -116,7 +125,7 @@ try {
   await step('requirements').click();
   expect((await state()).tab).toBe('requirements');
   // every way in that was there before is still there
-  for (const name of ['Task an aircraft', 'Operate a sensor', 'Blue hangar', 'OPFOR sites', 'Map layers and holds', 'Mission brief', 'Outbrief and score']) expect(await page.getByRole('button', {name, exact: true}).count()).toBeGreaterThan(0);
+  for (const name of ['Task an aircraft', 'Operate a sensor', 'Blue hangar', 'OPFOR sites', 'Map layers and alerts', 'Mission brief', 'Outbrief and score']) expect(await page.getByRole('button', {name, exact: true}).count()).toBeGreaterThan(0);
   for (const tab of ['PIRs', 'Collect', 'Imagery', 'Threat', 'Log']) await expect(page.locator('.wf-panel-tabs').getByRole('button', {name: tab, exact: true})).toBeVisible();
 
   // 1c. The playback speeds are 1, 10, 50, 100 and 1000 times, and a new watch runs at 100.
@@ -124,18 +133,24 @@ try {
   expect((await state()).rate).toBe(1);
   await expect(button('1 times speed')).toHaveAttribute('aria-pressed', 'true');
 
-  // 2. Requirements are listed; an aircraft is tasked from a requirement's own dialog.
+  // 2. Requirements are listed; a PIR opens an information brief before moving to the collection plan.
   const first = world.pirs.filter(p => p.issued === 0).sort((a, b) => a.priority - b.priority)[0];
   await expect(page.locator('.wf-pir-card').first()).toBeVisible();
-  await page.locator(`.wf-case-actions [data-pir="${first.id}"]`).click();
+  await page.locator(`.wf-pir-card[data-pir="${first.id}"]`).click();
   const requirement = page.getByRole('dialog', {name: new RegExp('^' + first.id)});
   await expect(requirement).toContainText(first.question);
   // a requirement whose subject is under way comes with its last report and the estimate reckoned from it
   if (isMoving(world, first)) {
     await expect(requirement).toContainText('Subject under way. Last reported ');
     await expect(requirement).toContainText('Your estimate at D1 0000Z');
-    await expect(requirement.locator('.tk-option').first()).toContainText('sensor reaches');
   }
+  await expect(requirement.locator('.wf-pir-details')).toContainText('Reporting window');
+  await expect(requirement.locator('.wf-pir-details')).toContainText('No report filed');
+  await expect(requirement.locator('.tk-asset,[data-sensor],[data-task],.tk-passes')).toHaveCount(0);
+  await requirement.locator('[data-plan-pir]').click();
+  expect((await state()).tab).toBe('collection');
+  await expect(page.locator('.wf-plan .wf-req-body')).toHaveAttribute('data-pir', first.id);
+  if (isMoving(world, first)) await expect(requirement.locator('.tk-option').first()).toContainText('sensor reaches');
   await expect(requirement.locator('.tk-asset')).toHaveCount(7);
   await expect(requirement.locator('.tk-passes tbody tr').first()).toBeVisible();
   await requirement.locator('.tk-option button:enabled').first().click();
@@ -217,11 +232,14 @@ try {
   await page.keyboard.press('Escape');
   await expect(sites).toBeHidden();
 
-  // Escape freezes the watch, including keyboard transport, and restores the previous state.
+  // The live watch keeps running while the menu is open.
+  await page.evaluate(() => window.CA.test.play());
   await expect(page.locator('.wf-topnav')).not.toContainText('SAVE');
   await page.keyboard.press('Escape');
   await expect(button('Save game')).toBeVisible();
+  const menuTime = (await state()).t;
   await button('Audio').click();
+  await poll(async () => (await state()).t).toBeGreaterThan(menuTime);
   await button('Radio check').click();
   await expect(page.locator('.wf-mixer [role=status]')).toContainText('loud and clear');
   await page.keyboard.press('Escape');
@@ -229,7 +247,8 @@ try {
   await expect(page.getByLabel('Name of the new save')).toBeFocused();
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  expect((await state()).playing).toBe(false);
+  expect((await state()).playing).toBe(true);
+  await page.evaluate(() => window.CA.test.pause());
 
   // 2b. Each speed button sets its speed.
 
@@ -245,10 +264,11 @@ try {
   await expect(page.locator('.wf-shell')).not.toContainText(/(reporting|this|next|each|the) period|period \d/i);
   await page.evaluate(() => window.CA.test.tab('requirements'));
 
-  // 3. Satellites are never tasked: the clock holds when one reaches a target.
+  // 3. Jumping ahead to a pass leaves the clock running.
+  await page.evaluate(() => { window.CA.test.setRate(1); window.CA.test.play(); });
   await button('Run the clock to the next event that needs you').click();
-  await poll(async () => (await state()).t).toBeGreaterThan(0);
-  expect((await state()).playing).toBe(false);
+  expect((await state()).playing).toBe(true);
+  await page.evaluate(() => window.CA.test.pause());
   await expect(page.locator('.wf-alert strong')).not.toHaveText('The watch is yours');
 
   // Find a daylight pass of a national optical satellite that OPFOR leaves alone, and ride it.
@@ -277,7 +297,7 @@ try {
   // Sit at the sensor before the access opens: it is on its way to the target across the one world, and the
   // shutter has nothing to take until the access is open.
   const aim = () => page.evaluate(() => { const s = window.CA.test.sensor()?.sight(); return s && {phase: s.aim.phase, cue: s.aim.cue?.id || null, chosen: s.chosen?.pir.id || null, field: s.field, steer: s.steer, at: s.at}; });
-  // (The clock may have held on this very pass: the sensor is operated at the latest time, not in replay.)
+  // (The clock may have reached this very pass: the sensor is operated at the latest time, not in replay.)
   await page.evaluate(({t, sat}) => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); window.CA.test.openCamera(sat); },
     {t: Math.max((await state()).high ?? (await state()).t, ride.pass.start - 40), sat: ride.sat.id});
   const sensor = page.getByRole('dialog', {name: 'Sensor console'});
@@ -625,6 +645,7 @@ try {
   const taskSecond = async () => {
     await page.evaluate(id => window.CA.test.openRequirement(id), second.id);
     const dialog = page.getByRole('dialog', {name: new RegExp('^' + second.id)});
+    await dialog.locator('[data-plan-pir]').click();
     await dialog.locator('.tk-option button:enabled').first().click();
     await poll(async () => (await log()).orders).toBe(ordersBefore + 1);
     await page.keyboard.press('Escape');
@@ -636,7 +657,11 @@ try {
   // and the host has been told, so a reload would open the same moment
   await button('Game menu').click();
   await button('Load game').click();
-  await rows.filter({hasText: 'Before the second tasking'}).getByRole('button', {name: 'Load', exact: true}).click();
+  await rows.filter({hasText: 'Before the second tasking'}).getByRole('button', {name: 'Load', exact: true}).evaluate(el => {
+    el.click();
+    if (!window.CA.test.state().playing) throw Error('Loading must start the clock');
+    window.CA.test.pause();
+  });
   await expect(savesDialog).toBeHidden();
   await expect(page.locator('.wf-toast')).toContainText('Loaded “Before the second tasking”');
   const back = await tools();
@@ -681,7 +706,11 @@ try {
   await savesDialog.getByRole('button', {name: 'Import the pasted text'}).click();
   await expect(savesDialog.locator('.wf-save-status')).toContainText('Imported “Before the second tasking”');
   await expect(mine).toHaveCount(1);
-  await mine.getByRole('button', {name: 'Load', exact: true}).click();
+  await mine.getByRole('button', {name: 'Load', exact: true}).evaluate(el => {
+    el.click();
+    if (!window.CA.test.state().playing) throw Error('Loading must start the clock');
+    window.CA.test.pause();
+  });
   await expect(savesDialog).toBeHidden();
   const again = await tools();
   expect([again.t, again.high, again.log]).toEqual([kept.t, kept.high, kept.log]);
@@ -706,7 +735,10 @@ try {
   expect(after.shots[0].finding.answers.length).toBeGreaterThanOrEqual(2);
   expect((await fixes()).length).toBe(3);
   expect(after.reports.length).toBe(1);
-  expect((await state()).t).toBe(kept.t);                                             // the save that was loaded, not the end of the day it was left at
+  expect((await state()).playing).toBe(true);
+  expect((await state()).t).toBeGreaterThanOrEqual(kept.t);
+  expect((await state()).t).toBeLessThan(kept.t + 30);
+  await page.evaluate(() => window.CA.test.pause());
   expect((await state()).rate).toBe(1);
   await page.locator('.wf-step[data-step=imagery]').click();
   await expect(page.locator('.wf-shot')).toHaveCount(3);
@@ -742,26 +774,19 @@ try {
   await page.evaluate(() => window.CA.test.tab('threat'));
   await expect(page.locator('.wf-site-now')).toHaveCount(world.threats.filter(s => /HQ-9B battery/.test(s.name)).length + world.asat.length);
 
-  // 5b. At the fastest speed the clock still stops on the next moment that needs the analyst (a satellite reaching
-  // a target, a locating report, an LTIOV, a White Cell event, a METOC forecast), and the notice is typed in as its sender's transmission.
-
-  await page.evaluate(t => { window.CA.test.seek(t); window.CA.test.hold({passes: 'all', events: true}); }, kept.high);
-  await button('1000 times speed').click();
-  await button('Play').click();
-  await poll(async () => { const now = await state(); return now.t > kept.high && !now.playing; }).toBe(true);
-  const stopped = await state();
-  expect(stopped.t).toBeLessThan(world.duration);
-  expect(stopped.alert).toBeTruthy();
-  await expect(page.locator('.wf-alert small')).toContainText('CLOCK HELD');
+  // 5b. Jumping ahead delivers the next transmission without stopping the watch.
+  await page.evaluate(t => { const a = window.CA.test; a.seek(t); a.hold({passes: 'all', events: true}); a.setRate(1); a.play(); }, kept.high);
+  await button('Run the clock to the next event that needs you').click();
+  const running = await state();
+  expect(running.playing).toBe(true);
+  expect(running.alert).toBeTruthy();
+  await expect(page.locator('.wf-alert small')).toContainText('CLOCK RUNNING');
+  await poll(async () => (await state()).t).toBeGreaterThan(running.t);
+  await page.evaluate(() => window.CA.test.pause());
   await expect(page.locator('.wf-alert-from')).toHaveText(new RegExp('^(' + world.briefing.speakers.map(c => c.name.replace(/\./g, '\\.')).join('|') + ') · '));
   await expect(page.locator('.wf-alert p .tx-whole')).not.toBeEmpty();
   await expect(page.locator('.wf-alert p').first()).toHaveAttribute('data-typing', 'false');   // short, and typed quickly: it has all arrived (the second, if any, is the closed Details)
-  // and a second run from there stops again, later, having passed nothing by
-  const cues = await page.evaluate(({a, b}) => window.CA.test.game().sim.events.filter(e => e.t > a && e.t < b && ['pir_issued', 'white_event', 'locating'].includes(e.kind)).length, {a: kept.high, b: stopped.t});
-  expect(cues).toBe(0);
-
-  // 5c. An aircraft's crew that searches for the subject of a moving requirement and finds it calls the analyst as
-  // a satellite reaching a target does: the clock is held whatever the holds are set to, the notice says which
+  // 5c. Crew contact is always announced, including with optional alerts off. The
   // aircraft holds a contact matching the report and where, the dock names it, and the sensor opened from the
   // notice is on the contact. The rules say when: the watch is replayed here from the browser's own record.
 
@@ -776,13 +801,15 @@ try {
     ruled = simulate(world, await recordNow()); call = ruled.events.find(e => e.kind === 'contact' && e.t > from);
   }
   expect(call, 'a crew finds a subject under way').toBeTruthy();
+  const announced = await page.evaluate(t => window.CA.test.game().sim.events.filter(e => e.kind === 'contact' && e.t === t).map(e => e.asset), call.t);
+  expect(announced[0]).toBe(call.asset);
   const holder = world.assets.find(a => a.id === call.asset), sought = ruled.pirs.find(p => p.id === call.pir);
-  await page.evaluate(t => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); }, call.t - 240);
-  await button('1000 times speed').click();
-  await button('Play').click();
-  await poll(async () => { const now = await state(); return !now.playing && now.t; }).toBe(call.t);
-  await expect(page.locator('.wf-alert strong')).toHaveText(`${holder.name} · ${sought.id} · holding contact`);
-  await expect(page.locator('.wf-alert small')).toContainText('CLOCK HELD');
+  await page.evaluate(t => { const a = window.CA.test; a.hold({passes: 'off', events: false}); a.setRate(1); a.seek(t - .25); a.play(); }, call.t);
+  await poll(async () => (await state()).t).toBeGreaterThanOrEqual(call.t);
+  expect((await state()).playing).toBe(true);
+  await expect(page.locator('.wf-alert strong')).toHaveText(`${holder.name} · ${sought.id} · holding contact`, {timeout: 8000});
+  await expect(page.locator('.wf-alert small')).toContainText('CLOCK RUNNING');
+  await page.evaluate(() => window.CA.test.pause());
   await expect(page.locator('.wf-alert-from')).toContainText('Collection Manager');
   await expect(page.locator('.wf-alert p .tx-whole')).toContainText(/^Contact: ((two|four) vessels in company|a column of vessels), [\d.]+°N [\d.]+°E/);
   await expect(page.locator('.wf-alert p .tx-whole')).toContainText(/Matches (the last report of PIR-\d|the reckoning for PIR-\db); not identified\./);
@@ -790,7 +817,7 @@ try {
   await expect(page.locator('.wf-alert details.wf-alert-more summary')).toHaveText('Details');
   expect(await page.locator('.wf-alert details.wf-alert-more').evaluate(d => d.open)).toBe(false);
   await expect(page.locator('.wf-alert details.wf-alert-more')).toContainText('examined');
-  await expect(step('sensors').locator('small')).toHaveText(new RegExp(`^(${holder.name} holding contact|\\d holding contacts)$`));
+  await expect(step('tasking').locator('small')).toHaveText(new RegExp(`^(${holder.name} holding contact|\\d holding contacts)$`));
   await page.locator('.wf-alert').getByRole('button', {name: 'Operate the sensor'}).click();
   await expect(sensor).toBeVisible();
   await poll(async () => (await aim())?.chosen).toBe(sought.id);
@@ -831,17 +858,20 @@ try {
   const again7 = page.getByRole('dialog', {name: 'Start a new exercise?'});
   await again7.locator('input[type=number]').fill(String(world.seed));               // the same exercise, from D1 0000Z
   await again7.getByRole('button', {name: 'Replace this exercise'}).click();
-  await poll(async () => page.evaluate(() => !!window.CA?.test?.state && window.CA.test.game().log.shots.length === 0 && window.CA.test.state().t === 0)).toBe(true);
-  await page.evaluate(() => { if (window.CA.test.state().briefing) window.CA.test.skip(); window.CA.test.hold({passes: 'off', events: false}); });
+  await poll(async () => page.evaluate(() => !!window.CA?.test?.state && window.CA.test.game().log.shots.length === 0 && window.CA.test.state().t < 30)).toBe(true);
+  await page.evaluate(() => { if (window.CA.test.state().briefing) window.CA.test.skip(); window.CA.test.pause(); window.CA.test.hold({passes: 'off', events: false}); });
   await expect(page.getByRole('dialog', {name: 'Operation Coral Sentry mission briefing'})).toBeHidden();
   const fresh = simulate(world, {}), place = fresh.pirs.find(p => p.id === two.id), part = fresh.pirs.find(p => p.of === two.id);
   // the card: one requirement, two targets
   await page.evaluate(({t, id}) => { window.CA.test.seek(t); window.CA.test.openRequirement(id); }, {t: 600, id: two.id});
   const card = page.locator('.wf-req-body');
+  await expect(card).toContainText('Fixed site');
   await expect(card.locator('.wf-req-parts')).toContainText('Two parts.');
   await expect(card.locator('.wf-req-parts')).toContainText(`This card: ${two.parts.fixed.name}.`);
   await card.locator('[data-other-part]').click();
   await expect(page.locator('.wf-req-body .wf-req-parts')).toContainText(`This card: ${two.parts.moving.name}.`);
+  await expect(page.locator('.wf-req-body [data-plan-pir]')).toHaveAttribute('data-plan-pir',part.id);
+  await expect(page.locator('.wf-req-body')).not.toContainText('Fixed site');
   await expect(page.locator('.wf-req-body')).toContainText('No contact held at sea. If the ships sailed when the indications began');
   await expect(page.locator('.wf-req-body')).toContainText(/DR [\d.]+ (min|h) from reckoning/);
   await expect(page.locator('.wf-req-body .wf-req-live').first()).not.toContainText(/four large|fast craft|moorings/i);
@@ -853,11 +883,10 @@ try {
   const flown7 = simulate(world, await recordNow()), found7 = flown7.events.find(e => e.kind === 'contact' && e.pir === part.id && e.asset === 'MQ4C-1'), there = flown7.events.find(e => e.kind === 'on_station' && e.asset === 'RQ4-1');
   expect(found7 && there && found7.t < place.deadline - 3600 && there.t < place.deadline - 3600, 'the crew finds the column and the radar reaches the harbour in time').toBeTruthy();
   // the crew's call: the same words whatever is at sea, and the sensor opened from it is on the contact
-  await page.evaluate(t => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); }, found7.t - 240);
-  await button('1000 times speed').click();
-  // (a new requirement on the way holds the clock too, as it always does: run on from it)
-  for (let i = 0; i < 6 && (await state()).t < found7.t; i++) { await button('Play').click(); await poll(async () => (await state()).playing).toBe(false); }
-  expect((await state()).t).toBe(found7.t);
+  await page.evaluate(t => { const a = window.CA.test; a.hold({passes: 'off', events: false}); a.setRate(1); a.seek(t - .25); a.play(); }, found7.t);
+  await poll(async () => (await state()).t).toBeGreaterThanOrEqual(found7.t);
+  expect((await state()).playing).toBe(true);
+  await page.evaluate(() => window.CA.test.pause());
   await expect(page.locator('.wf-alert strong')).toHaveText(`MQ-4C 01 · ${part.id} · holding contact`);
   await expect(page.locator('.wf-alert p .tx-whole')).toContainText(new RegExp(`^Contact: a column of vessels, [\\d.]+°N [\\d.]+°E`));
   await expect(page.locator('.wf-alert p .tx-whole')).not.toContainText(/four|eight|large|fast/i);
@@ -944,7 +973,7 @@ try {
   await expect(mine2.locator('.ob-track')).toContainText(part.id);                       // the column's true track beside the reckoning
 
   // Escape must work with the map focused. Cancelling a restart leaves
-  // the current watch intact. Confirming starts paused at real time.
+  // the current watch intact. Confirming starts at real time.
   await page.keyboard.press('Escape');
   await expect(outbrief).toBeHidden();
   await page.locator('.wf-stage canvas').first().focus();
@@ -957,40 +986,25 @@ try {
   expect((await log()).reports.length).toBe(1);
   await restart.click();
   await page.locator('[data-restart]').click();
-  await poll(async () => (await state()).t).toBe(0);
+  await poll(async () => (await state()).t).toBeLessThan(10);
   expect((await state()).rate).toBe(1);
   expect((await log()).reports.length).toBe(0);
-  const play = page.locator('.wf-play');
-  expect(await play.evaluate(el => {
-    const r = el.getBoundingClientRect();
-    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) &&
-      [...document.querySelectorAll('.wf-due-marks b')].every(b => b.getBoundingClientRect().top >= r.bottom);
-  })).toBe(true);
-  await play.click();
-  await poll(async () => (await state()).t).toBeGreaterThan(0);
-  await page.keyboard.press('Escape');
-  await expect(restart).toBeVisible();
-  expect((await state()).playing).toBe(false);
-  await page.keyboard.press('Escape');
-  await expect(restart).toBeHidden();
   expect((await state()).playing).toBe(true);
-  await play.click();
-  expect((await state()).playing).toBe(false);
-
-  // A compact phone and a landscape screen must be able to start the clock
-  // without autoscrolling. No deadline or event label can take its click.
-  for (const [width, height] of [[320, 640], [844, 390], [1024, 600]]) {
+  await expect(page.locator('.wf-play')).toHaveCount(0);
+  await expect(page.locator('.wf-scrub')).toBeDisabled();
+  // Deadline and event marks must leave the speed controls accessible.
+  for (const [width, height] of [[1440, 880], [320, 640], [844, 390], [1024, 600]]) {
     await page.setViewportSize({width, height});
-    await poll(() => play.evaluate(el => {
-      const r = el.getBoundingClientRect();
-      return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth &&
-        [.2, .5, .8].every(x => el.contains(document.elementFromPoint(r.x + r.width * x, r.y + r.height / 2)));
-    })).toBe(true);
-    await play.click();
-    await poll(async () => (await state()).playing).toBe(true);
-    await play.click();
-    await poll(async () => (await state()).playing).toBe(false);
-    expect((await state()).rate).toBe(1);
+    for (const rate of [10, 1]) {
+      const control = button(rate + ' times speed');
+      await poll(() => control.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth &&
+          [.2, .5, .8].every(x => el.contains(document.elementFromPoint(r.x + r.width * x, r.y + r.height / 2)));
+      })).toBe(true);
+      await control.click();
+      expect((await state()).rate).toBe(rate);
+    }
   }
 
   expect(errors, errors.join('\n')).toEqual([]);

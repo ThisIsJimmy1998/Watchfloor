@@ -373,3 +373,30 @@
   .wf-camera .cam-gimbal {--size:30px;top:51%;width:122px}
   .wf-camera .cam-gimbal :is(.cam-scale,.cam-cardinals,.cam-compass) {display:none}
 }
+
+.wf-camera .cam-gimbal [data-action=lock] {grid-column:1/-1;width:auto;min-height:29px;height:30px;background:#143846;border:1px solid #6597a9;font-size:11px;font-weight:600;letter-spacing:.02em;margin:0 2px 6px}
+.wf-camera .cam-gimbal [data-action=lock][aria-pressed=true] {background:#a0ede7;color:#0b2430}
+.wf-camera .cam-gimbal:has([data-action=lock][aria-pressed=true]) :is(.cam-swivel,.cam-pitch) {opacity:.58}
+.wf-camera.is-waiting.feed-lost {background:linear-gradient(#050b14aa,#04080c55,#050b14aa),var(--snow);animation:wf-snow .22s steps(4) infinite}
+@keyframes wf-snow {to {background-position:0 0, 337px -273px}}
+.wf-camera.feed-lost .cam-empty {background:#04090deb;border:1px solid #dedede55;width:min(410px,90%);padding:30px;border-radius:8px}
+.wf-camera.feed-lost .cam-empty p {font:500 14px/1.5 var(--mono);color:#f7d9c5}
+.wf-camera.feed-lost .cam-empty>svg {display:none}
+@media (prefers-reduced-motion:reduce){.wf-camera.is-waiting.feed-lost {animation:none}}
+
+.wf-camera .cam-intercept {
+  position:absolute;z-index:5;left:50%;bottom:calc(var(--top) + 125px);transform:translateX(-50%);
+  width:min(490px,calc(100% - 340px));padding:14px 16px;border:1px solid #f66962;
+  border-radius:7px;background:#1c0809eb;color:#ff8580;text-align:center;box-shadow:0 8px 32px #0006
+}
+.wf-camera .cam-intercept strong {font:600 12px var(--mono);letter-spacing:.14em}
+.wf-camera .cam-intercept p {color:#ff716b;margin:6px 0;font:600 clamp(15px,1.45cqw,22px)/1.45 "PingFang SC","Microsoft YaHei",sans-serif}
+.wf-camera .cam-intercept small {color:#ffe5df;display:block;font:500 12px/1.5 var(--mono)}
+.wf-camera .cam-intercept div {display:flex;justify-content:center;gap:10px;margin-top:11px}
+.wf-camera .cam-intercept button {flex:1;justify-content:center;border:1px solid #ffa49c;border-radius:4px;height:38px;font-size:14px}
+.wf-camera .cam-intercept button:last-child {background:#ffc4b8;color:#1b1013}
+.wf-camera .cam-intercept button:hover {background:#fff;color:#271112}
+.wf-camera .cam-intercept.committed {pointer-events:none;width:auto;padding:5px 12px;bottom:calc(var(--top) + 122px)}
+.wf-camera .cam-intercept.committed :is(strong,p,div){display:none}
+@container (max-width:750px){.wf-camera .cam-intercept {width:calc(100% - 32px);bottom:calc(var(--top) + 160px)}}
+@media(max-height:530px){.wf-camera .cam-intercept{bottom:20%;padding:6px}.wf-camera .cam-intercept p{margin:2px}}

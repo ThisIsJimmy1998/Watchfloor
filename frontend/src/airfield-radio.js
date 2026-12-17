@@ -1,6 +1,7 @@
 // One local channel per field. Lines are picked from the aircraft actually
 // present, never from a timer advancing independently of the watch.
 import {km} from './geo.js';
+import {departureSound, jetEngine} from './jet-sound.js';
 import {lines} from './radio-lines.js';
 
 const KEY = 'watchfloor.audio.v1';
@@ -8,7 +9,7 @@ export function mixerSettings(storage) {
   let saved;
   try { saved = JSON.parse(storage?.getItem(KEY)); } catch { /* private browsing */ }
   const level = (value, fallback) => Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : fallback;
-  return {radio: level(saved?.radio, 70), ambient: level(saved?.ambient, 0), captions: saved?.captions !== false};
+  return {jets: level(saved?.jets, 55), radio: level(saved?.radio, 70), ambient: level(saved?.ambient, 0), captions: saved?.captions !== false};
 }
 
 function onChannel(f, bases) {
@@ -63,11 +64,12 @@ export function transmissions(sight, bases) {
 // retaining a few seconds of audio instead of the whole programme as PCM.
 export function createRadio(encoded, storage, sound) {
   const settings = mixerSettings(storage);
+  let roar, roaring = false, warningUntil = 0;
   let ctx, gain, bytes, caption, active, generation = 0, next = 0, previous, station, checking = false;
   const decoded = new Map(), sources = new Set(), heard = new Map();
 
   async function unlock() {
-    if (!settings.radio) return;
+    if (!settings.radio && !settings.jets) return;
     if (!ctx) {
       const Audio = globalThis.AudioContext || globalThis.webkitAudioContext;
       if (!Audio) throw new Error('No Web Audio');
@@ -88,6 +90,8 @@ export function createRadio(encoded, storage, sound) {
     return decoded.get(key);
   }
   function stop() {
+    if (roaring) roar(null);
+    roaring = false; warningUntil = 0;
     generation++;
     for (const source of sources) source.stop();
     sources.clear(); active = null; checking = false;
@@ -134,14 +138,19 @@ export function createRadio(encoded, storage, sound) {
     } catch { if (generation === id) status?.('Voice playback unavailable. Radio captions still work.'); }
   }
   function update(sight, bases, clock) {
-    if (checking) return;
+    if (checking || performance.now() < warningUntil) return;
     const base = sight?.flight?.base, t = clock.t;
+    if (base && (station !== base || t < previous || t - previous > Math.max(12, clock.rate * 2))) reset();
+    station = base; previous = t;
+    const pass = settings.jets && ctx?.state === 'running' && clock.playing && !document.hidden && departureSound(sight);
+    if (pass) {
+      roar ??= jetEngine(ctx); roar(pass,settings.jets);
+      roaring = true;
+    } else if (roaring) { roar(null); roaring = false; }
     if (!base || !clock.playing || clock.rate <= 0 || document.hidden || (!settings.radio && !settings.captions)) {
       if (active) stop();
       return;
     }
-    if (station !== base || t < previous || t - previous > Math.max(12, clock.rate * 2)) reset();
-    station = base; previous = t;
     const now = performance.now();
     if (now >= next - 650 && caption) caption.hidden = true;
     const calls = transmissions(sight, bases);
@@ -160,13 +169,22 @@ export function createRadio(encoded, storage, sound) {
     try { storage?.setItem(KEY, JSON.stringify(settings)); } catch { /* keep for this visit */ }
     if (key === 'captions') { if (caption && !value) caption.hidden = true; return; }
     if (key === 'ambient') { sound.level(value); await sound.enable(!!value); return; }
+    if (key === 'jets') {
+      if (!value) { roar?.(null); roaring = false; }
+      if (value) await unlock();
+      return;
+    }
     if (!value) stop();
-    await unlock();
+    else await unlock();
     if (gain) gain.gain.setTargetAtTime(settings.radio / 100, ctx.currentTime, .015);
   }
   return {
     settings, set, update, stop, reset,
     attach(node) { reset(); caption = node; if (node) void unlock().catch(() => {}); },
+    warning() {
+      stop(); warningUntil = performance.now() + 6000;
+      void say({text: lines['J20.warning'][2], parts:['J20.warning']}, () => {});
+    },
     check(status) { stop(); checking = true; void say({text: lines['BASA.tower'][2], parts: ['BASA.tower']}, status); },
     destroy() { reset(); decoded.clear(); ctx?.close().catch(() => {}); }
   };

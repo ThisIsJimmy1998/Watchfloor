@@ -67,6 +67,16 @@ export function checkShape(raw) {
   if (!ex || typeof ex.id !== 'string' || !Number.isInteger(ex.seed) || typeof ex.epoch !== 'string') refuse('This save does not say which exercise it belongs to.');
   if (!number(raw.t) || !number(raw.high_water) || raw.t < 0 || raw.high_water < raw.t) refuse('This save is damaged: its watch time cannot be read.');
   if (!log || typeof log !== 'object' || log.v !== 1 || !Number.isInteger(log.seq) || log.seq < 0 || !LISTS.every(k => Array.isArray(log[k]))) refuse('This save is damaged: the record of the watch is missing or incomplete.');
+  if (log.intercepts != null) {
+    if (!Array.isArray(log.intercepts)) refuse('Invalid intercept record.');
+    for (const call of log.intercepts) {
+      if (!call || !number(call.t) || call.t<0 || call.t>raw.high_water || !number(call.lossAt) ||
+          call.lossAt<=call.t || typeof call.asset!=='string' || typeof call.patrol!=='string' ||
+          typeof call.order!=='string' || (call.choice!=null && (!['proceed','retask'].includes(call.choice)
+            || !number(call.responded) || call.responded<call.t || call.responded>raw.high_water)))
+        refuse('Invalid intercept record.');
+    }
+  }
   for (const k of LISTS) for (const row of log[k]) {
     if (!row || typeof row !== 'object' || !number(row.t) || row.t < 0) refuse('This save is damaged: an entry in the record of the watch cannot be read.');
     // nothing is decided after the latest time the watch had reached

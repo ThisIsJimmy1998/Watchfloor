@@ -205,6 +205,7 @@ function freeSight(world, sim, source, t, aim, targets, gaze, size, wanted) {
   const from = aim.from, sunHere = sunElevation(from.lat, from.lon, Date.parse(world.epoch) + t * 1000), profile = aim.profile;
   const day = sunHere > FREE.twilight, mode = wanted || (day && sensorFor(source, 'EO') ? 'EO' : sensorFor(source, 'IR') ? 'IR' : 'EO');
   const lens = lensOf(turretOf(source, mode), size.width), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  if (gaze.locked) gaze = {...gaze, yaw: aim.heading, pitch: 0};
   const free = {lat: from.lat, lon: from.lon, alt: from.alt * 1000, yaw: ((gaze.yaw % 360) + 360) % 360, pitch: clamp(gaze.pitch, LIMITS.down, LIMITS.up), fov: clamp(gaze.fov, lens.narrowest, lens.widest), ifov: lens.ifov};
   const at = anchorOf(free), base = lookFrom(world, source, from, mode, at, t, profile), fx = effectsAt(sim, t);
   const reach = groundRange(free.alt, free.pitch), slant = Number.isFinite(reach) ? Math.hypot(reach, free.alt) : Infinity;
@@ -212,7 +213,7 @@ function freeSight(world, sim, source, t, aim, targets, gaze, size, wanted) {
   const across = 2 * Math.tan(free.fov * Math.PI / 360) * Math.min(slant, 4e5), look = {...base, mode, gsd: lens.ifov * Math.min(slant, 4e5), dazzle: 0, jam: 0, ccd: false, dark: false};
   return {ok: true, orbital: false, kind: 'turret', free, targets, aim, chosen: null, steer: {x: 0, z: 0}, at, look, profile, field: across, auto: across, narrowest: lens.narrowest, widest: lens.widest,
     extent: across, zoom: 1, estimate: null, horizon: {dip: horizonDip(free.alt), reach, heading: aim.heading},
-    view: {...look, at, orbital: false, extent: across, zoom: 1, free, flare: null,
+    view: {...look, at, orbital: false, extent: across, zoom: 1, free, flare: null, own: source.id,
       scenes: world.pirs.map(pir => ({pir, ccd: fx.ccd.has(pir.sector) && !!pir.deceivable}))}};
 }
 // The frame an exposure records: the requirement's site frame centred on the point the sensor is aimed at,

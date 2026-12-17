@@ -15,6 +15,7 @@ import {scoutAt} from './red-sky.js';
 import {createRedWatch} from './red-watch.js';
 import {decide, estimate} from './red-commander.js';
 import {cloudFraction, cflos, severe, metocBrief} from './weather-field.js';
+import {challengingPatrol} from './intercept.js';
 import {positionAt} from './timeline.js';
 import {tracksLive, isMoving, aimer, aimPoint, fixesAt, reportText, searchReachKm, movingPart, withParts} from './tracks.js';
 import {makeCrews, crewAt, searchAt, holdAt, searchSensor, SENSOR_WORDS} from './crew.js';
@@ -228,6 +229,9 @@ export function simulate(world, log = {}) {
   // observation model changed. New watches use physical contacts only.
   const watch = log.v === 1 && !log.redWatch ? null : createRedWatch(world);
   if (watch) sim.redWatch = watch.state;
+  // These are decisions recorded while operating an aircraft. Older
+  // watches and unwatched aircraft continue to use the normal risk model.
+  sim.intercepts = log.intercepts || [];
   // The receiving station can notice a transmission, never its subject
   // or contents. A paper courier and an unsent report make no signal.
   const signals = watch && reports.filter(r=>r.channel && r.channel!=='COURIER' && r.action!=='WITHHOLD')
@@ -534,7 +538,7 @@ export function simulate(world, log = {}) {
     if (kill) {
       const story = world.narratives.ENGAGED?.[0]?.text || '';
       crews.leave(ac, t, 'shot down');
-      Object.assign(ac, {phase: 'lost', lostAt: t, alt: 0, nextCheck: Infinity});
+      Object.assign(ac, {phase: 'lost', lostAt: t, nextCheck: Infinity});
       say(t, 'aircraft_lost', `${asset.name} shot down`, `Shot down over ${sector} by ${top.name} (six-hour risk ${pct(risk.p)}). ` +
         `Airframe lost for the rest of the exercise.\n${story}`, {severity: 'critical', side: 'blue', asset: asset.id, pir: ac.pir.id, risk});
     } else {
@@ -661,7 +665,10 @@ export function simulate(world, log = {}) {
         const k = ac.checks++, threshold = ac.ingress ? risk.ingress : risk.hourly;
         ac.nextCheck = (ac.ingress ? ac.arrivedAt : ac.nextCheck) + 3600;
         ac.ingress = false;
-        if (risk.p > 0 && roll(seed, `engage:${ac.order.id}:${k}`) < threshold) hit(ac, t, risk, k);
+        // Do not reroll the intervening minutes when a player answers a warning.
+        const challenged = sim.intercepts.some(c => c.asset === asset.id && c.t <= t &&
+          t <= (c.choice === 'retask' ? c.responded : c.lossAt));
+        if (!challenged && risk.p > 0 && roll(seed, `engage:${ac.order.id}:${k}`) < threshold) hit(ac, t, risk, k);
       }
     }
   }
@@ -718,6 +725,20 @@ export function simulate(world, log = {}) {
     }
   }
 
+  for (const call of sim.intercepts) {
+    const ac = air.get(call.asset);
+    if (!ac) continue;
+    const info = {asset:call.asset, pir:call.pir, side:'red', severity:'critical'};
+    say(call.t,'intercept',ac.asset.name+' · J-20 warning','Restricted airspace. Turn away or risk losing the feed.',info);
+    if (call.choice === 'retask') continue;
+    at(call.lossAt, () => {
+      if (!AIRBORNE.has(ac.phase)) return;
+      // A different assignment or an earlier withdrawal also breaks
+      // contact unless the pilot explicitly committed to proceeding.
+      if (!call.choice && (ac.phase === 'rtb' || ac.order?.id !== call.order)) return;
+      ac.engaged = info;
+    });
+  }
   for (const ev of world.white_events) at(ev.t, now => white(ev, now));
   for (const when of redReviews(world)) at(when, review);
   for (let t = 0; t <= duration; t += STEP) {
@@ -751,7 +772,22 @@ export function simulate(world, log = {}) {
       if (refused) sim.rejected.push({order: o.id, why: refused});
     }
     while (fixIndex < fixes.length && fixes[fixIndex].t <= t) crews.fixed(fixes[fixIndex++], t);
-    for (const ac of air.values()) { stepAircraft(ac, t); mark(ac, t); sample(ac, t); }
+    for (const ac of air.values()) {
+      stepAircraft(ac, t);
+      if (ac.engaged) {
+        crews.leave(ac, t, 'shot down');
+        Object.assign(ac, {phase: 'lost', lostAt: t, nextCheck: Infinity});
+        say(t, 'aircraft_lost', ac.asset.name + ' shot down',
+          'J-20 fighters engaged after the airspace warning. Feed lost for the rest of the watch.',
+          {...ac.engaged, side: 'blue'});
+        ac.engaged = null;
+      }
+      mark(ac, t);
+      // Keep the final airborne altitude in the route. Interpolation to
+      // zero would pitch the camera down a full minute before feed loss.
+      sample(ac, t);
+      if (ac.phase === 'lost') ac.alt = 0;
+    }
     if (watch && t<duration) observe(t);
   }
   say(0, 'inject', 'J2: Operation CORAL SENTRY', `OPFOR has announced 'sea control drills' across the theater. J2 issues ` +
@@ -805,7 +841,8 @@ export function aircraftAt(sim, id, t) {
   // The route samples are a minute apart. Interpolating towards the first transit
   // sample while waiting would put a grounded collector kilometres from its pad.
   const position = positionAt(ac.route, row.phase === 'queued' ? row.t : t);
-  return {...row, ...position, t, lost, airborne: !lost && ['transit', 'station', 'hold', 'holding', 'rtb'].includes(row.phase)};
+  if (lost) return {...row, ...position, alt:0, t, lost, airborne:false};
+  return {...row, ...position, t, lost, airborne: AIRBORNE.has(row.phase)};
 }
 
 export function pirAt(sim, id, t) {
@@ -1071,6 +1108,30 @@ export function openGame(world, storage = globalThis.localStorage) {
       try { storage?.setItem(key, JSON.stringify(this.log)); this.persistent = !!storage; } catch { this.persistent = false; }
     },
     nextId(prefix) { return prefix + '-' + String(++this.log.seq).padStart(3, '0'); },
+    intercept(asset,t) {
+      const at = aircraftAt(this.sim,asset,t);
+      if (!at || at.lost) return null;
+      const previous = this.log.intercepts?.findLast(c => c.asset===asset && c.t<=t);
+      if (previous && (previous.order === at.order || previous.lossAt > t)) {
+        if (previous.choice === 'retask' || previous.lossAt<=t) return null;
+        if (!previous.choice && (previous.order !== at.order || at.phase === 'rtb')) return null;
+        return previous;
+      }
+      const patrol = challengingPatrol(this.sim,at,t);
+      if (!patrol || this.log.intercepts?.some(c => c.patrol===patrol && t>=c.t && t<c.lossAt)) return null;
+      const call = {asset, patrol, order:at.order, pir:at.pir, t, lossAt:Math.ceil((t+180)/STEP)*STEP};
+      (this.log.intercepts ??= []).push(call);
+      this.save();
+      return call;
+    },
+    respond(call,choice,t) {
+      if (!this.log.intercepts?.includes(call) || call.choice || t<call.t || t>=call.lossAt ||
+          !['proceed','retask'].includes(choice) || aircraftAt(this.sim,call.asset,t)?.lost) return false;
+      call.choice = choice; call.responded = t;
+      if (choice === 'retask') this.recall(call.asset,t);
+      else { call.lossAt = Math.ceil((t+180)/STEP)*STEP; this.save(); }
+      return true;
+    },
     // (`search: false` sends an aircraft to the estimate of a subject under way to hold there: its crew does not search)
     order(asset, pir, profile, t, more = {}) {
       const o = {id: this.nextId('ORD'), t, asset, pir, profile, runway: true, ...(more.search === false ? {search: false} : {})};

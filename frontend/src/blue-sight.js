@@ -19,6 +19,7 @@ import {targetsFor, effectsAt, siteState} from './game.js';
 import {km, bearing, destination, sunElevation} from './geo.js';
 import {toLocal} from './world-frame.js';
 import {LIMITS, REACH, horizonDip, groundRange, drop} from './sensor-horizon.js';
+import {flybyPair} from './intercept.js';
 import {trafficAt} from './blue-traffic.js';
 import {flightAt, blueNear, FLIGHT} from './blue-flight.js';
 import {basePlaces, airframeOf} from './blue-bases.js';
@@ -43,6 +44,14 @@ export function withBases(world, sim, t, sight) {
   if (!sight?.ok || !sight.view) return sight;
   sight.view = withCountries(world, sight.view, (site, at) => siteState(world, sim, site, at));
   sight.view = {...sight.view, ...nearbyRed(sim,sight.view,t)};
+  const {free, own} = sight.view;
+  if (free && own && sim.intercepts?.length) {
+    const pass = sim.intercepts.findLast(c => c.asset===own && t>=c.t && t<c.t+70);
+    if (pass) {
+      const others = (sight.view.redAir || []).filter(a => a.id!==pass.patrol && a.id!==pass.patrol+'-2');
+      sight.view.redAir = [...others, ...flybyPair(pass,free,sight.horizon.heading,t)];
+    }
+  }
   const near = basesInView(world, sight.view);
   if (!near.length) return sight;
   sight.view = {...sight.view, scenes: [...sight.view.scenes, ...near.map(pir => ({pir, ccd: false}))],
@@ -119,7 +128,7 @@ export function sightOf(world, sim, source, t, options = {}) {
   const flight = flightAt(world, sim, source, t);
   if (!flight || !flight.drawn) { const s = ruledSight(world, sim, source, t, options); s.flight = flight; return withBases(world, sim, t, s); }
   const size = options.size || {width: 1920, height: 1200};
-  const gaze = options.gaze || (options.airfield && rampGaze(world, sim, source, flight, t)) || null;
+  const gaze = options.gaze?.locked ? {...options.gaze, yaw: flight.heading, pitch: 0} : options.gaze || (options.airfield && rampGaze(world, sim, source, flight, t)) || null;
   if (!turretOf(source)) {
     // A local taxi view is scenery only. It never adds a camera, target or evidence to the roster.
     if (options.airfield && (flight.ground || flight.agl <= FLIGHT.radarOn)) {

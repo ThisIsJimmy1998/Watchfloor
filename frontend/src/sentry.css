@@ -126,6 +126,26 @@
 
 /* ---- dialogs: a requirement, tasking, the report desk, the outbrief */
 .wf-modal.wf-requirement{width:min(960px,100%)}
+.wf-modal.wf-pir-brief{width:min(780px,100%)}
+.wf-brief-area{border-top:1px solid var(--line);margin-top:18px}
+.wf-brief-area .wf-group-label{margin:16px 0 8px}
+.wf-brief-location,.wf-issue{color:#bbced7;font-size:13px;line-height:1.55;margin:8px 0}
+.wf-brief-location b,.wf-issue b{color:var(--cyan);margin-right:10px;font-weight:550}
+.wf-pir-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin:16px 0;overflow:hidden;border-radius:5px}
+.wf-pir-details>div{background:#0a1c29;padding:14px 16px}
+.wf-pir-details dt{color:var(--cyan);font:500 10.5px/1.4 var(--mono);text-transform:uppercase;letter-spacing:1px}
+.wf-pir-details dd{margin:6px 0 0;font-size:13px;font-weight:550;line-height:1.4;color:#e6f1f5}
+.wf-pir-details dd+dd{color:#a7c1ce;font:12px/1.5 var(--mono);margin-top:3px}
+.wf-pir-details dd.late{color:#f4bb87}
+.wf-planning{margin:14px 0}
+.wf-plan-header,.wf-plan-targets{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.wf-plan-header{justify-content:space-between;margin:0 0 8px}
+.wf-plan-header .wf-group-label{margin:0}
+.wf-shell .wf-planning button{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:5px 10px;font:500 12px var(--mono);border-radius:4px;border:1px solid #39586b;color:#c0dbe6;background:#112635}
+.wf-shell .wf-plan-header button{color:var(--cyan);font-family:inherit;font-weight:550}
+.wf-shell .wf-planning .wf-plan-live{color:#abf4e7;border-color:#4b8d87;margin:8px 5px 0 0}
+.wf-shell .wf-planning button:hover,.wf-shell .wf-planning button:focus-visible{background:#8de1e426;color:#fff}
+@media(max-width:590px){.wf-pir-details{grid-template-columns:1fr}.wf-pir-details>div{padding:10px 12px}.wf-req-parts{flex-direction:column;align-items:start}.wf-pir-brief .wf-req-parts button{white-space:normal}}
 .wf-modal.wf-report{width:min(1220px,100%)}
 .wf-modal.wf-outbrief{width:min(1080px,100%)}
 .wf-modal .wf-group-label{margin:22px 0 10px}
@@ -426,7 +446,7 @@
 .wf-saved-first button{color:var(--cyan);text-decoration:underline;font-size:inherit}
 @media (max-width:640px){.wf-save-form{flex-wrap:wrap}.wf-save-form label{flex-basis:100%}.wf-save>header em{margin-left:0}}
 
-/* ---- the watch in five steps: the dock's buttons, numbered, each with what is waiting there */
+/* ---- the watch in four steps: the dock's buttons, numbered, each with what is waiting there */
 .wf-shell .wf-dock{gap:5px;align-items:stretch}
 .wf-dock .wf-step{display:grid;grid-template-columns:auto auto;justify-content:start;gap:0 9px;text-align:left;min-height:44px;padding:4px 13px 4px 9px;position:relative}
 .wf-step>i{display:grid;place-items:center;width:21px;height:21px;border:1px solid #88c7c966;border-radius:50%;font:600 11px/1 var(--mono);font-style:normal;color:#b9d2da;transition:background .2s,color .2s,border-color .2s}
@@ -580,3 +600,5 @@
 .ob-picture summary:focus-visible{outline:2px solid currentColor}
 .ob-picture td:first-child{white-space:nowrap;font-family:var(--mono)}
 .ob-picture td:nth-child(2){width:21%}
+.wf-shell .wf-ruler span{font:500 clamp(8px,1vw,10px)/1.1 var(--mono);color:#9eb7c5}
+.wf-shell .wf-scrub:disabled{opacity:1;cursor:default}

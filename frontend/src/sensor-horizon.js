@@ -223,21 +223,36 @@ float clearOf(vec2 at) {
   for (int i = 0; i < 4; i++) if (hClaims[i].z > hClaims[i].x) c = min(c, length(max(max(hClaims[i].xy - at, at - hClaims[i].zw), 0.)) / 4000.);
   return c;
 }
+// The foreground is a PlaneGeometry split along the NE-SW diagonal.
+// Bilinear heights cut across its crests and leave sky between surfaces.
+float chartHeight(vec2 grid) {
+  ivec2 cell = ivec2(floor(grid));
+  vec2 uv = fract(grid);
+  float diag = 1. - uv.x - uv.y;
+  float h = abs(diag) * texelFetch(wfField,cell + (diag < 0. ? ivec2(1) : ivec2(0)),0).a
+    + min(uv.x,1.-uv.y) * texelFetch(wfField,cell+ivec2(1,0),0).a
+    + min(uv.y,1.-uv.x) * texelFetch(wfField,cell+ivec2(0,1),0).a;
+  // Match the land mesh datum above the sea, tapering at a flat shore.
+  return h + 3.02 * smoothstep(0.,12.,h);
+}
 float terrainHeight(vec2 at, float lodM, float reading) {
   float base = reading * reading * 4200. * smoothstep(0., 1., clearOf(at));
+  float nearHeight = 0., useNear = 0.;
   if (hWindow > .5) {
     vec2 uv = (at - wfFieldBox.xy)/wfFieldBox.zw;
     vec2 edge = abs(uv - .5);
-    float useNear = 1. - smoothstep(.33,.45,max(edge.x,edge.y));
+    useNear = 1. - smoothstep(.33,.45,max(edge.x,edge.y));
     if (useNear > 0.) {
-      float nearHeight = textureLod(wfField,uv,0.).a;
-      if (useNear >= .999) return nearHeight;
-      base = mix(base, nearHeight, useNear);
+      nearHeight = chartHeight(uv*vec2(textureSize(wfField,0))-.5);
+      if (useNear >= 1.) return nearHeight;
     }
   }
-  if (base < 120.) return base;
-  float r1 = textureLod(hNoise, at / 23000. + vec2(.37, .81), max(0., lodM - 5.5)).r, r2 = textureLod(hNoise, at.yx / 6100. + vec2(.13, .47), max(0., lodM - 3.6)).r;
-  return base * (1. - smoothstep(120., 600., base) * (.4 * abs(2. * r1 - 1.) + .16 * abs(2. * r2 - 1.)));
+  // Cut ravines only into the far map. The chart already contains its own.
+  if (base > 120.) {
+    float r1 = textureLod(hNoise, at / 23000. + vec2(.37, .81), max(0., lodM - 5.5)).r, r2 = textureLod(hNoise, at.yx / 6100. + vec2(.13, .47), max(0., lodM - 3.6)).r;
+    base *= 1. - smoothstep(120., 600., base) * (.4 * abs(2. * r1 - 1.) + .16 * abs(2. * r2 - 1.));
+  }
+  return mix(base,nearHeight,useNear);
 }
 float groundAt(vec2 at, float lodM, out vec4 reg) {
   reg = texture2D(hRegion, (at - hRegBox.xy) / hRegBox.zw);
@@ -280,29 +295,72 @@ float hPatch(vec2 m, float size, float px, int sizes) {
 // a point of space as a place on the frame's map
 vec2 mapOf(vec3 p) { vec2 q = p.xz / length(p); float s = dot(q, q); return q * RE * (1. + s * (.16666667 + s * .075)); }
 #ifdef RELIEF
-// Shared by the atmosphere and the final pixels where a ridge cuts into
-// the sky. A negative result marks a miss at the march's maximum range.
+// The two passes use the same height test and refine the same crossing.
+uniform sampler2D hPeaks;
+float clearance(vec3 d, float b, float t) {
+  vec4 reg;
+  return altAt(b,t) - groundAt(mapOf(hCam + t*d), log2(max(t*hPix, 50.)), reg);
+}
+float crossing(vec3 d, float b, float lo, float hi, float above, float below) {
+  for (int j=0; j<5; j++) {
+    float mid = .5*(lo+hi);
+    float gap = clearance(d,b,mid);
+    if (gap < 0.) { hi=mid; below=-gap; }
+    else { lo=mid; above=gap; }
+  }
+  return mix(lo,hi,above / max(above+below, .00001));
+}
+// The ray may start only metres above a wide plain. A fixed number of
+// short steps used to stop there, leaving sky under the distant peaks.
 float sightTerrain(vec3 d, float b, float water) {
   float r0, r1;
-  if (!shell(b, hReliefTop, r0, r1) || r1 <= 0.) return 0.;
-  float t = max(r0, 0.), stopAt = water > 0. ? water : r1, last = t;
-  vec4 reg;
-  for (int i = 0; i < 96; i++) {
-    float gap = altAt(b,t) - groundAt(mapOf(hCam + t*d), log2(max(t*hPix, 50.)), reg);
-    if (gap < 0.) {
-      if (i == 0) return 0.;
-      for (int j = 0; j < 5; j++) {
-        float mid = .5 * (last+t);
-        if (altAt(b,mid) < groundAt(mapOf(hCam+mid*d), log2(max(mid*hPix, 50.)), reg)) t = mid;
-        else last = mid;
+  if (!shell(b,hReliefTop,r0,r1) || r1<=0.) return 0.;
+  float t = max(0.,r0), stopAt = water>0. ? min(water,r1) : r1;
+  float last = t, above = 0.;
+  // Even without a clear run, the linear then geometric minimum stride
+  // covers the whole visible shell in fewer than 320 samples.
+  float stride = max(84., .00042*stopAt);
+  // A diagonal ray can also cross at most 4*n triangle edges on a
+  // single n by n chart, including the diagonals within its cells.
+  for (int i=0; i<1344; i++) {
+    vec2 m = mapOf(hCam+t*d);
+    if (stopAt-t > 800.) {
+      // Leave room for both bilinear filters, the 375 m local height
+      // samples, and projection scale. The lowest point on the segment
+      // may lie between its endpoints when looking across the horizon.
+      vec4 tops = textureLod(hPeaks,(m-hRegBox.xy)/hRegBox.zw,0.);
+      tops = 4200.*tops*tops + 5.;
+      vec4 span = vec4(.30,1.25,3.2,7.1) * (hRegBox.z/float(textureSize(hPeaks,0).x));
+      float bottom = altAt(b,clamp(-b,t,min(stopAt,t+span.w)));
+      float skip = bottom>tops.w ? span.w : bottom>tops.z ? span.z : bottom>tops.y ? span.y : bottom>tops.x ? span.x : 0.;
+      if (skip>0.) {
+        if (t+skip>=stopAt) return 0.;
+        last=t; above=bottom-tops.x; t+=skip;
+        continue;
       }
-      return t;
     }
-    if (t >= stopAt) return 0.;
-    last = t;
-    t = min(stopAt, t + max(max(84., .012*t), .73*gap));
+    vec4 reg;
+    float gap = altAt(b,t) - groundAt(m,log2(max(t*hPix,50.)),reg);
+    if (gap<0.) return i==0 ? 0. : crossing(d,b,last,t,above,-gap);
+    if (t>=stopAt) return 0.;
+    last=t; above=gap;
+    float stepM = max(max(stride,.015*t),.73*gap);
+    if (hWindow>.5 && gap < stepM*1.4) {
+      vec2 uv = (m-wfFieldBox.xy)/wfFieldBox.zw;
+      if (max(abs(uv.x-.5),abs(uv.y-.5)) < .45) {
+        // When grazing a hillside a sample either side of the crest
+        // can miss it. Test the edge itself before entering the next face.
+        float cells = float(textureSize(wfField,0).x);
+        vec2 xy = uv*cells-.5;
+        vec3 slope = vec3(d.xz,d.x+d.z);
+        vec3 along = vec3(xy,xy.x+xy.y)*sign(slope);
+        vec3 next = (floor(along+.001)+1.-along)/max(abs(slope),vec3(.00001));
+        stepM = min(stepM, max(1.,min(min(next.x,next.y),next.z)*wfFieldBox.z/cells));
+      }
+    }
+    t = min(stopAt,t+stepM);
   }
-  return -last;
+  return 0.;
 }
 #endif
 // (the haze is in two layers: the deep one, and the sea's own boundary layer under it, which is what limits how far
@@ -1090,23 +1148,30 @@ void main() {
   vec4 second = .25 * (texture2D(hAir2, vUv + e1) + texture2D(hAir2, vUv - e1) + texture2D(hAir2, vUv + e2) + texture2D(hAir2, vUv - e2));
   vec3 color = vec3(0.), countryC = vec3(0.);
   float lit = 0.;
+  #ifdef WORLD
+    vec4 mask = texture2D(hMask, vUv);
+  #endif
   float fade = 1., graze = 0., onLand = 0., sheetBlend = 1., urbanJoin = 1.;
   #ifdef RELIEF
   {
     // Where the air pass found the land standing in the look's way (its own answers for the samples round this one,
     // unblended), the place is found again here to the picture's own fineness, so a ridge has an edge.
     ivec2 size = textureSize(hAir2, 0), at = ivec2(floor(vUv * vec2(size) - .5));
-    float near = 9e9, far = 0., bound = 1.; int hits = 0;
+    float near = 9e9, far = 0.; int hits = 0;
     for (int i = 0; i < 4; i++) {
       float h = texelFetch(hAir2, clamp(at + ivec2(i & 1, i >> 1), ivec2(0), size - 1), 0).a;
       if (h > 0.) { hits++; near = min(near, h); far = max(far, h); }
-      else if (h < 0.) bound = min(bound, -h);
     }
     // A coarse atmospheric cell can contain both ground haze and
     // open sky. At the skyline use the final ray to decide which half
     // to filter. This also keeps a dark band out of the clear sky.
     if (far > 0. && hits < 4 && !ground) {
       float edge = sightTerrain(d, b, 0.);
+      #ifdef WORLD
+        // A pixel on the lip can cover the mesh even if its centre
+        // narrowly misses the facet. Keep its air on the terrain side.
+        if (edge <= 0. && mask.a > .5) edge = near*1e6;
+      #endif
       if (edge > 0.) { ground = true; s0 = edge; }
       vec2 f = fract(vUv * vec2(size) - .5);
       vec4 same = vec4(0.), other = vec4(0.);
@@ -1128,34 +1193,27 @@ void main() {
       // opposite atmosphere, so a slowly sloping night ridge doesn't
       // acquire a hard one-pixel stair at every new row of the frame.
       float overlap = smoothstep(.046,.91,opposite);
+      #ifdef WORLD
+        // The distant mesh behind this crest already fills the sky
+        // samples. Mixing sky in again paints a white rim on the ridge.
+        overlap *= 1. - min(1., mask.r + mask.a);
+      #endif
       vec4 skyline = mix(same / max(weight,.001), other / max(opposite,.001), .48*overlap);
       air = mix(air,skyline,smoothstep(.04,.86,second.g));
-    } else if (far > 0.) {
-      float lo = near * .8e6, hi = min(min(far * 1.25, bound) * 1e6, ground ? s0 : 9e5);
-      vec4 rg;
-      vec2 point = mapOf(hCam + hi * d);
-      float below = groundAt(point, log2(max(hi * hPix, 50.)), rg) - altAt(b, hi);
-      if (below > (bound < 1. ? 0. : -1.)) {
-        // A few bisections bracket the nearest ridge, but that interval
-        // can still span an entire country road. Solve the final crossing
-        // on the slope between the two samples so lanes stay continuous.
-        float above = -1.;
-        for (int j = 0; j < 6; j++) {
-          float mid = .5 * (lo + hi);
-          float gap = altAt(b, mid) - groundAt(mapOf(hCam + mid * d), log2(max(mid * hPix, 50.)), rg);
-          if (gap < 0.) { hi = mid; below = -gap; }
-          else { lo = mid; above = gap; }
-        }
-        ground = true;
-        s0 = above < 0. ? hi : mix(lo, hi, above / max(above + max(0., below), 1e-5));
-      } else if (!ground && hits == 4) {
-        // The far end of a coarse bracket can be on the *back* of
-        // the mountain. Check the intervening crest before accepting
-        // a miss, or a strip of near-ground air will be drawn as sky.
-        float ridge = sightTerrain(d,b,0.);
-        if (ridge > 0.) { ground = true; s0 = ridge; }
-        else air = texture2D(hAir,vUv + vec2(0.,1.5*hAirCell.y));
+    } else if (hits > 0) {
+      // A broad interval around two overlapping hills may include a
+      // valley. A binary search there can select the back of either hill.
+      // Use the cheap local solve only on a single continuous surface.
+      float first = near*1e6, last = far*1e6;
+      float hit = 0.;
+      if (hits==4 && last-first < .12*first) {
+        float pad = max(8., .005*first);
+        float lo = max(0., first-pad), hi = min(last+pad, ground ? s0 : 9e5);
+        float above = clearance(d,b,lo), below = -clearance(d,b,hi);
+        if (hi>lo && above>=0. && below>=0.) hit = crossing(d,b,lo,hi,above,below);
       }
+      if (hit<=0.) hit = sightTerrain(d,b,ground ? s0 : 0.);
+      if (hit>0.) { ground=true; s0=hit; }
     }
   }
   #endif
@@ -1671,7 +1729,6 @@ void main() {
     // Bound it before night gain and preserve the surface coverage.
     if (any(isnan(scene.rgb)) || any(isinf(scene.rgb))) scene.rgb = vec3(0.);
     scene.rgb = clamp(scene.rgb, vec3(0.), vec3(64.));
-    vec4 mask = texture2D(hMask, vUv);
     // Both coverage and the high part of the distance use multiples
     // of four. A quarter-covered fragment then survives the multisample
     // resolve without rounding either one off by a whole byte. On a
@@ -1720,7 +1777,10 @@ void main() {
     #endif
     vec3 own = mix(sheetC, color * scene.a, graze * (1. - thing));
     own = mix(color * scene.a, own, urbanJoin);
-    color = mix(color, color * (1. - scene.a) + own, mix(1. - fade, 1., thing) * (ground ? 1. : thing));
+    // Mesh colour already includes multisample coverage. Where both
+    // ground and a backdrop share the pixel, together they hide the sky.
+    float visible = ground ? mix(1.-fade,1.,thing) : (mask.a>0. ? 1. : thing);
+    color = mix(color, color * (1. - scene.a) + own, visible);
   #endif
   // What stands in the world above the horizon (an aircraft on the apron, a hangar, a tower) hides the sky behind
   // it, and is veiled by the air as far as itself and no farther: not by the whole sky's light, which would wipe it out.
@@ -1925,7 +1985,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   u.hPlain = {value: new THREE.Vector3()};
   u.hWash = {value: new THREE.Vector2(2e7, 2e7)};
   u.hMetroCut = {value: new THREE.Vector2()};
-  u.hRegion = {value: null}; u.hRegBox = {value: new THREE.Vector4(0, 0, 1, 1)}; u.hMetro = {value: new THREE.Vector4(1, 1, -1, -1)};
+  u.hPeaks = {value: null}; u.hRegion = {value: null}; u.hRegBox = {value: new THREE.Vector4(0, 0, 1, 1)}; u.hMetro = {value: new THREE.Vector4(1, 1, -1, -1)};
   u.hClaims = {value: Array.from({length: 4}, () => new THREE.Vector4(1, 1, -1, -1))}; u.hLandLight = {value: new THREE.Vector4(.42, .58, .88, 1)};
   u.hCores = {value: Array.from({length: 12}, () => new THREE.Vector3())}; u.hFieldA = {value: Array.from({length: 4}, () => new THREE.Vector4())}; u.hWays = {value: Array.from({length: 24}, () => new THREE.Vector4())}; u.hFieldB = {value: Array.from({length: 4}, () => new THREE.Vector4())};
   let worksKey = '', regionNow = null;
@@ -1999,7 +2059,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     }
     // the region's rule on this frame's map, and the cores and airfields nearest where the camera looks
     regionNow = regionTexture(frame, REGION_HALF);
-    u.hRegion.value = regionNow.texture; u.hRegBox.value.fromArray(regionNow.box); { const at = toLocal(frame, free); regionNow.seen = reliefInSight(regionNow, at.x, at.z, free.alt); u.hReliefTop.value = regionNow.seen + 80; }
+    u.hPeaks.value = regionNow.peaks; u.hRegion.value = regionNow.texture; u.hRegBox.value.fromArray(regionNow.box); { const at = toLocal(frame, free); regionNow.seen = reliefInSight(regionNow, at.x, at.z, free.alt); u.hReliefTop.value = regionNow.seen + 80; }
     { const key = [frame.id, Math.round(anchor.x / 15000), Math.round(anchor.z / 15000)].join('/');
       if (key !== worksKey) {
         worksKey = key;

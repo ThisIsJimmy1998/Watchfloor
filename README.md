@@ -29,14 +29,9 @@ the design note.
 
 ## A watch
 
-The work of a watch is five steps, and the watch floor numbers them in that
-order at the bottom right: **1 Requirements, 2 Tasking, 3 Sensors, 4 Imagery,
-5 Report**. Each step opens its page and says in a word what is waiting there
-(requirements open, aircraft on task, the collector in reach or the next
-access, exposures to exploit, findings to report and the nearest deadline),
-and the one that most needs you is marked. Nothing is locked: every page can
-be opened at any time, in any order, from the steps or from where it always
-was.
+The four workflow tabs at bottom right are **1 Requirements, 2 Tasking &
+Sensors, 3 Imagery, 4 Report**. Each shows what is waiting. The highlighted
+tab points to the most time-sensitive work. You can open them in any order.
 
 - **Brief.** The J2, the collection manager and the METOC officer set out the
   question, your collectors and the conditions. Each comes up on a comms
@@ -48,8 +43,13 @@ was.
    heavy load, which forces triage). Each names a target, the level of
    knowledge asked (identify, classify or target), the sharpness that level
    needs, and the latest time the information is of value (LTIOV).
-- **Step 2, Tasking.** Task the aircraft. Open a requirement and choose **Collect**, or use
-   **Task aircraft**. Three MQ-9A Reapers are parked on Luzon and Palawan; an
+   Select a PIR to read its location or latest estimate, reporting window,
+   evidence and report status. For a two-part question you can switch between
+   the fixed and moving subjects.
+- **Step 2, Tasking & Sensors.** Choose a PIR under **Plan by PIR** to compare
+   aircraft and satellite passes, or choose **Task** beside an aircraft.
+   The **Collect** shortcut takes you straight to that PIR's collection plan.
+   Three MQ-9A Reapers are parked on Luzon and Palawan; an
    MQ-4C Triton and an RQ-4B Global Hawk hold over the Philippine Sea; and
    two low-observable aircraft wait on the ground, an RQ-170 at Basa and an
    RQ-180 on Guam (see [the seven aircraft](#the-seven-aircraft)). Every
@@ -60,7 +60,7 @@ was.
    The RQ-170 also leaves when it has only the fuel to get home.
    An aircraft sent after a subject under way that does not find it at the
    estimate searches for it by itself: its crew flies a pattern out from the
-   datum, examines what it finds, and calls you, with the clock held, when it
+   datum, examines what it finds, and calls you when it
    holds a contact matching the last report. A radar finds quickly; a turret
    under cloud searches slowly and can fail. The crew says where the contact
    is and never what it is: identifying it is yours, from an exposure. On the
@@ -73,29 +73,31 @@ was.
    and not reported, and may not be there at all. An exposure answers for the
    part it shows, and the report rests on both.
 - **Ride the orbits.** Eight satellites fly real orbits from public elements.
-   They are never tasked. When one rises over an open requirement the clock
-   holds and tells you how long the access lasts and when it peaks. **Next
-   event** runs the clock to the next moment that needs you. The clock runs
-   at 1, 10, 50, 100 or 1000 times real time, forward or back. The watch
-   starts paused at **1×**, including after a reload or a saved game.
-   Click **Play** or press **P**. Deadline markers sit below the controls.
-- **Step 3, Sensors.** Operate the sensors and take exposures. The console shows what the collector's sensor is
+   They are never tasked. An access alert gives the duration and peak of
+   each pass over an open requirement. **Next event** jumps to the next alert.
+   The clock starts at **1×** when you enter the live exercise. Choose **1×**,
+   **10×**, **50×**, **100×** or **1000×**. The timeline shows progress.
+   Alerts, menus and working on imagery all leave the clock running.
+- **Operate a sensor.** From Tasking & Sensors, choose **Sensor** on a collector
+   or use **Sensor overview** to compare current access. The console shows what the collector's sensor is
    pointed at now, in one continuous world: sea, coast and country, with
    every requirement's target standing in it where it really is. A satellite
    looks along its ground track and slews onto a target in the minute before
    the access opens; an aircraft looks ahead until its target is in reach.
    Use the camera panel to zoom and steer. Click an arrow for one step or
-   hold it for repeated movement. **R** returns to the target. Wait for the
+   hold it for repeated movement. **Lock forward** (**L**) follows the
+   aircraft’s heading through turns and keeps the camera level. Zoom remains
+   available. Unlock to steer again. **R** returns to the target. Wait for the
    top of the pass and take the exposure. An aircraft that carries more than one sensor shows them
    beside its name: click one, or press **M** to step through them (a
    Reaper's camera, infrared and radar). A collector with one sensor has no
    such control. The picture is rendered from what is really there, as that
    sensor would see it at that moment.
-- **Step 4, Imagery.** Exploit the imagery. Open an exposure from the library. Magnify it,
+- **Step 3, Imagery.** Exploit the imagery. Open an exposure from the library. Magnify it,
    adjust it, measure hulls and aircraft on the ground, compare it with
    another image of the target, and record what it shows on the worksheet.
    "Not determinable from this image" is an answer, and often the right one.
-- **Step 5, Report.** Report before the LTIOV. File an Initial Phase Interpretation Report (IPIR), or a
+- **Step 4, Report.** Report before the LTIOV. File an Initial Phase Interpretation Report (IPIR), or a
    Supplemental report (SUPIR) that supersedes it. Cite the images, state what
    they show, give your certainty (possible, probable, confirmed), list the
    limitations, and choose a reporting channel that is up. You may also report
@@ -105,18 +107,14 @@ was.
    target, what each image could support, and what the Red commander did and
    why. Save it as a single HTML file.
 
-Rewind at any time to review what happened. Decisions are made only at the
-latest time; the past is read-only.
-
-**Esc** opens the game menu from the map or sensor console and pauses the watch.
+**Esc** opens the game menu from the map or sensor console.
 **New Game** draws a different seed with a new PIR lineup, issue times and
 weather pattern. **Restart Game** replays the current seed. Both ask for
 confirmation and start at 00:00 UTC at 1×. Named saves stay available.
 **Load game → The watch you left** recovers the last watch with progress.
 **Save game** names a snapshot. **Load game** restores the clock, orders,
-exposures, findings, fixes and reports, then leaves the watch paused. Use
-**Resume game** or press Esc again to return to your previous view and play
-state. If another dialog is open, Esc closes it first. Use **Map** to leave a
+exposures, findings, fixes and reports, then continues at **1×**. A reload also starts
+at **1×**. Use **Return to game** or press Esc again to close the menu. If another dialog is open, Esc closes it first. Use **Map** to leave a
 sensor feed. **Ctrl+S** (Cmd+S on a Mac) saves at once under the default name,
 from the sensor console and the exploitation desk as well. The watch in
 progress is also kept automatically, as before, and is listed as the autosave.
@@ -126,8 +124,8 @@ See [Where your work is kept](#where-your-work-is-kept).
 The row shows the runway queue and release time, departure phase, en route ETA
 or on-station activity. Select **Retask** to change the assignment.
 
-**Airfield traffic.** Open a Reaper feed at the start of the watch and press
-**P** to run the clock. The view follows nearby traffic and zooms gently
+**Airfield traffic.** Open a Reaper feed at the start of the watch.
+The view follows nearby traffic and zooms gently
 as an aircraft takes off or approaches. Any manual adjustment takes over.
 Press **R** to let it follow again. A ground feed opens at **1×** so you can
 watch the takeoff and hear the full radio exchange. The map keeps its previous
@@ -139,7 +137,15 @@ wait and arrival estimate when tasking a collector. You can change or cancel
 a queued launch. A radar-only aircraft gets a scenery view while the radar
 is off at the field. You cannot take an exposure from that view.
 
-Under **Esc → Audio**, set the volume of local radio calls and ambient effects
+**J-20 intercepts.** A nearby patrol can challenge the collector you are
+watching. A Mandarin radio warning appears in red and the clock returns
+to 1×. **Retask** starts a withdrawal and opens the assignment list.
+**Proceed** gives you three to four minutes of exercise time to collect
+if a target is in reach. Staying on course without answering also risks
+loss. Closing the feed never cancels an engagement. Once an aircraft is
+lost, its sensor shows static and the time the feed ended.
+
+Under **Esc → Audio**, set the volume of radio calls, fighter takeoffs and ambient effects
 separately, toggle captions or run a radio check. Synthetic voices and the
 airfield scenery work offline. The visiting flights follow a fictional schedule
 and the landscape is an artistic reconstruction.
@@ -323,7 +329,7 @@ These are original, procedural scenes. The regional coastline, photographs
 and charted locations guide the layouts. Individual buildings, streets,
 vegetation and intervening terrain are artistic approximations. Nearby
 vehicles and pedestrians are drawn when a crew is watching. Their positions
-come from the watch clock, so returning to a view or rewinding it preserves
+come from the watch clock, so returning to a view at the same time preserves
 continuity. Parked vehicles and static displays stay put.
 
 ## Quick start
@@ -394,7 +400,7 @@ repository is a public web address.
 The server holds the compiled exercise and the clock. Your orders, exposures,
 worksheets and reports are kept in the browser that played the watch, with the
 pictures in the browser's own database. Clearing site data removes them. The
-watch is replayed from that record, so a reload, a rewind and the outbrief all
+watch is replayed from that record, so a reload, a saved game and the outbrief all
 give the same result.
 
 A named save (**Esc → Save game**) is that record, the time on the clock and where
@@ -487,7 +493,7 @@ file.
 `watchfloor/tracks.py`. Run it after a change to what an exercise contains.
 
 To play the start of a watch in a real browser against a running local
-application (the typed briefing, the five steps, the speeds, task an aircraft,
+application (the typed briefing, the four steps, the speeds, task an aircraft,
 ride a satellite pass, take an exposure, exploit it, file a report, save the
 watch, play on, go back to the save, export and import it, reload, read the
 outbrief):
@@ -529,7 +535,7 @@ frontend/src/viewfinder.js, camera-session.js, exploit.js
                                      the sensor console and the exploitation bench
 frontend/src/cast.js, transmission.js
                                      the mission briefing and the typed transmissions of the briefers
-frontend/src/workflow.js             the watch in five steps: what is waiting at each, and which needs the analyst
+frontend/src/workflow.js             the watch in four steps: what is waiting at each, and which needs the analyst
 frontend/src/saves.js, saves-ui.js, pictures.js
                                      named saves, their dialog, and the exposures' pictures drawn again from the record
 frontend/src/reporting.js, report-desk.js, scoring.js, outbrief.js

@@ -45,6 +45,27 @@ export function regionField(frame, half) {
   if (kept.size > 4) kept.delete(kept.keys().next().value);
   return out;
 }
+// Maximum encoded height in squares reaching 1, 2, 4 and 8 cells in
+// every direction. Each pass expands the previous square, including
+// diagonals. A ray above the whole square can cross it in a single step.
+export function terrainCeilings(data, n = REGION_CELLS) {
+  const out = new Uint8Array(n*n*4), row = new Uint8Array(n*n);
+  for (let level=0; level<4; level++) {
+    const r = level ? 1 << (level-1) : 1;
+    const source = level ? out : data, channel = level ? level-1 : 0;
+    for (let j=0; j<n; j++) for (let i=0; i<n; i++) {
+      const base = j*n;
+      row[base+i] = Math.max(source[4*(base+i)+channel],
+        source[4*(base+Math.max(0,i-r))+channel], source[4*(base+Math.min(n-1,i+r))+channel]);
+    }
+    for (let j=0; j<n; j++) {
+      const base = j*n, a = Math.max(0,j-r)*n, b = Math.min(n-1,j+r)*n;
+      for (let i=0; i<n; i++) out[4*(base+i)+level] = Math.max(row[base+i],row[a+i],row[b+i]);
+    }
+  }
+  return out;
+}
+
 const textures = new Map();
 export function regionTexture(frame, half) {
   const field = regionField(frame, half);
@@ -52,10 +73,17 @@ export function regionTexture(frame, half) {
   if (!t) {
     t = new THREE.DataTexture(field.data, REGION_CELLS, REGION_CELLS, THREE.RGBAFormat);
     t.magFilter = t.minFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true;
+    const peaks = new THREE.DataTexture(terrainCeilings(field.data), REGION_CELLS, REGION_CELLS, THREE.RGBAFormat);
+    peaks.magFilter = peaks.minFilter = THREE.NearestFilter;
+    peaks.needsUpdate = true;
+    t = {texture:t, peaks};
     textures.set(field.key, t);
-    if (textures.size > 4) { const old = textures.keys().next().value; textures.get(old).dispose(); textures.delete(old); }
+    if (textures.size > 4) {
+      const [old, maps] = textures.entries().next().value;
+      maps.texture.dispose(); maps.peaks.dispose(); textures.delete(old);
+    }
   }
-  return {texture: t, ...field};
+  return {...t, ...field};
 }
 // The high-rise cores and the airfields nearest a point of a frame, in the frame's metres, for a shader's short lists:
 // cores as [x, z, radius m], runways as [x, z, cos, sin of the heading, half-length m, strips].

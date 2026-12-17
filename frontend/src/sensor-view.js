@@ -40,7 +40,7 @@ import {wakeClock} from './water-foam.js';
 import {createWorldGround, mainlandOf} from './world-ground.js';
 import {conditions, tideAt} from './weather-visuals.js';
 import {createAtmosphere} from './sensor-atmosphere.js';
-import {createHorizon, gazeOf, touching, drop, groundRange, reachFrom, EARTH} from './sensor-horizon.js';
+import {createHorizon, gazeOf, touching, solid, drop, groundRange, reachFrom, EARTH} from './sensor-horizon.js';
 import {buildBaseScene} from './scenes-blue.js';
 import {createFilm} from './sensor-film.js';
 import {addShade, addStandShade, resetShade} from './aircraft-shade.js';
@@ -493,6 +493,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     resetShade();
     for (const entry of flock.values()) entry.holder.visible = false;
     const overhead=new Map();
+    let tangent;
     for (const a of [...(view.blue || []), ...(view.traffic || []), ...(view.redAir || [])]) {
       if (a.id === view.own) continue;
       // Visits have unique flight IDs. Reuse the same airframe when it comes back.
@@ -511,7 +512,16 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
       entry.holder.userData[red?'red':'blue'] = a.id;
       const at = toLocal(frame, a);
       if (!red && view.free && view.mode === 'EO') addShade(a, at);
-      entry.holder.position.set(at.x, a.alt * 1000, at.z);
+      const pos = entry.holder.position;
+      pos.set(at.x, a.alt * 1000, at.z);
+      if (view.free && (red || a.agl > 0)) {
+        // At altitude a horizon look can anchor 150 km ahead. Project
+        // neighbours into the camera's tangent frame too. Undo the centre
+        // drop here because the shared shader applies it to every vertex.
+        tangent ??= touching(aim);
+        pos.copy(tangent.point(solid(at, a.alt * 1000)));
+        pos.y += drop(Math.hypot(pos.x - aim.x, pos.z - aim.z));
+      }
       entry.holder.rotation.y = (90 - a.heading) * RAD;
       entry.group.rotation.set((a.bank || 0) * RAD, 0, (a.pitch || 0) * RAD);
       entry.update(a, t, world);
@@ -799,7 +809,10 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     // On a close encounter another aircraft is nearer than the ground.
     // Tighten only while necessary, to preserve distant depth precision.
     for (const {holder} of flock.values()) if (holder.visible) {
-      const metres=holder.position.distanceTo(eye);
+      // The CPU bound still has its flat-world height. Use the curved
+      // position for clipping or the near plane can swallow a whole flyby.
+      const {x, y, z} = holder.position;
+      const metres = sight3.set(x, y - drop(Math.hypot(x - aim.x, z - aim.z)), z).distanceTo(eye);
       camera.near=Math.min(camera.near,Math.max(.6,(metres-35)*.33));
     }
     camera.far = Math.min(9e5, 3e4 + 4 * Math.sqrt(2 * EARTH * Math.max(1, free.alt)));

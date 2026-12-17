@@ -1,5 +1,13 @@
 # Changelog
 
+## Mountain rendering, planning and live flight operations · 2026-12-17
+
+- The live watch starts at 1×. Notifications and menus leave it running. Removed the pause and rewind controls.
+- Added forward camera lock, fighter takeoff sound with its own mixer control, and a spoken Mandarin warning when a J-20 patrol intercepts a collector in FPV.
+- Added Proceed and Retask decisions. Lost feeds show static with the UTC time of loss, including when reopened.
+- Corrected gaps below distant peaks, overlapping ridges and bright seams between the foreground terrain and haze in low-angle sensor views.
+- Combined aircraft tasking and sensor operation in one workflow tab. PIRs now open an intelligence brief with the reporting window, location information, required detail and evidence status.
+
 ## Terrain, weather and the Red watch · 2026-12-17
 
 - Expanded Metro Manila, Quezon City and La Mesa, the Luzon coast and uplands, the Batanes, Romblon, Subic, Hainan and the offshore banks. Added the new Subi, Loaita and North Danger scenes.

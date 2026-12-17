@@ -77,11 +77,11 @@ test('the Reaper hears a hold and readback, a runway clearance, then a handoff a
 
 test('mixer preferences survive reopening and captions work with muted speech', async () => {
   const storage = memoryStorage();
-  assert.deepEqual(mixerSettings({getItem() { throw Error(); }}), {radio: 70, ambient: 0, captions: true});
+  assert.deepEqual(mixerSettings({getItem() { throw Error(); }}), {jets: 55, radio: 70, ambient: 0, captions: true});
   const radio = createRadio('', storage, {level() {}, enable() {}});
   await radio.set('ambient', 45);
   await radio.set('radio', 0);
-  assert.deepEqual(mixerSettings(storage), {radio: 0, ambient: 45, captions: true});
+  assert.deepEqual(mixerSettings(storage), {jets: 55, radio: 0, ambient: 45, captions: true});
   const caption = {hidden: true}, s = sight(reaper, 0);
   radio.attach(caption);
   try {

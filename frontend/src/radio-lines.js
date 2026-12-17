@@ -111,4 +111,5 @@ export const lines = {
   "monitor": [1005840, 7200, "Monitor tower at the hold line."],
   "patrol": [1013040, 12096, "Operations, ground. Next patrol flight is on the move."],
   "readback": [1025136, 8496, "Copy, ground. We have the traffic in sight."],
+  "J20.warning": [1033632, 18576, "前方无人机，你正在进入限制空域。立即转向，离开该空域！"],
 };

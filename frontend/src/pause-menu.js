@@ -22,8 +22,8 @@ export function openPauseMenu(shell, {clock, audio, saves, onClose, onMap, onRes
     dialog.className = 'wf-modal wf-pause' + (files ? ' wf-saves' : '');
     dialog.setAttribute('aria-label', titles[page]);
     dialog.innerHTML = `<header>
-      <div><small>WATCH PAUSED &nbsp; / &nbsp; ${clockText(clock.t)}Z &nbsp; / &nbsp; SEED ${Number(saves.world.seed)}</small><h2>${titles[page]}</h2></div>
-      <button type="button" data-back>${page === 'menu' ? 'Resume' : 'Back'} <kbd>Esc</kbd></button>
+      <div><small><span data-clock>${clockText(clock.t)}Z · ${clock.rate}×</span> &nbsp; / &nbsp; SEED ${Number(saves.world.seed)}</small><h2>${titles[page]}</h2></div>
+      <button type="button" data-back>${page === 'menu' ? 'Close' : 'Back'} <kbd>Esc</kbd></button>
     </header>`;
     dialog.querySelector('[data-back]').onclick = back;
     if (files) {
@@ -43,8 +43,9 @@ export function openPauseMenu(shell, {clock, audio, saves, onClose, onMap, onRes
     } else if (page === 'audio') {
       const body = document.createElement('div');
       body.className = 'wf-mixer';
-      body.innerHTML = `<p>Hear local tower and pilot calls in aircraft feeds near a Blue airfield. Use 1× to follow a whole exchange.</p>
-        <label>Air traffic control <output></output><input type="range" min="0" max="100" data-level="radio" aria-label="Air traffic control volume"></label>
+      body.innerHTML = `<p>Hear tower calls near Blue airfields and Mandarin warnings during a J-20 intercept. Use 1× to follow a whole exchange.</p>
+        <label>Radio calls <output></output><input type="range" min="0" max="100" data-level="radio" aria-label="Air traffic control volume"></label>
+        <label>Fighter takeoffs <output></output><input type="range" min="0" max="100" data-level="jets" aria-label="Fighter takeoff volume"></label>
         <label>Ambience and effects <output></output><input type="range" min="0" max="100" data-level="ambient" aria-label="Ambience and effects volume"></label>
         <label><input type="checkbox" data-captions> Radio captions</label>
         <button type="button" class="wf-primary" data-test>Radio check</button>
@@ -77,7 +78,7 @@ export function openPauseMenu(shell, {clock, audio, saves, onClose, onMap, onRes
         button.innerHTML = `<span>${name}</span><small>${hint}</small>`;
         button.onclick = run; menu.append(button);
       }
-      choice('resume', 'Resume game', '▶', () => close());
+      choice('resume', 'Return to game', '↵', () => close());
       choice('save', titles.save, 'Ctrl / ⌘ S', () => show('save'));
       choice('load', titles.load, '›', () => show('load'));
       choice('audio', titles.audio, '›', () => show('audio'));
@@ -102,5 +103,10 @@ export function openPauseMenu(shell, {clock, audio, saves, onClose, onMap, onRes
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) back();
   });
   show(initial);
-  return {close, back, refresh: () => saveView?.refresh()};
+  function updateTime() {
+    const node = dialog.querySelector('[data-clock]');
+    const label = clockText(clock.t) + 'Z · ' + (clock.playing ? clock.rate + '× live' : 'End');
+    if (node && node.textContent !== label) node.textContent = label;
+  }
+  return {close, back, updateTime, refresh: () => saveView?.refresh()};
 }
