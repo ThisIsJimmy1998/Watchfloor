@@ -144,18 +144,23 @@ export function unrealCamera(scene, camera, sun, sky) {
       tint:sun.color.toArray(), power:sun.intensity, ambient:sky.intensity, objects:[]};
     const state = {key, captured, seq, vp:vp.clone(), t, forward:ahead.clone(), ground:current.clone(), width, height};
     const visible = candidates(shown, vp, cache);
-    let vertices = 0, fresh = 0;
+    let vertices = 0, fresh = 0, added = 0;
     for (const part of visible) {
       if (vertices + part.n > 1800000 || packet.objects.length >= 400) continue;
       let id = part.id || cache.get(part.geometry);
       if (id === false) continue;
       if (!id) {
-        if (!exact && fresh >= 8) { state.more = true; continue; }
+        // Spread large, previously unseen scene batches across frames so
+        // cold scenery cannot monopolize the render thread on approach.
+        if (!exact && fresh && (fresh >= 8 || added + part.n > 420000)) {
+          state.more = true;
+          continue;
+        }
         const binary = encodeMesh(part.geometry, part.material);
         if (!binary) continue;
         id = await upload(binary, signal);
         cache.set(part.geometry, id);
-        ++fresh;
+        ++fresh; added += part.n;
         if (!id) continue;
       }
       vertices += part.n;

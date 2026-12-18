@@ -27,7 +27,9 @@ MESH_BUDGET = 512 * 1024 * 1024
 MESH = re.compile(r"/api/unreal/mesh/([0-9a-f]{64})")
 MAX_VIEW = 1024 * 1024
 MAX_FRAME = 64 * 1024 * 1024
-TIMEOUT = 2.0
+# A cold Metal scene can span several ticks while large airfield buffers
+# arrive. The client independently bounds the time it can use a preview.
+TIMEOUT = 5.0
 FRAME = "/api/unreal/frame"
 READY = "/api/unreal/ready"
 
@@ -202,11 +204,11 @@ class Handler(local.Handler):
             frame = self.server.exchange.render(raw, seq)
         except OSError:
             return self._error(HTTPStatus.SERVICE_UNAVAILABLE, "Frame exchange unavailable")
-        if frame is None:
-            return self._error(HTTPStatus.GATEWAY_TIMEOUT, "Renderer did not return this frame")
         # Leaving the sensor aborts its pending fetch. The simulation and
         # next request are independent of that client.
         try:
+            if frame is None:
+                return self._error(HTTPStatus.GATEWAY_TIMEOUT, "Renderer did not return this frame")
             self._reply(HTTPStatus.OK, frame, "application/octet-stream")
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
