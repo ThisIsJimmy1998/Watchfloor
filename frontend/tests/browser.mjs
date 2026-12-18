@@ -434,12 +434,24 @@ try {
   });
   const apart = (a, b) => a.length !== b.length ? 1 : a.reduce((n, v, i) => n + (v !== b[i] ? 1 : 0), 0) / a.length;
   const still = async () => { let last = await pixels(); for (;;) { await page.waitForTimeout(700); const now = await pixels(); if (apart(now, last) === 0) return now; last = now; } };
+  // When using the optional renderer, compare two completed native
+  // frames. A cold lens may still be uploading the first scene when
+  // the browser's placeholder has already been steady for 700 ms.
+  const nativeLens = new URL(url).searchParams.get('unreal') === '1';
+  const nativeStatus = () => page.evaluate(() => window.CA.test.sensor().stats());
+  if (nativeLens) await poll(async () => (await nativeStatus()).nativeSettled).toBe(true);
   const held = await still(), heldAt = (await state()).t;
+  const sampleId = nativeLens ? (await nativeStatus()).nativeSample : null;
+  if (nativeLens) expect(sampleId).toBeGreaterThan(0);
   expect((await state()).playing).toBe(false);
   await page.evaluate(t => window.CA.test.seek(t), heldAt - 900);
   await poll(async () => apart(await pixels(), held)).toBeGreaterThan(.05);
   await page.evaluate(t => window.CA.test.seek(t), heldAt);
   await poll(async () => { const a = await aim(); return a.chosen === ride.pir.id && Math.round(a.field) === Math.round(site); }).toBe(true);
+  if (nativeLens) {
+    await poll(async () => (await nativeStatus()).nativeSettled).toBe(true);
+    expect((await nativeStatus()).nativeSample).toBe(sampleId);
+  }
   await poll(async () => apart(await pixels(), held)).toBeLessThan(.002);
   // Zoom in to look, and take the exposure from there: the sensor collects the whole site frame all the same.
   for (let i = 0; i < 6; i++) await page.keyboard.press('+');

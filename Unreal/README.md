@@ -26,7 +26,7 @@ The launcher can also do the Python setup automatically. It first checks this ch
 
 ## What the lens shows
 
-The local Unreal project runs an offscreen camera on Metal. It receives the in-game projection, pose, object transforms, visible variants, sensor mode and illumination. It renders a transparent layer from the Blender models and eligible scene meshes. The original game draws terrain, water, wakes, atmospheric effects and sensor processing. The globe, assignments, sensor availability, grading, reports and save format stay in the game.
+The local Unreal project renders both aircraft and satellite imagery offscreen on Metal. Four recent completed images are kept per lens, keyed by watch time, view projection, scene, sensor and platform type. Exact matches are reused across a seek. Loading another save clears the images. It receives the in-game projection, pose, object transforms, visible variants, sensor mode and illumination. It renders a transparent layer from the Blender models and eligible scene meshes. The original game draws terrain, water, wakes, atmospheric effects and sensor processing. The globe, assignments, sensor availability, grading, reports and save format stay in the game.
 
 | Game location | Requirements | Blender additions |
 | --- | --- | --- |
@@ -48,9 +48,10 @@ Start the launcher. With the frontend dependencies installed, run the checks bel
 npm test
 python -m pytest tests/test_unreal_feed.py
 node frontend/tests/unreal.browser.mjs --all
+WATCHFLOOR_URL="http://127.0.0.1:8876/?unreal=1" npm run test:browser
 ```
 
-The browser checks use isolated examples of the ten sites. They verify matching frame IDs, nonempty pixel data and a completed draw in the original lens. They also exercise free look and an IR still after an optical preview. Compare the resulting `work/unreal-*-lens.png` pictures to the corresponding `-raw.png` files. The raw files show just the native layer in linear light. The screenshots reflect the exercise's resolution limits. Pass an individual case such as `turret`, `tower` or `dragon` instead of `--all` to isolate a view.
+The browser checks use isolated examples of the ten sites. They verify matching frame IDs, nonempty pixel data and a completed draw in the original lens. They also exercise free look, an IR still after an optical preview, and satellite EO, IR and SAR projections. The full watch check with the Unreal flag requires a completed native satellite sample and the same image after a fifteen-minute rewind. Compare the resulting `work/unreal-*-lens.png` pictures to the corresponding `-raw.png` files. The raw files show just the native layer in linear light. The screenshots reflect the exercise's resolution limits. Pass an individual case such as `turret`, `tower` or `dragon` instead of `--all` to isolate a view.
 
 ## Artist workflow
 

@@ -3,7 +3,6 @@
 import * as THREE from 'three';
 import {CURVE} from './earth-curve.js';
 
-const sites = new Set(['AMPHIB','SORTIE','SUBS','FIGHTERS','RADARS','COMBATANTS','BARRIER','MILITIA','SAG','DREDGE']);
 const byte = n => Math.round(255 * Math.max(0, Math.min(1, n)));
 const snorm = n => Math.round(127 * Math.max(-1, Math.min(1, n)));
 
@@ -118,7 +117,12 @@ export function unrealCamera(scene, camera, sun, sky) {
   layer.onAfterRender = () => { displayed = last?.seq; };
   let busy = false, refresh = false, retry = 0, readyUntil = 0, cache = new WeakMap(), last, pending, run = new AbortController();
   const vp = new THREE.Matrix4(), ahead = new THREE.Vector3(), current = new THREE.Matrix3();
-  function clear() {
+  // Keep the last few completed optical/radar samples within one watch.
+  // A seek can cross a period without access. A saved-game reset clears
+  // this history, and no preview crosses a platform or a variant change.
+  const recent = [];
+  function clear(keepRecent = false) {
+    if (!keepRecent) recent.length = 0;
     run.abort(); run = new AbortController(); retry = 0;
     layer.visible = false;
     uniforms.feed.value?.dispose(); uniforms.feed.value = null;
@@ -134,7 +138,7 @@ export function unrealCamera(scene, camera, sun, sky) {
       return; // the camera and the exercise may already have moved
     }
     const seq = nextSeq(), captured = performance.now();
-    const packet = {seq, width, height, mode:view.mode, time:t, sites:shown.map(s=>s.entry.pir.key),
+    const packet = {seq, width, height, mode:view.mode, orbital:!!view.orbital, time:t, sites:shown.map(s=>s.entry.pir.key),
       camera:camera.matrixWorld.toArray(), projection:camera.projectionMatrix.toArray(),
       sun:sun.position.clone().sub(sun.target.position).normalize().toArray(),
       tint:sun.color.toArray(), power:sun.intensity, ambient:sky.intensity, objects:[]};
@@ -169,16 +173,18 @@ export function unrealCamera(scene, camera, sun, sky) {
 
   function update(view, t, all, frameId, rw, rh, still = null) {
     displayed = null; layer.visible = false; refresh = false;
-    const shown = all.filter(s => sites.has(s.entry.pir.key));
+    // Include airfields, harbours and traffic during slews and free look.
+    // This is the sensor's visible scene list, never the planning globe.
+    const shown = all;
     // Some deception meshes are opaque and others are transmissive. The
     // original lens always owns the entire optical/thermal image in that
     // case, including adjacent sites at the same port.
     const obscured = view.mode !== 'SAR' && view.mode !== 'ISAR' && shown.some(s => s.entry.ccd);
     if (!shown.length || obscured) {
-      if (busy || pending || last || retry) clear();
+      if (busy || pending || last || retry) clear(true);
       return;
     }
-    const key = [frameId,view.mode,!!view.free,!!view.orbital,...shown.map(s=>s.entry.key).sort()].join('|');
+    const key = [frameId,view.mode,!!view.free,!!view.orbital,view.own || '',...shown.map(s=>s.entry.key).sort()].join('|');
     const now = performance.now(), scale = Math.min(1.5, 1440/Math.max(rw,rh), Math.sqrt(1700000/(rw*rh)));
     const width = Math.max(16,Math.round(rw*scale)), height = Math.max(16,Math.round(rh*scale));
     camera.updateMatrixWorld(true);
@@ -194,8 +200,17 @@ export function unrealCamera(scene, camera, sun, sky) {
       return;
     }
     if (still && (still.sample.key !== key || still.sample.t !== t || !still.sample.vp.equals(vp))) return;
-    if (still || pending) {
-      last = still?.sample || pending;
+    const matches = s => s && s.key === key && s.t === t && s.vp.equals(vp) && s.width === width && s.height === height;
+    // A response from a previous slew cannot displace the exact image we
+    // already have for this time, crop, sensor and projection.
+    const held = !still && recent.find(matches);
+    if (held) pending = null;
+    if (still || pending || (held && held !== last)) {
+      last = still?.sample || held || pending;
+      if (!still && matches(last) && !last.more && !recent.includes(last)) {
+        recent.unshift(last);
+        if (recent.length > 4) recent.pop();
+      }
       if (!still) pending = null;
       let texture = uniforms.feed.value;
       if (!texture || texture.image.width !== last.width || texture.image.height !== last.height) {
@@ -220,11 +235,13 @@ export function unrealCamera(scene, camera, sun, sky) {
     }).catch(() => {
       if (owner.aborted) return;
       retry = performance.now()+1400;
-      readyUntil = 0; cache = new WeakMap();
+      // Already accepted mesh IDs are content-addressed and remain
+      // valid after a dropped frame. Reposting them can starve a pause.
+      readyUntil = 0;
     }).finally(() => { busy = false; });
   }
   function dispose() {
     clear(); scene.remove(layer); layer.material.dispose(); layer.geometry.dispose();
   }
-  return {update, pending:()=>!!pending || refresh || (retry > 0 && performance.now() >= retry), current:()=>displayed, hide:()=>{layer.visible=false;}, clear, dispose};
+  return {update, park:()=>clear(true), pending:()=>!!pending || refresh || (retry > 0 && performance.now() >= retry), current:()=>displayed, settled:()=>!!displayed && !busy && !pending && !last?.more, hide:()=>{layer.visible=false;}, clear, dispose};
 }

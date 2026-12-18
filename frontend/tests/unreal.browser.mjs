@@ -29,6 +29,9 @@ const {outputFiles} = await build({
     // Isolated visual fixtures. These only drive the lens. No exercise or
     // persistent state is created, and the source geometry is the game's.
     const shots={
+      orbital: ['COMBATANTS',21.3,121.55,3600,-40,-420,320,'EO','destroyer'],
+      satir:  ['COMBATANTS',21.3,121.55,3600,30,470,320,'IR','destroyer_helo'],
+      satsar: ['SAG',15.21,118.14,5200,0,0,320,'SAR','destroyer055_helo'],
       fleet:  ['COMBATANTS',21.3,121.55,3600,-40,-420,255,'EO','destroyer'],
       turret: ['COMBATANTS',21.3,121.55,3600,30,470,260,'EO','destroyer_helo'],
       isar:   ['COMBATANTS',21.3,121.55,3600,30,470,260,'ISAR','destroyer_helo'],
@@ -58,6 +61,7 @@ const {outputFiles} = await build({
       view={at, scenes:[{pir,ccd:false}], mode, orbital:false, azimuth:148,
         elevation:44, slantKm:12, gsd:.12, extent, zoom:extent/span, cover:0,
         dazzle:0, jam:0, dark:false, radarTrack:22};
+      if (['orbital','satir','satsar'].includes(id)) view.orbital=true;
       if (id==='turret') {
         const alt=5000,pitch=-65;
         view.free={...toGeo(at,0,groundRange(alt,pitch)),alt,pitch,yaw:0,fov:2.7,ifov:.00004};
@@ -118,7 +122,8 @@ async function capture(label) {
     try {
       const request = response.request();
       assert.equal(request.method(), 'POST');
-      const {seq,width,height,objects} = request.postDataJSON();
+      const {seq,width,height,objects,orbital} = request.postDataJSON();
+      assert.equal(orbital,['orbital','satir','satsar'].includes(label));
       assert(Number.isInteger(seq) && seq > 0);
       assert(Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0);
       assert(objects.length > 0, 'Native view has no scene geometry');
@@ -192,7 +197,7 @@ try {
   const result = await ready.request.get(new URL('/api/unreal/ready',address).href);
   assert(result.ok() && (await result.json()).ready, 'Start the Unreal renderer and watchfloor.unreal_feed first');
   await ready.close();
-  const full=['fleet','turret','isar','ships','trawlers','dragon','north-spit','dredge','subs','sortie','piers','stores','channel','tower'];
+  const full=['fleet','turret','isar','ships','trawlers','dragon','north-spit','dredge','subs','sortie','piers','stores','channel','tower','orbital','satir','satsar'];
   const requested=process.argv.slice(2);
   for (const label of requested.includes('--all') ? full : requested.length ? requested : ['north-spit','dragon']) {
     assert(full.includes(label));

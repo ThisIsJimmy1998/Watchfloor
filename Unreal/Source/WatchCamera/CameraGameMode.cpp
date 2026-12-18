@@ -81,6 +81,9 @@ void ACameraGameMode::BeginPlay()
     IFileManager::Get().MakeDirectory(*Exchange, true);
     UMaterialInterface* Master = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Camera/M_Sensor.M_Sensor"));
     if (!Master) { SetActorTickEnabled(false); return; }
+    // The first paused image may stay on screen indefinitely. Wait once
+    // at startup so that it never uses the default fallback material.
+    Master->EnsureIsComplete();
     Stage = GetWorld()->SpawnActor<AActor>();
     Surface = UMaterialInstanceDynamic::Create(Master, this);
     Sun = CameraComponent<UDirectionalLightComponent>(Stage);

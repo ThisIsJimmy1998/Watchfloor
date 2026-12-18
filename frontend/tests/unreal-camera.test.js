@@ -238,3 +238,33 @@ test('the shutter rejects a nearby live preview and requires its exact time and 
   layer.onAfterRender();
   assert.equal(feed.current(),shot.sample.seq);
 });
+
+test('a satellite uses native pixels and recovers the exact held sample across a gap in access', async t => {
+  const {feed,state,layer,shown,draw} = rig(t);
+  draw();
+  await settle();
+  draw();
+  await settle();
+  draw();
+  layer.onAfterRender();
+  const aircraft = feed.current();
+  const orbital = (time,sites=shown) => feed.update({mode:'EO',orbital:true},time,sites,'sector',64,48);
+  orbital(42);
+  assert.equal(layer.visible,false);
+  await settle();
+  orbital(42);
+  layer.onAfterRender();
+  const held = feed.current();
+  assert.ok(held && held !== aircraft);
+  orbital(1,[]);
+  assert.equal(layer.visible,false);
+  const sent=state.packets.length;
+  orbital(42);
+  assert.equal(layer.visible,true);
+  layer.onAfterRender();
+  assert.equal(feed.current(),held);
+  assert.equal(state.packets.length,sent);
+  feed.clear();
+  orbital(42);
+  assert.equal(layer.visible,false);
+});

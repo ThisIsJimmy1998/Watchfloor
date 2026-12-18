@@ -495,7 +495,7 @@ function createSurfaceFleet(world, scene) {
     reset();
     blips.geometry.dispose(); blips.material.dispose();
   }
-  return {sail, returns, clearReflection, reset, dispose, count: () => [...fleet.values()].filter(e => e.group.visible).length};
+  return {sail, returns, clearReflection, reset, dispose, surfaceShips, count: () => [...fleet.values()].filter(e => e.group.visible).length};
 }
 
 // `build` makes a scene for a requirement (buildTargetScene; tests and tools may give their own).
@@ -634,6 +634,17 @@ function initializeSensorView(world, build, renderer) {
   // is drawn at this moment, on its parking place with the equipment its state calls for, on the taxiway, on the
   // runway or in the air, at true size. A model is made when its aircraft first comes into a picture.
   const flock = new Map();
+  function cameraSubjects(shown) {
+    const subjects = shown.slice();
+    function include(key,group) {
+      subjects.push({entry:{key,pir:{key},scn:{group}}});
+    }
+    if (fleet.count()) include('shipping',fleet.surfaceShips);
+    for (const {holder} of flock.values()) {
+      if (holder.visible) include('air/'+(holder.userData.red || holder.userData.blue),holder);
+    }
+    return subjects;
+  }
   function park(view, t, aim) {
     resetShade();
     for (const entry of flock.values()) entry.holder.visible = false;
@@ -817,7 +828,7 @@ function initializeSensorView(world, build, renderer) {
     fleet.returns(view, placed.shown, metres * k);
     fitCanvas(rw,rh);
     const fullWidth = metres * width / (view.part ? view.part.u1 - view.part.u0 : 1);
-    if (destination || still) native?.update(view, t, placed.shown, frame.id, rw, rh, still);
+    if (destination || still) native?.update(view, t, cameraSubjects(placed.shown), frame.id, rw, rh, still);
     else native?.hide();
     film.expose(renderWorld, camera, rw, rh, radar, view.mode === 'IR', {
       part: view.part, samples: fullWidth / view.gsd * (radar ? 1 : 1.15), time: t,
@@ -960,7 +971,7 @@ function initializeSensorView(world, build, renderer) {
         if (destination) entry.blocks ??= sceneryBlocks(entry.scn.group);
         entry.blocks?.(destination ? lensBounds : null);
       }
-      native?.update(view, t, shown, frame.id, rw, rh);
+      native?.update(view, t, cameraSubjects(shown), frame.id, rw, rh);
       renderer.setRenderTarget(horizon.scene(rw, rh)); renderWorld();
       native?.hide();
       sun.castShadow = false;
@@ -1107,7 +1118,7 @@ function initializeSensorView(world, build, renderer) {
   // Keep compiled shaders and the recently visited scenery available for
   // a quick return to a feed. Drop the large offscreen targets immediately.
   function suspend() {
-    native?.clear();
+    native?.park();
     frame = null;
     horizon?.release();
     film.release();
@@ -1116,6 +1127,6 @@ function initializeSensorView(world, build, renderer) {
     renderer.renderLists.dispose();
   }
   return {frame: draw, visible, prepare, dispose, reset, suspend, nativePending: native?.pending, nativeSample: native?.current, context: () => renderer.getContext(), frameId: () => frame?.id || null,
-    stats: () => ({redAir: [...flock.values()].filter(e=>e.holder.visible && e.holder.userData.red).length, traffic: [...flock.values()].filter(e => e.holder.visible && e.visitor).length, ...drawn, scenes: [...built.keys()], frame: frame?.id, vessels: fleet.count()})};
+    stats: () => ({redAir: [...flock.values()].filter(e=>e.holder.visible && e.holder.userData.red).length, traffic: [...flock.values()].filter(e => e.holder.visible && e.visitor).length, ...drawn, ...(native ? {nativeSample:native.current(),nativeSettled:native.settled()} : {}), scenes: [...built.keys()], frame: frame?.id, vessels: fleet.count()})};
 }
 export const _test = {createSurfaceFleet, pose, gazeShadow, clouds, coverField, place, setCrop, windowOf, NEIGHBOUR_KM};
