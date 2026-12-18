@@ -5,7 +5,7 @@ import {riverGLSL, riverOrigin} from './country-river.js';
 // crowns stable at grazing angles and through changes of magnification.
 export const fieldsGLSL = /* glsl */`
 uniform sampler2D hGroundGrain;
-uniform vec2 hWash;
+uniform vec2 hWash, hSantaRita;
 uniform vec4 hLaneGrid;
 ${riverGLSL}
 
@@ -83,7 +83,7 @@ vec3 fieldRiver(vec2 m, float pixel, float viewUp, vec3 footprint, vec3 land) {
 const mat2 fieldTurn = mat2(.913, .408, -.408, .913);
 const vec2 fieldSize = vec2(227., 153.);
 
-vec3 groundFields(vec2 m, float pixel, float n2, float worked, float high, float sun, float viewUp, vec3 footprint) {
+vec3 groundFields(vec2 m, float pixel, float n2, float worked, float high, float sun, float viewUp, vec3 footprint, out float crownShade) {
   float detail = 1. - smoothstep(2., 15., pixel);
   float lod = log2(max(.05, pixel * mix(1., inversesqrt(max(.06, viewUp)), .3)));
   // Rotate and warp each scale differently. The same fine grain tile also
@@ -133,6 +133,10 @@ vec3 groundFields(vec2 m, float pixel, float n2, float worked, float high, float
   // where the lowlands directly below it are largely cultivated.
   float thicket = hPatch(m + vec2(-811., 4127.), 325., pixel, 3) + .25 * (1. - worked)
     + .18 * (fine - .47) + .23 * smoothstep(190., 600., high);
+  // Southern Guam has continuous woodland with scattered clearings.
+  float islandRange = distance(m,hSantaRita);
+  thicket += .135 * (1.-smoothstep(14500.,24500.,islandRange))
+    + .17 * (1.-smoothstep(1350.,2750.,islandRange));
   float fringe = (.48 * brush.g + .30 * tufts.x + .22 * grit.g) - .5;
   float wild = smoothstep(.565, .615, thicket + .18 * fringe + .07 * (brush.r - .5));
   float shade = smoothstep(.34, .72, n2) * family;
@@ -150,6 +154,22 @@ vec3 groundFields(vec2 m, float pixel, float n2, float worked, float high, float
     + (.58 - .31 * sun) * (brush.g - branch.x) + .54 * (stands.w - .5), 0., 1.);
   vec3 trees = mix(vec3(.012, .02, .009), vec3(.127, .162, .054), crown);
   trees *= .61 + .87 * fine + .53 * (grit.a - .5);
+  // In an oblique look across a ridge individual leaves have already
+  // merged. Retain the sunlit fronts of groups of trees until those
+  // too are smaller than the pixel. Sample on the same 13 m spacing as
+  // the stand, looking towards the light for the neighbouring crown.
+  float hillside = smoothstep(145.,470.,high) * (1.-smoothstep(11.,33.,pixel));
+  if (hillside > 0.) {
+    vec2 towardSun = hSunMap * mix(12., 5., sun);
+    float neighbour = textureLod(hGroundGrain, (m + towardSun) / 3440., max(0., lod - 3.75)).g;
+    float sunward = clamp((stands.g-neighbour) * 1.32,-.47,.47);
+    float newGrowth = smoothstep(.31,.81,stands.b + .32*(brush.g-.5));
+    vec3 stand = mix(vec3(.76,.88,.92), vec3(1.28,1.12,.99), newGrowth);
+    trees *= mix(vec3(1.), stand * (1. + sunward * (.52+.25*sun)), .84 * hillside);
+  }
+  // The wooded slopes above the fields see these same crowns. Pass
+  // their sunlit detail on before adding the lowland farms and roads.
+  crownShade = clamp(5.2 * (trees.g - .086), -.36, .49);
   // Scattered orchards. The spacing and offsets follow individual lots.
   if (rotation < .19 && pick > .44 && detail > 0.) {
     vec2 rows = lanes / (7.6 + family * 3.);

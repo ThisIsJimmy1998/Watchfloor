@@ -2,11 +2,10 @@
 // along the bed are t. The road crossing it is parallel to the s axis.
 import * as THREE from 'three';
 import {hash, P} from './target-works.js';
-import {floodPoint, floodBank, riverAngle, span} from './country-river.js';
+import {floodPoint, floodBank, riverAngle, span, bridgeStation as crossing} from './country-river.js';
 import {housing} from './airfield-district.js';
 import {woodland} from './airfield-foliage.js';
 
-const crossing = 1740;
 const beam = new THREE.BoxGeometry().toNonIndexed();
 const strip = new THREE.PlaneGeometry().rotateX(-Math.PI / 2).toNonIndexed();
 const stone = new THREE.OctahedronGeometry(1, 0);
@@ -90,7 +89,7 @@ export function riverBridge(d) {
       }
     }
   });
-  return {north: left, south: right};
+  return {west: left, east: right};
 }
 
 // Undercut banks, a low alluvial terrace, and the old high-water line. Put
@@ -116,9 +115,12 @@ export function woodedBanks(g, d, floor, leaves, banks) {
         point(5, ridge), point(14, ridge * .86), point(23, ridge * .55), point(36, -.14)];
       frames.push(row);
       if (fade < .82) continue;
-      const orchard = .43 + .3 * Math.sin(t / 168 + side) + .26 * Math.sin(t / 38);
+      // Open stretches of gravel alternate with thickets on the outer
+      // bends. Keep gaps on the approaches so both bridgeheads read.
+      const orchard = .29 + .37 * Math.sin(t / 168 + side) + .29 * Math.sin(t / 38);
+      const leafy = Math.min(1, .19 + Math.abs(t - crossing) / 157);
       for (let j = 0; j < 8; j++) {
-        if (h(20 + j) > .24 + .75 * orchard) continue;
+        if (h(20 + j) > leafy * (.09 + .68 * orchard)) continue;
         const [x, y, z] = row[2 + j % 4];
         const size = 2.1 + h(30 + j) * (4.7 + orchard * 4.8);
         const a = x + (h(40 + j) - .5) * 6, b = z + (h(50 + j) - .5) * 6;

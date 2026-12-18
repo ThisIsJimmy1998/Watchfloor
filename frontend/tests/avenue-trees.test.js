@@ -40,3 +40,43 @@ test('copies of a boulevard share the atlas and choose their own palm detail',()
   release(b);
   assert.equal(released.at(-1),atlas);
 });
+
+test('a shallow look across the bay resolves boulevard foliage only when zoomed in', () => {
+  const group = new THREE.Group();
+  const trees = Array.from({length: 240}, (_, i) => ({
+    x: (i%30 - 15)*18, z: Math.floor(i/30)*35, y: 3, r: 4, near: true, palm: i%3 === 0,
+  }));
+  avenueTrees(group, trees);
+  group.position.set(780, 3, -17000);
+  group.updateMatrixWorld(true);
+  const camera = new THREE.PerspectiveCamera(26, 1.5, .1, 45000);
+  const read = (name, zoom, depth) => {
+    camera.zoom = zoom;
+    camera.updateProjectionMatrix();
+    camera.position.set(780, 320, depth);
+    camera.lookAt(780, 0, -17000);
+    camera.updateMatrixWorld();
+    const level = group.getObjectByName(name);
+    level.update(camera);
+    const blocks = level.children[0];
+    blocks.update(camera);
+    const mesh = blocks.children[0];
+    return {geometry: mesh.geometry, count: mesh.count};
+  };
+  try {
+    for (const name of ['palm detail', 'tree detail']) {
+      const wide = read(name, 1, 0);
+      const close = read(name, 12, 0);
+      assert.ok(wide.count > 0);
+      assert.equal(wide.count, close.count);
+      assert.ok(wide.geometry.index.count * 4 < close.geometry.index.count);
+      assert.equal(read(name, 1, -14500).geometry, close.geometry);
+      assert.equal(read(name, 1, 0).geometry, wide.geometry);
+    }
+  } finally {
+    group.traverse(o => {
+      if (o.isInstancedMesh) o.dispose();
+      o.geometry?.dispose();
+    });
+  }
+});

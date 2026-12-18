@@ -13,7 +13,7 @@ import {serviceRoad, serviceStreets, serviceGardens, servicePlots} from '../src/
 import {compactModel, residentialCars} from '../src/airfield-vehicles.js';
 import {plateauGroves} from '../src/airfield-island.js';
 import {housing} from '../src/airfield-district.js';
-import {avenue, roadside} from '../src/airfield-villages.js';
+import {avenue, roadside, ward} from '../src/airfield-villages.js';
 
 function neighbourhood() {
   // House axes differ from the street axes and both end and side walls
@@ -496,4 +496,24 @@ test('the shared saloon keeps both axles, body and windshield aligned with movin
     assert.equal(cars.count,count);
   }
   cars.dispose();
+});
+
+test('outer wards follow the closest avenue and stop at the terrace edge',()=>{
+  function bounds(path) {
+    const d=draft(), lots=housing(d);
+    avenue(d,8,path,32);
+    let result;
+    ward((draft,x,z,w,h,{keep})=>{
+      assert.equal(keep(x,z),true);
+      assert.equal(keep(x+60,z),false);
+      assert.equal(keep(x,z+h),false);
+      result=[w,h];
+    },d,(x,z)=>x<40,0,0,16,16,0,735,.65,.18);
+    assert.equal(lots.wards.length,1);
+    return result;
+  }
+  const east=bounds([[-500,0],[500,0]]);
+  const north=bounds([[0,-500],[0,500]]);
+  assert.ok(east[0]>east[1]);
+  assert.deepEqual(east,north.reverse());
 });

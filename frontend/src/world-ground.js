@@ -4,7 +4,7 @@
 // view have charted for themselves.
 //
 //   coastField()   charts the map's coastline (Natural Earth 1:50m, the one the globe draws) over a window of
-//                  96 km round the aim: metres to the shore at every cell. The map has a vertex every few
+//                  at least 96 km round the aim: metres to the shore at every cell. The map has a vertex every few
 //                  kilometres; the shaders add the smaller bays and points a real coast has (worldPars).
 //   mainland       a scene that stands on a real coast lays a rectangle of its own ground. Its shore is carried
 //                  on from where it leaves that rectangle, the country is carried on from its cut edges, and the
@@ -16,6 +16,7 @@ import {regionTexture, nearbyWorks, REGION_HALF} from './region-maps.js';
 import * as THREE from 'three';
 import {worldSea, seaMotion, setSeaWeather, COAST_CELLS} from './target-water.js';
 import {worldLand} from './target-ground.js';
+import {radarLand} from './radar-land.js';
 import {elevations, reliefSurface} from './regional-relief.js';
 import {toLocal, toGeo} from './world-frame.js';
 
@@ -143,11 +144,18 @@ export function mainlandOf(ground) {
 
 // The chart of the map's coast round (cx, cz) in a frame. `mainlands` are [{x, z, box, carried}] in frame
 // metres: the scenes whose ground is part of the coast. Returns the fields and a reader in metres.
-export function coastField(frame, cx, cz, mainlands = []) {
-  const n = CELLS, cell = SPAN / n, x0 = cx - SPAN / 2, z0 = cz - SPAN / 2;
+// Reserve the whole diagonal of a plan image before the sensor rotates.
+// The shore texture fades in its outer 3% and the snapped chart centre can
+// drift half a grid step. Keep both margins outside every visible corner.
+export function planSpan(diagonal, offset = 0) {
+  return SPAN * Math.max(1, Math.ceil((diagonal + 2 * offset + SNAP) / (.93 * SPAN)));
+}
+
+export function coastField(frame, cx, cz, mainlands = [], span = SPAN) {
+  const n = CELLS, cell = span / n, x0 = cx - span / 2, z0 = cz - span / 2;
   // the rings of the map that come near the window
   let a = 180, b = 90, c = -180, d = -90;
-  for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1], [.5, .5], [.5, 0], [.5, 1], [0, .5], [1, .5]]) { const g = toGeo(frame, x0 + u * SPAN, z0 + v * SPAN); a = Math.min(a, g.lon); b = Math.min(b, g.lat); c = Math.max(c, g.lon); d = Math.max(d, g.lat); }
+  for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1], [.5, .5], [.5, 0], [.5, 1], [0, .5], [1, .5]]) { const g = toGeo(frame, x0 + u * span, z0 + v * span); a = Math.min(a, g.lon); b = Math.min(b, g.lat); c = Math.max(c, g.lon); d = Math.max(d, g.lat); }
   const outlines = [];
   for (const ring of outlinesIn(frame)) {
     if (ring.box[2] < a - .1 || ring.box[0] > c + .1 || ring.box[3] < b - .1 || ring.box[1] > d + .1) continue;
@@ -160,7 +168,7 @@ export function coastField(frame, cx, cz, mainlands = []) {
     waters.push(lake.points.map(([lon, lat]) => { const p = toLocal(frame, {lat, lon}); return [p.x, p.z]; }));
   }
   const charted = distances(outlines, x0, z0, cell, n, waters), shore = charted || new Float32Array(n * n).fill(FAR), wild = new Float32Array(n * n).fill(1), clear = new Float32Array(n * n).fill(1);
-  const near = mainlands.filter(m => m.x + m.box[2] > x0 - REACH && m.x + m.box[0] < x0 + SPAN + REACH && m.z + m.box[3] > z0 - REACH && m.z + m.box[1] < z0 + SPAN + REACH);
+  const near = mainlands.filter(m => m.x + m.box[2] > x0 - REACH && m.x + m.box[0] < x0 + span + REACH && m.z + m.box[3] > z0 - REACH && m.z + m.box[1] < z0 + span + REACH);
   if (near.length) {
     const own = near.map(m => distances([m.carried.map(([x, z]) => [x + m.x, z + m.z])], x0, z0, cell, n) || new Float32Array(n * n).fill(FAR));
     for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o++) {
@@ -188,7 +196,7 @@ export function coastField(frame, cx, cz, mainlands = []) {
     const mix = f => (1 - fv) * ((1 - fu) * f[o] + fu * f[o + 1]) + fv * ((1 - fu) * f[o + n] + fu * f[o + n + 1]);
     return {shore: mix(shore), wild: mix(wild)};
   };
-  return {shore, wild, clear, n, cell, box: [x0, z0, SPAN, SPAN], at, land: !!charted || near.length > 0};
+  return {shore, wild, clear, n, cell, box: [x0, z0, span, span], at, land: !!charted || near.length > 0};
 }
 
 // Wind, swell and water colour where the aim is: each scene's own sea at the scene, the open theatre's far
@@ -242,20 +250,20 @@ export function createWorldGround() {
   const flat = land.mesh.geometry, surface = reliefSurface(CELLS, SPAN / CELLS);
   land.mesh.position.y = 3.02;                     // a hair over a scene's own ground, which it laps at the cut edges
   land.mesh.renderOrder = -1; sea.mesh.renderOrder = -2;
-  let charted = '', current = null, motionKey = '', motion = null;
+  let charted = '', current = null, motionKey = '', motion = null, radarChart = null;
 
   // Wide pictures can retire both meshes and still need the shoreline
   // where a local piece of ground joins the country. Keep one chart for
   // both paths, cached by frame, centre and the scenes that shape it.
-  function chart({frame, aim, scenes}) {
+  function chart({frame, aim, scenes, span = SPAN}) {
     const mainlands = [];
     for (const s of scenes) { const m = mainlandOf(s.ground); if (m) mainlands.push({...m, x: s.x, z: s.z, key: s.key}); }
     const cx = Math.round(aim.x / SNAP) * SNAP, cz = Math.round(aim.z / SNAP) * SNAP;
     const levelled = scenes.filter(s => s.ground?.levelRadius).map(s => [s.x, s.z, s.ground.levelRadius]);
-    const key = [frame.id, cx, cz, mainlands.map(m => m.key).join('+'), ...levelled].join('/');
+    const key = [frame.id, cx, cz, span, mainlands.map(m => m.key).join('+'), ...levelled].join('/');
     if (key !== charted) {
       charted = key;
-      current = coastField(frame, cx, cz, mainlands);
+      current = coastField(frame, cx, cz, mainlands, span);
       current.relief = current.land ? elevations(frame, current, levelled) : null;
       const half = THREE.DataUtils.toHalfFloat;
       for (let o = 0; o < CELLS * CELLS; o++) { data[o * 4] = half(Math.max(-FAR, Math.min(FAR, current.shore[o]))); data[o * 4 + 1] = half(current.wild[o]); data[o * 4 + 2] = half(current.clear[o]); data[o * 4 + 3] = current.relief ? half(current.relief.samples[o]) : 0; }
@@ -269,18 +277,28 @@ export function createWorldGround() {
       land.uniforms.wfLuzon.value.set(west.x, west.z);
       hill[0].set(wrap(mx / 19000, 1), wrap(mz / 19000, 1)); hill[1].set(wrap(mz / 6100, 1), wrap(mx / 6100, 1));
       hill[2].set(wrap((mx + mz * .6) / 1700, 1), wrap((mz + mx * .6) / 1700, 1)); hill[3].set(wrap(mx / 23000, 256), wrap(mz / 23000, 256));
-      // the region's rule for this frame and the cores nearest the window
-      { const region = regionTexture(frame, REGION_HALF), works = nearbyWorks(frame, {x: cx, z: cz});
+      // Over open water the regional land mesh is hidden. A reef has its
+      // own chart and ground. Build the regional texture when land enters
+      // the chart, including when a zoom brings a distant coast into view.
+      if (current.land) {
+        const region = regionTexture(frame, REGION_HALF), works = nearbyWorks(frame, {x: cx, z: cz});
         land.uniforms.wfRegion.value = region.texture; land.uniforms.wfRegBox.value.fromArray(region.box);
-        land.uniforms.wfCores.value.forEach((v, i) => { const c = works.cores[i]; if (c) v.set(c[0], c[1], c[2]); else v.set(0, 0, 0); }); }
+        land.uniforms.wfCores.value.forEach((v, i) => { const c = works.cores[i]; if (c) v.set(c[0], c[1], c[2]); else v.set(0, 0, 0); });
+      }
     }
     return {mainlands, cx, cz};
   }
 
   // Bring the sea and the country to this picture: `frame` from world-frame.js, `aim` and the `footprint` of
   // the picture on the ground in frame metres, `scenes` the built scenes in view [{x, z, ground}] nearest first.
-  function update({frame, aim, footprint, scenes, t, weather = null, tide = 0, free = false}) {
-    const {mainlands, cx, cz} = chart({frame, aim, scenes});
+  function update({frame, aim, footprint, scenes, t, weather = null, tide = 0, free = false, radar = false}) {
+    const span = footprint.diagonal ? planSpan(footprint.diagonal, Math.hypot(footprint.x-aim.x, footprint.z-aim.z)) : SPAN;
+    const {mainlands, cx, cz} = chart({frame, aim, scenes, span});
+    if (radar && current.land && radarChart !== current) {
+      const map = land.uniforms.wfSurvey;
+      map.value = radarLand(frame, current, map.value);
+      radarChart = current;
+    }
     // the ground each scene lays for itself is left to it
     // (whether the lamps are lit: on at dusk, thinner after midnight)
     { const sunUp = weather?.sun?.y ?? 1; land.uniforms.wfLights.value = (1 - Math.max(0, Math.min(1, (sunUp + .14) / .11))) * (sunUp < -.2 && weather?.sun?.x > 0 ? .72 : 1); }
@@ -332,6 +350,7 @@ export function createWorldGround() {
   }
   function dispose() {
     texture.dispose();
+    land.uniforms.wfSurvey.value?.dispose();
     flat.dispose();
     surface.geometry.dispose();
     land.mask.dispose();

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {PerspectiveCamera} from 'three';
-import {createCities, latticeRand, latticeNoise, cityGrid, coreAt, leafyAt, buildDistrict, DISTRICT, LATTICE_GLSL} from '../src/city-build.js';
+import {PerspectiveCamera,Vector3,Matrix4,Raycaster} from 'three';
+import {cityWriter, createCities, latticeRand, latticeNoise, cityGrid, coreAt, leafyAt, buildDistrict, DISTRICT, LATTICE_GLSL} from '../src/city-build.js';
 import {frameFor, toLocal} from '../src/world-frame.js';
+import {nearbyWays} from '../src/region-maps.js';
 import {CORES} from '../src/region.js';
-import {shoreInset} from '../src/regional-relief.js';
+import {shoreInset,elevations} from '../src/regional-relief.js';
 import {coastField} from '../src/world-ground.js';
 
 const world = {meta: {}, pirs: [], bases: []};
@@ -123,4 +124,106 @@ test('Makati stays at full height through an oblique zoom beyond the near distri
   } finally {
     cities.dispose();
   }
+});
+
+test('Dededo leaves a broken belt of woodland beside the low Guam wards',()=>{
+  const base={lat:13.55,lon:144.9};
+  const frame=frameFor({...world,bases:{ANDERSEN:base}},base);
+  const west=-15340, box=[west,-7680,4160,11980];
+  const {low}=buildDistrict(frame,-6,4,[],[box]);
+  const p=low.attributes.position, edge=new Map();
+  for (let i=0;i<p.count;i++) {
+    const row=Math.floor(p.getZ(i)/250);
+    assert.ok(p.getX(i)<west-40);
+    edge.set(row,Math.max(edge.get(row)??-Infinity,p.getX(i)));
+  }
+  assert.ok(edge.size>7);
+  assert.ok(Math.max(...edge.values())-Math.min(...edge.values())>180);
+  low.dispose();
+});
+
+test('a hipped roof uses the same face budget and all four slopes face outwards',()=>{
+  for (const [l,w] of [[6,12],[14,8]]) {
+    const writer=cityWriter();
+    writer.box(5,7,l,w,4,0xffffff,0x777777,0,.8,.6,11,'hip');
+    const geometry=writer.geometry(), {position,normal}=geometry.attributes;
+    assert.equal(position.count,42);
+    const faces=new Set();
+    for (let i=0;i<18;i+=3) {
+      const a=new Vector3().fromBufferAttribute(position,i);
+      const b=new Vector3().fromBufferAttribute(position,i+1);
+      const c=new Vector3().fromBufferAttribute(position,i+2);
+      const face=b.sub(a).cross(c.sub(a)).normalize();
+      const packed=new Vector3().fromBufferAttribute(normal,i);
+      assert.ok(face.y>0 && face.y<1 && face.dot(packed)>.992);
+      faces.add(packed.toArray().join());
+    }
+    assert.equal(faces.size,4);
+    geometry.dispose();
+  }
+});
+
+test('the highway at Santa Rita joins a paved cross street in both Guam frames',()=>{
+  const base={lat:13.55,lon:144.9}, exercise={...world,bases:{ANDERSEN:base}};
+  const south={lat:13.391,lon:144.68};
+  for (const origin of [base,south]) {
+    const frame=frameFor(exercise,origin), p=toLocal(frame,south);
+    const [[x,z]]=nearbyWays(frame,p,1);
+    assert.ok(Math.hypot(x-p.x,z-p.z)<100);
+    const {sa,ca,size}=cityGrid(Math.round(x/DISTRICT),Math.round(z/DISTRICT),[]);
+    const across=sa*x+ca*z;
+    assert.ok(Math.abs(across-size*Math.round(across/size))<1,frame.id);
+  }
+});
+
+test('the narrow settlement of Santa Rita survives sampling between two regional rows',()=>{
+  const base={lat:13.55,lon:144.9};
+  const town={lat:13.397,lon:144.682}, exercise={...world,bases:{ANDERSEN:base}};
+  for (const origin of [base,town]) {
+    const frame=frameFor(exercise,origin), p=toLocal(frame,town);
+    const i=Math.round(p.x/DISTRICT), j=Math.round(p.z/DISTRICT);
+    let vertices=0;
+    for (let di=i-1;di<=i+1;di++) for (let dj=j-1;dj<=j+1;dj++) {
+      const {low,tall}=buildDistrict(frame,di,dj,[]);
+      assert.equal(tall,null);
+      if (!low) continue;
+      const pos=low.attributes.position;
+      for (let k=0;k<pos.count;k++)
+        if (Math.hypot(pos.getX(k)-p.x,pos.getZ(k)-p.z)<1350) vertices++;
+      low.dispose();
+    }
+    assert.ok(vertices>20*30,frame.id);
+  }
+});
+
+test('market town garden trees clear roofs and release their instance buffers with the district',()=>{
+  const at={lat:13.397,lon:144.682}, frame=frameFor(world,at), aim=toLocal(frame,at);
+  const chart=coastField(frame,aim.x,aim.z);
+  chart.relief=elevations(frame,chart);
+  const cities=createCities(), released=[], seen=[];
+  const eye={...aim,alt:1100}, camera=new PerspectiveCamera(64,1.6,1,4500);
+  camera.position.set(eye.x,eye.alt,eye.z);
+  camera.lookAt(aim.x,0,aim.z);
+  camera.updateMatrixWorld();
+  let count=0;
+  try {
+    cities.update({frame,chart,eye,aim,camera,budget:Infinity});
+    const ray=new Raycaster(), matrix=new Matrix4(), down=new Vector3(0,-1,0);
+    cities.group.traverse(o=>{
+      if (!o.isInstancedMesh) return;
+      seen.push(o.uuid);
+      o.addEventListener('dispose',()=>released.push(o.uuid));
+      for (let i=0;i<o.count;i++) {
+        o.getMatrixAt(i,matrix);
+        const point=new Vector3().setFromMatrixPosition(matrix);
+        ray.set(point.setY(900),down);
+        assert.equal(ray.intersectObjects(cities.group.children,false).length,0);
+        count++;
+      }
+    });
+    assert.ok(count>100);
+  } finally {
+    cities.dispose();
+  }
+  assert.deepEqual(released,seen);
 });

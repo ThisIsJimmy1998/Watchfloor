@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {TARGETS} from '../src/target-data.js';
+import {revetmentFinish} from '../src/reef-spit.js';
 import {toLocal} from '../src/world-frame.js';
 
 // The ground paints its textures on a canvas. Nothing here looks at a texture, so a canvas that accepts every call will do.
@@ -43,6 +44,48 @@ test('the two requirements are one place, and their scenes stand apart as the ma
   assert.ok(Math.abs(Math.hypot(b[0] - a[0], b[1] - a[1]) - 1000) < 1e-9);
   assert.ok(Math.abs(Math.atan2(b[0] - a[0], -(b[1] - a[1])) * 180 / Math.PI - 21) < 1e-9, 'the runway heads 021');
   assert.deepEqual(toSite([0, -40]).map(v => +v.toFixed(9)), [0, -40], 'the middle of the flight line is where the FIGHTERS anchor has always been');
+});
+
+test('Fiery Cross thermal views separate the cooler coral fill from the paved runway and aprons', () => {
+  for (const scene of Object.values(whole)) {
+    const {lands} = ground(scene);
+    const fill = lands.filter(l => l.kind === 'fill');
+    const paved = lands.filter(l => l.kind === 'concrete' && l.edge === 'none');
+    assert.ok(fill.length >= 4 && paved.length >= 4);
+    for (const bed of fill) for (const slab of paved) {
+      assert.ok(slab.ir - bed.ir >= .1, 'unsealed fill should be cooler than concrete');
+      assert.ok(bed.sar > slab.sar, 'keep the rougher radar return of the coral');
+    }
+  }
+});
+
+test('the north spit has a continuous salt-grass finish and the patrol lane clears the fill', () => {
+  for (const [key, scene] of Object.entries(whole)) {
+    const site = ground(scene);
+    const fill = site.lands.filter(l => l.kind === 'fill' && l.finish);
+    const layers = fill.filter(l=>l.finish!==revetmentFinish);
+    const walls = fill.filter(l=>l.finish===revetmentFinish);
+    assert.equal(walls.length,2);
+    for(const wall of walls) {
+      const shader={uniforms:{},vertexShader:'#include <begin_vertex>',fragmentShader:'#include <color_fragment>'};
+      wall.mesh.material.onBeforeCompile(shader);
+      assert.ok(shader.fragmentShader.includes('nextRock'));
+    }
+    assert.equal(layers.length, 2);
+    for (const layer of layers) {
+      const shader = {uniforms:{}, vertexShader:'#include <begin_vertex>',
+        fragmentShader:'#include <common>\n#include <color_fragment>'};
+      layer.mesh.material.onBeforeCompile(shader);
+      assert.deepEqual(shader.uniforms.wfSpit.value.toArray(), [
+        EAST - SITES[key][0], SOUTH - SITES[key][1],
+      ]);
+      assert.ok(shader.fragmentShader.includes('wfPlot') && !shader.fragmentShader.includes('/*wf-site-finish*/'));
+    }
+    for (const p of [[-331,60], [-270,-223], [180,-228], [327,4], [-40,110]]) {
+      const xy = toSite(toIsland(p,SITES.RADARS),SITES[key]);
+      assert.ok(site.heightAt(...xy) < 2.64, 'the low patrol road must remain visible');
+    }
+  }
 });
 
 test('the island drawn from either site is the same ground, the same works and the same reef', () => {
@@ -178,4 +221,23 @@ test('one scene whole and the other shared, 548 m east and 1,668 m north apart, 
   // and the same the other way about: each scene's own things stand on its own island exactly as on the other's
   const [pad] = PADS, [x, z] = toSite([-150, -80]);
   assert.ok(Math.abs(other.heightAt(...pad) - island.heightAt(pad[0] + EAST, pad[1] + SOUTH)) < 1e-6 && Math.abs(island.heightAt(x, z) - other.heightAt(x - EAST, z - SOUTH)) < 1e-6);
+});
+
+test('the service road to the gate has lights clear of both roads in either scene', () => {
+  const matrix = new THREE.Matrix4();
+  for (const [key,scene] of Object.entries(whole)) {
+    const [mesh] = named(scene.group,'boulevard lights');
+    const [ax,az] = toSite([1560,-150],SITES.RADARS);
+    let count=0;
+    for (let i=0;i<mesh.count;i++) {
+      mesh.getMatrixAt(i,matrix);
+      const [x,z]=toSite(toIsland([matrix.elements[12],matrix.elements[14]],SITES[key]),SITES.RADARS);
+      if (x<ax || x>-40 || z<109 || z>145) continue;
+      const normal = Math.abs((x-ax)*(119-az)-(z-az)*(-40-ax))/Math.hypot(119-az,-40-ax);
+      assert.ok(normal>5.25 && normal<7,'light on haul lane at '+[x,z]);
+      assert.ok(z>120,'light on patrol lane at '+[x,z]);
+      count++;
+    }
+    assert.equal(count,1);
+  }
 });

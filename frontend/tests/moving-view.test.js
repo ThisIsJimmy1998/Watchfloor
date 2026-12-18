@@ -125,6 +125,49 @@ test('an exposure of a subject under way records the estimate it was laid out ab
   const g = newGame(); g.addShot(record); g.markFix(record.id, here, t + 60);
   close(km(viewOfShot(world, g.sim, record).at, sight.at), 0, 1e-4);
 });
+test('a Reaper in close orbit holds its radius and rotates the optical view evenly between samples', () => {
+  const g = newGame(), reaper = asset('MQ9-1'), radius = reaper.profiles.close.orbit_km;
+  assert.ok(g.order(reaper.id, 'PIR-3', 'close', 120).ok);
+  const delta = reaper.speed_kmh * 10 / 3600 / radius * 180 / Math.PI;
+  let previous;
+  for (let t=11820; t<=11880; t+=10) {
+    const s = sightOf(world, g.sim, reaper, t, {selected:'PIR-3', mode:'EO',size});
+    assert.equal(s.aim.from.phase, 'station');
+    close(km(s.aim.from,s.at), radius, .001);
+    if (previous != null) close(turn(previous, s.view.azimuth), delta, .001);
+    previous = s.view.azimuth;
+  }
+});
+
+test('Yulin ISAR turns proportionally through a whole Triton orbit even when panned inland at the widest field', () => {
+  const g = newGame(), triton = asset('MQ4C-1'), size = {width:1280, height:746};
+  g.log.seq = 1; // second sortie in this exercise survives to complete the turn
+  assert.ok(g.order(triton.id, 'PIR-2', 'standoff', 900).ok);
+  const step = 10, degrees = triton.speed_kmh * step / 3600 / 18 * 180 / Math.PI;
+  let previous, centre, sum = 0;
+  for (let t = 9610; t <= 10280; t += step) {
+    const s = sightOf(world, g.sim, triton, t, {selected:'PIR-2', field:200000, pan:{x:6560,z:-45590}, mode:'ISAR', size});
+    assert.equal(s.aim.from.phase, 'station');
+    assert.equal(s.view.mode, 'ISAR');
+    assert.equal(s.field, 200000);
+    centre ??= s.at;
+    close(km(s.at, centre), 0, .001, 'ground aim stays fixed');
+    const crop = {...size, zoom:s.view.zoom, x:0, y:0};
+    const p = screenPoint({...s.view, crop}, 0, -1800);
+    const north = Math.atan2((p.u-.5)*size.width, (.5-p.v)*size.height) * 180/Math.PI;
+    close(turn(north, -s.view.radarTrack), 0, .001, 'projected north follows track');
+    if (previous != null) {
+      const delta = (previous - north + 360) % 360;
+      close(delta, degrees, .01, 'rotation in ten game seconds');
+      sum += delta;
+    }
+    previous = north;
+  }
+  close(centre.lat, 18.606, .001);
+  close(centre.lon, 109.620, .001);
+  assert.ok(sum >= 360 && sum < 360 + degrees);
+});
+
 test('Global Hawk on the Fiery Cross stand-off orbit holds the reef and turns the live SAR frame with the route', () => {
   const g = newGame(), hawk = asset('RQ4-1');
   g.order(hawk.id, 'PIR-3', 'standoff', 150);

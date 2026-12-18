@@ -238,13 +238,14 @@ function freightApron(d, lights) {
   roadRibbons(d, [[252, 339], [252, 385], [231, 427], [217, 484]], 12);
 }
 
-export function bayAirport(group, d, lights, trees) {
+export function bayAirport(group, d, lights, trees, distant = false) {
   let planes;
   d.in(runway.x, runway.z, runway.yaw, () => {
     parallel(d, lights);
+    if (distant) return;
     planes = arrivals(d, lights, trees);
     d.in(-835, -616, .143, () => freightApron(d, lights), .16);
     roadRibbons(d, [[-532, -98], [-550, -134], [-551,-168], [-565,-205]], 9);
   });
-  group.add(rampMesh(planes, 3.14));
+  if (!distant) group.add(rampMesh(planes, 3.14));
 }

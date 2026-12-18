@@ -1,5 +1,61 @@
 # Changelog
 
+## Basa and Yulin scenery · 2026-12-17
+
+- Moved Basa’s flight line to the southeast side of runway 03/21. The wind, runway numbers, taxi routes and tower calls use the same runway orientation.
+- Added the helipad, welcome garden, separate curved-roof hangars and greener northern infield. Concrete tow paths meet the hangars at apron height. Maintenance vehicles have a separate route behind the shelters. The western river now passes under a road bridge near the southwest end of the strip.
+- Added maintenance slips, lifting frames, service bays, shoreline ponds and tree-lined access roads at Yulin. The construction yard now opens onto a crane landing with a work pontoon offshore. The close view and regional map share one shoreline, closing a gap in the wharf at low angles.
+- Open fighter stands at Basa leave gaps for towing beside three shaded spaces. Maintenance carts, a van and wingtip cones sit clear of taxi traffic.
+- The old concrete at Basa now shows pale worn seams, darker patches and scuffed turns into the fighters’ parking lanes. The newer tow pads stay lighter. These details share the existing ground pass.
+- Added observation decks, stairwell windows and entrance canopies to the control towers at the three Blue airfields. At Basa, work lights in the open bays illuminate the benches, vehicles and the apron outside at night.
+- At Andersen, the workshop connects to the perimeter road and ground crews keep equipment in marked bays. At Bautista, the terminal apron reaches the freight and rescue bays, with low coastal scrub along the approach.
+- Connected the Fiery Cross helipad to the service road. At Scarborough, wind streaks and coral fragments follow the exposed shore of the cay.
+- Fixed distant clouds showing through the mountains on approach to Bautista in clear weather. Low cloud and rain can still obscure the slopes.
+
+## Planning and sensor playtests · 2026-12-17
+
+- The quick aircraft list now tracks the queue, takeoff, flight and maintenance while open. Review explains why an aircraft cannot accept a new order.
+- At high speed the task list updates as each question opens or closes. Keyboard focus stays on the selected aircraft. A click on Cancel launch can no longer become a recall if the aircraft leaves the queue mid-click.
+- The next satellite pass accounts for outages once they are known. As a satellite moves away, the collection plan shows the best resolution you can still get.
+- A revised briefing deadline updates the open requirement, tasking options, report draft and courier warnings together. Replaying an earlier time restores the deadline known then.
+- Optional aircraft sightings stay on the sensor console through transit. A countdown shows how long you have to report to J2. Review investigation opens the original call, acknowledgement, dispatch and result as they arrive.
+- Failed and late dispatches stay on the Report tab for review. Reuse a report to carry its evidence and assessment into a new draft, then choose another channel. An extension updates delivery warnings for reports already on the way.
+- Deadline alerts count down and close when the report is filed or the deadline changes. A crew’s contact alert closes when the aircraft moves to another PIR or the collection window ends.
+- At high speed the Requirements panel moves expired PIRs to history at the deadline. Keyboard focus stays on the same question or open history section during updates.
+- The imagery library names the location, flags deliveries after the deadline and waits for the actual delivery time to show a thumbnail, including during replay.
+- Comparing images keeps measurements and zoom with the original. The header, sensor details, exported PNG labels and filenames follow the visible image. Smaller screens have a larger image area and an **Adjust** panel for exposure and contrast.
+- Retasking from a sensor uses the same collection window and cloud forecast as the map. It shows when radar could help and keeps order confirmations clear of the standby message.
+- Two-part requirements show the current area beside the link to the other one and explain how both inform one report. The Tasking & Sensors button stays visible as you scroll a long brief.
+- Aircraft feeds show launch, the first two minutes of climb, PIRs in sensor range and final approach. During transit, the console stops rendering scenery and keeps the clock and tasking controls available. The feed resumes automatically.
+- Target views now wait to build the horizon until you use free look. The sensor reuses cloud samples when checking visibility.
+- Split crowded chart labels and linked the two parts of a requirement on the collection plan. The aircraft card moves above the workflow buttons when crew commands need more room.
+- Selected aircraft and the Tasking roster now show the same standby status. Maritime contact markers include the sensor used for the most recent report.
+- Compare arrival times, collection windows, sensor limits, cloud forecasts and engagement risk. Planned sensor capability uses the same resolution rules as image assessment.
+- Report drafts retain the analyst’s text and selection as the watch advances. The desk shows channel interruptions, deadlines and late deliveries. Source ages and courier receipts update in the open report. Two-part requirements now show separate counts for imagery held, exploited and cited on each part.
+- Corrected satellite pass boundaries, orbital scale markings, aircraft altitude readouts and automatic acquisition of a requested PIR during overlapping passes.
+- Preserved the exposure record when leaving a sensor while the browser encodes its image.
+- Smoothed mid-flight retasking and aircraft holding patterns. Reduced distant tree detail while retaining the close view.
+
+## Maritime patrols and the Yulin waterfront · 2026-12-17
+
+- Red checks destroyer availability and sailing time before issuing a patrol order. Changes of course preserve motion, and shipborne radar follows the ship. Fixed missing reflections when reopening a feed.
+- Departures form up from the pier and join their offshore tracks. A frigate and an auxiliary remain moored side by side at the first service pier, linked by a gangway. Red can place netted decoys at the vacated berths during optical deception.
+- Added five service piers, a repair yard, dock cranes, a headland road and two long landings in the next bay, using the supplied Yulin reference photos.
+- Replaced straight lines between fixed aircraft orbit samples with circular arcs so optical images hold a steady radius.
+
+## Yulin radar, aircraft operations and daylight · 2026-12-17
+
+- Wide radar views cover the rotating frame out to 200 km. Hainan shows inland relief, settlements and roads, with Sanya's streets drawn from the same layout as its buildings. Aircraft radar turns smoothly with the orbit through north.
+- Collectors reserve enough endurance to return home across multiple orders. Tasking shows when to return for fuel and when maintenance ends.
+- Crews can pass unidentified aircraft contacts to J2. Blue fighters investigate automatically, share local runway traffic and report their findings. Investigations persist across saves.
+- The chart, live scenes and saved imagery share the exercise clock for sunlight and twilight. Tower audio stops on departure or when you leave the feed.
+- Improved the terrain around Subic, Palawan and Guam, including coastal transitions, roadside buildings and civilian traffic.
+
+## Sensor speed controls · 2026-12-17
+
+- Fixed a WebKit focus issue that closed the speed picker before a click or tap could select a speed.
+- Opening a sensor from the map now sets the game clock to 1× for aircraft and satellites alike. Switching collectors inside the console or returning to the map keeps the selected speed.
+
 ## In-flight tasking, aircraft radar and road connections · 2026-12-17
 
 - Fixed the apparently stationary RQ-4B view on a stand-off orbit. Aircraft radar now turns with the flight track. The north arrow, cue, shutter and measuring tools share the same orientation. Older captures and satellite radar stay north-up.

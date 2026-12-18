@@ -174,3 +174,68 @@ test('mixer preferences survive reopening and captions work with muted speech', 
     assert.equal(mixerSettings(storage).captions, false);
   } finally { delete globalThis.document; radio.destroy(); }
 });
+
+test('departure hands the collector off before it leaves the physical tower footprint', () => {
+  const game = newGame();
+  const pir = world.pirs.find(p => !p.issued && !p.moving);
+  assert.ok(game.order(reaper.id, pir.id, 'close', 0).ok);
+  const departure = atField(world, game.sim, reaper, 140);
+  const after = departure.flight.movement.lift + 35;
+  const f = flightAt(world, game.sim, reaper, after);
+  assert.equal(f.phase, 'climb');
+  assert.ok(f.agl < 2400);
+  assert.equal(atField(world, game.sim, reaper, after), null);
+});
+
+test('leaving a live feed cuts every scheduled clip and invalidates late decoders', async () => {
+  const original = globalThis.AudioContext, sources = [], delayed = [];
+  const bank = readFileSync(new URL('../src/radio-bank.mp3', import.meta.url)).toString('base64');
+  let defer = false;
+  class Audio {
+    state = 'running'; sampleRate = 100; currentTime = 5;
+    createGain() { return {gain:{},connect(){}}; }
+    createBuffer(n, size) { return {getChannelData:()=>new Float32Array(size)}; }
+    createBiquadFilter() { return {frequency:{}, Q:{}, connect(){}}; }
+    decodeAudioData() { return defer ? new Promise(resolve=>delayed.push(resolve)) : Promise.resolve({duration:1}); }
+    createBufferSource() {
+      return {connect(){},start(t){this.startAt=t;sources.push(this);},
+        stop(){this.stopped=true;},disconnect(){this.detached=true;}};
+    }
+    close() { return Promise.resolve(); }
+  }
+  globalThis.document = {hidden:false};
+  globalThis.AudioContext = Audio;
+  const radio = createRadio(bank, memoryStorage(), {});
+  const caption = {isConnected:true};
+  const tick = t => radio.update(atField(world,sim,reaper,t),world.bases,{playing:true,rate:1,t});
+  const flush = () => new Promise(resolve=>setImmediate(resolve));
+  try {
+    await radio.set('jets',0);
+    radio.attach(caption);
+    tick(0);
+    await flush();
+    assert.ok(sources.length >= 3 && sources.some(s=>s.startAt>5));
+    radio.attach(null);
+    assert.ok(sources.every(s=>s.stopped && s.detached));
+    assert.ok(caption.hidden);
+    const previous = sources.length;
+    tick(16);
+    await flush();
+    assert.equal(sources.length,previous);
+    defer = true;
+    radio.attach(caption);
+    tick(16);
+    await flush();
+    assert.ok(delayed.length);
+    radio.attach(null);
+    radio.attach({isConnected:true});
+    delayed.forEach(done=>done({duration:1}));
+    await flush();
+    assert.equal(sources.length,previous);
+  } finally {
+    radio.destroy();
+    delete globalThis.document;
+    if (original) globalThis.AudioContext=original;
+    else delete globalThis.AudioContext;
+  }
+});

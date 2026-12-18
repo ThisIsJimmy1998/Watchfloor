@@ -168,11 +168,12 @@ export function reserveCircuits(F,plots) {
 // in seconds, keyed to the road seeds used by the village layouts.
 const departures = {713:8, 721:27.75, 725:8.75, 727:11.25, 891:2.25, 897:7.25};
 export function fieldRoutes(F,segments) {
-  const roads = connectRoads(segments).map(road => {
+  const roads = connectRoads(segments).filter(r => F.id !== 'BASA' || r.seed !== 132).map(road => {
     const {seed,width} = road;
     let {points} = road;
-    // Turn on the town side of the two closed gateways.
-    if (F.id==='BASA' && seed===113) points=points.slice(0,-1);
+    // Turn on the town side of the closed gateways. Short yard links
+    // are service access only and have no room for a civilian turnaround.
+    if (F.id==='BASA' && (seed===113 || seed===131)) points=points.slice(0,-1);
     if (F.id==='BASA' && seed===114) points=points.slice(1);
     return {...road,points,
       speed:width>=9 ? 13.2 : width>=7.5 ? 10.6 : 8.8,

@@ -1,3 +1,5 @@
+import {destination} from './geo.js';
+
 export const DURATION = 86400;
 // The playback speeds, in seconds of the watch for each second of the wall clock. Every speed control offers
 // these and no other; the fastest is the limit of the clock in either direction.
@@ -14,6 +16,20 @@ export function nearestRate(rate) {
   return rate < 0 ? -best : best;
 }
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+// Sorted cue and event streams can contain simultaneous arrivals.
+// With includeEqual, return the first item at or after the requested time.
+// The default skips all events through t and gives the visible event count.
+export function eventIndex(stream, t, includeEqual = false) {
+  let lo = 0, hi = stream.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const at = stream[mid].t;
+    if (at < t || (!includeEqual && at === t)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 export function clockText(t) {
   const v = Math.floor(clamp(Number(t) || 0, 0, DURATION));
   return [Math.floor(v / 3600), Math.floor(v / 60) % 60, v % 60].map(x => String(x).padStart(2, '0')).join(':');
@@ -105,13 +121,25 @@ export function positionAt(route, t) {
   if (t >= route.at(-1).t) return {...route.at(-1)};
   let lo = 0, hi = route.length - 1;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (route[m].t <= t) lo = m; else hi = m; }
-  const a = route[lo], b = route[hi], f = (t - a.t) / (b.t - a.t);
+  const a = route[lo], b = route[hi], fraction = (t - a.t) / (b.t - a.t);
+  let end = b, f = fraction;
+  if (a.arc) {
+    // The leg joining an orbit may start with a straight approach.
+    // Keep the sample cadence used by heading and replay unchanged.
+    const {centre, radius, start, sweep, entry} = a.arc;
+    if (!entry || f >= entry.fraction) {
+      const along = entry ? (f - entry.fraction) / (1 - entry.fraction) : f;
+      return {t, ...destination(centre, start + sweep*along, radius), alt:a.alt + (b.alt-a.alt)*f};
+    }
+    end = entry;
+    f /= entry.fraction;
+  }
   const rad = Math.PI / 180;
   const v = p => [Math.cos(p.lat * rad) * Math.cos(p.lon * rad), Math.cos(p.lat * rad) * Math.sin(p.lon * rad), Math.sin(p.lat * rad)];
-  const av = v(a), bv = v(b), omega = Math.acos(clamp(av.reduce((s,x,i) => s + x * bv[i], 0), -1, 1));
+  const av = v(a), bv = v(end), omega = Math.acos(clamp(av.reduce((s,x,i) => s + x * bv[i], 0), -1, 1));
   const so = Math.sin(omega);
   const p = omega < 1e-7 || Math.abs(so) < 1e-7 ? av.map((x,i) => x + (bv[i]-x)*f) : av.map((x,i) => (x * Math.sin((1-f)*omega) + bv[i]*Math.sin(f*omega)) / so);
-  return {t, lat:Math.atan2(p[2],Math.hypot(p[0],p[1]))/rad, lon:Math.atan2(p[1],p[0])/rad, alt:(a.alt||0)+((b.alt||0)-(a.alt||0))*f};
+  return {t, lat:Math.atan2(p[2],Math.hypot(p[0],p[1]))/rad, lon:Math.atan2(p[1],p[0])/rad, alt:(a.alt||0)+((b.alt||0)-(a.alt||0))*fraction};
 }
 export function eventsAt(events, t, {active = false} = {}) {
   return (events || []).filter(e => e.t <= t && (!active || e.end == null || t < e.end));

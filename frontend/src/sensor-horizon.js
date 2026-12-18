@@ -29,6 +29,7 @@ import {toLocal, toGeo, METRES_PER_DEGREE} from './world-frame.js';
 import {CHANNEL_POINTS, discharge, rainMotion, stormGLSL} from './storm-optics.js';
 import {cloudVolume, cloudFolds} from './cloud-volume.js';
 import {worldDensity} from './wide-weather.js';
+import {daylightAt, dusk as lampFade} from './night-light.js';
 import {densityFor, topOf, rainOf, moonLocal} from './weather-visuals.js';
 import {LATTICE_GLSL, STREET_GLSL} from './city-pattern.js';
 import {pedestrianPose} from './pedestrians.js';
@@ -218,10 +219,15 @@ bool claimed(vec2 at) {
 // How clear of every standing place a point is: 0 at a place's edge, 1 four kilometres out. A place lays its ground
 // flat to its cut edges, so the region's relief rises from nothing there: a range that began at its full height
 // would stand along the edge as a cliff.
-float clearOf(vec2 at) {
-  float c = hPlain.z > 0. ? clamp((length(at-hPlain.xy)-hPlain.z) / 4000., 0., 1.) : 1.;
-  for (int i = 0; i < 4; i++) if (hClaims[i].z > hClaims[i].x) c = min(c, length(max(max(hClaims[i].xy - at, at - hClaims[i].zw), 0.)) / 4000.);
+float claimDistance(vec2 at) {
+  float c = 4000.;
+  for (int i = 0; i < 4; i++) if (hClaims[i].z > hClaims[i].x) c = min(c, length(max(max(hClaims[i].xy - at, at - hClaims[i].zw), 0.)));
   return c;
+}
+float clearOf(vec2 at) {
+  float c = claimDistance(at);
+  if (hPlain.z > 0.) c = min(c, max(0.,length(at-hPlain.xy)-hPlain.z));
+  return c / 4000.;
 }
 // The foreground is a PlaneGeometry split along the NE-SW diagonal.
 // Bilinear heights cut across its crests and leave sky between surfaces.
@@ -1286,7 +1292,14 @@ void main() {
     float edgeOfCity = districtMargin(m);
     bool urbanArea = hMetro.z > hMetro.x;
     if (urbanArea) sheetBlend = max(sheetBlend,inlandMargin * (1.-smoothstep(400.,3500.,abs(edgeOfCity))));
-    if (claimed(m)) {
+    bool localScene = claimed(m);
+    #ifdef WORLD
+      // At grazing angles the sea-level hit may fall in the local
+      // rectangle even when the regional mesh covers the ray. Keep
+      // that dry ground through the fade to the far chart.
+      if (mask.a > .5 && inlandMargin > .99) localScene = false;
+    #endif
+    if (localScene) {
       // In a port the rectangle contains both banks and open water.
       // Let the modelled banks define the shipping channel. Restrict
       // the city blend to dry land along the outside edges.
@@ -1426,7 +1439,8 @@ void main() {
       float pxg = s0 * hPix / sqrt(muv), lowness = 1. - smoothstep(800., 2500., hAlt), nearby = (1. - smoothstep(12., 110., pxg)) * mix(1. - smoothstep(700., 1500., high), 1., lowness);
       vec3 emit = vec3(0.);
       vec3 roadPixel = vec3(s0 * hPix, px * d.xz);
-      if (nearby > 0.) veg = mix(veg, groundFields(m, pxg, n2, cty, high, m0, muv, roadPixel), nearby);
+      float crownShade = 0.;
+      if (nearby > 0.) veg = mix(veg, groundFields(m, pxg, n2, cty, high, m0, muv, roadPixel, crownShade), nearby);
       // The grazing footprint on a forested slope can be far shorter
       // than on the flats below. Follow gullies in the relief, varying
       // the grain from wooded ravines to exposed spurs and talus.
@@ -1447,6 +1461,7 @@ void main() {
         float shade = .64 + .58*tree + .36*(grit-.44) + .35*(gullies-.44);
         vec3 canopy = mix(vec3(.034,.054,.021),vec3(.122,.127,.044),
           smoothstep(.22,.79,.43*n2 + .57*gullies + .39*(tree-.47)));
+        canopy *= 1. + nearby * crownShade;
         float steep = length(slope) + .85*(tree-.46) + .38*(grit-.45);
         float bare = smoothstep(.595,1.03,steep) + .42*smoothstep(2270.,3260.,mh);
         float scree = smoothstep(.31,.67,grit+.48*(tree-.45));
@@ -1454,6 +1469,22 @@ void main() {
         veg = mix(veg,mix(canopy,rock,min(1.,bare))*shade,wild);
         float light = dot(crossHill,hSunMap)*min(1.,length(slope)*2.5);
         lie = mix(lie,clamp(.87 + 1.1*light + .42*(grit-.47),.15,1.85),wild*.46);
+      }
+      // At altitude the regional mesh drops away before the detailed
+      // airfield or port does. Keep its fringe of scrub in the far
+      // material too, so fields do not start on a rectangular border.
+      float forestEdge = 0.;
+      if (!urbanArea && hWindow > .5 && pxg > 3.) {
+        float reach = clamp(3100.+3550.*(n1-.47)+1770.*(n2-.47),1300.,4000.);
+        forestEdge = smoothstep(3.,18.,pxg) * (1.-smoothstep(0.,reach,claimDistance(m)));
+      }
+      if (forestEdge > 0.) {
+        vec4 stand = wfGrain(m / 230. + 3.);
+        vec4 copse = textureLod(hGroundGrain, (m / 47. + 7.5) / 256., max(0.,log2(pxg / 47.)));
+        float cover = smoothstep(.28,.74,.48*stand.g+.32*copse.b+.1);
+        vec3 forest = mix(vec3(.088,.124,.039),vec3(.026,.057,.028),cover);
+        forest *= 1.+.37*(copse.r-.5);
+        veg = mix(veg,forest,forestEdge);
       }
       // ---- ponds: along the low coast of the deltas the ground is cut into fishponds, dark water between pale bunds
       float pondy = reg.a * (1. - smoothstep(.78, .97, land.g)) * (1. - smoothstep(12., 40., reg.r * reg.r * 4200.)) * (1. - smoothstep(.2, .45, reg.g));
@@ -1541,14 +1572,37 @@ void main() {
         // (no city is all roofs: wooded hills, parks and unbuilt ground stand in it, more of them toward its edge, and
         // one district is not the colour of the next)
         float leafy = smoothstep(.56, .74, .47 + .6 * (hLatNoise(m / 6500. + 40.) - .5) + .32 * (1. - smoothstep(.5, .95, reg.g)) - .25 * core);
+        // A single park in the broad raster can otherwise cover all
+        // of Santa Rita. Preserve the lots under its modelled houses.
+        float villageRange = distance(m,hSantaRita);
+        float streetEnd = villageRange + 390.*(n2-.47) + 215.*(hs-.5);
+        float centre = 1.-smoothstep(960.,1560.,streetEnd);
+        leafy *= 1.-.94*centre;
         float ward = smoothstep(.3, .7, textureLod(hNoise, m.yx / 61000. + .63, max(5., lod - 6.9)).r);
         fabric *= mix(vec3(.8, .8, .8), vec3(1.08, 1.08, 1.07), ward);
         // Where this layer meets a scene's modelled streets, break the
         // painted blocks into pockets separated by trees. Restrict the
         // transition to the first few blocks beyond the boundary.
-        float join = smoothstep(.002, clamp(.06 + .11 * (n1 + n2 - 1.), .02, .15), sheetBlend);
-        float outskirts = 1. - smoothstep(.37, .995, sheetBlend);
-        float gardens = smoothstep(.3, .69, .32 * n1 + .44 * n2 + .24 * h2);
+        // Bilinear filtering can carry countryside across the corner of
+        // a local rectangle even on its last covered pixel. Measure the
+        // distance to the actual boundary as well as the filtered chart.
+        float townMargin = urbanArea ? 1. : smoothstep(0., 510. + 320. * (n1 + n2 - 1.), claimDistance(m));
+        float join = townMargin * smoothstep(.002, clamp(.06 + .11 * (n1 + n2 - 1.), .02, .15), sheetBlend);
+        float outskirts = max(1. - smoothstep(.37, .995, sheetBlend),
+          .81 * (1.-smoothstep(12500.,21500.,villageRange)));
+        float gardens = smoothstep(.3, .69, .32 * n1 + .44 * n2 + .24 * h2) * (1.-.68*centre);
+        // Under resolved houses use lawns, access lanes and parking.
+        // The distant texture contains its own rooftops.
+        if (villageRange < 21000. && pxg < 12.) {
+          float lot = hRand(floor(g/70.));
+          float drive = 1.-smoothstep(2.7,5.7+pxg,min(street,artery*.46));
+          vec3 grass = mix(vec3(.037,.069,.028),vec3(.129,.139,.071),.58*n2+.42*lot);
+          vec3 patio = mix(grass,vec3(.16,.147,.113),smoothstep(.59,.94,lot));
+          patio *= .82+.38*hValue(m/9.);
+          vec3 groundLot = mix(patio,vec3(.113,.109,.104),drive);
+          float near = (1.-smoothstep(3.5,12.,pxg))*(1.-smoothstep(18000.,21000.,villageRange));
+          fabric = mix(fabric,groundLot,near);
+        }
         // When individual roofs shrink away, retain the warmer tones
         // of sheet metal and the variation between groups of houses.
         float rooftops = smoothstep(11., 35., pxg);
@@ -1601,7 +1655,9 @@ void main() {
           float radiance = glow*strength + (.05+yard*1.46)*dense*(.43+.86*h2);
           vec3 lampTone = mix(vec3(1., .47, .125), vec3(.94, .88, .77),
             clamp(.75*core+.36*h2+.31*step(.75,hs),0.,1.));
-          emit = mix(emit, hLights * radiance * .0051 * lampTone, urb);
+          // In sparse outskirts, keep the lamps among developed lots.
+          float developed = urbanArea ? 1. : smoothstep(.22,.78,join);
+          emit = mix(emit, hLights * radiance * .0051 * lampTone, urb * developed);
           lit = 1.;
         }
       }
@@ -1805,6 +1861,8 @@ void main() {
   // it, and is veiled by the air as far as itself and no farther: not by the whole sky's light, which would wipe it out.
   float veil = 1.;
   #ifdef WORLD
+    float wetPath = 0.;
+    float dryPath = 0., surfaceHaze = 0.;
     if (thing > 0.) {
       vec2 rho = airAt(hAlt);
       float sigma = dot(BR, vec3(.3333)) * rho.x + 1.1 * hMie * rho.y;
@@ -1816,18 +1874,43 @@ void main() {
       // propellers and tinted canopies. Keep the sky visible through
       // their translucent pixels, including gaps between leaves.
       veil = mix(1., min(1., nearPath / fullPath), min(thing, scene.a));
+      // A local ridge can cut off the ray well before the regional
+      // skyline. Scaling the whole sky by distance still projects clouds
+      // behind that ridge onto its face. Below the dry cloud base only
+      // the short stretch of clear air in front of the ridge contributes.
+      float faceAlt = altAt(b,objectRange);
+      float foreground = ground ? smoothstep(250.,2400.,s0-objectRange) : 1.;
+      dryPath = min(thing,scene.a) * foreground * smoothstep(40.,160.,faceAlt)
+        * (1.-smoothstep(${f(BASE-220)},${f(BASE)},max(hAlt,faceAlt)))
+        * (1.-smoothstep(.0,.4,max(hScud.x,hScud.z)));
+      surfaceHaze = nearPath;
+      // An opaque rain shaft can lie kilometres in front of a hillside.
+      // As the path to the visible face lengthens, use the integrated
+      // atmosphere for both scene objects and the regional terrain.
+      if (hScud.x > .001 && air.a > .8) {
+        wetPath = hScud.x * smoothstep(.80,.99,air.a) *
+          (1.-exp(-max(0.,objectRange-220.)*(.00013+.00043*hScud.z)));
+        veil = mix(veil,1.,wetPath);
+      }
     }
   #endif
   vec3 beforeAir = color;
   color = color * (1. - air.a * veil) + air.rgb * veil;
   #ifdef WORLD
+    #ifdef THERMAL
+      color = mix(color,mix(beforeAir,vec3(.30),surfaceHaze),dryPath);
+    #else
+      // Let twilight haze brighten with the lens without applying the
+      // full night gain to the horizon tint.
+      color = mix(color,mix(beforeAir,.5 * hHorizon / sqrt(hExpo),surfaceHaze),dryPath);
+    #endif
     // The atmospheric march stops at the regional height grid. A hand-built
     // mountain can stand well in front of it. Finish the short path against
     // the visible face, using its actual altitude and range. Broken cloud
     // catches on the windward shoulder and thins toward the valley floor.
     if (thing > .001 && hScud.x > .001 && hAlt < 1660. && objectRange < 34000.) {
       float crest = altAt(b,objectRange);
-      float nearby = min(thing,scene.a)*(1.-smoothstep(1120.,1660.,hAlt))*
+      float nearby = (1.-wetPath)*min(thing,scene.a)*(1.-smoothstep(1120.,1660.,hAlt))*
         (1.-smoothstep(18600.,34000.,objectRange));
       // Under a wet deck a shallow ray to the horizon may contain
       // kilometres of rain *behind* the object. Integrate only to the
@@ -1995,6 +2078,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   let wanderKey = null;
   u.hFar = {value: farMap}; u.hLand = {value: null}; u.hNoise = {value: noise};
   u.hGroundGrain = {value: seaTiles().grain};
+  u.hSantaRita = {value: new THREE.Vector2()};
   u.hLaneGrid = {value: new THREE.Vector4()};
   u.hWayRange = {value: new THREE.Vector3()};
   Object.assign(u, coast);
@@ -2079,6 +2163,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     }
     // the region's rule on this frame's map, and the cores and airfields nearest where the camera looks
     regionNow = regionTexture(frame, REGION_HALF);
+    u.hSantaRita.value.set(regionNow.santaRita.x,regionNow.santaRita.z);
     u.hPeaks.value = regionNow.peaks; u.hRegion.value = regionNow.texture; u.hRegBox.value.fromArray(regionNow.box); { const at = toLocal(frame, free); regionNow.seen = reliefInSight(regionNow, at.x, at.z, free.alt); u.hReliefTop.value = regionNow.seen + 80; }
     { const key = [frame.id, Math.round(anchor.x / 15000), Math.round(anchor.z / 15000)].join('/');
       if (key !== worksKey) {
@@ -2122,7 +2207,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     u.hSunDir.value.copy(sunDir);
     const flatSun = Math.hypot(lamp.x, lamp.z) || 1;
     u.hSunMap.value.set(lamp.x / flatSun, lamp.z / flatSun);
-    const day = smooth(-.1, .12, s.y), dusk = smooth(-.3, -.08, s.y);
+    const day = wx.daylight ?? daylightAt(s.y), dusk = smooth(-.3, -.08, s.y);
     // (a camera balanced for daylight: the high sun's light, after the air, is white; the moon's is the sun's, far fainter)
     u.hSunL.value.set(3.5, 3.8, 4.55).multiplyScalar(moonlit ? .012 * (.04 + .96 * moon.lit ** 1.5) : 1);
     // more haze low down under thick weather and a slack humid sea; a little always
@@ -2154,7 +2239,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     u.hClock.value = t % 3600;
     u.hCountry.value = countryAt(free.lat, free.lon);
     // (the lamps come on at dusk and thin a little after midnight by the place's own sun)
-    { const late = wx.sun.y < -.2 && wx.sun.x > 0 ? .72 : 1; u.hLights.value = thermal ? 0 : (1 - smooth(-.14, -.03, wx.sun.y)) * late; }
+    { const late = 1 - .28 * smooth(.14, .26, -s.y) * smooth(-.1, .1, s.x); u.hLights.value = thermal ? 0 : lampFade(s.y) * late; }
     u.hLevel.value.set(GROUND_LEVEL, .94, 1 - smooth(800, 2500, free.alt));
     // rain on the camera: where it rains at the aircraft and the aircraft is under the cloud, not in or over it
     u.hRainFall.value = thermal ? 0 : Math.min(1, 1.6 * (wx.rain ?? 0)) * (1 - smooth(BASE - 250, BASE + 50, free.alt));
@@ -2175,8 +2260,8 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     u.hExpo.value = thermal ? 1 : exposureOf(s.y);
     // The raised districts and their distant representation get the
     // same cool ambient fill after the sun goes down.
-    { const upNow = Math.max(0, Math.min(1, wx.daylight ?? 1));
-      const fill = (1-smooth(-.105,.052,s.y))*(.215+.051*(wx.cover || 0));
+    { const upNow = Math.max(0, Math.min(1, day));
+      const fill = lampFade(s.y)*(.215+.051*(wx.cover || 0));
       const k = (.12 + 1.15 * upNow + fill) / 1.27 / u.hExpo.value;
       u.hLandLight.value.set(.42 * k, .58 * k, .88 * k, moonlit ? 0 : 1 / u.hExpo.value); }
     // (the short look's veil is the ground picture's own, which is already as bright as it is shown: it is not brought

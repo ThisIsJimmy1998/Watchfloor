@@ -56,7 +56,7 @@ test('a scene is a pure function of its key, variant and camouflage', () => {
 test('AMPHIB: four hulls of the variant\'s kinds lie 9 m off the quay at its four berths, and the hardstand is left clear for the activity', () => {
   const kinds = {true: ['lhd', 'lhd', 'lhd', 'lhd'], benign: ['roro', 'roro', 'hospital', 'roro'], different: ['minelayer', 'auxiliary', 'minelayer', 'auxiliary']};
   for (const variant of VARIANTS) {
-    const scene = build('AMPHIB', variant), hulls = ships(scene);
+    const scene = build('AMPHIB', variant), hulls = ships(scene).filter(s=>!s.userData.reserve);
     assert.deepEqual(hulls.map(s => s.userData.kind), kinds[variant]);
     assert.deepEqual(hulls.map(s => s.position.x), [-405, -135, 135, 405]);
     for (const s of hulls) assert.ok(Math.abs(s.position.z - s.userData.B / 2 - (-196 + 9)) < 1e-6 && s.userData.heading === 90);

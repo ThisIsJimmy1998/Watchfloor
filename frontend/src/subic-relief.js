@@ -6,8 +6,10 @@ import {hash} from './target-works.js';
 import {runway} from './subic-coast.js';
 
 const smooth = x => x < 0 ? 0 : x > 1 ? 1 : x * x * (3 - 2 * x);
-const ox = -6500, oz = -6200, cell = 20;
-const nx = 560, nz = 588, step = 3;
+// Include the continued shoreline beyond the three inland cuts. The grid
+// uses 80 m faces to bound the triangle cost of the extended hills.
+const ox = -8300, oz = -8720, cell = 20;
+const nx = 768, nz = 840, step = 4;
 
 function noise(x, z) {
   const i = Math.floor(x), j = Math.floor(z);
@@ -18,7 +20,7 @@ function noise(x, z) {
 
 // Distance inside the shore. Scan each row of the surveyed polygon, then
 // propagate the shoreline in both directions. This also leaves a rim of
-// flat ground where the map takes up the land on the three inland edges.
+// flat ground between the last foothills and the regional terrain.
 function inland(points) {
   const dist = new Float32Array(nx * nz);
   for (let j = 0; j < nz; j++) {
@@ -30,7 +32,7 @@ function inland(points) {
     xs.sort((a, b) => a - b);
     for (let k = 0; k < xs.length - 1; k += 2) {
       const first = Math.ceil((xs[k] - ox) / cell), last = Math.ceil((xs[k + 1] - ox) / cell);
-      dist.fill(999, j * nx + first, j * nx + last);
+      dist.fill(999, j * nx + Math.max(0, first), j * nx + Math.min(nx, last));
     }
   }
   for (const inc of [1, -1]) {
@@ -68,6 +70,12 @@ const ridges = [
   [1240,3590,1090,2130,.12,165], [1790,4450,1380,1230,-.81,156], [3630,4960,2190,1640,.17,270],
   [-15,4730,881,1340,.46,99], [-2050,5190,1770,890,-.36,148], [-2990,4490,807,1060,.27,88],
   [-3410,5200,1130,930,.57,107], [-910,4930,1240,650,-.38,86],
+  // Broken spurs dropping into the inland valleys, across the scene joins.
+  [4940,-5940,1920,1090,.47,203], [5480,-2190,1180,1530,.68,152],
+  [5230,450,1040,1760,-.36,158], [5000,3570,1610,1140,.53,201],
+  [3370,6060,1400,1470,-.48,182], [480,5740,1710,1010,.39,141],
+  [-1110,6060,813,1040,.58,95], [1180,-6730,1370,1190,.37,134],
+  [-2820,-6590,1370,1150,.41,156],
 ].map(([x, z, u, v, yaw, rise]) => ({x, z, u, v, c: Math.cos(yaw), s: Math.sin(yaw), rise}));
 
 function relief(x, z, dry) {
@@ -90,15 +98,22 @@ function relief(x, z, dry) {
     (1.13 - .46 * ridged + .29 * (grit - .5));
 }
 
-export function valleyFloor(points, grade = () => 1) {
+export function valleyFloor(points, grade = () => 1, chartPoints = points) {
+  // The continuation carries relief only. Residential lots and gardens
+  // still need a foundation inside the actual municipal ground mesh.
   const inset = inland(points);
+  const dry = chartPoints === points ? inset : inland(chartPoints);
   const width = Math.ceil(nx / step), depth = Math.ceil(nz / step), pitch = cell * step;
   const heights = new Float32Array(width * depth);
   const refs = new Int32Array(heights.length).fill(-1);
   const pos = [], indices = [];
   for (let j = 0; j < depth; j++) for (let i = 0; i < width; i++) {
     const x = ox + i * pitch, z = oz + j * pitch;
-    const rise = relief(x, z, inset(x, z));
+    // Roll down at varying distances, before the artificial closing
+    // segments of the chart. The coast still clips every headland.
+    const beyond = Math.max(x - 4540, z - 5410, -6040 - z);
+    const shoulder = 1740 + 860 * (noise(x / 890, z / 710) - .5);
+    const rise = relief(x, z, dry(x, z)) * smooth((shoulder - beyond) / 970);
     heights[i + j * width] = 2.74 + (rise > 0 ? rise * smooth(grade(x, z)) : 0);
   }
   const vertex = k => {

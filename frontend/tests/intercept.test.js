@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {world, newGame} from './helpers.js';
+import {world, newGame, memoryStorage} from './helpers.js';
 import {aircraftAt, simulate} from '../src/game.js';
 import {sightOf} from '../src/blue-sight.js';
 import {snapshot, checkShape} from '../src/saves.js';
@@ -88,4 +88,65 @@ test('the engine mix follows local fighter takeoffs and falls silent beyond the 
     assert.equal(departureSound({...s,view:{traffic:[{...jet,...change}]}}),null);
   }
   assert.equal(departureSound({...s,flight:{...s.flight,agl:5000}}),null);
+});
+
+test('a recall before an unanswered warning expires counts through the final second', () => {
+  for (const delta of [-60,-1,-.01,0]) {
+    const game = launch(), call = game.intercept(id,time);
+    const when = call.lossAt + delta - .01;
+    const before = aircraftAt(game.sim,id,when);
+    game.recall(id,call.lossAt+delta);
+    const at = aircraftAt(game.sim,id,call.lossAt);
+    assert.equal(at.phase,delta < 0 ? 'rtb' : 'lost');
+    assert.deepEqual(aircraftAt(game.sim,id,when),before);
+    const replay = simulate(world,structuredClone(game.log));
+    assert.deepEqual(aircraftAt(replay,id,call.lossAt),at);
+  }
+});
+
+test('a stale warning cannot reverse a recall, and proceeding remains binding', () => {
+  const withdrawn = launch(), warning = withdrawn.intercept(id,time);
+  withdrawn.recall(id,time+1);
+  assert.equal(withdrawn.intercept(id,time+65),null);
+  assert.equal(withdrawn.respond(warning,'proceed',time+65),false);
+  assert.equal(aircraftAt(withdrawn.sim,id,warning.lossAt).phase,'rtb');
+  const committed = launch(), call = committed.intercept(id,time);
+  assert.equal(committed.respond(call,'proceed',time+1),true);
+  committed.recall(id,call.lossAt-1);
+  assert.equal(aircraftAt(committed.sim,id,call.lossAt).lost,true);
+});
+
+test('a lost aircraft refuses both tasking and crew commands without saving them', () => {
+  const game = launch(), call = game.intercept(id, time);
+  assert.ok(game.respond(call, 'proceed', time + 60));
+  const watch = game.sim, before = game.log.orders.length;
+  assert.ok(aircraftAt(watch, id, call.lossAt).lost);
+  const refused = {ok: false, why: 'Aircraft lost'};
+  assert.deepEqual(game.order(id, 'PIR-1', 'close', call.lossAt), refused);
+  assert.deepEqual(game.crew(id, 'search', call.lossAt + 60), refused);
+  assert.equal(game.sim, watch);
+  assert.equal(game.log.orders.length, before);
+});
+
+test('a retask sent before the hit is interrupted with the damage report, without an early refusal', () => {
+  const storage = memoryStorage(), game = newGame(storage);
+  game.nextId('ORD'); // take the fixture's second order draw
+  assert.ok(game.order(id, 'PIR-3', 'close', 600).ok);
+  const previous = game.sim, damage = previous.events.find(e => e.asset === id && e.kind === 'aircraft_damaged');
+  assert.ok(damage);
+  const t = damage.t - 40;
+  assert.equal(aircraftAt(previous, id, t).damaged, false);
+  assert.ok(game.order(id, 'PIR-4', 'close', t).ok);
+  assert.deepEqual(game.sim.events.filter(e => e.t < damage.t), previous.events.filter(e => e.t < damage.t));
+  const event = game.sim.events.find(e => e.id === damage.id);
+  assert.equal(event.t, damage.t);
+  assert.match(event.detail, /Unable to carry out the new tasking for PIR-4/);
+  assert.ok(aircraftAt(game.sim, id, damage.t).damaged);
+  assert.equal(game.order(id, 'PIR-4', 'close', damage.t).ok, false);
+  const saved = snapshot(world, game, {t: damage.t, highWater: damage.t, rate: 1});
+  checkShape(saved);
+  const restored = newGame(storage);
+  assert.deepEqual(restored.log.orders, game.log.orders);
+  assert.deepEqual(restored.sim.events, game.sim.events);
+  assert.deepEqual(simulate(world, saved.log).events, game.sim.events);
 });

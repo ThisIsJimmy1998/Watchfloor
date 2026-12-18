@@ -57,14 +57,32 @@ export function avenue(d, width, line, seed, startJoin, endJoin) {
 // A local street grid follows each sweep of the through road. Thin the
 // village in lobes along the outskirts, leaving woods between the streets.
 export function ward(town, d, keep, x, z, nx, nz, yaw, seed, fill, density) {
-  const block = density ? 60 : 72, w = nx * block, h = nz * block;
+  const block = density ? 60 : 72;
   const c = Math.cos(yaw), s = Math.sin(yaw);
-  const boundary = (a, b) => {
-    if (Math.abs(a - x) > w + h || Math.abs(b - z) > w + h) return false;
-    const u = ((a - x) * c - (b - z) * s) * 2 / w;
-    const v = ((a - x) * s + (b - z) * c) * 2 / h;
-    const edge = .91 + .29 * Math.sin(seed + a / 157 - b / 91) + .17 * Math.cos(a / 52 + b / 68);
-    return Math.abs(u) ** 2.6 + Math.abs(v) ** 2.6 < edge && keep(a, b);
+  // Where the through road bends, let the settlement follow the longer
+  // frontage. Other wards grow across the road around a side street.
+  let nearest=Infinity, across=nx>nz;
+  for (const [[a,b],[u,v],,,kind] of housing(d).ways) {
+    if (kind!==2) continue;
+    const range=(.5*(a+u)-x)**2+(.5*(b+v)-z)**2;
+    if (range>=nearest) continue;
+    nearest=range;
+    across=Math.abs((u-a)*c-(v-b)*s)>Math.abs((u-a)*s+(v-b)*c);
+  }
+  const stretch=1.05+.49*hash(seed,723);
+  const w=Math.round(nx*(across?stretch:1/stretch))*block;
+  const h=Math.round(nz*(across?1/stretch:stretch))*block;
+  const branch=.91*hash(seed,826)-.455, side=hash(seed,827)<.5?-1:1;
+  const boundary = (a,b) => {
+    const u=((a-x)*c-(b-z)*s)*2/w, v=((a-x)*s+(b-z)*c)*2/h;
+    if (Math.abs(u)>1 || Math.abs(v)>1) return false;
+    const run=across?u:v, depth=across?v:u;
+    // A wider cross street interrupts the setback on one side. Leave
+    // small pockets for household gardens along the outer blocks.
+    const spur=Math.max(0,1-Math.abs(run-branch)*2.13);
+    const bend=.18*Math.sin(seed+run*3.4);
+    const edge=.74+.14*Math.sin(seed+a/134-b/93)+.12*Math.cos(a/62+b/72);
+    return Math.abs(run)**4+Math.abs(depth-bend)**2 < edge+side*depth*spur*.84 && keep(a,b);
   };
   town(d, x, z, w, h, {seed, block, fill, keep: boundary, yaw, density, tall: .07 + .37 * density,
     roofs: [P.roofGrey, P.roofRed, P.roofFlat, P.roofGrey, P.roofGreen, P.roofFlat]});

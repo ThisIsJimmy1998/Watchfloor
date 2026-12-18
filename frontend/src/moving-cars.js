@@ -159,7 +159,7 @@ export function movingCars(group,{capacity=256,highDetail=16}={}) {
     return true;
   }
   function draw(p,seed,kind,detailed) {
-    const variant=(Math.imul(seed,0x1b873593)>>>28)&3;
+    const variant=(Math.imul(seed,0x1b873593)>>>28)&7;
     const {x,y,z,yaw,pitch=0,roll=0}=p;
     rotation.set(roll,yaw,pitch);
     if (detailed) {

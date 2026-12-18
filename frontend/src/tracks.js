@@ -147,7 +147,16 @@ export function madeGood(a, b) {
 // The crews' contact reports that stand at a moment: those sent by then and not since voided (the crew released
 // the contact as the wrong one, or the analyst overruled it); in order of the times they describe.
 export function contactsAt(contacts, asOf) {
-  return contacts.filter(c => c.t <= asOf && !(c.void != null && c.void <= asOf)).sort((a, b) => a.at - b.at || a.t - b.t);
+  const known = [];
+  for (const contact of contacts) {
+    if (contact.t > asOf || (contact.void != null && contact.void <= asOf)) continue;
+    if (contact.void == null) known.push(contact);
+    else {
+      const {void: laterRejection, ...then} = contact;
+      known.push(then);
+    }
+  }
+  return known.sort((a, b) => a.at - b.at || a.t - b.t);
 }
 // Where the analyst's information puts the subject at time t, knowing what was known at `asOf`: dead
 // reckoning from the newest of the last report received, the last fix made and the last contact report of an

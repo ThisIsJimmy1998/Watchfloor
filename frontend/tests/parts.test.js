@@ -10,7 +10,7 @@ import {simulate, openGame, forgetGames, pirAt, pirsAt, targetsAt, targetsFor, s
 import {supportOf, isAircraft} from '../src/sensors.js';
 import {assess, evidenceState, gradeSheet, FRAMEWORK} from '../src/scoring.js';
 import {TARGETS, PARTED, MOTION, UNDETERMINED, answerKey, worksheetFor, partWords} from '../src/target-data.js';
-import {fileReport, applicableLimits, sourceLine, partOfShot} from '../src/reporting.js';
+import {fileReport, applicableLimits, sourceLine, partOfShot, compose, coords} from '../src/reporting.js';
 import {workflow} from '../src/workflow.js';
 import {toldBy} from '../src/crew.js';
 import {km} from '../src/geo.js';
@@ -269,4 +269,14 @@ test('with the switch off the requirement is one place and is played, rated and 
   assert.ok(on.score >= 78 && on.score <= 96, `scored ${on.score}`);
   const row = on.requirements.find(r => r.pir.id === req.id);
   assert.ok(row.state.complete && row.state.state === 'STRONG' && row.latest.cites.length >= 2 && row.review.accuracy > .99, 'it answered from both parts');
+});
+
+test('a two-part report keeps the site in its subject and the moving frame centre with its source', () => {
+  const game = start(world), t = 3600, {lat, lon} = estimateAt(game.sim, PART, t);
+  const sea = expose(game, PART, EO, t, {ref: {lat, lon}}), site = expose(game, req.id, EO, t + 60);
+  const text = compose(world, game, {pir: req.id, action: 'QUALIFY', cites: [site.id, sea.id]}, t + 600);
+  const subject = text.split('\n').find(s => s.startsWith('SUBJ:'));
+  assert.ok(subject.endsWith(coords(req.lat, req.lon)));
+  assert.ok(text.includes('image centre ' + coords(lat, lon)));
+  assert.doesNotMatch(sourceLine(world, site, t + 600), /image centre/);
 });

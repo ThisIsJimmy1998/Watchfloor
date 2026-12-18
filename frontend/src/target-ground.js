@@ -359,6 +359,14 @@ const groundFragment = /* glsl */`
     col = wfBase * leaves * (.33 + .85 * light) * (.82 + .36 * bough.a);
     col = mix(col, vec3(.25, .20, .13), smoothstep(.71, .93, .62 * n3.g + .38 * n2.a) * (.28 + .3 * n1.a));
     radar *= .7 + .6 * crown; heat *= .86 + .2 * crown; lumpy = .9; lumpSize = 17.;
+    if (wfSensor > .5 && wfSensor < 1.5) {
+      // A radar cell spanning dozens of crowns sees stands of trees,
+      // clearings and folds in the hillside rather than uniform speckle.
+      vec4 wood = wfGrain(wp / 1850.);
+      vec4 grove = wfGrain(wp / 545. + .82 * wood.gb);
+      float stands = .44 * wood.r + .36 * grove.g + .20 * n4.b;
+      radar *= mix(.58, 1.38, smoothstep(.28, .74, stands));
+    }
   } else if (wfKind < 1.5) {
     // Irregular burnt patches and the finer parallel swaths of mown infields.
     float dry = smoothstep(.40, .77, .48 * n4.b + .31 * n3.r + .21 * n2.g);
@@ -486,7 +494,7 @@ const countryPars = /* glsl */`
 uniform vec4 wfHole[4];
 uniform vec2 wfHillShift[4];
 // the region's rule on this frame's map (region-maps.js): height, how built-up, share worked, share of coast in ponds
-uniform sampler2D wfRegion;
+uniform sampler2D wfRegion, wfSurvey;
 uniform vec4 wfRegBox;
 uniform vec3 wfCores[12];
 ${LATTICE_GLSL}
@@ -618,6 +626,41 @@ const countryBody = /* glsl */`
       lumpy *= 1. - bar * reach;
       shoreV.x *= 1. - bar * reach;
     }
+    if (wfSensor > .5 && wfSensor < 1.5 && wfPixel > 15.) {
+      // At regional scale, derive the return from the same relief that
+      // the oblique view flies over. Break up the slopes with tributary
+      // valleys on the ground, independent of display rotation.
+      vec2 chartUV = (wp - wfFieldBox.xy) / wfFieldBox.zw;
+      vec3 survey = texture2D(wfSurvey, chartUV).rgb;
+      // Match the site's own scrub along its inland cut, then introduce
+      // the wider landscape gradually beyond the last buildings.
+      vec4 terrain = texture2D(wfField, chartUV);
+      float regional = smoothstep(15., 60., wfPixel) * smoothstep(.08, .94, terrain.b + .22 * (district.b - .5));
+      vec2 warped = gp + (district.rg - .5) * 11300.;
+      vec4 basin = wfGrain(warped / 8700.);
+      warped += (basin.gb - .5) * 3800.;
+      vec4 fold = wfGrain(warped / 2850.);
+      warped += (fold.ba - .5) * 1380.;
+      vec4 cut = wfGrain(warped / 1060.);
+      float fine = wfGrain((warped + (cut.rb - .5) * 340.) / 435.).a;
+      float channel = abs(basin.r - .5 + .25 * (fold.r - .5) + .072 * (cut.r - .5));
+      float relief = terrain.a;
+      float hills = smoothstep(10., 460., relief);
+      float mass = relief * (.72 + .26 * basin.a + .1 * fold.g);
+      mass += hills * (105. * fold.r + 38. * cut.a + 13. * fine);
+      mass *= .75 + .25 * smoothstep(.0, .21, channel);
+      vec2 slope = (dFdx(wp) * dFdx(mass) + dFdy(wp) * dFdy(mass)) / max(1., wfPixel * wfPixel);
+      float forest = .21 + .14 * basin.b + .15 * cut.g + .08 * fine;
+      float farm = .21 + .09 * floor(4. * cut.b) + .09 * fold.r;
+      float settlement = max(urb, smoothstep(.14,.85,survey.g + (cut.b - .5) * .43));
+      float intensity = mix(mix(forest, farm, reg.b), .37 + .19 * cut.b, hills);
+      intensity = mix(intensity, .90 + .1 * n4.b, settlement);
+      intensity = mix(intensity, .08, .9 * survey.r);
+      intensity *= 1. - .92 * survey.b;
+      radar = mix(radar, intensity, regional);
+      wfRelief = mix(wfRelief, (.57 * slope + .045 * (cut.rg - .5)) * (1. - settlement), regional);
+      lumpy *= 1. - regional;
+    }
     height = min(3., inland * .22);
   }
 `;
@@ -631,7 +674,7 @@ export function worldLand(field) {
   const {grain, waves} = seaTiles();
   const uniforms = {...field, wfSensor: look.sensor, wfKind: {value: 0}, wfBase: {value: new THREE.Color(0x68735a)}, wfTone: {value: new THREE.Vector3(.28, .56, 0)},
     wfAlong: {value: new THREE.Vector2(1, 0)}, wfGrainMap: {value: grain}, wfWaves: {value: waves},
-    wfRegion: {value: null}, wfRegBox: {value: new THREE.Vector4(0, 0, 1, 1)}, wfCores: {value: Array.from({length: 12}, () => new THREE.Vector3())}, wfLights: {value: 0},
+    wfRegion: {value: null}, wfSurvey: {value: null}, wfRegBox: {value: new THREE.Vector4(0, 0, 1, 1)}, wfCores: {value: Array.from({length: 12}, () => new THREE.Vector3())}, wfLights: {value: 0},
     wfLuzon: {value: new THREE.Vector2(1e7, 1e7)},
     wfHole: {value: Array.from({length: 4}, () => new THREE.Vector4(1, 1, -1, -1))}, wfHillShift: {value: Array.from({length: 4}, () => new THREE.Vector2())}};
   m.onBeforeCompile = shader => {
@@ -800,6 +843,24 @@ function plant(recs, lands) {
   }
 }
 
+// A rotated taxiway and its apron share an edge. Ray crossing alone can
+// round a wheel on that seam to the outside of BOTH polygons. Include
+// boundaries for paved patches, without overlapping coplanar meshes.
+function covers(l, x, z) {
+  const [x0, z0, x1, z1] = l.shape.bounds, e = 1e-7;
+  if (x < x0 - e || x > x1 + e || z < z0 - e || z > z1 + e) return false;
+  if (inside(l.points, x, z)) return true;
+  if (!MADE.has(l.kind)) return false;
+  let [a, b] = l.points.at(-1);
+  for (const [c, d] of l.points) {
+    if (x >= Math.min(a, c) - e && x <= Math.max(a, c) + e &&
+        z >= Math.min(b, d) - e && z <= Math.max(b, d) + e &&
+        Math.abs((x - a) * (d - b) - (z - b) * (c - a)) <= e * Math.hypot(c - a, d - b)) return true;
+    a = c; b = d;
+  }
+  return false;
+}
+
 // Called once when a scene has been laid out, with the width of ground it covers: the chart of the coast is
 // drawn, the sea is given it, and the land and what grows on it are built.
 function finishGround(group, extent) {
@@ -826,7 +887,7 @@ function finishGround(group, extent) {
   group.userData.animate = (t, observed) => { before?.(t, observed); water.animate(t); };
   // `place` says which place the scene stands in, where, and whether it left the place's ground to another scene
   const stood = records.find(r => r.type === 'place'), where = stood ? {name: stood.place.name, site: stood.site, x: stood.place.sites[stood.site].x, z: stood.place.sites[stood.site].z, shared: stood.shared} : null;
-  group.userData.ground = {chart: water.chart, wind: water.wind, swell: water.swell, sea: water.sea, lands, place: where, heightAt: (x, z) => lands.reduce((h, l) => inside(l.points, x, z) ? Math.max(h, l.heightAt(x, z)) : h, 0)};
+  group.userData.ground = {chart: water.chart, wind: water.wind, swell: water.swell, sea: water.sea, lands, place: where, heightAt: (x, z) => lands.reduce((h, l) => covers(l, x, z) ? Math.max(h, l.heightAt(x, z)) : h, 0)};
   group.userData.onGroundReady?.();
 }
 

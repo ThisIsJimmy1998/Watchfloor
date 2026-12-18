@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {world, memoryStorage, newGame} from './helpers.js';
 import {simulate} from '../src/game.js';
-import {skyWindows,scoutAt} from '../src/red-sky.js';
+import {flightAt} from '../src/blue-flight.js';
+import {skyWindows,scoutAt,scoutPosition} from '../src/red-sky.js';
 import {assessPicture,createRedWatch,stationsOf} from '../src/red-watch.js';
 import {km} from '../src/geo.js';
 
@@ -89,11 +90,14 @@ test('MALE and HALE routes are continuous and reversible across entry and exit',
   for (const f of flights) {
     assert.equal(scoutAt(f,f.start-1),null);
     assert.equal(scoutAt(f,f.end),null);
+    assert.equal(scoutPosition(f,f.start-1),null);
+    assert.equal(scoutPosition(f,f.end),null);
     for (const t of [f.from-10,f.from,f.from+30,f.until-10,f.until,f.until+12]) {
       const a=scoutAt(f,t),b=scoutAt(f,t+.5);
       assert.ok(km(a,b)>.02 && km(a,b)<.09);
       assert.ok(a.heading>=0 && a.heading<360 && a.alt>0);
       assert.deepEqual(a,scoutAt(f,t));
+      assert.deepEqual(scoutPosition(f,t),{lat:a.lat,lon:a.lon,alt:a.alt});
     }
   }
 });
@@ -140,4 +144,18 @@ test('a single clear satellite pass can see a late crossing without counting the
   assert.equal(hits.length,1);
   assert.equal(hits[0].t,pass.from+60);
   assert.equal(hits[0].count,1);
+});
+
+test('airfield reconnaissance counts taxi and roll as present, and sees a departure only after lift',()=>{
+  const source=world.assets.find(a=>a.id==='RQ180-1');
+  for (const [issued,phase,count] of [[600,'taxi',1],[540,'roll',1],[480,'climb',0]]) {
+    const orders=[order(source.id,'PIR-1',issued)];
+    const sim=simulate(world,{orders});
+    assert.equal(flightAt(world,sim,source,600).phase,phase);
+    const report=s=>s.redWatch.reports.find(r=>r.t===600 && r.base===source.home.id);
+    assert.equal(report(sim).count,count);
+    assert.equal(report(sim).noticed,1080);
+    assert.deepEqual(sim.red.filter(e=>e.t<1080),empty.red.filter(e=>e.t<1080));
+    if(phase==='roll')assert.equal(report(simulate(world,{v:1,redWatch:1,orders})).count,0);
+  }
 });

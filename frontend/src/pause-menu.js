@@ -17,6 +17,7 @@ export function openPauseMenu(shell, {clock, audio, saves, onClose, onMap, onRes
   }
   function back() { if (page === 'menu') close(); else show('menu', page); }
   function show(next, focus) {
+    if (page === 'audio') audio.stop();
     page = next; saveView = null;
     const files = page === 'save' || page === 'load';
     dialog.className = 'wf-modal wf-pause' + (files ? ' wf-saves' : '');

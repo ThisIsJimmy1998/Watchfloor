@@ -3,6 +3,7 @@
 // The same faces place the trees, carry the beach road and shade the bluff.
 import * as THREE from 'three';
 import {hash, P} from './target-works.js';
+import {mownTurf, turfFrame} from './airfield-turf.js';
 import {random} from './target-water.js';
 
 const profile = [
@@ -393,5 +394,19 @@ const bluffFinish = /* glsl */`
       col = mix(col, track, gravel);
       lumpy *= 1. - gravel;
     }
+  } else if (abs(wfLanePoint.x) < 2520. && abs(wfLanePoint.y) < 2110.) {
+    vec2 strip = ${turfFrame('ANDERSEN')} * wfLanePoint.xy;
+    // Ease the rectangular edges into the low forest. The clearing
+    // follows the taxi aprons and narrows around each approach.
+    vec2 airside = abs(strip + vec2(0.,40.)) - vec2(1920.,728.);
+    float corridor = 1. - smoothstep(80.,278.,abs(abs(strip.y)-380.));
+    airside.x -= 198.*corridor;
+    vec2 hangars = abs(strip - vec2(10.,809.)) - vec2(1660.,217.);
+    vec2 rotary = abs(strip + vec2(80.,713.)) - vec2(1420.,158.);
+    float edge = min(max(airside.x,airside.y),min(max(hangars.x,hangars.y),max(rotary.x,rotary.y)));
+    float wind = .52*n4.r + .31*n3.g + .17*n2.b - .5;
+    float mown = 1. - smoothstep(-48.,58.,edge + 136.*wind);
+    float salt = .18 * smoothstep(.41,.73,.6*n4.b+.4*n3.r);
+    ${mownTurf}
   }
 `;

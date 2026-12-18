@@ -8,7 +8,8 @@ import {compose, draftProblems, fileReport, reportType, applicableLimits} from '
 import {assess, FRAMEWORK, evidenceState, groundTruth} from '../src/scoring.js';
 import {TARGETS, UNDETERMINED, answerKey, gradeFinding} from '../src/target-data.js';
 import {world, newGame, memoryStorage, shotFrom} from './helpers.js';
-import {dtg} from '../src/geo.js';
+import {dtg, km} from '../src/geo.js';
+import {sensorTaskingHtml, taskingHtml} from '../src/tasking-ui.js';
 
 const HOUR = 3600, tempo = world.meta.red;
 // every effect of one kind, in the order it came into force
@@ -99,7 +100,7 @@ test('the RQ-170 has six hours of fuel: it leaves its orbit in time to land, and
   assert.equal(option.blocked, null);
   assert.ok(option.fuel.seconds > 2 * 3600 && option.fuel.seconds < 5 * 3600, `${option.fuel.seconds} s on station`);
   assert.ok(option.eta < taskingOptions(world, game.sim, reaper, near, 0)[0].eta / 2, 'more than twice a Reaper\'s speed');
-  assert.equal(taskingOptions(world, game.sim, reaper, near, 0)[0].fuel, null, 'no other aircraft has a fuel limit');
+  assert.equal(taskingOptions(world, game.sim, reaper, near, 0)[0].fuel.hours, 24);
   assert.equal(game.order(rq170.id, near.id, 'close', 0).ok, true);
   assert.equal(game.order(reaper.id, near.id, 'close', 0).ok, true);
   const arrived = first(game.sim, 'on_station', rq170.id), bingo = first(game.sim, 'fuel', rq170.id), home = first(game.sim, 'landed', rq170.id);
@@ -114,26 +115,44 @@ test('the RQ-170 has six hours of fuel: it leaves its orbit in time to land, and
   const after = aircraftAt(game.sim, rq170.id, home.t + 60);
   assert.deepEqual([after.phase, after.readyAt], ['turnaround', home.t + 12 * 3600]);
   assert.match(taskingOptions(world, game.sim, rq170, near, home.t + 60)[0].blocked, /Not ready until/);
-  // the Reaper beside it is still there at the end of the day
-  assert.equal(first(game.sim, 'fuel', reaper.id), undefined);
-  assert.equal(aircraftAt(game.sim, reaper.id, world.duration).phase, 'station');
-  // late in the sortie it cannot be sent on to Fiery Cross: the option says so and the order is refused
+  // The Reaper lasts much longer, but it too must recover before exhausting its reserve.
+  assert.ok(first(game.sim, 'fuel', reaper.id).t > 18 * HOUR);
+  assert.equal(aircraftAt(game.sim, reaper.id, world.duration).phase, 'turnaround');
+  // A late diversion to Fiery Cross turns the aircraft home instead.
   const late = bingo.t - 1800, onward = taskingOptions(world, game.sim, rq170, far, late)[0];
   assert.equal(onward.fuel.seconds, 0);
   assert.match(onward.blocked, /fuel/);
-  const refused = game.order(rq170.id, far.id, 'close', late);
-  assert.deepEqual([refused.ok, refused.why], [false, 'not enough fuel']);
-  assert.equal(first(game.sim, 'fuel', rq170.id).t, bingo.t, 'a refused order changes nothing');
+  assert.ok(onward.returnOnly);
+  for (const html of [taskingHtml(world,game,far,late,rq170.id).aircraft,sensorTaskingHtml(world,game,rq170,[far],late)]) {
+    assert.match(html, /Return for fuel/);
+    assert.doesNotMatch(html, /data-task="RQ170-1"/);
+  }
+  const changed = game.order(rq170.id, far.id, 'close', late);
+  assert.ok(changed.ok && changed.rtb);
+  assert.equal(first(game.sim, 'fuel', rq170.id).t, late);
+  const returning = aircraftAt(game.sim, rq170.id, late);
+  assert.ok(returning.fuelReturn && returning.phase === 'rtb');
+  assert.notEqual(returning.pir, far.id);
+  assert.equal(game.order(rq170.id, near.id, 'close', late + 60).ok, false);
+  const landed = first(game.sim, 'landed', rq170.id);
+  assert.ok(landed.t < home.t);
+  const ready = landed.t + 12 * HOUR;
+  assert.match(sensorTaskingHtml(world,game,rq170,[near],landed.t), /Refueling and maintenance until/);
+  assert.equal(game.order(rq170.id, near.id, 'close', ready-60).ok, false);
+  assert.equal(game.order(rq170.id, near.id, 'close', ready).ok, true);
+  const again = first({events:game.sim.events.filter(e=>e.t>=ready)}, 'launch', rq170.id);
+  assert.equal(aircraftAt(game.sim, rq170.id, again.t).launchedAt, again.t);
+  assert.deepEqual(simulate(world,game.log).aircraft.get(rq170.id).timeline,game.sim.aircraft.get(rq170.id).timeline);
 });
 
-test('the RQ-180 starts on the ground on Guam, hours from any target, and stays as long as it is left', () => {
+test('the RQ-180 budgets the return to Guam on its long deployment', () => {
   const game = newGame(), pir = world.pirs.find(p => p.key === 'SORTIE'), rq180 = world.assets.find(a => a.id === 'RQ180-1'), hale = world.assets.find(a => a.id === 'RQ4-1');
   assert.equal(aircraftAt(game.sim, rq180.id, 0).phase, 'parked');
   assert.equal(aircraftAt(game.sim, hale.id, 0).phase, 'holding');
   const mine = taskingOptions(world, game.sim, rq180, pir, 0), theirs = taskingOptions(world, game.sim, hale, pir, 0);
   assert.deepEqual(mine.map(o => o.profile), ['close']);
   assert.ok(mine[0].eta > 4 * 3600 && mine[0].eta > theirs[0].eta + 3600, 'the Global Hawk is already holding in the Philippine Sea');
-  assert.equal(mine[0].fuel, null);
+  assert.equal(mine[0].fuel.hours, 24);
   assert.equal(mine[0].look.mode, 'SAR');
   assert.equal(mine[0].cloud, null, 'radar: cloud is not a factor');
   // inside the Yulin envelope, where a Reaper would take about one chance in two
@@ -144,8 +163,40 @@ test('the RQ-180 starts on the ground on Guam, hours from any target, and stays 
   const arrived = first(sim, 'on_station', rq180.id);
   assert.ok(arrived && Math.abs(arrived.t - mine[0].eta) <= 180);
   const end = aircraftAt(sim, rq180.id, world.duration);
-  assert.ok(end.phase === 'station' || end.phase === 'hold' || end.lost || end.damaged, end.phase);
-  assert.equal(first(sim, 'fuel', rq180.id), undefined);
+  assert.equal(end.phase, 'turnaround');
+  assert.ok(first(sim, 'fuel', rq180.id).t > arrived.t);
+  assert.ok(first(sim, 'landed', rq180.id).t <= world.duration - 600);
+});
+
+test('opening patrols include the transit to holding, and a retask never resets endurance', () => {
+  const game = newGame(), pir = game.sim.pirs.find(p=>p.key === 'SORTIE');
+  for (const asset of world.assets.filter(a=>a.holding)) {
+    const travelled = km(asset.home, asset.holding) / asset.speed_kmh * HOUR;
+    const deadline = asset.endurance_hours * HOUR - travelled - 900;
+    const fuel = first(game.sim,'fuel',asset.id);
+    assert.ok(fuel && Math.abs(fuel.t + travelled - deadline) < 240);
+    const at = taskingOptions(world,game.sim,asset,pir,0)[0];
+    const outbound = (km(asset.home,at.station.centre) + at.station.radius) / asset.speed_kmh * HOUR;
+    assert.ok(Math.abs(at.fuel.leave + outbound - deadline) < 1e-6);
+  }
+  const id = 'MQ9-1';
+  assert.ok(game.order(id,pir.id,'close',0).ok);
+  const off = first(game.sim,'launch',id).t;
+  const next = game.sim.pirs.find(p=>p.key === 'RADARS');
+  assert.ok(game.order(id,next.id,'close',off+1800).ok);
+  assert.equal(aircraftAt(game.sim,id,off+1860).launchedAt,off);
+  assert.equal(game.sim.events.filter(e=>e.kind==='launch' && e.asset===id).length,1);
+});
+
+test('an unreachable launch stays on the ground, without using a runway slot or triggering service', () => {
+  const a = world.assets.find(a=>a.id==='MQ9-1');
+  const limited = {...world,assets:world.assets.map(x=>x===a?{...a,endurance_hours:1}:x)};
+  const pir = limited.pirs.find(p=>p.key==='SORTIE');
+  const sim = simulate(limited,{orders:[{asset:a.id,id:'ORD-001',t:0,pir:pir.id,profile:'close',runway:true}]});
+  assert.equal(sim.rejected[0]?.why,'not enough fuel');
+  assert.equal(aircraftAt(sim,a.id,0).phase,'parked');
+  assert.equal(first(sim,'launch',a.id),undefined);
+  assert.equal(first(sim,'fuel',a.id),undefined);
 });
 
 test('the decision log survives a reload and a reset starts clean', () => {
@@ -477,14 +528,24 @@ test('an escalation adds its hours to the latest time of value, once per require
   assert.match(canEscalate(world, game, pir.id, pir.issued + 60).why, /opens three hours before the LTIOV, at D1 \d{4}Z/);
   assert.equal(canEscalate(world, game, pir.id, pir.deadline - opens - 60).ok, false);
   assert.equal(canEscalate(world, game, pir.id, pir.deadline - opens).ok, true);
-  const t = pir.deadline - 1800;
+  const t = pir.deadline - 1800, before = canEscalate(world, game, pir.id, pir.issued + 60);
   assert.deepEqual(canEscalate(world, game, pir.id, t), {ok: true, left: world.meta.escalations, hours: world.meta.extension_hours, deadline: pir.deadline + add});
   const filed = fileReport(world, game, {pir: pir.id, action: 'ESCALATE', comment: 'Cloud over the target all morning.'}, t);
   assert.equal(filed.ok, true);
   assert.match(filed.report.text, new RegExp(`Extend the latest time information is of value by ${world.meta.extension_hours} hours, to ${dtg(pir.deadline + add)}\\.`));
   assert.equal(pirAt(game.sim, pir.id, t + 1).deadline, pir.deadline + add);
   assert.equal(pirAt(game.sim, pir.id, t - 1).deadline, pir.deadline, 'the earlier deadline still stands in replay');
+  assert.deepEqual(canEscalate(world, game, pir.id, pir.issued + 60), before);
+  assert.deepEqual(canEscalate(world, game, pir.id, t - 1),
+    {ok: true, left: world.meta.escalations, hours: world.meta.extension_hours, deadline: pir.deadline + add});
+  assert.equal(canEscalate(world, game, pir.id, t).ok, false);
   assert.equal(canEscalate(world, game, pir.id, t + 60).ok, false);
+  const prior = JSON.stringify(game.log);
+  assert.equal(game.escalate(pir.id, t - 1).ok, false);
+  const replay = fileReport(world, game, {pir: pir.id, action: 'ESCALATE', comment: 'Cloud delayed collection.'}, t - 1);
+  assert.equal(replay.ok, false);
+  assert.match(replay.problems[0], /latest time/);
+  assert.equal(JSON.stringify(game.log), prior);
   assert.ok(pirsAt(game.sim, t + 1).some(p => p.id === pir.id && p.escalated));
   // an extension cannot carry a requirement past the decision
   const end = world.pirs.find(p => p.deadline === world.duration);
@@ -551,4 +612,42 @@ test('the watch does not depend on the order an exercise\'s fields were written 
   assert.deepEqual(channelsAt(sorted, simulate(sorted, {}), 0).map(c => c.id), ['PRIMARY', 'ALTERNATE', 'COURIER']);
   const hale = sorted.assets.find(a => a.id === 'MQ4C-1');
   assert.deepEqual(taskingOptions(sorted, simulate(sorted, {}), hale, sorted.pirs[0], 0).map(o => o.profile), ['standoff', 'close']);
+});
+
+test('a retask near the fuel reserve uses the same departure and projected station in preview and dispatch', () => {
+  const game = newGame(), source = world.assets.find(a=>a.id==='MQ4C-1');
+  for (const [key, profile, t, expected] of [
+    ['MILITIA', 'standoff', 51869.75, true], // less than one minute left after the current leg
+    ['SAG', 'close', 50520, true],           // the moving estimate is farther away at arrival
+    ['SAG', 'close', 50280.25, false],
+  ]) {
+    const p = game.sim.pirs.find(q=>q.key===key);
+    const o = taskingOptions(world,game.sim,source,p,t).find(q=>q.profile===profile);
+    assert.equal(o.returnOnly, expected);
+    const order = {id:'ORD-001',asset:source.id,t,pir:p.id,profile,runway:true};
+    const result = simulate(world,{orders:[order]});
+    assert.equal(result.rejected.length,0);
+    assert.equal(result.events.some(e=>e.kind==='fuel' && e.request===order.id), o.returnOnly);
+    if (!expected) {
+      const at = aircraftAt(result, source.id, Math.ceil(t/60)*60);
+      assert.equal(at.phase, 'transit');
+      assert.ok(Math.abs(at.eta-o.eta)<1);
+    }
+  }
+});
+
+test('replaying a saved watch shows only extensions requested by that point and preserves both issuance limits', () => {
+  const storage = memoryStorage(), game = newGame(storage);
+  const ask = (g, pir, t) => fileReport(world, g, {pir, action: 'ESCALATE', comment: 'Weather delayed collection.'}, t);
+  assert.ok(ask(game, 'PIR-2', 24000).ok);
+  assert.ok(ask(game, 'PIR-1', 30000).ok);
+  const saved = newGame(storage);
+  assert.equal(canEscalate(world, saved, 'PIR-2', 23999).left, 2);
+  assert.match(canEscalate(world, saved, 'PIR-2', 24000).why, /already been escalated/);
+  assert.equal(canEscalate(world, saved, 'PIR-1', 29999).left, 1);
+  assert.match(canEscalate(world, saved, 'PIR-1', 30000).why, /No escalations left/);
+  assert.equal(ask(saved, 'PIR-1', 29999).ok, false);
+  assert.equal(ask(saved, 'PIR-3', 69000).ok, false);
+  assert.deepEqual(saved.log.escalations, game.log.escalations);
+  assert.deepEqual(saved.log.reports, game.log.reports);
 });

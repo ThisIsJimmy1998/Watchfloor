@@ -86,7 +86,8 @@ function fieldSight(world, sim, source, t, flight, targets, {gaze, size, mode: w
   const home = source.home, a = toLocal(at, eye), o = toLocal(at, home), level = unit((5000 - flight.agl) / 3000) * (flight.blend ?? 1);
   const alt = high + level * (drop(Math.hypot(a.x, a.z)) - drop(Math.hypot(o.x, o.z)));
   // (`agl`: the camera's height above the ground beneath it, for a renderer that must not clip the pavement it stands on)
-  const free = {lat: eye.lat, lon: eye.lon, alt, agl, yaw, pitch, fov, ifov: lens.ifov};
+  const free = {lat: eye.lat, lon: eye.lon, alt, agl, yaw, pitch, fov, ifov: lens.ifov,
+    fieldPixel: Math.max(lens.ifov, 2 * Math.tan(fov * RAD / 2) / size.width)};
   const from = {lat: eye.lat, lon: eye.lon, alt: alt / 1000}, profile = source.profiles[flight.profile] || Object.values(source.profiles)[0];
   const slant = Number.isFinite(reach) ? Math.hypot(reach, agl) : Infinity, across = 2 * Math.tan(fov * RAD / 2) * Math.min(slant, 4e5);
   const look = {...lookFrom(world, source, from, mode, at, t, profile), mode, gsd: lens.ifov * Math.min(slant, 4e5), dazzle: 0, jam: 0, ccd: false, dark: false}, fx = effectsAt(sim, t);
@@ -106,7 +107,12 @@ function rampGaze(world, sim, source, flight, t) {
   const nearest = candidates.map(a => ({a, d: km(a, eye) * 1000})).sort((a, b) => a.d - b.d)[0];
   if (!nearest || nearest.d > 3500) return null;
   const {a, d} = nearest, offset = (bearing(eye, a) - flight.heading + 540) % 360 - 180;
-  const f = unit((3500 - d) / 1300), weight = f * f * (3 - 2 * f);
+  // Visitors can still be filling the narrow lens at the instant our
+  // clearance arrives. Widen first, then return to the aircraft's heading
+  // before taxi starts. A manually steered camera never enters rampGaze.
+  const untilTaxi = (flight.movement?.release ?? flight.movement?.taxi ?? Infinity) - t;
+  const turn = unit(untilTaxi / 12), pullback = unit((untilTaxi - 12) / 6);
+  const f = unit((3500 - d) / 1300), weight = f * f * (3 - 2 * f) * turn * turn * (3 - 2 * turn);
   // Start wide enough to see the apron. Follow a departing flight
   // through rotation with a gradual optical zoom, then pull back before
   // swinging to the nose. All distances here are for the spectator view.
@@ -115,7 +121,7 @@ function rampGaze(world, sim, source, flight, t) {
   const close = unit((d - 130) / 230), lock = close * close * (3 - 2 * close);
   const long = Math.max(4, Math.min(wide, 2 * Math.atan2(fighter ? 47 : 86, d) / RAD));
   const easing = unit((2650 - d) / 580);
-  const zoom = lock * easing * easing * (3 - 2 * easing);
+  const zoom = lock * easing * easing * (3 - 2 * easing) * pullback * pullback * (3 - 2 * pullback);
   const pitch = Math.atan2(a.agl, d) / RAD + FIELD_VIEW.level * (1 - lock);
   return {yaw: flight.heading + offset * weight, pitch: FIELD_VIEW.level + (pitch - FIELD_VIEW.level) * weight,
     fov: Math.min(56, Math.max(proximity, wide + zoom * (long - wide)))};
@@ -126,12 +132,12 @@ function rampGaze(world, sim, source, flight, t) {
 export function sightOf(world, sim, source, t, options = {}) {
   if (isSatellite(source)) return withBases(world, sim, t, ruledSight(world, sim, source, t, options));
   const flight = flightAt(world, sim, source, t);
-  if (!flight || !flight.drawn) { const s = ruledSight(world, sim, source, t, options); s.flight = flight; return withBases(world, sim, t, s); }
+  if (!flight || !flight.drawn || options.feed === 'range') { const s = ruledSight(world, sim, source, t, options); s.flight = flight; return withBases(world, sim, t, s); }
   const size = options.size || {width: 1920, height: 1200};
   const gaze = options.gaze?.locked ? {...options.gaze, yaw: flight.heading, pitch: 0} : options.gaze || (options.airfield && rampGaze(world, sim, source, flight, t)) || null;
   if (!turretOf(source)) {
     // A local taxi view is scenery only. It never adds a camera, target or evidence to the roster.
-    if (options.airfield && (flight.ground || flight.agl <= FLIGHT.radarOn)) {
+    if (options.airfield && (options.feed === 'airfield' || flight.ground || flight.agl <= FLIGHT.radarOn)) {
       const taxi = fieldSight(world, sim, source, t, flight, [], {gaze, size});
       return withBases(world, sim, t, {...taxi, airfield: true});
     }

@@ -24,7 +24,7 @@ import {fieldLeaves, leaves} from './field-leaves.js';
 import {reserveCircuits, fieldRoutes, fieldWalks, activityRange} from './airfield-life.js';
 import {townLife} from './town-life.js';
 import {fieldWeather} from './airfield-weather.js';
-import {airside, perimeter, rampDetail, windsock, weatherWorks, yardOf} from './airfield-detail.js';
+import {airside, controlTower, runwayEntries, pavementWord, perimeter, rampDetail, windsock, weatherWorks, yardOf} from './airfield-detail.js';
 import {canopy, woodland} from './airfield-foliage.js';
 import {housing, neighbourhoods, terraces, parking} from './airfield-district.js';
 import {streets, driveway} from './airfield-streets.js';
@@ -38,8 +38,11 @@ import {waterfront} from './airfield-quay.js';
 import {civicCentre} from './airfield-centre.js';
 import {reserveValley, valleyFinish} from './airfield-valley.js';
 import {peninsula, bayStreets, innerDistrict, outlyingQuarters, estuaryFinish} from './airfield-peninsula.js';
-import {floor as plainHeight, ricePlain} from './airfield-plain.js';
+import {guamHangars, guamMasts, apronRoads, apronEquipment, northTaxiway, northEntries, rotorLinks, westernTaxiway, westernMarkings, workshopTurn, inspectionTracks, northGuidance, dispersalMarkings, northServiceRoad} from './andersen-flightline.js';
+import {beachGroves, runUpBay, patrolRamp, hangarAccess, terminalApron, civilService, flyingClub, civilLamps} from './bautista-flightline.js';
+import {floor as plainHeight, ricePlain, basaFence} from './airfield-plain.js';
 import {woodedBanks} from './airfield-river.js';
+import {basaInfield, basaApron, basaRamp, transportRamp, welcomeApron, fighterBays, basaFighterLine, apronAccess, basaGroves, gardenTrees} from './basa-flightline.js';
 import {BASA_BED, riverFinish} from './country-river.js';
 
 const WHITE = 0xe9eae4, YELLOW = 0xd8a820, RAD = Math.PI / 180;
@@ -52,12 +55,6 @@ const link = (u, v0, v1, half = 11.5, flare = 16) => { const a = Math.min(v0, v1
 // ---- Airfield lighting: every lamp of a field is one point of one cloud, bright at night and faint by day.
 // A radar does not see a lamp; an infrared camera sees a small warm source.
 const LAMP = {white: [1, .96, .86], blue: [.25, .45, 1], green: [.2, 1, .45], red: [1, .16, .12], amber: [1, .7, .25], flood: [1, .9, .72]};
-
-function apronRow(d, lights, F) {
-  const {a, b, far} = F.apron;
-  for (let u = a + 60; u < b; u += 150)
-    apronMast(d, lights, u, far + F.side * 6, 24, far - F.side * 34);
-}
 
 function lighting(F) {
   const lamps = [], pools = [], pulses = [];
@@ -83,24 +80,27 @@ function lighting(F) {
 
 // ---- The pavements of a field as ground, and their paint. `d` is the works draft, drawn in the field's frame.
 function pavements(g, F, {runwayColor = 0x8b8d8a, runwayKind = 'concrete'} = {}) {
-  const lay = (points, options) => land(g, points.map(p => toSite(F, p)), options), top = F.elevation + .3;
+  const lay = (points, options) => land(g, points.map(p => toSite(F, p)), options), top = F.surface;
   const concrete = {h: top, color: C.concrete, sar: .16, kind: 'concrete', edge: 'none'}, asphalt = {h: top, color: C.tarmac, sar: .1, ir: .64, kind: 'tarmac', edge: 'none'};
   for (const rw of F.runways) {
     lay(box(rw.a, rw.v - rw.width / 2, rw.b, rw.v + rw.width / 2), {...(runwayKind === 'tarmac' ? asphalt : concrete), color: runwayColor});
     for (const [a, b] of [[rw.a - 150, rw.a], [rw.b, rw.b + 150]]) lay(box(a, rw.v - rw.width / 2, b, rw.v + rw.width / 2), asphalt);
   }
   const rw = F.runways[0], edge = rw.v + F.side * rw.width / 2;
-  lay(box(F.links[0] - 11.5, F.taxiway - 11.5, F.links.at(-1) + 11.5, F.taxiway + 11.5), concrete);
-  for (const u of F.links) lay(link(u, edge, F.taxiway - F.side * 11.5), concrete);
-  lay(box(F.apron.a, F.apron.near, F.apron.b, F.apron.far), concrete);
-  for (const u of F.throats) lay(link(u, F.taxiway + F.side * 11.5, F.apron.near, 11.5, 14), concrete);
+  const taxi = F.id === 'BASA' ? asphalt : concrete;
+  const ramp = F.id === 'BASA' ? {...concrete, color: 0x737577, finish:basaApron(F)} : concrete;
+  lay(box(F.links[0] - 11.5, F.taxiway - 11.5, F.links.at(-1) + 11.5, F.taxiway + 11.5), taxi);
+  for (const u of F.links) lay(link(u, edge, F.taxiway - F.side * 11.5), taxi);
+  // Coastal aprons include the hangar doorways in their own outlines.
+  if (F.id === 'BASA') lay(basaRamp(F.apron), ramp);
+  for (const u of F.throats) lay(link(u, F.taxiway + F.side * 11.5, F.apron.near, 11.5, 14), taxi);
   // the holding pad inboard of each end link, and a turning pad on the far side of each end of the runway
   for (const dir of [1, -1]) {
     const pad = padOf(F, dir), [a, v0, b, v1] = pad.box, end = dir > 0 ? rw.a : rw.b;
-    lay(box(a, v0, b, v1), concrete).userData.holdingPad = dir;
+    lay(box(a, v0, b, v1), F.id === 'BASA' ? {...concrete, color: 0xbdbbb0} : concrete).userData.holdingPad = dir;
     lay([[end, rw.v - F.side * rw.width / 2], [end + dir * 90, rw.v - F.side * rw.width / 2], [end + dir * 66, rw.v - F.side * (rw.width / 2 + 26)], [end + dir * 14, rw.v - F.side * (rw.width / 2 + 26)]], runwayKind === 'tarmac' ? asphalt : concrete);
   }
-  return {lay, concrete, asphalt, top};
+  return {lay, concrete, asphalt, ramp, top};
 }
 function paintField(d, F) {
   F.runways.forEach((rw, i) => {
@@ -112,10 +112,8 @@ function paintField(d, F) {
   d.line(F.links[0], tw, F.links.at(-1), tw, .3, yellow);
   for (const e of [-1, 1]) d.line(F.links[0] - 10, tw + e * 10.6, F.links.at(-1) + 10, tw + e * 10.6, .2, yellow);
   d.stain('rubber', (F.links[0] + F.links.at(-1)) / 2, tw, F.links.at(-1) - F.links[0], 1.6, 0, false, .03); d.stain('grime', (F.links[0] + F.links.at(-1)) / 2, tw, F.links.at(-1) - F.links[0], 7, 0, false, .03);
+  runwayEntries(d, F);
   for (const u of F.links) {
-    d.line(u, tw, u, rw.v + s * 2, .3, yellow);
-    // the holding position: two solid lines and two broken, across the link short of the runway
-    for (const [o, dash] of [[0, 0], [.9, 0], [1.8, 1], [2.7, 1]]) d.line(u - 11, rw.v + s * (rw.width / 2 + 42 + o), u + 11, rw.v + s * (rw.width / 2 + 42 + o), .3, yellow, .07, dash ? .9 : 0, dash ? .9 : 0);
     d.stain('rubber', u, (tw + rw.v) / 2, 1.2, Math.abs(tw - rw.v) - rw.width / 2, 0, false, .03);
   }
   // the holding pads: the lane to the end link, and for each place the slanting line through it, a stop bar and its number
@@ -129,7 +127,7 @@ function paintField(d, F) {
       d.figures(String(bay.index + 1), bay.u + dir * 13, bay.v - s * 6, 3.2, white, .012, s > 0 ? Math.PI : 0);
       d.stain('oil', bay.u + dir * 3, bay.v + s * 3, 3, 2.2, 0, true); d.stain('grime', bay.u, bay.v, 14, 12, 0, true);
     }
-    d.figures('HOLD', pad.link + dir * 26, pad.lane - s * 8, 3, white, .012, s > 0 ? Math.PI : 0);
+    pavementWord(d, 'HOLD', pad.link + dir * 26, pad.lane - s * 8, s < 0 ? Math.PI : 0, 2.55, white, .012);
   }
   for (const u of F.throats) d.line(u, tw, u, F.lane, .3, yellow);
   d.line(F.apron.a + 30, F.lane, F.apron.b - 30, F.lane, .3, yellow); d.line(F.apron.a + 30, F.back, F.apron.b - 30, F.back, .3, yellow);
@@ -253,9 +251,12 @@ function crowns(group, items) {
   woodland(group, [trees], leaves, true, false, 7100, mesh => { mesh.userData.planHeight = 9900; });
 }
 // The uncrewed aircraft detachment's ground station: shelters, a satellite terminal and its aerials.
-function groundStation(d, u, v, yaw = 0) {
+function groundStation(d, u, v, yaw = 0, serviceGate = false) {
   d.in(u, v, yaw, () => { d.plate(0, 0, 46, 30, P.fresh, .04); for (const x of [-12, 0]) { d.box(x, -4, 9, 2.6, 2.7, rgb(0xb9b5a8, .9, .6), .2); d.plate(x, -4, 8.6, 2.3, P.roofGrey, 2.92); }
-    d.dish(13, -6, 3.2, .8); d.dish(15, 6, 2.2, 2.2); d.aerial(-18, 8, 18); d.box(2, 7, 6, 2.4, 2.4, P.galv, .1); d.fence([[-23, -15], [23, -15], [23, 15], [-23, 15], [-23, -15]], 2.4); d.claim(0, 0, 50, 34); });
+    d.dish(13, -6, 3.2, .8); d.dish(15, 6, 2.2, 2.2); d.aerial(-18, 8, 18); d.box(2, 7, 6, 2.4, 2.4, P.galv, .1); const rear = serviceGate ? [[-7,-15],[23,-15]] : [[-23,-15],[23,-15]];
+    d.fence([...rear,[23,15],[-23,15],[-23,-15],...(serviceGate ? [[-13,-15]] : [])],2.4);
+    d.claim(0, 0, 50, 34);
+  });
 }
 
 // A line of points with its corners cut, twice over; its two ends stay where they are.
@@ -325,7 +326,7 @@ function gate(d, u, v, yaw = 0) {
   d.in(u, v, yaw, () => { d.plate(0, 0, 22, 70, P.tarmac, .05); d.plate(0, 2, 20, 12, P.roofBlue, 5.4); for (const [x, z] of [[-9, -3], [9, -3], [-9, 7], [9, 7], [0, -3], [0, 7]]) d.pole(x, z, .22, 5.4, P.galv);
     d.box(0, 2, 2.6, 4, 2.8, P.cream); d.plate(0, 2, 3, 4.4, P.roofFlat, 2.82); for (const x of [-5, 5]) d.box(x, -6, 7, .18, .18, P.red, 1);
     for (const [x, z] of [[-4, -24], [3, -32], [-4, 26], [3, 34]]) d.box(x, z, 5, 1, .9, P.concrete); d.block(-22, 6, 16, 9, 1, {seed: 3}); parking(d, 24, 16, 8, 1, {seed: 6, fill: .5});
-    d.figures('STOP', -5, -12, 2, white, .08, Math.PI / 2); d.claim(0, 0, 26, 74); });
+    pavementWord(d, 'STOP', -5, -12, Math.PI, 1.68, white, .08); d.claim(0, 0, 26, 74); });
 }
 // Navigation aids. The localiser: a row of aerials across the runway's line beyond its far end, and its hut.
 function localiser(d, u, v) { d.plate(u, v, 8, 44, P.gravel, .04); for (let i = -7; i <= 7; i++) { d.pole(u, v + i * 2.8, .09, 2.6, P.orange); d.box(u, v + i * 2.8, .8, .08, .5, P.white, 2); } d.box(u, v + 36, 4, 3, 2.6, P.white); d.plate(u, v + 36, 4.4, 3.4, P.roofFlat, 2.62); d.claim(u, v, 10, 48); }
@@ -342,7 +343,7 @@ function shelter(d, u, v, yaw = 0, across = 24, deep = 32) { d.in(u, v, yaw, () 
 function pitch(d, u, v, yaw = 0, track = false) {
   d.in(u, v, yaw, () => { d.plate(0, 0, 104, 66, P.lawn, .05); for (const [a, b, c, e] of [[-50, -31, 50, -31], [-50, 31, 50, 31], [-50, -31, -50, 31], [50, -31, 50, 31], [0, -31, 0, 31]]) d.line(a, b, c, e, .25, white, .07);
     d.hoop(0, 0, 9, white, .07); for (const x of [-50, 50]) { d.box(x, 0, .2, 7.3, 2.4, P.white); }
-    if (track) { for (const z of [-40, 40]) d.run(-50, z, 50, z, 8, 0, P.track, .05); for (const sx of [-1, 1]) d.arc(sx * 50, 0, 40, -Math.PI / 2 * sx, Math.PI / 2 * sx, 8, P.track, .05, 14); d.box(0, 52, 60, 6, 3, P.cream); d.plate(0, 52, 60.4, 6.4, P.roofGrey, 3.02); }
+    if (track) { for (const z of [-40, 40]) d.run(-50, z, 50, z, 8, 0, P.track, .05); for (const sx of [-1, 1]) d.arc(sx * 50, 0, 40, -Math.PI / 2 * sx, Math.PI - Math.PI / 2 * sx, 8, P.track, .05, 14); d.box(0, 52, 60, 6, 3, P.cream); d.plate(0, 52, 60.4, 6.4, P.roofGrey, 3.02); }
     d.claim(0, 0, track ? 190 : 110, track ? 100 : 72); });
 }
 function diamond(d, u, v, yaw = 0) { d.in(u, v, yaw, () => { d.plate(34, 34, 100, 100, P.lawn, .05); d.plate(14, 14, 30, 30, CLAY, .06); d.plate(15, 15, 18, 18, P.lawn, .07); for (const [a, b, c, e] of [[0, 0, 96, 0], [0, 0, 0, 96]]) d.line(a, b, c, e, .2, white, .08);
@@ -528,19 +529,16 @@ function andersen(g, F, rnd) {
   // Mount Santa Rosa, the one hill on the plateau, south of the field
   const hill = rounded([[1150, 3900], [1700, 3500], [2150, 4000], [2000, 4700], [1350, 4800]], 4);
   land(g, hill, {h: top + 62, color: 0x526043, kind: 'scrub', edge: 'beach', relief: 22});
-  // the airfield itself is kept mown; the base behind it stands in clearings of the forest
-  land(g, box(-2060, -720, 2060, 640).map(site), {h: top + .03, color: 0x5f6c48, kind: 'grass', edge: 'none'});
   const pave = pavements(g, F, {runwayColor: 0xaaa8a1}), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), N = F.north, s = F.side, back = F.apron.far, r1 = F.runways[1];
   // the far runway's side: cross taxiways between the two runways, its parallel taxiway, the north ramp and the dispersals west of it
   for (const u of N.cross) pave.lay(link(u, r1.v + 30.5, F.runways[0].v - 30.5), pave.concrete);
-  pave.lay(box(N.cross[0] - 11.5, N.taxiway - 11.5, N.cross.at(-1) + 11.5, N.taxiway + 11.5), pave.concrete);
-  for (const u of [N.cross[0], -700, 0, 700, N.cross.at(-1)]) pave.lay(link(u, N.taxiway + 11.5, r1.v - 30.5), pave.concrete);
-  pave.lay(box(N.apron.a, N.apron.near, N.apron.b, N.apron.far), pave.concrete);
-  for (const u of [-560, 160]) pave.lay(link(u, N.apron.near, N.taxiway - 11.5, 11.5, 12), pave.concrete);
-  const hardstands = [[-1380, -690], [-1180, -700], [-980, -690], [560, -700], [780, -690], [1000, -700], [1220, -690]];
-  for (const [u, v] of hardstands) { pave.lay(Array.from({length: 14}, (_, i) => [u + 46 * Math.cos(i / 14 * 2 * Math.PI), v + 46 * Math.sin(i / 14 * 2 * Math.PI)]), pave.concrete); pave.lay(box(u - 9, N.taxiway - 11, u + 9, v + 30), pave.concrete); }
+  pave.lay(northTaxiway(N), pave.concrete);
+  const western = westernTaxiway(F);
+  pave.lay(western.outline, {...pave.concrete,color:0xaba8a0});
+  for (const u of northEntries(N)) pave.lay(link(u, N.taxiway + 11.5, r1.v - 30.5), pave.concrete);
+  for (const u of rotorLinks) pave.lay(link(u, N.apron.near, N.taxiway - 11.5, 11.5, 12), pave.concrete);
   // the fighters' ramp at the eastern end of the main apron, and the engine run-up pad at the western
-  pave.lay(box(1300, 640, 1640, 800), pave.concrete); pave.lay(link(1560, F.taxiway + 11.5, 640, 11.5, 14), pave.concrete);
+  pave.lay(link(1560, F.taxiway + 11.5, 640, 11.5, 14), pave.concrete);
   const fenceLine = [[-2350, -1820], [2150, -1820], [2250, 1250], [1800, 3300], [-2050, 3300], [-2400, 1200]];
   d.in(0, 0, turn, () => {
     d.in(0, 0, 0, () => {
@@ -548,9 +546,11 @@ function andersen(g, F, rnd) {
       centralRamp(pave, d, N, lights);
       d.line(N.cross[0], N.taxiway, N.cross.at(-1), N.taxiway, .3, yellow);
       for (const u of N.cross) d.line(u, r1.v, u, F.runways[0].v, .3, yellow);
-      for (const u of [-700, 700]) d.line(u, N.taxiway, u, r1.v, .3, yellow);
-      for (const u of [N.cross[0], -700, 0, 700, N.cross.at(-1)]) for (const [o, dash] of [[0, 0], [.9, 0], [1.8, 1], [2.7, 1]]) d.line(u - 11, r1.v - 72.5 - o, u + 11, r1.v - 72.5 - o, .3, yellow, .07, dash ? .9 : 0, dash ? .9 : 0);
-      for (const [u, v] of hardstands) { d.line(u, N.taxiway, u, v, .3, yellow); d.hoop(u, v, 30, yellow, .07); d.stain('grime', u, v, 60, 60, 0, true); d.stain('oil', u + 6, v - 4, 5, 4, 0, true); }
+      northGuidance(d, F, lights);
+      westernMarkings(d,F,western,lights);
+      apronEquipment(d,F);
+      for (const u of northEntries(N)) for (const [o, dash] of [[0, 0], [.9, 0], [1.8, 1], [2.7, 1]]) d.line(u - 11, r1.v - 72.5 - o, u + 11, r1.v - 72.5 - o, .3, yellow, .07, dash ? .9 : 0, dash ? .9 : 0);
+      dispersalMarkings(d, N, lights);
       // the north ramp: helicopter spots
       for (let i = 0; i < 6; i++) d.helipad(N.apron.a + 90 + i * 160, (N.apron.near + N.apron.far) / 2, 14, slab);
       // the long main apron east of the detachment's stands: nose-in bays for the heavy aircraft, each numbered
@@ -567,24 +567,32 @@ function andersen(g, F, rnd) {
     X.row('fighter', 1335, 752, 6, 40, 90); for (let i = 0; i < 8; i++) sunshade(d, 1335 + i * 40, 752, 18, 24);
     for (const i of [0, 1, 2, 4]) X.plane('helicopter', N.apron.a + 90 + i * 160, (N.apron.near + N.apron.far) / 2, i % 2 ? -100 : -80);
     X.plane('tanker', 780, -690, 200); X.plane('hercules', -1180, -700, 30);
+    // Light the two occupied turnouts. Keep the masts beyond the circle
+    // and to one side of the service drive into the eastern pad.
+    for (const [u,v] of [[780,-690],[-1180,-700]]) {
+      apronMast(d, lights, u+14, v-48, 16, v, 51);
+      d.claim(u+14,v-48,3,3);
+    }
     // ---- the detachment's hangars behind its stands, and the heavy hangars and docks along the back of the apron
     for (const u of [-1170, -930]) d.hall(u, back + 54, 100, 74, 24, {yaw: Math.PI, open: u < -1000 ? .5 : 0});
-    groundStation(d, -1395, back + 44);
+    groundStation(d, -1395, back + 44, 0, true);
     for (const [u, l] of [[-520, 96], [-330, 96], [200, 130], [420, 96], [900, 110]]) d.hall(u, back + 52, l, 70, 22, {yaw: Math.PI, roof: P.roofGrey});
-    d.shed(-730, back + 38, 70, 40, 12, {roof: P.roofGrey, doors: 3, seed: 3, yaw: Math.PI, apron: 10}); d.shed(640, back + 36, 90, 38, 11, {roof: P.roofBlue, doors: 4, seed: 4, yaw: Math.PI, apron: 10});
-    d.shed(1120, back + 34, 80, 34, 10, {roof: P.roofGrey, doors: 3, seed: 5, yaw: Math.PI, apron: 10});
+    d.shed(-730, back + 38, 70, 40, 12, {roof: P.roofGrey, doors: 3, seed: 3, yaw: Math.PI}); d.shed(640, back + 36, 90, 38, 11, {roof: P.roofBlue, doors: 4, seed: 4, yaw: Math.PI});
+    d.shed(1120, back + 34, 80, 34, 10, {roof: P.roofGrey, doors: 3, seed: 5, yaw: Math.PI});
     // the fighters' two alert shelters and their squadron building
-    for (const u of [1380, 1440]) shelter(d, u, 860, Math.PI); d.shed(1560, 870, 70, 26, 8, {roof: P.roofBlue, doors: 2, seed: 31, yaw: Math.PI, apron: 10});
+    for (const u of [1380, 1440]) shelter(d, u, 860, Math.PI); d.shed(1560, 870, 70, 26, 8, {roof: P.roofBlue, doors: 2, seed: 31, yaw: Math.PI});
     // the tower, base operations and the passenger terminal with its car park
-    d.tower(-40, back + 60, 44); d.shed(60, back + 44, 60, 22, 8, {style: 'flat', seed: 6}); parking(d, 60, back + 82, 20, 1, {seed: 3, fill: .6});
+    controlTower(d, -40, back + 60, 44); d.shed(60, back + 44, 60, 22, 8, {style: 'flat', seed: 6}); parking(d, 60, back + 82, 20, 1, {seed: 3, fill: .6});
     d.shed(1010, back + 92, 90, 34, 9, {style: 'flat', roof: P.roofFlat, seed: 32}); parking(d, 1010, back + 138, 30, 2, {seed: 13, fill: .6});
-    apronRow(d, lights, F);
-    for (const u of [1340, 1500, 1620]) apronMast(d, lights, u, 806, 22, 740, 70);
+    guamHangars(d, pave, F);
+    apronRoads(d, F);
+    for (const u of guamMasts.long) apronMast(d, lights, u, back + 6, 24, back - 34);
+    for (const u of guamMasts.east) apronMast(d, lights, u, 806, 22, 740, 70);
     lights.lamp(-40, back + 60, 'white', 3.4, 45); lights.lamp(-40, back + 60, 'red', 1, 47);
     // the fire station by the taxiway; the engine test cell on its own pad at the western end, its exhaust toward the forest
     fireStation(d, 1420, 1010, Math.PI); testCell(d, -1800, 700, 0); d.road([[-1740, 700], [-1500, 700]], 8, P.concrete);
     // the fuel farm east of the base, its second farm, and the pipeline to the hydrants on the main apron
-    fuelFarm(d, 1900, 1150, 2, 3, 14, 14, [[1860, 1100], [1700, 1100], [1700, 1097], null, [1700, 1083], [1700, 900], [1240, 900]]); d.tankFarm(1900, 1560, 3, 1, 9, 11); d.run(1900, 1230, 1900, 1540, .5, .5, P.pipe, .5);
+    fuelFarm(d, 1900, 1150, 2, 3, 14, 14, [[1860, 1100], [1700, 1100], [1700, 1097], null, [1700, 1083], [1700, 900], [1497, 900], null, [1483, 900], [1240, 900]]); d.tankFarm(1900, 1560, 3, 1, 9, 11); d.run(1900, 1230, 1900, 1540, .5, .5, P.pipe, .5);
     // ---- the base south of the flight line: the road behind the hangars, the streets, the squadrons' buildings, dormitories,
     // the exchange and commissary, chapel, school, gymnasium, sports grounds, the family housing and the golf course
     serviceRoad(d, housing(d), [-1850, 1090], [2100, 1090], 9);
@@ -611,15 +619,17 @@ function andersen(g, F, rnd) {
     gate(d, -500, 3264, 0); gate(d, -2330, 300, Math.PI / 2);
     // ---- north of the far runway: the north ramp's hangars, the helicopter squadron, and the munitions area in three
     // groups, earth-covered magazines in rows behind banks, set apart in the forest
-    for (const u of [-520, -300]) d.hall(u, N.apron.far - 50, 80, 60, 18, {roof: P.roofGrey}); d.shed(-60, N.apron.far - 34, 70, 30, 9, {roof: P.roofBlue, doors: 3, seed: 21, apron: 10}); d.shed(180, N.apron.far - 30, 50, 24, 7, {style: 'flat', seed: 22});
-    for (let u = N.apron.a + 60; u < N.apron.b; u += 190)
+    for (const u of [-520, -300]) d.hall(u, N.apron.far - 50, 80, 60, 18, {roof: P.roofGrey}); d.shed(-60, N.apron.far - 34, 70, 30, 9, {roof: P.roofBlue, doors: 3, seed: 21}); d.shed(180, N.apron.far - 30, 50, 24, 7, {style: 'flat', seed: 22});
+    for (const u of guamMasts.north)
       apronMast(d, lights, u, N.apron.far - 6, 24, N.apron.far + 34);
     magazines(d, -1960, -1250, 7, 4, {lights, through:-1080}); magazines(d, -1300, -1250, 6, 4, {lights, through:-1080}); magazines(d, 380, -1250, 6, 2, {lights});
     d.road([[-2280, -1000], [-2170, -1080], [800, -1080]], 7);
-    d.road([[240,-1080], [240,-1219], [330,-1219]], 6); d.road([[-640, -1080], [-560, -880]], 6); d.road([[800, -1080], [820, -900]], 6);
+    d.road([[240,-1080], [240,-1219], [330,-1219]], 6); northServiceRoad(d);
     // navigation aids: a localiser beyond each end of each runway, glide paths beside the touchdown zones, windsocks,
     // the surveillance radar, the beacon, and the satellite station on the cliff side
     for (const rw of F.runways) { localiser(d, rw.a - 330, rw.v); localiser(d, rw.b + 330, rw.v); glideSlope(d, rw.a + 330, rw.v - Math.sign(rw.v) * 130); glideSlope(d, rw.b - 330, rw.v - Math.sign(rw.v) * 130); }
+    workshopTurn(d);
+    inspectionTracks(d,F);
     X.sock(d, -1200, 185); X.sock(d, 1200, 185); X.spin(radarTower(d, 300, -185, 20)); beacon(d, 1100, -980); d.aerial(1250, -1150, 30);
     for (const [u, v, r] of [[1500, -1320, 9], [1580, -1250, 6], [1420, -1260, 6]]) { d.cyl(u, v, r * .6, 3, P.cream); d.ball(u, v, r, P.white, 3 + r * .7); d.claim(u, v, r * 2 + 6, r * 2 + 6); }
     d.shed(1500, -1420, 40, 16, 5, {style: 'flat', seed: 23});
@@ -682,26 +692,27 @@ function andersen(g, F, rnd) {
 }
 
 // ------------------------------------------------------------------------------------------------- Basa
-// Knowledge: one runway, 03/21; the air force's base, aprons and hangars on its western side; the Philippine Air
+// Knowledge: one runway, 03/21; the air force's base, aprons and hangars on its south-eastern side; the Philippine Air
 // Force's fighter wing lives here (FA-50s), and a large new apron, fuel storage and a warehouse have been built on
 // it for visiting transports; the town of Floridablanca to the south-west; rice fields on every side; a broad
-// river bed of lahar sand to the north-west; Mount Pinatubo and the Zambales range to the west and Mount Arayat
+// river bed of lahar sand beside the western neighbourhoods; Mount Pinatubo and the Zambales range to the west and Mount Arayat
 // alone on the plain to the north-east. Fill: every building, street, stand, canal and distance.
 function basa(g, F, rnd) {
   const top = F.elevation, site = p => toSite(F, p), X = extras(F);
   // The Pampanga plain is the world's own sheet of country, fields and all: this place lays ground of its own only
   // for the airfield and the base inside the fence, the river bed and the town's yards. Nothing of it is a square.
-  const fenceLine = [[-1700, 260], [1700, 260], [1700, -430], [1560, -960], [-1150, -960], [-1700, -480]];
-  land(g, fenceLine.map(site), {h: top, color: 0x5f6c48, kind: 'grass', edge: 'none'});
+  const fenceLine = basaFence;
+  land(g, fenceLine.map(site), {h: top, color: 0x5f6c48, kind: 'grass', edge: 'none', finish: basaInfield(F)}).name = 'Basa infield';
   // the lahar river from the Zambales mountains: a broad bed of grey sand and gravel bars, braided channels down it
   const bed = BASA_BED;
   const bars = land(g, bed, {h: top - .1, color: 0xb3ad9b, kind: 'sand', edge: 'none'});
   bars.name = 'braided river';
   bars.userData.underBridge = true;
-  const pave = pavements(g, F), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), s = F.side, back = F.apron.far;
-  // the new apron for visiting transports north of the main one, and the alert apron south of it
-  pave.lay(box(700, -225, 1200, -420), pave.concrete); for (const u of [760, 1140]) pave.lay(link(u, F.taxiway - 11.5, -225, 11.5, 14), pave.concrete);
-  pave.lay(box(-1010, -225, -650, -330), pave.concrete); pave.lay(link(-830, F.taxiway - 11.5, -225, 11.5, 14), pave.concrete);
+  const pave = pavements(g, F, {runwayColor: 0x75787a}), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), s = F.side, back = F.apron.far;
+  // the new apron for visiting transports south of the main one, and the alert apron north of it
+  pave.lay(basaRamp(transportRamp), pave.concrete); for (const u of [760, 1140]) pave.lay(link(u, F.taxiway - 11.5, -225, 11.5, 14), pave.concrete);
+  pave.lay(box(F.apron.b, -367, 580, F.apron.far), pave.ramp).name = 'Basa helicopter stand';
+  pave.lay(box(-1010, -225, -650, -330), pave.ramp); pave.lay(link(-830, F.taxiway - 11.5, -225, 11.5, 14), pave.concrete);
   d.in(0, 0, turn, () => {
     d.in(0, 0, 0, () => {
       paintField(d, F);
@@ -713,27 +724,32 @@ function basa(g, F, rnd) {
       for (let i = 0; i < 8; i++) { const u = 40 + i * 58; d.line(u, F.lane, u, -330, .3, yellow); d.figures(String(5 + i), u + 6, F.lane - 14, 2.8, white, .07); d.stain('grime', u, -322, 12, 14, 0, true); }
     }, .3);
     // ---- on the aprons: the fighter wing's light fighters under their shades and on alert, a transport and visitors
-    X.row('lightFighter', 40, -322, 8, 58, 90); for (let i = 0; i < 8; i++) sunshade(d, 40 + i * 58, -324, 13, 17);
+    basaFighterLine(d, X, sunshade);
     X.plane('hercules', 800, -328, 90); X.plane('airlifter', 950, -322, 90); X.plane('hercules', -480, -330, 90);
     for (let i = 0; i < 4; i++) shelter(d, -960 + i * 86, -312, 0, 22, 28); X.plane('lightFighter', -960, -258, 90); X.plane('lightFighter', -788, -258, 90);
     // ---- the flight line: the detachment's hangar and ground station, the wing's maintenance hangars, squadron buildings
     d.hangars(-420, back - 24, 4, 26, 34, 9, {open: [1]}); d.hall(-250, back - 42, 86, 60, 18, {open: .4}); d.hall(-110, back - 40, 70, 56, 16);
-    groundStation(d, 20, back - 30);
-    d.hangars(250, back - 24, 6, 26, 34, 9, {open: [2, 5]}); d.shed(440, back - 26, 60, 30, 9, {roof: P.roofGrey, doors: 3, seed: 3, apron: 9});
+    groundStation(d, 20, back - 30, 0, true);
+    apronAccess(d, back);
+    fighterBays(d, back, lights);
+    welcomeApron(d, lights, back);
     d.hall(900, -470, 110, 64, 20, {open: .3}); d.shed(1090, -462, 90, 44, 11, {roof: P.roofBlue, doors: 4, seed: 24, apron: 12}); d.containers(1150, -520, 5, 3, 2, {seed: 9});
     for (const u of [-520, 150, 330]) office(d, u, back - 76, 60, 13, 2, {seed: Math.round(u)});
     // the tower, base operations and the fire station between the two aprons
-    d.tower(600, -330, 30, {yaw: Math.PI}); d.shed(600, -420, 46, 20, 7, {style: 'flat', seed: 4}); fireStation(d, 600, -264, 0);
+    controlTower(d, 600, -330, 30, Math.PI);
+    d.block(607, -419, 46, 17, 2, {roof: P.roofGrey, seed: 4});
+    fireStation(d, 600, -264, 0);
     lights.lamp(600, -330, 'white', 3.2, 31); lights.lamp(600, -330, 'red', 1, 33);
-    apronRow(d, lights, F);
+    // Gaps between the flight-line buildings keep masts out of the door tracks.
+    for (const u of [-500, -333, -187, -51, 103, 221, 375, 477]) apronMast(d, lights, u, back - 5, 24, back + 34);
     for (const u of [760, 950, 1140]) apronMast(d, lights, u, -426, 24, -350);
     for (const u of [-960, -760]) apronMast(d, lights, u, -336, 20, -280, 56);
-    // the engine test cell at the southern end, its exhaust toward the fields; the fuel farm and its pipeline to the apron
+    // the engine test cell at the northern end, its exhaust toward the fields; the fuel farm and its pipeline to the apron
     testCell(d, -1330, -520);
     d.road([[-1272, -520], [-1254, -520], [-1010, -300]], 8, P.concrete);
     d.road([[-1700, -430], [-1420, -430], [-1294, -470], [-1254, -520], [-1000, -520]], 6, P.tarmac, .093);
     fuelFarm(d, -800, -560, 2, 2, 8, 10, [[-760, -530], [-640, -530], [-640, -527], null, [-640, -513], [-640, -410], [-500, -410]]);
-    // the munitions area in the northern corner, behind its banks and its own fence
+    // the munitions area in the southern corner, behind its banks and its own fence
     magazines(d, 1250, -640, 4, 2, {lights}); d.road([[1100, -520], [1120, -565], [1150, -609], [1200, -609]], 6);
     // ---- the base behind the flight line: headquarters and parade ground, barracks, family housing, chapel, school,
     // hospital, exchange, gymnasium, sports grounds, the motor pool, power house and water tower
@@ -755,24 +771,31 @@ function basa(g, F, rnd) {
     office(d, 950, -590, 80, 16, 2, {seed: 12}); d.plate(950, -560, 12, 12, P.white, .06); d.figures('H', 950, -560, 8, paint(0xb5382c, P.concrete), .08);
     d.shed(-850, -730, 70, 46, 8, {roof: P.roofFlat, style: 'flat', seed: 13}); parking(d, -850, -690, 24, 1, {seed: 5, fill: .6});
     motorPool(d, -550, -730, 120, 52, 0, 2); d.shed(-940, -860, 44, 22, 8, {roof: P.roofGrey, seed: 14}); d.box(-900, -860, 6, 6, 14, P.brick); for (const u of [-985, -1005]) d.cyl(u, -880, 5, 6, P.tank);
-    for (const u of [-250, 50]) { office(d, u, -730, 96, 14, 2, {seed: 15 + u}); office(d, u, -765, 96, 14, 2, {seed: 16 + u}); } pitch(d, 430, -745, 0, true); d.court(280, -700); d.court(280, -725);
+    for (const u of [-250, 50]) { office(d, u, -730, 96, 14, 2, {seed: 15 + u}); office(d, u, -765, 96, 14, 2, {seed: 16 + u}); } pitch(d, 382, -739, 0, true); d.court(246, -700); d.court(246, -725);
     town(d, 870, -730, 300, 130, {seed: 21, block: 60, fill: .95, tall: 0, keep: () => true, roofs: [P.roofRed, P.roofGrey]});
     town(d, 500, -870, 1500, 100, {seed: 22, block: 52, fill: .9, tall: 0, keep: () => true, roofs: [P.roofRed, P.roofGrey, P.roofGreen]});
     waterTower(d, 1150, -700, 22); d.aerial(-1060, -600, 30);
     reserveCircuits(F, housing(d).plots);
-    quarter(d, 0, -690, 2100, 400, 45, {block: 70, fill: .45, tall: .3});
-    // the main gate on the road to Floridablanca, and the northern gate
+    // Keep the family quarters together by the southern entrance. The
+    // central part of the campus is a succession of open, shaded lawns.
+    quarter(d, -550, -865, 260, 130, 45, {block: 65, fill: .72, tall: .1});
+    // the main gate on the road to Floridablanca, and the southern gate
     gate(d, -400, -960, 0); gate(d, 1620, -700, Math.PI / 2);
-    // ---- east of the runway: old dispersals grown over, the surveillance radar, the beacon, glide paths, windsocks
+    // ---- west of the runway: old dispersals grown over, the surveillance radar, the beacon, glide paths, windsocks
     for (const [u, v] of [[-800, 170], [-300, 190], [400, 180], [900, 165]]) { d.plate(u, v, 46, 40, P.old, .05); d.plate(u, 90 + (v - 90) / 2, 12, v - 90, P.old, .05); d.stain('grime', u, v, 40, 30, 0, true); }
     glideSlope(d, -960, 125); glideSlope(d, 960, 125); X.sock(d, -1150, 95); X.sock(d, 1150, 95); X.spin(radarTower(d, 100, 205)); beacon(d, -500, 215);
     localiser(d, -1610, 0); localiser(d, 1610, 0);
-    perimeter(d, fenceLine, [[-400,-960,12], [1629,-700,13]]);
+    perimeter(d, fenceLine, [[-400,-960,12], [1629,-700,13], [-1700,177,9], [1700,177,9]]);
     airside(d, F, lights);
+    basaGroves(d, housing(d), fenceLine);
   });
   // ---- the country: the highway west of the base, Floridablanca, the barangays along the roads, irrigation canals, farm tracks
   const inner = fenceLine.map(site), outer = inner.map(([a, b]) => [a * 1.03, b * 1.03]);
   const {d: plain, free, banks, trees, addClock} = ricePlain(town, site, (x, z) => within(outer, x, z), top);
+  for (const u of gardenTrees) {
+    const [x, z] = site([u, back - 18]);
+    trees.push({x, z, y: top, r: 2.15, palm: false});
+  }
   fieldEdge(g, d, F, [[-2370, 2530, 320, 140, 202], [-2500, 2700, 760, 500, 250],
     [-2400, 2300, 1470, 560, 210], [-2000, 2000, -1160, -580, 130]],
     (x, z) => free(x, z) && !plain.taken(x, z, 4.7), trees);
@@ -801,21 +824,14 @@ function bautista(g, F, rnd) {
   const top = F.elevation, site = p => toSite(F, p), X = extras(F);
   sea(g, 11100, 0x15405c);
   const ground = peninsula(g, top);
-  const fenceLine = [[-1880, -110], [-800, -110], [-800, -500], [-60, -500], [-60, -110], [1560, -110], [1560, 640], [1300, 820], [-760, 820], [-760, 270], [-1880, 270]];
-  land(g, fenceLine.map(site), {h: top + .03, color: 0x64714b, kind: 'grass', edge: 'none'});
-  // Longer, drier grass toward the sea and a line of shaded properties
-  // behind the smaller apron on the airport side of the field.
-  land(g, [[260, -109], [1559, -109], [1559, 182], [1140, 182],
-    [1030, 105], [750, 82], [534, 26], [467, -28], [257, -45]].map(site),
-    {h: top + .045, color: 0x8c805e, kind: 'grass', edge: 'none'});
+  const fenceLine = [[-1880, -110], [-800, -110], [-800, -500], [-60, -500], [-60, -110], [90,-110], [90,-278], [560,-278], [560,-110], [1560, -110], [1560, 640], [1300, 820], [-760, 820], [-760, 270], [-1880, 270]];
   const pave = pavements(g, F, {runwayKind: 'tarmac', runwayColor: 0x5b5f62}), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), back = F.apron.far, V = F.civil;
   // the airport's side: its apron and the two links to the runway; a small apron for light aircraft east of it
   const garden = [];
-  pave.lay(box(V.apron.a, V.apron.near, V.apron.b, V.apron.far), pave.concrete);
-  pave.lay(box(-676, V.apron.far - 27, -244, V.apron.far), pave.concrete);
+  pave.lay(terminalApron(V.apron),pave.concrete);
   for (const u of V.links) pave.lay(link(u, V.apron.near, F.runways[0].v - F.runways[0].width / 2), pave.concrete);
   // the air force's second apron, for its patrol aircraft and helicopters
-  pave.lay(box(620, 200, 980, 340), pave.concrete); pave.lay(link(800, F.taxiway + 11.5, 200, 11.5, 14), pave.concrete);
+  pave.lay(link(800, F.taxiway + 11.5, 200, 11.5, 14), pave.concrete);
   d.in(0, 0, turn, () => {
     d.in(0, 0, 0, () => {
       paintField(d, F);
@@ -823,8 +839,7 @@ function bautista(g, F, rnd) {
       d.line(V.apron.a + 30, V.apron.near - 30, V.apron.b - 30, V.apron.near - 30, .3, yellow);
       for (let i = 0; i < 5; i++) { const u = V.apron.a + 100 + i * 100; d.line(u, V.apron.near - 30, u, V.apron.far + 46, .3, yellow); d.line(u - 6, V.apron.far + 46, u + 6, V.apron.far + 46, .4, yellow, .07); d.figures(String(i + 1), u + 10, V.apron.near - 46, 3.2, white, .07);
         d.stain('grime', u, V.apron.far + 78, 28, 36, 0, true); d.stain('oil', u, V.apron.far + 72, 4, 3, 0, true); for (const e of [-1, 1]) d.line(u + e * 46, V.apron.near - 40, u + e * 46, V.apron.far + 30, .2, paint(0xb5382c, P.concrete), .06); }
-      d.line(640, 226, 960, 226, .3, yellow); d.line(800, F.taxiway, 800, 226, .3, yellow); for (let i = 0; i < 4; i++) { const u = 670 + i * 86; d.line(u, 226, u, 290, .3, yellow); d.figures(String(11 + i), u + 6, 240, 2.6, white, .07); }
-      for (const u of [886, 930]) d.helipad(u, 300, 9, slab);
+      patrolRamp(d, F.taxiway, yellow, white, slab);
     }, .3);
     // ---- at the terminal: three airliners and a commuter turboprop, nose in, with the steps, tugs and baggage trains about them
     const stands = [['airlinerBlue', 0], ['airlinerYellow', 1], ['commuter', 2], ['airlinerRed', 4]];
@@ -836,13 +851,14 @@ function bautista(g, F, rnd) {
     X.plane('patrol', 670, 286, 90); X.plane('hercules', 780, 280, 90); X.plane('helicopter', 886, 300, 60); X.plane('helicopter', 930, 300, 80);
     X.plane('lightFighter', -240, 300, 90); X.plane('lightFighter', -190, 300, 90); sunshade(d, -240, 298, 13, 17); sunshade(d, -190, 298, 13, 17); X.plane('patrol', 430, 300, 90);
     // ---- the air base on the south side: hangars behind the aprons, the detachment's ground station, squadron buildings
-    d.hall(-180, back + 44, 80, 58, 17, {yaw: Math.PI, open: .3}); d.hangars(120, back + 24, 3, 28, 36, 10, {yaw: Math.PI, open: [0]}); d.shed(330, back + 28, 70, 34, 10, {roof: P.roofGrey, doors: 3, seed: 3, yaw: Math.PI, apron: 10});
-    groundStation(d, 470, back + 30, Math.PI); d.hall(800, 396, 90, 56, 16, {yaw: Math.PI}); d.shed(940, 384, 50, 28, 9, {roof: P.roofBlue, doors: 2, seed: 25, yaw: Math.PI, apron: 9});
-    apronRow(d, lights, F);
+    d.hall(-180, back + 44, 80, 58, 17, {yaw: Math.PI, open: .3}); d.hangars(120, back + 24, 3, 28, 36, 10, {yaw: Math.PI, open: [0]}); d.shed(330, back + 28, 70, 34, 10, {roof: P.roofGrey, doors: 3, seed: 3, yaw: Math.PI});
+    groundStation(d, 470, back + 30, Math.PI); d.hall(800, 396, 90, 56, 16, {yaw: Math.PI}); d.shed(940, 384, 50, 28, 9, {roof: P.roofBlue, doors: 2, seed: 25, yaw: Math.PI});
+    hangarAccess(d, pave, F.apron, yellow);
+    for (const u of [-270, -120, 30, 180, 280, 480]) apronMast(d, lights, u, back + 6, 24, back - 34);
     for (const u of [680, 900]) apronMast(d, lights, u, 346, 22, 280, 70);
     // fuel with its pipeline to the apron; the test pad with its blast fence; the magazines at the eastern end behind banks
     fuelFarm(d, -560, 440, 2, 2, 7, 9, [[-520, 410], [-400, 410], [-400, 330], [-280, 330]]);
-    d.plate(1120, 250, 60, 60, P.concrete, .05); d.blastFence(1150, 222, 1150, 278, 4); d.road([[1062, F.taxiway], [1100, 240]], 9, P.concrete);
+    runUpBay(d, pave, F.taxiway, yellow);
     magazines(d, 1230, 420, 3, 2, {du: 62, dv: 118, lights});
     // the base behind: the wing's headquarters and parade ground, barracks, chapel, courts, motor pool, quarters
     d.road([[1080,500], [1120,451], [1180,451]], 6);
@@ -879,23 +895,12 @@ function bautista(g, F, rnd) {
     // Leave the inward sidewalk clear for the terminal's long awning.
     serviceRoad(d, housing(d), [-700,turnoff], [-180,turnoff], 7, {lampSide:-1, green:false});
     serviceRoad(d, housing(d), [-180,turnoff], [-180,-470], 7, {green:false});
-    d.tower(-700, V.apron.far - 60, 32); lights.lamp(-700, V.apron.far - 60, 'white', 3.2, 33); lights.lamp(-700, V.apron.far - 60, 'red', 1, 35);
-    d.shed(-190, V.apron.far - 40, 50, 26, 8, {roof: P.roofBlue, doors: 2, seed: 10, apron: 10}); fireStation(d, -110, -210, Math.PI / 2);
+    controlTower(d, -700, V.apron.far - 60, 32); lights.lamp(-700, V.apron.far - 60, 'white', 3.2, 33); lights.lamp(-700, V.apron.far - 60, 'red', 1, 35);
+    civilService(d,lights);
     for (let u = V.apron.a + 60; u < V.apron.b; u += 160)
       apronMast(d, lights, u, V.apron.far - 6, 24, V.apron.far + 34);
-    d.tankFarm(-760, -200, 1, 2, 6, 8); for (const u of [-150, -110]) { d.shed(u + 300, -160, 30, 26, 7, {roof: P.roofGrey, style: 'vault', doors: 1, seed: 27 + u, yaw: 0, apron: 8}); }
-    pave.lay(box(120, -120, 312, -150), pave.concrete);
-    pave.lay([[312, -120], [404, -120], [434, -145], [542, -145], [542, -228], [392, -228], [392, -150], [312, -150]],
-      {...pave.concrete, color: 0xb8b0a1});
-    pave.lay(link(482, -145, -22.5, 10, 13), pave.asphalt);
-    d.line(482, -22.5, 482, -167, .26, yellow, .36);
-    d.line(412, -167, 517, -167, .26, yellow, .36);
-    for (let i = 0; i < 4; i++) {
-      const u = 412 + 35 * i;
-      d.shed(u, -241, 29, 24, 7, {roof: i === 1 ? P.roofGrey : P.white, doors: 2, plant: false, seed: i + 40});
-      d.line(u, -167, u, -210, .26, yellow, .36);
-      d.stain('grime', u, -199, 18, 24, 0, true, .34);
-    }
+    flyingClub(d,pave,yellow,white);
+    civilLamps(lights,V);
     const terminalRoad = [[-80, -470], [594, -430], [1040, -449], [1524, -490]];
     d.road(terminalRoad, 5.5, P.gravel);
     // Extend cross streets from the two blocks behind the hangars to the
@@ -908,12 +913,12 @@ function bautista(g, F, rnd) {
     connect(0, 352, -409);
     connect(2, 1398.5, -378);
     d.road([[1040,-325],[1133.5,-325]], 5.5, P.tarmac, .095);
-    d.road([[594, -430], [567, -240], [544, -202]], 5.5, P.gravel);
+    d.road([[594,-430],[567,-240],[552,-211]],5.5,P.gravel);
     town(d, 212, -350, 420, 118, {seed: 161, block: 50, fill: .7, tall: .04});
     town(d, 1330, -320, 393, 116, {seed: 163, block: 53, fill: .76, tall: .04});
     // navigation aids
     localiser(d, -1830, 0); localiser(d, 1430, 0); glideSlope(d, -1180, -100); glideSlope(d, 780, -100); X.sock(d, -1300, -80); X.sock(d, 900, -80); X.spin(radarTower(d, 1300, -60, 18)); beacon(d, 1480, 200);
-    perimeter(d, fenceLine, [[420,820,12], [-760,600,12], [-780,-500,7], [-60,-469,6]]);
+    perimeter(d, fenceLine, [[420,820,12], [-760,600,12], [-780,-500,7], [-60,-469,6], [560,-228,8]]);
     airside(d, F, lights);
   });
   // ---- the city, pressing against the fence on every side: the avenue along the airport's side and round the runway's
@@ -924,6 +929,7 @@ function bautista(g, F, rnd) {
   bayStreets(d, site);
   const quaysidePalms = waterfront(d, top);
   quaysidePalms.push(...garden);
+  beachGroves(site, ground, top, housing(d).trees, quaysidePalms);
   terminalDetail(g, F, turn);
   // The masonry blocks by the market and the larger commercial roofs
   // occupy whole parcels. Leave their forecourts clear of residential rows.
@@ -975,6 +981,11 @@ export function buildBaseScene(place, world = null) {
   const made = LAYOUT[place.base](group, F, random('blue/' + place.base));
   // Include the mangrove inlets on the far shore in Palawan’s water chart.
   finishGround(group, F.id === 'BAUTISTA' ? 10500 : place.extent_m);
+  // Curving a long coastline for wheel-height views can split it into
+  // hundreds of thousands of faces. Keep only the visible blocks for FPV.
+  for (const land of group.userData.ground.lands) {
+    if (land.mainland || land.surface) land.mesh.userData.blockMetres = 430;
+  }
   if (made.valley) {
     valleyFinish(group, made.valley, leaves);
     estuaryFinish(group, made.d, leaves);

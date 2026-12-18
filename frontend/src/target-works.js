@@ -208,10 +208,22 @@ export function draft({lights} = {}) {
       if (material) solid.material = material;
       group.add(solid);
       for (const [kind, position] of layers) {
-        const [color, sar, ir, opacity] = STAINS[kind], flatGeometry = new THREE.BufferGeometry();
+        const touchdown = kind === 'touchdown';
+        const [color, sar, ir, opacity] = STAINS[touchdown ? 'rubber' : kind], flatGeometry = new THREE.BufferGeometry();
         flatGeometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); flatGeometry.setAttribute('normal', new THREE.Float32BufferAttribute(position.map((v, i) => i % 3 === 1 ? 1 : 0), 3));
-        const mesh = new THREE.Mesh(flatGeometry, M(color, sar, ir, {transparent: true, opacity, depthWrite: false, roughness: 1, hide: {SAR: true}}));
-        mesh.receiveShadow = true; mesh.renderOrder = 1; mesh.name = 'stain/' + kind;
+        const mat = M(color, sar, ir, {transparent: true, opacity: touchdown ? .88 : opacity, depthWrite: false, roughness: 1, hide: {SAR: true}});
+        if (touchdown) {
+          const uv = new Float32Array(position.length / 3 * 2);
+          const corner = QUAD.attributes.uv.array;
+          for (let i = 0; i < uv.length; i += corner.length) uv.set(corner, i);
+          flatGeometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+          if (!mat.alphaMap) {
+            mat.alphaMap = tyreTraces();
+            mat.addEventListener('dispose', () => mat.alphaMap.dispose());
+          }
+        }
+        const mesh = new THREE.Mesh(flatGeometry, mat);
+        mesh.receiveShadow = true; mesh.renderOrder = 1; mesh.name = touchdown ? 'stain/rubber' : 'stain/' + kind;
         group.add(mesh);
       }
       group.position.y = y; group.name = 'works';
@@ -223,6 +235,42 @@ export function draft({lights} = {}) {
 }
 // colour, radar, infrared, opacity. Radar does not see a stain: these layers are hidden from it.
 const STAINS = {rubber: [0x18191b, .1, .74, .17], oil: [0x24221f, .1, .6, .34], grime: [0x3c3a36, .2, .6, .16], pale: [0xf3ecd6, .3, .5, .4], damp: [0x55492f, .3, .44, .36], scuff: [0xdad9d2, .2, .5, .22], rut: [0x6a5c41, .3, .47, .2]};
+
+// One filtered mask per material cache replaces hundreds of overlapping
+// transparent rectangles. A pass leaves paired main-gear marks, starting
+// abruptly at wheel spin-up and drifting slightly as the aircraft rolls.
+function tyreTraces() {
+  const width = 1024, height = 384, data = new Uint8Array(width * height * 2);
+  for (let i = 0; i < 268; i++) {
+    const start = 14 + Math.floor(554 * hash(i, 1) ** 1.47);
+    const length = Math.floor(65 + 366 * hash(i, 2));
+    const gauge = 30 + 64 * hash(i, 3);
+    const offset = (hash(i, 4) + hash(i, 5) - 1) * 65;
+    const steer = (hash(i, 6) - .5) * 22;
+    const radius = 2.4 + 3.4 * hash(i, 7);
+    const strength = 19 + 78 * hash(i, 8) ** 2;
+    for (let j = 0; j < length; j++) {
+      const t = j / length;
+      const mid = height / 2 + offset * (1 - .26 * t) + steer * t;
+      const wear = strength * Math.min(1, j / 5) * (1 - t) * (.73 + .4 * hash(i, j + 10));
+      for (const side of [-1, 1]) {
+        const centre = mid + side * gauge;
+        for (let y = Math.ceil(centre - radius); y < centre + radius; y++) {
+          const d = Math.abs(y - centre) / radius;
+          const alpha = wear * (1 - d * d) * (.73 + .27 * Math.cos(8 * d));
+          const k = (y * width + start + j) * 2 + 1;
+          data[k] += Math.round(alpha * (1 - data[k] / 255));
+        }
+      }
+    }
+  }
+  const map = new THREE.DataTexture(data, width, height, THREE.RGFormat);
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
 
 // ---- The parts of a base. Each is drawn about its own (x, z), turned by `yaw`.
 function parts(d, lights) {
@@ -393,23 +441,35 @@ function parts(d, lights) {
       });
     },
     // A row of aircraft shelters, their doors on the +z side. `open` lists the bays whose doors stand open.
-    hangars(x, z, bays, bayW, depth, h, {yaw = 0, wall = P.render, roof = P.roofGrey, open = []} = {}) {
+    hangars(x, z, bays, bayW, depth, h, {yaw = 0, wall = P.render, roof = P.roofGrey, open = [], rise = h * .2, recess = 0} = {}) {
       return d.in(x, z, yaw, () => {
         const total = bays * bayW;
         d.claim(0, 0, total, depth + 10);
         d.box(0, -depth / 2 - 3.2, total - 2, 6.4, 4.2, wall); d.plate(0, -depth / 2 - 3.2, total - 3, 5.4, P.roofFlat, 4.22);
         for (let i = 0; i < bays; i++) {
           const bx = -total / 2 + (i + .5) * bayW;
-          d.box(bx, 0, bayW - .5, depth, h, wall);
-          d.vault(bx, 0, depth + .8, bayW, h * .2, i % 2 ? roof : shade(roof, .95), h, Math.PI / 2);
-          d.box(bx, depth / 2 + .1, bayW - 4.5, .2, h - 1, open.includes(i) ? P.void : P.door);
-          if (!open.includes(i)) for (const k of [-1, 0, 1]) d.box(bx + k * (bayW - 4.5) / 4, depth / 2 + .22, .18, .06, h - 1, P.dark);
+          const raised = open.includes(i), inset = raised ? Math.min(recess, depth - 1) : 0;
+          d.box(bx, -inset / 2, bayW - .5, depth - inset, h, wall);
+          d.vault(bx, 0, depth + .8, bayW, rise, i % 2 ? roof : shade(roof, .95), h, Math.PI / 2);
+          if (inset > 0) {
+            const z = (depth - inset) / 2;
+            d.box(bx, z, bayW - .5, inset, 1, wall, h - 1);
+            d.box(bx, z, bayW - .5, inset, .3, P.joint);
+            for (const side of [-1,1]) {
+              d.box(bx + side * (bayW / 2 - 1.25), z, 2, inset, h - 1, wall);
+              d.box(bx + side * (bayW / 2 - 2.36), z, .21, inset, h - 1.1, P.dark);
+            }
+            for (let n = 1; n < inset; n += 3.4)
+              d.box(bx, depth / 2 - n, bayW - 4.7, .26, .29, P.steel, h - 1.29);
+          }
+          d.box(bx, depth / 2 + .1 - inset, bayW - 4.5, .2, h - 1, raised ? P.void : P.door);
+          if (!raised) for (const k of [-1, 0, 1]) d.box(bx + k * (bayW - 4.5) / 4, depth / 2 + .22, .18, .06, h - 1, P.dark);
           d.box(bx, depth / 2 + .9, bayW - 3, 1.8, .5, shade(roof, .8), h - .2);
           for (let j = -2; j <= 2; j++) {
-            d.vault(bx, depth * j * .18, .28, bayW + .18, h * .2 + .16, rib, h, Math.PI / 2);
+            d.vault(bx, depth * j * .18, .28, bayW + .18, rise + .16, rib, h, Math.PI / 2);
             panel(bx + j * bayW * .15, depth / 2 + .13, bayW * .122, h + .21, h * .056, 1, P.glass);
           }
-          d.cyl(bx, -depth * .2, .6, .9, P.galv, h + h * .2 - .15);
+          d.cyl(bx, -depth * .2, .6, .9, P.galv, h + rise - .15);
         }
       });
     },
@@ -732,10 +792,10 @@ function parts(d, lights) {
         d.figures(numbers[side], end + dir * 46, z, 9, white, y, -dir * Math.PI / 2);
         for (const sz of [-1, 1]) d.plate(end + dir * 400, z + sz * 14, 52, 8, white, y);
         [[150, 3], [300, 3], [450, 2], [600, 2], [750, 1], [900, 1]].forEach(([at, bars]) => { for (const sz of [-1, 1]) for (let b = 0; b < bars; b++) d.plate(end + dir * (at + 11), z + sz * (10 + b * 3.2), 22.5, 1.8, white, y); });
-        // rubber: thickest where the main wheels meet the ground, thinning down the runway
-        for (let i = 0; i < 150; i++) { const along = 150 + 700 * hash(seed + side, i) ** 1.5, len = 40 + 160 * hash(seed + 5, i + side * 99), off = (hash(seed + 9, i) > .5 ? 1 : -1) * (1.2 + 5.5 * hash(seed + 11, i) ** 1.3) + (hash(seed + 13, i) - .5) * 4;
-          d.stain('rubber', end + dir * (along + len / 2), z + off, len, .6 + 1.6 * hash(seed + 15, i), 0, false, y - .02); }
-        for (const [at, len, w] of [[480, 640, 15], [440, 420, 10], [420, 260, 6]]) d.stain('rubber', end + dir * at, z, len, w, 0, false, y - .03);
+        // Turn the same paired traces in towards the centre at each end.
+        const span = 890 + 120 * hash(seed, side);
+        d.stain('touchdown', end + dir * (112 + span / 2), z, span, 20 + 3 * hash(seed + 1, side),
+          dir > 0 ? 0 : Math.PI, false, y - .02);
       });
       const a = x0 + (ends[0] ? 70 : 10), b = x1 - (ends[1] ? 70 : 10);
       d.line(a, z, b, z, .9, white, y, 30, 20);

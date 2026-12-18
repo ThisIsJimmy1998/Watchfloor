@@ -233,7 +233,8 @@ def test_two_low_observable_aircraft_join_the_watch_and_not_the_trainer(world):
         assert "training value" in a["description"]
     # scarce, slow to turn round, and one far from the theatre
     assert rq170["home"]["id"] == "BASA" and rq180["home"]["id"] == "ANDERSEN"
-    assert rq170["endurance_hours"] == 6 and rq180["endurance_hours"] is None and reaper["endurance_hours"] is None
+    assert rq170["endurance_hours"] == 6
+    assert rq180["endurance_hours"] == reaper["endurance_hours"] == 24
     assert "never been officially acknowledged" in rq180["description"]
     assert any("RQ-180" in line and "representative" in line for line in world["meta"]["assumptions"])
     # the sensors: video that classifies but does not target, and a radar that only ever identifies

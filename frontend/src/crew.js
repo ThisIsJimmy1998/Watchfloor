@@ -89,16 +89,25 @@ export function lookSeconds(world, asset, profileName, radiusKm) {
 }
 // The sensor the crew searches with: the widest sweep it has at that moment; null if it has none.
 export function searchSensor(world, asset, at, profileName, point, t) {
-  const all = sweeps(world, asset, at, profileName, point, t), best = all.reduce((a, b) => b.widthKm > a.widthKm + 1e-9 ? b : a);
+  return widest(sweeps(world, asset, at, profileName, point, t));
+}
+function widest(all) {
+  const best = all.reduce((a, b) => b.widthKm > a.widthKm + 1e-9 ? b : a);
   return best.widthKm > 0 ? best : null;
 }
 // The sensor it examines a candidate with: its camera if it carries one that can see the candidate from here
 // (by day, or infrared by night, through the cloud there is); otherwise the radar it found it with.
 export function examineSensor(world, asset, at, profileName, point, t) {
-  const all = sweeps(world, asset, at, profileName, point, t);
+  return examination(sweeps(world, asset, at, profileName, point, t));
+}
+function examination(all) {
   const camera = all.filter(s => !s.radar && s.widthKm > 0).sort((a, b) => b.widthKm - a.widthKm)[0];
   const radar = all.filter(s => s.radar && s.widthKm > 0).sort((a, b) => b.widthKm - a.widthKm)[0];
   return camera || radar || null;
+}
+function blindReason(options, legacy) {
+  if (legacy || options.some(s => s.why === 'cloud')) return 'under cloud';
+  return options.some(s => s.why === 'dark') ? 'in darkness' : 'outside sensor coverage';
 }
 export const carriesCamera = asset => sensorsOf(asset).some(s => !isRadar(s.mode));
 
@@ -196,9 +205,15 @@ export function makeCrews(world, sim, ctx) {
   const datumOf = (ac, t) => ac.pir.aim(t);
   const offDatum = (c, origin) => { const d = km(origin, c); return d < 1 ? 'at the datum' : `${Math.round(d)} km ${compass(bearing(origin, c))} of the datum`; };
 
-  function contactReport(ac, t, at) {
+  function contactReport(ac, t, at, mode) {
     const hold = ac.crew.hold, c = {id: `CR-${String(sim.contacts.length + 1).padStart(3, '0')}`, pir: ac.pir.id, asset: ac.asset.id, t, at: t,
       lat: Math.round(at.lat * 1e5) / 1e5, lon: Math.round(at.lon * 1e5) / 1e5, hold: hold.n};
+    // The crew may have used a different sensor from the one on
+    // the player's screen. Keep the actual source on each report.
+    if (!sim.legacyWatch) {
+      hold.mode = mode;
+      c.mode = mode;
+    }
     sim.contacts.push(c); ac.pir.contacts.push(c); ac.pir.aim.forget();
     hold.reports++; hold.last = t;
     return c;
@@ -289,7 +304,7 @@ export function makeCrews(world, sim, ctx) {
     note(ac, t, 'examine', `${ac.pir.id} · ${camera ? 'closing to examine' : 'examining'} contact, ${offDatum(cand, origin)}`);
   }
   // The examination is over: the candidate is, to the sensor that examined it, vessels in company or it is not.
-  function verdict(ac, t, now, kind) {
+  function verdict(ac, t, now, kind, mode) {
     const crew = ac.crew, target = crew.target, origin = frameAt(crew.frame, t), radar = kind !== 'turret';
     crew.target = null;
     if (now.together) {
@@ -298,11 +313,13 @@ export function makeCrews(world, sim, ctx) {
       crew.state = 'holding';
       crew.hold = {n: sim.holds.length + 1, asset: ac.asset.id, pir: ac.pir.id, key: target.key, subject: !!target.subject, from: t, until: null, by: kind, foundBy: target.foundBy, reports: 0, last: null, unseen: 0, end: null};
       sim.holds.push(crew.hold);
-      const c = contactReport(ac, t, now), n = ac.pir.motion.company || 2;
-      say(t, 'contact', `${ac.asset.name} · ${ac.pir.id} · holding contact`, `Contact: ${groupWords(ac.pir, n)}, ${place(c)}, ` +
-        `${offDatum(c, origin)}. Matches ${toldBy(ac.pir)}; not identified.\nDetected with ${SENSOR_WORDS[target.foundBy]}, examined ${radar ? 'by radar alone' : 'with the turret'}. Orbiting the contact; contact reports every ` +
+      const c = contactReport(ac, t, now, mode), n = ac.pir.motion.company || 2;
+      const observation = `Contact: ${groupWords(ac.pir, n)}, ${place(c)}, ` +
+        `${offDatum(c, origin)}. Matches ${toldBy(ac.pir)}; not identified.\nDetected with ${SENSOR_WORDS[target.foundBy]}, examined ${radar ? 'by radar alone' : 'with the turret'}.`;
+      say(t, 'contact', `${ac.asset.name} · ${ac.pir.id} · holding contact`, observation + ' Orbiting the contact; contact reports every ' +
         `${NUMBER[Math.round(figures.contact_every / 60)] ?? Math.round(figures.contact_every / 60)} minutes.`,
         {side: 'blue', severity: 'major', asset: ac.asset.id, pir: ac.pir.id, contact: c.id});
+      crew.firstNotice = {event: sim.events.at(-1), observation};
       note(ac, t, 'holding', `${ac.pir.id} · holding contact`, {hold: crew.hold.n});
       return;
     }
@@ -348,8 +365,15 @@ export function makeCrews(world, sim, ctx) {
       if (crew.search && crew.search.until == null) { crew.search.until = t; crew.search.end = why; }
       if (crew.hold) {
         crew.hold.until = t; crew.hold.end = why;
-        say(t, 'contact_lost', `${ac.asset.name} · ${ac.pir.id} · off contact`, `Left the contact (${why}). ` +
-          `Last contact report ${dtg(crew.hold.last)}.\nThe estimate is dead-reckoned from that report.`, {side: 'blue', severity: 'moderate', asset: ac.asset.id, pir: ac.pir.id});
+        const last = `Last contact report ${dtg(crew.hold.last)}.\nThe estimate is dead-reckoned from that report.`;
+        if (!sim.legacyWatch && crew.hold.from === t) {
+          // The crew can transmit its first observation just before losing
+          // the feed. Keep that fix, without promising a continuing orbit.
+          const {event, observation} = crew.firstNotice;
+          Object.assign(event, {kind: 'contact_lost', title: `${ac.asset.name} · ${ac.pir.id} · single contact report`,
+            detail: `${observation}\nTracking ended (${why}). ${last}`});
+        } else say(t, 'contact_lost', `${ac.asset.name} · ${ac.pir.id} · off contact`, `Left the contact (${why}). ` + last,
+          {side: 'blue', severity: 'moderate', asset: ac.asset.id, pir: ac.pir.id});
       }
       note(ac, t, 'off', '');
       ac.crew = null;
@@ -411,7 +435,10 @@ export function makeCrews(world, sim, ctx) {
         } else { crew.following = false; if (crew.search && crew.search.until == null) { crew.search.until = t; crew.search.end = 'new datum'; } begin(ac, t, est.datum.kind === 'fix' ? 'new fix' : 'new report'); }
       }
       // the other crew has stopped reporting: this one searches from its last contact report
-      if (crew.following && est.age > 2 * figures.contact_every) { crew.following = false; crew.since = t; crew.looked = 0; }
+      if (crew.following && est.age > 2 * figures.contact_every) {
+        crew.following = false; crew.since = t; crew.looked = 0;
+        if (!sim.legacyWatch && crew.state === 'look') note(ac, t, 'look', pir.id + ' · searching from last contact report');
+      }
       if (crew.state === 'exhausted') return false;
       if (t >= pir.deadline && !crew.hold) { finish(ac, t, `LTIOV for ${pir.id} passed`); return false; }
 
@@ -425,17 +452,26 @@ export function makeCrews(world, sim, ctx) {
           if (km(then, report) > figures.release_km) { release(ac, t, 'report', `${asset.name} · ${pir.id} · contact released`, `New locating report ${Math.round(km(then, report))} km from the held contact. Contact reports withdrawn; searching from the report.`); return false; }
         }
         // it holds the contact with whatever it carries that can see it now: a radar through anything, a camera through broken cloud
-        const eyes = sweeps(world, asset, ac, ac.profile, now, t).some(s => s.widthKm > 0);
-        hold.unseen = eyes ? 0 : hold.unseen + 60;
+        const options = sweeps(world, asset, ac, ac.profile, now, t);
+        const eye = options.find(s => s.widthKm > 0 && s.mode === hold.mode) || options.find(s => s.widthKm > 0);
+        const previouslyBlind = hold.unseen > 0;
+        hold.unseen = eye ? 0 : hold.unseen + 60;
         if (hold.unseen > figures.lost) {
-          hold.until = t; hold.end = 'lost under cloud'; crew.hold = null;
-          say(t, 'contact_lost', `${asset.name} · ${pir.id} · lost contact`, `Lost contact under cloud. Last contact report ${dtg(hold.last)}; searching again.\nThe estimate is dead-reckoned from that report.`,
+          const reason = blindReason(options, sim.legacyWatch);
+          hold.until = t; hold.end = 'lost ' + reason; crew.hold = null;
+          say(t, 'contact_lost', `${asset.name} · ${pir.id} · lost contact`, `Lost contact ${reason}. Last contact report ${dtg(hold.last)}; searching again.\nThe estimate is dead-reckoned from that report.`,
             {side: 'blue', severity: 'moderate', asset: asset.id, pir: pir.id});
           crew.examined.delete(hold.key);
           begin(ac, t, 'contact lost');
           return false;
         }
-        if (eyes && t - hold.last >= figures.contact_every) contactReport(ac, t, now);
+        if (eye && t - hold.last >= figures.contact_every) contactReport(ac, t, now, eye.mode);
+        const expired = t >= pir.deadline;
+        if (!sim.legacyWatch && (previouslyBlind !== !eye || expired !== !!hold.expired)) {
+          hold.expired = expired;
+          const status = eye ? 'holding contact' : 'reacquiring · last contact ' + dtg(hold.last);
+          note(ac, t, 'holding', pir.id + ' · ' + status + (expired ? ' · LTIOV passed' : ''), {hold:hold.n});
+        }
         return false;
       }
 
@@ -448,18 +484,21 @@ export function makeCrews(world, sim, ctx) {
           flew = true;
         }
         if (!camera || km(ac, now) <= figures.examine_km + 1) {
-          const far = sweeps(world, asset, ac, ac.profile, now, t).filter(x => x.radar && x.widthKm > 0).sort((a, b) => b.widthKm - a.widthKm)[0] || null;
-          const eye = camera ? examineSensor(world, asset, ac, ac.profile, now, t) : target.shy ? far : searchSensor(world, asset, ac, ac.profile, now, t);
+          const options = sweeps(world, asset, ac, ac.profile, now, t);
+          const usable = target.shy ? options.filter(s => s.radar) : options;
+          const eye = camera || target.shy ? examination(usable) : widest(usable);
           target.dwell += 60;
           if (!eye) {
             if (target.dwell >= examineSeconds(world, asset, 'turret', ac.radius, 0)) {      // it could not be seen at all for a pass: leave it and come back to it later
               crew.examined.set(target.key, {t, result: 'unseen'}); crew.target = null;
-              say(t, 'crew_rejected', `${asset.name} · ${pir.id} · contact not examined`, `Cloud obscured the contact; no other sensor fitted to examine it. Search continues; contact to be re-examined.`, {side: 'blue', asset: asset.id, pir: pir.id});
+              const why = sim.legacyWatch ? 'Cloud obscured the contact; no other sensor fitted to examine it.' :
+                'Unable to examine the contact ' + blindReason(usable, false) + '.';
+              say(t, 'crew_rejected', `${asset.name} · ${pir.id} · contact not examined`, why + ' Search continues; contact to be re-examined.', {side: 'blue', asset: asset.id, pir: pir.id});
               resume(ac, t);
             }
           } else if (target.dwell >= examineSeconds(world, asset, eye.radar ? eye.kind : 'turret', ac.radius, km(ac, now))) {
             const by = eye.radar ? eye.kind : 'turret';
-            verdict(ac, t, candidateAt(world, pir, target, by, t), by);
+            verdict(ac, t, candidateAt(world, pir, target, by, t), by, eye.mode);
           }
         }
         if (flew) return true;
@@ -472,7 +511,16 @@ export function makeCrews(world, sim, ctx) {
       const centre = close(ac) ? {lat: ac.lat, lon: ac.lon} : searching ? s.point : {lat: est.lat, lon: est.lon};
       const sensor = searchSensor(world, asset, ac, ac.profile, centre, t);
       if (!sensor) { suspend(ac, t); return false; }
-      if (crew.state === 'waiting') { if (s && s.until == null) { crew.state = 'search'; words(ac, t); } else { crew.state = 'look'; crew.since = t; crew.looked = 0; } }
+      if (crew.state === 'waiting') {
+        if (s && s.until == null) { crew.state = 'search'; words(ac, t); }
+        else {
+          crew.state = 'look'; crew.since = t; crew.looked = 0;
+          // Cloud can break repeatedly during one orbit. Refresh the card
+          // on each change without raising a new watch alert.
+          if (!sim.legacyWatch) note(ac, t, 'look', pir.id + (crew.following
+            ? ' · joining contact held by another aircraft' : ' · search resumed at datum'));
+        }
+      }
       // the sweep is looked at every minute, on the pattern as about the datum
       const [found] = unexamined(ac, t, sensor, centre);
       if (found) { examine(ac, t, found, sensor); return false; }
@@ -525,13 +573,22 @@ export function crewAt(sim, id, t) {
 export function searchAt(sim, id, t) {
   const s = (sim.searches || []).filter(x => x.asset === id && x.from <= t).at(-1);
   if (!s) return null;
-  const at = Math.min(t, s.until ?? t), last = s.reached.filter(r => r.t <= t).at(-1);
-  return {...s, active: s.until == null || t < s.until, origin: frameAt(s.frame, at), done: last ? last.index + 1 : 0, ground: s.points.map(p => patternPoint(s.frame, s.axis, p, at))};
+  const at = Math.min(t, s.until ?? t), reached = s.reached.filter(r => r.t <= t), last = reached.at(-1);
+  const active = s.until == null || t < s.until;
+  // The plan is public. The final leg, later waypoints reached and
+  // eventual reason for ending the search are not known in advance.
+  const {n, asset, pir, from, frame, kind, axis, spacingKm, limitKm, points, mode, sensor, sweepKm} = s;
+  return {n, asset, pir, from, frame, kind, axis, spacingKm, limitKm, points, mode, sensor, sweepKm,
+    reached, active, until: active ? null : s.until, end: active ? null : s.end,
+    origin: frameAt(s.frame, at), done: last ? last.index + 1 : 0,
+    ground: s.points.map(p => patternPoint(s.frame, s.axis, p, at))};
 }
 // The contact an aircraft holds at time t, and its latest contact report then.
 export function holdAt(sim, id, t) {
   const hold = (sim.holds || []).filter(h => h.asset === id && h.from <= t && (h.until == null || t < h.until)).at(-1);
   if (!hold) return null;
-  const report = sim.contacts.filter(c => c.hold === hold.n && c.t <= t).at(-1);
+  const latest = sim.contacts.findLast(c => c.hold === hold.n && c.t <= t);
+  const report = latest?.void > t ? {...latest} : latest;
+  if (report !== latest) delete report.void;
   return {n: hold.n, asset: hold.asset, pir: hold.pir, from: hold.from, by: hold.by, foundBy: hold.foundBy, report};
 }

@@ -14,12 +14,14 @@ import {weatheredWorks} from './surface-finish.js';
 import {M, C, ship, things, box, cyl, disc} from './target-models.js';
 import {sea, land, rect, dress, raised, shelf, blob, shallows, reef, channel, grid, random} from './target-ground.js';
 import {draft, inset, paint, hash, P} from './target-works.js';
-import {centralCourts, coastStrip, eastCourts, headland, outerYards, playingField, streetGrid, verges} from './reef-works.js';
+import {berthAccess, moleHeads, centralCourts, coastStrip, eastCourts, headland, outerYards, playingField, streetGrid, verges} from './reef-works.js';
 import {sunLocal} from './geo.js';
 import {lightsOf, harbourLights} from './coastal-lighting.js';
 import {runwayLights} from './airfield-lighting.js';
 import {compactKit} from './coastal-batches.js';
 import {islandStreet,harbourLantern,islandAmenities} from './reef-streets.js';
+import {shelterRow, taxiEdges, apronMargins, fireAccess, helipadAccess} from './reef-flightline.js';
+import {revetmentFinish, spitFinish, spitMargins, spitPatrol, serviceBends, haulAccess, siteGate, siteOffices} from './reef-spit.js';
 import {islandLife} from './reef-life.js';
 import {apronAt} from './sorties.js';
 
@@ -50,12 +52,14 @@ export const AIRFIELD = {runway: RW, taxiway: TW, west: WEST, east: EAST, bearin
 const LINKS = [WEST + 30, -700, -300, 440, 900, EAST - 30], BASIN = [[925, -400], [925, -372], [822, -372], [822, -262], [1180, -262], [1180, -372], [1077, -372], [1077, -400]];
 // The head of the island in RADARS-scene metres (its sides run north-south and east-west there), and the ground on it.
 const HEAD = [[-352, 60], [-345, -190], [-290, -245], [270, -250], [340, -185], [352, 60]];
+const SPIT_EDGE = HEAD.map(fromSpit);
+const GATE_ROAD = [[1500,-226],[1560,-150],fromSpit([-40,119]),fromSpit([-40,101])];
 const SCRUB = [[-325, -180], [-280, -226], [258, -231], [320, -176], [332, 50], [250, 96], [-250, 96], [-332, 50]];
 const GRADED = [[-262, -52], [-250, -168], [-196, -208], [-60, -214], [30, -196], [190, -206], [236, -160], [252, -70], [226, -22], [120, -8], [64, 30], [-26, 34], [-70, -16], [-200, -20]];
 export const PADS = [[-150, -120], [130, -110]];
 // The waterline, going round from the southern tip up the western side: the runway arm, the base, the harbour's two moles and
 // its basin, the head, and back down the lagoon side.
-export const OUTLINE = [[-1710, 40], [-1670, 0], [-800, 0], [-745, -55], [-745, -345], [-690, -400], ...BASIN, [1470, -400], ...HEAD.map(fromSpit), [1730, 250], [-1670, 250], [-1710, 210]];
+export const OUTLINE = [[-1710, 40], [-1670, 0], [-800, 0], [-745, -55], [-745, -345], [-690, -400], ...BASIN, [1470, -400], ...SPIT_EDGE, [1730, 250], [-1670, 250], [-1710, 210]];
 
 // The seawall's concrete crest and the patrol road inside it, round the outline but not through the harbour.
 function seawall(d, outline) {
@@ -66,7 +70,11 @@ function seawall(d, outline) {
   d.wall(crest.slice(0, join + 1), .9, 1.2, P.kerb);
   d.wall([[1322, 241], [-120, 241]], .9, 1.2, P.kerb);
   d.wall([[-1430, 241], ...crest.slice(join + 1)], .9, 1.2, P.kerb);
-  d.road(open(inset(outline, 21)), 5.5, P.gravel, .04);
+  const patrol = open(inset(outline,21));
+  const first = open(outline).indexOf(SPIT_EDGE[0])-1, last = first+SPIT_EDGE.length+1;
+  d.road(patrol.slice(0,first+1),5.5,P.gravel,.04);
+  spitPatrol(d,patrol.slice(first,last+1),open(inset(outline,14.4)).slice(first,last+1));
+  d.road(patrol.slice(last),5.5,P.gravel,.04);
 }
 
 // Lay the island in a scene whose origin is `site`'s: the reef flat, the fill, every pavement and fixed work, the trees.
@@ -149,6 +157,19 @@ function reefLighting(lights, at, lightRoad) {
       lights.bulb(...at([x+u,-386+v]),side < 0 ? 'red' : 'green',1.55,8.62);
   }
   const row = (points, options) => lightRoad(points.map(at),options);
+  // Small lamps on the two existing gateposts and above the site
+  // office doors. Keep the cleared pads outside their pools of light.
+  for (const x of [-48,-32]) {
+    lights.pool(...at(fromSpit([x,99])), 13, {kind:'warm', gain:.091, y:.21});
+  }
+  for (const [x,z] of [[79.8,0],[93.8,-4.4]]) {
+    lights.pool(...at(fromSpit([x,z+3])), 12, {kind:'cool', gain:.084, y:.26});
+  }
+  // Carry the service street through to the gate junction, leaving the
+  // contractor's interior dark and the approach path clear of columns.
+  // Start at the inside bend so its post is on the south verge,
+  // between the two roads instead of in the patrol lane.
+  row(GATE_ROAD.slice(0,3).reverse(),{width:10,spacing:49});
   row([[-724,-226],[1500,-226]],{bulbs:false});
   row([[-683,-300],[360,-300]],{width:7});
   row([[820,-140],[1500,-140]],{width:7});
@@ -198,8 +219,11 @@ export function layIsland(g, site) {
   for (const [u, v, rx, rz] of [[-1300, 230, 900, 1000], [200, 260, 1050, 1200], [1600, 80, 1000, 1000]]) shallows(g, ...at([u, v]), rx, rz, 0x3a9c9c, .5, {depth: 7.5, reef: true});
   for (const [u, v, rx, rz, depth] of [[-1480, 190, 520, 600, 3.8], [-720, 170, 600, 680, 3.5], [40, 150, 630, 700, 3.3], [800, 250, 590, 690, 3.5], [1480, 110, 620, 620, 3.3], [1880, -170, 600, 540, 3.1], [650, 720, 660, 820, 3.9]])
     shallows(g, ...at([u, v]), rx, rz, 0x4fb3ad, .5, {depth, reef: true});
-  lay(OUTLINE, {h: GROUND, kind: 'fill', edge: 'riprap'});
-  for (const points of [OUTER_ARM, HEADLAND]) lay(points, {h: GROUND + .02, color: 0xccbea8, kind: 'fill', edge: 'riprap'});
+  // The exposed coral cools faster than the heavy pavement. Let the
+  // runway, apron and taxiway retain their concrete tones in infrared.
+  const fill = {kind: 'fill', ir: .38};
+  lay(OUTLINE, {...fill, h: GROUND, edge: 'riprap', finish: spitFinish(sx,sz)});
+  for (const points of [OUTER_ARM, HEADLAND]) lay(points, {...fill, h: GROUND + .02, color: 0xccbea8, edge: 'riprap', finish: revetmentFinish});
   reef(g, [[-1230, 537], [-510, 701], [330, 687], [1000, 713], [1340, 752]].map(at), 182, {depth: 2.1});
   channel(g, [[220, 455], [1190, 417], [1550, 561], [1940, 642]].map(at), 336, 22);
   lay(rect(WEST, RW - 30, EAST, RW + 30), {...concrete, color: 0x8b8d8a});
@@ -210,8 +234,7 @@ export function layIsland(g, site) {
   // the harbour's three quays, their faces two metres out from the stone so that it is a wall the water meets
   for (const [x0, z0, x1, z1] of [[818, -264, 1184, -238], [796, -374, 824, -238], [1178, -374, 1206, -238]]) lay(rect(x0, z0, x1, z1), {h: 3, color: 0x8d8e8a, sar: .22, kind: 'concrete', edge: 'wall'});
   // The head: weathered fill grown over with scrub, and inside it the ground cleared and graded this season, paler than anything round it.
-  laySpit(SCRUB, {h: GROUND + .08, color: 0xcdc59e, sar: .32, kind: 'scrub', edge: 'none'});
-  laySpit(GRADED, {h: CLEARED, color: 0xd6cba9, kind: 'fill', edge: 'none'});
+  laySpit(GRADED, {...fill, h: CLEARED, color: 0xd6cba9, edge: 'none', finish: spitFinish(sx,sz)});
   const lights = lightsOf();
   const slab = {sar: .16, ir: .56}, d = draft({lights}), yellow = paint(YELLOW, slab), white = paint(WHITE, slab), cols = [-250, -150, -50, 50, 150, 250], rows = [-80, 0], links = LINKS;
   const {crowns,finish,columns}=islandStreet(g,d,lights,GROUND,at);
@@ -222,7 +245,7 @@ export function layIsland(g, site) {
         for (const [end, dir] of [[WEST, -1], [EAST, 1]]) for (let i = 0; i < 3; i++) for (const s of [-1, 1])     // yellow chevrons: not for aircraft
           d.run(end + dir * (8 + i * 22), RW, end + dir * (30 + i * 22), RW + s * 27, 1, 0, paint(YELLOW, P.tarmac), .06);
         d.line(WEST, TW, EAST - 30, TW, .3, yellow);
-        for (const s of [-1, 1]) d.line(WEST, TW + s * 10.6, EAST + 8, TW + s * 10.6, .2, yellow, .06);
+        taxiEdges(d,WEST,EAST,TW,links,[-250,250,950,1250]);
         for (const x of links) {
           const east = x > 0 ? -1 : 1;                           // which way an aircraft turns onto the taxiway: toward the apron
           d.line(x, TW + 30, x, RW - 30, .3, yellow);
@@ -256,22 +279,23 @@ export function layIsland(g, site) {
         for (const x of [...Array(6)].flatMap((_, i) => [-279 + i * 26, 149 + i * 26])) { d.line(x, -128, x, -170, .25, yellow); d.stain('rubber', x, -150, 1, 40, 0, false, .03); }
         for (const x of [-68, 34]) for (const o of [-12, 12]) d.line(x + o, -128, x + o, -170, .25, yellow);
       }, PAVED - GROUND);
+      apronMargins(d);
       // asphalt shoulders down both sides of the runway and taxiway, laid on the fill
       for (const s of [-1, 1]) { d.plate((WEST + EAST) / 2, RW + s * 33.75, EAST - WEST + 145, 7.5, P.tarmac, .05); d.plate((WEST + EAST) / 2, TW + s * 13.2, EAST - WEST, 3.4, P.patch, .05); }
       // ---- the hangar line, north of the apron: two rows of fighter shelters and two maintenance hangars
-      d.hangars(-214, -187, 6, 26, 34, 9, {open: [1, 4]}); d.hangars(214, -187, 6, 26, 34, 9, {open: [3]});
+      shelterRow(d,-214,-187,[1,4]); shelterRow(d,214,-187,[3]);
       d.hall(-68, -195, 62, 50, 17, {open: .55}); d.hall(34, -195, 62, 50, 17);
       d.block(102, -192, 34, 13, 2, {yaw: Math.PI / 2, seed: 8});
       for (const [x, z] of [[-306, -150], [-124, -176], [-17, -176], [86, -176], [128, -176], [306, -150], [-306, 20], [306, 20]]) d.mast(x, z, 26, Math.PI / 2);
       // ---- east of the apron: the tower, the fire station facing the taxiway, and the engine run-up bay behind its blast fence
       d.tower(372, -118, 31);
-      d.shed(388, -52, 34, 16, 6.5, {roof: P.roofRed, doors: 4, seed: 21, apron: 14}); d.plate(388, -22, 34, 34, P.concrete, .05);
-      d.road([[340, 12], [388, 12], [388, 52]], 7, P.concrete);
+      d.shed(388, -52, 34, 16, 6.5, {roof: P.roofRed, doors: 4, seed: 21});
+      fireAccess(d,388,TW-11.5,PAVED-GROUND);
       d.plate(-372, -6, 120, 64, P.concrete, .05); d.plate(-306, -6, 14, 30, P.concrete, .05);
       for (let x = -424.5; x < -312; x += 7.5) d.plate(x, -6, .14, 64, P.joint, .07); for (let z = -30.5; z < 26; z += 7.5) d.plate(-372, z, 120, .14, P.joint, .07);
       d.blastFence(-432, 28, -432, -40); d.blastFence(-432, -40, -352, -40); d.stain('grime', -400, -6, 50, 26, 0, true, .08); d.stain('rubber', -412, -6, 22, 9, 0, true, .08);
       d.line(-420, -6, -306, -6, .3, yellow, .09); d.figures('E', -340, 14, 4, white, .09);
-      d.plate(-520, -10, 46, 46, P.concrete, .05); d.helipad(-520, -10, 13); d.road([[-432, 10], [-497, 10]], 6, P.concrete);
+      helipadAccess(d);
     // ---- the second flight line, further up the taxiway: six more shelters, a hangar and an empty apron
     d.in(0, 0, 0, () => {
       for (let x = 887.5; x < 1320; x += 7.5) d.plate(x, -15, .14, 110, P.joint, .04); for (let z = -62.5; z < 40; z += 7.5) d.plate(1100, z, 440, .14, P.joint, .04);
@@ -281,7 +305,7 @@ export function layIsland(g, site) {
       for (const o of [-12, 12]) d.line(1210 + o, 12, 1210 + o, -70, .25, yellow);
       for (let i = 0; i < 12; i++) d.stain(hash(i, 51) > .4 ? 'grime' : 'scuff', 883.75 + 7.5 * Math.floor(hash(i, 52) * 58), -66.25 + 7.5 * Math.floor(hash(i, 53) * 14), 7.4, 7.4);
     }, PAVED - GROUND);
-    d.hangars(1000, -87, 6, 26, 34, 9, {open: [2]}); d.hall(1210, -95, 62, 50, 17); d.block(1108, -92, 34, 13, 2, {yaw: Math.PI / 2, seed: 9});
+    shelterRow(d,1000,-87,[2]); d.hall(1210, -95, 62, 50, 17); d.block(1108, -92, 34, 13, 2, {yaw: Math.PI / 2, seed: 9});
     for (const [x, z] of [[874, -56], [1090, -76], [1130, -76], [1326, -56], [874, 24], [1326, 24]]) d.mast(x, z, 26, Math.PI / 2);
     // ---- beside the runway: the glide-path hut and its aerial, approach-slope lights, the wind sleeve in its ring; beyond its northern end, the blast fence and approach lights
     d.box(EAST - 378, 232, 4, 3, 2.6, P.white); d.pole(EAST - 372, 232, .2, 13, P.orange); d.box(EAST - 372, 232, .5, 2.6, .4, P.orange, 9); d.box(EAST - 372, 232, .5, 2.6, .4, P.orange, 12);
@@ -291,9 +315,10 @@ export function layIsland(g, site) {
     for (let i = 0; i < 2; i++) for (let j = -2; j <= 2; j++) d.box(EAST + 82 + i * 12, RW + j * 2.6, .5, .5, .6 + i * .12, P.orange);
     // ---- the roads: one behind the hangars the length of the base and on to the works, a service road behind the second flight line, the cross streets
     // Bring the haul road along the normal to the gap in the contractor's fence.
-    d.road([[1500, -226], [1560, -150], fromSpit([-41, 118]), fromSpit([-40, 96])], 8, P.tarmac, .116);
+    serviceBends(d,GATE_ROAD,8,.116);
+    d.in(...fromSpit([0,0]), -TURN, () => spitMargins(d));
     streetGrid(d);
-    verges(d);
+    verges(d,links);
     centralCourts(d);
     eastCourts(d);
     seawall(d, OUTLINE);
@@ -318,7 +343,7 @@ export function layIsland(g, site) {
       d.shed(292, -340, 50, 22, 6.5, {roof: P.roofGrey, seed: 61, doors: 2}); d.tank(304, -366, 6.5, 7, P.tank); d.tank(286, -366, 6.5, 7, P.tank); d.box(295, -354, 30, .5, .5, P.pipe, .4);
       // the fuel farm stands apart at the east end, bunded, with the stand where bowsers load
       d.tankFarm(455, -318, 3, 2, 9, 11); d.plate(448, -262, 60, 22, P.concrete, .05); d.box(448, -262, 26, 9, .4, P.roofGrey, 5.4);
-      for (const sx of [-10, 10]) for (const sz of [-3.5, 3.5]) d.pole(448 + sx, -262 + sz, .2, 5.4, P.steel); d.box(448, -262, 20, .8, 1.6, P.pipe, .3); d.road([[360, -262], [418, -262]], 7); d.road([[478, -262], [590, -226]], 7);
+      for (const sx of [-10, 10]) for (const sz of [-3.5, 3.5]) d.pole(448 + sx, -262 + sz, .2, 5.4, P.steel); d.box(448, -262, 20, .8, 1.6, P.pipe, .3);
       d.stain('oil', 448, -262, 30, 12, 0, true); d.claim(448, -262, 64, 26);
       // communications at the north-west corner: a dish and a radome on plinths, and two lattice masts
       d.shed(-640, -330, 30, 16, 5, {style: 'flat', seed: 71}); d.cyl(-690, -340, 5, 4, P.cream); d.ball(-690, -340, 6, P.white, 8.5); d.cyl(-600, -362, 2, 3, P.cream);
@@ -326,7 +351,7 @@ export function layIsland(g, site) {
       d.aerial(-690, -290, 34); d.aerial(-560, -362, 28); d.fence([[-722, -384], [-540, -384], [-540, -310], [-722, -310], [-722, -384]], 2.4);
     for (const x of [-735, -320, 70, 360, 640, 900, 1200]) d.lamps(x + 12, -232, x + 260, -232, 6);
     // ---- north of the airfield. The sensor station: two radomes on towers, dishes, lattice masts, inside its own fence
-    d.fence([[612, -208], [792, -208], [792, -36], [612, -36], [612, -208]], 2.4); d.shed(652, -182, 42, 18, 6, {style: 'flat', seed: 101});
+    d.fence([[693, -208], [792, -208], [792, -36], [612, -36], [612, -208], [685, -208]], 2.4); d.shed(652, -182, 42, 18, 6, {style: 'flat', seed: 101});
     for (const [x, z] of [[690, -118], [752, -78]]) { d.cyl(x, z, 5, 9, P.cream); d.cyl(x, z, 6.4, .6, P.concrete, 9); d.ball(x, z, 6.5, P.white, 14); d.claim(x, z, 14, 14); }
     d.dish(738, -166, 6, 1.2); d.dish(676, -62, 4, 2.4); d.aerial(640, -100, 36); d.aerial(772, -186, 30); d.claim(700, -122, 180, 172, 0);
     // the ships' fuel, bunded, by the harbour
@@ -351,6 +376,8 @@ export function layIsland(g, site) {
       for (const [x, z] of [[806, -246], [1000, -241], [1196, -246], [806, -366], [1196, -366]]) d.mast(x, z, 24);
       d.claim(1001, -251, 372, 30, 2); d.claim(810, -306, 30, 140, 2); d.claim(1192, -306, 30, 140, 2);
     }, 3 - GROUND);
+    berthAccess(d,3-GROUND);
+    moleHeads(d);
     for (const side of [-1, 1]) harbourLantern(d,1001 + side * 84,-386,side < 0 ? P.red : P.green);
     d.shed(872, -184, 72, 34, 9, {roof: P.roofBlue, doors: 3, seed: 105, apron: 9}); d.shed(958, -184, 72, 34, 9, {roof: P.roofBlue, doors: 3, seed: 106, apron: 9}); d.shed(1044, -184, 72, 34, 9, {roof: P.roofGrey, doors: 3, seed: 107, apron: 9});
     d.plate(1146, -184, 92, 50, P.concrete, .04); d.containers(1146, -190, 5, 5, 2, {detailed: true, seed: 13}); d.lorry(1118, -164, .1, 0x7c8a90, true); d.lorry(1172, -163, 3.2, 0x5b6148, false);
@@ -367,12 +394,7 @@ export function layIsland(g, site) {
         const routes = [[[-40, 96], [-36, 30], [-30, -30], [-70, -62], [-150, -78], [-150, -92]], [[-30, -30], [40, -52], [130, -62], [130, -80]], [[-70, -62], [-110, -30], [-215, -34], [-240, -90]], [[40, -52], [200, -30], [232, -100], [215, -170]],
           [[-30, -30], [-10, -110], [-20, -190]], [[-240, -90], [-232, -160], [-190, -196], [-60, -202], [-20, -190], [60, -186], [180, -196], [215, -170]]];
         routes.forEach((r, i) => { d.tracks(r, 2.3, 'rut', i * 7); if (i < 2) d.tracks(r.map(([x, z]) => [x + 3.4, z + 1.2]), 2.3, 'rut', i * 7 + 3); });
-        // The tracks alone are too narrow to read as a road through the scrub.
-        // Lay the gravel bed from the gate to both pads and the site cabins.
-        for (const r of [routes[0], routes[1], [[-36, 30], [6, 16], [64, 10]]]) {
-          for (let i = 1; i < r.length; i++) d.run(...r[i - 1], ...r[i], 9, 0, P.gravel, .012);
-          for (const [x, z] of r.slice(1, -1)) d.spot(x, z, 4.5, P.gravel, .012);
-        }
+        haulAccess(d);
         // spoil from the grading, heaped clear of the pads, and stockpiled coral aggregate
         d.heap(-236, -52, 10, 4.2, P.spoil, 1); d.heap(-222, -66, 7, 3, P.spoil, 2); d.heap(228, -182, 9, 3.8, P.spoil, 3); d.heap(-28, -204, 8, 3.4, P.spoil, 4);
         d.heap(52, -148, 6.5, 3, P.coral, 5); d.heap(64, -140, 5, 2.4, P.coral, 6); d.heap(30, -160, 5.5, 2.6, P.gravel, 7);
@@ -381,9 +403,8 @@ export function layIsland(g, site) {
         d.materials(-12, -150, 'rebar', {n: 5, seed: 8, yaw: .3}); d.materials(206, -128, 'timber', {n: 6, seed: 9, yaw: 1.2}); d.materials(-232, -128, 'pipes', {n: 2, seed: 10, yaw: 1.5});
         d.excavator(-216, -78, 2.2); d.dozer(214, -168, .5); d.roller(-52, -58, -.6); d.excavator(40, -168, -.8, 5);
         // the contractor's compound by the gate: cabins, stores, a few cars, the site fence
-        d.plate(96, 2, 64, 30, P.graded, .03); d.cabin(78, -6, 0, P.white); d.cabin(78, -1.6, 0, P.white); d.cabin(92, -6, 0, tone8(0x4f7f9a)); d.cabin(106, -4, Math.PI / 2, P.white, 6);
-        d.containers(116, 8, 2, 1, 1, {seed: 3, length: 6.1}); d.materials(84, 9, 'bags', {n: 6, seed: 4}); for (let i = 0; i < 4; i++) if (i !== 2) d.car(70 + i * 3, 12, Math.PI / 2, i + 2);
-        d.fence([[-262, 96], [-48, 96]], 2, P.galv); d.fence([[-32, 96], [250, 96]], 2, P.galv); d.box(-48, 96, .6, .6, 2.6, P.orange); d.box(-32, 96, .6, .6, 2.6, P.orange);
+        siteOffices(d);
+        siteGate(d);
     }, CLEARED - GROUND);
   });
   const [works]=d.build(g,GROUND,weatheredWorks()).children;

@@ -5,6 +5,7 @@
 import {lookAngles, sunElevation} from './geo.js';
 import {positionAt} from './timeline.js';
 import {aimPoint} from './tracks.js';
+import {toGeo} from './world-frame.js';
 
 export const TIERS = ['low', 'medium', 'high', 'very_high'];
 export const LEVELS = ['none', 'detect', 'identify', 'classify', 'target'];
@@ -81,7 +82,7 @@ export function satelliteLook(world, sat, pir, t, mode = null) {
 // Every interval in the day when the satellite is high enough over the target to image it. For a subject
 // under way the target is the estimate as it stood at each moment, so the passes are those of this watch's
 // own record of fixes: they are kept with the estimate and worked out again when it changes.
-const passCache = new WeakMap(), movingCache = new WeakMap(), nodeCache = new WeakMap();
+const passCache = new WeakMap(), nodeCache = new WeakMap();
 // The satellite's revolution at a time: how many times it has crossed the equator northbound. A pass over a
 // subject under way opens a few seconds sooner or later as the estimate moves, but it is the same revolution,
 // and the draws that belong to a pass (a laser's, a commercial bump) are made on that, so that marking a fix
@@ -93,39 +94,82 @@ function revolution(sat, t) {
   while (n < nodes.length && nodes[n] <= t) n++;
   return n;
 }
-export function passesFor(world, sat, target) {
-  let bySat, key;
-  if (target.aim) {
-    bySat = movingCache.get(target.aim);
-    if (!bySat) movingCache.set(target.aim, bySat = new Map());
-    key = sat.id;
-  } else {
-    bySat = passCache.get(sat.route);
-    if (!bySat) passCache.set(sat.route, bySat = new Map());
-    key = target.lat + ',' + target.lon;
+// The ephemeris is sampled by the minute. Find the highest whole second
+// around a sampled peak, using the same interpolated path as the live view.
+function peakBetween(elevation, lo, hi) {
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (elevation(mid + 1) > elevation(mid)) lo = mid + 1;
+    else hi = mid;
   }
-  if (bySat.has(key)) return bySat.get(key);
-  const min = minElevation(world, sat), el = t => lookAngles(aimPoint(target, t), positionAt(sat.route, t)).elevation;
-  const edge = (lo, hi, rising) => {                      // bisect to the second
-    for (let i = 0; i < 8; i++) { const mid = (lo + hi) / 2; if ((el(mid) >= min) === rising) hi = mid; else lo = mid; }
-    return Math.round(hi);
-  };
+  return {t: lo, e: elevation(lo)};
+}
+
+export function passesFor(world, sat, target, legacy = false) {
+  const min = minElevation(world, sat);
+  let routeCache = passCache.get(sat.route);
+  if (!routeCache) passCache.set(sat.route, routeCache = {moving: new WeakMap(), fixed: new Map()});
+  let entries = routeCache.fixed;
+  if (target.aim) {
+    entries = routeCache.moving.get(target.aim);
+    if (!entries) routeCache.moving.set(target.aim, entries = new Map());
+  }
+  const key = sat.id + '/' + min + '/' + world.duration + '/' + legacy + '/' + target.lat + '/' + target.lon;
+  if (entries.has(key)) return entries.get(key);
+  const el = t => lookAngles(aimPoint(target, t), positionAt(sat.route, t)).elevation;
+  // Approach both ends from inside the pass so the published edges
+  // themselves are usable. Retain the original rounded opening for draws.
+  function edge(outside, inside, rising) {
+    // A saved commander's old schedule used a reversed test at closing.
+    const keepVisible = rising || !legacy;
+    let drawStart;
+    for (let i = 0; i < (legacy ? 8 : 18); i++) {
+      const mid = (outside + inside) / 2;
+      const visible = el(mid) >= min;
+      if (visible === keepVisible) inside = mid;
+      else outside = mid;
+      if (rising && i === 7) drawStart = Math.round(inside);
+    }
+    const time = legacy ? Math.round(inside) : rising ? Math.ceil(inside * 1000) / 1000 : Math.floor(inside * 1000) / 1000;
+    return rising ? {start: time, ...(legacy || target.aim ? {} : {drawStart})} : time;
+  }
   const passes = [];
+  function close(open, end, peak) {
+    if (!legacy && peak.i != null) {
+      const refined = peakBetween(el, route[Math.max(0, peak.i - 1)].t, route[Math.min(route.length - 1, peak.i + 1)].t);
+      if (refined.e > peak.e) peak = refined;
+    }
+    const pass = {sat: sat.id, ...open, end, tca: peak.t, maxElevation: peak.e};
+    if (target.aim) pass.key = 'rev' + revolution(sat, pass.tca);
+    passes.push(pass);
+  }
+  function graze(start, end) {
+    // A grazing pass can fit between two samples, both below the mask.
+    const peak = peakBetween(el, start, end);
+    if (peak.e >= min) close(edge(start, peak.t, true), edge(end, peak.t, false), peak);
+  }
   let open = null, best = null;
-  for (const p of sat.route) {
+  const route = sat.route;
+  let before = -Infinity, previous = -Infinity;
+  for (let i = 0; i < route.length; i++) {
+    const p = route[i], prior = route[i - 1];
     const e = lookAngles(aimPoint(target, p.t), p).elevation;
     if (e >= min) {
-      if (!open) { open = {start: p.t > 0 ? edge(p.t - 60, p.t, true) : 0}; best = {t: p.t, e}; }
-      if (e > best.e) best = {t: p.t, e};
+      if (!open) open = prior ? edge(prior.t, p.t, true) : {start: p.t};
+      if (!best || e > best.e) best = {t: p.t, e, i};
     } else if (open) {
-      const end = edge(p.t, p.t - 60, false);
-      passes.push({sat: sat.id, start: open.start, end, tca: best.t, maxElevation: best.e});
-      open = null;
+      close(open, edge(p.t, prior.t, false), best);
+      open = best = null;
+    } else if (!legacy && prior && previous >= before && previous > e && previous > 0) {
+      graze(route[Math.max(0, i - 2)].t, p.t);
     }
+    before = previous;
+    previous = e;
   }
-  if (open) passes.push({sat: sat.id, start: open.start, end: world.duration, tca: best.t, maxElevation: best.e});
-  if (target.aim) for (const pass of passes) pass.key = 'rev' + revolution(sat, pass.tca);
-  bySat.set(key, passes);
+  if (open) close(open, world.duration, best);
+  else if (!legacy && route.length > 1 && previous >= before && previous > 0)
+    graze(route.at(-2).t, route.at(-1).t);
+  entries.set(key, passes);
   return passes;
 }
 
@@ -155,20 +199,46 @@ export function standardMode(world, profile, point, t) {
 // How sharp one sensor's picture is at a slant range: a camera's coarsens with range, a radar's does not.
 export const sharpnessOf = (sensor, slantKm, ship = false) => !isRadar(sensor.mode) ? sensor.gsd * Math.max(.6, slantKm / sensor.ref_km)
   : sensor.mode === 'ISAR' && !ship ? sensor.land_gsd : sensor.gsd;
+const belowHorizon = a => a.elevation < 1;
+const outOfRange = (sensor, a) => a.slantKm > (isRadar(sensor.mode) ? sensor.range_km : sensorReach(sensor));
+const tooSteep = (sensor, a) => sensor.max_el != null && a.elevation > sensor.max_el;
+
+// The operator's pan has already been limited to the field about an in-range
+// cue. If its centre would cross a sensor limit, keep the requested direction
+// and stop at the edge. Use exactly the geometry checked for collection.
+export function clampAircraftPan(asset, from, mode, cue, pan) {
+  if (!pan.x && !pan.z) return pan;
+  const sensor = sensorFor(asset, mode);
+  if (!sensor) return {x: 0, z: 0};
+  const radar = isRadar(mode);
+  const allowed = fraction => {
+    const a = lookAngles(toGeo(cue, pan.x * fraction, pan.z * fraction), from);
+    return !belowHorizon(a) && !outOfRange(sensor, a) && !(radar && tooSteep(sensor, a));
+  };
+  if (allowed(1)) return pan;
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 18; i++) {
+    const mid = (lo + hi) / 2;
+    if (allowed(mid)) lo = mid;
+    else hi = mid;
+  }
+  return {x: pan.x * lo, z: pan.z * lo};
+}
+
 // One sensor's picture of a point from a given geometry, or why it has none: the rule every aircraft look goes
 // through, whoever chose the mode. `angles` are lookAngles(point, aircraft); `ship` says the point is a ship the
 // maritime radar can image by its motion.
 export function sensorLook(world, sensor, angles, sun, ship = false) {
   const mode = sensor.mode;
   if (!isRadar(mode)) {
-    if (angles.slantKm > sensorReach(sensor)) return {ok: false, reason: 'range', why: `beyond the camera's ${Math.round(sensorReach(sensor))} km`};
+    if (outOfRange(sensor, angles)) return {ok: false, reason: 'range', why: `beyond the camera's ${Math.round(sensorReach(sensor))} km`};
     const gsd = sharpnessOf(sensor, angles.slantKm);
     // a daylight camera pointed at a place where it is night is a picture of the dark: it may be taken, and shows nothing
     return {ok: true, mode, gsd, tier: tierOf(gsd), dark: mode === 'EO' && sun < (rules(world).eo_min_sun_degrees ?? 10)};
   }
-  if (angles.slantKm > sensor.range_km) return {ok: false, reason: 'range', why: `beyond the radar's ${Math.round(sensor.range_km)} km`};
+  if (outOfRange(sensor, angles)) return {ok: false, reason: 'range', why: `beyond the radar's ${Math.round(sensor.range_km)} km`};
   // an imaging radar looks to the side: nearly straight down it has no range to resolve
-  if (sensor.max_el != null && angles.elevation > sensor.max_el) return {ok: false, reason: 'steep', why: `too steep for the radar (over ${sensor.max_el}°)`};
+  if (tooSteep(sensor, angles)) return {ok: false, reason: 'steep', why: `too steep for the radar (over ${sensor.max_el}°)`};
   // the Triton's maritime radar images ships by their motion; in that mode it does nothing useful ashore
   const gsd = sharpnessOf(sensor, angles.slantKm, ship);
   return {ok: true, mode, gsd, tier: tierOf(gsd), dark: false};
@@ -178,10 +248,10 @@ export function sensorLook(world, sensor, angles, sun, ship = false) {
 // operator has chosen (`mode`) or, with none chosen, the one the profile opens on.
 export function aircraftLook(world, asset, at, profileName, pir, t, mode = null) {
   const profile = asset.profiles[profileName];
-  if (!profile || !(at.alt > .05)) return {ok: false, reason: 'ground'};
+  if (!profile || !(at.alt > .05)) return {ok: false, reason: 'ground', why: 'too low to collect on the target'};
   const point = aimPoint(pir, t), a = lookAngles(point, at);
   // a radar or turret needs a little grazing angle: under one degree the target is in the sea clutter at the horizon
-  if (a.elevation < 1) return {ok: false, reason: 'horizon'};
+  if (belowHorizon(a)) return {ok: false, reason: 'horizon'};
   const sun = sunElevation(point.lat, point.lon, epochOf(world) + t * 1000);
   const sensor = sensorFor(asset, mode || standardMode(world, profile, point, t));
   if (!sensor) return {ok: false, reason: 'mode', ...a};
@@ -195,13 +265,32 @@ export function modeOptions(world, asset, at, profileName, pir, t) {
   const profile = asset.profiles?.[profileName], point = pir ? aimPoint(pir, t) : null;
   const usual = profile && point ? standardMode(world, profile, point, t) : profile?.mode;
   return sensorsOf(asset).map(sensor => {
-    const look = profile && pir && at?.alt > .05 ? aircraftLook(world, asset, at, profileName, pir, t, sensor.mode) : null;
+    const look = profile && pir && at ? aircraftLook(world, asset, at, profileName, pir, t, sensor.mode) : null;
     return {mode: sensor.mode, label: sensor.label || MODE_TEXT[sensor.mode], usual: sensor.mode === usual, ok: !look || look.ok, dark: !!look?.dark,
       why: !look || look.ok ? (look?.dark ? 'no daylight at the target' : '') : look.why || (look.reason === 'horizon' ? 'target below the horizon' : 'no look from here')};
   });
 }
 
 const RES_FOR_LEVEL = {identify: 'medium', classify: 'high', target: 'very_high'};
+
+// Best support from mode and image sharpness alone, before visibility,
+// interference or concealment are known. Shared with tasking previews.
+export function resolutionLevel(pir, mode, tier) {
+  const radar = isRadar(mode);
+  let level;
+  if (radar) {
+    const can = mode === 'ISAR' ? pir.isar_identifies : pir.sar_identifies;
+    level = tierRank(tier) >= tierRank('medium') && (can || pir.level === 'identify' && mode === 'SAR')
+      ? 'identify' : tierRank(tier) >= tierRank(pir.detect_res === 'medium' ? 'medium' : 'low') ? 'detect' : 'none';
+  } else {
+    level = 'none';
+    if (tierRank(tier) >= tierRank(pir.detect_res)) level = 'detect';
+    for (const [l, res] of Object.entries(RES_FOR_LEVEL)) if (tierRank(tier) >= tierRank(res)) level = l;
+    // infrared shows shape and heat, not markings or colour: one level below the same optical image
+    if (mode === 'IR' && levelRank(level) > levelRank('identify')) level = LEVELS[levelRank(level) - 1];
+  }
+  return level;
+}
 
 // The highest level of intelligence one image supports for one requirement. This is the hidden
 // rating of the evidence: it is never shown during the watch and is revealed in the outbrief.
@@ -227,18 +316,7 @@ function rate(pir, shot, visible, covered) {
   if ((fx.jam || 0) >= .5) return {...none, why: 'radar jammed'};
   if (visible < .25) return {...none, why: 'target obscured or out of frame'};
   const tier = tierOf(shot.gsd), radar = isRadar(shot.mode);
-  let level;
-  if (radar) {
-    const can = shot.mode === 'ISAR' ? pir.isar_identifies : pir.sar_identifies;
-    level = tierRank(tier) >= tierRank('medium') && (can || pir.level === 'identify' && shot.mode === 'SAR')
-      ? 'identify' : tierRank(tier) >= tierRank(pir.detect_res === 'medium' ? 'medium' : 'low') ? 'detect' : 'none';
-  } else {
-    level = 'none';
-    if (tierRank(tier) >= tierRank(pir.detect_res)) level = 'detect';
-    for (const [l, res] of Object.entries(RES_FOR_LEVEL)) if (tierRank(tier) >= tierRank(res)) level = l;
-    // infrared shows shape and heat, not markings or colour: one level below the same optical image
-    if (shot.mode === 'IR' && levelRank(level) > levelRank('identify')) level = LEVELS[levelRank(level) - 1];
-  }
+  let level = resolutionLevel(pir, shot.mode, tier);
   if (visible < .6 && levelRank(level) > levelRank('detect')) level = 'detect';
   const deceived = covered && !!fx.ccd && !radar;
   if (deceived) level = levelRank(level) >= levelRank('detect') ? 'detect' : 'none';

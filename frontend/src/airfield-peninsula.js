@@ -9,6 +9,7 @@ import {P, hash} from './target-works.js';
 import {note} from './target-water.js';
 import {markEstuary} from './estuary.js';
 import {inside} from './land-outlines.js';
+import {mownTurf, turfFrame} from './airfield-turf.js';
 import {woodland} from './airfield-foliage.js';
 
 // Trace both sides of a tapering inlet. The low banks broaden towards
@@ -194,6 +195,26 @@ export function outlyingQuarters(d, town, keep) {
 // bands of white sand. On the far shore the fields fade into mangroves.
 const floodplain = /* glsl */`
   vec2 delta = wfFloodplain;
+  // The field and peninsula share one physical surface. A second, almost
+  // coincident mesh can expose dark triangles under the taxiways. Work
+  // in the frame of runway 09, with an uneven margin at the sea fence.
+  if (abs(delta.x) < 2000. && abs(delta.y) < 925. && shoreV.x < .001) {
+    vec2 strip = ${turfFrame('BAUTISTA')} * delta;
+    float mouth = smoothstep(1460.,1620.,strip.x);
+    vec2 edge = abs(strip - vec2(-160.,80.)) - vec2(1720.,190.);
+    float yard = max(edge.x,edge.y);
+    vec2 apron = abs(strip - vec2(400.,475.)) - vec2(1160.,345.);
+    vec2 hall = abs(strip - vec2(-430.,-263.)) - vec2(370.,237.);
+    float border = min(yard,min(max(apron.x,apron.y),max(hall.x,hall.y)));
+    vec2 hangars = abs(strip - vec2(325.,-174.)) - vec2(235.,104.);
+    border = min(border,max(hangars.x,hangars.y));
+    float wind = .56 * n4.r + .34 * n3.g + .10 * n2.b - .5;
+    float gap = border - (27. + 107. * mouth) * wind - 55. * mouth;
+    float mown = 1. - smoothstep(-11. - 29. * mouth,23. + 29. * mouth,gap);
+    float salt = smoothstep(270.,1430.,strip.x + 640. * wind);
+    salt *= 1. - smoothstep(58.,229.,abs(strip.y) + 85. * (n3.b - .5));
+    ${mownTurf}
+  }
   float west = 1. - smoothstep(-3010., -1020., delta.x + 190. * (n4.g - .5));
   if (west > .001 && shoreV.x > .001) {
     float line = smoothstep(.27, .9, shoreV.x + .24 * (n2.b - .5));

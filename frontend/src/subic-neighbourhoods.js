@@ -164,7 +164,7 @@ function plots(inputs, a, b, side, street, seed, density, centre) {
         (Math.abs(u) < 1600 && v < 624 && v > -224) || buildings.taken(x, z, radius)) continue;
     if (d.claimed(x, z, radius * .5)) continue;
     const tilt = heading + (h(2) - .5) * (centre ? .028 : .122);
-    if (!openLot(inputs, x, z, length, width, tilt)) {
+    if (!inputs.distant && !openLot(inputs, x, z, length, width, tilt)) {
       width *= .91;
       length *= .814;
       if (!openLot(inputs, x, z, length, width, tilt)) continue;
@@ -181,7 +181,11 @@ function plots(inputs, a, b, side, street, seed, density, centre) {
         1 + Math.floor((centre ? 3.7 : 2.7) * (.73 * h(11) + .27 * hash(seed, 11)));
       const attached = h(15) > .83 && length > 15;
       const xspan = attached ? length * .48 : length;
-      if (attached) {
+      if (inputs.distant) {
+        const high = 3.14 * floors + .38;
+        d.box(x, z, length, width, high, choose(walls, h(2)), 0, tilt);
+        d.plate(x, z, length, width, choose(steel, h(1)), high + .03, tilt);
+      } else if (attached) {
         for (const s of sides) {
           const [a, b] = land(along + length * .25 * s, centreline);
           frontage(d, a, b, tilt, xspan, width, s > 0 ? floors : Math.max(1, floors - 1), id + s * 749, false);
@@ -216,6 +220,29 @@ function quarter(inputs, seed, stride, density, ...quad) {
     d.plate(x, z, l + 1, width, cross ? P.tarmac : choose(streets, hash(k, 6)), .065, angle);
     inputs.lanes.claim(x, z, l + width, width, .5, angle);
     if (cross && hash(k, 4) > .76) lights.lamp(x, z, 'street', .9, 7);
+  }
+  // Two neighbourhoods on the east slope are set back from the
+  // airport road. Extend selected cross streets to its centreline
+  // before placing any of the shops and their parking along the road.
+  if (seed===141 || seed===142) {
+    // Leave the northern end of the second block clear of the container yard.
+    for (const j of (seed===141 ? [1,Math.floor(nz/2),nz-1] : [2,nz-1])) {
+      const a=rows[j][0];
+      let end=null, best=380;
+      for (const link of inputs.links) {
+        if (link.over || link.width<16) continue;
+        const along=(a[0]-link.x)*link.ux+(a[1]-link.z)*link.uz;
+        const b=link.at(Math.min(link.length,Math.max(0,along)));
+        const run=distance(a,b);
+        if (run>=best || b[0]>=a[0]) continue;
+        best=run;
+        end=b;
+      }
+      if (!end || best<10 || !dry(rows[j][1])) continue;
+      let clear=true;
+      for (let d=0;d<best;d+=12) if (!dry(lerp(a,end,d/best))) {clear=false; break;}
+      if (clear) street(a,end,6.2,seed*1259+j*83,false);
+    }
   }
   for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
     const a = rows[j][i], k = seed * 1259 + j * 83 + i;
@@ -334,8 +361,8 @@ export function neighbourhoods(geometry, reserved, inputs) {
   };
   const packing = {...inputs, d, lanes: draft(), parcels: []};
   for (const district of precincts) quarter(packing, ...district);
-  avenue(packing, true);
+  if (!inputs.distant) avenue(packing, true);
   for (const parcel of packing.parcels) plots(packing, ...parcel);
-  avenue(packing, false);
+  if (!inputs.distant) avenue(packing, false);
   return packing.lanes;
 }

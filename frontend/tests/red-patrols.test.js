@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {world} from './helpers.js';
 import {simulate} from '../src/game.js';
 import {landAt} from '../src/region.js';
-import {km} from '../src/geo.js';
+import {km,bearing,destination} from '../src/geo.js';
 import {patrolsFor,patrolAt,deployPicket,reviewPatrols,positioned,nearbyRed} from '../src/red-patrols.js';
+import {createRedWatch} from '../src/red-watch.js';
+import {candidates} from '../src/red-commander.js';
 import {viewOfShot} from '../src/sensor-aim.js';
 import {withBases} from '../src/blue-sight.js';
 
@@ -101,4 +103,52 @@ test('a crew encounter is a last sighting without a route, and a quiet watch has
   assert.deepEqual(contacts(simulate(world)),[]);
   assert.deepEqual(contacts(simulate(world,{orders})),contacts(sim));
   assert.equal(contacts(simulate(world,{v:1,orders})).length,0);
+});
+
+test('a destroyer can turn back mid-return without changing speed or heading instantaneously',()=>{
+  const boats=patrolsFor(world), ship=boats.find(v=>v.reserve && v.sector==='A');
+  assert.equal(deployPicket(boats,'A',0,60,3600,'rush'),null);
+  assert.equal(ship.changes.length,1);
+  assert.equal(deployPicket(boats,'A',0,9000,33000,'first'),ship.id);
+  assert.equal(deployPicket(boats,'A',3000,19000,30000,'busy'),null);
+  const t=37200, before=patrolAt(ship,t-1), turn=patrolAt(ship,t);
+  assert.equal(deployPicket(boats,'A',t,t+9000,t+32000,'again'),ship.id);
+  assert.deepEqual(patrolAt(ship,t-1),before);
+  assert.ok(Math.abs(turn.course-patrolAt(ship,t).course)<1e-6);
+  assert.ok(Math.abs(turn.kn-patrolAt(ship,t).kn)<1e-6);
+  assert.ok(Math.abs(km(patrolAt(ship,t+9000),ship.anchor)-23)<1e-6);
+  for (let s=t-100;s<t+10000;s+=2) {
+    const a=patrolAt(ship,s),b=patrolAt(ship,s+.1);
+    assert.ok(a.kn>12 && a.kn<23);
+    assert.ok(Math.abs(km(a,b)*36000/1.852-a.kn)<.01);
+    assert.ok(Math.abs((bearing(a,b)-a.course+540)%360-180)<.08);
+  }
+});
+
+test('the commander requires a free reserve with enough time to reach its circuit',()=>{
+  const watch=createRedWatch(world), observations=[];
+  watch.observe(0,(kind,row)=>observations.push({kind,...row}));
+  observations.push({kind:'own_activity',sector:'D',active:true,obs_id:'own'});
+  const snap={t:0,stage:'shape',tempo:world.meta.red,observations};
+  const offered=()=>candidates(world.doctrine,snap).some(c=>c.type==='SURFACE_PICKET' && c.target==='D');
+  const hull=observations.find(o=>o.kind==='own_picket' && o.sector==='D');
+  assert.ok(hull.transit>3600 && offered());
+  hull.transit=20000;
+  assert.ok(!offered());
+  hull.transit=null;
+  assert.ok(!offered());
+});
+
+test('the frigate observes from the same moving hull as its displayed ship and threat',()=>{
+  const threat=world.threats.find(s=>s.kind==='ship_sam');
+  const watch=createRedWatch({...world,threats:[threat]});
+  const station=watch.state.stations[0], t=3600;
+  const ship=positioned({redWatch:watch.state},threat,t);
+  const contact={...destination(ship,bearing(station,ship),station.extent-5),airborne:true};
+  assert.ok(km(contact,station)>station.extent);
+  assert.equal(watch.scan(t,[contact])[0].observer,threat.id);
+  const other={...destination(station,bearing(ship,station),station.extent-5),airborne:true};
+  assert.ok(km(other,ship)>station.extent);
+  watch.scan(t+300,[other]);
+  assert.equal(watch.state.reports.filter(r=>r.source==='radar').at(-1).count,0);
 });

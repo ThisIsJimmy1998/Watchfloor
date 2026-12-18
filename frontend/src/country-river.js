@@ -2,15 +2,20 @@
 // coordinate system. At a station along the river, give the shift of the
 // channel and the half-width of the gravel plain, in metres. Smooth shifts
 // in the open country blend into the first and last cross-sections.
-const x0 = -3385, z0 = -1775, dx = 3505, dz = -1620;
+// The bed runs from the braided flats south of the airfield up the
+// western edge of town to the foothills. The bridge spans a narrower
+// reach beside the southwest threshold.
+const x0 = -1200, z0 = 3300, dx = -1520, dz = -6500;
+export const bridgeStation = 2300;
 export const span = Math.hypot(dx, dz);
 const ux = dx / span, uz = dz / span;
 export const riverAngle = Math.atan2(-uz, ux);
 const sections = [
-  [0, 0, 94], [347, -22, 131], [584, -63, 229],
-  [840, -72, 238], [1197, -114, 176], [1480, -156, 201],
-  [1840, -137, 253], [2210, -82, 232], [2615, -77, 178],
-  [3104, -38, 238], [3355, 28, 172], [3624, 20, 131], [span, 0, 74],
+  [0, 0, 92], [321, -78, 183], [680, -152, 246], [1080, -138, 192],
+  [1400, -120, 127], [1780, -138, 158], [2070, -26, 104],
+  [bridgeStation, 14, 73], [2590, -25, 98], [2920, -117, 138],
+  [3240, -116, 111], [3800, 92, 89], [4230, 124, 108],
+  [4870, 76, 151], [5360, 2, 216], [5850, -32, 181], [span, 0, 86],
 ];
 
 export const floodPoint = (t, s) => [x0 + ux * t - uz * s, z0 + uz * t + ux * s];
@@ -88,21 +93,32 @@ vec4 wfRiver(vec2 p, float pixel, float viewUp, sampler2D grain, out float runni
   vec4 shoal = textureLod(grain, vec2(t / 2140., s / 682.), max(0., lod - 1.4));
   vec4 grit = textureLod(grain, p / 128., max(0., lod + .75));
   float weathering = .5 * wet.b + .36 * bits.g + .27 * shoal.b + .24 * (grit.r - .5);
-  vec3 soil = mix(vec3(.274, .226, .18), vec3(.653, .6, .516), weathering);
+  vec3 soil = mix(vec3(.158, .114, .075), vec3(.49, .419, .341), weathering);
   soil *= .69 + .31 * smoothstep(0., 11., abs(shore));
   vec3 bed = mix(bank, soil, 1. - smoothstep(-3. - feather, 3. + feather, shore));
   float braid = bend.y * .67 + .19 * sin(t * .017) + .26 * (shoal.x - .5);
   float widthA = width * (.39 + .22 * sin(t * .0027));
-  float channel = abs(s - widthA * sin(t * .0041 + braid)) - 7. - 12. * wet.r;
+  // The lower course spreads into green pools among the gravel bars.
+  float pools = smoothstep(150., 580., t) * (1. - smoothstep(940., 1450., t));
+  float channel = abs(s - widthA * sin(t * .0041 + braid)) - 7. - 12. * wet.r
+    - pools * width * (.12 + .12 * shoal.b);
+  // Side branches fill in the broader flats. Leave pale dry channels
+  // under the bridge, where the water runs in one deeper course.
+  float flood = smoothstep(90., 171., width);
   float split = abs(s - width * .64 * sin(t * .003 - 1.8 + .63 * braid)) - 2. - 10.6 * wet.g;
   float trace = abs(s + width * .52 * sin(t * .0071 + 1.1)) + 1. - 10. * bend.x;
+  float gravel = 1. - smoothstep(1., 9. + feather, min(split,trace));
+  bed = mix(bed, vec3(.484,.433,.366) * (.74+.54*grit.g), .72 * gravel);
+  split += 15. * (1. - flood);
+  trace += 12. * (1. - flood);
   float flow = min(channel, min(split, trace)) + 7. * (wet.a - .5) + 3. * (bits.b - .5);
-  float bars = smoothstep(.55, .69, .68 * shoal.r + .14 * bend.x + .18 * wet.g);
-  bars *= smoothstep(18., 33., flow) * smoothstep(16., 50., -shore);
+  float former = smoothstep(.23, .74, .63*wet.g+.37*bits.b);
+  float bars = smoothstep(.37, .65, .32 * shoal.r + .22 * bend.x + .46 * former);
+  bars *= smoothstep(6., 28., flow) * smoothstep(4., 27., -shore) * (1. - .89*gravel);
   vec3 scrub = mix(vec3(.094, .087, .043), bank, smoothstep(.36, .68, bits.b));
   bed = mix(bed, scrub * (.67 + .78 * grit.g), bars * .92);
-  vec3 water = mix(vec3(.062, .14, .124), vec3(.235, .298, .282), 1. - viewUp);
-  water = mix(water, vec3(.239, .298, .24), .54 * smoothstep(-15., 4., flow));
+  vec3 water = mix(vec3(.024, .076, .061), vec3(.103, .167, .149), 1. - viewUp);
+  water = mix(water, vec3(.174, .223, .159), .48 * smoothstep(-18., 5., flow));
   bed *= 1. - .29 * (1. - smoothstep(0., 9. + feather, flow));
   running = (1. - smoothstep(-1., 1. + feather, flow)) * (1. - smoothstep(6., 31., pixel));
   bed = mix(bed, water * (.79 + .39 * wet.b), running);

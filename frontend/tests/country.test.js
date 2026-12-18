@@ -148,7 +148,7 @@ test('the bay fleet has one reflection sheet per view, clear of the surf and oth
     const sheet = sheets(other)[0];
     assert.notEqual(sheet.geometry, sheets(first)[0].geometry);
     const {position, wfSize} = sheet.geometry.attributes;
-    assert.equal(position.count, 4 * 17, 'a quad for each fishing boat');
+    assert.equal(position.count, 4 * (17 + 4), 'one reflection per fishing boat and moored craft');
     const centres = [];
     for (let j = 0; j < position.count; j += 4) {
       const x = .5 * (position.getX(j) + position.getX(j + 2));
@@ -220,6 +220,14 @@ test('the place leaves its height to the picture (a free look curves the world p
     const shader = {uniforms:{},vertexShader,fragmentShader};
     o.material.onBeforeCompile(shader);
     assert.equal(shader.uniforms.wfDusk,lamps.material.uniforms.uNight);
+    if (o === street) {
+      const map = shader.uniforms.wfDistrict.value;
+      assert.ok(map.isDataTexture && map.generateMipmaps);
+      const cells = map.image.data;
+      assert.ok(cells.includes(225) && cells.includes(24) && cells.includes(12));
+      assert.match(shader.vertexShader, /wfSanyaXZ = position.xz/);
+      assert.match(shader.fragmentShader, /texture2D\(wfDistrict/);
+    }
     assert.equal(shader.vertexShader.match(/uniform mat4 wfLocal/g).length,1);
     const map = shader.uniforms.wfApronMap.value;
     assert.ok(map?.isDataTexture);

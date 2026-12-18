@@ -35,7 +35,8 @@
 import {positionAt} from './timeline.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {steeringWind} from './weather-visuals.js';
-import {dtg} from './geo.js';
+import {dtg, bearing, destination, toward} from './geo.js';
+import {lawOf, climbHeight} from './climb.js';
 import {fieldOf, toSite, toField, airframeOf, typeOf, standOf, runwayInUse, wayIn, bayOf, wayOn, wayToPad, wayFromPad, AIM_POINT} from './blue-bases.js';
 
 export const FLIGHT = {
@@ -46,6 +47,9 @@ export const FLIGHT = {
   joinFrom: 180, joinBy: 1200, leaveFrom: 300, leaveBy: 2100, step: 30,   // seconds: the search for the join after the run starts and the leaving before touchdown
   glideFrom: 9000, glide: Math.tan(3 * Math.PI / 180), flare: 9,          // the final approach: three degrees for the last nine kilometres, rounded out over the last metres of height
   shutDown: 45,                                       // seconds to shut down
+  initialClimb: 120,                                  // climb clear of the field before changing the drawn departure
+  abortBefore: 40,                                    // before braking for the first exit must begin on any field
+  circuit: 600,                                       // minimum runway release to recovery for a committed takeoff
   abandon: 420,                                       // a sortie shorter than this never leaves the ground
   radarOn: 600,                                       // metres above the field below which an imaging radar is not transmitting
 };
@@ -141,6 +145,75 @@ export function sortiesOf(record) {
   return out;
 }
 
+// Fit the launch from the part of the route already flown. Continue its
+// current heading and climb just far enough to find the join. This record
+// has no return leg, so another order cannot refit a takeoff in the past.
+export function projectedDeparture(asset, record, off, t, pir = null, pirs = null) {
+  const route = record.route.filter(p => p.t >= off && p.t <= t);
+  if (route.length < 2) return null;
+  const prev = route.at(-2), now = route.at(-1), step = now.t - prev.t;
+  const course = bearing(now, prev) + 180, law = lawOf(asset);
+  const row = record.timeline.findLast(r => r.t <= t);
+  const moving = pir?.aim && row?.profile === 'close';
+  if (step <= 0) return null;
+  for (let when = now.t + step; when <= off + FLIGHT.joinBy + 3 * step; when += step) {
+    const last = route.at(-1);
+    const centre = moving && pir.aim(when, t);
+    const point = centre
+      ? toward(last, destination(centre, bearing(centre, last), asset.profiles.close.orbit_km), step * asset.speed_kmh / 3600)
+      : destination(now, course, (when - now.t) * asset.speed_kmh / 3600);
+    route.push({...point, t:when, alt:climbHeight(law, 0, when - off)});
+  }
+  // If the pilot first changed assignments, preserve that turn on a
+  // later recall. The original clearance itself has no earlier changes.
+  const history = pirs && record.timeline.filter(r => r.t >= off && r.t <= t && r.phase === 'transit');
+  const timeline = history?.length ? history : [{t:off, launchedAt:off, phase:'transit'}];
+  return {pirs, aircraft:new Map([[asset.id, {route, timeline}]])};
+}
+
+function approachPath(field, dir, air, state) {
+  const rw = field.runways[0], touch = (dir > 0 ? rw.a : rw.b) + dir * AIM_POINT;
+  const fix = toSite(field, [touch - dir * FLIGHT.glideFrom, rw.v]);
+  const heading = dir > 0 ? field.bearing : field.bearing + 180;
+  const along = Math.atan2(-Math.cos(heading * RAD), Math.sin(heading * RAD));
+  const way = state.way ?? Math.atan2(fix[1] - state.at[1], fix[0] - state.at[0]);
+  return pathOf([...turnOnto(state.at, way, fix, along, air.turn), toSite(field, [touch, rw.v])]);
+}
+
+// A committed aircraft has to fly a circuit. Use the same turn, final
+// approach and speed ramps for runway booking and for the drawn return.
+export function earlyCircuit(world, asset, record, off, t, pir, pirs) {
+  const forecast = projectedDeparture(asset, record, off, t, pir, pirs);
+  const prior = forecast && plansOf(world, forecast, asset)[0];
+  if (!prior?.out) return null;
+  const out = prior.out, turn = Math.max(t, out.lift + FLIGHT.initialClimb);
+  let state, departure = out;
+  if (turn < out.join) {
+    const leg = out.branch && turn >= out.branch.turn ? out.branch : out;
+    const elapsed = turn - (leg.turn ?? out.lift), point = leg.path.pose(leg.fly.at(elapsed));
+    departure = {...out, join:turn, originalJoin:out.originalJoin ?? out.join};
+    state = {at:[point.x,point.z], way:point.way, speed:leg.fly.speed(elapsed),
+      alt:leg.height(turn), rate:(leg.height(turn+1)-leg.height(turn-1))/2};
+  } else {
+    // Already on course. Turn from the incoming heading, before the
+    // first returning sample can reverse it in a single frame.
+    const route = forecast.aircraft.get(asset.id).route;
+    const index = route.findIndex(p => p.t === t);
+    if (index < 1) return null;
+    const here = route[index], before = route[index-1];
+    const p = toLocal(asset.home, here), q = toLocal(asset.home, before);
+    state = {at:[p.x,p.z], way:Math.atan2(p.z-q.z,p.x-q.x), speed:asset.speed_kmh/3.6,
+      alt:here.alt * 1000, rate:(here.alt-before.alt) * 1000 / (here.t-before.t)};
+  }
+  const air = airframeOf(asset), field = fieldOf(asset.home);
+  const path = approachPath(field, prior.dir, air, state);
+  const v = FLIGHT.fastest * asset.speed_kmh / 3.6;
+  // Invert the 30 s and 150 s speed ramps in flown().
+  const minimum = (path.length - state.speed * 15 - air.over * 75) / v + 90;
+  const earliest = turn + Math.max(FLIGHT.leaveFrom, minimum, (state.alt - field.surface) / air.sink + 90);
+  return {earliest, out:departure, leave:{t:turn, r:state, path}};
+}
+
 const laid = new WeakMap();
 // Everything drawn of one aircraft's day: for each sortie its way out and its way home.
 function plansOf(world, sim, asset) {
@@ -192,9 +265,8 @@ function plansOf(world, sim, asset) {
     }
     // a sortie with room for a way out and a way home has each; one too short for both is one circuit, met at its middle
     const lift = roll0 != null ? roll0 + rollTime : null, liftAt = way && site([way.start + dir * rollLength, rw.v]), ahead = way && site([way.start + dir * (rollLength + FLIGHT.climbOut), rw.v]);
-    const fix = site([touch - dir * FLIGHT.glideFrom, rw.v]), touchAt = site([touch, rw.v]);
     const outTo = t => { const r = ruled(t), bend = turnOnto(ahead, along, r.at, r.way ?? Math.atan2(r.at[1] - ahead[1], r.at[0] - ahead[0]), air.turn); return {t, r, path: pathOf([liftAt, ...bend])}; };
-    const homeFrom = t => { const r = ruled(t), bend = turnOnto(r.at, r.way ?? Math.atan2(fix[1] - r.at[1], fix[0] - r.at[0]), fix, along, air.turn); return {t, r, path: pathOf([...bend, touchAt])}; };
+    const homeFrom = t => { const r = ruled(t); return {t, r, path:approachPath(field, dir, air, r)}; };
     const steadyOut = c => flown(c.path.length, c.t - lift, air.unstick, v, 35, 30).steady, steadyHome = c => flown(c.path.length, down - c.t, v, air.over, 30, 150).steady;
     let join = null, leave = null;
     if (roll0 != null) {
@@ -204,11 +276,27 @@ function plansOf(world, sim, asset) {
     }
     if (down != null) {
       // not before the aircraft has had the time to come down from its height
-      const need = h => Math.max(FLIGHT.leaveFrom, (h - ground) / air.sink + 90), first = sortie.off != null ? sortie.off + 90 : route[0].t + 60;
-      for (let t = down - need(ruled(down - FLIGHT.leaveFrom).alt); t >= Math.max(first, down - FLIGHT.leaveBy) && !leave; t -= FLIGHT.step) { const c = homeFrom(t); if (steadyHome(c) <= FLIGHT.fastest * v && t <= down - need(c.r.alt)) leave = c; }
-      leave ??= homeFrom(Math.max(first, down - FLIGHT.leaveBy));
+      const need = h => Math.max(FLIGHT.leaveFrom, (h - ground) / air.sink + 90);
+      const returning = !sim.legacyWatch && record.timeline.findLast(row => row.t < down && row.phase === 'rtb');
+      const first = Math.max(sortie.off != null ? sortie.off + 90 : route[0].t + 60, returning?.t ?? 0, down - FLIGHT.leaveBy);
+      let fallback;
+      for (let t = down - need(ruled(down - FLIGHT.leaveFrom).alt); t >= first && !leave; t -= FLIGHT.step) {
+        const c = homeFrom(t), steady = steadyHome(c);
+        if (steady > FLIGHT.fastest * v || t > down - need(c.r.alt)) continue;
+        // Starting too close can force the aircraft below touchdown
+        // speed and into a dive before it reaches the glide slope.
+        if (sim.legacyWatch || steady >= air.over) leave = c;
+        else fallback ??= c;
+      }
+      leave ??= fallback || homeFrom(first);
     }
-    if (join && leave && join.t > leave.t - 30) {
+    const circuit = record.circuits?.get(sortie.off);
+    if (circuit) {
+      plan.out = circuit.out;
+      join = null;
+      leave = circuit.leave;
+    }
+    if (join && leave && join.t > leave.t - (sim.legacyWatch ? 30 : 0)) {
       // one circuit: out to where the rules have it at the middle of the sortie, and home from there
       const middle = Math.round((lift + down) / 2);
       join = outTo(middle); leave = homeFrom(middle);
@@ -219,8 +307,40 @@ function plansOf(world, sim, asset) {
         // its height: off the runway at its own first rate of climb, and into the rules' height at the rules' rate
         height: t => hermite((t - lift) / (join.t - lift), ground, Math.max(ground + 30, join.r.alt), Math.min(first, 2.2 * (join.r.alt - ground)), Math.max(0, join.r.rate * (join.t - lift)))};
     }
+    // A reassignment during departure must not move an earlier camera
+    // frame. Keep the takeoff flown on the original clearance, then turn
+    // onto the new route once clear of the field.
+    if (!sim.legacyWatch && !circuit && plan.out) {
+      const launch = record.timeline.find(row => row.t === sortie.off && row.phase === 'transit');
+      const change = launch && record.timeline.find(row => row.t > sortie.off && row.t < Math.min(end, roll0 + FLIGHT.joinBy) &&
+        row.phase === 'transit' && row.order !== launch.order);
+      if (change) {
+        const target = sim.pirs?.find(p => p.id === launch.pir);
+        const forecast = projectedDeparture(asset, record, sortie.off, change.t, target);
+        const prior = forecast && plansOf(world, forecast, asset)[0]?.out;
+        const turn = Math.max(change.t, lift + FLIGHT.initialClimb);
+        // The heading estimate straddles the join by two seconds.
+        // Do not let an order just after the join change that tangent.
+        if (prior && change.t >= prior.join && change.t - prior.join <= 2) plan.out = prior;
+        if (prior && turn < prior.join) {
+          const point = prior.path.pose(prior.fly.at(turn - lift));
+          const speed = prior.fly.speed(turn - lift), alt = prior.height(turn);
+          const rate = (prior.height(turn+1)-prior.height(turn-1))/2;
+          const limit = Math.min(leave?.t ?? end, turn + FLIGHT.joinBy);
+          for (let t = turn + FLIGHT.joinFrom; t <= limit; t += FLIGHT.step) {
+            const r = ruled(t), duration = t - turn;
+            const path = pathOf(turnOnto([point.x,point.z], point.way, r.at, r.way ?? point.way, air.turn));
+            const fly = flown(path.length, duration, speed, v, 30, 30);
+            if (fly.steady < air.over || fly.steady > FLIGHT.fastest * v) continue;
+            const height = when => hermite((when-turn)/duration,alt,r.alt,rate*duration,r.rate*duration);
+            plan.out = {...prior, join:t, originalJoin:prior.join, branch:{turn,path,fly,height}};
+            break;
+          }
+        }
+      }
+    }
     if (down != null && leave) {
-      const fly = flown(leave.path.length, down - leave.t, v, air.over, 30, 150), toFix = leave.path.length - FLIGHT.glideFrom, high = Math.max(ground + FLIGHT.glideFrom * FLIGHT.glide, leave.r.alt);
+      const fly = flown(leave.path.length, down - leave.t, leave.r.speed ?? v, air.over, 30, 150), toFix = leave.path.length - FLIGHT.glideFrom, high = Math.max(ground + FLIGHT.glideFrom * FLIGHT.glide, leave.r.alt);
       const stopTime = (air.over - FLIGHT.taxi) / air.brake, runOut = air.over * stopTime - .5 * air.brake * stopTime ** 2;
       const back = pathOf(wayIn(field, stand, dir, touch, touch + dir * runOut).points), rest = Math.max(1, back.length - runOut), taxiTime = rest / FLIGHT.taxi + FLIGHT.taxi / (2 * FLIGHT.taxiPush);
       plan.home = {leave: leave.t, down, path: leave.path, fly, stopTime, runOut, back, taxiTime, until: down + stopTime + taxiTime + FLIGHT.shutDown,
@@ -355,11 +475,14 @@ export function flightAt(world, sim, asset, t) {
     if (t < o.lift) return {...tag, ...onField(field, base, 'roll', `Take-off roll, runway ${rn} · ${Math.round(air.push * s * KT)} kt`, o.start + plan.dir * .5 * air.push * s * s, rw.v, runwayWay, air.push * s,
       {pitch: 9 * unit((s - rollTime + 3.5) / 3.5)}), runway: rn};
     // (the rate of climb is taken on this side of the join: past it the drawn height is held, and the pitch would dip)
-    const alt = o.height(t), speed = o.fly.speed(t - o.lift), d = o.fly.at(t - o.lift), ahead = Math.min(t + 1, o.join), rise = (o.height(ahead) - o.height(t - 1)) / (ahead - t + 1);
-    const agl = alt - field.surface, state = flying('climb', null, o.path, d, alt, speed);
+    const leg = o.branch && t >= o.branch.turn ? o.branch : o;
+    const elapsed = t - (leg.turn ?? o.lift), join = leg === o ? o.originalJoin ?? o.join : o.join;
+    const alt = leg.height(t), speed = leg.fly.speed(elapsed), d = leg.fly.at(elapsed);
+    const ahead = Math.min(t + 1, join), rise = (leg.height(ahead) - leg.height(t - 1)) / (ahead - t + 1);
+    const agl = alt - field.surface, state = flying('climb', null, leg.path, d, alt, speed);
     state.words = agl < 150 ? `Airborne · climbing out on runway heading · ${Math.round(agl)} m` : `Climbing · ${Math.abs(state.bank) > 3 ? 'turning on course' : 'on course'} · ${(alt / 1000).toFixed(1)} km`;
     // (`blend`: how far the picture from it is still the field's own, going to the rules' over the last minute before the join; blue-sight.js)
-    return {...state, pitch: Math.max(4, Math.atan2(rise, speed) / RAD + 3), blend: unit((o.join - t) / 60)};
+    return {...state, pitch: Math.max(4, Math.atan2(rise, speed) / RAD + 3), blend: unit((join - t) / 60)};
   }
   if (h && t >= h.leave) {
     tag.movement = {approach: h.leave, down: h.down, exit: h.down + h.stopTime};

@@ -5,6 +5,7 @@
 // With no watch to read (`state` not given) the scenes run their own cycles. The models are
 // recognition aids; their placement at each real site is notional.
 import * as THREE from 'three';
+import {daylightAt, dusk} from './night-light.js';
 import {createShoreScene, updateShoreScene} from './shore-scene.js';
 import {shoreLens, shoreOrbit} from './shore-orbit.js';
 import {createOcean} from './ocean.js';
@@ -87,7 +88,7 @@ export function mountSiteViewer(dialog, {world, clock, initial, state = null}) {
     last = timestamp;
     // the site's own sun at the watch time; the machinery keeps moving while the clock is held
     const light = sunLocal(current.site.lat, current.site.lon, Date.parse(world.epoch) + clock.t * 1000);
-    const up = light.y, daylight = THREE.MathUtils.smoothstep(up, -.09, .12), low = 1 - THREE.MathUtils.smoothstep(up, .02, .4);
+    const up = light.y, daylight = daylightAt(up), low = 1 - THREE.MathUtils.smoothstep(up, .02, .4);
     const moving = reduced.matches ? 0 : (timestamp - opened) / 1000;
     // the site's condition is read from the watch a few times a second, not every frame
     if (state && (performance.now() - read > 250 || now?.site !== current.site.id || now.t !== clock.t)) {
@@ -97,7 +98,7 @@ export function mountSiteViewer(dialog, {world, clock, initial, state = null}) {
       if (status.textContent !== text) status.textContent = text;
       status.classList.toggle('alert', !!now.is?.alert);
     }
-    updateShoreScene(model, clock.t + moving, 1 - daylight, state ? driveFor(now?.is) : null);
+    updateShoreScene(model, clock.t + moving, dusk(up), state ? driveFor(now?.is) : null);
     sun.position.set(light.x, Math.max(.12, light.y), light.z).normalize().multiplyScalar(18).add(centre);
     sun.target.position.copy(centre);
     sun.color.setHex(0xffecd0).lerp(tint.setHex(0xff9755), .8 * low);

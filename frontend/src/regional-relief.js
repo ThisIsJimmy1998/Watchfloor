@@ -2,6 +2,7 @@
 // the same geographic sample as the signed distance to shore. The terrain
 // triangles, the bases of city buildings and the air pass all read this grid.
 import * as THREE from 'three';
+import {toLocal} from './world-frame.js';
 import {regionField, REGION_HALF} from './region-maps.js';
 import {COAST_CELLS, COAST_REACH, seaTiles} from './target-water.js';
 const smooth = (a, b, value) => {
@@ -44,6 +45,9 @@ export function elevations(frame, chart, levelled = []) {
   const tile = seaTiles().grain.image.data;
   const {data, half} = regionField(frame, REGION_HALF);
   const m = Math.round(Math.sqrt(data.length / 4)), scale = m / (2 * half);
+  const crest = toLocal(frame, {lat: 9.74, lon: 118.55});
+  const palawan = Math.abs(crest.x - box[0] - box[2]/2) < box[2]/2 + 36000 &&
+    Math.abs(crest.z - box[1] - box[3]/2) < box[3]/2 + 36000;
   let top = 0;
   for (let j = 0, k = 0; j < n; j++) {
     const z = z0 + j * cell, gz = z * frame.mapScale[1] + frame.mapAt[1];
@@ -73,6 +77,20 @@ export function elevations(frame, chart, levelled = []) {
         const c = 2 * grain(tile, gx / 700, gz / 700, 0) - 1;
         const valley = .4 * Math.abs(a + .15 * b) + .165 * Math.abs(b + .19 * c) + .064 * Math.abs(c);
         h *= 1 - smooth(48, 535, h) * valley;
+        // Short, branching ravines run down either side of the Palawan
+        // spine. Cut into the raster so the silhouette remains within
+        // its skyline bounds and the low approach keeps its grade.
+        if (palawan && h > 170) {
+          const dx = x - crest.x, dz = z - crest.z;
+          const u = .82*dx + .57*dz, v = .82*dz - .57*dx;
+          const cover = (1-smooth(8500,16500,Math.abs(u))) * (1-smooth(19000,31000,Math.abs(v)));
+          if (cover > 0) {
+            const stream = grain(tile, u/2900 + .17*c, v/1080 + .42*b, 1);
+            const fork = grain(tile, u/1620 + .31*b, v/620 + .24*c, 2);
+            const ravine = 1 - smooth(.03,.46,Math.abs(stream + .31*fork - .66));
+            h *= 1 - cover * smooth(170,560,h) * (.155*ravine + .055*fork);
+          }
+        }
       }
       samples[k] = h;
       top = Math.max(h, top);

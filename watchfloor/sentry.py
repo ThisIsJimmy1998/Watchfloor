@@ -165,22 +165,24 @@ SENSORS = {
 # target from 7.6 km up for the Reaper, 15 km from 15.2 km up for the Triton, 22 km from 18.3 km up for the
 # RQ-180. A stand-off orbit is held outside the defences at nine tenths of the radar's range. The profile's own
 # sensor figures in a compiled exercise are copied from its sensors (`_profiles`), so there is one source.
+# Exercise fuel budgets in hours at the simulated cruise speed, including
+# time on station. These are gameplay settings, especially for the RQ-180.
 AIRCRAFT = {
     "MQ-9A Reaper": {
-        "label": "MQ-9A", "cruise_alt_km": 7.6, "turnaround_hours": 3,
+        "label": "MQ-9A", "cruise_alt_km": 7.6, "turnaround_hours": 3, "endurance_hours": 24,
         "profiles": {"close": {"mode": "EO", "night_mode": "IR", "orbit_km": 9, "label": "Close orbit, MTS-B turret"}}},
     "MQ-4C Triton": {
-        "label": "MQ-4C", "cruise_alt_km": 15.2, "turnaround_hours": 6,
+        "label": "MQ-4C", "cruise_alt_km": 15.2, "turnaround_hours": 6, "endurance_hours": 24,
         "profiles": {"standoff": {"mode": "ISAR", "label": "Stand-off, AN/ZPY-3 maritime radar"},
                      "close": {"mode": "EO", "night_mode": "IR", "orbit_km": 15, "label": "Close look, MTS-B turret"}}},
     "RQ-4B Global Hawk (Block 40)": {
-        "label": "RQ-4B", "cruise_alt_km": 18.3, "turnaround_hours": 6,
+        "label": "RQ-4B", "cruise_alt_km": 18.3, "turnaround_hours": 6, "endurance_hours": 30,
         "profiles": {"standoff": {"mode": "SAR", "label": "Stand-off, MP-RTIP imaging radar"}}},
     "RQ-170 Sentinel": {
         "label": "RQ-170", "cruise_alt_km": 15.2, "turnaround_hours": 12, "endurance_hours": 6,
         "profiles": {"close": {"mode": "EO", "night_mode": "IR", "orbit_km": 15, "label": "Penetrating orbit, EO/IR full-motion video"}}},
     "RQ-180": {
-        "label": "RQ-180", "cruise_alt_km": 18.3, "turnaround_hours": 12,
+        "label": "RQ-180", "cruise_alt_km": 18.3, "turnaround_hours": 12, "endurance_hours": 24,
         # the slant range on that orbit, and the farthest the radar is any use
         "profiles": {"close": {"mode": "SAR", "ref_km": 29, "max_km": 120, "orbit_km": 22, "label": "Penetrating orbit, imaging radar"}}},
 }
@@ -470,7 +472,7 @@ def _aircraft(scn: dict) -> list[dict]:
             "home": home, "holding": hold, "speed_kmh": a["speed_kmh"], "cruise_alt_km": spec["cruise_alt_km"],
             "susceptibility": a.get("susceptibility", 1.0), "kill_share": a.get("kill_share", 0.6),
             "close_kill_share": (a.get("close_look") or {}).get("kill_share", a.get("kill_share", 0.6)),
-            "turnaround_hours": turnaround, "endurance_hours": spec.get("endurance_hours"), "climb": climb_law(a["type"]),
+            "turnaround_hours": turnaround, "endurance_hours": spec["endurance_hours"], "climb": climb_law(a["type"]),
             "profiles": _profiles(a["type"]), "sensors": copy.deepcopy(SENSORS[a["type"]]),
             "description": a.get("note", ""), "quality_note": QUALITY.get(a["type"]) or a.get("quality_note", ""),
             "route": [{"t": 0, "lat": start["lat"], "lon": start["lon"], "alt": alt},

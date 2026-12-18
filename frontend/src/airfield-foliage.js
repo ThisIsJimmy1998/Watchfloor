@@ -383,7 +383,7 @@ function copse() {
 // A garden tree stands alone, so its crown must hide the intersection of
 // the two narrow trunk profiles. Tilt the sprays over one another as
 // they rise to keep a rounded edge at both steep and shallow angles.
-function gardenTree() {
+export function gardenTree() {
   const positions = [], uv = [], colors = [], normals = [], index = [];
   for (let i = 0; i < 6; i++) {
     const stem = i < 2, tile = stem ? 4 + i : 6 + i % 2;

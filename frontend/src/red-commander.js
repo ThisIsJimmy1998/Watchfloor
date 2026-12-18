@@ -147,6 +147,13 @@ export function candidates(doctrine, snap) {
       // A measure that could not be in force for an hour before the adversary's commander decides is wasted.
       const ready = (tempo.measures?.[type]?.ready?.[1] ?? 0) * HOUR;
       if (snap.end != null && snap.t + ready + WORTH_ORDERING > snap.end) return;
+      // The watch supplies sailing times from current hull positions.
+      // Even the earliest draw of the readiness window must be attainable.
+      if (type === 'SURFACE_PICKET') {
+        const hull = obs.find(o => o.kind === 'own_picket' && o.sector === target);
+        const earliest = Math.round((tempo.measures?.[type]?.ready?.[0] ?? 0) * 60) * 60;
+        if (hull && (hull.transit == null || hull.transit > earliest)) return;
+      }
       if (type === 'SAT_INTERRUPTION' && interrupted) return;
       // Allow time to fly again after a restriction lifts. A new
       // cruiser or a patrol can cover the intervening watch.

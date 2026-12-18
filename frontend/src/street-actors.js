@@ -44,12 +44,12 @@ const glass=tone(0x172630,.46,.48,COAT.glass);
 const plate=paint(0xdedfd8), lamp=tone(0xdedfd8,.79,.54,COAT.headlamp);
 const stop=tone(0xad302a,.79,.54,COAT.marker), amber=tone(0xd28b34,.79,.54,COAT.marker);
 const colours={
-  car:[0xdcdad1,0x3b535e,0x803f37,0x525953],
-  van:[0xd7d7d3,0xa1a8a9,0x7c9299,0xd2c8ac],
-  truck:[0x417772,0xd9d0b7,0x506f8b,0x803831],
+  car:[0xdcdad1,0x3b535e,0x803f37,0x525953,0x939a9c,0x293139,0x756957,0x455e79],
+  van:[0xd7d7d3,0xa1a8a9,0x7c9299,0xd2c8ac,0xa44f38,0xc9b469,0xd6d8cd,0x4c7268],
+  truck:[0x417772,0xd9d0b7,0x506f8b,0x803831,0xc07c35,0x939393,0x405c5b,0xd6d5c6],
 };
 
-export const vehiclePaint=(kind,variant)=>colours[kind][variant&3];
+export const vehiclePaint=(kind,variant)=>colours[kind][variant&7];
 
 // Horizontal profiles: height, fore and aft limits, half width, tint.
 // Arc samples are concentrated near each corner of the coachwork.
@@ -246,10 +246,10 @@ function fittedTrim(k,levels,bonnet) {
   return {section,seam,endPlate};
 }
 
-function dryBox(k,box,body) {
+function dryBox(k,box,body,painted) {
   // A dry box on a dark subframe with double doors, steps and
   // underfloor stowage between the front and rear mudguards.
-  const cargo=paint(0xdedcd5);
+  const cargo=painted?body:paint(0xdedcd5);
   box(-1.18,.802,0,4.472,.329,1.687,inset);
   box(-1.18,1.988,0,4.468,1.994,2.263,cargo);
   box(-1.18,.96,0,4.558,.109,2.289,metal);
@@ -277,7 +277,27 @@ function dryBox(k,box,body) {
   }
 }
 
-function chassis(k,kind,body) {
+// Mounts and loads are part of the opaque body, including its shadow.
+// The vans carry a stepladder on one side of a pair of crossbars.
+function roofLoad(box,car) {
+  const top=car?1.533:2.161, mid=car?-.63:-.45;
+  for(const end of sides) {
+    const x=mid+end*(car?.5:1.12);
+    for(const side of sides) box(x,top+.03,side*(car?.51:.66),.16,.14,.081,black);
+    box(x,top+.118,0,.085,.049,car?1.24:1.58,metal);
+  }
+  if(car) {
+    box(mid,top+.19,0,1.48,.106,.76,black);
+    box(mid,top+.29,0,1.37,.14,.734,inset);
+    box(mid,top+.362,0,1.19,.044,.64,black);
+  } else {
+    for(const z of [-.57,-.11]) box(mid,top+.19,z,3.49,.096,.044,metal);
+    for(let i=-5;i<=5;i++) box(mid+i*.302,top+.19,-.34,.051,.035,.44,metal);
+    for(const end of sides) box(mid+end*1.12,top+.24,-.34,.085,.019,.61,paint(0xae5c31));
+  }
+}
+
+function chassis(k,kind,body,equipped) {
   const truck=kind==='truck', car=kind==='car';
   const [r,w,axles]=truck?[.484,1.093,[2.163,-2.016]]:
     car?[.324,.878,[1.338,-1.293]]:[.368,.979,[1.662,-1.525]];
@@ -371,7 +391,7 @@ function chassis(k,kind,body) {
     }
   }
   if(truck) {
-    dryBox(k,box,body);
+    dryBox(k,box,body,equipped);
   } else if(!car) {
     // Split rear door and pull.
     endPlate(-1,1.241,0,1.468,.017,.009,inset);
@@ -390,6 +410,7 @@ function chassis(k,kind,body) {
     endPlate(-1,.659,0,.026,.497,.009,metal);
     aircraftStrut(k,[-1.934,.975,.121],[-1.862,1.038,-.468],.014,black,5);
   }
+  if(equipped && !truck) roofLoad(box,car);
   for(const x of axles) for(const s of sides) tyre(k,x,r,w,s,truck);
   const rearY=truck ? 1.14 : car ? .634:1.077;
   const glow=headlightGeometry(
@@ -398,12 +419,13 @@ function chassis(k,kind,body) {
   return {axles,r,w,glow,wipers};
 }
 
-function vehicleModel(kind) {
-  if(vehicles.has(kind)) return vehicles.get(kind);
+function vehicleModel(kind,equipped) {
+  const key=equipped?kind+'-loaded':kind;
+  if(vehicles.has(key)) return vehicles.get(key);
   const k=kit(COAT.equipment);
   // One neutral body per shape. Only the trim finish takes the new
   // colour so glazing, plates and lights survive the repaint.
-  const {axles,r,glow,w,wipers}=chassis(k,kind,tone(0xffffff,.79,.54,COAT.trim));
+  const {axles,r,glow,w,wipers}=chassis(k,kind,tone(0xffffff,.79,.54,COAT.trim),equipped);
   const caps=[];
   for(const x of axles) {
     const first=k.triangles*3;
@@ -419,7 +441,7 @@ function vehicleModel(kind) {
   const panels=[], coat=geometry.attributes.coat;
   for(let i=0;i<coat.count;i++) if(coat.getX(i)===COAT.trim) panels.push(i);
   const model={geometry,caps,r,glow,panels,wipers};
-  vehicles.set(kind,model);
+  vehicles.set(key,model);
   return model;
 }
 
@@ -508,7 +530,7 @@ function vehicleDepth() {
 }
 
 function drive(kind,variant) {
-  const {geometry:source,caps,r,glow,panels,wipers}=vehicleModel(kind);
+  const {geometry:source,caps,r,glow,panels,wipers}=vehicleModel(kind,(variant&7)>=(kind==='car'?7:6));
   const geometry=source.clone();
   geometry.userData.shared=false;
   const tint=new THREE.Color(vehiclePaint(kind,variant)), color=geometry.attributes.color;

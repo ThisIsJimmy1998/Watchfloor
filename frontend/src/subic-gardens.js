@@ -184,6 +184,22 @@ export function townGardens(inputs) {
       shade(u,v,i+j,r,false);
     }
   }
+  // The east bank has two newer estates above the port. Fan fruit
+  // trees out behind the garden walls and into the folds of the slope.
+  // Keep the apron of the freight yard and the access streets open.
+  for (let i=0;i<730;i++) {
+    const x=1330+hash(i,704)*1150, z=-1950+hash(i,570)*1840;
+    if (x<1545 && z> -1060 && z< -670) continue;
+    const wooded=Math.sin((x+z)*.018)+Math.cos(z*.033)+Math.sin(x*.028);
+    const taper=Math.max((x-2010)/430,(-1740-z)/210,(z+300)/190);
+    if (wooded<-.45 || taper>hash(i,702)) continue;
+    for (let j=0;j<6;j++) {
+      const key=i*8+j;
+      const u=x+64*(hash(key,672)-.5), v=z+56*(hash(key,802)-.5);
+      if (u<1320 || (u<1545 && v> -1060 && v< -670)) continue;
+      shade(u,v,key,3.4+3.85*hash(key,429),false);
+    }
+  }
   // Older avenues already had shade trees before the new stalls.
   // Reserve the full canopy as well as the trunk over a public aisle.
   let n=0;

@@ -23,7 +23,7 @@ import {valleyFloor} from './subic-relief.js';
 
 function backdrop(group, extent) {
   const bay = bayShore(), links = roadLinks(bay);
-  const floor = valleyFloor(bay.points, (x, z) => roadGrade(links, x, z));
+  const floor = valleyFloor(bay.points, (x, z) => roadGrade(links, x, z), bay.chartPoints);
   const mainland = waterAndShore(group, extent, bay);
   finishGround(group, extent);
   const ground = group.userData.ground;
@@ -53,28 +53,33 @@ export function buildOlongapoScene(place, world, {bulk, lightsOf, lightMesh}) {
   group.name = place.key;
   const {bay, floor, links} = backdrop(group, extent);
   const lights = lightsOf(), buildings = draft({lights}), trees = [];
-  bayAirport(group, buildings, lights, trees);
+  // Keep the shoreline, rivers, relief and street grid identical. The
+  // distant view uses roof-coloured blocks instead of individual facades,
+  // moving traffic, parked vehicles, and garden plots.
+  const distant = !!place.distant;
+  bayAirport(group, buildings, lights, trees, distant);
   const streets=streetPlan(buildings, links, lights);
-  const docks=harbourWorks(buildings, lights, trees);
+  const docks = harbourWorks(buildings, lights, trees);
   const homes = bulk(), occupied = draft();
-  const walks=eastWalks(links);
-  const lanes=neighbourhoods(homes, occupied, {floor, lights, trees, buildings, links});
-  townGardens({group,houses:homes,occupied,buildings,links,lanes,floor,lights,trees,walks});
-  riverWalks(buildings, trees, lights, occupied, bay);
+  const walks = !distant && eastWalks(links);
+  const lanes=neighbourhoods(homes, occupied, {floor, lights, trees, buildings, links, distant});
+  if (!distant) townGardens({group,houses:homes,occupied,buildings,links,lanes,floor,lights,trees,walks});
+  if (!distant) riverWalks(buildings, trees, lights, occupied, bay);
   const town = homes.mesh('river town');
   town.material = cityFinish(); town.position.y = 3.02;
   group.add(coastalBatches(town));
   coastalBatches(buildings.build(group, 3.02, weatheredWorks()));
   avenueTrees(group,trees);
-  parkedVehicles(group,buildings,3.02);
-  const routes=eastRoutes(streets,docks);
-  bayColumns(group,lights,routes,group.userData.ground,3.02);
+  if (!distant) parkedVehicles(group,buildings,3.02);
+  const routes = !distant && eastRoutes(streets,docks);
+  if (routes) bayColumns(group,lights,routes,group.userData.ground,3.02);
   bayLighting(group, place, world, lights, lightMesh);
-  const life=bayLife(group,routes,walks);
+  const life = routes ? bayLife(group,routes,walks) : null;
+
   return {group, extent, hulls: [], evidence: [],
     animate: group.userData.animate,
     dispose() {
-      life.dispose();
+      life?.dispose();
       group.traverse(o => {
         if (o.isInstancedMesh) o.dispose();
         if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose();

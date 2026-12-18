@@ -71,7 +71,9 @@ test('a satellite looks along its ground track, slews onto its target before the
   const arrived = satelliteAim(world, sim, legion, pass.start - AIM.settle);
   assert.equal(arrived.weight, 1); close(km(arrived.point, pir), 0, 1e-6, 'on the target before the access opens');
   for (const t of [pass.start, pass.tca, pass.end]) { const aim = satelliteAim(world, sim, legion, t, pir.id); assert.equal(aim.phase, 'hold'); close(km(aim.point, pir), 0, 1e-6); }
-  const gone = satelliteAim(world, sim, sat('LEGION-4'), 3780 + AIM.release + 1);
+  // Several requirements share this revolution. The sensor releases after the last one.
+  const lastPass = passesFor(world, legion, pirOf('COMBATANTS'))[0];
+  const gone = satelliteAim(world, sim, legion, lastPass.end + AIM.release + 1);
   assert.equal(gone.phase, 'idle');
   // the last quarter of the approach is the slow part: the target is in a 40 km field for seconds, not frames
   const late = satelliteAim(world, sim, legion, pass.start - AIM.settle - .25 * (AIM.lead - AIM.settle));
@@ -330,6 +332,25 @@ test('the chart of the map\'s coast has land where the map has land', () => {
   }
   const open = frameFor(world, {lat: 12, lon: 115}), sea = coastField(open, 0, 0);
   assert.equal(sea.land, false); assert.ok(sea.at(3000, -2000).shore > 1e4);
+});
+test('a sensor over open sea defers regional land until it reaches a coast', ctx => {
+  const surface = createWorldGround();
+  ctx.after(() => surface.dispose());
+  const shader = {uniforms: {}, vertexShader: '', fragmentShader: ''};
+  surface.land.material.onBeforeCompile(shader);
+  const show = (lat, lon) => {
+    const frame = frameFor(world, {lat, lon}), aim = toLocal(frame, {lat, lon});
+    surface.update({frame, aim, footprint: {...aim, size: 4000}, t: 0, scenes: []});
+    return surface.land.visible;
+  };
+  assert.equal(show(12, 115), false);
+  assert.equal(shader.uniforms.wfRegion.value, null);
+  assert.equal(show(16.2, 120.3), true);
+  const first = shader.uniforms.wfRegion.value;
+  assert.ok(first?.isTexture);
+  assert.equal(show(12, 115), false);
+  assert.equal(show(16.2, 120.3), true);
+  assert.equal(shader.uniforms.wfRegion.value, first);
 });
 test('a scene on the mainland keeps its own shore, and the map\'s country joins it with no sea behind the base', () => {
   for (const key of ['SORTIE', 'SUBS']) {

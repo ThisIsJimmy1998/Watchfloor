@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {daylightGLSL} from './night-light.js';
 import {paletteFor} from './blue-art.js';
 
 // Nose up in screen space. Keep the hangar's silhouettes, including a span
@@ -141,7 +142,7 @@ float graticule(vec2 d) {
 void main() {
   vec3 n = normalize(vNormal);
   float sun = dot(n,sunDir);
-  float light = smoothstep(-.23,.28,sun);
+  float light = ${daylightGLSL('sun')};
   float edge = 1.-clamp(dot(n,normalize(cameraPosition-vWorld)),0.,1.);
   vec3 atlasColor = texture2D(atlas,vUv).rgb;
   float mask = atlasColor.r;

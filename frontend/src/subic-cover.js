@@ -7,6 +7,7 @@ import {districtGlow} from './coastal-lighting.js';
 const clearing = /* glsl */ `
   if (wfSensor < .5) {
     vec2 town = bayLocal;
+    vec3 woodland = col;
     // Work fields along the landward transition into the regional map.
     float band = min(4540. - town.x, min(5410. - town.y, town.y + 6040.));
     vec4 slope = wfGrain(town / 706. + 17.);
@@ -29,6 +30,10 @@ const clearing = /* glsl */ `
     colour *= .77 + .27 * n2.b + .16 * n4.r + .18 * crop.z;
     float planted = smoothstep(.34, .68, .43 * slope.x + .38 * n4.b + .19 * crop.y);
     col = mix(col, colour, edge * planted * (1. - .69 * high) * (1. - .77 * seam));
+    // Finish the last plots under trees on the same scrub material
+    // used by the regional sheet. High spurs continue across the join.
+    float grove = smoothstep(0., 740. + 480. * (mass - .5), band);
+    col = mix(woodland, col, max(grove, high));
     // Pale soil, service yards and cinders show through the low-rise
     // districts. Broken ground follows the flood plain on both banks.
     vec2 inside = vec2((town.x + 40.) / 1580., (town.y + 2370.) / 1850.);

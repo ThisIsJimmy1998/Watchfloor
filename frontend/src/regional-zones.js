@@ -1,7 +1,7 @@
 // Metre coordinates shared by the field shader, rural buildings and
 // vegetation. Slopes are analytic derivatives within each noise cell.
 import {regionField, REGION_HALF, REGION_CELLS} from './region-maps.js';
-import {BASA_BED} from './country-river.js';
+import {floodPoint, span} from './country-river.js';
 import {toLocal, METRES_PER_DEGREE} from './world-frame.js';
 import {R_EARTH} from './geo.js';
 
@@ -74,10 +74,10 @@ export function laneDistance(x,z,normal = null) {
 export function riverMargin(frame, home) {
   if (!home) return () => false;
   const origin = toLocal(frame, home);
-  const mid = (i,k) => .5*(BASA_BED[i][k]+BASA_BED.at(-i-1)[k]);
-  const dx = mid(5,0)-mid(0,0), dz = mid(5,1)-mid(0,1);
-  const ox = origin.x+mid(0,0), oz = origin.z+mid(0,1);
-  const span = Math.hypot(dx,dz), a = dx/span, b = dz/span;
+  // Match the river shader's axis, including its full local reach.
+  const [x0,z0] = floodPoint(0,0), [x1,z1] = floodPoint(span,0);
+  const ox = origin.x + x0, oz = origin.z + z0;
+  const a = (x1-x0)/span, b = (z1-z0)/span;
   return (x,z) => {
     const t = (x-ox)*a+(z-oz)*b;
     const away = Math.max(0,-t,t-span);

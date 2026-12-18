@@ -8,7 +8,9 @@
 // its own angle, 80 m blocks in a core and 140 m outside), in arithmetic that is exact in a shader's floats and in
 // JavaScript alike, so a building stands on its painted block and a street runs between.
 import * as THREE from 'three';
-import {look} from './target-core.js';
+import {look,paintMaterial} from './target-core.js';
+import {fieldLeaves} from './field-leaves.js';
+import {woodland} from './airfield-foliage.js';
 import {shoreInset} from './regional-relief.js';
 import {corridors} from './regional-corridors.js';
 import {toGeo, toLocal} from './world-frame.js';
@@ -82,6 +84,21 @@ export function buildDistrict(frame, di, dj, cores, claims = [], layer = 'all', 
     }
     return true;
   };
+  // Dededo runs into lower-density wards below the Andersen plateau.
+  // Thin whole groups of lots near the join so the edge of the regional
+  // grid does not become a straight row of roofs against the woodland.
+  const centre=toGeo(frame,cx,cz);
+  const santaRita=field.santaRita;
+  const islandRange=Math.hypot(cx-santaRita.x,cz-santaRita.z);
+  const nearby=islandRange<3500;
+  const islandWard=islandRange<19000;
+  const dededo=claims.length && Math.abs(centre.lat-13.51)<.1 && Math.abs(centre.lon-144.828)<.1;
+  const gardens=islandWard && chart?.relief && layer!=='tall' ? [] : null;
+  function plant(x,z,r) {
+    if (!onLand(x,z) || reserved(x,z,r+1) || claims.some(([a,b,c,d])=>x>a-r && x<c+r && z>b-r && z<d+r)) return;
+    if (shoreInset(frame,chart,x,z)>-r-3) return;
+    gardens.push([x,chart.relief.heightAt(x,z)+3.02-r*.12,z,r]);
+  }
   const out = {low: layer === 'tall' ? omit : cityWriter(dryPlot, chart?.relief?.heightAt), tall: layer === 'low' ? omit : cityWriter(dryPlot, chart?.relief?.heightAt)};
   // the lattice cells whose blocks lie in the district
   const R = H * Math.SQRT2, gx0 = ca * cx - sa * cz, gz0 = sa * cx + ca * cz;
@@ -90,9 +107,17 @@ export function buildDistrict(frame, di, dj, cores, claims = [], layer = 'all', 
     const bx = (i + .5) * size, bz = (j + .5) * size, mx = ca * bx + sa * bz, mz = -sa * bx + ca * bz;
     if (Math.round(mx / DISTRICT) !== di || Math.round(mz / DISTRICT) !== dj) continue;
     const urban = read(mx, mz, 1);
-    if (urban < .6) continue;
+    if (urban < (nearby ? .36 : .6)) continue;
     const core = coreAt(cores, mx, mz);
-    if (leafyAt(mx, mz, urban, core) > .3) continue;
+    // A single grove in the 6.5 km forest pattern can span the whole
+    // settlement. Cluster the low houses along the highway, with more
+    // space between the outer blocks where the forest closes in.
+    if (nearby) {
+      const x=mx-santaRita.x, z=mz-santaRita.z;
+      const along=.56*x-.83*z, across=.83*x+.56*z-180;
+      const d=Math.hypot((along-190)/1210,across/790);
+      if (d>.58+.29*latticeNoise(mx/540,mz/540)+.55*latticeRand(i,j)) continue;
+    } else if (leafyAt(mx, mz, urban, core) > .3) continue;
     let seed = (Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ Math.imul(di, 83492791) ^ Math.imul(dj, 2971215073)) >>> 0;
     const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
     const kind = rnd();
@@ -103,7 +128,19 @@ export function buildDistrict(frame, di, dj, cores, claims = [], layer = 'all', 
       // (clear of the arteries, which run along a district's axes and its edge)
       const dx = Math.abs(x - cx), dz = Math.abs(z - cz), reach = plot / 2 * (Math.abs(ca) + Math.abs(sa));
       if (Math.min(dx, dz) < 9 + reach || H - Math.max(dx, dz) < 9 + reach) continue;
+      if (r3 < .12 && gardens) {
+        // A skipped plot can carry a cluster of fruit trees.
+        for (let t=0;t<7;t++) {
+          const angle=2.4*t+r2*6.28, extent=7.2*Math.sqrt(t);
+          plant(x+extent*Math.cos(angle),z+extent*Math.sin(angle),4.4+3.3*latticeRand(i+t,j+q));
+        }
+      }
       if (r3 < .12 || !onLand(x, z) || claims.some(c => x > c[0] && z > c[1] && x < c[2] && z < c[3])) continue;
+      if (dededo) {
+        const grove=60+610*latticeNoise(x/320+32,z/320-19)+175*r3;
+        if (claims.some(([a,b,c,d])=>
+          Math.hypot(Math.max(a-x,0,x-c),Math.max(b-z,0,z-d))<grove)) continue;
+      }
       const ground = chart?.relief ? 3.02 + chart.relief.heightAt(x, z) : read(x, z, 0) ** 2 * 4200;
       const tower = core > .05 && r < .18 + .5 * core;
       if (tower) {
@@ -112,15 +149,16 @@ export function buildDistrict(frame, di, dj, cores, claims = [], layer = 'all', 
         // (its podium, in the fabric)
         out.low.box(x, z, plot, plot, 9 + 8 * r3, WALLS[Math.floor(kind * WALLS.length)], ROOFS[Math.floor(r2 * ROOFS.length)], ground, ca, sa, seed % 991, false);
       } else {
-        const h = core > .05 ? 14 + 40 * r2 * (.4 + core) : urban > .85 ? 7 + 18 * r2 : 4.5 + 8 * r2;
+        const h = core > .05 ? 14 + 40 * r2 * (.4 + core) : urban > .85 && !nearby ? 7 + 18 * r2 : 4.5 + 8 * r2;
         const l = plot * (.62 + .38 * rnd()), w = plot * (.5 + .5 * rnd());
         const wall = WALLS[Math.floor(rnd() * WALLS.length)], id = seed % 983;
         const a = r > .5 ? ca : -sa, b = r > .5 ? sa : ca;
-        if (core <= .05 && plot > 50 && r3 < .69) {
+        if (core <= .05 && plot > 50 && r3 < (nearby ? .89 : islandWard ? .82 : .69)) {
           if (out.low === omit) continue;
           // Low-rise districts mix two-up houses with small factories
           // and open yards. Keep the alleys between neighbouring lots.
-          const row = r3 < .33, spacing = plot * .244;
+          const row = r3 < (nearby ? .68 : islandWard ? .56 : .33), spacing = plot * .244;
+          if (row && gardens && r2>.17) plant(x,z,3.1+1.4*r3);
           for (let k = 0; k < (row ? 4 : 2); k++) {
             const side = k % 2 ? 1 : -1;
             const u = side * spacing + 1.8 * Math.sin(id + k);
@@ -129,7 +167,7 @@ export function buildDistrict(frame, di, dj, cores, claims = [], layer = 'all', 
             const depth = 13 + (id + k * 5) % 9;
             const rise = row ? 4 + (id + k * 7) % 6 : h * (.57 + .4 * r);
             const tile = ROOF_TILES[(id + k * 3) % ROOF_TILES.length];
-            out.low.box(x + a * u + b * v, z - b * u + a * v, span, depth, rise, wall, tile, ground, -b, a, id + k);
+            out.low.box(x + a * u + b * v, z - b * u + a * v, span, depth, rise, wall, tile, ground, -b, a, id + k, islandWard && row && (id+k)%3===0 ? 'hip' : true);
           }
         } else {
           (h > 45 ? out.tall : out.low).box(x, z, l, w, h, wall, ROOFS[Math.floor(r3 * ROOFS.length)], ground, a, b, id);
@@ -137,13 +175,25 @@ export function buildDistrict(frame, di, dj, cores, claims = [], layer = 'all', 
       }
     }
   }
-  return {low: out.low.geometry(), tall: out.tall.geometry()};
+  return {gardens, low: out.low.geometry(), tall: out.tall.geometry()};
 }
 
 // Store the signed normals, colours and sensor tones as normalized bytes. Keep wall and roof
 // coordinates as floats so that the face details and window IDs stay aligned.
 export function roofRise(h, width, id) {
   return h < 14 && id % 5 !== 0 ? Math.min(width * .14, 3.6) : 0;
+}
+
+const PAVING_SPAN = 14;
+// Match the two triangles per paving cell in cityWriter.surface.
+// A sloping lot can cross a terrain crease between its four corners.
+export function pavingAt({x,z,c,s,l,w},heightAt,px,pz) {
+  const u=(px-x)*c-(pz-z)*s, v=(px-x)*s+(pz-z)*c;
+  const dx=l/Math.ceil(l/PAVING_SPAN), dz=w/Math.ceil(w/PAVING_SPAN);
+  const fu=((u+l/2)/dx)%1, fv=((v+w/2)/dz)%1;
+  const h=(a,b)=>heightAt(px+dx*(a-fu)*c+dz*(b-fv)*s,pz-dx*(a-fu)*s+dz*(b-fv)*c);
+  return (1-Math.max(fu,fv))*h(0,0)+Math.min(fu,fv)*h(1,1)+
+    (fu>fv ? (fu-fv)*h(1,0) : (fv-fu)*h(0,1));
 }
 
 export function cityWriter(accept = null, landHeight = null) {
@@ -162,7 +212,7 @@ export function cityWriter(accept = null, landHeight = null) {
     // Paving shares the buildings' sensor material. Subdivide on the
     // relief grid so a side street follows the hillside between blocks.
     surface(x, z, l, w, ca, sa, colour, lift, surfaceId = -1) {
-      const c = colourOf(colour), columns = Math.ceil(l / 14), rows = Math.ceil(w / 14);
+      const c = colourOf(colour), columns = Math.ceil(l / PAVING_SPAN), rows = Math.ceil(w / PAVING_SPAN);
       for (let i=0;i<columns;i++) for (let j=0;j<rows;j++) {
         if (n + 6 > cap) grow();
         for (const a of [0,2,1,0,3,2]) {
@@ -194,17 +244,26 @@ export function cityWriter(accept = null, landHeight = null) {
       const pitched = roofline && roofRise(h, w, id);
       if (pitched) {
         const rise = pitched;
-        const ridge = [[x - ux, z - uz], [x + ux, z + uz]];
+        // Shorten the ridge to form hips. The two gable triangles
+        // become roof planes without adding faces or extending the lot.
+        const inset = roofline === 'hip' ? Math.min(.36 * l, .5 * w) : 0;
+        const ridge = [[x - ux + inset * ca, z - uz - inset * sa], [x + ux - inset * ca, z + uz + inset * sa]];
         const len = Math.hypot(w / 2, rise), slope = rise / len, lift = w / (2 * len);
         for (const side of [0, 1]) {
           const dir = side ? 1 : -1;
           const quad = [c[side * 2], c[side * 2 + 1], ridge[1 - side], ridge[side]];
           for (const k of [0, 2, 1, 0, 3, 2]) {
             put(quad[k][0], top + (k < 2 ? 0 : rise), quad[k][1], sa * dir * slope, lift, ca * dir * slope,
-              rc, side ? .96 : 1, .9, .8, k === 1 || k === 2 ? l : 0, -1 - (k < 2 ? 0 : len), id);
+              rc, side ? .96 : 1, .9, .8, k === 2 ? l - inset : k === 3 ? inset : k * l, -1 - (k < 2 ? 0 : len), id);
           }
           const end = [c[side ? 1 : 3], ridge[side], c[side ? 2 : 0]];
-          for (let k = 0; k < 3; k++) put(end[k][0], top + (k === 1 ? rise : 0), end[k][1], ca * dir, 0, -sa * dir, wc, .86, .95, .42, 0, -1, id);
+          if (inset) {
+            const run = Math.hypot(inset, rise), lean = dir * rise / run;
+            for (let k = 0; k < 3; k++) {
+              put(end[k][0], top + (k === 1 ? rise : 0), end[k][1], ca * lean, inset / run, -sa * lean,
+                rc, .98, .9, .8, k * w / 2, k === 1 ? -1 - run : -1, id);
+            }
+          } else for (let k = 0; k < 3; k++) put(end[k][0], top + (k === 1 ? rise : 0), end[k][1], ca * dir, 0, -sa * dir, wc, .86, .95, .42, 0, -1, id);
         }
       } else {
         for (const k of [0, 2, 1, 0, 3, 2]) put(c[k][0], top, c[k][1], 0, 1, 0, rc, 1, .9, .8, k === 1 || k === 2 ? l : 0, -1 - (k < 2 ? 0 : w), id);
@@ -385,6 +444,10 @@ export function createCities() {
         for (const part of ['low', 'tall']) if (buildings[part]) {
           const m = e[part] = new THREE.Mesh(buildings[part], material);
           m.castShadow = m.receiveShadow = true;
+          if (part==='low' && buildings.gardens?.length) {
+            const leaves=fieldLeaves(paintMaterial({roughness:.9,side:THREE.DoubleSide}));
+            woodland(m,[buildings.gardens],leaves,true,true,6200);
+          }
           group.add(m);
         }
         e.detailed = close;
@@ -394,7 +457,7 @@ export function createCities() {
       // Hysteresis avoids rebuilding the block when the aircraft turns
       // over the boundary. A long flight need not keep every house.
       if (e.detailed && !close && w.d > reach * 1.35) {
-        if (e.low) { group.remove(e.low); e.low.geometry.dispose(); e.low = null; }
+        if (e.low) { release(e.low); e.low = null; }
         e.detailed = false;
       }
       seen.add(w.key); e.used = t0;
@@ -404,7 +467,14 @@ export function createCities() {
     for (const [key, e] of kept) if (!seen.has(key)) { if (e.low) e.low.visible = false; if (e.tall) e.tall.visible = false; }
     if (kept.size > KEEP) for (const [key, e] of [...kept].sort((a, b) => a[1].used - b[1].used).slice(0, kept.size - KEEP)) { if (seen.has(key)) continue; drop(e); kept.delete(key); }
   }
-  const drop = e => { for (const m of [e.low, e.tall]) if (m) { group.remove(m); m.geometry.dispose(); } };
+  function release(mesh) {
+    group.remove(mesh);
+    mesh.traverse(o=>{
+      if (o.isInstancedMesh) o.dispose();
+      if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose();
+    });
+  }
+  const drop = e => { for (const m of [e.low, e.tall]) if (m) release(m); };
   function clear() { for (const e of kept.values()) drop(e); kept.clear(); }
   return {group, update, clear, dispose() { clear(); material.dispose(); }, get districts() { return kept.size; }};
 }

@@ -88,6 +88,36 @@ test('returning from the map can reuse one renderer and a different watch cannot
   assert.equal(disposed,3);
 });
 
+test('reloading saves resets dynamic models without allocating new contexts or cancelling idle expiry', async () => {
+  let created=0, disposals=0, resets=0, lost=false;
+  const views=cameraCache(()=>{
+    created++;
+    return {context:()=>({isContextLost:()=>lost}), suspend(){}, reset(){resets++;}, dispose(){disposals++;}};
+  },10);
+  const world={id:'exercise-1'};
+  views.reset();
+  assert.equal(created,0);
+  for(let i=0;i<25;i++){
+    views.get({...world});
+    views.park();
+    views.reset();
+  }
+  assert.deepEqual([created,resets,disposals],[1,25,0]);
+  lost=true;
+  views.reset();
+  assert.deepEqual([resets,disposals],[25,1]);
+  lost=false;
+  views.get(world);
+  views.park();
+  views.reset();
+  views.get({id:'exercise-2'});
+  assert.deepEqual([created,resets,disposals],[3,26,2]);
+  views.park();
+  views.reset();
+  await new Promise(resolve=>setTimeout(resolve,25));
+  assert.deepEqual([created,resets,disposals],[3,27,3]);
+});
+
 test('a live turn omits distant geometry, keeps the bridge crossing the view and restores plan order',()=>{
   for (const indexed of [false,true]) {
     const geometry = new THREE.BufferGeometry(), coords=[];

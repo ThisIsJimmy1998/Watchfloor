@@ -1,3 +1,5 @@
+import {subsolar} from './geo.js';
+import {daylightGLSL, duskGLSL} from './night-light.js';
 import {aircraftIcon, aircraftPinSize, aircraftRotation, chartAtlas, chartFragment} from './tracking-art.js';
 import {previewPace} from './preview-pace.js';
 import {saveWorldStill} from './world-still.js';
@@ -60,19 +62,14 @@ export function interpolateRoute(route, time) {
   return { lat: Math.atan2(av.y, Math.hypot(av.x,av.z)) / RAD, lon: Math.atan2(-av.z, av.x) / RAD, alt: (a.alt || 0) + ((b.alt || 0) - (a.alt || 0)) * f };
 }
 
-// Approximate subsolar point (seasonal declination + equation of time). This is
-// illumination, not an astronomy ephemeris or orbit propagator.
-// NOAA: https://gml.noaa.gov/grad/solcalc/solareqns.PDF
 export function sunDirection(epochMillis, t) {
-  const d = new Date(epochMillis + t * 1000);
-  const year = d.getUTCFullYear();
-  const day = Math.floor((d - Date.UTC(year, 0, 0)) / 86400000);
-  const daysInYear = (Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) / 86400000;
-  const hours = d.getUTCHours() + d.getUTCMinutes() / 60 + (d.getUTCSeconds() + d.getUTCMilliseconds() / 1000) / 3600;
-  const g = 2 * Math.PI / daysInYear * (day - 1 + (hours - 12) / 24);
-  const dec = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g) + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
-  const eq = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g) - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
-  return geodeticPosition(dec / RAD, 180 - hours * 15 - eq / 4).normalize();
+  const {latitude, longitude} = subsolar(epochMillis + t * 1000);
+  return geodeticPosition(latitude / RAD, longitude / RAD).normalize();
+}
+
+function watchEpoch(payload) {
+  const epoch = Date.parse(payload.epoch);
+  return Number.isFinite(epoch) ? epoch : Date.UTC(2026, 0, 1);
 }
 
 const worldVertex = `
@@ -148,7 +145,7 @@ void main() {
  vec3 viewDir = normalize(cameraPosition - vWorld);
  float ndl = dot(n, sunDir);
  float sun = max(ndl, 0.);
- float daylight = smoothstep(-.095, .15, ndl);
+ float daylight = ${daylightGLSL('ndl')};
  float mu = clamp(dot(n, viewDir), 0., 1.);
  vec3 east = normalize(vec3(n.z, 0., -n.x) + vec3(1e-6,0.,0.));
  vec2 light = vec2(dot(east, sunDir), dot(cross(n, east), sunDir));
@@ -311,7 +308,7 @@ void main() {
  vec3 dark = day * vec3(.024, .052, .093) + vec3(.001,.002,.005);
  // Warm suburbs and paler, brighter cores. The camera-facing cloud shell
  // provides the occlusion. The sun-projected shadow is displaced at dusk.
- dark += glow * mix(vec3(.48,.16,.033),vec3(.87,.56,.29),core*core)
+ vec3 lamps = glow * mix(vec3(.48,.16,.033),vec3(.87,.56,.29),core*core)
        + haze * vec3(.12,.046,.012);
 
  if (transit) {
@@ -333,7 +330,7 @@ void main() {
    lit *= mix(vec3(1.),vec3(1.54,.86,.56),low);
    lit += low * vec3(.08,.029,.007) * (.38 + glint);
  }
- vec3 color = mix(dark, lit, daylight);
+ vec3 color = mix(dark, lit, daylight) + lamps * ${duskGLSL('ndl')};
 
  // A short sightline sees less air. Near the limb the longer optical
  // path attenuates the surface and replaces it with scattered skylight.
@@ -592,7 +589,7 @@ export function worldFrames() {
     changed(time, pose, selected, options) {
       const layers=[selected, options.contacts, options.stops, options.stopPanel?.offsetTop,
         options.quality, options.weather, options.coverage, options.orbits, options.trails,
-        options.labels, options.encounters, options.cinematic];
+        options.labels, options.encounters, options.cinematic, options.labelObstacles, options.sites];
       if (last && time===last.time && layers.every((v,i)=>v===last.layers[i]) &&
           Object.keys(pose).every(k=>Math.abs(pose[k]-last.pose[k])<1e-7)) return false;
       last={time, pose:{...pose}, layers};
@@ -633,8 +630,7 @@ export function createWorld(container, payload, callbacks = {}) {
   const camera = new THREE.PerspectiveCamera(43, 1, 0.002, 1800);
   const labelLayer = document.createElement('div'); labelLayer.className = 'world-labels'; labelLayer.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:2'; container.appendChild(labelLayer);
   let disposed = false, contextLost = false, time = 0, selected = null, quality = null, lastFrame = performance.now(), lastDraw = lastFrame, fps = 60;
-  const epoch = Date.parse(payload.epoch);
-  const epochMillis = Number.isFinite(epoch) ? epoch : Date.UTC(2026, 0, 1);
+  let epochMillis = watchEpoch(payload);
   const textureState = { day: 'loading', pacific: 'loading', clouds: 'seeded', night: 'loading' };
   const textures = new Set();
   const fallbackDay = plainTexture(8, 28, 47), fallbackBlack = plainTexture(0, 0, 0); textures.add(fallbackDay); textures.add(fallbackBlack);
@@ -1259,7 +1255,7 @@ export function createWorld(container, payload, callbacks = {}) {
       subject.label.textContent=cameraName(subject.asset);
     }
     drawCoverage(time, options.coverage !== false && !options.cinematic, tracks, payload);
-    drawSites(options.sites, {project, visibleFromCamera, width, height, hidden: !!options.cinematic || choosingStop, occupied, labels: options.labels !== false});
+    drawSites(options.sites, {project, visibleFromCamera, width, height, hidden: !!options.cinematic || choosingStop, occupied, overlays:options.labelObstacles, labels: options.labels !== false});
     for (const label of regionLabels) {
       const pos = project(label.pos); const show = !options.cinematic && options.labels !== false && cameraState.range > 9 && cameraState.range < 178 && pos.z < 1 && visibleFromCamera(label.pos);
       const extent=label.el.textContent.length*(label.large?6:4.5);
@@ -1282,6 +1278,7 @@ export function createWorld(container, payload, callbacks = {}) {
     // texture and selection state while adopting the new immutable event ledger.
     if (disposed || !nextPayload || nextPayload.id !== payload.id) return false;
     payload = nextPayload;
+    epochMillis = watchEpoch(payload);
     frames.invalidate();
     const nextAssets = new Map([...(payload.assets || []), ...(payload.satellites || [])].map(asset => [asset.id, asset]));
     for (const [id, track] of tracks) if (nextAssets.has(id)) track.asset = nextAssets.get(id);

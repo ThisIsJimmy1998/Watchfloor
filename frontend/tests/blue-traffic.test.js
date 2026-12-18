@@ -167,7 +167,7 @@ test('a pre-traffic save keeps its historical timing but new orders join the que
 test('three collectors sharing a runway with visitors launch and land on distinct booked minutes', () => {
   const fleet = world.assets.filter(a => a.home?.id === 'BASA');
   const orders = fleet.flatMap(a => [order(a.id, 240), {asset: a.id, id: 'back-' + a.id, t: 3000, rtb: true}]);
-  const sim = simulate(world, {orders}), slots = [...sim.runwaySlots].sort((a, b) => a.at - b.at);
+  const sim = simulate(world, {orders}), slots = sim.runwaySlots.filter(s => s.base === 'BASA').sort((a, b) => a.at - b.at);
   assert.equal(slots.length, 6);
   for (const [i, slot] of slots.entries()) {
     if (i) assert.ok(slot.from >= slots[i - 1].until);

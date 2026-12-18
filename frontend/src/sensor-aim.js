@@ -16,8 +16,8 @@
 // exposure is worth: access, reach and resolution are the rules' (sensors.js, game.js).
 import {km, toward, bearing, destination, lookAngles, sunElevation} from './geo.js';
 import {positionAt} from './timeline.js';
-import {passesFor, isSatellite, reachOf, isRadar, tierOf, niirs, sensorFor, standardMode, sharpnessOf} from './sensors.js';
-import {aircraftAt, lookAt, targetsFor, effectsAt, siteState} from './game.js';
+import {passesFor, isSatellite, clampAircraftPan, reachOf, isRadar, tierOf, niirs, sensorFor, standardMode, sharpnessOf} from './sensors.js';
+import {aircraftAt, lookAt, targetsFor, effectsAt, siteState, STEP} from './game.js';
 import {cloudFraction, cflos} from './weather-field.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {aimPoint, SEARCH, searchKind} from './tracks.js';
@@ -82,13 +82,31 @@ export function satelliteAim(world, sim, sat, t, selected = null, reach = null) 
   return {point: {lat: point.lat, lon: point.lon}, idle: {lat: idle.lat, lon: idle.lon}, cue, cueAt: cueAt && {lat: cueAt.lat, lon: cueAt.lon}, weight, phase, pass, from: positionAt(sat.route, t)};
 }
 
+// Each timed leg gives the tangent at its midpoint. Interpolate the turn
+// angle across north, so equal intervals on a circular orbit rotate the
+// image by equal amounts even between the simulator's minute samples.
+function flightHeading(route, t) {
+  const leg = (t - route[0].t) / STEP - .5;
+  const i = Math.max(0, Math.min(route.length - 3, Math.floor(leg)));
+  const a = route[i], b = route[i+1], c = route[i+2];
+  if (!c || b.t - a.t !== STEP || c.t - b.t !== STEP) {
+    const pre = positionAt(route, t - STEP/2), post = positionAt(route, t + STEP/2);
+    return km(pre,post) > .01 ? bearing(pre,post) : 0;
+  }
+  const before = km(a,b) > .01, after = km(b,c) > .01;
+  if (!before) return after ? bearing(b,c) : 0;
+  const start = bearing(a,b);
+  if (!after) return start;
+  const turn = (bearing(b,c) - start + 540) % 360 - 180;
+  return (start + Math.max(0, Math.min(1, leg - i)) * turn + 360) % 360;
+}
+
 // An aircraft's aim. Returns null when it is not flying.
 export function aircraftAim(world, sim, asset, t, selected = null, targets = null) {
   const at = aircraftAt(sim, asset.id, t);
   if (!at || at.lost || !at.airborne || !(at.alt > .05)) return null;
   const profile = asset.profiles[at.profile] || Object.values(asset.profiles)[0], radar = isRadar(profile.mode);
-  const route = sim.aircraft.get(asset.id).route, before = positionAt(route, t - 30), after = positionAt(route, t + 30);
-  const heading = km(before, after) > .01 ? bearing(before, after) : 0;
+  const heading = flightHeading(sim.aircraft.get(asset.id).route, t);
   const idle = destination(at, heading, at.alt / Math.tan((radar ? AIM.radarDown : AIM.turretDown) * Math.PI / 180));
   let cue = null, weight = 0, phase = 'idle';
   const inReach = targets ?? sim.pirs.filter(p => p.issued <= t).map(pir => ({pir, look: lookAt(world, sim, asset, pir, t)})).filter(x => x.look.ok);
@@ -151,14 +169,20 @@ export function steeredLook(world, source, from, base, pir, pan, t, profile = nu
 //   gaze   an aircraft's turret lifted off the ground: {yaw, pitch, fov} in degrees (yaw a true bearing, pitch above
 //          level, fov the lens's field across the picture), or null for the look at the cued point. A free look is for
 //          seeing: it has no target chosen, so nothing can be collected through it.
-export function sightOf(world, sim, source, t, {selected = null, pan = {x: 0, z: 0}, field = null, size = {width: 1920, height: 1200}, mode: wanted = null, gaze = null} = {}) {
-  const orbital = isSatellite(source), targets = targetsFor(world, sim, source, t, wanted);
+export function sightOf(world, sim, source, t, {selected = null, pan = {x: 0, z: 0}, field = null, size = {width: 1920, height: 1200}, mode: wanted = null, gaze = null, feed = null} = {}) {
+  const orbital = isSatellite(source), available = targetsFor(world, sim, source, t, wanted);
+  // The aircraft console should never cycle to an expired requirement, or
+  // attribute a steered exposure to one just because its site is nearby.
+  const targets = feed === 'range' ? available.filter(x => t < x.pir.deadline) : available;
   const aim = orbital ? satelliteAim(world, sim, source, t, selected, new Set(targets.map(x => x.pir.id))) : aircraftAim(world, sim, source, t, selected, targets);
   if (!aim) return {ok: false, orbital, targets, aim: null};
   if (gaze && !orbital) { const free = freeSight(world, sim, source, t, aim, targets, gaze, size, wanted); if (free) return free; }
   const profile = aim.profile || null, chosen = aim.cue && aim.weight >= 1 ? targets.find(x => x.pir.id === aim.cue.id) || null : null;
   const mode = orbital ? source.sensor : chosen ? chosen.look.mode : null;
-  const steer = clampSteer(source, mode || wanted || profile?.mode, pan, profile);
+  let steer = clampSteer(source, mode || wanted || profile?.mode, pan, profile);
+  if (!orbital && chosen && feed === 'range') {
+    steer = clampAircraftPan(source, aim.from, chosen.look.mode, aim.cueAt, steer);
+  }
   let look, at;
   if (chosen) { look = steeredLook(world, source, aim.from, chosen.look, chosen.pir, steer, t, profile); at = look.at; }
   else { at = steer.x || steer.z ? toGeo(aim.point, steer.x, steer.z) : aim.point; look = {...lookFrom(world, source, aim.from, wanted, at, t, profile), dazzle: 0, jam: 0, ccd: false}; }
@@ -173,7 +197,7 @@ export function sightOf(world, sim, source, t, {selected = null, pan = {x: 0, z:
   // More zoom than three screen pixels to a sample shows nothing more.
   const narrowest = Math.min(look.gsd / 3 * size.width, AIM.wide[kind]), shown = Math.max(narrowest, Math.min(AIM.wide[kind], field ?? self));
   const extent = Math.max(aim.cue ? aim.cue.extent_m : 0, shown * 4 / shape), fx = effectsAt(sim, t);
-  return {ok: true, orbital, kind, targets, aim, chosen, steer, at, look, profile, mode: wanted, field: shown, auto: self, narrowest, widest: AIM.wide[kind], extent, zoom: extent * shape / (4 * shown), estimate,
+  return {ok: true, orbital, kind, feed, targets, aim, chosen, steer, at, look, profile, mode: wanted, field: shown, auto: self, narrowest, widest: AIM.wide[kind], extent, zoom: extent * shape / (4 * shown), estimate,
     view: {...look, at, orbital, extent, zoom: extent * shape / (4 * shown),
       // A stand-off orbit can cover all headings while its bearing from
       // the target changes only a few degrees. The display follows the
@@ -255,7 +279,7 @@ export const placeOn = (pir, shot, point) => toGeo(refOf(pir, shot), point.x, po
 export function exposureOf(world, sim, source, t, sight, size, visible) {
   const offer = x => {
     const ref = aimPoint(x.pir, t), own = x.pir.id === sight.chosen.pir.id, offset = own ? sight.steer : toLocal(ref, sight.at);
-    const look = own ? sight.look : sightOf(world, sim, source, t, {selected: x.pir.id, pan: offset, field: sight.field, size, mode: sight.mode}).look, frame = exposureFrame(sight, x.pir);
+    const look = own ? sight.look : sightOf(world, sim, source, t, {selected: x.pir.id, pan: offset, field: sight.field, size, mode: sight.mode, feed: sight.feed}).look, frame = exposureFrame(sight, x.pir);
     // (a requirement whose sensor limits do not let it look here is not offered)
     if (!own && (!look.at || km(look.at, sight.at) > .05)) return null;
     const view = {...sight.view, ...look, at: sight.at, ...frame, flare: look.dazzle ? {lat: ref.lat, lon: ref.lon} : null};

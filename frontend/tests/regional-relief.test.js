@@ -110,3 +110,34 @@ test('the inland airfield keeps its fields while the plain rises into the foothi
     assert.equal(far(ordinary), far(graded));
   }
 });
+
+test('the Palawan interior has wooded uplands above a low approach to Bautista',()=>{
+  const base={lat:9.74,lon:118.75};
+  const local=frameFor({...world,bases:{BAUTISTA:base}},base);
+  const {heightAt}=elevations(local,coastField(local,0,0));
+  assert.ok(heightAt(-6000,0)<30);
+  assert.ok(heightAt(-12000,0)<190);
+  assert.ok(heightAt(-23000,0)>500);
+  // Crossing the spine reaches a lower shoulder and then the west coast.
+  assert.ok(heightAt(-27000,0)<320);
+  assert.equal(heightAt(-32000,0),0);
+});
+
+test('the Palawan ridge keeps its saddles as the foreground chart moves west', () => {
+  const base = {lat: 9.74, lon: 118.75};
+  const local = frameFor({...world, bases: {BAUTISTA: base}}, base);
+  const first = elevations(local, coastField(local, 0, 0));
+  const west = elevations(local, coastField(local, -24000, 12000));
+  let saddles = 0;
+  for (let z = -11250; z < 11250; z += 375) {
+    for (let x = -28000; x < -15500; x += 375) {
+      const h = first.heightAt(x, z);
+      assert.ok(Math.abs(west.heightAt(x, z) - h) < .01);
+      assert.ok(Math.abs(first.heightAt(x, z+375) - h) < 190);
+      assert.ok(Math.abs(first.heightAt(x+375, z) - h) < 190);
+      const sides = Math.min(first.heightAt(x, z-750), first.heightAt(x, z+750));
+      if (sides > h+35) saddles++;
+    }
+  }
+  assert.ok(saddles > 4);
+});

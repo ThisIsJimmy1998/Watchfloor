@@ -29,6 +29,7 @@ import {cruise} from './sanya-liner.js';
 import {iceStore, marketFittings} from './sanya-market.js';
 import {passengerLanding, freightQuay} from './sanya-landings.js';
 import {islandBridge, islandGardens, passengerHall, seafrontHotel} from './sanya-harbour.js';
+import {landingBerths, landingRoad, reserveLandings, yalongLandings} from './yalong-landings.js';
 import {beachFinish} from './beach-finish.js';
 import {tagBeaches,beachPlan,beachStones,drySand} from './sanya-strand.js';
 import {plantValley} from './sanya-fields.js';
@@ -54,7 +55,7 @@ import {land, rounded, blob, random, finishGround} from './target-ground.js';
 import {draft, paint, hash, P} from './target-works.js';
 import {shipModel} from './target-ships.js';
 import {rampMesh} from './ramp-aircraft.js';
-import {shore, eastBase} from './scenes-yulin.js';
+import {shore, eastBase, BASE_COAST, SUBS_COAST} from './scenes-yulin.js';
 import {buildOlongapoScene} from './scenes-olongapo.js';
 import {buildSubicScene} from './scenes-subic.js';
 import {toLocal} from './world-frame.js';
@@ -79,10 +80,7 @@ const pointOn = (line, t) => { const n = line.length - 1, f = Math.max(0, Math.m
 // ---- The ground the scenes at Yulin lay, as they lay it (scenes-yulin.js: eastBase and SUBS). The place's own chart
 // of the water holds it, so that the water is the same whichever chart the world's sea reads; a test holds the two equal.
 const FAR = 3000;
-export const BASE_COAST = [[FAR, 1480], [2350, 1430], [2020, 1310], [1850, 1160], [1800, 1000], [1870, 700], [1830, 380], [1640, 100], [1380, -150], [1100, -280], [900, -326], [770, -336],
-  [640, -338], [-640, -338], [-760, -332], [-950, -300], [-1200, -200], [-1480, 20], [-1700, 330], [-1800, 700], [-1760, 1000], [-1810, 1165], [-2000, 1330], [-2300, 1440], [-FAR, 1500]];
-export const SUBS_COAST = [[2600, -330], [1600, -310], [1000, -256], [780, -248], [670, -262], [670, -400], [-670, -400], [-670, -262], [-800, -232], [-1000, -180], [-1130, -70], [-1160, 60], [-1080, 170],
-  [-900, 228], [-700, 244], [-590, 262], [-566, 300], [-566, 600], [-620, 660], [-800, 720], [-1000, 840], [-1100, 1000], [-1150, 1400], [-1200, 2400]];
+export {BASE_COAST, SUBS_COAST};
 export const baseGround = () => [[-FAR, -2600], [FAR, -2600], ...shore(BASE_COAST, 9, 2)];
 export const subsGround = () => [[-2600, 2400], [-2600, -2400], [2600, -2400], ...shore(SUBS_COAST, 7, 5)];
 const BASE_BOX = [-FAR, -2600, FAR, 1500], SUBS_BOX = [-2600, -2400, 2600, 2400];
@@ -115,7 +113,7 @@ function raster() {
     }
     return true;
   };
-  return {fill, at, band, clear};
+  return {fill, at, band, clear, cells};
 }
 
 // ---- The coast. One closed outline of the mainland, east of Sanya Bay round to Haitang Bay, with the ground of the
@@ -602,7 +600,9 @@ function magazines(d, x, z, yaw, cols, seed) {
 // Leave the deep-water craft where they are, but ease the few right in
 // the breakers out past the surf. Avoid the neighbouring scenes' water.
 function fishingFleet(R, ox, oz) {
-  const boats = [];
+  const boats = landingBerths.map(({at:[x,z],kind,heading}) => ({
+    ...shipModel(kind), x:x-ox, z:z-oz, heading
+  }));
   function moor(x, z, i, bay) {
     if (R.at(x, z) & ON) return;
     for (let r = 0; r <= 800; r += 40) for (let j = 0; j < (r ? 12 : 1); j++) {
@@ -763,7 +763,35 @@ const plans = new Map();
 function onAttach(build, ...data) {
   return group => build(group, ...data);
 }
-const mainlandFinish = material => beachFinish(material, true);
+// Keep Sanya's avenues and districts readable after individual roofs
+// shrink below a pixel. Use the same 20 m layout as the scene, filtered
+// over the ground footprint of each sample. No objects or evidence are
+// added to the picture. Local mesh coordinates keep it fixed as we turn.
+function districtReturns(material, plan) {
+  const texture = new THREE.DataTexture(plan.returns, NX, NZ, THREE.RedFormat);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  const before = material.onBeforeCompile, key = material.customProgramCacheKey();
+  material.onBeforeCompile = shader => {
+    before(shader);
+    shader.uniforms.wfDistrict = {value:texture};
+    shader.uniforms.wfTownBox = {value:new THREE.Vector4(BX0-plan.ox, BZ0-plan.oz, NX*CELL, NZ*CELL)};
+    shader.vertexShader = 'varying vec2 wfSanyaXZ;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nwfSanyaXZ = position.xz;');
+    shader.fragmentShader = 'varying vec2 wfSanyaXZ; uniform sampler2D wfDistrict; uniform vec4 wfTownBox;\n' +
+      shader.fragmentShader.replace('/*wf-site-finish*/', `
+        if (wfSensor > .5 && wfSensor < 1.5) {
+          float landUse = texture2D(wfDistrict, (wfSanyaXZ - wfTownBox.xy) / wfTownBox.zw).r;
+          radar *= mix(1., clamp(1. + 2.1 * (landUse - .5), .18, 2.), smoothstep(5., 24., wfPixel));
+        }
+        /*wf-site-finish*/`);
+  };
+  material.customProgramCacheKey = () => key + '-sanya';
+  beachFinish(material, true);
+  return texture;
+}
 
 // Match the gates in eastBase and SUBS in their own frames. The main
 // wharf shifts with SORTIE and Longpo may only have a background quay.
@@ -795,7 +823,7 @@ function planOf(lay) {
   // (the ground is noted here and laid by each scene that draws the place: see buildCountryScene)
   const land = (g, points, options) => { specs.push([points, options]); };
   land(group, coast.visible.map(here), {h: 3.02, color: FOREST, kind: 'scrub', edge: 'beach',
-    mainland: true, finish: mainlandFinish});
+    mainland: true});
   R.fill(coast.visible, ON);
   for (const [a, b, c, e] of coast.allBoxes) { R.fill([[a - 30, b - 30], [c + 30, b - 30], [c + 30, e + 30], [a - 30, e + 30]], SCENE); R.fill([[a - 700, b - 700], [c + 700, b - 700], [c + 700, e + 700], [a - 700, e + 700]], FRINGE); }
   // ---- the beaches: a band of sand above the swash, wide and white at Yalong Bay, narrower and greyer at Sanya Bay
@@ -862,6 +890,7 @@ function planOf(lay) {
     [[[-8200, -3500], [-10200, -5600], [-12600, -7600], ...access], 22, 0, 'airport'],                          // Yingbin Road to the airport
     [[[-6450, -1700], [-6100, -3000], [-5950, -4500], [-6300, -6400], [-7500, -9050]], 18, 0, 'east'],                               // Hedong's avenue north
     ...portLinks(lay),
+    [landingRoad, 10, 0],
     [[[-4600, -700], [-4300, -2000], [-3300, -2950], [-1000, -3000], [2600, -2950], [5000, -3150], [6300, -2300], [9000, -2400], [10800, -1400]], 14, 0],   // over to Yalong Bay and Longpo
     [[[-1000, -3000], [-800, -6000], [1500, -6800], [3000, -9800]], 12, 0], [[[6300, -2300], [6600, -6000], [7300, -8450]], 12, 0],                                       // north to the expressway
     [[[-6050, -3600], [-3000, -3700]], 12, 0], [[[-7700, -6200], [-11000, -7000], [-14000, -8400]], 10, 0, 'market'], [[[-5950, -4500], [-1000, -4800]], 10, 0],
@@ -886,11 +915,14 @@ function planOf(lay) {
     for (const [x, z] of arm.centre)
       R.fill(Array.from({length: 16}, (_, i) => [x + r * Math.cos(i * Math.PI / 8), z + r * Math.sin(i * Math.PI / 8)]), WET);
   }
-  // the airport: its frame, along the runway (08/26, about 076 degrees true)
-  R.fill([at(-2190,-875),at(2190,-875),at(2190,355),at(-2190,355)], BUSY);
+  // Only the paved surfaces of Phoenix Airport are low returns. Leave
+  // its grass at the local terrain tone until the buildings resolve.
+  R.band([at(-1850,0),at(1850,0)], 45, BUSY);
+  R.band([at(-1650,-180),at(1650,-180)], 23, BUSY);
 
   const grades={}, litRoads=[];
   inRef(d, () => {
+    yalongLandings(d);
     for (const [pts, w, rail, name] of roads) {
       let grade;
       if (!rail && w < 20 && pts.some(([x, z]) => x < -4000 && z < -1450))
@@ -934,6 +966,11 @@ function planOf(lay) {
     [[[-5340, -5090], [-5000, -5720], [-4260, -5890], [-3690, -5500], [-3670, -5050], [-4460, -5290]], .39, 118, [.12, .45, .29, .14], 12],
   ];
   for (const [poly] of districts) R.fill(poly, CITY);
+  // Snapshot before later construction starts reusing BUSY for the
+  // footprints of small objects, yards and individual trees.
+  const returns = R.cells.map(c => c & WET ? 12 : c & BUSY ? 24 : c & CITY ? 225 : 128);
+  R.fill([at(-2190,-875),at(2190,-875),at(2190,355),at(-2190,355)], BUSY);
+  reserveLandings(R, BUSY);
   const townBulk = bulk(), fastTown = fast(town, townBulk);
   const navy = draft(), B = lay.base;
   // (the ground the air-defence battery at Yulin stands on is kept clear: country-places.js SAM_YULIN, scenes-sites.js)
@@ -952,7 +989,7 @@ function planOf(lay) {
   for (const [lane,width] of litRoads)
     vergeLights(posts,lamps,lane,width,clear,{base:3.02,floor:.093});
   for (const [x,z] of posts) d.claim(x,z,.54,.54,.54);
-  const plan = {lay, ox, oz, specs, river, highways, lights, strands, roads: cityRoutes(grades), trips: [],
+  const plan = {lay, ox, oz, specs, returns, river, highways, lights, strands, roads: cityRoutes(grades), trips: [],
     outputs: [onAttach(avenueLights, posts)], done: false, heightAt: null};
   // what a stage adds: a works draft or a mesh, built once and shared by every scene that draws the place
   const emit = o => { coastalBatches(o); o.traverse(m => { if (m.geometry) m.geometry.userData.shared = true; }); plan.outputs.push(o); };
@@ -1223,7 +1260,12 @@ export function buildCountryScene(place, world = null) {
   for (const [points, options] of plan.specs)
     land(group,points,options.kind==='sand' ? {...options,surface:drySand(points)} : options);
   finishGround(group, 0);
-  tagBeaches(group.userData.ground.lands.find(l=>l.mainland).mesh.geometry,plan.strands);
+  // The next bay lies just beyond the eastern edge. Let the regional
+  // coastline resume there instead of extending the scene's sea to 100 km.
+  group.userData.ground.coastReach = 6500;
+  const mainland = group.userData.ground.lands.find(l=>l.mainland).mesh;
+  tagBeaches(mainland.geometry, plan.strands);
+  const districtMap = districtReturns(mainland.material, plan);
   const {heightAt} = group.userData.ground;
   const estuary = riverSheet(plan.river, here);
   group.add(estuary, plan.highways.clone());
@@ -1294,6 +1336,7 @@ export function buildCountryScene(place, world = null) {
     get pending() { return !spill; },
     finish() { advance(plan, heightAt, true); attach(); },
     dispose() {
+      districtMap.dispose();
       base?.userData.disposeTraffic();
       life.dispose();
       traffic.dispose();

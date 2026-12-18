@@ -4,7 +4,7 @@
 import {km,roll} from './geo.js';
 import {isSatellite,passesFor} from './sensors.js';
 import {cloudFraction} from './weather-field.js';
-import {patrolsFor,reviewPatrols} from './red-patrols.js';
+import {patrolsFor,reviewPatrols,patrolAt,picketTransit} from './red-patrols.js';
 import {scoutFlight,skyWindows,patrolFlight} from './red-sky.js';
 
 const HOUR=3600;
@@ -79,15 +79,20 @@ export function assessPicture(reports,t) {
   return {forecast,fields:[...fields.values()],plots:[...latest.values()].filter(r=>r.count)};
 }
 
-export function createRedWatch(world) {
+export function createRedWatch(world,legacyPasses=false) {
   const {duration,seed,bases}=world;
   const sectors=Object.values(world.sectors), ids=sectors.map(s=>s.id).sort();
   const stations=stationsOf(world);
   const sats=world.satellites.filter(isSatellite);
-  const blueLooks=sats.reduce((n,sat)=>n+sectors.reduce((m,s)=>m+passesFor(world,sat,s).length,0),0);
+  const blueLooks=sats.reduce((n,sat)=>n+sectors.reduce((m,s)=>m+passesFor(world,sat,s,legacyPasses).length,0),0);
   const windows=skyWindows(seed,duration,ids,sats.length,blueLooks);
   const reports=[],flights=[],reviews=[];
   const fleet=patrolsFor(world);
+  const shipRadars=new Map();
+  for (const site of world.threats || []) if (site.kind==='ship_sam') {
+    const ship=fleet.find(v=>v.sector===site.sector && !v.reserve);
+    if (ship) shipRadars.set(site.id,ship);
+  }
   const fighters=(world.threats||[]).filter(s=>s.kind==='fighters').map(s=>patrolFlight(world,s));
   const state={stations,windows,flights,reports,reviews,blueLooks,fleet,fighters};
   const fields=Object.keys(bases).sort();
@@ -133,7 +138,8 @@ export function createRedWatch(world) {
     if (t%300===0) {
       const active=new Map();
       for (const station of stations) {
-        const count=sighting(contacts,station,station.extent);
+        const ship=shipRadars.get(station.id);
+        const count=sighting(contacts,ship ? patrolAt(ship,t) : station,station.extent);
         if (count>(active.get(station.sector)?.count || 0)) active.set(station.sector,{station,count});
       }
       for (const sector of new Set(stations.map(s=>s.sector))) {
@@ -158,7 +164,7 @@ export function createRedWatch(world) {
       }
     }
     for (const f of flights) {
-      if (t<f.from || t>=f.until || (t-f.from)%600!==0) continue;
+      if (t<f.from || t>=f.until || t>=f.end || (t-f.from)%600!==0) continue;
       const base=bases[f.base];
       if (obscured(base,t,f.id)) continue;
       const count=contacts.filter(a=>!a.airborne && inArea(a,base,4)).length;
@@ -182,6 +188,8 @@ export function createRedWatch(world) {
     for (const r of plots) add('aircraft_detection',{sector:r.sector,source:r.source,t_detected:r.t,
       count:r.count,report:r.id});
     for (const p of forecast) add('anticipated_activity',p);
+    for (const ship of fleet) if (ship.reserve)
+      add('own_picket',{sector:ship.sector,transit:picketTransit(ship,t)});
     const patrols=reviewPatrols(fleet,t,forecast);
     reviews.push({t,forecast,patrols,fields:fields.map(r=>r.id),tracks:plots.map(r=>r.id)});
   }

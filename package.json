@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node frontend/build.mjs",
     "test": "node --test frontend/tests/*.test.js",
-    "test:browser": "node frontend/tests/browser.mjs"
+    "test:browser": "node frontend/tests/browser.mjs",
+    "test:fpv": "node frontend/tests/fpv-console.browser.mjs"
   },
   "dependencies": {"three": "^0.182.0"},
   "devDependencies": {"esbuild": "^0.27.0", "@playwright/test": "^1.58.0"}

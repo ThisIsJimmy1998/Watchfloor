@@ -2,6 +2,7 @@
 // plots facing those streets. The camera can cull it, never reshape it.
 import * as THREE from 'three';
 import {cityWriter} from './city-build.js';
+import {parkingSpaces,parkedCars} from './village-parking.js';
 import {parcels} from './airfield-parcels.js';
 import {hash} from './target-works.js';
 import {toLocal} from './world-frame.js';
@@ -92,7 +93,7 @@ export function planVillage(frame,chart,i,j,claims=[],home=null,grid=ruralGrid(f
   const step=58+rnd(47)*21, depth=43+rnd(48)*17;
   const skew=(rnd(49)-.5)*.68, bend=(rnd(50)-.5)*.62;
   const sites=[], streets=[], yards=[], gardens=[], lots=parcels();
-  const district={x,z,rank,sites,streets,yards,gardens,lots};
+  const district={x,z,seed,rank,sites,streets,yards,gardens,lots};
   // Each side of the main street can follow a different field boundary.
   // A shared junction keeps the resulting, slightly splayed blocks closed.
   const fan=(rnd(65)-.5)*.46;
@@ -170,8 +171,15 @@ export function planVillage(frame,chart,i,j,claims=[],home=null,grid=ruralGrid(f
       if (rank>=2 && !hall && main && run>55) {
         const px=(start[0]+end[0])/2+side*s*18, pz=(start[1]+end[1])/2+side*c*18;
         if (fits(px,pz,20) && lots.house(identity,px,pz,34,23,yaw)) {
-          yards.push({x:px,z:pz,c,s,l:34,w:23,colour:0x928b77});
-          sites.push({x:px+8*c,z:pz-8*s,c,s,l:14,w:19,h:6.4,wall:0xc8bca3,roof:0x725350,id:101,kind:'hall'});
+          // Extend the paved lot to the main street. The tree exclusion
+          // includes the entrance between the first bay and the stalls.
+          const verge=18-11.5-width/2;
+          yards.push({x:px-side*s*verge/2,z:pz-side*c*verge/2,c,s,l:34,w:23+verge,colour:0x928b77});
+          lots.street([px-7.6*c-side*s*11.3,pz+7.6*s-side*c*11.3],
+            [px-7.6*c-side*s*18,pz+7.6*s-side*c*18],5.4);
+          const id=1+Math.floor(rnd(88)*996);
+          sites.push({x:px+8*c,z:pz-8*s,c,s,l:14,w:19,h:5.7+1.8*rnd(89),side,kind:'hall',id,
+            wall:WALLS[id%WALLS.length],roof:ROOFS[Math.floor(rnd(90)*ROOFS.length)]});
           hall=true;
           continue;
         }
@@ -197,7 +205,7 @@ export function planVillage(frame,chart,i,j,claims=[],home=null,grid=ruralGrid(f
         const id=1+5*Math.floor(831*r(6));
         const storeys=shop || (rank>1 && r(7)<.22) ? 2 : 1;
         const roof=ROOFS[Math.floor(ROOFS.length*r(8))],wall=WALLS[Math.floor(WALLS.length*r(9))];
-        sites.push({x:px,z:pz,c,s,l,w,h:3.08*storeys+.36+r(10),wall,roof,id,kind:shop?'shop':'house'});
+        sites.push({x:px,z:pz,c,s,l,w,h:3.08*storeys+.36+r(10),wall,roof,id,side,kind:shop?'shop':'house'});
         yards.push({x:tx-side*s*.7,z:tz-side*c*.7,c,s,l:l+1.1,w:depth,
           colour:shop?0x878175:r(8)<.47?0x766b54:0x626643});
       }
@@ -224,8 +232,12 @@ export function planVillage(frame,chart,i,j,claims=[],home=null,grid=ruralGrid(f
         lane(grid.u(tx,tz),grid.v(tx,tz),!hub.second)<21 ||
         !lots.house(identity,tx,tz,l+1,24,Math.atan2(s,c))) continue;
     sites.push({x:px,z:pz,l,w,c,s,h:3.7+2*r(5),wall:WALLS[Math.floor(r(6)*WALLS.length)],
-      roof:ROOFS[Math.floor(r(7)*ROOFS.length)],id:2+Math.floor(r(8)*830),kind:shop?'shop':'house'});
-    yards.push({x:tx,z:tz,c,s,l:l+1,w:24,colour:shop?0x877a68:0x696143});
+      roof:ROOFS[Math.floor(r(7)*ROOFS.length)],id:2+Math.floor(r(8)*830),side,kind:shop?'shop':'house'});
+    // The shoulder ends 5.5 m from the centreline. Carry one entrance
+    // across the verge, leaving the rest of the frontage unpaved.
+    const u=(r(9)-.5)*.44*l;
+    const entry={x:a+u*c+side*s*4.2,z:b-u*s+side*c*4.2,width:shop?5.2:3.7};
+    yards.push({x:tx,z:tz,c,s,l:l+1,w:24,colour:shop?0x877a68:0x696143,entry});
   }
   // Break up the transition to fields with fruit trees and groves. Only
   // plant once every lot and lane, including the market court, is known.
@@ -245,14 +257,76 @@ export function planVillage(frame,chart,i,j,claims=[],home=null,grid=ruralGrid(f
   return district;
 }
 
+const awnings = [0x8f4235,0x42747b,0xd1a255,0x617f52,0x556f9a];
+
+// The sign of the frontage follows the side of the street. Recess the
+// shopfronts and wings into their plots, leaving both verges clear.
+function frontage(writer, site, heightAt) {
+  const {x,z,c,s,l,w,h,wall,roof,id,kind,side}=site;
+  const at=(u,v)=>[x+c*u+s*v,z-s*u+c*v];
+  // Keep the eaves at their planned plot height even when the main
+  // volume shifts on a sloping yard to leave room for an extension.
+  const rise=centre=>h+heightAt(x,z)-heightAt(...centre);
+  if (kind==='shop') {
+    const depth=1.6+(id%3)*.32;
+    const centre=at(0,side*depth*.5);
+    writer.box(...centre,l,w-depth,rise(centre),wall,roof,0,c,s,id,id%3===1);
+    const shade=awnings[(id>>2)%awnings.length];
+    writer.box(...at(0,side*(depth-w)*.5),l*.96,depth+.12,.29,shade,shade,
+      heightAt(...centre)+3.02+2.85,c,s,-1,false,false);
+  } else if (kind==='house' && id%3===0) {
+    const front=side*w*.16;
+    const wing=id%2 ? 1 : -1;
+    const centre=at(0,front);
+    writer.box(...centre,l,w*.68,rise(centre),wall,roof,0,c,s,id);
+    writer.box(...at(wing*l*.23,-side*w*.32),w*.36,l*.48,h*.78,wall,
+      ROOFS[(id>>3)%ROOFS.length],0,-s,c,id);
+  } else {
+    const profile=id%4===1 ? 'hip' : kind==='hall' || id%7!==0;
+    writer.box(x,z,l,w,h,wall,roof,0,c,s,id,profile);
+  }
+  if (kind==='hall') {
+    // The covered hall occupies one end of a 34 by 23 m court.
+    // Leave a central aisle between the produce stalls and loading bays.
+    const produce=[0x83972f,0xc89131,0x64702e,0xb35e3f];
+    // Smaller markets keep a wider delivery entrance at the road.
+    const first=id%3===0 ? 1 : 0;
+    for (let i=first;i<4;i++) {
+      const v=side*(i*4.3-6.45), centre=at(-10.4,v);
+      const ground=heightAt(...centre), counter=ground+3.02+1.14;
+      const support=(u,v,l,w,h,wall)=> {
+        const foot=at(u,v);
+        writer.box(...foot,l,w,h+ground-heightAt(...foot),wall,wall,0,c,s,-1,false);
+      };
+      const colour=awnings[(id+(id%2?1:3)*i)%awnings.length];
+      writer.surface(...centre,4.1,3.74,c,s,0x615748,.157);
+      // A shallow counter with two trays faces the loading aisle.
+      // The pitched canopy rests on posts and a rear partition.
+      support(-11.67,v,.79,3.48,1.14,0x9a7852);
+      support(-8.82,v,.42,3.44,2.67,0x9e8c72);
+      for (const sign of [-1,1]) {
+        support(-12.11,v+sign*1.66,.12,.12,2.67,0x635f53);
+        const tint=produce[(id+i+Number(sign>0))%produce.length];
+        writer.box(...at(-11.7,v+sign*.72),.64,1.29,.22,0x826549,tint,counter,c,s,-1,false,false);
+      }
+      writer.box(...centre,4.2,3.8,.13,0x64513f,colour,counter+1.49,c,s,-1,(id+i)%4!==0,false);
+    }
+    // Bay markings are draped at the same pitch as the loading court.
+    for (let i=-3;i<=3;i++)
+      writer.surface(...at(-20.8,i*3.1),4.95,.14,c,s,0xd4ccac,.173);
+    writer.surface(...at(-23.28,0),.17,18.72,c,s,0xd4ccac,.173);
+  }
+}
+
 // One draw per settlement. All vertices stay at their built elevation.
 // The land pass and the mask pass see exactly the same geometry.
 export function villageMesh(plan,chart,material) {
   const writer=cityWriter(null,chart.relief.heightAt);
-  for (const {x,z,c,s,l,w,h,wall,roof,id} of plan.sites)
-    writer.box(x,z,l,w,h,wall,roof,0,c,s,id);
-  for (const {x,z,c,s,l,w,colour} of plan.yards)
+  for (const site of plan.sites) frontage(writer,site,chart.relief.heightAt);
+  for (const {x,z,c,s,l,w,colour,entry} of plan.yards) {
     writer.surface(x,z,l,w,c,s,colour,.13);
+    if (entry) writer.surface(entry.x,entry.z,entry.width,3.2,c,s,0x90836c,.117);
+  }
   for (const {start,end,width,kind} of plan.streets) {
     const length=Math.hypot(end[0]-start[0],end[1]-start[1]);
     const c=(end[0]-start[0])/length, s=(start[1]-end[1])/length;
@@ -277,6 +351,8 @@ export function villageLayer(home, material, plant) {
     group.remove(entry.mesh);
     entry.mesh.traverse(o=>{
       if (o.isInstancedMesh) o.dispose();
+      // The parking group borrows both vehicle bodies from the airfield fleet.
+      if (entry.cars && o.parent===entry.cars) return;
       if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose();
     });
   }
@@ -325,10 +401,25 @@ export function villageLayer(home, material, plant) {
         plant?.(mesh,plan.gardens);
         group.add(mesh);
       }
-      cache.set(key,{mesh,lots:plan?.lots,last:generation});
+      cache.set(key,{mesh,spaces:plan && parkingSpaces(plan,chart.relief.heightAt),lots:plan?.lots,last:generation});
     }
     for (const [key,entry] of cache) {
-      if (entry.mesh) entry.mesh.visible=entry.last===generation;
+      if (entry.mesh) {
+        entry.mesh.visible=entry.last===generation;
+        if (entry.mesh.visible) {
+          // Instantiate only where the street is resolved. Compact cars
+          // share one draw, with at most one delivery van at the market.
+          const {center,radius}=entry.mesh.geometry.boundingSphere;
+          const range=Math.hypot(center.x-eye.x,center.y-eye.alt,center.z-eye.z);
+          const near=(range-radius)*anglePerPixel<1.05;
+          if (near && entry.cars===undefined) {
+            entry.cars=parkedCars(entry.spaces);
+            if (entry.cars) entry.mesh.add(entry.cars);
+            entry.spaces=null;
+          }
+          if (entry.cars) entry.cars.visible=near;
+        }
+      }
       if (entry.last!==generation && (cache.size>192 || generation-entry.last>80)) {
         remove(entry);
         cache.delete(key);

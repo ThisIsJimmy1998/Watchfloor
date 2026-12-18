@@ -8,8 +8,19 @@ export const lightTime={value:0};
 export const rainLight={value:0};
 export const surfaceWet={value:0};
 export const rainNow={value:0};
+// The same diffuse twilight on the ground in the map, chart and cameras.
+// Inputs are the sine of local solar elevation. Lamps have their own fade.
+const twilightStart = -.105, twilightEnd = .24;
+export function daylightAt(sunY) {
+  const a = Math.min(1, Math.max(0, (sunY - twilightStart) / (twilightEnd - twilightStart)));
+  return a * a * (3 - 2 * a);
+}
+export const daylightGLSL = y => `smoothstep(${twilightStart}, ${twilightEnd}, ${y})`;
+
+const lampsOff = .05234, lampRange = .15687;
+export const duskGLSL = y => `smoothstep(0., ${lampRange}, ${lampsOff} - ${y})`;
 export function dusk(sunY) {
-  const a=Math.min(1,Math.max(0,(.05234-sunY)/.15687));
+  const a=Math.min(1,Math.max(0,(lampsOff-sunY)/lampRange));
   return a*a*(3-2*a);
 }
 export function setNightLight(mode,sunY,t,weather=null) {

@@ -12,6 +12,7 @@ import {riverBridge} from './airfield-river.js';
 import {floodClearance} from './country-river.js';
 
 export const floor = 3.02;
+export const basaFence = [[-1700, 260], [1700, 260], [1700, -430], [1560, -960], [-1150, -960], [-1700, -480]];
 
 // A short paved grade and two kerbs take each approach up from the
 // regional plain onto the raised level of the field perimeter.
@@ -32,28 +33,38 @@ function grade(d, start, end, high) {
 }
 
 function highways(d, site, high) {
-  const {north, south} = riverBridge(d);
-  avenue(d, 9.5, [[-3620,-2720],[-3310,-3030],[-2790,-3410],[-2450,-3480],[-2195,-3300],[-2095,-3131],north], 110);
-  // The old road rejoins the regional highway at the north and south
-  // margins. Keep those outer stretches straight through the blend.
-  avenue(d, 9.5, [[-2231,-4090],[-2246,-3820],[-2259,-3570],[-2195,-3300]], 120);
-  avenue(d, 9.5, [[-3020,1410],[-3070,1660],[-2890,2320],[-2690,2810],[-2648,3260],[-2686,3890]], 121);
-  avenue(d, 9.5, [south,[-1650,-2160],[-1620,-1770],[-1700,-1240],[-1880,-250]], 111);
-  avenue(d, 8.8, [[-1880,-250],[-2060,140],[-2230,550],[-2500,900],[-3130,1510],[-3690,1920]], 112);
-  const west = grade(d, site([-400,-975]), site([-400,-958]), high);
-  const east = grade(d, site([1643,-700]), site([1620,-700]), high);
-  avenue(d, 7.4, [[-1880,-250],[-1680,-335],[-1440,-290],[-1180,-174],west], 113);
-  avenue(d, 7.4, [east,site([1780,-700]),[630,-2040],[1220,-2150],[1650,-1890],[2100,-1200]], 114);
-  avenue(d, 8.4, [[-2500,900],[-1990,1340],[-1420,1860],[-900,2100],[-548,2134],[20,1950],[900,1500]], 115);
+  const {west, east} = riverBridge(d);
+  const westTurn = [-2340,1180], eastTurn = [-1340,991];
+  // The two town streets meet on the raised crossing. All branches
+  // terminate on their own bank, including the two fringe highways.
+  avenue(d, 9.5, [[-3620,-2720],[-3300,-2180],[-3090,-1370],[-2860,-803],[-2690,-271],
+    [-2540,156],[-2450,752],westTurn,[-2070,1140],west], 110);
+  avenue(d, 9.5, [[-2231,-4090],[-2246,-3820],[-2210,-3550],[-2050,-3120],[-1820,-2490],[-1620,-1770]], 120);
+  avenue(d, 9.5, [[-3130,1510],[-3070,1660],[-2890,2320],[-2690,2810],[-2648,3260],[-2686,3890]], 121);
+  avenue(d, 9.5, [east,eastTurn,[-1280,690],[-1380,170],[-1580,-425],[-1660,-1110],[-1620,-1770]], 111);
+  avenue(d, 8.8, [westTurn,[-2690,1335],[-3130,1510],[-3690,1920]], 112);
+  // Each gate faces its own approach off the town ring road. The two
+  // ramps stay in field coordinates, the road network in map coordinates.
+  const main = grade(d, site([-400,-975]), site([-400,-958]), high);
+  const southGate = grade(d, site([1643,-700]), site([1620,-700]), high);
+  avenue(d, 7.4, [[1500,300],[1330,92],[1170,-42],main], 113);
+  avenue(d, 7.4, [southGate,site([1780,-700]),[-91,1960],[20,1950]], 114);
+  const nearNorth = grade(d, site([-1720,177]), site([-1698,177]), high);
+  const nearSouth = grade(d, site([1720,177]), site([1698,177]), high);
+  avenue(d, 7.4, [[-1620,-1770],[-960,-1900],[-250,-1960],[630,-2040],[1220,-2150],[1650,-1890],[2100,-1200]], 130);
+  avenue(d, 6.1, [[630,-2040],[680,-1820],nearNorth], 131);
+  const turn = site([1780,177]);
+  avenue(d, 6.1, [turn,nearSouth], 132);
+  avenue(d, 8.4, [eastTurn,[-1242,1145],site([1740,365]),turn,[-946,1770],[-900,2100],[-548,2134],[20,1950],[900,1500]], 115);
   avenue(d, 8.4, [[900,1500],[1280,920],[1500,300],[2100,-1200],[2160,-1740],[1890,-2610],[1500,-3450]], 116);
   avenue(d, 7.7, [[900,1500],[1310,1660],[1970,1880],[2300,2000],[2760,1950],[3450,1700]], 117);
   avenue(d, 7.2, [[-900,2100],[-460,2680],[50,3080],[600,3450]], 118);
   avenue(d, 6.8, [[2100,-1200],[2760,-740],[3450,-300]], 119);
   // Smaller loops follow the villages. Each one meets a through road
   // before the town's individual blocks and gardens are subdivided.
-  avenue(d, 6.1, [[-900,2100],[-941,2300],[-1180,2555],[-1460,2680],[-2060,2530],[-2560,2250],[-2890,2320]], 122);
-  avenue(d, 6.4, [[-1880,-250],[-2080,-455],[-2260,-765],[-2480,-948],[-2840,-950],[-3120,-830],[-3440,-704],[-3760,-577]], 123);
-  avenue(d, 6.1, [[-2480,-948],[-2670,-1530],[-2060,-1700],[-1620,-1770]], 124);
+  avenue(d, 6.1, [westTurn,[-2220,1640],[-2130,2060],[-2260,2290],[-2560,2250],[-2890,2320]], 122);
+  avenue(d, 6.4, [[-2860,-803],[-3120,-830],[-3440,-704],[-3760,-577]], 123);
+  avenue(d, 6.1, [[-3440,-704],[-3640,-1200],[-3550,-1490],[-3090,-1370]], 124);
   avenue(d, 6.6, [[1890,-2610],[1490,-2910],[1040,-2990],[750,-2860],[660,-2460],[630,-2040]], 125);
   avenue(d, 6.6, [[1890,-2610],[2330,-2540],[2720,-2480],[3030,-2260],[3260,-1990],[3610,-1430],[3450,-300]], 126);
   avenue(d, 6.2, [[2300,2000],[2600,1710],[2870,1480],[3260,820],[3470,300],[3450,-300]], 127);
@@ -79,13 +90,14 @@ function farmyards(d, track, site, free) {
   };
   const [x, z] = site([1, 0]);
   const yaw = Math.atan2(-z, x);
-  for (const [u, v] of [[-1780,480],[-1210,508],[-589,513],[440,516],[1340,548],[1740,565],[1890,560],[2270,524]]) {
+  for (const [u, v] of [[-1780,480],[-1210,508],[-589,513],[440,516],[930,497],[1210,526]]) {
     const home = site([u, v]), from = site([u + 6, v + 6]), end = nearest(from);
     if (d.taken(...home, 23) || !free(...home) || !free(...end)) continue;
     const [a, b] = from, [c, e] = end;
     if (!free((a + c) * .5, (b + e) * .5)) continue;
     const size = 22 + 16 * hash(u);
     const near = Math.hypot(a - c, b - e);
+    if (near > 90) continue;
     if (!lots.plots.house(d, ...home, size, 13, yaw)) continue;
     d.shed(...home, size, 13, 6, {yaw, roof: hash(v) > .4 ? P.roofGrey : P.roofRed, seed: u, plant: false});
     d.plate(...site([u, v + 11]), size + 7, 11, P.old, .053, yaw);
@@ -103,7 +115,7 @@ export function ricePlain(town, site, base, top) {
   lots.elevation = floor;
   highways(d, site, top - floor);
   const banks = watercourses();
-  const track = curved([[-2140, 521], [-860, 559], [524, 554], [1600, 618], [2450, 571]].map(site), 69);
+  const track = curved([[-250,-1960], ...[[-1850,521],[-860,559],[524,554],[1160,584]].map(site), [-1340,991]], 69);
   for (let i = 1; i < track.length; i++) {
     const [x, z] = track[i - 1], [a, b] = track[i], run = Math.hypot(a - x, b - z);
     const dx = .4 * (a - x) / run, dz = .4 * (b - z) / run;
@@ -129,7 +141,9 @@ export function ricePlain(town, site, base, top) {
   for (const [x, z, nx, nz, yaw, sd] of [
     [-1050,2550,12,9,-.7,3], [2450,-1050,11,8,.3,4], [1850,2250,9,7,1.1,6],
     [-2450,-850,8,12,.2,7], [2900,1500,7,9,-.2,8], [700,-2850,11,7,.4,9],
-    [-300,3000,9,7,.1,10], [3000,-2300,8,8,0,11], [-2630,-3430,12,7,.25,12],
+    [-300,3000,9,7,.1,10], [3000,-2300,8,8,0,11], [-1900,-3070,9,7,.25,12],
+    [-1070,500,13,15,.33,13], [-475,2110,12,11,-.3,14], [1370,-625,10,15,.41,15],
+    [-1300,-115,9,9,-.17,16], [-1053,918,6,8,.06,17], [962,1145,6,13,.64,18],
   ]) ward(town, d, free, x, z, nx, nz, yaw, sd, .71, .2);
   roadside(d, free);
   return {d, free, banks, trees, addClock};

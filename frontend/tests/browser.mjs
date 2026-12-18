@@ -10,6 +10,7 @@ import { assess } from '../src/scoring.js';
 import { UNDETERMINED, answerKey } from '../src/target-data.js';
 import { truthAt, isMoving, SEARCH, searchKind, motionOf } from '../src/tracks.js';
 import { km } from '../src/geo.js';
+import { sightOf } from '../src/blue-sight.js';
 import { toLocal } from '../src/world-frame.js';
 
 // Software WebGL is slow to start on a build machine: give every check time.
@@ -156,6 +157,13 @@ try {
   await expect(page.locator('.wf-plan .wf-req-body')).toHaveAttribute('data-pir', first.id);
   if (isMoving(world, first)) await expect(requirement.locator('.tk-option').first()).toContainText('sensor reaches');
   await expect(requirement.locator('.tk-asset')).toHaveCount(7);
+  const limits = requirement.locator('.tk-plan details').first();
+  await limits.locator('summary').click();
+  await expect(limits).toContainText('m per pixel');
+  await limits.locator('summary').click();
+  await requirement.locator('[data-jump="windows"]').click();
+  await expect(requirement.locator('.tk-passes tbody tr').first()).toBeInViewport();
+  await requirement.locator('[data-jump="aircraft"]').click();
   await expect(requirement.locator('.tk-passes tbody tr').first()).toBeVisible();
   await requirement.locator('.tk-option button:enabled').first().click();
   await poll(async () => (await log()).orders).toBe(1);
@@ -174,12 +182,16 @@ try {
     await expect(console38).toBeVisible();
     await expect(status38).toContainText(/Holding short of runway (09|27) · ready|Parked at Antonio Bautista Air Base|In repair/);
     const liveLabel = console38.locator('.cam-subject strong');
+    await expect(liveLabel).toHaveText('Paused');
+    await page.evaluate(() => window.CA.test.play());
     await expect(liveLabel).toHaveText('Live');
     await expect(liveLabel).toHaveCSS('color', 'rgb(255, 98, 94)');
     expect(await liveLabel.evaluate(node => {
       const dot = getComputedStyle(node, '::before');
       return dot.backgroundColor === getComputedStyle(node).color && parseFloat(dot.width) > 0;
     })).toBe(true);
+    await page.evaluate(() => window.CA.test.pause());
+    await expect(liveLabel).toHaveText('Paused');
     await expect(console38.locator('[data-action=shutter]')).toBeDisabled();
     const parked38 = await read38();
     expect((await state()).rate).toBe(1);
@@ -189,7 +201,14 @@ try {
     await page.keyboard.press('Escape');
     await expect(console38).toBeVisible();
     expect(parked38.forced && parked38.ground && ['hold', 'parked'].includes(parked38.phase)).toBe(true);
-    expect(parked38.free.agl).toBeLessThan(2); expect(Math.abs(parked38.free.pitch + 1.2)).toBeLessThan(.01);
+    // A passing visitor can lift the automatic gaze above its resting pitch.
+    // Use this watch's frozen traffic and time even on a slow first frame.
+    const parkedMoment = await page.evaluate(() => ({t:CA.test.state().t, orders:CA.test.game().log.orders}));
+    const ramp = sightOf(world,simulate(world,{orders:parkedMoment.orders}),world.assets.find(a=>a.id==='MQ9-3'),
+      parkedMoment.t,{airfield:true,size:{width:1366,height:820}});
+    expect(parked38.free.agl).toBeLessThan(2);
+    expect(Math.abs(parked38.free.pitch - ramp.free.pitch)).toBeLessThan(.01);
+    expect(Math.abs(parked38.free.yaw - ramp.free.yaw)).toBeLessThan(.01);
     // A click alone must slew the turret, even before take-off.
     await console38.locator('[data-action=right]').click();
     await poll(async () => Math.abs((await read38()).free.yaw - parked38.free.yaw)).toBeGreaterThan(.5);
@@ -197,13 +216,19 @@ try {
     await poll(async () => Math.abs((await read38()).free.yaw - parked38.free.yaw)).toBeLessThan(.5);
     // the operator's hands work on the ground: the turret turns, and R lets it go again
     await page.evaluate(() => window.CA.test.sensor().steer({from: {u: .5, v: .5}, to: {u: .3, v: .5}}));
-    // A drag arriving inside the camera's 30 ms update interval takes effect on the next frame.
-    await poll(async () => Math.abs((await read38()).free.yaw - parked38.free.yaw)).toBeGreaterThan(3);
+    // A drag through 20% of the frame slews 20% of the current lens angle.
+    // The automatic traffic view can have zoomed in before the first click.
+    await poll(async () => {
+      const {yaw} = (await read38()).free;
+      return Math.abs((yaw - parked38.free.yaw - .2 * parked38.free.fov + 540) % 360 - 180);
+    }).toBeLessThan(.05);
     await page.keyboard.press('r');
     await poll(async () => Math.abs((await read38()).free.yaw - parked38.free.yaw) < .5).toBe(true);
     await page.locator('.wf-camera [data-action=exit]').click();
     await expect(console38).toBeHidden();
-    expect((await state()).rate).toBe(100);
+    expect((await state()).rate).toBe(1);
+    await expect(button('1 times speed')).toHaveAttribute('aria-pressed', 'true');
+    await button('100 times speed').click();
     await page.evaluate(() => window.CA.test.openCamera('RQ180-1'));
     await expect(console38.locator('.cam-subject strong')).toHaveText('Airfield view');
     await expect(console38.locator('[data-action=shutter]')).toBeDisabled();
@@ -217,14 +242,29 @@ try {
     await expect(speeds).toBeHidden();
     await expect(button('Return to map')).toHaveCount(0);
     await speed.click();
+    // WebKit can focus the console itself between pointerdown and click.
+    await console38.focus();
+    await expect(speeds).toBeVisible();
     await speeds.locator('[data-rate="50"]').click();
     await expect(speed).toHaveText('50×');
     await expect(speeds).toBeHidden();
     await expect(console38.locator('.cam-subject strong')).toHaveText('Airfield view');
     expect((await state()).rate).toBe(50);
-    await page.locator('.wf-camera [data-action=exit]').click();
+    await expect(page.locator('.wf-rates button.active')).toHaveText('50×');
+    // A direct switch keeps the rate. A fresh map entry resets even an airborne feed.
+    await console38.locator('[data-action=source]').click();
+    const airborne = world.assets.find(a => a.id === 'RQ4-1');
+    await button('Open ' + airborne.name).click();
+    await expect(speed).toHaveText('50×');
+    expect((await state()).rate).toBe(50);
+    await console38.locator('[data-action=exit]').click();
     await expect(console38).toBeHidden();
     expect((await state()).rate).toBe(50);
+    await expect(button('50 times speed')).toHaveAttribute('aria-pressed', 'true');
+    await page.evaluate(() => window.CA.test.openCamera('RQ4-1'));
+    await expect(speed).toHaveText('1×');
+    expect((await state()).rate).toBe(1);
+    await console38.locator('[data-action=exit]').click();
     await button('100 times speed').click();
     const go38 = await page.evaluate(() => { const g = window.CA.test.game(), o = g.log.orders[0], rec = g.sim.aircraft.get(o.asset), row = rec.timeline.find(r => r.launchedAt != null);
       return {asset: o.asset, off: row?.launchedAt ?? null, camera: window.CA.test.world().assets.find(a => a.id === o.asset).sensors.some(x => x.mode === 'EO')}; });
@@ -239,6 +279,18 @@ try {
       await expect(status38).toContainText(/Airborne|Climbing/);
       const up38 = await read38();
       expect(up38.forced && !up38.ground && up38.agl > 30 && up38.free.alt > 30 && !up38.chosen).toBe(true);
+      await page.evaluate(t => CA.test.seek(t), go38.off + 295);
+      await expect(console38.locator('.cam-transit')).toBeVisible();
+      const offline = await page.evaluate(() => CA.test.sensor().stats());
+      expect(offline).toMatchObject({feed:'transit', renderer:false});
+      expect(await read38()).toBeNull();
+      const beforeWait = (await log()).shots.length;
+      await page.keyboard.press('Space');
+      await page.keyboard.press('h');
+      await page.evaluate(t => CA.test.seek(t), go38.off + 380);
+      await expect(console38.locator('.cam-transit')).toBeVisible();
+      expect(await page.evaluate(() => CA.test.sensor().stats().frames)).toBe(offline.frames);
+      expect((await log()).shots.length).toBe(beforeWait);
       await page.locator('.wf-camera [data-action=exit]').click();
       await expect(console38).toBeHidden();
     }
@@ -452,6 +504,7 @@ try {
   await desk.locator('input[name=limit][value=single]').check();
   await desk.locator('input[name=channel]:not(:disabled)').first().check({force: true});
   await desk.locator('textarea[name=comment]').fill('One optical image. The worksheet could not settle what is there; a second look is needed.');
+  await expect(desk.locator('.desk-delivery')).toBeVisible();
   await expect(desk.locator('.desk-message')).toContainText('INITIAL PHASE INTERPRETATION REPORT');
   await expect(desk.locator('.desk-message')).toContainText(shot.id);
   await desk.locator('[data-file]').click();
@@ -514,12 +567,51 @@ try {
   expect(km(await page.evaluate(({id, t}) => { const e = window.CA.test.game().sim.pirs.find(p => p.id === id).aim(t); return {lat: e.lat, lon: e.lon}; }, {id: hunt.pir.id, t: hunt.t}), fix)).toBeLessThan(.2);
   await page.locator('.wf-camera [data-action=exit]').click();
   await expect(sensor).toBeHidden();
+  // Surface must obey the same standby rule as the sensor button.
+  await page.evaluate(() => window.CA.test.select('MQ4C-1'));
+  await expect(page.locator('.wf-selected-feed')).toHaveText('Standby');
+  await page.evaluate(() => window.CA.test.setView('surface'));
+  await expect(sensor.locator('.cam-transit')).toBeVisible();
+  expect(await page.evaluate(() => CA.test.sensor().stats())).toMatchObject({renderer:false, feed:'transit', frames:0});
+  await sensor.locator('[data-action=exit]').click();
+  await expect(sensor).toBeHidden();
+  // On the desk the exposure carries its fix, and the worksheet of a subject under way asks its course and speed.
+  await page.evaluate(id => window.CA.test.openExploit(id), found.id);
+  await expect(exploit).toBeVisible();
+  await expect(exploit.locator('.ex-track')).toContainText(`Fix marked on ${found.id}`);
+  await expect(exploit.locator('.ex-overlay g text')).toHaveText('FIX');
+  await expect(exploit.locator('.ex-sheet fieldset[data-observable=course] legend')).toContainText('Course');
+  await expect(exploit.locator('.ex-sheet fieldset[data-observable=speed] legend')).toContainText('Speed');
+  await exploit.locator('.ex-tools [data-unfix]').click();
+  await poll(async () => (await fixes()).length).toBe(2);                            // a withdrawal is a record too
+  await expect(exploit.locator('.ex-track')).toContainText('No fix is marked');
+  await exploit.locator('.ex-tools [data-fix]').click();
+  const stage = await exploit.locator('.ex-stage').boundingBox();
+  await page.mouse.click(stage.x + stage.width / 2, stage.y + stage.height / 2);    // the exposure was centred on the subject
+  await poll(async () => (await fixes()).length).toBe(3);
+  expect(km((await fixes())[2], hunt.here)).toBeLessThan(1.5);
+  await expect(exploit.locator('.ex-track')).toContainText(`Fix marked on ${found.id}`);
+  await page.keyboard.press('Escape');
+  await expect(exploit).toBeHidden();
+
+  // 4c. A choice of sensor. The aircraft tasked in step 2 carries more than one. On station its console offers
+  // them, M steps through them, the picture and the data follow, and an exposure is taken in the sensor chosen
+  // and drawn again in it on the desk.
+  const flown = await page.evaluate(() => { const g = window.CA.test.game(), o = g.log.orders[0]; return {asset: o.asset, on: g.sim.events.find(e => e.asset === o.asset && e.kind === 'on_station')?.t}; });
+  const carrier = world.assets.find(a => a.id === flown.asset), carried = sensorsOf(carrier).map(x => x.mode);
+  expect(carried.length, `${carrier.name} carries a choice of sensors`).toBeGreaterThan(1);
+  expect(carried.some(isRadar) && carried.some(m => !isRadar(m))).toBe(true);
+  expect(flown.on, 'it reaches its station').toBeGreaterThan(0);
+  await page.evaluate(t => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); }, flown.on + 240);
   // An aircraft's turret lifts off the ground. The globe's own first-person view of an aircraft that carries a camera
   // is that camera turned ahead to the horizon; Page Up lifts the line of sight, the arrows look round, and nothing
   // can be collected until R has put it back on the ground it was cued to. A radar has no such view.
-  await page.evaluate(() => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.select('MQ4C-1'); window.CA.test.setView('surface'); });
+  await page.evaluate(id => { window.CA.test.select(id); window.CA.test.setView('surface'); }, flown.asset);
   await expect(sensor).toBeVisible();
-  await expect(sensor.locator('.cam-subject strong')).toHaveText('Live');
+  // Looking ahead follows playback, including a test freeze or a replay.
+  const aheadStatus = await sensor.locator('.cam-clock small').textContent();
+  expect(['Paused', 'Live', 'Replay']).toContain(aheadStatus);
+  await expect(sensor.locator('.cam-subject strong')).toHaveText(aheadStatus);
   await expect(sensor.locator('.cam-data')).toContainText('ahead');
   await expect(sensor.locator('.cam-data')).toContainText(/HORIZON \d+ km|GROUND \d+ km/);
   await expect(sensor.locator('[data-action=shutter]')).toBeDisabled();
@@ -556,45 +648,10 @@ try {
   await expect(slider).toBeVisible();                                                // on a target it reads the look's own depression
   await poll(sliderAt).toBeLessThan(-8);
   await page.keyboard.press('h');
-  await expect(sensor.locator('.cam-subject strong')).toHaveText('Live');
+  await expect(sensor.locator('.cam-subject strong')).toHaveText(aheadStatus);
   await page.locator('.wf-camera [data-action=exit]').click();
   await expect(sensor).toBeHidden();
-  // opened on its radar, as the Triton's console is, the look ahead is not offered
-  await page.evaluate(() => window.CA.test.openCamera('MQ4C-1'));
-  await expect(sensor).toBeVisible();
-  await expect(sensor.locator('.cam-data')).toContainText('GSD');
-  await expect(sensor.locator('[data-action=ahead]')).toBeDisabled();
-  await expect(sensor.locator('.cam-pitch')).toBeHidden();                           // nor the pitch slider: a radar's beam is not a line of sight to lift
-  await page.locator('.wf-camera [data-action=exit]').click();
-  await expect(sensor).toBeHidden();
-  // On the desk the exposure carries its fix, and the worksheet of a subject under way asks its course and speed.
-  await page.evaluate(id => window.CA.test.openExploit(id), found.id);
-  await expect(exploit).toBeVisible();
-  await expect(exploit.locator('.ex-track')).toContainText(`Fix marked on ${found.id}`);
-  await expect(exploit.locator('.ex-overlay g text')).toHaveText('FIX');
-  await expect(exploit.locator('.ex-sheet fieldset[data-observable=course] legend')).toContainText('Course');
-  await expect(exploit.locator('.ex-sheet fieldset[data-observable=speed] legend')).toContainText('Speed');
-  await exploit.locator('.ex-tools [data-unfix]').click();
-  await poll(async () => (await fixes()).length).toBe(2);                            // a withdrawal is a record too
-  await expect(exploit.locator('.ex-track')).toContainText('No fix is marked');
-  await exploit.locator('.ex-tools [data-fix]').click();
-  const stage = await exploit.locator('.ex-stage').boundingBox();
-  await page.mouse.click(stage.x + stage.width / 2, stage.y + stage.height / 2);    // the exposure was centred on the subject
-  await poll(async () => (await fixes()).length).toBe(3);
-  expect(km((await fixes())[2], hunt.here)).toBeLessThan(1.5);
-  await expect(exploit.locator('.ex-track')).toContainText(`Fix marked on ${found.id}`);
-  await page.keyboard.press('Escape');
-  await expect(exploit).toBeHidden();
-
-  // 4c. A choice of sensor. The aircraft tasked in step 2 carries more than one. On station its console offers
-  // them, M steps through them, the picture and the data follow, and an exposure is taken in the sensor chosen
-  // and drawn again in it on the desk.
-  const flown = await page.evaluate(() => { const g = window.CA.test.game(), o = g.log.orders[0]; return {asset: o.asset, on: g.sim.events.find(e => e.asset === o.asset && e.kind === 'on_station')?.t}; });
-  const carrier = world.assets.find(a => a.id === flown.asset), carried = sensorsOf(carrier).map(x => x.mode);
-  expect(carried.length, `${carrier.name} carries a choice of sensors`).toBeGreaterThan(1);
-  expect(carried.some(isRadar) && carried.some(m => !isRadar(m))).toBe(true);
-  expect(flown.on, 'it reaches its station').toBeGreaterThan(0);
-  await page.evaluate(({t, id}) => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); window.CA.test.openCamera(id); }, {t: flown.on + 240, id: flown.asset});
+  await page.evaluate(id => window.CA.test.openCamera(id), flown.asset);
   await expect(sensor).toBeVisible();
   const using = () => page.evaluate(() => window.CA.test.sensor()?.sight()?.look.mode || null);
   await poll(using).not.toBe(null);
@@ -857,6 +914,12 @@ try {
   await page.evaluate(id => window.CA.test.select(id), holder.id);
   await expect(page.locator('.wf-selected')).toContainText(`${sought.id} · holding contact`);
   await expect(page.locator('.wf-selected .wf-crew button')).toHaveText(['Not the subject']);
+  // The extra crew controls must leave the whole workflow reachable.
+  await poll(() => page.locator('.wf-dock .wf-step').evaluateAll(steps => steps.length === 4 &&
+    steps.every(step => {
+      const r = step.getBoundingClientRect();
+      return [.1,.5,.9].every(f => step.contains(document.elementFromPoint(r.x+f*r.width, r.y+r.height/2)));
+    }))).toBe(true);
   const marks = await page.evaluate(() => [...document.querySelectorAll('.wf-site.contact b')].map(b => b.textContent));   // (one for each crew that holds it)
   expect(marks.length).toBeGreaterThan(0);
   for (const mark of marks) expect(mark).toMatch(new RegExp(`^${sought.id} CONTACT \\d{4}Z$`));
@@ -893,14 +956,25 @@ try {
   const card = page.locator('.wf-req-body');
   await expect(card).toContainText('Fixed site');
   await expect(card.locator('.wf-req-parts')).toContainText('Two parts.');
-  await expect(card.locator('.wf-req-parts')).toContainText(`This card: ${two.parts.fixed.name}.`);
+  await expect(card.locator('.wf-part-links [aria-current]')).toHaveText(`${two.id} · ${two.parts.fixed.name}`);
   await card.locator('[data-other-part]').click();
-  await expect(page.locator('.wf-req-body .wf-req-parts')).toContainText(`This card: ${two.parts.moving.name}.`);
+  await expect(card.locator('.wf-part-links [aria-current]')).toHaveText(`${part.id} · ${two.parts.moving.name}`);
   await expect(page.locator('.wf-req-body [data-plan-pir]')).toHaveAttribute('data-plan-pir',part.id);
   await expect(page.locator('.wf-req-body')).not.toContainText('Fixed site');
   await expect(page.locator('.wf-req-body')).toContainText('No contact held at sea. If the ships sailed when the indications began');
   await expect(page.locator('.wf-req-body')).toContainText(/DR [\d.]+ (min|h) from reckoning/);
   await expect(page.locator('.wf-req-body .wf-req-live').first()).not.toContainText(/four large|fast craft|moorings/i);
+  // A long moving-target brief scrolls independently of the planning action.
+  const fullSize = page.viewportSize();
+  for (const [width,height] of [[1280,720],[844,390],[375,667]]) {
+    await page.setViewportSize({width,height});
+    const plan = card.locator('[data-plan-pir]');
+    await expect(plan).toBeInViewport({ratio: 1});
+    await card.locator('.wf-pir-scroll').evaluate(s => {s.scrollTop = s.scrollHeight;});
+    await expect(plan).toBeInViewport({ratio: 1});
+    await plan.click({trial: true});
+  }
+  await page.setViewportSize(fullSize);
   await page.keyboard.press('Escape');
   // Two aircraft, one for each target: the Triton to seaward, whose crew searches from the reckoning and finds the
   // column; the Global Hawk to stand off the harbour with its radar. (The exercise's first order of the day is
@@ -932,6 +1006,14 @@ try {
   };
   await page.locator('.wf-alert').getByRole('button', {name: 'Operate the sensor'}).click();
   const onColumn = await expose7('MQ4C-1', part, null);
+  // opened on its radar, as the Triton's console is, the look ahead is not offered
+  await page.evaluate(() => window.CA.test.openCamera('MQ4C-1'));
+  await expect(sensor).toBeVisible();
+  await expect(sensor.locator('.cam-data')).toContainText('GSD');
+  await expect(sensor.locator('[data-action=ahead]')).toBeDisabled();
+  await expect(sensor.locator('.cam-pitch')).toBeHidden();                           // nor the pitch slider: a radar's beam is not a line of sight to lift
+  await page.locator('.wf-camera [data-action=exit]').click();
+  await expect(sensor).toBeHidden();
   expect(km(onColumn.at, truthAt(world, part, found7.t))).toBeLessThan(1.5);              // on the contact, which is the column
   expect(km(onColumn.at, place) * 1000).toBeGreaterThan(20 * place.extent_m);            // and far from the harbour
   await expose7('RQ4-1', place, Math.max(found7.t, there.t) + 300);
@@ -957,9 +1039,30 @@ try {
   // the desk compares the two exposures of the two parts
   const compare = exploit.locator('select[data-compare]');
   await expect(compare.locator('option')).toContainText(['Compare with', `${seaShot.id} · ${two.parts.moving.name}`]);
+  await exploit.locator('[data-measure]').click();
+  const comparisonBox = await exploit.locator('.ex-view').boundingBox();
+  const cy = comparisonBox.y + comparisonBox.height * .5;
+  await page.mouse.move(comparisonBox.x + comparisonBox.width * .44, cy);
+  await page.mouse.down();
+  await page.mouse.move(comparisonBox.x + comparisonBox.width * .56, cy, {steps: 3});
+  await page.mouse.up();
+  const ruling = exploit.locator('.ex-overlay text');
+  await expect(ruling).toHaveCount(1);
+  const distance = await ruling.textContent();
   await compare.selectOption(seaShot.id);
+  await expect(exploit.locator('.ex-meta')).toContainText(seaShot.id);
+  await expect(exploit.locator('.ex-meta')).toContainText(seaShot.pir);
+  await expect(exploit.locator('.ex-for')).toContainText(harbourShot.id);
+  await expect(exploit.locator('[data-aimed]')).toHaveText(two.parts.moving.name);
   await expect(exploit.locator('.ex-stage img')).toHaveJSProperty('complete', true);
-  await compare.selectOption('');
+  await exploit.locator('.ex-view').click();
+  await page.keyboard.press('m');
+  await expect(exploit.locator('[data-measure]')).toHaveAttribute('aria-pressed','false');
+  await expect(ruling).toHaveCount(0);
+  await exploit.locator('[data-original]').click();
+  await expect(exploit.locator('.ex-meta')).toContainText(harbourShot.id);
+  await expect(ruling).toHaveText(distance);
+  await expect(compare).toHaveValue('');
   await page.keyboard.press('Escape');
   await expect(exploit).toBeHidden();
   const ofSea = await answer(seaShot);
@@ -973,15 +1076,38 @@ try {
   await expect(desk2.locator('.desk-sources')).toContainText(`of ${two.parts.moving.name} //`);
   await desk2.locator('input[name=action][value=DISSEMINATE]').check({force: true});
   await expect(desk2.locator(`input[name=cite][value="${seaShot.id}"]`)).toBeChecked();
+  const sourceCounts = desk2.locator('.desk-counts [data-count]');
+  await expect(sourceCounts).toHaveText(['1 of 1 exploited · 0 cited','1 of 1 exploited · 1 cited']);
   await desk2.locator(`input[name=cite][value="${harbourShot.id}"]`).check();
+  await expect(sourceCounts).toHaveText(['1 of 1 exploited · 1 cited','1 of 1 exploited · 1 cited']);
   await desk2.locator(`input[name=reading][value=${two.reading}]`).check({force: true});
   await desk2.locator('input[name=certainty][value=PROBABLE]').check({force: true});
-  await desk2.locator('input[name=channel]:not(:disabled)').first().check({force: true});
+  // A dispatch on the six-hour flight cannot reach the Commander in time.
+  // Reuse the actual product, then send a reviewed supplement over a live route.
+  await desk2.locator('input[name=channel][value=COURIER]').check({force:true});
+  await expect(desk2.locator('.desk-delivery')).toContainText('after deadline');
   await desk2.locator('textarea[name=comment]').fill('The pier and the moorings are empty and a column of four large ships is at sea to the south.');
   await expect(desk2.locator('.desk-message')).toContainText(harbourShot.id);
   await expect(desk2.locator('.desk-message')).toContainText(seaShot.id);
   await desk2.locator('[data-file]').click();
   await poll(async () => (await log()).reports.length).toBe(1);
+  const courier = (await recordNow()).reports[0];
+  expect(courier.delivery.onTime).toBe(false);
+  await expect(page.locator('[data-step="report"] small')).toContainText('to resend');
+  await page.locator('[data-step="report"]').click();
+  const resendRow = page.locator(`.wf-report-list button[data-report="${two.id}"]`);
+  await expect(resendRow).toContainText('ARRIVE LATE');
+  await resendRow.click();
+  await desk2.getByRole('button', {name:'Reuse report'}).click();
+  await expect(desk2.locator('input[name=channel]:checked')).toHaveCount(0);
+  await expect(desk2.locator('[data-file]')).toBeDisabled();
+  await expect(desk2.locator('textarea[name=comment]')).toHaveValue(courier.comment);
+  await expect(sourceCounts).toHaveText(['1 of 1 exploited · 1 cited','1 of 1 exploited · 1 cited']);
+  await desk2.locator('label:not(.down):not(.delayed) input[name=channel]').first().check({force:true});
+  await desk2.locator('[data-file]').click();
+  await poll(async () => (await log()).reports.length).toBe(2);
+  expect((await recordNow()).reports[1].delivery.onTime).toBe(true);
+  await expect(page.locator('[data-step="report"] small')).not.toContainText('to resend');
   // by the rules: one requirement, both parts identified, the report resting on the two exposures
   const record = await recordNow(), played = {world, log: record, sim: simulate(world, record)};
   const row = assess(world, played, world.duration).requirements.find(r => r.pir.id === two.id);
@@ -1009,7 +1135,7 @@ try {
   await restart.click();
   await page.keyboard.press('Escape');
   await expect(restart).toBeVisible();
-  expect((await log()).reports.length).toBe(1);
+  expect((await log()).reports.length).toBe(2);
   await restart.click();
   await page.locator('[data-restart]').click();
   await poll(async () => (await state()).t).toBeLessThan(10);
@@ -1071,7 +1197,7 @@ try {
   })).toEqual([true,true,10,['MQ9-1',assigned],['MQ9-1',nextPir]]);
 
   expect(errors, errors.join('\n')).toEqual([]);
-  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} onto ${ride.pir.id}, zoomed to the sensor's limit, steered and returned, exploited ${shot.id}, filed a report, saved the watch and went back to it, rode ${hunt.sat.name} to the estimate of ${hunt.pir.id}, steered ${Math.round(km(hunt.est, hunt.here))} km to the subject, took ${found.id} and marked its fix on the console and on the desk, stepped ${carrier.name}'s sensor ${stepped.join(' → ')} and took ${chosen.id} in it, looked ahead from the Triton to the horizon and round, reloaded and read the outbrief; then, in a new watch, answered ${two.id} from an exposure of each of its two parts (${harbourShot.id} of ${two.parts.fixed.name}, ${seaShot.id} of ${two.parts.moving.name}).`);
+  console.log(`Browser watch passed on seed ${world.seed}: tasked an aircraft, opened the OPFOR sites and found ${live.site.short || 'a laser'} ${live.state.firing ? 'dazzling ' + live.state.firing.name : 'tracking ' + live.state.tracking.name}, rode ${ride.sat.name} onto ${ride.pir.id}, zoomed to the sensor's limit, steered and returned, exploited ${shot.id}, filed a report, saved the watch and went back to it, rode ${hunt.sat.name} to the estimate of ${hunt.pir.id}, steered ${Math.round(km(hunt.est, hunt.here))} km to the subject, took ${found.id} and marked its fix on the console and on the desk, stepped ${carrier.name}'s sensor ${stepped.join(' → ')} and took ${chosen.id} in it, checked the transit blackout and looked ahead from an in-range aircraft, reloaded and read the outbrief; then, in a new watch, answered ${two.id} from an exposure of each of its two parts (${harbourShot.id} of ${two.parts.fixed.name}, ${seaShot.id} of ${two.parts.moving.name}).`);
 } finally {
   await browser.close();
 }

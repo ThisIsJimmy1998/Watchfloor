@@ -5,6 +5,7 @@
 // Earth. So a lightning strike is a place on the map (not a place in a frame), and every answer is a
 // function of latitude, longitude and watch time alone.
 import {cloudFraction, density} from './weather-field.js';
+import {daylightAt} from './night-light.js';
 import {roll, sunLocal, km} from './geo.js';
 import {moonPlace} from './star-catalogue.js';
 
@@ -117,7 +118,7 @@ export function conditions(world, {lat, lon}, t, cover, fixed = false) {
   const local = fixed && cover != null ? densityFor(cover) : density(wx, lat, lon, hours);
   cover ??= cloudFraction(wx, lat, lon, hours);
   const sun = sunLocal(lat, lon, Date.parse(world.epoch) + t * 1000);
-  const daylight = smooth(-.105, .24, sun.y);
+  const daylight = daylightAt(sun.y);
   const wind = steeringWind(wx, lat);
   const phase = 2 * Math.PI * roll(seed, 'gust') + lat * .7 + lon * .3;
   const gust = .075 * Math.sin(t * .33 + phase) + .11 * Math.sin(t * .093 - phase);

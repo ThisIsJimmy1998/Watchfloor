@@ -67,6 +67,16 @@ export function checkShape(raw) {
   if (!ex || typeof ex.id !== 'string' || !Number.isInteger(ex.seed) || typeof ex.epoch !== 'string') refuse('This save does not say which exercise it belongs to.');
   if (!number(raw.t) || !number(raw.high_water) || raw.t < 0 || raw.high_water < raw.t) refuse('This save is damaged: its watch time cannot be read.');
   if (!log || typeof log !== 'object' || log.v !== 1 || !Number.isInteger(log.seq) || log.seq < 0 || !LISTS.every(k => Array.isArray(log[k]))) refuse('This save is damaged: the record of the watch is missing or incomplete.');
+  if (log.airReports != null) {
+    if (!Array.isArray(log.airReports)) refuse('Invalid air contact reports.');
+    const contacts = new Set();
+    for (const r of log.airReports) {
+      if (!r || typeof r.contact !== 'string' || typeof r.asset !== 'string' || !number(r.seen) ||
+          !number(r.t) || r.seen < 0 || r.seen > r.t || r.t > raw.high_water || contacts.has(r.contact))
+        refuse('Invalid air contact report.');
+      contacts.add(r.contact);
+    }
+  }
   if (log.intercepts != null) {
     if (!Array.isArray(log.intercepts)) refuse('Invalid intercept record.');
     for (const call of log.intercepts) {

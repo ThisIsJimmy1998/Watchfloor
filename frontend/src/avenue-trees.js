@@ -2,7 +2,7 @@
 // frustum and the leaf atlas belong to the live scene, while positions
 // and species can be reused by other pictures of the same district.
 import * as THREE from 'three';
-import {woodland, detailedTreeMesh} from './airfield-foliage.js';
+import {woodland, detailedTreeMesh, gardenTree} from './airfield-foliage.js';
 import {addBlocks} from './airfield-blocks.js';
 import {fieldLeaves} from './field-leaves.js';
 import {paintMaterial} from './target-core.js';
@@ -40,8 +40,7 @@ export function avenueTrees(group, trees) {
       mesh.setColorAt(i,color.setRGB(light+rust,light,light-.65*rust));
     });
     mesh.receiveShadow=mesh.castShadow=true;
-    if (palm) palmLevels(group,mesh);
-    else addBlocks(group,mesh,198,82,9200);
+    streetLevels(group,mesh,palm);
   }
   plant(street,false);
   plant(palms,true);
@@ -89,23 +88,32 @@ function distantPalm() {
   return shape;
 }
 
-function palmLevels(group,mesh) {
-  const levels=new THREE.LOD();
-  const near=mesh.geometry, far=distantPalm();
-  levels.name='palm detail';
+function streetLevels(group,mesh,palm) {
+  const levels=new THREE.LOD(), centre=new THREE.Vector3();
+  const near=mesh.geometry, far=palm ? distantPalm() : gardenTree().scale(1.17,1.12,1.17);
+  // Measure the original stand once. Block culling later compacts its
+  // buffers, so their current contents cannot define its full extent.
+  addBlocks(levels,mesh,198,82,palm ? 14700 : 9200);
+  const bounds=mesh.boundingSphere;
+  levels.name=palm ? 'palm detail' : 'tree detail';
   levels.update=camera=>{
-    // Approximate the vertical field where this lens meets the
-    // ground. A shallow look keeps nearby trees at full detail.
-    const c=camera.matrixWorld.elements;
-    const height=Math.abs(c[13]-levels.matrixWorld.elements[13]);
-    const distance=camera.isPerspectiveCamera ? height/Math.max(.18,Math.abs(c[9])) : 1;
+    let distance=1;
+    if (camera.isPerspectiveCamera) {
+      // A low aircraft can look across a bay at a distant boulevard.
+      // Use the nearer edge of that stand as a lower bound on depth,
+      // preserving the fine branches when the operator zooms back in.
+      const c=camera.matrixWorld.elements;
+      const height=Math.abs(c[13]-levels.matrixWorld.elements[13]);
+      centre.copy(bounds.center).applyMatrix4(levels.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+      const front=-centre.z-bounds.radius*levels.matrixWorld.getMaxScaleOnAxis();
+      distance=Math.max(front,height/Math.max(.18,Math.abs(c[9])));
+    }
     const span=2*distance/camera.projectionMatrix.elements[5];
     mesh.geometry=span>2070 ? far : near;
   };
   mesh.addEventListener('dispose',()=>{
     (mesh.geometry===near ? far : near).dispose();
   });
-  addBlocks(levels,mesh,198,82,14700);
   group.add(levels);
 }
 

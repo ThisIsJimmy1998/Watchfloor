@@ -6,6 +6,7 @@ import {M, C, ship, things, box} from './target-models.js';
 import {random, sea, land, blob, shallows, reef, lagoon, channel, place, stand, curved, rounded, wake} from './target-ground.js';
 import {hash} from './target-works.js';
 import {brokenShore} from './coastal-groves.js';
+import {cayFinish, cayRubble, entranceShoals} from './shoal-cay.js';
 import {reefStone} from './reef-surface.js';
 import {islandThickets} from './island-thickets.js';
 import {beachFinish} from './beach-finish.js';
@@ -57,6 +58,7 @@ export const SCARBOROUGH = place('scarborough', {
     if (Math.hypot(u, v) < 2350 || Math.hypot(u - LEE[0], v - LEE[1]) < 2100 || !within(rim, u, v)) continue;
     shallows(g, u, v, 105 + fans() * 250, 160 + fans() * 160, undefined, undefined, {depth: 2.6 + 2 * fans(), reef: true});
   }
+  entranceShoals(g);
   // the entrance: 360 m between the lips, swept to eleven metres by the tide
   channel(g, [[-350, 40], [-312, 385], [-290, 700]], 170, 11);
   // patch reefs in the lagoon, thicker in some parts of it than others; none where a ship works at the entrance
@@ -75,7 +77,7 @@ export const SCARBOROUGH = place('scarborough', {
   for (const share of [.12, .2, .29, .385, .47, .56, .64, .9]) { const [x, z] = rim[Math.round(share * (rim.length - 1))]; rocks.push([x + 60 * (rnd() - .5), z + 60 * (rnd() - .5), 5 + 9 * rnd()]); }
   for (const [x, z, r] of rocks) land(g, rounded(blob(x, z, r, r * .7, rnd, 9, .3), 2), {h: 1.5, color: 0x6e6b63, kind: 'rock', sar: .5, finish: reefStone});
   // a sand cay on the south side of the bank
-  land(g, rounded(blob(LEE[0] - 380, LEE[1] - 590, 190, 40, rnd, 16, .2)), {h: 1.4, color: 0xe2d6b4, kind: 'sand', edge: 'beach', finish: beachFinish});
+  land(g, rounded(blob(LEE[0] - 380, LEE[1] - 590, 190, 40, rnd, 16, .2)), {h: 1.4, color: 0xe2d6b4, kind: 'sand', edge: 'beach', finish: cayFinish});
 });
 // A broken crown of coral on each outcrop. Start in the common
 // atoll frame so the same rock always has the same ridges and facets.
@@ -100,6 +102,8 @@ export function shoal(g, key, shared) {
       rocks.push([u,.14,v,size,hash(i,z)*6.28]);
     });
   }
+  for (const {kind,points,top} of SCARBOROUGH.records.lands)
+    if (kind==='sand') rocks.push(...cayRubble(points,top));
   const ledges = new THREE.Group();
   ledges.name = 'coral outcrops';
   ledges.position.set(-at.x,0,-at.z);
@@ -123,9 +127,11 @@ export function company(g, steam, drawn, vessels, anchors) {
   if (steam?.track) {
     let shown = null;
     g.userData.animate = t => {
-      const heading = headingAt(steam.track, t), kn = Math.round(trackState(steam.track, t).kn * 10) / 10;
+      const heading = headingAt(steam.track, t), speed = trackState(steam.track, t).kn;
+      const kn = Math.round(speed * 10) / 10;
       for (const hull of hulls) {
         hull.rotation.y = (90 - heading) * Math.PI / 180; hull.userData.heading = heading;
+        hull.userData.speed = speed;
         if (kn === shown) continue;
         // a new leg at a new speed: the old wake goes and the wake of this speed is laid
         for (const old of hull.children.filter(o => o.name === 'wake')) { hull.remove(old); old.geometry.dispose(); old.material.dispose(); }

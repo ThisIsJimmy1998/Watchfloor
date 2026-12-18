@@ -1,14 +1,15 @@
 // Fixed environmental details on the reclaimed island, in island metres.
 // The same draft goes under both views. No use of the exercise RNG here.
 import * as THREE from 'three';
+import {serviceBends} from './reef-spit.js';
 import {tone} from './target-core.js';
 import {hash, paint, P} from './target-works.js';
-import {delivery, liftTruck, pedestrian, planted, serviceStrip, sportsField, stockpile,
+import {delivery, liftTruck, pedestrian, planted, quayRamp, serviceStrip, sportsField, stockpile,
   truckBays, vaultDetails, yardRoads} from './harbour-detail.js';
 
 const turn = Math.PI / 2, sides = [-1, 1];
 const white = paint(0xf1efdd), ochre = paint(0xeab34c);
-const field = [0x82845c, 0x787951, 0x70785c, 0x878167, 0x8e865f].map(c => tone(c, .27, .55));
+const field = [0x82845c, 0x787951, 0x70785c, 0x878167, 0x8e865f].map((c,i) => tone(c, .27, .31 + .012*i));
 const salt = [0x465c43, 0x516747, 0x576946, 0x335545, 0x71794b].map(c => tone(c, .34, .48));
 const bark = tone(0x7d6c51, .28, .56), fresh = paint(0xb1ada0);
 const stem = new THREE.CylinderGeometry(.12, .21, 1, 5, 1, true).toNonIndexed();
@@ -51,7 +52,12 @@ const drySpots = Array.from({length: 6}, (_, seed) => {
 });
 function lawn(d, x, z, length, width, seed, surface = P.lawn) {
   d.in(x, z, 0, () => {
-    d.plate(0, 0, length + 1.61, width + 1.61, fresh, .021);
+    // Draw just the kerbs. A second slab 7 mm below the turf showed
+    // through in broad triangles in the high, oblique sensor views.
+    for(const side of sides) {
+      d.plate(side*(length/2+.4025),0,.805,width+1.61,fresh,.028);
+      d.plate(0,side*(width/2+.4025),length,.805,fresh,.028);
+    }
     d.plate(0, 0, length, width, surface, .028);
     for (let i = 0; i < length * width / 580; i++) {
       const k = i + seed, w = Math.min(width * .48, 1.8 + 8.4 * hash(k, 1));
@@ -65,10 +71,28 @@ function lawn(d, x, z, length, width, seed, surface = P.lawn) {
 
 // Tails of old resurfacing and concrete repairs in the graded margins.
 // No geometry projects up through the paved strips.
-export function verges(d) {
-  const gaps = [[-1522, -750], [-650, -350], [-250, 387], [490, 850], [950, 1320]];
+export function verges(d,links) {
+  const gaps = links.slice(1).map((x,i)=>[links[i]+33,x-33]);
   for (const [a, b] of gaps) {
-    lawn(d, (a + b) / 2, 108.4, b - a, 37.3, b, select(field, a, b));
+    const grass=select(field,a,b);
+    lawn(d, (a + b) / 2, 108.4, b - a, 37.3, b, grass);
+    // The infield follows the flare on each link. Sweep its trimmed
+    // corners back from the blacktop and leave a shoulder by the neck.
+    for (const s of [-1,1]) {
+      const end=s===1?b:a, z=108.4;
+      const nose=new THREE.Shape();
+      nose.moveTo(0,18.65);
+      nose.lineTo(s*5.2,18.65);
+      nose.quadraticCurveTo(s*7.5,18.65,s*9.5,16.65);
+      nose.lineTo(s*16.1,10.05);
+      nose.quadraticCurveTo(s*18.4,7.75,s*18.4,4.15);
+      nose.lineTo(s*18.4,-8.75);
+      nose.quadraticCurveTo(s*18.4,-12.15,s*14.8,-16.1);
+      nose.quadraticCurveTo(s*12.25,-18.65,s*9.95,-18.65);
+      nose.lineTo(0,-18.65);
+      const f=new THREE.ShapeGeometry(nose,4).rotateX(-Math.PI/2);
+      d.put(f,grass,end,.028,z,1,1,1);
+    }
     d.plate((a + b) / 2, 94, b - a - 4, .26, P.earth, .046);
     for (let x = a + 17; x < b - 7; x += 31.2) {
       const l = 2.2 + hash(x, 6) * 7;
@@ -97,7 +121,9 @@ export function streetGrid(d) {
     [-724, -226, 1500, -226, 8], [-724, -300, 360, -300, 7], [820, -140, 1500, -140, 7],
     [-320, -379, -320, -226, 6], [70, -379, 70, -226, 6], [360, -379, 360, -226, 7],
     [-640, -226, -640, 0, 6], [330, -226, 330, 12, 6], [590, -226, 590, -40, 6],
-    [726, -297, 726, -226, 6], [820, -226, 820, -140, 6], [1215, -226, 1215, -140, 6],
+    [529,-379,529,-297,7], [529,-297,726,-297,7], [360,-379,529,-379,6],
+    [360,-262,414.5,-262,7], [481.3,-261,590,-226,7],
+    [726, -297, 726, -226, 6], [775,-379,775,-226,6], [820, -226, 820, -140, 6], [1215, -226, 1215, -140, 6],
     [1500, -226, 1500, -140, 7], [-137, -300, -137, -226, 6], [233, -300, 233, -226, 6],
     [-320, -371, 249, -371, 6], [249, -371, 249, -300, 6], [1215, -365, 1215, -226, 7], [1215, -365, 1397, -365, 6],
     [1397, -365, 1397, -226, 6], [1335, -226, 1335, -39, 6], [1490, -140, 1490, 30, 6],
@@ -105,8 +131,9 @@ export function streetGrid(d) {
     [424, -226, 424, 12, 6], [330, 12, 590, 12, 6], [590, -40, 590, 12, 6],
     [-640, -51, -320, -51, 6], [-320, -226, -320, -51, 6],
     [-498, -226, -498, -51, 6], [-640, -109, -320, -109, 6],
+    [-640, 0, -562, 0, 6],
   ];
-  for (const [a, z, b, t, w] of links) d.claim((a + b) / 2, (z + t) / 2, Math.hypot(b - a, t - z), w, 2, a === b ? turn : 0);
+  for (const [a, z, b, t, w] of links) d.claim((a + b) / 2, (z + t) / 2, Math.hypot(b - a, t - z), w, 2, Math.atan2(z-t,b-a));
   yardRoads(d, links);
   for (const x of [-527, -294, -29, 110, 341, 489, 767, 851, 1175, 1253, 1435])
     pedestrian(d, x, -226, 8);
@@ -218,6 +245,28 @@ export function centralCourts(d) {
   for (const x of [-594, -558, -522]) d.court(x, -80);
   for (const s of sides) d.box(-558, -80 + s * 15.8, 96, .83, .69, P.fresh);
   windbreak(d, -624, -80, 43, 838, turn, 4.5);
+  // Mown clearances between the service drive, helipad and run-up bay.
+  for (const [x,z,width,length,id] of [[-599,-25,62,35,1],[-466,-8,52,61,2]]) {
+    const a=width/2, b=length/2, turf=new THREE.Shape();
+    turf.moveTo(-a+9,-b);
+    turf.lineTo(a-8,-b);
+    turf.quadraticCurveTo(a,-b,a,-b+8);
+    turf.lineTo(a,b-5);
+    turf.quadraticCurveTo(a,b,a-5,b);
+    turf.lineTo(-a+13,b);
+    turf.quadraticCurveTo(-a,b,-a,b-13);
+    turf.lineTo(-a,-b+9);
+    turf.quadraticCurveTo(-a,-b,-a+9,-b);
+    d.put(new THREE.ShapeGeometry(turf,5).rotateX(-turn),field[id],x,.028,z,1,1,1);
+    for (let i=0;i<28;i++) {
+      const k=i+id*56;
+      const u=(width-15)*(hash(k,12)-.5), v=(length-11)*(hash(k,13)-.5);
+      d.put(select(drySpots,k,77),select(field,k,52),x+u,.038+i*.0009,z+v,
+        6+10*hash(k,17),1,3+6*hash(k,18),.23*hash(k,19));
+    }
+  }
+  d.plate(-436,-11,2.8,77,P.old,.063);
+  for (let i=0;i<13;i++) d.plate(-436,-47+i*6,2.8,.094,P.joint,.079);
   lawn(d, -418, -167, 138, 98, 239, field[2]);
   paths(d, -418, -167, 130, 92);
   for (const x of [-478, -358]) {
@@ -276,6 +325,45 @@ export function centralCourts(d) {
   windbreak(d, -306, -262, 48, 153, turn);
 }
 
+// Paved walks reach the equipment pads from the existing service shed.
+// Keep the gate drive on the gap in the windbreak and the compound fence.
+function courtAccess(d) {
+  d.path([[652,-174],[652,-143],[752,-143],[752,-78]],4.2,P.gravel,.085);
+  d.path([[689,-226],[689,-143]],5.9,P.old,.078);
+  d.path([[653,-165],[689,-165]],3,P.concrete,.094);
+  d.path([[738,-166],[738,-143]],2.7,P.concrete,.083);
+  d.path([[690,-143],[690,-65],[676,-65]],3.2,P.concrete,.092);
+  d.plate(689,-206,8,3.1,P.kerb,.096);
+  for (const side of sides) {
+    d.box(689+side*4.1,-208,.6,.64,2.91,P.kerb);
+    d.plate(689+side*2.7,-214,.16,15,white,.101);
+  }
+  for (const [x,z,r] of [[690,-118,9.2],[752,-78,9.2],[738,-166,6.5],[676,-62,5.6]]) {
+    d.spot(x,z,r,P.kerb,.112);
+    d.spot(x,z,r-.63,P.concrete,.128);
+    for (const s of sides) d.box(x+s*(r-2),z,1.14,1.86,1.11,P.steel,.13);
+  }
+  for (const [x,z] of [[640,-100],[772,-186]]) d.plate(x,z,9.6,9.6,P.concrete,.08);
+  d.plate(645.6,-164,14.9,8,P.old,.058);
+  for(let j=0;j<5;j++) {
+    d.plate(639+j*3.3,-164,.16,6.4,white,.11);
+    if(j<4 && j!==1) d.car(640.65+j*3.3,-164,turn,j);
+  }
+  // Maintain a clear service road through the stores and a short paved
+  // turnaround outside the gate on the west end of the loading canopy.
+  for(const s of sides) {
+    d.plate(448,-262+s*8,60,.35,ochre,.123);
+    for(let k=0;k<6;k++) d.plate(430+k*7,-262+s*6,.45,2.08,white,.131,.37);
+  }
+  for(const [x,z,length,seed] of [[452,-358,108,258],[417,-242,94,417],[393,-333,38,716]])
+    windbreak(d,x,z,length,seed,x===393?turn:0,4.83);
+  for(const [x,z] of [[391,-279],[477,-279],[508,-311]]) {
+    d.plate(x,z,10,5.8,P.concrete,.09);
+    d.box(x,z,4.7,2.1,2.35,P.wall);
+    d.box(x,z,5,2.55,.34,P.roofGrey,2.31);
+  }
+}
+
 export function eastCourts(d) {
   // Office courts and recreation hall across the central green.
   lawn(d, 374, -191, 73, 53, 328);
@@ -311,7 +399,10 @@ export function eastCourts(d) {
   // Mown margins and a mottled grass interior, cut short around equipment.
   lawn(d, 702, -122, 182, 174, 874, field[1]);
   paths(d, 702, -122, 164, 158, false);
-  for (const z of [-215, -28]) duneStrip(d, 701, z, 176, 8.4, 507 + z);
+  courtAccess(d);
+  duneStrip(d,645,-215,63,8.4,292);
+  duneStrip(d,745,-215,88,8.4,235);
+  duneStrip(d,701,-28,176,8.4,479);
   windbreak(d, 601, -121, 143, 384, turn, 3.86);
   windbreak(d, 800, -129, 153, 385, turn, 3.84);
   d.plate(702, -12, 179, 4.2, P.graded, .063);
@@ -325,9 +416,9 @@ export function eastCourts(d) {
   d.containers(653, -351, 3, 6, 2, {seed: 186, detailed: true});
   d.containers(629, -279, 4, 5, 2, {seed: 214, detailed: true});
   d.shed(553, -277, 33, 21, 6.5, {seed: 222, roof: P.roofBlue, doors: 1});
-  d.road([[529, -379], [529, -297], [726, -297]], 7, P.tarmac, .115);
+
   // Return around the solar field to the haul road, clear of the blast fence.
-  d.road([[1490, 30], [1510, 30], [1540, 0], [1540, -82], [1560, -150]], 6, P.tarmac, .115);
+  serviceBends(d, [[1490, 30], [1510, 30], [1540, 0], [1540, -82], [1560, -150]], 6, .115);
   windbreak(d, 514, -329, 72, 225, turn);
   d.cabin(671, -281, turn, P.cream);
   stockpile(d, 631, -251, 'form', 11, 4, 15);
@@ -612,4 +703,122 @@ export function headland(d) {
   duneStrip(d, 1392, 340, 149, 21, 204, turn);
   duneStrip(d, 1482, 461, 93, 23, 120, -.79);
   duneStrip(d, 1666, 444, 91, 24, 368, .87);
+}
+
+// The road behind the loading shed is 40 cm below the wharf. The ramps
+// meet the transport lane within the crane rails. Keep the tracks, crane,
+// hulls and bollards clear of cargo and equipment.
+export function berthAccess(d,rise) {
+  for (const x of [820,1126]) {
+    d.in(x,-238,Math.PI,()=>quayRamp(d,0,0,8.4,rise,8));
+    d.claim(x,-234,10,10,1);
+  }
+  windbreak(d,765,-293,95,2741,turn,3.75);
+  lawn(d,787,-304,12,126,3162,field[2]);
+  for (const z of [-349,-296,-260]) {
+    d.plate(787,z,13,7,P.concrete,.072);
+    for (const k of sides) d.plate(787,z+k*2.94,13,.21,ochre,.091);
+  }
+  d.in(0,0,0,()=>{
+    // Pale wear stripes and a yellow rail boundary down each side.
+    for (const s of sides) {
+      d.line(842,-251+s*5.25,1160,-251+s*5.25,.13,P.steel,.092);
+      d.line(842,-251+s*6.1,1160,-251+s*6.1,.31,ochre,.107);
+      for (const x of [842,1160]) {
+        d.box(x,-251+s*5.25,1.2,1.34,.33,P.steel);
+        d.box(x,-251+s*5.25,.44,1.11,.63,P.plant,.33);
+      }
+      for (const [a,b] of [[825,933],[961,1118],[1136,1175]]) {
+        d.stain('rubber',(a+b)/2,-251+s*1.13,b-a,.55,0,false,.073);
+        d.line(a,-251+s*3.11,b,-251+s*3.11,.24,white,.095,2.6,3.2);
+      }
+    }
+    for (const x of [820,1126]) {
+      d.line(x,-238,x,-248,.28,ochre,.104,1.7,1.75);
+      d.plate(x,-242.2,7.8,.34,white,.12);
+      for (const s of sides) d.plate(x+s*4,-241.6,.23,7.2,white,.119);
+    }
+    // The break in the loading lane is the working envelope of the crane.
+    for(const x of [932,964]) {
+      d.plate(x,-251,5.4,8,P.old,.068);
+      for(let k=-2;k<=2;k++) d.plate(x+k,-251,.33,7.63,ochre,.079,.34);
+    }
+    for(const x of [875,1034,1086]) {
+      d.plate(x,-241.9,27,5.1,P.joint,.066);
+      for(const s of sides) d.plate(x,-241.9+s*2.32,27,.23,white,.096);
+      for(const k of [-13.5,0,13.5]) d.plate(x+k,-241.9,.22,4.64,white,.096);
+    }
+    delivery(d,868,-241.9,0,771);
+    delivery(d,1041,-241.9,Math.PI,787);
+    liftTruck(d,1081,-241.9,0,false);
+    stockpile(d,808,-278,'timber',2,3,352,turn);
+    stockpile(d,807,-351,'form',4,3,553,turn);
+    stockpile(d,1191,-274,'tarp',3,3,470);
+    d.plate(818,-315,5.6,94,P.old,.037);
+    d.line(818,-268,818,-362,.24,white,.081,3,4);
+    for (const x of [803,1185]) {
+      d.plate(x,-365,7,11,P.concrete,.061);
+      d.box(x,-365,3,4,2.21,P.cream);
+      d.box(x,-365,3.33,4.3,.21,P.roofGrey,2.21);
+    }
+  },rise);
+}
+
+// Broken stone at the foot of each harbour arm. The visible edge is a
+// 1:1.5 slope. Bury the heel of each block in it and stagger the faces so
+// the same two rows never form a ruler-straight line under a low camera.
+const limestone = new THREE.IcosahedronGeometry(1,0);
+limestone.computeVertexNormals();
+function armour(d,x,z,length,yaw,seed) {
+  const high=[P.gravel,P.rockLight,P.concrete,P.old], low=[P.rock,P.rockDark,P.rockLight];
+  d.in(x,z,yaw,()=>{
+    for(let i=0;i<length/1.61;i++) {
+      for(let row=0;row<3;row++) {
+        const k=seed+41*i+row;
+        if(hash(k,13)<.22) continue;
+        const u=(i+.1+hash(k,4)*.74)*1.61;
+        const v=.36+row*1.46+.6*(hash(k,9)-.5);
+        const h=1.05+hash(k,35)*.64;
+        const stone=select(row===0?low:high,k,12);
+        const width=1.62+hash(k,15)*.91, depth=1.39+hash(k,23)*.62;
+        const y=v/1.5-2.6;
+        if (hash(k,81)<.21)
+          d.taper(u,v,width,depth,h,stone,y-h*.75,hash(k,24)*3.14,.61,.47,.083,-.08);
+        else
+          d.put(limestone,stone,u,y-h*.09,v,width*.61,h*.56,depth*.65,
+            hash(k,24)*3.14,hash(k,77)-.5,.35-hash(k,31));
+      }
+    }
+  });
+}
+
+export function moleHeads(d) {
+  for (const side of sides) {
+    const edge=1001+side*76, light=edge+side*8;
+    const start=side<0?794:edge;
+    armour(d,start,-400,131,0,start);
+    armour(d,edge,side<0?-400:-372,28,side*turn,light);
+    armour(d,side<0?edge:edge+101,-372,101,Math.PI,light+81);
+    for(let i=0;i<10;i++) {
+      const x=edge+side*(14+i*11.5);
+      d.box(x,-391,11.32,1.39,.18,i%3?P.kerb:P.old,.9);
+      d.box(x,-390.25,1.32,.33,.37,P.rockDark,.06);
+      d.plate(x,-389.51,1.26,1.13,P.joint,.062);
+      for (let j=-1;j<2;j++) d.plate(x+j*.32,-389.5,.16,.89,P.dark,.083);
+    }
+    // A short turnout links the existing crest patrol road to the lamp.
+    d.plate(light+side*3,-384,14.2,12.7,P.old,.076);
+    d.plate(light+side*3,-384,13.5,11.9,P.concrete,.092);
+    d.hoop(light,-386,3.23,white,.128);
+    for(const k of sides) {
+      d.box(light+side*8,-385+k*1.21,.84,1.2,1.49,P.steel,.09);
+      d.box(light+side*8,-385+k*1.21,.96,1.35,.18,P.kerb,1.57);
+    }
+    for(let i=0;i<6;i++) {
+      const x=edge+side*(15+i*16);
+      d.plate(x,-379,7.4,.17,white,.108);
+      d.box(x,-376.32,5,.56,.42,P.old,-.04);
+      d.plate(x,-376.32,4.8,.45,white,.404);
+    }
+  }
 }

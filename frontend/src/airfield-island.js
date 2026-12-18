@@ -164,6 +164,9 @@ export function islandVillages(town, high, low, top, plain, gate, bluff) {
     [-8490, 6280, 15, 11, .17, 739, .62, 0], [-9730, 6180, 13, 8, -.17, 740, .55, 0],
     [-5490, 2320, 8, 9, .24, 741, .45, 0], [-8850, 5080, 9, 7, .69, 742, .48, 0],
   ]) ward(town, high, top, ...args);
+  // Keep the full width of new side streets inside the municipal
+  // ground. Only the surveyed avenue endpoints meet the regional map.
+  const lowerLot=(x,z)=>x> -15332 && z<11972 && plain(x,z);
   for (const args of [
     [-12100, 6050, 18, 13, .25, 751, .62, .12], [-13400, 6480, 13, 9, .45, 752, .54, 0],
     [-14300, 7060, 17, 12, -.04, 753, .74, .36], [-12590, 8510, 15, 13, -.58, 754, .61, .26],
@@ -177,7 +180,7 @@ export function islandVillages(town, high, low, top, plain, gate, bluff) {
     [-12800, 9100, 11, 8, .57, 769, .55, .09], [-12380, 10800, 7, 7, .17, 770, .45, 0],
     [-14964, 11430, 9, 14, .29, 771, .63, .27], [-15050, 9101, 7, 6, .41, 772, .65, .22],
     [-11610, 9290, 8, 7, -.46, 773, .51, 0], [-13510, 7090, 11, 10, .53, 774, .47, .14],
-  ]) ward(town, low, plain, ...args);
+  ]) ward(town, low, lowerLot, ...args);
   publicCourts(high, housing(high), top, [
     [-9400, 6480, 'school', 710], [-6200, 5440, 'market', 711], [-3620, 4850, 'club', 712],
     [-1200, 3780, 'school', 713], [-7830, 5250, 'market', 714],

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {daylightGLSL} from './night-light.js';
 
 // A repeatable field of independent samples. Hardware mip filtering removes
 // subpixel detail in the wind ripples and distant banks of clouds.
@@ -30,7 +31,7 @@ float smoothGrain(vec2 p){
   vec2 f=fract(p);
   return grain(floor(p)+f*f*(3.-2.*f));
 }
-float day(){ return smoothstep(-.17,.23,sun.y); }
+float day(){ return ${daylightGLSL('sun.y')}; }
 float dusk(){ return smoothstep(-.21,-.025,sun.y)*(1.-smoothstep(.018,.34,sun.y)); }
 vec3 directColor(){
   return mix(vec3(1.,.21,.024),vec3(1.,.94,.8),smoothstep(.01,.33,sun.y));

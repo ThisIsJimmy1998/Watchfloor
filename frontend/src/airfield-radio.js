@@ -16,7 +16,11 @@ export function mixerSettings(storage) {
 }
 
 function onChannel(f, bases) {
-  return f?.drawn && f.phase !== 'lost' && bases?.[f.base] && f.agl <= 2400 && km(f, bases[f.base]) <= 22;
+  if (!f?.drawn || !bases?.[f.base] || f.phase === 'lost' || f.agl > 2400 || km(f, bases[f.base]) > 22) return false;
+  // Once handed off to departure, a climbing collector is no longer on
+  // tower frequency, even if the base is still visible behind it.
+  if (f.phase === 'climb') return f.t < f.movement?.lift + 34;
+  return f.ground || f.phase === 'descent' || f.phase === 'final';
 }
 
 // A slow renderer can be several watch seconds behind. Sample the same
@@ -131,7 +135,12 @@ export function createRadio(encoded, storage, sound, wallTime = () => performanc
   function silence() {
     next = 0; warningUntil = 0;
     generation++;
-    for (const source of sources) source.stop();
+    // A callsign and its clearance are scheduled separately. Disconnect
+    // even the clips whose scheduled start is still in the future.
+    for (const source of sources) {
+      source.disconnect();
+      source.stop();
+    }
     sources.clear(); active = null; checking = false;
     if (caption) caption.hidden = true;
   }
@@ -153,6 +162,7 @@ export function createRadio(encoded, storage, sound, wallTime = () => performanc
     source.buffer = buffer; source.connect(level); source.start(start);
     sources.add(source); source.onended = () => sources.delete(source);
   }
+  const listening = () => caption && caption.isConnected !== false && !document.hidden;
   async function say(call, status) {
     const id = ++generation;
     const now = wallTime();
@@ -166,8 +176,9 @@ export function createRadio(encoded, storage, sound, wallTime = () => performanc
     if (!settings.radio) return;
     try {
       await unlock();
+      if (generation !== id) return;
       const clips = await Promise.all(call.parts.map(clip));
-      if (generation !== id || ctx.state !== 'running') return;
+      if (generation !== id || ctx.state !== 'running' || (!status && !listening())) return;
       // A short burst as the squelch opens, a little hiss under the voice
       // and a clipped tail. The actual voices are already band-limited.
       const start = ctx.currentTime, duration = clips.reduce((s, b) => s + b.duration, 0) + .15;
@@ -186,16 +197,25 @@ export function createRadio(encoded, storage, sound, wallTime = () => performanc
     } catch { if (generation === id) status?.('Voice playback unavailable. Radio captions still work.'); }
   }
   function update(sight, bases, clock) {
-    if (checking || wallTime() < warningUntil) return;
-    const base = sight?.flight?.base, t = clock.t;
-    if (base && (station !== base || t < previous || t - previous > Math.max(12, clock.rate * 2))) reset();
+    if (checking) return;
+    if (!listening()) {
+      if (active || roaring || station) reset();
+      return;
+    }
+    if (wallTime() < warningUntil) return;
+    if (!onChannel(sight?.flight, bases)) {
+      if (active || roaring || station) reset();
+      return;
+    }
+    const base = sight.flight.base, t = clock.t;
+    if (station !== base || t < previous || t - previous > Math.max(12, clock.rate * 2)) reset();
     station = base; previous = t;
-    const pass = settings.jets && ctx?.state === 'running' && clock.playing && !document.hidden && departureSound(sight);
+    const pass = settings.jets && ctx?.state === 'running' && clock.playing && departureSound(sight);
     if (pass) {
       roar ??= jetEngine(ctx); roar(pass,settings.jets);
       roaring = true;
     } else if (roaring) { roar(null); roaring = false; }
-    if (!base || !clock.playing || clock.rate <= 0 || document.hidden || (!settings.radio && !settings.captions)) {
+    if (!clock.playing || clock.rate <= 0 || (!settings.radio && !settings.captions)) {
       if (active) stop();
       return;
     }

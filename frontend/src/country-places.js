@@ -161,6 +161,20 @@ export function countriesInView(world, view) {
   const visible=placesOf(world).filter(p => view.free ? offGround(p, view.free) <= (p.reach || 60000) || offGround(p, view.at) <= 12000
     : offGround(p, view.at) <= (view.extent || 0) * (plan ? .75 : 2.4) + 500 && km(p, view.at) < 400);
   if (view.free && visible.includes(manila) && !visible.includes(quezon)) visible.push(quezon);
+  // Only an airfield camera has a fieldPixel. Keep the bay relief in
+  // the opening landscape, before the aircraft turns toward the coast.
+  // Resolve individual lots when a zoomed view can show their details.
+  const eye = view.free;
+  if (eye?.fieldPixel && !view.orbital && !plan) {
+    const town = countryPlaces(world).find(p => p.country === 'OLONGAPO');
+    if (town && offGround(town, eye) < 30000) {
+      const i = visible.indexOf(town);
+      const sample = Math.hypot(km(eye, town) * 1000, eye.agl) * eye.fieldPixel;
+      if (i < 0 || sample > 1.5 || eye.fov >= 15) {
+        visible[i < 0 ? visible.length : i] = {...town, distant: true};
+      }
+    }
+  }
   return visible;
 }
 // A view's scenes with the country and the sites it can see added. `stateOf(site, t)` is what the watch says a site is

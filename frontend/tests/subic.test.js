@@ -13,8 +13,21 @@ const lights = {row() {}, lamp() {}};
 
 const inside = (x, z) => contains(shore.chartPoints, x, z);
 
+test('wooded spurs continue across each inland cut and taper before the chart closes', () => {
+  const floor = valleyFloor(shore.points, (x, z) => roadGrade(links, x, z), shore.chartPoints);
+  for (const [x, z, dx, dz] of [[4540, 600, 1, 0], [3630, 5410, 0, 1], [3360, -6040, 0, -1]]) {
+    // The old distance transform treated these inland boundaries as beaches.
+    for (let offset = -240; offset <= 240; offset += 60) {
+      assert.ok(floor.heightAt(x + dx * offset, z + dz * offset) > 45);
+    }
+    assert.equal(floor.inset(x + dx * 60, z + dz * 60), 0, 'no properties past the municipal mesh');
+    assert.equal(floor.heightAt(x + dx * 2200, z + dz * 2200), 3);
+  }
+  floor.geometry.dispose();
+});
+
 test('the valley streets meet the ground on both banks and the bridge ramps connect to them', () => {
-  const floor = valleyFloor(shore.points, (x, z) => roadGrade(links, x, z));
+  const floor = valleyFloor(shore.points, (x, z) => roadGrade(links, x, z), shore.chartPoints);
   let crossings = 0;
   for (const link of links) {
     const {at, length, width, ux, uz, over} = link;
@@ -155,4 +168,30 @@ test('opposing streams clear both the quay ramps and one another over a complete
     assert.ok(peak>(west?3.8:7.7));
     assert.ok(ascending && descending);
   }
+});
+
+test('both hillside estates have level access roads to the airport boulevard',async()=>{
+  const {neighbourhoods}=await import('../src/subic-neighbourhoods.js');
+  const floor=valleyFloor(shore.points,(x,z)=>roadGrade(links,x,z),shore.chartPoints);
+  const buildings=draft(), accesses=[0,0];
+  streetPlan(buildings,links,lights);
+  const district={
+    box(){},roof(){},
+    plate(x,z,l,w,paint,y,yaw) {
+      if (w!==6.2 || y!==.065 || x<1300 || x>1500) return;
+      const run=(l-1)/2, dx=Math.cos(yaw), dz=-Math.sin(yaw);
+      for (let t=-run;t<run;t+=5) assert.equal(floor.heightAt(x+dx*t,z+dz*t),3);
+      const ex=x+dx*run, ez=z+dz*run;
+      assert.ok(links.some(r=>{
+        const along=(ex-r.x)*r.ux+(ez-r.z)*r.uz;
+        const [a,b]=r.at(Math.max(0,Math.min(r.length,along)));
+        return r.width>=16 && Math.hypot(ex-a,ez-b)<.01;
+      }));
+      assert.ok(z< -1014 || z> -697);
+      accesses[Number(z> -697)]++;
+    },
+  };
+  neighbourhoods(district,draft(),{floor,links,lights,trees:[],buildings});
+  assert.ok(accesses.every(count=>count>=2));
+  floor.geometry.dispose();
 });

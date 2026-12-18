@@ -81,8 +81,7 @@ export function roadLinks(bay) {
   return routes;
 }
 
-// Grade a narrow passage through the wooded spurs. The main surface
-// uses a 60 m lattice. Preserve the valley around the larger bends.
+// Grade a narrow passage through the wooded spurs. Preserve the valley around the larger bends.
 export function roadGrade(links, x, z) {
   let distance = 100000;
   for (const r of links) {

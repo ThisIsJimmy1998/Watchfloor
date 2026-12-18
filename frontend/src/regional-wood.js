@@ -10,6 +10,7 @@ import {shoreInset} from './regional-relief.js';
 import {corridors} from './regional-corridors.js';
 import {cityMaterial} from './city-build.js';
 import {villageLayer} from './regional-village.js';
+import {regionField,REGION_HALF} from './region-maps.js';
 import {TILE,ruralGrid,contour,laneDistance,coverReader,riverMargin} from './regional-zones.js';
 
 const COUNT = 29;
@@ -41,6 +42,8 @@ export function grove(frame, chart, i, j, claims, home = null) {
   const roads = corridors(frame,x0+TILE/2,z0+TILE/2,TILE);
   const nearRiver = riverMargin(frame,home), grid = ruralGrid(frame);
   const read = coverReader(frame);
+  const {santaRita}=regionField(frame,REGION_HALF);
+  const island=Math.hypot(x0-santaRita.x,z0-santaRita.z)<24500+2*TILE;
   const result = [];
   const seed = Math.imul(i,257891)^Math.imul(j,831611);
   const increment = TILE/COUNT;
@@ -53,7 +56,13 @@ export function grove(frame, chart, i, j, claims, home = null) {
     if (shoreInset(frame,chart,x,z)>-32) continue;
     const altitude = chart.relief.heightAt(x,z);
     if (altitude>2270 || (altitude<44 && read(x,z,3)>.24)) continue;
-    const strength = treesAt(x,z,read(x,z,2),altitude);
+    // Keep the wooded slopes in step with country-fields.js.
+    let strength = treesAt(x,z,read(x,z,2),altitude);
+    if (island) {
+      const range=Math.hypot(x-santaRita.x,z-santaRita.z);
+      strength+=.135*(1-THREE.MathUtils.smoothstep(range,14500,24500))
+        +.17*(1-THREE.MathUtils.smoothstep(range,1350,2750));
+    }
     if (strength<.603+.036*hash(seed,k+2)) continue;
     const u=grid.u(x,z), v=grid.v(x,z);
     if (atRoad(u+3100,v-700) || atRoad(v-9400,u+5200)) continue;

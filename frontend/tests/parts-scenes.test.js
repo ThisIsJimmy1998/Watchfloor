@@ -13,7 +13,9 @@ globalThis.document ??= {createElement: () => ({width: 0, height: 0, style: {}, 
 const {buildTargetScene} = await import('../src/target-scenes.js');
 const {standing} = await import('../src/sensor-view.js');
 const T = await import('../src/tracks.js');
-const {km} = await import('../src/geo.js');
+const {km,destination} = await import('../src/geo.js');
+const {harbourPassage} = await import('../src/yulin-harbour.js');
+const {inside} = await import('../src/land-outlines.js');
 
 const world = JSON.parse(readFileSync(new URL('./fixtures/world-42.json', import.meta.url), 'utf8'));
 const req = world.pirs.find(p => p.key === 'SORTIE'), part = T.movingPart(world, req);
@@ -52,7 +54,7 @@ test('SORTIE in two parts: the harbour without the column, and the column withou
   assert.ok(ships(moored, 'lhd').length === 4 && ships(moored, 'lhd').every(s => s.position.z < 0 && s.position.z > -1000));
   assert.deepEqual(moored.evidence, harbour.evidence, 'the same of the harbour must be seen whatever is in it');
   const ruse = buildTargetScene(variantOf(req, 'different'), false, {world}), craft = buildTargetScene(T.movingPart(world, variantOf(req, 'different')), false, {world});
-  assert.ok(ships(ruse, 'lhd').length === 4 && ships(ruse, 'fac').length === 0 && ships(craft, 'fac').length === 8 && ships(craft, 'lhd').length === 0 && lands(craft) === 0);
+  assert.ok(ships(ruse, 'lhd').length === 4 && ships(ruse, 'fac').every(s=>!s.visible) && ships(craft, 'fac').length === 8 && ships(craft, 'lhd').length === 0 && lands(craft) === 0);
   // camouflage is over the harbour and its evidence is still the harbour's
   assert.deepEqual(buildTargetScene(req, true, {world}).evidence, harbour.evidence);
   // with no world (a tool, the gallery) and with the switch off, the scene is whole
@@ -95,4 +97,98 @@ test('in the world the two parts stand as two scenes, each where it truly is; wh
   assert.ok(standing(world, {at: req, scenes}, part.leaves + 60).some(x => x.pir.id === part.id), 'as it clears the mouth both are in the picture');
   const empty = {...world, pirs: world.pirs.map(p => p.id === req.id ? variantOf(req, 'benign') : p)};
   assert.ok(!standing(empty, {at, scenes: empty.pirs.map(pir => ({pir, ccd: false}))}, t).some(x => x.pir.of));
+});
+
+test('Yulin keeps a real watch alongside and only shows decoys during deception after departure', () => {
+  const normal = buildTargetScene(req, false, {world});
+  const covered = buildTargetScene(req, true, {world});
+  for (const scene of [normal, covered]) {
+    const visible = () => ships(scene).filter(s => s.visible);
+    const fakes = () => scene.group.children.filter(o => o.name === 'netted pontoon' && o.visible);
+    const early = part.leaves - 1800;
+    scene.animate(early);
+    assert.equal(visible().length,6);
+    assert.equal(fakes().length,0);
+    const alongside = visible().map(h=>h.position.toArray());
+    scene.animate(part.leaves - 120);
+    assert.ok(visible().some(s => s.userData.departing && s.userData.speed > 0 && s.getObjectByName('wake')));
+    scene.animate(part.leaves);
+    assert.deepEqual(visible().map(s=>s.userData.kind), ['frigate','auxiliary']);
+    const [inner,outer] = visible().map(s => s.userData);
+    assert.equal(inner.heading,outer.heading);
+    assert.equal(inner.z,outer.z);
+    const gap = inner.x-outer.x-(inner.B+outer.B)/2;
+    assert.ok(gap >= 3 && gap <= 4, 'a fender fits between the two moored ships');
+    for (const hull of [inner,outer]) {
+      assert.ok(hull.x+hull.B/2 < 917, 'clear of the innermost pier');
+      assert.ok(hull.z-hull.L/2 > -1135, 'clear of the quay');
+    }
+    assert.equal(fakes().length,scene===covered ? 2 : 0);
+    for (const fake of fakes()) {
+      assert.ok(!fake.userData.L && !fake.getObjectByName('wake'));
+      fake.traverse(o=>assert.ok(!o.userData.L));
+    }
+    assert.deepEqual(scene.evidence,normal.evidence);
+    scene.animate(early);
+    assert.deepEqual(visible().map(h=>h.position.toArray()),alongside);
+    assert.ok(!visible().some(s=>s.getObjectByName('wake')));
+    assert.equal(fakes().length,0);
+    scene.dispose();
+  }
+});
+
+// Project both hull rectangles onto each ship's longitudinal and transverse
+// axes. A gap on any axis means the ships are clear, even mid-turn.
+function hullsClear(a, b, length, beam) {
+  const delta = (a.heading - b.heading) * Math.PI / 180;
+  const c = Math.abs(Math.cos(delta)), s = Math.abs(Math.sin(delta));
+  const dx = a.x - b.x, dz = a.z - b.z;
+  return [a, b].some(ship => {
+    const angle = ship.heading * Math.PI / 180, x = Math.sin(angle), z = Math.cos(angle);
+    return 2 * Math.abs(dx * x - dz * z) > length * (1 + c) + beam * s ||
+           2 * Math.abs(dx * z + dz * x) > beam * (1 + c) + length * s;
+  });
+}
+
+test('departures clear the piers and join the offshore track at its position and speed', () => {
+  const harbour = buildTargetScene(req, false, {world}), lands = harbour.group.userData.ground.lands;
+  for (const variant of ['true','different']) for (const axis of [168,179.5,190]) {
+    const large=variant==='true', speed=large?16:27, L=large?237:43, B=large?36:8;
+    const moving = {...req.parts.moving,axis,leaves:0,
+      track:[{t:0,lat:req.lat,lon:req.lon},{t:3600,...destination(req,axis,speed*1.852)}]};
+    const paths=harbourPassage(variant,moving,[-405,-135,135,405],-1169);
+    for (let t = Math.floor(Math.min(...paths.map(p => p.leave))); t <= 0; t += 2) {
+      const fleet = paths.map(p => p.at(t));
+      for (let i = 0; i < fleet.length; i++) for (let j = 0; j < i; j++)
+        assert.ok(hullsClear(fleet[i], fleet[j], L, B), `${variant} ships ${i} and ${j} overlap at ${t} on ${axis}`);
+    }
+    const fixed = {...req, variant, parts:{...req.parts,moving}};
+    const column = buildTargetScene(T.movingPart(world,fixed),false,{world});
+    column.animate(0);
+    const company=ships(column);
+    assert.equal(company.length,large?4:8);
+    for(const [i,path] of paths.entries()) {
+      const end=path.at(0), real=company[i];
+      assert.ok(Math.hypot(end.x-real.position.x,end.z-real.position.z)<.01);
+      assert.ok(Math.abs(end.kn-real.userData.speed)<.001 && Math.abs(end.kn-speed)<.001);
+      assert.ok(Math.abs(end.heading-real.userData.heading)<.1);
+      for(let t=Math.floor(path.leave);t<0;t+=2) {
+        const p=path.at(t), next=path.at(t+.1);
+        const measured = Math.hypot(next.x-p.x,next.z-p.z)*36000/1852;
+        assert.ok(Math.abs(measured-p.kn)<.38, 'visual speed follows distance travelled');
+        assert.ok(p.kn<=speed+.01);
+        const a=p.heading*Math.PI/180, sn=Math.sin(a),cs=Math.cos(a);
+        for (const u of [-L/2,0,L/2]) for (const v of [-B/2,B/2]) {
+          const x=p.x+u*sn+v*cs, z=p.z-u*cs+v*sn;
+          for (const l of lands) {
+            const [x0,z0,x1,z1]=l.shape.bounds;
+            if(x>=x0 && x<=x1 && z>=z0 && z<=z1)
+              assert.ok(!inside(l.points,x,z),`${variant} ${i} grounded at ${t} on ${axis}`);
+          }
+        }
+      }
+    }
+    column.dispose();
+  }
+  harbour.dispose();
 });

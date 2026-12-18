@@ -267,3 +267,13 @@ test('the scripted analyst uses the sensors as an operator would, and a watch ca
   assert.equal(playWatch(world, {idle: true}).result.score, 5);
   assert.equal(still.meta.moving_targets, false);
 });
+
+test('low flight permits a local camera view without advertising collection against a specific target', () => {
+  for (const alt of [0, .04, .05]) {
+    const at = {...reaper.home,alt};
+    const target = modeOptions(world,reaper,at,'close',sortie,600);
+    assert.ok(target.length);
+    assert.ok(target.every(o=>!o.ok && o.why.includes('too low')));
+    assert.ok(modeOptions(world,reaper,at,'close',null,600).every(o=>o.ok));
+  }
+});

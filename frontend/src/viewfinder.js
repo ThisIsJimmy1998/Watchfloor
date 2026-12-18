@@ -3,8 +3,9 @@
 // between the targets in reach, and takes the exposure. Where the sensor is pointed, how wide it
 // looks and what the picture shows are the sitting's business (camera-session.js), not this module's:
 // the console holds no framing of its own, so the picture it shows is always the sensor's.
-import {clamp, clockText, countdownText, RATES} from './timeline.js';
+import {clamp, clockText, DURATION, RATES} from './timeline.js';
 import './camera-console.css';
+import './fpv-polish.css';
 
 const paths = {
   task: 'M12 22s7-8 7-13a7 7 0 1 0-14 0c0 5 7 13 7 13zM15 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
@@ -37,10 +38,15 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
       ${sensors.length > 1 ? `<div class="cam-modes" role="group" aria-label="Sensor (M steps through)">${sensors.map(x => `<button type="button" data-mode="${x.mode}" aria-pressed="false" title="${x.label}"><b>${x.mode}</b><span>${x.short}</span></button>`).join('')}</div>` : ''}
       <div class="cam-clock"><small></small><time></time></div>
     </div>
-    <div class="cam-condition"></div>
+    <div class="cam-instruments">
+      <button type="button" class="cam-readout-toggle" data-action="readouts" aria-expanded="false" aria-controls="cam-details" title="Sensor details"><span></span>${icon('down')}</button>
+      <div id="cam-details">
+        <div class="cam-condition"></div>
+        <div class="cam-data" aria-live="off"></div>
+      </div>
+    </div>
     <div class="cam-radio" role="status" hidden></div>
     ${onMenu ? button('menu', 'Game menu (Esc)', '<span aria-hidden="true">☰</span>') : ''}
-    <div class="cam-data" aria-live="off"></div>
     <div class="cam-north" aria-hidden="true"><i>N</i></div>
     <div class="cam-ruler" hidden><i></i><span></span></div>
     <div class="cam-assignment" hidden><div class="cam-flight"></div><div class="cam-requirement" role="status" hidden></div></div>
@@ -84,10 +90,19 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
       ${button('grid', 'Grid (G)')}${button('fix', 'Mark the fix on the exposure just taken (F)')}${button('shutter', 'Take the exposure (Space)', '<i></i>')}${button('reset', 'Return to the target (R)')}${onAhead ? button('ahead', 'Look ahead to the horizon (H) · Page Up and Page Down lift and lower the line of sight') : ''}
     </div>
     <div class="cam-count">${icon('film')}<span></span></div>
+    <section class="cam-transit" hidden role="status">
+      <div data-feed-status></div>
+      <h2 data-feed-heading></h2>
+      <div data-feed-assignment></div>
+      <div data-feed-route></div>
+      <p>The view resumes automatically in range of an active PIR or on return to the airfield.</p>
+    </section>
     <div class="cam-empty" hidden>${icon('iris')}<h2></h2><p></p>${button('switch', 'Choose another collector', 'Choose another collector' + icon('source'))}</div>
     <div class="cam-flash"></div>`;
   const find = s => root.querySelector(s);
   const buttons = Object.fromEntries([...root.querySelectorAll('button')].map(b => [b.dataset.action, b]));
+  const readouts = buttons.readouts;
+  const showReadouts = open => readouts.setAttribute('aria-expanded', String(open));
   const speeds = find('.cam-speeds'), choices = [...speeds.children];
   function showSpeeds(open) {
     speeds.hidden = !open;
@@ -103,9 +118,15 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   const outsideSpeed = e => {
     if (!speeds.hidden && !e.target.closest('[data-action=speed],.cam-speeds')) showSpeeds(false);
   };
-  root.addEventListener('pointerdown', outsideSpeed);
-  root.addEventListener('focusin', outsideSpeed);
-  const canvas = find('canvas'), ctx = canvas.getContext('2d', {alpha: false});
+  root.addEventListener('pointerdown', e => {
+    outsideSpeed(e);
+    if (!e.target.closest('.cam-instruments')) showReadouts(false);
+  });
+  // WebKit focuses the surrounding tabindex=-1 panel on mouse down.
+  // Hiding the choices then sends the click to the panel instead of the
+  // chosen rate. Outside presses are already handled by pointerdown.
+  root.addEventListener('focusin', e => { if (e.target !== root) outsideSpeed(e); });
+  const canvas = find('canvas');
   const range = find('input'), grid = find('.cam-grid'), empty = find('.cam-empty'), hint = find('.cam-hint');
   const label = (el, text) => { if (el.textContent !== text) el.textContent = text; };
   label(find('[data-action=source] b'), mode);
@@ -139,12 +160,14 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     if (disposed || !state.frame) return;
     const image = state.frame({width: canvas.width, height: canvas.height}, canvas);
     if (!image) return;
-    if (image !== canvas) ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    if (image !== canvas) canvas.getContext('2d', {alpha:false}).drawImage(image, 0, 0, canvas.width, canvas.height);
     const scale = find('.cam-ruler'), metres = state.metres;
     scale.hidden = !metres;
     if (metres) {                                         // a round length that fits in about a fifth of the picture
       const want = metres * canvas.width * .18, nice = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000].findLast(n => n <= want) || 1;
-      scale.firstChild.style.width = (nice / metres / canvas.width * 100) + '%';
+      // Ground scale uses backing pixels. Size the whole ruler against the picture,
+      // so device pixel ratio and the label's own container cannot shrink the bar.
+      scale.style.width = (nice / metres / canvas.width * 100) + '%';
       label(scale.lastChild, nice >= 1000 ? nice / 1000 + ' km' : nice + ' m');
     }
     // what the shutter will record, when the field is wider than the frame the sensor collects
@@ -170,7 +193,9 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     const l = state.level ?? 0;
     buttons.minus.disabled = !state.frame || l <= 1e-9; buttons.plus.disabled = !state.frame || l >= 1 - 1e-9;
     label(find('.cam-zoom span'), state.fieldText || '');
-    if (document.activeElement !== range) range.value = String(Math.round(l * 100));
+    const percent = Math.round(l * 100);
+    if (range.valueAsNumber !== percent) range.valueAsNumber = percent;
+    range.setAttribute('aria-valuetext', state.fieldText || percent + '%');
     find('.cam-scale-track').style.setProperty('--level', (l * 100) + '%');
     canvas.classList.toggle('can-pan', !!state.frame && !state.locked);
     buttons.shutter.disabled = !state.frame || !state.canShoot;
@@ -224,18 +249,31 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     const had = !!state.frame;
     state = {...state, ...next};
     const {t, rate, playing, frame} = state;
+    const transit = state.transit;
     root.classList.toggle('is-waiting', !frame);
+    root.classList.toggle('is-transit', !!transit);
+    find('.cam-transit').hidden = !transit;
+    if (transit) {
+      for (const key of ['heading','status','assignment','route']) label(find(`[data-feed-${key}]`), transit[key]);
+    }
     root.classList.toggle('is-playing', !!playing);
     root.classList.toggle('is-searching', !!frame && !state.target);
     // the sensors the collector carries: the one in use, and any that cannot be used on this target with the reason
     for (const b of root.querySelectorAll('.cam-modes button')) {
       const o = (state.sensors || []).find(x => x.mode === b.dataset.mode), base = sensors.find(x => x.mode === b.dataset.mode)?.label || '';
-      b.setAttribute('aria-pressed', String(!!o?.on)); b.classList.toggle('is-off', !!o && !o.ok); b.setAttribute('aria-disabled', String(!!o && !o.ok));
-      b.title = o && !o.ok ? `${base} · cannot be used here: ${o.why}` : o?.dark ? `${base} · ${o.why}` : `${base}${o?.usual ? ' · default for this orbit' : ''} (M steps through)`;
+      // Forward lock can use a flight camera even when only a radar can
+      // collect the assigned target. The current view is still available.
+      const cameraOnly = state.free && o?.on && !o.ok;
+      const unavailable = !!o && !o.ok && !cameraOnly;
+      b.disabled = !frame;
+      b.setAttribute('aria-pressed', String(!!o?.on)); b.classList.toggle('is-off', unavailable); b.setAttribute('aria-disabled', String(!frame || unavailable));
+      b.title = cameraOnly ? `${base} · View only · ${o.why}` : unavailable ? `${base} · cannot be used here: ${o.why}` : o?.dark ? `${base} · ${o.why}` : `${base}${o?.usual ? ' · default for this orbit' : ''} (M steps through)`;
     }
     root.dataset.mode = state.mode || mode;
-    label(find('[data-action=source] b'), state.mode || mode);
+    label(find('[data-action=source] b'), transit ? '' : state.mode || mode);
     label(find('.cam-condition'), frame ? state.condition || '' : '');
+    find('.cam-instruments').hidden = !frame;
+    label(readouts.querySelector('span'), state.summary || state.mode || mode);
     const data = find('.cam-data');
     if (data.dataset.text !== (state.data || '')) { data.dataset.text = state.data || ''; data.innerHTML = state.data || ''; }
     data.hidden = !frame || !state.data;
@@ -259,10 +297,11 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     }
     root.classList.toggle('feed-lost',!!state.lost);
     if (buttons.task) buttons.task.disabled = !!state.lost;
-    empty.hidden = !!frame;
+    empty.hidden = !!frame || !!transit;
     if (!frame) { label(find('.cam-empty h2'), state.emptyTitle || 'No sensor view'); label(find('.cam-empty p'), state.emptyDetail || ''); }
-    buttons.switch.hidden = !!frame;
-    label(find('.cam-clock small'), playing ? 'Live' : 'End');
+    buttons.switch.hidden = empty.hidden;
+    const clockStatus = state.replay ? 'Replay' : t >= (state.duration ?? DURATION) ? 'End' : playing ? 'Live' : 'Paused';
+    label(find('.cam-clock small'), clockStatus);
     label(find('.cam-clock time'), clockText(t) + ' UTC');
     if (buttons.speed.dataset.rateShown !== String(rate)) {
       buttons.speed.dataset.rateShown = rate;
@@ -272,22 +311,33 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     }
     label(find('.cam-subject small'), state.targets === 1 ? '1 target in reach' : state.targets + ' targets in reach');
     const subject = find('.cam-subject strong');
-    const live = !!(frame && state.free && !state.target && !state.seeking);
-    subject.classList.toggle('cam-live', live);
-    label(subject, live ? 'Live' : state.target || state.seeking || 'No target in reach');
+    const free = frame && state.free && !state.target && !state.seeking;
+    subject.classList.toggle('cam-live', !!free && clockStatus === 'Live');
+    label(subject, free ? clockStatus : state.target || state.seeking || 'No target in reach');
     label(find('.cam-count span'), state.shots === 1 ? '1 exposure' : state.shots + ' exposures');
-    buttons.prev.disabled = buttons.next.disabled = state.targets < 2;
+    buttons.prev.disabled = buttons.next.disabled = !!state.locked || state.targets < 2;
     label(hint, !frame ? '' : marking ? 'Click the subject to mark its fix · F cancels' : state.why ? state.why : state.collects ? `Exposure collects the whole ${state.collects} frame` + (state.off ? ' · R returns to target' : state.canShoot ? ' · Space to expose' : '')
       : state.off ? 'Off the cue point · R returns' : state.steered ? 'Manual field of view · R resets'
       : touch ? 'Tap the arrows to steer · Pinch to zoom' + (state.canShoot ? ' · Tap the shutter' : '') : 'Click or hold the arrows to steer · Scroll to zoom' + (state.canShoot ? ' · Space takes the exposure' : ''));
     if (had !== !!frame) pointers.clear();
+    if (!frame && had) {
+      canvas.width = canvas.width; // Discard the last picture while preserving the viewport size.
+      cue.setAttribute('hidden', '');
+      find('.cam-frame').hidden = true;
+      showReadouts(false);
+      release();
+    }
     controls();
     paint();
   }
-  function shutter() {
-    if (buttons.shutter.disabled) return;
+  function saving() {
+    buttons.shutter.disabled = buttons.fix.disabled = true;
+    if (marking) setMarking(false);
+    label(hint, 'Saving the exposure…');
     if (!reduced.matches) find('.cam-flash').animate([{opacity: .65}, {opacity: 0}], {duration: 220});
-    onShutter({width: canvas.width, height: canvas.height});
+  }
+  function shutter() {
+    if (!buttons.shutter.disabled) onShutter();
   }
   const swivel = find('.cam-swivel'), yawRange = swivel.querySelector('input');
   const frameForYaw = () => state.frame && onYaw && state.canAhead && Number.isFinite(state.yaw);
@@ -296,6 +346,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   const turn = dir => frameForYaw() ? onYaw(dir) : panBy(dir * .18, 0);
   const actions = {
     left: () => turn(-1), right: () => turn(1), panUp: () => panBy(0, -.18), panDown: () => panBy(0, .18),
+    readouts: () => showReadouts(readouts.getAttribute('aria-expanded') !== 'true'),
     lock: onLock, exit: onExit, menu: onMenu, task: onTask, source: onSource, switch: onSource, shutter,
     prev: () => onCycle(-1), next: () => onCycle(1),
     reset: () => onReset?.(true), ahead: () => onAhead?.(), up: () => onPitch?.(1), down: () => onPitch?.(-1),
@@ -312,7 +363,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   const gimbal = find('.cam-gimbal');
   gimbal.addEventListener('pointerdown', e => {
     const b = e.target.closest('button');
-    if (!b || b.disabled || !e.isPrimary || e.button !== 0) return;
+    if (!b || b === buttons.lock || b.disabled || !e.isPrimary || e.button !== 0) return;
     release(); repeated = null;
     held = b; b.setPointerCapture(e.pointerId);
     const step = () => {
@@ -337,7 +388,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
       return;
     }
     if (e.detail) root.focus({preventScroll: true});
-    if (b.dataset.mode) { onMode?.({to: b.dataset.mode}); return; }
+    if (b.dataset.mode) { size(); onMode?.({to: b.dataset.mode}); return; }
     actions[b.dataset.action]?.();
   });
   yawRange.addEventListener('input', () => { if (frameForYaw()) onYaw({to: yawRange.valueAsNumber}); });
@@ -345,15 +396,20 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   // the pitch of the line of sight: the top of its track is level, the bottom straight down
   const pitchBox = find('.cam-pitch'), pitchRange = pitchBox?.querySelector('input');
   pitchRange?.addEventListener('input', () => onPitch?.({to: pitchRange.valueAsNumber - 90}));
+  // ResizeObserver may still be queued after an orientation change.
+  // Match the lens to the actual viewport before anchoring any gesture.
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
+    size();
     const box = canvas.getBoundingClientRect(), delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.height : 1);
     onZoom?.({factor: Math.exp(-clamp(delta, -240, 240) * .003), ...fraction(e.clientX, e.clientY)});
   }, {passive: false});
   canvas.addEventListener('pointerdown', e => {
     if (e.button !== 0 || pointers.size >= 2) return;
+    size();
     root.focus({preventScroll: true}); canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, e);
-    pressed = {x: e.clientX, y: e.clientY, id: e.pointerId};
+    // A pinch ends with a finger lifting too. Only a single tap marks a fix.
+    pressed = pointers.size === 1 ? {x: e.clientX, y: e.clientY, id: e.pointerId} : null;
   });
   // a press and release in one place, while marking, is the mark
   canvas.addEventListener('pointerup', e => {
@@ -363,6 +419,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   const gesture = () => { const [a, b = a] = pointers.values(); return {cx: (a.clientX + b.clientX) / 2, cy: (a.clientY + b.clientY) / 2, d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)}; };
   canvas.addEventListener('pointermove', e => {
     if (!pointers.has(e.pointerId)) return;
+    if (pressed && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) >= 5) pressed = null;
     const from = gesture(); pointers.set(e.pointerId, e);
     const to = gesture();
     // the ground under the fingers stays under them: steer by the drag, zoom by the spread
@@ -382,7 +439,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
       return;
     }
     if (e.key === 'Tab') {
-      const list = [...root.querySelectorAll('button:enabled,input')].filter(el => el.getClientRects().length), i = list.indexOf(document.activeElement);
+      const list = [...root.querySelectorAll('button:enabled,input:enabled')].filter(el => el.getClientRects().length), i = list.indexOf(document.activeElement);
       e.preventDefault();
       list[(i < 0 ? (e.shiftKey ? list.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + list.length) % list.length)]?.focus();
       return;
@@ -396,9 +453,9 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
       onSteer?.({from: {u: .5 + du, v: .5 + dv}, to: {u: .5, v: .5}});
       return;
     }
-    if (onPitch && state.frame && (e.key === 'PageUp' || e.key === 'PageDown')) { e.preventDefault(); onPitch(e.key === 'PageUp' ? 1 : -1); return; }
-    if (e.key.toLowerCase() === 'c') { e.preventDefault(); if (!e.repeat) actions.cue(); return; }
-    if (e.key.toLowerCase() === 'm' && sensors.length > 1) { e.preventDefault(); if (!e.repeat && state.frame) onMode?.({next: true}); return; }
+    if (onPitch && state.frame && state.canAhead && (e.key === 'PageUp' || e.key === 'PageDown')) { e.preventDefault(); onPitch(e.key === 'PageUp' ? 1 : -1); return; }
+    if (e.key.toLowerCase() === 'c') { e.preventDefault(); if (!e.repeat && state.frame) actions.cue(); return; }
+    if (e.key.toLowerCase() === 'm' && sensors.length > 1) { e.preventDefault(); if (!e.repeat && state.frame) { size(); onMode?.({next: true}); } return; }
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
       const faster = e.key === 'ArrowUp', rate = Math.abs(state.rate);
@@ -418,7 +475,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   size(); update({});
   root.focus({preventScroll: true});
   window.addEventListener('keydown', key, true);
-  return {update, dismissSpeeds, size: () => ({width: canvas.width, height: canvas.height}), dispose() {
+  return {update, saving, dismissSpeeds, size: () => ({width: canvas.width, height: canvas.height}), dispose() {
     if (disposed) return;
     disposed = true;
     release(); window.removeEventListener('blur', release);

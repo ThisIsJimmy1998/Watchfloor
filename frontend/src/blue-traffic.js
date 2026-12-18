@@ -15,6 +15,7 @@ const TYPES = {
   E3:    {callsign: 'Magic 51',     over: 68, lift: 79, run: 1500, climb: 6},
   C17:   {callsign: 'Reach 41',     over: 62, lift: 70, run: 1250, climb: 8},
 };
+const LOCAL = {BASA: 'F35', BAUTISTA: 'F16', ANDERSEN: 'F22'};
 const RAD = Math.PI / 180, TAXI = 11, RAMP = 12;
 const unit = x => Math.max(0, Math.min(1, x));
 const smooth = x => { const a = unit(x); return a * a * (3 - 2 * a); };
@@ -54,10 +55,11 @@ function timetable(world, id) {
   const stand = [(throat + far) / 2, field.lane], tw = field.taxiway;
   const inbound = taxiPath([[exit - dir * 125, rw.v], [exit, rw.v], [exit, tw], [far, tw], [far, field.lane], stand]);
   const outbound = taxiPath([stand, [throat, field.lane], [throat, tw], [link, tw], [link, rw.v], [line, rw.v]]);
+  const runOut = Math.abs(exit - touch) - 125;
   const visits = [], slots = [], random = label => roll(world.seed, 'visitors:' + id + ':' + label);
   const types = Object.keys(TYPES).sort((a, b) => random(a) - random(b));
   // Open with a jet just passing the waiting collectors, on the link ahead of the pads.
-  const first = {BASA: 'F35', BAUTISTA: 'F16', ANDERSEN: 'F22'}[id];
+  const first = LOCAL[id];
   types.splice(types.indexOf(first), 1);
   types.unshift(first);
   const entry = outbound.length / TAXI + RAMP, back = inbound.length / TAXI + RAMP / 2;
@@ -68,7 +70,7 @@ function timetable(world, id) {
     const [stem, number] = spec.callsign.split(' ');
     const callsign = stem + ' ' + (Number(number) + visit);
     const radioId = visit ? type + '.' + visit : type;
-    const runOut = Math.abs(exit - touch) - 125, braking = 2 * runOut / (spec.over + TAXI);
+    const braking = 2 * runOut / (spec.over + TAXI);
     const down = i ? rollAt + (i === 1 ? 225 : 340) + Math.round(205 * random('approach' + i)) : rollAt - 780;
     const from = down - 240;
     if (from > (world.duration ?? 86400)) break;
@@ -78,7 +80,12 @@ function timetable(world, id) {
     visits.push({id: 'VISIT-' + id + '-' + i, type, callsign, radioId, sequence: i, from, down, clear, parked, taxi: rollAt - 2 - entry, rollAt, lift, until: lift + 170});
     slots.push({arrival: from, from: down - 35, until: clear + 20, callsign}, {arrival: from, from: rollAt - 28, until: lift + 15, callsign});
   }
-  const table = {field, base, dir, runway: name, heading, touch, line, inbound, outbound, visits, slots};
+  // Alert fighters use the ends of the apron, clear of the visitor stand.
+  const alert = {
+    outbound: taxiPath([[throat, field.lane], [throat, tw], [link, tw], [link, rw.v], [line, rw.v]]),
+    inbound: taxiPath([[exit - dir * 125, rw.v], [exit, rw.v], [exit, tw], [far, tw], [far, field.lane]]),
+  };
+  const table = {alert, runOut, field, base, dir, runway: name, heading, touch, line, inbound, outbound, visits, slots};
   cache.set(id, table);
   return table;
 }
@@ -87,6 +94,51 @@ function timetable(world, id) {
 function diverted(sim, base, from, now = Infinity) {
   return sim?.diversions?.some(d => d.base === base && d.from === from) ||
     from <= now && sim?.effects?.some(e => e.kind === 'baseClosed' && e.target === base && e.from <= from && from < e.until);
+}
+
+function occupied(table, sim, base, now) {
+  const booked = sim.runwaySlots.filter(s => s.base === base && s.booked <= now && !(s.cancelled <= now));
+  return [...table.slots, ...booked].sort((a, b) => a.from - b.from);
+}
+
+// Reserve both movements at report time. A busy runway on return adds holding
+// time to the mission without delaying the outbound flight.
+export function bookInvestigation(world, sim, base, t, contactId, awaySeconds) {
+  const table = timetable(world, base), type = LOCAL[base], spec = TYPES[type];
+  if (!table || !spec || !Number.isFinite(awaySeconds) || awaySeconds <= 0 ||
+      sim.effects?.some(e => e.kind === 'baseClosed' && e.target === base && e.from <= t && t < e.until)) return null;
+  const slots = occupied(table, sim, base, t).filter(s => s.arrival == null || !diverted(sim, base, s.arrival, t));
+  function available(at, lead, tail) {
+    for (const slot of slots) {
+      if (slot.from >= at + tail) break;
+      if (slot.until > at - lead) at = Math.ceil(slot.until + lead);
+    }
+    return at;
+  }
+  const entry = table.alert.outbound.length / TAXI + RAMP + 2;
+  const run = 2 * spec.run / spec.lift;
+  const rollAt = available(Math.ceil(t + entry), 28, run + 15), lift = rollAt + run;
+  const braking = 2 * table.runOut / (spec.over + TAXI);
+  const down = available(lift + Math.max(50, awaySeconds), 35, braking + 20);
+  const clear = down + braking, until = clear + table.alert.inbound.length / TAXI + RAMP / 2;
+  const flights = sim.investigations ?? [];
+  // Use the high end of the recorded radio bank first. Reuse a number only
+  // after its previous flight is off the field and outside the radio window.
+  const traffic = [...table.visits, ...flights];
+  const numbers = Array.from({length: 23}, (_, i) => 23 - i);
+  const unused = others => numbers.find(n => !others.some(v => v.radioId === type + '.' + n));
+  const sequence = unused(traffic) ?? unused(traffic.filter(v => v.until > t && v.from < until));
+  if (!sequence) return null;
+  const [stem, number] = spec.callsign.split(' '), callsign = stem + ' ' + (Number(number) + sequence);
+  const flight = {id: 'RESPONSE-' + base + '-' + contactId + '-' + t, contactId, base, type,
+    callsign, radioId: type + '.' + sequence, sequence, from: t, taxi: rollAt - entry, rollAt, lift,
+    approach: down - Math.min(240, (down - lift) / 2), down, clear, until};
+  const booking = {base, runway: table.runway, booked: t, callsign};
+  sim.runwaySlots.push(
+    {...booking, at: rollAt, from: rollAt - 28, until: lift + 15},
+    {...booking, at: down, from: down - 35, until: clear + 20});
+  (sim.investigations ??= []).push(flight);
+  return flight;
 }
 
 // All bookings are half-open intervals. The simulation records when a collector claimed or
@@ -98,8 +150,7 @@ export function runwaySlot(world, sim, asset, now, requested, step, landing = fa
   // half minute on final and the taxi to a runway exit, longer on the big field.
   const lead = landing ? 30 : -12, tail = landing ? (base === 'ANDERSEN' ? 155 : 120) : 100;
   if (table) {
-    const booked = sim.runwaySlots.filter(s => s.base === base && s.booked <= now && !(s.cancelled <= now));
-    for (const s of [...table.slots, ...booked].sort((a, b) => a.from - b.from)) {
+    for (const s of occupied(table, sim, base, now)) {
       if (s.from >= at + tail) break;
       if (s.until <= at - lead || s.arrival != null && diverted(sim, base, s.arrival, now)) continue;
       // Preserve the flight times in older saved logs. A visitor yields both
@@ -161,18 +212,28 @@ function pose(table, visit, t) {
 export function trafficAt(world, sim, t, baseId) {
   const table = timetable(world, baseId), out = [];
   if (!table) return out;
-  for (const visit of table.visits) {
-    if (visit.from > t) break;
-    if (visit.until <= t) continue;
-    // A visitor due while the field is closed diverts before entering the scene.
-    if (diverted(sim, baseId, visit.from)) continue;
-    const p = pose(table, visit, t), {id, type, callsign} = visit, agl = p.agl ?? 0;
+  function draw(track, visit) {
+    const p = pose(track, visit, t), {id, type, callsign} = visit, agl = p.agl ?? 0;
     const movement = t < visit.parked
       ? {approach: visit.from, down: visit.down, exit: visit.clear}
       : {taxi: Math.max(0, visit.taxi), roll: visit.rollAt, lift: visit.lift};
     out.push({id, type, callsign, radioId: visit.radioId, sequence: visit.sequence, movement, base: baseId, runway: table.runway, bank: 0, pitch: 0, gear: 1, ...p,
       ...placeOf(table.field, table.base, [p.u, p.v]), heading: ((p.heading ?? table.heading) + 360) % 360,
       alt: (table.field.surface + agl) / 1000, agl, ground: agl === 0, drawn: true});
+  }
+  for (const visit of table.visits) {
+    if (visit.from > t) break;
+    if (visit.until > t && !diverted(sim, baseId, visit.from)) draw(table, visit);
+  }
+  for (const flight of sim?.investigations ?? []) {
+    if (flight.base !== baseId || t < flight.taxi || t >= flight.until) continue;
+    // A normal visit lands first. Present each half of the response separately
+    // so the same motion and radio code works in the opposite order.
+    if (t >= flight.approach) {
+      draw({...table, ...table.alert}, {...flight, from: flight.approach, parked: flight.until});
+    } else if (t < flight.lift + Math.min(170, (flight.down - flight.lift) / 3)) {
+      draw({...table, ...table.alert}, {...flight, down: 0, clear: 0, parked: 0});
+    }
   }
   return out;
 }

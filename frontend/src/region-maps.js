@@ -5,11 +5,30 @@
 // sheet read the same one, so what a climbing aircraft leaves is what it later sees on the skyline.
 import * as THREE from 'three';
 import {toGeo} from './world-frame.js';
-import {heightAt, urbanAt, countryShares, places, CORES, AIRFIELDS, ROADS, BRIDGES, inRegion} from './region.js';
+import {heightAt, urbanAt, countryShares, places, CITIES, CORES, AIRFIELDS, ROADS, BRIDGES, inRegion} from './region.js';
 import {toLocal} from './world-frame.js';
 
 export const REGION_CELLS = 512, REGION_TOP = 4200, REGION_HALF = 704000;   // (the half-breadth is the horizon view's far field's: 128 nodes of 11 km)
 const kept = new Map();
+const [,ritaLat,ritaLon] = CITIES.find(([name])=>name==='Santa Rita');
+// The coarse Palawan raster averages the narrow ridges behind the
+// Bautista estuary into one broad shelf. Sculpt a broken wooded spine
+// in the visual height texture, shared by the mesh and the far skyline.
+// Coordinates are kilometres east and south of the runway. The shoulders
+// inherit the lowland heights and stay low beside the inhabited valleys.
+function palawanRange(lat,lon,h) {
+  if (lat<9.43 || lat>10.04 || lon<118.26 || lon>118.77 || h<75) return h;
+  const x=(lon-118.75)*109.65, z=(9.74-lat)*111.2;
+  const fade=t=>{ const a=Math.max(0,Math.min(1,t)); return a*a*(3-2*a); };
+  const cover=fade((31-Math.abs(z))/10)*fade((48+x)/9)*fade((h-75)/140);
+  const axis=x+.71*z+21.8+1.4*Math.sin(.37*z)+.82*Math.sin(.83*z);
+  const crest=Math.exp(-.044*axis*axis)*(.71+.22*Math.cos(.53*z)+.09*Math.sin(1.24*z));
+  const spur=axis-7.4+1.9*Math.cos(.31*z+.16*x);
+  const flank=Math.exp(-.084*spur*spur)*(.46+.19*Math.sin(.57*z-.34*x));
+  const rise=630*cover*Math.hypot(crest,flank);
+  return h+rise*fade((Math.hypot(x,z)-10)/12);
+}
+
 // `half`: metres from the frame's origin to the square's edge. Returns {data, box: [x0, z0, span, span], top: the
 // highest ground in it (m), urban: whether any of it is built-up}.
 export function regionField(frame, half) {
@@ -29,7 +48,15 @@ export function regionField(frame, half) {
       const mix = a => (a[q] * (1 - tx) + a[q + 1] * tx) * (1 - ty) + (a[q + L] * (1 - tx) + a[q + L + 1] * tx) * ty;
       const la = mix(lat), lo = mix(lon);
       if (!inRegion(la, lo)) continue;
-      const h = heightAt(la, lo), u = urbanAt(la, lo).urban;
+      const h = palawanRange(la, lo, heightAt(la, lo));
+      let u = urbanAt(la, lo).urban;
+      // Guam's narrow east-west settlements can lie between raster
+      // rows. Santa Rita in particular is barely half a texel across.
+      // Sample the inner thirds of each row before the city is filtered.
+      if (la>13.3 && la<13.53 && lo>144.6 && lo<144.86 && u<1) {
+        const offset=cell/(3*111195);
+        u=Math.max(u,urbanAt(la-offset,lo).urban,urbanAt(la+offset,lo).urban);
+      }
       if (h > top) top = h;
       if (u > .3) urban = true;
       data[o] = Math.round(255 * Math.sqrt(Math.min(1, h / REGION_TOP))); data[o + 1] = Math.round(255 * u);
@@ -40,7 +67,8 @@ export function regionField(frame, half) {
   const C = 64, per = n / C, coarse = new Float32Array(C * C);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const v = data[(j * n + i) * 4], o = Math.floor(j / per) * C + Math.floor(i / per); if (v > coarse[o]) coarse[o] = v; }
   for (let o = 0; o < C * C; o++) coarse[o] = (coarse[o] / 255) ** 2 * REGION_TOP;
-  out = {key, data, box: [-half, -half, 2 * half, 2 * half], top, urban, coarse, half};
+  const santaRita = toLocal(frame,{lat:ritaLat, lon:ritaLon});
+  out = {key, data, santaRita, box: [-half, -half, 2 * half, 2 * half], top, urban, coarse, half};
   kept.set(key, out);
   if (kept.size > 4) kept.delete(kept.keys().next().value);
   return out;

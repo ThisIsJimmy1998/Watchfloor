@@ -1,12 +1,13 @@
 // Airside scenery in each field's u, v frame. All premises, numbers, colours
 // and heights here are invented. The field and its aircraft own their paths.
 import * as THREE from 'three';
-import {padOf, toSite, toField} from './blue-bases.js';
+import {padOf, toSite, toField, wayOn} from './blue-bases.js';
 import {draft, P, hash, paint} from './target-works.js';
 import {tone, kitMesh} from './target-core.js';
 import {seaTiles} from './target-water.js';
 import {van} from './airfield-vehicles.js';
 import {parking} from './airfield-district.js';
+import {eastShop, workshopDrive, workshopBack, workshopLights} from './andersen-flightline.js';
 import {architecture, buildingDetail} from './airfield-architecture.js';
 
 const amber = paint(0xfac232), vermilion = tone(0xbe3825), blue = tone(0x305f99);
@@ -71,9 +72,49 @@ const alphabet = {
   P: '00085867655404', W: '0800346068', N: '00086068', B: '00085867655404 5463615000',
   C: '6758180701105061', H: '0800 6860 0464', M: '0008346860',
   K: '0800 680460', O: '581807011050616758', S: '675818070514546361501001', I: '0868 3830 0060',
-  U: '080220406268', V: '083068', ' ': '',
+  U: '080220406268', V: '083068', F: '000868 0454', Y: '083468 3430', ' ': '',
   G: '67581807011050616434', T: '0868 3830', E: '68080060 0454', D: '00084866624000',
 };
+// A maintenance balcony, steps up the shaft and window mullions seen
+// at low altitude. All fixtures are part of the same static field mesh.
+export function controlTower(d, x, z, height, yaw = 0) {
+  d.tower(x, z, height, {yaw});
+  d.in(x, z, yaw, () => {
+    const deck = height - 4.05;
+    d.cyl(0, 0, 6.14, .34, P.concrete, deck - .34);
+    d.cyl(0, 0, 6.18, .17, P.dark, deck - .22);
+    d.cyl(0, 0, 5.05, .26, P.steel, height - 3.13);
+    for (let i = 0; i < 16; i++) {
+      d.in(0, 0, i * Math.PI / 8, () => {
+        d.box(0, 4.91, .14, .17, 2.52, P.cream, height - 3.);
+        for (const at of [0, .54, 1.06]) {
+          const a = Math.PI / 8, r = 6.02;
+          d.run(0, r, r * Math.sin(a), r * Math.cos(a), .078, .077, P.galv, deck + at);
+        }
+        d.box(0, 6.02, .092, .092, 1.08, P.steel, deck);
+        if (i % 2 === 0) d.box(0, 4.6, .25, 2.65, .44, P.kerb, deck - .77);
+      });
+    }
+    for (let y = 8.4; y < deck - 2; y += 3.27) {
+      for (const side of [-1, 1]) {
+        d.box(side * 2.97, 0, .12, 1.41, 1.72, P.glass, y);
+        d.box(side * 3.06, 0, .43, 1.68, .12, P.white, y + 1.74);
+        d.box(side * 3.04, 0, .08, .09, 1.73, P.steel, y);
+      }
+    }
+    for (const side of [-1,1]) d.pole(side * .65, -3.44, .082, deck - .28, P.galv);
+    for (let y = 1; y < deck - 1; y += 3) d.box(0, -3.36, 1.52, .28, .1, P.steel, y);
+    // Concrete canopy over the entrance and the raised rooftop plant.
+    d.box(-11, 11.2, 7.3, 3.9, .32, P.roofGrey, 3.27);
+    for (const side of [-1,1]) d.pole(-11 + side * 3, 12.71, .14, 3.28, P.kerb);
+    d.box(-11, 12.43, 3, .15, 2.54, P.glass, .12);
+    d.box(-11, 12.53, .12, .08, 2.54, P.galv, .12);
+    d.cyl(0, 0, 1.25, .45, P.kerb, height);
+    d.pole(.28, 0, .065, 5.9, P.galv, height);
+    for (const y of [height + 3.9, height + 4.3]) d.box(.28, 0, 2.67, .073, .081, P.steel, y);
+  });
+}
+
 // Outline digits in a 6 by 8 letter box. The high corner is (6, 8).
 export function lettering(d, word, x, y, z, height, color) {
   const k = height / 8;
@@ -85,6 +126,56 @@ export function lettering(d, word, x, y, z, height, color) {
         d.put(panel, color, ox + (a + dx / 2) * k, y + (b + dy / 2) * k, z,
           (Math.hypot(dx, dy) + .98) * k, 1.23 * k, 1, 0, Math.atan2(dy, dx));
       }
+    }
+  }
+}
+
+// Read from a cockpit facing the lettering. Reuse the sign stencils so
+// suffixes, dashes and words survive on the pavement at either end.
+export function pavementWord(d, word, u, v, yaw, height, colour, y) {
+  d.in(u, v, yaw, () => {
+    const k = height / 8;
+    for (let i = 0; i < word.length; i++) {
+      const x = ((i - word.length / 2) * 7.6 + .8) * k;
+      for (const stroke of alphabet[word[i]].split(' ')) {
+        for (let j = 2; j < stroke.length; j += 2) {
+          d.line(x + stroke[j - 2] * k, (4 - stroke[j - 1]) * k,
+            x + stroke[j] * k, (4 - stroke[j + 1]) * k, 1.25 * k, colour, y);
+        }
+      }
+    }
+  });
+}
+
+export function runwayEntries(d, F) {
+  const rw = F.runways[0], s = F.side, edge = rw.v + s * rw.width / 2;
+  const ink = paint(0x393937), red = paint(0xae3226), white = paint(0xece9d9);
+  const yaw = s < 0 ? Math.PI : 0;
+  for (const u of F.links) {
+    const dir = u === F.links[0] ? 1 : u === F.links.at(-1) ? -1 : 0;
+    // Follow the actual turn after the holding position. Stop before
+    // the first white centreline stripe, which takes over from yellow.
+    const path = [[u, F.taxiway]];
+    if (dir) {
+      const turn = wayOn(F, padOf(F, dir).bays[0], dir).points.slice(4, -1);
+      const curve = new THREE.SplineCurve(turn.map(([x, z]) => new THREE.Vector2(x, z)));
+      for (const p of curve.getPoints(5 * (turn.length - 1))) path.push([p.x, p.y]);
+    } else path.push([u, rw.v + s * 2]);
+    d.path(path, .49, ink, .032);
+    d.path(path, .29, amber, .04);
+    // The approaching aircraft encounters two solid bars first.
+    d.plate(u, edge + s * 43.35, 22.3, 3.65, ink, .048);
+    for (const offset of [0, .9, 1.8, 2.7]) {
+      const v = edge + s * (42 + offset);
+      d.line(u - 11, v, u + 11, v, .32, amber, .053, offset < 1 ? .9 : 0, .9);
+    }
+    if (!dir) continue;
+    const label = dir > 0 ? rw.low + '-' + rw.high : rw.high + '-' + rw.low;
+    for (const side of [-1, 1]) {
+      const x = u + side * 5.7, z = edge + s * 48.5;
+      d.plate(x, z, 8.9, 3.38, white, .022);
+      d.plate(x, z, 8.6, 3.08, red, .028);
+      pavementWord(d, label, x, z, yaw, Math.min(1.61, 8.2 / label.length), white, .036);
     }
   }
 }
@@ -389,12 +480,13 @@ function yardBuildings(d, F, dir, parts = shells) {
     if (!guam) parts.depot(d, luzon, lettering);
   });
   // A second, higher roof on the plateau beyond the main workshops.
-  if (guam && dir < 0) d.in(2118, 265, -1.29, () => {
+  if (guam && dir < 0) d.in(eastShop.u, eastShop.v, eastShop.yaw, () => {
     parts.garage(d, 0, 0, 3, 18, P.roofBlue, 31);
     if (parts === shells) {
       d.claim(0, 14, 152, 98);
       d.plate(0, 14, 145, 88, P.old, .07);
-      d.road([[56, 33], [-61, 34], [-71, 51]], 6, P.tarmac, .123);
+      workshopDrive(d);
+      workshopBack(d);
       d.shed(-57, 1, 17, 25, 9, {doors: 2, roof: P.roofGrey, seed: 2});
       stairs(d, 14, 27, .42);
     }
@@ -425,6 +517,7 @@ export function yardAccess(d, F) {
 function serviceYard(d, F, dir, lights) {
   const {u, v, guam, luzon} = yardOf(F, dir), s = F.side;
   yardBuildings(d, F, dir);
+  if (guam && dir < 0) workshopLights(lights);
   d.in(u, v, s > 0 ? 0 : Math.PI, () => {
     const number = (dir < 0 ? 14 : 23) + (luzon ? 4 : 0);
     d.plate(-9, 16, 238, 48, P.gravel, .057);

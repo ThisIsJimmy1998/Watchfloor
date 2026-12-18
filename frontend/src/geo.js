@@ -40,8 +40,8 @@ export function lookAngles(target, collector) {
     slantKm: slant, groundKm: ground};
 }
 
-// Sun elevation in degrees at a place and instant (low-precision solar position, good to about a degree).
-export function sunElevation(lat, lon, epochMillis) {
+// Low-precision subsolar coordinates in radians at a UTC instant.
+export function subsolar(epochMillis) {
   const days = epochMillis / 86400000 - 10957.5;            // days since J2000.0
   const mean = (280.46 + .9856474 * days) % 360, anomaly = (357.528 + .9856003 * days) * RAD;
   const ecliptic = (mean + 1.915 * Math.sin(anomaly) + .02 * Math.sin(2 * anomaly)) * RAD;
@@ -49,21 +49,18 @@ export function sunElevation(lat, lon, epochMillis) {
   const declination = Math.asin(Math.sin(tilt) * Math.sin(ecliptic));
   const ascension = Math.atan2(Math.cos(tilt) * Math.sin(ecliptic), Math.cos(ecliptic));
   const sidereal = (280.46061837 + 360.98564736629 * days) % 360;
-  const hour = (sidereal + lon) * RAD - ascension;
-  const la = lat * RAD;
-  return Math.asin(Math.sin(la) * Math.sin(declination) + Math.cos(la) * Math.cos(declination) * Math.cos(hour)) / RAD;
+  return {latitude: declination, longitude: ascension - sidereal * RAD};
+}
+
+export function sunElevation(lat, lon, epochMillis) {
+  const {y} = sunLocal(lat, lon, epochMillis);
+  return Math.asin(Math.max(-1, Math.min(1, y))) / RAD;
 }
 
 // Sun direction in the target's local frame: x east, y up, z south.
 export function sunLocal(lat, lon, epochMillis) {
-  const days = epochMillis / 86400000 - 10957.5;
-  const mean = (280.46 + .9856474 * days) % 360, anomaly = (357.528 + .9856003 * days) * RAD;
-  const ecliptic = (mean + 1.915 * Math.sin(anomaly) + .02 * Math.sin(2 * anomaly)) * RAD;
-  const tilt = (23.439 - 4e-7 * days) * RAD;
-  const declination = Math.asin(Math.sin(tilt) * Math.sin(ecliptic));
-  const ascension = Math.atan2(Math.cos(tilt) * Math.sin(ecliptic), Math.cos(ecliptic));
-  const sidereal = (280.46061837 + 360.98564736629 * days) % 360;
-  const hour = (sidereal + lon) * RAD - ascension, la = lat * RAD;
+  const {latitude: declination, longitude} = subsolar(epochMillis);
+  const hour = lon * RAD - longitude, la = lat * RAD;
   const up = Math.sin(la) * Math.sin(declination) + Math.cos(la) * Math.cos(declination) * Math.cos(hour);
   const east = -Math.cos(declination) * Math.sin(hour);
   const north = Math.cos(la) * Math.sin(declination) - Math.sin(la) * Math.cos(declination) * Math.cos(hour);

@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {simulate, openGame, forgetGames, aircraftAt, crewAt, searchAt, holdAt, taskingOptions} from '../src/game.js';
+import {simulate, shotsAt, lookAt, openGame, forgetGames, aircraftAt, crewAt, searchAt, holdAt, taskingOptions} from '../src/game.js';
 import {sweeps, searchSensor, searchPattern, patternPoint, frameAt, candidates, candidateAt, companyWords, sweepWidthKm, examineSeconds, lookSeconds} from '../src/crew.js';
 import * as T from '../src/tracks.js';
 import {isAircraft} from '../src/sensors.js';
@@ -15,7 +15,10 @@ import {drawnRoute} from '../src/blue-flight.js';
 import {sightOf} from '../src/blue-sight.js';
 import {snapshot} from '../src/saves.js';
 import {km, destination, bearing, dtg} from '../src/geo.js';
-import {memoryStorage} from './helpers.js';
+import {memoryStorage, shotFrom} from './helpers.js';
+import {feedAccess} from '../src/feed-access.js';
+import {exposureOf, sightOf as sensorSight, viewOfShot} from '../src/sensor-aim.js';
+import {applicableLimits, compose, coords, fileReport, sourceLine} from '../src/reporting.js';
 
 const world = JSON.parse(readFileSync(new URL('./fixtures/world-42.json', import.meta.url), 'utf8'));
 const crew = world.meta.crew, asset = id => world.assets.find(a => a.id === id);
@@ -158,6 +161,11 @@ test('a Reaper sent to an empty datum searches astern, finds the subject, holds 
   const mid = search.reached[0].t + 180, flown = searchAt(sim, 'MQ9-1', mid);
   assert.ok(flown.active && flown.done === 1 && flown.ground.length === search.points.length);
   assert.match(crewAt(sim, 'MQ9-1', mid).words, /leg 2 · \d+ km from datum$/);
+  assert.equal(flown.end, null);
+  assert.equal(flown.until, null);
+  assert.ok(flown.reached.every(r => r.t <= mid));
+  for (const internal of ['index', 'point', 'skipped', 'checked', 'told']) assert.ok(!(internal in flown));
+  assert.equal(searchAt(sim, 'MQ9-1', search.until).end, search.end);
   const here = aircraftAt(sim, 'MQ9-1', mid), leg = bearing(here, flown.ground[1]);
   assert.ok(Math.abs(((leg - (pir.aim(mid).report.course + 180) + 540) % 360) - 180) < 25, `heading astern of the datum: ${leg}`);
   const straight = Math.min(240, sim.events.find(e => e.kind === 'crew_examine').t - mid - 60);
@@ -170,7 +178,7 @@ test('a Reaper sent to an empty datum searches astern, finds the subject, holds 
   assert.ok(call.t - on.t < 3600, `found ${(call.t - on.t) / 60} minutes after arriving`);
   // the contact report is a datum: the estimate is on the subject from then, and stays there while the crew holds it
   const [hold] = sim.holds, first = sim.contacts[0];
-  assert.deepEqual([hold.subject, hold.by, hold.foundBy, hold.until], [true, 'turret', 'tacticalRadar', null]);
+  assert.deepEqual([hold.subject, hold.by, hold.foundBy, hold.until], [true, 'turret', 'tacticalRadar', sim.events.find(e => e.kind === 'fuel' && e.asset === 'MQ9-1').t]);
   assert.deepEqual([first.t, first.at, first.pir, first.asset, first.hold], [call.t, call.t, mover.id, 'MQ9-1', hold.n]);
   assert.ok(km(first, T.trackState(mover.track, call.t)) < .01);
   assert.equal(pir.aim(call.t - 60).datum.kind, 'report');
@@ -215,7 +223,7 @@ test('the watch is the same watch however often it is worked out, and a save mad
 test('a radar finds what a turret must be led to: the Triton holds the same subject minutes after arriving', () => {
   const w = misled(70);
   const triton = simulate(w, {orders: [order('MQ4C-1', 'standoff')]}), on = triton.events.find(e => e.kind === 'on_station').t, call = triton.events.find(e => e.kind === 'contact');
-  assert.deepEqual(kinds(triton, 'MQ4C-1'), ['crew_examine', 'contact'], 'no pattern: the subject is inside its first sweep');
+  assert.deepEqual(kinds(triton, 'MQ4C-1'), ['crew_examine', 'contact', 'contact_lost'], 'first sweep finds the subject and fuel eventually ends the hold');
   // seen on the first scan, then tracked for as long as its range makes the track take to give course and speed
   const range = km(aircraftAt(triton, 'MQ4C-1', call.t), T.trackState(mover.track, call.t));
   assert.equal(call.t - on, 60 + 60 * Math.ceil(examineSeconds(world, asset('MQ4C-1'), 'maritimeRadar', 18, range) / 60), `held ${(call.t - on) / 60} minutes after arriving, ${Math.round(range)} km off`);
@@ -247,6 +255,19 @@ test('a camera in cloud can fail: with nothing to see through and no radar the s
     assert.match(ended.detail, /^.+\. Holding at datum\.\nNothing found matching the last report of PIR-\d\. \d+ legs? of track-line search flown, out to \d+ km from datum; .+ examined and rejected\. A new report or fix restarts the search\.$/);
     assert.equal(crewAt(none, 'RQ180-1', ended.t + 60).state, 'exhausted');
   }
+});
+
+test('the crew card follows gaps in cloud before a pattern begins, without repeated alerts', () => {
+  const w = {...misled(70), weather: {...world.weather, noise_seed: 5}}, id = 'RQ170-1';
+  const sim = simulate(w, {orders: [order(id)]});
+  const resumed = sim.crew.get(id).find(row => row.words.includes('search resumed at datum'));
+  assert.ok(resumed);
+  const t = resumed.t, at = aircraftAt(sim, id, t - 60);
+  assert.equal(crewAt(sim, id, t - 1).state, 'waiting');
+  assert.ok(searchSensor(w, asset(id), at, at.profile, at, t));
+  assert.equal(crewAt(sim, id, t).state, 'look');
+  assert.equal(crewAt(sim, id, t + 120).state, 'waiting');
+  assert.equal(kinds(sim, id).filter(k => k === 'search_suspended').length, 1);
 });
 
 test('a merchant pair is examined and rejected by a crew with a camera, and can be held by a crew with radar alone until it is found out', () => {
@@ -284,6 +305,11 @@ test('a merchant pair is examined and rejected by a crew with a camera, and can 
   const after = game.sim, p = after.pirs.find(q => q.id === mover.id);
   assert.equal(p.aim(t - 60).datum.kind, 'contact'); assert.equal(p.aim(t + 60, t + 60).datum.kind === 'contact' && after.holds.at(-1).subject === false, false);
   assert.ok(after.contacts.filter(c => c.hold === 1).every(c => c.void === t));
+  const beforeRelease = holdAt(after, 'RQ4-1', t - 1);
+  assert.equal(beforeRelease.report.mode, 'SAR');
+  assert.ok(!('void' in beforeRelease.report));
+  assert.ok(T.contactsAt(p.contacts, t - 1).every(c => !('void' in c)));
+  assert.ok(!T.contactsAt(p.contacts, t).some(c => c.hold === 1));
   assert.equal(after.holds[0].end, 'overruled');
   assert.ok(after.holds.slice(1).every(h => h.key !== 'N-1+N-2'), 'it does not take the same pair again');
   assert.match(after.events.find(e => e.kind === 'contact_released').title, /contact released by analyst/);
@@ -323,7 +349,7 @@ test('the analyst keeps control: a word stops the search, holds the aircraft, se
   const call = found.sim.events.find(e => e.kind === 'contact').t, truth = T.trackState(mover.track, call + 600);
   found.log.shots.push({id: 'IMG-001', t: call + 600, asset: 'MQ9-1', pir: mover.id, mode: 'EO', availableAt: call + 600, bumped: false});
   assert.ok(found.markFix('IMG-001', truth, call + 660).ok);
-  assert.equal(found.sim.holds[0].until, null, 'a fix on the contact changes nothing for the crew');
+  assert.equal(found.sim.holds[0].until, found.sim.events.find(e => e.kind === 'fuel' && e.asset === 'MQ9-1').t, 'an accurate fix preserves the hold until the fuel return');
   assert.equal(found.sim.pirs.find(p => p.id === mover.id).aim(call + 700).datum.kind, 'fix', 'and is the datum while it is the newest position held');
   assert.equal(found.sim.pirs.find(p => p.id === mover.id).aim(call + 1300).datum.kind, 'contact');
   const far = destination(truth, 90, 40);
@@ -366,4 +392,112 @@ test('an aircraft flying a pattern is drawn where the rules have it, on the map 
     const from = sight.aim?.from || sight.flight || sight.view?.from;
     if (from?.lat != null) assert.ok(km(from, rules) < .05, 'and the sensor looks out from there');
   }
+});
+
+test('a held contact identifies its observing mode and keeps reporting after LTIOV with an expired status', () => {
+  const w = misled(70), a = asset('MQ9-1'), orders = [order(a.id)], sim = simulate(w, {orders});
+  const p = sim.pirs.find(q => q.id === mover.id), t = p.deadline;
+  assert.ok(holdAt(sim, a.id, t));
+  assert.doesNotMatch(crewAt(sim, a.id, t - 1).words, /LTIOV/);
+  assert.match(crewAt(sim, a.id, t).words, /LTIOV passed/);
+  assert.equal(feedAccess(w, sim, a, t, p.id, [p]).state, 'transit');
+  assert.ok(holdAt(sim, a.id, t + 360).report.t > t);
+  for (const c of sim.contacts) {
+    const at = aircraftAt(sim, a.id, c.t);
+    assert.ok(sweeps(w, a, at, at.profile, c, c.t).some(s => s.widthKm > 0 && s.mode === c.mode), c.t + ' ' + c.mode);
+  }
+  const old = simulate(w, {v: 1, redWatch: 1, orders});
+  assert.ok(old.contacts.length && old.contacts.every(c => !('mode' in c)));
+});
+
+test('a non-default maritime exposure can be filed and reopened after recall takes the aircraft out of range', () => {
+  const w = misled(70), a = asset('MQ9-1'), storage = memoryStorage(), size = {width: 1920, height: 1200};
+  forgetGames();
+  const game = openGame(w, storage);
+  assert.ok(game.order(a.id, mover.id, 'close', 600).ok);
+  const t = game.sim.contacts[0].t, p = game.sim.pirs.find(q => q.id === mover.id);
+  assert.equal(feedAccess(w, game.sim, a, t, p.id).state, 'range');
+  assert.equal(lookAt(w, game.sim, a, p, t).mode, 'EO');
+  const sight = sensorSight(w, game.sim, a, t, {selected: p.id, mode: 'SAR', feed: 'range', pan: {x: 2400, z: -1200}, size});
+  assert.ok(sight.ok);
+  const taken = exposureOf(w, game.sim, a, t, sight, size, () => 0);
+  assert.equal(taken.look.mode, 'SAR');
+  // Deliberately unresolved. Metadata and the time of observation must survive without an identification.
+  const shot = shotFrom(game, a, taken.pir, taken.look, t, {ref: taken.ref, aim: taken.offset,
+    radarTrack: taken.view.radarTrack, visible: 0, finding: {answers: [], note: 'Unresolved return.'}});
+  game.recall(a.id, t + 300);
+  const later = t + 1800;
+  assert.equal(feedAccess(w, game.sim, a, later, p.id).state, 'transit');
+  assert.equal(holdAt(game.sim, a.id, later), null);
+  assert.ok(shotsAt(game, later, p.id).some(s => s.id === shot.id));
+  const draft = {pir: p.id, action: 'QUALIFY', reading: 'CONSISTENT', certainty: 'POSSIBLE', cites: [shot.id],
+    comment: 'Contact unresolved. Further observation needed.', limits: [...applicableLimits(p, [shot], later)],
+    limitsText: 'No positive identification.', channel: 'PRIMARY'};
+  const preview = compose(w, game, draft, later);
+  const estimate = game.sim.pirs.find(q => q.id === p.id).aim(later);
+  const centre = coords(sight.at.lat, sight.at.lon), current = coords(estimate.lat, estimate.lon);
+  assert.notEqual(centre, coords(shot.ref.lat, shot.ref.lon));
+  assert.notEqual(centre, current);
+  assert.notEqual(coords(p.lat, p.lon), current);
+  assert.ok(preview.includes('ESTIMATED ' + current + ' AT ' + dtg(later)));
+  assert.ok(preview.includes('image centre ' + centre));
+  assert.ok(preview.includes('A. Unresolved return.'));
+  const filed = fileReport(w, game, draft, later);
+  assert.equal(filed.report.text, preview);
+  assert.ok(filed.ok);
+  assert.match(filed.report.text, /imaging radar/i);
+  assert.ok(game.markFix(shot.id, destination(sight.at, 0, 2), later + 60).ok);
+  assert.equal(compose(w, game, {...draft, version: 1}, later), preview);
+  forgetGames();
+  const loaded = openGame(w, storage), saved = loaded.log.shots.find(s => s.id === shot.id);
+  const view = viewOfShot(w, loaded.sim, saved);
+  assert.equal(view.mode, 'SAR');
+  assert.equal(view.radarTrack, taken.view.radarTrack);
+  assert.ok(km(view.at, sight.at) < .001);
+  assert.equal(sourceLine(w, saved, later), sourceLine(w, shot, later));
+  assert.deepEqual(loaded.log.reports, game.log.reports);
+  assert.equal(loaded.log.reports[0].text, preview);
+});
+
+test('a first observation in the last minute of a feed gives a single report without promising a continued orbit', () => {
+  const w = misled(70), id = 'MQ9-1', orders = [order(id)];
+  const t = simulate(w, {orders}).contacts[0].t;
+  const intercepts = [{asset: id, order: orders[0].id, pir: mover.id, t: t - 240, choice: 'proceed', responded: t - 180, lossAt: t}];
+  const sim = simulate(w, {orders, intercepts});
+  assert.ok(aircraftAt(sim, id, t).lost);
+  assert.equal(holdAt(sim, id, t), null);
+  const reports = sim.events.filter(e => e.asset === id && /^contact/.test(e.kind));
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].kind, 'contact_lost');
+  assert.match(reports[0].detail, /Contact: two vessels/);
+  assert.doesNotMatch(reports[0].detail, /Orbiting|reports every/);
+  assert.equal(sim.contacts.length, 1);
+  const p = sim.pirs.find(q => q.id === mover.id);
+  assert.equal(p.aim(t + 600).datum.id, sim.contacts[0].id);
+});
+
+test('declined crew commands never reach storage or replace the current watch, while accepted orders persist', () => {
+  const w = misled(70), storage = memoryStorage(), writes = [];
+  forgetGames();
+  const game = openGame(w, {...storage, setItem(key, value) { writes.push(JSON.parse(value)); storage.setItem(key, value); }});
+  const empty = game.sim;
+  assert.equal(game.crew('MQ9-1', 'hold', 0).ok, false);
+  assert.equal(game.sim, empty);
+  assert.equal(game.log.seq, 1);
+  assert.equal(game.log.orders.length, 0);
+  const sent = game.order('MQ9-1', mover.id, 'close', 600);
+  assert.equal(sent.order.id, 'ORD-002');
+  const watch = game.sim;
+  assert.notEqual(watch, empty);
+  const contact = watch.contacts[0];
+  assert.ok(contact);
+  assert.equal(game.crew('MQ9-1', 'search', contact.t + 60).ok, false);
+  assert.equal(game.sim, watch);
+  assert.equal(writes.length, 3);
+  for (const log of writes) assert.ok(log.orders.every(o => o.id === sent.order.id));
+  forgetGames();
+  const restored = openGame(w, storage);
+  assert.equal(restored.log.seq, 3);
+  assert.deepEqual(restored.sim.events, watch.events);
+  assert.deepEqual(restored.sim.contacts, watch.contacts);
 });

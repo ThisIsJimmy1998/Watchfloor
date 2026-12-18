@@ -78,8 +78,14 @@ test('coming home it descends at its type\'s rate to land as it reaches its base
 test('an aircraft re-tasked on its way home keeps its height and climbs again from it', () => {
   const reaper = asset('MQ9-1'), law = lawOf(reaper), other = world.pirs.find(p => !p.moving && p.issued === 0 && p.id !== fixed.id);
   const out = [{id: 'ORD-001', t: 600, asset: 'MQ9-1', pir: fixed.id, profile: 'close'}, {id: 'ORD-002', t: 600 + 3 * 3600, asset: 'MQ9-1', rtb: true}];
-  const t = simulate(world, {orders: out}).events.find(e => e.kind === 'landed').t - 600;      // ten minutes from landing
-  const sim = simulate(world, {orders: [...out, {id: 'ORD-003', t, asset: 'MQ9-1', pir: other.id, profile: 'close'}]}), at = aircraftAt(sim, 'MQ9-1', t - STEP).alt;
+  const inbound = simulate(world, {orders: out});
+  const t = inbound.events.find(e => e.kind === 'landed' && e.asset === reaper.id).t - 600; // ten minutes from landing
+  const sim = simulate(world, {orders: [...out, {id: 'ORD-003', t, asset: 'MQ9-1', pir: other.id, profile: 'close'}]});
+  // The descent continues right up to the retask. The previous leg is
+  // unchanged, and the climb starts at the height actually reached.
+  const at = aircraftAt(inbound, reaper.id, t).alt;
+  for (const when of [t - STEP, t - 30, t])
+    assert.equal(aircraftAt(sim, reaper.id, when).alt, aircraftAt(inbound, reaper.id, when).alt);
   assert.ok(at < law.cruise_km - 1, `it had come down to ${at} km`);
   for (const s of [60, 600, 1200]) assert.ok(Math.abs(aircraftAt(sim, 'MQ9-1', t + s).alt - climbHeight(law, at, s)) < 1e-9);
 });

@@ -1,16 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {FIELDS, padOf, toSite, toField} from '../src/blue-bases.js';
-import {perimeter, yardAccess, yardOf} from '../src/airfield-detail.js';
+import {FIELDS, padOf, toSite, toField, wayOn} from '../src/blue-bases.js';
+import {perimeter, runwayEntries, yardAccess, yardOf} from '../src/airfield-detail.js';
 import {buildBaseScene} from '../src/scenes-blue.js';
+import {basaFence, ricePlain} from '../src/airfield-plain.js';
+import {housing} from '../src/airfield-district.js';
 import {BASA_BED, riverOrigin, riverGLSL, floodPoint, floodBank, floodClearance, span as riverSpan} from '../src/country-river.js';
 import {fieldsGLSL} from '../src/country-fields.js';
 import {leafMap, leafCut} from '../src/airfield-foliage.js';
-import {installSpill, runwayLights, sequenceLights} from '../src/airfield-lighting.js';
+import {fighterBays, basaFighterLine} from '../src/basa-flightline.js';
+import {serviceFleet} from '../src/airfield-vehicles.js';
+import {installSpill, runwayLights, sequenceLights, lightMap, streetGrid} from '../src/airfield-lighting.js';
 import {lightTime} from '../src/night-light.js';
 import {createFilm} from '../src/sensor-film.js';
 import {addBlocks} from '../src/airfield-blocks.js';
+import {sceneryBlocks} from '../src/sensor-blocks.js';
+import {followCurve} from '../src/earth-curve.js';
 import {draft} from '../src/target-works.js';
 import {connectOffices, office} from '../src/airfield-offices.js';
 import {parcels} from '../src/airfield-parcels.js';
@@ -23,6 +29,36 @@ import {localObservation} from '../src/observed.js';
 // baker can use a blank canvas when running without a browser.
 const stub = new Proxy(() => stub, {get: () => stub});
 globalThis.document ??= {createElement: () => ({getContext: () => stub})};
+
+test('taxi paint turns onto either runway end with the aircraft, solid bars toward the holding pad', () => {
+  for (const field of Object.values(FIELDS)) {
+    const d = draft(), paths = [], stripes = [];
+    const path = d.path, line = d.line;
+    d.path = (points, ...args) => { paths.push(points); return path(points, ...args); };
+    d.line = (x, z, u, v, ...args) => {
+      if (u - x === 22) stripes.push([z, args[3]]);
+      return line(x, z, u, v, ...args);
+    };
+    runwayEntries(d, field);
+    const rw = field.runways[0];
+    for (const dir of [1, -1]) {
+      const pad = padOf(field, dir);
+      const painted = paths.find(p => p[0][0] === pad.link);
+      const route = wayOn(field, pad.bays[0], dir).points;
+      for (const [u, v] of route.slice(4, -1)) {
+        assert.ok(painted.some(([x, z]) => Math.hypot(u - x, v - z) < .01));
+      }
+      for (let i = 2; i < painted.length; i++) {
+        const [u, v] = painted[i], [x, z] = painted[i-1];
+        assert.ok(Math.hypot(u - x, v - z) < 1.6);
+      }
+      assert.equal(painted.at(-1)[1], rw.v);
+      assert.ok(Math.abs(painted.at(-1)[0] - pad.link) > 25);
+    }
+    assert.equal(stripes.length, field.links.length * 4);
+    for (const [z, dash] of stripes) assert.equal(dash > 0, Math.abs(z - rw.v) < rw.width / 2 + 43.35);
+  }
+});
 
 test('both workshop drives reach a service road at each airfield', () => {
   for (const F of Object.values(FIELDS)) {
@@ -53,6 +89,79 @@ test('the river profile and both bank edges use the same coordinate frame', () =
       const [x, z] = floodPoint(t, s);
       assert.ok(Math.abs(floodClearance(x, z) - d) < .0001);
       assert.equal(inside(BASA_BED, x, z), d < 0);
+    }
+  }
+});
+
+test('Basa open fighter stands have clear wingtips, tow gaps and equipment resting on the ramp', () => {
+  const field = FIELDS.BASA, d = draft(), group = new THREE.Group();
+  const planes = [], roofs = [];
+  basaFighterLine(d, {plane:(_,x,z) => planes.push([x,z])}, (_,x) => roofs.push(x));
+  const open = planes.filter(([x]) => !roofs.includes(x));
+  assert.equal(open.length,3);
+  assert.ok(open.some(([x],i) => i && x - open[i-1][0] > 100), 'a vacant stand between open aircraft');
+  const kit = d.kit.geometry();
+  serviceFleet(group,d,0);
+  const van = group.getObjectByName('apron vans'), pose = new THREE.Matrix4();
+  van.getMatrixAt(0,pose);
+  const point = new THREE.Vector3();
+  for (const [geo,transform] of [[kit,null],[van.geometry,pose]]) {
+    const v = geo.attributes.position;
+    const bounds = new THREE.Box3();
+    for (let i=0;i<v.count;i++) {
+      point.fromBufferAttribute(v,i);
+      if (transform) point.applyMatrix4(transform);
+      bounds.expandByPoint(point);
+      if (point.y > .4) for (const [x] of open) assert.ok(Math.abs(point.x-x) > 6, 'outside the wings');
+    }
+    assert.ok(Math.abs(bounds.min.y - (field.surface-field.elevation)) < .025, 'touches the apron');
+    assert.ok(bounds.min.z > field.back+50 && bounds.max.z < field.lane-50);
+  }
+  kit.dispose(); van.dispose(); van.material.dispose();
+});
+
+test('Basa maintenance lighting spills out of open bays and stops before adjacent hangars', () => {
+  const back = FIELDS.BASA.apron.far;
+  const lights = {lamps:[], spills:[], lamp(x, z, kind, size, y) {
+    assert.equal(kind,'white');
+    assert.ok(y > 5 && y < 5.65, 'strips clear the floor and sit under the crossbeams');
+    this.lamps.push(x, y, z, 1, .96, .86, size);
+  }};
+  fighterBays(draft(), back, lights);
+  assert.ok(lights.lamps.length > 0);
+  const grid = streetGrid(lights), texture = lightMap(lights,grid);
+  const brightness = (x,z) => {
+    const col = Math.floor((x-grid.x0)/grid.step), row = Math.floor((z-grid.z0)/grid.step);
+    return texture.image.data[2*(row*grid.width + col)];
+  };
+  for (const x of [176,301]) {
+    assert.ok(brightness(x,back-13) > brightness(x,back-5));
+    assert.ok(brightness(x,back-5) > 50);
+  }
+  for (const x of [136,263,339]) assert.equal(brightness(x,back-13),0);
+  texture.dispose();
+});
+
+test('Basa has a connected bridge west of the southwest threshold and no open road across the river or field', () => {
+  const F = FIELDS.BASA, site = p => toSite(F, p);
+  const {d} = ricePlain(() => {}, site, (x,z) => inside(basaFence, ...toField(F, [x,z])), F.elevation);
+  const roads = housing(d).roads;
+  const bridge = roads.find(r => r.bridge);
+  const [endX, endZ] = site([F.runways[0].b, 0]);
+  for (const head of [bridge.line[0], bridge.line.at(-1)]) {
+    assert.ok(head[0] < endX && Math.abs(endZ - head[1]) < 400);
+    assert.ok(roads.some(r => !r.bridge && [r.line[0], r.line.at(-1)].some(([x,z]) =>
+      Math.hypot(x - head[0], z - head[1]) < .001)));
+  }
+  for (const {line, seed, bridge} of roads) {
+    if (bridge) continue;
+    for (let i = 1; i < line.length; i++) {
+      const [a,b] = line[i-1], [c,e] = line[i];
+      for (let j = 0; j <= 8; j++) {
+        const x = a + (c-a)*j/8, z = b + (e-b)*j/8;
+        assert.ok(floodClearance(x,z) > 0, 'ford on road ' + seed);
+        assert.ok(!inside(basaFence,...toField(F,[x,z])), 'street inside fence ' + seed);
+      }
     }
   }
 });
@@ -693,6 +802,11 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
     const shader = {...THREE.ShaderLib.standard, uniforms: {}};
     shore.mesh.material.onBeforeCompile(shader);
     assert.ok(shader.vertexShader.includes('wfFloodplain = position.xz'));
+    assert.ok(shader.fragmentShader.includes('col = mix(col,grass,mown)'));
+    // In the exposed strips between pavements the peninsula itself
+    // carries the turf. A second skin can intersect the coast on final.
+    for (const point of [[-490,175],[355,180],[635,95],[1500,70]])
+      assert.equal(ground.heightAt(...toSite(F, point)), F.elevation);
     assert.equal(ground.chart.chart.userData.wf.estuary, true);
     assert.ok(chart(-6200, -3990).turbid > .27);
     const hills = g.getObjectByName('western watershed');
@@ -723,6 +837,23 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
     assert.ok(!/NaN|Infinity|\$\{/.test(shader.fragmentShader));
   }
   if (F.id === 'BASA') {
+    // The main apron, alert apron and helicopter extension share one
+    // finish. Neither the fresh transport ramp nor runway has fighter wear.
+    const finishes = [];
+    for (const {mesh} of g.userData.ground.lands) {
+      if (!mesh.material.customProgramCacheKey().includes('wf-basa-apron')) continue;
+      const shader = {...THREE.ShaderLib.standard, uniforms:{}};
+      mesh.material.onBeforeCompile(shader);
+      const [x,z] = toSite(F,[40,F.lane]);
+      const axis = shader.uniforms.wfBasaAxis.value;
+      assert.ok(Math.abs(x * axis.x - z * axis.y - 40) < 1e-6);
+      assert.ok(Math.abs(x * axis.y + z * axis.x - F.lane) < 1e-6);
+      assert.ok(shader.uniforms.wfSensor && shader.uniforms.wfAirRain);
+      assert.ok(shader.fragmentShader.includes('fract(along / 7.5)'));
+      finishes.push(mesh);
+    }
+    assert.equal(finishes.length,3);
+    assert.ok(finishes.includes(g.getObjectByName('Basa helicopter stand')));
     // The fixture starts at 00:00 UTC. Check all four faces at morning,
     // noon, after a day jump, and after seeking back to an earlier minute.
     const hands = g.getObjectByName('town clock hands');
@@ -930,6 +1061,22 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
     assert.ok(trees.instanceMatrix.array.every(Number.isFinite));
     assert.ok(trees.geometry.attributes.position.array.every(Number.isFinite));
     trees.addEventListener('dispose', () => released++);
+  }
+  if (F.id === 'BAUTISTA' || F.id === 'ANDERSEN') {
+    const coast = g.userData.ground.lands.find(l => l.mainland).mesh;
+    coast.updateMatrixWorld();
+    followCurve(coast, 420);
+    const geo = coast.geometry, source = geo.index.array.slice(), update = sceneryBlocks(coast);
+    const near = new THREE.PerspectiveCamera(26, 1.6, .1, 76000);
+    near.position.set(1000, F.surface + 1.5, 0);
+    near.lookAt(1100, F.surface, -100);
+    near.updateMatrixWorld();
+    update(new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(near.projectionMatrix, near.matrixWorldInverse)));
+    assert.ok(geo.drawRange.count > 0 && geo.drawRange.count < source.length / 2);
+    update(null);
+    assert.equal(geo.drawRange.count, source.length);
+    assert.deepEqual(geo.index.array, source, 'plan view restores the whole coastline');
   }
   checkCommuters(scene, F);
   checkFootTraffic(scene, F);

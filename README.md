@@ -48,16 +48,22 @@ tab points to the most time-sensitive work. You can open them in any order.
    the fixed and moving subjects.
 - **Step 2, Tasking & Sensors.** Choose a PIR under **Plan by PIR** to compare
    aircraft and satellite passes, or choose **Task** beside an aircraft.
-   The **Collect** shortcut takes you straight to that PIR's collection plan.
+   **Plan collection** opens that PIR's collection plan. Choose **Other part**
+   to switch between the fixed site and the moving estimate when a PIR has both.
    Three MQ-9A Reapers are parked on Luzon and Palawan; an
    MQ-4C Triton and an RQ-4B Global Hawk hold over the Philippine Sea; and
    two low-observable aircraft wait on the ground, an RQ-170 at Basa and an
    RQ-180 on Guam (see [the seven aircraft](#the-seven-aircraft)). Every
-   option shows the transit time, the sensor and ground sample distance it
-   brings, the chance of a cloud-free line of sight, and the engagement risk
-   with its arithmetic. An aircraft flies at its own speed, holds where you
-   send it, and stays until you recall it, it is turned away, or it is hit.
-   The RQ-170 also leaves when it has only the fuel to get home.
+   available orbit shows its arrival time, sensor resolution, expected conditions,
+   time to collect and engagement risk. Collection time ends at the reporting
+   deadline or the latest safe return, whichever comes first. Allow enough time
+   to exploit the image and deliver your report. Open **Sensor limits, fuel and
+   risk** to compare modes or inspect the full calculation.
+   An aircraft flies at its own speed, holds where you
+   send it, and reserves time for a flight home. If an airborne collector
+   lacks the fuel for a new assignment and the return trip, its tasking
+   option changes to **Return for fuel**. After landing it needs time to
+   refuel and complete maintenance before you can launch it again.
    An aircraft sent after a subject under way that does not find it at the
    estimate searches for it by itself: its crew flies a pattern out from the
    datum, examines what it finds, and calls you when it
@@ -69,7 +75,7 @@ tab points to the most time-sensitive work. You can open them in any order.
    tasking page you can send it to hold at the estimate and not search.
    Two requirements are asked in two parts: a place, and what may have left
    it. The large ships at Yulin are collected at the harbour; the column they
-   would make at sea is a target of its own (PIR-3b beside PIR-3), reckoned
+   would make at sea is a target of its own (for example, PIR-2b beside PIR-2), reckoned
    and not reported, and may not be there at all. An exposure answers for the
    part it shows, and the report rests on both.
 - **Ride the orbits.** Eight satellites fly real orbits from public elements.
@@ -79,11 +85,14 @@ tab points to the most time-sensitive work. You can open them in any order.
    **10×**, **50×**, **100×** or **1000×**. The timeline shows progress.
    Alerts, menus and working on imagery all leave the clock running.
 - **Operate a sensor.** From Tasking & Sensors, choose **Sensor** on a collector
-   or use **Sensor overview** to compare current access. The console shows what the collector's sensor is
-   pointed at now, in one continuous world: sea, coast and country, with
-   every requirement's target standing in it where it really is. A satellite
-   looks along its ground track and slews onto a target in the minute before
-   the access opens; an aircraft looks ahead until its target is in reach.
+   or use **Sensor overview** to compare current access. Aircraft feeds show the
+   airfield, takeoff and the first two minutes after liftoff. An aircraft in
+   transit shows **Standby**. Open that console to follow the assignment, adjust
+   the clock or retask the aircraft. The picture returns automatically when
+   any active PIR comes within range of an onboard sensor, including radar.
+   This can happen before the station ETA. The local view also returns on
+   final approach. Satellites follow their ground tracks and slew onto a
+   target before access opens.
    Use the camera panel to zoom and steer. Click an arrow for one step or
    hold it for repeated movement. **Lock forward** (**L**) follows the
    aircraft’s heading through turns and keeps the camera level. Zoom remains
@@ -96,12 +105,23 @@ tab points to the most time-sensitive work. You can open them in any order.
 - **Step 3, Imagery.** Exploit the imagery. Open an exposure from the library. Magnify it,
    adjust it, measure hulls and aircraft on the ground, compare it with
    another image of the target, and record what it shows on the worksheet.
+   In comparison mode, the header, sensor details and **Save chip** follow the
+   image on screen. The worksheet stays with the original exposure. Choose
+   **Back to** on the image to return to your measurements and zoom level.
    "Not determinable from this image" is an answer, and often the right one.
 - **Step 4, Report.** Report before the LTIOV. File an Initial Phase Interpretation Report (IPIR), or a
    Supplemental report (SUPIR) that supersedes it. Cite the images, state what
    they show, give your certainty (possible, probable, confirmed), list the
-   limitations, and choose a reporting channel that is up. You may also report
-   with caveats, withhold, or spend one of two LTIOV extensions.
+   limitations, and choose a reporting channel that is up. The desk updates the
+   delivery estimate while you type. Check that it still arrives by the deadline.
+   For a two-part PIR, check the separate counts of exploited and cited images
+   for each part. The age beside each source updates while you draft. Expand the
+   filed reports to check whether a courier has delivered an earlier assessment.
+   A failed transmission or a courier running late keeps the PIR open. Select
+   **Report → Resend… → Reuse report** to copy a previous assessment into an
+   empty draft. Review the evidence, choose another channel and file it. An
+   extension can also put a courier already in flight back inside the deadline.
+   You may also report with caveats, withhold, or spend one of two LTIOV extensions.
 - **Outbrief.** At D2 0000Z the watch closes. The outbrief shows your score
    against ICD 203, ICD 206 and collection doctrine, what was really at every
    target, what each image could support, and what the Red commander did and
@@ -127,21 +147,46 @@ the highest priority. The ID stays the same regardless of priority.
 **Collection Management** marks each assigned aircraft with **Tasked** and its PIR.
 The row shows the runway queue and release time, departure phase, en route ETA
 or on-station activity. Select **Retask** to change the assignment.
+The **Task Aircraft** list updates as you watch. **Review** opens the
+restrictions for an aircraft that cannot take another order, including
+its return for fuel or time in maintenance.
 
 **Airfield traffic.** Open a Reaper feed at the start of the watch.
 The view follows nearby traffic and zooms gently
 as an aircraft takes off or approaches. Any manual adjustment takes over.
-Press **R** to let it follow again. A ground feed opens at **1×** so you can
-watch the takeoff and hear the full radio exchange. The map keeps its previous
-speed unless you choose a speed in the feed. Click the speed readout to
-choose **1×**, **10×**, **50×**, **100×** or **1000×** without closing the
-camera. Use **↑** or **↓** to step between speeds.
-Your choice carries back to the map. At higher speeds the radio samples
-current calls and skips missed transmissions.
+Press **R** to let it follow again. Opening any sensor from the map sets
+the shared game clock to **1×**. Click the speed in the top right to choose
+**1×**, **10×**, **50×**, **100×** or **1000×**, or use **↑** and **↓** to
+step between speeds. Switching collectors within the sensor console or
+returning to the map keeps the current speed. At higher speeds the radio
+samples current calls and skips missed transmissions.
 Each visiting flight keeps its callsign from approach through departure.
 Switching feeds at the same field won’t replay a clearance. F-16, F-22 and
 F-35 engines build from a low rumble as they line up, grow louder on the
-runway and fade into the distance after liftoff.
+runway and fade into the distance after liftoff. Leaving the airfield
+feed cuts off its radio. The map, cameras and saved frames use the same
+simulation time and position to determine sunrise, dusk and night.
+
+If your aircrew spots an unidentified aircraft, choose **Report to J2**
+on the sensor console, in the alert or under **Requirements** within 30
+game minutes. The card shows the time left and stays available if the feed
+goes offline in transit. The last position stays on the map for five
+minutes. An available Blue fighter investigates automatically. J2 reports
+the outcome even if the fighter loses contact or cannot confirm the
+identification. Select **Review investigation** or open **Requirements →
+Investigation results** to see the messages in sequence. These reports are
+optional and do not change the main PIR score.
+
+Aircraft radar turns with the flight track. At wide zoom you can follow
+the coastline, ridges, roads and towns. Zoom in to inspect individual
+piers and ships. Press **R** to return to the cue if you have panned away.
+
+You can encounter Red patrols away from the assigned target. A return
+on a broad radar sweep can resolve into a ship as you narrow the field.
+Patrol ships and harbor support craft are distinct from a PIR's subject.
+At Yulin a sortie can leave smaller ships in port. During optical
+deception, netted shapes can appear on vacated berths. Compare the
+harbor with imagery from out at sea before drawing a conclusion.
 
 Visitors share the runway at Basa, Antonio Bautista and Andersen. Check the
 wait and arrival estimate when tasking a collector. You can change or cancel
@@ -299,8 +344,9 @@ reporting. The Hangar says so under each model.
 
 ## The view from an aircraft's turret
 
-An aircraft's camera is on a turret and can look anywhere, not only at its target. In the sensor console of an
-airborne aircraft with a camera in use (optical or infrared):
+While a feed is live, use the aircraft’s optical or infrared turret to look around.
+The console keeps your assignment and playback speed when the feed enters standby.
+On reacquisition, it points at the PIR in range.
 
 - **Pitch, zoom and yaw** share a panel on the right. Click or hold the arrows,
   use **A** and **D** to swivel, or click a bearing on the compass strip. The
@@ -316,38 +362,44 @@ airborne aircraft with a camera in use (optical or infrared):
   cancel a queued launch or recall the aircraft here. **Esc** closes the panel. The game clock
   continues to run. Click the speed at the top right to change it without leaving the feed.
 - The red dot and **Live** mark the view ahead. Return to a target to use the shutter.
-- A radar has no view ahead, and a satellite's sensor looks only at the ground of its pass.
+- Aircraft that carry only radar show **Airfield view** at launch and on return.
+  The radar is off and the shutter is disabled in that view. Over a PIR,
+  radar looks at the ground or sea. A satellite looks along its pass.
 
 On an aircraft radar feed, **TRACK UP** shows the direction of travel at the top of the image.
 The compass points north as the aircraft turns. A Global Hawk can circle a stand-off station
 while keeping the reef centred. **AZ** is the bearing from the reef to the aircraft. Each
 exposure keeps the orientation at capture. Previously recorded radar pictures remain north-up.
 
-For a flyover of Metro Manila in the seed 42 watch, task **MQ-4C 01** to **PIR-3, Fiery Cross Reef**
-using **Close look, MTS-B turret** at 00:02:30 UTC on day one. Choose EO, unlock the camera and look nearly
-straight down. At 1× from 00:59 UTC, watch for Quezon Memorial Circle around 01:00 and the port
-of Manila around 01:01. Order time, seed and cloud cover affect what you see.
+To see the handoff in seed 42, task **MQ-9A 03** to **PIR-3, Fiery Cross Reef** on a
+close orbit at about 00:01 UTC. Watch the launch from Antonio Bautista Air Base.
+When the picture switches to **Standby**, increase the speed in the top right.
+At about 01:48 UTC the radar should pick up the reef. Slow down and watch the
+turret take over when the aircraft closes to camera range. Weather, launch queues
+and later orders can change the timing.
 
-What it shows is the world from where the aircraft is, over a round Earth: the horizon and its dip, the sun with the
-glare a lens makes of it, cloud as a solid thing with the same outline the evidence rule uses, the sea with the
-wind's whitecaps and the sun's glitter, far land, and by night the real sky. The stars are the real ones (every
-star to magnitude 5.5) in their places for the aircraft's position and the watch's date and time, with the Milky
-Way, the five planets the eye can see and the Moon in its true place and phase. From an aircraft on the ground or
-low down it shows the airfield and the country round it, the cloud's underside, and rain past the lens where it
-rains. It is a picture, not evidence: the evidence rule, the scoring and the pictures of targets are unchanged by it.
+In a live view, the horizon, clouds, sun and night sky follow the aircraft's
+position and the watch clock. Wind raises whitecaps and rain streaks across
+the lens. The airfield view is for observation only. To collect evidence,
+return to a PIR and use the shutter while a target is in range.
 Sources for the star data are in `watchfloor/web/assets/ATTRIBUTION.md`.
 
 ### Places to look for
 
-- From the northern strait, follow the Batanes south past the lighthouse on
-  Mavulis, Itbayat’s limestone cliffs and the airstrip under Mount Iraya.
-  The west coast of Luzon has river crossings, wooded hills and villages.
-- In Metro Manila, follow the port inland to the river bridges, then look
-  for the circular park and monument in Quezon City. The hills and reservoir
-  of La Mesa lie farther north.
-- Compare the coral banks around Loaita and North Danger with the long
-  reclaimed strip on Subi. At night, look for the difference between
-  runway approach lights, the quays and residential streets.
+- At Basa, watch the departing fighters from the holding area. After
+  liftoff, turn back toward the tower to find the shaded fighter stands
+  and the curved roofs of the maintenance hangars.
+- At Antonio Bautista and Andersen, check the entry markings as your
+  aircraft taxis and follow the ground crews along the apron.
+- At Fiery Cross Reef, follow the runway to the north spit. Compare the
+  buildings and service roads in daylight imagery and radar.
+- At Yulin, compare the harbour and the offshore search area. Pay attention
+  to the size and shape of vessels in the service basin and at the piers.
+  To see how weather changes the evidence, send **RQ-170 01** to **PIR-2**
+  on a close orbit at the start of seed 42 or 73. Around 01:43 UTC, the
+  camera can see the harbour through gaps in the clouds in seed 42. The
+  same view is clear in seed 73. Check the image before reporting an
+  empty berth.
 
 These are original, procedural scenes. The regional coastline, photographs
 and charted locations guide the layouts. Individual buildings, streets,
@@ -468,9 +520,10 @@ ground truth or Red's decisions.
   shadow help an interpreter distinguish them. The sensor responses and
   terrain are approximations for play.
 - **Simple flight.** Aircraft fly great-circle routes at a cruise speed, with
-  turnaround and repair times. Fuel and endurance are modelled for the RQ-170
-  alone, where a short endurance is the point of the aircraft; every other
-  aircraft holds as long as it is left. The three Blue airfields share
+  turnaround and repair times. Simulated endurance is six hours for the
+  RQ-170, 30 hours for the RQ-4B and 24 hours for the other aircraft.
+  Transit and holding count against the same budget across retaskings,
+  including time flown before the watch. The three Blue airfields share
   runway time between local air traffic and collectors. Flight clearances
   and basing rights beyond those airfields are simplified.
 - **Mobile and fixed subjects.** Red patrols, scouts and deployments
@@ -526,6 +579,7 @@ outbrief):
 .venv/bin/python -m watchfloor.continuous_server &
 npx playwright install chromium
 npm run test:browser
+npm run test:fpv
 ```
 
 `scripts/verify_local.py` compares a running local application with this
@@ -873,7 +927,7 @@ docs/DESIGN.md     design notes: the map, the board, matching rules, evaluation
 - **The models are transparent, their inputs are notional.** The weather, engagement and laser models are simple, stated and checkable, but the parameters fed to them (readiness, probability of kill, willingness to fire, a laser's base chance, envelope radii) are illustrative values from no operational source. A reviewer with better numbers should change them in `data/scenario_scs.json`.
 - **The scoring weights and bands are a design choice**, not a validated instrument. The criteria are from ICD 203 and joint doctrine; how many points each carries, and where "defensible" begins, should be tuned against real trainee runs.
 - **The threat laydown is notional.** Air-defence, laser and jamming sites are placed for the exercise on real coastline. That China fields several ground-based laser systems able to dazzle satellites is public assessment; these particular sites and their effects are invented.
-- **Red has no satellites of its own.** Red observes through its defended sectors, public orbits, aircraft it detects, traffic on a channel and UAS reconnaissance of airfields. Modelling Red's imaging satellites from public element sets is not in this release.
+- **Red satellite coverage is simulated.** The exercise generates limited observation windows from the scenario seed. Red receives delayed reports of activity alongside its radar and airfield reconnaissance. These windows do not model the trajectories of individual real-world satellites.
 - **The Red doctrine model is an abstraction.** Its principles follow open-source studies; the weights that turn them into choices are a design judgment, visible in the instructor view and in `doctrine.py`.
 - **Ship drawings.** Ship icons are side profiles drawn to scale from published dimensions and descriptions of the Type 055, 052D, 054B, 071 and 093; fittings are simplified and should be checked by someone who knows the hulls.
 - **The report is modelled on the imagery interpretation report, not copied from a current form.** Its paragraphs follow the joint IPIR and SUPIR and the ICD 203 and 206 standards as publicly described; an agency's working templates, serial numbering and classification markings are not reproduced.
@@ -885,7 +939,7 @@ docs/DESIGN.md     design notes: the map, the board, matching rules, evaluation
 - **The map replay illustrates the engine's rulings.** Sortie routes are straight lines at a nominal speed, and the moment of an engagement within a turn is chosen for the animation; only the result comes from the engine.
 - **The briefing is text only.** Its wording changed in this release and the recorded voice clips were removed rather than left out of step with the screen.
 - **One browser tab per session.** Two tabs on the same session code will fork the saved log.
-- **Browsers.** This release was checked in Chromium; earlier builds were also checked in Firefox and WebKit. Not checked on touch screens.
+- **Browsers.** Playwright exercises the game in Chromium and WebKit, including simulated touch controls. Physical touch devices may behave differently.
 - **Dependencies.** Tested with the versions in `requirements.txt`; the Streamlit range is capped at the tested release. The PDF export needs `reportlab` (the printable HTML page does not).
 
 ### Security and data handling

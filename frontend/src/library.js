@@ -2,7 +2,7 @@
 // (time, sensor, geometry, the analyst's findings) lives with the watch's decision log; this
 // store holds only the picture and its thumbnail, by shot id.
 const DB = 'watchfloor.imagery', STORE = 'shots', JPEG = 'image/jpeg';
-const memory = new Map(), urls = new Map();
+const memory = new Map(), urls = new Map(), encoding = new Map();
 const keyFor = (world, id) => JSON.stringify([world.id, world.seed, world.epoch, id]);
 
 function open() {
@@ -34,13 +34,22 @@ function thumbnail(canvas) {
 // Keep one exposure. Returns 'saved', or 'session' when the browser will not store it.
 // `mark` says which exposure the picture is of (pictures.js): an image id is used again when a save is loaded and
 // the watch goes another way, and the mark is how a picture left from the other way is told from the right one.
-export async function saveImage(world, id, canvas, mark) {
-  const key = keyFor(world, id), thumb = thumbnail(canvas);
-  const image = await new Promise(resolve => canvas.toBlob(resolve, JPEG, .92));
-  if (!image) return 'failed';
-  const row = mark ? {image, thumb, mark} : {image, thumb};
-  forget(key);
-  memory.set(key, row);
+export async function saveImage(world, id, canvas, mark, current = () => true) {
+  const key = keyFor(world, id);
+  // The record already exists while its JPEG encodes. Keep thumbnail and desk
+  // requests waiting for this picture, even if the operator closed the camera.
+  const pending = new Promise(resolve => canvas.toBlob(resolve, JPEG, .92));
+  encoding.set(key, pending);
+  try {
+    const image = await pending;
+    if (encoding.get(key) !== pending || !current()) return 'superseded';
+    if (!image) return 'failed';
+    const thumb = thumbnail(canvas);
+    forget(key);
+    memory.set(key, mark ? {image, thumb, mark} : {image, thumb});
+  } catch { return 'failed'; }
+  finally { if (encoding.get(key) === pending) encoding.delete(key); }
+  const row = memory.get(key);
   try { await store('readwrite', s => s.put(row, key)); return 'saved'; }
   catch { return 'session'; }
 }
@@ -61,11 +70,13 @@ export async function markImage(world, id, mark) {
 }
 export async function dropImage(world, id) {
   const key = keyFor(world, id);
+  encoding.delete(key);
   forget(key);
   try { await store('readwrite', s => s.delete(key)); } catch { /* nothing was stored */ }
 }
 async function record(world, id) {
   const key = keyFor(world, id);
+  while (encoding.has(key)) await encoding.get(key).catch(() => null);
   if (memory.has(key)) return memory.get(key);
   try { const row = await store('readonly', s => s.get(key)); if (row?.image) { memory.set(key, row); return row; } } catch { /* this session only */ }
   return null;

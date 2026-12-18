@@ -2,8 +2,8 @@
 // aircraft gets from its parking place to the runway and back. Nothing here draws anything (scenes-blue.js builds
 // the places from these numbers and a test holds the two together) and nothing here knows the time.
 //
-// Each field has its own frame, in metres about the base's point on the map: u along the runway toward its
-// higher-numbered end's heading (`bearing`, degrees true), v to the right of that. So a point (u, v) is
+// Each field has its own frame, in metres about the base's point on the map: u along the runway from a to b
+// (`bearing`, degrees true), v to the right of that heading. So a point (u, v) is
 // u sin B + v cos B east and -u cos B + v sin B south of the base's point.
 //
 // What is from knowledge and what is fill: the runways' number, designators, headings and lengths are the real
@@ -26,10 +26,10 @@ export const FIELDS = {
     north: {taxiway: -570, cross: [-1560, 0, 1560], apron: {a: -700, b: 300, near: -640, far: -860}},
   },
   // Basa Air Base, Floridablanca, Pampanga: one runway, 03/21, on the plain below Mount Arayat; the base and its
-  // aprons are on the western side.
+  // aprons are south-east of the strip. Local u runs towards the south-west from the 21 threshold.
   BASA: {
-    id: 'BASA', bearing: 28, elevation: 3.4, surface: 3.7, pad: {pitch: 40, bays: 4, lane: 62, first: 56},
-    runways: [{v: 0, a: -1300, b: 1300, width: 45, low: '03', high: '21'}],
+    id: 'BASA', bearing: 208, elevation: 3.4, surface: 3.7, pad: {pitch: 40, bays: 4, lane: 62, first: 56},
+    runways: [{v: 0, a: -1300, b: 1300, width: 45, low: '21', high: '03'}],
     taxiway: -170, links: [-1262, -500, 300, 1262], side: -1,
     apron: {a: -560, b: 520, near: -225, far: -430}, lane: -248, back: -402, throats: [-500, 300],
     stands: [[-330, -325], [-250, -325], [-170, -325], [-90, -325]], spacing: 80,
@@ -81,10 +81,10 @@ export function standOf(world, asset) {
 }
 
 // The runway in use: into the wind. `wind` is the air's motion in metres a second east and south
-// (weather-visuals.js steeringWind). Returns +1 to take off and land toward +u (the low-numbered end's heading),
+// (weather-visuals.js steeringWind). Returns +1 to take off and land toward +u (from the low u end),
 // -1 toward -u, and the designator painted at the end the run starts from.
 export function runwayInUse(field, wind) {
-  const [wu] = toField(field, [wind?.x || 0, wind?.z || 0]), dir = wu > 0 ? -1 : 1, rw = field.runways[0];
+  const [wu] = toField(field, [wind?.x || 0, wind?.z || 0]), dir = wu > 0 || (!wu && field.bearing >= 180) ? -1 : 1, rw = field.runways[0];
   return {dir, name: dir > 0 ? rw.low : rw.high, heading: (field.bearing + (dir > 0 ? 0 : 180)) % 360, headwind: -wu * dir};
 }
 

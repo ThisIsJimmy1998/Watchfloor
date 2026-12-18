@@ -1,7 +1,7 @@
 // Patrols are additional game pieces. They never change a requirement's
 // answer, recorded track, evidence anchors or identity. Keep a history
 // of course changes so a new decision cannot move a ship in an old photo.
-import {km,destination,roll} from './geo.js';
+import {km,bearing,destination,roll,R_EARTH} from './geo.js';
 import {scoutAt,patrolPair} from './red-sky.js';
 
 const DEG=180/Math.PI;
@@ -38,25 +38,33 @@ function course(ship,t) {
   const change=ship.changes[index], {from,to,duration,angle}=change;
   const elapsed=Math.max(0,t-change.t),u=Math.min(1,elapsed/duration);
   const blend=u*u*(3-2*u),average=u*u*u*(1-.5*u);
-  const w0=ship.rate/from, w1=ship.rate/to;
+  const w0=change.angular ?? ship.rate/from, w1=ship.rate/to;
   const a=angle+duration*(u*w0+average*(w1-w0))+w1*Math.max(elapsed-duration,0);
-  const radius=from+(to-from)*blend,radial=(to-from)*6*u*(1-u)/duration;
-  const tangential=radius*(w0+(w1-w0)*blend);
-  return {angle:a,radius,heading:a+Math.atan2(tangential,radial),
+  // An order during a return leg inherits both velocity components.
+  // Ease out of the old radial motion over two minutes, then follow the
+  // new circuit. The correction and its derivative vanish at the join.
+  const turn=Math.min(1,elapsed/120), drift=change.radial ?? 0;
+  const radius=from+(to-from)*blend+drift*elapsed*(1-turn)**2;
+  const radial=(to-from)*6*u*(1-u)/duration+drift*(1-turn)*(1-3*turn);
+  const angular=w0+(w1-w0)*blend;
+  const tangential=R_EARTH*Math.sin(radius/R_EARTH)*angular;
+  return {angle:a,radius,angular,radial,offset:Math.atan2(tangential,radial),
     kn:Math.hypot(tangential,radial)/KNOT,reason:change.reason};
 }
 
 export function patrolAt(ship,t) {
-  const p=course(ship,t);
+  const p=course(ship,t), point=destination(ship.anchor,p.angle*DEG,p.radius);
+  // The radial bearing at the hull differs from the bearing at the centre.
+  const heading=bearing(point,ship.anchor)+180+p.offset*DEG;
   return {id:ship.id,kind:ship.kind,sector:ship.sector,side:'red',kn:p.kn,
-    course:((p.heading*DEG%360)+360)%360,assignment:p.reason,
-    ...destination(ship.anchor,p.angle*DEG,p.radius)};
+    course:(heading+360)%360,assignment:p.reason,...point};
 }
 
 function redirect(ship,t,to,duration,reason,basis) {
   const at=course(ship,t);
-  if (Math.abs(at.radius-to)<.01) return false;
-  ship.changes.push({t,angle:at.angle,from:at.radius,to,duration,reason,basis});
+  if (Math.abs(at.radius-to)<.01 && at.reason===reason) return false;
+  ship.changes.push({t,angle:at.angle,angular:at.angular,radial:at.radial,
+    from:at.radius,to,duration,reason,basis});
   return true;
 }
 
@@ -74,14 +82,20 @@ export function reviewPatrols(fleet,t,forecast) {
   return moves;
 }
 
+// A cubic change peaks at 1.5 times its mean radial speed. Reserve
+// enough time for that component to stay under nine knots while on
+// circuit. An existing commitment lasts until the scheduled return.
+export function picketTransit(ship,t) {
+  if (!ship?.reserve || t<ship.changes.at(-1).t) return null;
+  const distance=Math.abs(course(ship,t).radius-23);
+  return Math.max(120,Math.ceil(1.5*distance/(9*KNOT)));
+}
+
 export function deployPicket(fleet,sector,t,from,until,basis) {
   const ship=fleet.find(v=>v.reserve && v.sector===sector);
-  if (!ship) return null;
-  const last=ship.changes.at(-1);
-  // A second order can arrive as the previous picket is sailing back.
-  // Start from its actual position, never from the stock circuit.
-  if (t<last.t) return null;
-  redirect(ship,t,23,Math.max(60,from-t),'picket',[basis]);
+  const transit=picketTransit(ship,t);
+  if (transit==null || from-t<transit || until<=from) return null;
+  redirect(ship,t,23,from-t,'picket',[basis]);
   redirect(ship,until,ship.radius,8400,'return',[]);
   return ship.id;
 }

@@ -4,6 +4,7 @@
 // the analyst makes of it (ICD 203), every source is described (ICD 206), and uncertainty is
 // stated in the imagery analyst's own terms: possible, probable, confirmed.
 import {dtg} from './geo.js';
+import {toGeo} from './world-frame.js';
 import {MODE_TEXT, TIER_TEXT, tierOf, isRadar, findCollector} from './sensors.js';
 import {channelsAt, pirAt, reportsAt, delivered, canEscalate} from './game.js';
 
@@ -96,8 +97,12 @@ export function partOfShot(world, shot) {
 export function sourceLine(world, shot, t) {
   const asset = findCollector(world, shot.asset), part = partOfShot(world, shot);
   const age = Math.max(0, t - shot.t), hours = Math.floor(age / 3600);
+  // A moving cue is frozen at exposure. A later fix cannot move that frame,
+  // and the centre of the frame need not be a ship's position.
+  const centre = shot.ref && shot.aim ? toGeo(shot.ref, shot.aim.x, shot.aim.z) : shot.ref;
+  const location = centre ? ' // image centre ' + coords(centre.lat, centre.lon) : '';
   return `${shot.id} // ${part ? 'of ' + part + ' // ' : ''}${asset?.name || shot.asset} (${(asset?.roster?.type || asset?.type || '').split(' (')[0]}) // ${MODE_TEXT[shot.mode].toLowerCase()} // ` +
-    `collected ${dtg(shot.t)}${hours ? ', ' + hours + ' h old' : ''} // GSD ${shot.gsd.toFixed(2)} m (${TIER_TEXT[tierOf(shot.gsd)]}), ` +
+    `collected ${dtg(shot.t)}${hours ? ', ' + hours + ' h old' : ''}${location} // GSD ${shot.gsd.toFixed(2)} m (${TIER_TEXT[tierOf(shot.gsd)]}), ` +
     `elevation ${Math.round(shot.elevation)}°${isRadar(shot.mode) ? '' : ', cloud ' + Math.round(shot.cloud * 100) + '%'}`;
 }
 
@@ -105,7 +110,8 @@ export function findingLine(shot) {
   const f = shot.finding;
   if (!f) return 'Not yet exploited.';
   const parts = (f.answers || []).map(a => `${a.prompt}: ${a.answer}`);
-  return (parts.join('. ') + (f.note ? '. ' + f.note : '')).trim() || 'Nothing recorded.';
+  if (f.note?.trim()) parts.push(f.note.trim());
+  return parts.join('. ') || 'Nothing recorded.';
 }
 
 // The message as it would be filed, from the analyst's entries and the imagery the analyst exploited.
@@ -115,7 +121,12 @@ export function compose(world, game, draft, t) {
   const [, long] = reportType(version);
   const head = [world.meta.classification, precedence(pir, t, world), 'DTG: ' + dtg(t), 'FM: FORWARD GEOINT CELL, LUZON', 'TO: INDOPACOM JIOC // J2'];
   const ref = `REF: ${pir.id}. ${pir.question} (LTIOV ${dtg(pir.deadline)})`;
-  const place = `${sector.name.toUpperCase()} ${coords(pir.lat, pir.lon)}`;
+  // Only the estimate available at filing time belongs in a moving report.
+  // A split requirement is filed against the fixed site, with each moving
+  // image identified separately in its source line.
+  const estimate = pir.aim?.(t);
+  const location = estimate ? `ESTIMATED ${coords(estimate.lat, estimate.lon)} AT ${dtg(t)}` : coords(pir.lat, pir.lon);
+  const place = `${sector.name.toUpperCase()} ${location}`;
   const comment = (draft.comment || '').trim() || '(not yet written)';
   if (draft.action === 'WITHHOLD') return [head[0], 'NO REPORT SENT', ref, `1. ${pir.id} is closed without an answer to the consumer.`,
     `2. ANALYST'S RECORD. ${comment}`].join('\n');
@@ -162,7 +173,8 @@ export function fileReport(world, game, draft, t) {
   const pir = pirAt(game.sim, draft.pir, t);
   if (draft.action === 'ESCALATE') {
     const text = compose(world, game, draft, t);
-    game.escalate(pir.id, t);
+    const sent = game.escalate(pir.id, t);
+    if (!sent.ok) return {ok: false, problems: [sent.why]};
     const report = game.fileReport({id: game.nextId('RPT'), pir: pir.id, t, action: 'ESCALATE', comment: draft.comment.trim(), text, delivery: {status: 'delivered', at: t}});
     return {ok: true, report, deadline: pirAt(game.sim, pir.id, t).deadline};
   }

@@ -198,7 +198,7 @@ test('nearby walkers of every clothing style share one contact draw and replay t
 test('civilian vehicles have four grounded tyres, separate finishes and a single opaque draw',()=>{
   for(const kind of ['car','van','truck']) {
     const colors=new Set();
-    for(let variant=0;variant<4;variant++) {
+    for(let variant=0;variant<8;variant++) {
       const {object,dispose}=actor(kind,{variant});
       const g=object.geometry, {position:p,color,coat}=g.attributes;
       checkGeometry(g);
@@ -217,7 +217,26 @@ test('civilian vehicles have four grounded tyres, separate finishes and a single
       colors.add(color.array.slice(0,3).join('/'));
       dispose();
     }
-    assert.equal(colors.size,4);
+    assert.equal(colors.size,8);
+  }
+});
+
+test('a roof carrier changes the silhouette without moving the wheelbase or lamps',()=>{
+  for(const kind of ['car','van']) {
+    const plain=actor(kind), loaded=actor(kind,{variant:7});
+    const bounds=({object})=>{
+      object.geometry.computeBoundingBox();
+      return object.geometry.boundingBox;
+    };
+    const a=bounds(plain), b=bounds(loaded);
+    assert.ok(b.max.y>a.max.y+.2);
+    assert.deepEqual(a.min,b.min);
+    assert.equal(a.max.x,b.max.x);
+    assert.equal(a.max.z,b.max.z);
+    const emitters=v=>v.object.getObjectByName('road lighting').geometry.attributes.position.array;
+    assert.deepEqual(emitters(plain),emitters(loaded));
+    plain.dispose();
+    loaded.dispose();
   }
 });
 

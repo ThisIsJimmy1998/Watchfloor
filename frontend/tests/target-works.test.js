@@ -217,3 +217,32 @@ test('flushing a district releases faces and stains but preserves its frame and 
     for (const group of [first, second]) group.traverse(o => o.geometry?.dispose());
   });
 });
+
+test('landing gear traces taper into clear pavement and share a filtered mask between runways', () => {
+  const d = draft();
+  d.runway(-1420, 1420, 0, 45);
+  const layer = d.build(null).getObjectByName('stain/rubber');
+  assert.equal(positions(layer).count, 12);
+  assert.equal(layer.geometry.attributes.uv.count, 12);
+  const map = layer.material.alphaMap;
+  assert.ok(map.generateMipmaps && layer.material.userData.tone.hide.SAR);
+  const {data, width, height} = map.image;
+  const wear = (x,y) => data[(y * width + x) * 2 + 1];
+  let left = 0, right = 0, centre = 0, tail = 0;
+  for (let y = 0; y < height; y++) {
+    assert.equal(wear(0, y) + wear(width-1, y), 0);
+  }
+  for (let x = 0; x < width; x++) {
+    assert.equal(wear(x, 0) + wear(x, height-1), 0);
+    left += wear(x, Math.floor(height / 3));
+    right += wear(x, Math.floor(2 * height / 3));
+    centre += wear(x, height / 2);
+    if (x > width * .8) tail += wear(x, Math.floor(height / 3));
+  }
+  assert.ok(Math.min(left, right) > 1.5 * centre && left > 10 * tail);
+  const end = draft();
+  end.runway(-1500, 1500, 0, 60, {ends: [true, false]});
+  const other = end.build(null).getObjectByName('stain/rubber');
+  assert.equal(other.material.alphaMap, map);
+  assert.equal(positions(other).count, 6);
+});

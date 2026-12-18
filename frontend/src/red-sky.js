@@ -55,10 +55,19 @@ function trace(f,t) {
   return {e,n,bank:f.hand*tilt*(f.type==='PATROL'?10:f.type==='MALE'?6:9)};
 }
 
+function placeOf(f,p) {
+  return destination(f.centre,Math.atan2(p.e,p.n)*DEG,Math.hypot(p.e,p.n));
+}
+
+export function scoutPosition(f,t) {
+  if (t<f.start || t>=f.end) return null;
+  return {...placeOf(f,trace(f,t)),alt:f.alt};
+}
+
 export function scoutAt(f,t) {
   if (t<f.start || t>=f.end) return null;
   const p=trace(f,t),a=trace(f,t-.25),b=trace(f,t+.25);
-  const place=destination(f.centre,Math.atan2(p.e,p.n)*DEG,Math.hypot(p.e,p.n));
+  const place=placeOf(f,p);
   return {...place,id:f.id,side:'red',role:f.type==='PATROL'?'patrol':'scout',type:f.type,alt:f.alt,bank:p.bank,
     heading:(Math.atan2(b.e-a.e,b.n-a.n)*DEG+360)%360,phase:t<f.from?'inbound':t<f.until?'orbit':'outbound'};
 }

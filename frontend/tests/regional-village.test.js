@@ -1,12 +1,13 @@
 import {test} from 'node:test';
+import {Matrix4,Raycaster,Vector3} from 'three';
 import assert from 'node:assert/strict';
 import {frameFor,toLocal,toGeo} from '../src/world-frame.js';
 import {coastField} from '../src/world-ground.js';
 import {elevations,shoreInset} from '../src/regional-relief.js';
 import {corridors} from '../src/regional-corridors.js';
 import {ruralGrid,riverMargin,laneDistance} from '../src/regional-zones.js';
-import {planVillage,roadDistance,villageLayer,SPACING} from '../src/regional-village.js';
-import {cityMaterial} from '../src/city-build.js';
+import {planVillage,roadDistance,villageLayer,villageMesh,SPACING} from '../src/regional-village.js';
+import {cityMaterial,pavingAt} from '../src/city-build.js';
 import {parcels} from '../src/airfield-parcels.js';
 import {world} from './helpers.js';
 
@@ -35,7 +36,7 @@ test('rural routes continue through bends without folding back or breaking off',
 });
 
 test('the Basa flight passes compact settlements with unbuilt country between them',()=>{
-  const sizes=new Set(), centres=[];
+  const sizes=new Set(), centres=[], halls=new Set();
   let empty=0, onRoad=0, offRoad=0;
   for (let i=-10;i<-2;i++) for (let j=-5;j<=4;j++) {
     const village=plan(i,j);
@@ -46,11 +47,13 @@ test('the Basa flight passes compact settlements with unbuilt country between th
     assert.ok(distance(x,z)<1);
     for (const p of sites) {
       assert.ok(Math.hypot(p.x-x,p.z-z)<750);
+      if (p.kind==='hall') halls.add(p.roof);
       if (distance(p.x,p.z)>100) offRoad++;
       else onRoad++;
     }
   }
   assert.equal(sizes.size,4);
+  assert.ok(halls.size>=3);
   assert.ok(centres.length>10 && empty>25);
   assert.ok(offRoad>onRoad*.35);
   assert.ok(centres.every(([x,z],i)=>centres.slice(i+1).every(([a,b])=>Math.hypot(x-a,z-b)>900)));
@@ -115,9 +118,125 @@ test('moving the reticle and zooming preserve full roof height and the original 
     assert.equal(mesh.scale.y,1);
     assert.deepEqual(attr.array,initial);
   }
-  let released=false;
+  const batch=mesh.getObjectByName('village parking'), delivery=mesh.getObjectByName('market delivery');
+  let released=false, freedBatch=false, freedBody=false;
+  const onBody=()=>{freedBody=true;};
+  batch.addEventListener('dispose',()=>{freedBatch=true;});
+  for (const o of [batch,delivery]) o.geometry.addEventListener('dispose',onBody);
   mesh.geometry.addEventListener('dispose',()=>{released=true;});
   layer.clear();
-  assert.ok(released && !layer.group.children.length);
+  for (const o of [batch,delivery]) o.geometry.removeEventListener('dispose',onBody);
+  assert.ok(released && freedBatch && !freedBody && !layer.group.children.length);
+  material.dispose();
+});
+
+test('shop canopies face the street and the market stalls leave a loading court',()=>{
+  const material=cityMaterial({value:0});
+  for (const site of bend.sites.filter(p=>p.kind!=='house')) {
+    const {x,z,c,s,l,w,side,kind}=site;
+    const mesh=villageMesh({sites:[site],yards:[],streets:[]},chart,material);
+    const {position,face}=mesh.geometry.attributes;
+    let details=0, stalls=0, bays=0;
+    for (let i=0;i<position.count;i++) if (face.getZ(i)<0) {
+      const dx=position.getX(i)-x, dz=position.getZ(i)-z;
+      const u=c*dx-s*dz, v=side*(s*dx+c*dz);
+      if (kind==='shop') {
+        assert.ok(Math.abs(u)<l/2 && v<0 && v>=-w/2-.1);
+        assert.ok(position.getY(i)>chart.relief.heightAt(x,z)+5);
+      } else {
+        assert.ok(Math.abs(v)<w/2);
+        if (u< -17) {
+          assert.ok(u> -24 && position.getY(i)<chart.relief.heightAt(x,z)+4);
+          bays++;
+        } else {
+          assert.ok(u< -l/2 && u> -14);
+          stalls++;
+        }
+      }
+      details++;
+    }
+    if (kind==='hall') assert.ok(stalls>0 && bays>0);
+    else assert.equal(details,30);
+    mesh.geometry.dispose();
+  }
+  material.dispose();
+});
+
+test('parked cars and the delivery van stay on the forecourts and off the market aisle',async()=>{
+  const {parkingSpaces,parkedCars}=await import('../src/village-parking.js');
+  const spaces=parkingSpaces(bend,chart.relief.heightAt);
+  assert.ok(spaces.length>12);
+  assert.deepEqual(spaces,parkingSpaces(bend,chart.relief.heightAt));
+  let market=0;
+  for (const {x,z,y,yaw,lot,van} of spaces) {
+    const site=bend.sites[lot], yard=bend.yards[lot];
+    assert.ok(Math.abs(y-pavingAt(yard,chart.relief.heightAt,x,z)-3.15)<.01);
+    const {c,s,kind,side,w}=site;
+    if (kind==='hall') market++;
+    if (van) {
+      assert.equal(kind,'hall');
+      assert.ok(Math.cos(yaw)*c+Math.sin(yaw)*s<-.99);
+    }
+    const length=van?2.36:2.31, width=van?1.16:.98;
+    for (const a of [-length,length]) for (const b of [-width,width]) {
+      const px=x+a*Math.cos(yaw)+b*Math.sin(yaw), pz=z-a*Math.sin(yaw)+b*Math.cos(yaw);
+      assert.ok(Math.abs((px-yard.x)*c-(pz-yard.z)*s)<yard.l/2);
+      assert.ok(Math.abs((px-yard.x)*s+(pz-yard.z)*c)<yard.w/2);
+      if (kind==='hall') assert.ok((px-site.x)*c-(pz-site.z)*s< -17);
+      else assert.ok(side*((px-site.x)*s+(pz-site.z)*c)<-w/2);
+    }
+  }
+  assert.ok(market>1);
+  const group=parkedCars(spaces), cars=group.getObjectByName('village parking');
+  assert.ok(group.getObjectByName('market delivery'));
+  assert.equal(cars.count,spaces.length-1);
+  assert.ok(cars.instanceMatrix.array.every(Number.isFinite));
+  cars.dispose();
+});
+
+test('all four tyres follow the paving even where the underlying hillside bends',async()=>{
+  const {parkingSpaces,parkedCars}=await import('../src/village-parking.js');
+  const hall=bend.sites.findIndex(s=>s.kind==='hall');
+  const site=bend.sites[hall], yard=bend.yards[hall];
+  const plan={seed:bend.seed,sites:[site],yards:[yard]};
+  const heightAt=(x,z)=>.04*Math.abs((x-site.x)*site.c-(z-site.z)*site.s+20.8);
+  const spaces=parkingSpaces(plan,heightAt), group=parkedCars(spaces);
+  const cars=group.getObjectByName('village parking'), van=group.getObjectByName('market delivery');
+  assert.ok(spaces.length>=2);
+  const lot=villageMesh({sites:[],yards:[yard],streets:[]},{relief:{heightAt}},cityMaterial({value:0}));
+  const matrix=new Matrix4(), ray=new Raycaster(), down=new Vector3(0,-1,0);
+  van.updateMatrix();
+  for (let i=0;i<=cars.count;i++) {
+    const delivery=i===cars.count;
+    if (delivery) matrix.copy(van.matrix);
+    else cars.getMatrixAt(i,matrix);
+    const axles=delivery?[-1.96,1.86]:[-1.397,1.397], width=delivery?1.07:.946;
+    for (const x of axles) for (const z of [-width,width]) {
+      const tyre=new Vector3(x,delivery?0:.003,z).applyMatrix4(matrix);
+      ray.set(tyre.clone().setY(30),down);
+      const hit=ray.intersectObject(lot)[0];
+      assert.ok(hit && Math.abs(hit.point.y-tyre.y)<.01);
+    }
+  }
+  cars.dispose();
+  lot.geometry.dispose();
+  lot.material.dispose();
+});
+
+test('highway frontages have a driveway connecting the paved lot to the road',()=>{
+  const material=cityMaterial({value:0});
+  const yards=bend.yards.filter(y=>y.entry);
+  assert.ok(yards.length>0);
+  for (const yard of yards) {
+    const mesh=villageMesh({sites:[],yards:[yard],streets:[]},chart,material);
+    const p=mesh.geometry.attributes.position;
+    let connects=false;
+    for (let i=0;i<p.count;i+=3) {
+      const d=[i,i+1,i+2].map(k=>distance(p.getX(k),p.getZ(k)));
+      if (Math.min(...d)<3.35 && Math.max(...d)>5.5) connects=true;
+    }
+    assert.ok(connects);
+    mesh.geometry.dispose();
+  }
   material.dispose();
 });

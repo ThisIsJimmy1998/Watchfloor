@@ -4,13 +4,13 @@
 // rules.test.js; what the exercise is compiled with is in tests/test_timeline.py.)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {simulate, effectsAt, pirAt, lookAt, channelsAt, taskingOptions, satelliteStatus, postureAt, stationRisk, canEscalate, span, redReviews} from '../src/game.js';
+import {simulate, aircraftAt, effectsAt, pirAt, lookAt, channelsAt, taskingOptions, satelliteStatus, postureAt, stationRisk, canEscalate, span, redReviews} from '../src/game.js';
 import {isAircraft, isSatellite, passesFor} from '../src/sensors.js';
 import {metocBrief, briefHour, nextBriefHour} from '../src/weather-field.js';
 import {precedence} from '../src/reporting.js';
 import {summarise, snapshot, fits} from '../src/saves.js';
 import {whenText} from '../src/saves-ui.js';
-import {dtg} from '../src/geo.js';
+import {dtg, km, destination} from '../src/geo.js';
 import {world, newGame} from './helpers.js';
 
 const HOUR = 3600, quiet = simulate(world, {});
@@ -210,4 +210,106 @@ test('lengths of time are said in hours and minutes, and a save says how long is
   assert.equal(refused.ok, false); assert.equal(refused.kind, 'version');
   assert.equal(refused.why, 'This save was made in an earlier version of this exercise (seed 42). The exercise has changed since, so the save cannot be replayed in it.');
   assert.ok(canEscalate(world, game, world.pirs[0].id, world.pirs[0].deadline - 1800).ok);
+});
+
+test('a restricted flight joins a moving hold, then gets a new arrival estimate', () => {
+  const asset = world.assets.find(a => a.id === 'MQ9-1'), pir = world.pirs.find(p => p.key === 'RADARS');
+  const sector = world.sectors[pir.sector], from = 4500, until = 22500;
+  const restriction = event('CLOSE', from, {close_denied:true}, {duration:until-from, candidates:{sectors:[pir.sector]}});
+  const w = noRed(withEvents([restriction]));
+  const orders = [{id:'ORD-001', asset:asset.id, pir:pir.id, profile:'close', t:0, runway:true}];
+  const sim = simulate(w,{orders}), at = t => aircraftAt(sim,asset.id,t);
+  const diverted = sim.events.find(e => e.kind === 'turned_away');
+  assert.ok(diverted.t >= from && diverted.t < at(60).eta);
+  assert.equal(at(diverted.t).phase,'hold');
+  assert.equal(at(diverted.t).eta,null);
+  for (let t=diverted.t-60; t<until; t+=30) {
+    const distance = km(at(t),at(t+30));
+    assert.ok(distance <= asset.speed_kmh / 120 + .001);
+    assert.ok(km(at(t),sector) > sector.ring_km);
+    if (t >= 13200 && t+30 < until) assert.ok(distance > asset.speed_kmh / 120 * .99);
+  }
+  assert.equal(at(until).phase,'transit');
+  assert.ok(at(until).eta > until);
+  const arrival = sim.events.find(e => e.kind === 'on_station');
+  assert.ok(Math.abs(arrival.t-at(until).eta) < 60);
+  const old = simulate(w,{orders, v:1, redWatch:1});
+  assert.equal(km(aircraftAt(old,asset.id,21000),aircraftAt(old,asset.id,21060)),0);
+});
+
+test('a fractional recall or reassignment preserves the airborne leg already viewed', () => {
+  const w = noRed(withEvents([]));
+  const asset = w.assets.find(a => a.id === 'MQ9-1'), target = w.pirs.find(p => p.key === 'RADARS');
+  const first = {id:'ORD-001',asset:asset.id,pir:target.id,t:0,profile:'close',runway:true};
+  const original = simulate(w,{orders:[first]});
+  const start = original.events.find(e => e.kind === 'on_station').t;
+  for (const [t, change] of [[1742.75, {rtb:true}], [start+92.125, {pir:'PIR-2',profile:'close'}]]) {
+    const next = {id:'ORD-002',asset:asset.id,t,runway:true,...change};
+    const revised = simulate(w,{orders:[first,next]});
+    const tick = Math.ceil(t/60)*60;
+    for (const when of [tick-60,t-1,t,tick-.001]) {
+      assert.deepEqual(aircraftAt(revised,asset.id,when), aircraftAt(original,asset.id,when));
+      assert.deepEqual(lookAt(w,revised,asset,target,when), lookAt(w,original,asset,target,when));
+    }
+    assert.equal(aircraftAt(revised,asset.id,tick).phase,change.rtb ? 'rtb' : 'transit');
+    assert.ok(km(aircraftAt(revised,asset.id,tick+60),aircraftAt(original,asset.id,tick+60)) > .5);
+  }
+});
+
+test('a new assignment on the same orbit preserves motion without another ingress', () => {
+  const w = noRed(withEvents([]));
+  const first = {asset:'RQ4-1', profile:'standoff', runway:true, id:'ORD-001', t:9200, pir:'PIR-4'};
+  const next = {...first, id:'ORD-002', t:30025, pir:'PIR-5', search:false};
+  const original = simulate(w,{orders:[first]});
+  const orders = [first,next];
+  const revised = simulate(w,{orders});
+  const tick = Math.ceil(next.t/60)*60;
+  for (let t=tick-30; t<=tick+300; t+=15) {
+    const aircraft = aircraftAt(revised,first.asset,t);
+    assert.equal(aircraft.pir,t<tick ? first.pir : next.pir);
+    assert.equal(aircraft.phase,'station');
+    assert.ok(km(aircraft,aircraftAt(original,first.asset,t)) < .001);
+  }
+  assert.equal(revised.events.find(e=>e.kind==='on_station' && e.pir===next.pir).t,tick);
+  const duplicate = simulate(w,{orders:[first,{...first,t:next.t,id:next.id}]});
+  assert.equal(duplicate.events.filter(e=>e.kind==='on_station').length,1);
+  const old = simulate(w,{orders,v:1,redWatch:1});
+  assert.ok(km(aircraftAt(old,first.asset,tick),aircraftAt(old,first.asset,tick-60)) < .001);
+});
+
+test('a retask from inside the new orbit flies out to the rim at cruise speed', () => {
+  const w = noRed(withEvents([]));
+  const asset = w.assets.find(a=>a.id==='RQ180-1');
+  const first = {id:'ORD-001', asset:asset.id, t:0, pir:'PIR-2', profile:'close', runway:true};
+  const next = {...first,id:'ORD-002',t:7800.25,pir:'PIR-3'};
+  const original = simulate(w,{orders:[first]});
+  const tick = 7860, start = aircraftAt(original,asset.id,tick);
+  const centre = destination(start,60,.1);
+  const scenario = {...w,pirs:w.pirs.map(p=>p.id===next.pir ? {...p,...centre} : p)};
+  const sim = simulate(scenario,{orders:[first,next]});
+  const at = t=>aircraftAt(sim,asset.id,t);
+  const radius = asset.profiles.close.orbit_km, step = asset.speed_kmh/60;
+  const expected = tick + (radius-.1)/step*60;
+  assert.ok(Math.abs(at(tick).eta-expected)<.001);
+  assert.ok(Math.abs(km(at(tick),at(tick+60))-step)<.001);
+  assert.equal(at(tick+120).phase,'station');
+  assert.ok(Math.abs(km(at(tick+120),centre)-radius)<.001);
+  for(let t=tick;t<tick+300;t+=5) assert.ok(km(at(t),at(t+5))<=step/12+.001);
+});
+
+test('a partial approach leg uses its remaining time on orbit without shifting SAR heading samples', () => {
+  const w=noRed(withEvents([])), asset=w.assets.find(a=>a.id==='RQ4-1');
+  const orders=[{id:'ORD-001',asset:asset.id,pir:'PIR-3',profile:'standoff',runway:true,t:150}];
+  const sim=simulate(w,{orders}), route=sim.aircraft.get(asset.id).route;
+  const sample=route.find(p=>p.arc?.entry);
+  assert.ok(sample);
+  const {entry,centre,radius}=sample.arc;
+  const at=t=>aircraftAt(sim,asset.id,t);
+  const join=sample.t+60*entry.fraction;
+  assert.ok(km(at(join),entry)<.00001);
+  assert.ok(Math.abs(km(at(join+1),centre)-radius)<.00001);
+  for (const t of [join-1,join]) assert.ok(Math.abs(km(at(t),at(t+1))-asset.speed_kmh/3600)<.001);
+  assert.ok(route.every((p,i)=>i===0||p.t-route[i-1].t===60));
+  const saved=simulate(w,{v:1,redWatch:1,orders});
+  assert.ok(!saved.aircraft.get(asset.id).route.some(p=>p.arc?.entry));
 });
