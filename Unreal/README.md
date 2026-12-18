@@ -32,7 +32,7 @@ The local Unreal project renders both aircraft and satellite imagery offscreen o
 | --- | --- | --- |
 | Yulin | AMPHIB, SORTIE | Type 075 and three marine stores buildings |
 | Yulin | SUBS | Surfaced ballistic missile and attack submarines |
-| Fiery Cross | RADARS, FIGHTERS | Radar trailer and turning array, parked fighter, control tower and attached operations wing |
+| Fiery Cross | RADARS, FIGHTERS | Radar trailer and turning array, parked fighter, control tower and operations wing, 18 aircraft shelters, two fixed radomes and ten fuel tanks |
 | Bashi Channel | COMBATANTS, BARRIER | Two destroyer deck arrangements and two workboat loads |
 | Scarborough Shoal and approaches | MILITIA, SAG, DREDGE | Six trawler finishes and cargo combinations, helicopter and clear decks, cruiser, dredger |
 
@@ -53,8 +53,20 @@ WATCHFLOOR_URL="http://127.0.0.1:8876/?unreal=1" npm run test:browser
 
 The browser checks use isolated examples of the ten sites. They verify matching frame IDs, nonempty pixel data and a completed draw in the original lens. They also exercise free look, an IR still after an optical preview, and satellite EO, IR and SAR projections. The full watch check with the Unreal flag requires a completed native satellite sample and the same image after a fifteen-minute rewind. Compare the resulting `work/unreal-*-lens.png` pictures to the corresponding `-raw.png` files. The raw files show just the native layer in linear light. The screenshots reflect the exercise's resolution limits. Pass an individual case such as `turret`, `tower` or `dragon` instead of `--all` to isolate a view.
 
+### Fiery Cross camera comparisons
+
+Run the following six cases with the local renderer active to compare the same camera position before and after a complete Unreal sample.
+
+```bash
+node frontend/tests/unreal.browser.mjs shelters orbital-shelters tank-farm harbour-tanks station station-radar
+```
+
+For each case, compare `work/before-<case>.png` with `work/unreal-<case>-lens.png`. The optical views include low morning sun and a later satellite look. The two tank farms share a model scaled to the exercise dimensions. The station domes are permanent scenery. The north spit’s variable radar installation still follows the exercise.
+
+The camera builds fixed sections once, before browser culling can reorder the island’s draw indices. Only original faces replaced by Blender assets are excluded from the Unreal copy. The browser retains the entire scene for immediate display, concealment and fallback. The renderer fits the directional shadow range to the submitted mesh bounds so that distant camera positions still resolve local shadows.
+
 ## Artist workflow
 
 The Blender source and generators live under `Art`. The project loads the committed WFR1 model files directly. Only regeneration requires a Python environment with Blender's `bpy` module. Run `python Art/export.py` for the common set and the `export_*.py` scripts under `Art/Bashi`, `Art/Boats`, `Art/Radars` and `Art/Flightline` for the other families. All positions are in metres. The exporter maps Blender coordinates to the game's east, up and south axes. The renderer converts to Unreal centimetres, and the sensor material reads optical colour, radar response, thermal response, roughness and metalness.
 
-The first connection can take longer while geometry is uploaded locally. Each frame has a bounded mesh and vertex budget. A large overview may use the original models for background detail. This is a hybrid development build. Full native environments, depth matching for every foreground obstruction, and a standalone packaged renderer are still in progress.
+The first connection can take longer while geometry is uploaded locally. Each frame has a bounded mesh and vertex budget. If the 512 MiB exchange cache fills, the server can reclaim hash-verified WFR copies left by earlier runs. A mesh accepted during the current run stays available through a pause or rewind. A large overview may use the original models for background detail. This is a hybrid development build. Full native environments, depth matching for every foreground obstruction, and a standalone packaged renderer are still in progress.

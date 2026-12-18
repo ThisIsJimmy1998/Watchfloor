@@ -2,6 +2,7 @@
 // the game. Nothing in this module computes tasking, detections or evidence.
 import * as THREE from 'three';
 import {CURVE} from './earth-curve.js';
+import {nativeSections} from './unreal-sections.js';
 
 const byte = n => Math.round(255 * Math.max(0, Math.min(1, n)));
 const snorm = n => Math.round(127 * Math.max(-1, Math.min(1, n)));
@@ -10,13 +11,15 @@ const snorm = n => Math.round(127 * Math.max(-1, Math.min(1, n)));
 // shorts/bytes. Read via BufferAttribute so both forms give linear values.
 export function encodeMesh(geometry, material) {
   const {position:p, normal:n, color:c, tone:t, deckLight:ao} = geometry.attributes;
-  const count = geometry.index?.count || 0, size = 12 + p.count * 24 + count * 4;
-  if (size > 24 * 1024 * 1024 || (count || p.count) % 3) return null;
+  const source = geometry.sourceVertices, vertices = source?.length ?? p.count;
+  const count = geometry.index?.count || 0, size = 12 + vertices * 24 + count * 4;
+  if (size > 24 * 1024 * 1024 || (count || vertices) % 3) return null;
   const data = new ArrayBuffer(size), d = new DataView(data);
   d.setUint32(0, 0x57465231);
-  d.setUint32(4, p.count, true);
+  d.setUint32(4, vertices, true);
   d.setUint32(8, count, true);
-  for (let i = 0, j = 12; i < p.count; i++, j += 24) {
+  for (let k = 0, j = 12; k < vertices; k++, j += 24) {
+    const i = source ? source[k] : k;
     d.setFloat32(j, p.getX(i), true); d.setFloat32(j+4, p.getY(i), true); d.setFloat32(j+8, p.getZ(i), true);
     d.setInt8(j+12, snorm(n.getX(i))); d.setInt8(j+13, snorm(n.getY(i))); d.setInt8(j+14, snorm(n.getZ(i)));
     const shade = ao ? .35 + .65 * ao.getX(i) : 1;
@@ -25,7 +28,7 @@ export function encodeMesh(geometry, material) {
     d.setUint8(j+19, byte(t.getY(i)));
     d.setUint8(j+20, byte(material.roughness ?? .8)); d.setUint8(j+21, byte(material.metalness ?? 0));
   }
-  for (let i = 0, j = 12 + p.count * 24; i < count; i++, j += 4) d.setUint32(j, geometry.index.getX(i), true);
+  for (let i = 0, j = 12 + vertices * 24; i < count; i++, j += 4) d.setUint32(j, geometry.index.getX(i), true);
   return data;
 }
 
@@ -42,17 +45,41 @@ async function upload(data, signal) {
   return id;
 }
 
-function candidates(shown, vp, cache) {
+// Conservative radii about the ground anchors and vertex allowances for
+// the authored meshes. These anchors have no drawable browser geometry.
+const fixtures = new Map([
+  ['stores',[83,38000]], ['tower',[46,29000]], ['reef_dome',[22,22000]],
+  ['farm_tank',[17,15500]], ['shelter_open',[26,9500]], ['shelter_closed',[26,10500]],
+]);
+
+function candidates(shown, vp, cache, sections) {
   const lens = new THREE.Frustum().setFromProjectionMatrix(vp), bound = new THREE.Sphere();
-  const parts = [];
+  const parts = [], box = new THREE.Box3(), middle = new THREE.Vector3();
   for (const {entry} of shown) {
     const root = entry.scn.group;
     root.updateWorldMatrix(true, true);
     root.traverseVisible(o => {
       const id = o.userData.unrealAsset;
-      if (id === 'stores' || id === 'tower') {
+      const blocks = sections.get(o);
+      if (blocks) {
+        for (const section of blocks) {
+          box.copy(section.bounds).applyMatrix4(o.matrixWorld);
+          const m = o.matrixWorld.toArray();
+          if (CURVE[2]) {
+            box.getCenter(middle);
+            const x=middle.x-CURVE[0], z=middle.z-CURVE[1], drop=CURVE[2]*(x*x+z*z);
+            m[13]-=drop; box.min.y-=drop; box.max.y-=drop;
+          }
+          if (!lens.intersectsBox(box)) continue;
+          parts.push({id:cache.get(section),m,geometry:section,material:o.material,
+            rank:2,n:section.sourceVertices.length});
+        }
+        return;
+      }
+      const fixture = fixtures.get(id);
+      if (fixture) {
         bound.center.setFromMatrixPosition(o.matrixWorld);
-        bound.radius = id === 'stores' ? 83 : 46;
+        bound.radius = fixture[0]*o.matrixWorld.getMaxScaleOnAxis();
         if (!lens.intersectsSphere(bound)) return;
       } else {
         if (!o.isMesh || o.isInstancedMesh || !o.material?.visible || o.material.transparent) return;
@@ -69,7 +96,7 @@ function candidates(shown, vp, cache) {
         m[13] -= CURVE[2]*(x*x+z*z);
       }
       parts.push({id:key, m, geometry, material:o.material, rank,
-        n: id ? ({stores:38000,dragon:52000,amphib:56500})[id] ?? (id.startsWith('trawler') ? 17000 : 65000) : geometry.attributes.position.count});
+        n: id ? fixture?.[1] ?? ({dragon:52000,amphib:56500})[id] ?? (id.startsWith('trawler') ? 17000 : 65000) : geometry.attributes.position.count});
     });
   }
   return parts.sort((a,b) => a.rank-b.rank);
@@ -120,7 +147,8 @@ export function unrealCamera(scene, camera, sun, sky) {
   // Keep the last few completed optical/radar samples within one watch.
   // A seek can cross a period without access. A saved-game reset clears
   // this history, and no preview crosses a platform or a variant change.
-  const recent = [];
+  const recent = [], sections = new WeakMap();
+  function prepare(mesh) { sections.set(mesh,nativeSections(mesh)); }
   function clear(keepRecent = false) {
     if (!keepRecent) recent.length = 0;
     run.abort(); run = new AbortController(); retry = 0;
@@ -143,7 +171,7 @@ export function unrealCamera(scene, camera, sun, sky) {
       sun:sun.position.clone().sub(sun.target.position).normalize().toArray(),
       tint:sun.color.toArray(), power:sun.intensity, ambient:sky.intensity, objects:[]};
     const state = {key, captured, seq, vp:vp.clone(), t, forward:ahead.clone(), ground:current.clone(), width, height};
-    const visible = candidates(shown, vp, cache);
+    const visible = candidates(shown, vp, cache, sections);
     let vertices = 0, fresh = 0, added = 0;
     for (const part of visible) {
       if (vertices + part.n > 1800000 || packet.objects.length >= 400) continue;
@@ -248,5 +276,5 @@ export function unrealCamera(scene, camera, sun, sky) {
   function dispose() {
     clear(); scene.remove(layer); layer.material.dispose(); layer.geometry.dispose();
   }
-  return {update, park:()=>clear(true), pending:()=>!!pending || refresh || (retry > 0 && performance.now() >= retry), current:()=>displayed, settled:()=>!!displayed && !busy && !pending && !last?.more, hide:()=>{layer.visible=false;}, clear, dispose};
+  return {prepare, update, park:()=>clear(true), pending:()=>!!pending || refresh || (retry > 0 && performance.now() >= retry), current:()=>displayed, settled:()=>!!displayed && !busy && !pending && !last?.more, hide:()=>{layer.visible=false;}, clear, dispose};
 }

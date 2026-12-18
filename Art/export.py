@@ -73,7 +73,26 @@ WORKBOAT = {
 }
 TENDER_BOUNDS = ((-9,-.9,-2.7486),(9,6.6,2.7486))
 
+# Surface classes for the fixed Fiery Cross works. These use the same
+# thermal and radar values as the original roofs, cladding and service gear.
+SHELTER = {
+    'render': (.7,.55), 'roofGrey': (.94,.72), 'roofDark': (.9,.7), 'glass': (.5,.42),
+    'door': (.9,.6), 'void': (.12,.4), 'steel': (.95,.58), 'galv': (.95,.6),
+    'dark': (.7,.5), 'white': (.9,.5), 'plant': (.95,.62), 'roofRed': (.6,.64),
+    'rockDark': (.55,.55), 'stripe': (.1472,.46), 'roofFlat': (.45,.62),
+}
+SHELTER_BOUNDS = ((-13.09,0,-17.4),(13.09,11.55,18.8))
+FARM_TANK = {
+    'enamel': (.95,.50), 'steel': (.95,.58), 'galv': (.95,.60), 'dark': (.70,.50),
+    'pipe': (.90,.55), 'plant': (.95,.62),
+}
+DOME = {'white': (.90,.50), 'cream': (.70,.54), 'concrete': (.16,.56)}
+
 ASSETS = {
+    'shelter_open': ('Shelters/Open.blend', SHELTER, SHELTER_BOUNDS),
+    'shelter_closed': ('Shelters/Closed.blend', SHELTER, SHELTER_BOUNDS),
+    'farm_tank': ('Tank/FarmTank.blend', FARM_TANK, ((-9.12,0,-9.12),(9.12,12.84,9.78))),
+    'reef_dome': ('Radome/ReefDome.blend', DOME, ((-6.5,0,-6.5),(6.5,20.5,6.5))),
     'workboat': ('Channel/Workboat.blend', WORKBOAT, TENDER_BOUNDS),
     'workboat_spheres': ('Channel/WorkboatSpheres.blend', WORKBOAT, TENDER_BOUNDS),
     'dredger': ('Scarborough/Dredger.blend', DREDGER, ((-60.0235,-4,-11.11),(60.1373,30,11.11))),

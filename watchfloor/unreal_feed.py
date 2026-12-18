@@ -76,6 +76,10 @@ class Exchange:
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock = threading.Lock()
         self.mesh_lock = threading.Lock()
+        # A paused camera can reference its uploaded sections again at any
+        # time during this run. Only earlier runs' unclaimed cache may age out.
+        self.pinned = set()
+        self.started_ns = time.time_ns()
 
     def ready(self):
         try:
@@ -97,18 +101,43 @@ class Exchange:
                 raise OSError("Invalid mesh directory")
             target = folder / (key + ".wfr")
             used = 0
+            cold = []
             for entry in folder.iterdir():
                 info = entry.lstat()
                 if entry == target:
                     if not stat.S_ISREG(info.st_mode):
                         raise OSError("Invalid mesh file")
                     if info.st_size == len(raw) and entry.read_bytes() == raw:
+                        self.pinned.add(key)
                         return HTTPStatus.NO_CONTENT
                 elif stat.S_ISREG(info.st_mode):
                     used += info.st_size
-            if used + len(raw) > MESH_BUDGET:
-                return HTTPStatus.INSUFFICIENT_STORAGE
+                    if (info.st_mtime_ns < self.started_ns and 12 <= info.st_size <= MAX_MESH
+                            and re.fullmatch(r"[a-f0-9]{64}\.wfr", entry.name)
+                            and entry.stem not in self.pinned):
+                        cold.append((info.st_mtime_ns, entry, info.st_size))
+            need = used + len(raw) - MESH_BUDGET
+            if need > 0:
+                # Only reclaim generated, digest-verified render copies in
+                # Saved/Exchange. Never touch authored models or other files.
+                replace = []
+                for _, entry, size in sorted(cold):
+                    with entry.open("rb") as stream:
+                        if stream.read(4) != b"WFR1":
+                            continue
+                        stream.seek(0)
+                        if hashlib.sha256(stream.read(MAX_MESH)).hexdigest() != entry.stem:
+                            continue
+                    replace.append(entry)
+                    need -= size
+                    if need <= 0:
+                        break
+                if need > 0:
+                    return HTTPStatus.INSUFFICIENT_STORAGE
+                for entry in replace:
+                    entry.unlink()
             _atomic_write(target, raw)
+            self.pinned.add(key)
         return HTTPStatus.NO_CONTENT
 
     def _read(self, seq):

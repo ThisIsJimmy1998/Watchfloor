@@ -44,6 +44,15 @@ const {outputFiles} = await build({
       subs:   ['SUBS',18.203,109.694,2000,-433,-62,235,'IR','ssbn'],
       sortie: ['SORTIE',18.196,109.558,4200,58,1140,370,'EO','amphib'],
     };
+    // Location in island metres, field width, look azimuth/elevation, sensor and variant.
+    const works = {
+      shelters: [-230,-196,99,132,28,'EO','shelter_open'],
+      'orbital-shelters': [-214,-186,205,126,66,'EO','shelter_closed'],
+      'tank-farm': [455,-311,106,142,41,'EO','farm_tank'],
+      'harbour-tanks': [726,-342,70,106,66,'IR','farm_tank'],
+      station: [703,-136,56,146,30,'EO','reef_dome'],
+      'station-radar': [719,-98,146,125,54,'SAR','reef_dome'],
+    };
     const radar = world.pirs.find(p => p.key === 'RADARS');
     // Seed 42 includes the north spit. Add the other original Fiery Cross
     // scene to this test copy using the location and extent in sentry.SITES.
@@ -75,9 +84,17 @@ const {outputFiles} = await build({
         elevation:close?34:51, slantKm:12, gsd:.12, extent:close?1200:1400,
         zoom:id==='tower'?12:close?22:2.2, cover:0, dazzle:0, jam:0, dark:false};
       window.asset=id==='tower'?'tower':close?'dragon':'radarhead';
+      if (works[id]) {
+        const [x,z,width,azimuth,elevation,mode,asset]=works[id];
+        Object.assign(view,{at:toGeo(apron,...toSite([x,z])),extent:1200,zoom:1200/width,
+          azimuth,elevation,mode,orbital:id==='orbital-shelters'});
+        window.asset=asset;
+        window.works=true;
+      }
     }
     const sensor=createSensorView(world);
     window.currentSample=()=>sensor.nativeSample?.();
+    window.settled=()=>sensor.stats().nativeSettled;
     window.testStill=async()=>{
       const still = document.createElement('canvas');
       const before = sensor.nativeSample();
@@ -90,7 +107,7 @@ const {outputFiles} = await build({
       return after;
     };
     window.drawSensor=()=>{
-      sensor.frame(view,10800,size,{destination:lens});
+      sensor.frame(view,window.works && !view.orbital ? 2160 : 10800,size,{destination:lens});
       return sensor.stats().scenes;
     };
   `},
@@ -123,7 +140,7 @@ async function capture(label) {
       const request = response.request();
       assert.equal(request.method(), 'POST');
       const {seq,width,height,objects,orbital} = request.postDataJSON();
-      assert.equal(orbital,['orbital','satir','satsar'].includes(label));
+      assert.equal(orbital,['orbital','satir','satsar','orbital-shelters'].includes(label));
       assert(Number.isInteger(seq) && seq > 0);
       assert(Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0);
       assert(objects.length > 0, 'Native view has no scene geometry');
@@ -149,6 +166,11 @@ async function capture(label) {
     await page.addScriptTag({content:outputFiles[0].text});
     const deadline = Date.now()+90_000;
     let scenes, draws=0;
+    const works = await page.evaluate(()=>!!window.works);
+    if (works) {
+      await page.evaluate(()=>window.drawSensor());
+      await page.locator('canvas').first().screenshot({path:fileURLToPath(new URL('before-'+label+'.png',output))});
+    }
     while (!frames.length && !errors.length && Date.now()<deadline) {
       scenes = await page.evaluate(() => window.drawSensor());
       ++draws;
@@ -158,16 +180,32 @@ async function capture(label) {
     assert(frames.length, label+' did not receive a valid frame: '+JSON.stringify({draws,sent,scenes,failures:failures.slice(-5)}));
     const expected=await page.evaluate(()=>window.asset);
     assert(frames[0].ids.includes(expected), label+' lacks '+expected);
-    assert(scenes.includes(['dragon','tower'].includes(label) ? 'PIR-FLIGHT' : label==='north-spit' ? 'PIR-3' : 'PIR-'+label));
+    assert(scenes.includes(works || ['dragon','tower'].includes(label) ? 'PIR-FLIGHT' : label==='north-spit' ? 'PIR-3' : 'PIR-'+label));
     // The native response is consumed asynchronously by a later draw.
     for (let i=0; i<3; i++) {
       await page.evaluate(() => window.drawSensor());
       await page.waitForTimeout(90);
     }
+    if (works) {
+      while (Date.now()<deadline && !(await page.evaluate(()=>window.settled()))) {
+        await page.evaluate(()=>window.drawSensor());
+        await page.waitForTimeout(75);
+        draws++;
+      }
+      assert(await page.evaluate(()=>window.settled()),'Unfinished scenery in '+label);
+      assert.deepEqual(failures,[]);
+    }
     const used=await page.evaluate(()=>window.currentSample());
     const frame=frames.find(f=>f.seq===used);
     assert(frame,'The original game did not composite the Unreal response for '+label);
     const {bytes,ids,...summary}=frame;
+    if (works) {
+      assert(ids.includes(expected));
+      assert(ids.some(id=>/^[0-9a-f]{64}$/.test(id)), 'Missing surroundings');
+      if (label.includes('shelters')) assert(ids.includes('shelter_open') && ids.includes('shelter_closed'));
+      if (label.endsWith('tanks')) assert.equal(ids.filter(id=>id==='farm_tank').length,4);
+      if (label==='tank-farm') assert.equal(ids.filter(id=>id==='farm_tank').length,6);
+    }
     await page.locator('canvas').first().screenshot({path:fileURLToPath(new URL('unreal-'+label+'-lens.png',output))});
     // Keep native RGB bytes unchanged for inspection, forcing only opaque
     // alpha in the diagnostic PNG (native render targets can omit alpha).
@@ -197,7 +235,8 @@ try {
   const result = await ready.request.get(new URL('/api/unreal/ready',address).href);
   assert(result.ok() && (await result.json()).ready, 'Start the Unreal renderer and watchfloor.unreal_feed first');
   await ready.close();
-  const full=['fleet','turret','isar','ships','trawlers','dragon','north-spit','dredge','subs','sortie','piers','stores','channel','tower','orbital','satir','satsar'];
+  const full=['fleet','turret','isar','ships','trawlers','dragon','north-spit','dredge','subs','sortie','piers','stores','channel','tower','orbital','satir','satsar',
+    'shelters','orbital-shelters','tank-farm','harbour-tanks','station','station-radar'];
   const requested=process.argv.slice(2);
   for (const label of requested.includes('--all') ? full : requested.length ? requested : ['north-spit','dragon']) {
     assert(full.includes(label));

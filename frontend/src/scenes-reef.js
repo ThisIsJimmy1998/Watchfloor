@@ -237,6 +237,30 @@ export function layIsland(g, site) {
   laySpit(GRADED, {...fill, h: CLEARED, color: 0xd6cba9, edge: 'none', finish: spitFinish(sx,sz)});
   const lights = lightsOf();
   const slab = {sar: .16, ir: .56}, d = draft({lights}), yellow = paint(YELLOW, slab), white = paint(WHITE, slab), cols = [-250, -150, -50, 50, 150, 250], rows = [-80, 0], links = LINKS;
+  // Retain the same geometry for the globe, the original lens and shadow
+  // maps. Only the Unreal copy omits faces covered by the Blender models.
+  // compactKit preserves triangle order even as it welds vertices.
+  const fallbackFaces = [];
+  const fallback = (first,end) => fallbackFaces.push([first,end]);
+  function fixture(name,x,z,width=1,height=1) {
+    const marker = new THREE.Object3D(), [east,south] = at([x,z]);
+    marker.position.set(east,GROUND,south);
+    marker.rotation.y = TURN;
+    marker.scale.set(width,height,width);
+    marker.userData.unrealAsset = name;
+    g.add(marker);
+  }
+  function shelters(x,z,open) {
+    shelterRow(d,x,z,open,fallback);
+    for (let i=0; i<6; ++i)
+      fixture(open.includes(i) ? 'shelter_open' : 'shelter_closed',x+(i-2.5)*26,z);
+  }
+  function farm(x,z,cols,rows,r,h) {
+    d.tankFarm(x,z,cols,rows,r,h,{onTank(first,end,tx,tz) {
+      fallback(first,end);
+      fixture('farm_tank',x+tx,z+tz,r/9,h/11);
+    }});
+  }
   const {crowns,finish,columns}=islandStreet(g,d,lights,GROUND,at);
   d.in(...at([0, 0]), TURN, () => {
       d.in(0, 0, 0, () => {
@@ -283,17 +307,15 @@ export function layIsland(g, site) {
       // asphalt shoulders down both sides of the runway and taxiway, laid on the fill
       for (const s of [-1, 1]) { d.plate((WEST + EAST) / 2, RW + s * 33.75, EAST - WEST + 145, 7.5, P.tarmac, .05); d.plate((WEST + EAST) / 2, TW + s * 13.2, EAST - WEST, 3.4, P.patch, .05); }
       // ---- the hangar line, north of the apron: two rows of fighter shelters and two maintenance hangars
-      shelterRow(d,-214,-187,[1,4]); shelterRow(d,214,-187,[3]);
+      shelters(-214,-187,[1,4]); shelters(214,-187,[3]);
       d.hall(-68, -195, 62, 50, 17, {open: .55}); d.hall(34, -195, 62, 50, 17);
       d.block(102, -192, 34, 13, 2, {yaw: Math.PI / 2, seed: 8});
       for (const [x, z] of [[-306, -150], [-124, -176], [-17, -176], [86, -176], [128, -176], [306, -150], [-306, 20], [306, 20]]) d.mast(x, z, 26, Math.PI / 2);
       // ---- east of the apron: the tower, the fire station facing the taxiway, and the engine run-up bay behind its blast fence
+      const towerStart = d.kit.triangles;
       d.tower(372, -118, 31);
-      const tower = new THREE.Object3D(), [tx, tz] = at([372, -118]);
-      tower.position.set(tx, GROUND, tz);
-      tower.rotation.y = TURN;
-      tower.userData.unrealAsset = 'tower';
-      g.add(tower);
+      fallback(towerStart,d.kit.triangles);
+      fixture('tower',372,-118);
       d.shed(388, -52, 34, 16, 6.5, {roof: P.roofRed, doors: 4, seed: 21});
       fireAccess(d,388,TW-11.5,PAVED-GROUND);
       d.plate(-372, -6, 120, 64, P.concrete, .05); d.plate(-306, -6, 14, 30, P.concrete, .05);
@@ -310,7 +332,7 @@ export function layIsland(g, site) {
       for (const o of [-12, 12]) d.line(1210 + o, 12, 1210 + o, -70, .25, yellow);
       for (let i = 0; i < 12; i++) d.stain(hash(i, 51) > .4 ? 'grime' : 'scuff', 883.75 + 7.5 * Math.floor(hash(i, 52) * 58), -66.25 + 7.5 * Math.floor(hash(i, 53) * 14), 7.4, 7.4);
     }, PAVED - GROUND);
-    shelterRow(d,1000,-87,[2]); d.hall(1210, -95, 62, 50, 17); d.block(1108, -92, 34, 13, 2, {yaw: Math.PI / 2, seed: 9});
+    shelters(1000,-87,[2]); d.hall(1210, -95, 62, 50, 17); d.block(1108, -92, 34, 13, 2, {yaw: Math.PI / 2, seed: 9});
     for (const [x, z] of [[874, -56], [1090, -76], [1130, -76], [1326, -56], [874, 24], [1326, 24]]) d.mast(x, z, 26, Math.PI / 2);
     // ---- beside the runway: the glide-path hut and its aerial, approach-slope lights, the wind sleeve in its ring; beyond its northern end, the blast fence and approach lights
     d.box(EAST - 378, 232, 4, 3, 2.6, P.white); d.pole(EAST - 372, 232, .2, 13, P.orange); d.box(EAST - 372, 232, .5, 2.6, .4, P.orange, 9); d.box(EAST - 372, 232, .5, 2.6, .4, P.orange, 12);
@@ -347,7 +369,7 @@ export function layIsland(g, site) {
       d.block(120, -326, 58, 14, 3, {seed: 57}); d.block(120, -356, 58, 14, 3, {seed: 58}); d.shed(210, -340, 40, 24, 7, {roof: P.roofBlue, doors: 2, seed: 59, apron: 8});
       d.shed(292, -340, 50, 22, 6.5, {roof: P.roofGrey, seed: 61, doors: 2}); d.tank(304, -366, 6.5, 7, P.tank); d.tank(286, -366, 6.5, 7, P.tank); d.box(295, -354, 30, .5, .5, P.pipe, .4);
       // the fuel farm stands apart at the east end, bunded, with the stand where bowsers load
-      d.tankFarm(455, -318, 3, 2, 9, 11); d.plate(448, -262, 60, 22, P.concrete, .05); d.box(448, -262, 26, 9, .4, P.roofGrey, 5.4);
+      farm(455, -318, 3, 2, 9, 11); d.plate(448, -262, 60, 22, P.concrete, .05); d.box(448, -262, 26, 9, .4, P.roofGrey, 5.4);
       for (const sx of [-10, 10]) for (const sz of [-3.5, 3.5]) d.pole(448 + sx, -262 + sz, .2, 5.4, P.steel); d.box(448, -262, 20, .8, 1.6, P.pipe, .3);
       d.stain('oil', 448, -262, 30, 12, 0, true); d.claim(448, -262, 64, 26);
       // communications at the north-west corner: a dish and a radome on plinths, and two lattice masts
@@ -357,10 +379,16 @@ export function layIsland(g, site) {
     for (const x of [-735, -320, 70, 360, 640, 900, 1200]) d.lamps(x + 12, -232, x + 260, -232, 6);
     // ---- north of the airfield. The sensor station: two radomes on towers, dishes, lattice masts, inside its own fence
     d.fence([[693, -208], [792, -208], [792, -36], [612, -36], [612, -208], [685, -208]], 2.4); d.shed(652, -182, 42, 18, 6, {style: 'flat', seed: 101});
-    for (const [x, z] of [[690, -118], [752, -78]]) { d.cyl(x, z, 5, 9, P.cream); d.cyl(x, z, 6.4, .6, P.concrete, 9); d.ball(x, z, 6.5, P.white, 14); d.claim(x, z, 14, 14); }
+    for (const [x, z] of [[690, -118], [752, -78]]) {
+      const first = d.kit.triangles;
+      d.cyl(x, z, 5, 9, P.cream); d.cyl(x, z, 6.4, .6, P.concrete, 9);
+      d.ball(x, z, 6.5, P.white, 14); d.claim(x, z, 14, 14);
+      fallback(first,d.kit.triangles);
+      fixture('reef_dome',x,z);
+    }
     d.dish(738, -166, 6, 1.2); d.dish(676, -62, 4, 2.4); d.aerial(640, -100, 36); d.aerial(772, -186, 30); d.claim(700, -122, 180, 172, 0);
     // the ships' fuel, bunded, by the harbour
-    d.tankFarm(726, -342, 2, 2, 8, 10);
+    farm(726, -342, 2, 2, 8, 10);
     // the harbour: a basin behind two moles, quays on three sides, a crane, transit sheds and a container yard behind
     d.in(0, 0, 0, () => {
       const face = {drop: 3, dressed: true};
@@ -414,6 +442,7 @@ export function layIsland(g, site) {
   });
   const [works]=d.build(g,GROUND,weatheredWorks()).children;
   works.geometry=compactKit(works.geometry,{adjacent:true});
+  works.userData.fallbackFaces = fallbackFaces;
   reefLighting(lights,at,columns());
   harbourLights(g, lights, GROUND);
   finish();

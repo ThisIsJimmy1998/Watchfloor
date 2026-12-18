@@ -441,11 +441,12 @@ function parts(d, lights) {
       });
     },
     // A row of aircraft shelters, their doors on the +z side. `open` lists the bays whose doors stand open.
-    hangars(x, z, bays, bayW, depth, h, {yaw = 0, wall = P.render, roof = P.roofGrey, open = [], rise = h * .2, recess = 0} = {}) {
+    hangars(x, z, bays, bayW, depth, h, {yaw = 0, wall = P.render, roof = P.roofGrey, open = [], rise = h * .2, recess = 0, onBays} = {}) {
       return d.in(x, z, yaw, () => {
         const total = bays * bayW;
         d.claim(0, 0, total, depth + 10);
         d.box(0, -depth / 2 - 3.2, total - 2, 6.4, 4.2, wall); d.plate(0, -depth / 2 - 3.2, total - 3, 5.4, P.roofFlat, 4.22);
+        const start = d.kit.triangles;
         for (let i = 0; i < bays; i++) {
           const bx = -total / 2 + (i + .5) * bayW;
           const raised = open.includes(i), inset = raised ? Math.min(recess, depth - 1) : 0;
@@ -471,6 +472,7 @@ function parts(d, lights) {
           }
           d.cyl(bx, -depth * .2, .6, .9, P.galv, h + rise - .15);
         }
+        onBays?.(start, d.kit.triangles);
       });
     },
     // A large maintenance hangar: vaulted roof, sliding doors on the +z side that run out on rails past its corners, a lean-to down one side.
@@ -523,14 +525,17 @@ function parts(d, lights) {
       return d;
     },
     // A bunded farm of tanks with its pipe manifold and pump house; `rows` of tanks along x, `cols` across.
-    tankFarm(x, z, cols, rows, r, h, {yaw = 0, paintOf = P.tank, pitch = r * 2.7} = {}) {
+    tankFarm(x, z, cols, rows, r, h, {yaw = 0, paintOf = P.tank, pitch = r * 2.7, onTank} = {}) {
       return d.in(x, z, yaw, () => {
         const l = cols * pitch + 6, w = rows * pitch + 6;
         d.claim(0, 0, l + 16, w + 4);
         d.plate(0, 0, l, w, P.gravel, .03);
         for (const [bx, bz, bl, bw] of [[0, -w / 2, l, .5], [0, w / 2, l, .5], [-l / 2, 0, .5, w], [l / 2, 0, .5, w]]) d.box(bx, bz, bl, bw, 1.3, P.concrete);
         for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { const tx = (i - (cols - 1) / 2) * pitch, tz = (j - (rows - 1) / 2) * pitch;
-          d.tank(tx, tz, r, h, paintOf); d.box(tx, tz + pitch / 2 - 1, .4, pitch / 2, .4, P.pipe, .5); d.stain('grime', tx, tz, r * 2.9, r * 2.9, 0, true); }
+          const start = d.kit.triangles;
+          d.tank(tx, tz, r, h, paintOf);
+          onTank?.(start, d.kit.triangles, tx, tz);
+          d.box(tx, tz + pitch / 2 - 1, .4, pitch / 2, .4, P.pipe, .5); d.stain('grime', tx, tz, r * 2.9, r * 2.9, 0, true); }
         for (let j = 0; j < rows; j++) d.box(4, (j - (rows - 1) / 2) * pitch + pitch / 2 - 1, l + 6, .5, .5, P.pipe, .5);
         d.box(l / 2 + 8, 0, 9, 7, 3.6, P.wall); d.plate(l / 2 + 8, 0, 8.4, 6.4, P.roofGrey, 3.62); d.box(l / 2 + 8, 5.5, 4, 2, 1.6, P.pipe);
       });

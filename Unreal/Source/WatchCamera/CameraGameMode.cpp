@@ -87,8 +87,11 @@ void ACameraGameMode::BeginPlay()
     Stage = GetWorld()->SpawnActor<AActor>();
     Surface = UMaterialInstanceDynamic::Create(Master, this);
     Sun = CameraComponent<UDirectionalLightComponent>(Stage);
-    Sun->SetDynamicShadowDistanceMovableLight(1500000.f);
     Sun->SetDynamicShadowCascades(4);
+    Sun->SetCascadeDistributionExponent(1.f);
+    Sun->SetShadowDistanceFadeoutFraction(.001f);
+    Sun->SetShadowBias(.35f);
+    Sun->SetShadowSlopeBias(.4f);
     Capture = CameraComponent<USceneCaptureComponent2D>(this);
     Capture->bCaptureEveryFrame = false;
     Capture->bCaptureOnMovement = false;
@@ -202,7 +205,6 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
             P.M[I][J] = Scale * (J == 2 ? .5 * (Q[I*4+3]-Q[I*4+2]) : Q[I*4+J]);
     }
     if (FMath::Abs(P.Determinant()) < 1.e-20 || P.M[0][0] <= 0 || P.M[1][1] <= 0) return;
-    Capture->CustomProjectionMatrix = P;
     Capture->SetWorldLocationAndRotation(Axis(C+12)*100., FRotationMatrix::MakeFromXZ(-Axis(C+8), Axis(C+4)).Rotator());
     Capture->FOVAngle = FMath::Clamp(float(FMath::RadiansToDegrees(2.*FMath::Atan(1./P.M[0][0]))), .05f, 165.f);
     Surface->SetScalarParameterValue(TEXT("Sensor"), Mode == TEXT("EO") ? 0 : Mode == TEXT("IR") ? 2 : 1);
@@ -212,6 +214,12 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     Sun->SetWorldRotation((-Axis(Light)).Rotation());
     Sun->SetCastShadows(Mode != TEXT("IR"));
 
+    // Telescope cameras can be tens of kilometres from a 60 m subject.
+    // Fit the cascade interval to the submitted scene instead of spending
+    // most of the shadow atlas on space between the camera and the ground.
+    const FVector Eye = Capture->GetComponentLocation();
+    const FVector Forward = Capture->GetForwardVector();
+    double Nearest = TNumericLimits<double>::Max(), Farthest = 0.;
     int32 LiveVertices = 0;
     for (const auto& Value : *Objects)
     {
@@ -250,6 +258,10 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
         if (Scale.GetMin() <= 0.000001 || Scale.GetMax() > 1.e5) { Part->SetVisibility(false); continue; }
         Part->SetWorldTransform(FTransform(FRotationMatrix::MakeFromXZ(X, Z).ToQuat(), Axis(M+12)*100., Scale));
         Part->SetVisibility(true);
+        const double Depth = FVector::DotProduct(Part->Bounds.Origin - Eye, Forward);
+        const double Extent = FVector::DotProduct(Part->Bounds.BoxExtent, Forward.GetAbs());
+        Nearest = FMath::Min(Nearest, Depth - Extent);
+        Farthest = FMath::Max(Farthest, Depth + Extent);
     }
     for (int32 I = 0; I < Pool.Num(); ++I)
     {
@@ -261,6 +273,24 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
             MeshKeys[I].Empty();
         }
     }
+
+    // For a finite reversed-Z perspective only adjust the depth column.
+    // Keep every visible bounding box, the asymmetric satellite shear,
+    // image-space projection, and the original near/far limits intact.
+    if (Farthest > 0. && P.M[2][2] < 0. && P.M[3][2] > 0. &&
+        FMath::IsNearlyEqual(P.M[2][3], 1.) && FMath::IsNearlyZero(P.M[3][3]))
+    {
+        const double Far = -P.M[3][2]/P.M[2][2];
+        const double Near = P.M[3][2]/(1. - P.M[2][2]);
+        const double Start = FMath::Max(Near, Nearest - 2500.);
+        if (Start < Far && Start > Near)
+        {
+            P.M[2][2] = Start/(Start - Far);
+            P.M[3][2] = -Far*P.M[2][2];
+        }
+    }
+    Capture->CustomProjectionMatrix = P;
+    Sun->SetDynamicShadowDistanceMovableLight(float(FMath::Clamp(Farthest * 1.002 + 5000., 10000., 1.e8)));
 
     if (Target->SizeX != W || Target->SizeY != H)
     {

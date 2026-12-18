@@ -184,3 +184,32 @@ def test_passcode_policy(tmp_path, monkeypatch):
     monkeypatch.setenv("APP_PASSCODE", "test")
     with pytest.raises(ValueError, match="APP_PASSCODE"):
         feed.make_server(0, exchange=tmp_path / "exchange", data_dir=tmp_path / "saves")
+
+
+def test_new_session_can_reuse_space_without_dropping_paused_camera_sections(tmp_path, monkeypatch):
+    first = feed.Exchange(tmp_path)
+    samples = [b"WFR1"+bytes([i])*8 for i in range(4)]
+    keys = [hashlib.sha256(data).hexdigest() for data in samples]
+    paths = [tmp_path / "meshes" / (key + ".wfr") for key in keys]
+    for key, data, path in zip(keys[:2], samples, paths):
+        assert first.store_mesh(key, data) == 204
+        os.utime(path,(1,1))
+    monkeypatch.setattr(feed, "MESH_BUDGET", 24)
+    live = feed.Exchange(tmp_path)
+    assert live.store_mesh(keys[0], samples[0]) == 204
+    assert live.store_mesh(keys[2], samples[2]) == 204
+    assert paths[0].read_bytes() == samples[0] and not paths[1].exists()
+    assert live.store_mesh(keys[3], samples[3]) == 507
+    assert paths[2].read_bytes() == samples[2]
+
+
+def test_cache_pressure_keeps_unrelated_and_unverified_files(tmp_path, monkeypatch):
+    folder = tmp_path / "meshes"
+    folder.mkdir()
+    for name in ("artist.wfr", "0"*64+".wfr"):
+        (folder / name).write_bytes(b"WFR1not-a-real-mesh")
+        os.utime(folder / name, (1,1))
+    monkeypatch.setattr(feed, "MESH_BUDGET", 40)
+    sample = b"WFR1new-data"
+    assert feed.Exchange(tmp_path).store_mesh(hashlib.sha256(sample).hexdigest(),sample) == 507
+    assert len(list(folder.iterdir())) == 2

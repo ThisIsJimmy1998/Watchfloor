@@ -565,7 +565,11 @@ function initializeSensorView(world, build, renderer) {
       // (one of Blue's own bases is a place and no requirement: scenes-blue.js builds it)
       const scn = pir.base ? buildBaseScene(pir, world) : build(pir, ccd, {shared: placeHost(world, pir).id !== pir.id, world});
       // the world has one sea: the scene keeps its chart and gives up its own sheet of water
-      scn.group.traverse(o => { if (o.userData.sea) o.visible = false; waterOverlay(o); });
+      scn.group.traverse(o => {
+        if (o.userData.sea) o.visible = false;
+        if (o.userData.fallbackFaces) native?.prepare(o);
+        waterOverlay(o);
+      });
       scn.group.visible = false; scene.add(scn.group);
       const hulls = [];
       scn.group.traverse(o => { if (o.userData.kind && o.userData.L) hulls.push(o); });
