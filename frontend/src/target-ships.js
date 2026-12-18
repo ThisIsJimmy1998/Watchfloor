@@ -51,7 +51,8 @@ export const SHIP_KINDS = Object.keys(SHIPS);
 // Only substitute matching silhouettes. Alternate loads, aircraft and
 // awnings are clues in the exercise and have their own visible geometry.
 export function nativeHull(kind, options = {}) {
-  if (options.dock || options.awning) return null;
+  if (options.awning) return null;
+  if (options.dock) return kind === 'ssbn' ? 'ssbn_dock' : null;
   const deck = options.helicopter ? '_helo' : '';
   if (kind === 'lhd') return 'amphib';
   if (kind === 'dredger' || kind === 'ssbn' || kind === 'ssn') return kind;

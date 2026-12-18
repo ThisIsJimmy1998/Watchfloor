@@ -151,7 +151,7 @@ def deck(b):
         flush('03  •  Turtleback and twin rows of six hatch covers')
 
 
-def sail(b):
+def sail(b, dry=False):
     x,l,w=b.x,b.l,b.w
     z=b.freeboard+b.height
     def section(dx,h,length,width):
@@ -182,7 +182,7 @@ def sail(b):
         post(t,0,z+h*.72,r*.66,h*.28,'rim',12)
         post(t,0,z+h*.82,r*1.15,h*.157,'deck',12)
     xr=-b.length*.455
-    solid(section(xr,-.8,4.8,.7),section(xr-.4,b.rudder,3.2,.44),'sail')
+    if not dry: solid(section(xr,-.8,4.8,.7),section(xr-.4,b.rudder,3.2,.44),'sail')
     flush('04  •  Fairwater, planes, scopes and stern fin')
 
 

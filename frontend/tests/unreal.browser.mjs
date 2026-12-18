@@ -53,6 +53,22 @@ const {outputFiles} = await build({
       station: [703,-136,56,146,30,'EO','reef_dome'],
       'station-radar': [719,-98,146,125,54,'SAR','reef_dome'],
     };
+    // The same docks are flooded in the ordinary case and hold hulls on
+    // blocks in the maintenance variant. No alternate asset is added by a test.
+    const port = {
+      'quay-crane':['AMPHIB',-275,-242,104,'EO','portal_upper',156,31],
+      'pier-overhead':['AMPHIB',0,-197,204,'EO','portal_upper_grey',102,63],
+      'dry-dock':['SUBS',-348,-267,205,'EO','ssbn_dock',117,39,'benign'],
+      'wet-dock':['SUBS',-348,-267,205,'EO','portal_upper',117,39],
+      'dock-gate':['SUBS',-330,-156,67,'EO','caisson',165,44,'benign'],
+      'ship-hall':['SUBS',322,-318,185,'EO','ship_hall',153,32],
+      'dock-thermal':['SUBS',-130,-250,194,'IR','ssbn_dock',104,49,'benign'],
+      'dock-radar':['SUBS',-233,-248,370,'SAR','ssbn_dock',108,45,'benign'],
+    };
+    if (port[id]) {
+      const [key,x,z,span,mode,asset] = port[id];
+      shots[id]=[key,...(key==='AMPHIB'?[18.221,109.563,2400]:[18.203,109.694,2000]),x,z,span,mode,asset];
+    }
     const radar = world.pirs.find(p => p.key === 'RADARS');
     // Seed 42 includes the north spit. Add the other original Fiery Cross
     // scene to this test copy using the location and extent in sentry.SITES.
@@ -64,13 +80,19 @@ const {outputFiles} = await build({
     let view;
     if (shots[id]) {
       const [key,lat,lon,extent,x,z,span,mode,asset]=shots[id];
-      const pir={id:'PIR-'+id,key,lat,lon,extent_m:extent,variant:'true',issued:0,deadline:86400};
+      const pir={id:'PIR-'+id,key,lat,lon,extent_m:extent,variant:port[id]?.[8] || 'true',issued:0,deadline:86400};
       world.pirs=[pir];
       const at=toGeo(pir,x,z);
       view={at, scenes:[{pir,ccd:false}], mode, orbital:false, azimuth:148,
         elevation:44, slantKm:12, gsd:.12, extent, zoom:extent/span, cover:0,
         dazzle:0, jam:0, dark:false, radarTrack:22};
       if (['orbital','satir','satsar'].includes(id)) view.orbital=true;
+      if (port[id]) {
+        view.azimuth=port[id][6];
+        view.elevation=port[id][7];
+        view.orbital=['pier-overhead','dock-radar'].includes(id);
+        window.works='port';
+      }
       if (id==='turret') {
         const alt=5000,pitch=-65;
         view.free={...toGeo(at,0,groundRange(alt,pitch)),alt,pitch,yaw:0,fov:2.7,ifov:.00004};
@@ -140,7 +162,7 @@ async function capture(label) {
       const request = response.request();
       assert.equal(request.method(), 'POST');
       const {seq,width,height,objects,orbital} = request.postDataJSON();
-      assert.equal(orbital,['orbital','satir','satsar','orbital-shelters'].includes(label));
+      assert.equal(orbital,['orbital','satir','satsar','orbital-shelters','pier-overhead','dock-radar'].includes(label));
       assert(Number.isInteger(seq) && seq > 0);
       assert(Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0);
       assert(objects.length > 0, 'Native view has no scene geometry');
@@ -166,7 +188,7 @@ async function capture(label) {
     await page.addScriptTag({content:outputFiles[0].text});
     const deadline = Date.now()+90_000;
     let scenes, draws=0;
-    const works = await page.evaluate(()=>!!window.works);
+    const works = await page.evaluate(()=>window.works);
     if (works) {
       await page.evaluate(()=>window.drawSensor());
       await page.locator('canvas').first().screenshot({path:fileURLToPath(new URL('before-'+label+'.png',output))});
@@ -180,7 +202,7 @@ async function capture(label) {
     assert(frames.length, label+' did not receive a valid frame: '+JSON.stringify({draws,sent,scenes,failures:failures.slice(-5)}));
     const expected=await page.evaluate(()=>window.asset);
     assert(frames[0].ids.includes(expected), label+' lacks '+expected);
-    assert(scenes.includes(works || ['dragon','tower'].includes(label) ? 'PIR-FLIGHT' : label==='north-spit' ? 'PIR-3' : 'PIR-'+label));
+    assert(scenes.includes(works===true || ['dragon','tower'].includes(label) ? 'PIR-FLIGHT' : label==='north-spit' ? 'PIR-3' : 'PIR-'+label));
     // The native response is consumed asynchronously by a later draw.
     for (let i=0; i<3; i++) {
       await page.evaluate(() => window.drawSensor());
@@ -202,6 +224,14 @@ async function capture(label) {
     if (works) {
       assert(ids.includes(expected));
       assert(ids.some(id=>/^[0-9a-f]{64}$/.test(id)), 'Missing surroundings');
+      if (label==='quay-crane') assert(ids.includes('portal_base'));
+      if (label==='pier-overhead') assert(ids.includes('portal_base_grey'));
+      if (label==='wet-dock') assert(!ids.includes('ssbn_dock'));
+      if (label==='dry-dock') assert(ids.includes('portal_upper'));
+      if (label==='dock-radar') {
+        assert.equal(ids.filter(id=>id==='ssbn_dock').length,2);
+        assert.equal(ids.filter(id=>id==='caisson').length,2);
+      }
       if (label.includes('shelters')) assert(ids.includes('shelter_open') && ids.includes('shelter_closed'));
       if (label.endsWith('tanks')) assert.equal(ids.filter(id=>id==='farm_tank').length,4);
       if (label==='tank-farm') assert.equal(ids.filter(id=>id==='farm_tank').length,6);
@@ -236,7 +266,8 @@ try {
   assert(result.ok() && (await result.json()).ready, 'Start the Unreal renderer and watchfloor.unreal_feed first');
   await ready.close();
   const full=['fleet','turret','isar','ships','trawlers','dragon','north-spit','dredge','subs','sortie','piers','stores','channel','tower','orbital','satir','satsar',
-    'shelters','orbital-shelters','tank-farm','harbour-tanks','station','station-radar'];
+    'shelters','orbital-shelters','tank-farm','harbour-tanks','station','station-radar',
+    'quay-crane','pier-overhead','dry-dock','wet-dock','dock-gate','ship-hall','dock-thermal','dock-radar'];
   const requested=process.argv.slice(2);
   for (const label of requested.includes('--all') ? full : requested.length ? requested : ['north-spit','dragon']) {
     assert(full.includes(label));

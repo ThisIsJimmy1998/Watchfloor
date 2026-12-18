@@ -127,7 +127,7 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
     TArray<FVector2D> Sensor, Finish;
     TArray<int32> Triangles;
     const bool Afloat = Key.StartsWith(TEXT("workboat")) || Key.StartsWith(TEXT("destroyer")) || Key.StartsWith(TEXT("trawler")) ||
-        Key == TEXT("amphib") || Key == TEXT("dredger") || Key == TEXT("ssbn") || Key == TEXT("ssn");
+        Key == TEXT("amphib") || Key == TEXT("caisson") || Key == TEXT("dredger") || Key == TEXT("ssbn") || Key == TEXT("ssn");
     Points.Reserve(N); Normals.Reserve(N); Colors.Reserve(N); Sensor.Reserve(N); Finish.Reserve(N);
     for (int32 I = 0; I < N; ++I)
     {
@@ -298,6 +298,10 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
         Target->UpdateResourceImmediate(true);
     }
     if (Frame <= 4) UE_LOG(LogTemp, Display, TEXT("WatchCamera frame %llu vertices %d position %s direction %s"), Frame, LiveVertices, *Capture->GetComponentLocation().ToString(), *Capture->GetForwardVector().ToString());
+    // The next request can jump from a ship to an overhead replay, or
+    // replace dock equipment in the same view. Never reuse visibility
+    // queries from a different sample to hide newly submitted geometry.
+    Capture->bCameraCutThisFrame = true;
     Capture->CaptureScene();
     FReadSurfaceDataFlags Flags(RCM_MinMax);
     Flags.SetLinearToGamma(false);

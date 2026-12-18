@@ -30,13 +30,13 @@ The local Unreal project renders both aircraft and satellite imagery offscreen o
 
 | Game location | Requirements | Blender additions |
 | --- | --- | --- |
-| Yulin | AMPHIB, SORTIE | Type 075 and three marine stores buildings |
-| Yulin | SUBS | Surfaced ballistic missile and attack submarines |
+| Yulin | AMPHIB, SORTIE | Type 075, three quay cranes and three marine stores buildings |
+| Yulin | SUBS | Surfaced and docked submarines, five cranes, two caisson gates and the fitting-out hall |
 | Fiery Cross | RADARS, FIGHTERS | Radar trailer and turning array, parked fighter, control tower and operations wing, 18 aircraft shelters, two fixed radomes and ten fuel tanks |
 | Bashi Channel | COMBATANTS, BARRIER | Two destroyer deck arrangements and two workboat loads |
 | Scarborough Shoal and approaches | MILITIA, SAG, DREDGE | Six trawler finishes and cargo combinations, helicopter and clear decks, cruiser, dredger |
 
-Each watch selects a subset of requirements. Models follow the exercise's measured silhouettes. Some small details are reconstructions where the supplied images lack close views. The dry dock, decoys, awnings and unmatched variants retain the game models. No photographs are sent to the renderer.
+Each watch selects a subset of requirements. Models follow the exercise's measured silhouettes. Some small details are reconstructions where the supplied images lack close views. Decoys, awnings and unmatched variants retain the game models. No photographs are sent to the renderer.
 
 The browser always draws the original view first. During a small pan the lens reprojects the latest matching sample onto the water plane. Fast turns, missing samples and unavailable services leave the original view visible. An optical or thermal scene with active concealment keeps the original masks and image. Radar follows the existing detection rules. The shutter records the original exposure immediately and uses only a matching native image for refinement. Closing the feed or timing out keeps the original rendering available.
 
@@ -48,10 +48,23 @@ Start the launcher. With the frontend dependencies installed, run the checks bel
 npm test
 python -m pytest tests/test_unreal_feed.py
 node frontend/tests/unreal.browser.mjs --all
+WATCHFLOOR_GPU=1 node frontend/tests/unreal-playback.browser.mjs
 WATCHFLOOR_URL="http://127.0.0.1:8876/?unreal=1" npm run test:browser
 ```
 
 The browser checks use isolated examples of the ten sites. They verify matching frame IDs, nonempty pixel data and a completed draw in the original lens. They also exercise free look, an IR still after an optical preview, and satellite EO, IR and SAR projections. The full watch check with the Unreal flag requires a completed native satellite sample and the same image after a fifteen-minute rewind. Compare the resulting `work/unreal-*-lens.png` pictures to the corresponding `-raw.png` files. The raw files show just the native layer in linear light. The screenshots reflect the exercise's resolution limits. Pass an individual case such as `turret`, `tower` or `dragon` instead of `--all` to isolate a view.
+
+The playback test uses the seed 42 watch. It opens a sensor at the latest time, rewinds 30 seconds inside the console, checks that capture is locked and then runs the clock. It matches displayed samples to requests for LEGION 4, MQ-9A and RQ-4. The optical checks follow the changing satellite projection and the aircraft camera transform. Radar retains the original plan view.
+
+### Yulin camera comparisons
+
+Run these eight cases to inspect the east quay, fitting-out hall and two states of the same dock through the live renderer.
+
+```bash
+node frontend/tests/unreal.browser.mjs quay-crane pier-overhead dry-dock wet-dock dock-gate ship-hall dock-thermal dock-radar
+```
+
+Compare `work/before-<case>.png` with `work/unreal-<case>-lens.png`. The elevated pier and radar cases use the satellite projection. The wet and dry cases share a camera position. Check that the gate moves clear when the dock is flooded and that the maintenance variant shows the whole hull on its original blocks. Each crane base follows the track, while the upper assembly takes the boom heading for that exercise. The camera also takes up to 64 visible instances of moving road traffic from the game per frame, preserving their colours and poses over the native paving.
 
 ### Fiery Cross camera comparisons
 
@@ -66,6 +79,16 @@ For each case, compare `work/before-<case>.png` with `work/unreal-<case>-lens.pn
 The camera builds fixed sections once, before browser culling can reorder the island’s draw indices. Only original faces replaced by Blender assets are excluded from the Unreal copy. The browser retains the entire scene for immediate display, concealment and fallback. The renderer fits the directional shadow range to the submitted mesh bounds so that distant camera positions still resolve local shadows.
 
 ## Artist workflow
+
+To regenerate the Yulin models with Blender's Python module, run the following from the checkout root. The first three scripts rebuild the editable source files. The fourth exports the common set, including both crane finishes. The last script rebuilds and exports the full docked hull separately.
+
+```bash
+python Art/Portal/portal.py
+python Art/Caisson/caisson.py
+python Art/ShipHall/build_ship_hall.py
+python Art/export.py
+python Art/Boats/dock.py
+```
 
 The Blender source and generators live under `Art`. The project loads the committed WFR1 model files directly. Only regeneration requires a Python environment with Blender's `bpy` module. Run `python Art/export.py` for the common set and the `export_*.py` scripts under `Art/Bashi`, `Art/Boats`, `Art/Radars` and `Art/Flightline` for the other families. All positions are in metres. The exporter maps Blender coordinates to the game's east, up and south axes. The renderer converts to Unreal centimetres, and the sensor material reads optical colour, radar response, thermal response, roughness and metalness.
 

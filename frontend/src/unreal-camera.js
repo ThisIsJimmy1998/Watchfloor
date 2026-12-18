@@ -48,18 +48,66 @@ async function upload(data, signal) {
 // Conservative radii about the ground anchors and vertex allowances for
 // the authored meshes. These anchors have no drawable browser geometry.
 const fixtures = new Map([
+  ['caisson',[22,24500]], ['ship_hall',[85,46000]],
+  ['portal_base',[18,13500]], ['portal_base_grey',[18,13500]],
+  ['portal_upper',[54,11500]], ['portal_upper_grey',[54,11500]],
   ['stores',[83,38000]], ['tower',[46,29000]], ['reef_dome',[22,22000]],
   ['farm_tank',[17,15500]], ['shelter_open',[26,9500]], ['shelter_closed',[26,10500]],
 ]);
 
+// The road material applies its eight body paints per instance. Bake a
+// shared WFR colour channel per finish, keeping glass, lamps and tyres
+// unchanged. Matrices stay separate so the same upload survives a rewind.
+const finishes = new WeakMap();
+function roadBody(batch, tint) {
+  const source = batch.geometry, key = tint.getHex();
+  let palette = finishes.get(source);
+  if (!palette) finishes.set(source,palette=new Map());
+  if (palette.has(key)) return palette.get(key);
+  const color = source.attributes.color.clone();
+  const car = batch.userData.trafficBody === 'car';
+  for (let i=0; i<color.count; i++) {
+    const r=color.getX(i), b=color.getZ(i);
+    if (car ? r>=.99 : r>=.77 && Math.abs(r-b)<=.08)
+      color.setXYZ(i,r*tint.r,color.getY(i)*tint.g,b*tint.b);
+  }
+  const body = {attributes:{...source.attributes,color},index:source.index};
+  palette.set(key,body);
+  return body;
+}
+
 function candidates(shown, vp, cache, sections) {
   const lens = new THREE.Frustum().setFromProjectionMatrix(vp), bound = new THREE.Sphere();
   const parts = [], box = new THREE.Box3(), middle = new THREE.Vector3();
+  const pose = new THREE.Matrix4(), tint = new THREE.Color();
+  let traffic = 0;
   for (const {entry} of shown) {
     const root = entry.scn.group;
     root.updateWorldMatrix(true, true);
     root.traverseVisible(o => {
       const id = o.userData.unrealAsset;
+      // Roads are opaque in the native pass. Bring the game's visible
+      // traffic along, excluding lamp sprites and inactive pool slots.
+      if (o.isInstancedMesh && o.userData.trafficBody && o.instanceColor && o.material.visible) {
+        const body = o.geometry;
+        if (!body.boundingSphere) body.computeBoundingSphere();
+        for (let i=0; i<o.count && traffic<64; i++) {
+          o.getMatrixAt(i,pose);
+          pose.premultiply(o.matrixWorld);
+          bound.copy(body.boundingSphere).applyMatrix4(pose);
+          if (CURVE[2]) {
+            const x=bound.center.x-CURVE[0], z=bound.center.z-CURVE[1], drop=CURVE[2]*(x*x+z*z);
+            pose.elements[13]-=drop; bound.center.y-=drop;
+          }
+          if (!lens.intersectsSphere(bound)) continue;
+          o.getColorAt(i,tint);
+          const geometry = roadBody(o,tint);
+          parts.push({id:cache.get(geometry), m:pose.toArray(), geometry,
+            material:o.material, rank:1, n:body.attributes.position.count});
+          traffic++;
+        }
+        return;
+      }
       const blocks = sections.get(o);
       if (blocks) {
         for (const section of blocks) {
@@ -96,7 +144,7 @@ function candidates(shown, vp, cache, sections) {
         m[13] -= CURVE[2]*(x*x+z*z);
       }
       parts.push({id:key, m, geometry, material:o.material, rank,
-        n: id ? fixture?.[1] ?? ({dragon:52000,amphib:56500})[id] ?? (id.startsWith('trawler') ? 17000 : 65000) : geometry.attributes.position.count});
+        n: id ? fixture?.[1] ?? ({dragon:52000,amphib:56500,ssbn_dock:39000})[id] ?? (id.startsWith('trawler') ? 17000 : 65000) : geometry.attributes.position.count});
     });
   }
   return parts.sort((a,b) => a.rank-b.rank);

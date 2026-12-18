@@ -88,7 +88,15 @@ FARM_TANK = {
 }
 DOME = {'white': (.90,.50), 'cream': (.70,.54), 'concrete': (.16,.56)}
 
+PORTAL = {
+    'paint': (.98,.58), 'steel': (.95,.58), 'dark': (.7,.5), 'plant': (.95,.62),
+    'glass': (.5,.42), 'cable': (.6,.5), 'roof': (.94,.72),
+}
+CAISSON = {'plate': (.90,.50), 'galv': (.95,.60), 'rubber': (.50,.50), 'safety': (.90,.55)}
+
 ASSETS = {
+    'caisson': ('Caisson/Caisson.blend', CAISSON, ((-20.8,-1.3,-3.5),(20.8,5.6,3.5))),
+    'ship_hall': ('ShipHall/ShipHall.blend', SHELTER, ((-70,0,-35.5),(67.135,29.08,36.05))),
     'shelter_open': ('Shelters/Open.blend', SHELTER, SHELTER_BOUNDS),
     'shelter_closed': ('Shelters/Closed.blend', SHELTER, SHELTER_BOUNDS),
     'farm_tank': ('Tank/FarmTank.blend', FARM_TANK, ((-9.12,0,-9.12),(9.12,12.84,9.78))),
@@ -101,6 +109,12 @@ ASSETS = {
     'stores': ('Yulin/Stores.blend', STORES, ((-75.917,0,-25.77),(75.917,18.58,26.035))),
 }
 
+
+for suffix in ('', '_grey'):
+    ASSETS['portal_base'+suffix] = ('Portal/Base.blend', PORTAL,
+                                   ((-6.735,0,-6.1205),(6.735,14.3735,6.875)))
+    ASSETS['portal_upper'+suffix] = ('Portal/Upper.blend', PORTAL,
+                                    ((-9.49,10.15861,-3.215),(32.71738,40.96934,3.215)))
 
 for prefix, source_file, height in [('trawler','Trawler',12.524),('trawler_cargo','TrawlerCargo',13.245)]:
     for tint in range(3):
@@ -126,10 +140,17 @@ def axes(v):
 
 def encode(name):
     source, tones, _ = ASSETS[name]
+    # Preserve the underlying weathering when recolouring painted steel.
+    repaint = ()
     if tones is TRAWLER:
-        # Preserve weathering in linear light when changing just the painted steel.
-        scales = tuple(((a+14.025)/(b+14.025))**2.4 for a,b in zip(
-            bytes.fromhex(YARD_BLUES[int(name[-1])]),bytes.fromhex(YARD_BLUES[0])))
+        repaint = ('side','funnel')
+        new, old = YARD_BLUES[int(name[-1])], YARD_BLUES[0]
+    elif tones is PORTAL and name.endswith('_grey'):
+        repaint = ('paint',)
+        new, old = 'b8bcbb', 'cd604a'
+    if repaint:
+        scales = tuple(((a+14.025)/(b+14.025))**2.4
+                       for a,b in zip(bytes.fromhex(new),bytes.fromhex(old)))
     bpy.ops.wm.open_mainfile(filepath=str(ROOT/source), load_ui=False)
     deps = bpy.context.evaluated_depsgraph_get()
     vertices = {}
@@ -158,7 +179,7 @@ def encode(name):
                     i = mesh.loops[corner].vertex_index
                     normal = axes((normal_matrix @ normals[corner].vector).normalized())
                     color = colors.data[corner if colors.domain=='CORNER' else i].color
-                    if tones is TRAWLER and mesh.materials[triangle.material_index].name in ('side','funnel'):
+                    if repaint and mesh.materials[triangle.material_index].name in repaint:
                         color = tuple(c*factor for c,factor in zip(color,scales))
                     # Preserve nonzero dark duct and nozzle channels after quantization.
                     rgb = [max(int(c>0),byte(c)) for c in color[:3]]

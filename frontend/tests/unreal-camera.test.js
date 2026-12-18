@@ -74,6 +74,10 @@ function rig(t) {
       state.ready++;
       return {ok:true,json:async()=>({ready:state.online})};
     }
+    if (url.startsWith('/api/unreal/mesh/') && init.method === 'POST') {
+      (state.uploads??=[]).push(Buffer.from(init.body));
+      return {ok:true};
+    }
     if (url !== '/api/unreal/frame' || init.method !== 'POST') {
       state.errors.push(url);
       return {ok:false};
@@ -267,4 +271,38 @@ test('a satellite uses native pixels and recovers the exact held sample across a
   feed.clear();
   orbital(42);
   assert.equal(layer.visible,false);
+});
+
+test('traffic keeps its paint, world pose and active slots while sharing native geometry', async t=>{
+  const {feed,state,shown}=rig(t);
+  const g=new THREE.BufferGeometry();
+  for (const [attribute,values] of Object.entries({
+    position:[-1,0,0,1,0,0,0,1,0], normal:[0,0,1,0,0,1,0,0,1],
+    color:[1,1,1,.4,.3,.2,1,1,1], tone:[.2,.3,.2,.3,.2,.3]
+  })) g.setAttribute(attribute,new THREE.Float32BufferAttribute(values,attribute==='tone'?2:3));
+  const cars=new THREE.InstancedMesh(g,new THREE.MeshStandardMaterial(),5);
+  t.after(()=>{cars.dispose(); cars.material.dispose(); g.dispose();});
+  cars.userData.trafficBody='car';
+  cars.position.set(1,0,0);
+  cars.count=4;
+  for (const [i,x] of [0,-1,-2,1000].entries()) {
+    cars.setMatrixAt(i,new THREE.Matrix4().makeTranslation(x,0,0));
+    cars.setColorAt(i,new THREE.Color(i===2?0x00ff00:0xff0000));
+  }
+  shown[0].entry.scn.group.add(cars);
+  for (const offset of [0,1,0]) {
+    const still={};
+    cars.setMatrixAt(0,new THREE.Matrix4().makeTranslation(offset,0,0));
+    feed.update({mode:'EO',orbital:true},42+offset,shown,'sector',64,48,still);
+    assert(await still.ready);
+    const [ship,...vehicles]=state.packets.at(-1).objects;
+    assert.equal(ship.id,'amphib');
+    assert.deepEqual(vehicles.map(v=>v.m[12]),[1+offset,0,-1]);
+    assert.equal(vehicles[0].id,vehicles[1].id);
+    assert.notEqual(vehicles[0].id,vehicles[2].id);
+  }
+  assert.equal(state.uploads.length,2);
+  assert.deepEqual([...state.uploads[0].subarray(28,31)],[255,0,0]);
+  assert.deepEqual([...state.uploads[0].subarray(52,55)],[102,77,51]);
+  assert.equal(g.attributes.color.getY(0),1);
 });
