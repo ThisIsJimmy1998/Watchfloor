@@ -1,5 +1,6 @@
 // From Horizon: clang++ -std=c++20 -fno-rtti -fno-exceptions -Wall -Wextra -Werror Tests/TheatreTests.cpp Unreal/Source/Horizon/Simulation/ReefWatch.cpp -o /tmp/theatre && /tmp/theatre
 #include "../Unreal/Source/Horizon/Simulation/Theatre.h"
+#include "../Unreal/Source/Horizon/Simulation/WatchSlot.h"
 #include <cstdlib>
 #include <iostream>
 
@@ -270,6 +271,83 @@ void FleetExclusivity() {
     RoundTrip(night);
 }
 
+// Independent bitwise CRC so structurally invalid archives can still pass the
+// checksum gate. This tests identifier validation on untrusted inputs.
+std::string PackSlot(const std::string& body) {
+    std::uint32_t checksum=0xffffffffu;
+    for (unsigned char c : body) {
+        checksum^=c;
+        for (int bit=0; bit<8; ++bit)
+            checksum=(checksum&1) ? (checksum>>1)^0xedb88320u : checksum>>1;
+    }
+    return "WATCHSLOT1 "+std::to_string(~checksum)+"\n"+body;
+}
+
+void Archive() {
+    using Lists = std::array<std::vector<std::string>,2>;
+    Theatre source(51), restored(83);
+    Lists ids, output;
+    const auto empty=WatchSlot::Encode(source,ids);
+    REQUIRE(!empty.empty() && WatchSlot::Decode(empty,restored,output));
+    REQUIRE(restored.Save()==source.Save() && output==ids);
+
+    REQUIRE(source.Task(0,4));
+    Until(source,600);
+    REQUIRE(source.At(0).Capture(Target::Aircraft,Sensor::SAR)==1);
+    ids[0].push_back("0123456789abcdefABCDEF0123456789");
+    const auto first=WatchSlot::Encode(source,ids);
+    REQUIRE(WatchSlot::Decode(first,restored,output));
+    REQUIRE(output==ids && restored.Save()==source.Save());
+    Until(source,3000);
+    REQUIRE(source.At(1).Capture(Total,Sensor::SAR)==1);
+    ids[1].push_back("DEADBEEF000011112222333344445555");
+    Until(source,4500);
+    REQUIRE(source.At(0).Capture(Target::Aircraft,Sensor::Radar)==2);
+    ids[0].push_back("0123456789abcdefABCDEF012345678a");
+    REQUIRE(source.At(0).Interpret(2,3,true));
+    REQUIRE(source.At(0).File(2,Confidence::Probable,Channel::Direct));
+    const auto valid=WatchSlot::Encode(source,ids);
+    const auto replay=source.Save();
+    REQUIRE(valid==PackSlot(ids[0][0]+ids[0][1]+"\n"+ids[1][0]+"\n"+replay));
+    REQUIRE(WatchSlot::Decode(valid,restored,output));
+    REQUIRE(output==ids && restored.Save()==replay && !restored.CanTask(1,4));
+    REQUIRE(WatchSlot::Encode(restored,output)==valid);
+
+    // Restore a different watch first so even a partial replacement is detected.
+    REQUIRE(WatchSlot::Decode(first,restored,output));
+    const auto before=restored.Save();
+    const auto original=output;
+    auto reject=[&](const std::string& text) {
+        REQUIRE(!WatchSlot::Decode(text,restored,output));
+        REQUIRE(restored.Save()==before && output==original);
+    };
+    reject(replay);
+    reject(valid+"\n");
+    for (unsigned i=0; i<valid.size(); ++i) {
+        auto modified=valid;
+        modified[i]^=1;
+        reject(modified);
+        reject(valid.substr(0,i));
+    }
+    auto wrong=ids;
+    wrong[1].push_back(wrong[0].back());
+    wrong[0].pop_back();
+    REQUIRE(WatchSlot::Encode(source,wrong).empty());
+    reject(PackSlot(wrong[0][0]+"\n"+wrong[1][0]+wrong[1][1]+"\n"+replay));
+    const auto prefix=ids[0][0]+ids[0][1]+"\n";
+    for (const auto& bad : std::vector<std::string>{
+        "../"+std::string(29,'F'), "..\\"+std::string(29,'A'), std::string(32,'G'),
+        std::string(32,'\0'), std::string(31,'0'), std::string(33,'F'), ""}) {
+        auto invalid=ids;
+        invalid[1][0]=bad;
+        REQUIRE(WatchSlot::Encode(source,invalid).empty());
+        reject(PackSlot(prefix+bad+"\n"+replay));
+    }
+    reject(PackSlot(prefix+ids[1][0]+"\n"+replay+"!"));
+    REQUIRE(WatchSlot::Decode(empty,restored,output));
+    REQUIRE(output[0].empty() && output[1].empty());
+}
+
 void Campaigns() {
     bool saw[4][4]{};
     for (unsigned seed=0; seed<512; ++seed) {
@@ -325,6 +403,7 @@ void Campaigns() {
 }
 
 int main() {
+    Archive();
     FleetProfiles();
     FleetExclusivity();
     Schedule();

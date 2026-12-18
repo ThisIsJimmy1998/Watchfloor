@@ -4,6 +4,9 @@
 #include "Simulation/ReefWatch.h"
 
 class ACameraActor;
+class UDirectionalLightComponent;
+class USkyLightComponent;
+class UExponentialHeightFogComponent;
 class UMaterialInstanceDynamic;
 class UProceduralMeshComponent;
 
@@ -18,9 +21,17 @@ struct FReefScene
     bool Ready = false;
     void Create(UWorld* World, APlayerController* PC);
     void SetPopulation(Reef::SceneCounts Counts, std::array<Reef::Hull,3> Hulls);
+    void Conditions(bool bLiveOptical, int Seconds, bool bCloudy);
     void Frame(bool bSensor, int Subject, int Mode, int Quality, FVector2D Pan,
                float Zoom, float Bearing, float Elevation, float Elapsed, bool bInspect, int DisplayModel=0, int Sector=0);
 private:
+    UDirectionalLightComponent* Sun = nullptr;
+    UDirectionalLightComponent* Fill = nullptr;
+    USkyLightComponent* Sky = nullptr;
+    UExponentialHeightFogComponent* Mist = nullptr;
+    FLinearColor DefaultFog = FLinearColor::Black;
+    int LightingMinute = -2;
+    bool bOvercast = false;
     Reef::SceneCounts Population{};
     std::array<Reef::Hull,3> Occupants{};
     bool bShowingTargets = false;

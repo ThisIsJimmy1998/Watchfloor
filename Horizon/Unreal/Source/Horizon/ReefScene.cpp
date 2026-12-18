@@ -88,27 +88,22 @@ void FReefScene::Create(UWorld* World, APlayerController* PC)
     Lens->PostProcessSettings.bOverride_AutoExposureBias=true;
     Lens->PostProcessSettings.AutoExposureBias=0;
 
-    auto* Sun = Component<UDirectionalLightComponent>(World);
-    Sun->SetWorldRotation(FRotator(-33,128,0));
-    Sun->SetIntensity(6.5f);
-    Sun->SetLightColor(FLinearColor(1.f,.875f,.72f));
+    Sun = Component<UDirectionalLightComponent>(World);
     Sun->SetDynamicShadowDistanceMovableLight(230000);
     Sun->SetDynamicShadowCascades(4);
     Sun->SetAtmosphereSunLight(true);
-    auto* Fill = Component<UDirectionalLightComponent>(World);
+    Fill = Component<UDirectionalLightComponent>(World);
     Fill->SetWorldRotation(FRotator(-58,-60,0));
     Fill->SetCastShadows(false);
-    Fill->SetLightColor(FLinearColor(.55f,.75f,1.f));
-    Fill->SetIntensity(1.4f);
     Component<USkyAtmosphereComponent>(World);
-    auto* Sky = Component<USkyLightComponent>(World);
-    Sky->SetIntensity(1.05f);
+    Sky = Component<USkyLightComponent>(World);
     Sky->SetLowerHemisphereColor(FLinearColor(.07f,.12f,.15f));
-    Sky->RecaptureSky();
-    auto* Mist = Component<UExponentialHeightFogComponent>(World);
-    Mist->SetFogDensity(.004f);
+    Mist = Component<UExponentialHeightFogComponent>(World);
     Mist->SetFogHeightFalloff(.16f);
     Mist->SetStartDistance(12000);
+    DefaultFog=Mist->FogInscatteringLuminance;
+    Conditions(false,0,false);
+    Sky->RecaptureSky();
 
     auto Make = [&](const TCHAR* Name, int Count, FVector Start, double Spacing, TArray<UProceduralMeshComponent*>& Out)
     {
@@ -176,6 +171,69 @@ void FReefScene::Create(UWorld* World, APlayerController* PC)
     ApplyPopulation();
     Ready=Good;
     UE_LOG(LogTemp,Display,TEXT("WATCHFLOOR scene ready=%d"),int(Ready));
+}
+
+void FReefScene::Conditions(bool bLiveOptical, int Seconds, bool bCloudy)
+{
+    if (!Sun || !Fill || !Sky || !Mist) return;
+
+    // UTC+8. Keep the reference lighting for every non-optical view.
+    const int Minute=bLiveOptical ? (Seconds/60+480)%1440 : -1;
+    const bool Overcast=bLiveOptical && bCloudy;
+    if (LightingMinute==Minute && bOvercast==Overcast) return;
+    LightingMinute=Minute;
+    bOvercast=Overcast;
+
+    FRotator Direction(-33,128,0);
+    FLinearColor Direct(1.f,.875f,.72f), Bounce(.55f,.75f,1.f);
+    FLinearColor Ambient=FLinearColor::White, Haze=DefaultFog;
+    float KeyPower=6.5f, FillPower=1.4f, SkyPower=1.05f, Density=.004f;
+    if (bLiveOptical)
+    {
+        // Watch::Quality opens EO at 06:00 local and closes it at 18:00.
+        // Keep low-angle and overcast shadows readable without changing exposure.
+        const bool Daylight=Minute>=360 && Minute<1080;
+        const float Progress=FMath::Clamp((Minute-360)/720.f,0.f,1.f);
+        const float HighSun=FMath::Sin(UE_PI*Progress);
+        const float Warmth=1.f-HighSun;
+        Direction=FRotator(-(12.f+52.f*HighSun),88.f+180.f*Progress,0.f);
+        Direct=FLinearColor(1.f,.95f-.27f*Warmth,.87f-.43f*Warmth);
+        Ambient=FLinearColor(.87f+.09f*Warmth,.94f,1.f);
+        KeyPower=4.3f+1.8f*HighSun;
+        FillPower=1.25f+.38f*Warmth;
+        Haze=FLinearColor(.29f+.22f*Warmth,.39f+.036f*Warmth,.5f-.16f*Warmth);
+        Density=.0035f+.002f*Warmth;
+        if (Overcast)
+        {
+            Direct=FLinearColor(.86f,.91f,.97f);
+            KeyPower*=.58f;
+            Bounce=FLinearColor(.74f,.81f,.89f);
+            FillPower=2.1f;
+            Ambient=FLinearColor(.83f,.87f,.92f);
+            Haze=FLinearColor(.34f,.39f,.44f);
+            Density=.011f;
+        }
+        if (!Daylight)
+        {
+            // EO is unavailable. A dim cool background covers mode transitions.
+            Direction=FRotator(-24,130,0);
+            Direct=FLinearColor(.39f,.54f,.78f);
+            Ambient=FLinearColor(.43f,.58f,.82f);
+            Haze=FLinearColor(.07f,.1f,.17f);
+            KeyPower=1.8f;
+            FillPower=.8f;
+            SkyPower=.62f;
+        }
+    }
+    Sun->SetWorldRotation(Direction);
+    Sun->SetLightColor(Direct);
+    Sun->SetIntensity(KeyPower);
+    Fill->SetLightColor(Bounce);
+    Fill->SetIntensity(FillPower);
+    Sky->SetLightColor(Ambient);
+    Sky->SetIntensity(SkyPower);
+    Mist->SetFogInscatteringColor(Haze);
+    Mist->SetFogDensity(Density);
 }
 
 void FReefScene::SetPopulation(Reef::SceneCounts Counts, std::array<Reef::Hull,3> Hulls)

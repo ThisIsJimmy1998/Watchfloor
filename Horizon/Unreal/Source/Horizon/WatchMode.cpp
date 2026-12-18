@@ -15,6 +15,8 @@
 #include "Misc/Paths.h"
 #include "UnrealClient.h"
 #include "OperationsChart.h"
+#include "Simulation/WatchSlot.h"
+#include "Simulation/Debrief.h"
 
 namespace WatchStyle
 {
@@ -80,16 +82,23 @@ void AWatchHUD::EndPlay(const EEndPlayReason::Type Reason)
     Super::EndPlay(Reason);
 }
 
-void AWatchHUD::Start(bool Resume)
+void AWatchHUD::Start(bool Resume, const FString& Slot, bool Restart)
 {
     if (!Scene.Ready){Notice(TEXT("Missing scene assets. Rebuild the mesh library."));return;}
     if(Resume)
     {
         FString Log;
-        if(!FFileHelper::LoadFileToString(Log,*(Directory/TEXT("Coral.log"))) || !Run.Load(TCHAR_TO_UTF8(*Log)))
+        const FString File=Slot.IsEmpty() ? TEXT("Coral.log") : Slot;
+        if(!FFileHelper::LoadFileToString(Log,*(Directory/File)) ||
+            !Reef::WatchSlot::Decode(TCHAR_TO_UTF8(*Log),Run,FrameIds))
         { Notice(TEXT("This save could not be read.")); return; }
     }
-    else Run=Reef::Theatre(Review ? 42u : uint32(FDateTime::UtcNow().GetTicks()));
+    else
+    {
+        const auto Seed=Restart ? Run.At(0).Seed() : Review ? 42u : uint32(FDateTime::UtcNow().GetTicks());
+        Run=Reef::Theatre(Seed); FrameIds={};
+    }
+    Remainder=0; Confirm=0; Naming=false; AltId=0; Alternate=nullptr;
     Scene.SetPopulation(Run.At(0).Scene(),Run.At(1).Berths());
     PickSector(0);
     Speed=0; LastSave=Game().View().now;
@@ -105,19 +114,105 @@ void AWatchHUD::PickSector(int To)
     if (!Game().View().shots.empty()) SelectImage(int(Game().View().shots.size()));
 }
 
-void AWatchHUD::Persist()
+bool AWatchHUD::SaveSlot(const FString& Path)
 {
-    if(!Started || Pending) return;
-    const FString Path=Directory/TEXT("Coral.log");
+    if(!Started || Pending) return false;
     const FString Temp=Path+TEXT(".new");
-    const std::string Data=Run.Save();
-    if(FFileHelper::SaveStringToFile(UTF8_TO_TCHAR(Data.c_str()),*Temp,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)
-        && IFileManager::Get().Move(*Path,*Temp,true))
-    { HasSave=true; LastSave=Game().View().now; }
-    else Notice(TEXT("Save failed. Check available disk space."));
+    const std::string Data=Reef::WatchSlot::Encode(Run,FrameIds);
+    if(!Data.empty() && FFileHelper::SaveStringToFile(UTF8_TO_TCHAR(Data.c_str()),*Temp,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)
+        && IFileManager::Get().Move(*Path,*Temp,true)) return true;
+    Notice(TEXT("Save failed. Check available disk space."));
+    return false;
 }
 
-FString AWatchHUD::ShotFile(int Id) const { return Directory / FString::Printf(TEXT("%08x-S%d-Frame-%d.png"),Run.At(0).Seed(),Sector,Id); }
+void AWatchHUD::Persist()
+{
+    if(SaveSlot(Directory/TEXT("Coral.log")))
+    { HasSave=true; LastSave=Game().View().now; }
+}
+
+FString AWatchHUD::ShotFile(int Id) const
+{
+    return Directory / (FString(UTF8_TO_TCHAR(FrameIds[Sector][Id-1].c_str()))+TEXT(".png"));
+}
+
+void AWatchHUD::RefreshSlots()
+{
+    Slots.Reset();
+    IFileManager::Get().FindFiles(Slots,*(Directory/TEXT("*.wfs")),true,false);
+    Slots.Sort([](const FString& A,const FString& B){ return A>B; });
+    FirstSlot=0;
+}
+
+FString AWatchHUD::Snapshot()
+{
+    if(!Started || Pending) return {};
+    const FString Label=SlotName.TrimStartAndEnd();
+    const FString File=FDateTime::Now().ToString(TEXT("%Y-%m-%d %H%M%S"))+TEXT("   ")+
+        Time(Game().View().now).Replace(TEXT(":"),TEXT(""))+TEXT("   ")+
+        (Label.IsEmpty() ? FString(TEXT("CORAL SENTRY")) : Label)+TEXT("-")+FGuid::NewGuid().ToString(EGuidFormats::Digits).Left(8)+TEXT(".wfs");
+    if(!SaveSlot(Directory/File)) return {};
+    Notice(TEXT("Snapshot saved.")); SlotName.Empty(); Naming=false; RefreshSlots();
+    return File;
+}
+
+void AWatchHUD::OpenMenu(int Action)
+{
+    PreviousPage=Screen; Confirm=Action;
+    Screen=Page::Menu; Speed=0; Naming=false; SlotName.Empty();
+    Persist(); RefreshSlots();
+}
+
+void AWatchHUD::Menu()
+{
+    Box(0,0,W,H,Ink("06131C",.93f));
+    Text(TEXT("WATCHFLOOR     /     OPERATION CORAL SENTRY"),72,58,16,Mint,2);
+    Text(Started ? TEXT("Watch paused") : TEXT("Game menu"),70,129,57,White,3);
+    if(Started) Text(Time(Game().View().now,true)+TEXT(" Z"),W-300,143,31,Mint,2);
+    if(Confirm)
+    {
+        Text(Confirm==2 ? TEXT("Restart with the same conditions?") : TEXT("Start a new watch?"),72,288,32,White,1);
+        Text(TEXT("This replaces the autosave. Your named snapshots stay available."),73,350,19,Sub);
+        if(Button(TEXT("Cancel"),72,424,172,50)) Confirm=0;
+        if(Button(TEXT("Continue   >"),263,424,184,50,1)) Start(false,FString(),Confirm==2);
+        return;
+    }
+    if(Button(Started ? TEXT("Return to watch") : TEXT("Back to briefing"),72,250,405,52,1))
+    {Screen=PreviousPage;return;}
+    if(Started)
+    {
+        if(Button(Naming ? SlotName+TEXT("_") : TEXT("Name a snapshot"),72,329,405,48,Naming ? 2 : 0))
+            Naming=true;
+        if(Button(TEXT("Save snapshot"),72,389,405,47)) Snapshot();
+        Text(TEXT("A-Z and 0-9    /    Enter to save"),74,449,15,Sub,2);
+        if(Button(TEXT("Restart this watch"),72,516,405,46)) Confirm=2;
+    }
+    if(Button(TEXT("New watch"),72,574,405,46)) Confirm=1;
+    if(Button(TEXT("Exit game"),72,632,405,46)) {Persist();PlayerOwner->ConsoleCommand(TEXT("quit"));}
+    const float X=560, Width=W-X-76;
+    Text(TEXT("SAVED WATCHES"),X,244,15,Mint,2);
+    if(HasSave && Button(TEXT("Load autosave    /    The watch you left"),X,283,Width,48)) {Start(true); return;}
+    for(int I=0;I<6 && I+FirstSlot<Slots.Num();++I)
+    {
+        const auto& File=Slots[I+FirstSlot];
+        if(Button(File.LeftChop(13),X,345+I*55,Width,45)) {Start(true,File);return;}
+    }
+    if(!Slots.Num()) Text(TEXT("No named snapshots yet."),X,370,18,Sub);
+    if(FirstSlot>0 && Button(TEXT("<  Newer"),X,687,150,41)) FirstSlot-=6;
+    if(FirstSlot+6<Slots.Num() && Button(TEXT("Older  >"),X+Width-150,687,150,41)) FirstSlot+=6;
+    Text(TEXT("Esc   /   Return     ·     Cmd + S   /   Quick save     ·     Restored watches resume at 1x"),74,H-75,16,Sub);
+}
+
+void AWatchHUD::Export()
+{
+    const std::string Report=Reef::Debrief(Run);
+    const FString Name=FString::Printf(TEXT("Outbrief-%08x-"),Run.At(0).Seed())+FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S"))+TEXT(".html");
+    const FString File=FPaths::ConvertRelativePathToFull(Directory / Name);
+    const bool Ok=!Report.empty() && FFileHelper::SaveStringToFile(UTF8_TO_TCHAR(Report.c_str()),*File,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+    if(Review) {ReviewOK &= Ok;return;}
+    Notice(Ok ? TEXT("Saved ")+Name : FString(TEXT("Could not write the outbrief.")));
+    if(Ok) FPlatformProcess::LaunchFileInDefaultExternalApplication(*File);
+}
 
 void AWatchHUD::SelectImage(int Id)
 {
@@ -172,8 +267,10 @@ void AWatchHUD::Received(int32 Width,int32 Height,const TArray<FColor>& Pixels)
     {
         FImageUtils::PNGCompressImageArray(Width,Height,Pixels,PNG);
     }
+    const FString Key=FGuid::NewGuid().ToString(EGuidFormats::Digits);
+    FrameIds[Sector].emplace_back(TCHAR_TO_UTF8(*Key));
     if(!PNG.Num() || !FFileHelper::SaveArrayToFile(PNG,*ShotFile(Id)))
-    { Notice(TEXT("Exposure failed. Check the save folder.")); return; }
+    { FrameIds[Sector].pop_back(); Notice(TEXT("Exposure failed. Check the save folder.")); return; }
     // Require the survey area, including empty parking positions. A zoomed
     // detail frame remains useful to the player but cannot prove a total.
     const FVector Edges[][2]={
@@ -188,7 +285,7 @@ void AWatchHUD::Received(int32 Width,int32 Height,const TArray<FColor>& Pixels)
             && Pixel.X>=0 && Pixel.X<Width && Pixel.Y>=0 && Pixel.Y<Height;
     }
     Id=Game().Capture(Reef::Target(Target),Reef::Sensor(Band),Covers);
-    if(!Id) return;
+    if(!Id) {FrameIds[Sector].pop_back();return;}
     if(Review && !Sector && Id==2)
     {
         for(int I=0;I<2;++I)
@@ -263,7 +360,8 @@ void AWatchHUD::Brief()
     float B=H-136;
     for(int I=0;I<3;++I) if(Button(Num(I+1),62+I*52,B,44,46,I==Chapter ? 2 : 0)) Chapter=I;
     if(Button(Chapter==2 ? (Started ? TEXT("Back to watch") : HasSave ? TEXT("New watch") : TEXT("Start watch   >")) : TEXT("Continue   >"),230,B,180,46,1))
-    { if(Chapter<2) ++Chapter; else if(Started) Screen=Page::Map; else Start(false); }
+    { if(Chapter<2) ++Chapter; else if(Started) Screen=Page::Map; else if(HasSave) OpenMenu(1); else Start(false); }
+    if(Button(TEXT("Menu"),W-332,42,96,40)) OpenMenu();
     if(HasSave && !Started && Button(TEXT("Resume watch"),430,B,166,46)) Start(true);
     Text(TEXT("FIERY CROSS REEF    /    YULIN"),62,H-52,13,Sub,2);
     Text(TEXT("MQ-9A    /    REAPER"),W-280,H-52,14,White,2);
@@ -279,8 +377,7 @@ void AWatchHUD::Header()
     if(Button(TEXT("Briefing"),498,20,107,38,3)) { Persist(); Chapter=0; Screen=Page::Brief; }
     Text(Game().Cloudy() ? TEXT("CLOUD COVER") : TEXT("CLEAR SKY"),W-437,30,14,Sub,2);
     Text(Time(Game().View().now,true)+TEXT(" Z"),W-261,20,28,White,2);
-    if(Button(TEXT("Exit"),W-89,21,60,35,3))
-    { Persist(); PlayerOwner->ConsoleCommand(TEXT("quit")); }
+    if(Button(TEXT("Menu"),W-102,21,80,35,3)) OpenMenu();
 }
 
 void AWatchHUD::Map()
@@ -688,7 +785,9 @@ void AWatchHUD::Outbrief()
         Text(Filed,W*.61,Y+24,17,Sub);
         Text(FString::Printf(TEXT("%.1f pts"),Result.points[J]/2.),W-220,Y+21,20,Mint,1);
     }
-    if(Button(TEXT("Start new watch"),72,H-138,245,55,1)) Start(false);
+    if(Button(TEXT("Start new watch"),72,H-138,245,55,1)) OpenMenu(1);
+    if(Button(TEXT("Export HTML"),529,H-138,190,55)) Export();
+    if(Button(TEXT("Menu"),740,H-138,140,55)) OpenMenu();
     if(Button(TEXT("Exit game"),339,H-138,170,55)) PlayerOwner->ConsoleCommand(TEXT("quit"));
 }
 
@@ -698,13 +797,35 @@ void AWatchHUD::UpdateKeys(float Dt)
     auto Held=[this](FKey K){return PlayerOwner->IsInputKeyDown(K) ? 1 : 0;};
     if(Press(EKeys::Escape))
     {
-        if(Screen==Page::Brief) { if(Started) Screen=Page::Map; else Start(HasSave); }
-        else if(Screen!=Page::Result) { if(Screen==Page::Map){ Persist(); Screen=Page::Brief; } else Screen=Page::Map; }
+        if(Screen==Page::Menu)
+        {
+            if(Confirm || Naming) {Confirm=0; Naming=false;}
+            else Screen=PreviousPage;
+        }
+        else if(Screen==Page::Brief && Started) Screen=Page::Map;
+        else if(Screen==Page::Hangar || Screen==Page::Plan || Screen==Page::Report || Screen==Page::Library) Screen=Page::Map;
+        else OpenMenu();
+        return;
+    }
+    if(Started && Press(EKeys::S) && (Held(EKeys::LeftCommand) || Held(EKeys::RightCommand) || Held(EKeys::LeftControl) || Held(EKeys::RightControl)))
+    { Snapshot(); return; }
+    if(Screen==Page::Menu)
+    {
+        if(Naming && !Confirm)
+        {
+            if(Press(EKeys::Enter)) {Snapshot();return;}
+            if(Press(EKeys::BackSpace) && SlotName.Len()) SlotName.LeftChopInline(1);
+            for(TCHAR C='A'; C<='Z' && SlotName.Len()<24;++C)
+                if(Press(FKey(FName(*FString::Chr(C))))) SlotName.AppendChar(C);
+            const FKey Digits[]={EKeys::Zero,EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine};
+            for(int I=0;I<10 && SlotName.Len()<24;++I) if(Press(Digits[I])) SlotName.AppendChar('0'+I);
+            if(Press(EKeys::SpaceBar) && SlotName.Len()<24) SlotName.AppendChar(' ');
+        }
         return;
     }
     if(Screen==Page::Brief)
     {
-        if(Press(EKeys::Enter)){if(Chapter<2) ++Chapter; else if(Started) Screen=Page::Map; else Start(false);}
+        if(Press(EKeys::Enter)){if(Chapter<2) ++Chapter; else if(Started) Screen=Page::Map; else if(HasSave) OpenMenu(1); else Start(false);}
         return;
     }
     if(Screen==Page::Result) return;
@@ -766,7 +887,7 @@ void AWatchHUD::DrawHUD()
     Click=PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton);
     if(Review) {Click=false;CheckRun();} else UpdateKeys(Dt);
     if(Pending) return;
-    if(Started && Screen!=Page::Brief && Screen!=Page::Result && !Review)
+    if(Started && Screen!=Page::Brief && Screen!=Page::Menu && Screen!=Page::Result && !Review)
     {
         Remainder+=Dt*Rates[Speed];
         int Seconds=int(Remainder); Remainder-=Seconds;
@@ -776,11 +897,13 @@ void AWatchHUD::DrawHUD()
         else if(Screen==Page::Sensor && !Game().Available(Reef::Sensor(Band)))
         { Screen=Page::Map; Notice(TEXT("Access ended. Select another collector.")); }
     }
+    Scene.Conditions(Screen==Page::Sensor && Band==0,Game().View().now,Game().Cloudy());
     Scene.Frame(Screen==Page::Sensor,Target,FMath::Min(2,Band),Game().Quality(Reef::Sensor(Band)),Pan,Zoom,Bearing,Elevation,Elapsed,Screen==Page::Hangar,DisplayModel,Sector);
     if(Hide) return;
     if(Screen==Page::Brief) Brief();
     else if(Screen==Page::Sensor || Screen==Page::Hangar) Sensor();
     else if(Screen==Page::Result) Outbrief();
+    else if(Screen==Page::Menu) Menu();
     else
     {
         Box(0,0,W,H,Black); Header();
@@ -858,13 +981,18 @@ void AWatchHUD::CheckRun()
         case 39: Still(TEXT("12-Hangar")); break;
         case 40: DisplayModel=5; Cue(); break;
         case 41: Still(TEXT("13-Recognition")); break;
+        case 42: OpenMenu();SlotName=TEXT("END OF WATCH");
+                 ReviewOK &= !Snapshot().IsEmpty();break;
+        case 43: Still(TEXT("14-Menu"));break;
         default:
         {
             Reef::Result R{};
             FString SavedLog;
             Reef::Theatre Reload;
+            decltype(FrameIds) Ids;
+            Export();
             ReviewOK &= FFileHelper::LoadFileToString(SavedLog,*(Directory/TEXT("Coral.log"))) &&
-                        Reload.Load(TCHAR_TO_UTF8(*SavedLog)) && Reload.Save()==Run.Save() && Reload.Score()==100;
+                        Reef::WatchSlot::Decode(TCHAR_TO_UTF8(*SavedLog),Reload,Ids) && Ids==FrameIds && Reload.Save()==Run.Save() && Reload.Score()==100;
             bool Pass=ReviewOK && Scene.Ready && Run.At(0).Outbrief(R) && R.score==100 && Run.Score()==100 && ImageId==3 && Image;
             R.score=Run.Score();
             UE_LOG(LogTemp,Display,TEXT("WATCHFLOOR full day %s  score %d"), Pass ? TEXT("PASS") : TEXT("FAIL"),R.score);

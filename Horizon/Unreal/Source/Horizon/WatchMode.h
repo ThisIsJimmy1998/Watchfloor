@@ -24,7 +24,7 @@ public:
     void DrawHUD() override;
     void EndPlay(const EEndPlayReason::Type Reason) override;
 private:
-    enum class Page { Brief, Map, Sensor, Library, Report, Result, Hangar, Plan };
+    enum class Page { Brief, Map, Sensor, Library, Report, Result, Hangar, Plan, Menu };
     Page Screen=Page::Brief;
     FReefScene Scene;
     Reef::Theatre Run;
@@ -71,7 +71,19 @@ private:
     void SelectImage(int Id);
     void Capture();
     void Received(int32 Width,int32 Height,const TArray<FColor>& Pixels);
-    void Start(bool Resume);
+    Page PreviousPage=Page::Map;
+    std::array<std::vector<std::string>,2> FrameIds;
+    TArray<FString> Slots;
+    FString SlotName;
+    int Confirm=0,FirstSlot=0;
+    bool Naming=false;
+    void Menu();
+    void OpenMenu(int Action=0);
+    void RefreshSlots();
+    bool SaveSlot(const FString& Path);
+    FString Snapshot();
+    void Export();
+    void Start(bool Resume, const FString& Slot=FString(),bool Restart=false);
     void Persist();
     void Next();
     void CheckRun();
