@@ -85,8 +85,21 @@ const {outputFiles} = await build({
       'shoal-heat':['DREDGE',150,318,41,'IR','coral_a',128,43],
       'island-radar':['BARRIER',-1185,-953,131,'SAR','headland_a',72,53],
     };
-    if (port[id] || coast[id]) {
-      const [key,x,z,span,mode,asset] = port[id] || coast[id];
+    const grove = {
+      'spit-palm':['RADARS',-80,31,43,'EO','coco_a',124,39],
+      'islet-canopy':['BARRIER',1610,792,73,'EO','talisay_b',35,28],
+      'salt-scrub':['RADARS',-130,-230,41,'EO','thicket_c',31,31],
+      'reef-garden':['RADARS',-94,230,98,'EO','coco_b',138,64],
+      'port-palms':['SUBS',-23,-427,51,'EO','coco_b',142,30],
+      'channel-palm':['BARRIER',-1347,-445,69,'EO','coco_b',103,34],
+      'street-canopy':['AMPHIB',18,-746,63,'EO','talisay_c',132,34],
+      'grove-thermal':['BARRIER',1352,926,85,'IR','coco_a',274,56],
+      'trees-radar':['RADARS',-78,260,142,'SAR','coco_c',126,53],
+      'free-crown':['RADARS',-80,31,84,'EO','coco_a',0,62],
+    };
+    const fixed=port[id] || coast[id] || grove[id];
+    if (fixed) {
+      const [key,x,z,span,mode,asset] = fixed;
       const locations={AMPHIB:[18.221,109.563,2400],SUBS:[18.203,109.694,2000],SORTIE:[18.196,109.558,4200],
         RADARS:[9.563,112.893,1400],DREDGE:[15.108,117.826,2400],BARRIER:[21.82,121.28,3200]};
       shots[id]=[key,...locations[key],x,z,span,mode,asset];
@@ -109,12 +122,15 @@ const {outputFiles} = await build({
         elevation:44, slantKm:12, gsd:.12, extent, zoom:extent/span, cover:0,
         dazzle:0, jam:0, dark:false, radarTrack:22};
       if (['orbital','satir','satsar'].includes(id)) view.orbital=true;
-      const fixed=port[id] || coast[id];
       if (fixed) {
         view.azimuth=fixed[6];
         view.elevation=fixed[7];
-        view.orbital=['pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar'].includes(id);
-        window.works=coast[id] ? 'coast' : 'port';
+        view.orbital=['pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar','reef-garden','grove-thermal','trees-radar'].includes(id);
+        window.works=grove[id] ? 'grove' : coast[id] ? 'coast' : 'port';
+      }
+      if (id==='free-crown') {
+        const alt=4500,pitch=-62;
+        view.free={...toGeo(at,0,groundRange(alt,pitch)),alt,pitch,yaw:0,fov:1.05,ifov:.000025};
       }
       if (id==='turret') {
         const alt=5000,pitch=-65;
@@ -151,8 +167,9 @@ const {outputFiles} = await build({
       lens.getContext('2d').drawImage(still,0,0);
       return after;
     };
+    const hour=!window.works || view.orbital ? 10800 : window.works==='grove' ? 7510 : 2160;
     window.drawSensor=()=>{
-      sensor.frame(view,window.works && !view.orbital ? 2160 : 10800,size,{destination:lens});
+      sensor.frame(view,hour,size,{destination:lens});
       return sensor.stats().scenes;
     };
   `},
@@ -184,12 +201,21 @@ async function capture(label) {
     try {
       const request = response.request();
       assert.equal(request.method(), 'POST');
-      const {seq,width,height,objects,orbital,depth} = request.postDataJSON();
+      const {seq,width,height,objects,orbital,depth,projection} = request.postDataJSON();
+      if (label==='grove-thermal') assert(Math.abs(projection[12])>1e8,'High zoom satellite regression case lost');
       assert.equal(depth,true);
-      assert.equal(orbital,['orbital','satir','satsar','orbital-shelters','pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar'].includes(label));
+      assert.equal(orbital,['orbital','satir','satsar','orbital-shelters','pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar','reef-garden','grove-thermal','trees-radar'].includes(label));
       assert(Number.isInteger(seq) && seq > 0);
       assert(Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0);
       assert(objects.length > 0, 'Native view has no scene geometry');
+      const trees=objects.filter(o=>/^(coco|thicket|talisay)_/.test(o.id));
+      assert(trees.length<=64);
+      for (const o of trees) {
+        assert.equal(o.crown.length,8);
+        assert(o.crown.every(Number.isFinite));
+        if (label==='free-crown') assert(o.crown.slice(3).some(x=>x!==0));
+        else if (label!=='turret') assert(o.crown.slice(3).every(x=>x===0));
+      }
       assert.match(response.headers()['content-type'], /^application\/octet-stream/);
       const reply = await response.body();
       assert.equal(reply.length,4+width*height*8);
@@ -258,8 +284,13 @@ async function capture(label) {
     const {bytes,ids,...summary}=frame;
     if (works) {
       assert(ids.includes(expected));
-      if (works!=='coast' || expected.startsWith('coral_'))
+      if ((works!=='coast' && works!=='grove') || expected.startsWith('coral_'))
         assert(ids.some(id=>/^[0-9a-f]{64}$/.test(id)), 'Missing surroundings');
+      if (works==='grove') {
+        assert(ids.some(id=>/^(coco|thicket|talisay)_/.test(id)));
+        if (label==='islet-canopy' || label==='salt-scrub')
+          assert(ids.some(id=>id.startsWith(label==='salt-scrub'?'riprap_':'headland_')));
+      }
       if (works==='coast') {
         const family=expected.split('_')[0]+'_';
         const coast=ids.filter(id=>id.startsWith(family));
@@ -318,7 +349,8 @@ try {
     'shelters','orbital-shelters','tank-farm','harbour-tanks','station','station-radar',
     'quay-crane','pier-overhead','dry-dock','wet-dock','dock-gate','ship-hall','dock-thermal','dock-radar',
     'pier-brow','berth-spacer','floating-fender','boat-brow','service-ladder','tender-stairs','berth-overhead',
-    'north-wall','reef-corner','coral-lip','coral-plan','islet-point','channel-reef','shoal-heat','island-radar'];
+    'north-wall','reef-corner','coral-lip','coral-plan','islet-point','channel-reef','shoal-heat','island-radar',
+    'spit-palm','islet-canopy','salt-scrub','reef-garden','port-palms','channel-palm','street-canopy','grove-thermal','trees-radar','free-crown'];
   const requested=process.argv.slice(2);
   for (const label of requested.includes('--all') ? full : requested.length ? requested : ['north-spit','dragon']) {
     assert(full.includes(label));

@@ -84,6 +84,19 @@ For each case, compare `work/before-<case>.png` with `work/unreal-<case>-lens.pn
 
 The camera builds fixed sections once, before browser culling can reorder the island’s draw indices. Only original faces replaced by Blender assets are excluded from the Unreal copy. The browser retains the entire scene for immediate display, concealment and fallback. The renderer fits the directional shadow range to the submitted mesh bounds so that distant camera positions still resolve local shadows.
 
+### Trees and free look
+
+The live camera uses the roots, scales, headings and colour variations of the original trees at both Yulin sites, Fiery Cross and the Bashi Channel entrance. Three Blender variations each of coconut palms, tropical almond trees and low evergreen thickets replace individual trees as the lens resolves them. Their fine botanical details are reconstructions. The browser continues to supply broad canopy coverage, the shadow on the ground, the range pass and immediate imagery during a slew.
+
+The renderer takes at most 64 trees and 410,000 tree vertices within the total frame budget. The selection gives priority to the largest crowns near the aim point. Only roots actually submitted to a complete depth image are masked in the colour pass, even when the browser reorders its instance buffers. The original shadows can still differ from the silhouettes of individual fronds. In free look, the native material uses the game's wind, district coordinates and watch time. A change back to ordinary viewing clears the previous gust.
+
+```bash
+node frontend/tests/unreal.browser.mjs islet-canopy port-palms channel-palm salt-scrub reef-garden
+node frontend/tests/unreal.browser.mjs spit-palm free-crown street-canopy grove-thermal trees-radar
+```
+
+The thermal view checks an oblique satellite projection at high zoom that used to time out. At this scale the two projection offsets can exceed the previous numeric limit. The renderer accepts the larger offsets only in those two matrix entries. The original sensor zoom and collection rules still apply.
+
 ### Coastal camera comparisons
 
 Run the following eight checks in the original sensor lens. Each saves a pair of views in `work/`.
@@ -121,6 +134,16 @@ python Art/Riprap/riprap.py
 python Art/Coral/build.py
 python Art/Headland/headland.py
 ```
+
+To rebuild the nine tree models in the same environment, run the following from the root.
+
+```bash
+python Art/Coco/coco.py
+python Art/Talisay/talisay.py
+python Art/Thicket/build.py
+```
+
+Restart the renderer after replacing model files to release cached geometry.
 
 To regenerate the shared Unreal material after editing `surface.py`, first build the Mac target, then close the renderer. Run the following from the project root.
 

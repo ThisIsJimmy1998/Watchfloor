@@ -19,7 +19,9 @@ async function follow(asset, pir, mode) {
   page.on('request',r=>{
     if (!r.url().endsWith('/api/unreal/frame')) return;
     const {seq,time,orbital,camera,projection,mode,objects}=r.postDataJSON();
-    requests.set(seq,{time,orbital,camera,projection,mode,shore:objects.filter(o=>o.id.startsWith('riprap_')).length});
+    requests.set(seq,{time,orbital,camera,projection,mode,
+      shore:objects.filter(o=>o.id.startsWith('riprap_')).length,
+      trees:objects.filter(o=>o.crown).length});
   });
   try {
     const loaded=page.waitForResponse(r=>r.url().endsWith('/api/world'));
@@ -77,6 +79,19 @@ async function follow(asset, pir, mode) {
       const counts=frames.map(f=>f.shore);
       console.log(asset,'revetments per sample',counts);
       assert(counts.every(n=>n>0 && n<=80),'Missing Fiery Cross stone during playback');
+      // Use the real camera control to resolve individual crowns without
+      // leaving replay, advancing the watch or unlocking a new exposure.
+      const held=await page.evaluate(()=>window.CA.test.sensor().stats().nativeSample);
+      for (let i=0; i<3; ++i) await page.keyboard.press('+');
+      await page.waitForFunction(previous=>{
+        const state=window.CA.test.sensor()?.stats();
+        return state?.nativeSettled && state.nativeSample!==previous;
+      },held,{timeout:30000});
+      const seq=await page.evaluate(()=>window.CA.test.sensor().stats().nativeSample);
+      const zoom=requests.get(seq);
+      console.log(asset,'native tree count after zoom',zoom?.trees);
+      assert(zoom?.trees>0 && zoom.trees<=64 && zoom.orbital===orbital);
+      assert(await page.locator('.wf-camera [data-action=shutter]').isDisabled(),'Zoom unlocked replay shutter');
     }
     // Orbital EO uses a fixed overhead camera with time-varying shear.
     // Aircraft EO moves the camera itself. SAR keeps its plan view.

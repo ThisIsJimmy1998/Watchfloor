@@ -54,10 +54,12 @@ def finish():
 noise = """
 // For shoreline pieces keep the grain in object space when the sensor
 // recentres the entire scene. Local coordinates are in authored metres.
-bool stone = Finish.y > .5;
-float3 metres = stone ? float3(RockXY.xy,RockZ.x) : P.xyz*.01;
+bool tree = Finish.y > 1.5;
+bool stone = !tree && Finish.y > .5;
+float3 metres = (stone || tree) ? float3(RockXY.xy,RockZ.x) : P.xyz*.01;
 float2 p = metres.xy + float2(.32,.71)*metres.z;
 if (stone) p = (p+float2(.56,-.64)*metres.z)*float2(1.73,2.14);
+if (tree) p = (p + float2(.19,.61)*metres.z)*float2(3.61,2.75);
 float v=0.;
 float a=.50;
 [unroll] for(int i=0;i<5;i++){
@@ -78,9 +80,24 @@ ambient = node('ScalarParameter', -960, 510, parameter_name='Sky', default_value
 tone = node('TextureCoordinate', -960, 140)
 metal = node('TextureCoordinate', -960, 690, coordinate_index=1)
 normal = node('PixelNormalWS', -960, 900)
+local_xy = node('TextureCoordinate',-960,1110,coordinate_index=2)
+local_z = node('TextureCoordinate',-960,1320,coordinate_index=3)
+crown = node('VectorParameter',-960,1550,parameter_name='CrownTint',
+             use_custom_primitive_data=True,primitive_data_index=0)
+bend = node('VectorParameter',-960,1770,parameter_name='Bend',
+            use_custom_primitive_data=True,primitive_data_index=4)
+flutter = node('VectorParameter',-960,1990,parameter_name='Flutter',
+               use_custom_primitive_data=True,primitive_data_index=8)
 base = shader(noise + """
 if (Mode > 1.5) return (0.08 + 0.8 * Thermal.y).xxx;
 if (Mode > 0.5) return pow(saturate(Thermal.x),1.6).xxx;
+if (tree) {
+    float blade = smoothstep(.002,.052,Tint.g-Tint.r);
+    float sun = smoothstep(.18,.83,v);
+    float3 leaf = lerp(float3(.73,.82,.83),float3(1.33,1.22,.96),sun);
+    float3 tint = lerp(float3(1.,1.,1.),clamp(Stand.rgb,.25,1.88),blade);
+    return Tint.rgb*tint*lerp((.76+.47*v).xxx,leaf,blade);
+}
 if (stone) {
     // Larger mineral patches break into narrow fissures and chalky
     // inclusions. Suppress the finest strata below pixel scale.
@@ -95,8 +112,7 @@ if (stone) {
 }
 return Tint.rgb * (.82+.34*v);
 """, -100, Tint=rgb, P=wp, Mode=sensor, Thermal=tone, Finish=metal,
-     RockXY=node('TextureCoordinate',-960,1110,coordinate_index=2),
-     RockZ=node('TextureCoordinate',-960,1320,coordinate_index=3))
+     RockXY=local_xy, RockZ=local_z, Stand=crown)
 link(base, prop.MP_BASE_COLOR)
 link(rgb, prop.MP_ROUGHNESS, 'A')
 mask = node('ComponentMask', -350, 300, r=True, g=False, b=False, a=False)
@@ -105,6 +121,20 @@ link(mask, prop.MP_METALLIC)
 link(shader("""
 float3 air = Mode > .5 ? float3(1.,1.,1.) : float3(.64,.78,1.);
 float weight = Mode > 1.5 ? .29 : .09+.23*saturate(.5+.5*N.z);
+if (Finish.y > 1.5 && Mode < .5) {
+    // Dappled sky illumination reaches the lower faces of thin foliage.
+    weight += .16*smoothstep(.003,.067,Pigment.g-Pigment.r);
+}
 return Pigment * air * weight * Intensity;
-""", 550, Pigment=base, Mode=sensor, Intensity=ambient, N=normal), prop.MP_EMISSIVE_COLOR)
+""", 550, Pigment=base, Mode=sensor, Intensity=ambient, N=normal, Finish=metal), prop.MP_EMISSIVE_COLOR)
+# Match the existing free-look branch motion. The supplied phases belong
+# to watch time. A hold, a still camera or reduced motion sends zero bend.
+link(shader("""
+if (Finish.y < 1.5) return float3(0.,0.,0.);
+float h = max(0.,Z.x*Z.y);
+float tip = saturate(.79*h);
+float ripple = sin(Breeze.z + dot(Plan.xy*Z.y,float2(4.8,6.4)));
+return float3(h*tip*(Breeze.xy + Wave.xy*tip*ripple),0.);
+""", 1100, Finish=metal, Z=local_z, Plan=local_xy, Breeze=bend, Wave=flutter),
+     prop.MP_WORLD_POSITION_OFFSET)
 finish()

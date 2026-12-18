@@ -2,6 +2,7 @@
 // the game. Nothing in this module computes tasking, detections or evidence.
 import * as THREE from 'three';
 import {CURVE} from './earth-curve.js';
+import {prepareGroves,visibleGroves,maskedCrowns} from './unreal-groves.js';
 import {reefBed, shoreline} from './unreal-shore.js';
 import {nativeSections, shadowGroups} from './unreal-sections.js';
 
@@ -168,7 +169,7 @@ function candidates(shown, vp, cache, sections, width) {
         n: id ? fixture?.[1] ?? ({dragon:52000,amphib:56500,ssbn_dock:39000})[id] ?? (id.startsWith('trawler') ? 17000 : 65000) : geometry.attributes.position.count});
     });
   }
-  parts.push(...shoreline(shown,vp,lens,width));
+  parts.push(...shoreline(shown,vp,lens,width),...visibleGroves(shown,vp,lens,width));
   return parts.sort((a,b) => a.rank-b.rank);
 }
 
@@ -256,6 +257,12 @@ export function unrealCamera(scene, camera, sun, sky) {
         const root=entry.scn.group, yard=last.yards.has(root.id);
         root.traverseVisible(o=>{
           if (!o.isMesh) return;
+          const stand=last.groves.get(o.id);
+          if (stand) {
+            replaced.push([o,o.geometry,o.material]);
+            o.material=maskedCrowns(o,stand);
+            return;
+          }
           const split=yard && proxies.get(o);
           if (!split && !last.models.has(o.id)) return;
           replaced.push([o,o.geometry,o.material]);
@@ -300,6 +307,7 @@ export function unrealCamera(scene, camera, sun, sky) {
     state.clip = new THREE.Vector2(-packet.projection[10],packet.projection[14]);
     state.models = new Set();
     state.yards = new Set();
+    state.groves = new Map();
     const visible = candidates(shown, vp, cache, sections, width);
     let vertices = 0, fresh = 0, added = 0;
     for (const part of visible) {
@@ -324,7 +332,12 @@ export function unrealCamera(scene, camera, sun, sky) {
         if (!id) continue;
       }
       vertices += part.n;
-      packet.objects.push({id, m:part.m});
+      packet.objects.push({id, m:part.m, crown:part.crown});
+      if (part.crown) {
+        let roots=state.groves.get(part.batch);
+        if (!roots) state.groves.set(part.batch,roots=new Set());
+        roots.add(part.rootKey);
+      }
       if (part.model) {
         if (part.model.isMesh) state.models.add(part.model.id);
         else state.yards.add(part.root.id);
@@ -441,5 +454,5 @@ export function unrealCamera(scene, camera, sun, sky) {
   function dispose() {
     clear(); scene.remove(layer); layer.material.dispose(); layer.geometry.dispose(); shadowOnly.dispose();
   }
-  return {prepare, render, update, finishOrbital, park:()=>clear(true), pending:()=>!!pending || refresh || (retry > 0 && performance.now() >= retry), current:()=>displayed, settled:()=>!!displayed && !busy && !pending && !last?.more, hide:()=>{layer.visible=false;}, clear, dispose};
+  return {prepare, prepareGroves, render, update, finishOrbital, park:()=>clear(true), pending:()=>!!pending || refresh || (retry > 0 && performance.now() >= retry), current:()=>displayed, settled:()=>!!displayed && !busy && !pending && !last?.more, hide:()=>{layer.visible=false;}, clear, dispose};
 }

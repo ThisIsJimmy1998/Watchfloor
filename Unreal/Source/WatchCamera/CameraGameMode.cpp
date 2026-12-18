@@ -36,19 +36,33 @@ namespace
     }
 
     template<int32 Count>
-    bool Numbers(const FJsonObject& Data, const TCHAR* Key, double (&Values)[Count])
+    bool Numbers(const FJsonObject& Data, const TCHAR* Key, double (&Values)[Count], bool Projection = false)
     {
         const TArray<TSharedPtr<FJsonValue>>* Source;
         if (!Data.TryGetArrayField(Key, Source) || Source->Num() != Count) return false;
         for (int32 I = 0; I < Count; ++I)
         {
+            // The two image offsets include range times the satellite
+            // shear. At high magnification these can exceed 1e8 even
+            // when the lens is aimed directly at the site centre.
+            const double Limit = Projection && (I == 12 || I == 13) ? 1.e11 : 1.e8;
             if (!(*Source)[I]->TryGetNumber(Values[I]) || !FMath::IsFinite(Values[I]) ||
-                FMath::Abs(Values[I]) > 1.e8) return false;
+                FMath::Abs(Values[I]) > Limit) return false;
         }
         return true;
     }
 
     FVector Axis(const double* M) { return FVector(M[0], M[2], M[1]); }
+
+    // Scale back from the authored metre dimensions to the tree space
+    // used by the original canopy shader. The transform carries tree size.
+    double CrownScale(const FString& Key)
+    {
+        if (Key.StartsWith(TEXT("coco_"))) return .1;
+        if (Key.StartsWith(TEXT("talisay_"))) return .216;
+        if (Key.StartsWith(TEXT("thicket_"))) return .304;
+        return 0.;
+    }
 
     FString MeshPath(const FString& Exchange, const FString& Id)
     {
@@ -126,7 +140,8 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
     TArray<FColor> Colors;
     TArray<FVector2D> Sensor, Finish, RockXY, RockZ;
     const bool Stone = Key.StartsWith(TEXT("riprap_")) || Key.StartsWith(TEXT("coral_")) || Key.StartsWith(TEXT("headland_"));
-    if (Stone) { RockXY.Reserve(N); RockZ.Reserve(N); }
+    const double Tree = CrownScale(Key);
+    if (Stone || Tree > 0.) { RockXY.Reserve(N); RockZ.Reserve(N); }
     TArray<int32> Triangles;
     const bool Afloat = Key.StartsWith(TEXT("workboat")) || Key.StartsWith(TEXT("destroyer")) || Key.StartsWith(TEXT("trawler")) ||
         Key.StartsWith(TEXT("camel_")) || Key == TEXT("pneumatic") ||
@@ -145,11 +160,11 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
         Normals.Add(FVector(V.NX, V.NZ, V.NY).GetSafeNormal());
         Colors.Emplace(V.R, V.G, V.B, V.Roughness);
         Sensor.Emplace(V.Radar / 255., V.Heat / 255.);
-        Finish.Emplace(V.Metal / 255., Stone ? 1. : 0.);
-        if (Stone)
+        Finish.Emplace(V.Metal / 255., Tree > 0. ? 2. : Stone ? 1. : 0.);
+        if (Stone || Tree > 0.)
         {
             RockXY.Emplace(Position.X, Position.Y);
-            RockZ.Emplace(Position.Z, 0.);
+            RockZ.Emplace(Position.Z, Tree);
         }
     }
     Triangles.SetNumUninitialized(Indices ? Indices : N);
@@ -196,7 +211,7 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     const TArray<TSharedPtr<FJsonValue>>* Objects;
     if (!View->TryGetNumberField(TEXT("width"), W) || !View->TryGetNumberField(TEXT("height"), H) ||
         W < 16 || H < 16 || W > 1920 || H > 1920 || W*H > 2100000 ||
-        !Numbers(*View, TEXT("camera"), C) || !Numbers(*View, TEXT("projection"), Q) ||
+        !Numbers(*View, TEXT("camera"), C) || !Numbers(*View, TEXT("projection"), Q, true) ||
         !Numbers(*View, TEXT("sun"), Light) || !Numbers(*View, TEXT("tint"), Tint) ||
         !View->TryGetNumberField(TEXT("power"), Power) || !View->TryGetNumberField(TEXT("ambient"), Ambient) ||
         !View->TryGetStringField(TEXT("mode"), Mode) ||
@@ -265,6 +280,19 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
         const FVector Scale(X.Size(), Y.Size(), Z.Size());
         if (Scale.GetMin() <= 0.000001 || Scale.GetMax() > 1.e5) { Part->SetVisibility(false); continue; }
         Part->SetWorldTransform(FTransform(FRotationMatrix::MakeFromXZ(X, Z).ToQuat(), Axis(M+12)*100., Scale));
+        if (CrownScale(Key) > 0.)
+        {
+            // The instance pool is reused between samples. Clear any old
+            // gust when returning to a stationary lens or to still air.
+            double Canopy[8];
+            const bool Valid = Numbers(**Object, TEXT("crown"), Canopy);
+            auto ValueAt = [&](int32 Index, double Limit, double Fallback = 0.) {
+                return Valid ? FMath::Clamp(Canopy[Index], -Limit, Limit) : Fallback;
+            };
+            Part->SetCustomPrimitiveDataVector3(0, FVector(ValueAt(0,2.,1.), ValueAt(1,2.,1.), ValueAt(2,2.,1.)));
+            Part->SetCustomPrimitiveDataVector3(4, FVector(ValueAt(3,200.), ValueAt(4,200.), ValueAt(5,1.e5)));
+            Part->SetCustomPrimitiveDataVector2(8, FVector2D(ValueAt(6,30.), ValueAt(7,30.)));
+        }
         Part->SetVisibility(true);
         ++Submitted;
         const double Depth = FVector::DotProduct(Part->Bounds.Origin - Eye, Forward);
