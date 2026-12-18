@@ -204,7 +204,12 @@ class Handler(local.Handler):
             return self._error(HTTPStatus.SERVICE_UNAVAILABLE, "Frame exchange unavailable")
         if frame is None:
             return self._error(HTTPStatus.GATEWAY_TIMEOUT, "Renderer did not return this frame")
-        self._reply(HTTPStatus.OK, frame, "application/octet-stream")
+        # Leaving the sensor aborts its pending fetch. The simulation and
+        # next request are independent of that client.
+        try:
+            self._reply(HTTPStatus.OK, frame, "application/octet-stream")
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
 
 
 def make_server(port=8876, *, exchange, data_dir=local.SAVE_ROOT, **options):

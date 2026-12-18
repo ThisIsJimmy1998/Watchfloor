@@ -45,6 +45,11 @@ trap 'exit 143' TERM HUP
 [[ -f "$PROJECT" ]] || fail "Cannot find $PROJECT"
 [[ -d "$DEVELOPER_DIR" ]] || fail "Install Xcode or set DEVELOPER_DIR."
 if curl --noproxy '*' -s --max-time 2 "$URL/api/unreal/ready" >/dev/null; then
+    if [[ -f "$EXCHANGE/ready.txt" ]] && curl --noproxy '*' -fs --max-time 2 "$URL/api/unreal/ready" | grep -q '"ready":true'; then
+        echo "Watchfloor is already running at $URL/?unreal=1"
+        if [[ "${WATCHFLOOR_OPEN:-1}" == "1" ]]; then open "$URL/?unreal=1"; fi
+        exit 0
+    fi
     fail "Port 8876 is already serving an application. Stop that instance first."
 fi
 
@@ -76,14 +81,15 @@ fi
 echo "Building WatchCameraEditor for Mac..."
 cd "$ROOT/Unreal"
 "$BUILD" WatchCameraEditor Mac Development -Project="$PROJECT" -NoHotReloadFromIDE -MaxParallelActions=4
-mkdir -p "$EXCHANGE"
+mkdir -p "$EXCHANGE" "$ROOT/Unreal/Saved/Logs"
 cd "$ROOT"
-"$PY" -m watchfloor.unreal_feed --port 8876 --data-dir "$ROOT/runs/continuous" --exchange "$EXCHANGE" &
+"$PY" -m watchfloor.unreal_feed --port 8876 --data-dir "${WATCHFLOOR_DATA_DIR:-$ROOT/runs/continuous}" --exchange "$EXCHANGE" &
 SERVER_PID=$!
 cd "$ROOT/Unreal"
 STAMP="$(mktemp "$EXCHANGE/.launch.XXXXXXXX")"
 "$EDITOR" "$PROJECT" -game -RenderOffscreen -windowed -ResX=160 -ResY=90 \
-    -nosplash -unattended -nosound -nosync -nop4 -NoCrashDialog -NoAnalytics &
+    -nosplash -unattended -nosound -nosync -nop4 -NoCrashDialog -NoAnalytics \
+    -abslog="$ROOT/Unreal/Saved/Logs/WatchCamera.log" &
 CAMERA_PID=$!
 
 echo "Waiting for the camera. The first launch may compile shaders."
@@ -101,7 +107,7 @@ done
 
 echo "Watchfloor is ready at $URL/?unreal=1"
 echo "Keep this Terminal window open. Press Control-C to stop both processes."
-open "$URL/?unreal=1"
+if [[ "${WATCHFLOOR_OPEN:-1}" == "1" ]]; then open "$URL/?unreal=1"; fi
 while kill -0 "$SERVER_PID" 2>/dev/null && kill -0 "$CAMERA_PID" 2>/dev/null; do
     sleep 1
 done

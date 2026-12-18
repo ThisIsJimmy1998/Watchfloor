@@ -1441,8 +1441,9 @@ export const vehicles = {
   tel(g, x, z, h) { return stand(g, shared('tel', telModel), x, z, h, PAD_TOP); },
   // The antenna turns with the watch clock (userData.spin, radians a second about its own axis); `phase` sets where in the turn it starts.
   radar(g, x, z, phase = 0) {
-    stand(g, shared('radar/site', radarSiteModel), x, z);
+    stand(g, shared('radar/site', radarSiteModel), x, z).userData.unrealAsset = 'radarsite';
     const mount = new THREE.Group(), head = kitMesh(shared('radar/head', radarHeadModel));
+    head.userData.unrealAsset = 'radarhead';
     mount.position.set(x, PAD_TOP + 3.4, z); mount.rotation.y = phase; head.userData.spin = .6; mount.add(head); g.add(mount);
     return head;
   },

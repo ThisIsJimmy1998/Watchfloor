@@ -36,6 +36,9 @@ async function upload(data, signal) {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
   const id = Array.from(hash, x => x.toString(16).padStart(2,'0')).join('');
   const result = await fetch('/api/unreal/mesh/'+id, {method:'POST', body:data, signal});
+  // Keep the named Blender models live even when the exchange cache is
+  // full. Leave uncached scenery to the original local renderer.
+  if (result.status === 507 || result.status === 413) return false;
   if (!result.ok) throw Error('mesh '+result.status);
   return id;
 }
@@ -48,9 +51,9 @@ function candidates(shown, vp, cache) {
     root.updateWorldMatrix(true, true);
     root.traverseVisible(o => {
       const id = o.userData.unrealAsset;
-      if (id === 'stores') {
+      if (id === 'stores' || id === 'tower') {
         bound.center.setFromMatrixPosition(o.matrixWorld);
-        bound.radius = 83;
+        bound.radius = id === 'stores' ? 83 : 46;
         if (!lens.intersectsSphere(bound)) return;
       } else {
         if (!o.isMesh || o.isInstancedMesh || !o.material?.visible || o.material.transparent) return;
@@ -83,7 +86,7 @@ export function groundProjection(vp) {
 
 export function unrealCamera(scene, camera, sun, sky) {
   if (typeof location === 'undefined' || new URLSearchParams(location.search).get('unreal') !== '1' ||
-      !['127.0.0.1','localhost','[::1]'].includes(location.hostname) || !globalThis.crypto?.subtle) return null;
+      !['127.0.0.1','localhost','[::1]'].includes(location.hostname) || !globalThis.crypto?.subtle || !globalThis.AbortSignal?.any || !AbortSignal.timeout) return null;
   const uniforms = {feed:{value:null}, warp:{value:new THREE.Matrix3()}};
   const layer = new THREE.Mesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial({
     uniforms, transparent:true, depthWrite:false, depthTest:false,
@@ -105,21 +108,25 @@ export function unrealCamera(scene, camera, sun, sky) {
   }));
   layer.name = 'WatchCamera';
   layer.frustumCulled = false;
-  layer.renderOrder = 8; // under the game's original cloud, rain and sensor passes
+  layer.renderOrder = -1; // before transparent wakes, nets, smoke and weather
   layer.visible = false;
   scene.add(layer);
 
+  // Free look immediately hides the overlay for the separate depth-only
+  // pass. Record the sequence actually drawn during the colour pass.
+  let displayed = null;
+  layer.onAfterRender = () => { displayed = last?.seq; };
   let busy = false, refresh = false, retry = 0, readyUntil = 0, cache = new WeakMap(), last, pending, run = new AbortController();
   const vp = new THREE.Matrix4(), ahead = new THREE.Vector3(), current = new THREE.Matrix3();
   function clear() {
-    run.abort(); run = new AbortController();
+    run.abort(); run = new AbortController(); retry = 0;
     layer.visible = false;
     uniforms.feed.value?.dispose(); uniforms.feed.value = null;
-    refresh = false; pending = last = null;
+    displayed = null; refresh = false; pending = last = null;
   }
 
-  async function request(view, shown, t, key, width, height, signal) {
-    if (performance.now() > readyUntil) {
+  async function request(view, shown, t, key, width, height, signal, exact = false) {
+    if (!exact && performance.now() > readyUntil) {
       const r = await fetch('/api/unreal/ready', {cache:'no-store',signal});
       if (!r.ok || !(await r.json()).ready) throw Error('offline');
       if (signal.aborted) return;
@@ -137,30 +144,40 @@ export function unrealCamera(scene, camera, sun, sky) {
     for (const part of visible) {
       if (vertices + part.n > 1800000 || packet.objects.length >= 400) continue;
       let id = part.id || cache.get(part.geometry);
+      if (id === false) continue;
       if (!id) {
-        if (fresh >= 8) { state.more = true; continue; }
+        if (!exact && fresh >= 8) { state.more = true; continue; }
         const binary = encodeMesh(part.geometry, part.material);
         if (!binary) continue;
         id = await upload(binary, signal);
         cache.set(part.geometry, id);
         ++fresh;
+        if (!id) continue;
       }
       vertices += part.n;
       packet.objects.push({id, m:part.m});
     }
-    if (!packet.objects.length) { retry = performance.now()+100; return; }
+    if (!packet.objects.length) return;
     const response = await fetch('/api/unreal/frame', {method:'POST', signal,
       headers:{'Content-Type':'application/json'}, body:JSON.stringify(packet)});
     if (!response.ok) throw Error('frame '+response.status);
     const raw = await response.arrayBuffer();
-    if (signal.aborted || raw.byteLength !== 4+4*width*height || new DataView(raw).getUint32(0,true) !== seq) return;
-    pending = {...state, bytes:new Uint8Array(raw, 4)};
+    if (signal.aborted) return;
+    if (raw.byteLength !== 4+4*width*height || new DataView(raw).getUint32(0,true) !== seq) throw Error('Unmatched camera sample');
+    return {...state, bytes:new Uint8Array(raw, 4)};
   }
 
-  function update(view, t, all, frameId, rw, rh) {
-    layer.visible = false; refresh = false;
+  function update(view, t, all, frameId, rw, rh, still = null) {
+    displayed = null; layer.visible = false; refresh = false;
     const shown = all.filter(s => sites.has(s.entry.pir.key));
-    if (!shown.length) return;
+    // Some deception meshes are opaque and others are transmissive. The
+    // original lens always owns the entire optical/thermal image in that
+    // case, including adjacent sites at the same port.
+    const obscured = view.mode !== 'SAR' && view.mode !== 'ISAR' && shown.some(s => s.entry.ccd);
+    if (!shown.length || obscured) {
+      if (busy || pending || last || retry) clear();
+      return;
+    }
     const key = [frameId,view.mode,!!view.free,!!view.orbital,...shown.map(s=>s.entry.key).sort()].join('|');
     const now = performance.now(), scale = Math.min(1.5, 1440/Math.max(rw,rh), Math.sqrt(1700000/(rw*rh)));
     const width = Math.max(16,Math.round(rw*scale)), height = Math.max(16,Math.round(rh*scale));
@@ -168,8 +185,18 @@ export function unrealCamera(scene, camera, sun, sky) {
     camera.getWorldDirection(ahead);
     vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     current.copy(groundProjection(vp));
-    if (pending) {
-      last = pending; pending = null;
+    if (still && !still.sample) {
+      // Snapshot camera, transforms, time and visible materials before
+      // yielding. A shutter cannot use a nearby preview from a moving view.
+      const owner = run.signal;
+      still.ready = request(view,shown,t,key,width,height,AbortSignal.any([owner,AbortSignal.timeout(2200)]),true)
+        .then(sample => owner.aborted ? null : sample).catch(() => null);
+      return;
+    }
+    if (still && (still.sample.key !== key || still.sample.t !== t || !still.sample.vp.equals(vp))) return;
+    if (still || pending) {
+      last = still?.sample || pending;
+      if (!still) pending = null;
       let texture = uniforms.feed.value;
       if (!texture || texture.image.width !== last.width || texture.image.height !== last.height) {
         texture?.dispose();
@@ -184,11 +211,14 @@ export function unrealCamera(scene, camera, sun, sky) {
       const m = warp.elements;
       layer.visible = m[8] > 0 && Math.abs(m[6])+Math.abs(m[7]) < .35 && Math.abs(m[0]-1)+Math.abs(m[4]-1)<.35;
     }
-    if (busy || now < retry || (same && !last.more && last.width===width && last.height===height)) return;
-    busy = true;
-    const signal = run.signal;
-    request(view,shown,t,key,width,height,signal).catch(() => {
-      if (signal.aborted) return;
+    if (still || busy || now < retry || (same && !last.more && last.width===width && last.height===height)) return;
+    busy = true; retry = 0;
+    const owner = run.signal;
+    const signal = AbortSignal.any([owner,AbortSignal.timeout(2800)]);
+    request(view,shown,t,key,width,height,signal).then(sample => {
+      if (sample && !owner.aborted) pending = sample;
+    }).catch(() => {
+      if (owner.aborted) return;
       retry = performance.now()+1400;
       readyUntil = 0; cache = new WeakMap();
     }).finally(() => { busy = false; });
@@ -196,5 +226,5 @@ export function unrealCamera(scene, camera, sun, sky) {
   function dispose() {
     clear(); scene.remove(layer); layer.material.dispose(); layer.geometry.dispose();
   }
-  return {update, pending:()=>!!pending || refresh, current:()=>layer.visible ? last?.seq : null, hide:()=>{layer.visible=false;}, clear, dispose};
+  return {update, pending:()=>!!pending || refresh || (retry > 0 && performance.now() >= retry), current:()=>displayed, hide:()=>{layer.visible=false;}, clear, dispose};
 }

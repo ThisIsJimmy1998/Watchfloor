@@ -23,3 +23,37 @@ The launcher can also do the Python setup automatically. It first checks this ch
 - Keep port 8876 available and use one renderer per exchange directory. The server binds to IPv4 loopback and preserves the original restriction on launching when `APP_PASSCODE` is configured.
 - Allow time for first-run shader compilation. The launcher waits up to ten minutes. Check Terminal and `Unreal/Saved/Logs/WatchCamera.log` if setup fails.
 - [Renderer status](http://127.0.0.1:8876/api/unreal/ready) should show `{"ready":true}` during use. To compare the original camera while the server is running, open [Watchfloor without the Unreal flag](http://127.0.0.1:8876/).
+
+## What the lens shows
+
+The local Unreal project runs an offscreen camera on Metal. It receives the in-game projection, pose, object transforms, visible variants, sensor mode and illumination. It renders a transparent layer from the Blender models and eligible scene meshes. The original game draws terrain, water, wakes, atmospheric effects and sensor processing. The globe, assignments, sensor availability, grading, reports and save format stay in the game.
+
+| Game location | Requirements | Blender additions |
+| --- | --- | --- |
+| Yulin | AMPHIB, SORTIE | Type 075 and three marine stores buildings |
+| Yulin | SUBS | Surfaced ballistic missile and attack submarines |
+| Fiery Cross | RADARS, FIGHTERS | Radar trailer and turning array, parked fighter, control tower and attached operations wing |
+| Bashi Channel | COMBATANTS, BARRIER | Two destroyer deck arrangements and two workboat loads |
+| Scarborough Shoal and approaches | MILITIA, SAG, DREDGE | Six trawler finishes and cargo combinations, helicopter and clear decks, cruiser, dredger |
+
+Each watch selects a subset of requirements. Models follow the exercise's measured silhouettes. Some small details are reconstructions where the supplied images lack close views. The dry dock, decoys, awnings and unmatched variants retain the game models. No photographs are sent to the renderer.
+
+The browser always draws the original view first. During a small pan the lens reprojects the latest matching sample onto the water plane. Fast turns, missing samples and unavailable services leave the original view visible. An optical or thermal scene with active concealment keeps the original masks and image. Radar follows the existing detection rules. The shutter records the original exposure immediately and uses only a matching native image for refinement. Closing the feed or timing out keeps the original rendering available.
+
+## Test on Mac
+
+Start the launcher. With the frontend dependencies installed, run the checks below in a second terminal from the project root. Set `WATCHFLOOR_CHROME` if Chromium is installed outside Playwright's default location. Set `WATCHFLOOR_GPU=1` for Metal in the native camera checks.
+
+```bash
+npm test
+python -m pytest tests/test_unreal_feed.py
+node frontend/tests/unreal.browser.mjs --all
+```
+
+The browser checks use isolated examples of the ten sites. They verify matching frame IDs, nonempty pixel data and a completed draw in the original lens. They also exercise free look and an IR still after an optical preview. Compare the resulting `work/unreal-*-lens.png` pictures to the corresponding `-raw.png` files. The raw files show just the native layer in linear light. The screenshots reflect the exercise's resolution limits. Pass an individual case such as `turret`, `tower` or `dragon` instead of `--all` to isolate a view.
+
+## Artist workflow
+
+The Blender source and generators live under `Art`. The project loads the committed WFR1 model files directly. Only regeneration requires a Python environment with Blender's `bpy` module. Run `python Art/export.py` for the common set and the `export_*.py` scripts under `Art/Bashi`, `Art/Boats`, `Art/Radars` and `Art/Flightline` for the other families. All positions are in metres. The exporter maps Blender coordinates to the game's east, up and south axes. The renderer converts to Unreal centimetres, and the sensor material reads optical colour, radar response, thermal response, roughness and metalness.
+
+The first connection can take longer while geometry is uploaded locally. Each frame has a bounded mesh and vertex budget. A large overview may use the original models for background detail. This is a hybrid development build. Full native environments, depth matching for every foreground obstruction, and a standalone packaged renderer are still in progress.

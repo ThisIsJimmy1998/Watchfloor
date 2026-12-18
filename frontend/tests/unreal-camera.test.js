@@ -1,0 +1,240 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
+import {setImmediate as settle} from 'node:timers/promises';
+import * as THREE from 'three';
+import {encodeMesh, groundProjection, unrealCamera} from '../src/unreal-camera.js';
+
+test('WFR1 encodes normalized geometry, sensor channels and indices in native byte order', () => {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-1.25,2,8, 0,1,0, 1,0,0], 3));
+  g.setAttribute('normal', new THREE.Int16BufferAttribute([-32767,0,32767, 0,32767,0, 0,0,32767], 3, true));
+  g.setAttribute('color', new THREE.Uint8BufferAttribute([200,100,40, 128,64,32, 0,0,0], 3, true));
+  g.setAttribute('tone', new THREE.Uint8BufferAttribute([23,171, 0,255, 255,0], 2, true));
+  g.setAttribute('deckLight', new THREE.Float32BufferAttribute([0,1,1], 1));
+  g.setIndex([2,0,1]);
+  const bytes = Buffer.from(encodeMesh(g, {roughness:.8, metalness:.2}));
+  assert.equal(bytes.length, 12+3*24+3*4);
+  assert.equal(bytes.toString('ascii',0,4), 'WFR1');
+  assert.equal(bytes.readUInt32LE(4), 3);
+  assert.equal(bytes.readUInt32LE(8), 3);
+  assert.deepEqual([12,16,20].map(i => bytes.readFloatLE(i)), [-1.25,2,8]);
+  assert.deepEqual([...bytes.subarray(24,36)], [129,0,127,23,70,35,14,171,204,51,0,0]);
+  assert.deepEqual([...bytes.subarray(52,55)], [128,64,32]);
+  assert.deepEqual([84,88,92].map(i => bytes.readUInt32LE(i)), [2,0,1]);
+  g.setIndex(null);
+  assert.equal(encodeMesh(g, {}).byteLength, 84);
+  g.setIndex([1,2]);
+  assert.equal(encodeMesh(g, {}), null);
+  assert.equal(encodeMesh({attributes:{position:{count:1200000}}}, {}), null);
+});
+
+function lens() {
+  const camera = new THREE.PerspectiveCamera(40, 4/3, .1, 1000);
+  camera.position.set(2,10,15);
+  camera.lookAt(0,0,0);
+  camera.updateMatrixWorld();
+  return camera;
+}
+
+test('ground warp reprojects an off-center crop into the old oblique lens', () => {
+  const eye = lens();
+  const ground = () => groundProjection(new THREE.Matrix4().multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse));
+  const points = [[0,0],[-2,3],[1,-1]].map(([x,z]) => new THREE.Vector3(x,0,z));
+  const old = points.map(p => p.clone().project(eye));
+  const warp = ground();
+  eye.position.x += .4;
+  eye.lookAt(.5,0,0);
+  eye.setViewOffset(800,600,40,65,640,480);
+  eye.updateMatrixWorld();
+  warp.multiply(ground().invert());
+  points.forEach((p,i) => {
+    const q = p.project(eye).setZ(1).applyMatrix3(warp);
+    assert.ok(Math.hypot(q.x/q.z-old[i].x,q.y/q.z-old[i].y) < 1e-10);
+  });
+});
+
+// Use a fixed exercise time and a separately controlled wall clock. All
+// network responses settle in microtasks, including the fetch body reads.
+function rig(t) {
+  const state = {now:100, online:true, ready:0, packets:[], errors:[]};
+  function replace(name,value) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis,name);
+    Object.defineProperty(globalThis,name,{configurable:true,value});
+    t.after(() => {
+      if (descriptor) Object.defineProperty(globalThis,name,descriptor);
+      else delete globalThis[name];
+    });
+  }
+  replace('location',new URL('http://127.0.0.1:8876/?unreal=1'));
+  if (!globalThis.crypto?.subtle) replace('crypto',webcrypto);
+  replace('performance',{now:()=>state.now});
+  replace('fetch',async (url,init) => {
+    if (url === '/api/unreal/ready') {
+      state.ready++;
+      return {ok:true,json:async()=>({ready:state.online})};
+    }
+    if (url !== '/api/unreal/frame' || init.method !== 'POST') {
+      state.errors.push(url);
+      return {ok:false};
+    }
+    const packet = JSON.parse(init.body);
+    state.packets.push(packet);
+    const data = new ArrayBuffer(4+packet.width*packet.height*4);
+    new DataView(data).setUint32(0,state.stale ? packet.seq-1 : packet.seq,true);
+    new Uint8Array(data,4).fill(255);
+    await state.delay;
+    return {ok:true,arrayBuffer:async()=>data};
+  });
+  const scene = new THREE.Scene();
+  const feed = unrealCamera(scene,lens(),new THREE.DirectionalLight(),new THREE.HemisphereLight());
+  const layer = scene.getObjectByName('WatchCamera');
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());
+  mesh.userData.unrealAsset = 'amphib';
+  const entry = {key:'p1',pir:{key:'AMPHIB'},scn:{group:new THREE.Group().add(mesh)}};
+  const shown = [{entry}];
+  const concealed = [...shown,{entry:{key:'p2/ccd',pir:{key:'SORTIE'},ccd:true,scn:{group:new THREE.Group()}}}];
+  const draw = (mode='EO',sites=shown) => feed.update({mode},42,sites,'sector',64,48);
+  t.after(() => {
+    feed.dispose();
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+    assert.deepEqual(state.errors,[]);
+  });
+  return {feed,layer,state,draw,shown,concealed};
+}
+
+test('a paused offline camera wakes for retry and only reports a rendered color sample', async t => {
+  const {feed,layer,state,draw} = rig(t);
+  state.online = false;
+  draw();
+  await settle();
+  assert.equal(state.ready,1);
+  assert.equal(feed.pending(),false);
+  state.now += 3000;
+  state.online = true;
+  assert.equal(feed.pending(),true);
+  draw();
+  await settle();
+  assert.equal(state.ready,2);
+  assert.equal(feed.pending(),true);
+  draw();
+  await settle();
+  assert.equal(feed.pending(),true);
+  draw();
+  assert.equal(layer.visible,true);
+  assert.equal(feed.current(),null);
+  layer.onAfterRender();
+  feed.hide(); // depth pass must leave the color sample identifiable
+  assert.equal(feed.current(),state.packets[0].seq);
+  assert.equal(feed.pending(),false);
+  feed.clear();
+  assert.equal(feed.current(),null);
+});
+
+test('reject a stale reply even when dimensions and site match', async t => {
+  const {feed,layer,state,draw} = rig(t);
+  draw();
+  await settle();
+  state.stale = true;
+  draw();
+  await settle();
+  assert.equal(state.packets.length,1);
+  draw();
+  assert.equal(layer.visible,false);
+  assert.equal(feed.current(),null);
+});
+
+test('an EO reply arriving after a switch cannot appear on IR, or vice versa', async t => {
+  const {feed,layer,state,draw} = rig(t);
+  draw();
+  await settle();
+  let release;
+  state.delay = new Promise(resolve => { release = resolve; });
+  draw();
+  draw('IR');
+  release();
+  await settle();
+  draw('IR');
+  assert.equal(layer.visible,false);
+  await settle();
+  draw('IR');
+  assert.deepEqual(state.packets.map(p=>p.mode),['EO','IR']);
+  assert.equal(layer.visible,true);
+  layer.onAfterRender();
+  assert.equal(feed.current(),state.packets[1].seq);
+  draw('EO');
+  assert.equal(layer.visible,false);
+  assert.equal(feed.current(),null);
+});
+
+test('leaving the eligible sites clears a queued frame without a redraw loop', async t => {
+  const {feed,layer,draw} = rig(t);
+  draw();
+  await settle();
+  draw();
+  await settle();
+  assert.equal(feed.pending(),true);
+  draw('EO',[]);
+  assert.equal(feed.pending(),false);
+  assert.equal(layer.visible,false);
+  assert.equal(feed.current(),null);
+});
+
+test('a late reply after leaving a site cannot wake the inactive camera', async t => {
+  const {feed,layer,state,draw} = rig(t);
+  draw();
+  await settle();
+  let release;
+  state.delay = new Promise(resolve => { release = resolve; });
+  draw();
+  assert.equal(state.packets.length,1);
+  draw('EO',[]);
+  release();
+  await settle();
+  state.now += 5000;
+  assert.equal(feed.pending(),false);
+  assert.equal(layer.visible,false);
+  assert.equal(feed.current(),null);
+});
+
+for (const mode of ['EO','IR','SAR','ISAR']) test(mode+' honors adjacent site concealment for optical and thermal only', async t => {
+  const {draw,concealed,layer,state} = rig(t);
+  draw(mode);
+  await settle();
+  draw(mode);
+  await settle();
+  draw(mode);
+  assert.equal(layer.visible,true);
+  draw(mode,concealed);
+  await settle();
+  draw(mode,concealed);
+  const radar = mode==='SAR' || mode==='ISAR';
+  assert.equal(layer.visible,radar);
+  assert.equal(state.packets.some(p=>p.sites.includes('SORTIE')),radar);
+});
+
+
+test('the shutter rejects a nearby live preview and requires its exact time and sensor', async t => {
+  const {feed,layer,draw,shown} = rig(t);
+  draw();
+  await settle();
+  draw();
+  await settle();
+  draw();
+  assert.equal(layer.visible,true);
+  const shot = {};
+  const expose = (mode,time) => feed.update({mode},time,shown,'sector',64,48,shot);
+  expose('EO',42.1);
+  assert.equal(layer.visible,false);
+  shot.sample = await shot.ready;
+  assert.ok(shot.sample);
+  expose('EO',42.2);
+  assert.equal(layer.visible,false);
+  expose('IR',42.1);
+  assert.equal(layer.visible,false);
+  expose('EO',42.1);
+  assert.equal(layer.visible,true);
+  layer.onAfterRender();
+  assert.equal(feed.current(),shot.sample.seq);
+});

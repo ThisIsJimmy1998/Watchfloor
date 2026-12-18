@@ -9,7 +9,7 @@ import {collectorTask} from './tasking-ui.js';
 import {mountViewfinder} from './viewfinder.js';
 import {createSensorView, groundScale, groundPoint, projectorOf} from './sensor-view.js';
 import {saveImage} from './library.js';
-import {markOf} from './pictures.js';
+import {markOf, paintExposure} from './pictures.js';
 import {conditions} from './weather-visuals.js';
 import {adjustPlayback, clockText, countdownText} from './timeline.js';
 import {dtg, roll, pct, km, toward} from './geo.js';
@@ -634,14 +634,13 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     busy = true;
     // Keep the last preview on screen while the full image renders once.
     ui.saving();
-    const image = view.frame(taken.view, t, shot), copy = document.createElement('canvas');
+    const copy = document.createElement('canvas'), log = game.log;
+    const refine = paintExposure(view, taken.view, t, shot, copy, () => !disposed && game.log === log);
     record.frame = view.frameId();                        // the frame of the world it was drawn in, to draw it again in the same one
-    copy.width = image.width; copy.height = image.height;
-    copy.getContext('2d').drawImage(image, 0, 0);
     // Commit the complete record before yielding. A return to the map or a
     // collector switch during JPEG encoding must not lose an exposure.
-    const log = game.log;
     game.addShot(record);
+    if (refine) await refine;
     const stored = await saveImage(world, id, copy, markOf(record), () => game.log === log);
     if (disposed || game.log !== log) return;
     busy = false;

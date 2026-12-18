@@ -54,6 +54,8 @@ export function nativeHull(kind, options = {}) {
   if (options.dock || options.awning) return null;
   const deck = options.helicopter ? '_helo' : '';
   if (kind === 'lhd') return 'amphib';
+  if (kind === 'dredger' || kind === 'ssbn' || kind === 'ssn') return kind;
+  if (kind === 'workboat') return options.spheres ? 'workboat_spheres' : kind;
   if (kind === 'trawler') return 'trawler' + (options.cargo ? '_cargo' : '') + wrap(options.tint, 3);
   if (kind === 'destroyer' && !options.big) return 'destroyer' + deck;
   if (kind === 'frigate') return 'destroyer054' + deck;

@@ -801,7 +801,7 @@ function initializeSensorView(world, build, renderer) {
 
   // Render the picture of a view at watch time t. `size` is {width, height} in pixels; `draft` (0 to 1) renders
   // fewer pixels for a picture that is on the move. Returns a canvas the size asked for.
-  function draw(view, t, size, {draft = 1, destination = null} = {}) {
+  function draw(view, t, size, {draft = 1, destination = null, still = null} = {}) {
     if (view.free) {
       film.release();
       return gaze(view, t, size, draft, destination);
@@ -817,7 +817,8 @@ function initializeSensorView(world, build, renderer) {
     fleet.returns(view, placed.shown, metres * k);
     fitCanvas(rw,rh);
     const fullWidth = metres * width / (view.part ? view.part.u1 - view.part.u0 : 1);
-    native?.update(view, t, placed.shown, frame.id, rw, rh);
+    if (destination || still) native?.update(view, t, placed.shown, frame.id, rw, rh, still);
+    else native?.hide();
     film.expose(renderWorld, camera, rw, rh, radar, view.mode === 'IR', {
       part: view.part, samples: fullWidth / view.gsd * (radar ? 1 : 1.15), time: t,
     });

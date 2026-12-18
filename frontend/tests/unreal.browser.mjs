@@ -4,13 +4,11 @@
 // Only the test document is intercepted. All renderer requests use the real server.
 import assert from 'node:assert/strict';
 import {mkdir, writeFile} from 'node:fs/promises';
-import {createRequire} from 'node:module';
+import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
 import {chromium} from '@playwright/test';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const require = createRequire(import.meta.url);
-const {build} = require(require.resolve('esbuild', {paths: [root, root + '../Watchfloor']}));
 const address = new URL('/__sensor_probe?unreal=1', process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8876/');
 assert(['localhost', '127.0.0.1'].includes(address.hostname) && address.protocol === 'http:');
 const output = new URL('../../work/', import.meta.url);
@@ -25,6 +23,24 @@ const {outputFiles} = await build({
     import {toSite} from './frontend/src/scenes-reef.js';
     import {toGeo} from './frontend/src/world-frame.js';
     import world from './frontend/tests/fixtures/world-42.json';
+    import {paintExposure} from './frontend/src/pictures.js';
+    import {groundRange} from './frontend/src/sensor-horizon.js';
+    const id=location.pathname.split('/').pop();
+    // Isolated visual fixtures. These only drive the lens. No exercise or
+    // persistent state is created, and the source geometry is the game's.
+    const shots={
+      fleet:  ['COMBATANTS',21.3,121.55,3600,-40,-420,255,'EO','destroyer'],
+      turret: ['COMBATANTS',21.3,121.55,3600,30,470,260,'EO','destroyer_helo'],
+      isar:   ['COMBATANTS',21.3,121.55,3600,30,470,260,'ISAR','destroyer_helo'],
+      ships:  ['SAG',15.21,118.14,5200,0,0,320,'SAR','destroyer055_helo'],
+      trawlers:['MILITIA',15.135,117.742,2200,60,-40,170,'EO','trawler_cargo2'],
+      piers:  ['AMPHIB',18.221,109.563,2400,-135,-169,340,'EO','amphib'],
+      stores: ['AMPHIB',18.221,109.563,2400,-230,-640,245,'EO','stores'],
+      channel:['BARRIER',21.82,121.28,3200,-20,-150,65,'EO','workboat'],
+      dredge: ['DREDGE',15.108,117.826,2400,-330,-20,215,'EO','dredger'],
+      subs:   ['SUBS',18.203,109.694,2000,-433,-62,235,'IR','ssbn'],
+      sortie: ['SORTIE',18.196,109.558,4200,58,1140,370,'EO','amphib'],
+    };
     const radar = world.pirs.find(p => p.key === 'RADARS');
     // Seed 42 includes the north spit. Add the other original Fiery Cross
     // scene to this test copy using the location and extent in sentry.SITES.
@@ -33,13 +49,42 @@ const {outputFiles} = await build({
     world.pirs.push(apron);
     const size={width:960,height:720};
     const lens=document.querySelector('canvas');
+    let view;
+    if (shots[id]) {
+      const [key,lat,lon,extent,x,z,span,mode,asset]=shots[id];
+      const pir={id:'PIR-'+id,key,lat,lon,extent_m:extent,variant:'true',issued:0,deadline:86400};
+      world.pirs=[pir];
+      const at=toGeo(pir,x,z);
+      view={at, scenes:[{pir,ccd:false}], mode, orbital:false, azimuth:148,
+        elevation:44, slantKm:12, gsd:.12, extent, zoom:extent/span, cover:0,
+        dazzle:0, jam:0, dark:false, radarTrack:22};
+      if (id==='turret') {
+        const alt=5000,pitch=-65;
+        view.free={...toGeo(at,0,groundRange(alt,pitch)),alt,pitch,yaw:0,fov:2.7,ifov:.00004};
+      }
+      window.asset=asset;
+    } else {
+      const scenes=[{pir:radar,ccd:false},{pir:apron,ccd:false}];
+      const close=id==='dragon'||id==='tower';
+      const at=close ? toGeo(apron,...toSite(id==='tower'?[372,-118]:[-50,-80])) : radar;
+      view={at, scenes, mode:'EO', orbital:false, azimuth:close?128:210,
+        elevation:close?34:51, slantKm:12, gsd:.12, extent:close?1200:1400,
+        zoom:id==='tower'?12:close?22:2.2, cover:0, dazzle:0, jam:0, dark:false};
+      window.asset=id==='tower'?'tower':close?'dragon':'radarhead';
+    }
     const sensor=createSensorView(world);
-    const scenes=[{pir:radar,ccd:false},{pir:apron,ccd:false}];
-    const close=location.pathname.endsWith('/dragon');
-    const at=close ? toGeo(apron,...toSite([-50,-80])) : radar;
-    const view={at, scenes, mode:'EO', orbital:false, azimuth:close?128:210,
-      elevation:close?34:51, slantKm:12, gsd:.12, extent:close?1200:1400,
-      zoom:close?22:2.2, cover:0, dazzle:0, jam:0, dark:false};
+    window.currentSample=()=>sensor.nativeSample?.();
+    window.testStill=async()=>{
+      const still = document.createElement('canvas');
+      const before = sensor.nativeSample();
+      const job = paintExposure(sensor, {...view,mode:'IR'}, 10801, size, still);
+      if (!job) throw Error('no matching exposure request');
+      await job;
+      const after = sensor.nativeSample();
+      if (!after || before===after) throw Error('live preview reused on IR exposure');
+      lens.getContext('2d').drawImage(still,0,0);
+      return after;
+    };
     window.drawSensor=()=>{
       sensor.frame(view,10800,size,{destination:lens});
       return sensor.stats().scenes;
@@ -49,7 +94,7 @@ const {outputFiles} = await build({
 
 const browser = await chromium.launch({
   executablePath: process.env.WATCHFLOOR_CHROME,
-  args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'],
+  args:process.env.WATCHFLOOR_GPU ? ['--enable-gpu','--use-angle=metal'] : ['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'],
 });
 
 async function capture(label) {
@@ -86,7 +131,8 @@ async function capture(label) {
       for (let i=4; i<bytes.length && colors.size<12; i+=4)
         colors.add(bytes.readUIntLE(i,3));
       assert(colors.size>=12, 'Native RGB image is empty or flat');
-      frames.push({seq,width,height,count:objects.length,bytes});
+      assert(bytes.some((x,i)=>i>=4 && i%4===3 && x>0), 'All pixels are transparent');
+      frames.push({seq,width,height,count:objects.length,bytes,ids:objects.map(o=>o.id)});
     } catch (err) {
       if (!page.isClosed()) errors.push(String(err));
     }
@@ -105,13 +151,18 @@ async function capture(label) {
     }
     assert.deepEqual(errors, []);
     assert(frames.length, label+' did not receive a valid frame: '+JSON.stringify({draws,sent,scenes,failures:failures.slice(-5)}));
-    assert(scenes.includes(label==='dragon' ? 'PIR-FLIGHT' : 'PIR-3'));
+    const expected=await page.evaluate(()=>window.asset);
+    assert(frames[0].ids.includes(expected), label+' lacks '+expected);
+    assert(scenes.includes(['dragon','tower'].includes(label) ? 'PIR-FLIGHT' : label==='north-spit' ? 'PIR-3' : 'PIR-'+label));
     // The native response is consumed asynchronously by a later draw.
     for (let i=0; i<3; i++) {
       await page.evaluate(() => window.drawSensor());
       await page.waitForTimeout(90);
     }
-    const {bytes,...summary}=frames.at(-1);
+    const used=await page.evaluate(()=>window.currentSample());
+    const frame=frames.find(f=>f.seq===used);
+    assert(frame,'The original game did not composite the Unreal response for '+label);
+    const {bytes,ids,...summary}=frame;
     await page.locator('canvas').first().screenshot({path:fileURLToPath(new URL('unreal-'+label+'-lens.png',output))});
     // Keep native RGB bytes unchanged for inspection, forcing only opaque
     // alpha in the diagnostic PNG (native render targets can omit alpha).
@@ -125,6 +176,11 @@ async function capture(label) {
     }, {...summary, raw:bytes.subarray(4).toString('base64')});
     await writeFile(new URL('unreal-'+label+'-raw.png',output),Buffer.from(png,'base64'));
     assert.deepEqual(errors, []);
+    if (label==='fleet') {
+      const ir = await page.evaluate(()=>window.testStill());
+      assert.notEqual(ir,used);
+      await page.locator('canvas').first().screenshot({path:fileURLToPath(new URL('unreal-fleet-still-ir.png',output))});
+    }
     console.log(label, {...summary,draws:draws+3,sent,received:frames.length,scenes});
   } finally {
     await page.close();
@@ -136,8 +192,12 @@ try {
   const result = await ready.request.get(new URL('/api/unreal/ready',address).href);
   assert(result.ok() && (await result.json()).ready, 'Start the Unreal renderer and watchfloor.unreal_feed first');
   await ready.close();
-  await capture('north-spit');
-  await capture('dragon');
+  const full=['fleet','turret','isar','ships','trawlers','dragon','north-spit','dredge','subs','sortie','piers','stores','channel','tower'];
+  const requested=process.argv.slice(2);
+  for (const label of requested.includes('--all') ? full : requested.length ? requested : ['north-spit','dragon']) {
+    assert(full.includes(label));
+    await capture(label);
+  }
 } finally {
   await browser.close();
 }

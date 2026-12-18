@@ -120,7 +120,7 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
     TArray<FColor> Colors;
     TArray<FVector2D> Sensor, Finish;
     TArray<int32> Triangles;
-    const bool Afloat = Key.StartsWith(TEXT("destroyer")) || Key.StartsWith(TEXT("trawler")) ||
+    const bool Afloat = Key.StartsWith(TEXT("workboat")) || Key.StartsWith(TEXT("destroyer")) || Key.StartsWith(TEXT("trawler")) ||
         Key == TEXT("amphib") || Key == TEXT("dredger") || Key == TEXT("ssbn") || Key == TEXT("ssn");
     Points.Reserve(N); Normals.Reserve(N); Colors.Reserve(N); Sensor.Reserve(N); Finish.Reserve(N);
     for (int32 I = 0; I < N; ++I)

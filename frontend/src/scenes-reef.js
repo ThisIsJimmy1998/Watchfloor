@@ -289,6 +289,11 @@ export function layIsland(g, site) {
       for (const [x, z] of [[-306, -150], [-124, -176], [-17, -176], [86, -176], [128, -176], [306, -150], [-306, 20], [306, 20]]) d.mast(x, z, 26, Math.PI / 2);
       // ---- east of the apron: the tower, the fire station facing the taxiway, and the engine run-up bay behind its blast fence
       d.tower(372, -118, 31);
+      const tower = new THREE.Object3D(), [tx, tz] = at([372, -118]);
+      tower.position.set(tx, GROUND, tz);
+      tower.rotation.y = TURN;
+      tower.userData.unrealAsset = 'tower';
+      g.add(tower);
       d.shed(388, -52, 34, 16, 6.5, {roof: P.roofRed, doors: 4, seed: 21});
       fireAccess(d,388,TW-11.5,PAVED-GROUND);
       d.plate(-372, -6, 120, 64, P.concrete, .05); d.plate(-306, -6, 14, 30, P.concrete, .05);
