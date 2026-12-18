@@ -124,7 +124,9 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
 
     TArray<FVector> Points, Normals;
     TArray<FColor> Colors;
-    TArray<FVector2D> Sensor, Finish;
+    TArray<FVector2D> Sensor, Finish, RockXY, RockZ;
+    const bool Stone = Key.StartsWith(TEXT("riprap_")) || Key.StartsWith(TEXT("coral_")) || Key.StartsWith(TEXT("headland_"));
+    if (Stone) { RockXY.Reserve(N); RockZ.Reserve(N); }
     TArray<int32> Triangles;
     const bool Afloat = Key.StartsWith(TEXT("workboat")) || Key.StartsWith(TEXT("destroyer")) || Key.StartsWith(TEXT("trawler")) ||
         Key.StartsWith(TEXT("camel_")) || Key == TEXT("pneumatic") ||
@@ -143,7 +145,12 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
         Normals.Add(FVector(V.NX, V.NZ, V.NY).GetSafeNormal());
         Colors.Emplace(V.R, V.G, V.B, V.Roughness);
         Sensor.Emplace(V.Radar / 255., V.Heat / 255.);
-        Finish.Emplace(V.Metal / 255., 0.);
+        Finish.Emplace(V.Metal / 255., Stone ? 1. : 0.);
+        if (Stone)
+        {
+            RockXY.Emplace(Position.X, Position.Y);
+            RockZ.Emplace(Position.Z, 0.);
+        }
     }
     Triangles.SetNumUninitialized(Indices ? Indices : N);
     if (Indices) FMemory::Memcpy(Triangles.GetData(), Raw.GetData()+12+24*N, Indices*4);
@@ -152,7 +159,7 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
         if (!Indices) Triangles[I] = I;
         if (Triangles[I] < 0 || Triangles[I] >= N) return false;
     }
-    Part->CreateMeshSection(0, Points, Triangles, Normals, Sensor, Finish, {}, {}, Colors, {}, false);
+    Part->CreateMeshSection(0, Points, Triangles, Normals, Sensor, Finish, RockXY, RockZ, Colors, {}, false);
     Part->SetMaterial(0, Surface);
     return true;
 }

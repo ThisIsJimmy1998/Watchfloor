@@ -73,9 +73,22 @@ const {outputFiles} = await build({
       'dock-thermal':['SUBS',-130,-250,194,'IR','ssbn_dock',104,49,'benign'],
       'dock-radar':['SUBS',-233,-248,370,'SAR','ssbn_dock',108,45,'benign'],
     };
-    if (port[id]) {
-      const [key,x,z,span,mode,asset] = port[id];
-      const locations={AMPHIB:[18.221,109.563,2400],SUBS:[18.203,109.694,2000],SORTIE:[18.196,109.558,4200]};
+    // Coastline close-ups and wider passes, all using the game's own
+    // terrain and camera. No assignment, variant or access is added.
+    const coast = {
+      'north-wall':['RADARS',-130,-244,52,'EO','riprap_c',28,25],
+      'reef-corner':['RADARS',261,-244,119,'EO','riprap_a',32,64],
+      'coral-lip':['DREDGE',906,-329,34,'EO','coral_b',127,26],
+      'coral-plan':['DREDGE',-980,372,65,'EO','coral_c',30,65],
+      'islet-point':['BARRIER',1615,784,55,'EO','headland_b',43,26],
+      'channel-reef':['BARRIER',-1473,-1242,85,'EO','headland_b',62,35],
+      'shoal-heat':['DREDGE',150,318,41,'IR','coral_a',128,43],
+      'island-radar':['BARRIER',-1185,-953,131,'SAR','headland_a',72,53],
+    };
+    if (port[id] || coast[id]) {
+      const [key,x,z,span,mode,asset] = port[id] || coast[id];
+      const locations={AMPHIB:[18.221,109.563,2400],SUBS:[18.203,109.694,2000],SORTIE:[18.196,109.558,4200],
+        RADARS:[9.563,112.893,1400],DREDGE:[15.108,117.826,2400],BARRIER:[21.82,121.28,3200]};
       shots[id]=[key,...locations[key],x,z,span,mode,asset];
     }
     const radar = world.pirs.find(p => p.key === 'RADARS');
@@ -96,11 +109,12 @@ const {outputFiles} = await build({
         elevation:44, slantKm:12, gsd:.12, extent, zoom:extent/span, cover:0,
         dazzle:0, jam:0, dark:false, radarTrack:22};
       if (['orbital','satir','satsar'].includes(id)) view.orbital=true;
-      if (port[id]) {
-        view.azimuth=port[id][6];
-        view.elevation=port[id][7];
-        view.orbital=['pier-overhead','dock-radar','berth-overhead'].includes(id);
-        window.works='port';
+      const fixed=port[id] || coast[id];
+      if (fixed) {
+        view.azimuth=fixed[6];
+        view.elevation=fixed[7];
+        view.orbital=['pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar'].includes(id);
+        window.works=coast[id] ? 'coast' : 'port';
       }
       if (id==='turret') {
         const alt=5000,pitch=-65;
@@ -172,7 +186,7 @@ async function capture(label) {
       assert.equal(request.method(), 'POST');
       const {seq,width,height,objects,orbital,depth} = request.postDataJSON();
       assert.equal(depth,true);
-      assert.equal(orbital,['orbital','satir','satsar','orbital-shelters','pier-overhead','dock-radar','berth-overhead'].includes(label));
+      assert.equal(orbital,['orbital','satir','satsar','orbital-shelters','pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar'].includes(label));
       assert(Number.isInteger(seq) && seq > 0);
       assert(Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0);
       assert(objects.length > 0, 'Native view has no scene geometry');
@@ -244,7 +258,14 @@ async function capture(label) {
     const {bytes,ids,...summary}=frame;
     if (works) {
       assert(ids.includes(expected));
-      assert(ids.some(id=>/^[0-9a-f]{64}$/.test(id)), 'Missing surroundings');
+      if (works!=='coast' || expected.startsWith('coral_'))
+        assert(ids.some(id=>/^[0-9a-f]{64}$/.test(id)), 'Missing surroundings');
+      if (works==='coast') {
+        const family=expected.split('_')[0]+'_';
+        const coast=ids.filter(id=>id.startsWith(family));
+        assert(coast.length>=2 && coast.length<=80);
+        if (family==='coral_') assert.equal(new Set(coast).size,3);
+      }
       if (label==='berth-spacer' || label==='floating-fender') {
         assert(ids.includes('bumper') && ids.includes('bollard'));
         assert(ids.some(id=>id.startsWith('seawall_')));
@@ -296,7 +317,8 @@ try {
   const full=['fleet','turret','isar','ships','trawlers','dragon','north-spit','dredge','subs','sortie','piers','stores','channel','tower','orbital','satir','satsar',
     'shelters','orbital-shelters','tank-farm','harbour-tanks','station','station-radar',
     'quay-crane','pier-overhead','dry-dock','wet-dock','dock-gate','ship-hall','dock-thermal','dock-radar',
-    'pier-brow','berth-spacer','floating-fender','boat-brow','service-ladder','tender-stairs','berth-overhead'];
+    'pier-brow','berth-spacer','floating-fender','boat-brow','service-ladder','tender-stairs','berth-overhead',
+    'north-wall','reef-corner','coral-lip','coral-plan','islet-point','channel-reef','shoal-heat','island-radar'];
   const requested=process.argv.slice(2);
   for (const label of requested.includes('--all') ? full : requested.length ? requested : ['north-spit','dragon']) {
     assert(full.includes(label));

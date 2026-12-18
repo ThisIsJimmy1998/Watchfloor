@@ -8,6 +8,7 @@ import {random} from './target-water.js';
 import {fieldLeaves} from './field-leaves.js';
 import {detailedTreeMesh, woodland} from './airfield-foliage.js';
 import {addBlocks} from './airfield-blocks.js';
+import {headland} from './unreal-shore.js';
 import {brokenShore} from './coastal-groves.js';
 import {noise} from './island-relief.js';
 
@@ -104,5 +105,5 @@ export function islandThickets(group, surface, seed) {
     const turn = Math.atan2(normal.x,normal.z) + .72*(rnd()-.5);
     if (size+y > .1) rocks.push([x,y,z,size,turn]);
   },true);
-  brokenShore(group,rocks);
+  brokenShore(group,rocks,headland);
 }

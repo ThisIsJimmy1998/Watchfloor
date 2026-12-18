@@ -237,7 +237,7 @@ function basalt(seed, detail) {
 // basalt among the sand. Each centre sits on an existing land triangle.
 // A handful of solids repeat over the coast, grouped by shape.
 let shelves, blocks;
-export function brokenShore(group, rocks) {
+export function brokenShore(group, rocks, onShelf) {
   if (!rocks.length) return;
   shelves ??= [43,87,114].map(seed => basalt(seed,2));
   blocks ??= [47,18,151].map(seed => basalt(seed,1));
@@ -270,10 +270,12 @@ export function brokenShore(group, rocks) {
     const tones = new THREE.InstancedBufferAttribute(new Float32Array(instances.length*2),2);
     shape.setAttribute('tone',tones);
     const mesh = new THREE.InstancedMesh(shape,paintMaterial(),instances.length);
+    const shelf = shelves.indexOf(source);
     instances.forEach(([paint,x,y,z,sx,sy,sz,yaw,tilt,roll],i) => {
       turn.setFromEuler(angles.set(roll,yaw,tilt,'YZX'));
       matrix.compose(at.set(x,y,z),turn,scale.set(sx,sy,sz));
       mesh.setMatrixAt(i,matrix);
+      if (shelf>=0) onShelf?.(group,shelf,matrix,mesh);
       mesh.setColorAt(i,tint.setHex(paint.color));
       tones.setXY(i,paint.sar,paint.ir);
     });

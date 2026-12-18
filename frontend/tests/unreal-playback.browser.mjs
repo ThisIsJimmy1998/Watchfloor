@@ -18,8 +18,8 @@ async function follow(asset, pir, mode) {
   page.on('pageerror',e=>errors.push(e.message));
   page.on('request',r=>{
     if (!r.url().endsWith('/api/unreal/frame')) return;
-    const {seq,time,orbital,camera,projection,mode}=r.postDataJSON();
-    requests.set(seq,{time,orbital,camera,projection,mode});
+    const {seq,time,orbital,camera,projection,mode,objects}=r.postDataJSON();
+    requests.set(seq,{time,orbital,camera,projection,mode,shore:objects.filter(o=>o.id.startsWith('riprap_')).length});
   });
   try {
     const loaded=page.waitForResponse(r=>r.url().endsWith('/api/world'));
@@ -73,6 +73,11 @@ async function follow(asset, pir, mode) {
     assert(frames.length>=2,'Expected multiple Unreal samples during playback for '+asset);
     assert(frames.every(f=>f.orbital===orbital && f.mode===mode && f.time>=t && f.time<t+30));
     assert(frames.at(-1).time>frames[0].time,'Watch time did not advance');
+    if (pir==='PIR-3') {
+      const counts=frames.map(f=>f.shore);
+      console.log(asset,'revetments per sample',counts);
+      assert(counts.every(n=>n>0 && n<=80),'Missing Fiery Cross stone during playback');
+    }
     // Orbital EO uses a fixed overhead camera with time-varying shear.
     // Aircraft EO moves the camera itself. SAR keeps its plan view.
     if (mode==='EO') {

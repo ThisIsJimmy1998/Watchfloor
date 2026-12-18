@@ -23,6 +23,7 @@ import {islandStreet,harbourLantern,islandAmenities} from './reef-streets.js';
 import {shelterRow, taxiEdges, apronMargins, fireAccess, helipadAccess} from './reef-flightline.js';
 import {revetmentFinish, spitFinish, spitMargins, spitPatrol, serviceBends, haulAccess, siteGate, siteOffices} from './reef-spit.js';
 import {islandLife} from './reef-life.js';
+import {revetment} from './unreal-shore.js';
 import {apronAt} from './sorties.js';
 
 const WHITE = 0xe9eae4, YELLOW = 0xd8a820;
@@ -224,6 +225,17 @@ export function layIsland(g, site) {
   const fill = {kind: 'fill', ir: .38};
   lay(OUTLINE, {...fill, h: GROUND, edge: 'riprap', finish: spitFinish(sx,sz)});
   for (const points of [OUTER_ARM, HEADLAND]) lay(points, {...fill, h: GROUND + .02, color: 0xccbea8, edge: 'riprap', finish: revetmentFinish});
+  // Skip the three concrete harbour faces and both buried lagoon joins.
+  // All three outlines are traversed with land on the positive Z side.
+  const leftMole=OUTLINE.indexOf(BASIN[0]), rightMole=OUTLINE.indexOf(BASIN.at(-1));
+  revetment(g,[[-1430,250],...OUTLINE.slice(-2),...OUTLINE.slice(0,leftMole+1)].map(at),GROUND);
+  revetment(g,OUTLINE.slice(rightMole,-2).map(at),GROUND);
+  revetment(g,[[1320,250],[-118,250]].map(at),GROUND);
+  for (const part of [OUTER_ARM,HEADLAND]) {
+    const [a,b]=part.slice(0,2), last=part.at(-1);
+    const join=([x,z],[u,v])=>[x+(u-x)*(250-z)/(v-z),250];
+    revetment(g,[join(b,part[2]),...part.slice(2),join(a,last)].map(at),GROUND+.02);
+  }
   reef(g, [[-1230, 537], [-510, 701], [330, 687], [1000, 713], [1340, 752]].map(at), 182, {depth: 2.1});
   channel(g, [[220, 455], [1190, 417], [1550, 561], [1940, 642]].map(at), 336, 22);
   lay(rect(WEST, RW - 30, EAST, RW + 30), {...concrete, color: 0x8b8d8a});

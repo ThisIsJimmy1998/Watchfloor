@@ -52,7 +52,12 @@ def finish():
 
 # Model colours are stored in linear space. Keep surface texture fixed in world metres.
 noise = """
-float2 p = P.xy * .01 + float2(.32,.71)*P.z*.01;
+// For shoreline pieces keep the grain in object space when the sensor
+// recentres the entire scene. Local coordinates are in authored metres.
+bool stone = Finish.y > .5;
+float3 metres = stone ? float3(RockXY.xy,RockZ.x) : P.xyz*.01;
+float2 p = metres.xy + float2(.32,.71)*metres.z;
+if (stone) p = (p+float2(.56,-.64)*metres.z)*float2(1.73,2.14);
 float v=0.;
 float a=.50;
 [unroll] for(int i=0;i<5;i++){
@@ -76,8 +81,22 @@ normal = node('PixelNormalWS', -960, 900)
 base = shader(noise + """
 if (Mode > 1.5) return (0.08 + 0.8 * Thermal.y).xxx;
 if (Mode > 0.5) return pow(saturate(Thermal.x),1.6).xxx;
+if (stone) {
+    // Larger mineral patches break into narrow fissures and chalky
+    // inclusions. Suppress the finest strata below pixel scale.
+    float3 q = metres;
+    float bed = dot(q,float3(.36,-.52,3.95)) + v*2.5;
+    float fine = 1.-smoothstep(.17,.57,fwidth(bed));
+    float seam = abs(frac(bed)-.5);
+    float fracture = (1.-smoothstep(.028,.114,seam))*fine;
+    float chalk = smoothstep(.58,.79,v);
+    float3 mineral = lerp(float3(.62,.68,.67),float3(1.36,1.23,1.08),smoothstep(.23,.78,v));
+    return Tint.rgb*mineral*(1.-.43*fracture)+float3(.054,.049,.041)*chalk;
+}
 return Tint.rgb * (.82+.34*v);
-""", -100, Tint=rgb, P=wp, Mode=sensor, Thermal=tone)
+""", -100, Tint=rgb, P=wp, Mode=sensor, Thermal=tone, Finish=metal,
+     RockXY=node('TextureCoordinate',-960,1110,coordinate_index=2),
+     RockZ=node('TextureCoordinate',-960,1320,coordinate_index=3))
 link(base, prop.MP_BASE_COLOR)
 link(rgb, prop.MP_ROUGHNESS, 'A')
 mask = node('ComponentMask', -350, 300, r=True, g=False, b=False, a=False)

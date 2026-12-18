@@ -26,15 +26,15 @@ The launcher can also do the Python setup automatically. It first checks this ch
 
 ## What the lens shows
 
-The local Unreal project renders both aircraft and satellite imagery offscreen on Metal. Four recent completed images are kept per lens, keyed by watch time, view projection, scene, sensor and platform type. Exact matches are reused across a seek. For a settled satellite preview up to 4.2 megapixels the lens also keeps the finished view before the controls are drawn. Changes to cloud cover or resolution invalidate that image. Jammed, dark or dazzled views and new exposures bypass it. Loading another save clears the images. It receives the in-game projection, pose, object transforms, visible variants, sensor mode and illumination. It renders a transparent layer from the Blender models and eligible scene meshes. The original game draws terrain, water, wakes, atmospheric effects and sensor processing. The globe, assignments, sensor availability, grading, reports and save format stay in the game.
+The local Unreal project renders both aircraft and satellite imagery offscreen on Metal. Four recent completed images are kept per lens, keyed by watch time, view projection, scene, sensor and platform type. Exact matches are reused across a seek. For a settled satellite preview up to 4.2 megapixels the lens also keeps the finished view before the controls are drawn. Changes to cloud cover or resolution invalidate that image. Jammed, dark or dazzled views and new exposures bypass it. Loading another save clears the images. It receives the in-game projection, pose, object transforms, visible variants, sensor mode and illumination. It renders a transparent layer from the Blender models and eligible scene meshes. The original game draws most terrain, water, wakes and atmospheric effects and applies sensor processing. The globe, assignments, sensor availability, grading, reports and save format stay in the game.
 
 | Game location | Requirements | Blender additions |
 | --- | --- | --- |
 | Yulin | AMPHIB, SORTIE | Type 075, three quay cranes, three stores buildings, mooring hardware, gangways, a 1.28 km seawall and floating fenders |
 | Yulin | SUBS | Surfaced and docked submarines, five cranes, two caisson gates, the fitting-out hall, mooring posts, dock floats and three gangway types |
-| Fiery Cross | RADARS, FIGHTERS | Radar trailer and turning array, parked fighter, control tower and operations wing, 18 aircraft shelters, two fixed radomes and ten fuel tanks |
-| Bashi Channel | COMBATANTS, BARRIER | Two destroyer deck arrangements and two workboat loads |
-| Scarborough Shoal and approaches | MILITIA, SAG, DREDGE | Six trawler finishes and cargo combinations, helicopter and clear decks, cruiser, dredger |
+| Fiery Cross | RADARS, FIGHTERS | Radar trailer and turning array, parked fighter, control tower and operations wing, 18 aircraft shelters, two fixed radomes, ten fuel tanks and armour stone along the exposed fill |
+| Bashi Channel | COMBATANTS, BARRIER | Two destroyer deck arrangements, two workboat loads and fractured basalt at the entrance islands |
+| Scarborough Shoal and approaches | MILITIA, SAG, DREDGE | Six trawler finishes and cargo combinations, helicopter and clear decks, cruiser, dredger and eleven limestone outcrops |
 
 Each watch selects a subset of requirements. Models follow the exercise's measured silhouettes. Some small details are reconstructions where the supplied images lack close views. Decoys, awnings and unmatched variants retain the game models. No photographs are sent to the renderer.
 
@@ -84,6 +84,18 @@ For each case, compare `work/before-<case>.png` with `work/unreal-<case>-lens.pn
 
 The camera builds fixed sections once, before browser culling can reorder the island’s draw indices. Only original faces replaced by Blender assets are excluded from the Unreal copy. The browser retains the entire scene for immediate display, concealment and fallback. The renderer fits the directional shadow range to the submitted mesh bounds so that distant camera positions still resolve local shadows.
 
+### Coastal camera comparisons
+
+Run the following eight checks in the original sensor lens. Each saves a pair of views in `work/`.
+
+```bash
+node frontend/tests/unreal.browser.mjs north-wall reef-corner coral-lip coral-plan islet-point channel-reef shoal-heat island-radar
+```
+
+At Fiery Cross, inspect the bend in the seawall under both the low morning sun and the satellite projection. The 32 m stone sections follow the slopes in the exercise and stop short of the concrete harbour. At Scarborough, look for the worn limestone above the tide line. The Unreal terrain mesh subdivides the game's actual rock surface for shading, retaining its height, outline and sensor tones. Three crowns and six smaller clusters follow each outcrop. At Bashi, the split basalt fits the same placements and angles as the large shelves in the game. The fine geology is an artistic reconstruction.
+
+The camera selects up to 80 pieces and 490,000 vertices of shoreline detail per frame within the existing total limits. Priority depends on projected size and distance from the centre of the picture. A partially selected batch of basalt retains its original shapes underneath. The native stone material uses model coordinates for strata and mineral grain so those details stay attached when the camera changes origin. The original sea, foam, chart and capture rules still apply.
+
 ## Artist workflow
 
 To regenerate the Yulin models with Blender's Python module, run the following from the checkout root. The first three scripts rebuild the editable source files. The fourth exports the common set, including both crane finishes. The other scripts each rebuild their own Blender sources and export the corresponding meshes.
@@ -100,6 +112,23 @@ python Art/Fender/build.py
 python Art/Seawall/seawall.py
 python Art/Bumper/build.py
 python Art/Bollard/bollard.py
+```
+
+To rebuild the coastal meshes, run the following scripts in a Blender Python environment with NumPy. Each writes three editable sources and three WFR files.
+
+```bash
+python Art/Riprap/riprap.py
+python Art/Coral/build.py
+python Art/Headland/headland.py
+```
+
+To regenerate the shared Unreal material after editing `surface.py`, first build the Mac target, then close the renderer. Run the following from the project root.
+
+```bash
+UE_ROOT="${UE_ROOT:-/Users/Shared/Epic Games/UE_5.9}"
+"$UE_ROOT/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor" \
+  "$PWD/Unreal/WatchCamera.uproject" -unattended -nosplash -nop4 -nosound -noanalytics \
+  -nullrhi -run=pythonscript -script="$PWD/Unreal/Content/Python/surface.py"
 ```
 
 The Blender source and generators live under `Art`. The project loads the committed WFR1 model files directly. Only regeneration requires a Python environment with Blender's `bpy` module. Run `python Art/export.py` for the common set and the `export_*.py` scripts under `Art/Bashi`, `Art/Boats`, `Art/Radars` and `Art/Flightline` for the other families. All positions are in metres. The exporter maps Blender coordinates to the game's east, up and south axes. The renderer converts to Unreal centimetres, and the sensor material reads optical colour, radar response, thermal response, roughness and metalness.

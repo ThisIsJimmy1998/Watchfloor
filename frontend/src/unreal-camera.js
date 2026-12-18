@@ -2,6 +2,7 @@
 // the game. Nothing in this module computes tasking, detections or evidence.
 import * as THREE from 'three';
 import {CURVE} from './earth-curve.js';
+import {reefBed, shoreline} from './unreal-shore.js';
 import {nativeSections, shadowGroups} from './unreal-sections.js';
 
 const byte = n => Math.round(255 * Math.max(0, Math.min(1, n)));
@@ -82,7 +83,7 @@ function roadBody(batch, tint) {
   return body;
 }
 
-function candidates(shown, vp, cache, sections) {
+function candidates(shown, vp, cache, sections, width) {
   const lens = new THREE.Frustum().setFromProjectionMatrix(vp), bound = new THREE.Sphere();
   const parts = [], box = new THREE.Box3(), middle = new THREE.Vector3();
   const pose = new THREE.Matrix4(), tint = new THREE.Color();
@@ -90,6 +91,20 @@ function candidates(shown, vp, cache, sections) {
   for (const {entry} of shown) {
     const root = entry.scn.group;
     root.updateWorldMatrix(true, true);
+    const ground=root.userData.ground;
+    if (ground?.place?.name==='scarborough' && root.visible) {
+      for (const land of ground.lands) {
+        const model=land.mesh;
+        if (land.kind!=='rock' || !model.visible || !lens.intersectsObject(model)) continue;
+        const geometry=reefBed(land), m=model.matrixWorld.toArray();
+        if (CURVE[2]) {
+          middle.copy(model.geometry.boundingSphere.center).applyMatrix4(model.matrixWorld);
+          m[13]-=CURVE[2]*((middle.x-CURVE[0])**2+(middle.z-CURVE[1])**2);
+        }
+        parts.push({id:cache.get(geometry),m,model,geometry,material:{roughness:.84},rank:1,
+          n:geometry.attributes.position.count});
+      }
+    }
     root.traverseVisible(o => {
       const id = o.userData.unrealAsset;
       // Roads are opaque in the native pass. Bring the game's visible
@@ -153,6 +168,7 @@ function candidates(shown, vp, cache, sections) {
         n: id ? fixture?.[1] ?? ({dragon:52000,amphib:56500,ssbn_dock:39000})[id] ?? (id.startsWith('trawler') ? 17000 : 65000) : geometry.attributes.position.count});
     });
   }
+  parts.push(...shoreline(shown,vp,lens,width));
   return parts.sort((a,b) => a.rank-b.rank);
 }
 
@@ -284,7 +300,7 @@ export function unrealCamera(scene, camera, sun, sky) {
     state.clip = new THREE.Vector2(-packet.projection[10],packet.projection[14]);
     state.models = new Set();
     state.yards = new Set();
-    const visible = candidates(shown, vp, cache, sections);
+    const visible = candidates(shown, vp, cache, sections, width);
     let vertices = 0, fresh = 0, added = 0;
     for (const part of visible) {
       if (vertices + part.n > 1800000 || packet.objects.length >= 400) {
