@@ -1,6 +1,6 @@
-"""Bake the original Yulin and Fiery Cross assets to WFR1.
+"""Bake the Blender game assets to WFR1.
 
-Run with a Python environment containing bpy, e.g. python Art/export.py [dragon stores amphib].
+Run with a Python environment containing bpy, e.g. python Art/export.py [dragon stores amphib trawler0 trawler_cargo2].
 Coordinates are metres, +Y up. Sensor intensities follow frontend/src/target-*.js.
 """
 from pathlib import Path
@@ -43,11 +43,27 @@ NAVAL = {
     'bulkhead': (.88,.55),
 }
 
+# T and the trawler-specific tones in target-ships-small.js.
+TRAWLER = {
+    'side': (.9,.55), 'stripe': (.9,.55), 'deck': (.8,.5), 'hatch': (.8,.5),
+    'seal': (.8,.5), 'white': (.9,.6), 'roof': (.75,.55), 'cream': (.9,.5),
+    'glass': (.9,.5), 'dark': (.9,.5), 'stack': (.9,.95), 'boot': (.85,.5),
+    'anti': (.8,.45), 'rust': (.88,.55), 'tarp': (.8,.5), 'rope': (.3,.5),
+    'tyre': (.5,.5), 'funnel': (.9,.9), 'skiff': (.7,.5), 'steel': (.9,.5),
+}
+YARD_BLUES = ('2f5d8a','2c5576','35628c')
+
 ASSETS = {
     'amphib': ('Yulin/Amphib.blend', NAVAL, ((-118.9,-1.6,-18.035),(118.5,44.7,18.035))),
     'dragon': ('FieryCross/Dragon.blend', JET, ((-11,0,-7.5),(11,5.9,7.5))),
     'stores': ('Yulin/Stores.blend', STORES, ((-75.917,0,-25.77),(75.917,18.58,26.035))),
 }
+
+
+for prefix, source_file, height in [('trawler','Trawler',12.524),('trawler_cargo','TrawlerCargo',13.245)]:
+    for tint in range(3):
+        ASSETS[prefix+str(tint)] = ('Scarborough/'+source_file+'.blend', TRAWLER,
+                                     ((-25,-1.2,-4.581),(25,height,4.581)))
 
 
 def byte(f):
@@ -68,6 +84,10 @@ def axes(v):
 
 def encode(name):
     source, tones, _ = ASSETS[name]
+    if tones is TRAWLER:
+        # Preserve weathering in linear light when changing just the painted steel.
+        scales = tuple(((a+14.025)/(b+14.025))**2.4 for a,b in zip(
+            bytes.fromhex(YARD_BLUES[int(name[-1])]),bytes.fromhex(YARD_BLUES[0])))
     bpy.ops.wm.open_mainfile(filepath=str(ROOT/source), load_ui=False)
     deps = bpy.context.evaluated_depsgraph_get()
     vertices = {}
@@ -96,6 +116,8 @@ def encode(name):
                     i = mesh.loops[corner].vertex_index
                     normal = axes((normal_matrix @ normals[corner].vector).normalized())
                     color = colors.data[corner if colors.domain=='CORNER' else i].color
+                    if tones is TRAWLER and mesh.materials[triangle.material_index].name in ('side','funnel'):
+                        color = tuple(c*factor for c,factor in zip(color,scales))
                     # Preserve nonzero dark duct and nozzle channels after quantization.
                     rgb = [max(int(c>0),byte(c)) for c in color[:3]]
                     key = VERTEX.pack(*points[i], *(round(v*127) for v in normal), sar,
