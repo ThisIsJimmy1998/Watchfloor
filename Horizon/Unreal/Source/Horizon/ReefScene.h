@@ -12,12 +12,12 @@ struct FReefScene
 {
     ACameraActor* Camera = nullptr;
     UMaterialInstanceDynamic* Optics = nullptr;
-    UProceduralMeshComponent* Aircraft = nullptr;
-    UProceduralMeshComponent* Maritime = nullptr;
+    TArray<UProceduralMeshComponent*> Fleet;
+    TArray<UProceduralMeshComponent*> Berths[3];
     TArray<UProceduralMeshComponent*> Jets, Domes, Ships;
     bool Ready = false;
     void Create(UWorld* World, APlayerController* PC);
-    void SetPopulation(Reef::SceneCounts Counts);
+    void SetPopulation(Reef::SceneCounts Counts, std::array<Reef::Hull,3> Hulls);
     void Frame(bool bSensor, int Subject, int Mode, int Quality, FVector2D Pan,
-               float Zoom, float Bearing, float Elevation, float Elapsed, bool bInspect, bool bTriton=false);
+               float Zoom, float Bearing, float Elevation, float Elapsed, bool bInspect, int DisplayModel=0, int Sector=0);
 };

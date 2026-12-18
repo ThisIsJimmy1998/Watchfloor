@@ -55,7 +55,15 @@ bool Number(std::string_view& data, T& value, char delimiter) {
 }
 }
 
-Watch::Watch(std::uint32_t initialSeed) : seed(initialSeed) {
+Watch::Watch(std::uint32_t initialSeed, bool yulin) : seed(initialSeed), northern(yulin) {
+    if(northern) {
+        state.pirs = {{
+            {Target::Aircraft, "How many ships are at the Yulin piers?", 0, 8 * Hour},
+            {Target::Radomes, "How many Type 055 destroyers are present?", 0, 15 * Hour},
+            {Target::Ships, "How many Type 054B frigates are present?", 12 * Hour, 23 * Hour}
+        }};
+        return;
+    }
     state.pirs = {{
         {Target::Aircraft, "Are J-20s parked at Fiery Cross Reef? How many?", 0, 6 * Hour},
         {Target::Radomes, "How many large radar domes are installed on the reef?", 4 * Hour, 13 * Hour},
@@ -65,6 +73,27 @@ Watch::Watch(std::uint32_t initialSeed) : seed(initialSeed) {
 
 SceneCounts Watch::Scene() const {
     return {2 + int(Draw(seed, 1) % 5), 1 + int(Draw(seed, 2) % 3), 1 + int(Draw(seed, 3) % 3)};
+}
+
+std::array<Hull,3> Watch::Berths() const {
+    std::array<Hull,3> hulls{};
+    const unsigned occupied = 2 + Draw(seed,40)%2;
+    for(unsigned i=0;i<occupied;++i) hulls[i]=Hull(1+Draw(seed,41+i)%3);
+    return hulls;
+}
+
+std::array<int,3> Watch::Answers() const {
+    if (!northern) {
+        auto s=Scene();
+        return {s.aircraft,s.radomes,s.ships};
+    }
+    std::array<int,3> n{};
+    for(auto hull:Berths()) {
+        n[0]+=hull!=Hull::Empty;
+        n[1]+=hull==Hull::Destroyer;
+        n[2]+=hull==Hull::Frigate;
+    }
+    return n;
 }
 
 void Watch::Advance(int seconds) {
@@ -95,12 +124,12 @@ void Watch::Advance(int seconds) {
 }
 
 int Watch::NextPass() const {
-    for (int start = 600; start < Day; start += 3 * Hour)
+    for (int start = northern ? 3000 : 600; start < Day; start += 3 * Hour)
         if (state.now < start + PassLength) return start;
     return Day;
 }
 
-int Watch::NextEvent() const {
+int Watch::NextEvent(bool includeExtensionWindows) const {
     int next = Day;
     auto consider = [&](int t) {
         if (t > state.now && t < next) next = t;
@@ -113,7 +142,7 @@ int Watch::NextEvent() const {
     for (const auto& pir : state.pirs) {
         consider(pir.opens);
         consider(pir.deadline);
-        if (state.extensions && !pir.extended) consider(pir.deadline - 3 * Hour);
+        if (includeExtensionWindows && state.extensions && !pir.extended) consider(pir.deadline - 3 * Hour);
     }
     for (const auto& report : state.reports) consider(report.arrival);
     return next;
@@ -207,8 +236,8 @@ bool Watch::Extend(Target target) {
 
 bool Watch::Outbrief(Result& result) const {
     if (state.now != Day) return false;
-    result = {0, {}, Scene()};
-    const int truth[] = {result.truth.aircraft, result.truth.radomes, result.truth.ships};
+    const auto truth = Answers();
+    result = {0, {}, {truth[0], truth[1], truth[2]}};
     // Latest filed report delivered in time wins, regardless of delivery order.
     for (const auto& report : state.reports) {
         const int index = int(report.target);
@@ -233,19 +262,20 @@ bool Watch::Outbrief(Result& result) const {
 
 std::string Watch::Save() const {
     const auto body = std::to_string(seed) + " " + std::to_string(state.now) + "\n" + log;
-    return "REEF1 " + std::to_string(Checksum(body)) + "\n" + body;
+    return (northern ? "YULIN1 " : "REEF1 ") + std::to_string(Checksum(body)) + "\n" + body;
 }
 
 bool Watch::Load(const std::string& data) {
     std::string_view rest(data);
-    if (rest.size() > MaxActionsBytes + 128 || !rest.starts_with("REEF1 ")) return false;
-    rest.remove_prefix(6);
+    const std::string_view header=northern ? "YULIN1 " : "REEF1 ";
+    if (rest.size() > MaxActionsBytes + 128 || !rest.starts_with(header)) return false;
+    rest.remove_prefix(header.size());
     std::uint32_t checksum, initialSeed;
     int now;
     if (!Number(rest, checksum, '\n') || checksum != Checksum(rest) ||
         !Number(rest, initialSeed, ' ') || !Number(rest, now, '\n') || now < 0 || now > Day)
         return false;
-    Watch replay(initialSeed);
+    Watch replay(initialSeed,northern);
     while (!rest.empty()) {
         int time, a, b, c;
         if (!Number(rest, time, ' ') || time < replay.state.now || time > now ||

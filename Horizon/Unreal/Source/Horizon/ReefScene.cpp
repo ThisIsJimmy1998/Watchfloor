@@ -132,49 +132,70 @@ void FReefScene::Create(UWorld* World, APlayerController* PC)
         }
         return true;
     };
-    TArray<UProceduralMeshComponent*> Site, Plane;
+    // Extend the ocean beyond each authored bathymetry tile. From the hangar
+    // the view can pitch down through the entire horizon.
+    auto* Offshore=Component<UProceduralMeshComponent>(World);
+    const double Edge=12000000.;
+    TArray<FVector> Corners{{-Edge,-Edge,-120},{Edge,-Edge,-120},{Edge,Edge,-120},{-Edge,Edge,-120}};
+    TArray<FVector> Up;
+    Up.Init(FVector::UpVector,4);
+    TArray<FColor> Blue;
+    Blue.Init(FColor(2,9,19,75),4);
+    Offshore->CreateMeshSection(0,Corners,{0,2,1,0,3,2},Up,{},Blue,{},false);
+    Offshore->SetMaterial(0,Water);
+    Offshore->SetCastShadow(false);
+    TArray<UProceduralMeshComponent*> Site;
     bool Good=Make(TEXT("Reef"),1,FVector::ZeroVector,0,Site);
     Good &= Make(TEXT("Dragon"),6,FVector(-640,-48,4),38,Jets);
     Good &= Make(TEXT("Dome"),3,FVector(1370,-122,4),80,Domes);
     Good &= Make(TEXT("Support"),3,FVector(530,-125,0),300,Ships);
-    Good &= Make(TEXT("Reaper"),1,FVector(0,0,900),0,Plane);
     for(auto* Jet:Jets) Jet->SetWorldRotation(FRotator(0,90,0));
-    if (Plane.Num()) Aircraft=Plane[0];
-    Plane.Reset();
-    Good &= Make(TEXT("Triton"),1,FVector(0,0,900),0,Plane);
-    if (Plane.Num()) Maritime=Plane[0];
+    for(const TCHAR* Name:{TEXT("Reaper"),TEXT("Triton"),TEXT("GlobalHawk"),TEXT("Sentinel"),TEXT("WhiteBat")})
+        Good &= Make(Name,1,FVector(0,0,900),0,Fleet);
+    // Local sites occupy disjoint tiles. The chart determines which tile is in view.
+    Good &= Make(TEXT("Yulin"),1,FVector(16000,0,0),0,Site);
+    const TCHAR* Hulls[]={TEXT("Destroyer"),TEXT("Frigate"),TEXT("Support")};
+    for(int H=0;H<3;++H)
+    {
+        Good &= Make(Hulls[H],3,FVector(15858,322,0),0,Berths[H]);
+        for(int I=0;I<Berths[H].Num();++I)
+            Berths[H][I]->SetWorldLocation(FVector(15858,322-250*I,0)*100.);
+    }
     Ready=Good;
     UE_LOG(LogTemp,Display,TEXT("WATCHFLOOR scene ready=%d"),int(Ready));
 }
 
-void FReefScene::SetPopulation(Reef::SceneCounts Counts)
+void FReefScene::SetPopulation(Reef::SceneCounts Counts, std::array<Reef::Hull,3> Hulls)
 {
     auto Show=[](const auto& Group,int Count)
     {
         for(int I=0;I<Group.Num();++I) Group[I]->SetVisibility(I<Count);
     };
+    for(int H=0;H<3;++H)
+        for(int I=0;I<Berths[H].Num();++I)
+            Berths[H][I]->SetVisibility(int(Hulls[I])==H+1);
     Show(Jets,Counts.aircraft); Show(Domes,Counts.radomes); Show(Ships,Counts.ships);
 }
 
 void FReefScene::Frame(bool bSensor, int Subject, int Mode, int Quality, FVector2D Pan,
-                       float Zoom, float Bearing, float Elevation, float Elapsed, bool bInspect, bool bTriton)
+                       float Zoom, float Bearing, float Elevation, float Elapsed, bool bInspect, int DisplayModel, int Sector)
 {
-    if (!Camera || !Optics || !Aircraft) return;
+    if (!Camera || !Optics || !Ready) return;
     auto* Lens=Camera->GetCameraComponent();
     Lens->PostProcessBlendWeight=bSensor ? 1.f : 0.f;
     Optics->SetScalarParameterValue(TEXT("Band"),float(Mode));
     Optics->SetScalarParameterValue(TEXT("Quality"),float(Quality));
-    const bool ShowTriton=bInspect && bTriton && Maritime;
-    Aircraft->SetVisibility(!bSensor && !ShowTriton);
-    if (Maritime) Maritime->SetVisibility(ShowTriton);
+    const int Selected=bInspect ? DisplayModel : 0;
+    auto* Aircraft=Fleet[Selected];
+    for(int I=0;I<Fleet.Num();++I) Fleet[I]->SetVisibility(!bSensor && I==Selected);
     FVector Eye, Aim;
     if (bSensor)
     {
         static constexpr double X[] = {-545,1450,830};
         static constexpr double Y[] = {-48,-122,-125};
         static constexpr double Distance[] = {290,340,1000};
-        Aim = FVector(X[Subject]+Pan.X,Y[Subject]+Pan.Y,4);
-        Eye = Aim - FRotator(-Elevation,Bearing,0).Vector()*Distance[Subject];
+        Aim = (Sector ? FVector(15858,72,4) : FVector(X[Subject],Y[Subject],4)) + FVector(Pan.X,Pan.Y,0);
+        Eye = Aim - FRotator(-Elevation,Bearing,0).Vector()*(Sector ? 810. : Distance[Subject]);
         Lens->SetFieldOfView(56.f/Zoom);
     }
     else
@@ -184,10 +205,11 @@ void FReefScene::Frame(bool bSensor, int Subject, int Mode, int Quality, FVector
         const FVector Centre(640+Drift*60, 1740, 1120);
         Aircraft->SetWorldLocation(Centre*100.);
         Aircraft->SetWorldRotation(FRotator(2, 4, -8+2*Drift));
-        if(ShowTriton) Maritime->SetWorldTransform(Aircraft->GetComponentTransform());
+
         if(bInspect)
         {
-            Eye=Centre-FRotator(-Elevation,Bearing,0).Vector()*(ShowTriton ? 46. : 24.);
+            constexpr double Radius[]={25.,53.,53.,24.,65.};
+            Eye=Centre-FRotator(-Elevation,Bearing,0).Vector()*Radius[Selected];
             Aim=Centre;
             Lens->SetFieldOfView(55.f/Zoom);
         }

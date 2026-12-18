@@ -5,6 +5,7 @@
 #include <vector>
 
 namespace Reef {
+enum class Hull { Empty, Destroyer, Frigate, Auxiliary };
 enum class Target { Aircraft, Radomes, Ships };
 enum class Sensor { EO, IR, SAR };
 enum class Phase { Ready, Transit, Station, Returning, Service };
@@ -41,16 +42,21 @@ struct State {
     std::vector<Shot> shots;
     std::vector<Report> reports;
 };
+// Truth is in PIR order. At Yulin the three fields hold total ships, destroyers and frigates.
 struct Result { int score; std::array<int,3> points; SceneCounts truth; };
 
 class Watch {
 public:
     static constexpr int Day = 86400;
-    explicit Watch(std::uint32_t seed = 1);
+    explicit Watch(std::uint32_t seed = 1, bool yulin = false);
+    std::uint32_t Seed() const { return seed; }
+    bool North() const { return northern; }
+    std::array<Hull,3> Berths() const;
+    std::array<int,3> Answers() const;
     const State& View() const { return state; }
     SceneCounts Scene() const; // renderer only
     void Advance(int seconds);
-    int NextEvent() const; // absolute seconds
+    int NextEvent(bool includeExtensionWindows = true) const; // absolute seconds
     int NextPass() const; // start of current or next SAR pass, Day if none
     bool Cloudy() const;
     bool Available(Sensor sensor) const;
@@ -67,6 +73,7 @@ public:
     bool Load(const std::string& data);
 private:
     std::uint32_t seed;
+    bool northern;
     State state;
     std::string log;
 };

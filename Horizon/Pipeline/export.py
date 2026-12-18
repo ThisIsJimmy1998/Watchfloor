@@ -9,7 +9,7 @@ import bpy
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT/'Unreal/Content/Watchfloor/Meshes'
-ASSETS = {'Reef':'Reef','Dome':'Reef','Dragon':'Air','Reaper':'Air','Support':'Sea','Triton':'Air'}
+ASSETS = {'Reef':'Reef','Dome':'Reef','Dragon':'Air','Reaper':'Air','Support':'Sea','Triton':'Air','GlobalHawk':'Air','Sentinel':'Air','WhiteBat':'Air','Frigate':'Sea','Destroyer':'Sea','Yulin':'Yulin'}
 VERTEX = struct.Struct('<3f3b4B')
 
 
@@ -26,7 +26,7 @@ def export(name):
         mesh = obj.to_mesh()
         if not mesh:
             continue
-        ocean = obj.name.lower().startswith(('water','sea |','ocean'))
+        ocean = obj.name.lower().startswith(('water |','sea |','ocean |'))
         vertices, indices = sections[int(ocean)]
         mat = entry.matrix_world.copy()
         normal_mat = mat.to_3x3().inverted_safe().transposed()

@@ -4,6 +4,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
 #include "ReefScene.h"
+#include "Simulation/Theatre.h"
 #include "WatchMode.generated.h"
 
 UCLASS()
@@ -26,7 +27,10 @@ private:
     enum class Page { Brief, Map, Sensor, Library, Report, Result, Hangar };
     Page Screen=Page::Brief;
     FReefScene Scene;
-    Reef::Watch Game{42};
+    Reef::Theatre Run;
+    int Sector=0, DisplayModel=0;
+    Reef::Watch& Game() { return Run.At(Sector); }
+    void PickSector(int To);
     int Target=0, Band=0, Speed=0, Chapter=0, ImageId=0, Count=0, Certainty=1, Route=0;
     int Pending=0, ReviewIndex=0, LastSave=0;
     bool Unsure=false, Started=false, HasSave=false, Review=false, Hide=false;
@@ -34,7 +38,7 @@ private:
     float Elapsed=0, Remainder=0, ToastUntil=0, ReviewAt=0;
     FVector2D Pan=FVector2D::ZeroVector;
     FString Toast, Directory;
-    bool Click=false, Triton=false, Readback=false;
+    bool Click=false, Readback=false;
     UPROPERTY() TObjectPtr<UTexture2D> Image;
     void Text(const FString& S, float X,float Y,float Points,FLinearColor Color,int Font=0);
     void Box(float X,float Y,float Width,float Height,FLinearColor Color);

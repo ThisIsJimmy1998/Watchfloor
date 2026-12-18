@@ -10,17 +10,37 @@ VERTEX = struct.Struct("<3f3b4B")
 # Opaque vertex/triangle budgets, bounds in Unreal centimetres, minimum palette size.
 # Allow incidental tessellation changes while detecting missing groups and unit errors.
 EXPECTED = {
+    "GlobalHawk": (39746, 38212, (-749, -1993, -127), (730, 1993, 317), 14),
+    "Sentinel": (12396, 11530, (-339, -910, -45), (366, 910, 84), 10),
+    "WhiteBat": (13554, 11878, (-730, -2407, -75), (762, 2407, 177), 8),
+    "Frigate": (21056, 12228, (-7350, -880, -400), (7350, 880, 3585), 10),
+    "Destroyer": (26252, 14876, (-9000, -1040, -400), (9000, 1040, 4758), 10),
     "Triton": (44796, 44116, (-778, -1998, -154), (730, 1998, 300), 15),
     "Reaper": (29111, 30008, (-561, -1008, -139), (570, 1008, 196), 14),
     "Dragon": (32841, 30684, (-1009, -678, 0), (1017, 678, 518), 15),
     "Dome": (7752, 3528, (-1400, -1400, 0), (1400, 1400, 4850), 8),
     "Support": (45680, 26336, (-6500, -863, -420), (6503, 863, 3830), 10),
+    "Yulin": (263081, 181989, (-255000, -235000, -41706), (255000, 185000, 42391), 150),
     "Reef": (183164, 86296, (-166961, -41261, -300), (167251, 28892, 6150), 50),
 }
-WATER = (67645, 134136, (-550000, -550000, 0), (550000, 550000, 0), 3000)
+WATER = {
+    "Reef": (67645, 134136, (-550000, -550000, 0), (550000, 550000, 0), 3000),
+    "Yulin": (20449, 40328, (-550000, -550000, 0), (550000, 550000, 0), 250),
+}
+YULIN_BERTHS = (32200, 7200, -17800)
 
 
-def ground_samples():
+def ground_samples(name):
+    if name == "Yulin":
+        # Ship anchors relative to the Yulin tile, in Unreal centimetres.
+        for y in YULIN_BERTHS:
+            for x in (-23200, -14200, -5200):
+                for dy in (-1100, 0, 1100):
+                    yield (x, y+dy), 0
+                yield (x, y-2200), 388  # adjacent pier deck
+        return
+    if name != "Reef":
+        return
     # Match FReefScene::Create placements. Dragon is rotated 90 degrees.
     for x in range(-640, -449, 38):
         for dx, dy in [(0, 5.83), (-1.92, -2.17), (1.92, -2.17)]:
@@ -67,15 +87,15 @@ class MeshTests(unittest.TestCase):
         data = decoder.decompress(packed[8:], size+1)
         self.assertTrue(decoder.eof and not decoder.unused_data)
         self.assertEqual(len(data), size)
-        heights = {p: -math.inf for p, _ in ground_samples()} if name == "Reef" else {}
+        heights = {p: -math.inf for p, _ in ground_samples(name)}
         offset = 0
         for part in (0, 1):
             nv, ni = struct.unpack_from("<II", data, offset)
             offset += 8
-            if part and name != "Reef":
+            if part and name not in WATER:
                 self.assertEqual((nv, ni), (0, 0), "unexpected water geometry")
                 continue
-            count, tris, low, high, colors = WATER if part else EXPECTED[name]
+            count, tris, low, high, colors = WATER[name] if part else EXPECTED[name]
             self.assertAlmostEqual(nv, count, delta=count*.05)
             self.assertEqual(ni % 3, 0)
             self.assertAlmostEqual(ni//3, tris, delta=tris*.05)
@@ -116,11 +136,19 @@ class MeshTests(unittest.TestCase):
                 # Y reflection produces clockwise faces in Unreal's coordinates.
                 if sum(face[k]*(a[k+3]+b[k+3]+c[k+3]) for k in range(3)) > 0:
                     self.fail(f"reversed triangle {i//3}")
+                if name == "Yulin" and not part and max(a[2], b[2], c[2]) >= -420:
+                    # Conservative clearance check for any hull at any berth.
+                    # Include vertical pier faces that a downward ray would miss.
+                    if min(a[0], b[0], c[0]) <= -5200 and max(a[0], b[0], c[0]) >= -23200:
+                        lo, hi = min(a[1], b[1], c[1]), max(a[1], b[1], c[1])
+                        for center in YULIN_BERTHS:
+                            if lo <= center+1100 and hi >= center-1100:
+                                self.fail(f"triangle {i//3} obstructs berth at y={center}")
                 if heights:
                     sample_surface(heights, a, b, c)
         self.assertEqual(offset, size)
         if heights:
-            for point, expected in ground_samples():
+            for point, expected in ground_samples(name):
                 self.assertAlmostEqual(heights[point], expected, delta=6.1, msg=str(point))
 
 

@@ -218,14 +218,15 @@ static void Mission(const Plate& P, const Reef::Watch& Watch)
 {
     const Color SiteColor = Ink(0xFFB85F), Route = Ink(0x87DFD0);
     const Color Light = Ink(0xD4E6EC), Soft = Ink(0xABC3D3), Panel = Ink(0x07131D);
-    const Point Site(344.5,322.5), Base(638,313);
+    const bool North=Watch.North();
+    const Point Site=North ? Point(198,76) : Point(344.5,322.5);
+    const Point Base=North ? Point(845,175) : Point(638,313);
     const auto& S = Watch.View();
     const bool Active = S.now<Reef::Watch::Day;
     const bool Pass = Watch.Available(Reef::Sensor::SAR);
     if (Pass)
     {
-        P.Line({258,600},{445,0},Ink(0x40738B),1.5f);
-        P.Line({242,600},{429,0},Ink(0x40738B));
+        P.Line(Site+Point(-.31*(600-Site.Y),600-Site.Y),Site+Point(.31*Site.Y,-Site.Y),Ink(0x40738B),1.5f);
         P.Ring(Site,48,Ink(0x6697AB));
     }
     for (int i=0; i<25; ++i)
@@ -258,6 +259,19 @@ static void Mission(const Plate& P, const Reef::Watch& Watch)
     }
     P.Ring(Site,13,SiteColor);
     P.Rect(Site.X-3,Site.Y-3,6,6,SiteColor);
+    if (North)
+    {
+        P.Line({210,76},{266,76},SiteColor);
+        P.Rect(266,46,151,49,Panel);
+        P.Label(279,53,TEXT("YULIN"),SiteColor,12);
+        P.Label(279,74,TEXT("HAINAN  /  PIERS"),Soft,8,true);
+        P.Rect(841,171,8,8,Route);
+        P.Rect(652,198,174,32,Panel);
+        P.Label(662,205,TEXT("PHILIPPINE SEA"),Light,11);
+        P.Label(503,98,TEXT("MQ-4C"),Route,10,true);
+    }
+    else
+    {
     P.Line({335,313},{295,273},SiteColor);
     P.Line({295,273},{222,273},SiteColor);
     P.Rect(222,227,153,45,Panel);
@@ -270,6 +284,7 @@ static void Mission(const Plate& P, const Reef::Watch& Watch)
     P.Rect(665,231,162,27,Panel);
     P.Label(673,236,TEXT("ANTONIO BAUTISTA"),Light,11);
     P.Label(451,288,TEXT("MQ-9A"),Route,10,true);
+    }
 
     P.Rect(650,526,229,54,Panel);
     P.Rect(650,526,3,54,Pass ? Route : Soft);
@@ -290,7 +305,49 @@ void DrawOperationsChart(AHUD& Hud, UCanvas* Board, float X, float Y, float Widt
     if (!Board || Width<=0 || Height<=0) return;
     const HorizonChartPrivate::Plate Chart{Hud,*Board,X,Y,Width,Height,
         FMath::Min(Width/900.f,Height/600.f)};
-    HorizonChartPrivate::Geography(Chart);
-    HorizonChartPrivate::Grid(Chart);
+    if(Watch.North())
+    {
+        // The northern plate covers 106–124 E and 8–20 N.
+        using namespace HorizonChartPrivate;
+        Chart.Rect(0,0,900,600,Ink(0x0E2433));
+        for(int I=0;I<6;++I)
+        {
+            Point Prev;
+            for(int J=0;J<=70;++J)
+            {
+                double T=J/70.;
+                Point Q(240.+I*24+FMath::Sin(8*T)*51+11*FMath::Cos(T*22)-151*T*T,T*600.);
+                if(J) Chart.Line(Prev,Q,Ink(0x163344));
+                Prev=Q;
+            }
+        }
+        Chart.Land({{0,0},{33,0},{41,15},{17,39},{41,71},{29,104},{83,141},{99,185},
+                    {143,213},{162,277},{142,326},{177,363},{157,417},{123,442},{80,473},{58,517},{0,547}});
+        Chart.Land({{123,0},{207,0},{241,27},{231,54},{205,72},{198,76},{176,92},{144,66},{128,50},{117,18}});
+        Chart.Land({{705,83},{749,72},{801,106},{789,164},{802,212},{761,260},{801,302},{872,333},{900,400},
+                    {850,373},{827,334},{789,320},{754,291},{730,296},{731,249},{708,275},{682,244},
+                    {688,206},{676,180},{691,118}});
+        Chart.Land({{696,331},{733,358},{726,395},{696,378},{677,348}});
+        Chart.Land({{679,423},{687,459},{635,521},{587,564},{553,598},{572,545},{612,511},{656,463}});
+        Chart.Land({{771,423},{818,417},{841,449},{786,491},{756,451}});
+        for(int I=100;I<900;I+=100)
+        {
+            Chart.Line({double(I),0},{double(I),600},Ink(0x264655));
+            Chart.Label(I+5,9,FString::Printf(TEXT("%d°E"),106+I/50),Ink(0x82A5B8),8,true);
+        }
+        for(int I=100;I<600;I+=100)
+        {
+            Chart.Line({0,double(I)},{900,double(I)},Ink(0x264655));
+            Chart.Label(8,I+5,FString::Printf(TEXT("%d°N"),20-I/50),Ink(0x82A5B8),8,true);
+        }
+        Chart.Label(346,266,TEXT("S O U T H   C H I N A   S E A"),Ink(0x82A5B8),11);
+        Chart.Label(39,273,TEXT("VIETNAM"),Ink(0x82A5B8),10);
+        Chart.Label(710,126,TEXT("LUZON"),Ink(0x82A5B8),10);
+    }
+    else
+    {
+        HorizonChartPrivate::Geography(Chart);
+        HorizonChartPrivate::Grid(Chart);
+    }
     HorizonChartPrivate::Mission(Chart,Watch);
 }
