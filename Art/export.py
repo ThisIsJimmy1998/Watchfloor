@@ -1,6 +1,6 @@
 """Bake the original Yulin and Fiery Cross assets to WFR1.
 
-Run with a Python environment containing bpy, e.g. python Art/export.py [dragon stores].
+Run with a Python environment containing bpy, e.g. python Art/export.py [dragon stores amphib].
 Coordinates are metres, +Y up. Sensor intensities follow frontend/src/target-*.js.
 """
 from pathlib import Path
@@ -34,7 +34,17 @@ STORES = {
     'Opal glass': (.50,.42), 'Iron runoff': (.92,.70),
 }
 
+# target-ships-naval.js N. Deck markings keep their underlying material.
+NAVAL = {
+    'side': (.88,.55), 'low': (.88,.55), 'deck': (.38,.50), 'house': (.95,.60),
+    'roof': (.80,.55), 'flight': (.36,.52), 'boot': (.85,.50), 'anti': (.80,.45),
+    'dark': (.90,.50), 'glass': (.90,.50), 'panel': (.97,.60), 'dome': (.70,.55),
+    'stack': (.95,.80), 'rust': (.88,.55), 'stain': (.88,.55), 'inner': (.88,.55),
+    'bulkhead': (.88,.55),
+}
+
 ASSETS = {
+    'amphib': ('Yulin/Amphib.blend', NAVAL, ((-118.9,-1.6,-18.035),(118.5,44.7,18.035))),
     'dragon': ('FieryCross/Dragon.blend', JET, ((-11,0,-7.5),(11,5.9,7.5))),
     'stores': ('Yulin/Stores.blend', STORES, ((-75.917,0,-25.77),(75.917,18.58,26.035))),
 }
