@@ -48,6 +48,19 @@ export function buildShip(kind, options = {}) {
 }
 export const SHIP_KINDS = Object.keys(SHIPS);
 
+// Only substitute matching silhouettes. Alternate loads, aircraft and
+// awnings are clues in the exercise and have their own visible geometry.
+export function nativeHull(kind, options = {}) {
+  if (options.dock || options.awning) return null;
+  const deck = options.helicopter ? '_helo' : '';
+  if (kind === 'lhd') return 'amphib';
+  if (kind === 'trawler') return 'trawler' + (options.cargo ? '_cargo' : '') + wrap(options.tint, 3);
+  if (kind === 'destroyer' && !options.big) return 'destroyer' + deck;
+  if (kind === 'frigate') return 'destroyer054' + deck;
+  if (kind === 'cruiser' && options.helicopter) return 'destroyer055_helo';
+  return null;
+}
+
 // A vessel at (x, z) on heading `h` degrees clockwise from north. `speed` in knots draws its wake.
 // Options: helicopter (on the flight deck), cargo (covered deck cargo on a trawler; a load on the heavy-lift
 // ship), tint and size (trawlers and fishing boats), spheres (a rack of mines on a workboat), L (the bulk
@@ -60,6 +73,8 @@ export function ship(kind, x, z, h, options = {}) {
   const g = new THREE.Group(), {geometry, L, B} = shipModel(kind, options);
   const hull = new THREE.Mesh(geometry, hullFinish());
   hull.castShadow = hull.receiveShadow = true;
+  const asset = nativeHull(kind, options);
+  if (asset) hull.userData.unrealAsset = asset;
   g.add(hull);
   if (!options.dock) {
     afloatHull(g, geometry, L, B);

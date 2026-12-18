@@ -1450,6 +1450,7 @@ export const vehicles = {
   fighter(g, x, z, h, decoy = false, collapsed = false) {
     const plane = stand(g, shared(decoy ? collapsed ? 'decoy/flat' : 'decoy' : 'fighter', k => decoy ? decoyModel(k, collapsed) : fighterModel(k)), x, z, h);
     if (!decoy) {
+      plane.userData.unrealAsset = 'dragon';
       jetLivery(plane.geometry);
       plane.material = aircraftMaterial();
     }

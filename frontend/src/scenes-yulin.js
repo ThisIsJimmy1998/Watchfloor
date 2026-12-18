@@ -155,6 +155,12 @@ export function eastBase(g, rnd, oz, {alongside = [], extra} = {}) {
   d.in(0, oz, 0, () => {
     d.road([[-FAR, -555], [-781, -555]], 9); d.road([[890, -555], [FAR, -555]], 9);
     backPort(d);
+    for (const x of [-430, -230, 240]) {
+      const stores = new THREE.Object3D();
+      stores.position.set(x, YARD, oz - 640);
+      stores.userData.unrealAsset = 'stores';
+      g.add(stores);
+    }
     d.shed(-430, -640, 150, 50, 13, {roof: P.roofBlue, doors: 5, seed: 11, apron: 16}); d.shed(-230, -640, 150, 50, 13, {roof: P.roofBlue, doors: 5, seed: 12, apron: 16});
     d.shed(-20, -650, 180, 60, 14, {roof: P.roofGrey, style: 'vault', doors: 6, seed: 13, apron: 16}); d.shed(240, -640, 150, 50, 13, {roof: P.roofBlue, doors: 5, seed: 14, apron: 16});
     d.shed(470, -640, 110, 70, 13, {roof: P.roofGreen, doors: 4, seed: 15, apron: 14});

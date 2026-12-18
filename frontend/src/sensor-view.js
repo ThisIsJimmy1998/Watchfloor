@@ -19,6 +19,7 @@
 //   cover         optional: one share of sky covered for the whole picture, in place of the theatre's weather (tests, tools)
 //   part          optional: draw only a region of that picture, {u0, v0, u1, v1, width, height} (see windowOf)
 //   detector      optional: metres across the frame the sensor is collecting, when the picture shows more or less than it (dazzleRadius)
+import {unrealCamera} from './unreal-camera.js';
 import {createCities, cityBuild} from './city-build.js';
 import {planObservation, gazeObservation, localObservation} from './observed.js';
 import {regionalWood} from './regional-wood.js';
@@ -526,6 +527,7 @@ function initializeSensorView(world, build, renderer) {
   const sun = new THREE.DirectionalLight(0xfff2dc, 3), sky = new THREE.HemisphereLight(0xcfe4ff, 0x39525c, 1);
   sun.castShadow = true; sun.shadow.mapSize.setScalar(2048); sun.shadow.bias = -.0004; sun.shadow.normalBias = .6;
   scene.add(sun, sun.target, sky);
+  const native = unrealCamera(scene, camera, sun, sky);
   const tile = clouds();
   // cloud, its shadow, rain and haze: one sheet over the picture (sensor-atmosphere.js), drawn from the same tile and cover visible() samples
   const atmosphere = createAtmosphere(tile, CLOUD_LAYERS);
@@ -815,6 +817,7 @@ function initializeSensorView(world, build, renderer) {
     fleet.returns(view, placed.shown, metres * k);
     fitCanvas(rw,rh);
     const fullWidth = metres * width / (view.part ? view.part.u1 - view.part.u0 : 1);
+    native?.update(view, t, placed.shown, frame.id, rw, rh);
     film.expose(renderWorld, camera, rw, rh, radar, view.mode === 'IR', {
       part: view.part, samples: fullWidth / view.gsd * (radar ? 1 : 1.15), time: t,
     });
@@ -956,7 +959,9 @@ function initializeSensorView(world, build, renderer) {
         if (destination) entry.blocks ??= sceneryBlocks(entry.scn.group);
         entry.blocks?.(destination ? lensBounds : null);
       }
+      native?.update(view, t, shown, frame.id, rw, rh);
       renderer.setRenderTarget(horizon.scene(rw, rh)); renderWorld();
+      native?.hide();
       sun.castShadow = false;
       // Draw the same local sea mesh into depth before the ships, in
       // addition to the distant curved waterline. Otherwise a submerged
@@ -1079,12 +1084,14 @@ function initializeSensorView(world, build, renderer) {
     flock.clear();
   }
   function reset() {
+    native?.clear();
     clearModels();
     fleet.reset();
     frame = null;
     drawn.calls = drawn.triangles = stamp = 0;
   }
   function dispose() {
+    native?.dispose();
     sun.shadow.dispose(); spareShadow?.dispose();
     cities.dispose();
     wood.dispose();
@@ -1099,6 +1106,7 @@ function initializeSensorView(world, build, renderer) {
   // Keep compiled shaders and the recently visited scenery available for
   // a quick return to a feed. Drop the large offscreen targets immediately.
   function suspend() {
+    native?.clear();
     frame = null;
     horizon?.release();
     film.release();
@@ -1106,7 +1114,7 @@ function initializeSensorView(world, build, renderer) {
     fleet.clearReflection();
     renderer.renderLists.dispose();
   }
-  return {frame: draw, visible, prepare, dispose, reset, suspend, context: () => renderer.getContext(), frameId: () => frame?.id || null,
+  return {frame: draw, visible, prepare, dispose, reset, suspend, nativePending: native?.pending, nativeSample: native?.current, context: () => renderer.getContext(), frameId: () => frame?.id || null,
     stats: () => ({redAir: [...flock.values()].filter(e=>e.holder.visible && e.holder.userData.red).length, traffic: [...flock.values()].filter(e => e.holder.visible && e.visitor).length, ...drawn, scenes: [...built.keys()], frame: frame?.id, vessels: fleet.count()})};
 }
 export const _test = {createSurfaceFleet, pose, gazeShadow, clouds, coverField, place, setCrop, windowOf, NEIGHBOUR_KM};

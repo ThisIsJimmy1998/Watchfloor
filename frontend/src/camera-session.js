@@ -332,7 +332,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     const arc = track == null || drawn?.track == null ? 0 :
       Math.abs(Math.sin((track - drawn.track) * Math.PI / 360)) * Math.hypot(meta.crop.width, meta.crop.height);
     const key = [Math.floor(t * 4), base.replay, clock.playing, clock.rate, current, s.targets.length, base.shots, busy, picture.zoom.toFixed(4), picture.extent, !!pir, look.mode].join('/');
-    if (!force && !dirty && sharp && arrived && slid < .5 && arc < .5 && key === drawn?.key) return;
+    if (!force && !dirty && sharp && arrived && slid < .5 && arc < .5 && key === drawn?.key && !view?.nativePending?.()) return;
     // a picture on the move that the machine cannot keep up with is drawn with fewer pixels; a still one never is
     const active = !arrived || (Math.max(slid, arc) > 2 && (clock.playing || dirty));
     const draft = pace.scale(size(), active);
@@ -393,7 +393,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     // (the lens and the gimbal have their stops: what was asked for beyond them is not kept)
     if (gaze && !moving && !homing) gaze = gazing = {yaw: free.yaw, pitch: free.pitch, fov: free.fov};
     const key = [Math.floor(t * 30), base.replay, clock.playing, clock.rate, free.yaw.toFixed(3), free.pitch.toFixed(3), free.fov.toFixed(4), base.shots, look.mode].join('/');
-    if (!force && !dirty && sharp && !moving && key === drawn?.key) return;
+    if (!force && !dirty && sharp && !moving && key === drawn?.key && !view?.nativePending?.()) return;
     const active = moving || clock.playing || (!force && dirty);
     const draft = pace.scale(size(), active);
     const off = ((free.yaw - hz.heading + 540) % 360) - 180, side = Math.abs(off) < 2 ? 'ahead' : Math.abs(off) > 178 ? 'astern' : `${Math.round(Math.abs(off))}° ${off > 0 ? 'right' : 'left'}`;
