@@ -17,6 +17,10 @@
 #include "OperationsChart.h"
 #include "Simulation/WatchSlot.h"
 #include "Simulation/Debrief.h"
+#include "Simulation/Flightline.h"
+#include "Components/AudioComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundWaveProcedural.h"
 
 namespace WatchStyle
 {
@@ -78,6 +82,7 @@ void AWatchHUD::BeginPlay()
 void AWatchHUD::EndPlay(const EEndPlayReason::Type Reason)
 {
     UGameViewportClient::OnScreenshotCaptured().RemoveAll(this);
+    if(Speaker) Speaker->Stop();
     Persist();
     Super::EndPlay(Reason);
 }
@@ -236,6 +241,7 @@ void AWatchHUD::SelectImage(int Id)
 void AWatchHUD::Cue()
 {
     Zoom=1; Pan=FVector2D::ZeroVector;
+    if(Screen==Page::Airfield) {Bearing=-125;Elevation=14; return;}
     Bearing=Screen==Page::Hangar ? -125 : Sector ? 0 : -90;
     Elevation=Screen==Page::Hangar ? 18 : Band>=2 ? 86 : 62;
 }
@@ -375,6 +381,8 @@ void AWatchHUD::Header()
     if(Button(TEXT("Watch"),272,20,104,38,Screen==Page::Map ? 2 : 3)) Screen=Page::Map;
     if(Button(TEXT("Hangar"),382,20,111,38,3)) { Screen=Page::Hangar; Cue(); }
     if(Button(TEXT("Briefing"),498,20,107,38,3)) { Persist(); Chapter=0; Screen=Page::Brief; }
+    if(Button(TEXT("Basa airfield"),617,20,148,38,3))
+    { Screen=Page::Airfield; Speed=0; Viewpoint=0; Cue(); }
     Text(Game().Cloudy() ? TEXT("CLOUD COVER") : TEXT("CLEAR SKY"),W-437,30,14,Sub,2);
     Text(Time(Game().View().now,true)+TEXT(" Z"),W-261,20,28,White,2);
     if(Button(TEXT("Menu"),W-102,21,80,35,3)) OpenMenu();
@@ -508,6 +516,72 @@ void AWatchHUD::Timeline()
     }
     for(const auto& R:S.pirs) if(S.now>=R.opens) Box(35+Span*R.deadline/86400.f,Y+68,2,14,Gold);
     Box(32+Span*S.now/86400.f,Y+74,6,11,White);
+}
+
+void AWatchHUD::TrafficAudio()
+{
+    if(Screen!=Page::Airfield || MutedAudio)
+    {
+        if(Speaker && Speaker->IsPlaying()) {Speaker->Stop(); EngineSound->ResetAudio();Volume=0;}
+        return;
+    }
+    if(!EngineSound)
+    {
+        EngineSound=NewObject<USoundWaveProcedural>(this);
+        EngineSound->SetSampleRate(24000);
+        EngineSound->NumChannels=1;
+        EngineSound->Duration=INDEFINITELY_LOOPING_DURATION;
+        EngineSound->bLooping=false;
+        Speaker=UGameplayStatics::CreateSound2D(this,EngineSound,1.f,1.f,0.f,nullptr,false,false);
+    }
+    if(!Speaker) return;
+    const auto T=Reef::Departure(Game().View().now+double(Remainder));
+    const float TargetVolume=T.visible ? FMath::Min(1.f,120.f/FMath::Max(12.f,Scene.SoundRange)) : 0.f;
+    // A low-pass rumble and a variable-speed compressor tone are mixed at
+    // 24 kHz. The volume envelope smooths changes between camera positions.
+    int16 PCM[1024];
+    const int Blocks=FMath::Clamp((8192-EngineSound->GetAvailableAudioByteCount())/2048,0,4);
+    for(int Block=0;Block<Blocks;++Block)
+    {
+        for(int16& Sample:PCM)
+        {
+            const float V=Noise.FRand()*2.f-1.f;
+            Volume+=.0007f*(TargetVolume-Volume);
+            Low+=.035f*(V-Low);
+            High+=.38f*(V-High);
+            Spin+=2*UE_PI*(320.f+610.f*T.throttle)/24000.f;
+            if(Spin>2*UE_PI) Spin-=2*UE_PI;
+            const float Mix=Volume*(.18f+.82f*T.throttle)*(Low+.16f*High+.019f*FMath::Sin(Spin))+.018f*High;
+            Sample=int16(FMath::Clamp(Mix*11500.f,-30000.f,30000.f));
+        }
+        EngineSound->QueueAudio(reinterpret_cast<const uint8*>(PCM),sizeof(PCM));
+    }
+    if(!Speaker->IsPlaying()) Speaker->Play();
+}
+
+void AWatchHUD::Airfield()
+{
+    const auto T=Reef::Departure(Game().View().now+double(Remainder));
+    for(int I=0;I<24;++I)
+    {
+        Box(0,I*6,W,6,Ink("03121C",.91f-I*.038f));
+        Box(0,H-(I+1)*8,W,8,Ink("03121C",.92f-I*.038f));
+    }
+    if(Button(TEXT("<  Watch"),32,28,124,42)) Screen=Page::Map;
+    const TCHAR* Views[]={TEXT("Follow"),TEXT("Runway"),TEXT("Overview")};
+    for(int I=0;I<3;++I)
+        if(Button(Views[I],181+I*130,28,122,42,Viewpoint==I ? 2 : 0))
+        {Viewpoint=I; Cue();}
+    if(Button(MutedAudio ? TEXT("Unmute") : TEXT("Mute"),W-375,29,117,40)) MutedAudio=!MutedAudio;
+    Text(Time(Game().View().now,true)+TEXT(" Z"),W-219,34,23,White,2);
+    Text(TEXT("LUZON    /    FLIGHT LINE"),45,H-148,15,Mint,2);
+    Text(TEXT("Basa Air Base"),42,H-118,38,White,1);
+    const FString Phase=!T.visible ? TEXT("Runway clear") : T.z>4.5 ? TEXT("Climbing") : T.speed>4 ? TEXT("Takeoff roll") : TEXT("Lined up");
+    Text(FString(TEXT("F-16   /   "))+Phase+(T.visible ? TEXT("    /    ")+Num(int(T.speed*1.944))+TEXT(" kt") : FString()),45,H-60,17,White,2);
+    Text(TEXT("Drag to orbit    /    Scroll to zoom    /    R to reset"),W-620,H-60,15,White);
+    const int Skip=90-Game().View().now%90;
+    if(Game().View().now+Skip<86400 && Button(TEXT("Next departure   >"),W-237,H-125,197,46,1))
+    {Run.Advance(Skip);Remainder=0;Persist();}
 }
 
 void AWatchHUD::Sensor()
@@ -803,7 +877,7 @@ void AWatchHUD::UpdateKeys(float Dt)
             else Screen=PreviousPage;
         }
         else if(Screen==Page::Brief && Started) Screen=Page::Map;
-        else if(Screen==Page::Hangar || Screen==Page::Plan || Screen==Page::Report || Screen==Page::Library) Screen=Page::Map;
+        else if(Screen==Page::Airfield || Screen==Page::Hangar || Screen==Page::Plan || Screen==Page::Report || Screen==Page::Library) Screen=Page::Map;
         else OpenMenu();
         return;
     }
@@ -829,9 +903,9 @@ void AWatchHUD::UpdateKeys(float Dt)
         return;
     }
     if(Screen==Page::Result) return;
-    if(Screen==Page::Sensor || Screen==Page::Hangar)
+    if(Screen==Page::Sensor || Screen==Page::Hangar || Screen==Page::Airfield)
     {
-        const bool Inspect=Screen==Page::Hangar;
+        const bool Inspect=Screen==Page::Hangar || Screen==Page::Airfield;
         if(Press(EKeys::R)) Cue();
         if(Press(EKeys::MouseScrollUp)) Zoom=FMath::Min(6.f,Zoom*1.15f);
         if(Press(EKeys::MouseScrollDown)) Zoom=FMath::Max(.65f,Zoom/1.15f);
@@ -848,7 +922,7 @@ void AWatchHUD::UpdateKeys(float Dt)
                 Pan=(Pan+FVector2D(Shift.X,Shift.Y)).GetClampedToMaxSize(1750);
             }
         }
-        Elevation=FMath::Clamp(Elevation,Inspect ? -25.f : 24.f,89.f);
+        Elevation=FMath::Clamp(Elevation,Screen==Page::Airfield ? 2.f : Inspect ? -25.f : 24.f,89.f);
         if(!Inspect && Press(EKeys::M))
         {
             for(int J=1;J<=4;++J) if(Game().Available(Reef::Sensor((Band+J)%4))) {Band=(Band+J)%4; Cue();break;}
@@ -897,11 +971,14 @@ void AWatchHUD::DrawHUD()
         else if(Screen==Page::Sensor && !Game().Available(Reef::Sensor(Band)))
         { Screen=Page::Map; Notice(TEXT("Access ended. Select another collector.")); }
     }
-    Scene.Conditions(Screen==Page::Sensor && Band==0,Game().View().now,Game().Cloudy());
-    Scene.Frame(Screen==Page::Sensor,Target,FMath::Min(2,Band),Game().Quality(Reef::Sensor(Band)),Pan,Zoom,Bearing,Elevation,Elapsed,Screen==Page::Hangar,DisplayModel,Sector);
+    Scene.Conditions(Screen==Page::Airfield || (Screen==Page::Sensor && Band==0),Game().View().now,Game().Cloudy());
+    TrafficAudio();
+    if(Screen==Page::Airfield) Scene.Field(Game().View().now+double(Remainder),Viewpoint,Bearing,Elevation,Zoom);
+    else Scene.Frame(Screen==Page::Sensor,Target,FMath::Min(2,Band),Game().Quality(Reef::Sensor(Band)),Pan,Zoom,Bearing,Elevation,Elapsed,Screen==Page::Hangar,DisplayModel,Sector);
     if(Hide) return;
     if(Screen==Page::Brief) Brief();
     else if(Screen==Page::Sensor || Screen==Page::Hangar) Sensor();
+    else if(Screen==Page::Airfield) Airfield();
     else if(Screen==Page::Result) Outbrief();
     else if(Screen==Page::Menu) Menu();
     else
@@ -932,58 +1009,75 @@ void AWatchHUD::CheckRun()
     switch(ReviewIndex++)
     {
         case 0: Still(TEXT("01-Brief"));break;
-        case 1: Start(false);Screen=Page::Plan; break;
-        case 2: Still(TEXT("01-Fleet")); break;
-        case 3: MX=W-145; MY=270; Click=true; Run.Task(1,3); break;
-        case 4: ReviewOK &= Screen==Page::Map && Game().View().aircraft==0; Still(TEXT("02-Chart"));break;
-        case 5: Next();EnterSensor(2);break;
-        case 6: Still(TEXT("03-SAR"));break;
-        case 7: Capture();break;
-        case 8: Run.Advance(5400-Game().View().now); EnterSensor(0);break;
-        case 9: Still(TEXT("04-Optical"));break;
-        case 10: Capture();break;
-        case 11: Screen=Page::Library; Count=Game().Scene().aircraft;break;
-        case 12: Still(TEXT("05-Imagery"));break;
-        case 13: MX=W-560; MY=128; Click=true; break;
-        case 14: ReviewOK &= AltId==1 && Alternate!=nullptr; Still(TEXT("05-Compare")); break;
-        case 15: Compare(); Measuring=true; Marks=2; Pin[0]=CheckPins[0]; Pin[1]=CheckPins[1]; break;
-        case 16: ReviewOK &= Calibrated && FMath::Abs(MeasuredMetres-38.)<.2;
+        case 1: Start(false); Screen=Page::Airfield; Cue(); Run.Advance(17); break;
+        case 2: Still(TEXT("15-Runway"));break;
+        case 3: Run.Advance(5);break;
+        case 4: Still(TEXT("16-Climb"));break;
+        case 5: Viewpoint=2; break;
+        case 6: Still(TEXT("17-Basa")); break;
+        case 7: Viewpoint=1;break;
+        case 8: Still(TEXT("18-Airfield"));break;
+        case 9: Start(false);Screen=Page::Plan; break;
+        case 10: Still(TEXT("01-Fleet")); break;
+        case 11: MX=W-145; MY=270; Click=true; Run.Task(1,3); break;
+        case 12: ReviewOK &= Screen==Page::Map && Game().View().aircraft==0; Still(TEXT("02-Chart"));break;
+        case 13: Next();EnterSensor(2);break;
+        case 14: Still(TEXT("03-SAR"));break;
+        case 15: Capture();break;
+        case 16: Run.Advance(5400-Game().View().now); EnterSensor(0);break;
+        case 17: Still(TEXT("04-Optical"));break;
+        case 18: Capture();break;
+        case 19: Screen=Page::Library; Count=Game().Scene().aircraft;break;
+        case 20: Still(TEXT("05-Imagery"));break;
+        case 21: MX=W-560; MY=128; Click=true; break;
+        case 22: ReviewOK &= AltId==1 && Alternate!=nullptr; Still(TEXT("05-Compare")); break;
+        case 23: Compare(); Measuring=true; Marks=2; Pin[0]=CheckPins[0]; Pin[1]=CheckPins[1]; break;
+        case 24: ReviewOK &= Calibrated && FMath::Abs(MeasuredMetres-38.)<.2;
                  UE_LOG(LogTemp,Display,TEXT("WATCHFLOOR check ruler %.2f m, expected 38 m"),MeasuredMetres);
                  Still(TEXT("05-Ruler")); break;
-        case 17: Measuring=false; Marks=0;break;
-        case 18: MX=W-250; MY=H-204; Click=true; break;
-        case 19: ReviewOK &= Screen==Page::Report; Still(TEXT("06-Report"));break;
-        case 20: Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 25: Measuring=false; Marks=0;break;
+        case 26: MX=W-250; MY=H-204; Click=true; break;
+        case 27: ReviewOK &= Screen==Page::Report; Still(TEXT("06-Report"));break;
+        case 28: Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  PickSector(1); Target=0; EnterSensor(0);break;
-        case 21: Still(TEXT("07-YulinOptical")); break;
-        case 22: Capture(); break;
-        case 23: Game().Interpret(ImageId,Game().Answers()[0],false); Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 29: Still(TEXT("07-YulinOptical")); break;
+        case 30: Capture(); break;
+        case 31: Game().Interpret(ImageId,Game().Answers()[0],false); Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  Target=1; EnterSensor(1);break;
-        case 24: Capture();break;
-        case 25: Game().Interpret(ImageId,Game().Answers()[1],false); Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 32: Capture();break;
+        case 33: Game().Interpret(ImageId,Game().Answers()[1],false); Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  PickSector(0); Run.Advance(14400-Game().View().now); Target=1;EnterSensor(1);break;
-        case 26: Still(TEXT("07-RadarSite"));break;
-        case 27: Capture();break;
-        case 28: Game().Interpret(ImageId,Game().Scene().radomes,false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
-                 Run.Advance(43800-Game().View().now); Target=2;EnterSensor(2);break;
-        case 29: Still(TEXT("08-Port"));break;
-        case 30: Capture();break;
-        case 31: Game().Interpret(ImageId,Game().Scene().ships,false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
-                 PickSector(1); Screen=Page::Map; break;
-        case 32: Still(TEXT("09-North"));break;
-        case 33: Run.Advance(46200-Game().View().now); Target=2;EnterSensor(2);break;
-        case 34: Still(TEXT("10-Yulin"));break;
+        case 34: Still(TEXT("07-RadarSite"));break;
         case 35: Capture();break;
-        case 36: Game().Interpret(ImageId,Game().Answers()[2],false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 36: Game().Interpret(ImageId,Game().Scene().radomes,false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+                 Run.Advance(43800-Game().View().now); Target=2;EnterSensor(2);break;
+        case 37: Still(TEXT("08-Port"));break;
+        case 38: Capture();break;
+        case 39: Game().Interpret(ImageId,Game().Scene().ships,false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+                 PickSector(1); Screen=Page::Map; break;
+        case 40: Still(TEXT("09-North"));break;
+        case 41: Run.Advance(46200-Game().View().now); Target=2;EnterSensor(2);break;
+        case 42: Still(TEXT("10-Yulin"));break;
+        case 43: Capture();break;
+        case 44: Game().Interpret(ImageId,Game().Answers()[2],false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  Run.Advance(86400);Screen=Page::Result;Persist();break;
-        case 37: Still(TEXT("11-Outbrief"));break;
-        case 38: Screen=Page::Hangar; DisplayModel=1; Cue(); break;
-        case 39: Still(TEXT("12-Hangar")); break;
-        case 40: DisplayModel=5; Cue(); break;
-        case 41: Still(TEXT("13-Recognition")); break;
-        case 42: OpenMenu();SlotName=TEXT("END OF WATCH");
+        case 45: Still(TEXT("11-Outbrief"));break;
+        case 46: Screen=Page::Hangar; DisplayModel=1; Cue(); break;
+        case 47: Still(TEXT("12-Hangar")); break;
+        case 48: DisplayModel=5; Cue(); break;
+        case 49: Still(TEXT("13-Recognition")); break;
+        case 50: OpenMenu();SlotName=TEXT("END OF WATCH");
                  ReviewOK &= !Snapshot().IsEmpty();break;
-        case 43: Still(TEXT("14-Menu"));break;
+        case 51: Still(TEXT("14-Menu"));break;
+        case 52: if(Slots.Num())
+                 {
+                    const auto Copy=FrameIds; const auto Data=Run.Save();
+                    Start(false); Start(true,Slots[0]);
+                    ReviewOK &= Copy==FrameIds && Data==Run.Save() && Screen==Page::Result && Image && Calibrated;
+                    PickSector(1);
+                 }
+                 else ReviewOK=false;
+                 break;
         default:
         {
             Reef::Result R{};

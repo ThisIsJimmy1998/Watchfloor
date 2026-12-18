@@ -24,7 +24,7 @@ public:
     void DrawHUD() override;
     void EndPlay(const EEndPlayReason::Type Reason) override;
 private:
-    enum class Page { Brief, Map, Sensor, Library, Report, Result, Hangar, Plan, Menu };
+    enum class Page { Brief, Map, Sensor, Library, Report, Result, Hangar, Plan, Menu, Airfield };
     Page Screen=Page::Brief;
     FReefScene Scene;
     Reef::Theatre Run;
@@ -49,6 +49,14 @@ private:
     void Header();
     void Map();
     void Plan();
+    void Airfield();
+    void TrafficAudio();
+    int Viewpoint=0;
+    bool MutedAudio=false;
+    FRandomStream Noise{42};
+    float Low=0, High=0, Spin=0,Volume=0;
+    UPROPERTY() TObjectPtr<class USoundWaveProcedural> EngineSound;
+    UPROPERTY() TObjectPtr<class UAudioComponent> Speaker;
     void Timeline();
     void Sensor();
     void Library(bool Submit);

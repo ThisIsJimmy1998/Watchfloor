@@ -1,4 +1,5 @@
 """Check the shipped WFM1 assets independently. Run python3 Tests/test_meshes.py."""
+from collections import Counter
 import math
 from pathlib import Path
 import struct
@@ -10,6 +11,9 @@ VERTEX = struct.Struct("<3f3b4B")
 # Opaque vertex/triangle budgets, bounds in Unreal centimetres, minimum palette size.
 # Allow incidental tessellation changes while detecting missing groups and unit errors.
 EXPECTED = {
+    "Falcon": (22218, 21820, (-730, -502, 0), (774, 502, 507), 15),
+    "FalconClean": (17046, 16102, (-730, -502, 77), (774, 502, 507), 13),
+    "Basa": (299895, 136949, (-1000000, -1000000, 0), (1000000, 1000000, 64774), 55),
     "GlobalHawk": (39746, 38212, (-749, -1993, -127), (730, 1993, 317), 14),
     "Sentinel": (12396, 11530, (-339, -910, -45), (366, 910, 84), 10),
     "WhiteBat": (13554, 11878, (-730, -2407, -75), (762, 2407, 177), 8),
@@ -27,10 +31,23 @@ WATER = {
     "Reef": (67645, 134136, (-550000, -550000, 0), (550000, 550000, 0), 3000),
     "Yulin": (20449, 40328, (-550000, -550000, 0), (550000, 550000, 0), 250),
 }
+# Axle centres and wheel radii in cm relative to the Falcon's fixed origin.
+FALCON_GEAR = ((286, 0, 23.4), (-126, -119.8, 34.5), (-126, 119.8, 34.5))
 YULIN_BERTHS = (32200, 7200, -17800)
 
 
 def ground_samples(name):
+    if name == "Basa":
+        # Five parked aircraft and the ground roll from release to rotation.
+        for x, y in ([(-304+48*i, -148) for i in range(5)] +
+                     [(x, 0) for x in range(-1000, -229, 20)]):
+            for dx, dy, _ in FALCON_GEAR:
+                yield (100*x+dx, 100*y+dy), 400
+        # Across the paved width, outside the painted threshold lights.
+        for x in range(-1190, 1191, 40):
+            for y in (-20, 0, 20):
+                yield (100*x, 100*y), 400
+        return
     if name == "Yulin":
         # Ship anchors relative to the Yulin tile, in Unreal centimetres.
         for y in YULIN_BERTHS:
@@ -78,6 +95,31 @@ class MeshTests(unittest.TestCase):
             with self.subTest(asset=name):
                 self.check_file(name)
 
+    def test_falcon_retraction(self):
+        # Triangle order and vertex indexes can change when gear is removed.
+        # All other positions, normals, colors and face winding must be preserved.
+        def faces(name):
+            data = zlib.decompress((MESHES / (name+".wfm")).read_bytes()[8:])
+            nv, ni = struct.unpack_from("<II", data)
+            end = 8+nv*VERTEX.size
+            vertices = list(VERTEX.iter_unpack(data[8:end]))
+            indices = struct.unpack_from(f"<{ni}I", data, end)
+            result = Counter()
+            for i in range(0, ni, 3):
+                a, b, c = (vertices[j] for j in indices[i:i+3])
+                result[min((a,b,c), (b,c,a), (c,a,b))] += 1
+            return result
+
+        down = faces("Falcon")
+        clean = faces("FalconClean")
+        self.assertFalse(clean-down, "airframe changes when gear retracts")
+        removed = down-clean
+        self.assertTrue(removed)
+        for triangle in removed:
+            for x, y, z, *_ in triangle:
+                self.assertTrue(-215 < x < 340 and abs(y)<140 and 0 <= z < 145,
+                                f"non-gear geometry removed at {(x,y,z)}")
+
     def check_file(self, name):
         packed = (MESHES / (name+".wfm")).read_bytes()
         magic, size = struct.unpack_from("<4sI", packed)
@@ -120,6 +162,19 @@ class MeshTests(unittest.TestCase):
                 values = [v[axis] for v in vertices]
                 self.assertAlmostEqual(min(values), low[axis], delta=2)
                 self.assertAlmostEqual(max(values), high[axis], delta=2)
+            if name == "Falcon":
+                contact = [(x,y) for x,y,z,*_ in vertices if z == 0]
+                self.assertEqual(min(v[2] for v in vertices), 0)
+                for cx, cy, radius in FALCON_GEAR:
+                    tread = [y for x,y in contact if abs(x-cx)<.01 and abs(y-cy)<5]
+                    self.assertGreaterEqual(len(tread), 2, (cx,cy))
+                    self.assertAlmostEqual((min(tread)+max(tread))/2, cy, delta=.01)
+                    # Check upper tread too, since the roll model pivots at the axle.
+                    self.assertTrue(any(abs(x-cx)<.01 and abs(y-cy)<5 and
+                                        abs(z-2*radius)<.01 for x,y,z,*_ in vertices))
+                for x,y in contact:
+                    self.assertTrue(any(abs(x-cx)<.01 and abs(y-cy)<5
+                                        for cx,cy,_ in FALCON_GEAR), (x,y))
             if name in ("Dragon", "Dome"):
                 self.assertEqual(min(v[2] for v in vertices), 0)
             if name == "Dragon":
@@ -144,6 +199,16 @@ class MeshTests(unittest.TestCase):
                         for center in YULIN_BERTHS:
                             if lo <= center+1100 and hi >= center-1100:
                                 self.fail(f"triangle {i//3} obstructs berth at y={center}")
+                if name == "Basa":
+                    # Include vertical walls and narrow poles between wheel samples.
+                    # Retain a metre at either threshold for the runway lights.
+                    if min(a[0],b[0],c[0]) > 119900 or max(a[0],b[0],c[0]) < -119900:
+                        continue
+                    left, right = min(a[1],b[1],c[1]), max(a[1],b[1],c[1])
+                    if left <= 2100 and right >= -2100 and max(a[2],b[2],c[2]) > 406.1:
+                        self.fail(f"triangle {i//3} obstructs the Basa runway")
+                    if right < -15000 or left > 2100 or (left > -14600 and right < -2100):
+                        continue
                 if heights:
                     sample_surface(heights, a, b, c)
         self.assertEqual(offset, size)

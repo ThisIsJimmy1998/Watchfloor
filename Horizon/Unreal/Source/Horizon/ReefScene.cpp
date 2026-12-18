@@ -1,4 +1,5 @@
 #include "ReefScene.h"
+#include "Simulation/Flightline.h"
 
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -15,6 +16,7 @@
 
 namespace {
 constexpr int FirstShip = 5;
+const FVector Basa(-18000,0,0);
 constexpr double OpenWaterCm = -120.;
 struct FSurface
 {
@@ -169,6 +171,14 @@ void FReefScene::Create(UWorld* World, APlayerController* PC)
     }
     for (auto* Exhibit:Fleet) Exhibit->SetVisibility(false);
     ApplyPopulation();
+    Good &= Make(TEXT("Basa"),1,Basa,0,Site);
+    Good &= Make(TEXT("Falcon"),6,Basa,0,Fighters);
+    Good &= Make(TEXT("FalconClean"),1,Basa,0,Airborne);
+    for(int I=1;I<Fighters.Num();++I)
+    {
+        Fighters[I]->SetWorldLocation((Basa+FVector(-304+48*(I-1),-148,4))*100.);
+        Fighters[I]->SetWorldRotation(FRotator(0,90,0));
+    }
     Ready=Good;
     UE_LOG(LogTemp,Display,TEXT("WATCHFLOOR scene ready=%d"),int(Ready));
 }
@@ -320,4 +330,45 @@ void FReefScene::Frame(bool bSensor, int Subject, int Mode, int Quality, FVector
         }
     }
     Camera->SetActorLocationAndRotation(Eye*100.,(Aim-Eye).Rotation());
+}
+
+// The camera tracks the same clock as the tasking desk. The chase path
+// releases the jet into the distance before the next runway cycle.
+void FReefScene::Field(double Seconds,int Angle,float Bearing,float Elevation,float Zoom)
+{
+    if(!Ready || !Camera) return;
+    auto* Lens=Camera->GetCameraComponent();
+    Lens->PostProcessBlendWeight=0;
+    if(bShowingTargets) { bShowingTargets=false; ApplyPopulation(); }
+    for(auto* Model:Fleet) Model->SetVisibility(false);
+    const auto T=Reef::Departure(Seconds);
+    const double Phase=FMath::Fmod(Seconds,90.);
+    const FVector Centre(T.x,T.y,T.z);
+    const bool bGear=Phase<23.;
+    Fighters[0]->SetVisibility(T.visible && bGear);
+    Airborne[0]->SetVisibility(T.visible && !bGear);
+    auto* Model=bGear ? Fighters[0] : Airborne[0];
+    Model->SetWorldLocationAndRotation((Centre+Basa)*100.,FRotator(T.pitch,0,T.roll));
+    FVector Aim=Centre+FVector(0,0,1.9), Eye;
+    double Fov=50.;
+    if(Angle==2 || !T.visible)
+    {
+        Aim=FVector(0,-108,7);
+        Eye=Aim-FRotator(-FMath::Clamp(Elevation+6.f,9.f,82.f),Bearing+66,0).Vector()*665;
+        Fov=68.;
+    }
+    else if(Angle==1)
+    {
+        Eye=FVector(-120,95,11);
+        Fov=FMath::Clamp(3500./FVector::Distance(Aim,Eye),7.,48.);
+    }
+    else
+    {
+        const double Follow=FMath::Clamp((Phase-35.)/12.,0.,1.);
+        const double Range=24.+FMath::Max(0.,Phase-35.)*FMath::Max(0.,Phase-35.)*1.5;
+        Eye=Aim-FRotator(-Elevation*(1-Follow),FMath::Lerp(double(Bearing),0.,Follow),0).Vector()*Range;
+    }
+    SoundRange=float((Eye-Centre).Size());
+    Lens->SetFieldOfView(FMath::Clamp(float(Fov/Zoom),3.f,90.f));
+    Camera->SetActorLocationAndRotation((Eye+Basa)*100.,(Aim-Eye).Rotation());
 }
