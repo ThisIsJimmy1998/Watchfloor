@@ -25,7 +25,7 @@ const auto White=Ink("F5F9F7"), Mint=Ink("93E8CE"), Sub=Ink("ADC1CA"), Muted=Ink
 const auto Gold=Ink("FFBC6C"), Black=Ink("06131C"), Card=Ink("102432"), Edge=Ink("2B4350");
 const int Rates[]={1,10,50,100,1000};
 const TCHAR* Titles[]={TEXT("Flight line"),TEXT("Radar complex"),TEXT("Inner harbor"), TEXT("Pier activity"), TEXT("Destroyers"), TEXT("Frigates")};
-const TCHAR* BandName[]={TEXT("EO"),TEXT("IR"),TEXT("SAR")};
+const TCHAR* BandName[]={TEXT("EO"),TEXT("IR"),TEXT("SAR"),TEXT("Radar")};
 const TCHAR* PhaseName[]={TEXT("Ready"),TEXT("En route"),TEXT("On station"),TEXT("Returning"),TEXT("Maintenance")};
 const TCHAR* Grades[]={TEXT("Obscured"),TEXT("Limited"),TEXT("Clear")};
 FString Num(int I){ return FString::FromInt(I); }
@@ -132,7 +132,7 @@ void AWatchHUD::Cue()
 {
     Zoom=1; Pan=FVector2D::ZeroVector;
     Bearing=Screen==Page::Hangar ? -125 : Sector ? 0 : -90;
-    Elevation=Screen==Page::Hangar ? 18 : Band==2 ? 86 : 62;
+    Elevation=Screen==Page::Hangar ? 18 : Band>=2 ? 86 : 62;
 }
 
 void AWatchHUD::EnterSensor(int Mode)
@@ -237,7 +237,7 @@ void AWatchHUD::Brief()
     const TCHAR* Roles[]={TEXT("J2    /    MISSION"),TEXT("COLLECTION MANAGER    /    ACCESS"),TEXT("METOC    /    CONDITIONS")};
     const TCHAR* Lines[]={
         TEXT("Monitor the airfield at Fiery Cross Reef and the\nnaval piers at Yulin. Six requirements will open.\nDeliver each assessment before its deadline."),
-        TEXT("Task the Reaper at the reef and Triton at Yulin.\nThe first radar pass opens at 00:10Z. Switch sites\nto compare access and check incoming requests."),
+        TEXT("Choose from seven aircraft for the two sites.\nThe first radar pass opens at 00:10Z. Switch sites\nto compare access and check incoming requests."),
         TEXT("Clouds can limit the view. Switch to infrared after\ndark or use radar during a pass. Save a frame,\ninterpret it and report your level of confidence.")};
     Text(Roles[Chapter],62,Y+173,14,Gold,2);
     Text(Lines[Chapter],62,Y+208,19,White);
@@ -305,14 +305,16 @@ void AWatchHUD::Map()
        Button(FString(Target==2 ? (Sector ? TEXT("Extend 1h  (") : TEXT("Extend 2h  (")) : TEXT("Extend 4h  ("))+Num(Run.Extensions())+TEXT(" left)"),X+229,Y+268,176,32)) { Run.Extend(Sector,R.target); Persist(); }
     Line(X+24,Y+318,X+403,Y+318,Edge);
     Text(TEXT("02   TASKING & SENSORS"),X+24,Y+342,14,Mint,2);
-    Text(Sector ? TEXT("MQ-4C  /  Triton") : TEXT("MQ-9A  /  Reaper"),X+24,Y+375,18,White,1);
-    Text(FString(PhaseName[int(S.phase)])+(S.phaseEnd ? TEXT("  /  ")+Time(S.phaseEnd) : TEXT("")),X+24,Y+406,15,Sub);
+    const int A=S.aircraft;
+    Text(A<0 ? FString(TEXT("Aircraft fleet")) : FString(UTF8_TO_TCHAR(Reef::Fleet[A].name)),X+24,Y+375,18,White,1);
+    Text(FString(PhaseName[int(S.phase)])+(S.phaseEnd ? TEXT("  /  ")+Time(S.phaseEnd) : TEXT("")),X+24,Y+406,14,Sub);
     if(S.phase==Reef::Phase::Ready && Button(TEXT("Task aircraft"),X+259,Y+374,146,44,1))
-    { if(Game().Task()) { Notice(TEXT("Collector tasked. Arrival ")+Time(S.phaseEnd)); Persist(); } }
+    { Speed=0; Screen=Page::Plan; }
     if(S.phase==Reef::Phase::Transit || S.phase==Reef::Phase::Station)
     {
         if(Button(TEXT("Recall"),X+316,Y+396,90,33)) { Game().Recall(); Persist(); }
-        if(S.phase==Reef::Phase::Station && Button(TEXT("Open sensor"),X+176,Y+396,132,33,1)) EnterSensor(Game().Quality(Reef::Sensor::EO) ? 0 : 1);
+        if(S.phase==Reef::Phase::Station && Button(TEXT("Open sensor"),X+176,Y+396,132,33,1))
+            EnterSensor(Game().Quality(Reef::Sensor::EO) ? 0 : Game().Available(Reef::Sensor::IR) ? 1 : 3);
     }
     Text(TEXT("Radar satellite"),X+24,Y+460,19,White,1);
     bool Pass=Game().Available(Reef::Sensor::SAR);
@@ -322,6 +324,45 @@ void AWatchHUD::Map()
     if(!Pass && Game().NextPass()<86400 && Button(TEXT("Next event"),X+262,Y+459,143,44)) Next();
     if(Button(TEXT("03   Imagery   /   ")+Num(int(S.shots.size())),X+22,H-213,186,45)) Screen=Page::Library;
     if(Button(TEXT("04   Reports   /   ")+Num(int(S.reports.size())),X+217,H-213,187,45)) Screen=Page::Report;
+}
+
+void AWatchHUD::Plan()
+{
+    const auto& S=Game().View();
+    const auto& R=S.pirs[Target];
+    Text(TEXT("Task aircraft"),36,105,34,White,1);
+    Text(Pir(Target+Sector*3)+FString(Sector ? TEXT("   /   YULIN   /   ") : TEXT("   /   FIERY CROSS   /   "))+Titles[Target+Sector*3]+TEXT("   /   DELIVER BY ")+Time(R.deadline),38,160,15,Mint,2);
+    if(Button(TEXT("<   Back to watch"),W-228,106,191,42)) Screen=Page::Map;
+    const float Width=W-72;
+    const auto Col=[&](float F){return 54+F*Width;};
+    Text(TEXT("AIRCRAFT"),54,214,14,Sub,2);
+    Text(TEXT("ORIGIN"),Col(.20f),214,14,Sub,2);
+    Text(TEXT("SENSORS"),Col(.39f),214,14,Sub,2);
+    Text(TEXT("ARRIVAL"),Col(.55f),214,14,Sub,2);
+    Text(TEXT("ON SITE"),Col(.66f),214,14,Sub,2);
+    Text(TEXT("SERVICE"),Col(.75f),214,14,Sub,2);
+    for(int I=0;I<int(Reef::Fleet.size());++I)
+    {
+        const auto& A=Reef::Fleet[I];
+        const float Top=242+I*64;
+        const bool Ready=Run.CanTask(Sector,I);
+        const auto Color=Ready ? White : Muted;
+        Box(36,Top,Width,60,I%2 ? Ink("0D1F2C") : Card);
+        Text(UTF8_TO_TCHAR(A.name),54,Top+18,18,Color,1);
+        Text(UTF8_TO_TCHAR(A.base),Col(.20f),Top+20,16,Color);
+        Text(FString(A.eo ? TEXT("EO  ") : TEXT(""))+(A.ir ? TEXT("IR  ") : TEXT(""))+(A.radar ? TEXT("Radar") : TEXT("")),Col(.39f),Top+20,16,Color);
+        const int Arrival=S.now+A.transit;
+        Text(Arrival>=86400 ? FString(TEXT("D2")) : Time(Arrival),Col(.55f),Top+20,16,Arrival>R.deadline ? Gold : Color,2);
+        Text(Time(A.station).Left(5),Col(.66f),Top+20,16,Color,2);
+        Text(Time(A.service).Left(5),Col(.75f),Top+20,16,Color,2);
+        if(Ready)
+        {
+            if(Button(TEXT("Assign   >"),W-210,Top+10,152,40,1) && Run.Task(Sector,I))
+            { Persist(); Notice(TEXT("Collector tasked. Arrival ")+Time(Game().View().phaseEnd)); Screen=Page::Map;return; }
+        }
+        else Text(TEXT("Unavailable"),W-187,Top+19,16,Muted,1);
+    }
+    Text(TEXT("One aircraft per site. All times are UTC. Amber arrivals leave no time to deliver this report."),38,715,16,Sub);
 }
 
 void AWatchHUD::Timeline()
@@ -338,7 +379,7 @@ void AWatchHUD::Timeline()
     }
     Text(TEXT("NEXT    ")+Time(Run.NextEvent()),W-210,Y+30,15,Mint,2);
     const auto& Other=Run.At(1-Sector);
-    if(Run.NextEvent()==Other.NextEvent() && Run.NextEvent()!=Game().NextEvent())
+    if(Run.NextEvent()==Other.NextEvent(Run.Extensions()>0) && Run.NextEvent()!=Game().NextEvent(Run.Extensions()>0))
         Text(Sector ? TEXT("FIERY CROSS") : TEXT("YULIN"),W-352,Y+30,14,Gold,2);
     const float Span=W-70;
     Box(35,Y+79,Span,2,Edge);
@@ -364,20 +405,28 @@ void AWatchHUD::Sensor()
     if(Button(TEXT("<  Watch"),32,28,112,42)) Screen=Page::Map;
     if(Hangar)
     {
-        const TCHAR* Types[]={TEXT("MQ-9A Reaper"),TEXT("MQ-4C Triton"),TEXT("RQ-4B Global Hawk"),TEXT("RQ-170 Sentinel"),TEXT("RQ-180")};
-        for(int I=0;I<5;++I) if(Button(Types[I],164+181*I,28,174,42,DisplayModel==I ? 2 : 0))
+        const TCHAR* Types[]={TEXT("MQ-9A Reaper"),TEXT("MQ-4C Triton"),TEXT("RQ-4B Global Hawk"),TEXT("RQ-170 Sentinel"),TEXT("RQ-180"),TEXT("Type 055"),TEXT("Type 054B"),TEXT("Support vessel")};
+        const float Slot=(W-185)/8;
+        for(int I=0;I<8;++I) if(Button(Types[I],164+Slot*I,28,Slot-6,38,DisplayModel==I ? 2 : 0))
         { DisplayModel=I; Cue(); }
         Text(Types[DisplayModel],42,H-119,36,White,1);
+        if(DisplayModel>=5)
+        {
+            const TCHAR* Descriptions[]={TEXT("DESTROYER   /   180 m"),TEXT("FRIGATE   /   147 m"),TEXT("AUXILIARY   /   130 m")};
+            Text(Descriptions[DisplayModel-5],W-334,H-89,17,Mint,2);
+        }
         Text(TEXT("DRAG TO ORBIT    /    SCROLL TO ZOOM    /    R TO RESET"),44,H-62,15,Mint,2);
         return;
     }
-    for(int I=0;I<3;++I)
+    for(int I=0;I<4;++I)
     {
         if(!Game().Available(Reef::Sensor(I))) continue;
         if(Button(BandName[I],162+76*I,28,68,42,Band==I ? 1 : 0)){ Band=I; Cue(); }
     }
     const auto& S=Game().View();
-    Text(FString(Band==2 ? TEXT("SATELLITE") : Sector ? TEXT("MQ-4C  01") : TEXT("MQ-9A  01"))+TEXT("   /   ")+Grades[Game().Quality(Reef::Sensor(Band))],410,40,16,White,2);
+    if(Band==3 && S.aircraft==3 && !Sector && Target!=2)
+        Text(TEXT("Ground strip detects activity only. Use EO or IR for counts."),490,72,16,Gold,1);
+    Text((Band==2 || S.aircraft<0 ? FString(TEXT("SATELLITE")) : FString(UTF8_TO_TCHAR(Reef::Fleet[S.aircraft].name)))+TEXT("   /   ")+Grades[Game().Quality(Reef::Sensor(Band))],490,40,16,White,2);
     Text(Time(S.now,true)+TEXT(" Z"),W-214,34,22,White,2);
     const float C=W/2,D=H/2;
     for(int I : {-1,1})
@@ -483,7 +532,10 @@ void AWatchHUD::Outbrief()
     Box(0,0,W,H,Ink("03101A",.87f));
     Text(TEXT("WATCHFLOOR    /    D2  0000Z"),72,64,17,Mint,2);
     Text(TEXT("Watch complete"),68,125,60,White,3);
-    Text(Num(Run.Score())+TEXT(" / 100"),W-388,121,55,Mint,1);
+    Reef::Result South{},North{};
+    Run.At(0).Outbrief(South); Run.At(1).Outbrief(North);
+    const int Total=South.score+North.score;
+    Text(Num(Total/2)+(Total%2 ? TEXT(".5 / 100") : TEXT(" / 100")),W-388,121,55,Mint,1);
     Text(TEXT("Only reports delivered by the deadline count. The last timely assessment sets each score."),72,225,19,Sub);
     for(int I=0;I<6;++I)
     {
@@ -544,13 +596,14 @@ void AWatchHUD::UpdateKeys(float Dt)
         Elevation=FMath::Clamp(Elevation,Inspect ? -25.f : 24.f,89.f);
         if(!Inspect && Press(EKeys::M))
         {
-            for(int J=1;J<=3;++J) if(Game().Available(Reef::Sensor((Band+J)%3))) {Band=(Band+J)%3;break;}
+            for(int J=1;J<=4;++J) if(Game().Available(Reef::Sensor((Band+J)%4))) {Band=(Band+J)%4; Cue();break;}
         }
         if(!Inspect && Press(EKeys::SpaceBar)) Capture();
         return;
     }
     if(Press(EKeys::N)) Next();
     if(Press(EKeys::One)) Screen=Page::Map;
+    if(Press(EKeys::Two)) { Speed=0; Screen=Page::Plan; }
     if(Press(EKeys::Three)) Screen=Page::Library;
     if(Press(EKeys::Four)) Screen=Page::Report;
 }
@@ -589,7 +642,7 @@ void AWatchHUD::DrawHUD()
         else if(Screen==Page::Sensor && !Game().Available(Reef::Sensor(Band)))
         { Screen=Page::Map; Notice(TEXT("Access ended. Select another collector.")); }
     }
-    Scene.Frame(Screen==Page::Sensor,Target,Band,Game().Quality(Reef::Sensor(Band)),Pan,Zoom,Bearing,Elevation,Elapsed,Screen==Page::Hangar,DisplayModel,Sector);
+    Scene.Frame(Screen==Page::Sensor,Target,FMath::Min(2,Band),Game().Quality(Reef::Sensor(Band)),Pan,Zoom,Bearing,Elevation,Elapsed,Screen==Page::Hangar,DisplayModel,Sector);
     if(Hide) return;
     if(Screen==Page::Brief) Brief();
     else if(Screen==Page::Sensor || Screen==Page::Hangar) Sensor();
@@ -598,6 +651,7 @@ void AWatchHUD::DrawHUD()
     {
         Box(0,0,W,H,Black); Header();
         if(Screen==Page::Map) Map();
+        else if(Screen==Page::Plan) Plan();
         else if(Screen==Page::Library || Screen==Page::Report) Library(Screen==Page::Report);
         Timeline();
     }
@@ -621,51 +675,55 @@ void AWatchHUD::CheckRun()
     switch(ReviewIndex++)
     {
         case 0: Still(TEXT("01-Brief"));break;
-        case 1: Start(false);Game().Task();Run.At(1).Task();break;
-        case 2: Still(TEXT("02-Chart"));break;
-        case 3: Next();EnterSensor(2);break;
-        case 4: Still(TEXT("03-SAR"));break;
-        case 5: Capture();break;
-        case 6: Run.Advance(5400-Game().View().now); EnterSensor(0);break;
-        case 7: Still(TEXT("04-Optical"));break;
-        case 8: Capture();break;
-        case 9: Screen=Page::Library; Count=Game().Scene().aircraft;break;
-        case 10: Still(TEXT("05-Imagery"));break;
-        case 11: Game().Interpret(ImageId,Count,false); Screen=Page::Report;break;
-        case 12: Still(TEXT("06-Report"));break;
-        case 13: Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 1: Start(false);Screen=Page::Plan; break;
+        case 2: Still(TEXT("01-Fleet")); break;
+        case 3: Run.Task(0,0);Run.Task(1,3); Screen=Page::Map; break;
+        case 4: Still(TEXT("02-Chart"));break;
+        case 5: Next();EnterSensor(2);break;
+        case 6: Still(TEXT("03-SAR"));break;
+        case 7: Capture();break;
+        case 8: Run.Advance(5400-Game().View().now); EnterSensor(0);break;
+        case 9: Still(TEXT("04-Optical"));break;
+        case 10: Capture();break;
+        case 11: Screen=Page::Library; Count=Game().Scene().aircraft;break;
+        case 12: Still(TEXT("05-Imagery"));break;
+        case 13: Game().Interpret(ImageId,Count,false); Screen=Page::Report;break;
+        case 14: Still(TEXT("06-Report"));break;
+        case 15: Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  PickSector(1); Target=0; EnterSensor(0);break;
-        case 14: Still(TEXT("07-YulinOptical")); break;
-        case 15: Capture(); break;
-        case 16: Game().Interpret(ImageId,Game().Answers()[0],false); Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 16: Still(TEXT("07-YulinOptical")); break;
+        case 17: Capture(); break;
+        case 18: Game().Interpret(ImageId,Game().Answers()[0],false); Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  Target=1; EnterSensor(1);break;
-        case 17: Capture();break;
-        case 18: Game().Interpret(ImageId,Game().Answers()[1],false); Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 19: Capture();break;
+        case 20: Game().Interpret(ImageId,Game().Answers()[1],false); Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  PickSector(0); Run.Advance(14400-Game().View().now); Target=1;EnterSensor(1);break;
-        case 19: Still(TEXT("07-RadarSite"));break;
-        case 20: Capture();break;
-        case 21: Game().Interpret(ImageId,Game().Scene().radomes,false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 21: Still(TEXT("07-RadarSite"));break;
+        case 22: Capture();break;
+        case 23: Game().Interpret(ImageId,Game().Scene().radomes,false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  Run.Advance(43800-Game().View().now); Target=2;EnterSensor(2);break;
-        case 22: Still(TEXT("08-Port"));break;
-        case 23: Capture();break;
-        case 24: Game().Interpret(ImageId,Game().Scene().ships,false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 24: Still(TEXT("08-Port"));break;
+        case 25: Capture();break;
+        case 26: Game().Interpret(ImageId,Game().Scene().ships,false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  PickSector(1); Screen=Page::Map; break;
-        case 25: Still(TEXT("09-North"));break;
-        case 26: Run.Advance(46200-Game().View().now); Target=2;EnterSensor(2);break;
-        case 27: Still(TEXT("10-Yulin"));break;
-        case 28: Capture();break;
-        case 29: Game().Interpret(ImageId,Game().Answers()[2],false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 27: Still(TEXT("09-North"));break;
+        case 28: Run.Advance(46200-Game().View().now); Target=2;EnterSensor(2);break;
+        case 29: Still(TEXT("10-Yulin"));break;
+        case 30: Capture();break;
+        case 31: Game().Interpret(ImageId,Game().Answers()[2],false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  Run.Advance(86400);Screen=Page::Result;Persist();break;
-        case 30: Still(TEXT("11-Outbrief"));break;
-        case 31: Screen=Page::Hangar; DisplayModel=1; Cue(); break;
-        case 32: Still(TEXT("12-Hangar")); break;
+        case 32: Still(TEXT("11-Outbrief"));break;
+        case 33: Screen=Page::Hangar; DisplayModel=1; Cue(); break;
+        case 34: Still(TEXT("12-Hangar")); break;
+        case 35: DisplayModel=5; Cue(); break;
+        case 36: Still(TEXT("13-Recognition")); break;
         default:
         {
             Reef::Result R{};
             bool Pass=Scene.Ready && Run.At(0).Outbrief(R) && R.score==100 && Run.Score()==100 && ImageId==3 && Image;
             R.score=Run.Score();
             UE_LOG(LogTemp,Display,TEXT("WATCHFLOOR full day %s  score %d"), Pass ? TEXT("PASS") : TEXT("FAIL"),R.score);
-            PlayerOwner->ConsoleCommand(TEXT("quit")); break;
+            FPlatformMisc::RequestExitWithStatus(false, Pass ? 0 : 1, TEXT("WatchCheck")); break;
         }
     }
 }

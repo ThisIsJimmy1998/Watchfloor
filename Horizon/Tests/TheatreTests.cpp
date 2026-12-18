@@ -38,7 +38,13 @@ void RoundTrip(const Theatre& t) {
         REQUIRE(a.Seed()==b.Seed() && a.North()==b.North() && a.Answers()==b.Answers());
         REQUIRE(a.Berths()==b.Berths() && a.NextPass()==b.NextPass());
         REQUIRE(a.View().phase==b.View().phase && a.View().phaseEnd==b.View().phaseEnd);
+        REQUIRE(a.View().aircraft==b.View().aircraft && a.TransitSeconds()==b.TransitSeconds());
         REQUIRE(a.View().shots.size()==b.View().shots.size());
+        for (unsigned i=0; i<a.View().shots.size(); ++i) {
+            const auto& x=a.View().shots[i];
+            const auto& y=b.View().shots[i];
+            REQUIRE(x.aircraft==y.aircraft && x.sensor==y.sensor && x.quality==y.quality);
+        }
         REQUIRE(a.View().reports.size()==b.View().reports.size());
         for (int i=0; i<3; ++i)
             REQUIRE(a.View().pirs[i].deadline==b.View().pirs[i].deadline);
@@ -168,6 +174,102 @@ void File(Watch& w, Target what, int count, int expectedId) {
     REQUIRE(w.File(id,Confidence::Confirmed,Channel::Courier));
 }
 
+void FleetProfiles() {
+    static_assert(Fleet.size()==7);
+    for (int site : {ReefSite,Yulin}) {
+        const int other=1-site;
+        for (int id=0; id<7; ++id) {
+            Theatre t;
+            const auto& profile=Fleet[id];
+            auto& w=t.At(site);
+            REQUIRE(t.CanTask(site,id) && t.Task(site,id));
+            REQUIRE(!t.CanTask(other,id) && !t.Task(other,id));
+            REQUIRE(!t.Task(site,(id+1)%7) && t.CanTask(other,(id+1)%7));
+            REQUIRE(w.View().aircraft==id && w.TransitSeconds()==profile.transit);
+            REQUIRE(w.View().phaseEnd==profile.transit && !w.Available(Sensor::Radar));
+            RoundTrip(t);
+            Until(t,profile.transit);
+            REQUIRE(w.View().phase==Phase::Station);
+            REQUIRE(w.View().phaseEnd==profile.transit+profile.station);
+            REQUIRE(w.Available(Sensor::EO)==(id!=4 && id!=6));
+            REQUIRE(w.Available(Sensor::IR)==(id!=4 && id!=6));
+            REQUIRE(w.Available(Sensor::Radar)==(id!=5));
+            REQUIRE(w.Quality(Sensor::Radar)==(id!=5 ? 1 : 0));
+            int frame=w.Capture(Target::Aircraft,Sensor::Radar);
+            if (id==5) {
+                REQUIRE(frame==0);
+                frame=w.Capture(Target::Aircraft,Sensor::IR);
+            } else {
+                REQUIRE(frame==1);
+                REQUIRE(w.View().shots.front().quality==((id==3 && site==ReefSite) ? 0 : 1));
+            }
+            REQUIRE(frame==1 && w.View().shots.front().aircraft==id);
+            REQUIRE(w.Interpret(frame,w.Answers()[0],true));
+            REQUIRE(w.File(frame,Confidence::Probable,Channel::Courier));
+            RoundTrip(t);
+            Until(t,profile.transit+profile.station);
+            REQUIRE(w.View().phase==Phase::Returning && !t.CanTask(other,id));
+            REQUIRE(!w.Available(Sensor::Radar));
+            Until(t,2*profile.transit+profile.station);
+            REQUIRE(w.View().phase==Phase::Service && !t.Task(other,id));
+            const int release=2*profile.transit+profile.station+profile.service;
+            REQUIRE(w.View().phaseEnd==release);
+            Until(t,std::min(release-1,Watch::Day));
+            REQUIRE(!t.CanTask(other,id));
+            if (release<Watch::Day) {
+                t.Advance(1);
+                REQUIRE(w.View().phase==Phase::Ready && w.View().aircraft==-1);
+                REQUIRE(t.Task(other,id));
+            }
+            RoundTrip(t);
+        }
+    }
+}
+
+void FleetExclusivity() {
+    Theatre fleet;
+    REQUIRE(!fleet.Task(2,0) && !fleet.Task(-1,0));
+    REQUIRE(!fleet.CanTask(0,-1) && !fleet.Task(1,7));
+    REQUIRE(fleet.Task(Yulin,0));
+    REQUIRE(!fleet.At(ReefSite).Task());
+    Theatre copy=fleet;
+    Theatre moved=std::move(copy);
+    REQUIRE(!moved.At(ReefSite).Task());
+    moved.Advance(60);
+    REQUIRE(moved.At(Yulin).Recall());
+    moved.Advance(60+Fleet[0].service);
+    REQUIRE(moved.At(ReefSite).Task());
+    REQUIRE(!fleet.At(ReefSite).Task());
+    RoundTrip(moved);
+    Theatre loaded;
+    REQUIRE(loaded.Load(fleet.Save()));
+    REQUIRE(!loaded.Task(ReefSite,0) && loaded.Task(ReefSite,3));
+    loaded.Advance(600);
+    REQUIRE(loaded.At(0).Capture(Target::Aircraft,Sensor::SAR)==1);
+    REQUIRE(loaded.At(0).View().shots.front().aircraft==-1);
+    RoundTrip(loaded);
+
+    // Seed and time agree. Both sites are ready now, but their logs put one
+    // aircraft in two places during the first sortie.
+    Theatre a,b;
+    REQUIRE(a.Task(0,4) && b.Task(1,4));
+    a.Advance(Watch::Day);
+    b.Advance(Watch::Day);
+    auto before=loaded.Save();
+    REQUIRE(!loaded.Load(a.At(0).Save()+b.At(1).Save()));
+    REQUIRE(loaded.Save()==before);
+    REQUIRE(!loaded.At(1).Load(a.At(0).Save()));
+
+    Theatre night;
+    night.Advance(10*H);
+    REQUIRE(night.Task(0,6) && night.Task(1,5));
+    night.Advance(Fleet[5].transit);
+    REQUIRE(night.At(1).Quality(Sensor::EO)==0 && night.At(1).Quality(Sensor::IR)>0);
+    night.Advance(Fleet[6].transit-Fleet[5].transit);
+    REQUIRE(night.At(0).Capture(Target::Ships,Sensor::Radar)==1);
+    RoundTrip(night);
+}
+
 void Campaigns() {
     bool saw[4][4]{};
     for (unsigned seed=0; seed<512; ++seed) {
@@ -223,6 +325,8 @@ void Campaigns() {
 }
 
 int main() {
+    FleetProfiles();
+    FleetExclusivity();
     Schedule();
     Extensions();
     RejectCorruption();

@@ -9,7 +9,6 @@ namespace Reef {
 namespace {
 constexpr int Hour = 3600;
 constexpr int PassLength = 360;
-constexpr int Flight = 90 * 60;
 constexpr int MaxActionsBytes = 4 * 1024 * 1024;
 
 // Separate deterministic draws keep the watch independent of tick rate and UI reads.
@@ -103,19 +102,20 @@ void Watch::Advance(int seconds) {
         switch (state.phase) {
         case Phase::Transit:
             state.phase = Phase::Station;
-            state.phaseEnd += 8 * Hour;
+            state.phaseEnd += legacyTiming ? 8*Hour : Fleet[state.aircraft].station;
             break;
         case Phase::Station:
             state.phase = Phase::Returning;
-            state.phaseEnd += Flight;
+            state.phaseEnd += TransitSeconds();
             break;
         case Phase::Returning:
             state.phase = Phase::Service;
-            state.phaseEnd += Hour;
+            state.phaseEnd += legacyTiming ? Hour : Fleet[state.aircraft].service;
             break;
         case Phase::Service:
         case Phase::Ready:
             state.phase = Phase::Ready;
+            state.aircraft = -1;
             state.phaseEnd = 0;
             break;
         }
@@ -155,30 +155,53 @@ bool Watch::Cloudy() const {
 bool Watch::Available(Sensor sensor) const {
     if (state.now == Day) return false;
     if (sensor == Sensor::SAR) return state.now >= NextPass();
-    return (sensor == Sensor::EO || sensor == Sensor::IR) && state.phase == Phase::Station;
+    if (state.phase != Phase::Station) return false;
+    const auto& plane = Fleet[state.aircraft];
+    return (sensor==Sensor::EO && plane.eo) || (sensor==Sensor::IR && plane.ir) ||
+           (sensor==Sensor::Radar && plane.radar);
 }
 
 int Watch::Quality(Sensor sensor) const {
     if (!Available(sensor)) return 0;
     if (sensor == Sensor::SAR) return 2;
+    // Radar supports identification, not the detail of a clear optical count.
+    if (sensor == Sensor::Radar) return 1;
     if (sensor == Sensor::IR) return Cloudy() ? 1 : 2;
     if (state.now >= 10 * Hour && state.now < 22 * Hour) return 0;
     return Cloudy() ? 1 : 2;
 }
 
 bool Watch::Task() {
-    if (state.now == Day || state.phase != Phase::Ready || !Record(log, state.now, 'T')) return false;
+    return Dispatch(northern ? 3 : 0,true);
+}
+
+bool Watch::CanTask(int id) const {
+    if (unsigned(id)>=Fleet.size() || state.now==Day || state.phase!=Phase::Ready) return false;
+    const Watch* other = peer.other;
+    return !other || (other->state.now==state.now && other->state.aircraft!=id);
+}
+
+bool Watch::Dispatch(int id, bool legacy) {
+    // T preserves old recordings. A records the explicit fleet selection.
+    if (!CanTask(id) || !Record(log,state.now,legacy ? 'T' : 'A',legacy ? 0 : id)) return false;
+    legacyTiming = legacy;
+    state.aircraft = id;
     state.phase = Phase::Transit;
-    state.phaseEnd = state.now + Flight;
+    state.phaseEnd = state.now + TransitSeconds();
+    const auto& plane = Fleet[id];
+    const int turnaround = legacy ? 9*Hour : plane.station + plane.service;
+    sorties.push_back({id,state.now,state.now + 2*plane.transit + turnaround});
     return true;
 }
 
 bool Watch::Recall() {
     if (state.now == Day || (state.phase != Phase::Transit && state.phase != Phase::Station) ||
         !Record(log, state.now, 'R')) return false;
-    const int elapsed = state.phase == Phase::Transit ? Flight - (state.phaseEnd - state.now) : Flight;
+    const int flight = TransitSeconds();
+    const int elapsed = state.phase == Phase::Transit ? flight - (state.phaseEnd - state.now) : flight;
     state.phase = Phase::Returning;
     state.phaseEnd = state.now + std::max(1, elapsed);
+    sorties.back().release = state.phaseEnd + (legacyTiming ? Hour : Fleet[state.aircraft].service);
     return true;
 }
 
@@ -188,8 +211,12 @@ int Watch::Capture(Target target, Sensor sensor, bool coversSubject) {
     if (!Open(state, target) || !Available(sensor) ||
         !Record(log, state.now, 'C', int(target), int(sensor), !coversSubject)) return 0;
     const int id = int(state.shots.size()) + 1;
-    state.shots.push_back({id, state.now, target, sensor, coversSubject ? Quality(sensor) : 0,
-                           -1, false, coversSubject});
+    // A Triton ground strip detects activity but cannot identify land objects.
+    const bool detectionOnly = sensor==Sensor::Radar && state.aircraft==3 &&
+                               !northern && target!=Target::Ships;
+    state.shots.push_back({id, state.now, target, sensor,
+                           coversSubject && !detectionOnly ? Quality(sensor) : 0,
+                           -1, false, coversSubject, sensor==Sensor::SAR ? -1 : state.aircraft});
     return id;
 }
 
@@ -287,6 +314,7 @@ bool Watch::Load(const std::string& data) {
         bool valid = false;
         switch (op) {
         case 'T': valid = replay.Task(); break;
+        case 'A': valid = replay.Dispatch(a,false); break;
         case 'R': valid = replay.Recall(); break;
         case 'C': valid = replay.Capture(Target(a), Sensor(b), c == 0) != 0; break;
         case 'I': valid = replay.Interpret(a, b, c != 0); break;
@@ -298,6 +326,13 @@ bool Watch::Load(const std::string& data) {
     }
     replay.Advance(now - replay.state.now);
     if (replay.Save() != data) return false;
+    // Reject spliced logs even if both conflicting flights finished long ago.
+    if (peer.other) {
+        for (const auto& own : replay.sorties)
+            for (const auto& other : peer.other->sorties)
+                if (own.aircraft==other.aircraft && own.begin<other.release && other.begin<own.release)
+                    return false;
+    }
     *this = std::move(replay);
     return true;
 }

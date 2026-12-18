@@ -204,7 +204,7 @@ static void Grid(const Plate& P)
     P.Label(346,128,TEXT("S O U T H    C H I N A    S E A"),Muted,11);
     P.Label(651,387,TEXT("S U L U   S E A"),Muted,9);
     P.Label(270,413,TEXT("SPRATLY ISLANDS"),Muted,8,true);
-    P.Label(644,338,TEXT("PALAWAN"),Muted,9,true);
+    P.Label(628,356,TEXT("PALAWAN"),Muted,9,true);
     P.Label(845,19,TEXT("N"),Ink(0xABC3D3),10);
     P.Line({850,38},{850,76},Muted);
     P.Line({843,57},{850,38},Muted,2);
@@ -214,14 +214,43 @@ static void Grid(const Plate& P)
     P.Label(25,567,TEXT("100 NM"),Muted,9,true);
 }
 
+// Positions on each schematic plate. The right-hand chevron denotes a route
+// continuing beyond the chart, not an airfield at the map boundary.
+struct Origin
+{
+    Point Marker;
+    Point Caption;
+    bool OffChart = false;
+};
+
+static Origin FlightOrigin(int Id, bool North)
+{
+    switch (Id)
+    {
+    case 0: // Antonio Bautista
+        return North ? Origin{{638,513},{380,508}} : Origin{{638,313},{656,219}};
+    case 1: case 2: case 5: // Basa
+        return North ? Origin{{720,256},{650,291}} : Origin{{735,54},{690,109}};
+    case 3: case 4: // Philippine Sea holding area
+        return North ? Origin{{845,175},{650,211}} : Origin{{848,232},{650,278}};
+    default: // Andersen, east of both plates
+        return North ? Origin{{882,335},{650,374},true} : Origin{{882,135},{650,180},true};
+    }
+}
+
 static void Mission(const Plate& P, const Reef::Watch& Watch)
 {
     const Color SiteColor = Ink(0xFFB85F), Route = Ink(0x87DFD0);
     const Color Light = Ink(0xD4E6EC), Soft = Ink(0xABC3D3), Panel = Ink(0x07131D);
     const bool North=Watch.North();
     const Point Site=North ? Point(198,76) : Point(344.5,322.5);
-    const Point Base=North ? Point(845,175) : Point(638,313);
     const auto& S = Watch.View();
+    const bool Assigned = S.aircraft >= 0 && S.aircraft < static_cast<int>(Reef::Fleet.size());
+    const int Id = Assigned ? S.aircraft : (North ? 3 : 0);
+    const auto& Aircraft = Reef::Fleet[Id];
+    const int Transit = Assigned ? Watch.TransitSeconds() : Aircraft.transit;
+    const Origin From = FlightOrigin(Id,North);
+    const Point Base = From.Marker;
     const bool Active = S.now<Reef::Watch::Day;
     const bool Pass = Watch.Available(Reef::Sensor::SAR);
     if (Pass)
@@ -236,7 +265,7 @@ static void Mission(const Plate& P, const Reef::Watch& Watch)
     const bool Holding = S.phase==Reef::Phase::Station;
     if (Active && (Holding || Inbound || S.phase==Reef::Phase::Transit))
     {
-        const double Left = FMath::Clamp((S.phaseEnd-S.now)/5400.,0.,1.);
+        const double Left = FMath::Clamp(double(S.phaseEnd-S.now)/FMath::Max(1,Transit),0.,1.);
         const double Fraction = Holding ? 1. : (Inbound ? Left : 1.-Left);
         Point A = Base+(Site-Base)*Fraction;
         if (Holding)
@@ -261,30 +290,41 @@ static void Mission(const Plate& P, const Reef::Watch& Watch)
     P.Rect(Site.X-3,Site.Y-3,6,6,SiteColor);
     if (North)
     {
-        P.Line({210,76},{266,76},SiteColor);
-        P.Rect(266,46,151,49,Panel);
-        P.Label(279,53,TEXT("YULIN"),SiteColor,12);
-        P.Label(279,74,TEXT("HAINAN  /  PIERS"),Soft,8,true);
-        P.Rect(841,171,8,8,Route);
-        P.Rect(652,198,174,32,Panel);
-        P.Label(662,205,TEXT("PHILIPPINE SEA"),Light,11);
-        P.Label(503,98,TEXT("MQ-4C"),Route,10,true);
+        P.Line({164,76},{185,76},SiteColor);
+        P.Rect(24,45,140,49,Panel);
+        P.Label(36,52,TEXT("YULIN"),SiteColor,12);
+        P.Label(36,73,TEXT("HAINAN  /  PIERS"),Soft,8,true);
     }
     else
     {
-    P.Line({335,313},{295,273},SiteColor);
-    P.Line({295,273},{222,273},SiteColor);
-    P.Rect(222,227,153,45,Panel);
-    P.Label(232,232,TEXT("FIERY CROSS REEF"),SiteColor,11);
-    P.Label(232,252,TEXT("09°33'N  112°53'E"),Soft,8,true);
-    P.Rect(Base.X-5,Base.Y-5,10,10,Route);
-    P.Rect(Base.X-3,Base.Y-3,6,6,Panel);
-    P.Line({643,308},{692,259},Route);
-    P.Line({692,259},{742,259},Route);
-    P.Rect(665,231,162,27,Panel);
-    P.Label(673,236,TEXT("ANTONIO BAUTISTA"),Light,11);
-    P.Label(451,288,TEXT("MQ-9A"),Route,10,true);
+        P.Line({335,313},{295,273},SiteColor);
+        P.Line({295,273},{222,273},SiteColor);
+        P.Rect(222,227,153,45,Panel);
+        P.Label(232,232,TEXT("FIERY CROSS REEF"),SiteColor,11);
+        P.Label(232,252,TEXT("09°33'N  112°53'E"),Soft,8,true);
     }
+
+    const double X = From.Caption.X, Y = From.Caption.Y;
+    const double Width = 199., Height = 66.;
+    const Point Anchor(FMath::Clamp(Base.X,X+10.,X+Width-10.),Base.Y<Y ? Y : Y+Height);
+    P.Line(Base,Anchor,Route);
+    if (From.OffChart)
+    {
+        P.Line(Base-Point(6,7),Base+Point(3,0),Route,2);
+        P.Line(Base+Point(3,0),Base-Point(6,-7),Route,2);
+    }
+    else
+    {
+        P.Rect(Base.X-5,Base.Y-5,10,10,Route);
+        P.Rect(Base.X-3,Base.Y-3,6,6,Panel);
+    }
+    P.Rect(X,Y,Width,Height,Panel);
+    P.Rect(X,Y,3,Height,Route);
+    const FString BaseName = FString(UTF8_TO_TCHAR(Aircraft.base)).ToUpper();
+    P.Label(X+11,Y+6,BaseName,Light,10);
+    P.Label(X+11,Y+26,FString(UTF8_TO_TCHAR(Aircraft.name)),Route,10,true);
+    P.Label(X+11,Y+45,FString::Printf(TEXT("TRANSIT  %02d:%02d"),
+            Transit/3600,(Transit/60)%60),Soft,9,true);
 
     P.Rect(650,526,229,54,Panel);
     P.Rect(650,526,3,54,Pass ? Route : Soft);
@@ -340,7 +380,7 @@ void DrawOperationsChart(AHUD& Hud, UCanvas* Board, float X, float Y, float Widt
             Chart.Line({0,double(I)},{900,double(I)},Ink(0x264655));
             Chart.Label(8,I+5,FString::Printf(TEXT("%d°N"),20-I/50),Ink(0x82A5B8),8,true);
         }
-        Chart.Label(346,266,TEXT("S O U T H   C H I N A   S E A"),Ink(0x82A5B8),11);
+        Chart.Label(246,352,TEXT("S O U T H   C H I N A   S E A"),Ink(0x82A5B8),11);
         Chart.Label(39,273,TEXT("VIETNAM"),Ink(0x82A5B8),10);
         Chart.Label(710,126,TEXT("LUZON"),Ink(0x82A5B8),10);
     }

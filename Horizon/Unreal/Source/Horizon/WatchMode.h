@@ -24,7 +24,7 @@ public:
     void DrawHUD() override;
     void EndPlay(const EEndPlayReason::Type Reason) override;
 private:
-    enum class Page { Brief, Map, Sensor, Library, Report, Result, Hangar };
+    enum class Page { Brief, Map, Sensor, Library, Report, Result, Hangar, Plan };
     Page Screen=Page::Brief;
     FReefScene Scene;
     Reef::Theatre Run;
@@ -48,6 +48,7 @@ private:
     void Brief();
     void Header();
     void Map();
+    void Plan();
     void Timeline();
     void Sensor();
     void Library(bool Submit);

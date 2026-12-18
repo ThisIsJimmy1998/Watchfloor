@@ -14,6 +14,8 @@
 #include "ProceduralMeshComponent.h"
 
 namespace {
+constexpr int FirstShip = 5;
+constexpr double OpenWaterCm = -120.;
 struct FSurface
 {
     TArray<FVector> Positions, Normals;
@@ -136,7 +138,7 @@ void FReefScene::Create(UWorld* World, APlayerController* PC)
     // the view can pitch down through the entire horizon.
     auto* Offshore=Component<UProceduralMeshComponent>(World);
     const double Edge=12000000.;
-    TArray<FVector> Corners{{-Edge,-Edge,-120},{Edge,-Edge,-120},{Edge,Edge,-120},{-Edge,Edge,-120}};
+    TArray<FVector> Corners{{-Edge,-Edge,OpenWaterCm},{Edge,-Edge,OpenWaterCm},{Edge,Edge,OpenWaterCm},{-Edge,Edge,OpenWaterCm}};
     TArray<FVector> Up;
     Up.Init(FVector::UpVector,4);
     TArray<FColor> Blue;
@@ -157,24 +159,42 @@ void FReefScene::Create(UWorld* World, APlayerController* PC)
     const TCHAR* Hulls[]={TEXT("Destroyer"),TEXT("Frigate"),TEXT("Support")};
     for(int H=0;H<3;++H)
     {
-        Good &= Make(Hulls[H],3,FVector(15858,322,0),0,Berths[H]);
+        // An independent fourth copy keeps identification views unrelated to
+        // the current watch. Its authored waterline matches the offshore plane.
+        if (!Make(Hulls[H],4,FVector(15858,322,0),0,Berths[H]))
+        {
+            Good=false;
+            continue;
+        }
+        auto* Exhibit=Berths[H].Pop();
+        Exhibit->SetWorldLocation(FVector(0,3000000,OpenWaterCm));
+        Fleet.Add(Exhibit);
         for(int I=0;I<Berths[H].Num();++I)
             Berths[H][I]->SetWorldLocation(FVector(15858,322-250*I,0)*100.);
     }
+    for (auto* Exhibit:Fleet) Exhibit->SetVisibility(false);
+    ApplyPopulation();
     Ready=Good;
     UE_LOG(LogTemp,Display,TEXT("WATCHFLOOR scene ready=%d"),int(Ready));
 }
 
 void FReefScene::SetPopulation(Reef::SceneCounts Counts, std::array<Reef::Hull,3> Hulls)
 {
-    auto Show=[](const auto& Group,int Count)
+    Population=Counts;
+    Occupants=Hulls;
+    ApplyPopulation();
+}
+
+void FReefScene::ApplyPopulation()
+{
+    auto Show=[this](const auto& Group,int Count)
     {
-        for(int I=0;I<Group.Num();++I) Group[I]->SetVisibility(I<Count);
+        for(int I=0;I<Group.Num();++I) Group[I]->SetVisibility(bShowingTargets && I<Count);
     };
     for(int H=0;H<3;++H)
         for(int I=0;I<Berths[H].Num();++I)
-            Berths[H][I]->SetVisibility(int(Hulls[I])==H+1);
-    Show(Jets,Counts.aircraft); Show(Domes,Counts.radomes); Show(Ships,Counts.ships);
+            Berths[H][I]->SetVisibility(bShowingTargets && int(Occupants[I])==H+1);
+    Show(Jets,Population.aircraft); Show(Domes,Population.radomes); Show(Ships,Population.ships);
 }
 
 void FReefScene::Frame(bool bSensor, int Subject, int Mode, int Quality, FVector2D Pan,
@@ -185,8 +205,12 @@ void FReefScene::Frame(bool bSensor, int Subject, int Mode, int Quality, FVector
     Lens->PostProcessBlendWeight=bSensor ? 1.f : 0.f;
     Optics->SetScalarParameterValue(TEXT("Band"),float(Mode));
     Optics->SetScalarParameterValue(TEXT("Quality"),float(Quality));
-    const int Selected=bInspect ? DisplayModel : 0;
-    auto* Aircraft=Fleet[Selected];
+    if (bShowingTargets!=bSensor)
+    {
+        bShowingTargets=bSensor;
+        ApplyPopulation();
+    }
+    const int Selected=bInspect && Fleet.IsValidIndex(DisplayModel) ? DisplayModel : 0;
     for(int I=0;I<Fleet.Num();++I) Fleet[I]->SetVisibility(!bSensor && I==Selected);
     FVector Eye, Aim;
     if (bSensor)
@@ -198,8 +222,25 @@ void FReefScene::Frame(bool bSensor, int Subject, int Mode, int Quality, FVector
         Eye = Aim - FRotator(-Elevation,Bearing,0).Vector()*(Sector ? 810. : Distance[Subject]);
         Lens->SetFieldOfView(56.f/Zoom);
     }
+    else if (Selected>=FirstShip)
+    {
+        // Keep the orbit above the sea. At steep angles the length of the
+        // vessel can project onto the short axis of a widescreen viewport.
+        constexpr double Lengths[]={180.,147.,130.};
+        constexpr double AimHeights[]={12.,9.,10.};
+        const int HullIndex=Selected-FirstShip;
+        // Compress the negative part of the hangar tilt into a waterline view.
+        const float Tilt=Elevation<0.f ? FMath::Max(-2.f,Elevation*.08f) : Elevation;
+        const FRotator View(-Tilt,Bearing,0);
+        const double PitchFactor=FMath::Abs(View.Vector().Z);
+        const double Radius=Lengths[HullIndex]*(1.35+1.08*PitchFactor*PitchFactor);
+        Aim=Fleet[Selected]->GetComponentLocation()/100.+FVector(0,0,AimHeights[HullIndex]);
+        Eye=Aim-View.Vector()*Radius;
+        Lens->SetFieldOfView(55.f/Zoom);
+    }
     else
     {
+        auto* Aircraft=Fleet[Selected];
         // A separate flight portrait. The live scene is exposed only through a collector.
         const double Drift=FMath::Sin(Elapsed*.07);
         const FVector Centre(640+Drift*60, 1740, 1120);

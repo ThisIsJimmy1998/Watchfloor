@@ -9,7 +9,20 @@ class Theatre {
     std::array<Watch,2> sectors;
 public:
     explicit Theatre(std::uint32_t seed=42) :
-        sectors{Watch(seed), Watch(seed ^ 0x38b715adu, true)} {}
+        sectors{Watch(seed), Watch(seed ^ 0x38b715adu, true)} {
+        sectors[0].peer.other = &sectors[1];
+        sectors[1].peer.other = &sectors[0];
+    }
+    Theatre(const Theatre& other) : Theatre() { *this = other; }
+    Theatre(Theatre&& other) noexcept : Theatre() { *this = std::move(other); }
+    Theatre& operator=(const Theatre&) = default;
+    Theatre& operator=(Theatre&&) noexcept = default;
+    bool CanTask(int sector, int aircraft) const {
+        return unsigned(sector)<sectors.size() && At(sector).CanTask(aircraft);
+    }
+    bool Task(int sector, int aircraft) {
+        return unsigned(sector)<sectors.size() && At(sector).Dispatch(aircraft,false);
+    }
     Watch& At(int sector) { return sectors.at(sector); }
     const Watch& At(int sector) const { return sectors.at(sector); }
     void Advance(int seconds) { for (auto& s : sectors) s.Advance(seconds); }

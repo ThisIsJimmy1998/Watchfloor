@@ -20,4 +20,9 @@ struct FReefScene
     void SetPopulation(Reef::SceneCounts Counts, std::array<Reef::Hull,3> Hulls);
     void Frame(bool bSensor, int Subject, int Mode, int Quality, FVector2D Pan,
                float Zoom, float Bearing, float Elevation, float Elapsed, bool bInspect, int DisplayModel=0, int Sector=0);
+private:
+    Reef::SceneCounts Population{};
+    std::array<Reef::Hull,3> Occupants{};
+    bool bShowingTargets = false;
+    void ApplyPopulation();
 };
