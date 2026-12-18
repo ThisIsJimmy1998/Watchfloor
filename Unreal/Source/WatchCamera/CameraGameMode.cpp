@@ -127,6 +127,7 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
     TArray<FVector2D> Sensor, Finish;
     TArray<int32> Triangles;
     const bool Afloat = Key.StartsWith(TEXT("workboat")) || Key.StartsWith(TEXT("destroyer")) || Key.StartsWith(TEXT("trawler")) ||
+        Key.StartsWith(TEXT("camel_")) || Key == TEXT("pneumatic") ||
         Key == TEXT("amphib") || Key == TEXT("caisson") || Key == TEXT("dredger") || Key == TEXT("ssbn") || Key == TEXT("ssn");
     Points.Reserve(N); Normals.Reserve(N); Colors.Reserve(N); Sensor.Reserve(N); Finish.Reserve(N);
     for (int32 I = 0; I < N; ++I)
@@ -220,7 +221,7 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     const FVector Eye = Capture->GetComponentLocation();
     const FVector Forward = Capture->GetForwardVector();
     double Nearest = TNumericLimits<double>::Max(), Farthest = 0.;
-    int32 LiveVertices = 0;
+    int32 LiveVertices = 0, Submitted = 0;
     for (const auto& Value : *Objects)
     {
         const TSharedPtr<FJsonObject>* Object;
@@ -258,6 +259,7 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
         if (Scale.GetMin() <= 0.000001 || Scale.GetMax() > 1.e5) { Part->SetVisibility(false); continue; }
         Part->SetWorldTransform(FTransform(FRotationMatrix::MakeFromXZ(X, Z).ToQuat(), Axis(M+12)*100., Scale));
         Part->SetVisibility(true);
+        ++Submitted;
         const double Depth = FVector::DotProduct(Part->Bounds.Origin - Eye, Forward);
         const double Extent = FVector::DotProduct(Part->Bounds.BoxExtent, Forward.GetAbs());
         Nearest = FMath::Min(Nearest, Depth - Extent);
@@ -292,9 +294,19 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     Capture->CustomProjectionMatrix = P;
     Sun->SetDynamicShadowDistanceMovableLight(float(FMath::Clamp(Farthest * 1.002 + 5000., 10000., 1.e8)));
 
-    if (Target->SizeX != W || Target->SizeY != H)
+    // Use a single colour and depth capture so a move or a replay seek can
+    // never pair surfaces with the previous request. The depth channel is
+    // in centimetres. A half float overflows beyond 655 metres.
+    bool WithDepth = false;
+    View->TryGetBoolField(TEXT("depth"), WithDepth);
+    // Missing meshes, invalid poses and budget cuts must leave the
+    // local fallback intact. Only a full submission can replace it.
+    WithDepth = WithDepth && Submitted == Objects->Num();
+    const EPixelFormat Format = WithDepth ? PF_A32B32G32R32F : PF_FloatRGBA;
+    Capture->CaptureSource = WithDepth ? SCS_SceneColorSceneDepth : SCS_SceneColorHDR;
+    if (Target->SizeX != W || Target->SizeY != H || Target->GetFormat() != Format)
     {
-        Target->InitCustomFormat(W, H, PF_FloatRGBA, true);
+        Target->InitCustomFormat(W, H, Format, true);
         Target->UpdateResourceImmediate(true);
     }
     if (Frame <= 4) UE_LOG(LogTemp, Display, TEXT("WatchCamera frame %llu vertices %d position %s direction %s"), Frame, LiveVertices, *Capture->GetComponentLocation().ToString(), *Capture->GetForwardVector().ToString());
@@ -310,14 +322,33 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     TArray<FLinearColor> Pixels;
     if (!Target->GameThread_GetRenderTargetResource()->ReadLinearColorPixels(Pixels, Flags) || Pixels.Num() != W*H) return;
     TArray<uint8> Reply;
-    Reply.SetNumUninitialized(4 + 4*Pixels.Num());
+    Reply.SetNumUninitialized(4 + (WithDepth ? 8 : 4)*Pixels.Num());
     FMemory::Memcpy(Reply.GetData(), &LastSeq, 4);
     uint8* Out = Reply.GetData()+4;
+    uint8* Distances = Out + 4*Pixels.Num();
+    // The clear value is reconstructed at the far plane. Exclude it
+    // using the bounds of the objects actually submitted to this lens.
+    const double Clip = P.M[2][2] < 0. ? -P.M[3][2]/P.M[2][2] : TNumericLimits<double>::Max();
+    const double Limit = FMath::Min(Farthest + 500., Clip * .999998);
+    bool Covered = false;
     for (const FLinearColor& Linear : Pixels)
     {
         const FColor Pixel = Linear.ToFColor(false);
-        *Out++ = Pixel.R; *Out++ = Pixel.G; *Out++ = Pixel.B; *Out++ = 255 - Pixel.A;
+        if (WithDepth)
+        {
+            const float Metres = Linear.A > 0.f && Linear.A < Limit ? Linear.A * .01f : 0.f;
+            Covered |= Metres > 0.f;
+            FMemory::Memcpy(Distances, &Metres, sizeof(Metres));
+            Distances += sizeof(Metres);
+            *Out++ = Metres ? Pixel.R : 0; *Out++ = Metres ? Pixel.G : 0;
+            *Out++ = Metres ? Pixel.B : 0; *Out++ = Metres ? 255 : 0;
+        }
+        else
+        {
+            *Out++ = Pixel.R; *Out++ = Pixel.G; *Out++ = Pixel.B; *Out++ = 255 - Pixel.A;
+        }
     }
+    if (WithDepth && !Covered) Reply.SetNum(4 + 4*Pixels.Num(), EAllowShrinking::No);
     const FString Pending = Exchange / TEXT("rendering.tmp");
     if (FFileHelper::SaveArrayToFile(Reply, *Pending))
         IFileManager::Get().Move(*(Exchange / TEXT("frame.bin")), *Pending, true, true);

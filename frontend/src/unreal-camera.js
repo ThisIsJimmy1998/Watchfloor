@@ -2,7 +2,7 @@
 // the game. Nothing in this module computes tasking, detections or evidence.
 import * as THREE from 'three';
 import {CURVE} from './earth-curve.js';
-import {nativeSections} from './unreal-sections.js';
+import {nativeSections, shadowGroups} from './unreal-sections.js';
 
 const byte = n => Math.round(255 * Math.max(0, Math.min(1, n)));
 const snorm = n => Math.round(127 * Math.max(-1, Math.min(1, n)));
@@ -48,6 +48,12 @@ async function upload(data, signal) {
 // Conservative radii about the ground anchors and vertex allowances for
 // the authored meshes. These anchors have no drawable browser geometry.
 const fixtures = new Map([
+  ['seawall_a',[33,8100]], ['seawall_b',[33,8100]],
+  ['bollard',[1.5,1500]], ['bumper',[4,1500]],
+  ['gangway_high',[12,8900]], ['gangway_low',[7,6700]],
+  ['gangway_level',[9,7900]], ['gangway_steep',[7,6700]],
+  ['camel_large',[9,6300]], ['camel_small',[6,2500]],
+  ['camel_medium',[6,2800]], ['pneumatic',[5,15300]],
   ['caisson',[22,24500]], ['ship_hall',[85,46000]],
   ['portal_base',[18,13500]], ['portal_base_grey',[18,13500]],
   ['portal_upper',[54,11500]], ['portal_upper_grey',[54,11500]],
@@ -143,7 +149,7 @@ function candidates(shown, vp, cache, sections) {
         const x = (center?.x ?? m[12])-CURVE[0], z = (center?.z ?? m[14])-CURVE[1];
         m[13] -= CURVE[2]*(x*x+z*z);
       }
-      parts.push({id:key, m, geometry, material:o.material, rank,
+      parts.push({id:key, m, geometry, material:o.material, rank, model:id && o, root,
         n: id ? fixture?.[1] ?? ({dragon:52000,amphib:56500,ssbn_dock:39000})[id] ?? (id.startsWith('trawler') ? 17000 : 65000) : geometry.attributes.position.count});
     });
   }
@@ -161,13 +167,20 @@ export function groundProjection(vp) {
 export function unrealCamera(scene, camera, sun, sky) {
   if (typeof location === 'undefined' || new URLSearchParams(location.search).get('unreal') !== '1' ||
       !['127.0.0.1','localhost','[::1]'].includes(location.hostname) || !globalThis.crypto?.subtle || !globalThis.AbortSignal?.any || !AbortSignal.timeout) return null;
-  const uniforms = {feed:{value:null}, warp:{value:new THREE.Matrix3()}};
+  const uniforms = {feed:{value:null}, warp:{value:new THREE.Matrix3()},
+    distanceMap:{value:null}, hasDepth:{value:false}, fromSample:{value:new THREE.Matrix4()},
+    clip:{value:new THREE.Vector2()}};
+  const shadowOnly = new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false});
   const layer = new THREE.Mesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial({
-    uniforms, transparent:true, depthWrite:false, depthTest:false,
+    uniforms, transparent:true, depthWrite:true, depthTest:true,
     vertexShader:`varying vec2 screenXY;
       void main() { screenXY=position.xy; gl_Position=vec4(position.xy,0.,1.); }`,
     fragmentShader:`uniform sampler2D feed;
       uniform mat3 warp;
+      uniform highp sampler2D distanceMap;
+      uniform bool hasDepth;
+      uniform mat4 fromSample;
+      uniform vec2 clip;
       varying vec2 screenXY;
       void main() {
         vec3 previous=warp*vec3(screenXY,1.);
@@ -175,6 +188,19 @@ export function unrealCamera(scene, camera, sun, sky) {
         vec2 sampleUV=.5+.5*vec2(1.,-1.)*previous.xy/previous.z;
         vec4 color=texture2D(feed,sampleUV);
         if(color.a<.5) discard;
+        gl_FragDepth=0.;
+        if (hasDepth) {
+          // Depth is camera-forward distance, not range to the pixel.
+          // Rebuild the original WebGL clip coordinate, then transform
+          // it to today's lens for a small pan. A nearest tap avoids
+          // averaging the foreground with the clear sky at silhouettes.
+          float d=texture2D(distanceMap,sampleUV).r;
+          if (!(d>0.)) discard;
+          float z=clip.x+clip.y/max(.001,d-.018-d*6.e-7);
+          vec4 projected=fromSample*vec4(previous.xy/previous.z,z,1.);
+          if (projected.w<=0. || abs(projected.z)>projected.w) discard;
+          gl_FragDepth=.5+.5*projected.z/projected.w;
+        }
         gl_FragColor=vec4(color.rgb/max(color.a,.5),1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -196,12 +222,48 @@ export function unrealCamera(scene, camera, sun, sky) {
   // A seek can cross a period without access. A saved-game reset clears
   // this history, and no preview crosses a platform or a variant change.
   const recent = [], sections = new WeakMap();
-  function prepare(mesh) { sections.set(mesh,nativeSections(mesh)); }
+  const proxies = new WeakMap();
+  let subjects = [];
+  function prepare(mesh) {
+    sections.set(mesh,nativeSections(mesh));
+    proxies.set(mesh,shadowGroups(mesh));
+  }
+
+  // Scope substitutions to the colour pass. A blank, partial or legacy
+  // reply must never punch a hole in the local fallback. Use IDs instead
+  // of holding whole retired scenes alive in the playback history.
+  function render(draw) {
+    if (!layer.visible || !last?.distances || last.partial) return draw();
+    const replaced=[];
+    try {
+      for (const {entry} of subjects) {
+        const root=entry.scn.group, yard=last.yards.has(root.id);
+        root.traverseVisible(o=>{
+          if (!o.isMesh) return;
+          const split=yard && proxies.get(o);
+          if (!split && !last.models.has(o.id)) return;
+          replaced.push([o,o.geometry,o.material]);
+          if (split) {
+            o.geometry=split;
+            o.material=[o.material,shadowOnly];
+          } else o.material=shadowOnly;
+        });
+      }
+      return draw();
+    } finally {
+      for (const [o,geometry,material] of replaced) {
+        o.geometry=geometry;
+        o.material=material;
+      }
+    }
+  }
   function clear(keepRecent = false) {
     if (!keepRecent) recent.length = 0;
+    subjects=[];
     run.abort(); run = new AbortController(); retry = 0;
     layer.visible = false;
     uniforms.feed.value?.dispose(); uniforms.feed.value = null;
+    uniforms.distanceMap.value?.dispose(); uniforms.distanceMap.value = null;
     displayed = null; refresh = false; pending = last = null;
   }
 
@@ -214,15 +276,21 @@ export function unrealCamera(scene, camera, sun, sky) {
       return; // the camera and the exercise may already have moved
     }
     const seq = nextSeq(), captured = performance.now();
-    const packet = {seq, width, height, mode:view.mode, orbital:!!view.orbital, time:t, sites:shown.map(s=>s.entry.pir.key),
+    const packet = {seq, width, height, depth:true, mode:view.mode, orbital:!!view.orbital, time:t, sites:shown.map(s=>s.entry.pir.key),
       camera:camera.matrixWorld.toArray(), projection:camera.projectionMatrix.toArray(),
       sun:sun.position.clone().sub(sun.target.position).normalize().toArray(),
       tint:sun.color.toArray(), power:sun.intensity, ambient:sky.intensity, objects:[]};
     const state = {key, captured, seq, vp:vp.clone(), t, forward:ahead.clone(), ground:current.clone(), width, height};
+    state.clip = new THREE.Vector2(-packet.projection[10],packet.projection[14]);
+    state.models = new Set();
+    state.yards = new Set();
     const visible = candidates(shown, vp, cache, sections);
     let vertices = 0, fresh = 0, added = 0;
     for (const part of visible) {
-      if (vertices + part.n > 1800000 || packet.objects.length >= 400) continue;
+      if (vertices + part.n > 1800000 || packet.objects.length >= 400) {
+        if (part.model) state.partial=true;
+        continue;
+      }
       let id = part.id || cache.get(part.geometry);
       if (id === false) continue;
       if (!id) {
@@ -241,6 +309,10 @@ export function unrealCamera(scene, camera, sun, sky) {
       }
       vertices += part.n;
       packet.objects.push({id, m:part.m});
+      if (part.model) {
+        if (part.model.isMesh) state.models.add(part.model.id);
+        else state.yards.add(part.root.id);
+      }
     }
     if (!packet.objects.length) return;
     const response = await fetch('/api/unreal/frame', {method:'POST', signal,
@@ -248,8 +320,11 @@ export function unrealCamera(scene, camera, sun, sky) {
     if (!response.ok) throw Error('frame '+response.status);
     const raw = await response.arrayBuffer();
     if (signal.aborted) return;
-    if (raw.byteLength !== 4+4*width*height || new DataView(raw).getUint32(0,true) !== seq) throw Error('Unmatched camera sample');
-    return {...state, bytes:new Uint8Array(raw, 4)};
+    const pixels=width*height, depth=raw.byteLength===4+8*pixels;
+    if ((!depth && raw.byteLength!==4+4*pixels) || new DataView(raw).getUint32(0,true)!==seq)
+      throw Error('Unmatched camera sample');
+    const distances=depth ? new Float32Array(raw,4+4*pixels,pixels) : null;
+    return {...state,bytes:new Uint8Array(raw,4,4*pixels),distances};
   }
 
   function update(view, t, all, frameId, rw, rh, still = null) {
@@ -257,6 +332,7 @@ export function unrealCamera(scene, camera, sun, sky) {
     // Include airfields, harbours and traffic during slews and free look.
     // This is the sensor's visible scene list, never the planning globe.
     const shown = all;
+    subjects=shown;
     // Some deception meshes are opaque and others are transmissive. The
     // original lens always owns the entire optical/thermal image in that
     // case, including adjacent sites at the same port.
@@ -300,10 +376,22 @@ export function unrealCamera(scene, camera, sun, sky) {
         texture.minFilter = texture.magFilter = THREE.LinearFilter;
       } else texture.image.data = last.bytes;
       texture.needsUpdate = true;
+      let distances = uniforms.distanceMap.value;
+      if (last.distances) {
+        if (!distances || distances.image.width !== last.width || distances.image.height !== last.height) {
+          distances?.dispose();
+          distances = uniforms.distanceMap.value = new THREE.DataTexture(last.distances,last.width,last.height,THREE.RedFormat,THREE.FloatType);
+        } else distances.image.data=last.distances;
+        distances.needsUpdate=true;
+        uniforms.clip.value.copy(last.clip);
+      }
+      // An earlier launcher or incomplete submission returns colour alone.
+      layer.material.depthTest=layer.material.depthWrite=uniforms.hasDepth.value=!!last.distances;
     }
     const same = last?.key === key && last.t === t && last.vp.equals(vp);
     if (same || (last?.key === key && now-last.captured < 850 && Math.abs(last.t-t) < 2 && ahead.dot(last.forward) > .9995)) {
       const warp = uniforms.warp.value.copy(current).invert().premultiply(last.ground);
+      uniforms.fromSample.value.copy(last.vp).invert().premultiply(vp);
       const m = warp.elements;
       layer.visible = m[8] > 0 && Math.abs(m[6])+Math.abs(m[7]) < .35 && Math.abs(m[0]-1)+Math.abs(m[4]-1)<.35;
     }
@@ -321,8 +409,21 @@ export function unrealCamera(scene, camera, sun, sky) {
       readyUntil = 0;
     }).finally(() => { busy = false; });
   }
-  function dispose() {
-    clear(); scene.remove(layer); layer.material.dispose(); layer.geometry.dispose();
+  // On a held satellite image, compositing an identical native sample
+  // again can round the water and cloud pixels differently on Metal.
+  // Retain the finished lens with that exact sample, before UI overlays.
+  // Never reuse this image for a new exposure or a changed sensor effect.
+  function finishOrbital(ctx,view,t,reducedMotion) {
+    if (!displayed || displayed!==last?.seq || last.t!==t || !recent.includes(last) ||
+        !last.vp.equals(vp) || view.dark || view.dazzle || view.jam || view.part) return;
+    const {width,height}=ctx.canvas;
+    if (width*height>4200000) return;
+    const key=[width,height,view.gsd,view.cover,view.cloudField,reducedMotion].join('|');
+    if (last.finished?.key===key) ctx.putImageData(last.finished.image,0,0);
+    else last.finished={key,image:ctx.getImageData(0,0,width,height)};
   }
-  return {prepare, update, park:()=>clear(true), pending:()=>!!pending || refresh || (retry > 0 && performance.now() >= retry), current:()=>displayed, settled:()=>!!displayed && !busy && !pending && !last?.more, hide:()=>{layer.visible=false;}, clear, dispose};
+  function dispose() {
+    clear(); scene.remove(layer); layer.material.dispose(); layer.geometry.dispose(); shadowOnly.dispose();
+  }
+  return {prepare, render, update, finishOrbital, park:()=>clear(true), pending:()=>!!pending || refresh || (retry > 0 && performance.now() >= retry), current:()=>displayed, settled:()=>!!displayed && !busy && !pending && !last?.more, hide:()=>{layer.visible=false;}, clear, dispose};
 }

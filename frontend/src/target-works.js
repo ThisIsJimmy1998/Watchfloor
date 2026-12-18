@@ -677,15 +677,23 @@ function parts(d, lights) {
       return d;
     },
     // Mooring bollards along a quay edge.
-    bollards(x0, z0, x1, z1, n, paintOf = P.black) { for (let i = 0; i < n; i++) { const f = n > 1 ? i / (n - 1) : .5, x = x0 + (x1 - x0) * f, z = z0 + (z1 - z0) * f; d.cyl(x, z, .42, .7, paintOf); d.cyl(x, z, .62, .22, paintOf, .7); } return d; },
+    bollards(x0, z0, x1, z1, n, paintOf = P.black, onBollard) {
+      for (let i = 0; i < n; i++) {
+        const f = n > 1 ? i / (n - 1) : .5, x = x0 + (x1 - x0) * f, z = z0 + (z1 - z0) * f;
+        const first=d.kit.triangles;
+        d.cyl(x, z, .42, .7, paintOf); d.cyl(x, z, .62, .22, paintOf, .7);
+        onBollard?.(x,z,first,d.kit.triangles);
+      }
+      return d;
+    },
     // The furniture of a quay face running from (x0, z0) to (x1, z1) with the water on its right hand: coping, a yellow safety line,
     // bollards, and rubber fenders hung down the face. `drop` is the height of the deck above the water.
-    quay(x0, z0, x1, z1, {drop = 4.2, spacing = 26, fenders = true, coping = true, dressed = false} = {}) {
+    quay(x0, z0, x1, z1, {drop = 4.2, spacing = 26, fenders = true, coping = true, dressed = false, onBollard, onBumper} = {}) {
       const l = Math.hypot(x1 - x0, z1 - z0);
       return d.in(x0, z0, Math.atan2(z0 - z1, x1 - x0), () => {
         if (coping) { d.plate(l / 2, -.7, l, 1.4, P.kerb, .07); d.plate(l / 2, -2.6, l, .3, paint(YELLOW), .07); }
         const n = Math.max(2, Math.round(l / spacing) + 1);
-        d.bollards(4, -1.1, l - 4, -1.1, n);
+        d.bollards(4, -1.1, l - 4, -1.1, n, P.black, onBollard);
         if (coping) for (let i = 0; i < n; i++) {
           const x = 4 + i * (l - 8) / (n - 1);
           d.plate(x, -1.18, 2.55, 2.22, P.old, .105);
@@ -701,11 +709,13 @@ function parts(d, lights) {
         if (fenders) for (let i = 0; i < Math.round(l / 9); i++) {
           const x = 4.5 + i * (l - 9) / Math.max(1, Math.round(l / 9) - 1);
           const h = Math.min(3, drop - .8), base = .8 - drop;
+          const first=d.kit.triangles;
           d.box(x, .35, 1.1, .7, h, P.rubber, base);
           if (!dressed) continue;
           d.box(x, .72, .87, .09, h - .21, P.dark, base + .11);
           d.box(x, .78, .12, .06, h - .29, P.rubber, base + .15);
           d.box(x, .064, 1.56, .23, .23, P.steel, -.34);
+          onBumper?.(x,0,first,d.kit.triangles);
           if (i % 3) {
             d.box(x + .87, .026, .32 + .28 * Math.cos(i), .08, h * .78, P.joint, -.27 - .78 * h);
             continue;

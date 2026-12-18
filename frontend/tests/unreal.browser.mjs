@@ -56,6 +56,14 @@ const {outputFiles} = await build({
     // The same docks are flooded in the ordinary case and hold hulls on
     // blocks in the maintenance variant. No alternate asset is added by a test.
     const port = {
+      'pier-brow':['AMPHIB',-379,-187,34,'EO','gangway_high',41,43],
+      'berth-spacer':['SORTIE',-464,-1193,38,'EO','camel_large',139,32],
+      'floating-fender':['SORTIE',-510,-1195,22,'EO','pneumatic',154,35],
+      'boat-brow':['SUBS',-435,-104,29,'EO','gangway_low',219,46],
+      'service-ladder':['SUBS',-466,339,39,'EO','gangway_level',76,44],
+      'tender-stairs':['SUBS',-316,553,50,'EO','gangway_steep',98,45],
+      'berth-overhead':['SORTIE',-460,-1194,145,'EO','camel_large',120,63],
+
       'quay-crane':['AMPHIB',-275,-242,104,'EO','portal_upper',156,31],
       'pier-overhead':['AMPHIB',0,-197,204,'EO','portal_upper_grey',102,63],
       'dry-dock':['SUBS',-348,-267,205,'EO','ssbn_dock',117,39,'benign'],
@@ -67,7 +75,8 @@ const {outputFiles} = await build({
     };
     if (port[id]) {
       const [key,x,z,span,mode,asset] = port[id];
-      shots[id]=[key,...(key==='AMPHIB'?[18.221,109.563,2400]:[18.203,109.694,2000]),x,z,span,mode,asset];
+      const locations={AMPHIB:[18.221,109.563,2400],SUBS:[18.203,109.694,2000],SORTIE:[18.196,109.558,4200]};
+      shots[id]=[key,...locations[key],x,z,span,mode,asset];
     }
     const radar = world.pirs.find(p => p.key === 'RADARS');
     // Seed 42 includes the north spit. Add the other original Fiery Cross
@@ -90,7 +99,7 @@ const {outputFiles} = await build({
       if (port[id]) {
         view.azimuth=port[id][6];
         view.elevation=port[id][7];
-        view.orbital=['pier-overhead','dock-radar'].includes(id);
+        view.orbital=['pier-overhead','dock-radar','berth-overhead'].includes(id);
         window.works='port';
       }
       if (id==='turret') {
@@ -161,14 +170,26 @@ async function capture(label) {
     try {
       const request = response.request();
       assert.equal(request.method(), 'POST');
-      const {seq,width,height,objects,orbital} = request.postDataJSON();
-      assert.equal(orbital,['orbital','satir','satsar','orbital-shelters','pier-overhead','dock-radar'].includes(label));
+      const {seq,width,height,objects,orbital,depth} = request.postDataJSON();
+      assert.equal(depth,true);
+      assert.equal(orbital,['orbital','satir','satsar','orbital-shelters','pier-overhead','dock-radar','berth-overhead'].includes(label));
       assert(Number.isInteger(seq) && seq > 0);
       assert(Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0);
       assert(objects.length > 0, 'Native view has no scene geometry');
       assert.match(response.headers()['content-type'], /^application\/octet-stream/);
-      const bytes = await response.body();
-      assert.equal(bytes.length, 4 + width*height*4);
+      const reply = await response.body();
+      assert.equal(reply.length,4+width*height*8);
+      const bytes=reply.subarray(0,4+width*height*4);
+      let nearest=Infinity, farthest=0, coverage=0;
+      for (let i=0;i<width*height;i++) {
+        const metres=reply.readFloatLE(bytes.length+4*i);
+        if ((metres>0)!==(bytes[7+4*i]===255) || !Number.isFinite(metres)) throw Error('Invalid depth');
+        if (!metres) continue;
+        coverage++;
+        nearest=Math.min(nearest,metres);
+        farthest=Math.max(farthest,metres);
+      }
+      assert(coverage && nearest>0 && farthest>nearest,'Missing depth range');
       assert.equal(bytes.readUInt32LE(0), seq);
       // Ignore alpha. A constant clear colour is not an image of the scene.
       const colors = new Set();
@@ -176,7 +197,7 @@ async function capture(label) {
         colors.add(bytes.readUIntLE(i,3));
       assert(colors.size>=12, 'Native RGB image is empty or flat');
       assert(bytes.some((x,i)=>i>=4 && i%4===3 && x>0), 'All pixels are transparent');
-      frames.push({seq,width,height,count:objects.length,bytes,ids:objects.map(o=>o.id)});
+      frames.push({seq,width,height,coverage,nearest,farthest,count:objects.length,bytes,ids:objects.map(o=>o.id)});
     } catch (err) {
       if (!page.isClosed()) errors.push(String(err));
     }
@@ -224,6 +245,13 @@ async function capture(label) {
     if (works) {
       assert(ids.includes(expected));
       assert(ids.some(id=>/^[0-9a-f]{64}$/.test(id)), 'Missing surroundings');
+      if (label==='berth-spacer' || label==='floating-fender') {
+        assert(ids.includes('bumper') && ids.includes('bollard'));
+        assert(ids.some(id=>id.startsWith('seawall_')));
+      }
+      if (label==='boat-brow') assert(ids.includes('camel_small'));
+      if (label==='service-ladder') assert(ids.includes('camel_medium'));
+      if (label==='berth-overhead') assert(ids.includes('pneumatic') && !ids.includes('gangway_high'));
       if (label==='quay-crane') assert(ids.includes('portal_base'));
       if (label==='pier-overhead') assert(ids.includes('portal_base_grey'));
       if (label==='wet-dock') assert(!ids.includes('ssbn_dock'));
@@ -267,7 +295,8 @@ try {
   await ready.close();
   const full=['fleet','turret','isar','ships','trawlers','dragon','north-spit','dredge','subs','sortie','piers','stores','channel','tower','orbital','satir','satsar',
     'shelters','orbital-shelters','tank-farm','harbour-tanks','station','station-radar',
-    'quay-crane','pier-overhead','dry-dock','wet-dock','dock-gate','ship-hall','dock-thermal','dock-radar'];
+    'quay-crane','pier-overhead','dry-dock','wet-dock','dock-gate','ship-hall','dock-thermal','dock-radar',
+    'pier-brow','berth-spacer','floating-fender','boat-brow','service-ladder','tender-stairs','berth-overhead'];
   const requested=process.argv.slice(2);
   for (const label of requested.includes('--all') ? full : requested.length ? requested : ['north-spit','dragon']) {
     assert(full.includes(label));

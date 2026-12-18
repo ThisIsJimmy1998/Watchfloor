@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {nativeSections} from '../src/unreal-sections.js';
+import {nativeSections, shadowGroups} from '../src/unreal-sections.js';
 import {encodeMesh} from '../src/unreal-camera.js';
 import {layIsland, SITES, toIsland} from '../src/scenes-reef.js';
 
@@ -19,7 +19,11 @@ test('native upload removes only replaced faces and is stable when free look reo
   const [first,last]=sections;
   // The original buffer is still complete for the globe and the fallback.
   assert.equal(geom.index.count,15);
+  const groups=shadowGroups({geometry:geom,userData:{fallbackFaces:[[1,2],[2,3]]}});
+  assert.equal(groups.attributes,geom.attributes);
+  assert.deepEqual(groups.groups.map(g=>[g.start,g.count,g.materialIndex]),[[0,9,0],[9,6,1]]);
   geom.index.array.fill(0);
+  assert.deepEqual(Array.from(groups.index.array),[0,2,1,2,3,1,5,6,7,0,1,4,1,2,4]);
   assert.deepEqual([...first.sourceVertices],[0,2,1,3]);
   assert.deepEqual([...first.index.array],[0,1,2,1,3,2]);
   assert.deepEqual([...last.sourceVertices],[5,6,7]);

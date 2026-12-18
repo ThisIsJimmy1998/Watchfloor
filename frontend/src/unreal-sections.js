@@ -42,3 +42,30 @@ export function nativeSections(mesh) {
   }
   return sections;
 }
+
+// Two draw groups, one shared vertex buffer. Keep the old buildings in
+// the shadow pass without allowing their walls to fill in the openings
+// between the new crane trusses or across the new hangar doors.
+export function shadowGroups(mesh) {
+  const source=mesh.geometry, original=source.index.array;
+  const ranges=mesh.userData.fallbackFaces;
+  const split=original.length-ranges.reduce((n,[a,b])=>n+3*(b-a),0);
+  const indices=new original.constructor(original.length);
+  let previous=0, keep=0, shade=split;
+  for (const [first,last] of ranges) {
+    indices.set(original.subarray(previous,3*first),keep);
+    indices.set(original.subarray(3*first,3*last),shade);
+    keep+=3*first-previous;
+    shade+=3*(last-first);
+    previous=3*last;
+  }
+  indices.set(original.subarray(previous),keep);
+  const g=new THREE.BufferGeometry();
+  g.attributes=source.attributes;
+  g.setIndex(new THREE.BufferAttribute(indices,1));
+  g.addGroup(0,split,0);
+  g.addGroup(split,indices.length-split,1);
+  g.boundingSphere=source.boundingSphere;
+  source.addEventListener('dispose',()=>g.dispose());
+  return g;
+}

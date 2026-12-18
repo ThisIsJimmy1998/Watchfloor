@@ -68,9 +68,9 @@ function portMesh(group,d,faces) {
 // include the shared harbour's offset in the two-part exercise.
 function portDetails(group,d) {
   const faces=[];
-  function place(id,x,z,yaw=0) {
+  function place(id,x,z,yaw=0,level=d.level) {
     const marker=new THREE.Object3D(), [east,south]=d.where(x,z);
-    marker.position.set(east,d.level,south);
+    marker.position.set(east,level,south);
     marker.rotation.y=yaw;
     marker.userData.unrealAsset=id;
     group.add(marker);
@@ -89,7 +89,37 @@ function portDetails(group,d) {
   function stores(x,seed,apron) {
     fixture('stores',x,-640,()=>d.shed(x,-640,150,50,13,{roof:P.roofBlue,doors:5,seed,apron}));
   }
-  return {faces,fixture,portal,stores};
+  // Keep each piece of berth furniture in its original local frame.
+  // A gangway belongs only to a vessel that is actually alongside.
+  function brow(x,z,length,rise,yaw) {
+    const model={10.3:'high',6.5:'low',8.3:'level',4:'steep'}[length];
+    fixture('gangway_'+model,x,z,()=>d.brow(x,z,length,rise,yaw),yaw);
+  }
+  function camel(x,z,length,width,yaw=0) {
+    const model={6.2:'large',1.2:'small',1.6:'medium'}[width];
+    fixture('camel_'+model,x,z,()=>d.camel(x,z,length,width,yaw),yaw);
+  }
+  function fender(x,z,yaw=0) {
+    fixture('pneumatic',x,z,()=>d.fender(x,z,yaw),yaw);
+  }
+  function quayEdge() {
+    const fitting=id=>(x,z,first,end)=>{
+      faces.push([first,end]);
+      place(id,x,z);
+    };
+    d.quay(-640,QUAY,640,QUAY,{drop:DECK,dressed:true,
+      onBollard:fitting('bollard'),onBumper:fitting('bumper')});
+    for (let i=0;i<20;i++) place(i%2?'seawall_b':'seawall_a',-608+64*i,QUAY,0,0);
+  }
+  function pierEdge(x,face,occupied) {
+    d.quay(x+9,28,x+9,face+2,{drop:3.6,spacing:22,onBollard(u,z,first,end) {
+      // In the original kit a mooring post passes straight through the
+      // landing at z=-102. Set that post beside the occupied landing.
+      faces.push([first,end]);
+      place('bollard',occupied && Math.abs(28-u+102)<1 ? u-2.5 : u,z,Math.PI/2);
+    }});
+  }
+  return {faces,fixture,portal,stores,brow,camel,fender,quayEdge,pierEdge};
 }
 
 // ---------------------------------------------------------------------- the east pier and the base behind it
@@ -122,13 +152,13 @@ export function eastBase(g, rnd, oz, {alongside = [], extra} = {}) {
   // ---- the wharf: its quay face, crane track, berth marks, lighting, and the marshalling lanes of the hardstand
   d.in(0, oz, 0, () => {
     d.claim(0, -358, 1290, 330, 0);
-    d.quay(-640, QUAY, 640, QUAY, {drop: DECK, dressed: true}); d.quay(-640, -338, -640, QUAY, {drop: DECK, fenders: false}); d.quay(640, QUAY, 640, -338, {drop: DECK, fenders: false});
+    details.quayEdge(); d.quay(-640, -338, -640, QUAY, {drop: DECK, fenders: false}); d.quay(640, QUAY, 640, -338, {drop: DECK, fenders: false});
     for (let x = -630; x < 640; x += 10) d.plate(x, -358, .16, 324, P.joint, .04); for (let z = -510; z < QUAY; z += 10) d.plate(0, z, 1280, .16, P.joint, .04);
     d.rails(-628, QUAY - 9, 628, QUAY - 9); d.line(-636, QUAY - 44, 636, QUAY - 44, .3, white, .06, 6, 6);
     [-270, 0, 270].forEach((x, i) => { details.portal(x, QUAY - 9, {slew: i === 1 ? Math.PI : 0, paintOf: i === 1 ? P.crane : rgb(0xc65b48, .98)}); d.stain('grime', x, QUAY - 9, 60, 13); });
     for (const x of [-540, -270, 0, 270, 540]) { d.line(x, QUAY - 3.2, x, QUAY - 20, .6, yellow, .06); d.line(x - 5, QUAY - 20, x + 5, QUAY - 20, .6, yellow, .06); }
     BERTHS.forEach((x, i) => { d.figures(String(i + 1), x, QUAY - 27, 8, white, .06); d.plate(x + 100, QUAY - 20, 3, 2, P.galv, .06); d.box(x + 100, QUAY - 20, 2.2, 1.2, 1.5, P.galv); d.box(x - 100, QUAY - 20, 2.2, 1.2, 1.5, P.galv);
-      if (alongside[i]) { d.brow(x + 30, QUAY - 1.5, 10.3, 2.3, -Math.PI / 2); d.brow(x + (alongside[i] === true ? -64 : alongside[i]), QUAY - 1.5, 10.3, 2.3, -Math.PI / 2); } });
+      if (alongside[i]) { details.brow(x + 30, QUAY - 1.5, 10.3, 2.3, -Math.PI / 2); details.brow(x + (alongside[i] === true ? -64 : alongside[i]), QUAY - 1.5, 10.3, 2.3, -Math.PI / 2); } });
     for (let x = -525; x <= 525; x += 150) d.mast(x, QUAY - 36, 28); for (let x = -600; x <= 600; x += 240) d.mast(x, -513, 28);
     loadingDeck(d);
     for (const z of [-452,-398,-332]) {
@@ -148,7 +178,7 @@ export function eastBase(g, rnd, oz, {alongside = [], extra} = {}) {
     for (const x of [-200, 300]) officeHut(d, x - 13, -516, 4, 3, P.roofFlat);
   }, DECK);
   // ---- afloat at the quay: steel camels that hold a big hull off, and pneumatic fenders
-  d.in(0, oz, 0, () => { for (const x of BERTHS) { for (const o of [-58, 58]) d.camel(x + o, QUAY + 4.5, 15, 6.2); for (const o of [-104, 0, 104]) d.fender(x + o, QUAY + 2.3); } });
+  d.in(0, oz, 0, () => { for (const x of BERTHS) { for (const o of [-58, 58]) details.camel(x + o, QUAY + 4.5, 15, 6.2); for (const o of [-104, 0, 104]) details.fender(x + o, QUAY + 2.3); } });
   // ---- the fuel pier east of the wharf: pipe trunk down its spine, hose gantries, bollards, lights
   d.in(0, oz, 0, () => {
     d.claim(725, -40, 44, 630, 0);
@@ -434,7 +464,7 @@ export const yulin = {
     }));
     // ---- the ballistic-missile submarine piers: fendered faces, services down the spine, a brow to a boat that is in
     d.in(0, 0, 0, () => piers.forEach((x, i) => {
-      d.quay(x - 9, FACE + 2, x - 9, 28, {drop: 3.6, spacing: 22}); d.quay(x + 9, 28, x + 9, FACE + 2, {drop: 3.6, spacing: 22}); d.quay(x - 9, 30, x + 9, 30, {drop: 3.6, fenders: false, coping: false});
+      d.quay(x - 9, FACE + 2, x - 9, 28, {drop: 3.6, spacing: 22}); details.pierEdge(x,FACE,home.includes(i)); d.quay(x - 9, 30, x + 9, 30, {drop: 3.6, fenders: false, coping: false});
       d.plate(x - 2.5, -60, 1.6, 168, P.dark, .06); d.lamps(x - 5.5, -140, x - 5.5, 20, 6, 8); for (const z of [-118, -62, -6]) { d.box(x + 4.5, z, 1.6, 2.6, 1.7, P.galv); d.box(x + 2.8, z + 9, 1.2, 4, .5, P.cable); }
       for (let j = 0; j < 22; j++) {
         const z = -143 + 7.6 * j;
@@ -447,9 +477,9 @@ export const yulin = {
         }
       }
       d.box(x, 25, 2, 2, .8, P.kerb); d.pole(x, 25, .16, 6, P.white, .8); d.cyl(x, 25, .5, .8, P.red, 6.8);
-      if (home.includes(i)) d.brow(x + 8.2, -102, 6.5, -.6, 0);
+      if (home.includes(i)) details.brow(x + 8.2, -102, 6.5, -.6, 0);
     }), 3.6);
-    d.in(0, 0, 0, () => { for (const x of piers) for (const z of [-104, -22]) d.camel(x + 9.9, z, 11, 1.2, Math.PI / 2); });
+    d.in(0, 0, 0, () => { for (const x of piers) for (const z of [-104, -22]) details.camel(x + 9.9, z, 11, 1.2, Math.PI / 2); });
     // ---- the boat jetty east of them: floating fingers on guide piles
     d.in(0, 0, 0, () => { floatDock(d); d.bollards(431.5, -140, 431.5, 105, 9); d.lamps(438.5, -130, 438.5, 100, 5, 7); d.line(435, -148, 435, 108, .2, yellow, .06, 3, 3); }, 3.6);
     d.in(0, 0, 0, () => { for (let i = 0; i < 5; i++) { const z = -96 + i * 44; for (const s of [-1, 1]) { d.box(435 + s * 16.5, z, 23, 6, 1.5, P.old, -.5); d.plate(435 + s * 16.5, z, 22, 5, P.timber, 1.02); d.pole(435 + s * 27, z + 3.6, .45, 5, P.dark, -1); } } });
@@ -474,12 +504,12 @@ export const yulin = {
     }, 3.6);
     d.in(0, 0, 0, () => {
       for (const z of south) { southPier(d,z,150); d.quay(-538, z + 7, -392, z + 7, {drop: 3.4, spacing: 20}); d.quay(-392, z - 7, -538, z - 7, {drop: 3.4, spacing: 20}); d.plate(-465, z, 140, 1.4, P.dark, .06); d.lamps(-530, z - 3, -400, z - 3, 6, 8);
-        d.box(-393, z, 1.6, 1.6, .8, P.kerb); d.pole(-393, z, .16, 5, P.white, .8); if (v !== 'different') d.brow(-462, z + 6.2, 8.3, -.1, -Math.PI / 2); }
+        d.box(-393, z, 1.6, 1.6, .8, P.kerb); d.pole(-393, z, .16, 5, P.white, .8); if (v !== 'different') details.brow(-462, z + 6.2, 8.3, -.1, -Math.PI / 2); }
       southPier(d,566,290);
       d.quay(-250, 558, -538, 558, {drop: 3.4, spacing: 24, dressed: true}); d.quay(-538, 574, -250, 574, {drop: 3.4, spacing: 24, fenders: false}); d.lamps(-530, 570, -260, 570, 10, 8); d.plate(-396, 566, 280, 1.4, P.dark, .06);
-      for (const x of [-500, -420, -340]) d.box(x, 568, 2.4, 1.6, 1.6, P.galv); if (v !== 'different') { d.brow(-310, 558.6, 4, 3.6, Math.PI / 2); d.brow(-372, 558.6, 4, 3.6, Math.PI / 2); }
+      for (const x of [-500, -420, -340]) d.box(x, 568, 2.4, 1.6, 1.6, P.galv); if (v !== 'different') { details.brow(-310, 558.6, 4, 3.6, Math.PI / 2); details.brow(-372, 558.6, 4, 3.6, Math.PI / 2); }
     }, 3.4);
-    d.in(0, 0, 0, () => { for (const z of south) for (const x of [-500, -440]) d.camel(x, z + 9, 11, 1.6); for (const x of [-380, -300]) d.fender(x, 556.4, 0); });
+    d.in(0, 0, 0, () => { for (const z of south) for (const x of [-500, -440]) details.camel(x, z + 9, 11, 1.6); for (const x of [-380, -300]) details.fender(x, 556.4, 0); });
     // ---- the camps: quarters, headquarters and stores north of the wharf; quarters and stores behind the point
     d.in(0, 0, 0, () => {
       d.road([[-2600, -440], [2600, -440]], 8); for (const x of [-450, 0, 450]) d.road([[x, -420], [x, -556]], 7); d.road([[-750, -556], [750, -556]], 6);

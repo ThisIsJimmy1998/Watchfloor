@@ -26,19 +26,21 @@ The launcher can also do the Python setup automatically. It first checks this ch
 
 ## What the lens shows
 
-The local Unreal project renders both aircraft and satellite imagery offscreen on Metal. Four recent completed images are kept per lens, keyed by watch time, view projection, scene, sensor and platform type. Exact matches are reused across a seek. Loading another save clears the images. It receives the in-game projection, pose, object transforms, visible variants, sensor mode and illumination. It renders a transparent layer from the Blender models and eligible scene meshes. The original game draws terrain, water, wakes, atmospheric effects and sensor processing. The globe, assignments, sensor availability, grading, reports and save format stay in the game.
+The local Unreal project renders both aircraft and satellite imagery offscreen on Metal. Four recent completed images are kept per lens, keyed by watch time, view projection, scene, sensor and platform type. Exact matches are reused across a seek. For a settled satellite preview up to 4.2 megapixels the lens also keeps the finished view before the controls are drawn. Changes to cloud cover or resolution invalidate that image. Jammed, dark or dazzled views and new exposures bypass it. Loading another save clears the images. It receives the in-game projection, pose, object transforms, visible variants, sensor mode and illumination. It renders a transparent layer from the Blender models and eligible scene meshes. The original game draws terrain, water, wakes, atmospheric effects and sensor processing. The globe, assignments, sensor availability, grading, reports and save format stay in the game.
 
 | Game location | Requirements | Blender additions |
 | --- | --- | --- |
-| Yulin | AMPHIB, SORTIE | Type 075, three quay cranes and three marine stores buildings |
-| Yulin | SUBS | Surfaced and docked submarines, five cranes, two caisson gates and the fitting-out hall |
+| Yulin | AMPHIB, SORTIE | Type 075, three quay cranes, three stores buildings, mooring hardware, gangways, a 1.28 km seawall and floating fenders |
+| Yulin | SUBS | Surfaced and docked submarines, five cranes, two caisson gates, the fitting-out hall, mooring posts, dock floats and three gangway types |
 | Fiery Cross | RADARS, FIGHTERS | Radar trailer and turning array, parked fighter, control tower and operations wing, 18 aircraft shelters, two fixed radomes and ten fuel tanks |
 | Bashi Channel | COMBATANTS, BARRIER | Two destroyer deck arrangements and two workboat loads |
 | Scarborough Shoal and approaches | MILITIA, SAG, DREDGE | Six trawler finishes and cargo combinations, helicopter and clear decks, cruiser, dredger |
 
 Each watch selects a subset of requirements. Models follow the exercise's measured silhouettes. Some small details are reconstructions where the supplied images lack close views. Decoys, awnings and unmatched variants retain the game models. No photographs are sent to the renderer.
 
-The browser always draws the original view first. During a small pan the lens reprojects the latest matching sample onto the water plane. Fast turns, missing samples and unavailable services leave the original view visible. An optical or thermal scene with active concealment keeps the original masks and image. Radar follows the existing detection rules. The shutter records the original exposure immediately and uses only a matching native image for refinement. Closing the feed or timing out keeps the original rendering available.
+The camera sends colour and depth from one Unreal capture. Its 32-bit depth channel preserves the distance to the model even when the game places the projection camera over 100 km from the scene. The lens tests each model against foreground geometry and writes the visible depth into the film's contact shading pass. An opaque quay can hide part of a hull. An opening in a crane or ship can reveal the water beyond it. The original shapes still cast shadows on browser terrain. During the colour pass their solid faces are suppressed only when a matching depth image is available.
+
+The game keeps its own camera available throughout. During a small pan the lens reprojects the latest matching sample onto the water plane. Fast turns, missing samples and unavailable services leave the original view visible. An optical or thermal scene with active concealment keeps the original masks and image. Radar follows the existing detection rules. The shutter records the original exposure immediately and uses only a matching native image for refinement. Closing the feed or timing out keeps the original rendering available.
 
 ## Test on Mac
 
@@ -48,20 +50,24 @@ Start the launcher. With the frontend dependencies installed, run the checks bel
 npm test
 python -m pytest tests/test_unreal_feed.py
 node frontend/tests/unreal.browser.mjs --all
+WATCHFLOOR_GPU=1 node frontend/tests/unreal-depth.browser.mjs
 WATCHFLOOR_GPU=1 node frontend/tests/unreal-playback.browser.mjs
 WATCHFLOOR_URL="http://127.0.0.1:8876/?unreal=1" npm run test:browser
 ```
 
 The browser checks use isolated examples of the ten sites. They verify matching frame IDs, nonempty pixel data and a completed draw in the original lens. They also exercise free look, an IR still after an optical preview, and satellite EO, IR and SAR projections. The full watch check with the Unreal flag requires a completed native satellite sample and the same image after a fifteen-minute rewind. Compare the resulting `work/unreal-*-lens.png` pictures to the corresponding `-raw.png` files. The raw files show just the native layer in linear light. The screenshots reflect the exercise's resolution limits. Pass an individual case such as `turret`, `tower` or `dragon` instead of `--all` to isolate a view.
 
+The depth test moves an opaque surface from behind a held ship to halfway up the hull, then above the vessel and back. It checks for complete occlusion and exact recovery at three distances. It also flags visible pixels from the original solid proxy.
+
 The playback test uses the seed 42 watch. It opens a sensor at the latest time, rewinds 30 seconds inside the console, checks that capture is locked and then runs the clock. It matches displayed samples to requests for LEGION 4, MQ-9A and RQ-4. The optical checks follow the changing satellite projection and the aircraft camera transform. Radar retains the original plan view.
 
 ### Yulin camera comparisons
 
-Run these eight cases to inspect the east quay, fitting-out hall and two states of the same dock through the live renderer.
+Run these cases to inspect the quay, fitting-out hall, dock states, gangways and floating equipment. The last case checks the vacant berth from orbit after departure.
 
 ```bash
 node frontend/tests/unreal.browser.mjs quay-crane pier-overhead dry-dock wet-dock dock-gate ship-hall dock-thermal dock-radar
+node frontend/tests/unreal.browser.mjs pier-brow boat-brow service-ladder tender-stairs berth-spacer floating-fender berth-overhead
 ```
 
 Compare `work/before-<case>.png` with `work/unreal-<case>-lens.png`. The elevated pier and radar cases use the satellite projection. The wet and dry cases share a camera position. Check that the gate moves clear when the dock is flooded and that the maintenance variant shows the whole hull on its original blocks. Each crane base follows the track, while the upper assembly takes the boom heading for that exercise. The camera also takes up to 64 visible instances of moving road traffic from the game per frame, preserving their colours and poses over the native paving.
@@ -80,7 +86,7 @@ The camera builds fixed sections once, before browser culling can reorder the is
 
 ## Artist workflow
 
-To regenerate the Yulin models with Blender's Python module, run the following from the checkout root. The first three scripts rebuild the editable source files. The fourth exports the common set, including both crane finishes. The last script rebuilds and exports the full docked hull separately.
+To regenerate the Yulin models with Blender's Python module, run the following from the checkout root. The first three scripts rebuild the editable source files. The fourth exports the common set, including both crane finishes. The other scripts each rebuild their own Blender sources and export the corresponding meshes.
 
 ```bash
 python Art/Portal/portal.py
@@ -88,8 +94,14 @@ python Art/Caisson/caisson.py
 python Art/ShipHall/build_ship_hall.py
 python Art/export.py
 python Art/Boats/dock.py
+python Art/Gangways/gangways.py
+python Art/Camels/camels.py
+python Art/Fender/build.py
+python Art/Seawall/seawall.py
+python Art/Bumper/build.py
+python Art/Bollard/bollard.py
 ```
 
 The Blender source and generators live under `Art`. The project loads the committed WFR1 model files directly. Only regeneration requires a Python environment with Blender's `bpy` module. Run `python Art/export.py` for the common set and the `export_*.py` scripts under `Art/Bashi`, `Art/Boats`, `Art/Radars` and `Art/Flightline` for the other families. All positions are in metres. The exporter maps Blender coordinates to the game's east, up and south axes. The renderer converts to Unreal centimetres, and the sensor material reads optical colour, radar response, thermal response, roughness and metalness.
 
-The first connection can take longer while geometry is uploaded locally. Each frame has a bounded mesh and vertex budget. If the 512 MiB exchange cache fills, the server can reclaim hash-verified WFR copies left by earlier runs. A mesh accepted during the current run stays available through a pause or rewind. A large overview may use the original models for background detail. This is a hybrid development build. Full native environments, depth matching for every foreground obstruction, and a standalone packaged renderer are still in progress.
+The first connection can take longer while geometry is uploaded locally. Each frame has a bounded mesh and vertex budget. If the 512 MiB exchange cache fills, the server can reclaim hash-verified WFR copies left by earlier runs. A mesh accepted during the current run stays available through a pause or rewind. A large overview may use the original models for background detail. This is a hybrid development build. Native terrain, water, weather and a standalone packaged renderer are still in progress. The depth test covers opaque surfaces. Wakes, transparent surfaces and small camera movements still rely on the game’s original effects and reprojection.

@@ -84,9 +84,10 @@ function rig(t) {
     }
     const packet = JSON.parse(init.body);
     state.packets.push(packet);
-    const data = new ArrayBuffer(4+packet.width*packet.height*4);
+    const data = new ArrayBuffer(4+packet.width*packet.height*(state.depth?8:4));
     new DataView(data).setUint32(0,state.stale ? packet.seq-1 : packet.seq,true);
-    new Uint8Array(data,4).fill(255);
+    new Uint8Array(data,4,packet.width*packet.height*4).fill(255);
+    if (state.depth) new Float32Array(data,4+packet.width*packet.height*4).fill(state.depth);
     await state.delay;
     return {ok:true,arrayBuffer:async()=>data};
   });
@@ -260,6 +261,10 @@ test('a satellite uses native pixels and recovers the exact held sample across a
   layer.onAfterRender();
   const held = feed.current();
   assert.ok(held && held !== aircraft);
+  const saved={}, restored=[];
+  const ctx={canvas:{width:64,height:48},getImageData:()=>saved,putImageData:i=>restored.push(i)};
+  const look={gsd:.5,cover:.1,orbital:true};
+  feed.finishOrbital(ctx,look,42,false);
   orbital(1,[]);
   assert.equal(layer.visible,false);
   const sent=state.packets.length;
@@ -268,6 +273,14 @@ test('a satellite uses native pixels and recovers the exact held sample across a
   layer.onAfterRender();
   assert.equal(feed.current(),held);
   assert.equal(state.packets.length,sent);
+  feed.finishOrbital(ctx,{...look,dazzle:1},42,false);
+  feed.finishOrbital(ctx,{...look,jam:1},42,false);
+  feed.finishOrbital(ctx,look,41,false);
+  assert.deepEqual(restored,[]);
+  feed.finishOrbital(ctx,look,42,false);
+  assert.deepEqual(restored,[saved]);
+  feed.finishOrbital(ctx,{...look,cover:.8},42,false);
+  assert.equal(restored.length,1);
   feed.clear();
   orbital(42);
   assert.equal(layer.visible,false);
@@ -305,4 +318,31 @@ test('traffic keeps its paint, world pose and active slots while sharing native 
   assert.deepEqual([...state.uploads[0].subarray(28,31)],[255,0,0]);
   assert.deepEqual([...state.uploads[0].subarray(52,55)],[102,77,51]);
   assert.equal(g.attributes.color.getY(0),1);
+});
+
+test('native depth covers only submitted models and restores fallback on error and concealment', async t=>{
+  const {feed,state,layer,shown,draw,concealed}=rig(t);
+  const mesh=shown[0].entry.scn.group.children[0], original=mesh.material;
+  state.depth=17.5;
+  draw(); await settle(); draw(); await settle(); draw();
+  assert.equal(state.packets[0].depth,true);
+  assert(layer.visible && layer.material.depthTest && layer.material.depthWrite);
+  assert.equal(layer.material.uniforms.distanceMap.value.image.data[0],17.5);
+  assert.equal(layer.material.uniforms.feed.value.image.data.length,state.packets[0].width*state.packets[0].height*4);
+  assert.throws(()=>feed.render(()=>{
+    assert(!mesh.material.depthWrite && !mesh.material.colorWrite);
+    throw Error('interrupted draw');
+  }), /interrupted draw/);
+  assert.equal(mesh.material,original);
+  draw('EO',concealed);
+  assert(!layer.visible);
+  feed.render(()=>assert.equal(mesh.material,original));
+});
+
+test('colour-only reply keeps the original scene available',async t=>{
+  const {feed,shown,draw,layer}=rig(t);
+  const mesh=shown[0].entry.scn.group.children[0], original=mesh.material;
+  draw(); await settle(); draw(); await settle(); draw();
+  assert(layer.visible && !layer.material.depthTest && !layer.material.depthWrite);
+  feed.render(()=>assert.equal(mesh.material,original));
 });

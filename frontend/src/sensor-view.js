@@ -536,8 +536,9 @@ function initializeSensorView(world, build, renderer) {
   // Post-processing draws only a screen quad. Report the actual scene
   // pass so the diagnostics include instances visible through this lens.
   const drawn = {calls: 0, triangles: 0};
+  function drawScene() { renderer.render(scene, camera); }
   function renderWorld() {
-    renderer.render(scene, camera);
+    if (native) native.render(drawScene); else drawScene();
     drawn.calls = renderer.info.render.calls;
     drawn.triangles = renderer.info.render.triangles;
   }
@@ -846,6 +847,7 @@ function initializeSensorView(world, build, renderer) {
     ctx.filter = 'none';
     grade(ctx, width, height, view, t, placed, crop);
     ctx.restore();
+    if (view.orbital && destination && !still && draft===1) native?.finishOrbital(ctx,view,t,reduced?.matches);
     setCrop(camera, null);
     return canvas;
   }
