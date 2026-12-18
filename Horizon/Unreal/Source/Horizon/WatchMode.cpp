@@ -1,6 +1,7 @@
 #include "WatchMode.h"
 
 #include "CanvasItem.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -121,6 +122,15 @@ FString AWatchHUD::ShotFile(int Id) const { return Directory / FString::Printf(T
 void AWatchHUD::SelectImage(int Id)
 {
     if(Id<1 || Id>int(Game().View().shots.size())) return;
+    AltId=0; Alternate=nullptr; Marks=0; Measuring=false; Dragging=false;
+    Magnification=1; CentreUV=FVector2D(.5,.5); MeasuredMetres=0;
+    TArray<uint8> ViewData;
+    Calibrated=FFileHelper::LoadFileToArray(ViewData,*(ShotFile(Id)+TEXT(".view"))) && ViewData.Num()==sizeof(Sight);
+    if(Calibrated)
+    {
+        FMemory::Memcpy(Sight,ViewData.GetData(),sizeof(Sight));
+        for(const auto& V:Sight) Calibrated &= !V.ContainsNaN();
+    }
     ImageId=Id;
     const auto& S=Game().View().shots[Id-1];
     Image=FImageUtils::ImportFileAsTexture2D(ShotFile(Id));
@@ -179,6 +189,15 @@ void AWatchHUD::Received(int32 Width,int32 Height,const TArray<FColor>& Pixels)
     }
     Id=Game().Capture(Reef::Target(Target),Reef::Sensor(Band),Covers);
     if(!Id) return;
+    if(Review && !Sector && Id==2)
+    {
+        for(int I=0;I<2;++I)
+        {
+            ReviewOK &= PlayerOwner->ProjectWorldLocationToScreen(FVector(-640+I*38,-48,4)*100.,CheckPins[I]);
+            CheckPins[I]/=FVector2D(Width,Height);
+        }
+    }
+    SaveView(Id,Width,Height);
     SelectImage(Id); Persist();
     Notice(Covers ? TEXT("Frame ")+Num(Id)+TEXT(" saved to Imagery") : FString(TEXT("Partial view saved. Reset for a complete count.")));
     UE_LOG(LogTemp,Display,TEXT("WATCHFLOOR exposure %d, %dx%d"),Id,Width,Height);
@@ -448,6 +467,131 @@ void AWatchHUD::Sensor()
     if(Button(TEXT("Imagery    /    ")+Num(int(S.shots.size())),W-248,H-78,192,47)) Screen=Page::Library;
 }
 
+// Store the actual lens rays with each PNG. Interpolating rays divided by
+// their forward depth keeps the ruler in perspective at any display size.
+void AWatchHUD::SaveView(int Id,int Width,int Height)
+{
+    FVector Ray[4],Forward,Origin;
+    if(!PlayerOwner->DeprojectScreenPositionToWorld(Width*.5f,Height*.5f,Origin,Forward)) return;
+    const FVector2D UV[]={{0,0},{1,0},{0,1}};
+    for(int I=0;I<3;++I)
+    {
+        if(!PlayerOwner->DeprojectScreenPositionToWorld(UV[I].X*Width,UV[I].Y*Height,Origin,Ray[I+1])) return;
+        const double Dot=FVector::DotProduct(Forward,Ray[I+1]);
+        if(Dot<.1) return;
+        Ray[I+1]/=Dot;
+    }
+    Ray[0]=PlayerOwner->PlayerCameraManager->GetCameraLocation();
+    Ray[0].Z-=Sector || Target==2 ? 0 : 400; // chart datum at the sea or apron surface
+    TArray<uint8> Raw;
+    Raw.Append(reinterpret_cast<const uint8*>(Ray),sizeof(Ray));
+    if(!FFileHelper::SaveArrayToFile(Raw,*(ShotFile(Id)+TEXT(".view"))))
+        Notice(TEXT("Frame saved without ruler calibration."));
+}
+
+void AWatchHUD::Compare()
+{
+    if(AltId) { AltId=0; Alternate=nullptr; return; }
+    const auto& Shots=Game().View().shots;
+    const int Length=int(Shots.size());
+    for(int J=1;J<Length;++J)
+    {
+        const int Index=(ImageId-1+Length-J)%Length;
+        if(!Sector && Shots[Index].target!=Shots[ImageId-1].target) continue;
+        Alternate=FImageUtils::ImportFileAsTexture2D(ShotFile(Index+1));
+        if(Alternate) {AltId=Index+1;return;}
+    }
+    Notice(TEXT("Capture another view of this site to compare."));
+}
+
+void AWatchHUD::Plate(bool Submit)
+{
+    const float X=W-458, AreaW=X-64, AreaH=H-429;
+    if(!Submit)
+    {
+        if(Button(AltId ? TEXT("Back to frame ")+Num(ImageId) : FString(TEXT("Compare")),X-197,110,167,38,AltId ? 2 : 0)) Compare();
+        if(!AltId && Calibrated && Button(Measuring ? TEXT("Finish ruler") : TEXT("Measure"),X-345,110,136,38,Measuring ? 2 : 0))
+        { Measuring=!Measuring; if(Measuring) Marks=0; }
+    }
+    const bool Other=AltId>0 && !Submit;
+    const int Shown=Other ? AltId : ImageId;
+    UTexture2D* Picture=Other ? Alternate.Get() : Image.Get();
+    const auto& Shot=Game().View().shots[Shown-1];
+    const int P=int(Shot.target)+Sector*3;
+    const FString Source=Shot.aircraft<0 ? FString(TEXT("Satellite")) : FString(UTF8_TO_TCHAR(Reef::Fleet[Shot.aircraft].name));
+    Text(Pir(P)+TEXT("  /  ")+Titles[P]+TEXT("  /  ")+Source+TEXT("  /  ")+BandName[int(Shot.sensor)]+TEXT("  /  ")+Time(Shot.time)+TEXT("  /  ")+(Shot.coversSubject ? Grades[Shot.quality] : TEXT("Partial view")),38,161,15,Other ? Gold : Mint,2);
+    Text(TEXT("FRAME  ")+Num(Shown)+TEXT(" / ")+Num(int(Game().View().shots.size())),36,H-199,15,Other ? Gold : White,2);
+    Box(34,202,AreaW,AreaH,Ink("030B13"));
+    if(!Picture) {Text(TEXT("Frame unavailable on disk"),70,262,16,Gold);return;}
+    const double Ratio=Picture->GetSizeX()/double(Picture->GetSizeY());
+    const double Width=FMath::Min(double(AreaW),AreaH*Ratio),Height=Width/Ratio;
+    const FVector2D Size(Width,Height),Corner(34+(AreaW-Width)*.5,202+(AreaH-Height)*.5);
+    const FVector2D Cursor(MX,MY),Local=(Cursor-Corner)/Size;
+    auto Inside=[](FVector2D U){return U.X>=0 && U.Y>=0 && U.X<1 && U.Y<1;};
+    const bool Over=Inside(Local);
+    const FVector2D Mid(.5,.5);
+    if(!Other && !Submit)
+    {
+        const bool Smaller=Button(TEXT("-"),211,H-208,40,39) || (Over && PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollDown));
+        const bool Larger=Button(TEXT("+"),256,H-208,40,39) || (Over && PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollUp));
+        if(Smaller || Larger)
+        {
+            const double Prev=Magnification;
+            Magnification=FMath::Clamp(Prev*(Smaller ? .66666667 : 1.5),1.,8.);
+            if(Over) CentreUV+=(Local-Mid)*(1./Prev-1./Magnification);
+        }
+        if(Button(TEXT("Reset"),302,H-208,79,39)) {Magnification=1;CentreUV=Mid;Marks=0;Measuring=false;}
+        if(Dragging && Over && !Measuring) CentreUV-=(Cursor-PreviousCursor)/Size/Magnification;
+        Dragging=Over && !Measuring && PlayerOwner->IsInputKeyDown(EKeys::LeftMouseButton);
+        PreviousCursor=Cursor;
+        const double Border=.5/Magnification;
+        CentreUV.X=FMath::Clamp(CentreUV.X,Border,1.-Border);
+        CentreUV.Y=FMath::Clamp(CentreUV.Y,Border,1.-Border);
+        Text(FString::Printf(TEXT("%.1fx"),Magnification),398,H-198,15,Sub,2);
+        if(Over && Measuring && Click)
+        {
+            if(Marks==2) Marks=0;
+            Pin[Marks++]=CentreUV+(Local-Mid)/Magnification;
+            Click=false;
+        }
+    }
+    else Dragging=false;
+    const double Z=Other ? 1 : Magnification;
+    const FVector2D From=Other ? FVector2D::ZeroVector : CentreUV-Mid/Z;
+    DrawTexture(Picture,Corner.X*Scale,Corner.Y*Scale,Width*Scale,Height*Scale,From.X,From.Y,1./Z,1./Z);
+    if(Other)
+    {
+        Box(42,212,364,38,Ink("081822",.95f));
+        Text(TEXT("Comparing with worksheet frame ")+Num(ImageId),58,220,16,Gold,1);
+        return;
+    }
+    if(Submit || (!Measuring && Marks<2)) return;
+    FVector2D A{},B{};
+    for(int I=0;I<Marks;++I)
+    {
+        const auto Pct=(Pin[I]-From)*Z;
+        auto& Point=I ? B : A; Point=Corner+Pct*Size;
+        if(Inside(Pct)) {Box(Point.X-5,Point.Y-5,10,10,Black);Box(Point.X-3,Point.Y-3,6,6,Gold);}
+    }
+    FString Caption=TEXT("Click two points on the ground or water.");
+    if(Marks==2)
+    {
+        if(Inside((Pin[0]-From)*Z) && Inside((Pin[1]-From)*Z))
+        { Line(A.X,A.Y,B.X,B.Y,Black,4); Line(A.X,A.Y,B.X,B.Y,Gold,2); }
+        FVector Ground[2]; bool Valid=true;
+        for(int I=0;I<2;++I)
+        {
+            const auto Dir=Sight[1]+(Sight[2]-Sight[1])*Pin[I].X+(Sight[3]-Sight[1])*Pin[I].Y;
+            if(Dir.Z>=-.001) { Valid=false; break; }
+            Ground[I]=Sight[0]-Dir*(Sight[0].Z/Dir.Z);
+        }
+        MeasuredMetres=Valid ? FVector::Dist(Ground[0],Ground[1])*.01 : -1;
+        Caption=Valid ? FString::Printf(TEXT("Approx. %.1f m   /   Surface distance"),MeasuredMetres) : TEXT("Point above horizon");
+    }
+    Box(42,212,362,38,Ink("081822",.95f));
+    Text(Caption,56,220,16,Gold,1);
+}
+
 void AWatchHUD::Library(bool Submit)
 {
     const auto& S=Game().View();
@@ -461,21 +605,11 @@ void AWatchHUD::Library(bool Submit)
     }
     const auto& Shot=S.shots[ImageId-1];
     int N=int(Shot.target);
-    Text( Pir(N+Sector*3)+TEXT("    /    ")+Titles[N+Sector*3]+TEXT("    /    ")+BandName[int(Shot.sensor)]+TEXT("    /    ")+Time(Shot.time)+TEXT("    /    ")+(Shot.coversSubject ? Grades[Shot.quality] : TEXT("Partial view")),38,161,15,Mint,2);
-    float AreaW=X-64, AreaH=H-429;
-    Box(34,202,AreaW,AreaH,Ink("030B13"));
-    if(Image)
-    {
-        float Ratio=Image->GetSizeX()/float(Image->GetSizeY());
-        float Width=FMath::Min(AreaW,AreaH*Ratio),Height=Width/Ratio;
-        DrawTexture(Image,(34+(AreaW-Width)/2)*Scale,(202+(AreaH-Height)/2)*Scale,Width*Scale,Height*Scale,0,0,1,1);
-    }
-    else Text(TEXT("Frame unavailable on disk"),70,262,16,Gold);
-    Text(TEXT("FRAME   ")+Num(ImageId)+TEXT("   /   ")+Num(int(S.shots.size())),36,H-199,15,White,2);
+    Plate(Submit);
     if(ImageId>1 && Button(TEXT("<  Previous"),X-306,H-208,124,39)) {SelectImage(ImageId-1);return;}
     if(ImageId<int(S.shots.size()) && Button(TEXT("Next  >"),X-168,H-208,132,39)) {SelectImage(ImageId+1);return;}
     Box(X,Y-20,428,H-260,Card);
-    Text(Submit ? TEXT("04    REPORT") : TEXT("03    WORKSHEET"),X+24,Y+11,14,Mint,2);
+    Text(FString(Submit ? TEXT("04    REPORT") : TEXT("03    WORKSHEET"))+TEXT("     /     FRAME ")+Num(ImageId),X+24,Y+11,14,Mint,2);
     Text(Titles[N+Sector*3],X+23,Y+47,29,White,1);
     const auto& R=S.pirs[N];
     Text(TEXT("Deliver by ")+Time(R.deadline),X+24,Y+94,15,Gold);
@@ -630,7 +764,7 @@ void AWatchHUD::DrawHUD()
     MX=MY=-1;
     if(PlayerOwner->GetMousePosition(MX,MY)) {MX/=Scale; MY/=Scale;}
     Click=PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton);
-    if(Review) CheckRun(); else UpdateKeys(Dt);
+    if(Review) {Click=false;CheckRun();} else UpdateKeys(Dt);
     if(Pending) return;
     if(Started && Screen!=Page::Brief && Screen!=Page::Result && !Review)
     {
@@ -677,8 +811,8 @@ void AWatchHUD::CheckRun()
         case 0: Still(TEXT("01-Brief"));break;
         case 1: Start(false);Screen=Page::Plan; break;
         case 2: Still(TEXT("01-Fleet")); break;
-        case 3: Run.Task(0,0);Run.Task(1,3); Screen=Page::Map; break;
-        case 4: Still(TEXT("02-Chart"));break;
+        case 3: MX=W-145; MY=270; Click=true; Run.Task(1,3); break;
+        case 4: ReviewOK &= Screen==Page::Map && Game().View().aircraft==0; Still(TEXT("02-Chart"));break;
         case 5: Next();EnterSensor(2);break;
         case 6: Still(TEXT("03-SAR"));break;
         case 7: Capture();break;
@@ -687,40 +821,51 @@ void AWatchHUD::CheckRun()
         case 10: Capture();break;
         case 11: Screen=Page::Library; Count=Game().Scene().aircraft;break;
         case 12: Still(TEXT("05-Imagery"));break;
-        case 13: Game().Interpret(ImageId,Count,false); Screen=Page::Report;break;
-        case 14: Still(TEXT("06-Report"));break;
-        case 15: Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 13: MX=W-560; MY=128; Click=true; break;
+        case 14: ReviewOK &= AltId==1 && Alternate!=nullptr; Still(TEXT("05-Compare")); break;
+        case 15: Compare(); Measuring=true; Marks=2; Pin[0]=CheckPins[0]; Pin[1]=CheckPins[1]; break;
+        case 16: ReviewOK &= Calibrated && FMath::Abs(MeasuredMetres-38.)<.2;
+                 UE_LOG(LogTemp,Display,TEXT("WATCHFLOOR check ruler %.2f m, expected 38 m"),MeasuredMetres);
+                 Still(TEXT("05-Ruler")); break;
+        case 17: Measuring=false; Marks=0;break;
+        case 18: MX=W-250; MY=H-204; Click=true; break;
+        case 19: ReviewOK &= Screen==Page::Report; Still(TEXT("06-Report"));break;
+        case 20: Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  PickSector(1); Target=0; EnterSensor(0);break;
-        case 16: Still(TEXT("07-YulinOptical")); break;
-        case 17: Capture(); break;
-        case 18: Game().Interpret(ImageId,Game().Answers()[0],false); Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 21: Still(TEXT("07-YulinOptical")); break;
+        case 22: Capture(); break;
+        case 23: Game().Interpret(ImageId,Game().Answers()[0],false); Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  Target=1; EnterSensor(1);break;
-        case 19: Capture();break;
-        case 20: Game().Interpret(ImageId,Game().Answers()[1],false); Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 24: Capture();break;
+        case 25: Game().Interpret(ImageId,Game().Answers()[1],false); Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  PickSector(0); Run.Advance(14400-Game().View().now); Target=1;EnterSensor(1);break;
-        case 21: Still(TEXT("07-RadarSite"));break;
-        case 22: Capture();break;
-        case 23: Game().Interpret(ImageId,Game().Scene().radomes,false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 26: Still(TEXT("07-RadarSite"));break;
+        case 27: Capture();break;
+        case 28: Game().Interpret(ImageId,Game().Scene().radomes,false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  Run.Advance(43800-Game().View().now); Target=2;EnterSensor(2);break;
-        case 24: Still(TEXT("08-Port"));break;
-        case 25: Capture();break;
-        case 26: Game().Interpret(ImageId,Game().Scene().ships,false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
-                 PickSector(1); Screen=Page::Map; break;
-        case 27: Still(TEXT("09-North"));break;
-        case 28: Run.Advance(46200-Game().View().now); Target=2;EnterSensor(2);break;
-        case 29: Still(TEXT("10-Yulin"));break;
+        case 29: Still(TEXT("08-Port"));break;
         case 30: Capture();break;
-        case 31: Game().Interpret(ImageId,Game().Answers()[2],false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+        case 31: Game().Interpret(ImageId,Game().Scene().ships,false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
+                 PickSector(1); Screen=Page::Map; break;
+        case 32: Still(TEXT("09-North"));break;
+        case 33: Run.Advance(46200-Game().View().now); Target=2;EnterSensor(2);break;
+        case 34: Still(TEXT("10-Yulin"));break;
+        case 35: Capture();break;
+        case 36: Game().Interpret(ImageId,Game().Answers()[2],false);Game().File(ImageId,Reef::Confidence(Certainty),Reef::Channel::Direct);
                  Run.Advance(86400);Screen=Page::Result;Persist();break;
-        case 32: Still(TEXT("11-Outbrief"));break;
-        case 33: Screen=Page::Hangar; DisplayModel=1; Cue(); break;
-        case 34: Still(TEXT("12-Hangar")); break;
-        case 35: DisplayModel=5; Cue(); break;
-        case 36: Still(TEXT("13-Recognition")); break;
+        case 37: Still(TEXT("11-Outbrief"));break;
+        case 38: Screen=Page::Hangar; DisplayModel=1; Cue(); break;
+        case 39: Still(TEXT("12-Hangar")); break;
+        case 40: DisplayModel=5; Cue(); break;
+        case 41: Still(TEXT("13-Recognition")); break;
         default:
         {
             Reef::Result R{};
-            bool Pass=Scene.Ready && Run.At(0).Outbrief(R) && R.score==100 && Run.Score()==100 && ImageId==3 && Image;
+            FString SavedLog;
+            Reef::Theatre Reload;
+            ReviewOK &= FFileHelper::LoadFileToString(SavedLog,*(Directory/TEXT("Coral.log"))) &&
+                        Reload.Load(TCHAR_TO_UTF8(*SavedLog)) && Reload.Save()==Run.Save() && Reload.Score()==100;
+            bool Pass=ReviewOK && Scene.Ready && Run.At(0).Outbrief(R) && R.score==100 && Run.Score()==100 && ImageId==3 && Image;
             R.score=Run.Score();
             UE_LOG(LogTemp,Display,TEXT("WATCHFLOOR full day %s  score %d"), Pass ? TEXT("PASS") : TEXT("FAIL"),R.score);
             FPlatformMisc::RequestExitWithStatus(false, Pass ? 0 : 1, TEXT("WatchCheck")); break;

@@ -56,6 +56,18 @@ private:
     void UpdateKeys(float Seconds);
     void Cue();
     void EnterSensor(int Mode);
+    UPROPERTY() TObjectPtr<UTexture2D> Alternate;
+    int AltId=0, Marks=0;
+    bool Measuring=false, Calibrated=false, Dragging=false;
+    double Magnification=1;
+    FVector2D CentreUV{.5,.5}, PreviousCursor{}, Pin[2]{};
+    FVector Sight[4]{};
+    double MeasuredMetres=0;
+    bool ReviewOK=true;
+    FVector2D CheckPins[2]{};
+    void SaveView(int Id,int Width,int Height);
+    void Compare();
+    void Plate(bool Submit);
     void SelectImage(int Id);
     void Capture();
     void Received(int32 Width,int32 Height,const TArray<FColor>& Pixels);
