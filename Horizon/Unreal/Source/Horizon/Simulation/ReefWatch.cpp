@@ -153,11 +153,14 @@ bool Watch::Recall() {
     return true;
 }
 
-int Watch::Capture(Target target, Sensor sensor) {
+int Watch::Capture(Target target, Sensor sensor, bool coversSubject) {
+    // The last capture argument was always zero in existing REEF1 logs.
+    // Encode missing coverage as 1 so those exposures replay unchanged.
     if (!Open(state, target) || !Available(sensor) ||
-        !Record(log, state.now, 'C', int(target), int(sensor))) return 0;
+        !Record(log, state.now, 'C', int(target), int(sensor), !coversSubject)) return 0;
     const int id = int(state.shots.size()) + 1;
-    state.shots.push_back({id, state.now, target, sensor, Quality(sensor)});
+    state.shots.push_back({id, state.now, target, sensor, coversSubject ? Quality(sensor) : 0,
+                           -1, false, coversSubject});
     return id;
 }
 
@@ -255,7 +258,7 @@ bool Watch::Load(const std::string& data) {
         switch (op) {
         case 'T': valid = replay.Task(); break;
         case 'R': valid = replay.Recall(); break;
-        case 'C': valid = replay.Capture(Target(a), Sensor(b)) != 0; break;
+        case 'C': valid = replay.Capture(Target(a), Sensor(b), c == 0) != 0; break;
         case 'I': valid = replay.Interpret(a, b, c != 0); break;
         case 'F': valid = replay.File(a, Confidence(b), Channel(c)); break;
         case 'E': valid = replay.Extend(Target(a)); break;

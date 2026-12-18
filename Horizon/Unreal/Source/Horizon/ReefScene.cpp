@@ -140,6 +140,9 @@ void FReefScene::Create(UWorld* World, APlayerController* PC)
     Good &= Make(TEXT("Reaper"),1,FVector(0,0,900),0,Plane);
     for(auto* Jet:Jets) Jet->SetWorldRotation(FRotator(0,90,0));
     if (Plane.Num()) Aircraft=Plane[0];
+    Plane.Reset();
+    Good &= Make(TEXT("Triton"),1,FVector(0,0,900),0,Plane);
+    if (Plane.Num()) Maritime=Plane[0];
     Ready=Good;
     UE_LOG(LogTemp,Display,TEXT("WATCHFLOOR scene ready=%d"),int(Ready));
 }
@@ -154,14 +157,16 @@ void FReefScene::SetPopulation(Reef::SceneCounts Counts)
 }
 
 void FReefScene::Frame(bool bSensor, int Subject, int Mode, int Quality, FVector2D Pan,
-                       float Zoom, float Bearing, float Elevation, float Elapsed, bool bInspect)
+                       float Zoom, float Bearing, float Elevation, float Elapsed, bool bInspect, bool bTriton)
 {
     if (!Camera || !Optics || !Aircraft) return;
     auto* Lens=Camera->GetCameraComponent();
     Lens->PostProcessBlendWeight=bSensor ? 1.f : 0.f;
     Optics->SetScalarParameterValue(TEXT("Band"),float(Mode));
     Optics->SetScalarParameterValue(TEXT("Quality"),float(Quality));
-    Aircraft->SetVisibility(!bSensor);
+    const bool ShowTriton=bInspect && bTriton && Maritime;
+    Aircraft->SetVisibility(!bSensor && !ShowTriton);
+    if (Maritime) Maritime->SetVisibility(ShowTriton);
     FVector Eye, Aim;
     if (bSensor)
     {
@@ -176,19 +181,20 @@ void FReefScene::Frame(bool bSensor, int Subject, int Mode, int Quality, FVector
     {
         // A separate flight portrait. The live scene is exposed only through a collector.
         const double Drift=FMath::Sin(Elapsed*.07);
-        const FVector Centre(160+Drift*60, 1250, 850);
+        const FVector Centre(640+Drift*60, 1740, 1120);
         Aircraft->SetWorldLocation(Centre*100.);
-        Aircraft->SetWorldRotation(FRotator(2, -20, -8+2*Drift));
+        Aircraft->SetWorldRotation(FRotator(2, 4, -8+2*Drift));
+        if(ShowTriton) Maritime->SetWorldTransform(Aircraft->GetComponentTransform());
         if(bInspect)
         {
-            Eye=Centre-FRotator(-Elevation,Bearing,0).Vector()*24.;
+            Eye=Centre-FRotator(-Elevation,Bearing,0).Vector()*(ShowTriton ? 46. : 24.);
             Aim=Centre;
             Lens->SetFieldOfView(55.f/Zoom);
         }
         else
         {
-            Eye=Centre+FVector(14.5, 18., 13.8+Drift*.5);
-            Aim=Centre+FVector(4.5,-3.5,-1.4);
+            Eye=Centre+FVector(12., 19., 14.8+Drift*.5);
+            Aim=Centre+FVector(-5.,3.3,-1.2);
             Lens->SetFieldOfView(59);
         }
     }

@@ -10,6 +10,7 @@ VERTEX = struct.Struct("<3f3b4B")
 # Opaque vertex/triangle budgets, bounds in Unreal centimetres, minimum palette size.
 # Allow incidental tessellation changes while detecting missing groups and unit errors.
 EXPECTED = {
+    "Triton": (44796, 44116, (-778, -1998, -154), (730, 1998, 300), 15),
     "Reaper": (29111, 30008, (-561, -1008, -139), (570, 1008, 196), 14),
     "Dragon": (32841, 30684, (-1009, -678, 0), (1017, 678, 518), 15),
     "Dome": (7752, 3528, (-1400, -1400, 0), (1400, 1400, 4850), 8),

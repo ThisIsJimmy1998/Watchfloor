@@ -17,7 +17,7 @@ constexpr int Minute = 60;
     std::abort(); } } while (false)
 
 auto Fields(const Shot& s) {
-    return std::tie(s.id,s.time,s.target,s.sensor,s.quality,s.count,s.uncertain);
+    return std::tie(s.id,s.time,s.target,s.sensor,s.quality,s.count,s.uncertain,s.coversSubject);
 }
 auto Fields(const Report& r) {
     return std::tie(r.shotId,r.filed,r.arrival,r.count,r.target,r.confidence,r.channel,
@@ -92,6 +92,28 @@ void ReportShot(Watch& w, int id, int count, bool uncertain, Confidence certaint
     Autosave(w);
 }
 
+void Coverage() {
+    // Frozen REEF1 save from before coverage was tracked. SAR at D1 0010Z.
+    const std::string legacy = "REEF1 3320567724\n42 600\n600 C 0 2 0\n";
+    Watch covered;
+    CHECK(covered.Load(legacy) && covered.Save()==legacy);
+    CHECK(covered.View().shots.front().coversSubject && covered.View().shots.front().quality==2);
+    Watch missed(42);
+    missed.Advance(600);
+    CHECK(missed.Quality(Sensor::SAR)==2);
+    CHECK(missed.Capture(Target::Aircraft,Sensor::SAR,false)==1);
+    CHECK(!missed.View().shots.front().coversSubject && missed.View().shots.front().quality==0);
+    CHECK(missed.Quality(Sensor::SAR)==2);
+    Autosave(missed);
+    for (Watch* w : {&covered,&missed}) {
+        ReportShot(*w,1,w->Scene().aircraft,false,Confidence::Confirmed,Channel::Direct);
+        Until(*w,Watch::Day,1000);
+        Result result{};
+        CHECK(w->Outbrief(result));
+        CHECK(result.score==(w==&covered ? 34 : 5));
+    }
+}
+
 std::string Run(unsigned seed, int rate, int secondsLate) {
     Watch w(seed);
     const auto truth = w.Scene();
@@ -164,6 +186,7 @@ std::string Run(unsigned seed, int rate, int secondsLate) {
 }
 
 int main() {
+    Coverage();
     for (unsigned seed : {0u,1u,42u,98u,123456u,0xffffffffu}) {
         for (int late : {0,1}) {
             const auto expected = Run(seed,1,late);

@@ -24,6 +24,7 @@ struct Shot {
     int quality; // 0 obscured, 1 limited, 2 clear
     int count = -1; // -1 unworked, -2 indeterminate
     bool uncertain = false;
+    bool coversSubject = true;
 };
 struct Report {
     int shotId, filed, arrival, count;
@@ -56,7 +57,7 @@ public:
     int Quality(Sensor sensor) const;
     bool Task();
     bool Recall();
-    int Capture(Target target, Sensor sensor); // id >= 1, 0 if rejected
+    int Capture(Target target, Sensor sensor, bool coversSubject = true); // id >= 1, 0 if rejected
     bool Interpret(int shotId, int count, bool uncertain);
     int Arrival(Channel channel) const; // predicted arrival if sent now
     bool File(int shotId, Confidence confidence, Channel channel);

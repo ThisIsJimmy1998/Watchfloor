@@ -9,7 +9,7 @@ import bpy
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT/'Unreal/Content/Watchfloor/Meshes'
-ASSETS = {'Reef':'Reef','Dome':'Reef','Dragon':'Air','Reaper':'Air','Support':'Sea'}
+ASSETS = {'Reef':'Reef','Dome':'Reef','Dragon':'Air','Reaper':'Air','Support':'Sea','Triton':'Air'}
 VERTEX = struct.Struct('<3f3b4B')
 
 

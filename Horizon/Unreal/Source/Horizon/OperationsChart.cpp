@@ -2,6 +2,7 @@
 #include "Simulation/ReefWatch.h"
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
+#include "Engine/Engine.h"
 #include "Fonts/CompositeFont.h"
 #include "Fonts/SlateFontInfo.h"
 #include "GameFramework/HUD.h"
@@ -49,6 +50,7 @@ struct Plate
             EFontHinting::Default,EFontLoadingPolicy::LazyLoad);
         FSlateFontInfo Font(Mono ? Fixed : Sans, FMath::Max(6.f,Size*Scale));
         FCanvasTextItem Item(Screen({X,Y}),FText::FromString(Text),Font,C);
+        Item.Font=GEngine->GetMediumFont();
         Canvas.DrawItem(Item);
     }
 
