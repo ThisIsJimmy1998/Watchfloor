@@ -98,16 +98,22 @@ test('shore culling is deterministic and a partial basalt batch leaves every pro
   assert.equal(view(root,120,0,12000).length,0);
 });
 
-test('every authored rock fits its native draw allowance and culling volume',()=>{
-  for (const [family,limit,radius] of [['riprap',10400,17],['coral',14800,5.3],['headland',3900,1.8]]) {
+test('every authored shore mesh fits its native draw allowance and culling volume',()=>{
+  for (const [family,limit,radius,radar,heat] of [['riprap',10400,17],['coral',14800,5.3],['headland',3900,1.8],
+    ['wrack',5800,4.1,.25,.56],['shingle',9100,4.6,.35,.54],['spinifex',6100,3.3,.36,.49]]) {
     for (const variant of 'abc') {
       const path=new URL('../../Unreal/Content/Models/'+family+'_'+variant+'.wfr',import.meta.url);
       const buffer=readFileSync(path), vertices=buffer.readUInt32LE(4), indices=buffer.readUInt32LE(8);
       assert.equal(buffer.toString('ascii',0,4),'WFR1');
       assert(vertices>3000 && vertices<=limit);
       assert.equal(buffer.length,12+vertices*24+indices*4);
-      for (let i=0, at=12; i<vertices; ++i,at+=24)
+      for (let i=0, at=12; i<vertices; ++i,at+=24) {
         assert(Math.hypot(buffer.readFloatLE(at),buffer.readFloatLE(at+4),buffer.readFloatLE(at+8))<radius);
+        if (radar!==undefined) {
+          assert.equal(buffer[at+15],Math.round(255*radar));
+          assert.equal(buffer[at+19],Math.round(255*heat));
+        }
+      }
     }
   }
 });

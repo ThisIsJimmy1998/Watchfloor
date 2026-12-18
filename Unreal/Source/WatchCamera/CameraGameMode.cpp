@@ -141,7 +141,11 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
     TArray<FVector2D> Sensor, Finish, RockXY, RockZ;
     const bool Stone = Key.StartsWith(TEXT("riprap_")) || Key.StartsWith(TEXT("coral_")) || Key.StartsWith(TEXT("headland_"));
     const double Tree = CrownScale(Key);
-    if (Stone || Tree > 0.) { RockXY.Reserve(N); RockZ.Reserve(N); }
+    // The last two WFR1 bytes on a native strand identify the sand
+    // profile and the normalised cross-shore position respectively.
+    const uint8 Beach = Key.Len() == 64 ? Raw[12 + STRUCT_OFFSET(FSample, Reserved)] : 0;
+    if (Beach > 2) return false;
+    if (Beach || Stone || Tree > 0.) { RockXY.Reserve(N); RockZ.Reserve(N); }
     TArray<int32> Triangles;
     const bool Afloat = Key.StartsWith(TEXT("workboat")) || Key.StartsWith(TEXT("destroyer")) || Key.StartsWith(TEXT("trawler")) ||
         Key.StartsWith(TEXT("camel_")) || Key == TEXT("pneumatic") ||
@@ -160,11 +164,11 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
         Normals.Add(FVector(V.NX, V.NZ, V.NY).GetSafeNormal());
         Colors.Emplace(V.R, V.G, V.B, V.Roughness);
         Sensor.Emplace(V.Radar / 255., V.Heat / 255.);
-        Finish.Emplace(V.Metal / 255., Tree > 0. ? 2. : Stone ? 1. : 0.);
-        if (Stone || Tree > 0.)
+        Finish.Emplace(V.Metal / 255., Beach ? 2. + Beach : Tree > 0. ? 2. : Stone ? 1. : 0.);
+        if (Beach || Stone || Tree > 0.)
         {
             RockXY.Emplace(Position.X, Position.Y);
-            RockZ.Emplace(Position.Z, Tree);
+            RockZ.Emplace(Position.Z, Beach ? V.Reserved[1] / 255. : Tree);
         }
     }
     Triangles.SetNumUninitialized(Indices ? Indices : N);
@@ -232,6 +236,9 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     Capture->FOVAngle = FMath::Clamp(float(FMath::RadiansToDegrees(2.*FMath::Atan(1./P.M[0][0]))), .05f, 165.f);
     Surface->SetScalarParameterValue(TEXT("Sensor"), Mode == TEXT("EO") ? 0 : Mode == TEXT("IR") ? 2 : 1);
     Surface->SetScalarParameterValue(TEXT("Sky"), FMath::Clamp(Ambient, 0., 10.));
+    double ShoreClock = 0.;
+    View->TryGetNumberField(TEXT("shoreClock"), ShoreClock);
+    Surface->SetScalarParameterValue(TEXT("BeachClock"), FMath::Clamp(ShoreClock, -256., 256.));
     Sun->SetIntensity(FMath::Clamp(Power, 0., 10.));
     Sun->SetLightColor(FLinearColor(Tint[0], Tint[1], Tint[2]));
     Sun->SetWorldRotation((-Axis(Light)).Rotation());
@@ -292,6 +299,13 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
             Part->SetCustomPrimitiveDataVector3(0, FVector(ValueAt(0,2.,1.), ValueAt(1,2.,1.), ValueAt(2,2.,1.)));
             Part->SetCustomPrimitiveDataVector3(4, FVector(ValueAt(3,200.), ValueAt(4,200.), ValueAt(5,1.e5)));
             Part->SetCustomPrimitiveDataVector2(8, FVector2D(ValueAt(6,30.), ValueAt(7,30.)));
+        }
+        else if (Key.Len() == 64 && (*Object)->HasField(TEXT("curve")))
+        {
+            double Curve[4];
+            if (!Numbers(**Object,TEXT("curve"),Curve)) return;
+            Part->SetCustomPrimitiveDataVector2(4, FVector2D(FMath::Clamp(Curve[0],-.1,.1), FMath::Clamp(Curve[1],-.1,.1)));
+            Part->SetCustomPrimitiveDataVector2(8, FVector2D(FMath::Clamp(Curve[2],0.,1.e-5), FMath::Clamp(Curve[3],0.,1.e-5)));
         }
         Part->SetVisibility(true);
         ++Submitted;

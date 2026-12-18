@@ -6,7 +6,7 @@ import {CURVE} from './earth-curve.js';
 import {hash} from './target-works.js';
 
 const patches = new WeakMap(), substrates = new WeakMap();
-function anchor(root, family, variant, matrix, radius, n, shelf) {
+export function anchor(root, family, variant, matrix, radius, n, shelf) {
   let items = patches.get(root);
   if (!items) patches.set(root,items=[]);
   items.push({id:family+'_'+'abc'[variant],matrix,radius,n,shelf});

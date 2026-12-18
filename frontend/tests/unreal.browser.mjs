@@ -97,11 +97,23 @@ const {outputFiles} = await build({
       'trees-radar':['RADARS',-78,260,142,'SAR','coco_c',126,53],
       'free-crown':['RADARS',-80,31,84,'EO','coco_a',0,62],
     };
-    const fixed=port[id] || coast[id] || grove[id];
+    const beach={
+      'bashi-strand':['BARRIER',-1317,-446,57,'EO','wrack_b',103,30],
+      'tide-line':['BARRIER',1621,781,25,'EO','shingle_c',61,32],
+      'beach-vines':['BARRIER',-1322,-446,27,'EO','spinifex_b',114,27],
+      'shell-drift':['MILITIA',-223,-596,26,'EO','shingle_a',105,35],
+      'cay-bend':['MILITIA',-438,-627,71,'EO','wrack_a',22,26],
+      'cay-orbit':['MILITIA',-387,-592,445,'EO','shingle_b',75,63],
+      'cay-heat':['MILITIA',-240,-600,99,'IR','wrack_b',85,53],
+      'beach-radar':['BARRIER',-1190,-950,91,'SAR','shingle_b',86,54],
+      'wooded-crest':['BARRIER',-1710,-713,397,'EO','thicket_c',116,64],
+      'free-strand':['BARRIER',-1468,-1242,92,'EO','wrack_a',0,62],
+    };
+    const fixed=port[id] || coast[id] || grove[id] || beach[id];
     if (fixed) {
       const [key,x,z,span,mode,asset] = fixed;
       const locations={AMPHIB:[18.221,109.563,2400],SUBS:[18.203,109.694,2000],SORTIE:[18.196,109.558,4200],
-        RADARS:[9.563,112.893,1400],DREDGE:[15.108,117.826,2400],BARRIER:[21.82,121.28,3200]};
+        RADARS:[9.563,112.893,1400],DREDGE:[15.108,117.826,2400],MILITIA:[15.135,117.742,2200],BARRIER:[21.82,121.28,3200]};
       shots[id]=[key,...locations[key],x,z,span,mode,asset];
     }
     const radar = world.pirs.find(p => p.key === 'RADARS');
@@ -125,10 +137,10 @@ const {outputFiles} = await build({
       if (fixed) {
         view.azimuth=fixed[6];
         view.elevation=fixed[7];
-        view.orbital=['pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar','reef-garden','grove-thermal','trees-radar'].includes(id);
-        window.works=grove[id] ? 'grove' : coast[id] ? 'coast' : 'port';
+        view.orbital=['pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar','reef-garden','grove-thermal','trees-radar','cay-orbit','cay-heat','beach-radar','wooded-crest'].includes(id);
+        window.works=beach[id] ? 'beach' : grove[id] ? 'grove' : coast[id] ? 'coast' : 'port';
       }
-      if (id==='free-crown') {
+      if (id==='free-crown' || id==='free-strand') {
         const alt=4500,pitch=-62;
         view.free={...toGeo(at,0,groundRange(alt,pitch)),alt,pitch,yaw:0,fov:1.05,ifov:.000025};
       }
@@ -167,7 +179,7 @@ const {outputFiles} = await build({
       lens.getContext('2d').drawImage(still,0,0);
       return after;
     };
-    const hour=!window.works || view.orbital ? 10800 : window.works==='grove' ? 7510 : 2160;
+    const hour=!window.works || view.orbital ? 10800 : ['grove','beach'].includes(window.works) ? 7510 : 2160;
     window.drawSensor=()=>{
       sensor.frame(view,hour,size,{destination:lens});
       return sensor.stats().scenes;
@@ -187,6 +199,7 @@ async function capture(label) {
   const errors = [];
   const failures = [];
   const frames = [];
+  let tidePacket;
   let sent = 0;
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', req => { if (new URL(req.url()).pathname === '/api/unreal/frame') ++sent; });
@@ -201,10 +214,19 @@ async function capture(label) {
     try {
       const request = response.request();
       assert.equal(request.method(), 'POST');
-      const {seq,width,height,objects,orbital,depth,projection} = request.postDataJSON();
+      const {seq,width,height,objects,orbital,depth,projection,shoreClock} = request.postDataJSON();
+      if (label==='cay-bend') tidePacket=request.postDataJSON();
+      const terrain=objects.filter(o=>o.curve);
+      for (const beach of terrain) {
+        assert.match(beach.id,/^[a-f0-9]{64}$/);
+        assert.equal(beach.curve.length,4);
+        assert(beach.curve.every(Number.isFinite));
+        assert.equal(beach.curve.some(v=>v!==0),label==='free-strand');
+        assert(Number.isFinite(shoreClock) && Math.abs(shoreClock)<=256);
+      }
       if (label==='grove-thermal') assert(Math.abs(projection[12])>1e8,'High zoom satellite regression case lost');
       assert.equal(depth,true);
-      assert.equal(orbital,['orbital','satir','satsar','orbital-shelters','pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar','reef-garden','grove-thermal','trees-radar'].includes(label));
+      assert.equal(orbital,['orbital','satir','satsar','orbital-shelters','pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar','reef-garden','grove-thermal','trees-radar','cay-orbit','cay-heat','beach-radar','wooded-crest'].includes(label));
       assert(Number.isInteger(seq) && seq > 0);
       assert(Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0);
       assert(objects.length > 0, 'Native view has no scene geometry');
@@ -213,7 +235,7 @@ async function capture(label) {
       for (const o of trees) {
         assert.equal(o.crown.length,8);
         assert(o.crown.every(Number.isFinite));
-        if (label==='free-crown') assert(o.crown.slice(3).some(x=>x!==0));
+        if (label==='free-crown' || label==='free-strand') assert(o.crown.slice(3).some(x=>x!==0));
         else if (label!=='turret') assert(o.crown.slice(3).every(x=>x===0));
       }
       assert.match(response.headers()['content-type'], /^application\/octet-stream/);
@@ -237,7 +259,7 @@ async function capture(label) {
         colors.add(bytes.readUIntLE(i,3));
       assert(colors.size>=12, 'Native RGB image is empty or flat');
       assert(bytes.some((x,i)=>i>=4 && i%4===3 && x>0), 'All pixels are transparent');
-      frames.push({seq,width,height,coverage,nearest,farthest,count:objects.length,bytes,ids:objects.map(o=>o.id)});
+      frames.push({seq,width,height,coverage,nearest,farthest,land:terrain.length,count:objects.length,bytes,ids:objects.map(o=>o.id)});
     } catch (err) {
       if (!page.isClosed()) errors.push(String(err));
     }
@@ -286,6 +308,14 @@ async function capture(label) {
       assert(ids.includes(expected));
       if ((works!=='coast' && works!=='grove') || expected.startsWith('coral_'))
         assert(ids.some(id=>/^[0-9a-f]{64}$/.test(id)), 'Missing surroundings');
+      if (works==='beach') {
+        assert.equal(summary.land,1);
+        if (label==='wooded-crest') {
+          assert(summary.coverage>.98*summary.width*summary.height);
+          assert(!ids.some(id=>/^(wrack|shingle|spinifex)_/.test(id)));
+        } else assert(ids.some(id=>/^(wrack|shingle|spinifex)_/.test(id)));
+        if (label.startsWith('cay-')) assert(!ids.some(id=>id.startsWith('spinifex_')));
+      }
       if (works==='grove') {
         assert(ids.some(id=>/^(coco|thicket|talisay)_/.test(id)));
         if (label==='islet-canopy' || label==='salt-scrub')
@@ -329,6 +359,46 @@ async function capture(label) {
     }, {...summary, raw:bytes.subarray(4).toString('base64')});
     await writeFile(new URL('unreal-'+label+'-raw.png',output),Buffer.from(png,'base64'));
     assert.deepEqual(errors, []);
+    if (label==='cay-bend') {
+      // Move just the run-up on a fixed shoreline, then rewind at the
+      // renderer. Check the raw shading independently of the lens cache.
+      const first=tidePacket.shoreClock;
+      assert(Math.abs(first-7.51)<1.e-6);
+      async function atClock(step,shoreClock) {
+        const seq=(tidePacket.seq+step-1)%0x7fffffff+1;
+        const response=await page.request.post(new URL('/api/unreal/frame',address).href,
+          {data:{...tidePacket,seq,shoreClock}});
+        assert(response.ok());
+        const next=await response.body();
+        assert.equal(next.readUInt32LE(0),seq);
+        assert.equal(next.length,4+summary.width*summary.height*8);
+        return next.subarray(4);
+      }
+      const later=await atClock(1,first+.79), rewind=await atClock(2,first);
+      const pixels=summary.width*summary.height;
+      let changed=0;
+      for (let i=0;i<pixels;i++) {
+        if (later.readUInt32LE(4*i)!==rewind.readUInt32LE(4*i)) changed++;
+      }
+      assert(changed>100 && changed<pixels*.15,'Missing or unbounded beach motion');
+      assert(later.subarray(pixels*4).equals(rewind.subarray(pixels*4)),'Foam changed terrain depth');
+      // Independent Metal captures have slight sampling noise near
+      // foliage and shell edges. Bound that residual relative to the wash.
+      let residual=0,motion=0;
+      for (let i=0;i<4*pixels;i++) {
+        residual+=Math.abs(bytes[4+i]-rewind[i]);
+        motion+=Math.abs(later[i]-rewind[i]);
+      }
+      assert(residual<.04*pixels*3 && residual*15<motion,'Shore did not return to its previous phase');
+      console.log('Foam pixels changed',changed,'rewind mean channel error',residual/(3*pixels));
+    }
+    if (label==='cay-orbit') {
+      // The held satellite lens itself must remain pixel exact.
+      const held=await page.evaluate(()=>document.querySelector('canvas').toDataURL());
+      await page.evaluate(()=>window.drawSensor());
+      assert.equal(await page.evaluate(()=>window.currentSample()),used);
+      assert(held===await page.evaluate(()=>document.querySelector('canvas').toDataURL()));
+    }
     if (label==='fleet') {
       const ir = await page.evaluate(()=>window.testStill());
       assert.notEqual(ir,used);
@@ -350,7 +420,8 @@ try {
     'quay-crane','pier-overhead','dry-dock','wet-dock','dock-gate','ship-hall','dock-thermal','dock-radar',
     'pier-brow','berth-spacer','floating-fender','boat-brow','service-ladder','tender-stairs','berth-overhead',
     'north-wall','reef-corner','coral-lip','coral-plan','islet-point','channel-reef','shoal-heat','island-radar',
-    'spit-palm','islet-canopy','salt-scrub','reef-garden','port-palms','channel-palm','street-canopy','grove-thermal','trees-radar','free-crown'];
+    'spit-palm','islet-canopy','salt-scrub','reef-garden','port-palms','channel-palm','street-canopy','grove-thermal','trees-radar','free-crown',
+    'bashi-strand','tide-line','beach-vines','shell-drift','cay-bend','cay-orbit','cay-heat','beach-radar','wooded-crest','free-strand'];
   const requested=process.argv.slice(2);
   for (const label of requested.includes('--all') ? full : requested.length ? requested : ['north-spit','dragon']) {
     assert(full.includes(label));

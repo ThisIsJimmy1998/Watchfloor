@@ -1,6 +1,8 @@
 // Optional local WatchCamera pass. All poses and visible variants come from
 // the game. Nothing in this module computes tasking, detections or evidence.
 import * as THREE from 'three';
+import {wakeClock} from './water-foam.js';
+import {prepareBeaches,visibleBeaches} from './unreal-beaches.js';
 import {CURVE} from './earth-curve.js';
 import {prepareGroves,visibleGroves,maskedCrowns} from './unreal-groves.js';
 import {reefBed, shoreline} from './unreal-shore.js';
@@ -29,6 +31,10 @@ export function encodeMesh(geometry, material) {
     d.setUint8(j+16, byte(c.getX(i)*shade)); d.setUint8(j+17, byte(c.getY(i)*shade)); d.setUint8(j+18, byte(c.getZ(i)*shade));
     d.setUint8(j+19, byte(t.getY(i)));
     d.setUint8(j+20, byte(material.roughness ?? .8)); d.setUint8(j+21, byte(material.metalness ?? 0));
+    if (geometry.beach) {
+      d.setUint8(j+22,geometry.beach);
+      d.setUint8(j+23,byte(geometry.attributes.coast.getX(i)));
+    }
   }
   for (let i = 0, j = 12 + vertices * 24; i < count; i++, j += 4) d.setUint32(j, geometry.index.getX(i), true);
   return data;
@@ -92,6 +98,7 @@ function candidates(shown, vp, cache, sections, width) {
   for (const {entry} of shown) {
     const root = entry.scn.group;
     root.updateWorldMatrix(true, true);
+    parts.push(...visibleBeaches(root,lens));
     const ground=root.userData.ground;
     if (ground?.place?.name==='scarborough' && root.visible) {
       for (const land of ground.lands) {
@@ -239,7 +246,10 @@ export function unrealCamera(scene, camera, sun, sky) {
   // A seek can cross a period without access. A saved-game reset clears
   // this history, and no preview crosses a platform or a variant change.
   const recent = [], sections = new WeakMap();
-  const proxies = new WeakMap();
+  const proxies = new WeakMap(), beaches = new WeakSet();
+  function prepareGround(root) {
+    for (const {model} of prepareBeaches(root) || []) beaches.add(model);
+  }
   let subjects = [];
   function prepare(mesh) {
     sections.set(mesh,nativeSections(mesh));
@@ -263,6 +273,9 @@ export function unrealCamera(scene, camera, sun, sky) {
             o.material=maskedCrowns(o,stand);
             return;
           }
+          // Retain the local shoreline under a moving preview, including
+          // newly exposed pixels outside the old native image.
+          if (beaches.has(o) && !last.vp.equals(vp)) return;
           const split=yard && proxies.get(o);
           if (!split && !last.models.has(o.id)) return;
           replaced.push([o,o.geometry,o.material]);
@@ -299,7 +312,7 @@ export function unrealCamera(scene, camera, sun, sky) {
       return; // the camera and the exercise may already have moved
     }
     const seq = nextSeq(), captured = performance.now();
-    const packet = {seq, width, height, depth:true, mode:view.mode, orbital:!!view.orbital, time:t, sites:shown.map(s=>s.entry.pir.key),
+    const packet = {seq, width, height, depth:true, mode:view.mode, orbital:!!view.orbital, time:t, shoreClock:wakeClock.value, sites:shown.map(s=>s.entry.pir.key),
       camera:camera.matrixWorld.toArray(), projection:camera.projectionMatrix.toArray(),
       sun:sun.position.clone().sub(sun.target.position).normalize().toArray(),
       tint:sun.color.toArray(), power:sun.intensity, ambient:sky.intensity, objects:[]};
@@ -332,7 +345,7 @@ export function unrealCamera(scene, camera, sun, sky) {
         if (!id) continue;
       }
       vertices += part.n;
-      packet.objects.push({id, m:part.m, crown:part.crown});
+      packet.objects.push({id, m:part.m, crown:part.crown, curve:part.curve});
       if (part.crown) {
         let roots=state.groves.get(part.batch);
         if (!roots) state.groves.set(part.batch,roots=new Set());
@@ -454,5 +467,5 @@ export function unrealCamera(scene, camera, sun, sky) {
   function dispose() {
     clear(); scene.remove(layer); layer.material.dispose(); layer.geometry.dispose(); shadowOnly.dispose();
   }
-  return {prepare, prepareGroves, render, update, finishOrbital, park:()=>clear(true), pending:()=>!!pending || refresh || (retry > 0 && performance.now() >= retry), current:()=>displayed, settled:()=>!!displayed && !busy && !pending && !last?.more, hide:()=>{layer.visible=false;}, clear, dispose};
+  return {prepare, prepareGroves, prepareGround, render, update, finishOrbital, park:()=>clear(true), pending:()=>!!pending || refresh || (retry > 0 && performance.now() >= retry), current:()=>displayed, settled:()=>!!displayed && !busy && !pending && !last?.more, hide:()=>{layer.visible=false;}, clear, dispose};
 }

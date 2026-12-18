@@ -33,8 +33,8 @@ The local Unreal project renders both aircraft and satellite imagery offscreen o
 | Yulin | AMPHIB, SORTIE | Type 075, three quay cranes, three stores buildings, mooring hardware, gangways, a 1.28 km seawall and floating fenders |
 | Yulin | SUBS | Surfaced and docked submarines, five cranes, two caisson gates, the fitting-out hall, mooring posts, dock floats and three gangway types |
 | Fiery Cross | RADARS, FIGHTERS | Radar trailer and turning array, parked fighter, control tower and operations wing, 18 aircraft shelters, two fixed radomes, ten fuel tanks and armour stone along the exposed fill |
-| Bashi Channel | COMBATANTS, BARRIER | Two destroyer deck arrangements, two workboat loads and fractured basalt at the entrance islands |
-| Scarborough Shoal and approaches | MILITIA, SAG, DREDGE | Six trawler finishes and cargo combinations, helicopter and clear decks, cruiser, dredger and eleven limestone outcrops |
+| Bashi Channel | COMBATANTS, BARRIER | Two destroyer deck arrangements, two workboat loads, fractured basalt, dune vegetation and beach deposits on both entrance islands |
+| Scarborough Shoal and approaches | MILITIA, SAG, DREDGE | Six trawler finishes and cargo combinations, helicopter and clear decks, cruiser, dredger, eleven limestone outcrops and shell deposits on the cay |
 
 Each watch selects a subset of requirements. Models follow the exercise's measured silhouettes. Some small details are reconstructions where the supplied images lack close views. Decoys, awnings and unmatched variants retain the game models. No photographs are sent to the renderer.
 
@@ -109,6 +109,21 @@ At Fiery Cross, inspect the bend in the seawall under both the low morning sun a
 
 The camera selects up to 80 pieces and 490,000 vertices of shoreline detail per frame within the existing total limits. Priority depends on projected size and distance from the centre of the picture. A partially selected batch of basalt retains its original shapes underneath. The native stone material uses model coordinates for strata and mineral grain so those details stay attached when the camera changes origin. The original sea, foam, chart and capture rules still apply.
 
+### Island terrain, shell banks and beach vegetation
+
+Both Bashi islands and the shared Scarborough cay now render in Unreal. Each uses the original indexed surface, elevations and waterline. The island material continues inland from the sand to the wooded crest. The beach and hillside share local texture coordinates, with the Earth curvature applied per vertex in free look. The browser retains the original terrain when a pan uncovers new ground. The fill in the dredging scenario stays separate.
+
+Three variations each of driftwood and stranded vegetation, broken coral and shells, and beach grasses with trailing vines fit the original shore slopes. The cay stays bare of grass. These small details are artistic reconstructions. Their placement follows the terrain independently of the lens and the same shoreline budget applies. The deposits have no tasking or evidence role.
+
+The WFR1 terrain vertices use the last two bytes for the surface type (1 for an island, 2 for the cay) and the fraction of the slope from dry ground to the waterline. Optical foam follows the game's water clock. The underlying terrain uses the site's radar and thermal values. The game continues to provide breaking waves, sea colour and weather.
+
+```bash
+node frontend/tests/unreal.browser.mjs free-strand bashi-strand tide-line beach-vines wooded-crest beach-radar
+node frontend/tests/unreal.browser.mjs cay-orbit cay-bend shell-drift cay-heat
+```
+
+At the western ridge, verify that the native depth covers the entire image. In free look, inspect the transition through the trees for a straight edge where sand meets land. The cay test changes just the foam phase, rewinds it and checks for unchanged terrain depth and a close match in colour across independent Metal captures. A second test requires an identical held satellite image in the game.
+
 ## Artist workflow
 
 To regenerate the Yulin models with Blender's Python module, run the following from the checkout root. The first three scripts rebuild the editable source files. The fourth exports the common set, including both crane finishes. The other scripts each rebuild their own Blender sources and export the corresponding meshes.
@@ -133,6 +148,9 @@ To rebuild the coastal meshes, run the following scripts in a Blender Python env
 python Art/Riprap/riprap.py
 python Art/Coral/build.py
 python Art/Headland/headland.py
+python Art/Wrack/wrack.py
+python Art/Shingle/shingle.py
+python Art/Spinifex/build.py
 ```
 
 To rebuild the nine tree models in the same environment, run the following from the root.

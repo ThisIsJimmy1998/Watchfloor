@@ -573,6 +573,7 @@ function initializeSensorView(world, build, renderer) {
       });
       if (['BARRIER','FIGHTERS','RADARS','REEF_FIERY','SUBS','AMPHIB','SORTIE'].includes(pir.key))
         native?.prepareGroves(scn.group);
+      native?.prepareGround(scn.group);
       scn.group.visible = false; scene.add(scn.group);
       const hulls = [];
       scn.group.traverse(o => { if (o.userData.kind && o.userData.L) hulls.push(o); });
