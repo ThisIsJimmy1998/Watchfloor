@@ -53,7 +53,30 @@ TRAWLER = {
 }
 YARD_BLUES = ('2f5d8a','2c5576','35628c')
 
+# W and cutter-specific surfaces from target-ships-merchant.js.
+DREDGER = {
+    'white': (.90,.58), 'cream': (.90,.58), 'roof': (.75,.55), 'glass': (.90,.50),
+    'side': (.86,.55), 'boot': (.85,.50), 'deck': (.38,.50), 'repair': (.38,.50),
+    'grey': (.60,.50), 'hatch': (.85,.50), 'yellow': (.92,.50), 'orange': (.80,.50),
+    'rust': (.86,.55), 'stain': (.86,.55), 'dark': (.90,.50), 'pipe': (.90,.50),
+    'navy': (.90,.95), 'steel': (.38,.50), 'cap': (.90,.95), 'pump': (.90,.75),
+    'spud': (.95,.50), 'lane': (.38,.50), 'stripe': (.38,.50),
+}
+
+# BARRIER workboat, including the identifying deck colors in target-ships-small.js.
+WORKBOAT = {
+    'side': (.9,.55), 'deck': (.7,.50), 'inner': (.9,.55), 'white': (.9,.6),
+    'roof': (.75,.55), 'glass': (.90,.50), 'dark': (.9,.5), 'cream': (.9,.5),
+    'stack': (.9,.95), 'boot': (.85,.5), 'anti': (.8,.45), 'rope': (.3,.5),
+    'tyre': (.5,.5), 'spheres': (.9,.4), 'frame': (.9,.5), 'rail': (.9,.5),
+    'crate': (.5,.5), 'barrel': (.9,.5), 'rim': (.9,.5), 'ring': (.9,.5),
+}
+TENDER_BOUNDS = ((-9,-.9,-2.7486),(9,6.6,2.7486))
+
 ASSETS = {
+    'workboat': ('Channel/Workboat.blend', WORKBOAT, TENDER_BOUNDS),
+    'workboat_spheres': ('Channel/WorkboatSpheres.blend', WORKBOAT, TENDER_BOUNDS),
+    'dredger': ('Scarborough/Dredger.blend', DREDGER, ((-60.0235,-4,-11.11),(60.1373,30,11.11))),
     'amphib': ('Yulin/Amphib.blend', NAVAL, ((-118.9,-1.6,-18.035),(118.5,44.7,18.035))),
     'dragon': ('FieryCross/Dragon.blend', JET, ((-11,0,-7.5),(11,5.9,7.5))),
     'stores': ('Yulin/Stores.blend', STORES, ((-75.917,0,-25.77),(75.917,18.58,26.035))),
