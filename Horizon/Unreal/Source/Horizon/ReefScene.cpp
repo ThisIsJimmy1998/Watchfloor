@@ -1,0 +1,196 @@
+#include "ReefScene.h"
+
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
+#include "Components/SkyLightComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/Compression.h"
+#include "Misc/FileHelper.h"
+#include "ProceduralMeshComponent.h"
+
+namespace {
+struct FSurface
+{
+    TArray<FVector> Positions, Normals;
+    TArray<int32> Indices;
+    TArray<FColor> Colors;
+};
+
+// Format shared with Pipeline/export.py. Read scalars with memcpy to support
+// unaligned 19-byte records on arm64, and reject corrupt or oversized input.
+bool ReadMesh(const FString& Name, FSurface (&Parts)[2])
+{
+    TArray<uint8> File, Raw;
+    if (!FFileHelper::LoadFileToArray(File, *(FPaths::ProjectContentDir() / TEXT("Watchfloor/Meshes") / (Name + TEXT(".wfm"))))
+        || File.Num() < 8 || FMemory::Memcmp(File.GetData(), "WFM1", 4)) return false;
+    int32 Size = 0;
+    FMemory::Memcpy(&Size, File.GetData()+4, 4);
+    if (Size < 16 || Size > 128*1024*1024) return false;
+    Raw.SetNumUninitialized(Size);
+    if (!FCompression::UncompressMemory(NAME_Zlib, Raw.GetData(), Size, File.GetData()+8, File.Num()-8)) return false;
+    const uint8* Cursor = Raw.GetData();
+    const uint8* End = Cursor + Size;
+    for (auto& Part : Parts)
+    {
+        if (End-Cursor < 8) return false;
+        uint32 V, I;
+        FMemory::Memcpy(&V,Cursor,4); FMemory::Memcpy(&I,Cursor+4,4); Cursor+=8;
+        if (I%3 || int64(V)*19+int64(I)*4 > End-Cursor) return false;
+        Part.Positions.Reserve(V); Part.Normals.Reserve(V); Part.Colors.Reserve(V);
+        for (uint32 K=0; K<V; ++K, Cursor+=19)
+        {
+            float P[3]; FMemory::Memcpy(P,Cursor,12);
+            if (!FMath::IsFinite(P[0]+P[1]+P[2])) return false;
+            Part.Positions.Emplace(P[0],P[1],P[2]);
+            Part.Normals.Add(FVector(int8(Cursor[12]),int8(Cursor[13]),int8(Cursor[14])).GetSafeNormal());
+            Part.Colors.Emplace(Cursor[15],Cursor[16],Cursor[17],Cursor[18]);
+        }
+        Part.Indices.SetNumUninitialized(I);
+        if (I) FMemory::Memcpy(Part.Indices.GetData(),Cursor,I*4);
+        Cursor+=I*4;
+        for (int32 Index : Part.Indices) if (uint32(Index)>=V) return false;
+    }
+    return Cursor==End && !Parts[0].Indices.IsEmpty();
+}
+
+template<class T> T* Component(UWorld* World)
+{
+    AActor* Owner = World->SpawnActor<AActor>();
+    T* Item = NewObject<T>(Owner);
+    Owner->SetRootComponent(Item);
+    Item->SetMobility(EComponentMobility::Movable);
+    Item->RegisterComponent();
+    return Item;
+}
+}
+
+void FReefScene::Create(UWorld* World, APlayerController* PC)
+{
+    Camera=World->SpawnActor<ACameraActor>();
+    UCameraComponent* Lens=Camera->GetCameraComponent();
+    Lens->bConstrainAspectRatio=false;
+    PC->SetViewTarget(Camera);
+    UMaterialInterface* Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Watchfloor/M_Surface.M_Surface"));
+    UMaterialInterface* Water=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Watchfloor/M_Lagoon.M_Lagoon"));
+    UMaterialInterface* Filter=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Watchfloor/M_Optics.M_Optics"));
+    if (!Surface || !Water || !Filter) return;
+    Optics=UMaterialInstanceDynamic::Create(Filter,Lens);
+    Lens->AddOrUpdateBlendable(Optics);
+    Lens->PostProcessSettings.bOverride_VignetteIntensity=true;
+    Lens->PostProcessSettings.VignetteIntensity=.3f;
+    Lens->PostProcessSettings.bOverride_AutoExposureBias=true;
+    Lens->PostProcessSettings.AutoExposureBias=0;
+
+    auto* Sun = Component<UDirectionalLightComponent>(World);
+    Sun->SetWorldRotation(FRotator(-33,128,0));
+    Sun->SetIntensity(6.5f);
+    Sun->SetLightColor(FLinearColor(1.f,.875f,.72f));
+    Sun->SetDynamicShadowDistanceMovableLight(230000);
+    Sun->SetDynamicShadowCascades(4);
+    Sun->SetAtmosphereSunLight(true);
+    auto* Fill = Component<UDirectionalLightComponent>(World);
+    Fill->SetWorldRotation(FRotator(-58,-60,0));
+    Fill->SetCastShadows(false);
+    Fill->SetLightColor(FLinearColor(.55f,.75f,1.f));
+    Fill->SetIntensity(1.4f);
+    Component<USkyAtmosphereComponent>(World);
+    auto* Sky = Component<USkyLightComponent>(World);
+    Sky->SetIntensity(1.05f);
+    Sky->SetLowerHemisphereColor(FLinearColor(.07f,.12f,.15f));
+    Sky->RecaptureSky();
+    auto* Mist = Component<UExponentialHeightFogComponent>(World);
+    Mist->SetFogDensity(.004f);
+    Mist->SetFogHeightFalloff(.16f);
+    Mist->SetStartDistance(12000);
+
+    auto Make = [&](const TCHAR* Name, int Count, FVector Start, double Spacing, TArray<UProceduralMeshComponent*>& Out)
+    {
+        FSurface Parts[2];
+        if (!ReadMesh(Name,Parts))
+        {
+            UE_LOG(LogTemp,Error,TEXT("Cannot read Watchfloor mesh %s"),Name);
+            return false;
+        }
+        for (int Index=0; Index<Count; ++Index)
+        {
+            auto* Model = Component<UProceduralMeshComponent>(World);
+            Model->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Model->SetWorldLocation((Start+FVector(Spacing*Index,0,0))*100.);
+            for(int P=0; P<2; ++P)
+            {
+                const auto& Part=Parts[P];
+                if (Part.Indices.IsEmpty()) continue;
+                Model->CreateMeshSection(P,Part.Positions,Part.Indices,Part.Normals,{},Part.Colors,{},false);
+                Model->SetMaterial(P,P ? Water : Surface);
+            }
+            Out.Add(Model);
+        }
+        return true;
+    };
+    TArray<UProceduralMeshComponent*> Site, Plane;
+    bool Good=Make(TEXT("Reef"),1,FVector::ZeroVector,0,Site);
+    Good &= Make(TEXT("Dragon"),6,FVector(-640,-48,4),38,Jets);
+    Good &= Make(TEXT("Dome"),3,FVector(1370,-122,4),80,Domes);
+    Good &= Make(TEXT("Support"),3,FVector(530,-125,0),300,Ships);
+    Good &= Make(TEXT("Reaper"),1,FVector(0,0,900),0,Plane);
+    for(auto* Jet:Jets) Jet->SetWorldRotation(FRotator(0,90,0));
+    if (Plane.Num()) Aircraft=Plane[0];
+    Ready=Good;
+    UE_LOG(LogTemp,Display,TEXT("WATCHFLOOR scene ready=%d"),int(Ready));
+}
+
+void FReefScene::SetPopulation(Reef::SceneCounts Counts)
+{
+    auto Show=[](const auto& Group,int Count)
+    {
+        for(int I=0;I<Group.Num();++I) Group[I]->SetVisibility(I<Count);
+    };
+    Show(Jets,Counts.aircraft); Show(Domes,Counts.radomes); Show(Ships,Counts.ships);
+}
+
+void FReefScene::Frame(bool bSensor, int Subject, int Mode, int Quality, FVector2D Pan,
+                       float Zoom, float Bearing, float Elevation, float Elapsed, bool bInspect)
+{
+    if (!Camera || !Optics || !Aircraft) return;
+    auto* Lens=Camera->GetCameraComponent();
+    Lens->PostProcessBlendWeight=bSensor ? 1.f : 0.f;
+    Optics->SetScalarParameterValue(TEXT("Band"),float(Mode));
+    Optics->SetScalarParameterValue(TEXT("Quality"),float(Quality));
+    Aircraft->SetVisibility(!bSensor);
+    FVector Eye, Aim;
+    if (bSensor)
+    {
+        static constexpr double X[] = {-545,1450,830};
+        static constexpr double Y[] = {-48,-122,-125};
+        static constexpr double Distance[] = {290,340,1000};
+        Aim = FVector(X[Subject]+Pan.X,Y[Subject]+Pan.Y,4);
+        Eye = Aim - FRotator(-Elevation,Bearing,0).Vector()*Distance[Subject];
+        Lens->SetFieldOfView(56.f/Zoom);
+    }
+    else
+    {
+        // A separate flight portrait. The live scene is exposed only through a collector.
+        const double Drift=FMath::Sin(Elapsed*.07);
+        const FVector Centre(160+Drift*60, 1250, 850);
+        Aircraft->SetWorldLocation(Centre*100.);
+        Aircraft->SetWorldRotation(FRotator(2, -20, -8+2*Drift));
+        if(bInspect)
+        {
+            Eye=Centre-FRotator(-Elevation,Bearing,0).Vector()*24.;
+            Aim=Centre;
+            Lens->SetFieldOfView(55.f/Zoom);
+        }
+        else
+        {
+            Eye=Centre+FVector(14.5, 18., 13.8+Drift*.5);
+            Aim=Centre+FVector(4.5,-3.5,-1.4);
+            Lens->SetFieldOfView(59);
+        }
+    }
+    Camera->SetActorLocationAndRotation(Eye*100.,(Aim-Eye).Rotation());
+}
