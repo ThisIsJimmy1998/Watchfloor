@@ -75,6 +75,42 @@ const alphabet = {
   U: '080220406268', V: '083068', F: '000868 0454', Y: '083468 3430', ' ': '',
   G: '67581807011050616434', T: '0868 3830', E: '68080060 0454', D: '00084866624000',
 };
+
+// Each tower has its own ground anchor. A single transform for a whole
+// district can move the roof several metres relative to the local depth pass.
+const drum = new THREE.CylinderGeometry(1, 1, 1, 48, 1, true).toNonIndexed();
+const disc = new THREE.CircleGeometry(1, 48).toNonIndexed();
+const tankRoof = new THREE.ConeGeometry(1, 1, 48, 1, true).toNonIndexed();
+const column = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true).toNonIndexed();
+const rim = new THREE.TorusGeometry(10, .084, 8, 48).rotateX(Math.PI / 2).toNonIndexed();
+
+export function waterTower(group, site, elevation, u, v, h = 24) {
+  const [x, z] = site.where(u, v), [east, south] = site.where(u + 1, v);
+  const d = draft();
+  // Open rims leave just the plinth top and the underside of the tank.
+  d.put(drum, P.concrete, 0, 1.5, 0, 9, 3, 9);
+  d.put(disc, P.concrete, 0, 3, 0, 9, 9, 1, 0, 0, -Math.PI / 2);
+  d.put(disc, P.tank, 0, h, 0, 10, 10, 1, 0, 0, Math.PI / 2);
+  d.put(drum, P.tank, 0, h + 4, 0, 10, 8, 10);
+  d.put(tankRoof, P.tank, 0, h + 9, 0, 10, 2, 10);
+  for (const y of [h + .09, h + 7.94]) d.put(rim, P.galv, 0, y, 0, 1, 1, 1);
+  const leg = (a, b, r) => d.put(column, P.steel, a, (3 + h) / 2, b, r, h - 3, r);
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3;
+    leg(8 * Math.cos(a), 8 * Math.sin(a), .5);
+  }
+  leg(0, 0, 1.2);
+  const mesh = d.kit.mesh();
+  mesh.geometry.userData.shared = false;
+  mesh.name = 'airfield water tower';
+  mesh.userData.waterTower = true;
+  mesh.position.set(x, elevation + site.level, z);
+  mesh.rotation.y = Math.atan2(z - south, east - x);
+  group.add(mesh);
+  site.claim(u, v, 26, 26);
+  return mesh;
+}
+
 // A maintenance balcony, steps up the shaft and window mullions seen
 // at low altitude. All fixtures are part of the same static field mesh.
 export function controlTower(d, x, z, height, yaw = 0) {

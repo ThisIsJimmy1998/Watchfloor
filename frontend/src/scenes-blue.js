@@ -24,7 +24,7 @@ import {fieldLeaves, leaves} from './field-leaves.js';
 import {reserveCircuits, fieldRoutes, fieldWalks, activityRange} from './airfield-life.js';
 import {townLife} from './town-life.js';
 import {fieldWeather} from './airfield-weather.js';
-import {airside, controlTower, runwayEntries, pavementWord, perimeter, rampDetail, windsock, weatherWorks, yardOf} from './airfield-detail.js';
+import {airside, controlTower, waterTower, runwayEntries, pavementWord, perimeter, rampDetail, windsock, weatherWorks, yardOf} from './airfield-detail.js';
 import {canopy, woodland} from './airfield-foliage.js';
 import {housing, neighbourhoods, terraces, parking} from './airfield-district.js';
 import {streets, driveway} from './airfield-streets.js';
@@ -351,8 +351,6 @@ function diamond(d, u, v, yaw = 0) { d.in(u, v, yaw, () => { d.plate(34, 34, 100
 function pool(d, u, v, yaw = 0) { d.in(u, v, yaw, () => { d.plate(0, 0, 40, 26, P.fresh, .05); d.plate(0, 0, 25, 13, rgb(0x3f9fc0, .04, .42), .07); d.box(0, -17, 18, 6, 3, P.cream); d.plate(0, -17, 18.4, 6.4, P.roofBlue, 3.02); d.claim(0, 0, 42, 36); }); }
 // A chapel: a steep roof, a porch and a small tower.
 function chapel(d, u, v, yaw = 0) { d.in(u, v, yaw, () => { d.shed(0, 0, 32, 14, 7, {wall: P.white, roof: P.roofRed, plant: false, seed: 2}); d.box(-19, 0, 5, 5, 14, P.white); d.cone(-19, 0, 3.6, 7, P.roofRed, 14); d.plate(22, 0, 10, 12, P.fresh, .04); parking(d, 0, 22, 12, 1, {seed: 12, fill: .3}); }); }
-// A water tower: a tank on legs.
-function waterTower(d, u, v, h = 24) { d.cyl(u, v, 9, 3, P.concrete); d.cyl(u, v, 10, 8, P.tank, h); d.cone(u, v, 10, 2, P.tank, h + 8); for (let i = 0; i < 6; i++) d.pole(u + 8 * Math.cos(i * 1.047), v + 8 * Math.sin(i * 1.047), .5, h, P.steel); d.pole(u, v, 1.2, h, P.steel); d.claim(u, v, 26, 26); }
 // A vehicle park: a fenced yard of lorries and cars in rows.
 function motorPool(d, u, v, across, deep, yaw = 0, seed = 1) {
   d.in(u, v, yaw, () => { d.plate(0, 0, across, deep, P.gravel, .04); d.fence([[-across / 2, -deep / 2], [across / 2, -deep / 2], [across / 2, deep / 2], [-across / 2, deep / 2], [-across / 2, -deep / 2]], 2.4);
@@ -539,7 +537,7 @@ function andersen(g, F, rnd) {
   for (const u of rotorLinks) pave.lay(link(u, N.apron.near, N.taxiway - 11.5, 11.5, 12), pave.concrete);
   // the fighters' ramp at the eastern end of the main apron, and the engine run-up pad at the western
   pave.lay(link(1560, F.taxiway + 11.5, 640, 11.5, 14), pave.concrete);
-  const fenceLine = [[-2350, -1820], [2150, -1820], [2250, 1250], [1800, 3300], [-2050, 3300], [-2400, 1200]];
+  const fenceLine = [[-2350, -1820], [2150, -1820], [2250, 1250], [1720, 3300], [-2050, 3300], [-2400, 1200]];
   d.in(0, 0, turn, () => {
     d.in(0, 0, 0, () => {
       paintField(d, F);
@@ -611,7 +609,7 @@ function andersen(g, F, rnd) {
     d.claim(-800, 1960, 150, 96); d.plate(-800, 1960, 150, 96, P.lawn, .05); d.pole(-800, 1960, .2, 18, P.white); d.court(-560, 1900); d.court(-560, 1930); d.shed(-200, 1940, 70, 40, 10, {roof: P.roofGreen, style: 'vault', seed: 16}); parking(d, -200, 1990, 24, 2, {seed: 7, fill: .5});
     pool(d, -330, 2080); chapel(d, 150, 1900, 0); pitch(d, -1400, 2070, 0, true); diamond(d, -1050, 2190, 0); diamond(d, 820, 2150, Math.PI / 2);
     d.shed(500, 1930, 110, 70, 9, {roof: P.roofGrey, style: 'flat', seed: 17}); parking(d, 500, 2030, 40, 2, {seed: 8, fill: .7}); d.shed(500, 2200, 90, 56, 9, {roof: P.roofFlat, style: 'flat', seed: 18}); parking(d, 500, 2280, 34, 2, {seed: 9, fill: .6});
-    waterTower(d, 1150, 1950); waterTower(d, -1820, 2500, 26);
+    waterTower(g, d, top, 1150, 1950); waterTower(g, d, top, -1820, 2500, 26);
     office(d, 1050, 2130, 80, 16, 2, {seed: 19}); office(d, 1050, 2200, 80, 16, 2, {seed: 20}); pitch(d, 1220, 2230, Math.PI / 2); d.court(950, 2290);
     d.shed(-1500, 1960, 60, 30, 8, {roof: P.roofGrey, seed: 33}); d.box(-1560, 1960, 8, 8, 12, P.cream); for (const v of [1940, 1980]) d.cyl(-1440, v, 5, 7, P.tank);
     // the main gate on the road south to Yigo, and the back gate toward the north-west
@@ -774,7 +772,7 @@ function basa(g, F, rnd) {
     for (const u of [-250, 50]) { office(d, u, -730, 96, 14, 2, {seed: 15 + u}); office(d, u, -765, 96, 14, 2, {seed: 16 + u}); } pitch(d, 382, -739, 0, true); d.court(246, -700); d.court(246, -725);
     town(d, 870, -730, 300, 130, {seed: 21, block: 60, fill: .95, tall: 0, keep: () => true, roofs: [P.roofRed, P.roofGrey]});
     town(d, 500, -870, 1500, 100, {seed: 22, block: 52, fill: .9, tall: 0, keep: () => true, roofs: [P.roofRed, P.roofGrey, P.roofGreen]});
-    waterTower(d, 1150, -700, 22); d.aerial(-1060, -600, 30);
+    waterTower(g, d, top, 1150, -700, 22); d.aerial(-1060, -600, 30);
     reserveCircuits(F, housing(d).plots);
     // Keep the family quarters together by the southern entrance. The
     // central part of the campus is a succession of open, shaded lawns.
@@ -878,7 +876,7 @@ function bautista(g, F, rnd) {
     office(d, 200, 548, 80, 13, 2, {hip: true, roof: P.roofRed, seed: 6});
     d.shed(540, 545, 50, 24, 7, {roof: P.roofBlue, doors: 2, seed: 7});
     barracks(d, 240, 700, 2, 2, {du: 90, dv: 34, floors: 2, seed: 31}); chapel(d, -180, 700, 0); d.court(-420, 560); d.court(-420, 590); motorPool(d, -480, 700, 110, 50, 0, 5); pitch(d, 620, 700, 0);
-    town(d, 880, 690, 240, 150, {seed: 26, block: 56, fill: .95, tall: 0, keep: () => true, roofs: [P.roofRed, P.roofGrey]}); waterTower(d, 1010, 560, 20);
+    town(d, 880, 690, 240, 150, {seed: 26, block: 56, fill: .95, tall: 0, keep: () => true, roofs: [P.roofRed, P.roofGrey]}); waterTower(g, d, top, 1010, 560, 20);
     reserveCircuits(F, housing(d).plots);
     quarter(d, 150, 640, 1700, 300, 46, {block: 66, fill: .45, tall: .3});
     serviceRoad(d, housing(d), [420,770], [420,800], 7, {green:false});

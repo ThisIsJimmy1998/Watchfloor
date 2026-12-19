@@ -56,7 +56,10 @@ function plan(sortie, spot) {
   const F = FIELD, air = AIRFRAMES[sortie.slots.length] || AIRFRAMES[2], [su, sv] = spot;
   // out: off the stand to the lane, along it to the western throat, down the taxiway to the far link, onto the runway
   const start = F.lineUp + LINE_UP;
-  const out = path([[su, sv], [su, F.lane], [F.throats[0], F.lane], [F.throats[0], F.taxiway], [F.lineUp, F.taxiway], [F.lineUp, F.runway - 12], [start, F.runway]]);
+  // The rear row uses the painted lane between rows. Going straight to
+  // the front lane would taxi through the parked jet in the same column.
+  const lane = sv < 0 ? -40 : F.lane;
+  const out = path([[su, sv], [su, lane], [F.throats[0], lane], [F.throats[0], F.taxiway], [F.lineUp, F.taxiway], [F.lineUp, F.runway - 12], [start - 16, F.runway], [start, F.runway]]);
   // the run: from standing to unstick
   const rollTime = air.unstick / air.push, rollLength = air.unstick ** 2 / (2 * air.push), liftOff = start + rollLength;
   // the patrol: a racetrack across the bearing from the reef, its centre `range_km` out
@@ -76,7 +79,7 @@ function plan(sortie, spot) {
   const flight = path([...depart, ...Array.from({length: laps}, () => [...track.slice(1), track[0]]).flat(), ...home]);
   // in: the landing run, off at the link, back up the taxiway to the eastern throat and along the lane to the stand
   const stop = F.touchdown + air.over ** 2 / (2 * air.brake);
-  const back = path([[F.touchdown, F.runway], [Math.max(stop, F.turnOff), F.runway], [Math.max(stop, F.turnOff), F.taxiway], [F.throats[1], F.taxiway], [F.throats[1], F.lane], [su, F.lane], [su, sv]]);
+  const back = path([[F.touchdown, F.runway], [Math.max(stop, F.turnOff), F.runway], [Math.max(stop, F.turnOff), F.taxiway], [F.throats[1], F.taxiway], [F.throats[1], lane], [su, lane], [su, sv]]);
   // the distance flown by a time in the air: it leaves the ground at its unstick speed, gathers its patrol speed,
   // and comes back to its speed over the threshold, and the whole of the path is flown in the time the sortie has
   const cruise = (flight.length - air.unstick * SPEED_UP / 2 - air.over * SLOW_DOWN / 2) / (airTime - SPEED_UP / 2 - SLOW_DOWN / 2);
@@ -101,8 +104,11 @@ export function sortiePose(sortie, wing, t, spot) {
   const air0 = sortie.off + p.rollTime, sinceUp = t - air0 - WING_DELAY, toGo = sortie.on - t;
   const lag = wing ? WING_TRAIL + (WING_DELAY - WING_TRAIL) * Math.max(1 - ease(sinceUp / 90), 1 - ease(toGo / 150)) : 0, at = t - (t < sortie.off + late ? late : lag);
   if (at < sortie.off) {
-    // taxiing out, with a pause on the runway before the run
-    const f = (at - sortie.taxi) / (sortie.off - sortie.taxi), d = p.out.length * ease(Math.min(1, f / .88));
+    // Only the lead can wait on the centreline. Hold the second jet on
+    // the link, then use its stagger to line up as the lead accelerates.
+    const taxi = ease((at - sortie.taxi) / (.88 * (sortie.off - sortie.taxi)));
+    const hold = wing ? 90 : 0;
+    const d = (p.out.length - hold) * taxi + hold * ease((t - sortie.off) / WING_DELAY);
     return {phase: 'taxi', ...p.out.pose(d, 24), y: 0};
   }
   if (at < air0) {
@@ -118,7 +124,9 @@ export function sortiePose(sortie, wing, t, spot) {
   const s = at - sortie.on, stopTime = (p.air.over - 8) / p.air.brake, runOut = p.air.over * stopTime - .5 * p.air.brake * stopTime ** 2;
   if (s < stopTime) return {phase: 'landing', u: FIELD.touchdown + p.air.over * s - .5 * p.air.brake * s * s, v: FIELD.runway, y: 0, heading: 0};
   const f = (s - stopTime) / Math.max(1, sortie.in - sortie.on - stopTime);
-  return {phase: 'taxi-in', ...p.back.pose(runOut + (p.back.length - runOut) * ease(f), 24), y: 0};
+  // Keep rolling clear of the touchdown path. Starting from rest here
+  // would let the second jet catch up while braking on the same strip.
+  return {phase: 'taxi-in', ...p.back.pose(runOut + (p.back.length - runOut) * f * (2 - f), 24), y: 0};
 }
 
 // Every aircraft of an apron at time t: for each stand, the sortie it is away on (if any) and its pose.

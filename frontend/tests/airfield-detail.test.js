@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {FIELDS, padOf, toSite, toField, wayOn} from '../src/blue-bases.js';
-import {perimeter, runwayEntries, yardAccess, yardOf} from '../src/airfield-detail.js';
+import {perimeter, waterTower, runwayEntries, yardAccess, yardOf} from '../src/airfield-detail.js';
 import {buildBaseScene} from '../src/scenes-blue.js';
 import {basaFence, ricePlain} from '../src/airfield-plain.js';
 import {housing} from '../src/airfield-district.js';
@@ -29,6 +29,37 @@ import {localObservation} from '../src/observed.js';
 // baker can use a blank canvas when running without a browser.
 const stub = new Proxy(() => stub, {get: () => stub});
 globalThis.document ??= {createElement: () => ({getContext: () => stub})};
+
+test('water tower has one plinth top and tank floor, with no buried leg ends or roof caps', () => {
+  const d = draft(), h = 22;
+  const group = new THREE.Group();
+  d.in(400, -650, .62, () => waterTower(group, d, 3.4, 0, 0, h));
+  const [tower] = group.children;
+  assert.deepEqual(tower.position.toArray(), [400, 3.4, -650]);
+  assert.ok(Math.abs(tower.rotation.y - .62) < 1e-10);
+  assert.ok(d.taken(400, -650));
+  assert.equal(d.kit.geometry().attributes.position.count, 0);
+  const geometry = tower.geometry, {position: p, normal} = geometry.attributes;
+  const discs = new Map();
+  let supportFaces = 0;
+  for (let i = 0; i < p.count; i += 3) {
+    const ys = [p.getY(i), p.getY(i + 1), p.getY(i + 2)];
+    const low = Math.min(...ys), high = Math.max(...ys);
+    if (low === high) {
+      assert.ok(low === 3 || low === h, 'unexpected internal or buried cap');
+      assert.equal(normal.getY(i), low === 3 ? 1 : -1);
+      discs.set(low, (discs.get(low) || 0) + 1);
+    } else if (high > 3 && low < h) {
+      assert.equal(low, 3);
+      assert.equal(high, h);
+      supportFaces++;
+    }
+  }
+  assert.equal(discs.get(3), 48);
+  assert.equal(discs.get(h), 48);
+  assert.equal(supportFaces, 7 * 12 * 2); // Seven columns, two triangles per side.
+  geometry.dispose();
+});
 
 test('taxi paint turns onto either runway end with the aircraft, solid bars toward the holding pad', () => {
   for (const field of Object.values(FIELDS)) {
@@ -750,6 +781,22 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
     const rim = g.userData.ground.lands.find(l => l.surface);
     checkSurface(rim.mesh.geometry,true);
     assert.ok(rim?.surface);
+    // The five-metre perimeter road has a two-metre reserve on each side.
+    // Check both verges right through the bends where the bluff falls away.
+    const patrol = scene.claims.filter(([, , half, width]) => half > 400 && width === 4.5);
+    assert.equal(patrol.length, 6);
+    for (const [x, z, half, , yaw] of patrol) {
+      const c = Math.cos(yaw), s = Math.sin(yaw), steps = Math.ceil(2 * half / 9);
+      for (let i = 0; i <= steps; i++) {
+        const along = (half - 2) * (2 * i / steps - 1);
+        const u = x + c * along, v = z - s * along;
+        assert.ok(Math.abs(rim.surface.heightAt(u, v) - F.elevation) < .01, 'bluff supports the fence line');
+        for (const side of [-2.5, 2.5]) {
+          const y = ground.heightAt(u + s * side, v + c * side);
+          assert.ok(Math.abs(y - F.elevation) < .01, 'patrol road and fence stay on the plateau');
+        }
+      }
+    }
     const {grade, position, normal} = rim.mesh.geometry.attributes;
     assert.equal(grade.count, position.count);
     let ledges = 0;

@@ -19,12 +19,18 @@ float wfContact(vec2 uv) {
   float depth = texture2D(wfDepth, uv).r;
   if (depth > .999999) return 1.;
   float centre = mix(wfLens.x, wfLens.y, depth);
+  // A single 24-bit depth step can project to several pixels through
+  // a narrow lens near the runway. At that range a smooth tank wall
+  // looks like a staircase. Fade only the unresolved contact shadows.
+  float stepPx = (wfLens.x - wfLens.y) * wfLens.z / (16777215. * centre);
+  if (stepPx >= .65) return 1.;
   vec2 unitPx = 1. / vec2(textureSize(wfDepth, 0));
   float tight = wfPair(uv, vec2(unitPx.x * 2., 0.), centre)
               + wfPair(uv, vec2(0., unitPx.y * 2.), centre);
   float wide = wfPair(uv, unitPx * vec2(4., 3.), centre)
              + wfPair(uv, unitPx * vec2(-3., 4.), centre);
-  return max(.51, 1. - .12 * tight - .083 * wide);
+  float shade = max(.51, 1. - .12 * tight - .083 * wide);
+  return mix(shade, 1., smoothstep(.06, .65, stepPx));
 }`;
 export function contactUniforms(target) {
   target.depthTexture = new THREE.DepthTexture(target.width, target.height);

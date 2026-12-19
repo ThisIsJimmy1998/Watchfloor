@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import {setImmediate as settle} from 'node:timers/promises';
 import * as THREE from 'three';
+import {blueModel} from '../src/blue-aircraft.js';
+import {trafficModel} from '../src/traffic-aircraft.js';
+import {waterTower} from '../src/airfield-detail.js';
+import {draft} from '../src/target-works.js';
 import {encodeMesh, groundProjection, unrealCamera} from '../src/unreal-camera.js';
 
 test('WFR1 encodes normalized geometry, sensor channels and indices in native byte order', () => {
@@ -84,6 +88,7 @@ function rig(t) {
     }
     const packet = JSON.parse(init.body);
     state.packets.push(packet);
+    state.onFrame?.();
     const data = new ArrayBuffer(4+packet.width*packet.height*(state.depth?8:4));
     new DataView(data).setUint32(0,state.stale ? packet.seq-1 : packet.seq,true);
     new Uint8Array(data,4,packet.width*packet.height*4).fill(255);
@@ -92,7 +97,8 @@ function rig(t) {
     return {ok:true,arrayBuffer:async()=>data};
   });
   const scene = new THREE.Scene();
-  const feed = unrealCamera(scene,lens(),new THREE.DirectionalLight(),new THREE.HemisphereLight());
+  const camera = lens();
+  const feed = unrealCamera(scene,camera,new THREE.DirectionalLight(),new THREE.HemisphereLight());
   const layer = scene.getObjectByName('WatchCamera');
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());
   mesh.userData.unrealAsset = 'amphib';
@@ -106,7 +112,7 @@ function rig(t) {
     mesh.material.dispose();
     assert.deepEqual(state.errors,[]);
   });
-  return {feed,layer,state,draw,shown,concealed};
+  return {feed,layer,state,draw,shown,concealed,camera};
 }
 
 test('a paused offline camera wakes for retry and only reports a rendered color sample', async t => {
@@ -318,6 +324,89 @@ test('traffic keeps its paint, world pose and active slots while sharing native 
   assert.deepEqual([...state.uploads[0].subarray(28,31)],[255,0,0]);
   assert.deepEqual([...state.uploads[0].subarray(52,55)],[102,77,51]);
   assert.equal(g.attributes.color.getY(0),1);
+});
+
+test('native landing gear contains only the triangles of its own joint',()=>{
+  const {part:g}=blueModel('MQ9').legsAt[1];
+  const {start,count}=g.drawRange;
+  assert(start>0 && count<g.index.count);
+  const bytes=encodeMesh(g,{});
+  assert.equal(new DataView(bytes).getUint32(8,true),count);
+  assert.deepEqual(new Uint32Array(bytes,12+24*g.attributes.position.count),
+    Uint32Array.from(g.index.array.subarray(start,start+count)));
+});
+
+test('a delayed takeoff keeps one moving jet and substitutes its exact pose only during capture',async t=>{
+  const {feed,state,layer,shown}=rig(t);
+  const geometry=trafficModel('F35').body.clone();
+  geometry.attributes.position.setUsage(THREE.DynamicDrawUsage);
+  const original=new THREE.MeshStandardMaterial(), jet=new THREE.Mesh(geometry,original);
+  t.after(()=>{geometry.dispose(); original.dispose();});
+  shown.push({entry:{key:'air/VISIT-BASA-0',pir:{key:'SORTIE'},scn:{group:new THREE.Group().add(jet)}}});
+  const draw=(time,still)=>feed.update({mode:'EO'},time,shown,'sector',64,48,still);
+  state.depth=18;
+  draw(42); await settle();
+  let release;
+  state.delay=new Promise(resolve=>{release=resolve;});
+  const submitted=new Promise(resolve=>{state.onFrame=resolve;});
+  draw(42);
+  await submitted;
+  assert.equal(state.packets.length,1);
+  const [,parked]=state.packets[0].objects;
+  assert.equal(parked.m[12],0);
+  jet.position.x=1;
+  draw(42.1);
+  release(); await settle();
+  draw(42.2);
+  assert(!layer.visible);
+  feed.render(()=>assert.equal(jet.material,original));
+  await settle();
+  assert.deepEqual(state.packets.at(-1).objects.map(o=>o.id),['amphib']);
+
+  const position=geometry.attributes.position;
+  position.setY(0,position.getY(0)+.1);
+  position.needsUpdate=true;
+  const shot={};
+  draw(42.3,shot);
+  shot.sample=await shot.ready;
+  const [,captured]=state.packets.at(-1).objects;
+  assert.equal(captured.m[12],1);
+  assert.notEqual(captured.id,parked.id);
+  draw(42.3,shot);
+  assert(layer.visible && layer.material.depthTest);
+  feed.render(()=>assert(!jet.material.colorWrite && !jet.material.depthWrite));
+  assert.equal(jet.material,original);
+
+  jet.position.x=2;
+  draw(42.4);
+  assert(layer.visible);
+  feed.render(()=>assert.equal(jet.material,original));
+  await settle();
+  assert.deepEqual(state.packets.at(-1).objects.map(o=>o.id),['amphib']);
+});
+
+test('the tower is rendered once and a small pan cannot move its tank independently of its legs',async t=>{
+  const {feed,layer,state,shown,camera,draw}=rig(t);
+  const parent=new THREE.Group();
+  const tower=waterTower(parent,draft(),0,0,0,20), material=tower.material;
+  t.after(()=>tower.geometry.dispose());
+  shown.push({entry:{key:'base',pir:{key:'BASE_BAUTISTA',base:'BAUTISTA'},scn:{group:parent}}});
+  camera.position.set(0,20,100);
+  camera.lookAt(0,20,0);
+  state.depth=100;
+  const shot={};
+  feed.update({mode:'EO'},42,shown,'sector',64,48,shot);
+  shot.sample=await shot.ready;
+  assert.equal(state.packets[0].objects.length,2);
+  feed.update({mode:'EO'},42,shown,'sector',64,48,shot);
+  assert.ok(layer.visible);
+  feed.render(()=>assert.equal(tower.material.colorWrite,false));
+  assert.equal(tower.material,material);
+  camera.position.x+=.5;
+  draw();
+  assert.equal(layer.visible,false);
+  feed.render(()=>assert.equal(tower.material,material));
+  await settle();
 });
 
 test('native depth covers only submitted models and restores fallback on error and concealment', async t=>{

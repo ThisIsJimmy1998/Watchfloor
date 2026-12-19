@@ -5,6 +5,7 @@ import {wakeClock} from './water-foam.js';
 import {raisedWash} from './unreal-wash.js';
 import {prepareTerrain,visibleTerrain} from './unreal-terrain.js';
 import {CURVE} from './earth-curve.js';
+import {captureIndex} from './sensor-blocks.js';
 import {prepareGroves,visibleGroves,maskedCrowns} from './unreal-groves.js';
 import {reefBed, shoreline} from './unreal-shore.js';
 import {nativeSections, shadowGroups, maskFreight} from './unreal-sections.js';
@@ -17,7 +18,14 @@ const snorm = n => Math.round(127 * Math.max(-1, Math.min(1, n)));
 export function encodeMesh(geometry, material) {
   const {position:p, normal:n, color:c, tone:t, deckLight:ao} = geometry.attributes;
   const source = geometry.sourceVertices, vertices = source?.length ?? p.count;
-  const count = geometry.index?.count || 0, size = 12 + vertices * 24 + count * 4;
+  // Hinged landing gear shares one index buffer across all three legs.
+  // Each joint owns only its draw range, including while retracting.
+  const index=captureIndex(geometry);
+  const range=index===geometry.index ? geometry.drawRange : null;
+  const first=range?.start ?? 0;
+  const count=index ? Math.min(index.count-first,range?.count ?? Infinity) : 0;
+  if (index && count <= 0) return null;
+  const size = 12 + vertices * 24 + count * 4;
   if (size > 24 * 1024 * 1024 || (count || vertices) % 3) return null;
   const data = new ArrayBuffer(size), d = new DataView(data);
   d.setUint32(0, 0x57465231);
@@ -37,7 +45,7 @@ export function encodeMesh(geometry, material) {
       if (geometry.attributes.coast) d.setUint8(j+23,byte(geometry.attributes.coast.getX(i)));
     }
   }
-  for (let i = 0, j = 12 + vertices * 24; i < count; i++, j += 4) d.setUint32(j, geometry.index.getX(i), true);
+  for (let i = 0, j = 12 + vertices * 24; i < count; i++, j += 4) d.setUint32(j, index.getX(first+i), true);
   return data;
 }
 
@@ -111,7 +119,21 @@ function roadBody(batch, tint) {
   return body;
 }
 
-function candidates(shown, vp, cache, sections, width, mode) {
+// A visitor's flaps can deform the same buffers between two exposures.
+// Snapshot only the mutable attributes before any asynchronous upload.
+const poses = new WeakMap();
+function airframeGeometry(g) {
+  const {position,normal}=g.attributes;
+  if (position.usage!==THREE.DynamicDrawUsage) return g;
+  const previous=poses.get(g);
+  if (previous?.version===position.version) return previous;
+  const pose={attributes:{...g.attributes,position:position.clone(),normal:normal.clone()},
+    index:g.index,drawRange:{...g.drawRange},version:position.version};
+  poses.set(g,pose);
+  return pose;
+}
+
+function candidates(shown, vp, cache, sections, width, mode, moving, state) {
   const lens = new THREE.Frustum().setFromProjectionMatrix(vp), bound = new THREE.Sphere();
   const parts = [], box = new THREE.Box3(), middle = new THREE.Vector3();
   const pose = new THREE.Matrix4(), tint = new THREE.Color();
@@ -226,10 +248,24 @@ function candidates(shown, vp, cache, sections, width, mode) {
         if (!o.isMesh || o.isInstancedMesh || !o.material?.visible || o.material.transparent) return;
         const a = o.geometry.attributes;
         if (!id && !(a.position && a.color && a.normal && a.tone)) return;
+        // The field's weathered facades, lamps and distant skyline use
+        // per-vertex Earth curvature and a custom finish. A second solid
+        // copy dropped at the district centroid splits roofs from beacons.
+        if (!id && entry.pir.base && (a.wfPane || o.userData.blockMetres)) return;
         if (!lens.intersectsObject(o)) return;
       }
-      const geometry = o.geometry, key = id || cache.get(geometry);
-      const rank = id ? 0 : o.parent?.userData.kind ? 1 : 2;
+      // The ground warp cannot move a jet independently of the runway.
+      // During a rolling preview keep the live airframe, its glass and
+      // its lights together. Held views and shutters use the exact pose.
+      const aircraft = entry.key.startsWith('air/') || !!o.userData.flight;
+      if (aircraft && moving) {
+        state.more=true;
+        return;
+      }
+      const geometry = aircraft && !id ? airframeGeometry(o.geometry) : o.geometry;
+      const key = id || cache.get(geometry);
+      const tower = o.userData.waterTower;
+      const rank = id ? 0 : (tower || o.parent?.userData.kind) ? 1 : 2;
       const m = o.matrixWorld.toArray();
       if (CURVE[2]) {
         const center = o.geometry?.boundingSphere?.center?.clone().applyMatrix4(o.matrixWorld);
@@ -243,7 +279,7 @@ function candidates(shown, vp, cache, sections, width, mode) {
         near.push({id,m,paint:o.userData.paint,rank:1.2,model:o,root,n:fixture[1],equipment:true});
         return;
       }
-      parts.push({id:key, m, geometry, material:o.material, rank, model:id && o, root,
+      parts.push({id:key, m, geometry, material:o.material, rank, model:(id || aircraft || tower) && o, aircraft, tower, root,
         n: id ? fixture?.[1] ?? ({dragon:52000,amphib:56500,ssbn_dock:39000})[id] ?? (id.startsWith('trawler') ? 17000 : 65000) : geometry.attributes.position.count});
     });
     // Use a single level for the visible yard. At a wider angle keep
@@ -387,7 +423,7 @@ export function unrealCamera(scene, camera, sun, sky) {
   function prepareGround(root) {
     for (const {model} of prepareTerrain(root)) groundModels.add(model);
   }
-  let subjects = [];
+  let subjects = [], previousTime;
   function prepare(mesh) {
     sections.set(mesh,nativeSections(mesh));
     proxies.set(mesh,shadowGroups(mesh));
@@ -443,7 +479,7 @@ export function unrealCamera(scene, camera, sun, sky) {
   }
   function clear(keepRecent = false) {
     if (!keepRecent) recent.length = 0;
-    subjects=[];
+    subjects=[]; previousTime=undefined;
     run.abort(); run = new AbortController(); retry = 0;
     layer.visible = false;
     uniforms.feed.value?.dispose(); uniforms.feed.value = null;
@@ -472,7 +508,8 @@ export function unrealCamera(scene, camera, sun, sky) {
     state.equipment = new Set();
     state.freight = new Map();
     state.groves = new Map();
-    const visible = candidates(shown, vp, cache, sections, width, view.mode);
+    const moving = !exact && previousTime!==undefined && previousTime!==t;
+    const visible = candidates(shown, vp, cache, sections, width, view.mode, moving, state);
     let vertices = 0, fresh = 0, added = 0;
     for (const part of visible) {
       if (vertices + part.n > 1800000 || packet.objects.length >= 400) {
@@ -496,6 +533,8 @@ export function unrealCamera(scene, camera, sun, sky) {
         if (!id) continue;
       }
       vertices += part.n;
+      if (part.aircraft) state.aircraft=true;
+      if (part.tower) state.tower=true;
       packet.objects.push({id, m:part.m, crown:part.crown, curve:part.curve, paint:part.paint, flow:part.flow});
       if (part.equipment) state.equipment.add(part.root.id);
       if (part.crown) {
@@ -523,6 +562,15 @@ export function unrealCamera(scene, camera, sun, sky) {
     if ((!depth && raw.byteLength!==4+4*pixels) || new DataView(raw).getUint32(0,true)!==seq)
       throw Error('Unmatched camera sample');
     const distances=depth ? new Float32Array(raw,4+4*pixels,pixels) : null;
+    // Without depth and model substitution the original shape would
+    // show through the native copy.
+    if ((state.aircraft || state.tower) && (!depth || state.partial)) {
+      if (exact) return;
+      // Keep an empty or over-budget view from requesting the same
+      // unusable foreground indefinitely while the watch is paused.
+      state.more=false;
+      state.unusable=true;
+    }
     return {...state,bytes:new Uint8Array(raw,4,4*pixels),distances};
   }
 
@@ -588,7 +636,11 @@ export function unrealCamera(scene, camera, sun, sky) {
       layer.material.depthTest=layer.material.depthWrite=uniforms.hasDepth.value=!!last.distances;
     }
     const same = last?.key === key && last.t === t && last.vp.equals(vp);
-    if (same || (last?.key === key && now-last.captured < 850 && Math.abs(last.t-t) < 2 && ahead.dot(last.forward) > .9995)) {
+    // A shifted ground projection cannot register the top of a nearby
+    // tower against its feet. Never hide it under a cropped old image.
+    const preview = last?.key === key && !last.aircraft && (!last.tower || last.vp.equals(vp))
+      && now-last.captured < 850 && Math.abs(last.t-t) < 2 && ahead.dot(last.forward) > .9995;
+    if ((same || preview) && !last.unusable) {
       const warp = uniforms.warp.value.copy(current).invert().premultiply(last.ground);
       uniforms.fromSample.value.copy(last.vp).invert().premultiply(vp);
       const m = warp.elements;
@@ -607,6 +659,7 @@ export function unrealCamera(scene, camera, sun, sky) {
       // valid after a dropped frame. Reposting them can starve a pause.
       readyUntil = 0;
     }).finally(() => { busy = false; });
+    previousTime=t;
   }
   // On a held satellite image, compositing an identical native sample
   // again can round the water and cloud pixels differently on Metal.

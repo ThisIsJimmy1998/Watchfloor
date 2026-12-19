@@ -86,6 +86,36 @@ test('the drawn path is continuous in position, height and heading through every
   }
 });
 
+test('Blue pitch stays continuous through rotation, the circuit turn, final and touchdown', () => {
+  for (const id of ['MQ9-1', 'MQ9-2', 'RQ180-1', 'RQ4-1', 'MQ4C-1']) {
+    const [{out, home}] = plans(id);
+    const pitch = t => at(id, t).pitch;
+    function continuous(t) {
+      const delta = Math.abs(pitch(t + .001) - pitch(t - .001));
+      assert.ok(delta < .01, `${id} at ${t} jumped ${delta} degrees`);
+    }
+    if (out) {
+      continuous(out.lift);
+      assert.ok(Math.abs(pitch(out.lift) - 9) < .001);
+      if (out.join === home.leave) continuous(home.leave);
+    }
+    let lo = home.leave, hi = home.down;
+    while (hi - lo > .0001) {
+      const t = (lo + hi) / 2;
+      if (home.path.length - home.fly.at(t - home.leave) > FLIGHT.glideFrom) lo = t;
+      else hi = t;
+    }
+    continuous(hi);
+    continuous(home.down);
+    assert.equal(pitch(home.down), 4);
+    for (let i = -39; i <= 0; i++) {
+      const t = home.down + i / 10;
+      assert.ok(pitch(t) >= pitch(t - .1) - .001, id + ' keeps raising its nose through the flare');
+    }
+    assert.equal(pitch(home.down + 4), 0);
+  }
+});
+
 test('leaving: it waits on the pad, moves onto the runway at the second the order takes effect with no jump, rolls at the type\'s own acceleration, and meets the rules\' route exactly', () => {
   const [p] = plans('MQ9-1'), o = p.out, air = AIRFRAMES.MQ9, reaper = asset('MQ9-1'), v = reaper.speed_kmh / 3.6, F = FIELDS.BASA, bay = bayOf(F, p.dir, standOf(world, reaper).index);
   assert.equal(o.from, 660, 'the minute the order of 610 s takes effect');

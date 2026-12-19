@@ -5,6 +5,13 @@
 import * as THREE from 'three';
 import {CURVE} from './earth-curve.js';
 
+// Native geometry survives camera movement. Its index buffer must never
+// be the clipped, reordered scratch list from one particular browser draw.
+const originalIndices = new WeakMap();
+export function captureIndex(geometry) {
+  return originalIndices.has(geometry) ? originalIndices.get(geometry) : geometry.index;
+}
+
 function partition(mesh) {
   const g = mesh.geometry, p = g.attributes.position;
   const count = g.index?.count ?? p.count;
@@ -28,6 +35,7 @@ function partition(mesh) {
   // Reuse the same GPU element buffer even after a turn. The original
   // order is restored for plan pictures, which may use another camera.
   const source = original?.slice();
+  originalIndices.set(g,source ? new THREE.BufferAttribute(source,1) : null);
   if (!original) {
     const sequential = new Type(count);
     for (let i=0; i<count; i++) sequential[i]=i;
