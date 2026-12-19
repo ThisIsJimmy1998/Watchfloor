@@ -52,6 +52,19 @@ namespace
         return true;
     }
 
+    // Each surface gets a linear RGB triplet and its two sensor tones.
+    // Shipping boxes and bundled materials have one slot, trucks have two.
+    template<int32 Count>
+    bool ReadPaint(const FJsonObject& Object, TArray<uint8>& Paint)
+    {
+        double Channels[Count];
+        if (!Numbers(Object, TEXT("paint"), Channels)) return false;
+        Paint.Reserve(Count);
+        for (const double Channel : Channels)
+            Paint.Add(static_cast<uint8>(FMath::Clamp(Channel, 0., 255.)));
+        return true;
+    }
+
     FVector Axis(const double* M) { return FVector(M[0], M[2], M[1]); }
 
     // Scale back from the authored metre dimensions to the tree space
@@ -62,6 +75,11 @@ namespace
         if (Key.StartsWith(TEXT("talisay_"))) return .216;
         if (Key.StartsWith(TEXT("thicket_"))) return .304;
         return 0.;
+    }
+
+    bool IsWash(const FString& Id)
+    {
+        return Id == TEXT("wash_bow") || Id == TEXT("wash_side") || Id == TEXT("wash_stern");
     }
 
     FString MeshPath(const FString& Exchange, const FString& Id)
@@ -94,12 +112,27 @@ void ACameraGameMode::BeginPlay()
     FParse::Value(FCommandLine::Get(), TEXT("Exchange="), Exchange);
     IFileManager::Get().MakeDirectory(*Exchange, true);
     UMaterialInterface* Master = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Camera/M_Sensor.M_Sensor"));
-    if (!Master) { SetActorTickEnabled(false); return; }
+    UMaterialInterface* Foam = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Camera/M_Wash.M_Wash"));
+    if (!Master || !Foam) { SetActorTickEnabled(false); return; }
     // The first paused image may stay on screen indefinitely. Wait once
     // at startup so that it never uses the default fallback material.
     Master->EnsureIsComplete();
+    Foam->EnsureIsComplete();
     Stage = GetWorld()->SpawnActor<AActor>();
     Surface = UMaterialInstanceDynamic::Create(Master, this);
+    Wash = UMaterialInstanceDynamic::Create(Foam, this);
+    // The sea is optional. Older content bundles still support solid captures.
+    if (UMaterialInterface* Ocean = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Camera/M_Sea.M_Sea")))
+    {
+        Ocean->EnsureIsComplete();
+        SeaMaterial = UMaterialInstanceDynamic::Create(Ocean, this);
+        Sea = CameraComponent<UProceduralMeshComponent>(Stage);
+        Sea->SetVisibleInSceneCaptureOnly(true);
+        Sea->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Sea->SetCastShadow(false);
+        Sea->SetVisibility(false);
+        Sea->SetMaterial(0, SeaMaterial.Get());
+    }
     Sun = CameraComponent<UDirectionalLightComponent>(Stage);
     Sun->SetDynamicShadowCascades(4);
     Sun->SetCascadeDistributionExponent(1.f);
@@ -122,7 +155,7 @@ void ACameraGameMode::BeginPlay()
     UE_LOG(LogTemp, Display, TEXT("WatchCamera exchange at %s"), *Exchange);
 }
 
-bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Key)
+bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Key, const TArray<uint8>& Paint)
 {
     const FString Path = MeshPath(Exchange, Key);
     const int64 Size = Path.IsEmpty() ? -1 : IFileManager::Get().FileSize(*Path);
@@ -141,11 +174,13 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
     TArray<FVector2D> Sensor, Finish, RockXY, RockZ;
     const bool Stone = Key.StartsWith(TEXT("riprap_")) || Key.StartsWith(TEXT("coral_")) || Key.StartsWith(TEXT("headland_"));
     const double Tree = CrownScale(Key);
-    // The last two WFR1 bytes on a native strand identify the sand
-    // profile and the normalised cross-shore position respectively.
-    const uint8 Beach = Key.Len() == 64 ? Raw[12 + STRUCT_OFFSET(FSample, Reserved)] : 0;
-    if (Beach > 2) return false;
-    if (Beach || Stone || Tree > 0.) { RockXY.Reserve(N); RockZ.Reserve(N); }
+    // The last two WFR1 bytes on native ground identify the substrate
+    // and (on natural beaches) the normalised cross-shore position.
+    const uint8 Terrain = Key.Len() == 64 ? Raw[12 + STRUCT_OFFSET(FSample, Reserved)] : 0;
+    if (Terrain > 15) return false;
+    const bool Breaker = IsWash(Key);
+    const bool Local = Terrain || Stone || Tree > 0. || Breaker;
+    if (Local) { RockXY.Reserve(N); RockZ.Reserve(N); }
     TArray<int32> Triangles;
     const bool Afloat = Key.StartsWith(TEXT("workboat")) || Key.StartsWith(TEXT("destroyer")) || Key.StartsWith(TEXT("trawler")) ||
         Key.StartsWith(TEXT("camel_")) || Key == TEXT("pneumatic") ||
@@ -157,18 +192,28 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
         FMemory::Memcpy(&V, Raw.GetData()+12+I*24, 24);
         const FVector Position(V.X, V.Z, V.Y);
         if (Position.ContainsNaN() || Position.GetAbsMax() > 1.e6) return false;
-        // The optical sea and wakes stay in the browser's water pass.
+        // The browser sea covers submerged geometry at the waterline.
         if (Afloat && Position.Z < 0.)
             Points.Emplace(Position.X*100., Position.Y*100., 0.);
         else Points.Add(Position * 100.);
         Normals.Add(FVector(V.NX, V.NZ, V.NY).GetSafeNormal());
+        // Slot zero retains the authored glass, straps and hardware.
+        const int32 Offset = (int32(V.Reserved[0])-1)*5;
+        if (Offset >= 0 && Offset+5 <= Paint.Num())
+        {
+            V.R = (V.R * Paint[Offset] + 127) / 255;
+            V.G = (V.G * Paint[Offset+1] + 127) / 255;
+            V.B = (V.B * Paint[Offset+2] + 127) / 255;
+            V.Radar = Paint[Offset+3];
+            V.Heat = Paint[Offset+4];
+        }
         Colors.Emplace(V.R, V.G, V.B, V.Roughness);
         Sensor.Emplace(V.Radar / 255., V.Heat / 255.);
-        Finish.Emplace(V.Metal / 255., Beach ? 2. + Beach : Tree > 0. ? 2. : Stone ? 1. : 0.);
-        if (Beach || Stone || Tree > 0.)
+        Finish.Emplace(V.Metal / 255., Terrain ? 2. + Terrain : Tree > 0. ? 2. : Stone ? 1. : 0.);
+        if (Local)
         {
             RockXY.Emplace(Position.X, Position.Y);
-            RockZ.Emplace(Position.Z, Beach ? V.Reserved[1] / 255. : Tree);
+            RockZ.Emplace(Position.Z, Terrain ? V.Reserved[1] / 255. : Tree);
         }
     }
     Triangles.SetNumUninitialized(Indices ? Indices : N);
@@ -179,7 +224,80 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
         if (Triangles[I] < 0 || Triangles[I] >= N) return false;
     }
     Part->CreateMeshSection(0, Points, Triangles, Normals, Sensor, Finish, RockXY, RockZ, Colors, {}, false);
-    Part->SetMaterial(0, Surface);
+    // Foam receives light, but its lace must never cast opaque bars.
+    // A recycled slot can next hold an ordinary solid hull.
+    Part->SetCastShadow(!Breaker);
+    Part->SetMaterial(0, Breaker ? Wash.Get() : Surface.Get());
+    return true;
+}
+
+bool ACameraGameMode::PrepareSea(const FJsonObject& View)
+{
+    // Centre, span, tangent point and curvature, then six shader vectors.
+    double O[30];
+    if (!Sea || !SeaMaterial || !Numbers(View, TEXT("ocean"), O)) return false;
+    const double Span = O[2], K = O[5];
+    if (Span < 1. || Span > 4.e6 || K < 0. || K > 1.e-5 ||
+        FMath::Abs(O[0]) > 1.e7 || FMath::Abs(O[1]) > 1.e7 ||
+        FMath::Abs(O[3]) > 1.e7 || FMath::Abs(O[4]) > 1.e7) return false;
+    const double DX = FMath::Abs(O[0]-O[3]) + Span*.5;
+    const double DZ = FMath::Abs(O[1]-O[4]) + Span*.5;
+    if (K*(DX*DX+DZ*DZ) > 1.e6 ||
+        FMath::Abs(O[6]) > 1.01 || FMath::Abs(O[7]) > 1.01 ||
+        O[8] < 0. || O[8] > 200. || O[9] < 0. || O[9] > 5. ||
+        FMath::Abs(O[10]) > 5. || O[11] < 0. || O[11] > 1. ||
+        FMath::Abs(O[12]) > 100.) return false;
+    for (int32 I = 14; I < 30; ++I)
+        if (FMath::Abs(O[I]) > 1000.) return false;
+
+    if (FMemory::Memcmp(SeaGrid, O, sizeof(SeaGrid)) != 0)
+    {
+        // Keep the mesh local and centre it with the component transform.
+        // Procedural mesh UVs are half precision. Multiples of 1/128 store
+        // exactly, even for a footprint hundreds of kilometres across.
+        constexpr int32 Cells = 128, Stride = Cells + 1;
+        TArray<FVector> Points, Normals;
+        TArray<FVector2D> UV;
+        Points.Reserve(Stride*Stride);
+        Normals.Init(FVector::UpVector, Stride*Stride);
+        UV.Reserve(Stride*Stride);
+        for (int32 J = 0; J <= Cells; ++J)
+        {
+            const double V = double(J)/Cells, Z = (V-.5)*Span;
+            for (int32 I = 0; I <= Cells; ++I)
+            {
+                const double U = double(I)/Cells, X = (U-.5)*Span;
+                const double Fall = K*(FMath::Square(O[0]+X-O[3]) + FMath::Square(O[1]+Z-O[4]));
+                Points.Emplace(100.*X, 100.*Z, -100.*(Fall+.2));
+                UV.Emplace(U,V);
+            }
+        }
+        Sea->SetWorldLocation(FVector(O[0]*100., O[1]*100., 0.));
+        if (Sea->GetNumSections() == 0)
+        {
+            TArray<int32> Triangles;
+            Triangles.Reserve(Cells*Cells*6);
+            for (int32 J = 0; J < Cells; ++J)
+                for (int32 I = 0; I < Cells; ++I)
+                {
+                    const int32 A = J*Stride+I, B = A+Stride;
+                    Triangles.Append({A, B, A+1, B, B+1, A+1});
+                }
+            Sea->CreateMeshSection(0, Points, Triangles, Normals, UV, {}, {}, false);
+        }
+        else Sea->UpdateMeshSection(0, Points, Normals, UV, {}, {});
+        FMemory::Memcpy(SeaGrid, O, sizeof(SeaGrid));
+        SeaMaterial->SetVectorParameterValue(TEXT("Domain"), FLinearColor(O[0],O[1],Span,0.));
+    }
+    static const FName Parameters[] = { TEXT("Wind"), TEXT("Weather"), TEXT("Train0"),
+                                        TEXT("Train1"), TEXT("Train2"), TEXT("Train3") };
+    int32 Offset = 6;
+    for (const FName& Parameter : Parameters)
+    {
+        SeaMaterial->SetVectorParameterValue(Parameter,
+            FLinearColor(O[Offset],O[Offset+1],O[Offset+2],O[Offset+3]));
+        Offset += 4;
+    }
     return true;
 }
 
@@ -239,6 +357,7 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     double ShoreClock = 0.;
     View->TryGetNumberField(TEXT("shoreClock"), ShoreClock);
     Surface->SetScalarParameterValue(TEXT("BeachClock"), FMath::Clamp(ShoreClock, -256., 256.));
+    Wash->SetScalarParameterValue(TEXT("Sky"), FMath::Clamp(Ambient, 0., 10.));
     Sun->SetIntensity(FMath::Clamp(Power, 0., 10.));
     Sun->SetLightColor(FLinearColor(Tint[0], Tint[1], Tint[2]));
     Sun->SetWorldRotation((-Axis(Light)).Rotation());
@@ -258,11 +377,28 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
         double M[16];
         if (!Value->TryGetObject(Object) || !(*Object)->TryGetStringField(TEXT("id"), Key) ||
             !Numbers(**Object, TEXT("m"), M)) continue;
+        // Colour is part of the pool identity, never part of the file
+        // path. A slew or a rewind can change the order of parked trucks.
+        TArray<uint8> Paint;
+        FString MeshKey = Key;
+        if (Key == TEXT("delivery_box") || Key == TEXT("delivery_tarp"))
+        {
+            if (!ReadPaint<10>(**Object, Paint)) continue;
+        }
+        else if (Key.StartsWith(TEXT("stock_")) || Key == TEXT("freight_40") || Key == TEXT("freight_20"))
+        {
+            if (!ReadPaint<5>(**Object, Paint)) continue;
+        }
+        if (!Paint.IsEmpty())
+        {
+            MeshKey += TEXT("#");
+            MeshKey += BytesToHex(Paint.GetData(), Paint.Num());
+        }
         int32 Slot = INDEX_NONE, Oldest = INDEX_NONE;
         for (int32 I = 0; I < Pool.Num(); ++I)
         {
             if (LastUsed[I] == Frame) continue;
-            if (MeshKeys[I] == Key) { Slot = I; break; }
+            if (MeshKeys[I] == MeshKey) { Slot = I; break; }
             if (Oldest == INDEX_NONE || LastUsed[I] < LastUsed[Oldest]) Oldest = I;
         }
         if (Slot == INDEX_NONE)
@@ -276,8 +412,8 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
                 LastUsed.Add(0);
             }
             else Slot = Oldest;
-            if (Slot == INDEX_NONE || !Populate(Pool[Slot], Key)) continue;
-            MeshKeys[Slot] = Key;
+            if (Slot == INDEX_NONE || !Populate(Pool[Slot], Key, Paint)) continue;
+            MeshKeys[Slot] = MeshKey;
         }
         auto* Part = Pool[Slot].Get();
         LiveVertices += Part->GetProcMeshSection(0)->ProcVertexBuffer.Num();
@@ -287,7 +423,19 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
         const FVector Scale(X.Size(), Y.Size(), Z.Size());
         if (Scale.GetMin() <= 0.000001 || Scale.GetMax() > 1.e5) { Part->SetVisibility(false); continue; }
         Part->SetWorldTransform(FTransform(FRotationMatrix::MakeFromXZ(X, Z).ToQuat(), Axis(M+12)*100., Scale));
-        if (CrownScale(Key) > 0.)
+        if (IsWash(Key))
+        {
+            double Flow[3];
+            if (Mode != TEXT("EO") || !Numbers(**Object, TEXT("flow"), Flow))
+            {
+                Part->SetVisibility(false);
+                continue;
+            }
+            // Strength, advected phase and stable per-hull phase offset.
+            Part->SetCustomPrimitiveDataVector3(0, FVector(
+                FMath::Clamp(Flow[0],0.,1.), FMath::Clamp(Flow[1],0.,256.), FMath::Clamp(Flow[2],0.,1.)));
+        }
+        else if (CrownScale(Key) > 0.)
         {
             // The instance pool is reused between samples. Clear any old
             // gust when returning to a stationary lens or to still air.
@@ -325,6 +473,14 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
         }
     }
 
+    bool WithDepth = false;
+    View->TryGetBoolField(TEXT("depth"), WithDepth);
+    // Missing meshes, invalid poses and budget cuts must leave the
+    // local fallback intact. Only a full submission can replace it.
+    WithDepth = WithDepth && Submitted == Objects->Num();
+    const bool WithSea = WithDepth && Mode == TEXT("EO") && PrepareSea(*View);
+    if (Sea) Sea->SetVisibility(WithSea);
+
     // For a finite reversed-Z perspective only adjust the depth column.
     // Keep every visible bounding box, the asymmetric satellite shear,
     // image-space projection, and the original near/far limits intact.
@@ -333,7 +489,16 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     {
         const double Far = -P.M[3][2]/P.M[2][2];
         const double Near = P.M[3][2]/(1. - P.M[2][2]);
-        const double Start = FMath::Max(Near, Nearest - 2500.);
+        // An oblique look can include nearer water than the first hull.
+        // Widen the projection only. The giant sea sheet must never enlarge
+        // the shadow cascades or the distance limit for solid pixels.
+        double Fit = Nearest;
+        if (WithSea)
+        {
+            const double Depth = FVector::DotProduct(Sea->Bounds.Origin - Eye, Forward);
+            Fit = FMath::Min(Fit, Depth - FVector::DotProduct(Sea->Bounds.BoxExtent, Forward.GetAbs()));
+        }
+        const double Start = FMath::Max(Near, Fit - 2500.);
         if (Start < Far && Start > Near)
         {
             P.M[2][2] = Start/(Start - Far);
@@ -346,11 +511,6 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     // Use a single colour and depth capture so a move or a replay seek can
     // never pair surfaces with the previous request. The depth channel is
     // in centimetres. A half float overflows beyond 655 metres.
-    bool WithDepth = false;
-    View->TryGetBoolField(TEXT("depth"), WithDepth);
-    // Missing meshes, invalid poses and budget cuts must leave the
-    // local fallback intact. Only a full submission can replace it.
-    WithDepth = WithDepth && Submitted == Objects->Num();
     const EPixelFormat Format = WithDepth ? PF_A32B32G32R32F : PF_FloatRGBA;
     Capture->CaptureSource = WithDepth ? SCS_SceneColorSceneDepth : SCS_SceneColorHDR;
     if (Target->SizeX != W || Target->SizeY != H || Target->GetFormat() != Format)
@@ -382,6 +542,21 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     bool Covered = false;
     for (const FLinearColor& Linear : Pixels)
     {
+        // M_Sea occupies a reserved HDR band. Hardware depth has already
+        // selected the nearest surface. Only visible water gets alpha 1
+        // and zero depth, leaving browser terrain and hulls in front of it.
+        if (WithSea && Linear.R >= 16.f && Linear.R <= 17.f &&
+            Linear.G >= 16.f && Linear.G <= 17.f && Linear.B >= 16.f && Linear.B <= 17.f)
+        {
+            *Out++ = uint8(FMath::RoundToInt((Linear.R - 16.f)*255.f));
+            *Out++ = uint8(FMath::RoundToInt((Linear.G - 16.f)*255.f));
+            *Out++ = uint8(FMath::RoundToInt((Linear.B - 16.f)*255.f));
+            *Out++ = 1;
+            FMemory::Memzero(Distances, sizeof(float));
+            Distances += sizeof(float);
+            Covered = true;
+            continue;
+        }
         const FColor Pixel = Linear.ToFColor(false);
         if (WithDepth)
         {

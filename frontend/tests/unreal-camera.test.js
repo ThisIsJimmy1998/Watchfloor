@@ -346,3 +346,71 @@ test('colour-only reply keeps the original scene available',async t=>{
   assert(layer.visible && !layer.material.depthTest && !layer.material.depthWrite);
   feed.render(()=>assert.equal(mesh.material,original));
 });
+
+function withWaves(feed) {
+  const plane=new THREE.Object3D();
+  plane.position.set(15,0,23);
+  plane.scale.set(1280,1,1280);
+  const fields={
+    wfWind:{value:new THREE.Vector4(.6,.8,9,.05)},
+    wfWeather:{value:new THREE.Vector4(1.1,.42,.7,0)},
+    wfTrain:{value:Array.from({length:4},(_,i)=>new THREE.Vector4(.01,.02,.04,i))},
+  };
+  feed.bindSea(plane,fields);
+  return {plane,fields};
+}
+
+test('an optical exposure snapshots wind, rain and all four swell trains even between vessels',async t=>{
+  const {feed,state,shown,layer}=rig(t);
+  const {fields}=withWaves(feed);
+  shown[0].entry.scn.group.children[0].visible=false;
+  state.depth=20;
+  const still={},view={mode:'EO',orbital:true};
+  feed.update(view,42,shown,'sector',64,48,still);
+  fields.wfTrain.value[2].w=5;
+  fields.wfWeather.value.y=0;
+  const sample=await still.ready;
+  assert(sample);
+  const [{objects,ocean}]=state.packets;
+  assert.deepEqual(objects,[]);
+  assert.equal(ocean.length,30);
+  assert.deepEqual(ocean.slice(0,13),[15,23,1280,0,0,0,.6,.8,9,.05,1.1,.42,.7]);
+  assert.deepEqual(ocean.slice(14),[0,1,2,3].flatMap(i=>[.01,.02,.04,i]));
+  feed.update(view,42,shown,'sector',64,48,{sample});
+  assert.throws(()=>feed.render(()=>{
+    assert.equal(fields.wfUseNativeSea.value,true);
+    assert(fields.wfNativeView.value.equals(sample.vp));
+    assert.equal(fields.wfNativeSea.value,layer.material.uniforms.feed.value);
+    throw Error('interrupted water pass');
+  }),/interrupted water pass/);
+  assert.equal(fields.wfUseNativeSea.value,false);
+});
+
+test('sea data cannot cross an optical concealment, access or mode change',async t=>{
+  const {feed,state,draw,shown,concealed}=rig(t);
+  const {fields,plane}=withWaves(feed);
+  state.depth=24;
+  draw(); await settle(); draw(); await settle(); draw();
+  feed.render(()=>assert(fields.wfUseNativeSea.value));
+  draw('EO',concealed);
+  feed.render(()=>assert(!fields.wfUseNativeSea.value));
+  assert.equal(fields.wfNativeSea.value,null);
+  for (const mode of ['IR','SAR','ISAR','EO']) {
+    plane.visible=mode!=='EO';
+    const still={};
+    feed.update({mode},47,shown,'sector',64,48,still);
+    assert(await still.ready);
+    assert.equal(state.packets.at(-1).ocean,undefined);
+  }
+  assert.equal(state.packets.length,5);
+  draw('EO',[]);
+  await settle();
+  assert.equal(state.packets.length,5);
+});
+
+test('a legacy colour-only renderer leaves the world sea alone',async t=>{
+  const {feed,draw}=rig(t);
+  const {fields}=withWaves(feed);
+  draw(); await settle(); draw(); await settle(); draw();
+  feed.render(()=>assert(!fields.wfUseNativeSea.value));
+});

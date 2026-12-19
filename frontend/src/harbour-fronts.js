@@ -11,6 +11,7 @@ function panel(d,x,y,z,w,h,paint,yaw=0) {
 }
 
 function serviceTruck(d,cab,boxed,seed) {
+  let condenser;
   // Windshield seals, visor and wipers follow the rake of the cab.
   // Keep the visible highlights narrow enough to read as metal edging.
   d.box(4.321,0,.307,2.404,.082,cab,3.113);
@@ -37,11 +38,13 @@ function serviceTruck(d,cab,boxed,seed) {
       panel(d,-4.997,2.624,s*1.163,.095,2.371,P.steel,-cross);
     }
     if (hash(seed, 701) > .4) {
+      const first=d.kit.triangles;
       d.taper(.896,0,1.718,1.927,.274,P.white,3.872,0,.828,.881,-.014);
       for (const s of both) {
         d.plate(.86,s*.447,1.146,.727,P.dark,4.157);
         for (let j=-2;j<=2;j++) d.plate(.86+j*.219,s*.447,.088,.737,P.galv,4.164);
       }
+      condenser=[first,d.kit.triangles];
     }
   }
   // Seam at the cab door, step and bumper, headlamp divider and grille.
@@ -68,6 +71,7 @@ function serviceTruck(d,cab,boxed,seed) {
   d.box(-4.99,0,.21,2.22,.32,P.dark,.69);
   if (boxed) for (let i=1;i<=9;i++)
     panel(d,-4.95,1.54+.22*i,0,2.2,.04,P.dark,-cross);
+  return condenser;
 }
 
 function serviceDoor(d,x,y,z,paint) {

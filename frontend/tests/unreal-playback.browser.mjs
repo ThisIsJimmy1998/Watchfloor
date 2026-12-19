@@ -18,8 +18,8 @@ async function follow(asset, pir, mode) {
   page.on('pageerror',e=>errors.push(e.message));
   page.on('request',r=>{
     if (!r.url().endsWith('/api/unreal/frame')) return;
-    const {seq,time,orbital,camera,projection,mode,objects}=r.postDataJSON();
-    requests.set(seq,{time,orbital,camera,projection,mode,
+    const {seq,time,orbital,camera,projection,mode,objects,ocean}=r.postDataJSON();
+    requests.set(seq,{time,orbital,camera,projection,mode,ocean,
       shore:objects.filter(o=>o.id.startsWith('riprap_')).length,
       trees:objects.filter(o=>o.crown).length});
   });
@@ -96,9 +96,17 @@ async function follow(asset, pir, mode) {
     // Orbital EO uses a fixed overhead camera with time-varying shear.
     // Aircraft EO moves the camera itself. SAR keeps its plan view.
     if (mode==='EO') {
+      // The moving lens and the waves must represent the same watch
+      // time, including the shear-only updates in satellite playback.
+      for (const {ocean,time} of frames) {
+        assert(ocean?.length===30 && ocean.every(Number.isFinite));
+        assert(Math.abs(ocean[13]-(time*.001)%256)<1e-9,'Wave clock drift during replay');
+      }
+      assert.notEqual(frames.at(-1).ocean[17],frames[0].ocean[17],'Swell stalled during replay');
+      console.log(asset,'synchronized sea samples',frames.length);
       const field=orbital?'projection':'camera';
       assert.notDeepEqual(frames.at(-1)[field],frames[0][field],field+' did not move');
-    }
+    } else assert(frames.every(f=>f.ocean===undefined),'Optical sea leaked into radar');
     assert.deepEqual(errors,[]);
   } finally { await page.close(); }
 }

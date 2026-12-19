@@ -89,6 +89,24 @@ export function inset(points, by) {
   return points.map(([x, z], i) => { const a = normal((i + n - 1) % n), b = normal(i), k = by / Math.max(.2, 1 + a[0] * b[0] + a[1] * b[1]); return [x + (a[0] + b[0]) * k, z + (a[1] + b[1]) * k]; });
 }
 
+// Record the local frame at the instant a load is drawn. Keep these
+// placements on the existing kit, without creating scene objects for
+// several hundred boxes or changing the geometry of the original lens.
+export function recordFreight(d) {
+  const loads=[], colours=new Map();
+  d.freight=(id,x,y,z,first,{color,sar,ir})=>{
+    const [px,pz]=d.where(x,z), [fx,fz]=d.where(x+1,z);
+    const key=color+'/'+sar+'/'+ir;
+    if (!colours.has(key)) colours.set(key,
+      [...new THREE.Color(color).toArray(),sar,ir].map(n=>Math.round(n*255)));
+    loads.push({id,x:px,y:d.level+y,z:pz,yaw:Math.atan2(pz-fz,fx-px),
+      // Group whole stacks by their centre so no LOD boundary can cut a box.
+      cell:Math.floor(px/40)*65536+Math.floor(pz/40),
+      faces:[first,d.kit.triangles],paint:colours.get(key)});
+  };
+  return loads;
+}
+
 const up = new THREE.Vector3(0, 1, 0);
 // ---- A draft of a site. Places are (x east, z south) on the ground the draft will stand on; `y0` is height above it.
 // `yaw` turns a part anticlockwise seen from above, as a mesh's rotation.y does.
@@ -342,9 +360,12 @@ function parts(d, lights) {
   }
   return {
     // A shed or workshop: `style` is 'pitch' (ridge along its length), 'vault', 'hip' or 'flat'. `doors` roller doors open on its +z side.
-    shed(x, z, l, w, h, {yaw = 0, wall = P.wall, roof = P.roofBlue, style = 'pitch', doors = 0, seed = 1, plant = true, apron = 0} = {}) {
+    shed(x, z, l, w, h, {yaw = 0, wall = P.wall, roof = P.roofBlue, style = 'pitch', doors = 0, seed = 1, plant = true, apron = 0, onStructure} = {}) {
       return d.in(x, z, yaw, () => {
         d.claim(0, 0, l, w);
+        // Keep the driveway stripes and safety posts when a native
+        // workshop supplies the facade, loading bays and roof.
+        let start=d.kit.triangles;
         d.box(0, 0, l, w, h, wall);
         const rise = style === 'flat' ? 0 : style === 'vault' ? Math.min(7, w * .22) : Math.max(1, Math.min(4.5, w * .11));
         if (style === 'pitch') {
@@ -408,13 +429,16 @@ function parts(d, lights) {
           if (!open) for (let row = 1; row < 6; row++) panel(dx, w / 2 + .19, dw, dh * row / 6, .075, 1, P.dark);
           d.box(dx, w / 2 + .48, dw + .6, 1.12, .26, P.roofDark, dh);
           if (apron) {
+            onStructure?.(start,d.kit.triangles);
             d.plate(dx, w / 2 + apron / 2, dw + 3, apron, P.fresh, .04);
             for (const side of [-1, 1]) {
               d.plate(dx + side * (dw / 2 + .5), w / 2 + apron / 2, .2, apron, paint(WHITE), .07);
               d.box(dx + side * (dw / 2 + .3), w / 2 + .31, .3, .38, 1, P.plant);
             }
+            start=d.kit.triangles;
           }
         }
+        if (onStructure && d.kit.triangles>start) onStructure(start,d.kit.triangles);
       });
     },
     // A multi-storey block (barracks, headquarters, offices): bands of windows down the long sides, a flat roof with plant or a hipped one.
@@ -585,7 +609,7 @@ function parts(d, lights) {
           const cx = (c - (cols - 1) / 2) * (length + .6), cz = (r - (rows - 1) / 2) * 2.9;
           for (let t = 0; t < n; t++) {
             const metal = tone(boxes[Math.floor(hash(seed + c * 13 + t * 5, r + 3) * boxes.length)], .95, .6);
-            const y = t * 2.59;
+            const y = t * 2.59, first = d.kit.triangles;
             d.box(cx, cz, length, 2.44, 2.59, metal, y);
             if (t === n - 1) {
               const top = y + 2.63, fold = shade(metal, .7);
@@ -614,6 +638,8 @@ function parts(d, lights) {
                 }
               });
             }
+            if (length===12.2 || length===6.1)
+              d.freight?.(length===12.2?'freight_40':'freight_20',cx,y,cz,first,metal);
           }
         }
       });

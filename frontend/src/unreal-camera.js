@@ -2,11 +2,12 @@
 // the game. Nothing in this module computes tasking, detections or evidence.
 import * as THREE from 'three';
 import {wakeClock} from './water-foam.js';
-import {prepareBeaches,visibleBeaches} from './unreal-beaches.js';
+import {raisedWash} from './unreal-wash.js';
+import {prepareTerrain,visibleTerrain} from './unreal-terrain.js';
 import {CURVE} from './earth-curve.js';
 import {prepareGroves,visibleGroves,maskedCrowns} from './unreal-groves.js';
 import {reefBed, shoreline} from './unreal-shore.js';
-import {nativeSections, shadowGroups} from './unreal-sections.js';
+import {nativeSections, shadowGroups, maskFreight} from './unreal-sections.js';
 
 const byte = n => Math.round(255 * Math.max(0, Math.min(1, n)));
 const snorm = n => Math.round(127 * Math.max(-1, Math.min(1, n)));
@@ -31,9 +32,9 @@ export function encodeMesh(geometry, material) {
     d.setUint8(j+16, byte(c.getX(i)*shade)); d.setUint8(j+17, byte(c.getY(i)*shade)); d.setUint8(j+18, byte(c.getZ(i)*shade));
     d.setUint8(j+19, byte(t.getY(i)));
     d.setUint8(j+20, byte(material.roughness ?? .8)); d.setUint8(j+21, byte(material.metalness ?? 0));
-    if (geometry.beach) {
-      d.setUint8(j+22,geometry.beach);
-      d.setUint8(j+23,byte(geometry.attributes.coast.getX(i)));
+    if (geometry.surfaceKind) {
+      d.setUint8(j+22,geometry.surfaceKind);
+      if (geometry.attributes.coast) d.setUint8(j+23,byte(geometry.attributes.coast.getX(i)));
     }
   }
   for (let i = 0, j = 12 + vertices * 24; i < count; i++, j += 4) d.setUint32(j, geometry.index.getX(i), true);
@@ -65,7 +66,27 @@ const fixtures = new Map([
   ['caisson',[22,24500]], ['ship_hall',[85,46000]],
   ['portal_base',[18,13500]], ['portal_base_grey',[18,13500]],
   ['portal_upper',[54,11500]], ['portal_upper_grey',[54,11500]],
+  ['dock_vault_blue',[77,29000]], ['dock_vault_grey',[99,37000]],
+  ['east_green',[70,28000]], ['basin_81',[39,9600]],
+  ['basin_52',[62,16000]], ['basin_53',[58,13600]],
+  ['basin_54',[39,10000]], ['basin_56',[26,7000]],
+  ['south_71',[43,16200]], ['south_72',[52,19400]], ['south_73',[36,14000]],
+  ['freight_20',[4.4,3200]], ['freight_40',[7,4100]],
+  ['stock_plate_1',[5.7,1200]], ['stock_plate_2',[5.7,1600]], ['stock_plate_3',[5.7,2100]],
+  ['stock_form_1',[3.7,1400]], ['stock_form_2',[3.7,2000]], ['stock_form_3',[3.7,2600]],
+  ['stock_timber_1',[5.7,1700]], ['stock_timber_2',[5.7,2200]], ['stock_timber_3',[5.7,2600]],
+  ['stock_tarp_1',[3.7,2700]], ['stock_tarp_2',[3.7,2700]], ['stock_tarp_3',[3.7,2700]],
+  ['delivery_box',[6.7,8000]], ['delivery_tarp',[6.7,9600]],
+  ['lift_empty',[5,9000]], ['lift_crate',[5,10400]],
+  ['lattice_gold',[12,5900]], ['lattice_sand',[12,5900]],
+  ['fuel_gantry',[17,15800]], ['pipe_rack',[7,3200]], ['pipe_end',[2,200]],
+  ['mobile_80',[36,16000]], ['mobile_90',[36,16000]], ['mobile_100',[36,16000]],
   ['stores',[83,38000]], ['tower',[46,29000]], ['reef_dome',[22,22000]],
+  ['vault_open',[53,41500]], ['vault_closed',[53,41500]],
+  ['reef_fire',[26,19000]], ['reef_office',[26,14500]],
+  ['workshop_long',[50,19000]], ['workshop_pair',[50,14500]],
+  ['workshop_west',[50,14500]], ['workshop_slate',[50,14500]],
+  ['workshop_blue',[50,14500]], ['workshop_grey',[50,14500]],
   ['farm_tank',[17,15500]], ['shelter_open',[26,9500]], ['shelter_closed',[26,10500]],
 ]);
 
@@ -90,15 +111,17 @@ function roadBody(batch, tint) {
   return body;
 }
 
-function candidates(shown, vp, cache, sections, width) {
+function candidates(shown, vp, cache, sections, width, mode) {
   const lens = new THREE.Frustum().setFromProjectionMatrix(vp), bound = new THREE.Sphere();
   const parts = [], box = new THREE.Box3(), middle = new THREE.Vector3();
   const pose = new THREE.Matrix4(), tint = new THREE.Color();
-  let traffic = 0;
+  const e=vp.elements, scale=width*.5*Math.hypot(e[0],e[4],e[8]);
+  let traffic = 0, allowance=390000, spray=220000;
+  const yards=[], centre=new THREE.Vector3();
   for (const {entry} of shown) {
     const root = entry.scn.group;
     root.updateWorldMatrix(true, true);
-    parts.push(...visibleBeaches(root,lens));
+    parts.push(...visibleTerrain(root,lens));
     const ground=root.userData.ground;
     if (ground?.place?.name==='scarborough' && root.visible) {
       for (const land of ground.lands) {
@@ -113,8 +136,19 @@ function candidates(shown, vp, cache, sections, width) {
           n:geometry.attributes.position.count});
       }
     }
+    const near=[], far=[];
+    let need=0, density=0;
     root.traverseVisible(o => {
       const id = o.userData.unrealAsset;
+      if (o.userData.wake) {
+        const foam=raisedWash(o,mode,wakeClock.value,lens,e,scale);
+        const cost=foam.reduce((n,p)=>n+p.n,0);
+        if (cost<=spray) {
+          parts.push(...foam);
+          spray-=cost;
+        }
+        return;
+      }
       // Roads are opaque in the native pass. Bring the game's visible
       // traffic along, excluding lamp sprites and inactive pool slots.
       if (o.isInstancedMesh && o.userData.trafficBody && o.instanceColor && o.material.visible) {
@@ -147,8 +181,34 @@ function candidates(shown, vp, cache, sections, width) {
             const x=middle.x-CURVE[0], z=middle.z-CURVE[1], drop=CURVE[2]*(x*x+z*z);
             m[13]-=drop; box.min.y-=drop; box.max.y-=drop;
           }
+          // The compact proxy and the detailed model can differ by a
+          // handrail or locking rod. Cull conservatively at the frame edge.
+          if (section.loads) box.expandByScalar(.35);
           if (!lens.intersectsBox(box)) continue;
-          parts.push({id:cache.get(section),m,geometry:section,material:o.material,
+          if (section.loads) {
+            const compact={id:cache.get(section),m,geometry:section,material:o.material,
+              rank:2,n:section.sourceVertices.length};
+            const detailed=[];
+            let need=0, distance=Infinity, density=0;
+            for (const {id,x,y,z,yaw,cell,paint} of section.loads) {
+              const [radius,n]=fixtures.get(id);
+              const p=bound.center.set(x,y,z).applyMatrix4(o.matrixWorld);
+              if (CURVE[2]) p.y-=CURVE[2]*((p.x-CURVE[0])**2+(p.z-CURVE[1])**2);
+              bound.radius=radius;
+              if (!lens.intersectsSphere(bound)) continue;
+              const w=e[3]*p.x+e[7]*p.y+e[11]*p.z+e[15];
+              density=Math.max(density,scale/Math.max(.001,w));
+              centre.copy(p).applyMatrix4(vp);
+              distance=Math.min(distance,centre.x**2+centre.y**2);
+              pose.makeRotationY(yaw).setPosition(x,y,z).premultiply(o.matrixWorld).setPosition(p);
+              detailed.push({id,m:pose.toArray(),paint,rank:1.3,model:o,root,n,freightCell:cell});
+              need+=n;
+            }
+            if (density>=3) yards.push({compact,detailed,need,distance});
+            else parts.push(compact);
+            continue;
+          }
+          (section.equipment ? far : parts).push({id:cache.get(section),m,geometry:section,material:o.material,
             rank:2,n:section.sourceVertices.length});
         }
         return;
@@ -156,6 +216,10 @@ function candidates(shown, vp, cache, sections, width) {
       const fixture = fixtures.get(id);
       if (fixture) {
         bound.center.setFromMatrixPosition(o.matrixWorld);
+        if (CURVE[2]) {
+          const p=bound.center;
+          p.y-=CURVE[2]*((p.x-CURVE[0])**2+(p.z-CURVE[1])**2);
+        }
         bound.radius = fixture[0]*o.matrixWorld.getMaxScaleOnAxis();
         if (!lens.intersectsSphere(bound)) return;
       } else {
@@ -172,9 +236,34 @@ function candidates(shown, vp, cache, sections, width) {
         const x = (center?.x ?? m[12])-CURVE[0], z = (center?.z ?? m[14])-CURVE[1];
         m[13] -= CURVE[2]*(x*x+z*z);
       }
+      if (o.userData.equipment) {
+        const w=e[3]*m[12]+e[7]*m[13]+e[11]*m[14]+e[15];
+        density=Math.max(density,scale/Math.max(.001,w));
+        need+=fixture[1];
+        near.push({id,m,paint:o.userData.paint,rank:1.2,model:o,root,n:fixture[1],equipment:true});
+        return;
+      }
       parts.push({id:key, m, geometry, material:o.material, rank, model:id && o, root,
         n: id ? fixture?.[1] ?? ({dragon:52000,amphib:56500,ssbn_dock:39000})[id] ?? (id.startsWith('trawler') ? 17000 : 65000) : geometry.attributes.position.count});
     });
+    // Use a single level for the visible yard. At a wider angle keep
+    // the compact kit in Unreal, including all the smaller cargo rows.
+    // Never spend the approach budget on hundreds of separate vehicles.
+    if (density>=1.85 && need<=allowance && near.length<=76) {
+      parts.push(...near);
+      allowance-=need;
+    } else parts.push(...far);
+  }
+  // Prefer complete stacks near the centre of the view. The compact
+  // format remains available for a wide approach and the rest of the port.
+  let vertices=440000, slots=144;
+  for (const {compact,detailed,need} of yards.sort((a,b)=>a.distance-b.distance)) {
+    if (need>vertices || detailed.length>slots) parts.push(compact);
+    else {
+      vertices-=need;
+      slots-=detailed.length;
+      parts.push(...detailed);
+    }
   }
   parts.push(...shoreline(shown,vp,lens,width),...visibleGroves(shown,vp,lens,width));
   return parts.sort((a,b) => a.rank-b.rank);
@@ -194,7 +283,42 @@ export function unrealCamera(scene, camera, sun, sky) {
   const uniforms = {feed:{value:null}, warp:{value:new THREE.Matrix3()},
     distanceMap:{value:null}, hasDepth:{value:false}, fromSample:{value:new THREE.Matrix4()},
     clip:{value:new THREE.Vector2()}};
+  // The live water data shares the solid capture. Only the game's
+  // charted sea reads its slopes. Keep it out of the depth-only pass.
+  let water;
+  function bindSea(mesh,fields) {
+    water={mesh,fields};
+    fields.wfNativeView={value:new THREE.Matrix4()};
+    fields.wfNativeSea=uniforms.feed;
+    fields.wfUseNativeSea={value:false};
+  }
+  function ocean(mode) {
+    if (mode!=='EO' || !water?.mesh.visible) return;
+    const {mesh,fields}=water;
+    const {x,z}=mesh.position, w=fields.wfWeather.value;
+    // Copy before the first upload. A pause, replay or different scene
+    // may already own these mutable uniforms when a still returns.
+    return [x,z,mesh.scale.x,...CURVE,...fields.wfWind.value.toArray(),
+      w.x,w.y,w.z,wakeClock.value,...fields.wfTrain.value.flatMap(train=>train.toArray())];
+  }
   const shadowOnly = new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false});
+  // At orbital ranges the native shadow map may not resolve an aircraft
+  // on the ramp. Let the game's fitted directional map reach the new
+  // surface in the same pass, after native colour and before weather.
+  const groundShadow=new THREE.ShadowMaterial({color:0x17202c,transparent:true,depthWrite:false});
+  groundShadow.onBeforeCompile=shader=>{
+    // Account for metre-depth quantisation and projection roundoff at
+    // the 126 km SORTIE lens. Lift only the translucent shadow pass.
+    // This lets shadows reach the thin paint and stains on the slab.
+    shader.vertexShader=shader.vertexShader.replace('#include <project_vertex>',`
+      #include <project_vertex>
+      // The loading bays sit 65-115 mm above the ground. Compensate
+      // along the camera axis at grazing angles to keep shadow edges
+      // continuous on these patches without altering the opaque depth.
+      float apron=.105/max(.25,abs(viewMatrix[1].z));
+      vec4 lift=projectionMatrix*vec4(0.,0.,apron+.12-.000002*mvPosition.z,0.);
+      gl_Position.z=(gl_Position.z+lift.z)*gl_Position.w/(gl_Position.w+lift.w);`);
+  };
   const layer = new THREE.Mesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial({
     uniforms, transparent:true, depthWrite:true, depthTest:true,
     vertexShader:`varying vec2 screenXY;
@@ -206,12 +330,25 @@ export function unrealCamera(scene, camera, sun, sky) {
       uniform mat4 fromSample;
       uniform vec2 clip;
       varying vec2 screenXY;
+      // Alpha byte 1 carries a wave sample. It must not bleed a coloured
+      // border onto a solid, even under subpixel reprojection.
+      vec3 solid(ivec2 p,ivec2 edge) {
+        vec4 c=texelFetch(feed,clamp(p,ivec2(0),edge),0);
+        return c.a>.5 ? c.rgb : vec3(0.);
+      }
       void main() {
         vec3 previous=warp*vec3(screenXY,1.);
         if (previous.z<=0. || any(greaterThan(abs(previous.xy),vec2(previous.z)))) discard;
         vec2 sampleUV=.5+.5*vec2(1.,-1.)*previous.xy/previous.z;
         vec4 color=texture2D(feed,sampleUV);
         if(color.a<.5) discard;
+        if(color.a<.999) {
+          ivec2 edge=textureSize(feed,0)-1;
+          vec2 q=sampleUV*vec2(edge+1)-.5;
+          ivec2 p=ivec2(floor(q)); vec2 f=fract(q);
+          color.rgb=mix(mix(solid(p,edge),solid(p+ivec2(1,0),edge),f.x),
+            mix(solid(p+ivec2(0,1),edge),solid(p+ivec2(1,1),edge),f.x),f.y);
+        }
         gl_FragDepth=0.;
         if (hasDepth) {
           // Depth is camera-forward distance, not range to the pixel.
@@ -246,9 +383,9 @@ export function unrealCamera(scene, camera, sun, sky) {
   // A seek can cross a period without access. A saved-game reset clears
   // this history, and no preview crosses a platform or a variant change.
   const recent = [], sections = new WeakMap();
-  const proxies = new WeakMap(), beaches = new WeakSet();
+  const proxies = new WeakMap(), groundModels = new WeakSet();
   function prepareGround(root) {
-    for (const {model} of prepareBeaches(root) || []) beaches.add(model);
+    for (const {model} of prepareTerrain(root)) groundModels.add(model);
   }
   let subjects = [];
   function prepare(mesh) {
@@ -262,6 +399,7 @@ export function unrealCamera(scene, camera, sun, sky) {
   function render(draw) {
     if (!layer.visible || !last?.distances || last.partial) return draw();
     const replaced=[];
+    groundShadow.opacity=.86*sun.intensity/Math.max(.001,sun.intensity+.58*sky.intensity);
     try {
       for (const {entry} of subjects) {
         const root=entry.scn.group, yard=last.yards.has(root.id);
@@ -273,20 +411,30 @@ export function unrealCamera(scene, camera, sun, sky) {
             o.material=maskedCrowns(o,stand);
             return;
           }
-          // Retain the local shoreline under a moving preview, including
+          // Retain the local terrain under a moving preview, including
           // newly exposed pixels outside the old native image.
-          if (beaches.has(o) && !last.vp.equals(vp)) return;
+          if (groundModels.has(o) && !last.vp.equals(vp)) return;
           const split=yard && proxies.get(o);
           if (!split && !last.models.has(o.id)) return;
           replaced.push([o,o.geometry,o.material]);
           if (split) {
+            maskFreight(split,last.freight.get(o.id));
             o.geometry=split;
-            o.material=[o.material,shadowOnly];
+            o.material=split.groups.length>2
+              ? [o.material,shadowOnly,last.equipment.has(root.id)?shadowOnly:o.material]
+              : [o.material,shadowOnly];
+          } else if (groundModels.has(o) && sun.castShadow && o.receiveShadow) {
+            o.material=groundShadow;
           } else o.material=shadowOnly;
         });
       }
+      if (last.water && water) {
+        water.fields.wfNativeView.value.copy(last.vp);
+        water.fields.wfUseNativeSea.value=true;
+      }
       return draw();
     } finally {
+      if (water) water.fields.wfUseNativeSea.value=false;
       for (const [o,geometry,material] of replaced) {
         o.geometry=geometry;
         o.material=material;
@@ -315,13 +463,16 @@ export function unrealCamera(scene, camera, sun, sky) {
     const packet = {seq, width, height, depth:true, mode:view.mode, orbital:!!view.orbital, time:t, shoreClock:wakeClock.value, sites:shown.map(s=>s.entry.pir.key),
       camera:camera.matrixWorld.toArray(), projection:camera.projectionMatrix.toArray(),
       sun:sun.position.clone().sub(sun.target.position).normalize().toArray(),
-      tint:sun.color.toArray(), power:sun.intensity, ambient:sky.intensity, objects:[]};
+      tint:sun.color.toArray(), power:sun.intensity, ambient:sky.intensity, ocean:ocean(view.mode), objects:[]};
     const state = {key, captured, seq, vp:vp.clone(), t, forward:ahead.clone(), ground:current.clone(), width, height};
     state.clip = new THREE.Vector2(-packet.projection[10],packet.projection[14]);
+    state.water=!!packet.ocean;
     state.models = new Set();
     state.yards = new Set();
+    state.equipment = new Set();
+    state.freight = new Map();
     state.groves = new Map();
-    const visible = candidates(shown, vp, cache, sections, width);
+    const visible = candidates(shown, vp, cache, sections, width, view.mode);
     let vertices = 0, fresh = 0, added = 0;
     for (const part of visible) {
       if (vertices + part.n > 1800000 || packet.objects.length >= 400) {
@@ -345,18 +496,24 @@ export function unrealCamera(scene, camera, sun, sky) {
         if (!id) continue;
       }
       vertices += part.n;
-      packet.objects.push({id, m:part.m, crown:part.crown, curve:part.curve});
+      packet.objects.push({id, m:part.m, crown:part.crown, curve:part.curve, paint:part.paint, flow:part.flow});
+      if (part.equipment) state.equipment.add(part.root.id);
       if (part.crown) {
         let roots=state.groves.get(part.batch);
         if (!roots) state.groves.set(part.batch,roots=new Set());
         roots.add(part.rootKey);
       }
-      if (part.model) {
+      if (part.freightCell!==undefined) {
+        const id=part.model.id;
+        if (!state.freight.has(id)) state.freight.set(id,new Set());
+        state.freight.get(id).add(part.freightCell);
+        state.yards.add(part.root.id);
+      } else if (part.model) {
         if (part.model.isMesh) state.models.add(part.model.id);
         else state.yards.add(part.root.id);
       }
     }
-    if (!packet.objects.length) return;
+    if (!packet.objects.length && !packet.ocean) return;
     const response = await fetch('/api/unreal/frame', {method:'POST', signal,
       headers:{'Content-Type':'application/json'}, body:JSON.stringify(packet)});
     if (!response.ok) throw Error('frame '+response.status);
@@ -465,7 +622,7 @@ export function unrealCamera(scene, camera, sun, sky) {
     else last.finished={key,image:ctx.getImageData(0,0,width,height)};
   }
   function dispose() {
-    clear(); scene.remove(layer); layer.material.dispose(); layer.geometry.dispose(); shadowOnly.dispose();
+    clear(); scene.remove(layer); layer.material.dispose(); layer.geometry.dispose(); shadowOnly.dispose(); groundShadow.dispose();
   }
-  return {prepare, prepareGroves, prepareGround, render, update, finishOrbital, park:()=>clear(true), pending:()=>!!pending || refresh || (retry > 0 && performance.now() >= retry), current:()=>displayed, settled:()=>!!displayed && !busy && !pending && !last?.more, hide:()=>{layer.visible=false;}, clear, dispose};
+  return {bindSea, prepare, prepareGroves, prepareGround, render, update, finishOrbital, park:()=>clear(true), pending:()=>!!pending || refresh || (retry > 0 && performance.now() >= retry), current:()=>displayed, settled:()=>!!displayed && !busy && !pending && !last?.more, hide:()=>{layer.visible=false;}, clear, dispose};
 }

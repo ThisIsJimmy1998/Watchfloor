@@ -15,7 +15,7 @@ import {portLife} from './yulin-life.js';
 import {compactKit} from './coastal-batches.js';
 import {courtyardBlocks} from './yulin-courts.js';
 import {streetDraft} from './yulin-streets.js';
-import {inset, paint, hash, P} from './target-works.js';
+import {recordFreight, inset, paint, hash, P} from './target-works.js';
 import {company} from './scenes-sea.js';
 import {coastalGroves} from './coastal-groves.js';
 import {delivery, liftTruck, officeHut, pedestrian, planted, quayRamp, stockpile, yardRoads} from './harbour-detail.js';
@@ -56,10 +56,12 @@ function strip(line, w, head = true) {
 
 // The workshops use one vertex kit for all static materials. Pack their
 // shared edges before mounting them to reduce the long-lived buffers.
-function portMesh(group,d,faces) {
+function portMesh(group,d,{faces,small,freight}) {
   const [mesh]=d.build(group,0,weatheredWorks()).children;
   mesh.geometry=compactKit(mesh.geometry);
   mesh.userData.fallbackFaces=faces;
+  mesh.userData.equipmentFaces=small;
+  mesh.userData.freight=freight;
 }
 
 // Draw the complete original kit in the browser. Keep track of the fixed
@@ -67,19 +69,43 @@ function portMesh(group,d,faces) {
 // the surrounding paving and equipment exactly once. d.where and d.level
 // include the shared harbour's offset in the two-part exercise.
 function portDetails(group,d) {
-  const faces=[];
+  const faces=[], small=[], freight=recordFreight(d);
   function place(id,x,z,yaw=0,level=d.level) {
     const marker=new THREE.Object3D(), [east,south]=d.where(x,z);
     marker.position.set(east,level,south);
     marker.rotation.y=yaw;
     marker.userData.unrealAsset=id;
     group.add(marker);
+    return marker;
   }
+  // Follow the actual draft frame, including an angled bed inside a
+  // rotated loading lane. Do not reconstruct parked positions from seeds.
+  d.equipment=(id,x,z,first,tones,condenser)=>{
+    const [px,pz]=d.where(x,z), [fx,fz]=d.where(x+1,z);
+    const anchor=place(id,x,z,Math.atan2(pz-fz,fx-px));
+    anchor.userData.equipment=true;
+    if (tones) anchor.userData.paint=tones.flatMap(({color,sar,ir})=>
+      [...new THREE.Color(color).toArray(),sar,ir].map(v=>Math.round(v*255)));
+    // The optional refrigerated unit belongs to the original shed kit.
+    if (condenser) {
+      small.push([first,condenser[0]]);
+      first=condenser[1];
+    }
+    small.push([first,d.kit.triangles]);
+    return anchor;
+  };
   function fixture(id,x,z,build,yaw) {
     const first=d.kit.triangles;
     build();
     faces.push([first,d.kit.triangles]);
     place(id,x,z,yaw);
+  }
+  function fallback(start,end) {
+    faces.push([start,end]);
+  }
+  function shop(id,x,z,length,width,height,options) {
+    d.shed(x,z,length,width,height,{...options,onStructure:fallback});
+    place(id,x,z,options.yaw);
   }
   function portal(x,z,{yaw=0,slew=0,paintOf=P.crane}={}) {
     const tint=paintOf===P.crane ? '_grey' : '';
@@ -119,10 +145,15 @@ function portDetails(group,d) {
       place('bollard',occupied && Math.abs(28-u+102)<1 ? u-2.5 : u,z,Math.PI/2);
     }});
   }
-  return {faces,fixture,portal,stores,brow,camel,fender,quayEdge,pierEdge};
+  return {faces,small,freight,place,fixture,portal,stores,brow,camel,fender,quayEdge,pierEdge,shop,fallback};
 }
 
 // ---------------------------------------------------------------------- the east pier and the base behind it
+// Use the original outline, including dock cutouts, and the same pour
+// grid from both east-base origins. Align each finger to its own joints.
+function hardstand(g,points,surface,kind,x=0,z=0,yaw=0) {
+  land(g,points,surface).userData.paving={kind,origin:[x,z],yaw};
+}
 const QUAY = -196, BERTHS = [-405, -135, 135, 405], DECK = 4.2, YARD = 3.15, FAR = 3000;
 export const BASE_COAST = [[FAR, 1480], [2350, 1430], [2020, 1310], [1850, 1160], [1800, 1000], [1870, 700], [1830, 380], [1640, 100], [1380, -150], [1100, -280], [900, -326], [770, -336],
   [640, -338], [-640, -338], [-760, -332], [-950, -300], [-1200, -200], [-1480, 20], [-1700, 330], [-1800, 700], [-1760, 1000], [-1810, 1165], [-2000, 1330], [-2300, 1440], [-FAR, 1500]];
@@ -141,9 +172,9 @@ export function eastBase(g, rnd, oz, {alongside = [], extra} = {}) {
   for (const [x, z, rx, rz] of [[-1550, 460, 330, 375], [-1310, 95, 330, 200], [1560, 240, 295, 210], [1680, 740, 265, 365]]) {
     shallows(g, x, z + oz, rx, rz, 0x368787, .5, {depth: 7, reef: .42});
   }
-  land(g, yard, {h: YARD, color: 0x8f8f86, sar: .22, kind: 'concrete', edge: 'none'});
-  land(g, rect(-640, -520 + oz, 640, QUAY + oz), {h: DECK, color: C.concrete, sar: .22, kind: 'concrete', edge: 'wall'});
-  land(g, rect(706, -350 + oz, 744, 270 + oz), {h: 3.6, color: 0x8d8e8a, sar: .22, kind: 'concrete', edge: 'wall'});
+  hardstand(g, yard, {h: YARD, color: 0x8f8f86, sar: .22, kind: 'concrete', edge: 'none'},8,0,oz);
+  hardstand(g, rect(-640, -520 + oz, 640, QUAY + oz), {h: DECK, color: C.concrete, sar: .22, kind: 'concrete', edge: 'wall'},9,0,oz);
+  hardstand(g, rect(706, -350 + oz, 744, 270 + oz), {h: 3.6, color: 0x8d8e8a, sar: .22, kind: 'concrete', edge: 'wall'},13,725,oz-321);
   // two rubble breakwaters close the bay and leave a mouth of 580 m between their heads
   const arms = [[[-1820, 840], [-1450, 900], [-940, 1070], [-290, 1092]], [[1900, 1140], [1500, 1120], [1000, 1100], [290, 1052]]];
   for (const arm of arms) land(g, shift(strip(arm, 36), oz), {h: 4.6, color: 0x6e6b63, sar: .55, kind: 'rock', edge: 'riprap'});
@@ -183,15 +214,32 @@ export function eastBase(g, rnd, oz, {alongside = [], extra} = {}) {
   d.in(0, oz, 0, () => {
     d.claim(725, -40, 44, 630, 0);
     d.quay(706, -336, 706, 268, {drop: 3.6}); d.quay(744, 268, 744, -336, {drop: 3.6}); d.quay(706, 270, 744, 270, {drop: 3.6, fenders: false});
-    d.box(719, -36, .7, 590, .7, P.pipe, .3); d.box(721, -36, .5, 590, .5, rgb(0x7f878c, .9, .55), .3); d.line(731, -330, 731, 262, .2, yellow, .06, 3, 3);
-    for (let z = -260; z < 260; z += 130) { d.box(725, z, 30, 1, 1, P.steel, 6); for (const x of [711, 739]) d.box(x, z, 1, 1, 6, P.steel); d.box(719.6, z + 4, 4, 3, 2.2, P.galv); }
+    const pipeStart=d.kit.triangles;
+    d.box(719, -36, .7, 590, .7, P.pipe, .3); d.box(721, -36, .5, 590, .5, rgb(0x7f878c, .9, .55), .3);
+    // The 46 saddle sections are 12.6 m long. Close the two remaining
+    // lengths at the same end planes as the original 590 m service run.
+    const north=d.equipment('pipe_end',720,-328.72,pipeStart);
+    north.scale.z=4.56;
+    const south=details.place('pipe_end',720,256.08);
+    south.scale.z=5.84;
+    south.userData.equipment=true;
+    d.line(731, -330, 731, 262, .2, yellow, .06, 3, 3);
+    for (let z=-260;z<260;z+=130) {
+      const first=d.kit.triangles;
+      d.box(725,z,30,1,1,P.steel,6);
+      for (const x of [711,739]) d.box(x,z,1,1,6,P.steel);
+      d.box(719.6,z+4,4,3,2.2,P.galv);
+      d.equipment('fuel_gantry',725,z,first);
+    }
     // Silver service main, dark saddles and bright collars run the
     // length of the concrete apron, with transverse pour lines.
     for (let i = 0; i < 46; i++) {
       const z = -321 + 12.6 * i;
       d.plate(725, z, 31.8, .15, P.joint, .074);
+      const first=d.kit.triangles;
       d.box(720, z + .86, 3.65, .59, .34, P.dark);
       for (const x of [719, 721]) d.box(x, z + .86, .9, .34, .83, P.galv, .27);
+      d.equipment('pipe_rack',720,z+.86,first);
       if (i % 4 === 0) d.plate(735, z + 6, 5.3, 9.7, P.fresh, .052);
     }
     d.lamps(713, -320, 713, 250, 12); d.shed(733, -322, 10, 14, 4, {style: 'flat', seed: 8}); d.box(725, 258, 6, 6, 1, P.kerb); d.pole(725, 258, .2, 9, P.white, 1); d.cyl(725, 258, .6, 1, P.green, 10);
@@ -216,11 +264,11 @@ export function eastBase(g, rnd, oz, {alongside = [], extra} = {}) {
   // ---- inland: the coast road, the stores sheds behind the wharf, then workshops, transport, headquarters and barracks
   d.in(0, oz, 0, () => {
     d.road([[-FAR, -555], [-781, -555]], 9); d.road([[890, -555], [FAR, -555]], 9);
-    backPort(d);
+    backPort(d,details);
     details.stores(-430,11,16);
     details.stores(-230,12,16);
-    d.shed(-20, -650, 180, 60, 14, {roof: P.roofGrey, style: 'vault', doors: 6, seed: 13, apron: 16}); details.stores(240,14,16);
-    d.shed(470, -640, 110, 70, 13, {roof: P.roofGreen, doors: 4, seed: 15, apron: 14});
+    details.shop('dock_vault_grey', -20, -650, 180, 60, 14, {roof: P.roofGrey, style: 'vault', doors: 6, seed: 13, apron: 16}); details.stores(240,14,16);
+    details.shop('east_green', 470, -640, 110, 70, 13, {roof: P.roofGreen, doors: 4, seed: 15, apron: 14});
     for (const [x, z, c, b] of [[-520, -598, 0x5b6148, true], [-353, -596, 0x7c8a90, false], [-110, -600, 0x7c8a90, true], [205, -597, 0x5b6148, false], [520, -594, 0x7c8a90, true]]) d.lorry(x, z, .1, c, b);
     d.containers(660, -610, 3, 4, 2, {detailed: true, seed: 21, yaw: Math.PI / 2});
     // power house and the fuel farm that feeds the pier
@@ -261,7 +309,7 @@ export function eastBase(g, rnd, oz, {alongside = [], extra} = {}) {
   eastLighting(lights, oz);
   portLife(g,true,oz);
   finish();
-  portMesh(g,d,details.faces);
+  portMesh(g,d,details);
   const open = (x, z) => !(x > -1838 && x < -1690 && Math.abs(z-oz-850)<34) && within(ground, x - 16, z) && within(ground, x + 16, z) && within(ground, x, z + 22) && !within(yard, x, z) && !d.taken(x, z, 8);
   // Match both views of the waterfront, including the banks and the
   // slopes above the town. Each root follows its own terrain triangle.
@@ -322,7 +370,7 @@ export const yulin = {
     const fleet = {true: ['lhd', 'lhd', 'lhd', 'lhd'], benign: ['roro', 'roro', 'hospital', 'roro'], different: ['minelayer', 'auxiliary', 'minelayer', 'auxiliary']}[v];
     // the minelayer and the ammunition ship end about 60 m abaft amidships: their after brow stands further forward
     eastBase(g, random('yulin/east'), 0, {alongside: fleet.map(kind => ({minelayer: -45, auxiliary: -45}[kind] ?? true))});
-    for (const x of [-560, 560]) things.mobileCrane(g, x, -226, 90, DECK);
+    for (const x of [-560, 560]) things.mobileCrane(g, x, -226, 90, DECK).userData.unrealAsset='mobile_90';
     const xs = BERTHS, berth = [];
     fleet.forEach((kind, i) => { const s = ship(kind, xs[i], QUAY + 9 + ({lhd: 18, roro: 13.5, hospital: 12.5, minelayer: 7.5, auxiliary: 8.5}[kind]), 90); g.add(s); berth.push(s); });
     const top = raised(g, DECK);
@@ -330,7 +378,7 @@ export const yulin = {
     if (v === 'benign') { grid(12, 6, -360, -440, 22, 20, (x, z) => things.bus(top, x, z, .12));
       for (const [x, z] of [[-60, -300], [120, -330], [-250, -290], [330, -300]]) things.crowd(top, x, z, 70, 34); }
     if (v === 'different') { things.mines(top, -300, -440, 6, 34); things.mines(top, 130, -440, 6, 34);
-      things.mobileCrane(top, -400, -240, 80); things.mobileCrane(top, 140, -240, 100); things.mines(top, -390, -262, 1, 8); }
+      things.mobileCrane(top, -400, -240, 80).userData.unrealAsset='mobile_80'; things.mobileCrane(top, 140, -240, 100).userData.unrealAsset='mobile_100'; things.mines(top, -390, -262, 1, 8); }
     if (ccd) { for (const s of berth) things.net(g, s.userData.x, s.userData.z, 262, 60); things.net(g, -200, -420, 520, 150); things.smoke(g, 60, -60, 300, 14); things.smoke(g, -420, -160, 220, 9); }
     return [...xs.map(x => [x, -178, 120]), [-100, -420, 260]];
   },
@@ -395,14 +443,14 @@ export const yulin = {
     shelf(g, 760, -250, 1400, -140); shallows(g, -120, -40, 760, 150, 0x2f7f8d, .5); shallows(g, -470, 420, 260, 130, 0x2f7f8d, .5); shallows(g, -860, 30, 260, 150, 0x2f7f8d, .45);
     shallows(g, 1180, -85, 550, 250, 0x368787, .5, {depth: 5.3, reef: .56});
     shallows(g, -850, 870, 300, 340, 0x368787, .5, {depth: 6.4, reef: .49});
-    for (const camp of camps) land(g, camp, {h: 3.2, color: 0x8f8f86, sar: .22, kind: 'concrete', edge: 'none'});
+    for (const camp of camps) hardstand(g, camp, {h: 3.2, color: 0x8f8f86, sar: .22, kind: 'concrete', edge: 'none'},8);
     // The wharf, with the two dry docks cut into it from the quay face.
     const docks = [-330, -130], HEAD = -345, FACE = -150, mouth = x => [[x + 20, FACE], [x + 20, HEAD], [x - 20, HEAD], [x - 20, FACE]];
-    land(g, [[-700, -420], [700, -420], [700, FACE], ...mouth(docks[1]), ...mouth(docks[0]), [-700, FACE]], {h: 4, color: C.concrete, sar: .22, kind: 'concrete', edge: 'wall'});
+    hardstand(g, [[-700, -420], [700, -420], [700, FACE], ...mouth(docks[1]), ...mouth(docks[0]), [-700, FACE]], {h: 4, color: C.concrete, sar: .22, kind: 'concrete', edge: 'wall'},10);
     const piers = [-450, -250, -50, 150], south = [330, 400, 470], ev = [], dry = v === 'benign', home = v === 'different' ? [0, 1, 2, 3] : [0, 2], deck = {h: 3.6, color: 0x8d8e8a, sar: .3, kind: 'concrete', edge: 'wall'};
-    for (const x of piers) land(g, rect(x - 9, FACE - 2, x + 9, 30), deck);
-    land(g, rect(430, FACE - 2, 440, 112), deck); land(g, rect(-660, 262, -540, 612), deck);
-    for (const z of south) land(g, rect(-542, z - 7, -390, z + 7), {...deck, h: 3.4}); land(g, rect(-542, 558, -250, 574), {...deck, h: 3.4});
+    for (const x of piers) hardstand(g, rect(x - 9, FACE - 2, x + 9, 30), deck,11,x,-143);
+    hardstand(g, rect(430, FACE - 2, 440, 112), deck,12,435,-152); hardstand(g, rect(-660, 262, -540, 612), deck,15,0,2);
+    for (const z of south) hardstand(g, rect(-542, z - 7, -390, z + 7), {...deck, h: 3.4},12,-535,z,-Math.PI/2); hardstand(g, rect(-542, 558, -250, 574), {...deck, h: 3.4},12,-535,566,-Math.PI/2);
     const lights = lightsOf(), {d,crowns,finish}=streetDraft(g,lights,false);
     const details=portDetails(g,d);
     const solid = [[-700, docks[0] - 20], [docks[0] + 20, docks[1] - 20], [docks[1] + 20, 700]];
@@ -435,13 +483,13 @@ export const yulin = {
         d.plate(x, HEAD - .7, 42.8, 1.4, P.kerb, .07); d.shed(x, -372, 24, 13, 5, {style: 'flat', seed: 60 + i}); d.figures(String(i + 1), x + 34, -164, 7, white, .06);
         for (const z of [-338, -250, -165]) for (const s of [-1, 1]) d.mast(x + s * 41, z, 26, Math.PI / 2);
       });
-      workshopQuay(d);
+      workshopQuay(d,details);
       // the big sheds: a fitting-out hall with its doors to the quay, the main workshops, stores, offices
       details.fixture('ship_hall',330,-300,()=>d.hall(330,-300,120,70,22,{open:.35})); d.plate(330, -215, 60, 100, P.fresh, .045); d.rails(330, -262, 330, -156, 8);
-      d.shed(-560, -330, 130, 60, 16, {roof: P.roofBlue, style: 'vault', doors: 4, seed: 51, apron: 18});
-      d.shed(-230, -262, 110, 44, 11, {roof: P.roofGrey, doors: 4, seed: 52, yaw: Math.PI / 2, apron: 0}); d.shed(48, -366, 100, 44, 11, {roof: P.roofBlue, doors: 4, seed: 53, apron: 14});
-      d.shed(-28, -262, 64, 34, 9, {roof: P.roofGreen, doors: 2, seed: 54, yaw: -Math.PI / 2, apron: 10}); d.containers(126, -262, 5, 4, 2, {detailed: true, seed: 11}); d.plate(126, -262, 80, 30, P.fresh, .045);
-      d.block(566, -392, 96, 15, 3, {seed: 55}); d.carPark(566, -366, 24, 1, {seed: 14, fill: .5}); d.shed(600, -262, 40, 26, 7, {roof: P.roofGrey, doors: 2, seed: 56});
+      details.shop('dock_vault_blue', -560, -330, 130, 60, 16, {roof: P.roofBlue, style: 'vault', doors: 4, seed: 51, apron: 18});
+      details.shop('basin_52', -230, -262, 110, 44, 11, {roof: P.roofGrey, doors: 4, seed: 52, yaw: Math.PI / 2, apron: 0}); details.shop('basin_53', 48, -366, 100, 44, 11, {roof: P.roofBlue, doors: 4, seed: 53, apron: 14});
+      details.shop('basin_54', -28, -262, 64, 34, 9, {roof: P.roofGreen, doors: 2, seed: 54, yaw: -Math.PI / 2, apron: 10}); d.containers(126, -262, 5, 4, 2, {detailed: true, seed: 11}); d.plate(126, -262, 80, 30, P.fresh, .045);
+      d.block(566, -392, 96, 15, 3, {seed: 55}); d.carPark(566, -366, 24, 1, {seed: 14, fill: .5}); details.shop('basin_56', 600, -262, 40, 26, 7, {roof: P.roofGrey, doors: 2, seed: 56});
       d.fence([[628, -205], [672, -205], [672, -236]], 2.4); for (let i = 0; i < 3; i++) { d.box(640 + i * 12, -196, 6, 4, 3.2, P.steel); d.box(640 + i * 12, -196, 2.4, 5, .8, P.dark, 3.2); }
       for (const x of [-650, -520, -400, -30, 60, 240, 420, 560, 660]) d.mast(x, -176, 26);
       for (const [a, b] of [[-700, -458], [-442, -8], [8, 442], [458, 700]]) d.fence([[a, -419.5], [b, -419.5]], 2.8);
@@ -497,8 +545,8 @@ export const yulin = {
       pedestrian(d, -581, 492, 9, Math.PI / 2);
       d.quay(-540, 612, -540, 262, {drop: 3.6, dressed: true}); d.rails(-552, 606, -552, 270); details.portal(-552, 436, {yaw: Math.PI / 2, slew: Math.PI});
       for (let z = 272; z < 612; z += 10) d.plate(-600, z, 120, .16, P.joint, .04); for (let x = -650; x < -540; x += 10) d.plate(x, 437, .16, 350, P.joint, .04);
-      d.shed(-618, 318, 70, 34, 10, {roof: P.roofBlue, doors: 3, seed: 71, yaw: -Math.PI / 2, apron: 10}); d.shed(-618, 420, 90, 34, 11, {roof: P.roofGrey, doors: 4, seed: 72, yaw: -Math.PI / 2, apron: 10});
-      d.shed(-622, 520, 60, 26, 8, {roof: P.roofBlue, doors: 2, seed: 73, yaw: -Math.PI / 2, apron: 8}); d.containers(-610, 586, 3, 3, 2, {seed: 5});
+      details.shop('south_71', -618, 318, 70, 34, 10, {roof: P.roofBlue, doors: 3, seed: 71, yaw: -Math.PI / 2, apron: 10}); details.shop('south_72', -618, 420, 90, 34, 11, {roof: P.roofGrey, doors: 4, seed: 72, yaw: -Math.PI / 2, apron: 10});
+      details.shop('south_73', -622, 520, 60, 26, 8, {roof: P.roofBlue, doors: 2, seed: 73, yaw: -Math.PI / 2, apron: 8}); d.containers(-610, 586, 3, 3, 2, {seed: 5});
       for (const z of [290, 365, 435, 505, 592]) d.mast(-566, z, 26, Math.PI / 2);
       for (let i = 0; i < 26; i++) d.stain(['grime', 'oil', 'scuff'][i % 3], -655 + 110 * hash(i, 41), 270 + 335 * hash(i, 42), 5 + 12 * hash(i, 43), 5 + 10 * hash(i, 44), 0, true);
     }, 3.6);
@@ -538,9 +586,9 @@ export const yulin = {
       d.fence([[-658,272],[-864,272],[-864,434]],2.8);
       d.fence([[-864,446],[-864,620],[-658,620]],2.8);
     }, 3.2);
-    land(g, [[701,-401],[831,-401],[838,-289],[819,-268],[804,-259],
+    hardstand(g, [[701,-401],[831,-401],[838,-289],[819,-268],[804,-259],
       [801,-241],[796,-236],[742,-236],[722,-230],[699,-230],[699,-277]],
-      {h:3.2,color:0xb8ab96,kind:'sand',edge:'wall'});
+      {h:3.2,color:0xb8ab96,kind:'sand',edge:'wall'},14);
     d.in(0,0,0,()=>shoreWorks(d),3.2);
     d.in(773,-196,1.39,()=>workPontoon(d));
     d.in(0, 0, 0, () => harbourTown(d, lights), 3);
@@ -550,7 +598,7 @@ export const yulin = {
     westLighting(lights, piers, south);
     portLife(g,false);
     finish();
-    portMesh(g,d,details.faces);
+    portMesh(g,d,details);
     const open = (x, z) => within(ground, x - 16, z) && within(ground, x + 16, z) && within(ground, x, z + 22) && within(ground, x, z - 22) && !camps.some(c => within(c, x, z)) && !d.taken(x, z, 8);
     const forest=random('yulin/valley');
     for(const [left,top,right,bottom,trees] of [

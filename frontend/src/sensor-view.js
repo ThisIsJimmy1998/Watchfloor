@@ -543,7 +543,7 @@ function initializeSensorView(world, build, renderer) {
     drawn.triangles = renderer.info.render.triangles;
   }
   const film = createFilm(renderer);
-  const ground = createWorldGround();
+  const ground = createWorldGround(native);
   // Down-looking sensors never need the free-look sky and terrain passes.
   let horizon;
   // the region's cities as buildings, near the camera of a free look (city-build.js)

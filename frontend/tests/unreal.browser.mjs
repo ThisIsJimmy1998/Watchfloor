@@ -7,6 +7,7 @@ import {mkdir, writeFile} from 'node:fs/promises';
 import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
 import {chromium} from '@playwright/test';
+import {Matrix4,Vector3} from 'three';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const address = new URL('/__sensor_probe?unreal=1', process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8876/');
@@ -46,16 +47,89 @@ const {outputFiles} = await build({
     };
     // Location in island metres, field width, look azimuth/elevation, sensor and variant.
     const works = {
+      'short-bay': [810,-318,32,149,34,'EO','freight_20'],
+      'reef-stores': [1146,-190,60,111,35,'EO','freight_40'],
+      'reef-forms': [631,-251,44,187,34,'EO','stock_form_1'],
+      'reef-freight-orbit': [1142,-203,96,175,62,'EO','freight_40'],
+      'reef-freight-sar': [810,-318,65,87,61,'SAR','freight_20'],
       shelters: [-230,-196,99,132,28,'EO','shelter_open'],
       'orbital-shelters': [-214,-186,205,126,66,'EO','shelter_closed'],
       'tank-farm': [455,-311,106,142,41,'EO','farm_tank'],
       'harbour-tanks': [726,-342,70,106,66,'IR','farm_tank'],
       station: [703,-136,56,146,30,'EO','reef_dome'],
       'station-radar': [719,-98,146,125,54,'SAR','reef_dome'],
+      'west-vault': [-68,-189,104,126,26,'EO','vault_open'],
+      'hangar-apron': [-14,-179,242,115,65,'EO','vault_closed'],
+      'flight-office': [102,-192,71,39,34,'EO','reef_office'],
+      'fire-station': [388,-52,62,129,31,'EO','reef_fire'],
+      'shop-bays': [-400,-258,114,132,33,'EO','workshop_long'],
+      'east-shops': [958,-177,298,96,65,'EO','workshop_pair'],
+      'east-vault': [1210,-93,118,94,37,'EO','vault_closed'],
+      'roof-radar': [-219,-260,185,91,57,'SAR','workshop_west'],
+      'vault-heat': [-14,-195,218,145,46,'IR','vault_open'],
+      'stand-three': [-50,-80,63,128,43,'EO','dragon'],
+      'runway-pours': [-1230,165,175,95,57,'EO','paving-5'],
+      'free-stand': [-46,-76,94,0,62,'EO','dragon'],
     };
     // The same docks are flooded in the ordinary case and hold hulls on
     // blocks in the maintenance variant. No alternate asset is added by a test.
+    const wash={
+      'bow-wave': ['COMBATANTS',-45,-353,80,'EO','wash_bow',221,37],
+      'stern-wash': ['COMBATANTS',-34,-514,94,'EO','wash_stern',107,34],
+      'shoulder': ['COMBATANTS',-30,-420,78,'EO','wash_side',85,31],
+      'wake-orbit': ['COMBATANTS',30,433,286,'EO','wash_stern',172,64],
+      'free-wash': ['COMBATANTS',-35,-486,83,'EO','wash_stern',0,62],
+      'carrier-wash': ['SORTIE',44,653,132,'EO','wash_stern',221,32],
+      'carrier-bow': ['SORTIE',58,1227,165,'EO','wash_bow',124,38],
+      'cruiser-crest': ['SAG',58,34,117,'EO','wash_bow',156,31],
+      'cruiser-orbit': ['SAG',-60,-35,348,'EO','wash_stern',58,68],
+      'launch-wash': ['SORTIE',-30,196,76,'EO','wash_bow',144,42,'different'],
+      'wake-thermal': ['COMBATANTS',-34,-506,108,'IR','destroyer',195,47],
+      'wake-radar': ['COMBATANTS',-34,-496,176,'SAR','destroyer',251,63],
+    };
     const port = {
+      'locking-bars': ['AMPHIB',509,-457,46,'EO','freight_40',126,29],
+      'formwork': ['SUBS',-620,-245,24,'EO','stock_form_2',136,29],
+      'sheet-steel': ['SUBS',-621,-212,26,'EO','stock_plate_1',258,31],
+      'canvas': ['SUBS',-517,-245,24,'EO','stock_tarp_3',136,29],
+      'boards': ['SUBS',-515,-217,27,'EO','stock_timber_2',202,31],
+      'triple-stack': ['SUBS',-418,-238,42,'EO','freight_40',211,32],
+      'rail-lane': ['SORTIE',491,-1293,47,'EO','freight_40',229,33],
+      'freight-orbit': ['AMPHIB',-617,-436,85,'EO','freight_40',173,66],
+      'steel-sar': ['SUBS',-615,-226,78,'SAR','stock_plate_3',85,56],
+      'canvas-heat': ['SUBS',-515,-244,40,'IR','stock_tarp_1',129,35],
+      'free-freight': ['SUBS',128,-290,83,'EO','freight_40',0,62],
+      'hoist':['AMPHIB',-559,-216,57,'EO','mobile_90',106,33],
+      'pump-arch':['SORTIE',725,-992,48,'EO','fuel_gantry',155,39],
+      'van-queue':['AMPHIB',-615,-297,39,'EO','delivery_box',119,37],
+      'load-lift':['SUBS',-564,-247,21,'EO','lift_crate',158,32],
+      'sheet-load':['SUBS',-260,-248,24,'EO','delivery_tarp',204,34],
+      'pickup':['SUBS',-584,-222,26,'EO','lift_empty',127,34],
+      'trusses':['SUBS',762,-324,42,'EO','lattice_sand',157,34],
+      'pipe-saddle':['AMPHIB',721,59,24,'EO','pipe_rack',104,36],
+      'terminal':['SORTIE',721,-747,35,'EO','pipe_end',149,38],
+      'van-orbit':['SORTIE',585,-1334,79,'EO','delivery_box',145,61],
+      'idle-boom':['AMPHIB',-399,-226,63,'EO','mobile_80',112,38,'different'],
+      'outer-boom':['AMPHIB',139,-229,65,'EO','mobile_100',179,61,'different'],
+      'free-yard':['SUBS',-568,-222,82,'EO','lattice_gold',0,62],
+      'lift-heat':['SUBS',-567,-247,27,'IR','lift_crate',151,35],
+      'service-sar':['SUBS',-615,417,175,'SAR','delivery_box',239,62],
+      'yard-wide':['SUBS',-99,-275,1110,'EO','ship_hall',210,60],
+      'west-shop':['SUBS',-560,-315,174,'EO','dock_vault_blue',166,28],
+      'east-hall':['AMPHIB',-20,-623,222,'EO','dock_vault_grey',153,34],
+      'green-store':['SORTIE',468,-1622,162,'EO','east_green',193,31],
+      'dock-fitting':['SUBS',-231,-263,171,'EO','basin_52',101,36],
+      'dispatch':['SUBS',553,-293,153,'EO','basin_81',124,47],
+      'north-shops':['SUBS',20,-307,227,'EO','basin_53',121,63],
+      'south-stores':['SUBS',-609,420,348,'EO','south_72',270,62],
+      'south-bays':['SUBS',-620,427,121,'EO','south_72',248,27],
+      'crane-track':['AMPHIB',121,-223,81,'EO','paving-9',150,54],
+      'pier-pours':['SUBS',-251,-72,44,'EO','paving-11',109,52],
+      'fuel-trunk':['SORTIE',726,-987,92,'EO','paving-13',129,54],
+      'fill-yard':['SUBS',759,-294,113,'EO','paving-14',137,50],
+      'free-pier':['SUBS',-470,400,92,'EO','paving-12',0,62],
+      'shop-heat':['SUBS',-47,-261,116,'IR','basin_54',251,35],
+      'vault-sar':['SORTIE',-20,-1650,291,'SAR','dock_vault_grey',85,51],
       'pier-brow':['AMPHIB',-379,-187,34,'EO','gangway_high',41,43],
       'berth-spacer':['SORTIE',-464,-1193,38,'EO','camel_large',139,32],
       'floating-fender':['SORTIE',-510,-1195,22,'EO','pneumatic',154,35],
@@ -109,10 +183,20 @@ const {outputFiles} = await build({
       'wooded-crest':['BARRIER',-1710,-713,397,'EO','thicket_c',116,64],
       'free-strand':['BARRIER',-1468,-1242,92,'EO','wrack_a',0,62],
     };
-    const fixed=port[id] || coast[id] || grove[id] || beach[id];
+    const seas={
+      bluewater:['COMBATANTS',515,-250,139,'EO','sea',132,29],
+      'bluewater-orbit':['COMBATANTS',515,-250,222,'EO','sea',94,74],
+      'free-sea':['COMBATANTS',515,-250,96,'EO','sea',0,62],
+      waves:['COMBATANTS',-22,-406,383,'EO','destroyer',109,25],
+      'escort-sea':['SAG',-110,-7,530,'EO','destroyer055_helo',102,59],
+      swell:['SORTIE',154,1060,633,'EO','amphib',107,29],
+      shelf:['DREDGE',-319,-104,510,'EO','dredger',116,69],
+      'harbour-ripple':['AMPHIB',-210,-115,446,'EO','amphib',140,27],
+    };
+    const fixed=seas[id] || wash[id] || port[id] || coast[id] || grove[id] || beach[id];
     if (fixed) {
       const [key,x,z,span,mode,asset] = fixed;
-      const locations={AMPHIB:[18.221,109.563,2400],SUBS:[18.203,109.694,2000],SORTIE:[18.196,109.558,4200],
+      const locations={COMBATANTS:[21.3,121.55,3600],SAG:[15.21,118.14,5200],AMPHIB:[18.221,109.563,2400],SUBS:[18.203,109.694,2000],SORTIE:[18.196,109.558,4200],
         RADARS:[9.563,112.893,1400],DREDGE:[15.108,117.826,2400],MILITIA:[15.135,117.742,2200],BARRIER:[21.82,121.28,3200]};
       shots[id]=[key,...locations[key],x,z,span,mode,asset];
     }
@@ -127,7 +211,7 @@ const {outputFiles} = await build({
     let view;
     if (shots[id]) {
       const [key,lat,lon,extent,x,z,span,mode,asset]=shots[id];
-      const pir={id:'PIR-'+id,key,lat,lon,extent_m:extent,variant:port[id]?.[8] || 'true',issued:0,deadline:86400};
+      const pir={id:'PIR-'+id,key,lat,lon,extent_m:extent,variant:fixed?.[8] || 'true',issued:0,deadline:86400};
       world.pirs=[pir];
       const at=toGeo(pir,x,z);
       view={at, scenes:[{pir,ccd:false}], mode, orbital:false, azimuth:148,
@@ -137,10 +221,10 @@ const {outputFiles} = await build({
       if (fixed) {
         view.azimuth=fixed[6];
         view.elevation=fixed[7];
-        view.orbital=['pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar','reef-garden','grove-thermal','trees-radar','cay-orbit','cay-heat','beach-radar','wooded-crest'].includes(id);
-        window.works=beach[id] ? 'beach' : grove[id] ? 'grove' : coast[id] ? 'coast' : 'port';
+        view.orbital=['bluewater-orbit','escort-sea','shelf','wake-orbit','cruiser-orbit','wake-radar','freight-orbit','steel-sar','van-orbit','outer-boom','service-sar','yard-wide','north-shops','south-stores','fuel-trunk','pier-pours','vault-sar','pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar','reef-garden','grove-thermal','trees-radar','cay-orbit','cay-heat','beach-radar','wooded-crest'].includes(id);
+        window.works=seas[id] ? 'sea' : wash[id] ? 'wash' : beach[id] ? 'beach' : grove[id] ? 'grove' : coast[id] ? 'coast' : 'port';
       }
-      if (id==='free-crown' || id==='free-strand') {
+      if (id==='free-crown' || id==='free-strand' || id==='free-pier' || id==='free-yard' || id==='free-freight' || id==='free-wash' || id==='free-sea') {
         const alt=4500,pitch=-62;
         view.free={...toGeo(at,0,groundRange(alt,pitch)),alt,pitch,yaw:0,fov:1.05,ifov:.000025};
       }
@@ -160,8 +244,12 @@ const {outputFiles} = await build({
       if (works[id]) {
         const [x,z,width,azimuth,elevation,mode,asset]=works[id];
         Object.assign(view,{at:toGeo(apron,...toSite([x,z])),extent:1200,zoom:1200/width,
-          azimuth,elevation,mode,orbital:id==='orbital-shelters'});
+          azimuth,elevation,mode,orbital:['reef-freight-orbit','reef-freight-sar','orbital-shelters','hangar-apron','east-shops','roof-radar','runway-pours'].includes(id)});
         window.asset=asset;
+        if (id==='free-stand') {
+          const alt=4500,pitch=-62;
+          view.free={...toGeo(view.at,0,groundRange(alt,pitch)),alt,pitch,yaw:0,fov:1.05,ifov:.000025};
+        }
         window.works=true;
       }
     }
@@ -179,7 +267,7 @@ const {outputFiles} = await build({
       lens.getContext('2d').drawImage(still,0,0);
       return after;
     };
-    const hour=!window.works || view.orbital ? 10800 : ['grove','beach'].includes(window.works) ? 7510 : 2160;
+    const hour=window.works==='sea' ? (id==='swell'?11820:id==='waves'?4650:8380) : !window.works || view.orbital ? 10800 : ['grove','beach'].includes(window.works) ? 7510 : 2160;
     window.drawSensor=()=>{
       sensor.frame(view,hour,size,{destination:lens});
       return sensor.stats().scenes;
@@ -199,7 +287,12 @@ async function capture(label) {
   const errors = [];
   const failures = [];
   const frames = [];
+  const surfaces=new Map();
   let tidePacket;
+  const foamFrames=new Map();
+  const offshore=['bluewater','bluewater-orbit','free-sea'].includes(label);
+  const waterFrames=new Map();
+  const paintFrames=new Map();
   let sent = 0;
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', req => { if (new URL(req.url()).pathname === '/api/unreal/frame') ++sent; });
@@ -210,48 +303,124 @@ async function capture(label) {
       failures.push(path+' '+response.status());
       return;
     }
+    if (path.startsWith('/api/unreal/mesh/')) {
+      const data=response.request().postDataBuffer();
+      if (data?.[34]) surfaces.set(path.split('/').at(-1),data[34]);
+    }
     if (path !== '/api/unreal/frame') return;
     try {
       const request = response.request();
       assert.equal(request.method(), 'POST');
-      const {seq,width,height,objects,orbital,depth,projection,shoreClock} = request.postDataJSON();
+      const {seq,width,height,objects,orbital,depth,projection,shoreClock,ocean,mode} = request.postDataJSON();
+      if (mode==='EO') {
+        assert(ocean && ocean.length===30 && ocean.every(Number.isFinite),'Missing native wind field');
+        assert.equal(ocean[13],shoreClock);
+      } else assert.equal(ocean,undefined);
       if (label==='cay-bend') tidePacket=request.postDataJSON();
+      if (['bow-wave','stern-wash','wake-orbit'].includes(label)) foamFrames.set(seq,request.postDataJSON());
+      const wash=objects.filter(o=>o.id.startsWith('wash_'));
+      if (request.postDataJSON().mode!=='EO' || ['piers','subs','channel','trawlers','dredge'].includes(label))
+        assert.equal(wash.length,0);
+      for (const {flow,m} of wash) {
+        assert.equal(flow.length,3);
+        assert(flow.every(Number.isFinite) && flow[0]>0 && flow[0]<=1 && flow[1]>=0 && flow[1]<256 && flow[2]>=0 && flow[2]<1);
+        assert(m.every(Number.isFinite));
+      }
+      const loads=objects.filter(o=>/^(stock_|freight_)/.test(o.id));
+      assert(loads.length<=144);
+      for (const item of loads) {
+        assert.equal(item.paint.length,5);
+        assert(item.paint.every(v=>Number.isInteger(v) && v>=0 && v<=255));
+      }
+      if (label==='yard-wide') assert.equal(loads.length,0);
+      if (label==='locking-bars') assert(new Set(loads.map(t=>t.paint.join())).size>=3);
+      const trucks=objects.filter(o=>o.id.startsWith('delivery_'));
+      for (const truck of trucks) {
+        assert.equal(truck.paint.length,10);
+        assert(truck.paint.every(v=>Number.isInteger(v) && v>=0 && v<=255));
+      }
+      if (label==='van-queue') assert(new Set(trucks.map(t=>t.paint.join())).size>=3);
+      if (label==='van-queue' || label==='locking-bars') paintFrames.set(seq,request.postDataJSON());
+      if (label==='yard-wide') assert(!objects.some(o=>/^(delivery_|lift_|lattice_)/.test(o.id)));
       const terrain=objects.filter(o=>o.curve);
-      for (const beach of terrain) {
-        assert.match(beach.id,/^[a-f0-9]{64}$/);
-        assert.equal(beach.curve.length,4);
-        assert(beach.curve.every(Number.isFinite));
-        assert.equal(beach.curve.some(v=>v!==0),label==='free-strand');
+      for (const part of terrain) {
+        assert.match(part.id,/^[a-f0-9]{64}$/);
+        assert.equal(part.curve.length,4);
+        assert(part.curve.every(Number.isFinite));
+        assert.equal(part.curve.some(v=>v!==0),['free-stand','turret','free-crown','free-strand','free-pier','free-yard','free-freight'].includes(label));
         assert(Number.isFinite(shoreClock) && Math.abs(shoreClock)<=256);
       }
       if (label==='grove-thermal') assert(Math.abs(projection[12])>1e8,'High zoom satellite regression case lost');
       assert.equal(depth,true);
-      assert.equal(orbital,['orbital','satir','satsar','orbital-shelters','pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar','reef-garden','grove-thermal','trees-radar','cay-orbit','cay-heat','beach-radar','wooded-crest'].includes(label));
+      assert.equal(orbital,['bluewater-orbit','escort-sea','shelf','orbital','satir','satsar','reef-freight-orbit','reef-freight-sar','orbital-shelters','hangar-apron','east-shops','roof-radar','runway-pours','wake-orbit','cruiser-orbit','wake-radar','freight-orbit','steel-sar','van-orbit','outer-boom','service-sar','yard-wide','north-shops','south-stores','fuel-trunk','pier-pours','vault-sar','pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar','reef-garden','grove-thermal','trees-radar','cay-orbit','cay-heat','beach-radar','wooded-crest'].includes(label));
       assert(Number.isInteger(seq) && seq > 0);
       assert(Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0);
-      assert(objects.length > 0, 'Native view has no scene geometry');
+      if (offshore) {
+        assert.equal(objects.length,0);
+        assert.equal(ocean[5]>0,label==='free-sea');
+        waterFrames.set(seq,request.postDataJSON());
+      } else assert(objects.length > 0, 'Native view has no scene geometry');
       const trees=objects.filter(o=>/^(coco|thicket|talisay)_/.test(o.id));
       assert(trees.length<=64);
       for (const o of trees) {
         assert.equal(o.crown.length,8);
         assert(o.crown.every(Number.isFinite));
-        if (label==='free-crown' || label==='free-strand') assert(o.crown.slice(3).some(x=>x!==0));
+        if (label==='free-crown' || label==='free-strand' || label==='free-pier' || label==='free-yard' || label==='free-freight' || label==='free-stand') assert(o.crown.slice(3).some(x=>x!==0));
         else if (label!=='turret') assert(o.crown.slice(3).every(x=>x===0));
       }
       assert.match(response.headers()['content-type'], /^application\/octet-stream/);
       const reply = await response.body();
       assert.equal(reply.length,4+width*height*8);
       const bytes=reply.subarray(0,4+width*height*4);
-      let nearest=Infinity, farthest=0, coverage=0;
+      let nearest=Infinity, farthest=0, coverage=0, water=0, spray=0;
       for (let i=0;i<width*height;i++) {
         const metres=reply.readFloatLE(bytes.length+4*i);
         if ((metres>0)!==(bytes[7+4*i]===255) || !Number.isFinite(metres)) throw Error('Invalid depth');
+        const tag=bytes[7+4*i];
+        if (tag===1) {
+          if (!ocean || metres) throw Error('Water overlaid an opaque pixel or sensor');
+          ++water;
+          if (bytes[6+4*i]>20) ++spray;
+        } else if (tag!==0 && tag!==255) throw Error('Unrecognised coverage byte');
         if (!metres) continue;
         coverage++;
         nearest=Math.min(nearest,metres);
         farthest=Math.max(farthest,metres);
       }
-      assert(coverage && nearest>0 && farthest>nearest,'Missing depth range');
+      if (label==='west-shop') {
+        // These two adjacent shutters are 32.5 m apart. A legacy post
+        // previously crossed the open aperture in the first bay.
+        const hall=objects.find(o=>o.id==='dock_vault_blue');
+        const pose=new Matrix4().fromArray(request.postDataJSON().camera).invert().multiply(new Matrix4().fromArray(hall.m));
+        for (const u of [-48.75,-16.25]) {
+          const door=new Vector3(u,2.7,30.1).applyMatrix4(pose);
+          const ndc=door.clone().applyMatrix4(new Matrix4().fromArray(projection));
+          const x=Math.floor(width*(.5+.5*ndc.x)), y=Math.floor(height*(.5-.5*ndc.y));
+          assert(x>=0 && y>=0 && x<width && y<height);
+          const inside=reply.readFloatLE(bytes.length+4*(x+y*width))+door.z;
+          console.log(label,'bay',u,'depth',inside.toFixed(2));
+          assert(u< -30 ? inside>1.5 && inside<15 : Math.abs(inside)<1);
+        }
+      }
+      if (label==='west-vault' || label==='east-vault') {
+        // Project a point on the front of each hall. An open door must
+        // reveal the floor behind it, even in a cold scenery upload.
+        const open=label==='west-vault';
+        const instance=objects.find(o=>o.id===(open?'vault_open':'vault_closed'));
+        const toCamera=new Matrix4().fromArray(request.postDataJSON().camera).invert();
+        const sill=new Vector3(0,6,25.5).applyMatrix4(new Matrix4().fromArray(instance.m)).applyMatrix4(toCamera);
+        const ndc=sill.clone().applyMatrix4(new Matrix4().fromArray(projection));
+        const x=Math.floor(width*(.5+.5*ndc.x)), y=Math.floor(height*(.5-.5*ndc.y));
+        assert(x>=0 && y>=0 && x<width && y<height);
+        const inside=reply.readFloatLE(bytes.length+4*(x+y*width))+sill.z;
+        console.log(label,'door depth',inside.toFixed(2));
+        assert(open ? inside>2 && inside<38 : Math.abs(inside)<1);
+      }
+      if (offshore) {
+        assert.equal(coverage,0);
+        assert(water>=width*height*.998, 'Gap in open sea');
+        nearest=0;
+      } else assert(coverage && nearest>0 && farthest>nearest,'Missing depth range');
       assert.equal(bytes.readUInt32LE(0), seq);
       // Ignore alpha. A constant clear colour is not an image of the scene.
       const colors = new Set();
@@ -259,7 +428,7 @@ async function capture(label) {
         colors.add(bytes.readUIntLE(i,3));
       assert(colors.size>=12, 'Native RGB image is empty or flat');
       assert(bytes.some((x,i)=>i>=4 && i%4===3 && x>0), 'All pixels are transparent');
-      frames.push({seq,width,height,coverage,nearest,farthest,land:terrain.length,count:objects.length,bytes,ids:objects.map(o=>o.id)});
+      frames.push({seq,width,height,coverage,water,spray,nearest,farthest,land:terrain.length,count:objects.length,bytes,ids:objects.map(o=>o.id)});
     } catch (err) {
       if (!page.isClosed()) errors.push(String(err));
     }
@@ -284,7 +453,9 @@ async function capture(label) {
     assert.deepEqual(errors, []);
     assert(frames.length, label+' did not receive a valid frame: '+JSON.stringify({draws,sent,scenes,failures:failures.slice(-5)}));
     const expected=await page.evaluate(()=>window.asset);
-    assert(frames[0].ids.includes(expected), label+' lacks '+expected);
+    const includesAsset=ids=>offshore?ids.length===0:expected.startsWith('paving-')
+      ? ids.some(id=>'paving-'+surfaces.get(id)===expected) : ids.includes(expected);
+    assert(includesAsset(frames[0].ids), label+' lacks '+expected);
     assert(scenes.includes(works===true || ['dragon','tower'].includes(label) ? 'PIR-FLIGHT' : label==='north-spit' ? 'PIR-3' : 'PIR-'+label));
     // The native response is consumed asynchronously by a later draw.
     for (let i=0; i<3; i++) {
@@ -305,8 +476,13 @@ async function capture(label) {
     assert(frame,'The original game did not composite the Unreal response for '+label);
     const {bytes,ids,...summary}=frame;
     if (works) {
-      assert(ids.includes(expected));
-      if ((works!=='coast' && works!=='grove') || expected.startsWith('coral_'))
+      assert(includesAsset(ids));
+      if (['stand-three','free-stand','hangar-apron'].includes(label)) assert(ids.some(id=>surfaces.get(id)===3));
+      if (label==='east-vault') assert(ids.some(id=>surfaces.get(id)===4));
+      if (['hangar-apron','vault-heat'].includes(label)) assert(ids.includes('vault_open') && ids.includes('vault_closed'));
+      if (label==='roof-radar') assert(ids.includes('workshop_slate'));
+      if (label==='east-shops') assert(ids.includes('workshop_blue') && ids.includes('workshop_grey'));
+      if ((works!=='sea' && works!=='wash' && works!=='coast' && works!=='grove') || expected.startsWith('coral_'))
         assert(ids.some(id=>/^[0-9a-f]{64}$/.test(id)), 'Missing surroundings');
       if (works==='beach') {
         assert.equal(summary.land,1);
@@ -331,6 +507,18 @@ async function capture(label) {
         assert(ids.includes('bumper') && ids.includes('bollard'));
         assert(ids.some(id=>id.startsWith('seawall_')));
       }
+      const surface={
+        'west-shop':10,'east-hall':8,'green-store':8,'dock-fitting':10,'dispatch':10,
+        'north-shops':10,'south-stores':15,'south-bays':15,'crane-track':9,'pier-pours':11,
+        'fuel-trunk':13,'fill-yard':14,'free-pier':12,'shop-heat':10,'vault-sar':8,
+      }[label];
+      if (surface) assert(ids.some(id=>surfaces.get(id)===surface),label+' lacks yard '+surface);
+      if (label==='terminal' || label==='pump-arch') assert(ids.includes('pipe_rack'));
+      if (label==='trusses') assert(ids.includes('lattice_gold'));
+      if (label==='van-queue') assert(ids.includes('delivery_tarp'));
+      if (label==='dispatch') assert(ids.includes('basin_56'));
+      if (label==='south-stores') assert(ids.includes('south_71') && ids.includes('south_73'));
+      if (label==='north-shops') assert(ids.includes('basin_54'));
       if (label==='boat-brow') assert(ids.includes('camel_small'));
       if (label==='service-ladder') assert(ids.includes('camel_medium'));
       if (label==='berth-overhead') assert(ids.includes('pneumatic') && !ids.includes('gangway_high'));
@@ -351,7 +539,10 @@ async function capture(label) {
     // alpha in the diagnostic PNG (native render targets can omit alpha).
     const png = await page.evaluate(({raw,width,height}) => {
       const data=Uint8ClampedArray.from(atob(raw), c=>c.charCodeAt(0));
-      for (let i=3; i<data.length; i+=4) data[i]=255;
+      for (let i=3; i<data.length; i+=4) {
+        if (data[i]===1) data[i-3]=data[i-2]=data[i-1]=0;
+        data[i]=255;
+      }
       const canvas=document.createElement('canvas');
       canvas.width=width; canvas.height=height;
       canvas.getContext('2d').putImageData(new ImageData(data,width,height),0,0);
@@ -359,6 +550,95 @@ async function capture(label) {
     }, {...summary, raw:bytes.subarray(4).toString('base64')});
     await writeFile(new URL('unreal-'+label+'-raw.png',output),Buffer.from(png,'base64'));
     assert.deepEqual(errors, []);
+    if (label==='van-queue' || label==='locking-bars') {
+      // Exercise the component pool without touching the game state.
+      // Change only the paint, then submit the same scene in a different
+      // order. The film must return to the original colours.
+      const packet=paintFrames.get(used);
+      const paint=label==='van-queue'?[35,93,31,180,120,18,58,22,170,140]:[35,93,31,180,120];
+      const selected=o=>o.paint?.length===paint.length;
+      const painted=packet.objects.filter(selected);
+      async function repaint(step,items) {
+        const seq=(used+step-1)%0x7fffffff+1;
+        let i=0;
+        const objects=packet.objects.map(o=>selected(o)?items[i++]:o);
+        const response=await page.request.post(new URL('/api/unreal/frame',address).href,
+          {data:{...packet,objects,seq}});
+        assert(response.ok());
+        const raw=await response.body();
+        assert.equal(raw.readUInt32LE(0),seq);
+        assert.equal(raw.length,4+summary.width*summary.height*8);
+        return raw;
+      }
+      const plain=await repaint(1,painted.map(o=>({...o,paint})));
+      const restored=await repaint(2,painted.slice().reverse());
+      assert(plain.subarray(bytes.length).equals(restored.subarray(bytes.length)),label+' paint changed depth');
+      let difference=0, residual=0;
+      for(let i=4;i<bytes.length;i++) {
+        difference+=Math.abs(plain[i]-restored[i]);
+        residual+=Math.abs(bytes[i]-restored[i]);
+      }
+      assert(difference>10000 && residual*20<difference,label+' colours did not follow their original placements');
+      console.log(label,'colour difference',difference,'reordered residual',residual);
+    }
+    if (works==='sea') assert(summary.water>1e4,'Missing wave field');
+    if (offshore) {
+      const packet=waterFrames.get(used);
+      async function waterAt(step,update) {
+        const seq=(used+step-1)%0x7fffffff+1, ocean=packet.ocean.slice();
+        update(ocean);
+        const response=await page.request.post(new URL('/api/unreal/frame',address).href,
+          {data:{...packet,seq,ocean}});
+        assert(response.ok());
+        const raw=await response.body();
+        assert.equal(raw.readUInt32LE(0),seq);
+        assert.equal(raw.length,4+packet.width*packet.height*8);
+        return raw;
+      }
+      const after=await waterAt(1,values=>values[13]=(values[13]+.11)%256);
+      const squall=await waterAt(2,values=>{values[10]=1.6; values[11]=1;});
+      const repeat=await waterAt(3,()=>{});
+      let drift=0,weather=0,rewind=0;
+      for(let i=4;i<bytes.length;i+=4) {
+        drift+=Math.abs(after[i]-bytes[i]);
+        weather+=Math.abs(squall[i]-bytes[i]);
+        rewind+=Math.abs(repeat[i]-bytes[i]);
+      }
+      console.log(label,'sea motion',drift,'weather',weather,'rewind',rewind);
+      assert(drift>summary.water && weather>summary.water && rewind*100<drift,
+        'Sea did not respond to clock, rain or rewind');
+    }
+    if (foamFrames.has(used)) {
+      assert(summary.water>10000,'No native wave pixels in '+label);
+      // Isolate the native crests from the original surface and the ship.
+      // A held or rewound watch must recover the same foam pattern.
+      const packet=foamFrames.get(used);
+      async function foamAt(step,objects) {
+        const seq=(used+step-1)%0x7fffffff+1;
+        const response=await page.request.post(new URL('/api/unreal/frame',address).href,
+          {data:{...packet,objects,seq}});
+        assert(response.ok());
+        const result=await response.body();
+        assert.equal(result.readUInt32LE(0),seq);
+        assert.equal(result.length,4+packet.width*packet.height*8);
+        return result;
+      }
+      const bare=await foamAt(1,packet.objects.filter(o=>!o.flow));
+      const later=await foamAt(2,packet.objects.map(o=>!o.flow?o:
+        {...o,flow:[o.flow[0],(o.flow[1]+.71)%256,o.flow[2]]}));
+      const repeat=await foamAt(3,packet.objects);
+      let added=0,motion=0,residual=0;
+      for(let p=4;p<bytes.length;p+=4) {
+        if (bare[p+3]===255 || bytes[p+3]!==255) continue;
+        added++;
+        for(let j=p;j<p+4;j++) {
+          motion+=Math.abs(later[j]-bytes[j]);
+          residual+=Math.abs(repeat[j]-bytes[j]);
+        }
+      }
+      console.log(label,'foam pixels',added,'motion',motion,'rewind',residual);
+      assert(added>80 && motion>added && residual*10<motion,'Invisible, static or unstable water');
+    }
     if (label==='cay-bend') {
       // Move just the run-up on a fixed shoreline, then rewind at the
       // renderer. Check the raw shading independently of the lens cache.
@@ -421,7 +701,18 @@ try {
     'pier-brow','berth-spacer','floating-fender','boat-brow','service-ladder','tender-stairs','berth-overhead',
     'north-wall','reef-corner','coral-lip','coral-plan','islet-point','channel-reef','shoal-heat','island-radar',
     'spit-palm','islet-canopy','salt-scrub','reef-garden','port-palms','channel-palm','street-canopy','grove-thermal','trees-radar','free-crown',
-    'bashi-strand','tide-line','beach-vines','shell-drift','cay-bend','cay-orbit','cay-heat','beach-radar','wooded-crest','free-strand'];
+    'bashi-strand','tide-line','beach-vines','shell-drift','cay-bend','cay-orbit','cay-heat','beach-radar','wooded-crest','free-strand',
+    'west-vault','hangar-apron','flight-office','fire-station','shop-bays','east-shops','east-vault','roof-radar',
+    'vault-heat','stand-three','runway-pours','free-stand',
+    'west-shop','east-hall','green-store','dock-fitting','dispatch','north-shops','south-stores','south-bays',
+    'crane-track','pier-pours','fuel-trunk','fill-yard','free-pier','shop-heat','vault-sar',
+    'hoist','pump-arch','van-queue','load-lift','sheet-load','pickup','trusses','pipe-saddle',
+    'terminal','van-orbit','idle-boom','outer-boom','free-yard','lift-heat','service-sar','yard-wide',
+    'locking-bars','formwork','sheet-steel','canvas','boards','triple-stack','rail-lane',
+    'freight-orbit','steel-sar','canvas-heat','free-freight','short-bay','reef-stores','reef-forms','reef-freight-orbit','reef-freight-sar',
+    'bow-wave','stern-wash','shoulder','wake-orbit','free-wash','carrier-wash',
+    'carrier-bow','cruiser-crest','cruiser-orbit','launch-wash','wake-thermal','wake-radar',
+    'bluewater','bluewater-orbit','free-sea','waves','escort-sea','swell','shelf','harbour-ripple'];
   const requested=process.argv.slice(2);
   for (const label of requested.includes('--all') ? full : requested.length ? requested : ['north-spit','dragon']) {
     assert(full.includes(label));

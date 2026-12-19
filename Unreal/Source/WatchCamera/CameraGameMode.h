@@ -17,7 +17,12 @@ private:
     UPROPERTY() TObjectPtr<class UTextureRenderTarget2D> Target;
     UPROPERTY() TObjectPtr<class UDirectionalLightComponent> Sun;
     UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> Surface;
+    UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> Wash;
+    UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> SeaMaterial;
+    UPROPERTY() TObjectPtr<class UProceduralMeshComponent> Sea;
     UPROPERTY() TArray<TObjectPtr<class UProceduralMeshComponent>> Pool;
+    double SeaGrid[6] = {};
+    bool PrepareSea(const class FJsonObject& View);
     TArray<FString> MeshKeys;
     TArray<uint64> LastUsed;
     FString Exchange;
@@ -25,5 +30,5 @@ private:
     int32 LastSeq = 0;
     uint64 Frame = 0;
     void Render(const TSharedPtr<class FJsonObject>& View);
-    bool Populate(class UProceduralMeshComponent* Part, const FString& Key);
+    bool Populate(class UProceduralMeshComponent* Part, const FString& Key, const TArray<uint8>& Paint);
 };

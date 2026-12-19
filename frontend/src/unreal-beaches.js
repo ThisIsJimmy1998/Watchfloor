@@ -3,7 +3,6 @@
 // chart, depth and visibility passes. Never resample the edge against a
 // bounding ellipse or generate a second island for the other PIR.
 import * as THREE from 'three';
-import {CURVE} from './earth-curve.js';
 import {hash} from './target-works.js';
 import {anchor} from './unreal-shore.js';
 
@@ -68,35 +67,10 @@ export function prepareBeaches(root) {
       tone.setXY(j,land.sar,land.ir);
     }
     // Snapshot the index before any browser visibility pass can reorder it.
-    const geometry={beach:cay ? 2 : 1,attributes:{position,normal:n,color,tone,coast},
+    const geometry={surfaceKind:cay ? 2 : 1,attributes:{position,normal:n,color,tone,coast},
       index:source.index.clone()};
     parts.push({model,geometry,bounds,centre});
   }
   shores.set(root,parts);
-  return parts;
-}
-
-export function visibleBeaches(root,lens) {
-  const parts=[], box=new THREE.Box3();
-  if (!root.visible || !shores.has(root)) return parts;
-  const [cx,cz,k]=CURVE;
-  for (const {model,geometry,bounds,centre} of shores.get(root)) {
-    if (!model.visible || !model.material.visible) continue;
-    if (!bounds.some(cell=>{
-      box.copy(cell).applyMatrix4(model.matrixWorld);
-      if (k) {
-        const far=(lo,hi,c)=>Math.max(Math.abs(lo-c),Math.abs(hi-c));
-        box.min.y-=k*(far(box.min.x,box.max.x,cx)**2+far(box.min.z,box.max.z,cz)**2);
-      }
-      return lens.intersectsBox(box);
-    })) continue;
-    // Expand Earth drop around the strand's origin. Each endpoint of a
-    // long beach follows the sea even in an oblique, distant free look.
-    const m=model.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(centre.x,0,centre.z)).toArray();
-    const x=m[12]-cx,z=m[14]-cz;
-    m[13]-=k*(x*x+z*z);
-    const curve=[2*k*(x*m[0]+z*m[2]),2*k*(x*m[8]+z*m[10]),k*(m[0]**2+m[2]**2),k*(m[8]**2+m[10]**2)];
-    parts.push({model,geometry,m,curve,material:{roughness:.88},rank:1,n:geometry.attributes.position.count});
-  }
   return parts;
 }

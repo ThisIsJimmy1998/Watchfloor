@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {buildTargetScene} from '../src/target-scenes.js';
-import {prepareBeaches,visibleBeaches} from '../src/unreal-beaches.js';
+import {prepareTerrain,visibleTerrain} from '../src/unreal-terrain.js';
 import {encodeMesh} from '../src/unreal-camera.js';
 import {shoreline} from '../src/unreal-shore.js';
 import {setCurve,CURVE} from '../src/earth-curve.js';
@@ -17,18 +17,18 @@ function inspect(s,x,z,span) {
     .multiply(new THREE.Matrix4().makeTranslation(-x,0,-z));
   const frustum=new THREE.Frustum().setFromProjectionMatrix(vp);
   s.group.updateWorldMatrix(true,true);
-  return {strands:visibleBeaches(s.group,frustum),
+  return {strands:visibleTerrain(s.group,frustum),
     items:shoreline([{entry:{scn:s}}],vp,frustum,960).filter(p=>/^(wrack|shingle|spinifex)_/.test(p.id))};
 }
 
 test('Bashi transfers both full islands without cutting a seam at the top of the beach',()=>{
   const s=scene('BARRIER');
   try {
-    const parts=prepareBeaches(s.group);
+    const parts=prepareTerrain(s.group);
     assert.equal(parts.length,2);
     for (const {model,geometry,centre} of parts) {
       const source=model.geometry, ids=source.index.array, coast=source.attributes.coast;
-      assert.equal(geometry.beach,1);
+      assert.equal(geometry.surfaceKind,1);
       const data=new DataView(encodeMesh(geometry,{roughness:.88}));
       let next=0;
       for (let i=0;i<ids.length;i+=3) {
@@ -59,7 +59,7 @@ test('Bashi transfers both full islands without cutting a seam at the top of the
       assert(m[5]/Math.hypot(m[4],m[5],m[6])>.81);
       assert(m[13]>0 && m[13]<5);
     }
-    prepareBeaches(s.group);
+    prepareTerrain(s.group);
     assert.deepEqual(inspect(s,-1316,-446,65).items,near.items);
   } finally { s.dispose(); }
 });
@@ -69,10 +69,10 @@ test('the Scarborough host supplies one bare cay, with no native sand on the fil
   try {
     const poses=[];
     for (const s of [a,b]) {
-      const parts=prepareBeaches(s.group);
+      const parts=prepareTerrain(s.group);
       assert.equal(parts.length,1);
       const {model,geometry}=parts[0];
-      assert.equal(geometry.beach,2);
+      assert.equal(geometry.surfaceKind,2);
       assert.equal(geometry.index.count,model.geometry.index.count);
       const {x,z}=s.group.userData.ground.place;
       s.group.position.set(x,0,z);
@@ -89,7 +89,7 @@ test('the Scarborough host supplies one bare cay, with no native sand on the fil
       assert(poses[1].some(p=>p.id===id &&
         Math.hypot(m[12]-p.m[12],m[13]-p.m[13],m[14]-p.m[14])<.005));
     }
-    prepareBeaches(guest.group);
+    prepareTerrain(guest.group);
     assert.equal(inspect(guest,-9397,-3592,500).strands.length,0);
     assert.equal(inspect(a,590,180,500).strands.length,0);
   } finally { a.dispose(); b.dispose(); guest.dispose(); }
@@ -102,7 +102,7 @@ test('free-look curvature matches the browser water on both ends of a long beach
     s.group.rotation.y=.71;
     s.group.scale.set(1.02,1,.96);
     setCurve(120,345,1/12742000);
-    const parts=prepareBeaches(s.group);
+    const parts=prepareTerrain(s.group);
     const {strands}=inspect(s,-3200,10000,6000);
     assert.equal(strands.length,2);
     for (const {model,m,geometry,curve} of strands) {

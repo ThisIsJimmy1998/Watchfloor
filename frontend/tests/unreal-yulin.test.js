@@ -1,23 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {readFileSync} from 'node:fs';
+import {prepareTerrain} from '../src/unreal-terrain.js';
+import {encodeMesh} from '../src/unreal-camera.js';
+import {hash} from '../src/target-works.js';
 import {buildTargetScene} from '../src/target-scenes.js';
 import {nativeHull} from '../src/target-ships.js';
-import {nativeSections} from '../src/unreal-sections.js';
+import {nativeSections,shadowGroups,maskFreight} from '../src/unreal-sections.js';
 
 function harbour(key, variant) {
   const scene=buildTargetScene({key,variant,id:'PIR-'+key,extent_m:2000});
-  const anchors={}, fixed=[], hulls=[];
+  const anchors={}, fixed=[], hulls=[], equipment=[], cranes=[];
   try {
     scene.group.traverse(o=>{
       if (o.userData.fallbackFaces) fixed.push(o);
       const id=o.userData.unrealAsset;
+      if (o.userData.equipment) {
+        const {x,y,z}=o.position;
+        equipment.push([id,x,y,z,o.rotation.y,o.scale.z,o.userData.paint]);
+      }
+      if (id?.startsWith('mobile_')) cranes.push(id);
       if (id==='ssbn_dock') hulls.push(o.parent.position.toArray().map(n=>+n.toFixed(3)));
       if (id && !o.isMesh) (anchors[id]??=[]).push([...o.position.toArray(),o.rotation.y]);
     });
     assert.equal(fixed.length,1);
     const [mesh]=fixed, ranges=mesh.userData.fallbackFaces;
     const dock=key==='SUBS', alternate=variant==='different';
-    assert.equal(ranges.length,dock ? (alternate?64:67) : key==='AMPHIB' || alternate ? 226 : 218);
+    assert.equal(ranges.length,dock ? (alternate?92:95) : key==='AMPHIB' || alternate ? 248 : 240);
     let excluded=0;
     ranges.forEach(([a,b],i)=>{
       assert(a<b && b<=mesh.geometry.index.count/3);
@@ -27,7 +37,35 @@ function harbour(key, variant) {
     const cells=nativeSections(mesh);
     assert(cells.length>1);
     assert.equal(cells.reduce((sum,c)=>sum+c.index.count,excluded),mesh.geometry.index.count);
-    return {anchors,hulls,evidence:scene.evidence};
+    const compact=mesh.userData.equipmentFaces;
+    const loads=mesh.userData.freight, freight=loads.map(f=>f.faces);
+    const ordered=ranges.concat(compact,freight).sort(([a],[b])=>a-b);
+    ordered.forEach(([a,b],i)=>{
+      assert(a<b && b<=mesh.geometry.index.count/3);
+      if (i) assert(ordered[i-1][1]<=a);
+    });
+    const size=compact.reduce((n,[a,b])=>n+3*(b-a),0);
+    assert.equal(cells.filter(c=>c.equipment).reduce((n,c)=>n+c.index.count,0),size);
+    const split=shadowGroups(mesh);
+    const total=freight.reduce((n,[a,b])=>n+3*(b-a),0);
+    assert.equal(cells.filter(c=>c.loads).reduce((n,c)=>n+c.index.count,0),total);
+    assert.deepEqual(split.groups.map(g=>g.count),[mesh.geometry.index.count-excluded-size-total,excluded,size,total]);
+    const bins=cells.filter(c=>c.loads), selected=new Set(bins.filter((_,i)=>i%2).map(c=>c.loads[0].cell));
+    maskFreight(split,selected);
+    assert.equal(split.groups.reduce((n,g)=>n+g.count,0),mesh.geometry.index.count);
+    assert.equal(split.groups.slice(3).filter(g=>g.materialIndex===1).reduce((n,g)=>n+g.count,0),
+      bins.filter((_,i)=>i%2).reduce((n,c)=>n+c.index.count,0));
+    maskFreight(split);
+    assert.equal(split.groups.length,4);
+    assert.equal(split.groups[3].materialIndex,0);
+    assert.equal(split.groups[3].count,total);
+    let cursor=split.groups[2].start;
+    for (const [a,b] of compact) {
+      assert.deepEqual(split.index.array.subarray(cursor,cursor+3*(b-a)),
+        mesh.geometry.index.array.subarray(3*a,3*b));
+      cursor+=3*(b-a);
+    }
+    return {anchors,hulls,equipment,cranes,loads,evidence:scene.evidence};
   } finally { scene.dispose(); }
 }
 
@@ -50,6 +88,14 @@ test('Yulin dry dock equipment follows the existing hull, staging and gate state
   for (const [x,,z] of wet.anchors.gangway_low)
     assert(wet.anchors.bollard.every(([u,,v])=>Math.hypot(x-u,z-v)>2));
   for (const {anchors:a} of [wet,dry]) {
+    assert.deepEqual(a.dock_vault_blue,[[-560,4,-330,0]]);
+    assert.deepEqual(a.basin_52,[[-230,4,-262,pi/2]]);
+    assert.deepEqual(a.basin_53,[[48,4,-366,0]]);
+    assert.deepEqual(a.basin_54,[[-28,4,-262,-pi/2]]);
+    assert.deepEqual(a.basin_56,[[600,4,-262,0]]);
+    assert.deepEqual(a.basin_81,[[514,4,-302,0]]);
+    for (const [seed,x,z] of [[71,-618,318],[72,-618,420],[73,-622,520]])
+      assert.deepEqual(a['south_'+seed],[[x,3.6,z,-pi/2]]);
     assert.deepEqual(a.ship_hall,[[330,4,-300,0]]);
     assert.deepEqual(a.portal_upper_grey,[[-552,3.6,436,1.5*pi]]);
     assert.deepEqual(a.portal_base,[[-361,4,-300,pi/2],[-299,4,-205,pi/2],[-161,4,-205,pi/2],[-99,4,-300,pi/2]]);
@@ -73,6 +119,8 @@ test('east quay is identical from both exercise origins, including crane heading
     assert.equal(a.gangway_high?.length??0,dz?0:8);
     const panels=[...a.seawall_a,...a.seawall_b].sort((a,b)=>a[0]-b[0]);
     assert.deepEqual(panels,Array.from({length:20},(_,i)=>[64*i-608,0,dz-196,0]));
+    assert.deepEqual(a.dock_vault_grey,[[-20,3.15,dz-650,0]]);
+    assert.deepEqual(a.east_green,[[470,3.15,dz-640,0]]);
     assert.deepEqual(a.stores,[-430,-230,240].map(x=>[x,3.15,dz-640,0]));
   }
 });
@@ -87,4 +135,176 @@ test('gangways are rigged only at occupied piers across variants',()=>{
   assert.deepEqual(b.gangway_high[0],[-375,4.2,-1197.5,-Math.PI/2]);
   const {anchors:c}=harbour('AMPHIB','different');
   assert.deepEqual(c.gangway_high[1],[-450,4.2,-197.5,-Math.PI/2]);
+});
+
+test('Yulin ground follows both origins, retains dock cutouts and uses the original sensor tones',()=>{
+  let east;
+  for (const key of ['AMPHIB','SORTIE','SUBS']) {
+    const scene=buildTargetScene({key,variant:'true',id:'PIR-'+key,extent_m:2000});
+    try {
+      const parts=prepareTerrain(scene.group);
+      assert.deepEqual(parts.map(t=>t.geometry.surfaceKind),key==='SUBS'
+        ? [8,8,10,11,11,11,11,12,15,12,12,12,12,14] : [8,9,13]);
+      const payloads=[];
+      for (const {model,geometry,pose} of parts) {
+        const original=model.geometry.attributes.position;
+        const land=scene.group.userData.ground.lands.find(l=>l.mesh===model);
+        const {position:p}=geometry.attributes;
+        const raw=Buffer.from(encodeMesh(geometry,{roughness:.88}));
+        payloads.push(raw);
+        for (let i=0;i<p.count;i++) {
+          assert.equal(raw.readUInt8(12+24*i+15),Math.round(255*land.sar));
+          assert.equal(raw.readUInt8(12+24*i+19),Math.round(255*land.ir));
+          assert.equal(raw.readUInt8(12+24*i+22),geometry.surfaceKind);
+          if (i>=original.count) continue;
+          const v=new THREE.Vector3().fromBufferAttribute(p,i).applyMatrix4(pose);
+          assert(v.distanceTo(new THREE.Vector3().fromBufferAttribute(original,i))<.0003);
+        }
+      }
+      if (key==='AMPHIB') east=payloads;
+      if (key==='SORTIE') assert.deepEqual(payloads,east);
+      if (key==='SUBS') {
+        const apron=parts.find(t=>t.geometry.surfaceKind===10);
+        const g=new THREE.BufferGeometry().setAttribute('position',apron.geometry.attributes.position).setIndex(apron.geometry.index);
+        const mesh=new THREE.Mesh(g,new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));
+        const at=(x,z)=>new THREE.Raycaster(new THREE.Vector3(x,20,z),new THREE.Vector3(0,-1,0)).intersectObject(mesh);
+        for (const x of [-330,-130]) {
+          assert.equal(at(x,-250).length,0);
+          for(const p of [[x,-346],[x-21,-250],[x+21,-250]]) assert.equal(at(...p)[0].point.y,4);
+        }
+        g.dispose(); mesh.material.dispose();
+      }
+    } finally { scene.dispose(); }
+  }
+});
+
+test('the modelled openings and shutters match all of the original Yulin shed seeds',()=>{
+  // Read the actual native indexed triangles. A clear loading bay has
+  // an interior behind the facade while a shut one stops the ray.
+  for (const [name,seed,length,depth,bays] of [
+    ['dock_vault_blue',51,130,60,4], ['dock_vault_grey',13,180,60,6],
+    ['east_green',15,110,70,4], ['basin_52',52,110,44,4],
+    ['basin_53',53,100,44,4], ['basin_54',54,64,34,2],
+    ['basin_56',56,40,26,2], ['basin_81',81,64,34,3],
+    ['south_71',71,70,34,3], ['south_72',72,90,34,4], ['south_73',73,60,26,2],
+  ]) {
+    const raw=readFileSync(new URL('../../Unreal/Content/Models/'+name+'.wfr',import.meta.url));
+    const n=raw.readUInt32LE(4), count=raw.readUInt32LE(8);
+    assert.equal(raw.toString('ascii',0,4),'WFR1');
+    assert.equal(raw.length,12+24*n+4*count);
+    const p=new THREE.BufferAttribute(new Float32Array(n*3),3);
+    for(let i=0,off=12;i<n;i++,off+=24)
+      p.setXYZ(i,raw.readFloatLE(off),raw.readFloatLE(off+4),raw.readFloatLE(off+8));
+    const index=Array.from({length:count},(_,i)=>raw.readUInt32LE(12+n*24+4*i));
+    const g=new THREE.BufferGeometry().setAttribute('position',p).setIndex(index);
+    const mesh=new THREE.Mesh(g,new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));
+    for (let i=0;i<bays;i++) {
+      const u=((i+.5)/bays-.5)*length, open=hash(seed+11,i)>.7;
+      const ray=new THREE.Raycaster(new THREE.Vector3(u,2.5,depth/2+2),new THREE.Vector3(0,0,-1));
+      const hit=ray.intersectObject(mesh)[0];
+      assert(hit && (open ? hit.distance>3 : Math.abs(hit.distance-2)<.6),
+        name+' bay '+(i+1)+' expected '+(open?'open':'closed')+' at '+hit?.distance);
+    }
+    g.dispose(); mesh.material.dispose();
+  }
+});
+
+test('delivery paint slots leave the hardware untouched on both vehicle bodies',()=>{
+  for (const name of ['delivery_box','delivery_tarp']) {
+    const raw=readFileSync(new URL('../../Unreal/Content/Models/'+name+'.wfr',import.meta.url));
+    const counts=[0,0,0];
+    for (let i=0;i<raw.readUInt32LE(4);i++) {
+      const slot=raw[12+24*i+22];
+      assert(slot<=2);
+      counts[slot]++;
+    }
+    assert(counts.every(n=>n>100));
+  }
+});
+
+test('yard equipment follows the original delivery lanes, fuel pipeline and exercise variants',()=>{
+  const east=harbour('AMPHIB','true'), other=harbour('AMPHIB','different');
+  const departure=harbour('SORTIE','true'), west=harbour('SUBS','true');
+  assert.deepEqual(east.equipment,other.equipment);
+  assert.deepEqual(east.cranes,['mobile_90','mobile_90']);
+  assert.deepEqual(other.cranes,[...east.cranes,'mobile_80','mobile_100']);
+  assert.deepEqual(departure.cranes,[]);
+  const relative=(yard,dz)=>yard.equipment.map(([id,x,y,z,yaw,scale,paint])=>
+    [id,x,y,+(z+dz).toFixed(6),+yaw.toFixed(6),scale,paint]);
+  assert.deepEqual(relative(east,0),relative(departure,1000));
+  const manifest=(yard,dz)=>yard.loads.map(({id,x,y,z,yaw,paint})=>
+    [id,+x.toFixed(6),y,+(z+dz).toFixed(6),+yaw.toFixed(6),paint]);
+  assert.deepEqual(manifest(east,0),manifest(departure,1000));
+  assert.deepEqual(manifest(east,0),manifest(other,0));
+  for (const [yard,count,boxes] of [[west,708,324],[east,1133,799]]) {
+    assert.equal(yard.loads.length,count);
+    assert.equal(yard.loads.filter(l=>l.id==='freight_40').length,boxes);
+    const stacks=new Map();
+    for (const {x,y,z,yaw,id,cell,paint} of yard.loads) {
+      assert.equal(paint.length,5);
+      if (id!=='freight_40') continue;
+      assert.deepEqual(paint.slice(3),[242,153]);
+      const key=[x,z,yaw].join();
+      const below=stacks.get(key);
+      if (below) {
+        assert.equal(cell,below.cell);
+        assert(Math.abs(y-below.y-2.59)<1e-6);
+      }
+      stacks.set(key,{cell,y});
+    }
+  }
+  const by=(yard,name)=>yard.equipment.filter(([id])=>id===name);
+  const spans=[...by(east,'pipe_end'),...by(east,'pipe_rack')].sort((a,b)=>a[3]-b[3]);
+  assert.equal(spans.length,48);
+  let edge=-331;
+  for (const [id,x,y,z,,scale] of spans) {
+    const length=id==='pipe_rack'?12.6:scale;
+    assert.deepEqual([x,y],[720,3.6]);
+    assert(Math.abs(z-length/2-edge)<1e-6);
+    edge=z+length/2;
+  }
+  assert(Math.abs(edge-259)<1e-6);
+  for (const yard of [east,west]) {
+    const names=['delivery_box','delivery_tarp','lift_empty','lift_crate','lattice_gold','lattice_sand','fuel_gantry'];
+    assert.deepEqual(names.map(id=>by(yard,id).length),yard===east?[33,16,9,4,0,0,4]:[46,16,10,7,9,14,0]);
+    const palette=(name,offset)=>new Set(by(yard,name).map(a=>{
+      const paint=a[6];
+      assert.equal(paint.length,10);
+      assert(paint.every(c=>Number.isInteger(c) && c>=0 && c<=255));
+      return paint.slice(offset,offset+5).join(',');
+    }));
+    assert.equal(palette('delivery_box',0).size,5);
+    assert.deepEqual(palette('delivery_box',5),new Set(['204,206,196,230,128','124,131,138,242,153']));
+    assert.deepEqual(palette('delivery_tarp',5),new Set(['42,56,50,158,133','70,79,58,163,135','96,96,76,166,143']));
+  }
+});
+
+test('pipe rack seams match both terminal sleeves in position, normal and surface response',()=>{
+  function rim(name,z) {
+    const bytes=readFileSync(new URL('../../Unreal/Content/Models/'+name+'.wfr',import.meta.url));
+    const outer=new Map();
+    for(let i=0;i<bytes.readUInt32LE(4);i++) {
+      const start=12+24*i;
+      if(Math.abs(bytes.readFloatLE(start+8)-z)>1e-5) continue;
+      // Ignore the two flat end caps with axial normals.
+      if(bytes.readInt8(start+14)!==0) continue;
+      const key=bytes.toString('hex',start,start+8)+bytes.toString('hex',start+15,start+24);
+      outer.set(key,[bytes.readInt8(start+12),bytes.readInt8(start+13)]);
+    }
+    return outer;
+  }
+  const reference=rim('pipe_rack',-6.3);
+  assert.equal(reference.size,48);
+  assert.deepEqual(rim('pipe_rack',6.3),reference);
+  for(const z of [-.5,.5]) {
+    const terminal=rim('pipe_end',z);
+    assert.equal(terminal.size,reference.size);
+    for(const [key,[x,y]] of reference) {
+      assert(terminal.has(key),'Mismatched position or material');
+      const [u,v]=terminal.get(key);
+      // Smooth normals on capped cylinders can round to the neighbouring
+      // signed byte. Positions and all material channels match exactly.
+      assert(Math.abs(x-u)<=1 && Math.abs(y-v)<=1);
+    }
+  }
 });

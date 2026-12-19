@@ -8,7 +8,7 @@ const soil = paint(0x697552, P.lawn);
 
 // Fixed wharf scenery in the workshop apron. The road grid connects the
 // three entrances, leaves the dock tracks clear and ends at the pier heads.
-export function workshopQuay(d) {
+export function workshopQuay(d,details={}) {
   const turn = Math.PI / 2;
   yardRoads(d, [
     [-670, -403, 450, -403, 10.6], [-670, -403, -670, -184], [-450, -414.6, -450, -159, 10.8],
@@ -27,7 +27,7 @@ export function workshopQuay(d) {
   serviceStrip(d, 48, -366, 100, 44, 11, 53);
   serviceStrip(d, 514, -302, 64, 34, 8.6, 81);
   serviceStrip(d, 600, -262, 40, 26, 7, 56);
-  vaultDetails(d, -560, -330, 130, 60, 16, 51);
+  vaultDetails(d, -560, -330, 130, 60, 16, 51, null, 4, details.fallback);
   vaultDetails(d, 330, -300, 120, 70, 22, 0, {open: .35});
   for (const x of [-636, -470, -208, -101, 135, 313]) pedestrian(d, x, -403, 10.6);
   for (const x of [-557, -628]) pedestrian(d, x, -271, 9);
@@ -124,7 +124,9 @@ export function workshopQuay(d) {
   d.cabin(235, -204, 0, P.galv, 12);
 
   // East workshop and dispatch office.
-  d.shed(514, -302, 64, 34, 8.6, {doors: 3, roof: P.roofGrey, seed: 81, apron: 12});
+  const dispatch=[514,-302,64,34,8.6,{doors:3,roof:P.roofGrey,seed:81,apron:12}];
+  if (details.shop) details.shop('basin_81',...dispatch);
+  else d.shed(...dispatch);
   d.containers(518, -251, 6, 4, 2, {detailed: true, seed: 96});
   truckBays(d, 605, -312, 14, 197, turn);
   stockpile(d, 581, -205, 'form', 10, 4, 818);
@@ -319,7 +321,7 @@ export function loadingDeck(d) {
 
 // Back lots at the eastern port. Short distributor roads serve the
 // north and south sides of the sheds, so traffic can reach each door.
-export function backPort(d) {
+export function backPort(d,details={}) {
   const turn = Math.PI / 2;
   yardRoads(d, [
     [-781, -555, 890, -555, 10], [-776, -720, 890, -720, 8], [-776, -886, 890, -886, 7],
@@ -381,7 +383,7 @@ export function backPort(d) {
     [-613, -665, 102, 48, 10, 174], [130, -800, 92, 36, 10, 35],
     [130, -852, 92, 30, 9, 36], [232, -826, 30, 60, 8, 37]])
     serviceStrip(d, ...args);
-  vaultDetails(d, -20, -650, 180, 60, 14, 13);
+  vaultDetails(d, -20, -650, 180, 60, 14, 13, null, 6, details.fallback);
   for (const [x, z, n, width] of [[-430, -615, 5, 150], [-230, -615, 5, 150],
     [-20, -620, 6, 180], [240, -615, 5, 150], [470, -605, 4, 110]]) {
     for (let i = 0; i < n; i++) {

@@ -54,13 +54,15 @@ def finish():
 noise = """
 // For shoreline pieces keep the grain in object space when the sensor
 // recentres the entire scene. Local coordinates are in authored metres.
-bool sand = Finish.y > 2.5;
-bool tree = !sand && Finish.y > 1.5;
-bool stone = !sand && !tree && Finish.y > .5;
-float3 metres = (stone || tree || sand) ? float3(RockXY.xy,RockZ.x) : P.xyz*.01;
+bool pavement = Finish.y > 4.5;
+bool sand = !pavement && Finish.y > 2.5;
+bool tree = Finish.y > 1.5 && Finish.y < 2.5;
+bool stone = Finish.y > .5 && Finish.y < 1.5;
+float3 metres = (stone || tree || sand || pavement) ? float3(RockXY.xy,RockZ.x) : P.xyz*.01;
 float2 p = metres.xy + float2(.32,.71)*metres.z;
 if (stone) p = (p+float2(.56,-.64)*metres.z)*float2(1.73,2.14);
 if (tree) p = (p + float2(.19,.61)*metres.z)*float2(3.61,2.75);
+if (pavement) p = metres.xy*.261;
 if (sand) p = metres.xy*.109 + float2(54.,23.);
 float v=0.;
 float a=.50;
@@ -70,7 +72,7 @@ float a=.50;
     float4 k=q.x+q.y*157.+float4(0.,1.,157.,158.);
     float4 r=frac(sin(k)*43758.5453);
     float noiseSample=lerp(lerp(r.x,r.y,f.x),lerp(r.z,r.w,f.x),f.y);
-    if (sand) noiseSample=lerp(noiseSample,.5,smoothstep(.31,1.5,length(fwidth(p))));
+    if (sand || pavement) noiseSample=lerp(noiseSample,.5,smoothstep(.31,1.5,length(fwidth(p))));
     v+=a*noiseSample;
     p=mul(float2x2(1.61,1.27,-1.27,1.61),p)+11.;
     a*=.54;
@@ -94,6 +96,137 @@ flutter = node('VectorParameter',-960,1990,parameter_name='Flutter',
                use_custom_primitive_data=True,primitive_data_index=8)
 tide = node('ScalarParameter', -960, 2210, parameter_name='BeachClock')
 base = shader(noise + """
+if (Finish.y > 9.5) {
+    // Yulin. The local grid follows the original joint strips and rail
+    // centres. In particular, both views of the east wharf share one grid.
+    int yard = (int)floor(Finish.y - 1.5);
+    float2 q = metres.xy;
+    float pixel = max(.001,length(fwidth(q)));
+    float coarse = 1.-smoothstep(1.3,6.,pixel);
+    float detail = 1.-smoothstep(.14,.91,pixel);
+    float fine = 1.-smoothstep(.03,.21,pixel);
+    float stain = v-.51;
+    float fleck = frac(sin(dot(floor(q*16.),float2(31.67,75.13)))*4124.178)-.5;
+    // Stained vertical shuttering with a dark algae band just above water.
+    float wet = 1.-smoothstep(.43,1.92,metres.z+.96*stain);
+    float2 slab = yard==8 ? float2(6.,6.) : float2(10.,10.);
+    float rail = 1.e4;
+    float rim = 1.e4;
+    float groove = 1.e4;
+    if (yard==9) {
+        rim = min(-196.-q.y,640.-abs(q.x));
+        rail = abs(q.y+205.);
+    } else if (yard==10) {
+        float wall = abs(abs(q.x+230.)-100.)-20.;
+        rim = min(-150.-q.y,max(-345.-q.y,wall));
+        if (q.y > -350.) rail = abs(wall-11.);
+    } else if (yard==11 || yard==12 || yard==13) {
+        // All fingers use x across and y along the length of the pier.
+        slab = yard==11 ? float2(6.,7.6) : yard==12 ? float2(5.,8.) : float2(6.3,12.6);
+        rim = (yard==11 ? 9. : yard==12 ? 7. : 19.)-abs(q.x);
+        groove = abs(q.x+(yard==11 ? 2.5 : yard==12 ? 0. : 5.4));
+    } else if (yard==15) {
+        rim = -540.-q.x;
+        rail = abs(q.x+552.);
+    }
+    float2 uv = q/slab;
+    float2 cell = floor(uv);
+    float2 side = (.5-abs(frac(uv)-.5))*slab;
+    float gap = min(side.x,side.y);
+    float4 batch = frac(sin(dot(cell,float2(37.97,58.31))+float4(18.,35.,49.,71.))*12953.27);
+    float pour = frac(sin(dot(floor(cell/float2(3.,6.)),float2(68.14,21.48)))*3174.12);
+    float seamLine = 1.-smoothstep(.015,.069+.17*pixel,gap);
+    float chip = 1.-smoothstep(.019,.24+.27*stain,gap);
+    float crack = abs(dot(side,float2(.8+batch.y,1.))-.54-2.3*batch.x+.33*stain+.1*fleck);
+    float split = (1.-smoothstep(.01,.03+.23*pixel,crack))*step(.59,batch.z);
+    float joint = .29*seamLine*coarse + detail*(.16*chip+.41*split);
+    // Sea spray, wheel wear at the crane track, and rust bleeding off
+    // utility covers. No marks related to the current exercise variant.
+    float salt = 1.-smoothstep(.09,3.2,rim+.81*stain);
+    float rust = 1.-smoothstep(.25,1.78,min(groove,abs(rail-5.25))+.78*stain);
+    float grime = .19*salt + .13*(1.-smoothstep(0.,6.1,rail)) + .21*rust;
+    float dark = smoothstep(.08,.34,stain+.095*fleck*fine);
+    float aggregate = .97+.44*stain+.31*fleck*fine;
+    float3 hue = lerp(float3(.89,.94,.99),float3(1.14,1.045,.90),.5+(pour-.5)*coarse);
+    float wear = (batch.x-.5)*.24+(pour-.5)*.23+.093*step(.929,batch.w);
+    aggregate += coarse*wear-.17*dark-grime*(.93+stain)-joint;
+    hue *= lerp(float3(1.,1.,1.),float3(1.09,.92,.78),rust);
+    // The irregular work cut beside the pontoon is reclaimed sand. No
+    // expansion joints. A pair of compacted tracks follows the yard.
+    if (yard==14) {
+        float track = abs(abs(q.x-751.+.21*(q.y+334.)+2.4*stain)-1.13);
+        float sandRut = (1.-smoothstep(.11,.52+.12*pixel,track))*coarse;
+        float grading = sin(dot(q,float2(1.8,6.4))+.94*stain+.52*fleck);
+        float raked = grading*(1.-smoothstep(.09,.51,pixel));
+        aggregate = .98+.32*stain-.16*sandRut+.32*fleck*fine+.037*raked;
+        hue = lerp(float3(.93,.92,.87),float3(1.09,1.04,.96),smoothstep(.12,.83,v));
+        joint=0.;
+    }
+    if (Mode > 1.5) return (.08+.8*saturate(Thermal.y+.031*stain-.035*wet-.02*grime)).xxx;
+    if (Mode > .5) return (pow(Thermal.x,1.6)*max(.45,1.+.44*stain+.52*joint-.13*wet)).xxx;
+    return Tint.rgb*hue*clamp(aggregate,.27,1.55)*lerp(float3(1.,1.,1.),float3(.28,.39,.32),wet);
+}
+if (pavement) {
+    // Use the same metre axes as the runway and painted stand guides.
+    // 5/6 are the two aprons, 7 runway, 8 taxiways and 9 asphalt overruns.
+    float2 q = metres.xy;
+    bool west = Finish.y < 5.5;
+    bool apron = Finish.y < 6.5;
+    bool runway = !apron && Finish.y < 7.5;
+    bool tar = Finish.y > 8.5;
+    float pixel = max(.001,length(fwidth(q)));
+    float detail = 1.-smoothstep(.12,.78,pixel);
+    float fine = 1.-smoothstep(.03,.22,pixel);
+    float visible = 1.-smoothstep(1.2,6.,pixel);
+    float2 slab = apron ? float2(7.5,7.5) : (tar ? float2(27.,3.) : float2(6.,5.));
+    float2 uv = q/slab;
+    float2 cell = floor(uv);
+    float2 corner = abs(frac(uv)-.5)*slab;
+    float2 sides = .5*slab-corner;
+    float gap = min(sides.x,sides.y);
+    float4 pour = frac(sin(dot(cell,float2(13.57,85.63))+float4(3.,7.,19.,31.))*12648.74);
+    float age = frac(sin(dot(floor(cell/float2(6.,3.)),float2(15.72,103.21)))*4391.23);
+    float mottling = v-.512;
+    float grain = frac(sin(dot(floor(q*14.),float2(13.3,41.27)))*12535.54)-.5;
+    float edge = 1.-smoothstep(.014,.065+.14*pixel,gap);
+    float eroded = (1.-smoothstep(.016,.21+.19*mottling,gap))*detail;
+    float split = abs(dot(sides,float2(.52+.65*pour.y,1.))-.51-1.37*pour.z+.38*mottling+.09*grain);
+    float fracture = (1.-smoothstep(.004,.021+.34*pixel,split))*detail*step(.69,pour.x);
+    float seam = (tar ? .22 : .41)*edge*visible + eroded*(.12+.15*mottling) + .38*fracture;
+    // Accumulated tyre rubber on the approaches and broken wheel paths
+    // along the active lanes. No dependence on today's aircraft occupancy.
+    float track = 0.;
+    float2 wear = float2(q.x*.021,q.y*2.34)+float2(.13,.24)*mottling;
+    float2 w = floor(wear), f = frac(wear);
+    f=f*f*(3.-2.*f);
+    float4 streak = frac(sin(w.x+w.y*151.+float4(0.,1.,151.,152.))*4901.27);
+    float abrasion = lerp(lerp(streak.x,streak.y,f.x),lerp(streak.z,streak.w,f.x),f.y);
+    if (runway) {
+        float endDist = min(q.x,3000.-q.x);
+        float contact = smoothstep(90.,290.,endDist)*(1.-smoothstep(350.,1110.,endDist));
+        float tyres = abs(abs(q.y-30.)-3.4);
+        track = contact*(1.-smoothstep(.7,6.,tyres))*(.18+.69*abrasion);
+    } else if (!tar) {
+        float lane = abs(q.y-11.5);
+        if (apron) lane = west ? min(abs(q.y-42.),min(abs(q.y-130.),abs(q.y-192.))) : abs(q.y-82.);
+        float wheel = abs(lane-1.91+.32*mottling);
+        track = .17*(1.-smoothstep(.12,.91,wheel))+.094*(1.-smoothstep(.15,4.9,lane));
+        if (apron && west) {
+            float2 bay = float2(fmod(abs(q.x),100.)-50.,q.y-(q.y<130. ? 90. : 170.));
+            float drip = length((bay-float2(1.35,5.8))*float2(1.24,.78))+2.7*mottling;
+            track += .46*(1.-smoothstep(.35,2.15,drip))+.14*(1.-smoothstep(1.,8.1,length(bay)));
+        }
+    }
+    float stain = saturate(track*(.81+.91*mottling));
+    if (Mode > 1.5) return (.08+.8*saturate(Thermal.y+.028*mottling+.015*stain+.021*(pour.z-.5)*visible)).xxx;
+    if (Mode > .5) return (pow(Thermal.x,1.6)*max(.35,1.+.32*mottling+.7*seam)).xxx;
+    float fresh = step(.935,pour.w)*visible;
+    float scoring = sin(63.7*q.x+.91*grain)*fine;
+    float sun = 1.04+.19*mottling+.12*(abrasion-.5)*detail+.048*scoring+.23*grain*fine;
+    sun += visible*(.18*(pour.x-.5)+.13*(age-.5)-.165*fresh);
+    float3 tint = lerp(float3(.94,.98,1.04),float3(1.13,1.03,.91),.5+visible*(age-.5));
+    return Tint.rgb*tint*max(.18,sun-seam)*(1.-.69*stain);
+}
 if (sand) {
     // The coast coordinate follows the game contour from the nearest
     // dry shoulder (0) to the original waterline (1). Keep the cay bare.
