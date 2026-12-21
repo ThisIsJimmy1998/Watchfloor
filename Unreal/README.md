@@ -42,6 +42,10 @@ The camera sends colour and depth from one Unreal capture. Its 32-bit depth chan
 
 The game keeps its own camera available throughout. During a small pan the lens reprojects the latest matching sample onto the water plane. Fast turns, missing samples and unavailable services leave the original view visible. An optical or thermal scene with active concealment keeps the original masks and image. Radar follows the existing detection rules. The shutter records the original exposure immediately and uses only a matching native image for refinement. Closing the feed or timing out keeps the original rendering available.
 
+An advancing view keeps each moving jet or service vehicle together with its live lights and shadows. A delayed frame containing an earlier vehicle position is discarded. During a pause or a photograph the camera requests the exact pose from Unreal. The game replaces an instanced traffic group only when every visible vehicle in it was submitted. Narrow views over raised airfields centre the shadow map at the local ground elevation.
+
+Optical views carry surface moisture, current rainfall, light, two phases of the watch clock and the direction to the observer. The material uses them for water on pavement, rain impacts, damp ground and runoff. The game's cloud and visibility rules still apply. The renderer clears this effect for infrared, radar and older clients that omit the weather data.
+
 ## Test on Mac
 
 Start the launcher. With the frontend dependencies installed, run the checks below in a second terminal from the project root. Set `WATCHFLOOR_CHROME` if Chromium is installed outside Playwright's default location. Set `WATCHFLOOR_GPU=1` for Metal in the native camera checks.
@@ -52,6 +56,7 @@ python -m pytest tests/test_unreal_feed.py
 node frontend/tests/unreal.browser.mjs --all
 WATCHFLOOR_GPU=1 node frontend/tests/unreal-depth.browser.mjs
 WATCHFLOOR_GPU=1 node frontend/tests/unreal-playback.browser.mjs
+WATCHFLOOR_GPU=1 node frontend/tests/unreal-airfield.browser.mjs
 WATCHFLOOR_URL="http://127.0.0.1:8876/?unreal=1" npm run test:browser
 ```
 
@@ -60,6 +65,18 @@ The browser checks use isolated examples of the ten sites. They verify matching 
 The depth test moves an opaque surface from behind a held ship to halfway up the hull, then above the vessel and back. It checks for complete occlusion and exact recovery at three distances. It also flags visible pixels from the original solid proxy.
 
 The playback test uses the seed 42 watch. It opens a sensor at the latest time, rewinds 30 seconds inside the console, checks that capture is locked and then runs the clock. It matches displayed samples to requests for LEGION 4, MQ-9A and RQ-4. The optical checks follow the changing satellite projection and the aircraft camera transform. Radar retains the original plan view.
+
+### Airfield motion and shadows
+
+The airfield test uses the parked observer during takeoff at Basa, Bautista and Andersen. It advances the clock by 0.14 seconds and checks that the old aircraft image disappears and that rewinding restores the held sample. It repeats the check on a passing van at Basa. Inspect the captures in `work/airfields/` for wheel contact during rotation and landing, gear movement in the climb and continuous shadows in both zoomed water tower views. The additional inspection angles are local to this test.
+
+### Wet surfaces
+
+The following cases hold the camera and atmosphere fixed while comparing dry, rainy and drying surfaces. They also check the effect of rewinding, verify exact depth and coverage, and check that the last three sensors ignore optical rain. The saved lens images use the actual test weather.
+
+```bash
+node frontend/tests/unreal.browser.mjs stand-three free-stand runway-pours west-shop vault-heat roof-radar isar
+```
 
 ### Yulin camera comparisons
 

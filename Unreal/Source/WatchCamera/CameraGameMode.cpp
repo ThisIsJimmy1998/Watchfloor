@@ -179,8 +179,10 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
     const uint8 Terrain = Key.Len() == 64 ? Raw[12 + STRUCT_OFFSET(FSample, Reserved)] : 0;
     if (Terrain > 15) return false;
     const bool Breaker = IsWash(Key);
-    const bool Local = Terrain || Stone || Tree > 0. || Breaker;
-    if (Local) { RockXY.Reserve(N); RockZ.Reserve(N); }
+    // Wet streaks stay fixed to each asset when it moves or the camera
+    // recentres. The extra UV channels already exist on each proc vertex.
+    RockXY.Reserve(N);
+    RockZ.Reserve(N);
     TArray<int32> Triangles;
     const bool Afloat = Key.StartsWith(TEXT("workboat")) || Key.StartsWith(TEXT("destroyer")) || Key.StartsWith(TEXT("trawler")) ||
         Key.StartsWith(TEXT("camel_")) || Key == TEXT("pneumatic") ||
@@ -210,11 +212,8 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
         Colors.Emplace(V.R, V.G, V.B, V.Roughness);
         Sensor.Emplace(V.Radar / 255., V.Heat / 255.);
         Finish.Emplace(V.Metal / 255., Terrain ? 2. + Terrain : Tree > 0. ? 2. : Stone ? 1. : 0.);
-        if (Local)
-        {
-            RockXY.Emplace(Position.X, Position.Y);
-            RockZ.Emplace(Position.Z, Terrain ? V.Reserved[1] / 255. : Tree);
-        }
+        RockXY.Emplace(Position.X, Position.Y);
+        RockZ.Emplace(Position.Z, Terrain ? V.Reserved[1] / 255. : Tree);
     }
     Triangles.SetNumUninitialized(Indices ? Indices : N);
     if (Indices) FMemory::Memcpy(Triangles.GetData(), Raw.GetData()+12+24*N, Indices*4);
@@ -358,6 +357,24 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     View->TryGetNumberField(TEXT("shoreClock"), ShoreClock);
     Surface->SetScalarParameterValue(TEXT("BeachClock"), FMath::Clamp(ShoreClock, -256., 256.));
     Wash->SetScalarParameterValue(TEXT("Sky"), FMath::Clamp(Ambient, 0., 10.));
+    // The capture component serves all collectors. Reset the wet film
+    // on every request, including dry, non-optical and legacy packets.
+    FLinearColor Film(0.f,0.f,0.f,0.f), Impacts(0.f,0.f,0.f,0.f);
+    FVector Observer = FVector::UpVector;
+    double R[8];
+    if (Mode == TEXT("EO") && Numbers(*View, TEXT("precipitation"), R) &&
+        R[0] >= 0. && R[0] <= 1. && R[1] >= 0. && R[1] <= 1. &&
+        R[2] >= 0. && R[2] <= 1. && FMath::Abs(R[3]) <= 256. &&
+        FMath::Abs(R[4]) <= 256. && FMath::IsNearlyEqual(Axis(R+5).SizeSquared(), 1., .002))
+    {
+        Film = FLinearColor(FMath::Max(R[0],R[1]), R[1], R[2], 0.);
+        Impacts = FLinearColor(R[3], R[4], 0., 0.);
+        Observer = Axis(R+5).GetSafeNormal();
+    }
+    Surface->SetVectorParameterValue(TEXT("RainFilm"), Film);
+    Surface->SetVectorParameterValue(TEXT("RainImpact"), Impacts);
+    Surface->SetVectorParameterValue(TEXT("Observer"), FLinearColor(Observer.X, Observer.Y, Observer.Z, 0.));
+
     Sun->SetIntensity(FMath::Clamp(Power, 0., 10.));
     Sun->SetLightColor(FLinearColor(Tint[0], Tint[1], Tint[2]));
     Sun->SetWorldRotation((-Axis(Light)).Rotation());

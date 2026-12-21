@@ -43,6 +43,20 @@ test('a close ramp shadow follows local height, covers the apron and expands smo
   assert.deepEqual(high,{x:40,z:3,height:0,radius:1275,whole:true});
 });
 
+test('airborne shadows follow the Andersen tower plateau through a narrow pan', () => {
+  const field = {x:300, z:-700, ground:{heightAt:(x,z) => x === 130 && z === -80 ? 188 : 0}};
+  const aim = {x:430,z:-780}, eye = {x:15,z:-780};
+  const shown = [field, {x:0,z:0,ground:{heightAt:()=>3}}, {}];
+  for (const fov of [8,6]) {
+    const width = Math.hypot(415,308) * fov * Math.PI / 180;
+    const spot = scene.gazeShadow({alt:308,agl:120,fov},eye,aim,width,shown);
+    assert.equal(spot.height,188);
+    assert.equal(spot.radius,width*.75);
+    const sea = scene.gazeShadow({alt:308,agl:120,fov},eye,eye,width,[field]);
+    assert.equal(sea.height,0);
+  }
+});
+
 test('the horizon dips and a line of sight comes down where the sphere says', () => {
   close(horizonDip(7600), 2.797, .01); close(horizonDip(18300), 4.338, .01);
   assert.equal(groundRange(7600, -2), Infinity); assert.equal(groundRange(7600, 5), Infinity);

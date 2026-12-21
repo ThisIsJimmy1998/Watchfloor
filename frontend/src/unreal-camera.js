@@ -1,6 +1,8 @@
 // Optional local WatchCamera pass. All poses and visible variants come from
 // the game. Nothing in this module computes tasking, detections or evidence.
 import * as THREE from 'three';
+import {look} from './target-core.js';
+import {surfaceWet, rainNow, rainLight} from './night-light.js';
 import {wakeClock} from './water-foam.js';
 import {raisedWash} from './unreal-wash.js';
 import {prepareTerrain,visibleTerrain} from './unreal-terrain.js';
@@ -119,10 +121,10 @@ function roadBody(batch, tint) {
   return body;
 }
 
-// A visitor's flaps can deform the same buffers between two exposures.
+// Flaps and road wheels can deform the same buffers between exposures.
 // Snapshot only the mutable attributes before any asynchronous upload.
 const poses = new WeakMap();
-function airframeGeometry(g) {
+function poseGeometry(g) {
   const {position,normal}=g.attributes;
   if (position.usage!==THREE.DynamicDrawUsage) return g;
   const previous=poses.get(g);
@@ -176,7 +178,8 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state) {
       if (o.isInstancedMesh && o.userData.trafficBody && o.instanceColor && o.material.visible) {
         const body = o.geometry;
         if (!body.boundingSphere) body.computeBoundingSphere();
-        for (let i=0; i<o.count && traffic<64; i++) {
+        const row={id:o.id,remaining:0};
+        for (let i=0; i<o.count; i++) {
           o.getMatrixAt(i,pose);
           pose.premultiply(o.matrixWorld);
           bound.copy(body.boundingSphere).applyMatrix4(pose);
@@ -185,9 +188,17 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state) {
             pose.elements[13]-=drop; bound.center.y-=drop;
           }
           if (!lens.intersectsSphere(bound)) continue;
+          if (moving) {
+            state.more=true;
+            break;
+          }
+          // Only substitute the batch when every visible slot made it
+          // into this frame, including at the traffic and upload caps.
+          row.remaining++;
+          if (traffic>=64) break;
           o.getColorAt(i,tint);
           const geometry = roadBody(o,tint);
-          parts.push({id:cache.get(geometry), m:pose.toArray(), geometry,
+          parts.push({id:cache.get(geometry), m:pose.toArray(), geometry, row, mobile:true,
             material:o.material, rank:1, n:body.attributes.position.count});
           traffic++;
         }
@@ -254,15 +265,15 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state) {
         if (!id && entry.pir.base && (a.wfPane || o.userData.blockMetres)) return;
         if (!lens.intersectsObject(o)) return;
       }
-      // The ground warp cannot move a jet independently of the runway.
-      // During a rolling preview keep the live airframe, its glass and
-      // its lights together. Held views and shutters use the exact pose.
-      const aircraft = entry.key.startsWith('air/') || !!o.userData.flight;
-      if (aircraft && moving) {
+      // Ground reprojection cannot move a vehicle independently of the
+      // road or runway. Keep its live body, lights and shadows together
+      // until a held view or shutter can use the exact pose.
+      const mobile = entry.key.startsWith('air/') || !!o.userData.flight || !!o.userData.trafficBody;
+      if (mobile && moving) {
         state.more=true;
         return;
       }
-      const geometry = aircraft && !id ? airframeGeometry(o.geometry) : o.geometry;
+      const geometry = mobile && !id ? poseGeometry(o.geometry) : o.geometry;
       const key = id || cache.get(geometry);
       const tower = o.userData.waterTower;
       const rank = id ? 0 : (tower || o.parent?.userData.kind) ? 1 : 2;
@@ -279,7 +290,7 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state) {
         near.push({id,m,paint:o.userData.paint,rank:1.2,model:o,root,n:fixture[1],equipment:true});
         return;
       }
-      parts.push({id:key, m, geometry, material:o.material, rank, model:(id || aircraft || tower) && o, aircraft, tower, root,
+      parts.push({id:key, m, geometry, material:o.material, rank, model:(id || mobile || tower) && o, mobile, tower, root,
         n: id ? fixture?.[1] ?? ({dragon:52000,amphib:56500,ssbn_dock:39000})[id] ?? (id.startsWith('trawler') ? 17000 : 65000) : geometry.attributes.position.count});
     });
     // Use a single level for the visible yard. At a wider angle keep
@@ -496,7 +507,14 @@ export function unrealCamera(scene, camera, sun, sky) {
       return; // the camera and the exercise may already have moved
     }
     const seq = nextSeq(), captured = performance.now();
-    const packet = {seq, width, height, depth:true, mode:view.mode, orbital:!!view.orbital, time:t, shoreClock:wakeClock.value, sites:shown.map(s=>s.entry.pir.key),
+    // Rain leaves a surface film after the cloud passes. Use the same
+    // recent weather as the game materials, and the actual look direction
+    // even when the rectified satellite projection is vertical.
+    const precipitation=view.mode==='EO' ? [
+      surfaceWet.value,rainNow.value,rainLight.value,(1.37*t)%256,(1.79*t)%256,
+      ...(view.free ? ahead.clone().negate() : look.toSensor.value).toArray(),
+    ] : undefined;
+    const packet = {seq, width, height, precipitation, depth:true, mode:view.mode, orbital:!!view.orbital, time:t, shoreClock:wakeClock.value, sites:shown.map(s=>s.entry.pir.key),
       camera:camera.matrixWorld.toArray(), projection:camera.projectionMatrix.toArray(),
       sun:sun.position.clone().sub(sun.target.position).normalize().toArray(),
       tint:sun.color.toArray(), power:sun.intensity, ambient:sky.intensity, ocean:ocean(view.mode), objects:[]};
@@ -533,7 +551,8 @@ export function unrealCamera(scene, camera, sun, sky) {
         if (!id) continue;
       }
       vertices += part.n;
-      if (part.aircraft) state.aircraft=true;
+      if (part.mobile) state.mobile=true;
+      if (part.row && --part.row.remaining===0) state.models.add(part.row.id);
       if (part.tower) state.tower=true;
       packet.objects.push({id, m:part.m, crown:part.crown, curve:part.curve, paint:part.paint, flow:part.flow});
       if (part.equipment) state.equipment.add(part.root.id);
@@ -564,7 +583,7 @@ export function unrealCamera(scene, camera, sun, sky) {
     const distances=depth ? new Float32Array(raw,4+4*pixels,pixels) : null;
     // Without depth and model substitution the original shape would
     // show through the native copy.
-    if ((state.aircraft || state.tower) && (!depth || state.partial)) {
+    if ((state.mobile || state.tower) && (!depth || state.partial)) {
       if (exact) return;
       // Keep an empty or over-budget view from requesting the same
       // unusable foreground indefinitely while the watch is paused.
@@ -588,7 +607,7 @@ export function unrealCamera(scene, camera, sun, sky) {
       if (busy || pending || last || retry) clear(true);
       return;
     }
-    const key = [frameId,view.mode,!!view.free,!!view.orbital,view.own || '',...shown.map(s=>s.entry.key).sort()].join('|');
+    const key = [frameId,view.mode,!!view.free,!!view.orbital,view.own || '',view.cover ?? '',...shown.map(s=>s.entry.key).sort()].join('|');
     const now = performance.now(), scale = Math.min(1.5, 1440/Math.max(rw,rh), Math.sqrt(1700000/(rw*rh)));
     const width = Math.max(16,Math.round(rw*scale)), height = Math.max(16,Math.round(rh*scale));
     camera.updateMatrixWorld(true);
@@ -638,7 +657,7 @@ export function unrealCamera(scene, camera, sun, sky) {
     const same = last?.key === key && last.t === t && last.vp.equals(vp);
     // A shifted ground projection cannot register the top of a nearby
     // tower against its feet. Never hide it under a cropped old image.
-    const preview = last?.key === key && !last.aircraft && (!last.tower || last.vp.equals(vp))
+    const preview = last?.key === key && !last.mobile && (!last.tower || last.vp.equals(vp))
       && now-last.captured < 850 && Math.abs(last.t-t) < 2 && ahead.dot(last.forward) > .9995;
     if ((same || preview) && !last.unusable) {
       const warp = uniforms.warp.value.copy(current).invert().premultiply(last.ground);

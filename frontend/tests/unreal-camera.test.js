@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import {setImmediate as settle} from 'node:timers/promises';
 import * as THREE from 'three';
+import {look} from '../src/target-core.js';
+import {surfaceWet,rainNow,rainLight} from '../src/night-light.js';
 import {blueModel} from '../src/blue-aircraft.js';
 import {trafficModel} from '../src/traffic-aircraft.js';
+import {actor} from '../src/street-actors.js';
 import {waterTower} from '../src/airfield-detail.js';
 import {draft} from '../src/target-works.js';
 import {encodeMesh, groundProjection, unrealCamera} from '../src/unreal-camera.js';
@@ -294,12 +297,13 @@ test('a satellite uses native pixels and recovers the exact held sample across a
 
 test('traffic keeps its paint, world pose and active slots while sharing native geometry', async t=>{
   const {feed,state,shown}=rig(t);
+  state.depth=18;
   const g=new THREE.BufferGeometry();
   for (const [attribute,values] of Object.entries({
     position:[-1,0,0,1,0,0,0,1,0], normal:[0,0,1,0,0,1,0,0,1],
     color:[1,1,1,.4,.3,.2,1,1,1], tone:[.2,.3,.2,.3,.2,.3]
   })) g.setAttribute(attribute,new THREE.Float32BufferAttribute(values,attribute==='tone'?2:3));
-  const cars=new THREE.InstancedMesh(g,new THREE.MeshStandardMaterial(),5);
+  const cars=new THREE.InstancedMesh(g,new THREE.MeshStandardMaterial(),65);
   t.after(()=>{cars.dispose(); cars.material.dispose(); g.dispose();});
   cars.userData.trafficBody='car';
   cars.position.set(1,0,0);
@@ -324,6 +328,74 @@ test('traffic keeps its paint, world pose and active slots while sharing native 
   assert.deepEqual([...state.uploads[0].subarray(28,31)],[255,0,0]);
   assert.deepEqual([...state.uploads[0].subarray(52,55)],[102,77,51]);
   assert.equal(g.attributes.color.getY(0),1);
+
+  // Do not drop the 65th visible car when the native quota is full.
+  const material=cars.material;
+  for (let i=3;i<65;i++) {
+    cars.setMatrixAt(i,new THREE.Matrix4().makeTranslation(-.5,0,0));
+    cars.setColorAt(i,new THREE.Color(0xff0000));
+  }
+  for (const count of [64,65]) {
+    cars.count=count;
+    const still={};
+    const draw=()=>feed.update({mode:'EO'},count,shown,'sector',64,48,still);
+    draw();
+    still.sample=await still.ready;
+    assert(still.sample);
+    assert.equal(state.packets.at(-1).objects.length,65);
+    draw();
+    feed.render(()=>assert.equal(cars.material===material,count===65));
+    assert.equal(cars.material,material);
+  }
+});
+
+for (const detailed of [true,false]) test('moving service traffic stays in sync with the runway '+(detailed?'close up':'at range'),async t=>{
+  const {feed,layer,state,shown}=rig(t);
+  const van=actor('van',{variant:1});
+  const body=detailed ? van.object : new THREE.InstancedMesh(van.object.geometry,van.object.material,1);
+  if (!detailed) {
+    body.userData.trafficBody='van';
+    body.setColorAt(0,new THREE.Color(0xffffff));
+    t.after(()=>body.dispose());
+  }
+  t.after(()=>van.dispose());
+  shown[0].entry.scn.group.add(body);
+  const original=body.material;
+  const draw=time=>feed.update({mode:'EO'},time,shown,'sector',64,48);
+  // WebCrypto hashes the uploaded pose off-thread.
+  async function submit(time) {
+    const sent=new Promise(resolve=>{state.onFrame=resolve;});
+    draw(time);
+    await sent;
+    await settle();
+  }
+  state.depth=18;
+  draw(42); await settle();
+  await submit(42);
+  draw(42);
+  const parked=state.packets.at(-1).objects[1];
+  assert(layer.visible && parked.m[12]===0);
+  feed.render(()=>assert(!body.material.colorWrite));
+
+  if (detailed) {
+    body.position.x=4;
+    van.pose({distance:4});
+  } else body.setMatrixAt(0,new THREE.Matrix4().makeTranslation(4,0,0));
+  draw(42.5);
+  assert(!layer.visible);
+  await settle();
+  draw(42.6);
+  assert(layer.visible);
+  feed.render(()=>assert.equal(body.material,original));
+  await settle();
+  assert.deepEqual(state.packets.at(-1).objects.map(o=>o.id),['amphib']);
+  await submit(42.6);
+  draw(42.6);
+  const held=state.packets.at(-1).objects[1];
+  assert.equal(held.m[12],4);
+  assert.equal(held.id!==parked.id,detailed);
+  feed.render(()=>assert(!body.material.colorWrite));
+  assert.equal(body.material,original);
 });
 
 test('native landing gear contains only the triangles of its own joint',()=>{
@@ -434,6 +506,59 @@ test('colour-only reply keeps the original scene available',async t=>{
   draw(); await settle(); draw(); await settle(); draw();
   assert(layer.visible && !layer.material.depthTest && !layer.material.depthWrite);
   feed.render(()=>assert.equal(mesh.material,original));
+});
+
+test('EO snapshots surface film, rain, light, wrapped phases and the direction toward the sensor',async t=>{
+  const {feed,state,shown}=rig(t);
+  const observer=look.toSensor.value, saved=observer.clone();
+  const setWeather=(wet,rain,light)=>{
+    surfaceWet.value=wet;
+    rainNow.value=rain;
+    rainLight.value=light;
+  };
+  const before=[surfaceWet.value,rainNow.value,rainLight.value];
+  t.after(()=>{setWeather(...before); observer.copy(saved);});
+  const live=()=>feed.update({mode:'EO',free:true},200,shown,'sector',64,48);
+  live(); await settle();
+  observer.set(.6,.8,0);
+  setWeather(.72,0,.25);
+  live(); await settle();
+  const towardCamera=lens().getWorldDirection(new THREE.Vector3()).negate();
+  assert.deepEqual(state.packets[0].precipitation,[.72,0,.25,18,102,...towardCamera.toArray()]);
+
+  setWeather(.9,.4,.65);
+  const still={};
+  feed.update({mode:'EO',orbital:true},400,shown,'sector',64,48,still);
+  observer.set(0,1,0);
+  setWeather(.5,.1,.2);
+  assert(await still.ready);
+  assert.deepEqual(state.packets.at(-1).precipitation,[.9,.4,.65,36,204,.6,.8,0]);
+  for (const mode of ['IR','SAR','ISAR']) {
+    const shot={};
+    feed.update({mode},400,shown,'sector',64,48,shot);
+    assert(await shot.ready);
+    assert(!('precipitation' in state.packets.at(-1)));
+  }
+});
+
+test('changing cover invalidates held EO frames and concealed sites cannot submit weather',async t=>{
+  const {feed,state,shown,concealed,layer}=rig(t);
+  const view=(cover,sites=shown,still)=>feed.update({mode:'EO',cover},42,sites,'sector',64,48,still);
+  view(0); await settle(); view(0); await settle(); view(0);
+  assert(layer.visible);
+  view(.8);
+  assert(!layer.visible);
+  await settle();
+  view(.8);
+  assert(layer.visible);
+  assert.equal(state.packets.length,2);
+  const blocked={};
+  view(.8,concealed);
+  view(.8,concealed,blocked);
+  await settle();
+  assert(!layer.visible);
+  assert.equal(blocked.ready,undefined);
+  assert.equal(state.packets.length,2);
 });
 
 function withWaves(feed) {

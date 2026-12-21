@@ -15,6 +15,75 @@ assert(['localhost', '127.0.0.1'].includes(address.hostname) && address.protocol
 const output = new URL('../../work/', import.meta.url);
 await mkdir(output, {recursive:true});
 
+// Lock the entire scene, including clouds, illumination and camera pose.
+// Only change the surface film in the renderer. This separates a material
+// error from weather in front of the lens, which can obscure a whole site.
+async function checkRain(page,label,packet) {
+  const {width,height,mode,precipitation}=packet;
+  const offset=4+width*height*4;
+  let sequence=packet.seq;
+  async function sample(film) {
+    sequence=sequence%0x7fffffff+1;
+    const response=await page.request.post(new URL('/api/unreal/frame',address).href,
+      {data:{...packet,seq:sequence,precipitation:film}});
+    assert(response.ok(),label+' rain response '+response.status());
+    const raw=await response.body();
+    assert.equal(raw.length,offset+width*height*4);
+    assert.equal(raw.readUInt32LE(0),sequence);
+    return raw.subarray(4);
+  }
+  const dry=await sample(undefined);
+  const impact=[1,1,1,19.75,8.5,...(precipitation?.slice(5) ?? [0,1,0])];
+  const shower=await sample(impact);
+  const pixels=width*height;
+  const depth=dry.subarray(4*pixels);
+  const delta=(a,b,k)=>Math.abs(a[k]-b[k])+Math.abs(a[k+1]-b[k+1])+Math.abs(a[k+2]-b[k+2]);
+  function checkGeometry(frame) {
+    assert(depth.equals(frame.subarray(4*pixels)),label+' moisture displaced geometry');
+    for (let k=3;k<4*pixels;k+=4)
+      if (dry[k]!==frame[k]) assert.fail(label+' moisture changed coverage');
+  }
+  // Independent Metal renders can round colours differently, even for
+  // repeated dry requests. Depth and pixel coverage must be identical.
+  function residual(frame,reference) {
+    let sum=0,count=0;
+    for (let k=0;k<4*pixels;k+=4) {
+      if (dry[k+3]!==255) continue;
+      sum+=delta(frame,reference,k);
+      count++;
+    }
+    assert(count>0 && sum<.04*3*count,label+' unstable colour or leaked rain');
+    return sum;
+  }
+  checkGeometry(shower);
+  if (mode!=='EO') {
+    assert.equal(precipitation,undefined);
+    residual(shower,dry);
+    return;
+  }
+  assert.equal(precipitation.length,8);
+  assert.deepEqual(precipitation.slice(0,2),[0,0]);
+  assert(Math.abs(Math.hypot(...precipitation.slice(5))-1)<1e-5);
+  const later=await sample([1,1,1,20.04,8.88,...impact.slice(5)]);
+  const rewind=await sample(impact);
+  const damp=await sample([.65,0,.4,0,0,...impact.slice(5)]);
+  const clear=await sample(precipitation);
+  for (const frame of [later,rewind,damp,clear]) checkGeometry(frame);
+  const error=residual(rewind,shower);
+  residual(clear,dry);
+  let solid=0,wet=0,remaining=0,motion=0;
+  for (let k=0;k<offset-4;k+=4) {
+    if (dry[k+3]!==255) continue;
+    ++solid;
+    if (delta(dry,shower,k)>3) ++wet;
+    if (delta(dry,damp,k)>3) ++remaining;
+    motion+=delta(shower,later,k);
+  }
+  console.log(label,'rain',{solid,wet,remaining,motion,error});
+  assert(wet>solid*.05 && remaining>solid*.03,label+' missing wet surfaces');
+  assert(motion>solid*.1 && motion>error*10,label+' missing or unstable rain impacts');
+}
+
 // Draw through the original sensor entry point and scene builders. The test
 // world is local to this tab, with no orders, saves or server session changes.
 const {outputFiles} = await build({
@@ -293,6 +362,7 @@ async function capture(label) {
   const offshore=['bluewater','bluewater-orbit','free-sea'].includes(label);
   const waterFrames=new Map();
   const paintFrames=new Map();
+  const rainFrames=new Map();
   let sent = 0;
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', req => { if (new URL(req.url()).pathname === '/api/unreal/frame') ++sent; });
@@ -312,6 +382,8 @@ async function capture(label) {
       const request = response.request();
       assert.equal(request.method(), 'POST');
       const {seq,width,height,objects,orbital,depth,projection,shoreClock,ocean,mode} = request.postDataJSON();
+      if (['stand-three','free-stand','runway-pours','west-shop','vault-heat','roof-radar','isar'].includes(label))
+        rainFrames.set(seq,request.postDataJSON());
       if (mode==='EO') {
         assert(ocean && ocean.length===30 && ocean.every(Number.isFinite),'Missing native wind field');
         assert.equal(ocean[13],shoreClock);
@@ -475,6 +547,7 @@ async function capture(label) {
     const frame=frames.find(f=>f.seq===used);
     assert(frame,'The original game did not composite the Unreal response for '+label);
     const {bytes,ids,...summary}=frame;
+    if (rainFrames.has(used)) await checkRain(page,label,rainFrames.get(used));
     if (works) {
       assert(includesAsset(ids));
       if (['stand-three','free-stand','hangar-apron'].includes(label)) assert(ids.some(id=>surfaces.get(id)===3));

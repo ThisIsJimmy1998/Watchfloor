@@ -557,6 +557,7 @@ function drive(kind,variant) {
   object.material=vehicleMaterial(object.material);
   object.customDepthMaterial=vehicleDepth();
   object.name=kind;
+  object.userData.trafficBody=kind;
   object.add(headlights(glow));
   const vertices=geometry.attributes.position, bind=source.attributes.position;
   const first=caps[0].first, end=caps.at(-1).end;

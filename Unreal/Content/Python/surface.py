@@ -1,4 +1,5 @@
 """Generate native Unreal materials from source. Run with the PythonScript commandlet."""
+from pathlib import Path
 import unreal as u
 
 edit = u.MaterialEditingLibrary
@@ -37,7 +38,8 @@ def shader(code, y, **sources):
     n = node('Custom', -370, y, inputs=inputs, code=code,
              output_type=u.CustomMaterialOutputType.CMOT_FLOAT3)
     for key, src in sources.items():
-        assert edit.connect_material_expressions(src, '', n, key), key
+        expression, output = src if isinstance(src, tuple) else (src, '')
+        assert edit.connect_material_expressions(expression, output, n, key), key
     return n
 
 
@@ -321,8 +323,47 @@ if (stone) {
 return Tint.rgb * (.82+.34*v);
 """, -100, Tint=rgb, P=wp, Mode=sensor, Thermal=tone, Finish=metal,
      RockXY=local_xy, RockZ=local_z, Stand=crown, Tide=tide)
-link(base, prop.MP_BASE_COLOR)
-link(rgb, prop.MP_ROUGHNESS, 'A')
+# Keep a single capture, material and depth for dry and rainy days.
+# The snippets below are embedded into M_Sensor by the commandlet.
+folder = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_content_dir())) / 'Python'
+weather = node('VectorParameter', -960, 2440, parameter_name='RainFilm',
+               default_value=u.LinearColor(0., 0., 0., 0.))
+phase = node('VectorParameter', -960, 2660, parameter_name='RainImpact',
+             default_value=u.LinearColor(0., 0., 0., 0.))
+observer = node('VectorParameter', -960, 2880, parameter_name='Observer',
+                default_value=u.LinearColor(0., 0., 1., 0.))
+coordinates = """
+float3 metres = float3(Plan.xy, Level.x);
+float pixel = max(.001,max(length(ddx(metres)),length(ddy(metres))));
+float film = Climate.x;
+float rain = Climate.y;
+"""
+moisture = shader(coordinates + """
+[branch] if (Mode>.5 || film<=0.) return float3(0.,0.,0.);
+[branch] if (Finish.y>4.5)
+""" + (folder / 'paving_rain.ush').read_text() + """
+else
+""" + (folder / 'exposed_rain.ush').read_text(),
+    1550, Climate=weather, Mode=sensor, Finish=metal, N=normal,
+    Pigment=base, Plan=local_xy, Level=local_z)
+rings = shader(coordinates + """
+[branch] if (rain<=0. || Wet.z<=0.) return float3(0.,0.,0.);
+""" + (folder / 'rain_rings.ush').read_text(),
+    1900, Climate=weather, N=normal, Impact=phase, Wet=moisture, Plan=local_xy, Level=local_z)
+damp = shader("""
+float3 tint = float3(.62,.67,.72);
+return Dry * lerp(float3(1.,1.,1.),tint,Wet.x) * (1.-.29*Wet.y);
+""", 2300, Dry=base, Wet=moisture)
+link(damp, prop.MP_BASE_COLOR)
+sheen = shader("""
+float damp = min(Dry, .39);
+float film = lerp(.105,.24,saturate(Climate.y));
+float r = lerp(Dry,damp,Wet.x);
+return lerp(r,min(r,film),Wet.y).xxx;
+""", 2540, Dry=(rgb,'A'), Climate=weather, Wet=moisture)
+rough = node('ComponentMask', 60, 2540, r=True, g=False, b=False, a=False)
+assert edit.connect_material_expressions(sheen, '', rough, '')
+link(rough, prop.MP_ROUGHNESS)
 mask = node('ComponentMask', -350, 300, r=True, g=False, b=False, a=False)
 assert edit.connect_material_expressions(metal, '', mask, '')
 link(mask, prop.MP_METALLIC)
@@ -333,8 +374,23 @@ if (Finish.y > 1.5 && Finish.y < 2.5 && Mode < .5) {
     // Dappled sky illumination reaches the lower faces of thin foliage.
     weight += .16*smoothstep(.003,.067,Pigment.g-Pigment.r);
 }
-return Pigment * air * weight * Intensity;
-""", 550, Pigment=base, Mode=sensor, Intensity=ambient, N=normal, Finish=metal), prop.MP_EMISSIVE_COLOR)
+float3 matte = Pigment * air * weight * Intensity;
+[branch] if (Mode>.5 || Climate.x<=0.) return matte;
+// A sky reflection is strongest on a low look across standing water.
+// Use the real observation angle for a rectified orbital projection.
+float3 normal = normalize(N+float3(Rings.xy,0.));
+float angle = saturate(dot(normal,ToEye.rgb));
+float3 bounce = reflect(-ToEye.rgb,normal);
+float grazing = pow(1.-angle,5.);
+float facingSky = smoothstep(-.04,.23,bounce.z);
+float3 low = float3(.47,.55,.61);
+float3 zenith = lerp(float3(.12,.22,.35),float3(.36,.40,.45),Climate.z);
+float3 sky = lerp(low,zenith,sqrt(saturate(bounce.z)));
+float reflection = facingSky * Wet.y * (.135+.43*grazing);
+float sparkle = Rings.z*(.08+.25*Wet.y);
+return matte + Intensity*(sky*reflection + air*sparkle);
+""", 550, Pigment=damp, Mode=sensor, Intensity=ambient, N=normal, Finish=metal,
+     Wet=moisture, Climate=weather, Rings=rings, ToEye=observer), prop.MP_EMISSIVE_COLOR)
 # Match the existing free-look branch motion. The supplied phases belong
 # to watch time. A hold, a still camera or reduced motion sends zero bend.
 link(shader("""

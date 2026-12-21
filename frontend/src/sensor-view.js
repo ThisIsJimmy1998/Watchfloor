@@ -66,9 +66,17 @@ const unit = v => Math.max(0, Math.min(1, v));
 // while taxiing. The ground can be hundreds of metres above sea level.
 // Use horizontal range for this fit and ease back to the wide camera
 // when the pilot looks up or the aircraft starts to climb.
-function gazeShadow(free, eye, aim, width) {
+function gazeShadow(free, eye, aim, width, shown = []) {
   const ramp = free.agl != null && free.agl < 35;
-  if (!ramp) return {x:aim.x, z:aim.z, height:0, radius:width*.75, whole:true};
+  if (!ramp) {
+    // A narrow airborne look can place a raised field entirely outside
+    // a sea-level shadow map. Sample the receiver, even if the eye is offshore.
+    let height = 0;
+    for (const {ground, x, z} of shown) {
+      height = Math.max(height, ground?.heightAt?.(aim.x - x, aim.z - z) ?? 0);
+    }
+    return {x:aim.x, z:aim.z, height, radius:width*.75, whole:true};
+  }
   const span = Math.hypot(eye.x - aim.x,eye.z - aim.z);
   const ease = v => { const k = unit(v); return k*k*(3-2*k); };
   const local = ease((320-span)/170) * ease((35-free.agl)/18);
@@ -925,7 +933,7 @@ function initializeSensorView(world, build, renderer) {
     // A plateau can be above the whole shadow camera. Fit in the
     // pavement's plane and include the visiting flight, even at the horizon.
     const localEye = toLocal(frame, free);
-    fitShadow(gazeShadow(free, localEye, aim, pixel * width), dir, draft < 1);
+    fitShadow(gazeShadow(free, localEye, aim, pixel * width, shown), dir, draft < 1);
     // the picture's own cloud mask and its lattices, brought up to date for the ground between the aircraft and what it looks at
     const under = toLocal(frame, free), away = Math.hypot(aim.x - under.x, aim.z - under.z), lead = away > 1 ? Math.min(1, 40000 / away) : 0;
     const centre = {x: under.x + (aim.x - under.x) * lead, z: under.z + (aim.z - under.z) * lead, radius: 100000, whole: true};
