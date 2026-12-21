@@ -80,9 +80,30 @@ const alphabet = {
 // district can move the roof several metres relative to the local depth pass.
 const drum = new THREE.CylinderGeometry(1, 1, 1, 48, 1, true).toNonIndexed();
 const disc = new THREE.CircleGeometry(1, 48).toNonIndexed();
-const tankRoof = new THREE.ConeGeometry(1, 1, 48, 1, true).toNonIndexed();
 const column = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true).toNonIndexed();
-const rim = new THREE.TorusGeometry(10, .084, 8, 48).rotateX(Math.PI / 2).toNonIndexed();
+
+// A single skin from the floor to the vent hood. Each open course starts
+// on the previous one's last ring, so no second wall shows through a rim
+// when the depth buffer loses precision at long range.
+const tankRings = [
+  // Height above the floor, outer radius, finish of the span up to here.
+  [0, 10],
+  [.065, 10.12, P.steel], [.24, 10.12, P.galv], [.31, 10, P.galv],
+  [2.75, 10, tone(0xd8dbd8, .95, .5)],
+  [5.3, 10, tone(0xdfe1dc, .95, .5)],
+  [7.78, 10, P.tank],
+  // Projecting drip edge and shallow pitched roof.
+  [7.85, 10.16, P.steel], [8.03, 10.16, P.galv],
+  [8.08, 10, P.white], [9.4, .61, P.tank],
+  // Flashing, screened vent and its rain hood.
+  [9.5, .48, P.galv], [9.73, .48, P.dark],
+  [9.76, .82, P.steel], [9.87, .82, P.galv], [10, 0, P.white],
+];
+const tankSkin = tankRings.slice(1).map(([top, radius, finish], i) => {
+  const [bottom, base] = tankRings[i];
+  const shape = new THREE.CylinderGeometry(radius, base, 1, 48, 1, true).toNonIndexed();
+  return {shape, finish, y:(bottom + top) / 2, height:top - bottom};
+});
 
 export function waterTower(group, site, elevation, u, v, h = 24) {
   const [x, z] = site.where(u, v), [east, south] = site.where(u + 1, v);
@@ -91,9 +112,8 @@ export function waterTower(group, site, elevation, u, v, h = 24) {
   d.put(drum, P.concrete, 0, 1.5, 0, 9, 3, 9);
   d.put(disc, P.concrete, 0, 3, 0, 9, 9, 1, 0, 0, -Math.PI / 2);
   d.put(disc, P.tank, 0, h, 0, 10, 10, 1, 0, 0, Math.PI / 2);
-  d.put(drum, P.tank, 0, h + 4, 0, 10, 8, 10);
-  d.put(tankRoof, P.tank, 0, h + 9, 0, 10, 2, 10);
-  for (const y of [h + .09, h + 7.94]) d.put(rim, P.galv, 0, y, 0, 1, 1, 1);
+  for (const {shape, finish, y, height} of tankSkin)
+    d.put(shape, finish, 0, h + y, 0, 1, height, 1);
   const leg = (a, b, r) => d.put(column, P.steel, a, (3 + h) / 2, b, r, h - 3, r);
   for (let i = 0; i < 6; i++) {
     const a = i * Math.PI / 3;

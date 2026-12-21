@@ -5,9 +5,13 @@ import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {chromium} from '@playwright/test';
 
-const url=new URL('/__field_camera?unreal=1',process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8876/');
+// --offline exercises only the local scene and horizon shaders. The normal
+// run still requires a real Unreal frame at every held inspection pose.
+const offline=process.argv.includes('--offline');
+const url=offline ? new URL('http://localhost/__field_camera')
+  : new URL('/__field_camera?unreal=1',process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8876/');
 assert(url.protocol==='http:' && ['localhost','127.0.0.1'].includes(url.hostname));
-const output=new URL('../../work/airfields/',import.meta.url);
+const output=new URL(offline?'../../work/airfields-offline/':'../../work/airfields/',import.meta.url);
 await mkdir(output,{recursive:true});
 const {outputFiles}=await build({
   write:false,bundle:true,format:'iife',platform:'browser',target:'es2020',
@@ -39,7 +43,14 @@ const {outputFiles}=await build({
         const eye=view.free;
         // Use the parked observer for the screenshot reproduction. Hold
         // the same line of sight as the watch advances underneath it.
-        if (name==='roll') {
+        if (name==='tank' || name==='tank2') {
+          const [u,v,h]=name==='tank2'?[-1820,2500,26]:targets[base];
+          const target=placeOf(field,source.home,[u,v]);
+          const range=km(eye,target)*1000;
+          const gaze={yaw:bearing(eye,target),fov:36/range*180/Math.PI,
+            pitch:Math.atan2(field.elevation+h+4.5-eye.alt,range)*180/Math.PI};
+          Object.assign(view,sightOf(world,sim,source,t,{...opts,gaze}).view);
+        } else if (name==='roll') {
           const range=km(eye,departure)*1000;
           const gaze={yaw:bearing(eye,departure),fov:35/range*180/Math.PI,
             pitch:Math.atan2(departure.alt*1000+1.8-eye.alt,range)*180/Math.PI};
@@ -67,9 +78,10 @@ const {outputFiles}=await build({
           } else {
             const flight=name==='landing'?arrival:departure;
             const a=trafficAt(world,sim,t,base).find(a=>a.id===flight.id);
-            if (name==='fold') aim(a,a.heading+175,69,a.agl-25,a.agl+.6,7.8);
+            if (name==='stow' || name==='tucked') aim(a,a.heading+172,69,a.agl-33,a.agl+1,10);
+            else if (name==='fold') aim(a,a.heading+175,69,a.agl-25,a.agl+.6,7.8);
             else if (name==='front') aim(a,a.heading+191,102,2.1,2,10);
-            else aim(a,field.bearing+90,205,a.agl+12,a.agl+2,a.type==='KC130'?16:9);
+            else aim(a,field.bearing+90,205,a.agl+12,a.agl+2,name==='wide'?15:a.type==='KC130'?16:9);
           }
         }
         if (name!=='night') view.cover=name==='rain'?1:0;
@@ -82,11 +94,13 @@ const {outputFiles}=await build({
   `}
 });
 const browser=await chromium.launch({executablePath:process.env.WATCHFLOOR_CHROME,
-  args:process.env.WATCHFLOOR_GPU ? ['--enable-gpu','--use-angle=metal'] : ['--enable-unsafe-swiftshader']});
+  args:!offline && process.env.WATCHFLOOR_GPU ? ['--enable-gpu','--use-angle=metal'] : ['--enable-unsafe-swiftshader']});
 async function inspect(base) {
   const page=await browser.newPage({viewport:{width:960,height:720}});
   const packets=new Map(), errors=[];
   page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text())});
+  if (offline) await page.route('**/*',r=>r.abort());
   page.on('request',r=>{
     if (!r.url().endsWith('/api/unreal/frame')) return;
     const packet=r.postDataJSON();
@@ -98,12 +112,45 @@ async function inspect(base) {
   const {lift,down,night,transport,noseUp}=await page.evaluate(id=>window.inspectField(id),base);
   const draw=(name,t)=>page.evaluate(a=>window.draw(...a),[name,t]);
   async function save(name) {
+    // In these two seed-42 looks only water lies between the far shore
+    // and the jet. Measure horizontal bands after removing the broad
+    // sky gradient. Retain cross-track texture too, to reject flat grey.
+    if(base==='BAUTISTA' && (name==='climb' || name==='wide')) {
+      const stats=await page.evaluate(([x,y,w,h])=>{
+        const pixels=document.querySelector('canvas').getContext('2d').getImageData(x,y,w,h).data;
+        const rows=[];
+        let total=0, across=0;
+        for(let j=0;j<h;j++) {
+          let sum=0;
+          for(let i=0;i<w;i++) {
+            const p=(j*w+i)*4+1;
+            sum+=pixels[p];
+            if(i) across+=(pixels[p]-pixels[p-4])**2;
+          }
+          total+=sum/w;
+          rows.push(sum/w);
+        }
+        const centre=(h-1)/2;
+        const slope=rows.reduce((s,r,j)=>s+(j-centre)*r,0)*12/(h*(h*h-1));
+        const variance=rows.reduce((s,r,j)=>s+(r-total/h-slope*(j-centre))**2,0)/h;
+        return {bands:Math.sqrt(variance),detail:Math.sqrt(across/(h*(w-1)))};
+      },name==='climb'?[30,186,890,95]:[80,266,750,48]);
+      console.log(base,name,'bay',stats);
+      assert(stats.bands<2.25 && stats.detail>1,'unresolved striping or blank water at '+name);
+    }
     const data=await page.evaluate(()=>document.querySelector('canvas').toDataURL().split(',')[1]);
     await writeFile(new URL(base+'-'+name+'.png',output),Buffer.from(data,'base64'));
   }
   async function hold(name,t) {
     const deadline=Date.now()+60000;
     let frame=await draw(name,t);
+    if (offline) {
+      await save(name);
+      assert.deepEqual(errors,[]);
+      assert.equal(packets.size,0);
+      console.log(base,name,t,'offline');
+      return;
+    }
     while (!frame.settled && !errors.length && Date.now()<deadline) {
       await page.waitForTimeout(80);
       frame=await draw(name,t);
@@ -129,7 +176,7 @@ async function inspect(base) {
   async function advance(name,t,step) {
     const seq=await hold(name,t);
     const moved=await draw(name,t+step);
-    assert.equal(moved.seq,null,base+' replayed a vehicle at its previous position');
+    if(!offline) assert.equal(moved.seq,null,base+' replayed a vehicle at its previous position');
     await save(name+'-moving');
     assert.equal((await hold(name,t)),seq,base+' lost the held frame on rewind');
   }
@@ -138,8 +185,13 @@ async function inspect(base) {
     await hold('front',24);
     await hold('rotation',lift-.3);
     await hold('climb',lift+6);
+    await hold('wide',lift+6);
     await hold('fold',lift+8);
+    await hold('stow',lift+10.1);
+    await hold('tucked',lift+11.01);
     await hold('landing',down-.35);
+    await hold('tank',24);
+    if(base==='ANDERSEN') await hold('tank2',24);
     await hold('tower',24);
     await hold('tower-pan',24);
     if (base==='BASA') await advance('van',0,.5);

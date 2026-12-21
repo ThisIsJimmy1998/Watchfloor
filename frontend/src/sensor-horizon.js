@@ -76,6 +76,14 @@ export function wavePhases(frame, t, out = seaBands.map(() => new THREE.Vector4(
   return out;
 }
 
+// One 256-texel tile at 15 m per texel. Wrap the map origin in doubles
+// before adding the local position, retaining fine detail across cells.
+const surfaceSpan = 256 * 15;
+export function surfaceUV(frame, out = new THREE.Vector4()) {
+  return out.set(frame.mapScale[0] / surfaceSpan, frame.mapScale[1] / surfaceSpan,
+    frame.mapAt[0] / surfaceSpan % 1, frame.mapAt[1] / surfaceSpan % 1);
+}
+
 // ---------------------------------------------------------------------------------------------------- geometry
 // A place of the frame's map (metres east and south of its origin) at a height, as a point of space: axes east,
 // up and south at the frame's origin, measured from the Earth's centre.
@@ -1119,6 +1127,7 @@ uniform vec4 hSunDisc;          // the disc's radiance, and how far it is flatte
 uniform vec4 hWaves[4];         // wave vector, phase at the frame origin, slope
 uniform float hCaps;            // whitecap cover
 uniform vec2 hSunMap, hSeaAt, hAirCell, hWind;
+uniform vec4 hSurfaceUV;
 uniform vec4 hLandLight;
 uniform float hRough, hExpo, hDay, hClock, hRainFall, hCountry, hLights;
 uniform vec3 hCores[12];           // the high-rise cores nearest the look: place on the map, radius
@@ -1347,6 +1356,9 @@ void main() {
     #else
       vec3 sunl = hSunL * sunThrough(0., mu) * second.r, skyl = hSkyE * mix(.5, 1., second.r);
       float m0 = max(mu, 0.);
+      vec2 fieldUV = m*hSurfaceUV.xy + hSurfaceUV.zw;
+      float crossWidth = s0*hPix;
+      float oblique = (1.-smoothstep(.038,.17,muv)) * smoothstep(1.5,9.,px);
       // ---- the sea: its own colour from below, the sky mirrored in it more and more toward the horizon, and the sun's glitter
       // Gusts and slicks are elongated downwind. Read the two octaves
       // independently, then distort the crossing seas with the gusts.
@@ -1377,6 +1389,27 @@ void main() {
       float fleck = textureLod(hNoise, m * mat2(.8, .6, -.6, .8) / 305. + .42 * push - hSeaAt.yx * 17., max(0., lod + 1.)).r;
       vec2 facets = vec2(chop, fleck) - .5;
       tip += .19 * facets;
+      // An oblique pixel can span 40 m down the bay and less than a
+      // metre across it. Isotropic mips then leave only the broad,
+      // parallel swells. Integrate the short wind chop along the ray
+      // and retain the cross-track glints. The fixed integer rotation
+      // preserves wrapping at both map-cell and watch-clock boundaries.
+      if (oblique > 0. && shore < 1.) {
+        mat2 turn = mat2(3.,4.,-4.,3.);
+        vec2 uv = turn*fieldUV + hSeaAt;
+        vec2 stepUV = turn*(d.xz*hSurfaceUV.xy) * min(px,180.) * .25;
+        float level = max(0.,log2(max(crossWidth,px*.12)/3.));
+        vec2 chopMean = .25 * (
+          textureLod(hGroundGrain,uv-1.5*stepUV,level).rg +
+          textureLod(hGroundGrain,uv-.5*stepUV,level).rg +
+          textureLod(hGroundGrain,uv+.5*stepUV,level).rg +
+          textureLod(hGroundGrain,uv+1.5*stepUV,level).rg) - .5;
+        float broken = 1.-smoothstep(55.,145.,px);
+        tip = mix(tip, .24*tip + .137*chopMean*broken, oblique);
+        facets = mix(facets,chopMean*broken,oblique);
+        s1n = mix(s1n,.5,.65*oblique);
+        s2n = mix(s2n,.5,.58*oblique);
+      }
       tip *= clamp(5. * sqrt(hRough), .5, 1.2);
       vec3 ns = normalize(n - vec3(tip.x, 0., tip.y));
       vec3 h = normalize(hSunDir - d);
@@ -1690,6 +1723,31 @@ void main() {
         }
       }
       // Keep the terrain's exposure consistent with the near scene.
+      // Beyond a low camera the sides of wooded slopes are still
+      // resolved after the horizontal field texture collapses to bands.
+      // Read the vertical faces in east/height and south/height space.
+      // Use the same elevation that stopped the ray. Only shade foliage,
+      // leaving geometry, roads, airfields and distant lights in place.
+      float slopes = oblique * smoothstep(9.,94.,high) *
+        (1.-smoothstep(1350.,2480.,high)) * (1.-smoothstep(3.,12.,crossWidth)) *
+        (1.-urb) * (1.-smoothstep(.02,.15,pondy));
+      if (slopes > 0.) {
+        // Across the slope use the short axis. Along the line of sight
+        // the same texture can be dozens of metres deep in a single
+        // pixel. Filter the receding axis to avoid a diagonal ripple.
+        float reach = max(pxg,.43*px);
+        vec4 grove = textureLod(hGroundGrain,fieldUV, max(0.,log2(reach/15.)));
+        vec2 heightUV = vec2(high/1490.,high/1270.)+.0028*(grove.ag-.5);
+        vec2 level = max(vec2(0.),log2(max(vec2(crossWidth/4.),reach*abs(d.xz)/vec2(5.,3.75))));
+        vec4 xFace = textureLod(hGroundGrain,vec2(3.*fieldUV.x,heightUV.x),level.x);
+        vec4 zFace = textureLod(hGroundGrain,vec2(4.*fieldUV.y,heightUV.y),level.y);
+        vec4 tree = mix(xFace,zFace,d.x*d.x);
+        float canopy = smoothstep(.18,.82,.52*tree.g+.31*tree.a+.17*grove.r);
+        vec3 leaves = mix(vec3(.029,.056,.024),vec3(.148,.195,.083),canopy);
+        leaves *= .85+.3*grove.b+.34*(tree.b-.5);
+        veg = mix(veg,leaves,.84*slopes);
+        lie = mix(lie,clamp(.79+.21*lie+.5*(tree.r-.5),.4,1.5),slopes);
+      }
       vec3 country = veg * (sunl * m0 * lie * hLandLight.a + skyl / max(hSkyE, 1e-6) * hLandLight.rgb) * .31831 + emit;
       // the shore: sand and surf where the land meets the water, the water pale and green over the shallows
       float edge = 1. - smoothstep(0., .09, abs(land.r + (n2 - .5) * .22 * smoothstep(.02, .3, land.g) - .5));
@@ -2061,6 +2119,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   for (const key of ['hCam', 'hRight', 'hUp', 'hFwd', 'hSunDir', 'hSunL', 'hAmb', 'hCloudAmb', 'hSkyE', 'hZenith', 'hHorizon', 'hDeep']) u[key] = {value: new THREE.Vector3()};
   u.hSunDisc = {value: new THREE.Vector4(0, 0, 0, 1)}; u.hCaps = {value: 0};
   u.hWaves = {value: seaBands.map(() => new THREE.Vector4())};
+  u.hSurfaceUV = {value: new THREE.Vector4()};
   for (const key of ['hTan', 'hCentre', 'hSunMap', 'hStrike', 'hSeaAt', 'hAirCell', 'hWind']) u[key] = {value: new THREE.Vector2()};
   for (const key of ['hC0', 'hMie', 'hPix', 'hAlt', 'hTop', 'hFlash', 'hNight', 'hRough', 'hExpo', 'hDay', 'hClock', 'hRainFall', 'hUnder', 'hCountry', 'hLights', 'hReliefTop']) u[key] = {value: 0};
   u.hFarBox = {value: new THREE.Vector4()}; u.hNear = {value: new THREE.Vector4()}; u.hVeil = {value: new THREE.Vector4()};
@@ -2254,6 +2313,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     u.hRough.value = .003 + .00512 * blows;
     u.hCaps.value = Math.min(.08, 3.84e-6 * blows ** 3.41);
     wavePhases(frame, t, u.hWaves.value);
+    surfaceUV(frame, u.hSurfaceUV.value);
     u.hSeaAt.value.set(-(t / 2250) % 1, 0);
     { const wl = Math.hypot(wx.wind?.x ?? 1, wx.wind?.z ?? 0) || 1; u.hWind.value.set((wx.wind?.x ?? 1) / wl, (wx.wind?.z ?? 0) / wl); }
     // a camera that sets its own exposure: the day as it is, the dusk and the night brought up

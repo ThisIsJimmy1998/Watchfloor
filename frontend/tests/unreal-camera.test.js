@@ -7,7 +7,7 @@ import {look} from '../src/target-core.js';
 import {surfaceWet,rainNow,rainLight,nightLight,lightTime} from '../src/night-light.js';
 import {COAT} from '../src/lacquer.js';
 import {blueModel} from '../src/blue-aircraft.js';
-import {trafficModel} from '../src/traffic-aircraft.js';
+import {trafficModel,trafficAircraft} from '../src/traffic-aircraft.js';
 import {actor} from '../src/street-actors.js';
 import {waterTower} from '../src/airfield-detail.js';
 import {draft} from '../src/target-works.js';
@@ -426,6 +426,44 @@ test('native landing gear contains only the triangles of its own joint',()=>{
   assert.equal(new DataView(bytes).getUint32(8,true),count);
   assert.deepEqual(new Uint32Array(bytes,12+24*g.attributes.position.count),
     Uint32Array.from(g.index.array.subarray(start,start+count)));
+});
+
+test('the shutter sends the three current gear transforms and removes stowed legs on all three fighters',async t=>{
+  const {feed,state,camera}=rig(t);
+  camera.position.set(0,-12,44);
+  camera.lookAt(0,0,0);
+  camera.updateMatrixWorld();
+  state.depth=44;
+  for (const [type,base] of [['F35','BASA'],['F16','BAUTISTA'],['F22','ANDERSEN']]) {
+    const aircraft=trafficAircraft(type);
+    t.after(()=>aircraft.dispose());
+    const key='air/VISIT-'+base+'-0';
+    const shown=[{entry:{key,pir:{key},scn:{group:aircraft.group}}}];
+    const capture=async (gear,time)=>{
+      aircraft.update({gear,phase:'climb',pitch:8},time);
+      aircraft.group.updateMatrixWorld(true);
+      const shot={};
+      feed.update({mode:'EO'},time,shown,'sector',64,48,shot);
+      assert(await shot.ready);
+      const packet=state.packets.at(-1);
+      assert.deepEqual(packet.sites,[key]);
+      assert.equal(packet.time,time);
+      if(gear>0) {
+        for(const joint of aircraft.gear.children) {
+          const transform=joint.children[0].matrixWorld.toArray();
+          const matches=packet.objects.filter(o=>o.m.every((v,i)=>v===transform[i]));
+          assert.equal(matches.length,1,type+' sends each hinge once');
+        }
+      }
+      return packet.objects;
+    };
+    const folding=await capture(.28,48);
+    const almost=await capture(.02,50);
+    assert.notDeepEqual(folding,almost);
+    const tucked=await capture(0,51);
+    assert.equal(tucked.length,almost.length-3);
+    assert.deepEqual(await capture(.28,48),folding);
+  }
 });
 
 test('a delayed takeoff keeps one moving jet and substitutes its exact pose only during capture',async t=>{

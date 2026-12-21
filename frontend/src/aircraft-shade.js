@@ -57,10 +57,11 @@ float wfRampShade(vec2 at) {
     if (i >= wfOnRamp) break;
     vec4 plane = wfAirframe[i], scale = wfSilhouette[i];
     vec2 d = at - plane.xy;
-    if (dot(d,d) > 2500.) continue;
+    float distance2 = dot(d,d);
+    if (distance2 > 2500.) continue;
     vec2 uv = vec2(dot(d, plane.zw), dot(d, vec2(-plane.w, plane.z))) * scale.xy * scale.z;
     if (scale.w < 0.) {
-      if (dot(d,d) > 64.) continue;
+      if (distance2 > 64.) continue;
       vec2 chassis = uv * vec2(1.91, 1.74);
       chassis *= chassis;
       vec2 tyres = abs(uv) - vec2(.315, .439);
@@ -71,7 +72,10 @@ float wfRampShade(vec2 at) {
     vec2 fuselage = uv * vec2(1.84, 6.8);
     vec2 wing = (uv + vec2(abs(uv.y) * .35, 0.)) * vec2(6.7, 2.15);
     float depth = .54 * exp(-dot(fuselage, fuselage)) + .26 * exp(-dot(wing, wing));
-    shade = max(shade, depth * scale.z * scale.w);
+    // Wide transports still darken the pavement at 50 m in the flare.
+    // Feather the outer 15 m without changing contact below the wings.
+    float edge = 1. - smoothstep(1225., 2500., distance2);
+    shade = max(shade, depth * scale.z * scale.w * edge);
   }
   return 1. - shade;
 }

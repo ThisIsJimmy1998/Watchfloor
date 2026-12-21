@@ -1530,9 +1530,21 @@ function rotodome() {
   return k.geometry();
 }
 
+// Hinge travel into each bay, in metres [forward, up, outboard]. The
+// F-16 nose leg clears the intake lip aft and the E-3 bogies draw into
+// the thicker wing root ahead of the flap.
+const bayTravel = {
+  F16:   {nose:[-.72,.94,0], main:[0,.49,-.61]},
+  F22:   {nose:[0,.42,0],   main:[0,0,0]},
+  F35:   {nose:[0,.5,0],    main:[0,.24,0]},
+  C17:   {nose:[0,.15,0],   main:[0,.25,0]},
+  E3:    {nose:[0,.55,0],   main:[1.6,.20,-.26]},
+  KC130: {nose:[0,.2,0],    main:[0,1.76,-1.08]}
+};
+
 // One rigid wheel assembly per pivot. The geometry is in aircraft coordinates
 // in the extended position so a stationary example can use the same parts.
-function undercarriage({nose, main}) {
+function undercarriage(type,{nose, main}) {
   function leg(x, y, r, z, across, axles) {
     const k = kit(), into = z && y < 2 && Math.abs(z) < 2 ? .66 : .94;
     const pivot = [x + .11, y, z*into];
@@ -1561,11 +1573,17 @@ function undercarriage({nose, main}) {
       const height=nose[4]??Math.max(y*.69,r*2.36);
       lamp=landingLens(add,[x+.116,height,0],r*.291);
     }
-    // A straight inboard fold would cross the centreline on narrow
-    // tracks. Sweep those legs forward as they rise into the belly.
-    const sweep = z && Math.abs(pivot[2]) < y ? THREE.MathUtils.degToRad(55) : 0;
-    const axis = new THREE.Vector3(side*Math.cos(sweep),0,Math.sin(sweep));
-    return {pivot, lamp, geometry: indexAirframe(k.geometry()), axis, travel:sweep ? 110/90 : 1};
+    // The Hercules lifts its tandem bogies upright. The F-16 folds
+    // forward beside the intake. Only the wider stealth fighters need
+    // the diagonal hinge to keep their paired wheels apart.
+    const diagonal = !!z && (type==='F22' || type==='F35');
+    const sweep = diagonal ? THREE.MathUtils.degToRad(55) : 0;
+    const axis = !z || type==='F16' ? new THREE.Vector3(0,0,1)
+      : new THREE.Vector3(side*Math.cos(sweep),0,Math.sin(sweep));
+    const angle = THREE.MathUtils.degToRad(diagonal ? 110 : z && type==='KC130' ? 0 : 90);
+    const shift = new THREE.Vector3(...bayTravel[type][z ? 'main' : 'nose']);
+    shift.z *= side;
+    return {pivot, lamp, geometry: indexAirframe(k.geometry()), axis, angle, shift};
   }
   const [x, y, r, track, across = 1, axles = 1] = main;
   return [leg(nose[0], nose[1], nose[2], 0, nose[3] || 1, 1), ...sides.map(s => leg(x, y, r, s*track, across, axles))];
@@ -1608,7 +1626,7 @@ export function trafficModel(type) {
     indexAirframe(body,detail.flaps);
     body.computeBoundingBox();
     const {min, max} = body.boundingBox;
-    const gear=undercarriage(detail);
+    const gear=undercarriage(type,detail);
     // The contact patch moves to the next tread facet as the nose rises.
     // Sample once from one main leg, including both axles on transports.
     const tread=new Map(), p=gear[1].geometry.attributes.position;
@@ -1665,11 +1683,13 @@ export function trafficAircraft(type) {
     for (const [x,y] of model.tread) low=Math.min(low,x*s+y*c);
     group.position.y = -low * down;
     gear.visible = down > .001;
-    const fold = (1 - down) * Math.PI / 2;
-    gear.children[0].rotation.z = fold;
-    for (let i=1;i<=2;i++) {
-      const {axis,travel}=model.gear[i];
-      gear.children[i].quaternion.setFromAxisAngle(axis,fold*travel);
+    for (let i=0;i<gear.children.length;i++) {
+      const joint=gear.children[i], {axis,angle,shift,pivot}=model.gear[i];
+      // Keep the illuminated nose hinge fixed until its lamp is off.
+      // Complete the slide while the last few degrees still fold.
+      const slide=1-THREE.MathUtils.smoothstep(down,.06,i ? 1 : .8);
+      joint.position.set(...pivot).addScaledVector(shift,slide);
+      joint.quaternion.setFromAxisAngle(axis,angle*(1-down));
     }
     flaps.update(a,down);
     lamps.update(a, t, world);
