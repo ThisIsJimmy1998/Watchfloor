@@ -70,11 +70,32 @@ function lighting(F) {
       for (let i = 0; i < 4; i++) lamp(end - out * 330, rw.v - half - 16 - i * 9, i < 2 ? 'red' : 'white', 1.6, .8);
     }
   }
-  const edges = (a, v0, b, v1, pitch = 30) => { row(a, v0, b, v0, pitch, 'blue', .7); row(a, v1, b, v1, pitch, 'blue', .7); };
-  edges(F.links[0] - 12, F.taxiway - 12.5, F.links.at(-1) + 12, F.taxiway + 12.5);
-  for (const u of F.links) for (const s of [-1, 1]) row(u + s * 12.5, F.taxiway, u + s * 12.5, F.runways[0].v + F.side * (F.runways[0].width / 2 + 4), 30, 'blue', .7);
-  for (const u of F.throats) for (const s of [-1, 1]) row(u + s * 12.5, F.taxiway, u + s * 12.5, F.apron.near, 24, 'blue', .7);
-  row(F.apron.a, F.apron.near, F.apron.b, F.apron.near, 40, 'blue', .7);
+  // End each row at the flare instead of drawing across the mouth of a
+  // perpendicular lane. Match the half-width and flare in pavements().
+  function edgeLights(a,b,v,openings,flare,pitch) {
+    const clearance=12.5+flare;
+    for (const u of openings) {
+      if (u-clearance>a) row(a,v,u-clearance,v,pitch,'blue',.7);
+      a=Math.max(a,u+clearance);
+    }
+    if (a<b) row(a,v,b,v,pitch,'blue',.7);
+  }
+  const start=F.links[0]-12, finish=F.links.at(-1)+12;
+  edgeLights(start,finish,F.taxiway-F.side*12.5,F.links,16,30);
+  edgeLights(start,finish,F.taxiway+F.side*12.5,F.throats,14,30);
+  // Start one pitch out from the through lane. Opposing links would
+  // otherwise place two blue fixtures on the same centreline paint.
+  function connectorEdges(links, end, pitch) {
+    const span = end - F.taxiway, n = Math.max(1, Math.round(Math.abs(span) / pitch));
+    for (const u of links) for (const s of [-1, 1]) {
+      const x = u + s * 12.5;
+      if (x < F.links[0] || x > F.links.at(-1)) lamp(x, F.taxiway, 'blue', .7);
+      for (let i = 1; i <= n; i++) lamp(x, F.taxiway + span * i / n, 'blue', .7);
+    }
+  }
+  connectorEdges(F.links, F.runways[0].v + F.side * (F.runways[0].width / 2 + 4), 30);
+  connectorEdges(F.throats, F.apron.near, 24);
+  edgeLights(F.apron.a,F.apron.b,F.apron.near,F.throats,14,40);
   return {lamps, pulses, pools, posts: [], spills: [], lamp, row, night: {value: 0}};
 }
 

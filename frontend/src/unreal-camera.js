@@ -2,7 +2,8 @@
 // the game. Nothing in this module computes tasking, detections or evidence.
 import * as THREE from 'three';
 import {look} from './target-core.js';
-import {surfaceWet, rainNow, rainLight} from './night-light.js';
+import {surfaceWet, rainNow, rainLight, nightLight, lightTime} from './night-light.js';
+import {COAT} from './lacquer.js';
 import {wakeClock} from './water-foam.js';
 import {raisedWash} from './unreal-wash.js';
 import {prepareTerrain,visibleTerrain} from './unreal-terrain.js';
@@ -18,7 +19,7 @@ const snorm = n => Math.round(127 * Math.max(-1, Math.min(1, n)));
 // Same WFR1 layout as Art/export.py. Indexed coastal batches use normalized
 // shorts/bytes. Read via BufferAttribute so both forms give linear values.
 export function encodeMesh(geometry, material) {
-  const {position:p, normal:n, color:c, tone:t, deckLight:ao} = geometry.attributes;
+  const {position:p, normal:n, color:c, tone:t, deckLight:ao, coat} = geometry.attributes;
   const source = geometry.sourceVertices, vertices = source?.length ?? p.count;
   // Hinged landing gear shares one index buffer across all three legs.
   // Each joint owns only its draw range, including while retracting.
@@ -45,6 +46,11 @@ export function encodeMesh(geometry, material) {
     if (geometry.surfaceKind) {
       d.setUint8(j+22,geometry.surfaceKind);
       if (geometry.attributes.coast) d.setUint8(j+23,byte(geometry.attributes.coast.getX(i)));
+    } else if (coat) {
+      // Only emit from actual bulbs. Keep coast distance and material
+      // codes mutually exclusive, including for legacy WFR1 meshes.
+      const finish=coat.getX(i);
+      if (finish>=COAT.headlamp && finish<=COAT.beacon) d.setUint8(j+23,finish);
     }
   }
   for (let i = 0, j = 12 + vertices * 24; i < count; i++, j += 4) d.setUint32(j, index.getX(first+i), true);
@@ -514,7 +520,8 @@ export function unrealCamera(scene, camera, sun, sky) {
       surfaceWet.value,rainNow.value,rainLight.value,(1.37*t)%256,(1.79*t)%256,
       ...(view.free ? ahead.clone().negate() : look.toSensor.value).toArray(),
     ] : undefined;
-    const packet = {seq, width, height, precipitation, depth:true, mode:view.mode, orbital:!!view.orbital, time:t, shoreClock:wakeClock.value, sites:shown.map(s=>s.entry.pir.key),
+    const lamps=view.mode==='EO' ? [nightLight.value,lightTime.value] : undefined;
+    const packet = {seq, width, height, precipitation, lamps, depth:true, mode:view.mode, orbital:!!view.orbital, time:t, shoreClock:wakeClock.value, sites:shown.map(s=>s.entry.pir.key),
       camera:camera.matrixWorld.toArray(), projection:camera.projectionMatrix.toArray(),
       sun:sun.position.clone().sub(sun.target.position).normalize().toArray(),
       tint:sun.color.toArray(), power:sun.intensity, ambient:sky.intensity, ocean:ocean(view.mode), objects:[]};

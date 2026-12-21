@@ -54,6 +54,7 @@ Start the launcher. With the frontend dependencies installed, run the checks bel
 npm test
 python -m pytest tests/test_unreal_feed.py
 node frontend/tests/unreal.browser.mjs --all
+node frontend/tests/unreal-lamps.mjs
 WATCHFLOOR_GPU=1 node frontend/tests/unreal-depth.browser.mjs
 WATCHFLOOR_GPU=1 node frontend/tests/unreal-playback.browser.mjs
 WATCHFLOOR_GPU=1 node frontend/tests/unreal-airfield.browser.mjs
@@ -69,6 +70,10 @@ The playback test uses the seed 42 watch. It opens a sensor at the latest time, 
 ### Airfield motion and shadows
 
 The airfield test uses the parked observer during takeoff at Basa, Bautista and Andersen. It advances the clock by 0.14 seconds and checks that the old aircraft image disappears and that rewinding restores the held sample. It repeats the check on a passing van at Basa. Inspect the captures in `work/airfields/` for wheel contact during rotation and landing, gear movement in the climb and continuous shadows in both zoomed water tower views. The additional inspection angles are local to this test.
+
+The same check books a local response alongside a routine flight of the same aircraft type. Both identifiers must reach Unreal in one exposure. Compare the runway with the parallel taxiway in the `*-pair.png` pictures. The night views use the watch weather. The C-17 rain views set full cloud cover while looking across the pavement at low altitude.
+
+On solid uploaded meshes with byte 22 set to zero, WFR1 byte 23 can identify a headlamp, marker, cabin window or beacon (9 through 12). Terrain retains its original coastal coordinate. The optional EO `lamps` field carries the dusk level and seconds within the current watch hour. The lamp test checks colour, depth and phase on five reference panels, including ordinary paint. Missing data and non-optical frames clear the glow. Aircraft navigation halos and the landing light pool follow the live aircraft in the browser.
 
 ### Wet surfaces
 

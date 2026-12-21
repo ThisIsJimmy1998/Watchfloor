@@ -506,6 +506,17 @@ function createSurfaceFleet(world, scene) {
   return {sail, returns, clearReflection, reset, dispose, surfaceShips, count: () => [...fleet.values()].filter(e => e.group.visible).length};
 }
 
+// A routine visitor and a response can taxi together in identical aircraft.
+// Reuse slots up to the peak simultaneous count, even after a rewind.
+function aircraftSlot(a, counts) {
+  const red = a.side === 'red';
+  if (!red && !a.callsign) return a.id;
+  const pool = (red ? 'opfor' : a.base) + '/' + a.type;
+  const index = counts.get(pool) || 0;
+  counts.set(pool, index + 1);
+  return pool + '/' + index;
+}
+
 // `build` makes a scene for a requirement (buildTargetScene; tests and tools may give their own).
 export function createSensorView(world, {build = buildTargetScene} = {}) {
   // Geometry is multisampled in the scene targets. The back buffer only
@@ -664,17 +675,12 @@ function initializeSensorView(world, build, renderer) {
   function park(view, t, aim) {
     resetShade();
     for (const entry of flock.values()) entry.holder.visible = false;
-    const overhead=new Map();
+    const counts = new Map();
     let tangent;
     for (const a of [...(view.blue || []), ...(view.traffic || []), ...(view.redAir || [])]) {
       if (a.id === view.own) continue;
-      // Visits have unique flight IDs. Reuse the same airframe when it comes back.
       const red = a.side === 'red';
-      // Bind by simultaneous airframes of each type, not the total
-      // number of sorties in the exercise. No labels in the sensor.
-      const index = overhead.get(a.type) || 0;
-      if (red) overhead.set(a.type,index+1);
-      const key = red ? 'opfor/'+a.type+'/'+index : a.callsign ? a.base + '/' + a.type : a.id;
+      const key = aircraftSlot(a, counts);
       let entry = flock.get(key);
       if (!entry) {
         const made = red ? redAircraft(a.type) : a.callsign ? trafficAircraft(a.type) : blueAircraft(a.type), holder = new THREE.Group();
@@ -1146,4 +1152,4 @@ function initializeSensorView(world, build, renderer) {
   return {frame: draw, visible, prepare, dispose, reset, suspend, nativePending: native?.pending, nativeSample: native?.current, context: () => renderer.getContext(), frameId: () => frame?.id || null,
     stats: () => ({redAir: [...flock.values()].filter(e=>e.holder.visible && e.holder.userData.red).length, traffic: [...flock.values()].filter(e => e.holder.visible && e.visitor).length, ...drawn, ...(native ? {nativeSample:native.current(),nativeSettled:native.settled()} : {}), scenes: [...built.keys()], frame: frame?.id, vessels: fleet.count()})};
 }
-export const _test = {createSurfaceFleet, pose, gazeShadow, clouds, coverField, place, setCrop, windowOf, NEIGHBOUR_KM};
+export const _test = {aircraftSlot, createSurfaceFleet, pose, gazeShadow, clouds, coverField, place, setCrop, windowOf, NEIGHBOUR_KM};

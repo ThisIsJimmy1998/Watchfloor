@@ -332,6 +332,8 @@ phase = node('VectorParameter', -960, 2660, parameter_name='RainImpact',
              default_value=u.LinearColor(0., 0., 0., 0.))
 observer = node('VectorParameter', -960, 2880, parameter_name='Observer',
                 default_value=u.LinearColor(0., 0., 1., 0.))
+lamps = node('VectorParameter', -960, 3100, parameter_name='SurfaceLights',
+             default_value=u.LinearColor(0., 0., 0., 0.))
 coordinates = """
 float3 metres = float3(Plan.xy, Level.x);
 float pixel = max(.001,max(length(ddx(metres)),length(ddy(metres))));
@@ -375,6 +377,24 @@ if (Finish.y > 1.5 && Finish.y < 2.5 && Mode < .5) {
     weight += .16*smoothstep(.003,.067,Pigment.g-Pigment.r);
 }
 float3 matte = Pigment * air * weight * Intensity;
+// Match model-lights.js for opaque lenses in a held exposure. These
+// triangles own their normal and depth. The lens still adds the halo.
+float level = max(Lamps.x,.653*Lamps.z);
+[branch] if (Mode < .5 && level > .001 && Detail.y < -8.5) {
+    int coat = int(floor(-Detail.y+.5));
+    if (coat == 9) {
+        float facing = saturate(dot(N,ToEye.rgb));
+        matte += level * float3(1.,.916,.735) * (.42+1.26*facing*facing);
+    } else if (coat == 10) {
+        float peak = max(Lens.r,max(Lens.g,Lens.b));
+        matte += level * .457 * Lens.rgb / max(.04,peak);
+    } else if (coat == 11) {
+        matte += Lamps.x * float3(.457,.338,.201)*(.81+.17*sin((13.*Plan.x+Plan.y)/5.1));
+    } else if (coat == 12) {
+        float pulse = max(0.,cos(7.854*Lamps.y+12.*Plan.y/5.1));
+        matte += level * float3(1.,.366,.042)*(.146+1.36*pow(pulse,5.));
+    }
+}
 [branch] if (Mode>.5 || Climate.x<=0.) return matte;
 // A sky reflection is strongest on a low look across standing water.
 // Use the real observation angle for a rectified orbital projection.
@@ -390,7 +410,8 @@ float reflection = facingSky * Wet.y * (.135+.43*grazing);
 float sparkle = Rings.z*(.08+.25*Wet.y);
 return matte + Intensity*(sky*reflection + air*sparkle);
 """, 550, Pigment=damp, Mode=sensor, Intensity=ambient, N=normal, Finish=metal,
-     Wet=moisture, Climate=weather, Rings=rings, ToEye=observer), prop.MP_EMISSIVE_COLOR)
+     Wet=moisture, Climate=weather, Rings=rings, ToEye=observer,
+     Lamps=lamps, Plan=local_xy, Detail=local_z, Lens=rgb), prop.MP_EMISSIVE_COLOR)
 # Match the existing free-look branch motion. The supplied phases belong
 # to watch time. A hold, a still camera or reduced motion sends zero bend.
 link(shader("""

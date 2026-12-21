@@ -4,7 +4,8 @@ import {webcrypto} from 'node:crypto';
 import {setImmediate as settle} from 'node:timers/promises';
 import * as THREE from 'three';
 import {look} from '../src/target-core.js';
-import {surfaceWet,rainNow,rainLight} from '../src/night-light.js';
+import {surfaceWet,rainNow,rainLight,nightLight,lightTime} from '../src/night-light.js';
+import {COAT} from '../src/lacquer.js';
 import {blueModel} from '../src/blue-aircraft.js';
 import {trafficModel} from '../src/traffic-aircraft.js';
 import {actor} from '../src/street-actors.js';
@@ -34,6 +35,25 @@ test('WFR1 encodes normalized geometry, sensor channels and indices in native by
   g.setIndex([1,2]);
   assert.equal(encodeMesh(g, {}), null);
   assert.equal(encodeMesh({attributes:{position:{count:1200000}}}, {}), null);
+});
+
+test('WFR1 carries only emissive optical finishes and preserves terrain bytes',()=>{
+  const g=new THREE.PlaneGeometry();
+  const tag=values=>g.setAttribute('coat',new THREE.Uint8BufferAttribute(values,1));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(new Array(12).fill(1),3));
+  g.setAttribute('tone',new THREE.Float32BufferAttribute(new Array(8).fill(.3),2));
+  const tags=()=>{
+    const bytes=new Uint8Array(encodeMesh(g,{}));
+    return [0,1,2,3].map(i=>bytes[12+24*i+23]);
+  };
+  tag([COAT.equipment,COAT.glass,COAT.paint,99]);
+  assert.deepEqual(tags(),[0,0,0,0]);
+  tag([COAT.headlamp,COAT.marker,COAT.cabin,COAT.beacon]);
+  assert.deepEqual(tags(),[9,10,11,12]);
+  g.surfaceKind=1;
+  g.setAttribute('coast',new THREE.Float32BufferAttribute([0,.25,.5,1],1));
+  assert.deepEqual(tags(),[0,64,128,255]);
+  g.dispose();
 });
 
 function lens() {
@@ -517,6 +537,10 @@ test('EO snapshots surface film, rain, light, wrapped phases and the direction t
     rainLight.value=light;
   };
   const before=[surfaceWet.value,rainNow.value,rainLight.value];
+  const night=nightLight.value, seconds=lightTime.value;
+  t.after(()=>{nightLight.value=night; lightTime.value=seconds;});
+  nightLight.value=.75;
+  lightTime.value=200;
   t.after(()=>{setWeather(...before); observer.copy(saved);});
   const live=()=>feed.update({mode:'EO',free:true},200,shown,'sector',64,48);
   live(); await settle();
@@ -525,19 +549,24 @@ test('EO snapshots surface film, rain, light, wrapped phases and the direction t
   live(); await settle();
   const towardCamera=lens().getWorldDirection(new THREE.Vector3()).negate();
   assert.deepEqual(state.packets[0].precipitation,[.72,0,.25,18,102,...towardCamera.toArray()]);
+  assert.deepEqual(state.packets[0].lamps,[.75,200]);
 
   setWeather(.9,.4,.65);
   const still={};
+  lightTime.value=400;
   feed.update({mode:'EO',orbital:true},400,shown,'sector',64,48,still);
+  lightTime.value=401;
   observer.set(0,1,0);
   setWeather(.5,.1,.2);
   assert(await still.ready);
   assert.deepEqual(state.packets.at(-1).precipitation,[.9,.4,.65,36,204,.6,.8,0]);
+  assert.deepEqual(state.packets.at(-1).lamps,[.75,400]);
   for (const mode of ['IR','SAR','ISAR']) {
     const shot={};
     feed.update({mode},400,shown,'sector',64,48,shot);
     assert(await shot.ready);
     assert(!('precipitation' in state.packets.at(-1)));
+    assert(!('lamps' in state.packets.at(-1)));
   }
 });
 

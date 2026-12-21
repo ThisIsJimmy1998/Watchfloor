@@ -182,22 +182,28 @@ function beamGeometry(at) {
 
 function landingMaterial() {
   if(!beamMaterial) beamMaterial=new THREE.ShaderMaterial({
-    uniforms:{night:nightLight,dim:rainLight,showers:rainNow,wfCurve:{value:CURVE}},
+    uniforms:{night:nightLight,dim:rainLight,showers:rainNow,wfCurve:{value:CURVE},
+      beam:{value:new THREE.Vector3()}},
     transparent:true,premultipliedAlpha:true,depthWrite:false,
     side:THREE.DoubleSide,forceSinglePass:true,toneMapped:false,
     vertexShader:CURVE_GLSL+/* glsl */ `
+      uniform vec3 beam;
       varying vec2 coord;
       varying float strength;
       void main() {
         coord=uv;
         strength=-1.;
-        vec4 eye=viewMatrix*wfCurved(modelMatrix*vec4(position,1.));
+        vec4 point=modelMatrix*vec4(position,1.);
+        // Rotate the lens with the nose, but keep the illuminated strip
+        // flat on the runway as the main wheels become the pivot.
+        if(position.y<.1) point.y=modelMatrix[3].y-beam.z+position.y;
+        vec4 eye=viewMatrix*wfCurved(point);
         if(position.y>.1) {
           vec3 forward=normalize(modelViewMatrix[0].xyz);
           float facing=max(0.,dot(forward,-normalize(eye.xyz)));
           strength=smoothstep(.1,.6,facing)*(.166+1.314*pow(facing,7.));
           float pixel=max(1.,(projectionMatrix*eye).w)/(314.*projectionMatrix[1][1]);
-          strength*=1.-smoothstep(2.31,6.21,pixel);
+          strength*=beam.x*(1.-smoothstep(2.31,6.21,pixel));
           eye.xyz*=1.-.145/max(1.,length(eye.xyz));
           eye.xy+=coord*clamp(.629,4.42*pixel,28.*pixel);
         }
@@ -206,6 +212,7 @@ function landingMaterial() {
     `,
     fragmentShader:/* glsl */ `
       uniform float night, dim, showers;
+      uniform vec3 beam;
       varying vec2 coord;
       varying float strength;
       void main() {
@@ -213,7 +220,7 @@ function landingMaterial() {
         if(strength<0.) {
           float x=coord.x, offset=coord.y/(.083+.743*x);
           float along=smoothstep(.006,.169,x)*(1.-smoothstep(.163,1.,x));
-          float pool=.196*along*exp(-2.941*offset*offset);
+          float pool=.196*beam.y*along*exp(-2.941*offset*offset);
           light=vec3(1.,.889,.719)*pool*max(night,.47*dim);
         } else {
           float r=dot(coord,coord);
@@ -228,21 +235,36 @@ function landingMaterial() {
   return beamMaterial;
 }
 
-export function landingLight(at) {
+export function landingLight(at,hinge) {
   const mesh=new THREE.Mesh(beamGeometry(at),landingMaterial());
-  let pavement=false;
+  const beam=new THREE.Vector3();
   mesh.name='landing light';
   mesh.renderOrder=6;
   mesh.visible=false;
   mesh.onBeforeRender=(_r,_s,_c,g,material)=>{
     if(material!==mesh.material || look.sensor.value>.5 || Math.max(nightLight.value,rainLight.value)<=.001) g.setDrawRange(0,0);
-    else if(!pavement) g.setDrawRange(0,6);
+    else {
+      // Several aircraft can share this material in the same draw list.
+      material.uniforms.beam.value.copy(beam);
+      material.uniformsNeedUpdate=true;
+      if(!beam.y) g.setDrawRange(0,6);
+    }
   };
   mesh.onAfterRender=(_r,_s,_c,g)=>g.setDrawRange(0,Infinity);
   mesh.pose=(a,running)=>{
     const gear=a.gear??(a.ground ? 1 : 0);
-    mesh.visible=running && gear>=.998;
-    pavement=a.ground && Math.abs(a.pitch||0)<.01 && Math.abs(a.bank||0)<.01;
+    // Follow the actual nose-leg joint through the first part of the
+    // fold. A seek or rewind uses only the current pose.
+    const gain=THREE.MathUtils.smoothstep(gear,.8,1);
+    mesh.visible=running && gain>0;
+    if(!mesh.visible) return;
+    if(hinge) {
+      mesh.quaternion.copy(hinge.quaternion);
+      mesh.position.copy(hinge.position).applyQuaternion(mesh.quaternion).negate().add(hinge.position);
+    }
+    const tilt=Math.hypot(a.pitch||0,a.bank||0);
+    const pool=a.ground && gear>=.998 ? 1-THREE.MathUtils.smoothstep(tilt,0,4) : 0;
+    beam.set(gain,pool,mesh.parent?.position.y ?? 0);
   };
   return mesh;
 }

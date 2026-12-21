@@ -178,6 +178,7 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
     // and (on natural beaches) the normalised cross-shore position.
     const uint8 Terrain = Key.Len() == 64 ? Raw[12 + STRUCT_OFFSET(FSample, Reserved)] : 0;
     if (Terrain > 15) return false;
+    const bool LampTags = Key.Len() == 64 && !Terrain;
     const bool Breaker = IsWash(Key);
     // Wet streaks stay fixed to each asset when it moves or the camera
     // recentres. The extra UV channels already exist on each proc vertex.
@@ -213,7 +214,11 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
         Sensor.Emplace(V.Radar / 255., V.Heat / 255.);
         Finish.Emplace(V.Metal / 255., Terrain ? 2. + Terrain : Tree > 0. ? 2. : Stone ? 1. : 0.);
         RockXY.Emplace(Position.X, Position.Y);
-        RockZ.Emplace(Position.Z, Terrain ? V.Reserved[1] / 255. : Tree);
+        // Unused on ordinary solids. Keep emitter tags negative so
+        // foliage scale and beach coordinates retain their full range.
+        const int32 Tag = LampTags ? V.Reserved[1] : 0;
+        const double Detail = Tag >= 9 && Tag <= 12 ? -Tag : Tree;
+        RockZ.Emplace(Position.Z, Terrain ? V.Reserved[1] / 255. : Detail);
     }
     Triangles.SetNumUninitialized(Indices ? Indices : N);
     if (Indices) FMemory::Memcpy(Triangles.GetData(), Raw.GetData()+12+24*N, Indices*4);
@@ -374,6 +379,16 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     Surface->SetVectorParameterValue(TEXT("RainFilm"), Film);
     Surface->SetVectorParameterValue(TEXT("RainImpact"), Impacts);
     Surface->SetVectorParameterValue(TEXT("Observer"), FLinearColor(Observer.X, Observer.Y, Observer.Z, 0.));
+    // Reset on every capture. Earlier clients and non-optical views
+    // must never inherit light from a previous night exposure.
+    double L[2];
+    FLinearColor Lamps(0.f, 0.f, 0.f, 0.f);
+    if (Mode == TEXT("EO") && Numbers(*View, TEXT("lamps"), L) &&
+        L[0] >= 0. && L[0] <= 1. && L[1] >= 0. && L[1] < 3600.)
+    {
+        Lamps = FLinearColor(L[0], L[1], Film.B, 0.f);
+    }
+    Surface->SetVectorParameterValue(TEXT("SurfaceLights"), Lamps);
 
     Sun->SetIntensity(FMath::Clamp(Power, 0., 10.));
     Sun->SetLightColor(FLinearColor(Tint[0], Tint[1], Tint[2]));
