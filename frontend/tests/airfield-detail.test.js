@@ -42,7 +42,9 @@ test('water tower has one plinth top and tank floor, with no buried leg ends or 
   const geometry = tower.geometry, {position: p, normal} = geometry.attributes;
   const discs = new Map();
   let supportFaces = 0;
-  for (let i = 0; i < p.count; i += 3) {
+  // Inspect the load-bearing shell. The service deck and inspection
+  // cover have their own closed faces in the same draw.
+  for (let i = 0; i < geometry.userData.tankSkinVertices; i += 3) {
     const ys = [p.getY(i), p.getY(i + 1), p.getY(i + 2)];
     const low = Math.min(...ys), high = Math.max(...ys);
     if (low === high) {

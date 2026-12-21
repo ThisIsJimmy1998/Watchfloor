@@ -30,3 +30,27 @@ test('visiting Subi first keeps both faces of the airfield leaf cards visible', 
     assert.equal(tree.geometry.attributes.wfLeafUV, tree.geometry.attributes.uv);
   }
 });
+
+test('backlit crown cards reduce only optical sun glints after lighting', t => {
+  const leaves = fieldLeaves(paintMaterial());
+  const tree = detailedTreeMesh(false, leaves, 1, 1);
+  t.after(() => {
+    tree.dispose();
+    tree.geometry.dispose();
+  });
+  const shader = {...THREE.ShaderLib.standard, uniforms: {}};
+  tree.material.onBeforeCompile(shader);
+  const source = shader.fragmentShader;
+  assert.ok(shader.uniforms.wfSensor);
+  assert.match(source, /bool isSpray\(vec2 uv\)/);
+  assert.match(source, /diffuseColor\.a \*= leafCover\(vMapUv\);\s*#include <alphatest_fragment>/);
+  const lighting = source.split('#include <lights_fragment_end>')[1].split('#include <aomap_fragment>')[0];
+  assert.match(lighting, /#ifdef USE_MAP[\s\S]*if \(wfSensor <= .5 && isSpray\(vMapUv\)\)/);
+  assert.match(lighting, /dot\(normal, geometryViewDir\)/);
+  const fade = lighting.match(/reflectedLight\.directSpecular \*= mix\(([.\d]+), ([.\d]+), smoothstep\(([.\d]+), ([.\d]+), leafFacing\)\)/);
+  assert.ok(fade);
+  const [grazing, front, start, end] = fade.slice(1).map(Number);
+  assert.ok(grazing > 0 && grazing < .15 && front === 1);
+  assert.ok(start >= 0 && start < end && end <= 1);
+  assert.doesNotMatch(lighting, /discard|diffuseColor|directDiffuse|indirectSpecular/);
+});

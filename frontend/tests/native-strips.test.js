@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {FIELDS, toField, toSite} from '../src/blue-bases.js';
-import {northTaxiway} from '../src/andersen-flightline.js';
+import {northTaxiway,northEntries,rotorLinks} from '../src/andersen-flightline.js';
 import {buildBaseScene} from '../src/scenes-blue.js';
 import {prepareTerrain, visibleTerrain} from '../src/unreal-terrain.js';
 import {encodeMesh} from '../src/unreal-camera.js';
@@ -89,6 +89,66 @@ function checkLights(root,F) {
   assert.equal(mounted.size,0);
 }
 
+function checkConnectors(root,F,links) {
+  const rw=F.runways[0], service=F.id==='BASA' ? 7 : 6;
+  function lane(u,a,b,kind=6,flare=16,half=11.5) {
+    const [x,z]=toSite(F,[u,(a+b)/2]);
+    const at=new THREE.Vector3(x,F.surface,z).add(root.position);
+    const lens=new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4()
+      .makeScale(.5,.01,.5).multiply(new THREE.Matrix4().makeTranslation(-at.x,-at.y,-at.z)));
+    const seen=visibleTerrain(root,lens).filter(p=>p.model.userData.paving?.connector);
+    const aim=new THREE.Vector3(x,F.surface,z);
+    const i=links.findIndex(p=>aim.clone().applyMatrix4(p.pose.clone().invert())
+      .distanceTo(new THREE.Vector3(Math.abs(b-a)/2,F.surface,11.5))<.001);
+    assert.ok(i>=0,'missing cross taxiway at '+[u,a,b]);
+    const [{model,pose,geometry}]=links.splice(i,1);
+    const match=seen.find(s=>s.model===model);
+    assert.ok(match?.elevated,'the link needs registered depth in its own lens');
+    assert.equal(geometry.surfaceKind,kind);
+    const p=geometry.attributes.position, index=geometry.index;
+    const vertices=[], corners=new Set(), tri=new THREE.Triangle();
+    const data=Buffer.from(encodeMesh(geometry,match.material));
+    let area=0;
+    for (let j=0;j<p.count;j++) {
+      const local=new THREE.Vector3().fromBufferAttribute(p,j);
+      const site=local.clone().applyMatrix4(pose);
+      const [along,across]=toField(F,[site.x,site.z]);
+      close(across,Math.min(a,b)+local.x);
+      close(along,u+11.5-local.z);
+      assert.equal(data.readUInt16LE(12+j*24+22),kind);
+      if (Math.abs(site.y-F.surface)<.0001) {
+        const d=Math.min(Math.abs(across-a),Math.abs(across-b));
+        if (d<.001) close(Math.abs(along-u),half+flare);
+        if (d<.001 || Math.abs(d-flare)<.001)
+          corners.add([along.toFixed(2),across.toFixed(2)].join('/'));
+      }
+      vertices.push(local);
+    }
+    assert.equal(corners.size,8,'keep both flares and their four endpoints');
+    for (let j=0;j<index.count;j+=3) {
+      const face=[0,1,2].map(k=>vertices[index.getX(j+k)]);
+      if (face.every(v=>Math.abs(v.y-F.surface)<.0001)) area+=tri.set(...face).getArea();
+    }
+    close(area,2*half*Math.abs(a-b)+2*flare**2,.25);
+  }
+  for (const u of F.links) lane(u,rw.v+F.side*rw.width/2,F.taxiway-F.side*11.5,service);
+  for (const u of F.throats) lane(u,F.taxiway+F.side*11.5,F.apron.near,service,14);
+  if (F.north) {
+    const other=F.runways[1], N=F.north;
+    for (const u of N.cross) lane(u,other.v+30.5,rw.v-30.5);
+    for (const u of northEntries(N)) lane(u,N.taxiway+11.5,other.v-30.5);
+    for (const u of rotorLinks) lane(u,N.apron.near,N.taxiway-11.5,6,12);
+    lane(1560,F.taxiway+11.5,640,6,14);
+  } else if (F.civil) {
+    for (const u of F.civil.links) lane(u,F.civil.apron.near,rw.v-rw.width/2);
+    lane(800,F.taxiway+11.5,200,6,14);
+    lane(482,-145,-22.5,7,13,10);
+  } else {
+    for (const u of [-830,760,1140]) lane(u,F.taxiway-11.5,-225,6,14);
+  }
+  assert.equal(links.length,0,'no duplicate links');
+}
+
 for (const F of Object.values(FIELDS)) test(F.id + ' native strips follow the field, pavement and curved horizon', t => {
   const scene = buildBaseScene({base:F.id, lat:12, lon:120, extent_m:F.north ? 16000 : 7000});
   t.after(() => { setCurve(); scene.dispose(); });
@@ -103,12 +163,14 @@ for (const F of Object.values(FIELDS)) test(F.id + ' native strips follow the fi
   const before = budget(root);
   const localFlags=()=>root.userData.ground.lands.map(({mesh})=>mesh.geometry.userData.curved);
   const cuts=localFlags();
-  const parts = prepareTerrain(root).filter(p => p.geometry.surfaceKind >= 5);
+  const paving = prepareTerrain(root).filter(p => p.geometry.surfaceKind >= 5);
+  const parts = paving.filter(p=>!p.model.userData.paving.connector);
   assert.deepEqual(localFlags(),cuts,'native subdivisions must not change browser curve flags');
   assert.equal(parts.length, 3 * F.runways.length + (F.north ? 2 : 1));
   root.position.set(12500, 0, -8300);
   root.updateMatrixWorld(true);
   setCurve(-5800, 3300, 1 / 12742000);
+  checkConnectors(root,F,paving.filter(p=>p.model.userData.paving.connector));
 
   function strip(a, b, v, width, kind, north = false) {
     // A tight view over the centreline should see only this strip.
@@ -116,7 +178,7 @@ for (const F of Object.values(FIELDS)) test(F.id + ' native strips follow the fi
     const aim = new THREE.Vector3(x, F.surface, z).add(root.position);
     const lens = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4()
       .makeScale(.1,.01,.1).multiply(new THREE.Matrix4().makeTranslation(-aim.x,-aim.y,-aim.z)));
-    const seen = visibleTerrain(root,lens).filter(p => p.geometry.surfaceKind >= 5);
+    const seen = visibleTerrain(root,lens).filter(p => p.geometry.surfaceKind >= 5 && !p.model.userData.paving.connector);
     assert.equal(seen.length, 1, 'visible strips at ' + [a,b,v]);
     const [{model,geometry,m,curve}] = seen;
     const i = parts.findIndex(p => p.model === model);

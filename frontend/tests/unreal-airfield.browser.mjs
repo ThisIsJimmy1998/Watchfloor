@@ -20,6 +20,9 @@ const {outputFiles}=await build({
     import {encodeMesh} from './frontend/src/unreal-camera.js';
     import {rampModel} from './frontend/src/ramp-aircraft.js';
     import {aircraftMaterial} from './frontend/src/aircraft-finish.js';
+    import {Group} from 'three';
+    import {waterTower} from './frontend/src/airfield-detail.js';
+    import {draft} from './frontend/src/target-works.js';
     import {sightOf} from './frontend/src/blue-sight.js';
     import {bookInvestigation,trafficAt} from './frontend/src/blue-traffic.js';
     import {FIELDS,placeOf} from './frontend/src/blue-bases.js';
@@ -41,6 +44,14 @@ const {outputFiles}=await build({
       const transport={BASA:78859.193,BAUTISTA:77955.959,ANDERSEN:72125.195}[base];
       const noseUp=trafficAt(world,sim,night,base).find(a=>a.phase==='roll').movement.lift-3.1;
       const targets={BASA:[1150,-700,22],BAUTISTA:[1010,560,20],ANDERSEN:[1150,1950,24]};
+      const northTower=[-1820,2500,26];
+      window.reservoirId=async north=>{
+        const mesh=waterTower(new Group(),draft(),0,...(north ? northTower : targets[base]));
+        const bytes=encodeMesh(mesh.geometry,mesh.material);
+        mesh.geometry.dispose();
+        const hash=await crypto.subtle.digest('SHA-256',bytes);
+        return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
+      };
       const big=base==='ANDERSEN', coastal=base==='BAUTISTA';
       window.parkedId=async name=>{
         const kind=name==='tread' ? (big?'fighter':'lightFighter') : (coastal?'hercules':'airlifter');
@@ -55,7 +66,7 @@ const {outputFiles}=await build({
         // Use the parked observer for the screenshot reproduction. Hold
         // the same line of sight as the watch advances underneath it.
         if (name==='tank' || name==='tank2') {
-          const [u,v,h]=name==='tank2'?[-1820,2500,26]:targets[base];
+          const [u,v,h]=name==='tank2'?northTower:targets[base];
           const target=placeOf(field,source.home,[u,v]);
           const range=km(eye,target)*1000;
           const gaze={yaw:bearing(eye,target),fov:36/range*180/Math.PI,
@@ -109,6 +120,16 @@ const {outputFiles}=await build({
             if (name==='night') aim(a,a.heading+212,132,7,1.8,13);
             else if (name==='noseup') aim(a,a.heading+213,132,8,1.8,14);
             else aim(a,a.heading+222,204,26,4.4,21);
+          } else if (name.startsWith('service') || name.startsWith('north-tank')) {
+            const north=name.startsWith('north-tank');
+            const [u,v,h]=north ? northTower : targets[base];
+            const anchor=placeOf(field,source.home,[u,v]);
+            const normal=field.bearing+90-60*Math.round(Math.atan2(u,v)*3/Math.PI);
+            const front=destination(anchor,normal+180,.0106);
+            if (name.endsWith('-top')) aim(front,normal-48,36,h+15,h+7.3,11);
+            else if (name.endsWith('-roof')) aim(anchor,normal+117,32,h+79,h+8,19);
+            else if (name.endsWith('-low')) aim(anchor,normal+31,125,6,h+4.5,8);
+            else aim(anchor,normal+32,160,87,h*.65,14);
           } else if (name.startsWith('tower')) {
             const [u,v,h]=targets[base], pan=name==='tower-pan';
             aim(placeOf(field,source.home,[u,v]),pan?39.4:39,415,120,h*.65,pan?6:8);
@@ -149,6 +170,30 @@ async function inspect(base) {
   const {lift,down,night,transport,noseUp}=await page.evaluate(id=>window.inspectField(id),base);
   const draw=(name,t)=>page.evaluate(a=>window.draw(...a),[name,t]);
   async function save(name) {
+    // Seed 42, EO. These crops stay inside the backlit crown behind the
+    // jet and the uninterrupted part of the cylinder below the roof.
+    // Check the CPU exposure only, allowing grain and isolated highlights.
+    if (offline && base==='BAUTISTA' && (name==='front' || name==='tank')) {
+      const stats=await page.evaluate(([x,y,w,h])=>{
+        const pixels=document.querySelector('canvas').getContext('2d').getImageData(x,y,w,h).data;
+        let light=0,hot=0,edges=0;
+        for (let j=0;j<h;j++) {
+          let prev;
+          for (let i=0;i<w;i++) {
+            const k=4*(j*w+i);
+            const l=(pixels[k]+2*pixels[k+1]+pixels[k+2])/4;
+            if (l>130) hot++;
+            if (i && Math.abs(l-prev)>17) edges++;
+            prev=l;
+            light+=l;
+          }
+        }
+        return {mean:light/(w*h),glare:hot/(w*h),edges:edges/((w-1)*h)};
+      },name==='front' ? [580,260,90,55] : [400,280,268,163]);
+      console.log(base,name,'crop',stats);
+      if (name==='front') assert(stats.mean>30 && stats.glare<.024,'backlit leaves lost their colour');
+      else assert(stats.mean>100 && stats.mean<200 && stats.edges<.01,'tank wall missing or striped');
+    }
     // The Basa plume passes directly over a tree at this time. A coverage
     // error leaves a bright disc over the tree and erases the gas either
     // side of it. Sample red excess along the same sightline in the CPU
@@ -220,6 +265,10 @@ async function inspect(base) {
     assert(frame.settled && packet?.objects.length,base+' missing native '+name);
     assert.equal(packet.time,t);
     assert(packet.depth && packet.mode==='EO');
+    if (name.startsWith('service') || name.startsWith('north-tank')) {
+      const id=await page.evaluate(north=>window.reservoirId(north),name.startsWith('north-tank'));
+      assert.equal(packet.objects.filter(o=>o.id===id).length,1,base+' reservoir count at '+name);
+    }
     if (name.startsWith('bogie')) {
       assert(packet.sites.some(key=>key.startsWith('air/VISIT-'+base+'-')),base+' missing visitor at '+name);
       assert(packet.objects.some(o=>o.curve),base+' missing runway at '+name);
@@ -262,6 +311,9 @@ async function inspect(base) {
     if(base==='ANDERSEN') await hold('tank2',24);
     await hold('tower',24);
     await hold('tower-pan',24);
+    for (const name of ['service','service-top','service-low','service-roof']) await hold(name,24);
+    // From the parked aircraft the second tank is behind a hangar.
+    if (base==='ANDERSEN') for (const name of ['north-tank','north-tank-top','north-tank-roof']) await hold(name,24);
     for (const name of ['shade','shade-rear','shade-high','shade-row']) await hold(name,24);
     await hold('tread',24);
     await hold('trucks',24);

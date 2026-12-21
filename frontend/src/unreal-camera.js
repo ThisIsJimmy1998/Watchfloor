@@ -289,6 +289,7 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state, came
         }
         return;
       }
+      const apronAircraft = entry.pir.key==='FIGHTERS' && o.material?.userData?.aircraft;
       const fixture = fixtures.get(id);
       if (fixture) {
         bound.center.setFromMatrixPosition(o.matrixWorld);
@@ -306,7 +307,7 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state, came
         // per-vertex Earth curvature and a custom finish. A second solid
         // copy dropped at the district centroid splits roofs from beacons.
         if (!id && entry.pir.base && (a.wfPane || o.userData.blockMetres)) return;
-        if (CURVE[2] && (entry.key.startsWith('air/') || o.userData.flight || o.userData.apronShade || o.userData.waterTower)) {
+        if (CURVE[2] && (entry.key.startsWith('air/') || o.userData.flight || apronAircraft || o.userData.apronShade || o.userData.waterTower)) {
           if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
           bound.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
           const p=bound.center, r=bound.radius, d2=(p.x-CURVE[0])**2+(p.z-CURVE[1])**2;
@@ -325,7 +326,8 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state, came
       }
       const geometry = mobile && !id ? poseGeometry(o.geometry) : o.geometry;
       const key = id || cache.get(geometry);
-      const elevated = o.userData.waterTower || o.userData.apronShade;
+      // Parked fighters and UAVs still need registered depth and a mask.
+      const elevated = o.userData.waterTower || o.userData.apronShade || apronAircraft;
       const rank = id ? 0 : (elevated || o.parent?.userData.kind) ? 1 : 2;
       const m = o.matrixWorld.toArray();
       if (CURVE[2]) {
@@ -668,7 +670,19 @@ export function unrealCamera(scene, camera, sun, sky) {
     // Suppression masks refer to live mesh IDs. A retired field can be
     // rebuilt under the same site key, and simultaneous visitors can
     // swap holders. Pair each key with its current root before sorting.
-    const subjectsKey=shown.map(({entry})=>entry.key+'@'+entry.scn.group.id).sort();
+    const subjectsKey=shown.map(({entry})=>{
+      const root=entry.scn.group;
+      let id=entry.key+'@'+root.id;
+      // Support crews are replaced independently of their aircraft holder.
+      if (entry.key.startsWith('air/')) id+='/'+root.children.map(o=>o.id).join(',');
+      // A moving preview omits active sorties. Invalidate the parked
+      // silhouettes at taxi and restore them on return or rewind.
+      if (entry.pir.key==='FIGHTERS') {
+        const apron=root.getObjectByName('apron');
+        if (apron) id+='/'+apron.children.filter(o=>o.userData.flight).map(o=>o.id).join(',');
+      }
+      return id;
+    }).sort();
     const key = [frameId,view.mode,!!view.free,!!view.orbital,view.own || '',view.cover ?? '',...subjectsKey].join('|');
     const now = performance.now(), scale = Math.min(1.5, 1440/Math.max(rw,rh), Math.sqrt(1700000/(rw*rh)));
     const width = Math.max(16,Math.round(rw*scale)), height = Math.max(16,Math.round(rh*scale));

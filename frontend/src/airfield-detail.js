@@ -9,6 +9,7 @@ import {van} from './airfield-vehicles.js';
 import {parking} from './airfield-district.js';
 import {eastShop, workshopDrive, workshopBack, workshopLights} from './andersen-flightline.js';
 import {architecture, buildingDetail} from './airfield-architecture.js';
+import {completeTower} from './tower-detail.js';
 
 const amber = paint(0xfac232), vermilion = tone(0xbe3825), blue = tone(0x305f99);
 const porcelain = tone(0xd9d6ca), rust = tone(0x8f4837), ocean = tone(0x47687f);
@@ -120,8 +121,7 @@ export function waterTower(group, site, elevation, u, v, h = 24) {
     leg(8 * Math.cos(a), 8 * Math.sin(a), .5);
   }
   leg(0, 0, 1.2);
-  const mesh = d.kit.mesh();
-  mesh.geometry.userData.shared = false;
+  const mesh = completeTower(d,h,u,v);
   mesh.name = 'airfield water tower';
   mesh.userData.waterTower = true;
   mesh.position.set(x, elevation + site.level, z);

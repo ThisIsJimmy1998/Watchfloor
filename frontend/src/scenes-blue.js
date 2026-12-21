@@ -114,6 +114,16 @@ function pavements(g, F, {runwayColor = 0x8b8d8a, runwayKind = 'concrete'} = {})
     lay(points,options).userData.paving={kind,origin,yaw:(90-F.bearing)*RAD,
       lengthScale:kind===5 ? run/3000 : 1, airfield:true};
   }
+  // The feeder lanes run across the field. Rotate the native slab and
+  // tyre marks with the lane, keeping the original flares at both ends.
+  // Offset the material by 11.5 even on the narrower flying club link.
+  function cross(u,v0,v1,options=concrete,flare=16,half=11.5) {
+    const mesh=lay(link(u,v0,v1,half,flare),options);
+    const origin=toSite(F,[u+11.5,Math.min(v0,v1)]);
+    mesh.userData.paving={kind:options.kind==='tarmac' ? 7 : 6,
+      origin,yaw:-F.bearing*RAD,airfield:true,connector:true};
+    return mesh;
+  }
   for (const rw of F.runways) {
     const slab=(a,b)=>box(a,rw.v-rw.width/2,b,rw.v+rw.width/2);
     strip(slab(rw.a,rw.b), {...(runwayKind === 'tarmac' ? asphalt : concrete), color: runwayColor},rw.a,rw.v,rw.b-rw.a);
@@ -123,17 +133,17 @@ function pavements(g, F, {runwayColor = 0x8b8d8a, runwayKind = 'concrete'} = {})
   const taxi = F.id === 'BASA' ? asphalt : concrete;
   const ramp = F.id === 'BASA' ? {...concrete, color: 0x737577, finish:basaApron(F)} : concrete;
   strip(box(F.links[0] - 11.5, F.taxiway - 11.5, F.links.at(-1) + 11.5, F.taxiway + 11.5), taxi,F.links[0]-11.5,F.taxiway);
-  for (const u of F.links) lay(link(u, edge, F.taxiway - F.side * 11.5), taxi);
+  for (const u of F.links) cross(u,edge,F.taxiway-F.side*11.5,taxi);
   // Coastal aprons include the hangar doorways in their own outlines.
   if (F.id === 'BASA') lay(basaRamp(F.apron), ramp);
-  for (const u of F.throats) lay(link(u, F.taxiway + F.side * 11.5, F.apron.near, 11.5, 14), taxi);
+  for (const u of F.throats) cross(u,F.taxiway+F.side*11.5,F.apron.near,taxi,14);
   // the holding pad inboard of each end link, and a turning pad on the far side of each end of the runway
   for (const dir of [1, -1]) {
     const pad = padOf(F, dir), [a, v0, b, v1] = pad.box, end = dir > 0 ? rw.a : rw.b;
     lay(box(a, v0, b, v1), F.id === 'BASA' ? {...concrete, color: 0xbdbbb0} : concrete).userData.holdingPad = dir;
     lay([[end, rw.v - F.side * rw.width / 2], [end + dir * 90, rw.v - F.side * rw.width / 2], [end + dir * 66, rw.v - F.side * (rw.width / 2 + 26)], [end + dir * 14, rw.v - F.side * (rw.width / 2 + 26)]], runwayKind === 'tarmac' ? asphalt : concrete);
   }
-  return {lay, strip, concrete, asphalt, ramp, top};
+  return {lay, strip, cross, concrete, asphalt, ramp, top};
 }
 // Drain from the pavement to the grass over the full eight metres.
 // The previous flat shoulder exposed a 25 cm wall along both edges.
@@ -565,14 +575,14 @@ function andersen(g, F, rnd) {
   land(g, hill, {h: top + 62, color: 0x526043, kind: 'scrub', edge: 'beach', relief: 22});
   const pave = pavements(g, F, {runwayColor: 0xaaa8a1}), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), N = F.north, s = F.side, back = F.apron.far, r1 = F.runways[1];
   // the far runway's side: cross taxiways between the two runways, its parallel taxiway, the north ramp and the dispersals west of it
-  for (const u of N.cross) pave.lay(link(u, r1.v + 30.5, F.runways[0].v - 30.5), pave.concrete);
+  for (const u of N.cross) pave.cross(u,r1.v+30.5,F.runways[0].v-30.5);
   pave.strip(northTaxiway(N),pave.concrete,N.cross[0]-11.5,N.taxiway);
   const western = westernTaxiway(F);
   pave.lay(western.outline, {...pave.concrete,color:0xaba8a0});
-  for (const u of northEntries(N)) pave.lay(link(u, N.taxiway + 11.5, r1.v - 30.5), pave.concrete);
-  for (const u of rotorLinks) pave.lay(link(u, N.apron.near, N.taxiway - 11.5, 11.5, 12), pave.concrete);
+  for (const u of northEntries(N)) pave.cross(u,N.taxiway+11.5,r1.v-30.5);
+  for (const u of rotorLinks) pave.cross(u,N.apron.near,N.taxiway-11.5,pave.concrete,12);
   // the fighters' ramp at the eastern end of the main apron, and the engine run-up pad at the western
-  pave.lay(link(1560, F.taxiway + 11.5, 640, 11.5, 14), pave.concrete);
+  pave.cross(1560,F.taxiway+11.5,640,pave.concrete,14);
   const fenceLine = [[-2350, -1820], [2150, -1820], [2250, 1250], [1720, 3300], [-2050, 3300], [-2400, 1200]];
   d.in(0, 0, turn, () => {
     d.in(0, 0, 0, () => {
@@ -747,9 +757,11 @@ function basa(g, F, rnd) {
   bars.userData.underBridge = true;
   const pave = pavements(g, F, {runwayColor: 0x75787a}), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), s = F.side, back = F.apron.far;
   // the new apron for visiting transports south of the main one, and the alert apron north of it
-  pave.lay(basaRamp(transportRamp), pave.concrete); for (const u of [760, 1140]) pave.lay(link(u, F.taxiway - 11.5, -225, 11.5, 14), pave.concrete);
+  pave.lay(basaRamp(transportRamp), pave.concrete);
+  for (const u of [760,1140]) pave.cross(u,F.taxiway-11.5,-225,pave.concrete,14);
   pave.lay(box(F.apron.b, -367, 580, F.apron.far), pave.ramp).name = 'Basa helicopter stand';
-  pave.lay(box(-1010, -225, -650, -330), pave.ramp); pave.lay(link(-830, F.taxiway - 11.5, -225, 11.5, 14), pave.concrete);
+  pave.lay(box(-1010, -225, -650, -330), pave.ramp);
+  pave.cross(-830,F.taxiway-11.5,-225,pave.concrete,14);
   d.in(0, 0, turn, () => {
     d.in(0, 0, 0, () => {
       paintField(d, F);
@@ -867,9 +879,9 @@ function bautista(g, F, rnd) {
   // the airport's side: its apron and the two links to the runway; a small apron for light aircraft east of it
   const garden = [];
   pave.lay(terminalApron(V.apron),pave.concrete);
-  for (const u of V.links) pave.lay(link(u, V.apron.near, F.runways[0].v - F.runways[0].width / 2), pave.concrete);
+  for (const u of V.links) pave.cross(u,V.apron.near,F.runways[0].v-F.runways[0].width/2);
   // the air force's second apron, for its patrol aircraft and helicopters
-  pave.lay(link(800, F.taxiway + 11.5, 200, 11.5, 14), pave.concrete);
+  pave.cross(800,F.taxiway+11.5,200,pave.concrete,14);
   d.in(0, 0, turn, () => {
     d.in(0, 0, 0, () => {
       paintField(d, F);

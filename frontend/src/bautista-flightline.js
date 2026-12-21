@@ -173,8 +173,7 @@ export function flyingClub(d,pave,yellow,white) {
   d.claim(257,-135,274,30,3);
   d.claim(467,-184,150,93,4);
   d.claim(482,-84,25,123,6);
-  pave.lay([[459,-145],[505,-145],[492,-132],[492,-35.5],[505,-22.5],
-    [459,-22.5],[472,-35.5],[472,-132]],pave.asphalt);
+  pave.cross(482,-145,-22.5,pave.asphalt,13,10);
   for (const u of [150,190])
     d.shed(u,-160,30,26,7,{roof:P.roofGrey,style:'vault',doors:1,seed:u-273});
   for (let i=0; i<4; i++)

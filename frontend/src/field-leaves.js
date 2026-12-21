@@ -48,6 +48,17 @@ export function fieldLeaves(shared) {
         if (spray < .50 - .33 * facing) discard;
         diffuseColor.rgb *= mix(vec3(.25, .31, .36), vec3(2.05, 1.87, 1.47), smoothstep(.31, .72, spray));
       #endif
+    `).replace('#include <lights_fragment_end>', `
+      #include <lights_fragment_end>
+      #ifdef USE_MAP
+        // Crown cards keep their outward normal even on the reverse face.
+        // A whole spray can otherwise reflect the sun as one white sheet
+        // when the view grazes that normal or looks through the card.
+        if (wfSensor <= .5 && isSpray(vMapUv)) {
+          float leafFacing = dot(normal, geometryViewDir);
+          reflectedLight.directSpecular *= mix(.04, 1., smoothstep(.0, .55, leafFacing));
+        }
+      #endif
     `);
   };
   return leaves;
