@@ -149,6 +149,41 @@ function checkConnectors(root,F,links) {
   assert.equal(links.length,0,'no duplicate links');
 }
 
+function checkAprons(root,F) {
+  const lanes={
+    ANDERSEN:[[-900,0],[900,0],[-1170,F.lane],[1400,F.lane],[-300,F.north?.apron.near-22]],
+    BASA:[[900,-250]],
+    BAUTISTA:[[-180,F.lane],[800,226],[-300,-180],[482,-167],[1110,250]]
+  }[F.id];
+  const aprons=prepareTerrain(root).filter(p=>p.model.userData.paving?.apron);
+  assert.equal(aprons.length,lanes.length);
+  const aim=new THREE.Vector3(), box=new THREE.Box3();
+  for (const [u,v] of lanes) {
+    const [x,z]=toSite(F,[u,v]);
+    aim.set(x,F.surface,z);
+    const i=aprons.findIndex(({geometry,pose})=>{
+      const local=aim.clone().applyMatrix4(pose.clone().invert());
+      return Math.abs(local.z-82)<.001 && box.setFromBufferAttribute(geometry.attributes.position)
+        .expandByScalar(.001).containsPoint(local);
+    });
+    assert.ok(i>=0,'missing apron at '+[u,v]);
+    const [{geometry,pose,model}]=aprons.splice(i,1);
+    const bytes=Buffer.from(encodeMesh(geometry,{roughness:.88}));
+    assert.equal(geometry.surfaceKind,4);
+    assert.ok(model.userData.paving.airfield);
+    const {position,normal}=geometry.attributes;
+    let tops=0;
+    for (let j=0;j<position.count;j++) {
+      const vertex=aim.fromBufferAttribute(position,j).applyMatrix4(pose);
+      // Ground meshes retain their vertical edges below the slab.
+      if (normal.getY(j)>.99) { close(vertex.y,F.surface); tops++; }
+      else assert.ok(vertex.y>=-.001 && vertex.y<=F.surface+.001);
+      assert.equal(bytes[12+24*j+22],4);
+    }
+    assert.ok(tops>=3);
+  }
+}
+
 for (const F of Object.values(FIELDS)) test(F.id + ' native strips follow the field, pavement and curved horizon', t => {
   const scene = buildBaseScene({base:F.id, lat:12, lon:120, extent_m:F.north ? 16000 : 7000});
   t.after(() => { setCurve(); scene.dispose(); });
@@ -164,6 +199,7 @@ for (const F of Object.values(FIELDS)) test(F.id + ' native strips follow the fi
   const localFlags=()=>root.userData.ground.lands.map(({mesh})=>mesh.geometry.userData.curved);
   const cuts=localFlags();
   const paving = prepareTerrain(root).filter(p => p.geometry.surfaceKind >= 5);
+  checkAprons(root,F);
   const parts = paving.filter(p=>!p.model.userData.paving.connector);
   assert.deepEqual(localFlags(),cuts,'native subdivisions must not change browser curve flags');
   assert.equal(parts.length, 3 * F.runways.length + (F.north ? 2 : 1));

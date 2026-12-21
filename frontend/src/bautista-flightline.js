@@ -34,7 +34,7 @@ export function runUpBay(d, pave, taxiway, yellow) {
   const edge = taxiway + 11.5;
   pave.lay([[1050.5,edge],[1073.5,edge],[1074,198],[1077,211],[1084,218],
     [1094,220],[1157,220],[1157,280],[1089,280],[1089,258],[1071,249],
-    [1058,234],[1051,216]], {...pave.concrete, color:0xa19f96});
+    [1058,234],[1051,216]], {...pave.concrete, color:0xa19f96},250);
   d.in(0,0,0,() => {
     d.line(1062,taxiway,1062,211,.29,yellow);
     d.arc(1101,211,39,Math.PI,Math.PI / 2,.29,yellow,.06,20);
@@ -76,7 +76,7 @@ export function patrolRamp(d, taxiway, yellow, white, slab) {
 
 // The apron surface is 30 cm above the grass. Carry that level right
 // through to the doors, including the outlying patrol and helicopter bays.
-export function hangarAccess(d, pave, apron, yellow) {
+export function hangarAccess(d, pave, apron, yellow, lane) {
   const back = apron.far;
   const {tie,lay} = apronDoor(d,pave,yellow);
   tie(-180,84,back,410,[-180]);
@@ -84,8 +84,8 @@ export function hangarAccess(d, pave, apron, yellow) {
   tie(330,74,back,406,[330-70/3,330,330+70/3]);
   tie(800,94,340,368,[800]);
   tie(940,54,340,370,[927.5,952.5]);
-  lay(apron);
-  lay({a:620,b:980,near:200,far:340});
+  lay(apron,lane);
+  lay({a:620,b:980,near:200,far:340},226);
 
   // Light vehicles reach both aprons from the service street. Leave
   // through access between the hangar walls, the side annex and masts.
@@ -169,7 +169,7 @@ export const clubApron = [[120,-120],[404,-120],[434,-145],[542,-145],
   [134,-150],[120,-150]];
 
 export function flyingClub(d,pave,yellow,white) {
-  pave.lay(clubApron,pave.concrete);
+  pave.lay(clubApron,pave.concrete,-167);
   d.claim(257,-135,274,30,3);
   d.claim(467,-184,150,93,4);
   d.claim(482,-84,25,123,6);

@@ -24,7 +24,7 @@ import {shelterRow, taxiEdges, apronMargins, fireAccess, helipadAccess} from './
 import {revetmentFinish, spitFinish, spitMargins, spitPatrol, serviceBends, haulAccess, siteGate, siteOffices} from './reef-spit.js';
 import {islandLife} from './reef-life.js';
 import {revetment} from './unreal-shore.js';
-import {apronAt} from './sorties.js';
+import {apronAt, sortiePose} from './sorties.js';
 
 const WHITE = 0xe9eae4, YELLOW = 0xd8a820;
 const tone8 = (color, sar = .85, ir = .58) => ({color, sar, ir});
@@ -496,6 +496,37 @@ export function layIsland(g, site) {
   islandLife(g,at,boats);
 }
 
+// The nose points into the stand. Back out and swing west onto the lane,
+// then follow the course normally. Both first bends fit inside 50 m of
+// the stand (22 or 40 m to the lane), well short of the next turn.
+function apronYaw(a, [u, v], parked) {
+  if (a.heading == null) return parked;
+  const yaw = -THREE.MathUtils.degToRad(a.heading);
+  if (a.phase !== 'taxi' && a.phase !== 'taxi-in') return yaw;
+  const distance = Math.hypot(a.u - u, a.v - v);
+  if (distance >= 50) return yaw;
+  const nose = a.phase === 'taxi' ? -yaw : yaw;
+  return THREE.MathUtils.lerp(parked, nose, THREE.MathUtils.smoothstep(distance, 0, 8));
+}
+
+// The long leg home can double back almost 180 degrees where it meets
+// final approach. A course measured across that corner flips in a single
+// frame. Average the unwrapped course over a fixed twelve-second interval.
+// Anchor the samples to watch time so pauses and seeks need no history.
+function airborneYaw(a, spot, sorties, t) {
+  const sortie=sorties.find(s=>s.n===a.sortie && s.slots.includes(a.slot));
+  const wing=sortie.slots.indexOf(a.slot);
+  const second=Math.floor(t+.5);
+  let sum=0, angle, first;
+  for (let i=-6;i<=6;i++) {
+    const {heading}=sortiePose(sortie,wing,second+i,spot);
+    if (i===-6) first=angle=heading;
+    else angle+=THREE.MathUtils.euclideanModulo(heading-angle+180,360)-180;
+    if (i<6) sum+=angle;
+  }
+  return -THREE.MathUtils.degToRad((sum+(t+.5-second)*(angle-first))/12);
+}
+
 export const fieryCross = {
   // ------------------------------------------------------------------ Fiery Cross Reef, north spit
   // Its own: the two pads (their revetment is one of the worksheet's answers), what stands on them, the cable runs to the
@@ -530,7 +561,14 @@ export const fieryCross = {
     top.position.x = x0; top.position.z = z0; top.rotation.y = TURN; top.name = 'apron';
     grid(8, 4, -150, -80, 100, 80, (x, z, i) => spots.push([x, z, i]));
     for (const [x, z, i] of spots) {
-      if (v === 'true') { craft.push(things.fighter(top, x, z, Math.PI / 2 + .04 * (i % 3 - 1))); things.bowser(top, x + 22, z + 12, .3); things.trolley(top, x - 14, z + 9); things.trolley(top, x - 14, z - 9); }
+      if (v === 'true') {
+        craft.push(things.fighter(top, x, z, Math.PI / 2 + .04 * (i % 3 - 1)));
+        // Keep the fuel truck and its tank clear of the returning
+        // wingtip along the front row's much narrower taxi lane.
+        things.bowser(top, x + 22, z + (z<0 ? 12 : 6), .3);
+        things.trolley(top, x - 14, z + 9);
+        things.trolley(top, x - 14, z - 9);
+      }
       if (v === 'benign') things.fighter(top, x, z, Math.PI / 2 + .3 * (rnd() - .5), true, i === 2 || i === 5);
       if (v === 'different') craft.push(things.uav(top, x, z, Math.PI / 2));
     }
@@ -548,7 +586,8 @@ export const fieryCross = {
         sun.set(light.x, light.y, light.z).applyAxisAngle(up, -TURN);              // the sun's direction in the apron's own frame
         apronAt(flying.sorties, t, stands).forEach((a, i) => {
           const m = craft[i], s = shadows[i];
-          m.position.set(a.u, a.y, a.v); m.rotation.y = a.heading == null ? parked[i] : -a.heading * Math.PI / 180;
+          m.position.set(a.u, a.y, a.v);
+          m.rotation.y = a.phase==='air' ? airborneYaw(a, stands[i], flying.sorties, t) : apronYaw(a, stands[i], parked[i]);
           m.userData.flight = a.phase === 'parked' ? null : a;
           s.visible = a.y > 3 && light.y > .06;
           if (s.visible) { s.position.set(a.u - sun.x / sun.y * a.y, .3 - PAVED, a.v - sun.z / sun.y * a.y); s.rotation.y = m.rotation.y; }

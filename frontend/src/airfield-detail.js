@@ -248,9 +248,12 @@ export function airside(d, F, lights) {
       lights.spills.push([bay.u - dir * 18, bay.v, 43, 32, -.48, .029, .12]);
     serviceYard(d, F, dir, lights);
   }
+  // Leave the full width of each tow path clear. The parking places
+  // face two hangar doors at Basa and the middle bays at Bautista.
+  const staging={BASA:[-343,-293,-184,-63],BAUTISTA:[54,184,231]}[F.id];
   for (let i = 0; i < F.stands.length; i++) {
-    const [x] = F.stands[i], z = F.apron.far - F.side * 7;
-    d.in(x + F.side * 14, z, F.side < 0 ? 0 : Math.PI, () => {
+    const x = staging?.[i] ?? F.stands[i][0] + F.side*14, z = F.apron.far - F.side * 7;
+    d.in(x, z, F.side < 0 ? 0 : Math.PI, () => {
       // Equipment lives on a painted patch behind the rear taxi lane.
       d.plate(0, 0, 30, 9, P.old, .008);
       d.line(-15, 4.6, 15, 4.6, .15, amber, .015);
@@ -445,10 +448,13 @@ function garage(d, x, z, count, h, roof, number) {
       }
       for (const side of [-1, 1]) {
         const edge = x + side * bay * .5, width = opening ? bay * .118 : bay * .489;
-        d.box(edge, e + .2, .45, .82, h, P.steel);
+        // Adjacent bays share the jamb and bollard. Rebuilding them from
+        // both centres produced two coincident sets of faces per seam.
+        const shared = i > 0 && side < 0;
+        if (!shared) d.box(edge, e + .2, .45, .82, h, P.steel);
         d.box(edge - side * width / 2, e - .42, width, .2, h - 2.46, id % 2 ? P.door : P.render);
         for (let j = 1; j < 5; j++) d.box(edge - side * width * j / 5, e - .29, .089, .11, h - 2.46, P.steel);
-        d.box(edge, e + .84, .22, .29, 1.2, amber);
+        if (!shared) d.box(edge, e + .84, .22, .29, 1.2, amber);
       }
       d.box(x, e + .94, .83, .6, .34, sill, h - .25);
       d.box(x, e + .96, .64, .54, .1, P.white, h - .35);

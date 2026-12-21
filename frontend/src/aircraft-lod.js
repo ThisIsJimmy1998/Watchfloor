@@ -197,21 +197,21 @@ export function airframeGroup(body) {
 
 // Aircraft and runway fixtures share the camera's row culling and
 // shadow coverage. Each site owns its packed transforms.
-export function addRampRow(group,geometry,material,name,matrices) {
+export function addRampRow(group,geometry,material,name,matrices,{fixed=false}={}) {
   const mesh=new THREE.InstancedMesh(geometry,material,matrices.length);
   mesh.name=name;
   mesh.castShadow=mesh.receiveShadow=true;
   if (!geometry.boundingBox) geometry.computeBoundingBox();
   if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-  const height=geometry.boundingBox.max.y;
   const bays=matrices.map((matrix,i)=>{
     mesh.setMatrixAt(i,matrix);
+    const height=geometry.boundingBox.max.y*matrix.elements[5];
     return {sphere:geometry.boundingSphere.clone().applyMatrix4(matrix),matrix,height};
   });
   mesh.computeBoundingSphere();
   mesh.frustumCulled=false;
   group.add(mesh);
-  return {mesh,original:geometry,bays,active:bays.slice()};
+  return {mesh,original:geometry,bays,active:bays.slice(),fixed};
 }
 
 // WebGLRenderer calls LOD.update before it collects the meshes for each
@@ -241,7 +241,7 @@ export function rampDetail(group,rows) {
       ray.setFromMatrixPosition(sun.target.matrixWorld).sub(from).normalize();
       ray.divideScalar(Math.max(.04,-ray.y));
     }
-    for (const {mesh,original,bays,active} of rows) {
+    for (const {mesh,original,bays,active,fixed} of rows) {
       let projected=0, shadow=0, count=0, changed=false;
       mesh.boundingSphere.makeEmpty();
       for (const bay of bays) {
@@ -264,7 +264,9 @@ export function rampDetail(group,rows) {
       mesh.frustumCulled=!projected;
       // The range pass disables shadows. A closer offscreen caster
       // must not change the visible silhouette between the two passes.
-      if (count) mesh.geometry=reduced(original,resolution(projected || shadow));
+      // Thin architectural skins and runners share joints across rows.
+      // Keep them aligned even in the widest lens.
+      if (count && !fixed) mesh.geometry=reduced(original,resolution(projected || shadow));
     }
     if (emit) for (const {mesh,active} of rows) {
       for (let i=0;i<mesh.count;i++) if (active[i].direct) emit(mesh,active[i].matrix);

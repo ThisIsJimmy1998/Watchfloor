@@ -21,6 +21,7 @@ const {outputFiles}=await build({
     import {rampModel} from './frontend/src/ramp-aircraft.js';
     import {aircraftMaterial} from './frontend/src/aircraft-finish.js';
     import {Group} from 'three';
+    import {maintenanceHalls} from './frontend/src/maintenance-hall.js';
     import {waterTower} from './frontend/src/airfield-detail.js';
     import {draft} from './frontend/src/target-works.js';
     import {sightOf} from './frontend/src/blue-sight.js';
@@ -45,6 +46,19 @@ const {outputFiles}=await build({
       const noseUp=trafficAt(world,sim,night,base).find(a=>a.phase==='roll').movement.lift-3.1;
       const targets={BASA:[1150,-700,22],BAUTISTA:[1010,560,20],ANDERSEN:[1150,1950,24]};
       const northTower=[-1820,2500,26];
+      window.hallIds=async()=>{
+        const group=new Group(), place=maintenanceHalls(group,field,draft(),0);
+        place(0,0,100,64,20);
+        place.build();
+        const ids=[];
+        for (const mesh of group.children[0].children) {
+          const bytes=encodeMesh(mesh.geometry,mesh.material);
+          const hash=await crypto.subtle.digest('SHA-256',bytes);
+          ids.push(Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join(''));
+          mesh.dispose();
+        }
+        return ids;
+      };
       window.reservoirId=async north=>{
         const mesh=waterTower(new Group(),draft(),0,...(north ? northTower : targets[base]));
         const bytes=encodeMesh(mesh.geometry,mesh.material);
@@ -120,6 +134,15 @@ const {outputFiles}=await build({
             if (name==='night') aim(a,a.heading+212,132,7,1.8,13);
             else if (name==='noseup') aim(a,a.heading+213,132,8,1.8,14);
             else aim(a,a.heading+222,204,26,4.4,21);
+          } else if (name.startsWith('hall')) {
+            const [u,v,l,w,h,sign]={BASA:[-250,-472,86,60,18,1],BAUTISTA:[-180,439,80,58,17,-1],ANDERSEN:[-1170,984,100,74,24,-1]}[base];
+            const centre=placeOf(field,source.home,[u,v]), front=placeOf(field,source.home,[u,v+sign*w/2]), normal=field.bearing-sign*90;
+            if(name==='hall-roof') aim(centre,normal+49,86,108,h,52);
+            else if(name==='hall-low') aim(front,normal-23,l*.86,h*.35,h*.45,29);
+            else if(name==='hall-door') aim(front,normal+6,43,2.35,h*.33,24);
+            else if(name==='hall-wing') aim(placeOf(field,source.home,[u+sign*l*.21,v+sign*w/2]),normal+20,18,6,h*.34,32);
+            else if(name==='hall-far') aim(centre,normal+46,2880,1750,h*.6,1.9);
+            else aim(front,normal+17,l*1.28,h*1.36,h*.55,43);
           } else if (name.startsWith('service') || name.startsWith('north-tank')) {
             const north=name.startsWith('north-tank');
             const [u,v,h]=north ? northTower : targets[base];
@@ -265,6 +288,11 @@ async function inspect(base) {
     assert(frame.settled && packet?.objects.length,base+' missing native '+name);
     assert.equal(packet.time,t);
     assert(packet.depth && packet.mode==='EO');
+    if (name.startsWith('hall')) {
+      const ids=await page.evaluate(()=>window.hallIds());
+      for (const id of ids)
+        assert(packet.objects.some(o=>o.id===id),base+' missing native hall or door at '+name);
+    }
     if (name.startsWith('service') || name.startsWith('north-tank')) {
       const id=await page.evaluate(north=>window.reservoirId(north),name.startsWith('north-tank'));
       assert.equal(packet.objects.filter(o=>o.id===id).length,1,base+' reservoir count at '+name);
@@ -317,6 +345,8 @@ async function inspect(base) {
     for (const name of ['shade','shade-rear','shade-high','shade-row']) await hold(name,24);
     await hold('tread',24);
     await hold('trucks',24);
+    for (const name of ['hall','hall-low','hall-door','hall-wing','hall-roof','hall-far']) await hold(name,24);
+    await hold('hall-night',night);
     await hold('lamp',24);
     await hold('lamp-wide',24);
     await hold('lamp-night',night);

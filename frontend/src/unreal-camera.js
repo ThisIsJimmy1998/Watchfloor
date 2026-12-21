@@ -34,7 +34,7 @@ export function encodeMesh(geometry, material) {
   d.setUint32(0, 0x57465231);
   d.setUint32(4, vertices, true);
   d.setUint32(8, count, true);
-  const finishes=coat && !geometry.surfaceKind && material.userData?.aircraft ? dryFinish : null;
+  const finishes=coat && !geometry.surfaceKind && (material.userData?.aircraft || material.userData?.hangar) ? dryFinish : null;
   for (let k = 0, j = 12; k < vertices; k++, j += 24) {
     const i = source ? source[k] : k;
     d.setFloat32(j, p.getX(i), true); d.setFloat32(j+4, p.getY(i), true); d.setFloat32(j+8, p.getZ(i), true);
