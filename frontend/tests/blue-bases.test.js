@@ -301,6 +301,13 @@ test('the fields: real runways, every stand on its apron, and ways out and in th
 test('each base is built as a place: its runways, taxiways, apron and stands are pavement at the height the flight path uses', () => {
   for (const place of basePlaces(world)) {
     const F = FIELDS[place.base], scene = buildBaseScene(place, world), ground = scene.group.userData.ground, high = (u, v) => ground.heightAt(...toSite(F, [u, v]));
+    const shades = scene.group.children.filter(m => m.userData.apronShade);
+    assert.equal(shades.length, {ANDERSEN:8,BASA:3,BAUTISTA:2}[F.id]);
+    for (const m of shades) {
+      assert.equal(m.geometry,shades[0].geometry);
+      assert.ok(Math.abs(m.rotation.y - (90-F.bearing)*Math.PI/180)<1e-9);
+      assert.equal(m.position.y,ground.heightAt(m.position.x,m.position.z));
+    }
     assert.equal(scene.evidence.length, 0, 'a base is no requirement: nothing is charted on it');
     for (const rw of F.runways) for (const u of [rw.a + 10, 0, rw.b - 10]) assert.ok(Math.abs(high(u, rw.v) - F.surface) < 1e-6, `${place.base}: the runway at ${u}`);
     assert.ok(Math.abs(high(0, F.taxiway) - F.surface) < 1e-6);

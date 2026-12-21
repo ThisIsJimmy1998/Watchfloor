@@ -20,6 +20,7 @@ import {draft, paint, hash, P} from './target-works.js';
 import {sunElevation} from './geo.js';
 import {FIELDS, toSite, toField, padOf} from './blue-bases.js';
 import {rampMesh} from './ramp-aircraft.js';
+import {apronShades} from './airfield-canopy.js';
 import {fieldLeaves, leaves} from './field-leaves.js';
 import {reserveCircuits, fieldRoutes, fieldWalks, activityRange} from './airfield-life.js';
 import {townLife} from './town-life.js';
@@ -356,8 +357,6 @@ function glideSlope(d, u, v) { d.plate(u, v, 10, 8, P.gravel, .04); d.pole(u, v,
 function radarTower(d, u, v, h = 18) { d.plate(u, v, 16, 16, P.gravel, .04); d.box(u, v, 5, 5, 3, P.cream); for (const [a, b] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) d.pole(u + a, v + b, .18, h, P.galv); for (let y = 4; y < h; y += 3.5) d.box(u, v, 4.2, 4.2, .12, P.galv, y); d.cyl(u, v, 1.1, 1.2, P.galv, h); d.claim(u, v, 18, 18); return [u, v, h + 1.2]; }
 // A TACAN or VOR beacon: a round counterpoise with a cone on it.
 function beacon(d, u, v) { d.cyl(u, v, 7, 3.5, P.cream); d.cone(u, v, 8.5, 2.2, P.white, 3.5); d.cyl(u, v, .7, 2.4, P.white, 5.7); d.claim(u, v, 20, 20); }
-// A roof on posts over a parking place: sun and rain off the aircraft and the people working on it.
-function sunshade(d, u, v, across, deep, yaw = 0) { d.in(u, v, yaw, () => { for (const x of [-1, 1]) for (const z of [-1, 0, 1]) d.pole(x * across / 2, z * deep / 2, .22, 6.6, P.galv); d.vault(0, 0, deep + 1.2, across + 1.6, 1.5, P.roofGrey, 6.6, Math.PI / 2); }); }
 // A hardened aircraft shelter: a concrete arch, its doors toward +z.
 function shelter(d, u, v, yaw = 0, across = 24, deep = 32) { d.in(u, v, yaw, () => { d.vault(0, 0, deep, across, 8.5, P.concrete, 0, Math.PI / 2); d.box(0, deep / 2, across * .8, .5, 6.2, P.door); d.plate(0, deep / 2 + 9, across, 18, P.concrete, .05); d.box(0, -deep / 2 - 3, 6, 6, 3, P.concrete); d.claim(0, 0, across + 2, deep + 4); }); }
 // Sports grounds: a football pitch, a running track round one, a baseball diamond, a swimming pool.
@@ -583,7 +582,9 @@ function andersen(g, F, rnd) {
     // ---- on the ramps. The heavy bays: a bomber task force's four, three tankers, two transports; fighters under the shades;
     // the helicopter squadron on the north ramp; a transport on a dispersal.
     X.row('bomber', -640, back - 86, 4, 150, 90); X.row('tanker', -40, back - 82, 3, 150, 90); X.row('airlifter', 560, back - 88, 2, 150, 90); X.plane('hercules', 860, back - 78, 90);
-    X.row('fighter', 1335, 752, 6, 40, 90); for (let i = 0; i < 8; i++) sunshade(d, 1335 + i * 40, 752, 18, 24);
+    const sunshade = apronShades(g, F.surface);
+    X.row('fighter', 1335, 752, 6, 40, 90);
+    for (let i = 0; i < 8; i++) sunshade(d, 1335 + i * 40, 752, 18, 24);
     for (const i of [0, 1, 2, 4]) X.plane('helicopter', N.apron.a + 90 + i * 160, (N.apron.near + N.apron.far) / 2, i % 2 ? -100 : -80);
     X.plane('tanker', 780, -690, 200); X.plane('hercules', -1180, -700, 30);
     // Light the two occupied turnouts. Keep the masts beyond the circle
@@ -743,7 +744,7 @@ function basa(g, F, rnd) {
       for (let i = 0; i < 8; i++) { const u = 40 + i * 58; d.line(u, F.lane, u, -330, .3, yellow); d.figures(String(5 + i), u + 6, F.lane - 14, 2.8, white, .07); d.stain('grime', u, -322, 12, 14, 0, true); }
     }, .3);
     // ---- on the aprons: the fighter wing's light fighters under their shades and on alert, a transport and visitors
-    basaFighterLine(d, X, sunshade);
+    basaFighterLine(d, X, apronShades(g, F.surface));
     X.plane('hercules', 800, -328, 90); X.plane('airlifter', 950, -322, 90); X.plane('hercules', -480, -330, 90);
     for (let i = 0; i < 4; i++) shelter(d, -960 + i * 86, -312, 0, 22, 28); X.plane('lightFighter', -960, -258, 90); X.plane('lightFighter', -788, -258, 90);
     // ---- the flight line: the detachment's hangar and ground station, the wing's maintenance hangars, squadron buildings
@@ -868,7 +869,12 @@ function bautista(g, F, rnd) {
     }
     // ---- on the air force's aprons: a patrol aircraft and a transport, two light fighters forward-deployed, helicopters
     X.plane('patrol', 670, 286, 90); X.plane('hercules', 780, 280, 90); X.plane('helicopter', 886, 300, 60); X.plane('helicopter', 930, 300, 80);
-    X.plane('lightFighter', -240, 300, 90); X.plane('lightFighter', -190, 300, 90); sunshade(d, -240, 298, 13, 17); sunshade(d, -190, 298, 13, 17); X.plane('patrol', 430, 300, 90);
+    const sunshade = apronShades(g, F.surface);
+    for (const u of [-240, -190]) {
+      X.plane('lightFighter', u, 300, 90);
+      sunshade(d, u, 298, 13, 17);
+    }
+    X.plane('patrol', 430, 300, 90);
     // ---- the air base on the south side: hangars behind the aprons, the detachment's ground station, squadron buildings
     d.hall(-180, back + 44, 80, 58, 17, {yaw: Math.PI, open: .3}); d.hangars(120, back + 24, 3, 28, 36, 10, {yaw: Math.PI, open: [0]}); d.shed(330, back + 28, 70, 34, 10, {roof: P.roofGrey, doors: 3, seed: 3, yaw: Math.PI});
     groundStation(d, 470, back + 30, Math.PI); d.hall(800, 396, 90, 56, 16, {yaw: Math.PI}); d.shed(940, 384, 50, 28, 9, {roof: P.roofBlue, doors: 2, seed: 25, yaw: Math.PI});

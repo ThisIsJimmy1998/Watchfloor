@@ -10,6 +10,7 @@ import {blueModel} from '../src/blue-aircraft.js';
 import {trafficModel,trafficAircraft} from '../src/traffic-aircraft.js';
 import {actor} from '../src/street-actors.js';
 import {waterTower} from '../src/airfield-detail.js';
+import {apronShades} from '../src/airfield-canopy.js';
 import {draft} from '../src/target-works.js';
 import {encodeMesh, groundProjection, unrealCamera} from '../src/unreal-camera.js';
 
@@ -536,6 +537,35 @@ test('the tower is rendered once and a small pan cannot move its tank independen
   draw();
   assert.equal(layer.visible,false);
   feed.render(()=>assert.equal(tower.material,material));
+  await settle();
+});
+
+test('adjacent shades share one native upload and never double their trusses in a pan',async t=>{
+  const {feed,layer,state,shown,camera,draw}=rig(t);
+  const parent=new THREE.Group(), place=apronShades(parent,3.3);
+  const bays=[-25,25].map(x=>place(draft(),x,0,13,17));
+  const original=bays[0].material;
+  parent.updateMatrixWorld();
+  shown.push({entry:{key:'base',pir:{key:'BASE_BAUTISTA',base:'BAUTISTA'},scn:{group:parent}}});
+  camera.position.set(0,6,90);
+  camera.lookAt(0,6,0);
+  state.depth=90;
+  const shot={};
+  feed.update({mode:'EO'},42,shown,'sector',64,48,shot);
+  shot.sample=await shot.ready;
+  const objects=state.packets[0].objects.filter(o=>o.id!=='amphib');
+  assert.equal(state.uploads.length,1);
+  assert.equal(objects.length,2);
+  assert.equal(objects[0].id,objects[1].id);
+  assert.deepEqual(objects.map(o=>o.m.slice(12,15)),[[-25,3.3,0],[25,3.3,0]]);
+  feed.update({mode:'EO'},42,shown,'sector',64,48,shot);
+  assert.ok(layer.visible);
+  feed.render(()=>assert.ok(bays.every(m=>!m.material.colorWrite)));
+  assert.ok(bays.every(m=>m.material===original));
+  camera.position.x+=.2;
+  draw();
+  assert.equal(layer.visible,false);
+  feed.render(()=>assert.ok(bays.every(m=>m.material===original)));
   await settle();
 });
 

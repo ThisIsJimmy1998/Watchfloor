@@ -39,7 +39,8 @@ const {outputFiles}=await build({
       const noseUp=trafficAt(world,sim,night,base).find(a=>a.phase==='roll').movement.lift-3.1;
       const targets={BASA:[1150,-700,22],BAUTISTA:[1010,560,20],ANDERSEN:[1150,1950,24]};
       window.draw=(name,t)=>{
-        const {view}=sightOf(world,name==='pair'?simultaneous:sim,source,t,opts);
+        const tracking=name.startsWith('follow');
+        const {view}=sightOf(world,name==='pair'||tracking?simultaneous:sim,source,t,opts);
         const eye=view.free;
         // Use the parked observer for the screenshot reproduction. Hold
         // the same line of sight as the watch advances underneath it.
@@ -55,14 +56,21 @@ const {outputFiles}=await build({
           const gaze={yaw:bearing(eye,departure),fov:35/range*180/Math.PI,
             pitch:Math.atan2(departure.alt*1000+1.8-eye.alt,range)*180/Math.PI};
           Object.assign(view,sightOf(world,sim,source,t,{...opts,gaze}).view);
-        } else {
+        } else if (!tracking) {
           // Inspection positions only. No new collection or shutter access.
           function aim(at,yaw,range,height,above,fov) {
             view.at=at;
             view.free={...eye,...destination(at,yaw+180,range/1000),alt:field.elevation+height,
               agl:height,yaw,pitch:Math.atan2(above-height,range)*180/Math.PI,fov,ifov:.000025};
           }
-          if (name==='van') aim(toGeo(source.home,883.91,-557.45),39,180,75,2,6);
+          if (name.startsWith('shade')) {
+            const pos={ANDERSEN:[1335,752],BASA:[40,-324],BAUTISTA:[-240,298]}[base];
+            const mid=placeOf(field,source.home,pos), yaw=field.bearing-90, scale=base==='ANDERSEN'?1:.78;
+            if (name==='shade-rear') aim(mid,yaw+150,27*scale,2.4,3.95,61);
+            else if (name==='shade-high') aim(mid,yaw+44,58,47,4,38);
+            else if (name==='shade-row') aim(mid,yaw-47,118,21,4,27);
+            else aim(mid,yaw+6,34*scale,1.99,3.98,44);
+          } else if (name==='van') aim(toGeo(source.home,883.91,-557.45),39,180,75,2,6);
           else if (name==='pair') {
             const [a,b]=view.traffic.filter(a=>a.base===base && a.type===response.type);
             const mid=placeOf(field,source.home,[(a.u+b.u)/2,(a.v+b.v)/2]);
@@ -112,6 +120,29 @@ async function inspect(base) {
   const {lift,down,night,transport,noseUp}=await page.evaluate(id=>window.inspectField(id),base);
   const draw=(name,t)=>page.evaluate(a=>window.draw(...a),[name,t]);
   async function save(name) {
+    // The Basa plume passes directly over a tree at this time. A coverage
+    // error leaves a bright disc over the tree and erases the gas either
+    // side of it. Sample red excess along the same sightline in the CPU
+    // reference renderer. Native lighting can have a different exposure.
+    if (offline && base==='BASA' && name==='climb') {
+      const [start,tree,trail,clear]=await page.evaluate(()=>{
+        const {data,width}=document.querySelector('canvas').getContext('2d').getImageData(0,0,960,720);
+        return [724,754,778,838].map(x=>{
+          let light=0;
+          for (let i=x;i<x+12;i++) {
+            const mid=Math.round(411+.347*(i-706));
+            for (let j=mid-10;j<=mid+10;j++) {
+              const index=(j*width+i)*4;
+              light+=Math.max(0,data[index]-data[index+1]);
+            }
+          }
+          return light/(12*21);
+        });
+      });
+      console.log(base,'plume',{start,tree,trail,clear});
+      assert(start>20 && tree>20 && trail>.5*tree && tree<1.5*start && clear<8,
+        'exhaust detached or clipped at the treeline');
+    }
     // In these two seed-42 looks only water lies between the far shore
     // and the jet. Measure horizontal bands after removing the broad
     // sky gradient. Retain cross-track texture too, to reject flat grey.
@@ -194,6 +225,9 @@ async function inspect(base) {
     if(base==='ANDERSEN') await hold('tank2',24);
     await hold('tower',24);
     await hold('tower-pan',24);
+    for (const name of ['shade','shade-rear','shade-high','shade-row']) await hold(name,24);
+    await hold('follow-lead',lift-.3);
+    await hold('follow-next',lift+11);
     if (base==='BASA') await advance('van',0,.5);
     await hold('pair',{BASA:34,BAUTISTA:32,ANDERSEN:33}[base]);
     await hold('night',night);

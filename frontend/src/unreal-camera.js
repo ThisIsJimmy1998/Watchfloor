@@ -281,8 +281,8 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state) {
       }
       const geometry = mobile && !id ? poseGeometry(o.geometry) : o.geometry;
       const key = id || cache.get(geometry);
-      const tower = o.userData.waterTower;
-      const rank = id ? 0 : (tower || o.parent?.userData.kind) ? 1 : 2;
+      const elevated = o.userData.waterTower || o.userData.apronShade;
+      const rank = id ? 0 : (elevated || o.parent?.userData.kind) ? 1 : 2;
       const m = o.matrixWorld.toArray();
       if (CURVE[2]) {
         const center = o.geometry?.boundingSphere?.center?.clone().applyMatrix4(o.matrixWorld);
@@ -296,7 +296,7 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state) {
         near.push({id,m,paint:o.userData.paint,rank:1.2,model:o,root,n:fixture[1],equipment:true});
         return;
       }
-      parts.push({id:key, m, geometry, material:o.material, rank, model:(id || mobile || tower) && o, mobile, tower, root,
+      parts.push({id:key, m, geometry, material:o.material, rank, model:(id || mobile || elevated) && o, mobile, elevated, root,
         n: id ? fixture?.[1] ?? ({dragon:52000,amphib:56500,ssbn_dock:39000})[id] ?? (id.startsWith('trawler') ? 17000 : 65000) : geometry.attributes.position.count});
     });
     // Use a single level for the visible yard. At a wider angle keep
@@ -560,7 +560,7 @@ export function unrealCamera(scene, camera, sun, sky) {
       vertices += part.n;
       if (part.mobile) state.mobile=true;
       if (part.row && --part.row.remaining===0) state.models.add(part.row.id);
-      if (part.tower) state.tower=true;
+      if (part.elevated) state.elevated=true;
       packet.objects.push({id, m:part.m, crown:part.crown, curve:part.curve, paint:part.paint, flow:part.flow});
       if (part.equipment) state.equipment.add(part.root.id);
       if (part.crown) {
@@ -590,7 +590,7 @@ export function unrealCamera(scene, camera, sun, sky) {
     const distances=depth ? new Float32Array(raw,4+4*pixels,pixels) : null;
     // Without depth and model substitution the original shape would
     // show through the native copy.
-    if ((state.mobile || state.tower) && (!depth || state.partial)) {
+    if ((state.mobile || state.elevated) && (!depth || state.partial)) {
       if (exact) return;
       // Keep an empty or over-budget view from requesting the same
       // unusable foreground indefinitely while the watch is paused.
@@ -663,8 +663,8 @@ export function unrealCamera(scene, camera, sun, sky) {
     }
     const same = last?.key === key && last.t === t && last.vp.equals(vp);
     // A shifted ground projection cannot register the top of a nearby
-    // tower against its feet. Never hide it under a cropped old image.
-    const preview = last?.key === key && !last.mobile && (!last.tower || last.vp.equals(vp))
+    // tank or canopy against its feet. Use the local model during a pan.
+    const preview = last?.key === key && !last.mobile && (!last.elevated || last.vp.equals(vp))
       && now-last.captured < 850 && Math.abs(last.t-t) < 2 && ahead.dot(last.forward) > .9995;
     if ((same || preview) && !last.unusable) {
       const warp = uniforms.warp.value.copy(current).invert().premultiply(last.ground);

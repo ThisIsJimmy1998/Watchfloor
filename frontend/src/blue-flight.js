@@ -403,7 +403,8 @@ function onField(field, base, phase, words, u, v, heading, speed, more = {}) {
   const [x, z] = toSite(field, [u, v]), g = toGeo(base, x, z);
   return {phase, words, lat: g.lat, lon: g.lon, alt: field.surface / 1000, agl: 0, heading: ((heading % 360) + 360) % 360, pitch: 0, bank: 0, speed, ground: true, drawn: true, gear: 1, u, v, ...more};
 }
-const fieldPose = (field, path, d, fallback) => { const p = path.pose(d, 36); return {u: p.x, v: p.z, heading: p.way == null ? fallback : field.bearing + p.way / RAD}; };
+const HEADING_SPAN = 36;
+const fieldPose = (field, path, d, fallback) => { const p = path.pose(d, HEADING_SPAN); return {u: p.x, v: p.z, heading: p.way == null ? fallback : field.bearing + p.way / RAD}; };
 
 // The aircraft as it is drawn at time t. Away from its field and its drawn paths it is where the rules have it
 // (`drawn` false); on the ground, leaving or returning it is where this file puts it. Returns
@@ -514,7 +515,14 @@ export function flightAt(world, sim, asset, t) {
     const s = t - h.down, touch = h.back.points[0][0];
     if (s < h.stopTime) return {...tag, ...onField(field, base, 'rollout', `Touchdown · rolling out on runway ${rn}`, touch + plan.dir * (air.over * s - .5 * air.brake * s * s), rw.v, runwayWay, air.over - air.brake * s, {pitch: hermite(s / 4, 4, 0, 0, 0)}), runway: rn};
     const b = s - h.stopTime, rest = h.back.length - h.runOut, cruise = h.taxiTime - FLIGHT.taxi / FLIGHT.taxiPush, left = h.taxiTime - b;
-    if (b < h.taxiTime) { const d = b <= cruise ? FLIGHT.taxi * b : rest - .5 * FLIGHT.taxiPush * left * left, p = fieldPose(field, h.back, h.runOut + d, facing); return {...tag, ...onField(field, base, 'taxi-in', 'Taxiing in to parking', p.u, p.v, p.heading, b <= cruise ? FLIGHT.taxi : FLIGHT.taxiPush * left), runway: rn}; }
+    if (b < h.taxiTime) {
+      const d = b <= cruise ? FLIGHT.taxi * b : rest - .5 * FLIGHT.taxiPush * left * left;
+      const p = fieldPose(field, h.back, h.runOut + d, facing);
+      // The 36 m heading sample can already span the turn at brake release.
+      // Ease into its tangent over the first half-sample of taxi travel.
+      const heading = runwayWay + turn(p.heading - runwayWay) * hermite(2 * d / HEADING_SPAN, 0, 1, 0, 0);
+      return {...tag, ...onField(field, base, 'taxi-in', 'Taxiing in to parking', p.u, p.v, heading, b <= cruise ? FLIGHT.taxi : FLIGHT.taxiPush * left), runway: rn};
+    }
     return {...tag, ...onField(field, base, 'shutdown', 'Shutting down', stand.u, stand.v, facing, 0), state: 'start'};
   }
   return AIR.has(row.phase) ? asRules('enroute') : parked();

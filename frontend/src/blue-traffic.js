@@ -209,6 +209,21 @@ function pose(table, visit, t) {
     bank: side * 17 * smooth(Math.min(s - 48, 87 - s) / 4)};
 }
 
+// Automatic camera handoff at a stand uses the same acceleration as
+// the taxi path. Keep following through the separate stop for lineup.
+export function visitorActivity(a, t) {
+  if (a.phase === 'parked') return 0;
+  if (a.phase === 'taxi-in' || (a.phase === 'taxi' && t < a.movement.roll - 2 - RAMP))
+    return smooth(a.speed / TAXI);
+  return 1;
+}
+
+// Time at which the visitor began braking into its stand. The motion
+// integrates a constant deceleration until the end of the taxi path.
+export function standBrakingAt(a, t) {
+  return a.phase === 'taxi-in' && a.speed < TAXI ? t - RAMP * (1 - a.speed / TAXI) : null;
+}
+
 export function trafficAt(world, sim, t, baseId) {
   const table = timetable(world, baseId), out = [];
   if (!table) return out;
