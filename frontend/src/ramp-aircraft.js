@@ -688,6 +688,7 @@ export function rampModel(kind) {
     if (canopy) parts.push({geometry: canopy});
     for (const [x, y, z] of hubs || []) parts.push({geometry: prop, x, y, z});
     const g = join(parts);
+    g.userData.tyres = gear.flatMap(leg => leg.tyres);
     g.userData.shared = true;
     built.set(kind, g);
   } else {
@@ -708,21 +709,31 @@ export function rampModel(kind) {
   return built.get(kind);
 }
 
-// Soft, non-directional contact below parked civil aircraft. The draft
+// Soft, non-directional contact below parked aircraft. The draft
 // already batches grime and rubber across the apron. Each tyre gets a
 // broad faint patch, soft sidewall shade and a short, darker footprint.
 // Work in the stand's frame so these turn with the aircraft and lie just
 // above the paint. The sun still supplies the longer directional shadow.
-export function rampContact(d,kind,x,z,direction,y) {
+export function rampContact(d,kind,x,z,direction,y,compact=false) {
   const {tyres}=rampModel(kind).userData;
   if (!tyres) return;
   d.in(x,z,direction,()=>{
     for (const [u,v,r] of tyres) {
       d.stain('grime',u,v,2.54*r,2.16*r,0,true,y);
-      d.stain('rubber',u,v,1.81*r,1.34*r,0,true,y);
-      d.stain('rubber',u,v,1.17*r,.93*r,0,true,y);
+      // Keep the round outer falloff. On the busiest fields the two
+      // darker tread patches use equal-area quads to save 24 triangles.
+      const scale = compact ? .88*r : r;
+      d.stain('rubber',u,v,1.81*scale,1.34*scale,0,!compact,y);
+      d.stain('rubber',u,v,1.17*scale,.93*scale,0,!compact,y);
     }
   });
+}
+
+// For complete rows the stand coordinates already include the airport's
+// rotation. Draw outside its local frame, just above each painted slab.
+export function rampContacts(d,planes,level) {
+  for (const {kind,x,z,heading,offsetY=0} of planes)
+    rampContact(d,kind,x,z,(90-heading)*Math.PI/180,level+offsetY+.014,true);
 }
 
 // Retain the indexed kit vertices in the static batch. Each set of

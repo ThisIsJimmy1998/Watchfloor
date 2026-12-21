@@ -19,7 +19,7 @@ import {inside as within} from './land-outlines.js';
 import {draft, paint, hash, P} from './target-works.js';
 import {sunElevation} from './geo.js';
 import {FIELDS, toSite, toField, padOf} from './blue-bases.js';
-import {rampMesh} from './ramp-aircraft.js';
+import {rampMesh, rampContacts} from './ramp-aircraft.js';
 import {apronShades} from './airfield-canopy.js';
 import {fieldLeaves, leaves} from './field-leaves.js';
 import {reserveCircuits, fieldRoutes, fieldWalks, activityRange} from './airfield-life.js';
@@ -485,6 +485,7 @@ function relief(g, peaks, seed, base = 0) {
 const extras = F => {
   const planes = [], spins = [], socks = [];
   return {planes, spins, socks,
+    contacts(d) { rampContacts(d,planes,F.surface-F.elevation); },
     sock(d, u, v) { windsock(d, u, v); socks.push(toSite(F, [u, v])); },
     plane(kind, u, v, way) { const [x, z] = toSite(F, [u, v]); planes.push({kind, x, z, heading: F.bearing + way}); },
     row(kind, u0, v, n, pitch, way) { for (let i = 0; i < n; i++) this.plane(kind, u0 + i * pitch, v, way); },
@@ -702,6 +703,7 @@ function andersen(g, F, rnd) {
     && !e.taken(x, z, radius) && !low.taken(x, z, radius));
   woodland(g, [grove], leaves, false, false, 7400);
   const {roads, walks} = neighbourhoods(g, [d, e, low], F, leaves, lights);
+  X.contacts(d);
   weatherWorks(d.build(g, top));
   const field = (x, z) => { const [u, v] = toField(F, [x, z]); return u > -2100 && u < 2100 && v > -800 && v < 660; };
   dress(g, rnd, -4200, -3400, 3400, 4800, {trees: 420, huts: 0, crowns, y: top, keep: (x, z) => onTop(x, z) && !field(x, z) && !d.taken(x, z, 9) && !e.taken(x, z, 9) && !inBase(x, z)});
@@ -823,6 +825,7 @@ function basa(g, F, rnd) {
   banks.finish(g, plainHeight);
   const {roads, walks} = neighbourhoods(g, [d, plain], F, leaves, lights);
   weatherWorks(plain.build(g, plainHeight));
+  X.contacts(d);
   weatherWorks(d.build(g, top));
   dress(g, rnd, -3450, -3450, 3450, 3450, {trees: 420, huts: 0, crowns, y: plainHeight,
     keep: (x, z) => free(x, z) && plain.taken(x, z, 30) && !plain.taken(x, z, 4)});
@@ -986,6 +989,7 @@ function bautista(g, F, rnd) {
     [-1600, -830, 335, 175, 52]], free, quaysidePalms);
   const valley = reserveValley(d);
   const {roads, walks} = neighbourhoods(g, [d], F, leaves, lights);
+  X.contacts(d);
   weatherWorks(d.build(g, top));
   dress(g, rnd, -3450, -3450, 1900, 3450, {trees: 520, huts: 0, crowns, y: top, keep: (x, z) => free(x, z) && !d.taken(x, z, 5) && hash(Math.round(x / 7), Math.round(z / 7)) < .5});
   dress(g, rnd, -1000, -200, 1700, 1000, {trees: 260, huts: 0, crowns, y: top, keep: (x, z) => { const [u, v] = toField(F, [x, z]); return within(inner, x, z) && v > 450 && !d.taken(x, z, 5); }});

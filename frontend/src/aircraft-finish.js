@@ -146,6 +146,37 @@ export function stencil(text, height, at) {
 
 const tyre=aircraftTone(0x1f2226,.32,.51,COAT.rubber);
 const alloy=aircraftTone(0xb9bec2,.9,.55,COAT.alloy), steelHub=aircraftTone(0x59616b,.8,.54,COAT.alloy);
+
+// Three abreast on the C-17. Spend the faces of the hidden hub cylinders
+// on a rounder tread, a turned rim and fasteners on each exposed face.
+export function bogieWheel(k,x,z,r,side) {
+  const sides=side ? 28 : 20, width=r*.72;
+  const turn=profile=>new THREE.LatheGeometry(
+    profile.map(([radius,depth])=>new THREE.Vector2(r*radius,width*depth)),sides
+  ).rotateX(Math.PI/2);
+  const place=(g,sign=1)=>g.rotateY(sign<0 ? Math.PI : 0).translate(x,r,z);
+  k.part(place(turn([[.55,-.42],[.90,-.49],[1,-.23],[1,.23],[.90,.49],[.55,.42]])),tyre);
+  for (const sign of [-1,1]) {
+    const exposed=side===sign;
+    if (exposed) k.part(place(turn([[.55,.42],[.44,.38]]),sign),alloy);
+    const cap=new THREE.CircleGeometry((exposed ? .44 : .55)*r,sides);
+    k.part(place(cap.translate(0,0,width*(exposed ? .38 : .42)),sign),steelHub);
+  }
+  if (!side) return;
+  function emboss(radius,samples,height,angle=0) {
+    const disk=new THREE.CircleGeometry(radius*r,samples,angle);
+    disk.attributes.position.setZ(0,height*r);
+    disk.computeVertexNormals();
+    return disk.translate(0,0,width*.38);
+  }
+  k.part(place(emboss(.21,10,.049),side),alloy);
+  for (let i=0;i<8;i++) {
+    const a=i*Math.PI/4;
+    const stud=emboss(.052,4,.025,a).translate(.33*r*Math.sin(a),.33*r*Math.cos(a),0);
+    k.part(place(stud,side),alloy);
+  }
+}
+
 export function aircraftWheel(k, x, z, r, width, full = true, rubber = tyre, sides = full ? 28 : 16) {
   // Rounded shoulders and twin recessed grooves across the tread. The rim,
   // recessed centre, hub nut and studs read from either side of the strut.

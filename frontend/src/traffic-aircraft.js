@@ -3,7 +3,7 @@
 // panel breaks and liveries are drawn by eye from the supplied aircraft photographs.
 import * as THREE from 'three';
 import {COAT, aircraftKit as kit, aircraftTone as tone,
-  aircraftMesh as kitMesh, stencil, lampCover, landingLens, aircraftStrut, aircraftWheel, gearLinkage, propellerBlur, canopyMesh} from './aircraft-finish.js';
+  aircraftMesh as kitMesh, stencil, lampCover, landingLens, aircraftStrut, aircraftWheel, bogieWheel, gearLinkage, propellerBlur, canopyMesh} from './aircraft-finish.js';
 import {aircraftLights} from './blue-aircraft.js';
 import {afterburner} from './afterburner.js';
 import {landingLight} from './model-lights.js';
@@ -1548,6 +1548,7 @@ function undercarriage(type,{nose, main}) {
   function leg(x, y, r, z, across, axles) {
     const k = kit(), into = z && y < 2 && Math.abs(z) < 2 ? .66 : .94;
     const pivot = [x + .11, y, z*into];
+    const tyres = [];
     for (let i = 0; i < axles; i++) {
       const station = x + (i - (axles-1)/2)*r*2.29;
       aircraftStrut(k, [station + .11, y, z*into], [station, r, z], r*.21);
@@ -1555,7 +1556,12 @@ function undercarriage(type,{nose, main}) {
       aircraftStrut(k, [station, r, z], [station + .04, lerp(r, y, .39), lerp(z, z*into, .39)], r*.29, metal);
       gearLinkage(k,station,z,r,[station+.11,y,z*into]);
       if (across > 1) aircraftStrut(k, [station, r, z - r*.46*across], [station, r, z + r*.46*across], r*.2, metal);
-      for (let j = 0; j < across; j++) aircraftWheel(k, station, z + (j - (across-1)/2)*r*.93, r, r*.72, across < 3);
+      for (let j = 0; j < across; j++) {
+        const track = z + (j - (across-1)/2)*r*.93;
+        tyres.push([station, track, r]);
+        if (across===3) bogieWheel(k,station,track,r,j-1);
+        else aircraftWheel(k,station,track,r,r*.72,across<3);
+      }
     }
     const side = Math.sign(z) || 1, d = z*into+side*r*.51;
     // A tapered, canted cover. The plain side faces outwards, the hinged
@@ -1583,7 +1589,7 @@ function undercarriage(type,{nose, main}) {
     const angle = THREE.MathUtils.degToRad(diagonal ? 110 : z && type==='KC130' ? 0 : 90);
     const shift = new THREE.Vector3(...bayTravel[type][z ? 'main' : 'nose']);
     shift.z *= side;
-    return {pivot, lamp, geometry: indexAirframe(k.geometry()), axis, angle, shift};
+    return {pivot, lamp, geometry: indexAirframe(k.geometry()), axis, angle, shift, tyres};
   }
   const [x, y, r, track, across = 1, axles = 1] = main;
   return [leg(nose[0], nose[1], nose[2], 0, nose[3] || 1, 1), ...sides.map(s => leg(x, y, r, s*track, across, axles))];

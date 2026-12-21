@@ -124,7 +124,7 @@ function projector() {
   }
   // Return the fraction of the frame occupied by a bounding sphere,
   // with a conservative allowance for the near side of a close subject.
-  function measure(bound,world,ray=null,height=0) {
+  function measure(bound,world,ray=null,height=0,includeOutside=false) {
     sphere.copy(bound).applyMatrix4(world);
     const p=sphere.center, r=sphere.radius;
     // The shared vertex shader lowers each vertex independently. Account
@@ -133,7 +133,7 @@ function projector() {
     p.y-=CURVE[2]*distance2;
     const reach=CURVE[2] ? r*(1+Math.abs(CURVE[2])*(2*Math.sqrt(distance2)+r)) : r;
     let directlyVisible=true;
-    for (const plane of frustum.planes) {
+    if (!includeOutside) for (const plane of frustum.planes) {
       const distance=plane.distanceToPoint(p);
       if (distance>=-reach) continue;
       if (!ray || distance < -reach-Math.max(0,plane.normal.dot(ray))*height) return 0;
@@ -185,8 +185,10 @@ export function airframeGroup(body) {
     // pose. Only the neutral geometry goes into the shared cache.
     view.prepare(camera);
     if (body.geometry.userData.shared) {
-      const projected=view.measure(original.boundingSphere,body.matrixWorld);
-      if (projected) body.geometry=reduced(original,resolution(projected));
+      // The shadow map can still see a body outside the colour crop.
+      // Its detail must follow this lens even after a jump in playback.
+      const projected=view.measure(original.boundingSphere,body.matrixWorld,null,0,true);
+      body.geometry=reduced(original,resolution(projected));
     }
     group.traverse(view.cull);
   };
@@ -199,13 +201,21 @@ export function airframeGroup(body) {
 export function rampDetail(group,rows) {
   const view=projector();
   const ray=new THREE.Vector3(), from=new THREE.Vector3();
-  group.update=camera=>{
+  group.update=camera=>group.updateRamp(camera);
+  group.updateRamp=(camera,emit)=>{
+    // Native capture can run before the renderer visits this LOD. Start
+    // at the group even when the previous lens left every row hidden.
+    let scene=group;
+    while (scene.visible && scene.parent) scene=scene.parent;
+    if (!scene.visible) return;
     view.prepare(camera);
     // Keep the shadow of an aircraft immediately outside the camera.
     // Project its bound along the same sunlight as the rest of the field.
-    let scene=group;
-    while (scene.parent) scene=scene.parent;
-    const sun=scene.children.find(o=>o.isDirectionalLight && o.castShadow);
+    let sun;
+    for (const light of scene.children) if (light.isDirectionalLight && light.castShadow) {
+      sun=light;
+      break;
+    }
     ray.set(0,0,0);
     if (sun) {
       from.setFromMatrixPosition(sun.matrixWorld);
@@ -213,13 +223,14 @@ export function rampDetail(group,rows) {
       ray.divideScalar(Math.max(.04,-ray.y));
     }
     for (const {mesh,original,bays,active} of rows) {
-      let projected=0, count=0, changed=false, direct=false;
+      let projected=0, shadow=0, count=0, changed=false;
       mesh.boundingSphere.makeEmpty();
       for (const bay of bays) {
         const extent=view.measure(bay.sphere,mesh.matrixWorld,ray,bay.height);
         if (!extent) continue;
-        direct ||= extent>0;
-        projected=Math.max(projected,Math.abs(extent));
+        if (extent>0) projected=Math.max(projected,extent);
+        else shadow=Math.max(shadow,-extent);
+        if (emit) bay.direct=extent>0;
         mesh.boundingSphere.union(bay.sphere);
         if (active[count]!==bay) {
           active[count]=bay;
@@ -231,10 +242,13 @@ export function rampDetail(group,rows) {
       if (changed) mesh.instanceMatrix.needsUpdate=true;
       mesh.count=count;
       mesh.visible=count>0;
-      mesh.frustumCulled=!direct;
-      // Use the angular size of the largest retained copy. A zoomed
-      // camera many kilometres away can still show the finest detail.
-      if (count) mesh.geometry=reduced(original,resolution(projected));
+      mesh.frustumCulled=!projected;
+      // The range pass disables shadows. A closer offscreen caster
+      // must not change the visible silhouette between the two passes.
+      if (count) mesh.geometry=reduced(original,resolution(projected || shadow));
+    }
+    if (emit) for (const {mesh,active} of rows) {
+      for (let i=0;i<mesh.count;i++) if (active[i].direct) emit(mesh,active[i].matrix);
     }
   };
 }

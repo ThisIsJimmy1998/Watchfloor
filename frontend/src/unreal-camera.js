@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import {look} from './target-core.js';
 import {surfaceWet, rainNow, rainLight, nightLight, lightTime} from './night-light.js';
-import {COAT} from './lacquer.js';
+import {COAT,dryFinish} from './lacquer.js';
 import {wakeClock} from './water-foam.js';
 import {raisedWash} from './unreal-wash.js';
 import {prepareTerrain,visibleTerrain} from './unreal-terrain.js';
@@ -34,6 +34,7 @@ export function encodeMesh(geometry, material) {
   d.setUint32(0, 0x57465231);
   d.setUint32(4, vertices, true);
   d.setUint32(8, count, true);
+  const finishes=coat && !geometry.surfaceKind && material.userData?.aircraft ? dryFinish : null;
   for (let k = 0, j = 12; k < vertices; k++, j += 24) {
     const i = source ? source[k] : k;
     d.setFloat32(j, p.getX(i), true); d.setFloat32(j+4, p.getY(i), true); d.setFloat32(j+8, p.getZ(i), true);
@@ -42,14 +43,15 @@ export function encodeMesh(geometry, material) {
     d.setUint8(j+15, byte(t.getX(i)));
     d.setUint8(j+16, byte(c.getX(i)*shade)); d.setUint8(j+17, byte(c.getY(i)*shade)); d.setUint8(j+18, byte(c.getZ(i)*shade));
     d.setUint8(j+19, byte(t.getY(i)));
-    d.setUint8(j+20, byte(material.roughness ?? .8)); d.setUint8(j+21, byte(material.metalness ?? 0));
+    const finish=coat?.getX(i), optical=finishes?.[finish];
+    d.setUint8(j+20, byte(optical?.roughness ?? material.roughness ?? .8));
+    d.setUint8(j+21, byte(optical?.metalness ?? material.metalness ?? 0));
     if (geometry.surfaceKind) {
       d.setUint8(j+22,geometry.surfaceKind);
       if (geometry.attributes.coast) d.setUint8(j+23,byte(geometry.attributes.coast.getX(i)));
     } else if (coat) {
       // Only emit from actual bulbs. Keep coast distance and material
       // codes mutually exclusive, including for legacy WFR1 meshes.
-      const finish=coat.getX(i);
       if (finish>=COAT.headlamp && finish<=COAT.beacon) d.setUint8(j+23,finish);
     }
   }
@@ -141,7 +143,22 @@ function poseGeometry(g) {
   return pose;
 }
 
-function candidates(shown, vp, cache, sections, width, mode, moving, state) {
+// A rigid aircraft touches the tangent plane at its stand. Lowering only
+// the centre would leave opposite trucks above and below a distant apron.
+function rampPose(pose) {
+  const k=CURVE[2];
+  if (k) {
+    const at=new THREE.Vector3().setFromMatrixPosition(pose);
+    const x=at.x-CURVE[0], z=at.z-CURVE[1];
+    const normal=new THREE.Vector3(2*k*x,1,2*k*z).normalize();
+    const tilt=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),normal);
+    at.y-=k*(x*x+z*z);
+    pose.premultiply(new THREE.Matrix4().makeRotationFromQuaternion(tilt)).setPosition(at);
+  }
+  return pose.toArray();
+}
+
+function candidates(shown, vp, cache, sections, width, mode, moving, state, camera) {
   const lens = new THREE.Frustum().setFromProjectionMatrix(vp), bound = new THREE.Sphere();
   const parts = [], box = new THREE.Box3(), middle = new THREE.Vector3();
   const pose = new THREE.Matrix4(), tint = new THREE.Color();
@@ -170,6 +187,23 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state) {
     let need=0, density=0;
     root.traverseVisible(o => {
       const id = o.userData.unrealAsset;
+      if (o.updateRamp) {
+        // Select the current crop before WebGL's first LOD pass. Submit
+        // every directly visible bay in a row together, sharing one upload.
+        let row;
+        o.updateRamp(camera,(mesh,bay)=>{
+          if (!mesh.material.visible || mesh.material.transparent) return;
+          const geometry=mesh.geometry;
+          if (row?.model!==mesh) {
+            row={geometry,material:mesh.material,model:mesh,elevated:true,rank:1,placements:[],n:0};
+            parts.push(row);
+          }
+          row.placements.push(rampPose(pose.multiplyMatrices(mesh.matrixWorld,bay)));
+          row.n+=geometry.attributes.position.count;
+        });
+        return;
+      }
+      if (o.isLOD && o.autoUpdate && entry.key.startsWith('air/')) o.update(camera);
       if (o.userData.wake) {
         const foam=raisedWash(o,mode,wakeClock.value,lens,e,scale);
         const cost=foam.reduce((n,p)=>n+p.n,0);
@@ -269,7 +303,14 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state) {
         // per-vertex Earth curvature and a custom finish. A second solid
         // copy dropped at the district centroid splits roofs from beacons.
         if (!id && entry.pir.base && (a.wfPane || o.userData.blockMetres)) return;
-        if (!lens.intersectsObject(o)) return;
+        if (CURVE[2] && (entry.key.startsWith('air/') || o.userData.flight || o.userData.apronShade || o.userData.waterTower)) {
+          if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+          bound.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
+          const p=bound.center, r=bound.radius, d2=(p.x-CURVE[0])**2+(p.z-CURVE[1])**2;
+          p.y-=CURVE[2]*d2;
+          bound.radius+=Math.abs(CURVE[2])*r*(2*Math.sqrt(d2)+r);
+          if (!lens.intersectsSphere(bound)) return;
+        } else if (!lens.intersectsObject(o)) return;
       }
       // Ground reprojection cannot move a vehicle independently of the
       // road or runway. Keep its live body, lights and shadows together
@@ -457,6 +498,9 @@ export function unrealCamera(scene, camera, sun, sky) {
       for (const {entry} of subjects) {
         const root=entry.scn.group, yard=last.yards.has(root.id);
         root.traverseVisible(o=>{
+          // A cached shutter or rewind may follow an empty crop. Restore
+          // visibility before traversing children for colour suppression.
+          if (o.updateRamp) o.updateRamp(camera);
           if (!o.isMesh) return;
           const stand=last.groves.get(o.id);
           if (stand) {
@@ -534,11 +578,12 @@ export function unrealCamera(scene, camera, sun, sky) {
     state.freight = new Map();
     state.groves = new Map();
     const moving = !exact && previousTime!==undefined && previousTime!==t;
-    const visible = candidates(shown, vp, cache, sections, width, view.mode, moving, state);
+    const visible = candidates(shown, vp, cache, sections, width, view.mode, moving, state, camera);
     let vertices = 0, fresh = 0, added = 0;
     for (const part of visible) {
-      if (vertices + part.n > 1800000 || packet.objects.length >= 400) {
-        if (part.model) state.partial=true;
+      if (vertices + part.n > 1800000 || packet.objects.length + (part.placements?.length ?? 1) > 400) {
+        // A skipped whole row still has its local colour and depth.
+        if (part.model && !part.placements) state.partial=true;
         continue;
       }
       let id = part.id || cache.get(part.geometry);
@@ -546,7 +591,8 @@ export function unrealCamera(scene, camera, sun, sky) {
       if (!id) {
         // Spread large, previously unseen scene batches across frames so
         // cold scenery cannot monopolize the render thread on approach.
-        if (!exact && fresh && (fresh >= 8 || added + part.n > 420000)) {
+        const cost=part.placements ? part.geometry.attributes.position.count : part.n;
+        if (!exact && fresh && (fresh >= 8 || added + cost > 420000)) {
           state.more = true;
           continue;
         }
@@ -554,14 +600,16 @@ export function unrealCamera(scene, camera, sun, sky) {
         if (!binary) continue;
         id = await upload(binary, signal);
         cache.set(part.geometry, id);
-        ++fresh; added += part.n;
+        ++fresh; added += cost;
         if (!id) continue;
       }
       vertices += part.n;
       if (part.mobile) state.mobile=true;
       if (part.row && --part.row.remaining===0) state.models.add(part.row.id);
       if (part.elevated) state.elevated=true;
-      packet.objects.push({id, m:part.m, crown:part.crown, curve:part.curve, paint:part.paint, flow:part.flow});
+      if (part.placements) {
+        for (const m of part.placements) packet.objects.push({id,m});
+      } else packet.objects.push({id, m:part.m, crown:part.crown, curve:part.curve, paint:part.paint, flow:part.flow});
       if (part.equipment) state.equipment.add(part.root.id);
       if (part.crown) {
         let roots=state.groves.get(part.batch);

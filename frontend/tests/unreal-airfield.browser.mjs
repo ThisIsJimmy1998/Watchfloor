@@ -17,6 +17,9 @@ const {outputFiles}=await build({
   write:false,bundle:true,format:'iife',platform:'browser',target:'es2020',
   stdin:{resolveDir:fileURLToPath(new URL('../../',import.meta.url)),contents:`
     import {createSensorView} from './frontend/src/sensor-view.js';
+    import {encodeMesh} from './frontend/src/unreal-camera.js';
+    import {rampModel} from './frontend/src/ramp-aircraft.js';
+    import {aircraftMaterial} from './frontend/src/aircraft-finish.js';
     import {sightOf} from './frontend/src/blue-sight.js';
     import {bookInvestigation,trafficAt} from './frontend/src/blue-traffic.js';
     import {FIELDS,placeOf} from './frontend/src/blue-bases.js';
@@ -38,6 +41,13 @@ const {outputFiles}=await build({
       const transport={BASA:78859.193,BAUTISTA:77955.959,ANDERSEN:72125.195}[base];
       const noseUp=trafficAt(world,sim,night,base).find(a=>a.phase==='roll').movement.lift-3.1;
       const targets={BASA:[1150,-700,22],BAUTISTA:[1010,560,20],ANDERSEN:[1150,1950,24]};
+      const big=base==='ANDERSEN', coastal=base==='BAUTISTA';
+      window.parkedId=async name=>{
+        const kind=name==='tread' ? (big?'fighter':'lightFighter') : (coastal?'hercules':'airlifter');
+        const bytes=encodeMesh(rampModel(kind),aircraftMaterial());
+        const hash=await crypto.subtle.digest('SHA-256',bytes);
+        return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
+      };
       window.draw=(name,t)=>{
         const tracking=name.startsWith('follow');
         const {view}=sightOf(world,name==='pair'||tracking?simultaneous:sim,source,t,opts);
@@ -63,7 +73,14 @@ const {outputFiles}=await build({
             view.free={...eye,...destination(at,yaw+180,range/1000),alt:field.elevation+height,
               agl:height,yaw,pitch:Math.atan2(above-height,range)*180/Math.PI,fov,ifov:.000025};
           }
-          if (name.startsWith('shade')) {
+          if (name==='tread' || name==='trucks') {
+            const stand=big ? [1335,752] : coastal ? [-240,300] : [40,-322];
+            const cargo=big ? [560,842] : coastal ? [780,280] : [950,-322];
+            const centre=([u,v],along,over)=>placeOf(field,source.home,[u+over,v+along]);
+            const yaw=field.bearing-90;
+            if (name==='tread') aim(centre(stand,big?-1.46:-.91,big?1.69:1.3),yaw+58,14,1.8,.84,big?13:10);
+            else aim(centre(cargo,coastal?-.94:-1.64,coastal?2.11:3.36),yaw+65,31,2.5,1.07,13);
+          } else if (name.startsWith('shade')) {
             const pos={ANDERSEN:[1335,752],BASA:[40,-324],BAUTISTA:[-240,298]}[base];
             const mid=placeOf(field,source.home,pos), yaw=field.bearing-90, scale=base==='ANDERSEN'?1:.78;
             if (name==='shade-rear') aim(mid,yaw+150,27*scale,2.4,3.95,61);
@@ -191,6 +208,10 @@ async function inspect(base) {
     assert(frame.settled && packet?.objects.length,base+' missing native '+name);
     assert.equal(packet.time,t);
     assert(packet.depth && packet.mode==='EO');
+    if (name==='tread' || name==='trucks') {
+      const id=await page.evaluate(n=>window.parkedId(n),name);
+      assert(packet.objects.some(o=>o.id===id),base+' missing detailed parked aircraft at '+name);
+    }
     if (name==='pair') {
       const flights=packet.sites.filter(key=>key.startsWith('air/'));
       assert(flights.includes('air/VISIT-'+base+'-0') && flights.includes('air/RESPONSE-'+base+'-A-0'));
@@ -226,6 +247,8 @@ async function inspect(base) {
     await hold('tower',24);
     await hold('tower-pan',24);
     for (const name of ['shade','shade-rear','shade-high','shade-row']) await hold(name,24);
+    await hold('tread',24);
+    await hold('trucks',24);
     await hold('follow-lead',lift-.3);
     await hold('follow-next',lift+11);
     if (base==='BASA') await advance('van',0,.5);

@@ -8,6 +8,8 @@ import {surfaceWet,rainNow,rainLight,nightLight,lightTime} from '../src/night-li
 import {COAT} from '../src/lacquer.js';
 import {blueModel} from '../src/blue-aircraft.js';
 import {trafficModel,trafficAircraft} from '../src/traffic-aircraft.js';
+import {rampMesh} from '../src/ramp-aircraft.js';
+import {setCurve} from '../src/earth-curve.js';
 import {actor} from '../src/street-actors.js';
 import {waterTower} from '../src/airfield-detail.js';
 import {apronShades} from '../src/airfield-canopy.js';
@@ -724,4 +726,151 @@ test('a legacy colour-only renderer leaves the world sea alone',async t=>{
   const {fields}=withWaves(feed);
   draw(); await settle(); draw(); await settle(); draw();
   feed.render(()=>assert(!fields.wfUseNativeSea.value));
+});
+
+test('native parked skins separate glass, metal, paint and tyres without changing sensor channels',()=>{
+  const ramp=rampMesh(['fighter','airlinerBlue'].map(kind=>({kind,x:0,z:0,heading:90})),0);
+  const expected=new Map([
+    [COAT.paint,[.586,.126]], [COAT.glass,[.155,.066]], [COAT.cabin,[.155,.066]],
+    [COAT.rubber,[.864,0]], [COAT.alloy,[.284,.478]], [COAT.enamel,[.404,.054]],
+  ]);
+  const seen=new Set();
+  for (const mesh of ramp.children) {
+    const {geometry,material}=mesh, {coat,tone}=geometry.attributes;
+    const bytes=new Uint8Array(encodeMesh(geometry,material));
+    const plain=new Uint8Array(encodeMesh(geometry,{roughness:.586,metalness:.126}));
+    for (const [finish,values] of expected) {
+      const i=coat.array.indexOf(finish);
+      if (i<0) continue;
+      seen.add(finish);
+      const j=12+24*i;
+      assert.deepEqual([bytes[j+20],bytes[j+21]],values.map(v=>Math.round(v*255)));
+      assert.deepEqual([plain[j+20],plain[j+21]],[149,32]);
+      assert.equal(bytes[j+23],finish===COAT.cabin ? COAT.cabin : 0);
+      assert.equal(bytes[j+15],Math.round(tone.getX(i)*255));
+      assert.equal(bytes[j+19],Math.round(tone.getY(i)*255));
+    }
+    mesh.dispose();
+  }
+  assert.deepEqual(seen,new Set(expected.keys()));
+});
+
+function parkedRamp(t) {
+  const {feed,layer,state,camera}=rig(t);
+  const group=new THREE.Group(), sun=new THREE.DirectionalLight();
+  const place=(x,heading,offsetY=0)=>({kind:'lightFighter',x,z:0,heading,offsetY});
+  const ramp=rampMesh([place(-16,90),place(16,180,.5),place(-80,0),place(230,270)],3);
+  const hidden=rampMesh([place(0,90)],3);
+  hidden.visible=false;
+  ramp.position.set(2,1,-3);
+  sun.position.set(-1000,55,0);
+  group.add(sun,sun.target,ramp,hidden);
+  group.updateMatrixWorld();
+  const mesh=ramp.children[0], material=mesh.material;
+  t.after(()=>{mesh.dispose(); hidden.children[0].dispose();});
+  const shown=[{entry:{key:'base',pir:{key:'BASE_BASA',base:'BASA'},scn:{group}}}];
+  function aim(x,y=8) {
+    camera.position.set(x,y,97);
+    camera.lookAt(x,y,-3);
+    camera.updateMatrixWorld();
+  }
+  const draw=(mode,time,shot)=>feed.update({mode},time,shown,'sector',64,48,shot);
+  async function capture(mode,time) {
+    const shot={};
+    draw(mode,time,shot);
+    shot.sample=await shot.ready;
+    if (shot.sample) draw(mode,time,shot);
+    return shot.sample;
+  }
+  return {feed,layer,state,ramp,sun,mesh,material,aim,capture,draw,camera};
+}
+
+test('native ramp selection follows the shutter after a culled view, a pan and a rewind',async t=>{
+  const {feed,layer,state,ramp,sun,mesh,material,aim,capture,draw,camera}=parkedRamp(t);
+  state.depth=100;
+  aim(500);
+  ramp.update(camera);
+  assert.equal(mesh.count,0);
+  assert(!mesh.visible);
+  sun.castShadow=true;
+  let model;
+  for (const [mode,time,x,positions] of [
+    ['EO',42,2,[[-14,4,-3],[18,4.5,-3]]],
+    ['IR',43,232,[[232,4,-3]]],
+    ['EO',42,2,[[-14,4,-3],[18,4.5,-3]]],
+  ]) {
+    aim(x);
+    assert(await capture(mode,time));
+    const packet=state.packets.at(-1);
+    assert.equal(packet.mode,mode);
+    assert.deepEqual(packet.objects.map(o=>o.m.slice(12,15)),positions);
+    model ??= packet.objects[0].id;
+    assert(packet.objects.every(o=>o.id===model));
+    assert.equal(state.uploads.length,1);
+    if (mode==='EO') {
+      assert.deepEqual(packet.objects[0].m.slice(0,3),[1,0,0]);
+      assert(Math.abs(packet.objects[1].m[2]-1)<1e-6);
+    }
+    assert(layer.visible);
+    aim(500);
+    ramp.update(camera);
+    assert(!mesh.visible);
+    aim(x);
+    feed.render(()=>{
+      // The local renderer refreshes its LOD after native substitution.
+      ramp.update(camera);
+      assert(mesh.visible && !mesh.material.colorWrite && !mesh.material.depthWrite);
+      if (mode==='EO') assert.equal(mesh.count,3,'only the local shadow pass needs the third bay');
+    });
+    assert.equal(mesh.material,material);
+  }
+  aim(2.2);
+  draw('EO',42);
+  assert(!layer.visible);
+  feed.render(()=>assert.equal(mesh.material,material));
+  await settle();
+});
+
+test('a curved ramp remains visible below its flat bound and needs depth for substitution',async t=>{
+  const {feed,layer,state,mesh,material,aim,capture}=parkedRamp(t);
+  t.after(()=>setCurve());
+  const distance=40000, curvature=1/(2*6371000), drop=distance**2*curvature;
+  setCurve(distance,0,curvature);
+  aim(2,8-drop);
+  assert(!(await capture('EO',42)));
+  assert.equal(state.packets.length,1);
+  assert.equal(state.packets[0].objects.length,2);
+  assert(!layer.visible);
+  feed.render(()=>assert.equal(mesh.material,material));
+  state.depth=100;
+  assert(await capture('IR',43));
+  for (const {m} of state.packets.at(-1).objects) {
+    const height=m[12]<0 ? 4 : 4.5;
+    assert(Math.abs(m[13]-(height-curvature*((distance-m[12])**2+m[14]**2)))<.05);
+    const pose=new THREE.Matrix4().fromArray(m);
+    for (const end of [-5,5]) {
+      const {x,y,z}=new THREE.Vector3(end,0,0).applyMatrix4(pose);
+      assert(Math.abs(y-(height-curvature*((distance-x)**2+z**2)))<.001);
+    }
+  }
+});
+
+test('the native frame budget cannot split a row or suppress its local aircraft',async t=>{
+  const {feed,state,ramp,mesh,material,aim,capture}=parkedRamp(t);
+  const crowd=rampMesh(Array.from({length:60},(_,i)=>({kind:'fighter',x:i-30,z:0,heading:90})),3);
+  const other=crowd.children[0], original=other.material;
+  t.after(()=>other.dispose());
+  ramp.parent.add(crowd);
+  state.depth=100;
+  aim(2);
+  assert(await capture('EO',42));
+  assert.equal(other.count,60);
+  assert(other.geometry.attributes.position.count*other.count>1800000);
+  assert.equal(state.packets[0].objects.length,2);
+  assert.equal(state.uploads.length,1);
+  feed.render(()=>{
+    assert(!mesh.material.colorWrite);
+    assert.equal(other.material,original);
+  });
+  assert.equal(mesh.material,material);
 });
