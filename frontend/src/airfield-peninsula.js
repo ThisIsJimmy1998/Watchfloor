@@ -213,7 +213,7 @@ const floodplain = /* glsl */`
     float mown = 1. - smoothstep(-11. - 29. * mouth,23. + 29. * mouth,gap);
     float salt = smoothstep(270.,1430.,strip.x + 640. * wind);
     salt *= 1. - smoothstep(58.,229.,abs(strip.y) + 85. * (n3.b - .5));
-    ${mownTurf}
+    ${mownTurf('BAUTISTA')}
   }
   float west = 1. - smoothstep(-3010., -1020., delta.x + 190. * (n4.g - .5));
   if (west > .001 && shoreV.x > .001) {

@@ -1,3 +1,4 @@
+import {DoubleSide} from 'three';
 import {seaTiles} from './target-water.js';
 
 // Break the close canopy into sunlit boughs and fine sprays. The projections
@@ -7,6 +8,11 @@ export let leaves;
 export function fieldLeaves(shared) {
   if (leaves) return leaves;
   leaves = shared.clone();
+  // The first district may supply ordinary one-sided building paint.
+  // The range pass sees both sides of each leaf card. Match it regardless
+  // of which district populated this shared material first.
+  leaves.side = DoubleSide;
+  leaves.roughness = .9;
   leaves.customProgramCacheKey = () => 'wf-field-leaves';
   leaves.onBeforeCompile = shader => {
     shared.onBeforeCompile(shader);

@@ -714,6 +714,12 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
     if (!kind || bulbs.getY(i) > 1) continue;
     const [x, z] = toSite(F, [bulbs.getX(i), bulbs.getZ(i)]);
     const rise = bulbs.getY(i) + lamps.parent.position.y - g.userData.ground.heightAt(x, z);
+    if (radius.getX(i)) {
+      assert.equal(kind,3);
+      assert.equal(radius.getX(i),Math.fround(.103));
+      assert.ok(Math.abs(rise-.677)<.002,'raised edge emitter is inside the lens');
+      continue;
+    }
     assert.ok(Math.min(Math.abs(rise - .046), Math.abs(rise - .772)) < .002, 'fixture sits on pavement or a pedestal');
   }
   assert.equal(counts[1], 18 * F.runways.length);
@@ -737,7 +743,8 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
   for (let i = 0; i < bulbs.count; i++) {
     const u = bulbs.getX(i) * grid.x + grid.z, v = bulbs.getZ(i) * grid.y + grid.w;
     assert.ok(Math.max(Math.abs(u - .5), Math.abs(v - .5)) < .478, 'lamp outside the night map');
-    if (!radius.getX(i)) continue;
+    if (!radius.getX(i) || wfPulse.getY(i)) continue;
+    assert.equal(radius.getX(i),Math.fround(.38));
     const tint=lamps.geometry.attributes.color;
     assert.equal(temperature.getX(street),Number(tint.getX(i)>tint.getZ(i)));
     posts.getMatrixAt(street++, postMatrix);

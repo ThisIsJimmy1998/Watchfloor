@@ -1589,7 +1589,7 @@ function undercarriage(type,{nose, main}) {
     const angle = THREE.MathUtils.degToRad(diagonal ? 110 : z && type==='KC130' ? 0 : 90);
     const shift = new THREE.Vector3(...bayTravel[type][z ? 'main' : 'nose']);
     shift.z *= side;
-    return {pivot, lamp, geometry: indexAirframe(k.geometry()), axis, angle, shift, tyres};
+    return {pivot, lamp, geometry: indexAirframe(k.geometry()), axis, angle, shift, tyres, tandem:axles>1};
   }
   const [x, y, r, track, across = 1, axles = 1] = main;
   return [leg(nose[0], nose[1], nose[2], 0, nose[3] || 1, 1), ...sides.map(s => leg(x, y, r, s*track, across, axles))];
@@ -1682,11 +1682,19 @@ export function trafficAircraft(type) {
   if (dish) { dish.position.set(...model.dome); group.add(dish); }
   function update(a, t, world) {
     const down = THREE.MathUtils.clamp(a.gear ?? (a.ground ? 1 : 0), 0, 1);
-    // Rotation and flare are about the aft wheel contact point, not the
-    // aircraft centre. Ease this offset away as the wheels fold.
-    const pitch=THREE.MathUtils.degToRad(a.pitch || 0), s=Math.sin(pitch), c=Math.cos(pitch);
+    // Tandem bogies ride level on the runway. Let them follow the body
+    // again over the first three metres clear of the pavement. Articulate
+    // around the aft axle so the rear cover stays below the wing skin.
+    const pitch=THREE.MathUtils.degToRad(a.pitch || 0);
+    const main=model.gear[1];
+    const level=main.tandem ? pitch*down*(1-THREE.MathUtils.smoothstep(a.agl ?? (a.ground ? 0 : 3),0,3)) : 0;
+    const s=Math.sin(pitch-level), c=Math.cos(pitch-level);
     let low=Infinity;
     for (const [x,y] of model.tread) low=Math.min(low,x*s+y*c);
+    if (level) {
+      const [x,,r]=main.tyres[0];
+      low+=x*(Math.sin(pitch)-s)+r*(Math.cos(pitch)-c);
+    }
     group.position.y = -low * down;
     gear.visible = down > .001;
     for (let i=0;i<gear.children.length;i++) {
@@ -1696,6 +1704,14 @@ export function trafficAircraft(type) {
       const slide=1-THREE.MathUtils.smoothstep(down,.06,i ? 1 : .8);
       joint.position.set(...pivot).addScaledVector(shift,slide);
       joint.quaternion.setFromAxisAngle(axis,angle*(1-down));
+      if (model.gear[i].tandem) {
+        const part=joint.children[0], [x,,r]=main.tyres[0];
+        part.rotation.z=-level;
+        part.position.set(-x,-r,0).applyQuaternion(part.quaternion);
+        part.position.x+=x-pivot[0];
+        part.position.y+=r-pivot[1];
+        part.position.z=-pivot[2];
+      }
     }
     flaps.update(a,down);
     lamps.update(a, t, world);

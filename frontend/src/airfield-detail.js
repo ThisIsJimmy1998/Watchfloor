@@ -766,7 +766,17 @@ export function weatherWorks(group) {
       `);
       shader.fragmentShader = wall + 'uniform sampler2D wfDirt; uniform float wfDusk;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
         #include <color_fragment>
-        if (wfSensor < .5 && wfFacade.z > .975 && wfSite.y > .024 && wfSite.y < .096 && vTone.x < .22) {
+        if (wfSensor < .5 && abs(wfFacade.z-.999388)<.00005 && distance(vTone,vec2(.10,.66))<.002) {
+          // The shoulder drains 28 cm over eight metres. Shade it as
+          // one slope, without crossing the service road's height bands.
+          vec4 stone=texture2D(wfDirt,wfSite.xz/8.4);
+          vec4 wear=texture2D(wfDirt,wfSite.xz/158.);
+          vec4 stains=texture2D(wfDirt,wfSite.xz/1080.);
+          float fringe=1.-smoothstep(.021,.07+.015*wear.b,wfSite.y);
+          float dust=fringe*(.36+.4*stains.r)+.14*wear.g;
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.16,.117,.079),dust);
+          diffuseColor.rgb*=.33+.52*stone.a+.38*wear.r+.44*stains.g;
+        } else if (wfSensor < .5 && wfFacade.z > .975 && wfSite.y > .024 && wfSite.y < .096 && vTone.x < .22) {
           // The older service lanes are in the static works mesh.
           // Carry the same aggregate and chipped line paint onto them.
           vec4 grit = texture2D(wfDirt,wfSite.xz/7.);

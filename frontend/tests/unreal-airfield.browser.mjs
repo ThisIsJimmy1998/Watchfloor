@@ -73,7 +73,19 @@ const {outputFiles}=await build({
             view.free={...eye,...destination(at,yaw+180,range/1000),alt:field.elevation+height,
               agl:height,yaw,pitch:Math.atan2(above-height,range)*180/Math.PI,fov,ifov:.000025};
           }
-          if (name==='tread' || name==='trucks') {
+          if (name.startsWith('lamp')) {
+            const rw=field.runways[0], steps=Math.round((rw.b-rw.a)/60);
+            const u=rw.a+Math.round(steps*.33)*(rw.b-rw.a)/steps;
+            const v=rw.v+field.side*(rw.width/2+2);
+            const spot=placeOf(field,source.home,[u,v]);
+            if(name==='lamp') aim(spot,field.bearing+field.side*41,4,1.14,.5,14);
+            else if (name==='lamp-wide') aim(spot,field.bearing+field.side*5,24,1.9,.38,16);
+            else aim(spot,field.bearing+field.side*29,9,1.4,.69,11);
+          } else if (name.startsWith('bogie')) {
+            const a=view.traffic.find(a=>a.base===base && a.pitch>0 && ['C17','KC130','E3'].includes(a.type));
+            const d=a.type==='C17'?2.36:a.type==='KC130' ? .94 : 2;
+            aim(destination(a,a.heading+180,d/1000),a.heading+87,58,1.53,1.15,6.4);
+          } else if (name==='tread' || name==='trucks') {
             const stand=big ? [1335,752] : coastal ? [-240,300] : [40,-322];
             const cargo=big ? [560,842] : coastal ? [780,280] : [950,-322];
             const centre=([u,v],along,over)=>placeOf(field,source.home,[u+over,v+along]);
@@ -208,6 +220,10 @@ async function inspect(base) {
     assert(frame.settled && packet?.objects.length,base+' missing native '+name);
     assert.equal(packet.time,t);
     assert(packet.depth && packet.mode==='EO');
+    if (name.startsWith('bogie')) {
+      assert(packet.sites.some(key=>key.startsWith('air/VISIT-'+base+'-')),base+' missing visitor at '+name);
+      assert(packet.objects.some(o=>o.curve),base+' missing runway at '+name);
+    }
     if (name==='tread' || name==='trucks') {
       const id=await page.evaluate(n=>window.parkedId(n),name);
       assert(packet.objects.some(o=>o.id===id),base+' missing detailed parked aircraft at '+name);
@@ -249,6 +265,11 @@ async function inspect(base) {
     for (const name of ['shade','shade-rear','shade-high','shade-row']) await hold(name,24);
     await hold('tread',24);
     await hold('trucks',24);
+    await hold('lamp',24);
+    await hold('lamp-wide',24);
+    await hold('lamp-night',night);
+    await hold('bogie-roll',{ANDERSEN:3180.5,BASA:1889.7,BAUTISTA:926.2}[base]);
+    await hold('bogie-down',{ANDERSEN:2536,BASA:1418,BAUTISTA:283}[base]);
     await hold('follow-lead',lift-.3);
     await hold('follow-next',lift+11);
     if (base==='BASA') await advance('van',0,.5);

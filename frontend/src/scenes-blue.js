@@ -58,7 +58,7 @@ const link = (u, v0, v1, half = 11.5, flare = 16) => { const a = Math.min(v0, v1
 const LAMP = {white: [1, .96, .86], blue: [.25, .45, 1], green: [.2, 1, .45], red: [1, .16, .12], amber: [1, .7, .25], flood: [1, .9, .72]};
 
 function lighting(F) {
-  const lamps = [], pools = [], pulses = [];
+  const lamps = [], pools = [], pulses = [], edges = new Set();
   const lamp = (u, v, kind, size = .9, y = .5) => lamps.push(u, y, v, ...LAMP[kind], size);
   const row = (u0, v0, u1, v1, pitch, kind, size, y) => { const l = Math.hypot(u1 - u0, v1 - v0), n = Math.max(1, Math.round(l / pitch)); for (let i = 0; i <= n; i++) lamp(u0 + (u1 - u0) * i / n, v0 + (v1 - v0) * i / n, kind, size, y); };
   for (const [i, rw] of F.runways.entries()) {
@@ -66,7 +66,7 @@ function lighting(F) {
     // Fit the light bars to the available clearing. At Puerto Princesa
     // the first streets begin almost immediately outside both fences.
     const reach = F.id === 'BAUTISTA' ? [350, 442] : F.id === 'BASA' ? 374 : [540, i ? 540 : 448];
-    runwayLights({lamps, pulses, lamp}, [rw.a, rw.v], [rw.b, rw.v], rw.width, {reach, bars: 9, phase: .273 * i});
+    runwayLights({lamps,pulses,lamp,edges}, [rw.a, rw.v], [rw.b, rw.v], rw.width, {reach, bars: 9, phase: .273 * i});
     for (const [end, out] of [[rw.a, -1], [rw.b, 1]]) {
       for (let i = 0; i < 4; i++) lamp(end - out * 330, rw.v - half - 16 - i * 9, i < 2 ? 'red' : 'white', 1.6, .8);
     }
@@ -97,21 +97,32 @@ function lighting(F) {
   connectorEdges(F.links, F.runways[0].v + F.side * (F.runways[0].width / 2 + 4), 30);
   connectorEdges(F.throats, F.apron.near, 24);
   edgeLights(F.apron.a,F.apron.b,F.apron.near,F.throats,14,40);
-  return {lamps, pulses, pools, posts: [], spills: [], lamp, row, night: {value: 0}};
+  return {lamps, pulses, pools, edges, posts: [], spills: [], lamp, row, night: {value: 0}};
 }
 
 // ---- The pavements of a field as ground, and their paint. `d` is the works draft, drawn in the field's frame.
 function pavements(g, F, {runwayColor = 0x8b8d8a, runwayKind = 'concrete'} = {}) {
   const lay = (points, options) => land(g, points.map(p => toSite(F, p)), options), top = F.surface;
   const concrete = {h: top, color: C.concrete, sar: .16, kind: 'concrete', edge: 'none'}, asphalt = {h: top, color: C.tarmac, sar: .1, ir: .64, kind: 'tarmac', edge: 'none'};
+  // Coordinates for the existing Unreal paving materials. The concrete
+  // runway's wear map spans 3000 units with the centreline at 30. Only
+  // the material frame changes, never the real thresholds or wheel paths.
+  function strip(points,options,start,centre,run=0) {
+    const tar=options.kind==='tarmac';
+    const kind=tar ? 7 : run ? 5 : 6;
+    const origin=toSite(F,[start,centre-(run ? 30 : 11.5)]);
+    lay(points,options).userData.paving={kind,origin,yaw:(90-F.bearing)*RAD,
+      lengthScale:kind===5 ? run/3000 : 1, airfield:true};
+  }
   for (const rw of F.runways) {
-    lay(box(rw.a, rw.v - rw.width / 2, rw.b, rw.v + rw.width / 2), {...(runwayKind === 'tarmac' ? asphalt : concrete), color: runwayColor});
-    for (const [a, b] of [[rw.a - 150, rw.a], [rw.b, rw.b + 150]]) lay(box(a, rw.v - rw.width / 2, b, rw.v + rw.width / 2), asphalt);
+    const slab=(a,b)=>box(a,rw.v-rw.width/2,b,rw.v+rw.width/2);
+    strip(slab(rw.a,rw.b), {...(runwayKind === 'tarmac' ? asphalt : concrete), color: runwayColor},rw.a,rw.v,rw.b-rw.a);
+    for (const [a,b] of [[rw.a-150,rw.a],[rw.b,rw.b+150]]) strip(slab(a,b),asphalt,a,rw.v,b-a);
   }
   const rw = F.runways[0], edge = rw.v + F.side * rw.width / 2;
   const taxi = F.id === 'BASA' ? asphalt : concrete;
   const ramp = F.id === 'BASA' ? {...concrete, color: 0x737577, finish:basaApron(F)} : concrete;
-  lay(box(F.links[0] - 11.5, F.taxiway - 11.5, F.links.at(-1) + 11.5, F.taxiway + 11.5), taxi);
+  strip(box(F.links[0] - 11.5, F.taxiway - 11.5, F.links.at(-1) + 11.5, F.taxiway + 11.5), taxi,F.links[0]-11.5,F.taxiway);
   for (const u of F.links) lay(link(u, edge, F.taxiway - F.side * 11.5), taxi);
   // Coastal aprons include the hangar doorways in their own outlines.
   if (F.id === 'BASA') lay(basaRamp(F.apron), ramp);
@@ -122,13 +133,17 @@ function pavements(g, F, {runwayColor = 0x8b8d8a, runwayKind = 'concrete'} = {})
     lay(box(a, v0, b, v1), F.id === 'BASA' ? {...concrete, color: 0xbdbbb0} : concrete).userData.holdingPad = dir;
     lay([[end, rw.v - F.side * rw.width / 2], [end + dir * 90, rw.v - F.side * rw.width / 2], [end + dir * 66, rw.v - F.side * (rw.width / 2 + 26)], [end + dir * 14, rw.v - F.side * (rw.width / 2 + 26)]], runwayKind === 'tarmac' ? asphalt : concrete);
   }
-  return {lay, concrete, asphalt, ramp, top};
+  return {lay, strip, concrete, asphalt, ramp, top};
 }
+// Drain from the pavement to the grass over the full eight metres.
+// The previous flat shoulder exposed a 25 cm wall along both edges.
+const shoulder=new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2);
 function paintField(d, F) {
   F.runways.forEach((rw, i) => {
     d.runway(rw.a, rw.b, rw.v, rw.width, {numbers: [rw.low, rw.high], seed: 7 + i, surface: slab});
     for (const [end, dir] of [[rw.a, -1], [rw.b, 1]]) for (let k = 0; k < 4; k++) for (const s of [-1, 1]) d.run(end + dir * (10 + k * 34), rw.v, end + dir * (40 + k * 34), rw.v + s * (rw.width / 2 - 3), 1, 0, paint(YELLOW, P.tarmac), .06);
-    for (const s of [-1, 1]) d.plate((rw.a + rw.b) / 2, rw.v + s * (rw.width / 2 + 4), rw.b - rw.a + 300, 8, P.tarmac, -.25);
+    for (const s of [-1, 1]) d.put(shoulder,P.tarmac,(rw.a+rw.b)/2,-.15,rw.v+s*(rw.width/2+4),
+      rw.b-rw.a+300,1,Math.hypot(8,.28),0,0,s*Math.atan2(.28,8));
   });
   const rw = F.runways[0], s = F.side, tw = F.taxiway;
   d.line(F.links[0], tw, F.links.at(-1), tw, .3, yellow);
@@ -551,7 +566,7 @@ function andersen(g, F, rnd) {
   const pave = pavements(g, F, {runwayColor: 0xaaa8a1}), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), N = F.north, s = F.side, back = F.apron.far, r1 = F.runways[1];
   // the far runway's side: cross taxiways between the two runways, its parallel taxiway, the north ramp and the dispersals west of it
   for (const u of N.cross) pave.lay(link(u, r1.v + 30.5, F.runways[0].v - 30.5), pave.concrete);
-  pave.lay(northTaxiway(N), pave.concrete);
+  pave.strip(northTaxiway(N),pave.concrete,N.cross[0]-11.5,N.taxiway);
   const western = westernTaxiway(F);
   pave.lay(western.outline, {...pave.concrete,color:0xaba8a0});
   for (const u of northEntries(N)) pave.lay(link(u, N.taxiway + 11.5, r1.v - 30.5), pave.concrete);

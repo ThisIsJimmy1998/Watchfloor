@@ -195,7 +195,10 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state, came
           if (!mesh.material.visible || mesh.material.transparent) return;
           const geometry=mesh.geometry;
           if (row?.model!==mesh) {
-            row={geometry,material:mesh.material,model:mesh,elevated:true,rank:1,placements:[],n:0};
+            // Long rows of edge lights can fill an overview. Always
+            // reserve space for aircraft and terrain before the lamps.
+            const rank=mesh.userData.edgeLights ? 3 : 1;
+            row={geometry,material:mesh.material,model:mesh,elevated:true,rank,placements:[],n:0};
             parts.push(row);
           }
           row.placements.push(rampPose(pose.multiplyMatrices(mesh.matrixWorld,bay)));
@@ -662,7 +665,11 @@ export function unrealCamera(scene, camera, sun, sky) {
       if (busy || pending || last || retry) clear(true);
       return;
     }
-    const key = [frameId,view.mode,!!view.free,!!view.orbital,view.own || '',view.cover ?? '',...shown.map(s=>s.entry.key).sort()].join('|');
+    // Suppression masks refer to live mesh IDs. A retired field can be
+    // rebuilt under the same site key, and simultaneous visitors can
+    // swap holders. Pair each key with its current root before sorting.
+    const subjectsKey=shown.map(({entry})=>entry.key+'@'+entry.scn.group.id).sort();
+    const key = [frameId,view.mode,!!view.free,!!view.orbital,view.own || '',view.cover ?? '',...subjectsKey].join('|');
     const now = performance.now(), scale = Math.min(1.5, 1440/Math.max(rw,rh), Math.sqrt(1700000/(rw*rh)));
     const width = Math.max(16,Math.round(rw*scale)), height = Math.max(16,Math.round(rh*scale));
     camera.updateMatrixWorld(true);

@@ -8,15 +8,19 @@ const terrain=new WeakMap();
 
 function pavement(land) {
   const model=land.mesh;
-  const {kind,origin:[x,z],yaw}=model.userData.paving;
+  const {kind,origin:[x,z],yaw,lengthScale=1}=model.userData.paving;
   // Rotate a private copy into the slab grid. Avoid changing the game's
   // surface, its shadow pass or the geometry used for visibility tests.
   const holder=new THREE.Mesh(model.geometry.clone(),model.material);
-  const pose=new THREE.Matrix4().makeRotationY(yaw).setPosition(x,0,z);
+  const pose=new THREE.Matrix4().makeRotationY(yaw).scale(new THREE.Vector3(lengthScale,1,1)).setPosition(x,0,z);
   holder.geometry.applyMatrix4(pose.clone().invert());
   // Split the 3 km runway before curvature is applied. A long chord can
   // otherwise dip below the fill between its two ends in a free look.
-  followCurve(holder,190);
+  // The local shadow mesh may already have been cut at the coarser
+  // browser tolerance. Apply the native tolerance in physical metres.
+  // BufferGeometry.clone() shares its userData with the source.
+  holder.geometry.userData={...holder.geometry.userData,curved:false};
+  followCurve(holder,190/Math.max(1,lengthScale));
   const {position,normal}=holder.geometry.attributes, index=holder.geometry.index;
   const color=new THREE.BufferAttribute(new Float32Array(position.count*3),3);
   const tone=new THREE.BufferAttribute(new Float32Array(position.count*2),2);
@@ -67,7 +71,10 @@ export function visibleTerrain(root,lens) {
     const x=m[12]-cx,z=m[14]-cz;
     m[13]-=k*(x*x+z*z);
     const curve=[2*k*(x*m[0]+z*m[2]),2*k*(x*m[8]+z*m[10]),k*(m[0]**2+m[2]**2),k*(m[8]**2+m[10]**2)];
-    parts.push({model,geometry,m,curve,material:{roughness:.88},rank:1,n:geometry.attributes.position.count});
+    // A ground warp does not follow the raised runway edge and its
+    // local paint. Require depth and the current lens for these strips.
+    parts.push({model,geometry,m,curve,material:{roughness:.88},rank:1,
+      elevated:model.userData.paving?.airfield,n:geometry.attributes.position.count});
   }
   return parts;
 }

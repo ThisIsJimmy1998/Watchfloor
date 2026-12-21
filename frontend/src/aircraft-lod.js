@@ -195,6 +195,25 @@ export function airframeGroup(body) {
   return group;
 }
 
+// Aircraft and runway fixtures share the camera's row culling and
+// shadow coverage. Each site owns its packed transforms.
+export function addRampRow(group,geometry,material,name,matrices) {
+  const mesh=new THREE.InstancedMesh(geometry,material,matrices.length);
+  mesh.name=name;
+  mesh.castShadow=mesh.receiveShadow=true;
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+  const height=geometry.boundingBox.max.y;
+  const bays=matrices.map((matrix,i)=>{
+    mesh.setMatrixAt(i,matrix);
+    return {sphere:geometry.boundingSphere.clone().applyMatrix4(matrix),matrix,height};
+  });
+  mesh.computeBoundingSphere();
+  mesh.frustumCulled=false;
+  group.add(mesh);
+  return {mesh,original:geometry,bays,active:bays.slice()};
+}
+
 // WebGLRenderer calls LOD.update before it collects the meshes for each
 // camera. There can be half a dozen widely separated copies of one type.
 // Keep one draw per type, packing only bays which can affect this view.
