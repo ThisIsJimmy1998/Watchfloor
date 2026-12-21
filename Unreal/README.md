@@ -69,6 +69,16 @@ The playback test uses the seed 42 watch. It opens a sensor at the latest time, 
 
 ### Airfield motion and shadows
 
+The Fiery Cross test follows the lead fighter, its wingman and the UAV. It checks the landing gear during takeoff, retraction and landing, the infrared image, satellite rewind and separate EO and SAR exposures. Each held view must contain the expected airframe and one copy of each visible part. Run it against an isolated QA launcher by setting `WATCHFLOOR_URL` to that launcher's local address. The test writes the live camera images to `work/sorties/`.
+
+```bash
+node frontend/tests/unreal-sortie.browser.mjs
+```
+
+For an offline check, run the same command with `--protocol`. An in-memory service checks WFR1 uploads and supplies synthetic depth. Use the live run to inspect the resulting light, wheel contact and occlusion.
+
+The parked fighter uses `dragon.wfr`. The seven `dragon_*.wfr` meshes for the moving aircraft share the same origin. Regenerate them together from `Art/FieryCross/Dragon.blend` with `Art/export.py`. The test in `frontend/tests/sortie-rig.test.js` checks that the combined parts preserve every original triangle, surface normal, colour and sensor value.
+
 The airfield test uses the parked observer during takeoff at Basa, Bautista and Andersen. It advances the clock by 0.14 seconds and checks that the old aircraft image disappears and that rewinding restores the held sample. It repeats the check on a passing van at Basa. Inspect the captures in `work/airfields/` for wheel contact during rotation and landing, gear movement in the climb and continuous shadows in both zoomed water tower views. The additional inspection angles are local to this test.
 
 The same check books a local response alongside a routine flight of the same aircraft type. Both identifiers must reach Unreal in one exposure. Compare the runway with the parallel taxiway in the `*-pair.png` pictures. The night views use the watch weather. The C-17 rain views set full cloud cover while looking across the pavement at low altitude.

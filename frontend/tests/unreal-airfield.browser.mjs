@@ -195,8 +195,9 @@ async function inspect(base) {
   async function save(name) {
     // Seed 42, EO. These crops stay inside the backlit crown behind the
     // jet and the uninterrupted part of the cylinder below the roof.
-    // Check the CPU exposure only, allowing grain and isolated highlights.
-    if (offline && base==='BAUTISTA' && (name==='front' || name==='tank')) {
+    // The native and fallback walls must both be free of the striped
+    // pattern. The backlit foliage has a renderer-specific exposure.
+    if (base==='BAUTISTA' && (name==='tank' || (offline && name==='front'))) {
       const stats=await page.evaluate(([x,y,w,h])=>{
         const pixels=document.querySelector('canvas').getContext('2d').getImageData(x,y,w,h).data;
         let light=0,hot=0,edges=0;

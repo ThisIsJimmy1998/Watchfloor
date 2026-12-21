@@ -110,6 +110,37 @@ ASSETS = {
 }
 
 
+# All seven meshes retain the parked aircraft origin for pivoted animation.
+DRAGON_PARTS = {
+    'dragon_body': ((-11,1.33,-7.5),(11,5.9,7.5)),
+    'dragon_nose': ((4.46744,0,-.164),(5.64,2.11053,.21055)),
+    'dragon_port': ((-1.82178,0,-2.434),(.39397,2.40344,-1.68107)),
+    'dragon_starboard': ((-1.82129,0,1.68188),(.39417,2.40351,2.434)),
+    'dragon_nose_door': ((4.192,1.273,-.483),(5.614,1.827,-.227)),
+    'dragon_port_door': ((-1.57906,1.52738,-2.62447),(.15898,2.54658,-2.256)),
+    'dragon_starboard_door': ((-1.57910,1.52512,2.256),(.15817,2.54658,2.62447)),
+}
+for name, bounds in DRAGON_PARTS.items():
+    ASSETS[name] = (*ASSETS['dragon'][:2], bounds)
+
+
+def dragon_part(obj, world):
+    # Split whole components (including doors and their fittings) using the
+    # gaps between wheel bays, never by material shared with the airframe.
+    if not any(c.name.endswith('Landing gear') for c in obj.original.users_collection):
+        return 'dragon_body'
+    corners = [axes(world @ Vector(p)) for p in obj.bound_box]
+    # Each main door has a continuous outline named Seal in dragon.py.
+    component = obj.name.partition('.')[0]
+    if all(x > 2 for x,_,_ in corners):
+        return 'dragon_nose_door' if component == 'Forward door' else 'dragon_nose'
+    door = component in ('Main door', 'Door rib', 'Door fitting', 'Seal')
+    for side, sign in [('port', -1), ('starboard', 1)]:
+        if all(x < 2 and z*sign > 0 for x,_,z in corners):
+            return 'dragon_'+side+('_door' if door else '')
+    raise ValueError('Ambiguous landing gear component '+obj.name)
+
+
 for suffix in ('', '_grey'):
     ASSETS['portal_base'+suffix] = ('Portal/Base.blend', PORTAL,
                                    ((-6.735,0,-6.1205),(6.735,14.3735,6.875)))
@@ -159,9 +190,11 @@ def encode(name):
         obj = instance.object
         if obj.type != 'MESH' or obj.hide_render:
             continue
+        world = instance.matrix_world.copy()
+        if name in DRAGON_PARTS and dragon_part(obj, world) != name:
+            continue
         mesh = obj.to_mesh()
         try:
-            world = instance.matrix_world.copy()
             normal_matrix = world.to_3x3().inverted().transposed()
             mirrored = world.to_3x3().determinant() < 0
             points = [axes(world @ v.co) for v in mesh.vertices]

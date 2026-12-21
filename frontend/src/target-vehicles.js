@@ -261,7 +261,30 @@ export function airborneFighter(body) {
   return result;
 }
 
-function fighterModel(k,flying=false) {
+// Route both kit primitives and painted skin faces to the same leg or door. Static
+// aircraft keep their original combined kit and paint order.
+function landingGear(k, s, parts, name, draw) {
+  if (!parts) return draw(k, s);
+  const piece = kit(), faces = skin();
+  draw(piece, faces);
+  faces.into(piece);
+  parts[name] = piece.geometry();
+}
+
+const sorties = new Map();
+export function sortieParts(kind) {
+  if (sorties.has(kind)) return sorties.get(kind);
+  const body = kit(), parts = {};
+  if (kind === 'fighter') fighterModel(body, false, parts);
+  else if (kind === 'uav') uavModel(body, parts);
+  else throw new RangeError('Unknown sortie aircraft ' + kind);
+  parts.body = body.geometry();
+  if (kind === 'fighter') Object.values(parts).forEach(jetLivery);
+  sorties.set(kind, parts);
+  return parts;
+}
+
+function fighterModel(k,flying=false,parts) {
   const s=skin(), c=flying ? {
     ...JET,
     glass:{...JET.glass,coat:COAT.glass},
@@ -320,7 +343,7 @@ function fighterModel(k,flying=false) {
     if (i===3&&j>5&&j<12) return copper;
     return c.glass;
   },{caps:[true,true]});
-  function hub(x,z,r,w,side) {
+  function hub(s,x,z,r,w,side) {
     const at=(a,d)=>[x+r*d*Math.sin(a),r+r*d*Math.cos(a),z+side*w*.467];
     for(let i=0;i<8;i++) {
       const angle=i*TAU/8;
@@ -333,7 +356,7 @@ function fighterModel(k,flying=false) {
   }
   // Clipped corners follow the sloping lower skin. Raised ribs and the
   // diagonal braces catch the sun underneath a parked aircraft.
-  function door(x,y,z,side,l,h) {
+  function door(s,x,y,z,side,l,h) {
     const place=(u,v,b=0)=>[x+l*(u-.5-.105*v),y-h*v,z+side*(.307*v+b)];
     const corners=[[0,0],[1,0],[.973,.736],[.815,1],[.167,.916],[.032,.768]];
     const shell=corners.map(([u,v])=>place(u,v));
@@ -502,42 +525,49 @@ function fighterModel(k,flying=false) {
       continue;
     }
     // main undercarriage: one large wheel outboard of each nacelle, its leg raked up into the wing root
-    aircraftWheel(k,-.9,side*2.2,.52,.36,false,TYRE,24);
-    hub(-.9,side*2.2,.52,.36,side);
-    gearLinkage(k,-.9,side*1.96,.52,[-.55,2.38,side*2.02]);
-    tube(s, [-.9, .52, side * 1.96], [-.55, 2.38, side * 2.02], .1, .12, 6, c.leg);
-    tube(s, [-.9, .52, side * 1.9], [-.9, .52, side * 2.24], .07, .07, 5, c.leg);
-    tube(s, [-.75, 1.3, side * 1.98], [.35, 2.3, side * 1.75], .05, .05, 4, c.leg);     // drag brace
-    door(-.667,2.535,side*2.305,side,1.64,.997);
+    const name = side < 0 ? 'port' : 'starboard';
+    landingGear(k, s, parts, name, (k, s) => {
+      aircraftWheel(k,-.9,side*2.2,.52,.36,false,TYRE,24);
+      hub(s,-.9,side*2.2,.52,.36,side);
+      gearLinkage(k,-.9,side*1.96,.52,[-.55,2.38,side*2.02]);
+      tube(s, [-.9, .52, side * 1.96], [-.55, 2.38, side * 2.02], .1, .12, 6, c.leg);
+      tube(s, [-.9, .52, side * 1.9], [-.9, .52, side * 2.24], .07, .07, 5, c.leg);
+      tube(s, [-.75, 1.3, side * 1.98], [.35, 2.3, side * 1.75], .05, .05, 4, c.leg);     // drag brace
+    });
+    landingGear(k, s, parts, name + '_door', (_, s) =>
+      door(s,-.667,2.535,side*2.305,side,1.64,.997));
   }
   if(flying) {s.into(k); return;}
   // nose undercarriage: a single wheel with its mudguard, leg and landing lamp
-  aircraftWheel(k,5.3,0,.34,.22,false,TYRE,24);
-  for(const side of SIDES) hub(5.3,0,.34,.22,side);
-  gearLinkage(k,5.3,-.14,.34,[5.45,2.1,0]);
-  tube(s, [5.3, .34, -.14], [5.3, .34, .14], .05, .05, 5, c.leg);
-  tube(s, [5.3, .34, -.14], [5.45, 2.1, 0], .07, .09, 6, c.leg);
-  tube(s, [5.42, 1.2, 0], [4.5, 2.05, 0], .045, .045, 4, c.leg);
-  // A curved cover carried by the fork, with a turned edge along both
-  // sides. The circular face of the nose lamp is recessed in its casing.
-  const cover=(angle,r,z)=>[5.3+r*Math.sin(angle),.34+r*Math.cos(angle),z];
-  for(let j=0;j<10;j++) {
-    const a=-.738+j*.121,b=a+.121;
-    for(const r of [.385,.409]) {
-      const n=r>.4?1:-1;
-      facing(s,[cover(a,r,-.151),cover(a,r,.151),cover(b,r,.151),cover(b,r,-.151)],
-        [n*Math.sin(a),n*Math.cos(a),0],r>.4?c.belly:c.line);
+  landingGear(k, s, parts, 'nose', (k, s) => {
+    aircraftWheel(k,5.3,0,.34,.22,false,TYRE,24);
+    for(const side of SIDES) hub(s,5.3,0,.34,.22,side);
+    gearLinkage(k,5.3,-.14,.34,[5.45,2.1,0]);
+    tube(s, [5.3, .34, -.14], [5.3, .34, .14], .05, .05, 5, c.leg);
+    tube(s, [5.3, .34, -.14], [5.45, 2.1, 0], .07, .09, 6, c.leg);
+    tube(s, [5.42, 1.2, 0], [4.5, 2.05, 0], .045, .045, 4, c.leg);
+    // A curved cover carried by the fork, with a turned edge along both
+    // sides. The circular face of the nose lamp is recessed in its casing.
+    const cover=(angle,r,z)=>[5.3+r*Math.sin(angle),.34+r*Math.cos(angle),z];
+    for(let j=0;j<10;j++) {
+      const a=-.738+j*.121,b=a+.121;
+      for(const r of [.385,.409]) {
+        const n=r>.4?1:-1;
+        facing(s,[cover(a,r,-.151),cover(a,r,.151),cover(b,r,.151),cover(b,r,-.151)],
+          [n*Math.sin(a),n*Math.cos(a),0],r>.4?c.belly:c.line);
+      }
+      for(const side of SIDES) {
+        const z=side*.151;
+        facing(s,[cover(a,.385,z),cover(a,.409,z),cover(b,.409,z),cover(b,.385,z)],[0,0,side],c.leg);
+      }
     }
-    for(const side of SIDES) {
-      const z=side*.151;
-      facing(s,[cover(a,.385,z),cover(a,.409,z),cover(b,.409,z),cover(b,.385,z)],[0,0,side],c.leg);
-    }
-  }
-  tube(s,[5.31,.574,-.132],[5.103,.69,-.142],.033,.023,6,c.leg);
-  tube(s,[5.412,1.53,-.035],[5.623,1.531,0],.087,.111,10,c.line);
-  tube(s,[5.622,1.531,0],[5.647,1.531,0],.087,.079,10,c.cap);
-  tube(s,[5.493,1.532,0],[5.345,1.19,-.042],.029,.025,6,c.leg);
-  door(5.838,1.918,.346,1,1.363,.651);
+    tube(s,[5.31,.574,-.132],[5.103,.69,-.142],.033,.023,6,c.leg);
+    tube(s,[5.412,1.53,-.035],[5.623,1.531,0],.087,.111,10,c.line);
+    tube(s,[5.622,1.531,0],[5.647,1.531,0],.087,.079,10,c.cap);
+    tube(s,[5.493,1.532,0],[5.345,1.19,-.042],.029,.025,6,c.leg);
+  });
+  landingGear(k, s, parts, 'nose_door', (_, s) =>
+    door(s,5.838,1.918,.346,1,1.363,.651));
   s.into(k);
 }
 
@@ -617,7 +647,7 @@ function decoyModel(k, collapsed) {
 // a slender fuselage with a bulged nose for the satellite aerial, a V tail and a pusher propeller.
 const UAV = {skin: tone(0xb9bec1, .8, .6), belly: tone(0xc9cdcf, .8, .56), dark: tone(0x555c62, .6, .5), nose: tone(0x8e969b, .6, .52), engine: tone(0x6f7172, .9, .88),
   prop: tone(0x1c1d1f, .5, .5), leg: tone(0xd3d6d6, .9, .5), ball: tone(0x23282c, .7, .5), store: tone(0x8a9093, .9, .5), mark: tone(0xa65a52, .8, .55), exhaust: tone(0x1a1716, .6, 1)};
-function uavModel(k) {
+function uavModel(k,parts) {
   const s = skin(), c = UAV, coat = (p, n) => n[1] < -.35 ? c.belly : c.skin;
   const hull = [[5.5, 1.62, 0, 0, 0], [5.38, 1.63, .13, .13, .13], [4.9, 1.68, .34, .4, .34], [4.1, 1.72, .46, .7, .44], [3.2, 1.74, .52, .78, .5], [2.2, 1.75, .55, .6, .54, 2.4], [.5, 1.75, .56, .52, .56, 2.6],
     [-2, 1.75, .54, .5, .54, 2.6], [-3.6, 1.76, .5, .48, .5, 2.3], [-4.6, 1.78, .44, .44, .44], [-5.02, 1.78, .36, .36, .36]];
@@ -711,10 +741,13 @@ function uavModel(k) {
     surface(s,[[0,-3.3,-4.5,.12],[1.9,-3.95,-4.85,.09],[2.9,-4.3,-5.03,.07],[3.05,-4.35,-5.05,.065]],
       (x,h,sp) => [x,1.95+sp*sinC+h*cosC,side*(.3+sp*cosC)-side*h*sinC],
       (p,n,i,j) => i===2 || j===10 ? c.nose : c.skin,{chord});
-    aircraftWheel(k,-.7,side*1.5,.26,.16,false,TYRE,20);
-    gearLinkage(k,-.7,side*1.4,.26,[-.6,1.4,side*.45]);
-    tube(s,[-.6,1.4,side*.45],[-.7,.26,side*1.4],.07,.05,12,c.leg);
-    tube(s,[-.7,.26,side*1.36],[-.7,.26,side*1.51],.048,.048,12,c.dark);
+    const name = side < 0 ? 'port' : 'starboard';
+    landingGear(k, s, parts, name, (k, s) => {
+      aircraftWheel(k,-.7,side*1.5,.26,.16,false,TYRE,20);
+      gearLinkage(k,-.7,side*1.4,.26,[-.6,1.4,side*.45]);
+      tube(s,[-.6,1.4,side*.45],[-.7,.26,side*1.4],.07,.05,12,c.leg);
+      tube(s,[-.7,.26,side*1.36],[-.7,.26,side*1.51],.048,.048,12,c.dark);
+    });
     // two pylons a side, each with a pair of small air-to-surface missiles
     for (const zp of [2.7, 4.3]) {
       slab(s, .1, 1.52 + (zp - .45) * .045 - .2, side * zp, .9, .22, .08, c.dark);
@@ -724,10 +757,12 @@ function uavModel(k) {
   }
   surface(s,[[0,-3.62,-4.75,.085],[.6,-4.17,-4.81,.04],[.7,-4.33,-4.82,.025]],
     (x,h,sp) => [x,1.45-sp,h],c.skin,{chord});
-  aircraftWheel(k,3.5,0,.22,.14,false,TYRE,20);
-  gearLinkage(k,3.5,-.1,.22,[3.55,1.3,0]);
-  tube(s,[3.5,.22,-.1],[3.55,1.3,0],.045,.06,12,c.leg);
-  tube(s,[3.5,.22,-.12],[3.5,.22,.02],.036,.036,8,c.dark);
+  landingGear(k, s, parts, 'nose', (k, s) => {
+    aircraftWheel(k,3.5,0,.22,.14,false,TYRE,20);
+    gearLinkage(k,3.5,-.1,.22,[3.55,1.3,0]);
+    tube(s,[3.5,.22,-.1],[3.55,1.3,0],.045,.06,12,c.leg);
+    tube(s,[3.5,.22,-.12],[3.5,.22,.02],.036,.036,8,c.dark);
+  });
   tube(s,[4.45,1.34,0],[4.45,1.24,0],.24,.245,24,c.dark);
   ball(s,4.45,1.12,0,.27,(p,n) => n[0]>.59 && n[1]<.03 ? c.ball : c.nose,28,15);
   k.part(new THREE.TorusGeometry(.245,.016,8,28).rotateX(Math.PI/2).translate(4.45,1.23,0),c.leg);

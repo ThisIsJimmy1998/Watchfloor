@@ -25,6 +25,7 @@ import {revetmentFinish, spitFinish, spitMargins, spitPatrol, serviceBends, haul
 import {islandLife} from './reef-life.js';
 import {revetment} from './unreal-shore.js';
 import {apronAt, sortiePose} from './sorties.js';
+import {sortieRig} from './sortie-rig.js';
 
 const WHITE = 0xe9eae4, YELLOW = 0xd8a820;
 const tone8 = (color, sar = .85, ir = .58) => ({color, sar, ir});
@@ -513,8 +514,7 @@ function apronYaw(a, [u, v], parked) {
 // final approach. A course measured across that corner flips in a single
 // frame. Average the unwrapped course over a fixed twelve-second interval.
 // Anchor the samples to watch time so pauses and seeks need no history.
-function airborneYaw(a, spot, sorties, t) {
-  const sortie=sorties.find(s=>s.n===a.sortie && s.slots.includes(a.slot));
+function airborneYaw(a, spot, sortie, t) {
   const wing=sortie.slots.indexOf(a.slot);
   const second=Math.floor(t+.5);
   let sum=0, angle, first;
@@ -577,7 +577,13 @@ export const fieryCross = {
       const stands = spots.map(([x, z]) => [x, z]), parked = craft.map(m => m.rotation.y);
       // a shadow for an aircraft in the air: its own plan, flat on the sea, seen by a camera and by nothing else
       const dark = M(0x05090c, 0, 0, {transparent: true, opacity: .5, depthWrite: false, hide: {SAR: true, IR: true}});
-      const shadows = craft.map(m => { const s = new THREE.Mesh(m.geometry, dark); s.scale.y = .001; s.visible = false; s.renderOrder = 3; top.add(s); return s; });
+      const rigs=craft.map(m=>{
+        const shadow=new THREE.Mesh(m.geometry,dark);
+        shadow.visible=false;
+        shadow.renderOrder=3;
+        top.add(shadow);
+        return sortieRig(m,shadow,v==='true' ? 'fighter' : 'uav',.3-PAVED);
+      });
       const sun = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
       const existing=g.userData.animate;
       g.userData.animate = (t,observed) => {
@@ -585,12 +591,9 @@ export const fieryCross = {
         const light = sunLocal(flying.lat, flying.lon, flying.epoch + t * 1000);
         sun.set(light.x, light.y, light.z).applyAxisAngle(up, -TURN);              // the sun's direction in the apron's own frame
         apronAt(flying.sorties, t, stands).forEach((a, i) => {
-          const m = craft[i], s = shadows[i];
-          m.position.set(a.u, a.y, a.v);
-          m.rotation.y = a.phase==='air' ? airborneYaw(a, stands[i], flying.sorties, t) : apronYaw(a, stands[i], parked[i]);
-          m.userData.flight = a.phase === 'parked' ? null : a;
-          s.visible = a.y > 3 && light.y > .06;
-          if (s.visible) { s.position.set(a.u - sun.x / sun.y * a.y, .3 - PAVED, a.v - sun.z / sun.y * a.y); s.rotation.y = m.rotation.y; }
+          const sortie=a.phase==='parked' ? null : flying.sorties.find(s=>s.n===a.sortie && s.slots.includes(i));
+          const yaw=a.phase==='air' ? airborneYaw(a,stands[i],sortie,t) : apronYaw(a,stands[i],parked[i]);
+          rigs[i](a,stands[i],sortie,t,yaw,sun);
         });
       };
       g.userData.stands = stands;

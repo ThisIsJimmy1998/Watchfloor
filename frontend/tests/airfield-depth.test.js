@@ -5,6 +5,10 @@ import {setImmediate as settle} from 'node:timers/promises';
 import * as THREE from 'three';
 import {blueAircraft,crewMesh} from '../src/blue-aircraft.js';
 import {things} from '../src/target-models.js';
+import {sortieRig} from '../src/sortie-rig.js';
+import {AIRFRAMES, STANDS, apronAt} from '../src/sorties.js';
+import {setCurve, CURVE} from '../src/earth-curve.js';
+import {readFileSync} from 'node:fs';
 import {unrealCamera} from '../src/unreal-camera.js';
 
 function setup(t,key,depth=true) {
@@ -133,3 +137,54 @@ test('a static UAV needs the same substitution mask as the named fighter',async 
   assert(layer.visible);
   feed.render(()=>assert(!jet.material.colorWrite));
 });
+
+for(const [variant,kind] of [['true','fighter'],['different','uav']]) {
+  test(kind+' sends one shutter pose with a common Earth drop across all visible joints',async t=>{
+    const {flying}=JSON.parse(readFileSync(new URL('./fixtures/tracks-reference.json',import.meta.url)));
+    const s=flying.find(f=>f.seed===3 && f.variant===variant).sorties.find(s=>s.taxi>0);
+    const air=AIRFRAMES[s.slots.length], lift=s.off+air.unstick/air.push, stand=STANDS[s.slots[0]];
+    const {group,feed,draw,layer,packets}=setup(t,'FIGHTERS');
+    const mesh=things[kind](group,0,0,0), original=mesh.material, jet=kind==='fighter';
+    const update=sortieRig(mesh,new THREE.Mesh(),kind,0);
+    setCurve(-7200,1300,1/12742000);
+    t.after(()=>setCurve());
+    const fold=lift+(jet?16:58);
+    let closing;
+    for(const time of [lift,fold,lift+90,s.on,s.in-3,fold]) {
+      const a=apronAt([s],time,STANDS)[s.slots[0]];
+      update(a,stand,s,time,0,new THREE.Vector3(0,1,0));
+      group.position.copy(mesh.position).negate();
+      group.updateMatrixWorld(true);
+      const parts=[mesh,...mesh.children.filter(o=>o.visible)];
+      const shot={};
+      draw(time,shot);
+      shot.sample=await shot.ready;
+      assert(shot.sample && !shot.sample.partial);
+      const objects=packets.at(-1).objects;
+      assert.equal(objects.length,parts.length);
+      assert.equal(parts.length,time===lift+90||time===s.in-3?1:jet?7:4);
+      if(time===fold) {
+        if(closing) assert.deepEqual(objects,closing);
+        closing=objects;
+        if(jet) {
+          const hatch=mesh.getObjectByName('nose_door');
+          assert(!hatch.matrix.equals(hatch.userData.nativePose));
+        }
+      }
+      for(const [j,part] of parts.entries()) {
+        const m=(part.userData.nativePose
+          ? mesh.matrixWorld.clone().multiply(part.userData.nativePose) : part.matrixWorld).toArray();
+        m[13]-=CURVE[2]*(7200**2+1300**2);
+        assert.deepEqual(objects[j].m,m);
+        if(jet) assert.equal(objects[j].id,part.userData.unrealAsset);
+        else assert.match(objects[j].id,/^[0-9a-f]{64}$/);
+      }
+      draw(time,shot);
+      assert(layer.visible);
+      feed.render(()=>assert(parts.every(p=>!p.material.colorWrite)));
+      assert(parts.every(p=>p.material===original));
+      draw(time+.05,shot);
+      assert(!layer.visible,'a shutter cannot trail a moving aircraft');
+    }
+  });
+}

@@ -72,6 +72,12 @@ async function upload(data, signal) {
   return id;
 }
 
+// The seven rig sections partition the same 51,723 native vertices as
+// the complete parked fighter. Budget a deployment as one aircraft.
+const namedVertices={dragon:52000,dragon_body:41479,dragon_nose:3290,
+  dragon_port:3144,dragon_starboard:3144,dragon_nose_door:24,
+  dragon_port_door:321,dragon_starboard_door:321,amphib:56500,ssbn_dock:39000};
+
 // Conservative radii about the ground anchors and vertex allowances for
 // the authored meshes. These anchors have no drawable browser geometry.
 const fixtures = new Map([
@@ -290,14 +296,18 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state, came
         return;
       }
       const apronAircraft = entry.pir.key==='FIGHTERS' && o.material?.userData?.aircraft;
+      const rig=o.userData.sortiePart ? o.parent : o.userData.articulated ? o : null;
       const fixture = fixtures.get(id);
-      if (fixture) {
-        bound.center.setFromMatrixPosition(o.matrixWorld);
+      if (fixture || rig) {
+        if (rig && !o.material.visible) return;
+        // Keep a closing hatch and its leg in the same crop even when
+        // the detailed native hatch is on the opposite side of the fork.
+        bound.center.setFromMatrixPosition((rig || o).matrixWorld);
         if (CURVE[2]) {
           const p=bound.center;
           p.y-=CURVE[2]*((p.x-CURVE[0])**2+(p.z-CURVE[1])**2);
         }
-        bound.radius = fixture[0]*o.matrixWorld.getMaxScaleOnAxis();
+        bound.radius = rig ? 14 : fixture[0]*o.matrixWorld.getMaxScaleOnAxis();
         if (!lens.intersectsSphere(bound)) return;
       } else {
         if (!o.isMesh || o.isInstancedMesh || !o.material?.visible || o.material.transparent) return;
@@ -329,10 +339,15 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state, came
       // Parked fighters and UAVs still need registered depth and a mask.
       const elevated = o.userData.waterTower || o.userData.apronShade || apronAircraft;
       const rank = id ? 0 : (elevated || o.parent?.userData.kind) ? 1 : 2;
-      const m = o.matrixWorld.toArray();
+      const m = o.userData.nativePose
+        ? pose.multiplyMatrices(rig.matrixWorld,o.userData.nativePose).toArray()
+        : o.matrixWorld.toArray();
       if (CURVE[2]) {
-        const center = o.geometry?.boundingSphere?.center?.clone().applyMatrix4(o.matrixWorld);
-        const x = (center?.x ?? m[12])-CURVE[0], z = (center?.z ?? m[14])-CURVE[1];
+        // All articulated components share the same Earth drop. An
+        // independent offset at each hinge leaves daylight at high zoom.
+        const center = rig ? null : o.geometry?.boundingSphere?.center?.clone().applyMatrix4(o.matrixWorld);
+        const x = (rig?.matrixWorld.elements[12] ?? center?.x ?? m[12])-CURVE[0];
+        const z = (rig?.matrixWorld.elements[14] ?? center?.z ?? m[14])-CURVE[1];
         m[13] -= CURVE[2]*(x*x+z*z);
       }
       if (o.userData.equipment) {
@@ -343,7 +358,7 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state, came
         return;
       }
       parts.push({id:key, m, geometry, material:o.material, rank, model:(id || mobile || elevated) && o, mobile, elevated, root,
-        n: id ? fixture?.[1] ?? ({dragon:52000,amphib:56500,ssbn_dock:39000})[id] ?? (id.startsWith('trawler') ? 17000 : 65000) : geometry.attributes.position.count});
+        n: id ? fixture?.[1] ?? namedVertices[id] ?? (id.startsWith('trawler') ? 17000 : 65000) : geometry.attributes.position.count});
     });
     // Use a single level for the visible yard. At a wider angle keep
     // the compact kit in Unreal, including all the smaller cargo rows.
