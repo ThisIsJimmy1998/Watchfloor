@@ -107,7 +107,12 @@ test('the picture of RADARS is centred on its works, and everything the rules wo
   // every anchor of the evidence lies inside the frame an exposure records, with a quarter of the frame to spare
   for (const a of scene.evidence) assert.ok(Math.abs(a.x - x) + a.r < pir.extent_m * .375 && Math.abs(a.z - z) + a.r < pir.extent_m * .375 * .75);
   const taken = exposureOf(world, sim, legion, t, sight, size, () => 1);
-  close(taken.offset.x, x, .01); close(taken.offset.z, z, .01);          // recorded from the rule's point, so an old record still draws where it was taken
+  // recorded about the subject, with the offset displayed: unsteered none, steered the operator's own
+  assert.deepEqual(taken.offset, sight.steer); close(km(taken.ref, sight.at), 0, 1e-6);
+  const panned = sightOf(world, sim, legion, t, {size, selected: pir.id, pan: {x: 300, z: -200}}), again = exposureOf(world, sim, legion, t, panned, size, () => 1);
+  assert.deepEqual(again.offset, {x: 300, z: -200});
+  const record = {pir: pir.id, t, mode: 'EO', crop: {zoom: 1}, ref: again.ref, aim: again.offset};
+  close(km(viewOfShot(world, sim, record).at, panned.at), 0, 1e-6);
   scene.dispose();
 });
 test('an unsteered sight on a target is the rules\' own look, framed on the site', () => {
