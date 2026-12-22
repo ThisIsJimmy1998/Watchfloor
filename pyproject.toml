@@ -29,7 +29,7 @@ watchfloor-live = "watchfloor.continuous_server:main"
 packages = ["watchfloor"]
 
 [tool.setuptools.package-data]
-watchfloor = ["data/*.json", "data/*.geojson", "web/*", "web/samples/*", "web/assets/*"]
+watchfloor = ["data/*.json", "data/*.geojson", "web/*", "web/samples/*", "web/assets/*", "web/assets/geo/*", "web/assets/geo/*/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
