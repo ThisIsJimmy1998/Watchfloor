@@ -150,7 +150,7 @@ function reefLighting(lights, at, lightRoad) {
   // contractor's interior dark and the approach path clear of columns.
   // Start at the inside bend so its post is on the south verge,
   // between the two roads instead of in the patrol lane.
-  row(GATE_ROAD.slice(0,3).reverse(),{width:10,spacing:49});
+  row(GATE_ROAD.slice(0,5).reverse(),{width:10,spacing:49});
   row([[-724,-226],[1500,-226]],{bulbs:false});
   row([[-683,-300],[360,-300]],{width:7});
   row([[820,-140],[1500,-140]],{width:7});
@@ -201,7 +201,7 @@ export function layIsland(g, site, {whole = false} = {}) {
   // The reef round the island is the surveyed one: pavement awash to seaward, a narrow green shelf under the south-eastern
   // wall, the coral ground north-east of the station with its sand and dark heads, and deep water in the basin.
   const place = [REGISTERED[0] - origin[0], REGISTERED[1] - origin[1]], bed = reefBed('FIERY', {shift: place});
-  sounding(g, whole ? bed : {...bed, box: [-3400 - origin[0], -4600 - origin[1], 4600 - origin[0], 3000 - origin[1]], fine: true});
+  sounding(g, whole ? bed : {...bed, box: [-2500 - origin[0], -3000 - origin[1], 3700 - origin[0], 1900 - origin[1]], fine: true});
   // The exposed coral cools faster than the heavy pavement. Let the
   // runway, apron and taxiway retain their concrete tones in infrared.
   const fill = {kind: 'fill', ir: .38};

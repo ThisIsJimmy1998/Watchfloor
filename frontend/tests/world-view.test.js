@@ -13,7 +13,7 @@ import {km, bearing, lookAngles} from '../src/geo.js';
 import {passesFor, isSatellite, satelliteLook, supportOf} from '../src/sensors.js';
 import {targetsFor, lookAt, aircraftAt, simulate} from '../src/game.js';
 import {frameFor, toLocal, toGeo, siteGroups} from '../src/world-frame.js';
-import {AIM, satelliteAim, aircraftAim, sightOf, exposureFrame, exposureOf, viewOfShot, clampSteer, steerLimit, arrive} from '../src/sensor-aim.js';
+import {AIM, satelliteAim, aircraftAim, sightOf, exposureFrame, exposureOf, viewOfShot, clampSteer, steerLimit, arrive, subjectPoint} from '../src/sensor-aim.js';
 import {groundPoint, groundScale, evidenceShown, sampling, zoomFor, fieldOf, placeHost, standing, _test as view} from '../src/sensor-view.js';
 import {buildTargetScene, placeOf} from '../src/target-scenes.js';
 import {coastField, landAt, mainlandOf, createWorldGround, _test as ground} from '../src/world-ground.js';
@@ -54,6 +54,7 @@ test('over the open theatre the frame is the nearest point of a lattice, never f
 });
 
 // ---------------------------------------------------------------- where a satellite's sensor points
+// (the picture of RADARS is centred on the real radar station, a kilometre from the point its rule names: SUBJECT)
 test('a satellite looks along its ground track, slews onto its target before the access opens, holds it and lets go', () => {
   const legion = sat('LEGION-4'), pir = pirOf('RADARS'), pass = passesFor(world, legion, pir)[0];
   const before = satelliteAim(world, sim, legion, pass.start - AIM.lead - 5);
@@ -69,8 +70,8 @@ test('a satellite looks along its ground track, slews onto its target before the
     last = aim.weight; previous = aim.point;
   }
   const arrived = satelliteAim(world, sim, legion, pass.start - AIM.settle);
-  assert.equal(arrived.weight, 1); close(km(arrived.point, pir), 0, 1e-6, 'on the target before the access opens');
-  for (const t of [pass.start, pass.tca, pass.end]) { const aim = satelliteAim(world, sim, legion, t, pir.id); assert.equal(aim.phase, 'hold'); close(km(aim.point, pir), 0, 1e-6); }
+  assert.equal(arrived.weight, 1); close(km(arrived.point, subjectPoint(pir, 0)), 0, 1e-6, 'on the target before the access opens');
+  for (const t of [pass.start, pass.tca, pass.end]) { const aim = satelliteAim(world, sim, legion, t, pir.id); assert.equal(aim.phase, 'hold'); close(km(aim.point, subjectPoint(pir, t)), 0, 1e-6); }
   // Several requirements share this revolution. The sensor releases after the last one.
   const lastPass = passesFor(world, legion, pirOf('COMBATANTS'))[0];
   const gone = satelliteAim(world, sim, legion, lastPass.end + AIM.release + 1);
@@ -89,7 +90,7 @@ test('with several requirements in access the sensor stays on one until the oper
   assert.ok(reach.length >= 2, 'two requirements are in access together on this pass');
   const held = satelliteAim(world, sim, legion, t);
   assert.equal(held.cue.id, 'PIR-3', 'the one whose access opened first');
-  for (const id of reach) { const aim = satelliteAim(world, sim, legion, t, id); assert.equal(aim.cue.id, id); close(km(aim.point, aim.cue), 0, 1e-6); }
+  for (const id of reach) { const aim = satelliteAim(world, sim, legion, t, id); assert.equal(aim.cue.id, id); close(km(aim.point, subjectPoint(aim.cue, t)), 0, 1e-6); }
   assert.equal(sightOf(world, sim, legion, t, {size, selected: reach[1]}).chosen.pir.id, reach[1]);
   // a pass that only grazes the elevation limit is inside its rounded times and out of reach: the sensor goes to what it can image
   // (the geometry alone: the same watch with none of OPFOR's measures in force, so the satellite is not jammed at that hour)
@@ -97,6 +98,17 @@ test('with several requirements in access the sensor stays on one until the oper
   const umbra = sat('UMBRA-07'), grazing = sightOf(world, calm, umbra, 5900, {size, selected: 'PIR-1'});
   assert.deepEqual(grazing.targets.map(x => x.pir.id), ['PIR-2']);
   assert.equal(grazing.chosen.pir.id, 'PIR-2');
+});
+test('the picture of RADARS is centred on its works, and everything the rules work out stays at the rule\'s point', () => {
+  const legion = sat('LEGION-4'), pir = pirOf('RADARS'), t = 3500, sight = sightOf(world, sim, legion, t, {size, selected: pir.id}), rule = lookAt(world, sim, legion, pir, t);
+  for (const key of Object.keys(rule)) assert.deepEqual(sight.look[key], rule[key], key);
+  const {x, z} = toLocal(pir, sight.at), scene = buildTargetScene(pir);
+  assert.ok(Math.hypot(x, z) > 900 && Math.hypot(x, z) < 1000);
+  // every anchor of the evidence lies inside the frame an exposure records, with a quarter of the frame to spare
+  for (const a of scene.evidence) assert.ok(Math.abs(a.x - x) + a.r < pir.extent_m * .375 && Math.abs(a.z - z) + a.r < pir.extent_m * .375 * .75);
+  const taken = exposureOf(world, sim, legion, t, sight, size, () => 1);
+  close(taken.offset.x, x, .01); close(taken.offset.z, z, .01);          // recorded from the rule's point, so an old record still draws where it was taken
+  scene.dispose();
 });
 test('an unsteered sight on a target is the rules\' own look, framed on the site', () => {
   const legion = sat('LEGION-4'), pir = pirOf('COMBATANTS'), t = 3700;
