@@ -1,3 +1,4 @@
+import {canopyGLSL} from './canopy-shade.js';
 import {riverGLSL, riverOrigin} from './country-river.js';
 
 // The low part of the horizon pass. All lots live on the same metre grid
@@ -8,6 +9,7 @@ uniform sampler2D hGroundGrain;
 uniform vec2 hWash, hSantaRita;
 uniform vec4 hLaneGrid;
 ${riverGLSL}
+${canopyGLSL}
 
 // A two-octave contour in hPatch defines the local road. Compute its slope
 // with the same four lattice values as its height, so the width stays in
@@ -154,6 +156,14 @@ vec3 groundFields(vec2 m, float pixel, float n2, float worked, float high, float
     + (.58 - .31 * sun) * (brush.g - branch.x) + .54 * (stands.w - .5), 0., 1.);
   vec3 trees = mix(vec3(.012, .02, .009), vec3(.127, .162, .054), crown);
   trees *= .61 + .87 * fine + .53 * (grit.a - .5);
+  // Close enough to tell one crown from the next, the wood is the canopy of
+  // canopy-shade.js. It averages to its stands by itself beyond that.
+  if (wood > .004 && pixel < 40.) {
+    vec2 ahead = footprint.yz, aside = vec2(-ahead.y, ahead.x) * footprint.x / max(1e-4, length(ahead)), lean;
+    vec2 toSun = hSunMap * min(2.2, sqrt(max(0., 1. - sun * sun)) / max(.2, sun));
+    vec3 stand = forestCanopy(m, aside, ahead, toSun, clamp(.35 + .5 * wild - .3 * dry, 0., 1.), lean);
+    trees = mix(stand, trees, smoothstep(14., 40., pixel));
+  }
   // In an oblique look across a ridge individual leaves have already
   // merged. Retain the sunlit fronts of groups of trees until those
   // too are smaller than the pixel. Sample on the same 13 m spacing as
@@ -169,7 +179,7 @@ vec3 groundFields(vec2 m, float pixel, float n2, float worked, float high, float
   }
   // The wooded slopes above the fields see these same crowns. Pass
   // their sunlit detail on before adding the lowland farms and roads.
-  crownShade = clamp(5.2 * (trees.g - .086), -.36, .49);
+  crownShade = clamp(5.2 * (trees.g - .066), -.36, .49);
   // Scattered orchards. The spacing and offsets follow individual lots.
   if (rotation < .19 && pick > .44 && detail > 0.) {
     vec2 rows = lanes / (7.6 + family * 3.);

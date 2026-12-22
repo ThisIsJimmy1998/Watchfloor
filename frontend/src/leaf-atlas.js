@@ -199,7 +199,7 @@ function paint() {
         // A little light from above separates one leaf mass from the next.
         const lift = .74 + .36 * (w * n[3 * a + 1] + u * n[3 * b + 1] + v * n[3 * d + 1]);
         for (let i = 0; i < 3; i++)
-          px[e + i] = Math.min(255, lo[o + i] * lift * (w * c[3 * a + i] + u * c[3 * b + i] + v * c[3 * d + i]) / LEAF[i] * STORED * 1.3);
+          px[e + i] = Math.min(255, lo[o + i] * lift * (w * c[3 * a + i] + u * c[3 * b + i] + v * c[3 * d + i]) / LEAF[i] * STORED * 1.32);
         px[e + 3] = 255;
       }
     }
