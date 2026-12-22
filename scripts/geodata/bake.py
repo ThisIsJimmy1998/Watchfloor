@@ -379,6 +379,7 @@ def bake(cache_dir, out_dir, only=None, log=print):
     areas = [a for a in CONFIG["areas"] if not only or a["id"] in only]
     have = {level: set(cache.tiles(level)) for level in PER}
     def cells(a): w, s, e, n = (round(v * 10) for v in a["bbox"]); return {(x, y) for x in range(w, e) for y in range(s, n)} & have[2]
+    have[0] &= {(x, y) for w in ("wave1", "wave2") for a, b, c, d in CONFIG["theatre"][w] for x in range(a, c + 1) for y in range(b, d + 1)}
     if only: have[2] = set().union(*map(cells, areas))
     layers = {level: {t: "" for t in sorted(have[level])} for level in PER}
     def put(level, t, letter, data):
