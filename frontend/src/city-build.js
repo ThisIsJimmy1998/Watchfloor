@@ -7,6 +7,7 @@
 // The blocks are the painted ones. `cityGrid` below is the lattice the shader paints (a district's streets turned by
 // its own angle, 80 m blocks in a core and 140 m outside), in arithmetic that is exact in a shader's floats and in
 // JavaScript alike, so a building stands on its painted block and a street runs between.
+import {surfaceUniforms} from './surface-material.js';
 import * as THREE from 'three';
 import {look,paintMaterial} from './target-core.js';
 import {fieldLeaves} from './field-leaves.js';
@@ -301,9 +302,9 @@ export function cityWriter(accept = null, landHeight = null) {
 export function cityMaterial(lights) {
   const m = new THREE.MeshStandardMaterial({vertexColors: true, roughness: .82, metalness: 0});
   m.onBeforeCompile = shader => {
-    shader.uniforms.wfSensor = look.sensor; shader.uniforms.wfCityLights = lights;
+    shader.uniforms.wfSensor = look.sensor; shader.uniforms.wfCityLights = lights; Object.assign(shader.uniforms, surfaceUniforms);
     shader.vertexShader = 'attribute vec2 tone;\nattribute vec3 face;\nvarying vec2 vTone;\nvarying vec3 vFace;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvTone = tone; vFace = face;');
-    shader.fragmentShader = 'uniform float wfSensor, wfCityLights;\nvarying vec2 vTone;\nvarying vec3 vFace;\nfloat wfLitPane = 0.;\n' + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+    shader.fragmentShader = 'uniform sampler2D wfkTile;\nuniform float wfSensor, wfCityLights;\nvarying vec2 vTone;\nvarying vec3 vFace;\nfloat wfLitPane = 0.;\n' + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
       // A face number is interpolated in raster space. Round it before
       // hashing it, or a single window can have thousands of different
       // blind positions across its panes as the eye moves.
@@ -376,6 +377,19 @@ export function cityMaterial(lights) {
         float corrugation = .083 * cos(course.x * 6.283) - .066 * step(.83, fract(course.y));
         float rain = .053 * sin(vFace.x * 4.8 + sin(vFace.y * 1.9) * .54);
         diffuseColor.rgb *= 1. + fade * (.24 * (weathered - .5) - .23 * rib + rain) + sheet * corrugation;
+      }
+      // Weather: soot down the walls, stains and chalked patches on the roofs, no two blocks alike. Read in the
+      // district's metres, so it holds still under a moving camera.
+      if (wfSensor < .5 && wfBuilding >= 0.) {
+        vec2 at = vFace.xy + 31. * vec2(fract(wfBuilding * .754), fract(wfBuilding * .569));
+        vec4 near = texture2D(wfkTile, at / 13.), wide = texture2D(wfkTile, at.yx / 71.);
+        vec3 paint = diffuseColor.rgb; float grey = dot(paint, vec3(.2126,.7152,.0722));
+        bool wall = vFace.y > -.5;
+        paint = mix(vec3(grey), paint, .8) / (1. + .6 * max(0., grey - .4));
+        paint *= 1. + .5 * (near.r - .5) + .55 * (wide.r - .5);
+        if (wall) paint *= 1. - .3 * smoothstep(.5, .82, texture2D(wfkTile, vec2(at.x / 5., at.y / 60.)).r);
+        else { paint *= 1. - .34 * smoothstep(.5, .72, .6 * wide.r + .4 * near.r); paint = mix(paint, vec3(.2,.1,.055), .3 * smoothstep(.58, .8, .5 * near.r + .5 * wide.g)); }
+        diffuseColor.rgb = paint;
       }
       diffuseColor.rgb *= 1. - .083 * wfCityLights;
       if (wfSensor > .5) diffuseColor.rgb = vec3(wfSensor < 1.5 ? pow(vTone.x, 1.6) : .08 + .8 * vTone.y);`)
