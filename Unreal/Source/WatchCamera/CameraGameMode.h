@@ -18,6 +18,7 @@ private:
     UPROPERTY() TObjectPtr<class UDirectionalLightComponent> Sun;
     UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> Surface;
     UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> Wash;
+    UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> Rotor;
     UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> SeaMaterial;
     UPROPERTY() TObjectPtr<class UProceduralMeshComponent> Sea;
     UPROPERTY() TArray<TObjectPtr<class UProceduralMeshComponent>> Pool;

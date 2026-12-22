@@ -27,6 +27,7 @@ for (const kind of ['fighter', 'uav']) {
     assert.equal(sortieParts(kind), parts);
     const names = ['body', 'nose', 'port', 'starboard'];
     if (kind === 'fighter') names.push('nose_door', 'port_door', 'starboard_door');
+    else names.push('prop');
     assert.deepEqual(Object.keys(parts).sort(), names.sort());
     faces(parked.geometry, counts, 1);
     for (const [name, geometry] of Object.entries(parts)) {
@@ -36,7 +37,21 @@ for (const kind of ['fighter', 'uav']) {
       assert.equal(data.readUInt32LE(4), geometry.attributes.position.count);
       const {min, max} = new THREE.Box3().setFromBufferAttribute(geometry.attributes.position);
       if (name === 'body') assert.ok(min.y > (kind === 'fighter' ? 1.3 : .74));
-      else {
+      else if (name === 'prop') {
+        assert.ok(min.x > -5.3 && max.x < -5.12);
+        const positions = geometry.attributes.position;
+        const tips = new Set();
+        for (let i = 0; i < positions.count; i++) {
+          const y = positions.getY(i) - 1.78, z = positions.getZ(i);
+          const radius = Math.hypot(y, z);
+          assert.ok(radius > .149 && radius < 1.151);
+          if (radius < 1.149) continue;
+          const phase = (Math.atan2(z, y) - .5) * 3 / (2 * Math.PI);
+          assert.ok(Math.abs(phase - Math.round(phase)) < .013);
+          tips.add(Math.round(phase));
+        }
+        assert.equal(tips.size, 3);
+      } else {
         if (name.endsWith('_door')) {
           assert.ok(min.y > 1.2 && max.y > 1.9);
           if (name === 'nose_door') assert.ok(min.x > 5 && min.z > 0);

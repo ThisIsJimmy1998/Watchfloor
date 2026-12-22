@@ -46,7 +46,12 @@ export function encodeMesh(geometry, material) {
     const finish=coat?.getX(i), optical=finishes?.[finish];
     d.setUint8(j+20, byte(optical?.roughness ?? material.roughness ?? .8));
     d.setUint8(j+21, byte(optical?.metalness ?? material.metalness ?? 0));
-    if (geometry.surfaceKind) {
+    if (geometry.userData?.rotor) {
+      // Time-integrated blade coverage, sampled at native resolution.
+      // Only the running propeller uses alpha in the roughness slot.
+      d.setUint8(j+20,byte(c.getW(i)));
+      d.setUint8(j+23,13);
+    } else if (geometry.surfaceKind) {
       d.setUint8(j+22,geometry.surfaceKind);
       if (geometry.attributes.coast) d.setUint8(j+23,byte(geometry.attributes.coast.getX(i)));
     } else if (coat) {
@@ -310,7 +315,8 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state, came
         bound.radius = rig ? 14 : fixture[0]*o.matrixWorld.getMaxScaleOnAxis();
         if (!lens.intersectsSphere(bound)) return;
       } else {
-        if (!o.isMesh || o.isInstancedMesh || !o.material?.visible || o.material.transparent) return;
+        if (!o.isMesh || o.isInstancedMesh || !o.material?.visible ||
+            (o.material.transparent && !o.geometry.userData?.rotor)) return;
         const a = o.geometry.attributes;
         if (!id && !(a.position && a.color && a.normal && a.tone)) return;
         // The field's weathered facades, lamps and distant skyline use
@@ -448,13 +454,25 @@ export function unrealCamera(scene, camera, sun, sky) {
       // border onto a solid, even under subpixel reprojection.
       vec3 solid(ivec2 p,ivec2 edge) {
         vec4 c=texelFetch(feed,clamp(p,ivec2(0),edge),0);
-        return c.a>.5 ? c.rgb : vec3(0.);
+        return c.a>.999 ? c.rgb : vec3(0.);
       }
       void main() {
         vec3 previous=warp*vec3(screenXY,1.);
         if (previous.z<=0. || any(greaterThan(abs(previous.xy),vec2(previous.z)))) discard;
         vec2 sampleUV=.5+.5*vec2(1.,-1.)*previous.xy/previous.z;
         vec4 color=texture2D(feed,sampleUV);
+        // Coverage bytes 2..254 identify a turning blade over sky or
+        // local scenery. Read the same texel as the depth test, before
+        // filtering could turn a solid edge into a translucent rotor.
+        float opacity=1.;
+        if(hasDepth && color.a>.005 && color.a<.999) {
+          ivec2 size=textureSize(feed,0);
+          vec4 tap=texelFetch(feed,min(ivec2(sampleUV*vec2(size)),size-1),0);
+          if(tap.a>.005 && tap.a<.999) {
+            opacity=tap.a;
+            color=vec4(tap.rgb,1.);
+          }
+        }
         if(color.a<.5) discard;
         if(color.a<.999) {
           ivec2 edge=textureSize(feed,0)-1;
@@ -476,7 +494,7 @@ export function unrealCamera(scene, camera, sun, sky) {
           if (projected.w<=0. || abs(projected.z)>projected.w) discard;
           gl_FragDepth=.5+.5*projected.z/projected.w;
         }
-        gl_FragColor=vec4(color.rgb/max(color.a,.5),1.);
+        gl_FragColor=vec4(color.rgb/max(color.a,.5),opacity);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`

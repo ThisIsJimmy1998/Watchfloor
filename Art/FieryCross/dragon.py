@@ -254,7 +254,8 @@ def cockpit():
         rail.append(oval((x,0,z-.02),Y*(w+.036),Z*.077,32))
     glazing=loft('Smoke tinted glass',rows,'glass')
     loft('Sill',rail,'frame')
-    for j in [9,30,36]:
+    hoops=(9,30,36)
+    for j in hoops:
         bead(rows[j][:21],.022 if j==30 else .014,'frame','Canopy hoop')
     for s in SIDES:
         bead([r[0 if s>0 else 20] for r in rail],.019,'line')
@@ -264,6 +265,7 @@ def cockpit():
     spine=[(4.18,3.514,.334,.211),(3.02,3.529,.489,.184),
            (1.614,3.436,.473,.173),(-.573,3.292,.274,.068)]
     loft('Dorsal fairing',[oval((x,0,z),w*Y,h*Z,24) for x,z,w,h in curve(spine)],'skin')
+    return glazing,tuple(rows[j][0].x for j in hoops)
 
 
 def engine(s):
@@ -479,12 +481,29 @@ def smooth(x):
     return x*x*(3.-2*x)
 
 
-def finish():
+def canopy_color(vertex,hoops,smoke,sky):
+    # Opaque glass. Fade the reflected sky into the smoked lower pane as
+    # the surface turns down towards the sill. Keep the hoop seals in shade.
+    x,y,z=vertex.co
+    up=vertex.normal.z
+    sill=smooth((z-3.244-(7.711-x)*.064-.045)/.18)
+    seal=1-.72*exp(-(min(abs(x-h) for h in hoops)/.066)**2)
+    # The seat interrupts the reflection below the crown. Two soft patches
+    # follow the curved shoulders of the forward screen and aft glazing.
+    seat=exp(-((x-6.09)/.258)**2)*smooth((.98-up)/.24)
+    screen=exp(-((x-6.98)/.405)**2-((up-.76)/.164)**2)
+    aft=exp(-((x-5.26)/.476)**2-((up-.83)/.128)**2)
+    haze=.085+.30*smooth((up-.32)/.62)
+    amount=sill*seal*(haze*(1-.85*seat)+.59*screen+.36*aft)
+    return [p+(d-p)*amount for p,d in zip(smoke,sky)]
+
+
+def finish(glazing,hoops):
     # Common world-space pigment fields keep adjacent bevels and fairings in register.
     # CORNER storage retains crisp panel boundaries where two materials share a vertex.
     dark=linear('535c68')
     pale=linear('7e8791')
-    reflection=linear('65778b')
+    reflection=linear('9fbacc')
     palette={key:linear(value) for key,value in PALETTE.items()}
     for me in bpy.data.meshes:
         colors=me.color_attributes.new(name='Color',type='FLOAT_COLOR',domain='CORNER')
@@ -505,10 +524,8 @@ def finish():
                         amount=.05+.87*smooth((field+.061+.29*smooth((abs(y)-3)/3)
                                              +.41*smooth(z-3.47))/.278)
                         rgb=[p+(d-p)*amount for p,d in zip(pale,dark)]
-                    if key=='glass':
-                        rim=exp(-((abs(y)-.274)/.117)**2)*smooth((z-3.38)/.364)
-                        glint=.69*rim*exp(-((x-6.577)/.834)**2)
-                        rgb=[p+(d-p)*glint for p,d in zip(rgb,reflection)]
+                    if me==glazing:
+                        rgb=canopy_color(me.vertices[vid],hoops,rgb,reflection)
                     variation=(.039*sin(6.21*x-2.91*y)+.028*sin(19.642*y+4.11*z)
                                +.016*sin(37.13*x+71.31*z))
                     dirt=.21*smooth((-x-6.833)/2.92)*exp(-((abs(y)-1.25)/.57)**2)
@@ -520,7 +537,7 @@ def finish():
 def build():
     init()
     hull()
-    cockpit()
+    glazing,hoops=cockpit()
     for side in SIDES:
         engine(side)
     collection('05  •  Delta and foreplanes')
@@ -532,7 +549,7 @@ def build():
         for kind in ('Fin','Ventral'):
             foil(side,kind)
     gear()
-    finish()
+    finish(glazing,hoops)
     objects=list(bpy.context.scene.objects)
     bounds=[(min(p[i] for o in objects for p in o.bound_box),
              max(p[i] for o in objects for p in o.bound_box)) for i in range(3)]

@@ -1,6 +1,7 @@
 // Live runs use a separate QA launcher specified by WATCHFLOOR_URL.
 // --protocol exercises the camera and shutter with synthetic depth over
 // an intercepted transport. It does not produce native image evidence.
+import {waterBands} from './water-bands.mjs';
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
@@ -24,6 +25,7 @@ const {outputFiles}=await build({
     import {destination} from './frontend/src/geo.js';
     import {STANDS,apronAt,AIRFRAMES,WING_DELAY} from './frontend/src/sorties.js';
     import {sortieParts} from './frontend/src/target-vehicles.js';
+    import {sortiePropeller} from './frontend/src/sortie-rig.js';
     import {aircraftMaterial} from './frontend/src/aircraft-finish.js';
     import {encodeMesh} from './frontend/src/unreal-camera.js';
     import world from './frontend/tests/fixtures/world-42.json';
@@ -38,11 +40,13 @@ const {outputFiles}=await build({
       const lens=document.querySelector('canvas'),size={width,height:width*3/4};
       const s=sorties.find(s=>s.taxi>0),jet=variant==='true',air=AIRFRAMES[s.slots.length];
       const lift=s.off+air.unstick/air.push;
-      const ids={};
-      for(const [name,g] of Object.entries(sortieParts(jet?'fighter':'uav'))) {
+      const ids={}, parts={...sortieParts(jet?'fighter':'uav')};
+      const blur=!jet && sortiePropeller();
+      if(blur) parts.rotor=blur.geometry;
+      for(const [name,g] of Object.entries(parts)) {
         if(jet) ids[name]='dragon_'+name;
         else {
-          const hash=await crypto.subtle.digest('SHA-256',encodeMesh(g,aircraftMaterial()));
+          const hash=await crypto.subtle.digest('SHA-256',encodeMesh(g,name==='rotor'?blur.material:aircraftMaterial()));
           ids[name]=Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
         }
       }
@@ -53,8 +57,18 @@ const {outputFiles}=await build({
           azimuth:151,elevation:54,slantKm:12,gsd:.047,extent:1200,zoom:1200/42,cover:0,
           dazzle:0,jam:0,dark:false,radarTrack:22};
         if(!view.orbital) {
-          const fold=name==='fold',range=fold?62:112,dh=fold?-6:2,span=jet?34:22;
-          const yaw=21+f.heading+(fold?124:90),alt=f.y+2.9+(jet?2.9:1.82)+dh;
+          let az=90,dh=2,range=112,span=jet?34:22,above=jet?2.9:1.82;
+          if(name==='fold'){az=124;dh=-6;range=62;}
+          if(name==='climb'){az=112;dh=42;range=260;span=37;}
+          if(name==='hood'){az=121;dh=8;range=34;span=16;above=3.2;}
+          if(name==='top'){az=108;dh=27;range=72;span=28;above=3.2;}
+          if(['start','taxi','disc','next'].includes(name)){
+            az=18;dh=2;range=36;span=7;above=1.78;
+            // The first few metres of taxi are in reverse.
+            const r=(name==='start'?-90:f.heading)*Math.PI/180;
+            view.at=toGeo(pir,...toSite([f.u-5.21*Math.cos(r),f.v-5.21*Math.sin(r)]));
+          }
+          const yaw=21+(name==='start'?-90:f.heading)+az,alt=f.y+2.9+above+dh;
           view.free={...destination(view.at,yaw+180,range/1000),yaw,alt,agl:Math.max(.6,alt-2.9),
             pitch:Math.atan2(-dh,range)*180/Math.PI,fov:2*Math.atan(span/2/Math.hypot(range,dh))*180/Math.PI,ifov:.000018};
         }
@@ -63,7 +77,7 @@ const {outputFiles}=await build({
         const {nativeSample:seq,nativeSettled:settled}=sensor.stats();
         return {seq,settled};
       };
-      return {ids,lift,wing:lift+WING_DELAY-.4,touch:s.on};
+      return {ids,lift,wing:lift+WING_DELAY-.4,touch:s.on,taxi:s.taxi};
     };
   `}
 });
@@ -112,9 +126,10 @@ async function inspect(variant) {
   });
   await page.goto(url.href);
   await page.addScriptTag({content:outputFiles[0].text});
-  const {ids,lift,wing,touch}=await page.evaluate(args=>window.watch(...args),[variant,protocol?320:960]);
+  const {ids,lift,wing,touch,taxi}=await page.evaluate(args=>window.watch(...args),[variant,protocol?320:960]);
   const draw=(...args)=>page.evaluate(a=>window.draw(...a),args);
   const jet=variant==='true', kind=jet?'fighter':'uav';
+  let disc;
   async function hold(name,t,shot=false) {
     const deadline=Date.now()+180000;
     let frame=await draw(name,t,shot);
@@ -134,9 +149,25 @@ async function inspect(variant) {
     const centre=bodies[0].m;
     const nearby=packet.objects.filter(o=>Math.hypot(o.m[12]-centre[12],o.m[14]-centre[14])<12);
     assert(!nearby.some(o=>o.id==='dragon'),'parked mesh over the moving fighter');
-    for(const [part,id] of Object.entries(ids))
-      assert.equal(nearby.filter(o=>o.id===id).length,part==='body'||name!=='up'?1:0,kind+' '+part+' at '+name);
+    const gear=!['up','climb','top','disc','next'].includes(name);
+    for(const [part,id] of Object.entries(ids)) {
+      const visible=part==='body'||(part==='prop'?name==='start':part==='rotor'?name!=='start':gear);
+      assert.equal(nearby.filter(o=>o.id===id).length,Number(visible),kind+' '+part+' at '+name);
+    }
+    if(name==='disc'||name==='next') {
+      const m=nearby.find(o=>o.id===ids.rotor).m.slice(4,11);
+      if(name==='next') assert.notDeepEqual(m,disc,'propeller froze during flight');
+      else if(disc) assert.deepEqual(m,disc,'rotor phase drifted on rewind');
+      else disc=m;
+    }
     if(!protocol) {
+      if(name==='climb') {
+        for(const y of [12,112,516]) {
+          const stats=await page.evaluate(waterBands,[40,y,880,146]);
+          console.log('Fiery Cross water',y,stats);
+          assert(stats.bands<3.5 && stats.detail>1,'striped or featureless water in the climb');
+        }
+      }
       const image=await page.evaluate(()=>document.querySelector('canvas').toDataURL().split(',')[1]);
       await writeFile(new URL(kind+'-'+name+(shot?'-still':'')+'.png',output),Buffer.from(image,'base64'));
     }
@@ -147,7 +178,18 @@ async function inspect(variant) {
     const t=lift-.4, first=await hold('rotate',t);
     assert.equal((await draw('rotate',t+.15)).seq,null,'takeoff left a second image');
     assert.equal(await hold('rotate',t),first,'lost the held takeoff on rewind');
-    if(jet) await hold('wing',wing);
+    if(jet) {
+      await hold('wing',wing);
+      await hold('hood',t);
+      await hold('climb',lift+34);
+      await hold('top',lift+34);
+    } else {
+      await hold('start',taxi+.65);
+      await hold('taxi',taxi+36);
+      const aft=await hold('disc',lift+84);
+      await hold('next',lift+84+.018);
+      assert.equal(await hold('disc',lift+84),aft,'lost propeller pose on rewind');
+    }
     await hold('fold',lift+(jet?14.5:52));
     await hold('up',lift+(jet?34:84));
     await hold('landing',touch-.15);

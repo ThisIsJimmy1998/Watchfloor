@@ -121,6 +121,11 @@ void ACameraGameMode::BeginPlay()
     Stage = GetWorld()->SpawnActor<AActor>();
     Surface = UMaterialInstanceDynamic::Create(Master, this);
     Wash = UMaterialInstanceDynamic::Create(Foam, this);
+    if (UMaterialInterface* Exposure = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Camera/M_Rotor.M_Rotor")))
+    {
+        Exposure->EnsureIsComplete();
+        Rotor = UMaterialInstanceDynamic::Create(Exposure, this);
+    }
     // The sea is optional. Older content bundles still support solid captures.
     if (UMaterialInterface* Ocean = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Camera/M_Sea.M_Sea")))
     {
@@ -180,6 +185,10 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
     if (Terrain > 15) return false;
     const bool LampTags = Key.Len() == 64 && !Terrain;
     const bool Breaker = IsWash(Key);
+    // A running propeller uses byte 20 for blade coverage. Do not
+    // substitute an opaque disc if the optional material is absent.
+    const bool Spinning = LampTags && Raw[12 + STRUCT_OFFSET(FSample, Reserved) + 1] == 13;
+    if (Spinning && !Rotor) return false;
     // Wet streaks stay fixed to each asset when it moves or the camera
     // recentres. The extra UV channels already exist on each proc vertex.
     RockXY.Reserve(N);
@@ -193,6 +202,7 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
     {
         FSample V;
         FMemory::Memcpy(&V, Raw.GetData()+12+I*24, 24);
+        if (Spinning && (V.Reserved[0] || V.Reserved[1] != 13)) return false;
         const FVector Position(V.X, V.Z, V.Y);
         if (Position.ContainsNaN() || Position.GetAbsMax() > 1.e6) return false;
         // The browser sea covers submerged geometry at the waterline.
@@ -230,8 +240,8 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
     Part->CreateMeshSection(0, Points, Triangles, Normals, Sensor, Finish, RockXY, RockZ, Colors, {}, false);
     // Foam receives light, but its lace must never cast opaque bars.
     // A recycled slot can next hold an ordinary solid hull.
-    Part->SetCastShadow(!Breaker);
-    Part->SetMaterial(0, Breaker ? Wash.Get() : Surface.Get());
+    Part->SetCastShadow(!Breaker && !Spinning);
+    Part->SetMaterial(0, Spinning ? Rotor.Get() : Breaker ? Wash.Get() : Surface.Get());
     return true;
 }
 
@@ -356,7 +366,13 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     if (FMath::Abs(P.Determinant()) < 1.e-20 || P.M[0][0] <= 0 || P.M[1][1] <= 0) return;
     Capture->SetWorldLocationAndRotation(Axis(C+12)*100., FRotationMatrix::MakeFromXZ(-Axis(C+8), Axis(C+4)).Rotator());
     Capture->FOVAngle = FMath::Clamp(float(FMath::RadiansToDegrees(2.*FMath::Atan(1./P.M[0][0]))), .05f, 165.f);
-    Surface->SetScalarParameterValue(TEXT("Sensor"), Mode == TEXT("EO") ? 0 : Mode == TEXT("IR") ? 2 : 1);
+    const float Sensor = Mode == TEXT("EO") ? 0.f : Mode == TEXT("IR") ? 2.f : 1.f;
+    Surface->SetScalarParameterValue(TEXT("Sensor"), Sensor);
+    if (Rotor)
+    {
+        Rotor->SetScalarParameterValue(TEXT("Sensor"), Sensor);
+        Rotor->SetScalarParameterValue(TEXT("Sky"), FMath::Clamp(Ambient, 0., 10.));
+    }
     Surface->SetScalarParameterValue(TEXT("Sky"), FMath::Clamp(Ambient, 0., 10.));
     double ShoreClock = 0.;
     View->TryGetNumberField(TEXT("shoreClock"), ShoreClock);
@@ -401,6 +417,7 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     const FVector Eye = Capture->GetComponentLocation();
     const FVector Forward = Capture->GetForwardVector();
     double Nearest = TNumericLimits<double>::Max(), Farthest = 0.;
+    TArray<UProceduralMeshComponent*, TInlineAllocator<4>> Rotors;
     int32 LiveVertices = 0, Submitted = 0;
     for (const auto& Value : *Objects)
     {
@@ -488,6 +505,7 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
             Part->SetCustomPrimitiveDataVector2(8, FVector2D(FMath::Clamp(Curve[2],0.,1.e-5), FMath::Clamp(Curve[3],0.,1.e-5)));
         }
         Part->SetVisibility(true);
+        if (Rotor && Part->GetMaterial(0) == Rotor.Get()) Rotors.Add(Part);
         ++Submitted;
         const double Depth = FVector::DotProduct(Part->Bounds.Origin - Eye, Forward);
         const double Extent = FVector::DotProduct(Part->Bounds.BoxExtent, Forward.GetAbs());
@@ -540,9 +558,8 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     Capture->CustomProjectionMatrix = P;
     Sun->SetDynamicShadowDistanceMovableLight(float(FMath::Clamp(Farthest * 1.002 + 5000., 10000., 1.e8)));
 
-    // Use a single colour and depth capture so a move or a replay seek can
-    // never pair surfaces with the previous request. The depth channel is
-    // in centimetres. A half float overflows beyond 655 metres.
+    // Read colour and depth together. The depth channel is in centimetres.
+    // A half float overflows beyond 655 metres.
     const EPixelFormat Format = WithDepth ? PF_A32B32G32R32F : PF_FloatRGBA;
     Capture->CaptureSource = WithDepth ? SCS_SceneColorSceneDepth : SCS_SceneColorHDR;
     if (Target->SizeX != W || Target->SizeY != H || Target->GetFormat() != Format)
@@ -554,14 +571,34 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     // The next request can jump from a ship to an overhead replay, or
     // replace dock equipment in the same view. Never reuse visibility
     // queries from a different sample to hide newly submitted geometry.
-    Capture->bCameraCutThisFrame = true;
-    Capture->CaptureScene();
-    FReadSurfaceDataFlags Flags(RCM_MinMax);
-    Flags.SetLinearToGamma(false);
-    // ReadPixels on a float surface normalizes by the brightest specular
-    // highlight in each channel. Retain absolute radiance across shots.
-    TArray<FLinearColor> Pixels;
-    if (!Target->GameThread_GetRenderTargetResource()->ReadLinearColorPixels(Pixels, Flags) || Pixels.Num() != W*H) return;
+    auto ReadScene = [&](TArray<FLinearColor>& Samples)
+    {
+        Capture->bCameraCutThisFrame = true;
+        Capture->CaptureScene();
+        FReadSurfaceDataFlags Flags(RCM_MinMax);
+        Flags.SetLinearToGamma(false);
+        // Retain absolute radiance across shots, including specular peaks.
+        return Target->GameThread_GetRenderTargetResource()->ReadLinearColorPixels(Samples, Flags)
+            && Samples.Num() == W*H;
+    };
+    // Preserve the scene behind a turning blade. Only shots containing
+    // rotors need the extra pass. Both use the same frozen camera, clock
+    // and projection, including on a backwards satellite seek.
+    TArray<FLinearColor> Pixels, Blades;
+    for (auto* Part : Rotors) Capture->HideComponent(Part);
+    const bool ValidScene = ReadScene(Pixels);
+    if (!Rotors.IsEmpty()) Capture->ClearHiddenComponents();
+    if (!ValidScene) return;
+    if (WithDepth && !Rotors.IsEmpty())
+    {
+        const auto PreviousMode = Capture->PrimitiveRenderMode;
+        Capture->PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
+        for (auto* Part : Rotors) Capture->ShowOnlyComponent(Part);
+        const bool ValidBlades = ReadScene(Blades);
+        Capture->ClearShowOnlyComponents();
+        Capture->PrimitiveRenderMode = PreviousMode;
+        if (!ValidBlades) return;
+    }
     TArray<uint8> Reply;
     Reply.SetNumUninitialized(4 + (WithDepth ? 8 : 4)*Pixels.Num());
     FMemory::Memcpy(Reply.GetData(), &LastSeq, 4);
@@ -572,13 +609,37 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     const double Clip = P.M[2][2] < 0. ? -P.M[3][2]/P.M[2][2] : TNumericLimits<double>::Max();
     const double Limit = FMath::Min(Farthest + 500., Clip * .999998);
     bool Covered = false;
-    for (const FLinearColor& Linear : Pixels)
+    for (int32 I = 0; I < Pixels.Num(); ++I)
     {
+        const FLinearColor& Linear = Pixels[I];
+        const bool SeaPixel = WithSea && Linear.R >= 16.f && Linear.R <= 17.f &&
+            Linear.G >= 16.f && Linear.G <= 17.f && Linear.B >= 16.f && Linear.B <= 17.f;
+        if (!Blades.IsEmpty())
+        {
+            const FLinearColor& Blade = Blades[I];
+            // A nearer strut or spinner occludes the exposure. Blend in
+            // linear light over a native surface. For sky or wave data
+            // pass coverage on to the lens with the blade's own depth.
+            const bool Solid = !SeaPixel && Linear.A > 0.f && Linear.A < Limit;
+            if (Blade.B > .5f && Blade.G > .006f && Blade.A > 0.f && Blade.A < Limit &&
+                (!Solid || Blade.A < Linear.A))
+            {
+                const float Opacity = FMath::Clamp(Blade.G, 0.f, 1.f);
+                const FLinearColor Pigment(Blade.R, Blade.R, Blade.R);
+                const FColor Pixel = (Solid ? FMath::Lerp(Linear, Pigment, Opacity) : Pigment).ToFColor(false);
+                const float Metres = Blade.A * .01f;
+                FMemory::Memcpy(Distances, &Metres, sizeof(float));
+                Distances += sizeof(float);
+                *Out++ = Pixel.R; *Out++ = Pixel.G; *Out++ = Pixel.B;
+                *Out++ = Solid ? 255 : FMath::Clamp(FMath::RoundToInt(Opacity*255.f), 2, 254);
+                Covered = true;
+                continue;
+            }
+        }
         // M_Sea occupies a reserved HDR band. Hardware depth has already
         // selected the nearest surface. Only visible water gets alpha 1
         // and zero depth, leaving browser terrain and hulls in front of it.
-        if (WithSea && Linear.R >= 16.f && Linear.R <= 17.f &&
-            Linear.G >= 16.f && Linear.G <= 17.f && Linear.B >= 16.f && Linear.B <= 17.f)
+        if (SeaPixel)
         {
             *Out++ = uint8(FMath::RoundToInt((Linear.R - 16.f)*255.f));
             *Out++ = uint8(FMath::RoundToInt((Linear.G - 16.f)*255.f));

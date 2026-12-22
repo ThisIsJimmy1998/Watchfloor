@@ -79,6 +79,16 @@ For an offline check, run the same command with `--protocol`. An in-memory servi
 
 The parked fighter uses `dragon.wfr`. The seven `dragon_*.wfr` meshes for the moving aircraft share the same origin. Regenerate them together from `Art/FieryCross/Dragon.blend` with `Art/export.py`. The test in `frontend/tests/sortie-rig.test.js` checks that the combined parts preserve every original triangle, surface normal, colour and sensor value.
 
+The Fiery Cross UAV starts and stops its rear propeller on the watch clock. As it gains speed, a swept three-dimensional blade exposure replaces the individual blades. Pausing and rewinding recover the same phase. The sortie check includes startup, taxi and two close views 18 ms apart. It also measures reflected light on the water above and below the climbing fighter.
+
+Running propellers use WFR1 bytes 22 and 23 set to 0 and 13 on every vertex. Byte 20 gives fractional blade coverage. Unreal renders these meshes separately at the same time and projection as the solid scene. A nearer spinner or wing can hide them. Over solid geometry the renderer combines the two images in linear light. Over local scenery the camera carries coverage in alpha bytes 2 through 254 with the blade depth. Rebuild `M_Rotor` using the material command below with `rotor.py` in place of `surface.py`.
+
+Run the following check on the isolated launcher to inspect the raw EO, IR and SAR samples, blade coverage against clear space, occlusion by a nearer surface and repeatability after a seek.
+
+```bash
+node frontend/tests/unreal-rotor.browser.mjs
+```
+
 The airfield test uses the parked observer during takeoff at Basa, Bautista and Andersen. It advances the clock by 0.14 seconds and checks that the old aircraft image disappears and that rewinding restores the held sample. It repeats the check on a passing van at Basa. Inspect the captures in `work/airfields/` for wheel contact during rotation and landing, gear movement in the climb and continuous shadows in both zoomed water tower views. The additional inspection angles are local to this test.
 
 The same check books a local response alongside a routine flight of the same aircraft type. Both identifiers must reach Unreal in one exposure. Compare the runway with the parallel taxiway in the `*-pair.png` pictures. The night views use the watch weather. The C-17 rain views set full cloud cover while looking across the pavement at low altitude.

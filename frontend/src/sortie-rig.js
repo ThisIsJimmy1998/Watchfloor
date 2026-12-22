@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import {sortieParts} from './target-vehicles.js';
 import {sortieAttitude} from './sortie-attitude.js';
+import {propellerBlur} from './aircraft-finish.js';
 
 const rad=Math.PI/180, smooth=THREE.MathUtils.smoothstep;
 const pivot=new THREE.Vector3(), rotation=new THREE.Euler(), shift=new THREE.Vector3();
@@ -62,14 +63,59 @@ function silhouette(plane,shadow,sun,seaY) {
   shadow.matrixWorldNeedsUpdate=true;
 }
 
+export const sortiePropeller=()=>propellerBlur(3,1.15,{sar:.5,ir:.5,tip:.9});
+
+// Integrate a smooth start and stop against watch time. A whole number
+// of blade passages leaves the prop in exactly the parked orientation.
+// Both meshes use the same hub. The authored blades are already clocked
+// half a radian and have coordinates relative to the aircraft.
+function pusher(plane,geometry) {
+  const blades=new THREE.Mesh(geometry,plane.material);
+  blades.name='prop';
+  blades.castShadow=blades.receiveShadow=true;
+  blades.matrixAutoUpdate=false;
+  const blur=sortiePropeller();
+  blur.position.set(-5.21,1.78,0);
+  for (const m of [blades,blur]) {
+    m.userData.sortiePart=true;
+    plane.add(m);
+  }
+  return (flight,sortie,t)=>{
+    blades.userData.flight=blur.userData.flight=flight;
+    if (!flight) {
+      blades.visible=blur.visible=false;
+      return;
+    }
+    const ramp=4, period=2*Math.PI;
+    const duration=sortie.in-sortie.taxi, span=duration-ramp;
+    const speed=Math.round(span*41/period)*period/span;
+    const elapsed=t-sortie.taxi, left=sortie.in-t;
+    const edge=Math.min(elapsed,left);
+    const u=edge/ramp;
+    const run=edge<ramp ? ramp*u**3*(1-.5*u) : edge-ramp*.5;
+    const angle=((elapsed<=left ? run : span-run)*speed)%period;
+    blur.visible=edge>=1.2;
+    blades.visible=!blur.visible;
+    if (blur.visible) {
+      blur.rotation.x=angle+.5;
+      blur.updateMatrix();
+    } else {
+      pivot.copy(blur.position);
+      blades.matrix.makeRotationX(angle);
+      blades.matrix.setPosition(shift.copy(blur.position).sub(pivot.applyMatrix4(blades.matrix)));
+      blades.matrixWorldNeedsUpdate=true;
+    }
+  };
+}
+
 export function sortieRig(plane,shadow,kind,seaY) {
   const jet=kind==='fighter', parked=plane.geometry;
-  let split, hinges;
+  let split, hinges, spin;
   function assemble() {
     split=sortieParts(kind);
     hinges=[];
     for (const [name,geometry] of Object.entries(split)) {
-      if (name==='body') continue;
+      if (name==='body' || name==='prop') continue;
       const part=new THREE.Mesh(geometry,plane.material);
       part.name=name;
       part.castShadow=part.receiveShadow=true;
@@ -84,15 +130,17 @@ export function sortieRig(plane,shadow,kind,seaY) {
       shadow.add(flat);
       hinges.push({part,flat});
     }
+    if (!jet) spin=pusher(plane,split.prop);
   }
   return (a,spot,sortie,t,yaw,sun)=>{
     const {pitch,bank,gear}=sortieAttitude(a,spot,sortie,t);
-    const flying=a.phase==='air'||a.phase==='roll'||a.phase==='landing';
-    if (flying && !hinges) assemble();
-    plane.geometry=flying ? split.body : parked;
-    if (jet) plane.userData.unrealAsset=flying ? 'dragon_body' : 'dragon';
+    const moving=jet ? ['air','roll','landing'].includes(a.phase) : a.phase!=='parked';
+    if (moving && !hinges) assemble();
+    plane.geometry=moving ? split.body : parked;
+    if (jet) plane.userData.unrealAsset=moving ? 'dragon_body' : 'dragon';
     plane.userData.flight=a.phase==='parked' ? null : a;
-    plane.userData.articulated=flying;
+    plane.userData.articulated=moving;
+    spin?.(plane.userData.flight,sortie,t);
     // Lift the origin by the displacement of the axle, keeping a round
     // tyre on the runway as the nose rises and returns to the surface.
     const main=jet ? .9 : .7, radius=jet ? .52 : .26;
@@ -103,7 +151,7 @@ export function sortieRig(plane,shadow,kind,seaY) {
     silhouette(plane,shadow,sun,seaY);
     if (!hinges) return;
     for (const {part,flat} of hinges) {
-      part.visible=flying && gear>0;
+      part.visible=moving && gear>0;
       flat.visible=part.visible;
       part.userData.flight=plane.userData.flight;
       if (!part.visible) continue;

@@ -4,6 +4,8 @@ import {webcrypto} from 'node:crypto';
 import {setImmediate as settle} from 'node:timers/promises';
 import * as THREE from 'three';
 import {blueAircraft,crewMesh} from '../src/blue-aircraft.js';
+import {redAircraft} from '../src/red-aircraft.js';
+import {trafficAircraft} from '../src/traffic-aircraft.js';
 import {things} from '../src/target-models.js';
 import {sortieRig} from '../src/sortie-rig.js';
 import {AIRFRAMES, STANDS, apronAt} from '../src/sorties.js';
@@ -45,6 +47,35 @@ function setup(t,key,depth=true) {
   const group=new THREE.Group(), entry={key,pir:{key},scn:{group}};
   const draw=(time,shot)=>feed.update({mode:'EO',free:true},time,[{entry}],'sector',64,48,shot);
   return {group,feed,draw,packets,layer:scene.getObjectByName('WatchCamera')};
+}
+
+for(const [make,type,count] of [[blueAircraft,'MQ9',1],[redAircraft,'MALE',1],[trafficAircraft,'KC130',4]]) {
+  test(type+' sends each running propeller once and restores the local exposure',async t=>{
+    const {group,feed,draw,layer}=setup(t,'air/'+type);
+    const aircraft=make(type);
+    t.after(()=>aircraft.dispose());
+    group.add(aircraft.group);
+    const props=aircraft.group.children.filter(o=>o.geometry?.userData.rotor);
+    assert.equal(props.length,count);
+    const original=props.map(p=>p.material);
+    for(const ground of [false,true,false]) {
+      const time=ground?1:42;
+      aircraft.update({ground,phase:ground?'parked':'final'},time);
+      group.updateMatrixWorld(true);
+      const shot={};
+      draw(time,shot);
+      shot.sample=await shot.ready;
+      assert(shot.sample && !shot.sample.partial);
+      draw(time,shot);
+      assert(layer.visible);
+      for(const [i,p] of props.entries()) {
+        assert.equal(p.visible,!ground);
+        assert.equal(shot.sample.models.has(p.id),!ground);
+        if(!ground) feed.render(()=>assert(!p.material.colorWrite));
+        assert.equal(p.material,original[i]);
+      }
+    }
+  });
 }
 
 test('a rebuilt support team under a surviving aircraft holder cannot double on a shutter or rewind',async t=>{
@@ -144,25 +175,27 @@ for(const [variant,kind] of [['true','fighter'],['different','uav']]) {
     const s=flying.find(f=>f.seed===3 && f.variant===variant).sorties.find(s=>s.taxi>0);
     const air=AIRFRAMES[s.slots.length], lift=s.off+air.unstick/air.push, stand=STANDS[s.slots[0]];
     const {group,feed,draw,layer,packets}=setup(t,'FIGHTERS');
-    const mesh=things[kind](group,0,0,0), original=mesh.material, jet=kind==='fighter';
+    const mesh=things[kind](group,0,0,0), jet=kind==='fighter';
     const update=sortieRig(mesh,new THREE.Mesh(),kind,0);
     setCurve(-7200,1300,1/12742000);
     t.after(()=>setCurve());
     const fold=lift+(jet?16:58);
     let closing;
-    for(const time of [lift,fold,lift+90,s.on,s.in-3,fold]) {
+    for(const time of [s.taxi+.65,lift,fold,lift+90,s.on,s.in-3,fold]) {
       const a=apronAt([s],time,STANDS)[s.slots[0]];
       update(a,stand,s,time,0,new THREE.Vector3(0,1,0));
       group.position.copy(mesh.position).negate();
       group.updateMatrixWorld(true);
       const parts=[mesh,...mesh.children.filter(o=>o.visible)];
+      const materials=parts.map(o=>o.material);
       const shot={};
       draw(time,shot);
       shot.sample=await shot.ready;
       assert(shot.sample && !shot.sample.partial);
       const objects=packets.at(-1).objects;
       assert.equal(objects.length,parts.length);
-      assert.equal(parts.length,time===lift+90||time===s.in-3?1:jet?7:4);
+      const taxi=a.phase==='taxi'||a.phase==='taxi-in';
+      assert.equal(parts.length,jet ? (taxi||time===lift+90?1:7) : (time===lift+90?2:5));
       if(time===fold) {
         if(closing) assert.deepEqual(objects,closing);
         closing=objects;
@@ -182,7 +215,7 @@ for(const [variant,kind] of [['true','fighter'],['different','uav']]) {
       draw(time,shot);
       assert(layer.visible);
       feed.render(()=>assert(parts.every(p=>!p.material.colorWrite)));
-      assert(parts.every(p=>p.material===original));
+      assert(parts.every((p,i)=>p.material===materials[i]));
       draw(time+.05,shot);
       assert(!layer.visible,'a shutter cannot trail a moving aircraft');
     }

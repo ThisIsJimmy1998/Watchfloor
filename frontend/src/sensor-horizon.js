@@ -1394,6 +1394,16 @@ void main() {
       // parallel swells. Integrate the short wind chop along the ray
       // and retain the cross-track glints. The fixed integer rotation
       // preserves wrapping at both map-cell and watch-clock boundaries.
+      // Under magnification a grazing pixel can still resolve short
+      // chop across its narrow side. Sample at 0.6 m instead of 3 m,
+      // keeping the same whole-tile wrap for the map and the clock.
+      float fineSea = (1.-smoothstep(.19,.34,muv)) * (1.-smoothstep(1.5,5.,px));
+      if (fineSea > 0. && shore < 1.) {
+        vec2 uv = mat2(15.,20.,-20.,15.)*fieldUV + hSeaAt;
+        vec2 shortChop = textureLod(hGroundGrain,uv,max(0.,log2(max(px,.6)/.6))).rg - .5;
+        tip = mix(tip, .26*tip + .095*shortChop, fineSea);
+        facets = mix(facets,shortChop,fineSea);
+      }
       if (oblique > 0. && shore < 1.) {
         mat2 turn = mat2(3.,4.,-4.,3.);
         vec2 uv = turn*fieldUV + hSeaAt;
@@ -1417,7 +1427,7 @@ void main() {
       float D = exp(-tan2 / rough) / (3.14159 * rough * z * z * z * z), G = min(1., min(2. * z * muv / vh, 2. * z * m0 / vh));
       vec3 glint = .6 * sunl * (.02 + .98 * pow(1. - vh, 5.)) * D * G / (4. * max(muv, .04));
       float sparkle = clamp(1. + 4.2 * dot(facets, vec2(.8, .6)) + 1.45 * push.y, .08, 3.1);
-      glint *= .59 * sparkle;
+      glint *= .59 * sparkle * (1. - .45 * fineSea);
       float F = min(.02 + .98 * pow(1. - muv, 5.), .02 + .34 * (1. - muv));
       // (waves lean: what they mirror is the sky some way above the horizon, bluer and darker than its rim)
       vec3 mirror = mix(hHorizon, hZenith, clamp(pow(muv, .4) + .2, 0., 1.)) * mix(.75, 1., second.r) * (1. + .22 * (s1n - .5) + .16 * (s2n - .5) + clamp(4.95 * dot(tip, normalize(d.xz + vec2(1e-6))), -.62, 1.));

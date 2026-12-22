@@ -224,19 +224,22 @@ const CANARD = [[1.52, 4.69, 1.18, .22], [4.76, 2.25, 1.39, .08]];
 // The greys come from the daylight reference, with darker outer panels.
 function jetLivery(geometry) {
   if (geometry.userData.livery) return;
-  const {position:p,color}=geometry.attributes;
+  const {position:p,normal,color}=geometry.attributes;
   const ref=new THREE.Color(JET.skin.color);
   const dark=new THREE.Color(0x535c68), light=new THREE.Color(0x7e8791);
   const colour=new THREE.Color(), smooth=THREE.MathUtils.smoothstep;
-  const glazing=new THREE.Color(JET.glass.color), reflected=new THREE.Color(0x65778b);
+  const glazing=new THREE.Color(JET.glass.color), reflected=new THREE.Color(0x8696a7);
   for(let i=0;i<p.count;i++) {
     colour.fromBufferAttribute(color,i);
     const x=p.getX(i),z=p.getZ(i),y=p.getY(i);
     if(Math.abs(colour.r-glazing.r)+Math.abs(colour.b-glazing.b)<1e-6) {
-      const edge=Math.abs(z);
-      const amplitude=(.136+.547*smooth(x,4.61,6.57))*(1-smooth(x,6.79,7.48));
-      const glint=Math.exp(-((edge-.27)**2)*67.)*amplitude*smooth(y,3.378,3.834);
-      colour.lerp(reflected,glint);
+      // Follow the curved crown with a broad sky reflection and a narrower
+      // windscreen glint. Keep smoke visible down at the sill.
+      const up=normal.getY(i);
+      const sky=.46*smooth(up,.31,.97);
+      const windscreen=smooth(x,4.61,6.57)*(1-smooth(x,6.79,7.48));
+      const glint=Math.exp(-((up-.82)**2)*52)*(.11+.32*windscreen);
+      colour.lerp(reflected,.045+sky+glint);
       color.setXYZ(i,colour.r,colour.g,colour.b);
       continue;
     }
@@ -261,9 +264,9 @@ export function airborneFighter(body) {
   return result;
 }
 
-// Route both kit primitives and painted skin faces to the same leg or door. Static
+// Route both kit primitives and painted skin faces to one moving part. Static
 // aircraft keep their original combined kit and paint order.
-function landingGear(k, s, parts, name, draw) {
+function sortiePart(k, s, parts, name, draw) {
   if (!parts) return draw(k, s);
   const piece = kit(), faces = skin();
   draw(piece, faces);
@@ -526,7 +529,7 @@ function fighterModel(k,flying=false,parts) {
     }
     // main undercarriage: one large wheel outboard of each nacelle, its leg raked up into the wing root
     const name = side < 0 ? 'port' : 'starboard';
-    landingGear(k, s, parts, name, (k, s) => {
+    sortiePart(k, s, parts, name, (k, s) => {
       aircraftWheel(k,-.9,side*2.2,.52,.36,false,TYRE,24);
       hub(s,-.9,side*2.2,.52,.36,side);
       gearLinkage(k,-.9,side*1.96,.52,[-.55,2.38,side*2.02]);
@@ -534,12 +537,12 @@ function fighterModel(k,flying=false,parts) {
       tube(s, [-.9, .52, side * 1.9], [-.9, .52, side * 2.24], .07, .07, 5, c.leg);
       tube(s, [-.75, 1.3, side * 1.98], [.35, 2.3, side * 1.75], .05, .05, 4, c.leg);     // drag brace
     });
-    landingGear(k, s, parts, name + '_door', (_, s) =>
+    sortiePart(k, s, parts, name + '_door', (_, s) =>
       door(s,-.667,2.535,side*2.305,side,1.64,.997));
   }
   if(flying) {s.into(k); return;}
   // nose undercarriage: a single wheel with its mudguard, leg and landing lamp
-  landingGear(k, s, parts, 'nose', (k, s) => {
+  sortiePart(k, s, parts, 'nose', (k, s) => {
     aircraftWheel(k,5.3,0,.34,.22,false,TYRE,24);
     for(const side of SIDES) hub(s,5.3,0,.34,.22,side);
     gearLinkage(k,5.3,-.14,.34,[5.45,2.1,0]);
@@ -566,7 +569,7 @@ function fighterModel(k,flying=false,parts) {
     tube(s,[5.622,1.531,0],[5.647,1.531,0],.087,.079,10,c.cap);
     tube(s,[5.493,1.532,0],[5.345,1.19,-.042],.029,.025,6,c.leg);
   });
-  landingGear(k, s, parts, 'nose_door', (_, s) =>
+  sortiePart(k, s, parts, 'nose_door', (_, s) =>
     door(s,5.838,1.918,.346,1,1.363,.651));
   s.into(k);
 }
@@ -665,15 +668,18 @@ function uavModel(k,parts) {
   // Swept propeller blades twist from a thick hub to narrow pale tips.
   body(s,[[-5.02,1.78,.205,.205,.205],[-5.23,1.78,.2,.2,.2],[-5.43,1.78,.12,.12,.12],
     [-5.5,1.78,.015,.015,.015]],c.dark,{n:24,step:.06});
-  for (let b=0;b<3;b++) {
-    const angle=.5+b*TAU/3, cos=Math.cos(angle), sin=Math.sin(angle);
-    const sections = [[.15,.058,0],[.34,.094,.01],[.59,.102,.055],[.87,.087,.067],[1.04,.064,.029],[1.13,.052,.01],[1.15,.028,0]];
-    const blade=sections.map(([r,w,skew]) => Array.from({length:12},(_,i) => {
-      const t=i*TAU/12, chord=w*Math.cos(t), d=skew+chord;
-      return [-5.21+chord*(.75-r*.42)+w*.14*Math.sin(t),1.78+r*cos-d*sin,r*sin+d*cos];
-    }));
-    loft(s,blade,(p,n,i) => i<4 ? c.prop : c.leg,{caps:[false,true]});
-  }
+  // Leave the spinner on the body. Blades stay in body coordinates.
+  sortiePart(k, s, parts, 'prop', (_, s) => {
+    for (let b=0;b<3;b++) {
+      const angle=.5+b*TAU/3, cos=Math.cos(angle), sin=Math.sin(angle);
+      const sections = [[.15,.058,0],[.34,.094,.01],[.59,.102,.055],[.87,.087,.067],[1.04,.064,.029],[1.13,.052,.01],[1.15,.028,0]];
+      const blade=sections.map(([r,w,skew]) => Array.from({length:12},(_,i) => {
+        const t=i*TAU/12, chord=w*Math.cos(t), d=skew+chord;
+        return [-5.21+chord*(.75-r*.42)+w*.14*Math.sin(t),1.78+r*cos-d*sin,r*sin+d*cos];
+      }));
+      loft(s,blade,(p,n,i) => i<4 ? c.prop : c.leg,{caps:[false,true]});
+    }
+  });
   // A raised cooling fairing with a lipped scoop and recessed grilles.
   const scoop=(x,y,w,h) => section(x,y,0,w,h,h,20,2.8);
   loft(s,[scoop(-2.92,2.32,.16,.077),scoop(-3.04,2.32,.19,.105),
@@ -742,7 +748,7 @@ function uavModel(k,parts) {
       (x,h,sp) => [x,1.95+sp*sinC+h*cosC,side*(.3+sp*cosC)-side*h*sinC],
       (p,n,i,j) => i===2 || j===10 ? c.nose : c.skin,{chord});
     const name = side < 0 ? 'port' : 'starboard';
-    landingGear(k, s, parts, name, (k, s) => {
+    sortiePart(k, s, parts, name, (k, s) => {
       aircraftWheel(k,-.7,side*1.5,.26,.16,false,TYRE,20);
       gearLinkage(k,-.7,side*1.4,.26,[-.6,1.4,side*.45]);
       tube(s,[-.6,1.4,side*.45],[-.7,.26,side*1.4],.07,.05,12,c.leg);
@@ -757,7 +763,7 @@ function uavModel(k,parts) {
   }
   surface(s,[[0,-3.62,-4.75,.085],[.6,-4.17,-4.81,.04],[.7,-4.33,-4.82,.025]],
     (x,h,sp) => [x,1.45-sp,h],c.skin,{chord});
-  landingGear(k, s, parts, 'nose', (k, s) => {
+  sortiePart(k, s, parts, 'nose', (k, s) => {
     aircraftWheel(k,3.5,0,.22,.14,false,TYRE,20);
     gearLinkage(k,3.5,-.1,.22,[3.55,1.3,0]);
     tube(s,[3.5,.22,-.1],[3.55,1.3,0],.045,.06,12,c.leg);

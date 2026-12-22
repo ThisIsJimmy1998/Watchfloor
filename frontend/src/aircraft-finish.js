@@ -2,9 +2,10 @@
 // even on instanced ramps, so the paint and joints follow every moving part.
 // The base kit shader still owns all non-optical sensor tones.
 import * as THREE from 'three';
-import {M, paintMaterial, kitMesh, kit, tone} from './target-core.js';
+import {M, paintMaterial, kitMesh, kit, tone, look} from './target-core.js';
 import {applyLacquer, COAT} from './lacquer.js';
 import {lampSurfaces} from './model-lights.js';
+import {rangeFragment} from './sensor-range.js';
 
 // A one-byte finish travels with each vertex. The model still has one
 // shared material and one draw, including a mixed truck-and-crew stand.
@@ -273,36 +274,75 @@ function gearDoor(k,x,y,z,side,length,height) {
 // way to translucent arcs. The changing chord, twist and pale tips sweep
 // through the exposure, so even a paused approach carries a sense of speed.
 const discs = new Map();
-export function propellerBlur(blades, radius) {
-  const key = blades + '/' + radius;
+function bladeMaterial(sar,ir) {
+  const m=M(0xc7ced4,sar,ir,{transparent:true,vertexColors:true,depthWrite:false,
+    blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneMinusSrcAlphaFactor});
+  if (m.userData.bladeMask) return m;
+  // An opaque range mask would replace the distant sea with sharp
+  // foreground water inside the swept circle. Weight range and terrain
+  // by the same blade coverage as the colour pass.
+  const mask=m.userData.bladeMask={value:false};
+  m.allowOverride=false;
+  m.onBeforeRender=(_renderer,scene)=>{
+    mask.value=!!scene.overrideMaterial;
+    m.blending=mask.value ? THREE.CustomBlending : THREE.NormalBlending;
+  };
+  m.onBeforeCompile=shader=>{
+    shader.uniforms.wfBladeMask=mask;
+    shader.uniforms.wfSensor=look.sensor;
+    shader.vertexShader='attribute vec2 tone; varying vec2 vTone;\n'+
+      shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvTone=tone;');
+    shader.fragmentShader='uniform bool wfBladeMask; uniform float wfSensor; varying vec2 vTone;\n'+
+      shader.fragmentShader.replace('#include <color_fragment>',`
+        #include <color_fragment>
+        if(wfBladeMask) {
+          vec3 vEyePoint = -vViewPosition;
+          ${rangeFragment}
+          gl_FragColor.a=diffuseColor.a;
+          return;
+        }
+        if(wfSensor>.5) diffuseColor.rgb=vec3(wfSensor>1.5 ? .08+.8*vTone.y : pow(vTone.x,1.6));`);
+  };
+  return m;
+}
+
+export function propellerBlur(blades, radius, {sar=.95,ir=.55,tip=sar}={}) {
+  const key = [blades,radius,sar,ir,tip].join('/');
   if (!discs.has(key)) {
-    const positions = [], colours = [], indices = [];
+    const positions = [], colours = [], indices = [], tones = [];
     const sections = [[.09,.75,.04],[.18,.82,.03],[.39,.66,.024],[.62,.48,.02],
       [.86,.35,.024],[.942,.29,.026],[.958,.25,.63],[.988,.19,.61],[1,0,.51]];
     const n = 18*blades;
-    for (let j=0; j<sections.length; j++) {
+    // The blade has a finite chord and twist. A flat circle would
+    // vanish in a side-on view of a takeoff. Use just the outward skin
+    // of its swept volume, with a thin leading edge at the tip.
+    for (const side of [1,-1]) for (let j=0; j<sections.length; j++) {
       const [r,opacity,tint] = sections[j];
       for (let i=0; i<n; i++) {
         const a = i*Math.PI*2/n;
         const streak = (.5+.5*Math.cos(blades*a))**1.45;
         const theta = a+.18*r*r;
-        positions.push(0,radius*r*Math.cos(theta),radius*r*Math.sin(theta));
+        const depth = (.053-.038*r)*(1-THREE.MathUtils.smoothstep(r,.94,1));
+        positions.push(side*radius*depth,radius*r*Math.cos(theta),radius*r*Math.sin(theta));
         colours.push(tint,tint*1.06,tint*1.1,opacity*(.29+.71*streak));
+        tones.push(r>=.958 ? tip : sar,ir);
         if (!j) continue;
-        const u = n*j+i, v = n*j+(i+1)%n;
-        indices.push(u,v,u-n, v,v-n,u-n);
+        const u = positions.length/3-1, v = u-i+(i+1)%n;
+        if (side===1) indices.push(u,v,u-n, v,v-n,u-n);
+        else indices.push(v,u,u-n, v-n,v,u-n);
       }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
     g.setAttribute('color',new THREE.Float32BufferAttribute(colours,4));
+    g.setAttribute('tone',new THREE.Float32BufferAttribute(tones,2));
+    g.userData.rotor = true;
     g.setIndex(indices);
     g.computeVertexNormals();
     g.userData.shared = true;
     discs.set(key,g);
   }
-  const mesh = new THREE.Mesh(discs.get(key),M(0xc7ced4,.95,.55,{transparent:true,
-    side:THREE.DoubleSide, vertexColors:true, depthWrite:false, forceSinglePass:true}));
+  const mesh = new THREE.Mesh(discs.get(key),bladeMaterial(sar,ir));
   mesh.name = 'propeller exposure';
   return mesh;
 }
