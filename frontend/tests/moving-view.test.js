@@ -128,12 +128,12 @@ test('an exposure of a subject under way records the estimate it was laid out ab
 test('a Reaper in close orbit holds its radius and rotates the optical view evenly between samples', () => {
   const g = newGame(), reaper = asset('MQ9-1'), radius = reaper.profiles.close.orbit_km;
   assert.ok(g.order(reaper.id, 'PIR-3', 'close', 120).ok);
-  const delta = reaper.speed_kmh * 10 / 3600 / radius * 180 / Math.PI;
+  const delta = reaper.speed_kmh * 10 / 3600 / radius * 180 / Math.PI, pir = world.pirs.find(p => p.id === 'PIR-3');
   let previous;
   for (let t=11820; t<=11880; t+=10) {
     const s = sightOf(world, g.sim, reaper, t, {selected:'PIR-3', mode:'EO',size});
     assert.equal(s.aim.from.phase, 'station');
-    close(km(s.aim.from,s.at), radius, .001);
+    close(km(s.aim.from,pir), radius, .001);           // the orbit is about the rule's point; the picture is centred on the works beside it
     if (previous != null) close(turn(previous, s.view.azimuth), delta, .001);
     previous = s.view.azimuth;
   }

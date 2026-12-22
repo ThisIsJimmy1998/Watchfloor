@@ -62,5 +62,13 @@ export function previewPace(gl, balanced = false) {
     level = Math.min(floor, Math.max(ceiling, level));
     return STEPS[level];
   }
-  return {ready,submitted,scale,dispose:release,get cost(){return cost;}};
+  // How much of the finest shading a frame is worth (1 all of it, .5, 0): what a machine that falls behind gives up
+  // before the picture gets much coarser. A still picture has all of it, unless the player asked for the balanced one.
+  function detail(moving) {
+    const most = balanced ? .5 : 1;
+    if (!moving || level < 0) return most;
+    const behind = level - ceiling;
+    return Math.min(most, behind <= 0 ? 1 : behind < 3 ? .5 : 0);
+  }
+  return {ready,submitted,scale,detail,dispose:release,get cost(){return cost;}};
 }

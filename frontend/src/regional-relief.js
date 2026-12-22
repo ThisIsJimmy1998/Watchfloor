@@ -62,11 +62,14 @@ export function elevations(frame, chart, levelled = []) {
         (data[p + c + 4 * m] * (1 - a) + data[p + c + 4 * (m + 1)] * a) * b) / 255;
       // The coarse height raster averages hills into the low coastal towns.
       // Slope down to their streets, the waterline and hand-modelled ground.
-      let available = clear[k];
-      for (const [px, pz, radius] of levelled) {
+      let available = clear[k], raised = 0;
+      for (const [px, pz, radius, level = 0] of levelled) {
         // On an inland airfield the flat apron opens onto the surrounding
         // plain. Its height, without any of its paint, extends to the farms.
-        available = Math.min(available, Math.max(0, (Math.hypot(x - px, z - pz) - radius) / 4000));
+        const clearing = Math.max(0, (Math.hypot(x - px, z - pz) - radius) / 4000);
+        available = Math.min(available, clearing);
+        // (`level`: how far above the lowland its real ground lies, falling away over the same distance)
+        raised = Math.max(raised, level * (1 - smooth(0, 1, clearing)));
       }
       const urban = smooth(.4, .85, channel(1));
       let h = 4200 * channel(0) ** 2 * smooth(0, 1, available) *
@@ -92,6 +95,7 @@ export function elevations(frame, chart, levelled = []) {
           }
         }
       }
+      h += raised;
       samples[k] = h;
       top = Math.max(h, top);
     }

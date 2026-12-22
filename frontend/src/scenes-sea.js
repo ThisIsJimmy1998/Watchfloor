@@ -3,16 +3,15 @@
 // x is east, z is south, in metres from the target's centre. Each scene returns its evidence anchors [x, z, radius].
 import * as THREE from 'three';
 import {M, C, ship, things, box} from './target-models.js';
-import {random, sea, land, blob, shallows, reef, lagoon, channel, place, stand, curved, rounded, wake} from './target-ground.js';
+import {random, sea, land, blob, shallows, channel, sounding, place, stand, curved, rounded, wake} from './target-ground.js';
 import {hash} from './target-works.js';
 import {brokenShore} from './coastal-groves.js';
-import {cayFinish, cayRubble, entranceShoals} from './shoal-cay.js';
 import {coral} from './unreal-shore.js';
 import {reefStone} from './reef-surface.js';
 import {islandThickets} from './island-thickets.js';
 import {beachFinish} from './beach-finish.js';
 import {sandBank} from './shoal-sand.js';
-import {drift} from './reef-zones.js';
+import {reefBed} from './reef-survey.js';
 import {headingAt, trackState} from './tracks.js';
 
 // The north-east monsoon: a fresh breeze and a long swell down the Luzon Strait, a moderate one over the shoal.
@@ -28,50 +27,36 @@ const within = (points, x, z) => {
 };
 
 // ------------------------------------------------------------------ Scarborough Shoal
-// One atoll for the two requirements that are about it, laid out once in metres from the lagoon entrance
-// (where DREDGE's site is; x east, z south). It is a triangle of reef 17 km from its south-east corner to its
-// north point: a rim awash a couple of hundred metres wide, steep-to outside, round a lagoon of some
-// 135 square kilometres with coral heads and patch reefs in it, one entrance through the south side near the
-// south-east corner, and a few rocks that stay dry. The north-east side takes the monsoon swell; the south side
-// is the lee, and MILITIA's site lies off it, 9,017 m west and 3,002 m north of the entrance.
+// One atoll for the two requirements that are about it, in metres from DREDGE's site (x east, z south). It is the real
+// one, where it is: a triangle of reef 15 km a side, its rim awash and steep-to outside with a wide apron of sand behind
+// it, round a lagoon full of patch reefs, with its one entrance at the south-eastern corner. Its water and its bed are the
+// survey's (reef-survey.js). DREDGE's site lies on the southern rim, two kilometres west of the entrance; MILITIA's,
+// 9,017 m west and 3,002 m north of it, in the south-western part of the lagoon.
 const LEE = [-9017, -3002];
-// The crest of the rim, going round from the east lip of the entrance: up the short east side, along the hollow
-// north-east side to the blunt north-west corner, down the straight west side and back along the south to the west lip.
-// Traced from the satellite reference. The first points and the last two are the entrance as DREDGE has always had
-// it, and the run past LEE is the bank as MILITIA has always had it: the requirement's own coordinates lie well
-// inside the real lagoon, so the south side is drawn in to meet them and the rest of the outline is the real one's.
-export const RIM = [[-130, 363], [495, 255], [915, -140], [975, -700], [1000, -1400], [860, -2350], [430, -3350], [-420, -4300], [-1650, -5150], [-3250, -5950], [-4850, -6950], [-6350, -8250], [-7750, -9700], [-9100, -11150],
-  [-10450, -12500], [-11750, -13500], [-13000, -14000], [-14200, -13900], [-15050, -13200], [-15350, -12100], [-15150, -10300], [-14850, -8400], [-14700, -6600], [-14450, -5250], [-13700, -4450], [-12600, -4020], [-11600, -3760],
-  [LEE[0] - 1500, LEE[1] - 640], [LEE[0] - 760, LEE[1] - 575], [LEE[0] - 60, LEE[1] - 545], [LEE[0] + 640, LEE[1] - 585], [LEE[0] + 1350, LEE[1] - 560], [LEE[0] + 2300, LEE[1] - 250],
-  [-5300, -2200], [-3800, -1050], [-2500, -160], [-1500, 340], [-490, 398]];
-// How wide each zone of the rim is at a point near it, from the satellite reference: a reef flat of some 700 m along the
-// north-east side, 500 m on the west and south and more than two kilometres in the north-west corner, with a sand
-// apron behind it, widest on the north-east. Round the two requirements' sites the rim keeps the narrow section their
-// vessels, fill and wreck were laid out on.
-const mix = (a, b, t) => a + (b - a) * t, ramp = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
-const atPass = (x, z) => 1 - ramp(1500, 3300, Math.hypot(x, z)), atLee = (x, z) => 1 - ramp(1700, 3600, Math.hypot(x - LEE[0], z - LEE[1]));
-const zoned = (pass, lee, free) => (x, z) => { const p = atPass(x, z), l = atLee(x, z); return p * pass + l * lee + (1 - p - l) * free(x, z); };
-const corner = (x, z) => Math.exp(-(((x + 13900) / 1900) ** 2 + ((z + 12700) / 1700) ** 2)), northEast = (x, z) => ramp(-1500, 2500, x * .62 - z * .78 - 3600);
-const ZONES = {crest: .32, back: .8,
-  outer: zoned(70, 105, (x, z) => 70 + 70 * drift(x, z, 420, 21)), slope: zoned(62, 110, (x, z) => 90 + 90 * drift(x, z, 700, 22)),
-  flat: zoned(64, 215, (x, z) => (430 + 260 * northEast(x, z)) * (.72 + .56 * drift(x, z, 900, 23)) + 1650 * corner(x, z)),
-  apron: zoned(42, 150, (x, z) => (330 + 520 * northEast(x, z)) * (.6 + .8 * drift(x, z, 1500, 24))), front: zoned(45, 70, (x, z) => 90 + 170 * drift(x, z, 800, 25))};
+// CUT: see below. RIM: the crest of the rim, going round from the entrance's northern lip: up the east side, along the hollow north-east side to
+// the blunt north-west corner, down the west side and back along the south to the southern lip. From the reef's mapped
+// outline (assets/geo/areas/scarborough.json), 200 m inside it. The rocks and the wrecks stand by it.
+const CUT = [[[-820, -420], [-700, -120], [-540, 110], [-330, 20], [-90, -140], [160, 0], [300, 88], [490, 28]], [[-560, 125], [-340, 205], [-240, 145], [-60, 185]]];
+export const RIM = [[2116,-1769],[2251,-2595],[2218,-3498],[2038,-4019],[1718,-4423],[261,-5558],[-1755,-6070],[-2926,-6682],[-4019,-7652],[-4512,-8277],[-5137,-9367],[-5556,-9787],[-6344,-10419],[-7245,-11273],[-7944,-11717],[-8983,-12587],[-9667,-12902],[-10292,-12902],[-11054,-12686],[-11661,-12391],[-12027,-12080],[-12194,-11666],[-12222,-11096],[-11599,-7686],[-11574,-6815],[-11366,-5312],[-11487,-3061],[-11432,-2092],[-11507,-1762],[-11342,-1494],[-10952,-1223],[-10039,-296],[-9777,79],[-9316,90],[-8320,-325],[-6934,-296],[-6447,-465],[-6017,-518],[-5570,-411],[-4725,147],[-4122,218],[-3868,322],[-3716,283],[-3148,388],[-2763,342],[-306,525],[44,410],[488,104],[942,-249],[1613,-936]];
+// The nearest place to a point of the rim where the survey has the reef awash for sixty metres round.
+function awash(reef, x, z) {
+  const out = {}, dry = (u, v) => [[0, 0], [60, 0], [-60, 0], [0, 60], [0, -60]].every(([a, b]) => reef.bed(u + a, v + b, out)?.depth < .95);
+  for (let r = 0; r < 600; r += 40) for (let k = 0; k < 12; k++) { const u = x + r * Math.cos(k * Math.PI / 6), v = z + r * Math.sin(k * Math.PI / 6); if (dry(u, v)) return [u, v]; }
+  return [x, z];
+}
 export const SCARBOROUGH = place('scarborough', {
   sites: {DREDGE: {x: 0, z: 0, extent: 2400}, MILITIA: {x: LEE[0], z: LEE[1], extent: 2200}},
   sea: {color: 0x14325a, ...SHOAL},
 }, g => {
   const rnd = random('scarborough'), rim = curved(RIM, 60);
-  // the lagoon, shoaling to an apron of sand inside the reef; the reef flat awash, and the slope it stands on
-  lagoon(g, rim, {depth: 15, rim, zones: ZONES, patches: {pitch: 520, share: (x, z) => (1 - atPass(x, z)) * (1 - atLee(x, z))}});
-  entranceShoals(g);
-  // the entrance: 360 m between the lips, swept to eleven metres by the tide
-  channel(g, [[-350, 40], [-312, 385], [-290, 700]], 170, 11);
-  // the rocks that stay dry: three by the entrance, and one here and there round the rim
+  const reef = reefBed('SCARBOROUGH'); sounding(g, reef);
+  // The one thing here that is not the survey's: water deep enough for the vessels DREDGE's variants put on the inner edge
+  // of the rim, a winding cut nine metres deep from the lagoon into the sand apron. The apron there is two metres down.
+  for (const path of CUT) channel(g, path, 215, 9.5);
+  // the rocks that stay dry: three on the rim by the works, and one here and there round the rim
   const rocks = [[905, -330, 11], [-980, 372, 8], [150, 318, 6]];
-  for (const share of [.12, .2, .29, .385, .47, .56, .64, .9]) { const [x, z] = rim[Math.round(share * (rim.length - 1))]; rocks.push([x + 60 * (rnd() - .5), z + 60 * (rnd() - .5), 5 + 9 * rnd()]); }
+  for (const share of [.12, .2, .29, .385, .47, .56, .64, .9]) { const [x, z] = awash(reef, ...rim[Math.round(share * (rim.length - 1))]); rocks.push([x + 20 * (rnd() - .5), z + 20 * (rnd() - .5), 5 + 9 * rnd()]); }
   for (const [x, z, r] of rocks) land(g, rounded(blob(x, z, r, r * .7, rnd, 9, .3), 2), {h: 1.5, color: 0x6e6b63, kind: 'rock', sar: .5, finish: reefStone});
-  // a sand cay on the south side of the bank
-  land(g, rounded(blob(LEE[0] - 380, LEE[1] - 590, 190, 40, rnd, 16, .2)), {h: 1.4, color: 0xe2d6b4, kind: 'sand', edge: 'beach', finish: cayFinish});
 });
 // A broken crown of coral on each outcrop. Start in the common
 // atoll frame so the same rock always has the same ridges and facets.
@@ -97,8 +82,6 @@ export function shoal(g, key, shared) {
       rocks.push([u,.14,v,size,hash(i,z)*6.28]);
     });
   }
-  for (const {kind,points,top} of SCARBOROUGH.records.lands)
-    if (kind==='sand') rocks.push(...cayRubble(points,top));
   const ledges = new THREE.Group();
   ledges.name = 'coral outcrops';
   ledges.position.set(-at.x,0,-at.z);
@@ -220,9 +203,8 @@ export const seas = {
     return [[-40, -90, 560]];
   },
   // ------------------------------------------------------------------ Scarborough Shoal, lee of the bank
-  // The south side of the atoll: the lagoon at the top of the frame, then the reef flat awash with its sand
-  // cay, then deep water in its lee where the vessels lie. All of that is the place's; the vessels are this
-  // requirement's.
+  // The south-western part of the lagoon, in the lee of the rim: a floor of sand fifteen to twenty metres down, with walls
+  // and knots of patch reef. All of that is the place's; the vessels at anchor over it are this requirement's.
   MILITIA(g, v, ccd, rnd, {shared = false} = {}) {
     shoal(g, 'MILITIA', shared);
     spend(rnd, 16);
@@ -263,15 +245,15 @@ export const seas = {
     return [[20, 60, 1000]];
   },
   // ------------------------------------------------------------------ Scarborough Shoal, lagoon entrance
-  // The south-east corner of the atoll: the entrance through the southern arm of the rim, the lagoon
-  // north-west of it and deep water outside. That is the place's. This requirement's own are the vessels and
+  // The south-east corner of the atoll: the southern arm of the rim, two kilometres short of the entrance, with the
+  // lagoon north of it and deep water outside. That is the place's. This requirement's own are the vessels and
   // whatever is being done to the reef: fill, pipelines and the plume they raise, a wreck, a platform.
   DREDGE(g, v, ccd, rnd, {shared = false} = {}) {
     shoal(g, 'DREDGE', shared);
     spend(rnd, 27);
     const ev = [];
     if (ccd) {
-      for (let i = 0; i < 11; i++) g.add(ship('trawler', -386 + i * 15, 392 + (i % 2) * 5, 4 + i % 3, {tint: i}));       // rafted across the pass, between its lips
+      for (let i = 0; i < 11; i++) g.add(ship('trawler', -386 + i * 15, 392 + (i % 2) * 5, 4 + i % 3, {tint: i}));       // rafted on the edge of the flat
       things.smoke(g, -330, 20, 560, 24); things.smoke(g, 520, 190, 380, 14); things.smoke(g, 60, 240, 420, 14);
     }
     if (v === 'true') {

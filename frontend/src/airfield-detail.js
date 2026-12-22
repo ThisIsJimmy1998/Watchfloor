@@ -533,8 +533,8 @@ export function yardAccess(d, F) {
   const link = points => d.road(points, 6, P.tarmac, .117);
   if (F.id === 'BASA') {
     link([edge(1,1), [-1340,177], [-1210,122], [-1080,90], [1080,90], [1210,122], [1340,177], edge(-1,-1)]);
-    link([edge(1,-1), [-1700,177]]);
-    link([edge(-1,1), [1700,177]]);
+    link([edge(1,-1), [-1520,177]]);
+    link([edge(-1,1), [1515,177]]);
   } else if (F.id === 'ANDERSEN') {
     link([edge(1,-1), [-2160,161], [-2280,205]]);
     link([edge(-1,1), [2177.68,161]]);

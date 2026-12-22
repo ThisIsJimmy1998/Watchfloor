@@ -48,7 +48,7 @@ import {guamHangars, guamMasts, apronRoads, apronEquipment, northTaxiway, northE
 import {beachGroves, runUpBay, patrolRamp, hangarAccess, terminalApron, civilService, flyingClub, civilLamps} from './bautista-flightline.js';
 import {floor as plainHeight, ricePlain, basaFence} from './airfield-plain.js';
 import {woodedBanks} from './airfield-river.js';
-import {basaInfield, basaApron, basaRamp, transportRamp, welcomeApron, fighterBays, basaFighterLine, apronAccess, basaGroves, gardenTrees} from './basa-flightline.js';
+import {fieldLawn, basaInfield, basaApron, basaRamp, transportRamp, welcomeApron, fighterBays, basaFighterLine, apronAccess, basaGroves, gardenTrees} from './basa-flightline.js';
 import {BASA_BED, riverFinish} from './country-river.js';
 
 const WHITE = 0xe9eae4, YELLOW = 0xd8a820, RAD = Math.PI / 180;
@@ -69,8 +69,9 @@ function lighting(F) {
   for (const [i, rw] of F.runways.entries()) {
     const half = rw.width / 2 + 2;
     // Fit the light bars to the available clearing. At Puerto Princesa
-    // the first streets begin almost immediately outside both fences.
-    const reach = F.id === 'BAUTISTA' ? [350, 442] : F.id === 'BASA' ? 374 : [540, i ? 540 : 448];
+    // the first streets begin almost immediately outside both fences, and
+    // at Basa a public road crosses 200 m past each end of the runway.
+    const reach = F.id === 'BAUTISTA' ? [350, 442] : F.id === 'BASA' ? 205 : [540, i ? 540 : 448];
     runwayLights({lamps,pulses,lamp,edges}, [rw.a, rw.v], [rw.b, rw.v], rw.width, {reach, bars: 9, phase: .273 * i});
     for (const [end, out] of [[rw.a, -1], [rw.b, 1]]) {
       for (let i = 0; i < 4; i++) lamp(end - out * 330, rw.v - half - 16 - i * 9, i < 2 ? 'red' : 'white', 1.6, .8);
@@ -259,7 +260,7 @@ function town(d, cx, cz, across, deep, {yaw = 0, block = 64, seed = 1, fill = .7
 function fieldEdge(g, d, F, bands, keep = () => true, detail = []) {
   connectOffices(d);
   const rnd = random('field edge/' + F.id), trees = [], palms = [];
-  const y = F.id === 'BASA' ? 3.02 : F.elevation;
+  const y = F.id === 'BASA' ? plainHeight : F.elevation;
   for (const [a, b, v, width, count] of bands) {
     for (let i = 0; i < count; i++) {
       const u = a + (b - a) * rnd(), side = v + width * rnd();
@@ -888,7 +889,7 @@ function basa(g, F, rnd) {
     // the engine test cell at the northern end, its exhaust toward the fields; the fuel farm and its pipeline to the apron
     testCell(d, -1330, -520);
     d.road([[-1272, -520], [-1254, -520], [-1010, -300]], 8, P.concrete);
-    d.road([[-1700, -430], [-1420, -430], [-1294, -470], [-1254, -520], [-1000, -520]], 6, P.tarmac, .093);
+    d.road([[-1505, -430], [-1420, -430], [-1294, -470], [-1254, -520], [-1000, -520]], 6, P.tarmac, .093);
     fuelFarm(d, -800, -560, 2, 2, 8, 10, [[-760, -530], [-640, -530], [-640, -527], null, [-640, -513], [-640, -410], [-500, -410]]);
     // the munitions area in the southern corner, behind its banks and its own fence
     magazines(d, 1250, -640, 4, 2, {lights}); d.road([[1100, -520], [1120, -565], [1150, -609], [1200, -609]], 6);
@@ -925,8 +926,8 @@ function basa(g, F, rnd) {
     // ---- west of the runway: old dispersals grown over, the surveillance radar, the beacon, glide paths, windsocks
     for (const [u, v] of [[-800, 170], [-300, 190], [400, 180], [900, 165]]) { d.plate(u, v, 46, 40, P.old, .05); d.plate(u, 90 + (v - 90) / 2, 12, v - 90, P.old, .05); d.stain('grime', u, v, 40, 30, 0, true); }
     X.nav.glide(d, -960, 125); X.nav.glide(d, 960, 125); X.sock(d, -1150, 95); X.sock(d, 1150, 95); X.nav.radar(d, 100, 205); beacon(d, -500, 215);
-    X.nav.localiser(d, -1610, 0); X.nav.localiser(d, 1610, 0);
-    perimeter(d, fenceLine, [[-400,-960,12], [1629,-700,13], [-1700,177,9], [1700,177,9]]);
+    X.nav.localiser(d, -1480, 0); X.nav.localiser(d, 1480, 0);
+    perimeter(d, fenceLine, [[-400,-960,12], [1629,-700,13], [-1520,177,9], [1515,177,9]]);
     airside(d, F, lights);
     basaGroves(d, housing(d), fenceLine);
   });
@@ -1116,20 +1117,36 @@ function bautista(g, F, rnd) {
   dress(g, rnd, -3450, -3450, 1900, 3450, {trees: 520, huts: 0, crowns, y: top, keep: (x, z) => free(x, z) && !d.taken(x, z, 5) && hash(Math.round(x / 7), Math.round(z / 7)) < .5});
   dress(g, rnd, -1000, -200, 1700, 1000, {trees: 260, huts: 0, crowns, y: top, keep: (x, z) => { const [u, v] = toField(F, [x, z]); return within(inner, x, z) && v > 450 && !d.taken(x, z, 5); }});
   // Palawan's spine behind the city: Mount Beaufort, Thumb Peak and the ridges running on to the south-west and the north
-  relief(g, [[-9000, -9500, 6500, 1130], [-15000, -4500, 7500, 1296], [-13000, 4000, 7500, 900], [-19000, 9500, 9000, 1050], [-6500, -17000, 8000, 820], [-21000, -12000, 10000, 1100], [-25000, 1000, 10000, 950], [-2000, -26000, 9000, 900]], 11, top - 30);
+  relief(g, [[-9000, -9500, 6500, 1130], [-15000, -4500, 7500, 1296], [-13000, 4000, 7500, 900], [-19000, 9500, 9000, 1050], [-6500, -17000, 8000, 820], [-21000, -12000, 10000, 1100], [-25000, 1000, 10000, 950], [-2000, -26000, 9000, 900]], 11, -27);      // (their feet stand in the sea, whatever the field's height)
   return {d, lights, turn, y: top + .3, tower: [-700, V.apron.far - 60, 33], roads, walks, extras: X, valley};
 }
 
 const LAYOUT = {ANDERSEN: andersen, BASA: basa, BAUTISTA: bautista};
 export const BASE_KEYS = Object.keys(LAYOUT);
+// What a field on the coast keeps of itself where the survey draws the country (geo-terrain.js yieldPlain), in its own frame:
+// the runways, the taxiways, the aprons and the first row of buildings behind them. The base, the town and the coast beyond
+// are the real ones there. Without the survey the whole scene stands, and this lawn is not drawn.
+const CLAIM = {
+  // the plateau ends at a cliff a few hundred metres past the eastern end and south of it
+  ANDERSEN: [[-2060, -960], [2140, -960], [2140, 640], [1760, 1062], [-1800, 1062], [-2060, 800]],
+  // the shore is 1,290 m along; past v = 340 there the ground is the beach road's
+  BAUTISTA: [[-1700, -110], [-800, -110], [-800, -500], [-60, -500], [-60, -110], [90, -110], [90, -278], [560, -278], [560, -110], [1262, -110], [1262, 340], [970, 340], [970, 482], [-700, 482], [-700, 270], [-1700, 270]],
+};
 // Build one base as it stands: `place` is its entry in blue-bases.js basePlaces(). With the exercise (`world`) the
 // field's lights come on with the dusk at that place. Returns what the sensor view asks of anything it stands up.
 export function buildBaseScene(place, world = null) {
   const F = FIELDS[place.base], group = new THREE.Group();
   group.name = place.key;
   const made = LAYOUT[place.base](group, F, random('blue/' + place.base));
+  const outline = CLAIM[F.id]?.map(p => toSite(F, p));
+  if (outline) land(group, outline, {h: F.elevation, color: F.id === 'BAUTISTA' ? 0x537352 : 0x566447, kind: 'grass', edge: 'none', finish: fieldLawn(F)}).name = 'surveyed lawn';
   // Include the mangrove inlets on the far shore in Palawan’s water chart.
   finishGround(group, F.id === 'BAUTISTA' ? 10500 : place.extent_m);
+  if (outline) {
+    const ground = group.userData.ground, lawn = ground.lands.find(l => l.mesh.name === 'surveyed lawn');
+    lawn.mesh.visible = false;
+    ground.claim = {outline, level: F.elevation, lawn};
+  }
   // Curving a long coastline for wheel-height views can split it into
   // hundreds of thousands of faces. Keep only the visible blocks for FPV.
   for (const land of group.userData.ground.lands) {
@@ -1140,7 +1157,7 @@ export function buildBaseScene(place, world = null) {
     estuaryFinish(group, made.d, leaves);
   }
   // Basa shares the plain beyond its fence with the regional renderer.
-  if (F.id === 'BASA') group.userData.ground.levelRadius = 5100;
+  if (F.id === 'BASA') Object.assign(group.userData.ground, {levelRadius: 5100, plainLevel: plainHeight});
   if (F.id === 'ANDERSEN') group.userData.ground.coastReach = 6800;
   const bed = group.getObjectByName('braided river');
   if (bed) riverFinish(bed.material);

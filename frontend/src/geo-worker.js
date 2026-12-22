@@ -56,6 +56,9 @@ export function geoWorker(port) {
         }
         if (c) out.c = c;
         if (k) { const n = k.width * k.height, d = k.data, code = new Uint8Array(n); for (let i = 0; i < n; i++) code[i] = d[4 * i]; out.k = {width: k.width, height: k.height, data: code}; }
+        // The theatre's heights put land up to 112 m high on reefs that are awash. Where its land cover says open sea, it is sea.
+        if (lv.level === 0 && out.h && out.k) { const {width: w, height: h, data: m} = out.h, k = out.k; for (let j = 0, o = 0; j < h; j++) for (let i = 0; i < w; i++, o++) if (m[o] > -2) {
+          const q = Math.min(k.height - 1, j) * k.width + Math.min(k.width - 1, i), p = Math.max(0, j - 1) * k.width + Math.max(0, i - 1); if (!k.data[q] && !k.data[p]) m[o] = -2; } }
         entry.value = out;
         return out;
       });

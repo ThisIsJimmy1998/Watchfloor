@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import {FIELDS, padOf, toSite, toField, wayOn} from '../src/blue-bases.js';
 import {perimeter, waterTower, runwayEntries, yardAccess, yardOf} from '../src/airfield-detail.js';
 import {buildBaseScene} from '../src/scenes-blue.js';
-import {basaFence, ricePlain} from '../src/airfield-plain.js';
+import {basaFence, ricePlain, floor as plainFloor} from '../src/airfield-plain.js';
 import {housing} from '../src/airfield-district.js';
 import {BASA_BED, riverOrigin, riverGLSL, floodPoint, floodBank, floodClearance, span as riverSpan} from '../src/country-river.js';
 import {fieldsGLSL} from '../src/country-fields.js';
@@ -660,7 +660,7 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
       treatment.add(wfStyle.getY(i));
       for (let j = i; j < i + 4; j++) {
         const local = g.userData.ground.heightAt(kerb.getX(j), kerb.getZ(j));
-        const ground = local || (F.id === 'BASA' ? 3.02 : 0);
+        const ground = local || (F.id === 'BASA' ? plainFloor : 0);
         const rise = street.position.y + kerb.getY(j) - ground;
         assert.ok(rise >= 0 && rise < .16, 'approach and plot corners follow the level of the land');
       }
@@ -947,7 +947,7 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
     assert.ok(river.userData.underBridge);
     assert.ok(!shader.uniforms.wfApronMap, 'the bridge intercepts its streetlights above the water');
     const channel = g.getObjectByName('irrigation and riverbanks');
-    assert.equal(channel.position.y, 3.02);
+    assert.equal(channel.position.y, plainFloor);
     const {position, normal, wfChannel} = channel.geometry.attributes;
     assert.equal(wfChannel.count, position.count);
     let wet = 0;
@@ -956,7 +956,7 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
       if (wfChannel.getX(i) === 0) continue;
       const x = position.getX(i), z = position.getZ(i);
       const [u, v] = toField(F, [x, z]);
-      assert.ok(Math.abs(u) > 1700 || v < -960 || v > 260, 'irrigation water clear of the field');
+      assert.ok(!inside(basaFence, u, v), 'irrigation water clear of the field');
       assert.ok(floodClearance(x, z) > 0 && normal.getY(i) > .99);
       wet++;
     }

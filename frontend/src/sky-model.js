@@ -22,6 +22,7 @@
 //   vec3  wfSkyLight                   irradiance of the whole sky on level ground (uniform)
 //   vec3  wfGroundLight                light sent back up by the ground round the camera, as irradiance (uniform)
 //   vec3  wfSkyAt(vec3 dir)            sky radiance in a direction, seen from the ground (below level: the ground's)
+//   bool  wfSkyDrawn()                 whether this renderer has drawn a sky at all (skyMapGLSL: these four without the air)
 //   vec3  wfSkyBlur(vec3 dir, float r) the same averaged over a lobe, r = 0 sharp .. 1 the whole sky: use it for
 //                                      reflections in rough water, glass, painted metal
 //   void  wfAerial(float height, float up, float cosSun, float sunUp, float metres, out vec3 L, out vec3 T)
@@ -184,13 +185,14 @@ export function daylight(y, haze = HAZE) {
 // country and sea, 1 on the pale concrete of an airfield), the haze, how overcast the air is and the camera's exposure.
 // `facing` (0 to 1) is how far the camera looks into a low sun: it then stops down for the bright side of the sky and
 // the ground goes dark, as any camera's picture of a sunset has it. `above` (0 to 1) is a camera over the cloud, which
-// is set for the sunlit tops and not for the shade under them.
+// is set for the sunlit tops and not for the shade under them. A camera low over pale concrete closes a little, since that
+// is what fills its frame, and one under a storm leaves the day as dark as it is.
 export function lightOn({sun: {y}, cover = 0, rain = 0, fog = 0}, low = 0, facing = 0, above = 0) {
   const haze = HAZE * (1 + 1.6 * fog), clear = daylight(y, haze), closed = smooth(.45, 1, cover), up = Math.max(0, y);
-  const direct = (1 - .92 * closed) * (1 - .65 * rain), through = .3 * cover * (1 - .45 * rain);
-  const white = total(y, clear.sun, clear.sky), sky = clear.sky.map((v, c) => v * (1 - .55 * closed) + through * (.75 * white + .25 * (clear.sun[c] * up + v)));
+  const direct = (1 - .92 * closed) * (1 - .65 * rain), through = .34 * cover * (1 - .45 * rain);
+  const white = total(y, clear.sun, clear.sky), sky = clear.sky.map((v, c) => v * (1 - .8 * closed) + through * (.88 * white + .12 * (clear.sun[c] * up + v)));
   const sunNow = clear.sun.map(v => v * direct), ground = [.055 + .235 * low, .075 + .195 * low, .06 + .16 * low];
-  const bounce = ground.map((g, c) => g * (sunNow[c] * up + sky[c])), want = wanted(y) * (1 - .12 * closed - .1 * rain);
+  const bounce = ground.map((g, c) => g * (sunNow[c] * up + sky[c])), want = wanted(y) * (1 - .2 * closed - .34 * rain) * (1 - .15 * low);
   const glare = facing > 0 && y < .4 ? facing * (1 - smooth(.12, .4, y)) * total(0, [0, 0, 0], skyRadiance(5, .14, y, .14 * y + .99 * Math.sqrt(Math.max(0, 1 - y * y)) * .9, haze)) * (1 - .8 * closed) : 0;
   return {sun: sunNow, sky, bounce, haze, overcast: closed, exposure: clamp(1 / (((1 - above) * total(y, sunNow, sky) + above * white * (1 + .4 * closed)) / want + glare / .32), .3, EXPOSURE_NIGHT)};
 }
@@ -279,8 +281,10 @@ void wfAerial(float h, float mu, float cosS, float sunMu, float metres, out vec3
 }
 #endif
 `;
-// The whole of it for a material: the air, the lights and the sky as a picture to be reflected.
-export const skyGLSL = airGLSL + /* glsl */`
+// The lights and the sky as a picture to be reflected, without the air: enough for a surface that only mirrors.
+// `wfSkyDrawn()` is false in a renderer that has drawn no sky (the hangar, a model's portrait): three.js binds a one-pixel
+// blank there, and a material keeps whatever it reflected before.
+export const skyMapGLSL = /* glsl */`
 #ifndef WF_SKY
 #define WF_SKY
 uniform sampler2D wfSkyMap;
@@ -290,10 +294,13 @@ vec2 wfSkyUV(vec3 d) {
   float az = acos(clamp(dot(d.xz, wfSunWay.xz) / (flatD * flatS), -1., 1.)) * .31830989, el = asin(clamp(d.y, -1., 1.)) * .63661977;
   return vec2(az * ${f(63 / 64)} + ${f(.5 / 64)}, .5 + .5 * sign(el) * sqrt(abs(el)) * ${f(63 / 64)});
 }
+bool wfSkyDrawn() { return textureSize(wfSkyMap, 0).x > 8; }
 vec3 wfSkyAt(vec3 d) { return textureLod(wfSkyMap, wfSkyUV(d), 0.).rgb; }
 vec3 wfSkyBlur(vec3 d, float r) { return textureLod(wfSkyMap, wfSkyUV(d), 5. * clamp(r, 0., 1.)).rgb; }
 #endif
 `;
+// The whole of it for a material: the air as well.
+export const skyGLSL = airGLSL + skyMapGLSL;
 
 // The sky as a small picture (azimuth from the sun, height above level), for reflections: drawn again only when the
 // sun, the haze or the cloud has changed enough to see. The lights are set here as well.
@@ -371,8 +378,9 @@ export function releaseSky(renderer) {
 // ------------------------------------------------------------------------------------------------- the tone curve
 // A daylight camera's curve, in place of ACES, which burns pale concrete and turns foliage fluorescent. Straight up to
 // a middle grey, so an albedo under the noon sun is shown as that albedo, then a long shoulder that holds cloud tops
-// and the sky round the sun. Set `renderer.toneMapping = THREE.CustomToneMapping` for an optical picture.
-export const TONE = 'vec3 CustomToneMapping( vec3 color ) { color = max(color * toneMappingExposure, vec3(0.)); color *= (color + .005) / (color + .021); color = mix(color, vec3(dot(color, vec3(.2126, .7152, .0722))), .06); vec3 z = max(color - .36, 0.) / .64; return min(color, vec3(.36)) + .64 * z / pow(1. + pow(z, vec3(1.35)), vec3(.7407407)); }';
+// and the sky round the sun. What nears the top of the scale loses its colour on the way, as it does on any detector whose
+// three wells fill one after another. Set `renderer.toneMapping = THREE.CustomToneMapping` for an optical picture.
+export const TONE = 'vec3 CustomToneMapping( vec3 color ) { color = max(color * toneMappingExposure, vec3(0.)); color *= (color + .005) / (color + .021); float l = dot(color, vec3(.2126, .7152, .0722)); color = mix(color, vec3(l), .06 + .34 * smoothstep(.45, 1.7, l)); vec3 z = max(color - .36, 0.) / .64; return min(color, vec3(.36)) + .64 * z / pow(1. + pow(z, vec3(1.35)), vec3(.7407407)); }';
 const chunk = THREE.ShaderChunk, plain = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
 if (!chunk.tonemapping_pars_fragment.includes(TONE)) {
   if (!chunk.tonemapping_pars_fragment.includes(plain)) throw new Error('sky-model: three.js has changed its tone mapping chunk');
