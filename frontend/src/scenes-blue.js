@@ -1127,8 +1127,9 @@ export const BASE_KEYS = Object.keys(LAYOUT);
 // the runways, the taxiways, the aprons and the first row of buildings behind them. The base, the town and the coast beyond
 // are the real ones there. Without the survey the whole scene stands, and this lawn is not drawn.
 const CLAIM = {
-  // the plateau ends at a cliff a few hundred metres past the eastern end and south of it
-  ANDERSEN: [[-2060, -960], [2140, -960], [2140, 640], [1760, 1062], [-1800, 1062], [-2060, 800]],
+  // the plateau ends at a cliff a few hundred metres past the eastern end, south of it and north-east of it; the two
+  // munitions groups in the north-west are whole
+  ANDERSEN: [[-2060, -1310], [-880, -1310], [-880, -960], [1650, -960], [2000, -700], [2140, -450], [2140, 640], [1760, 1062], [-1800, 1062], [-2060, 800]],
   // the shore is 1,290 m along; past v = 340 there the ground is the beach road's
   BAUTISTA: [[-1700, -110], [-800, -110], [-800, -500], [-60, -500], [-60, -110], [90, -110], [90, -278], [560, -278], [560, -110], [1262, -110], [1262, 340], [970, 340], [970, 482], [-700, 482], [-700, 270], [-1700, 270]],
 };

@@ -31,5 +31,14 @@ height of its edge. The difference between its level and the surveyed one is spr
 its airfield, so the survey is drawn up to its fence, and the fields, villages and hills its scene dressed the plain with
 are dropped the first time the survey is drawn (`yieldPlain`). The nearest eight places are handled in one picture.
 
+Blue's three airfields stand on their surveyed runways. `field-anchors.js` holds each mapped runway (its two ends and the height
+of the ground along it) and works out the point on the Earth that the field's own (0, 0) falls on, so that the model's main
+runway and the mapped one share a middle and a line. The rules keep their own round point for each base, and the records they
+ask of `blue-flight.js` are worked out about it (`layoutOf(home, true)`). Bautista and Andersen once laid a coast, a town and
+hills of their own. Where the survey is drawn they keep only what they claim: `ground.claim = {outline, level, lawn}`, set in
+`scenes-blue.js`. `yieldPlain` shows the lawn, hides the coast and drops everything beyond the outline; `ground.surveyed` then keeps
+its shore and its sea chart out of the world's. The country is brought to `level` round a claim, but not where it lies more than
+25 to 60 m off it or at the water's edge, so a cliff or a beach keeps its height.
+
 The ground is also held below a shallow cone about the lens, so that no real hill swallows an aircraft whose climb was
 planned over lower ground, and below the line of sight of a picture of a target, so that no hill hides one.
