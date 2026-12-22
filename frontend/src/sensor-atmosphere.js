@@ -27,6 +27,7 @@
 import * as THREE from 'three';
 import {steeringWind, coverOf, densityFor, rainOf, topOf, cycloneAt} from './weather-visuals.js';
 import {worldDensity} from './wide-weather.js';
+import {sunThrough, SUN_E} from './sky-model.js';
 import {toLocal, siteGroups} from './world-frame.js';
 
 export const ALT = 1700;                              // metres: the deck the line of sight is taken to cross
@@ -246,7 +247,7 @@ uniform vec2 drift[3], origin[3], origin2[3], lobeAt[3], cellAt[4], shaftAt, win
 uniform vec4 storm;                                  // a cyclone: its eye in the frame's metres, its radius, how far its arms have turned
 uniform vec2 offset, shadow, aim, toward, strike, sunWay;
 uniform float octave, shadowOn, mistGate, hazeBase, flash, daylight, elevation, slant, severe, veilOn, merc0, sunTan;
-uniform vec3 sun;
+uniform vec3 sun, airTone, cloudSun, cloudSky, cloudMul, cloudAdd;
 const mat2 turn = mat2(.8,.6,-.6,.8);
 const float INV_EARTH = ${(1 / EARTH).toExponential(9)}, RK = ${RK.toFixed(1)}, K0 = ${K0.toFixed(9)}, MEAN = ${mean.toFixed(6)};
 
@@ -408,8 +409,7 @@ void main() {
   vec3 airColor = vec3(.2);
   const float thin = .31;                              // a thermal band sees a third of the haze the eye does
   #else
-  vec3 airColor = mix(vec3(.69,.77,.83), vec3(.92,.70,.55), 1. - smoothstep(.02,.38,sun.y));
-  airColor = mix(vec3(.066,.10,.16), airColor, daylight);
+  vec3 airColor = airTone;                             // (mist and rain, lit as the day is: the clear air is the last pass's, sensor-film.js)
   const float thin = 1.;
   #endif
   #ifdef CLEAR
@@ -555,13 +555,13 @@ void main() {
     float facing = dot(normal, sun) / max(sun.y, .14);
     float lit = clamp(mix(1., facing, .8) + (1.1 + 1.7 * warmth) * slope - 2.4 * lee, 0., 2.);
     float rim = (1. - smoothstep(.0, .13, edge)) * smoothstep(.0, .4, slope);
-    vec3 direct = mix(vec3(1.,.983,.938), vec3(1.2,.72,.38), warmth);
-    vec3 skyLight = mix(vec3(.52,.585,.675), vec3(.40,.43,.56), warmth);
+    // (what is not in the sun is lit by the sky and by the cloud round it, which has scattered the sun's light many times)
+    vec3 direct = cloudSun, skyLight = cloudSky + .34 * cloudSun;
     // thin cloud is grey-blue, thick cloud white; what stands in another's shade keeps only the sky's light
-    vec3 color = skyLight * (.52 + .42 * thick) * (1. - .12 * shaded) + direct * ((.10 + .26 * thick) * lit * (1. - .78 * shaded) + .2 * rim);
+    vec3 color = skyLight * (.52 + .42 * thick) * (1. - .12 * shaded) + direct * ((.13 + .47 * thick) * lit * (1. - .78 * shaded) + .25 * rim);
     // the ragged cloud round a shower is grey
     color *= 1. - rain * (1. - towers) * .2;
-    color = mix(vec3(.10,.135,.21) * (.55 + thick), color, daylight);
+    color = mix(vec3(.05,.066,.10) * (.55 + thick), color, smoothstep(-.14, -.04, sun.y));
     // From above a discharge lights the inside of the storm, with a narrow
     // branching channel diffused through the tops and a much broader halo.
     if (flash > 0.) {
@@ -575,6 +575,9 @@ void main() {
       color += flash * vec3(.58,.72,1.) * (halo * (.34 + .65 * (tuft + .5)) + 1.45 * arc);
     }
     #endif
+    #ifndef THERMAL
+    color = max(vec3(0.), color * cloudMul + cloudAdd);
+    #endif
     result = mix(result, vec4(color, 1.), opacity);
   }
   #ifdef VEIL
@@ -584,7 +587,7 @@ void main() {
     #ifdef THERMAL
     vec3 ice = vec3(.16);
     #else
-    vec3 ice = mix(vec3(.11,.14,.21), mix(vec3(.93,.95,.97), vec3(.98,.74,.55), 1. - smoothstep(.06,.4,sun.y)), daylight);
+    vec3 ice = mix(vec3(.055,.07,.105), cloudSky + .5 * cloudSun, smoothstep(-.14, -.04, sun.y));
     #endif
     result = mix(result, vec4(ice, 1.), veil);
   }
@@ -604,7 +607,7 @@ export function createAtmosphere(tile, layers) {
   for (const key of ['drift', 'origin', 'origin2', 'lobeAt']) uniforms[key] = {value: [0, 1, 2].map(() => new THREE.Vector2())};
   for (const key of ['skyBox', 'siteBox', 'geo', 'storm']) uniforms[key] = {value: new THREE.Vector4(0, 0, 1, 1)};
   uniforms.cellAt = {value: [0, 1, 2, 3].map(() => new THREE.Vector2())};
-  uniforms.sun = {value: new THREE.Vector3()};
+  for (const key of ['sun', 'airTone', 'cloudSun', 'cloudSky', 'cloudMul', 'cloudAdd']) uniforms[key] = {value: new THREE.Vector3()};
   uniforms.tile = {value: tile.texture};
   // the same tile with its coarser levels, for everything drawn soft
   const softTile = new THREE.DataTexture(tile.texture.image.data, tile.texture.image.width, tile.texture.image.height, THREE.RedFormat);
@@ -649,7 +652,8 @@ export function createAtmosphere(tile, layers) {
   //   weather              conditions() at the aim (weather-visuals.js)
   //   flashes              false to leave lightning out (reduced motion)
   //   pixel                metres of ground under one rendered pixel at the aim, if known
-  function update({world, frame, t, view, aim, spot, site, drift, weather, flashes = true, pixel = null}) {
+  //   light, air           the light of the place (lightOn() in sky-model.js) and what the cloud is given back of the air under it
+  function update({world, frame, t, view, aim, spot, site, drift, weather, flashes = true, pixel = null, light = null, air = null}) {
     const u = uniforms, thermal = view.mode === 'IR', el = Math.max(4, view.elevation) * RAD, az = view.azimuth * RAD, slope = ALT / Math.tan(el);
     const size = spot.radius * 2.6 + 2000;
     mesh.position.set(spot.x, 0, spot.z); mesh.scale.set(size, 1, size);
@@ -695,13 +699,20 @@ export function createAtmosphere(tile, layers) {
     u.sunWay.value.set(sun.x / flat, sun.z / flat);
     // (the shadow of a deck under a sun on the horizon would lie a hundred kilometres off: it is followed as far as fourteen)
     u.shadow.value.set(sun.x, sun.z).multiplyScalar(ALT / Math.max(.12, sun.y));
-    u.shadowOn.value = thermal ? 0 : .4 * daylight * unit((sun.y - .01) / .08);
+    u.shadowOn.value = thermal ? 0 : .62 * daylight * unit((sun.y - .01) / .08);
     u.merc0.value = merc(lat0);
     u.sunTan.value = Math.max(.02, sun.y) / flat;
     u.daylight.value = daylight;
     u.elevation.value = Math.sin(el);
     // path radiance: a slanting look through more air is flatter and bluer; a thermal band sees a third of it
-    u.hazeBase.value = (.03 + .3 * (1 - Math.sin(el)) ** 1.5) * (thermal ? .31 : 1);
+    u.hazeBase.value = thermal ? (.03 + .3 * (1 - Math.sin(el)) ** 1.5) * .31 : 0;
+    if (light) {
+      const {exposure: e, sky: from, bounce} = light, over = sunThrough(ALT, sun.y, light.haze), up = Math.max(0, sun.y);
+      u.cloudSun.value.set(...over.map((v, c) => v * SUN_E[c] * Math.max(.16, up) * e / Math.PI));
+      u.cloudSky.value.set(...from.map((v, c) => (v + bounce[c]) * e / Math.PI));
+      u.airTone.value.copy(u.cloudSun.value).multiplyScalar(.32).add(u.cloudSky.value);
+    }
+    if (air) { u.cloudMul.value.copy(air.cloud.mul); u.cloudAdd.value.copy(air.cloud.add); } else { u.cloudMul.value.setScalar(1); u.cloudAdd.value.setScalar(0); }
     // mist lies on a slack sea under a low sun; the weather at each point says how much
     u.mistGate.value = (1 - smooth(6, 12, wind.speed)) * (1 - smooth(.02, .32, sun.y)) * (.5 + .5 * smooth(-.22, .02, sun.y));
     u.severe.value = world.weather.severe ?? .86;

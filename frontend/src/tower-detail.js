@@ -162,7 +162,8 @@ export function completeTower(d,h,u,v) {
   const yaw=Math.round(Math.atan2(u,v)*3/Math.PI)*Math.PI/3;
   const skin=3*d.kit.triangles;
   trim(d,h);
-  const body=d.kit.geometry(), access=steelwork(h,yaw);
+  // The shell has its own finish, and the steelwork no skin to merge with.
+  const body=d.kit.geometry().deleteAttribute('skin'), access=steelwork(h,yaw);
   const g=mergeGeometries([body,access]);
   g.userData.shared=false;
   g.userData.tankSkinVertices=skin;

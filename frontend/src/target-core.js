@@ -3,6 +3,9 @@
 // what an imagery analyst measures and compares. Each material carries three tones: its colour in
 // electro-optical imagery, its brightness in infrared, and its radar return.
 import * as THREE from 'three';
+import {KitMaterial, SURFACE, applySurface, environmentVersion, skinPart} from './surface-material.js';
+import {surfaceWet} from './night-light.js';
+export {SURFACE};
 
 const materials = new Map();
 // colour, radar return (0 to 1), infrared brightness (0 to 1)
@@ -55,26 +58,31 @@ export function disposeMaterials() { for (const m of materials.values()) m.dispo
 //
 // setMode() repaints these with everything else. A part that must vanish from one sensor (a net that
 // hides nothing from radar) cannot be merged: give it its own mesh with M(..., {hide: {SAR: true}}).
-export const tone = (color, sar = .6, ir = .5) => ({color, sar, ir});
+// `surface` (one of SURFACE) says what the part is made of, for the optical picture only. Leave it out and the
+// shader infers it from the colour and the two tones. SURFACE.plain keeps the flat colour.
+export const tone = (color, sar = .6, ir = .5, surface = 0) => surface ? {color, sar, ir, surface} : {color, sar, ir};
 const paints = new Map(), sensor = look.sensor, tint = new THREE.Color();
-export function paintMaterial({roughness = .82, metalness = 0, side = THREE.FrontSide} = {}) {
-  const key = [roughness, metalness, side].join();
+export function paintMaterial({roughness = .82, metalness = 0, side = THREE.FrontSide, bare = side === THREE.DoubleSide} = {}) {
+  const key = [roughness, metalness, side, bare].join();
   if (!paints.has(key)) {
-    const m = new THREE.MeshStandardMaterial({vertexColors: true, roughness, metalness, side});
+    // `bare` leaves out the building finish: leaves, cloth and aircraft bring their own.
+    const m = new KitMaterial({vertexColors: true, roughness, metalness, side});
+    if (bare) m.defines.WF_BARE = 1;
     m.onBeforeCompile = shader => {
       shader.uniforms.wfSensor = sensor;
       shader.vertexShader = 'attribute vec2 tone;\nvarying vec2 vTone;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvTone = tone;');
       shader.fragmentShader = 'uniform float wfSensor;\nvarying vec2 vTone;\n' + shader.fragmentShader.replace('#include <color_fragment>',
         '#include <color_fragment>\nif (wfSensor > .5) diffuseColor.rgb = vec3(wfSensor < 1.5 ? pow(vTone.x, 1.6) : .08 + .8 * vTone.y);');
+      applySurface(shader, surfaceWet);
     };
-    m.customProgramCacheKey = () => 'wf-kit';
+    m.customProgramCacheKey = () => 'wf-kit-' + environmentVersion();
     paints.set(key, m);
   }
   return paints.get(key);
 }
 const placing = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), size = new THREE.Vector3();
 export function kit() {
-  const position = [], normal = [], color = [], tones = [], vertex = new THREE.Vector3(), normalMatrix = new THREE.Matrix3();
+  const position = [], normal = [], color = [], tones = [], skin = [], vertex = new THREE.Vector3(), normalMatrix = new THREE.Matrix3();
   const api = {
     // Any geometry with positions and normals, placed by a matrix (identity if omitted).
     part(geometry, paint, matrix) {
@@ -86,6 +94,7 @@ export function kit() {
         vertex.fromBufferAttribute(n, i); if (matrix) vertex.applyMatrix3(normalMatrix).normalize(); normal.push(vertex.x, vertex.y, vertex.z);
         color.push(tint.r, tint.g, tint.b); tones.push(paint.sar, paint.ir);
       }
+      skinPart(skin, g, geometry, matrix, paint.surface);
       if (g !== geometry) g.dispose();
       return api;
     },
@@ -102,6 +111,7 @@ export function kit() {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
       g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3)); g.setAttribute('tone', new THREE.Float32BufferAttribute(tones, 2));
+      g.setAttribute('skin', new THREE.Uint8BufferAttribute(skin, 4, true));
       g.computeBoundingSphere(); g.userData.shared = true;
       return g;
     },

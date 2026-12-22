@@ -25,7 +25,7 @@ export function aircraftKit(base=COAT.paint) {
     return k;
   };
   k.geometry=()=>{
-    const g=bake(), coats=new Uint8Array(g.attributes.position.count).fill(base);
+    const g=bake().deleteAttribute('skin'), coats=new Uint8Array(g.attributes.position.count).fill(base);
     for (const [start,end,coat] of bands) coats.fill(coat,start,end);
     g.setAttribute('coat',new THREE.BufferAttribute(coats,1));
     // Bake the local tint into the optical colours before indexing. The
@@ -76,7 +76,7 @@ export function landingLens(add, bracket, r, studio=false) {
 // The shared kit still supplies the sensor modes. The lacquer shader
 // modifies optical surfaces only, including canopy opacity.
 function coatedMaterial(glazing) {
-  const material=paintMaterial(glazing ? {roughness:.168,metalness:.082} : {roughness:.586,metalness:.126});
+  const material=paintMaterial(glazing ? {roughness:.168,metalness:.082,bare:true} : {roughness:.586,metalness:.126,bare:true});
   if (material.userData.aircraft) return material;
   if (glazing) {
     material.transparent=true;

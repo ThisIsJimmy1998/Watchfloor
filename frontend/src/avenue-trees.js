@@ -52,7 +52,7 @@ export function avenueTrees(group, trees) {
 // change. Block culling and the instance transforms remain the same.
 function distantPalm() {
   const pos=[], uv=[], col=[], norm=[], index=[];
-  function node(x,y,z,r,g,b,nx,ny,nz,u=.74,v=.375) {
+  function node(x,y,z,r,g,b,nx,ny,nz,u=.875,v=.875) {
     pos.push(x,y,z);
     col.push(r,g,b);
     norm.push(nx,ny,nz);
@@ -74,7 +74,7 @@ function distantPalm() {
     for (const f of [0,1]) for (const side of [-1,1]) {
       const width=side*.098;
       node(.113+dx*reach*f-dz*width,1.09-f*drop,dz*reach*f+dx*width,
-        .182*value,.242*value,.062*value,.44*dx,.91,.44*dz,.5+.5*f,.375+.125*side);
+        .182*value,.242*value,.062*value,.44*dx,.91,.44*dz,.752+.246*f,.125+.122*side);
     }
     index.push(j,j+1,j+2,j+1,j+3,j+2);
   }
@@ -128,7 +128,7 @@ export function flowerBeds(group,clumps) {
   const tint=new THREE.Color(), matrix=new THREE.Matrix4(), scale=new THREE.Vector3();
   for (let i=0;i<position.count;i++) {
     const h=position.getY(i);
-    const wood=uv.getX(i)>.5 && uv.getX(i)<1 && uv.getY(i)>.25 && uv.getY(i)<.5;
+    const wood=uv.getY(i)>.75;
     if (!wood && hash(i>>2,14)<.27 && h>1.04) {
       const rose=hash(i>>2,27);
       color.setXYZ(i,.28+.37*rose,.022+.059*rose,.205+.057*h);

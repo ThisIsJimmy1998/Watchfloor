@@ -15,6 +15,25 @@ float wfDip(vec2 uv, float centre) {
 float wfPair(vec2 uv, vec2 shift, float centre) {
   return max(0., wfDip(uv + shift, centre) + wfDip(uv - shift, centre) - .035);
 }
+// The open sky's light is cut off beside a wall, under a wing and between containers: how much of it, from what
+// stands higher on opposite sides within a couple of metres. Four pairs, turned from pixel to pixel.
+float wfRise(vec2 uv, float centre, float px) {
+  float neighbour = mix(wfLens.x, wfLens.y, texture2D(wfDepth, uv).x);
+  float up = (neighbour - centre) / max(neighbour, 1e-7) * wfLens.z / px;
+  return clamp(up, -1., 1.) * (1. - smoothstep(1.6, 4., abs(up)));
+}
+float wfHollow(vec2 uv, float centre) {
+  float r = min(2.4 * centre * wfLens.z, 30.);
+  if (r < 4.5) return 1.;
+  vec2 unitPx = 1. / vec2(textureSize(wfDepth, 0));
+  float turn = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(.06711056, .00583715)))), sum = 0.;
+  for (int i = 0; i < 4; i++) {
+    float a = (float(i) + turn) * .78539816, px = r * (.3 + .7 * fract(turn + .618 * float(i)));
+    vec2 off = vec2(cos(a), sin(a)) * px * unitPx;
+    sum += max(0., wfRise(uv + off, centre, px) + wfRise(uv - off, centre, px) - .06);
+  }
+  return 1. - min(.42, .15 * sum) * smoothstep(4.5, 9., r);
+}
 float wfContact(vec2 uv) {
   float depth = texture2D(wfDepth, uv).r;
   if (depth > .999999) return 1.;
@@ -29,7 +48,7 @@ float wfContact(vec2 uv) {
               + wfPair(uv, vec2(0., unitPx.y * 2.), centre);
   float wide = wfPair(uv, unitPx * vec2(4., 3.), centre)
              + wfPair(uv, unitPx * vec2(-3., 4.), centre);
-  float shade = max(.51, 1. - .12 * tight - .083 * wide);
+  float shade = max(.51, 1. - .12 * tight - .083 * wide) * wfHollow(uv, centre);
   return mix(shade, 1., smoothstep(.06, .65, stepPx));
 }`;
 export function contactUniforms(target) {
@@ -51,6 +70,7 @@ ${contacts}
 uniform sampler2D picture;
 uniform vec2 stepPx, samplesAcross, framePhase;
 uniform vec4 frameRect;
+uniform vec3 airLight[3], airThrough[3];
 uniform int mode;
 varying vec2 tex;
 float luminanceOf(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
@@ -95,12 +115,19 @@ void main() {
   if (mode == 0) {
     vec3 chroma = mix(radiance, surround, .28);
     float l = luminanceOf(radiance);
-    radiance = vec3(l) + .91 * (chroma - luminanceOf(chroma));
+    radiance = vec3(l) + chroma - luminanceOf(chroma);
     // The plan colour sheet carries contact strength in its spare
     // alpha channel. Tiny gaps between interleaved branches are already
     // shaded by the leaves, so avoid inking each crossing as a crease.
     float strength = smoothstep(.28, .985, sampleC.a);
-    radiance = max(vec3(0.), radiance * vec3(.974, 1., 1.017)) * mix(1., wfContact(tex), strength);
+    radiance = max(vec3(0.), radiance) * mix(1., wfContact(tex), strength);
+    // The air between the collector and the ground (sky-model.js), by colour: what it takes and what it adds. It
+    // changes slowly down the picture: three rows of it, and a curve through them.
+    float v = tex.y;
+    vec3 share = vec3(2. * (v - .5) * (v - 1.), 4. * v * (1. - v), 2. * v * (v - .5));
+    radiance = radiance * (share.x * airThrough[0] + share.y * airThrough[1] + share.z * airThrough[2])
+      + share.x * airLight[0] + share.y * airLight[1] + share.z * airLight[2];
+    radiance = max(vec3(0.), radiance);
   }
   gl_FragColor = vec4(radiance, 1.);
   #include <tonemapping_fragment>
@@ -112,10 +139,9 @@ void main() {
     // roofs retain colour while the brightest concrete rolls off.
     vec3 print = gl_FragColor.rgb;
     float light = luminanceOf(print);
-    vec3 curve = print * 1.172 - vec3(.099,.102,.098);
-    curve = mix(print * .62 + vec3(.017,.021,.027), curve, smoothstep(.11,.28,light));
-    curve -= .047 * smoothstep(.69, 1., light);
-    curve *= vec3(1.007,.991,.988) * (1. - .083 * dot(centred, centred));
+    vec3 curve = print * 1.1 - .045;
+    curve = mix(print, curve, smoothstep(.0,.22,light));
+    curve *= (1. - .083 * dot(centred, centred));
     float grainWeight = .017 + .021 * (1. - abs(2. * light - 1.));
     gl_FragColor.rgb = clamp(curve + dust * grainWeight, 0., 1.);
   } else {
@@ -148,7 +174,7 @@ export function createFilm(renderer) {
     type: THREE.HalfFloatType,
   });
   sheet.texture.userData.contactStrength = true;
-  const uniforms = {...contactUniforms(sheet), picture: {value: sheet.texture}, mode: {value: 0},
+  const uniforms = {...contactUniforms(sheet), airLight: {value: [0, 1, 2].map(() => new THREE.Vector3())}, airThrough: {value: [0, 1, 2].map(() => new THREE.Vector3(1, 1, 1))}, picture: {value: sheet.texture}, mode: {value: 0},
     stepPx: {value: new THREE.Vector2()}, samplesAcross: {value: new THREE.Vector2()},
     framePhase: {value: new THREE.Vector2()}, frameRect: {value: new THREE.Vector4()}};
   const process = new THREE.ShaderMaterial({vertexShader, fragmentShader, uniforms, depthTest: false, depthWrite: false});
@@ -162,6 +188,8 @@ export function createFilm(renderer) {
       focusContacts(uniforms, camera, height);
       setFilmFrame(uniforms, width, height, frame);
       uniforms.stepPx.value.set(1 / width, 1 / height);
+      for (let i = 0; i < 3; i++) if (frame?.air) { uniforms.airLight.value[i].copy(frame.air.light[i]); uniforms.airThrough.value[i].copy(frame.air.through[i]); }
+        else { uniforms.airLight.value[i].setScalar(0); uniforms.airThrough.value[i].setScalar(1); }
       uniforms.mode.value = radar ? 1 : thermal ? 2 : 0;
       renderer.setRenderTarget(sheet);
       renderWorld();

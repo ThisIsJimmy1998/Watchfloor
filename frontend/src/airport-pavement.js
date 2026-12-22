@@ -170,7 +170,7 @@ const coating = /* glsl */ `
     vec4 grain = texture2D(wfMasonry, q/8.);
     vec4 wet = texture2D(wfMasonry, vec2(q.x, q.y*7.)/1339.);
     float straight = 1. - smoothstep(22.9,23.,abs(q.y));
-    float apron = (1. - straight) * step(.48,diffuseColor.r + diffuseColor.g);
+    float apron = (1. - straight) * step(.48,vColor.r + vColor.g);
     vec2 panel = mix(vec2(34.,5.75), vec2(5.5,4.6), wfAirAxis.z);
     vec2 slab = (q + vec2(1.37,0.))/panel;
     vec2 joint = abs(fract(slab+.5)-.5)*panel;
@@ -207,7 +207,7 @@ const glazing = /* glsl */ `
   // interiors to the glass finish used by the scenery kit.
   if (wfSensor < .5 && abs(wfSiteNormal.y)<.18 && wfSitePos.y > 1. &&
       vTone.x >= .38 && vTone.x <= .59 && vTone.y < .52) {
-    vec3 tint = diffuseColor.rgb;
+    vec3 tint = vColor.rgb;
     float glass = smoothstep(.012,.052, tint.b - tint.r) * (1.-smoothstep(.18,.34,tint.g));
     vec2 face = vec2(dot(wfSitePos.xz, vec2(wfSiteNormal.z,-wfSiteNormal.x)),wfSitePos.y);
     vec2 footprint = fwidth(face);
@@ -227,6 +227,7 @@ const glazing = /* glsl */ `
 export function airportFinish(yaw, concrete, night) {
   const src = weatheredWorks(), m = src.clone();
   m.defines.WF_OWN_GLAZING = 1;
+  m.defines.WF_OWN_PAVING = 1;          // the joints are drawn below, from the runway's own axis
   m.onBeforeCompile = shader => {
     src.onBeforeCompile(shader);
     shader.uniforms.wfAirAxis = {value: [Math.cos(yaw), -Math.sin(yaw), concrete ? 1 : 0]};

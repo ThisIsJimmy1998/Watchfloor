@@ -3,7 +3,8 @@
 // indexed, shadow-casting mesh and the same artwork as the larger trees.
 import * as THREE from 'three';
 import {random as stream} from './target-water.js';
-import {createLeafAtlas, leafCover, leafCut} from './airfield-foliage.js';
+import {leafCover, leafCut} from './airfield-foliage.js';
+import {atlasPixels, CELL, SIZE} from './leaf-atlas.js';
 
 const tau = Math.PI * 2;
 const greens = [0x486638, 0x547236, 0x3f643c, 0x638244, 0x436748, 0x465a2e, 0x5c753f]
@@ -15,8 +16,18 @@ const bark = [0x695b48, 0x524534, 0x594735, 0x776753, 0x60543a];
 // Taper silhouette texels that would otherwise end sharply against the
 // atlas border. This also softens the cutout in the standard depth pass.
 function galleryAtlas() {
-  const map = createLeafAtlas();
-  const {width, data} = map.image, tile = width / 2;
+  // The gallery keeps its own small sheet: acacia, mango, needles and the
+  // coconut frond at half size, in a square of four.
+  const tile = CELL / 2, width = 2 * tile, all = atlasPixels(), data = new Uint8Array(width * width * 4);
+  for (let cell = 0; cell < 4; cell++) for (let y = 0; y < tile; y++) for (let x = 0; x < tile; x++) {
+    const from = 4 * (2 * y * SIZE + cell * CELL + 2 * x), to = 4 * (((cell >> 1) * tile + y) * width + (cell & 1) * tile + x);
+    for (let i = 0; i < 4; i++) data[to + i] = (all[from + i] + all[from + 4 + i] + all[from + 4 * SIZE + i] + all[from + 4 * SIZE + 4 + i]) / 4;
+  }
+  const map = new THREE.DataTexture(data, width, width, THREE.RGBAFormat);
+  map.generateMipmaps = map.needsUpdate = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.anisotropy = 4;
   for (let cell = 0; cell < 3; cell++) {
     const base = (cell >> 1) * tile * width + (cell & 1) * tile;
     for (let y = 0; y < tile; y++) for (let x = 0; x < tile; x++) {
@@ -27,9 +38,6 @@ function galleryAtlas() {
       data[p + 3] *= Math.max(0, Math.min(1, 4.7 * fade));
     }
   }
-  // The gallery uses only the upper four tiles. Release the rest.
-  map.image.height = width;
-  map.image.data = data.slice(0, width * width * 4);
   return map;
 }
 
@@ -48,7 +56,8 @@ function leaves() {
     // colour of small backlit leaves comes through from the upper side.
     shader.fragmentShader = leafCover + shader.fragmentShader
       .replace('#include <alphatest_fragment>', `
-        diffuseColor.a *= leafCover(vMapUv * vec2(1., .5));
+        // Its four tiles stand for the first row of the full sheet.
+        diffuseColor.a *= leafCover(vMapUv * .5 + vec2(floor(vMapUv.y * 2.) * .5, -floor(vMapUv.y * 2.) * .25));
         #include <alphatest_fragment>`)
       .replace('#include <normal_fragment_maps>', `
         #include <normal_fragment_maps>
