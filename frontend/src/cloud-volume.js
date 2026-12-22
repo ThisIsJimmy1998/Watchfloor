@@ -74,7 +74,7 @@ vec4 foldsAt(vec2 mapPoint, float y, float lod) {
   return vec4(thickness, normal);
 }
 
-// Short, translucent ice streamers high above the lower deck. Only the
+// Short, translucent ice fibres high above the lower deck. Only the
 // sky has these highlights, with a generous fade at the geometric horizon.
 vec3 cirrus(vec3 ray, float b, vec3 sky) {
   float first, last;
@@ -82,16 +82,21 @@ vec3 cirrus(vec3 ray, float b, vec3 sky) {
   vec3 at = hCam + ray * last;
   vec2 p = mapOf(at) + 1.47 * hFoldsShift;
   p = mat2(.8, .6, -.6, .8) * p;
-  float sheet = textureLod(hNoise, p / 392000., 1.).r;
-  float bend = textureLod(hNoise, p / 135000., 1.).r - .5;
-  vec2 arc = vec2(p.x, p.y + 13500. * bend + 1100. * sin(p.x / 9400.));
-  float filaments = textureLod(hNoise, arc / vec2(97000., 14700.), 1.).r;
-  float hair = textureLod(hNoise, arc / vec2(31300., 4700.), 1.).r;
-  float ice = smoothstep(.39, .76, sheet - .12 * bend) * smoothstep(.34, .84, mix(filaments, hair, .29));
-  ice *= (1. - smoothstep(85000., 240000., last)) * (1. - smoothstep(7500., 10800., hAlt));
+  // (falling ice drawn out along the wind aloft: fine straight fibres that lean a little together, in patches, and only
+  // where the weather field has moisture enough to have cloud near by)
+  float sheet = textureLod(hNoise, p / 392000., 1.).r, lean = textureLod(hNoise, p / 210000. + .31, 1.5).r - .5;
+  vec2 along = vec2(p.x, p.y + .16 * p.x * lean + 5200. * lean);
+  float lod = log2(max(last * hPix * 4. / 60., 1.));
+  float strand = textureLod(hNoise, along / vec2(118000., 9100.), 1.).r;
+  float hair = textureLod(hNoise, along / vec2(47000., 2300.) + .17, max(0., lod - 3.)).r;
+  float fine = textureLod(hNoise, along / vec2(16000., 610.) + .53, max(0., lod - 1.)).r;
+  float moist = texture2D(hFar, (mapOf(at) - hFarBox.xy) / hFarBox.zw).r;
+  float ice = smoothstep(.42, .78, sheet) * smoothstep(.36, .9, .52 * strand + .3 * hair + .22 * fine) * (.3 + .7 * smoothstep(.02, .3, moist));
+  ice *= (1. - smoothstep(85000., 260000., last)) * (1. - smoothstep(7500., 10800., hAlt));
   float mu = dot(at, hSunDir) / (RE + 11600.);
   vec3 light = sunThrough(11600., mu) * hSunL;
-  vec3 rim = light * (.14 + .32 * pow(max(dot(ray, hSunDir), 0.), 14.));
-  return mix(sky, max(sky, hCloudAmb * .9 + rim), ice * .33);
+  // thin ice throws the sun's light mostly forward: bright near the sun, a pale film away from it
+  float toSun = max(dot(ray, hSunDir), 0.);
+  return sky + ice * (light * (.035 + .05 * toSun * toSun + .3 * pow(toSun, 24.)) + .25 * (hCloudAmb - sky));
 }
 `;

@@ -44,6 +44,7 @@ import {createAtmosphere} from './sensor-atmosphere.js';
 import {createHorizon, gazeOf, touching, solid, drop, groundRange, reachFrom, EARTH} from './sensor-horizon.js';
 import {buildBaseScene} from './scenes-blue.js';
 import {createFilm} from './sensor-film.js';
+import {lightOn, airToward, setSky, releaseSky} from './sky-model.js';
 import {addShade, addStandShade, resetShade} from './aircraft-shade.js';
 import {trafficAircraft} from './traffic-aircraft.js';
 import {redAircraft} from './red-aircraft.js';
@@ -60,6 +61,7 @@ const COVER_STEP = 16000, COVER_NODES = 12, COVER_SECONDS = 120;
 const TRAFFIC_KEPT = 48;                 // vessels' models kept when they have sailed out of the picture
 const RETURNS = 384;                     // radar returns drawn as points in one picture, at most
 const RAD = Math.PI / 180;
+const HAZE_TAKEN = new THREE.Vector3(.66, .72, .82), NO_LIGHT = new THREE.Vector3();   // the share of a plan picture's path light that its processing removes
 const unit = v => Math.max(0, Math.min(1, v));
 
 // Fit the directional shadow map around the strip between eye and aim
@@ -557,7 +559,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
 
 function initializeSensorView(world, build, renderer) {
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
   const lensBounds = new THREE.Frustum(), clipMatrix = new THREE.Matrix4();
   // The renderer's default pixel ratio is one. Reassigning either canvas
@@ -750,11 +752,45 @@ function initializeSensorView(world, build, renderer) {
   }
   // The sun and the sky light on the ground follow the weather where the sensor is aimed (weather-visuals.js):
   // less sun under more cloud and in rain, a warm low sun at dawn and dusk.
+  let lit = null;
+  // The air of a plan picture, for its last pass (sensor-film.js): one line of sight serves a row of the picture, so it
+  // is worked out for the bottom, the middle and the top of what is drawn, and for the middle down to the cloud.
+  const airKept = {key: '', light: [0, 1, 2].map(() => new THREE.Vector3()), through: [0, 1, 2].map(() => new THREE.Vector3()), cloud: {mul: new THREE.Vector3(1, 1, 1), add: new THREE.Vector3()}};
+  function planAir(view, wx, aim) {
+    if (view.mode !== 'EO') return null;
+    const el = Math.max(4, view.elevation) * RAD, az = view.azimuth * RAD, metres = (view.slantKm ?? (view.orbital ? 600 : 12 / Math.sin(el))) * 1000;
+    const rows = [-1, 0, 1].map(v => {
+      if (view.orbital) return 0;
+      corner.set(0, v, -1).unproject(camera); reach.set(0, v, 1).unproject(camera);
+      const k = corner.y / (corner.y - reach.y);
+      return k > 0 && k < 1.5 ? -((corner.x + (reach.x - corner.x) * k - aim.x) * Math.sin(az) - (corner.z + (reach.z - corner.z) * k - aim.z) * Math.cos(az)) : 0;
+    });
+    const {sun: s} = wx, key = [el.toFixed(3), az.toFixed(2), Math.round(metres / 100), s.x.toFixed(3), s.y.toFixed(3), lit.haze.toExponential(2), lit.exposure.toFixed(3), ...rows.map(v => Math.round(v / 50))].join('/');
+    if (key === airKept.key) return airKept;
+    airKept.key = key;
+    const one = (row, short) => {
+      const up = metres * Math.sin(el), out = Math.max(1, metres * Math.cos(el) + row), e = Math.atan2(up, out);
+      return airToward(s, {x: Math.sin(az) * Math.cos(e), y: Math.sin(e), z: -Math.cos(az) * Math.cos(e)}, e, Math.hypot(up, out), lit.haze, short);
+    };
+    rows.forEach((row, i) => { const {L, T} = one(row, 0); airKept.light[i].set(...L).multiplyScalar(lit.exposure); airKept.through[i].set(...T); });
+    // A collected picture is delivered with its haze taken down: the ground station subtracts what the darkest water in
+    // the frame shows, which takes out most of the light of the path and most of all the blue. What it loses in contrast stays lost.
+    const taken = airKept.light[1].clone().multiply(HAZE_TAKEN);
+    for (const v of airKept.light) v.sub(taken).max(NO_LIGHT);
+    // (the cloud is drawn into the same sheet as the ground, a mile nearer: it is given back the air it is not behind)
+    const {L, T} = one(rows[1], CLOUD_ALT), g = airKept.through[1], add = airKept.light[1];
+    airKept.cloud.mul.set(T[0] / g.x, T[1] / g.y, T[2] / g.z);
+    airKept.cloud.add.set(L[0] * lit.exposure - taken.x - add.x, L[1] * lit.exposure - taken.y - add.y, L[2] * lit.exposure - taken.z - add.z).divide(g);
+    return airKept;
+  }
   function light(view, t, wx) {
     setNightLight(view.mode,wx.sun.y,t,wx);
     setCanopyWind(wx.wind, t, view.free && !reduced?.matches && !isRadar(view.mode));
     const radar = isRadar(view.mode);
+    // an optical picture has the daylight curve of sky-model.js; infrared and radar keep the curve they were made with
+    renderer.toneMapping = view.mode === 'EO' ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
     let dir, intensity, ambient, shadows = true;
+    lit = null;
     if (radar) {
       // the radar is the illumination: shadows fall away from it, longer at a low grazing angle
       const a = view.azimuth * RAD, e = Math.max(9, Math.min(60, view.elevation)) * RAD;
@@ -763,45 +799,46 @@ function initializeSensorView(world, build, renderer) {
     } else if (view.mode === 'IR') {
       dir = new THREE.Vector3(.2, 1, .1).normalize(); intensity = .7; ambient = 2.1; shadows = false;
     } else {
-      const {sun: s, daylight: up, rain, cover} = wx;
+      const {sun: s} = wx, low = view.free?.agl != null ? 1 - unit(view.free.agl / 330) : 0;
       dir = new THREE.Vector3(s.x, Math.max(.05, s.y), s.z).normalize();
-      // Twilight still lights the sky after the disc slips below the horizon.
-      const direct = THREE.MathUtils.smoothstep(s.y, -.014, .014);
-      shadows = direct > 0;
-      intensity = 3.3 * up * direct * (1 - .46 * cover ** 2) * (1 - .65 * rain);
+      // Everything from the one model of the air (sky-model.js): the sun by what the air leaves of it, the sky by all it
+      // scatters down, the ground by what it sends back. The camera's exposure is in the lights, so that a material need not know it.
+      const across = view.free && Math.hypot(s.x, s.z) > 1e-4 ? (Math.sin(view.free.yaw * RAD) * s.x - Math.cos(view.free.yaw * RAD) * s.z) / Math.hypot(s.x, s.z) : -1;
+      const facing = view.free ? (.5 + .5 * across) ** 2 * unit((view.free.pitch + 25) / 20) : 0;
+      lit = lightOn(wx, low, facing);
+      const e = lit.exposure, day = Math.max(...lit.sun);
+      shadows = day > 1e-3;
+      intensity = day * e;
+      if (day > 0) sun.color.setRGB(...lit.sun.map(v => v / day));
       // (a discharge near by lights the ground for its instant)
-      ambient = .12 + up * (1.15 + .28 * cover - .3 * rain) + (wx.lit ? .22 * wx.flash * Math.exp(-((wx.strikeKm / 8) ** 2)) : 0);
-      // At dusk an adapting lens can still resolve relief by cool
-      // scattered light. Keep highlights on the sun side through dusk.
-      ambient += nightLight.value * (.215 + .051*cover);
-      sun.color.setHex(0xfff2dc).lerp(new THREE.Color(0xff8838), .9 * (1 - unit(s.y / .46)));
+      const flash = wx.lit ? .22 * wx.flash * Math.exp(-((wx.strikeKm / 8) ** 2)) : 0;
+      ambient = Math.max(...lit.sky) * e + flash;
+      sky.color.setRGB(...lit.sky.map(v => (v * e + flash) / ambient));
+      sky.groundColor.setRGB(...lit.bounce.map(v => (v * e + .1 * flash) / ambient));
+      setSky(renderer, {sun: s, haze: lit.haze, overcast: 0, grey: lit.overcast, exposure: e,
+        sunLight: {x: lit.sun[0] * e, y: lit.sun[1] * e, z: lit.sun[2] * e}, skyLight: {x: lit.sky[0] * e, y: lit.sky[1] * e, z: lit.sky[2] * e},
+        groundLight: {x: lit.bounce[0] * e, y: lit.bounce[1] * e, z: lit.bounce[2] * e}});
     }
     if (view.mode !== 'EO') sun.color.setHex(0xffffff);
     sun.intensity = intensity; sun.castShadow = shadows;
     // where the light comes from, whether or not a shadow map is fitted to it afterwards
     const aim = camera.userData.at || HERE;
     sun.position.set(aim.x, 0, aim.z).addScaledVector(dir, 1e5); sun.target.position.set(aim.x, 0, aim.z); sun.target.updateMatrixWorld();
-    sky.intensity = ambient; sky.color.setHex(view.mode === 'EO' ? 0xcfe4ff : 0xffffff);
-    // Concrete and dry grass reflect substantially more light onto the
-    // undersides of aircraft than the open sea does.
-    sky.groundColor.setHex(view.mode === 'EO' ? 0x39525c : 0x888888);
-    if (nightLight.value) sky.groundColor.lerp(new THREE.Color(0x888793),nightLight.value);
-    if (view.mode === 'EO' && view.free?.agl != null) {
-      const low = 1 - unit(view.free.agl / 330);
-      sky.groundColor.lerp(new THREE.Color(0xbab3a1), low);
-      sky.intensity *= 1 + low * .22;
-    }
+    sky.intensity = ambient;
+    if (view.mode !== 'EO') { sky.color.setHex(0xffffff); sky.groundColor.setHex(0x888888); }
     return dir;
   }
   // Fit the shadow map to the ground the picture shows, so a shadow is as sharp as the picture: a whole site
   // in 2048 texels is 0.7 m a texel at best, coarser than a wing, and a depth bias scaled to the whole site
   // swallows the shadow of anything lower than a few metres. Across a wide swath nothing that casts a shadow
   // is as large as a pixel, and the map is not drawn at all.
+  const UP = new THREE.Vector3(0, 1, 0), across = new THREE.Vector3(), along = new THREE.Vector3(), foot = new THREE.Vector3();
   function fitShadow(spot, dir, preview = false) {
     if (!sun.castShadow) return;
     const local = spot.local || 0;
-    const radius = spot.radius + (1 - local) * 60 / Math.max(.2, dir.y);
-    if (!spot.whole || radius > SHADOWS_TO) { sun.castShadow = false; return; }
+    // (in steps of a tenth, so that a slow zoom or a turning aircraft does not lay the map's grid afresh in every frame)
+    const wanted = spot.radius + (1 - local) * 60 / Math.max(.2, dir.y), radius = local ? wanted : 1.1 ** Math.ceil(Math.log(wanted) / Math.log(1.1));
+    if (!spot.whole || wanted > SHADOWS_TO) { sun.castShadow = false; return; }
     // Retain each shadow texture across quality changes. The mask still
     // has the same world-space footprint, including on a raised apron.
     const resolution = preview ? 1024 : 2048;
@@ -813,12 +850,16 @@ function initializeSensorView(world, build, renderer) {
     }
     const d = radius * 4 + 2000, cam = sun.shadow.camera, texel = 2 * radius / sun.shadow.mapSize.x;
     const y = spot.height ?? 0;
-    sun.position.set(spot.x, y, spot.z).addScaledVector(dir, d); sun.target.position.set(spot.x, y, spot.z); sun.target.updateMatrixWorld();
+    // The map moves over the ground by whole texels, so the edge of a shadow does not crawl as the picture moves.
+    across.crossVectors(UP, dir).normalize(); along.crossVectors(dir, across);
+    const u = spot.x * across.x + y * across.y + spot.z * across.z, v = spot.x * along.x + y * along.y + spot.z * along.z;
+    foot.set(spot.x, y, spot.z).addScaledVector(across, Math.round(u / texel) * texel - u).addScaledVector(along, Math.round(v / texel) * texel - v);
+    sun.position.copy(foot).addScaledVector(dir, d); sun.target.position.copy(foot); sun.target.updateMatrixWorld();
     Object.assign(cam, {left: -radius, right: radius, top: radius, bottom: -radius, near: d - radius * 1.5 - 200, far: d + radius * 1.5 + 200}); cam.updateProjectionMatrix();
     sun.shadow.radius = 1 + 1.55*local;
     sun.shadow.bias = -Math.max(.05 - .025*local, texel * (1.5 - .4*local)) / (cam.far - cam.near);
     sun.shadow.normalBias = Math.min(.6, texel * (2 - .45*local));
-    sun.shadow.intensity = 1 - unit((radius - SHADOWS_FADE) / (SHADOWS_TO - SHADOWS_FADE));     // they fade in as the field narrows; they do not pop
+    sun.shadow.intensity = 1 - unit((wanted - SHADOWS_FADE) / (SHADOWS_TO - SHADOWS_FADE));     // they fade in as the field narrows; they do not pop
   }
   // The atmosphere over the picture. A radar sees none of it. The cover lattice and the drift are the ones
   // visible() samples, handed over as they are.
@@ -827,7 +868,7 @@ function initializeSensorView(world, build, renderer) {
     atmosphere.mesh.visible = !radar;
     // (the ground under one sample of the picture, for the atmosphere to know how fine a cloud it is asked to draw)
     const pixel = crop ? Math.max(groundScale(view.extent, crop), view.gsd / 1.15) : null;
-    if (!radar) atmosphere.update({world, frame, t, view, aim, spot, site: field, drift: d, weather: wx, flashes: wx.lit, pixel});
+    if (!radar) atmosphere.update({world, frame, t, view, aim, spot, site: field, drift: d, weather: wx, flashes: wx.lit, pixel, light: lit, air: planAir(view, wx, aim)});
     return {field, d};
   }
   // Stand the camera and everything that follows the camera. Returns what the grade and the hidden rating need.
@@ -853,7 +894,7 @@ function initializeSensorView(world, build, renderer) {
     ground.update({frame, aim, footprint: {x: spot.x, z: spot.z, size: spot.radius * 2.6 + 2000, diagonal}, radar: isRadar(view.mode), scenes: shown, t, weather: wx, tide: tideAt(view.at, wx.seed, t)});
     const dir = light(view, t, wx);
     fitShadow(spot, dir);
-    return {aim, shown, spot, dir, wx, sky: weather(view, t, spot, aim, wx, crop)};
+    return {aim, shown, spot, dir, wx, air: view.mode === 'EO' ? airKept : null, sky: weather(view, t, spot, aim, wx, crop)};
   }
 
   // Render the picture of a view at watch time t. `size` is {width, height} in pixels; `draft` (0 to 1) renders
@@ -869,7 +910,7 @@ function initializeSensorView(world, build, renderer) {
     const placed = aimAt(view, t, crop);
     const radar = isRadar(view.mode);
     scene.background = new THREE.Color(radar ? 0x000000 : view.mode === 'IR' ? 0x1d1d1d : 0x7f9bb0);
-    renderer.toneMappingExposure = radar ? 1.5 : view.mode === 'IR' ? .8 : 1.08;   // infrared keeps headroom: warm ground must not crowd out what is hot
+    renderer.toneMappingExposure = radar ? 1.5 : view.mode === 'IR' ? .8 : 1;   // infrared keeps headroom: warm ground must not crowd out what is hot
     const {k, metres, width: rw, height: rh} = sampling(view, {width, height}, draft);
     fleet.returns(view, placed.shown, metres * k);
     fitCanvas(rw,rh);
@@ -877,7 +918,7 @@ function initializeSensorView(world, build, renderer) {
     if (destination || still) native?.update(view, t, cameraSubjects(placed.shown), frame.id, rw, rh, still);
     else native?.hide();
     film.expose(renderWorld, camera, rw, rh, radar, view.mode === 'IR', {
-      part: view.part, samples: fullWidth / view.gsd * (radar ? 1 : 1.15), time: t,
+      part: view.part, samples: fullWidth / view.gsd * (radar ? 1 : 1.15), time: t, air: placed.air,
     });
     const canvas = destination || (out ??= document.createElement('canvas'));
     if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
@@ -974,7 +1015,7 @@ function initializeSensorView(world, build, renderer) {
     const under = toLocal(frame, free), away = Math.hypot(aim.x - under.x, aim.z - under.z), lead = away > 1 ? Math.min(1, 40000 / away) : 0;
     const centre = {x: under.x + (aim.x - under.x) * lead, z: under.z + (aim.z - under.z) * lead, radius: 100000, whole: true};
     let near = null;
-    if (!isRadar(view.mode)) near = atmosphere.update({world, frame, t, view: {...view, elevation: 90, orbital: true}, aim, spot: centre, site: coverField(world, frame, centre, t, view.cover), drift: driftOf(world, frame, t), weather: wx, flashes: wx.lit, pixel: null});
+    if (!isRadar(view.mode)) near = atmosphere.update({world, frame, t, view: {...view, elevation: 90, orbital: true}, aim, spot: centre, site: coverField(world, frame, centre, t, view.cover), drift: driftOf(world, frame, t), weather: wx, flashes: wx.lit, pixel: null, light: lit});
     atmosphere.mesh.visible = false;
     // The hand-built places standing in this view claim their ground: any scene that lays a piece of the mainland (a
     // base, a town and its country) lays all the land of its rectangle, and the region draws none of its own there.
@@ -1000,7 +1041,7 @@ function initializeSensorView(world, build, renderer) {
       eye: {x: under.x, z: under.z, alt: free.alt}, anglePerPixel: 2*g.tanX/width, settled, sync: cityBuild.sync});
     const level = shown.find(e => e.ground?.levelRadius);
     const metro = shown.filter(e=>e.ground?.metroOuter || e.ground?.continuousCity);
-    const prepared = horizon.prepare({world, frame, view, t, size: {width, height}, near, wx, anchor: aim, centre,
+    const prepared = horizon.prepare({world, frame, view, t, size: {width, height}, near, wx, light: lit, anchor: aim, centre,
       ground: own ? {from: .55 * to, to, tidal: shown.some(e => e.ground?.chart?.chart?.userData.wf?.estuary)} : null,
       chart, claims, level, metro});
     wood.night.value = view.mode === 'EO' ? horizon.uniforms.hLights.value : 0;
@@ -1008,7 +1049,7 @@ function initializeSensorView(world, build, renderer) {
     { const yaw = free.yaw * RAD;
       cities.update({frame, camera, anglePerPixel: 2*g.tanX/width, eye: {x: under.x, z: under.z, alt: free.alt}, aim, fwd: {x: Math.sin(yaw), z: -Math.cos(yaw)}, half: free.fov * RAD * Math.max(1, width / height) / 2, night: view.mode === 'EO' ? horizon.uniforms.hLights.value : 0, claims: cityClaims, chart}); }
     fleet.returns(view, [], 1);
-    renderer.toneMappingExposure = thermal ? .8 : 1.08;
+    renderer.toneMappingExposure = thermal ? .8 : 1;
     fitCanvas(rw,rh);
     horizon.drawAir(rw, rh, draft === 1, width * full, height * full);
     // the world, into a frame of its own; then what in it is a thing and not the ground
@@ -1176,6 +1217,7 @@ function initializeSensorView(world, build, renderer) {
     film.dispose(); horizon?.dispose(); waterline.geometry.dispose(); waterline.material.dispose();
     atmosphere.dispose();
     ground.dispose();
+    releaseSky(renderer);
     renderer.dispose();
     if (!renderer.getContext().isContextLost()) renderer.forceContextLoss();
   }
