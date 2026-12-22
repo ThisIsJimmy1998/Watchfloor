@@ -53,7 +53,7 @@ def test_the_bake_is_deterministic(baked):
 
 
 def test_neighbours_share_their_edges_and_the_sea_is_below_zero(baked):
-    h = {k: codec.decode_height(np.asarray(Image.open(baked[0] / "2" / f"{k}.height.png"))) for k in ("1203_148", "1203_149", "1204_148", "1204_149")}
+    h = {k: codec.decode_height(np.asarray(Image.open(baked[0] / "2" / f"{k}.height.webp"))) for k in ("1203_148", "1203_149", "1204_148", "1204_149")}
     assert np.array_equal(h["1203_149"][:, -1], h["1204_149"][:, 0]) and np.array_equal(h["1203_149"][-1], h["1203_148"][0])
     assert np.array_equal(h["1204_149"][-1], h["1204_148"][0])
     assert (h["1203_149"][:, :170] < 0).all() and (h["1204_149"] > 0).all()
