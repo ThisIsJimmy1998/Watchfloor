@@ -1134,7 +1134,7 @@ void main() {
   bool hidden = ahead <= 0. || abs(at.x) > 1.03 || abs(at.y) > 1.04 || (shell(b, 0., s0, s1) && s0 > 0.);
   vec2 uv = clamp(at * .5 + .5, 0., 1.);
   float see = hidden ? 0. : (1. - texture2D(hAir, uv).a) * texture2D(hSkyAir, uv).a * (1. - texture2D(hScene, uv).a * min(1., texture2D(hMask, uv).r * (255. / ${COVERAGE_MAX}.)));
-  float flux = hStar.z * pow(10., -.4 * (tone.a - hStar.x)) * smoothstep(hStar.x + .5, hStar.x - .7, tone.a) * see;
+  float flux = hStar.z * pow(10., -.4 * (tone.a - hStar.x)) * (1. - smoothstep(hStar.x - .7, hStar.x + .5, tone.a)) * see;
   float peak = min(flux, 2.), wide = pow(flux / max(peak, 1e-5), .34);
   vStar = tone.rgb * peak;
   vUv = uv;
@@ -2527,7 +2527,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
       const M = [0, 1, 2].flatMap(r => [0, 1, 2].map(c => E[r] * T[c] + U[r] * T[3 + c] - N[r] * T[6 + c]));
       u.hSky.value.set(...M);
       u.hGal.value.set(...[0, 1, 2].flatMap(r => [0, 1, 2].map(c => GALACTIC[3 * r] * M[3 * c] + GALACTIC[3 * r + 1] * M[3 * c + 1] + GALACTIC[3 * r + 2] * M[3 * c + 2])));
-      u.hStar.value.set(faint, 2.7, .55);
+      u.hStar.value.set(faint, 2.7, .9);
       u.hMilky.value.set(.75, .83, 1).multiplyScalar(.13 * smooth(4.7, 5.8, faint) / u.hExpo.value);
       const key = Math.floor(ms / 600000);
       if (key !== wanderKey) {
