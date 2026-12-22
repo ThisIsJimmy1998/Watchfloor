@@ -117,9 +117,21 @@ test('an airfield on a plain keeps what stands inside its fence and gives up the
   [0, 90, 400].forEach((x, i) => posts.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, 0, 0)));
   hills.name = 'airfield skyline';
   const sheds = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 0, 1, 900, 0, 0, 901, 0, 0, 900, 0, 1], 3)), posts.material);
-  group.add(posts, hills, sheds); group.position.set(5000, 0, 5000);
-  assert.equal(yieldPlain(group, ground), 2);
+  const houses = new THREE.LOD(), rows = new THREE.InstancedMesh(posts.geometry, posts.material, 2); houses.add(rows);
+  group.add(posts, hills, sheds, houses); group.position.set(5000, 0, 5000);
+  assert.equal(yieldPlain(group, ground), 3);
+  assert.equal(rows.userData.instanceView.scale(50, 50), 1); assert.equal(rows.userData.instanceView.scale(500, 50), 0);
   const m = new THREE.Matrix4(); posts.getMatrixAt(2, m); assert.equal(m.elements[0], 0); posts.getMatrixAt(1, m); assert.equal(m.elements[0], 1);
   assert.equal(hills.visible, false); assert.equal(sheds.geometry.index.count, 3);
   assert.equal(yieldPlain(group, ground), 0);
+});
+
+test('a place on a plateau is met at the height of its own edge, all the way round', async () => {
+  const {rimAt, rimPoint} = await import('../src/geo-terrain.js');
+  const box = [-1000, -500, 3000, 700], rim = Float32Array.from({length: 64}, (_, k) => { const [x, z] = rimPoint(box, k); return 100 + .01 * x + .02 * z; });
+  for (const [x, z] of [[-1000, -500], [1000, -500], [3000, 0], [500, 700], [-1000, 300], [-1400, 100], [3500, 900]]) {
+    const cx = Math.max(-1000, Math.min(3000, x)), cz = Math.max(-500, Math.min(700, z));
+    assert.ok(Math.abs(rimAt({box, rim}, x, z) - (100 + .01 * cx + .02 * cz)) < .8, `${x} ${z}`);
+  }
+  assert.ok(Math.abs(padded([{box, level: 3, shift: 0, apron: 1100, rim}], 3020, 0, 20) - 130) < 1);
 });

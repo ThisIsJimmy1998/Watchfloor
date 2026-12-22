@@ -182,7 +182,7 @@ export function createTileStore({slots = SLOTS} = {}) {
   }
   function dispose() { worker?.terminate(); worker = null; for (const t of Object.values(textures)) t.dispose(); plain.dispose(); grit.dispose(); crowns.dispose(); nodes.clear(); state = 'none'; }
   return {open, build, node, childrenOf, want, upload, under, dispose, textures, get grit() { return grit; }, get crowns() { return crowns; }, get state() { return state; }, get index() { return index; }, get version() { return version; },
-    tick: () => ++clock, get clock() { return clock; }, pending: () => asked.size + arrived.length, held: () => slots - free.length, nodes};
+    tick: () => ++clock, get clock() { return clock; }, pending: () => asked.size + arrived.length, building: () => builds.size, held: () => slots - free.length, nodes};
 }
 // The height of a loaded tile at a place, metres, on the same two triangles a cell is drawn with.
 export function heightIn(n, lat, lon) {
