@@ -163,9 +163,11 @@ export function sortiesOf(record) {
 // Fit the launch from the part of the route already flown. Continue its
 // current heading and climb just far enough to find the join. This record
 // has no return leg, so another order cannot refit a takeoff in the past.
-// The rules ask for this record and for earlyCircuit() below: theirs is marked `ruled` and is worked out about their own point
-// for the base (blue-bases.js layoutOf), so that moving the drawn field changes no landing time and no sighting.
-export const projectedDeparture = (...about) => { const record = forecastOf(...about); return record && {...record, ruled: true}; };
+// The rules ask for this record to know where a crew just off the ground is when it sights another aircraft. That is the drawn
+// climb, from the field where it stands, so a reported bearing agrees with the picture. earlyCircuit() below is the rules' too, and
+// books a landing time: it is worked out about their own point for the base (blue-bases.js layoutOf), as is any record marked
+// `ruled`, so that moving the drawn field moves no landing.
+export const projectedDeparture = (...about) => forecastOf(...about);
 function forecastOf(asset, record, off, t, pir = null, pirs = null) {
   const route = record.route.filter(p => p.t >= off && p.t <= t);
   if (route.length < 2) return null;
@@ -202,7 +204,7 @@ function approachPath(field, dir, air, state) {
 // approach and speed ramps for runway booking and for the drawn return.
 export const earlyCircuit = (...about) => circuitOf(true, ...about);
 function circuitOf(ruled, world, asset, record, off, t, pir, pirs) {
-  const forecast = (ruled ? projectedDeparture : forecastOf)(asset, record, off, t, pir, pirs);
+  const drawn = forecastOf(asset, record, off, t, pir, pirs), forecast = drawn && ruled ? {...drawn, ruled} : drawn;
   const prior = forecast && plansOf(world, forecast, asset)[0];
   if (!prior?.out) return null;
   const out = prior.out, turn = Math.max(t, out.lift + FLIGHT.initialClimb);
@@ -337,7 +339,8 @@ function plansOf(world, sim, asset) {
         row.phase === 'transit' && row.order !== launch.order);
       if (change) {
         const target = sim.pirs?.find(p => p.id === launch.pir);
-        const forecast = (sim.ruled ? projectedDeparture : forecastOf)(asset, record, sortie.off, change.t, target);
+        const forecast = forecastOf(asset, record, sortie.off, change.t, target);
+        if (forecast && sim.ruled) forecast.ruled = true;
         const prior = forecast && plansOf(world, forecast, asset)[0]?.out;
         const turn = Math.max(change.t, lift + FLIGHT.initialClimb);
         // The heading estimate straddles the join by two seconds.

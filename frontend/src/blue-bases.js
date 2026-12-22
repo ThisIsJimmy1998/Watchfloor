@@ -52,7 +52,7 @@ for (const {id, runways: [rw]} of Object.values(FIELDS)) anchorField(id, (rw.a +
 export const fieldOf = base => FIELDS[base?.id || base] || null;
 // A field and the point it is laid about, as it is drawn (on the surveyed runway) or as the rules know it: the same layout about
 // the rules' own point for the base, at the heading and height it had when the rules' timings were set. The rules work out
-// from it how soon an early recall can land and where an aircraft just off the ground can be seen from.
+// from it how soon an early recall can land.
 const ruledFields = Object.fromEntries(Object.entries(FIELDS).map(([id, f]) => [id, {...f, ...f.ruled}]));
 export const layoutOf = (home, ruled = false) => ruled ? {field: ruledFields[home?.id] || null, base: home} : {field: fieldOf(home), base: drawnBase(home)};
 
