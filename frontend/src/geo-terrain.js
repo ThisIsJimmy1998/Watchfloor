@@ -259,7 +259,7 @@ const surfaceBody = /* glsl */`
     }
   } else if (wfSensor < 1.5) {
     // to a radar: towns bright, crowns rough and grey, fields by their crop, smooth ground and water dark
-    float back = .37 * wood * (.72 + .62 * mix(.45, stand.b, crowns)) + crop * (.17 + .22 * smoothstep(.03, .16, light) + .12 * (g2.g - .5)) + open * (.2 + .1 * g2.g) + town * (.62 + .36 * mix(.5, plot.a, blocks));
+    float back = .3 * wood * (.72 + .62 * mix(.45, stand.b, crowns)) + crop * (.14 + .19 * smoothstep(.03, .16, light) + .12 * (g2.g - .5)) + open * (.17 + .09 * g2.g) + town * (.62 + .36 * mix(.5, plot.a, blocks));
     back = mix(back, .95, roofs * .7); back = mix(back, .5, rock * .7);
     back = mix(back, .1, max(road, pad) * .9); back = mix(back, .035, water);
     diffuseColor.rgb = vec3(pow(clamp(back, 0., 1.), 1.6) * (.86 + .28 * g1.r));

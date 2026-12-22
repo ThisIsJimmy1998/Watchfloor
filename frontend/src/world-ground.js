@@ -203,6 +203,17 @@ export function coastField(frame, cx, cz, mainlands = [], span = SPAN, survey = 
     for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o++) {
       const x = x0 + (i + .5) * cell, z = z0 + (j + .5) * cell;
       let sum = shore[o], weight = 1, closest = Infinity, natural = Infinity;
+      // (a surveyed coast needs no easing toward a scene's: the scene's word holds on the ground and sea cut out for it,
+      // padsOf in geo-terrain.js, and the survey's everywhere else)
+      if (survey) {
+        near.forEach((m, k) => {
+          const out = i => m.cut[i] ? 0 : Math.min(6500, m.reach ?? REACH);
+          if (x > m.x + m.box[0] - out(0) && z > m.z + m.box[1] - out(1) && x < m.x + m.box[2] + out(2) && z < m.z + m.box[3] + out(3)) shore[o] = own[k][o];
+          closest = Math.min(closest, Math.hypot(Math.max(m.x + m.box[0] - x, 0, x - m.x - m.box[2]), Math.max(m.z + m.box[1] - z, 0, z - m.z - m.box[3])));
+        });
+        clear[o] = Math.min(1, closest / CLEAR);
+        continue;
+      }
       near.forEach((m, k) => {
         const dist = Math.hypot(Math.max(m.x + m.box[0] - x, 0, x - m.x - m.box[2]), Math.max(m.z + m.box[1] - z, 0, z - m.z - m.box[3]));
         closest = Math.min(closest, dist);
@@ -218,6 +229,9 @@ export function coastField(frame, cx, cz, mainlands = [], span = SPAN, survey = 
       shore[o] = sum / weight; wild[o] = survey ? 0 : smooth(0, TAME, natural); clear[o] = Math.min(1, closest / CLEAR);
     }
   }
+  // The sea is not drawn seventy metres inland and beyond. These cells are far broader than the survey's, so it is kept
+  // under the first two of them ashore, where the land covers it, or it would leave a gap off the finer shore.
+  if (survey) for (let o = 0; o < n * n; o++) if (shore[o] < -60 && shore[o] > -2 * cell) shore[o] = -60;
   const at = (x, z) => {
     const u = (x - x0) / cell - .5, v = (z - z0) / cell - .5;
     if (u < 0 || v < 0 || u > n - 1 || v > n - 1) return {shore: FAR, wild: 0};
