@@ -87,7 +87,7 @@ const vec2 fieldSize = vec2(227., 153.);
 
 vec3 groundFields(vec2 m, float pixel, float n2, float worked, float high, float sun, float viewUp, vec3 footprint, out float crownShade) {
   float detail = 1. - smoothstep(2., 15., pixel);
-  float lod = log2(max(.05, pixel * mix(1., inversesqrt(max(.06, viewUp)), .3)));
+  float lod = log2(max(.05, pixel * mix(1., inversesqrt(max(.02, viewUp)), .8)));
   // Rotate and warp each scale differently. The same fine grain tile also
   // supplies soil and leaf colour on the airfields and the world ground.
   float fine = textureLod(hNoise, m / 470., max(0., lod)).r;
