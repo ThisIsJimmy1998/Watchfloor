@@ -17,7 +17,26 @@ export function setCanopyWind(wind,t,active) {
 export const branchMotion = /* glsl */ `
 #ifdef USE_INSTANCING
   uniform vec4 wfCanopyWind;
+  // One number per tree, from its place in its own stand. It stays the same
+  // in every pass and when the visible trees are repacked.
+  float treeSeed() { return fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453); }
+  // The two rows of whole-tree pictures hold four species. Move a tree along
+  // its row: mango, rain tree, talisay, and here and there a coconut palm.
+  vec2 leafSpecies(vec2 uv) {
+    if (uv.y < .25 || uv.y > .75 || uv.x < 0.) return uv;
+    float k = treeSeed();
+    return uv + vec2(k < .4 ? 0. : k < .67 ? .25 : k < .9 ? .5 : .75, 0.);
+  }
+  // No two crowns of a stand have the same outline. Push the sides of the
+  // crown in and out, and let the stem lean and straighten.
+  void growTree(inout vec3 p) {
+    float k = 6.2831853 * treeSeed(), a = atan(p.z, p.x + 1e-5), up = clamp(p.y * 1.3 - .4, 0., 1.);
+    p.xz *= 1. + up * (.13 * sin(2. * a + k) + .08 * sin(3. * a + 2.7 * k));
+    p.y *= 1. + .07 * up * sin(a + 1.9 * k);
+    p.xz += .055 * p.y * p.y * vec2(sin(5. * k), cos(3. * k));
+  }
   void bendTree(inout vec3 p) {
+    growTree(p);
     if (wfCanopyWind.z <= 0. || p.y <= 0.) return;
     vec2 dir = wfCanopyWind.xy;
     // Restore wind direction under field rotation and non-uniform tree
@@ -45,5 +64,8 @@ export function windShader(shader) {
     #include <begin_vertex>
     #ifdef USE_INSTANCING
       bendTree(transformed);
+      #ifdef USE_MAP
+        vMapUv = leafSpecies(vMapUv);
+      #endif
     #endif`);
 }

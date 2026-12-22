@@ -2142,7 +2142,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
       ${pedestrianPose}
     ` + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
-      vLeafUV = wfLeafUV;
+      vLeafUV = leafSpecies(wfLeafUV);
       if (wfLeafUV.x >= 0.) bendTree(transformed);
       if (wfStride.y > 0.) {
         vec3 n = vec3(0.);
