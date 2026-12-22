@@ -188,7 +188,8 @@ const surfaceBody = /* glsl */`
   float grit = (g0.b - .5) * near + .8 * (g0.r - .5) * (1. - smoothstep(1., 6., px)) + .6 * (g1.r - .5) * (1. - smoothstep(5., 30., px));
   col *= 1. + open * .55 * grit;
   // bushes stand about in open ground, and trees along the edges of fields, wherever the picture is green
-  float bush = (open + .5 * crop) * smoothstep(-.1, .5, green) * smoothstep(.5, .62, stand.b * .5 + g2.r * .42 + .24 * (g3.g - .5) + .06 * stand.a) * crowns * (1. - treed) * dry;
+  // (up close a painted bush lies flat: there the planted ones stand, or none)
+  float bush = (open + .5 * crop) * smoothstep(.22, .8, px) * smoothstep(-.1, .5, green) * smoothstep(.5, .62, stand.b * .5 + g2.r * .42 + .24 * (g3.g - .5) + .06 * stand.a) * crowns * (1. - treed) * dry;
   col = mix(col, col * vec3(.62, .7, .52) * (.45 + .8 * stand.b), bush);
   // ---- steep ground sheds its soil
   float rock = smoothstep(.75, 1.5, steep + .5 * (g2.r - .5) + .3 * (g1.r - .5)) * dry * (1. - .6 * treed);
@@ -462,6 +463,20 @@ export function yieldPlain(group, ground) {
     }
   });
   return dropped;
+}
+// Its cars and walkers keep to roads it laid for itself, most of them beyond the fence: those are taken off as they are
+// placed, every picture. Returns how many.
+export function yieldTraffic(group, ground) {
+  const fence = ground.levelRadius && plainFence(ground);
+  if (!fence) return 0;
+  let off = 0;
+  for (const layer of group.children) if (layer.name === 'passing traffic' || layer.name === 'foot traffic') layer.traverse(o => {
+    if (!o.isInstancedMesh) return;
+    const a = o.instanceMatrix.array;
+    for (let i = 0; i < o.count; i++) if (a[16 * i] || a[16 * i + 2]) if (insideBy(fence, a[16 * i + 12], a[16 * i + 14]) < -TRIM) { a.fill(0, 16 * i, 16 * i + 12); off++; }
+    if (off) o.instanceMatrix.needsUpdate = true;
+  });
+  return off;
 }
 // The outline of the ground inside an airfield's fence: the broadest piece it lays as grass.
 function plainFence(ground) { let best = null, area = 0; for (const l of ground.lands) if (l.kind === 'grass' && l.shape?.area > area) { area = l.shape.area; best = l.points; } return best; }

@@ -19,7 +19,7 @@ import {worldLand} from './target-ground.js';
 import {radarLand} from './radar-land.js';
 import {elevations, reliefSurface} from './regional-relief.js';
 import {toLocal, toGeo} from './world-frame.js';
-import {createGeoTerrain, padsOf, yieldPlain} from './geo-terrain.js';
+import {createGeoTerrain, padsOf, yieldPlain, yieldTraffic} from './geo-terrain.js';
 import {createGeoBuildings} from './geo-buildings.js';
 
 const CELLS = 256, SPAN = 96000, SNAP = 12000, FAR = 2e4;
@@ -407,7 +407,7 @@ export function createWorldGround(native = null) {
       lights: (1 - Math.max(0, Math.min(1, (sun + .14) / .11))) * (sun < -.2 && weather?.sun?.x > 0 ? .72 : 1), daylight: weather?.daylight ?? 1,
       edge: new THREE.Color(home?.color ?? 0x68735a)});
     geo.group.visible = towns.group.visible = surveyed;
-    if (surveyed) for (const s of scenes) if (s.ground && s.entry) yieldPlain(s.entry.scn.group, s.ground);
+    if (surveyed) for (const s of scenes) if (s.ground && s.entry) { yieldPlain(s.entry.scn.group, s.ground); yieldTraffic(s.entry.scn.group, s.ground); }
     if (surveyed) towns.update({frame, camera, eye: camera.position, aim, angle: 2 / (camera.projectionMatrix.elements[5] * height), pixel, claims: built, night: geo.uniforms.gLights.value,
       curve: eye ? {x: aim.x, z: aim.z, k: 1 / (2 * 6371008.8)} : null});
     if (surveyed) land.mesh.visible = false;
