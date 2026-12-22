@@ -5,6 +5,7 @@ import {paintMaterial} from './target-core.js';
 import {surfaceWet,rainNow,lightTime,nightLight} from './night-light.js';
 import {Coat} from './target-shipyard.js';
 import {seaTiles} from './target-water.js';
+import {surfaceTile} from './surface-material.js';
 
 // Estimate how much of the sky is open over a point on deck. The small height
 // field only exists during construction, and one byte of ambient light per
@@ -185,6 +186,23 @@ const finish = /* glsl */ `
     paint *= mix(vec3(1.), vec3(.45,.57,.63), tide);
     paint += vec3(.085,.079,.062) * salt * rain.a * min(.72, grey * 4.);
     paint += vec3(.076,.116,.139) * tide * edgeLight * (.27 + coat.a) * min(.73, grey * 5.);
+    // Years of sea time, large enough to show from the air: chalked paint, decks worn along the ways people walk,
+    // and rust running from scuppers, hawse pipes and the foot of every deckhouse. A warship is painted more often.
+    {
+      vec4 patches = texture2D(wfRust, uv / 21.), whole = texture2D(wfRust, uv.yx / 93. + .17);
+      vec4 runs = texture2D(wfRust, vec2(side.x / 6.7, wfShip.y / 41. + side.x * .013));
+      float high = max(paint.r, max(paint.g, paint.b)), low = min(paint.r, min(paint.g, paint.b));
+      float naval = smoothstep(.28, .12, (high - low) / max(high, .001)) * smoothstep(.62, .42, grey);
+      float neglect = mix(1., .3, naval), body = dot(paint, vec3(.2126,.7152,.0722));
+      float hard = 1. - blueGlass;
+      paint = mix(paint, vec3(body * 1.08 + .008), .2 * hard);
+      paint *= 1. + hard * (.46 * (patches.r - .5) + .4 * (whole.r - .5));
+      float tread = (1. - upright) * smoothstep(.42, .78, .55 * patches.r + .45 * patches.a);
+      paint = mix(paint, vec3(.125,.108,.09), .42 * tread * hard * (.4 + .6 * neglect));
+      float bleed = upright * smoothstep(.53, .78, .72 * runs.r + .28 * patches.r) * neglect;
+      float spot = (1. - upright) * smoothstep(.6, .8, .5 * whole.r + .5 * patches.r) * neglect;
+      paint = mix(paint, vec3(.2,.086,.038) * (.6 + .8 * patches.g), hard * step(wfCoat, 1.5) * min(.62, .6 * bleed + .5 * spot));
+    }
     // Sun on the upper strands of wet netting. Fade the crossing
     // threads well before they become a moire pattern.
     if (abs(wfCoat-${Coat.net}.) < .5 && pixel < .29) {
@@ -260,13 +278,14 @@ export function hullFinish() {
     base.onBeforeCompile(shader);
     cabinFinish(shader);
     shader.uniforms.wfSalt = {value: seaTiles().grain};
+    shader.uniforms.wfRust = {value: surfaceTile()};
     shader.uniforms.wfDeckWet = surfaceWet;
     shader.uniforms.wfFall = rainNow;
     shader.uniforms.wfDeckTime = lightTime;
     const varying = 'varying vec3 wfShip, wfShipNormal; varying float wfOpenSky, wfCoat;\n';
     shader.vertexShader = varying + 'attribute float deckLight, coating;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', '#include <begin_vertex>\nwfShip = position; wfShipNormal = normal; wfOpenSky = deckLight; wfCoat = coating;');
-    shader.fragmentShader = varying + 'uniform sampler2D wfSalt; uniform float wfDeckWet,wfFall,wfDeckTime;\n' + shader.fragmentShader.replace(
+    shader.fragmentShader = varying + 'uniform sampler2D wfSalt, wfRust; uniform float wfDeckWet,wfFall,wfDeckTime;\n' + shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + finish);
   };
   m.customProgramCacheKey = () => 'wf-hull-coating';

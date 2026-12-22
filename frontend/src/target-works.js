@@ -222,6 +222,21 @@ export function draft({lights} = {}) {
       for (let i = 0; i < a.count; i++) { p.fromBufferAttribute(a, i).applyMatrix4(world); out.push(p.x, p.y, p.z); }
       return d;
     },
+    // The dark a parked vehicle keeps under it, where the sky does not reach: three discs one inside the other, so
+    // the edge is soft. `y` is the ground its wheels stand on.
+    shade(x, z, l, w, yaw = 0, y = .05) {
+      for (const k of [1.24, 1.02, .8]) d.stain('shade', x, z, l * k, w * (k + .12), yaw, true, y + .014);
+      return d;
+    },
+    // Chain link between two points: one sheet, its wire an alpha pattern that thins to an even haze with distance.
+    wire(x0, z0, x1, z1, h, y0 = 0) {
+      if (!layers.has('wire')) layers.set('wire', []);
+      const out = layers.get('wire');
+      for (const [x, z, y] of [[x0, z0, y0], [x1, z1, y0], [x1, z1, y0 + h], [x0, z0, y0], [x1, z1, y0 + h], [x0, z0, y0 + h]]) {
+        p.set(x, y, z).applyMatrix4(frame); out.push(p.x, p.y, p.z);
+      }
+      return d;
+    },
     // A district can need its occupied lots for many more passes after
     // its last wall is up. Return the finished geometry and release the
     // expanded corner lists, retaining the claims and placement frame.
@@ -245,9 +260,10 @@ export function draft({lights} = {}) {
       group.add(solid);
       for (const [kind, position] of layers) {
         const touchdown = kind === 'touchdown';
+        const wire = kind === 'wire', optical = wire || kind === 'shade';
         const [color, sar, ir, opacity] = STAINS[touchdown ? 'rubber' : kind], flatGeometry = new THREE.BufferGeometry();
         flatGeometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); flatGeometry.setAttribute('normal', new THREE.Float32BufferAttribute(position.map((v, i) => i % 3 === 1 ? 1 : 0), 3));
-        const mat = M(color, sar, ir, {transparent: true, opacity: touchdown ? .88 : opacity, depthWrite: false, roughness: 1, hide: {SAR: true}});
+        const mat = M(color, sar, ir, {transparent: true, opacity: touchdown ? .88 : opacity, depthWrite: false, roughness: 1, ...(wire ? {side: THREE.DoubleSide} : {}), hide: optical ? {SAR: true, IR: true} : {SAR: true}});
         if (touchdown) {
           const uv = new Float32Array(position.length / 3 * 2);
           const corner = QUAD.attributes.uv.array;
@@ -257,6 +273,16 @@ export function draft({lights} = {}) {
             mat.alphaMap = tyreTraces();
             mat.addEventListener('dispose', () => mat.alphaMap.dispose());
           }
+        }
+        if (wire) {
+          // Metres along the run and up it, in meshes of 9 cm. Each sheet is six corners from one post line to the next.
+          const uv = new Float32Array(position.length / 3 * 2);
+          for (let i = 0; i < position.length; i += 18) {
+            const run = Math.hypot(position[i + 3] - position[i], position[i + 5] - position[i + 2]) / .09, rise = (position[i + 7] - position[i + 1]) / .09;
+            uv.set([0, 0, run, 0, run, rise, 0, 0, run, rise, 0, rise], i / 3 * 2);
+          }
+          flatGeometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+          if (!mat.alphaMap) { mat.alphaMap = chainLink(); mat.addEventListener('dispose', () => mat.alphaMap.dispose()); }
         }
         const mesh = new THREE.Mesh(flatGeometry, mat);
         mesh.receiveShadow = true; mesh.renderOrder = 1; mesh.name = touchdown ? 'stain/rubber' : 'stain/' + kind;
@@ -270,7 +296,22 @@ export function draft({lights} = {}) {
   return Object.assign(d, parts(d, lights, runwayPaint, towerShafts));
 }
 // colour, radar, infrared, opacity. Radar does not see a stain: these layers are hidden from it.
-const STAINS = {rubber: [0x18191b, .1, .74, .17], oil: [0x24221f, .1, .6, .34], grime: [0x3c3a36, .2, .6, .16], pale: [0xf3ecd6, .3, .5, .4], damp: [0x55492f, .3, .44, .36], scuff: [0xdad9d2, .2, .5, .22], rut: [0x6a5c41, .3, .47, .2]};
+const STAINS = {rubber: [0x18191b, .1, .74, .17], oil: [0x24221f, .1, .6, .34], grime: [0x3c3a36, .2, .6, .16], pale: [0xf3ecd6, .3, .5, .4], damp: [0x55492f, .3, .44, .36], scuff: [0xdad9d2, .2, .5, .22], rut: [0x6a5c41, .3, .47, .2],
+  shade: [0x050505, .1, .5, .3], wire: [0x8e9490, .1, .5, .9]};
+
+// Woven wire, one diamond to the tile. The mip levels carry how much of the view the wire takes up.
+function chainLink() {
+  const n = 64, data = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const a = Math.abs((x + y) / n % 1 - .5), b = Math.abs(((x - y) / n + 1) % 1 - .5), strand = Math.max(a, b);
+    data.fill(Math.round(255 * Math.max(0, Math.min(1, (strand - .44) * 40))), 4 * (y * n + x), 4 * (y * n + x) + 4);
+  }
+  const map = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping; map.generateMipmaps = true; map.anisotropy = 8;
+  map.minFilter = THREE.LinearMipmapLinearFilter; map.magFilter = THREE.LinearFilter; map.needsUpdate = true;
+  return map;
+}
+
 
 // One filtered mask per material cache replaces hundreds of overlapping
 // transparent rectangles. A pass leaves paired main-gear marks, starting
