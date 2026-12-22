@@ -5,10 +5,8 @@
 // atmosphere as a sheet over it. Lifted to the horizon the same camera sees four hundred kilometres of a curved
 // Earth and cloud standing up from it, and none of that can be a sheet. So a free look is drawn in three parts:
 //
-//   the air     one pass at a third of the picture's size: the sky's own light along every line of sight (Rayleigh
-//               and Mie single scattering through an atmosphere that thins with height, the sun's light reddened
-//               by the air it has crossed and cut off by the Earth's own shadow), and the cloud marched through
-//               as a volume. The cloud is the picture's own: where the line of sight crosses the deck's height the
+//   the air     one pass at a third of the picture's size: the sky's own light along every line of sight (the air
+//               model of sky-model.js), and the cloud marched through as a volume, each into a frame of its own. The cloud is the picture's own: where the line of sight crosses the deck's height the
 //               volume is solid exactly where the evidence rule's mask is (sensor-atmosphere.js gives its readers
 //               and its lattices as they are), with a low uneven base, a top that follows the field (a cumulus field a
 //               kilometre deep, towers and a cyclone's wall many), rain under what rains and lightning inside it.
@@ -19,7 +17,8 @@
 //               are by the same camera into a frame of their own, each lowered by the Earth's curve.
 //   the glass   one pass over the picture: the Earth's surface to the horizon where the world's own ground does
 //               not reach (the sea with the sun's glitter and the wind's texture, the map's land, cloud shadow),
-//               the sun's disc and the stars, the world laid on it, and the air over everything.
+//               the sun's disc and the stars, the world laid on it, and over each thing the air as far as itself
+//               (wfAerial in sky-model.js, by colour), then the cloud.
 //
 // Everything is a function of the view, the watch time and the picture's size.
 import * as THREE from 'three';
@@ -28,6 +27,7 @@ import {maskSource, ALT} from './sensor-atmosphere.js';
 import {toLocal, toGeo, METRES_PER_DEGREE} from './world-frame.js';
 import {CHANNEL_POINTS, discharge, rainMotion, stormGLSL} from './storm-optics.js';
 import {cloudVolume, cloudFolds} from './cloud-volume.js';
+import {airGLSL, skyUniforms, skyRadiance, horizonMu, SUN_E, RAYLEIGH} from './sky-model.js';
 import {worldDensity} from './wide-weather.js';
 import {daylightAt, dusk as lampFade} from './night-light.js';
 import {densityFor, topOf, rainOf, moonLocal} from './weather-visuals.js';
@@ -190,12 +190,13 @@ const quad = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(posit
 const f = v => Number.isInteger(v) ? v + '.' : String(v);
 // What both passes know: the camera, the Earth, the air.
 const common = /* glsl */`
-uniform vec3 hCam, hRight, hUp, hFwd, hSunDir, hSunL, hAmb;
+uniform vec3 hCam, hRight, hUp, hFwd, hSunDir, hSunL;
 uniform vec2 hTan;
 uniform float hC0, hMie, hPix, hAlt, hUnder;
 varying vec2 vUv;
+${airGLSL}
 const float RE = ${EARTH.toFixed(1)}, HR = 8000., HM = 1500.;
-const vec3 BR = vec3(5.8e-6, 13.5e-6, 33.1e-6);
+const vec3 BR = WF_BR;
 vec3 rayOf(vec2 uv) { return normalize(hFwd + (uv.x * 2. - 1.) * hTan.x * hRight + (uv.y * 2. - 1.) * hTan.y * hUp); }
 // The region's rule on this frame's map (region-maps.js): r the land's height (the square root of its share of
 // 4,200 m), g how built-up, b the share of open ground worked, a the share of low coast in ponds.
@@ -377,23 +378,8 @@ float sightTerrain(vec3 d, float b, float water) {
   return 0.;
 }
 #endif
-// (the haze is in two layers: the deep one, and the sea's own boundary layer under it, which is what limits how far
-// one sees from the ground and veils the horizon from height)
-vec2 airAt(float y) { y = max(y, 0.); return vec2(exp(-y / HR), exp(-y / HM) + 1.8 * exp(-y / 800.)); }
-// the sun's light at a height where the sun stands at cosine mu from the zenith: what the air it has crossed leaves of it
-vec3 sunThrough(float y, float mu) {
-  vec2 rho = airAt(y) * vec2(HR, HM), col;
-  if (mu >= 0.) col = rho / (mu + vec2(1. / 35.4, 1. / 81.7));
-  else {
-    // below level: the ray's lowest point decides, and under the sea's rim there is the Earth's shadow
-    float low = (RE + y) * sqrt(max(0., 1. - mu * mu)) - RE;
-    if (low < 0.) return vec3(0.);
-    col = 2. * airAt(low) * vec2(HR * 35.4, HM * 81.7) - rho / (-mu + vec2(1. / 35.4, 1. / 81.7));
-  }
-  // (the ozone layer takes the orange out of a long slant: it is why a twilight sky is blue and not green)
-  float slant = (1. - mu * mu) * (RE + y) * (RE + y) / ((RE + 22000.) * (RE + 22000.));
-  return exp(-(BR * col.x + 1.1 * hMie * col.y + vec3(.65e-6, 1.88e-6, .085e-6) * 15000. * inversesqrt(max(1. - slant, .004))));
-}
+vec2 airAt(float y) { return wfDensity(y); }
+vec3 sunThrough(float y, float mu) { return wfSunThrough(y, mu); }
 // the air between the camera and a point t metres along a ray, as columns of its two gases (the mean of a density
 // that falls off with height, taken along a straight climb)
 vec2 column(float y, float t) {
@@ -419,6 +405,7 @@ ${flash ? '#define FLASH' : ''}
 ${maskSource(layers, mean, pattern)}
 ${common}
 layout(location = 1) out highp vec4 hSecond;
+layout(location = 2) out highp vec4 hThird;
 uniform sampler2D hFar;
 uniform vec4 hFarBox;
 uniform vec2 hCentre, hSunMap, hStrike;
@@ -443,15 +430,13 @@ void air(vec3 d, float b, float tEnd, out vec3 scat, out vec3 trans) {
     // Concentrate samples at the eye along the longest, shallowest rays.
     float skew = .94 * smoothstep(62000., 360000., tEnd) *
       (1. - smoothstep(.012, .21, -b / RE));
-    float pr = .0596831 * (1. + cosS * cosS), pm = .0795775 * .4224 / pow(1.5776 - 1.52 * cosS, 1.5) + .012;
-    vec2 od = vec2(0.); scat = vec3(0.);
-    for (int i = 0; i < 10; i++) {
-      float midStep = (float(i) + .5) * .1;
-      float t = mix(midStep, midStep * midStep + .0025, skew) * tEnd;
-      float dt = mix(.1, .2 * midStep, skew) * tEnd;
+    scat = vec3(0.); trans = vec3(1.);
+    for (int i = 0; i < 12; i++) {
+      float midStep = (float(i) + .5) / 12.;
+      float t = mix(midStep, midStep * midStep + .0017, skew) * tEnd;
+      float dt = mix(1., 2. * midStep, skew) * tEnd / 12.;
       float y = altAt(b, t);
-      vec2 rho = airAt(y), mid = od + rho * dt * .5;
-      vec3 T = exp(-(BR * mid.x + 1.1 * hMie * mid.y)), sunl = vec3(0.);
+      vec2 rho = airAt(y) * dt;
       float under = hUnder;
       #ifdef LIT
         // (under an overcast the air is lit by the cloud's grey underside, not by the sun: it is not blue)
@@ -461,16 +446,12 @@ void air(vec3 d, float b, float tEnd, out vec3 scat, out vec3 trans) {
           float kf = clamp((texture2D(hFar, (mapOf(hCam + t * d) - hFarBox.xy) / hFarBox.zw).r - .12) / .68, 0., 1.);
           under = mix(under, .85 * smoothstep(.55,.95,kf*kf*(3.-2.*kf)), smoothstep(3800.,11500.,t));
         }
-        sunl = sunThrough(y, dot(hCam + t * d, hSunDir) / (RE + y)) * hSunL * (1. - under * (1. - smoothstep(BASE - 300., BASE + 200., y)));
       #endif
-      // (haze is lit many times over by its own scattering: it is pale, not the colour of the light that reached it once)
-      // and so is what a long path lets through of it: a horizon seen through much haze is white, not the colour of a sunset
-      // (by day: with the sun on the horizon the long path's own colour is the colour of the dusk)
-      vec3 Tp = mix(T, vec3(dot(T, vec3(.3333))), .75 * smoothstep(.02, .3, dot(hSunDir, hCam) / length(hCam)));
-      scat += (mix(T, Tp, .4) * sunl * (BR * rho.x * pr + hMie * rho.y * pm) + Tp * mix(hAmb, vec3(lum(hAmb)), under) * (1. + 1.6 * under) * (BR * rho.x + 2.4 * hMie * rho.y)) * dt;
-      od += rho * dt;
+      vec3 gas = BR * rho.x; float haze = hMie * rho.y;
+      vec3 lost = gas + 1.1 * haze, keep = exp(-lost);
+      scat += trans * wfGlow(y, dot(hCam + t * d, hSunDir) / (RE + y), cosS, gas, haze, under) * (1. - keep) / max(lost, vec3(1e-7));
+      trans *= keep;
     }
-    trans = exp(-(BR * od.x + 1.1 * hMie * od.y));
   #endif
 }
 
@@ -758,6 +739,7 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
   float start = .5 + .21 * (curl - .5) + .046 * (jitter - .5);
   t += mix(start, jitter, smoothstep(2300., 14200., t)) * max(100., t * grain);
   float before = t; bool open = true;
+  vec3 faceLight = vec3(0.), faceThrough = vec3(1.);
   float nearUntil = -1., hits = 0., lastInside = 0., lastTop = 0., lastLit = .6, sheetUntil = -1.;
   for (int i = 0; i < 72; i++) {
     if (t >= stop || T < .035) break;
@@ -912,7 +894,7 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
           float k2 = clamp((f2.r - .12) / .68, 0., 1.), c2 = k2 * k2 * (3. - 2. * k2);
           shade *= 1. - .45 * c2 * smoothstep(300., 1500., BASE + 200. + (700. + f2.a * TOPM) * c2 * c2 - (max(y, top) + mu * far2));
         #endif
-        direct = sunThrough(y, mu) * hSunL * shade * (.25 + .5 * pow(max(cosS, 0.), 12.) * (1. - k.core));
+        direct = sunThrough(y, mu) * hSunL * (shade * (.35 + .5 * pow(max(cosS, 0.), 12.) * (1. - k.core)) + .045 * max(mu, .1));
         // (looked at against the sun a cloud's thin edge is silver with what comes through it, whichever way it faces,
         // and its body grey. The base is in its own shade.)
         if (!trunk) direct += sunThrough(y, mu) * hSunL * .4 * pow(max(cosS, 0.), 5.) * (1. - smoothstep(.0, .14, k.edge)) * (1. - k.core);
@@ -927,7 +909,7 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
           float slope = smoothstep(.01,.45,(top-y)/max(top-BASE,250.));
           float gain = smoothstep(BASE,BASE+350.,y)*(1.-smoothstep(6.8,8.5,lod));
           float strength = (.28+.42*slope) * gain;
-          vec3 diffuse = sunThrough(y,mu)*hSunL*(.042+.115*fill)
+          vec3 diffuse = sunThrough(y,mu)*hSunL*(.07+.2*fill)
             *exp(-min(1.5,depth/1470.))*(1.-.5*inside);
           direct = mix(direct, diffuse, strength);
           direct *= 1. + gain*(.38*(fill-.53) + clamp(.71*n.r,-.21,.21));
@@ -960,13 +942,14 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
       #endif
     #endif
     // the air in front of it
-    vec2 col = column(y, t);
     #ifdef THERMAL
+      vec2 col = column(y, t);
       float seen = exp(-(col.x * 2.2e-6 + col.y * 2.4e-5));
       color = color * seen + vec3(.30 * (1. - seen));
     #else
-      vec3 seen = exp(-(BR * col.x + 1.1 * hMie * col.y));
-      color = color * seen + full * min(vec3(1.), (1. - seen) / max(vec3(.02), 1. - fullT));
+      // (as far as the first cloud the look meets; what lies deeper in it, or behind it, by the share of the whole path)
+      if (hits < 1.5) wfAerial(hAlt, dot(d, hCam) / length(hCam), cosS, dot(hCam, hSunDir) / length(hCam), t, faceLight, faceThrough);
+      color = color * faceThrough + faceLight;
     #endif
     S += T * through * color; T *= 1. - through;
     t += pace;
@@ -989,24 +972,25 @@ void main() {
   if (reliefAt > 0.) { ground = true; s0 = reliefAt; tEnd = reliefAt; }
   #endif
   vec3 scat, trans;
-  air(d, b, tEnd, scat, trans);
-  // A short look down has the ground picture's own air (sensor-atmosphere.js: a thin veil by the slant of the look,
-  // the colour of the day), so the look lifted off a target is the target's picture; the far haze is the sky's.
-  if (ground) {
-    float down = clamp(-b / length(hCam), 0., 1.);
-    float short0 = 1. - smoothstep(12000., 60000., tEnd);
-    float veil = hVeil.a * (.03 + .3 * pow(1. - down, 1.5));
-    #ifndef THERMAL
-      // Low looks travel in the humid surface layer, even at only a few
-      // kilometres. Keep the calibrated overhead image and smoothly give
-      // the shallow rays back their integrated, sun-facing scattering.
-      float graze = 1. - smoothstep(.08,.5,down);
-      short0 *= 1. - graze * smoothstep(660.,6900.,tEnd);
-      float longPath = 1. - exp(-max(0.,tEnd-80.) * .000092);
-      veil = mix(veil, min(veil, longPath), graze);
-    #endif
-    scat = mix(scat, hVeil.rgb * veil, short0); trans = mix(trans, vec3(1. - veil), short0);
-  }
+  #ifdef THERMAL
+    air(d, b, tEnd, scat, trans);
+    // A short look down has the ground picture's own air (sensor-atmosphere.js), so the look lifted off a target is
+    // the target's picture.
+    if (ground) {
+      float down = clamp(-b / length(hCam), 0., 1.), short0 = 1. - smoothstep(12000., 60000., tEnd), veil = hVeil.a * (.03 + .3 * pow(1. - down, 1.5));
+      scat = mix(scat, hVeil.rgb * veil, short0); trans = mix(trans, vec3(1. - veil), short0);
+    }
+  #else
+    // The sky behind everything: a look that comes down on the Earth is given the sky at its rim, so that the frame
+    // the sky is kept in has no edge in it where the land and the sea begin.
+    float bSky = max(b, -sqrt(max(hC0, 0.)) * .9999999), e0, e1;
+    vec3 skyLight, skyThrough;
+    shell(bSky, 60000., e0, e1);
+    air(d, bSky, max(e1, 1000.), skyLight, skyThrough);
+    scat = skyLight; trans = skyThrough;
+    // the air in front of the ground, for the cloud that stands in it
+    if (ground) wfAerial(hAlt, b / length(hCam), dot(d, hSunDir), dot(hCam, hSunDir) / length(hCam), s0, scat, trans);
+  #endif
   vec3 S = vec3(0.); float T = 1., shade0 = 1.;
   #ifdef CLOUDS
     float jitter = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711056,.00583715))));
@@ -1068,11 +1052,16 @@ void main() {
     #endif
     #endif
   #endif
-  #if defined(LIT) && !defined(THERMAL)
-    if (!ground && T > .035) scat = cirrus(d, b, scat);
+  // (a thermal picture keeps the air and the cloud in one frame; an optical one keeps them apart, and the glass
+  // works out the air for each thing by its own distance)
+  #ifdef THERMAL
+    gl_FragColor = vec4(S + T * scat, 1. - T * lum(trans)); hThird = vec4(0.);
+  #else
+    #ifdef LIT
+      if (!ground && T > .035) skyLight = cirrus(d, b, skyLight);
+    #endif
+    gl_FragColor = vec4(S, 1. - T); hThird = vec4(skyLight, lum(skyThrough));
   #endif
-  // (what the cloud hides of the sky's own light behind it is hidden with it)
-  gl_FragColor = vec4(S + T * scat, 1. - T * lum(trans));
   hSecond = vec4(shade0, T, lum(trans), reliefAt * 1e-6);
 }`;
 
@@ -1084,7 +1073,7 @@ const starVertex = /* glsl */`
 ${common}
 uniform mat3 hSky;                // a direction of the J2000 equator as one of space
 uniform vec3 hStar;               // the faintest magnitude shown, a faint point's width in samples, how bright the faintest is
-uniform sampler2D hAir, hScene, hMask;
+uniform sampler2D hAir, hSkyAir, hScene, hMask;
 attribute vec4 tone;              // colour, magnitude
 varying vec3 vStar;
 void main() {
@@ -1093,7 +1082,7 @@ void main() {
   vec2 at = vec2(dot(d, hRight), dot(d, hUp)) / (max(ahead, 1e-4) * hTan);
   bool hidden = ahead <= 0. || abs(at.x) > 1.03 || abs(at.y) > 1.04 || (shell(b, 0., s0, s1) && s0 > 0.);
   vec2 uv = clamp(at * .5 + .5, 0., 1.);
-  float see = hidden ? 0. : (1. - texture2D(hAir, uv).a) * (1. - texture2D(hScene, uv).a * min(1., texture2D(hMask, uv).r * (255. / ${COVERAGE_MAX}.)));
+  float see = hidden ? 0. : (1. - texture2D(hAir, uv).a) * texture2D(hSkyAir, uv).a * (1. - texture2D(hScene, uv).a * min(1., texture2D(hMask, uv).r * (255. / ${COVERAGE_MAX}.)));
   float flux = hStar.z * pow(10., -.4 * (tone.a - hStar.x)) * smoothstep(hStar.x + .5, hStar.x - .7, tone.a) * see;
   float peak = min(flux, 2.), wide = pow(flux / max(peak, 1e-5), .34);
   vStar = tone.rgb * peak;
@@ -1119,7 +1108,7 @@ ${stars ? '#define STARS' : ''}
 ${common}
 ${contacts}
 ${thermal ? '' : stormGLSL}
-uniform sampler2D hAir, hAir2, hScene, hMask, hLand;
+uniform sampler2D hAir, hAir2, hSkyAir, hScene, hMask, hLand;
 #ifdef FIELD_BACKGROUND
   layout(location = 1) out highp vec4 fieldCountry;
   layout(location = 2) out highp vec4 fieldWeights;
@@ -1168,7 +1157,7 @@ void main() {
   vec3 d = rayOf(vUv);
   float b = dot(hCam, d), s0, s1;
   bool ground = shell(b, 0., s0, s1) && s0 > 0.;
-  vec2 e1 = hAirCell * vec2(.55, .22), e2 = hAirCell * vec2(-.22, .55);
+  vec2 e1 = hAirCell * vec2(.36, .14), e2 = hAirCell * vec2(-.14, .36);
   vec4 air = .25 * (texture2D(hAir, vUv + e1) + texture2D(hAir, vUv - e1) + texture2D(hAir, vUv + e2) + texture2D(hAir, vUv - e2));
   vec4 second = .25 * (texture2D(hAir2, vUv + e1) + texture2D(hAir2, vUv - e1) + texture2D(hAir2, vUv + e2) + texture2D(hAir2, vUv - e2));
   vec3 color = vec3(0.), countryC = vec3(0.);
@@ -1262,6 +1251,7 @@ void main() {
   // with a sea ray. There is no sea colour behind a sky ray to complete
   // the latter's short air column. Gather from the clear side of the rim
   // along the projected vertical, including in a banked turn.
+  #ifdef THERMAL
   if (!ground) {
     float gap = (b + sqrt(max(0.,hC0))) / RE;
     float cell = 2. * hTan.y * hAirCell.y;
@@ -1275,6 +1265,7 @@ void main() {
       air = mix(air,texture2D(hAir,uv),blend*smoothstep(.04,.86,second.g));
     }
   }
+  #endif
   // (under cloud or in it nothing behind shows: none of it is worked out)
   if (air.a > .992) {
   } else if (ground) {
@@ -1837,12 +1828,6 @@ void main() {
       sea = mix(sea, wayTone, max(wayBridge,wayRoad) * .95);
       color = mix(sea, country, shore); onLand = shore; countryC = country;
     #endif
-    // what the camera has lost of each colour on the way, beside what the air pass takes of all of them alike
-    #ifndef THERMAL
-      vec2 col = column(0., s0);
-      vec3 seen = exp(-(BR * col.x + 1.1 * hMie * col.y));
-      color *= mix(vec3(1.), seen / max(lum(seen), 1e-4), smoothstep(12000., 60000., s0));
-    #endif
     // The sea meets its reflection at the tangent. The coarse air pass
     // already filters that edge. Dimming the water here a second time
     // makes a black crescent under the sky at wide angles.
@@ -1897,6 +1882,13 @@ void main() {
     fieldWeights = vec4(fade,graze,sheetBlend,urbanJoin);
     fieldAir = air;
   #else
+  #ifndef THERMAL
+    // the air between the camera and what stands behind everything here: the Earth where the look comes down on it, or all of the sky
+    float lookUp = b / length(hCam), sunUp = dot(hCam, hSunDir) / length(hCam), cosS = dot(d, hSunDir);
+    vec4 skyAir = texture2D(hSkyAir, vUv);
+    vec3 farLight = skyAir.rgb, farThrough = vec3(skyAir.a);
+    if (ground) wfAerial(hAlt, lookUp, cosS, sunUp, s0, farLight, farThrough);
+  #endif
   #ifdef WORLD
     vec4 scene = texture2D(hScene, vUv);
     // A saturated multisample can resolve to half the float16 maximum.
@@ -1955,7 +1947,20 @@ void main() {
     // Mesh colour already includes multisample coverage. Where both
     // ground and a backdrop share the pixel, together they hide the sky.
     float visible = ground ? mix(1.-fade,1.,thing) : (mask.a>0. ? 1. : thing);
-    color = mix(color, color * (1. - scene.a) + own, visible);
+    #ifdef THERMAL
+      color = mix(color, color * (1. - scene.a) + own, visible);
+    #else
+      // each by the air as far as itself
+      vec3 nearLight = farLight, nearThrough = farThrough;
+      if (thing > 0. || !ground) {
+        wfAerial(hAlt, lookUp, cosS, sunUp, thing > 0. ? objectRange : sqrt(max(hC0, 1.)), nearLight, nearThrough);
+        if (ground) { nearLight = mix(farLight, nearLight, thing); nearThrough = mix(farThrough, nearThrough, thing); }
+      }
+      color = color * farThrough + farLight;
+      color = mix(color, color * (1. - scene.a) + own * nearThrough + nearLight * scene.a, visible);
+    #endif
+  #elif !defined(THERMAL)
+    color = color * farThrough + farLight;
   #endif
   // What stands in the world above the horizon (an aircraft on the apron, a hangar, a tower) hides the sky behind
   // it, and is veiled by the air as far as itself and no farther: not by the whole sky's light, which would wipe it out.
@@ -1995,14 +2000,13 @@ void main() {
     }
   #endif
   vec3 beforeAir = color;
+  #if defined(WORLD) && !defined(THERMAL)
+    veil *= 1. - dryPath;                     // (what is under the dry base has no cloud before it)
+  #endif
   color = color * (1. - air.a * veil) + air.rgb * veil;
   #ifdef WORLD
     #ifdef THERMAL
       color = mix(color,mix(beforeAir,vec3(.30),surfaceHaze),dryPath);
-    #else
-      // Let twilight haze brighten with the lens without applying the
-      // full night gain to the horizon tint.
-      color = mix(color,mix(beforeAir,.5 * hHorizon / sqrt(hExpo),surfaceHaze),dryPath);
     #endif
     // The atmospheric march stops at the regional height grid. A hand-built
     // mountain can stand well in front of it. Finish the short path against
@@ -2100,8 +2104,6 @@ void main() {
 // ---------------------------------------------------------------------------------------------- the horizon view
 // `tile` is the cloud tile (sensor-view.js), `layers` its three sizes, `atmosphere` the ground picture's own layer:
 // its uniforms are the mask's, and it is asked to bring them up to date for the ground round the aircraft.
-// How far the lens is opened for the dusk and the night, by the sun's height.
-const exposureOf = y => 1 + 1.2 * (1 - smooth(-.03, .04, y)) + 12 * (1 - smooth(-.13, -.02, y)) + 30 * (1 - smooth(-.26, -.1, y));
 export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   const half = THREE.DataUtils.toHalfFloat;
   const farData = new Uint16Array(FAR_NODES * FAR_NODES * 4), farMap = new THREE.DataTexture(farData, FAR_NODES, FAR_NODES, THREE.RGBAFormat, THREE.HalfFloatType);
@@ -2109,7 +2111,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   let farKey = '', farMost = 0, farTop = 0, landKey = '', landMap = null;
   const noise = new THREE.DataTexture(tile.texture.image.data, tile.texture.image.width, tile.texture.image.height, THREE.RedFormat);
   noise.wrapS = noise.wrapT = THREE.RepeatWrapping; noise.magFilter = THREE.LinearFilter; noise.minFilter = THREE.LinearMipmapLinearFilter; noise.generateMipmaps = noise.needsUpdate = true;
-  const air = new THREE.WebGLRenderTarget(8, 8, {count: 2, type: THREE.HalfFloatType, depthBuffer: false, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter});
+  const air = new THREE.WebGLRenderTarget(8, 8, {count: 3, type: THREE.HalfFloatType, depthBuffer: false, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter});
   // Use the same coverage for the colour and the distance mask, especially
   // on foliage and narrow silhouettes seen against a bright sky.
   const scene = new THREE.WebGLRenderTarget(8, 8, {type: THREE.HalfFloatType, depthBuffer: true, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter});
@@ -2155,16 +2157,17 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
             if (texture2D(wfLeafMap, vLeafUV).a * leafCover(vLeafUV) < ${leafCut}) discard;
           }`);
   };
-  const u = {...atmosphere.uniforms, ...contactUniforms(scene)};
+  const u = {...atmosphere.uniforms, ...skyUniforms, ...contactUniforms(scene)};
+  u.hSunL = u.wfSunE; u.hMie = u.wfHaze;
   u.hFolds = {value: cloudVolume()};
   u.hFoldsShift = {value: new THREE.Vector2()};
   u.hScud = {value: new THREE.Vector3()};
-  for (const key of ['hCam', 'hRight', 'hUp', 'hFwd', 'hSunDir', 'hSunL', 'hAmb', 'hCloudAmb', 'hSkyE', 'hZenith', 'hHorizon', 'hDeep']) u[key] = {value: new THREE.Vector3()};
+  for (const key of ['hCam', 'hRight', 'hUp', 'hFwd', 'hSunDir', 'hCloudAmb', 'hSkyE', 'hZenith', 'hHorizon', 'hDeep']) u[key] = {value: new THREE.Vector3()};
   u.hSunDisc = {value: new THREE.Vector4(0, 0, 0, 1)}; u.hCaps = {value: 0};
   u.hWaves = {value: seaBands.map(() => new THREE.Vector4())};
   u.hSurfaceUV = {value: new THREE.Vector4()};
   for (const key of ['hTan', 'hCentre', 'hSunMap', 'hStrike', 'hSeaAt', 'hAirCell', 'hWind']) u[key] = {value: new THREE.Vector2()};
-  for (const key of ['hC0', 'hMie', 'hPix', 'hAlt', 'hTop', 'hFlash', 'hNight', 'hRough', 'hExpo', 'hDay', 'hClock', 'hRainFall', 'hUnder', 'hCountry', 'hLights', 'hReliefTop']) u[key] = {value: 0};
+  for (const key of ['hC0', 'hPix', 'hAlt', 'hTop', 'hFlash', 'hNight', 'hRough', 'hExpo', 'hDay', 'hClock', 'hRainFall', 'hUnder', 'hCountry', 'hLights', 'hReliefTop']) u[key] = {value: 0};
   u.hFarBox = {value: new THREE.Vector4()}; u.hNear = {value: new THREE.Vector4()}; u.hVeil = {value: new THREE.Vector4()};
   u.hMoonDisc = {value: new THREE.Vector4(0, 0, 0, 1)}; u.hPhase = {value: new THREE.Vector4(1, 0, 0, 1)}; u.hMoonDir = {value: new THREE.Vector3(0, -1, 0)}; u.hMoonUp = {value: new THREE.Vector3(0, 0, 1)};
   u.hMilky = {value: new THREE.Vector3()}; u.hLevel = {value: new THREE.Vector3(.5, 1, 0)}; u.hGal = {value: new THREE.Matrix3()}; u.hSky = {value: new THREE.Matrix3()}; u.hStar = {value: new THREE.Vector3()};
@@ -2195,7 +2198,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   u.hClaims = {value: Array.from({length: 4}, () => new THREE.Vector4(1, 1, -1, -1))}; u.hLandLight = {value: new THREE.Vector4(.42, .58, .88, 1)};
   u.hCores = {value: Array.from({length: 12}, () => new THREE.Vector3())}; u.hFieldA = {value: Array.from({length: 4}, () => new THREE.Vector4())}; u.hWays = {value: Array.from({length: 24}, () => new THREE.Vector4())}; u.hFieldB = {value: Array.from({length: 4}, () => new THREE.Vector4())};
   let worksKey = '', regionNow = null;
-  u.hAir = {value: air.textures[0]}; u.hAir2 = {value: air.textures[1]}; u.hScene = {value: scene.texture}; u.hMask = {value: things.texture};
+  u.hAir = {value: air.textures[0]}; u.hAir2 = {value: air.textures[1]}; u.hSkyAir = {value: air.textures[2]}; u.hScene = {value: scene.texture}; u.hMask = {value: things.texture};
   const plane = new THREE.PlaneGeometry(2, 2), flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const airMesh = new THREE.Mesh(plane), glassMesh = new THREE.Mesh(plane), airScene = new THREE.Scene(), glassScene = new THREE.Scene();
   airMesh.frustumCulled = glassMesh.frustumCulled = false; airScene.add(airMesh); glassScene.add(glassMesh);
@@ -2230,7 +2233,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   // Bring everything that does not depend on the picture's size up to date: the far field, the land, the camera,
   // the light. `near` is what atmosphere.update() returned for the ground round the aircraft (its `needs`), `wx`
   // the conditions there. Returns the camera's geometry and what the shaders were compiled for.
-  function prepare({world, frame, view, t, size, near, wx, anchor, centre, ground, chart, claims = [], level = null, metro = []}) {
+  function prepare({world, frame, view, t, size, near, wx, light, anchor, centre, ground, chart, claims = [], level = null, metro = []}) {
     // 2 enables the short-fetch water check in a tidal scene.
     u.hWindow.value = chart ? ground?.tidal ? 2 : 1 : 0;
     u.hPlain.value.set(level?.x ?? 0, level?.z ?? 0, level?.ground.levelRadius ?? 0);
@@ -2316,25 +2319,27 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     u.hSunMap.value.set(lamp.x / flatSun, lamp.z / flatSun);
     const day = wx.daylight ?? daylightAt(s.y), dusk = smooth(-.3, -.08, s.y);
     // (a camera balanced for daylight: the high sun's light, after the air, is white; the moon's is the sun's, far fainter)
-    u.hSunL.value.set(3.5, 3.8, 4.55).multiplyScalar(moonlit ? .012 * (.04 + .96 * moon.lit ** 1.5) : 1);
+    const power = moonlit ? .0036 * (.04 + .96 * moon.lit ** 1.5) : 1;
+    u.wfSunE.value.set(...SUN_E).multiplyScalar(power);
     // more haze low down under thick weather and a slack humid sea; a little always
     const saturation = smooth(.41,.83,wx.local ?? 0);
     u.hScud.value.set(saturation,BASE-570*saturation-152*(wx.rain ?? 0),wx.rain ?? 0);
-    u.hMie.value = 1.1e-5 * (1 + 1.6 * (wx.fog ?? 0));
-    // light scattered more than once, and at night the little there is from the stars and the airglow
-    u.hAmb.value.set(.018, .027, .042).multiplyScalar(3.3 * (.02 + .98 * day) * (.02 + .98 * dusk)).addScalar(.0004);
-    u.hCloudAmb.value.set(.15, .19, .27).multiplyScalar(.004 + .996 * day).addScalar(.0009 + .012 * dusk);
-    u.hSkyE.value.set(.42, .58, .88).multiplyScalar(.004 + .996 * day).addScalar(.0015 + .02 * dusk);
-    u.hZenith.value.set(.045, .10, .24).multiplyScalar(.004 + .996 * day).addScalar(.0004);
-    u.hHorizon.value.set(.42, .52, .66).multiplyScalar(.005 + .995 * day).addScalar(.0008 + .03 * dusk);
+    if (thermal) u.wfHaze.value = 1.1e-5 * (1 + 1.6 * (wx.fog ?? 0));
+    else {
+      // The sky's light on the ground, on the cloud, and as the sea mirrors it, all from the one model (sky-model.js).
+      const {sky, bounce, haze} = light, sunMu = lamp.y, at = mu => skyRadiance(5, mu, sunMu, mu * sunMu, haze).map(v => v * power);
+      u.hSkyE.value.set(...sky);
+      u.hCloudAmb.value.set(...sky.map((v, i) => (v + .6 * bounce[i]) / Math.PI));
+      const grey = light.overcast, mean = sky.map(v => v / Math.PI);
+      u.hZenith.value.set(...at(.8).map((v, i) => v + (mean[i] - v) * grey + .0004)); u.hHorizon.value.set(...at(.12).map((v, i) => v + (mean[i] - v) * grey + .0006));
+    }
     u.hDeep.value.set(.006, .027, .058);
-    // the ground picture's own veil: its colour by the day, and a third of it in a thermal band
-    if (thermal) u.hVeil.value.set(.2, .2, .2, .31 * VEIL);
-    else { const low = 1 - smooth(.02, .38, s.y), lit = wx.daylight ?? day; u.hVeil.value.set(.066 + lit * (.52 + .4 * low - .066), .10 + lit * (.77 - .07 * low - .10), .16 + lit * (.83 - .28 * low - .16), VEIL); }
+    // the ground picture's own veil in a thermal band
+    u.hVeil.value.set(.2, .2, .2, .31 * VEIL);
     // the disc: what the air leaves of it is the shader's to work out; where it stands on the horizon it is flattened by a fifth
     const rise = Math.asin(Math.max(-1, Math.min(1, lamp.y))) / RAD + horizonDip(free.alt);
     u.hSunDisc.value.set(1, .97, .92, 1 - .2 * (1 - smooth(0, 4, rise))).multiplyScalar(1);
-    { const power = moonlit || s.y <= -.09 ? 0 : thermal ? 900 : 1500, d4 = u.hSunDisc.value; d4.x *= power; d4.y *= power; d4.z *= power; }
+    { const disc = moonlit || s.y <= -.09 ? 0 : thermal ? 900 : 1500, d4 = u.hSunDisc.value; d4.x *= disc; d4.y *= disc; d4.z *= disc; }
     // (the Moon by day is a pale thing no brighter than the sky round it; to a camera opened up for the night it is far
     // beyond what the picture holds; to a thermal camera a warm disc)
     const moonRise = Math.asin(Math.max(-1, Math.min(1, moon.y))) / RAD + horizonDip(free.alt), moonFill = .222 / ((2 * Math.atan(g.tanX) / RAD) * (2 * Math.atan(g.tanY) / RAD));
@@ -2352,7 +2357,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     u.hRainFall.value = thermal ? 0 : Math.min(1, 1.6 * (wx.rain ?? 0)) * (1 - smooth(BASE - 250, BASE + 50, free.alt));
     // and how much of the sky over the aircraft is cloud, for the air beneath it
     // (only for a camera under the cloud: from above it the air beneath is the deck's to hide)
-    u.hUnder.value = .85 * smooth(.55, .95, wx.cover ?? 0) * (1 - smooth(BASE, BASE + 400, free.alt));
+    u.hUnder.value = u.wfOvercast.value = .85 * smooth(.55, .95, wx.cover ?? 0) * (1 - smooth(BASE, BASE + 400, free.alt));
     if (u.hRainFall.value && wx.wind) {
       const motion = rainMotion(g, wx.wind);
       u.hRainVector.value.set(motion.right, motion.up, motion.ahead);
@@ -2365,16 +2370,8 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     u.hSeaAt.value.set(-(t / 2250) % 1, 0);
     { const wl = Math.hypot(wx.wind?.x ?? 1, wx.wind?.z ?? 0) || 1; u.hWind.value.set((wx.wind?.x ?? 1) / wl, (wx.wind?.z ?? 0) / wl); }
     // a camera that sets its own exposure: the day as it is, the dusk and the night brought up
-    u.hExpo.value = thermal ? 1 : exposureOf(s.y);
-    // The raised districts and their distant representation get the
-    // same cool ambient fill after the sun goes down.
-    { const upNow = Math.max(0, Math.min(1, day));
-      const fill = lampFade(s.y)*(.215+.051*(wx.cover || 0));
-      const k = (.12 + 1.15 * upNow + fill) / 1.27 / u.hExpo.value;
-      u.hLandLight.value.set(.42 * k, .58 * k, .88 * k, moonlit ? 0 : 1 / u.hExpo.value); }
-    // (the short look's veil is the ground picture's own, which is already as bright as it is shown: it is not brought
-    // up with the night a second time, or the ground at night is a pale wash)
-    u.hVeil.value.w /= u.hExpo.value;
+    u.hExpo.value = thermal ? 1 : light.exposure;
+    u.hLandLight.value.set(u.hSkyE.value.x, u.hSkyE.value.y, u.hSkyE.value.z, 1);
     const lightning = !thermal && wx.lit && wx.flash > 0 && wx.strike;
     // Whether anything far brighter than the picture can hold may be in it, for the lens to bloom: the disc in or near
     // the frame, its glitter on the sea below it, a discharge at night.
@@ -2448,8 +2445,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     // Keep the same sample count through a change of live resolution.
     // Compiling a second pipeline mid-pan can cost more than the frame.
     coverageSamples = sceneSamples(renderer,fullWidth,fullHeight);
-    // (from far above everything the cloud is far off and its picture can be a little coarser)
-    const part = farMesh.visible ? (settled ? 4 : 7.5) : settled && u.hAlt.value < 5000 ? 2.6 : 4;
+    const part = farMesh.visible ? (settled ? 4 : 7.5) : settled ? 2.5 : 4;
     const w = Math.max(96, Math.round(rw / part)), h = Math.max(72, Math.round(rh / part));
     if (air.width !== w || air.height !== h) air.setSize(w, h);
     u.hAirCell.value.set(1 / w, 1 / h);
