@@ -16,6 +16,8 @@ export const TILE = {
 export const GRID = 4;
 export const tileUV = (tile, u, v) => [(tile % GRID + .004 + .992 * u) / GRID, (Math.floor(tile / GRID) + .004 + .992 * v) / GRID];
 // Impostor pictures are stored relative to this leaf colour.
+// LUSH sets every plant against the painted canopy beyond it.
+const LUSH = .87;
 export const LEAF = [.082, .118, .036], STORED = .34;
 
 const tau = Math.PI * 2, clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
@@ -29,7 +31,7 @@ export function builder(toneValue = .42) {
       position.push(p[0], p[1], p[2]);
       const l = Math.hypot(n[0], n[1], n[2]) || 1;
       normal.push(n[0] / l, n[1] / l, n[2] / l);
-      color.push(c[0] * k, c[1] * k, c[2] * k);
+      color.push(c[0] * k * LUSH, c[1] * k * LUSH, c[2] * k * LUSH);
       const [s, t] = tileUV(tile, u, v);
       uv.push(s, t);
       return position.length / 3 - 1;

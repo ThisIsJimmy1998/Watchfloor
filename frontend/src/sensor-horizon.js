@@ -36,6 +36,7 @@ import {pedestrianPose} from './pedestrians.js';
 import {ruralGrid} from './regional-zones.js';
 import {fieldsGLSL} from './country-fields.js';
 import {branchMotion, canopyWind} from './tree-wind.js';
+import {canopyUniform} from './canopy-shade.js';
 import {leafMap, leafCut, leafCover} from './airfield-foliage.js';
 import {riverOrigin} from './country-river.js';
 import {seaTiles, worldPars} from './target-water.js';
@@ -2180,6 +2181,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   let wanderKey = null;
   u.hFar = {value: farMap}; u.hLand = {value: null}; u.hNoise = {value: noise};
   u.hGroundGrain = {value: seaTiles().grain};
+  u.wfCanopyMap = canopyUniform();
   u.hSantaRita = {value: new THREE.Vector2()};
   u.hLaneGrid = {value: new THREE.Vector4()};
   u.hWayRange = {value: new THREE.Vector3()};
