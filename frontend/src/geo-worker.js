@@ -239,8 +239,9 @@ export function geoWorker(port) {
     for (let n = first; n >= 0; n--) {
       const lv = level(n);
       if (!lv) continue;
-      const found = covering(lv, req.west, req.south, req.size);
-      for (const [x, y] of found) wanted.push(raster(lv, x, y));
+      // (and a little beyond the tile's edges, where slopes are read across them)
+      const found = covering(lv, req.west, req.south, req.size), about = covering(lv, req.west, req.south, req.size, [.02, .004, .0012][n]);
+      for (const [x, y] of about) wanted.push(raster(lv, x, y));
       if (found.whole) break;
     }
     // (country with a fine survey and no coarse one is read from the fine)
@@ -269,10 +270,11 @@ export function geoWorker(port) {
     // slopes, over no less than the source's own spacing (closer, a bilinear surface shows its facets)
     const finest = sources.find(s => s.value.h), spacing = finest ? finest.deg / (finest.value.h.width - 1) : req.size / (N - 1), reach = Math.max(req.size / (N - 1), spacing * .75), broad = Math.max(4 * reach, req.size / 40);
     const normal = new Uint8Array(N * N * 4), cos = Math.cos((req.south + req.size / 2) * Math.PI / 180), code = s => { const v = Math.sqrt(Math.min(1, Math.abs(s) / 3)); return Math.round(127.5 + 127.5 * (s < 0 ? -v : v)); };
-    const dry = (a, b) => { const v = read(a, b); return v === v ? Math.max(0, v) : 0; };
+    let here = 0; const dry = (a, b) => { const v = read(a, b); return v === v ? Math.max(0, v) : here; };
     for (let j = 0, o = 0; j < N; j++) for (let i = 0; i < N; i++, o += 4) {
       const lon = req.west + req.size * i / (N - 1), lat = north - req.size * j / (N - 1);
-      const e = dry(lon + reach, lat), w = dry(lon - reach, lat), n = dry(lon, lat + reach), s = dry(lon, lat - reach), h = dry(lon, lat);
+      here = 0; here = dry(lon, lat);
+      const e = dry(lon + reach, lat), w = dry(lon - reach, lat), n = dry(lon, lat + reach), s = dry(lon, lat - reach), h = here;
       normal[o] = code((e - w) / (2 * reach * M * cos)); normal[o + 1] = code((s - n) / (2 * reach * M));
       // a hollow sees less of the sky than a crest
       const round = (dry(lon + broad, lat) + dry(lon - broad, lat) + dry(lon, lat + broad) + dry(lon, lat - broad)) / 4;

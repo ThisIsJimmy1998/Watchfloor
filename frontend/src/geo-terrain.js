@@ -160,6 +160,7 @@ const surfaceBody = /* glsl */`
   // and sharpen what its ten-metre cells have softened: the edges of fields, tracks and river bars
   vec3 seen = texture(gColour, gUv).rgb, broadly = texture(gColour, gUv, 2.2).rgb;
   vec3 col = max(seen + .75 * (seen - broadly) - vec3(.0015, .0075, .0125), seen * .3) * vec3(1.5, 1.24, 1.12);
+  col = mix(col, vec3(gLum(col)), .12);
   float light = gLum(col), green = clamp((col.g - .5 * (col.r + col.b)) / max(light, .01) * 4., -1., 1.);
   float wood = cover.r, crop = cover.g, town = cover.b, water = smoothstep(.2, .42, cover.a);
   float open = clamp(1. - wood - crop - town, 0., 1.), dry = 1. - water;

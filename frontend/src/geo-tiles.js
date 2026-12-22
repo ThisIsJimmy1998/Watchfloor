@@ -169,6 +169,12 @@ export function createTileStore({slots = SLOTS} = {}) {
   }
   // Ask for what stands in a square of country; `done` is called with the arrays, or null where nothing does.
   function build(square, done) { const id = ++serial; builds.set(id, done); worker.postMessage({op: 'build', id, ...square}); }
+  // Forget the addresses of country long left behind (what they held went back with their slots).
+  function forget() {
+    if (nodes.size < 9000) return;
+    for (const n of nodes.values()) n.children = null;
+    for (const [key, n] of nodes) if (n.slot < 0 && n.state !== 'asked' && n.used < clock - 900) nodes.delete(key);
+  }
   // The deepest loaded tile over a place.
   function under(lat, lon, deepest = 12) {
     let best = null;
@@ -182,7 +188,7 @@ export function createTileStore({slots = SLOTS} = {}) {
   }
   function dispose() { worker?.terminate(); worker = null; for (const t of Object.values(textures)) t.dispose(); plain.dispose(); grit.dispose(); crowns.dispose(); nodes.clear(); state = 'none'; }
   return {open, build, node, childrenOf, want, upload, under, dispose, textures, get grit() { return grit; }, get crowns() { return crowns; }, get state() { return state; }, get index() { return index; }, get version() { return version; },
-    tick: () => ++clock, get clock() { return clock; }, pending: () => asked.size + arrived.length, building: () => builds.size, held: () => slots - free.length, nodes};
+    tick: () => { if (!(++clock % 600)) forget(); return clock; }, get clock() { return clock; }, pending: () => asked.size + arrived.length, building: () => builds.size, held: () => slots - free.length, nodes};
 }
 // The height of a loaded tile at a place, metres, on the same two triangles a cell is drawn with.
 export function heightIn(n, lat, lon) {
