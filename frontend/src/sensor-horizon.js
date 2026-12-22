@@ -36,6 +36,7 @@ import {pedestrianPose} from './pedestrians.js';
 import {ruralGrid} from './regional-zones.js';
 import {fieldsGLSL} from './country-fields.js';
 import {branchMotion, canopyWind} from './tree-wind.js';
+import {canopyUniform} from './canopy-shade.js';
 import {leafMap, leafCut, leafCover} from './airfield-foliage.js';
 import {riverOrigin} from './country-river.js';
 import {seaTiles, worldPars} from './target-water.js';
@@ -2153,7 +2154,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
       ${pedestrianPose}
     ` + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
-      vLeafUV = wfLeafUV;
+      vLeafUV = leafSpecies(wfLeafUV);
       if (wfLeafUV.x >= 0.) bendTree(transformed);
       if (wfStride.y > 0.) {
         vec3 n = vec3(0.);
@@ -2191,6 +2192,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   let wanderKey = null;
   u.hFar = {value: farMap}; u.hLand = {value: null}; u.hNoise = {value: noise};
   u.hGroundGrain = {value: seaTiles().grain};
+  u.wfCanopyMap = canopyUniform();
   u.hSantaRita = {value: new THREE.Vector2()};
   u.hLaneGrid = {value: new THREE.Vector4()};
   u.hWayRange = {value: new THREE.Vector3()};

@@ -12,6 +12,7 @@ import {inside, beachDistance} from './land-outlines.js';
 import {shadePars, shadeUniforms} from './aircraft-shade.js';
 import {C, look, paintMaterial} from './target-core.js';
 import {works} from './target-works.js';
+import {canopyGLSL, canopyUniform} from './canopy-shade.js';
 import {random, sea, wake, note, taken, gathered, finishWater, seaTiles, worldPars} from './target-water.js';
 
 const unit = v => Math.max(0, Math.min(1, v));
@@ -359,6 +360,20 @@ const groundFragment = /* glsl */`
     col = wfBase * leaves * (.33 + .85 * light) * (.82 + .36 * bough.a);
     col = mix(col, vec3(.25, .20, .13), smoothstep(.71, .93, .62 * n3.g + .38 * n2.a) * (.28 + .3 * n1.a));
     radar *= .7 + .6 * crown; heat *= .86 + .2 * crown; lumpy = .9; lumpSize = 17.;
+    if (wfSensor < .5) {
+      // The optical picture takes its crowns from canopy-shade.js. Open scrub
+      // keeps the grass and earth above, with bushes scattered over it.
+      vec2 toSun = vec2(.6, -.5), lean;
+      #if NUM_DIR_LIGHTS > 0
+        vec3 sunAt = (vec4(directionalLights[0].direction, 0.) * viewMatrix).xyz;
+        toSun = sunAt.xz / max(.22, sunAt.y);
+      #endif
+      float closed = smoothstep(.1, .42, cover + .25 * (n2.a - .5) + .14 * (n1.g - .5));
+      vec3 stand = forestCanopy(wp, dFdx(wp), dFdy(wp), toSun, cover, lean) * mix(vec3(1.), wfBase / vec3(.138, .171, .102), .45);
+      vec3 open = mix(col, vec3(.078, .094, .040) * (.7 + .3 * n1.g + .3 * n3.b), .62);
+      col = mix(open, stand, closed);
+      lumpy = .35;
+    }
     if (wfSensor > .5 && wfSensor < 1.5) {
       // A radar cell spanning dozens of crowns sees stands of trees,
       // clearings and folds in the hillside rather than uniform speckle.
@@ -673,7 +688,7 @@ export function worldLand(field) {
   const m = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: .95, metalness: 0});
   const {grain, waves} = seaTiles();
   const uniforms = {...field, wfSensor: look.sensor, wfKind: {value: 0}, wfBase: {value: new THREE.Color(0x68735a)}, wfTone: {value: new THREE.Vector3(.28, .56, 0)},
-    wfAlong: {value: new THREE.Vector2(1, 0)}, wfGrainMap: {value: grain}, wfWaves: {value: waves},
+    wfAlong: {value: new THREE.Vector2(1, 0)}, wfGrainMap: {value: grain}, wfWaves: {value: waves}, wfCanopyMap: canopyUniform(),
     wfRegion: {value: null}, wfSurvey: {value: null}, wfRegBox: {value: new THREE.Vector4(0, 0, 1, 1)}, wfCores: {value: Array.from({length: 12}, () => new THREE.Vector3())}, wfLights: {value: 0},
     wfLuzon: {value: new THREE.Vector2(1e7, 1e7)},
     wfHole: {value: Array.from({length: 4}, () => new THREE.Vector4(1, 1, -1, -1))}, wfHillShift: {value: Array.from({length: 4}, () => new THREE.Vector2())}};
@@ -681,7 +696,7 @@ export function worldLand(field) {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = 'varying vec3 wfWorld, wfUp;\nvarying vec2 wfCoast;\n' + shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\nwfWorld = (modelMatrix * vec4(transformed, 1.)).xyz; wfUp = vec3(0., 1., 0.); wfCoast = vec2(0.);');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + groundPars + worldPars + countryPars)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + groundPars + canopyGLSL + worldPars + countryPars)
       .replace('#include <color_fragment>', groundFragment.replace('/*wf-world-head*/', countryHead).replace('/*wf-world-country*/', countryBody))
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + groundBump.replace('/*wf-world-bump*/', countryBump));
   };
@@ -721,12 +736,12 @@ function groundMaterial(land) {
   const m = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: .95, metalness: 0});
   const {grain, waves} = seaTiles();
   const uniforms = {...shadeUniforms, wfSensor: look.sensor, wfKind: {value: KINDS.indexOf(land.kind)}, wfBase: {value: new THREE.Color(land.color)}, wfTone: {value: new THREE.Vector3(land.sar, land.ir, 0)},
-    wfAlong: {value: new THREE.Vector2(...land.shape.along)}, wfGrainMap: {value: grain}, wfWaves: {value: waves}};
+    wfAlong: {value: new THREE.Vector2(...land.shape.along)}, wfGrainMap: {value: grain}, wfWaves: {value: waves}, wfCanopyMap: canopyUniform()};
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = 'attribute vec2 coast;\nvarying vec3 wfWorld, wfUp;\nvarying vec2 wfCoast;\n' + shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\nwfWorld = (modelMatrix * vec4(transformed, 1.)).xyz; wfUp = normalize(mat3(modelMatrix) * objectNormal); wfCoast = coast;');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + groundPars + shadePars)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + groundPars + canopyGLSL + shadePars)
       .replace('#include <color_fragment>', groundFragment + '\nif (wfKind > 4.5 && wfSensor < .5 && wfOnRamp > 0) diffuseColor.rgb *= wfRampShade(wfWorld.xz);')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + groundBump);
   };

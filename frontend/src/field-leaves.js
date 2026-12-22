@@ -30,14 +30,14 @@ export function fieldLeaves(shared) {
     shader.fragmentShader = 'varying vec3 wfBranch;\nuniform sampler2D wfLeafMap;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       #ifdef USE_MAP
-        // In three.js USE_INSTANCING is a vertex-stage define. The leaf
-        // atlas identifies the branch cards in the fragment stage. Keep the fine
-        // shade on each leaf, even where a world projection would streak.
-        vec2 leaf = vMapUv * vec2(1.,2.) + .0013 * wfBranch.xz;
-        float cluster = texture2D(wfLeafMap, leaf * .216 + .004 * wfBranch.zx).g;
-        float fleck = texture2D(wfLeafMap, leaf * .948).b;
-        float spray = mix(.52, .27, step(.5, vMapUv.y)) * (cluster - fleck) + fleck;
-        diffuseColor.rgb *= mix(vec3(.64, .71, .66), vec3(1.38, 1.42, 1.25), smoothstep(.21, .79, spray));
+        // The leaf sheet has its own light and shade. Add only the drift in
+        // colour across a crown, and a finer one between its boughs.
+        if (wfSensor < .5) {
+          vec2 leaf = vMapUv * 3. + .0013 * wfBranch.xz;
+          float bough = texture2D(wfLeafMap, leaf * .216 + .004 * wfBranch.zx).g - .5;
+          float fleck = texture2D(wfLeafMap, leaf * .948).b - .5;
+          diffuseColor.rgb *= 1. + vec3(.34, .2, .1) * bough + .16 * fleck;
+        }
       #else
         vec2 canopy = wfBranch.xz + wfBranch.y * vec2(.63, -.92);
         float clump = texture2D(wfLeafMap, canopy / 391.).r;

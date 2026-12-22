@@ -52,5 +52,9 @@ test('backlit crown cards reduce only optical sun glints after lighting', t => {
   const [grazing, front, start, end] = fade.slice(1).map(Number);
   assert.ok(grazing > 0 && grazing < .15 && front === 1);
   assert.ok(start >= 0 && start < end && end <= 1);
-  assert.doesNotMatch(lighting, /discard|diffuseColor|directDiffuse|indirectSpecular/);
+  assert.doesNotMatch(lighting, /discard|indirectSpecular/);
+  // Light through the leaves belongs to the optical picture alone.
+  const glow = lighting.slice(lighting.indexOf('NUM_DIR_LIGHTS'));
+  assert.match(glow, /if \(wfSensor < \.5[\s\S]*directDiffuse/);
+  assert.doesNotMatch(lighting.slice(0, lighting.indexOf('NUM_DIR_LIGHTS')), /diffuseColor|directDiffuse/);
 });

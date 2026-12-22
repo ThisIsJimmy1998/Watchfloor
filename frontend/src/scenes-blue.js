@@ -31,6 +31,7 @@ import {fieldStripes} from './runway-paint.js';
 import {onAirfield} from './airfield-geometry.js';
 import {maintenanceHalls} from './maintenance-hall.js';
 import {canopy, woodland} from './airfield-foliage.js';
+import {roughGrass} from './airfield-grass.js';
 import {housing, neighbourhoods, terraces, parking} from './airfield-district.js';
 import {streets, driveway} from './airfield-streets.js';
 import {office, officeLights, connectOffices} from './airfield-offices.js';
@@ -305,6 +306,7 @@ function fieldEdge(g, d, F, bands, keep = () => true, detail = []) {
   const foliage = fieldLeaves(paintMaterial({roughness: .9, side: THREE.DoubleSide}));
   woodland(g, [trees], foliage, true, true, 8600, mesh => { mesh.name = 'trees'; });
   canopy(g, F, detail, foliage, palms);
+  roughGrass(g, F, foliage, (x, z) => d.taken(x, z, .8));
 }
 
 export {fieldLeaves};
