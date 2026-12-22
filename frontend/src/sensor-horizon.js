@@ -980,7 +980,7 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
       #ifdef LIT
         // (seen from above, a deck is told from a sheet of paper by its shaded sides: the light inside it evens them out
         // a good deal, but by no means altogether)
-        if (!trunk) color *= mix(1., mix(.5, .95, smoothstep(.08, .62, lastLit * (1. - .85 * inside))), smoothstep(BASE, BASE + 700., hAlt));
+        if (!trunk) color *= mix(1., mix(.48, .86, smoothstep(.08, .66, lastLit * (1. - .85 * inside))), smoothstep(BASE, BASE + 700., hAlt));
       #endif
       color *= mix(.62, 1., cloudMix);
       #ifdef FLASH
@@ -2151,7 +2151,7 @@ void main() {
         reach = mix(reach, min(reach, objectRange), min(thing, scene.a));
       #endif
       float veiled = (1. - exp(-reach * (.00003 + .00024 * hScud.z))) * smoothstep(.01, .2, hScud.z) * (1. - smoothstep(1000., 1300., hAlt));
-      color = mix(color, vec3(lum(hCloudAmb)) * vec3(.8, .83, .86) + .6 * hFlash * vec3(.10, .115, .15), veiled);
+      color = mix(color, vec3(lum(hCloudAmb)) * vec3(.8, .83, .86) + .3 * hFlash * vec3(.10, .115, .15), veiled);
     }
     // Return stroke seen under the deck. The cloud hides the channel
     // from above. Its own scattered light is visible from either side.
