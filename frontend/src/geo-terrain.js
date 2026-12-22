@@ -360,7 +360,7 @@ export function createGeoTerrain(store = createTileStore()) {
     for (let y = Math.floor((at.lat - span - SOUTH) / s); y <= Math.floor((at.lat + span - SOUTH) / s); y++) for (let x = Math.floor((at.lon - wide - WEST) / s); x <= Math.floor((at.lon + wide - WEST) / s); x++) {
       const root = store.node(TOP_DEPTH, x, y);
       // (land the survey has no file for at all: the region's own country must draw this picture)
-      if (root.depth < 0 && !globalThis.CA_GEO_PARTIAL && seen(root) && unmapped(root)) whole = false;
+      if (root.depth < 0 && seen(root) && unmapped(root)) whole = false;
       else if (!visit(root)) whole = false;
     }
     return {whole, wants};
