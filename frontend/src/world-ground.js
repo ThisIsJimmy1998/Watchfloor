@@ -445,7 +445,7 @@ export function createWorldGround(native = null) {
     geo.group.visible = towns.group.visible = surveyed;
     for (const s of scenes) if (s.ground && (s.ground.works || s.ground.whole)) leaveCountry(s, surveyed);
     if (surveyed) for (const s of scenes) if (s.ground && s.entry) { yieldPlain(s.entry.scn.group, s.ground); yieldTraffic(s.entry.scn.group, s.ground); }
-    const about = {frame, camera, eye: camera.position, aim, angle: 2 / (camera.projectionMatrix.elements[5] * height), pixel, claims: built.concat(standing(scenes)), night: geo.uniforms.gLights.value,
+    const about = {frame, camera, eye: camera.position, aim, angle: 2 / (camera.projectionMatrix.elements[5] * height), pixel, claims: built.concat(standingPiers(scenes)), night: geo.uniforms.gLights.value,
       curve: eye ? {x: aim.x, z: aim.z, k: 1 / (2 * 6371008.8)} : null};
     if (surveyed) { towns.update(about); plants.update(about); }
     if (surveyed) land.mesh.visible = false;
@@ -472,5 +472,5 @@ export function leaveCountry({ground, entry}, surveyed) {
 }
 // The mapped piers and breakwaters a scene stands up itself (`ground.standing`: the first point of each on the map), so that the
 // survey's own plain ones are not drawn inside them.
-function standing(scenes) { const out = []; for (const {x, z, ground} of scenes) for (const [a, b] of ground?.standing || []) out.push({box: [x + a - 3, z + b - 3, x + a + 3, z + b + 3]}); return out; }
+function standingPiers(scenes) { const out = []; for (const {x, z, ground} of scenes) for (const [a, b] of ground?.standing || []) out.push({box: [x + a - 3, z + b - 3, x + a + 3, z + b + 3]}); return out; }
 export const _test = {distances, surveyedShore, seaAt, CELLS, SPAN, LAP};
