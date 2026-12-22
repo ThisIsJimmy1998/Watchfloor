@@ -43,7 +43,7 @@ function junction(d, along, across, a, b, det, radius) {
 // Clip paint and tyre marks out of intersections. This also lets a
 // narrow loading aisle enter a wider road without a doubled centreline.
 export function yardRoads(d, links) {
-  const roads = links.map(([x, z, tx, tz, width = 9]) => {
+  const roads = (d.site ? d.site.cut(links) : links).map(([x, z, tx, tz, width = 9]) => {
     const length = Math.hypot(tx - x, tz - z);
     const dx = (tx - x) / length, dz = (tz - z) / length;
     return {x, z, dx, dz, length, width, yaw: Math.atan2(-dz, dx)};

@@ -2,15 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {portLife, portRoutes, portWalks} from '../src/yulin-life.js';
+import {eastSite,westSite,STANDS} from '../src/yulin-plan.js';
 import {roadTraffic} from '../src/airfield-traffic.js';
 
 const near = (a,b) => assert.ok(Math.abs(a-b)<1e-6, `${a} should be close to ${b}`);
 const district = {x:0,z:0,pixel:.31,radius:4900};
-const apron = (x,z) => x>-570 && x<390 && z>-492 && z<-252;
+// The yard's lanes on the real harbour, from the two scenes that draw it; `apron` is its staging ground, in the yard's own metres.
+const points={0:STANDS.AMPHIB.point,1:STANDS.SORTIE.point}, sites=[eastSite(points[0]),eastSite(points[1])], west=westSite(STANDS.SUBS.point);
+const shift=[points[0][0]-points[1][0],points[0][1]-points[1][1]];
+const apron = (x,z) => { const p=sites[0].undo(x,z); return p?.name==='lanes' && p.x>-570 && p.x<390 && p.z>-481 && p.z<-405; };
 
-function fleet(east,offset=0) {
+function fleet(east,site=east?sites[0]:west) {
   const agents = [];
-  const draw = roadTraffic(portRoutes(east,offset),(pose,id,kind)=>agents.push({...pose,id,kind}));
+  const draw = roadTraffic(portRoutes(east,site),(pose,id,kind)=>agents.push({...pose,id,kind}));
   return t => {
     agents.length=0;
     draw(t,district);
@@ -20,18 +24,19 @@ function fleet(east,offset=0) {
 }
 
 test('the coastal road and the quayside have the same traffic in both harbour frames',()=>{
-  const a=fleet(true), b=fleet(true,-1000);
-  const walkers=offset=>portWalks(true,offset).flatMap(w=>w.people);
-  const nearSide=walkers(0), farSide=walkers(-1000);
+  const a=fleet(true), b=fleet(true,sites[1]);
+  const walkers=i=>portWalks(true,sites[i]).flatMap(w=>w.people);
+  const nearSide=walkers(0), farSide=walkers(1);
   function compare(l,r) {
     assert.equal(l.length,r.length);
-    assert.ok(l.length>200);
+    assert.ok(l.length>140);
     for(let i=0;i<l.length;i++) {
       const u=l[i],v=r[i];
       assert.equal(u.id,v.id);
       assert.equal(u.kind,v.kind);
-      near(u.z,v.z+1000);
-      for(const key of ['x','y','speed','yaw']) near(u[key],v[key]);
+      near(u.x+shift[0],v.x);
+      near(u.z+shift[1],v.z);
+      for(const key of ['y','speed','yaw']) near(u[key],v[key]);
       assert.ok(!apron(u.x,u.z));
     }
   }
@@ -43,7 +48,7 @@ test('the coastal road and the quayside have the same traffic in both harbour fr
 
 test('vehicles stay separated through a whole departure interval and pedestrians skirt the open apron',()=>{
   for(const east of [false,true]) {
-    const roads=portRoutes(east);
+    const roads=portRoutes(east,east?sites[0]:west);
     assert.equal(new Set(roads.map(r=>r.seed)).size,roads.length);
     const period=roads[0].period, at=fleet(east);
     assert.ok(roads.every(r=>r.period===period));
@@ -61,7 +66,7 @@ test('vehicles stay separated through a whole departure interval and pedestrians
       }
     }
     assert.ok(Math.sqrt(gap)>2.55);
-    for(const {path,people} of portWalks(east)) {
+    for(const {path,people} of portWalks(east,east?sites[0]:west)) {
       const sides=people.map(p=>p.side);
       for(const side of [Math.min(...sides),Math.max(...sides)]) {
         for(let i=0;i<=path.length+1;i++) {
@@ -75,10 +80,10 @@ test('vehicles stay separated through a whole departure interval and pedestrians
 });
 
 test('harbour activity can rewind with other timed scenery and releases all moving buffers',()=>{
-  const group=new THREE.Group(), view={x:220,z:-1590,pixel:.052,radius:250};
+  const group=new THREE.Group(), at=sites[1].point(220,-590), view={x:at[0],z:at[1],pixel:.052,radius:250};
   const previous=[];
   group.userData.animate=t=>previous.push(t);
-  portLife(group,true,-1000);
+  portLife(group,true,sites[1]);
   const snapshot=()=>{
     const crew=[];
     group.traverseVisible(o=>{

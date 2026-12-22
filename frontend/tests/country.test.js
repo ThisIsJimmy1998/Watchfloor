@@ -22,6 +22,8 @@ const {viewOfShot} = await import('../src/sensor-aim.js');
 const {toLocal, toGeo} = await import('../src/world-frame.js');
 const {mainlandOf} = await import('../src/world-ground.js');
 const {km} = await import('../src/geo.js');
+const {eastSite, STANDS} = await import('../src/yulin-plan.js');
+const {standsAt} = await import('../src/registration.js');
 
 // Exercises with the requirements at Yulin in each of the ways the exercises hold them (AMPHIB and SORTIE never together).
 const SITE = {AMPHIB: [18.221, 109.563, 2400], SORTIE: [18.196, 109.558, 4200], SUBS: [18.203, 109.694, 2000]};
@@ -93,21 +95,21 @@ test('the place copies each Yulin scene\'s ground exactly where that scene lays 
     const lay = layoutOf(w);
     for (const pir of w.pirs.filter(p => SITE[p.key])) {
       const scene = buildTargetScene(pir), own = scene.group.userData.ground.lands.find(l => l.mainland).points;
-      const mine = pir.key === 'SUBS' ? subsGround() : baseGround().map(([x, z]) => [x, z + (pir.key === 'SORTIE' ? -1000 : 0)]);
+      const at = STANDS[pir.key].point, mine = (pir.key === 'SUBS' ? subsGround() : baseGround()).map(([x, z]) => [x - at[0], z - at[1]]);
       assert.equal(mine.length, own.length, `${name}: ${pir.key}`);
       mine.forEach((p, i) => { assert.ok(Math.abs(p[0] - own[i][0]) < 1e-9 && Math.abs(p[1] - own[i][1]) < 1e-9, `${name}: ${pir.key} point ${i}`); });
       scene.dispose();
     }
     // the place's own point is half-way between the base and the submarine base
     const site = key => { const p = toLocal(REF, w.pirs.find(q => q.key === key) || {lat: SITE[key][0], lon: SITE[key][1]}); return [p.x, p.z]; };
-    const main = lay.main || 'AMPHIB', a = site(main), b = site('SUBS');
+    const a = site('SORTIE'), b = site('SUBS');
     assert.ok(Math.hypot(lay.origin[0] - (a[0] + b[0]) / 2, lay.origin[1] - (a[1] + b[1]) / 2) < 1e-6, name);
   }
 });
 
 test('the place is no requirement: no evidence, no hulls, nothing standing in any site\'s frame, and the scenes\' ground left to them', () => {
   for (const name of ['SORTIE+SUBS', 'AMPHIB+SUBS']) {
-    const w = EXERCISES[name], place = countryPlaces(w)[0], scn = country(name), frameOf = pir => { const p = toLocal(place, pir); return [p.x - pir.extent_m / 2, p.z - pir.extent_m / 2, p.x + pir.extent_m / 2, p.z + pir.extent_m / 2]; };
+    const w = EXERCISES[name], place = countryPlaces(w)[0], scn = country(name), frameOf = pir => { const p = toLocal(place, standsAt(pir, pir)); return [p.x - pir.extent_m / 2, p.z - pir.extent_m / 2, p.x + pir.extent_m / 2, p.z + pir.extent_m / 2]; };
     assert.deepEqual(scn.evidence, []); assert.deepEqual(scn.hulls, []);
     scn.group.updateMatrixWorld(true);
     for (const pir of w.pirs.filter(p => SITE[p.key])) {
@@ -249,7 +251,8 @@ test('with no requirement at the base the place lays the base and still lays all
   // The workshop street stands in the frame of the nested harbour.
   // The surrounding country must convert its own observation into it.
   const {x,z} = base.position;
-  alone.animate(223,{x:x+175,z:z-584,radius:153,pixel:.22});
+  const [u,v] = eastSite(STANDS.SORTIE.point).point(175,-584);
+  alone.animate(223,{x:x+u,z:z+v,radius:153,pixel:.22});
   assert.ok(base.getObjectByName('passing traffic')?.visible);
   assert.ok(base.getObjectByName('ground crew')?.visible);
   alone.animate(224,{x:x+9600,z:z-1000,radius:132,pixel:.22});
@@ -296,6 +299,8 @@ test('the Threat panel\'s batteries and laser sites stand on land, clear of ever
   const {buildSiteScene} = await import('../src/scenes-sites.js');
   const {landAt} = await import('../src/region.js');
   const {km} = await import('../src/geo.js');
+const {eastSite, STANDS} = await import('../src/yulin-plan.js');
+const {standsAt} = await import('../src/registration.js');
   const places = threatPlaces(world);
   assert.deepEqual(places.map(p => p.site.id).sort(), ['HQ9-XW', 'HQ9-YL', 'LASER-ST', 'LASER-WC', 'LASER-ZJ', 'S400-ZJ'], 'every battery and laser site the viewer shows but the one on Fiery Cross Reef');
   for (const p of places) {

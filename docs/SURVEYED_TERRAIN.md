@@ -42,3 +42,23 @@ its shore and its sea chart out of the world's. The country is brought to `level
 
 The ground is also held below a shallow cone about the lens, so that no real hill swallows an aircraft whose climb was
 planned over lower ground, and below the line of sight of a picture of a target, so that no hill hides one.
+
+## Yards on a mapped harbour
+
+The two bases at Yulin (`scenes-yulin.js`) give their whole country to the survey and keep only their yards. The yards were laid
+out by hand on an invented harbour and still are, in their own metres; `settlement.js` divides that layout into blocks and moves each block, as one piece,
+onto the real quay, pier or flat ground named for it in `yulin-plan.js`. A draft made with `settle` does this to every part it draws.
+`settlement().undo()` reads a real position back in the yard's metres, which is how the tests hold the placement sets.
+
+| on `userData.ground` | what it does |
+|---|---|
+| `works` | Rectangles, each turned as its quay lies, that the terrain is held level under and cut away inside (`levelled`, `overWater`). |
+| `standing` | The first point of each mapped pier and breakwater the scene stands up itself, so that the survey's plain one is not raised inside it. |
+| `whole` | Nothing of the scene is drawn where the survey is, but what is marked `userData.real` (Sanya and its country). |
+| a land mesh's `userData.yields` | `true`: drawn only without the survey. `'fill'`: only with it, a bare fill just above the water for ground made since the cover map of 2021. |
+
+`yulin-coast.js` is the mapped coast, piers and breakwaters of both harbours, cut from `assets/geo/areas/yulin.json`.
+
+Two requirement points lie farther from the real berths than their own frame reaches: the submarine piers' (1.39 km) and the east
+pier's (1.6 km). The points do not change. `registration.js` stands the scene on the real berths and carries a picture's aim there by the same
+vector within 3 km of the point, by less beyond it and by nothing at 13.5 km. A free look from an aircraft is not carried.

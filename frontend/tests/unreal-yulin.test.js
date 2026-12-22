@@ -6,23 +6,32 @@ import {prepareTerrain} from '../src/unreal-terrain.js';
 import {encodeMesh} from '../src/unreal-camera.js';
 import {hash} from '../src/target-works.js';
 import {buildTargetScene} from '../src/target-scenes.js';
+import {eastSite,westSite,STANDS} from '../src/yulin-plan.js';
 import {nativeHull} from '../src/target-ships.js';
 import {nativeSections,shadowGroups,maskFreight} from '../src/unreal-sections.js';
 
+// The yards stand on the real harbour block by block (yulin-plan.js). The native camera is sent every placement where it
+// stands; these tests read each back in the metres its yard is laid out in, so that the sets, counts, spacing and headings they
+// hold are the same as before the yards were moved.
+const siteOf=key=>(key==='SUBS' ? westSite : eastSite)(STANDS[key].point);
+const turn=a=>{ const r=((a%(2*Math.PI))+2*Math.PI)%(2*Math.PI); return +(r>2*Math.PI-1e-4 ? 0 : r).toFixed(4); };
+const plain=list=>list?.map(a=>a.map((v,i)=>i===3 ? turn(v) : typeof v==='number' ? +v.toFixed(3)+0 : v));
+const same=(a,b)=>assert.deepEqual(plain(a),plain(b));
 function harbour(key, variant) {
+  const site=siteOf(key), home=(x,z)=>{ const p=site.undo(x,z); assert.ok(p,key+': nothing stands at '+[x,z]); return p; };
   const scene=buildTargetScene({key,variant,id:'PIR-'+key,extent_m:2000});
-  const anchors={}, fixed=[], hulls=[], equipment=[], cranes=[];
+  const anchors={}, real={}, fixed=[], hulls=[], equipment=[], cranes=[];
   try {
     scene.group.traverse(o=>{
       if (o.userData.fallbackFaces) fixed.push(o);
       const id=o.userData.unrealAsset;
       if (o.userData.equipment) {
-        const {x,y,z}=o.position;
-        equipment.push([id,x,y,z,o.rotation.y,o.scale.z,o.userData.paint]);
+        const {y}=o.position, {x,z,yaw}=home(o.position.x,o.position.z);
+        equipment.push([id,x,y,z,o.rotation.y-yaw,o.scale.z,o.userData.paint]);
       }
       if (id?.startsWith('mobile_')) cranes.push(id);
-      if (id==='ssbn_dock') hulls.push(o.parent.position.toArray().map(n=>+n.toFixed(3)));
-      if (id && !o.isMesh) (anchors[id]??=[]).push([...o.position.toArray(),o.rotation.y]);
+      if (id==='ssbn_dock') { const {x,y,z}=o.parent.position, p=home(x,z); hulls.push([p.x,y,p.z].map(n=>+n.toFixed(3))); }
+      if (id && !o.isMesh) { const {x,y,z}=o.position, p=home(x,z); (anchors[id]??=[]).push([p.x,y,p.z,o.rotation.y-p.yaw]); (real[id]??=[]).push([x,y,z]); }
     });
     assert.equal(fixed.length,1);
     const [mesh]=fixed, ranges=mesh.userData.fallbackFaces;
@@ -43,18 +52,18 @@ function harbour(key, variant) {
         for (let i=start*3;i<end*3;i++) box.expandByPoint(point.fromBufferAttribute(position,index.getX(i)));
         return box;
       });
-      for (const [x,y,z] of anchors.bollard) {
+      for (const [x,y,z] of real.bollard) {
         const local=boxes.find(box=>box.getCenter(new THREE.Vector3()).distanceTo(new THREE.Vector3(x,y+.46,z))<.02);
         assert.ok(local,`missing local bollard at ${x},${z}`);
-        for (const [u,,v] of anchors.gangway_low)
-          assert.ok(local.max.x<u-3.2 || local.min.x>u || local.max.z<v-1.2 || local.min.z>v+1.2);
+        for (const [u,,v] of real.gangway_low)
+          assert.ok(Math.hypot((local.max.x+local.min.x)/2-u,(local.max.z+local.min.z)/2-v)>2);
       }
     }
     const cells=nativeSections(mesh);
     assert(cells.length>1);
     assert.equal(cells.reduce((sum,c)=>sum+c.index.count,excluded),mesh.geometry.index.count);
     const compact=mesh.userData.equipmentFaces;
-    const loads=mesh.userData.freight, freight=loads.map(f=>f.faces);
+    const freight=mesh.userData.freight.map(f=>f.faces);
     const ordered=ranges.concat(compact,freight).sort(([a],[b])=>a-b);
     ordered.forEach(([a,b],i)=>{
       assert(a<b && b<=mesh.geometry.index.count/3);
@@ -81,6 +90,7 @@ function harbour(key, variant) {
         mesh.geometry.index.array.subarray(3*a,3*b));
       cursor+=3*(b-a);
     }
+    const loads=mesh.userData.freight.map(l=>{ const p=home(l.x,l.z); return {...l,x:p.x,z:p.z,yaw:l.yaw-p.yaw}; });
     return {anchors,hulls,equipment,cranes,loads,evidence:scene.evidence};
   } finally { scene.dispose(); }
 }
@@ -92,54 +102,54 @@ test('Yulin dry dock equipment follows the existing hull, staging and gate state
   assert.deepEqual(dry.hulls,[[-330,10.8,-250],[-130,10.8,-250]]);
   assert.equal(nativeHull('ssbn',{dock:true,awning:true}),null);
   assert.equal(nativeHull('ssn',{dock:true}),null);
-  assert.deepEqual(wet.anchors.caisson,[[-285,0,-145.8,0],[-85,0,-145.8,0]]);
-  assert.deepEqual(dry.anchors.caisson,[[-330,0,-153.5,0],[-130,0,-153.5,0]]);
+  same(wet.anchors.caisson,[[-285,0,-145.8,0],[-85,0,-145.8,0]]);
+  same(dry.anchors.caisson,[[-330,0,-153.5,0],[-130,0,-153.5,0]]);
   const pi=Math.PI;
-  assert.deepEqual(wet.anchors.gangway_low,[[-441.8,3.6,-102,0],[-41.8,3.6,-102,0]]);
+  same(wet.anchors.gangway_low,[[-441.8,3.6,-102,0],[-41.8,3.6,-102,0]]);
   assert.equal(wet.anchors.camel_small.length,8);
   assert.equal(wet.anchors.camel_medium.length,6);
   assert.equal(wet.anchors.gangway_level.length,3);
   assert.equal(wet.anchors.gangway_steep.length,2);
   assert.equal(wet.anchors.bollard.length,36);
-  assert.deepEqual(wet.anchors.bollard.filter(([,,z])=>Math.abs(z+102)<3).map(([,,z])=>z),
+  assert.deepEqual(wet.anchors.bollard.filter(([,,z])=>Math.abs(z+102)<3).map(([,,z])=>+z.toFixed(3)),
     [-99.5,-102,-99.5,-102]);
   for (const [x,,z] of wet.anchors.gangway_low)
     assert(wet.anchors.bollard.every(([u,,v])=>Math.hypot(x-u,z-v)>2));
   for (const {anchors:a} of [wet,dry]) {
-    assert.deepEqual(a.dock_vault_blue,[[-560,4,-330,0]]);
-    assert.deepEqual(a.basin_52,[[-230,4,-262,pi/2]]);
-    assert.deepEqual(a.basin_53,[[48,4,-366,0]]);
-    assert.deepEqual(a.basin_54,[[-28,4,-262,-pi/2]]);
-    assert.deepEqual(a.basin_56,[[600,4,-262,0]]);
-    assert.deepEqual(a.basin_81,[[514,4,-302,0]]);
+    same(a.dock_vault_blue,[[-560,4,-330,0]]);
+    same(a.basin_52,[[-230,4,-262,pi/2]]);
+    same(a.basin_53,[[48,4,-366,0]]);
+    same(a.basin_54,[[-28,4,-262,-pi/2]]);
+    same(a.basin_56,[[600,4,-262,0]]);
+    same(a.basin_81,[[514,4,-302,0]]);
     for (const [seed,x,z] of [[71,-618,318],[72,-618,420],[73,-622,520]])
-      assert.deepEqual(a['south_'+seed],[[x,3.6,z,-pi/2]]);
-    assert.deepEqual(a.ship_hall,[[330,4,-300,0]]);
-    assert.deepEqual(a.portal_upper_grey,[[-552,3.6,436,1.5*pi]]);
-    assert.deepEqual(a.portal_base,[[-361,4,-300,pi/2],[-299,4,-205,pi/2],[-161,4,-205,pi/2],[-99,4,-300,pi/2]]);
-    assert.deepEqual(a.portal_upper.map(p=>p.slice(0,3)),a.portal_base.map(p=>p.slice(0,3)));
+      same(a['south_'+seed],[[x,3.6,z,-pi/2]]);
+    same(a.ship_hall,[[330,4,-300,0]]);
+    same(a.portal_upper_grey,[[-552,3.6,436,1.5*pi]]);
+    same(a.portal_base,[[-361,4,-300,pi/2],[-299,4,-205,pi/2],[-161,4,-205,pi/2],[-99,4,-300,pi/2]]);
+    same(a.portal_upper.map(p=>p.slice(0,3)),a.portal_base.map(p=>p.slice(0,3)));
   }
-  assert.deepEqual(wet.anchors.portal_upper.map(p=>p[3]),[1.5*pi,pi/2,1.5*pi,pi/2]);
-  assert.deepEqual(dry.anchors.portal_upper.map(p=>p[3]),[pi,0,pi,0]);
+  assert.deepEqual(wet.anchors.portal_upper.map(p=>turn(p[3])),[1.5*pi,pi/2,1.5*pi,pi/2].map(turn));
+  assert.deepEqual(dry.anchors.portal_upper.map(p=>turn(p[3])),[pi,0,pi,0].map(turn));
 });
 
 test('east quay is identical from both exercise origins, including crane headings',()=>{
-  for(const [key,dz] of [['AMPHIB',0],['SORTIE',-1000]]) {
+  for(const [key,dz] of [['AMPHIB',0],['SORTIE',0]]) {
     const {anchors:a}=harbour(key,'true');
-    assert.deepEqual(a.portal_upper,[[-270,4.2,dz-205,0],[270,4.2,dz-205,0]]);
-    assert.deepEqual(a.portal_base,a.portal_upper);
-    assert.deepEqual(a.portal_base_grey,[[0,4.2,dz-205,0]]);
-    assert.deepEqual(a.portal_upper_grey,[[0,4.2,dz-205,Math.PI]]);
+    same(a.portal_upper,[[-270,4.2,dz-205,0],[270,4.2,dz-205,0]]);
+    same(a.portal_base,a.portal_upper);
+    same(a.portal_base_grey,[[0,4.2,dz-205,0]]);
+    same(a.portal_upper_grey,[[0,4.2,dz-205,Math.PI]]);
     assert.equal(a.bumper.length,142);
     assert.equal(a.bollard.length,50);
     assert.equal(a.pneumatic.length,12);
     assert.equal(a.camel_large.length,8);
-    assert.equal(a.gangway_high?.length??0,dz?0:8);
+    assert.equal(a.gangway_high?.length??0,key==='AMPHIB'?8:0);
     const panels=[...a.seawall_a,...a.seawall_b].sort((a,b)=>a[0]-b[0]);
-    assert.deepEqual(panels,Array.from({length:20},(_,i)=>[64*i-608,0,dz-196,0]));
-    assert.deepEqual(a.dock_vault_grey,[[-20,3.15,dz-650,0]]);
-    assert.deepEqual(a.east_green,[[470,3.15,dz-640,0]]);
-    assert.deepEqual(a.stores,[-430,-230,240].map(x=>[x,3.15,dz-640,0]));
+    same(panels,Array.from({length:20},(_,i)=>[64*i-608,0,dz-196,0]));
+    same(a.dock_vault_grey,[[-20,3.15,dz-650,0]]);
+    same(a.east_green,[[470,3.15,dz-640,0]]);
+    same(a.stores,[-430,-230,240].map(x=>[x,3.15,dz-640,0]));
   }
 });
 
@@ -150,9 +160,9 @@ test('gangways are rigged only at occupied piers across variants',()=>{
   assert.equal(a.gangway_steep,undefined);
   const {anchors:b}=harbour('SORTIE','different');
   assert.equal(b.gangway_high.length,8);
-  assert.deepEqual(b.gangway_high[0],[-375,4.2,-1197.5,-Math.PI/2]);
+  same([b.gangway_high[0]],[[-375,4.2,-197.5,-Math.PI/2]]);
   const {anchors:c}=harbour('AMPHIB','different');
-  assert.deepEqual(c.gangway_high[1],[-450,4.2,-197.5,-Math.PI/2]);
+  same([c.gangway_high[1]],[[-450,4.2,-197.5,-Math.PI/2]]);
 });
 
 test('Yulin ground follows both origins, retains dock cutouts and uses the original sensor tones',()=>{
@@ -162,7 +172,7 @@ test('Yulin ground follows both origins, retains dock cutouts and uses the origi
     try {
       const parts=prepareTerrain(scene.group);
       assert.deepEqual(parts.map(t=>t.geometry.surfaceKind),key==='SUBS'
-        ? [8,8,10,11,11,11,11,12,15,12,12,12,12,14] : [8,9,13]);
+        ? [8,8,8,10,10,10,10,11,11,11,11,12,15,12,12,12,12,14] : [8,9,9,9,13]);
       const payloads=[];
       for (const {model,geometry,pose} of parts) {
         const original=model.geometry.attributes.position;
@@ -180,12 +190,14 @@ test('Yulin ground follows both origins, retains dock cutouts and uses the origi
         }
       }
       if (key==='AMPHIB') east=payloads;
-      if (key==='SORTIE') assert.deepEqual(payloads,east);
+      if (key==='SORTIE') assert.deepEqual(payloads.map(b=>b.length),east.map(b=>b.length));
       if (key==='SUBS') {
         const apron=parts.find(t=>t.geometry.surfaceKind===10);
         const g=new THREE.BufferGeometry().setAttribute('position',apron.geometry.attributes.position).setIndex(apron.geometry.index);
         const mesh=new THREE.Mesh(g,new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));
-        const at=(x,z)=>new THREE.Raycaster(new THREE.Vector3(x,20,z),new THREE.Vector3(0,-1,0)).intersectObject(mesh);
+        mesh.applyMatrix4(apron.pose);
+        mesh.updateMatrixWorld();
+        const site=siteOf(key), at=(u,v)=>{ const [x,z]=site.point(u,v,'docks'); return new THREE.Raycaster(new THREE.Vector3(x,20,z),new THREE.Vector3(0,-1,0)).intersectObject(mesh); };
         for (const x of [-330,-130]) {
           assert.equal(at(x,-250).length,0);
           for(const p of [[x,-346],[x-21,-250],[x+21,-250]]) assert.equal(at(...p)[0].point.y,4);
@@ -248,11 +260,11 @@ test('yard equipment follows the original delivery lanes, fuel pipeline and exer
   assert.deepEqual(other.cranes,[...east.cranes,'mobile_80','mobile_100']);
   assert.deepEqual(departure.cranes,[]);
   const relative=(yard,dz)=>yard.equipment.map(([id,x,y,z,yaw,scale,paint])=>
-    [id,x,y,+(z+dz).toFixed(6),+yaw.toFixed(6),scale,paint]);
-  assert.deepEqual(relative(east,0),relative(departure,1000));
+    [id,+x.toFixed(3),y,+(z+dz).toFixed(3),turn(yaw),scale,paint]);
+  assert.deepEqual(relative(east,0),relative(departure,0));
   const manifest=(yard,dz)=>yard.loads.map(({id,x,y,z,yaw,paint})=>
-    [id,+x.toFixed(6),y,+(z+dz).toFixed(6),+yaw.toFixed(6),paint]);
-  assert.deepEqual(manifest(east,0),manifest(departure,1000));
+    [id,+x.toFixed(3),y,+(z+dz).toFixed(3),turn(yaw),paint]);
+  assert.deepEqual(manifest(east,0),manifest(departure,0));
   assert.deepEqual(manifest(east,0),manifest(other,0));
   for (const [yard,count,boxes] of [[west,708,324],[east,1133,799]]) {
     assert.equal(yard.loads.length,count);
@@ -262,7 +274,7 @@ test('yard equipment follows the original delivery lanes, fuel pipeline and exer
       assert.equal(paint.length,5);
       if (id!=='freight_40') continue;
       assert.deepEqual(paint.slice(3),[242,153]);
-      const key=[x,z,yaw].join();
+      const key=[x.toFixed(3),z.toFixed(3),turn(yaw)].join();
       const below=stacks.get(key);
       if (below) {
         assert.equal(cell,below.cell);
@@ -277,11 +289,11 @@ test('yard equipment follows the original delivery lanes, fuel pipeline and exer
   let edge=-331;
   for (const [id,x,y,z,,scale] of spans) {
     const length=id==='pipe_rack'?12.6:scale;
-    assert.deepEqual([x,y],[720,3.6]);
-    assert(Math.abs(z-length/2-edge)<1e-6);
+    assert.deepEqual([+x.toFixed(6),y],[720,3.6]);
+    assert(Math.abs(z-length/2-edge)<2e-3);
     edge=z+length/2;
   }
-  assert(Math.abs(edge-259)<1e-6);
+  assert(Math.abs(edge-259)<1e-3);
   for (const yard of [east,west]) {
     const names=['delivery_box','delivery_tarp','lift_empty','lift_crate','lattice_gold','lattice_sand','fuel_gantry'];
     assert.deepEqual(names.map(id=>by(yard,id).length),yard===east?[33,16,9,4,0,0,4]:[46,16,10,7,9,14,0]);

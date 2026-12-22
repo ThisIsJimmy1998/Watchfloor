@@ -161,6 +161,8 @@ export function mainlandOf(ground) {
   if (ground?.surveyed) return null;
   // A complete island owns its coast too, but has no cut sides. Two vertices
   // on an almost vertical stretch must never extend a promontory to infinity.
+  // (a scene that has left its coast and country to the survey claims none of either)
+  if (ground?.yielding) return null;
   const land = ground?.island ? ground.lands[0] : ground?.lands?.find(l => l.mainland);
   if (!land) return null;
   const p = land.points, b = p.reduce((q, [x, z]) => [Math.min(q[0], x), Math.min(q[1], z), Math.max(q[2], x), Math.max(q[3], z)], [Infinity, Infinity, -Infinity, -Infinity]);
@@ -417,7 +419,7 @@ export function createWorldGround(native = null) {
   function survey(renderer, {frame, camera, height, scenes, aim, eye = null, sight = 0, pixel = 0, reach, weather = null}) {
     geo.upload(renderer);
     built = padsOf(scenes, pads, mainlandOf);
-    const sun = weather?.sun?.y ?? 1, home = scenes.map(s => s.ground?.lands?.find(l => l.mainland)).find(Boolean);
+    const sun = weather?.sun?.y ?? 1, home = scenes.map(s => s.ground?.lands?.find(l => l.mainland && !l.mesh.userData.yields)).find(Boolean);
     const picture = {frame, camera, height, places: built, pixel, reach,
       // nothing may rise between the eye and what it looks at, nor swallow an aircraft whose climb was drawn over lower ground
       sight: eye ? {x: camera.position.x, z: camera.position.z, slope: .32, height: eye.alt - Math.min(70, .3 * (eye.agl ?? eye.alt))} : sight ? {x: aim.x, z: aim.z, slope: sight, height: 4} : null,
@@ -429,8 +431,9 @@ export function createWorldGround(native = null) {
     // (a view just opened takes the broad tiles kept ready for it, level by level, before its first picture is drawn)
     for (let i = 0; i < 6 && !surveyed && geo.store.arrived; i++) { geo.upload(renderer, 40); surveyed = geo.update(picture); }
     geo.group.visible = towns.group.visible = surveyed;
+    for (const s of scenes) if (s.ground && (s.ground.works || s.ground.whole)) leaveCountry(s, surveyed);
     if (surveyed) for (const s of scenes) if (s.ground && s.entry) { yieldPlain(s.entry.scn.group, s.ground); yieldTraffic(s.entry.scn.group, s.ground); }
-    const about = {frame, camera, eye: camera.position, aim, angle: 2 / (camera.projectionMatrix.elements[5] * height), pixel, claims: built, night: geo.uniforms.gLights.value,
+    const about = {frame, camera, eye: camera.position, aim, angle: 2 / (camera.projectionMatrix.elements[5] * height), pixel, claims: built.concat(standing(scenes)), night: geo.uniforms.gLights.value,
       curve: eye ? {x: aim.x, z: aim.z, k: 1 / (2 * 6371008.8)} : null};
     if (surveyed) { towns.update(about); plants.update(about); }
     if (surveyed) land.mesh.visible = false;
@@ -447,4 +450,15 @@ export function createWorldGround(native = null) {
   }
   return {sea: sea.mesh, land: country, sheet: land.mesh, landMask: land.mask, towns: towns.group, chart, update, survey, geo, landStats: () => { const land = geo.stats(); return {...land, pending: land.pending + (surveyed ? plants.stats().left : 0), planted: plants.stats().squares}; }, dispose, coast: field, field: () => current};
 }
+// A scene on a mapped coast draws a flat copy of it where there is no survey, and puts it away where there is: its land that
+// `yields`, and all of a scene whose ground is `whole` but what is marked `real` (it stands where the thing itself does).
+export function leaveCountry({ground, entry}, surveyed) {
+  if (ground.yielding === surveyed) { if (!ground.whole) return; }
+  ground.yielding = surveyed;
+  for (const l of ground.lands) if (l.mesh.userData.yields) l.mesh.visible = (l.mesh.userData.yields === 'fill') === surveyed;
+  if (ground.whole && entry) { entry.scn.group.userData.yielding = surveyed; for (const o of entry.scn.group.children) if (o.userData.real) o.visible = surveyed; else if (!o.userData.yields) o.visible = !surveyed; }
+}
+// The mapped piers and breakwaters a scene stands up itself (`ground.standing`: the first point of each on the map), so that the
+// survey's own plain ones are not drawn inside them.
+function standing(scenes) { const out = []; for (const {x, z, ground} of scenes) for (const [a, b] of ground?.standing || []) out.push({box: [x + a - 3, z + b - 3, x + a + 3, z + b + 3]}); return out; }
 export const _test = {distances, surveyedShore, seaAt, CELLS, SPAN, LAP};

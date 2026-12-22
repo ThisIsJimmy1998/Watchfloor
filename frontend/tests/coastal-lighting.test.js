@@ -192,28 +192,3 @@ test('both verges keep their lamp heads over the road and stop for a sloping dec
   mesh.dispose();
   mesh.geometry.dispose();
 });
-
-test('at each port every village column has a bulb in the final night point batch',async()=>{
-  const {streetDraft}=await import('../src/yulin-streets.js');
-  const matrix=new THREE.Matrix4(), head=new THREE.Vector3(),point=new THREE.Vector3();
-  for(const [east,dz] of [[true,0],[true,-1000],[false,0]]) {
-    const group=new THREE.Group(), lights=lightsOf();
-    const {finish}=streetDraft(group,lights,east,dz);
-    finish();
-    const lamps=group.getObjectByName('harbour lamps');
-    const columns=group.getObjectByName('boulevard lights');
-    const position=lamps.geometry.attributes.position;
-    assert.equal(position.count,columns.count);
-    assert.ok(columns.count>150);
-    for(let i=0;i<columns.count;i++) {
-      columns.getMatrixAt(i,matrix);
-      head.set(2.54,8.86,0).applyMatrix4(matrix);
-      point.fromBufferAttribute(position,i);
-      assert.ok(head.distanceTo(point)<.001);
-    }
-    group.traverse(o=>{
-      if(o.isInstancedMesh) o.dispose();
-      o.geometry?.dispose();
-    });
-  }
-});

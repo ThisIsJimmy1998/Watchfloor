@@ -22,7 +22,7 @@ import {canopyUniform, CANOPY_SPAN} from './canopy-shade.js';
 import {TILE} from './geo-worker.js';
 import {createTileStore, sideOf, texelOf, heightIn, coverIn, TOP_DEPTH, WEST, SOUTH, M_DEGREE} from './geo-tiles.js';
 
-const EARTH = 6371008.8, PADS = 8, MOST = 128, ROOM = 80, FALL = 24000, APRON = 1100;
+const EARTH = 6371008.8, PADS = 16, MOST = 128, ROOM = 80, FALL = 24000, APRON = 1100;
 const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 // ------------------------------------------------------------------------------------------------ the tiles' shape
@@ -68,9 +68,12 @@ export function rimPoint([x0, z0, x1, z1], k) { const t = k / RIM * 4, e = Math.
 // A place on a surveyed site (`cling`) lifts or lowers only ground that is nearly at its level: a sea cliff or a beach
 // beside it keeps its own height, or its foot would hang above the water.
 const cling = (to, h) => (1 - smooth(25, 60, Math.abs(to - h))) * smooth(.5, 5, h);
+// A works yard (worksOf) is a rectangle turned to its quay: `turn` is its middle and the cosine and sine of its turn, and the
+// distance is taken in its own metres.
 export function padded(pads, x, z, h) {
   for (const p of pads) {
-    const d = Math.hypot(Math.max(p.box[0] - x, 0, x - p.box[2]), Math.max(p.box[1] - z, 0, z - p.box[3]));
+    const t = p.turn, half = p.half, u = t ? Math.abs((x - t[0]) * t[2] - (z - t[1]) * t[3]) - half[0] : 0, v = t ? Math.abs((x - t[0]) * t[3] + (z - t[1]) * t[2]) - half[1] : 0;
+    const d = t ? Math.hypot(Math.max(u, 0), Math.max(v, 0)) : Math.hypot(Math.max(p.box[0] - x, 0, x - p.box[2]), Math.max(p.box[1] - z, 0, z - p.box[3]));
     if (d >= FALL) continue;
     const far = 1 - smooth(0, FALL, d);
     h += p.shift * far * far;
@@ -85,7 +88,7 @@ const vertexPars = /* glsl */`
 precision highp sampler2DArray;
 attribute vec4 gA, gB, gC, gD;               // the tile's quadratic, then its slot, its side in metres, its skirt
 uniform sampler2DArray gHeight;
-uniform vec4 gPadBox[${PADS}], gPadBend[${PADS}]; // a place's rectangle; its level, its shift, the breadth of its verge
+uniform vec4 gPadBox[${PADS}], gPadBend[${PADS}], gPadTurn[${PADS}]; // a place's rectangle; its level, its shift, the breadth of its verge
 uniform vec4 gSight;                         // a point, and the cone about it the ground stays under: its slope and its height there
 uniform highp sampler2D gRims;
 varying vec3 wfWorld, gTile;
@@ -96,10 +99,12 @@ float gRim(int i, vec4 b, vec2 p) {
   int k = int(floor(u));
   return mix(texelFetch(gRims, ivec2(k % ${RIM}, i), 0).r, texelFetch(gRims, ivec2((k + 1) % ${RIM}, i), 0).r, fract(u));
 }
-float gPad(vec2 p, float h) {
+vec2 gTurned(int i, vec2 p) { vec4 t = gPadTurn[i]; vec2 d = p - t.xy; return vec2(d.x * t.z - d.y * t.w, d.x * t.w + d.y * t.z); }
+float gPad(vec2 at, float h) {
   for (int i = 0; i < ${PADS}; i++) {
     if (gPadBend[i].z <= 0.) break;
     vec4 b = gPadBox[i];
+    vec2 p = gTurned(i, at);
     float d = length(max(max(b.xy - p, p - b.zw), 0.));
     if (d >= ${FALL}.) continue;
     float far = 1. - smoothstep(0., ${FALL}., d);
@@ -127,7 +132,7 @@ const landPars = /* glsl */`
 precision highp sampler2DArray;
 uniform sampler2DArray gCover;
 uniform sampler2D gDetail;
-uniform vec4 gHole[${PADS}];
+uniform vec4 gHole[${PADS}], gPadTurn[${PADS}];
 uniform vec4 gPadBox[${PADS}];
 uniform sampler2D gShore; uniform vec4 gShoreBox;   // the sea's own chart of the shore (world-ground.js): metres, land negative
 varying vec3 wfWorld, gTile;
@@ -135,7 +140,17 @@ varying float gHigh;
 vec2 gCell(vec2 q, float n) { return (q * (n - 1.) + .5) / n; }
 float gOffshore(vec2 p) { vec2 q = (p - gShoreBox.xy) / gShoreBox.zw; return gShoreBox.z <= 0. || max(abs(q.x - .5), abs(q.y - .5)) > .46 ? 1e4 : texture(gShore, q).r; }
 // (a place has the ground of its own rectangle, and off its open sides the sea: not the dry land beyond them, which it does not lay)
-bool gGone(vec2 p) { for (int i = 0; i < ${PADS}; i++) { vec4 b = gHole[i], q = gPadBox[i]; if (b.z <= b.x) break; if (p.x > b.x && p.y > b.y && p.x < b.z && p.y < b.w && (all(greaterThan(p, q.xy - 1.)) && all(lessThan(p, q.zw + 1.)) || gOffshore(p) > -64.)) return true; } return false; }
+bool gGone(vec2 at) {
+  for (int i = 0; i < ${PADS}; i++) {
+    vec4 b = gHole[i], q = gPadBox[i], t = gPadTurn[i];
+    if (b.z <= b.x) continue;
+    vec2 d = at - t.xy, p = vec2(d.x * t.z - d.y * t.w, d.x * t.w + d.y * t.z);
+    if (p.x <= b.x || p.y <= b.y || p.x >= b.z || p.y >= b.w) continue;
+    // (a turned yard's hole is its own, all of it: worksOf)
+    if (abs(t.x) + abs(t.y) > 0. || all(greaterThan(p, q.xy - 1.)) && all(lessThan(p, q.zw + 1.)) || gOffshore(at) > -64.) return true;
+  }
+  return false;
+}
 `;
 const landHead = /* glsl */`
   vec2 wp = wfWorld.xz, gdx = dFdx(wp), gdy = dFdy(wp);
@@ -270,7 +285,7 @@ const surfaceBody = /* glsl */`
   col = mix(col, lane, road);
   // (an airfield built by hand has its own paving, laid where its scene stands: the survey's is not drawn beside it)
   float yielding = 0.;
-  for (int i = 0; i < ${PADS}; i++) { vec4 b = gEdge[i]; if (b.z <= b.x) break; yielding = max(yielding, 1. - smoothstep(120., 500., length(max(max(b.xy - wp, wp - b.zw), 0.)))); }
+  for (int i = 0; i < ${PADS}; i++) { vec4 b = gEdge[i]; if (b.z <= b.x) continue; yielding = max(yielding, 1. - smoothstep(120., 500., length(max(max(b.xy - wp, wp - b.zw), 0.)))); }
   float pad = ways.b > .02 ? smoothstep(-soft, soft, padOff) * (1. - yielding) : 0.;
   col = mix(col, vec3(.235, .23, .215) * (.78 + .34 * g2.r + .16 * (g1.r - .5)), pad);
   // ---- fresh water keeps the colour the survey saw and takes the sky at a low look; its bank is mud and wet sand
@@ -286,7 +301,7 @@ const surfaceBody = /* glsl */`
   col *= 1. + .42 * clamp(hollow, -.8, .5) * dry;
   // ---- the edge of a hand-built place: its colour comes out to meet the country, raggedly
   float meet = 0.;
-  for (int i = 0; i < ${PADS}; i++) { vec4 b = gEdge[i]; if (b.z <= b.x) break; float d = length(max(max(b.xy - wp, wp - b.zw), 0.)) + 520. * (g3.g - .5) + 260. * (g2.g - .5); meet = max(meet, 1. - smoothstep(20., 620., d)); }
+  for (int i = 0; i < ${PADS}; i++) { vec4 b = gEdge[i]; if (b.z <= b.x) continue; float d = length(max(max(b.xy - wp, wp - b.zw), 0.)) + 520. * (g3.g - .5) + 260. * (g2.g - .5); meet = max(meet, 1. - smoothstep(20., 620., d)); }
   col = mix(col, gEdgeColour * (.6 + .7 * mix(.45, tallest, crowns * step(.001, tallest))), meet * .75 * dry * (1. - road));
   // how the surface leans: the relief, and close to it the crowns and the soil
   vec2 lumps = treed * crowns * 1.1 * lean + dry * (1. - treed) * (near * .24 * (g0.rb - .5) + (.12 + .5 * smoothstep(.1, .5, steep)) * (1. - smoothstep(8., 40., px)) * (g1.rb - .5) + across * furrow * .5 * near);
@@ -356,7 +371,7 @@ function rangeMaterial(uniforms) {
 export function createGeoTerrain(store = createTileStore()) {
   const uniforms = {gHeight: {value: store.textures.height}, gNormal: {value: store.textures.normal}, gColour: {value: store.textures.colour}, gCover: {value: store.textures.cover}, gWays: {value: store.textures.ways},
     gDetail: {value: store.grit}, wfCanopyMap: canopyUniform(), wfSensor: look.sensor, gLights: {value: 0}, gSnow: {value: 0}, gShore: {value: null}, gShoreBox: {value: new THREE.Vector4()}, gBuilt: {value: 0}, gSky: {value: new THREE.Color(.3, .38, .5)}, gSight: {value: new THREE.Vector4()},
-    gPadBox: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gPadBend: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gHole: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))},
+    gPadBox: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gPadBend: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gPadTurn: {value: Array.from({length: PADS}, () => new THREE.Vector4(0, 0, 1, 0))}, gHole: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))},
     gEdge: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))}, gEdgeColour: {value: new THREE.Color(0x68735a)}, gRims: {value: null}};
   const rims = new THREE.DataTexture(new Float32Array(RIM * PADS), RIM, PADS, THREE.RedFormat, THREE.FloatType); rims.needsUpdate = true; uniforms.gRims.value = rims;
   const paint = terrainMaterial(uniforms), range = rangeMaterial(uniforms), group = new THREE.Group();
@@ -451,11 +466,11 @@ export function createGeoTerrain(store = createTileStore()) {
     for (let i = 0; i < PADS; i++) {
       const p = pads[i];
       if (!p) { uniforms.gPadBend.value[i].set(0, 0, 0, 0); uniforms.gHole.value[i].set(1, 1, -1, -1); uniforms.gEdge.value[i].set(1, 1, -1, -1); continue; }
-      if (p.shift == null || p.version !== store.version) { p.version = store.version; const h = surveyed((p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2); p.shift = h == null || p.cling ? 0 : p.level - Math.max(0, h); }
-      uniforms.gPadBox.value[i].fromArray(p.box); uniforms.gPadBend.value[i].set(p.level, p.shift, p.apron, p.rim ? 1 : p.cling ? 2 : 0);
+      if (!p.turn && (p.shift == null || p.version !== store.version)) { p.version = store.version; const h = surveyed((p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2); p.shift = h == null || p.cling ? 0 : p.level - Math.max(0, h); }
+      uniforms.gPadBox.value[i].fromArray(p.turn ? [-p.half[0], -p.half[1], p.half[0], p.half[1]] : p.box); uniforms.gPadTurn.value[i].fromArray(p.turn || [0, 0, 1, 0]); uniforms.gPadBend.value[i].set(p.level, p.shift, p.apron, p.rim ? 1 : p.cling ? 2 : 0);
       if (p.rim && laid[i] !== p) { rims.image.data.set(p.rim, i * RIM); rims.needsUpdate = true; }
       laid[i] = p;
-      uniforms.gHole.value[i].fromArray(p.hole || [1, 1, -1, -1]); uniforms.gEdge.value[i].fromArray(p.hole || p.box);
+      uniforms.gHole.value[i].fromArray(p.hole || [1, 1, -1, -1]); uniforms.gEdge.value[i].fromArray(p.turn ? [1, 1, -1, -1] : p.hole || p.box);
     }
     const counts = [0, 0];
     for (const n of chosen) {
@@ -561,10 +576,19 @@ export function insideBy(ring, x, z) {
 // The hand-built scenes standing in a picture, as the terrain must leave them. `scenes` are [{x, z, ground}]; a scene with
 // no ground of its own (ships at sea) leaves no mark. A scene that is a piece of a coast is cut away to its own
 // rectangle; an airfield on a plain has the plain itself drawn up to its paving, held at its level.
+// A scene that leaves the whole country to the survey and keeps only its yards (`ground.works`, settlement.js levelled) is cut
+// away and held level yard by yard, each a rectangle turned as its quay lies; one that keeps nothing (`ground.whole`) leaves no mark.
 export function padsOf(scenes, kept, coastOf = null) {
   const out = [];
   for (const {key, x, z, ground} of scenes) {
-    if (out.length >= PADS || !ground?.lands?.length) continue;
+    if (out.length >= PADS || !ground?.lands?.length || ground.whole) continue;
+    if (ground.works) {
+      const id = key + '/works/' + x.toFixed(1) + '/' + z.toFixed(1);
+      if (!kept.has(id)) kept.set(id, worksOf(ground.works, x, z, key));
+      out.push(...kept.get(id).slice(0, PADS - out.length));
+      if (kept.size > 40) kept.delete(kept.keys().next().value);
+      continue;
+    }
     const id = key + '/' + x.toFixed(1) + '/' + z.toFixed(1);
     let p = kept.get(id);
     if (!p) {
@@ -592,4 +616,13 @@ export function padsOf(scenes, kept, coastOf = null) {
     out.push(p);
   }
   return out;
+}
+
+const VERGE = 1.5;                                      // metres the terrain laps under a yard's edge
+function worksOf(works, x, z, key) {
+  return works.map(({x: cx, z: cz, half: [a, b], yaw, level, apron, sea = 0, around = 0}) => {
+    const c = Math.cos(yaw), s = Math.sin(yaw), fence = [[-a, -b], [a, -b], [a, b], [-a, b]].map(([u, v]) => [x + cx + u * c + v * s, z + cz - u * s + v * c]);
+    const us = fence.map(p => p[0]), vs = fence.map(p => p[1]);
+    return {key, box: [Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs)], fence, turn: [x + cx, z + cz, c, s], half: [a, b], level: level - .3, shift: 0, apron, hole: around ? [-a - around, -b - around, a + around, b + around] : [VERGE - a, VERGE - b, a - VERGE, b - VERGE + sea], plain: false, rim: null};
+  });
 }

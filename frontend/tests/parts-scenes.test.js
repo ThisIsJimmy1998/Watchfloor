@@ -3,6 +3,7 @@
 // out to sea. With no part asked for, each scene is whole, as it was (base-scenes.test.js and sea-scenes hold that).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {eastSite, STANDS} from '../src/yulin-plan.js';
 import {readFileSync} from 'node:fs';
 
 const anything = () => new Proxy(function () {}, {get: (t, k) => k === Symbol.toPrimitive ? () => 0 : anything(), apply: () => anything(), construct: () => anything(), set: () => true});
@@ -37,7 +38,7 @@ test('SORTIE in two parts: the harbour without the column, and the column withou
   assert.equal(alongside.length, 4);
   harbour.animate(part.leaves - 600); assert.ok(alongside.every(s => s.visible), 'alongside before they sail');
   harbour.animate(part.leaves + 600); assert.ok(alongside.every(s => !s.visible), 'the pier is empty once they have');
-  assert.deepEqual(harbour.evidence, [{x: 0, z: -1168, r: 500}, {x: 0, z: -420, r: 650}]);
+  assert.deepEqual(harbour.evidence, [{x: 0, z: -1127, r: 500}, {x: 0, z: -420, r: 650}]);
   // what has left: four large ships in column, turned to their course, and no ground at all
   assert.equal(lands(column), 0, 'the column carries no land with it');
   assert.equal(ships(column, 'lhd').length, 4);
@@ -114,14 +115,15 @@ test('Yulin keeps a real watch alongside and only shows decoys during deception 
     assert.ok(visible().some(s => s.userData.departing && s.userData.speed > 0 && s.getObjectByName('wake')));
     scene.animate(part.leaves);
     assert.deepEqual(visible().map(s=>s.userData.kind), ['frigate','auxiliary']);
-    const [inner,outer] = visible().map(s => s.userData);
+    const site = eastSite(STANDS.SORTIE.point);
+    const [inner,outer] = visible().map(s => { const p = site.undo(s.position.x, s.position.z); return {...s.userData, x: p.x, z: +p.z.toFixed(6), heading: +(s.userData.heading + p.yaw * 180 / Math.PI).toFixed(6)}; });
     assert.equal(inner.heading,outer.heading);
     assert.equal(inner.z,outer.z);
     const gap = inner.x-outer.x-(inner.B+outer.B)/2;
     assert.ok(gap >= 3 && gap <= 4, 'a fender fits between the two moored ships');
     for (const hull of [inner,outer]) {
       assert.ok(hull.x+hull.B/2 < 917, 'clear of the innermost pier');
-      assert.ok(hull.z-hull.L/2 > -1135, 'clear of the quay');
+      assert.ok(hull.z-hull.L/2 > -135, 'clear of the quay');
     }
     assert.equal(fakes().length,scene===covered ? 2 : 0);
     for (const fake of fakes()) {
@@ -156,7 +158,7 @@ test('departures clear the piers and join the offshore track at its position and
     const large=variant==='true', speed=large?16:27, L=large?237:43, B=large?36:8;
     const moving = {...req.parts.moving,axis,leaves:0,
       track:[{t:0,lat:req.lat,lon:req.lon},{t:3600,...destination(req,axis,speed*1.852)}]};
-    const paths=harbourPassage(variant,moving,[-405,-135,135,405],-1169);
+    const paths=harbourPassage(variant,moving,eastSite(STANDS.SORTIE.point));
     for (let t = Math.floor(Math.min(...paths.map(p => p.leave))); t <= 0; t += 2) {
       const fleet = paths.map(p => p.at(t));
       for (let i = 0; i < fleet.length; i++) for (let j = 0; j < i; j++)
