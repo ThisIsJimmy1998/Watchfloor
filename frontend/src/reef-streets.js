@@ -7,6 +7,7 @@ import {apronBank,litStreet} from './coastal-lighting.js';
 import {avenueLights,vergeLights} from './avenue-lights.js';
 import {islandRoutes} from './reef-life.js';
 import {portFronts} from './harbour-fronts.js';
+import {districts} from './reef-plan.js';
 
 export function islandStreet(group,d,lights,ground,at) {
   const trees=[],parked=[],posts=[];
@@ -201,17 +202,19 @@ export function islandAmenities(d,lights) {
       d.streetTree(u,-121.77,2.173+hash(x,i)*1.09,hash(x+12,i)<.42,true);
     }
   }
+  // (laid out in the yards' frame, and set down where each district stands)
   d.in(0,0,0,()=>{
+    const y=districts(d);
     // The headland car park and the coastal causeway are slightly
     // higher than the old fill. Short trees allow for the taller palms.
-    shelter(d,1562,403,Math.PI,P.roofBlue);
-    for(const x of [1543,1606]) d.in(x,397,Math.PI,()=>apronBank(d,lights,0,0,12,18,46));
+    shelter(y,1562,403,Math.PI,P.roofBlue);
+    for(const x of [1543,1606]) y.in(x,397,Math.PI,()=>apronBank(d,lights,0,0,12,18,46));
     for(const x of [-1013,-668,-315])
-      d.in(x,374.62,0,()=>apronBank(d,lights,0,0,16,33,63));
-    for(const x of [-139,-209]) d.in(x,534,Math.PI,()=>apronBank(d,lights,0,0,12,19,44));
-    d.plate(-216,577,26,14,P.lawn,.04);
-    d.plate(-202,574,6.7,14.037,P.old,.061);
-    for(const x of [-226,-217,-209]) d.streetTree(x,577,2.753,false,true);
-    shelter(d,-229,566,Math.PI,P.roofGreen);
+      y.in(x,374.62,0,()=>apronBank(d,lights,0,0,16,33,63));
+    for(const x of [-139,-209]) y.in(x,534,Math.PI,()=>apronBank(d,lights,0,0,12,19,44));
+    y.plate(-216,577,26,14,P.lawn,.04);
+    y.plate(-202,574,6.7,14.037,P.old,.061);
+    for(const x of [-226,-217,-209]) y.streetTree(x,577,2.753,false,true);
+    shelter(y,-229,566,Math.PI,P.roofGreen);
   },.02);
 }

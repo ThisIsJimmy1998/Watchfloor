@@ -29,8 +29,9 @@ const NOTCH = [[-853, 742], [-905, 578], [-1025, 565], [-1025, 537], [-922, 537]
 export const WEST_SHORE = [[-1366, 566], [-1600, 522], [-1650, 452], [-1707, 402], [-1828, 345], [-1891, 298], [-1908, 248], [-1906, 98], [-1932, 60], [-1940, 7], [-1850, -13]];
 const runs = [NORTH_SHORE, SPIT_SHORE, BASIN_SHORE, ARM_SHORE, NOTCH, WEST_SHORE];
 export const COAST = runs.flatMap(r => r.slice(0, -1)).map(onIsland);
-// Sand has gathered in front of the wall where the mapped beaches are: the shore each lies along, and how wide it is.
-export const STRANDS = [[[...NORTH_SHORE.slice(-7), ...SPIT_SHORE.slice(1, 5)], 30], [[[690, 872], [753, 888], [802, 881], [898, 900], [1059, 897], [1140, 891], [1194, 869], [1518, 893]], 20], [[[-717, -165], [-591, -134], [-346, -124], [-311, -109]], 34]];
+// Sand has gathered in front of the wall where the mapped beaches are: the shore each lies along, how
+// wide it is, and how the sea takes it (1 the open swell, .3 the ripples of the basin).
+export const STRANDS = [[[...NORTH_SHORE.slice(-7), ...SPIT_SHORE.slice(1, 5)], 30], [[[690, 872], [753, 888], [802, 881], [898, 900], [1059, 897], [1140, 891], [1194, 869], [1518, 893]], 20, .3], [[[-717, -165], [-591, -134], [-346, -124], [-311, -109]], 34]];
 // The outline of one, in island metres: the shore itself a little inland, and the water's edge swelling out from it.
 export function strandOf([line, width]) {
   const n = line.length, off = by => line.map(([a, c], i) => {
@@ -58,7 +59,7 @@ const DISTRICTS = {
   yards: {from: [0, 0], to: [753, 291], turn: 0},                    // courts and halls behind the base, on the south-east shore
   stores: {from: [0, 0], to: [1755, -362], turn: 0},                 // the second row, between the taxiway and the basin
   depot: {from: [-1198, 500], to: [-1400, -128], turn: 0},           // one shed, on the seaward side of the runway
-  gardens: {from: [-678, 605], to: [192, 850], turn: 9.8},           // along the south-eastern sea wall
+  gardens: {from: [-678, 605], to: [150, 836], turn: 9.8},           // along the south-eastern sea wall
   arm: {from: [0, 655], to: [760, 911], turn: 0},                    // the narrow arm that closes the basin
   bend: {from: [775, 643], to: [1530, 950], turn: 20},               // where it widens
   point: {from: [1274, 655], to: [1800, 1002], turn: 0},             // and its rounded end

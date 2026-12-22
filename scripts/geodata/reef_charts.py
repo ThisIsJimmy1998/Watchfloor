@@ -16,11 +16,12 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 KM = 111194.93
-# origin, box [west, north, east, south] in metres about it, cell; `atoll`: water inside the rim is a lagoon
+# origin, box [west, north, east, south] in metres about it, cell; `atoll`: water inside the rim is a lagoon, `rim` metres
+# wide (620); `flat`: metres of water over the reef flat (0.7), `floor`: the deepest the lagoon is let be
 PLACES = {
     'FIERY': dict(lon=112.888, lat=9.548, box=(-3600, -15600, 21000, 3200), cell=40, atoll=False, area='fiery-cross'),
     'SCARBOROUGH': dict(lon=117.826, lat=15.108, box=(-13200, -13800, 3000, 1500), cell=36, atoll=True, area='scarborough'),
-    'SUBI': dict(lon=114.09, lat=10.92, box=(-4300, -3600, 2300, 2200), cell=24, atoll=True, floor=19., rim=330, area='subi'),
+    'SUBI': dict(lon=114.09, lat=10.92, box=(-4300, -3600, 2300, 2200), cell=24, atoll=True, floor=19., rim=330, flat=2.3, area='subi'),
     'NORTH_DANGER': dict(lon=114.33, lat=11.41, box=(-9000, -7400, 9300, 8200), cell=48, atoll=True, area='north-danger'),
 }
 smooth = lambda a, b, v: (lambda t: t * t * (3 - 2 * t))(np.clip((v - a) / (b - a), 0, 1))
@@ -93,17 +94,17 @@ def bed(colour, height, p):
     clear = np.where(depth < 24, np.maximum(depth, .4), 90.)
     inside = fill((depth < 7) & (g > 45), max(2, round(250 / p['cell']))) if p['atoll'] else np.zeros_like(g, bool)
     rim = inside & spread(~inside, round(p.get('rim', 620) / p['cell'])) if p['atoll'] else np.zeros_like(inside)
-    pave = smooth(.97, 1.04, light) * (1 - smooth(118, 138, g)) + smooth(.3, .4, r / np.maximum(g, 1)) * (light > .97)
+    pave = smooth(.97, 1.04, light) * (1 - smooth(118, 138, g)) + smooth(.3, .4, r / np.maximum(g, 1)) * (light > .97) * (1 - smooth(125, 150, g))
     pave = np.clip(pave, 0, 1) * ((depth < 13) & (rim | ~inside) | (depth < 5))
     if not p['atoll']: pave *= smooth(1.1, 1.2, light)
     # (on the rim itself dark coral, not deep water, is what is dull: only the entrance is blue there)
     crest = inside & spread(~inside, round(.6 * p.get('rim', 620) / p['cell'])) if p['atoll'] else inside
     pave = np.where(crest, np.maximum(pave, smooth(.82, .92, light) * (1 - smooth(118, 138, g))), pave)
     pave = np.where(ashore, 0, pave)
-    clear = np.where(ashore, np.clip(clear, 1.7, 9.), clear)
-    sand = np.where(ashore, .5, smooth(104, 136, g) * (1 - pave))
+    clear = np.where(ashore, np.clip(clear, 2.7, 9.), clear)
+    sand = np.where(ashore, .3, smooth(104, 136, g) * (1 - pave))
     # awash on the flat, deeper where it is dark with coral
-    water = np.exp(np.log(clear) * (1 - pave) + np.log(.72 + .12 * smooth(95, 60, g)) * pave)
+    water = np.exp(np.log(clear) * (1 - pave) + np.log(p.get('flat', .72) + .12 * smooth(95, 60, g)) * pave)
     floor = smooth(4.5, 8.5, water) * (inside & ~rim)
     # (the green-water rule reads bright sand a little deep and a blue lagoon floor a good deal too shallow)
     water = water * (1 - .28 * sand) * (1 + .4 * floor * (water > 9))
@@ -124,7 +125,7 @@ def main():
              '// Contains modified Copernicus Sentinel data 2023 to 2026. reef-survey.js says how a cell is read.', 'export const REEFS = {']
     for name, p in PLACES.items():
         geo = pathlib.Path(a.geo); water, inner = bed(sample(geo, p, 'colour'), sample(geo, p, 'height'), p)
-        harbour = basins(geo, p, water.shape); water[harbour], inner[harbour] = np.maximum(water[harbour], 27.), 0
+        harbour = basins(geo, p, water.shape); water[harbour], inner[harbour] = 60., 0
         level = np.clip(np.round(31 * np.log(water / .3) / math.log(300)), 0, 31).astype(np.uint8)
         cells = level | (np.clip(np.round(inner * 7), 0, 7).astype(np.uint8) << 5); h, w = cells.shape
         data = base64.b64encode(zlib.compress(cells.tobytes(), 9)[2:-4]).decode()

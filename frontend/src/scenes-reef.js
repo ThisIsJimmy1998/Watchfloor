@@ -206,7 +206,7 @@ export function layIsland(g, site, {whole = false} = {}) {
   // runway, apron and taxiway retain their concrete tones in infrared.
   const fill = {kind: 'fill', ir: .38};
   lay(OUTLINE, {...fill, h: GROUND, color: 0xc9c0ab, edge: 'riprap', finish: stationFinish});
-  for (const strand of STRANDS) land(g, rounded(strandOf(strand).map(at), 3), {h: 1.3, color: 0xe3d9bd, kind: 'sand', edge: 'beach', ir: .5});
+  for (const strand of STRANDS) land(g, rounded(strandOf(strand).map(at), 3), {h: 1.3, color: 0xe3d9bd, kind: 'sand', edge: 'beach', ir: .5, surf: strand[2] ?? 1});
   for (const [a0, c0, a1, c1] of JETTIES) { const [[u0, v0], [u1, v1]] = [onIsland([a1, c1]), onIsland([a0, c0])]; lay(rect(u0, v0, u1, v1), {...fill, h: 1.9, color: 0xa39a88, edge: 'riprap', finish: revetmentFinish}); }
   // (the concrete harbour faces have no stone in front of them)
   for (const line of [NORTH_SHORE, SPIT_SHORE, ARM_SHORE, WEST_SHORE]) revetment(g, line.map(p => at(onIsland(p))), GROUND);

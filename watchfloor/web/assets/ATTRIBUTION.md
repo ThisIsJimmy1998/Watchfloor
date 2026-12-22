@@ -86,7 +86,8 @@ on 2026-12-21. `docs/GEODATA.md` says what each file holds, what the reduction c
 - **Sentinel-2 cloudless, 2016 edition**: colour of the theatre and region levels, and the look the site level is matched to.
   [Sentinel-2 cloudless - https://s2maps.eu](https://s2maps.eu) by [EOX IT Services GmbH](https://eox.at) (Contains modified Copernicus Sentinel data 2016 & 2017).
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Later editions are non-commercial and are not used.
-- **Sentinel-2 Level-2A**, clear passes of 2023 to 2026: colour of the site level. Contains modified Copernicus Sentinel data 2023-2026,
+- **Sentinel-2 Level-2A**, clear passes of 2023 to 2026: colour of the site level, and through it the reef beds in
+  `frontend/src/reef-charts.js` (traced by `scripts/geodata/reef_charts.py`). Contains modified Copernicus Sentinel data 2023-2026,
   from the [open archive on AWS](https://registry.opendata.aws/sentinel-2-l2a-cogs/).
 
 ## The night sky

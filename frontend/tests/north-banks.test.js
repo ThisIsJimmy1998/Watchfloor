@@ -273,9 +273,10 @@ test('the boardwalk ties the two rocky platforms together above the water', () =
     assert.ok(Array.from({length:lights.position.count},(_,i)=>i).some(i=>
       Math.hypot(lights.position.getX(i)-x,lights.position.getZ(i)-z)<101 &&
       lights.position.getY(i)>15 && lights.wfPulse.getY(i)===2));
-    assert.ok(chart.at(-3470,4150).depth<1);
-    assert.ok(chart.at(-2950,4290).depth>6);
-    assert.ok(chart.at(6300,-3600).depth<4);
+    // the real reefs: South Reef's flat round the platforms and North Reef's, and the deep lagoon between
+    assert.ok(chart.at(-3000,4000).depth<3);
+    assert.ok(chart.at(1000,4000).depth>20);
+    assert.ok(chart.at(6445,-3514).depth<4);
   });
 });
 

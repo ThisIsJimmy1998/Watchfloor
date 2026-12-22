@@ -1,19 +1,22 @@
-// A fictional coral island built around an open lagoon. Distances below
+// Subi Reef: a coral island built round an open lagoon. Distances below
 // are local metres. The western embankment joins two very different arms.
-import {sea, land, shallows, reef, lagoon, channel, rounded, curved, random} from './target-ground.js';
+import {sea, land, sounding} from './target-ground.js';
+import {reefBed} from './reef-survey.js';
+import {REAL} from './subi-place.js';
 
 export const ground = 3.14;
+// The island's outer shore is the real one, traced from the mapped coast (assets/geo/areas/subi.json) to ten metres and
+// given in this place's metres (subi-place.js stands the place on the real runway). The lagoon side, from the north-eastern
+// tip back to the southern arm, is the one the town and the quays were built to: up to 200 m inside the real lagoon.
 const blocks = [
-  [616, 1970],[555,2010],[214,2046],[-64,2091],[-536,2110],[-944,2087],[-1830,1949],
-  [-1984,1917],[-2109,1830],[-2186,1702],[-2206,1565],[-2185,1434],[-2120,1318],
-  [-2016,1223],[-1505,892],[-1440,830],[-616,-604],[-515,-842],[-410,-1004],
-  [-293,-1126],[-66,-1265],[781,-1747],[919,-1806],[1057,-1826],[1205,-1814],
-  [1342,-1755],[1450,-1669],[1525,-1571],[1730,-1238],[1856,-1100],[2190,-876],
-  [2267,-815],[2304,-721],[2302,-628],[2274,-552],[2148,-402],[2103,-386],
-  [2011,-435],[1633,-694],[1504,-824],[895,-1219],[803,-1224],[180,-1013],
-  [36,-954],[-189,-594],[-402,-359],[-1121,877],[-1177,1024],[-1168,1120],
-  [-864,1544],[-746,1663],[-577,1744],[-233,1719],[-30,1687],[183,1710],
-  [558,1662],[663,1669],[703,1723],[660,1882],
+  [804,1834],[819,1878],[736,2084],[667,2124],[-369,2261],[-570,2265],[-853,2243],
+  [-2013,2051],[-2096,2018],[-2212,1919],[-2272,1829],[-2311,1722],[-2320,1584],[-2256,1389],
+  [-2122,1256],[-2061,1243],[-1456,868],[-740,-378],[-546,-850],[-548,-910],[-390,-1174],
+  [-202,-1348],[614,-1815],[648,-1813],[872,-1934],[891,-1963],[1013,-2030],[1218,-2060],
+  [1397,-2018],[1545,-1949],[1667,-1858],[1916,-1411],[2093,-1203],[2532,-893],[2584,-717],
+  [2578,-681],[2431,-501],[2011,-435],[1633,-694],[1504,-824],[895,-1219],[803,-1224],
+  [180,-1013],[36,-954],[-189,-594],[-402,-359],[-1121,877],[-1177,1024],[-1168,1120],
+  [-864,1544],[-746,1663],[-577,1744],[-233,1719],[-30,1687],[183,1710],[558,1662],
 ];
 
 // A small radius softens the corners of the revetment. Preserve long
@@ -97,6 +100,8 @@ function paintIsland(material) {
         vec3 turf = mix(dirt,grass,min(.98,.19+lawn*(1.-.37*bare)));
         vec3 edge = mix(vec3(.092,.08,.07),vec3(.193,.166,.132),trim);
         col = bands*mix(turf,edge,.89*infield);
+        // (bleached coral fill is pale: the real island reads light grey from the air)
+        col *= mix(vec3(1.5,1.47,1.42),vec3(1.18),lawn);
         // Shell fragments and streaks of sandy wheel ruts are only
         // resolved at low altitude. Filter them before the wide view.
         if (wfPixel < .83) {
@@ -115,54 +120,9 @@ function paintIsland(material) {
 }
 
 export function coastline(g) {
-  const rnd = random('subi/mottled-shallows');
   sea(g, 7600, 0x173a5e);
   land(g, shore, {h: ground, kind: 'fill', edge: 'riprap', color: 0x9f998d, surf: .58, finish: paintIsland});
-  // Pale reef flats on the unbuilt side. A darker break splits them
-  // into the broad eastern bank and the finger off the southern quay.
-  const east = curved([[1930,-1075],[2262,-938],[2401,-698],[2377,-412],
-    [2293,-260],[2201,-140],[2229,102],[2192,386],[2161,653],[1963,827],
-    [1660,1030],[1598,1133],[1480,1146]], 58);
-  const south = curved([[1188,1330],[1075,1444],[930,1513],[841,1640],[701,1767],
-    [604,1887],[399,1972],[42,2024]], 64);
-  // The inner face has small spurs and hollows well short of the crest.
-  // Stagger the sand apron so it does not follow the reef like a road.
-  const rim = [...east, ...south].map(([x,z], i) => {
-    const d = 1 + .012*Math.sin(.69*i) + .007*Math.sin(.333*i + .98);
-    return [x*d,z*d];
-  });
-  const bowl = rounded([[-1413,935],[-260,-980],[942,-1456],[1757,-1085],
-    [2344,-603],[2190,20],[2080,712],[1525,1097],[936,1559],[567,1864],
-    [-540,1845],[-1151,1485]], 6);
-  lagoon(g, bowl, {depth: 22, rim, apron: {width: 348, depth: 11.8}});
-  for (const chain of [east, south]) {
-    reef(g, chain, 508, {depth: 11.2});
-    reef(g, chain, 324, {depth: 6.3});
-    for (let i = 2; i < chain.length - 1; i++) {
-      const [x, z] = chain[i];
-      const ox = x + (rnd() - .5) * 214, oz = z + (rnd() - .5) * 214;
-      shallows(g, ox, oz, 52 + 92*rnd(), 34 + 77*rnd(), undefined, undefined,
-        {depth: 3.95 + 3.2*rnd(), reef: true});
-    }
-  }
-  const outer = curved([[411,2071],[-606,2182],[-1766,2028],[-2222,1844],
-    [-2323,1456],[-2124,1192],[-1588,863],[-1109,168],[-642,-752],
-    [-364,-1179],[449,-1697],[1002,-1945],[1472,-1775],[1787,-1302],[2167,-968]], 75).map(([x,z]) => [.973*x,.965*z]);
-  // The old seaward shelf is scalloped, with sparse coral in the
-  // gaps. Only a few high spots off the points show pale green.
-  reef(g, outer, 368, {depth: 13.62, coral: .79});
-  reef(g, outer, 171, {depth: 9.81});
-  for (let i = 0; i < outer.length; i += 2) {
-    const [x, z] = outer[i];
-    const k = .97 + .069*rnd();
-    shallows(g, x*k, z*k, 74 + rnd()*83, 56 + rnd()*91, undefined, undefined,
-      {depth: 5.66 + 5.4*rnd(), reef: .72 + .28*rnd()});
-  }
-  // Shallow western corner and weathered coral heads near the wharf.
-  for (const [x,z,rx,rz,depth] of [[-1080,1197,427,346,5.1],[-866,1399,313,257,2.2],
-    [-1011,1128,205,188,3.3],[-1138,997,123,137,1.7],[1887,-570,216,247,3],
-    [-479,1796,284,132,4.8],[-57,1688,139,115,3.1],[250,1625,219,98,4.2]])
-    shallows(g, x, z, rx, rz, undefined, undefined, {depth, reef: true});
-  channel(g, [[679,592],[1227,1103],[1673,1532],[1963,1764]], 251, 19);
-  channel(g, [[832,668],[552,1092],[401,1564],[316,1701]], 146, 9.8);
+  // The reef is the surveyed one: the shelf round the outer shore, the wide flat that closes the lagoon on the east, its
+  // entrance in the south-east, and the lagoon's own floor.
+  sounding(g, reefBed('SUBI', {shift: REAL}));
 }
