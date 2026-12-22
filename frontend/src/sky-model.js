@@ -192,7 +192,7 @@ export function lightOn({sun: {y}, cover = 0, rain = 0, fog = 0}, low = 0, facin
   const sunNow = clear.sun.map(v => v * direct), ground = [.055 + .235 * low, .075 + .195 * low, .06 + .16 * low];
   const bounce = ground.map((g, c) => g * (sunNow[c] * up + sky[c])), want = wanted(y) * (1 - .12 * closed - .1 * rain);
   const glare = facing > 0 && y < .4 ? facing * (1 - smooth(.12, .4, y)) * total(0, [0, 0, 0], skyRadiance(5, .14, y, .14 * y + .99 * Math.sqrt(Math.max(0, 1 - y * y)) * .9, haze)) * (1 - .8 * closed) : 0;
-  return {sun: sunNow, sky, bounce, haze, overcast: closed, exposure: clamp(1 / (((1 - above) * total(y, sunNow, sky) + above * white * (1 + .4 * closed)) / want + glare / .42), .3, EXPOSURE_NIGHT)};
+  return {sun: sunNow, sky, bounce, haze, overcast: closed, exposure: clamp(1 / (((1 - above) * total(y, sunNow, sky) + above * white * (1 + .4 * closed)) / want + glare / .32), .3, EXPOSURE_NIGHT)};
 }
 // The air of a plan picture along one line of sight: from a collector `metres` from a point of the ground, seen from
 // there at `elevation` (radians), to `short` metres above it. `toward` is the way from the ground to the collector.

@@ -902,6 +902,8 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
             if (trunk) { flank = ((ks.field - ks.prof) - (k0.field - k0.prof)) * 22000. / run; side = smoothstep(0., .05, (BASE + k0.tall - y) / k0.tall); rise = 0.; }
           #endif
           lastLit = mix(max(0., (mu - rise * ch) / sqrt(1. + rise * rise)), clamp(.45 - flank, 0., 1.) * ch + .25 * mu, side);
+          // (and where the deck climbs toward the sun, the cell that stands there shades this one's near side)
+          if (!trunk) lastLit *= 1. - .55 * smoothstep(.01, .22, ks.cell - k0.cell);
           // (a body's face by the whole lie of it to the sun, up as well as across: how fast the body is left along the way to the sun)
           // (the anvil's top is in the sun and its underside is not)
           // (the anvil's top is in the sun; its underside is not, but for what comes through where it is thin)
