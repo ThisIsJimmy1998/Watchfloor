@@ -73,9 +73,9 @@ const terrarium = m => { const v = Math.round((m + 32768) * 256); return [v >> 1
 
 test('the worker decodes heights, colour, cover and roads into one tile', async () => {
   const roads = new Uint16Array([1, 0, 3 | 20 << 8, 2, 5461, 32768, 60074, 32768]);       // a primary road 20 m wide, due east through the middle
-  const files = {'index.json': {levels: [{level: 2, per: 10, tiles: {'1204_149': 'hckr'}}]},
-    '2/1204_149.height.png': image(361, (i, j) => terrarium(10 + i * .5)), '2/1204_149.colour.jpg': image(1000, i => i < 500 ? [200, 40, 40] : [40, 200, 40]),
-    '2/1204_149.cover.png': image(1000, (i, j) => j < 500 ? [10, 10, 10] : [40, 40, 40]), '2/1204_149.roads.bin': new Uint8Array(roads.buffer)};
+  const files = {'index.json': {version: 2, files: {h: 'height.webp', c: 'colour.webp', k: 'cover.webp', b: 'buildings.bin', r: 'roads.bin'}, levels: [{level: 2, per: 10, tiles: {'1204_149': 'hckr'}}]},
+    '2/1204_149.height.webp': image(361, (i, j) => terrarium(10 + i * .5)), '2/1204_149.colour.webp': image(1000, i => i < 500 ? [200, 40, 40] : [40, 200, 40]),
+    '2/1204_149.cover.webp': image(1000, (i, j) => j < 500 ? [10, 10, 10] : [40, 40, 40]), '2/1204_149.roads.bin': new Uint8Array(roads.buffer)};
   const z = 9, t = tileAt(z, 14.95, 120.45), s = sideOf(z), west = WEST + t.x * s, south = SOUTH + t.y * s;
   const out = await serve(files, {west, south, size: s, vectors: true});
   assert.ok(out.ok, out.error);
@@ -117,9 +117,21 @@ test('an airfield on a plain keeps what stands inside its fence and gives up the
   [0, 90, 400].forEach((x, i) => posts.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, 0, 0)));
   hills.name = 'airfield skyline';
   const sheds = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 0, 1, 900, 0, 0, 901, 0, 0, 900, 0, 1], 3)), posts.material);
-  group.add(posts, hills, sheds); group.position.set(5000, 0, 5000);
-  assert.equal(yieldPlain(group, ground), 2);
+  const houses = new THREE.LOD(), rows = new THREE.InstancedMesh(posts.geometry, posts.material, 2); houses.add(rows);
+  group.add(posts, hills, sheds, houses); group.position.set(5000, 0, 5000);
+  assert.equal(yieldPlain(group, ground), 3);
+  assert.equal(rows.userData.instanceView.scale(50, 50), 1); assert.equal(rows.userData.instanceView.scale(500, 50), 0);
   const m = new THREE.Matrix4(); posts.getMatrixAt(2, m); assert.equal(m.elements[0], 0); posts.getMatrixAt(1, m); assert.equal(m.elements[0], 1);
   assert.equal(hills.visible, false); assert.equal(sheds.geometry.index.count, 3);
   assert.equal(yieldPlain(group, ground), 0);
+});
+
+test('a place on a plateau is met at the height of its own edge, all the way round', async () => {
+  const {rimAt, rimPoint} = await import('../src/geo-terrain.js');
+  const box = [-1000, -500, 3000, 700], rim = Float32Array.from({length: 64}, (_, k) => { const [x, z] = rimPoint(box, k); return 100 + .01 * x + .02 * z; });
+  for (const [x, z] of [[-1000, -500], [1000, -500], [3000, 0], [500, 700], [-1000, 300], [-1400, 100], [3500, 900]]) {
+    const cx = Math.max(-1000, Math.min(3000, x)), cz = Math.max(-500, Math.min(700, z));
+    assert.ok(Math.abs(rimAt({box, rim}, x, z) - (100 + .01 * cx + .02 * cz)) < .8, `${x} ${z}`);
+  }
+  assert.ok(Math.abs(padded([{box, level: 3, shift: 0, apron: 1100, rim}], 3020, 0, 20) - 130) < 1);
 });

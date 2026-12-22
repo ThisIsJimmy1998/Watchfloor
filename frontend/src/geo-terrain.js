@@ -51,6 +51,16 @@ export function placeTile(frame, west, south, size, out = new Float32Array(12)) 
 }
 export const onTile = (c, u, v) => ({x: c[0] + u * c[2] + v * c[4] + u * v * c[6] + u * u * c[8] + v * v * c[10], z: c[1] + u * c[3] + v * c[5] + u * v * c[7] + u * u * c[9] + v * v * c[11]});
 
+// The height of a place's own ground at the point of its edge nearest to (x, z): `rim` runs round its rectangle from the
+// north-west corner, eastward first, in RIM steps.
+const RIM = 64;
+export function rimAt({box: [x0, z0, x1, z1], rim}, x, z) {
+  const f = Math.max(0, Math.min(1, (x - x0) / (x1 - x0))), g = Math.max(0, Math.min(1, (z - z0) / (z1 - z0)));
+  const u = (z <= z0 ? f : x >= x1 ? 1 + g : z >= z1 ? 3 - f : 4 - g) * RIM / 4, k = Math.floor(u), a = u - k;
+  return rim[k % RIM] * (1 - a) + rim[(k + 1) % RIM] * a;
+}
+export function rimPoint([x0, z0, x1, z1], k) { const t = k / RIM * 4, e = Math.floor(t), f = t - e; return e === 0 ? [x0 + f * (x1 - x0), z0] : e === 1 ? [x1, z0 + f * (z1 - z0)] : e === 2 ? [x1 - f * (x1 - x0), z1] : [x0, z1 - f * (z1 - z0)]; }
+
 // How a hand-built place bends the ground round it. `pad` is {box, level, shift}: its rectangle, the height of its edge,
 // and how much lower it stands than the survey has that ground.
 export function padded(pads, x, z, h) {
@@ -59,7 +69,7 @@ export function padded(pads, x, z, h) {
     if (d >= FALL) continue;
     const far = 1 - smooth(0, FALL, d);
     h += p.shift * far * far;
-    h += (p.level - h) * (1 - smooth(p.apron * .06, p.apron, d));
+    h += ((p.rim ? rimAt(p, x, z) : p.level) - h) * (1 - smooth(p.apron * .06, p.apron, d));
   }
   return Math.max(h, .5);
 }
@@ -71,8 +81,15 @@ attribute vec4 gA, gB, gC, gD;               // the tile's quadratic, then its s
 uniform sampler2DArray gHeight;
 uniform vec4 gPadBox[${PADS}], gPadBend[${PADS}]; // a place's rectangle; its level, its shift, the breadth of its verge
 uniform vec4 gSight;                         // a point, and the cone about it the ground stays under: its slope and its height there
+uniform highp sampler2D gRims;
 varying vec3 wfWorld, gTile;
 varying float gHigh;
+float gRim(int i, vec4 b, vec2 p) {
+  vec2 f = clamp((p - b.xy) / (b.zw - b.xy), 0., 1.);
+  float u = (p.y <= b.y ? f.x : p.x >= b.z ? 1. + f.y : p.y >= b.w ? 3. - f.x : 4. - f.y) * ${RIM / 4}.;
+  int k = int(floor(u));
+  return mix(texelFetch(gRims, ivec2(k % ${RIM}, i), 0).r, texelFetch(gRims, ivec2((k + 1) % ${RIM}, i), 0).r, fract(u));
+}
 float gPad(vec2 p, float h) {
   for (int i = 0; i < ${PADS}; i++) {
     if (gPadBend[i].z <= 0.) break;
@@ -81,7 +98,7 @@ float gPad(vec2 p, float h) {
     if (d >= ${FALL}.) continue;
     float far = 1. - smoothstep(0., ${FALL}., d);
     h += gPadBend[i].y * far * far;
-    h += (gPadBend[i].x - h) * (1. - smoothstep(gPadBend[i].z * .06, gPadBend[i].z, d));
+    h += ((gPadBend[i].w > .5 ? gRim(i, b, p) : gPadBend[i].x) - h) * (1. - smoothstep(gPadBend[i].z * .06, gPadBend[i].z, d));
   }
   return max(h, .5);
 }
@@ -140,7 +157,10 @@ const surfaceBody = /* glsl */`
   vec2 slope = slopeAt.rg * 2. - 1.; slope = sign(slope) * slope * slope * 3.;
   float hollow = slopeAt.b * 2. - 1., steep = length(slope);
   // the picture from orbit is seen through the whole of the air: take the blue of that away
-  vec3 col = max(texture(gColour, gUv).rgb - vec3(.0015, .0075, .0125), 0.) * vec3(1.5, 1.24, 1.12);
+  // and sharpen what its ten-metre cells have softened: the edges of fields, tracks and river bars
+  vec3 seen = texture(gColour, gUv).rgb, broadly = texture(gColour, gUv, 2.2).rgb;
+  vec3 col = max(seen + .75 * (seen - broadly) - vec3(.0015, .0075, .0125), seen * .3) * vec3(1.5, 1.24, 1.12);
+  col = mix(col, vec3(gLum(col)), .12);
   float light = gLum(col), green = clamp((col.g - .5 * (col.r + col.b)) / max(light, .01) * 4., -1., 1.);
   float wood = cover.r, crop = cover.g, town = cover.b, water = smoothstep(.2, .42, cover.a);
   float open = clamp(1. - wood - crop - town, 0., 1.), dry = 1. - water;
@@ -168,7 +188,8 @@ const surfaceBody = /* glsl */`
   float grit = (g0.b - .5) * near + .8 * (g0.r - .5) * (1. - smoothstep(1., 6., px)) + .6 * (g1.r - .5) * (1. - smoothstep(5., 30., px));
   col *= 1. + open * .55 * grit;
   // bushes stand about in open ground, and trees along the edges of fields, wherever the picture is green
-  float bush = (open + .5 * crop) * smoothstep(-.1, .5, green) * smoothstep(.5, .62, stand.b * .5 + g2.r * .42 + .24 * (g3.g - .5) + .06 * stand.a) * crowns * (1. - treed);
+  // (up close a painted bush lies flat: there the planted ones stand, or none)
+  float bush = (open + .5 * crop) * smoothstep(.22, .8, px) * smoothstep(-.1, .5, green) * smoothstep(.5, .62, stand.b * .5 + g2.r * .42 + .24 * (g3.g - .5) + .06 * stand.a) * crowns * (1. - treed) * dry;
   col = mix(col, col * vec3(.62, .7, .52) * (.45 + .8 * stand.b), bush);
   // ---- steep ground sheds its soil
   float rock = smoothstep(.75, 1.5, steep + .5 * (g2.r - .5) + .3 * (g1.r - .5)) * dry * (1. - .6 * treed);
@@ -276,7 +297,8 @@ export function createGeoTerrain(store = createTileStore()) {
   const uniforms = {gHeight: {value: store.textures.height}, gNormal: {value: store.textures.normal}, gColour: {value: store.textures.colour}, gCover: {value: store.textures.cover}, gWays: {value: store.textures.ways},
     gDetail: {value: store.grit}, gCrowns: {value: store.crowns}, wfSensor: look.sensor, gLights: {value: 0}, gSnow: {value: 0}, gBuilt: {value: 0}, gSky: {value: new THREE.Color(.3, .38, .5)}, gSight: {value: new THREE.Vector4()},
     gPadBox: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gPadBend: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gHole: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))},
-    gEdge: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))}, gEdgeColour: {value: new THREE.Color(0x68735a)}};
+    gEdge: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))}, gEdgeColour: {value: new THREE.Color(0x68735a)}, gRims: {value: null}};
+  const rims = new THREE.DataTexture(new Float32Array(RIM * PADS), RIM, PADS, THREE.RedFormat, THREE.FloatType); rims.needsUpdate = true; uniforms.gRims.value = rims;
   const paint = terrainMaterial(uniforms), range = rangeMaterial(uniforms), group = new THREE.Group();
   group.name = 'surveyed land';
   // Two cuts of the same tile: the fine one, and a quarter as fine for ground flat enough not to need it.
@@ -289,6 +311,7 @@ export function createGeoTerrain(store = createTileStore()) {
     group.add(mesh);
     return {mesh, data, g};
   });
+  const laid = [];
   let frame = null, pads = [], ready = false, chosen = [], viewed = null, leaves = 0;
   const planes = new THREE.Frustum(), clip = new THREE.Matrix4(), ball = new THREE.Sphere(), eye = new THREE.Vector3();
 
@@ -368,7 +391,9 @@ export function createGeoTerrain(store = createTileStore()) {
       const p = pads[i];
       if (!p) { uniforms.gPadBend.value[i].set(0, 0, 0, 0); uniforms.gHole.value[i].set(1, 1, -1, -1); uniforms.gEdge.value[i].set(1, 1, -1, -1); continue; }
       if (p.shift == null || p.version !== store.version) { p.version = store.version; const h = surveyed((p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2); p.shift = h == null ? 0 : p.level - Math.max(0, h); }
-      uniforms.gPadBox.value[i].fromArray(p.box); uniforms.gPadBend.value[i].set(p.level, p.shift, p.apron, 0);
+      uniforms.gPadBox.value[i].fromArray(p.box); uniforms.gPadBend.value[i].set(p.level, p.shift, p.apron, p.rim ? 1 : 0);
+      if (p.rim && laid[i] !== p) { rims.image.data.set(p.rim, i * RIM); rims.needsUpdate = true; }
+      laid[i] = p;
       uniforms.gHole.value[i].fromArray(p.hole || [1, 1, -1, -1]); uniforms.gEdge.value[i].fromArray(p.hole || p.box);
     }
     const counts = [0, 0];
@@ -388,9 +413,9 @@ export function createGeoTerrain(store = createTileStore()) {
   // How far the ground at a place has been moved from the survey's height there by the places round it.
   const bend = (x, z, h) => padded(pads, x, z, h) - h;
   function setPass(mask) { for (const c of cuts) c.mesh.material = mask ? range : paint; }
-  function dispose() { for (const c of cuts) c.g.dispose(); paint.dispose(); range.dispose(); store.dispose(); }
+  function dispose() { for (const c of cuts) c.g.dispose(); paint.dispose(); range.dispose(); rims.dispose(); store.dispose(); }
   return {group, uniforms, update, bend, geoOf: (x, z) => toGeo(frame, x, z), heightAt, surveyed, coverAt, setPass, dispose, store, upload: renderer => store.upload(renderer, ready ? 10 : 48), get ready() { return ready; },
-    stats: () => ({tiles: chosen.length, leaves, depth: chosen.reduce((d, n) => Math.max(d, n.z), 0), pending: store.pending(), held: store.held(), state: store.state})};
+    stats: () => ({tiles: chosen.length, leaves, depth: chosen.reduce((d, n) => Math.max(d, n.z), 0), pending: store.pending() + store.building(), held: store.held(), state: store.state})};
 }
 
 // Where a scene leaves the country round it to the survey: an airfield on a plain is its own ground inside the fence and
@@ -413,7 +438,12 @@ export function yieldPlain(group, ground) {
     if (o.isMesh && ground.lands.some(l => l.mesh === o)) { const b = ground.lands.find(l => l.mesh === o).shape?.bounds; if (b && !kept((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)) o.visible = false; return; }
     if (!o.isMesh && !o.isPoints) return;
     here.multiplyMatrices(back, o.matrixWorld);
-    if (o.isInstancedMesh) {
+    if (o.isInstancedMesh && o.parent?.isLOD) {
+      // (a settlement's instances are laid afresh from the lens's own blocks, airfield-blocks.js, and it asks here which to lay)
+      const place = here.clone(), was = o.userData.instanceView, point = new THREE.Vector3();
+      o.userData.instanceView = {get revision() { return 'plain' + (was?.revision ?? ''); }, scale(x, z) { point.set(x, 0, z).applyMatrix4(place); return kept(point.x, point.z) ? was ? was.scale(x, z) : 1 : 0; }};
+      dropped++;
+    } else if (o.isInstancedMesh) {
       for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); at.setFromMatrixPosition(m).applyMatrix4(here); if (!kept(at.x, at.z)) { o.setMatrixAt(i, none); dropped++; } }
       o.instanceMatrix.needsUpdate = true;
     } else {
@@ -433,6 +463,20 @@ export function yieldPlain(group, ground) {
     }
   });
   return dropped;
+}
+// Its cars and walkers keep to roads it laid for itself, most of them beyond the fence: those are taken off as they are
+// placed, every picture. Returns how many.
+export function yieldTraffic(group, ground) {
+  const fence = ground.levelRadius && plainFence(ground);
+  if (!fence) return 0;
+  let off = 0;
+  for (const layer of group.children) if (layer.name === 'passing traffic' || layer.name === 'foot traffic') layer.traverse(o => {
+    if (!o.isInstancedMesh) return;
+    const a = o.instanceMatrix.array;
+    for (let i = 0; i < o.count; i++) if (a[16 * i] || a[16 * i + 2]) if (insideBy(fence, a[16 * i + 12], a[16 * i + 14]) < -TRIM) { a.fill(0, 16 * i, 16 * i + 12); off++; }
+    if (off) o.instanceMatrix.needsUpdate = true;
+  });
+  return off;
 }
 // The outline of the ground inside an airfield's fence: the broadest piece it lays as grass.
 function plainFence(ground) { let best = null, area = 0; for (const l of ground.lands) if (l.kind === 'grass' && l.shape?.area > area) { area = l.shape.area; best = l.points; } return best; }
@@ -467,7 +511,12 @@ export function padsOf(scenes, kept) {
       // (the terrain laps a few metres under a cut edge, and stands off from a shore the scene draws for itself)
       const lap = main ? -16 : 260;
       kept.set(id, p = {box, level: plain ? 2.7 : level - .06, shift: null, apron: plain ? 1500 : APRON, hole: plain ? null : [box[0] - lap, box[1] - lap, box[2] + lap, box[3] + lap], plain, key,
-        fence: fence?.map(([u, v]) => [u + x, v + z]) ?? null});
+        fence: fence?.map(([u, v]) => [u + x, v + z]) ?? null, rim: null});
+      // (a place on hills or a plateau meets the country at the height its own ground has all along its edge)
+      if (main && ground.heightAt) {
+        const rim = Float32Array.from({length: RIM}, (_, k) => { const [u, v] = rimPoint(b, k), h = ground.heightAt(Math.max(b[0] + 8, Math.min(b[2] - 8, u)), Math.max(b[1] + 8, Math.min(b[3] - 8, v))); return Number.isFinite(h) && h > .5 ? h - .06 : level - .06; });
+        if (Math.max(...rim) - Math.min(...rim) > 1) { p.rim = rim; p.level = rim.reduce((a, h) => a + h, 0) / RIM; }
+      }
       if (kept.size > 40) kept.delete(kept.keys().next().value);
     }
     out.push(p);

@@ -19,8 +19,9 @@ import {worldLand} from './target-ground.js';
 import {radarLand} from './radar-land.js';
 import {elevations, reliefSurface} from './regional-relief.js';
 import {toLocal, toGeo} from './world-frame.js';
-import {createGeoTerrain, padsOf, yieldPlain} from './geo-terrain.js';
+import {createGeoTerrain, padsOf, yieldPlain, yieldTraffic} from './geo-terrain.js';
 import {createGeoBuildings} from './geo-buildings.js';
+import {createGeoPlants} from './geo-plants.js';
 
 const CELLS = 256, SPAN = 96000, SNAP = 12000, FAR = 2e4;
 const BLEND = 5000, REACH = 26000, TAME = 2200, CLEAR = 4000, LAP = 16;
@@ -280,11 +281,12 @@ export function createWorldGround(native = null) {
   land.mesh.renderOrder = -1; sea.mesh.renderOrder = -2;
   // the surveyed country (geo-terrain.js), which takes the sheet's place wherever its tiles have arrived. Whoever draws
   // the world handles the two as one: one place in the scene, one pair of materials.
-  const geo = createGeoTerrain(), towns = createGeoBuildings(geo), pads = new Map(), country = new THREE.Object3D();
+  const geo = createGeoTerrain(), towns = createGeoBuildings(geo), plants = createGeoPlants(geo), pads = new Map(), country = new THREE.Object3D();
   country.name = 'country'; country.add(land.mesh, geo.group); geo.group.visible = false;
   land.mesh.renderOrder = 1;
   Object.defineProperty(country, 'material', {get: () => land.mesh.material, set: m => { land.mesh.material = m; geo.setPass(m === land.mask); }});
-  let surveyed = false, settledAt = -1, built = [];
+  towns.group.add(plants.group);
+  let surveyed = false, settledAt = -1, refined = {spot: '', left: 0}, built = [];
   let charted = '', current = null, motionKey = '', motion = null, radarChart = null;
 
   // Wide pictures can retire both meshes and still need the shoreline
@@ -295,7 +297,12 @@ export function createWorldGround(native = null) {
     for (const s of scenes) { const m = mainlandOf(s.ground); if (m) mainlands.push({...m, x: s.x, z: s.z, key: s.key}); }
     const cx = Math.round(aim.x / SNAP) * SNAP, cz = Math.round(aim.z / SNAP) * SNAP;
     const levelled = scenes.filter(s => s.ground?.levelRadius).map(s => [s.x, s.z, s.ground.levelRadius]);
-    if (surveyed && !geo.store.pending()) settledAt = geo.store.version;
+    // (the survey's shore is charted from the tiles at hand: afresh for new ground, and twice more as finer ones come in)
+    const spot = [frame.id, cx, cz, span].join('/');
+    if (surveyed && (spot !== refined.spot || !geo.store.pending() && refined.left > 0 && geo.store.version !== settledAt)) {
+      refined = {spot, left: spot === refined.spot ? refined.left - 1 : 2};
+      settledAt = geo.store.version;
+    }
     const key = [frame.id, surveyed ? settledAt : 'map', cx, cz, span, mainlands.map(m => m.key).join('+'), ...levelled].join('/');
     if (key !== charted) {
       charted = key;
@@ -402,14 +409,15 @@ export function createWorldGround(native = null) {
       lights: (1 - Math.max(0, Math.min(1, (sun + .14) / .11))) * (sun < -.2 && weather?.sun?.x > 0 ? .72 : 1), daylight: weather?.daylight ?? 1,
       edge: new THREE.Color(home?.color ?? 0x68735a)});
     geo.group.visible = towns.group.visible = surveyed;
-    if (surveyed) for (const s of scenes) if (s.ground && s.entry) yieldPlain(s.entry.scn.group, s.ground);
-    if (surveyed) towns.update({frame, camera, eye: camera.position, aim, angle: 2 / (camera.projectionMatrix.elements[5] * height), pixel, claims: built, night: geo.uniforms.gLights.value,
-      curve: eye ? {x: aim.x, z: aim.z, k: 1 / (2 * 6371008.8)} : null});
+    if (surveyed) for (const s of scenes) if (s.ground && s.entry) { yieldPlain(s.entry.scn.group, s.ground); yieldTraffic(s.entry.scn.group, s.ground); }
+    const about = {frame, camera, eye: camera.position, aim, angle: 2 / (camera.projectionMatrix.elements[5] * height), pixel, claims: built, night: geo.uniforms.gLights.value,
+      curve: eye ? {x: aim.x, z: aim.z, k: 1 / (2 * 6371008.8)} : null};
+    if (surveyed) { towns.update(about); plants.update(about); }
     if (surveyed) land.mesh.visible = false;
     return surveyed;
   }
   function dispose() {
-    towns.dispose(); geo.dispose();
+    plants.dispose(); towns.dispose(); geo.dispose();
     texture.dispose();
     land.uniforms.wfSurvey.value?.dispose();
     flat.dispose();

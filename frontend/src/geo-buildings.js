@@ -7,7 +7,7 @@ import {placeTile} from './geo-terrain.js';
 import {M_DEGREE} from './geo-tiles.js';
 
 export const SQUARE = .02;                     // degrees: two kilometres and a bit
-const KEEP = 14, NEAR = 5200, FAR = 15000, MOST = 8;
+const KEEP = 14, NEAR = 5200, FAR = 15000, MOST = 8, BUDGET = 9e5;                     // (vertices in one picture)
 export function createGeoBuildings(terrain) {
   const group = new THREE.Group(), lights = {value: 0}, material = cityMaterial(lights), kept = new Map();
   group.name = 'surveyed towns';
@@ -63,6 +63,7 @@ export function createGeoBuildings(terrain) {
     };
     look(eye, NEAR); if (aim) look(aim, Math.min(FAR, 4600));
     const list = [...wanted.values()].sort((a, b) => a.d - b.d).slice(0, MOST);
+    let room = BUDGET;
     for (const {e, sample} of list) {
       e.used = clock; kept.set(e.key, e);
       if (e.state === 'none') { if (asking < 3) { asking++; e.state = 'asked'; const id = frameId; terrain.store.build({west: e.west, south: e.south, size: SQUARE, at: e.at, cx: e.cx, cz: e.cz, claims}, data => made(e, data, id)); } continue; }
@@ -75,7 +76,7 @@ export function createGeoBuildings(terrain) {
         e.mesh = new THREE.Mesh(g, material); e.mesh.position.set(e.cx, 0, e.cz); e.mesh.receiveShadow = true; e.mesh.frustumCulled = false; e.mesh.name = 'surveyed town'; group.add(e.mesh); e.mesh.updateMatrixWorld();
       } else if (moved) e.mesh.geometry.attributes.position.needsUpdate = true;
       // (what is smaller than a few samples is left out: the ground carries its roof)
-      { const {items} = e.data, least = (2.6 * sample) ** 2; let end = e.data.position.length / 3; if (least > 30) for (let i = 0; i < items.length; i += 6) if (items[i + 5] < least) { end = items[i + 3]; break; } e.mesh.geometry.setDrawRange(0, end); }
+      { const {items} = e.data, least = (2.6 * sample) ** 2; let end = e.data.position.length / 3; if (least > 30) for (let i = 0; i < items.length; i += 6) if (items[i + 5] < least) { end = items[i + 3]; break; } end = Math.min(end, room - room % 3); room -= end; e.mesh.geometry.setDrawRange(0, end); }
       e.mesh.visible = true; e.mesh.castShadow = sample < 1.6;
     }
     terrain.uniforms.gBuilt.value = list.some(w => w.e.mesh) ? 1 : 0;
