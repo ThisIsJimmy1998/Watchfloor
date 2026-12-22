@@ -37,6 +37,9 @@ export function fieldLeaves(shared) {
           float bough = texture2D(wfLeafMap, leaf * .216 + .004 * wfBranch.zx).g - .5;
           float fleck = texture2D(wfLeafMap, leaf * .948).b - .5;
           diffuseColor.rgb *= 1. + vec3(.34, .2, .1) * bough + .16 * fleck;
+          // The rim of a far crown's picture filters toward the sky it was taken
+          // against. Seen over a wood it is the shade between two crowns.
+          if (vMapUv.y > .25 && vMapUv.y < .75) diffuseColor.rgb *= mix(.42, 1., smoothstep(.5, .97, diffuseColor.a));
         }
       #else
         vec2 canopy = wfBranch.xz + wfBranch.y * vec2(.63, -.92);

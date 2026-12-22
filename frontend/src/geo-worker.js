@@ -113,7 +113,7 @@ export function geoWorker(port) {
   // the middle of an edge to both sides, and the edge's own line is pulled straight). Nothing is added: a plot keeps its
   // colour and its outline to within a cell. The fourth byte is how sharp an edge runs there: a bund, a hedge, a kerb.
   // Returns the way the edges round each place run, 0 to 1 for a half turn from east through south, or null where the survey is not that fine.
-  function sharpen(out, req, sources) {
+  function sharpen(out, req, sources, cover) {
     const fine = sources.find(s => s.level === 2 && s.value.c);
     if (!fine) return null;
     const cell = fine.deg / fine.value.c.width, step = req.size / C, ratio = cell / step, m = 8, n = C + 2 * m;
@@ -146,7 +146,7 @@ export function geoWorker(port) {
       const y = (-north + (j - m + .5) * step) / cell - y0 - .5, a = Math.floor(y), t = cubic(y - a), r = 3 * n;
       for (let i = 0, o = j * r, s = a * r; i < r; i++, o++, s++) u[o] = rows[s - r] * t[0] + rows[s] * t[1] + rows[s + r] * t[2] + rows[s + 2 * r] * t[3];
     }
-    const L = new Float32Array(n * n), S = new Float32Array(n * n), turns = Math.min(9, Math.round(2 + 1.3 * ratio));
+    const soft = new Float32Array(u), L = new Float32Array(n * n), S = new Float32Array(n * n), turns = Math.min(9, Math.round(2 + 1.3 * ratio));
     let v = new Float32Array(u);
     for (let turn = 0; turn < turns; turn++) {
       for (let i = 0, o = 0; i < n * n; i++, o += 3) L[i] = .3 * u[o] + .59 * u[o + 1] + .11 * u[o + 2];
@@ -162,8 +162,9 @@ export function geoWorker(port) {
       const swap = u; u = v; v = swap;
     }
     for (let j = 0, o = 0; j < C; j++) for (let i = 0; i < C; i++, o += 4) {
-      const q = (j + m) * n + i + m, k = 3 * q; out[o] = clamp(u[k] + .5, 255); out[o + 1] = clamp(u[k + 1] + .5, 255); out[o + 2] = clamp(u[k + 2] + .5, 255);
-      out[o + 3] = clamp(9 * Math.hypot(L[q + 1] - L[q - 1], L[q + n] - L[q - n]) - 24, 255);
+      // (a forest has no plots: its shades run into one another)
+      const q = (j + m) * n + i + m, wild = .8 * cover[o] / 255; for (let k = 0; k < 3; k++) out[o + k] = clamp(u[3 * q + k] * (1 - wild) + soft[3 * q + k] * wild + .5, 255);
+      out[o + 3] = (1 - wild) * clamp(9 * Math.hypot(L[q + 1] - L[q - 1], L[q + n] - L[q - n]) - 24, 255);
     }
     // which way the ground is parcelled, from the slopes of brightness over ninety metres round each cell
     const J = [0, 1, 2].map(() => new Float32Array(w * h)), spread = a => { for (const [d, len, by, count] of [[1, w, w, h], [w, h, 1, w]]) for (let j = 0; j < count; j++) { const line = new Float32Array(len); let sum = 0; for (let i = -4; i < len; i++) { sum += a[j * by + Math.min(len - 1, i + 4) * d]; if (i > 4) sum -= a[j * by + (i - 5) * d]; if (i >= 0) line[i] = sum; } for (let i = 0; i < len; i++) a[j * by + i * d] = line[i]; } };
@@ -320,7 +321,7 @@ export function geoWorker(port) {
       if (s.value.k) paint(cover, C, req, s.value.k, s.deg, s.west, s.south + s.deg, putCover);
     }
     for (let o = 3; o < colour.length; o += 4) colour[o] = 0;
-    const way = sharpen(colour, req, sources);
+    const way = sharpen(colour, req, sources, cover);
     const read = ground(sources.filter(s => s.value.h).map(s => ({west: s.west, south: s.south, deg: s.deg, h: s.value.h, top: s.level === top})));
     const height = new Float32Array(H * H), north = req.south + req.size;
     let low = Infinity, high = -Infinity, rough = 0;
@@ -368,9 +369,30 @@ export function geoWorker(port) {
   // with walls to the ground on a slope and a pitched roof on a small house. The vertices are city-build.js's: position,
   // normal, colour, tone (radar, infrared) and face (metres along the wall, metres up it or minus one and less on a roof, a number
   // for the building), so that one material paints a town whoever laid it out.
-  const HOUSE = [[0.46, .13, .09], [.36, .34, .31], [.30, .29, .27], [.42, .40, .37], [.12, .19, .28], [.29, .10, .07], [.50, .49, .46], [.24, .22, .20], [.17, .24, .17]];
-  const WALL = [[.52, .49, .43], [.60, .57, .50], [.42, .40, .37], [.55, .50, .41], [.47, .48, .47], [.62, .60, .56]];
+  // Roofs and walls are the region's: painted and rusting sheet in the Philippines, grey decks, red tile and blue steel in
+  // southern China, pale concrete decks on Guam. A colour appears as often as it is listed.
+  const RUST = [.27, .15, .095], ZINC = [.47, .47, .46], GREY = [.31, .30, .28], RED = [.38, .11, .075], BLUE = [.13, .22, .35], GREEN = [.15, .26, .17], DECK = [.42, .40, .36], PALE = [.60, .58, .54], TILE_ = [.36, .165, .10];
+  const HOUSE = {ph: [ZINC, ZINC, ZINC, GREY, GREY, RUST, RUST, RUST, RED, RED, BLUE, GREEN, DECK, [.36, .30, .25]], cn: [DECK, DECK, GREY, GREY, [.35, .34, .33], TILE_, TILE_, PALE, [.10, .20, .40]], gu: [PALE, PALE, PALE, DECK, DECK, ZINC, [.52, .47, .40], [.36, .42, .38], RED]};
+  const WALL = {ph: [[.52, .49, .43], [.60, .57, .50], [.42, .40, .37], [.55, .50, .41], [.47, .48, .47], [.36, .42, .40], [.58, .46, .38]], cn: [[.60, .59, .56], [.52, .49, .44], [.62, .58, .50], [.46, .45, .44], [.57, .50, .43]], gu: [[.64, .62, .57], [.60, .56, .47], [.52, .55, .52], [.62, .55, .48]]};
   const TALL = [4.2, 4.2, 8.5, 8, 11, 6, 7.5, 9, 14, 4];
+  const regionOf = (lat, lon) => lon > 135 ? 'gu' : lat > 17.5 && lon < 119 ? 'cn' : 'ph';
+  // A building's height where the survey has none, from its kind, its footprint and how closely its neighbours stand
+  // (`dense`, the share of ground under roofs about it). `r` are its own numbers, 0 to 1. The rules of thumb are the region's:
+  // terraces of four to seven storeys and slab towers in a Chinese town, towers only in the heart of Manila.
+  function heightFor(region, kind, area, dense, lat, lon, r) {
+    if (kind > 2 && kind !== 6) return TALL[kind] * (.75 + .5 * r(1));
+    if (region === 'cn') {
+      if (area > 330 && area < 1900 && dense > .05 && dense < .34 && r(5) > .58) return 34 + 56 * r(1);
+      if (area > 160 && area < 2600) return 3.1 * Math.round(3 + 4 * r(1));
+      return area < 160 ? 3.2 * (1 + Math.floor(2.7 * r(2))) : 8 + 5 * r(1);
+    }
+    if (region === 'ph' && lat > 14.45 && lat < 14.68 && lon > 120.96 && lon < 121.09) {
+      if (area > 500 && area < 3200 && r(5) > .8) return 28 + 75 * r(1) * r(3);
+      return area < 220 ? 3.1 * (1 + Math.floor(2.8 * r(2))) + .8 : 3.4 * (2 + Math.floor(4 * r(1)));
+    }
+    if (region === 'gu') return area < 420 ? 3.3 + .7 * r(1) + (r(2) > .85 ? 3 : 0) : area < 1500 ? 4.5 + 4 * r(1) : 7 + 4 * r(1);
+    return area < 260 ? 3 + 1.5 * r(1) + (r(2) > .74 ? 3 : 0) : area < 700 ? (r(2) > .5 ? 7.2 : 4.6) + r(1) : 7 + 3 * r(1);
+  }
   function triangles(ring) {
     const left = ring.map((_, i) => i), out = [], cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     let guard = 4 * ring.length;
@@ -465,6 +487,9 @@ export function geoWorker(port) {
       listed.push({kind: b.kind, value: b.value, points, west, south, deg, broad: Math.abs(area)});
     }
     listed.sort((a, b) => b.broad - a.broad);
+    // the share of ground under roofs, in cells of about 220 m
+    const under = new Float32Array(144), plotOf = (lat, lon) => Math.max(0, Math.min(11, Math.floor((lat - req.south) / req.size * 10) + 1)) * 12 + Math.max(0, Math.min(11, Math.floor((lon - req.west) / req.size * 10) + 1));
+    for (const {broad, points, west, south, deg} of listed) under[plotOf(south + (points[1] / 65535 * 1.2 - .1) * deg, west + (points[0] / 65535 * 1.2 - .1) * deg)] += broad / (req.size * M / 10) ** 2;
     for (const {kind, value, points, west, south, deg} of listed) {
       const m = points.length / 2;
       if (n > 26e4) break;                                  // (a city's square is drawn without its smallest sheds)
@@ -482,20 +507,21 @@ export function geoWorker(port) {
       if (low === Infinity) low = high = 0;
       const seed = (Math.imul(Math.round(lon * 1e6), 73856093) ^ Math.imul(Math.round(lat * 1e6), 19349663)) >>> 0, r = k => ((seed >>> (3 * k)) % 97) / 97, id = seed % 100000;
       const small = area < 260 && kind < 3, y0 = Math.max(low + .3 * (high - low), .8),       // (dug into a slope, not stood on stilts over it)
-         up = value || (small ? 3 + 2.4 * r(1) * (r(2) > .7 ? 2 : 1) : TALL[kind] * (.75 + .5 * r(1))), seen = shade(lon, lat);
-      let roof = kind === 7 ? [.62, .62, .6] : HOUSE[Math.floor(r(3) * HOUSE.length)];
+         region = regionOf(lat, lon), up = value || heightFor(region, kind, area, under[plotOf(lat, lon)], lat, lon, r), seen = shade(lon, lat), roofs = HOUSE[region], walls = WALL[region];
+      let roof = kind === 7 ? [.62, .62, .6] : roofs[Math.floor(r(3) * roofs.length)];
+      // (no two sheets weather alike)
+      roof = roof.map(v => v * (.82 + .36 * r(6)));
       // (a roof broader than the survey's cells is the colour the survey saw)
       if (seen) { const own = area > 420 ? .8 : area > 160 ? .4 : .22; roof = roof.map((v, i) => v * (1 - own) + 1.15 * seen[i] * own); }
-      const from = n; raise(ring, Math.max(0, low) - 2.5, y0, y0 + up, WALL[Math.floor(r(4) * WALL.length)], roof, id, {pitch: m === 4 && area < 420 && kind !== 7 ? Math.min(2.6, .16 * Math.sqrt(area)) + .5 : 0});
+      const from = n; raise(ring, Math.max(0, low) - 2.5, y0, y0 + up, walls[Math.floor(r(4) * walls.length)], roof, id, {pitch: m === 4 && kind !== 7 && up < 12 && (region === 'ph' ? area < 420 : region === 'cn' ? area < 190 && r(5) > .45 : area < 300 && r(5) > .7) ? Math.min(2.6, .16 * Math.sqrt(area)) + .5 : 0});
       items.push(middle[0], middle[1], y0, from, n - from, area);
     }
     trim();
     return {position: pos.slice(0, 3 * n), normal: nor.slice(0, 3 * n), color: col.slice(0, 3 * n), tone: ton.slice(0, 2 * n), face: fac.slice(0, 3 * n), items: new Float32Array(items)};
   }
 
-  // ---- the detail every tile shares, too fine for any survey: two tileable pictures of 512 cells
-  //   grit    three sizes of unevenness: broad, middling, fine, and a number for each cell
-  //   crowns  a canopy from above, 256 m of it: how each crown leans east and south, its height, a number for each tree
+  // ---- the detail every tile shares, too fine for any survey: a tileable picture of 512 cells
+  // holding three sizes of unevenness, middling, broad and fine, and a number for each cell.
   function detail() {
     const n = 512; let s = 20261221;
     const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }, byte = v => Math.max(0, Math.min(255, Math.round(255 * v)));
@@ -506,24 +532,7 @@ export function geoWorker(port) {
     for (const [k, a] of [[24, 1], [52, .8], [110, .6], [230, .4]]) octave(k, a, middle);
     for (const [k, a] of [[128, .9], [256, 1]]) octave(k, a, fine);
     for (let i = 0; i < n * n; i++) { grit[4 * i] = byte(.5 + .55 * middle[i]); grit[4 * i + 1] = byte(.5 + .62 * broad[i]); grit[4 * i + 2] = byte(.5 + .75 * fine[i]); grit[4 * i + 3] = byte(rnd()); }
-    // crowns of every size from a sapling's to an old tree's: the tallest over a point is what is seen of them
-    const height = new Float32Array(n * n), tint = new Float32Array(n * n).fill(.35);
-    for (const [cells, low, high, tall] of [[70, .38, .7, .5], [38, .34, .62, .78], [21, .26, .46, 1]]) for (let q = 0; q < cells; q++) for (let p = 0; p < cells; p++) {
-      if (cells === 21 && rnd() < .5) continue;
-      const cx = (p + rnd()) / cells * n, cy = (q + rnd()) / cells * n, r = (low + (high - low) * rnd()) * n / cells, top = tall * (.7 + .3 * rnd()), id = rnd(), lobes = 3 + Math.floor(3 * rnd()), turn = 6.28 * rnd(), wide = Math.ceil(r * 1.2);
-      for (let y = -wide; y <= wide; y++) for (let x = -wide; x <= wide; x++) {
-        const d = Math.hypot(x, y) / (r * (1 + .14 * Math.sin(lobes * Math.atan2(y, x) + turn)));
-        if (d >= 1) continue;
-        const o = ((Math.floor(cy) + y + n) % n) * n + (Math.floor(cx) + x + n) % n, h = top * (.3 + .7 * Math.sqrt(1 - d * d));
-        if (h > height[o]) { height[o] = h; tint[o] = id; }
-      }
-    }
-    for (let i = 0; i < n * n; i++) height[i] = Math.max(0, height[i] + .2 * fine[i] + .1 * middle[i]);
-    const crowns = new Uint8Array(n * n * 4), at = (i, j) => height[((j + n) % n) * n + (i + n) % n];
-    for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o += 4) {
-      crowns[o] = byte(.5 + 1.3 * (at(i + 1, j) - at(i - 1, j))); crowns[o + 1] = byte(.5 + 1.3 * (at(i, j + 1) - at(i, j - 1))); crowns[o + 2] = byte(at(i, j)); crowns[o + 3] = byte(tint[j * n + i]);
-    }
-    return [chain(grit, n), chain(crowns, n)];
+    return chain(grit, n);
   }
 
   // Requests are served two at a time, the last asked for first: what the camera looks at now matters more than what
@@ -546,7 +555,7 @@ export function geoWorker(port) {
       base = data.base; levels = data.index.levels; areas = data.index.areas || [];
       // (an index from before it named its files is the first sample's: PNG and JPEG)
       files = {h: 'height.png', c: 'colour.jpg', k: 'cover.png', b: 'buildings.bin', r: 'roads.bin', ...data.index.files};
-      const [grit, crowns] = detail(); port.postMessage({op: 'detail', grit, crowns}, [...grit, ...crowns].map(a => a.buffer));
+      if (data.detail !== false) { const grit = detail(); port.postMessage({op: 'detail', grit}, grit.map(a => a.buffer)); }
     } else if (data.op === 'tile') { waiting.push(data); next(); }
     else if (data.op === 'build') { waiting.unshift(data); next(); }
     else if (data.op === 'drop') { const i = waiting.findIndex(r => r.id === data.id); if (i >= 0) { waiting.splice(i, 1); port.postMessage({op: 'tile', id: data.id, ok: false, dropped: true}); } }

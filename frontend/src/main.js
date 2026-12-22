@@ -21,6 +21,7 @@ import {canGaze} from './sensor-aim.js';
 import {startCamera} from './camera-session.js';
 import {cameraAccess, feedAccess} from './feed-access.js';
 import {cameraCache} from './sensor-view.js';
+import {geoLibrary} from './geo-tiles.js';
 import {mountExploitation} from './exploit.js';
 import {mountReportDesk} from './report-desk.js';
 import {outbriefHtml, downloadOutbrief} from './outbrief.js';
@@ -93,6 +94,8 @@ function render(root, payload, api) {
       options: {coverage: true, weather: true, orbits: true, labels: true, trails: true, threats: true, counterspace: true, cinematic: false, quality: 'high'},
       hold: {passes: 'all', events: true}, raf: 0, lastUI: 0, lastPanel: 0, briefing: !payload.meta?.briefed, modal: null, lastCheckpoint: performance.now(),
       highWater: Math.max(payload.meta?.committed_time || 0, payload.meta?.playback_high_water || 0), alert: null, raised: new Set()};
+    // The surveyed country round every base and requirement is made ready while the watch opens (geo-tiles.js).
+    void geoLibrary().warm([...Object.values(payload.bases || {}), ...payload.pirs].filter(p => Number.isFinite(p.lat)));
     S.radio = createRadio(radioBank, safeStorage(), S.sound);
     S.unlockAudio = () => {
       const {ambient} = S.radio.settings;
