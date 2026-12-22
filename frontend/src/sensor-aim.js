@@ -62,8 +62,8 @@ function passWeight(pass, from, t) {
 // Where the picture of a requirement is centred. The rules' point is what every access, range, angle and sharpness is
 // worked out at, and it is not moved. But the real island is drawn where the island is, and the radar station of Fiery
 // Cross stands a kilometre from the point the RADARS rule names, which is open sea. The picture of such a site is centred on
-// the subject itself, [east, south] metres from the rule's point; steering is measured from there, and an exposure's `aim`
-// is recorded from the rule's point as ever.
+// the subject itself, [east, south] metres from the rule's point; steering is measured from there, and an exposure
+// keeps that point as its `ref`, with the offset that was displayed as its `aim`.
 export const SUBJECT = {RADARS: STATION_FROM_RADARS};
 const subjectOf = pir => !pir.aim && SUBJECT[pir.key] || [0, 0];
 export function subjectPoint(pir, t) {
@@ -278,7 +278,8 @@ export function viewOfShot(world, sim, shot) {
     scenes: world.pirs.map(p => ({pir: p, ccd: p.id === pir.id ? !!done.ccd : !radar && fx.ccd.has(p.sector) && !!p.deceivable}))}, (site, at) => siteState(world, sim, site, at));
 }
 // The point of the Earth an exposure's record is laid out about: the site of a fixed requirement; for a subject
-// under way the estimate the sensor was cued to when the exposure was taken, which the record keeps (`ref`).
+// under way the estimate the sensor was cued to when the exposure was taken, and for a site in SUBJECT the subject's own
+// place, which the record keeps (`ref`).
 // The measuring tool's metres and the exposure's `aim` are east and south of this point, so a mark on the
 // exposure is a place on the Earth.
 export const refOf = (pir, shot) => shot.ref || {lat: pir.lat, lon: pir.lon};
@@ -291,12 +292,12 @@ export const placeOn = (pir, shot, point) => toGeo(refOf(pir, shot), point.x, po
 // nothing. `visible(view, pir)` is the share of a requirement's evidence a view shows (sensor-view.js).
 export function exposureOf(world, sim, source, t, sight, size, visible) {
   const offer = x => {
-    const ref = aimPoint(x.pir, t), own = x.pir.id === sight.chosen.pir.id, [sx, sz] = subjectOf(x.pir), offset = own ? {x: sight.steer.x + sx, z: sight.steer.z + sz} : toLocal(ref, sight.at);
-    const look = own ? sight.look : sightOf(world, sim, source, t, {selected: x.pir.id, pan: {x: offset.x - sx, z: offset.z - sz}, field: sight.field, size, mode: sight.mode, feed: sight.feed}).look, frame = exposureFrame(sight, x.pir);
+    const ref = subjectPoint(x.pir, t), own = x.pir.id === sight.chosen.pir.id, offset = own ? sight.steer : toLocal(ref, sight.at);
+    const look = own ? sight.look : sightOf(world, sim, source, t, {selected: x.pir.id, pan: offset, field: sight.field, size, mode: sight.mode, feed: sight.feed}).look, frame = exposureFrame(sight, x.pir);
     // (a requirement whose sensor limits do not let it look here is not offered)
     if (!own && (!look.at || km(look.at, sight.at) > .05)) return null;
     const view = {...sight.view, ...look, at: sight.at, ...frame, flare: look.dazzle ? {lat: ref.lat, lon: ref.lon} : null};
-    return {pir: x.pir, look, offset, frame, view, seen: visible(view, x.pir), ref: x.pir.aim ? {lat: ref.lat, lon: ref.lon} : null};
+    return {pir: x.pir, look, offset, frame, view, seen: visible(view, x.pir), ref: x.pir.aim || SUBJECT[x.pir.key] ? {lat: ref.lat, lon: ref.lon} : null};
   };
   let taken = offer(sight.chosen);
   if (!taken.seen) for (const other of sight.targets) {
