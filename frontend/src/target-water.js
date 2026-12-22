@@ -826,6 +826,9 @@ const seaMain = /* glsl */`
     float roll = pow(max(0., sin(shore * 6.2832 / (19. + 10. * along) - wfGust.x * 700. + along * 9.)), 5.) * broken;
     float surf = roll * smoothstep(reach, reach * .35, shore) * smoothstep(1.5, 6., shore) * smoothstep(.12, .5, seaward) * smoothstep(.75, .95, surfable);
     float swash = (1. - smoothstep(1.2 + 7. * seaward, 2.5 + 11. * seaward, shore + 3.5 * (lace - .5)));
+    // on armour stone and rock the wash comes in patches, where a wave has just run up between the blocks
+    float stone = 1. - smoothstep(.62, .86, surfable);
+    swash *= mix(1., .75 * smoothstep(.5, .7, .6 * wfGrain(wp / 17. + 3.).r + .4 * along) * smoothstep(.1, .7, seaward), stone);
     float edge = (1. - smoothstep(.0, 1.6, shore)) * .5;                    // even the calmest beach has a wet white line
     float lipDist = 5.5 + 8. * seaward + (lump.r - .5) * 5. + spray * 3.;
     float sweep = abs(shore - lipDist - 2. * sin(wfGust.x * 450. + along * 5.));
@@ -1207,6 +1210,8 @@ vec3 wfKelvin(vec2 q, float x0, float k0, float pixel, float gain) {
   float kd = k0 * (1. + td * td), seenD = (1. - smoothstep(.2, .45, pixel * kd / 6.2832)) * exp(-kd * wfHull.y * .11);
   float ad = decay * seenD * (1.2 - .7 * root);
   float pd = k0 * xi * (1. + t * td) * sqrt(1. + td * td);
+  // (across the track a camera sees the transverse waves far more faintly than the arms: their faces are gentler)
+  if (wfSensor < .5) at *= .62;
   float st = at * cos(pt), sd = ad * cos(pd + .8);
   float side = sign(q.y);
   vec2 nt = normalize(vec2(-1., side * tt)), nd = normalize(vec2(-1., side * td));
@@ -1331,12 +1336,14 @@ const wakeFragment = /* glsl */`
       float facing = 3.2 * dot(worldSlope, sunWay.xz) + 2.2 * dot(worldSlope, -toEye.xz) * (1. - toEye.y);
       vec3 halfWay = normalize(sunWay + toEye);
       vec2 need = -halfWay.xz / max(halfWay.y, .05);
-      float inGlint = exp(-dot(need, need) / .04) * 6.;                    // inside the sun's glitter the pattern stands out many times over
+      float inGlint = exp(-dot(need, need) / .04) * 2.4;                   // inside the sun's glitter the pattern stands out all the more
       facing *= 1. + inGlint;
-      wfAdd = (skyLight * vec3(.034, .05, .066) + sunLight * .012 * inGlint) * clamp(facing, 0., 4.);
+      // The light comes off the ripples riding each wave, so a crest is a band of grains and not a smooth stroke.
+      facing *= mix(1., clamp(2.6 * fines.g * fines.r + .9 * (suds.g - .3) * zoom, 0., 2.2), detail) * (.9 + 2. * ripples.b);
+      wfAdd = (skyLight * vec3(.034, .05, .066) + sunLight * .012 * inGlint) * clamp(facing, 0., 1.7);
       wfKeep = 1. - clamp(-facing, 0., 1.) * .38;
       // the scar: water stirred smooth and aerated, a shade lighter and greener than the sea beside it
-      wfAdd += skyLight * vec3(.019, .073, .084) * mist * (.58 + .84 * streak.b);
+      wfAdd += skyLight * vec3(.036, .094, .104) * mist * (.58 + .84 * streak.b);
       float cloud = (flanks + sideSpray) * (.58 + .53 * rolls.b) * (1. - .89 * foamHere);
       wfAdd += skyLight * vec3(.025, .117, .136) * cloud;
       wfKeep *= 1. - .18 * mist;

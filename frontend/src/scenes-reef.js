@@ -225,7 +225,7 @@ export function layIsland(g, site) {
   // and round the southern tip, and broad and broken to the north-east, where the natural reef runs on. Its front falls
   // straight to deep water. The flat stops short off the small basin, whose approach is dredged.
   const edge = rounded(REEF_EDGE.map(at));
-  lagoon(g, edge, {depth: 5.2, rim: [...edge, edge[0]], zones: {crest: 1.9, back: 4.1, outer: (x, z) => 30 + 90 * drift(x, z, 330, 31), slope: (x, z) => 110 + 120 * drift(x, z, 600, 32),
+  lagoon(g, edge, {depth: 6.5, rim: [...edge, edge[0]], zones: {crest: 2.1, back: 4.6, outer: (x, z) => 30 + 90 * drift(x, z, 330, 31), slope: (x, z) => 110 + 120 * drift(x, z, 600, 32),
     flat: (x, z) => 90 + 190 * drift(x, z, 480, 33), apron: 260, front: 120}});
   for (const [u, v, rx, rz, depth] of [[2560, 60, 760, 620, 8], [2950, 620, 700, 500, 11]]) shallows(g, ...at([u, v]), rx, rz, 0x3a9c9c, .5, {depth, reef: true});
   // The exposed coral cools faster than the heavy pavement. Let the
