@@ -29,8 +29,11 @@ jobs:
           cache: pip
           cache-dependency-path: scripts/geodata/requirements.txt
       - run: pip install -r scripts/geodata/requirements.txt
+      - run: sudo apt-get install -y -q osmium-tool
+      - name: Bring the last extracts, so that only what changed is fetched
+        run: git clone -q --depth 1 -b geodata-cache "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" _previous || mkdir _previous
       - name: Fetch and extract
-        run: python scripts/geodata/run.py --out _geodata
+        run: python scripts/geodata/run.py --out _geodata --previous _previous --wave "$(cat scripts/geodata/WAVE)"
       - name: Store the extracts on geodata-cache
         run: |
           cd _geodata
