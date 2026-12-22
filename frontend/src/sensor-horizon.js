@@ -956,7 +956,7 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
       // (and the creases between a cloud's heads are darker than the heads)
       float crease = trunk ? mix(.58, 1., smoothstep(-.014, .004, k.turret)) : mix(.42, 1., smoothstep(-150., 55., k.bump));
       color = (direct + mix(hCloudAmb, vec3(lum(hCloudAmb)), .64) * 1.1 * mix(.44, 1., lift) * (1. - .25 * k.core)) * crease;
-      if (!trunk) color *= mix(.6, 1.04, smoothstep(.05, .8, k.cell));
+      if (!trunk) color *= mix(.42, 1.06, smoothstep(.12, .82, k.cell));
       color *= mix(.62, 1., cloudMix);
       #ifdef FLASH
         float off2 = dot(mapOf(p) - hStrike, mapOf(p) - hStrike);

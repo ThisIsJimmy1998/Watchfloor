@@ -168,7 +168,7 @@ function skyTable() {
 // The night's own light (stars, airglow, the glow of towns), which never goes out.
 export const NIGHT = [.0055, .0068, .0098];
 const total = (sun, S, E) => .3 * (S[0] * Math.max(sun, 0) + E[0]) + .59 * (S[1] * Math.max(sun, 0) + E[1]) + .11 * (S[2] * Math.max(sun, 0) + E[2]);
-const EXPOSURE_NIGHT = 44, wanted = y => .34 + 2.85 * smooth(-.16, .45, y);
+const EXPOSURE_NIGHT = 44, wanted = y => .34 + 2.72 * smooth(-.16, .45, y);
 // The light on level ground in clear air with the sun at `y` (the sine of its elevation): direct light square to the
 // sun, the sky's, and how far the camera has opened. The ground is let go darker as the day ends, as an eye sees it,
 // but never by more than the lens can make up.
@@ -192,7 +192,7 @@ export function lightOn({sun: {y}, cover = 0, rain = 0, fog = 0}, low = 0, facin
   const sunNow = clear.sun.map(v => v * direct), ground = [.055 + .235 * low, .075 + .195 * low, .06 + .16 * low];
   const bounce = ground.map((g, c) => g * (sunNow[c] * up + sky[c])), want = wanted(y) * (1 - .12 * closed - .1 * rain);
   const glare = facing > 0 && y < .4 ? facing * (1 - smooth(.12, .4, y)) * total(0, [0, 0, 0], skyRadiance(5, .14, y, .14 * y + .99 * Math.sqrt(Math.max(0, 1 - y * y)) * .9, haze)) * (1 - .8 * closed) : 0;
-  return {sun: sunNow, sky, bounce, haze, overcast: closed, exposure: clamp(1 / (((1 - above) * total(y, sunNow, sky) + above * white) / want + glare / .42), .3, EXPOSURE_NIGHT)};
+  return {sun: sunNow, sky, bounce, haze, overcast: closed, exposure: clamp(1 / (((1 - above) * total(y, sunNow, sky) + above * white * (1 + .4 * closed)) / want + glare / .42), .3, EXPOSURE_NIGHT)};
 }
 // The air of a plan picture along one line of sight: from a collector `metres` from a point of the ground, seen from
 // there at `elevation` (radians), to `short` metres above it. `toward` is the way from the ground to the collector.
@@ -372,10 +372,10 @@ export function releaseSky(renderer) {
 // A daylight camera's curve, in place of ACES, which burns pale concrete and turns foliage fluorescent. Straight up to
 // a middle grey, so an albedo under the noon sun is shown as that albedo, then a long shoulder that holds cloud tops
 // and the sky round the sun. Set `renderer.toneMapping = THREE.CustomToneMapping` for an optical picture.
-export const TONE = 'vec3 CustomToneMapping( vec3 color ) { color = max(color * toneMappingExposure, vec3(0.)); color *= (color + .006) / (color + .018); color = mix(color, vec3(dot(color, vec3(.2126, .7152, .0722))), .06); vec3 z = max(color - .36, 0.) / .64; return min(color, vec3(.36)) + .64 * z / pow(1. + pow(z, vec3(1.35)), vec3(.7407407)); }';
+export const TONE = 'vec3 CustomToneMapping( vec3 color ) { color = max(color * toneMappingExposure, vec3(0.)); color *= (color + .005) / (color + .021); color = mix(color, vec3(dot(color, vec3(.2126, .7152, .0722))), .06); vec3 z = max(color - .36, 0.) / .64; return min(color, vec3(.36)) + .64 * z / pow(1. + pow(z, vec3(1.35)), vec3(.7407407)); }';
 const chunk = THREE.ShaderChunk, plain = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
 if (!chunk.tonemapping_pars_fragment.includes(TONE)) {
   if (!chunk.tonemapping_pars_fragment.includes(plain)) throw new Error('sky-model: three.js has changed its tone mapping chunk');
   chunk.tonemapping_pars_fragment = chunk.tonemapping_pars_fragment.replace(plain, TONE);
 }
-export const toneOf = x => { x = Math.max(0, x); x *= (x + .006) / (x + .018); const z = Math.max(x - .36, 0) / .64; return Math.min(x, .36) + .64 * z / (1 + z ** 1.35) ** (1 / 1.35); };
+export const toneOf = x => { x = Math.max(0, x); x *= (x + .005) / (x + .021); const z = Math.max(x - .36, 0) / .64; return Math.min(x, .36) + .64 * z / (1 + z ** 1.35) ** (1 / 1.35); };

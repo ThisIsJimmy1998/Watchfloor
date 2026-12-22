@@ -814,7 +814,7 @@ function initializeSensorView(world, build, renderer) {
       // scatters down, the ground by what it sends back. The camera's exposure is in the lights, so that a material need not know it.
       const across = view.free && Math.hypot(s.x, s.z) > 1e-4 ? (Math.sin(view.free.yaw * RAD) * s.x - Math.cos(view.free.yaw * RAD) * s.z) / Math.hypot(s.x, s.z) : -1;
       const facing = view.free ? (.5 + .5 * across) ** 2 * unit((view.free.pitch + 25) / 20) : 0;
-      lit = lightOn(wx, low, facing, view.free ? unit((view.free.alt - 1200) / 2400) : .6);
+      lit = lightOn(wx, low, facing, view.free ? unit((view.free.alt - 1200) / 2400) : .5);
       const e = lit.exposure, day = Math.max(...lit.sun);
       shadows = day > 1e-3;
       intensity = day * e;

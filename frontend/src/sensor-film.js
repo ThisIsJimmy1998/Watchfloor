@@ -29,7 +29,8 @@ float wfHollow(vec2 uv, float centre) {
   float turn = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(.06711056, .00583715)))), sum = 0.;
   for (int i = 0; i < 4; i++) {
     float a = (float(i) + turn) * .78539816, px = r * (.3 + .7 * fract(turn + .618 * float(i)));
-    vec2 off = vec2(cos(a), sin(a)) * px * unitPx;
+    vec2 off = vec2(cos(a), sin(a)) * px * unitPx, side = abs(uv - .5) + abs(off);
+    if (max(side.x, side.y) > .5) continue;                     // (a pair needs both its ends in the picture)
     sum += max(0., wfRise(uv + off, centre, px) + wfRise(uv - off, centre, px) - .06);
   }
   return 1. - min(.42, .15 * sum) * smoothstep(4.5, 9., r);
