@@ -91,14 +91,23 @@ def recent(cache, t):
     return np.rint(look).astype(np.uint8), rgb, nir
 
 
+def without_cloud(r, blank):
+    """A reef tile's colour with the scraps of cloud over open sea and the gaps
+    between passes painted as the sea beside them. `blank`: nothing is mapped near."""
+    colour = r[0]; i = (np.arange(1000) * .36 + .5).astype(int); sea = blank[np.ix_(i, i)]
+    cloud = nd.binary_dilation(sea & (r[2] > .05) | (r[1].max(-1) < .001), iterations=12) & sea; clear = sea & ~cloud
+    if not cloud.any() or clear.mean() < .02: return colour
+    out = colour.copy(); out[cloud] = np.median(colour[clear], 0); return out
+
+
 def shore_nodes(cache, t):
-    """Whether each node of a tile looks dry, and its reflectance. White cloud left in the median is not land."""
+    """Whether each node of a tile looks dry, and its reflectance."""
     if t not in cache.shore:
         r = recent(cache, t); cache.shore[t] = None
         if r:
             i = np.minimum((np.arange(NODES[2]) * (1000 / (NODES[2] - 1))).astype(int), 999); cut = np.ix_(i, i)
             rgb = nd.uniform_filter(r[1].astype(np.float32), (3, 3, 1))[cut]
-            cache.shore[t] = (nd.uniform_filter(r[2].astype(np.float32), 3)[cut] > .11) & (rgb[..., 2] < .28), rgb.astype(np.float32)
+            cache.shore[t] = (nd.uniform_filter(r[2].astype(np.float32), 3)[cut] > .11), rgb.astype(np.float32)
     return cache.shore[t]
 
 
@@ -325,7 +334,7 @@ def fit_runways(cache, runways):
             x, y = codec.tile_of(o, a, per); g = cache.grid(2, x, y, "dem.npz")
             h.append(np.nan if g is None else g[min(m, round((y + 1 - a * per) * m)), min(m, round((o * per - x) * m))] / 10)
         h = np.array(h); ok = ~np.isnan(h)
-        if ok.sum() < 60 or np.nanmedian(h) < .6: continue      # (on land made since GLO-30 there is nothing to fit)
+        if ok.sum() < 60 or np.nanmean(h < .3) > .1: continue      # (on land made since GLO-30 there is nothing to fit)
         for _ in range(4):                                  # (aircraft and vehicles stand proud of the pavement: drop outliers)
             fit = np.polynomial.polynomial.polyfit(t[ok] * 2 - 1, h[ok], 4); d = h - np.polynomial.polynomial.polyval(t * 2 - 1, fit)
             ok = ~np.isnan(h) & (np.abs(d) < max(.8, 2 * np.nanstd(d[ok])))
@@ -377,13 +386,16 @@ def roads_of(osm, tiles):
 
 
 # ------------------------------------------------------------------------------------------------ the bake
-def field_mask(x, y, pad, features_by_area):
+FIELD = ("runway", "taxiway", "apron", "aerodrome")
+
+
+def field_mask(x, y, pad, features_by_area, kinds=FIELD):
     """Nodes on an aerodrome's ground (its outline, runways, taxiways and aprons)."""
     from PIL import ImageDraw
     n = NODES[2] + 2 * pad; m = NODES[2] - 1; im = Image.new("1", (n, n)); d = ImageDraw.Draw(im)
     for (w, s), fs in features_by_area:
         for f in fs:
-            if f["k"] not in ("runway", "taxiway", "apron", "aerodrome") or f["g"] == "point": continue
+            if f["k"] not in kinds or f["g"] == "point": continue
             p = np.asarray(f["p"]).reshape(-1, 2) * 1e-6 + [w, s]
             q = [tuple(v) for v in np.stack([(p[:, 0] * 10 - x) * m + pad, (y + 1 - p[:, 1] * 10) * m + pad], -1).tolist()]
             if max(v[0] for v in q) < 0 or min(v[0] for v in q) > n or max(v[1] for v in q) < 0 or min(v[1] for v in q) > n: continue
@@ -409,7 +421,7 @@ def bake(cache_dir, out_dir, only=None, log=print):
             if not any(math.dist(r["a"], q["a"]) < 1e-5 for q in runways): runways.append(r)
     by_area = [(a["bbox"][:2], feats[a["id"]]) for a in areas]
 
-    heights, raised, reclaimed = {}, {}, {}
+    heights, raised, reclaimed, blank = {}, {}, {}, {}
     reefs = set().union(*[cells(a) for a in areas if a.get("reef")])
     inlay = {}                                             # reef tiles, for the region level: its own sources show no island there
     for level in (0, 2, 1):
@@ -424,9 +436,14 @@ def bake(cache_dir, out_dir, only=None, log=print):
                 h, reef = raw, None
                 if level == 2:
                     new, rgb = made_ground(cache, x, y, pad); new &= sea
+                    if t not in reefs: new &= ~(rgb[..., 2] > .28)      # (white cloud left in the median is not land)
+                    if t in reefs:                         # (cloud that nine passes did not clear lies away from everything mapped)
+                        near = nd.binary_dilation(field_mask(x, y, pad, by_area, ("coast", "reef", "beach", "aerodrome", "breakwater", "pier")), iterations=12)
+                        new &= near; blank[t] = ~near[pad:pad + n, pad:pad + n]
                     if t in reefs: reef = rgb
                     sea &= ~new; raw = np.where(new, 3.5 * smooth(0, 3, nd.distance_transform_edt(~sea)), raw); reclaimed[t] = new[pad:pad + n, pad:pad + n]
                     h = level_runways(ground(raw, cover, field_mask(x, y, pad, by_area)), x, y, pad, runways)
+                    if t in reefs: h = np.maximum(h, 3.5 * smooth(0, 3, nd.distance_transform_edt(~sea)))      # (GLO-30 caught some of these half built)
                     h = np.where(sea, 0, np.maximum(h, .3))
                     raised[t] = (raw - h)[pad:pad + n, pad:pad + n].astype(np.float32)
                 h = undersea(cache, level, x, y, pad, h, sea, reef)
@@ -444,11 +461,11 @@ def bake(cache_dir, out_dir, only=None, log=print):
             for i, j, key in ((0, 0, (x, y + 1)), (0, -1, (x + 1, y + 1)), (-1, 0, (x, y)), (-1, -1, (x + 1, y))): a[i, j] = corner.setdefault(key, a[i, j])
         for t in sorted(reefs) if level == 2 else ():
             r = recent(cache, t)
-            if r: inlay.setdefault((1, t[0] // 10, t[1] // 10), {})[t[0] % 10, t[1] % 10] = heights[2, *t][::3, ::3].copy(), np.asarray(Image.fromarray(r[0]).resize((120, 120), Image.BOX))
+            if r: inlay.setdefault((1, t[0] // 10, t[1] // 10), {})[t[0] % 10, t[1] % 10] = heights[2, *t][::3, ::3].copy(), np.asarray(Image.fromarray(without_cloud(r, blank[t])).resize((120, 120), Image.BOX))
         for t in sorted(have[level]):
             put(level, t, "h", exact(codec.encode_height(heights.pop((level, *t)))))
             c = cache.root / str(level) / f"{t[0]}_{t[1]}.s2.jpg"; r = recent(cache, t) if level == 2 else None
-            if r: put(level, t, "c", picture(r[0], QUALITY[level]))
+            if r: put(level, t, "c", picture(without_cloud(r, blank[t]) if t in blank else r[0], QUALITY[level]))
             elif c.exists():
                 a = np.array(Image.open(c))
                 for (i, j), (_, part) in inlay.get((level, *t), {}).items(): a[(9 - j) * 120:(10 - j) * 120, i * 120:(i + 1) * 120] = part
