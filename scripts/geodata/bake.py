@@ -238,7 +238,7 @@ def road_of(t):
     return k, number(t.get("width")) or WIDE[k] * (number(t.get("lanes")) or LANES[k]) + (2.4 if k in ("motorway", "trunk") else 0)
 
 
-SURFACES = ("runway", "apron", "helipad", "aerodrome", "pier", "quay", "dock", "tank", "tower", "bunker", "radar", "reef", "beach", "water", "military", "landuse", "coast")
+SURFACES = ("runway", "apron", "helipad", "aerodrome", "pier", "quay", "dock", "tank", "tower", "bunker", "radar", "launchpad", "reef", "beach", "water", "military", "landuse", "coast")
 
 
 def kind_of(t):
@@ -246,11 +246,13 @@ def kind_of(t):
     a, m, n = t.get("aeroway"), t.get("man_made"), t.get("natural")
     if a in ("runway", "taxiway", "apron", "helipad", "aerodrome"): return a
     if a == "taxilane": return "taxiway"
+    if t.get("tower:type") == "radar" or m == "radar" or t.get("military") in ("radar", "radar_station"): return "radar"
+    if a in ("launchpad", "launch_complex") or t.get("military") in ("launchpad", "launch_pad", "missile_launch_facility"): return "launchpad"
+    if m in ("crane", "gantry_crane"): return "crane"
     if m in ("pier", "breakwater", "groyne", "quay"): return "breakwater" if m == "groyne" else m
     if m in ("storage_tank", "gasometer", "silo"): return "tank"
     if m in ("tower", "communications_tower", "water_tower", "lighthouse"): return "tower"
     if m in ("mast", "antenna"): return "mast"
-    if m == "radar" or t.get("tower:type") == "radar": return "radar"
     if n == "reef" or t.get("seamark:type") == "reef": return "reef"
     if n in ("beach", "sand", "shoal"): return "beach"
     if n == "coastline" or t.get("ov:type") == "land" and t.get("ov:subtype") == "land": return "coast"
@@ -271,7 +273,7 @@ def features_of(area, osm):
     w, s, e, n = area["bbox"]; frame = box(w - .02, s - .02, e + .02, n + .02); out = []
     for f in osm:
         t = f["properties"]; k = kind_of(t)
-        if not k or t.get("building") and k not in ("tank", "tower", "bunker", "radar"): continue
+        if not k or t.get("building") and k not in ("tank", "tower", "bunker", "radar", "launchpad"): continue
         g = shape(f["geometry"])
         # osmium gives a closed way twice, as its line and as the area inside it: keep the one the tags mean.
         area_like = k in SURFACES or k == "river" or t.get("area") == "yes"
@@ -285,6 +287,7 @@ def features_of(area, osm):
             if t.get("name:en") or t.get("name") or t.get("ref"): r["name"] = t.get("ref") if k in ("runway", "taxiway") and t.get("ref") else t.get("name:en") or t.get("name") or t.get("ref")
             if k == "runway" and "name" in r: r["name"] = re.sub(r"^RWY\s*", "", r["name"])
             if t.get("surface"): r["surface"] = t["surface"]
+            if k == "radar" and "dome" in (t.get("tower:construction"), t.get("building:shape")): r["dome"] = True
             if k == "landuse": r["use"] = t.get("landuse") or t.get("leisure")
             if k == "river": r["use"] = t["waterway"]
             if k == "military": r["use"] = t.get("military") or "area"
