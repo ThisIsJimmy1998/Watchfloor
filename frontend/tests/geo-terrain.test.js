@@ -107,6 +107,8 @@ test('a scene leaves its own rectangle, a field on a plain only its paving', () 
   const [coast, field] = padsOf([{key: 'A', x: 10, z: 20, ground: {lands}}, {key: 'B', x: 0, z: 0, ground: {lands: [{top: 3.2, shape: {bounds: [-50, -50, 50, 50]}}], levelRadius: 5000}}, {key: 'C', x: 0, z: 0, ground: null}], new Map());
   assert.deepEqual(coast.box, [-90, -180, 310, 420]); assert.ok(coast.hole[0] > coast.box[0]);
   assert.equal(field.hole, null);
+  const [open] = padsOf([{key: 'A', x: 0, z: 0, ground: {lands}}], new Map(), () => ({cut: [true, true, true, false], reach: 2000}));
+  assert.deepEqual(open.hole, [-84, -184, 284, 2400], 'the sea side is the scene’s own out to its reach');
 });
 
 test('an airfield on a plain keeps what stands inside its fence and gives up the rest', async () => {

@@ -496,7 +496,7 @@ export function insideBy(ring, x, z) {
 // The hand-built scenes standing in a picture, as the terrain must leave them. `scenes` are [{x, z, ground}]; a scene with
 // no ground of its own (ships at sea) leaves no mark. A scene that is a piece of a coast is cut away to its own
 // rectangle; an airfield on a plain has the plain itself drawn up to its paving, held at its level.
-export function padsOf(scenes, kept) {
+export function padsOf(scenes, kept, coastOf = null) {
   const out = [];
   for (const {key, x, z, ground} of scenes) {
     if (out.length >= PADS || !ground?.lands?.length) continue;
@@ -511,8 +511,11 @@ export function padsOf(scenes, kept) {
       if (main) level = main.top; else if (!ground.levelRadius) level = Math.max(1, Math.min(...ground.lands.map(l => l.top)));
       const box = [b[0] + x, b[1] + z, b[2] + x, b[3] + z], plain = !!ground.levelRadius;
       // (the terrain laps a few metres under a cut edge, and stands off from a shore the scene draws for itself)
-      const lap = main ? -16 : 260;
-      kept.set(id, p = {box, level: plain ? 2.7 : level - .06, shift: null, apron: plain ? 1500 : APRON, hole: plain ? null : [box[0] - lap, box[1] - lap, box[2] + lap, box[3] + lap], plain, key,
+      const lap = main ? -16 : 260, hole = [box[0] - lap, box[1] - lap, box[2] + lap, box[3] + lap], coast = main && coastOf?.(ground);
+      // (where its rectangle ends in the sea the coast is all its own: a real cape beyond it would lie off its shore as a
+      // stray island)
+      if (coast) coast.cut.forEach((cut, i) => { if (!cut) hole[i] = box[i] + (i < 2 ? -1 : 1) * Math.min(6500, coast.reach); });
+      kept.set(id, p = {box, level: plain ? 2.7 : level - .06, shift: null, apron: plain ? 1500 : APRON, hole: plain ? null : hole, plain, key,
         fence: fence?.map(([u, v]) => [u + x, v + z]) ?? null, rim: null});
       // (a place on hills or a plateau meets the country at the height its own ground has all along its edge)
       if (main && ground.heightAt) {

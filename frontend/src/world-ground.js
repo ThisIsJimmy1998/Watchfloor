@@ -400,7 +400,7 @@ export function createWorldGround(native = null) {
   // steep the line of sight is there. Returns whether the survey covers the picture.
   function survey(renderer, {frame, camera, height, scenes, aim, eye = null, sight = 0, pixel = 0, reach, weather = null}) {
     geo.upload(renderer);
-    built = padsOf(scenes, pads);
+    built = padsOf(scenes, pads, mainlandOf);
     const sun = weather?.sun?.y ?? 1, home = scenes.map(s => s.ground?.lands?.find(l => l.mainland)).find(Boolean);
     surveyed = geo.update({frame, camera, height, places: built, pixel, reach,
       // nothing may rise between the eye and what it looks at, nor swallow an aircraft whose climb was drawn over lower ground
