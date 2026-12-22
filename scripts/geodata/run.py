@@ -5,15 +5,16 @@
 Every raster is cut to the tile grid of docs/GEODATA.md, unaltered in value, so that bake.py can combine and compress
 it offline. A file already in --previous is copied instead of fetched, unless its stage's number in VERSION changed.
 """
-import argparse, concurrent.futures as cf, gzip, io, json, math, pathlib, re, shutil, subprocess, threading, time, traceback
+import argparse, concurrent.futures as cf, gzip, io, json, math, os, pathlib, re, shutil, subprocess, threading, time, traceback
 import numpy as np
 import requests
 from PIL import Image
 
+os.environ.update(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", GDAL_HTTP_MAX_RETRY="5", GDAL_HTTP_RETRY_DELAY="1", GDAL_HTTP_TIMEOUT="60", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif")
 HERE = pathlib.Path(__file__).resolve().parent
 CONFIG = json.loads((HERE / "areas.json").read_text())
 # Raise a stage's number to fetch it afresh on the next run.
-VERSION = {"dem": 1, "s2": 1, "wc": 1, "etopo": 1, "osm": 2, "ovt": 1, "ovb": 1}
+VERSION = {"dem": 1, "s2": 1, "wc": 1, "etopo": 1, "osm": 2, "ovt": 1, "ovb": 1, "rec": 1}
 AGENT = {"User-Agent": "watchfloor-geodata/1"}
 PER = {0: .2, 1: 1, 2: 10}
 COLOUR_PX = {0: 1200, 1: 1200, 2: 1000}
@@ -319,6 +320,77 @@ def overture_base(areas, out):
         (out / "ovb" / f"{a}.geojsonl.gz").write_bytes(gzip.compress("\n".join(x for _, x in sorted(v)).encode(), 9, mtime=0)); report["stages"][f"ovb:{a}"] = len(v)
 
 
+# ---- Recent Sentinel-2: the median of the clearest passes since 2023, surface reflectance, from the open COG archive.
+STAC = "https://earth-search.aws.element84.com/v1/search"
+def recent(areas, out, previous, old):
+    import rasterio
+    from rasterio.vrt import WarpedVRT
+    from rasterio.enums import Resampling
+    from rasterio.transform import from_bounds
+
+    def read(item, asset, bbox, w, h, nearest=False):
+        with rasterio.open("/vsicurl/" + item["assets"][asset]["href"]) as src, WarpedVRT(src, crs="EPSG:4326", transform=from_bounds(*bbox, w, h), width=w, height=h, src_nodata=0, nodata=0,
+                resampling=Resampling.nearest if nearest else Resampling.bilinear) as vrt:
+            a = vrt.read(1)
+        if nearest: return a
+        off = 0 if item["properties"].get("earthsearch:boa_offset_applied", True) else 1000
+        return np.where(a == 0, np.nan, (a.astype(np.float32) - off) / 10000)
+
+    def one(area):
+        w, s, e, n = area["bbox"]; tiles = [(x, y) for x in range(round(w * 10), round(e * 10)) for y in range(round(s * 10), round(n * 10)) if (out / "2" / f"{x}_{y}.dem.npz").exists()]
+        names = [f"{x}_{y}.{k}.jpg" for x, y in tiles for k in ("rec", "nir")]
+        if previous and old.get("rec") == VERSION["rec"] and all((previous / "2" / v).exists() for v in names):
+            for v in names: shutil.copy(previous / "2" / v, out / "2" / v)
+            return
+        if late(): raise RuntimeError("no time left")
+        t = time.time(); found = {}
+        for span in ("2025-01-01T00:00:00Z/2026-12-15T00:00:00Z", "2023-01-01T00:00:00Z/2024-12-31T23:59:59Z"):
+            r = requests.post(STAC, json={"collections": ["sentinel-2-l2a"], "bbox": area["bbox"], "datetime": span, "limit": 150,
+                              "query": {"eo:cloud_cover": {"lt": 45}}, "sortby": [{"field": "properties.eo:cloud_cover", "direction": "asc"}]}, headers=AGENT, timeout=90)
+            r.raise_for_status()
+            for i in r.json()["features"]: found.setdefault(i["properties"].get("grid:code") or i["id"].split("_")[1], []).append(i)
+        W, H = round((e - w) * 10000), round((n - s) * 10000); total, weight, used = np.zeros((H, W, 4), np.float32), np.zeros((H, W), np.float32), {}
+        with cf.ThreadPoolExecutor(8) as pool:
+            for code, items in sorted(found.items()):
+                items = sorted(items, key=lambda i: i["properties"]["eo:cloud_cover"])[:28]
+                def score(i):
+                    """Cloud over the area itself, and the sun's glitter on the sea; None where the pass missed the area."""
+                    try: c = read(i, "scl", area["bbox"], W // 10, H // 10, True); d = read(i, "nir", area["bbox"], W // 10, H // 10)
+                    except Exception as x: print("score", i["id"], repr(x)[:100], flush=True); return None
+                    seen = c > 0
+                    if seen.mean() < .02: return None
+                    return np.isin(c, (3, 8, 9, 10))[seen].mean() + 3 * float(np.nanpercentile(d, 15)) + .5 * (1 - seen.mean()), i
+                best = sorted((x for x in pool.map(score, items) if x), key=lambda x: x[0])[:9]
+                if not best: continue
+                used[code] = [[i["id"], round(float(v), 3)] for v, i in best]
+                part = []
+                for k in range(4):                                  # (a band at a time: nine passes of a large area fill the memory)
+                    stack = np.stack(list(pool.map(lambda x: read(x[1], ("red", "green", "blue", "nir")[k], area["bbox"], W, H), best)))
+                    if not k:
+                        masks = np.stack(list(pool.map(lambda x: np.isin(read(x[1], "scl", area["bbox"], W, H, True), (3, 8, 9, 10)), best)))
+                        masks[:, masks.mean(0) > .6] = False         # (bright sand and concrete are called cloud on every pass: they are not)
+                        hidden = masks
+                    clear = np.where(hidden, np.nan, stack)
+                    import warnings
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore"); m, whole = np.nanmedian(clear, 0), np.nanmedian(stack, 0)
+                    part.append(np.where(np.isnan(m), whole, m)); del stack, clear
+                part = np.stack(part, -1); ok = ~np.isnan(part).any(-1)
+                from scipy.ndimage import distance_transform_edt
+                near = np.minimum(distance_transform_edt(np.pad(ok, 1))[1:-1, 1:-1], 300) / 300 if not ok.all() else ok.astype(np.float32)
+                total += np.where(ok[..., None], part, 0) * near[..., None]; weight += near
+        if (weight > 0).mean() < .2: raise RuntimeError(f"recent {area['id']}: covers {(weight > 0).mean():.2f}")
+        rgbn = np.rint(255 * np.sqrt(np.clip(total / np.maximum(weight, 1e-6)[..., None], 0, 1))).astype(np.uint8)
+        for x, y in tiles:
+            r0, c0 = round((n * 10 - y - 1) * 1000), round((x - w * 10) * 1000); a = rgbn[r0:r0 + 1000, c0:c0 + 1000]
+            Image.fromarray(a[..., :3]).save(out / "2" / f"{x}_{y}.rec.jpg", quality=95, subsampling=0); Image.fromarray(a[..., 3]).save(out / "2" / f"{x}_{y}.nir.jpg", quality=90)
+        report["stages"][f"rec:{area['id']}"] = {"covers": round(float((weight > 0).mean()), 3), "passes": used}
+        print("recent", area["id"], {k: len(v) for k, v in used.items()}, round(float((weight > 0).mean()), 2), round(time.time() - t), flush=True)
+    for a in sorted(areas, key=lambda a: not a.get("keep")):          # (the reefs first: nothing else shows them)
+        try: one(a)
+        except Exception as e: traceback.print_exc(); report["errors"].append(f"recent {a['id']}: {e!r}"[:300])
+
+
 # ---- the work list
 def wanted(wave):
     areas = [a for a in CONFIG["areas"] if a["wave"] <= wave]
@@ -397,7 +469,10 @@ def main():
         report["stages"][f"level {level}"] = {"tiles": len(cells), "seconds": round(time.time() - start)}
         print("level", level, len(cells), round(time.time() - start), flush=True)
     report["tiles"] = sorted(done)
+    recent(areas, out, previous, old)
     for t in sides: t.join()
+    if previous:                                          # what a run did not reach is told as the last run left it
+        for k, v in json.loads((previous / "report.json").read_text())["stages"].items(): report["stages"].setdefault(k, v)
     report["seconds"] = round(time.time() - start)
     (out / "report.json").write_text(json.dumps(report, indent=1))
     print(json.dumps({k: report[k] for k in ("stages", "errors", "seconds")}, indent=1))
