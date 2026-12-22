@@ -464,7 +464,8 @@ test('each reef has one permanent island or shoal even when neither requirement 
       const ground = fixed.group.userData.ground;
       assert.deepEqual(fixed.evidence, []);
       if (keys.length) {
-        assert.equal(ground, undefined, place.key + ' already has a host in ' + keys.join(', '));
+        // (what the far reef adds is a chart of its water: no sheet of sea, no land)
+        assert.ok(fiery ? ground.lands.length + ground.sea.length === 0 : ground === undefined, place.key + ' already has a host in ' + keys.join(', '));
       } else {
         assert.equal(ground.sea.length, 1);
         assert.ok(ground.chart.cols > 1);
@@ -475,7 +476,7 @@ test('each reef has one permanent island or shoal even when neither requirement 
           assert.equal(fixed.group.getObjectByName('apron'), undefined);
         } else {
           assert.equal(ground.lands.filter(l => l.kind === 'rock').length, 11);
-          assert.equal(ground.lands.filter(l => l.kind === 'sand').length, 1);
+          assert.equal(ground.lands.filter(l => l.kind === 'sand').length, 0);
           assert.equal(ground.lands.some(l => l.kind === 'fill'), false);
           assert.equal(ground.chart.inset.boxes.length, 2);
         }

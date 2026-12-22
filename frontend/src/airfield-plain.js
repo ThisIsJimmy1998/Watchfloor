@@ -9,10 +9,14 @@ import {avenue, ward, roadside, smallholding} from './airfield-villages.js';
 import {irrigation, watercourses} from './airfield-irrigation.js';
 import {townSquare} from './airfield-plaza.js';
 import {riverBridge} from './airfield-river.js';
+import {FIELDS} from './blue-bases.js';
 import {floodClearance} from './country-river.js';
 
-export const floor = 3.02;
-export const basaFence = [[-1700, 260], [1700, 260], [1700, -430], [1560, -960], [-1150, -960], [-1700, -480]];
+// (the plain lies a few decimetres under the field, whose height is the surveyed one)
+export const floor = FIELDS.BASA.elevation - .38;
+// (the public roads past both ends of the runway are the survey's: the fence keeps inside them, but for the southern corner,
+// where the munitions area and the gate stand across the road's line)
+export const basaFence = [[-1520, 260], [1515, 260], [1515, -440], [1697, -440], [1560, -960], [-1150, -960], [-1520, -480]];
 
 // A short paved grade and two kerbs take each approach up from the
 // regional plain onto the raised level of the field perimeter.
@@ -49,8 +53,8 @@ function highways(d, site, high) {
   const southGate = grade(d, site([1643,-700]), site([1620,-700]), high);
   avenue(d, 7.4, [[1500,300],[1330,92],[1170,-42],main], 113);
   avenue(d, 7.4, [southGate,site([1780,-700]),[-91,1960],[20,1950]], 114);
-  const nearNorth = grade(d, site([-1720,177]), site([-1698,177]), high);
-  const nearSouth = grade(d, site([1720,177]), site([1698,177]), high);
+  const nearNorth = grade(d, site([-1540,177]), site([-1518,177]), high);
+  const nearSouth = grade(d, site([1535,177]), site([1513,177]), high);
   avenue(d, 7.4, [[-1620,-1770],[-960,-1900],[-250,-1960],[630,-2040],[1220,-2150],[1650,-1890],[2100,-1200]], 130);
   avenue(d, 6.1, [[630,-2040],[680,-1820],nearNorth], 131);
   const turn = site([1780,177]);

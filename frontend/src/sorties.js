@@ -3,7 +3,7 @@
 // stands, starts its take-off run, touches down and is back). This file turns a sortie and a time into where
 // each of its aircraft is: on its stand, taxiing out, rolling, flying its patrol, landing or taxiing in.
 //
-// Everything is in the island's own frame, in metres: u along the runway toward its northern end (021 degrees
+// Everything is in the island's own frame, in metres: u along the runway toward its south-western end (225 degrees
 // true), v to the right of that, y above the pavement. The numbers of the airfield are scenes-reef.js's; a test
 // holds the two together. Nothing here draws anything, and it is a pure function of the sortie and the time.
 export const FIELD = {
@@ -13,7 +13,7 @@ export const FIELD = {
   lane: 22,                          // the taxi lane along the front of the stands
   lineUp: -1570, turnOff: 440,       // the links used to reach the runway and to leave it
   touchdown: -1300,                  // where the wheels meet the runway
-  bearing: 21,                       // the runway's true bearing
+  bearing: 224.86,                   // the runway's true bearing as it is flown, toward the south-west
 };
 export const WING_DELAY = 20;        // seconds the second aircraft of a pair follows the first on the ground
 const WING_TRAIL = 3;                // and in the air, with the pair closed up

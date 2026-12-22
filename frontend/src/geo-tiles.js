@@ -18,7 +18,7 @@ export const keyOf = (z, x, y) => z + '/' + x + '/' + y;
 // The tile of a depth that holds a place.
 export const tileAt = (z, lat, lon) => ({z, x: Math.floor((lon - WEST) / sideOf(z) + 1e-9), y: Math.floor((lat - SOUTH) / sideOf(z) + 1e-9)});
 // How deep a tile is worth cutting, by the finest file under it: past this its children would only repeat it.
-const DEPTH_FOR = [4, 6, 10];
+const DEPTH_FOR = [4, 6, 11];
 
 // What the index holds, asked by box.
 export function catalogue(index) {
@@ -83,60 +83,108 @@ function arrayTexture(size, depth, {float = false, srgb = false, mips = true} = 
   return t;
 }
 
-export function createTileStore({slots = SLOTS} = {}) {
-  let index = null, worker = null, state = 'idle', serial = 0, detailList = null;
-  const nodes = new Map(), free = Array.from({length: slots}, (_, i) => slots - 1 - i), arrived = [], asked = new Map(), builds = new Map();
-  const textures = {height: arrayTexture(TILE.H, slots, {float: true, mips: false}), normal: arrayTexture(TILE.N, slots), colour: arrayTexture(TILE.C, slots, {srgb: true}), cover: arrayTexture(TILE.C, slots), ways: arrayTexture(TILE.C, slots)};
-  const plain = new THREE.DataTexture(new Uint8Array([128, 128, 128, 128]), 1, 1, THREE.RGBAFormat);
-  let grit = plain, crowns = plain; plain.needsUpdate = true;
-  let clock = 0, version = 0;
-
+// What every sensor's view shares: the index, the workers, and the broad tiles of the country kept ready in memory, so
+// that a view opened later has its land in its first picture. Nothing here touches a graphics card.
+const COARSE = 5, HELD = 72, JOBS = 170;                  // tiles this broad are kept, so many of them (about 1.1 MB each; open sea is next to nothing)
+let shared = null;
+export function geoLibrary() {
+  if (shared) return shared;
+  let index = null, state = 'idle', serial = 0, land = 0, files = null, base = '';
+  const workers = [], waiting = new Map(), kept = new Map(), lib = {detail: null, open, tile, build, warm, get state() { return state; }, get index() { return index; }, get held() { return kept.size; }};
+  const told = ({data}) => {
+    if (data.op === 'detail') { lib.detail = data.grit; return; }
+    const done = waiting.get(data.id); waiting.delete(data.id); done?.(data);
+  };
+  // (neighbours go to the same worker, which has their files decoded already)
+  const worker = (west, south, size) => { const w = size > .15 ? 2.56 : .2; return workers[(Math.floor(west / w + 1e-6) + 2 * Math.floor(south / w + 1e-6)) % workers.length]; };
   function open() {
     if (state !== 'idle') return;
     if (!canFetch()) { state = 'none'; return; }
-    state = 'opening';
-    const base = new URL('./assets/geo/', document.baseURI).href;
-    fetch(base + 'index.json').then(r => r.ok && /json/.test(r.headers.get('content-type') || 'json') ? r.json() : null).then(found => {
+    state = 'opening'; base = new URL('./assets/geo/', document.baseURI).href;
+    lib.opened = fetch(base + 'index.json').then(r => r.ok && /json/.test(r.headers.get('content-type') || 'json') ? r.json() : null).then(found => {
       if (!found?.levels?.length) { state = 'none'; return; }
-      index = catalogue(found);
+      index = catalogue(found); files = {h: 'height.png', c: 'colour.jpg', k: 'cover.png', b: 'buildings.bin', r: 'roads.bin', ...found.files};
       if (!index.levels.length) { state = 'none'; return; }
-      worker = startWorker();
-      worker.onmessage = ({data}) => {
-        if (data.op === 'detail') { detailList = data; return; }
-        if (data.op === 'build') { builds.get(data.id)?.(data.position?.length ? data : null); builds.delete(data.id); return; }
-        const node = asked.get(data.id); asked.delete(data.id);
-        if (!node) return;
-        if (data.ok) arrived.push([node, data]);
-        else { node.state = data.dropped ? 'none' : 'missing'; node.tries = (node.tries || 0) + 1; }
-      };
-      worker.onerror = () => { state = 'none'; };
-      worker.postMessage({op: 'open', base, index: found});
+      for (let i = 0, n = Math.max(1, Math.min(2, Math.floor((globalThis.navigator?.hardwareConcurrency || 2) / 2))); i < n; i++) {
+        const w = startWorker(); w.onmessage = told; w.onerror = () => { state = 'none'; };
+        w.postMessage({op: 'open', base, index: found, detail: !i}); workers.push(w);
+      }
       state = 'open';
     }).catch(() => { state = 'none'; });
   }
+  // One tile: `done` is called with the worker's reply, at once where the tile is kept.
+  function tile(req, done) {
+    const key = req.z != null && req.z <= COARSE ? keyOf(req.z, req.x, req.y) : null, had = key && kept.get(key);
+    if (had) { kept.delete(key); kept.set(key, had); done(had); return; }
+    const id = ++serial; waiting.set(id, data => {
+      if (data.ok && data.sea >= 1) data = {ok: true, sea: 1, low: data.low, high: data.high, rough: data.rough, height: data.height, cover: [null, null, data.cover[2]], colour: [null, null, data.colour[2]]};
+      if (key && data.ok) {
+        kept.set(key, data);
+        if (data.sea < 1 && ++land > HELD) for (const [k, d] of kept) if (d.sea < 1) { kept.delete(k); land--; break; }
+      }
+      done(data);
+    });
+    worker(req.west, req.south, req.size).postMessage({op: 'tile', id, west: req.west, south: req.south, size: req.size, vectors: req.vectors});
+  }
+  function build(square, done) { const id = ++serial; waiting.set(id, data => done(data.position?.length ? data : null)); worker(square.west, square.south, square.size).postMessage({op: 'build', id, ...square}); }
+  // Make ready for the places a watch will look at, [{lat, lon}]: the broad tiles about each, prepared, and the fine files
+  // of the ground there, in the browser's own cache. Quiet work: a few at a time, given up if there is no survey.
+  async function warm(places) {
+    open(); await lib.opened;
+    if (state !== 'open') return 0;
+    const jobs = new Map(), urls = new Set();
+    for (const [z, reach] of [[2, 5.5], [3, 2], [4, .8], [5, .3]]) for (const p of places) {
+      const s = sideOf(z), a = tileAt(z, p.lat - reach, p.lon - reach), b = tileAt(z, p.lat + reach, p.lon + reach);
+      for (let y = a.y; y <= b.y; y++) for (let x = a.x; x <= b.x; x++) if (index.depth(z, x, y) >= 0 && jobs.size < JOBS) jobs.set(keyOf(z, x, y), {z, x, y, west: WEST + x * s, south: SOUTH + y * s, size: s, vectors: false});
+    }
+    for (const l of index.levels) if (l.level) for (const p of places) {
+      const r = l.level > 1 ? .07 : .3;
+      for (let y = Math.floor((p.lat - r) * l.per); y <= Math.floor((p.lat + r) * l.per); y++) for (let x = Math.floor((p.lon - r) * l.per); x <= Math.floor((p.lon + r) * l.per); x++) for (const c of l.tiles[x + '_' + y] || '') urls.add(base + l.level + '/' + x + '_' + y + '.' + files[c]);
+    }
+    const list = [...jobs.values()], each = async (items, work) => { for (const item of items) await work(item); };
+    await Promise.all([0, 1, 2].map(k => each(list.filter((_, i) => i % 3 === k), job => new Promise(r => tile(job, r)))));
+    await each([...urls], u => fetch(u).then(r => r.arrayBuffer()).catch(() => null));
+    return list.length;
+  }
+  return shared = lib;
+}
+
+export function createTileStore({slots = SLOTS} = {}) {
+  const library = geoLibrary();
+  let gone = false;
+  const nodes = new Map(), free = Array.from({length: slots}, (_, i) => slots - 1 - i), arrived = [], asked = new Set();
+  let building = 0;
+  const textures = {height: arrayTexture(TILE.H, slots, {float: true, mips: false}), normal: arrayTexture(TILE.N, slots), colour: arrayTexture(TILE.C, slots, {srgb: true}), cover: arrayTexture(TILE.C, slots), ways: arrayTexture(TILE.C, slots)};
+  const plain = new THREE.DataTexture(new Uint8Array([128, 128, 128, 128]), 1, 1, THREE.RGBAFormat);
+  let grit = plain; plain.needsUpdate = true;
+  let clock = 0, version = 0;
+
+  const open = () => library.open();
   function node(z, x, y) {
     const key = keyOf(z, x, y);
     let n = nodes.get(key);
-    if (!n) { const s = sideOf(z); nodes.set(key, n = {key, z, x, y, west: WEST + x * s, south: SOUTH + y * s, size: s, depth: index.depth(z, x, y), state: 'none', slot: -1, used: 0, low: 0, high: 4200, rough: 0, sea: 0, heights: null, place: null, children: null}); if (n.depth < 0) n.state = 'empty'; }
+    if (!n) { const s = sideOf(z); nodes.set(key, n = {key, z, x, y, west: WEST + x * s, south: SOUTH + y * s, size: s, depth: library.index.depth(z, x, y), state: 'none', slot: -1, used: 0, low: 0, high: 4200, rough: 0, sea: 0, heights: null, place: null, children: null}); if (n.depth < 0) n.state = 'empty'; }
     n.used = clock;
     return n;
   }
   const childrenOf = n => n.children ??= [[0, 1], [1, 1], [0, 0], [1, 0]].map(([i, j]) => node(n.z + 1, 2 * n.x + i, 2 * n.y + j));
   function want(n) {
     if (n.state !== 'none' || asked.size > 72 || n.tries > 2) return;
-    n.state = 'asked'; n.id = ++serial; asked.set(n.id, n);
-    worker.postMessage({op: 'tile', id: n.id, west: n.west, south: n.south, size: n.size, vectors: n.z >= 7});
+    n.state = 'asked'; asked.add(n);
+    library.tile({z: n.z, x: n.x, y: n.y, west: n.west, south: n.south, size: n.size, vectors: n.z >= 7}, data => {
+      asked.delete(n);
+      if (gone) return;
+      if (data.ok) arrived.push([n, data]);
+      else { n.state = data.dropped ? 'none' : 'missing'; n.tries = (n.tries || 0) + 1; }
+    });
   }
   // Write what has arrived into the graphics card's arrays, a few tiles a picture. `renderer` must not be mid-draw.
   function upload(renderer, most = 6) {
-    if (detailList) {
-      const laid = list => {
-        const t = new THREE.DataTexture(list[0], 512, 512, THREE.RGBAFormat);
-        t.mipmaps = list.map((data, i) => ({data, width: 512 >> i, height: 512 >> i})); t.generateMipmaps = false;
-        t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 8; t.needsUpdate = true;
-        return t;
-      };
-      grit = laid(detailList.grit); crowns = laid(detailList.crowns); detailList = null;
+    if (grit === plain && library.detail) {
+      const list = library.detail;
+      grit = new THREE.DataTexture(list[0], 512, 512, THREE.RGBAFormat);
+      grit.mipmaps = list.map((data, i) => ({data, width: 512 >> i, height: 512 >> i})); grit.generateMipmaps = false;
+      grit.wrapS = grit.wrapT = THREE.RepeatWrapping; grit.magFilter = THREE.LinearFilter; grit.minFilter = THREE.LinearMipmapLinearFilter; grit.anisotropy = 8; grit.needsUpdate = true;
     }
     if (!arrived.length) return 0;
     const gl = renderer.getContext(), handles = {};
@@ -144,9 +192,12 @@ export function createTileStore({slots = SLOTS} = {}) {
     let done = 0;
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     while (arrived.length && done < most) {
+      const [n, data] = arrived[0];
+      // (open sea is not drawn, and takes no room on the card)
+      if (data.sea >= 1) { arrived.shift(); Object.assign(n, {state: 'ready', known: true, slot: -1, low: data.low, high: data.high, rough: data.rough, sea: 1, heights: data.height, cover: data.cover[2], picture: data.colour[2], used: clock}); version++; continue; }
       const slot = free.length ? free.pop() : evict();
       if (slot < 0) break;
-      const [n, data] = arrived.shift();
+      arrived.shift();
       const write = (name, list, size) => { renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, handles[name]); list.forEach((a, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, slot, Math.max(1, size >> i), Math.max(1, size >> i), 1, gl.RGBA, gl.UNSIGNED_BYTE, a)); };
       renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, handles.height);
       gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, slot, TILE.H, TILE.H, 1, gl.RED, gl.FLOAT, data.height);
@@ -169,7 +220,7 @@ export function createTileStore({slots = SLOTS} = {}) {
     return slot;
   }
   // Ask for what stands in a square of country; `done` is called with the arrays, or null where nothing does.
-  function build(square, done) { const id = ++serial; builds.set(id, done); worker.postMessage({op: 'build', id, ...square}); }
+  function build(square, done) { building++; library.build(square, data => { building--; if (!gone) done(data); }); }
   // Forget the addresses of country long left behind (what they held went back with their slots).
   function forget() {
     if (nodes.size < 9000) return;
@@ -187,9 +238,9 @@ export function createTileStore({slots = SLOTS} = {}) {
     }
     return best;
   }
-  function dispose() { worker?.terminate(); worker = null; for (const t of Object.values(textures)) t.dispose(); plain.dispose(); grit.dispose(); crowns.dispose(); nodes.clear(); state = 'none'; }
-  return {open, build, node, childrenOf, want, upload, under, dispose, textures, get grit() { return grit; }, get crowns() { return crowns; }, get state() { return state; }, get index() { return index; }, get version() { return version; },
-    tick: () => { if (!(++clock % 600)) forget(); return clock; }, get clock() { return clock; }, pending: () => asked.size + arrived.length, building: () => builds.size, held: () => slots - free.length, nodes};
+  function dispose() { gone = true; for (const t of Object.values(textures)) t.dispose(); plain.dispose(); grit.dispose(); nodes.clear(); }
+  return {open, build, node, childrenOf, want, upload, under, dispose, textures, get grit() { return grit; }, get state() { return gone ? 'none' : library.state; }, get index() { return library.index; }, get arrived() { return arrived.length; }, get version() { return version; },
+    tick: () => { if (!(++clock % 600)) forget(); return clock; }, get clock() { return clock; }, pending: () => asked.size + arrived.length, building: () => building, held: () => slots - free.length, nodes};
 }
 // The height of a loaded tile at a place, metres, on the same two triangles a cell is drawn with.
 export function heightIn(n, lat, lon) {

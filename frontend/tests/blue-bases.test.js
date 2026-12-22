@@ -185,7 +185,7 @@ test('returning: off the rules\' route in time to come down, a straight final th
 
 test('the runway in use is the one into the wind the watch\'s weather gives', () => {
   for (const [id, F] of Object.entries(FIELDS)) {
-    const base = world.bases[id], wind = steeringWind(world.weather, base.lat), use = runwayInUse(F, wind), [along] = toField(F, [wind.x, wind.z]);
+    const base = world.bases[id], wind = steeringWind(world.weather, base.lat), use = runwayInUse(F, wind), [along] = toField({...F, bearing: F.ruled.bearing}, [wind.x, wind.z]);
     assert.ok(use.headwind >= 0 && Math.abs(use.headwind - Math.abs(along)) < 1e-9, `${id}: a headwind of ${use.headwind}`);
     assert.equal(use.name, use.dir > 0 ? F.runways[0].low : F.runways[0].high);
     const other = runwayInUse(F, {x: -wind.x, z: -wind.z});
@@ -260,10 +260,10 @@ test('the fields: real runways, every stand on its apron, and ways out and in th
     const [east, south] = toSite(B, [0, v]);
     assert.ok(east > 0 && south > 0, 'Basa flight line lies southeast of the runway');
   }
-  for (const [z, name, hdg] of [[1, '03', 28], [-1, '21', 208], [0, '03', 28]]) {
+  for (const [z, name, hdg] of [[1, '03', 26.65], [-1, '21', 206.65], [0, '03', 26.65]]) {
     const rw = runwayInUse(B, {x: 0, z});
     assert.equal(rw.name, name);
-    assert.equal(rw.heading, hdg);
+    assert.ok(Math.abs(rw.heading - hdg) < .01);
   }
   for (const F of Object.values(FIELDS)) {
     const mates = world.assets.filter(a => a.home?.id === F.id && !isSatellite(a));
@@ -368,15 +368,15 @@ test('each base is built as a place: its runways, taxiways, apron and stands are
     scene.animate((noon + 43200) % 86400); assert.equal(night.value, 1);
     scene.dispose();
   }
-  // Andersen stands on its plateau, 188 m above a coastal terrace and the sea; the other two are on low ground
+  // Andersen stands on its plateau, at the mean height of the surveyed runway above a coastal terrace and the sea; the other two are on low ground
   const base = buildBaseScene(basePlaces(world).find(p => p.base === 'ANDERSEN'), world);
   const guam = base.group.userData.ground, height = (u, v) => guam.heightAt(...toSite(FIELDS.ANDERSEN, [u, v]));
-  assert.ok(Math.abs(height(350, 150) - 188) < .1 && guam.heightAt(3750, -400) < 4 && guam.heightAt(3750, -400) > 0 && guam.heightAt(4900, -400) === 0);
+  assert.ok(Math.abs(height(350, 150) - FIELDS.ANDERSEN.elevation) < .1 && guam.heightAt(3750, -400) < 4 && guam.heightAt(3750, -400) > 0 && guam.heightAt(4900, -400) === 0);
   assert.equal(height(350, 0), FIELDS.ANDERSEN.surface, 'paved lane between the runways');
   for (const v of [-55, 55]) {
     let bays = 0;
     for (let u = -1500; u < 1500; u += 4) {
-      if (height(u, v) === FIELDS.ANDERSEN.surface && height(u - 4, v) < 188.1) bays++;
+      if (height(u, v) === FIELDS.ANDERSEN.surface && height(u - 4, v) < FIELDS.ANDERSEN.elevation + .1) bays++;
     }
     assert.ok(bays >= 24, 'separate parking bays with grass between them');
   }

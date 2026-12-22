@@ -157,6 +157,8 @@ function outlinesIn(frame) {
 // that rectangle is a cut through country that runs on, and the same outline with those sides carried far off,
 // so that its shore continues from the points where it left the rectangle.
 export function mainlandOf(ground) {
+  // (an airfield that has given its coast up to the survey has none of its own: yieldPlain in geo-terrain.js)
+  if (ground?.surveyed) return null;
   // A complete island owns its coast too, but has no cut sides. Two vertices
   // on an almost vertical stretch must never extend a promontory to infinity.
   // (a scene that has left its coast and country to the survey claims none of either)
@@ -312,7 +314,7 @@ export function createWorldGround(native = null) {
     const mainlands = [];
     for (const s of scenes) { const m = mainlandOf(s.ground); if (m) mainlands.push({...m, x: s.x, z: s.z, key: s.key}); }
     const cx = Math.round(aim.x / SNAP) * SNAP, cz = Math.round(aim.z / SNAP) * SNAP;
-    const levelled = scenes.filter(s => s.ground?.levelRadius).map(s => [s.x, s.z, s.ground.levelRadius]);
+    const levelled = scenes.filter(s => s.ground?.levelRadius).map(s => [s.x, s.z, s.ground.levelRadius, (s.ground.plainLevel ?? 3.02) - 3.02]);
     // (the survey's shore is charted from the tiles at hand: afresh for new ground, and twice more as finer ones come in)
     const spot = [frame.id, cx, cz, span].join('/');
     if (surveyed && (spot !== refined.spot || !geo.store.pending() && refined.left > 0 && geo.store.version !== settledAt)) {
@@ -325,7 +327,7 @@ export function createWorldGround(native = null) {
       const cover = [0, 0, 0, 0];
       current = coastField(frame, cx, cz, mainlands, span, surveyed ? (x, z) => geo.coverAt(x, z, cover)?.[3] ?? null : null);
       // (`cover` is there for what grows or is built on the ground: the survey's shares of wood, crop, town and water)
-      if (surveyed) Object.assign(current, {cover: geo.coverAt, relief: current.land ? {heightAt: (x, z) => geo.heightAt(x, z) - 3.02, top: 0, samples: new Float32Array(CELLS * CELLS)} : null});
+      if (surveyed) Object.assign(current, {surveyed: true, cover: geo.coverAt, relief: current.land ? {heightAt: (x, z) => geo.heightAt(x, z) - 3.02, top: 0, samples: new Float32Array(CELLS * CELLS)} : null});
       else current.relief = current.land ? elevations(frame, current, levelled) : null;
       const half = THREE.DataUtils.toHalfFloat;
       for (let o = 0; o < CELLS * CELLS; o++) { data[o * 4] = half(Math.max(-FAR, Math.min(FAR, current.shore[o]))); data[o * 4 + 1] = half(current.wild[o]); data[o * 4 + 2] = half(current.clear[o]); data[o * 4 + 3] = current.relief ? half(current.relief.samples[o]) : 0; }
@@ -382,7 +384,7 @@ export function createWorldGround(native = null) {
     land.mesh.visible = current.land && !surveyed;
     country.visible = current.land || surveyed;
     // Two nearby shore charts, a third when space permits, then the map.
-    const withChart = scenes.filter(s => s.ground?.chart?.cols > 1);
+    const withChart = scenes.filter(s => s.ground?.chart?.cols > 1 && !s.ground.surveyed);
     const give = (s, chart, bed, box) => {
       if (!s) { chart.value = sea.open.chart; bed.value = sea.open.bed; box.value.set(-1e7, -1e7, 1, 1); return; }
       const c = s.ground.chart; chart.value = c.chart; bed.value = c.bed; box.value.set(c.box[0] + s.x, c.box[1] + s.z, c.box[2], c.box[3]);
@@ -418,12 +420,16 @@ export function createWorldGround(native = null) {
     geo.upload(renderer);
     built = padsOf(scenes, pads, mainlandOf);
     const sun = weather?.sun?.y ?? 1, home = scenes.map(s => s.ground?.lands?.find(l => l.mainland && !l.mesh.userData.yields)).find(Boolean);
-    surveyed = geo.update({frame, camera, height, places: built, pixel, reach,
+    const picture = {frame, camera, height, places: built, pixel, reach,
       // nothing may rise between the eye and what it looks at, nor swallow an aircraft whose climb was drawn over lower ground
       sight: eye ? {x: camera.position.x, z: camera.position.z, slope: .32, height: eye.alt - Math.min(70, .3 * (eye.agl ?? eye.alt))} : sight ? {x: aim.x, z: aim.z, slope: sight, height: 4} : null,
       curved: eye ? aim : null, horizon: eye ? Math.sqrt(2 * 6371008.8 * Math.max(2, eye.alt)) : 0,
       lights: (1 - Math.max(0, Math.min(1, (sun + .14) / .11))) * (sun < -.2 && weather?.sun?.x > 0 ? .72 : 1), daylight: weather?.daylight ?? 1,
-      edge: new THREE.Color(home?.color ?? 0x68735a)});
+      edge: new THREE.Color(home?.color ?? 0x68735a)};
+    geo.uniforms.gShore.value = texture; if (charted && current?.surveyed) geo.uniforms.gShoreBox.value.fromArray(current.box); else geo.uniforms.gShoreBox.value.set(0, 0, 0, 0);
+    surveyed = geo.update(picture);
+    // (a view just opened takes the broad tiles kept ready for it, level by level, before its first picture is drawn)
+    for (let i = 0; i < 6 && !surveyed && geo.store.arrived; i++) { geo.upload(renderer, 40); surveyed = geo.update(picture); }
     geo.group.visible = towns.group.visible = surveyed;
     for (const s of scenes) if (s.ground && (s.ground.works || s.ground.whole)) leaveCountry(s, surveyed);
     if (surveyed) for (const s of scenes) if (s.ground && s.entry) { yieldPlain(s.entry.scn.group, s.ground); yieldTraffic(s.entry.scn.group, s.ground); }

@@ -22,8 +22,9 @@
 //
 // Everything is a function of the view, the watch time and the picture's size.
 import * as THREE from 'three';
-import {contacts, contactUniforms, focusContacts, sceneSamples} from './sensor-film.js';
+import {contacts, contactUniforms, focusContacts, printGLSL, sceneSamples} from './sensor-film.js';
 import {maskSource, ALT} from './sensor-atmosphere.js';
+import {drawnBase} from './field-anchors.js';
 import {toLocal, toGeo, METRES_PER_DEGREE} from './world-frame.js';
 import {CHANNEL_POINTS, discharge, rainMotion, stormGLSL} from './storm-optics.js';
 import {cloudVolume, cloudFolds} from './cloud-volume.js';
@@ -187,6 +188,9 @@ export function landChart(frame, rings = null, lakes = null) {
 }
 
 // ------------------------------------------------------------------------------------------------------ shaders
+// (the share of the path's light taken out of a free look. A little more of the red than a plan picture loses: what is left of a
+// path ten times as long would otherwise be violet)
+const TAKEN_AHEAD = [HAZE_TAKEN[0] + .13, HAZE_TAKEN[1] - .02, HAZE_TAKEN[2] - .05];
 const quad = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }';
 const f = v => Number.isInteger(v) ? v + '.' : String(v);
 const vec = v => `vec3(${v.map(f).join(', ')})`;
@@ -394,7 +398,14 @@ vec2 column(float y, float t) {
 }
 // A steep look down is the target's picture lifted off it, and that picture has had most of its path light taken out
 // (HAZE_TAKEN, sensor-view.js). The same is done here, and let go as the look rises to the horizon.
-vec3 cleaned(float up) { return 1. - ${vec(HAZE_TAKEN)} * smoothstep(.2, .62, -up) * smoothstep(1500., 5000., hAlt); }
+float dehaze(float up) { return smoothstep(.01, .36, -up) * smoothstep(900., 4000., hAlt); }
+// (from high up the light of a long path over the ground is also balanced toward grey, as a camera's own white balance
+// and its broad colour bands leave it: three pure wavelengths make a hundred kilometres of air violet)
+vec3 balanced(vec3 T) { return mix(T, vec3(dot(T, vec3(.2126, .7152, .0722))), .3 * smoothstep(500., 3500., hAlt)); }
+vec3 cleaned(vec3 L, float up) {
+  float l = dot(L, vec3(.2126, .7152, .0722));
+  return mix(L, l * vec3(.86, 1.01, 1.2), .3 * smoothstep(500., 3500., hAlt)) * (1. - ${vec(TAKEN_AHEAD)} * dehaze(up));
+}
 float lum(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
 `;
 
@@ -465,6 +476,13 @@ void air(vec3 d, float b, float tEnd, out vec3 scat, out vec3 trans) {
 }
 
 #ifdef CLOUDS
+// How far the curls of a cloud stand out of it (its outline, coarse and fine; its top, in metres) and how much a closed
+// deck smooths them. A thermal picture keeps the clouds it was matched with.
+#ifdef THERMAL
+  const vec4 CURL = vec4(.118, .044, 565., 185.), CALM = vec4(.5, .6, .95, 0.);
+#else
+  const vec4 CURL = vec4(.07, .02, 460., 60.), CALM = vec4(.7, .45, .92, .014);
+#endif
 const float EDGE_LOD = 7.2, MASS = 97000., CELL0 = 30000., CELL1 = 42000., FINE = 9400., ROUND = 6.283185307 * RK;
 // The cloud standing over a place of the map. 'a' how much of the place is under it (1 inside a cloud; between 0
 // and 1 at an edge, and where the reading is too broad to hold single clouds); 'core' how deep inside one; 'top'
@@ -617,7 +635,7 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
       value = deckSheet(turns, origin, max(lod, EDGE_LOD));
     #endif
   }
-  float e = value - thresholdOf(cover), blur = smoothstep(9.5, 13., lod), w = mix(.012, .1, blur);
+  float e = value - thresholdOf(cover), blur = smoothstep(9.5, 13., lod), w = mix(.012 + CALM.w * smoothstep(5.5, 8., lod), .1, blur);
   k.edge = e;
   if (brief == 1 || e < -w - .07) return k;                 // (no cloud stands here, and none of its heaps reaches)
   // the masses and the cells of the top, riding the wind
@@ -648,13 +666,13 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
   if (lod < 9.) {
     vec3 at = foldsPoint(m, y);
     vec4 hull = textureLod(hFolds, at / 5350., max(0., lod - 6.38));
-    float shape = hull.r - .746, gain = (1. - smoothstep(6., 9., lod)) * (1. - .5 * smoothstep(.6, .95, cover));     // (a closed deck is smoother than cumulus)
+    float shape = hull.r - .746, gain = (1. - smoothstep(6., 9., lod)) * (1. - CALM.x * smoothstep(CALM.y, CALM.z, cover));     // (a closed deck is smoother than cumulus)
     // Erode the exposed flanks as well as the top. The coarse body
     // controls the lobe's width, small curls vary its outline with height.
     vec3 twist = vec3(.8*at.x-.6*at.z,at.y,.6*at.x+.8*at.z);
     float edge = textureLod(hFolds, twist / 1840. + (hull.gba-.5)*.066, max(.3,lod-4.85)).r - .746;
-    bump = mix(bump, .48 * bump + 565. * shape + 185. * edge, gain);
-    heap += (.118 * shape + .044 * edge) * gain;
+    bump = mix(bump, .48 * bump + CURL.z * shape + CURL.w * edge, gain);
+    heap += (CURL.x * shape + CURL.y * edge) * gain;
     // The curds on each head, and the shreds the dry air makes of its rim: finer the nearer the cloud is. They bite
     // into the thinning edge only, so the cloud stands where the rule's mask has it.
     if (lod < 5.8) {
@@ -960,6 +978,11 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
       float crease = trunk ? mix(.58, 1., smoothstep(-.014, .004, k.turret)) : mix(.42, 1., smoothstep(-150., 55., k.bump));
       color = (direct + mix(hCloudAmb, vec3(lum(hCloudAmb)), .64) * 1.1 * mix(.44, 1., lift) * (1. - .25 * k.core)) * crease;
       if (!trunk) color *= mix(.42, 1.06, smoothstep(.12, .82, k.cell));
+      #ifdef LIT
+        // (seen from above, a deck is told from a sheet of paper by its shaded sides: the light inside it evens them out
+        // a good deal, but by no means altogether)
+        if (!trunk) color *= mix(1., mix(.5, .95, smoothstep(.08, .62, lastLit * (1. - .85 * inside))), smoothstep(BASE, BASE + 700., hAlt));
+      #endif
       color *= mix(.62, 1., cloudMix);
       #ifdef FLASH
         float off2 = dot(mapOf(p) - hStrike, mapOf(p) - hStrike);
@@ -976,7 +999,7 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
       if (hits < 1.5) {
         float lookUp = dot(d, hCam) / length(hCam);
         wfAerial(hAlt, lookUp, cosS, dot(hCam, hSunDir) / length(hCam), t, faceLight, faceThrough);
-        faceLight *= cleaned(lookUp);
+        faceLight = cleaned(faceLight, lookUp); faceThrough = balanced(faceThrough);
       }
       color = color * faceThrough + faceLight;
     #endif
@@ -1139,6 +1162,8 @@ ${common}
 ${contacts}
 ${thermal ? '' : stormGLSL}
 uniform sampler2D hAir, hAir2, hSkyAir, hScene, hMask, hLand;
+uniform vec3 hGrit;               // where the detector's noise is read this moment, and how much of it there is
+${printGLSL}
 #ifdef FIELD_BACKGROUND
   layout(location = 1) out highp vec4 fieldCountry;
   layout(location = 2) out highp vec4 fieldWeights;
@@ -1495,9 +1520,9 @@ void main() {
       glint *= .59 * sparkle * (1. - .45 * fineSea);
       float F = min(.02 + .98 * pow(1. - muv, 5.), .02 + .34 * (1. - muv));
       // (waves lean: what they mirror is the sky some way above the horizon, bluer and darker than its rim)
-      vec3 mirror = mix(hHorizon, hZenith, clamp(pow(muv, .4) + .2, 0., 1.)) * mix(.75, 1., second.r) * (1. + .42 * (s1n - .5) + .36 * (s2n - .5) + clamp(4.95 * dot(tip, normalize(d.xz + vec2(1e-6))), -.62, 1.));
+      vec3 mirror = mix(hHorizon, hZenith, clamp(pow(muv, .4) + .2, 0., 1.)) * mix(.75, 1., second.r) * (1. - .95 * (s1n - .5) - .7 * (s2n - .5) + clamp(4.95 * dot(tip, normalize(d.xz + vec2(1e-6))), -.62, 1.));
       float shallow = smoothstep(.06, .5, land.g) * (.6 + .8 * (n1 - .5));
-      vec3 water = mix(hDeep, vec3(.02, .15, .15), clamp(shallow, 0., .8)) * (1. + .3 * (s1n - .5) + .2 * (s2n - .5));
+      vec3 water = mix(hDeep, vec3(.02, .15, .15), clamp(shallow, 0., .8)) * clamp(1. + 1.1 * (s1n - .5) + .8 * (s2n - .5) + .5 * farChop * facets.y, .5, 1.6);
       vec3 sea = water * (sunl * m0 + skyl) * .31831 * (1. - F) + mirror * F + glint;
       // whitecaps, as many as the wind raises: streaks of them where a pixel can hold one, a paler sea where it cannot
       // (two readings of the pattern at breadths and turns that never fall into step, or the sea shows a lattice)
@@ -1529,7 +1554,13 @@ void main() {
         float broken = (ribbon*(.36+.94*fizz)+wake)*tip*tail;
         caps = max(caps, step(1.-many,h1)*broken*smoothstep(0.,.12,life)*(1.-smoothstep(.55,1.,life)));
       }
-      float foam = mix(hCaps * .69, caps, 1. - smoothstep(2.5, 19., px));
+      // (past the size of a cap what is left is a scatter of pale specks, thicker where the wind is, and at last an even tone)
+      float specks = hCaps * (.3 + 3.2 * smoothstep(.02, .3, facets.x + .5 * push.y));
+      float foam = mix(mix(hCaps * .69, specks, 1. - smoothstep(40., 160., px)), caps, 1. - smoothstep(2.5, 19., px));
+      // Kilometres of ruffled water and of slick between, drawn out down the wind: from high up and far off it is the
+      // one thing that tells the sea from a painted board.
+      float airs = textureLod(hNoise, (wc + 2600. * bend) / vec2(37000., 9800.) + .17 + .3 * hSeaAt, max(0., lod - 6.)).r - .47;
+      sea *= clamp(1. + 1.9 * airs * smoothstep(5., 25., px), .5, 1.7);
       sea = mix(sea, vec3(.62) * (sunl * m0 + skyl) * .31831, clamp(foam, 0., 1.) * (1. - shore) * (1. - tidalWater));
       #ifdef SURVEY
       color = sea;
@@ -1941,8 +1972,7 @@ void main() {
     vec4 skyAir = texture2D(hSkyAir, vUv);
     vec3 farLight = skyAir.rgb, farThrough = vec3(skyAir.a);
     if (ground) wfAerial(hAlt, lookUp, cosS, sunUp, s0, farLight, farThrough);
-    vec3 clean = cleaned(lookUp);
-    if (ground) farLight *= clean;
+    if (ground) { farLight = cleaned(farLight, lookUp); farThrough = balanced(farThrough); }
   #endif
   #ifdef WORLD
     vec4 scene = texture2D(hScene, vUv);
@@ -2012,7 +2042,7 @@ void main() {
       vec3 nearLight = farLight, nearThrough = farThrough;
       if (thing > 0. || !ground) {
         wfAerial(hAlt, lookUp, cosS, sunUp, thing > 0. ? objectRange : sqrt(max(hC0, 1.)), nearLight, nearThrough);
-        nearLight *= clean;
+        nearLight = cleaned(nearLight, lookUp); nearThrough = balanced(nearThrough);
         if (ground) { nearLight = mix(farLight, nearLight, thing); nearThrough = mix(farThrough, nearThrough, thing); }
       }
       color = color * farThrough + farLight;
@@ -2114,6 +2144,16 @@ void main() {
     }
   #endif
   #ifndef THERMAL
+    // Rain between the camera and everything else: a few kilometres of it close the view with its own grey, land, hangars
+    // and the foot of the sky alike.
+    if (hScud.z > .01 && hAlt < 1300.) {
+      float reach = ground ? s0 : max(0., 1250. - hAlt) / max(lookUp, .02);
+      #ifdef WORLD
+        reach = mix(reach, min(reach, objectRange), min(thing, scene.a));
+      #endif
+      float veiled = (1. - exp(-reach * (.00003 + .00024 * hScud.z))) * smoothstep(.01, .2, hScud.z) * (1. - smoothstep(1000., 1300., hAlt));
+      color = mix(color, vec3(lum(hCloudAmb)) * vec3(.8, .83, .86) + .6 * hFlash * vec3(.10, .115, .15), veiled);
+    }
     // Return stroke seen under the deck. The cloud hides the channel
     // from above. Its own scattered light is visible from either side.
     if (hFlash > .001 && hAlt < 1300.) {
@@ -2153,10 +2193,17 @@ void main() {
   // value here would taint the wide lens blur and black out the feed.
   // Keep headroom for all four highlights even on half-float targets.
   vec3 exposed = color * hExpo;
+  #ifndef THERMAL
+    exposed *= 1. + .13 * dehaze(lookUp);     // (and the middle of the scale is given back, as in the target's picture)
+  #endif
   if (any(isnan(exposed)) || any(isinf(exposed))) exposed = vec3(0.);
   gl_FragColor = vec4(clamp(exposed, vec3(0.), vec3(16300.)), 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  // (only where this pass writes the picture itself: a frame the lens still has to bloom is printed after it)
+  #if defined(TONE_MAPPING) && !defined(THERMAL)
+    gl_FragColor.rgb = wfDetector(wfPrint(gl_FragColor.rgb), gl_FragCoord.xy + hGrit.xy, hGrit.z);
+  #endif
   #endif
 }`;
 
@@ -2218,6 +2265,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   };
   const u = {...atmosphere.uniforms, ...skyUniforms, ...contactUniforms(scene)};
   u.hSunL = u.wfSunE; u.hMie = u.wfHaze;
+  u.hGrit = {value: new THREE.Vector3()};
   u.hFolds = {value: cloudVolume()};
   u.hFoldsShift = {value: new THREE.Vector2()};
   u.hScud = {value: new THREE.Vector3()};
@@ -2273,14 +2321,14 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   const farMesh=new THREE.Mesh(plane), farScene=new THREE.Scene();
   farMesh.frustumCulled=false;
   farScene.add(farMesh);
-  const lens = {hSource: {value: null}, hStep: {value: new THREE.Vector2()}, hPicture: {value: hdr.texture}, hNear: {value: spread[0][0].texture}, hWide: {value: spread[1][0].texture}, hVeil: {value: spread[2][0].texture}};
-  const post = (source, toneMapped = false) => new THREE.ShaderMaterial({uniforms: lens, vertexShader: quad, fragmentShader: 'uniform sampler2D hSource, hPicture, hNear, hWide, hVeil; uniform vec2 hStep; varying vec2 vUv;\n' + source, depthTest: false, depthWrite: false, toneMapped});
+  const lens = {hGrit: {value: new THREE.Vector4()}, hSource: {value: null}, hStep: {value: new THREE.Vector2()}, hPicture: {value: hdr.texture}, hNear: {value: spread[0][0].texture}, hWide: {value: spread[1][0].texture}, hVeil: {value: spread[2][0].texture}};
+  const post = (source, toneMapped = false) => new THREE.ShaderMaterial({uniforms: lens, vertexShader: quad, fragmentShader: 'uniform sampler2D hSource, hPicture, hNear, hWide, hVeil; uniform vec2 hStep; uniform vec4 hGrit; varying vec2 vUv;\n' + printGLSL + source, depthTest: false, depthWrite: false, toneMapped});
   const four = 'texture2D(hSource, vUv + hStep * vec2(-1., -1.)).rgb + texture2D(hSource, vUv + hStep * vec2(1., -1.)).rgb + texture2D(hSource, vUv + hStep * vec2(-1., 1.)).rgb + texture2D(hSource, vUv + hStep * vec2(1., 1.)).rgb';
   // what of the picture is brighter than white, by how much
   const excess = post(`void main() { vec3 c = .25 * (${four}); float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * (max(0., l - 1.15) / max(l, 1e-4)), 1.); }`);
   const shrink = post(`void main() { gl_FragColor = vec4(.25 * (${four}), 1.); }`);
   const blur = post('void main() { vec3 c = .227 * texture2D(hSource, vUv).rgb; c += .1945 * (texture2D(hSource, vUv + hStep).rgb + texture2D(hSource, vUv - hStep).rgb) + .1216 * (texture2D(hSource, vUv + 2. * hStep).rgb + texture2D(hSource, vUv - 2. * hStep).rgb) + .054 * (texture2D(hSource, vUv + 3. * hStep).rgb + texture2D(hSource, vUv - 3. * hStep).rgb) + .0162 * (texture2D(hSource, vUv + 4. * hStep).rgb + texture2D(hSource, vUv - 4. * hStep).rgb); gl_FragColor = vec4(c, 1.); }');
-  const sum = post('void main() { gl_FragColor = vec4(texture2D(hPicture, vUv).rgb + .055 * texture2D(hNear, vUv).rgb + .05 * texture2D(hWide, vUv).rgb + .1 * texture2D(hVeil, vUv).rgb, 1.);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}', true);
+  const sum = post('void main() { gl_FragColor = vec4(texture2D(hPicture, vUv).rgb + .055 * texture2D(hNear, vUv).rgb + .05 * texture2D(hWide, vUv).rgb + .1 * texture2D(hVeil, vUv).rgb, 1.);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\nif (hGrit.w > .5) gl_FragColor.rgb = wfDetector(wfPrint(gl_FragColor.rgb), gl_FragCoord.xy + hGrit.xy, hGrit.z);\n}', true);
   const postMesh = new THREE.Mesh(plane), postScene = new THREE.Scene();
   postMesh.frustumCulled = false; postScene.add(postMesh);
   const material = (kind, needs, source) => {
@@ -2340,7 +2388,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
         worksKey = key;
         const works = nearbyWorks(frame, anchor);
         if (world.bases?.BASA) {
-          const p = toLocal(frame, world.bases.BASA);
+          const p = toLocal(frame, drawnBase('BASA'));
           u.hWash.value.fromArray(riverOrigin(p.x, p.z));
         }
         u.hCores.value.forEach((v, i) => { const c = works.cores[i]; if (c) v.set(c[0], c[1], c[2]); else v.set(0, 0, 0); });
@@ -2394,6 +2442,8 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
       u.hZenith.value.set(...at(.8).map((v, i) => v + (mean[i] - v) * grey + .0004)); u.hHorizon.value.set(...at(.12).map((v, i) => v + (mean[i] - v) * grey + .0006));
     }
     u.hDeep.value.set(.006, .027, .058);
+    // the detector's noise moves nine times a second; the FIELD look has no detector
+    { const tick = Math.floor(t * 9); u.hGrit.value.set(tick * 37 % 256, tick * 19 % 256, view.fieldOnly ? 0 : 1); lens.hGrit.value.set(tick * 37 % 256, tick * 19 % 256, view.fieldOnly ? 0 : 1, thermal ? 0 : 1); }
     // the ground picture's own veil in a thermal band
     u.hVeil.value.set(.2, .2, .2, .31 * VEIL);
     // the disc: what the air leaves of it is the shader's to work out; where it stands on the horizon it is flattened by a fifth
@@ -2472,7 +2522,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
       const M = [0, 1, 2].flatMap(r => [0, 1, 2].map(c => E[r] * T[c] + U[r] * T[3 + c] - N[r] * T[6 + c]));
       u.hSky.value.set(...M);
       u.hGal.value.set(...[0, 1, 2].flatMap(r => [0, 1, 2].map(c => GALACTIC[3 * r] * M[3 * c] + GALACTIC[3 * r + 1] * M[3 * c + 1] + GALACTIC[3 * r + 2] * M[3 * c + 2])));
-      u.hStar.value.set(faint, 3.2, .09);
+      u.hStar.value.set(faint, 2.7, .55);
       u.hMilky.value.set(.75, .83, 1).multiplyScalar(.13 * smooth(4.7, 5.8, faint) / u.hExpo.value);
       const key = Math.floor(ms / 600000);
       if (key !== wanderKey) {
@@ -2501,11 +2551,11 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   // Draw the air for a picture of this many samples, then (after the caller has drawn the world into scene() and
   // the things in it into things()) the glass onto the renderer's own canvas.
   let coverageSamples = 0;
-  function drawAir(rw, rh, settled, fullWidth = rw, fullHeight = rh) {
+  function drawAir(rw, rh, settled, fullWidth = rw, fullHeight = rh, detail = 1) {
     // Keep the same sample count through a change of live resolution.
     // Compiling a second pipeline mid-pan can cost more than the frame.
     coverageSamples = sceneSamples(renderer,fullWidth,fullHeight);
-    const part = farMesh.visible ? (settled ? 4 : 7.5) : settled ? 2.5 : 4;
+    const part = farMesh.visible ? (settled ? 4 : 7.5) : (settled ? 2.5 : 4) * (detail > .25 ? 1 : 1.35);
     const w = Math.max(96, Math.round(rw / part)), h = Math.max(72, Math.round(rh / part));
     if (air.width !== w || air.height !== h) air.setSize(w, h);
     u.hAirCell.value.set(1 / w, 1 / h);
@@ -2534,8 +2584,8 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   // spreads in the glass, tightly round its source, more faintly a long way from it, and as a veil over the whole
   // frame. The picture is drawn into a frame that can hold it, what is too bright is taken from it and spread at
   // three breadths, and the sum is what the sensor reads. Skipped when nothing that bright can be in the frame.
-  function drawGlass(rw, rh, bright, camera) {
-    focusContacts(u, camera, rh);
+  function drawGlass(rw, rh, bright, camera, detail = 1) {
+    focusContacts(u, camera, rh, detail);
     if (farMesh.visible) {
       // The high resolution pass still owns local buildings, ground,
       // coverage, weather, contact shadows and all foreground silhouettes.
@@ -2543,7 +2593,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
       renderer.setRenderTarget(fit(background,Math.ceil(rw/divisor),Math.ceil(rh/divisor)));
       renderer.render(farScene,flat);
     }
-    u.hStar.value.y = 3.2 * Math.max(1, rh / 800);
+    u.hStar.value.y = 2.7 * Math.max(1, rh / 800);
     if (!bright) { renderer.setRenderTarget(null); renderer.render(glassScene, flat); return; }
     fit(hdr, rw, rh);
     renderer.setRenderTarget(hdr); renderer.render(glassScene, flat);

@@ -325,7 +325,7 @@ function fieldsOn(grid, {lands = [], shoals = [], lagoons = [], channels = [], p
   // reef that rings it. The reef itself is a band along `rim`; where the rim is broken the apron is too.
   // Pack the distance into a coral lagoon in bed.a. High island
   // charts use that channel for hills and have no lagoon record.
-  const basin = lagoons.some(l => l.reef && l.rim) ? new Uint8Array(n) : null;
+  const basin = lagoons.some(l => l.reef && l.rim) || soundings.some(s => s.bed) ? new Uint8Array(n) : null;
   for (const lagoon of lagoons) {
     lagoon.bounds ??= boundsOf(lagoon.outline);
     const q = lagoon.bounds, past = lagoon.zones ? FRONT : 0;
@@ -349,8 +349,14 @@ function fieldsOn(grid, {lands = [], shoals = [], lagoons = [], channels = [], p
     }
   }
   // Measured depth goes over everything drawn above it. A sounding is {at(x, z)}: metres of water at a point in this
-  // chart's metres, or NaN where the survey has none. (Baked bathymetry tiles come in here.)
-  for (const {at} of soundings) for (let j = 0, o = 0; j < rows; j++) for (let i = 0; i < cols; i++, o++) { const d = at(X(i), Z(j)); if (d === d) depth[o] = Math.max(0, Math.min(DEEP, d)); }
+  // chart's metres, or NaN where the survey has none. A surveyed reef is {bed(x, z, out)} (reef-survey.js): the depth, how
+  // much of the bed is reef and how far into the lagoon it lies, or null outside the survey.
+  const bed = {};
+  for (const s of soundings) if (s.bed) for (let j = 0, o = 0; j < rows; j++) for (let i = 0; i < cols; i++, o++) {
+    if (!s.bed(X(i), Z(j), bed)) continue;
+    depth[o] = Math.min(DEEP, bed.depth); reef[o] = bed.reef; basin[o] = Math.round(255 * bed.inner);
+  }
+  for (const {at} of soundings) if (at) for (let j = 0, o = 0; j < rows; j++) for (let i = 0; i < cols; i++, o++) { const d = at(X(i), Z(j)); if (d === d) depth[o] = Math.max(0, Math.min(DEEP, d)); }
   // A channel is cut through whatever shoals it crosses: it can only deepen.
   for (const ch of channels) {
     const from = pathDistance(ch.path), half = ch.width / 2;
@@ -482,7 +488,7 @@ function openChart() {
 // runway that runs out of the frame still has its shallows and its surf when the picture is wider than the site.
 export function chartOf({lands = [], shoals = [], lagoons = [], channels = [], plumes = [], soundings = []}, extent, wind, swell, {whole = false} = {}) {
   const open = () => ({...openChart(), swellFrom: swell.from});
-  if (!lands.length && !shoals.length && !plumes.length && !lagoons.length) return open();
+  if (!lands.length && !shoals.length && !plumes.length && !lagoons.length && !soundings.some(s => s.box)) return open();
   // the charted box: everything the scene declared, with room for the sea to settle, inside twice the frame
   let b = [Infinity, Infinity, -Infinity, -Infinity];
   const grow = (x0, z0, x1, z1) => { b = [Math.min(b[0], x0), Math.min(b[1], z0), Math.max(b[2], x1), Math.max(b[3], z1)]; };
@@ -492,6 +498,7 @@ export function chartOf({lands = [], shoals = [], lagoons = [], channels = [], p
     grow(s.x - s.rx * 1.3, s.z - s.rz * 1.3, s.x + s.rx * 1.3, s.z + s.rz * 1.3);
   }
   for (const l of lagoons) grow(...boundsOf(l.outline));
+  for (const s of soundings) if (s.box) grow(...s.box);
   for (const p of plumes) grow(p.x - p.length, p.z - p.length, p.x + p.length, p.z + p.length);
   const pad = 80 + extent * .08, limit = whole ? extent * 4 : extent * 1.05;
   // A coastline may continue across a district boundary. Trace it in full
@@ -527,6 +534,7 @@ function placeChart(place, records) {
   for (const l of records.lands) grow(boundsOf(l.points));
   for (const s of records.shoals) grow(s.path ? boundsOf(s.path).map((v, i) => v + (i < 2 ? -s.width : s.width)) : [s.x - s.rx * 1.3, s.z - s.rz * 1.3, s.x + s.rx * 1.3, s.z + s.rz * 1.3]);
   for (const l of records.lagoons) grow(boundsOf(l.outline));
+  for (const s of records.soundings || []) if (s.box) grow(s.box);
   for (const s of Object.values(place.sites)) { const w = windowOf(s); grow([w.x0, w.z0, w.x0 + w.cols * w.cell, w.z0 + w.rows * w.cell]); }
   const pad = 700, width = b[2] - b[0] + 2 * pad, height = b[3] - b[1] + 2 * pad, cell = Math.max(width, height) / WHOLE;
   const grid = {x0: b[0] - pad, z0: b[1] - pad, cell, cols: Math.ceil(width / cell), rows: Math.ceil(height / cell), place: true, coarse: true};
@@ -768,14 +776,14 @@ const seaMain = /* glsl */`
   float gust = .4 * wfGrain(vec2(.857 * wp.x + .515 * wp.y, -.515 * wp.x + .857 * wp.y) / 470. + wfGust).b + .28 * wfGrain(vec2(.682 * wp.x - .731 * wp.y, .731 * wp.x + .682 * wp.y) / 830. - wfGust * .6).r
     + .32 * wfGrain(vec2(.866 * wp.x + .5 * wp.y, -.5 * wp.x + .866 * wp.y) / 2900. + wfGust * .18).g, shallow = smoothstep(.15, 1.2, depth);
   float energy = (.06 + .94 * expWind) * (.5 + gust) * shallow * wfWeather.x;
-  float sheen = 1.;
+  float sheen = 1., airs = .5, afar = wfSensor < .5 ? smoothstep(4., 24., wfPixel) : 0.;
   if (wfSensor < .5 && wfPixel > 4.) {
     // From high up the sea's own texture is gone and what is left is its sheen: kilometres of rougher and smoother water,
     // with slicks drawn out down the wind between them.
-    float airs = .42 * wfGrain(seaXY / 7100. + 2.9).r + .3 * wfGrain((wp + 700. * broad.rg) / 2300. + 6.1).b
+    airs = .42 * wfGrain(seaXY / 7100. + 2.9).r + .3 * wfGrain((wp + 700. * broad.rg) / 2300. + 6.1).b
       + .28 * wfGrain((vec2(dot(wp, wfWind.xy), dot(wp, vec2(-wfWind.y, wfWind.x))) + 260. * broad.ba) / vec2(3100., 420.) + 1.7).g;
-    energy *= mix(1., .35 + 1.3 * airs, smoothstep(4., 24., wfPixel));
-    sheen = mix(1., .3 + 1.4 * airs, smoothstep(4., 24., wfPixel));
+    energy *= mix(1., .35 + 1.3 * airs, afar);
+    sheen = mix(1., .3 + 1.4 * airs, afar);
   }
   // Gentle refraction and small differences in travel time keep wave
   // trains coherent at close range and break up the tile at wide scales.
@@ -972,6 +980,14 @@ const seaFragment = /* glsl */`
       }
       // (a facet that throws the sun is white whatever the water round it)
       glitter = sheen * mix(glitter, vec3(dot(glitter, vec3(.3, .59, .11))), .6);
+      // From kilometres off a ruffled sea and a slick mirror different parts of the sky, which is what makes wind lanes
+      // and gusts plain to see on it; and the caps too small to draw still leave a scatter of pale specks.
+      if (afar > 0.) {
+        float lane = .62 * (airs - .5) + .38 * (gust - .5), speck = wfGrain(seaXY / 21. + 1.3 * broad.rg).a * wfGrain(windUV / vec2(47., 17.) + 4.3).g;
+        mirror *= clamp(1. - afar * 3.1 * lane, .4, 1.8);
+        diffuseColor.rgb *= clamp(1. + afar * 1.5 * lane, .6, 1.5);
+        diffuseColor.rgb += vec3(.09) * afar * smoothstep(.4, .7, speck * (.55 + .5 * gust)) * smoothstep(4., 9., wfWind.z) * (1. - smoothstep(14., 34., wfPixel));
+      }
       wfShine = (heaven * mirror + glitter) * (1. - foam) * (1. - .55 * wet);
       wfThrough = 1. - mirror * (1. - foam);
       // Wave faces turned to the sun are a little brighter than those turned away, in or out of the glitter.
@@ -1148,7 +1164,7 @@ export function sea(g, extent, color = 0x143a55, {wind, swell} = {}) {
 // swell from the place, and adds to the chart only what it has put in the water itself.
 export function finishWater(group, extent, records) {
   const pick = type => records.filter(r => r.type === type);
-  const seas = pick('sea'), lands = pick('land'), shoals = pick('shoal'), plumes = pick('plume'), lagoons = pick('lagoon'), channels = pick('channel'), stand = pick('place')[0];
+  const seas = pick('sea'), lands = pick('land'), shoals = pick('shoal'), plumes = pick('plume'), lagoons = pick('lagoon'), channels = pick('channel'), soundings = pick('sounding'), stand = pick('place')[0];
   const first = seas[0] || {};
   extent = Math.max(extent, first.extent || 0);           // a scene may lay a wider sea than its frame: chart all of it
   let wind, swell, chart;
@@ -1168,8 +1184,9 @@ export function finishWater(group, extent, records) {
       if (area > .18 * extent * extent && Math.hypot(ax, az) > .16 * extent) from = (Math.atan2(-ax, az) / RAD + 360) % 360;
     }
     swell = {from, height: 1.1, length: 115, ...first.swell};
-    chart = chartOf({lands, shoals, lagoons, channels, plumes}, extent, wind, swell, {whole: true});
+    chart = chartOf({lands, shoals, lagoons, channels, plumes, soundings}, extent, wind, swell, {whole: true});
   }
+  if (soundings.some(s => s.fine)) chart.level = 1;           // a close study of its water goes on top of a chart of the whole reef
   tagged(chart);
   const motion = seaMotion(wind, swell);
   for (const {uniforms} of seas) {

@@ -101,6 +101,12 @@ function lagoon(g, outline, {depth = 15, rim = null, apron = {depth: 5, width: 8
   note(g, {type: 'lagoon', outline, depth, rim, apron, reef: coral, zones, patches});
   return marker(g);
 }
+// A surveyed bed (reef-survey.js reefBed): what lies under the water, in the scene's own metres. It is laid over every
+// shoal and lagoon the scene draws, and under its channels, shores and lands.
+function sounding(g, bed) {
+  note(g, {type: 'sounding', ...bed});
+  return marker(g);
+}
 // A channel cut `depth` metres deep and `width` wide along a path, through whatever shoals it crosses.
 function channel(g, path, width, depth) {
   note(g, {type: 'channel', path, width, depth});
@@ -123,7 +129,7 @@ const place = (name, {sites, sea: water}, lay) => ({name, sites, sea: water, lay
 function stand(g, where, site, {shared = false} = {}) {
   if (!where.records) {
     const noted = gathered(() => where.lay(new THREE.Group())), pick = type => noted.filter(r => r.type === type).map(({g: _, mesh, ...r}) => r);
-    where.records = {lands: pick('land'), shoals: pick('shoal'), lagoons: pick('lagoon'), channels: pick('channel')};
+    where.records = {lands: pick('land'), shoals: pick('shoal'), lagoons: pick('lagoon'), channels: pick('channel'), soundings: pick('sounding')};
   }
   const at = where.sites[site];
   note(g, {type: 'place', place: where, records: where.records, site, shared});
@@ -391,18 +397,27 @@ const groundFragment = /* glsl */`
     float swath = wfGrain(along / vec2(95., 3.8)).b;
     col = wfBase * mix(vec3(.65, .83, .79), vec3(1.46, 1.01, .96), dry);
     col *= (.83 + .34 * n1.g) * (.91 + .18 * swath) * (.78 + .38 * n3.b);
+    // Mown grass in the dry season is olive at best: straw through all of it, worn to earth where people cut across.
+    col = mix(col, vec3(dot(col, vec3(.2126, .7152, .0722))) * vec3(1.22, 1.06, .56), .42);
+    col = mix(col, vec3(.21, .175, .115), .42 * smoothstep(.56, .74, .5 * n2.r + .3 * n1.g + .2 * n3.g));
     radar *= .85 + .3 * n1.r; lumpy = .2; lumpSize = 30.;
   } else if (wfKind < 2.5) {
     // Natural sand: wind ripple, damp hollows, a thin scatter of creeping plants.
     float ripple = sin(dot(wp, vec2(.83, .56)) * 1.7 + n2.r * 7.) * (1. - smoothstep(.5, 1.4, wfPixel));
     col = wfBase * (.86 + .2 * (.5 * n3.r + .3 * n2.g + .2 * n1.b) + .025 * ripple) * (1. - .1 * smoothstep(.55, .8, n4.b));
     col = mix(col, vec3(.2, .24, .13), smoothstep(.7, .84, .6 * n3.b + .4 * n2.r) * .45);
+    col = mix(vec3(dot(col, vec3(.2126, .7152, .0722))) * vec3(1.06, 1., .9), col, .66);
     radar *= .85 + .3 * n1.g; heat *= .95 + .1 * n3.r; lumpy = .18; lumpSize = 34.;
   } else if (wfKind < 3.5) {
     // Fresh fill: brighter and blanker than any natural sand, scraped in the direction the plant worked, damp where it lies low.
     float scrape = wfGrain(along / vec2(34., 2.2)).g, pond = smoothstep(.62, .8, .55 * n4.r + .45 * n3.a);
     col = wfBase * (.76 + .18 * n3.r + .08 * scrape + .08 * n1.r) * (1. - .26 * pond);
-    col *= mix(vec3(.91, .96, 1.), vec3(.68, .78, .66), smoothstep(.43, .8, .55 * n4.g + .45 * n2.a));
+    // Coral sand that has been driven on for ten years is a greyed buff, not yellow: silt in the hollows, the tracks of
+    // plant across it, and paler where it has been turned over.
+    col = mix(vec3(dot(col, vec3(.2126, .7152, .0722))) * vec3(1.05, 1., .91), col, .42);
+    col *= mix(vec3(1.02, 1., .97), vec3(.7, .71, .66), smoothstep(.43, .8, .55 * n4.g + .45 * n2.a));
+    vec2 worn = wfGrain(vec2(dot(wp, vec2(.42, .91)) / 170., dot(wp, vec2(-.91, .42)) / 3.1)).rb;
+    col *= 1. - .2 * smoothstep(.5, .72, .6 * worn.x + .4 * n3.b) + .1 * smoothstep(.55, .8, n3.g);
     radar *= .9 + .2 * n1.g; lumpy = .08; lumpSize = 40.;
   } else if (wfKind < 4.5) {
     // Rock: blocks and the shadowed joints between them.
@@ -911,5 +926,5 @@ function finishGround(group, extent) {
   group.userData.onGroundReady?.();
 }
 
-export {random, sea, land, rect, dress, raised, shelf, blob, shallows, reef, lagoon, channel, place, stand, curved, rounded, grid, wake, finishGround};
+export {random, sea, land, rect, dress, raised, shelf, blob, shallows, reef, lagoon, channel, sounding, place, stand, curved, rounded, grid, wake, finishGround};
 export const _test = {kindOf, measure, KINDS};

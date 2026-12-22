@@ -1,6 +1,7 @@
 // Workers, visitors and delivery vehicles around the island. Author
 // positions in one shoreline frame. Only the host draws the traffic.
 import {footpath,townLife} from './town-life.js';
+import {outward} from './reef-plan.js';
 
 export function islandRoutes(at=p=>p) {
   const roads=[];
@@ -24,15 +25,16 @@ export function islandRoutes(at=p=>p) {
   road(15,[[529,-379],[529,-297],[726,-297]],7,'car');
   // Outer street, courtyards, the long narrow shore road and the
   // settlement on the opposite headland. Keep clear of the flight line.
-  road(16,[[-1326,292],[-195,292]],8,'truck',2.736,7.62);
-  road(17,[[-1326,459],[-195,459]],9,'van',2.736,7.57);
-  road(18,[[-1112,554],[-195,554]],6,'car',2.736);
+  // (these are laid out in the yards' frame, and run where each district stands)
+  const yard=(seed,points,...rest)=>road(seed,outward(points),...rest);
+  yard(16,[[-1326,292],[-195,292]],8,'truck',2.736,7.62);
+  yard(17,[[-1326,459],[-195,459]],9,'van',2.736,7.57);
+  yard(18,[[-1112,554],[-280,554]],6,'car',2.736);
   for (const [i,x] of [-1287,-1112,-937,-762,-587,-412].entries())
-    road(19+i,[[x,292],[x,i?554:459]],7,'van',2.736,6.1);
-  road(25,[[-195,254],[-195,558]],7,'van',2.736);
-  road(26,[[-174,583],[-111,641],[624,644],[919,620],[1220,599],[1310,608],[1322,678]],7,'van',2.730,7.8);
-  road(27,[[1410,247],[1410,368],[1490,448],[1614,449],[1672,392],[1672,243]],7,'car',2.745);
-  road(28,[[1410,354],[1672,354]],8,'van',2.745);
+    yard(19+i,[[x,292],[x,459]],7,'van',2.736,6.1);
+  yard(25,[[-195,292],[-195,558]],7,'van',2.736);
+  yard(27,[[1410,247],[1410,368],[1490,448],[1614,449],[1672,392],[1672,243]],7,'car',2.745);
+  yard(28,[[1410,354],[1672,354]],8,'van',2.745);
   return roads;
 }
 
@@ -63,8 +65,8 @@ export function islandWalks(at=p=>p) {
   walk([[1110,-150],[1186,-150]],3,2.671,true);
   walk([[1270,-150],[1314,-150]],2,2.671,true);
   for(const x of [-1210,-1035,-860,-685,-510,-335]) {
-    walk([[x-54,313],[x+54,313]],4,2.683,true);
-    walk([[x-48,371],[x+48,371]],3,2.684,true);
+    walk(outward([[x-54,313],[x+54,313]]),4,2.683,true);
+    walk(outward([[x-48,371],[x+48,371]]),3,2.684,true);
   }
   // Two continuous paths around the sports field.
   for (const r of [22.7,25.1]) {

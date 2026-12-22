@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import {paintMaterial} from './target-core.js';
 import {conditions} from './weather-visuals.js';
 import {inSight} from './observed.js';
+import {skyUniforms, skyMapGLSL} from './sky-model.js';
 
 const tau=Math.PI*2;
 const radial=24, stripes=5, divisions=5, rows=divisions*stripes;
@@ -210,6 +211,8 @@ const glaze = /* glsl */ `
     float reflection = wfFilm*(.018+.112*grazing) + wfPuddle*(.066+.42*grazing);
     reflection = reflection*(1.+.52*wfRipple.x) + wfCrest;
     vec3 sky = mix(vec3(.008,.013,.026),vec3(.242,.298,.368),wfAirRain.w);
+    // (the picture's own sky, sharp in a pool and spread by the wet grain between pools)
+    if (wfSkyDrawn()) sky = wfSkyBlur(inverseTransformDirection(reflect(-normalize(vViewPosition),normal),viewMatrix), mix(.45,.12,wfPuddle));
     totalEmissiveRadiance += reflection*sky;
   }
 `;
@@ -252,6 +255,7 @@ function wetFinish(material,uniform,kind) {
   material.onBeforeCompile=shader=>{
     base.call(material,shader);
     shader.uniforms.wfAirRain=uniform;
+    for (const k of ['wfSkyMap','wfSunWay','wfSunLight','wfSkyLight','wfGroundLight']) shader.uniforms[k]=skyUniforms[k];
     if (shader.uniforms.wfApronMap) {
       // All these surfaces are rigid and unscaled. Transform the eye
       // ray into the same rotated field frame used to bake the pools.
@@ -265,7 +269,7 @@ function wetFinish(material,uniform,kind) {
     }
     shader.vertexShader=both+shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\nwfPaved=vec4(position,normal.y);');
-    shader.fragmentShader=both+'uniform vec4 wfAirRain;\n'+shader.fragmentShader
+    shader.fragmentShader=both+skyMapGLSL+'uniform vec4 wfAirRain;\n'+shader.fragmentShader
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n'+
         liquid.replaceAll('WF_ROUGH',sampler).replaceAll('WF_PAVED',paved) +
         (kind === 'street' ? `

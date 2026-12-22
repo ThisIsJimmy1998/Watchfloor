@@ -74,15 +74,15 @@ for (const [variant, wing, name] of [['true', 0, 'lead'], ['true', 1, 'wingman']
 test('the tight reversal onto final rolls in and out without snapping the wings', () => {
   const sortie = flying.find(f => f.seed === 11 && f.variant === 'true').sorties[9];
   const slot = sortie.slots[0], spot = STANDS[slot];
-  let previous = 0, minimum = 0;
+  let previous = 0, most = 0;            // (to the right: the final is flown toward the south-west, down the real runway)
   for (let i = 0; i <= 200; i++) {
     const t = 68498 + i / 10;
     const a = apronAt([sortie], t, STANDS)[slot];
     const {bank} = sortieAttitude(a, spot, sortie, t);
     assert.ok(Math.abs(bank - previous) < 6 * rad);
-    minimum = Math.min(minimum, bank);
+    most = Math.max(most, bank);
     previous = bank;
   }
-  assert.equal(minimum, -35 * rad);
+  assert.equal(most, 35 * rad);
   assert.equal(previous, 0);
 });

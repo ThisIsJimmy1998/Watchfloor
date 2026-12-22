@@ -1,5 +1,5 @@
 import {surfaceWet, rainNow, lightTime} from './night-light.js';
-import {surfaceUniforms} from './surface-material.js';
+import {surfaceUniforms, environment} from './surface-material.js';
 
 export const COAT = Object.freeze({
   paint:0, glass:1, alloy:2, rubber:3, fabric:4, skin:5, enamel:6, trim:7, equipment:8,
@@ -263,15 +263,20 @@ const reflection = (transparent, outside) => /* glsl */ `
     vec3 sky=mix(vec3(.87,.922,.953),vec3(.084,.214,.411),sqrt(up));
     vec3 earth=vec3(.142,.144,.119)*(.74-.26*direction.y);
     vec3 environment=mix(earth,sky,horizon);
-    ${outside ? 'environment=mix(environment,vec3(.526,.607,.662),.487*wfRainNow*horizon);' : ''}
+    ${outside ? `environment=mix(environment,vec3(.526,.607,.662),.487*wfRainNow*horizon);
+    // The world's own sky, where one is drawn: matt paint gathers a wide patch of it, a canopy a narrow one.
+    bool drawn=wfSkyDrawn();
+    if (drawn) { environment=wfkSky(direction,clamp(roughnessFactor,.04,1.)); clear=1.; }` : ''}
     if (lacquerCoat==${COAT.glass}.) {
       // Broad cloud banks move across a curved transparency with the
       // view. The windshield picks up a thin bright strip at the horizon.
+      ${outside ? 'if (!drawn) {' : ''}
       vec2 cloud=direction.xz/(up+.275);
       float vapour=lacquerNoise(cloud*2.)+.34*lacquerNoise(cloud*5.6);
       environment=mix(environment,vec3(.78,.836,.89),
         .56*horizon*smoothstep(-.045,.27,vapour));
       environment+=.141*(1.-smoothstep(.0,.068,abs(direction.y)));
+      ${outside ? '}' : ''}
       vec3 tint=diffuseColor.r>diffuseColor.b ? vec3(1.,.79,.51) : vec3(.81,.93,1.);
       outgoingLight+=tint*(environment*clear*(.282+.62*rim)+(.105+.214*rim)*bright);
       ${transparent ? 'diffuseColor.a=.552+.438*sqrt(rim);' : ''}
@@ -279,7 +284,7 @@ const reflection = (transparent, outside) => /* glsl */ `
       vec3 reflection=mix(vec3(.82,.891,.953),diffuseColor.rgb,.36);
       outgoingLight+=reflection*(clear*environment*(.334+.319*rim)+.059*bright);
     } else if (lacquerCoat==${COAT.fabric}.) {
-      outgoingLight+=diffuseColor.rgb*clear*.138*rim;
+      outgoingLight+=diffuseColor.rgb*min(clear,level)*.138*rim;
     } else {
       float sheen=(lacquerCoat==${COAT.enamel}. ? 1.6 : lacquerCoat==${COAT.rubber}. ? .35 : 1.)*(1.-.72*softness);
       outgoingLight+=sheen*(clear*environment*(.015+.104*rim)+.014*bright);
@@ -317,7 +322,9 @@ export function applyLacquer(material, {joints = 1, metres = 0, transparent = fa
       shader.uniforms.wfSurfaceWet=surfaceWet;
       shader.uniforms.wfRainNow=rainNow;
       shader.uniforms.wfWaterTime=lightTime;
-      Object.assign(shader.uniforms, surfaceUniforms);
+      const {uniforms, glsl} = environment();
+      Object.assign(shader.uniforms, surfaceUniforms, uniforms);
+      shader.fragmentShader=shader.fragmentShader.replace('#include <lights_pars_begin>','#include <lights_pars_begin>\n'+glsl);
       shader.fragmentShader='uniform sampler2D wfkTile; uniform float wfSurfaceWet, wfRainNow, wfWaterTime;\n'+shader.fragmentShader;
     }
     shader.vertexShader = 'attribute float coat;\n' + varying + shader.vertexShader.replace(
@@ -328,7 +335,7 @@ export function applyLacquer(material, {joints = 1, metres = 0, transparent = fa
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + wet + bump)
       .replace('#include <opaque_fragment>',guarded + reflection(transparent,metres) + '\n#include <opaque_fragment>');
   };
-  material.customProgramCacheKey = () => 'lacquer-v4-' + strength + '-' + metres + '-' + transparent;
+  material.customProgramCacheKey = () => 'lacquer-v5-' + strength + '-' + metres + '-' + transparent;
   material.needsUpdate = true;
   return material;
 }

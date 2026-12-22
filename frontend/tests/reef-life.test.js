@@ -9,7 +9,8 @@ const view={x:0,z:0,radius:5000,pixel:.33};
 const sceneAt=site=>p=>toSite(p,SITES[site]);
 function openStreet(x,z) {
   assert.ok(Math.abs(x)>=300 || z<=-170 || z>=240,`central apron at ${x}, ${z}`);
-  assert.ok(z<51 || z>224,`airfield strip at ${x}, ${z}`);
+  // (the strip ends with the runway's stopway; the south-western tip has a street of its own beyond it)
+  assert.ok(z<51 || z>224 || x>1475,`airfield strip at ${x}, ${z}`);
 }
 
 test('visitors and delivery traffic stay on the streets in both island coordinate frames',()=>{

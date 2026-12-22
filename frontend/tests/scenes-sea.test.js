@@ -121,20 +121,18 @@ test('BARRIER: pontoons of 12 by 4 m linked in a straight line from the shore; o
   assert.ok(rows.size >= 3 && rows.size <= 9, `runs at z = ${[...rows]}`);
 });
 
-test('MILITIA: about forty vessels in deep water in the lee of a reef, rafted in three clusters or scattered', () => {
+test('MILITIA: about forty vessels at anchor over the lagoon in the lee of the rim, rafted in three clusters or scattered', () => {
   for (const variant of VARIANTS) {
     const scene = build('MILITIA', variant), fleet = ships(scene), c = chart(scene);
     assert.ok(fleet.length >= 40 && fleet.length <= 46, `${variant}: ${fleet.length} vessels`);
     for (const s of fleet) assert.ok(c.at(s.position.x, s.position.z).depth > 4, `${variant}: a vessel at ${s.position.x.toFixed(0)}, ${s.position.z.toFixed(0)} is afloat`);
-    // the bank: a reef flat awash north of them, a sand cay on it, the lagoon beyond; open deep water to the south
-    assert.ok(c.at(0, -545).depth < 1 && c.at(0, -545).reef > .8, 'the reef flat');
-    assert.ok(c.at(0, 500).depth > 60, 'deep water to the south');
-    assert.ok(c.at(-200, -1000).depth > 5 && c.at(-200, -1000).depth < 20, 'the lagoon');
-    assert.ok(c.at(-380, -590).shore < 0, 'the cay');
-    // the lee: the vessels lie out of the swell that the reef has stopped
-    // the lee: the whole south side of the atoll is out of the swell that breaks on its north-east side
+    // the requirement's point lies in the south-western part of the real lagoon: a coral floor on every side of them
+    for (const [x, z] of [[0, 0], [0, 500], [-900, 0], [900, -300]]) { const w = c.at(x, z); assert.ok(w.depth > 4 && w.depth < 30 && w.reef > .8, `the lagoon at ${x}, ${z}: ${w.depth.toFixed(1)} m`); }
+    // two and a half kilometres to the west and to the south, the rim awash, and past it the open sea
+    assert.ok(c.at(-2300, 0).depth < 1 && c.at(-3000, 0).depth > 60 && c.at(1500, 2700).depth < 1 && c.at(1500, 3400).depth > 60, 'the rim and the sea outside it');
+    // the lee: the whole lagoon is out of the swell that breaks on the north-east side of the atoll
     assert.ok(c.at(60, -200).swell < .15 && c.at(0, 700).swell < .15, 'sheltered behind the atoll');
-    assert.ok(c.at(11500, -3000).swell > .9, 'which the sea east of the atoll is not');
+    assert.ok(c.at(11900, -3000).swell > .9, 'which the sea east of the atoll is not');
   }
   assert.equal(ships(build('MILITIA', 'true'), 'trawler').length, 40);
   assert.equal(ships(build('MILITIA', 'different'), 'missileboat').length, 3);
@@ -148,11 +146,11 @@ test('MILITIA: about forty vessels in deep water in the lee of a reef, rafted in
 test('DREDGE: an atoll rim awash round a lagoon with one entrance, and the works of each variant on it', () => {
   for (const variant of VARIANTS) {
     const scene = build('DREDGE', variant), c = chart(scene);
-    assert.ok(c.at(400, 271).depth < 1 && c.at(-1000, 367).depth < 1 && c.at(945, -420).depth < 1, 'the rim is awash');
-    assert.ok(c.at(-310, 385).depth > 8, `the entrance is open: ${c.at(-310, 385).depth.toFixed(1)} m`);
-    assert.ok(c.at(-400, -300).depth > 6 && c.at(-400, -300).depth < 22 && c.at(-400, -300).reef > .5, 'the lagoon');
-    assert.ok(c.at(200, 800).depth > 60 && c.at(1150, 300).depth > 60, 'deep water outside');
-    assert.ok(c.at(-400, -300).swell < .5 && c.at(1150, 300).swell > .9, 'the lagoon is sheltered; the east face is open to the swell');
+    assert.ok(c.at(-300, 450).depth < 1 && c.at(-1000, 367).depth < 1 && c.at(2150, -2500).depth < 1.1, 'the rim is awash');
+    assert.ok(c.at(1960, -1270).depth > 6, `the entrance is open: ${c.at(1960, -1270).depth.toFixed(1)} m`);
+    assert.ok(c.at(-400, -600).depth > 6 && c.at(-400, -600).depth < 30 && c.at(-400, -600).reef > .5, 'the lagoon');
+    assert.ok(c.at(200, 1000).depth > 60 && c.at(1150, 300).depth > 60, 'deep water outside');
+    assert.ok(c.at(-400, -600).swell < .5 && c.at(3000, -2500).swell > .9, 'the lagoon is sheltered; the east face is open to the swell');
     const big = ships(scene).filter(s => s.userData.L >= 55);
     assert.equal(big.length, 3, `${variant}: three large vessels`);
     // (a flat barge works in two metres at the reef edge; a ship needs more)
@@ -212,12 +210,12 @@ test('the two sites lie where the requirements say: the lee of the bank 9,017 m 
 });
 
 test('Scarborough Shoal is one triangular atoll: a rim awash round a lagoon, steep-to, with a single entrance', () => {
-  const scene = build('DREDGE', 'benign'), at = inAtoll(scene, PASS), step = 60, x0 = -16800, z0 = -15400, cols = 320, rows = 285;
+  const scene = build('DREDGE', 'benign'), at = inAtoll(scene, PASS), step = 60, x0 = -14400, z0 = -15000, cols = 320, rows = 285;
   // sound it on a 60 m grid: what is awash, what is lagoon, what is open sea
   const depth = new Float32Array(cols * rows), reef = new Uint8Array(cols * rows);
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const r = at(x0 + i * step, z0 + j * step); depth[j * cols + i] = r.depth; reef[j * cols + i] = r.reef > .5 ? 1 : 0; }
   const awash = depth.filter(d => d < 1).length * step * step / 1e6;
-  assert.ok(awash > 24 && awash < 38, `${awash.toFixed(1)} square kilometres of reef flat: a rim some hundreds of metres wide`);
+  assert.ok(awash > 19 && awash < 38, `${awash.toFixed(1)} square kilometres of reef flat: a rim some hundreds of metres wide`);
   // flood the lagoon from its middle through anything a boat could cross; shut the pass and it must not reach the sea
   const flood = shut => {
     const seen = new Uint8Array(cols * rows), start = Math.round((-6000 - z0) / step) * cols + Math.round((-8000 - x0) / step), queue = [start];
@@ -229,7 +227,7 @@ test('Scarborough Shoal is one triangular atoll: a rim awash round a lagoon, ste
       for (const n of [o - 1, o + 1, o - cols, o + cols]) {
         if (seen[n] || depth[n] < 1.6) continue;
         const x = x0 + (n % cols) * step, z = z0 + Math.floor(n / cols) * step;
-        if (shut && Math.hypot(x + 312, z - 385) < 260) continue;
+        if (shut && Math.hypot(x - 1960, z + 1270) < 420) continue;
         seen[n] = 1; queue.push(n);
       }
     }
@@ -239,23 +237,23 @@ test('Scarborough Shoal is one triangular atoll: a rim awash round a lagoon, ste
   assert.equal(closed.out, false, 'with the entrance shut the lagoon is closed all round');
   assert.equal(open.out, true, 'and through the entrance it opens to the sea');
   assert.ok(closed.area > 75 && closed.area < 125, `a lagoon of ${closed.area.toFixed(0)} square kilometres`);
-  // its extent: some 16 km from the entrance to the west side, and 15 km from the entrance to the north-west corner (the satellite reference)
+  // its extent: 14 km from the east side to the west, 13 km from north to south
   let west = Infinity, east = -Infinity, north = Infinity, south = -Infinity;
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) if (depth[j * cols + i] < 1) { west = Math.min(west, x0 + i * step); east = Math.max(east, x0 + i * step); north = Math.min(north, z0 + j * step); south = Math.max(south, z0 + j * step); }
-  assert.ok(east - west > 15500 && east - west < 17500 && south - north > 13800 && south - north < 15500, `${east - west} m by ${south - north} m`);
+  assert.ok(east - west > 13500 && east - west < 15200 && south - north > 12500 && south - north < 14200, `${east - west} m by ${south - north} m`);
   // the lagoon has depth and coral in it; outside the rim the bottom falls away within a few hundred metres
   const middle = at(-8000, -6000);
-  assert.ok(middle.depth > 9 && middle.depth < 22 && middle.reef > .9 && middle.swell < .05, 'the middle of the lagoon');
+  assert.ok(middle.depth > 9 && middle.depth < 30 && middle.reef > .9 && middle.swell < .05, 'the middle of the lagoon');
   let patches = 0;
   for (let j = 1; j < rows - 1; j++) for (let i = 1; i < cols - 1; i++) { const o = j * cols + i; if (depth[o] < 4 && depth[o] > 0 && depth[o - 4] > 8 && depth[o + 4] > 8 && depth[o - 4 * cols] > 8 && depth[o + 4 * cols] > 8) patches++; }
   assert.ok(patches > 60, `${patches} soundings on patch reefs standing in the lagoon`);
-  for (const [x, z, ox, oz] of [[975, -700, 1, 0], [-3250, -5950, .5, -.86], [-13000, -14000, 0, -1], [-14850, -8400, -1, 0], [-9077, -3547, 0, 1]])
-    assert.ok(at(x, z).depth < 1 && at(x + ox * 450, z + oz * 450).depth > 60, `steep-to off the rim at ${x}, ${z}`);
+  for (const [x, z, ox, oz] of [[2150, -2500, 1, 0], [-11400, -3000, -1, 0], [-7500, -300, 0, 1], [-3000, 500, 0, 1]])
+    assert.ok(at(x, z).depth < 1.1 && at(x + ox * 700, z + oz * 700).depth > 60, `steep-to off the rim at ${x}, ${z}: ${at(x, z).depth} ${at(x + ox * 700, z + oz * 700).depth}`);
   // the north-east side takes the swell and the south side is its lee
-  assert.ok(at(1500, -6600).swell > .9 && at(-9000, -2500).swell < .1);
-  // a few rocks stay dry, and a sand cay on the south side
+  assert.ok(at(3000, -6600).swell > .9 && at(-9000, -2500).swell < .1);
+  // a few rocks stay dry; the survey shows no cay
   const dry = groundOf(scene).lands;
-  assert.equal(dry.filter(l => l.kind === 'rock').length, 11); assert.equal(dry.filter(l => l.kind === 'sand').length, 1);
+  assert.equal(dry.filter(l => l.kind === 'rock').length, 11); assert.equal(dry.filter(l => l.kind === 'sand').length, 0);
   assert.ok(dry.every(l => at(l.shape.centre[0], l.shape.centre[1]).depth < 1.5 || l.kind === 'sand'), 'every rock stands on the reef flat');
 });
 
@@ -304,7 +302,7 @@ test('a scene built shared adds only what is its own, exactly where it lies when
     assert.equal(mine.level, 1, 'a closer study than the place\'s chart, to be laid over it');
     assert.ok(mine.box[0] <= -1600 && mine.box[1] <= -1300 && mine.box[0] + mine.box[2] >= 1600 && mine.box[1] + mine.box[3] >= 1300 && mine.box[2] < 4000);
     for (let x = -1500; x <= 1500; x += 83) for (let z = -1500; z <= 1500; z += 89) sameReading(mine.at(x, z), theirs.at(x, z), `at ${x}, ${z}`);
-    assert.ok(mine.at(560, 400).turbid > .3 && mine.at(400, 271).depth < 1 && mine.at(640, 150).shore < 0);
+    assert.ok(mine.at(560, 400).turbid > .3 && mine.at(-300, 450).depth < 1 && mine.at(640, 150).shore < 0);
     // the fill stands on the water where the other scene's reef is, at the height it has when this scene draws the reef
     assert.equal(g.heightAt(640, 150), groundOf(whole).heightAt(640, 150));
     assert.equal(named(part, 'chart').length, 1, 'with no sea of its own, something in the group still lets the chart go with the scene');

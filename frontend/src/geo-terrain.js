@@ -17,6 +17,8 @@ import {look} from './target-core.js';
 import {rangeFragment} from './sensor-range.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {landAt} from './region.js';
+import {skyUniforms, skyGLSL} from './sky-model.js';
+import {canopyUniform, CANOPY_SPAN} from './canopy-shade.js';
 import {TILE} from './geo-worker.js';
 import {createTileStore, sideOf, texelOf, heightIn, coverIn, TOP_DEPTH, WEST, SOUTH, M_DEGREE} from './geo-tiles.js';
 
@@ -63,6 +65,9 @@ export function rimPoint([x0, z0, x1, z1], k) { const t = k / RIM * 4, e = Math.
 
 // How a hand-built place bends the ground round it. `pad` is {box, level, shift}: its rectangle, the height of its edge,
 // and how much lower it stands than the survey has that ground.
+// A place on a surveyed site (`cling`) lifts or lowers only ground that is nearly at its level: a sea cliff or a beach
+// beside it keeps its own height, or its foot would hang above the water.
+const cling = (to, h) => (1 - smooth(25, 60, Math.abs(to - h))) * smooth(.5, 5, h);
 // A works yard (worksOf) is a rectangle turned to its quay: `turn` is its middle and the cosine and sine of its turn, and the
 // distance is taken in its own metres.
 export function padded(pads, x, z, h) {
@@ -72,7 +77,8 @@ export function padded(pads, x, z, h) {
     if (d >= FALL) continue;
     const far = 1 - smooth(0, FALL, d);
     h += p.shift * far * far;
-    h += ((p.rim ? rimAt(p, x, z) : p.level) - h) * (1 - smooth(p.apron * .06, p.apron, d));
+    const to = p.rim ? rimAt(p, x, z) : p.level;
+    h += (to - h) * (1 - smooth(p.apron * .06, p.apron, d)) * (p.cling ? cling(to, h) : 1);
   }
   return Math.max(h, .5);
 }
@@ -103,7 +109,9 @@ float gPad(vec2 at, float h) {
     if (d >= ${FALL}.) continue;
     float far = 1. - smoothstep(0., ${FALL}., d);
     h += gPadBend[i].y * far * far;
-    h += ((gPadBend[i].w > .5 ? gRim(i, b, p) : gPadBend[i].x) - h) * (1. - smoothstep(gPadBend[i].z * .06, gPadBend[i].z, d));
+    float to = gPadBend[i].w > .5 && gPadBend[i].w < 1.5 ? gRim(i, b, p) : gPadBend[i].x;
+    float hold = gPadBend[i].w > 1.5 ? (1. - smoothstep(25., 60., abs(to - h))) * smoothstep(.5, 5., h) : 1.;
+    h += (to - h) * (1. - smoothstep(gPadBend[i].z * .06, gPadBend[i].z, d)) * hold;
   }
   return max(h, .5);
 }
@@ -125,31 +133,51 @@ precision highp sampler2DArray;
 uniform sampler2DArray gCover;
 uniform sampler2D gDetail;
 uniform vec4 gHole[${PADS}], gPadTurn[${PADS}];
+uniform vec4 gPadBox[${PADS}];
+uniform sampler2D gShore; uniform vec4 gShoreBox;   // the sea's own chart of the shore (world-ground.js): metres, land negative
 varying vec3 wfWorld, gTile;
 varying float gHigh;
 vec2 gCell(vec2 q, float n) { return (q * (n - 1.) + .5) / n; }
-bool gGone(vec2 at) { for (int i = 0; i < ${PADS}; i++) { vec4 b = gHole[i], t = gPadTurn[i]; if (b.z <= b.x) continue; vec2 d = at - t.xy, p = vec2(d.x * t.z - d.y * t.w, d.x * t.w + d.y * t.z); if (p.x > b.x && p.y > b.y && p.x < b.z && p.y < b.w) return true; } return false; }
+float gOffshore(vec2 p) { vec2 q = (p - gShoreBox.xy) / gShoreBox.zw; return gShoreBox.z <= 0. || max(abs(q.x - .5), abs(q.y - .5)) > .46 ? 1e4 : texture(gShore, q).r; }
+// (a place has the ground of its own rectangle, and off its open sides the sea: not the dry land beyond them, which it does not lay)
+bool gGone(vec2 at) {
+  for (int i = 0; i < ${PADS}; i++) {
+    vec4 b = gHole[i], q = gPadBox[i], t = gPadTurn[i];
+    if (b.z <= b.x) continue;
+    vec2 d = at - t.xy, p = vec2(d.x * t.z - d.y * t.w, d.x * t.w + d.y * t.z);
+    if (p.x <= b.x || p.y <= b.y || p.x >= b.z || p.y >= b.w) continue;
+    // (a turned yard's hole is its own, all of it: worksOf)
+    if (abs(t.x) + abs(t.y) > 0. || all(greaterThan(p, q.xy - 1.)) && all(lessThan(p, q.zw + 1.)) || gOffshore(at) > -64.) return true;
+  }
+  return false;
+}
 `;
 const landHead = /* glsl */`
   vec2 wp = wfWorld.xz, gdx = dFdx(wp), gdy = dFdy(wp);
   float px = sqrt(min(dot(gdx, gdx), dot(gdy, gdy))), wide = max(length(gdx), length(gdy));
-  // the survey's cells are ten metres across: bend the way they are read, by less than a cell, and their corners go
-  vec4 bendAt = texture(gDetail, wp / 210.);
-  vec2 gq = gTile.xy;
+  // the cover map's cells are ten metres across: bend the way they are read, by less than a cell, and their corners go
+  vec4 bendAt = texture(gDetail, wp / 137.);
   float cellM = gCellM;
-  vec2 gWarp = (bendAt.rb - .5) * min(.9, 14. / cellM) / ${TILE.C}. * (1. - smoothstep(4., 16., px));
-  vec3 gUv = vec3(gq + gWarp, floor(gTile.z + .5));
-  vec4 cover = texture(gCover, gUv);
-  if (cover.a > .75 || gGone(wp)) discard;
+  vec3 gUv = vec3(gTile.xy, floor(gTile.z + .5));
+  vec2 gWarp = (bendAt.rb - .5) * min(.9, 16. / cellM) / ${TILE.C}. * (1. - smoothstep(4., 16., px));
+  vec4 cover = texture(gCover, gUv + vec3(gWarp, 0.));
+  if (gGone(wp)) discard;
+  // The sea is the water engine's and shows through the land's own gaps. Up a river or a creek too narrow for its chart it
+  // draws none, and the water is this surface's.
+  if (cover.a > .75) {
+    if (gOffshore(wp) > -64.) discard;
+  }
 `;
 const surfacePars = /* glsl */`
 uniform sampler2DArray gNormal, gColour, gWays;
-uniform sampler2D gCrowns;
+uniform sampler2D wfCanopyMap;
 uniform float wfSensor, gLights, gSnow;
 uniform vec4 gEdge[${PADS}];
 uniform vec3 gEdgeColour, gSky;
 flat varying float gCellM;
 vec3 gNorm; float gRough, gGloss;
+uniform float wfHasSky;
+${skyGLSL}
 float gLum(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
 // the detail tile laid twice, turned and at sizes with no common measure, one or the other by a broad mask: no repeat
 vec4 gGrain(vec2 p, float size, float which) {
@@ -158,51 +186,78 @@ vec4 gGrain(vec2 p, float size, float which) {
 }
 `;
 const surfaceBody = /* glsl */`
-  vec4 slopeAt = texture(gNormal, vec3(gCell(gTile.xy, ${TILE.N}.), gUv.z));
+  vec3 toEye = normalize(cameraPosition - wfWorld);
+  vec2 nodeAt = gCell(gTile.xy, ${TILE.N}.);
+  vec4 slopeAt = texture(gNormal, vec3(nodeAt, gUv.z));
   vec2 slope = slopeAt.rg * 2. - 1.; slope = sign(slope) * slope * slope * 3.;
   float hollow = slopeAt.b * 2. - 1., steep = length(slope);
-  // the picture from orbit is seen through the whole of the air: take the blue of that away
-  // and sharpen what its ten-metre cells have softened: the edges of fields, tracks and river bars
-  vec3 seen = texture(gColour, gUv).rgb, broadly = texture(gColour, gUv, 2.2).rgb;
-  vec3 col = max(seen + .75 * (seen - broadly) - vec3(.0015, .0075, .0125), seen * .3) * vec3(1.5, 1.24, 1.12);
-  col = mix(col, vec3(gLum(col)), .12);
+  // the picture from orbit is seen through the whole of the air: take the blue of that away. geo-worker.js has drawn its
+  // edges up steep, the edges of fields, tracks and river bars
+  vec4 seen = texture(gColour, gUv + vec3((texture(gDetail, wp / 31.).rb - .5) * min(1., 7. / cellM) / ${TILE.C}. * (1. - smoothstep(1., 5., px)), 0.));
+  vec3 broadly = texture(gColour, gUv, 3.).rgb;
+  vec3 col = max(seen.rgb + .35 * (seen.rgb - broadly) - vec3(.0015, .0075, .0125), seen.rgb * .3) * vec3(1.5, 1.26, 1.1);
+  // (coral rock and river sand are pale, and no paler than that)
+  col /= 1. + 1.3 * max(0., gLum(col) - .2);
   float light = gLum(col), green = clamp((col.g - .5 * (col.r + col.b)) / max(light, .01) * 4., -1., 1.);
+  // (leaves are olive under a sun and blue only through the air)
+  col *= mix(vec3(1.), vec3(1.17, .98, .76), clamp(green * 1.4, 0., 1.));
   float wood = cover.r, crop = cover.g, town = cover.b, water = smoothstep(.2, .42, cover.a);
-  float open = clamp(1. - wood - crop - town, 0., 1.), dry = 1. - water;
+  float open = clamp(1. - wood - crop - town, 0., 1.), dry = 1. - water, plotted = clamp(crop + .6 * open, 0., 1.);
   // broad unevenness, three sizes of it, where the picture itself is too coarse to hold any
   float which = smoothstep(.42, .58, texture(gDetail, wp / 2900. + .21).g);
   vec4 g3 = gGrain(wp, 1730., which), g2 = gGrain(wp, 331., 1. - which), g1 = gGrain(wp, 88., which), g0 = gGrain(wp, 19., 1. - which);
   float coarse = smoothstep(18., 90., gCellM);
   col *= 1. + coarse * ((g3.g - .5) * .9 + (g2.r - .5) * .9) * (.5 + .5 * wood + .35 * crop);
-  // ---- forest: crowns of every size, each its own shade of green, lit on the sun's side and dark between
-  float crowns = 1. - smoothstep(3., 9., px);
-  // (crowns stand up and a painting of them does not: seen along the ground it would draw out into scales, so it softens)
-  float along0 = .55 * log2(clamp(wide / max(px, .001), 1., 24.));
-  vec4 c0 = texture(gCrowns, wp / 197., along0), c1 = texture(gCrowns, mat2(.7986, .6018, -.6018, .7986) * wp / 271. + .37, along0), stand = mix(c0, c1, which);
-  vec2 lean = stand.rg - .5;
-  // (among the trees the ground between them shows where the wood is thin)
-  float treed = smoothstep(.18, .5, wood + .5 * (stand.b - .5) * step(.02, wood)) * mix(1., smoothstep(.1, .35, stand.b + .8 * wood - .4), crowns);
-  float canopy = mix(1., (.36 + 1.06 * stand.b) * (.9 + .2 * stand.a), crowns);
-  vec3 leaf = mix(vec3(1.), mix(vec3(.93, 1., .86), vec3(1.09, 1.02, .95), stand.a), crowns);
-  col = mix(col, col * canopy * leaf * (1. + .3 * (g2.r - .5)), treed);
-  // ---- worked ground: the furrows of each field, run one way or the other
-  float near = 1. - smoothstep(.5, 2.4, px);
-  float turn = step(.5, texture(gDetail, floor(wp / 260.) * .137 + .5).g);
-  vec2 along = turn > .5 ? vec2(wp.x * .22 + wp.y, wp.x - .22 * wp.y) : vec2(wp.x - .31 * wp.y, wp.y + .31 * wp.x);
-  float furrow = texture(gDetail, along / vec2(23., 420.)).r + .6 * texture(gDetail, along / vec2(6., 190.) + .3).b;
-  col *= 1. + crop * (near * .3 * (furrow - .8) + .3 * (g1.r - .5) * (1. - smoothstep(6., 24., px)) + .16 * (g0.b - .5) * near);
+  // where the picture is darker and greener than the ground about it there are trees, whatever the cover map calls it
+  float grove = smoothstep(.2, .48, 1. - gLum(seen.rgb) / max(gLum(broadly), .004)) * smoothstep(-.1, .3, green) * (open + crop + .5 * town) * dry * (1. - coarse);
+  // ---- forest: crowns from canopy-shade.js, standing up toward the eye, shaded by their neighbours and dark between
+  float treed = smoothstep(.22, .55, wood), stand = 1., tallest = 0.; vec2 lean = vec2(0.);
+  float crowns = 1. - smoothstep(7., 22., px);
+  vec2 sunward = vec2(0.);
+  #if NUM_DIR_LIGHTS > 0
+  { vec3 l = (vec4(directionalLights[0].direction, 0.) * viewMatrix).xyz; sunward = clamp(l.xz / max(l.y, .2), -2.2, 2.2); }
+  #endif
+  if (max(wood, grove) > .04 && crowns > 0.) {
+    // (one laying of the tile or another, turned, by a mask cut fine enough that the joint runs between crowns)
+    bool other = g1.g + .3 * (g0.r - .5) > .5;
+    mat2 turn = other ? mat2(1.016, .762, -.762, 1.016) : mat2(1.); const float span = ${CANOPY_SPAN}.;
+    vec2 at = turn * wp / span + (other ? .37 : 0.), ax = turn * gdx / span, ay = turn * gdy / span, up = turn * toEye.xz / max(toEye.y, .3) / span;
+    // (seen from the side a crown hides the gap behind it: the reading climbs toward the eye by the height it finds)
+    ax *= .75; ay *= .75;
+    at += up * 5. * (textureGrad(wfCanopyMap, at, ax * 3. + .012, ay * 3.).r - .55);
+    vec4 c = textureGrad(wfCanopyMap, at, ax, ay);
+    // (where a crown is no wider than a sample or two, clumps of crowns stand in for it, so a far wood keeps its grain)
+    float far = smoothstep(.9, 3., px); c = mix(c, textureGrad(wfCanopyMap, at / 3.3, ax / 3.3, ay / 3.3), .75 * far);
+    float next = textureGrad(wfCanopyMap, at + turn * sunward * 2.6 / span, ax, ay).r, open0 = mix(.5, 1., smoothstep(.08, .55, toEye.y));
+    lean = transpose(turn) * (c.gb - .5) * 2.; tallest = c.r;
+    treed = max(smoothstep(.3, .5, wood + .4 * (c.r - .6) * crowns), .9 * smoothstep(.35, .6, grove + .5 * (c.r - .6) * crowns));
+    float lit = clamp(.98 + (c.r - .62) * mix(1.1, 2., far), .3, 1.8) * (1. - .42 * open0 * crowns * smoothstep(.06, .38, next - c.r));
+    stand = mix(1., lit * 1.04, open0 * crowns);
+    vec3 leaf = mix(vec3(.80, .92, .84), vec3(1.2, 1.1, .96), smoothstep(.1, .95, c.a + .4 * (g1.r - .5)));
+    col = mix(col, col * stand * mix(vec3(1.), leaf, crowns) * (1. + .5 * (g2.r - .5) + .45 * (g1.r - .5) * smoothstep(.4, 2., px)), treed);
+  }
+  // ---- worked ground: every plot in the picture is worked along its own edges, and grass stands on the bund between two
+  float near = 1. - smoothstep(.5, 2.4, px), field = plotted * (1. - treed) * dry * (1. - town);
+  float bund = seen.a * (1. - smoothstep(3., 11., px)) * field * (1. - smoothstep(10., 14., gCellM));
+  float furrow = 0.; vec2 across = vec2(1., 0.);
+  if (field > .02 && px < 9. && gCellM < 12.) {
+    float way = (floor(texelFetch(gNormal, ivec3(ivec2(gTile.xy * ${TILE.N - 1}. + .5), int(gUv.z)), 0).a * 24.) + .5) / 24. * 3.14159265;
+    vec2 d = vec2(cos(way), sin(way)); across = vec2(-d.y, d.x); mat2 lay = mat2(across.x, d.x, across.y, d.y);
+    vec2 q = lay * wp, qx = lay * gdx, qy = lay * gdy;
+    // the passes of a plough or a harvester, and closer the rows themselves
+    float passes = textureGrad(gDetail, q / vec2(37., 700.), qx / vec2(37., 700.), qy / vec2(37., 700.)).r - .5, row = textureGrad(gDetail, q / vec2(9.5, 160.) + .3, qx / vec2(9.5, 160.), qy / vec2(9.5, 160.)).r - .5;
+    furrow = crop * (.42 * passes * (1. - smoothstep(4., 9., px)) + .5 * row * (1. - smoothstep(.8, 3., px)));
+  }
+  col *= 1. + furrow + field * (.26 * (g1.r - .5) * (1. - smoothstep(6., 24., px)) + .2 * (g0.b - .5) * near);
+  col = mix(col, mix(broadly * vec3(.95, .95, .62), col, .25), bund * (.35 + .5 * g1.b));
   // ---- grass, scrub and bare earth: tufts, tracks and stones
-  float grit = (g0.b - .5) * near + .8 * (g0.r - .5) * (1. - smoothstep(1., 6., px)) + .6 * (g1.r - .5) * (1. - smoothstep(5., 30., px));
-  col *= 1. + open * .55 * grit;
-  // bushes stand about in open ground, and trees along the edges of fields, wherever the picture is green
-  // (up close a painted bush lies flat: there the planted ones stand, or none)
-  float bush = (open + .5 * crop) * smoothstep(.22, .8, px) * smoothstep(-.1, .5, green) * smoothstep(.5, .62, stand.b * .5 + g2.r * .42 + .24 * (g3.g - .5) + .06 * stand.a) * crowns * (1. - treed) * dry;
-  col = mix(col, col * vec3(.62, .7, .52) * (.45 + .8 * stand.b), bush);
+  float grit = (g0.b - .5) * near + .8 * (g0.r - .5) * (1. - smoothstep(1., 6., px)) + .5 * (g1.r - .5) * (1. - smoothstep(5., 30., px));
+  col *= 1. + open * .5 * grit;
   // ---- steep ground sheds its soil
-  float rock = smoothstep(.75, 1.5, steep + .5 * (g2.r - .5) + .3 * (g1.r - .5)) * dry * (1. - .6 * treed);
-  col = mix(col, mix(vec3(.12, .105, .085), vec3(.27, .245, .205), g1.r) * (.75 + .5 * g0.b), rock * .7);
+  float rock = smoothstep(.75, 1.5, steep + .5 * (g2.r - .5) + .3 * (g1.r - .5)) * dry * (1. - .8 * treed) * (1. - smoothstep(-.05, .3, green));
+  col = mix(col, mix(vec3(.12, .105, .085), vec3(.27, .245, .205), g1.r) * (.75 + .5 * g0.b), rock * .6);
   // ---- built-up ground: roofs, yards and the shade between them, as fine as the lens can part them
-  vec4 ways = texture(gWays, vec3(gTile.xy, gUv.z));
+  vec4 ways = texture(gWays, gUv);
   float roofs = ways.a, blocks = 1. - smoothstep(2.5, 8., max(px, .3 * wide));
   vec2 lot = mat2(.94, .342, -.342, .94) * (wp + 9. * (g2.rb - .5)) / vec2(13., 10.);
   vec4 plot = texelFetch(gDetail, ivec2(mod(floor(lot), 512.)), 0); vec2 inLot = abs(fract(lot) - .5);
@@ -221,19 +276,22 @@ const surfaceBody = /* glsl */`
   float thin = min(1., 9. / gCellM) * (1. - smoothstep(.5, 2.4, px / max(4., gCellM))) * (1. - smoothstep(16., 40., px));
   float road = ways.r > .02 ? smoothstep(-soft, soft, roadOff) * thin * dry : 0.;
   float asphalt = smoothstep(.45, .7, ways.g);
-  vec3 lane = mix(vec3(.30, .255, .19), vec3(.165, .162, .155), asphalt) * (.84 + .22 * g1.r + .16 * (g0.b - .5));
-  float verge = ways.r > .02 ? smoothstep(-soft - 5., -soft, roadOff) * thin * dry : 0.;
-  col = mix(col, col * .55 + vec3(.075, .066, .048), verge * .55 * (1. - town));
+  // (a road the picture is fine enough to show keeps the tone it has there: pale concrete, dark asphalt or earth)
+  vec3 lane = mix(vec3(.34, .29, .22), vec3(.25, .245, .235), asphalt) * mix(1., clamp(light / .15, .65, 1.25), .6) * (.86 + .2 * g1.r + .16 * (g0.b - .5));
+  float verge = ways.r > .02 ? smoothstep(-soft - 4., -soft, roadOff) * thin * dry : 0.;
+  col = mix(col, col * .6 + vec3(.07, .064, .045), verge * .5 * (1. - town));
+  // (the picture's own road may lie a few metres off the map's: its paleness is taken back into the verge)
+  col = mix(col, min(col, broadly * vec3(1.35, 1.2, .95)), (ways.r > .02 ? smoothstep(-15., -7., roadOff) * thin : 0.) * .85 * (1. - town));
   col = mix(col, lane, road);
   // (an airfield built by hand has its own paving, laid where its scene stands: the survey's is not drawn beside it)
   float yielding = 0.;
   for (int i = 0; i < ${PADS}; i++) { vec4 b = gEdge[i]; if (b.z <= b.x) continue; yielding = max(yielding, 1. - smoothstep(120., 500., length(max(max(b.xy - wp, wp - b.zw), 0.)))); }
   float pad = ways.b > .02 ? smoothstep(-soft, soft, padOff) * (1. - yielding) : 0.;
   col = mix(col, vec3(.235, .23, .215) * (.78 + .34 * g2.r + .16 * (g1.r - .5)), pad);
-  // ---- fresh water keeps the colour the survey saw and takes the sky at a low look
-  float bank = smoothstep(.1, .2, cover.a) * (1. - water);
-  col = mix(col, col * vec3(.72, .7, .66), bank * .6);
-  // the shore of the sea: sand to the swash, wet at its edge
+  // ---- fresh water keeps the colour the survey saw and takes the sky at a low look; its bank is mud and wet sand
+  float bank = smoothstep(.06, .2, cover.a) * (1. - water);
+  col = mix(col, mix(col * vec3(.72, .7, .66), vec3(.19, .165, .125) * (.8 + .4 * g1.r), .35 * (1. - wood)), bank * .7);
+  // the shore of the sea: sand to the swash, wet at its edge; where the cover map has trees to the water, mangrove
   float wash = smoothstep(.4, .74, cover.a) * (1. - smoothstep(4., 9., gHigh));
   vec3 sand = mix(vec3(.40, .355, .27), vec3(.55, .50, .40), g1.r);
   float sandy = smoothstep(-.05, .3, -green + .15) * (1. - wood);
@@ -244,18 +302,28 @@ const surfaceBody = /* glsl */`
   // ---- the edge of a hand-built place: its colour comes out to meet the country, raggedly
   float meet = 0.;
   for (int i = 0; i < ${PADS}; i++) { vec4 b = gEdge[i]; if (b.z <= b.x) continue; float d = length(max(max(b.xy - wp, wp - b.zw), 0.)) + 520. * (g3.g - .5) + 260. * (g2.g - .5); meet = max(meet, 1. - smoothstep(20., 620., d)); }
-  col = mix(col, gEdgeColour * (.6 + .7 * mix(.45, stand.b, crowns)), meet * .75 * dry * (1. - road));
+  col = mix(col, gEdgeColour * (.6 + .7 * mix(.45, tallest, crowns * step(.001, tallest))), meet * .75 * dry * (1. - road));
   // how the surface leans: the relief, and close to it the crowns and the soil
-  vec2 lumps = (treed + bush) * crowns * 3. * lean + dry * (near * .24 * (g0.rb - .5) + (.12 + .5 * smoothstep(.1, .5, steep)) * (1. - smoothstep(8., 40., px)) * (g1.rb - .5));
+  vec2 lumps = treed * crowns * 1.1 * lean + dry * (1. - treed) * (near * .24 * (g0.rb - .5) + (.12 + .5 * smoothstep(.1, .5, steep)) * (1. - smoothstep(8., 40., px)) * (g1.rb - .5) + across * furrow * .5 * near);
   vec2 tilt = slope * .92 + lumps * (1. - road) * (1. - pad);
   gNorm = normalize(vec3(-tilt.x, 1., -tilt.y));
+  // standing water: rivers and lakes, and the paddies the picture shows flooded
+  float flooded = crop * (1. - treed) * (1. - smoothstep(.055, .09, light)) * (1. - smoothstep(1.08, 1.3, seen.g / max(seen.b, .002)));
   gGloss = water;
   if (wfSensor < .5) {
     diffuseColor.rgb = col;
-    vec3 toEye = normalize(cameraPosition - wfWorld);
-    float skyward = water * (.02 + .6 * pow(1. - clamp(toEye.y, 0., 1.), 5.));
-    diffuseColor.rgb *= 1. - skyward;
-    totalEmissiveRadiance += gSky * skyward;
+    float wetness = max(water, .7 * flooded);
+    if (wetness > .01) {
+      vec2 ripple = (.05 * (g0.rb - .5) * (1. - smoothstep(.6, 4., px)) + .03 * (g1.rb - .5) * (1. - smoothstep(3., 16., px))) * (1. - .6 * flooded);
+      vec3 facet = normalize(vec3(-ripple.x, 1., -ripple.y)), bounce = reflect(-toEye, facet); bounce.y = abs(bounce.y);
+      float mirror = .02 + .98 * pow(1. - clamp(dot(facet, toEye), .03, 1.), 5.), rough = .012 + .03 * smoothstep(1., 12., px);
+      vec3 heaven = wfHasSky > .5 ? wfSkyBlur(normalize(bounce + vec3(0., .04, 0.)), .16) : gSky;
+      vec3 halfWay = normalize(wfSunWay + toEye); vec2 need = -halfWay.xz / max(halfWay.y, .05) - ripple;
+      vec3 shine = heaven * mirror + wfSunLight * (.02 + .98 * pow(1. - clamp(dot(toEye, halfWay), 0., 1.), 5.)) * min(exp(-dot(need, need) / rough) / (3.1416 * rough) * .06 / max(toEye.y, .08), 4.);
+      gNorm = mix(gNorm, facet, wetness);
+      diffuseColor.rgb = mix(col, col * vec3(.72, .86, .9), water) * (1. - mirror * wetness);
+      totalEmissiveRadiance += shine * wetness;
+    }
     // lamps along the streets, a village at a time
     if (gLights > 0.) {
       float block = texture(gDetail, wp / 1500. + .4).g, spots = smoothstep(.82, .93, texture(gDetail, wp / 61.).b) * (1. - smoothstep(3., 14., px));
@@ -264,13 +332,13 @@ const surfaceBody = /* glsl */`
     }
   } else if (wfSensor < 1.5) {
     // to a radar: towns bright, crowns rough and grey, fields by their crop, smooth ground and water dark
-    float back = .3 * wood * (.72 + .62 * mix(.45, stand.b, crowns)) + crop * (.14 + .19 * smoothstep(.03, .16, light) + .12 * (g2.g - .5)) + open * (.17 + .09 * g2.g) + town * (.62 + .36 * mix(.5, plot.a, blocks));
+    float back = .3 * wood * (.72 + .62 * mix(.45, tallest, crowns * step(.001, tallest))) + crop * (.14 + .19 * smoothstep(.03, .16, light) + .12 * (g2.g - .5)) + open * (.17 + .09 * g2.g) + town * (.62 + .36 * mix(.5, plot.a, blocks));
     back = mix(back, .95, roofs * .7); back = mix(back, .5, rock * .7);
     back = mix(back, .1, max(road, pad) * .9); back = mix(back, .035, water);
     diffuseColor.rgb = vec3(pow(clamp(back, 0., 1.), 1.6) * (.86 + .28 * g1.r));
   } else {
     // to a thermal camera: water even and cool, crowns near the air's own warmth, earth and roofs warm
-    float warm = .5 * wood * (.94 + .1 * mix(.45, stand.b, crowns)) + crop * (.55 + .28 * (light - .08) - .06 * green) + open * (.6 + .3 * (light - .1)) + town * (.66 + .1 * (plot.a - .5) * blocks);
+    float warm = .5 * wood * (.94 + .1 * mix(.45, tallest, crowns * step(.001, tallest))) + crop * (.55 + .28 * (light - .08) - .06 * green) + open * (.6 + .3 * (light - .1)) + town * (.66 + .1 * (plot.a - .5) * blocks);
     warm = mix(warm, .72, roofs * .5); warm = mix(warm, .69, max(road * asphalt, pad)); warm = mix(warm, .43, water);
     diffuseColor.rgb = vec3(.08 + .8 * clamp(warm + .03 * (g2.g - .5), 0., 1.));
   }
@@ -279,12 +347,12 @@ const surfaceBody = /* glsl */`
 function terrainMaterial(uniforms) {
   const m = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: .96, metalness: 0});
   m.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, uniforms);
+    Object.assign(shader.uniforms, uniforms, skyUniforms, {wfHasSky: {get value() { return skyUniforms.wfSkyMap.value ? 1 : 0; }, set value(v) {}}});
     shader.vertexShader = vertexPars + 'flat varying float gCellM;\n' + shader.vertexShader.replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0., 1., 0.);')
       .replace('#include <begin_vertex>', 'gCellM = gD.y; vec3 transformed = gPlace();');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + landPars + surfacePars + 'uniform float gBuilt;\n')
       .replace('#include <color_fragment>', landHead + surfaceBody)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(.96, .16, gGloss * step(wfSensor, .5));')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(.96, .7, gGloss * step(wfSensor, .5));')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gNorm, 0.)).xyz);');
   };
   m.customProgramCacheKey = () => 'wf-geo-terrain';
@@ -302,7 +370,7 @@ function rangeMaterial(uniforms) {
 // ------------------------------------------------------------------------------------------------------ the engine
 export function createGeoTerrain(store = createTileStore()) {
   const uniforms = {gHeight: {value: store.textures.height}, gNormal: {value: store.textures.normal}, gColour: {value: store.textures.colour}, gCover: {value: store.textures.cover}, gWays: {value: store.textures.ways},
-    gDetail: {value: store.grit}, gCrowns: {value: store.crowns}, wfSensor: look.sensor, gLights: {value: 0}, gSnow: {value: 0}, gBuilt: {value: 0}, gSky: {value: new THREE.Color(.3, .38, .5)}, gSight: {value: new THREE.Vector4()},
+    gDetail: {value: store.grit}, wfCanopyMap: canopyUniform(), wfSensor: look.sensor, gLights: {value: 0}, gSnow: {value: 0}, gShore: {value: null}, gShoreBox: {value: new THREE.Vector4()}, gBuilt: {value: 0}, gSky: {value: new THREE.Color(.3, .38, .5)}, gSight: {value: new THREE.Vector4()},
     gPadBox: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gPadBend: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gPadTurn: {value: Array.from({length: PADS}, () => new THREE.Vector4(0, 0, 1, 0))}, gHole: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))},
     gEdge: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))}, gEdgeColour: {value: new THREE.Color(0x68735a)}, gRims: {value: null}};
   const rims = new THREE.DataTexture(new Float32Array(RIM * PADS), RIM, PADS, THREE.RedFormat, THREE.FloatType); rims.needsUpdate = true; uniforms.gRims.value = rims;
@@ -366,7 +434,7 @@ export function createGeoTerrain(store = createTileStore()) {
       const root = store.node(TOP_DEPTH, x, y);
       // (land the survey has no file for at all: the region's own country must draw this picture)
       if (root.depth < 0 && seen(root) && unmapped(root)) whole = false;
-      else if (!visit(root)) whole = false;
+      else if (!visit(root) && unmapped(root)) whole = false;      // (a square of open sea is not waited for)
     }
     return {whole, wants};
   }
@@ -385,11 +453,12 @@ export function createGeoTerrain(store = createTileStore()) {
     let sharp = 1.7, found = choose(sharp);
     // (a picture that wants more tiles than there is room for is drawn a little coarser, all over)
     for (let i = 0; i < 8 && leaves > ROOM; i++) found = choose(sharp *= 1.3);
-    found.wants.sort((a, b) => b[1] - a[1]);
-    for (const [n] of found.wants) store.want(n);
+    // (the broad tiles first, for as many as may be asked at once; the workers serve the last asked first)
+    found.wants.sort((a, b) => a[1] - b[1]); found.wants.length = Math.min(found.wants.length, 72);
+    for (const [n] of found.wants.reverse()) store.want(n);
     ready = found.whole;
     pads = places;
-    uniforms.gDetail.value = store.grit; uniforms.gCrowns.value = store.crowns;
+    uniforms.gDetail.value = store.grit;
     uniforms.gLights.value = lights;
     uniforms.gSky.value.setRGB(.34, .43, .56).multiplyScalar(daylight);
     if (sight) uniforms.gSight.value.set(sight.x, sight.z, sight.slope, sight.height); else uniforms.gSight.value.set(0, 0, 0, 0);
@@ -397,8 +466,8 @@ export function createGeoTerrain(store = createTileStore()) {
     for (let i = 0; i < PADS; i++) {
       const p = pads[i];
       if (!p) { uniforms.gPadBend.value[i].set(0, 0, 0, 0); uniforms.gHole.value[i].set(1, 1, -1, -1); uniforms.gEdge.value[i].set(1, 1, -1, -1); continue; }
-      if (!p.turn && (p.shift == null || p.version !== store.version)) { p.version = store.version; const h = surveyed((p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2); p.shift = h == null ? 0 : p.level - Math.max(0, h); }
-      uniforms.gPadBox.value[i].fromArray(p.turn ? [-p.half[0], -p.half[1], p.half[0], p.half[1]] : p.box); uniforms.gPadTurn.value[i].fromArray(p.turn || [0, 0, 1, 0]); uniforms.gPadBend.value[i].set(p.level, p.shift, p.apron, p.rim ? 1 : 0);
+      if (!p.turn && (p.shift == null || p.version !== store.version)) { p.version = store.version; const h = surveyed((p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2); p.shift = h == null || p.cling ? 0 : p.level - Math.max(0, h); }
+      uniforms.gPadBox.value[i].fromArray(p.turn ? [-p.half[0], -p.half[1], p.half[0], p.half[1]] : p.box); uniforms.gPadTurn.value[i].fromArray(p.turn || [0, 0, 1, 0]); uniforms.gPadBend.value[i].set(p.level, p.shift, p.apron, p.rim ? 1 : p.cling ? 2 : 0);
       if (p.rim && laid[i] !== p) { rims.image.data.set(p.rim, i * RIM); rims.needsUpdate = true; }
       laid[i] = p;
       uniforms.gHole.value[i].fromArray(p.hole || [1, 1, -1, -1]); uniforms.gEdge.value[i].fromArray(p.turn ? [1, 1, -1, -1] : p.hole || p.box);
@@ -434,15 +503,20 @@ export function yieldPlain(group, ground) {
   group.userData.surveyed = true;
   const skyline = group.getObjectByName('airfield skyline');
   if (skyline) skyline.visible = false;
-  if (!ground.levelRadius) return 0;
   const fence = plainFence(ground), at = new THREE.Vector3(), m = new THREE.Matrix4(), none = new THREE.Matrix4().makeScale(0, 0, 0);
   if (!fence) return 0;
   const kept = (x, z) => insideBy(fence, x, z) > -TRIM;
   let dropped = 0;
+  // (a place that laid a coast of its own shows the lawn it keeps for this in its stead)
+  ground.surveyed = !!ground.claim;
   group.updateMatrixWorld(true);
   const back = new THREE.Matrix4().copy(group.matrixWorld).invert(), here = new THREE.Matrix4();
   group.traverse(o => {
-    if (o.isMesh && ground.lands.some(l => l.mesh === o)) { const b = ground.lands.find(l => l.mesh === o).shape?.bounds; if (b && !kept((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)) o.visible = false; return; }
+    if (o.isMesh && ground.lands.some(l => l.mesh === o)) {
+      const own = ground.lands.find(l => l.mesh === o);
+      if (ground.claim && own === ground.claim.lawn) { o.visible = true; return; }
+      if (ground.claim && (own.mainland || own.shape?.area > ground.claim.lawn.shape.area)) { o.visible = false; return; }
+      const b = ground.lands.find(l => l.mesh === o).shape?.bounds; if (b && !kept((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)) o.visible = false; return; }
     if (!o.isMesh && !o.isPoints) return;
     here.multiplyMatrices(back, o.matrixWorld);
     if (o.isInstancedMesh && o.parent?.isLOD) {
@@ -474,7 +548,7 @@ export function yieldPlain(group, ground) {
 // Its cars and walkers keep to roads it laid for itself, most of them beyond the fence: those are taken off as they are
 // placed, every picture. Returns how many.
 export function yieldTraffic(group, ground) {
-  const fence = ground.levelRadius && plainFence(ground);
+  const fence = plainFence(ground);
   if (!fence) return 0;
   let off = 0;
   for (const layer of group.children) if (layer.name === 'passing traffic' || layer.name === 'foot traffic') layer.traverse(o => {
@@ -485,8 +559,9 @@ export function yieldTraffic(group, ground) {
   });
   return off;
 }
-// The outline of the ground inside an airfield's fence: the broadest piece it lays as grass.
-function plainFence(ground) { let best = null, area = 0; for (const l of ground.lands) if (l.kind === 'grass' && l.shape?.area > area) { area = l.shape.area; best = l.points; } return best; }
+// The outline of the ground an airfield keeps: what it claims (`claim`: {outline, level, lawn}, scenes-blue.js), or on a plain
+// the ground inside its fence, the broadest piece it lays as grass. Null for any other place.
+function plainFence(ground) { if (ground.claim) return ground.claim.outline; if (!ground.levelRadius) return null; let best = null, area = 0; for (const l of ground.lands) if (l.kind === 'grass' && l.shape?.area > area) { area = l.shape.area; best = l.points; } return best; }
 // Metres inside a closed outline (negative outside).
 export function insideBy(ring, x, z) {
   let odd = false, d = Infinity;
@@ -518,21 +593,21 @@ export function padsOf(scenes, kept, coastOf = null) {
     let p = kept.get(id);
     if (!p) {
       let b = [Infinity, Infinity, -Infinity, -Infinity], level = 3;
-      const main = ground.lands.find(l => l.mainland), fence = ground.levelRadius ? plainFence(ground) : null;
+      const main = ground.lands.find(l => l.mainland), fence = plainFence(ground);
       const span = q => { b = [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])]; };
       if (fence) for (const [u, v] of fence) span([u, v, u, v]); else for (const l of ground.lands) if (l.shape?.bounds) span(l.shape.bounds);
       if (!Number.isFinite(b[0])) continue;
-      if (main) level = main.top; else if (!ground.levelRadius) level = Math.max(1, Math.min(...ground.lands.map(l => l.top)));
-      const box = [b[0] + x, b[1] + z, b[2] + x, b[3] + z], plain = !!ground.levelRadius;
+      if (main && !fence) level = main.top; else if (!fence) level = Math.max(1, Math.min(...ground.lands.map(l => l.top)));
+      const box = [b[0] + x, b[1] + z, b[2] + x, b[3] + z], plain = !!(ground.claim || ground.levelRadius);
       // (the terrain laps a few metres under a cut edge, and stands off from a shore the scene draws for itself)
-      const lap = main ? -16 : 260, hole = [box[0] - lap, box[1] - lap, box[2] + lap, box[3] + lap], coast = main && coastOf?.(ground);
+      const lap = main && !fence ? -16 : 260, hole = [box[0] - lap, box[1] - lap, box[2] + lap, box[3] + lap], coast = main && !fence && coastOf?.(ground);
       // (where its rectangle ends in the sea the coast is all its own: a real cape beyond it would lie off its shore as a
       // stray island)
       if (coast) coast.cut.forEach((cut, i) => { if (!cut) hole[i] = box[i] + (i < 2 ? -1 : 1) * Math.min(6500, coast.reach); });
-      kept.set(id, p = {box, level: plain ? 2.7 : level - .06, shift: null, apron: plain ? 1500 : APRON, hole: plain ? null : hole, plain, key,
+      kept.set(id, p = {box, level: plain ? (ground.claim?.level ?? ground.plainLevel ?? 3.02) - .32 : level - .06, shift: null, apron: plain ? 1500 : APRON, hole: plain ? null : hole, plain, cling: !!ground.claim, key,
         fence: fence?.map(([u, v]) => [u + x, v + z]) ?? null, rim: null});
       // (a place on hills or a plateau meets the country at the height its own ground has all along its edge)
-      if (main && ground.heightAt) {
+      if (main && !fence && ground.heightAt) {
         const rim = Float32Array.from({length: RIM}, (_, k) => { const [u, v] = rimPoint(b, k), h = ground.heightAt(Math.max(b[0] + 8, Math.min(b[2] - 8, u)), Math.max(b[1] + 8, Math.min(b[3] - 8, v))); return Number.isFinite(h) && h > .5 ? h - .06 : level - .06; });
         if (Math.max(...rim) - Math.min(...rim) > 1) { p.rim = rim; p.level = rim.reduce((a, h) => a + h, 0) / RIM; }
       }

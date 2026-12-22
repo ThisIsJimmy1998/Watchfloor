@@ -55,7 +55,8 @@ test('each reef retains its scenery with an empty scenario and leaves the local 
       assert.equal(named(extra,'land').length,0);
       assert.equal(named(extra,'shore outcrops').length,0);
       assert.equal(named(extra,'stranded hull').length,place===atoll ? 3 : 0);
-      assert.equal(named(extra,'far reef').length,place===far ? 1 : 0);
+      // the far reef is a chart of the water that the world's sea reads, not a sheet laid over it
+      if (place===far) assert.ok(extra.group.userData.ground.chart.at(7000,-9000).reef!==undefined && extra.group.userData.ground.lands.length===0);
       extra.animate(123,{x:0,z:0,radius:4550,pixel:.21});
       for (const name of ['foot traffic','passing traffic']) assert.equal(named(extra,name).length,0);
       extra.dispose();
@@ -74,38 +75,30 @@ test('the shallow apron fades into the same blue lagoon in both shore windows an
     const j = Math.floor((z-top)*height/h);
     return data[(width*j+i)*4+3];
   }
-  for (const [slot,x,rim] of [[0,0,285],[1,-9300,-3550]]) {
+  // (the inner side of the southern rim, clear of the swept cut, and the south-western corner behind MILITIA)
+  for (const [slot,x,from,to] of [[0,-1300,-900,250],[1,-9900,-2900,-1500]]) {
     const values = [];
-    for (let z = rim-1000; z<=rim+125; z+=25) {
+    for (let z = from; z<=to; z+=25) {
       const wide = alpha(bed,box,x,z);
       const close = alpha(inset.bed,inset.boxes[slot],x,z,slot,2);
-      assert.ok(Math.abs(wide-close)<=20);
-      if (values.length) assert.ok(close>=values.at(-1));
+      // (a cell of the wide chart is thirty metres and more: it must read what the window reads somewhere in that cell)
+      const about = [-36,-18,0,18,36].flatMap(a=>[-36,-18,0,18,36].map(b=>alpha(inset.bed,inset.boxes[slot],x+a,z+b,slot,2)));
+      assert.ok(wide>=Math.min(...about)-8 && wide<=Math.max(...about)+8,`${wide} and ${close} at ${x}, ${z}`);
       values.push(close);
     }
-    assert.equal(values[0],0);
-    assert.equal(values.at(-1),255);
-    assert.ok(new Set(values).size>20);
+    if (slot===0) assert.ok(values[0]<20 && values.at(-1)>235);
+    for (let i=1;i<values.length;i++) assert.ok(Math.abs(values[i]-values[i-1])<110,'no seam in the bed');
   }
   scene.dispose();
 });
 
-test('the far reef uses one surface, with continuous bed, lagoon heads and white water', () => {
-  const scene = buildReefScene(far);
-  const [surface] = named(scene,'far reef');
-  const {position,layer,tint,tones} = surface.geometry.attributes;
-  assert.equal(surface.material.lights,true);
-  assert.ok(surface.material.uniforms.wfGrain.value.isTexture);
-  for (const a of [layer,tint,tones]) assert.equal(a.count,position.count);
-  assert.deepEqual(new Set(layer.array),new Set([0,1,2]));
-  for (let j=0;j<layer.count;j+=3) {
-    assert.equal(layer.array[j],layer.array[j+1]);
-    assert.equal(layer.array[j],layer.array[j+2]);
-  }
-  let freed = 0;
-  surface.material.addEventListener('dispose',() => freed++);
+test('the far reef is the surveyed one: two shoals awash, coral ground between them and the island, a deep lagoon', () => {
+  const scene = buildReefScene(far), {chart} = scene.group.userData.ground;
+  const at = (x,z) => chart.at(x-37,z+141);
+  // Fiery Cross Reef Center, the small northern patch, and the ground north-east of the island
+  for (const [x,z,most] of [[9860,-11340,2],[14360,-12670,6],[4100,-5580,14]]) { const c=at(x,z); assert.ok(c.depth<most && c.reef>.7,`${x}, ${z}: ${c.depth}`); }
+  assert.ok(at(8600,-8640).depth>24 && at(-2000,-9000).depth>60,'the lagoon and the open sea');
   scene.dispose();
-  assert.equal(freed,1);
 });
 
 test('the three stranded civilian hulls keep their dimensions and sit partly submerged', () => {

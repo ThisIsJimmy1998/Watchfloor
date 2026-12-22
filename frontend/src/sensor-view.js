@@ -19,6 +19,7 @@
 //   cover         optional: one share of sky covered for the whole picture, in place of the theatre's weather (tests, tools)
 //   part          optional: draw only a region of that picture, {u0, v0, u1, v1, width, height} (see windowOf)
 //   detector      optional: metres across the frame the sensor is collecting, when the picture shows more or less than it (dazzleRadius)
+import {drawnBase} from './field-anchors.js';
 import {unrealCamera} from './unreal-camera.js';
 import {createCities, cityBuild} from './city-build.js';
 import {planObservation, gazeObservation, localObservation} from './observed.js';
@@ -45,6 +46,7 @@ import {createAtmosphere} from './sensor-atmosphere.js';
 import {createHorizon, gazeOf, touching, solid, drop, groundRange, reachFrom, EARTH} from './sensor-horizon.js';
 import {buildBaseScene} from './scenes-blue.js';
 import {createFilm} from './sensor-film.js';
+import {setDetail} from './surface-material.js';
 import {lightOn, airToward, setSky, releaseSky, HAZE_TAKEN} from './sky-model.js';
 import {addShade, addStandShade, resetShade} from './aircraft-shade.js';
 import {trafficAircraft} from './traffic-aircraft.js';
@@ -605,7 +607,7 @@ function initializeSensorView(world, build, renderer) {
   let horizon;
   // the region's cities as buildings, near the camera of a free look (city-build.js)
   const cities = createCities(); cities.group.visible = false; scene.add(cities.group);
-  const wood = regionalWood(world.bases?.BASA); wood.group.visible = wood.settlements.visible = false; scene.add(wood.group,wood.settlements);
+  const wood = regionalWood(world.bases?.BASA && drawnBase('BASA')); wood.group.visible = wood.settlements.visible = false; scene.add(wood.group,wood.settlements);
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   // drawn after everything that stands on them, so that what is hidden under a hull or a quay is never shaded
   ground.land.renderOrder = 1; ground.sea.renderOrder = 1.5;
@@ -913,11 +915,12 @@ function initializeSensorView(world, build, renderer) {
 
   // Render the picture of a view at watch time t. `size` is {width, height} in pixels; `draft` (0 to 1) renders
   // fewer pixels for a picture that is on the move. Returns a canvas the size asked for.
-  function draw(view, t, size, {draft = 1, destination = null, still = null, settled = draft === 1} = {}) {
+  function draw(view, t, size, {draft = 1, destination = null, still = null, settled = draft === 1, detail = 1} = {}) {
+    setDetail(still ? 1 : detail);
     view = aimedAt(world, view);
     if (view.free) {
       film.release();
-      return gaze(view, t, size, draft, destination, settled);
+      return gaze(view, t, size, draft, destination, settled, detail);
     }
     horizon?.release();
     ground.sea.visible = ground.land.visible = true;
@@ -933,7 +936,7 @@ function initializeSensorView(world, build, renderer) {
     if (destination || still) native?.update(view, t, cameraSubjects(placed.shown), frame.id, rw, rh, still);
     else native?.hide();
     film.expose(renderWorld, camera, rw, rh, radar, view.mode === 'IR', {
-      part: view.part, samples: fullWidth / view.gsd * (radar ? 1 : 1.15), time: t, air: placed.air,
+      part: view.part, samples: fullWidth / view.gsd * (radar ? 1 : 1.15), time: t, air: placed.air, detail: still ? 1 : detail,
     });
     const canvas = destination || (out ??= document.createElement('canvas'));
     if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
@@ -969,7 +972,7 @@ function initializeSensorView(world, build, renderer) {
     mesh.frustumCulled = false; mesh.renderOrder = -10; mesh.visible = false; scene.add(mesh);
     return mesh;
   })();
-  function gaze(view, t, size, draft, destination, settled) {
+  function gaze(view, t, size, draft, destination, settled, detail) {
     horizon ??= createHorizon(renderer, tile, CLOUD_LAYERS, atmosphere, ground.coast);
     const width = Math.max(64, Math.round(size.width)), height = Math.max(64, Math.round(size.height)), free = view.free, thermal = view.mode === 'IR';
     // no more samples than the lens resolves, fewer for a picture on the move
@@ -1069,7 +1072,7 @@ function initializeSensorView(world, build, renderer) {
     fleet.returns(view, [], 1);
     renderer.toneMappingExposure = thermal ? .8 : 1;
     fitCanvas(rw,rh);
-    horizon.drawAir(rw, rh, draft === 1, width * full, height * full);
+    horizon.drawAir(rw, rh, draft === 1, width * full, height * full, detail);
     // the world, into a frame of its own; then what in it is a thing and not the ground
     const back = scene.background; scene.background = null;
     renderer.setClearColor(0x000000, 0);
@@ -1111,7 +1114,7 @@ function initializeSensorView(world, build, renderer) {
       setCurve();
       sun.castShadow = casts; scene.background = back;
     }
-    horizon.drawGlass(rw, rh, prepared.bright, camera);
+    horizon.drawGlass(rw, rh, prepared.bright, camera, detail);
     const canvas = destination || (out ??= document.createElement('canvas'));
     // The CSS-sized FIELD display can present this frame one-to-one.
     // Keep the requested backing size for all capture and sensor canvases.
@@ -1148,16 +1151,14 @@ function initializeSensorView(world, build, renderer) {
 
   function grade(ctx, w, h, view, t, placed, crop) {
     // Collected pictures already have the grain of the whole exposure.
-    // FIELD is a non-recordable look around the apron with no detector.
-    const field = view.fieldOnly && !view.orbital && view.mode === 'EO';
-    const grain = view.free && !field && !isRadar(view.mode);
+    const grain = view.free && view.mode === 'IR';                 // (an optical one is given its noise by the shader that prints it)
     const pattern = grain || view.jam > 0 ? ctx.createPattern(noise(), 'repeat') : null;
     if (grain) {
       const jitter = Math.floor(t * 9) * 37 % 256;
       ctx.save();
       ctx.translate(-jitter, -(jitter * 7 % 256));
       ctx.fillStyle = pattern;
-      ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = view.mode === 'IR' ? .14 : .037;
+      ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = .14;
       ctx.fillRect(0, 0, w + 512, h + 512);
       ctx.restore();
     }
