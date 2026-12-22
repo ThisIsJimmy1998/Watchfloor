@@ -7,9 +7,9 @@ import {toLocal} from './world-frame.js';
 import {M_DEGREE} from './geo-tiles.js';
 
 export const PLOT = .003;                      // degrees: about 330 m
-const REACH = 1250, MOST = 14, KEEP = 32, FINE = .95;     // metres; squares in a picture; squares held; metres a sample at which a tree is worth its leaves
+const REACH = 1250, MOST = 14, KEEP = 32, FINE = .95, WOOD = .62;     // metres; squares in a picture; squares held; metres a sample at which a tree is worth its leaves
 // What grows on each share of the ground, plants a hectare.
-const MIX = [['forest', 70, c => c[0] > .55 ? 1 : 0], ['mango', 10, c => c[2] > .35 ? .8 : c[0] > .2 && c[0] <= .55 ? 1 : c[1] > .4 ? .16 : .1], ['coconut', 9, c => c[2] > .35 ? .8 : c[1] > .4 ? .18 : .04], ['shrub', 26, c => c[0] <= .55 && c[2] < .5 ? .12 + .5 * c[0] : 0]];
+const MIX = [['forest', 95, c => c[0] > .55 ? 1 : 0], ['mango', 10, c => c[2] > .35 ? .8 : c[0] > .2 && c[0] <= .55 ? 1 : c[1] > .4 ? .16 : .1], ['coconut', 9, c => c[2] > .35 ? .8 : c[1] > .4 ? .18 : .04], ['shrub', 26, c => c[0] <= .55 && c[2] < .5 ? .12 + .5 * c[0] : 0]];
 
 export function createGeoPlants(terrain) {
   const group = new THREE.Group(), kept = new Map(), lens = new THREE.Frustum(), clip = new THREE.Matrix4(), ball = new THREE.Sphere();
@@ -29,7 +29,7 @@ export function createGeoPlants(terrain) {
         return !!c && c[3] < .25 && lot / 4294967296 < share(c) && !taken(px, pz);
       };
       const places = scatter(kind, {x0: a.x, z0: a.z, x1: b.x, z1: b.z}, density, x + '/' + y, {keep, heightAt: terrain.heightAt, most: 1700});
-      if (places.length > 3) plant(out, kind, places, {limit: 2600});
+      if (places.length > 3) { const from = out.children.length; plant(out, kind, places, {limit: 2600}); for (const o of out.children.slice(from)) o.userData.close = kind === 'forest'; }
     }
     return out;
   }
@@ -59,6 +59,8 @@ export function createGeoPlants(terrain) {
       let e = kept.get(w.key);
       if (!e) { if (shut) { left++; continue; } kept.set(w.key, e = {group: stand(w.x, w.y, frame, claims)}); group.add(e.group); e.group.updateMatrixWorld(true); shut = performance.now() - from > SLICE; }
       e.used = clock; e.group.visible = true;
+      // (a closed wood reads as its painted canopy until the lens can part one crown from the next)
+      for (const o of e.group.children) o.visible = !o.userData.close || w.d * angle < WOOD;
     }
     if (kept.size > KEEP) for (const [key, e] of [...kept].sort((a, b) => a[1].used - b[1].used).slice(0, kept.size - KEEP)) if (e.used < clock) { drop(e); kept.delete(key); }
   }

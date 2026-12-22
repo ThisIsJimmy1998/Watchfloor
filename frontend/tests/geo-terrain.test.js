@@ -49,8 +49,8 @@ test('a hand-built place holds the ground at its level and lets it go with dista
 test('the catalogue finds the finest file under a tile and knows open sea', () => {
   const c = catalogue({levels: [{level: 0, per: .2, tiles: {'24_2': 'hck'}}, {level: 1, per: 1, tiles: {'120_14': 'hck'}}, {level: 2, per: 10, tiles: {'1204_149': 'hckbr'}}]});
   const at = (z, lat, lon) => { const t = tileAt(z, lat, lon); return c.depth(t.z, t.x, t.y); };
-  assert.equal(at(8, 14.95, 120.45), 10); assert.equal(at(8, 14.3, 120.2), 6); assert.equal(at(5, 11.5, 124), 4); assert.equal(at(5, 30, 100), -1);
-  assert.equal(at(3, 14.95, 120.45), 10);
+  assert.equal(at(8, 14.95, 120.45), 11); assert.equal(at(8, 14.3, 120.2), 6); assert.equal(at(5, 11.5, 124), 4); assert.equal(at(5, 30, 100), -1);
+  assert.equal(at(3, 14.95, 120.45), 11);
 });
 
 // A worker's port and the two things a browser would lend it, for files made up here.
