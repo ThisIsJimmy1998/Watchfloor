@@ -646,6 +646,17 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
     float edge = textureLod(hFolds, twist / 1840. + (hull.gba-.5)*.066, max(.3,lod-4.85)).r - .746;
     bump = mix(bump, .48 * bump + 565. * shape + 185. * edge, gain);
     heap += (.118 * shape + .044 * edge) * gain;
+    // The curds on each head, and the shreds the dry air makes of its rim: finer the nearer the cloud is. They bite
+    // into the thinning edge only, so the cloud stands where the rule's mask has it.
+    if (lod < 6.8) {
+      float curd = textureLod(hFolds, twist.zxy / 610. + hull.gba * .1, max(0., lod - 3.25)).r - .746, near = 1. - smoothstep(5., 6.8, lod);
+      heap += .046 * curd * near; bump += 130. * curd * near;
+      if (lod < 5.2) {
+        float shred = textureLod(hFolds, vec3(at.x, at.z, -at.y) / 187. + .06 * curd, max(0., lod - 1.55)).r - .746;
+        shred *= 1. - smoothstep(3.6, 5.2, lod);
+        heap += .024 * shred; bump += 52. * shred;
+      }
+    }
   }
   k.bump = bump;
   // (ragged shreds under the base of a deck that rains, for a camera near enough to see them)
@@ -859,7 +870,7 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
           // Ease between the underside and the side of a cloud. A
           // switch at eye level bisects nearby clouds during a climb.
           float below = smoothstep(-230., 215., y - hAlt) *
-            (1. - smoothstep(BASE - 30., BASE + 300., hAlt));
+            (1. - smoothstep(BASE - 30., BASE + 300., hAlt)) * smoothstep(.16, .62, climb);     // (its flanks, low in the sky, face the sun or do not)
           if (below >= 1.) inside = lastInside = 1.;
           else
         #endif
