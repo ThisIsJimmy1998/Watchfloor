@@ -87,7 +87,7 @@ def ground(lat, lon):
 
 @committed
 @pytest.mark.parametrize("name,lat,lon,low,high", [
-    ("Basa runway", 14.9865, 120.4925, 38, 56), ("Mount Arayat", 15.2, 120.742, 850, 1040), ("Subic Bay", 14.77, 120.23, -80, -5),
+    ("Basa runway", 14.9865, 120.4925, 38, 56), ("Mount Arayat", 15.2, 120.742, 850, 1040), ("Subic Bay", 14.78, 120.21, -80, -5), ("Grande Island in it", 14.77, 120.23, 2, 60),
     ("Andersen runway", 13.583, 144.93, 150, 200), ("Fiery Cross runway", 9.546, 112.887, 1, 8), ("Philippine Sea", 17.4, 126, -7000, -1500)])
 def test_known_heights_are_where_they_are(name, lat, lon, low, high):
     assert low <= ground(lat, lon) <= high
