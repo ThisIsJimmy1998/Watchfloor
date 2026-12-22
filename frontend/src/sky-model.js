@@ -184,7 +184,7 @@ export function lightOn({sun: {y}, cover = 0, rain = 0, fog = 0}, low = 0, facin
   const white = total(y, clear.sun, clear.sky), sky = clear.sky.map((v, c) => v * (1 - .55 * closed) + through * (.75 * white + .25 * (clear.sun[c] * up + v)));
   const sunNow = clear.sun.map(v => v * direct), ground = [.055 + .235 * low, .075 + .195 * low, .06 + .16 * low];
   const bounce = ground.map((g, c) => g * (sunNow[c] * up + sky[c])), want = wanted(y) * (1 - .2 * closed - .1 * rain);
-  const glare = facing > 0 ? facing * total(0, [0, 0, 0], skyRadiance(5, .14, y, .14 * y + .99 * Math.sqrt(Math.max(0, 1 - y * y)) * .9, haze)) * (1 - .8 * closed) : 0;
+  const glare = facing > 0 && y < .4 ? facing * (1 - smooth(.12, .4, y)) * total(0, [0, 0, 0], skyRadiance(5, .14, y, .14 * y + .99 * Math.sqrt(Math.max(0, 1 - y * y)) * .9, haze)) * (1 - .8 * closed) : 0;
   return {sun: sunNow, sky, bounce, haze, overcast: closed, exposure: clamp(1 / (total(y, sunNow, sky) / want + glare / .42), .3, EXPOSURE_NIGHT)};
 }
 // The air of a plan picture along one line of sight: from a collector `metres` from a point of the ground, seen from
@@ -365,7 +365,7 @@ export function releaseSky(renderer) {
 // A daylight camera's curve, in place of ACES, which burns pale concrete and turns foliage fluorescent. Straight up to
 // a middle grey, so an albedo under the noon sun is shown as that albedo, then a long shoulder that holds cloud tops
 // and the sky round the sun. Set `renderer.toneMapping = THREE.CustomToneMapping` for an optical picture.
-export const TONE = 'vec3 CustomToneMapping( vec3 color ) { color = max(color * toneMappingExposure, vec3(0.)); color *= (color + .006) / (color + .018); vec3 z = max(color - .36, 0.) / .64; return min(color, vec3(.36)) + .64 * z / pow(1. + pow(z, vec3(1.35)), vec3(.7407407)); }';
+export const TONE = 'vec3 CustomToneMapping( vec3 color ) { color = max(color * toneMappingExposure, vec3(0.)); color *= (color + .006) / (color + .018); color = mix(color, vec3(dot(color, vec3(.2126, .7152, .0722))), .06); vec3 z = max(color - .36, 0.) / .64; return min(color, vec3(.36)) + .64 * z / pow(1. + pow(z, vec3(1.35)), vec3(.7407407)); }';
 const chunk = THREE.ShaderChunk, plain = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
 if (!chunk.tonemapping_pars_fragment.includes(TONE)) {
   if (!chunk.tonemapping_pars_fragment.includes(plain)) throw new Error('sky-model: three.js has changed its tone mapping chunk');
