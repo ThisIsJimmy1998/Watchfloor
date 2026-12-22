@@ -1,0 +1,34 @@
+{
+ "comment": "Every place the sensors see closely, from watchfloor/sentry.py SITES, the bases, sectors, threats and asat tables of build_scenario, and frontend/src/country-places.js. bbox is west, south, east, north in tenths of a degree. osm names the Geofabrik extract; 'overpass' asks an Overpass server instead. keep holds every tile, sea included (reefs).",
+ "areas": [
+  {"id": "basa",        "name": "Basa Air Base and Floridablanca", "bbox": [120.3, 14.8, 120.7, 15.1], "osm": "asia/philippines", "wave": 1, "sites": ["BASA"]},
+  {"id": "clark",       "name": "Clark and Angeles",               "bbox": [120.4, 15.1, 120.7, 15.3], "osm": "asia/philippines", "wave": 1, "sites": []},
+  {"id": "subic",       "name": "Subic Bay and Olongapo",          "bbox": [120.1, 14.7, 120.4, 14.9], "osm": "asia/philippines", "wave": 1, "sites": []},
+  {"id": "manila",      "name": "Manila",                          "bbox": [120.9, 14.4, 121.1, 14.7], "osm": "asia/philippines", "wave": 2, "sites": []},
+  {"id": "bautista",    "name": "Antonio Bautista Air Base and Puerto Princesa", "bbox": [118.6, 9.6, 118.9, 9.9], "osm": "asia/philippines", "wave": 2, "sites": ["BAUTISTA"]},
+  {"id": "batanes",     "name": "Batanes: Batan, Sabtang and Itbayat", "bbox": [121.7, 20.2, 122.1, 20.9], "osm": "asia/philippines", "wave": 2, "sites": ["COMBATANTS", "BARRIER"]},
+  {"id": "guam",        "name": "Guam and Andersen Air Force Base", "bbox": [144.6, 13.2, 145.0, 13.7], "osm": "overpass", "wave": 2, "sites": ["ANDERSEN"]},
+  {"id": "yulin",       "name": "Yulin, Yalong Bay and Sanya",     "bbox": [109.3, 18.1, 109.8, 18.4], "osm": "asia/china/hainan", "wave": 2, "keep": true, "sites": ["AMPHIB", "SORTIE", "SUBS", "HQ9-YL"]},
+  {"id": "lingshui",    "name": "Lingshui air base",               "bbox": [109.9, 18.4, 110.1, 18.6], "osm": "asia/china/hainan", "wave": 2, "sites": ["QRA-LS"]},
+  {"id": "wenchang",    "name": "Wenchang Space Launch Site",      "bbox": [110.9, 19.5, 111.1, 19.7], "osm": "asia/china/hainan", "wave": 2, "sites": ["LASER-WC"]},
+  {"id": "xuwen",       "name": "Xuwen, Leizhou Peninsula",        "bbox": [110.1, 20.2, 110.3, 20.4], "osm": "asia/china/guangdong", "wave": 2, "sites": ["HQ9-XW"]},
+  {"id": "zhanjiang",   "name": "Zhanjiang",                       "bbox": [110.3, 21.1, 110.5, 21.3], "osm": "asia/china/guangdong", "wave": 2, "sites": ["S400-ZJ", "LASER-ZJ"]},
+  {"id": "shantou",     "name": "Shantou",                         "bbox": [116.6, 23.3, 116.8, 23.5], "osm": "asia/china/guangdong", "wave": 2, "sites": ["LASER-ST"]},
+  {"id": "zhangzhou",   "name": "Zhangzhou air base",              "bbox": [117.6, 24.4, 117.8, 24.6], "osm": "asia/china/fujian", "wave": 2, "sites": ["JAM-ZZ"]},
+  {"id": "jianqiao",    "name": "Hangzhou Jianqiao Air Base",      "bbox": [120.1, 30.2, 120.3, 30.4], "osm": "asia/china/zhejiang", "wave": 2, "sites": ["JIANQIAO"]},
+  {"id": "fiery-cross", "name": "Fiery Cross Reef",                "bbox": [112.8, 9.5, 113.1, 9.7],   "osm": "overpass", "wave": 2, "keep": true, "sites": ["RADARS", "FIGHTERS", "HQ9-FC", "JAM-FC"]},
+  {"id": "subi",        "name": "Subi Reef",                       "bbox": [114.0, 10.8, 114.2, 11.0], "osm": "overpass", "wave": 2, "keep": true, "sites": []},
+  {"id": "mischief",    "name": "Mischief Reef",                   "bbox": [115.4, 9.8, 115.6, 10.0],  "osm": "overpass", "wave": 2, "keep": true, "sites": ["JAM-MR"]},
+  {"id": "scarborough", "name": "Scarborough Shoal",               "bbox": [117.6, 15.0, 117.9, 15.3], "osm": "overpass", "wave": 2, "keep": true, "sites": ["MILITIA", "DREDGE", "FFG-SS"]},
+  {"id": "north-danger","name": "North Danger Reef",               "bbox": [114.2, 11.3, 114.5, 11.5], "osm": "overpass", "wave": 2, "keep": true, "sites": []},
+  {"id": "woody",       "name": "Woody Island, Paracels",          "bbox": [112.2, 16.7, 112.5, 17.0], "osm": "overpass", "wave": 2, "keep": true, "sites": ["JAM-WI"]}
+ ],
+ "region": {
+  "comment": "One-degree tiles about 93 m fine, by south-west corner: boxes [first lon, first lat, last lon, last lat]. A tile without land is dropped unless listed in keep.",
+  "wave1": [[120, 14, 120, 15]],
+  "wave2": [[119, 13, 122, 18], [117, 8, 119, 11], [108, 18, 111, 21], [116, 23, 118, 24], [120, 20, 122, 23], [144, 13, 144, 13], [120, 30, 120, 30]],
+  "keep": [[112, 9], [114, 10], [115, 9], [117, 15], [114, 11], [112, 16], [118, 15], [109, 17]]
+ },
+ "theatre": {"comment": "Five-degree tiles about 460 m fine, by index floor(lon/5), floor(lat/5): the weather box and Guam.",
+  "wave1": [[24, 2, 24, 3]], "wave2": [[20, 0, 25, 5], [28, 2, 29, 2], [24, 6, 24, 6]]}
+}
