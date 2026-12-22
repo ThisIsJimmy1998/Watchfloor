@@ -82,19 +82,32 @@ export function paintMaterial({roughness = .82, metalness = 0, side = THREE.Fron
 }
 const placing = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), size = new THREE.Vector3();
 export function kit() {
-  const position = [], normal = [], color = [], tones = [], skin = [], vertex = new THREE.Vector3(), normalMatrix = new THREE.Matrix3();
+  // Typed and doubled when full: a district runs to millions of corners, and plain arrays hold each number twice over.
+  let room = 0, used = 0;
+  let position = new Float32Array(0), normal = position, color = position, tones = position, skin = new Uint8Array(0);
+  const vertex = new THREE.Vector3(), normalMatrix = new THREE.Matrix3();
+  const widen = (old, Kind, wide) => { const next = new Kind(room * wide); next.set(old); return next; };
+  const reserve = more => {
+    if (used + more <= room) return;
+    room = Math.max(used + more, room * 2, 384);
+    position = widen(position, Float32Array, 3); normal = widen(normal, Float32Array, 3); color = widen(color, Float32Array, 3);
+    tones = widen(tones, Float32Array, 2); skin = widen(skin, Uint8Array, 4);
+  };
   const api = {
     // Any geometry with positions and normals, placed by a matrix (identity if omitted).
     part(geometry, paint, matrix) {
       const g = geometry.index ? geometry.toNonIndexed() : geometry, p = g.attributes.position, n = g.attributes.normal;
       if (matrix) normalMatrix.getNormalMatrix(matrix);
       tint.set(paint.color);
-      for (let i = 0; i < p.count; i++) {
-        vertex.fromBufferAttribute(p, i); if (matrix) vertex.applyMatrix4(matrix); position.push(vertex.x, vertex.y, vertex.z);
-        vertex.fromBufferAttribute(n, i); if (matrix) vertex.applyMatrix3(normalMatrix).normalize(); normal.push(vertex.x, vertex.y, vertex.z);
-        color.push(tint.r, tint.g, tint.b); tones.push(paint.sar, paint.ir);
+      reserve(p.count);
+      for (let i = 0, o = 3 * used; i < p.count; i++, o += 3) {
+        vertex.fromBufferAttribute(p, i); if (matrix) vertex.applyMatrix4(matrix); position[o] = vertex.x; position[o + 1] = vertex.y; position[o + 2] = vertex.z;
+        vertex.fromBufferAttribute(n, i); if (matrix) vertex.applyMatrix3(normalMatrix).normalize(); normal[o] = vertex.x; normal[o + 1] = vertex.y; normal[o + 2] = vertex.z;
+        color[o] = tint.r; color[o + 1] = tint.g; color[o + 2] = tint.b;
+        tones[2 * (used + i)] = paint.sar; tones[2 * (used + i) + 1] = paint.ir;
       }
-      skinPart(skin, g, geometry, matrix, paint.surface);
+      skinPart(skin, 4 * used, g, geometry, matrix, paint.surface);
+      used += p.count;
       if (g !== geometry) g.dispose();
       return api;
     },
@@ -106,12 +119,11 @@ export function kit() {
     cyl(x, z, r, h, paint, y0 = 0) {
       return api.part(unitCyl, paint, placing.compose(at.set(x, y0 + h / 2, z), turn.identity(), size.set(r, h, r)));
     },
-    get triangles() { return position.length / 9; },
+    get triangles() { return used / 3; },
     geometry() {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
-      g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3)); g.setAttribute('tone', new THREE.Float32BufferAttribute(tones, 2));
-      g.setAttribute('skin', new THREE.Uint8BufferAttribute(skin, 4, true));
+      const g = new THREE.BufferGeometry(), keep = (array, wide, whole) => new THREE.BufferAttribute(array.slice(0, used * wide), wide, whole);
+      g.setAttribute('position', keep(position, 3)); g.setAttribute('normal', keep(normal, 3));
+      g.setAttribute('color', keep(color, 3)); g.setAttribute('tone', keep(tones, 2)); g.setAttribute('skin', keep(skin, 4, true));
       g.computeBoundingSphere(); g.userData.shared = true;
       return g;
     },

@@ -1,4 +1,5 @@
 import {surfaceWet, rainNow, lightTime} from './night-light.js';
+import {surfaceUniforms} from './surface-material.js';
 
 export const COAT = Object.freeze({
   paint:0, glass:1, alloy:2, rubber:3, fabric:4, skin:5, enamel:6, trim:7, equipment:8,
@@ -49,6 +50,18 @@ const helpers = /* glsl */ `
   }
 `;
 
+// Flight-line wear in the world's cameras: paint touched up panel by panel, hydraulic fluid and soot settling on the
+// underside, dust on the top. Metres on the airframe; far too faint to alter a marking or an outline.
+const service = scale => /* glsl */ `
+      {
+        vec3 m = lacquerPosition * ${scale}, face = abs(cross(dFdx(m), dFdy(m)));
+        vec2 at = face.y > max(face.x, face.z) ? m.xz : face.x > face.z ? m.zy : m.xy;
+        vec4 worn = texture2D(wfkTile, at / 5.3), broad = texture2D(wfkTile, at.yx / 23. + .4);
+        float under = smoothstep(.1, -.75, inverseTransformDirection(normalize(vNormal), viewMatrix).y);
+        diffuseColor.rgb *= 1. + .2 * (worn.r - .5) + .17 * (broad.r - .5) - .2 * under * smoothstep(.4, .75, .6 * worn.r + .4 * broad.a);
+        roughnessFactor = clamp(roughnessFactor + .16 * (worn.r - .5) + .07, .05, 1.);
+      }
+`;
 const finish = (joints,scale) => /* glsl */ `
   {
     vec3 p = lacquerPosition;
@@ -291,6 +304,7 @@ export function applyLacquer(material, {joints = 1, metres = 0, transparent = fa
       if (lacquerCoat==${COAT.paint}. || lacquerCoat==${COAT.enamel}.) {
         if (lacquerCoat==${COAT.enamel}.) roughnessFactor=${dryFinish[COAT.enamel].roughness};
         ${finish(strength,(metres || 1).toFixed(3))}
+        ${metres ? service(metres.toFixed(3)) : ''}
       } else ${smallParts}
     }
   `;
@@ -303,7 +317,8 @@ export function applyLacquer(material, {joints = 1, metres = 0, transparent = fa
       shader.uniforms.wfSurfaceWet=surfaceWet;
       shader.uniforms.wfRainNow=rainNow;
       shader.uniforms.wfWaterTime=lightTime;
-      shader.fragmentShader='uniform float wfSurfaceWet, wfRainNow, wfWaterTime;\n'+shader.fragmentShader;
+      Object.assign(shader.uniforms, surfaceUniforms);
+      shader.fragmentShader='uniform sampler2D wfkTile; uniform float wfSurfaceWet, wfRainNow, wfWaterTime;\n'+shader.fragmentShader;
     }
     shader.vertexShader = 'attribute float coat;\n' + varying + shader.vertexShader.replace(
       '#include <begin_vertex>', '#include <begin_vertex>\n  lacquerPosition = ' + coords + ';\n  vCoat = ' + tag + ';');
