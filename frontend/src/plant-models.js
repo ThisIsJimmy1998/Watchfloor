@@ -126,7 +126,7 @@ export function broadleaf(form = 'dome', detail = 1, seed = 1) {
   const trunk = [[0, -.02, 0, stem * 1.75], [0, .05, 0, stem * 1.2]];
   if (detail) trunk.push([lean[0] * .5, .2, lean[1] * .5, stem]);
   if (form === 'tiered') trunk.push([lean[0], .8, lean[1], stem * .8], [lean[0], top, lean[1], stem * .25]);
-  else trunk.push([lean[0], fork, lean[1], stem * .86], [lean[0] * 1.5, fork + .34, lean[1] * 1.5, stem * .5]);
+  else trunk.push([lean[0], fork, lean[1], stem * .86], [lean[0] * 1.5, fork + .34, lean[1] * 1.5, stem * .14]);
   b.tube(trunk, sides, bark, {k0: .7, k1: .62});
   list.forEach(([x, y, z, r], i) => {
     if (!detail && i % 2) return;
@@ -138,7 +138,7 @@ export function broadleaf(form = 'dome', detail = 1, seed = 1) {
   });
   const crown = [0, form === 'umbrella' ? 1.05 : 1.12, 0], roof = Math.max(...list.map(m => m[1] + m[3] * m[4]));
   list.forEach(([x, y, z, r, flat], i) => {
-    const cards = detail ? 15 : 6;
+    const cards = detail ? 14 : 6;
     for (let j = 0; j < cards; j++) {
       const k = i * 31 + j + seed * 977, h = n => hash(k, n);
       // Spread the cards over the outside of the mass, more of them above than below.

@@ -39,7 +39,7 @@ export const leafCover = /* glsl */ `
     // The upright pictures of a tree hand over to the picture from above as
     // the lens climbs. Neither is drawn where it would show as a plate.
     if (uv.y >= .25 && uv.y < .5) return full * smoothstep(.31, .46, facing);
-    if (uv.y >= .5 && uv.y < .75) return full * smoothstep(.35, .465, facing);
+    if (uv.y >= .5 && uv.y < .75) return full * smoothstep(.39, .48, facing);
     return full * smoothstep(.07, .24, facing);
   }
 `;
@@ -189,7 +189,7 @@ export {plantMesh};
 // orbit does not flicker between them. `limit` is the field height in metres
 // (as in addBlocks) beyond which the stand is left to the woodland behind it.
 // Stands may share one far mesh: give it room for all of them.
-export function plantLevels(group, stands, {pixels = 62, limit = Infinity, shade = 58} = {}) {
+export function plantLevels(group, stands, {pixels = 92, limit = Infinity, shade = 58} = {}) {
   const lod = new THREE.LOD(), m = new THREE.Matrix4(), frustum = new THREE.Frustum(), shape = new THREE.Sphere(), eye = new THREE.Vector3();
   lod.name = 'planted stand';
   const fars = [...new Set(stands.map(s => s.far))];
