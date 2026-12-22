@@ -150,7 +150,7 @@ export const pavingGLSL = /* glsl */ `
       // Every bay is its own day's mix; whole runs were poured together; a few bays were broken out and cast again.
       c *= 1. + settled * ((tar ? .1 : .16) * (pour - .5)) + (1. - smoothstep(6., 30., pixel)) * (tar ? .1 : .2) * (day - .5);
       if (!tar) c *= 1. + settled * (pour > .97 ? .2 : pour < .03 ? -.17 : 0.);
-      seam = max(wfkLine(off.x, .016, across.x), wfkLine(off.y, .016, across.y));
+      seam = max(wfkLine(off.x, .026, across.x), wfkLine(off.y, .026, across.y));
       float beside = exp(-min(off.x, off.y) * 4.) * settled;
       c *= 1. - .22 * beside * smoothstep(.38, .7, .6 * fine.r + .4 * mid.r);
       // corners break first
@@ -281,8 +281,13 @@ const fragmentBody = /* glsl */ `
     float across = !known ? p.x : level && !wide ? uv.y : uv.x, stepAcross = level && !wide ? step1.y : step1.x;
     float down = !known ? p.y : level ? (wide ? uv.y : uv.x) : uv.y;
     vec2 run = vec2(across + 13.7 * wfkKind.y, down);
-    vec4 wash = texture2D(wfkTile, vec2(run.x / 3.1, run.y / 47. + run.x * .0171));
-    vec4 runs = texture2D(wfkTile, vec2(run.x / 17., run.y / 210.) + .31);
+    vec4 wash = vec4(.5), runs = wash;
+    // nothing runs down a pavement: two reads fewer over the largest surfaces of any site
+    if (!level || (kind != ${SURFACE.concrete} && kind != ${SURFACE.asphalt} && kind != ${SURFACE.marking})) {
+      vec2 rx = dFdx(run), ry = dFdy(run), w1 = vec2(3.1, 47.), w2 = vec2(17., 210.);
+      wash = textureGrad(wfkTile, run / w1 + vec2(0., run.x * .0171), rx / w1, ry / w1);
+      runs = textureGrad(wfkTile, run / w2 + .31, rx / w2, ry / w2);
+    }
     float streak = .6 * smoothstep(.5, .86, .66 * wash.r + .34 * fine.r) + .5 * smoothstep(.48, .8, runs.r);
     float top = known && !level ? max(span.y - uv.y, 0.) : 9.;
     float tall = known && !level ? smoothstep(1.1, 2.6, span.y) : 0.;
