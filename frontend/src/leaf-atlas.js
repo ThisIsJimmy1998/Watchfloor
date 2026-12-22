@@ -186,25 +186,39 @@ function paint() {
       if (Math.abs(area) < .5) continue;
       const x0 = Math.max(3, Math.ceil(Math.min(...X))), x1 = Math.min(CELL - 4, Math.floor(Math.max(...X)));
       const y0 = Math.max(0, Math.ceil(Math.min(...Y))), y1 = Math.min(CELL - 4, Math.floor(Math.max(...Y)));
-      const [a, b, d] = [ix[f], ix[f + 1], ix[f + 2]];
-      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-        const u = ((x - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (y - Y[0])) / area;
-        const v = ((X[1] - X[0]) * (y - Y[0]) - (x - X[0]) * (Y[1] - Y[0])) / area, w = 1 - u - v;
-        if (u < 0 || v < 0 || w < 0) continue;
-        const z = w * Z[0] + u * Z[1] + v * Z[2], q = y * CELL + x;
-        if (z <= depth[q]) continue;
-        const s = Math.floor((w * t[2 * a] + u * t[2 * b] + v * t[2 * d]) * sheet), r = Math.floor((w * t[2 * a + 1] + u * t[2 * b + 1] + v * t[2 * d + 1]) * sheet);
-        const o = 4 * (r * sheet + s);
-        if (lo[o + 3] < 96) continue;
-        depth[q] = z;
-        const e = 4 * ((y + oy) * SIZE + x + ox);
-        // A little light from above separates one leaf mass from the next.
-        // From above, the lower boughs lie in the shade of the head.
-        const under = above ? .52 + .32 * Math.min(1, Math.max(0, (z / crown - .55) / .45)) : 1;
-        const lift = under * (.74 + .36 * (w * n[3 * a + 1] + u * n[3 * b + 1] + v * n[3 * d + 1]));
-        for (let i = 0; i < 3; i++)
-          px[e + i] = Math.min(255, lo[o + i] * lift * (w * c[3 * a + i] + u * c[3 * b + i] + v * c[3 * d + i]) / LEAF[i] * STORED * 1.32);
-        px[e + 3] = 255;
+      // Everything a face carries is linear across it: height, atlas place, and
+      // the three channels of light. Step them along each row.
+      const at = [0, 1, 2].map(i => {
+        const v = ix[f + i], lift = .74 + .36 * n[3 * v + 1], k = lift * STORED * 1.32;
+        return [Z[i], t[2 * v] * sheet, t[2 * v + 1] * sheet, k * c[3 * v] / LEAF[0], k * c[3 * v + 1] / LEAF[1], k * c[3 * v + 2] / LEAF[2]];
+      });
+      const ax = (Y[2] - Y[0]) / area, bx = -(Y[1] - Y[0]) / area, step = at[0].map((v, i) => ax * (at[1][i] - v) + bx * (at[2][i] - v));
+      const [dz, ds, dt, dr, dg, db] = step;
+      for (let y = y0; y <= y1; y++) {
+        const u0 = ((x0 - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (y - Y[0])) / area, v0 = ((X[1] - X[0]) * (y - Y[0]) - (x0 - X[0]) * (Y[1] - Y[0])) / area;
+        // The run of the row inside the face: u, v and 1 - u - v all positive.
+        let from = 0, to = x1 - x0;
+        for (const [start, slope] of [[u0, ax], [v0, bx], [1 - u0 - v0, -ax - bx]]) {
+          if (slope > 1e-12) from = Math.max(from, Math.ceil(-start / slope));
+          else if (slope < -1e-12) to = Math.min(to, Math.floor(start / -slope));
+          else if (start < 0) to = -1;
+        }
+        if (from > to) continue;
+        const w0 = 1 - u0 - v0, start = i => w0 * at[0][i] + u0 * at[1][i] + v0 * at[2][i] + from * step[i];
+        let z = start(0), s = start(1), r = start(2), red = start(3), green = start(4), blue = start(5);
+        let q = y * CELL + x0 + from, e = 4 * ((y + oy) * SIZE + x0 + from + ox);
+        for (let i = from; i <= to; i++, q++, e += 4, z += dz, s += ds, r += dt, red += dr, green += dg, blue += db) {
+          if (z <= depth[q]) continue;
+          const o = 4 * ((r | 0) * sheet + (s | 0));
+          if (lo[o + 3] < 96) continue;
+          depth[q] = z;
+          // From above, the lower boughs lie in the shade of the head.
+          const under = above ? .52 + .32 * Math.min(1, Math.max(0, (z / crown - .55) / .45)) : 1;
+          px[e] = Math.min(255, lo[o] * red * under);
+          px[e + 1] = Math.min(255, lo[o + 1] * green * under);
+          px[e + 2] = Math.min(255, lo[o + 2] * blue * under);
+          px[e + 3] = 255;
+        }
       }
     }
     g.dispose();
@@ -230,3 +244,6 @@ export function createLeafAtlas() {
   map.needsUpdate = true;
   return map;
 }
+
+// Paint the sheet while the player reads the briefing, before a camera opens.
+if (typeof requestIdleCallback === 'function') requestIdleCallback(() => atlasPixels(), {timeout: 8000});

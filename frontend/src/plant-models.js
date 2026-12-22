@@ -324,11 +324,24 @@ export const SPAN = 1.3, TALL = 2.36, ROOF = 1.43;
 
 // Closed forest: the same tree sunk into its neighbours. Its stem is below the
 // ground and the lower half of its crown stands in the shade of the stand.
+// Three leaves of roof instead of four: ten triangles.
 export function thicket() {
-  const g = impostor().translate(0, -.72, 0), {position: p, color: c} = g.attributes;
-  for (let i = 0; i < p.count; i++) {
-    const k = Math.max(.3, Math.min(1, .42 + .5 * p.getY(i)));
-    c.setXYZ(i, c.getX(i) * k, c.getY(i) * k, c.getZ(i) * k);
+  const b = builder(.39), paint = LEAF.map(c => c / STORED), shade = y => Math.max(.38, Math.min(1, .5 + .45 * y));
+  for (let i = 0; i < 2; i++) {
+    const a = i * Math.PI / 2 + .3, x = Math.cos(a), z = Math.sin(a), n = [];
+    for (const t of [0, 1]) for (const s of [-1, 1]) {
+      const p = [x * s * SPAN, -.74 + TALL * t, z * s * SPAN];
+      n.push(b.vertex(p, [p[0], t ? .9 : .25, p[2]], paint, shade(p[1]), TILE.SIDE, .5 + .5 * s, t));
+    }
+    b.face(n[0], n[1], n[2], n[1], n[3], n[2]);
   }
-  return g;
+  const r = SPAN * 1.14, at = (a, k, h) => {
+    const x = r * k * Math.cos(a), z = r * k * Math.sin(a);
+    return b.vertex([x, h, z], [x, .9, z], paint, shade(h), TILE.TOP, .5 + .5 * x / SPAN / ROOF, .5 + .5 * z / SPAN / ROOF);
+  };
+  for (let i = 0; i < 3; i++) {
+    const a = i * Math.PI * 2 / 3 + .5, n = [at(a, 0, 1.08), at(a, 1, .52), at(a + Math.PI / 3, 1, .4), at(a + Math.PI * 2 / 3, 1, .52)];
+    b.face(n[0], n[2], n[1], n[0], n[3], n[2]);
+  }
+  return b.geometry();
 }
