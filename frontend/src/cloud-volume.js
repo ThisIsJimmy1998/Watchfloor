@@ -84,8 +84,8 @@ vec3 cirrus(vec3 ray, float b, vec3 sky) {
   p = mat2(.8, .6, -.6, .8) * p;
   // (falling ice drawn out along the wind aloft: fine straight fibres that lean a little together, in patches, and only
   // where the weather field has moisture enough to have cloud near by)
-  float sheet = textureLod(hNoise, p / 392000., 1.).r, lean = textureLod(hNoise, p / 210000. + .31, 1.5).r - .5;
-  vec2 along = vec2(p.x, p.y + .16 * p.x * lean + 5200. * lean);
+  float sheet = textureLod(hNoise, p / 392000., 1.).r, lean = textureLod(hNoise, p / 340000. + .31, 3.).r - .5;
+  vec2 along = vec2(p.x, p.y + 21000. * lean);
   float lod = log2(max(last * hPix * 4. / 60., 1.));
   float strand = textureLod(hNoise, along / vec2(118000., 9100.), 1.).r;
   float hair = textureLod(hNoise, along / vec2(47000., 2300.) + .17, max(0., lod - 3.)).r;

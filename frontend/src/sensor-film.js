@@ -139,7 +139,7 @@ void main() {
     // roofs retain colour while the brightest concrete rolls off.
     vec3 print = gl_FragColor.rgb;
     float light = luminanceOf(print);
-    vec3 curve = print * 1.1 - .045;
+    vec3 curve = print * 1.09 - .032;
     curve = mix(print, curve, smoothstep(.0,.22,light));
     curve *= (1. - .083 * dot(centred, centred));
     float grainWeight = .017 + .021 * (1. - abs(2. * light - 1.));
