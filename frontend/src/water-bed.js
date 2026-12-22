@@ -49,7 +49,7 @@ export const bedColour = /* glsl */`
   float combA = lump.g, combB = turf.b;
   if (reef > .1 && depth < 16. && inner < .35) { combA = wfCombed(wp + 3. * head.rg, downhill, 7.); combB = wfCombed(wp + 7. * turf.rg, downhill, 21.); }
   float comb = .55 * combA + .45 * combB;
-  vec3 coralSand = vec3(.47, .455, .375) * (.84 + .3 * lump.r) * (.93 + .14 * fine.b);
+  vec3 coralSand = vec3(.42, .405, .335) * (.84 + .3 * lump.r) * (.93 + .14 * fine.b);
   vec3 mud = vec3(.23, .215, .16) * (.86 + .28 * lump.r);
   vec3 sand = mix(mud, coralSand, reef);
   // (finer, greyer and darker on the lagoon floor, where little of it is ever stirred)
@@ -69,7 +69,7 @@ export const bedColour = /* glsl */`
   float blurred = .16 + .16 * front + .5 * smoothstep(3., 22., wfPixel);
   float heads = reef * smoothstep(1. - cover - blurred, 1. - cover + blurred, .5 + (knoll - .5) * 2.6 + .4 * (comb - .5) * front);
   float grass = smoothstep(.56, .74, .65 * wfGrain(wp / 95. + 5.).g + .35 * lump.b) * smoothstep(1.2, 3., depth) * (1. - reef) * .5;
-  vec3 floorTint = mix(sand, coral, heads * mix(.8, .7, front));
+  vec3 floorTint = mix(sand, coral, heads * mix(.62, .66, front));
   floorTint = mix(floorTint, vec3(.085, .1, .055), grass);
   // spurs of coral stand up between grooves of sand on the way down the front
   floorTint *= 1. + front * smoothstep(1., 3., depth) * (comb - .5) * 1.1;

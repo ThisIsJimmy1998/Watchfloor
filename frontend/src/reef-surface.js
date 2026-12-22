@@ -110,12 +110,12 @@ const fragment = /* glsl */ `
     float rise = 1.-smoothstep(211.,1101.,d + 270.*(bank.a-.5)+186.*(tongue.a-.5));
     float ridge = 1.-smoothstep(94.,407.,abs(d-121.)+53.*(comb.g-.5));
     float inner = smoothstep(1.,220.,d);
-    float high = rise*slope;
+    float raised = rise*slope;
     vec3 deep = mix(vec3(.002,.042,.086),vec3(.008,.107,.166),pools);
     vec3 shelf = mix(green,jade,inner*bright);
-    vec3 tint = mix(deep,shelf,high);
-    tint = mix(tint,reef,ridge*high*(.35+.55*rock));
-    float cover = slope*mix(.28+.18*pools,.53+.28*bright,high);
+    vec3 tint = mix(deep,shelf,raised);
+    tint = mix(tint,reef,ridge*raised*(.35+.55*rock));
+    float cover = slope*mix(.28+.18*pools,.53+.28*bright,raised);
 
     // Torn foam crossing the rim. Keep the narrowest gaps in view at
     // low altitude. Blend to a softer band when the whole reef fits.
@@ -128,12 +128,16 @@ const fragment = /* glsl */ `
     float lace = 1.-smoothstep(1.,width*.57+pix*.41,abs(f-39.-17.*sand));
     float white = clamp(band*(.26+.83*foam)+lace*(.12+.47*foam),0.,.9);
     float surge = smoothstep(.23,.68,.49*bank.b+.34*tongue.g+.17*cap.r);
-    white *= (.16+.83*surge)*(.45+.55*exposed)*(.07+.93*veil);
+    // Most of this reef lies too deep to break the swell. The satellite reference shows surf on a few high stretches
+    // of the windward side alone, and the rest of the rim as a dim teal shelf under the water.
+    float high = smoothstep(.5,.68,.6*grain(vec2(s/3100.,side*2.7)).r+.4*grain(vec2(s/900.,side*5.1)).g);
+    white *= (.16+.83*surge)*exposed*exposed*(.07+.93*veil)*high;
     tint = mix(tint,vec3(.82,.85,.82),white);
     cover = mix(cover,.97,white);
     // A few dark passes through the rim interrupt the long outline.
     float passes = smoothstep(.64,.85,.63*bank.r+.37*tongue.b);
     cover *= (1.-.52*passes) * (.57+.43*veil);
+    cover *= mix(.42,1.,max(high,white));
     float ends = smoothstep(3200.,4260.,s) * (1.-smoothstep(23840.,25000.,s));
     return vec4(tint,cover*ends);
   }
