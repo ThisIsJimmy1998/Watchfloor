@@ -36,6 +36,12 @@ def png(a):
     f = io.BytesIO(); Image.fromarray(a).save(f, "PNG", optimize=True); return f.getvalue()
 
 
+def classes(a):
+    """Cover as a palette PNG whose colours are the class codes themselves, so that red reads back as the class."""
+    codes = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100]; look = np.zeros(256, np.uint8); look[codes] = range(len(codes))
+    im = Image.fromarray(look[a], "P"); im.putpalette([v for c in codes for v in (c, c, c)]); f = io.BytesIO(); im.save(f, "PNG", optimize=True, bits=4); return f.getvalue()
+
+
 def jpg(a, quality):
     f = io.BytesIO(); Image.fromarray(a).save(f, "JPEG", quality=quality, optimize=True, progressive=True); return f.getvalue()
 
@@ -163,6 +169,9 @@ def road_of(t):
     return k, number(t.get("width")) or WIDE[k] * (number(t.get("lanes")) or LANES[k]) + (2.4 if k in ("motorway", "trunk") else 0)
 
 
+SURFACES = ("runway", "apron", "helipad", "aerodrome", "pier", "quay", "dock", "tank", "tower", "bunker", "radar", "reef", "beach", "water", "military", "landuse")
+
+
 def kind_of(t):
     """What a mapped feature is in the area file, or None."""
     a, m, n = t.get("aeroway"), t.get("man_made"), t.get("natural")
@@ -195,6 +204,9 @@ def features_of(area, osm):
         t = f["properties"]; k = kind_of(t)
         if not k or t.get("building") and k not in ("tank", "tower", "bunker", "radar"): continue
         g = shape(f["geometry"])
+        # osmium gives a closed way twice, as its line and as the area inside it: keep the one the tags mean.
+        area_like = k in SURFACES or k == "river" or t.get("area") == "yes"
+        if g.geom_type == "LineString" and g.is_ring and area_like or g.geom_type.endswith("Polygon") and not area_like and k in ("taxiway", "breakwater", "coast"): continue
         if k in ("river", "coast", "water", "landuse", "military", "reef"): g = shapely.make_valid(g).intersection(frame)
         if k in ("water", "landuse"): g = g if g.area * 1.2e10 > (900 if k == "water" else 2e4) else Polygon()
         tolerance = 2e-6 if k in ("runway", "taxiway", "apron", "helipad", "pier", "tank") else 1e-5 if k != "landuse" else 3e-5
@@ -202,6 +214,7 @@ def features_of(area, osm):
             if p.geom_type in ("Polygon", "LineString"): p = p.simplify(tolerance)
             r = {"k": k}
             if t.get("name:en") or t.get("name") or t.get("ref"): r["name"] = t.get("ref") if k in ("runway", "taxiway") and t.get("ref") else t.get("name:en") or t.get("name") or t.get("ref")
+            if k == "runway" and "name" in r: r["name"] = re.sub(r"^RWY\s*", "", r["name"])
             if t.get("surface"): r["surface"] = t["surface"]
             if k == "landuse": r["use"] = t.get("landuse") or t.get("leisure")
             if k == "river": r["use"] = t["waterway"]
@@ -367,7 +380,7 @@ def bake(cache_dir, out_dir, only=None, log=print):
             c = cache.root / str(level) / f"{t[0]}_{t[1]}.s2.jpg"
             if c.exists(): put(level, t, "colour.jpg", "c", jpg(np.asarray(Image.open(c)), QUALITY[level]))
             k = cache.grid(level, *t, "wc.png")
-            if k is not None: put(level, t, "cover.png", "k", png(k))
+            if k is not None: put(level, t, "cover.png", "k", classes(k))
         log("level", level, len(have[level]), flush=True)
 
     def above(t, lon, lat):
