@@ -24,11 +24,11 @@ PAD = 60                                        # nodes of the neighbours' data 
 SEA = (0, 80)
 SOURCES = [
     {"id": "osm", "name": "OpenStreetMap", "licence": "ODbL 1.0", "credit": "© OpenStreetMap contributors", "url": "https://www.openstreetmap.org/copyright"},
-    {"id": "overture", "name": "Overture Maps, buildings theme", "licence": "ODbL 1.0", "credit": "© OpenStreetMap contributors, Overture Maps Foundation, Google Open Buildings, Microsoft", "url": "https://docs.overturemaps.org/attribution/"},
-    {"id": "dem", "name": "Copernicus DEM GLO-30", "licence": "Copernicus DEM licence (free, attribution)", "credit": "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved", "url": "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM"},
+    {"id": "overture", "name": "Overture Maps, buildings theme", "licence": "ODbL 1.0", "credit": "© OpenStreetMap contributors, Overture Maps Foundation; machine-made footprints from Google Open Buildings, Microsoft and others", "url": "https://docs.overturemaps.org/attribution/"},
+    {"id": "dem", "name": "Copernicus DEM GLO-30", "licence": "Copernicus DEM licence (free, attribution)", "credit": "Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved", "url": "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM"},
     {"id": "etopo", "name": "ETOPO 2022, 15 arc seconds", "licence": "public domain", "credit": "NOAA National Centers for Environmental Information, 2022", "url": "https://doi.org/10.25921/fd45-gt74"},
     {"id": "worldcover", "name": "ESA WorldCover 10 m 2021 v200", "licence": "CC BY 4.0", "credit": "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium", "url": "https://esa-worldcover.org"},
-    {"id": "s2cloudless", "name": "Sentinel-2 cloudless 2016", "licence": "CC BY 4.0", "credit": "Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016)", "url": "https://s2maps.eu"},
+    {"id": "s2cloudless", "name": "Sentinel-2 cloudless 2016", "licence": "CC BY 4.0", "credit": "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)", "url": "https://s2maps.eu"},
 ]
 
 

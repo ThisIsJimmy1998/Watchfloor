@@ -13,7 +13,7 @@ from PIL import Image
 HERE = pathlib.Path(__file__).resolve().parent
 CONFIG = json.loads((HERE / "areas.json").read_text())
 # Raise a stage's number to fetch it afresh on the next run.
-VERSION = {"dem": 1, "s2": 1, "wc": 1, "etopo": 1, "osm": 2, "ovt": 1}
+VERSION = {"dem": 1, "s2": 1, "wc": 1, "etopo": 1, "osm": 2, "ovt": 1, "ovb": 1}
 AGENT = {"User-Agent": "watchfloor-geodata/1"}
 PER = {0: .2, 1: 1, 2: 10}
 COLOUR_PX = {0: 1200, 1: 1200, 2: 1000}
@@ -58,8 +58,14 @@ def raster(url):
     import rasterio
     with _open_lock:
         if url not in _open:
-            r = session().head(url, timeout=60)
-            if r.status_code not in (200, 403, 404): r.raise_for_status()
+            for i in range(5):
+                try:
+                    r = session().head(url, timeout=60)
+                    if r.status_code in (200, 403, 404): break
+                    r.raise_for_status()
+                except requests.RequestException:
+                    if i == 4: raise
+                    time.sleep(2 ** i)
             _open[url] = r.status_code == 200
     if not _open[url]: return None
     key = "r" + url
@@ -177,8 +183,13 @@ KEEP = ["aeroway", "building=bunker,storage_tank,hangar", "highway", "railway", 
 
 def pbf(name, work):
     path = work / (name.replace("/", "_") + ".osm.pbf")
-    if not path.exists():
-        subprocess.run(["curl", "-fsSL", "--retry", "5", "-A", AGENT["User-Agent"], "-o", str(path), f"https://download.geofabrik.de/{name}-latest.osm.pbf"], check=True)
+    for wait, host in ((0, "https://download.geofabrik.de"), (20, "https://download.openstreetmap.fr/extracts"), (60, "https://download.geofabrik.de")):
+        if path.exists(): break
+        time.sleep(wait)
+        r = subprocess.run(["curl", "-fsSL", "--retry", "3", "--connect-timeout", "30", "-A", AGENT["User-Agent"], "-o", str(path) + ".part", f"{host}/{name}-latest.osm.pbf"], capture_output=True, text=True)
+        print("pbf", host, name, r.returncode, r.stderr.strip()[:150], flush=True)
+        if r.returncode == 0: pathlib.Path(str(path) + ".part").rename(path); report["stages"][f"pbf:{name}"] = host
+    if not path.exists(): raise RuntimeError("no extract " + name)
     return path
 
 
@@ -186,7 +197,7 @@ def overpass(bbox, path):
     w, s, e, n = bbox
     q = f"[out:xml][timeout:170][maxsize:900000000];(nwr({s},{w},{n},{e}););(._;>;);out body;"
     err = None
-    for i in range(9):
+    for i in range(4):
         if late(): err = "no time left"; break
         url = OVERPASS[i % len(OVERPASS)]
         try:
@@ -260,6 +271,54 @@ def overture(areas, out):
             traceback.print_exc(); report["errors"].append(f"overture {a['id']}: {e!r}"[:400])
 
 
+# ---- Overture's base and transportation themes: OpenStreetMap's features again, from a server that always answers.
+# The original tags come along, so that bake.py reads these records as it reads osmium's.
+def overture_base(areas, out):
+    import duckdb
+    from shapely import from_wkb
+    from shapely.geometry import box, mapping
+    listing = get("https://overturemaps-us-west-2.s3.amazonaws.com/?list-type=2&prefix=release/&delimiter=/").decode()
+    release = sorted(re.findall(r"<Prefix>release/([0-9][^/<]+)/</Prefix>", listing))[-1]
+    groups = []                                         # areas near one another are asked for together
+    for a in areas:
+        for g in groups:
+            if any(abs(a["bbox"][0] - b["bbox"][0]) < 1.2 and abs(a["bbox"][1] - b["bbox"][1]) < 1.2 for b in g): g.append(a); break
+        else: groups.append([a])
+    (out / "ovb").mkdir(exist_ok=True)
+    def ask(job):
+        group, theme, kind = job
+        if late(): raise RuntimeError("no time left")
+        if not hasattr(local, "db"):
+            local.db = duckdb.connect(); local.db.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2'; SET enable_object_cache=true; SET threads=3; SET memory_limit='4GB';")
+        w, s, e, n = (f(a["bbox"][i] for a in group) for i, f in enumerate((min, min, max, max)))
+        cols = "subtype, class, names.primary, " + ("map(), subclass, road_flags" if kind == "segment" else "source_tags, NULL, NULL")
+        rows = local.db.execute(f"""SELECT id, geometry, {cols} FROM read_parquet('s3://overturemaps-us-west-2/release/{release}/theme={theme}/type={kind}/*', hive_partitioning=1)
+            WHERE bbox.xmin < {e} AND bbox.xmax > {w} AND bbox.ymin < {n} AND bbox.ymax > {s}""").fetchall()
+        print("base", group[0]["id"], len(group), kind, len(rows), round(time.time() - BEGAN), flush=True)
+        return group, kind, rows
+    jobs = [(g, t, k) for g in groups for t, k in (("base", "infrastructure"), ("base", "water"), ("base", "land"), ("base", "land_use"), ("transportation", "segment"))]
+    lines, failed = {a["id"]: [] for a in areas}, set()
+    with cf.ThreadPoolExecutor(3) as pool:
+        for job, f in [(j, pool.submit(ask, j)) for j in jobs]:
+            try: group, kind, rows = f.result()
+            except Exception as e:
+                report["errors"].append(f"base {job[0][0]['id']} {job[2]}: {e!r}"[:300]); failed |= {a["id"] for a in job[0]}; continue
+            frames = [(a["id"], box(*a["bbox"]).buffer(.02)) for a in group]
+            for id_, g, sub, cls, name, tags, subclass, flags in rows:
+                g = from_wkb(bytes(g)); t = dict(tags or {})
+                if name: t.setdefault("name", name)
+                if kind == "segment":
+                    link = subclass == "link" and cls in ("motorway", "trunk", "primary", "secondary", "tertiary")
+                    t["railway" if sub == "rail" else "highway" if sub == "road" else "route"] = "rail" if sub == "rail" and cls in (None, "unknown", "standard_gauge") else (cls or "road") + ("_link" if link else "")
+                    if any("is_tunnel" in (x.get("values") or ()) for x in flags or ()): t["tunnel"] = "yes"
+                t |= {"ov:type": kind, "ov:subtype": sub, "ov:class": cls}
+                for a, frame in frames:
+                    if g.intersects(frame): lines[a].append((id_, json.dumps({"type": "Feature", "id": id_, "properties": t, "geometry": mapping(g)}, separators=(",", ":"), default=str)))
+    for a, v in lines.items():
+        if a in failed: continue
+        (out / "ovb" / f"{a}.geojsonl.gz").write_bytes(gzip.compress("\n".join(x for _, x in sorted(v)).encode(), 9, mtime=0)); report["stages"][f"ovb:{a}"] = len(v)
+
+
 # ---- the work list
 def wanted(wave):
     areas = [a for a in CONFIG["areas"] if a["wave"] <= wave]
@@ -325,7 +384,7 @@ def main():
             except Exception as e: traceback.print_exc(); report["errors"].append(f"{name}: {e!r}"[:400])
             print(name, "done", round(time.time() - start), flush=True)
         t = threading.Thread(target=go); t.start(); return t
-    sides = [side(n, f, rest, *more) for n, f, rest, more in (("overture", overture, todo("ovt", "jsonl.gz"), (out,)), ("osm", osm, todo("osm", "geojsonl.gz"), (out, work))) if rest]
+    sides = [side(n, f, rest, *more) for n, f, rest, more in (("overture", overture, todo("ovt", "jsonl.gz"), (out,)), ("osm", osm, todo("osm", "geojsonl.gz"), (out, work)), ("base", overture_base, todo("ovb", "geojsonl.gz"), (out,))) if rest]
     for level in (0, 1, 2):
         (out / str(level)).mkdir(exist_ok=True)
         cells, keep = levels[level]
