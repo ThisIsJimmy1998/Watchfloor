@@ -842,11 +842,11 @@ function initializeSensorView(world, build, renderer) {
   // swallows the shadow of anything lower than a few metres. Across a wide swath nothing that casts a shadow
   // is as large as a pixel, and the map is not drawn at all.
   const foot = new THREE.Vector3();
-  function fitShadow(spot, dir, preview = false) {
+  function fitShadow(spot, dir, preview = false, steady = true) {
     if (!sun.castShadow) return;
     const local = spot.local || 0;
     // (in steps of a tenth, so that a slow zoom or a turning aircraft does not lay the map's grid afresh in every frame)
-    const wanted = spot.radius + (1 - local) * 60 / Math.max(.2, dir.y), radius = local ? wanted : 1.1 ** Math.ceil(Math.log(wanted) / Math.log(1.1));
+    const wanted = spot.radius + (1 - local) * 60 / Math.max(.2, dir.y), radius = local || !steady ? wanted : 1.1 ** Math.ceil(Math.log(wanted) / Math.log(1.1));
     if (!spot.whole || wanted > SHADOWS_TO) { sun.castShadow = false; return; }
     // Retain each shadow texture across quality changes. The mask still
     // has the same world-space footprint, including on a raised apron.
@@ -860,7 +860,7 @@ function initializeSensorView(world, build, renderer) {
     const d = radius * 4 + 2000, cam = sun.shadow.camera, texel = 2 * radius / sun.shadow.mapSize.x;
     const y = spot.height ?? 0;
     // The map moves over the ground by whole texels, so the edge of a shadow does not crawl as the picture moves.
-    shadowFoot(spot, y, dir, texel, foot);
+    if (steady) shadowFoot(spot, y, dir, texel, foot); else foot.set(spot.x, y, spot.z);     // (a radar's shadows are left exactly as they were)
     sun.position.copy(foot).addScaledVector(dir, d); sun.target.position.copy(foot); sun.target.updateMatrixWorld();
     Object.assign(cam, {left: -radius, right: radius, top: radius, bottom: -radius, near: d - radius * 1.5 - 200, far: d + radius * 1.5 + 200}); cam.updateProjectionMatrix();
     sun.shadow.radius = 1 + 1.55*local;
@@ -900,7 +900,7 @@ function initializeSensorView(world, build, renderer) {
     const diagonal = camera.userData.pose.plan ? groundScale(view.extent, crop) * Math.hypot(crop.width, crop.height) : 0;
     ground.update({frame, aim, footprint: {x: spot.x, z: spot.z, size: spot.radius * 2.6 + 2000, diagonal}, radar: isRadar(view.mode), scenes: shown, t, weather: wx, tide: tideAt(view.at, wx.seed, t)});
     const dir = light(view, t, wx);
-    fitShadow(spot, dir);
+    fitShadow(spot, dir, false, view.mode === 'EO');
     return {aim, shown, spot, dir, wx, air: view.mode === 'EO' ? airKept : null, sky: weather(view, t, spot, aim, wx, crop)};
   }
 
