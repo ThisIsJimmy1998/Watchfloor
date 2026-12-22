@@ -2,6 +2,7 @@
 // present, never from a timer advancing independently of the watch.
 import {km} from './geo.js';
 import {fieldOf} from './blue-bases.js';
+import {drawnBase} from './field-anchors.js';
 import {flightAt, blueNear} from './blue-flight.js';
 import {trafficAt} from './blue-traffic.js';
 import {departureSound, jetEngine} from './jet-sound.js';
@@ -16,7 +17,7 @@ export function mixerSettings(storage) {
 }
 
 function onChannel(f, bases) {
-  if (!f?.drawn || !bases?.[f.base] || f.phase === 'lost' || f.agl > 2400 || km(f, bases[f.base]) > 22) return false;
+  if (!f?.drawn || !bases?.[f.base] || f.phase === 'lost' || f.agl > 2400 || km(f, drawnBase(f.base)) > 22) return false;
   // Once handed off to departure, a climbing collector is no longer on
   // tower frequency, even if the base is still visible behind it.
   if (f.phase === 'climb') return f.t < f.movement?.lift + 34;

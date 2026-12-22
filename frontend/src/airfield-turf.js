@@ -4,8 +4,9 @@ import {FIELDS} from './blue-bases.js';
 
 export function turfFrame(id) {
   const angle = FIELDS[id].bearing * Math.PI/180;
-  const s = Math.sin(angle).toFixed(8), c = Math.cos(angle).toFixed(8);
-  return `mat2(${s},${c},-${c},${s})`;
+  const s = Math.sin(angle).toFixed(8), c = Math.cos(angle);
+  // (the sign is worked out here: a heading past east has a negative cosine, and two minus signs are no GLSL)
+  return `mat2(${s},${c.toFixed(8)},${(-c).toFixed(8)},${s})`;
 }
 
 // The low camera can resolve tufts and the differences between mower

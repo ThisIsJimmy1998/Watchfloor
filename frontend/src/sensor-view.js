@@ -19,6 +19,7 @@
 //   cover         optional: one share of sky covered for the whole picture, in place of the theatre's weather (tests, tools)
 //   part          optional: draw only a region of that picture, {u0, v0, u1, v1, width, height} (see windowOf)
 //   detector      optional: metres across the frame the sensor is collecting, when the picture shows more or less than it (dazzleRadius)
+import {drawnBase} from './field-anchors.js';
 import {unrealCamera} from './unreal-camera.js';
 import {createCities, cityBuild} from './city-build.js';
 import {planObservation, gazeObservation, localObservation} from './observed.js';
@@ -603,7 +604,7 @@ function initializeSensorView(world, build, renderer) {
   let horizon;
   // the region's cities as buildings, near the camera of a free look (city-build.js)
   const cities = createCities(); cities.group.visible = false; scene.add(cities.group);
-  const wood = regionalWood(world.bases?.BASA); wood.group.visible = wood.settlements.visible = false; scene.add(wood.group,wood.settlements);
+  const wood = regionalWood(world.bases?.BASA && drawnBase('BASA')); wood.group.visible = wood.settlements.visible = false; scene.add(wood.group,wood.settlements);
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   // drawn after everything that stands on them, so that what is hidden under a hull or a quay is never shaded
   ground.land.renderOrder = 1; ground.sea.renderOrder = 1.5;

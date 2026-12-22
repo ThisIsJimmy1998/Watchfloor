@@ -111,6 +111,22 @@ test('a scene leaves its own rectangle, a field on a plain only its paving', () 
   assert.deepEqual(open.hole, [-84, -184, 284, 2400], 'the sea side is the scene’s own out to its reach');
 });
 
+test('an airfield on a coast that claims its ground leaves the sea cliff and the beach their own height', async () => {
+  const {padsOf, padded, yieldPlain} = await import('../src/geo-terrain.js'), {mainlandOf} = await import('../src/world-ground.js'), THREE = await import('three');
+  const outline = [[-100, -100], [100, -100], [100, 100], [-100, 100]], mesh = () => new THREE.Mesh(new THREE.BufferGeometry());
+  const lawn = {kind: 'grass', points: outline, top: 160, mesh: mesh(), shape: {area: 40000, bounds: [-100, -100, 100, 100]}}, coast = {mainland: true, top: 160, points: [[-900, -900], [900, -900], [900, 900], [-900, 900]], mesh: mesh(), shape: {area: 3240000, bounds: [-900, -900, 900, 900]}};
+  const ground = {lands: [coast, lawn], claim: {outline, level: 160, lawn}}, [pad] = padsOf([{key: 'F', x: 0, z: 0, ground}], new Map(), mainlandOf);
+  assert.ok(pad.cling && pad.hole === null); assert.deepEqual(pad.box, [-100, -100, 100, 100]);
+  pad.shift = 0;
+  assert.ok(Math.abs(padded([pad], 0, 150, 171) - pad.level) < .01, 'nearby ground of nearly its height is brought to it');
+  assert.equal(padded([pad], 0, 150, 60), 60, 'the foot of the cliff is not');
+  assert.equal(padded([{...pad, level: 13}], 0, 150, .5), .5, 'nor the beach');
+  assert.ok(mainlandOf(ground), 'without the survey its own coast stands');
+  const group = new THREE.Group(); lawn.mesh.visible = false; group.add(coast.mesh, lawn.mesh);
+  yieldPlain(group, ground);
+  assert.equal(mainlandOf(ground), null); assert.equal(coast.mesh.visible, false); assert.equal(lawn.mesh.visible, true);
+});
+
 test('an airfield on a plain keeps what stands inside its fence and gives up the rest', async () => {
   const THREE = await import('three'), {yieldPlain, insideBy} = await import('../src/geo-terrain.js');
   const points = [[-100, -100], [100, -100], [100, 100], [-100, 100]], ground = {levelRadius: 5000, lands: [{kind: 'grass', points, shape: {area: 40000, bounds: [-100, -100, 100, 100]}, mesh: null}]};

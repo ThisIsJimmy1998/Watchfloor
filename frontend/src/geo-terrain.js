@@ -65,13 +65,17 @@ export function rimPoint([x0, z0, x1, z1], k) { const t = k / RIM * 4, e = Math.
 
 // How a hand-built place bends the ground round it. `pad` is {box, level, shift}: its rectangle, the height of its edge,
 // and how much lower it stands than the survey has that ground.
+// A place on a surveyed site (`cling`) lifts or lowers only ground that is nearly at its level: a sea cliff or a beach
+// beside it keeps its own height, or its foot would hang above the water.
+const cling = (to, h) => (1 - smooth(25, 60, Math.abs(to - h))) * smooth(.5, 5, h);
 export function padded(pads, x, z, h) {
   for (const p of pads) {
     const d = Math.hypot(Math.max(p.box[0] - x, 0, x - p.box[2]), Math.max(p.box[1] - z, 0, z - p.box[3]));
     if (d >= FALL) continue;
     const far = 1 - smooth(0, FALL, d);
     h += p.shift * far * far;
-    h += ((p.rim ? rimAt(p, x, z) : p.level) - h) * (1 - smooth(p.apron * .06, p.apron, d));
+    const to = p.rim ? rimAt(p, x, z) : p.level;
+    h += (to - h) * (1 - smooth(p.apron * .06, p.apron, d)) * (p.cling ? cling(to, h) : 1);
   }
   return Math.max(h, .5);
 }
@@ -100,7 +104,9 @@ float gPad(vec2 p, float h) {
     if (d >= ${FALL}.) continue;
     float far = 1. - smoothstep(0., ${FALL}., d);
     h += gPadBend[i].y * far * far;
-    h += ((gPadBend[i].w > .5 ? gRim(i, b, p) : gPadBend[i].x) - h) * (1. - smoothstep(gPadBend[i].z * .06, gPadBend[i].z, d));
+    float to = gPadBend[i].w > .5 && gPadBend[i].w < 1.5 ? gRim(i, b, p) : gPadBend[i].x;
+    float hold = gPadBend[i].w > 1.5 ? (1. - smoothstep(25., 60., abs(to - h))) * smoothstep(.5, 5., h) : 1.;
+    h += (to - h) * (1. - smoothstep(gPadBend[i].z * .06, gPadBend[i].z, d)) * hold;
   }
   return max(h, .5);
 }
@@ -445,8 +451,8 @@ export function createGeoTerrain(store = createTileStore()) {
     for (let i = 0; i < PADS; i++) {
       const p = pads[i];
       if (!p) { uniforms.gPadBend.value[i].set(0, 0, 0, 0); uniforms.gHole.value[i].set(1, 1, -1, -1); uniforms.gEdge.value[i].set(1, 1, -1, -1); continue; }
-      if (p.shift == null || p.version !== store.version) { p.version = store.version; const h = surveyed((p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2); p.shift = h == null ? 0 : p.level - Math.max(0, h); }
-      uniforms.gPadBox.value[i].fromArray(p.box); uniforms.gPadBend.value[i].set(p.level, p.shift, p.apron, p.rim ? 1 : 0);
+      if (p.shift == null || p.version !== store.version) { p.version = store.version; const h = surveyed((p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2); p.shift = h == null || p.cling ? 0 : p.level - Math.max(0, h); }
+      uniforms.gPadBox.value[i].fromArray(p.box); uniforms.gPadBend.value[i].set(p.level, p.shift, p.apron, p.rim ? 1 : p.cling ? 2 : 0);
       if (p.rim && laid[i] !== p) { rims.image.data.set(p.rim, i * RIM); rims.needsUpdate = true; }
       laid[i] = p;
       uniforms.gHole.value[i].fromArray(p.hole || [1, 1, -1, -1]); uniforms.gEdge.value[i].fromArray(p.hole || p.box);
@@ -482,15 +488,20 @@ export function yieldPlain(group, ground) {
   group.userData.surveyed = true;
   const skyline = group.getObjectByName('airfield skyline');
   if (skyline) skyline.visible = false;
-  if (!ground.levelRadius) return 0;
   const fence = plainFence(ground), at = new THREE.Vector3(), m = new THREE.Matrix4(), none = new THREE.Matrix4().makeScale(0, 0, 0);
   if (!fence) return 0;
   const kept = (x, z) => insideBy(fence, x, z) > -TRIM;
   let dropped = 0;
+  // (a place that laid a coast of its own shows the lawn it keeps for this in its stead)
+  ground.surveyed = !!ground.claim;
   group.updateMatrixWorld(true);
   const back = new THREE.Matrix4().copy(group.matrixWorld).invert(), here = new THREE.Matrix4();
   group.traverse(o => {
-    if (o.isMesh && ground.lands.some(l => l.mesh === o)) { const b = ground.lands.find(l => l.mesh === o).shape?.bounds; if (b && !kept((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)) o.visible = false; return; }
+    if (o.isMesh && ground.lands.some(l => l.mesh === o)) {
+      const own = ground.lands.find(l => l.mesh === o);
+      if (ground.claim && own === ground.claim.lawn) { o.visible = true; return; }
+      if (ground.claim && (own.mainland || own.shape?.area > ground.claim.lawn.shape.area)) { o.visible = false; return; }
+      const b = ground.lands.find(l => l.mesh === o).shape?.bounds; if (b && !kept((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)) o.visible = false; return; }
     if (!o.isMesh && !o.isPoints) return;
     here.multiplyMatrices(back, o.matrixWorld);
     if (o.isInstancedMesh && o.parent?.isLOD) {
@@ -522,7 +533,7 @@ export function yieldPlain(group, ground) {
 // Its cars and walkers keep to roads it laid for itself, most of them beyond the fence: those are taken off as they are
 // placed, every picture. Returns how many.
 export function yieldTraffic(group, ground) {
-  const fence = ground.levelRadius && plainFence(ground);
+  const fence = plainFence(ground);
   if (!fence) return 0;
   let off = 0;
   for (const layer of group.children) if (layer.name === 'passing traffic' || layer.name === 'foot traffic') layer.traverse(o => {
@@ -533,8 +544,9 @@ export function yieldTraffic(group, ground) {
   });
   return off;
 }
-// The outline of the ground inside an airfield's fence: the broadest piece it lays as grass.
-function plainFence(ground) { let best = null, area = 0; for (const l of ground.lands) if (l.kind === 'grass' && l.shape?.area > area) { area = l.shape.area; best = l.points; } return best; }
+// The outline of the ground an airfield keeps: what it claims (`claim`: {outline, level, lawn}, scenes-blue.js), or on a plain
+// the ground inside its fence, the broadest piece it lays as grass. Null for any other place.
+function plainFence(ground) { if (ground.claim) return ground.claim.outline; if (!ground.levelRadius) return null; let best = null, area = 0; for (const l of ground.lands) if (l.kind === 'grass' && l.shape?.area > area) { area = l.shape.area; best = l.points; } return best; }
 // Metres inside a closed outline (negative outside).
 export function insideBy(ring, x, z) {
   let odd = false, d = Infinity;
@@ -557,21 +569,21 @@ export function padsOf(scenes, kept, coastOf = null) {
     let p = kept.get(id);
     if (!p) {
       let b = [Infinity, Infinity, -Infinity, -Infinity], level = 3;
-      const main = ground.lands.find(l => l.mainland), fence = ground.levelRadius ? plainFence(ground) : null;
+      const main = ground.lands.find(l => l.mainland), fence = plainFence(ground);
       const span = q => { b = [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])]; };
       if (fence) for (const [u, v] of fence) span([u, v, u, v]); else for (const l of ground.lands) if (l.shape?.bounds) span(l.shape.bounds);
       if (!Number.isFinite(b[0])) continue;
-      if (main) level = main.top; else if (!ground.levelRadius) level = Math.max(1, Math.min(...ground.lands.map(l => l.top)));
-      const box = [b[0] + x, b[1] + z, b[2] + x, b[3] + z], plain = !!ground.levelRadius;
+      if (main && !fence) level = main.top; else if (!fence) level = Math.max(1, Math.min(...ground.lands.map(l => l.top)));
+      const box = [b[0] + x, b[1] + z, b[2] + x, b[3] + z], plain = !!(ground.claim || ground.levelRadius);
       // (the terrain laps a few metres under a cut edge, and stands off from a shore the scene draws for itself)
-      const lap = main ? -16 : 260, hole = [box[0] - lap, box[1] - lap, box[2] + lap, box[3] + lap], coast = main && coastOf?.(ground);
+      const lap = main && !fence ? -16 : 260, hole = [box[0] - lap, box[1] - lap, box[2] + lap, box[3] + lap], coast = main && !fence && coastOf?.(ground);
       // (where its rectangle ends in the sea the coast is all its own: a real cape beyond it would lie off its shore as a
       // stray island)
       if (coast) coast.cut.forEach((cut, i) => { if (!cut) hole[i] = box[i] + (i < 2 ? -1 : 1) * Math.min(6500, coast.reach); });
-      kept.set(id, p = {box, level: plain ? 2.7 : level - .06, shift: null, apron: plain ? 1500 : APRON, hole: plain ? null : hole, plain, key,
+      kept.set(id, p = {box, level: plain ? (ground.claim?.level ?? ground.plainLevel ?? 3.02) - .32 : level - .06, shift: null, apron: plain ? 1500 : APRON, hole: plain ? null : hole, plain, cling: !!ground.claim, key,
         fence: fence?.map(([u, v]) => [u + x, v + z]) ?? null, rim: null});
       // (a place on hills or a plateau meets the country at the height its own ground has all along its edge)
-      if (main && ground.heightAt) {
+      if (main && !fence && ground.heightAt) {
         const rim = Float32Array.from({length: RIM}, (_, k) => { const [u, v] = rimPoint(b, k), h = ground.heightAt(Math.max(b[0] + 8, Math.min(b[2] - 8, u)), Math.max(b[1] + 8, Math.min(b[3] - 8, v))); return Number.isFinite(h) && h > .5 ? h - .06 : level - .06; });
         if (Math.max(...rim) - Math.min(...rim) > 1) { p.rim = rim; p.level = rim.reduce((a, h) => a + h, 0) / RIM; }
       }
