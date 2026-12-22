@@ -134,6 +134,13 @@ varying vec3 wfWorld, gTile;
 varying float gHigh;
 vec2 gCell(vec2 q, float n) { return (q * (n - 1.) + .5) / n; }
 float gOffshore(vec2 p) { vec2 q = (p - gShoreBox.xy) / gShoreBox.zw; return gShoreBox.z <= 0. || max(abs(q.x - .5), abs(q.y - .5)) > .46 ? 1e4 : texture(gShore, q).r; }
+// Whether the water here is a river or a creek: nowhere within 800 m is it 230 m from a shore. The sea's surf runs that far
+// out from the shore of its chart, whose cells are 375 m, and would fill such water with foam.
+bool gNarrow(vec2 p) {
+  float widest = gOffshore(p);
+  for (int i = 0; i < 8 && widest < 230.; i++) { float a = .7853982 * float(i); widest = max(widest, gOffshore(p + 800. * vec2(cos(a), sin(a)))); }
+  return widest < 230.;
+}
 // (a place has the ground of its own rectangle, and off its open sides the sea: not the dry land beyond them, which it does not lay)
 bool gGone(vec2 p) { for (int i = 0; i < ${PADS}; i++) { vec4 b = gHole[i], q = gPadBox[i]; if (b.z <= b.x) break; if (p.x > b.x && p.y > b.y && p.x < b.z && p.y < b.w && (all(greaterThan(p, q.xy - 1.)) && all(lessThan(p, q.zw + 1.)) || gOffshore(p) > -64.)) return true; } return false; }
 `;
@@ -150,7 +157,7 @@ const landHead = /* glsl */`
   // The sea is the water engine's and shows through the land's own gaps. Up a river or a creek too narrow for its chart it
   // draws none, and the water is this surface's.
   if (cover.a > .75) {
-    if (gOffshore(wp) > -64.) discard;
+    if (gOffshore(wp) > -64. && !gNarrow(wp)) discard;
   }
 `;
 const surfacePars = /* glsl */`
