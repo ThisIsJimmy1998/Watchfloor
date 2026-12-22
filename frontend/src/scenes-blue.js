@@ -662,7 +662,7 @@ function andersen(g, F, rnd) {
   // Mount Santa Rosa, the one hill on the plateau, south of the field
   const hill = rounded([[1150, 3900], [1700, 3500], [2150, 4000], [2000, 4700], [1350, 4800]], 4);
   land(g, hill, {h: top + 62, color: 0x526043, kind: 'scrub', edge: 'beach', relief: 22});
-  const pave = pavements(g, F, {runwayColor: 0xaaa8a1}), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), N = F.north, s = F.side, back = F.apron.far, r1 = F.runways[1];
+  const pave = pavements(g, F, {runwayColor: 0xaaa8a1}), d = draft({patina: true}), turn = (90 - F.bearing) * RAD, lights = lighting(F), N = F.north, s = F.side, back = F.apron.far, r1 = F.runways[1];
   // the far runway's side: cross taxiways between the two runways, its parallel taxiway, the north ramp and the dispersals west of it
   for (const u of N.cross) pave.cross(u,r1.v+30.5,F.runways[0].v-30.5);
   pave.strip(northTaxiway(N),pave.concrete,N.cross[0]-11.5,N.taxiway);
@@ -846,7 +846,7 @@ function basa(g, F, rnd) {
   const bars = land(g, bed, {h: top - .1, color: 0xb3ad9b, kind: 'sand', edge: 'none'});
   bars.name = 'braided river';
   bars.userData.underBridge = true;
-  const pave = pavements(g, F, {runwayColor: 0x75787a}), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), s = F.side, back = F.apron.far;
+  const pave = pavements(g, F, {runwayColor: 0x75787a}), d = draft({patina: true}), turn = (90 - F.bearing) * RAD, lights = lighting(F), s = F.side, back = F.apron.far;
   // the new apron for visiting transports south of the main one, and the alert apron north of it
   pave.lay(basaRamp(transportRamp), pave.concrete, -250);
   for (const u of [760,1140]) pave.cross(u,F.taxiway-11.5,-225,pave.concrete,14);
@@ -968,7 +968,7 @@ function bautista(g, F, rnd) {
   sea(g, 11100, 0x15405c);
   const ground = peninsula(g, top);
   const fenceLine = [[-1880, -110], [-800, -110], [-800, -500], [-60, -500], [-60, -110], [90,-110], [90,-278], [560,-278], [560,-110], [1560, -110], [1560, 640], [1300, 820], [-760, 820], [-760, 270], [-1880, 270]];
-  const pave = pavements(g, F, {runwayKind: 'tarmac', runwayColor: 0x5b5f62}), d = draft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), back = F.apron.far, V = F.civil;
+  const pave = pavements(g, F, {runwayKind: 'tarmac', runwayColor: 0x5b5f62}), d = draft({patina: true}), turn = (90 - F.bearing) * RAD, lights = lighting(F), back = F.apron.far, V = F.civil;
   // the airport's side: its apron and the two links to the runway; a small apron for light aircraft east of it
   const garden = [];
   pave.lay(terminalApron(V.apron),pave.concrete,V.apron.near-30);

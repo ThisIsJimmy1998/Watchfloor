@@ -5,7 +5,7 @@
 // The five things the scenes have always called (`building`, `pad`, `dome`, `plant`, `staging`) keep
 // their arguments; they are now built from the same parts.
 import * as THREE from 'three';
-import {M, SURFACE, kit, kitMesh, tone, unitBox} from './target-core.js';
+import {M, SURFACE, look, kit, kitMesh, tone, unitBox} from './target-core.js';
 
 // ---- Tones. Colour, radar return, infrared brightness. Sheet steel and lattice are bright on radar,
 // smooth concrete and asphalt dark; asphalt and metal roofing hold the day's heat. Paint means nothing
@@ -41,6 +41,7 @@ export function hash(a, b = 0) {
 const plain = g => { const n = g.index ? g.toNonIndexed() : g; n.computeVertexNormals(); return n; };
 const BOX = unitBox.toNonIndexed(), TUBE = new THREE.CylinderGeometry(1, 1, 1, 16).toNonIndexed(), POLE = new THREE.CylinderGeometry(1, 1, 1, 6).toNonIndexed();
 const QUAD = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).toNonIndexed(), ROUND = new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2).toNonIndexed();
+const PATCH = new THREE.CircleGeometry(1, 8).rotateX(-Math.PI / 2).toNonIndexed();
 const CONE = new THREE.ConeGeometry(1, 1, 16).translate(0, .5, 0).toNonIndexed(), BALL = new THREE.SphereGeometry(1, 18, 12).toNonIndexed();
 const HOOP = new THREE.RingGeometry(.86, 1, 28).rotateX(-Math.PI / 2).toNonIndexed();
 // A convex solid from loose triangles: each is turned to face away from the middle, so no part is built inside out.
@@ -112,7 +113,8 @@ export function recordFreight(d) {
 const up = new THREE.Vector3(0, 1, 0);
 // ---- A draft of a site. Places are (x east, z south) on the ground the draft will stand on; `y0` is height above it.
 // `yaw` turns a part anticlockwise seen from above, as a mesh's rotation.y does.
-export function draft({lights} = {}) {
+// With `patina`, every stain but rubber is one mesh and one draw (see patina below).
+export function draft({lights, patina: joined = false} = {}) {
   const frame = new THREE.Matrix4(), stack = [], local = new THREE.Matrix4(), world = new THREE.Matrix4();
   const q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
   const layers = new Map(), claims = [], runwayPaint = [];
@@ -217,7 +219,7 @@ export function draft({lights} = {}) {
     // A thin transparent layer over the ground: 'rubber', 'oil', 'grime', 'pale' (dust and wheel tracks), 'damp'.
     stain(kind, x, z, l, w, yaw = 0, round = false, y = .05) {
       if (!layers.has(kind)) layers.set(kind, []);
-      const out = layers.get(kind), g = round ? ROUND : QUAD, a = g.attributes.position;
+      const out = layers.get(kind), g = kind === 'shade' ? PATCH : round ? ROUND : QUAD, a = g.attributes.position;
       local.compose(p.set(x, y, z), q.setFromAxisAngle(up, yaw), s.set(round ? l / 2 : l, 1, round ? w / 2 : w)); world.multiplyMatrices(frame, local);
       for (let i = 0; i < a.count; i++) { p.fromBufferAttribute(a, i).applyMatrix4(world); out.push(p.x, p.y, p.z); }
       return d;
@@ -225,7 +227,7 @@ export function draft({lights} = {}) {
     // The dark a parked vehicle keeps under it, where the sky does not reach: three discs one inside the other, so
     // the edge is soft. `y` is the ground its wheels stand on.
     shade(x, z, l, w, yaw = 0, y = .05) {
-      for (const k of [1.24, 1.02, .8]) d.stain('shade', x, z, l * k, w * (k + .12), yaw, true, y + .014);
+      for (const k of [1.24, 1.02, .8]) d.stain('shade', x, z, l * k, w * (k + .12), yaw, true, y + .016);
       return d;
     },
     // Chain link between two points: one sheet, its wire an alpha pattern that thins to an even haze with distance.
@@ -258,7 +260,12 @@ export function draft({lights} = {}) {
       solid.userData.blockMetres = 184;
       if (material) solid.material = material;
       group.add(solid);
+      const loose = joined ? [...layers.keys()].filter(kind => kind !== 'rubber' && kind !== 'touchdown') : [];
       for (const [kind, position] of layers) {
+        if (loose.length > 1 && loose.includes(kind)) {
+          if (kind === loose[0]) group.add(patina(loose.map(k => [k, layers.get(k)])));
+          continue;
+        }
         const touchdown = kind === 'touchdown';
         const wire = kind === 'wire', optical = wire || kind === 'shade';
         const [color, sar, ir, opacity] = STAINS[touchdown ? 'rubber' : kind], flatGeometry = new THREE.BufferGeometry();
@@ -276,12 +283,7 @@ export function draft({lights} = {}) {
         }
         if (wire) {
           // Metres along the run and up it, in meshes of 9 cm. Each sheet is six corners from one post line to the next.
-          const uv = new Float32Array(position.length / 3 * 2);
-          for (let i = 0; i < position.length; i += 18) {
-            const run = Math.hypot(position[i + 3] - position[i], position[i + 5] - position[i + 2]) / .09, rise = (position[i + 7] - position[i + 1]) / .09;
-            uv.set([0, 0, run, 0, run, rise, 0, 0, run, rise, 0, rise], i / 3 * 2);
-          }
-          flatGeometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+          flatGeometry.setAttribute('uv', new THREE.BufferAttribute(wireUV(position), 2));
           if (!mat.alphaMap) { mat.alphaMap = chainLink(); mat.addEventListener('dispose', () => mat.alphaMap.dispose()); }
         }
         const mesh = new THREE.Mesh(flatGeometry, mat);
@@ -298,6 +300,47 @@ export function draft({lights} = {}) {
 // colour, radar, infrared, opacity. Radar does not see a stain: these layers are hidden from it.
 const STAINS = {rubber: [0x18191b, .1, .74, .17], oil: [0x24221f, .1, .6, .34], grime: [0x3c3a36, .2, .6, .16], pale: [0xf3ecd6, .3, .5, .4], damp: [0x55492f, .3, .44, .36], scuff: [0xdad9d2, .2, .5, .22], rut: [0x6a5c41, .3, .47, .2],
   shade: [0x050505, .1, .5, .3], wire: [0x8e9490, .1, .5, .9]};
+
+function wireUV(position) {
+  const uv = new Float32Array(position.length / 3 * 2);
+  for (let i = 0; i < position.length; i += 18) {
+    const run = Math.hypot(position[i + 3] - position[i], position[i + 5] - position[i + 2]) / .09, rise = (position[i + 7] - position[i + 1]) / .09;
+    uv.set([0, 0, run, 0, run, rise, 0, 0, run, rise, 0, rise], i / 3 * 2);
+  }
+  return uv;
+}
+// Several kinds of stain in one draw: each corner carries its own colour, opacity and warmth, in the order the kinds
+// were first laid, so they blend as separate layers would. A warmth below nothing is a kind infrared does not see.
+// The mesh keeps the name 'stain/grime': the tyre contacts are in it.
+function patina(kinds) {
+  const total = kinds.reduce((n, [, p]) => n + p.length / 3, 0), position = new Float32Array(total * 3), normal = new Float32Array(total * 3);
+  const color = new Float32Array(total * 4), heat = new Float32Array(total), uv = new Float32Array(total * 2).fill(.5 / 64);   // a solid spot of the wire pattern
+  const paint = new THREE.Color();
+  let at = 0;
+  for (const [kind, points] of kinds) {
+    const [hex, , ir, opacity] = STAINS[kind], n = points.length / 3, unseen = kind === 'wire' || kind === 'shade';
+    paint.set(hex); position.set(points, at * 3);
+    if (kind === 'wire') uv.set(wireUV(points), at * 2);
+    for (let i = at; i < at + n; i++) { normal[3 * i + 1] = 1; color.set([paint.r, paint.g, paint.b, opacity], 4 * i); heat[i] = unseen ? -1 : ir; }
+    at += n;
+  }
+  const g = new THREE.BufferGeometry();
+  for (const [name, array, size] of [['position', position, 3], ['normal', normal, 3], ['color', color, 4], ['heat', heat, 1], ['uv', uv, 2]]) g.setAttribute(name, new THREE.BufferAttribute(array, size));
+  const m = M(0xffffff, .1, .5, {transparent: true, vertexColors: true, depthWrite: false, roughness: 1, side: THREE.DoubleSide, hide: {SAR: true}});
+  if (!m.alphaMap) {
+    m.alphaMap = chainLink(); m.addEventListener('dispose', () => m.alphaMap.dispose());
+    m.onBeforeCompile = shader => {
+      shader.uniforms.wfSensor = look.sensor;
+      shader.vertexShader = 'attribute float heat; varying float vHeat;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvHeat = heat;');
+      shader.fragmentShader = 'uniform float wfSensor; varying float vHeat;\n' + shader.fragmentShader.replace('#include <color_fragment>',
+        '#include <color_fragment>\nif (wfSensor > .5) { if (vHeat < 0.) discard; diffuseColor.rgb = vec3(.08 + .8 * vHeat); }');
+    };
+    m.customProgramCacheKey = () => 'wf-patina';
+  }
+  const mesh = new THREE.Mesh(g, m);
+  mesh.receiveShadow = true; mesh.renderOrder = 1; mesh.name = 'stain/grime';
+  return mesh;
+}
 
 // Woven wire, one diamond to the tile. The mip levels carry how much of the view the wire takes up.
 function chainLink() {

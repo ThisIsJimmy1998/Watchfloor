@@ -260,3 +260,28 @@ test('chain link and the shade under a vehicle are one optical layer each, and r
   assert.equal(width, 64); assert.ok(cover > .1 && cover < .3, 'wire covers ' + cover);
   assert.equal(new Set(Array.from({length: shade.geometry.attributes.position.count}, (_, i) => +shade.geometry.attributes.position.getY(i).toFixed(3))).size, 2, 'each stands just above its own ground');
 });
+
+test('a joined patina is one draw with the corners, colours and warmth of the separate stains, in the same order', () => {
+  const lay = d => { d.stain('grime', 0, 0, 9, 4); d.stain('rubber', 3, 0, 9, 1); d.stain('oil', 1, 1, 2, 2, .3, true); d.shade(8, 0, 5, 2); d.wire(0, 9, 30, 9, 2.2); return d.build(null); };
+  const apart = lay(draft()), joined = lay(draft({patina: true})), stains = g => g.children.filter(o => o.name.startsWith('stain/'));
+  assert.deepEqual(stains(apart).map(o => o.name), ['stain/grime', 'stain/rubber', 'stain/oil', 'stain/shade', 'stain/wire']);
+  assert.deepEqual(stains(joined).map(o => o.name), ['stain/grime', 'stain/rubber']);
+  const [mesh] = stains(joined), {position, color, heat, uv} = mesh.geometry.attributes;
+  let at = 0;
+  for (const o of stains(apart)) {
+    if (o.name === 'stain/rubber') continue;
+    const p = o.geometry.attributes.position, m = o.material, seen = !m.userData.tone.hide.IR;
+    for (let i = 0; i < p.count; i++, at++) {
+      for (let k = 0; k < 3; k++) assert.equal(position.getComponent(at, k), p.getComponent(i, k));
+      for (const [k, v] of [m.color.r, m.color.g, m.color.b, m.opacity].entries()) assert.ok(Math.abs(color.getComponent(at, k) - v) < 1e-6);
+      assert.ok(seen ? Math.abs(heat.getX(at) - m.userData.tone.IR) < 1e-6 : heat.getX(at) < 0);
+      if (o.geometry.attributes.uv) assert.equal(uv.getX(at), o.geometry.attributes.uv.getX(i));
+    }
+  }
+  assert.equal(at, position.count);
+  assert.equal(mesh.material.alphaMap.image.data[0], 255, 'a stain reads a solid spot of the wire pattern');
+  assert.deepEqual(mesh.material.userData.tone.hide, {SAR: true});
+  const shader = {uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader};
+  mesh.material.onBeforeCompile(shader);
+  assert.match(shader.fragmentShader, /if \(vHeat < 0\.\) discard/);
+});
