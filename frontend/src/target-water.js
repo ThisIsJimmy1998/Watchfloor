@@ -768,14 +768,14 @@ const seaMain = /* glsl */`
   float gust = .4 * wfGrain(vec2(.857 * wp.x + .515 * wp.y, -.515 * wp.x + .857 * wp.y) / 470. + wfGust).b + .28 * wfGrain(vec2(.682 * wp.x - .731 * wp.y, .731 * wp.x + .682 * wp.y) / 830. - wfGust * .6).r
     + .32 * wfGrain(vec2(.866 * wp.x + .5 * wp.y, -.5 * wp.x + .866 * wp.y) / 2900. + wfGust * .18).g, shallow = smoothstep(.15, 1.2, depth);
   float energy = (.06 + .94 * expWind) * (.5 + gust) * shallow * wfWeather.x;
-  float sheen = 1.;
+  float sheen = 1., airs = .5, afar = wfSensor < .5 ? smoothstep(4., 24., wfPixel) : 0.;
   if (wfSensor < .5 && wfPixel > 4.) {
     // From high up the sea's own texture is gone and what is left is its sheen: kilometres of rougher and smoother water,
     // with slicks drawn out down the wind between them.
-    float airs = .42 * wfGrain(seaXY / 7100. + 2.9).r + .3 * wfGrain((wp + 700. * broad.rg) / 2300. + 6.1).b
+    airs = .42 * wfGrain(seaXY / 7100. + 2.9).r + .3 * wfGrain((wp + 700. * broad.rg) / 2300. + 6.1).b
       + .28 * wfGrain((vec2(dot(wp, wfWind.xy), dot(wp, vec2(-wfWind.y, wfWind.x))) + 260. * broad.ba) / vec2(3100., 420.) + 1.7).g;
-    energy *= mix(1., .35 + 1.3 * airs, smoothstep(4., 24., wfPixel));
-    sheen = mix(1., .3 + 1.4 * airs, smoothstep(4., 24., wfPixel));
+    energy *= mix(1., .35 + 1.3 * airs, afar);
+    sheen = mix(1., .3 + 1.4 * airs, afar);
   }
   // Gentle refraction and small differences in travel time keep wave
   // trains coherent at close range and break up the tile at wide scales.
@@ -972,6 +972,14 @@ const seaFragment = /* glsl */`
       }
       // (a facet that throws the sun is white whatever the water round it)
       glitter = sheen * mix(glitter, vec3(dot(glitter, vec3(.3, .59, .11))), .6);
+      // From kilometres off a ruffled sea and a slick mirror different parts of the sky, which is what makes wind lanes
+      // and gusts plain to see on it; and the caps too small to draw still leave a scatter of pale specks.
+      if (afar > 0.) {
+        float lane = .62 * (airs - .5) + .38 * (gust - .5), speck = wfGrain(seaXY / 205. + .7 * broad.rg).a * wfGrain(wp / 317. + 4.3).g;
+        mirror *= clamp(1. - afar * 3.1 * lane, .4, 1.8);
+        diffuseColor.rgb *= clamp(1. + afar * 1.5 * lane, .6, 1.5);
+        diffuseColor.rgb += vec3(.17) * afar * smoothstep(.3, .52, speck * (.7 + .6 * energy)) * smoothstep(4., 9., wfWind.z) * (1. - smoothstep(30., 90., wfPixel));
+      }
       wfShine = (heaven * mirror + glitter) * (1. - foam) * (1. - .55 * wet);
       wfThrough = 1. - mirror * (1. - foam);
       // Wave faces turned to the sun are a little brighter than those turned away, in or out of the glitter.

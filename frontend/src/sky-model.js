@@ -22,6 +22,7 @@
 //   vec3  wfSkyLight                   irradiance of the whole sky on level ground (uniform)
 //   vec3  wfGroundLight                light sent back up by the ground round the camera, as irradiance (uniform)
 //   vec3  wfSkyAt(vec3 dir)            sky radiance in a direction, seen from the ground (below level: the ground's)
+//   bool  wfSkyDrawn()                 whether this renderer has drawn a sky at all (skyMapGLSL: these four without the air)
 //   vec3  wfSkyBlur(vec3 dir, float r) the same averaged over a lobe, r = 0 sharp .. 1 the whole sky: use it for
 //                                      reflections in rough water, glass, painted metal
 //   void  wfAerial(float height, float up, float cosSun, float sunUp, float metres, out vec3 L, out vec3 T)
@@ -279,8 +280,10 @@ void wfAerial(float h, float mu, float cosS, float sunMu, float metres, out vec3
 }
 #endif
 `;
-// The whole of it for a material: the air, the lights and the sky as a picture to be reflected.
-export const skyGLSL = airGLSL + /* glsl */`
+// The lights and the sky as a picture to be reflected, without the air: enough for a surface that only mirrors.
+// `wfSkyDrawn()` is false in a renderer that has drawn no sky (the hangar, a model's portrait): three.js binds a one-pixel
+// blank there, and a material keeps whatever it reflected before.
+export const skyMapGLSL = /* glsl */`
 #ifndef WF_SKY
 #define WF_SKY
 uniform sampler2D wfSkyMap;
@@ -290,10 +293,13 @@ vec2 wfSkyUV(vec3 d) {
   float az = acos(clamp(dot(d.xz, wfSunWay.xz) / (flatD * flatS), -1., 1.)) * .31830989, el = asin(clamp(d.y, -1., 1.)) * .63661977;
   return vec2(az * ${f(63 / 64)} + ${f(.5 / 64)}, .5 + .5 * sign(el) * sqrt(abs(el)) * ${f(63 / 64)});
 }
+bool wfSkyDrawn() { return textureSize(wfSkyMap, 0).x > 8; }
 vec3 wfSkyAt(vec3 d) { return textureLod(wfSkyMap, wfSkyUV(d), 0.).rgb; }
 vec3 wfSkyBlur(vec3 d, float r) { return textureLod(wfSkyMap, wfSkyUV(d), 5. * clamp(r, 0., 1.)).rgb; }
 #endif
 `;
+// The whole of it for a material: the air as well.
+export const skyGLSL = airGLSL + skyMapGLSL;
 
 // The sky as a small picture (azimuth from the sun, height above level), for reflections: drawn again only when the
 // sun, the haze or the cloud has changed enough to see. The lights are set here as well.

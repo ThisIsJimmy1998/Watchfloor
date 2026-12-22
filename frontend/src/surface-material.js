@@ -12,6 +12,7 @@
 //
 // All of it is optical: the infrared and radar pictures (wfSensor > .5) never enter this code.
 import * as THREE from 'three';
+import {skyUniforms, skyMapGLSL} from './sky-model.js';
 
 export const SURFACE = {
   infer: 0, concrete: 1, asphalt: 2, sheet: 3, steel: 4, glass: 5, plaster: 6, tile: 7, membrane: 8,
@@ -61,11 +62,17 @@ export function surfaceTile() {
   return tile;
 }
 
-// ---- What glass, wet paint and polished steel mirror. Until something better is published this is a gradient
-// scaled by the picture's own sky light, so it dims at dusk with everything else. `setEnvironment` swaps in a real
-// sky, before the first picture is drawn: GLSL that defines `vec3 wfkSky(vec3 way, float blur)` (radiance in scene axes, y up), with its uniforms.
-const gradient = /* glsl */ `
+// ---- What glass, wet paint and polished steel mirror: the sky the sensor view has drawn for this moment (sky-model.js),
+// with its sun, haze and cloud. A renderer that has drawn none (the hangar, a model's portrait) gets a gradient scaled by
+// its own sky light. `setEnvironment` swaps in another, before the first picture is drawn: GLSL that defines
+// `vec3 wfkSky(vec3 way, float blur)` (radiance in scene axes, y up), with its uniforms.
+const drawnSky = skyMapGLSL + /* glsl */ `
   vec3 wfkSky(vec3 way, float blur) {
+    if (wfSkyDrawn()) {
+      vec3 seen = wfSkyBlur(way, blur);
+      // walls, trees and wet ground stand round every pane: the lowest few degrees are never open sky
+      return mix(wfGroundLight * .3183, seen, smoothstep(-.04 - .3 * blur, .05 + .3 * blur, way.y));
+    }
     #if NUM_HEMI_LIGHTS > 0
       vec3 dome = hemisphereLights[0].skyColor * .3183, land = hemisphereLights[0].groundColor * .3183;
       float rise = max(way.y, 0.);
@@ -77,11 +84,13 @@ const gradient = /* glsl */ `
     #endif
   }
 `;
-let sky = {glsl: gradient, uniforms: {}, version: 0};
+const mirrored = Object.fromEntries(['wfSkyMap', 'wfSunWay', 'wfSunLight', 'wfSkyLight', 'wfGroundLight'].map(k => [k, skyUniforms[k]]));
+let sky = {glsl: drawnSky, uniforms: mirrored, version: 0};
 export function setEnvironment(next) {
-  sky = next ? {glsl: next.glsl, uniforms: next.uniforms || {}, version: sky.version + 1} : {glsl: gradient, uniforms: {}, version: sky.version + 1};
+  sky = next ? {glsl: next.glsl, uniforms: next.uniforms || {}, version: sky.version + 1} : {glsl: drawnSky, uniforms: mirrored, version: sky.version + 1};
 }
 export const environmentVersion = () => sky.version;
+export const environment = () => sky;
 
 // ---- The skin of a kit part: four bytes a corner.
 // Sizes go up by half octaves from 12 cm; a kind and one of four tints fill the bits that are left over.
@@ -139,8 +148,8 @@ export const pavingGLSL = /* glsl */ `
     vec4 mid = wfkRead(r1 * q, r1 * qx, r1 * qy, 41.), far = wfkRead(r2 * q, r2 * qx, r2 * qy, 317.);
     vec4 drag = wfkRead(q / vec2(9., 1.), qx / vec2(9., 1.), qy / vec2(9., 1.), 8.7);
     // Old concrete is a warm grey, pale where the laitance is still on it and dark where water stands.
-    c *= tar ? mix(vec3(.93,.96,1.), vec3(1.16,1.1,1.), far.r) : mix(vec3(.93,.95,.96), vec3(1.1,1.03,.92), clamp(.7 * far.g + .5 * mid.r - .1, 0., 1.));
-    c *= 1. + (tar ? .62 : .6) * (mid.r - .5) + .6 * (far.r - .5) + .24 * (fine.r - .5) + .12 * (drag.r - .5);
+    c *= tar ? mix(vec3(.93,.96,1.), vec3(1.16,1.1,1.), far.r) : mix(vec3(.93,.95,.96), vec3(1.17,1.1,.985), clamp(.7 * far.g + .5 * mid.r - .1, 0., 1.));
+    c *= 1. + (tar ? .62 : .66) * (mid.r - .5) + (tar ? .7 : .78) * (far.r - .5) + .24 * (fine.r - .5) + .12 * (drag.r - .5);
     c *= 1. + (tar ? .8 : .42) * (grit.g - .5) * (1. - smoothstep(.01, .14, pixel)) + .22 * (grit.r - .5);
     float poor = smoothstep(.44, .7, .55 * far.r + .45 * mid.r), seam = 0.;
     if (joints) {
@@ -148,7 +157,7 @@ export const pavingGLSL = /* glsl */ `
       float settled = 1. - smoothstep(.25, 1.1, pixel / min(cell.x, cell.y));
       float pour = wfkHash(id), day = wfkHash(floor(id / vec2(7., 2.)) + 71.);
       // Every bay is its own day's mix; whole runs were poured together; a few bays were broken out and cast again.
-      c *= 1. + settled * ((tar ? .1 : .16) * (pour - .5)) + (1. - smoothstep(6., 30., pixel)) * (tar ? .1 : .2) * (day - .5);
+      c *= 1. + settled * ((tar ? .1 : .16) * (pour - .5)) + (1. - smoothstep(6., 30., pixel)) * (tar ? .13 : .3) * (day - .5);
       if (!tar) c *= 1. + settled * (pour > .97 ? .2 : pour < .03 ? -.17 : 0.);
       seam = max(wfkLine(off.x, .026, across.x), wfkLine(off.y, .026, across.y));
       float beside = exp(-min(off.x, off.y) * 4.) * settled;
@@ -173,7 +182,11 @@ export const pavingGLSL = /* glsl */ `
     return c;
   }
 `;
-export const surfaceUniforms = {wfkTile: {get value() { return surfaceTile(); }, set value(v) {}}};
+// How much of the finest shading this frame can afford: 1 all of it, .5 without the third size of wear, 0 without the
+// second and without the fittings of roofs. Set for each frame from the live picture's pace (preview-pace.js).
+const detailNow = {value: 1};
+export function setDetail(v) { detailNow.value = v; }
+export const surfaceUniforms = {wfkDetail: detailNow, wfkTile: {get value() { return surfaceTile(); }, set value(v) {}}};
 
 // ---- The shader.
 const f = String, K = Object.fromEntries(Object.entries(SURFACE).map(([k, v]) => [k, v + '.']));
@@ -243,7 +256,7 @@ const vertexBody = /* glsl */ `
 `;
 const fragmentHead = /* glsl */ `
   uniform sampler2D wfkTile;
-  uniform float wfkWet;
+  uniform float wfkWet, wfkDetail;
   float wfkRough = 1., wfkGloss = 0., wfkPane = 0.;
   vec2 wfkRise = vec2(0.);
 `;
@@ -265,8 +278,13 @@ const fragmentBody = /* glsl */ `
     float edge = min(rim.x, rim.y);
     mat2 r1 = mat2(.819,.574,-.574,.819), r2 = mat2(.391,-.921,.921,.391);
     vec4 fine = textureGrad(wfkTile, p / 4.7, px / 4.7, py / 4.7);
-    vec4 mid = textureGrad(wfkTile, r1 * p / 31., r1 * px / 31., r1 * py / 31.);
-    vec4 far = textureGrad(wfkTile, r2 * p / 263., r2 * px / 263., r2 * py / 263.);
+    // (paving brings its own broad readings, and has no use for these unless it is wet: two reads fewer over the largest surfaces of any site)
+    bool paved = level && (kind == ${SURFACE.concrete} || kind == ${SURFACE.asphalt});
+    vec4 mid = vec4(.5), far = mid;
+    if (!paved || wfkWet > .001) {
+      mid = textureGrad(wfkTile, r1 * p / 31., r1 * px / 31., r1 * py / 31.);
+      far = textureGrad(wfkTile, r2 * p / 263., r2 * px / 263., r2 * py / 263.);
+    }
     float mottle = .42 * (fine.r - .5) + .62 * (mid.r - .5) + .5 * (far.r - .5);
     float grain = (fine.g - .5) * (1. - smoothstep(.02, .3, pixel));
     float light = dot(paint, vec3(.2126,.7152,.0722));
@@ -274,7 +292,8 @@ const fragmentBody = /* glsl */ `
     if (kind != ${SURFACE.marking}) {
       paint = mix(vec3(light), paint, .84);
       paint /= 1. + .62 * max(0., light - .42);
-      paint *= 1. + (wfkKind.y - 1.5) * .045;
+      // (roofs were laid in different years with whatever was to hand; walls of one compound are painted together)
+      paint *= 1. + (wfkKind.y - 1.5) * (level && kind != ${SURFACE.concrete} && kind != ${SURFACE.asphalt} ? .13 : .045);
     }
     // Along a wall, rain runs down. On a pitched roof it runs across the short way of the sheet.
     bool wide = span.x >= span.y;
@@ -285,8 +304,8 @@ const fragmentBody = /* glsl */ `
     // nothing runs down a pavement: two reads fewer over the largest surfaces of any site
     if (!level || (kind != ${SURFACE.concrete} && kind != ${SURFACE.asphalt} && kind != ${SURFACE.marking})) {
       vec2 rx = dFdx(run), ry = dFdy(run), w1 = vec2(3.1, 47.), w2 = vec2(17., 210.);
-      wash = textureGrad(wfkTile, run / w1 + vec2(0., run.x * .0171), rx / w1, ry / w1);
-      runs = textureGrad(wfkTile, run / w2 + .31, rx / w2, ry / w2);
+      if (wfkDetail > .25) wash = textureGrad(wfkTile, run / w1 + vec2(0., run.x * .0171), rx / w1, ry / w1);
+      if (wfkDetail > .75) runs = textureGrad(wfkTile, run / w2 + .31, rx / w2, ry / w2);
     }
     float streak = .6 * smoothstep(.5, .86, .66 * wash.r + .34 * fine.r) + .5 * smoothstep(.48, .8, runs.r);
     float top = known && !level ? max(span.y - uv.y, 0.) : 9.;
@@ -325,7 +344,7 @@ const fragmentBody = /* glsl */ `
       bool roof = level, thin = known && min(span.x, span.y) < .9;
       // Coloured sheet chalks and goes pale where the sun stands on it.
       light = dot(paint, vec3(.2126,.7152,.0722));
-      if (roof) paint = mix(paint, vec3(light * 1.12 + .02), .2 + .28 * smoothstep(.3, .7, far.r));
+      if (roof) paint = mix(paint, vec3(light * 1.12 + .02), .3 + .3 * smoothstep(.3, .7, far.r));
       paint *= 1. + .3 * mottle + .1 * grain;
       if (!thin) {
         // Trapezoid ribs four to the metre, sheets a metre wide lapped every six metres down the slope.
@@ -431,6 +450,40 @@ const fragmentBody = /* glsl */ `
       // Earth, stone, sandbags and canvas: grain and damp, no seams.
       paint *= 1. + .5 * mottle + .45 * grain;
       rough = .96;
+    }
+    // A flat roof carries a coping and the plant of the rooms under it. At the ranges a site is looked at from, a
+    // unit is a few pixels of pale steel and its own shadow, so they are drawn here and cost no geometry. The way the
+    // shadows fall is the sun's, found in the metres of this roof from how its position changes over the picture.
+    float lowest = kind == ${SURFACE.concrete} ? 5.5 : 2.6, narrow = min(span.x, span.y);
+    if (wfkDetail > .25 && level && known && n.y > .985 && wfkPos.y > lowest && narrow > 5. && max(span.x, span.y) < 150. && pixel < 2.6
+        && kind != ${SURFACE.asphalt} && kind != ${SURFACE.marking} && kind != ${SURFACE.steel} && kind != ${SURFACE.rubber} && kind != ${SURFACE.glass} && kind != ${SURFACE.earth}) {
+      vec3 ex = dFdx(-vViewPosition), ey = dFdy(-vViewPosition), way = (viewMatrix * vec4(wfSunWay, 0.)).xyz, up = normalize(cross(ex, ey));
+      float rise = max(abs(dot(way, up)), .12), xx = dot(ex, ex), yy = dot(ey, ey), xy = dot(ex, ey), det = max(xx * yy - xy * xy, 1e-12);
+      vec3 flatWay = (way - up * dot(way, up)) / rise;                   // metres along the roof for each metre of height
+      vec2 g = vec2(dot(flatWay, ex), dot(flatWay, ey)), k = vec2(yy * g.x - xy * g.y, xx * g.y - xy * g.x) / det;
+      vec2 thrown = dFdx(uv) * k.x + dFdy(uv) * k.y;
+      float seen = 1. - smoothstep(1.1, 2.6, pixel), dark = 0.;
+      // the coping, and the strip of roof it shades on the side the sun comes from
+      vec2 out2 = max(-(uv + .62 * thrown), uv + .62 * thrown - span);
+      dark = smoothstep(-.5 * pixel, .5 * pixel, max(out2.x, out2.y));
+      paint = mix(paint, vec3(.36,.35,.325), .55 * wfkLine(edge, .22, pixel) * seen);
+      // ventilators and condensers, in the cells the services come up through
+      float unit = 0., cut = 0.;
+      vec2 bed = vec2(6.7, 5.9), room = vec2(0.);
+      for (int i = 0; i < 4; i++) {
+        vec2 q = uv + thrown * (float(i) * .42), cell = floor(q / bed), in1 = q - (cell + .5) * bed;
+        float draw = wfkHash(cell + 3. * wfkKind.y + floor(span)), size = fract(draw * 71.);
+        vec2 half1 = vec2(.5 + .85 * size, .45 + .6 * fract(draw * 193.)), off = abs(in1 - (vec2(fract(draw * 37.), fract(draw * 131.)) - .5) * 2.6) - half1;
+        vec2 inside1 = min((cell + .5) * bed, span - (cell + .5) * bed);
+        float here = step(.66, draw) * step(2.4, min(inside1.x, inside1.y)) * (1. - smoothstep(-.5 * pixel, .5 * pixel, max(off.x, off.y)));
+        if (i == 0) { unit = here; room = off; } else cut = max(cut, here);
+      }
+      dark = max(dark, cut * (1. - unit)) * seen;
+      vec3 steel = vec3(.44,.45,.44) * (.8 + .5 * fine.r) * (1. - .45 * smoothstep(-.3, -.42, max(room.x, room.y)) * (1. - smoothstep(.2, .8, pixel)));
+      paint = mix(paint, steel, unit * seen * .92);
+      vec3 sky0 = wfSkyLight + 1e-3;
+      paint *= mix(vec3(1.), sky0 / (sky0 + wfSunLight * max(wfSunWay.y, 0.)), .93 * dark);
+      rusty *= 1. - unit;
     }
     rusty *= 1. - tiny;
     if (rusty > .001) {

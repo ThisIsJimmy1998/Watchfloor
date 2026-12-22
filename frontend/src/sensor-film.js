@@ -7,6 +7,7 @@ import * as THREE from 'three';
 export const contacts = /* glsl */ `
 uniform sampler2D wfDepth;
 uniform vec3 wfLens;  // reciprocal near and far, pixels per radian
+uniform int wfPairs;  // of samples taken for the open sky's shade: 4 for a picture at rest, fewer on a slow machine
 float wfDip(vec2 uv, float centre) {
   float neighbour = mix(wfLens.x, wfLens.y, texture2D(wfDepth, uv).x);
   float px = (neighbour - centre) / max(neighbour, 1e-7) * wfLens.z;
@@ -24,16 +25,17 @@ float wfRise(vec2 uv, float centre, float px) {
 }
 float wfHollow(vec2 uv, float centre) {
   float r = min(2.4 * centre * wfLens.z, 30.);
-  if (r < 4.5) return 1.;
+  if (r < 4.5 || wfPairs < 1) return 1.;
   vec2 unitPx = 1. / vec2(textureSize(wfDepth, 0));
   float turn = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(.06711056, .00583715)))), sum = 0.;
   for (int i = 0; i < 4; i++) {
+    if (i >= wfPairs) break;
     float a = (float(i) + turn) * .78539816, px = r * (.3 + .7 * fract(turn + .618 * float(i)));
     vec2 off = vec2(cos(a), sin(a)) * px * unitPx, side = abs(uv - .5) + abs(off);
     if (max(side.x, side.y) > .5) continue;                     // (a pair needs both its ends in the picture)
     sum += max(0., wfRise(uv + off, centre, px) + wfRise(uv - off, centre, px) - .06);
   }
-  return 1. - min(.42, .15 * sum) * smoothstep(4.5, 9., r);
+  return 1. - min(.42, .15 * sum * 4. / float(wfPairs)) * smoothstep(4.5, 9., r);
 }
 float wfContact(vec2 uv) {
   float depth = texture2D(wfDepth, uv).r;
@@ -54,11 +56,35 @@ float wfContact(vec2 uv) {
 }`;
 export function contactUniforms(target) {
   target.depthTexture = new THREE.DepthTexture(target.width, target.height);
-  return {wfDepth: {value: target.depthTexture}, wfLens: {value: new THREE.Vector3()}};
+  return {wfPairs: {value: 4}, wfDepth: {value: target.depthTexture}, wfLens: {value: new THREE.Vector3()}};
 }
-export function focusContacts(u, camera, height) {
+export function focusContacts(u, camera, height, detail = 1) {
+  u.wfPairs.value = detail > .75 ? 4 : detail > .25 ? 2 : 0;
   u.wfLens.value.set(1 / camera.near, 1 / camera.far, Math.abs(camera.projectionMatrix.elements[5]) * height * .5);
 }
+
+// What every optical picture has in common after its tone curve, whether it was taken straight down, at a slant or toward
+// the horizon: the print's black point and contrast, and the detector's noise. Noise from the count of photons and from
+// the electronics is a larger share of a dark sample than of a bright one, and the curve spreads the dark ones apart, so
+// it shows in shadow and all but goes in sunlit concrete. A faint step between blocks of eight samples is what a video
+// link's compression leaves in even sea and sky.
+export const printGLSL = /* glsl */ `
+float wfDust(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+vec3 wfPrint(vec3 c) {
+  c = clamp(c, 0., 1.);
+  c += .9 * c * (1. - c) * (c - .36);                         // darker below a third, brighter above it, neither end burnt or crushed
+  return max(c - .018, 0.) / .982;                            // and a black point: what the deepest shade shows is black
+}
+vec3 wfDetector(vec3 c, vec2 p, float much) {
+  float light = dot(c, vec3(.2126, .7152, .0722)), a = wfDust(p), b = wfDust(p.yx + vec2(15., 97.));
+  float noise = (a + b - 1.) * (.013 + .021 * pow(1. - clamp(light, 0., 1.), 2.)) + (wfDust(floor(p / 8.) + 7.) - .5) * .005;
+  // (each colour has its own detectors, so a little of the noise is in the colour)
+  return clamp(c + much * (noise + (vec3(a, b, fract(a + b)) - .5) * .009), 0., 1.);
+}`;
 
 const vertexShader = /* glsl */ `
 varying vec2 tex;
@@ -68,6 +94,7 @@ void main() {
 }`;
 const fragmentShader = /* glsl */ `
 ${contacts}
+${printGLSL}
 uniform sampler2D picture;
 uniform vec2 stepPx, samplesAcross, framePhase;
 uniform vec4 frameRect;
@@ -110,11 +137,11 @@ void main() {
     return;
   }
 
-  // A compact lens spread in linear light. Chroma falls off slightly
-  // faster than fine luminance detail. Keep daylight colour out of IR.
-  vec3 radiance = mix(core, surround, mode == 2 ? .21 : .14);
+  // A compact lens spread in linear light: no edge is sharper than the optics and the smear of the platform allow.
+  // Colour is delivered at half the detail of brightness, as every image and video format has it.
+  vec3 radiance = mix(core, surround, .21);
   if (mode == 0) {
-    vec3 chroma = mix(radiance, surround, .28);
+    vec3 chroma = mix(radiance, surround, .62);
     float l = luminanceOf(radiance);
     radiance = vec3(l) + chroma - luminanceOf(chroma);
     // The plan colour sheet carries contact strength in its spare
@@ -134,19 +161,13 @@ void main() {
   gl_FragColor = vec4(radiance, 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
-  float dust = grain(p) + grain(p.yx + vec2(15., 97.)) - 1.;
   if (mode == 0) {
     vec2 centred = film - .5;
     // Print contrast with a soft black point. Deep water and shaded
     // roofs retain colour while the brightest concrete rolls off.
-    vec3 print = gl_FragColor.rgb;
-    float light = luminanceOf(print);
-    vec3 curve = print * 1.09 - .032;
-    curve = mix(print, curve, smoothstep(.0,.22,light));
-    curve *= (1. - .083 * dot(centred, centred));
-    float grainWeight = .017 + .021 * (1. - abs(2. * light - 1.));
-    gl_FragColor.rgb = clamp(curve + dust * grainWeight, 0., 1.);
+    gl_FragColor.rgb = wfDetector(wfPrint(gl_FragColor.rgb) * (1. - .083 * dot(centred, centred)), p, 1.);
   } else {
+    float dust = grain(p) + grain(p.yx + vec2(15., 97.)) - 1.;
     gl_FragColor.rgb = clamp(gl_FragColor.rgb + dust * .093, 0., 1.);
   }
 }`;
@@ -187,7 +208,7 @@ export function createFilm(renderer) {
     expose(renderWorld, camera, width, height, radar, thermal, frame) {
       sheet.samples = sceneSamples(renderer, width, height);
       sheet.setSize(width, height);
-      focusContacts(uniforms, camera, height);
+      focusContacts(uniforms, camera, height, frame?.detail);
       setFilmFrame(uniforms, width, height, frame);
       uniforms.stepPx.value.set(1 / width, 1 / height);
       for (let i = 0; i < 3; i++) if (frame?.air) { uniforms.airLight.value[i].copy(frame.air.light[i]); uniforms.airThrough.value[i].copy(frame.air.through[i]); }
