@@ -5,15 +5,17 @@
 // laid out once, by layIsland(), in its own frame, and each scene draws it from where it stands: the same island whichever
 // requirement is in play. A scene built `shared` (the other is drawing the island) adds only what is its own.
 //
-// The island is the real one's shape: reclaimed coral fill inside an armoured seawall, some 3.8 km long, with a runway of
-// 3,000 m down its length on a heading of 021 degrees (the bearing from the airfield apron to the north spit, which is how the
-// two sites lie on the map). The southern third is the runway alone; the base is built along its western side from the
-// airfield apron north past the harbour to the head of the island, where the new works are.
+// The island is the real one's shape (reef-plan.js): reclaimed coral fill inside an armoured seawall, some 3.9 km long, with
+// the runway of 3,000 m along its seaward side on 045/225 degrees, the base between the runway and the south-eastern shore,
+// the harbour basin at the north-east end behind a narrow arm, and the radar station on the lobe beyond the runway's end.
+// The RADARS works stand on that lobe, a kilometre from the point the rule names, which is open sea; the picture of the
+// requirement is centred on them (sensor-aim.js SUBJECT).
 import * as THREE from 'three';
 import {weatheredWorks} from './surface-finish.js';
 import {M, C, ship, things, box, cyl, disc} from './target-models.js';
-import {sea, land, rect, dress, raised, shelf, blob, shallows, lagoon, channel, rounded, grid, random} from './target-ground.js';
-import {drift} from './reef-zones.js';
+import {sea, land, rect, dress, raised, shelf, blob, channel, sounding, rounded, grid, random} from './target-ground.js';
+import {reefBed} from './reef-survey.js';
+import {COAST, NORTH_SHORE, SPIT_SHORE, ARM_SHORE, WEST_SHORE, QUAYS, JETTIES, STRANDS, strandOf, REAL_BEARING, REGISTERED, STATION, fromStation, onIsland, outward, districts} from './reef-plan.js';
 import {draft, recordFreight, inset, paint, hash, P} from './target-works.js';
 import {berthAccess, moleHeads, centralCourts, coastStrip, eastCourts, headland, outerYards, playingField, streetGrid, verges} from './reef-works.js';
 import {sunLocal} from './geo.js';
@@ -40,80 +42,56 @@ const link = (x, z0, z1, half = 11.5, flare = 16) => [[x - half - flare, z0], [x
 const apronOutline = (x0, x1, z0, throats) => [[x0, z0], [x1, z0], [x1, 40], ...[...throats].sort((a, b) => b - a).flatMap(x => [[x + 26, 40], [x + 12, 63.5], [x - 12, 63.5], [x - 26, 40]]), [x0, 40]];
 
 // ---- One island, one frame of reference. Island metres are (u, v): u along the runway toward its northern end, v to the right
-// of that (toward the lagoon side). They turn into a scene's metres about the middle of the flight line, the one point where the
+// of that (toward the lagoon side). The runway is flown toward the south-west: a wind
+// from there is what the taxiways were laid out for. They turn into a scene's metres about the middle of the flight line, the one point where the
 // island's frame and the FIGHTERS scene's agree, so that scene's evidence anchor stays where it has always been.
-const BEARING = 21, TURN = (90 - BEARING) * Math.PI / 180, COS = Math.cos(TURN), SIN = Math.sin(TURN), FLIGHT_LINE = [0, -40];
+const BEARING = REAL_BEARING + 180, TURN = (90 - BEARING) * Math.PI / 180, COS = Math.cos(TURN), SIN = Math.sin(TURN), FLIGHT_LINE = [0, -40];
 // Where each scene's own origin is, in FIGHTERS-scene metres: RADARS is 548 m east and 1,668 m north of FIGHTERS on the map.
 export const SITES = {FIGHTERS: [0, 0], RADARS: [548, -1668]};
 export const toSite = ([u, v], [ox, oz] = SITES.FIGHTERS) => { const a = u - FLIGHT_LINE[0], b = v - FLIGHT_LINE[1]; return [FLIGHT_LINE[0] + a * COS + b * SIN - ox, FLIGHT_LINE[1] - a * SIN + b * COS - oz]; };
 export const toIsland = ([x, z], [ox, oz] = SITES.FIGHTERS) => { const a = x + ox - FLIGHT_LINE[0], b = z + oz - FLIGHT_LINE[1]; return [FLIGHT_LINE[0] + a * COS - b * SIN, FLIGHT_LINE[1] + a * SIN + b * COS]; };
-const fromSpit = p => toIsland(p, SITES.RADARS);            // a point given in RADARS-scene metres, in island metres
+const fromSpit = fromStation;                                // a point of the RADARS works' own frame, in island metres
+// Where that frame stands in a scene, [x, z] and its turn, and where the works lie from the point the RADARS rule names.
+const stationIn = origin => [...toSite(STATION.at, origin), TURN + STATION.yaw];
+export const RADARS_AT = toSite(fromStation([-10, -115]), SITES.RADARS).map(Math.round);
 
 const RW = 165, TW = 75, WEST = -1600, EAST = 1400;         // the runway's and the taxiway's centrelines, and the runway's two ends
 // (what sorties.js needs to know of the airfield to fly from it: a test holds its copy to these)
 export const AIRFIELD = {runway: RW, taxiway: TW, west: WEST, east: EAST, bearing: BEARING};
 const LINKS = [WEST + 30, -700, -300, 440, 900, EAST - 30], BASIN = [[925, -400], [925, -372], [822, -372], [822, -262], [1180, -262], [1180, -372], [1077, -372], [1077, -400]];
-// The head of the island in RADARS-scene metres (its sides run north-south and east-west there), and the ground on it.
-const HEAD = [[-352, 60], [-345, -190], [-290, -245], [270, -250], [340, -185], [352, 60]];
-const SPIT_EDGE = HEAD.map(fromSpit);
-const GATE_ROAD = [[1500,-226],[1560,-150],fromSpit([-40,119]),fromSpit([-40,101])];
+// The road from the base's main street round the harbour basin to the gate of the works.
+const GATE_ROAD = [...[[624, 391], [628, 226], [1322, 226], [1398, 322]].map(onIsland), fromSpit([-40,119]), fromSpit([-40,101])];
 const SCRUB = [[-325, -180], [-280, -226], [258, -231], [320, -176], [332, 50], [250, 96], [-250, 96], [-332, 50]];
 const GRADED = [[-262, -52], [-250, -168], [-196, -208], [-60, -214], [30, -196], [190, -206], [236, -160], [252, -70], [226, -22], [120, -8], [64, 30], [-26, 34], [-70, -16], [-200, -20]];
 export const PADS = [[-150, -120], [130, -110]];
-// The waterline, going round from the southern tip up the western side: the runway arm, the base, the harbour's two moles and
-// its basin, the head, and back down the lagoon side.
-export const OUTLINE = [[-1710, 40], [-1670, 0], [-800, 0], [-745, -55], [-745, -345], [-690, -400], ...BASIN, [1470, -400], ...SPIT_EDGE, [1730, 250], [-1670, 250], [-1710, 210]];
+// The waterline: the real coast, with the built harbour let into it.
+export const OUTLINE = COAST;
 
-// The seawall's concrete crest and the patrol road inside it, round the outline but not through the harbour.
-function seawall(d, outline) {
-  const open = points => { const keep = points.filter((p, i) => !BASIN.slice(1, -1).includes(outline[i])), cut = outline.indexOf(BASIN[BASIN.length - 1]) - (BASIN.length - 2); return [...keep.slice(cut), ...keep.slice(0, cut)]; };
-  const crest = open(inset(outline, 9));
-  // The lagoon fills now meet this side. Leave the road through to both arms.
-  const join = open(outline).indexOf(outline.at(-3));
-  d.wall(crest.slice(0, join + 1), .9, 1.2, P.kerb);
-  d.wall([[1322, 241], [-120, 241]], .9, 1.2, P.kerb);
-  d.wall([[-1430, 241], ...crest.slice(join + 1)], .9, 1.2, P.kerb);
-  const patrol = open(inset(outline,21));
-  const first = open(outline).indexOf(SPIT_EDGE[0])-1, last = first+SPIT_EDGE.length+1;
-  d.road(patrol.slice(0,first+1),5.5,P.gravel,.04);
-  spitPatrol(d,patrol.slice(first,last+1),open(inset(outline,14.4)).slice(first,last+1));
-  d.road(patrol.slice(last),5.5,P.gravel,.04);
+// The seawall's concrete crest round the open shore, and the patrol road inside it wherever there is width for one.
+function seawall(d) {
+  const strip = (line, by) => { const p = line.map(onIsland); return inset([...p, ...[...p].reverse().map(([u, v]) => [u * .5 + 30, 0])], by).slice(0, p.length); };
+  const along = line => by => inset(COAST, by).filter((p, i) => line.some(([a, c]) => Math.hypot(COAST[i][0] + 100 + a, COAST[i][1] - 165 + c) < 1));
+  const ordered = line => { const at = line.map(p => COAST.findIndex(q => Math.hypot(q[0] + 100 + p[0], q[1] - 165 + p[1]) < 1)).filter(i => i >= 0); return by => { const w = inset(COAST, by); return at.map(i => w[i]); }; };
+  const north = ordered(NORTH_SHORE), spit = ordered(SPIT_SHORE), arm = ordered(ARM_SHORE), west = ordered(WEST_SHORE);
+  for (const line of [north, spit, arm, west]) d.wall(line(8), .9, 1.2, P.kerb);
+  d.road(north(20).slice(0, -1), 5.5, P.gravel, .04);
+  d.road(west(20), 5.5, P.gravel, .04);
+  d.road(arm(20).slice(-3), 5.5, P.gravel, .04);
+  spitPatrol(d, [...north(21).slice(-4), ...spit(21).slice(1, -2)], [...north(13).slice(-4), ...spit(13).slice(1, -2)]);
 }
 
 // Lay the island in a scene whose origin is `site`'s: the reef flat, the fill, every pavement and fixed work, the trees.
 // Nothing here depends on a variant: this is the place, and it is the same place from either site.
-// The long, narrow outer arm and its rounded end define the lagoon side in
-// the aerial references. Stand the port district on a separate piece of
-// reclaimed ground. The original airfield, head and small basin stay intact.
-const OUTER_ARM = [[-1430, 238], [-118, 238], [-118, 563], [-67, 617],
-  [34, 626], [636, 623], [918, 599], [1220, 578], [1340, 587],
-  [1370, 612], [1380, 666], [1350, 705], [1270, 728], [947, 682],
-  [643, 666], [-345, 677], [-996, 624], [-1320, 534], [-1430, 398]];
-const HEADLAND = [[1320, 239], [1733, 239], [1730, 416], [1705, 476],
-  [1660, 508], [1580, 528], [1506, 520], [1450, 488], [1368, 419]];
-function lagoonSide(d) {
-  for (const part of [OUTER_ARM, HEADLAND]) {
-    const rim = inset(part, 6);
-    d.wall([...rim.slice(1), rim[0]], 1.1, .7, P.kerb);
-    // Buff coral fill breaks through between adjacent precast wall
-    // sections. Follow the angles of the existing island perimeter.
-    for (let i = 1; i < rim.length; i++) {
-      const [x, z] = rim[i], [tx, tz] = rim[(i + 1) % rim.length];
-      const len = Math.hypot(tx - x, tz - z), count = Math.ceil(len / 12);
-      d.in(x, z, Math.atan2(z - tz, tx - x), () => {
-        for (let j = 0; j < count; j++) {
-          const a = (j + .5) * len / count, k = i * 391 + j;
-          d.box(a, 0, len / count - .22, 1.23, .21, hash(k, 2) > .58 ? P.fresh : P.old, .68);
-          d.taper(a, -1.4, 4 + 4 * hash(k, 1), 2.8, .42 + .78 * hash(k, 3),
-            hash(k, 4) > .4 ? P.coral : P.gravel, -.28, -.42 + .84 * hash(k), .65, .51);
-        }
-      });
-    }
-  }
+// The outer yards, the shore arm and the headland keep the layout they were drawn with, and stand where the real island
+// has the ground for them (reef-plan.js DISTRICTS).
+const ARM_ROAD = [[558, 752], [560, 842], [640, 905], [752, 911], [1380, 916], [1560, 962], [1690, 1006], [1745, 1010]].map(onIsland);
+const YARD_ROADS = [[[558, 575], [455, 552], [380, 552], [380, 391]], [[180, 583], [220, 552], [220, 536]], [[-460, 583], [-460, 536]], [[700, 226], [700, 192]], [[1100, 226], [1100, 192]],
+  [[-1590, 145], [-1640, 82]], [[-1590, 305], [-1635, 312]]].map(r => r.map(onIsland));
+function lagoonSide(island) {
+  const d = districts(island);
   outerYards(d);
-  d.road([[-195, 564], [-111, 641], [624, 644], [919, 620], [1220, 599], [1310, 608], [1322, 678]], 7, P.old, .104);
-  // Return along the loading apron to the entrance by the stores.
-  d.road([[1322, 678], [1280, 678], [1220, 672], [1220, 599]], 6, P.old, .104);
+  island.road(ARM_ROAD, 7, P.old, .104);
+  for (const road of YARD_ROADS) island.road(road, 6.5, P.old, .098);
   for (let i = 0; i < 6; i++) {
     const u = -1210 + 175 * i;
     d.plate(u, 370, 139, 128, i % 2 ? P.old : P.lawn, .03);
@@ -172,7 +150,7 @@ function reefLighting(lights, at, lightRoad) {
   // contractor's interior dark and the approach path clear of columns.
   // Start at the inside bend so its post is on the south verge,
   // between the two roads instead of in the patrol lane.
-  row(GATE_ROAD.slice(0,3).reverse(),{width:10,spacing:49});
+  row(GATE_ROAD.slice(0,5).reverse(),{width:10,spacing:49});
   row([[-724,-226],[1500,-226]],{bulbs:false});
   row([[-683,-300],[360,-300]],{width:7});
   row([[820,-140],[1500,-140]],{width:7});
@@ -186,18 +164,20 @@ function reefLighting(lights, at, lightRoad) {
   row([[-320,-226],[-320,-371],[249,-371],[249,-300]],{width:6});
   row([[360,-371],[360,-226]],{width:7});
   row([[1335,-226],[1335,-38],[1490,-38],[1490,-140]],{kind:'warm'});
-  row([[-1326,292],[-195,292],[-195,554]],{level:.02});
-  row([[-1326,459],[-195,459]],{level:.02,kind:'warm'});
-  row([[-1112,554],[-195,554]],{level:.02,width:6});
-  row([[-195,564],[-111,641],[624,644],[919,620],[1220,599],[1310,608],[1322,678]],
-    {spacing:55,width:6,gain:.078,level:.02});
-  row([[1410,230],[1410,368],[1490,448],[1614,449],[1672,392],[1672,227]],
+  // The yards behind the base and the second row by the basin, the arm and its rounded end, and the south-western tip.
+  const yard = (points, options) => row(outward(points), options);
+  yard([[-1326,292],[-195,292]],{level:.02});
+  yard([[-195,292],[-195,560]],{level:.02});
+  yard([[-1326,459],[-195,459]],{level:.02,kind:'warm'});
+  yard([[-1112,554],[-280,554]],{level:.02,width:6});
+  row(ARM_ROAD,{spacing:55,width:6,gain:.078,level:.02});
+  yard([[1410,230],[1410,368],[1490,448],[1614,449],[1672,392],[1672,227]],
     {spacing:55,width:6,gain:.094,level:.02});
-  row([[1410,354],[1672,354]],{kind:'cool'});
+  yard([[1410,354],[1672,354]],{kind:'cool'});
   for (const x of [-1287,-1112,-762,-412])
-    row([[x,292],[x,459]],{kind:'warm',level:.02});
+    yard([[x,292],[x,459]],{kind:'warm',level:.02});
   for (const x of [-1210,-1035,-860,-685,-510,-335]) for (const s of [-1,1]) {
-    lights.pool(...at([x+s*34,363]),29,{kind:'cool',gain:.134,aspect:.69,yaw:TURN});
+    lights.pool(...at(outward([[x+s*34,363]])[0]),29,{kind:'cool',gain:.134,aspect:.69,yaw:TURN});
   }
   // Warm pools under the doorways, cooler floodlight across the open
   // aprons. Keep the basin's reflections on the concrete quay lips.
@@ -212,40 +192,27 @@ function reefLighting(lights, at, lightRoad) {
     {level:.4,width:11,gain:.133,spacing:47,kind:'cool'});
 }
 
-// The edge of the natural reef round the island, in island metres, going round from the southern tip up the seaward side.
-const REEF_EDGE = [[-2030, 130], [-1960, -170], [-1700, -390], [-1200, -440], [-820, -560], [-480, -740], [60, -820], [620, -800], [900, -720], [1250, -740], [1500, -820], [1850, -870], [2250, -790], [2500, -520],
-  [2600, -150], [2480, 260], [2230, 560], [1930, 740], [1400, 880], [900, 850], [300, 840], [-400, 850], [-1080, 790], [-1500, 680], [-1850, 440]];
-export function layIsland(g, site) {
+export function layIsland(g, site, {whole = false} = {}) {
   const origin = SITES[site], at = p => toSite(p, origin), lay = (points, options) => land(g, points.map(at), options);
-  const [sx, sz] = [SITES.RADARS[0] - origin[0], SITES.RADARS[1] - origin[1]], laySpit = (points, options) => land(g, points.map(([x, z]) => [x + sx, z + sz]), options);
+  const [sx, sz, facing] = stationIn(origin), laySpit = (points, options) => land(g, points.map(p => at(fromSpit(p))), options), stationFinish = spitFinish(sx, sz, facing);
+  const toStation = (x, z) => { const [u, v] = toIsland([x, z], origin); return [STATION.at[1] - v, u - STATION.at[0]]; };
   const rnd = random('fiery-cross');
   sea(g, 1400, 0x17485e);
-  // The island stands on the south-western end of its reef, filled almost to its edges. From the satellite reference: a flat
-  // two to five metres down, some 400 m wide along the seaward (north-western) side, a narrow shelf along the lagoon side
-  // and round the southern tip, and broad and broken to the north-east, where the natural reef runs on. Its front falls
-  // straight to deep water. The flat stops short off the small basin, whose approach is dredged.
-  const edge = rounded(REEF_EDGE.map(at));
-  lagoon(g, edge, {depth: 6.5, rim: [...edge, edge[0]], zones: {crest: 2.1, back: 4.6, outer: (x, z) => 30 + 90 * drift(x, z, 330, 31), slope: (x, z) => 110 + 120 * drift(x, z, 600, 32),
-    flat: (x, z) => 90 + 190 * drift(x, z, 480, 33), apron: 260, front: 120}});
-  for (const [u, v, rx, rz, depth] of [[2560, 60, 760, 620, 8], [2950, 620, 700, 500, 11]]) shallows(g, ...at([u, v]), rx, rz, 0x3a9c9c, .5, {depth, reef: true});
+  // The reef round the island is the surveyed one: pavement awash to seaward, a narrow green shelf under the south-eastern
+  // wall, the coral ground north-east of the station with its sand and dark heads, and deep water in the basin.
+  const place = [REGISTERED[0] - origin[0], REGISTERED[1] - origin[1]], bed = reefBed('FIERY', {shift: place});
+  sounding(g, whole ? bed : {...bed, box: [-2500 - origin[0], -3000 - origin[1], 3700 - origin[0], 1900 - origin[1]], fine: true});
   // The exposed coral cools faster than the heavy pavement. Let the
   // runway, apron and taxiway retain their concrete tones in infrared.
   const fill = {kind: 'fill', ir: .38};
-  lay(OUTLINE, {...fill, h: GROUND, edge: 'riprap', finish: spitFinish(sx,sz)});
-  for (const points of [OUTER_ARM, HEADLAND]) lay(points, {...fill, h: GROUND + .02, color: 0xccbea8, edge: 'riprap', finish: revetmentFinish});
-  // Skip the three concrete harbour faces and both buried lagoon joins.
-  // All three outlines are traversed with land on the positive Z side.
-  const leftMole=OUTLINE.indexOf(BASIN[0]), rightMole=OUTLINE.indexOf(BASIN.at(-1));
-  revetment(g,[[-1430,250],...OUTLINE.slice(-2),...OUTLINE.slice(0,leftMole+1)].map(at),GROUND);
-  revetment(g,OUTLINE.slice(rightMole,-2).map(at),GROUND);
-  revetment(g,[[1320,250],[-118,250]].map(at),GROUND);
-  for (const part of [OUTER_ARM,HEADLAND]) {
-    const [a,b]=part.slice(0,2), last=part.at(-1);
-    const join=([x,z],[u,v])=>[x+(u-x)*(250-z)/(v-z),250];
-    revetment(g,[join(b,part[2]),...part.slice(2),join(a,last)].map(at),GROUND+.02);
-  }
+  lay(OUTLINE, {...fill, h: GROUND, color: 0xc9c0ab, edge: 'riprap', finish: stationFinish});
+  for (const strand of STRANDS) land(g, rounded(strandOf(strand).map(at), 3), {h: 1.3, color: 0xe3d9bd, kind: 'sand', edge: 'beach', ir: .5});
+  for (const [a0, c0, a1, c1] of JETTIES) { const [[u0, v0], [u1, v1]] = [onIsland([a1, c1]), onIsland([a0, c0])]; lay(rect(u0, v0, u1, v1), {...fill, h: 1.9, color: 0xa39a88, edge: 'riprap', finish: revetmentFinish}); }
+  // (the concrete harbour faces have no stone in front of them)
+  for (const line of [NORTH_SHORE, SPIT_SHORE, ARM_SHORE, WEST_SHORE]) revetment(g, line.map(p => at(onIsland(p))), GROUND);
+  // The dredged water: the approach to the built harbour, and the big basin with its fairway out between the station and the arm.
   channel(g, [[1000, -330], [1000, -760], [960, -1300]].map(at), 330, 14);
-  channel(g, [[220, 455], [1190, 417], [1550, 561], [1940, 642]].map(at), 336, 22);
+  channel(g, [[760, 420], [760, 700], [1330, 700], [1330, 560], [1700, 780], [2150, 830]].map(p => at(onIsland(p))), 330, 19);
   // Keep the game geometry and give the native surface the exact axes
   // and local origin of its slab joints, lettering and wheel paths.
   function pave(points,options,kind,u,v) {
@@ -260,8 +227,9 @@ export function layIsland(g, site) {
   pave(apronOutline(880, 1320, -70, [950, 1250]),concrete,4,880,-70);
   // the harbour's three quays, their faces two metres out from the stone so that it is a wall the water meets
   for (const [x0, z0, x1, z1] of [[818, -264, 1184, -238], [796, -374, 824, -238], [1178, -374, 1206, -238]]) lay(rect(x0, z0, x1, z1), {h: 3, color: 0x8d8e8a, sar: .22, kind: 'concrete', edge: 'wall'});
-  // The head: weathered fill grown over with scrub, and inside it the ground cleared and graded this season, paler than anything round it.
-  laySpit(GRADED, {...fill, h: CLEARED, color: 0xd6cba9, edge: 'none', finish: spitFinish(sx,sz)});
+  for (const [a0, c0, a1, c1] of QUAYS) { const [[u0, v0], [u1, v1]] = [onIsland([a1, c1]), onIsland([a0, c0])]; lay(rect(u0, v0, u1, v1), {h: 3, color: 0x8d8e8a, sar: .22, kind: 'concrete', edge: 'wall'}); }
+  // The station's ground: weathered fill grown over with scrub, and inside it the ground cleared and graded this season, paler than anything round it.
+  laySpit(GRADED, {...fill, h: CLEARED, color: 0xd6cba9, edge: 'none', finish: stationFinish});
   const lights = lightsOf();
   const slab = {sar: .16, ir: .56}, d = draft({lights}), yellow = paint(YELLOW, slab), white = paint(WHITE, slab), cols = [-250, -150, -50, 50, 150, 250], rows = [-80, 0], links = LINKS;
   // Retain the same geometry for the globe, the original lens and shadow
@@ -305,6 +273,9 @@ export function layIsland(g, site) {
     }});
   }
   const {crowns,finish,columns}=islandStreet(g,d,lights,GROUND,at);
+  // Nothing is planted within four metres of the water: the districts were drawn for other shores.
+  const plant = d.streetTree, dry = inset(COAST, 4);
+  d.streetTree = (x, z, ...rest) => { if (within(dry, ...toIsland(d.where(x, z), origin))) plant(x, z, ...rest); };
   d.in(...at([0, 0]), TURN, () => {
       d.in(0, 0, 0, () => {
         // ---- the runway and its taxiways
@@ -386,12 +357,12 @@ export function layIsland(g, site) {
     // ---- the roads: one behind the hangars the length of the base and on to the works, a service road behind the second flight line, the cross streets
     // Bring the haul road along the normal to the gap in the contractor's fence.
     serviceBends(d,GATE_ROAD,8,.116);
-    d.in(...fromSpit([0,0]), -TURN, () => spitMargins(d));
+    d.in(...STATION.at, STATION.yaw, () => spitMargins(d));
     streetGrid(d);
     verges(d,links);
     centralCourts(d);
     eastCourts(d);
-    seawall(d, OUTLINE);
+    seawall(d);
     d.in(0, 0, 0, () => lagoonSide(d), .02);
       // power station: the sets run day and night, so its stacks are the hottest thing on the island
       d.shed(-540, -262, 44, 22, 9, {roof: P.roofGrey, doors: 2, seed: 31});
@@ -465,7 +436,7 @@ export function layIsland(g, site) {
     islandAmenities(d,lights);
     // ---- the head of the island, drawn square to the compass as the works on it are set out: the contractor's fence and gate,
     // the haul road, the wheel tracks to each formation, spoil, materials, plant. Whatever is being built, this is the site.
-    d.in(...fromSpit([0, 0]), -TURN, () => {
+    d.in(...STATION.at, STATION.yaw, () => {
       for (const [x, z] of PADS) { d.plate(x, z, 66, 66, P.graded, .02); for (const sx of [-1, 1]) for (const sz of [-1, 1]) d.pole(x + sx * 30, z + sz * 30, .09, 1.3, P.orange); }
         const routes = [[[-40, 96], [-36, 30], [-30, -30], [-70, -62], [-150, -78], [-150, -92]], [[-30, -30], [40, -52], [130, -62], [130, -80]], [[-70, -62], [-110, -30], [-215, -34], [-240, -90]], [[40, -52], [200, -30], [232, -100], [215, -170]],
           [[-30, -30], [-10, -110], [-20, -190]], [[-240, -90], [-232, -160], [-190, -196], [-60, -202], [-20, -190], [60, -186], [180, -196], [215, -170]]];
@@ -492,11 +463,16 @@ export function layIsland(g, site) {
   finish();
   // palms among the buildings of the base and salt scrub on the head; none on the airfield, where nothing is let grow
   const box = OUTLINE.map(at).reduce((b, [x, z]) => [Math.min(b[0], x), Math.min(b[1], z), Math.max(b[2], x), Math.max(b[3], z)], [Infinity, Infinity, -Infinity, -Infinity]);
-  dress(g, rnd, ...box, {trees: 900, crowns, huts: 0, y: GROUND, keep: (x, z) => { const [u, v] = toIsland([x, z], origin), [hx, hz] = [x - sx, z - sz];
-    return !d.taken(x, z, 7) && (within(SCRUB, hx, hz) ? !within(GRADED, hx, hz) && hash(Math.round(u), Math.round(v)) < .5 : u > -735 && u < 1500 && v < -212 && v > -392 && !(u > 780 && u < 1220 && v < -232)); }});
+  dress(g, rnd, ...box, {trees: 900, crowns, huts: 0, y: GROUND, keep: (x, z) => { const [u, v] = toIsland([x, z], origin), [hx, hz] = toStation(x, z), k = hash(Math.round(u), Math.round(v));
+    if (d.taken(x, z, 7) || !within(dry, u, v)) return false;
+    if (within(SCRUB, hx, hz)) return !within(GRADED, hx, hz) && k < .5;
+    if (u > -735 && u < 1500 && v < -212 && v > -392) return !(u > 780 && u < 1220 && v < -232);
+    // the south-western end, the ground outside the yards and the head of the arm
+    return (u > 1500 || v < -392) && k < .55;
+  }});
   // Harbour craft at the quays.
   const boats=[];
-  for (const [kind, u, v, side, heading] of [['tug', 900, -264, -1, BEARING], ['barge', 1060, -264, -1, BEARING + 180], ['workboat', 824, -330, 1, BEARING + 90]]) {
+  for (const [kind, u, v, side, heading] of [['tug', 900, -264, -1, BEARING], ['barge', 1060, -264, -1, REAL_BEARING], ['workboat', 824, -330, 1, BEARING + 90]]) {
     const s = ship(kind, 0, 0, heading), off = 2.2 + s.userData.B / 2, [x, z] = at(side < 0 ? [u, v - off] : [u + off, v]);
     s.position.set(x, 0, z); Object.assign(s.userData, {x, z}); g.add(s);
     boats.push(s);
@@ -540,10 +516,13 @@ export const fieryCross = {
   // radars, and the tarpaulins. The cleared site round them belongs to the place and is drawn with the island.
   RADARS(g, v, ccd, rnd, {shared = false} = {}) {
     if (!shared) layIsland(g, 'RADARS');
-    const pads = PADS, top = raised(g, CLEARED);
+    // everything here is laid out in the works' own frame, which stands at the station
+    const works = new THREE.Group(), [ox, oz, facing] = stationIn(SITES.RADARS), pads = PADS;
+    works.position.set(ox, 0, oz); works.rotation.y = facing; works.name = 'station'; g.add(works); works.updateMatrixWorld(true);
+    const evidence = pads.map(p => [...toSite(fromStation(p), SITES.RADARS), 55]), top = raised(works, CLEARED);
     top.name = 'pads';
     for (const [x, z] of pads) things.pad(top, x, z, 62, v !== 'benign');
-    if (ccd) { for (const [x, z] of pads) { things.tarp(top, x, z, 50, 44); things.tarp(top, x + 60, z + 46, 30, 16); } return pads.map(([x, z]) => [x, z, 55]); }
+    if (ccd) { for (const [x, z] of pads) { things.tarp(top, x, z, 50, 44); things.tarp(top, x + 60, z + 46, 30, 16); } return evidence; }
     if (v === 'true') {
       pads.forEach(([x, z], i) => things.radar(top, x, z, i * 1.3));
       // the cable runs: open trenches from each shelter's set out through the pad's open side to the site's generator hut
@@ -551,11 +530,11 @@ export const fieryCross = {
       d.trench([[pads[0][0] + 26, pads[0][1] + 18], [pads[0][0] + 26, pads[0][1] + 44], [-22, -40]]); d.trench([[pads[1][0] + 26, pads[1][1] + 18], [pads[1][0] + 26, pads[1][1] + 44], [2, -40]]);
       d.box(-10, -40, 9, 5, 3.2, tone8(0x8f958a, .9, .8)); d.plate(-10, -40, 8.6, 4.6, P.roofGrey, 3.22); d.cyl(-7, -41.5, .25, 1.4, P.hot, 3.2); d.lie(-10, -35.6, .8, 3, P.tank, 1, 0);
       d.materials(-40, -66, 'drums', {n: 3, seed: 2}); d.stain('damp', -10, -40, 20, 14, 0, true);
-      d.build(g, CLEARED).name = 'cable runs';
+      d.build(works, CLEARED).name = 'cable runs';
     }
     if (v === 'benign') { things.dome(top, pads[0][0], pads[0][1]); things.plant(top, pads[1][0], pads[1][1]); }
     if (v === 'different') { for (const [x, z] of pads) { things.tel(top, x - 14, z - 6, .5); things.tel(top, x + 14, z + 8, .5); } things.truck(top, 0, -86, .2); things.mobileCrane(top, 14, -70, 30); }
-    return pads.map(([x, z]) => [x, z, 55]);
+    return evidence;
   },
   // ------------------------------------------------------------------ Fiery Cross Reef, apron
   // Its own: what stands on the apron. The apron's own frame is the island's, so the stands are given as they are painted.

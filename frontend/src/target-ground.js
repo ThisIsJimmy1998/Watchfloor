@@ -101,6 +101,12 @@ function lagoon(g, outline, {depth = 15, rim = null, apron = {depth: 5, width: 8
   note(g, {type: 'lagoon', outline, depth, rim, apron, reef: coral, zones, patches});
   return marker(g);
 }
+// A surveyed bed (reef-survey.js reefBed): what lies under the water, in the scene's own metres. It is laid over every
+// shoal and lagoon the scene draws, and under its channels, shores and lands.
+function sounding(g, bed) {
+  note(g, {type: 'sounding', ...bed});
+  return marker(g);
+}
 // A channel cut `depth` metres deep and `width` wide along a path, through whatever shoals it crosses.
 function channel(g, path, width, depth) {
   note(g, {type: 'channel', path, width, depth});
@@ -123,7 +129,7 @@ const place = (name, {sites, sea: water}, lay) => ({name, sites, sea: water, lay
 function stand(g, where, site, {shared = false} = {}) {
   if (!where.records) {
     const noted = gathered(() => where.lay(new THREE.Group())), pick = type => noted.filter(r => r.type === type).map(({g: _, mesh, ...r}) => r);
-    where.records = {lands: pick('land'), shoals: pick('shoal'), lagoons: pick('lagoon'), channels: pick('channel')};
+    where.records = {lands: pick('land'), shoals: pick('shoal'), lagoons: pick('lagoon'), channels: pick('channel'), soundings: pick('sounding')};
   }
   const at = where.sites[site];
   note(g, {type: 'place', place: where, records: where.records, site, shared});
@@ -920,5 +926,5 @@ function finishGround(group, extent) {
   group.userData.onGroundReady?.();
 }
 
-export {random, sea, land, rect, dress, raised, shelf, blob, shallows, reef, lagoon, channel, place, stand, curved, rounded, grid, wake, finishGround};
+export {random, sea, land, rect, dress, raised, shelf, blob, shallows, reef, lagoon, channel, sounding, place, stand, curved, rounded, grid, wake, finishGround};
 export const _test = {kindOf, measure, KINDS};

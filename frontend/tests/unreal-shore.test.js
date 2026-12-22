@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import {readFileSync} from 'node:fs';
 import {buildTargetScene} from '../src/target-scenes.js';
 import {layIsland,SITES,toSite} from '../src/scenes-reef.js';
+import {onIsland} from '../src/reef-plan.js';
 import {shoal,SCARBOROUGH} from '../src/scenes-sea.js';
 import {headland,reefBed,shoreline} from '../src/unreal-shore.js';
 import {setCurve} from '../src/earth-curve.js';
@@ -26,19 +27,19 @@ test('Fiery Cross follows one exposed perimeter, with the harbour quays and buri
   layIsland(a,'RADARS');
   layIsland(b,'FIGHTERS');
   a.position.set(SITES.RADARS[0],0,SITES.RADARS[1]);
-  for (const [x,z] of [[418,-1913],toSite([22,-400]),toSite([262,250]),toSite([-100,674]),toSite([1580,528])]) {
+  for (const [x,z] of [toSite(onIsland([1000,-118])),toSite(onIsland([-1100,-176])),toSite(onIsland([-300,841])),toSite(onIsland([1000,934])),toSite(onIsland([1818,300]))]) {
     const local=view(a,x,z,84);
     assert(local.length>=2);
     assert.deepEqual(poses(local),poses(view(b,x,z,84)));
   }
-  for (const p of [[-850,250],[1000,-262],[822,-310],[1480,250]]) {
+  for (const p of [onIsland([1000,252]),[1000,-262],[822,-310],onIsland([652,500])]) {
     assert.equal(view(b,...toSite(p),35).length,0);
   }
-  for (const patch of view(b,...toSite([22,-400]),120)) {
+  for (const patch of view(b,...toSite(onIsland([1000,-118])),120)) {
     const m=new THREE.Matrix4().fromArray(patch.m);
-    // The crest must stand on the landward side of the western face.
+    // The crest must stand on the landward side of the seaward face.
     const normal=new THREE.Vector3(0,0,1).transformDirection(m);
-    const [x,z]=toSite([22,-399]), [u,v]=toSite([22,-400]);
+    const [x,z]=toSite(onIsland([1000,-117])), [u,v]=toSite(onIsland([1000,-118]));
     assert(normal.x*(x-u)+normal.z*(z-v)>.9999);
   }
 });

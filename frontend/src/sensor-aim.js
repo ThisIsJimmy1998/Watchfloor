@@ -21,6 +21,7 @@ import {aircraftAt, lookAt, targetsFor, effectsAt, siteState, STEP} from './game
 import {cloudFraction, cflos} from './weather-field.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {aimPoint, SEARCH, searchKind} from './tracks.js';
+import {STATION_FROM_RADARS} from './reef-plan.js';
 import {anchorOf, groundRange, horizonDip, LIMITS} from './sensor-horizon.js';
 import {nearbyRed} from './red-patrols.js';
 import {withCountries} from './country-places.js';
@@ -58,6 +59,18 @@ function passWeight(pass, from, t) {
   return 1 - arrive((t - pass.end) / AIM.release);
 }
 
+// Where the picture of a requirement is centred. The rules' point is what every access, range, angle and sharpness is
+// worked out at, and it is not moved. But the real island is drawn where the island is, and the radar station of Fiery
+// Cross stands a kilometre from the point the RADARS rule names, which is open sea. The picture of such a site is centred on
+// the subject itself, [east, south] metres from the rule's point; steering is measured from there, and an exposure's `aim`
+// is recorded from the rule's point as ever.
+export const SUBJECT = {RADARS: STATION_FROM_RADARS};
+const subjectOf = pir => !pir.aim && SUBJECT[pir.key] || [0, 0];
+export function subjectPoint(pir, t) {
+  const at = aimPoint(pir, t), [x, z] = subjectOf(pir);
+  return x || z ? toGeo(at, x, z) : at;
+}
+
 // A satellite's aim. `selected` is the requirement the operator has chosen among those in reach, if any;
 // `reach` the requirements the rules say it can image now (a pass's times are rounded to the second, and a
 // pass that only grazes the elevation limit can be inside them and still out of reach).
@@ -78,7 +91,7 @@ export function satelliteAim(world, sim, sat, t, selected = null, reach = null) 
     }
   }
   // (a subject under way is cued at its estimate, which is where its accesses were worked out)
-  const cueAt = cue ? aimPoint(cue, t) : null, point = cue ? toward(idle, cueAt, km(idle, cueAt) * weight) : {lat: idle.lat, lon: idle.lon};
+  const cueAt = cue ? subjectPoint(cue, t) : null, point = cue ? toward(idle, cueAt, km(idle, cueAt) * weight) : {lat: idle.lat, lon: idle.lon};
   return {point: {lat: point.lat, lon: point.lon}, idle: {lat: idle.lat, lon: idle.lon}, cue, cueAt: cueAt && {lat: cueAt.lat, lon: cueAt.lon}, weight, phase, pass, from: positionAt(sat.route, t)};
 }
 
@@ -116,7 +129,7 @@ export function aircraftAim(world, sim, asset, t, selected = null, targets = nul
     const pir = sim.pirs.find(p => p.id === at.pir), reach = reachOf(profile);
     if (pir) { const slant = lookAngles(aimPoint(pir, t), at).slantKm; weight = arrive(1 - (slant - reach) / (AIM.runIn * reach)); if (weight > 0) { cue = pir; phase = 'approach'; } }
   }
-  const cueAt = cue ? aimPoint(cue, t) : null, point = cue ? toward(idle, cueAt, km(idle, cueAt) * weight) : idle;
+  const cueAt = cue ? subjectPoint(cue, t) : null, point = cue ? toward(idle, cueAt, km(idle, cueAt) * weight) : idle;
   return {point: {lat: point.lat, lon: point.lon}, idle: {lat: idle.lat, lon: idle.lon}, cue, cueAt: cueAt && {lat: cueAt.lat, lon: cueAt.lon}, weight, phase, from: at, profile, heading};
 }
 
@@ -151,7 +164,7 @@ export function lookFrom(world, source, from, mode, point, t, profile = null) {
 // untouched. Steered, the geometry, sharpness, sun and cloud are those of the point looked at; what OPFOR is
 // doing to the pass, the delivery and the deception belong to the requirement and stay.
 export function steeredLook(world, source, from, base, pir, pan, t, profile = null) {
-  const cue = aimPoint(pir, t);
+  const cue = subjectPoint(pir, t);
   if (!pan || (!pan.x && !pan.z)) return {...base, at: {lat: cue.lat, lon: cue.lon}};
   const at = toGeo(cue, pan.x, pan.z);
   // a radar's sharpness against this requirement is the rules' (a ship-imaging radar is coarse ashore): only its geometry moves
@@ -278,8 +291,8 @@ export const placeOn = (pir, shot, point) => toGeo(refOf(pir, shot), point.x, po
 // nothing. `visible(view, pir)` is the share of a requirement's evidence a view shows (sensor-view.js).
 export function exposureOf(world, sim, source, t, sight, size, visible) {
   const offer = x => {
-    const ref = aimPoint(x.pir, t), own = x.pir.id === sight.chosen.pir.id, offset = own ? sight.steer : toLocal(ref, sight.at);
-    const look = own ? sight.look : sightOf(world, sim, source, t, {selected: x.pir.id, pan: offset, field: sight.field, size, mode: sight.mode, feed: sight.feed}).look, frame = exposureFrame(sight, x.pir);
+    const ref = aimPoint(x.pir, t), own = x.pir.id === sight.chosen.pir.id, [sx, sz] = subjectOf(x.pir), offset = own ? {x: sight.steer.x + sx, z: sight.steer.z + sz} : toLocal(ref, sight.at);
+    const look = own ? sight.look : sightOf(world, sim, source, t, {selected: x.pir.id, pan: {x: offset.x - sx, z: offset.z - sz}, field: sight.field, size, mode: sight.mode, feed: sight.feed}).look, frame = exposureFrame(sight, x.pir);
     // (a requirement whose sensor limits do not let it look here is not offered)
     if (!own && (!look.at || km(look.at, sight.at) > .05)) return null;
     const view = {...sight.view, ...look, at: sight.at, ...frame, flare: look.dazzle ? {lat: ref.lat, lon: ref.lon} : null};
