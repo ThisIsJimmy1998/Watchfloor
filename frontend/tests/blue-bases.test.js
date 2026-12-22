@@ -17,6 +17,8 @@ const {sightOf, basesInView, noPicture, fieldWords} = await import('../src/blue-
 const {sightOf: ruledSight} = await import('../src/sensor-aim.js');
 const {standing} = await import('../src/sensor-view.js');
 const {buildBaseScene, BASE_KEYS} = await import('../src/scenes-blue.js');
+const {yardOf} = await import('../src/airfield-detail.js');
+const {insideBy} = await import('../src/geo-terrain.js');
 const {blueModel, groundCrew} = await import('../src/blue-aircraft.js');
 const {steeringWind} = await import('../src/weather-visuals.js');
 const {toLocal} = await import('../src/world-frame.js');
@@ -362,6 +364,12 @@ test('each base is built as a place: its runways, taxiways, apron and stands are
     assert.ok(shader.uniforms.wfLeafMap.value.generateMipmaps, 'leaf detail filters out at height');
     assert.ok(shader.uniforms.wfSensor && shader.fragmentShader.includes('wfSensor < 1.5'), 'the treeline retains the kit sensor modes');
     assert.ok(shader.vertexShader.includes('wfBranch = position') && shader.fragmentShader.includes('texture2D(wfLeafMap'));
+    // where the survey draws the country, the field keeps the service yards seen from its holding pads, shells and all
+    const {claim} = scene.group.userData.ground;
+    if (claim) for (const dir of [1, -1]) for (const du of [-100, 0, 100]) {
+      const yard = yardOf(F, dir);
+      assert.ok(insideBy(claim.outline, ...toSite(F, [yard.u + du, yard.v])) > 0, `${place.base}: the yard at ${yard.u + du}`);
+    }
     // the lamps come on with the dusk at the base and go off with the day
     const night = scene.group.getObjectByName('airfield lights').material.uniforms.uNight, noon = ((12 - place.lon / 15 + 24) % 24) * 3600;
     scene.animate(noon); assert.equal(night.value, 0);

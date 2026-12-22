@@ -487,7 +487,7 @@ function gallery(d, u, v, floors, trim, seed) {
 // and the Guam sheds are between the parallel strips, away from the ramps.
 export function yardOf(F, dir) {
   const guam = F.id === 'ANDERSEN', luzon = F.id === 'BASA';
-  const u = guam ? -dir * 1970 : luzon ? -dir * 1510 : dir < 0 ? 1261 : -1662;
+  const u = guam ? -dir * 1970 : luzon ? -dir * 1510 : dir < 0 ? 1190 : -1662;   // (at Puerto Princesa the eastern one ends where the real beach begins)
   return {u, v: guam ? 128 : luzon ? 210 : -180, guam, luzon};
 }
 const shells = {garage, gallery, canopyHall, depot};
@@ -540,7 +540,7 @@ export function yardAccess(d, F) {
     link([edge(-1,1), [2177.68,161]]);
   } else {
     link([edge(1,-1), [-1850,-147], [-1910,-212], [-1938,-395], toField(F, [-1970,-570])]);
-    link([edge(-1,-1), [1084,-147], [1040,-201], [1040,-449]]);
+    link([edge(-1,-1), [1040,-160], [1040,-449]]);
   }
 }
 
