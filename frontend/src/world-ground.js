@@ -425,6 +425,6 @@ export function createWorldGround(native = null) {
     land.mask.dispose();
     for (const m of [sea.mesh, land.mesh]) m.material.dispose();
   }
-  return {sea: sea.mesh, land: country, sheet: land.mesh, landMask: land.mask, towns: towns.group, chart, update, survey, geo, dispose, coast: field, field: () => current};
+  return {sea: sea.mesh, land: country, sheet: land.mesh, landMask: land.mask, towns: towns.group, chart, update, survey, geo, landStats: () => { const land = geo.stats(); return {...land, pending: land.pending + (surveyed ? plants.stats().left : 0), planted: plants.stats().squares}; }, dispose, coast: field, field: () => current};
 }
 export const _test = {distances, surveyedShore, seaAt, CELLS, SPAN, LAP};

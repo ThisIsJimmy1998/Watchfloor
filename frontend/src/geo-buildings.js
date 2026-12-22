@@ -7,7 +7,7 @@ import {placeTile} from './geo-terrain.js';
 import {M_DEGREE} from './geo-tiles.js';
 
 export const SQUARE = .02;                     // degrees: two kilometres and a bit
-const KEEP = 14, NEAR = 5200, FAR = 15000, MOST = 8, BUDGET = 9e5;                     // (vertices in one picture)
+const KEEP = 14, NEAR = 5200, FAR = 15000, MOST = 8, BUDGET = 4e5;                     // (vertices in one picture)
 export function createGeoBuildings(terrain) {
   const group = new THREE.Group(), lights = {value: 0}, material = cityMaterial(lights), kept = new Map();
   group.name = 'surveyed towns';
@@ -63,7 +63,7 @@ export function createGeoBuildings(terrain) {
     };
     look(eye, NEAR); if (aim) look(aim, Math.min(FAR, 4600));
     const list = [...wanted.values()].sort((a, b) => a.d - b.d).slice(0, MOST);
-    let room = BUDGET;
+    let room = eye.y < 40 ? BUDGET / 4 : BUDGET;             // (from an apron only the first streets show over the fence)
     for (const {e, sample} of list) {
       e.used = clock; kept.set(e.key, e);
       if (e.state === 'none') { if (asking < 3) { asking++; e.state = 'asked'; const id = frameId; terrain.store.build({west: e.west, south: e.south, size: SQUARE, at: e.at, cx: e.cx, cz: e.cz, claims}, data => made(e, data, id)); } continue; }
