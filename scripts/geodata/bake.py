@@ -48,7 +48,7 @@ def smooth(a, b, x):
 
 
 class Cache:
-    def __init__(self, root): self.root = pathlib.Path(root); self.memo = {}
+    def __init__(self, root): self.root = pathlib.Path(root); self.memo = {}; self.shore = {}
     def tiles(self, level):
         ext = "etopo.npz" if level == 0 else "dem.npz"
         return sorted(tuple(int(v) for v in p.name.split(".")[0].split("_")) for p in (self.root / str(level)).glob("*." + ext))
@@ -72,17 +72,34 @@ class Cache:
 
 
 # Recent Sentinel-2 is stored as the square root of reflectance; these curves give it the look of the 2016 mosaic, which
-# the coarser levels wear. Fitted once over the land that both show (docs/GEODATA.md). One row a channel.
-LOOK_AT = [0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 255]
-LOOK = [[0, 6, 16, 30, 50, 74, 100, 128, 155, 180, 201, 218, 231, 247, 255]] * 3
+# the coarser levels wear. Fitted once over the land that both show (docs/GEODATA.md). One pair of rows a channel.
+LOOK = [([0, 32, 43, 54, 67, 79, 89, 102, 123, 140, 160, 200, 255], [0, 22, 38, 53, 70, 94, 118, 153, 200, 222, 236, 249, 255]),
+        ([0, 48, 57, 63, 71, 78, 86, 98, 119, 135, 160, 200, 255], [0, 45, 64, 75, 89, 104, 122, 154, 201, 224, 239, 250, 255]),
+        ([0, 34, 42, 49, 58, 68, 78, 90, 110, 126, 160, 200, 255], [0, 40, 52, 62, 73, 87, 103, 128, 172, 202, 236, 250, 255])]
 
 
 def recent(cache, t):
     """A tile's recent colour in the look of the mosaic, with its near-infrared reflectance, or None."""
     a = cache.grid(2, *t, "rec.jpg"); b = cache.grid(2, *t, "nir.jpg")
     if a is None or b is None: return None
-    rgb = np.stack([np.interp(a[..., c], LOOK_AT, LOOK[c]) for c in range(3)], -1)
-    return np.rint(rgb).astype(np.uint8), (a / 255.) ** 2, (b / 255.) ** 2
+    rgb, nir = (a / 255.) ** 2, (b / 255.) ** 2
+    # Water returns no near-infrared, so what the sea shows there is the sun's glitter and haze, equal in every band: take it off.
+    # (Only on open water: ponds, rivers and dark roofs keep their colour.)
+    open_water = smooth(.5, .9, nd.uniform_filter((nir < .12).astype(np.float32), 61, mode="nearest"))
+    haze = nd.uniform_filter(np.maximum(nir - .004, 0), 3) * (1 - smooth(.07, .12, nir)) * open_water; rgb = np.maximum(rgb - .9 * haze[..., None], rgb * .25)
+    look = np.stack([np.interp(255 * np.sqrt(rgb[..., c]), *LOOK[c]) for c in range(3)], -1)
+    return np.rint(look).astype(np.uint8), rgb, nir
+
+
+def shore_nodes(cache, t):
+    """Whether each node of a tile looks dry, and its reflectance. White cloud left in the median is not land."""
+    if t not in cache.shore:
+        r = recent(cache, t); cache.shore[t] = None
+        if r:
+            i = np.minimum((np.arange(NODES[2]) * (1000 / (NODES[2] - 1))).astype(int), 999); cut = np.ix_(i, i)
+            rgb = nd.uniform_filter(r[1].astype(np.float32), (3, 3, 1))[cut]
+            cache.shore[t] = (nd.uniform_filter(r[2].astype(np.float32), 3)[cut] > .11) & (rgb[..., 2] < .28), rgb.astype(np.float32)
+    return cache.shore[t]
 
 
 def made_ground(cache, x, y, pad):
@@ -91,12 +108,12 @@ def made_ground(cache, x, y, pad):
     n = NODES[2]; m = n - 1; size = n + 2 * pad; dry = np.zeros((size, size), bool); rgb = np.full((size, size, 3), np.nan, np.float32)
     for dy in (-1, 0, 1):
         for dx in (-1, 0, 1):
-            r = recent(cache, (x + dx, y + dy))
+            r = shore_nodes(cache, (x + dx, y + dy))
             if r is None: continue
-            i = np.minimum((np.arange(n) * (1000 / m)).astype(int), 999); oy, ox = pad - dy * m, pad + dx * m
-            r0, r1, c0, c1 = max(0, oy), min(size, oy + n), max(0, ox), min(size, ox + n); cut = np.ix_(i, i)
-            dry[r0:r1, c0:c1] = (nd.uniform_filter(r[2].astype(np.float32), 3) > .11)[cut][r0 - oy:r1 - oy, c0 - ox:c1 - ox]
-            rgb[r0:r1, c0:c1] = nd.uniform_filter(r[1].astype(np.float32), (3, 3, 1))[cut][r0 - oy:r1 - oy, c0 - ox:c1 - ox]
+            oy, ox = pad - dy * m, pad + dx * m
+            r0, r1, c0, c1 = max(0, oy), min(size, oy + n), max(0, ox), min(size, ox + n)
+            dry[r0:r1, c0:c1] = r[0][r0 - oy:r1 - oy, c0 - ox:c1 - ox]
+            rgb[r0:r1, c0:c1] = r[1][r0 - oy:r1 - oy, c0 - ox:c1 - ox]
     return nd.binary_opening(dry, np.ones((3, 3))), rgb
 
 
@@ -308,7 +325,7 @@ def fit_runways(cache, runways):
             x, y = codec.tile_of(o, a, per); g = cache.grid(2, x, y, "dem.npz")
             h.append(np.nan if g is None else g[min(m, round((y + 1 - a * per) * m)), min(m, round((o * per - x) * m))] / 10)
         h = np.array(h); ok = ~np.isnan(h)
-        if ok.sum() < 60: continue
+        if ok.sum() < 60 or np.nanmedian(h) < .6: continue      # (on land made since GLO-30 there is nothing to fit)
         for _ in range(4):                                  # (aircraft and vehicles stand proud of the pavement: drop outliers)
             fit = np.polynomial.polynomial.polyfit(t[ok] * 2 - 1, h[ok], 4); d = h - np.polynomial.polynomial.polyval(t * 2 - 1, fit)
             ok = ~np.isnan(h) & (np.abs(d) < max(.8, 2 * np.nanstd(d[ok])))
