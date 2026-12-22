@@ -42,14 +42,18 @@ export const bedColour = /* glsl */`
   // ---- the bed. Coral sand is nearly white; the bed of a mainland harbour is grey-brown mud.
   float inner = wfIsland < .5 && wfEstuary < .5 && charted > .01 ? max(0., charted - bed.a) : 0.;
   vec2 rockXY = wp + (lump.rb - .5) * 16. + (broad.ga - .5) * 37.;
-  vec4 fine = wfGrain((seaXY + .9 * drift) / 4.3), head = wfGrain(rockXY / 13. + 11.);
-  vec4 turf = wfGrain((rockXY + (head.ba - .5) * 15.) / 27. + 4.), rubble = wfGrain(wp / 1.3 + 2.), gravel = wfGrain(rockXY / 3.1);
-  vec4 plain = wfGrain((wp + 60. * (broad.rg - .5)) / 390. + 6.4);
+  vec4 fine = wfGrain((seaXY + .9 * drift) / 4.3), rubble = wfGrain(wp / 1.3 + 2.);
+  // (over deep water no bed is seen, and most of the sea is deep: leave its noise unread there)
+  vec4 head = vec4(.5), turf = vec4(.5), gravel = vec4(.5), plain = vec4(.5);
+  if (depth < 60.) {
+    head = wfGrain(rockXY / 13. + 11.); gravel = wfGrain(rockXY / 3.1);
+    turf = wfGrain((rockXY + (head.ba - .5) * 15.) / 27. + 4.); plain = wfGrain((wp + 60. * (broad.rg - .5)) / 390. + 6.4);
+  }
   // streaks of sand and rubble down the slope, at two breadths
   float combA = lump.g, combB = turf.b;
   if (reef > .1 && depth < 16. && inner < .35) { combA = wfCombed(wp + 3. * head.rg, downhill, 7.); combB = wfCombed(wp + 7. * turf.rg, downhill, 21.); }
   float comb = .55 * combA + .45 * combB;
-  vec3 coralSand = vec3(.42, .405, .335) * (.84 + .3 * lump.r) * (.93 + .14 * fine.b);
+  vec3 coralSand = vec3(.46, .445, .37) * (.84 + .3 * lump.r) * (.93 + .14 * fine.b);
   vec3 mud = vec3(.23, .215, .16) * (.86 + .28 * lump.r);
   vec3 sand = mix(mud, coralSand, reef);
   // (finer, greyer and darker on the lagoon floor, where little of it is ever stirred)
@@ -79,6 +83,10 @@ export const bedColour = /* glsl */`
   float algal = smoothstep(.3, .7, .3 * turf.r + .2 * gravel.b + .3 * combB + .2 * plain.b);
   vec3 pavement = mix(vec3(.265, .25, .195), vec3(.115, .125, .085), algal) * (.72 + .28 * rubble.g + .28 * gravel.r);
   pavement = mix(pavement, vec3(.4, .385, .31), smoothstep(.55, .85, .6 * combA + .4 * plain.r) * .55);
+  // Close in, the pavement is knobs and small heads of coral with pools and cracks of shadow between them.
+  float knobs = smoothstep(.34, .66, .42 * gravel.r + .33 * rubble.g + .25 * fine.r), near = 1. - smoothstep(.3, 1.6, wfPixel);
+  pavement *= mix(1., .5 + .95 * knobs, near);
+  pavement = mix(pavement, vec3(.05, .062, .05), near * .5 * smoothstep(.62, .8, .5 * gravel.a + .3 * rubble.b + .2 * head.b));
   floorTint = mix(floorTint, pavement, flat_);
 
   // ---- the water. Red dies in the first few metres, green carries, blue carries furthest: down to the bed and back up.
