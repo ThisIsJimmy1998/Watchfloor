@@ -84,14 +84,14 @@ vec3 cirrus(vec3 ray, float b, vec3 sky) {
   p = mat2(.8, .6, -.6, .8) * p;
   // (falling ice drawn out along the wind aloft: fine straight fibres that lean a little together, in patches, and only
   // where the weather field has moisture enough to have cloud near by)
-  float sheet = textureLod(hNoise, p / 392000., 1.).r, lean = textureLod(hNoise, p / 340000. + .31, 3.).r - .5;
-  vec2 along = vec2(p.x, p.y + 21000. * lean);
+  float sheet = textureLod(hNoise, p / 392000., 1.).r, lean = textureLod(hNoise, p / 760000. + .31, 4.).r - .5;
+  vec2 along = vec2(p.x, p.y + 30000. * lean);
   float lod = log2(max(last * hPix * 4. / 60., 1.));
   float strand = textureLod(hNoise, along / vec2(118000., 9100.), 1.).r;
   float hair = textureLod(hNoise, along / vec2(47000., 2300.) + .17, max(0., lod - 3.)).r;
   float fine = textureLod(hNoise, along / vec2(16000., 610.) + .53, max(0., lod - 1.)).r;
   float moist = texture2D(hFar, (mapOf(at) - hFarBox.xy) / hFarBox.zw).r;
-  float ice = smoothstep(.42, .78, sheet) * smoothstep(.36, .9, .52 * strand + .3 * hair + .22 * fine) * (.3 + .7 * smoothstep(.02, .3, moist));
+  float ice = smoothstep(.42, .78, sheet) * smoothstep(.36, .9, .52 * strand + .3 * hair + .22 * fine) * (.14 + .86 * smoothstep(.02, .3, moist));
   ice *= (1. - smoothstep(85000., 260000., last)) * (1. - smoothstep(7500., 10800., hAlt));
   float mu = dot(at, hSunDir) / (RE + 11600.);
   vec3 light = sunThrough(11600., mu) * hSunL;

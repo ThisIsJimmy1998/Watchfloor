@@ -94,6 +94,15 @@ function gazeShadow(free, eye, aim, width, shown = []) {
     height:free.alt-free.agl, radius, local, whole:true};
 }
 
+// The middle of a shadow map laid about a place, moved to the nearest whole texel of a grid that is fixed to the ground.
+const UP = new THREE.Vector3(0, 1, 0), across = new THREE.Vector3(), along = new THREE.Vector3();
+function shadowFoot(spot, y, dir, texel, out) {
+  across.crossVectors(UP, dir).normalize(); along.crossVectors(dir, across);
+  out.set(spot.x, y, spot.z);
+  const u = out.dot(across), v = out.dot(along);
+  return out.addScaledVector(across, Math.round(u / texel) * texel - u).addScaledVector(along, Math.round(v / texel) * texel - v);
+}
+
 // Cloud structure: one tile of fine cumulus, five kilometres across. Over a site that was all a picture ever
 // saw of it; a swath tens of kilometres wide would show it repeating. So the tile is laid at three sizes, each
 // turned from the last and none a multiple of another: cumulus, clumps of cumulus, and banks with clear lanes
@@ -832,7 +841,7 @@ function initializeSensorView(world, build, renderer) {
   // in 2048 texels is 0.7 m a texel at best, coarser than a wing, and a depth bias scaled to the whole site
   // swallows the shadow of anything lower than a few metres. Across a wide swath nothing that casts a shadow
   // is as large as a pixel, and the map is not drawn at all.
-  const UP = new THREE.Vector3(0, 1, 0), across = new THREE.Vector3(), along = new THREE.Vector3(), foot = new THREE.Vector3();
+  const foot = new THREE.Vector3();
   function fitShadow(spot, dir, preview = false) {
     if (!sun.castShadow) return;
     const local = spot.local || 0;
@@ -851,9 +860,7 @@ function initializeSensorView(world, build, renderer) {
     const d = radius * 4 + 2000, cam = sun.shadow.camera, texel = 2 * radius / sun.shadow.mapSize.x;
     const y = spot.height ?? 0;
     // The map moves over the ground by whole texels, so the edge of a shadow does not crawl as the picture moves.
-    across.crossVectors(UP, dir).normalize(); along.crossVectors(dir, across);
-    const u = spot.x * across.x + y * across.y + spot.z * across.z, v = spot.x * along.x + y * along.y + spot.z * along.z;
-    foot.set(spot.x, y, spot.z).addScaledVector(across, Math.round(u / texel) * texel - u).addScaledVector(along, Math.round(v / texel) * texel - v);
+    shadowFoot(spot, y, dir, texel, foot);
     sun.position.copy(foot).addScaledVector(dir, d); sun.target.position.copy(foot); sun.target.updateMatrixWorld();
     Object.assign(cam, {left: -radius, right: radius, top: radius, bottom: -radius, near: d - radius * 1.5 - 200, far: d + radius * 1.5 + 200}); cam.updateProjectionMatrix();
     sun.shadow.radius = 1 + 1.55*local;
@@ -1235,4 +1242,4 @@ function initializeSensorView(world, build, renderer) {
   return {frame: draw, visible, prepare, dispose, reset, suspend, nativePending: native?.pending, nativeSample: native?.current, context: () => renderer.getContext(), frameId: () => frame?.id || null,
     stats: () => ({redAir: [...flock.values()].filter(e=>e.holder.visible && e.holder.userData.red).length, traffic: [...flock.values()].filter(e => e.holder.visible && e.visitor).length, ...drawn, ...(native ? {nativeSample:native.current(),nativeSettled:native.settled()} : {}), scenes: [...built.keys()], frame: frame?.id, vessels: fleet.count()})};
 }
-export const _test = {aircraftSlot, createSurfaceFleet, pose, gazeShadow, clouds, coverField, place, setCrop, windowOf, NEIGHBOUR_KM};
+export const _test = {shadowFoot, aircraftSlot, createSurfaceFleet, pose, gazeShadow, clouds, coverField, place, setCrop, windowOf, NEIGHBOUR_KM};

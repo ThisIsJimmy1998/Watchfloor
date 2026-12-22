@@ -339,7 +339,7 @@ export function setSky(renderer, {sun, haze = HAZE, overcast = 0, grey = overcas
   const u = skyUniforms;
   u.wfSunWay.value.copy(sun); u.wfHaze.value = haze; u.wfOvercast.value = overcast; wfGrey.value = grey; u.wfExposure.value = exposure;
   u.wfSunE.value.set(...SUN_E).multiplyScalar(lamp);
-  u.wfNightAir.value.set(.0003, .0004, .0006);
+  u.wfNightAir.value.set(.00018, .00027, .00048);
   u.wfSunLight.value.copy(sunLight); u.wfSkyLight.value.copy(skyLight); u.wfGroundLight.value.copy(groundLight);
   const key = [sun.x.toFixed(2), sun.y.toFixed(3), sun.z.toFixed(2), haze.toExponential(1), grey.toFixed(2), lamp.toFixed(3), skyLight.y.toFixed(2), groundLight.y.toFixed(2)].join('/');
   if (renderer && (key !== skyKey || drawnBy !== renderer)) { skyKey = key; drawnBy = renderer; stamp++; drawSky(renderer); }

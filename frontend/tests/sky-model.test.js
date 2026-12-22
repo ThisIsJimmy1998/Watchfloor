@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import {_test as view} from '../src/sensor-view.js';
 import {airPath, airToward, airSpan, daylight, lightOn, skyRadiance, sunThrough, skyUniforms, skyGLSL, toneOf, horizonMu, SUN_E, HAZE} from '../src/sky-model.js';
 
 const lum = c => .2126 * c[0] + .7152 * c[1] + .0722 * c[2];
@@ -68,4 +69,14 @@ test('the table the shaders read is finite and what they need is exported', () =
   const {data} = skyUniforms.wfAirTable.value.image;
   for (const v of data) assert.ok(Number.isFinite(THREE.DataUtils.fromHalfFloat(v)));
   for (const name of ['wfSkyAt(vec3', 'wfSkyBlur(vec3', 'void wfAerial(', 'wfSunLight', 'wfGroundLight']) assert.ok(skyGLSL.includes(name));
+});
+
+test('the shadow map stands still on the ground as the picture moves over it', () => {
+  const dir = new THREE.Vector3(.5, .6, -.4).normalize(), texel = .7, right = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), up = dir.clone().cross(right);
+  const whole = v => Math.abs(v / texel - Math.round(v / texel)) < 1e-6;
+  for (let i = 0; i < 40; i++) {
+    const spot = {x: 1200 + i * .11, z: -900 + i * .07}, foot = view.shadowFoot(spot, 12, dir, texel, new THREE.Vector3());
+    assert.ok(whole(foot.dot(right)) && whole(foot.dot(up)));
+    assert.ok(foot.distanceTo(new THREE.Vector3(spot.x, 12, spot.z)) < texel);
+  }
 });
