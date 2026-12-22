@@ -216,7 +216,7 @@ const surfaceBody = /* glsl */`
     float next = textureGrad(wfCanopyMap, at + turn * sunward * 2.6 / span, ax, ay).r, open0 = mix(.5, 1., smoothstep(.08, .55, toEye.y));
     lean = transpose(turn) * (c.gb - .5) * 2.; tallest = c.r;
     treed = max(smoothstep(.3, .5, wood + .4 * (c.r - .6) * crowns), .9 * smoothstep(.35, .6, grove + .5 * (c.r - .6) * crowns));
-    float lit = clamp(.98 + (c.r - .62) * mix(1.1, 2.1, far), .42, 1.7) * (1. - .42 * open0 * crowns * smoothstep(.06, .38, next - c.r));
+    float lit = clamp(.98 + (c.r - .62) * mix(1.1, 2.1, far), .52, 1.7) * (1. - .34 * open0 * crowns * smoothstep(.06, .38, next - c.r));
     stand = mix(1., lit * 1.04, open0 * crowns);
     vec3 leaf = mix(vec3(.80, .92, .84), vec3(1.2, 1.1, .96), smoothstep(.1, .95, c.a + .4 * (g1.r - .5)));
     col = mix(col, col * stand * mix(vec3(1.), leaf, crowns) * (1. + .5 * (g2.r - .5) + .45 * (g1.r - .5) * smoothstep(.4, 2., px)), treed);
