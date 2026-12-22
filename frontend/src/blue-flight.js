@@ -163,9 +163,14 @@ export function sortiesOf(record) {
 // Fit the launch from the part of the route already flown. Continue its
 // current heading and climb just far enough to find the join. This record
 // has no return leg, so another order cannot refit a takeoff in the past.
-// The rules ask for this record and for earlyCircuit() below: theirs is marked `ruled` and is worked out about their own point
-// for the base (blue-bases.js layoutOf), so that moving the drawn field changes no landing time and no sighting.
-export const projectedDeparture = (...about) => { const record = forecastOf(...about); return record && {...record, ruled: true}; };
+// The rules ask for this record to know where an aircraft is just after its clearance. On the ground it is on their own field,
+// about their point for the base (blue-bases.js layoutOf), where OPFOR's reconnaissance counts it. Once it is climbing it is on the
+// drawn climb, so the bearing its crew reports of another aircraft agrees with the picture. earlyCircuit() below books a
+// landing time, and is worked out about the rules' point, as is any record marked `ruled`.
+export const projectedDeparture = (...about) => {
+  const drawn = forecastOf(...about);
+  return drawn && {...drawn, views: {ruled: {...drawn, ruled: true}, drawn}};
+};
 function forecastOf(asset, record, off, t, pir = null, pirs = null) {
   const route = record.route.filter(p => p.t >= off && p.t <= t);
   if (route.length < 2) return null;
@@ -202,7 +207,7 @@ function approachPath(field, dir, air, state) {
 // approach and speed ramps for runway booking and for the drawn return.
 export const earlyCircuit = (...about) => circuitOf(true, ...about);
 function circuitOf(ruled, world, asset, record, off, t, pir, pirs) {
-  const forecast = (ruled ? projectedDeparture : forecastOf)(asset, record, off, t, pir, pirs);
+  const drawn = forecastOf(asset, record, off, t, pir, pirs), forecast = drawn && ruled ? {...drawn, ruled} : drawn;
   const prior = forecast && plansOf(world, forecast, asset)[0];
   if (!prior?.out) return null;
   const out = prior.out, turn = Math.max(t, out.lift + FLIGHT.initialClimb);
@@ -337,7 +342,8 @@ function plansOf(world, sim, asset) {
         row.phase === 'transit' && row.order !== launch.order);
       if (change) {
         const target = sim.pirs?.find(p => p.id === launch.pir);
-        const forecast = (sim.ruled ? projectedDeparture : forecastOf)(asset, record, sortie.off, change.t, target);
+        const forecast = forecastOf(asset, record, sortie.off, change.t, target);
+        if (forecast && sim.ruled) forecast.ruled = true;
         const prior = forecast && plansOf(world, forecast, asset)[0]?.out;
         const turn = Math.max(change.t, lift + FLIGHT.initialClimb);
         // The heading estimate straddles the join by two seconds.
@@ -423,6 +429,7 @@ const fieldPose = (field, path, d, fallback) => { const p = path.pose(d, HEADING
 //   lat, lon, alt (km above the sea), agl (metres above the field), heading (degrees true), pitch and bank (degrees),
 //   speed (metres a second), ground (on its wheels), gear (1 down, 0 up), state (parked · turnaround · repair, on its stand)
 export function flightAt(world, sim, asset, t) {
+  if (sim.views) { const rules = flightAt(world, sim.views.ruled, asset, t); return !rules || rules.ground ? rules : flightAt(world, sim.views.drawn, asset, t); }
   const record = sim.aircraft.get(asset.id), {field, base} = layoutOf(asset.home, sim.ruled);
   if (!record) return null;
   let row = record.timeline[0];
