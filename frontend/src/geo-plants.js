@@ -33,8 +33,8 @@ export function createGeoPlants(terrain) {
     }
     return out;
   }
-  // As createGeoBuildings' update. Squares are planted nearest first, a few milliseconds of them a picture, once the ground under them is as fine
-  // as it will be.
+  // As createGeoBuildings' update. Squares are planted nearest first, a few milliseconds of them a picture, once the ground under them is read
+  // from the ten-metre survey.
   function update({frame, camera, eye, aim, angle, claims, curve = null}) {
     clock++;
     const own = claims.map(c => c.box.map(Math.round).join()).join(';');
@@ -54,10 +54,10 @@ export function createGeoPlants(terrain) {
         if (lens.intersectsSphere(ball)) wanted.set(key, {key, x, y, d});
       }
     }
-    const from = performance.now(); let shut = terrain.store.pending() > 0; left = 0;
+    const from = performance.now(); let shut = false; left = 0;
     for (const w of [...wanted.values()].sort((a, b) => a.d - b.d).slice(0, MOST)) {
       let e = kept.get(w.key);
-      if (!e) { if (shut) { left++; continue; } kept.set(w.key, e = {group: stand(w.x, w.y, frame, claims)}); group.add(e.group); e.group.updateMatrixWorld(true); shut = performance.now() - from > SLICE; }
+      if (!e) { if (shut || (terrain.store.under((w.y + .5) * PLOT, (w.x + .5) * PLOT)?.z ?? 0) < 9) { left++; continue; } kept.set(w.key, e = {group: stand(w.x, w.y, frame, claims)}); group.add(e.group); e.group.updateMatrixWorld(true); shut = performance.now() - from > SLICE; }
       e.used = clock; e.group.visible = true;
       // (a closed wood reads as its painted canopy until the lens can part one crown from the next)
       for (const o of e.group.children) o.visible = !o.userData.close || w.d * angle < WOOD;
