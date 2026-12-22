@@ -22,7 +22,7 @@ import {canopyUniform, CANOPY_SPAN} from './canopy-shade.js';
 import {TILE} from './geo-worker.js';
 import {createTileStore, sideOf, texelOf, heightIn, coverIn, TOP_DEPTH, WEST, SOUTH, M_DEGREE} from './geo-tiles.js';
 
-const EARTH = 6371008.8, PADS = 14, MOST = 128, ROOM = 80, FALL = 24000, APRON = 1100;
+const EARTH = 6371008.8, PADS = 16, MOST = 128, ROOM = 80, FALL = 24000, APRON = 1100;
 const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 // ------------------------------------------------------------------------------------------------ the tiles' shape

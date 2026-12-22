@@ -465,10 +465,11 @@ export const yulin = {
         {h:3.02,color:0x56653f,kind:'scrub',edge:'none',relief,spacing:43}).userData.yields=true;
     const slab8={h: 3.2, color: APRON, sar: .22, kind: 'concrete', edge: 'none'};
     hardstand(g,site,rect(-760,-562,8,-421),slab8,8,0,0,0,'camp west'); hardstand(g,site,rect(8,-562,760,-421),slab8,8,0,0,0,'camp east');
-    hardstand(g,site,rect(-866, 270, -655, 622),slab8,8,0,0,0,'point');
+    hardstand(g,site,rect(-866, 270, -655, 622),slab8,8,0,0,0,'quarters');
     // The wharf, with the two dry docks cut into it from the quay face, and the fitting-out halls' ground.
     const docks = [-330, -130], HEAD = -345, mouth = x => [[x + 20, FACE], [x + 20, HEAD], [x - 20, HEAD], [x - 20, FACE]], quay = {h: 4, color: QUAYSIDE, sar: .22, kind: 'concrete', edge: 'wall'};
-    hardstand(g, site, [[-700, -420], [215, -420], [215, FACE], ...mouth(docks[1]), ...mouth(docks[0]), [-700, FACE]], quay,10,0,0,0,'docks');
+    hardstand(g, site, [[-430, -420], [-50, -420], [-50, FACE], ...mouth(docks[1]), ...mouth(docks[0]), [-430, FACE]], quay,10,0,0,0,'docks');
+    hardstand(g, site, rect(-700, -420, -430, FACE), quay,10,0,0,0,'sheds'); hardstand(g, site, rect(-50, -420, 215, FACE), quay,10,0,0,0,'basin');
     hardstand(g, site, rect(215, -420, 700, FACE), {...quay, edge: 'none'},10,0,0,0,'halls');
     const piers = PIERS, south = [330, 400, 470], ev = [], dry = v === 'benign', home = v === 'different' ? [0, 1, 2, 3] : [0, 2], deck = {h: 3.6, color: 0xb0aa9b, sar: .3, kind: 'concrete', edge: 'wall'};
     piers.forEach((x,i) => hardstand(g, site, rect(x - 9, FACE - 2, x + 9, 30), deck,11,x,-143,0,'pier'+(i+1)));
@@ -480,13 +481,13 @@ export const yulin = {
     BOATS.forEach((axis, i) => i < 4 ? land(g, move(westPiers[i]), {h: 3.5, color: 0xb0aa9b, sar: .3, kind: 'concrete', edge: 'wall'}) : realPier(g, d, westPiers[i], axis, 3.5, {move}));
     for (const p of yalongPiers) realPier(g, d, p, axisOf([p[2], p[3]], [p[0], p[1]]), 3.7, {move});
     westBreakwaters.forEach((outline, i) => mole(g, d, outline, move, {top: i === 3 ? 4.2 : 4.6, seaward: i ? 1 : -1, light: [[null, P.green], [P.red, null], [null, P.green], [null, null], [null, null]][i]}));
-    const solid = [[-700, docks[0] - 20], [docks[0] + 20, docks[1] - 20], [docks[1] + 20, 215]];
+    const solid = [[-700, -430.1], [-429.9, docks[0] - 20], [docks[0] + 20, docks[1] - 20], [docks[1] + 20, -50.1], [-49.9, 215]];
     // ---- on the wharf
     d.in(0, 0, 0, () => {
       d.claim(-242, -285, 925, 275, 0); d.claim(458, -285, 490, 275, 0);
       for (const [a, b] of solid) { d.quay(a, FACE, b, FACE, {drop: 4}); d.line(a + 2, -192, b - 2, -192, .25, white, .06, 4, 4); for (let z = -340; z < FACE; z += 10) d.plate((a + b) / 2, z, b - a, .16, P.joint, .04); }
       d.quay(-700, -262, -700, FACE, {drop: 4, fenders: false}); 
-      for (let z = -410; z < HEAD; z += 10) d.plate(-242.5, z, 915, .16, P.joint, .04); for (let z = -410; z < FACE; z += 10) d.plate(457.5, z, 485, .16, P.joint, .04);
+      for (const [a, b] of [[-700, -430], [-430, -50], [-50, 215]]) for (let z = -410; z < HEAD; z += 10) d.plate((a + b) / 2, z, b - a, .16, P.joint, .04); for (let z = -410; z < FACE; z += 10) d.plate(457.5, z, 485, .16, P.joint, .04);
       for (let x = -690; x < 700; x += 10) { const cut = docks.some(c => Math.abs(x - c) < 21); d.plate(x, cut ? -382.5 : -285, .16, cut ? 75 : 270, P.joint, .04); }
       for (let i = 0; i < 46; i++) { const x = -690 + 1380 * hash(i, 21), z = -412 + 255 * hash(i, 22); if (!docks.some(c => Math.abs(x - c) < 40)) d.stain(["grime", "oil", "scuff", "grime"][i % 4], x, z, 5 + 13 * hash(i, 23), 4 + 8 * hash(i, 24), hash(i, 25) * 3, true); }
       docks.forEach((x, i) => {

@@ -172,7 +172,7 @@ test('Yulin ground follows both origins, retains dock cutouts and uses the origi
     try {
       const parts=prepareTerrain(scene.group);
       assert.deepEqual(parts.map(t=>t.geometry.surfaceKind),key==='SUBS'
-        ? [8,8,8,10,10,11,11,11,11,12,15,12,12,12,12,14] : [8,9,9,9,13]);
+        ? [8,8,8,10,10,10,10,11,11,11,11,12,15,12,12,12,12,14] : [8,9,9,9,13]);
       const payloads=[];
       for (const {model,geometry,pose} of parts) {
         const original=model.geometry.attributes.position;

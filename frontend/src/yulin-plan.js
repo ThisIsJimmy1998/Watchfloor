@@ -4,7 +4,8 @@
 // stands on them. The east base's quay is the 1,240 m one between the roots of the five finger piers, its four large berths
 // are the west faces of fingers 1 to 4, its fuel pier is finger 5, and its stores and barracks fill the flat valley behind
 // the harbour's north-east corner, where the real base has them. The submarine base's four big piers are piers 1 to 4
-// of the six, its dry docks open through the straight seawall north of them, and its attack boats lie on the cove's east shore.
+// of the six, its dry docks open through the straight seawall north of them, and its attack boats lie off the near end of the same wall: all of it
+// within the picture the submarine requirement is asked in.
 //
 // Real: the quay, the piers, the breakwaters, their lengths and bearings, the coast and the hills. Reconstructed: which yard
 // block stands on which flat ground (chosen by the survey's heights for the least cutting), and what stands on it.
@@ -59,21 +60,25 @@ export const eastLevels = [
 
 // ---- the submarine base, laid out with its quay face at z = -150
 export const FACE = -150, PIERS = [-450, -250, -50, 150];
-const seawall = {to: [-255.5, -1849], yaw: xAlong([-.811, .584])}, cove = {to: [200, -2300], yaw: -170 * RAD};
+// (`wall(t)`: metres north-east along the straight seawall from its corner by pier 1)
+const wall = t => [-589 + .811 * t, -1609 - .584 * t], wallYaw = xAlong([-.811, .584]), HOLD = FACE + 12;
 const WEST_BLOCKS = [
   ...PIERS.map((x, i) => ({name: 'pier' + (i + 1), box: [x - 32, -149, x + 32, 60], from: [x, 30], to: BOATS[i].head, yaw: zAlong(BOATS[i].way)})),
   {name: 'jetty', box: [385, -154, 485, 130], from: [435, FACE], to: [-638, -1484], yaw: zAlong([-.72, -.69])},
   {name: 'camp west', box: [-762, -565, 8, -421], from: [-380, -490], to: [420, -1800], yaw: 30 * RAD},
   {name: 'camp east', box: [8, -565, 762, -421], from: [380, -490], to: [745, -1525], yaw: 60 * RAD},
-  {name: 'docks', box: [-706, -421, 215, -90], holds: [-706, -421, 215, FACE + 12], from: [-242.5, FACE], to: seawall.to, yaw: seawall.yaw},
-  {name: 'landing', box: [700, -440, 850, -225], from: [770, -315], to: [330, -2020], yaw: 0},
+  {name: 'docks', box: [-430, -421, -50, -90], holds: [-430, -421, -50, HOLD], from: [-50, FACE], to: wall(334), yaw: wallYaw},
+  {name: 'sheds', box: [-706, -421, -430, -90], holds: [-706, -421, -430, HOLD], from: [-430, FACE], to: wall(718), yaw: wallYaw},
+  {name: 'basin', box: [-50, -421, 215, -90], holds: [-50, -421, 215, HOLD], from: [82.5, -285], to: [1140, -1690], yaw: 45 * RAD},
+  {name: 'landing', box: [700, -440, 850, -225], from: [770, -315], to: [460, -2060], yaw: 75 * RAD},
   {name: 'pontoon', box: [745, -224, 800, -170], from: [773, -196], to: [-690, -1560], yaw: 0},
   {name: 'halls', box: [215, -421, 706, -150], from: [458, -285], to: [880, -1325], yaw: 60 * RAD},
-  {name: 'point', box: [-870, 255, -230, 625], from: [-540, 442], to: cove.to, yaw: cove.yaw},
+  {name: 'point', box: [-664, 255, -230, 625], from: [-540, 262], to: wall(-30), yaw: zAlong([.811, -.584])},
+  {name: 'quarters', box: [-870, 255, -664, 625], from: [-760, 446], to: [300, -2320], yaw: 35 * RAD},
 ];
 export const westLevels = [
-  ['docks', [-700, -420, 215, FACE], 4, 60, 40], ['camp west', [-760, -562, 8, -421], 3.2, 60], ['camp east', [8, -562, 760, -421], 3.2, 60],
-  ['halls', [215, -420, 700, -150], 4, 60], ['point', [-866, 262, -540, 622], 3.4, 60], ['landing', [701, -401, 838, -230], 3.2, 40],
+  ['docks', [-430, -420, -50, FACE], 4, 60, 40], ['sheds', [-700, -420, -430, FACE], 4, 60, 40], ['basin', [-50, -420, 215, FACE], 4, 60], ['camp west', [-760, -562, 8, -421], 3.2, 60], ['camp east', [8, -562, 760, -421], 3.2, 60],
+  ['halls', [215, -420, 700, -150], 4, 60], ['point', [-660, 262, -540, 612], 3.4, 60], ['quarters', [-866, 270, -655, 622], 3.2, 60], ['landing', [701, -401, 838, -230], 3.2, 40],
 ];
 
 // ---- where the scenes stand. The rules' points for the harbour mouth, the submarine piers and the east pier are fixed; the real
@@ -83,7 +88,7 @@ export const westLevels = [
 export const STANDS = {
   SORTIE: {base: EAST, point: [0, 0]},
   AMPHIB: {base: EAST, point: [40, -1260]},
-  SUBS: {base: WEST, point: [-330, -1500]},
+  SUBS: {base: WEST, point: [-440, -1318]},
 };
 export function registered(pir) {
   const s = STANDS[pir?.key];
