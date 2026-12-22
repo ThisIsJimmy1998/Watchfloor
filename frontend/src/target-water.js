@@ -1225,7 +1225,7 @@ vec3 wfKelvin(vec2 q, float x0, float k0, float pixel, float gain) {
   float ad = decay * seenD * (1.2 - .7 * root);
   float pd = k0 * xi * (1. + t * td) * sqrt(1. + td * td);
   // (across the track a camera sees the transverse waves far more faintly than the arms: their faces are gentler)
-  if (wfSensor < .5) at *= .62;
+  if (wfSensor < .5) at *= .85;
   float st = at * cos(pt), sd = ad * cos(pd + .8);
   float side = sign(q.y);
   vec2 nt = normalize(vec2(-1., side * tt)), nd = normalize(vec2(-1., side * td));
@@ -1353,8 +1353,8 @@ const wakeFragment = /* glsl */`
       float inGlint = exp(-dot(need, need) / .04) * 4.;                   // inside the sun's glitter the pattern stands out all the more
       facing *= 1. + inGlint;
       // The light comes off the ripples riding each wave, so a crest is a band of grains and not a smooth stroke.
-      facing *= mix(1., clamp(2.6 * fines.g * fines.r + .9 * (suds.g - .3) * zoom, 0., 2.2), detail) * (.9 + 2. * ripples.b);
-      wfAdd = (skyLight * vec3(.034, .05, .066) + sunLight * .012 * inGlint) * clamp(facing, 0., 3.);
+      facing *= mix(1., clamp(2.6 * fines.g * fines.r + .9 * (suds.g - .3) * zoom, 0., 2.2), detail) * (1.7 + 2.6 * ripples.b);
+      wfAdd = (skyLight * vec3(.034, .05, .066) + sunLight * .012 * inGlint) * clamp(facing, 0., 4.);
       wfKeep = 1. - clamp(-facing, 0., 1.) * .38;
       // the scar: water stirred smooth and aerated, a shade lighter and greener than the sea beside it
       wfAdd += skyLight * vec3(.036, .094, .104) * mist * (.58 + .84 * streak.b);
