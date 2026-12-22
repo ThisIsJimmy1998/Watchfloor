@@ -128,7 +128,8 @@ void main() {
     vec3 share = vec3(2. * (v - .5) * (v - 1.), 4. * v * (1. - v), 2. * v * (v - .5));
     radiance = radiance * (share.x * airThrough[0] + share.y * airThrough[1] + share.z * airThrough[2])
       + share.x * airLight[0] + share.y * airLight[1] + share.z * airLight[2];
-    radiance = max(vec3(0.), radiance);
+    // (and what the haze correction took from the middle of the scale is given back, as the processing does)
+    radiance = 1.13 * max(vec3(0.), radiance);
   }
   gl_FragColor = vec4(radiance, 1.);
   #include <tonemapping_fragment>
