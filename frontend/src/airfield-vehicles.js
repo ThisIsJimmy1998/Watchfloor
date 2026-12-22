@@ -153,6 +153,7 @@ export function van(d, x, z, yaw, covered, y = .105) {
   d.in(x, z, yaw, () => {
     const [u, v] = d.where(0, 0), [a, b] = d.where(1, 0);
     const frame = new THREE.Matrix4().makeRotationY(Math.atan2(v - b, a - u));
+    d.shade?.(0, 0, 5.6, 2.2, 0, y);
     if (!fleets.has(d)) fleets.set(d, [[], []]);
     fleets.get(d)[+covered].push(frame.setPosition(u, y, v));
   });

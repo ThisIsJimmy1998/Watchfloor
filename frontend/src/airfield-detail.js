@@ -45,6 +45,7 @@ export function perimeter(d, outline, openings = []) {
         const u = a + end*dx, v = b + end*dz;
         d.run(x, z, u, v, .1, .12, P.joint, .03);
         d.run(x, z, u, v, .052, .045, sill, 2.24);
+        d.wire?.(x, z, u, v, 2.2, .08);
         const n = Math.ceil((end-start)/9);
         for (let j = 0; j < n; j++)
           d.box(x + (u-x)*j/n, z + (v-z)*j/n, .094, .094, 2.46, j % 7 ? sill : P.galv);

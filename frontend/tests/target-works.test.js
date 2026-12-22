@@ -246,3 +246,17 @@ test('landing gear traces taper into clear pavement and share a filtered mask be
   assert.equal(other.material.alphaMap, map);
   assert.equal(positions(other).count, 6);
 });
+
+test('chain link and the shade under a vehicle are one optical layer each, and radar and infrared see neither', () => {
+  const d = draft();
+  d.wire(0, 0, 30, 40, 2.2, .1); d.wire(30, 40, 60, 40, 2.2, .1); d.shade(5, 5, 5.6, 2.2, .3, .1); d.shade(15, 5, 5.6, 2.2);
+  const group = d.build(null), wire = group.getObjectByName('stain/wire'), shade = group.getObjectByName('stain/shade');
+  for (const m of [wire, shade]) assert.deepEqual(m.material.userData.tone.hide, {SAR: true, IR: true});
+  assert.equal(wire.geometry.attributes.position.count, 12);
+  const uv = wire.geometry.attributes.uv;
+  assert.ok(Math.abs(uv.getX(1) * .09 - 50) < .01, 'the mesh keeps its size on a slanting run');
+  assert.ok(Math.abs(uv.getY(2) * .09 - 2.2) < .01);
+  const {data, width} = wire.material.alphaMap.image, cover = data.reduce((a, b) => a + b) / data.length / 255;
+  assert.equal(width, 64); assert.ok(cover > .1 && cover < .3, 'wire covers ' + cover);
+  assert.equal(new Set(Array.from({length: shade.geometry.attributes.position.count}, (_, i) => +shade.geometry.attributes.position.getY(i).toFixed(3))).size, 2, 'each stands just above its own ground');
+});
