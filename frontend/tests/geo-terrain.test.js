@@ -108,3 +108,18 @@ test('a scene leaves its own rectangle, a field on a plain only its paving', () 
   assert.deepEqual(coast.box, [-90, -180, 310, 420]); assert.ok(coast.hole[0] > coast.box[0]);
   assert.equal(field.hole, null);
 });
+
+test('an airfield on a plain keeps what stands inside its fence and gives up the rest', async () => {
+  const THREE = await import('three'), {yieldPlain, insideBy} = await import('../src/geo-terrain.js');
+  const points = [[-100, -100], [100, -100], [100, 100], [-100, 100]], ground = {levelRadius: 5000, lands: [{kind: 'grass', points, shape: {area: 40000, bounds: [-100, -100, 100, 100]}, mesh: null}]};
+  assert.equal(insideBy(points, 0, 0), 100); assert.equal(insideBy(points, 150, 0), -50);
+  const group = new THREE.Group(), posts = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), 3), hills = new THREE.Group();
+  [0, 90, 400].forEach((x, i) => posts.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, 0, 0)));
+  hills.name = 'airfield skyline';
+  const sheds = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 0, 1, 900, 0, 0, 901, 0, 0, 900, 0, 1], 3)), posts.material);
+  group.add(posts, hills, sheds); group.position.set(5000, 0, 5000);
+  assert.equal(yieldPlain(group, ground), 2);
+  const m = new THREE.Matrix4(); posts.getMatrixAt(2, m); assert.equal(m.elements[0], 0); posts.getMatrixAt(1, m); assert.equal(m.elements[0], 1);
+  assert.equal(hills.visible, false); assert.equal(sheds.geometry.index.count, 3);
+  assert.equal(yieldPlain(group, ground), 0);
+});

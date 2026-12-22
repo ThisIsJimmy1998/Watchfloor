@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import {geoWorker, TILE} from './geo-worker.js';
 
 export const SIDE = 10.24, WEST = 81.92, SOUTH = -20.48;     // degrees: a tile's side at depth 0, and the grid's corner
-export const TOP_DEPTH = 2, SLOTS = 136, M_DEGREE = 111195;
+export const TOP_DEPTH = 2, SLOTS = 120, M_DEGREE = 111195;
 export const sideOf = z => SIDE / 2 ** z;
 export const texelOf = z => sideOf(z) / TILE.C * M_DEGREE;   // metres between a tile's picture cells, along a meridian
 export const keyOf = (z, x, y) => z + '/' + x + '/' + y;
@@ -86,8 +86,8 @@ export function createTileStore({slots = SLOTS} = {}) {
   let index = null, worker = null, state = 'idle', serial = 0, detailList = null;
   const nodes = new Map(), free = Array.from({length: slots}, (_, i) => slots - 1 - i), arrived = [], asked = new Map(), builds = new Map();
   const textures = {height: arrayTexture(TILE.H, slots, {float: true, mips: false}), normal: arrayTexture(TILE.N, slots), colour: arrayTexture(TILE.C, slots, {srgb: true}), cover: arrayTexture(TILE.C, slots), ways: arrayTexture(TILE.C, slots)};
-  const detail = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat);
-  let detailTexture = detail; detail.needsUpdate = true;
+  const plain = new THREE.DataTexture(new Uint8Array([128, 128, 128, 128]), 1, 1, THREE.RGBAFormat);
+  let grit = plain, crowns = plain; plain.needsUpdate = true;
   let clock = 0, version = 0;
 
   function open() {
@@ -101,7 +101,7 @@ export function createTileStore({slots = SLOTS} = {}) {
       if (!index.levels.length) { state = 'none'; return; }
       worker = startWorker();
       worker.onmessage = ({data}) => {
-        if (data.op === 'detail') { detailList = data.list; return; }
+        if (data.op === 'detail') { detailList = data; return; }
         if (data.op === 'build') { builds.get(data.id)?.(data.position?.length ? data : null); builds.delete(data.id); return; }
         const node = asked.get(data.id); asked.delete(data.id);
         if (!node) return;
@@ -129,10 +129,13 @@ export function createTileStore({slots = SLOTS} = {}) {
   // Write what has arrived into the graphics card's arrays, a few tiles a picture. `renderer` must not be mid-draw.
   function upload(renderer, most = 6) {
     if (detailList) {
-      const t = new THREE.DataTexture(detailList[0], 512, 512, THREE.RGBAFormat);
-      t.mipmaps = detailList.map((data, i) => ({data, width: 512 >> i, height: 512 >> i})); t.generateMipmaps = false;
-      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 8; t.needsUpdate = true;
-      detailTexture = t; detailList = null;
+      const laid = list => {
+        const t = new THREE.DataTexture(list[0], 512, 512, THREE.RGBAFormat);
+        t.mipmaps = list.map((data, i) => ({data, width: 512 >> i, height: 512 >> i})); t.generateMipmaps = false;
+        t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 8; t.needsUpdate = true;
+        return t;
+      };
+      grit = laid(detailList.grit); crowns = laid(detailList.crowns); detailList = null;
     }
     if (!arrived.length) return 0;
     const gl = renderer.getContext(), handles = {};
@@ -177,8 +180,8 @@ export function createTileStore({slots = SLOTS} = {}) {
     }
     return best;
   }
-  function dispose() { worker?.terminate(); worker = null; for (const t of Object.values(textures)) t.dispose(); detailTexture.dispose(); nodes.clear(); state = 'none'; }
-  return {open, build, node, childrenOf, want, upload, under, dispose, textures, get detail() { return detailTexture; }, get state() { return state; }, get index() { return index; }, get version() { return version; },
+  function dispose() { worker?.terminate(); worker = null; for (const t of Object.values(textures)) t.dispose(); plain.dispose(); grit.dispose(); crowns.dispose(); nodes.clear(); state = 'none'; }
+  return {open, build, node, childrenOf, want, upload, under, dispose, textures, get grit() { return grit; }, get crowns() { return crowns; }, get state() { return state; }, get index() { return index; }, get version() { return version; },
     tick: () => ++clock, get clock() { return clock; }, pending: () => asked.size + arrived.length, held: () => slots - free.length, nodes};
 }
 // The height of a loaded tile at a place, metres, on the same two triangles a cell is drawn with.

@@ -243,6 +243,8 @@ export function geoWorker(port) {
       for (const [x, y] of found) wanted.push(raster(lv, x, y));
       if (found.whole) break;
     }
+    // (country with a fine survey and no coarse one is read from the fine)
+    for (let n = first + 1; n <= 2 && !wanted.length; n++) { const lv = level(n); if (lv) for (const [x, y] of covering(lv, req.west, req.south, req.size).slice(0, KEEP[n])) wanted.push(raster(lv, x, y)); }
     if (!wanted.length) return null;
     await Promise.all(wanted.map(e => e.ready));
     const sources = wanted.filter(e => e.value), top = Math.max(0, ...sources.map(s => s.level));
@@ -335,7 +337,14 @@ export function geoWorker(port) {
       const o = 3 * n; pos[o] = x - req.cx; pos[o + 1] = y; pos[o + 2] = z - req.cz; nor[o] = 127 * nx; nor[o + 1] = 127 * ny; nor[o + 2] = 127 * nz;
       for (let i = 0; i < 3; i++) col[o + i] = Math.max(0, Math.min(255, 255 * rgb[i] * k)); ton[2 * n] = 255 * sar; ton[2 * n + 1] = 255 * ir; fac[o] = u; fac[o + 1] = v; fac[o + 2] = id; n++;
     };
-    const claimed = (x, z) => req.claims.some(b => x > b[0] && x < b[2] && z > b[1] && z < b[3]);
+    // (a claim is a rectangle, or a rectangle and the outline inside it)
+    const claimed = (x, z) => req.claims.some(({box: b, fence}) => {
+      if (x < b[0] || x > b[2] || z < b[1] || z > b[3]) return false;
+      if (!fence) return true;
+      let odd = false;
+      for (let i = 0, j = fence.length - 1; i < fence.length; j = i++) { const [ax, az] = fence[i], [bx, bz] = fence[j]; if ((az > z) !== (bz > z) && x < ax + (bx - ax) * (z - az) / (bz - az)) odd = !odd; }
+      return odd;
+    });
     // A ring of [x, z], anticlockwise on the map, stood from `base` to `top`.
     const raise = (ring, base, y0, top, wall, roof, id, {pitch = 0, plain = false, sar = .95} = {}) => {
       const m = ring.length;
@@ -362,8 +371,35 @@ export function geoWorker(port) {
       for (const i of triangles(ring.map(([x, z]) => [x, -z]))) put(ring[i][0], top, ring[i][1], 0, 1, 0, roof, 1, .9, .8, ring[i][0] - ring[0][0], plain ? -.75 : -1.2 - Math.abs(ring[i][1] - ring[0][1]), id);
     };
     let serial = 0;
-    for (const {buildings, west, south, deg} of layers) for (const {kind, value, points} of buildings) {
+    // piers, quays and breakwaters: decks on the water, and stone laid to a slope
+    for (const file of files) if (file) for (const f of file.features) {
+      if (f.k !== 'pier' && f.k !== 'breakwater' && f.k !== 'quay' && f.k !== 'dock') continue;
+      const [lon0, lat0] = file.origin, line = []; for (let i = 0; i < f.p.length; i += 2) line.push([lon0 + f.p[i] * file.scale, lat0 + f.p[i + 1] * file.scale]);
+      const [lon, lat] = line[0];
+      if (lon < req.west || lat < req.south || lon >= req.west + req.size || lat >= req.south + req.size) continue;
+      const pts = line.map(p => place(...p)), stone = f.k === 'breakwater', top = f.h || (stone ? 3.4 : 2.6), tone = stone ? [.24, .23, .21] : [.42, .41, .39], half = (f.w || (stone ? 14 : 8)) / 2;
+      if (claimed(pts[0][0], pts[0][1])) continue;
+      const from = n;
+      if (f.g === 'ring') { let area = 0; for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; area += b[0] * a[1] - a[0] * b[1]; } if (area < 0) pts.reverse(); raise(pts, -4, 0, top, tone.map(v => .8 * v), tone, 1, {plain: true, sar: .8}); }
+      else if (f.g === 'line') for (let i = 1; i < pts.length; i++) {
+        const [a, b] = [pts[i - 1], pts[i]], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1, ox = -dz / L * half, oz = dx / L * half, ex = dx / L * half * .3, ez = dz / L * half * .3;
+        raise([[a[0] - ex + ox, a[1] - ez + oz], [b[0] + ex + ox, b[1] + ez + oz], [b[0] + ex - ox, b[1] + ez - oz], [a[0] - ex - ox, a[1] - ez - oz]], -4, 0, top, tone.map(v => .8 * v), tone, 1, {plain: true, sar: .8});
+      }
+      // (their level is the sea's: nothing bends it to the land's)
+      if (n > from) items.push(pts[0][0], pts[0][1], -1, from, n - from, 1e6);
+    }
+    // (the broadest first, so that a square far off can be drawn without its smallest)
+    const listed = [];
+    for (const {buildings, west, south, deg} of layers) for (const b of buildings) {
+      const {points} = b, k = points.length; let area = 0, lon = west + (points[0] / 65535 * 1.2 - .1) * deg, lat = south + (points[1] / 65535 * 1.2 - .1) * deg;
+      if (lon < req.west - .01 || lat < req.south - .01 || lon > req.west + req.size + .01 || lat > req.south + req.size + .01) continue;
+      for (let i = 0; i < k; i += 2) { const j = (i + 2) % k; area += (points[i] - points[0]) * (points[j + 1] - points[1]) - (points[j] - points[0]) * (points[i + 1] - points[1]); }
+      listed.push({kind: b.kind, value: b.value, points, west, south, deg, broad: Math.abs(area)});
+    }
+    listed.sort((a, b) => b.broad - a.broad);
+    for (const {kind, value, points, west, south, deg} of listed) {
       const m = points.length / 2;
+      if (n > 26e4) break;                                  // (a city's square is drawn without its smallest sheds)
       let lon = 0, lat = 0;
       for (let k = 0; k < points.length; k += 2) { lon += points[k] / m; lat += points[k + 1] / m; }
       lon = west + (lon / 65535 * 1.2 - .1) * deg; lat = south + (lat / 65535 * 1.2 - .1) * deg; serial++;
@@ -382,58 +418,43 @@ export function geoWorker(port) {
       // (a roof broader than the survey's cells is the colour the survey saw)
       if (seen) { const own = area > 420 ? .8 : area > 160 ? .4 : .22; roof = roof.map((v, i) => v * (1 - own) + 1.15 * seen[i] * own); }
       const from = n; raise(ring, Math.max(0, low) - 2.5, y0, y0 + up, WALL[Math.floor(r(4) * WALL.length)], roof, id, {pitch: m === 4 && area < 420 && kind !== 7 ? Math.min(2.6, .16 * Math.sqrt(area)) + .5 : 0});
-      items.push(middle[0], middle[1], y0, from, n - from, up);
-    }
-    // piers, quays and breakwaters: decks on the water, and stone laid to a slope
-    for (const file of files) if (file) for (const f of file.features) {
-      if (f.k !== 'pier' && f.k !== 'breakwater' && f.k !== 'quay' && f.k !== 'dock') continue;
-      const [lon0, lat0] = file.origin, line = []; for (let i = 0; i < f.p.length; i += 2) line.push([lon0 + f.p[i] * file.scale, lat0 + f.p[i + 1] * file.scale]);
-      const [lon, lat] = line[0];
-      if (lon < req.west || lat < req.south || lon >= req.west + req.size || lat >= req.south + req.size) continue;
-      const pts = line.map(p => place(...p)), stone = f.k === 'breakwater', top = f.h || (stone ? 3.4 : 2.6), tone = stone ? [.24, .23, .21] : [.42, .41, .39], half = (f.w || (stone ? 14 : 8)) / 2;
-      if (claimed(pts[0][0], pts[0][1])) continue;
-      const from = n;
-      if (f.g === 'ring') { let area = 0; for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; area += b[0] * a[1] - a[0] * b[1]; } if (area < 0) pts.reverse(); raise(pts, -4, 0, top, tone.map(v => .8 * v), tone, 1, {plain: true, sar: .8}); }
-      else if (f.g === 'line') for (let i = 1; i < pts.length; i++) {
-        const [a, b] = [pts[i - 1], pts[i]], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1, ox = -dz / L * half, oz = dx / L * half, ex = dx / L * half * .3, ez = dz / L * half * .3;
-        raise([[a[0] - ex + ox, a[1] - ez + oz], [b[0] + ex + ox, b[1] + ez + oz], [b[0] + ex - ox, b[1] + ez - oz], [a[0] - ex - ox, a[1] - ez - oz]], -4, 0, top, tone.map(v => .8 * v), tone, 1, {plain: true, sar: .8});
-      }
-      // (their level is the sea's: nothing bends it to the land's)
-      if (n > from) items.push(pts[0][0], pts[0][1], -1, from, n - from, top);
+      items.push(middle[0], middle[1], y0, from, n - from, area);
     }
     trim();
     return {position: pos.slice(0, 3 * n), normal: nor.slice(0, 3 * n), color: col.slice(0, 3 * n), tone: ton.slice(0, 2 * n), face: fac.slice(0, 3 * n), items: new Float32Array(items)};
   }
 
-  // ---- the detail every tile shares: tileable crowns of trees and grit, too fine for any survey
+  // ---- the detail every tile shares, too fine for any survey: two tileable pictures of 512 cells
+  //   grit    three sizes of unevenness: broad, middling, fine, and a number for each cell
+  //   crowns  a canopy from above, 256 m of it: how each crown leans east and south, its height, a number for each tree
   function detail() {
-    const n = 512, cells = 44, out = new Uint8Array(n * n * 4), seeds = new Float32Array(cells * cells * 4);
-    let s = 20261221; const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
-    for (let i = 0; i < seeds.length; i++) seeds[i] = rnd();
-    const crown = new Float32Array(n * n);
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const u = i / n * cells, v = j / n * cells, x = Math.floor(u), y = Math.floor(v); let best = 0;
-      for (let q = -1; q <= 1; q++) for (let p = -1; p <= 1; p++) {
-        const a = (x + p + cells) % cells, b = (y + q + cells) % cells, o = (b * cells + a) * 4, size = .45 + .5 * seeds[o + 2], d = Math.hypot(x + p + .1 + .8 * seeds[o] - u, y + q + .1 + .8 * seeds[o + 1] - v) / size;
-        if (d < 1) best = Math.max(best, Math.sqrt(1 - d * d) * (.55 + .45 * seeds[o + 3]));
-      }
-      crown[j * n + i] = best;
-    }
+    const n = 512; let s = 20261221;
+    const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }, byte = v => Math.max(0, Math.min(255, Math.round(255 * v)));
     const octave = (k, amp, to) => { const g = new Float32Array(k * k); for (let i = 0; i < g.length; i++) g[i] = rnd() - .5;
-      for (let j = 0; j < n; j++) { const v = j / n * k, y = Math.floor(v); let b = v - y; b = b * b * (3 - 2 * b); for (let i = 0; i < n; i++) { const u = i / n * k, x = Math.floor(u); let a = u - x; a = a * a * (3 - 2 * a); const x1 = (x + 1) % k, y1 = (y + 1) % k; to[j * n + i] += amp * ((g[y * k + x] * (1 - a) + g[y * k + x1] * a) * (1 - b) + (g[y1 * k + x] * (1 - a) + g[y1 * k + x1] * a) * b); } } };
-    const broad = new Float32Array(n * n), fine = new Float32Array(n * n);
+      for (let j = 0; j < n; j++) { const v = j / n * k, y = Math.floor(v), y1 = (y + 1) % k; let b = v - y; b = b * b * (3 - 2 * b); for (let i = 0; i < n; i++) { const u = i / n * k, x = Math.floor(u), x1 = (x + 1) % k; let a = u - x; a = a * a * (3 - 2 * a); to[j * n + i] += amp * ((g[y * k + x] * (1 - a) + g[y * k + x1] * a) * (1 - b) + (g[y1 * k + x] * (1 - a) + g[y1 * k + x1] * a) * b); } } };
+    const broad = new Float32Array(n * n), middle = new Float32Array(n * n), fine = new Float32Array(n * n), grit = new Uint8Array(n * n * 4);
     for (const [k, a] of [[4, 1], [8, .7], [16, .5], [32, .36], [64, .26], [128, .18]]) octave(k, a, broad);
-    for (const [k, a] of [[64, 1], [128, .9], [256, .8]]) octave(k, a, fine);
-    const at = (i, j) => crown[((j + n) % n) * n + (i + n) % n];
-    for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o += 4) {
-      const k = j * n + i;
-      out[o] = 255 * clamp(crown[k] * .85 + .15 * (.5 + fine[k]), 1);
-      out[o + 1] = 255 * clamp(.5 + .62 * broad[k], 1);
-      out[o + 2] = 255 * clamp(.5 + .5 * fine[k], 1);
-      // the crowns lit from one side, for a shader to turn with the sun: how the canopy leans east
-      out[o + 3] = 255 * clamp(.5 + 1.1 * (at(i + 1, j) - at(i - 1, j)), 1);
+    for (const [k, a] of [[24, 1], [52, .8], [110, .6], [230, .4]]) octave(k, a, middle);
+    for (const [k, a] of [[128, .9], [256, 1]]) octave(k, a, fine);
+    for (let i = 0; i < n * n; i++) { grit[4 * i] = byte(.5 + .55 * middle[i]); grit[4 * i + 1] = byte(.5 + .62 * broad[i]); grit[4 * i + 2] = byte(.5 + .75 * fine[i]); grit[4 * i + 3] = byte(rnd()); }
+    // crowns of every size from a sapling's to an old tree's: the tallest over a point is what is seen of them
+    const height = new Float32Array(n * n), tint = new Float32Array(n * n).fill(.35);
+    for (const [cells, low, high, tall] of [[70, .38, .7, .5], [38, .34, .62, .78], [21, .26, .46, 1]]) for (let q = 0; q < cells; q++) for (let p = 0; p < cells; p++) {
+      if (cells === 21 && rnd() < .5) continue;
+      const cx = (p + rnd()) / cells * n, cy = (q + rnd()) / cells * n, r = (low + (high - low) * rnd()) * n / cells, top = tall * (.7 + .3 * rnd()), id = rnd(), lobes = 3 + Math.floor(3 * rnd()), turn = 6.28 * rnd(), wide = Math.ceil(r * 1.2);
+      for (let y = -wide; y <= wide; y++) for (let x = -wide; x <= wide; x++) {
+        const d = Math.hypot(x, y) / (r * (1 + .14 * Math.sin(lobes * Math.atan2(y, x) + turn)));
+        if (d >= 1) continue;
+        const o = ((Math.floor(cy) + y + n) % n) * n + (Math.floor(cx) + x + n) % n, h = top * (.3 + .7 * Math.sqrt(1 - d * d));
+        if (h > height[o]) { height[o] = h; tint[o] = id; }
+      }
     }
-    return chain(out, n);
+    for (let i = 0; i < n * n; i++) height[i] = Math.max(0, height[i] + .2 * fine[i] + .1 * middle[i]);
+    const crowns = new Uint8Array(n * n * 4), at = (i, j) => height[((j + n) % n) * n + (i + n) % n];
+    for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o += 4) {
+      crowns[o] = byte(.5 + 1.3 * (at(i + 1, j) - at(i - 1, j))); crowns[o + 1] = byte(.5 + 1.3 * (at(i, j + 1) - at(i, j - 1))); crowns[o + 2] = byte(at(i, j)); crowns[o + 3] = byte(tint[j * n + i]);
+    }
+    return [chain(grit, n), chain(crowns, n)];
   }
 
   // Requests are served two at a time, the last asked for first: what the camera looks at now matters more than what
@@ -454,7 +475,7 @@ export function geoWorker(port) {
   port.onmessage = ({data}) => {
     if (data.op === 'open') {
       base = data.base; levels = data.index.levels; areas = data.index.areas || [];
-      const list = detail(); port.postMessage({op: 'detail', list}, list.map(a => a.buffer));
+      const [grit, crowns] = detail(); port.postMessage({op: 'detail', grit, crowns}, [...grit, ...crowns].map(a => a.buffer));
     } else if (data.op === 'tile') { waiting.push(data); next(); }
     else if (data.op === 'build') { waiting.unshift(data); next(); }
     else if (data.op === 'drop') { const i = waiting.findIndex(r => r.id === data.id); if (i >= 0) { waiting.splice(i, 1); port.postMessage({op: 'tile', id: data.id, ok: false, dropped: true}); } }

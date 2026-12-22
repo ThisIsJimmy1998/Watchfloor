@@ -7,7 +7,7 @@ import {placeTile} from './geo-terrain.js';
 import {M_DEGREE} from './geo-tiles.js';
 
 export const SQUARE = .02;                     // degrees: two kilometres and a bit
-const KEEP = 40, NEAR = 5200, FAR = 15000, MOST = 14;
+const KEEP = 14, NEAR = 5200, FAR = 15000, MOST = 8;
 export function createGeoBuildings(terrain) {
   const group = new THREE.Group(), lights = {value: 0}, material = cityMaterial(lights), kept = new Map();
   group.name = 'surveyed towns';
@@ -40,7 +40,7 @@ export function createGeoBuildings(terrain) {
   // `eye` and `aim` in the frame's metres, `pixel(d)` the breadth of a sample d metres off, `claims` the places' rectangles.
   function update({frame, camera, eye, aim, angle, pixel = 0, claims, night = 0, curve = null}) {
     lights.value = night; clock++;
-    const own = claims.map(c => c.map(Math.round).join()).join(';');
+    const own = claims.map(c => c.box.map(Math.round).join()).join(';');
     if (frame.id !== frameId || own !== owned) { clear(); frameId = frame.id; owned = own; }
     for (const e of kept.values()) if (e.mesh) e.mesh.visible = false;
     if (!terrain.ready) return;
@@ -74,8 +74,11 @@ export function createGeoBuildings(terrain) {
         g.setAttribute('tone', new THREE.BufferAttribute(tone, 2, true)); g.setAttribute('face', new THREE.BufferAttribute(face, 3));
         e.mesh = new THREE.Mesh(g, material); e.mesh.position.set(e.cx, 0, e.cz); e.mesh.receiveShadow = true; e.mesh.frustumCulled = false; e.mesh.name = 'surveyed town'; group.add(e.mesh); e.mesh.updateMatrixWorld();
       } else if (moved) e.mesh.geometry.attributes.position.needsUpdate = true;
+      // (what is smaller than a few samples is left out: the ground carries its roof)
+      { const {items} = e.data, least = (2.6 * sample) ** 2; let end = e.data.position.length / 3; if (least > 30) for (let i = 0; i < items.length; i += 6) if (items[i + 5] < least) { end = items[i + 3]; break; } e.mesh.geometry.setDrawRange(0, end); }
       e.mesh.visible = true; e.mesh.castShadow = sample < 1.6;
     }
+    terrain.uniforms.gBuilt.value = list.some(w => w.e.mesh) ? 1 : 0;
     if (kept.size > KEEP) for (const [key, e] of [...kept].sort((a, b) => a[1].used - b[1].used).slice(0, kept.size - KEEP)) if (e.used < clock) { drop(e); e.gone = true; kept.delete(key); }
   }
   return {group, update, clear, dispose() { clear(); material.dispose(); }, stats: () => ({squares: [...kept.values()].filter(e => e.mesh?.visible).length, asking})};
