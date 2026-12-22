@@ -19,7 +19,8 @@ CONFIG = json.loads((HERE / "areas.json").read_text())
 PER = {0: .2, 1: 1, 2: 10}
 NAMES = {0: "theatre", 1: "region", 2: "site"}
 NODES = {0: 1201, 1: 1201, 2: 361}
-QUALITY = {0: 80, 1: 76, 2: 76}
+QUALITY = {0: 82, 1: 80, 2: 82}
+FILES = {"h": "height.webp", "c": "colour.webp", "k": "cover.webp", "b": "buildings.bin", "r": "roads.bin"}
 PAD = 60                                        # nodes of the neighbours' data read round a level-2 tile
 SEA = (0, 80)
 SOURCES = [
@@ -33,18 +34,13 @@ SOURCES = [
 ]
 
 
-def png(a):
-    f = io.BytesIO(); Image.fromarray(a).save(f, "PNG", optimize=True); return f.getvalue()
+def exact(a):
+    """A picture kept to the last bit: lossless WebP, a third smaller than PNG here."""
+    f = io.BytesIO(); Image.fromarray(a).convert("RGB").save(f, "WEBP", lossless=True, quality=70, method=4, exact=True); return f.getvalue()
 
 
-def classes(a):
-    """Cover as a palette PNG whose colours are the class codes themselves, so that red reads back as the class."""
-    codes = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100]; look = np.zeros(256, np.uint8); look[codes] = range(len(codes))
-    im = Image.fromarray(look[a], "P"); im.putpalette([v for c in codes for v in (c, c, c)]); f = io.BytesIO(); im.save(f, "PNG", optimize=True, bits=4); return f.getvalue()
-
-
-def jpg(a, quality):
-    f = io.BytesIO(); Image.fromarray(a).save(f, "JPEG", quality=quality, optimize=True, progressive=True); return f.getvalue()
+def picture(a, quality):
+    f = io.BytesIO(); Image.fromarray(a).save(f, "WEBP", quality=quality, method=5); return f.getvalue()
 
 
 def smooth(a, b, x):
@@ -173,12 +169,14 @@ def level_runways(h, x, y, pad, runways):
 
 def step_of(level, h):
     """Grain kept in the heights, in metres: finer where the land is low and flat, coarser on mountains and the deep."""
-    if level == 0: return np.select([h < -200, h < -30, h < 0, h < 30, h < 1000], [16, 4, 1, .5, 2], 4.)
-    if level == 1: return np.select([h < -200, h < -30, h < 0, h < 30, h < 200, h < 800], [16, 4, .5, .5, 1, 2], 4.)
+    if level == 0: return np.select([h < -200, h < -30, h < 30, h < 200, h < 1000], [50, 5, 1, 2, 5], 10.)
+    if level == 1: return np.select([h < -200, h < -30, h < 30, h < 150, h < 800], [50, 5, .5, 1, 4], 8.)
     return np.select([h < -200, h < -30, h < 100, h < 400], [16, 2, .25, .5], 1.)
 
 
 def quantise(level, h):
+    if level < 2:                                          # (no camera sees the floor below 150 m: keep only its broad shape)
+        h = h + (nd.gaussian_filter(h, 5) - h) * smooth(-60, -150, h)
     s = step_of(level, h); return np.rint(h / s) * s
 
 
@@ -187,6 +185,12 @@ def rows(path):
     """The records of an extract, one at a time: a city's do not fit in memory together."""
     if path.exists():
         with gzip.open(path, "rt") as f: yield from (json.loads(line) for line in f if line.strip())
+
+
+def mapped(cache, area):
+    """An area's OpenStreetMap features: osmium's extract, or Overture's copy where a server gave none."""
+    name = f"{area['id']}.geojsonl.gz"; path = cache.root / "osm" / name
+    return rows(path if path.exists() else cache.root / "ovb" / name)
 
 
 def number(v, default=0):
@@ -323,7 +327,7 @@ def buildings_of(area, ovt, tiles, above):
     out = {}; k = math.cos(math.radians(area["bbox"][1])) * 111195 * 111195; how = {"given": 0, "storeys": 0, "surface": 0, "unknown": 0}
     for flat, height, floors, cls, sub, source in ovt:
         p = Polygon(np.asarray(flat).reshape(-1, 2)); size = p.area * k
-        if size < area.get("smallest", 14): continue
+        if size < area.get("smallest", 25): continue
         c = p.centroid; tile = codec.tile_of(c.x, c.y, PER[2])
         if tile not in tiles: continue
         p = shapely.geometry.polygon.orient(p.simplify(4e-6 if size < 400 else 7e-6)); q = shapely.get_coordinates(p.exterior)[:-1]
@@ -375,15 +379,15 @@ def bake(cache_dir, out_dir, only=None, log=print):
     areas = [a for a in CONFIG["areas"] if not only or a["id"] in only]
     have = {level: set(cache.tiles(level)) for level in PER}
     def cells(a): w, s, e, n = (round(v * 10) for v in a["bbox"]); return {(x, y) for x in range(w, e) for y in range(s, n)} & have[2]
+    have[0] &= {(x, y) for w in ("wave1", "wave2") for a, b, c, d in CONFIG["theatre"][w] for x in range(a, c + 1) for y in range(b, d + 1)}
     if only: have[2] = set().union(*map(cells, areas))
     layers = {level: {t: "" for t in sorted(have[level])} for level in PER}
-    def put(level, t, name, letter, data):
-        p = out / str(level); p.mkdir(exist_ok=True); (p / f"{t[0]}_{t[1]}.{name}").write_bytes(data); layers[level][t] += letter
+    def put(level, t, letter, data):
+        p = out / str(level); p.mkdir(exist_ok=True); (p / f"{t[0]}_{t[1]}.{FILES[letter]}").write_bytes(data); layers[level][t] += letter
 
-    feats, runways, osm = {}, [], {}
+    feats, runways = {}, []
     for a in areas:
-        path = cache.root / "osm" / f"{a['id']}.geojsonl.gz"; path = path if path.exists() else cache.root / "ovb" / path.name
-        osm[a["id"]] = [f for f in rows(path) if road_of(f["properties"]) or kind_of(f["properties"])]; feats[a["id"]] = features_of(a, osm[a["id"]])
+        feats[a["id"]] = features_of(a, mapped(cache, a))
         for r in fit_runways(cache, runway_lines(a, feats[a["id"]])):
             if not any(math.dist(r["a"], q["a"]) < 1e-5 for q in runways): runways.append(r)
     by_area = [(a["bbox"][:2], feats[a["id"]]) for a in areas]
@@ -425,19 +429,19 @@ def bake(cache_dir, out_dir, only=None, log=print):
             r = recent(cache, t)
             if r: inlay.setdefault((1, t[0] // 10, t[1] // 10), {})[t[0] % 10, t[1] % 10] = heights[2, *t][::3, ::3].copy(), np.asarray(Image.fromarray(r[0]).resize((120, 120), Image.BOX))
         for t in sorted(have[level]):
-            put(level, t, "height.png", "h", png(codec.encode_height(heights.pop((level, *t)))))
+            put(level, t, "h", exact(codec.encode_height(heights.pop((level, *t)))))
             c = cache.root / str(level) / f"{t[0]}_{t[1]}.s2.jpg"; r = recent(cache, t) if level == 2 else None
-            if r: put(level, t, "colour.jpg", "c", jpg(r[0], QUALITY[level]))
+            if r: put(level, t, "c", picture(r[0], QUALITY[level]))
             elif c.exists():
                 a = np.array(Image.open(c))
                 for (i, j), (_, part) in inlay.get((level, *t), {}).items(): a[(9 - j) * 120:(10 - j) * 120, i * 120:(i + 1) * 120] = part
-                put(level, t, "colour.jpg", "c", jpg(a, QUALITY[level]))
+                put(level, t, "c", picture(a, QUALITY[level]))
             k = cache.grid(level, *t, "wc.png")
             if r and reclaimed[t].any():                    # (WorldCover does not reach these: green is grass, the rest bare)
                 k = (np.zeros((1200, 1200), np.uint8) if k is None else k).copy(); i = (np.arange(1200) * (1000 / 1200)).astype(int); g = (np.arange(1200) * .3).astype(int) + 0
                 red, nir = nd.uniform_filter(r[1][..., 0], 3)[np.ix_(i, i)], nd.uniform_filter(r[2], 3)[np.ix_(i, i)]; green = (nir - red) / (nir + red + 1e-6) > .35
                 k[reclaimed[t][np.ix_(g, g)] & np.isin(k, SEA)] = 60; k[(k == 60) & reclaimed[t][np.ix_(g, g)] & green] = 30
-            if k is not None: put(level, t, "cover.png", "k", classes(k))
+            if k is not None: put(level, t, "k", exact(k))
         log("level", level, len(have[level]), flush=True)
 
     def above(t, lon, lat):
@@ -445,20 +449,20 @@ def bake(cache_dir, out_dir, only=None, log=print):
         return float(raised[t][max(0, r - 1):r + 2, max(0, c - 1):c + 2].max())
     (out / "areas").mkdir(exist_ok=True); index = []
     for a in areas:
-        mine = cells(a); b, how = buildings_of(a, rows(cache.root / "ovt" / f"{a['id']}.jsonl.gz"), mine, above); r = roads_of(osm.pop(a["id"]), mine)
+        mine = cells(a); b, how = buildings_of(a, rows(cache.root / "ovt" / f"{a['id']}.jsonl.gz"), mine, above); r = roads_of(mapped(cache, a), mine)
         w, s, e, n = a["bbox"]
-        for t, v in sorted(b.items()): put(2, t, "buildings.bin", "b", codec.encode_vectors(v, *t, 10))
-        for t, v in sorted(r.items()): put(2, t, "roads.bin", "r", codec.encode_vectors(v, *t, 10))
+        for t, v in sorted(b.items()): put(2, t, "b", codec.encode_vectors(v, *t, 10))
+        for t, v in sorted(r.items()): put(2, t, "r", codec.encode_vectors(v, *t, 10))
         body = {"id": a["id"], "name": a["name"], "bbox": a["bbox"], "origin": [w, s], "scale": 1e-6, "features": feats[a["id"]]}
         (out / "areas" / f"{a['id']}.json").write_text(json.dumps(body, separators=(",", ":"), ensure_ascii=False, sort_keys=True))
         tally = {}
         for f in feats[a["id"]]: tally[f["k"]] = tally.get(f["k"], 0) + 1
-        index.append({"id": a["id"], "name": a["name"], "level": 2, "bbox": a["bbox"], "features": f"areas/{a['id']}.json", "sites": a["sites"],
+        index.append({"id": a["id"], "name": a["name"], "level": 2, "bbox": a["bbox"], "features": f"areas/{a['id']}.json", "sites": a["sites"], "smallest": a.get("smallest", 25),
                       "counts": tally | {"buildings": sum(map(len, b.values())), "roads": sum(map(len, r.values()))}, "heights": how})
         log(a["id"], index[-1]["counts"], how, flush=True)
     def pixels(level, name):
         p = next(iter(sorted((out / str(level)).glob("*." + name))), None); return Image.open(p).width if p else 0
-    manifest = {"version": 1, "levels": [{"level": l, "name": NAMES[l], "per": PER[l], "height": NODES[l], "colour": pixels(l, "colour.jpg"), "cover": pixels(l, "cover.png"),
+    manifest = {"version": 1, "files": FILES, "levels": [{"level": l, "name": NAMES[l], "per": PER[l], "height": NODES[l], "colour": pixels(l, FILES["c"]), "cover": pixels(l, FILES["k"]),
                  "tiles": {f"{x}_{y}": s for (x, y), s in layers[l].items()}} for l in PER], "areas": index, "sources": SOURCES}
     (out / "index.json").write_text(json.dumps(manifest, separators=(",", ":"), ensure_ascii=False))
     return manifest

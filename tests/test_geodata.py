@@ -53,7 +53,7 @@ def test_the_bake_is_deterministic(baked):
 
 
 def test_neighbours_share_their_edges_and_the_sea_is_below_zero(baked):
-    h = {k: codec.decode_height(np.asarray(Image.open(baked[0] / "2" / f"{k}.height.png"))) for k in ("1203_148", "1203_149", "1204_148", "1204_149")}
+    h = {k: codec.decode_height(np.asarray(Image.open(baked[0] / "2" / f"{k}.height.webp"))) for k in ("1203_148", "1203_149", "1204_148", "1204_149")}
     assert np.array_equal(h["1203_149"][:, -1], h["1204_149"][:, 0]) and np.array_equal(h["1203_149"][-1], h["1203_148"][0])
     assert np.array_equal(h["1204_149"][-1], h["1204_148"][0])
     assert (h["1203_149"][:, :170] < 0).all() and (h["1204_149"] > 0).all()
@@ -67,3 +67,42 @@ def test_features_reach_the_manifest_and_the_tiles(baked):
     assert (kind, tall, len(ring)) == (codec.BUILDING["hangar"], 9, 4)
     f = json.loads((baked[0] / "areas" / "basa.json").read_text())["features"]
     assert [(x["k"], x["name"], x["w"]) for x in f] == [("runway", "03/21", 45)]
+
+
+# ---- the tiles in the repository
+GEO = pathlib.Path(__file__).resolve().parents[1] / "watchfloor" / "web" / "assets" / "geo"
+committed = pytest.mark.skipif(not (GEO / "index.json").exists(), reason="no baked tiles")
+
+
+def heights(level, x, y): return codec.decode_height(np.asarray(Image.open(GEO / str(level) / f"{x}_{y}.height.webp").convert("RGB")))
+
+
+def ground(lat, lon):
+    for l in reversed(json.loads((GEO / "index.json").read_text())["levels"]):
+        x, y = codec.tile_of(lon, lat, l["per"])
+        if f"{x}_{y}" in l["tiles"]:
+            a = heights(l["level"], x, y); m = len(a) - 1
+            return a[round((y + 1 - lat * l["per"]) * m), round((lon * l["per"] - x) * m)]
+
+
+@committed
+@pytest.mark.parametrize("name,lat,lon,low,high", [
+    ("Basa runway", 14.9865, 120.4925, 38, 56), ("Mount Arayat", 15.2, 120.742, 850, 1040), ("Subic Bay", 14.77, 120.23, -80, -5),
+    ("Andersen runway", 13.583, 144.93, 150, 200), ("Fiery Cross runway", 9.546, 112.887, 1, 8), ("Philippine Sea", 17.4, 126, -7000, -1500)])
+def test_known_heights_are_where_they_are(name, lat, lon, low, high):
+    assert low <= ground(lat, lon) <= high
+
+
+@committed
+def test_committed_tiles_share_their_edges_at_every_level():
+    for l in json.loads((GEO / "index.json").read_text())["levels"]:
+        pairs = [(k, tuple(map(int, k.split("_")))) for k in l["tiles"]]
+        for k, (x, y) in pairs[::9]:
+            if f"{x + 1}_{y}" in l["tiles"]: assert np.array_equal(heights(l["level"], x, y)[:, -1], heights(l["level"], x + 1, y)[:, 0]), k
+            if f"{x}_{y - 1}" in l["tiles"]: assert np.array_equal(heights(l["level"], x, y)[-1], heights(l["level"], x, y - 1)[0]), k
+
+
+@committed
+def test_cover_holds_only_worldcover_classes():
+    for p in sorted((GEO / "2").glob("*.cover.webp"))[::11]:
+        assert set(np.unique(np.asarray(Image.open(p).convert("RGB"))[..., 0])) <= {0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100}, p.name

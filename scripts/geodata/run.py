@@ -227,9 +227,11 @@ def osm(areas, out, work):
                         raw.pop(a["id"]); report["errors"].append(f"osm {a['id']}: {e}")
             else:
                 src = pbf(source, work)
-                conf = work / "extract.json"
-                conf.write_text(json.dumps({"directory": str(work), "extracts": [{"output": a["id"] + ".osm.pbf", "bbox": a["bbox"]} for a in group]}))
-                subprocess.run(["osmium", "extract", "--overwrite", "-s", "smart", "-c", str(conf), str(src)], check=True)
+                for i in range(0, len(group), 2):                  # (two at a time: each holds a map of every node of the country)
+                    conf = work / "extract.json"
+                    conf.write_text(json.dumps({"directory": str(work), "extracts": [{"output": a["id"] + ".osm.pbf", "bbox": a["bbox"]} for a in group[i:i + 2]]}))
+                    subprocess.run(["osmium", "extract", "--overwrite", "-s", "smart", "-c", str(conf), str(src)], check=True)
+                src.unlink()
                 raw = {a["id"]: work / (a["id"] + ".osm.pbf") for a in group}
             for id_, path in raw.items():
                 small, seq = work / f"{id_}-f.osm.pbf", work / f"{id_}.geojsonl"
@@ -290,16 +292,17 @@ def overture_base(areas, out):
         group, theme, kind = job
         if late(): raise RuntimeError("no time left")
         if not hasattr(local, "db"):
-            local.db = duckdb.connect(); local.db.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2'; SET enable_object_cache=true; SET threads=3; SET memory_limit='4GB';")
+            local.db = duckdb.connect(); local.db.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2'; SET enable_object_cache=true; SET threads=3; SET memory_limit='3GB';")
         w, s, e, n = (f(a["bbox"][i] for a in group) for i, f in enumerate((min, min, max, max)))
+        near = " OR ".join("(bbox.xmin < {2} AND bbox.xmax > {0} AND bbox.ymin < {3} AND bbox.ymax > {1})".format(*a["bbox"]) for a in group)
         cols = "subtype, class, names.primary, " + ("map(), subclass, road_flags" if kind == "segment" else "source_tags, NULL, NULL")
         rows = local.db.execute(f"""SELECT id, geometry, {cols} FROM read_parquet('s3://overturemaps-us-west-2/release/{release}/theme={theme}/type={kind}/*', hive_partitioning=1)
-            WHERE bbox.xmin < {e} AND bbox.xmax > {w} AND bbox.ymin < {n} AND bbox.ymax > {s}""").fetchall()
+            WHERE bbox.xmin < {e} AND bbox.xmax > {w} AND bbox.ymin < {n} AND bbox.ymax > {s} AND ({near})""").fetchall()
         print("base", group[0]["id"], len(group), kind, len(rows), round(time.time() - BEGAN), flush=True)
         return group, kind, rows
     jobs = [(g, t, k) for g in groups for t, k in (("base", "infrastructure"), ("base", "water"), ("base", "land"), ("base", "land_use"), ("transportation", "segment"))]
     lines, failed = {a["id"]: [] for a in areas}, set()
-    with cf.ThreadPoolExecutor(3) as pool:
+    with cf.ThreadPoolExecutor(2) as pool:
         for job, f in [(j, pool.submit(ask, j)) for j in jobs]:
             try: group, kind, rows = f.result()
             except Exception as e:
@@ -336,6 +339,13 @@ def recent(areas, out, previous, old):
         off = 0 if item["properties"].get("earthsearch:boa_offset_applied", True) else 1000
         return np.where(a == 0, np.nan, (a.astype(np.float32) - off) / 10000)
 
+    few = cf.ThreadPoolExecutor(3)
+    def middle(stack, hidden):
+        """The median pass of each cell where the sky was clear, or of all passes where it never was."""
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore"); m = np.nanmedian(np.where(hidden, np.nan, stack), 0); return np.where(np.isnan(m), np.nanmedian(stack, 0), m)
+
     def one(area):
         w, s, e, n = area["bbox"]; tiles = [(x, y) for x in range(round(w * 10), round(e * 10)) for y in range(round(s * 10), round(n * 10)) if (out / "2" / f"{x}_{y}.dem.npz").exists()]
         names = [f"{x}_{y}.{k}.jpg" for x, y in tiles for k in ("rec", "nir")]
@@ -363,18 +373,12 @@ def recent(areas, out, previous, old):
                 best = sorted((x for x in pool.map(score, items) if x), key=lambda x: x[0])[:9]
                 if not best: continue
                 used[code] = [[i["id"], round(float(v), 3)] for v, i in best]
-                part = []
-                for k in range(4):                                  # (a band at a time: nine passes of a large area fill the memory)
-                    stack = np.stack(list(pool.map(lambda x: read(x[1], ("red", "green", "blue", "nir")[k], area["bbox"], W, H), best)))
-                    if not k:
-                        masks = np.stack(list(pool.map(lambda x: np.isin(read(x[1], "scl", area["bbox"], W, H, True), (3, 8, 9, 10)), best)))
-                        masks[:, masks.mean(0) > .6] = False         # (bright sand and concrete are called cloud on every pass: they are not)
-                        hidden = masks
-                    clear = np.where(hidden, np.nan, stack)
-                    import warnings
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("ignore"); m, whole = np.nanmedian(clear, 0), np.nanmedian(stack, 0)
-                    part.append(np.where(np.isnan(m), whole, m)); del stack, clear
+                part = []; ids = [i for _, i in best]
+                hidden = np.stack(list(pool.map(lambda i: np.isin(read(i, "scl", area["bbox"], W, H, True), (3, 8, 9, 10)), ids)))
+                hidden[:, hidden.mean(0) > .6] = False               # (bright sand and concrete are called cloud on every pass: they are not)
+                for band in ("red", "green", "blue", "nir"):         # (a band, then a strip of rows, at a time: the runner has little memory)
+                    stack = np.stack(list(pool.map(lambda i: read(i, band, area["bbox"], W, H).astype(np.float16), ids)))
+                    part.append(np.concatenate(list(few.map(lambda q: middle(stack[:, q:q + 200].astype(np.float32), hidden[:, q:q + 200]), range(0, H, 200))))); del stack
                 part = np.stack(part, -1); ok = ~np.isnan(part).any(-1)
                 from scipy.ndimage import distance_transform_edt
                 near = np.minimum(distance_transform_edt(np.pad(ok, 1))[1:-1, 1:-1], 300) / 300 if not ok.all() else ok.astype(np.float32)
@@ -456,7 +460,7 @@ def main():
             except Exception as e: traceback.print_exc(); report["errors"].append(f"{name}: {e!r}"[:400])
             print(name, "done", round(time.time() - start), flush=True)
         t = threading.Thread(target=go); t.start(); return t
-    sides = [side(n, f, rest, *more) for n, f, rest, more in (("overture", overture, todo("ovt", "jsonl.gz"), (out,)), ("osm", osm, todo("osm", "geojsonl.gz"), (out, work)), ("base", overture_base, todo("ovb", "geojsonl.gz"), (out,))) if rest]
+    sides = [side(n, f, rest, *more) for n, f, rest, more in (("overture", overture, todo("ovt", "jsonl.gz"), (out,)), ("osm", osm, todo("osm", "geojsonl.gz"), (out, work))) if rest]
     for level in (0, 1, 2):
         (out / str(level)).mkdir(exist_ok=True)
         cells, keep = levels[level]
@@ -469,8 +473,11 @@ def main():
         report["stages"][f"level {level}"] = {"tiles": len(cells), "seconds": round(time.time() - start)}
         print("level", level, len(cells), round(time.time() - start), flush=True)
     report["tiles"] = sorted(done)
-    recent(areas, out, previous, old)
     for t in sides: t.join()
+    todo("ovb", "geojsonl.gz")
+    lacking = [a for a in areas if not any((out / d / f"{a['id']}.geojsonl.gz").exists() for d in ("osm", "ovb"))]
+    if lacking: side("base", overture_base, lacking, out).join()          # (after osmium, not beside it: each fills the memory)
+    recent(areas, out, previous, old)
     if previous:                                          # what a run did not reach is told as the last run left it
         for k, v in json.loads((previous / "report.json").read_text())["stages"].items(): report["stages"].setdefault(k, v)
     report["seconds"] = round(time.time() - start)
