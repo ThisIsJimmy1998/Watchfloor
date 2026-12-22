@@ -171,7 +171,9 @@ const surfaceBody = /* glsl */`
   col *= 1. + coarse * ((g3.g - .5) * .9 + (g2.r - .5) * .9) * (.5 + .5 * wood + .35 * crop);
   // ---- forest: crowns of every size, each its own shade of green, lit on the sun's side and dark between
   float crowns = 1. - smoothstep(3., 9., px);
-  vec4 c0 = texture(gCrowns, wp / 197.), c1 = texture(gCrowns, mat2(.7986, .6018, -.6018, .7986) * wp / 271. + .37), stand = mix(c0, c1, which);
+  // (crowns stand up and a painting of them does not: seen along the ground it would draw out into scales, so it softens)
+  float along0 = .55 * log2(clamp(wide / max(px, .001), 1., 24.));
+  vec4 c0 = texture(gCrowns, wp / 197., along0), c1 = texture(gCrowns, mat2(.7986, .6018, -.6018, .7986) * wp / 271. + .37, along0), stand = mix(c0, c1, which);
   vec2 lean = stand.rg - .5;
   // (among the trees the ground between them shows where the wood is thin)
   float treed = smoothstep(.18, .5, wood + .5 * (stand.b - .5) * step(.02, wood)) * mix(1., smoothstep(.1, .35, stand.b + .8 * wood - .4), crowns);

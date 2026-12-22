@@ -18,7 +18,7 @@
 //            edge of a runway or apron, share under roofs. The distances run -4 to 4 texels, 128 at the edge, more inside.
 export const TILE = {H: 33, N: 129, C: 256};
 export function geoWorker(port) {
-  const H = 33, N = 129, C = 256, KEEP = [6, 8, 14], M = 111195;
+  const H = 33, N = 129, C = 256, KEEP = [4, 4, 9], M = 111195;
   let base = '', levels = [], areas = [], files = {};
   const rasters = new Map(), vectors = new Map(), areaFiles = new Map();
   let turn = 0;
@@ -68,7 +68,7 @@ export function geoWorker(port) {
       const held = [...rasters].filter(([, e]) => e.level === n && e.value).sort((a, b) => a[1].used - b[1].used);
       for (let i = 0; i < held.length - KEEP[n]; i++) rasters.delete(held[i][0]);
     }
-    while (vectors.size > 60) vectors.delete(vectors.keys().next().value);
+    while (vectors.size > 9) vectors.delete(vectors.keys().next().value);
   }
   // The source tiles of one level that a box meets.
   function covering(lv, west, south, size, pad = 0) {

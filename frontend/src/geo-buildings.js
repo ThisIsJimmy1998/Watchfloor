@@ -73,6 +73,8 @@ export function createGeoBuildings(terrain) {
         const g = new THREE.BufferGeometry(), {position, normal, color, tone, face} = e.data;
         g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(normal, 3, true)); g.setAttribute('color', new THREE.BufferAttribute(color, 3, true));
         g.setAttribute('tone', new THREE.BufferAttribute(tone, 2, true)); g.setAttribute('face', new THREE.BufferAttribute(face, 3));
+        // (only the heights are ever written again: the rest is let go once the graphics card has it)
+        for (const name of ['normal', 'color', 'tone', 'face']) { g.attributes[name].onUpload(function () { this.array = null; }); e.data[name] = null; }
         e.mesh = new THREE.Mesh(g, material); e.mesh.position.set(e.cx, 0, e.cz); e.mesh.receiveShadow = true; e.mesh.frustumCulled = false; e.mesh.name = 'surveyed town'; group.add(e.mesh); e.mesh.updateMatrixWorld();
       } else if (moved) e.mesh.geometry.attributes.position.needsUpdate = true;
       // (what is smaller than a few samples is left out: the ground carries its roof)
