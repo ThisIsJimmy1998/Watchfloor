@@ -1245,6 +1245,6 @@ function initializeSensorView(world, build, renderer) {
     renderer.renderLists.dispose();
   }
   return {frame: draw, visible, prepare, dispose, reset, suspend, nativePending: native?.pending, nativeSample: native?.current, context: () => renderer.getContext(), frameId: () => frame?.id || null,
-    stats: () => ({redAir: [...flock.values()].filter(e=>e.holder.visible && e.holder.userData.red).length, traffic: [...flock.values()].filter(e => e.holder.visible && e.visitor).length, ...drawn, ...(native ? {nativeSample:native.current(),nativeSettled:native.settled()} : {}), scenes: [...built.keys()], land: ground.geo.stats(), frame: frame?.id, vessels: fleet.count()})};
+    stats: () => ({redAir: [...flock.values()].filter(e=>e.holder.visible && e.holder.userData.red).length, traffic: [...flock.values()].filter(e => e.holder.visible && e.visitor).length, ...drawn, ...(native ? {nativeSample:native.current(),nativeSettled:native.settled()} : {}), scenes: [...built.keys()], land: ground.landStats(), frame: frame?.id, vessels: fleet.count()})};
 }
 export const _test = {shadowFoot, aircraftSlot, createSurfaceFleet, pose, gazeShadow, clouds, coverField, place, setCrop, windowOf, NEIGHBOUR_KM};

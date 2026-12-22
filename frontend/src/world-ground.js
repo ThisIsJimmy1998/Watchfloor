@@ -400,7 +400,7 @@ export function createWorldGround(native = null) {
   // steep the line of sight is there. Returns whether the survey covers the picture.
   function survey(renderer, {frame, camera, height, scenes, aim, eye = null, sight = 0, pixel = 0, reach, weather = null}) {
     geo.upload(renderer);
-    built = padsOf(scenes, pads);
+    built = padsOf(scenes, pads, mainlandOf);
     const sun = weather?.sun?.y ?? 1, home = scenes.map(s => s.ground?.lands?.find(l => l.mainland)).find(Boolean);
     surveyed = geo.update({frame, camera, height, places: built, pixel, reach,
       // nothing may rise between the eye and what it looks at, nor swallow an aircraft whose climb was drawn over lower ground
@@ -425,6 +425,6 @@ export function createWorldGround(native = null) {
     land.mask.dispose();
     for (const m of [sea.mesh, land.mesh]) m.material.dispose();
   }
-  return {sea: sea.mesh, land: country, sheet: land.mesh, landMask: land.mask, towns: towns.group, chart, update, survey, geo, dispose, coast: field, field: () => current};
+  return {sea: sea.mesh, land: country, sheet: land.mesh, landMask: land.mask, towns: towns.group, chart, update, survey, geo, landStats: () => { const land = geo.stats(); return {...land, pending: land.pending + (surveyed ? plants.stats().left : 0), planted: plants.stats().squares}; }, dispose, coast: field, field: () => current};
 }
 export const _test = {distances, surveyedShore, seaAt, CELLS, SPAN, LAP};

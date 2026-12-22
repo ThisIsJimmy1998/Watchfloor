@@ -6,16 +6,16 @@ import {insideBy} from './geo-terrain.js';
 import {toLocal} from './world-frame.js';
 import {M_DEGREE} from './geo-tiles.js';
 
-export const PLOT = .004;                      // degrees: about 440 m
-const REACH = 1250, MOST = 14, KEEP = 26, FINE = .95;     // metres; squares in a picture; squares held; metres a sample at which a tree is worth its leaves
+export const PLOT = .003;                      // degrees: about 330 m
+const REACH = 1250, MOST = 14, KEEP = 32, FINE = .95;     // metres; squares in a picture; squares held; metres a sample at which a tree is worth its leaves
 // What grows on each share of the ground, plants a hectare.
-const MIX = [['forest', 95, c => c[0] > .55 ? 1 : 0], ['mango', 10, c => c[2] > .35 ? .8 : c[0] > .2 && c[0] <= .55 ? 1 : c[1] > .4 ? .16 : .1], ['coconut', 9, c => c[2] > .35 ? .8 : c[1] > .4 ? .18 : .04], ['shrub', 26, c => c[0] <= .55 && c[2] < .5 ? .12 + .5 * c[0] : 0]];
+const MIX = [['forest', 70, c => c[0] > .55 ? 1 : 0], ['mango', 10, c => c[2] > .35 ? .8 : c[0] > .2 && c[0] <= .55 ? 1 : c[1] > .4 ? .16 : .1], ['coconut', 9, c => c[2] > .35 ? .8 : c[1] > .4 ? .18 : .04], ['shrub', 26, c => c[0] <= .55 && c[2] < .5 ? .12 + .5 * c[0] : 0]];
 
 export function createGeoPlants(terrain) {
   const group = new THREE.Group(), kept = new Map(), lens = new THREE.Frustum(), clip = new THREE.Matrix4(), ball = new THREE.Sphere();
   group.name = 'surveyed trees';
-  let frameId = '', owned = '', clock = 0;
-  const drop = e => { group.remove(e.group); e.group.traverse(o => { if (o.isInstancedMesh) o.dispose(); }); };
+  let frameId = '', owned = '', clock = 0, left = 0;
+  const drop = e => { group.remove(e.group); e.group.traverse(o => { if (o.isInstancedMesh) o.dispose(); }); }, SLICE = 7;   // milliseconds of planting a picture, or one square
   function clear() { for (const e of kept.values()) drop(e); kept.clear(); }
   function stand(x, y, frame, claims) {
     const a = toLocal(frame, {lat: (y + 1) * PLOT, lon: x * PLOT}), b = toLocal(frame, {lat: y * PLOT, lon: (x + 1) * PLOT}), out = new THREE.Group(), cover = [0, 0, 0, 0];
@@ -29,11 +29,11 @@ export function createGeoPlants(terrain) {
         return !!c && c[3] < .25 && lot / 4294967296 < share(c) && !taken(px, pz);
       };
       const places = scatter(kind, {x0: a.x, z0: a.z, x1: b.x, z1: b.z}, density, x + '/' + y, {keep, heightAt: terrain.heightAt, most: 1700});
-      if (places.length) plant(out, kind, places, {limit: 2600});
+      if (places.length > 3) plant(out, kind, places, {limit: 2600});
     }
     return out;
   }
-  // As createGeoBuildings' update. Squares are planted one a picture, nearest first, once the ground under them is as fine
+  // As createGeoBuildings' update. Squares are planted nearest first, a few milliseconds of them a picture, once the ground under them is as fine
   // as it will be.
   function update({frame, camera, eye, aim, angle, claims, curve = null}) {
     clock++;
@@ -50,17 +50,17 @@ export function createGeoPlants(terrain) {
         if (wanted.has(key)) continue;
         const p = toLocal(frame, {lat: (y + .5) * PLOT, lon: (x + .5) * PLOT}), h = terrain.heightAt(p.x, p.z), d = Math.hypot(Math.max(0, Math.hypot(p.x - eye.x, p.z - eye.z) - 250), eye.y - h);
         if (d * angle > FINE) continue;
-        ball.center.set(p.x, h - (curve ? curve.k * ((p.x - curve.x) ** 2 + (p.z - curve.z) ** 2) : 0), p.z); ball.radius = 370;
+        ball.center.set(p.x, h - (curve ? curve.k * ((p.x - curve.x) ** 2 + (p.z - curve.z) ** 2) : 0), p.z); ball.radius = 290;
         if (lens.intersectsSphere(ball)) wanted.set(key, {key, x, y, d});
       }
     }
-    let made = terrain.store.pending() ? 1 : 0;
+    const from = performance.now(); let shut = terrain.store.pending() > 0; left = 0;
     for (const w of [...wanted.values()].sort((a, b) => a.d - b.d).slice(0, MOST)) {
       let e = kept.get(w.key);
-      if (!e) { if (made++) continue; kept.set(w.key, e = {group: stand(w.x, w.y, frame, claims)}); group.add(e.group); e.group.updateMatrixWorld(true); }
+      if (!e) { if (shut) { left++; continue; } kept.set(w.key, e = {group: stand(w.x, w.y, frame, claims)}); group.add(e.group); e.group.updateMatrixWorld(true); shut = performance.now() - from > SLICE; }
       e.used = clock; e.group.visible = true;
     }
     if (kept.size > KEEP) for (const [key, e] of [...kept].sort((a, b) => a[1].used - b[1].used).slice(0, kept.size - KEEP)) if (e.used < clock) { drop(e); kept.delete(key); }
   }
-  return {group, update, clear, dispose: clear, stats: () => kept.size};
+  return {group, update, clear, dispose: clear, stats: () => ({squares: kept.size, left})};
 }

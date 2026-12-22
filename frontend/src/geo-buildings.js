@@ -7,7 +7,7 @@ import {placeTile} from './geo-terrain.js';
 import {M_DEGREE} from './geo-tiles.js';
 
 export const SQUARE = .02;                     // degrees: two kilometres and a bit
-const KEEP = 14, NEAR = 5200, FAR = 15000, MOST = 8, BUDGET = 9e5;                     // (vertices in one picture)
+const KEEP = 14, NEAR = 5200, FAR = 15000, MOST = 8, BUDGET = 4e5;                     // (vertices in one picture)
 export function createGeoBuildings(terrain) {
   const group = new THREE.Group(), lights = {value: 0}, material = cityMaterial(lights), kept = new Map();
   group.name = 'surveyed towns';
@@ -63,7 +63,7 @@ export function createGeoBuildings(terrain) {
     };
     look(eye, NEAR); if (aim) look(aim, Math.min(FAR, 4600));
     const list = [...wanted.values()].sort((a, b) => a.d - b.d).slice(0, MOST);
-    let room = BUDGET;
+    let room = eye.y < 40 ? BUDGET / 4 : BUDGET;             // (from an apron only the first streets show over the fence)
     for (const {e, sample} of list) {
       e.used = clock; kept.set(e.key, e);
       if (e.state === 'none') { if (asking < 3) { asking++; e.state = 'asked'; const id = frameId; terrain.store.build({west: e.west, south: e.south, size: SQUARE, at: e.at, cx: e.cx, cz: e.cz, claims}, data => made(e, data, id)); } continue; }
@@ -73,6 +73,8 @@ export function createGeoBuildings(terrain) {
         const g = new THREE.BufferGeometry(), {position, normal, color, tone, face} = e.data;
         g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(normal, 3, true)); g.setAttribute('color', new THREE.BufferAttribute(color, 3, true));
         g.setAttribute('tone', new THREE.BufferAttribute(tone, 2, true)); g.setAttribute('face', new THREE.BufferAttribute(face, 3));
+        // (only the heights are ever written again: the rest is let go once the graphics card has it)
+        for (const name of ['normal', 'color', 'tone', 'face']) { g.attributes[name].onUpload(function () { this.array = null; }); e.data[name] = null; }
         e.mesh = new THREE.Mesh(g, material); e.mesh.position.set(e.cx, 0, e.cz); e.mesh.receiveShadow = true; e.mesh.frustumCulled = false; e.mesh.name = 'surveyed town'; group.add(e.mesh); e.mesh.updateMatrixWorld();
       } else if (moved) e.mesh.geometry.attributes.position.needsUpdate = true;
       // (what is smaller than a few samples is left out: the ground carries its roof)

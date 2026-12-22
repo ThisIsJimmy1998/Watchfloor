@@ -260,18 +260,20 @@ test('with no requirement at the base the place lays the base and still lays all
 
 test('the place is built in slices: its ground at once, the rest a slice a frame, the same slices in the same order', () => {
   const w = withKeys(['SORTIE']), place = countryPlaces(w)[0];
-  const t0 = performance.now();
+  // Processor time, not the clock on the wall: with other jobs on the machine the wall counts their work as this one's.
+  const spent = () => { const {user, system} = process.threadCpuUsage?.() ?? process.cpuUsage(); return (user + system) / 1000; };
+  const t0 = spent();
   let scn = buildCountryScene(place, w);
-  const first = performance.now() - t0, plan = scenery.planOf(layoutOf(w));
+  const first = spent() - t0, plan = scenery.planOf(layoutOf(w));
   const names = () => { const out = []; scn.group.traverse(o => { if (o.isMesh) out.push(o.name); }); return out; };
   assert.ok(scn.pending, 'something is left to add');
   assert.ok(names().filter(n => n === 'land').length > 10, 'the ground is laid at once');
   assert.ok(!names().includes('city') && !names().includes('trees'));
   let frames = 0, worst = 0;
   while (scn.pending && frames < 100) {
-    const t = performance.now();
+    const t = spent();
     scn.animate(frames++);
-    worst = Math.max(worst, performance.now() - t);
+    worst = Math.max(worst, spent() - t);
     assert.equal(plan.heightAt, null, 'the shared plan releases each view’s land after sampling');
     if (frames === 2) {
       const partial = names();

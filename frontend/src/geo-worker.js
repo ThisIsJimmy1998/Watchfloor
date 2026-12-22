@@ -18,7 +18,7 @@
 //            edge of a runway or apron, share under roofs. The distances run -4 to 4 texels, 128 at the edge, more inside.
 export const TILE = {H: 33, N: 129, C: 256};
 export function geoWorker(port) {
-  const H = 33, N = 129, C = 256, KEEP = [6, 8, 14], M = 111195;
+  const H = 33, N = 129, C = 256, KEEP = [4, 4, 9], M = 111195;
   let base = '', levels = [], areas = [], files = {};
   const rasters = new Map(), vectors = new Map(), areaFiles = new Map();
   let turn = 0;
@@ -68,7 +68,7 @@ export function geoWorker(port) {
       const held = [...rasters].filter(([, e]) => e.level === n && e.value).sort((a, b) => a[1].used - b[1].used);
       for (let i = 0; i < held.length - KEEP[n]; i++) rasters.delete(held[i][0]);
     }
-    while (vectors.size > 60) vectors.delete(vectors.keys().next().value);
+    while (vectors.size > 9) vectors.delete(vectors.keys().next().value);
   }
   // The source tiles of one level that a box meets.
   function covering(lv, west, south, size, pad = 0) {
@@ -415,7 +415,8 @@ export function geoWorker(port) {
       if (area < 0) { ring.reverse(); area = -area; }
       if (low === Infinity) low = high = 0;
       const seed = (Math.imul(Math.round(lon * 1e6), 73856093) ^ Math.imul(Math.round(lat * 1e6), 19349663)) >>> 0, r = k => ((seed >>> (3 * k)) % 97) / 97, id = seed % 100000;
-      const small = area < 260 && kind < 3, y0 = Math.max(high, .8), up = value || (small ? 3 + 2.4 * r(1) * (r(2) > .7 ? 2 : 1) : TALL[kind] * (.75 + .5 * r(1))), seen = shade(lon, lat);
+      const small = area < 260 && kind < 3, y0 = Math.max(low + .3 * (high - low), .8),       // (dug into a slope, not stood on stilts over it)
+         up = value || (small ? 3 + 2.4 * r(1) * (r(2) > .7 ? 2 : 1) : TALL[kind] * (.75 + .5 * r(1))), seen = shade(lon, lat);
       let roof = kind === 7 ? [.62, .62, .6] : HOUSE[Math.floor(r(3) * HOUSE.length)];
       // (a roof broader than the survey's cells is the colour the survey saw)
       if (seen) { const own = area > 420 ? .8 : area > 160 ? .4 : .22; roof = roof.map((v, i) => v * (1 - own) + 1.15 * seen[i] * own); }
