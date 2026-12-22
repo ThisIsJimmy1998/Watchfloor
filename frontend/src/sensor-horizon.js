@@ -2143,6 +2143,16 @@ void main() {
     }
   #endif
   #ifndef THERMAL
+    // Rain between the camera and everything else: a few kilometres of it close the view with its own grey, land, hangars
+    // and the foot of the sky alike.
+    if (hScud.z > .01 && hAlt < 1300.) {
+      float reach = ground ? s0 : max(0., 1250. - hAlt) / max(lookUp, .02);
+      #ifdef WORLD
+        reach = mix(reach, min(reach, objectRange), min(thing, scene.a));
+      #endif
+      float veiled = (1. - exp(-reach * (.00003 + .00024 * hScud.z))) * smoothstep(.01, .2, hScud.z) * (1. - smoothstep(1000., 1300., hAlt));
+      color = mix(color, vec3(lum(hCloudAmb)) * vec3(.8, .83, .86) + .6 * hFlash * vec3(.10, .115, .15), veiled);
+    }
     // Return stroke seen under the deck. The cloud hides the channel
     // from above. Its own scattered light is visible from either side.
     if (hFlash > .001 && hAlt < 1300.) {

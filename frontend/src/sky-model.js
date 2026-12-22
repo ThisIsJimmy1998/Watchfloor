@@ -185,13 +185,14 @@ export function daylight(y, haze = HAZE) {
 // country and sea, 1 on the pale concrete of an airfield), the haze, how overcast the air is and the camera's exposure.
 // `facing` (0 to 1) is how far the camera looks into a low sun: it then stops down for the bright side of the sky and
 // the ground goes dark, as any camera's picture of a sunset has it. `above` (0 to 1) is a camera over the cloud, which
-// is set for the sunlit tops and not for the shade under them.
+// is set for the sunlit tops and not for the shade under them. A camera low over pale concrete closes a little, since that
+// is what fills its frame, and one under a storm leaves the day as dark as it is.
 export function lightOn({sun: {y}, cover = 0, rain = 0, fog = 0}, low = 0, facing = 0, above = 0) {
   const haze = HAZE * (1 + 1.6 * fog), clear = daylight(y, haze), closed = smooth(.45, 1, cover), up = Math.max(0, y);
-  const direct = (1 - .92 * closed) * (1 - .65 * rain), through = .3 * cover * (1 - .45 * rain);
-  const white = total(y, clear.sun, clear.sky), sky = clear.sky.map((v, c) => v * (1 - .55 * closed) + through * (.75 * white + .25 * (clear.sun[c] * up + v)));
+  const direct = (1 - .92 * closed) * (1 - .65 * rain), through = .34 * cover * (1 - .45 * rain);
+  const white = total(y, clear.sun, clear.sky), sky = clear.sky.map((v, c) => v * (1 - .8 * closed) + through * (.88 * white + .12 * (clear.sun[c] * up + v)));
   const sunNow = clear.sun.map(v => v * direct), ground = [.055 + .235 * low, .075 + .195 * low, .06 + .16 * low];
-  const bounce = ground.map((g, c) => g * (sunNow[c] * up + sky[c])), want = wanted(y) * (1 - .12 * closed - .1 * rain);
+  const bounce = ground.map((g, c) => g * (sunNow[c] * up + sky[c])), want = wanted(y) * (1 - .2 * closed - .34 * rain) * (1 - .15 * low);
   const glare = facing > 0 && y < .4 ? facing * (1 - smooth(.12, .4, y)) * total(0, [0, 0, 0], skyRadiance(5, .14, y, .14 * y + .99 * Math.sqrt(Math.max(0, 1 - y * y)) * .9, haze)) * (1 - .8 * closed) : 0;
   return {sun: sunNow, sky, bounce, haze, overcast: closed, exposure: clamp(1 / (((1 - above) * total(y, sunNow, sky) + above * white * (1 + .4 * closed)) / want + glare / .32), .3, EXPOSURE_NIGHT)};
 }

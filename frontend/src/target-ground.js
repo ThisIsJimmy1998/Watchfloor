@@ -391,6 +391,9 @@ const groundFragment = /* glsl */`
     float swath = wfGrain(along / vec2(95., 3.8)).b;
     col = wfBase * mix(vec3(.65, .83, .79), vec3(1.46, 1.01, .96), dry);
     col *= (.83 + .34 * n1.g) * (.91 + .18 * swath) * (.78 + .38 * n3.b);
+    // Mown grass in the dry season is olive at best: straw through all of it, worn to earth where people cut across.
+    col = mix(col, vec3(dot(col, vec3(.2126, .7152, .0722))) * vec3(1.22, 1.06, .56), .42);
+    col = mix(col, vec3(.21, .175, .115), .42 * smoothstep(.56, .74, .5 * n2.r + .3 * n1.g + .2 * n3.g));
     radar *= .85 + .3 * n1.r; lumpy = .2; lumpSize = 30.;
   } else if (wfKind < 2.5) {
     // Natural sand: wind ripple, damp hollows, a thin scatter of creeping plants.
