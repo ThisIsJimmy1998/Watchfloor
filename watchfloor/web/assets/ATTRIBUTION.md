@@ -72,6 +72,7 @@ on 2026-12-21. `docs/GEODATA.md` says what each file holds, what the reduction c
 - **OpenStreetMap**: runways, taxiways, aprons, roads, railways, piers, breakwaters, coast, water and landmarks.
   © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), Open Database License 1.0. From Geofabrik's and
   OpenStreetMap France's extracts and Overpass; where those gave none, from the base and transportation themes of Overture Maps.
+  `frontend/src/yulin-coast.js` is a simplified extract of the same data (coast, piers and breakwaters at Yulin) and stays under the ODbL.
 - **Overture Maps**, buildings theme, release 2026-12-16.0: building footprints.
   © OpenStreetMap contributors, [Overture Maps Foundation](https://docs.overturemaps.org/attribution/), Open Database License 1.0. It adds machine-made
   footprints from Google Open Buildings (CC BY 4.0), Microsoft ML Buildings (ODbL) and, in China, the East Asian
