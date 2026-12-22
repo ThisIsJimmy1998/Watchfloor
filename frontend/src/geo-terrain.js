@@ -515,7 +515,7 @@ export function padsOf(scenes, kept, coastOf = null) {
       // (where its rectangle ends in the sea the coast is all its own: a real cape beyond it would lie off its shore as a
       // stray island)
       if (coast) coast.cut.forEach((cut, i) => { if (!cut) hole[i] = box[i] + (i < 2 ? -1 : 1) * Math.min(6500, coast.reach); });
-      kept.set(id, p = {box, level: plain ? 2.7 : level - .06, shift: null, apron: plain ? 1500 : APRON, hole: plain ? null : hole, plain, key,
+      kept.set(id, p = {box, level: plain ? (ground.plainLevel ?? 3.02) - .32 : level - .06, shift: null, apron: plain ? 1500 : APRON, hole: plain ? null : hole, plain, key,
         fence: fence?.map(([u, v]) => [u + x, v + z]) ?? null, rim: null});
       // (a place on hills or a plateau meets the country at the height its own ground has all along its edge)
       if (main && ground.heightAt) {

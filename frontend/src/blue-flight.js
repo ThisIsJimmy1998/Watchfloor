@@ -11,6 +11,10 @@
 // rules' route to a straight final approach three degrees steep, the touchdown, the landing run, the taxi in and
 // the shut-down on its parking place.
 //
+// The field stands on its surveyed runway (field-anchors.js), not at the rules' point for the base. The drawn path
+// starts and ends there and meets the rules' route where it joins and leaves it, so the difference is flown off in the
+// climb and the approach.
+//
 // How the two are reconciled in time:
 //   waiting    an aircraft that is ready (the rules' `parked`, at or past its `readyAt`) waits with its engine
 //              running on the holding pad beside the end of the runway in use, on its own place there. It is on
@@ -37,7 +41,7 @@ import {toLocal, toGeo} from './world-frame.js';
 import {steeringWind} from './weather-visuals.js';
 import {dtg, bearing, destination, toward} from './geo.js';
 import {lawOf, climbHeight} from './climb.js';
-import {fieldOf, toSite, toField, airframeOf, typeOf, standOf, runwayInUse, wayIn, bayOf, wayOn, wayToPad, wayFromPad, AIM_POINT} from './blue-bases.js';
+import {layoutOf, fieldOf, toSite, toField, airframeOf, typeOf, standOf, runwayInUse, wayIn, bayOf, wayOn, wayToPad, wayFromPad, AIM_POINT} from './blue-bases.js';
 
 export const FLIGHT = {
   startUp: 50, hold: 2, taxi: 8.5, taxiPush: .55,     // seconds of engine start; seconds lined up before the run; taxi speed and its acceleration
@@ -159,7 +163,10 @@ export function sortiesOf(record) {
 // Fit the launch from the part of the route already flown. Continue its
 // current heading and climb just far enough to find the join. This record
 // has no return leg, so another order cannot refit a takeoff in the past.
-export function projectedDeparture(asset, record, off, t, pir = null, pirs = null) {
+// The rules ask for this record and for earlyCircuit() below: theirs is marked `ruled` and is worked out about their own point
+// for the base (blue-bases.js layoutOf), so that moving the drawn field changes no landing time and no sighting.
+export const projectedDeparture = (...about) => { const record = forecastOf(...about); return record && {...record, ruled: true}; };
+function forecastOf(asset, record, off, t, pir = null, pirs = null) {
   const route = record.route.filter(p => p.t >= off && p.t <= t);
   if (route.length < 2) return null;
   const prev = route.at(-2), now = route.at(-1), step = now.t - prev.t;
@@ -193,8 +200,9 @@ function approachPath(field, dir, air, state) {
 
 // A committed aircraft has to fly a circuit. Use the same turn, final
 // approach and speed ramps for runway booking and for the drawn return.
-export function earlyCircuit(world, asset, record, off, t, pir, pirs) {
-  const forecast = projectedDeparture(asset, record, off, t, pir, pirs);
+export const earlyCircuit = (...about) => circuitOf(true, ...about);
+function circuitOf(ruled, world, asset, record, off, t, pir, pirs) {
+  const forecast = (ruled ? projectedDeparture : forecastOf)(asset, record, off, t, pir, pirs);
   const prior = forecast && plansOf(world, forecast, asset)[0];
   if (!prior?.out) return null;
   const out = prior.out, turn = Math.max(t, out.lift + FLIGHT.initialClimb);
@@ -212,17 +220,17 @@ export function earlyCircuit(world, asset, record, off, t, pir, pirs) {
     const index = route.findIndex(p => p.t === t);
     if (index < 1) return null;
     const here = route[index], before = route[index-1];
-    const p = toLocal(asset.home, here), q = toLocal(asset.home, before);
+    const {base: home} = layoutOf(asset.home, ruled), p = toLocal(home, here), q = toLocal(home, before);
     state = {at:[p.x,p.z], way:Math.atan2(p.z-q.z,p.x-q.x), speed:asset.speed_kmh/3.6,
       alt:here.alt * 1000, rate:(here.alt-before.alt) * 1000 / (here.t-before.t)};
   }
-  const air = airframeOf(asset), field = fieldOf(asset.home);
+  const air = airframeOf(asset), {field} = layoutOf(asset.home, ruled);
   const path = approachPath(field, prior.dir, air, state);
   const v = FLIGHT.fastest * asset.speed_kmh / 3.6;
   // Invert the 30 s and 150 s speed ramps in flown().
   const minimum = (path.length - state.speed * 15 - air.over * 75) / v + 90;
   const earliest = turn + Math.max(FLIGHT.leaveFrom, minimum, (state.alt - field.surface) / air.sink + 90);
-  return {earliest, out:departure, leave:{t:turn, r:state, path}};
+  return {earliest, out:departure, leave:{t:turn, r:state, path}, asked:{t, pir, pirs}};
 }
 
 const laid = new WeakMap();
@@ -231,11 +239,11 @@ function plansOf(world, sim, asset) {
   let byAsset = laid.get(sim);
   if (!byAsset) laid.set(sim, byAsset = new Map());
   if (byAsset.has(asset.id)) return byAsset.get(asset.id);
-  const record = sim.aircraft.get(asset.id), field = fieldOf(asset.home), plans = [];
+  const record = sim.aircraft.get(asset.id), {field, base} = layoutOf(asset.home, sim.ruled), plans = [];
   byAsset.set(asset.id, plans);
   if (!record || !field) return plans;
-  const base = asset.home, air = airframeOf(asset), stand = standOf(world, asset), route = record.route, v = asset.speed_kmh / 3.6;
-  const wind = world.weather?.flow ? steeringWind(world.weather, base.lat) : {x: 0, z: 0}, use = runwayInUse(field, wind), dir = use.dir, rw = field.runways[0], ground = field.surface;
+  const air = airframeOf(asset), stand = standOf(world, asset), route = record.route, v = asset.speed_kmh / 3.6;
+  const wind = world.weather?.flow ? steeringWind(world.weather, asset.home.lat) : {x: 0, z: 0}, use = runwayInUse(field, wind), dir = use.dir, rw = field.runways[0], ground = field.surface;
   const bay = bayOf(field, dir, stand.index);
   const site = p => toSite(field, p), heading = dir > 0 ? field.bearing : field.bearing + 180, along = Math.atan2(-Math.cos(heading * RAD), Math.sin(heading * RAD));
   // the rules' aircraft at a time: its place in the base's own metres, its height in metres, the way it is going and how fast it is climbing
@@ -301,7 +309,9 @@ function plansOf(world, sim, asset) {
       }
       leave ??= fallback || homeFrom(first);
     }
-    const circuit = record.circuits?.get(sortie.off);
+    // (the rules booked the runway for a circuit about their own point for the base: the same circuit is flown about the drawn field)
+    const booked = record.circuits?.get(sortie.off);
+    const circuit = booked && !sim.ruled ? circuitOf(false, world, asset, record, sortie.off, booked.asked.t, booked.asked.pir, booked.asked.pirs) : booked;
     if (circuit) {
       plan.out = circuit.out;
       join = null;
@@ -327,7 +337,7 @@ function plansOf(world, sim, asset) {
         row.phase === 'transit' && row.order !== launch.order);
       if (change) {
         const target = sim.pirs?.find(p => p.id === launch.pir);
-        const forecast = projectedDeparture(asset, record, sortie.off, change.t, target);
+        const forecast = (sim.ruled ? projectedDeparture : forecastOf)(asset, record, sortie.off, change.t, target);
         const prior = forecast && plansOf(world, forecast, asset)[0]?.out;
         const turn = Math.max(change.t, lift + FLIGHT.initialClimb);
         // The heading estimate straddles the join by two seconds.
@@ -413,7 +423,7 @@ const fieldPose = (field, path, d, fallback) => { const p = path.pose(d, HEADING
 //   lat, lon, alt (km above the sea), agl (metres above the field), heading (degrees true), pitch and bank (degrees),
 //   speed (metres a second), ground (on its wheels), gear (1 down, 0 up), state (parked · turnaround · repair, on its stand)
 export function flightAt(world, sim, asset, t) {
-  const record = sim.aircraft.get(asset.id), field = fieldOf(asset.home);
+  const record = sim.aircraft.get(asset.id), {field, base} = layoutOf(asset.home, sim.ruled);
   if (!record) return null;
   let row = record.timeline[0];
   for (const r of record.timeline) { if (r.t > t) break; row = r; }
@@ -428,7 +438,7 @@ export function flightAt(world, sim, asset, t) {
   };
   if (lost) return {...asRules('lost'), speed: 0};
   if (!field) return asRules(AIR.has(row.phase) ? 'enroute' : 'parked');
-  const base = asset.home, stand = standOf(world, asset), plans = plansOf(world, sim, asset), air = airframeOf(asset), name = base.name, rw = field.runways[0];
+  const stand = standOf(world, asset), plans = plansOf(world, sim, asset), air = airframeOf(asset), name = asset.home.name, rw = field.runways[0];
   const tag = {id, type, t, base: home, rules: row.phase, profile: row.profile}, facing = field.bearing + (field.side > 0 ? -90 : 90);           // parked, it faces the lane and the runway beyond
   const rn0 = plans.runway, bay = plans.bay;
   if (row.phase === 'queued') tag.movement = {queued: row.t, release: row.launchAt};
@@ -553,7 +563,7 @@ export function blueNear(world, sim, t, bases, withinKm = 40) {
     if (asset.kind === 'satellite' || !asset.home || !bases.has(asset.home.id) || !fieldOf(asset.home)) continue;
     const f = flightAt(world, sim, asset, t);
     if (!f || f.phase === 'lost') continue;
-    if (!f.ground) { const l = toLocal(asset.home, f); if (Math.hypot(l.x, l.z) > withinKm * 1000) continue; }
+    if (!f.ground) { const l = toLocal(layoutOf(asset.home).base, f); if (Math.hypot(l.x, l.z) > withinKm * 1000) continue; }
     out.push(f);
   }
   return out;

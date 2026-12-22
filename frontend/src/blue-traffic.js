@@ -2,6 +2,7 @@
 // to departure, including a stop on the apron. The same timetable books the active runway
 // in game.js and puts aircraft in the picture, regardless of playback speed or seek order.
 import {roll} from './geo.js';
+import {drawnBase} from './field-anchors.js';
 import {fieldOf, runwayInUse, placeOf, AIM_POINT} from './blue-bases.js';
 import {steeringWind} from './weather-visuals.js';
 import {pathOf, FLIGHT} from './blue-flight.js';
@@ -85,7 +86,7 @@ function timetable(world, id) {
     outbound: taxiPath([[throat, field.lane], [throat, tw], [link, tw], [link, rw.v], [line, rw.v]]),
     inbound: taxiPath([[exit - dir * 125, rw.v], [exit, rw.v], [exit, tw], [far, tw], [far, field.lane]]),
   };
-  const table = {alert, runOut, field, base, dir, runway: name, heading, touch, line, inbound, outbound, visits, slots};
+  const table = {alert, runOut, field, base: drawnBase({...base, id}), dir, runway: name, heading, touch, line, inbound, outbound, visits, slots};
   cache.set(id, table);
   return table;
 }

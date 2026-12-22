@@ -2,7 +2,8 @@
 // aircraft gets from its parking place to the runway and back. Nothing here draws anything (scenes-blue.js builds
 // the places from these numbers and a test holds the two together) and nothing here knows the time.
 //
-// Each field has its own frame, in metres about the base's point on the map: u along the runway from a to b
+// Each field has its own frame, in metres about the point it is drawn round (field-anchors.js: its main runway lies on the
+// surveyed one, not at the rules' point for the base): u along the runway from a to b
 // (`bearing`, degrees true), v to the right of that heading. So a point (u, v) is
 // u sin B + v cos B east and -u cos B + v sin B south of the base's point.
 //
@@ -10,14 +11,16 @@
 // fields' as far as they are publicly listed; which side the aprons and the base lie on follows the real places.
 // Every taxiway, stand, building and distance within the field is laid out to be plausible, not surveyed.
 import {toGeo, toLocal} from './world-frame.js';
+import {anchorField, drawnBase, surveyedRunway} from './field-anchors.js';
 
 const RAD = Math.PI / 180;
+const BASA = surveyedRunway('BASA');
 // (stands: the centre of an aircraft parked there, facing the taxi lane in front of it)
 export const FIELDS = {
   // Andersen Air Force Base, Guam: two parallel runways, 06L/24R (3,218 m) and 06R/24L (3,409 m), on the limestone
   // plateau at the island's north end, about 188 m above the sea; the long main apron and the base lie south of them.
   ANDERSEN: {
-    id: 'ANDERSEN', bearing: 66, elevation: 188, surface: 188.3, pad: {pitch: 62, bays: 4, lane: 69, first: 70},
+    id: 'ANDERSEN', bearing: 66, ruled: {bearing: 66, elevation: 188, surface: 188.3}, elevation: 188, surface: 188.3, pad: {pitch: 62, bays: 4, lane: 69, first: 70},
     runways: [{v: 380, a: -1705, b: 1705, width: 61, low: '06R', high: '24L'}, {v: -380, a: -1609, b: 1609, width: 61, low: '06L', high: '24R'}],
     taxiway: 570, links: [-1665, -900, 0, 900, 1665], side: 1,
     apron: {a: -1500, b: 1300, near: 640, far: 930}, lane: 668, back: 880, throats: [-1380, -700, 0, 700, 1180],
@@ -28,7 +31,7 @@ export const FIELDS = {
   // Basa Air Base, Floridablanca, Pampanga: one runway, 03/21, on the plain below Mount Arayat; the base and its
   // aprons are south-east of the strip. Local u runs towards the south-west from the 21 threshold.
   BASA: {
-    id: 'BASA', bearing: 208, elevation: 3.4, surface: 3.7, pad: {pitch: 40, bays: 4, lane: 62, first: 56},
+    id: 'BASA', bearing: BASA.bearing, ruled: {bearing: 208, elevation: 3.4, surface: 3.7}, elevation: BASA.ground, surface: BASA.ground + .3, pad: {pitch: 40, bays: 4, lane: 62, first: 56},
     runways: [{v: 0, a: -1300, b: 1300, width: 45, low: '21', high: '03'}],
     taxiway: -170, links: [-1262, -500, 300, 1262], side: -1,
     apron: {a: -560, b: 520, near: -225, far: -430}, lane: -248, back: -402, throats: [-500, 300],
@@ -37,7 +40,7 @@ export const FIELDS = {
   // Antonio Bautista Air Base, Puerto Princesa, Palawan: the air force's side of Puerto Princesa's one runway,
   // 09/27, which runs from the town to the shore of the Sulu Sea; the airport terminal is on the north side.
   BAUTISTA: {
-    id: 'BAUTISTA', bearing: 89, elevation: 3, surface: 3.3, pad: {pitch: 40, bays: 3, lane: 54, first: 56},
+    id: 'BAUTISTA', bearing: 89, ruled: {bearing: 89, elevation: 3, surface: 3.3}, elevation: 3, surface: 3.3, pad: {pitch: 40, bays: 3, lane: 54, first: 56},
     runways: [{v: 0, a: -1500, b: 1100, width: 45, low: '09', high: '27'}],
     taxiway: 150, links: [-1462, -400, 500, 1062], side: 1,
     apron: {a: -330, b: 560, near: 200, far: 395}, lane: 222, back: 372, throats: [-250, 500],
@@ -45,13 +48,19 @@ export const FIELDS = {
     civil: {apron: {a: -760, b: -120, near: -150, far: -330}, links: [-640, -220]},
   },
 };
+{ const rw = FIELDS.BASA.runways[0]; anchorField('BASA', (rw.a + rw.b) / 2, rw.v); }
 export const fieldOf = base => FIELDS[base?.id || base] || null;
+// A field and the point it is laid about, as it is drawn (on the surveyed runway) or as the rules know it: the same layout about
+// the rules' own point for the base, at the heading and height it had when the rules' timings were set. The rules work out
+// from it how soon an early recall can land and where an aircraft just off the ground can be seen from.
+const ruledFields = Object.fromEntries(Object.entries(FIELDS).map(([id, f]) => [id, {...f, ...f.ruled}]));
+export const layoutOf = (home, ruled = false) => ruled ? {field: ruledFields[home?.id] || null, base: home} : {field: fieldOf(home), base: drawnBase(home)};
 
 // A point of a field's frame as metres east and south of the base's point, and back; and as a place on the Earth.
 export function toSite(field, [u, v]) { const b = field.bearing * RAD; return [u * Math.sin(b) + v * Math.cos(b), -u * Math.cos(b) + v * Math.sin(b)]; }
 export function toField(field, [x, z]) { const b = field.bearing * RAD; return [x * Math.sin(b) - z * Math.cos(b), x * Math.cos(b) + z * Math.sin(b)]; }
-export function placeOf(field, base, p) { const [x, z] = toSite(field, p); return toGeo(base, x, z); }
-export function fieldPoint(field, base, place) { const l = toLocal(base, place); return toField(field, [l.x, l.z]); }
+export function placeOf(field, base, p) { const [x, z] = toSite(field, p); return toGeo(drawnBase(base), x, z); }
+export function fieldPoint(field, base, place) { const l = toLocal(drawnBase(base), place); return toField(field, [l.x, l.z]); }
 
 // How each type flies near the ground, in metres and seconds: its acceleration down the runway and the speed it
 // leaves the ground at, its speed over the threshold and its braking, the radius of its turns in the pattern, how
@@ -84,7 +93,8 @@ export function standOf(world, asset) {
 // (weather-visuals.js steeringWind). Returns +1 to take off and land toward +u (from the low u end),
 // -1 toward -u, and the designator painted at the end the run starts from.
 export function runwayInUse(field, wind) {
-  const [wu] = toField(field, [wind?.x || 0, wind?.z || 0]), dir = wu > 0 || (!wu && field.bearing >= 180) ? -1 : 1, rw = field.runways[0];
+  // (the rules book the runway by this choice, so it is made on the heading they were written for, not the surveyed one a degree off)
+  const w = (field.ruled ?? field).bearing * RAD, wu = (wind?.x || 0) * Math.sin(w) - (wind?.z || 0) * Math.cos(w), dir = wu > 0 || (!wu && field.bearing >= 180) ? -1 : 1, rw = field.runways[0];
   return {dir, name: dir > 0 ? rw.low : rw.high, heading: (field.bearing + (dir > 0 ? 0 : 180)) % 360, headwind: -wu * dir};
 }
 
@@ -135,14 +145,15 @@ export function wayFromPad(field, stand, bay, dir) {
 }
 const nearest = (list, to) => list.reduce((best, x) => Math.abs(x - to) < Math.abs(best - to) ? x : best, list[0]);
 
-// The three bases of an exercise as places that stand in the world: each has the shape the sensor view asks of
+// The three bases of an exercise as places that stand in the world, where their fields are drawn: each has the shape the sensor view asks of
 // anything it stands up (an id, a point, the width of its ground) and is marked as no requirement.
 export const BASE_EXTENT = {ANDERSEN: 15000, BASA: 7000, BAUTISTA: 7000};
+const pointOf = base => { const {lat, lon} = drawnBase(base); return {lat, lon}; };
 const places = new WeakMap();
 export function basePlaces(world) {
   if (!world?.bases) return [];
   let out = places.get(world.bases);
   if (!out) places.set(world.bases, out = Object.entries(world.bases).filter(([id]) => FIELDS[id]).map(([id, b]) =>
-    ({id: 'BASE-' + id, key: 'BASE_' + id, base: id, name: b.name, lat: b.lat, lon: b.lon, extent_m: BASE_EXTENT[id], variant: 'true', issued: 0, deceivable: false})));
+    ({id: 'BASE-' + id, key: 'BASE_' + id, base: id, name: b.name, ...pointOf({id, lat: b.lat, lon: b.lon}), extent_m: BASE_EXTENT[id], variant: 'true', issued: 0, deceivable: false})));
   return out;
 }

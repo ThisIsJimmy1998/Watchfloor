@@ -18,6 +18,7 @@ import {isSatellite, isRadar, sensorFor} from './sensors.js';
 import {targetsFor, effectsAt, siteState} from './game.js';
 import {km, bearing, destination, sunElevation} from './geo.js';
 import {toLocal} from './world-frame.js';
+import {drawnBase} from './field-anchors.js';
 import {LIMITS, REACH, horizonDip, groundRange, drop} from './sensor-horizon.js';
 import {flybyPair} from './intercept.js';
 import {trafficAt, visitorActivity, standBrakingAt} from './blue-traffic.js';
@@ -83,7 +84,7 @@ function fieldSight(world, sim, source, t, flight, targets, {gaze, size, mode: w
   // camera is; near the ground the difference is metres, so the camera's height is given as its height above the field)
   // (and since an aircraft may now meet the rules' route, or leave it, below 5 km, the field's frame is let go over the minute
   // before the join and taken up over the minute after the leaving: `blend`, from blue-flight.js)
-  const home = source.home, a = toLocal(at, eye), o = toLocal(at, home), level = unit((5000 - flight.agl) / 3000) * (flight.blend ?? 1);
+  const home = drawnBase(source.home), a = toLocal(at, eye), o = toLocal(at, home), level = unit((5000 - flight.agl) / 3000) * (flight.blend ?? 1);
   const alt = high + level * (drop(Math.hypot(a.x, a.z)) - drop(Math.hypot(o.x, o.z)));
   // (`agl`: the camera's height above the ground beneath it, for a renderer that must not clip the pavement it stands on)
   const free = {lat: eye.lat, lon: eye.lon, alt, agl, yaw, pitch, fov, ifov: lens.ifov,

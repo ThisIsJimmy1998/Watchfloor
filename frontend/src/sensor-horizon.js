@@ -24,6 +24,7 @@
 import * as THREE from 'three';
 import {contacts, contactUniforms, focusContacts, sceneSamples} from './sensor-film.js';
 import {maskSource, ALT} from './sensor-atmosphere.js';
+import {drawnBase} from './field-anchors.js';
 import {toLocal, toGeo, METRES_PER_DEGREE} from './world-frame.js';
 import {CHANNEL_POINTS, discharge, rainMotion, stormGLSL} from './storm-optics.js';
 import {cloudVolume, cloudFolds} from './cloud-volume.js';
@@ -2340,7 +2341,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
         worksKey = key;
         const works = nearbyWorks(frame, anchor);
         if (world.bases?.BASA) {
-          const p = toLocal(frame, world.bases.BASA);
+          const p = toLocal(frame, drawnBase('BASA'));
           u.hWash.value.fromArray(riverOrigin(p.x, p.z));
         }
         u.hCores.value.forEach((v, i) => { const c = works.cores[i]; if (c) v.set(c[0], c[1], c[2]); else v.set(0, 0, 0); });

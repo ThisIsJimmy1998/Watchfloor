@@ -310,7 +310,7 @@ export function createWorldGround(native = null) {
     const mainlands = [];
     for (const s of scenes) { const m = mainlandOf(s.ground); if (m) mainlands.push({...m, x: s.x, z: s.z, key: s.key}); }
     const cx = Math.round(aim.x / SNAP) * SNAP, cz = Math.round(aim.z / SNAP) * SNAP;
-    const levelled = scenes.filter(s => s.ground?.levelRadius).map(s => [s.x, s.z, s.ground.levelRadius]);
+    const levelled = scenes.filter(s => s.ground?.levelRadius).map(s => [s.x, s.z, s.ground.levelRadius, (s.ground.plainLevel ?? 3.02) - 3.02]);
     // (the survey's shore is charted from the tiles at hand: afresh for new ground, and twice more as finer ones come in)
     const spot = [frame.id, cx, cz, span].join('/');
     if (surveyed && (spot !== refined.spot || !geo.store.pending() && refined.left > 0 && geo.store.version !== settledAt)) {
