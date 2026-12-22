@@ -767,6 +767,13 @@ const seaMain = /* glsl */`
   float gust = .4 * wfGrain(vec2(.857 * wp.x + .515 * wp.y, -.515 * wp.x + .857 * wp.y) / 470. + wfGust).b + .28 * wfGrain(vec2(.682 * wp.x - .731 * wp.y, .731 * wp.x + .682 * wp.y) / 830. - wfGust * .6).r
     + .32 * wfGrain(vec2(.866 * wp.x + .5 * wp.y, -.5 * wp.x + .866 * wp.y) / 2900. + wfGust * .18).g, shallow = smoothstep(.15, 1.2, depth);
   float energy = (.06 + .94 * expWind) * (.5 + gust) * shallow * wfWeather.x;
+  if (wfSensor < .5 && wfPixel > 4.) {
+    // From high up the sea's own texture is gone and what is left is its sheen: kilometres of rougher and smoother water,
+    // with slicks drawn out down the wind between them.
+    float airs = .42 * wfGrain(seaXY / 7100. + 2.9).r + .3 * wfGrain((wp + 700. * broad.rg) / 2300. + 6.1).b
+      + .28 * wfGrain((vec2(dot(wp, wfWind.xy), dot(wp, vec2(-wfWind.y, wfWind.x))) + 260. * broad.ba) / vec2(3100., 420.) + 1.7).g;
+    energy *= mix(1., .35 + 1.3 * airs, smoothstep(4., 24., wfPixel));
+  }
   // Gentle refraction and small differences in travel time keep wave
   // trains coherent at close range and break up the tile at wide scales.
   vec2 drift = (broad.ba - .5) * 52. + (lump.ar - .5) * 6.2;
@@ -1336,11 +1343,11 @@ const wakeFragment = /* glsl */`
       float facing = 3.2 * dot(worldSlope, sunWay.xz) + 2.2 * dot(worldSlope, -toEye.xz) * (1. - toEye.y);
       vec3 halfWay = normalize(sunWay + toEye);
       vec2 need = -halfWay.xz / max(halfWay.y, .05);
-      float inGlint = exp(-dot(need, need) / .04) * 2.4;                   // inside the sun's glitter the pattern stands out all the more
+      float inGlint = exp(-dot(need, need) / .04) * 4.;                   // inside the sun's glitter the pattern stands out all the more
       facing *= 1. + inGlint;
       // The light comes off the ripples riding each wave, so a crest is a band of grains and not a smooth stroke.
       facing *= mix(1., clamp(2.6 * fines.g * fines.r + .9 * (suds.g - .3) * zoom, 0., 2.2), detail) * (.9 + 2. * ripples.b);
-      wfAdd = (skyLight * vec3(.034, .05, .066) + sunLight * .012 * inGlint) * clamp(facing, 0., 1.7);
+      wfAdd = (skyLight * vec3(.034, .05, .066) + sunLight * .012 * inGlint) * clamp(facing, 0., 3.);
       wfKeep = 1. - clamp(-facing, 0., 1.) * .38;
       // the scar: water stirred smooth and aerated, a shade lighter and greener than the sea beside it
       wfAdd += skyLight * vec3(.036, .094, .104) * mist * (.58 + .84 * streak.b);
