@@ -5,6 +5,7 @@
 // A scene describes its ground as it is laid out (land, shelf, shallows, dress); nothing is drawn until
 // finishGround(), because a shoreline cannot be drawn until every outline is known: where one piece of
 // ground is buried in another it has no shore, and the sea needs the whole coast for its chart.
+import {pavingGLSL, surfaceUniforms} from './surface-material.js';
 import * as THREE from 'three';
 import {CURVE} from './earth-curve.js';
 import {LATTICE_GLSL, STREET_GLSL} from './city-pattern.js';
@@ -337,7 +338,8 @@ uniform sampler2D wfGrainMap, wfWaves;
 varying vec3 wfWorld, wfUp;
 varying vec2 wfCoast;
 vec4 wfGrain(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return texture2D(wfGrainMap, (i + f + .5) / 256.); }
-`;
+uniform sampler2D wfkTile;
+${pavingGLSL}`;
 const groundFragment = /* glsl */`
   vec2 wp = wfWorld.xz;
   float wfPixel = max(length(dFdx(wp)), length(dFdy(wp)));
@@ -434,6 +436,8 @@ const groundFragment = /* glsl */`
     col *= 1. - .11 * smoothstep(.7, .85, seam) - .22 * seal;
     radar *= .9 + .2 * n1.g; heat *= 1. + .04 * lane; lumpy = .03;
   }
+  // The optical picture of made ground is the paving every built slab has (surface-material.js).
+  if (wfSensor < .5 && wfKind > 4.5) { float oily; col = wfkPaving(wfBase, along, dFdx(along), dFdy(along), wfKind < 5.5 ? vec2(7.5) : vec2(1e4, 3.75), wfKind > 5.5, true, oily); }
   float height = wfWorld.y, flatness = wfUp.y;
   vec2 shoreV = wfCoast;
   /*wf-world-country*/
@@ -672,7 +676,7 @@ const countryBump = /* glsl */`
 export function worldLand(field) {
   const m = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: .95, metalness: 0});
   const {grain, waves} = seaTiles();
-  const uniforms = {...field, wfSensor: look.sensor, wfKind: {value: 0}, wfBase: {value: new THREE.Color(0x68735a)}, wfTone: {value: new THREE.Vector3(.28, .56, 0)},
+  const uniforms = {...field, ...surfaceUniforms, wfSensor: look.sensor, wfKind: {value: 0}, wfBase: {value: new THREE.Color(0x68735a)}, wfTone: {value: new THREE.Vector3(.28, .56, 0)},
     wfAlong: {value: new THREE.Vector2(1, 0)}, wfGrainMap: {value: grain}, wfWaves: {value: waves},
     wfRegion: {value: null}, wfSurvey: {value: null}, wfRegBox: {value: new THREE.Vector4(0, 0, 1, 1)}, wfCores: {value: Array.from({length: 12}, () => new THREE.Vector3())}, wfLights: {value: 0},
     wfLuzon: {value: new THREE.Vector2(1e7, 1e7)},
@@ -720,7 +724,7 @@ export function worldLand(field) {
 function groundMaterial(land) {
   const m = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: .95, metalness: 0});
   const {grain, waves} = seaTiles();
-  const uniforms = {...shadeUniforms, wfSensor: look.sensor, wfKind: {value: KINDS.indexOf(land.kind)}, wfBase: {value: new THREE.Color(land.color)}, wfTone: {value: new THREE.Vector3(land.sar, land.ir, 0)},
+  const uniforms = {...shadeUniforms, ...surfaceUniforms, wfSensor: look.sensor, wfKind: {value: KINDS.indexOf(land.kind)}, wfBase: {value: new THREE.Color(land.color)}, wfTone: {value: new THREE.Vector3(land.sar, land.ir, 0)},
     wfAlong: {value: new THREE.Vector2(...land.shape.along)}, wfGrainMap: {value: grain}, wfWaves: {value: waves}};
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);

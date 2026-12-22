@@ -254,7 +254,7 @@ const finish = /* glsl */ `
 let painted;
 export function hullFinish() {
   if (painted) return painted;
-  const base = paintMaterial(), m = base.clone();
+  const base = paintMaterial({bare: true}), m = base.clone();
   m.defaultAttributeValues = {coating: [0], cabinLight: [0]}; // pontoons share the paint
   m.onBeforeCompile = shader => {
     base.onBeforeCompile(shader);

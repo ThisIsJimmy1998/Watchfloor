@@ -227,6 +227,7 @@ const glazing = /* glsl */ `
 export function airportFinish(yaw, concrete, night) {
   const src = weatheredWorks(), m = src.clone();
   m.defines.WF_OWN_GLAZING = 1;
+  m.defines.WF_OWN_PAVING = 1;          // the joints are drawn below, from the runway's own axis
   m.onBeforeCompile = shader => {
     src.onBeforeCompile(shader);
     shader.uniforms.wfAirAxis = {value: [Math.cos(yaw), -Math.sin(yaw), concrete ? 1 : 0]};

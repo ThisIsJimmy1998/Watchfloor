@@ -38,9 +38,9 @@ function split(p, order, scratch, lo, hi, depth, write) {
 // Reuse equal vertices (including their exact normals, paint and tone).
 // A small cache of recent corners suffices. A collision merely writes the
 // vertex again. Keep positions and sensor values at their original precision.
-function compact({position, normal, color, tone, deckLight, coating}, order, adjacent=false) {
+function compact({position, normal, color, tone, deckLight, coating, skin: faces}, order, adjacent=false) {
   const p = position.array, n = normal.array, c = color.array, t = tone.array;
-  const shade = deckLight?.array, surfaces = coating?.array;
+  const shade = deckLight?.array, surfaces = coating?.array, edges = faces?.array;
   const count = order.length * 3, sources = new Uint32Array(count);
   const indices = new Uint32Array(count), recent = new Uint32Array(8192);
   let used = 0, out = 0;
@@ -68,6 +68,7 @@ function compact({position, normal, color, tone, deckLight, coating}, order, adj
           n[u] === n[v] && n[u + 1] === n[v + 1] && n[u + 2] === n[v + 2] &&
           c[u] === c[v] && c[u + 1] === c[v + 1] && c[u + 2] === c[v + 2] &&
           (!shade || shade[a] === shade[b]) && (!surfaces || surfaces[a] === surfaces[b]) &&
+          (!edges || edges[4 * a] === edges[4 * b] && edges[4 * a + 1] === edges[4 * b + 1] && edges[4 * a + 2] === edges[4 * b + 2] && edges[4 * a + 3] === edges[4 * b + 3]) &&
           t[2 * a] === t[2 * b] && t[2 * a + 1] === t[2 * b + 1]) {
         indices[out++] = i;
         continue;
@@ -78,12 +79,13 @@ function compact({position, normal, color, tone, deckLight, coating}, order, adj
     recent[key] = used;
   }
   const pos = new Float32Array(used * 3), nor = new Int16Array(used * 3);
-  const light = shade && new Uint8Array(used), skin = surfaces && new Uint8Array(used);
+  const light = shade && new Uint8Array(used), skin = surfaces && new Uint8Array(used), face = edges && new Uint8Array(used * 4);
   const col = new Uint16Array(used * 3), ton = new Float32Array(used * 2);
   for (let i = 0; i < used; i++) {
     const a = sources[i];
     if (shade) light[i] = shade[a];
     if (surfaces) skin[i] = surfaces[a];
+    if (edges) for (let k = 0; k < 4; k++) face[4 * i + k] = edges[4 * a + k];
     ton[2 * i] = t[2 * a]; ton[2 * i + 1] = t[2 * a + 1];
     for (let k = 0; k < 3; k++) {
       const u = 3 * i + k, v = 3 * a + k;
@@ -96,6 +98,7 @@ function compact({position, normal, color, tone, deckLight, coating}, order, adj
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   if (light) g.setAttribute('deckLight', new THREE.BufferAttribute(light, 1, true));
   if (skin) g.setAttribute('coating', new THREE.BufferAttribute(skin, 1));
+  if (face) g.setAttribute('skin', new THREE.BufferAttribute(face, 4, true));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
   g.setAttribute('tone', new THREE.BufferAttribute(ton, 2));
@@ -122,7 +125,7 @@ export function coastalBatches(root) {
     if (!m.isMesh || m.isInstancedMesh || m.isSkinnedMesh || m.material.transparent) return;
     const geometry = m.geometry, a = geometry.attributes;
     if (geometry.index || geometry.userData.shared || geometry.groups.length || !a.position ||
-        !a.normal || !a.color || !a.tone || Object.keys(a).length !== 4 ||
+        !a.normal || !a.color || !a.tone || Object.keys(a).some(k => !['position', 'normal', 'color', 'tone', 'skin'].includes(k)) ||
         a.position.count < 6000) return;
     meshes.push(m);
   });
