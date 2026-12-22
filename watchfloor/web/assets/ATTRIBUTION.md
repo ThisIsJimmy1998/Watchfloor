@@ -64,6 +64,31 @@ runways, the main expressways and bridges, and what the low country is by place.
 one. The globe and the map still draw Natural Earth 1:50m (`watchfloor/web/geo.js`), which is also the coast the
 exercise's rules read.
 
+## Real terrain, land cover, colour and map features (`geo/`)
+
+Everything under `geo/` was reduced by `scripts/geodata/run.py` and `scripts/geodata/bake.py` from the open sources below, first fetched
+on 2026-12-21. `docs/GEODATA.md` says what each file holds, what the reduction changed and how accurate it is. Not for navigation.
+
+- **OpenStreetMap**: runways, taxiways, aprons, roads, railways, piers, breakwaters, coast, water and landmarks.
+  © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), Open Database License 1.0. From Geofabrik's and
+  OpenStreetMap France's extracts and Overpass; where those gave none, from the base and transportation themes of Overture Maps.
+- **Overture Maps**, buildings theme, release 2026-12-16.0: building footprints.
+  © OpenStreetMap contributors, [Overture Maps Foundation](https://docs.overturemaps.org/attribution/), Open Database License 1.0. It adds machine-made
+  footprints from Google Open Buildings (CC BY 4.0), Microsoft ML Buildings (ODbL) and, in China, the East Asian
+  building dataset at [doi:10.5281/zenodo.8174931](https://doi.org/10.5281/zenodo.8174931).
+  `buildings.bin`, `roads.bin` and `areas/*.json` are a database derived from these two sources and are offered under the ODbL 1.0.
+- **Copernicus DEM GLO-30**: land heights. Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018,
+  provided under COPERNICUS by the European Union and ESA; all rights reserved.
+- **ETOPO 2022**, 15 arc seconds: the sea floor and the theatre level's heights. NOAA National Centers for Environmental Information, 2022,
+  [doi:10.25921/fd45-gt74](https://doi.org/10.25921/fd45-gt74). Public domain.
+- **ESA WorldCover** 10 m 2021 v200: land cover. © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021)
+  processed by the ESA WorldCover consortium. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Sentinel-2 cloudless, 2016 edition**: colour of the theatre and region levels, and the look the site level is matched to.
+  [Sentinel-2 cloudless - https://s2maps.eu](https://s2maps.eu) by [EOX IT Services GmbH](https://eox.at) (Contains modified Copernicus Sentinel data 2016 & 2017).
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Later editions are non-commercial and are not used.
+- **Sentinel-2 Level-2A**, clear passes of 2023 to 2026: colour of the site level. Contains modified Copernicus Sentinel data 2023-2026,
+  from the [open archive on AWS](https://registry.opendata.aws/sentinel-2-l2a-cogs/).
+
 ## The night sky
 
 The stars seen from an aircraft's camera at night, and behind the globe, are the real ones: every star to
