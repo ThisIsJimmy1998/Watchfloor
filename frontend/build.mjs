@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {readdirSync, readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
@@ -21,7 +21,8 @@ export function buildFingerprint(root = 'frontend/src') {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const fingerprint = buildFingerprint();
   await build({entryPoints:['frontend/src/main.js'], bundle:true, loader:{'.mp3':'base64'}, minify:true, sourcemap:false,
-    define:{__WATCHFLOOR_BUILD__:JSON.stringify(fingerprint)},
+    // (the surveyed terrain asks for its files only if they were there when the bundle was made: geo-tiles.js)
+    define:{__WATCHFLOOR_BUILD__:JSON.stringify(fingerprint), __WATCHFLOOR_GEO__:String(existsSync('watchfloor/web/assets/geo/index.json'))},
     target:['es2020'], outfile:'watchfloor/web/continuous.js', format:'iife', legalComments:'linked', external:['assets/*']});
   console.log('Watchfloor build ' + fingerprint);
 }

@@ -19,7 +19,7 @@
 export const TILE = {H: 33, N: 129, C: 256};
 export function geoWorker(port) {
   const H = 33, N = 129, C = 256, KEEP = [6, 8, 14], M = 111195;
-  let base = '', levels = [], areas = [];
+  let base = '', levels = [], areas = [], files = {};
   const rasters = new Map(), vectors = new Map(), areaFiles = new Map();
   let turn = 0;
 
@@ -45,8 +45,8 @@ export function geoWorker(port) {
     if (!entry) {
       const has = lv.tiles[x + '_' + y] || '', at = base + key + '.';
       entry = {level: lv.level, west: x / lv.per, south: y / lv.per, deg: 1 / lv.per, used: 0, value: null, ready: null};
-      entry.ready = Promise.all([has.includes('h') ? pixels(at + 'height.png').catch(lost) : null, has.includes('c') ? pixels(at + 'colour.jpg').catch(lost) : null,
-        has.includes('k') ? pixels(at + 'cover.png').catch(lost) : null]).then(([h, c, k]) => {
+      entry.ready = Promise.all([has.includes('h') ? pixels(at + files.h).catch(lost) : null, has.includes('c') ? pixels(at + files.c).catch(lost) : null,
+        has.includes('k') ? pixels(at + files.k).catch(lost) : null]).then(([h, c, k]) => {
         const out = {h: null, c: null, k: null};
         if (h) {
           const n = h.width * h.height, metres = new Float32Array(n), d = h.data;
@@ -154,7 +154,7 @@ export function geoWorker(port) {
     let entry = vectors.get(key);
     if (!entry) {
       const has = lv.tiles[key] || '', at = base + lv.level + '/' + key + '.', read = name => fetch(at + name).then(r => r.ok ? r.arrayBuffer() : null).then(b => b ? records(b) : []).catch(() => []);
-      entry = Promise.all([has.includes('r') ? read('roads.bin') : [], has.includes('b') ? read('buildings.bin') : []]).then(([roads, buildings]) => ({roads, buildings, west: x / lv.per, south: y / lv.per, deg: 1 / lv.per}));
+      entry = Promise.all([has.includes('r') ? read(files.r) : [], has.includes('b') ? read(files.b) : []]).then(([roads, buildings]) => ({roads, buildings, west: x / lv.per, south: y / lv.per, deg: 1 / lv.per}));
       vectors.set(key, entry);
     }
     return entry;
@@ -477,6 +477,8 @@ export function geoWorker(port) {
   port.onmessage = ({data}) => {
     if (data.op === 'open') {
       base = data.base; levels = data.index.levels; areas = data.index.areas || [];
+      // (an index from before it named its files is the first sample's: PNG and JPEG)
+      files = {h: 'height.png', c: 'colour.jpg', k: 'cover.png', b: 'buildings.bin', r: 'roads.bin', ...data.index.files};
       const [grit, crowns] = detail(); port.postMessage({op: 'detail', grit, crowns}, [...grit, ...crowns].map(a => a.buffer));
     } else if (data.op === 'tile') { waiting.push(data); next(); }
     else if (data.op === 'build') { waiting.unshift(data); next(); }

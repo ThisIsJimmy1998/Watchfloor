@@ -52,8 +52,9 @@ export function catalogue(index) {
   return {depth, mapped, levels, areas};
 }
 
-// Whether this page can have the files at all.
-export const canFetch = () => typeof document !== 'undefined' && typeof fetch === 'function' && typeof window !== 'undefined' && !window.CA_EMBEDDED && /^https?:$/.test(window.location?.protocol || '');
+// Whether this page can have the files at all. A browser writes every failed request to its console, so a build made
+// without the survey (build.mjs looks for its index) says so and never asks for it.
+export const canFetch = () => (typeof __WATCHFLOOR_GEO__ === 'undefined' || __WATCHFLOOR_GEO__) && typeof document !== 'undefined' && typeof fetch === 'function' && typeof window !== 'undefined' && !window.CA_EMBEDDED && /^https?:$/.test(window.location?.protocol || '');
 
 function startWorker() {
   try {

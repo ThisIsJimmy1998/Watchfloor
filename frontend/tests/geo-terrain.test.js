@@ -73,9 +73,9 @@ const terrarium = m => { const v = Math.round((m + 32768) * 256); return [v >> 1
 
 test('the worker decodes heights, colour, cover and roads into one tile', async () => {
   const roads = new Uint16Array([1, 0, 3 | 20 << 8, 2, 5461, 32768, 60074, 32768]);       // a primary road 20 m wide, due east through the middle
-  const files = {'index.json': {levels: [{level: 2, per: 10, tiles: {'1204_149': 'hckr'}}]},
-    '2/1204_149.height.png': image(361, (i, j) => terrarium(10 + i * .5)), '2/1204_149.colour.jpg': image(1000, i => i < 500 ? [200, 40, 40] : [40, 200, 40]),
-    '2/1204_149.cover.png': image(1000, (i, j) => j < 500 ? [10, 10, 10] : [40, 40, 40]), '2/1204_149.roads.bin': new Uint8Array(roads.buffer)};
+  const files = {'index.json': {version: 2, files: {h: 'height.webp', c: 'colour.webp', k: 'cover.webp', b: 'buildings.bin', r: 'roads.bin'}, levels: [{level: 2, per: 10, tiles: {'1204_149': 'hckr'}}]},
+    '2/1204_149.height.webp': image(361, (i, j) => terrarium(10 + i * .5)), '2/1204_149.colour.webp': image(1000, i => i < 500 ? [200, 40, 40] : [40, 200, 40]),
+    '2/1204_149.cover.webp': image(1000, (i, j) => j < 500 ? [10, 10, 10] : [40, 40, 40]), '2/1204_149.roads.bin': new Uint8Array(roads.buffer)};
   const z = 9, t = tileAt(z, 14.95, 120.45), s = sideOf(z), west = WEST + t.x * s, south = SOUTH + t.y * s;
   const out = await serve(files, {west, south, size: s, vectors: true});
   assert.ok(out.ok, out.error);
