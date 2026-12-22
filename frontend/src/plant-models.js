@@ -115,15 +115,16 @@ const LEAVES = {
   umbrella: {tile: TILE.ACACIA, tints: [[.08, .114, .034], [.068, .105, .033], [.094, .122, .038]], bark: BARK.grey, stem: .084},
   tiered: {tile: TILE.MANGO, tints: [[.066, .102, .03], [.082, .11, .033], [.108, .106, .036]], bark: BARK.grey, stem: .058},
 };
-// detail 0: a street tree of about two hundred triangles. 1: the trees beside the field.
+// detail 0: a street tree of about a hundred and thirty triangles. 1: the trees beside the field.
 export function broadleaf(form = 'dome', detail = 1, seed = 1) {
   const b = builder(), {tile, tints, bark, stem} = LEAVES[form];
   const list = masses(form, detail ? (form === 'dome' ? 13 : 12) : 7, seed);
   const fork = form === 'tiered' ? .62 : form === 'umbrella' ? .52 : .46;
   const lean = [.05 * (hash(seed, 8) - .5), .05 * (hash(seed, 9) - .5)];
   const top = form === 'tiered' ? 1.72 : fork;
-  const sides = detail ? 7 : 5;
-  const trunk = [[0, -.02, 0, stem * 1.75], [0, .05, 0, stem * 1.2], [lean[0] * .5, .2, lean[1] * .5, stem]];
+  const sides = detail ? 7 : 4;
+  const trunk = [[0, -.02, 0, stem * 1.75], [0, .05, 0, stem * 1.2]];
+  if (detail) trunk.push([lean[0] * .5, .2, lean[1] * .5, stem]);
   if (form === 'tiered') trunk.push([lean[0], .8, lean[1], stem * .8], [lean[0], top, lean[1], stem * .25]);
   else trunk.push([lean[0], fork, lean[1], stem * .86], [lean[0] * 1.5, fork + .34, lean[1] * 1.5, stem * .5]);
   b.tube(trunk, sides, bark, {k0: .7, k1: .62});
@@ -132,18 +133,18 @@ export function broadleaf(form = 'dome', detail = 1, seed = 1) {
     const y0 = form === 'tiered' ? y - .13 : fork * (.86 + .3 * hash(i, 71 + seed)), dx = x - lean[0], dz = z - lean[1];
     const w = stem * (form === 'tiered' ? .32 : .5);
     const rise = form === 'tiered' ? .03 : .42 * (y - y0);
-    b.tube([[lean[0], y0, lean[1], w], [lean[0] + dx * .4, y0 + rise, lean[1] + dz * .4, w * .7],
+    b.tube([[lean[0], y0, lean[1], w], ...(detail ? [[lean[0] + dx * .4, y0 + rise, lean[1] + dz * .4, w * .7]] : []),
       [lean[0] + dx * .92, y - r * .22, lean[1] + dz * .92, w * .3]], detail ? 4 : 3, bark, {k0: .5, k1: .42});
   });
   const crown = [0, form === 'umbrella' ? 1.05 : 1.12, 0], roof = Math.max(...list.map(m => m[1] + m[3] * m[4]));
   list.forEach(([x, y, z, r, flat], i) => {
-    const cards = detail ? 15 : 10;
+    const cards = detail ? 15 : 6;
     for (let j = 0; j < cards; j++) {
       const k = i * 31 + j + seed * 977, h = n => hash(k, n);
       // Spread the cards over the outside of the mass, more of them above than below.
       const cy = 1 - 1.62 * (j + .5) / cards, sy = Math.sqrt(Math.max(0, 1 - cy * cy)), a = j * 2.39996 + 5 * hash(i, 4);
       const n = [sy * Math.cos(a), cy, sy * Math.sin(a)];
-      const e = r * (detail ? .69 : .8) * (.82 + .4 * h(5));
+      const e = r * (detail ? .69 : .98) * (.82 + .4 * h(5));
       const d = r * (.62 + .24 * h(7));
       const c = [x + n[0] * d, y + n[1] * d * flat, z + n[2] * d];
       // Lay a card along the surface, then tip it so that it never shows as a plate.
@@ -173,10 +174,10 @@ export function broadleaf(form = 'dome', detail = 1, seed = 1) {
 // hanging below the nuts. The leaflets hang from the rib in two curtains.
 export function coconut(detail = 1, seed = 1) {
   const b = builder(), sway = u => .113 * u * (2 - u), off = u => .033 * u * (1 - u);
-  const levels = detail > 0 ? [0, .015, .05, .12, .26, .42, .58, .74, .88, .97, 1] : detail ? [0, .06, .5, 1] : [0, .03, .12, .4, .7, .94, 1];
+  const levels = detail > 0 ? [0, .015, .05, .12, .26, .42, .58, .74, .88, .97, 1] : detail ? [0, .06, .5, 1] : [0, .04, .3, .7, 1];
   b.tube(levels.map(u => [sway(u), u - .01 * (u === 0), off(u), .0098 - .0028 * u + .011 * Math.exp(-u * 26) + .004 * clamp((u - .94) * 16)]),
     detail > 0 ? 8 : detail ? 4 : 5, BARK.palm, {k0: .78, k1: 1, half: 1});
-  const head = [sway(1), 1, 0], count = detail > 0 ? 27 : detail ? 12 : 17, pieces = detail > 0 ? 8 : detail ? 3 : 5;
+  const head = [sway(1), 1, 0], count = detail > 0 ? 27 : detail ? 12 : 17, pieces = detail > 0 ? 8 : detail ? 3 : 4;
   const greens = [[.098, .13, .032], [.084, .122, .032], [.112, .14, .036], [.074, .108, .03]];
   for (let j = 0; j < count; j++) {
     const h = n => hash(j + 41 * seed, n), age = (j + .5) / count, a = j * 2.39996 + .35 * (h(1) - .5);
@@ -209,7 +210,7 @@ export function coconut(detail = 1, seed = 1) {
     }
   }
   // Nuts under the head, in two bunches.
-  if (detail >= 0) for (let j = 0; j < (detail ? 7 : 3); j++) {
+  if (detail > 0) for (let j = 0; j < 7; j++) {
     const a = j * 2.2 + 2, r = .021 + .008 * hash(j, 3), y = .972 - .014 * hash(j, 6), s = .0105;
     b.tube([[head[0] + r * Math.cos(a), y + s, head[2] + r * Math.sin(a), s * .35], [head[0] + r * Math.cos(a), y, head[2] + r * Math.sin(a), s],
       [head[0] + r * Math.cos(a), y - s, head[2] + r * Math.sin(a), s * .3]], 5, j % 3 ? [.11, .125, .03] : [.17, .1, .035]);

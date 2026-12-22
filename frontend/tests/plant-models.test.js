@@ -9,9 +9,10 @@ import {plantLevels, plantMesh} from '../src/airfield-foliage.js';
 import {fieldLeaves} from '../src/field-leaves.js';
 import {paintMaterial} from '../src/target-core.js';
 
+// The street and boulevard limits are what those trees cost before the rebuild. The island scenes are budgeted on them.
 const models = {
   dome: [broadleaf('dome', 1, 1), 1100, 2.4], umbrella: [broadleaf('umbrella', 1, 2), 1100, 2.4], tiered: [broadleaf('tiered', 1, 3), 1100, 2.4],
-  street: [broadleaf('umbrella', 0, 1), 240, 2.4], palm: [coconut(1, 4), 1250, 1.5], boulevard: [coconut(0, 1), 480, 1.5], roadside: [coconut(-1, 1), 190, 1.5],
+  street: [broadleaf('umbrella', 0, 1), 146, 2.4], palm: [coconut(1, 4), 1250, 1.5], boulevard: [coconut(0, 1), 412, 1.5], roadside: [coconut(-1, 1), 190, 1.5],
   casuarina: [casuarina(1, 1), 600, 2.5], banana: [banana(1, 1), 750, 1.6], bamboo: [bamboo(1, 1), 600, 2.6], shrub: [shrub(1, 1), 60, 1.5],
   impostor: [impostor(), 12, 2.5], thicket: [thicket(), 10, 2.5],
 };
