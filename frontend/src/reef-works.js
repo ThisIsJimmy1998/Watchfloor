@@ -490,16 +490,15 @@ export function playingField(d) {
 }
 
 export function outerYards(d) {
+  // The two rows stand apart on the real island (reef-plan.js), so each has its own lanes.
   const lanes = [[-1326, 292, -195, 292, 8], [-1326, 459, -195, 459, 9],
-    [-195, 229, -195, 564, 7], [-1326, 292, -1326, 459, 6],
-    [-1112, 554, -195, 554, 6]];
-  // Three approaches come from the coastal road, leaving the
-  // promenade on the opposite side open to the sea.
+    [-195, 292, -195, 564, 7], [-1326, 292, -1326, 459, 6]], back = [[-1112, 554, -280, 554, 6]];
   for (let i = 0; i < 6; i++) {
     const x = -1287 + i * 175;
-    lanes.push([x, i === 0 || i === 3 ? 229 : 292, x, i === 0 ? 459 : 554, 7]);
+    lanes.push([x, 292, x, 459, 7]);
+    if (i) back.push([x, 474, x, 554, 7]);
   }
-  yardRoads(d, lanes);
+  yardRoads(d, lanes); yardRoads(d, back);
   for (const x of [-1287, -762, -195])
     d.plate(x, 236, 6.5, 21, P.old, .047);
   for (const x of [-1210, -1035, -860, -685, -510, -335]) {
@@ -635,7 +634,7 @@ export function coastStrip(d) {
   }
   // Follow the change in heading of the narrowest part of the causeway.
   for (const [x, z, length, yaw] of [[-66, 655, 156, 0], [164, 655, 291, -.005],
-    [476, 655, 291, -.005], [775, 643, 285, .081], [1066, 620, 269, .081]]) {
+    [476, 655, 291, -.005], [775, 643, 285, .081], [1086, 622, 190, .081]]) {
     d.in(x, z, yaw, () => {
       d.plate(0, -6.12, length, .25, white, .095);
       d.plate(0, 0, length, 7.6, field[2], .037);

@@ -44,21 +44,23 @@ export function revetmentFinish(material) {
 
 // Let salt grass break up across the coral itself. A separate raised
 // rectangle would hide the patrol road and leave a straight green edge.
-export function spitFinish(x, z) {
+export function spitFinish(x, z, turn = 0) {
   return material => {
     const before = material.onBeforeCompile;
     material.customProgramCacheKey = () => 'wf-north-spit';
     material.onBeforeCompile = shader => {
       before(shader);
-      shader.uniforms.wfSpit = {value:new THREE.Vector2(x,z)};
-      const vars = 'varying vec2 wfPlot; uniform vec2 wfSpit;\n';
+      shader.uniforms.wfSpit = {value:new THREE.Vector4(x,z,Math.cos(turn),Math.sin(turn))};
+      const vars = 'varying vec2 wfPlot; uniform vec4 wfSpit;\n';
       shader.vertexShader = vars + shader.vertexShader.replace('#include <begin_vertex>',
-        '#include <begin_vertex>\nwfPlot = position.xz - wfSpit;');
+        '#include <begin_vertex>\nvec2 wfFrom = position.xz - wfSpit.xy;\nwfPlot = vec2(wfFrom.x*wfSpit.z - wfFrom.y*wfSpit.w, wfFrom.x*wfSpit.w + wfFrom.y*wfSpit.z);');
       shader.fragmentShader = vars + shader.fragmentShader.replace('/*wf-site-finish*/', revetment + `
-        float head = (1.-smoothstep(196.,370.,wfPlot.y)) * smoothstep(.7, .96, flatness);
-        if (head > 0.) {
+        // The station's ground, and past it the rest of the island's open fill, which only the optical picture redraws:
+        // coral, dry grass and red-brown earth, as thin or as thick as the noise has it.
+        float open_ = smoothstep(.7, .96, flatness), away = smoothstep(196.,370.,wfPlot.y), head = (1.-away) * open_;
+        if (head > 0. || wfSensor < .5 && open_ > 0.) {
           vec2 p = wfPlot + 28.*(n3.rb-.5) + 7.*(n2.bg-.5);
-          float verge = min(342.-abs(p.x), min(p.y+243., .72*(534.-abs(p.x)+p.y)));
+          float verge = mix(min(min(300.-p.x, p.x+505.), p.y+290.), 99., away);
           float grass = .4*n3.g + .24*n2.a + .17*n1.r + .19*n4.r;
           // The clearing feathers across both meshes. Low spots around
           // the roll-off retain pockets of grass inside the graded edge.
@@ -67,7 +69,7 @@ export function spitFinish(x, z) {
           float cut = min(length(grade*grade),length(cabin*cabin));
           float cleared = 1.-smoothstep(.69,1.31,cut + .27*(n2.g-.5));
           float cover = smoothstep(.29,.66,grass + .11 - .13*smoothstep(86.,138.,p.y));
-          cover *= smoothstep(12.,40.,verge) * (1.-cleared);
+          cover *= smoothstep(12.,40.,verge) * (1.-cleared) * (1.-.25*away);
           float fleck = .32*n1.a+.44*n2.r+.24*n3.a;
           vec3 bed = mix(vec3(.206,.182,.148), vec3(.565,.484,.361),fleck);
           vec3 low = mix(vec3(.047,.094,.055), vec3(.29,.293,.145), n2.g*n1.b);
@@ -77,7 +79,8 @@ export function spitFinish(x, z) {
           float rolls = wfGrain(vec2(wfPlot.x/34.,wfPlot.y/3.6)).r;
           crust *= 1.+cleared*(.15+.34*(rolls-.5));
           crust *= 1.-.16*smoothstep(.52,.8,n3.b*.68+n1.r*.32);
-          col = mix(col,crust,head);
+          crust = mix(crust, crust*vec3(1.16,.9,.78), .8*away*smoothstep(.5,.72,.6*n4.g+.4*n3.r)*(1.-cover));
+          col = mix(col,crust,wfSensor < .5 ? open_ : head);
           lumpy = mix(lumpy,.18+.61*cover,head);
           lumpSize = mix(lumpSize,7.,head);
           radar = mix(radar,.202+.27*cover+.107*fleck,head);
@@ -159,7 +162,7 @@ export function spitPatrol(d, route, seaward) {
 
 export function spitMargins(d) {
   // Connect both edges of the patrol loop to the inward haul road.
-  const way = [[-335,104],[-294,104],[-265,116],[-42,116],[246,116],[287,100],[324,100]];
+  const way = [[-272,86],[-262,104],[-240,116],[-42,116],[180,116],[214,108]];
   d.path(way,7.6,P.gravel,.057);
   d.road(way,5.8,paint(0x817c6e),.072);
   // A dusty entrance apron follows the truck turn into the fence gap.
