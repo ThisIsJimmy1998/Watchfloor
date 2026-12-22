@@ -1211,7 +1211,13 @@ void main() {
   vec3 d = rayOf(vUv);
   float b = dot(hCam, d), s0, s1;
   bool ground = shell(b, 0., s0, s1) && s0 > 0.;
-  vec2 e1 = hAirCell * vec2(.36, .14), e2 = hAirCell * vec2(-.14, .36);
+  #ifdef THERMAL
+    const vec2 spread = vec2(.36, .14);
+  #else
+    // (wide enough that one ray of the coarse pass that chanced on a shred of cloud is not a white square in the picture)
+    const vec2 spread = vec2(.62, .25);
+  #endif
+  vec2 e1 = hAirCell * spread, e2 = hAirCell * vec2(-spread.y, spread.x);
   vec4 air = .25 * (texture2D(hAir, vUv + e1) + texture2D(hAir, vUv - e1) + texture2D(hAir, vUv + e2) + texture2D(hAir, vUv - e2));
   vec4 second = .25 * (texture2D(hAir2, vUv + e1) + texture2D(hAir2, vUv - e1) + texture2D(hAir2, vUv + e2) + texture2D(hAir2, vUv - e2));
   vec3 color = vec3(0.), countryC = vec3(0.);
