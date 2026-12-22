@@ -140,7 +140,7 @@ export const pavingGLSL = /* glsl */ `
     vec4 drag = wfkRead(q / vec2(9., 1.), qx / vec2(9., 1.), qy / vec2(9., 1.), 8.7);
     // Old concrete is a warm grey, pale where the laitance is still on it and dark where water stands.
     c *= tar ? mix(vec3(.93,.96,1.), vec3(1.16,1.1,1.), far.r) : mix(vec3(.93,.95,.96), vec3(1.1,1.03,.92), clamp(.7 * far.g + .5 * mid.r - .1, 0., 1.));
-    c *= 1. + (tar ? .5 : .44) * (mid.r - .5) + .42 * (far.r - .5) + .24 * (fine.r - .5) + .2 * (drag.r - .5);
+    c *= 1. + (tar ? .62 : .6) * (mid.r - .5) + .6 * (far.r - .5) + .24 * (fine.r - .5) + .2 * (drag.r - .5);
     c *= 1. + (tar ? .8 : .42) * (grit.g - .5) * (1. - smoothstep(.01, .14, pixel)) + .22 * (grit.r - .5);
     float poor = smoothstep(.44, .7, .55 * far.r + .45 * mid.r), seam = 0.;
     if (joints) {
@@ -208,6 +208,8 @@ const vertexHead = /* glsl */ `
       return light < .07 || vivid > .62 ? ${K.steel} : ${K.plaster};
     }
     if (t.y > .655 && t.y < .8 && (span.x < .01 || max(span.x, span.y) > 2.2)) return ${K.sheet};
+    // a broad sloping face of painted metal is a roof
+    if (up > .3 && up < .9995 && min(span.x, span.y) > 3.) return ${K.sheet};
     // a freight box: corrugated sides about 2.6 m high
     if (span.x > 5. && span.x < 14. && span.y > 2.1 && span.y < 3.1 && abs(up) < .3 && vivid > .2) return ${K.sheet};
     return vivid < .16 && light > .3 && light < .6 ? ${K.galvanised} : ${K.steel};
@@ -466,7 +468,7 @@ const mirrorBody = /* glsl */ `
     vec3 eye = isOrthographic ? vec3(0., 0., 1.) : normalize(vViewPosition);
     float facing = clamp(dot(eye, normal), 0., 1.);
     float blur = clamp(roughnessFactor, 0., 1.);
-    float fresnel = .045 + .955 * pow(1. - facing, 5.);
+    float fresnel = mix(.045, .085, wfkPane) + .915 * pow(1. - facing, 5.);      // a pane has two faces to mirror with
     vec3 way = inverseTransformDirection(reflect(-eye, normal), viewMatrix);
     float held = mix(1., fresnel, wfkPane) * mix(fresnel * 1.6 + .05, 1., wfkPane);
     outgoingLight += wfkGloss * held * (1. - .72 * blur) * wfkSky(way, blur) * mix(mix(vec3(1.), diffuseColor.rgb * 2.2, .4), vec3(1.), wfkPane);
