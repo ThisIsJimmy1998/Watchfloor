@@ -94,7 +94,7 @@ def bed(colour, height, p):
     clear = np.where(depth < 24, np.maximum(depth, .4), 90.)
     inside = fill((depth < 7) & (g > 45), max(2, round(250 / p['cell']))) if p['atoll'] else np.zeros_like(g, bool)
     rim = inside & spread(~inside, round(p.get('rim', 620) / p['cell'])) if p['atoll'] else np.zeros_like(inside)
-    pave = smooth(.97, 1.04, light) * (1 - smooth(118, 138, g)) + smooth(.3, .4, r / np.maximum(g, 1)) * (light > .97)
+    pave = smooth(.97, 1.04, light) * (1 - smooth(118, 138, g)) + smooth(.3, .4, r / np.maximum(g, 1)) * (light > .97) * (1 - smooth(125, 150, g))
     pave = np.clip(pave, 0, 1) * ((depth < 13) & (rim | ~inside) | (depth < 5))
     if not p['atoll']: pave *= smooth(1.1, 1.2, light)
     # (on the rim itself dark coral, not deep water, is what is dull: only the entrance is blue there)

@@ -253,7 +253,7 @@ export const seas = {
     spend(rnd, 27);
     const ev = [];
     if (ccd) {
-      for (let i = 0; i < 11; i++) g.add(ship('trawler', -386 + i * 15, 392 + (i % 2) * 5, 4 + i % 3, {tint: i}));       // rafted on the edge of the flat
+      for (let i = 0; i < 11; i++) g.add(ship('trawler', -386 + i * 15, 205 + (i % 2) * 5, 4 + i % 3, {tint: i}));       // rafted across the cut into the rim
       things.smoke(g, -330, 20, 560, 24); things.smoke(g, 520, 190, 380, 14); things.smoke(g, 60, 240, 420, 14);
     }
     if (v === 'true') {

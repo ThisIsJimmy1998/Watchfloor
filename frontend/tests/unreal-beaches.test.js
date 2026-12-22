@@ -64,33 +64,15 @@ test('Bashi transfers both full islands without cutting a seam at the top of the
   } finally { s.dispose(); }
 });
 
-test('the Scarborough host supplies one bare cay, with no native sand on the fill or the shared guest',()=>{
+// The real shoal has no cay (the survey shows none), so the atoll gives the native camera no strand at all.
+test('neither Scarborough scene supplies native sand: not the atoll, the fresh fill or the shared guest',()=>{
   const a=scene('DREDGE'), b=scene('MILITIA'), guest=scene('DREDGE',true);
   try {
-    const poses=[];
-    for (const s of [a,b]) {
-      const parts=prepareTerrain(s.group);
-      assert.equal(parts.length,1);
-      const {model,geometry}=parts[0];
-      assert.equal(geometry.surfaceKind,2);
-      assert.equal(geometry.index.count,model.geometry.index.count);
-      const {x,z}=s.group.userData.ground.place;
-      s.group.position.set(x,0,z);
-      const {strands,items}=inspect(s,-9398,-3598,500);
-      poses.push(items);
-      assert.equal(strands.length,1);
-      assert(items.length>10 && items.every(o=>!o.id.startsWith('spinifex')));
-      assert(items.reduce((n,p)=>n+p.n,0)<=490000);
+    for (const s of [a,b,guest]) {
+      assert.equal(prepareTerrain(s.group)?.length ?? 0,0);
+      assert.equal(inspect(s,0,0,2400).strands.length,0);
     }
-    // The host uses site-local Float32 vertices. Allow millimetres of
-    // rounding when comparing both reconstructions in the common frame.
-    assert.equal(poses[0].length,poses[1].length);
-    for (const {id,m} of poses[0]) {
-      assert(poses[1].some(p=>p.id===id &&
-        Math.hypot(m[12]-p.m[12],m[13]-p.m[13],m[14]-p.m[14])<.005));
-    }
-    prepareTerrain(guest.group);
-    assert.equal(inspect(guest,-9397,-3592,500).strands.length,0);
+    assert.ok(a.group.userData.ground.lands.some(l=>l.kind==='fill'));
     assert.equal(inspect(a,590,180,500).strands.length,0);
   } finally { a.dispose(); b.dispose(); guest.dispose(); }
 });

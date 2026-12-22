@@ -77,6 +77,17 @@ A level has `per` tiles to the degree. Tile `x = floor(lon * per)`, `y = floor(l
   ground: good to a few metres and only for what stood there by 2015. The rest are 0.
 - **Small buildings.** Each area drops footprints below its `smallest` area in square metres (in `index.json`), to save space.
 
+## Reefs in the browser's own code
+`scripts/geodata/reef_charts.py` reads the baked colour and depth of Fiery Cross, Scarborough, Subi and North Danger and writes
+`frontend/src/reef-charts.js`: for each reef a grid of 24 to 48 m cells holding a depth class and how far into the lagoon the cell
+lies, about 65 KB of text in all. `reef-survey.js` reads it back as a sounding for the sea's chart. Run the script again after a bake.
+Three things in those pictures are not the survey's:
+- Fiery Cross is drawn 146 m south-south-east of where it is, so that the built apron lies where the FIGHTERS rule looks. Its radar
+  station is a kilometre from the RADARS rule's point, which is open sea; `sensor-aim.js` (`SUBJECT`) centres that picture on the station.
+- At Scarborough a cut nine metres deep is made in the southern rim's sand apron, for the vessels of the DREDGE requirement.
+- The outer shores of Fiery Cross and Subi are the mapped ones; the buildings are the hand-built ones, set down where the real
+  ground has room (`reef-plan.js`). Subi's lagoon side stands up to 200 m inside the real lagoon.
+
 ## How accurate
 | Layer | Position | Value |
 |---|---|---|
