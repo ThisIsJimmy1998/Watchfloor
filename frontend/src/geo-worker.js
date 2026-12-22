@@ -384,6 +384,8 @@ export function geoWorker(port) {
       if (lon < req.west || lat < req.south || lon >= req.west + req.size || lat >= req.south + req.size) continue;
       const pts = line.map(p => place(...p)), stone = f.k === 'breakwater', top = f.h || (stone ? 3.4 : 2.6), tone = stone ? [.24, .23, .21] : [.42, .41, .39], half = (f.w || (stone ? 14 : 8)) / 2;
       if (claimed(pts[0][0], pts[0][1])) continue;
+      // (a hand-built island has its own jetties, and may be drawn a little off its survey: none of the map's stand in its water)
+      if (req.claims.some(({isle, hole: q}) => isle && q && pts[0][0] > q[0] && pts[0][0] < q[2] && pts[0][1] > q[1] && pts[0][1] < q[3])) continue;
       const from = n;
       if (f.g === 'ring') { let area = 0; for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; area += b[0] * a[1] - a[0] * b[1]; } if (area < 0) pts.reverse(); raise(pts, -4, 0, top, tone.map(v => .8 * v), tone, 1, {plain: true, sar: .8}); }
       else if (f.g === 'line') for (let i = 1; i < pts.length; i++) {

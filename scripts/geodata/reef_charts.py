@@ -125,7 +125,7 @@ def main():
              '// Contains modified Copernicus Sentinel data 2023 to 2026. reef-survey.js says how a cell is read.', 'export const REEFS = {']
     for name, p in PLACES.items():
         geo = pathlib.Path(a.geo); water, inner = bed(sample(geo, p, 'colour'), sample(geo, p, 'height'), p)
-        harbour = basins(geo, p, water.shape); water[harbour], inner[harbour] = np.maximum(water[harbour], 27.), 0
+        harbour = basins(geo, p, water.shape); water[harbour], inner[harbour] = 60., 0
         level = np.clip(np.round(31 * np.log(water / .3) / math.log(300)), 0, 31).astype(np.uint8)
         cells = level | (np.clip(np.round(inner * 7), 0, 7).astype(np.uint8) << 5); h, w = cells.shape
         data = base64.b64encode(zlib.compress(cells.tobytes(), 9)[2:-4]).decode()
