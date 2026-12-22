@@ -1429,7 +1429,7 @@ void main() {
       if (farChop > 0.) {
         float level = max(0., log2(px / 15.));
         vec2 far = textureLod(hGroundGrain, fieldUV + hSeaAt, level).ba + textureLod(hGroundGrain, mat2(2.,1.,-1.,2.) * fieldUV + .41 + hSeaAt, level).rg - 1.;
-        facets = mix(facets, .62 * far, farChop);
+        facets = mix(facets, 1.05 * far, farChop);
       }
       tip += .19 * facets;
       // An oblique pixel can span 40 m down the bay and less than a
@@ -1478,7 +1478,7 @@ void main() {
       glint *= .59 * sparkle * (1. - .45 * fineSea);
       float F = min(.02 + .98 * pow(1. - muv, 5.), .02 + .34 * (1. - muv));
       // (waves lean: what they mirror is the sky some way above the horizon, bluer and darker than its rim)
-      vec3 mirror = mix(hHorizon, hZenith, clamp(pow(muv, .4) + .2, 0., 1.)) * mix(.75, 1., second.r) * (1. + .22 * (s1n - .5) + .16 * (s2n - .5) + clamp(4.95 * dot(tip, normalize(d.xz + vec2(1e-6))), -.62, 1.));
+      vec3 mirror = mix(hHorizon, hZenith, clamp(pow(muv, .4) + .2, 0., 1.)) * mix(.75, 1., second.r) * (1. + .42 * (s1n - .5) + .36 * (s2n - .5) + clamp(4.95 * dot(tip, normalize(d.xz + vec2(1e-6))), -.62, 1.));
       float shallow = smoothstep(.06, .5, land.g) * (.6 + .8 * (n1 - .5));
       vec3 water = mix(hDeep, vec3(.02, .15, .15), clamp(shallow, 0., .8)) * (1. + .3 * (s1n - .5) + .2 * (s2n - .5));
       vec3 sea = water * (sunl * m0 + skyl) * .31831 * (1. - F) + mirror * F + glint;
