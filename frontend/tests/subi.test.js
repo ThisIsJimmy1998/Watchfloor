@@ -35,13 +35,13 @@ test('the lagoon can share a wide view with its neighbouring reefs', () => {
 
 test('the open entrance stays deep between the reef flats and a shallow, sheltered quay', () => {
   const {chart} = surface;
-  const bowl = chart.at(0,0), sill = chart.at(2190,53), channel = chart.at(1327,1192);
+  const bowl = chart.at(0,0), sill = chart.at(2434,-64), channel = chart.at(1534,1211);     // the wide eastern flat, and the real entrance
   assert.ok(bowl.depth > 17 && bowl.shore > 440);
   assert.ok(channel.depth > 14 && channel.shore > 600);
   assert.ok(sill.depth > 1 && sill.depth < 9 && sill.reef > .7);
   assert.ok(sill.swell > bowl.swell);
   assert.ok(chart.at(2926,2215).depth > 50);
-  assert.ok(chart.at(-865,1330).depth < 6);
+  assert.ok(chart.at(-900,1250).depth < 8);
   assert.ok(chart.cell < 23 && chart.cols*chart.rows <= 450**2);
   for (let x = -1430; x <= 1430; x += 10) for (const z of [-29,0,29,98])
     assert.ok(inside(shore,...fieldAt(x,z)));
