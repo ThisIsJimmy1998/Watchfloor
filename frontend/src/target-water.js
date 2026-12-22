@@ -20,6 +20,7 @@ import {seaPars as nativeSeaPars, seaOptics} from './unreal-sea.js';
 import {wakeClock, foamPars} from './water-foam.js';
 import {hullReflections} from './hull-reflection.js';
 import {reefZone, patchReef} from './reef-zones.js';
+import {skyUniforms, skyGLSL} from './sky-model.js';
 import {bedPars, reefEdge, bedColour} from './water-bed.js';
 
 export function random(seed) {
@@ -633,7 +634,7 @@ uniform sampler2D wfWaves, wfGrainMap, wfChart, wfBed, wfInset, wfInsetBed;
 uniform vec4 wfChartBox, wfInsetBox[2], wfWind, wfAxis[4], wfTrain[4];
 uniform vec2 wfShift[4], wfGust, wfTone, wfSwellFrom;
 uniform vec4 wfWeather;
-uniform float wfInsetGuard;
+uniform float wfInsetGuard, wfHasSky;
 varying vec3 wfWorld;
 vec4 wfGrain(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return texture2D(wfGrainMap, (i + f + .5) / 256.); }
 // One chart laid over what is known of the water so far: its own grid, and over that the finer windows it
@@ -767,12 +768,14 @@ const seaMain = /* glsl */`
   float gust = .4 * wfGrain(vec2(.857 * wp.x + .515 * wp.y, -.515 * wp.x + .857 * wp.y) / 470. + wfGust).b + .28 * wfGrain(vec2(.682 * wp.x - .731 * wp.y, .731 * wp.x + .682 * wp.y) / 830. - wfGust * .6).r
     + .32 * wfGrain(vec2(.866 * wp.x + .5 * wp.y, -.5 * wp.x + .866 * wp.y) / 2900. + wfGust * .18).g, shallow = smoothstep(.15, 1.2, depth);
   float energy = (.06 + .94 * expWind) * (.5 + gust) * shallow * wfWeather.x;
+  float sheen = 1.;
   if (wfSensor < .5 && wfPixel > 4.) {
     // From high up the sea's own texture is gone and what is left is its sheen: kilometres of rougher and smoother water,
     // with slicks drawn out down the wind between them.
     float airs = .42 * wfGrain(seaXY / 7100. + 2.9).r + .3 * wfGrain((wp + 700. * broad.rg) / 2300. + 6.1).b
       + .28 * wfGrain((vec2(dot(wp, wfWind.xy), dot(wp, vec2(-wfWind.y, wfWind.x))) + 260. * broad.ba) / vec2(3100., 420.) + 1.7).g;
     energy *= mix(1., .35 + 1.3 * airs, smoothstep(4., 24., wfPixel));
+    sheen = mix(1., .3 + 1.4 * airs, smoothstep(4., 24., wfPixel));
   }
   // Gentle refraction and small differences in travel time keep wave
   // trains coherent at close range and break up the tile at wide scales.
@@ -941,6 +944,9 @@ const seaFragment = /* glsl */`
       #endif
       float nearSun = pow(max(dot(bounce, sunWay), 0.), 6.);
       vec3 heaven = skyLight * mix(vec3(.05, .075, .125), vec3(.30, .33, .36), low) + sunLight * .035 * nearSun;
+      // The sky of the picture itself (sky-model.js), where one has been drawn: what a facet mirrors, spread by the facets
+      // about it, and from a little higher up, since a rough sea shows the eye the faces that lean toward it.
+      if (wfHasSky > .5) heaven = wfSkyBlur(normalize(vec3(bounce.x, abs(bounce.y) + .6 * sqrt(rough), bounce.z)), .9 * sqrt(rough));
       // The sun's glitter: the share of facets tilted to throw the sun at the collector (Cox and Munk).
       vec3 halfWay = normalize(sunWay + toEye);
       vec2 need = -halfWay.xz / max(halfWay.y, .05) - slope;
@@ -965,7 +971,7 @@ const seaFragment = /* glsl */`
         glitter *= 1. - .91 * reflected;
       }
       // (a facet that throws the sun is white whatever the water round it)
-      glitter = mix(glitter, vec3(dot(glitter, vec3(.3, .59, .11))), .6);
+      glitter = sheen * mix(glitter, vec3(dot(glitter, vec3(.3, .59, .11))), .6);
       wfShine = (heaven * mirror + glitter) * (1. - foam) * (1. - .55 * wet);
       wfThrough = 1. - mirror * (1. - foam);
       // Wave faces turned to the sun are a little brighter than those turned away, in or out of the glitter.
@@ -998,7 +1004,7 @@ function seaMaterial(uniforms, name, world = false) {
     shader.vertexShader = 'varying vec3 wfWorld;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nwfWorld = (modelMatrix * vec4(transformed, 1.)).xyz;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\n' + (world ? '#define WF_WORLD\n' : '') + seaPars
-        + (world ? worldPars + 'uniform sampler2D wfChartB, wfBedB, wfInsetB, wfInsetBedB;\nuniform vec4 wfChartBoxB, wfInsetBoxB[2], wfChartBoxC;\nuniform float wfUseB, wfBOver;\n' : '') + seaReach(world) + seaReflection + bedPars + showerPars
+        + (world ? worldPars + 'uniform sampler2D wfChartB, wfBedB, wfInsetB, wfInsetBedB;\nuniform vec4 wfChartBoxB, wfInsetBoxB[2], wfChartBoxC;\nuniform float wfUseB, wfBOver;\n' : '') + seaReach(world) + seaReflection + skyGLSL + bedPars + showerPars
         + (uniforms.wfUseNativeSea ? '\n#define WF_NATIVE_SEA\n' + nativeSeaPars : ''))
       .replace('#include <normal_pars_fragment>', '#include <normal_pars_fragment>\n')
       .replace('#include <color_fragment>', seaFragment)
@@ -1014,6 +1020,7 @@ function seaMaterial(uniforms, name, world = false) {
 function seaUniforms(color) {
   const {grain, waves} = seaTiles();
   return {
+    ...skyUniforms, wfHasSky: {get value() { return skyUniforms.wfSkyMap.value ? 1 : 0; }, set value(v) {}},
     wfSensor: look.sensor, wfEye: look.eye, wfIsland: {value: 0}, wfEstuary: {value: 0},
     wfShoreClock: wakeClock, wfWaves: {value: waves}, wfGrainMap: {value: grain}, wfChart: {value: null}, wfBed: {value: null}, wfChartBox: {value: new THREE.Vector4(-1e7, -1e7, 2e7, 2e7)},
     wfDeep: {value: new THREE.Color(color).multiplyScalar(.82)}, wfWind: {value: new THREE.Vector4()}, wfTone: {value: new THREE.Vector2(.035, .055)},
