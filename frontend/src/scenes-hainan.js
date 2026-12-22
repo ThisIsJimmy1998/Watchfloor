@@ -55,7 +55,9 @@ import {land, rounded, blob, random, finishGround} from './target-ground.js';
 import {draft, paint, hash, P} from './target-works.js';
 import {shipModel} from './target-ships.js';
 import {rampMesh, rampContacts} from './ramp-aircraft.js';
-import {shore, eastBase, BASE_COAST, SUBS_COAST} from './scenes-yulin.js';
+import {shore, eastBase} from './scenes-yulin.js';
+import {STANDS} from './yulin-plan.js';
+import {eastLand, westLand} from './yulin-coast.js';
 import {buildOlongapoScene} from './scenes-olongapo.js';
 import {buildSubicScene} from './scenes-subic.js';
 import {toLocal} from './world-frame.js';
@@ -77,13 +79,16 @@ const add = ([x, z], [a, b]) => [x + a, z + b];
 const beside = (line, off) => line.map(([x, z], i) => { const [ax, az] = line[Math.max(0, i - 1)], [bx, bz] = line[Math.min(line.length - 1, i + 1)], l = Math.hypot(bx - ax, bz - az) || 1; return [x - (bz - az) / l * off, z + (bx - ax) / l * off]; });
 const pointOn = (line, t) => { const n = line.length - 1, f = Math.max(0, Math.min(n - 1e-9, t * n)), i = Math.floor(f), k = f - i; return [line[i][0] + (line[i + 1][0] - line[i][0]) * k, line[i][1] + (line[i + 1][1] - line[i][1]) * k]; };
 
-// ---- The ground the scenes at Yulin lay, as they lay it (scenes-yulin.js: eastBase and SUBS). The place's own chart
-// of the water holds it, so that the water is the same whichever chart the world's sea reads; a test holds the two equal.
+// ---- The ground the scenes at Yulin lay: the mapped coast of each base in the metres of its own harbour (yulin-coast.js), inside the
+// boxes below. This place's drawn coast meets those boxes with the outline the bases once had: all of it is only seen without the survey.
 const FAR = 3000;
-export {BASE_COAST, SUBS_COAST};
-export const baseGround = () => [[-FAR, -2600], [FAR, -2600], ...shore(BASE_COAST, 9, 2)];
-export const subsGround = () => [[-2600, 2400], [-2600, -2400], [2600, -2400], ...shore(SUBS_COAST, 7, 5)];
-const BASE_BOX = [-FAR, -2600, FAR, 1500], SUBS_BOX = [-2600, -2400, 2600, 2400];
+export const BASE_COAST = [[FAR, 1480], [2350, 1430], [2020, 1310], [1850, 1160], [1800, 1000], [1870, 700], [1830, 380], [1640, 100], [1380, -150], [1100, -280], [900, -326], [770, -336],
+  [640, -338], [-640, -338], [-760, -332], [-950, -300], [-1200, -200], [-1480, 20], [-1700, 330], [-1800, 700], [-1760, 1000], [-1810, 1165], [-2000, 1330], [-2300, 1440], [-FAR, 1500]];
+export const SUBS_COAST = [[2600, -330], [1600, -310], [1000, -256], [780, -248], [670, -262], [638, -326], [597, -399], [440, -400], [160, -400], [-160, -400], [-440, -400], [-597, -399], [-638, -326], [-670, -262], [-800, -232], [-1000, -180], [-1130, -70], [-1160, 60], [-1080, 170],
+  [-900, 228], [-700, 244], [-590, 262], [-566, 300], [-566, 600], [-620, 660], [-800, 720], [-1000, 840], [-1100, 1000], [-1150, 1400], [-1200, 2400]];
+export const baseGround = () => eastLand[0];
+export const subsGround = () => westLand[0];
+const BASE_BOX = [-FAR, -2600, FAR, 1500], SUBS_BOX = [-2600, -2600, 2600, 2400];
 
 // ---- A raster of the place in REF's metres, for asking quickly what a point is: land, the scenes' ground, a hill, water.
 const CELL = 20, [BX0, BZ0, BX1, BZ1] = SANYA_BOX, NX = Math.ceil((BX1 - BX0) / CELL), NZ = Math.ceil((BZ1 - BZ0) / CELL);
@@ -145,7 +150,7 @@ function coastOf(lay) {
   // the cut round a scene's ground: in from where its coast leaves one side, round its three cut sides LAP metres inside
   // them, and out to where its coast leaves the other
   const baseNotch = [BE, add(B, [FAR - LAP, 1480]), add(B, [FAR - LAP, -2600 + LAP]), add(B, [-FAR + LAP, -2600 + LAP]), add(B, [-FAR + LAP, 1500]), BW];
-  const subsNotch = [SE, add(S, [2600 - LAP, -330]), add(S, [2600 - LAP, -2400 + LAP]), add(S, [-2600 + LAP, -2400 + LAP]), add(S, [-2600 + LAP, 2400 - LAP]), add(S, [-1200 - .05 * LAP, 2400 - LAP]), SS];
+  const subsNotch = [SE, add(S, [2600 - LAP, -330]), add(S, [2600 - LAP, -2600 + LAP]), add(S, [-2600 + LAP, -2600 + LAP]), add(S, [-2600 + LAP, 2400 - LAP]), add(S, [-1200 - .05 * LAP, 2400 - LAP]), SS];
   const river = riverCourse(shore, G);
   const outline = (b, s) => join(corners, haitang, s, arm, yalong, ridge, b, head, dadonghai, luhuitou, river.outline, bay);
   return {full: outline(baseCoast, subsCoast), visible: outline(baseNotch, lay.subs ? subsNotch : subsCoast),
@@ -1251,8 +1256,8 @@ export function buildCountryScene(place, world = null) {
   let base;
   if (!lay.main) {
     base = new THREE.Group(); base.name = 'Yulin Naval Base';
-    eastBase(base, random('yulin/east'), 0); finishGround(base, 2400);
-    base.position.set(lay.base[0] - ox, 0, lay.base[1] - oz); group.add(base);
+    eastBase(base, random('yulin/east'), STANDS.SORTIE.point); finishGround(base, 4200);
+    base.position.set(lay.harbour[0] - ox, 0, lay.harbour[1] - oz); group.add(base);
   }
   // (no sea of its own, and so no chart: the world's sea reads the place's coast from its mainland (world-ground.js) and
   // the scenes at Yulin keep their own charts of their own water, as they would without the place)
@@ -1265,6 +1270,8 @@ export function buildCountryScene(place, world = null) {
   // The next bay lies just beyond the eastern edge. Let the regional
   // coastline resume there instead of extending the scene's sea to 100 km.
   group.userData.ground.coastReach = 6500;
+  // Where the survey is drawn the real city, roads, shore and hills stand in place of all of this (world-ground.js leaveCountry).
+  group.userData.ground.whole = true;
   const mainland = group.userData.ground.lands.find(l=>l.mainland).mesh;
   tagBeaches(mainland.geometry, plan.strands);
   const districtMap = districtReturns(mainland.material, plan);
@@ -1310,6 +1317,7 @@ export function buildCountryScene(place, world = null) {
   const epoch = world?.epoch ? Date.parse(world.epoch) : null;
   const before = group.userData.animate, life = harbourLife(group, plan.trips);
   group.userData.animate = (t, observed) => {
+    if (group.userData.yielding) return;
     before?.(t, observed);
     if (base) base.userData.animate(t,localObservation(observed,base.position.x,base.position.z,4050));
     life.update(t, observed);
@@ -1334,8 +1342,8 @@ export function buildCountryScene(place, world = null) {
   group.userData.animate(0);
   return {group, extent: place.extent_m, evidence: [], hulls: [],
     // (one slice of the work each time the scene is drawn, until it is done)
-    animate(t, observed) { if (!plan.done) advance(plan, heightAt); if (shown < plan.outputs.length || (plan.done && !spill)) attach(); group.userData.animate?.(t, observed); },
-    get pending() { return !spill; },
+    animate(t, observed) { if (group.userData.yielding) return; if (!plan.done) advance(plan, heightAt); if (shown < plan.outputs.length || (plan.done && !spill)) attach(); group.userData.animate?.(t, observed); },
+    get pending() { return !spill && !group.userData.yielding; },
     finish() { advance(plan, heightAt, true); attach(); },
     dispose() {
       districtMap.dispose();

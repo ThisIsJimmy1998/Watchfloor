@@ -114,33 +114,48 @@ const up = new THREE.Vector3(0, 1, 0);
 // ---- A draft of a site. Places are (x east, z south) on the ground the draft will stand on; `y0` is height above it.
 // `yaw` turns a part anticlockwise seen from above, as a mesh's rotation.y does.
 // With `patina`, every stain but rubber is one mesh and one draw (see patina below).
-export function draft({lights, patina: joined = false} = {}) {
+// `settle` (settlement.js) carries each part drawn to where its block of the yard stands on the real ground.
+export function draft({lights, patina: joined = false, settle = null} = {}) {
   const frame = new THREE.Matrix4(), stack = [], local = new THREE.Matrix4(), world = new THREE.Matrix4();
   const q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
   const layers = new Map(), claims = [], runwayPaint = [];
   const towerShafts = [];
   const squares = new Map(), SQUARE = 96, NEAR = 30;
-  let turned = 0;
+  let turned = 0, held = null;
+  const OPEN = {map: (x, z) => [x, z], matrix: new THREE.Matrix4(), yaw: 0};
+  // The block a point of the site belongs to; the one in force inside a frame. Null: it stands in none and is not built.
+  const block = (x, z) => held || settle.at(x, z);
   const d = {
     kit: kit(), claims,
     // Any unit shape, placed, sized and turned in the frame in force.
     put(geometry, paintOf, x, y, z, sx, sy, sz, yaw = 0, tilt = 0, roll = 0) {
       local.compose(p.set(x, y, z), q.setFromEuler(e.set(roll, yaw, tilt, 'YZX')), s.set(sx, sy, sz));
-      d.kit.part(geometry, paintOf, world.multiplyMatrices(frame, local));
+      world.multiplyMatrices(frame, local);
+      if (settle) { const b = block(world.elements[12], world.elements[14]); if (!b) return d; world.premultiply(b.matrix); }
+      d.kit.part(geometry, paintOf, world);
       return d;
     },
     // Build a part in its own frame: origin at (x, z), turned by yaw, raised by y.
     in(x, z, yaw, build, y = 0) {
       stack.push([frame.clone(), turned]);
       frame.multiply(local.compose(p.set(x, y, z), q.setFromAxisAngle(up, yaw), one)); turned += yaw;
+      const was = held;
+      if (settle && !held && (x || z)) held = settle.at(frame.elements[12], frame.elements[14]);
       build(d);
+      held = was;
       [, turned] = stack[stack.length - 1]; frame.copy(stack.pop()[0]);
       return d;
     },
     // Elevation of the current deck for scenery sharing the site frame.
     get level() { return frame.elements[13]; },
     // Where a point of the frame in force lies on the site.
-    where(x, z) { p.set(x, 0, z).applyMatrix4(frame); return [p.x, p.z]; },
+    where(x, z) { p.set(x, 0, z).applyMatrix4(frame); const b = settle && block(p.x, p.z); return b ? b.map(p.x, p.z) : [p.x, p.z]; },
+    // The settlement, where the frame in force is not yet held by one block of it.
+    get site() { return held ? null : settle; },
+    // The turn of the block a point stands in, to add to a heading of the yard's.
+    turnAt(x, z) { if (!settle) return 0; p.set(x, 0, z).applyMatrix4(frame); return block(p.x, p.z)?.yaw ?? 0; },
+    // Draw with one block whatever the place (its name), or on the real ground itself, in no block (null).
+    as(name, build) { const was = held; if (settle) held = name == null ? OPEN : settle.named(name); build(d); held = was; return d; },
     // Optional lamps share the frame of a permanent fixture in a
     // district. Scene-local elevations may include several raised decks.
     bulb(x, z, kind, size, y) {
@@ -149,7 +164,7 @@ export function draft({lights, patina: joined = false} = {}) {
     },
     // Ground a structure stands on, so that trees and clutter can be kept off it.
     claim(x, z, l, w, margin = 3, yaw = 0) {
-      const [cx, cz] = d.where(x, z), c = [cx, cz, l / 2 + margin, w / 2 + margin, turned + yaw], reach = Math.hypot(c[2], c[3]) + NEAR;
+      const [cx, cz] = d.where(x, z), c = [cx, cz, l / 2 + margin, w / 2 + margin, turned + yaw + d.turnAt(x, z)], reach = Math.hypot(c[2], c[3]) + NEAR;
       claims.push(c);
       // (kept by the squares of ground it can reach, so that asking about a point looks at its own square and not at every claim)
       for (let i = Math.floor((cx - reach) / SQUARE); i <= Math.floor((cx + reach) / SQUARE); i++) for (let j = Math.floor((cz - reach) / SQUARE); j <= Math.floor((cz + reach) / SQUARE); j++) {
@@ -221,6 +236,7 @@ export function draft({lights, patina: joined = false} = {}) {
       if (!layers.has(kind)) layers.set(kind, []);
       const out = layers.get(kind), g = kind === 'shade' ? PATCH : round ? ROUND : QUAD, a = g.attributes.position;
       local.compose(p.set(x, y, z), q.setFromAxisAngle(up, yaw), s.set(round ? l / 2 : l, 1, round ? w / 2 : w)); world.multiplyMatrices(frame, local);
+      if (settle) { const b = block(world.elements[12], world.elements[14]); if (!b) return d; world.premultiply(b.matrix); }
       for (let i = 0; i < a.count; i++) { p.fromBufferAttribute(a, i).applyMatrix4(world); out.push(p.x, p.y, p.z); }
       return d;
     },
@@ -234,8 +250,10 @@ export function draft({lights, patina: joined = false} = {}) {
     wire(x0, z0, x1, z1, h, y0 = 0) {
       if (!layers.has('wire')) layers.set('wire', []);
       const out = layers.get('wire');
+      let b = null;
+      if (settle) { p.set((x0 + x1) / 2, 0, (z0 + z1) / 2).applyMatrix4(frame); b = block(p.x, p.z); if (!b) return d; }
       for (const [x, z, y] of [[x0, z0, y0], [x1, z1, y0], [x1, z1, y0 + h], [x0, z0, y0], [x1, z1, y0 + h], [x0, z0, y0 + h]]) {
-        p.set(x, y, z).applyMatrix4(frame); out.push(p.x, p.y, p.z);
+        p.set(x, y, z).applyMatrix4(frame); if (b) p.applyMatrix4(b.matrix); out.push(p.x, p.y, p.z);
       }
       return d;
     },

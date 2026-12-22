@@ -6,7 +6,8 @@ import {M, ship, things, box} from './target-models.js';
 import {land, rect, wake} from './target-ground.js';
 import {hash, P, paint} from './target-works.js';
 import {trackState} from './tracks.js';
-import {pierHardware, repairApron, maintenanceYard, pondRoad} from './yulin-service.js';
+import {pierHardware, repairApron, maintenanceYard} from './yulin-service.js';
+import {QUAY, BERTHS} from './yulin-plan.js';
 
 const fingers = [925, 1005, 1085, 1165, 1245];
 const quay = 3.35;
@@ -14,13 +15,15 @@ const yellow = paint(0xe0b557);
 const deg = Math.PI / 180;
 const knot = 1852 / 3600;
 
-export function serviceBasin(g, d, oz) {
+// `site` (settlement.js) carries the basin's blocks onto the harbour's east shore.
+export function serviceBasin(g, d, site) {
+  const oz = 0;
   // The road comes off the existing road to the east of the tank pier.
-  const wharf = (left,top,right,bottom) => land(g,rect(left,top+oz,right,bottom+oz),
+  const wharf = (left,top,right,bottom) => land(g,site.outline(rect(left,top,right,bottom)),
     {h:quay, kind:'concrete', color:0xb2aba1, sar:.28, edge:'wall'});
   wharf(865,-345,1280,-135);
   const ends = [112,73,96,69,106];
-  pierHardware(g, fingers, ends, quay, oz);
+  pierHardware(g, fingers, ends, quay, site.named('service').matrix);
   d.in(0,oz,0,()=>{
     d.claim(1072,-239,420,214,0);
     repairApron(d);
@@ -49,14 +52,12 @@ export function serviceBasin(g, d, oz) {
   // Two slipways, travel rails and pale repair sheds echo the workshop
   // apron in the close views. Keep its entrance on the village lane.
   wharf(-1425,-158,-1155,41);
-  land(g,[[-1213,-249],[-1171,-249],[-1188,-150],[-1226,-150]].map(([x,z])=>[x,z+oz]),
+  land(g,site.outline([[-1213,-249],[-1171,-249],[-1188,-150],[-1226,-150]]),
     {h:quay-.04,kind:'rock',edge:'riprap',color:0x807f76,sar:.43});
   d.in(-1290,oz-58,0,()=>{
     d.claim(0,0,274,209,0);
     maintenanceYard(d);
   },quay);
-  // A low coastal service lane connects the headland to the east arm.
-  d.in(0,oz,0,()=>pondRoad(d),3);
   // An unmanned float line lies inside the protection of the east arm.
   // Each rack has open water between the individual cages.
   d.in(1470,oz+704,.27,()=>{
@@ -69,17 +70,18 @@ export function serviceBasin(g, d, oz) {
   });
 }
 
-export function harbourReserve(g, d, oz) {
+export function harbourReserve(g, d, site) {
   // These vessels stay in port for upkeep. They are separate from the
   // four departure berths and never count as the subject of the PIR.
   // Raft them on the outer face of pier 1, clear of the small craft
   // that sail from its other face. Allow room for the pneumatic fenders.
-  const edge = fingers[0]-8, inner = edge-12, outer = inner-20, mid = oz-32;
+  const edge = fingers[0]-8, inner = edge-12, outer = inner-20, mid = -32;
   for (const [kind,x] of [['frigate',inner],['auxiliary',outer]]) {
-    const s=ship(kind,x,mid,180);
+    const s=ship(kind,...site.point(x,mid,'service'),site.heading(180,'service'));
     s.userData.reserve=true;
     g.add(s);
   }
+  d.as('service',()=>{
   for (const sign of [-1,1]) {
     const z = mid + 24*sign;
     d.fender(edge-2,z,Math.PI/2);
@@ -89,6 +91,7 @@ export function harbourReserve(g, d, oz) {
   }
   d.in(edge+2,mid-15,Math.PI,()=>d.brow(0,0,6.5,5.6-quay),quay);
   d.in(inner-7.4,mid-15,Math.PI,()=>d.brow(0,0,4.8,.8),5.6);
+  });
 }
 
 // One definition for the two ends of the handover. Offsets in the
@@ -116,25 +119,40 @@ function pose(hull,x,z,heading,kn) {
 const clamp = u => Math.max(0,Math.min(1,u));
 const smooth = u => clamp(u)**2 * (3-2*clamp(u));
 
-// Sail out of the sheltered basin in order. A short lateral move clears
-// the quay before turning. The last segment joins the timed track at its
+// The four large berths as they lie: each hull's middle, her heading (bow to seaward) and the turn of the finger's face.
+export function berthsOf(site) {
+  return BERTHS.map((x,i)=>{
+    const block='berth'+(i+1), [px,pz]=site.point(x,QUAY+27,block);
+    return {x:px,z:pz,heading:site.heading(90,block),yaw:site.named(block).yaw};
+  });
+}
+
+// Sail out of the sheltered basin in order. A ship runs straight along her finger pier until she is clear of what lies
+// beside her, then turns down the basin. The last segment joins the timed track at its
 // actual first-leg speed, heading and formation offsets. Time is absolute.
-export function harbourPassage(variant, moving, berths, pier) {
+export function harbourPassage(variant, moving, site) {
   const large=variant==='true', axis=(moving.axis-180)*deg;
-  const cs=Math.cos(axis), sn=Math.sin(axis);
+  const cs=Math.cos(axis), sn=Math.sin(axis), berths=berthsOf(site);
   const first=trackState(moving.track,moving.leaves), transit=first.kn*knot;
   return column(variant).map(([kind,dx,dz],i)=>{
-    const x0=large ? berths[[1,2,0,3][i]] : fingers[Math.floor((i+1)/2)]+(i%2?-15:15);
-    const z0=large ? pier : -1040;
+    // (the column forms from its head: the berths farthest up the harbour sail to its head, the one nearest its tail to the tail)
+    const berth=large ? berths[[0,1,3,2][i]] : null, k=7-i, finger=large ? 0 : fingers[Math.floor((k+1)/2)]+(k%2?-15:15);
+    const [x0,z0]=large ? [berth.x,berth.z] : site.point(finger,-40,'service');
+    const lying=large ? berth.heading : site.heading(180,'service');
+    const ax=Math.sin(lying*deg), az=-Math.cos(lying*deg);
     const x1=dx*cs-dz*sn, z1=dx*sn+dz*cs;
-    const lineX=z=>x1+(z1-z)*sn/cs;
-    // From the fingers turn round their ends, then follow the same
-    // outbound lane as the deep-water berths. Distance along the curve
-    // controls the speed, independent of the spacing of the waypoints.
-    const via=large ? [[x0,-984],[x0*.57+lineX(-793)*.43,-789]] :
-      [[x0,-872],[x0,-781],[x0-91,-658],[659,-613],
-       [lineX(-760)+188,-737],[lineX(-765)+58,-759],[lineX(-709),-709]];
-    const path=new THREE.CatmullRomCurve3([[x0,z0],...via,[lineX(-665),-665],[x1,z1]].map(([x,z])=>new THREE.Vector3(x,0,z)));
+    // straight run, then one easy curve to the outbound lane, arriving on its heading
+    const straight=large ? 385 : 130, sx=x0+ax*straight, sz=z0+az*straight;
+    const reach=Math.hypot(x1-sx,z1-sz)*(large?.36:.3), ox=-sn, oz=cs;
+    const bend=new THREE.CubicBezierCurve3(new THREE.Vector3(sx,0,sz),new THREE.Vector3(sx+ax*reach,0,sz+az*reach),
+      new THREE.Vector3(x1-ox*reach,0,z1-oz*reach),new THREE.Vector3(x1,0,z1));
+    // (the last of the fast craft joins above the finger piers' heads: she rounds them well out and comes down into line)
+    const round=!large && i>6 ? new THREE.CatmullRomCurve3([[sx,sz],[480,-440],[225,-555],[x1-ox*95+62,z1-oz*95],[x1-ox*42+8,z1-oz*42],[x1,z1]].map(([x,z])=>new THREE.Vector3(x,0,z)),false,'centripetal') : null;
+    const path={getPoints(n) {
+      const out=[], lead=Math.max(4,Math.round(n*.2));
+      for (let k=0;k<lead;k++) out.push(new THREE.Vector3(x0+(sx-x0)*k/lead,0,z0+(sz-z0)*k/lead));
+      return out.concat((round||bend).getPoints(n-lead));
+    }};
     // Sample in metres along short chords. Interpolating spline time
     // directly produces sharp speed changes at unevenly spaced points.
     const course=path.getPoints(512);
@@ -156,7 +174,7 @@ export function harbourPassage(variant, moving, berths, pier) {
     const cruise=(length-.5*(transit+harbour)*runUp-.5*harbour*castOff)/harbour;
     const duration=cruise+castOff+runUp, leave=moving.leaves-duration;
     return {kind,leave,at(t) {
-      if(t<=leave) return {x:x0,z:z0,heading:large?90:180,kn:0};
+      if(t<=leave) return {x:x0,z:z0,heading:lying,kn:0};
       const dt=Math.min(duration,t-leave), remain=duration-dt;
       let distance, speed;
       if(dt<castOff) {
@@ -172,7 +190,7 @@ export function harbourPassage(variant, moving, berths, pier) {
       const {x,z}=along(distance), look=large?28:9;
       const a=along(distance-look), b=along(distance+look);
       let heading=(Math.atan2(b.x-a.x,a.z-b.z)/deg+360)%360;
-      if(large) heading=90+(heading-90)*smooth((distance-32)/150);
+      if(large) heading=lying+((heading-lying+540)%360-180)*smooth((distance-32)/150);
       // The ship joins its first leg as the camera changes from the
       // fixed harbour scene to the moving formation.
       const turn=(first.course-heading+540)%360-180;
@@ -185,7 +203,7 @@ export function harbourPassage(variant, moving, berths, pier) {
 // Red can cover a vacated berth during its optical deception window.
 // A low pontoon and net have neither the profile nor wake of a real hull.
 // Never register these objects as ships, radar blips or evidence.
-function decoy(x,z) {
+function decoy({x,z,yaw}) {
   const frame=new THREE.Group();
   frame.name='netted pontoon';
   const grey=M(0x737d78,.08,.44), canvas=M(0x858882,.06,.47);
@@ -195,12 +213,13 @@ function decoy(x,z) {
   box(frame,-26,-9,45,7,6,canvas,11);
   things.net(frame,0,0,228,39,0,19);
   frame.position.set(x,0,z);
+  frame.rotation.y=yaw;
   return frame;
 }
 
-export function sortieTraffic(g,variant,moving,berths,pier,ccd) {
+export function sortieTraffic(g,variant,moving,site,ccd) {
   if(moving?.leaves==null || !moving.track || variant==='benign') return;
-  const ships=harbourPassage(variant,moving,berths,pier).map(path=>{
+  const ships=harbourPassage(variant,moving,site).map(path=>{
     const hull=ship(path.kind,0,0,0);
     hull.userData.departing=true;
     g.add(hull);
@@ -208,7 +227,7 @@ export function sortieTraffic(g,variant,moving,berths,pier,ccd) {
   });
   const covers=[];
   if(ccd && variant==='true') {
-    for(const i of [0,2]) { const fake=decoy(berths[i],pier); covers.push(fake); g.add(fake); }
+    for(const i of [0,2]) { const fake=decoy(berthsOf(site)[i]); covers.push(fake); g.add(fake); }
   }
   const update=g.userData.animate;
   g.userData.animate=(t,obs)=>{

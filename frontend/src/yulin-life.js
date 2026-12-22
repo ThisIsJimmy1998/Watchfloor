@@ -1,13 +1,11 @@
 // Cosmetic street activity. The road centres, walkway heights and
 // timetables are common to every version of the harbour. Nothing here
 // moves a subject or places traffic inside the open staging area.
-import {coastRoads, harbourRoads} from './yulin-villages.js';
-import {courts} from './yulin-courts.js';
 import {townLife, footpath} from './town-life.js';
 
 function cargoRoads(add) {
   // Mainland and warehouse district.
-  add(1,9,11,3.2,[[-2910,-555],[-797,-555],[-777,-555,3.262],[882,-555,3.262],[895,-555],[2900,-555]]);
+  add(1,9,11,3.2,[[-777,-555,3.262],[882,-555,3.262]]);
   add(2,8,8.1,3.265,[[-774,-720],[877,-720]]);
   add(3,7,7.7,3.265,[[-697,-886],[872,-886]],'car');
   add(4,8,7.4,3.265,[[-700,-886],[-700,-555]],'van');
@@ -31,8 +29,7 @@ function cargoRoads(add) {
 function workshopRoads(add) {
   // Village streets meet the three factory entrance ramps. The north
   // shore apron slopes up over the final 10.5 metres before the gate.
-  add(1,8,10.5,3.27,[[-2510,-440],[2510,-440]]);
-  add(2,7,9.2,3.273,[[-2450,493.1],[-1300,440],[-665,440]],'car');
+  add(1,8,10.5,3.27,[[-744,-440],[744,-440]]);
   add(3,6,6.4,3.255,[[-744,-556],[744,-556]],'car');
   for(const [i,x] of [-450,0,450].entries()) {
     const z=x===0 ? -403 : x<0 ? -161 : -179;
@@ -60,25 +57,18 @@ function workshopRoads(add) {
   add(25,8,6.8,3.717,[[-649,276],[-581,276],[-581,601],[-649,601]],'van',true);
 }
 
-export function portRoutes(east,offset=0) {
+// Each lane is cut where it leaves a block of the yard, so that nobody drives across the harbour from one to the next.
+export function portRoutes(east,site) {
   const roads=[];
   function add(seed,width,speed,y,points,kind,closed=false) {
-    roads.push({seed,width,speed,kind,closed,points:points.map(([x,z,h])=>[x,z+offset,h??y])});
+    site.runs(points.map(([x,z,h])=>[x,z,h??y]),{least:45,closed}).forEach((run,i,all)=>
+      roads.push({seed:seed+i*100,width,speed,kind,closed:closed && all.length===1,points:run}));
   }
   if(east) cargoRoads(add);
   else workshopRoads(add);
-  for(const [path,width,,seed] of east ? coastRoads : harbourRoads) {
-    if(width<5.75) continue;
-    const z=east?-555:-440;
-    add(seed,width,width>=7?9.6:8.7,3.149,path,width<7.4?'car':undefined);
-    roads.at(-1).surface=(_,v)=>{
-      const dist=east ? Math.abs(v-offset-z) : Math.abs(Math.abs(v)-440);
-      return 3.149+(east?.056:.116)*Math.max(0,Math.min(1,(5.15-dist)/1.8));
-    };
-  }
   const phase = east ? {5:.75,10:18,12:4.5,13:6.25,15:17,16:5.5,17:2.25} :
     {2:15,5:16.5,6:20.25};
-  return roads.map(r=>({...r,period:23,phase:phase[r.seed]}));
+  return roads.map(r=>({...r,period:23,phase:phase[r.seed%100]}));
 }
 
 // Local services and civilian foot traffic are independent of any
@@ -187,31 +177,23 @@ function workshopWalks(walk) {
   yard([-560,274],[-560,593],7,3.668);
 }
 
-export function portWalks(east,offset=0) {
+export function portWalks(east,site) {
   const walks=[];
   let seed=east ? 711 : 121;
   const walk=(points,height,count,uniform=false,width=1.27,opts={})=>{
-    const strip=points.map(([x,z])=>[x,z+offset]);
-    walks.push(footpath(strip,{height,count,seed:seed++,width,uniform,shirts:uniform?crew:town,...opts}));
+    const [strip]=site.runs(points,{least:0,closed:!!opts.loop});
+    const at=seed++;
+    if (strip) walks.push(footpath(strip,{height,count,seed:at,width,uniform,shirts:uniform?crew:town,...opts}));
   };
   if(east) cargoWalks(walk);
   else workshopWalks(walk);
-  // People on the garden side stay on the setback footways and off
-  // the drives at the centre of each court.
-  for (const [x,side] of east ? courts.east : courts.west) {
-    const centre=(east?-555:-440)+side*84;
-    for (const row of [-1,1]) for (const s of [-1,1]) {
-      const z=centre+row*58;
-      walk([[x+s*69,z],[x+s*7,z]],3.078,2,false,1.13);
-    }
-  }
   return walks;
 }
 
 // Each scene samples its own clock and observation window. Install this
 // before finishGround so the normal water animation can join the chain.
-export function portLife(group,east,offset=0) {
-  const life=townLife(group,{roads:portRoutes(east,offset),walks:portWalks(east,offset),
+export function portLife(group,east,site) {
+  const life=townLife(group,{roads:portRoutes(east,site),walks:portWalks(east,site),
     highDetail:9,capacity:66});
   const previous=group.userData.animate;
   group.userData.animate=(t,observed)=>{

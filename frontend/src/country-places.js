@@ -24,19 +24,19 @@ const SITE = {AMPHIB: {lat: 18.221, lon: 109.563}, SORTIE: {lat: 18.196, lon: 10
 export const SANYA_BOX = [-22000, -14000, 23000, 7000];
 
 // Where the scenes at Yulin stand in the place's metres, and so where the place must leave its ground to them.
-// `base`: the origin of the naval base's layout (scenes-yulin.js eastBase), the east pier's site for AMPHIB and a
-// kilometre north of the harbour mouth's for SORTIE. With neither in the exercise the place draws the base's
-// country itself, laid out as AMPHIB lays it. The place's own point is half-way between the base and the submarine
+// `harbour`: the harbour mouth's point, from which the mapped harbour is measured (yulin-coast.js EAST), the same whichever
+// requirement stands there; `base` the middle of the ground the base's scenes lay, a kilometre north of it. With neither
+// requirement in the exercise the place draws the base itself. The place's own point is half-way between the base and the submarine
 // base: whichever of the three a picture is nearest, the place is never the farthest of them, so its chart of the
 // water is always one of the two the world's sea reads.
 export function layoutOf(world) {
   // (a requirement asked in two parts has a second record for what has left the place, `of` its own: the place is the other)
   const here = (world?.pirs || []).filter(p => !p.of), keys = new Set(here.map(p => p.key));
-  const at = key => { const p = here.find(q => q.key === key) || SITE[key], l = toLocal(REF, p); return [l.x, l.z]; };
+  const at = key => { const l = toLocal(REF, SITE[key]); return [l.x, l.z]; };
   const main = keys.has('AMPHIB') ? 'AMPHIB' : keys.has('SORTIE') ? 'SORTIE' : null;
-  const site = at(main || 'AMPHIB'), base = main === 'SORTIE' ? [site[0], site[1] - 1000] : site, subs = at('SUBS');
-  const origin = [(site[0] + subs[0]) / 2, (site[1] + subs[1]) / 2];
-  return {main, base, subs: keys.has('SUBS'), subsAt: subs, origin, key: (main || 'none') + '/' + (keys.has('SUBS') ? 'subs' : 'none')};
+  const harbour = at('SORTIE'), base = [harbour[0], harbour[1] - 1000], subs = at('SUBS');
+  const origin = [(harbour[0] + subs[0]) / 2, (harbour[1] + subs[1]) / 2];
+  return {main, base, harbour, subs: keys.has('SUBS'), subsAt: subs, origin, key: (main || 'none') + '/' + (keys.has('SUBS') ? 'subs' : 'none')};
 }
 
 const places = new WeakMap();

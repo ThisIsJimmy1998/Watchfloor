@@ -12,7 +12,8 @@ const edges = [-1,1];
 
 // Each pier has a different reach. Use one shared cross-section, fitting
 // its length from the shore connection to the existing head of each pier.
-export function pierHardware(group, fingers, ends, floor, oz) {
+// `block` is the matrix that carries the basin's own metres onto the real shore.
+export function pierHardware(group, fingers, ends, floor, block) {
   const d = draft(), span = 224;
   d.quay(-8,0,-8,span,{drop:floor,spacing:36});
   d.quay(8,span,8,0,{drop:floor,spacing:36});
@@ -51,7 +52,7 @@ export function pierHardware(group, fingers, ends, floor, oz) {
   mesh.castShadow = mesh.receiveShadow = true;
   fingers.forEach((x,i)=>{
     const matrix = new THREE.Matrix4().makeScale(1,1,(ends[i]+135)/span);
-    mesh.setMatrixAt(i,matrix.setPosition(x,floor,oz-135));
+    mesh.setMatrixAt(i,matrix.setPosition(x,floor,-135).premultiply(block));
   });
   group.add(mesh);
 }
@@ -185,84 +186,6 @@ export function maintenanceYard(d) {
     d.plate((a+b)/2,96,b-a,.26,ochre,.08);
     for(let x=a+3;x<b-2;x+=10) d.box(x,99,.81,.72,2.87,P.rubber,-3);
   }
-}
-
-// The ponds run between the beach and the road. Survey each cross
-// section as southing, outer bank, and lane centre in the harbour frame.
-const pondSections = [
-  [98,1674,1770], [151,1708,1806], [211,1755,1841], [261,1788,1870],
-  [319,1817,1904], [378,1842,1937], [441,1876,1964], [498,1888,1981],
-  [558,1895,1990], [606,1897,1992], [665,1905,1990], [728,1900,1983],
-  [781,1879,1971], [849,1854,1952], [912,1827,1932], [969,1825,1918],
-  [1028,1820,1909], [1081,1832,1903],
-];
-const ponds = [0x354f51,0x36585b,0x465e59,0x345157,0x405b59].map(c=>tone(c,.065,.39));
-const bank = tone(0x968766,.38,.5), weeds = tone(0x727456,.42,.5);
-
-// Build adjoining banks as a continuous raised rim. Stacking coplanar
-// fills produces triangular soil patches in the ponds at long range.
-function pond(d, points, seed) {
-  const water = ponds[Math.floor(hash(seed,51)*ponds.length)];
-  const rim = inset(points,1.34), toe = inset(points,3.43);
-  const pools = new Map();
-  function face(skin,a,b,c,e) {
-    if (!pools.has(skin)) pools.set(skin,[]);
-    pools.get(skin).push(...a,...e,...c,...a,...c,...b);
-  }
-  const at = ([x,z],height) => [x,height,z];
-  for(let j=0;j<4;j++) {
-    const k=(j+1)%4;
-    face(j%2?weeds:bank, at(points[j],.94),at(points[k],.94),at(rim[k],.94),at(rim[j],.94));
-    face(P.spoil,at(rim[j],.94),at(rim[k],.94),at(toe[k],.38),at(toe[j],.38));
-    if (j===1 || j===3 || (j===0 && seed===1) || (j===2 && seed===pondSections.length-1))
-      face(weeds,at(points[j],-.02),at(points[k],-.02),at(points[k],.94),at(points[j],.94));
-  }
-  face(water,...toe.map(point=>at(point,.38)));
-  for (const [skin,vertices] of pools) {
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
-    geometry.computeVertexNormals();
-    d.put(geometry,skin,0,0,0,1,1,1);
-  }
-}
-
-export function pondRoad(d) {
-  const [,offset]=d.where(0,0);
-  const lane = [[1652,-142],[1700,4],...pondSections.map(([z,,x])=>[x,z]),[1900,1140]];
-  const pavement=tone(0x606366,.14,.62);
-  for (let i=1;i<lane.length;i++) {
-    const [x,z]=lane[i-1], [u,v]=lane[i];
-    const length=Math.hypot(u-x,v-z), yaw=Math.atan2(z-v,u-x);
-    d.claim((x+u)/2,(z+v)/2,length,30,2,yaw);
-    d.in(x,z,yaw,()=>{
-      d.plate(length/2,0,length+2,16,P.kerb,.046);
-      d.plate(length/2,0,length+2,11,pavement,.086);
-      d.line(0,0,length,0,.24,ochre,.147,4,6);
-      for (const side of edges) {
-        d.plate(length/2,side*5,length+.55,.22,chalk,.137);
-        d.plate(length/2,side*6,length+1,.44,P.old,.122);
-      }
-      for (let k=5;k<length-4;k+=12) {
-        const [,south]=d.where(k,11);
-        if (hash(i,k)<.16 || Math.abs(south-offset-731)<29) continue;
-        d.streetTree(k,11+hash(k,i),3+hash(i+4,k)*1.85,i%4===0,false);
-      }
-    });
-  }
-  for (let i=1;i<pondSections.length;i++) {
-    const [a,x,r]=pondSections[i-1], [b,u,s]=pondSections[i];
-    const points=[[x,a],[r-13,a],[s-13,b],[u,b]];
-    const l=Math.min(x,u), h=Math.max(r,s)-13;
-    d.claim((l+h)/2,(a+b)/2,h-l,b-a,2);
-    pond(d,points,i);
-    if (i%3) d.streetTree(x,a,2.4+hash(i,21)*2.2,false,false);
-  }
-  // A turnout and pump house on the inland side of the avenue.
-  d.claim(2018,731,74,46);
-  d.plate(2018,731,60,45,P.concrete,.11);
-  d.shed(2026,725,28,15,5,{roof:P.roofBlue,doors:2,seed:829});
-  d.plate(2005,744,34,7,P.old,.147);
-  d.line(1991,744,2019,744,.23,chalk,.175,2,3);
 }
 
 // Long transverse joints and a recessed service channel on the point.
