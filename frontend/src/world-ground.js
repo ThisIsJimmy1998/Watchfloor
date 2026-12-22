@@ -303,10 +303,20 @@ export function createWorldGround(native = null) {
   let surveyed = false, settledAt = -1, refined = {spot: '', left: 0}, built = [];
   let charted = '', current = null, motionKey = '', motion = null, radarChart = null;
 
+  // A scene the survey has better (`ground.yields`) steps out of the world while the survey is drawn: its models, its chart
+  // of the water and its claim on the ground.
+  const standing = scenes => surveyed && scenes.some(s => s.ground?.yields) ? scenes.filter(s => !s.ground?.yields) : scenes;
+  function stepAside(scenes) {
+    for (const s of scenes) if (s.ground?.yields && s.entry) for (const o of s.entry.scn.group.children) {
+      if (surveyed) { o.userData.stood ??= o.visible; o.visible = false; } else if (o.userData.stood != null) { o.visible = o.userData.stood; delete o.userData.stood; }
+    }
+  }
+
   // Wide pictures can retire both meshes and still need the shoreline
   // where a local piece of ground joins the country. Keep one chart for
   // both paths, cached by frame, centre and the scenes that shape it.
   function chart({frame, aim, scenes, span = SPAN}) {
+    scenes = standing(scenes);
     const mainlands = [];
     for (const s of scenes) { const m = mainlandOf(s.ground); if (m) mainlands.push({...m, x: s.x, z: s.z, key: s.key}); }
     const cx = Math.round(aim.x / SNAP) * SNAP, cz = Math.round(aim.z / SNAP) * SNAP;
@@ -352,6 +362,7 @@ export function createWorldGround(native = null) {
   // Bring the sea and the country to this picture: `frame` from world-frame.js, `aim` and the `footprint` of
   // the picture on the ground in frame metres, `scenes` the built scenes in view [{x, z, ground}] nearest first.
   function update({frame, aim, footprint, scenes, t, weather = null, tide = 0, free = false, radar = false}) {
+    scenes = standing(scenes);
     const span = footprint.diagonal ? planSpan(footprint.diagonal, Math.hypot(footprint.x-aim.x, footprint.z-aim.z)) : SPAN;
     const {mainlands, cx, cz} = chart({frame, aim, scenes, span});
     if (radar && current.land && !surveyed && radarChart !== current) {
@@ -414,7 +425,7 @@ export function createWorldGround(native = null) {
   // steep the line of sight is there. Returns whether the survey covers the picture.
   function survey(renderer, {frame, camera, height, scenes, aim, eye = null, sight = 0, pixel = 0, reach, weather = null}) {
     geo.upload(renderer);
-    built = padsOf(scenes, pads, mainlandOf);
+    built = padsOf(scenes.filter(s => !s.ground?.yields), pads, mainlandOf);
     const sun = weather?.sun?.y ?? 1, home = scenes.map(s => s.ground?.lands?.find(l => l.mainland)).find(Boolean);
     const picture = {frame, camera, height, places: built, pixel, reach,
       // nothing may rise between the eye and what it looks at, nor swallow an aircraft whose climb was drawn over lower ground
@@ -426,6 +437,7 @@ export function createWorldGround(native = null) {
     surveyed = geo.update(picture);
     // (a view just opened takes the broad tiles kept ready for it, level by level, before its first picture is drawn)
     for (let i = 0; i < 6 && !surveyed && geo.store.arrived; i++) { geo.upload(renderer, 40); surveyed = geo.update(picture); }
+    stepAside(scenes);
     geo.group.visible = towns.group.visible = surveyed;
     if (surveyed) for (const s of scenes) if (s.ground && s.entry) { yieldPlain(s.entry.scn.group, s.ground); yieldTraffic(s.entry.scn.group, s.ground); }
     const about = {frame, camera, eye: camera.position, aim, angle: 2 / (camera.projectionMatrix.elements[5] * height), pixel, claims: built, night: geo.uniforms.gLights.value,
