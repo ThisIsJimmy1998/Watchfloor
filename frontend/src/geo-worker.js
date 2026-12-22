@@ -11,8 +11,9 @@
 //            {op:'build', id, west, south, size, at, cx, cz, claims}   what stands in a square, about (cx, cz) of the frame
 // Replies    {op:'tile', id, ok, height, normal, colour, cover, ways, low, high, rough, sea, land}
 //   height   Float32Array, H x H metres on the tile's nodes, row 0 north
-//   normal   mip chain, N x N nodes RGBA: slope east, slope south (signed square root of a third of it), hollow, 255
-//   colour   mip chain, C x C cells RGBA: the picture, sRGB
+//   normal   mip chain, N x N nodes RGBA: slope east, slope south (signed square root of a third of it), hollow, the way
+//            the plots run (a half turn from east through south; read it unfiltered)
+//   colour   mip chain, C x C cells RGBA: the picture, sRGB, and how sharp an edge of it runs there
 //   cover    mip chain, C x C cells RGBA: share wooded, share cropped, share built, water (0 land, 128 inland, 255 sea)
 //   ways     mip chain, C x C cells RGBA: distance to the nearest road's edge, how well it is paved, distance to the
 //            edge of a runway or apron, share under roofs. The distances run -4 to 4 texels, 128 at the edge, more inside.
@@ -106,6 +107,69 @@ export function geoWorker(port) {
       b = data[s00 + 2] * w00 + data[s10 + 2] * w10 + data[s01 + 2] * w01 + data[s11 + 2] * w11;
     }
     out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = 255;
+  }
+  // The picture for cells finer than the survey's own. Eased between ten-metre cells a field is a blur, so its softness is
+  // taken off first, then every edge is drawn up steep where the picture has it (a shock filter: brightness flows away from
+  // the middle of an edge to both sides, and the edge's own line is pulled straight). Nothing is added: a plot keeps its
+  // colour and its outline to within a cell. The fourth byte is how sharp an edge runs there: a bund, a hedge, a kerb.
+  // Returns the way the edges round each place run, 0 to 1 for a half turn from east through south, or null where the survey is not that fine.
+  function sharpen(out, req, sources) {
+    const fine = sources.find(s => s.level === 2 && s.value.c);
+    if (!fine) return null;
+    const cell = fine.deg / fine.value.c.width, step = req.size / C, ratio = cell / step, m = 8, n = C + 2 * m;
+    if (ratio < 1.2) return null;
+    const north = req.south + req.size, x0 = Math.floor((req.west - m * step) / cell) - 3, y0 = Math.floor((-north - m * step) / cell) - 3, w = Math.ceil(n / ratio) + 8, h = w;
+    // the survey's own cells about the tile, from whichever file holds each, the coarser ones where the fine survey ends
+    const raw = new Float32Array(w * h * 3), pictures = sources.filter(s => s.value.c), spot = [0, 0, 0, 0];
+    let s = fine;
+    for (let j = 0, o = 0; j < h; j++) for (let i = 0; i < w; i++, o += 3) {
+      const lon = (x0 + i + .5) * cell, lat = -(y0 + j + .5) * cell, holds = q => lon >= q.west && lon < q.west + q.deg && lat > q.south && lat <= q.south + q.deg;
+      if (!holds(s) || s.level < 2) s = pictures.find(holds) || fine;
+      const c = s.value.c; putColour(spot, 0, c, (lon - s.west) / s.deg * c.width, (s.south + s.deg - lat) / s.deg * c.height, 1, 1);
+      raw[o] = spot[0]; raw[o + 1] = spot[1]; raw[o + 2] = spot[2];
+    }
+    const patch = new Float32Array(raw), lum = new Float32Array(w * h);
+    for (let j = 1; j < h - 1; j++) for (let i = 1; i < w - 1; i++) for (let k = 0; k < 3; k++) {
+      const o = (j * w + i) * 3 + k, a = raw[o - 3], b = raw[o + 3], c = raw[o - 3 * w], d = raw[o + 3 * w], e = raw[o - 3 * w - 3], f = raw[o - 3 * w + 3], g = raw[o + 3 * w - 3], q = raw[o + 3 * w + 3], v = raw[o];
+      const low = Math.min(a, b, c, d, e, f, g, q, v), high = Math.max(a, b, c, d, e, f, g, q, v), more = .2 * (high - low), t = v + .95 * (v - (4 * v + 2 * (a + b + c + d) + e + f + g + q) / 16);
+      patch[o] = t < low - more ? low - more : t > high + more ? high + more : t;
+    }
+    for (let i = 0; i < w * h; i++) lum[i] = .3 * raw[3 * i] + .59 * raw[3 * i + 1] + .11 * raw[3 * i + 2];
+    // eased onto the finer cells by a cubic, across and then down
+    const cubic = f => [((-.5 * f + 1) * f - .5) * f, (1.5 * f - 2.5) * f * f + 1, ((-1.5 * f + 2) * f + .5) * f, (.5 * f - .5) * f * f];
+    const rows = new Float32Array(n * h * 3); let u = new Float32Array(n * n * 3);
+    for (let i = 0; i < n; i++) {
+      const x = (req.west + (i - m + .5) * step) / cell - x0 - .5, a = Math.floor(x), t = cubic(x - a);
+      for (let j = 0; j < h; j++) { const s = (j * w + a) * 3, o = (j * n + i) * 3; for (let k = 0; k < 3; k++) rows[o + k] = patch[s + k - 3] * t[0] + patch[s + k] * t[1] + patch[s + k + 3] * t[2] + patch[s + k + 6] * t[3]; }
+    }
+    for (let j = 0; j < n; j++) {
+      const y = (-north + (j - m + .5) * step) / cell - y0 - .5, a = Math.floor(y), t = cubic(y - a), r = 3 * n;
+      for (let i = 0, o = j * r, s = a * r; i < r; i++, o++, s++) u[o] = rows[s - r] * t[0] + rows[s] * t[1] + rows[s + r] * t[2] + rows[s + 2 * r] * t[3];
+    }
+    const L = new Float32Array(n * n), S = new Float32Array(n * n), turns = Math.min(9, Math.round(2 + 1.3 * ratio));
+    let v = new Float32Array(u);
+    for (let turn = 0; turn < turns; turn++) {
+      for (let i = 0, o = 0; i < n * n; i++, o += 3) L[i] = .3 * u[o] + .59 * u[o + 1] + .11 * u[o + 2];
+      for (let j = 1; j < n - 1; j++) for (let o = j * n + 1, e = o + n - 2; o < e; o++) S[o] = (4 * L[o] + 2 * (L[o - 1] + L[o + 1] + L[o - n] + L[o + n]) + L[o - n - 1] + L[o - n + 1] + L[o + n - 1] + L[o + n + 1]) / 16;
+      for (let j = 2; j < n - 2; j++) for (let o = j * n + 2, e = o + n - 4; o < e; o++) {
+        const gx = (S[o + 1] - S[o - 1]) / 2, gy = (S[o + n] - S[o - n]) / 2, g2 = gx * gx + gy * gy + .02, xx = S[o + 1] - 2 * S[o] + S[o - 1], yy = S[o + n] - 2 * S[o] + S[o - n], xy = (S[o + n + 1] - S[o + n - 1] - S[o - n + 1] + S[o - n - 1]) / 4;
+        const across = (gx * gx * xx + 2 * gx * gy * xy + gy * gy * yy) / g2, along = (gy * gy * xx - 2 * gx * gy * xy + gx * gx * yy) / g2, way = .42 * (across > .6 ? 1 : across < -.6 ? -1 : across / .6), ease = .16 * along / (Math.abs(L[o]) + 1);
+        for (let k = 0, q = 3 * o; k < 3; k++, q++) {
+          const c = u[q], l = c - u[q - 3], r = u[q + 3] - c, t = c - u[q - 3 * n], b = u[q + 3 * n] - c, dx = l * r > 0 ? Math.abs(l) < Math.abs(r) ? l : r : 0, dy = t * b > 0 ? Math.abs(t) < Math.abs(b) ? t : b : 0;
+          v[q] = c - way * Math.sqrt(dx * dx + dy * dy) + ease * c;
+        }
+      }
+      const swap = u; u = v; v = swap;
+    }
+    for (let j = 0, o = 0; j < C; j++) for (let i = 0; i < C; i++, o += 4) {
+      const q = (j + m) * n + i + m, k = 3 * q; out[o] = clamp(u[k] + .5, 255); out[o + 1] = clamp(u[k + 1] + .5, 255); out[o + 2] = clamp(u[k + 2] + .5, 255);
+      out[o + 3] = clamp(9 * Math.hypot(L[q + 1] - L[q - 1], L[q + n] - L[q - n]) - 24, 255);
+    }
+    // which way the ground is parcelled, from the slopes of brightness over ninety metres round each cell
+    const J = [0, 1, 2].map(() => new Float32Array(w * h)), spread = a => { for (const [d, len, by, count] of [[1, w, w, h], [w, h, 1, w]]) for (let j = 0; j < count; j++) { const line = new Float32Array(len); let sum = 0; for (let i = -4; i < len; i++) { sum += a[j * by + Math.min(len - 1, i + 4) * d]; if (i > 4) sum -= a[j * by + (i - 5) * d]; if (i >= 0) line[i] = sum; } for (let i = 0; i < len; i++) a[j * by + i * d] = line[i]; } };
+    for (let j = 1; j < h - 1; j++) for (let i = 1; i < w - 1; i++) { const o = j * w + i, a = lum[o + 1] - lum[o - 1], b = lum[o + w] - lum[o - w]; J[0][o] = a * a; J[1][o] = b * b; J[2][o] = a * b; }
+    J.forEach(spread);
+    return (lon, lat) => { const o = Math.max(0, Math.min(h - 1, Math.floor(-lat / cell) - y0)) * w + Math.max(0, Math.min(w - 1, Math.floor(lon / cell) - x0)); return (.5 * Math.atan2(2 * J[2][o], J[0][o] - J[1][o]) / Math.PI + 1.5) % 1; };
   }
   const WOOD = new Float32Array(256), CROP = new Float32Array(256), TOWN = new Float32Array(256), WET = new Uint8Array(256);
   WOOD[10] = WOOD[95] = 1; WOOD[20] = .55; WOOD[90] = .3; CROP[40] = 1; TOWN[50] = 1; WET[0] = 2; WET[80] = 1;
@@ -255,6 +319,8 @@ export function geoWorker(port) {
       if (s.value.c) paint(colour, C, req, s.value.c, s.deg, s.west, s.south + s.deg, putColour);
       if (s.value.k) paint(cover, C, req, s.value.k, s.deg, s.west, s.south + s.deg, putCover);
     }
+    for (let o = 3; o < colour.length; o += 4) colour[o] = 0;
+    const way = sharpen(colour, req, sources);
     const read = ground(sources.filter(s => s.value.h).map(s => ({west: s.west, south: s.south, deg: s.deg, h: s.value.h, top: s.level === top})));
     const height = new Float32Array(H * H), north = req.south + req.size;
     let low = Infinity, high = -Infinity, rough = 0;
@@ -278,7 +344,7 @@ export function geoWorker(port) {
       normal[o] = code((e - w) / (2 * reach * M * cos)); normal[o + 1] = code((s - n) / (2 * reach * M));
       // a hollow sees less of the sky than a crest
       const round = (dry(lon + broad, lat) + dry(lon - broad, lat) + dry(lon, lat + broad) + dry(lon, lat - broad)) / 4;
-      normal[o + 2] = clamp(Math.round(128 + 640 * (h - round) / (broad * M)), 255); normal[o + 3] = 255;
+      normal[o + 2] = clamp(Math.round(128 + 640 * (h - round) / (broad * M)), 255); normal[o + 3] = way ? Math.min(255, 256 * way(lon, lat)) : 0;
     }
     // water is the sea where it lies at the sea's level, a river or a lake above it
     let sea = 0, land = 0;

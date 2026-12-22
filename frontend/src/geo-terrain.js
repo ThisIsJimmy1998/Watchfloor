@@ -17,6 +17,7 @@ import {look} from './target-core.js';
 import {rangeFragment} from './sensor-range.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {landAt} from './region.js';
+import {canopyUniform, CANOPY_SPAN} from './canopy-shade.js';
 import {TILE} from './geo-worker.js';
 import {createTileStore, sideOf, texelOf, heightIn, coverIn, TOP_DEPTH, WEST, SOUTH, M_DEGREE} from './geo-tiles.js';
 
@@ -128,18 +129,17 @@ bool gGone(vec2 p) { for (int i = 0; i < ${PADS}; i++) { vec4 b = gHole[i]; if (
 const landHead = /* glsl */`
   vec2 wp = wfWorld.xz, gdx = dFdx(wp), gdy = dFdy(wp);
   float px = sqrt(min(dot(gdx, gdx), dot(gdy, gdy))), wide = max(length(gdx), length(gdy));
-  // the survey's cells are ten metres across: bend the way they are read, by less than a cell, and their corners go
-  vec4 bendAt = texture(gDetail, wp / 210.);
-  vec2 gq = gTile.xy;
+  // the cover map's cells are ten metres across: bend the way they are read, by less than a cell, and their corners go
+  vec4 bendAt = texture(gDetail, wp / 137.);
   float cellM = gCellM;
-  vec2 gWarp = (bendAt.rb - .5) * min(.9, 14. / cellM) / ${TILE.C}. * (1. - smoothstep(4., 16., px));
-  vec3 gUv = vec3(gq + gWarp, floor(gTile.z + .5));
-  vec4 cover = texture(gCover, gUv);
+  vec3 gUv = vec3(gTile.xy, floor(gTile.z + .5));
+  vec2 gWarp = (bendAt.rb - .5) * min(.9, 16. / cellM) / ${TILE.C}. * (1. - smoothstep(4., 16., px));
+  vec4 cover = texture(gCover, gUv + vec3(gWarp, 0.));
   if (cover.a > .75 || gGone(wp)) discard;
 `;
 const surfacePars = /* glsl */`
 uniform sampler2DArray gNormal, gColour, gWays;
-uniform sampler2D gCrowns;
+uniform sampler2D wfCanopyMap;
 uniform float wfSensor, gLights, gSnow;
 uniform vec4 gEdge[${PADS}];
 uniform vec3 gEdgeColour, gSky;
@@ -153,51 +153,71 @@ vec4 gGrain(vec2 p, float size, float which) {
 }
 `;
 const surfaceBody = /* glsl */`
-  vec4 slopeAt = texture(gNormal, vec3(gCell(gTile.xy, ${TILE.N}.), gUv.z));
+  vec3 toEye = normalize(cameraPosition - wfWorld);
+  vec2 nodeAt = gCell(gTile.xy, ${TILE.N}.);
+  vec4 slopeAt = texture(gNormal, vec3(nodeAt, gUv.z));
   vec2 slope = slopeAt.rg * 2. - 1.; slope = sign(slope) * slope * slope * 3.;
   float hollow = slopeAt.b * 2. - 1., steep = length(slope);
-  // the picture from orbit is seen through the whole of the air: take the blue of that away
-  // and sharpen what its ten-metre cells have softened: the edges of fields, tracks and river bars
-  vec3 seen = texture(gColour, gUv).rgb, broadly = texture(gColour, gUv, 2.2).rgb;
-  vec3 col = max(seen + .75 * (seen - broadly) - vec3(.0015, .0075, .0125), seen * .3) * vec3(1.5, 1.24, 1.12);
-  col = mix(col, vec3(gLum(col)), .12);
+  // the picture from orbit is seen through the whole of the air: take the blue of that away. geo-worker.js has drawn its
+  // edges up steep, the edges of fields, tracks and river bars
+  vec4 seen = texture(gColour, gUv);
+  vec3 broadly = texture(gColour, gUv, 3.).rgb;
+  vec3 col = max(seen.rgb + .35 * (seen.rgb - broadly) - vec3(.0015, .0075, .0125), seen.rgb * .3) * vec3(1.5, 1.26, 1.1);
   float light = gLum(col), green = clamp((col.g - .5 * (col.r + col.b)) / max(light, .01) * 4., -1., 1.);
   float wood = cover.r, crop = cover.g, town = cover.b, water = smoothstep(.2, .42, cover.a);
-  float open = clamp(1. - wood - crop - town, 0., 1.), dry = 1. - water;
+  float open = clamp(1. - wood - crop - town, 0., 1.), dry = 1. - water, plotted = clamp(crop + .6 * open, 0., 1.);
   // broad unevenness, three sizes of it, where the picture itself is too coarse to hold any
   float which = smoothstep(.42, .58, texture(gDetail, wp / 2900. + .21).g);
   vec4 g3 = gGrain(wp, 1730., which), g2 = gGrain(wp, 331., 1. - which), g1 = gGrain(wp, 88., which), g0 = gGrain(wp, 19., 1. - which);
   float coarse = smoothstep(18., 90., gCellM);
   col *= 1. + coarse * ((g3.g - .5) * .9 + (g2.r - .5) * .9) * (.5 + .5 * wood + .35 * crop);
-  // ---- forest: crowns of every size, each its own shade of green, lit on the sun's side and dark between
-  float crowns = 1. - smoothstep(3., 9., px);
-  // (crowns stand up and a painting of them does not: seen along the ground it would draw out into scales, so it softens)
-  float along0 = .55 * log2(clamp(wide / max(px, .001), 1., 24.));
-  vec4 c0 = texture(gCrowns, wp / 197., along0), c1 = texture(gCrowns, mat2(.7986, .6018, -.6018, .7986) * wp / 271. + .37, along0), stand = mix(c0, c1, which);
-  vec2 lean = stand.rg - .5;
-  // (among the trees the ground between them shows where the wood is thin)
-  float treed = smoothstep(.18, .5, wood + .5 * (stand.b - .5) * step(.02, wood)) * mix(1., smoothstep(.1, .35, stand.b + .8 * wood - .4), crowns);
-  float canopy = mix(1., (.36 + 1.06 * stand.b) * (.9 + .2 * stand.a), crowns);
-  vec3 leaf = mix(vec3(1.), mix(vec3(.93, 1., .86), vec3(1.09, 1.02, .95), stand.a), crowns);
-  col = mix(col, col * canopy * leaf * (1. + .3 * (g2.r - .5)), treed);
-  // ---- worked ground: the furrows of each field, run one way or the other
-  float near = 1. - smoothstep(.5, 2.4, px);
-  float turn = step(.5, texture(gDetail, floor(wp / 260.) * .137 + .5).g);
-  vec2 along = turn > .5 ? vec2(wp.x * .22 + wp.y, wp.x - .22 * wp.y) : vec2(wp.x - .31 * wp.y, wp.y + .31 * wp.x);
-  float furrow = texture(gDetail, along / vec2(23., 420.)).r + .6 * texture(gDetail, along / vec2(6., 190.) + .3).b;
-  col *= 1. + crop * (near * .3 * (furrow - .8) + .3 * (g1.r - .5) * (1. - smoothstep(6., 24., px)) + .16 * (g0.b - .5) * near);
+  // where the picture is darker and greener than the ground about it there are trees, whatever the cover map calls it
+  float grove = smoothstep(.10, .34, 1. - gLum(seen.rgb) / max(gLum(broadly), .004)) * smoothstep(-.1, .3, green) * (open + crop + .5 * town) * dry * (1. - coarse);
+  // ---- forest: crowns from canopy-shade.js, standing up toward the eye, shaded by their neighbours and dark between
+  float treed = smoothstep(.22, .55, wood), stand = 1., tallest = 0.; vec2 lean = vec2(0.);
+  float crowns = 1. - smoothstep(4., 14., px);
+  vec2 sunward = vec2(0.);
+  #if NUM_DIR_LIGHTS > 0
+  { vec3 l = (vec4(directionalLights[0].direction, 0.) * viewMatrix).xyz; sunward = clamp(l.xz / max(l.y, .2), -2.2, 2.2); }
+  #endif
+  if (max(wood, grove) > .04 && crowns > 0.) {
+    // (one laying of the tile or another, turned, by a mask cut fine enough that the joint runs between crowns)
+    bool other = g1.g + .3 * (g0.r - .5) > .5;
+    mat2 turn = other ? mat2(1.016, .762, -.762, 1.016) : mat2(1.); const float span = ${CANOPY_SPAN}.;
+    vec2 at = turn * wp / span + (other ? .37 : 0.), ax = turn * gdx / span, ay = turn * gdy / span, up = turn * toEye.xz / max(toEye.y, .3) / span;
+    // (seen from the side a crown hides the gap behind it: the reading climbs toward the eye by the height it finds)
+    at += up * 5. * (textureGrad(wfCanopyMap, at, ax, ay).r - .5);
+    vec4 c = textureGrad(wfCanopyMap, at, ax, ay);
+    float next = textureGrad(wfCanopyMap, at + turn * sunward * 2.6 / span, ax, ay).r, open0 = mix(.5, 1., smoothstep(.08, .55, toEye.y));
+    lean = transpose(turn) * (c.gb - .5) * 2.; tallest = c.r;
+    treed = max(smoothstep(.3, .5, wood + .4 * (c.r - .6) * crowns), .9 * smoothstep(.35, .6, grove + .5 * (c.r - .6) * crowns));
+    float lit = clamp(.3 + 1.1 * c.r, .12, 1.7) * (1. - .5 * crowns * smoothstep(.06, .38, next - c.r));
+    stand = mix(1., lit * 1.04, open0 * crowns);
+    vec3 leaf = mix(vec3(.80, .92, .84), vec3(1.2, 1.1, .96), smoothstep(.1, .95, c.a + .4 * (g1.r - .5)));
+    col = mix(col, col * stand * mix(vec3(1.), leaf, crowns) * (1. + .24 * (g2.r - .5)), treed);
+  }
+  // ---- worked ground: every plot in the picture is worked along its own edges, and grass stands on the bund between two
+  float near = 1. - smoothstep(.5, 2.4, px), field = plotted * (1. - treed) * dry * (1. - town);
+  float bund = seen.a * (1. - smoothstep(3., 11., px)) * field * (1. - smoothstep(10., 14., gCellM));
+  float furrow = 0.; vec2 across = vec2(1., 0.);
+  if (field > .02 && px < 9. && gCellM < 12.) {
+    float way = (floor(texelFetch(gNormal, ivec3(ivec2(gTile.xy * ${TILE.N - 1}. + .5), int(gUv.z)), 0).a * 24.) + .5) / 24. * 3.14159265;
+    vec2 d = vec2(cos(way), sin(way)); across = vec2(-d.y, d.x); mat2 lay = mat2(across.x, d.x, across.y, d.y);
+    vec2 q = lay * wp, qx = lay * gdx, qy = lay * gdy;
+    // the passes of a plough or a harvester, and closer the rows themselves
+    float passes = textureGrad(gDetail, q / vec2(37., 700.), qx / vec2(37., 700.), qy / vec2(37., 700.)).r - .5, row = textureGrad(gDetail, q / vec2(9.5, 160.) + .3, qx / vec2(9.5, 160.), qy / vec2(9.5, 160.)).r - .5;
+    furrow = crop * (.42 * passes * (1. - smoothstep(4., 9., px)) + .5 * row * (1. - smoothstep(.8, 3., px)));
+  }
+  col *= 1. + furrow + field * (.26 * (g1.r - .5) * (1. - smoothstep(6., 24., px)) + .2 * (g0.b - .5) * near);
+  col = mix(col, mix(broadly * vec3(.95, .95, .62), col, .25), bund * (.35 + .5 * g1.b));
   // ---- grass, scrub and bare earth: tufts, tracks and stones
-  float grit = (g0.b - .5) * near + .8 * (g0.r - .5) * (1. - smoothstep(1., 6., px)) + .6 * (g1.r - .5) * (1. - smoothstep(5., 30., px));
-  col *= 1. + open * .55 * grit;
-  // bushes stand about in open ground, and trees along the edges of fields, wherever the picture is green
-  // (up close a painted bush lies flat: there the planted ones stand, or none)
-  float bush = (open + .5 * crop) * smoothstep(.22, .8, px) * smoothstep(-.1, .5, green) * smoothstep(.5, .62, stand.b * .5 + g2.r * .42 + .24 * (g3.g - .5) + .06 * stand.a) * crowns * (1. - treed) * dry;
-  col = mix(col, col * vec3(.62, .7, .52) * (.45 + .8 * stand.b), bush);
+  float grit = (g0.b - .5) * near + .8 * (g0.r - .5) * (1. - smoothstep(1., 6., px)) + .5 * (g1.r - .5) * (1. - smoothstep(5., 30., px));
+  col *= 1. + open * .5 * grit;
   // ---- steep ground sheds its soil
-  float rock = smoothstep(.75, 1.5, steep + .5 * (g2.r - .5) + .3 * (g1.r - .5)) * dry * (1. - .6 * treed);
-  col = mix(col, mix(vec3(.12, .105, .085), vec3(.27, .245, .205), g1.r) * (.75 + .5 * g0.b), rock * .7);
+  float rock = smoothstep(.75, 1.5, steep + .5 * (g2.r - .5) + .3 * (g1.r - .5)) * dry * (1. - .8 * treed) * (1. - smoothstep(-.05, .3, green));
+  col = mix(col, mix(vec3(.12, .105, .085), vec3(.27, .245, .205), g1.r) * (.75 + .5 * g0.b), rock * .6);
   // ---- built-up ground: roofs, yards and the shade between them, as fine as the lens can part them
-  vec4 ways = texture(gWays, vec3(gTile.xy, gUv.z));
+  vec4 ways = texture(gWays, gUv);
   float roofs = ways.a, blocks = 1. - smoothstep(2.5, 8., max(px, .3 * wide));
   vec2 lot = mat2(.94, .342, -.342, .94) * (wp + 9. * (g2.rb - .5)) / vec2(13., 10.);
   vec4 plot = texelFetch(gDetail, ivec2(mod(floor(lot), 512.)), 0); vec2 inLot = abs(fract(lot) - .5);
@@ -216,19 +236,20 @@ const surfaceBody = /* glsl */`
   float thin = min(1., 9. / gCellM) * (1. - smoothstep(.5, 2.4, px / max(4., gCellM))) * (1. - smoothstep(16., 40., px));
   float road = ways.r > .02 ? smoothstep(-soft, soft, roadOff) * thin * dry : 0.;
   float asphalt = smoothstep(.45, .7, ways.g);
-  vec3 lane = mix(vec3(.30, .255, .19), vec3(.165, .162, .155), asphalt) * (.84 + .22 * g1.r + .16 * (g0.b - .5));
-  float verge = ways.r > .02 ? smoothstep(-soft - 5., -soft, roadOff) * thin * dry : 0.;
-  col = mix(col, col * .55 + vec3(.075, .066, .048), verge * .55 * (1. - town));
+  // (a road the picture is fine enough to show keeps the tone it has there: pale concrete, dark asphalt or earth)
+  vec3 lane = mix(vec3(.34, .29, .22), vec3(.25, .245, .235), asphalt) * mix(1., clamp(light / .15, .65, 1.25), .6) * (.86 + .2 * g1.r + .16 * (g0.b - .5));
+  float verge = ways.r > .02 ? smoothstep(-soft - 4., -soft, roadOff) * thin * dry : 0.;
+  col = mix(col, col * .6 + vec3(.07, .064, .045), verge * .5 * (1. - town));
   col = mix(col, lane, road);
   // (an airfield built by hand has its own paving, laid where its scene stands: the survey's is not drawn beside it)
   float yielding = 0.;
   for (int i = 0; i < ${PADS}; i++) { vec4 b = gEdge[i]; if (b.z <= b.x) break; yielding = max(yielding, 1. - smoothstep(120., 500., length(max(max(b.xy - wp, wp - b.zw), 0.)))); }
   float pad = ways.b > .02 ? smoothstep(-soft, soft, padOff) * (1. - yielding) : 0.;
   col = mix(col, vec3(.235, .23, .215) * (.78 + .34 * g2.r + .16 * (g1.r - .5)), pad);
-  // ---- fresh water keeps the colour the survey saw and takes the sky at a low look
-  float bank = smoothstep(.1, .2, cover.a) * (1. - water);
-  col = mix(col, col * vec3(.72, .7, .66), bank * .6);
-  // the shore of the sea: sand to the swash, wet at its edge
+  // ---- fresh water keeps the colour the survey saw and takes the sky at a low look; its bank is mud and wet sand
+  float bank = smoothstep(.06, .2, cover.a) * (1. - water);
+  col = mix(col, mix(col * vec3(.72, .7, .66), vec3(.19, .165, .125) * (.8 + .4 * g1.r), .35 * (1. - wood)), bank * .7);
+  // the shore of the sea: sand to the swash, wet at its edge; where the cover map has trees to the water, mangrove
   float wash = smoothstep(.4, .74, cover.a) * (1. - smoothstep(4., 9., gHigh));
   vec3 sand = mix(vec3(.40, .355, .27), vec3(.55, .50, .40), g1.r);
   float sandy = smoothstep(-.05, .3, -green + .15) * (1. - wood);
@@ -239,15 +260,14 @@ const surfaceBody = /* glsl */`
   // ---- the edge of a hand-built place: its colour comes out to meet the country, raggedly
   float meet = 0.;
   for (int i = 0; i < ${PADS}; i++) { vec4 b = gEdge[i]; if (b.z <= b.x) break; float d = length(max(max(b.xy - wp, wp - b.zw), 0.)) + 520. * (g3.g - .5) + 260. * (g2.g - .5); meet = max(meet, 1. - smoothstep(20., 620., d)); }
-  col = mix(col, gEdgeColour * (.6 + .7 * mix(.45, stand.b, crowns)), meet * .75 * dry * (1. - road));
+  col = mix(col, gEdgeColour * (.6 + .7 * mix(.45, tallest, crowns * step(.001, tallest))), meet * .75 * dry * (1. - road));
   // how the surface leans: the relief, and close to it the crowns and the soil
-  vec2 lumps = (treed + bush) * crowns * 3. * lean + dry * (near * .24 * (g0.rb - .5) + (.12 + .5 * smoothstep(.1, .5, steep)) * (1. - smoothstep(8., 40., px)) * (g1.rb - .5));
+  vec2 lumps = treed * crowns * 1.1 * lean + dry * (1. - treed) * (near * .24 * (g0.rb - .5) + (.12 + .5 * smoothstep(.1, .5, steep)) * (1. - smoothstep(8., 40., px)) * (g1.rb - .5) + across * furrow * .5 * near);
   vec2 tilt = slope * .92 + lumps * (1. - road) * (1. - pad);
   gNorm = normalize(vec3(-tilt.x, 1., -tilt.y));
   gGloss = water;
   if (wfSensor < .5) {
     diffuseColor.rgb = col;
-    vec3 toEye = normalize(cameraPosition - wfWorld);
     float skyward = water * (.02 + .6 * pow(1. - clamp(toEye.y, 0., 1.), 5.));
     diffuseColor.rgb *= 1. - skyward;
     totalEmissiveRadiance += gSky * skyward;
@@ -259,13 +279,13 @@ const surfaceBody = /* glsl */`
     }
   } else if (wfSensor < 1.5) {
     // to a radar: towns bright, crowns rough and grey, fields by their crop, smooth ground and water dark
-    float back = .3 * wood * (.72 + .62 * mix(.45, stand.b, crowns)) + crop * (.14 + .19 * smoothstep(.03, .16, light) + .12 * (g2.g - .5)) + open * (.17 + .09 * g2.g) + town * (.62 + .36 * mix(.5, plot.a, blocks));
+    float back = .3 * wood * (.72 + .62 * mix(.45, tallest, crowns * step(.001, tallest))) + crop * (.14 + .19 * smoothstep(.03, .16, light) + .12 * (g2.g - .5)) + open * (.17 + .09 * g2.g) + town * (.62 + .36 * mix(.5, plot.a, blocks));
     back = mix(back, .95, roofs * .7); back = mix(back, .5, rock * .7);
     back = mix(back, .1, max(road, pad) * .9); back = mix(back, .035, water);
     diffuseColor.rgb = vec3(pow(clamp(back, 0., 1.), 1.6) * (.86 + .28 * g1.r));
   } else {
     // to a thermal camera: water even and cool, crowns near the air's own warmth, earth and roofs warm
-    float warm = .5 * wood * (.94 + .1 * mix(.45, stand.b, crowns)) + crop * (.55 + .28 * (light - .08) - .06 * green) + open * (.6 + .3 * (light - .1)) + town * (.66 + .1 * (plot.a - .5) * blocks);
+    float warm = .5 * wood * (.94 + .1 * mix(.45, tallest, crowns * step(.001, tallest))) + crop * (.55 + .28 * (light - .08) - .06 * green) + open * (.6 + .3 * (light - .1)) + town * (.66 + .1 * (plot.a - .5) * blocks);
     warm = mix(warm, .72, roofs * .5); warm = mix(warm, .69, max(road * asphalt, pad)); warm = mix(warm, .43, water);
     diffuseColor.rgb = vec3(.08 + .8 * clamp(warm + .03 * (g2.g - .5), 0., 1.));
   }
@@ -297,7 +317,7 @@ function rangeMaterial(uniforms) {
 // ------------------------------------------------------------------------------------------------------ the engine
 export function createGeoTerrain(store = createTileStore()) {
   const uniforms = {gHeight: {value: store.textures.height}, gNormal: {value: store.textures.normal}, gColour: {value: store.textures.colour}, gCover: {value: store.textures.cover}, gWays: {value: store.textures.ways},
-    gDetail: {value: store.grit}, gCrowns: {value: store.crowns}, wfSensor: look.sensor, gLights: {value: 0}, gSnow: {value: 0}, gBuilt: {value: 0}, gSky: {value: new THREE.Color(.3, .38, .5)}, gSight: {value: new THREE.Vector4()},
+    gDetail: {value: store.grit}, wfCanopyMap: canopyUniform(), wfSensor: look.sensor, gLights: {value: 0}, gSnow: {value: 0}, gBuilt: {value: 0}, gSky: {value: new THREE.Color(.3, .38, .5)}, gSight: {value: new THREE.Vector4()},
     gPadBox: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gPadBend: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gHole: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))},
     gEdge: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))}, gEdgeColour: {value: new THREE.Color(0x68735a)}, gRims: {value: null}};
   const rims = new THREE.DataTexture(new Float32Array(RIM * PADS), RIM, PADS, THREE.RedFormat, THREE.FloatType); rims.needsUpdate = true; uniforms.gRims.value = rims;
@@ -384,7 +404,7 @@ export function createGeoTerrain(store = createTileStore()) {
     for (const [n] of found.wants) store.want(n);
     ready = found.whole;
     pads = places;
-    uniforms.gDetail.value = store.grit; uniforms.gCrowns.value = store.crowns;
+    uniforms.gDetail.value = store.grit;
     uniforms.gLights.value = lights;
     uniforms.gSky.value.setRGB(.34, .43, .56).multiplyScalar(daylight);
     if (sight) uniforms.gSight.value.set(sight.x, sight.z, sight.slope, sight.height); else uniforms.gSight.value.set(0, 0, 0, 0);

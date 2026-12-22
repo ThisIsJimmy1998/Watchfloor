@@ -18,7 +18,7 @@ export const keyOf = (z, x, y) => z + '/' + x + '/' + y;
 // The tile of a depth that holds a place.
 export const tileAt = (z, lat, lon) => ({z, x: Math.floor((lon - WEST) / sideOf(z) + 1e-9), y: Math.floor((lat - SOUTH) / sideOf(z) + 1e-9)});
 // How deep a tile is worth cutting, by the finest file under it: past this its children would only repeat it.
-const DEPTH_FOR = [4, 6, 10];
+const DEPTH_FOR = [4, 6, 11];
 
 // What the index holds, asked by box.
 export function catalogue(index) {
