@@ -137,3 +137,12 @@ test('a place on a plateau is met at the height of its own edge, all the way rou
   }
   assert.ok(Math.abs(padded([{box, level: 3, shift: 0, apron: 1100, rim}], 3020, 0, 20) - 130) < 1);
 });
+
+test('a surveyed shore is measured from its own water, and the sea is kept under the first cells ashore', async () => {
+  const {coastField} = await import('../src/world-ground.js');
+  const land = coastField(frame, 0, 0, [], 96000, (x) => x > 5000 ? 0 : 1);
+  assert.ok(land.land && land.wild.every(w => w === 0));
+  assert.ok(Math.abs(land.at(-5000, 0).shore - 10000) < 400);
+  assert.ok(land.at(5400, 0).shore >= -60 && land.at(30000, 0).shore < -20000 + 400);
+  assert.equal(coastField(frame, 0, 0, [], 96000, () => 1).land, false);
+});
