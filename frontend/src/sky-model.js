@@ -41,9 +41,15 @@ import * as THREE from 'three';
 
 export const EARTH_R = 6371008.8, AIR_TOP = 80000;
 const HR = 8000, HM = 1500, HL = 800, LOW = 1.8, OZ = 25000, OW = 15000;
-export const RAYLEIGH = [5.8e-6, 13.5e-6, 33.1e-6], OZONE = [.65e-6, 1.88e-6, .085e-6];
+// (for the middles of a display's own red, green and blue, 640, 545 and 445 nm: at the 680 nm often used for red, ozone
+// takes too little of it and every twilight comes out purple)
+export const RAYLEIGH = [7.2e-6, 14.2e-6, 32.2e-6], OZONE = [1.5e-6, 1.65e-6, .1e-6];
+export const HAZE_TINT = [.86, 1, 1.18];            // a tropical marine haze scatters blue a little more than red
 export const SUN_E = [3.5, 3.8, 4.55];
 export const HAZE = 2.6e-5;                         // the haze's scattering at sea level per metre, in fair weather: about 40 km of visibility
+// The share of a plan picture's path light that its processing removes, by colour: a collected picture is delivered with
+// what its darkest water shows subtracted, which is most of the light of the path and most of all the blue.
+export const HAZE_TAKEN = [.66, .72, .82];
 const MIE_EXT = 1.1, G = .76, ALBEDO = .13;         // its extinction beside its scattering, its forward lobe, the ground's mean albedo
 const MU_LOW = -.4, COLS = 128, ROWS = 32;
 const PI = Math.PI, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -114,7 +120,7 @@ const rowOf = h => Math.sqrt(clamp(h, 0, AIR_TOP) / (AIR_TOP * .75));
 // What is left of the sun's light at a height, the sun `mu` from the zenith: by colour, nought behind the Earth.
 export function sunThrough(h, mu, haze = HAZE) {
   const low = horizonMu(h), m = read(Math.sqrt(clamp((mu - low) / (1 - low), 0, 1)), rowOf(h), 0), up = smooth(-.0047, .0047, mu - low);
-  return RAYLEIGH.map((r, c) => up * Math.exp(-(r * m[0] * HR + MIE_EXT * haze * m[1] * HM + OZONE[c] * m[2] * OW)));
+  return RAYLEIGH.map((r, c) => up * Math.exp(-(r * m[0] * HR + MIE_EXT * haze * HAZE_TINT[c] * m[1] * HM + OZONE[c] * m[2] * OW)));
 }
 const manyAt = (h, mu) => table?.many ? read((mu - MU_LOW) / (1 - MU_LOW), rowOf(h), ROWS) : (got3[0] = got3[1] = got3[2] = 0, got3);
 const phaseR = c => .0596831 * (1 + c * c), phaseM = c => .0795775 * (1 - G * G) / (1 + G * G - 2 * G * c) ** 1.5;
@@ -132,8 +138,8 @@ function integrate(h, mu, sun, cosS, {metres = Infinity, steps = 24, haze = HAZE
     const a = place(i / steps), b = place((i + 1) / steps), t = .5 * (a + b), dt = b - a, y = Math.max(0, altitude(h, mu, t)), here = (sun * (EARTH_R + h) + t * cosS) / (EARTH_R + y);
     const r = rayleighAt(y), m = haze * mieAt(y), o = ozoneAt(y), S = sunThrough(y, here, haze), many = manyAt(y, here);
     for (let c = 0; c < 3; c++) {
-      const sc = RAYLEIGH[c] * r + m, ext = RAYLEIGH[c] * r + MIE_EXT * m + OZONE[c] * o, step = Math.exp(-ext * dt), share = ext > 1e-12 ? (1 - step) / ext : dt;
-      L[c] += T[c] * share * ((iso ? 1 : SUN_E[c]) * (S[c] * (RAYLEIGH[c] * r * pr + m * pm) + many[c] * sc));
+      const h1 = m * HAZE_TINT[c], sc = RAYLEIGH[c] * r + h1, ext = RAYLEIGH[c] * r + MIE_EXT * h1 + OZONE[c] * o, step = Math.exp(-ext * dt), share = ext > 1e-12 ? (1 - step) / ext : dt;
+      L[c] += T[c] * share * ((iso ? 1 : SUN_E[c]) * (S[c] * (RAYLEIGH[c] * r * pr + h1 * pm) + many[c] * sc));
       f[c] += T[c] * share * sc; T[c] *= step;
     }
   }
@@ -162,7 +168,7 @@ function skyTable() {
 // The night's own light (stars, airglow, the glow of towns), which never goes out.
 export const NIGHT = [.0055, .0068, .0098];
 const total = (sun, S, E) => .3 * (S[0] * Math.max(sun, 0) + E[0]) + .59 * (S[1] * Math.max(sun, 0) + E[1]) + .11 * (S[2] * Math.max(sun, 0) + E[2]);
-const EXPOSURE_NIGHT = 44, wanted = y => .34 + 2.85 * smooth(-.16, .45, y);
+const EXPOSURE_NIGHT = 44, wanted = y => .34 + 2.72 * smooth(-.16, .45, y);
 // The light on level ground in clear air with the sun at `y` (the sine of its elevation): direct light square to the
 // sun, the sky's, and how far the camera has opened. The ground is let go darker as the day ends, as an eye sees it,
 // but never by more than the lens can make up.
@@ -177,15 +183,16 @@ export function daylight(y, haze = HAZE) {
 // is left of the sun's, the sky's with the grey the cloud lets down, what the ground sends back (`low` 0 over
 // country and sea, 1 on the pale concrete of an airfield), the haze, how overcast the air is and the camera's exposure.
 // `facing` (0 to 1) is how far the camera looks into a low sun: it then stops down for the bright side of the sky and
-// the ground goes dark, as any camera's picture of a sunset has it.
-export function lightOn({sun: {y}, cover = 0, rain = 0, fog = 0}, low = 0, facing = 0) {
+// the ground goes dark, as any camera's picture of a sunset has it. `above` (0 to 1) is a camera over the cloud, which
+// is set for the sunlit tops and not for the shade under them.
+export function lightOn({sun: {y}, cover = 0, rain = 0, fog = 0}, low = 0, facing = 0, above = 0) {
   const haze = HAZE * (1 + 1.6 * fog), clear = daylight(y, haze), closed = smooth(.45, 1, cover), up = Math.max(0, y);
   const direct = (1 - .92 * closed) * (1 - .65 * rain), through = .3 * cover * (1 - .45 * rain);
   const white = total(y, clear.sun, clear.sky), sky = clear.sky.map((v, c) => v * (1 - .55 * closed) + through * (.75 * white + .25 * (clear.sun[c] * up + v)));
   const sunNow = clear.sun.map(v => v * direct), ground = [.055 + .235 * low, .075 + .195 * low, .06 + .16 * low];
-  const bounce = ground.map((g, c) => g * (sunNow[c] * up + sky[c])), want = wanted(y) * (1 - .2 * closed - .1 * rain);
+  const bounce = ground.map((g, c) => g * (sunNow[c] * up + sky[c])), want = wanted(y) * (1 - .12 * closed - .1 * rain);
   const glare = facing > 0 && y < .4 ? facing * (1 - smooth(.12, .4, y)) * total(0, [0, 0, 0], skyRadiance(5, .14, y, .14 * y + .99 * Math.sqrt(Math.max(0, 1 - y * y)) * .9, haze)) * (1 - .8 * closed) : 0;
-  return {sun: sunNow, sky, bounce, haze, overcast: closed, exposure: clamp(1 / (total(y, sunNow, sky) / want + glare / .42), .3, EXPOSURE_NIGHT)};
+  return {sun: sunNow, sky, bounce, haze, overcast: closed, exposure: clamp(1 / (((1 - above) * total(y, sunNow, sky) + above * white * (1 + .4 * closed)) / want + glare / .42), .3, EXPOSURE_NIGHT)};
 }
 // The air of a plan picture along one line of sight: from a collector `metres` from a point of the ground, seen from
 // there at `elevation` (radians), to `short` metres above it. `toward` is the way from the ground to the collector.
@@ -222,7 +229,7 @@ uniform sampler2D wfAirTable;
 uniform vec3 wfSunE, wfNightAir;
 uniform float wfHaze, wfOvercast, wfExposure;
 const float WF_RE = ${EARTH_R.toFixed(1)};
-const vec3 WF_BR = ${vec(RAYLEIGH)}, WF_BO = ${vec(OZONE)};
+const vec3 WF_BR = ${vec(RAYLEIGH)}, WF_BO = ${vec(OZONE)}, WF_BM = ${vec(HAZE_TINT)};
 float wfRow(float h) { return sqrt(clamp(h, 0., 60000.) / 60000.) * ${f((ROWS - 1) / (2 * ROWS))}; }
 // what the air leaves of the sun's light at a height, the sun at cosine mu from the zenith
 vec3 wfSunThrough(float h, float mu) {
@@ -231,7 +238,7 @@ vec3 wfSunThrough(float h, float mu) {
   if (over < -.0047) return vec3(0.);
   float x = sqrt(clamp(over / (1. - low), 0., 1.));
   vec3 m = textureLod(wfAirTable, vec2(x * ${f((COLS - 1) / COLS)} + ${f(.5 / COLS)}, wfRow(h) + ${f(.25 / ROWS)}), 0.).rgb;
-  return exp(-(WF_BR * (m.x * ${f(HR)}) + wfHaze * ${f(MIE_EXT * HM)} * m.y + WF_BO * (m.z * ${f(OW)}))) * smoothstep(-.0047, .0047, over);
+  return exp(-(WF_BR * (m.x * ${f(HR)}) + WF_BM * (wfHaze * ${f(MIE_EXT * HM)} * m.y) + WF_BO * (m.z * ${f(OW)}))) * smoothstep(-.0047, .0047, over);
 }
 // light scattered more than once, over the sun's
 vec3 wfScattered(float h, float mu) {
@@ -246,7 +253,7 @@ vec3 wfGlow(float h, float mu, float cosS, vec3 air, float haze, float under) {
   under *= 1. - smoothstep(850., 1350., h);
   vec3 many = wfScattered(h, mu) * wfSunE + wfNightAir;
   many = mix(many, vec3(dot(many, vec3(.2126, .7152, .0722))) * 1.7 + .045 * wfSunE * wfSunThrough(h, mu), under);
-  return wfSunThrough(h, mu) * wfSunE * (1. - under) * (air * pr + haze * pm) + many * (air + haze);
+  return wfSunThrough(h, mu) * wfSunE * (1. - under) * (air * pr + haze * WF_BM * pm) + many * (air + haze * WF_BM);
 }
 // The air along a path of a few to a few hundred kilometres, in three pieces: exact columns, light by the piece.
 void wfAerial(float h, float mu, float cosS, float sunMu, float metres, out vec3 L, out vec3 T) {
@@ -264,7 +271,7 @@ void wfAerial(float h, float mu, float cosS, float sunMu, float metres, out vec3
     vec3 col = run * mix((e1 - e0) / (rise + 1e-9 * step(abs(rise), vec3(1e-9))), .5 * (e0 + e1), step(abs(rise), vec3(.02)));
     vec3 air = WF_BR * col.x; float haze = wfHaze * (col.y + ${f(LOW)} * col.z);
     float x = abs(h0 - h1) / 3800., y = min(h0, h1) + 3800. * x / (x + 2.);
-    vec3 lost = air + ${f(MIE_EXT)} * haze, keep = exp(-lost);
+    vec3 lost = air + ${f(MIE_EXT)} * haze * WF_BM, keep = exp(-lost);
     float here = (sunMu * (WF_RE + h) + .5 * (last + t) * cosS) / (WF_RE + y);
     L += T * wfGlow(y, here, cosS, air, haze, wfOvercast) * (1. - keep) / max(lost, vec3(1e-7));
     T *= keep; h0 = h1; e0 = e1; last = t;
@@ -311,7 +318,7 @@ void main() {
   for (int i = 0; i < 16; i++) {
     float a = float(i) / 16., c = float(i + 1) / 16., t = .5 * (a * a + c * c) * end, dt = (c * c - a * a) * end, y = wfHeight(h, mu, t);
     vec2 rho = wfDensity(y) * dt; vec3 air = WF_BR * rho.x; float haze = wfHaze * rho.y;
-    vec3 lost = air + 1.1 * haze, keep = exp(-lost);
+    vec3 lost = air + 1.1 * haze * WF_BM, keep = exp(-lost);
     L += T * wfGlow(y, (wfSunWay.y * (WF_RE + h) + t * cosS) / (WF_RE + y), cosS, air, haze, 0.) * (1. - keep) / max(lost, vec3(1e-7));
     T *= keep;
   }
@@ -332,7 +339,7 @@ export function setSky(renderer, {sun, haze = HAZE, overcast = 0, grey = overcas
   const u = skyUniforms;
   u.wfSunWay.value.copy(sun); u.wfHaze.value = haze; u.wfOvercast.value = overcast; wfGrey.value = grey; u.wfExposure.value = exposure;
   u.wfSunE.value.set(...SUN_E).multiplyScalar(lamp);
-  u.wfNightAir.value.set(.0003, .0004, .0006);
+  u.wfNightAir.value.set(.00018, .00027, .00048);
   u.wfSunLight.value.copy(sunLight); u.wfSkyLight.value.copy(skyLight); u.wfGroundLight.value.copy(groundLight);
   const key = [sun.x.toFixed(2), sun.y.toFixed(3), sun.z.toFixed(2), haze.toExponential(1), grey.toFixed(2), lamp.toFixed(3), skyLight.y.toFixed(2), groundLight.y.toFixed(2)].join('/');
   if (renderer && (key !== skyKey || drawnBy !== renderer)) { skyKey = key; drawnBy = renderer; stamp++; drawSky(renderer); }
@@ -365,10 +372,10 @@ export function releaseSky(renderer) {
 // A daylight camera's curve, in place of ACES, which burns pale concrete and turns foliage fluorescent. Straight up to
 // a middle grey, so an albedo under the noon sun is shown as that albedo, then a long shoulder that holds cloud tops
 // and the sky round the sun. Set `renderer.toneMapping = THREE.CustomToneMapping` for an optical picture.
-export const TONE = 'vec3 CustomToneMapping( vec3 color ) { color = max(color * toneMappingExposure, vec3(0.)); color *= (color + .006) / (color + .018); color = mix(color, vec3(dot(color, vec3(.2126, .7152, .0722))), .06); vec3 z = max(color - .36, 0.) / .64; return min(color, vec3(.36)) + .64 * z / pow(1. + pow(z, vec3(1.35)), vec3(.7407407)); }';
+export const TONE = 'vec3 CustomToneMapping( vec3 color ) { color = max(color * toneMappingExposure, vec3(0.)); color *= (color + .005) / (color + .021); color = mix(color, vec3(dot(color, vec3(.2126, .7152, .0722))), .06); vec3 z = max(color - .36, 0.) / .64; return min(color, vec3(.36)) + .64 * z / pow(1. + pow(z, vec3(1.35)), vec3(.7407407)); }';
 const chunk = THREE.ShaderChunk, plain = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
 if (!chunk.tonemapping_pars_fragment.includes(TONE)) {
   if (!chunk.tonemapping_pars_fragment.includes(plain)) throw new Error('sky-model: three.js has changed its tone mapping chunk');
   chunk.tonemapping_pars_fragment = chunk.tonemapping_pars_fragment.replace(plain, TONE);
 }
-export const toneOf = x => { x = Math.max(0, x); x *= (x + .006) / (x + .018); const z = Math.max(x - .36, 0) / .64; return Math.min(x, .36) + .64 * z / (1 + z ** 1.35) ** (1 / 1.35); };
+export const toneOf = x => { x = Math.max(0, x); x *= (x + .005) / (x + .021); const z = Math.max(x - .36, 0) / .64; return Math.min(x, .36) + .64 * z / (1 + z ** 1.35) ** (1 / 1.35); };

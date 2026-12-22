@@ -750,4 +750,4 @@ export function createAtmosphere(tile, layers) {
   }
   return {mesh, update, calm, uniforms, dispose() { mesh.geometry.dispose(); for (const m of materials.values()) m.dispose(); skyMap.dispose(); siteMap?.dispose(); softTile.dispose(); coarseTile.dispose(); lumpTile.dispose(); }};
 }
-export const _test = {placeOf, join, merc, NEAR, FAR, SKY_STEP, SKY_NODES, SKY_SECONDS, RK, ROUND, K0, LOBES, CELL, FINE_CELL, ROUGH, MASS, TOP, rainOf};
+export const _test = {fragmentShader, vertexShader, placeOf, join, merc, NEAR, FAR, SKY_STEP, SKY_NODES, SKY_SECONDS, RK, ROUND, K0, LOBES, CELL, FINE_CELL, ROUGH, MASS, TOP, rainOf};

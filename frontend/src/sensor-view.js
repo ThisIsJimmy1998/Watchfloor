@@ -44,7 +44,7 @@ import {createAtmosphere} from './sensor-atmosphere.js';
 import {createHorizon, gazeOf, touching, solid, drop, groundRange, reachFrom, EARTH} from './sensor-horizon.js';
 import {buildBaseScene} from './scenes-blue.js';
 import {createFilm} from './sensor-film.js';
-import {lightOn, airToward, setSky, releaseSky} from './sky-model.js';
+import {lightOn, airToward, setSky, releaseSky, HAZE_TAKEN} from './sky-model.js';
 import {addShade, addStandShade, resetShade} from './aircraft-shade.js';
 import {trafficAircraft} from './traffic-aircraft.js';
 import {redAircraft} from './red-aircraft.js';
@@ -61,7 +61,7 @@ const COVER_STEP = 16000, COVER_NODES = 12, COVER_SECONDS = 120;
 const TRAFFIC_KEPT = 48;                 // vessels' models kept when they have sailed out of the picture
 const RETURNS = 384;                     // radar returns drawn as points in one picture, at most
 const RAD = Math.PI / 180;
-const HAZE_TAKEN = new THREE.Vector3(.66, .72, .82), NO_LIGHT = new THREE.Vector3();   // the share of a plan picture's path light that its processing removes
+const TAKEN = new THREE.Vector3(...HAZE_TAKEN), NO_LIGHT = new THREE.Vector3();
 const unit = v => Math.max(0, Math.min(1, v));
 
 // Fit the directional shadow map around the strip between eye and aim
@@ -92,6 +92,15 @@ function gazeShadow(free, eye, aim, width, shown = []) {
   const radius = Math.min(350,Math.max(86,(1-centre)*span+margin));
   return {x:eye.x+centre*(aim.x-eye.x), z:eye.z+centre*(aim.z-eye.z),
     height:free.alt-free.agl, radius, local, whole:true};
+}
+
+// The middle of a shadow map laid about a place, moved to the nearest whole texel of a grid that is fixed to the ground.
+const UP = new THREE.Vector3(0, 1, 0), across = new THREE.Vector3(), along = new THREE.Vector3();
+function shadowFoot(spot, y, dir, texel, out) {
+  across.crossVectors(UP, dir).normalize(); along.crossVectors(dir, across);
+  out.set(spot.x, y, spot.z);
+  const u = out.dot(across), v = out.dot(along);
+  return out.addScaledVector(across, Math.round(u / texel) * texel - u).addScaledVector(along, Math.round(v / texel) * texel - v);
 }
 
 // Cloud structure: one tile of fine cumulus, five kilometres across. Over a site that was all a picture ever
@@ -775,7 +784,7 @@ function initializeSensorView(world, build, renderer) {
     rows.forEach((row, i) => { const {L, T} = one(row, 0); airKept.light[i].set(...L).multiplyScalar(lit.exposure); airKept.through[i].set(...T); });
     // A collected picture is delivered with its haze taken down: the ground station subtracts what the darkest water in
     // the frame shows, which takes out most of the light of the path and most of all the blue. What it loses in contrast stays lost.
-    const taken = airKept.light[1].clone().multiply(HAZE_TAKEN);
+    const taken = airKept.light[1].clone().multiply(TAKEN);
     for (const v of airKept.light) v.sub(taken).max(NO_LIGHT);
     // (the cloud is drawn into the same sheet as the ground, a mile nearer: it is given back the air it is not behind)
     const {L, T} = one(rows[1], CLOUD_ALT), g = airKept.through[1], add = airKept.light[1];
@@ -805,7 +814,7 @@ function initializeSensorView(world, build, renderer) {
       // scatters down, the ground by what it sends back. The camera's exposure is in the lights, so that a material need not know it.
       const across = view.free && Math.hypot(s.x, s.z) > 1e-4 ? (Math.sin(view.free.yaw * RAD) * s.x - Math.cos(view.free.yaw * RAD) * s.z) / Math.hypot(s.x, s.z) : -1;
       const facing = view.free ? (.5 + .5 * across) ** 2 * unit((view.free.pitch + 25) / 20) : 0;
-      lit = lightOn(wx, low, facing);
+      lit = lightOn(wx, low, facing, view.free ? unit((view.free.alt - 1200) / 2400) : .5);
       const e = lit.exposure, day = Math.max(...lit.sun);
       shadows = day > 1e-3;
       intensity = day * e;
@@ -832,7 +841,7 @@ function initializeSensorView(world, build, renderer) {
   // in 2048 texels is 0.7 m a texel at best, coarser than a wing, and a depth bias scaled to the whole site
   // swallows the shadow of anything lower than a few metres. Across a wide swath nothing that casts a shadow
   // is as large as a pixel, and the map is not drawn at all.
-  const UP = new THREE.Vector3(0, 1, 0), across = new THREE.Vector3(), along = new THREE.Vector3(), foot = new THREE.Vector3();
+  const foot = new THREE.Vector3();
   function fitShadow(spot, dir, preview = false) {
     if (!sun.castShadow) return;
     const local = spot.local || 0;
@@ -851,9 +860,7 @@ function initializeSensorView(world, build, renderer) {
     const d = radius * 4 + 2000, cam = sun.shadow.camera, texel = 2 * radius / sun.shadow.mapSize.x;
     const y = spot.height ?? 0;
     // The map moves over the ground by whole texels, so the edge of a shadow does not crawl as the picture moves.
-    across.crossVectors(UP, dir).normalize(); along.crossVectors(dir, across);
-    const u = spot.x * across.x + y * across.y + spot.z * across.z, v = spot.x * along.x + y * along.y + spot.z * along.z;
-    foot.set(spot.x, y, spot.z).addScaledVector(across, Math.round(u / texel) * texel - u).addScaledVector(along, Math.round(v / texel) * texel - v);
+    shadowFoot(spot, y, dir, texel, foot);
     sun.position.copy(foot).addScaledVector(dir, d); sun.target.position.copy(foot); sun.target.updateMatrixWorld();
     Object.assign(cam, {left: -radius, right: radius, top: radius, bottom: -radius, near: d - radius * 1.5 - 200, far: d + radius * 1.5 + 200}); cam.updateProjectionMatrix();
     sun.shadow.radius = 1 + 1.55*local;
@@ -1240,4 +1247,4 @@ function initializeSensorView(world, build, renderer) {
   return {frame: draw, visible, prepare, dispose, reset, suspend, nativePending: native?.pending, nativeSample: native?.current, context: () => renderer.getContext(), frameId: () => frame?.id || null,
     stats: () => ({redAir: [...flock.values()].filter(e=>e.holder.visible && e.holder.userData.red).length, traffic: [...flock.values()].filter(e => e.holder.visible && e.visitor).length, ...drawn, ...(native ? {nativeSample:native.current(),nativeSettled:native.settled()} : {}), scenes: [...built.keys()], land: ground.geo.stats(), frame: frame?.id, vessels: fleet.count()})};
 }
-export const _test = {aircraftSlot, createSurfaceFleet, pose, gazeShadow, clouds, coverField, place, setCrop, windowOf, NEIGHBOUR_KM};
+export const _test = {shadowFoot, aircraftSlot, createSurfaceFleet, pose, gazeShadow, clouds, coverField, place, setCrop, windowOf, NEIGHBOUR_KM};
