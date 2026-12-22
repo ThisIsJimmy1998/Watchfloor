@@ -12,7 +12,8 @@
 import * as THREE from 'three';
 import {weatheredWorks} from './surface-finish.js';
 import {M, C, ship, things, box, cyl, disc} from './target-models.js';
-import {sea, land, rect, dress, raised, shelf, blob, shallows, reef, channel, grid, random} from './target-ground.js';
+import {sea, land, rect, dress, raised, shelf, blob, shallows, lagoon, channel, rounded, grid, random} from './target-ground.js';
+import {drift} from './reef-zones.js';
 import {draft, recordFreight, inset, paint, hash, P} from './target-works.js';
 import {berthAccess, moleHeads, centralCourts, coastStrip, eastCourts, headland, outerYards, playingField, streetGrid, verges} from './reef-works.js';
 import {sunLocal} from './geo.js';
@@ -211,16 +212,22 @@ function reefLighting(lights, at, lightRoad) {
     {level:.4,width:11,gain:.133,spacing:47,kind:'cool'});
 }
 
+// The edge of the natural reef round the island, in island metres, going round from the southern tip up the seaward side.
+const REEF_EDGE = [[-2030, 130], [-1960, -170], [-1700, -390], [-1200, -440], [-820, -560], [-480, -740], [60, -820], [620, -800], [900, -720], [1250, -740], [1500, -820], [1850, -870], [2250, -790], [2500, -520],
+  [2600, -150], [2480, 260], [2230, 560], [1930, 740], [1400, 880], [900, 850], [300, 840], [-400, 850], [-1080, 790], [-1500, 680], [-1850, 440]];
 export function layIsland(g, site) {
   const origin = SITES[site], at = p => toSite(p, origin), lay = (points, options) => land(g, points.map(at), options);
   const [sx, sz] = [SITES.RADARS[0] - origin[0], SITES.RADARS[1] - origin[1]], laySpit = (points, options) => land(g, points.map(([x, z]) => [x + sx, z + sz]), options);
   const rnd = random('fiery-cross');
   sea(g, 1400, 0x17485e);
-  // The island stands on the south-western end of its reef: a flat a few metres down round it and broad on the lagoon side, a
-  // deeper shelf outside that. Off the harbour on the western side the flat stops short, which is why the harbour is there.
-  for (const [u, v, rx, rz] of [[-1300, 230, 900, 1000], [200, 260, 1050, 1200], [1600, 80, 1000, 1000]]) shallows(g, ...at([u, v]), rx, rz, 0x3a9c9c, .5, {depth: 7.5, reef: true});
-  for (const [u, v, rx, rz, depth] of [[-1480, 190, 520, 600, 3.8], [-720, 170, 600, 680, 3.5], [40, 150, 630, 700, 3.3], [800, 250, 590, 690, 3.5], [1480, 110, 620, 620, 3.3], [1880, -170, 600, 540, 3.1], [650, 720, 660, 820, 3.9]])
-    shallows(g, ...at([u, v]), rx, rz, 0x4fb3ad, .5, {depth, reef: true});
+  // The island stands on the south-western end of its reef, filled almost to its edges. From the satellite reference: a flat
+  // two to five metres down, some 400 m wide along the seaward (north-western) side, a narrow shelf along the lagoon side
+  // and round the southern tip, and broad and broken to the north-east, where the natural reef runs on. Its front falls
+  // straight to deep water. The flat stops short off the small basin, whose approach is dredged.
+  const edge = rounded(REEF_EDGE.map(at));
+  lagoon(g, edge, {depth: 5.2, rim: [...edge, edge[0]], zones: {crest: 1.9, back: 4.1, outer: (x, z) => 30 + 90 * drift(x, z, 330, 31), slope: (x, z) => 110 + 120 * drift(x, z, 600, 32),
+    flat: (x, z) => 90 + 190 * drift(x, z, 480, 33), apron: 260, front: 120}});
+  for (const [u, v, rx, rz, depth] of [[2560, 60, 760, 620, 8], [2950, 620, 700, 500, 11]]) shallows(g, ...at([u, v]), rx, rz, 0x3a9c9c, .5, {depth, reef: true});
   // The exposed coral cools faster than the heavy pavement. Let the
   // runway, apron and taxiway retain their concrete tones in infrared.
   const fill = {kind: 'fill', ir: .38};
@@ -237,7 +244,7 @@ export function layIsland(g, site) {
     const join=([x,z],[u,v])=>[x+(u-x)*(250-z)/(v-z),250];
     revetment(g,[join(b,part[2]),...part.slice(2),join(a,last)].map(at),GROUND+.02);
   }
-  reef(g, [[-1230, 537], [-510, 701], [330, 687], [1000, 713], [1340, 752]].map(at), 182, {depth: 2.1});
+  channel(g, [[1000, -330], [1000, -760], [960, -1300]].map(at), 330, 14);
   channel(g, [[220, 455], [1190, 417], [1550, 561], [1940, 642]].map(at), 336, 22);
   // Keep the game geometry and give the native surface the exact axes
   // and local origin of its slab joints, lettering and wheel paths.

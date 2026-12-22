@@ -93,9 +93,10 @@ function reef(g, path, width, {depth = .35, coral = true} = {}) {
 // The same outline with its corners rounded off: a smooth closed curve through the points, for a natural coast.
 // A lagoon: the water inside a closed `outline`, `depth` metres to a floor that rolls a little. Given the path
 // of the reef that rings it (`rim`, the same array a reef() follows) it shoals to `apron.depth` at the reef over
-// `apron.width` metres of sand; where the rim is broken, so is the apron.
-function lagoon(g, outline, {depth = 15, rim = null, apron = {depth: 5, width: 800}, coral = true} = {}) {
-  note(g, {type: 'lagoon', outline, depth, rim, apron, reef: coral});
+// `apron.width` metres of sand; where the rim is broken, so is the apron. `zones` and `patches` (reef-zones.js) draw the
+// whole section of a rim instead, fore-reef to lagoon slope, and the patch reefs on the floor.
+function lagoon(g, outline, {depth = 15, rim = null, apron = {depth: 5, width: 800}, coral = true, zones = null, patches = null} = {}) {
+  note(g, {type: 'lagoon', outline, depth, rim, apron, reef: coral, zones, patches});
   return marker(g);
 }
 // A channel cut `depth` metres deep and `width` wide along a path, through whatever shoals it crosses.

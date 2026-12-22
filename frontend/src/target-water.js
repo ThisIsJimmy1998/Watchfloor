@@ -19,6 +19,8 @@ import {showerPars,showerFragment} from './water-rain.js';
 import {seaPars as nativeSeaPars, seaOptics} from './unreal-sea.js';
 import {wakeClock, foamPars} from './water-foam.js';
 import {hullReflections} from './hull-reflection.js';
+import {reefZone, patchReef} from './reef-zones.js';
+import {bedPars, reefEdge, bedColour} from './water-bed.js';
 
 export function random(seed) {
   let s = 0;
@@ -211,10 +213,39 @@ function fill(grid, points, bounds, mask) {
   }
 }
 
+// A lagoon's floor rolls: 1 + .14 sin(x / 1900 + 1.3) sin(z / 1400 + .4) + .08 sin((x - z) / 640 + 2.1) + .05 sin((x + 2z) / 310),
+// from the sines and cosines of each column and row.
+function floorOf({x0, z0, cell, cols, rows}, depth) {
+  const col = Float64Array.from({length: cols * 5}, (_, k) => { const x = x0 + (Math.floor(k / 5) + .5) * cell; return [Math.sin(x / 1900 + 1.3), Math.sin(x / 640 + 2.1), Math.cos(x / 640 + 2.1), Math.sin(x / 310), Math.cos(x / 310)][k % 5]; });
+  const row = Float64Array.from({length: rows * 5}, (_, k) => { const z = z0 + (Math.floor(k / 5) + .5) * cell; return [.14 * Math.sin(z / 1400 + .4), Math.sin(z / 640), Math.cos(z / 640), Math.sin(z / 155), Math.cos(z / 155)][k % 5]; });
+  return (i, j) => { const k = i * 5, r = j * 5; return depth * (1 + row[r] * col[k] + .08 * (col[k + 1] * row[r + 2] - col[k + 2] * row[r + 1]) + .05 * (col[k + 3] * row[r + 4] + col[k + 4] * row[r + 3])); };
+}
+// An atoll drawn in zones (reef-zones.js), on one grid: depth, reef and how far into the lagoon each cell lies, out to
+// FRONT metres beyond the rim. A place's grids are asked for again by every scene that stands in it, so each is kept.
+const FRONT = 700, zoned = new WeakMap();
+function zonesOn(grid, lagoon) {
+  const kept = zoned.get(lagoon) ?? zoned.set(lagoon, new Map()).get(lagoon);
+  if (kept.has(grid)) return kept.get(grid);
+  const {x0, z0, cell, cols, rows} = grid, n = cols * rows, within = new Uint8Array(n), from = roughlyBeside(grid, lagoon.rim), floor = floorOf(grid, lagoon.depth), {patches} = lagoon;
+  fill(grid, lagoon.outline, lagoon.bounds, within);
+  const out = {depth: new Float32Array(n).fill(DEEP), reef: new Float32Array(n), inner: new Uint8Array(n)}, zone = {};
+  for (let j = 0, o = 0; j < rows; j++) for (let i = 0; i < cols; i++, o++) {
+    if (!within[o] && from[o] > FRONT) continue;
+    const x = x0 + (i + .5) * cell, z = z0 + (j + .5) * cell, bed = within[o] ? floor(i, j) : DEEP;
+    reefZone(lagoon.zones, x, z, within[o] ? from[o] : -from[o], bed, zone);
+    let d = zone.depth;
+    const open = patches && within[o] ? smooth(.93, 1, zone.inner) * (patches.share?.(x, z) ?? 1) : 0;
+    if (open > .01) d = Math.min(d, bed + (Math.min(bed, patchReef(x, z, patches)) - bed) * open);
+    out.depth[o] = d; out.reef[o] = zone.reef; out.inner[o] = Math.round(255 * zone.inner);
+  }
+  kept.set(grid, out);
+  return out;
+}
+
 // What a set of lands, shoals, lagoons, channels and plumes makes of the water on one grid
 // ({x0, z0, cell, cols, rows}): distance to the shore, depth, how the nearest shore takes the sea, reef and
 // sediment. `rawDepth` is the depth before it is softened, which is what stops a wave.
-function fieldsOn(grid, {lands = [], shoals = [], lagoons = [], channels = [], plumes = []}) {
+function fieldsOn(grid, {lands = [], shoals = [], lagoons = [], channels = [], plumes = [], soundings = []}) {
   const {x0, z0, cell, cols, rows} = grid, n = cols * rows, x1 = x0 + cols * cell, z1 = z0 + rows * cell;
   const X = i => x0 + (i + .5) * cell, Z = j => z0 + (j + .5) * cell;
   // 1. Where the land is: every outline filled at the cell centres.
@@ -296,28 +327,29 @@ function fieldsOn(grid, {lands = [], shoals = [], lagoons = [], channels = [], p
   const basin = lagoons.some(l => l.reef && l.rim) ? new Uint8Array(n) : null;
   for (const lagoon of lagoons) {
     lagoon.bounds ??= boundsOf(lagoon.outline);
-    const q = lagoon.bounds;
-    if (q[2] < x0 || q[0] > x1 || q[3] < z0 || q[1] > z1) continue;
-    const within = new Uint8Array(n), from = lagoon.rim ? roughlyBeside(grid, lagoon.rim) : null, {apron} = lagoon;
+    const q = lagoon.bounds, past = lagoon.zones ? FRONT : 0;
+    if (q[2] < x0 - past || q[0] > x1 + past || q[3] < z0 - past || q[1] > z1 + past) continue;
+    if (lagoon.zones) {
+      const z = zonesOn(grid, lagoon);
+      for (let o = 0; o < n; o++) if (z.depth[o] < DEEP) { if (z.depth[o] < depth[o]) depth[o] = z.depth[o]; if (z.reef[o] > reef[o]) reef[o] = z.reef[o]; basin[o] = Math.max(basin[o], z.inner[o]); }
+      continue;
+    }
+    const within = new Uint8Array(n), from = lagoon.rim ? roughlyBeside(grid, lagoon.rim) : null, {apron} = lagoon, floor = floorOf(grid, lagoon.depth);
     fill(grid, lagoon.outline, q, within);
-    // the floor rolls: 1 + .14 sin(x / 1900 + 1.3) sin(z / 1400 + .4) + .08 sin((x - z) / 640 + 2.1) + .05 sin((x + 2z) / 310),
-    // from the sines and cosines of each column and row
-    const col = Float64Array.from({length: cols * 5}, (_, k) => { const x = X(Math.floor(k / 5)); return [Math.sin(x / 1900 + 1.3), Math.sin(x / 640 + 2.1), Math.cos(x / 640 + 2.1), Math.sin(x / 310), Math.cos(x / 310)][k % 5]; });
-    for (let j = 0, o = 0; j < rows; j++) {
-      const z = Z(j), a = .14 * Math.sin(z / 1400 + .4), sb = Math.sin(z / 640), cb = Math.cos(z / 640), sc = Math.sin(z / 155), cc = Math.cos(z / 155);
-      for (let i = 0, k = 0; i < cols; i++, o++, k += 5) {
-        if (!within[o]) continue;
-        const floor = lagoon.depth * (1 + a * col[k] + .08 * (col[k + 1] * cb - col[k + 2] * sb) + .05 * (col[k + 3] * cc + col[k + 4] * sc));
-        let d = floor;
-        if (from && from[o] < apron.width) { const rise = 1 - smooth(0, apron.width, from[o]); d = floor - (floor - apron.depth) * rise * Math.sqrt(rise); }
-        if (d < depth[o]) depth[o] = d;
-        if (lagoon.reef) {
-          reef[o] = 1;
-          if (from) basin[o] = Math.round(255 * smooth(.21, .98, from[o] / apron.width));
-        }
+    for (let j = 0, o = 0; j < rows; j++) for (let i = 0; i < cols; i++, o++) {
+      if (!within[o]) continue;
+      let d = floor(i, j);
+      if (from && from[o] < apron.width) { const rise = 1 - smooth(0, apron.width, from[o]); d -= (d - apron.depth) * rise * Math.sqrt(rise); }
+      if (d < depth[o]) depth[o] = d;
+      if (lagoon.reef) {
+        reef[o] = 1;
+        if (from) basin[o] = Math.round(255 * smooth(.21, .98, from[o] / apron.width));
       }
     }
   }
+  // Measured depth goes over everything drawn above it. A sounding is {at(x, z)}: metres of water at a point in this
+  // chart's metres, or NaN where the survey has none. (Baked bathymetry tiles come in here.)
+  for (const {at} of soundings) for (let j = 0, o = 0; j < rows; j++) for (let i = 0; i < cols; i++, o++) { const d = at(X(i), Z(j)); if (d === d) depth[o] = Math.max(0, Math.min(DEEP, d)); }
   // A channel is cut through whatever shoals it crosses: it can only deepen.
   for (const ch of channels) {
     const from = pathDistance(ch.path), half = ch.width / 2;
@@ -447,7 +479,7 @@ function openChart() {
 // Returns textures for the shader and the same fields for anyone who asks in metres.
 // `whole` charts everything the scene declared at the cell size its frame would have had, so that a reef or a
 // runway that runs out of the frame still has its shallows and its surf when the picture is wider than the site.
-export function chartOf({lands = [], shoals = [], lagoons = [], channels = [], plumes = []}, extent, wind, swell, {whole = false} = {}) {
+export function chartOf({lands = [], shoals = [], lagoons = [], channels = [], plumes = [], soundings = []}, extent, wind, swell, {whole = false} = {}) {
   const open = () => ({...openChart(), swellFrom: swell.from});
   if (!lands.length && !shoals.length && !plumes.length && !lagoons.length) return open();
   // the charted box: everything the scene declared, with room for the sea to settle, inside twice the frame
@@ -470,7 +502,7 @@ export function chartOf({lands = [], shoals = [], lagoons = [], channels = [], p
   const [x0, z0] = b, width = b[2] - b[0], height = b[3] - b[1];
   if (!(width > 0 && height > 0)) return open();
   const cell = Math.max(Math.min(Math.max(width, height), whole ? extent * 2.1 : Infinity) / 448, Math.max(width, height) / 1024), cols = Math.max(2, Math.ceil(width / cell)), rows = Math.max(2, Math.ceil(height / cell));
-  const grid = {x0, z0, cell, cols, rows}, fields = fieldsOn(grid, {lands, shoals, lagoons, channels, plumes});
+  const grid = {x0, z0, cell, cols, rows}, fields = fieldsOn(grid, {lands, shoals, lagoons, channels, plumes, soundings});
   Object.assign(fields, exposureOn(grid, fields.rawDepth, wind, swell));
   const {chart, bed} = textured(written(fields, grid));
   const at = (x, z) => x < b[0] || x > b[2] || z < b[1] || z > b[3] ? {...OPEN} : reading(grid, fields, x, z);
@@ -532,7 +564,7 @@ const boxOf = (grid, ox = 0, oz = 0) => [grid.x0 - ox, grid.z0 - oz, grid.cols *
 // it and charts only its own window, and that only if it has something of its own in the water.
 function standingChart(place, records, siteName, own, shared) {
   const made = placeChart(place, records), site = place.sites[siteName], here = made.windows[siteName], added = own.lands.length + own.shoals.length + own.plumes.length > 0;
-  const mine = added ? windowFields(made, here.grid, {lands: [...records.lands, ...own.lands], shoals: [...records.shoals, ...own.shoals], lagoons: records.lagoons, channels: records.channels, plumes: own.plumes}) : here.fields;
+  const mine = added ? windowFields(made, here.grid, {lands: [...records.lands, ...own.lands], shoals: [...records.shoals, ...own.shoals], lagoons: records.lagoons, channels: records.channels, soundings: records.soundings, plumes: own.plumes}) : here.fields;
   const read = (x, z) => {
     const px = x + site.x, pz = z + site.z;
     if (holds(here.grid, px, pz)) return reading(here.grid, mine, px, pz);
@@ -663,6 +695,25 @@ float wfHills(sampler2D bedMap, vec4 box, vec2 wp, vec3 bounce, float shore, flo
   return smoothstep(-m, m, top - grade) * smoothstep(0., m, top);
 }
 `;
+// Lays the charts in reach over what is known of the water at `at`.
+const layCharts = (at, world) => world ? /* glsl */`
+    // A third island fits a broad shot. Its chart borrows the second
+    // inset pair only when those detail windows are not in use.
+    if (wfChartBoxC.z > 0.) {
+      wfLay(wfInsetB, wfInsetBedB, wfChartBoxC, wfInsetB, wfInsetBedB, wfInsetBoxB, 1., ${at}, chart, bed, charted);
+    }
+    // Two scenes' charts may cover this water. The closer study goes on top: a scene's chart of its own site
+    // over another's chart of the whole place, otherwise the chart of the scene the sensor is on.
+    if (wfBOver > .5) {
+      wfLay(wfChart, wfBed, wfChartBox, wfInset, wfInsetBed, wfInsetBox, 1., ${at}, chart, bed, charted);
+      wfLay(wfChartB, wfBedB, wfChartBoxB, wfInsetB, wfInsetBedB, wfInsetBoxB, wfUseB, ${at}, chart, bed, charted);
+    } else {
+      wfLay(wfChartB, wfBedB, wfChartBoxB, wfInsetB, wfInsetBedB, wfInsetBoxB, wfUseB, ${at}, chart, bed, charted);
+      wfLay(wfChart, wfBed, wfChartBox, wfInset, wfInsetBed, wfInsetBox, 1., ${at}, chart, bed, charted);
+    }
+` : /* glsl */`
+    wfLay(wfChart, wfBed, wfChartBox, wfInset, wfInsetBed, wfInsetBox, 1., ${at}, chart, bed, charted);
+`;
 const seaMain = /* glsl */`
   vec2 wp = wfWorld.xz;
   float wfPixel = max(length(dFdx(wp)), length(dFdy(wp)));               // metres of sea under one pixel
@@ -674,25 +725,17 @@ const seaMain = /* glsl */`
     float wfShoreW = wfMapCoast(wp, wfPixel).x;
     chart = vec4(min(wfShoreW, 1e3), wfShoreW < 60. ? .04 + .05 * max(wfShoreW, 0.) : min(${DEEP}., 3. + (wfShoreW - 60.) * .32), 1., 1.);
     bed = vec4(0., 0., 1. - smoothstep(300., 400., wfShoreW), 0.);
-    // A third island fits a broad shot. Its chart borrows the second
-    // inset pair only when those detail windows are not in use.
-    if (wfChartBoxC.z > 0.) {
-      wfLay(wfInsetB, wfInsetBedB, wfChartBoxC, wfInsetB, wfInsetBedB, wfInsetBoxB, 1., wp, chart, bed, charted);
-    }
-    // Two scenes' charts may cover this water. The closer study goes on top: a scene's chart of its own site
-    // over another's chart of the whole place, otherwise the chart of the scene the sensor is on.
-    if (wfBOver > .5) {
-      wfLay(wfChart, wfBed, wfChartBox, wfInset, wfInsetBed, wfInsetBox, 1., wp, chart, bed, charted);
-      wfLay(wfChartB, wfBedB, wfChartBoxB, wfInsetB, wfInsetBedB, wfInsetBoxB, wfUseB, wp, chart, bed, charted);
-    } else {
-      wfLay(wfChartB, wfBedB, wfChartBoxB, wfInsetB, wfInsetBedB, wfInsetBoxB, wfUseB, wp, chart, bed, charted);
-      wfLay(wfChart, wfBed, wfChartBox, wfInset, wfInsetBed, wfInsetBox, 1., wp, chart, bed, charted);
-    }
+    ${layCharts('wp', true)}
     if (charted < .01 && wfShoreW < -70.) discard;        // well inland: the land covers it
     float coastal = 1.;
   #else
-    wfLay(wfChart, wfBed, wfChartBox, wfInset, wfInsetBed, wfInsetBox, 1., wp, chart, bed, charted);
+    ${layCharts('wp', false)}
     float coastal = charted;
+  #endif
+  #ifdef WF_WORLD
+    ${reefEdge(at => layCharts(at, true))}
+  #else
+    ${reefEdge(at => layCharts(at, false))}
   #endif
   float clearBay = 0.;
   if (wfIsland > .5) {
@@ -740,9 +783,15 @@ const seaMain = /* glsl */`
     crest += t.a * (i == 0 ? .5 : i == 1 ? .32 : i == 2 ? .18 : 0.);
   }
   float swellEnergy = expSwell * smoothstep(.3, 2.5, depth) * (1. + .8 * smoothstep(14., 3., depth));
+  // A swell comes in groups: each train rises and dies over a few of its own lengths and slips a little out of step
+  // from one group to the next, so its crests are short and no row of them runs across the picture.
+  float rollLength = 6.2832 / max(length(wfTrain[0].xy), 1e-4);
+  vec2 rollAt = vec2(dot(wp, wfSwellFrom), dot(wp, vec2(-wfSwellFrom.y, wfSwellFrom.x))) / rollLength + 1.1 * (broad.rb - .5) + .8 * (wfGrain(seaXY / 1130.).rg - .5);
+  vec4 groups = wfGrain(rollAt / vec2(2.7, 2.1) + 3.3), slips = wfGrain(rollAt / vec2(3.9, 1.7) + 8.6);
   for (int i = 0; i < 4; i++) {
     float k = length(wfTrain[i].xy), seen = 1. - smoothstep(.16, .42, wfPixel * k / 6.2832), a = wfTrain[i].z * swellEnergy;
-    swellSlope += wfTrain[i].xy / k * a * seen * cos(dot(waveXY, wfTrain[i].xy) - wfTrain[i].w);
+    if (wfSensor < .5) a *= .1 + 1.75 * groups[i];
+    swellSlope += wfTrain[i].xy / k * a * seen * cos(dot(waveXY, wfTrain[i].xy) - wfTrain[i].w + (wfSensor < .5 ? 7. * (slips[i] - .5) : 0.));
     rough += .5 * a * a * (1. - seen * seen);
   }
   slope += swellSlope;
@@ -782,126 +831,25 @@ const seaMain = /* glsl */`
     float sweep = abs(shore - lipDist - 2. * sin(wfGust.x * 450. + along * 5.));
     float trace = (1. - smoothstep(.13, 2.14, sweep)) * spray * (.33 + .64 * seaward);
     foam += surfable * ((surf * (.35 + .9 * lace) + swash * (.45 + .75 * lace)) *
-      (.25 + .75 * seaward) + edge * surfable + trace * surfable);
+      (.25 + .75 * seaward) + edge * surfable + trace * smoothstep(.72, .95, surfable));
   }
-  // a reef rim or a bar breaks the swell wherever the water shoals to wading depth with the sea behind it
-  float breaking = seaward * (1. - smoothstep(.45, 1.35, depth)) * smoothstep(.02, .3, depth) * smoothstep(.25, .7, seaward) * step(1.5, shore);
-  // Receding foam is torn into islands, then drawn off the bank
-  // in fine streaks. Average sub-pixel flecks out of wide shots.
-  float bubbly = mix(smoothstep(.28, .69, lace), .53, smoothstep(1., 5., wfPixel));
+  // A reef's edge, or a bar, breaks the swell where the water shoals to its own height with the sea behind it. Each wave
+  // breaks for itself: a line of white a few tens of metres long along the crest, thrown up afresh by the next one, with
+  // torn foam washing in over the flat behind it.
+  float bubbly = mix(smoothstep(.28, .69, lace), .53, smoothstep(1., 5., wfPixel));       // sub-pixel flecks average out of a wide shot
   float washover = smoothstep(.42, .72, .46 * along + .32 * lump.b + .22 * bubbly);
-  float rim = smoothstep(.55, 1.2, depth) * (1. - smoothstep(1.2, 2.9, depth));
-  // White lace along the crest, tapering into streaks over the flat.
-  float crestDepth = depth + .15 * (spray - .48) + .2 * (bubbly - .5);
-  float lips = smoothstep(.43, .73, crestDepth) * (1. - smoothstep(.81, 1.48, crestDepth));
-  float comb = smoothstep(.36, .78, .39 * current.g + .34 * crest + .27 * lace);
-  foam += breaking * (.22 + .87 * bubbly) * (.47 + .87 * along) *
-    (.019 + .9 * lips + .14 * comb + .48 * spray * lips);
-  foam += reef * rim * seaward * washover * (.23 + .64 * bubbly);
+  float behindCrest = charted > .01 ? clamp((charted - bed.a) * 12., 0., 1.) : 0.;
+  float exposedEdge = smoothstep(.3, .85, seaward) * step(1.5, shore) * (1. - behindCrest) * (reef > .02 ? steep : 1.);
+  if (exposedEdge > .01 && depth < 9.) {
+    float lipAt = depth + .7 * (spray - .5) + .5 * (lump.r - .5);
+    float broken = smoothstep(.4, .62, .55 * wfGrain(wp / 47. + wfGust * 9.).r + .45 * along);
+    float lips = smoothstep(.38, .62, lipAt) * (1. - smoothstep(1.3, 3.4, lipAt)) * broken;
+    float outerLine = smoothstep(2.2, 3.2, lipAt) * (1. - smoothstep(4., 6.5, lipAt)) * smoothstep(.6, .72, .6 * wfGrain(wp / 33. - wfGust * 9.).b + .4 * lump.a);
+    float bore = (1. - smoothstep(.42, .8, depth)) * smoothstep(.2, .36, depth) * smoothstep(.5, .74, .45 * wfGrain(wp / 23. + 7.).b + .3 * current.g + .25 * bubbly);
+    foam += exposedEdge * (lips * (.42 + .75 * bubbly) + .7 * outerLine * bubbly + .4 * bore * bubbly * washover);
+  }
   foam = clamp(foam, 0., 1.);
 
-  // ---- what the water column sends back: the bed seen through the depth of water over it, or the colour of
-  // deep water where the bed is out of sight. Red light dies in the first few metres, green carries, blue carries furthest.
-  vec2 rockXY = wp + (lump.rb - .5) * 16. + (broad.ga - .5) * 37.;
-  vec4 fine = wfGrain((seaXY + .9 * drift) / 4.3), head = wfGrain(rockXY / 13. + 11.);
-  // coral sand is nearly white; the bed of a mainland harbour is grey-brown mud
-  vec3 sand = mix(vec3(.25, .23, .17), vec3(.49, .45, .32), reef) * (.86 + .28 * lump.r);
-  // coral heads stand in clusters on a reef: dark olive knolls from a few metres to a few tens across, each in a halo of clean sand
-  float knoll = .48 * head.r + .28 * fine.g + .24 * lump.b;
-  float cluster = smoothstep(.34, .68, wfGrain((rockXY + drift) / 122. + 9.).a);
-  float heads = smoothstep(.53, .77, knoll) * cluster * smoothstep(.6, 1.6, depth);
-  float halo = smoothstep(.49, .62, knoll) * cluster * (1. - heads);
-  float grass = smoothstep(.56, .74, .65 * wfGrain(wp / 95. + 5.).g + .35 * lump.b) * smoothstep(1.2, 3., depth) * (1. - reef) * .5;
-  // a reef flat is pavement and rubble in wading depth: brown and olive with algae, streaked with sand, darkest at its seaward crest
-  vec2 warped = rockXY + (fine.rg - .5) * 5. + (head.ba - .5) * 15.;
-  vec4 turf = wfGrain(warped / 27. + 4.), rubble = wfGrain(wp / 1.3 + 2.), gravel = wfGrain(warped / 3.1);
-  float algal = smoothstep(.34, .66, .34 * turf.r + .22 * lump.a + .2 * gravel.b + .14 * fine.b + .1 * rubble.r);
-  float fingers = smoothstep(.14, .81, .45 * current.b + .38 * current.g + .17 * turf.r);
-  vec3 pavement = mix(vec3(.19, .19, .153), vec3(.071, .104, .09), algal) *
-    (.51 + .31 * rubble.g + .24 * gravel.r + .39 * fingers);
-  pavement = mix(pavement, sand * .8, smoothstep(.6, .78, .45 * broad.b + .35 * turf.g + .2 * gravel.g) * .7);
-  float flat_ = reef * (1. - smoothstep(.66, 2.25, depth + 1.21 * (fingers - .5))) * (.92 + .08 * broad.g);
-  vec3 floorTint = mix(sand * (1. + .12 * halo), pavement, flat_);
-  floorTint = mix(floorTint, vec3(.085, .1, .055), max(reef * heads * .8, grass));
-  float wisps = .55 + .9 * wfGrain(wp / 140. + lump.rg * .6).r;
-  float murk = (1. - reef) * (.085 + .25 * (1. - expSwell)) * (1. - smoothstep(0., 700., shore)) * coastal;       // harbour and inshore water is never clear
-  murk *= 1. - .86 * clearBay;
-  float silt = clamp(turbid * wisps + murk, 0., 1.);
-  vec3 clarity = vec3(.34, .062, .036) + silt * vec3(.5, .55, .7);
-  // harbour murk is grey-green; fines from coral sand are milky and bright
-  vec3 body = mix(mix(wfDeep, vec3(.2, .23, .16), murk * .35), vec3(.4, .5, .44), clamp(turbid * wisps, 0., 1.));
-  // Deep blue gullies cut between the banks. Sunlit lobes of sand and
-  // olive coral darken towards the drop-off instead of ending in a disc.
-  vec2 groove = mat2(.45, .893, -.893, .45) * (rockXY + 11. * turf.rg);
-  vec4 ridges = wfGrain(groove / vec2(114., 32.));
-  float gutter = smoothstep(.27, .76, .52 * ridges.a + .31 * broad.g + .17 * turf.b);
-  float transition = smoothstep(1.4, 4.1, depth) * smoothstep(8., 206., shore);
-  float cleft = smoothstep(.32, .84, .33 * broad.g + .27 * turf.g + .4 * ridges.r);
-  float highBank = smoothstep(3.6, 9., depth) * (1. - smoothstep(400., 830., shore));
-  float lagoon = smoothstep(8., 14., depth) * (1. - smoothstep(21., 30., depth));
-  float lens = 1. + reef * transition * (.22 + .82 * gutter + 1.28 * cleft);
-  lens = mix(lens, 1.2 + .65 * gutter, lagoon);
-  lens += 1.2 * reef * highBank * (1. - smoothstep(.3, .56, surfable));
-  vec3 attenuation = exp(-2.1 * clarity * depth * lens);
-  // Fine sediment from an inland river absorbs blue light. Use the
-  // chart's plume for the river's meanders and its fan at the mouth.
-  if (wfEstuary > .5) {
-    float mud = smoothstep(.025,.51,turbid * (.73+.27*wisps));
-    // The river has only a short fetch. Keep the bright line of
-    // breakers on the open strand and let it die out upriver.
-    foam *= 1. - .984 * mud * (1. - smoothstep(.08,.62,expSwell));
-    vec3 clay = mix(vec3(.046,.07,.064),vec3(.105,.068,.054),smoothstep(.38,.83,.65*broad.r+.35*ridges.a));
-    if (wfEstuary > 1.5) clay = mix(vec3(.079,.188,.168),vec3(.253,.357,.288),.54*broad.g+.46*ridges.b);
-    body = mix(body,clay*(.69+.39*wisps),mud);
-    floorTint = mix(floorTint,vec3(.108,.078,.042)*(.82+.27*turf.b),mud);
-  }
-  vec3 column = body + (floorTint - body) * attenuation;
-  // The broad turquoise inner slope, darker blue holes in the lagoon
-  // and the pale green tongues of sand beside the reef flat. Reuse the
-  // seabed grain so the two sizes of colour follow the same ledges.
-  float shelf = smoothstep(.65, 3.1, depth) * (1. - smoothstep(6., 22., depth * lens));
-  float pools = smoothstep(.32, .77, .35 * broad.a + .2 * lump.g + .2 * turf.b + .25 * ridges.g);
-  float clearReef = reef * (1. - silt);
-  column *= 1. - .35 * pools * clearReef * smoothstep(4., 14., depth);
-  column = mix(column, vec3(.01, .218, .255), shelf * clearReef * (.42 - .21 * pools) * (1. - heads));
-  column += vec3(.025, .043, .047) * clearReef * halo * shelf;
-  // Dissolved minerals lend deeper lagoon water a cool translucent blue.
-  column += vec3(.001, .019, .027) * clearReef * lagoon * (1. - pools);
-  // Sand channels run across the shelf between broken coral heads.
-  // Warp both scales by the same bed contours so they join naturally.
-  float beach = smoothstep(.43, .71, .38 * turf.a + .36 * head.b + .26 * fine.r);
-  float clearShelf = shelf * clearReef * (1. - heads);
-  column = mix(column, vec3(.048, .394, .389), .37 * clearShelf * beach * (1. - pools));
-  column = mix(column, vec3(.012, .12, .22), .34 * clearShelf * pools);
-  // Blue water drops away sharply on the exposed side. Fine pale sand
-  // settled behind the same crest colours the bottom of sheltered pools.
-  float oceanSide = smoothstep(.52, .93, seaward) * smoothstep(32., 193., shore);
-  float apron = smoothstep(1.2, 3.8, depth) * (1. - smoothstep(6., 10., depth));
-  column = mix(column, wfDeep, .64 * clearReef * apron * oceanSide);
-  column = mix(column, vec3(.014, .281, .276), .38 * clearReef * apron *
-    (1. - oceanSide) * (1. - heads) * smoothstep(42., 214., shore));
-  // Backlit sand, troughs and small sparkles moving over the floor.
-  // Thin patterns are averaged into the broad colour in wide pictures.
-  float focus = 1. - smoothstep(.12, 1.2, wfPixel);
-  float shafts = 1. - smoothstep(.5, 6.7, depth);
-  float waveLens = smoothstep(.63, .95, .58 * gravel.a + .24 * fine.g + .18 * crest);
-  float ray = 1. - smoothstep(.018, .125, abs(.41 * rubble.g + .29 * gravel.a + .3 * lace - .48));
-  column *= 1. + (waveLens * .29 + (ray - .25) * .16) * shafts * focus * (1. - silt);
-  // The tideline shadows the foot of an exposed wall or stone beach.
-  float wall = 1. - smoothstep(0., 3.8 + 3.2 * lump.r, abs(shore));
-  column *= 1. - .48 * wall * (1. - surfable * .75);
-  // A little yellow light makes it through to the white coral sand
-  // under the knee-deep tidal flats in a clear tropical bay.
-  float tidalFlat = clearBay * (1. - smoothstep(.45, 2.5, depth)) * (1. - grass);
-  column *= vec3(1. + .19 * tidalFlat, 1. + .12 * tidalFlat, 1. - .21 * tidalFlat);
-  // Long streaks of reflected sky between darker gusts. Use a wind
-  // frame to keep the streaks fixed to the sea when the camera turns.
-  vec2 windUV = vec2(dot(wp, wfWind.xy), dot(wp, vec2(-wfWind.y, wfWind.x)));
-  vec4 lanes = wfGrain(windUV / vec2(82., 8.) + 1.6 * lump.rg + wfGust * 4.);
-  float line = smoothstep(.53, .92, .67 * lanes.r + .33 * lace);
-  float glitterLane = line * smoothstep(.1, .82, energy) * (1. - smoothstep(4., 15., wfPixel));
-  column *= .85 + .18 * gust + .11 * broad.b + .18 * glitterLane;
-  column += vec3(.006, .013, .014) * glitterLane;
 `;
 const seaFragment = /* glsl */`
   ${seaMain}
@@ -911,25 +859,12 @@ const seaFragment = /* glsl */`
   float wet = wfWeather.y * (.75 + .5 * wfGrain(wp / 9. + wfGust * 60.).b);
   rough += .05 * wet;
   if (wfSensor < .5) {
+    // a wind frame, for what the wind draws out: spray, and the windrows of a hard blow
+    vec2 windUV = vec2(dot(wp, wfWind.xy), dot(wp, vec2(-wfWind.y, wfWind.x)));
+    vec4 lanes = wfGrain(windUV / vec2(82., 8.) + 1.6 * lump.rg + wfGust * 4.);
+    ${bedColour}
     ${showerFragment}
     if (wfIsland < .5 && wfEstuary < .5 && charted > .01 && clearReef > .02) {
-      // The inner shelf runs underwater for some distance behind the
-      // crest. Farther in, only crowns of the small reefs catch the sun.
-      float inner = max(0., charted - bed.a);
-      if (inner > 0.) {
-        float cover = smoothstep(.32,.78,.54*broad.g+.31*ridges.g+.15*turf.b);
-        float crowns = smoothstep(.52,.77,.34*broad.b+.37*lump.a+.29*head.r);
-        float tint = mix(.71,.96,cover) * (1. - .61*crowns);
-        vec3 blue = mix(vec3(.007,.061,.117),wfDeep,.58*cover);
-        // Sand plumes spill past the apron, breaking the outline of the
-        // shallow heads while the channels retain their dark blue colour.
-        float spill = smoothstep(.02,.13,inner) * (1.-smoothstep(.31,.83,inner));
-        vec3 cyan = mix(vec3(.014,.256,.258),vec3(.01,.16,.21),cover);
-        float tongue = spill * clearReef * smoothstep(1.,3.,depth) * (1.-smoothstep(7.2,14.,depth));
-        column = mix(column,cyan,tongue*(.68-.33*heads));
-        float pool = smoothstep(.18,.83,inner+.22*(gutter-.5)+.12*(turf.b-.5));
-        column = mix(column,blue,clearReef*pool*tint);
-      }
       // Close enough to see through individual moving ripples. Small
       // shell fragments sit on the sand, in the gaps between algae.
       if (wfPixel < .77 && depth < 4.) {
@@ -1019,6 +954,8 @@ const seaFragment = /* glsl */`
         heaven = mix(heaven, slopeTint, reflected * .93);
         glitter *= 1. - .91 * reflected;
       }
+      // (a facet that throws the sun is white whatever the water round it)
+      glitter = mix(glitter, vec3(dot(glitter, vec3(.3, .59, .11))), .6);
       wfShine = (heaven * mirror + glitter) * (1. - foam) * (1. - .55 * wet);
       wfThrough = 1. - mirror * (1. - foam);
       // Wave faces turned to the sun are a little brighter than those turned away, in or out of the glitter.
@@ -1033,6 +970,9 @@ const seaFragment = /* glsl */`
       vec3 radarWay = inverseTransformDirection(directionalLights[0].direction, viewMatrix);
       ripple *= 1. + clamp(5. * dot(slope, radarWay.xz), -.75, 2.);
     #endif
+    vec2 windUV = vec2(dot(wp, wfWind.xy), dot(wp, vec2(-wfWind.y, wfWind.x)));
+    vec4 lanes = wfGrain(windUV / vec2(82., 8.) + 1.6 * lump.rg + wfGust * 4.);
+    float glitterLane = smoothstep(.53, .92, .67 * lanes.r + .33 * lace) * smoothstep(.1, .82, energy) * (1. - smoothstep(4., 15., wfPixel));
     ripple *= .86 + .26 * lanes.b + .18 * glitterLane;
     diffuseColor.rgb = vec3(pow(clamp(ripple + .54 * foam, 0., 1.), 1.6));
   } else {
@@ -1048,7 +988,7 @@ function seaMaterial(uniforms, name, world = false) {
     shader.vertexShader = 'varying vec3 wfWorld;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nwfWorld = (modelMatrix * vec4(transformed, 1.)).xyz;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\n' + (world ? '#define WF_WORLD\n' : '') + seaPars
-        + (world ? worldPars + 'uniform sampler2D wfChartB, wfBedB, wfInsetB, wfInsetBedB;\nuniform vec4 wfChartBoxB, wfInsetBoxB[2], wfChartBoxC;\nuniform float wfUseB, wfBOver;\n' : '') + seaReach(world) + seaReflection + showerPars
+        + (world ? worldPars + 'uniform sampler2D wfChartB, wfBedB, wfInsetB, wfInsetBedB;\nuniform vec4 wfChartBoxB, wfInsetBoxB[2], wfChartBoxC;\nuniform float wfUseB, wfBOver;\n' : '') + seaReach(world) + seaReflection + bedPars + showerPars
         + (uniforms.wfUseNativeSea ? '\n#define WF_NATIVE_SEA\n' + nativeSeaPars : ''))
       .replace('#include <normal_pars_fragment>', '#include <normal_pars_fragment>\n')
       .replace('#include <color_fragment>', seaFragment)
