@@ -975,10 +975,10 @@ const seaFragment = /* glsl */`
       // From kilometres off a ruffled sea and a slick mirror different parts of the sky, which is what makes wind lanes
       // and gusts plain to see on it; and the caps too small to draw still leave a scatter of pale specks.
       if (afar > 0.) {
-        float lane = .62 * (airs - .5) + .38 * (gust - .5), speck = wfGrain(seaXY / 205. + .7 * broad.rg).a * wfGrain(wp / 317. + 4.3).g;
+        float lane = .62 * (airs - .5) + .38 * (gust - .5), speck = wfGrain(seaXY / 21. + 1.3 * broad.rg).a * wfGrain(windUV / vec2(47., 17.) + 4.3).g;
         mirror *= clamp(1. - afar * 3.1 * lane, .4, 1.8);
         diffuseColor.rgb *= clamp(1. + afar * 1.5 * lane, .6, 1.5);
-        diffuseColor.rgb += vec3(.17) * afar * smoothstep(.3, .52, speck * (.7 + .6 * energy)) * smoothstep(4., 9., wfWind.z) * (1. - smoothstep(30., 90., wfPixel));
+        diffuseColor.rgb += vec3(.09) * afar * smoothstep(.4, .7, speck * (.55 + .5 * gust)) * smoothstep(4., 9., wfWind.z) * (1. - smoothstep(14., 34., wfPixel));
       }
       wfShine = (heaven * mirror + glitter) * (1. - foam) * (1. - .55 * wet);
       wfThrough = 1. - mirror * (1. - foam);

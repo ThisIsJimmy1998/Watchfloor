@@ -76,8 +76,8 @@ float wfDust(vec2 p) {
 }
 vec3 wfPrint(vec3 c) {
   c = clamp(c, 0., 1.);
-  c += .9 * c * (1. - c) * (c - .36);                         // darker below a third, brighter above it, neither end burnt or crushed
-  return max(c - .018, 0.) / .982;                            // and a black point: what the deepest shade shows is black
+  c += .8 * c * (1. - c) * (c - .35);                         // darker below a third, brighter above it, neither end burnt or crushed
+  return max(c - .012, 0.) / .988;                            // and a black point: what the deepest shade shows is black
 }
 vec3 wfDetector(vec3 c, vec2 p, float much) {
   float light = dot(c, vec3(.2126, .7152, .0722)), a = wfDust(p), b = wfDust(p.yx + vec2(15., 97.));
@@ -139,7 +139,7 @@ void main() {
 
   // A compact lens spread in linear light: no edge is sharper than the optics and the smear of the platform allow.
   // Colour is delivered at half the detail of brightness, as every image and video format has it.
-  vec3 radiance = mix(core, surround, .21);
+  vec3 radiance = mix(core, surround, mode == 2 ? .21 : .16);
   if (mode == 0) {
     vec3 chroma = mix(radiance, surround, .62);
     float l = luminanceOf(radiance);

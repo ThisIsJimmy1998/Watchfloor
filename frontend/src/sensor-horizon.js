@@ -187,6 +187,9 @@ export function landChart(frame, rings = null, lakes = null) {
 }
 
 // ------------------------------------------------------------------------------------------------------ shaders
+// (the share of the path's light taken out of a free look. A little more of the red than a plan picture loses: what is left of a
+// path ten times as long would otherwise be violet)
+const TAKEN_AHEAD = [HAZE_TAKEN[0] + .13, HAZE_TAKEN[1] + .02, HAZE_TAKEN[2] - .05];
 const quad = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }';
 const f = v => Number.isInteger(v) ? v + '.' : String(v);
 const vec = v => `vec3(${v.map(f).join(', ')})`;
@@ -397,10 +400,10 @@ vec2 column(float y, float t) {
 float dehaze(float up) { return smoothstep(.01, .36, -up) * smoothstep(900., 4000., hAlt); }
 // (from high up the light of a long path over the ground is also balanced toward grey, as a camera's own white balance
 // and its broad colour bands leave it: three pure wavelengths make a hundred kilometres of air violet)
-vec3 balanced(vec3 T) { return mix(T, vec3(dot(T, vec3(.2126, .7152, .0722))), .5 * smoothstep(500., 3500., hAlt)); }
+vec3 balanced(vec3 T) { return mix(T, vec3(dot(T, vec3(.2126, .7152, .0722))), .3 * smoothstep(500., 3500., hAlt)); }
 vec3 cleaned(vec3 L, float up) {
   float l = dot(L, vec3(.2126, .7152, .0722));
-  return mix(L, l * vec3(.86, 1.01, 1.2), .5 * smoothstep(500., 3500., hAlt)) * (1. - ${vec(HAZE_TAKEN)} * dehaze(up));
+  return mix(L, l * vec3(.86, 1.01, 1.2), .3 * smoothstep(500., 3500., hAlt)) * (1. - ${vec(TAKEN_AHEAD)} * dehaze(up));
 }
 float lum(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
 `;
@@ -472,6 +475,13 @@ void air(vec3 d, float b, float tEnd, out vec3 scat, out vec3 trans) {
 }
 
 #ifdef CLOUDS
+// How far the curls of a cloud stand out of it (its outline, coarse and fine; its top, in metres) and how much a closed
+// deck smooths them. A thermal picture keeps the clouds it was matched with.
+#ifdef THERMAL
+  const vec4 CURL = vec4(.118, .044, 565., 185.), CALM = vec4(.5, .6, .95, 0.);
+#else
+  const vec4 CURL = vec4(.07, .02, 460., 60.), CALM = vec4(.7, .45, .92, .014);
+#endif
 const float EDGE_LOD = 7.2, MASS = 97000., CELL0 = 30000., CELL1 = 42000., FINE = 9400., ROUND = 6.283185307 * RK;
 // The cloud standing over a place of the map. 'a' how much of the place is under it (1 inside a cloud; between 0
 // and 1 at an edge, and where the reading is too broad to hold single clouds); 'core' how deep inside one; 'top'
@@ -624,7 +634,7 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
       value = deckSheet(turns, origin, max(lod, EDGE_LOD));
     #endif
   }
-  float e = value - thresholdOf(cover), blur = smoothstep(9.5, 13., lod), w = mix(.012, .1, blur);
+  float e = value - thresholdOf(cover), blur = smoothstep(9.5, 13., lod), w = mix(.012 + CALM.w * smoothstep(5.5, 8., lod), .1, blur);
   k.edge = e;
   if (brief == 1 || e < -w - .07) return k;                 // (no cloud stands here, and none of its heaps reaches)
   // the masses and the cells of the top, riding the wind
@@ -655,13 +665,13 @@ Cloud deckAt(vec2 m, float y, float lod, int brief) {
   if (lod < 9.) {
     vec3 at = foldsPoint(m, y);
     vec4 hull = textureLod(hFolds, at / 5350., max(0., lod - 6.38));
-    float shape = hull.r - .746, gain = (1. - smoothstep(6., 9., lod)) * (1. - .7 * smoothstep(.45, .92, cover));     // (a closed deck is smoother than cumulus)
+    float shape = hull.r - .746, gain = (1. - smoothstep(6., 9., lod)) * (1. - CALM.x * smoothstep(CALM.y, CALM.z, cover));     // (a closed deck is smoother than cumulus)
     // Erode the exposed flanks as well as the top. The coarse body
     // controls the lobe's width, small curls vary its outline with height.
     vec3 twist = vec3(.8*at.x-.6*at.z,at.y,.6*at.x+.8*at.z);
     float edge = textureLod(hFolds, twist / 1840. + (hull.gba-.5)*.066, max(.3,lod-4.85)).r - .746;
-    bump = mix(bump, .48 * bump + 565. * shape + 185. * edge, gain);
-    heap += (.07 * shape + .02 * edge) * gain;
+    bump = mix(bump, .48 * bump + CURL.z * shape + CURL.w * edge, gain);
+    heap += (CURL.x * shape + CURL.y * edge) * gain;
     // The curds on each head, and the shreds the dry air makes of its rim: finer the nearer the cloud is. They bite
     // into the thinning edge only, so the cloud stands where the rule's mask has it.
     if (lod < 5.8) {
@@ -1546,6 +1556,10 @@ void main() {
       // (past the size of a cap what is left is a scatter of pale specks, thicker where the wind is, and at last an even tone)
       float specks = hCaps * (.3 + 3.2 * smoothstep(.02, .3, facets.x + .5 * push.y));
       float foam = mix(mix(hCaps * .69, specks, 1. - smoothstep(40., 160., px)), caps, 1. - smoothstep(2.5, 19., px));
+      // Kilometres of ruffled water and of slick between, drawn out down the wind: from high up and far off it is the
+      // one thing that tells the sea from a painted board.
+      float airs = textureLod(hNoise, (wc + 2600. * bend) / vec2(37000., 9800.) + .17 + .3 * hSeaAt, max(0., lod - 6.)).r - .47;
+      sea *= clamp(1. + 1.9 * airs * smoothstep(5., 25., px), .5, 1.7);
       sea = mix(sea, vec3(.62) * (sunl * m0 + skyl) * .31831, clamp(foam, 0., 1.) * (1. - shore) * (1. - tidalWater));
       #ifdef SURVEY
       color = sea;
@@ -2497,7 +2511,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
       const M = [0, 1, 2].flatMap(r => [0, 1, 2].map(c => E[r] * T[c] + U[r] * T[3 + c] - N[r] * T[6 + c]));
       u.hSky.value.set(...M);
       u.hGal.value.set(...[0, 1, 2].flatMap(r => [0, 1, 2].map(c => GALACTIC[3 * r] * M[3 * c] + GALACTIC[3 * r + 1] * M[3 * c + 1] + GALACTIC[3 * r + 2] * M[3 * c + 2])));
-      u.hStar.value.set(faint, 3.2, .09);
+      u.hStar.value.set(faint, 2.7, .55);
       u.hMilky.value.set(.75, .83, 1).multiplyScalar(.13 * smooth(4.7, 5.8, faint) / u.hExpo.value);
       const key = Math.floor(ms / 600000);
       if (key !== wanderKey) {
@@ -2568,7 +2582,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
       renderer.setRenderTarget(fit(background,Math.ceil(rw/divisor),Math.ceil(rh/divisor)));
       renderer.render(farScene,flat);
     }
-    u.hStar.value.y = 3.2 * Math.max(1, rh / 800);
+    u.hStar.value.y = 2.7 * Math.max(1, rh / 800);
     if (!bright) { renderer.setRenderTarget(null); renderer.render(glassScene, flat); return; }
     fit(hdr, rw, rh);
     renderer.setRenderTarget(hdr); renderer.render(glassScene, flat);
