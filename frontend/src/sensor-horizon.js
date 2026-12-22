@@ -1405,7 +1405,10 @@ void main() {
         float freq = length(band.xy);
         float area = 1. - smoothstep(.52, 2.5, freq * px);
         float theta = dot(m + warp, band.xy) + band.z;
-        tip += band.xy * (area * band.w / freq) * cos(theta);
+        // (each train comes in groups a few of its own lengths long: an even one rules lines across the sea)
+        float group = textureLod(hNoise, (m + warp) * freq / 4800. * mat2(.8, .6, -.6, .8) + .23 * float(i), max(0., lod - 7.5)).r;
+        theta += 5. * (textureLod(hNoise, (m + warp).yx * freq / 3900. + .31 * float(i), max(0., lod - 7.5)).r - .5);
+        tip += band.xy * (area * band.w / freq) * cos(theta) * clamp(3.4 * group - .75, 0., 2.2);
         warp = vec2(warp.y, -warp.x) * .89;
       }
       // Small bright reflections break up the sun path. Ease out

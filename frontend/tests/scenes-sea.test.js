@@ -212,15 +212,15 @@ test('the two sites lie where the requirements say: the lee of the bank 9,017 m 
 });
 
 test('Scarborough Shoal is one triangular atoll: a rim awash round a lagoon, steep-to, with a single entrance', () => {
-  const scene = build('DREDGE', 'benign'), at = inAtoll(scene, PASS), step = 60, x0 = -14400, z0 = -16400, cols = 280, rows = 300;
+  const scene = build('DREDGE', 'benign'), at = inAtoll(scene, PASS), step = 60, x0 = -16800, z0 = -15400, cols = 320, rows = 285;
   // sound it on a 60 m grid: what is awash, what is lagoon, what is open sea
   const depth = new Float32Array(cols * rows), reef = new Uint8Array(cols * rows);
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const r = at(x0 + i * step, z0 + j * step); depth[j * cols + i] = r.depth; reef[j * cols + i] = r.reef > .5 ? 1 : 0; }
   const awash = depth.filter(d => d < 1).length * step * step / 1e6;
-  assert.ok(awash > 6 && awash < 14, `${awash.toFixed(1)} square kilometres of reef flat: a narrow rim`);
+  assert.ok(awash > 24 && awash < 38, `${awash.toFixed(1)} square kilometres of reef flat: a rim some hundreds of metres wide`);
   // flood the lagoon from its middle through anything a boat could cross; shut the pass and it must not reach the sea
   const flood = shut => {
-    const seen = new Uint8Array(cols * rows), start = Math.round((-7000 - z0) / step) * cols + Math.round((-6000 - x0) / step), queue = [start];
+    const seen = new Uint8Array(cols * rows), start = Math.round((-6000 - z0) / step) * cols + Math.round((-8000 - x0) / step), queue = [start];
     seen[start] = 1;
     let out = false, cells = 0;
     while (queue.length) {
@@ -238,18 +238,18 @@ test('Scarborough Shoal is one triangular atoll: a rim awash round a lagoon, ste
   const closed = flood(true), open = flood(false);
   assert.equal(closed.out, false, 'with the entrance shut the lagoon is closed all round');
   assert.equal(open.out, true, 'and through the entrance it opens to the sea');
-  assert.ok(closed.area > 105 && closed.area < 150, `a lagoon of ${closed.area.toFixed(0)} square kilometres`);
-  // its extent: some 14 km along the south side, 17 km from the south-east corner to the north point
+  assert.ok(closed.area > 75 && closed.area < 125, `a lagoon of ${closed.area.toFixed(0)} square kilometres`);
+  // its extent: some 16 km from the entrance to the west side, and 15 km from the entrance to the north-west corner (the satellite reference)
   let west = Infinity, east = -Infinity, north = Infinity, south = -Infinity;
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) if (depth[j * cols + i] < 1) { west = Math.min(west, x0 + i * step); east = Math.max(east, x0 + i * step); north = Math.min(north, z0 + j * step); south = Math.max(south, z0 + j * step); }
-  assert.ok(east - west > 13500 && east - west < 15000 && south - north > 15000 && south - north < 16500, `${east - west} m by ${south - north} m`);
+  assert.ok(east - west > 15500 && east - west < 17500 && south - north > 13800 && south - north < 15500, `${east - west} m by ${south - north} m`);
   // the lagoon has depth and coral in it; outside the rim the bottom falls away within a few hundred metres
-  const middle = at(-6000, -7000);
+  const middle = at(-8000, -6000);
   assert.ok(middle.depth > 9 && middle.depth < 22 && middle.reef > .9 && middle.swell < .05, 'the middle of the lagoon');
   let patches = 0;
   for (let j = 1; j < rows - 1; j++) for (let i = 1; i < cols - 1; i++) { const o = j * cols + i; if (depth[o] < 4 && depth[o] > 0 && depth[o - 4] > 8 && depth[o + 4] > 8 && depth[o - 4 * cols] > 8 && depth[o + 4 * cols] > 8) patches++; }
   assert.ok(patches > 60, `${patches} soundings on patch reefs standing in the lagoon`);
-  for (const [x, z, ox, oz] of [[975, -700, 1, 0], [150, -6600, .95, -.3], [-6300, -15150, 0, -1], [-12600, -7200, -.9, -.4], [-9077, -3547, 0, 1]])
+  for (const [x, z, ox, oz] of [[975, -700, 1, 0], [-3250, -5950, .5, -.86], [-13000, -14000, 0, -1], [-14850, -8400, -1, 0], [-9077, -3547, 0, 1]])
     assert.ok(at(x, z).depth < 1 && at(x + ox * 450, z + oz * 450).depth > 60, `steep-to off the rim at ${x}, ${z}`);
   // the north-east side takes the swell and the south side is its lee
   assert.ok(at(1500, -6600).swell > .9 && at(-9000, -2500).swell < .1);

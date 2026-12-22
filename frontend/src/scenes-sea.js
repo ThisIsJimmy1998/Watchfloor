@@ -12,6 +12,7 @@ import {reefStone} from './reef-surface.js';
 import {islandThickets} from './island-thickets.js';
 import {beachFinish} from './beach-finish.js';
 import {sandBank} from './shoal-sand.js';
+import {drift} from './reef-zones.js';
 import {headingAt, trackState} from './tracks.js';
 
 // The north-east monsoon: a fresh breeze and a long swell down the Luzon Strait, a moderate one over the shoal.
@@ -34,45 +35,37 @@ const within = (points, x, z) => {
 // south-east corner, and a few rocks that stay dry. The north-east side takes the monsoon swell; the south side
 // is the lee, and MILITIA's site lies off it, 9,017 m west and 3,002 m north of the entrance.
 const LEE = [-9017, -3002];
-// The crest of the rim, going round from the east lip of the entrance: up the east side, over the north point,
-// down the west side and back along the south to the west lip. The first points and the last two are the
-// entrance as DREDGE has always had it; the run past LEE is the bank as MILITIA has always had it.
-export const RIM = [[-130, 363], [495, 255], [915, -140], [975, -700], [1000, -1400], [960, -2600], [700, -4300], [150, -6600], [-700, -9000], [-1900, -11300], [-3400, -13300], [-5000, -14700], [-6300, -15150],
-  [-7500, -14800], [-8900, -13500], [-10300, -11600], [-11600, -9300], [-12600, -7200], [-13150, -5600], [-13100, -4600], [-12450, -3980], [-11500, -3740],
+// The crest of the rim, going round from the east lip of the entrance: up the short east side, along the hollow
+// north-east side to the blunt north-west corner, down the straight west side and back along the south to the west lip.
+// Traced from the satellite reference. The first points and the last two are the entrance as DREDGE has always had
+// it, and the run past LEE is the bank as MILITIA has always had it: the requirement's own coordinates lie well
+// inside the real lagoon, so the south side is drawn in to meet them and the rest of the outline is the real one's.
+export const RIM = [[-130, 363], [495, 255], [915, -140], [975, -700], [1000, -1400], [860, -2350], [430, -3350], [-420, -4300], [-1650, -5150], [-3250, -5950], [-4850, -6950], [-6350, -8250], [-7750, -9700], [-9100, -11150],
+  [-10450, -12500], [-11750, -13500], [-13000, -14000], [-14200, -13900], [-15050, -13200], [-15350, -12100], [-15150, -10300], [-14850, -8400], [-14700, -6600], [-14450, -5250], [-13700, -4450], [-12600, -4020], [-11600, -3760],
   [LEE[0] - 1500, LEE[1] - 640], [LEE[0] - 760, LEE[1] - 575], [LEE[0] - 60, LEE[1] - 545], [LEE[0] + 640, LEE[1] - 585], [LEE[0] + 1350, LEE[1] - 560], [LEE[0] + 2300, LEE[1] - 250],
   [-5300, -2200], [-3800, -1050], [-2500, -160], [-1500, 340], [-490, 398]];
+// How wide each zone of the rim is at a point near it, from the satellite reference: a reef flat of some 700 m along the
+// north-east side, 500 m on the west and south and more than two kilometres in the north-west corner, with a sand
+// apron behind it, widest on the north-east. Round the two requirements' sites the rim keeps the narrow section their
+// vessels, fill and wreck were laid out on.
+const mix = (a, b, t) => a + (b - a) * t, ramp = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+const atPass = (x, z) => 1 - ramp(1500, 3300, Math.hypot(x, z)), atLee = (x, z) => 1 - ramp(1700, 3600, Math.hypot(x - LEE[0], z - LEE[1]));
+const zoned = (pass, lee, free) => (x, z) => { const p = atPass(x, z), l = atLee(x, z); return p * pass + l * lee + (1 - p - l) * free(x, z); };
+const corner = (x, z) => Math.exp(-(((x + 13900) / 1900) ** 2 + ((z + 12700) / 1700) ** 2)), northEast = (x, z) => ramp(-1500, 2500, x * .62 - z * .78 - 3600);
+const ZONES = {crest: .32, back: .8,
+  outer: zoned(70, 105, (x, z) => 70 + 70 * drift(x, z, 420, 21)), slope: zoned(62, 110, (x, z) => 90 + 90 * drift(x, z, 700, 22)),
+  flat: zoned(64, 215, (x, z) => (430 + 260 * northEast(x, z)) * (.72 + .56 * drift(x, z, 900, 23)) + 1650 * corner(x, z)),
+  apron: zoned(42, 150, (x, z) => (330 + 520 * northEast(x, z)) * (.6 + .8 * drift(x, z, 1500, 24))), front: zoned(45, 70, (x, z) => 90 + 170 * drift(x, z, 800, 25))};
 export const SCARBOROUGH = place('scarborough', {
   sites: {DREDGE: {x: 0, z: 0, extent: 2400}, MILITIA: {x: LEE[0], z: LEE[1], extent: 2200}},
   sea: {color: 0x14325a, ...SHOAL},
 }, g => {
   const rnd = random('scarborough'), rim = curved(RIM, 60);
   // the lagoon, shoaling to an apron of sand inside the reef; the reef flat awash, and the slope it stands on
-  lagoon(g, rim, {depth: 15, rim, apron: {depth: 5.5, width: 950}});
-  reef(g, rim, 400, {depth: 5.5}); reef(g, rim, 215, {depth: .38});
-  // Uneven sand tongues and subsidiary coral patches off the inner slope.
-  // Use a separate random stream so the central lagoon and cays stay fixed.
-  const fans = random('scarborough/sand');
-  for (let i = 8; i < rim.length - 8; i += 6 + Math.floor(fans() * 12)) {
-    const [x, z] = rim[i], dx = rim[i + 1][0] - rim[i - 1][0], dz = rim[i + 1][1] - rim[i - 1][1];
-    const offset = (320 + fans() * 295) / Math.hypot(dx, dz);
-    const u = x + offset * dz, v = z - offset * dx;
-    if (Math.hypot(u, v) < 2350 || Math.hypot(u - LEE[0], v - LEE[1]) < 2100 || !within(rim, u, v)) continue;
-    shallows(g, u, v, 105 + fans() * 250, 160 + fans() * 160, undefined, undefined, {depth: 2.6 + 2 * fans(), reef: true});
-  }
+  lagoon(g, rim, {depth: 15, rim, zones: ZONES, patches: {pitch: 520, share: (x, z) => (1 - atPass(x, z)) * (1 - atLee(x, z))}});
   entranceShoals(g);
   // the entrance: 360 m between the lips, swept to eleven metres by the tide
   channel(g, [[-350, 40], [-312, 385], [-290, 700]], 170, 11);
-  // patch reefs in the lagoon, thicker in some parts of it than others; none where a ship works at the entrance
-  const clearOf = (x, z, far) => rim.every(([px, pz], i) => i % 4 || (px - x) ** 2 + (pz - z) ** 2 > far * far);
-  for (let i = 0, laid = 0; i < 2600 && laid < 170; i++) {
-    const x = -13000 + rnd() * 14000, z = -15000 + rnd() * 15400, r = 50 + 200 * rnd() ** 2.4, long = .6 + .8 * rnd(), deep = rnd() < .3 ? .5 : 1.2 + 2.6 * rnd(), chance = rnd(), lobes = 1 + Math.floor(rnd() * 3), turn = rnd() * 6.3;
-    const thick = .5 + .5 * Math.sin(x / 2100 + 1.7) * Math.sin(z / 1700 + .6);
-    if (chance > .2 + .8 * thick || Math.hypot(x, z) < 1900 || !within(rim, x, z) || !clearOf(x, z, 420 + 2 * r)) continue;
-    // a patch reef is a knot of coral with others grown against it, not a disc
-    for (let k = 0; k < lobes; k++) { const a = turn + k * 2.2, out = k ? r * (.6 + .5 * rnd()) : 0, size = k ? r * (.45 + .4 * rnd()) : r;
-      shallows(g, x + Math.cos(a) * out, z + Math.sin(a) * out, size, size * (k ? .7 + .5 * rnd() : long), undefined, undefined, {depth: k ? deep + rnd() : deep, reef: true}); }
-    laid++;
-  }
   // the rocks that stay dry: three by the entrance, and one here and there round the rim
   const rocks = [[905, -330, 11], [-980, 372, 8], [150, 318, 6]];
   for (const share of [.12, .2, .29, .385, .47, .56, .64, .9]) { const [x, z] = rim[Math.round(share * (rim.length - 1))]; rocks.push([x + 60 * (rnd() - .5), z + 60 * (rnd() - .5), 5 + 9 * rnd()]); }
