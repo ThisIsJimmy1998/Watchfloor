@@ -24,11 +24,12 @@ PAD = 60                                        # nodes of the neighbours' data 
 SEA = (0, 80)
 SOURCES = [
     {"id": "osm", "name": "OpenStreetMap", "licence": "ODbL 1.0", "credit": "© OpenStreetMap contributors", "url": "https://www.openstreetmap.org/copyright"},
-    {"id": "overture", "name": "Overture Maps, buildings theme", "licence": "ODbL 1.0", "credit": "© OpenStreetMap contributors, Overture Maps Foundation, Google Open Buildings, Microsoft", "url": "https://docs.overturemaps.org/attribution/"},
-    {"id": "dem", "name": "Copernicus DEM GLO-30", "licence": "Copernicus DEM licence (free, attribution)", "credit": "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved", "url": "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM"},
+    {"id": "overture", "name": "Overture Maps, buildings theme", "licence": "ODbL 1.0", "credit": "© OpenStreetMap contributors, Overture Maps Foundation; machine-made footprints from Google Open Buildings, Microsoft and others", "url": "https://docs.overturemaps.org/attribution/"},
+    {"id": "dem", "name": "Copernicus DEM GLO-30", "licence": "Copernicus DEM licence (free, attribution)", "credit": "Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved", "url": "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM"},
     {"id": "etopo", "name": "ETOPO 2022, 15 arc seconds", "licence": "public domain", "credit": "NOAA National Centers for Environmental Information, 2022", "url": "https://doi.org/10.25921/fd45-gt74"},
     {"id": "worldcover", "name": "ESA WorldCover 10 m 2021 v200", "licence": "CC BY 4.0", "credit": "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium", "url": "https://esa-worldcover.org"},
-    {"id": "s2cloudless", "name": "Sentinel-2 cloudless 2016", "licence": "CC BY 4.0", "credit": "Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016)", "url": "https://s2maps.eu"},
+    {"id": "s2cloudless", "name": "Sentinel-2 cloudless 2016", "licence": "CC BY 4.0", "credit": "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)", "url": "https://s2maps.eu"},
+    {"id": "sentinel2", "name": "Sentinel-2 Level-2A, median of clear passes 2023 to 2026", "licence": "Copernicus Sentinel data legal notice (free, attribution)", "credit": "Contains modified Copernicus Sentinel data 2023-2026", "url": "https://registry.opendata.aws/sentinel-2-l2a-cogs/"},
 ]
 
 
@@ -74,6 +75,43 @@ class Cache:
         return np.where(np.isnan(out), -50, out)
 
 
+# Recent Sentinel-2 is stored as the square root of reflectance; these curves give it the look of the 2016 mosaic, which
+# the coarser levels wear. Fitted once over the land that both show (docs/GEODATA.md). One row a channel.
+LOOK_AT = [0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 255]
+LOOK = [[0, 6, 16, 30, 50, 74, 100, 128, 155, 180, 201, 218, 231, 247, 255]] * 3
+
+
+def recent(cache, t):
+    """A tile's recent colour in the look of the mosaic, with its near-infrared reflectance, or None."""
+    a = cache.grid(2, *t, "rec.jpg"); b = cache.grid(2, *t, "nir.jpg")
+    if a is None or b is None: return None
+    rgb = np.stack([np.interp(a[..., c], LOOK_AT, LOOK[c]) for c in range(3)], -1)
+    return np.rint(rgb).astype(np.uint8), (a / 255.) ** 2, (b / 255.) ** 2
+
+
+def made_ground(cache, x, y, pad):
+    """Nodes that recent near-infrared shows dry. It finds the land made since GLO-30 was measured (2011 to 2015); works
+    narrower than about 90 m, ships and surf are left out, and the piers among them are in the area files."""
+    n = NODES[2]; m = n - 1; size = n + 2 * pad; dry = np.zeros((size, size), bool); rgb = np.full((size, size, 3), np.nan, np.float32)
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            r = recent(cache, (x + dx, y + dy))
+            if r is None: continue
+            i = np.minimum((np.arange(n) * (1000 / m)).astype(int), 999); oy, ox = pad - dy * m, pad + dx * m
+            r0, r1, c0, c1 = max(0, oy), min(size, oy + n), max(0, ox), min(size, ox + n); cut = np.ix_(i, i)
+            dry[r0:r1, c0:c1] = (nd.uniform_filter(r[2].astype(np.float32), 3) > .11)[cut][r0 - oy:r1 - oy, c0 - ox:c1 - ox]
+            rgb[r0:r1, c0:c1] = nd.uniform_filter(r[1].astype(np.float32), (3, 3, 1))[cut][r0 - oy:r1 - oy, c0 - ox:c1 - ox]
+    return nd.binary_opening(dry, np.ones((3, 3))), rgb
+
+
+def reef_depth(rgb, bed):
+    """Depth over a reef from how much green and red the bottom still returns through the water: good to a few metres at
+    best, too deep over dark coral. Where nothing returns, ETOPO's floor, taken no shallower than 25 m."""
+    g, r = rgb[..., 1], rgb[..., 0]; g0, r0 = np.nanpercentile(g, 8), np.nanpercentile(r, 8)
+    d = -np.log(np.clip((g - g0) / (.24 - g0), .02, 1)) / .15; d = np.where(r - r0 > .02, np.minimum(d, 4), d)
+    return np.where(np.isnan(d) | (d > 22), np.minimum(bed, -25), -np.maximum(d, .5))
+
+
 def window(cache, level, x, y, pad):
     """Surface heights, sea mask and built and tree masks at a tile's nodes, with `pad` nodes of its neighbours."""
     n = NODES[level]; m = n - 1; size = n + 2 * pad
@@ -91,7 +129,7 @@ def window(cache, level, x, y, pad):
     return h, known, c
 
 
-def undersea(cache, level, x, y, pad, h, sea):
+def undersea(cache, level, x, y, pad, h, sea, reef=None):
     """Sea floor under the sea nodes: ETOPO 2022, brought up to the shore over the first 1.5 km so that its coarse
     coast cannot flood or dry the fine one."""
     n = NODES[level]; per = PER[level]; step = 1 / per / (n - 1)
@@ -100,6 +138,7 @@ def undersea(cache, level, x, y, pad, h, sea):
     metres = step * 111195
     off = nd.distance_transform_edt(sea) * metres if (~sea).any() else np.full(h.shape, 1e9)
     bed = np.minimum(cache.seabed(lon, lat), -1.5)
+    if reef is not None: return np.where(sea, nd.gaussian_filter(reef_depth(reef, bed), .7).clip(None, -.4), h)
     depth = -.4 - np.minimum(off, 400) * .008 + (bed + 3.6) * smooth(150, 1500, off)
     return np.where(sea, np.minimum(depth, -.4), h)
 
@@ -169,7 +208,7 @@ def road_of(t):
     return k, number(t.get("width")) or WIDE[k] * (number(t.get("lanes")) or LANES[k]) + (2.4 if k in ("motorway", "trunk") else 0)
 
 
-SURFACES = ("runway", "apron", "helipad", "aerodrome", "pier", "quay", "dock", "tank", "tower", "bunker", "radar", "reef", "beach", "water", "military", "landuse")
+SURFACES = ("runway", "apron", "helipad", "aerodrome", "pier", "quay", "dock", "tank", "tower", "bunker", "radar", "reef", "beach", "water", "military", "landuse", "coast")
 
 
 def kind_of(t):
@@ -184,7 +223,7 @@ def kind_of(t):
     if m == "radar" or t.get("tower:type") == "radar": return "radar"
     if n == "reef" or t.get("seamark:type") == "reef": return "reef"
     if n in ("beach", "sand", "shoal"): return "beach"
-    if n == "coastline": return "coast"
+    if n == "coastline" or t.get("ov:type") == "land" and t.get("ov:subtype") == "land": return "coast"
     if n == "water" or t.get("landuse") in ("reservoir", "basin", "salt_pond", "aquaculture"): return "water"
     if t.get("waterway") in ("river", "canal", "stream"): return "river"
     if t.get("waterway") == "dock" or t.get("harbour") == "yes": return "dock"
@@ -206,7 +245,7 @@ def features_of(area, osm):
         g = shape(f["geometry"])
         # osmium gives a closed way twice, as its line and as the area inside it: keep the one the tags mean.
         area_like = k in SURFACES or k == "river" or t.get("area") == "yes"
-        if g.geom_type == "LineString" and g.is_ring and area_like or g.geom_type.endswith("Polygon") and not area_like and k in ("taxiway", "breakwater", "coast"): continue
+        if g.geom_type == "LineString" and g.is_ring and area_like or g.geom_type.endswith("Polygon") and not area_like and k in ("taxiway", "breakwater"): continue
         if k in ("river", "coast", "water", "landuse", "military", "reef"): g = shapely.make_valid(g).intersection(frame)
         if k in ("water", "landuse"): g = g if g.area * 1.2e10 > (900 if k == "water" else 2e4) else Polygon()
         tolerance = 2e-6 if k in ("runway", "taxiway", "apron", "helipad", "pier", "tank") else 1e-5 if k != "landuse" else 3e-5
@@ -284,7 +323,7 @@ def buildings_of(area, ovt, tiles, above):
     out = {}; k = math.cos(math.radians(area["bbox"][1])) * 111195 * 111195; how = {"given": 0, "storeys": 0, "surface": 0, "unknown": 0}
     for flat, height, floors, cls, sub, source in ovt:
         p = Polygon(np.asarray(flat).reshape(-1, 2)); size = p.area * k
-        if size < 14: continue
+        if size < area.get("smallest", 14): continue
         c = p.centroid; tile = codec.tile_of(c.x, c.y, PER[2])
         if tile not in tiles: continue
         p = shapely.geometry.polygon.orient(p.simplify(4e-6 if size < 400 else 7e-6)); q = shapely.get_coordinates(p.exterior)[:-1]
@@ -343,13 +382,16 @@ def bake(cache_dir, out_dir, only=None, log=print):
 
     feats, runways, osm = {}, [], {}
     for a in areas:
-        osm[a["id"]] = [f for f in rows(cache.root / "osm" / f"{a['id']}.geojsonl.gz") if road_of(f["properties"]) or kind_of(f["properties"])]; feats[a["id"]] = features_of(a, osm[a["id"]])
+        path = cache.root / "osm" / f"{a['id']}.geojsonl.gz"; path = path if path.exists() else cache.root / "ovb" / path.name
+        osm[a["id"]] = [f for f in rows(path) if road_of(f["properties"]) or kind_of(f["properties"])]; feats[a["id"]] = features_of(a, osm[a["id"]])
         for r in fit_runways(cache, runway_lines(a, feats[a["id"]])):
             if not any(math.dist(r["a"], q["a"]) < 1e-5 for q in runways): runways.append(r)
     by_area = [(a["bbox"][:2], feats[a["id"]]) for a in areas]
 
-    heights, raised = {}, {}
-    for level in PER:
+    heights, raised, reclaimed = {}, {}, {}
+    reefs = set().union(*[cells(a) for a in areas if a.get("reef")])
+    inlay = {}                                             # reef tiles, for the region level: its own sources show no island there
+    for level in (0, 2, 1):
         for t in sorted(have[level]):
             x, y = t; n = NODES[level]
             if level == 0:
@@ -358,13 +400,17 @@ def bake(cache_dir, out_dir, only=None, log=print):
                 pad = PAD if level == 2 else 0
                 raw, known, cover = window(cache, level, x, y, pad)
                 sea = ~known | (np.isin(cover, SEA) & (np.abs(raw) < .6))
-                h = raw
+                h, reef = raw, None
                 if level == 2:
+                    new, rgb = made_ground(cache, x, y, pad); new &= sea
+                    if t in reefs: reef = rgb
+                    sea &= ~new; raw = np.where(new, 3.5 * smooth(0, 3, nd.distance_transform_edt(~sea)), raw); reclaimed[t] = new[pad:pad + n, pad:pad + n]
                     h = level_runways(ground(raw, cover, field_mask(x, y, pad, by_area)), x, y, pad, runways)
                     h = np.where(sea, 0, np.maximum(h, .3))
                     raised[t] = (raw - h)[pad:pad + n, pad:pad + n].astype(np.float32)
-                h = undersea(cache, level, x, y, pad, h, sea)
+                h = undersea(cache, level, x, y, pad, h, sea, reef)
                 h = h[pad:pad + n, pad:pad + n]
+                for (i, j), (part, _) in inlay.get((level, *t), {}).items(): h[(9 - j) * 120:(9 - j) * 120 + 121, i * 120:i * 120 + 121] = part
             heights[level, x, y] = quantise(level, h).astype(np.float32)
         # Neighbours agree on their common edge to the last bit.
         for x, y in sorted(have[level]):
@@ -375,11 +421,22 @@ def bake(cache_dir, out_dir, only=None, log=print):
         for x, y in sorted(have[level]):
             a = heights[level, x, y]
             for i, j, key in ((0, 0, (x, y + 1)), (0, -1, (x + 1, y + 1)), (-1, 0, (x, y)), (-1, -1, (x + 1, y))): a[i, j] = corner.setdefault(key, a[i, j])
+        for t in sorted(reefs) if level == 2 else ():
+            r = recent(cache, t)
+            if r: inlay.setdefault((1, t[0] // 10, t[1] // 10), {})[t[0] % 10, t[1] % 10] = heights[2, *t][::3, ::3].copy(), np.asarray(Image.fromarray(r[0]).resize((120, 120), Image.BOX))
         for t in sorted(have[level]):
             put(level, t, "height.png", "h", png(codec.encode_height(heights.pop((level, *t)))))
-            c = cache.root / str(level) / f"{t[0]}_{t[1]}.s2.jpg"
-            if c.exists(): put(level, t, "colour.jpg", "c", jpg(np.asarray(Image.open(c)), QUALITY[level]))
+            c = cache.root / str(level) / f"{t[0]}_{t[1]}.s2.jpg"; r = recent(cache, t) if level == 2 else None
+            if r: put(level, t, "colour.jpg", "c", jpg(r[0], QUALITY[level]))
+            elif c.exists():
+                a = np.array(Image.open(c))
+                for (i, j), (_, part) in inlay.get((level, *t), {}).items(): a[(9 - j) * 120:(10 - j) * 120, i * 120:(i + 1) * 120] = part
+                put(level, t, "colour.jpg", "c", jpg(a, QUALITY[level]))
             k = cache.grid(level, *t, "wc.png")
+            if r and reclaimed[t].any():                    # (WorldCover does not reach these: green is grass, the rest bare)
+                k = (np.zeros((1200, 1200), np.uint8) if k is None else k).copy(); i = (np.arange(1200) * (1000 / 1200)).astype(int); g = (np.arange(1200) * .3).astype(int) + 0
+                red, nir = nd.uniform_filter(r[1][..., 0], 3)[np.ix_(i, i)], nd.uniform_filter(r[2], 3)[np.ix_(i, i)]; green = (nir - red) / (nir + red + 1e-6) > .35
+                k[reclaimed[t][np.ix_(g, g)] & np.isin(k, SEA)] = 60; k[(k == 60) & reclaimed[t][np.ix_(g, g)] & green] = 30
             if k is not None: put(level, t, "cover.png", "k", classes(k))
         log("level", level, len(have[level]), flush=True)
 
