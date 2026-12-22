@@ -197,7 +197,7 @@ const surfaceBody = /* glsl */`
   vec3 broadly = texture(gColour, gUv, 3.).rgb;
   vec3 col = max(seen.rgb + .35 * (seen.rgb - broadly) - vec3(.0015, .0075, .0125), seen.rgb * .3) * vec3(1.5, 1.26, 1.1);
   // (coral rock and river sand are pale, and no paler than that)
-  col /= 1. + 1.3 * max(0., gLum(col) - .2);
+  { float pale = gLum(col); col *= mix(vec3(1.), vec3(.9, 1., 1.17), smoothstep(.12, .3, pale)) / (1. + 2.1 * max(0., pale - .17)); }
   float light = gLum(col), green = clamp((col.g - .5 * (col.r + col.b)) / max(light, .01) * 4., -1., 1.);
   // (leaves are olive under a sun and blue only through the air)
   col *= mix(vec3(1.), vec3(1.17, .98, .76), clamp(green * 1.4, 0., 1.));
@@ -227,11 +227,11 @@ const surfaceBody = /* glsl */`
     at += up * 5. * (textureGrad(wfCanopyMap, at, ax * 3. + .012, ay * 3.).r - .55);
     vec4 c = textureGrad(wfCanopyMap, at, ax, ay);
     // (where a crown is no wider than a sample or two, clumps of crowns stand in for it, so a far wood keeps its grain)
-    float far = smoothstep(.9, 3., px); c = mix(c, textureGrad(wfCanopyMap, at / 3.3, ax / 3.3, ay / 3.3), .75 * far);
+    float far = smoothstep(.9, 3., px); c = mix(c, textureGrad(wfCanopyMap, at / 3.3, ax * 1.2, ay * 1.2), .6 * far);
     float next = textureGrad(wfCanopyMap, at + turn * sunward * 2.6 / span, ax, ay).r, open0 = mix(.5, 1., smoothstep(.08, .55, toEye.y));
     lean = transpose(turn) * (c.gb - .5) * 2.; tallest = c.r;
     treed = max(smoothstep(.3, .5, wood + .4 * (c.r - .6) * crowns), .9 * smoothstep(.35, .6, grove + .5 * (c.r - .6) * crowns));
-    float lit = clamp(.98 + (c.r - .62) * mix(1.1, 2., far), .3, 1.8) * (1. - .42 * open0 * crowns * smoothstep(.06, .38, next - c.r));
+    float lit = clamp(.98 + (c.r - .62) * mix(1.1, 2.1, far), .52, 1.7) * (1. - .34 * open0 * crowns * smoothstep(.06, .38, next - c.r));
     stand = mix(1., lit * 1.04, open0 * crowns);
     vec3 leaf = mix(vec3(.80, .92, .84), vec3(1.2, 1.1, .96), smoothstep(.1, .95, c.a + .4 * (g1.r - .5)));
     col = mix(col, col * stand * mix(vec3(1.), leaf, crowns) * (1. + .5 * (g2.r - .5) + .45 * (g1.r - .5) * smoothstep(.4, 2., px)), treed);
@@ -248,7 +248,7 @@ const surfaceBody = /* glsl */`
     float passes = textureGrad(gDetail, q / vec2(37., 700.), qx / vec2(37., 700.), qy / vec2(37., 700.)).r - .5, row = textureGrad(gDetail, q / vec2(9.5, 160.) + .3, qx / vec2(9.5, 160.), qy / vec2(9.5, 160.)).r - .5;
     furrow = crop * (.42 * passes * (1. - smoothstep(4., 9., px)) + .5 * row * (1. - smoothstep(.8, 3., px)));
   }
-  col *= 1. + furrow + field * (.26 * (g1.r - .5) * (1. - smoothstep(6., 24., px)) + .2 * (g0.b - .5) * near);
+  col *= 1. + furrow + field * (.34 * (g1.r - .5) * (1. - smoothstep(6., 24., px)) + .26 * (g2.r - .5) + .2 * (g0.b - .5) * near);
   col = mix(col, mix(broadly * vec3(.95, .95, .62), col, .25), bund * (.35 + .5 * g1.b));
   // ---- grass, scrub and bare earth: tufts, tracks and stones
   float grit = (g0.b - .5) * near + .8 * (g0.r - .5) * (1. - smoothstep(1., 6., px)) + .5 * (g1.r - .5) * (1. - smoothstep(5., 30., px));

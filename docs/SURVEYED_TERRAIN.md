@@ -16,7 +16,28 @@ The rules do not read any of it. Their coast and land test (`geo.js`) are unchan
 | `world-ground.js` | Joins it to the rest of the world: `survey()` is called for each picture with the camera placed. |
 
 A tile gives way to its four children only when all of them that show have arrived, so there is never a hole. A picture
-that wants more tiles than there is room for is drawn a little coarser all over.
+that wants more tiles than there is room for is drawn a little coarser all over. Open sea takes no layer on the card.
+
+All the views of a page share one library (`geoLibrary()` in `geo-tiles.js`): the index, one or two workers, and up to 72 broad
+tiles held in memory (about 80 MB). `main.js` calls `warm(places)` when a watch opens, with every base and requirement. It prepares
+the broad tiles round each and puts the fine files there in the browser's cache, so a sensor opened later has its land in its
+first picture.
+
+## From ten metres down to the runway
+
+The picture has cells of about eleven metres. Everything finer is worked out from it, and nothing is put where the picture or the
+cover map does not show it.
+
+- **Plots.** `sharpen()` in `geo-worker.js` takes the softness off the picture and draws its edges up steep where they are, so a
+  field keeps its colour and its outline. The colour tile's fourth byte is how sharp an edge runs there (bunds are drawn on it);
+  the slope tile's fourth byte is the way the plots run (furrows follow it).
+- **Woods.** The painted canopy is `canopy-shade.js`, read toward the eye by its own height. It stands where the cover map has trees and
+  where the picture is darker and greener than the ground about it. Within a few hundred metres `flora.js` stands trees.
+- **Rivers.** The water engine's chart of the shore has cells of 375 m and draws no water inland of it. The terrain draws the water
+  there itself, with the sky and the sun in it.
+- **Buildings.** The footprints are the survey's. Nearly all heights are unknown: `heightFor()` gives one by region, kind, footprint and
+  how closely the neighbours stand. Roof and wall colours are the region's; a roof broader than a cell takes the picture's colour.
+  These heights and colours are reconstructed, not measured.
 
 ## When there is no survey
 
@@ -30,6 +51,10 @@ A scene keeps its ground. A scene that lays a piece of coast is cut out of the t
 height of its edge. The difference between its level and the surveyed one is spread over 24 km around it. Basa lays only
 its airfield, so the survey is drawn up to its fence, and the fields, villages and hills its scene dressed the plain with
 are dropped the first time the survey is drawn (`yieldPlain`). The nearest eight places are handled in one picture.
+Off a place's open sides the ground is its own only where its chart has water: dry land there is the survey's.
+
+A scene whose `ground.yields` is true (Batan and Itbayat) steps out of the world while the survey is drawn: its models are
+hidden, and its chart and its claim on the ground are ignored. Set it on a place that the survey has better.
 
 Blue's three airfields stand on their surveyed runways. `field-anchors.js` holds each mapped runway (its two ends and the height
 of the ground along it) and works out the point on the Earth that the field's own (0, 0) falls on, so that the model's main

@@ -9,6 +9,7 @@
 // 1,250 m) on the plain north-east of the town, the Naidi Hills lighthouse above the harbour, the stone church on the
 // plaza; Mahatao and Ivana down the coast road; Itbayat's cliffs of raised coral and its plateau of pasture and fields,
 // Mayan in its middle, the small airport near the south-west coast; Mavulis a steep rock with a light and a detachment.
+// Drawn only where the survey cannot be (no files, or a page from a folder), save Mavulis.
 // Fill: every building, street and road, the hills' shapes and the plateau's height, the strips' exact places.
 import {islandStation} from './island-station.js';
 import {localStreets} from './local-streets.js';
@@ -243,6 +244,9 @@ export function buildIslandScene(place, world = null) {
   // Only blend the coasts locally, leaving neighbouring islands alone.
   const ground = group.userData.ground;
   ground.island = true;
+  // Batan and Itbayat are surveyed to ten metres: where the survey is drawn it draws them, their real relief, coast, town
+  // and strip (world-ground.js). Mavulis is not, and keeps what stands on it here.
+  ground.yields = place.island !== 'MAVULIS';
   ground.coastReach = 800;
   if (ground.lands[0]?.edge === 'wall') coverRim(ground.lands[0].mesh);
   const works = d.build(group, y || 3.06);

@@ -156,7 +156,7 @@ export function geoWorker(port) {
       for (let j = 1; j < n - 1; j++) for (let o = j * n + 1, e = o + n - 2; o < e; o++) S[o] = (4 * L[o] + 2 * (L[o - 1] + L[o + 1] + L[o - n] + L[o + n]) + L[o - n - 1] + L[o - n + 1] + L[o + n - 1] + L[o + n + 1]) / 16;
       for (let j = 2; j < n - 2; j++) for (let o = j * n + 2, e = o + n - 4; o < e; o++) {
         const gx = (S[o + 1] - S[o - 1]) / 2, gy = (S[o + n] - S[o - n]) / 2, g2 = gx * gx + gy * gy + .02, xx = S[o + 1] - 2 * S[o] + S[o - 1], yy = S[o + n] - 2 * S[o] + S[o - n], xy = (S[o + n + 1] - S[o + n - 1] - S[o - n + 1] + S[o - n - 1]) / 4;
-        const across = (gx * gx * xx + 2 * gx * gy * xy + gy * gy * yy) / g2, along = (gy * gy * xx - 2 * gx * gy * xy + gx * gx * yy) / g2, way = .42 * (across > .6 ? 1 : across < -.6 ? -1 : across / .6), ease = .16 * along / (Math.abs(L[o]) + 1);
+        const across = (gx * gx * xx + 2 * gx * gy * xy + gy * gy * yy) / g2, along = (gy * gy * xx - 2 * gx * gy * xy + gx * gx * yy) / g2, way = .42 * (across > .6 ? 1 : across < -.6 ? -1 : across / .6), ease = .07 * along / (Math.abs(L[o]) + 1);
         for (let k = 0, q = 3 * o; k < 3; k++, q++) {
           const c = u[q], l = c - u[q - 3], r = u[q + 3] - c, t = c - u[q - 3 * n], b = u[q + 3 * n] - c, dx = l * r > 0 ? Math.abs(l) < Math.abs(r) ? l : r : 0, dy = t * b > 0 ? Math.abs(t) < Math.abs(b) ? t : b : 0;
           v[q] = c - way * Math.sqrt(dx * dx + dy * dy) + ease * c;
@@ -165,9 +165,9 @@ export function geoWorker(port) {
       const swap = u; u = v; v = swap;
     }
     for (let j = 0, o = 0; j < C; j++) for (let i = 0; i < C; i++, o += 4) {
-      // (a forest has no plots: its shades run into one another)
-      const q = (j + m) * n + i + m, wild = .8 * cover[o] / 255; for (let k = 0; k < 3; k++) out[o + k] = clamp(u[3 * q + k] * (1 - wild) + soft[3 * q + k] * wild + .5, 255);
-      out[o + 3] = (1 - wild) * clamp(9 * Math.hypot(L[q + 1] - L[q - 1], L[q + n] - L[q - n]) - 24, 255);
+      // (a little of the softness stays, or a field reads as a cut-out; a forest has no plots, and its shades run into one another)
+      const q = (j + m) * n + i + m, wild = .22 + .6 * cover[o] / 255; for (let k = 0; k < 3; k++) out[o + k] = clamp(u[3 * q + k] * (1 - wild) + soft[3 * q + k] * wild + .5, 255);
+      out[o + 3] = (1.2 - wild) * clamp(9 * Math.hypot(L[q + 1] - L[q - 1], L[q + n] - L[q - n]) - 24, 255);
     }
     // which way the ground is parcelled, from the slopes of brightness over ninety metres round each cell
     const J = [0, 1, 2].map(() => new Float32Array(w * h)), spread = a => { for (const [d, len, by, count] of [[1, w, w, h], [w, h, 1, w]]) for (let j = 0; j < count; j++) { const line = new Float32Array(len); let sum = 0; for (let i = -4; i < len; i++) { sum += a[j * by + Math.min(len - 1, i + 4) * d]; if (i > 4) sum -= a[j * by + (i - 5) * d]; if (i >= 0) line[i] = sum; } for (let i = 0; i < len; i++) a[j * by + i * d] = line[i]; } };

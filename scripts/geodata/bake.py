@@ -100,6 +100,26 @@ def without_cloud(r, blank):
     out = colour.copy(); out[cloud] = np.median(colour[clear], 0); return out
 
 
+# Mountains under the same cloud in every pass, the 2016 mosaic's too: Mount Iraya on Batan.
+CAPPED = {(2, 1220, 204), (1, 122, 20)}
+
+
+def without_cap(colour, cover, level):
+    """The cloud on a wooded summit painted over with the shade of the clear slopes about it. A reconstruction:
+    the woods are there (the land-cover map saw them), their exact shades are not known."""
+    n = colour.shape[0]; i = (np.arange(n) + .5) * cover.shape[0] / n; land = np.isin(cover[np.ix_(i.astype(int), i.astype(int))], (10, 20, 30, 60))
+    level2 = level == 2; low = colour.min(-1); label, count = nd.label(land & (low > (120 if level2 else 62))); sizes = np.bincount(label.ravel()); sizes[0] = 0
+    if not count: return colour
+    main = nd.binary_dilation(label == sizes.argmax(), iterations=70 if level2 else 6)
+    cloud = nd.binary_dilation(main & land & (low > (84 if level2 else 52)) & (colour.max(-1) - low < 60), iterations=9 if level2 else 2) & land; clear = land & ~cloud
+    # broadly the shade of the clear ground about it, in detail a mottling like a wood's
+    reach = 28 if level2 else 3; weight = nd.gaussian_filter(clear.astype(np.float32), reach) + 1e-4
+    broad = np.stack([(nd.gaussian_filter(colour[..., c] * clear.astype(np.float32), reach) + 1e-4 * np.median(colour[clear][:, c])) / weight for c in range(3)], -1)
+    noise = np.random.default_rng(20204).standard_normal(low.shape); grain = sum(nd.gaussian_filter(noise, q) * q * w for q, w in (((1.2, .5), (3.5, .8), (9, .9)) if level2 else ((.8, .5),)))
+    out = colour.copy(); out[cloud] = np.clip(np.rint(broad * (1 + .16 * grain[..., None])), 0, 255).astype(np.uint8)[cloud]
+    return out
+
+
 def shore_nodes(cache, t):
     """Whether each node of a tile looks dry, and its reflectance."""
     if t not in cache.shore:
@@ -468,10 +488,14 @@ def bake(cache_dir, out_dir, only=None, log=print):
         for t in sorted(have[level]):
             put(level, t, "h", exact(codec.encode_height(heights.pop((level, *t)))))
             c = cache.root / str(level) / f"{t[0]}_{t[1]}.s2.jpg"; r = recent(cache, t) if level == 2 else None
-            if r: put(level, t, "c", picture(without_cloud(r, blank[t]) if t in blank else r[0], QUALITY[level]))
+            if r:
+                a = without_cloud(r, blank[t]) if t in blank else r[0]
+                if (level, *t) in CAPPED: a = without_cap(a, cache.grid(level, *t, "wc.png"), level)
+                put(level, t, "c", picture(a, QUALITY[level]))
             elif c.exists():
                 a = np.array(Image.open(c))
                 for (i, j), (_, part) in inlay.get((level, *t), {}).items(): a[(9 - j) * 120:(10 - j) * 120, i * 120:(i + 1) * 120] = part
+                if (level, *t) in CAPPED: a = without_cap(a, cache.grid(level, *t, "wc.png"), level)
                 put(level, t, "c", picture(a, QUALITY[level]))
             k = cache.grid(level, *t, "wc.png")
             if r and reclaimed[t].any():                    # (WorldCover does not reach these: green is grass, the rest bare)
