@@ -140,7 +140,7 @@ export const pavingGLSL = /* glsl */ `
     vec4 drag = wfkRead(q / vec2(9., 1.), qx / vec2(9., 1.), qy / vec2(9., 1.), 8.7);
     // Old concrete is a warm grey, pale where the laitance is still on it and dark where water stands.
     c *= tar ? mix(vec3(.93,.96,1.), vec3(1.16,1.1,1.), far.r) : mix(vec3(.93,.95,.96), vec3(1.1,1.03,.92), clamp(.7 * far.g + .5 * mid.r - .1, 0., 1.));
-    c *= 1. + (tar ? .62 : .6) * (mid.r - .5) + .6 * (far.r - .5) + .24 * (fine.r - .5) + .2 * (drag.r - .5);
+    c *= 1. + (tar ? .62 : .6) * (mid.r - .5) + .6 * (far.r - .5) + .24 * (fine.r - .5) + .12 * (drag.r - .5);
     c *= 1. + (tar ? .8 : .42) * (grit.g - .5) * (1. - smoothstep(.01, .14, pixel)) + .22 * (grit.r - .5);
     float poor = smoothstep(.44, .7, .55 * far.r + .45 * mid.r), seam = 0.;
     if (joints) {
