@@ -19,6 +19,8 @@ import {worldLand} from './target-ground.js';
 import {radarLand} from './radar-land.js';
 import {elevations, reliefSurface} from './regional-relief.js';
 import {toLocal, toGeo} from './world-frame.js';
+import {createGeoTerrain, padsOf, yieldPlain} from './geo-terrain.js';
+import {createGeoBuildings} from './geo-buildings.js';
 
 const CELLS = 256, SPAN = 96000, SNAP = 12000, FAR = 2e4;
 const BLEND = 5000, REACH = 26000, TAME = 2200, CLEAR = 4000, LAP = 16;
@@ -113,6 +115,32 @@ function distances(outlines, x0, z0, cell, n, holes = []) {
   for (let o = 0; o < total; o++) { const d = near[o] < 0 ? FAR : Math.min(FAR, Math.sqrt(d2[o])); out[o] = cover[o] ? -d : d; }
   return out;
 }
+// The same field from a survey instead of outlines: `wet` says how much of the ground at a place is sea (nought to one,
+// null where nothing is known). The shore runs where that passes three quarters, found between neighbouring cells.
+function surveyedShore(wet, x0, z0, cell, n) {
+  const water = new Float32Array(n * n), points = [];
+  let land = false;
+  for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o++) { const w = wet(x0 + (i + .5) * cell, z0 + (j + .5) * cell); water[o] = (w ?? 1) - .75; if (water[o] < 0) land = true; }
+  if (!land) return null;
+  const X = i => x0 + (i + .5) * cell, Z = j => z0 + (j + .5) * cell, near = new Int32Array(n * n).fill(-1), d2 = new Float32Array(n * n).fill(1e18);
+  const offer = (o, x, z, s) => { if (s < 0) return; const dx = points[2 * s] - x, dz = points[2 * s + 1] - z, d = dx * dx + dz * dz; if (d < d2[o]) { d2[o] = d; near[o] = s; } };
+  for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o++) for (const [p, q, k] of [[1, 0, o + 1], [0, 1, o + n]]) {
+    if (i + p >= n || j + q >= n || (water[o] < 0) === (water[k] < 0)) continue;
+    const f = water[o] / (water[o] - water[k]), s = points.length / 2;
+    points.push(X(i) + p * f * cell, Z(j) + q * f * cell);
+    offer(o, X(i), Z(j), s); offer(k, X(i + p), Z(j + q), s);
+  }
+  for (let j = 0; j < n; j++) {
+    for (let i = 0, o = j * n; i < n; i++, o++) { const x = X(i), z = Z(j); if (i) offer(o, x, z, near[o - 1]); if (j) { offer(o, x, z, near[o - n]); if (i) offer(o, x, z, near[o - n - 1]); if (i + 1 < n) offer(o, x, z, near[o - n + 1]); } }
+    for (let i = n - 2, o = j * n + n - 2; i >= 0; i--, o--) offer(o, X(i), Z(j), near[o + 1]);
+  }
+  for (let j = n - 1; j >= 0; j--) {
+    for (let i = n - 1, o = j * n + n - 1; i >= 0; i--, o--) { const x = X(i), z = Z(j); if (i + 1 < n) offer(o, x, z, near[o + 1]); if (j + 1 < n) { offer(o, x, z, near[o + n]); if (i + 1 < n) offer(o, x, z, near[o + n + 1]); if (i) offer(o, x, z, near[o + n - 1]); } }
+    for (let i = 1, o = j * n + 1; i < n; i++, o++) offer(o, X(i), Z(j), near[o - 1]);
+  }
+  for (let o = 0; o < n * n; o++) { const d = near[o] < 0 ? FAR : Math.min(FAR, Math.sqrt(d2[o])); water[o] = water[o] < 0 ? -d : d; }
+  return water;
+}
 // The map's rings as outlines in a frame. A frame is used for many pictures, so each is worked out once.
 const projected = new Map();
 function outlinesIn(frame) {
@@ -151,23 +179,23 @@ export function planSpan(diagonal, offset = 0) {
   return SPAN * Math.max(1, Math.ceil((diagonal + 2 * offset + SNAP) / (.93 * SPAN)));
 }
 
-export function coastField(frame, cx, cz, mainlands = [], span = SPAN) {
+export function coastField(frame, cx, cz, mainlands = [], span = SPAN, survey = null) {
   const n = CELLS, cell = span / n, x0 = cx - span / 2, z0 = cz - span / 2;
   // the rings of the map that come near the window
   let a = 180, b = 90, c = -180, d = -90;
   for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1], [.5, .5], [.5, 0], [.5, 1], [0, .5], [1, .5]]) { const g = toGeo(frame, x0 + u * span, z0 + v * span); a = Math.min(a, g.lon); b = Math.min(b, g.lat); c = Math.max(c, g.lon); d = Math.max(d, g.lat); }
   const outlines = [];
-  for (const ring of outlinesIn(frame)) {
+  if (!survey) for (const ring of outlinesIn(frame)) {
     if (ring.box[2] < a - .1 || ring.box[0] > c + .1 || ring.box[3] < b - .1 || ring.box[1] > d + .1) continue;
     ring.points ??= ring.ring.points.map(([lon, lat]) => { const p = toLocal(frame, {lat, lon}); return [p.x, p.z]; });
     outlines.push(ring.points);
   }
   const waters = [];
-  for (const lake of lakeRings()) {
+  if (!survey) for (const lake of lakeRings()) {
     if (lake.box[2] < a - .1 || lake.box[0] > c + .1 || lake.box[3] < b - .1 || lake.box[1] > d + .1) continue;
     waters.push(lake.points.map(([lon, lat]) => { const p = toLocal(frame, {lat, lon}); return [p.x, p.z]; }));
   }
-  const charted = distances(outlines, x0, z0, cell, n, waters), shore = charted || new Float32Array(n * n).fill(FAR), wild = new Float32Array(n * n).fill(1), clear = new Float32Array(n * n).fill(1);
+  const charted = survey ? surveyedShore(survey, x0, z0, cell, n) : distances(outlines, x0, z0, cell, n, waters), shore = charted || new Float32Array(n * n).fill(FAR), wild = new Float32Array(n * n).fill(survey ? 0 : 1), clear = new Float32Array(n * n).fill(1);
   const near = mainlands.filter(m => m.x + m.box[2] > x0 - REACH && m.x + m.box[0] < x0 + span + REACH && m.z + m.box[3] > z0 - REACH && m.z + m.box[1] < z0 + span + REACH);
   if (near.length) {
     const own = near.map(m => distances([m.carried.map(([x, z]) => [x + m.x, z + m.z])], x0, z0, cell, n) || new Float32Array(n * n).fill(FAR));
@@ -186,7 +214,7 @@ export function coastField(frame, cx, cz, mainlands = [], span = SPAN) {
         const w = dist < 1 ? 1e9 : (BLEND / dist) ** 2 * (1 - smooth(.6 * reach, reach, dist));
         sum += w * own[k][o]; weight += w;
       });
-      shore[o] = sum / weight; wild[o] = smooth(0, TAME, natural); clear[o] = Math.min(1, closest / CLEAR);
+      shore[o] = sum / weight; wild[o] = survey ? 0 : smooth(0, TAME, natural); clear[o] = Math.min(1, closest / CLEAR);
     }
   }
   const at = (x, z) => {
@@ -250,6 +278,13 @@ export function createWorldGround(native = null) {
   const flat = land.mesh.geometry, surface = reliefSurface(CELLS, SPAN / CELLS);
   land.mesh.position.y = 3.02;                     // a hair over a scene's own ground, which it laps at the cut edges
   land.mesh.renderOrder = -1; sea.mesh.renderOrder = -2;
+  // the surveyed country (geo-terrain.js), which takes the sheet's place wherever its tiles have arrived. Whoever draws
+  // the world handles the two as one: one place in the scene, one pair of materials.
+  const geo = createGeoTerrain(), towns = createGeoBuildings(geo), pads = new Map(), country = new THREE.Object3D();
+  country.name = 'country'; country.add(land.mesh, geo.group); geo.group.visible = false;
+  land.mesh.renderOrder = 1;
+  Object.defineProperty(country, 'material', {get: () => land.mesh.material, set: m => { land.mesh.material = m; geo.setPass(m === land.mask); }});
+  let surveyed = false, settledAt = -1, built = [];
   let charted = '', current = null, motionKey = '', motion = null, radarChart = null;
 
   // Wide pictures can retire both meshes and still need the shoreline
@@ -260,11 +295,15 @@ export function createWorldGround(native = null) {
     for (const s of scenes) { const m = mainlandOf(s.ground); if (m) mainlands.push({...m, x: s.x, z: s.z, key: s.key}); }
     const cx = Math.round(aim.x / SNAP) * SNAP, cz = Math.round(aim.z / SNAP) * SNAP;
     const levelled = scenes.filter(s => s.ground?.levelRadius).map(s => [s.x, s.z, s.ground.levelRadius]);
-    const key = [frame.id, cx, cz, span, mainlands.map(m => m.key).join('+'), ...levelled].join('/');
+    if (surveyed && !geo.store.pending()) settledAt = geo.store.version;
+    const key = [frame.id, surveyed ? settledAt : 'map', cx, cz, span, mainlands.map(m => m.key).join('+'), ...levelled].join('/');
     if (key !== charted) {
       charted = key;
-      current = coastField(frame, cx, cz, mainlands, span);
-      current.relief = current.land ? elevations(frame, current, levelled) : null;
+      const cover = [0, 0, 0, 0];
+      current = coastField(frame, cx, cz, mainlands, span, surveyed ? (x, z) => geo.coverAt(x, z, cover)?.[3] ?? null : null);
+      // (`cover` is there for what grows or is built on the ground: the survey's shares of wood, crop, town and water)
+      if (surveyed) Object.assign(current, {cover: geo.coverAt, relief: current.land ? {heightAt: (x, z) => geo.heightAt(x, z) - 3.02, top: 0, samples: new Float32Array(CELLS * CELLS)} : null});
+      else current.relief = current.land ? elevations(frame, current, levelled) : null;
       const half = THREE.DataUtils.toHalfFloat;
       for (let o = 0; o < CELLS * CELLS; o++) { data[o * 4] = half(Math.max(-FAR, Math.min(FAR, current.shore[o]))); data[o * 4 + 1] = half(current.wild[o]); data[o * 4 + 2] = half(current.clear[o]); data[o * 4 + 3] = current.relief ? half(current.relief.samples[o]) : 0; }
       texture.needsUpdate = true;
@@ -280,7 +319,7 @@ export function createWorldGround(native = null) {
       // Over open water the regional land mesh is hidden. A reef has its
       // own chart and ground. Build the regional texture when land enters
       // the chart, including when a zoom brings a distant coast into view.
-      if (current.land) {
+      if (current.land && !surveyed) {
         const region = regionTexture(frame, REGION_HALF), works = nearbyWorks(frame, {x: cx, z: cz});
         land.uniforms.wfRegion.value = region.texture; land.uniforms.wfRegBox.value.fromArray(region.box);
         land.uniforms.wfCores.value.forEach((v, i) => { const c = works.cores[i]; if (c) v.set(c[0], c[1], c[2]); else v.set(0, 0, 0); });
@@ -294,7 +333,7 @@ export function createWorldGround(native = null) {
   function update({frame, aim, footprint, scenes, t, weather = null, tide = 0, free = false, radar = false}) {
     const span = footprint.diagonal ? planSpan(footprint.diagonal, Math.hypot(footprint.x-aim.x, footprint.z-aim.z)) : SPAN;
     const {mainlands, cx, cz} = chart({frame, aim, scenes, span});
-    if (radar && current.land && radarChart !== current) {
+    if (radar && current.land && !surveyed && radarChart !== current) {
       const map = land.uniforms.wfSurvey;
       map.value = radarLand(frame, current, map.value);
       radarChart = current;
@@ -317,7 +356,8 @@ export function createWorldGround(native = null) {
     const home = mainlands.find(m => Math.hypot(m.x - aim.x, m.z - aim.z) < 60000);
     land.uniforms.wfBase.value.copy(home ? new THREE.Color(home.color) : COUNTRY.color);
     land.uniforms.wfTone.value.set(...(home ? home.tone : COUNTRY.tone), 0);
-    land.mesh.visible = current.land;
+    land.mesh.visible = current.land && !surveyed;
+    country.visible = current.land || surveyed;
     // Two nearby shore charts, a third when space permits, then the map.
     const withChart = scenes.filter(s => s.ground?.chart?.cols > 1);
     const give = (s, chart, bed, box) => {
@@ -348,7 +388,28 @@ export function createWorldGround(native = null) {
     }
     return current;
   }
+  // The surveyed country for a picture whose camera is placed: called before update(), which then keeps the sheet and the
+  // coast in step with it. `eye` is the free look's camera ({alt}) or null for a picture of the ground, `sight` how
+  // steep the line of sight is there. Returns whether the survey covers the picture.
+  function survey(renderer, {frame, camera, height, scenes, aim, eye = null, sight = 0, pixel = 0, reach, weather = null}) {
+    geo.upload(renderer);
+    built = padsOf(scenes, pads);
+    const sun = weather?.sun?.y ?? 1, home = scenes.map(s => s.ground?.lands?.find(l => l.mainland)).find(Boolean);
+    surveyed = geo.update({frame, camera, height, places: built, pixel, reach,
+      // nothing may rise between the eye and what it looks at, nor swallow an aircraft whose climb was drawn over lower ground
+      sight: eye ? {x: camera.position.x, z: camera.position.z, slope: .32, height: eye.alt - Math.min(70, .3 * (eye.agl ?? eye.alt))} : sight ? {x: aim.x, z: aim.z, slope: sight, height: 4} : null,
+      curved: eye ? aim : null, horizon: eye ? Math.sqrt(2 * 6371008.8 * Math.max(2, eye.alt)) : 0,
+      lights: (1 - Math.max(0, Math.min(1, (sun + .14) / .11))) * (sun < -.2 && weather?.sun?.x > 0 ? .72 : 1), daylight: weather?.daylight ?? 1,
+      edge: new THREE.Color(home?.color ?? 0x68735a)});
+    geo.group.visible = towns.group.visible = surveyed;
+    if (surveyed) for (const s of scenes) if (s.ground && s.entry) yieldPlain(s.entry.scn.group, s.ground);
+    if (surveyed) towns.update({frame, camera, eye: camera.position, aim, angle: 2 / (camera.projectionMatrix.elements[5] * height), pixel, claims: built, night: geo.uniforms.gLights.value,
+      curve: eye ? {x: aim.x, z: aim.z, k: 1 / (2 * 6371008.8)} : null});
+    if (surveyed) land.mesh.visible = false;
+    return surveyed;
+  }
   function dispose() {
+    towns.dispose(); geo.dispose();
     texture.dispose();
     land.uniforms.wfSurvey.value?.dispose();
     flat.dispose();
@@ -356,6 +417,6 @@ export function createWorldGround(native = null) {
     land.mask.dispose();
     for (const m of [sea.mesh, land.mesh]) m.material.dispose();
   }
-  return {sea: sea.mesh, land: land.mesh, landMask: land.mask, chart, update, dispose, coast: field, field: () => current};
+  return {sea: sea.mesh, land: country, sheet: land.mesh, landMask: land.mask, towns: towns.group, chart, update, survey, geo, dispose, coast: field, field: () => current};
 }
-export const _test = {distances, seaAt, CELLS, SPAN, LAP};
+export const _test = {distances, surveyedShore, seaAt, CELLS, SPAN, LAP};

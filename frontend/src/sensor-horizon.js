@@ -1111,7 +1111,8 @@ void main() {
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
-const glassShader = ({thermal = false, world = true, stars = false, relief = false, field = ''}) => /* glsl */`
+const glassShader = ({thermal = false, world = true, stars = false, relief = false, survey = false, field = ''}) => /* glsl */`
+${survey ? '#define SURVEY' : ''}
 ${field==='background' ? '#define FIELD_BACKGROUND' : field==='resolve' ? '#define FIELD_RESOLVE' : ''}
 ${relief ? '#define RELIEF' : ''}
 ${thermal ? '#define THERMAL' : ''}
@@ -1324,6 +1325,9 @@ void main() {
         land.rg = mix(land.rg, vec2(dry,shallow),trust);
       }
     }
+    #ifdef SURVEY
+      land = vec4(0., land.g, 0., 0.);          // the land is all in the world's own frame (geo-terrain.js)
+    #endif
     // Keep the same offshore shelf when a wide view crosses a local
     // area's boundary. The local geometry supplies all the dry ground.
     float edgeOfCity = districtMargin(m);
@@ -1510,6 +1514,9 @@ void main() {
       }
       float foam = mix(hCaps * .69, caps, 1. - smoothstep(2.5, 19., px));
       sea = mix(sea, vec3(.62) * (sunl * m0 + skyl) * .31831, clamp(foam, 0., 1.) * (1. - shore) * (1. - tidalWater));
+      #ifdef SURVEY
+      color = sea;
+      #else
       // ---- the land of the map: country by its colour, its relief lit from the sun's side
       // forest on the hills, darker; fields and clearings on the low ground, paler and patched; bare rock high up
       // (as much of the low ground paler and patched as the country here is worked; the rest scrub and forest)
@@ -1855,6 +1862,7 @@ void main() {
       // Carry the surface across inlets between mapped abutments.
       sea = mix(sea, wayTone, max(wayBridge,wayRoad) * .95);
       color = mix(sea, country, shore); onLand = shore; countryC = country;
+      #endif
     #endif
     // The sea meets its reflection at the tangent. The coarse air pass
     // already filters that edge. Dimming the water here a second time
@@ -1963,6 +1971,9 @@ void main() {
     // by the local sky. Apply its distant variation only on the sheet
     // itself or where its receiver is close to the sampled ground.
     float sameSurface = ground ? 1. - smoothstep(170.,1250.,abs(s0-objectRange)) : 0.;
+    #ifdef SURVEY
+      if (ground) sameSurface = max(sameSurface, 1. - smoothstep(.3, .6, abs(s0 - objectRange) / s0));
+    #endif
     float atSurface = mix(1.,sameSurface*smoothstep(160.,880.,objectRange),thing);
     vec3 sheetC = scene.rgb / hExpo * mix(1.,mix(.5,1.,second.r),atSurface);
     #ifndef THERMAL
@@ -2262,7 +2273,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   // Bring everything that does not depend on the picture's size up to date: the far field, the land, the camera,
   // the light. `near` is what atmosphere.update() returned for the ground round the aircraft (its `needs`), `wx`
   // the conditions there. Returns the camera's geometry and what the shaders were compiled for.
-  function prepare({world, frame, view, t, size, near, wx, light, anchor, centre, ground, chart, claims = [], level = null, metro = []}) {
+  function prepare({world, frame, view, t, size, near, wx, light, anchor, centre, ground, chart, claims = [], level = null, metro = [], surveyed = false}) {
     // 2 enables the short-fetch water check in a tidal scene.
     u.hWindow.value = chart ? ground?.tidal ? 2 : 1 : 0;
     u.hPlain.value.set(level?.x ?? 0, level?.z ?? 0, level?.ground.levelRadius ?? 0);
@@ -2429,7 +2440,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     const convects = farMost > .55;
     u.hTop.value = BASE + 900 + Math.max(farTop, .1) * TOPM * 1.09 + (convects ? 2200 : 0) + 200;
     u.hNear.value.set(anchor.x, anchor.z, ground ? ground.from : 0, ground ? ground.to : 0);
-    const relief = regionNow.seen > 5;
+    const relief = regionNow.seen > 5 && !surveyed;
     const needs = {relief, low: free.alt < BASE + 300, pattern: near?.needs?.pattern ?? 1, mask: !!near && !(near.needs.clear), clouds, towers: clouds && (convects || BASE + 770 + .585 * farTop * TOPM > BASE + DECK - 200), rain: clouds && farMost > .62, thermal, lit: !thermal && (s.y > -.3 || moonlit), flash: !!lightning};
     airMesh.material = material('air', needs, n => airShader(layers, tile.mean, n));
     // The night sky: the turn from the catalogue's frame to space for this place and instant, the faintest star the
@@ -2451,7 +2462,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
       }
     }
     const onRamp=view.fieldOnly && !thermal && free.agl<35;
-    const options={thermal,world:true,stars:faint>4.7,relief};
+    const options={thermal,world:true,stars:faint>4.7,relief,survey:surveyed};
     if (onRamp) {
       if (!background) {
         background=new THREE.WebGLRenderTarget(8,8,{count:4,type:THREE.HalfFloatType,depthBuffer:false,
