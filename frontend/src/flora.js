@@ -43,7 +43,7 @@ export const PLANTS = {
   banana:    {near: () => banana(1, 1), far: () => banana(0, 1), size: [2.6, 4], tint: one},
   bamboo:    {near: () => bamboo(1, 1), far: () => bamboo(0, 1), size: [4.5, 8], tint: one},
   shrub:     {near: () => shrub(1, 1), far: () => shrub(0, 1), size: [.8, 2.2], tint: one},
-  forest:    {near: () => broadleaf('dome', 0, 5), far: thicket, size: [3.3, 6.8], tint: [.6, .76, .66], sink: .12},
+  forest:    {near: () => broadleaf('dome', 0, 5), far: thicket, size: [3.3, 6.8], tint: [.76, .92, .74], sink: .12},
   mangrove:  {near: () => broadleaf('dome', 0, 7), far: thicket, size: [2.2, 4.4], tint: [.74, .92, .9], sink: .3},
   scrub:     {near: () => shrub(1, 3), far: () => shrub(0, 3), size: [1.1, 3], tint: [1.08, 1, .92]},
 };

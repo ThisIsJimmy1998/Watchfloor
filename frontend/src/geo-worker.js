@@ -19,7 +19,7 @@
 //            edge of a runway or apron, share under roofs. The distances run -4 to 4 texels, 128 at the edge, more inside.
 export const TILE = {H: 33, N: 129, C: 256};
 export function geoWorker(port) {
-  const H = 33, N = 129, C = 256, KEEP = [4, 4, 9], M = 111195;
+  const H = 33, N = 129, C = 256, KEEP = [2, 3, 7], M = 111195;
   let base = '', levels = [], areas = [], files = {};
   const rasters = new Map(), vectors = new Map(), areaFiles = new Map();
   let turn = 0;

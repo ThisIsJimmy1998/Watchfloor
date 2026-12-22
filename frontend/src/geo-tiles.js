@@ -105,7 +105,7 @@ export function geoLibrary() {
       if (!found?.levels?.length) { state = 'none'; return; }
       index = catalogue(found); files = {h: 'height.png', c: 'colour.jpg', k: 'cover.png', b: 'buildings.bin', r: 'roads.bin', ...found.files};
       if (!index.levels.length) { state = 'none'; return; }
-      for (let i = 0, n = Math.max(1, Math.min(3, Math.floor((globalThis.navigator?.hardwareConcurrency || 2) / 2))); i < n; i++) {
+      for (let i = 0, n = Math.max(1, Math.min(2, Math.floor((globalThis.navigator?.hardwareConcurrency || 2) / 2))); i < n; i++) {
         const w = startWorker(); w.onmessage = told; w.onerror = () => { state = 'none'; };
         w.postMessage({op: 'open', base, index: found, detail: !i}); workers.push(w);
       }

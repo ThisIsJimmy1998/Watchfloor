@@ -17,6 +17,7 @@ import {look} from './target-core.js';
 import {rangeFragment} from './sensor-range.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {landAt} from './region.js';
+import {skyUniforms, skyGLSL} from './sky-model.js';
 import {canopyUniform, CANOPY_SPAN} from './canopy-shade.js';
 import {TILE} from './geo-worker.js';
 import {createTileStore, sideOf, texelOf, heightIn, coverIn, TOP_DEPTH, WEST, SOUTH, M_DEGREE} from './geo-tiles.js';
@@ -121,10 +122,14 @@ precision highp sampler2DArray;
 uniform sampler2DArray gCover;
 uniform sampler2D gDetail;
 uniform vec4 gHole[${PADS}];
+uniform vec4 gPadBox[${PADS}];
+uniform sampler2D gShore; uniform vec4 gShoreBox;   // the sea's own chart of the shore (world-ground.js): metres, land negative
 varying vec3 wfWorld, gTile;
 varying float gHigh;
 vec2 gCell(vec2 q, float n) { return (q * (n - 1.) + .5) / n; }
-bool gGone(vec2 p) { for (int i = 0; i < ${PADS}; i++) { vec4 b = gHole[i]; if (b.z <= b.x) break; if (p.x > b.x && p.y > b.y && p.x < b.z && p.y < b.w) return true; } return false; }
+float gOffshore(vec2 p) { vec2 q = (p - gShoreBox.xy) / gShoreBox.zw; return gShoreBox.z <= 0. || max(abs(q.x - .5), abs(q.y - .5)) > .46 ? 1e4 : texture(gShore, q).r; }
+// (a place has the ground of its own rectangle, and off its open sides the sea: not the dry land beyond them, which it does not lay)
+bool gGone(vec2 p) { for (int i = 0; i < ${PADS}; i++) { vec4 b = gHole[i], q = gPadBox[i]; if (b.z <= b.x) break; if (p.x > b.x && p.y > b.y && p.x < b.z && p.y < b.w && (all(greaterThan(p, q.xy - 1.)) && all(lessThan(p, q.zw + 1.)) || gOffshore(p) > -64.)) return true; } return false; }
 `;
 const landHead = /* glsl */`
   vec2 wp = wfWorld.xz, gdx = dFdx(wp), gdy = dFdy(wp);
@@ -135,7 +140,12 @@ const landHead = /* glsl */`
   vec3 gUv = vec3(gTile.xy, floor(gTile.z + .5));
   vec2 gWarp = (bendAt.rb - .5) * min(.9, 16. / cellM) / ${TILE.C}. * (1. - smoothstep(4., 16., px));
   vec4 cover = texture(gCover, gUv + vec3(gWarp, 0.));
-  if (cover.a > .75 || gGone(wp)) discard;
+  if (gGone(wp)) discard;
+  // The sea is the water engine's and shows through the land's own gaps. Up a river or a creek too narrow for its chart it
+  // draws none, and the water is this surface's.
+  if (cover.a > .75) {
+    if (gOffshore(wp) > -64.) discard;
+  }
 `;
 const surfacePars = /* glsl */`
 uniform sampler2DArray gNormal, gColour, gWays;
@@ -145,6 +155,8 @@ uniform vec4 gEdge[${PADS}];
 uniform vec3 gEdgeColour, gSky;
 flat varying float gCellM;
 vec3 gNorm; float gRough, gGloss;
+uniform float wfHasSky;
+${skyGLSL}
 float gLum(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
 // the detail tile laid twice, turned and at sizes with no common measure, one or the other by a broad mask: no repeat
 vec4 gGrain(vec2 p, float size, float which) {
@@ -163,6 +175,8 @@ const surfaceBody = /* glsl */`
   vec4 seen = texture(gColour, gUv + vec3((texture(gDetail, wp / 31.).rb - .5) * min(1., 7. / cellM) / ${TILE.C}. * (1. - smoothstep(1., 5., px)), 0.));
   vec3 broadly = texture(gColour, gUv, 3.).rgb;
   vec3 col = max(seen.rgb + .35 * (seen.rgb - broadly) - vec3(.0015, .0075, .0125), seen.rgb * .3) * vec3(1.5, 1.26, 1.1);
+  // (coral rock and river sand are pale, and no paler than that)
+  col /= 1. + 1.3 * max(0., gLum(col) - .2);
   float light = gLum(col), green = clamp((col.g - .5 * (col.r + col.b)) / max(light, .01) * 4., -1., 1.);
   // (leaves are olive under a sun and blue only through the air)
   col *= mix(vec3(1.), vec3(1.17, .98, .76), clamp(green * 1.4, 0., 1.));
@@ -174,7 +188,7 @@ const surfaceBody = /* glsl */`
   float coarse = smoothstep(18., 90., gCellM);
   col *= 1. + coarse * ((g3.g - .5) * .9 + (g2.r - .5) * .9) * (.5 + .5 * wood + .35 * crop);
   // where the picture is darker and greener than the ground about it there are trees, whatever the cover map calls it
-  float grove = smoothstep(.10, .34, 1. - gLum(seen.rgb) / max(gLum(broadly), .004)) * smoothstep(-.1, .3, green) * (open + crop + .5 * town) * dry * (1. - coarse);
+  float grove = smoothstep(.2, .48, 1. - gLum(seen.rgb) / max(gLum(broadly), .004)) * smoothstep(-.1, .3, green) * (open + crop + .5 * town) * dry * (1. - coarse);
   // ---- forest: crowns from canopy-shade.js, standing up toward the eye, shaded by their neighbours and dark between
   float treed = smoothstep(.22, .55, wood), stand = 1., tallest = 0.; vec2 lean = vec2(0.);
   float crowns = 1. - smoothstep(7., 22., px);
@@ -272,12 +286,23 @@ const surfaceBody = /* glsl */`
   vec2 lumps = treed * crowns * 1.1 * lean + dry * (1. - treed) * (near * .24 * (g0.rb - .5) + (.12 + .5 * smoothstep(.1, .5, steep)) * (1. - smoothstep(8., 40., px)) * (g1.rb - .5) + across * furrow * .5 * near);
   vec2 tilt = slope * .92 + lumps * (1. - road) * (1. - pad);
   gNorm = normalize(vec3(-tilt.x, 1., -tilt.y));
+  // standing water: rivers and lakes, and the paddies the picture shows flooded
+  float flooded = crop * (1. - treed) * (1. - smoothstep(.055, .09, light)) * (1. - smoothstep(1.08, 1.3, seen.g / max(seen.b, .002)));
   gGloss = water;
   if (wfSensor < .5) {
     diffuseColor.rgb = col;
-    float skyward = water * (.02 + .6 * pow(1. - clamp(toEye.y, 0., 1.), 5.));
-    diffuseColor.rgb *= 1. - skyward;
-    totalEmissiveRadiance += gSky * skyward;
+    float wetness = max(water, .7 * flooded);
+    if (wetness > .01) {
+      vec2 ripple = (.05 * (g0.rb - .5) * (1. - smoothstep(.6, 4., px)) + .03 * (g1.rb - .5) * (1. - smoothstep(3., 16., px))) * (1. - .6 * flooded);
+      vec3 facet = normalize(vec3(-ripple.x, 1., -ripple.y)), bounce = reflect(-toEye, facet); bounce.y = abs(bounce.y);
+      float mirror = .02 + .98 * pow(1. - clamp(dot(facet, toEye), .03, 1.), 5.), rough = .012 + .03 * smoothstep(1., 12., px);
+      vec3 heaven = wfHasSky > .5 ? wfSkyBlur(normalize(bounce + vec3(0., .04, 0.)), .16) : gSky;
+      vec3 halfWay = normalize(wfSunWay + toEye); vec2 need = -halfWay.xz / max(halfWay.y, .05) - ripple;
+      vec3 shine = heaven * mirror + wfSunLight * (.02 + .98 * pow(1. - clamp(dot(toEye, halfWay), 0., 1.), 5.)) * min(exp(-dot(need, need) / rough) / (3.1416 * rough) * .06 / max(toEye.y, .08), 4.);
+      gNorm = mix(gNorm, facet, wetness);
+      diffuseColor.rgb = mix(col, col * vec3(.72, .86, .9), water) * (1. - mirror * wetness);
+      totalEmissiveRadiance += shine * wetness;
+    }
     // lamps along the streets, a village at a time
     if (gLights > 0.) {
       float block = texture(gDetail, wp / 1500. + .4).g, spots = smoothstep(.82, .93, texture(gDetail, wp / 61.).b) * (1. - smoothstep(3., 14., px));
@@ -301,12 +326,12 @@ const surfaceBody = /* glsl */`
 function terrainMaterial(uniforms) {
   const m = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: .96, metalness: 0});
   m.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, uniforms);
+    Object.assign(shader.uniforms, uniforms, skyUniforms, {wfHasSky: {get value() { return skyUniforms.wfSkyMap.value ? 1 : 0; }, set value(v) {}}});
     shader.vertexShader = vertexPars + 'flat varying float gCellM;\n' + shader.vertexShader.replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0., 1., 0.);')
       .replace('#include <begin_vertex>', 'gCellM = gD.y; vec3 transformed = gPlace();');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + landPars + surfacePars + 'uniform float gBuilt;\n')
       .replace('#include <color_fragment>', landHead + surfaceBody)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(.96, .16, gGloss * step(wfSensor, .5));')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(.96, .7, gGloss * step(wfSensor, .5));')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gNorm, 0.)).xyz);');
   };
   m.customProgramCacheKey = () => 'wf-geo-terrain';
@@ -324,7 +349,7 @@ function rangeMaterial(uniforms) {
 // ------------------------------------------------------------------------------------------------------ the engine
 export function createGeoTerrain(store = createTileStore()) {
   const uniforms = {gHeight: {value: store.textures.height}, gNormal: {value: store.textures.normal}, gColour: {value: store.textures.colour}, gCover: {value: store.textures.cover}, gWays: {value: store.textures.ways},
-    gDetail: {value: store.grit}, wfCanopyMap: canopyUniform(), wfSensor: look.sensor, gLights: {value: 0}, gSnow: {value: 0}, gBuilt: {value: 0}, gSky: {value: new THREE.Color(.3, .38, .5)}, gSight: {value: new THREE.Vector4()},
+    gDetail: {value: store.grit}, wfCanopyMap: canopyUniform(), wfSensor: look.sensor, gLights: {value: 0}, gSnow: {value: 0}, gShore: {value: null}, gShoreBox: {value: new THREE.Vector4()}, gBuilt: {value: 0}, gSky: {value: new THREE.Color(.3, .38, .5)}, gSight: {value: new THREE.Vector4()},
     gPadBox: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gPadBend: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gHole: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))},
     gEdge: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))}, gEdgeColour: {value: new THREE.Color(0x68735a)}, gRims: {value: null}};
   const rims = new THREE.DataTexture(new Float32Array(RIM * PADS), RIM, PADS, THREE.RedFormat, THREE.FloatType); rims.needsUpdate = true; uniforms.gRims.value = rims;
