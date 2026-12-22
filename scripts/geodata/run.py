@@ -13,7 +13,7 @@ from PIL import Image
 HERE = pathlib.Path(__file__).resolve().parent
 CONFIG = json.loads((HERE / "areas.json").read_text())
 # Raise a stage's number to fetch it afresh on the next run.
-VERSION = {"dem": 1, "s2": 1, "wc": 1, "etopo": 1, "osm": 1, "ovt": 1}
+VERSION = {"dem": 1, "s2": 1, "wc": 1, "etopo": 1, "osm": 2, "ovt": 1}
 AGENT = {"User-Agent": "watchfloor-geodata/1"}
 PER = {0: .2, 1: 1, 2: 10}
 COLOUR_PX = {0: 1200, 1: 1200, 2: 1000}
@@ -22,9 +22,12 @@ ZOOM = {0: 9, 1: 11, 2: 14}
 S2 = "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg"
 DEM = "https://copernicus-dem-30m.s3.amazonaws.com/{n}/{n}.tif"
 WC = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_{n}_Map.tif"
-ETOPO = "https://www.ngdc.noaa.gov/thredds/fileServer/global/ETOPO2022/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_{n}_surface.tif"
+ETOPO = ["https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_{n}_surface.tif",
+         "https://www.ngdc.noaa.gov/thredds/fileServer/global/ETOPO2022/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_{n}_surface.tif"]
 OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter",
             "https://maps.mail.ru/osm/tools/overpass/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
+BEGAN = time.time()
+def late(): return time.time() - BEGAN > 48 * 60          # (the job has an hour: stop asking in time to store what there is)
 report = {"version": VERSION, "stages": {}, "errors": []}
 local = threading.local()
 
@@ -137,6 +140,20 @@ def colour(level, x, y):
     return np.stack([np.clip(np.rint(map_coordinates(mosaic[..., c].astype(np.float32), [gy, gx], order=1, mode="nearest")), 0, 255) for c in range(3)], -1).astype(np.uint8)
 
 
+def etopo_file(name, lock=threading.Lock()):
+    """One 15-degree tile of ETOPO 2022, fetched whole (NOAA's server is slow to serve ranges) and kept for the run."""
+    path = pathlib.Path("_work") / f"etopo_{name}.tif"; path.parent.mkdir(exist_ok=True)
+    with lock:
+        for url in ETOPO * 2:
+            if path.exists(): break
+            t = time.time()
+            r = subprocess.run(["curl", "-fsSL", "--connect-timeout", "30", "--max-time", "400", "-A", AGENT["User-Agent"], "-o", str(path) + ".part", url.format(n=name)], capture_output=True, text=True)
+            print("etopo", name, r.returncode, r.stderr.strip()[:200], round(time.time() - t), flush=True)
+            if r.returncode == 0: pathlib.Path(str(path) + ".part").rename(path)
+    if not path.exists(): raise RuntimeError(f"no ETOPO tile {name}")
+    return path
+
+
 # ---- ETOPO 2022, 15 arc seconds: a five-degree tile with one cell of margin, whole metres.
 def etopo(x, y):
     n = 1202                                             # cells 1/240 degree: from half a cell outside each edge
@@ -147,14 +164,14 @@ def etopo(x, y):
             c0, c1 = max(w, tw * 240), min(w + n, (tw + 15) * 240)
             r0, r1 = max(-top, -tn * 240), min(-top + n, -(tn - 15) * 240)
             if c1 <= c0 or r1 <= r0: continue
-            src = raster(ETOPO.format(n=f"{'N' if tn >= 0 else 'S'}{abs(tn):02d}E{tw:03d}"))
-            if src is None: raise RuntimeError(f"no ETOPO tile N{tn} E{tw}")
-            out[r0 + top:r1 + top, c0 - w:c1 - w] = np.rint(src.read(1, window=((r0 + tn * 240, r1 + tn * 240), (c0 - tw * 240, c1 - tw * 240))))
+            import rasterio
+            with rasterio.open(etopo_file(f"{'N' if tn >= 0 else 'S'}{abs(tn):02d}E{tw:03d}")) as src:
+                out[r0 + top:r1 + top, c0 - w:c1 - w] = np.rint(src.read(1, window=((r0 + tn * 240, r1 + tn * 240), (c0 - tw * 240, c1 - tw * 240))))
     return out
 
 
 # ---- OpenStreetMap: a Geofabrik extract cut to the area, or an Overpass answer; both exported by osmium.
-KEEP = ["aeroway", "building", "highway", "railway", "man_made", "natural", "water", "waterway", "landuse", "military",
+KEEP = ["aeroway", "building=bunker,storage_tank,hangar", "highway", "railway", "man_made", "natural", "water", "waterway", "landuse", "military",
         "harbour", "leisure", "place", "power=tower,plant,substation", "barrier=wall,fence,breakwater", "seamark:type", "amenity=parking,ferry_terminal,fuel", "bridge", "reef"]
 
 
@@ -170,6 +187,7 @@ def overpass(bbox, path):
     q = f"[out:xml][timeout:170][maxsize:900000000];(nwr({s},{w},{n},{e}););(._;>;);out body;"
     err = None
     for i in range(9):
+        if late(): err = "no time left"; break
         url = OVERPASS[i % len(OVERPASS)]
         try:
             r = requests.post(url, data={"data": q}, headers=AGENT, timeout=200)
@@ -186,6 +204,7 @@ def osm(areas, out, work):
     groups = {}
     for a in areas: groups.setdefault(a["osm"], []).append(a)
     for source, group in groups.items():
+        if late(): report["errors"].append(f"osm {source}: no time left"); continue
         try:
             raw = {}
             if source == "overpass":
@@ -223,6 +242,7 @@ def overture(areas, out):
     (out / "ovt").mkdir(exist_ok=True)
     for a in areas:
         t = time.time()
+        if late(): report["errors"].append(f"overture {a['id']}: no time left"); continue
         try:
             w, s, e, n = a["bbox"]
             rows = db.execute(f"""SELECT id, geometry, height, num_floors, class, subtype, sources[1].dataset
@@ -257,6 +277,7 @@ def wanted(wave):
 def tile(level, x, y, forced, out, previous, old):
     """All rasters of one tile. A tile without any land is recorded and left out, unless it is kept."""
     d = out / str(level); stem = f"{x}_{y}"
+    if late(): raise RuntimeError("no time left")
     def step(stage, ext, make, write):
         path = d / f"{stem}.{ext}"; was = previous and previous / str(level) / path.name
         if was and was.exists() and old.get(stage) == VERSION[stage]:
@@ -288,6 +309,23 @@ def main():
     areas, levels = wanted(wave)
     tiles_pool = cf.ThreadPoolExecutor(12)
     start = time.time(); done = []
+    def todo(stage, ext):
+        rest = []
+        for x in areas:
+            was = previous and previous / stage / f"{x['id']}.{ext}"
+            if was and was.exists() and old.get(stage) == VERSION[stage]:
+                (out / stage).mkdir(exist_ok=True); shutil.copy(was, out / stage / was.name)
+            else: rest.append(x)
+        return rest
+    work = pathlib.Path("_work"); work.mkdir(exist_ok=True)
+    def side(name, f, *args):
+        """Buildings and map features, beside the rasters: the three wait on different servers."""
+        def go():
+            try: f(*args)
+            except Exception as e: traceback.print_exc(); report["errors"].append(f"{name}: {e!r}"[:400])
+            print(name, "done", round(time.time() - start), flush=True)
+        t = threading.Thread(target=go); t.start(); return t
+    sides = [side(n, f, rest, *more) for n, f, rest, more in (("overture", overture, todo("ovt", "jsonl.gz"), (out,)), ("osm", osm, todo("osm", "geojsonl.gz"), (out, work))) if rest]
     for level in (0, 1, 2):
         (out / str(level)).mkdir(exist_ok=True)
         cells, keep = levels[level]
@@ -300,22 +338,7 @@ def main():
         report["stages"][f"level {level}"] = {"tiles": len(cells), "seconds": round(time.time() - start)}
         print("level", level, len(cells), round(time.time() - start), flush=True)
     report["tiles"] = sorted(done)
-    def todo(stage, ext):
-        rest = []
-        for x in areas:
-            was = previous and previous / stage / f"{x['id']}.{ext}"
-            if was and was.exists() and old.get(stage) == VERSION[stage]:
-                (out / stage).mkdir(exist_ok=True); shutil.copy(was, out / stage / was.name)
-            else: rest.append(x)
-        return rest
-    work = pathlib.Path("_work"); work.mkdir(exist_ok=True)
-    rest = todo("ovt", "jsonl.gz")
-    if rest:
-        try: overture(rest, out)
-        except Exception as e: traceback.print_exc(); report["errors"].append(f"overture: {e!r}"[:400])
-    print("overture", round(time.time() - start), flush=True)
-    rest = todo("osm", "geojsonl.gz")
-    if rest: osm(rest, out, work)
+    for t in sides: t.join()
     report["seconds"] = round(time.time() - start)
     (out / "report.json").write_text(json.dumps(report, indent=1))
     print(json.dumps({k: report[k] for k in ("stages", "errors", "seconds")}, indent=1))
