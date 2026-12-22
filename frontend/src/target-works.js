@@ -5,7 +5,7 @@
 // The five things the scenes have always called (`building`, `pad`, `dome`, `plant`, `staging`) keep
 // their arguments; they are now built from the same parts.
 import * as THREE from 'three';
-import {M, kit, kitMesh, tone, unitBox} from './target-core.js';
+import {M, SURFACE, kit, kitMesh, tone, unitBox} from './target-core.js';
 
 // ---- Tones. Colour, radar return, infrared brightness. Sheet steel and lattice are bright on radar,
 // smooth concrete and asphalt dark; asphalt and metal roofing hold the day's heat. Paint means nothing
@@ -27,7 +27,9 @@ export const P = {
 // (The ground carries a texture that darkens it a little and paint does not, hence the factor: without it paint would show on radar.)
 export const paint = (color, on = P.concrete) => tone(color, on.sar * .92, on.ir - .1);
 const WHITE = 0xe9eae4, YELLOW = 0xd8a820, REDPAINT = 0xb8402f;
-const shade = (t, k) => { const c = new THREE.Color(t.color).multiplyScalar(k); return tone(c.getHex(), t.sar, t.ir); };
+const shade = (t, k) => { const c = new THREE.Color(t.color).multiplyScalar(k); return tone(c.getHex(), t.sar, t.ir, t.surface); };
+// The same paint on profiled sheet: the walls of sheds and hangars, which would otherwise read as rendered brick.
+const clad = t => tone(t.color, t.sar, t.ir, SURFACE.sheet);
 // A repeatable number in 0..1 from two integers: weathering and clutter must not change between replays.
 export function hash(a, b = 0) {
   let h = Math.imul((a | 0) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul((b | 0) + 0x7f4a7c15, 0xc2b2ae35);
@@ -382,7 +384,7 @@ function parts(d, lights, runwayPaint, towerShafts) {
         // Keep the driveway stripes and safety posts when a native
         // workshop supplies the facade, loading bays and roof.
         let start=d.kit.triangles;
-        d.box(0, 0, l, w, h, wall);
+        d.box(0, 0, l, w, h, style === 'pitch' || style === 'vault' ? clad(wall) : wall);
         const rise = style === 'flat' ? 0 : style === 'vault' ? Math.min(7, w * .22) : Math.max(1, Math.min(4.5, w * .11));
         if (style === 'pitch') {
           d.taper(0, 0, l + 1, w + 1.4, rise, roof, h, 0, 1, 0);
@@ -490,7 +492,7 @@ function parts(d, lights, runwayPaint, towerShafts) {
         for (let i = 0; i < bays; i++) {
           const bx = -total / 2 + (i + .5) * bayW;
           const raised = open.includes(i), inset = raised ? Math.min(recess, depth - 1) : 0;
-          d.box(bx, -inset / 2, bayW - .5, depth - inset, h, wall);
+          d.box(bx, -inset / 2, bayW - .5, depth - inset, h, clad(wall));
           d.vault(bx, 0, depth + .8, bayW, rise, i % 2 ? roof : shade(roof, .95), h, Math.PI / 2);
           if (inset > 0) {
             const z = (depth - inset) / 2;

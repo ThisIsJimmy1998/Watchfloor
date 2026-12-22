@@ -149,7 +149,7 @@ export const pavingGLSL = /* glsl */ `
       float pour = wfkHash(id), day = wfkHash(floor(id / vec2(7., 2.)) + 71.);
       // Every bay is its own day's mix; whole runs were poured together; a few bays were broken out and cast again.
       c *= 1. + settled * ((tar ? .1 : .16) * (pour - .5)) + (1. - smoothstep(6., 30., pixel)) * (tar ? .1 : .2) * (day - .5);
-      if (!tar) c *= 1. + settled * (pour > .965 ? .24 : pour < .035 ? -.3 : 0.);
+      if (!tar) c *= 1. + settled * (pour > .97 ? .2 : pour < .03 ? -.17 : 0.);
       seam = max(wfkLine(off.x, .016, across.x), wfkLine(off.y, .016, across.y));
       float beside = exp(-min(off.x, off.y) * 4.) * settled;
       c *= 1. - .22 * beside * smoothstep(.38, .7, .6 * fine.r + .4 * mid.r);
@@ -286,7 +286,7 @@ const fragmentBody = /* glsl */ `
     float tall = known && !level ? smoothstep(1.1, 2.6, span.y) : 0.;
     float foot = known && !level ? uv.y : max(0., wfkPos.y);
     float tiny = known ? 1. - smoothstep(.4, .9, max(span.x, span.y)) : 0.;      // a lamp glass or a bolt head keeps its paint
-    vec3 dirt = vec3(.115,.098,.076), rust = vec3(.215,.088,.036);
+    vec3 dirt = vec3(.115,.098,.076), rust = vec3(.185,.092,.05);
     float rough = .9, gloss = 0., rusty = 0.;
     vec2 slope = vec2(0.);                                     // of the surface, per metre along uv
     if (kind == ${SURFACE.concrete} || kind == ${SURFACE.asphalt}) {
@@ -336,8 +336,8 @@ const fragmentBody = /* glsl */ `
         float end = abs(fract(down / 6.1 + .5) - .5) * 6.1;
         paint *= 1. - .3 * wfkLine(end, .025, level && !wide ? step1.x : step1.y);
         // Rust starts at the laps and at the cut ends, and runs.
-        rusty = smoothstep(.55, .84, .5 * mid.r + .32 * far.g + .3 * wash.r) * (.35 + .65 * exp(-min(end, edge) * 1.3));
-      } else rusty = .45 * smoothstep(.62, .85, fine.r) ;
+        rusty = smoothstep(.55, .84, .5 * mid.r + .32 * far.g + .3 * wash.r) * (.2 + .6 * exp(-min(end, edge) * 1.3));
+      } else rusty = .14 * smoothstep(.62, .85, fine.r);
       paint *= 1. - (roof ? .3 : .26 * tall * exp(-top / 4.)) * streak;
       if (!roof) paint = mix(paint, dirt, .38 * tall * exp(-foot / .6) * smoothstep(.15, .7, fine.r));
       else if (known && min(span.x, span.y) > 3.) paint *= 1. - .3 * exp(-edge * 1.9);
@@ -355,7 +355,8 @@ const fragmentBody = /* glsl */ `
       }
       float chip = smoothstep(.6, .72, .62 * fine.r + .38 * fine.g + .16 * exp(-edge * 14.) - .02);
       rusty = max(chip * .8 * (.4 + .6 * exp(-edge * 5.)), .7 * smoothstep(.6, .85, .5 * wash.r + .5 * mid.r));
-      rusty *= .3 + .7 * small;
+      // Paint in use is kept up: only the edges and a few runs have gone.
+      rusty *= .1 + .24 * small;
       paint = mix(paint, dirt, .3 * tall * exp(-foot / .5));
       rough = .6 + .25 * fine.r; gloss = .26;
     } else if (kind == ${SURFACE.glass}) {
@@ -406,7 +407,7 @@ const fragmentBody = /* glsl */ `
       rough = .92;
     } else if (kind == ${SURFACE.marking}) {
       // Paint on paving wears through to the stone and yellows. It never vanishes.
-      float worn = smoothstep(.52, .78, .3 * fine.r + .52 * fine.g + .24 * mid.r) * (1. - .5 * smoothstep(.1, 1., pixel)) + .25 * smoothstep(.55, .75, mid.r);
+      float worn = smoothstep(.52, .78, .3 * fine.r + .52 * fine.g + .24 * mid.r) * (1. - smoothstep(.015, .09, pixel)) + .3 * smoothstep(.5, .75, mid.r);
       paint /= 1. + .5 * max(0., light - .3);
       paint = mix(paint * (1. + .2 * mottle), vec3(.17,.165,.155), .55 * worn);
       rough = .8;
