@@ -1416,6 +1416,14 @@ void main() {
       float chop = textureLod(hNoise, w * 11.7 - .78 * push + hSeaAt * 8., max(0., lod + .75)).r;
       float fleck = textureLod(hNoise, m * mat2(.8, .6, -.6, .8) / 305. + .42 * push - hSeaAt.yx * 17., max(0., lod + 1.)).r;
       vec2 facets = vec2(chop, fleck) - .5;
+      // (both tiles are a few hundred metres across. Once a pixel is wider than their detail all they have left to show
+      // is their own repeat, in rows; past that the broad ground tile, read twice out of step, breaks up the glitter)
+      float farChop = smoothstep(4., 13., px);
+      if (farChop > 0.) {
+        float level = max(0., log2(px / 15.));
+        vec2 far = textureLod(hGroundGrain, fieldUV + hSeaAt, level).ba + textureLod(hGroundGrain, mat2(2.,1.,-1.,2.) * fieldUV + .41 + hSeaAt, level).rg - 1.;
+        facets = mix(facets, .62 * far, farChop);
+      }
       tip += .19 * facets;
       // An oblique pixel can span 40 m down the bay and less than a
       // metre across it. Isotropic mips then leave only the broad,
@@ -1442,6 +1450,11 @@ void main() {
           textureLod(hGroundGrain,uv-.5*stepUV,level).rg +
           textureLod(hGroundGrain,uv+.5*stepUV,level).rg +
           textureLod(hGroundGrain,uv+1.5*stepUV,level).rg) - .5;
+        // (the tile comes round every 768 m, which from a height is a comb of stripes running to the horizon: a second
+        // reading at another whole-number turn never falls into step with it)
+        mat2 turnB = mat2(5.,-2.,2.,5.);
+        vec2 uvB = turnB*fieldUV + .37 + hSeaAt, stepB = turnB*(d.xz*hSurfaceUV.xy) * min(px,180.) * .25;
+        chopMean = .72 * (chopMean + .5 * (textureLod(hGroundGrain,uvB-stepB,level).gr + textureLod(hGroundGrain,uvB+stepB,level).gr) - .5) * (1. + 1.1 * bend2.x);
         float broken = 1.-smoothstep(55.,145.,px);
         tip = mix(tip, .24*tip + .137*chopMean*broken, oblique);
         facets = mix(facets,chopMean*broken,oblique);
