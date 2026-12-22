@@ -146,3 +146,24 @@ test('a surveyed shore is measured from its own water, and the sea is kept under
   assert.ok(land.at(5400, 0).shore >= -60 && land.at(30000, 0).shore < -20000 + 400);
   assert.equal(coastField(frame, 0, 0, [], 96000, () => 1).land, false);
 });
+
+test('a plot in the picture keeps its colour and its place and gains a steep edge', async () => {
+  // two fields that meet in a line due north, their edge softened over three of the survey's cells
+  const edge = 455, files = {'index.json': {version: 2, files: {h: 'height.webp', c: 'colour.webp', k: 'cover.webp'}, levels: [{level: 2, per: 10, tiles: {'1204_149': 'hck'}}]},
+    '2/1204_149.height.webp': image(361, () => terrarium(10)), '2/1204_149.cover.webp': image(1000, () => [40, 40, 40]),
+    '2/1204_149.colour.webp': image(1000, i => { const f = Math.max(0, Math.min(1, (i - edge + 1.5) / 3)); return [60 + 60 * f, 90 + 20 * f, 50 + 20 * f]; })};
+  const z = 10, t = tileAt(z, 14.955, 120.4455), s = sideOf(z), west = WEST + t.x * s, south = SOUTH + t.y * s;
+  const {colour, normal} = await serve(files, {west, south, size: s, vectors: false}), row = 128 * 256, red = i => colour[0][4 * (row + i)];
+  const at = (120.4 + edge * 1e-4 - west) / s * 256;
+  assert.ok(at > 12 && at < 244, 'the edge lies in the tile');
+  for (const i of [2, 250]) assert.ok(Math.abs(red(i) - (i < at ? 60 : 120)) < 4, `${red(i)}`);
+  let wide = 0, middle = 0; for (let i = 1; i < 256; i++) if (red(i) > 70 && red(i) < 110) wide++; else if (red(i) >= 110 && red(i - 1) < 110) middle = i;
+  assert.ok(wide <= 4, 'thirty metres of blur is drawn up to a step: ' + wide); assert.ok(Math.abs(middle - at) < 4);
+  assert.ok(colour[0][4 * (row + Math.round(at)) + 3] > 60 && colour[0][4 * (row + (at > 128 ? 20 : 236)) + 3] === 0, 'the edge is marked and the field is not');
+  const way = normal[0][4 * (64 * TILE.N + Math.round(at / 2)) + 3] / 256; assert.ok(Math.abs(way - .5) < .06, 'the plots run north and south: ' + way);
+});
+
+test('a page without the survey is never made to wait for it', async () => {
+  const {geoLibrary} = await import('../src/geo-tiles.js');
+  assert.equal(await geoLibrary().warm([{lat: 15, lon: 120}]), 0); assert.equal(geoLibrary().state, 'none');
+});

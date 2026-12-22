@@ -227,7 +227,7 @@ const surfaceBody = /* glsl */`
     float passes = textureGrad(gDetail, q / vec2(37., 700.), qx / vec2(37., 700.), qy / vec2(37., 700.)).r - .5, row = textureGrad(gDetail, q / vec2(9.5, 160.) + .3, qx / vec2(9.5, 160.), qy / vec2(9.5, 160.)).r - .5;
     furrow = crop * (.42 * passes * (1. - smoothstep(4., 9., px)) + .5 * row * (1. - smoothstep(.8, 3., px)));
   }
-  col *= 1. + furrow + field * (.26 * (g1.r - .5) * (1. - smoothstep(6., 24., px)) + .2 * (g0.b - .5) * near);
+  col *= 1. + furrow + field * (.34 * (g1.r - .5) * (1. - smoothstep(6., 24., px)) + .26 * (g2.r - .5) + .2 * (g0.b - .5) * near);
   col = mix(col, mix(broadly * vec3(.95, .95, .62), col, .25), bund * (.35 + .5 * g1.b));
   // ---- grass, scrub and bare earth: tufts, tracks and stones
   float grit = (g0.b - .5) * near + .8 * (g0.r - .5) * (1. - smoothstep(1., 6., px)) + .5 * (g1.r - .5) * (1. - smoothstep(5., 30., px));

@@ -70,6 +70,7 @@ A level has `per` tiles to the degree. Tile `x = floor(lon * per)`, `y = floor(l
 - **Reef depth.** At the six reef areas the depth down to about 20 m comes from how green the water is. It is an estimate without soundings:
   the shape is right, the metres are not to be trusted, and dark coral reads too deep.
 - **Colour.** The recent passes wear the tone of the 2016 mosaic through one fixed curve a channel. The sun's glitter is taken off open water with the near-infrared.
+- **Cloud on Mount Iraya.** The summit of Batan is under cloud in every pass. `without_cap` paints it with the shade of the clear slopes about it.
 - **Sea floor.** Elsewhere, within 1.5 km of a shore ETOPO's 460 m coast does not match the 10 m one, so the depth there is an invented even slope.
 - **Grain.** Heights are rounded to 0.25 m (site), 0.5 m (region) or 1 m (theatre) on low ground and more coarsely on mountains, to save space.
   At levels 0 and 1 the sea floor below 150 m keeps only its broad shape.
