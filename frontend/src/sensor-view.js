@@ -35,7 +35,7 @@ import {setCanopyWind} from './tree-wind.js';
 import {setNightLight, nightLight} from './night-light.js';
 import {cloudFraction} from './weather-field.js';
 import {frameFor, frameById, toLocal, METRES_PER_DEGREE} from './world-frame.js';
-import {standsAt, aimedAt} from './registration.js';
+import {standsAt, groundFrame} from './registration.js';
 import {truthAt, trafficNear, movingPart, afloat} from './tracks.js';
 import {hullReflections} from './hull-reflection.js';
 import {setWakeClock, seaTiles} from './target-water.js';
@@ -337,10 +337,8 @@ function dazzleRadius(view, extent, crop) {
 // renderer: it is the arithmetic of where the frame lies, and the same cloud the picture draws.
 const probe = new THREE.PerspectiveCamera(), probed = new THREE.Vector3();
 export function evidenceShown(world, view, t, size, pir, evidence, frame = frameFor(world, view.at)) {
-  // (the evidence of a subject under way is where the subject truly is at that moment, not where it is thought to be; and a
-  // picture of a place whose real berths lie off the requirement's point is registered to them: registration.js)
-  view = aimedAt(world, view);
-  const aim = toLocal(frame, view.at), site = toLocal(frame, standsAt(pir, truthAt(world, pir, t))), radar = isRadar(view.mode), w = size.width, h = size.height;
+  // (the evidence of a subject under way is where the subject truly is at that moment, not where it is thought to be)
+  const aim = toLocal(frame, view.at), site = toLocal(frame, truthAt(world, pir, t)), radar = isRadar(view.mode), w = size.width, h = size.height;
   place(probe, view.extent, view, aim);
   const crop = cropOf(view, size);
   setCrop(probe, crop);
@@ -613,7 +611,7 @@ function initializeSensorView(world, build, renderer) {
   ground.land.renderOrder = 1; ground.sea.renderOrder = 1.5;
   scene.add(ground.sea, ground.land, ground.towns);
   const built = new Map();
-  let out = null, mid = null, frame = null, stamp = 0, spareShadow = null;
+  let out = null, mid = null, frame = null, land = null, stamp = 0, spareShadow = null;
 
   // ---- the scenes standing in the world
   const keyOf = (pir, ccd) => pir.id + (pir.distant ? '/distant' : '') + (ccd ? '/ccd' : '');
@@ -658,11 +656,13 @@ function initializeSensorView(world, build, renderer) {
   // Put the world together for a view: its frame, the scenes near the aim, and where the aim is in that frame.
   function compose(view, t) {
     frame = view.frameId && frameById(world, view.frameId) || frameFor(world, view.at, frame, view.free);
+    // (what is on the ground is placed in `land`, which is the same frame but where a picture is registered: registration.js)
+    land = groundFrame(world, frame, view);
     const aim = toLocal(frame, view.at), shown = [];
     for (const entry of built.values()) entry.scn.group.visible = false;
     for (const {pir, ccd} of standing(world, view, t)) {
       // a subject under way stands where it truly is now; its scene turns its own hulls to their course
-      const entry = stand(pir, ccd), at = toLocal(frame, standsAt(pir, truthAt(world, pir, t)));
+      const entry = stand(pir, ccd), at = toLocal(land, standsAt(pir, truthAt(world, pir, t)));
       // (in a free look the Earth's fall is each point's own, in the projection of every vertex: earth-curve.js)
       const g = entry.scn.group, y = 0;
       // (and what the scene lays in faces kilometres across is cut, once, fine enough to follow that fall)
@@ -680,7 +680,7 @@ function initializeSensorView(world, build, renderer) {
     }
     shown.sort((a, b) => a.distance - b.distance);
     retire();
-    fleet.sail(view, t, frame);
+    fleet.sail(view, t, land);
     park(view, t, aim);
     return {aim, shown};
   }
@@ -728,7 +728,7 @@ function initializeSensorView(world, build, renderer) {
         flock.set(key, entry = {holder, ...made, visitor: !!a.callsign, crew: null, state: null});
       }
       entry.holder.userData[red?'red':'blue'] = a.id;
-      const at = toLocal(frame, a);
+      const at = toLocal(land, a);
       if (!red && view.free && view.mode === 'EO') addShade(a, at);
       const pos = entry.holder.position;
       pos.set(at.x, a.alt * 1000, at.z);
@@ -903,11 +903,11 @@ function initializeSensorView(world, build, renderer) {
     wx.lit = view.mode === 'EO' && !reduced?.matches;       // lightning is optical, and left out for those who ask for less motion
     wx.flash *= atmosphere.calm(t);                         // and for a watch run fast, where it would only strobe
     const diagonal = camera.userData.pose.plan ? groundScale(view.extent, crop) * Math.hypot(crop.width, crop.height) : 0;
-    ground.survey(renderer, {frame, camera, height: crop.height, scenes: shown, aim, weather: wx,
+    ground.survey(renderer, {frame: land, camera, height: crop.height, scenes: shown, aim, weather: wx,
       // (the camera of such a picture stands thirty frame-widths off: the land is looked for as far as its ground and round it)
       reach: spot.radius * 1.3 + 20000 + Math.hypot(camera.position.x - aim.x, camera.position.z - aim.z),
       sight: camera.userData.pose.plan ? 0 : .55 * Math.tan(Math.max(4, view.elevation) * RAD)});
-    ground.update({frame, aim, footprint: {x: spot.x, z: spot.z, size: spot.radius * 2.6 + 2000, diagonal}, radar: isRadar(view.mode), scenes: shown, t, weather: wx, tide: tideAt(view.at, wx.seed, t)});
+    ground.update({frame: land, aim, footprint: {x: spot.x, z: spot.z, size: spot.radius * 2.6 + 2000, diagonal}, radar: isRadar(view.mode), scenes: shown, t, weather: wx, tide: tideAt(view.at, wx.seed, t)});
     const dir = light(view, t, wx);
     fitShadow(spot, dir, false, view.mode === 'EO');
     return {aim, shown, spot, dir, wx, air: view.mode === 'EO' ? airKept : null, sky: weather(view, t, spot, aim, wx, crop)};
@@ -917,7 +917,6 @@ function initializeSensorView(world, build, renderer) {
   // fewer pixels for a picture that is on the move. Returns a canvas the size asked for.
   function draw(view, t, size, {draft = 1, destination = null, still = null, settled = draft === 1, detail = 1} = {}) {
     setDetail(still ? 1 : detail);
-    view = aimedAt(world, view);
     if (view.free) {
       film.release();
       return gaze(view, t, size, draft, destination, settled, detail);
@@ -933,7 +932,7 @@ function initializeSensorView(world, build, renderer) {
     fleet.returns(view, placed.shown, metres * k);
     fitCanvas(rw,rh);
     const fullWidth = metres * width / (view.part ? view.part.u1 - view.part.u0 : 1);
-    if (destination || still) native?.update(view, t, cameraSubjects(placed.shown), frame.id, rw, rh, still);
+    if (destination || still) native?.update(view, t, cameraSubjects(placed.shown), land.id, rw, rh, still);
     else native?.hide();
     film.expose(renderWorld, camera, rw, rh, radar, view.mode === 'IR', {
       part: view.part, samples: fullWidth / view.gsd * (radar ? 1 : 1.15), time: t, air: placed.air, detail: still ? 1 : detail,

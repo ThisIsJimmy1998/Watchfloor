@@ -62,6 +62,9 @@ function fieldFrames(world) {
   return frames;
 }
 
+// A frame that touches the globe at a place of the caller's choosing, under the caller's name for it (registration.js).
+export const frameAt = make;
+
 const groups = new WeakMap();
 // The exercise's sites gathered into neighbourhoods, each with the site its frame is fixed to.
 export function siteGroups(world) {

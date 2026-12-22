@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {settlement} from '../src/settlement.js';
 import {eastSite, westSite, STANDS, FINGERS, BOATS, BERTHS, QUAY, PIERS, quayLength} from '../src/yulin-plan.js';
 import {eastPiers, westPiers} from '../src/yulin-coast.js';
-import {aimedAt, offsetOf, standsAt} from '../src/registration.js';
+import {groundFrame, offsetOf, standsAt, trueAim} from '../src/registration.js';
 import {draft, P} from '../src/target-works.js';
-import {toLocal, toGeo} from '../src/world-frame.js';
+import {toLocal, toGeo, frameFor} from '../src/world-frame.js';
 import {inside} from '../src/land-outlines.js';
 
 const near = (a, b, e = .01) => assert.ok(Math.abs(a - b) < e, a + ' is not ' + b);
@@ -42,17 +42,26 @@ test('the berths of both bases lie on the mapped piers', () => {
   PIERS.forEach((x, i) => { const [X, Z] = west.point(x, 28, 'pier' + (i + 1)); assert.ok(inside(westPiers[i], X, Z)); near(Math.hypot(X - BOATS[i].head[0], Z - BOATS[i].head[1]), 2, .1); });
 });
 
-test('a picture is registered to the real berths near the point and is true elsewhere; the points do not move', () => {
-  const subs = {id: 'S', key: 'SUBS', lat: 18.203, lon: 109.694}, sortie = {id: 'H', key: 'SORTIE', lat: 18.196, lon: 109.558}, world = {pirs: [subs, sortie]};
+test('a registered picture has the real berths at the rules\' own point, and the rules\' own sky over them', async () => {
+  const subs = {id: 'S', key: 'SUBS', lat: 18.203, lon: 109.694}, amphib = {id: 'A', key: 'AMPHIB', lat: 18.221, lon: 109.563}, sortie = {id: 'H', key: 'SORTIE', lat: 18.196, lon: 109.558};
   assert.equal(offsetOf(sortie), null);
   const by = offsetOf(subs);
   near(by.x, STANDS.SUBS.point[0], 1); near(by.z, STANDS.SUBS.point[1], 1);
-  const off = (at, view = {}) => { const v = aimedAt(world, {at, ...view}), d = toLocal(at, v.at); return [d.x, d.z]; };
-  for (const [e, s] of [[0, 0], [900, -700]]) { const [x, z] = off(toGeo(subs, e, s)); near(x, by.x, 2); near(z, by.z, 2); }
-  assert.deepEqual(off(sortie), [0, 0]);
-  assert.deepEqual(off(subs, {free: {}}), [0, 0], 'a free look sees the world where it is');
-  const once = aimedAt(world, {at: subs}); assert.equal(aimedAt(world, once), once);
+  for (const [world, pir] of [[{pirs: [sortie, subs]}, subs], [{pirs: [amphib, subs]}, amphib], [{pirs: [amphib, subs]}, subs]]) {
+    const frame = frameFor(world, pir), point = toLocal(frame, pir), view = {at: {lat: pir.lat, lon: pir.lon}}, ground = groundFrame(world, frame, view);
+    const berths = toLocal(ground, standsAt(pir, pir));
+    near(berths.x, point.x, .02); near(berths.z, point.z, .02);
+    // the picture's own frame, in which the aim, the cloud, the laser and the evidence are worked out, is not touched
+    assert.notEqual(ground, frame); assert.equal(frameFor(world, pir), frame);
+    assert.equal(groundFrame(world, frame, view), ground, 'the same frame while the sensor dwells');
+    // steered within three kilometres the ground does not slide; far off, and in a free look, it is where it is
+    assert.equal(groundFrame(world, frame, {at: toGeo(pir, 1500, -2000)}), ground);
+    assert.equal(groundFrame(world, frame, {at: toGeo(pir, 0, 7000)}), frame);
+    assert.equal(groundFrame(world, frame, {...view, free: {}}), frame);
+    // a free look lifted off the target points at the berths
+    const seen = toLocal(standsAt(pir, pir), trueAim(world, pir)); near(Math.hypot(seen.x, seen.z), 0, .5);
+  }
+  assert.equal(groundFrame({pirs: [sortie, subs]}, frameFor({pirs: [sortie, subs]}, sortie), {at: sortie}).id, 'site:H');
   assert.deepEqual([subs.lat, subs.lon], [18.203, 109.694]);
-  const there = standsAt(subs, subs); near(toLocal(subs, there).z, by.z, 1);
   assert.equal(standsAt({...subs, of: 'S'}, subs), subs, 'what has left the place is where it truly is');
 });

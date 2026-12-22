@@ -86,5 +86,7 @@ onto the real quay, pier or flat ground named for it in `yulin-plan.js`. A draft
 `yulin-coast.js` is the mapped coast, piers and breakwaters of both harbours, cut from `assets/geo/areas/yulin.json`.
 
 Two requirement points lie farther from the real berths than their own frame reaches: the submarine piers' (1.39 km) and the east
-pier's (1.6 km). The points do not change. `registration.js` stands the scene on the real berths and carries a picture's aim there by the same
-vector within 3 km of the point, by less beyond it and by nothing at 13.5 km. A free look from an aircraft is not carried.
+pier's (1.6 km). The points do not change. `registration.js` gives such a picture two frames: the rules' own for the aim, sun, cloud, laser and
+evidence, and for the ground, ships and scenes one shifted so that the real berths have the point's own coordinates. The cloud drawn over a berth is therefore the
+cloud the evidence rule counts there. The shift is whole within 3 km of the point and gone at 6.9 km. An aircraft's free look is not shifted: lifted off the target, it
+is pointed at the real berths instead.
