@@ -16,8 +16,8 @@ import {portLife} from './yulin-life.js';
 import {compactKit} from './coastal-batches.js';
 import {streetDraft} from './yulin-streets.js';
 import {eastLand, eastSouth, eastPiers, eastBreakwaters, westLand, westRound, westIsles, westPiers, yalongPiers, westBreakwaters} from './yulin-coast.js';
-import {CARRIER, axisOf, QUAY, FACE, PIERS, BERTHS, FINGERS, SHORT, BOATS, along, eastSite, westSite, eastLevels, westLevels, from, STANDS} from './yulin-plan.js';
-import {levelled} from './settlement.js';
+import {CARRIER, CARRIER_AXIS, axisOf, QUAY, FACE, PIERS, BERTHS, FINGERS, SHORT, BOATS, along, eastSite, westSite, eastLevels, westLevels, from, STANDS} from './yulin-plan.js';
+import {levelled, overWater} from './settlement.js';
 import {recordFreight, inset, paint, hash, P} from './target-works.js';
 import {company} from './scenes-sea.js';
 import {delivery, liftTruck, officeHut, pedestrian, planted, quayRamp, stockpile, yardRoads} from './harbour-detail.js';
@@ -168,10 +168,12 @@ function coastland(g, pieces, move, options = {}) {
     const fill = land(g, move(points), {h: .42, color: FILL, sar: .3, ir: .55, kind: 'sand', edge: 'none'}); fill.userData.yields = 'fill'; fill.visible = fill.castShadow = false; });
 }
 // Ground the yard holds level, noted for the surveyed terrain once the scene is finished (geo-terrain.js padsOf).
-function hold(g, site, levels, standing) {
+function hold(g, site, levels, standing, piers = []) {
   const ready = g.userData.onGroundReady;
-  g.userData.onGroundReady = () => { ready?.(); g.userData.ground.works = levels.map(([name, box, level, apron, sea]) => levelled(site, name, box, level, apron, sea)); g.userData.ground.standing = standing; };
+  g.userData.onGroundReady = () => { ready?.(); g.userData.ground.works = levels.map(([name, box, level, apron, sea]) => levelled(site, name, box, level, apron, sea)).concat(piers); g.userData.ground.standing = standing; };
 }
+// The water about a pier, over all its length but the `root` metres next the shore.
+function pierWater(axis, move, root) { return overWater(move([along(axis, (axis.long + root) / 2)])[0], axis.long - root, axis.wide, Math.atan2(-axis.way[1], axis.way[0]), 3.4); }
 // A mapped pier, standing on the water at a working height: its deck, its edge beams, joints and bollards, a crane or
 // lorry lane down the middle and a lamp every forty metres. `clear` lists lengths left bare for what the yard puts there.
 function realPier(g, d, points, axis, top, {move, clear = [], lamps = true, wide = false}) {
@@ -236,7 +238,7 @@ export function eastBase(g, rnd, point, {alongside = [], extra} = {}) {
   hardstand(g, site, rect(706, -350, 744, 270), {h: 3.6, color: 0xb0aa9b, sar: .22, kind: 'concrete', edge: 'wall'}, 13, 725, -321, 0, 'fuel');
   const lights = lightsOf(), {d,crowns,finish}=streetDraft(g,lights,true,site);
   FINGERS.forEach((axis, i) => realPier(g, d, eastPiers[i], axis, i === 4 ? 3.45 : DECK, {move, clear: i < 4 ? [[270, 530]] : [[0, 690]], lamps: i < 4}));
-  realPier(g, d, CARRIER, axisOf([CARRIER[2], CARRIER[3]], [CARRIER[0], CARRIER[1]]), 4.1, {move, wide: true});
+  realPier(g, d, CARRIER, CARRIER_AXIS, 4.1, {move, wide: true});
   eastPiers.slice(5).forEach((points, i) => { realPier(g, d, points, SHORT[i], 3.3, {move}); });
   [[1, [P.green, null]], [1, [null, P.red]], [1, [P.white, null]]].forEach(([seaward, light], i) => mole(g, d, eastBreakwaters[i], move, {seaward, light}));
   const details=portDetails(g,d);
@@ -347,7 +349,7 @@ export function eastBase(g, rnd, point, {alongside = [], extra} = {}) {
   eastLighting(lights, site);
   portLife(g, true, site);
   finish();
-  hold(g, site, eastLevels, [...eastPiers, ...eastBreakwaters].map(p => move(p)[0]));
+  hold(g, site, eastLevels, [...eastPiers, ...eastBreakwaters].map(p => move(p)[0]), [pierWater(CARRIER_AXIS, move, 80)]);
   portMesh(g,d,details);
   return {d, site};
 }

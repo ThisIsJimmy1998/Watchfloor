@@ -25,6 +25,7 @@ export const BOATS = westPiers.map(p => axisOf([p[2], p[3]], [p[0], p[1]]));
 export const along = (pier, m, right = 0) => [pier.root[0] + pier.way[0] * m - pier.way[1] * right, pier.root[1] + pier.way[1] * m + pier.way[0] * right];
 // The broad pier south of the harbour's east shore, where the base's largest ship lies (the coast's own outline there).
 export const CARRIER = [[173, 1167], [220, 1276], [756, 1036], [712, 920]];
+export const CARRIER_AXIS = axisOf([CARRIER[2], CARRIER[3]], [CARRIER[0], CARRIER[1]]);
 // The turn that lays the yard's +z (seaward from a quay) along a direction, and the one that lays its +x along it.
 const zAlong = ([x, z]) => Math.atan2(x, z), xAlong = ([x, z]) => Math.atan2(-z, x);
 

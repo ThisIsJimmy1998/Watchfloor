@@ -545,9 +545,9 @@ export function padsOf(scenes, kept, coastOf = null) {
 
 const VERGE = 1.5;                                      // metres the terrain laps under a yard's edge
 function worksOf(works, x, z, key) {
-  return works.map(({x: cx, z: cz, half: [a, b], yaw, level, apron, sea = 0}) => {
+  return works.map(({x: cx, z: cz, half: [a, b], yaw, level, apron, sea = 0, around = 0}) => {
     const c = Math.cos(yaw), s = Math.sin(yaw), fence = [[-a, -b], [a, -b], [a, b], [-a, b]].map(([u, v]) => [x + cx + u * c + v * s, z + cz - u * s + v * c]);
     const us = fence.map(p => p[0]), vs = fence.map(p => p[1]);
-    return {key, box: [Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs)], fence, turn: [x + cx, z + cz, c, s], half: [a, b], level: level - .3, shift: 0, apron, hole: [VERGE - a, VERGE - b, a - VERGE, b - VERGE + sea], plain: false, rim: null};
+    return {key, box: [Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs)], fence, turn: [x + cx, z + cz, c, s], half: [a, b], level: level - .3, shift: 0, apron, hole: around ? [-a - around, -b - around, a + around, b + around] : [VERGE - a, VERGE - b, a - VERGE, b - VERGE + sea], plain: false, rim: null};
   });
 }

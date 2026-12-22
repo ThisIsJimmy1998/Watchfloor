@@ -88,3 +88,6 @@ export function levelled(site, name, [x0, z0, x1, z1], level, apron = 70, sea = 
   const b = site.named(name), [x, z] = b.map((x0 + x1) / 2, (z0 + z1) / 2);
   return {x, z, half: [(x1 - x0) / 2, (z1 - z0) / 2], yaw: b.yaw, level, apron, sea};
 }
+// The same for a pier out in the water: the terrain bends for it nowhere and is cut away `around` metres about it, where the
+// survey's cells hold the ships that lay alongside when they were read.
+export function overWater([x, z], long, wide, yaw, level, around = 34) { return {x, z, half: [long / 2, wide / 2], yaw, level, apron: 1, around}; }
