@@ -86,6 +86,9 @@ vec3 wfDetector(vec3 c, vec2 p, float much) {
   return clamp(c + much * (noise + (vec3(a, b, fract(a + b)) - .5) * .009), 0., 1.);
 }`;
 
+// The same curve in JavaScript, for the tests.
+export const printOf = c => { c = Math.max(0, Math.min(1, c)); c += .8 * c * (1 - c) * (c - .35); return Math.max(c - .012, 0) / .988; };
+
 const vertexShader = /* glsl */ `
 varying vec2 tex;
 void main() {

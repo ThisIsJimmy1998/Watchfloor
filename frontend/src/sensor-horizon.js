@@ -189,7 +189,7 @@ export function landChart(frame, rings = null, lakes = null) {
 // ------------------------------------------------------------------------------------------------------ shaders
 // (the share of the path's light taken out of a free look. A little more of the red than a plan picture loses: what is left of a
 // path ten times as long would otherwise be violet)
-const TAKEN_AHEAD = [HAZE_TAKEN[0] + .13, HAZE_TAKEN[1] + .02, HAZE_TAKEN[2] - .05];
+const TAKEN_AHEAD = [HAZE_TAKEN[0] + .13, HAZE_TAKEN[1] - .02, HAZE_TAKEN[2] - .05];
 const quad = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }';
 const f = v => Number.isInteger(v) ? v + '.' : String(v);
 const vec = v => `vec3(${v.map(f).join(', ')})`;

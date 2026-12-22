@@ -344,6 +344,8 @@ const fragmentBody = /* glsl */ `
       bool roof = level, thin = known && min(span.x, span.y) < .9;
       // Coloured sheet chalks and goes pale where the sun stands on it.
       light = dot(paint, vec3(.2126,.7152,.0722));
+      // (a freight box or a painted wall fades as well, only more slowly)
+      if (!roof) paint = mix(paint, vec3(light * 1.06 + .012), .3);
       if (roof) paint = mix(paint, vec3(light * 1.12 + .02), .3 + .3 * smoothstep(.3, .7, far.r));
       paint *= 1. + .3 * mottle + .1 * grain;
       if (!thin) {

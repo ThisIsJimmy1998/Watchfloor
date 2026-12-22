@@ -377,8 +377,9 @@ export function releaseSky(renderer) {
 // ------------------------------------------------------------------------------------------------- the tone curve
 // A daylight camera's curve, in place of ACES, which burns pale concrete and turns foliage fluorescent. Straight up to
 // a middle grey, so an albedo under the noon sun is shown as that albedo, then a long shoulder that holds cloud tops
-// and the sky round the sun. Set `renderer.toneMapping = THREE.CustomToneMapping` for an optical picture.
-export const TONE = 'vec3 CustomToneMapping( vec3 color ) { color = max(color * toneMappingExposure, vec3(0.)); color *= (color + .005) / (color + .021); color = mix(color, vec3(dot(color, vec3(.2126, .7152, .0722))), .06); vec3 z = max(color - .36, 0.) / .64; return min(color, vec3(.36)) + .64 * z / pow(1. + pow(z, vec3(1.35)), vec3(.7407407)); }';
+// and the sky round the sun. What nears the top of the scale loses its colour on the way, as it does on any detector whose
+// three wells fill one after another. Set `renderer.toneMapping = THREE.CustomToneMapping` for an optical picture.
+export const TONE = 'vec3 CustomToneMapping( vec3 color ) { color = max(color * toneMappingExposure, vec3(0.)); color *= (color + .005) / (color + .021); float l = dot(color, vec3(.2126, .7152, .0722)); color = mix(color, vec3(l), .06 + .34 * smoothstep(.45, 1.7, l)); vec3 z = max(color - .36, 0.) / .64; return min(color, vec3(.36)) + .64 * z / pow(1. + pow(z, vec3(1.35)), vec3(.7407407)); }';
 const chunk = THREE.ShaderChunk, plain = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
 if (!chunk.tonemapping_pars_fragment.includes(TONE)) {
   if (!chunk.tonemapping_pars_fragment.includes(plain)) throw new Error('sky-model: three.js has changed its tone mapping chunk');
