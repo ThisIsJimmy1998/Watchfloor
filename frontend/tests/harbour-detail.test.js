@@ -80,12 +80,28 @@ test('a sheltered shore keeps the same rooted trees across scene origins and lea
     assert.ok(mesh.geometry.attributes.normal.array.every(Number.isFinite));
     const p = mesh.geometry.attributes.position;
     assert.ok(p.array.every(Number.isFinite));
-    assert.ok(heights(p, () => true) > 12);
     assert.equal(heights(p, x => Math.abs(x) < 130), -Infinity);
     assert.ok(heights(p, (x, z) => Math.abs(x - 500) < 90 && z < -10) < 6);
     assert.ok(heights(p, (x, z) => z > 0) < 5, 'only low rocks in the swash');
+    // The plants hang under the rock mesh and keep to the same belt.
+    const roots = [], m = new THREE.Matrix4();
+    let tall = 0;
+    mesh.traverse(o => {
+      if (!o.isInstancedMesh) return;
+      for (let i = 0; i < o.count; i++) {
+        o.getMatrixAt(i, m);
+        const [x, y, z] = m.elements.slice(12, 15);
+        assert.ok(Math.abs(x) > 130 && z < 0 && y > 2 && y < 3, 'planted on the bank');
+        assert.ok(!(Math.abs(x - 500) < 60 && z < -10));
+        if (o.name === 'strand palms') tall = Math.max(tall, m.getMaxScaleOnAxis());
+        roots.push(x, y, z);
+      }
+      o.dispose();
+      o.geometry.dispose();
+    });
+    assert.ok(tall > 10 && roots.length > 90);
     mesh.geometry.dispose();
-    return p.array;
+    return [...p.array, ...roots];
   };
   assert.deepEqual(grove(0), grove(-1000));
 });

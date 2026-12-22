@@ -1,17 +1,16 @@
 // Coastal scrub at the high-water edge and loose rock in the shallows.
-// Use the same shoreline polyline as the land. Reuse a few small solids and
-// bake the whole belt into one mesh, including the curved palm crowns.
+// Use the same shoreline polyline as the land. The rock is a few small solids
+// baked into one mesh. The palms and thickets are instances under it.
 import * as THREE from 'three';
 import {tone, paintMaterial} from './target-core.js';
 import {addBlocks} from './airfield-blocks.js';
 import {draft, hash, P} from './target-works.js';
 import {seaTiles} from './target-water.js';
+import {fieldLeaves} from './field-leaves.js';
+import {detailedTreeMesh, woodland} from './airfield-foliage.js';
 
 const tau = Math.PI * 2;
 const pick = (list, n) => list[Math.floor(n * list.length)];
-const leaves = [0x536d40, 0x627742, 0x486437, 0x446342, 0x698144, 0x3e613c, 0x456537].map(c => tone(c, .4, .46));
-const fronds = [0x526f41, 0x687745, 0x51734f, 0x76904c, 0x546539].map(c => tone(c, .43, .43));
-const bark = [0x8e795a, 0x837556, 0xa99c7d].map(c => tone(c, .4, .52));
 const stones = [P.rock, P.rockDark, P.rockLight, tone(0x84796a, .48, .56)];
 const wet = [0x554f43, 0x585247, 0x4c4c41, 0x726d5d].map(c => tone(c, .46, .44));
 
@@ -37,45 +36,29 @@ function erode(g, seed, softness) {
   return g;
 }
 
-const crowns = [23, 37, 42].map(k => erode(new THREE.IcosahedronGeometry(1, 1), k, .69));
-const shoots = [33, 64, 13].map(k => erode(new THREE.IcosahedronGeometry(1, 0), k, .84));
 const pebbles = [27, 71].map(k => erode(new THREE.OctahedronGeometry(1, 0), k, .14));
 const boulders = [13, 67, 55].map(k => erode(new THREE.IcosahedronGeometry(1, 0), k, 0));
-const stem = new THREE.CylinderGeometry(.137, .225, 1, 4, 1, true).toNonIndexed();
-const frond = (() => {
-  // Folded along a midrib, springing up from the trunk before arcing down.
-  const points = [[0, 0, 0], [.38, .175, 0], [.77, .112, .013], [1, -.056, .027],
-    [.39, .107, -.112], [.74, .046, -.094], [.4, .093, .124], [.75, .042, .126]];
-  const g = new THREE.BufferGeometry();
-  const faces = [0, 1, 4, 1, 2, 4, 4, 2, 5, 2, 3, 5, 0, 6, 1, 6, 7, 1, 1, 7, 2, 2, 7, 3];
-  g.setAttribute('position', new THREE.Float32BufferAttribute(faces.flatMap(i => points[i]), 3));
-  g.computeVertexNormals();
-  return g;
-})();
 
-function seasidePalm(d, x, y, z, h, k) {
-  const a = hash(k, 4) * tau, lean = -.076 - hash(k, 13) * .128;
-  const dx = -Math.sin(lean) * h * Math.cos(a), dz = Math.sin(lean) * h * Math.sin(a);
-  const dy = h * Math.cos(lean), radius = 2.43 + h * .102;
-  d.put(stem, pick(bark, hash(k, 6)), x + dx / 2, y + dy / 2, z + dz / 2, 1, h, 1, a, lean);
-  for (let i = 0; i < 12; i++) {
-    const l = radius * (.88 + .32 * hash(k, i + 10)), droop = -.68 + i * .116 + .17 * hash(k, 33 + i);
-    d.put(frond, pick(fronds, hash(k, i + 38)), x + dx, y + dy - .07, z + dz,
-      l, l, l, a + 2.4 * i, droop, .3 * hash(k, i + 71) - .15);
+// The belt behind the beach: coconut palms that lean out over the sand, and
+// broad low crowns of talisay and beach hibiscus behind them. They are the
+// world's own trees, in one batch each.
+function strand(parent, palms, crowns) {
+  const leaves = fieldLeaves(paintMaterial({roughness: .92, side: THREE.DoubleSide}));
+  const turn = new THREE.Matrix4(), tilt = new THREE.Matrix4(), size = new THREE.Vector3(), tint = new THREE.Color();
+  if (palms.length) {
+    const mesh = detailedTreeMesh(true, leaves, palms.length, -1);
+    mesh.name = 'strand palms';
+    palms.forEach(([x, y, z, h, k], i) => {
+      const light = .84 + .32 * hash(k, 38), warm = .16 * (hash(k, 71) - .5);
+      turn.makeRotationY(hash(k, 4) * tau).multiply(tilt.makeRotationZ(-.05 - .13 * hash(k, 13)));
+      turn.scale(size.set(h * (.92 + .2 * hash(k, 6)), h, h)).setPosition(x, y, z);
+      mesh.setMatrixAt(i, turn);
+      mesh.setColorAt(i, tint.setRGB(light + warm, light, light - warm));
+    });
+    mesh.castShadow = mesh.receiveShadow = true;
+    addBlocks(parent, mesh, 198, 58, 9000);
   }
-}
-
-function thicket(d, x, z, k, h, y, detailed) {
-  const r = 1.85 + 2.8 * hash(k, 5), a = tau * hash(k, 4);
-  d.put(pick(detailed ? crowns : shoots, hash(k, 3)), pick(leaves, hash(k, 11)), x, y + h * .31, z,
-    r * 1.21, h * .63, r, a, .31);
-  if (hash(k, 8) < .45) return;
-  const dx = Math.cos(a) * r, dz = Math.sin(a) * r;
-  for (const s of [-1, 1]) {
-    const u = r * (.58 + .51 * hash(k, 16 + s)), v = h * (.24 + .22 * hash(k, 13 + s));
-    d.put(pick(shoots, hash(k, s + 24)), pick(leaves, hash(k, s + 27)), x + s * dx, y + v * .56,
-      z + s * dz, u, v, u * .84, a - s, -.22);
-  }
+  if (crowns.length) woodland(parent, [crowns], leaves, true, true, 9000, mesh => { mesh.name = 'strand thicket'; });
 }
 
 // A 3 m-high strip of sand with 15 m of rise inland, matching the sandy
@@ -166,7 +149,7 @@ export function groveFinish(mesh) {
 // the straight square cuts at the scene limits. The seed is local to the
 // coastline, independent of the scenario variant or the ship traffic.
 export function coastalGroves(group, site, line, seed, keep, {spacing = 9, offset = 0} = {}) {
-  const d = draft();
+  const d = draft(), palms = [], crowns = [];
   let distance = 0;
   for (let i = 1; i < line.length; i++) {
     const [x0, z0] = line[i - 1], dx = line[i][0] - x0, dz = line[i][1] - z0;
@@ -188,19 +171,20 @@ export function coastalGroves(group, site, line, seed, keep, {spacing = 9, offse
       const inset = 14.2 + 12 * hash(k, 12);
       const px = x - tz * inset, pz = z + tx * inset;
       if (!keep(px, pz) || site.taken(px, pz + offset, 6)) continue;
-      if (palm) seasidePalm(d, px, 2, pz, 8 + 6 * hash(k, 21), k);
-      else thicket(d, px, pz, k, 3.7 + hash(k, 32) * 5.49, 2.77, spacing < 8 || Math.abs(px) < 1250);
+      if (palm) palms.push([px, 2.4, pz, 8 + 6 * hash(k, 21), k]);
+      else crowns.push([px, 2.2, pz, 1.9 + 2.5 * hash(k, 32)]);
       if (density < .68 || hash(k, 34) < .4) continue;
       const back = inset + 8 + hash(k, 33) * 11;
       const bx = x - tz * back, bz = z + tx * back;
       if (keep(bx, bz) && !site.taken(bx, bz + offset, 7))
-        thicket(d, bx, bz, k + 7311, 5.1 + hash(k, 31) * 7.44, 2.91, false);
+        crowns.push([bx, 2.4, bz, 2.6 + 3.3 * hash(k, 31)]);
     }
     distance += len;
   }
-  const mesh = d.build().children[0];
+  const mesh = d.build().children[0] ?? new THREE.Mesh(new THREE.BufferGeometry(), paintMaterial());
   coastalFinish(mesh);
   mesh.position.z = offset;
+  strand(mesh, palms, crowns);
   group.add(mesh);
   return mesh;
 }

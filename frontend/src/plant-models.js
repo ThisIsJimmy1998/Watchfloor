@@ -219,7 +219,7 @@ export function coconut(detail = 1, seed = 1) {
 
 // Casuarina (agoho): a tall feathery cone with drooping needle sprays.
 export function casuarina(detail = 1, seed = 1) {
-  const b = builder(), n = detail ? 58 : 24;
+  const b = builder(), n = detail ? 78 : 24;
   b.tube([[0, -.02, 0, .06], [0, .08, 0, .042], [.02, .9, .01, .027], [.03, 1.95, .02, .006]], detail ? 6 : 4, BARK.brown, {k0: .8, k1: .7});
   for (let i = 0; i < n; i++) {
     const h = k => hash(i + 53 * seed, k), f = (i + .4) / n, a = i * 2.39996 + h(1), y = .42 + 1.5 * f;
@@ -227,8 +227,8 @@ export function casuarina(detail = 1, seed = 1) {
     if (detail && i % 2) b.tube([[.02 * f, y - .06, .01, .01], [x * reach * .7, y + .06, z * reach * .7, .004]], 3, BARK.brown, {k0: .5, k1: .5});
     const e = .13 + .1 * (1 - f) + .05 * h(3), lift = .15 + .4 * f;
     for (const turn of detail ? [-.55, .55] : [0]) {
-      const c = [x * reach * .8, y - .02, z * reach * .8], ca = Math.cos(a + turn), sa = Math.sin(a + turn);
-      b.card(c, [ca * e * 1.05, lift * e, sa * e * 1.05], [.1 * ca, -e * 1.35, .1 * sa], [-sa, .2, ca], .05, TILE.NEEDLE,
+      const c = [x * reach * (.45 + .5 * h(9)), y - .02, z * reach * (.45 + .5 * h(9))], ca = Math.cos(a + turn), sa = Math.sin(a + turn);
+      b.card(c, [ca * e * .62, lift * e * .6, sa * e * .62], [.1 * ca, -e * 1.35, .1 * sa], [-sa, .2, ca], .05, TILE.NEEDLE,
         [[.058, .085, .038], [.068, .092, .04]][i & 1], p => 1.5 * (.45 + .5 * clamp(Math.hypot(p[0], p[2]) * 2.2) + .16 * f) * (.85 + .3 * h(5)),
         p => [p[0] * 2.4, .5 + (p[1] - y), p[2] * 2.4], h(6) > .5);
     }

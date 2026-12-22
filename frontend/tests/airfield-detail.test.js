@@ -882,12 +882,13 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
     for (const [x, z] of scene.claims)
       if (x < -3700) assert.ok(ground.heightAt(x, z) <= F.elevation + .001,
         'the rising watershed leaves bridge approaches and villages level');
-    const palms = g.getObjectByName('coconut palms');
+    // A stand is two meshes, near models and far ones. Every tree is in one.
+    const palms = g.getObjectsByProperty('name', 'coconut palms');
     const pier = new THREE.PerspectiveCamera(53, 1.5, .2, 6500);
     pier.position.set(-3910, 149, 24); pier.lookAt(-3380, F.elevation, 78);
     pier.updateMatrixWorld(true);
-    palms.parent.update(pier);
-    assert.ok(palms.count > 30, 'the waterfront trees remain visible from beyond the harbour');
+    palms[0].parent.update(pier);
+    assert.ok(palms.reduce((n, o) => n + o.count, 0) > 30, 'the waterfront trees remain visible from beyond the harbour');
     assert.ok(hills.receiveShadow && !hills.castShadow);
     assert.ok(shader.fragmentShader.includes('vec3 peat') && shader.uniforms.wfSensor);
     assert.ok(!/NaN|Infinity|\$\{/.test(shader.fragmentShader));
@@ -1059,8 +1060,8 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
   }
   const atlas = g.getObjectByName('outer foliage').material.map;
   assert.equal(leafMap.value, atlas);
-  assert.equal(atlas.image.width, 512);
-  assert.equal(atlas.image.height, 1024);
+  assert.equal(atlas.image.width, 2048);
+  assert.equal(atlas.image.height, 2048);
   const crown = {...THREE.ShaderLib.standard, uniforms: {}};
   g.getObjectByName('outer foliage').material.onBeforeCompile(crown);
   assert.match(crown.fragmentShader, /#ifdef USE_MAP/);
@@ -1108,7 +1109,7 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
   atlas.addEventListener('dispose', () => textures++);
   for (const name of ['outer foliage', 'coconut palms']) {
     const trees = g.getObjectByName(name);
-    assert.ok(trees.isInstancedMesh && trees.count > 1);
+    assert.ok(trees.isInstancedMesh && g.getObjectsByProperty('name', name).reduce((n, o) => n + o.count, 0) > 1);
     assert.equal(trees.material.map, atlas);
     assert.equal(trees.material.alphaTest, leafCut);
     assert.equal(trees.geometry.attributes.wfLeafUV, trees.geometry.attributes.uv);

@@ -19,8 +19,15 @@ export function cutGrass(id) {
     if (wfSensor < .5 && mown > .001) {
       float crossing=max(.001,fwidth(strip.y));
       vec2 drift=strip+.68*(n3.rg-.5)+.11*(n2.ba-.5);
-      vec4 worn=wfGrain(drift/vec2(11.6,1.62));
-      vec4 soil=wfGrain(drift/vec2(3.53,1.24));
+      // Patches are as wide as they are long. Stretching them along the strip
+      // turns into flat bands when the lens looks across it.
+      vec2 cross=mat2(.6,.8,-.8,.6)*drift;
+      vec4 worn=wfGrain(cross/vec2(7.1,5.3));
+      vec4 soil=wfGrain(cross/vec2(2.3,1.9)+11.);
+      // Low over the field the grass hides its own soil: the patches fade
+      // towards the colour of the blade tips and the stubble shows its grain.
+      vec3 sight=normalize(vViewPosition);
+      float low=1.-smoothstep(.02,.22,abs(dot(sight,(viewMatrix*vec4(0.,1.,0.,0.)).xyz)));
       float thin=smoothstep(.45,.81,.42*soil.r+.31*worn.b+.27*n2.a);
       float verge=${across}-${half.toFixed(1)};
       float shoulder=1.-smoothstep(.04,.62+2.35*soil.g+.46*crossing,abs(verge));
@@ -28,7 +35,8 @@ export function cutGrass(id) {
       // A broken margin of gravel and drying seed heads follows the
       // hard shoulder. The turf keeps the field's own moisture tint.
       vec3 hay=vec3(.235,.171,.079)*(.76+.39*soil.b);
-      float bleached=clamp(.58*thin+.22*headland+.38*shoulder,0.,.93);
+      float bleached=clamp(.58*thin*(1.-.55*low)+.22*headland+.38*shoulder,0.,.93);
+      grass=mix(grass,mix(vec3(dot(grass,vec3(.35,.5,.15))),vec3(.112,.138,.05)*(.82+.36*n3.g),.7),.4*low);
       grass=mix(grass,hay,bleached);
       grass=mix(grass,vec3(.108,.092,.067)*(.45+soil.b),.62*shoulder);
       float swathY=(strip.y+.38*(n4.a-.5)+.13*(worn.g-.5))/4.35;
