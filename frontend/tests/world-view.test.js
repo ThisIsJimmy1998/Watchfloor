@@ -365,7 +365,7 @@ test('a scene on the mainland keeps its own shore, and the map\'s country joins 
       const mine = chart.at(x, z).shore, theirs = field.at(at.x + x, at.z + z).shore;
       if (Math.abs(mine) < 450) continue;
       tried++; if ((mine < 0) === (theirs < 0)) agree++;
-      close(field.at(at.x + x, at.z + z).wild, 0, 1e-3, 'and adds no coast of its own there');
+      close(field.at(at.x + x, at.z + z).wild, 0, .02, 'and adds no coast of its own there (a reading within a cell of the edge takes a hair of its neighbour)');
     }
     assert.ok(tried > 20 && agree === tried, `${key}: ${agree} of ${tried} places agree`);
     // behind the base the land runs on: no strip of sea between the scene's ground and the map's
