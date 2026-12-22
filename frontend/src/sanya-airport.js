@@ -26,7 +26,9 @@ export function phoenixAirport(d,lights,lamps,local,planes) {
   const [x,z] = local(0,0), [u,v] = local(1,0);
   const turn = Math.atan2(z-v,u-x);
   d.plate(0, -260, 4200, 1050, TURF, .03);
-  d.plate(0, 0, 3400, 45, P.tarmac, .06); d.runway(-1700, 1700, 0, 45, {surface: P.tarmac, numbers: ['08', '26'], seed: 5});
+  d.plate(0, 0, 3400, 45, P.tarmac, .06);
+  // This runway stands on a raised plate. Keep paint and rubber above it.
+  d.runway(-1700, 1700, 0, 45, {surface: P.tarmac, numbers: ['08', '26'], seed: 5, y: .12});
   for (const e of [-1, 1]) d.plate(e * 1775, 0, 150, 45, P.tarmac, .06);
   d.plate(0, -180, 3300, 23, P.concrete, .06); d.line(-1650, -180, 1650, -180, .3, paint(0xd8a820, P.concrete), .08);
   for (const u of [-1650, -900, -300, 300, 900, 1650]) { d.plate(u, -90, 23, 160, P.concrete, .06); d.line(u, -170, u, -10, .3, paint(0xd8a820, P.concrete), .08); }

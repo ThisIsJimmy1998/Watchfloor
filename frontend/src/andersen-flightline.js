@@ -170,9 +170,9 @@ export function guamHangars(d,pave,field) {
   shed(-60,70,3,north,north-19);
   for (const x of [1380,1440]) tie(x,28,800,844,[x]);
   shed(1560,70,2,800,857);
-  lay(field.apron);
-  lay(field.north.apron);
-  lay({a:1300,b:1640,near:640,far:800});
+  lay(field.apron,field.lane);
+  lay(field.north.apron,field.north.apron.near-22);
+  lay({a:1300,b:1640,near:640,far:800},field.lane);
 }
 
 // Long service street on the landward side of the hangars, with short

@@ -175,7 +175,13 @@ function finish(night, rain) {
         if (wfPanel == 1.) {
           vColor.rgb = wfTiles.rgb;
           wfRoom = wfLot * size.xz;
-          wfFacade = vec4(abs(normal.x), normal.y, position.y, 0.);
+          wfFacade = vec4(abs(normal.x), normal.y, position.y, size.y);
+        } else if (wfPanel == 2.) {
+          // The stair bulkhead has its own walls and coping. Keep its
+          // ceiling separate from the shaded underside of the eaves.
+          wfRoom = vec2(abs(normal.x) > .5 ? position.z*size.z : position.x*size.x,
+            normal.y > .5 ? position.z*size.z : (position.y-1.)*size.y);
+          wfFacade = vec4(normal.y,position.y,0.,0.);
         } else if (wfPanel == 3.) {
           wfRoom = vec2(wfLot.x * size.z, (wfLot.y - 1.) * size.y);
         }`);
@@ -192,7 +198,10 @@ function finish(night, rain) {
             vec2 ma = max(fwidth(metres),vec2(.012));
             vec2 local = fract(wfRoom) - vec2(.5,.48);
             float detail = 1. - smoothstep(.08,.5,max(aa.x,aa.y));
-            float lot = fract(wfStyle.y + .71 * floor(wfRoom.x) + .426 * floor(wfRoom.y));
+            // Keep room choices attached to an address when culling
+            // compacts the visible instances into a different order.
+            vec2 address = floor(wfRoom)+vec2(7.,29.)*floor(255.*wfStyle.y+.5);
+            float lot = textureLod(wfHomeGrain,(address+.5)/256.,0.).r;
             float doorBay = metres.x - local.x * wfFacade.w;
             float entry = step(.5,wfFacade.z) * (1. - step(1.,wfRoom.y));
             // Slide the inner jamb outward past the mailbox and the
@@ -206,8 +215,8 @@ function finish(night, rain) {
             float windows = step(.46,span);
             vec2 pane = 1. - smoothstep(vec2(.22,.19) - aa*.5, vec2(.22,.19) + aa*.5, q);
             vec2 jamb = 1. - smoothstep(vec2(.247,.213) - aa*.5, vec2(.247,.213) + aa*.5, q);
-            float bars = 1. - smoothstep(.005,.018 + aa.x*.5,q.x);
-            float transom = 1. - smoothstep(.003,.013 + aa.y*.5,abs(local.y - .085));
+            float bars = (1. - smoothstep(.005,.018 + aa.x*.5,q.x)) * (1.-smoothstep(.015,.12,aa.x));
+            float transom = (1. - smoothstep(.003,.013 + aa.y*.5,abs(local.y - .085))) * (1.-smoothstep(.012,.1,aa.y));
             float glaze = pane.x * pane.y * (1. - max(bars,transom) * detail) * windows;
             glaze = mix(.162,glaze,detail);
             float head = 1. - smoothstep(.73,1.,fract(wfRoom.y));
@@ -220,6 +229,12 @@ function finish(night, rain) {
               smoothstep(.17,.225,-local.y) * smoothstep(-.45,-.26,local.y);
             float sill = 1. - smoothstep(.005,.024 + aa.y,abs(local.y + .226));
             wall *= 1. - detail * windows * ((.15+.16*wfAirRain.x) * drip + .43 * sill * jamb.x);
+            // A continuous band below the windows picks up rain splash.
+            // Grain stretches down the plaster but never across the door.
+            vec4 render = texture2D(wfHomeGrain,metres/vec2(61.,483.)+wfStyle.y);
+            float foot = 1.-smoothstep(.36,.43+.12*render.g+ma.y,metres.y);
+            float stain = smoothstep(.53,.85,render.r) * (.32+.68*foot);
+            wall *= 1.-detail*(.19*foot+.23*stain);
             wall *= 1. - wfAirRain.x * (.074 + .17 * (1. - plinth));
             trim *= .8 + .2 * smoothstep(-.02,.018,local.y) + .16 * grain.a;
             wall = mix(wall,trim,jamb.x * jamb.y * windows * detail);
@@ -240,11 +255,18 @@ function finish(night, rain) {
               glass = mix(glass,vec3(.219,.207,.187) * slats, blind * detail);
               glass += vec3(.034,.058,.084) * sky * detail * (1.-wfDusk);
             }
+            // A projecting sill and recessed head stay recognizable after
+            // the detailed window units drop out of the close view.
+            float ledge = smoothstep(-.267,-.24,local.y)*(1.-smoothstep(-.231,-.205,local.y));
+            float lip = (1.-smoothstep(.24,.291,q.x))*ledge*windows;
+            wall = mix(wall,vec3(.47,.458,.409),lip*detail*(1.-smoothstep(.025,.1,aa.y)));
+            float setback = smoothstep(.0,.075,min(.221-q.x,.193-q.y));
+            glass *= mix(1.,.53+.47*setback,detail);
             wall = mix(wall,glass,glaze);
             vec2 threshold = vec2(abs(metres.x), metres.y);
             vec2 frame = 1. - smoothstep(vec2(.684,2.42) - ma*.5,vec2(.684,2.42) + ma*.5,threshold);
             vec2 leaf = 1. - smoothstep(vec2(.579,2.28) - ma*.5,vec2(.579,2.28) + ma*.5,threshold);
-            float wood = .52 + .36 * grain.r + .12 * sin(metres.x * 39.);
+            float wood = .52 + .36 * grain.r + .12 * sin(metres.x * 39.)*(1.-smoothstep(.024,.094,ma.x));
             vec3 door = mix(vec3(.113,.061,.036),vec3(.068,.09,.089),wfStyle.y) * wood;
             vec2 panel = abs(threshold - vec2(.222,.738));
             vec2 raised = smoothstep(vec2(.14,.412)-ma,vec2(.156,.443)+ma,panel);
@@ -267,11 +289,17 @@ function finish(night, rain) {
             float rib = sin(across * 29.3) * (1. - smoothstep(.04,.21,cell));
             float seam = abs(fract(across * .98) - .5);
             float lap = (1. - smoothstep(.005,.029 + .5 * cell,seam)) * (1. - smoothstep(.08,.26,cell));
-            float sheet = .85 + .16 * fract(12. * wfStyle.y + .243 * floor(across * .98 + .5));
+            float band = floor(across*.98+.5);
+            float panel = textureLod(wfHomeGrain,(vec2(band,floor(wfStyle.y*255.))+.5)/256.,0.).b;
+            float sheet = .93 + .22*(panel-.5)*(1.-smoothstep(.31,1.,cell));
             float wet = texture2D(wfHomeGrain, vec2(across/112.,along/910.) + wfStyle.y).r;
             float metal = sheet * (.86 + .13 * rib - .37 * lap + .31 * wet);
-            float flatRoof = .89 + .21 * grain.r;
-            float eave = smoothstep(1.,1.046,wfFacade.z);
+            vec4 aging = texture2D(wfHomeGrain,vec2(across,along)/vec2(83.,608.)+wfStyle.y);
+            float flatRoof = .94 + .15*grain.r-.21*smoothstep(.48,.86,aging.a);
+            float height = (wfFacade.z-1.)*wfFacade.w;
+            float eave = smoothstep(.01,.18,height);
+            float oxide = smoothstep(.64,.88,aging.r+.21*lap+.12*(1.-eave));
+            diffuseColor.rgb *= mix(vec3(1.),vec3(.81,.56,.41),oxide*(1.-step(.999,wfFacade.y)));
             diffuseColor.rgb *= mix(metal * (.59 + .41 * eave), flatRoof,step(.999,wfFacade.y));
             diffuseColor.rgb *= .61 + .33 * wfStyle.y + .2 * grain.g;
             if (wfAirRain.x > .001) {
@@ -286,6 +314,13 @@ function finish(night, rain) {
               float sparkle = .014 + .088 * oblique * oblique * (.81 + .21 * rib);
               vec3 sky = mix(vec3(.008,.013,.026),vec3(.242,.298,.368),wfAirRain.w);
               totalEmissiveRadiance += damp * sky * sparkle;
+            }
+          } else if (wfStyle.x < 2.5) {
+            if (wfFacade.x > -.5) {
+              float cap = smoothstep(1.168,1.18,wfFacade.y);
+              float skirt = smoothstep(.0,.16,wfRoom.y);
+              diffuseColor.rgb = mix(diffuseColor.rgb*2.35,vec3(.33,.354,.36),cap)
+                * (.82+.31*grain.r)*mix(.61,1.,max(skirt,step(.5,wfFacade.x)));
             }
           } else if (wfStyle.x > 2.5) {
             // Narrow shiplap boards and a louvred gable vent.

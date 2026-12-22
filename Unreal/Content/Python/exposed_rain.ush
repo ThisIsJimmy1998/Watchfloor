@@ -1,0 +1,105 @@
+// Exposed surfaces only. All lengths are local metres. Keep the wet pattern
+// attached to moving vehicles and to the swaying, undeformed leaf canopy.
+{
+    float wet = saturate(film);
+    float shower = saturate(rain);
+    if (wet + shower <= 0.) return float3(0., 0., 0.);
+
+    bool rockFace = Finish.y > .5 && Finish.y < 1.5;
+    bool canopy = Finish.y > 1.5 && Finish.y < 2.5;
+    bool porousGround = Finish.y > 2.5;
+    float metal = saturate(Finish.x);
+    float leaf = canopy ? smoothstep(.002, .046, Pigment.g - Pigment.r) : 0.;
+    float chalk = smoothstep(.36, .84, dot(Pigment.rgb, float3(.25, .65, .1)));
+    float up = saturate(N.z);
+    float exposed = smoothstep(-.53, .18, N.z);
+    float wall = 1. - smoothstep(.08, .84, abs(N.z));
+    float level = smoothstep(.947, .9997, up);
+    float footprint = max(.0001, pixel);
+
+    // Broad damp patches, local hollows and two lengths of vertical streak.
+    // The wall coordinates run across both sets of upright faces without
+    // selecting a projection from a normal that changes with vehicle yaw.
+    float2 plan = metres.xy + metres.z * float2(.38, -.57);
+    float2 field = float2(.831 * plan.x + .556 * plan.y, .831 * plan.y - .556 * plan.x);
+    float4 pattern = float4(.5, .5, .5, .5);
+    [unroll] for (int j = 0; j < 4; ++j)
+    {
+        float2 p = field * .21;
+        float freq = .31;
+        if (j == 1)
+        {
+            p = plan * 1.66 + 1.31 * pattern.x;
+            freq = 2.1;
+        }
+        if (j == 2)
+        {
+            p = float2(dot(metres.xy, float2(3.71, -4.39)), metres.z * .56);
+            p += float2(.48 * pattern.x, .73 * pattern.y);
+            freq = 5.8;
+        }
+        if (j == 3)
+        {
+            p = float2(dot(metres.xy, float2(12.37, 8.73)), metres.z * 1.29);
+            p += float2(.74 * pattern.y, .83 * pattern.z);
+            freq = 15.3;
+        }
+        // Filter each octave to its expected value as it falls below one
+        // pixel. Hash both coordinates separately to avoid long grid repeats.
+        float2 f = frac(p);
+        f = f*f*(3. - 2.*f);
+        float2 cell = floor(p);
+        float4 a = frac((cell.x + float4(0.,1.,0.,1.)) * .1031);
+        float4 b = frac((cell.y + float4(0.,0.,1.,1.)) * .11369);
+        float4 h = (a + 19.19) * (b + 7.17);
+        float4 r = frac((a + h) * (b + h));
+        float sampleValue = lerp(lerp(r.x, r.y, f.x), lerp(r.z, r.w, f.x), f.y);
+        pattern[j] = lerp(sampleValue, .5, smoothstep(.22, .92, footprint * freq));
+    }
+
+    float blotch = dot(pattern.xy, float2(.63, .37));
+    float rivulet = smoothstep(.47, .78, pattern.z) * (.42 + .58 * pattern.w);
+    float thread = smoothstep(.61, .87, pattern.w) * smoothstep(.27, .65, pattern.z);
+    float drip = (rivulet * .64 + thread * .36) * wall * exposed;
+
+    // Small convex beads have irregular centres, variable radii and a short
+    // gravity tail on upright faces. Merge into a faint film at a distance.
+    float bead = .052;
+    if (footprint < .029)
+    {
+        float2 wallUV = float2(dot(metres.xy, float2(.843, -.679)), metres.z * .71);
+        float2 grid = lerp(field, wallUV, wall) * 26. + pattern.zw * .37;
+        float2 g = floor(grid);
+        float3 jitter = frac(g.xyx * float3(.1173, .1031, .0973));
+        jitter += dot(jitter, jitter.yzx + 19.19);
+        jitter = frac((jitter.xxy + jitter.yzz) * jitter.zyx);
+        float2 d = frac(grid) - (.27 + .46 * jitter.xy);
+        d.y *= 1. - .23 * wall * step(0., -d.y);
+        float radius = .067 + .116 * jitter.z;
+        float aa = min(.19, .023 + footprint * 11.);
+        float drop = 1. - smoothstep(radius-aa, radius+aa, length(d));
+        bead = lerp(drop, bead, smoothstep(.004, .029, footprint));
+    }
+
+    // Sand and weathered stone take up water. Waxy leaves and painted metal
+    // shed it. The exposed tops wet first, while sheltered undersides stay dry.
+    float uptake = porousGround ? .96 : rockFace ? .87 : canopy ? lerp(.69,.39,leaf) : lerp(.57,.23,metal);
+    float retention = porousGround ? .065 : rockFace ? .42 : canopy ? lerp(.12,.29,leaf) : .85;
+    float drops = porousGround ? .11 : rockFace ? .41 : canopy ? lerp(.41,1.,leaf) : .84;
+    float incident = exposed * (.41 + .59 * up);
+    float moisture = saturate(wet * (.73 + .49 * blotch) + .16 * shower);
+    float darken = uptake * moisture * incident;
+    darken += drip * (.28 * wet + .25 * shower) + bead * shower * incident * drops * .14;
+    darken *= 1. - .17 * chalk;
+
+    // Standing water forms first in low patches. A much thinner continuous
+    // sheen survives on shallow slopes. Limit the gain on bare bright metal.
+    float fill = smoothstep(.71, 1.25, wet + .64 * (blotch - .5) + .14 * shower);
+    float gloss = retention * (.23 * moisture * up * up + .69 * level * fill);
+    gloss += drops * (.23 * shower * bead * incident + .13 * drip * wet);
+    gloss *= 1. - .51 * metal - .12 * chalk;
+
+    float splash = shower * incident * (.23 + .43 * up + .34 * bead);
+    float run = splash * drops + drip * (.36 * wet + .65 * shower);
+    return saturate(float3(darken, gloss, run));
+}

@@ -267,6 +267,46 @@ test('only an active nose light casts on pavement, with no spill between copies 
   }
 });
 
+test('landing pools fade through rotation and the glow folds with each nose leg',()=>{
+  const before=nightLight.value, sensor=look.sensor.value;
+  const aircraft=[trafficAircraft('F35'),trafficAircraft('C17'),blueAircraft('MQ9'),blueAircraft('RQ4')];
+  try {
+    nightLight.value=1;
+    look.sensor.value=0;
+    for(const a of aircraft) {
+      const light=a.group.getObjectByName('landing light');
+      const hinge=a.gear.children[0], g=light.geometry;
+      const submit=(pitch,gear=1)=>{
+        a.group.rotation.z=THREE.MathUtils.degToRad(pitch);
+        a.update({phase:gear<1?'climb':'roll',ground:gear===1,pitch,gear},100);
+        a.group.updateMatrixWorld(true);
+        light.onBeforeRender(null,null,null,g,light.material);
+        const value=light.material.uniforms.beam.value.clone();
+        light.onAfterRender(null,null,null,g);
+        return value;
+      };
+      const level=submit(0), early=submit(.02), mid=submit(2), late=submit(4);
+      assert.equal(level.y,1);
+      assert(early.y>.999 && mid.y===.5 && late.y===0);
+      close(mid.z,submit(2).z,1e-9);
+      close(mid.z,a.group.position.y,1e-9);
+      for (const gear of [.95,.87,1]) {
+        const {x,y}=submit(8,gear);
+        assert.equal(y,0);
+        assert(gear===1 ? x===1 : x>0 && x<1);
+        const tip=new THREE.Vector3().fromBufferAttribute(g.attributes.position,0);
+        const mount=tip.clone().sub(hinge.position).applyMatrix4(hinge.matrixWorld);
+        close(mount.distanceTo(tip.applyMatrix4(light.matrixWorld)),0,1e-6);
+      }
+      assert.deepEqual(submit(0),level);
+    }
+  } finally {
+    nightLight.value=before;
+    look.sensor.value=sensor;
+    for(const a of aircraft) a.dispose();
+  }
+});
+
 test('each Blue wing lamp is fixed on its own teardrop lens', () => {
   for(const type of ['MQ9','MQ4','RQ4','RQ170','RQ180']) {
     const a=blueAircraft(type);
@@ -356,6 +396,28 @@ test('the landing gear hinges independently on each copy and keeps contact throu
     assert.equal(b.gear.visible, true);
     a.dispose();
     b.dispose();
+  }
+});
+
+test('visitor treads follow the runway and paired wheels stay apart throughout retraction', () => {
+  for (const type of Object.keys(sizes)) {
+    const a=trafficAircraft(type), [,port,starboard]=a.gear.children;
+    const box=new THREE.Box3();
+    for (const pitch of [0,2,4,6,7,8]) {
+      a.group.rotation.z=THREE.MathUtils.degToRad(pitch);
+      a.update({phase:'roll',ground:true,pitch,gear:1},0);
+      a.group.updateMatrixWorld(true);
+      for (const leg of [port,starboard]) close(box.setFromObject(leg,true).min.y,0,1e-6);
+      assert.ok(box.setFromObject(a.group.getObjectByName('airframe'),true).min.y>0,type);
+    }
+    for (const gear of [...Array.from({length:40},(_,i)=>1-i/40),.002,.5,1]) {
+      a.update({phase:'climb',pitch:8,gear},1);
+      a.group.updateMatrixWorld(true);
+      const left=box.setFromObject(port,true).max.z;
+      assert.ok(left<-.02,type+' gear crosses centreline at '+gear+' extension');
+      close(box.setFromObject(starboard,true).min.z,-left,1e-5);
+    }
+    a.dispose();
   }
 });
 

@@ -8,6 +8,7 @@ import {look, paintMaterial} from './target-core.js';
 import {toSite} from './blue-bases.js';
 import {draft, P} from './target-works.js';
 import {addBlocks} from './airfield-blocks.js';
+import {edgeFixtures} from './runway-light.js';
 
 // A small sequence travelling inwards on each approach. Keep the
 // ordinary edge lights on continuously. Each light has its own phase
@@ -24,7 +25,10 @@ export function runwayLights(lights, [ax, az], [bx, bz], width,
   }
   if (edges) {
     const n = Math.max(1, Math.round(length / 60));
-    for (const v of [-half, half]) for (let i = 1; i < n; i++) lamp(i * length / n, v, 'white', 1.2);
+    for (const v of [-half, half]) for (let i = 1; i < n; i++) {
+      lights.edges?.add(lights.lamps.length/7);
+      lamp(i * length / n, v, 'white', 1.2);
+    }
   }
   for (const j of [0, 1]) {
     const end = j * length, dir = 2 * j - 1;
@@ -436,8 +440,9 @@ function columns(group, lights, radius) {
   addBlocks(group, mesh, 228, 70, 5100);
 }
 
-function fixtures(group, site, lights, F, y) {
+function fixtures(group, site, lights, F, y, radius) {
   const d = draft(), tint = new THREE.Color(), {heightAt} = site.userData.ground;
+  const raised=[];
   for (let i = 0; i < lights.lamps.length; i += 7) {
     if (lights.lamps[i + 1] > 1 || lights.lamps[i + 1] < -.5) continue;
     const u = lights.lamps[i], v = lights.lamps[i + 2], [x, z] = toSite(F, [u, v]);
@@ -449,6 +454,12 @@ function fixtures(group, site, lights, F, y) {
       d.plate(u, v, .48, .48, P.dark, base + .012, Math.PI / 4);
       d.plate(u, v, .28, .24, glass, base + .018);
       lights.lamps[i + 1] = base + .046;
+    } else if (lights.edges?.has(i/7)) {
+      raised.push(new THREE.Matrix4().makeTranslation(u,base,v));
+      // The point shader resolves the near face of the lens. Keep its
+      // centre in the glass in both low and overhead views.
+      lights.lamps[i+1]=base+.677;
+      radius[i/7]=.103;
     } else {
       d.box(u, v, .54, .54, .097, P.joint, base);
       d.put(post, P.steel, u, base + .161, v, .127, .136, .127);
@@ -460,14 +471,15 @@ function fixtures(group, site, lights, F, y) {
   }
   const mesh = d.build(group).children[0];
   mesh.name = 'light housings';
+  if (raised.length) group.add(edgeFixtures(raised));
 }
 
 export function lightMeshes(site, lights, F, turn, y) {
   const group = new THREE.Group();
   const n = lights.lamps.length / 7, at = new Float32Array(n * 3), color = new Float32Array(n * 3), size = new Float32Array(n);
   const hardware = new THREE.Group();
-  fixtures(hardware, site, lights, F, y);
   const radius = new Float32Array(n);
+  fixtures(hardware, site, lights, F, y, radius);
   columns(hardware, lights, radius);
   for (let i = 0; i < n; i++) {
     at.set(lights.lamps.slice(i * 7, i * 7 + 3), i * 3);

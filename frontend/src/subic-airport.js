@@ -8,7 +8,7 @@ import {hash, P, paint} from './target-works.js';
 import {roadRibbons} from './sanya-quays.js';
 import {passengerHall} from './sanya-harbour.js';
 import {runway} from './subic-coast.js';
-import {rampMesh} from './ramp-aircraft.js';
+import {rampMesh, rampContacts} from './ramp-aircraft.js';
 import {runwayLights} from './airfield-lighting.js';
 import {apronBank} from './coastal-lighting.js';
 
@@ -83,6 +83,8 @@ function parallel(d, lights) {
     [1488, -81], [1530, -20], [1540, 108], [1667, 220]], 7.3);
 }
 
+// The painted centreline sits on two different apron levels.
+const commuterMark=.096, propMark=.108;
 function arrivals(d, lights, trees) {
   const bays = [];
   for (let i = 0; i < 7; i++) {
@@ -98,9 +100,11 @@ function arrivals(d, lights, trees) {
   }
   for (let i = 0; i < 10; i++) {
     const x = -905 + i * 65, y = 279;
-    d.plate(x, 233, .51, 119, yellow, .118);
-    d.plate(x, 289, 10.4, .75, yellow, .124);
-    d.plate(x, 255, .39, 119, white, .116, .055);
+    // Meet the stop bar edge to edge. The old bar ran through the
+    // commuter's nose tyres, just behind their contact points.
+    d.line(x,174.18,x,289-.375,.51,yellow,commuterMark);
+    d.plate(x, 289, 10.4, .75, yellow, commuterMark);
+    d.plate(x, 255, .39, 119, white, .093, .055);
     for (const v of [233, 279, 309]) d.plate(x + 28, v, 6.1, 1.09, stripe, .101);
     if (i === 2 || i === 4 || i === 5) {
       const [ax, az] = d.where(x, y);
@@ -144,11 +148,11 @@ function arrivals(d, lights, trees) {
   d.plate(533, 232, 573, 158, hardstand, .094);
   for (let i = 0; i < 9; i++) {
     const x = 293 + i * 21;
-    d.run(x, 170, x, 216, .46, 0, yellow, .124);
+    d.run(x, 170, x, 216, .46, 0, yellow, propMark);
     d.plate(x, 216, 4.3, .47, yellow, .128);
     if (hash(i, 7) > .63) continue;
     const [ax, az] = d.where(x, 214);
-    bays.push({x: ax, z: az, kind: 'lightProp', heading: 160});
+    bays.push({x: ax, z: az, kind: 'lightProp', heading: 160, offsetY:propMark-commuterMark});
   }
   for (let k = 0; k < 5; k++) {
     const x = 329 + 117 * k;
@@ -247,5 +251,8 @@ export function bayAirport(group, d, lights, trees, distant = false) {
     d.in(-835, -616, .143, () => freightApron(d, lights), .16);
     roadRibbons(d, [[-532, -98], [-550, -134], [-551,-168], [-565,-205]], 9);
   });
-  if (!distant) group.add(rampMesh(planes, 3.14));
+  if (!distant) {
+    rampContacts(d,planes,commuterMark);
+    group.add(rampMesh(planes,3.02+commuterMark));
+  }
 }

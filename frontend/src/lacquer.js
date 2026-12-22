@@ -5,6 +5,19 @@ export const COAT = Object.freeze({
   headlamp:9, marker:10, cabin:11, beacon:12,
 });
 
+// Dry optical properties are shared with the WFR1 encoder. Keep the
+// weather film out of the cached mesh: both renderers apply it per view.
+const glass = {roughness:.155, metalness:.066};
+export const dryFinish = {
+  [COAT.glass]: glass, [COAT.cabin]: glass,
+  [COAT.alloy]: {roughness:.284, metalness:.478},
+  [COAT.rubber]: {roughness:.864, metalness:0},
+  [COAT.fabric]: {roughness:.924, metalness:0},
+  [COAT.skin]: {roughness:.653, metalness:0},
+  [COAT.enamel]: {roughness:.404, metalness:.054},
+  [COAT.trim]: {roughness:.461}, [COAT.equipment]: {roughness:.521},
+};
+
 // Keep the finish in model space so it follows the prop without a UV atlas.
 const varying = 'varying vec3 lacquerPosition;\nvarying float vCoat;\n';
 
@@ -107,22 +120,22 @@ const smallParts=/* glsl */ `
     float fleck=lacquerNoise(point*113.)*(1.-smoothstep(.002,.009,px));
     float grain=lacquerGrain(point,px);
     if (lacquerCoat==${COAT.glass}.) {
-      roughnessFactor=.155;
+      roughnessFactor=${glass.roughness};
     } else if (lacquerCoat==${COAT.alloy}.) {
       float grainLine=lacquerNoise(point*vec2(24.,177.))*(1.-smoothstep(.001,.008,px));
-      roughnessFactor=.284 + .097*grainLine + .065*fleck;
+      roughnessFactor=${dryFinish[COAT.alloy].roughness} + .097*grainLine + .065*fleck;
       diffuseColor.rgb*=1.+.056*grainLine;
     } else if (lacquerCoat==${COAT.rubber}.) {
-      roughnessFactor=.864 + .092*fleck;
+      roughnessFactor=${dryFinish[COAT.rubber].roughness} + .092*fleck;
       diffuseColor.rgb*=1.+.16*fleck+.18*grain;
     } else if (lacquerCoat==${COAT.fabric}.) {
-      roughnessFactor=.924;
+      roughnessFactor=${dryFinish[COAT.fabric].roughness};
       diffuseColor.rgb*=1.+.093*fleck+.215*grain;
     } else if (lacquerCoat==${COAT.skin}.) {
-      roughnessFactor=.653+.086*fleck;
+      roughnessFactor=${dryFinish[COAT.skin].roughness}+.086*fleck;
       diffuseColor.rgb*=1.+.059*fleck+.081*grain;
     } else {
-      roughnessFactor=(lacquerCoat==${COAT.equipment}. ? .521 : .461) + .093*fleck;
+      roughnessFactor=(lacquerCoat==${COAT.equipment}. ? ${dryFinish[COAT.equipment].roughness} : ${dryFinish[COAT.trim].roughness}) + .093*fleck;
       diffuseColor.rgb*=1.+.064*fleck+.12*grain;
     }
   }
@@ -130,9 +143,9 @@ const smallParts=/* glsl */ `
 
 const alloys=/* glsl */ `
   {
-    if (lacquerCoat==${COAT.alloy}.) metalnessFactor=.478;
-    if (lacquerCoat==${COAT.glass}.) metalnessFactor=.066;
-    if (lacquerCoat==${COAT.enamel}.) metalnessFactor=.054;
+    if (lacquerCoat==${COAT.alloy}.) metalnessFactor=${dryFinish[COAT.alloy].metalness};
+    if (lacquerCoat==${COAT.glass}.) metalnessFactor=${glass.metalness};
+    if (lacquerCoat==${COAT.enamel}.) metalnessFactor=${dryFinish[COAT.enamel].metalness};
     if (lacquerCoat>=${COAT.rubber}. && lacquerCoat<=${COAT.skin}.) metalnessFactor=.0;
   }
 `;
@@ -276,7 +289,7 @@ export function applyLacquer(material, {joints = 1, metres = 0, transparent = fa
     if (lacquerCoat==${COAT.cabin}.) lacquerCoat=${COAT.glass}.;
     ${guarded} {
       if (lacquerCoat==${COAT.paint}. || lacquerCoat==${COAT.enamel}.) {
-        if (lacquerCoat==${COAT.enamel}.) roughnessFactor=.404;
+        if (lacquerCoat==${COAT.enamel}.) roughnessFactor=${dryFinish[COAT.enamel].roughness};
         ${finish(strength,(metres || 1).toFixed(3))}
       } else ${smallParts}
     }

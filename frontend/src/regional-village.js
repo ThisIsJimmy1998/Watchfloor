@@ -360,7 +360,7 @@ export function villageLayer(home, material, plant) {
     for (const entry of cache.values()) remove(entry);
     cache.clear();
   }
-  function update({frame,chart,claims,eye,aim,camera,sync,anglePerPixel=.001}) {
+  function update({frame,chart,claims,eye,aim,camera,sync,settled=false,anglePerPixel=.001}) {
     generation++;
     grid=ruralGrid(frame);
     const wanted=[];
@@ -393,7 +393,9 @@ export function villageLayer(home, material, plant) {
     wanted.sort((a,b)=>a.priority-b.priority);
     const start=performance.now();
     for (const {i,j,key,priority,fromAim,fromEye} of wanted) {
-      if (!sync && priority>3650 && performance.now()-start>3.5) break;
+      // A paused preview may draw just once. Finish the visible villages
+      // for that frame, while keeping the time budget during movement.
+      if (!sync && !settled && priority>3650 && performance.now()-start>3.5) break;
       const plan=planVillage(frame,chart,i,j,claims,home,grid);
       const mesh=plan && villageMesh(plan,chart,material);
       if (mesh) {

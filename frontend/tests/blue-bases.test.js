@@ -86,6 +86,36 @@ test('the drawn path is continuous in position, height and heading through every
   }
 });
 
+test('Blue pitch stays continuous through rotation, the circuit turn, final and touchdown', () => {
+  for (const id of ['MQ9-1', 'MQ9-2', 'RQ180-1', 'RQ4-1', 'MQ4C-1']) {
+    const [{out, home}] = plans(id);
+    const pitch = t => at(id, t).pitch;
+    function continuous(t) {
+      const delta = Math.abs(pitch(t + .001) - pitch(t - .001));
+      assert.ok(delta < .01, `${id} at ${t} jumped ${delta} degrees`);
+    }
+    if (out) {
+      continuous(out.lift);
+      assert.ok(Math.abs(pitch(out.lift) - 9) < .001);
+      if (out.join === home.leave) continuous(home.leave);
+    }
+    let lo = home.leave, hi = home.down;
+    while (hi - lo > .0001) {
+      const t = (lo + hi) / 2;
+      if (home.path.length - home.fly.at(t - home.leave) > FLIGHT.glideFrom) lo = t;
+      else hi = t;
+    }
+    continuous(hi);
+    continuous(home.down);
+    assert.equal(pitch(home.down), 4);
+    for (let i = -39; i <= 0; i++) {
+      const t = home.down + i / 10;
+      assert.ok(pitch(t) >= pitch(t - .1) - .001, id + ' keeps raising its nose through the flare');
+    }
+    assert.equal(pitch(home.down + 4), 0);
+  }
+});
+
 test('leaving: it waits on the pad, moves onto the runway at the second the order takes effect with no jump, rolls at the type\'s own acceleration, and meets the rules\' route exactly', () => {
   const [p] = plans('MQ9-1'), o = p.out, air = AIRFRAMES.MQ9, reaper = asset('MQ9-1'), v = reaper.speed_kmh / 3.6, F = FIELDS.BASA, bay = bayOf(F, p.dir, standOf(world, reaper).index);
   assert.equal(o.from, 660, 'the minute the order of 610 s takes effect');
@@ -271,6 +301,20 @@ test('the fields: real runways, every stand on its apron, and ways out and in th
 test('each base is built as a place: its runways, taxiways, apron and stands are pavement at the height the flight path uses', () => {
   for (const place of basePlaces(world)) {
     const F = FIELDS[place.base], scene = buildBaseScene(place, world), ground = scene.group.userData.ground, high = (u, v) => ground.heightAt(...toSite(F, [u, v]));
+    const shades = scene.group.getObjectByName('flight line sunshade');
+    assert.ok(shades.isInstancedMesh && shades.userData.apronShade);
+    assert.equal(shades.count, {ANDERSEN:8,BASA:3,BAUTISTA:2}[F.id]);
+    for (let i = 0; i < shades.count; i++) {
+      const transform = new THREE.Matrix4();
+      shades.getMatrixAt(i, transform);
+      const {x,y,z} = new THREE.Vector3().setFromMatrixPosition(transform);
+      const yaw = Math.atan2(-transform.elements[2],transform.elements[0]);
+      assert.ok(Math.abs(yaw - (90-F.bearing)*Math.PI/180)<1e-6);
+      assert.ok(Math.abs(y-ground.heightAt(x,z))<1e-5);
+    }
+    const arrays = F.runways.length*2;
+    assert.equal(scene.group.getObjectByName('glide slope mast').count, arrays);
+    assert.equal(scene.group.getObjectByName('navigation equipment shelter').count, 2*arrays);
     assert.equal(scene.evidence.length, 0, 'a base is no requirement: nothing is charted on it');
     for (const rw of F.runways) for (const u of [rw.a + 10, 0, rw.b - 10]) assert.ok(Math.abs(high(u, rw.v) - F.surface) < 1e-6, `${place.base}: the runway at ${u}`);
     assert.ok(Math.abs(high(0, F.taxiway) - F.surface) < 1e-6);

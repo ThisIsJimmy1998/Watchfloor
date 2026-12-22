@@ -240,3 +240,25 @@ test('highway frontages have a driveway connecting the paved lot to the road',()
   }
   material.dispose();
 });
+
+test('Basa finishes deferred villages on the first settled draw and after rewind',t=>{
+  const material=cityMaterial({value:0}), layer=villageLayer(home,material);
+  t.after(()=>{layer.clear(); material.dispose();});
+  // Exceed the motion budget before even the first distant village.
+  let time=0;
+  t.mock.method(performance,'now',()=>time+=5);
+  const aim={x:0,z:0}, eye={...aim,alt:40};
+  const options={frame,chart,claims:[],eye,aim,anglePerPixel:.0012};
+  const visible=()=>layer.group.children.filter(m=>m.visible).map(m=>m.uuid).sort();
+  layer.update({...options,settled:false});
+  const moving=visible();
+  layer.update({...options,settled:true});
+  const first=visible();
+  assert.ok(first.length>moving.length);
+  layer.update({...options,sync:true});
+  assert.deepEqual(visible(),first);
+  layer.update({...options,anglePerPixel:.005,settled:true});
+  assert.ok(visible().length<first.length);
+  layer.update({...options,settled:true});
+  assert.deepEqual(visible(),first);
+});

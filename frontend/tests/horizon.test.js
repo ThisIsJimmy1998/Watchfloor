@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {EARTH, REACH, LIMITS, RANGE_STEPS, COVERAGE_MAX, FAR_NODES, FAR_STEP, FAR_SECONDS, wavePhases, solid, groundRange, horizonDip, anchorOf, gazeOf, touching, drop, farField} from '../src/sensor-horizon.js';
+import {EARTH, REACH, LIMITS, RANGE_STEPS, COVERAGE_MAX, FAR_NODES, FAR_STEP, FAR_SECONDS, wavePhases, surfaceUV, solid, groundRange, horizonDip, anchorOf, gazeOf, touching, drop, farField} from '../src/sensor-horizon.js';
 import {sightOf, gazeAt, canGaze, turretOf, lensOf, FREE} from '../src/sensor-aim.js';
 import {maskSource} from '../src/sensor-atmosphere.js';
 import {worldDensity} from '../src/wide-weather.js';
@@ -41,6 +41,20 @@ test('a close ramp shadow follows local height, covers the apron and expands smo
   }
   const high = scene.gazeShadow({alt:3200,agl:2840,fov:30},eye,{x:40,z:3},1700);
   assert.deepEqual(high,{x:40,z:3,height:0,radius:1275,whole:true});
+});
+
+test('airborne shadows follow the Andersen tower plateau through a narrow pan', () => {
+  const field = {x:300, z:-700, ground:{heightAt:(x,z) => x === 130 && z === -80 ? 188 : 0}};
+  const aim = {x:430,z:-780}, eye = {x:15,z:-780};
+  const shown = [field, {x:0,z:0,ground:{heightAt:()=>3}}, {}];
+  for (const fov of [8,6]) {
+    const width = Math.hypot(415,308) * fov * Math.PI / 180;
+    const spot = scene.gazeShadow({alt:308,agl:120,fov},eye,aim,width,shown);
+    assert.equal(spot.height,188);
+    assert.equal(spot.radius,width*.75);
+    const sea = scene.gazeShadow({alt:308,agl:120,fov},eye,eye,width,[field]);
+    assert.equal(sea.height,0);
+  }
 });
 
 test('the horizon dips and a line of sight comes down where the sphere says', () => {
@@ -196,6 +210,26 @@ test('overlapping map frames agree on the moving swell, including across the hou
   assert.equal(wavePhases(frame, 3600.001, phases), phases);
   assert.ok(phases.every((v, i) => Math.abs(Math.sin((v.z - previous[i]) / 2)) < .002));
   assert.notDeepEqual(wavePhases(frame, 0), wavePhases(frame, 3600));
+});
+
+test('coastal chop and hillside texture stay registered when a low camera changes frames', () => {
+  const scale = [1.012, 1], origin = [12980000, -1695401];
+  const first = surfaceUV({mapScale: scale, mapAt: origin});
+  const slot = first.clone();
+  const phase = t => [Math.sin(t * Math.PI * 2), Math.cos(t * Math.PI * 2)];
+  for (const [x,z] of [[31200,-37400],[-43000,3820],[0,0]]) {
+    const at = [origin[0]+x*scale[0], origin[1]+z*scale[1]];
+    assert.equal(surfaceUV({mapScale: scale, mapAt: at},slot),slot);
+    assert.ok(Math.abs(slot.z)<1 && Math.abs(slot.w)<1);
+    const u=first.x*x+first.z, v=first.y*z+first.w;
+    // The rotated short waves and the two vertical projections all
+    // sample a repeating texture. Compare across positive and negative wraps.
+    for(const [a,b] of [[3*u-4*v,3*slot.z-4*slot.w],[4*u+3*v,4*slot.z+3*slot.w],
+      [3*u,3*slot.z],[4*v,4*slot.w]]) {
+      phase(a).forEach((value,i)=>close(value,phase(b)[i],1e-9));
+    }
+  }
+  assert.deepEqual(slot,first);
 });
 
 test('resolving a partial silhouette preserves the air path in an eight-bit target', () => {

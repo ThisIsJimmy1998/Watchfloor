@@ -1,0 +1,135 @@
+// M_Sensor base colour. Plan and Detail hold local metres and the raw
+// maintenance-hall sheet number. The baked colour already includes contact
+// darkening. Skip the ordinary world-space mottling on these surfaces.
+[branch] if (Finish.y < -1.5 && Mode < .5)
+{
+    float3 hall = float3(Plan.x, Detail.x, Plan.y);
+    int kind = int(floor(Detail.y + .5));
+    float3 dx = ddx(hall), dy = ddy(hall);
+    float footprint = max(.0001, max(length(dx), length(dy)));
+    float closeUp = 1. - smoothstep(.024, .15, footprint);
+    float medium = 1. - smoothstep(.22, 1.4, footprint);
+
+    // Derive the local face plane before choosing between end and side
+    // walls. World normals rotate with each row of hangars.
+    float3 area = abs(cross(dx, dy));
+    float threshold = .6 * length(area);
+    float2 uv = area.y > threshold ? hall.xz : float2(area.x > threshold ? hall.z : hall.x, hall.y);
+
+    // Match the 256-texel grain tile scales used by maintenance-hall.js.
+    // Interpolate independent salted cells in object space, fading each
+    // band to its average when the lens can no longer resolve it.
+    float4 grain = float4(.5, .5, .5, .5);
+    [unroll] for (int j = 0; j < 4; ++j)
+    {
+        float2 frequency = float2(256./446., 256./446.);
+        if (j == 2) frequency = float2(256./14., 256./14.);
+        if (j == 3) frequency = float2(.018, .00057) * 256.;
+        float2 tile = uv * frequency - .5;
+        if (j == 3) tile += grain.xy * .512;
+        float2 f = frac(tile);
+        uint2 b = asuint(int2(floor(tile)));
+        uint4 hashCell = (b.x + uint4(0,1,0,1)) * 0x9E3779B9u
+                       + (b.y + uint4(0,0,1,1)) * 0x85EBCA77u + uint(j+1) * 0xC2B2AE3Du;
+        hashCell ^= hashCell >> 16;
+        hashCell *= 0x7FEB352Du;
+        hashCell ^= hashCell >> 15;
+        float4 samples = float4(hashCell >> 8) * (1./16777216.);
+        float value = lerp(lerp(samples.x,samples.y,f.x), lerp(samples.z,samples.w,f.x), f.y);
+        grain[j] = lerp(value, .5, smoothstep(.4, 1.65, footprint * frequency.x));
+    }
+    float salt = grain.x, rainTrail = grain.w;
+    float grit = .14 * (grain.z-.5) + .18 * (grain.y-.5);
+    float3 coat = (1.+grit).xxx;
+    if (kind <= 2 || kind == 7 || kind == 8)
+    {
+        bool roof = kind == 1 || kind == 2;
+        float along = roof ? hall.z : uv.x;
+        float joint = abs(frac(along/1.2+.5)-.5)*1.2;
+        float seam = (1.-smoothstep(.008,.03+footprint,joint))*.038/(.038+footprint);
+        float drip = 1.-smoothstep(.1,3.7,abs(hall.y-(kind >= 7 ? 15.5 : 20.)));
+        float stain = smoothstep(.49,.87,rainTrail)*(.095+.31*drip);
+        float dampEdge = 1.-smoothstep(.16,.7+salt,hall.y);
+        coat *= 1.+.16*closeUp*cos(26.18*along)-.56*seam-.20*saturate(Climate.x);
+        coat *= 1.-float3(.62,.83,1.)*(stain+.38*dampEdge);
+        coat *= .91+.17*salt;
+        if (roof)
+        {
+            float curb = abs(abs(hall.x)-25.);
+            coat *= .71+.29*smoothstep(10.3,13.,curb);
+            coat *= .64+.36*smoothstep(1.7,3.,abs(hall.x));
+        }
+        else
+        {
+            float y = frac((hall.y+.25)/4.8)*4.8;
+            float bolt = length(float2(joint,min(y,4.8-y)));
+            coat *= 1.-.53*(1.-smoothstep(.02,.056+footprint,bolt))*closeUp;
+            coat *= 1.-.32*drip;
+        }
+    }
+    else if (kind == 9 || kind == 10)
+    {
+        float bar = abs(frac(uv.x/1.2+.5)-.5)*1.2;
+        float frame = (1.-smoothstep(.023,.07+footprint,bar))*.06/(.06+footprint);
+        coat *= (1.-.83*frame)*(.74+.26*salt+.19*medium*sin(uv.y*2.2));
+    }
+    else if (kind == 11 && hall.y > 1.56)
+    {
+        float band = sin(6.28*(hall.y+uv.x));
+        coat *= 1.-.86*medium*smoothstep(-.15,.15,band);
+    }
+    else if (kind == 12 && hall.z < -24.)
+    {
+        coat *= 1.+.25*closeUp*cos(24.*hall.y);
+    }
+    else if (kind == 17)
+    {
+        float drawer = abs(frac(hall.y*2.5)-.5)*.4;
+        float lip = (1.-smoothstep(.022,.047+footprint,drawer))*.06/(.06+footprint);
+        coat *= .97-.67*lip;
+        coat += float3(.13,.47,.59)*lip*step(.32,hall.y);
+    }
+    else if (kind == 14)
+    {
+        float2 gap = abs(frac(hall.xz/5.+.5)-.5)*5.;
+        float groove = 1.-smoothstep(.018,.046+footprint,min(gap.x,gap.y));
+        float scuff = abs(abs(hall.x)-2.1+.05*grain.y);
+        coat *= .76+.36*salt-.43*groove*medium-.28*(1.-smoothstep(.1,.39,scuff))*rainTrail;
+    }
+    // Ground bounce along the side facing the concrete hardstand.
+    // The lower annex receives more fill than the tall gable.
+    if (kind == 0 && area.x > threshold)
+        coat *= 1.+Low*(.21+.17*smoothstep(50.,55.,abs(hall.x)));
+    return Tint.rgb * max(coat, 0.);
+}
+
+// HALL_EMISSIVE
+// M_Sensor emissive. Pigment already includes the finish above. The glass
+// and pools are emitted in linear light independently of sun intensity.
+[branch] if (Finish.y < -1.5 && Mode < .5)
+{
+    float3 hall = float3(Plan.x, Detail.x, Plan.y);
+    int kind = int(floor(Detail.y + .5));
+    float dusk = saturate(Lamps.x);
+    // Hemisphere colours from sensor-view.js, converted to linear RGB
+    // and divided by pi. Sky intensity already includes the low-eye gain.
+    float3 skyFill = float3(.198613,.246952,.318310);
+    float3 groundFill = lerp(float3(.013024,.026858,.034067),float3(.078368,.077120,.092873),dusk);
+    groundFill = lerp(groundFill,float3(.156297,.143490,.113446),saturate(Low));
+    float3 light = Pigment.rgb*Intensity*lerp(groundFill,skyFill,saturate(.5+.5*N.z));
+    if (kind == 9 || kind == 10)
+    {
+        float grazing = 1.-saturate(abs(dot(N,ToEye.rgb)));
+        float3 windowLight = lerp(float3(.25,.31,.35)*(1.+grazing), float3(.68,.41,.17), dusk);
+        light += Pigment.rgb * windowLight;
+    }
+    if (kind == 16) light += float3(.94,.76,.52)*dusk;
+    if ((kind >= 13 && kind <= 15) || (abs(hall.x)<48. && hall.z < -24. && hall.z > -30. && hall.y < 7.))
+    {
+        float2 pitch = float2(30.,20.);
+        float2 cell = frac((hall.xz+float2(15.,6.))/pitch)*pitch-.5*pitch;
+        float pool = .04+.19*exp(-.015*dot(cell,cell));
+        light += float3(1.,.77,.53)*pool*(.012+Pigment.rgb)*(.36+dusk);
+    }
+    return light;
+}

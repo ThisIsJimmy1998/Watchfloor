@@ -7,6 +7,8 @@ the aircraft, ride the satellites' orbits, operate each collector's sensor,
 exploit the imagery yourself and report to the Commander before each deadline,
 while an opposing force and a White Cell work against your plan.
 
+On a Mac with Xcode and Unreal Engine 5.9, double-click **Launch Unreal Camera.command** to use the live 3D camera with the original game. See [camera setup and coverage](Unreal/README.md) for requirements, sensor behavior and local testing.
+
 > **Watchfloor is an unvalidated training game.** The places, bases and
 > satellites are real and named. The crisis, the units, the events and every
 > image are invented. All imagery is computer-generated. The game provides no

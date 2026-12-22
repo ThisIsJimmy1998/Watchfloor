@@ -40,7 +40,8 @@ const fragment = /* glsl */ `
     vec3 path = abs(endFace-vFlow)/max(abs(ray),vec3(.00001));
     float span = min(path.x,min(path.y,path.z));
     float time = clockPhase + vSide*2.9;
-    float shimmer = sin(4.*time)*.035 + sin(7.*time)*.025;
+    // Integer harmonics keep the advected flow continuous at clock wrap.
+    float shimmer = sin(2.*time)*.023 + sin(5.*time)*.012;
     float reach = (7.45 + 5.*shimmer)*(.27+.73*power);
     float mouth = 0., core = 0., liner = 0.;
     if(ray.x<0. && span==path.x) {
@@ -51,36 +52,50 @@ const fragment = /* glsl */ `
       core = (1.-smoothstep(.25,.64,r))*(.83+.17*cos(16.*r));
       liner = (.72+.24*ribs+.04*cos(70.*r))*mouth;
     }
-    float hot = 0., halo = 0.;
+    float hot = 0., halo = 0., white = 0.;
     float ds = span/12.;
     for (int i=0;i<12;i++) {
       vec3 p = vFlow + ray*((float(i)+.5)*ds);
       float x = p.x, u = x/reach;
       if (u>1.) continue;
-      float trail = 1.-smoothstep(.08,1.,u);
-      // Advect two different ripples through the slower shock pattern.
-      vec2 wave = sin(vec2(3.7,5.9)*x - vec2(5.,8.)*time + 5.*p.zy);
-      vec2 offset = (.02+.11*u)*wave;
-      float r = radius(p.yz+offset);
-      float cell = .5+.5*cos(x*(3.45+.19*x)+.18*sin(time*3.));
-      float width = (.61+.24*cell+.05*wave.x)*(1.-.51*u);
-      float cone = 1.-smoothstep(width*.47,width+.03,r);
-      float shock = 1.-smoothstep(.01,.16,abs(r-.62*width));
-      hot += trail*(cone*(.15+.74*cell*cell+.13*wave.y)+.29*shock);
-      halo += (1.-smoothstep(.48,1.1,r))*trail*(.59+.26*wave.x);
+      // Keep a continuous column of gas seated on the lip. The shear
+      // layer broadens while its bright interior contracts downstream.
+      float trail = (1.-smoothstep(.04,1.,u))*(1.-.28*u);
+      vec2 wave = sin(vec2(2.6,4.1)*x - vec2(3.,5.)*time + 2.2*p.zy);
+      vec2 eddy = sin(vec2(5.8,7.4)*x - vec2(6.,7.)*time - 3.6*p.yz);
+      vec2 bend = u*(.096*wave+.042*eddy);
+      float r = radius(p.yz+bend);
+      float width = .82 - .34*u + u*(.046*wave.x+.029*eddy.y);
+      float q = r/width;
+      float stream = 1.-smoothstep(.12,1.08,q);
+      // Paired oblique compression fronts meet on the axis. Vary
+      // radiance across the fronts without pinching off the stream.
+      float phase = x*(2.49+.076*x)+.095*sin(2.*time);
+      vec2 fronts = cos(phase + vec2(-2.8,2.8)*q);
+      float shock = smoothstep(.15,1.,max(fronts.x,fronts.y));
+      float centre = 1.-smoothstep(.0,.74,q);
+      float energy = trail*stream*(.61+.24*shock+.065*wave.y+.046*eddy.x);
+      hot += energy;
+      white += energy*centre*(.62*(1.-smoothstep(0.,.44,u))+.35*shock);
+      halo += (1.-smoothstep(.24,1.+.15*u,r))*trail*(.47+.09*wave.x);
     }
     hot *= ds*power;
     halo *= ds*power;
+    white *= ds*power;
     float alpha = max(mouth*power, 1.-exp(-1.05*hot-.24*halo));
     if(alpha<.006) discard;
-    // The depth/coverage image needs the same silhouette as the flame.
-    // Substituting the standard opaque override would show rectangular boxes.
+    // Range also gates the terrain and haze passes. Using colour alpha
+    // there attenuates the gas repeatedly over grass but only once over
+    // trees. Seat the luminous core at jet range and feather the boundary
+    // to zero at the cutoff without changing the optical transparency.
     if(maskPass) {
       ${rangeFragment}
+      gl_FragColor.a = 1.-exp(-12.*(alpha-.006));
       return;
     }
-    float plume = hot/(1.+.33*hot);
-    vec3 light = vec3(1.42,.185,.008)*plume + vec3(.125,.033,.063)*halo;
+    float plume = hot/(1.+.41*hot);
+    vec3 light = mix(vec3(1.22,.225,.079),vec3(1.1,.255,.195),flatJet)*plume
+               + vec3(.136,.076,.214)*halo + vec3(.74,.85,.53)*white;
     light *= 1.-.64*mouth;
     light += power*liner*vec3(1.32,.215,.011) + power*core*vec3(2.4,1.84,.61);
     if(wfSensor>1.5) light = vec3(min(2.,hot+halo*.43+mouth*power));
@@ -107,7 +122,11 @@ export function afterburner(outlets) {
   const uniforms = {wfCurve:{value:CURVE},wfSensor:look.sensor,flatJet:{value:outlets[0][4] ? 1 : 0},
     power:{value:0},clockPhase:{value:0},maskPass:{value:false}};
   const material = new THREE.ShaderMaterial({
-    uniforms,vertexShader:vertex,fragmentShader:fragment,transparent:true,depthWrite:false
+    uniforms,vertexShader:vertex,fragmentShader:fragment,transparent:true,depthWrite:false,
+    // In the range pass, blend all three distance channels together.
+    // Alpha belongs to terrain, so attenuate it without adding flame.
+    blendSrc:THREE.SrcAlphaFactor,blendDst:THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneMinusSrcAlphaFactor
   });
   material.allowOverride = false;
   const mesh = new THREE.Mesh(geometry,material);
@@ -117,7 +136,7 @@ export function afterburner(outlets) {
   mesh.onBeforeRender = (_renderer,scene) => {
     const mask = !!scene.overrideMaterial;
     uniforms.maskPass.value = mask;
-    material.blending = mask ? THREE.NoBlending : THREE.NormalBlending;
+    material.blending = mask ? THREE.CustomBlending : THREE.NormalBlending;
   };
   function update(a,t) {
     const ease = THREE.MathUtils.smoothstep;

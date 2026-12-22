@@ -7,6 +7,7 @@ import {random, sea, land, blob, shallows, reef, lagoon, channel, place, stand, 
 import {hash} from './target-works.js';
 import {brokenShore} from './coastal-groves.js';
 import {cayFinish, cayRubble, entranceShoals} from './shoal-cay.js';
+import {coral} from './unreal-shore.js';
 import {reefStone} from './reef-surface.js';
 import {islandThickets} from './island-thickets.js';
 import {beachFinish} from './beach-finish.js';
@@ -89,6 +90,7 @@ export function shoal(g, key, shared) {
     if (kind !== 'rock') continue;
     const [x, z] = points.reduce(([u, v], [a, b]) => [u + a / points.length, v + b / points.length], [0, 0]);
     const r = Math.min(...points.map(([a, b]) => Math.hypot(x - a, z - b)));
+    coral(g, at, x, z, r, points);
     for (let i = 0; i < 31; i++) {
       const a = i*2.4, edge = Math.sqrt(i/31);
       const out = r*.88*edge;

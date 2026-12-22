@@ -130,6 +130,17 @@ function flown(length, total, v0, v1, r0, r1) {
 // A smooth curve from (0, y0) to (1, y1) with slopes m0 and m1 at its ends.
 const hermite = (x, y0, y1, m0, m1) => { const t = unit(x), t2 = t * t, t3 = t2 * t; return y0 * (2 * t3 - 3 * t2 + 1) + m0 * (t3 - 2 * t2 + t) + y1 * (3 * t2 - 2 * t3) + m1 * (t3 - t2); };
 
+// Keep pitch independent of the runway booking and the flown path. Sample
+// the climb only on its own leg so the level runway cannot halve its rate.
+function climbPitch(o, t) {
+  const leg = o.branch && t >= o.branch.turn ? o.branch : o;
+  const start = leg.turn ?? o.lift, end = leg === o ? o.originalJoin ?? o.join : o.join;
+  const back = Math.max(start, t - 1), ahead = Math.min(end, t + 1);
+  const rise = (leg.height(ahead) - leg.height(back)) / (ahead - back);
+  const climbing = Math.max(4, Math.atan2(rise, leg.fly.speed(t - start)) / RAD + 3);
+  return hermite((t - o.lift) / 3, 9, climbing, 0, 0);
+}
+
 // The sorties an aircraft flies in a replayed watch, from its record: when each left (`off`, null if it was already
 // in the air when the watch opened), when it landed (`on`) or was lost.
 export function sortiesOf(record) {
@@ -392,7 +403,8 @@ function onField(field, base, phase, words, u, v, heading, speed, more = {}) {
   const [x, z] = toSite(field, [u, v]), g = toGeo(base, x, z);
   return {phase, words, lat: g.lat, lon: g.lon, alt: field.surface / 1000, agl: 0, heading: ((heading % 360) + 360) % 360, pitch: 0, bank: 0, speed, ground: true, drawn: true, gear: 1, u, v, ...more};
 }
-const fieldPose = (field, path, d, fallback) => { const p = path.pose(d, 36); return {u: p.x, v: p.z, heading: p.way == null ? fallback : field.bearing + p.way / RAD}; };
+const HEADING_SPAN = 36;
+const fieldPose = (field, path, d, fallback) => { const p = path.pose(d, HEADING_SPAN); return {u: p.x, v: p.z, heading: p.way == null ? fallback : field.bearing + p.way / RAD}; };
 
 // The aircraft as it is drawn at time t. Away from its field and its drawn paths it is where the rules have it
 // (`drawn` false); on the ground, leaving or returning it is where this file puts it. Returns
@@ -473,31 +485,44 @@ export function flightAt(world, sim, asset, t) {
     }
     const s = t - o.roll0, rollTime = air.unstick / air.push;
     if (t < o.lift) return {...tag, ...onField(field, base, 'roll', `Take-off roll, runway ${rn} · ${Math.round(air.push * s * KT)} kt`, o.start + plan.dir * .5 * air.push * s * s, rw.v, runwayWay, air.push * s,
-      {pitch: 9 * unit((s - rollTime + 3.5) / 3.5)}), runway: rn};
-    // (the rate of climb is taken on this side of the join: past it the drawn height is held, and the pitch would dip)
+      {pitch: hermite((s - rollTime + 3.5) / 3.5, 0, 9, 0, 0)}), runway: rn};
     const leg = o.branch && t >= o.branch.turn ? o.branch : o;
     const elapsed = t - (leg.turn ?? o.lift), join = leg === o ? o.originalJoin ?? o.join : o.join;
     const alt = leg.height(t), speed = leg.fly.speed(elapsed), d = leg.fly.at(elapsed);
-    const ahead = Math.min(t + 1, join), rise = (leg.height(ahead) - leg.height(t - 1)) / (ahead - t + 1);
     const agl = alt - field.surface, state = flying('climb', null, leg.path, d, alt, speed);
     state.words = agl < 150 ? `Airborne · climbing out on runway heading · ${Math.round(agl)} m` : `Climbing · ${Math.abs(state.bank) > 3 ? 'turning on course' : 'on course'} · ${(alt / 1000).toFixed(1)} km`;
     // (`blend`: how far the picture from it is still the field's own, going to the rules' over the last minute before the join; blue-sight.js)
-    return {...state, pitch: Math.max(4, Math.atan2(rise, speed) / RAD + 3), blend: unit((join - t) / 60)};
+    return {...state, pitch: climbPitch(o, t), blend: unit((join - t) / 60)};
   }
   if (h && t >= h.leave) {
     tag.movement = {approach: h.leave, down: h.down, exit: h.down + h.stopTime};
     if (t < h.down) {
       // (and the rate of descent on this side of the leaving)
       const d = h.fly.at(t - h.leave), alt = h.height(d), speed = h.fly.speed(t - h.leave), left = h.path.length - d, back = Math.max(t - 1, h.leave);
-      const sink = (h.height(h.fly.at(t - h.leave + 1)) - h.height(h.fly.at(back - h.leave))) / (t + 1 - back);
+      const ahead = Math.min(t + 1, h.down);
+      const sink = (h.height(h.fly.at(ahead - h.leave)) - h.height(h.fly.at(back - h.leave))) / (ahead - back);
+      // Settle onto the three-degree final, then raise the nose through
+      // the flare to the same four degrees used at the start of rollout.
+      const approach = Math.atan2(sink, speed) / RAD + hermite((FLIGHT.glideFrom - left) / 500, 1.5, 3, 0, 0);
+      const flare = hermite(1 - left * FLIGHT.glide / (FLIGHT.flare + 4), 0, 4, 0, 0);
+      let pitch = hermite((500 - left) / 200, approach, flare, 0, 0);
+      // An early recall can go straight from climb into the return leg.
+      if (o?.join === h.leave && t < h.leave + 4) pitch = hermite((t - h.leave) / 4, climbPitch(o, h.leave), pitch, 0, 0);
       const final = left <= FLIGHT.glideFrom, words = final ? `On final, runway ${rn} · ${(left / 1000).toFixed(1)} km to run` : `Descending for ${name} · runway ${rn} · ${(alt / 1000).toFixed(1)} km`;
-      return {...flying(final ? 'final' : 'descent', words, h.path, d, alt, speed), pitch: Math.atan2(sink, speed) / RAD + (final ? 3 + 4 * unit(1 - (alt - field.surface) / 12) : 1.5), gear: unit((6000 - left) / 2500 + 1),
+      return {...flying(final ? 'final' : 'descent', words, h.path, d, alt, speed), pitch, gear: unit((6000 - left) / 2500 + 1),
         blend: unit((t - h.leave) / 60)};
     }
     const s = t - h.down, touch = h.back.points[0][0];
-    if (s < h.stopTime) return {...tag, ...onField(field, base, 'rollout', `Touchdown · rolling out on runway ${rn}`, touch + plan.dir * (air.over * s - .5 * air.brake * s * s), rw.v, runwayWay, air.over - air.brake * s, {pitch: 4 * unit(1 - s / 4)}), runway: rn};
+    if (s < h.stopTime) return {...tag, ...onField(field, base, 'rollout', `Touchdown · rolling out on runway ${rn}`, touch + plan.dir * (air.over * s - .5 * air.brake * s * s), rw.v, runwayWay, air.over - air.brake * s, {pitch: hermite(s / 4, 4, 0, 0, 0)}), runway: rn};
     const b = s - h.stopTime, rest = h.back.length - h.runOut, cruise = h.taxiTime - FLIGHT.taxi / FLIGHT.taxiPush, left = h.taxiTime - b;
-    if (b < h.taxiTime) { const d = b <= cruise ? FLIGHT.taxi * b : rest - .5 * FLIGHT.taxiPush * left * left, p = fieldPose(field, h.back, h.runOut + d, facing); return {...tag, ...onField(field, base, 'taxi-in', 'Taxiing in to parking', p.u, p.v, p.heading, b <= cruise ? FLIGHT.taxi : FLIGHT.taxiPush * left), runway: rn}; }
+    if (b < h.taxiTime) {
+      const d = b <= cruise ? FLIGHT.taxi * b : rest - .5 * FLIGHT.taxiPush * left * left;
+      const p = fieldPose(field, h.back, h.runOut + d, facing);
+      // The 36 m heading sample can already span the turn at brake release.
+      // Ease into its tangent over the first half-sample of taxi travel.
+      const heading = runwayWay + turn(p.heading - runwayWay) * hermite(2 * d / HEADING_SPAN, 0, 1, 0, 0);
+      return {...tag, ...onField(field, base, 'taxi-in', 'Taxiing in to parking', p.u, p.v, heading, b <= cruise ? FLIGHT.taxi : FLIGHT.taxiPush * left), runway: rn};
+    }
     return {...tag, ...onField(field, base, 'shutdown', 'Shutting down', stand.u, stand.v, facing, 0), state: 'start'};
   }
   return AIR.has(row.phase) ? asRules('enroute') : parked();

@@ -54,7 +54,7 @@ import {kit, kitMesh, tone} from './target-core.js';
 import {land, rounded, blob, random, finishGround} from './target-ground.js';
 import {draft, paint, hash, P} from './target-works.js';
 import {shipModel} from './target-ships.js';
-import {rampMesh} from './ramp-aircraft.js';
+import {rampMesh, rampContacts} from './ramp-aircraft.js';
 import {shore, eastBase, BASE_COAST, SUBS_COAST} from './scenes-yulin.js';
 import {buildOlongapoScene} from './scenes-olongapo.js';
 import {buildSubicScene} from './scenes-subic.js';
@@ -1146,11 +1146,13 @@ function planOf(lay) {
     for (const x of [-756, 756]) navy.fence([[x, -434], [x, -402]], 2.8);
     navy.road([[0, -440], [0, -406]], 7);
   }));
-    emit(airport.flush(null, 3.02, weatheredWorks())); emit(navy.flush(null, 3.02));
-    emit(rampMesh(planes.map(([u,v,k]) => {
+    const stands=planes.map(([u,v,k]) => {
       const [x,z] = here(at(u,v));
       return {kind:['airlinerBlue','airlinerYellow','airlinerRed','commuter'][k],x,z,heading:76-90};
-    }),3.1));
+    });
+    rampContacts(airport,stands,.08);
+    emit(airport.flush(null, 3.02, weatheredWorks())); emit(navy.flush(null, 3.02));
+    emit(rampMesh(stands,3.1));
     yield;
   // ---- the farmed valleys: paddies, vegetable plots, orchards of mango and betel palm, fallow, worked in plots on the
   // valley floors between the villages; shrimp ponds on the low coast north of Haitang Bay and west of the airport. Fill.

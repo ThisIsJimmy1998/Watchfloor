@@ -44,8 +44,8 @@ export function helipadAccess(d) {
 
 // Leave clear the apron itself. All vertical detail fits against the
 // threshold or on the shelter. Only paint and joints cross the stands.
-export function shelterRow(d,x,z,open) {
-  d.hangars(x,z,6,26,34,9,{open,recess:11});
+export function shelterRow(d,x,z,open,onBays) {
+  d.hangars(x,z,6,26,34,9,{open,recess:11,onBays});
   for(let i=0;i<6;i++) {
     const u=x+(i-2.5)*26;
     d.in(u,z+17,0,()=>{
@@ -53,6 +53,7 @@ export function shelterRow(d,x,z,open) {
       const seed=u+17;
       d.plate(0,.53,23,1.04,P.steel,.329);
       for(const k of [-.25,0,.25]) d.plate(0,.53+k,22.8,.075,P.dark,.349);
+      const start=d.kit.triangles;
       for(const s of sides) {
         d.box(s*11.49,.19,1.29,.45,8.68,P.wall);
         d.box(s*11.49,.47,.78,.16,1.69,P.dark);
@@ -86,6 +87,7 @@ export function shelterRow(d,x,z,open) {
           for (let j=-1;j<=1;j++) d.box(dx+j*1.18,.38,.085,.04,.69,P.galv,5.53);
         }
       }
+      onBays?.(start,d.kit.triangles);
       // A drain strip follows the back of the apron. Short striped
       // islands at the door jambs keep the tow routes open.
       d.plate(0,6.18,26,.65,curb,.347);

@@ -127,6 +127,10 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   // chosen rate. Outside presses are already handled by pointerdown.
   root.addEventListener('focusin', e => { if (e.target !== root) outsideSpeed(e); });
   const canvas = find('canvas');
+  // CSS fits this canvas to the console. FIELD can present the rendered
+  // buffer directly while all lens and input math uses the full viewport.
+  canvas.dataset.fieldDisplay = '1';
+  let viewport = {width: canvas.width, height: canvas.height};
   const range = find('input'), grid = find('.cam-grid'), empty = find('.cam-empty'), hint = find('.cam-hint');
   const label = (el, text) => { if (el.textContent !== text) el.textContent = text; };
   label(find('[data-action=source] b'), mode);
@@ -158,7 +162,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   const fraction = (clientX, clientY) => { const box = canvas.getBoundingClientRect(); return {u: (clientX - box.left) / box.width, v: (clientY - box.top) / box.height}; };
   function paint() {
     if (disposed || !state.frame) return;
-    const image = state.frame({width: canvas.width, height: canvas.height}, canvas);
+    const image = state.frame({...viewport}, canvas);
     if (!image) return;
     if (image !== canvas) canvas.getContext('2d', {alpha:false}).drawImage(image, 0, 0, canvas.width, canvas.height);
     const scale = find('.cam-ruler'), metres = state.metres;
@@ -184,7 +188,8 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     // the eye's gain; a picture on the move is thinned by the sitting when the machine cannot keep up.)
     const factor = Math.min(window.devicePixelRatio || 1, Math.sqrt(2560 * 1600 / (w * h)));
     const width = Math.max(1, Math.round(w * factor)), height = Math.max(1, Math.round(h * factor));
-    if (canvas.width === width && canvas.height === height) return;
+    if (viewport.width === width && viewport.height === height) return;
+    viewport = {width, height};
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
     onResize?.();                                         // a new shape of picture: the sitting redraws it
@@ -475,7 +480,7 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
   size(); update({});
   root.focus({preventScroll: true});
   window.addEventListener('keydown', key, true);
-  return {update, saving, dismissSpeeds, size: () => ({width: canvas.width, height: canvas.height}), dispose() {
+  return {update, saving, dismissSpeeds, size: () => ({...viewport}), dispose() {
     if (disposed) return;
     disposed = true;
     release(); window.removeEventListener('blur', release);

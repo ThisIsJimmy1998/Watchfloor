@@ -9,7 +9,7 @@ import {collectorTask} from './tasking-ui.js';
 import {mountViewfinder} from './viewfinder.js';
 import {createSensorView, groundScale, groundPoint, projectorOf} from './sensor-view.js';
 import {saveImage} from './library.js';
-import {markOf} from './pictures.js';
+import {markOf, paintExposure} from './pictures.js';
 import {conditions} from './weather-visuals.js';
 import {adjustPlayback, clockText, countdownText} from './timeline.js';
 import {dtg, roll, pct, km, toward} from './geo.js';
@@ -332,7 +332,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     const arc = track == null || drawn?.track == null ? 0 :
       Math.abs(Math.sin((track - drawn.track) * Math.PI / 360)) * Math.hypot(meta.crop.width, meta.crop.height);
     const key = [Math.floor(t * 4), base.replay, clock.playing, clock.rate, current, s.targets.length, base.shots, busy, picture.zoom.toFixed(4), picture.extent, !!pir, look.mode].join('/');
-    if (!force && !dirty && sharp && arrived && slid < .5 && arc < .5 && key === drawn?.key) return;
+    if (!force && !dirty && sharp && arrived && slid < .5 && arc < .5 && key === drawn?.key && !view?.nativePending?.()) return;
     // a picture on the move that the machine cannot keep up with is drawn with fewer pixels; a still one never is
     const active = !arrived || (Math.max(slid, arc) > 2 && (clock.playing || dirty));
     const draft = pace.scale(size(), active);
@@ -393,7 +393,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     // (the lens and the gimbal have their stops: what was asked for beyond them is not kept)
     if (gaze && !moving && !homing) gaze = gazing = {yaw: free.yaw, pitch: free.pitch, fov: free.fov};
     const key = [Math.floor(t * 30), base.replay, clock.playing, clock.rate, free.yaw.toFixed(3), free.pitch.toFixed(3), free.fov.toFixed(4), base.shots, look.mode].join('/');
-    if (!force && !dirty && sharp && !moving && key === drawn?.key) return;
+    if (!force && !dirty && sharp && !moving && key === drawn?.key && !view?.nativePending?.()) return;
     const active = moving || clock.playing || (!force && dirty);
     const draft = pace.scale(size(), active);
     const off = ((free.yaw - hz.heading + 540) % 360) - 180, side = Math.abs(off) < 2 ? 'ahead' : Math.abs(off) > 178 ? 'astern' : `${Math.round(Math.abs(off))}° ${off > 0 ? 'right' : 'left'}`;
@@ -419,12 +419,13 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     const from = performance.now();
     ui.update({...base, targets: s.targets.length, status: status(t, s), mode: s.airfield ? 'FIELD' : look.mode, sensors: sensorsNow(s, t), canAhead: true, canLock: true, summary: `${s.airfield ? 'FIELD' : look.mode} · HDG ${String(Math.round(hz.heading) % 360).padStart(3, '0')}°`,
       pitch: free.pitch, pitchTo: gaze?.pitch, yaw: free.yaw, yawTo: gaze?.yaw, data, notice: '', warn: false, target: '', seeking: s.airfield ? 'Airfield view' : '',
-      frame: (box,destination) => canRender() && view.frame(s.view, t, box, {draft,destination}), canShoot: false, why, steered: true, exposure: 0, collects: '', off: true,
+      frame: (box,destination) => canRender() && view.frame(s.view, t, box, {draft,destination,settled: !active}), canShoot: false, why, steered: true, exposure: 0, collects: '', off: true,
       level: Math.max(0, Math.min(1, Math.log(s.widest / free.fov) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: (free.fov < 10 ? free.fov.toFixed(1) : Math.round(free.fov)) + '°',
       cue: null, canMark: false, moving: false, north: -free.yaw, metres: null, free: true,
       condition: s.aim.cue && s.aim.phase !== 'release' ? `${s.aim.cue.id} · ${s.aim.cue.question}` : nextAccess(t)});
     pace.submitted(from,active);
-    last = now; dirty = false; sharp = draft === 1; drawn = {at: s.at, key}; frames++; thinned = draft; shown = null;
+    // Even a full-resolution pan can have deferred villages. Draw once at rest.
+    last = now; dirty = false; sharp = draft === 1 && (!active || clock.playing); drawn = {at: s.at, key}; frames++; thinned = draft; shown = null;
   }
   // Lift the turret off whatever it is on, keeping the line of sight it has: the free look starts as the same picture.
   // (`camera`: go over to the camera first if a radar is selected, for the globe's first-person view of the aircraft)
@@ -634,14 +635,13 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     busy = true;
     // Keep the last preview on screen while the full image renders once.
     ui.saving();
-    const image = view.frame(taken.view, t, shot), copy = document.createElement('canvas');
+    const copy = document.createElement('canvas'), log = game.log;
+    const refine = paintExposure(view, taken.view, t, shot, copy, () => !disposed && game.log === log);
     record.frame = view.frameId();                        // the frame of the world it was drawn in, to draw it again in the same one
-    copy.width = image.width; copy.height = image.height;
-    copy.getContext('2d').drawImage(image, 0, 0);
     // Commit the complete record before yielding. A return to the map or a
     // collector switch during JPEG encoding must not lose an exposure.
-    const log = game.log;
     game.addShot(record);
+    if (refine) await refine;
     const stored = await saveImage(world, id, copy, markOf(record), () => game.log === log);
     if (disposed || game.log !== log) return;
     busy = false;

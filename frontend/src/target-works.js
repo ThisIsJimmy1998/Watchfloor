@@ -89,13 +89,32 @@ export function inset(points, by) {
   return points.map(([x, z], i) => { const a = normal((i + n - 1) % n), b = normal(i), k = by / Math.max(.2, 1 + a[0] * b[0] + a[1] * b[1]); return [x + (a[0] + b[0]) * k, z + (a[1] + b[1]) * k]; });
 }
 
+// Record the local frame at the instant a load is drawn. Keep these
+// placements on the existing kit, without creating scene objects for
+// several hundred boxes or changing the geometry of the original lens.
+export function recordFreight(d) {
+  const loads=[], colours=new Map();
+  d.freight=(id,x,y,z,first,{color,sar,ir})=>{
+    const [px,pz]=d.where(x,z), [fx,fz]=d.where(x+1,z);
+    const key=color+'/'+sar+'/'+ir;
+    if (!colours.has(key)) colours.set(key,
+      [...new THREE.Color(color).toArray(),sar,ir].map(n=>Math.round(n*255)));
+    loads.push({id,x:px,y:d.level+y,z:pz,yaw:Math.atan2(pz-fz,fx-px),
+      // Group whole stacks by their centre so no LOD boundary can cut a box.
+      cell:Math.floor(px/40)*65536+Math.floor(pz/40),
+      faces:[first,d.kit.triangles],paint:colours.get(key)});
+  };
+  return loads;
+}
+
 const up = new THREE.Vector3(0, 1, 0);
 // ---- A draft of a site. Places are (x east, z south) on the ground the draft will stand on; `y0` is height above it.
 // `yaw` turns a part anticlockwise seen from above, as a mesh's rotation.y does.
 export function draft({lights} = {}) {
   const frame = new THREE.Matrix4(), stack = [], local = new THREE.Matrix4(), world = new THREE.Matrix4();
   const q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
-  const layers = new Map(), claims = [];
+  const layers = new Map(), claims = [], runwayPaint = [];
+  const towerShafts = [];
   const squares = new Map(), SQUARE = 96, NEAR = 30;
   let turned = 0;
   const d = {
@@ -158,11 +177,22 @@ export function draft({lights} = {}) {
       return h ? d.box((x0 + x1) / 2, (z0 + z1) / 2, l, w, h, paintOf, y0, yaw) : d.plate((x0 + x1) / 2, (z0 + z1) / 2, l, w, paintOf, y0, yaw);
     },
     // A painted line, continuous or broken into dashes.
-    line(x0, z0, x1, z1, w, paintOf, y = .06, dash = 0, gap = 0) {
+    line(x0, z0, x1, z1, w, paintOf, y = .06, dash = 0, gap = 0, emit = d.run) {
       const l = Math.hypot(x1 - x0, z1 - z0);
-      if (!dash) return d.run(x0, z0, x1, z1, w, 0, paintOf, y);
+      // Native sections are captured before the browser bends long faces.
+      // A 170 m chord deviates from the ground by at most 0.57 mm.
+      // Filtered bands also sample a distance-dependent margin at each
+      // corner, so constrain its interpolation near a parked camera.
+      const chord = emit === d.run ? 170 : 30;
+      if (runwayPaint.length && !dash && l > chord && w <= 1 && (paintOf.color === WHITE || paintOf.color === YELLOW)) {
+        const n = Math.ceil(l / chord);
+        const x = i => x0 + (x1 - x0) * i / n, z = i => z0 + (z1 - z0) * i / n;
+        for (let i = 0; i < n; i++) emit(x(i), z(i), x(i+1), z(i+1), w, 0, paintOf, y);
+        return d;
+      }
+      if (!dash) return emit(x0, z0, x1, z1, w, 0, paintOf, y);
       const ux = (x1 - x0) / l, uz = (z1 - z0) / l;
-      for (let a = 0; a + dash <= l + .01; a += dash + gap) d.run(x0 + ux * a, z0 + uz * a, x0 + ux * (a + dash), z0 + uz * (a + dash), w, 0, paintOf, y);
+      for (let a = 0; a + dash <= l + .01; a += dash + gap) emit(x0 + ux * a, z0 + uz * a, x0 + ux * (a + dash), z0 + uz * (a + dash), w, 0, paintOf, y);
       return d;
     },
     path(points, w, paintOf, y = .06, dash = 0, gap = 0) { for (let i = 1; i < points.length; i++) d.line(...points[i - 1], ...points[i], w, paintOf, y, dash, gap); return d; },
@@ -197,12 +227,16 @@ export function draft({lights} = {}) {
       const group = d.build(g, y, material);
       d.kit = kit();
       layers.clear();
+      runwayPaint.length = 0;
+      towerShafts.length = 0;
       return group;
     },
     // The finished site: one mesh, and one more for each kind of stain. It belongs to its scene alone.
     build(g, y = 0, material = null) {
       const group = new THREE.Group(), geometry = d.kit.geometry();
       geometry.userData.shared = false;
+      if (runwayPaint.length) geometry.userData.runwayPaint = runwayPaint.slice();
+      if (towerShafts.length) geometry.userData.towerShafts = towerShafts.slice();
       const solid = kitMesh(geometry);
       solid.userData.blockMetres = 184;
       if (material) solid.material = material;
@@ -231,7 +265,7 @@ export function draft({lights} = {}) {
       return group;
     },
   };
-  return Object.assign(d, parts(d, lights));
+  return Object.assign(d, parts(d, lights, runwayPaint, towerShafts));
 }
 // colour, radar, infrared, opacity. Radar does not see a stain: these layers are hidden from it.
 const STAINS = {rubber: [0x18191b, .1, .74, .17], oil: [0x24221f, .1, .6, .34], grime: [0x3c3a36, .2, .6, .16], pale: [0xf3ecd6, .3, .5, .4], damp: [0x55492f, .3, .44, .36], scuff: [0xdad9d2, .2, .5, .22], rut: [0x6a5c41, .3, .47, .2]};
@@ -273,7 +307,7 @@ function tyreTraces() {
 }
 
 // ---- The parts of a base. Each is drawn about its own (x, z), turned by `yaw`.
-function parts(d, lights) {
+function parts(d, lights, runwayPaint, towerShafts) {
   const cars = [0xdcdcd6, 0xb9bcbf, 0x2b2d30, 0x8d2f2a, 0x3d566e, 0xc9c5b4, 0x55595c, 0xe8e8e4];
   const boxes = [0x9a3b32, 0x2e6a83, 0x8a7a55, 0x3f6b4f, 0xb9b5a8, 0x345a7a, 0xa5562c, 0x6b6f72];
   // Single-sided metal sheets, signs and panes. Local +z is the street
@@ -342,9 +376,12 @@ function parts(d, lights) {
   }
   return {
     // A shed or workshop: `style` is 'pitch' (ridge along its length), 'vault', 'hip' or 'flat'. `doors` roller doors open on its +z side.
-    shed(x, z, l, w, h, {yaw = 0, wall = P.wall, roof = P.roofBlue, style = 'pitch', doors = 0, seed = 1, plant = true, apron = 0} = {}) {
+    shed(x, z, l, w, h, {yaw = 0, wall = P.wall, roof = P.roofBlue, style = 'pitch', doors = 0, seed = 1, plant = true, apron = 0, onStructure} = {}) {
       return d.in(x, z, yaw, () => {
         d.claim(0, 0, l, w);
+        // Keep the driveway stripes and safety posts when a native
+        // workshop supplies the facade, loading bays and roof.
+        let start=d.kit.triangles;
         d.box(0, 0, l, w, h, wall);
         const rise = style === 'flat' ? 0 : style === 'vault' ? Math.min(7, w * .22) : Math.max(1, Math.min(4.5, w * .11));
         if (style === 'pitch') {
@@ -408,13 +445,16 @@ function parts(d, lights) {
           if (!open) for (let row = 1; row < 6; row++) panel(dx, w / 2 + .19, dw, dh * row / 6, .075, 1, P.dark);
           d.box(dx, w / 2 + .48, dw + .6, 1.12, .26, P.roofDark, dh);
           if (apron) {
+            onStructure?.(start,d.kit.triangles);
             d.plate(dx, w / 2 + apron / 2, dw + 3, apron, P.fresh, .04);
             for (const side of [-1, 1]) {
               d.plate(dx + side * (dw / 2 + .5), w / 2 + apron / 2, .2, apron, paint(WHITE), .07);
               d.box(dx + side * (dw / 2 + .3), w / 2 + .31, .3, .38, 1, P.plant);
             }
+            start=d.kit.triangles;
           }
         }
+        if (onStructure && d.kit.triangles>start) onStructure(start,d.kit.triangles);
       });
     },
     // A multi-storey block (barracks, headquarters, offices): bands of windows down the long sides, a flat roof with plant or a hipped one.
@@ -441,11 +481,12 @@ function parts(d, lights) {
       });
     },
     // A row of aircraft shelters, their doors on the +z side. `open` lists the bays whose doors stand open.
-    hangars(x, z, bays, bayW, depth, h, {yaw = 0, wall = P.render, roof = P.roofGrey, open = [], rise = h * .2, recess = 0} = {}) {
+    hangars(x, z, bays, bayW, depth, h, {yaw = 0, wall = P.render, roof = P.roofGrey, open = [], rise = h * .2, recess = 0, onBays} = {}) {
       return d.in(x, z, yaw, () => {
         const total = bays * bayW;
         d.claim(0, 0, total, depth + 10);
         d.box(0, -depth / 2 - 3.2, total - 2, 6.4, 4.2, wall); d.plate(0, -depth / 2 - 3.2, total - 3, 5.4, P.roofFlat, 4.22);
+        const start = d.kit.triangles;
         for (let i = 0; i < bays; i++) {
           const bx = -total / 2 + (i + .5) * bayW;
           const raised = open.includes(i), inset = raised ? Math.min(recess, depth - 1) : 0;
@@ -471,6 +512,7 @@ function parts(d, lights) {
           }
           d.cyl(bx, -depth * .2, .6, .9, P.galv, h + rise - .15);
         }
+        onBays?.(start, d.kit.triangles);
       });
     },
     // A large maintenance hangar: vaulted roof, sliding doors on the +z side that run out on rails past its corners, a lean-to down one side.
@@ -493,12 +535,18 @@ function parts(d, lights) {
       });
     },
     // A control tower on a base building: shaft, a glazed cab that overhangs it, aerials. Its height is read from its shadow.
-    tower(x, z, height = 30, {yaw = 0, wall = P.cream} = {}) {
+    tower(x, z, height = 30, {yaw = 0, wall = P.cream, cab = null} = {}) {
       return d.in(x, z, yaw, () => {
         d.block(-11, 3, 26, 13, 2, {wall, seed: 5});
         d.claim(0, 0, 10, 10);
-        d.pole(0, 0, 3.4, height - 4, wall); d.cyl(0, 0, 4.2, .8, P.concrete, height - 4.6);
-        d.cyl(0, 0, 4.4, 1.1, wall, height - 4); d.cyl(0, 0, 4.9, 2.4, P.glass, height - 2.9); d.cyl(0, 0, 5.4, .5, P.roofFlat, height - .5);
+        const first = d.kit.triangles * 3;
+        d.pole(0, 0, 3.4, height - 4, wall);
+        if (cab) towerShafts.push([first, d.kit.triangles * 3, d.level]);
+        d.cyl(0, 0, 4.2, .8, P.concrete, height - 4.6);
+        d.cyl(0, 0, 4.4, 1.1, wall, height - 4);
+        if (cab) d.put(cab, P.glass, 0, height - 1.7, 0, 4.9, 2.4, 4.9);
+        else d.cyl(0, 0, 4.9, 2.4, P.glass, height - 2.9);
+        d.cyl(0, 0, 5.4, .5, P.roofFlat, height - .5);
         d.pole(1.6, -1, .12, 5, P.galv, height); d.pole(-2, 1.4, .1, 3.4, P.galv, height); d.box(-1, -2.2, 1.6, 1.2, 1.1, P.galv, height); d.ball(2.2, 2, .9, P.white, height + .9);
       });
     },
@@ -523,14 +571,17 @@ function parts(d, lights) {
       return d;
     },
     // A bunded farm of tanks with its pipe manifold and pump house; `rows` of tanks along x, `cols` across.
-    tankFarm(x, z, cols, rows, r, h, {yaw = 0, paintOf = P.tank, pitch = r * 2.7} = {}) {
+    tankFarm(x, z, cols, rows, r, h, {yaw = 0, paintOf = P.tank, pitch = r * 2.7, onTank} = {}) {
       return d.in(x, z, yaw, () => {
         const l = cols * pitch + 6, w = rows * pitch + 6;
         d.claim(0, 0, l + 16, w + 4);
         d.plate(0, 0, l, w, P.gravel, .03);
         for (const [bx, bz, bl, bw] of [[0, -w / 2, l, .5], [0, w / 2, l, .5], [-l / 2, 0, .5, w], [l / 2, 0, .5, w]]) d.box(bx, bz, bl, bw, 1.3, P.concrete);
         for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { const tx = (i - (cols - 1) / 2) * pitch, tz = (j - (rows - 1) / 2) * pitch;
-          d.tank(tx, tz, r, h, paintOf); d.box(tx, tz + pitch / 2 - 1, .4, pitch / 2, .4, P.pipe, .5); d.stain('grime', tx, tz, r * 2.9, r * 2.9, 0, true); }
+          const start = d.kit.triangles;
+          d.tank(tx, tz, r, h, paintOf);
+          onTank?.(start, d.kit.triangles, tx, tz);
+          d.box(tx, tz + pitch / 2 - 1, .4, pitch / 2, .4, P.pipe, .5); d.stain('grime', tx, tz, r * 2.9, r * 2.9, 0, true); }
         for (let j = 0; j < rows; j++) d.box(4, (j - (rows - 1) / 2) * pitch + pitch / 2 - 1, l + 6, .5, .5, P.pipe, .5);
         d.box(l / 2 + 8, 0, 9, 7, 3.6, P.wall); d.plate(l / 2 + 8, 0, 8.4, 6.4, P.roofGrey, 3.62); d.box(l / 2 + 8, 5.5, 4, 2, 1.6, P.pipe);
       });
@@ -580,7 +631,7 @@ function parts(d, lights) {
           const cx = (c - (cols - 1) / 2) * (length + .6), cz = (r - (rows - 1) / 2) * 2.9;
           for (let t = 0; t < n; t++) {
             const metal = tone(boxes[Math.floor(hash(seed + c * 13 + t * 5, r + 3) * boxes.length)], .95, .6);
-            const y = t * 2.59;
+            const y = t * 2.59, first = d.kit.triangles;
             d.box(cx, cz, length, 2.44, 2.59, metal, y);
             if (t === n - 1) {
               const top = y + 2.63, fold = shade(metal, .7);
@@ -609,6 +660,8 @@ function parts(d, lights) {
                 }
               });
             }
+            if (length===12.2 || length===6.1)
+              d.freight?.(length===12.2?'freight_40':'freight_20',cx,y,cz,first,metal);
           }
         }
       });
@@ -672,21 +725,34 @@ function parts(d, lights) {
       return d;
     },
     // Mooring bollards along a quay edge.
-    bollards(x0, z0, x1, z1, n, paintOf = P.black) { for (let i = 0; i < n; i++) { const f = n > 1 ? i / (n - 1) : .5, x = x0 + (x1 - x0) * f, z = z0 + (z1 - z0) * f; d.cyl(x, z, .42, .7, paintOf); d.cyl(x, z, .62, .22, paintOf, .7); } return d; },
+    bollards(x0, z0, x1, z1, n, paintOf = P.black, onBollard) {
+      for (let i = 0; i < n; i++) {
+        const f = n > 1 ? i / (n - 1) : .5, x = x0 + (x1 - x0) * f, z = z0 + (z1 - z0) * f;
+        const first=d.kit.triangles;
+        d.cyl(x, z, .42, .7, paintOf); d.cyl(x, z, .62, .22, paintOf, .7);
+        onBollard?.(x,z,first,d.kit.triangles);
+      }
+      return d;
+    },
     // The furniture of a quay face running from (x0, z0) to (x1, z1) with the water on its right hand: coping, a yellow safety line,
     // bollards, and rubber fenders hung down the face. `drop` is the height of the deck above the water.
-    quay(x0, z0, x1, z1, {drop = 4.2, spacing = 26, fenders = true, coping = true, dressed = false} = {}) {
+    quay(x0, z0, x1, z1, {drop = 4.2, spacing = 26, fenders = true, coping = true, dressed = false, bollardStation, onBollard, onBumper} = {}) {
       const l = Math.hypot(x1 - x0, z1 - z0);
       return d.in(x0, z0, Math.atan2(z0 - z1, x1 - x0), () => {
         if (coping) { d.plate(l / 2, -.7, l, 1.4, P.kerb, .07); d.plate(l / 2, -2.6, l, .3, paint(YELLOW), .07); }
         const n = Math.max(2, Math.round(l / spacing) + 1);
-        d.bollards(4, -1.1, l - 4, -1.1, n);
+        // Move the post, its mounting plate and paint together. Drainage stays on the pour grid.
+        const stations = Array.from({length:n}, (_, i) => {
+          const u = 4 + (l - 8) * (i / (n - 1));
+          return bollardStation ? bollardStation(u) : u;
+        });
+        for (const x of stations) d.bollards(x, -1.1, x, -1.1, 1, P.black, onBollard);
         if (coping) for (let i = 0; i < n; i++) {
-          const x = 4 + i * (l - 8) / (n - 1);
+          const x = stations[i];
           d.plate(x, -1.18, 2.55, 2.22, P.old, .105);
           for (const s of [-1, 1]) d.plate(x + s * 1.32, -.7, .46, 1.27, paint(YELLOW), .12, -.36);
           if (i > 0) {
-            const j = x - .5 * (l - 8) / (n - 1);
+            const j = 4 + (i - .5) * (l - 8) / (n - 1);
             d.plate(j, -1.45, .18, 2.83, P.joint, .095);
             d.box(j, -.23, 3.2, .4, .28, P.fresh);
             d.plate(j, -1.17, 2.47, .68, P.dark, .12);
@@ -696,11 +762,13 @@ function parts(d, lights) {
         if (fenders) for (let i = 0; i < Math.round(l / 9); i++) {
           const x = 4.5 + i * (l - 9) / Math.max(1, Math.round(l / 9) - 1);
           const h = Math.min(3, drop - .8), base = .8 - drop;
+          const first=d.kit.triangles;
           d.box(x, .35, 1.1, .7, h, P.rubber, base);
           if (!dressed) continue;
           d.box(x, .72, .87, .09, h - .21, P.dark, base + .11);
           d.box(x, .78, .12, .06, h - .29, P.rubber, base + .15);
           d.box(x, .064, 1.56, .23, .23, P.steel, -.34);
+          onBumper?.(x,0,first,d.kit.triangles);
           if (i % 3) {
             d.box(x + .87, .026, .32 + .28 * Math.cos(i), .08, h * .78, P.joint, -.27 - .78 * h);
             continue;
@@ -781,9 +849,11 @@ function parts(d, lights) {
     },
     // The paint of a runway lying along x from x0 to x1, centred on z: thresholds, numbers, centreline, aiming points,
     // touchdown-zone bars and side stripes, with the rubber that landings leave. `ends` says which ends have a threshold in view.
-    runway(x0, x1, z, width, {surface = P.old, numbers = ['09', '27'], ends = [true, true], y = .06, seed = 3} = {}) {
+    runway(x0, x1, z, width, {surface = P.old, numbers = ['09', '27'], ends = [true, true], y = .06, seed = 3, stripe = d.line} = {}) {
+      const range = [d.kit.triangles * 3];
+      runwayPaint.push(range);
       const white = paint(WHITE, surface), half = width / 2;
-      d.line(x0 + 2, z - half + 1.5, x1 - 2, z - half + 1.5, .9, white, y); d.line(x0 + 2, z + half - 1.5, x1 - 2, z + half - 1.5, .9, white, y);
+      stripe(x0 + 2, z - half + 1.5, x1 - 2, z - half + 1.5, .9, white, y); stripe(x0 + 2, z + half - 1.5, x1 - 2, z + half - 1.5, .9, white, y);
       [[x0, 1], [x1, -1]].forEach(([end, dir], side) => {
         if (!ends[side]) return;
         const keys = Math.floor((width - 9) / 3.6 / 2) * 2;
@@ -798,7 +868,8 @@ function parts(d, lights) {
           dir > 0 ? 0 : Math.PI, false, y - .02);
       });
       const a = x0 + (ends[0] ? 70 : 10), b = x1 - (ends[1] ? 70 : 10);
-      d.line(a, z, b, z, .9, white, y, 30, 20);
+      stripe(a, z, b, z, .9, white, y, 30, 20);
+      range.push(d.kit.triangles * 3);
       return d;
     },
     // A helicopter landing mark: a circle and an H.

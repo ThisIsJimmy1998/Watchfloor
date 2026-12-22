@@ -22,9 +22,9 @@ export function apronDoor(d, pave, yellow) {
   };
   // The mouths of the bays form one outline with their parent apron.
   // This avoids a new draw for every door and a buried wall at each join.
-  const lay = ({a,b,near,far}) => {
+  const lay = ({a,b,near,far},lane) => {
     const mouths = rows.get(far).sort((left,right) => left[0][0]-right[0][0]);
-    pave.lay([[a,near],[a,far],...mouths.flat(),[b,far],[b,near]],pave.concrete);
+    pave.lay([[a,near],[a,far],...mouths.flat(),[b,far],[b,near]],pave.concrete,lane);
   };
   return {tie,lay};
 }

@@ -76,6 +76,40 @@ test('an aircraft leaves its stand, taxies, rolls, flies its patrol, lands and c
   }
 });
 
+test('Fiery Cross pairs queue clear of the runway and each other without shifting either roll', () => {
+  for (const {seed, variant, sorties} of reference.flying) {
+    if (variant !== 'true') continue;
+    for (const sortie of sorties) {
+      const [lead, wing] = sortie.slots;
+      const at = t => apronAt([sortie], t, STANDS);
+      const start = at(sortie.off);
+      assert.equal(start[lead].phase, 'roll');
+      assert.equal(start[wing].phase, 'taxi');
+      assert.ok(start[wing].v < FIELD.runway - 30, 'wingman holds clear of the runway edge');
+      assert.equal(at(sortie.off + WING_DELAY - .01)[wing].phase, 'taxi');
+      const second = at(sortie.off + WING_DELAY)[wing];
+      assert.equal(second.phase, 'roll');
+      assert.deepEqual([second.u, second.v], [start[lead].u, FIELD.runway]);
+
+      // Include stationary neighbours as well as the two moving airframes.
+      // Sample through both rolls and the transition from braking to taxi.
+      for (const [begin, end] of [[sortie.taxi, sortie.off + WING_DELAY + 24], [sortie.on, sortie.in + WING_DELAY]]) {
+        for (let t = begin; t <= end; t += .25) {
+          const poses = at(t);
+          for (const slot of sortie.slots) {
+            const a = poses[slot];
+            for (const b of poses) {
+              if (b.slot === slot) continue;
+              if (Math.hypot(a.u - b.u, a.v - b.v, a.y - b.y) < 22)
+                assert.fail(`seed ${seed} sortie ${sortie.n} at ${t}: slots ${slot} and ${b.slot} overlap`);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
 test('the scene moves its aircraft with the programme, each with a shadow on the ground when it is in the air', () => {
   const f = programme(3, 'true'), sortie = f.sorties.find(s => s.taxi > 0), scene = buildTargetScene(pirOf('true', f.sorties), false, {world: live});
   const apron = scene.group.getObjectByName('apron'), craft = () => apron.children.filter(o => o.userData.flight !== undefined);

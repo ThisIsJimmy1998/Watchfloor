@@ -1,7 +1,7 @@
 // Airfield scenery in the same local metres as the flying traffic. The
 // runway and parked versions share the same body, wheels and rotor art.
 import * as THREE from 'three';
-import {rampDetail, indexAirframe} from './aircraft-lod.js';
+import {addRampRow, rampDetail, indexAirframe} from './aircraft-lod.js';
 import {trafficModel, hull, cockpit, foil, exhaust, nacelle, windshield, strip, crewAccess,
   sponson, roundel, porthole, flapTrack, fin as paintFin, propellerBlades, section, surface} from './traffic-aircraft.js';
 import {COAT, aircraftKit as kit, aircraftTone as tone,
@@ -688,6 +688,7 @@ export function rampModel(kind) {
     if (canopy) parts.push({geometry: canopy});
     for (const [x, y, z] of hubs || []) parts.push({geometry: prop, x, y, z});
     const g = join(parts);
+    g.userData.tyres = gear.flatMap(leg => leg.tyres);
     g.userData.shared = true;
     built.set(kind, g);
   } else {
@@ -708,21 +709,31 @@ export function rampModel(kind) {
   return built.get(kind);
 }
 
-// Soft, non-directional contact below parked civil aircraft. The draft
+// Soft, non-directional contact below parked aircraft. The draft
 // already batches grime and rubber across the apron. Each tyre gets a
 // broad faint patch, soft sidewall shade and a short, darker footprint.
 // Work in the stand's frame so these turn with the aircraft and lie just
 // above the paint. The sun still supplies the longer directional shadow.
-export function rampContact(d,kind,x,z,direction,y) {
+export function rampContact(d,kind,x,z,direction,y,compact=false) {
   const {tyres}=rampModel(kind).userData;
   if (!tyres) return;
   d.in(x,z,direction,()=>{
     for (const [u,v,r] of tyres) {
       d.stain('grime',u,v,2.54*r,2.16*r,0,true,y);
-      d.stain('rubber',u,v,1.81*r,1.34*r,0,true,y);
-      d.stain('rubber',u,v,1.17*r,.93*r,0,true,y);
+      // Keep the round outer falloff. On the busiest fields the two
+      // darker tread patches use equal-area quads to save 24 triangles.
+      const scale = compact ? .88*r : r;
+      d.stain('rubber',u,v,1.81*scale,1.34*scale,0,!compact,y);
+      d.stain('rubber',u,v,1.17*scale,.93*scale,0,!compact,y);
     }
   });
+}
+
+// For complete rows the stand coordinates already include the airport's
+// rotation. Draw outside its local frame, just above each painted slab.
+export function rampContacts(d,planes,level) {
+  for (const {kind,x,z,heading,offsetY=0} of planes)
+    rampContact(d,kind,x,z,(90-heading)*Math.PI/180,level+offsetY+.014,true);
 }
 
 // Retain the indexed kit vertices in the static batch. Each set of
@@ -761,27 +772,16 @@ function join(parts) {
 // One copy of the detailed geometry per type, with just a transform for
 // each painted parking place. Each group can be culled independently.
 export function rampMesh(list,y) {
-  const group = new THREE.LOD(), bays = new Map(), m = new THREE.Matrix4(), rows=[];
+  const group = new THREE.LOD(), bays = new Map(), rows=[];
   group.name = 'ramp aircraft';
   for (const place of list) {
     if (!bays.has(place.kind)) bays.set(place.kind,[]);
     bays.get(place.kind).push(place);
   }
   for (const [kind,places] of bays) {
-    const mesh = new THREE.InstancedMesh(rampModel(kind),aircraftMaterial(),places.length);
-    mesh.name = 'parked '+kind;
-    mesh.castShadow = mesh.receiveShadow = true;
-    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-    const height=mesh.geometry.boundingBox.max.y;
-    const bounds=places.map(({heading,x,z,offsetY=0},i)=>{
-      m.makeRotationY((90-heading)*Math.PI/180).setPosition(x,y+offsetY,z);
-      mesh.setMatrixAt(i,m);
-      return {sphere:mesh.geometry.boundingSphere.clone().applyMatrix4(m),matrix:m.clone(),height};
-    });
-    mesh.computeBoundingSphere();
-    mesh.frustumCulled=false;
-    rows.push({mesh,original:mesh.geometry,bays:bounds,active:bounds.slice()});
-    group.add(mesh);
+    const matrices=places.map(({heading,x,z,offsetY=0})=>
+      new THREE.Matrix4().makeRotationY((90-heading)*Math.PI/180).setPosition(x,y+offsetY,z));
+    rows.push(addRampRow(group,rampModel(kind),aircraftMaterial(),'parked '+kind,matrices));
   }
   rampDetail(group,rows);
   // Country scenes clone a shared airport plan. THREE.LOD normally

@@ -69,6 +69,7 @@ function batch(group,kind,capacity,distant) {
   const body=distant ? (vehicle.far ??= distantBody(kind!=='car')) : vehicle.body;
   const cars=new THREE.InstancedMesh(body,finish,capacity);
   cars.name='passing '+kind+'s';
+  cars.userData.trafficBody=kind;
   cars.castShadow=cars.receiveShadow=true;
   const light=headlights(lenses,capacity);
   light.instanceMatrix=cars.instanceMatrix;

@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import {inside} from './land-outlines.js';
 import {toField} from './blue-bases.js';
+import {cutGrass} from './airfield-turf.js';
 import {van} from './airfield-vehicles.js';
 import {parking} from './airfield-district.js';
 import {pavementWord} from './airfield-detail.js';
@@ -46,6 +47,13 @@ export function basaInfield(field) {
         vec3 grass = mix(vec3(.084,.178,.055), vec3(.024,.095,.045), damp);
         col = mix(col, grass * (.7 + .49 * grove + .24 * n1.b), catchment * (.65 + .29 * damp));
         heat -= catchment * (.04 + .09 * damp);
+        {
+          vec2 strip=wfBasaLocal;
+          float mown=1.;
+          vec3 grass=col;
+          ${cutGrass('BASA')}
+          col=grass;
+        }
       `);
 }
 

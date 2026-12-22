@@ -407,6 +407,6 @@ const bluffFinish = /* glsl */`
     float wind = .52*n4.r + .31*n3.g + .17*n2.b - .5;
     float mown = 1. - smoothstep(-48.,58.,edge + 136.*wind);
     float salt = .18 * smoothstep(.41,.73,.6*n4.b+.4*n3.r);
-    ${mownTurf}
+    ${mownTurf('ANDERSEN')}
   }
 `;

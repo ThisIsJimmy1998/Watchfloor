@@ -20,7 +20,7 @@ import {km, bearing, destination, sunElevation} from './geo.js';
 import {toLocal} from './world-frame.js';
 import {LIMITS, REACH, horizonDip, groundRange, drop} from './sensor-horizon.js';
 import {flybyPair} from './intercept.js';
-import {trafficAt} from './blue-traffic.js';
+import {trafficAt, visitorActivity, standBrakingAt} from './blue-traffic.js';
 import {flightAt, blueNear, FLIGHT} from './blue-flight.js';
 import {basePlaces, airframeOf} from './blue-bases.js';
 import {nearbyRed} from './red-patrols.js';
@@ -103,28 +103,64 @@ function fieldSight(world, sim, source, t, flight, targets, {gaze, size, mode: w
 function rampGaze(world, sim, source, flight, t) {
   if (!['hold', 'parked'].includes(flight.phase)) return null;
   const eye = destination(flight, flight.heading, airframeOf(source).nose / 1000);
-  const candidates = trafficAt(world, sim, t, flight.base).filter(a => a.phase !== 'parked');
-  const nearest = candidates.map(a => ({a, d: km(a, eye) * 1000})).sort((a, b) => a.d - b.d)[0];
-  if (!nearest || nearest.d > 3500) return null;
-  const {a, d} = nearest, offset = (bearing(eye, a) - flight.heading + 540) % 360 - 180;
-  // Visitors can still be filling the narrow lens at the instant our
-  // clearance arrives. Widen first, then return to the aircraft's heading
-  // before taxi starts. A manually steered camera never enters rampGaze.
+  const ease = x => { const v = unit(x); return v * v * (3 - 2 * v); };
+  const wide = FIELD_VIEW.lens;
   const untilTaxi = (flight.movement?.release ?? flight.movement?.taxi ?? Infinity) - t;
-  const turn = unit(untilTaxi / 12), pullback = unit((untilTaxi - 12) / 6);
-  const f = unit((3500 - d) / 1300), weight = f * f * (3 - 2 * f) * turn * turn * (3 - 2 * turn);
-  // Start wide enough to see the apron. Follow a departing flight
-  // through rotation with a gradual optical zoom, then pull back before
-  // swinging to the nose. All distances here are for the spectator view.
-  const wide = FIELD_VIEW.lens, fighter = /^F/.test(a.type);
-  const proximity = 2 * Math.atan2(fighter ? 17 : 34, d) / RAD;
-  const close = unit((d - 130) / 230), lock = close * close * (3 - 2 * close);
-  const long = Math.max(4, Math.min(wide, 2 * Math.atan2(fighter ? 47 : 86, d) / RAD));
-  const easing = unit((2650 - d) / 580);
-  const zoom = lock * easing * easing * (3 - 2 * easing) * pullback * pullback * (3 - 2 * pullback);
-  const pitch = Math.atan2(a.agl, d) / RAD + FIELD_VIEW.level * (1 - lock);
-  return {yaw: flight.heading + offset * weight, pitch: FIELD_VIEW.level + (pitch - FIELD_VIEW.level) * weight,
-    fov: Math.min(56, Math.max(proximity, wide + zoom * (long - wide)))};
+  const turn = ease(untilTaxi / 12), pullback = ease((untilTaxi - 12) / 6);
+  // The first movement keeps the lens through rotation even when a
+  // second visitor taxis closer. Compose from newest to oldest, with
+  // the same order on every replay and no reference to the last frame.
+  const start = a => a.movement.approach ?? a.movement.taxi;
+  const traffic = trafficAt(world, sim, t, flight.base).sort((a,b) => start(b) - start(a));
+  const signed = angle => (angle % 360 + 540) % 360 - 180;
+  let pan = 0, pitch = FIELD_VIEW.level, fov = wide, following = 0, next;
+  for (const a of traffic) {
+    const active = visitorActivity(a, t);
+    if (!active) continue;
+    const d = km(a, eye) * 1000;
+    if (d >= 3500) continue;
+    // Complete the pan onto final before landing. The far taxiway can
+    // still be over two kilometres away on the return to parking.
+    const arrival = ease((t - (a.movement.down ?? Infinity) + 20) / 20);
+    const weight = ease((3500 - d) / (1300 - 950 * arrival)) * active;
+    const fighter = /^F/.test(a.type);
+    const proximity = 2 * Math.atan2(fighter ? 17 : 34, d) / RAD;
+    const lock = ease((d - 130) / 230);
+    const long = Math.max(4, Math.min(wide, 2 * Math.atan2(fighter ? 47 : 86, d) / RAD));
+    const zoom = lock * ease((2650 - d) / 580) * pullback;
+    const lens = Math.min(56, Math.max(proximity, wide + zoom * (long - wide)));
+    const elevation = Math.atan2(a.agl, d) / RAD + FIELD_VIEW.level * (1 - lock);
+    // With a second aircraft waiting, pull back and hand over just
+    // after liftoff. A lone departure retains its original climb view.
+    const sinceLift = t - (a.movement.lift ?? Infinity);
+    const leave = ease((sinceLift - 3) / 7);
+    const mix = weight * (1 - following * leave);
+    // Reference both bearings to the same nose. A jet on its way to
+    // lineup can pass directly behind the holding pad. In that case
+    // retain the turn chosen at handoff, even if the targets move
+    // through opposite bearings. Sample the timetable, not frame history.
+    let delta = signed(bearing(eye, a) - flight.heading) - pan;
+    if (next?.phase === 'taxi' && mix > 0 && mix < 1) {
+      const from = sinceLift > 3 ? a.movement.lift + 3 : standBrakingAt(a, t);
+      if (from != null) {
+        const anchor = trafficAt(world, sim, from, flight.base);
+        const lead = anchor.find(v => v.id === a.id), other = anchor.find(v => v.id === next.id);
+        if (lead && other) {
+          const arc = signed(bearing(eye, lead) - bearing(eye, other));
+          delta = arc + signed(delta - arc);
+        }
+      }
+    }
+    pan += delta * mix;
+    pitch += (elevation - pitch) * mix;
+    fov += (lens - fov) * mix;
+    const opening = weight * ease(sinceLift / 4) * ease((13 - sinceLift) / 4);
+    fov += (LIMITS.wide - fov) * following * Math.max(opening, 4 * mix * (1 - mix));
+    if (weight >= following) next = a;
+    following = Math.max(following, weight);
+  }
+  return {yaw: flight.heading + signed(pan) * turn, pitch: FIELD_VIEW.level + (pitch - FIELD_VIEW.level) * turn,
+    fov: wide + (fov - wide) * turn};
 }
 
 // The whole sight at one moment, for every collector: sensor-aim.js's sight, or the sight from the field while an
@@ -139,7 +175,7 @@ export function sightOf(world, sim, source, t, options = {}) {
     // A local taxi view is scenery only. It never adds a camera, target or evidence to the roster.
     if (options.airfield && (options.feed === 'airfield' || flight.ground || flight.agl <= FLIGHT.radarOn)) {
       const taxi = fieldSight(world, sim, source, t, flight, [], {gaze, size});
-      return withBases(world, sim, t, {...taxi, airfield: true});
+      return withBases(world, sim, t, {...taxi, airfield: true, view:{...taxi.view,fieldOnly:true}});
     }
     if (!flight.ground && flight.agl > FLIGHT.radarOn) { const s = ruledSight(world, sim, source, t, options); s.flight = flight; if (s.ok) return withBases(world, sim, t, s); }
     return {ok: false, orbital: false, targets: [], aim: null, flight, radarOnly: true};

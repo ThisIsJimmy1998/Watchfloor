@@ -3,12 +3,15 @@
 import * as THREE from 'three';
 import {padOf, toSite, toField, wayOn} from './blue-bases.js';
 import {draft, P, hash, paint} from './target-works.js';
-import {tone, kitMesh} from './target-core.js';
+import {tone} from './target-core.js';
+import {verge} from './airfield-verge.js';
 import {seaTiles} from './target-water.js';
 import {van} from './airfield-vehicles.js';
 import {parking} from './airfield-district.js';
 import {eastShop, workshopDrive, workshopBack, workshopLights} from './andersen-flightline.js';
 import {architecture, buildingDetail} from './airfield-architecture.js';
+import {completeTower} from './tower-detail.js';
+import {runwayFinish} from './runway-paint.js';
 
 const amber = paint(0xfac232), vermilion = tone(0xbe3825), blue = tone(0x305f99);
 const porcelain = tone(0xd9d6ca), rust = tone(0x8f4837), ocean = tone(0x47687f);
@@ -75,10 +78,71 @@ const alphabet = {
   U: '080220406268', V: '083068', F: '000868 0454', Y: '083468 3430', ' ': '',
   G: '67581807011050616434', T: '0868 3830', E: '68080060 0454', D: '00084866624000',
 };
+
+// Each tower has its own ground anchor. A single transform for a whole
+// district can move the roof several metres relative to the local depth pass.
+const drum = new THREE.CylinderGeometry(1, 1, 1, 48, 1, true).toNonIndexed();
+const disc = new THREE.CircleGeometry(1, 48).toNonIndexed();
+const column = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true).toNonIndexed();
+
+// A single skin from the floor to the vent hood. Each open course starts
+// on the previous one's last ring, so no second wall shows through a rim
+// when the depth buffer loses precision at long range.
+const tankRings = [
+  // Height above the floor, outer radius, finish of the span up to here.
+  [0, 10],
+  [.065, 10.12, P.steel], [.24, 10.12, P.galv], [.31, 10, P.galv],
+  [2.75, 10, tone(0xd8dbd8, .95, .5)],
+  [5.3, 10, tone(0xdfe1dc, .95, .5)],
+  [7.78, 10, P.tank],
+  // Projecting drip edge and shallow pitched roof.
+  [7.85, 10.16, P.steel], [8.03, 10.16, P.galv],
+  [8.08, 10, P.white], [9.4, .61, P.tank],
+  // Flashing, screened vent and its rain hood.
+  [9.5, .48, P.galv], [9.73, .48, P.dark],
+  [9.76, .82, P.steel], [9.87, .82, P.galv], [10, 0, P.white],
+];
+const tankSkin = tankRings.slice(1).map(([top, radius, finish], i) => {
+  const [bottom, base] = tankRings[i];
+  const shape = new THREE.CylinderGeometry(radius, base, 1, 48, 1, true).toNonIndexed();
+  return {shape, finish, y:(bottom + top) / 2, height:top - bottom};
+});
+
+export function waterTower(group, site, elevation, u, v, h = 24) {
+  const [x, z] = site.where(u, v), [east, south] = site.where(u + 1, v);
+  const d = draft();
+  // Open rims leave just the plinth top and the underside of the tank.
+  d.put(drum, P.concrete, 0, 1.5, 0, 9, 3, 9);
+  d.put(disc, P.concrete, 0, 3, 0, 9, 9, 1, 0, 0, -Math.PI / 2);
+  d.put(disc, P.tank, 0, h, 0, 10, 10, 1, 0, 0, Math.PI / 2);
+  for (const {shape, finish, y, height} of tankSkin)
+    d.put(shape, finish, 0, h + y, 0, 1, height, 1);
+  const leg = (a, b, r) => d.put(column, P.steel, a, (3 + h) / 2, b, r, h - 3, r);
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3;
+    leg(8 * Math.cos(a), 8 * Math.sin(a), .5);
+  }
+  leg(0, 0, 1.2);
+  const mesh = completeTower(d,h,u,v);
+  mesh.name = 'airfield water tower';
+  mesh.userData.waterTower = true;
+  mesh.position.set(x, elevation + site.level, z);
+  mesh.rotation.y = Math.atan2(z - south, east - x);
+  group.add(mesh);
+  site.claim(u, v, 26, 26);
+  return mesh;
+}
+
+// A flat normal per facet lets windowCorners recover each real pair
+// of mullions. Radial normals would turn a distant site's translation
+// into hundreds of window bays across one sheet of glass.
+const cab = new THREE.CylinderGeometry(1,1,1,16).toNonIndexed();
+cab.computeVertexNormals();
+
 // A maintenance balcony, steps up the shaft and window mullions seen
 // at low altitude. All fixtures are part of the same static field mesh.
 export function controlTower(d, x, z, height, yaw = 0) {
-  d.tower(x, z, height, {yaw});
+  d.tower(x, z, height, {yaw, cab});
   d.in(x, z, yaw, () => {
     const deck = height - 4.05;
     d.cyl(0, 0, 6.14, .34, P.concrete, deck - .34);
@@ -192,9 +256,12 @@ export function airside(d, F, lights) {
       lights.spills.push([bay.u - dir * 18, bay.v, 43, 32, -.48, .029, .12]);
     serviceYard(d, F, dir, lights);
   }
+  // Leave the full width of each tow path clear. The parking places
+  // face two hangar doors at Basa and the middle bays at Bautista.
+  const staging={BASA:[-343,-293,-184,-63],BAUTISTA:[54,184,231]}[F.id];
   for (let i = 0; i < F.stands.length; i++) {
-    const [x] = F.stands[i], z = F.apron.far - F.side * 7;
-    d.in(x + F.side * 14, z, F.side < 0 ? 0 : Math.PI, () => {
+    const x = staging?.[i] ?? F.stands[i][0] + F.side*14, z = F.apron.far - F.side * 7;
+    d.in(x, z, F.side < 0 ? 0 : Math.PI, () => {
       // Equipment lives on a painted patch behind the rear taxi lane.
       d.plate(0, 0, 30, 9, P.old, .008);
       d.line(-15, 4.6, 15, 4.6, .15, amber, .015);
@@ -283,10 +350,6 @@ function padFixtures(d, F, dir) {
     for (let j = 0; j < 5; j++) d.plate(x + j * 3.2 - 6, near - s * .45, .17, .28, P.joint, .24);
   }
   for (const bay of pad.bays) {
-    // Backing paint, old rubber striations and a pair of recessed service
-    // covers alongside the lead-in line, visible right under a parked camera.
-    const out = Math.abs(F.taxiway - bay.v), on = Math.abs(bay.v - pad.lane);
-    d.line(bay.u + dir * out, F.taxiway, bay.u - dir * on, pad.lane, .43, paint(0x4c4b45), .306);
     // Cast sockets in the slab are flush with the paving. A seal and an
     // inset steel eye are visible when the camera looks along the slab.
     for (const side of [-1, 1]) {
@@ -314,43 +377,6 @@ function padFixtures(d, F, dir) {
       }
     });
   }
-}
-
-
-// Low grass in irregular clumps catches the light above the edge of the
-// concrete, with an ochre flush on Palawan and reddish patches on Guam.
-function verge(F, dir) {
-  const s = F.side, p = [], colors = [], normal = [];
-  const blades = F.id === 'BAUTISTA' ? [0xa18d55, 0x947f4a, 0x93904c, 0xb49160, 0x756b41]
-    : F.id === 'ANDERSEN' ? [0x5b6b43, 0x899953, 0x868749, 0xa18951, 0x586039]
-    : [0x4b5b37, 0x788949, 0x8e9349, 0x717938, 0xa39456];
-  const palette = blades.map(c => new THREE.Color(c));
-  for (let i = 0; i < 820; i++) {
-    const x = -40 + 310 * hash(i, 4);
-    if (Math.abs(x) < 17) continue;
-    const z = -s * (14.6 + 16 * hash(i, dir)) + (x < 0 ? s * 40 : 0);
-    const tint = palette[Math.floor(hash(i, 50) * palette.length)];
-    const height = .16 + .23 * hash(i, 31);
-    for (let j = 0; j < 11; j++) {
-      const r = i * 11 + j, a = hash(r, 17) * Math.PI, w = .012 + .042 * hash(r, 1);
-      const u = dir * x + hash(r, 57) * 3.7 - 1.85, v = z + hash(r, 13) * 1.8 - .9;
-      const h = height * (.45 + .85 * hash(r, 197)), dx = w * Math.cos(a), dz = w * Math.sin(a);
-      p.push(u - dx, .012, v - dz, u + dx, .012, v + dz, u + .16 * (hash(r, 7) - .36), h, v + .056);
-      for (const scale of [.36, .45, 1.35]) {
-        normal.push(.23 * Math.sin(a), .95, .23 * Math.cos(a));
-        colors.push(tint.r * scale, tint.g * scale, tint.b * scale);
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  g.setAttribute('tone', new THREE.BufferAttribute(new Float32Array(p.length / 3 * 2).fill(.46), 2));
-  const mesh = kitMesh(g, {side: THREE.DoubleSide, roughness: .95});
-  mesh.name = 'grass verge';
-  mesh.castShadow = false;
-  return mesh;
 }
 
 
@@ -389,10 +415,13 @@ function garage(d, x, z, count, h, roof, number) {
       }
       for (const side of [-1, 1]) {
         const edge = x + side * bay * .5, width = opening ? bay * .118 : bay * .489;
-        d.box(edge, e + .2, .45, .82, h, P.steel);
+        // Adjacent bays share the jamb and bollard. Rebuilding them from
+        // both centres produced two coincident sets of faces per seam.
+        const shared = i > 0 && side < 0;
+        if (!shared) d.box(edge, e + .2, .45, .82, h, P.steel);
         d.box(edge - side * width / 2, e - .42, width, .2, h - 2.46, id % 2 ? P.door : P.render);
         for (let j = 1; j < 5; j++) d.box(edge - side * width * j / 5, e - .29, .089, .11, h - 2.46, P.steel);
-        d.box(edge, e + .84, .22, .29, 1.2, amber);
+        if (!shared) d.box(edge, e + .84, .22, .29, 1.2, amber);
       }
       d.box(x, e + .94, .83, .6, .34, sill, h - .25);
       d.box(x, e + .96, .64, .54, .1, P.white, h - .35);
@@ -677,6 +706,11 @@ function windowCorners(geometry) {
     if (valid && corners===15) i+=3;
     else stamp.fill(0,i,i+6);
   }
+  // Values below four are free of pane identifiers. Interpolate the
+  // height fraction of each shaft without another attribute or overlay.
+  for (const [first,end,base] of geometry.userData.towerShafts ?? [])
+    for (let j=first;j<end;j++) if (Math.abs(n.getY(j))<.001)
+      stamp[j]=p.getY(j)>base+.1 ? 2 : 1;
   geometry.setAttribute('wfPane',new THREE.BufferAttribute(stamp,1));
 }
 
@@ -703,6 +737,17 @@ export function weatherWorks(group) {
         if (wfPane >= 4.) {
           wfFacade.xw = vec2(mod(wfPane,2.),mod(floor(wfPane*.5),2.));
           wfFacade.y = 1. + floor(wfPane*.25);
+        } else if (wfPane > .5) {
+          wfFacade.y = -3.;
+          wfFacade.w = wfPane-1.;
+        }
+        // Resolve the fall of each pitched roof before interpolation.
+        // The rib direction follows the building, even on rotated hips.
+        if (normal.y > .55 && position.y > 1. &&
+            ((tone.x >= .89 && tone.y >= .67) || distance(tone,vec2(.6,.64)) < .002)) {
+          vec2 fall = length(normal.xz) > .001 ? normalize(normal.xz) : vec2(0.,1.);
+          wfFacade.xw = vec2(dot(position.xz,vec2(fall.y,-fall.x)),dot(position.xz,fall));
+          wfFacade.y = -2.;
         }
         // White glass on the tilted faces of the apron floodlights.
         if (normal.y < -.19 && color.r > .58 && distance(tone, vec2(.5, .42)) < .002)
@@ -710,7 +755,17 @@ export function weatherWorks(group) {
       `);
       shader.fragmentShader = wall + 'uniform sampler2D wfDirt; uniform float wfDusk;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
         #include <color_fragment>
-        if (wfSensor < .5 && wfFacade.z > .975 && wfSite.y > .024 && wfSite.y < .096 && vTone.x < .22) {
+        if (wfSensor < .5 && abs(wfFacade.z-.999388)<.00005 && distance(vTone,vec2(.10,.66))<.002) {
+          // The shoulder drains 28 cm over eight metres. Shade it as
+          // one slope, without crossing the service road's height bands.
+          vec4 stone=texture2D(wfDirt,wfSite.xz/8.4);
+          vec4 wear=texture2D(wfDirt,wfSite.xz/158.);
+          vec4 stains=texture2D(wfDirt,wfSite.xz/1080.);
+          float fringe=1.-smoothstep(.021,.07+.015*wear.b,wfSite.y);
+          float dust=fringe*(.36+.4*stains.r)+.14*wear.g;
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.16,.117,.079),dust);
+          diffuseColor.rgb*=.33+.52*stone.a+.38*wear.r+.44*stains.g;
+        } else if (wfSensor < .5 && wfFacade.z > .975 && wfSite.y > .024 && wfSite.y < .096 && vTone.x < .22) {
           // The older service lanes are in the static works mesh.
           // Carry the same aggregate and chipped line paint onto them.
           vec4 grit = texture2D(wfDirt,wfSite.xz/7.);
@@ -740,8 +795,53 @@ export function weatherWorks(group) {
           diffuseColor.rgb *= (.77 + .3 * age + .18 * wash) * (1. - .39 * bottom);
           diffuseColor.rgb *= mix(vec3(1.), vec3(.83, .77, .68), rust);
         }
-        if (wfFacade.y < -.5 && wfSensor < .5)
+        if (wfSensor < .5 && wfFacade.y < -2.5) {
+          // A shaded collar under the projecting gallery and rain trails
+          // down the poured shaft. Plan coordinates wrap the six sides
+          // continuously, even at grazing angles and after a replay cut.
+          float rise = wfFacade.w;
+          vec4 runoff = texture2D(wfDirt,wfSite.xz/89.);
+          float shade = smoothstep(.887,.991,rise);
+          float collar = smoothstep(.832,.846,rise)*(1.-smoothstep(.911,.926,rise));
+          diffuseColor.rgb *= mix(vec3(1.),vec3(.53,.61,.67),collar);
+          diffuseColor.rgb *= 1.-.38*shade-.23*runoff.r*smoothstep(.32,.95,rise);
+          float joint = abs(fract((wfSite.y-8.)/3.27+.5)-.5)*3.27;
+          float pixel = max(.001,fwidth(wfSite.y));
+          float line = (1.-smoothstep(.019,.049+pixel,joint))*(1.-smoothstep(.04,.23,pixel));
+          diffuseColor.rgb *= 1.-.23*line;
+        } else if (wfSensor < .5 && wfFacade.y < -1.5) {
+          // Rib, overlap and replacement panel are different sizes. Lose
+          // their contrast separately as the lens ceases to resolve them.
+          vec2 roof = wfFacade.xw;
+          float pitch = roof.x / .914;
+          float px = max(.001,fwidth(pitch));
+          float overlap = abs(fract(pitch)-.5);
+          float seam = (1.-smoothstep(.006,.024+.5*px,overlap)) * (1.-smoothstep(.043,.19,px));
+          float ribs = cos(31.416*pitch)*(1.-smoothstep(.034,.115,px));
+          vec4 patina = texture2D(wfDirt,roof/vec2(57.,760.));
+          float roll = textureLod(wfDirt,(floor(vec2(pitch+.5,roof.y/7.3))+.5)/256.,0.).a;
+          float sheet = (roll-.5)*(1.-smoothstep(.21,1.,max(px,fwidth(roof.y)/7.3)));
+          float oxide = smoothstep(.62,.82,.63*patina.r+.37*patina.b+.14*seam);
+          diffuseColor.rgb *= 1.+.21*sheet+.094*ribs-.34*seam+.23*(patina.g-.5);
+          diffuseColor.rgb *= mix(vec3(1.),vec3(.84,.65,.51),oxide);
+        } else if (wfSensor < .5 && wfFacade.z > .99 && wfSite.y > 1. &&
+                   distance(vTone,vec2(.45,.62)) < .002) {
+          // Dried runoff and patch repairs on the flat concrete roofs.
+          vec4 repair = texture2D(wfDirt,wfSite.xz/490.);
+          float pond = smoothstep(.58,.77,.61*repair.r+.39*repair.a);
+          diffuseColor.rgb *= (1.04-.19*pond) * mix(vec3(1.),vec3(.84,.87,.77),repair.b*pond);
+        } else if (wfSensor < .5 && abs(wfFacade.z) < .05 && abs(vTone.x-.7) < .002 &&
+                   vTone.y > .53 && vTone.y < .56) {
+          // Mineral staining on the render collects at the foot of a
+          // wall. Project along its actual tangent rather than a fixed axis.
+          vec2 wall = vec2(wfFacade.x,wfSite.y);
+          vec4 drain = texture2D(wfDirt,wall/vec2(46.,680.));
+          float skirt = 1.-smoothstep(.13,.66+.39*drain.g,wall.y);
+          float bleed = smoothstep(.54,.89,drain.r)*(.6+.4*drain.a);
+          diffuseColor.rgb *= (1.-.32*skirt-.17*bleed)*mix(vec3(1.),vec3(.84,.87,.72),skirt);
+        } else if (wfFacade.y < -.5 && wfFacade.z < -.19 && wfSensor < .5) {
           totalEmissiveRadiance += wfDusk * vec3(.89,.84,.73);
+        }
         // Framed openings all have their own coordinates. A long sheet of
         // glass in a concourse still resolves into several bays. Keep the
         // tops of the shades above eye height and vary them room by room.
@@ -761,9 +861,23 @@ export function weatherWorks(group) {
             uv.y + .43*smoothstep(.26,.82,room.g)) : 0.;
           float folds = .5+.5*cos(uv.y*145.);
           blind *= resolution*(.82+.18*folds*(1.-smoothstep(.013,.03,span)));
-          vec3 sky = mix(vec3(.036,.058,.07),vec3(.11,.176,.21),curtain);
-          vec3 pane = mix(sky*(.62+.5*room.g), vec3(.196,.188,.168), blind);
-          diffuseColor.rgb = mix(diffuseColor.rgb, pane, .56);
+          // Reflect the horizon in view space. A plan lens has parallel
+          // sight lines. Room finishes stay fixed as the camera moves.
+          vec3 ray = isOrthographic ? vec3(0.,0.,-1.) : -normalize(vViewPosition);
+          vec3 face = normalize(vNormal);
+          vec3 up = (viewMatrix*vec4(0.,1.,0.,0.)).xyz;
+          float sky = smoothstep(-.17,.23,dot(reflect(ray,face),up)+.18*(uv.y-.5)*resolution);
+          float grazing = 1.-clamp(abs(dot(ray,face)),0.,1.);
+          vec3 reflection = mix(vec3(.026,.046,.041),vec3(.157,.243,.315),sky);
+          vec3 interiorTint = mix(vec3(.009,.017,.024),vec3(.068,.089,.104),room.a);
+          vec3 pane = mix(interiorTint,vec3(.231,.212,.178),blind);
+          pane = mix(pane,reflection,(.24+.46*grazing*grazing)*(1.-.82*wfDusk));
+          vec2 border = min(uv,1.-uv);
+          float recess = smoothstep(.012,.111+lip,min(border.x,border.y));
+          float bevel = 1.-smoothstep(.006,.017+lip,min(border.x,border.y));
+          float reveal = mix(1.,.47+.53*recess,resolution);
+          pane = mix(pane*reveal,vec3(.213,.222,.218),bevel*resolution*.72);
+          diffuseColor.rgb = mix(diffuseColor.rgb,pane,.82);
           if (wfDusk > .001) {
             float edge = max(abs(uv.x-.5),abs(uv.y-.5));
             float opening = 1.-smoothstep(.5-lip,.5,edge);
@@ -777,7 +891,7 @@ export function weatherWorks(group) {
         }`);
     };
   }
-  fixed.material = weathered;
+  fixed.material = runwayFinish(fixed.geometry, weathered);
 }
 
 // A smaller general aviation concourse on Palawan, with a deep sunshade

@@ -76,6 +76,14 @@ export function wavePhases(frame, t, out = seaBands.map(() => new THREE.Vector4(
   return out;
 }
 
+// One 256-texel tile at 15 m per texel. Wrap the map origin in doubles
+// before adding the local position, retaining fine detail across cells.
+const surfaceSpan = 256 * 15;
+export function surfaceUV(frame, out = new THREE.Vector4()) {
+  return out.set(frame.mapScale[0] / surfaceSpan, frame.mapScale[1] / surfaceSpan,
+    frame.mapAt[0] / surfaceSpan % 1, frame.mapAt[1] / surfaceSpan % 1);
+}
+
 // ---------------------------------------------------------------------------------------------------- geometry
 // A place of the frame's map (metres east and south of its origin) at a height, as a point of space: axes east,
 // up and south at the frame's origin, measured from the Earth's centre.
@@ -1102,7 +1110,8 @@ void main() {
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
-const glassShader = ({thermal = false, world = true, stars = false, relief = false}) => /* glsl */`
+const glassShader = ({thermal = false, world = true, stars = false, relief = false, field = ''}) => /* glsl */`
+${field==='background' ? '#define FIELD_BACKGROUND' : field==='resolve' ? '#define FIELD_RESOLVE' : ''}
 ${relief ? '#define RELIEF' : ''}
 ${thermal ? '#define THERMAL' : ''}
 ${world ? '#define WORLD' : ''}
@@ -1111,6 +1120,14 @@ ${common}
 ${contacts}
 ${thermal ? '' : stormGLSL}
 uniform sampler2D hAir, hAir2, hScene, hMask, hLand;
+#ifdef FIELD_BACKGROUND
+  layout(location = 1) out highp vec4 fieldCountry;
+  layout(location = 2) out highp vec4 fieldWeights;
+  layout(location = 3) out highp vec4 fieldAir;
+#endif
+#ifdef FIELD_RESOLVE
+  uniform sampler2D hFieldFar, hFieldCountry, hFieldWeights, hFieldAir;
+#endif
 uniform vec3 hScud, hCloudAmb;
 uniform vec2 hFoldsShift;
 uniform vec4 hFarBox, hNear;       // hNear: the middle of the world's own ground on the map, where it starts to give way and where it has, how far it is trusted at all
@@ -1119,6 +1136,7 @@ uniform vec4 hSunDisc;          // the disc's radiance, and how far it is flatte
 uniform vec4 hWaves[4];         // wave vector, phase at the frame origin, slope
 uniform float hCaps;            // whitecap cover
 uniform vec2 hSunMap, hSeaAt, hAirCell, hWind;
+uniform vec4 hSurfaceUV;
 uniform vec4 hLandLight;
 uniform float hRough, hExpo, hDay, hClock, hRainFall, hCountry, hLights;
 uniform vec3 hCores[12];           // the high-rise cores nearest the look: place on the map, radius
@@ -1159,6 +1177,22 @@ void main() {
     vec4 mask = texture2D(hMask, vUv);
   #endif
   float fade = 1., graze = 0., onLand = 0., sheetBlend = 1., urbanJoin = 1.;
+  #ifdef FIELD_RESOLVE
+    // The sky and distant country change more slowly across the lens
+    // than the airfield. Preserve full-resolution depth at the skyline.
+    vec4 backdrop = texture2D(hFieldFar,vUv);
+    vec4 region = texture2D(hFieldCountry,vUv);
+    vec4 weights = texture2D(hFieldWeights,vUv);
+    color = backdrop.rgb;
+    countryC = region.rgb;
+    lit = region.a;
+    fade = weights.x; graze = weights.y; sheetBlend = weights.z; urbanJoin = weights.w;
+    air = texture2D(hFieldAir,vUv);
+    // Read a single range to avoid blending the sky (zero) with a ridge.
+    ivec2 extent = textureSize(hFieldFar,0);
+    s0 = texelFetch(hFieldFar,min(ivec2(vUv*vec2(extent)),extent-1),0).a * 1000.;
+    ground = s0 > 0.;
+  #else
   #ifdef RELIEF
   {
     // Where the air pass found the land standing in the look's way (its own answers for the samples round this one,
@@ -1347,6 +1381,9 @@ void main() {
     #else
       vec3 sunl = hSunL * sunThrough(0., mu) * second.r, skyl = hSkyE * mix(.5, 1., second.r);
       float m0 = max(mu, 0.);
+      vec2 fieldUV = m*hSurfaceUV.xy + hSurfaceUV.zw;
+      float crossWidth = s0*hPix;
+      float oblique = (1.-smoothstep(.038,.17,muv)) * smoothstep(1.5,9.,px);
       // ---- the sea: its own colour from below, the sky mirrored in it more and more toward the horizon, and the sun's glitter
       // Gusts and slicks are elongated downwind. Read the two octaves
       // independently, then distort the crossing seas with the gusts.
@@ -1377,6 +1414,37 @@ void main() {
       float fleck = textureLod(hNoise, m * mat2(.8, .6, -.6, .8) / 305. + .42 * push - hSeaAt.yx * 17., max(0., lod + 1.)).r;
       vec2 facets = vec2(chop, fleck) - .5;
       tip += .19 * facets;
+      // An oblique pixel can span 40 m down the bay and less than a
+      // metre across it. Isotropic mips then leave only the broad,
+      // parallel swells. Integrate the short wind chop along the ray
+      // and retain the cross-track glints. The fixed integer rotation
+      // preserves wrapping at both map-cell and watch-clock boundaries.
+      // Under magnification a grazing pixel can still resolve short
+      // chop across its narrow side. Sample at 0.6 m instead of 3 m,
+      // keeping the same whole-tile wrap for the map and the clock.
+      float fineSea = (1.-smoothstep(.19,.34,muv)) * (1.-smoothstep(1.5,5.,px));
+      if (fineSea > 0. && shore < 1.) {
+        vec2 uv = mat2(15.,20.,-20.,15.)*fieldUV + hSeaAt;
+        vec2 shortChop = textureLod(hGroundGrain,uv,max(0.,log2(max(px,.6)/.6))).rg - .5;
+        tip = mix(tip, .26*tip + .095*shortChop, fineSea);
+        facets = mix(facets,shortChop,fineSea);
+      }
+      if (oblique > 0. && shore < 1.) {
+        mat2 turn = mat2(3.,4.,-4.,3.);
+        vec2 uv = turn*fieldUV + hSeaAt;
+        vec2 stepUV = turn*(d.xz*hSurfaceUV.xy) * min(px,180.) * .25;
+        float level = max(0.,log2(max(crossWidth,px*.12)/3.));
+        vec2 chopMean = .25 * (
+          textureLod(hGroundGrain,uv-1.5*stepUV,level).rg +
+          textureLod(hGroundGrain,uv-.5*stepUV,level).rg +
+          textureLod(hGroundGrain,uv+.5*stepUV,level).rg +
+          textureLod(hGroundGrain,uv+1.5*stepUV,level).rg) - .5;
+        float broken = 1.-smoothstep(55.,145.,px);
+        tip = mix(tip, .24*tip + .137*chopMean*broken, oblique);
+        facets = mix(facets,chopMean*broken,oblique);
+        s1n = mix(s1n,.5,.65*oblique);
+        s2n = mix(s2n,.5,.58*oblique);
+      }
       tip *= clamp(5. * sqrt(hRough), .5, 1.2);
       vec3 ns = normalize(n - vec3(tip.x, 0., tip.y));
       vec3 h = normalize(hSunDir - d);
@@ -1384,7 +1452,7 @@ void main() {
       float D = exp(-tan2 / rough) / (3.14159 * rough * z * z * z * z), G = min(1., min(2. * z * muv / vh, 2. * z * m0 / vh));
       vec3 glint = .6 * sunl * (.02 + .98 * pow(1. - vh, 5.)) * D * G / (4. * max(muv, .04));
       float sparkle = clamp(1. + 4.2 * dot(facets, vec2(.8, .6)) + 1.45 * push.y, .08, 3.1);
-      glint *= .59 * sparkle;
+      glint *= .59 * sparkle * (1. - .45 * fineSea);
       float F = min(.02 + .98 * pow(1. - muv, 5.), .02 + .34 * (1. - muv));
       // (waves lean: what they mirror is the sky some way above the horizon, bluer and darker than its rim)
       vec3 mirror = mix(hHorizon, hZenith, clamp(pow(muv, .4) + .2, 0., 1.)) * mix(.75, 1., second.r) * (1. + .22 * (s1n - .5) + .16 * (s2n - .5) + clamp(4.95 * dot(tip, normalize(d.xz + vec2(1e-6))), -.62, 1.));
@@ -1690,6 +1758,31 @@ void main() {
         }
       }
       // Keep the terrain's exposure consistent with the near scene.
+      // Beyond a low camera the sides of wooded slopes are still
+      // resolved after the horizontal field texture collapses to bands.
+      // Read the vertical faces in east/height and south/height space.
+      // Use the same elevation that stopped the ray. Only shade foliage,
+      // leaving geometry, roads, airfields and distant lights in place.
+      float slopes = oblique * smoothstep(9.,94.,high) *
+        (1.-smoothstep(1350.,2480.,high)) * (1.-smoothstep(3.,12.,crossWidth)) *
+        (1.-urb) * (1.-smoothstep(.02,.15,pondy));
+      if (slopes > 0.) {
+        // Across the slope use the short axis. Along the line of sight
+        // the same texture can be dozens of metres deep in a single
+        // pixel. Filter the receding axis to avoid a diagonal ripple.
+        float reach = max(pxg,.43*px);
+        vec4 grove = textureLod(hGroundGrain,fieldUV, max(0.,log2(reach/15.)));
+        vec2 heightUV = vec2(high/1490.,high/1270.)+.0028*(grove.ag-.5);
+        vec2 level = max(vec2(0.),log2(max(vec2(crossWidth/4.),reach*abs(d.xz)/vec2(5.,3.75))));
+        vec4 xFace = textureLod(hGroundGrain,vec2(3.*fieldUV.x,heightUV.x),level.x);
+        vec4 zFace = textureLod(hGroundGrain,vec2(4.*fieldUV.y,heightUV.y),level.y);
+        vec4 tree = mix(xFace,zFace,d.x*d.x);
+        float canopy = smoothstep(.18,.82,.52*tree.g+.31*tree.a+.17*grove.r);
+        vec3 leaves = mix(vec3(.029,.056,.024),vec3(.148,.195,.083),canopy);
+        leaves *= .85+.3*grove.b+.34*(tree.b-.5);
+        veg = mix(veg,leaves,.84*slopes);
+        lie = mix(lie,clamp(.79+.21*lie+.5*(tree.r-.5),.4,1.5),slopes);
+      }
       vec3 country = veg * (sunl * m0 * lie * hLandLight.a + skyl / max(hSkyE, 1e-6) * hLandLight.rgb) * .31831 + emit;
       // the shore: sand and surf where the land meets the water, the water pale and green over the shallows
       float edge = 1. - smoothstep(0., .09, abs(land.r + (n2 - .5) * .22 * smoothstep(.02, .3, land.g) - .5));
@@ -1797,6 +1890,13 @@ void main() {
       #endif
     #endif
   }
+  #endif
+  #ifdef FIELD_BACKGROUND
+    gl_FragColor = vec4(clamp(color,vec3(0.),vec3(16300.)),ground ? s0*.001 : 0.);
+    fieldCountry = vec4(countryC,lit);
+    fieldWeights = vec4(fade,graze,sheetBlend,urbanJoin);
+    fieldAir = air;
+  #else
   #ifdef WORLD
     vec4 scene = texture2D(hScene, vUv);
     // A saturated multisample can resolve to half the float16 maximum.
@@ -1994,6 +2094,7 @@ void main() {
   gl_FragColor = vec4(clamp(exposed, vec3(0.), vec3(16300.)), 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  #endif
 }`;
 
 // ---------------------------------------------------------------------------------------------- the horizon view
@@ -2061,6 +2162,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   for (const key of ['hCam', 'hRight', 'hUp', 'hFwd', 'hSunDir', 'hSunL', 'hAmb', 'hCloudAmb', 'hSkyE', 'hZenith', 'hHorizon', 'hDeep']) u[key] = {value: new THREE.Vector3()};
   u.hSunDisc = {value: new THREE.Vector4(0, 0, 0, 1)}; u.hCaps = {value: 0};
   u.hWaves = {value: seaBands.map(() => new THREE.Vector4())};
+  u.hSurfaceUV = {value: new THREE.Vector4()};
   for (const key of ['hTan', 'hCentre', 'hSunMap', 'hStrike', 'hSeaAt', 'hAirCell', 'hWind']) u[key] = {value: new THREE.Vector2()};
   for (const key of ['hC0', 'hMie', 'hPix', 'hAlt', 'hTop', 'hFlash', 'hNight', 'hRough', 'hExpo', 'hDay', 'hClock', 'hRainFall', 'hUnder', 'hCountry', 'hLights', 'hReliefTop']) u[key] = {value: 0};
   u.hFarBox = {value: new THREE.Vector4()}; u.hNear = {value: new THREE.Vector4()}; u.hVeil = {value: new THREE.Vector4()};
@@ -2103,6 +2205,11 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   // the lens's own frames and passes
   const frameOf = () => new THREE.WebGLRenderTarget(8, 8, {type: THREE.HalfFloatType, depthBuffer: false, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter});
   const hdr = frameOf(), spread = [0, 1, 2].map(() => [frameOf(), frameOf()]);
+  // Allocate only when the unrecordable FIELD camera actually uses it.
+  let background;
+  const farMesh=new THREE.Mesh(plane), farScene=new THREE.Scene();
+  farMesh.frustumCulled=false;
+  farScene.add(farMesh);
   const lens = {hSource: {value: null}, hStep: {value: new THREE.Vector2()}, hPicture: {value: hdr.texture}, hNear: {value: spread[0][0].texture}, hWide: {value: spread[1][0].texture}, hVeil: {value: spread[2][0].texture}};
   const post = (source, toneMapped = false) => new THREE.ShaderMaterial({uniforms: lens, vertexShader: quad, fragmentShader: 'uniform sampler2D hSource, hPicture, hNear, hWide, hVeil; uniform vec2 hStep; varying vec2 vUv;\n' + source, depthTest: false, depthWrite: false, toneMapped});
   const four = 'texture2D(hSource, vUv + hStep * vec2(-1., -1.)).rgb + texture2D(hSource, vUv + hStep * vec2(1., -1.)).rgb + texture2D(hSource, vUv + hStep * vec2(-1., 1.)).rgb + texture2D(hSource, vUv + hStep * vec2(1., 1.)).rgb';
@@ -2254,6 +2361,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     u.hRough.value = .003 + .00512 * blows;
     u.hCaps.value = Math.min(.08, 3.84e-6 * blows ** 3.41);
     wavePhases(frame, t, u.hWaves.value);
+    surfaceUV(frame, u.hSurfaceUV.value);
     u.hSeaAt.value.set(-(t / 2250) % 1, 0);
     { const wl = Math.hypot(wx.wind?.x ?? 1, wx.wind?.z ?? 0) || 1; u.hWind.value.set((wx.wind?.x ?? 1) / wl, (wx.wind?.z ?? 0) / wl); }
     // a camera that sets its own exposure: the day as it is, the dusk and the night brought up
@@ -2316,7 +2424,21 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
         starShape.attributes.position.needsUpdate = starShape.attributes.tone.needsUpdate = true;
       }
     }
-    glassMesh.material = material('glass', {thermal, world: true, stars: faint > 4.7, relief}, glassShader);
+    const onRamp=view.fieldOnly && !thermal && free.agl<35;
+    const options={thermal,world:true,stars:faint>4.7,relief};
+    if (onRamp) {
+      if (!background) {
+        background=new THREE.WebGLRenderTarget(8,8,{count:4,type:THREE.HalfFloatType,depthBuffer:false,
+          magFilter:THREE.LinearFilter,minFilter:THREE.LinearFilter});
+        ['hFieldFar','hFieldCountry','hFieldWeights','hFieldAir'].forEach((name,i)=>{
+          u[name]={value:background.textures[i]};
+        });
+      }
+      farMesh.material=material('field',{...options,field:'background'},glassShader);
+      options.field='resolve';
+    }
+    farMesh.visible=!!onRamp;
+    glassMesh.material = material('glass',options,glassShader);
     return {gaze: g, needs, bright, moonlit, faint};
   }
   // Draw the air for a picture of this many samples, then (after the caller has drawn the world into scene() and
@@ -2327,7 +2449,8 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     // Compiling a second pipeline mid-pan can cost more than the frame.
     coverageSamples = sceneSamples(renderer,fullWidth,fullHeight);
     // (from far above everything the cloud is far off and its picture can be a little coarser)
-    const part = settled && u.hAlt.value < 5000 ? 2.6 : 4, w = Math.max(96, Math.round(rw / part)), h = Math.max(72, Math.round(rh / part));
+    const part = farMesh.visible ? (settled ? 4 : 7.5) : settled && u.hAlt.value < 5000 ? 2.6 : 4;
+    const w = Math.max(96, Math.round(rw / part)), h = Math.max(72, Math.round(rh / part));
     if (air.width !== w || air.height !== h) air.setSize(w, h);
     u.hAirCell.value.set(1 / w, 1 / h);
     renderer.setRenderTarget(air); renderer.render(airScene, flat); renderer.setRenderTarget(null);
@@ -2347,6 +2470,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   // Relinquish the large renderbuffers while using a plan-view sensor.
   // Keep compiled programs, the cloud volume and the weather tables.
   function release() {
+    background?.setSize(1,1);
     if (scene.width <= 1) return;
     for (const target of [scene, things, air, hdr, ...spread.flat()]) target.setSize(1, 1);
   }
@@ -2356,6 +2480,13 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   // three breadths, and the sum is what the sensor reads. Skipped when nothing that bright can be in the frame.
   function drawGlass(rw, rh, bright, camera) {
     focusContacts(u, camera, rh);
+    if (farMesh.visible) {
+      // The high resolution pass still owns local buildings, ground,
+      // coverage, weather, contact shadows and all foreground silhouettes.
+      const divisor=rw>=1500 ? 2 : 3;
+      renderer.setRenderTarget(fit(background,Math.ceil(rw/divisor),Math.ceil(rh/divisor)));
+      renderer.render(farScene,flat);
+    }
     u.hStar.value.y = 3.2 * Math.max(1, rh / 800);
     if (!bright) { renderer.setRenderTarget(null); renderer.render(glassScene, flat); return; }
     fit(hdr, rw, rh);
@@ -2377,6 +2508,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
     postMesh.material = sum; renderer.setRenderTarget(null); renderer.render(postScene, flat);
   }
   function dispose() {
+    background?.dispose();
     for (const m of made.values()) m.dispose();
     u.hFolds.value.dispose(); farMap.dispose(); landMap?.dispose(); noise.dispose(); milkyMap.dispose(); starShape.dispose(); starPoints.material.dispose(); air.dispose(); scene.dispose(); things.dispose(); plane.dispose(); white.dispose();
     hdr.dispose(); for (const pair of spread) for (const f of pair) f.dispose(); for (const m of [excess, shrink, blur, sum]) m.dispose();

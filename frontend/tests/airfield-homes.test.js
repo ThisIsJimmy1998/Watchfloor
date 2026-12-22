@@ -6,13 +6,14 @@ import {toSite} from '../src/blue-bases.js';
 import {office, officeLights} from '../src/airfield-offices.js';
 import {homeDetails} from '../src/airfield-homes.js';
 import {footpath} from '../src/town-life.js';
-import {weatherWorks} from '../src/airfield-detail.js';
+import {controlTower, weatherWorks} from '../src/airfield-detail.js';
+import {onAirfield} from '../src/airfield-geometry.js';
 import {draft, P} from '../src/target-works.js';
 import {streetSurface} from '../src/airfield-streets.js';
 import {serviceRoad, serviceStreets, serviceGardens, servicePlots} from '../src/airfield-service.js';
 import {compactModel, residentialCars} from '../src/airfield-vehicles.js';
 import {plateauGroves} from '../src/airfield-island.js';
-import {housing} from '../src/airfield-district.js';
+import {housing, neighbourhoods} from '../src/airfield-district.js';
 import {avenue, roadside, ward} from '../src/airfield-villages.js';
 
 function neighbourhood() {
@@ -301,6 +302,85 @@ test('paved office walks go round the end wall, from the steps past the planted 
   surface.geometry.dispose();
 });
 
+test('revisiting a street restores the same roof sheets, wall colour and entrance on every visible lot',()=>{
+  const group=new THREE.Group(), d=draft(), homes=housing(d).homes;
+  const night={value:.5};
+  for (let kind=0;kind<3;kind++) for (let i=0;i<144;i++) {
+    const x=1200*(i%3-1), z=18*(Math.floor(i/3)-24);
+    homes[kind].push([x+kind*23,z,11,13,kind===2?8:4,.37,0x889798+i,[0,1,.1]]);
+  }
+  neighbourhoods(group,[d],{elevation:19},null,{night});
+  group.updateMatrixWorld(true);
+  const camera=new THREE.OrthographicCamera(-75,75,75,-75,1,1000);
+  for(const name of ['gable roofs','hip roofs','shop houses']) {
+    const mesh=group.getObjectByName(name);
+    const {wfTiles,wfEntrance,wfPanel,normal}=mesh.geometry.attributes;
+    const view=x=>{
+      camera.position.set(x,290,27);
+      camera.lookAt(x,0,0);
+      camera.updateMatrixWorld();
+      mesh.parent.update(camera);
+      assert.ok(mesh.count>0 && mesh.count<144);
+      return [mesh.instanceMatrix,mesh.instanceColor,wfTiles,wfEntrance].map(a=>
+        a.array.slice(0,a.itemSize*mesh.count));
+    };
+    const left=view(-1200), right=view(1200);
+    assert.notDeepEqual(left[2],right[2]);
+    assert.deepEqual(view(-1200),left);
+    for(let j=0;j<wfPanel.count;j++) if(wfPanel.getX(j)===1)
+      assert.ok(normal.getY(j)>0,'sheeting faces the sky');
+    const shader={...THREE.ShaderLib.standard,uniforms:{}};
+    mesh.material.onBeforeCompile(shader);
+    assert.equal(shader.uniforms.wfDusk,night);
+    assert.ok(shader.uniforms.wfHomeGrain.value.generateMipmaps);
+    assert.doesNotMatch(shader.vertexShader,/gl_InstanceID/);
+    assert.match(shader.fragmentShader,/textureLod\(wfHomeGrain/);
+  }
+  group.traverse(o=>{ if(o.isMesh) {o.geometry.dispose();o.dispose?.();} });
+});
+
+test('each control tower has one stable glass pane between adjacent mullions',()=>{
+  for (const [x,z,height,yaw,turn] of [[-40,990,44,0,24],[600,-330,30,180,-118],[-700,-390,32,0,1]]) {
+    const d=draft();
+    onAirfield(d,turn*Math.PI/180,()=>controlTower(d,x,z,height,yaw*Math.PI/180));
+    const group=d.flush();
+    weatherWorks(group);
+    const {geometry,material}=group.children[0];
+    const {position:p,normal:n,wfPane,tone}=geometry.attributes;
+    const panes=[];
+    for (let i=0;i<p.count;i+=3) {
+      if (p.getY(i)<height-3 || Math.abs(n.getY(i))>.001 || Math.abs(tone.getX(i)-.5)>.001) continue;
+      const id=wfPane.getX(i)>>2, corners=new Map();
+      assert.ok(id>0);
+      for (let j=i;j<i+6;j++) {
+        assert.equal(wfPane.getX(j)>>2,id);
+        const corner=wfPane.getX(j)&3;
+        const pos=new THREE.Vector3().fromBufferAttribute(p,j);
+        if (corners.has(corner)) close(corners.get(corner),pos);
+        corners.set(corner,pos);
+      }
+      assert.equal(corners.size,4);
+      assert.ok(Math.abs(corners.get(0).distanceTo(corners.get(1))-9.8*Math.sin(Math.PI/16))<.001);
+      assert.ok(Math.abs(corners.get(2).y-corners.get(0).y-2.4)<.001);
+      panes.push(id);
+      i+=3;
+    }
+    assert.equal(panes.length,16);
+    const [[first,end]]=geometry.userData.towerShafts;
+    const shaft=wfPane.array.slice(first,end);
+    assert.equal(shaft.filter(code=>code===1).length,18);
+    assert.equal(shaft.filter(code=>code===2).length,18);
+    const shader={...THREE.ShaderLib.standard,uniforms:{}};
+    material.onBeforeCompile(shader);
+    assert.match(shader.fragmentShader,/fwidth\(wfSite\.y\)/);
+    d.box(0,0,1,1,1,P.wall);
+    const other=d.build().children[0].geometry;
+    assert.equal(other.userData.towerShafts,undefined);
+    other.dispose();
+    geometry.dispose();
+  }
+});
+
 test('window light and shades share all four corners of each physical opening',()=>{
   const buildings=draft(), group=new THREE.Group();
   office(buildings,1130,-734,80,15,3,{seed:5,yaw:.7731});
@@ -347,6 +427,9 @@ test('window light and shades share all four corners of each physical opening',(
     assert.equal(source.split('{').length,source.split('}').length);
   assert.match(shader.vertexShader,/attribute float wfPane/);
   assert.match(shader.fragmentShader,/framed \? wfFacade\.xw/);
+  assert.match(shader.fragmentShader,/isOrthographic \? vec3\(0\.,0\.,-1\.\)/);
+  assert.match(shader.fragmentShader,/reflect\(ray,face\)/);
+  assert.match(shader.fragmentShader,/fwidth\(pitch\)/);
   mesh.geometry.dispose();
 });
 

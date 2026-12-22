@@ -235,7 +235,7 @@ function seaAt(aim, scenes, weather = null) {
     deep: new THREE.Color(mix.r, mix.g, mix.b), tone: [mix.sar, mix.ir]};
 }
 
-export function createWorldGround() {
+export function createWorldGround(native = null) {
   const data = new Uint16Array(CELLS * CELLS * 4), texture = new THREE.DataTexture(data, CELLS, CELLS, THREE.RGBAFormat, THREE.HalfFloatType);
   texture.magFilter = texture.minFilter = THREE.LinearFilter; texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
   // with no window charted yet the whole field is open sea
@@ -243,7 +243,7 @@ export function createWorldGround() {
   texture.needsUpdate = true;
   const field = {wfField: {value: texture}, wfFieldBox: {value: new THREE.Vector4(-SPAN / 2, -SPAN / 2, SPAN, SPAN)}, wfGeoScale: {value: new THREE.Vector2(1, 1)},
     wfCoastShift: {value: COAST_CELLS.map(() => new THREE.Vector2())}};
-  const sea = worldSea(field), land = worldLand(field);
+  const sea = worldSea(field,native), land = worldLand(field);
   // (cut fine enough to follow the Earth's curve in a free look, where every vertex falls by its own distance from
   // the point looked at: a sheet of two triangles a hundred kilometres across would sink whole by its corners' fall)
   { const fine = new THREE.PlaneGeometry(1, 1, 96, 96).rotateX(-Math.PI / 2); sea.mesh.geometry.dispose(); land.mesh.geometry.dispose(); sea.mesh.geometry = fine; land.mesh.geometry = fine; }

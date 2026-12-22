@@ -3,7 +3,7 @@
 // panel breaks and liveries are drawn by eye from the supplied aircraft photographs.
 import * as THREE from 'three';
 import {COAT, aircraftKit as kit, aircraftTone as tone,
-  aircraftMesh as kitMesh, stencil, lampCover, landingLens, aircraftStrut, aircraftWheel, gearLinkage, propellerBlur, canopyMesh} from './aircraft-finish.js';
+  aircraftMesh as kitMesh, stencil, lampCover, landingLens, aircraftStrut, aircraftWheel, bogieWheel, gearLinkage, propellerBlur, canopyMesh} from './aircraft-finish.js';
 import {aircraftLights} from './blue-aircraft.js';
 import {afterburner} from './afterburner.js';
 import {landingLight} from './model-lights.js';
@@ -1530,12 +1530,25 @@ function rotodome() {
   return k.geometry();
 }
 
+// Hinge travel into each bay, in metres [forward, up, outboard]. The
+// F-16 nose leg clears the intake lip aft and the E-3 bogies draw into
+// the thicker wing root ahead of the flap.
+const bayTravel = {
+  F16:   {nose:[-.72,.94,0], main:[0,.49,-.61]},
+  F22:   {nose:[0,.42,0],   main:[0,0,0]},
+  F35:   {nose:[0,.5,0],    main:[0,.24,0]},
+  C17:   {nose:[0,.15,0],   main:[0,.25,0]},
+  E3:    {nose:[0,.55,0],   main:[1.6,.20,-.26]},
+  KC130: {nose:[0,.2,0],    main:[0,1.76,-1.08]}
+};
+
 // One rigid wheel assembly per pivot. The geometry is in aircraft coordinates
 // in the extended position so a stationary example can use the same parts.
-function undercarriage({nose, main}) {
+function undercarriage(type,{nose, main}) {
   function leg(x, y, r, z, across, axles) {
     const k = kit(), into = z && y < 2 && Math.abs(z) < 2 ? .66 : .94;
     const pivot = [x + .11, y, z*into];
+    const tyres = [];
     for (let i = 0; i < axles; i++) {
       const station = x + (i - (axles-1)/2)*r*2.29;
       aircraftStrut(k, [station + .11, y, z*into], [station, r, z], r*.21);
@@ -1543,7 +1556,12 @@ function undercarriage({nose, main}) {
       aircraftStrut(k, [station, r, z], [station + .04, lerp(r, y, .39), lerp(z, z*into, .39)], r*.29, metal);
       gearLinkage(k,station,z,r,[station+.11,y,z*into]);
       if (across > 1) aircraftStrut(k, [station, r, z - r*.46*across], [station, r, z + r*.46*across], r*.2, metal);
-      for (let j = 0; j < across; j++) aircraftWheel(k, station, z + (j - (across-1)/2)*r*.93, r, r*.72, across < 3);
+      for (let j = 0; j < across; j++) {
+        const track = z + (j - (across-1)/2)*r*.93;
+        tyres.push([station, track, r]);
+        if (across===3) bogieWheel(k,station,track,r,j-1);
+        else aircraftWheel(k,station,track,r,r*.72,across<3);
+      }
     }
     const side = Math.sign(z) || 1, d = z*into+side*r*.51;
     // A tapered, canted cover. The plain side faces outwards, the hinged
@@ -1561,7 +1579,17 @@ function undercarriage({nose, main}) {
       const height=nose[4]??Math.max(y*.69,r*2.36);
       lamp=landingLens(add,[x+.116,height,0],r*.291);
     }
-    return {pivot, lamp, geometry: indexAirframe(k.geometry()), aftWheel: x - (axles - 1)*r*1.145};
+    // The Hercules lifts its tandem bogies upright. The F-16 folds
+    // forward beside the intake. Only the wider stealth fighters need
+    // the diagonal hinge to keep their paired wheels apart.
+    const diagonal = !!z && (type==='F22' || type==='F35');
+    const sweep = diagonal ? THREE.MathUtils.degToRad(55) : 0;
+    const axis = !z || type==='F16' ? new THREE.Vector3(0,0,1)
+      : new THREE.Vector3(side*Math.cos(sweep),0,Math.sin(sweep));
+    const angle = THREE.MathUtils.degToRad(diagonal ? 110 : z && type==='KC130' ? 0 : 90);
+    const shift = new THREE.Vector3(...bayTravel[type][z ? 'main' : 'nose']);
+    shift.z *= side;
+    return {pivot, lamp, geometry: indexAirframe(k.geometry()), axis, angle, shift, tyres, tandem:axles>1};
   }
   const [x, y, r, track, across = 1, axles = 1] = main;
   return [leg(nose[0], nose[1], nose[2], 0, nose[3] || 1, 1), ...sides.map(s => leg(x, y, r, s*track, across, axles))];
@@ -1604,9 +1632,16 @@ export function trafficModel(type) {
     indexAirframe(body,detail.flaps);
     body.computeBoundingBox();
     const {min, max} = body.boundingBox;
-    const gear=undercarriage(detail);
+    const gear=undercarriage(type,detail);
+    // The contact patch moves to the next tread facet as the nose rises.
+    // Sample once from one main leg, including both axles on transports.
+    const tread=new Map(), p=gear[1].geometry.attributes.position;
+    for (let i=0;i<p.count;i++) if (p.getY(i)<.1) {
+      const x=p.getX(i);
+      tread.set(x,Math.min(p.getY(i),tread.get(x)??Infinity));
+    }
     cache.set(type, {body, flaps:flapBinding(body,detail.flaps), canopy: glass.triangles ? indexAirframe(glass.geometry()) : null, span: max.z - min.z, length: max.x - min.x, nose: max.x,
-      gear, landingLight:gear[0].lamp, lamps, hubs: detail.hubs, dome: detail.dome,
+      gear, tread:[...tread], landingLight:gear[0].lamp, lamps, hubs: detail.hubs, dome: detail.dome,
       prop: detail.hubs && indexAirframe(propeller()), dish: detail.dome && indexAirframe(rotodome())});
   }
   return cache.get(type);
@@ -1623,8 +1658,7 @@ export function trafficAircraft(type) {
   body.name='airframe';
   const plume = outlets[type] && afterburner(outlets[type]);
   if (plume) group.add(plume.mesh);
-  const noseLamp=landingLight(model.landingLight);
-  group.add(body, gear, lamps.lights,noseLamp);
+  group.add(body, gear, lamps.lights);
   if (model.canopy) group.add(canopyMesh(model.canopy));
   for (const {geometry, pivot} of model.gear) {
     const joint = new THREE.Group(), part = kitMesh(geometry);
@@ -1633,6 +1667,8 @@ export function trafficAircraft(type) {
     joint.add(part);
     gear.add(joint);
   }
+  const noseLamp=landingLight(model.landingLight,gear.children[0]);
+  group.add(noseLamp);
   const rotors = (model.hubs || []).map(hub => {
     const rotor = kitMesh(model.prop);
     const blur = propellerBlur(6,2.06);
@@ -1646,14 +1682,37 @@ export function trafficAircraft(type) {
   if (dish) { dish.position.set(...model.dome); group.add(dish); }
   function update(a, t, world) {
     const down = THREE.MathUtils.clamp(a.gear ?? (a.ground ? 1 : 0), 0, 1);
-    // Rotation and flare are about the aft wheel contact point, not the
-    // aircraft centre. Ease this offset away as the wheels fold.
-    group.position.y = -model.gear[1].aftWheel * Math.sin((a.pitch || 0) * Math.PI / 180) * down;
+    // Tandem bogies ride level on the runway. Let them follow the body
+    // again over the first three metres clear of the pavement. Articulate
+    // around the aft axle so the rear cover stays below the wing skin.
+    const pitch=THREE.MathUtils.degToRad(a.pitch || 0);
+    const main=model.gear[1];
+    const level=main.tandem ? pitch*down*(1-THREE.MathUtils.smoothstep(a.agl ?? (a.ground ? 0 : 3),0,3)) : 0;
+    const s=Math.sin(pitch-level), c=Math.cos(pitch-level);
+    let low=Infinity;
+    for (const [x,y] of model.tread) low=Math.min(low,x*s+y*c);
+    if (level) {
+      const [x,,r]=main.tyres[0];
+      low+=x*(Math.sin(pitch)-s)+r*(Math.cos(pitch)-c);
+    }
+    group.position.y = -low * down;
     gear.visible = down > .001;
-    const fold = (1 - down) * Math.PI / 2;
-    gear.children[0].rotation.z = fold;
-    gear.children[1].rotation.x = -fold;
-    gear.children[2].rotation.x = fold;
+    for (let i=0;i<gear.children.length;i++) {
+      const joint=gear.children[i], {axis,angle,shift,pivot}=model.gear[i];
+      // Keep the illuminated nose hinge fixed until its lamp is off.
+      // Complete the slide while the last few degrees still fold.
+      const slide=1-THREE.MathUtils.smoothstep(down,.06,i ? 1 : .8);
+      joint.position.set(...pivot).addScaledVector(shift,slide);
+      joint.quaternion.setFromAxisAngle(axis,angle*(1-down));
+      if (model.gear[i].tandem) {
+        const part=joint.children[0], [x,,r]=main.tyres[0];
+        part.rotation.z=-level;
+        part.position.set(-x,-r,0).applyQuaternion(part.quaternion);
+        part.position.x+=x-pivot[0];
+        part.position.y+=r-pivot[1];
+        part.position.z=-pivot[2];
+      }
+    }
     flaps.update(a,down);
     lamps.update(a, t, world);
     plume?.update(a, t);

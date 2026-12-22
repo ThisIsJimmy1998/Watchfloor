@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {cameraCache} from '../src/sensor-view.js';
 import {previewPace} from '../src/preview-pace.js';
-import {sceneryBlocks} from '../src/sensor-blocks.js';
+import {captureIndex,sceneryBlocks} from '../src/sensor-blocks.js';
 import {movingCars} from '../src/moving-cars.js';
 import {setCurve} from '../src/earth-curve.js';
 
@@ -146,6 +146,7 @@ test('a live turn omits distant geometry, keeps the bridge crossing the view and
       assert.deepEqual(look(0),left);
       assert.equal(geometry.index.version,version);
       assert.ok(look(5000).every(i=>i>=21000));
+      assert.deepEqual(captureIndex(geometry)?.array,before,'native upload retains the full original triangle order');
       assert.deepEqual(look(0),left);
       update(null);
       assert.equal(geometry.drawRange.count,count);

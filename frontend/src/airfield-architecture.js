@@ -34,23 +34,39 @@ function finishMaterial(shared) {
     shader.fragmentShader = 'varying vec4 wfFace; uniform sampler2D wfMill; uniform float wfDusk;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       if (wfSensor < .5 && wfFace.z > .5 && wfFace.z < 4.5) {
-        vec2 sheet = wfFace.xy;
+        // Along a shallow roof the plan run carries the weathering.
+        // Using height here stretched every drip across the entire pitch.
+        bool deck = wfFace.z > 2.5 && wfFace.z < 3.5;
+        vec2 sheet = deck ? wfFace.xw : wfFace.xy;
         float roll = wfFace.z > 3.5 ? sheet.y * 5.3 : sheet.x * (wfFace.z > 2.5 ? 1.87 : 3.6);
         float ridge = smoothstep(.34, .5, abs(fract(roll) - .5));
         float veil = texture2D(wfMill, sheet / vec2(36., 205.)).a;
         if (wfFace.z < 1.5) {
-          vec3 ray = normalize(vViewPosition);
-          float dotEye = abs(dot(normalize(vNormal), ray));
-          float grazing = pow(1. - dotEye, 2.);
-          vec2 uv = vec2(sheet.x / 215. + .027 * ray.x, .004 * wfFace.w + sheet.y / 95.);
+          vec3 ray = isOrthographic ? vec3(0.,0.,-1.) : -normalize(vViewPosition);
+          vec3 face = normalize(vNormal);
+          float grazing = 1.-clamp(abs(dot(face,ray)),0.,1.);
+          vec3 up = (viewMatrix*vec4(0.,1.,0.,0.)).xyz;
+          float horizon = dot(reflect(ray,face),up);
+          vec2 uv = vec2(sheet.x / 815., .004 * wfFace.w + sheet.y / 490.);
           float landscape = texture2D(wfMill, uv).r;
-          float tint = smoothstep(1.95, 4.65, sheet.y + 2.6 * (landscape - .5));
-          diffuseColor.rgb *= .48 + .34 * veil + .64 * tint;
-          diffuseColor.rgb += vec3(.085, .136, .165) * (.16 + 1.1 * grazing) * (.45 + tint);
+          float tint = smoothstep(-.19,.24,horizon+.16*(landscape-.5));
+          diffuseColor.rgb *= .43 + .26 * veil + .61 * tint;
+          diffuseColor.rgb += vec3(.091,.152,.197)*(.19+.82*grazing*grazing)*(.32+tint)*(1.-wfDusk);
         } else {
           float window = 1. - smoothstep(.22, .59, fwidth(roll));
           float shadow = texture2D(wfMill, sheet / vec2(11., 187.)).r;
           diffuseColor.rgb *= 1. + (.07 - .38 * ridge) * window + .28 * (veil - .5) + .13 * (shadow - .5);
+          if (deck) {
+            float panel = sheet.x*.935;
+            float width = fwidth(panel);
+            float join = 1.-smoothstep(.005,.027+.5*width,abs(fract(panel)-.5));
+            float zinc = textureLod(wfMill,(vec2(floor(panel+.5),17.)+.5)/256.,0.).r;
+            diffuseColor.rgb *= 1.+.18*(zinc-.5)*(1.-smoothstep(.3,1.,width))
+              -.32*join*(1.-smoothstep(.04,.21,width));
+          } else {
+            float splash = 1.-smoothstep(.18,.82+.46*veil,sheet.y);
+            diffuseColor.rgb *= 1.-.36*splash;
+          }
         }
       }`).replace('#include <emissivemap_fragment>', `
         #include <emissivemap_fragment>

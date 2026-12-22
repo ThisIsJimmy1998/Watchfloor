@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import {inside} from './land-outlines.js';
 import {look} from './target-core.js';
 import {showerPars,showerFragment} from './water-rain.js';
+import {seaPars as nativeSeaPars, seaOptics} from './unreal-sea.js';
 import {wakeClock, foamPars} from './water-foam.js';
 import {hullReflections} from './hull-reflection.js';
 
@@ -974,6 +975,9 @@ const seaFragment = /* glsl */`
       foam = mix(foam, mix(foam*surf,fringe,sheet), beach);
       column = mix(column,vec3(.24,.276,.243),beach*sheet);
     }
+    #ifdef WF_NATIVE_SEA
+    ${seaOptics}
+    #endif
     diffuseColor.rgb = mix(mix(column, vec3(.33, .39, .42), .32 * wet), vec3(.82, .84, .84), foam);
     #if NUM_DIR_LIGHTS > 0
       vec3 toEye = normalize(wfEye - wfWorld);
@@ -1044,12 +1048,13 @@ function seaMaterial(uniforms, name, world = false) {
     shader.vertexShader = 'varying vec3 wfWorld;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nwfWorld = (modelMatrix * vec4(transformed, 1.)).xyz;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\n' + (world ? '#define WF_WORLD\n' : '') + seaPars
-        + (world ? worldPars + 'uniform sampler2D wfChartB, wfBedB, wfInsetB, wfInsetBedB;\nuniform vec4 wfChartBoxB, wfInsetBoxB[2], wfChartBoxC;\nuniform float wfUseB, wfBOver;\n' : '') + seaReach(world) + seaReflection + showerPars)
+        + (world ? worldPars + 'uniform sampler2D wfChartB, wfBedB, wfInsetB, wfInsetBedB;\nuniform vec4 wfChartBoxB, wfInsetBoxB[2], wfChartBoxC;\nuniform float wfUseB, wfBOver;\n' : '') + seaReach(world) + seaReflection + showerPars
+        + (uniforms.wfUseNativeSea ? '\n#define WF_NATIVE_SEA\n' + nativeSeaPars : ''))
       .replace('#include <normal_pars_fragment>', '#include <normal_pars_fragment>\n')
       .replace('#include <color_fragment>', seaFragment)
       .replace('#include <opaque_fragment>', 'outgoingLight = totalDiffuse * wfThrough + wfShine;\n#include <opaque_fragment>');
   };
-  m.customProgramCacheKey = () => name;
+  m.customProgramCacheKey = () => uniforms.wfUseNativeSea ? name+'-native' : name;
   return m;
 }
 
@@ -1117,13 +1122,14 @@ export const setWakeClock = t => { wakeClock.value = (t * SLOW * .2) % 256; };
 // for close views. In a wide overview a third, distant, chart C can take
 // the place of B's fine windows. This does not need any new samplers,
 // texture copies or extra passes. The map supplies the rest of the coast.
-export function worldSea(field) {
+export function worldSea(field,native = null) {
   const {chart, bed} = openTextures();
   const uniforms = {...seaUniforms(0x143a55), ...field, wfChartB: {value: chart}, wfBedB: {value: bed}, wfChartBoxB: {value: new THREE.Vector4(-1e7, -1e7, 2e7, 2e7)}, wfUseB: {value: 0},
     wfInsetB: {value: chart}, wfInsetBedB: {value: bed}, wfInsetBoxB: {value: [new THREE.Vector4(), new THREE.Vector4()]}, wfBOver: {value: 0}};
   uniforms.wfChartBoxC = {value: new THREE.Vector4(0,0,0,0)};
   uniforms.wfChart.value = chart; uniforms.wfBed.value = bed;
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), seaMaterial(uniforms, 'wf-sea-world', true));
+  native?.bindSea(mesh,uniforms);
   mesh.receiveShadow = true; mesh.name = 'world sea'; mesh.frustumCulled = false;
   function outerChart(scene, aim, span) {
     const box = uniforms.wfChartBoxC.value;

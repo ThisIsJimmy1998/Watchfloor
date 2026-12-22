@@ -166,9 +166,10 @@ export function stockpile(d, x, z, kind, cols, rows, seed, yaw = 0) {
       if (hash(seed + 61, id) < .16) continue;
       const cx = dx * (i - (cols - 1) / 2) + .24 * (hash(seed + 7, id) - .5);
       const cz = dz * (j - (rows - 1) / 2);
-      const h = .65 + .58 * Math.floor(3 * hash(seed, id));
+      const tier=Math.floor(3 * hash(seed, id)), h=.65+.58*tier;
       const skin = stocks[kind][Math.floor(3 * hash(seed + 12, i + j))];
       d.plate(cx, cz, l + .5, w + .36, P.dark, .115);
+      const first=d.kit.triangles;
       d.box(cx, cz, l * .91, w * .91, .24, P.timber, .11);
       if (kind === 'tarp') d.taper(cx, cz, l, w, h, skin, .35, 0, .88, .76);
       else d.box(cx, cz, l, w, h, skin, .35);
@@ -179,6 +180,7 @@ export function stockpile(d, x, z, kind, cols, rows, seed, yaw = 0) {
         for (const a of sides) d.plate(cx + a * l * .29, cz, .18, w * (kind === 'tarp' ? .76 : .96),
           kind === 'plate' ? P.galv : P.dark, h + .4);
       }
+      d.freight?.('stock_'+kind+'_'+(tier+1),cx,0,cz,first,skin);
     }
   });
 }
@@ -189,7 +191,7 @@ export function trussStack(d, x, z, rows, seed, yaw = 0) {
   d.in(x, z, yaw, () => {
     loadingBay(d, 23, 4.7 * rows, seed);
     for (let row = 0; row < rows; row++) {
-      const cz = 4.7 * (row - .5 * (rows - 1));
+      const cz = 4.7 * (row - .5 * (rows - 1)), first=d.kit.triangles;
       const steel = row % 3 === 0 ? stocks.form[0] : stocks.form[1];
       for (const x of [-7.8, 0, 7.8]) d.box(x, cz, .48, 3.9, .4, P.timber);
       for (const side of sides) {
@@ -203,6 +205,7 @@ export function trussStack(d, x, z, rows, seed, yaw = 0) {
         d.run(x, cz - step, x + 3.6, cz + step, .24, .19, steel, 2.23);
         d.box(x, cz, .23, 3.25, .15, steel, .42);
       }
+      d.equipment?.(row%3===0?'lattice_gold':'lattice_sand',0,cz,first);
     }
   });
 }
@@ -218,7 +221,9 @@ const cabs = [P.craneRed, P.white, P.roofBlue, P.plant, P.galv];
 export function delivery(d, x, z, yaw = 0, seed = 0, boxed = true) {
   d.in(x, z, yaw, () => {
     const cab = cabs[Math.abs(seed) % cabs.length];
-    d.truckTrim?.(d,cab,boxed,seed);
+    const first=d.kit.triangles;
+    const condenser=d.truckTrim?.(d,cab,boxed,seed);
+    const body=boxed ? (seed%3 ? P.white : P.galv) : stocks.tarp[seed%3];
     d.stain('grime', -.1, .13, 10.6, 3.1, 0, false, .155);
     d.box(-.3, 0, 9.5, 1.9, .45, P.dark, .57);
     for (const axle of [-3.6, -2.39, 3.32]) for (const side of sides) {
@@ -238,16 +243,16 @@ export function delivery(d, x, z, yaw = 0, seed = 0, boxed = true) {
     }
     d.box(-1.47, 0, 6.86, 2.47, .34, zinc, 1.04);
     if (boxed) {
-      const body = seed % 3 ? P.white : P.galv;
       d.box(-1.47, 0, 6.78, 2.5, 2.46, body, 1.38);
       d.box(-4.88, 0, .09, 2.22, 2.24, P.door, 1.53);
       d.plate(-1.47, 0, 6.42, 2.18, P.cream, 3.87);
       for (let j = -2; j <= 2; j++) d.plate(-1.47 + j * 1.14, 0, .095, 2.2, P.fresh, 3.91);
     } else {
       for (const side of sides) d.box(-1.47, 1.19 * side, 6.86, .12, .51, cab, 1.38);
-      d.taper(-1.62, 0, 5.35, 2.15, 1.43, stocks.tarp[seed % 3], 1.38, 0, .92, .84);
+      d.taper(-1.62, 0, 5.35, 2.15, 1.43, body, 1.38, 0, .92, .84);
       for (const side of sides) d.plate(-1.62 + side * 1.62, 0, .18, 1.84, P.dark, 2.84);
     }
+    d.equipment?.(boxed?'delivery_box':'delivery_tarp',0,0,first,[cab,body],condenser);
   });
 }
 
@@ -273,6 +278,7 @@ const glazing = tone(0x456572, .51, .54);
 // two dark forks at ground level. It fits a standard vehicle bay.
 export function liftTruck(d, x, z, yaw = 0, crate = false) {
   d.in(x, z, yaw, () => {
+    const first=d.kit.triangles;
     d.stain('oil', -.2, .14, 4.5, 2.2, 0, true, .14);
     for (const s of sides) for (const axle of [-1.04, .9]) {
       d.put(wheel, P.rubber, axle, .45, s * .78, .45, .45, .32);
@@ -297,12 +303,13 @@ export function liftTruck(d, x, z, yaw = 0, crate = false) {
       d.box(2.29, 0, 1.19, 1.46, .94, P.timber, .32);
       for (const side of sides) d.box(2.29, side * .48, 1.21, .094, 1, P.kerb, .32);
     }
+    d.equipment?.(crate?'lift_crate':'lift_empty',0,0,first);
   });
 }
 
 // Extra detail for the barrel-vaulted workshops at the quay. The
 // skylights lie on the same chords as the roof in target-works.js.
-export function vaultDetails(d, x, z, l, w, h, seed = 1, hall = null) {
+export function vaultDetails(d, x, z, l, w, h, seed = 1, hall = null, shutters = 0, onOverlap) {
   d.in(x, z, 0, () => {
     const rise = Math.min(7, w * .22), bays = Math.floor(l / 8);
     const arc = i => [(w + .8) * .5 * Math.cos(i * Math.PI / 10), h + rise * Math.sin(i * Math.PI / 10)];
@@ -338,23 +345,35 @@ export function vaultDetails(d, x, z, l, w, h, seed = 1, hall = null) {
       }
     }
     if (hall?.roofOnly) return;
+    // A legacy pilaster or side door can span an actual loading bay.
+    // Keep those details in the original kit, omit just the conflicting
+    // runs of faces in the native render. Roof lights and plant survive.
+    function overlaps(first,u,half) {
+      if (!onOverlap || !shutters) return;
+      const pitch=l/shutters;
+      const nearest=Math.round(u/pitch+shutters/2-.5);
+      const centre=(nearest+.5)*pitch-l/2;
+      if (nearest>=0 && nearest<shutters && Math.abs(u-centre)<3.5+half)
+        onOverlap(first,d.kit.triangles);
+    }
     for (const side of sides) {
       const edge = w / 2 * side;
       d.box(0, edge + .19 * side, l + .37, .64, .49, P.roofDark, h - .38);
       if (hall && side > 0) continue;
       d.plate(0, edge + .2 * side, l, 1.9, P.joint, .077);
       for (let i = 0; i <= bays; i++) {
-        const px = (i / bays - .5) * (l - .5);
+        const px = (i / bays - .5) * (l - .5), first = d.kit.triangles;
         d.box(px, edge, .36, .65, h - .39, P.galv, .22);
         if (i % 3 === 0) {
           d.pole(px, edge + .37 * side, .16, h, P.steel);
           d.box(px, edge + .39 * side, .48, .48, .74, P.dark);
           d.plate(px, edge + .73 * side, 1.35, 1.29, P.roofDark, .099);
         }
+        if (side>0) overlaps(first,px,.68);
       }
       const doors = Math.min(hall ? 5 : 4, Math.floor(l / 20));
       for (let i = 0; i < doors; i++) {
-        const u = (i + .5) * l / doors - l / 2;
+        const u = (i + .5) * l / doors - l / 2, first = d.kit.triangles;
         d.put(panel, P.render, u + 7, 3.14, edge + side * .12, 3.85, 1, 6.24, 0, 0, side * cross);
         d.put(panel, P.door, u + 7, 1.28, edge + side * .19, 1.67, 1, 2.53, 0, 0, side * cross);
         d.box(u + 7, edge + .61 * side, 3.1, 1.4, .21, P.roofDark, 2.66);
@@ -363,9 +382,14 @@ export function vaultDetails(d, x, z, l, w, h, seed = 1, hall = null) {
         for (let j = 0; j < 5; j++) d.put(panel, P.steel, u + 7, 3.64 + .25 * j, edge + side * .15,
           2.17, 1, .14, 0, 0, side * cross);
         if (side > 0) {
+          overlaps(first,u+7,1.93);
           d.box(u, edge + 1.66, 11.77, 3.82, .36, P.steel, 6.3);
           d.box(u, edge + 1.66, 11.56, 3.65, .13, P.roofGrey, 6.66);
-          for (const sx of sides) d.box(u + 5.45 * sx, edge + 3.3, .32, .32, 6.3, P.steel);
+          for (const sx of sides) {
+            const post=d.kit.triangles;
+            d.box(u + 5.45 * sx, edge + 3.3, .32, .32, 6.3, P.steel);
+            overlaps(post,u+5.45*sx,.16);
+          }
         }
       }
     }

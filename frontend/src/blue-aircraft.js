@@ -275,7 +275,7 @@ export function blueAircraft(type) {
   const plume = new THREE.Mesh(new THREE.ConeGeometry(hw * .32, hl * 1.4, 8).rotateZ(-Math.PI / 2), M(0x808080, .5, warm * .92, {hide: {EO: true, SAR: true}, transparent: true, opacity: .55, depthWrite: false}));
   plume.position.set(tail + hx - hl * 1.1, model.sits + hy, 0); plume.castShadow = false; group.add(plume);
   const lamps = aircraftLights(model.wingLight,model.tailLight,model.beacon);
-  const noseLamp=landingLight(model.landingLight);
+  const noseLamp=landingLight(model.landingLight,gear?.children[0]);
   group.add(lamps.lights,noseLamp);
   group.userData.blue = type;
   function update(a, t, world) {
