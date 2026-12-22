@@ -227,9 +227,11 @@ def osm(areas, out, work):
                         raw.pop(a["id"]); report["errors"].append(f"osm {a['id']}: {e}")
             else:
                 src = pbf(source, work)
-                conf = work / "extract.json"
-                conf.write_text(json.dumps({"directory": str(work), "extracts": [{"output": a["id"] + ".osm.pbf", "bbox": a["bbox"]} for a in group]}))
-                subprocess.run(["osmium", "extract", "--overwrite", "-s", "smart", "-c", str(conf), str(src)], check=True)
+                for i in range(0, len(group), 2):                  # (two at a time: each holds a map of every node of the country)
+                    conf = work / "extract.json"
+                    conf.write_text(json.dumps({"directory": str(work), "extracts": [{"output": a["id"] + ".osm.pbf", "bbox": a["bbox"]} for a in group[i:i + 2]]}))
+                    subprocess.run(["osmium", "extract", "--overwrite", "-s", "smart", "-c", str(conf), str(src)], check=True)
+                src.unlink()
                 raw = {a["id"]: work / (a["id"] + ".osm.pbf") for a in group}
             for id_, path in raw.items():
                 small, seq = work / f"{id_}-f.osm.pbf", work / f"{id_}.geojsonl"
@@ -337,6 +339,13 @@ def recent(areas, out, previous, old):
         off = 0 if item["properties"].get("earthsearch:boa_offset_applied", True) else 1000
         return np.where(a == 0, np.nan, (a.astype(np.float32) - off) / 10000)
 
+    few = cf.ThreadPoolExecutor(3)
+    def middle(stack, hidden):
+        """The median pass of each cell where the sky was clear, or of all passes where it never was."""
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore"); m = np.nanmedian(np.where(hidden, np.nan, stack), 0); return np.where(np.isnan(m), np.nanmedian(stack, 0), m)
+
     def one(area):
         w, s, e, n = area["bbox"]; tiles = [(x, y) for x in range(round(w * 10), round(e * 10)) for y in range(round(s * 10), round(n * 10)) if (out / "2" / f"{x}_{y}.dem.npz").exists()]
         names = [f"{x}_{y}.{k}.jpg" for x, y in tiles for k in ("rec", "nir")]
@@ -364,18 +373,12 @@ def recent(areas, out, previous, old):
                 best = sorted((x for x in pool.map(score, items) if x), key=lambda x: x[0])[:9]
                 if not best: continue
                 used[code] = [[i["id"], round(float(v), 3)] for v, i in best]
-                part = []
-                for k in range(4):                                  # (a band at a time: nine passes of a large area fill the memory)
-                    stack = np.stack(list(pool.map(lambda x: read(x[1], ("red", "green", "blue", "nir")[k], area["bbox"], W, H), best)))
-                    if not k:
-                        masks = np.stack(list(pool.map(lambda x: np.isin(read(x[1], "scl", area["bbox"], W, H, True), (3, 8, 9, 10)), best)))
-                        masks[:, masks.mean(0) > .6] = False         # (bright sand and concrete are called cloud on every pass: they are not)
-                        hidden = masks
-                    clear = np.where(hidden, np.nan, stack)
-                    import warnings
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("ignore"); m, whole = np.nanmedian(clear, 0), np.nanmedian(stack, 0)
-                    part.append(np.where(np.isnan(m), whole, m)); del stack, clear
+                part = []; ids = [i for _, i in best]
+                hidden = np.stack(list(pool.map(lambda i: np.isin(read(i, "scl", area["bbox"], W, H, True), (3, 8, 9, 10)), ids)))
+                hidden[:, hidden.mean(0) > .6] = False               # (bright sand and concrete are called cloud on every pass: they are not)
+                for band in ("red", "green", "blue", "nir"):         # (a band, then a strip of rows, at a time: the runner has little memory)
+                    stack = np.stack(list(pool.map(lambda i: read(i, band, area["bbox"], W, H).astype(np.float16), ids)))
+                    part.append(np.concatenate(list(few.map(lambda q: middle(stack[:, q:q + 200].astype(np.float32), hidden[:, q:q + 200]), range(0, H, 200))))); del stack
                 part = np.stack(part, -1); ok = ~np.isnan(part).any(-1)
                 from scipy.ndimage import distance_transform_edt
                 near = np.minimum(distance_transform_edt(np.pad(ok, 1))[1:-1, 1:-1], 300) / 300 if not ok.all() else ok.astype(np.float32)
