@@ -99,8 +99,8 @@ function boxOf(geometry) {
   return b;
 }
 const near = [0, 0, 0], far = [0, 0, 0];
-// Append the skin of one part to `out`. `g` is the part unindexed, `geometry` the shape as its author keeps it.
-export function skinPart(out, g, geometry, matrix, surface = 0) {
+// Write the skin of one part into `out` from byte `at`. `g` is the part unindexed, `geometry` the shape as its author keeps it.
+export function skinPart(out, at, g, geometry, matrix, surface = 0) {
   const p = g.attributes.position, n = g.attributes.normal, b = boxOf(geometry), m = matrix?.elements;
   const size = [0, 1, 2].map(k => (b[k + 3] - b[k]) * (m ? Math.hypot(m[4 * k], m[4 * k + 1], m[4 * k + 2]) : 1));
   // One of four tints by where the part stands: neighbouring roofs and walls were not painted on one day.
@@ -117,7 +117,7 @@ export function skinPart(out, g, geometry, matrix, surface = 0) {
     const c = spanCode(size[u]) * 8 + (code & 7), d = spanCode(size[v]) * 8 + (code >> 3);
     for (let j = i; j < i + 3; j++) {
       const up = part(p.getComponent(j, v), v);
-      out.push(part(p.getComponent(j, u), u), flat && stood < 0 ? 255 - up : up, c, d);
+      out[at++] = part(p.getComponent(j, u), u); out[at++] = flat && stood < 0 ? 255 - up : up; out[at++] = c; out[at++] = d;
     }
   }
 }
