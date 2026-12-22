@@ -172,6 +172,8 @@ function paint() {
     at(tile);
     depth.fill(-1e9);
     const p = g.attributes.position.array, c = g.attributes.color.array, n = g.attributes.normal.array, t = g.attributes.uv.array, ix = g.index.array;
+    let crown = 0;
+    for (let i = 1; i < p.length; i += 3) crown = Math.max(crown, p[i] * fit);
     const X = [0, 0, 0], Y = [0, 0, 0], Z = [0, 0, 0];
     for (let f = 0; f < ix.length; f += 3) {
       for (let i = 0; i < 3; i++) {
@@ -197,7 +199,9 @@ function paint() {
         depth[q] = z;
         const e = 4 * ((y + oy) * SIZE + x + ox);
         // A little light from above separates one leaf mass from the next.
-        const lift = .74 + .36 * (w * n[3 * a + 1] + u * n[3 * b + 1] + v * n[3 * d + 1]);
+        // From above, the lower boughs lie in the shade of the head.
+        const under = above ? .52 + .32 * Math.min(1, Math.max(0, (z / crown - .55) / .45)) : 1;
+        const lift = under * (.74 + .36 * (w * n[3 * a + 1] + u * n[3 * b + 1] + v * n[3 * d + 1]));
         for (let i = 0; i < 3; i++)
           px[e + i] = Math.min(255, lo[o + i] * lift * (w * c[3 * a + i] + u * c[3 * b + i] + v * c[3 * d + i]) / LEAF[i] * STORED * 1.32);
         px[e + 3] = 255;

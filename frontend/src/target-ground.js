@@ -368,9 +368,9 @@ const groundFragment = /* glsl */`
         vec3 sunAt = (vec4(directionalLights[0].direction, 0.) * viewMatrix).xyz;
         toSun = sunAt.xz / max(.22, sunAt.y);
       #endif
-      float closed = smoothstep(.2, .5, cover + .25 * (n2.a - .5) + .14 * (n1.g - .5));
+      float closed = smoothstep(.1, .42, cover + .25 * (n2.a - .5) + .14 * (n1.g - .5));
       vec3 stand = forestCanopy(wp, dFdx(wp), dFdy(wp), toSun, cover, lean) * mix(vec3(1.), wfBase / vec3(.138, .171, .102), .45);
-      vec3 open = mix(col, vec3(.118, .114, .058) * (.7 + .3 * n1.g + .3 * n3.b), .5);
+      vec3 open = mix(col, vec3(.078, .094, .040) * (.7 + .3 * n1.g + .3 * n3.b), .62);
       col = mix(open, stand, closed);
       lumpy = .35;
     }
