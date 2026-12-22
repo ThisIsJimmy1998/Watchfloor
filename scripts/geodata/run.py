@@ -290,16 +290,17 @@ def overture_base(areas, out):
         group, theme, kind = job
         if late(): raise RuntimeError("no time left")
         if not hasattr(local, "db"):
-            local.db = duckdb.connect(); local.db.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2'; SET enable_object_cache=true; SET threads=3; SET memory_limit='4GB';")
+            local.db = duckdb.connect(); local.db.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2'; SET enable_object_cache=true; SET threads=3; SET memory_limit='3GB';")
         w, s, e, n = (f(a["bbox"][i] for a in group) for i, f in enumerate((min, min, max, max)))
+        near = " OR ".join("(bbox.xmin < {2} AND bbox.xmax > {0} AND bbox.ymin < {3} AND bbox.ymax > {1})".format(*a["bbox"]) for a in group)
         cols = "subtype, class, names.primary, " + ("map(), subclass, road_flags" if kind == "segment" else "source_tags, NULL, NULL")
         rows = local.db.execute(f"""SELECT id, geometry, {cols} FROM read_parquet('s3://overturemaps-us-west-2/release/{release}/theme={theme}/type={kind}/*', hive_partitioning=1)
-            WHERE bbox.xmin < {e} AND bbox.xmax > {w} AND bbox.ymin < {n} AND bbox.ymax > {s}""").fetchall()
+            WHERE bbox.xmin < {e} AND bbox.xmax > {w} AND bbox.ymin < {n} AND bbox.ymax > {s} AND ({near})""").fetchall()
         print("base", group[0]["id"], len(group), kind, len(rows), round(time.time() - BEGAN), flush=True)
         return group, kind, rows
     jobs = [(g, t, k) for g in groups for t, k in (("base", "infrastructure"), ("base", "water"), ("base", "land"), ("base", "land_use"), ("transportation", "segment"))]
     lines, failed = {a["id"]: [] for a in areas}, set()
-    with cf.ThreadPoolExecutor(3) as pool:
+    with cf.ThreadPoolExecutor(2) as pool:
         for job, f in [(j, pool.submit(ask, j)) for j in jobs]:
             try: group, kind, rows = f.result()
             except Exception as e:
@@ -456,7 +457,7 @@ def main():
             except Exception as e: traceback.print_exc(); report["errors"].append(f"{name}: {e!r}"[:400])
             print(name, "done", round(time.time() - start), flush=True)
         t = threading.Thread(target=go); t.start(); return t
-    sides = [side(n, f, rest, *more) for n, f, rest, more in (("overture", overture, todo("ovt", "jsonl.gz"), (out,)), ("osm", osm, todo("osm", "geojsonl.gz"), (out, work)), ("base", overture_base, todo("ovb", "geojsonl.gz"), (out,))) if rest]
+    sides = [side(n, f, rest, *more) for n, f, rest, more in (("overture", overture, todo("ovt", "jsonl.gz"), (out,)), ("osm", osm, todo("osm", "geojsonl.gz"), (out, work))) if rest]
     for level in (0, 1, 2):
         (out / str(level)).mkdir(exist_ok=True)
         cells, keep = levels[level]
@@ -469,8 +470,11 @@ def main():
         report["stages"][f"level {level}"] = {"tiles": len(cells), "seconds": round(time.time() - start)}
         print("level", level, len(cells), round(time.time() - start), flush=True)
     report["tiles"] = sorted(done)
-    recent(areas, out, previous, old)
     for t in sides: t.join()
+    todo("ovb", "geojsonl.gz")
+    lacking = [a for a in areas if not any((out / d / f"{a['id']}.geojsonl.gz").exists() for d in ("osm", "ovb"))]
+    if lacking: side("base", overture_base, lacking, out).join()          # (after osmium, not beside it: each fills the memory)
+    recent(areas, out, previous, old)
     if previous:                                          # what a run did not reach is told as the last run left it
         for k, v in json.loads((previous / "report.json").read_text())["stages"].items(): report["stages"].setdefault(k, v)
     report["seconds"] = round(time.time() - start)
