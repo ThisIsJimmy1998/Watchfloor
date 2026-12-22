@@ -19,6 +19,7 @@ import {exposureOf, clampSteer, lookFrom, toLocal, toGeo, canGaze, gazeAt, FREE}
 // (the sight of every collector, with an aircraft's own sight from its field while it is on or near it)
 import {sightOf, fieldWords} from './blue-sight.js';
 import {horizonDip, LIMITS} from './sensor-horizon.js';
+import {trueAim} from './registration.js';
 import {truthAt, dtgOf, STOPPED_KN} from './tracks.js';
 import {destination} from './geo.js';
 
@@ -360,7 +361,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     // zoom: wider than that, a box marks it; closer, the picture is a look inside it.
     const across = pixel * meta.crop.width, shape = Math.min(4, 3 * meta.crop.width / meta.crop.height), site = pir ? pir.extent_m * shape / 4 : 0, exposure = pir ? site / across : 0;
     const from = performance.now();
-    const pointing = !orbital && !radar && canGaze(source) ? gazeAt(s.aim.from, picture.at, across) : null;
+    const pointing = !orbital && !radar && canGaze(source) ? gazeAt(s.aim.from, trueAim(world, picture.at), across) : null;
     ui.update({...base, targets: s.targets.length, status: status(t, s), mode: look.mode, sensors: sensorsNow(s, t), canAhead: !!pointing, canLock: !orbital && canGaze(source),
       summary: `${look.mode} · GSD ${look.gsd.toFixed(2)} m`,
       pitch: pointing?.pitch, pitchTo: null, yaw: pointing?.yaw, yawTo: null, data, notice, warn: !!(pir && limit),
@@ -438,7 +439,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
       if (!camera) { onNotice?.('Radar: no view ahead. M selects the camera; H looks ahead.', true); return false; }
       mode = sight.look.sun > FREE.twilight && sensorsOf(source).some(x => x.mode === 'EO') ? 'EO' : sensorsOf(source).some(x => x.mode === 'IR') ? 'IR' : 'EO';
     }
-    gazing = gazeAt(sight.aim.from, shown?.at || sight.at, shown?.field || sight.field); gazing.fov = Math.min(LIMITS.wide, gazing.fov); gaze = {...gazing};
+    gazing = gazeAt(sight.aim.from, trueAim(world, shown?.at || sight.at), shown?.field || sight.field); gazing.fov = Math.min(LIMITS.wide, gazing.fov); gaze = {...gazing};
     return true;
   }
   // Turn the turret to the way the aircraft is flying, with the horizon in the upper part of the picture.
@@ -587,7 +588,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     if (gaze && gazing && !homing) {
       // a free look swings back onto the ground the sensor is cued to, and only then gives way to the picture of it
       const home = sightOf(world, game.sim, source, clock.t, {selected: current, size: size(), feed, mode});
-      if (home.ok) { gaze = gazeAt(home.aim.from, home.at, home.field); gaze.fov = Math.min(LIMITS.wide, gaze.fov); homing = true; update(performance.now(), true); return; }
+      if (home.ok) { gaze = gazeAt(home.aim.from, trueAim(world, home.at), home.field); gaze.fov = Math.min(LIMITS.wide, gaze.fov); homing = true; update(performance.now(), true); return; }
     }
     gaze = gazing = null; homing = false;
     if (shown) { shown.slewing = true; shown.automatic = false; }
