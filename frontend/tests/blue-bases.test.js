@@ -368,15 +368,15 @@ test('each base is built as a place: its runways, taxiways, apron and stands are
     scene.animate((noon + 43200) % 86400); assert.equal(night.value, 1);
     scene.dispose();
   }
-  // Andersen stands on its plateau, 188 m above a coastal terrace and the sea; the other two are on low ground
+  // Andersen stands on its plateau, at the mean height of the surveyed runway above a coastal terrace and the sea; the other two are on low ground
   const base = buildBaseScene(basePlaces(world).find(p => p.base === 'ANDERSEN'), world);
   const guam = base.group.userData.ground, height = (u, v) => guam.heightAt(...toSite(FIELDS.ANDERSEN, [u, v]));
-  assert.ok(Math.abs(height(350, 150) - 188) < .1 && guam.heightAt(3750, -400) < 4 && guam.heightAt(3750, -400) > 0 && guam.heightAt(4900, -400) === 0);
+  assert.ok(Math.abs(height(350, 150) - FIELDS.ANDERSEN.elevation) < .1 && guam.heightAt(3750, -400) < 4 && guam.heightAt(3750, -400) > 0 && guam.heightAt(4900, -400) === 0);
   assert.equal(height(350, 0), FIELDS.ANDERSEN.surface, 'paved lane between the runways');
   for (const v of [-55, 55]) {
     let bays = 0;
     for (let u = -1500; u < 1500; u += 4) {
-      if (height(u, v) === FIELDS.ANDERSEN.surface && height(u - 4, v) < 188.1) bays++;
+      if (height(u, v) === FIELDS.ANDERSEN.surface && height(u - 4, v) < FIELDS.ANDERSEN.elevation + .1) bays++;
     }
     assert.ok(bays >= 24, 'separate parking bays with grass between them');
   }

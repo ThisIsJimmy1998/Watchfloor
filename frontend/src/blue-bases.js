@@ -14,13 +14,13 @@ import {toGeo, toLocal} from './world-frame.js';
 import {anchorField, drawnBase, surveyedRunway} from './field-anchors.js';
 
 const RAD = Math.PI / 180;
-const BASA = surveyedRunway('BASA');
+const [ANDERSEN, BASA, BAUTISTA] = ['ANDERSEN', 'BASA', 'BAUTISTA'].map(surveyedRunway);
 // (stands: the centre of an aircraft parked there, facing the taxi lane in front of it)
 export const FIELDS = {
   // Andersen Air Force Base, Guam: two parallel runways, 06L/24R (3,218 m) and 06R/24L (3,409 m), on the limestone
-  // plateau at the island's north end, about 188 m above the sea; the long main apron and the base lie south of them.
+  // plateau at the island's north end, 162 to 184 m above the sea; the long main apron and the base lie south of them.
   ANDERSEN: {
-    id: 'ANDERSEN', bearing: 66, ruled: {bearing: 66, elevation: 188, surface: 188.3}, elevation: 188, surface: 188.3, pad: {pitch: 62, bays: 4, lane: 69, first: 70},
+    id: 'ANDERSEN', bearing: ANDERSEN.bearing, ruled: {bearing: 66, elevation: 188, surface: 188.3}, elevation: ANDERSEN.ground, surface: ANDERSEN.ground + .3, pad: {pitch: 62, bays: 4, lane: 69, first: 70},
     runways: [{v: 380, a: -1705, b: 1705, width: 61, low: '06R', high: '24L'}, {v: -380, a: -1609, b: 1609, width: 61, low: '06L', high: '24R'}],
     taxiway: 570, links: [-1665, -900, 0, 900, 1665], side: 1,
     apron: {a: -1500, b: 1300, near: 640, far: 930}, lane: 668, back: 880, throats: [-1380, -700, 0, 700, 1180],
@@ -40,7 +40,7 @@ export const FIELDS = {
   // Antonio Bautista Air Base, Puerto Princesa, Palawan: the air force's side of Puerto Princesa's one runway,
   // 09/27, which runs from the town to the shore of the Sulu Sea; the airport terminal is on the north side.
   BAUTISTA: {
-    id: 'BAUTISTA', bearing: 89, ruled: {bearing: 89, elevation: 3, surface: 3.3}, elevation: 3, surface: 3.3, pad: {pitch: 40, bays: 3, lane: 54, first: 56},
+    id: 'BAUTISTA', bearing: BAUTISTA.bearing, ruled: {bearing: 89, elevation: 3, surface: 3.3}, elevation: BAUTISTA.ground, surface: BAUTISTA.ground + .3, pad: {pitch: 40, bays: 3, lane: 54, first: 56},
     runways: [{v: 0, a: -1500, b: 1100, width: 45, low: '09', high: '27'}],
     taxiway: 150, links: [-1462, -400, 500, 1062], side: 1,
     apron: {a: -330, b: 560, near: 200, far: 395}, lane: 222, back: 372, throats: [-250, 500],
@@ -48,7 +48,7 @@ export const FIELDS = {
     civil: {apron: {a: -760, b: -120, near: -150, far: -330}, links: [-640, -220]},
   },
 };
-{ const rw = FIELDS.BASA.runways[0]; anchorField('BASA', (rw.a + rw.b) / 2, rw.v); }
+for (const {id, runways: [rw]} of Object.values(FIELDS)) anchorField(id, (rw.a + rw.b) / 2, rw.v);
 export const fieldOf = base => FIELDS[base?.id || base] || null;
 // A field and the point it is laid about, as it is drawn (on the surveyed runway) or as the rules know it: the same layout about
 // the rules' own point for the base, at the heading and height it had when the rules' timings were set. The rules work out

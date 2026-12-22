@@ -157,6 +157,8 @@ function outlinesIn(frame) {
 // that rectangle is a cut through country that runs on, and the same outline with those sides carried far off,
 // so that its shore continues from the points where it left the rectangle.
 export function mainlandOf(ground) {
+  // (an airfield that has given its coast up to the survey has none of its own: yieldPlain in geo-terrain.js)
+  if (ground?.surveyed) return null;
   // A complete island owns its coast too, but has no cut sides. Two vertices
   // on an almost vertical stretch must never extend a promontory to infinity.
   const land = ground?.island ? ground.lands[0] : ground?.lands?.find(l => l.mainland);
@@ -380,7 +382,7 @@ export function createWorldGround(native = null) {
     land.mesh.visible = current.land && !surveyed;
     country.visible = current.land || surveyed;
     // Two nearby shore charts, a third when space permits, then the map.
-    const withChart = scenes.filter(s => s.ground?.chart?.cols > 1);
+    const withChart = scenes.filter(s => s.ground?.chart?.cols > 1 && !s.ground.surveyed);
     const give = (s, chart, bed, box) => {
       if (!s) { chart.value = sea.open.chart; bed.value = sea.open.bed; box.value.set(-1e7, -1e7, 1, 1); return; }
       const c = s.ground.chart; chart.value = c.chart; bed.value = c.bed; box.value.set(c.box[0] + s.x, c.box[1] + s.z, c.box[2], c.box[3]);

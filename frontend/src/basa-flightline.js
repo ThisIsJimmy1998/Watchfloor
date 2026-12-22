@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import {inside} from './land-outlines.js';
 import {toField} from './blue-bases.js';
-import {cutGrass} from './airfield-turf.js';
+import {cutGrass, mownTurf} from './airfield-turf.js';
 import {van} from './airfield-vehicles.js';
 import {parking} from './airfield-district.js';
 import {pavementWord} from './airfield-detail.js';
@@ -27,6 +27,9 @@ function basaFinish(field, name, finish) {
     };
   };
 }
+
+// The mown ground of a field that stands on the survey: the same turf its own coast is painted with inside the fence.
+export const fieldLawn = field => basaFinish(field, 'lawn-' + field.id, `{ vec2 strip = wfBasaLocal; float mown = 1., salt = 0.; ${mownTurf(field.id)} }`);
 
 // Wet grass and two swales beside the northern alert pad.
 export function basaInfield(field) {

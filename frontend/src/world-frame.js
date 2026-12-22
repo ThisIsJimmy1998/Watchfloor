@@ -10,7 +10,6 @@
 // fixing the frame to the exercise: round each group of neighbouring sites the origin is one of the sites,
 // always the same one; over the open theatre it is the nearest point of a half-degree lattice.
 import {km, bearing, destination} from './geo.js';
-import {drawnBase} from './field-anchors.js';
 
 const RAD = Math.PI / 180;
 const LINK_KM = 70;          // sites this close together share a frame
@@ -57,7 +56,7 @@ function fieldFrames(world) {
   if (!frames) {
     frames = Object.entries(world.bases)
       .filter(([,p])=>Number.isFinite(p?.lat) && Number.isFinite(p?.lon))
-      .map(([id,p])=>{ const at=drawnBase({...p,id}); return make(at.lat,at.lon,'field:'+id); });
+      .map(([id,p])=>make(p.lat,p.lon,'field:'+id));
     airfields.set(world.bases,frames);
   }
   return frames;

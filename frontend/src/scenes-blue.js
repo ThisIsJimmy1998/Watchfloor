@@ -48,7 +48,7 @@ import {guamHangars, guamMasts, apronRoads, apronEquipment, northTaxiway, northE
 import {beachGroves, runUpBay, patrolRamp, hangarAccess, terminalApron, civilService, flyingClub, civilLamps} from './bautista-flightline.js';
 import {floor as plainHeight, ricePlain, basaFence} from './airfield-plain.js';
 import {woodedBanks} from './airfield-river.js';
-import {basaInfield, basaApron, basaRamp, transportRamp, welcomeApron, fighterBays, basaFighterLine, apronAccess, basaGroves, gardenTrees} from './basa-flightline.js';
+import {fieldLawn, basaInfield, basaApron, basaRamp, transportRamp, welcomeApron, fighterBays, basaFighterLine, apronAccess, basaGroves, gardenTrees} from './basa-flightline.js';
 import {BASA_BED, riverFinish} from './country-river.js';
 
 const WHITE = 0xe9eae4, YELLOW = 0xd8a820, RAD = Math.PI / 180;
@@ -1117,20 +1117,36 @@ function bautista(g, F, rnd) {
   dress(g, rnd, -3450, -3450, 1900, 3450, {trees: 520, huts: 0, crowns, y: top, keep: (x, z) => free(x, z) && !d.taken(x, z, 5) && hash(Math.round(x / 7), Math.round(z / 7)) < .5});
   dress(g, rnd, -1000, -200, 1700, 1000, {trees: 260, huts: 0, crowns, y: top, keep: (x, z) => { const [u, v] = toField(F, [x, z]); return within(inner, x, z) && v > 450 && !d.taken(x, z, 5); }});
   // Palawan's spine behind the city: Mount Beaufort, Thumb Peak and the ridges running on to the south-west and the north
-  relief(g, [[-9000, -9500, 6500, 1130], [-15000, -4500, 7500, 1296], [-13000, 4000, 7500, 900], [-19000, 9500, 9000, 1050], [-6500, -17000, 8000, 820], [-21000, -12000, 10000, 1100], [-25000, 1000, 10000, 950], [-2000, -26000, 9000, 900]], 11, top - 30);
+  relief(g, [[-9000, -9500, 6500, 1130], [-15000, -4500, 7500, 1296], [-13000, 4000, 7500, 900], [-19000, 9500, 9000, 1050], [-6500, -17000, 8000, 820], [-21000, -12000, 10000, 1100], [-25000, 1000, 10000, 950], [-2000, -26000, 9000, 900]], 11, -27);      // (their feet stand in the sea, whatever the field's height)
   return {d, lights, turn, y: top + .3, tower: [-700, V.apron.far - 60, 33], roads, walks, extras: X, valley};
 }
 
 const LAYOUT = {ANDERSEN: andersen, BASA: basa, BAUTISTA: bautista};
 export const BASE_KEYS = Object.keys(LAYOUT);
+// What a field on the coast keeps of itself where the survey draws the country (geo-terrain.js yieldPlain), in its own frame:
+// the runways, the taxiways, the aprons and the first row of buildings behind them. The base, the town and the coast beyond
+// are the real ones there. Without the survey the whole scene stands, and this lawn is not drawn.
+const CLAIM = {
+  // the plateau ends at a cliff a few hundred metres past the eastern end and south of it
+  ANDERSEN: [[-2060, -960], [2140, -960], [2140, 640], [1760, 1062], [-1800, 1062], [-2060, 800]],
+  // the shore is 1,290 m along; past v = 340 there the ground is the beach road's
+  BAUTISTA: [[-1700, -110], [-800, -110], [-800, -500], [-60, -500], [-60, -110], [90, -110], [90, -278], [560, -278], [560, -110], [1262, -110], [1262, 340], [970, 340], [970, 482], [-700, 482], [-700, 270], [-1700, 270]],
+};
 // Build one base as it stands: `place` is its entry in blue-bases.js basePlaces(). With the exercise (`world`) the
 // field's lights come on with the dusk at that place. Returns what the sensor view asks of anything it stands up.
 export function buildBaseScene(place, world = null) {
   const F = FIELDS[place.base], group = new THREE.Group();
   group.name = place.key;
   const made = LAYOUT[place.base](group, F, random('blue/' + place.base));
+  const outline = CLAIM[F.id]?.map(p => toSite(F, p));
+  if (outline) land(group, outline, {h: F.elevation, color: F.id === 'BAUTISTA' ? 0x537352 : 0x566447, kind: 'grass', edge: 'none', finish: fieldLawn(F)}).name = 'surveyed lawn';
   // Include the mangrove inlets on the far shore in Palawan’s water chart.
   finishGround(group, F.id === 'BAUTISTA' ? 10500 : place.extent_m);
+  if (outline) {
+    const ground = group.userData.ground, lawn = ground.lands.find(l => l.mesh.name === 'surveyed lawn');
+    lawn.mesh.visible = false;
+    ground.claim = {outline, level: F.elevation, lawn};
+  }
   // Curving a long coastline for wheel-height views can split it into
   // hundreds of thousands of faces. Keep only the visible blocks for FPV.
   for (const land of group.userData.ground.lands) {
