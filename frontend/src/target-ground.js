@@ -417,7 +417,7 @@ const groundFragment = /* glsl */`
     col = mix(vec3(dot(col, vec3(.2126, .7152, .0722))) * vec3(1.05, 1., .91), col, .42);
     col *= mix(vec3(1.02, 1., .97), vec3(.7, .71, .66), smoothstep(.43, .8, .55 * n4.g + .45 * n2.a));
     vec2 worn = wfGrain(vec2(dot(wp, vec2(.42, .91)) / 170., dot(wp, vec2(-.91, .42)) / 3.1)).rb;
-    col *= 1. - .2 * smoothstep(.5, .72, .6 * worn.x + .4 * n3.b) + .1 * smoothstep(.55, .8, n3.g);
+    col *= 1. - .12 * smoothstep(.5, .72, .6 * worn.x + .4 * n3.b) + .1 * smoothstep(.55, .8, n3.g);
     radar *= .9 + .2 * n1.g; lumpy = .08; lumpSize = 40.;
   } else if (wfKind < 4.5) {
     // Rock: blocks and the shadowed joints between them.

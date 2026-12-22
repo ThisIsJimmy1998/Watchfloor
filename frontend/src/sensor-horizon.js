@@ -981,7 +981,7 @@ void march(vec3 d, float b, float tEnd, float jitter, vec3 full, vec3 fullT, ino
       #ifdef LIT
         // (seen from above, a deck is told from a sheet of paper by its shaded sides: the light inside it evens them out
         // a good deal, but by no means altogether)
-        if (!trunk) color *= mix(1., mix(.5, .95, smoothstep(.08, .62, lastLit * (1. - .85 * inside))), smoothstep(BASE, BASE + 700., hAlt));
+        if (!trunk) color *= mix(1., mix(.48, .86, smoothstep(.08, .66, lastLit * (1. - .85 * inside))), smoothstep(BASE, BASE + 700., hAlt));
       #endif
       color *= mix(.62, 1., cloudMix);
       #ifdef FLASH
@@ -1135,7 +1135,7 @@ void main() {
   bool hidden = ahead <= 0. || abs(at.x) > 1.03 || abs(at.y) > 1.04 || (shell(b, 0., s0, s1) && s0 > 0.);
   vec2 uv = clamp(at * .5 + .5, 0., 1.);
   float see = hidden ? 0. : (1. - texture2D(hAir, uv).a) * texture2D(hSkyAir, uv).a * (1. - texture2D(hScene, uv).a * min(1., texture2D(hMask, uv).r * (255. / ${COVERAGE_MAX}.)));
-  float flux = hStar.z * pow(10., -.4 * (tone.a - hStar.x)) * smoothstep(hStar.x + .5, hStar.x - .7, tone.a) * see;
+  float flux = hStar.z * pow(10., -.4 * (tone.a - hStar.x)) * (1. - smoothstep(hStar.x - .7, hStar.x + .5, tone.a)) * see;
   float peak = min(flux, 2.), wide = pow(flux / max(peak, 1e-5), .34);
   vStar = tone.rgb * peak;
   vUv = uv;
@@ -1212,7 +1212,13 @@ void main() {
   vec3 d = rayOf(vUv);
   float b = dot(hCam, d), s0, s1;
   bool ground = shell(b, 0., s0, s1) && s0 > 0.;
-  vec2 e1 = hAirCell * vec2(.36, .14), e2 = hAirCell * vec2(-.14, .36);
+  #ifdef THERMAL
+    const vec2 spread = vec2(.36, .14);
+  #else
+    // (wide enough that one ray of the coarse pass that chanced on a shred of cloud is not a white square in the picture)
+    const vec2 spread = vec2(.62, .25);
+  #endif
+  vec2 e1 = hAirCell * spread, e2 = hAirCell * vec2(-spread.y, spread.x);
   vec4 air = .25 * (texture2D(hAir, vUv + e1) + texture2D(hAir, vUv - e1) + texture2D(hAir, vUv + e2) + texture2D(hAir, vUv - e2));
   vec4 second = .25 * (texture2D(hAir2, vUv + e1) + texture2D(hAir2, vUv - e1) + texture2D(hAir2, vUv + e2) + texture2D(hAir2, vUv - e2));
   vec3 color = vec3(0.), countryC = vec3(0.);
@@ -2152,7 +2158,7 @@ void main() {
         reach = mix(reach, min(reach, objectRange), min(thing, scene.a));
       #endif
       float veiled = (1. - exp(-reach * (.00003 + .00024 * hScud.z))) * smoothstep(.01, .2, hScud.z) * (1. - smoothstep(1000., 1300., hAlt));
-      color = mix(color, vec3(lum(hCloudAmb)) * vec3(.8, .83, .86) + .6 * hFlash * vec3(.10, .115, .15), veiled);
+      color = mix(color, vec3(lum(hCloudAmb)) * vec3(.8, .83, .86) + .3 * hFlash * vec3(.10, .115, .15), veiled);
     }
     // Return stroke seen under the deck. The cloud hides the channel
     // from above. Its own scattered light is visible from either side.
@@ -2522,7 +2528,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
       const M = [0, 1, 2].flatMap(r => [0, 1, 2].map(c => E[r] * T[c] + U[r] * T[3 + c] - N[r] * T[6 + c]));
       u.hSky.value.set(...M);
       u.hGal.value.set(...[0, 1, 2].flatMap(r => [0, 1, 2].map(c => GALACTIC[3 * r] * M[3 * c] + GALACTIC[3 * r + 1] * M[3 * c + 1] + GALACTIC[3 * r + 2] * M[3 * c + 2])));
-      u.hStar.value.set(faint, 2.7, .55);
+      u.hStar.value.set(faint, 2.7, .9);
       u.hMilky.value.set(.75, .83, 1).multiplyScalar(.13 * smooth(4.7, 5.8, faint) / u.hExpo.value);
       const key = Math.floor(ms / 600000);
       if (key !== wanderKey) {
