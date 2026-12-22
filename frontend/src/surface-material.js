@@ -63,7 +63,7 @@ export function surfaceTile() {
 
 // ---- What glass, wet paint and polished steel mirror. Until something better is published this is a gradient
 // scaled by the picture's own sky light, so it dims at dusk with everything else. `setEnvironment` swaps in a real
-// sky: GLSL that defines `vec3 wfkSky(vec3 way, float blur)` (radiance in scene axes, y up), with its uniforms.
+// sky, before the first picture is drawn: GLSL that defines `vec3 wfkSky(vec3 way, float blur)` (radiance in scene axes, y up), with its uniforms.
 const gradient = /* glsl */ `
   vec3 wfkSky(vec3 way, float blur) {
     #if NUM_HEMI_LIGHTS > 0
