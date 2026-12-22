@@ -595,7 +595,7 @@ function initializeSensorView(world, build, renderer) {
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   // drawn after everything that stands on them, so that what is hidden under a hull or a quay is never shaded
   ground.land.renderOrder = 1; ground.sea.renderOrder = 1.5;
-  scene.add(ground.sea, ground.land);
+  scene.add(ground.sea, ground.land, ground.towns);
   const built = new Map();
   let out = null, mid = null, frame = null, stamp = 0, spareShadow = null;
 
@@ -850,6 +850,8 @@ function initializeSensorView(world, build, renderer) {
     wx.lit = view.mode === 'EO' && !reduced?.matches;       // lightning is optical, and left out for those who ask for less motion
     wx.flash *= atmosphere.calm(t);                         // and for a watch run fast, where it would only strobe
     const diagonal = camera.userData.pose.plan ? groundScale(view.extent, crop) * Math.hypot(crop.width, crop.height) : 0;
+    ground.survey(renderer, {frame, camera, height: crop.height, scenes: shown, aim, weather: wx, reach: spot.radius * 1.3 + 20000,
+      sight: camera.userData.pose.plan ? 0 : .55 * Math.tan(Math.max(4, view.elevation) * RAD)});
     ground.update({frame, aim, footprint: {x: spot.x, z: spot.z, size: spot.radius * 2.6 + 2000, diagonal}, radar: isRadar(view.mode), scenes: shown, t, weather: wx, tide: tideAt(view.at, wx.seed, t)});
     const dir = light(view, t, wx);
     fitShadow(spot, dir);
@@ -963,7 +965,8 @@ function initializeSensorView(world, build, renderer) {
     if (observation && destination) observation.preview = true;
     animateScenes(shown,t,observation,view);
     const share = met ? (1 - unit((pixel - 18) / 12)) * (1 - unit((run - 30000) / 14000)) : 0, to = Math.min(46000, run * 1.35 + 400) * share, own = to > 400;
-    ground.sea.visible = ground.land.visible = own;
+    const surveyed = ground.survey(renderer, {frame, camera, height: rh, scenes: shown, aim, eye: free, weather: wx});
+    ground.sea.visible = own; ground.land.visible = own || surveyed;
     if (own) ground.update({frame, aim, free: true, footprint: {x: aim.x, z: aim.z, size: to * 2.2 + 600}, scenes: shown, t, weather: wx, tide: tideAt(view.at, wx.seed, t)});
     const dir = light(view, t, wx);
     // A plateau can be above the whole shadow camera. Fit in the
@@ -1002,11 +1005,13 @@ function initializeSensorView(world, build, renderer) {
     const metro = shown.filter(e=>e.ground?.metroOuter || e.ground?.continuousCity);
     const prepared = horizon.prepare({world, frame, view, t, size: {width, height}, near, wx, anchor: aim, centre,
       ground: own ? {from: .55 * to, to, tidal: shown.some(e => e.ground?.chart?.chart?.userData.wf?.estuary)} : null,
-      chart, claims, level, metro});
+      chart, claims, level, metro, surveyed});
     wood.night.value = view.mode === 'EO' ? horizon.uniforms.hLights.value : 0;
     // (the cities stand up near the camera: not for radar's free look, which has none, and lit as the painted lamps are)
     { const yaw = free.yaw * RAD;
       cities.update({frame, camera, anglePerPixel: 2*g.tanX/width, eye: {x: under.x, z: under.z, alt: free.alt}, aim, fwd: {x: Math.sin(yaw), z: -Math.cos(yaw)}, half: free.fov * RAD * Math.max(1, width / height) / 2, night: view.mode === 'EO' ? horizon.uniforms.hLights.value : 0, claims: cityClaims, chart}); }
+    // (the surveyed country has its own towns and villages where they really are)
+    if (surveyed) cities.group.visible = wood.settlements.visible = wood.group.visible = false;
     fleet.returns(view, [], 1);
     renderer.toneMappingExposure = thermal ? .8 : 1.08;
     fitCanvas(rw,rh);
@@ -1191,6 +1196,6 @@ function initializeSensorView(world, build, renderer) {
     renderer.renderLists.dispose();
   }
   return {frame: draw, visible, prepare, dispose, reset, suspend, nativePending: native?.pending, nativeSample: native?.current, context: () => renderer.getContext(), frameId: () => frame?.id || null,
-    stats: () => ({redAir: [...flock.values()].filter(e=>e.holder.visible && e.holder.userData.red).length, traffic: [...flock.values()].filter(e => e.holder.visible && e.visitor).length, ...drawn, ...(native ? {nativeSample:native.current(),nativeSettled:native.settled()} : {}), scenes: [...built.keys()], frame: frame?.id, vessels: fleet.count()})};
+    stats: () => ({redAir: [...flock.values()].filter(e=>e.holder.visible && e.holder.userData.red).length, traffic: [...flock.values()].filter(e => e.holder.visible && e.visitor).length, ...drawn, ...(native ? {nativeSample:native.current(),nativeSettled:native.settled()} : {}), scenes: [...built.keys()], land: ground.geo.stats(), frame: frame?.id, vessels: fleet.count()})};
 }
 export const _test = {aircraftSlot, createSurfaceFleet, pose, gazeShadow, clouds, coverField, place, setCrop, windowOf, NEIGHBOUR_KM};

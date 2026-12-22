@@ -1,0 +1,194 @@
+// The streamed terrain's tiles: which exist, which a picture needs, and the graphics memory they live in.
+//
+// The world is cut into squares of latitude and longitude, each a quarter of the one above it: `SIDE / 2 ** z` degrees
+// across. A tile holds the same number of samples at every depth, so a deeper tile is the same ground drawn finer. The
+// baked files (assets/geo/) come in three resolutions of their own; geo-worker.js resamples whichever is finest where
+// a tile lies. All the tiles of a kind share one array texture, so any number of them is drawn in one call.
+//
+// Nothing here is fetched until a picture asks for land, and where the index or a file is missing (a page opened from a
+// folder, the single-file edition) the store says so and the world is drawn from the region's own rule instead.
+import * as THREE from 'three';
+import {geoWorker, TILE} from './geo-worker.js';
+
+export const SIDE = 10.24, WEST = 81.92, SOUTH = -20.48;     // degrees: a tile's side at depth 0, and the grid's corner
+export const TOP_DEPTH = 2, SLOTS = 136, M_DEGREE = 111195;
+export const sideOf = z => SIDE / 2 ** z;
+export const texelOf = z => sideOf(z) / TILE.C * M_DEGREE;   // metres between a tile's picture cells, along a meridian
+export const keyOf = (z, x, y) => z + '/' + x + '/' + y;
+// The tile of a depth that holds a place.
+export const tileAt = (z, lat, lon) => ({z, x: Math.floor((lon - WEST) / sideOf(z) + 1e-9), y: Math.floor((lat - SOUTH) / sideOf(z) + 1e-9)});
+// How deep a tile is worth cutting, by the finest file under it: past this its children would only repeat it.
+const DEPTH_FOR = [4, 6, 10];
+
+// What the index holds, asked by box.
+export function catalogue(index) {
+  const levels = index.levels.filter(l => l.tiles && Object.keys(l.tiles).length);
+  const meets = (l, west, south, size) => {
+    const x0 = Math.floor(west * l.per + 1e-7), x1 = Math.ceil((west + size) * l.per - 1e-7), y0 = Math.floor(south * l.per + 1e-7), y1 = Math.ceil((south + size) * l.per - 1e-7);
+    // (a broad box over a fine level has more cells than the level has files)
+    if ((x1 - x0) * (y1 - y0) > 400) { for (const key of Object.keys(l.tiles)) { const [x, y] = key.split('_').map(Number); if (x >= x0 && x < x1 && y >= y0 && y < y1) return true; } return false; }
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (l.tiles[x + '_' + y]) return true;
+    return false;
+  };
+  const known = new Map();
+  // the deepest useful cut under a tile, or -1 where there is no file at all
+  function depth(z, x, y) {
+    const key = keyOf(z, x, y);
+    let d = known.get(key);
+    if (d == null) {
+      const s = sideOf(z), west = WEST + x * s, south = SOUTH + y * s;
+      d = -1;
+      for (const l of levels) if (DEPTH_FOR[l.level] > d && meets(l, west, south, s)) d = DEPTH_FOR[l.level];
+      known.set(key, d);
+    }
+    return d;
+  }
+  // whether anything standing is mapped in a square of country
+  const fine = levels.find(l => l.level === 2), standing = new Set(fine ? Object.keys(fine.tiles).filter(k => fine.tiles[k].includes('b')) : []), areas = index.areas || [];
+  const mapped = (west, south, size) => {
+    if (fine) for (let y = Math.floor(south * fine.per + 1e-6); y < (south + size) * fine.per - 1e-6; y++) for (let x = Math.floor(west * fine.per + 1e-6); x < (west + size) * fine.per - 1e-6; x++) if (standing.has(x + '_' + y)) return true;
+    return areas.some(a => a.features && a.bbox[0] < west + size && a.bbox[2] > west && a.bbox[1] < south + size && a.bbox[3] > south);
+  };
+  return {depth, mapped, levels, areas};
+}
+
+// Whether this page can have the files at all.
+export const canFetch = () => typeof document !== 'undefined' && typeof fetch === 'function' && typeof window !== 'undefined' && !window.CA_EMBEDDED && /^https?:$/.test(window.location?.protocol || '');
+
+function startWorker() {
+  try {
+    if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') throw 0;
+    const url = URL.createObjectURL(new Blob(['(' + geoWorker.toString() + ')(self)'], {type: 'text/javascript'})), worker = new Worker(url);
+    return worker;
+  } catch {
+    // the same work on this thread, a message at a time
+    const there = {postMessage: data => queueMicrotask(() => here.onmessage?.({data}))}, here = {postMessage: data => setTimeout(() => there.onmessage({data}), 0), onmessage: null, terminate() {}};
+    geoWorker(there);
+    return here;
+  }
+}
+
+function arrayTexture(size, depth, {float = false, srgb = false, mips = true} = {}) {
+  const t = new THREE.DataArrayTexture(null, size, size, depth);
+  t.format = float ? THREE.RedFormat : THREE.RGBAFormat; t.type = float ? THREE.FloatType : THREE.UnsignedByteType;
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = false;
+  t.magFilter = float ? THREE.NearestFilter : THREE.LinearFilter; t.minFilter = float ? THREE.NearestFilter : mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+  // three.js sizes the storage from the number of levels it is told of, and is told there is nothing to send: the
+  // layers are written one at a time as tiles arrive (upload, below)
+  if (mips) t.mipmaps = Array.from({length: Math.floor(Math.log2(size)) + 1}, () => null);
+  t.source.dataReady = false; t.needsUpdate = true;
+  if (!float) t.anisotropy = 8;
+  return t;
+}
+
+export function createTileStore({slots = SLOTS} = {}) {
+  let index = null, worker = null, state = 'idle', serial = 0, detailList = null;
+  const nodes = new Map(), free = Array.from({length: slots}, (_, i) => slots - 1 - i), arrived = [], asked = new Map(), builds = new Map();
+  const textures = {height: arrayTexture(TILE.H, slots, {float: true, mips: false}), normal: arrayTexture(TILE.N, slots), colour: arrayTexture(TILE.C, slots, {srgb: true}), cover: arrayTexture(TILE.C, slots), ways: arrayTexture(TILE.C, slots)};
+  const detail = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat);
+  let detailTexture = detail; detail.needsUpdate = true;
+  let clock = 0, version = 0;
+
+  function open() {
+    if (state !== 'idle') return;
+    if (!canFetch()) { state = 'none'; return; }
+    state = 'opening';
+    const base = new URL('./assets/geo/', document.baseURI).href;
+    fetch(base + 'index.json').then(r => r.ok && /json/.test(r.headers.get('content-type') || 'json') ? r.json() : null).then(found => {
+      if (!found?.levels?.length) { state = 'none'; return; }
+      index = catalogue(found);
+      if (!index.levels.length) { state = 'none'; return; }
+      worker = startWorker();
+      worker.onmessage = ({data}) => {
+        if (data.op === 'detail') { detailList = data.list; return; }
+        if (data.op === 'build') { builds.get(data.id)?.(data.position?.length ? data : null); builds.delete(data.id); return; }
+        const node = asked.get(data.id); asked.delete(data.id);
+        if (!node) return;
+        if (data.ok) arrived.push([node, data]);
+        else { node.state = data.dropped ? 'none' : 'missing'; node.tries = (node.tries || 0) + 1; }
+      };
+      worker.onerror = () => { state = 'none'; };
+      worker.postMessage({op: 'open', base, index: found});
+      state = 'open';
+    }).catch(() => { state = 'none'; });
+  }
+  function node(z, x, y) {
+    const key = keyOf(z, x, y);
+    let n = nodes.get(key);
+    if (!n) { const s = sideOf(z); nodes.set(key, n = {key, z, x, y, west: WEST + x * s, south: SOUTH + y * s, size: s, depth: index.depth(z, x, y), state: 'none', slot: -1, used: 0, low: 0, high: 4200, rough: 0, sea: 0, heights: null, place: null, children: null}); if (n.depth < 0) n.state = 'empty'; }
+    n.used = clock;
+    return n;
+  }
+  const childrenOf = n => n.children ??= [[0, 1], [1, 1], [0, 0], [1, 0]].map(([i, j]) => node(n.z + 1, 2 * n.x + i, 2 * n.y + j));
+  function want(n) {
+    if (n.state !== 'none' || asked.size > 72 || n.tries > 2) return;
+    n.state = 'asked'; n.id = ++serial; asked.set(n.id, n);
+    worker.postMessage({op: 'tile', id: n.id, west: n.west, south: n.south, size: n.size, vectors: n.z >= 7});
+  }
+  // Write what has arrived into the graphics card's arrays, a few tiles a picture. `renderer` must not be mid-draw.
+  function upload(renderer, most = 6) {
+    if (detailList) {
+      const t = new THREE.DataTexture(detailList[0], 512, 512, THREE.RGBAFormat);
+      t.mipmaps = detailList.map((data, i) => ({data, width: 512 >> i, height: 512 >> i})); t.generateMipmaps = false;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 8; t.needsUpdate = true;
+      detailTexture = t; detailList = null;
+    }
+    if (!arrived.length) return 0;
+    const gl = renderer.getContext(), handles = {};
+    for (const [name, t] of Object.entries(textures)) { if (!renderer.properties.get(t).__webglTexture) renderer.initTexture(t); handles[name] = renderer.properties.get(t).__webglTexture; }
+    let done = 0;
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    while (arrived.length && done < most) {
+      const slot = free.length ? free.pop() : evict();
+      if (slot < 0) break;
+      const [n, data] = arrived.shift();
+      const write = (name, list, size) => { renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, handles[name]); list.forEach((a, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, slot, Math.max(1, size >> i), Math.max(1, size >> i), 1, gl.RGBA, gl.UNSIGNED_BYTE, a)); };
+      renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, handles.height);
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, slot, TILE.H, TILE.H, 1, gl.RED, gl.FLOAT, data.height);
+      write('normal', data.normal, TILE.N); write('colour', data.colour, TILE.C); write('cover', data.cover, TILE.C); write('ways', data.ways, TILE.C);
+      Object.assign(n, {state: 'ready', known: true, slot, low: data.low, high: data.high, rough: data.rough, sea: data.sea, heights: data.height,
+        // (a small copy of the cover stays here, for what plants or builds on the ground: 64 cells a side)
+        cover: data.cover[2], picture: data.colour[2]});
+      n.used = clock; done++; version++;
+    }
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    renderer.state.unbindTexture();
+    return done;
+  }
+  // The slot of the tile unused for longest; none if every one is in this picture.
+  function evict() {
+    let oldest = null;
+    for (const n of nodes.values()) if (n.slot >= 0 && n.used < clock && (!oldest || n.used < oldest.used)) oldest = n;
+    if (!oldest) return -1;
+    const slot = oldest.slot; Object.assign(oldest, {slot: -1, state: 'none', tries: 0, heights: null, cover: null, picture: null}); version++;
+    return slot;
+  }
+  // Ask for what stands in a square of country; `done` is called with the arrays, or null where nothing does.
+  function build(square, done) { const id = ++serial; builds.set(id, done); worker.postMessage({op: 'build', id, ...square}); }
+  // The deepest loaded tile over a place.
+  function under(lat, lon, deepest = 12) {
+    let best = null;
+    for (let z = TOP_DEPTH; z <= deepest; z++) {
+      const s = sideOf(z), n = nodes.get(keyOf(z, Math.floor((lon - WEST) / s + 1e-9), Math.floor((lat - SOUTH) / s + 1e-9)));
+      if (!n) break;
+      if (n.state === 'ready') best = n;
+      else if (n.state === 'empty') break;
+    }
+    return best;
+  }
+  function dispose() { worker?.terminate(); worker = null; for (const t of Object.values(textures)) t.dispose(); detailTexture.dispose(); nodes.clear(); state = 'none'; }
+  return {open, build, node, childrenOf, want, upload, under, dispose, textures, get detail() { return detailTexture; }, get state() { return state; }, get index() { return index; }, get version() { return version; },
+    tick: () => ++clock, get clock() { return clock; }, pending: () => asked.size + arrived.length, held: () => slots - free.length, nodes};
+}
+// The height of a loaded tile at a place, metres, on the same two triangles a cell is drawn with.
+export function heightIn(n, lat, lon) {
+  const k = TILE.H - 1, u = Math.max(0, Math.min(k - 1e-6, (lon - n.west) / n.size * k)), v = Math.max(0, Math.min(k - 1e-6, (n.south + n.size - lat) / n.size * k)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, o = j * TILE.H + i, h = n.heights;
+  return a + b <= 1 ? h[o] * (1 - a - b) + h[o + 1] * a + h[o + TILE.H] * b : h[o + TILE.H + 1] * (a + b - 1) + h[o + 1] * (1 - b) + h[o + TILE.H] * (1 - a);
+}
+// What covers it: [share wooded, cropped, built, water], 0 to 1 (water above .75 is the sea).
+export function coverIn(n, lat, lon, out = [0, 0, 0, 0]) {
+  const w = 64, i = Math.max(0, Math.min(w - 1, Math.floor((lon - n.west) / n.size * w))), j = Math.max(0, Math.min(w - 1, Math.floor((n.south + n.size - lat) / n.size * w))), o = (j * w + i) * 4;
+  for (let k = 0; k < 4; k++) out[k] = n.cover[o + k] / 255;
+  return out;
+}
