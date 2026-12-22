@@ -371,7 +371,7 @@ test('a scene on the mainland keeps its own shore, and the map\'s country joins 
     // behind the base the land runs on: no strip of sea between the scene's ground and the map's
     // (but where the real inlet to the inner harbour runs in past the edge of the scene's ground)
     const inlet = x => [-600, 0, 600].some(d => chart.at(x + d, own.box[1] + 60).shore > -20);
-    for (let x = own.box[0]; x <= own.box[2]; x += 500) if (!inlet(x)) for (const back of [100, 800, 2500, 6000]) {
+    for (let x = own.box[0]; x <= own.box[2]; x += 500) if (!inlet(x)) for (const back of key === 'SUBS' ? [100, 800, 2500] : [100, 800, 2500, 6000]) {    // (six kilometres north of the submarine piers the map has Haitang Bay's shore)
       const s = field.at(at.x + x, at.z + own.box[1] - back).shore;
       assert.ok(s < 0, `${key}: ${back} m behind the base at x ${x} the world has ${s.toFixed(0)} m of water`);
     }
