@@ -674,20 +674,43 @@ function parts(d, lights, runwayPaint, towerShafts) {
       }
       return d;
     },
-    // A bunded farm of tanks with its pipe manifold and pump house; `rows` of tanks along x, `cols` across.
-    tankFarm(x, z, cols, rows, r, h, {yaw = 0, paintOf = P.tank, pitch = r * 2.7, onTank} = {}) {
+    // A bunded farm with one header per row, along x.
+    tankFarm(x, z, cols, rows, r, h, {yaw = 0, paintOf = P.tank, pitch = r * 2.7, onTank, utilities} = {}) {
       return d.in(x, z, yaw, () => {
         const l = cols * pitch + 6, w = rows * pitch + 6;
         d.claim(0, 0, l + 16, w + 4);
         d.plate(0, 0, l, w, P.gravel, .03);
         for (const [bx, bz, bl, bw] of [[0, -w / 2, l, .5], [0, w / 2, l, .5], [-l / 2, 0, .5, w], [l / 2, 0, .5, w]]) d.box(bx, bz, bl, bw, 1.3, P.concrete);
-        for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { const tx = (i - (cols - 1) / 2) * pitch, tz = (j - (rows - 1) / 2) * pitch;
+        for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+          const tx = (i - (cols - 1) / 2) * pitch, tz = (j - (rows - 1) / 2) * pitch;
           const start = d.kit.triangles;
           d.tank(tx, tz, r, h, paintOf);
           onTank?.(start, d.kit.triangles, tx, tz);
-          d.box(tx, tz + pitch / 2 - 1, .4, pitch / 2, .4, P.pipe, .5); d.stain('grime', tx, tz, r * 2.9, r * 2.9, 0, true); }
-        for (let j = 0; j < rows; j++) d.box(4, (j - (rows - 1) / 2) * pitch + pitch / 2 - 1, l + 6, .5, .5, P.pipe, .5);
-        d.box(l / 2 + 8, 0, 9, 7, 3.6, P.wall); d.plate(l / 2 + 8, 0, 8.4, 6.4, P.roofGrey, 3.62); d.box(l / 2 + 8, 5.5, 4, 2, 1.6, P.pipe);
+          // In the compact mesh, too, the branch ends at the row header.
+          if (!utilities) d.box(tx, tz + pitch / 4 - .5, .4, pitch / 2 - 1, .4, P.pipe, .5);
+          d.stain('grime', tx, tz, r * 2.9, r * 2.9, 0, true);
+        }
+        if (utilities) return utilities(d, {cols, rows, r, h, pitch, l});
+        // Distant depots share the connection layout, with a much lower
+        // triangle cost than the close-up pipework on the reef.
+        const a=-(cols-1)*pitch/2-.2, trunk=l/2-1.8, pump=l/2+8;
+        const first=(1-rows/2)*pitch-1, last=first+(rows-1)*pitch;
+        for (let j=0; j<rows; j++) {
+          const end=first+j*pitch;
+          d.box((a+trunk)/2,end,trunk-a,.5,.5,P.pipe,.5);
+          for (let u=a+4; u<trunk; u+=8) d.box(u,end,.55,.72,.54,P.old);
+        }
+        const lo=Math.min(first,0);
+        d.box(trunk,(lo+last)/2,.51,last-lo+.5,.51,P.steel,.495);
+        d.box(trunk,0,.48,.48,1.48,P.pipe,.56);
+        d.box((trunk+pump-4.5)/2,0,pump-4.5-trunk,.44,.44,P.steel,1.6);
+        d.box(pump,0,9,7,3.6,P.wall);
+        d.box(pump,0,9.4,7.4,.19,P.roofGrey,3.58);
+        d.box(pump,5.5,4,2,1.6,P.pipe);
+        for (const s of [-1,1]) {
+          d.box(pump-2.48,s*3.55,2.1,.13,2.7,P.roofBlue);
+          d.box(pump+1.22,s*3.55,3.3,.13,.71,P.dark,2.1);
+        }
       });
     },
     // A high floodlight mast: thin, so it shows in imagery as a base, a head and a long shadow.
@@ -979,8 +1002,108 @@ function parts(d, lights, runwayPaint, towerShafts) {
     // A helicopter landing mark: a circle and an H.
     helipad(x, z, r = 12, on = P.concrete) { const white = paint(WHITE, on); d.hoop(x, z, r, white, .07); d.figures('H', x, z, r * .9, white, .07); return d; },
     // A sports court painted on a slab: every garrison has them, and they give scale.
-    court(x, z, yaw = 0) { return d.in(x, z, yaw, () => { d.plate(0, 0, 32, 19, P.court, .05); const w = paint(WHITE, P.concrete); for (const [a, b, c, e] of [[-14, -7.5, 14, -7.5], [-14, 7.5, 14, 7.5], [-14, -7.5, -14, 7.5], [14, -7.5, 14, 7.5], [0, -7.5, 0, 7.5]]) d.line(a, b, c, e, .12, w, .08);
-      d.hoop(0, 0, 1.8, w, .08); for (const sx of [-1, 1]) { d.box(sx * 14.6, 0, .25, .25, 3.2, P.steel); d.box(sx * 13.8, 0, 1.2, 1.8, .1, P.white, 2.9); } }); },
+    court(x, z, yaw = 0, detailed = false) {
+      return d.in(x, z, yaw, () => {
+        d.plate(0, 0, 32, 19, P.court, .05);
+        const w = paint(WHITE, P.court);
+        d.plate(0,0,.12,15,w,.08);
+        d.arc(0,0,1.8,0,2*Math.PI,.12,w,.08,28);
+        for (const s of [-1,1]) {
+          d.plate(0,s*7.5,28,.12,w,.08);
+          d.plate(s*14,0,.12,15,w,.08);
+          d.box(s*14.6,0,.24,.24,3.42,P.steel);
+          if (!detailed) {
+            d.box(s*14.45,0,.1,1.8,1.05,P.white,2.92);
+            continue;
+          }
+          d.plate(s*8.2,0,.12,4.9,w,.08);
+          for (const v of [-2.45,2.45]) d.plate(s*11.1,v,5.8,.12,w,.08);
+          const a = s>0 ? Math.PI/2 : -Math.PI/2;
+          d.arc(s*8.2,0,1.8,a,a+Math.PI,.12,w,.08,12);
+          d.arc(s*12.4,0,6.7,a,a+Math.PI,.12,w,.08,22);
+          for (const v of [-6.7,6.7]) d.plate(s*13.2,v,1.6,.12,w,.08);
+          // Upright boards on cantilever supports, with rims facing in.
+          d.box(s*13.7,0,1.86,.17,.15,P.steel,3.28);
+          d.box(s*12.8,0,.09,1.8,1.05,P.white,2.92);
+          d.hoop(s*12.49,0,.26,P.orange,3.05);
+        }
+      });
+    },
+  };
+}
+
+// Side of a revetted pad. Keep the bulldozer's seeded offsets and
+// heights, but carry each slope continuously round the open end.
+function padFlank(d, x, half, seed) {
+  const start = -half - 4, end = half - 1, n = Math.max(2, Math.round((end - start) / 12));
+  const step = (end - start) / n, left = [], right = [], arc = [], segments = 18;
+  for (let i = 0; i < n; i++) {
+    const k = hash(seed, i), centre = x - (k - .5) * .5;
+    const width = Math.min(5.5 * (.97 + .06 * hash(seed + 2, i)), Math.abs(centre) - half - 1.5);
+    const ridge = centre - width * (hash(seed + 3, i) - .5) * .12, height = 4.5 * (.92 + .12 * k);
+    function station(t, z, topZ = z) {
+      return [[centre + t * width, 0, z], [ridge + t * width * .22, height, topZ]];
+    }
+    // Start under the north run with the same battered end as d.berm.
+    const z = i ? start + (i + .5) * step : start - 3.5;
+    const topZ = i ? z : z + .27 * (step + 7);
+    left.push(station(-1, z, topZ));
+    right.push(station(1, z, topZ));
+    if (i === n - 1) {
+      const shoulder = end - 3;
+      left.push(station(-1, shoulder));
+      right.push(station(1, shoulder));
+      for (let j = 1; j < segments; j++) {
+        const angle = j * Math.PI / segments, v = Math.sin(angle);
+        arc.push(station(-Math.cos(angle), shoulder + 11 * v, shoulder + 1.65 * v));
+      }
+    }
+  }
+
+  // A pair of rings, each ordered from the north down the left side,
+  // round the toe and back up the right. Share normals round the toe,
+  // but keep the crease at the crest and the underside sharp.
+  const ring = [...left, ...arc, ...right.reverse()], count = ring.length;
+  const positions = ring.flat(2), faces = [];
+  for (let i = 0; i < count; i++) {
+    const a = 2 * i, b = 2 * ((i + 1) % count);
+    faces.push(a,b,b+1, a,b+1,a+1);
+  }
+  const floor = count * 2, top = floor + count;
+  for (const [p] of ring) positions.push(...p);
+  for (const [,p] of ring) positions.push(...p);
+  function deck(a,b,c) {
+    faces.push(top+a,top+b,top+c, floor+a,floor+c,floor+b);
+  }
+  for (let i = 0; i < n; i++) {
+    const j = count - 1 - i;
+    deck(i,i+1,j-1);
+    deck(i,j-1,j);
+  }
+  for (let i = 1; i < segments; i++) deck(n,n+i,n+i+1);
+  const shape = new THREE.BufferGeometry();
+  shape.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  shape.setIndex(faces);
+  shape.computeVertexNormals();
+  const first = d.kit.triangles * 3;
+  d.put(shape, shade(P.earth, .93 + .14 * hash(seed + 5, n - 1)), 0, 0, 0, 1, 1, 1);
+  shape.dispose();
+
+  // Bake optical wear once, after the kit has expanded the indexed
+  // faces. Carry a common wash down each slope, with damp soil at the
+  // foot. Match the duplicated vertices at the sharp normal changes.
+  const wear = [];
+  for (let i = 0; i < count; i++) {
+    const wash = hash(seed + 29, i) ** 3;
+    const sand = .96 + .14 * hash(seed + 13, i);
+    wear[2*i] = wear[floor+i] = sand * (.86 - .13 * wash);
+    wear[2*i+1] = wear[top+i] = sand * (1.03 - .075 * wash);
+  }
+  return color => {
+    for (let i = 0; i < faces.length; i++) {
+      const j = first + i, k = wear[faces[i]];
+      color.setXYZ(j, color.getX(j) * k, color.getY(j) * k, color.getZ(j) * k);
+    }
   };
 }
 
@@ -1006,7 +1129,8 @@ export const works = {
   // a cast slab in the middle still showing its pour joints, and survey stakes at the corners. Revetted, it has bulldozed earth berms on
   // its north, west and east sides and stands open to the south.
   pad(g, x, z, size, revetted) {
-    return stand(g, once(`pad/${size}/${!!revetted}`, () => shared(d => {
+    return stand(g, once(`pad/${size}/${!!revetted}`, () => {
+      const d = draft(), weather = [];
       const half = size / 2, slab = Math.round(size * .56);
       d.taper(0, 0, size + 3, size + 3, .5, P.coral, 0, 0, size / (size + 3), size / (size + 3)); d.plate(0, 0, size, size, P.coral, .51);
       for (let i = 0; i < 14; i++) d.plate((hash(i, 3) - .5) * (size - 8), (hash(i, 4) - .5) * (size - 8), 4 + 9 * hash(i, 5), 3 + 7 * hash(i, 6), shade(P.coral, .93 + .09 * hash(i, 7)), .515 + i * .0005, hash(i, 8) * 3);
@@ -1014,9 +1138,13 @@ export const works = {
       for (const [bx, bz, bl, bw] of [[0, -slab / 2, slab + .4, .3], [0, slab / 2, slab + .4, .3], [-slab / 2, 0, .3, slab], [slab / 2, 0, .3, slab]]) d.box(bx, bz, bl, bw, .12, P.timber, .5);
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) { d.pole(sx * (half - 1), sz * (half - 1), .09, 1.3, P.orange, .5); d.plate(sx * (half - 1), sz * (half - 1), .9, .9, P.orange, .54); }
       if (revetted) { const o = half + 7;
-        d.berm(-o - 4, -o, o + 4, -o, {seed: 3}); d.berm(-o, -o + 3, -o, half - 1, {seed: 11}); d.berm(o, -o + 3, o, half - 1, {seed: 19});
-        for (const sx of [-1, 1]) d.heap(sx * o, half + 2, 5, 2.6, P.earth, 5 + sx); }
-    })), x, z, 0, 'pad');
+        d.berm(-o - 4, -o, o + 4, -o, {seed: 3});
+        weather.push(padFlank(d, -o, half, 11), padFlank(d, o, half, 19));
+      }
+      const geometry = d.kit.geometry();
+      for (const tint of weather) tint(geometry.attributes.color);
+      return geometry;
+    }), x, z, 0, 'pad');
   },
   // A weather radar: a white radome of 6 m on a lattice mast, with its equipment cabin, standing in the open.
   dome(g, x, z) {
@@ -1026,7 +1154,18 @@ export const works = {
       for (const y of [3.4, 6.2, 9]) for (const [bx, bz, bl, bw] of [[0, -1, 1, 0], [0, 1, 1, 0], [-1, 0, 0, 1], [1, 0, 0, 1]]) { const k = 2.2 - (y - .8) * .09; d.box(bx * k, bz * k, bl * 2 * k + .2, bw * 2 * k + .2, .2, P.galv, y); }
       d.box(0, 0, 4.6, 4.6, .3, P.steel, 10.8); for (const [bx, bz, bl, bw] of [[0, -2.3, 4.6, .08], [0, 2.3, 4.6, .08], [-2.3, 0, .08, 4.6], [2.3, 0, .08, 4.6]]) d.box(bx, bz, bl, bw, 1, P.galv, 11.1);
       d.cyl(0, 0, 1.5, .7, P.white, 11.1); d.ball(0, 0, 3.05, P.white, 14.1);
-      d.box(8, 3, 5, 3.4, 2.8, P.white, .5); d.plate(8, 3, 4.6, 3, P.roofGrey, 3.32); d.box(4.6, 2.4, 4, .3, .25, P.cable, .5); d.box(8, .4, 1.4, 1, 1.1, P.galv, .5);
+      // Keep the equipment cabin on the original slab. Its plinth
+      // straddles a pour joint and the service door opens to the south.
+      d.box(8, 3, 5.18, 3.58, .18, P.concrete, .5);
+      d.box(8, 3, 5, 3.4, 2.56, P.white, .67);
+      d.box(8, 3, 5.15, 3.55, .11, P.roofGrey, 3.21);
+      d.box(7.52, 4.93, 1.67, .62, .2, P.fresh, .5);
+      d.box(7.52, 4.717, 1.39, .08, 2.17, P.steel, .68);
+      d.box(7.52, 4.764, 1.2, .055, 2.05, shade(P.white, .7), .7);
+      d.box(7.97, 4.82, .09, .105, .34, P.dark, 1.57);
+      d.box(7.52, 4.84, 1.64, .38, .09, P.galv, 2.84);
+      d.box(4.6, 2.4, 4, .3, .25, P.cable, .5);
+      d.box(8, .4, 1.4, 1, 1.1, P.galv, .5);
     })), x, z, 0, 'dome');
   },
   // A desalination plant: a long low building, and a row of four cylindrical storage tanks joined by a pipe manifold.

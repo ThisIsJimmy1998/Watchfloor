@@ -2,7 +2,8 @@
 // browser context per platform so each replay has its own watch history.
 import assert from 'node:assert/strict';
 import {chromium} from '@playwright/test';
-import {simulate} from '../src/game.js';
+import {passEffects,satelliteStatus,simulate} from '../src/game.js';
+import {accessList,isSatellite} from '../src/sensors.js';
 
 const url=new URL(process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8876/');
 assert(['localhost','127.0.0.1'].includes(url.hostname) && url.protocol==='http:');
@@ -29,7 +30,23 @@ async function follow(asset, pir, mode) {
     const world=await (await loaded).json();
     assert.equal(world.seed,42,'Playback test needs the original seed 42');
     await page.waitForFunction(()=>window.CA?.test?.skip);
-    const orbital=asset==='LEGION-4';
+    // The ephemeris is refreshed independently of the seed. Find a live
+    // access with room for the entire 30-second rewind, just as the player can.
+    const orbital=asset===null;
+    let peak;
+    if (orbital) {
+      const sim=simulate(world,{}), subject=sim.pirs.find(p=>p.id===pir);
+      for (const pass of accessList(world,subject,600,subject.deadline-600)) {
+        const sat=world.satellites.find(s=>s.id===pass.sat);
+        if (!sat || !isSatellite(sat) || !sat.national || pass.dark || pass.mode!==mode ||
+            pass.end<=pass.tca+30 || satelliteStatus(world,sim,sat,pass.tca).down ||
+            passEffects(world,sim,sat,subject,pass).dazzle) continue;
+        asset=sat.id;
+        peak=pass.tca;
+        break;
+      }
+      assert(asset,'No eligible orbital '+mode+' pass for '+pir);
+    }
     const log=await page.evaluate(({asset,pir,orbital})=>{
       const a=window.CA.test;
       a.skip(); a.pause(); a.hold({passes:'off',events:false}); a.setRate(1);
@@ -42,9 +59,8 @@ async function follow(asset, pir, mode) {
       }
       return a.game().log;
     },{asset,pir,orbital});
-    // The first uncontested optical pass of the reef peaks at 00:58:04.
     // Use actual on-station events for the two aircraft.
-    const t=orbital ? 3484 : simulate(world,log).events.find(e=>e.kind==='on_station' && e.asset===asset)?.t+246;
+    const t=orbital ? peak : simulate(world,log).events.find(e=>e.kind==='on_station' && e.asset===asset)?.t+246;
     assert(Number.isFinite(t),'Missing aircraft arrival');
     await page.evaluate(({asset,pir,t})=>{
       const a=window.CA.test;
@@ -112,7 +128,7 @@ async function follow(asset, pir, mode) {
 }
 
 try {
-  await follow('LEGION-4','PIR-3','EO');
+  await follow(null,'PIR-3','EO');
   await follow('MQ9-1','PIR-3','EO');
   await follow('RQ4-1','PIR-2','SAR');
 } finally { await browser.close(); }

@@ -265,10 +265,12 @@ function fieldsOn(grid, {lands = [], shoals = [], lagoons = [], channels = [], p
       const [ax, az] = points[i], [bx, bz] = points[(i + 1) % points.length], len = Math.hypot(bx - ax, bz - az);
       if (len < 1e-6) continue;
       const ox = (bz - az) / len * turn, oz = -(bx - ax) / len * turn, steps = Math.max(1, Math.ceil(len / (cell * .5)));
+      // A mixed coastline may give each segment its own response, indexed by its starting vertex.
+      const response = Array.isArray(land.surf) ? land.surf[i] : land.surf;
       for (let k = 0; k < steps; k++) {
         const f = (k + .5) / steps, x = ax + (bx - ax) * f, z = az + (bz - az) * f, tx = x + ox * .6, tz = z + oz * .6;
         if (lands.some((other, o) => o !== self && tx >= other.bounds[0] && tx <= other.bounds[2] && tz >= other.bounds[1] && tz <= other.bounds[3] && inside(other.points, tx, tz))) continue;
-        sx.push(x); sz.push(z); ss.push(land.surf);
+        sx.push(x); sz.push(z); ss.push(response);
       }
     }
   });

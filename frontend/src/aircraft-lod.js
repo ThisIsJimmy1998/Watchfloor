@@ -64,11 +64,34 @@ export function indexAirframe(geometry,wing=null) {
 // their centroid, preserving shared edges, then drop closed-up triangles.
 // Keeping extra samples vertically protects the thin wing and tail profiles.
 const distant = new WeakMap();
-function reduced(original,cells) {
-  if (!cells) return original;
+
+// The idle pass and the renderer share a single job per distance.
+// If the player turns during preparation, finish that job immediately.
+// Neither a partial mesh nor another level can reach a draw.
+function levelOf(original,cells) {
   let levels=distant.get(original);
   if (!levels) distant.set(original,levels=new Map());
-  if (levels.has(cells)) return levels.get(cells);
+  if (!levels.has(cells)) levels.set(cells,{steps:buildLevel(original,cells),mesh:null});
+  return levels.get(cells);
+}
+
+function advance(level) {
+  if (!level.steps) return true;
+  const next=level.steps.next();
+  if (!next.done) return false;
+  level.mesh=next.value;
+  level.steps=null;
+  return true;
+}
+
+function reduced(original,cells) {
+  if (!cells) return original;
+  const level=levelOf(original,cells);
+  while (!advance(level)) { /* finish a cache miss for this frame */ }
+  return level.mesh;
+}
+
+function* buildLevel(original,cells) {
   const p=original.attributes.position, n=p.count, order=original.index.array;
   const scale=cells/(2*original.boundingSphere.radius);
   const grid=new Map(), id=new Uint32Array(n);
@@ -81,6 +104,7 @@ function reduced(original,cells) {
     if (j===undefined) grid.set(key,j=grid.size);
     id[i]=j;
   }
+  yield;
   // Weight by incident faces, preserving the level contact at every tyre.
   const count=new Uint32Array(grid.size), centre=new Float32Array(3*grid.size), ground=new Uint8Array(grid.size);
   for (let k=0;k<order.length;k++) {
@@ -96,6 +120,7 @@ function reduced(original,cells) {
     centre[3*j+1]=ground[j] ? 0 : centre[3*j+1]/count[j];
     centre[3*j+2]/=count[j];
   }
+  yield;
   let length=0;
   const keep=new Uint32Array(order.length);
   for (let i=0;i<order.length;i+=3) {
@@ -105,9 +130,8 @@ function reduced(original,cells) {
     keep[length++]=b;
     keep[length++]=c;
   }
-  const g=pack(original,null,{size:grid.size,id,centre,keep,length});
-  levels.set(cells,g);
-  return g;
+  yield;
+  return pack(original,null,{size:grid.size,id,centre,keep,length});
 }
 
 // Camera space is shared by the airfield and its visiting aircraft.
@@ -218,6 +242,15 @@ export function addRampRow(group,geometry,material,name,matrices,{fixed=false}={
 // camera. There can be half a dozen widely separated copies of one type.
 // Keep one draw per type, packing only bays which can affect this view.
 export function rampDetail(group,rows) {
+  // Only the immutable source is shared. Populate the ordinary distance
+  // cache without touching the current lens, instance matrices or pose.
+  group.prepareRamp = queue => {
+    for (const cells of [68,176]) for (const {original,fixed} of rows) {
+      if (fixed) continue;
+      const level=levelOf(original,cells);
+      if (level.steps) queue.push(() => advance(level));
+    }
+  };
   const view=projector();
   const ray=new THREE.Vector3(), from=new THREE.Vector3();
   group.update=camera=>group.updateRamp(camera);

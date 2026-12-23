@@ -37,7 +37,7 @@ test('native upload removes only replaced faces and is stable when free look reo
   assert.deepEqual([84,88,92].map(i=>raw.readUInt32LE(i)),[0,1,2]);
 });
 
-test('the same island places all 43 permanent fixtures from either PIR and keeps utilities around them', () => {
+test('the same island places all 45 permanent fixtures from either PIR and keeps utilities around them', () => {
   let island;
   for (const site of ['RADARS','FIGHTERS']) {
     const g = new THREE.Group();
@@ -56,6 +56,7 @@ test('the same island places all 43 permanent fixtures from either PIR and keeps
     assert.deepEqual(fixtures.tower,[[372,-118,1]]);
     assert.equal(fixtures.farm_tank.filter(([,,scale])=>scale===1).length,6);
     assert.equal(fixtures.farm_tank.filter(([,,scale])=>scale===8/9).length,4);
+    assert.deepEqual(fixtures.reef_pump,[[502,-318,1],[759,-342,1]]);
     assert.deepEqual(fixtures.vault_open,[[-68,-195,1]]);
     assert.deepEqual(fixtures.vault_closed,[[34,-195,1],[1210,-95,1]]);
     assert.deepEqual(fixtures.reef_office,[[102,-192,1],[1108,-92,1]]);
@@ -63,7 +64,7 @@ test('the same island places all 43 permanent fixtures from either PIR and keeps
     for (const [key,x,z] of [['long',-400,-262],['west',-255,-262],['slate',-178,-262],
       ['blue',872,-184],['pair',958,-184],['grey',1044,-184]])
       assert.deepEqual(fixtures['workshop_'+key],[[x,z,1]]);
-    assert.equal(Object.values(fixtures).flat().length,43);
+    assert.equal(Object.values(fixtures).flat().length,45);
     assert.equal(fixed.length,1);
     const [mesh]=fixed;
     // Compare the same reef through both origins in the island frame.
@@ -78,7 +79,7 @@ test('the same island places all 43 permanent fixtures from either PIR and keeps
     if (!island) island=poses;
     else assert.deepEqual(poses,island);
     const ranges = mesh.userData.fallbackFaces;
-    assert.equal(ranges.length,62);
+    assert.equal(ranges.length,64);
     ranges.forEach(([start,end],i)=>{
       assert(start<end && end<=mesh.geometry.index.count/3);
       if (i) assert(ranges[i-1][1]<=start);

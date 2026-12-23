@@ -228,7 +228,7 @@ float districtMargin(vec2 m) {
     edge = min(edge,max(m.x-hMetroCut.x,m.y-hMetroCut.y));
   return edge;
 }
-uniform vec3 hPlain;
+uniform vec4 hPlain; // Centre, level radius and Basa foothill finish
 bool claimed(vec2 at) {
   for (int i = 0; i < 4; i++) if (at.x > hClaims[i].x && at.y > hClaims[i].y && at.x < hClaims[i].z && at.y < hClaims[i].w) return true;
   return false;
@@ -1860,6 +1860,34 @@ void main() {
         float canopy = smoothstep(.18,.82,.52*tree.g+.31*tree.a+.17*grove.r);
         vec3 leaves = mix(vec3(.029,.056,.024),vec3(.148,.195,.083),canopy);
         leaves *= .85+.3*grove.b+.34*(tree.b-.5);
+        // Low foothills west of Basa. The local chart has 375 m cells.
+        // Sample smaller wooded folds in height and cross-slope metres.
+        // No change to terrain intersections or the foreground range.
+        if (hPlain.w>.5) {
+          vec2 local=m-hPlain.xy;
+          float hills = smoothstep(6800.,8700.,-local.x) *
+            (1.-smoothstep(16000.,24000.,-local.x)) *
+            (1.-smoothstep(14000.,22000.,abs(local.y))) *
+            smoothstep(60.,160.,high)*(1.-smoothstep(420.,700.,high));
+          if (hills>.001) {
+            float level=max(0.,log2(crossWidth/3.));
+            vec2 face=vec2(local.y,high);
+            vec4 folds=textureLod(hGroundGrain,face/vec2(68000.,18500.),0.);
+            vec4 groveFace=textureLod(hGroundGrain,(face+vec2(31.,18.)*(folds.rg-.5))/vec2(9700.,3800.),0.);
+            vec4 crown=textureLod(hGroundGrain,(face+13.*(groveFace.gb-.5))/vec2(1300.,830.),level);
+            float canopy=smoothstep(.14,.88,.35*folds.r+.39*groveFace.g+.26*crown.r);
+            // Pale clearings on the exposed crests. Keep the shaded gullies
+            // and streaks of woodland on the approach to each saddle.
+            vec4 ignored;
+            float farther=groundAt(m-vec2(310.,0.),lod,ignored);
+            float exposed=1.-smoothstep(-6.,29.,farther-high+27.*(groveFace.r-.5));
+            float opening=clamp(.14+.79*exposed+.57*(folds.b-.5)+.49*(groveFace.b-.5),0.,1.);
+            vec3 shrubs=mix(vec3(.058,.084,.029),vec3(.19,.215,.101),canopy);
+            shrubs=mix(shrubs,vec3(.44,.421,.29)*(.74+.51*canopy),opening);
+            leaves=mix(leaves,shrubs*(.76+.54*crown.a),hills);
+            lie=mix(lie,1.+.48*folds.g+.48*(groveFace.r-.5)+.48*exposed,hills);
+          }
+        }
         veg = mix(veg,leaves,.84*slopes);
         lie = mix(lie,clamp(.79+.21*lie+.5*(tree.r-.5),.4,1.5),slopes);
       }
@@ -2305,7 +2333,7 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   u.hRainVector = {value: new THREE.Vector3()};
   u.hChannel = {value: Array.from({length: CHANNEL_POINTS}, () => new THREE.Vector4())};
   u.hDischarge = {value: new THREE.Vector3()};
-  u.hPlain = {value: new THREE.Vector3()};
+  u.hPlain = {value: new THREE.Vector4()};
   u.hWash = {value: new THREE.Vector2(2e7, 2e7)};
   u.hMetroCut = {value: new THREE.Vector2()};
   u.hPeaks = {value: null}; u.hRegion = {value: null}; u.hRegBox = {value: new THREE.Vector4(0, 0, 1, 1)}; u.hMetro = {value: new THREE.Vector4(1, 1, -1, -1)};
@@ -2350,7 +2378,8 @@ export function createHorizon(renderer, tile, layers, atmosphere, coast) {
   function prepare({world, frame, view, t, size, near, wx, light, anchor, centre, ground, chart, claims = [], level = null, metro = [], surveyed = false}) {
     // 2 enables the short-fetch water check in a tidal scene.
     u.hWindow.value = chart ? ground?.tidal ? 2 : 1 : 0;
-    u.hPlain.value.set(level?.x ?? 0, level?.z ?? 0, level?.ground.levelRadius ?? 0);
+    u.hPlain.value.set(level?.x ?? 0, level?.z ?? 0, level?.ground.levelRadius ?? 0,
+      level?.entry?.pir?.base === 'BASA' ? 1 : 0);
     // Treat adjoining urban sheets as one city. Do not fade away a
     // row of buildings on an avenue which continues onto the next sheet.
     const bounds = u.hMetro.value, inner = u.hMetroCut.value;

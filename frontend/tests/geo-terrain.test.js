@@ -5,7 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {geoWorker, TILE} from '../src/geo-worker.js';
 import {catalogue, createTileStore, canFetch, sideOf, tileAt, keyOf, heightIn, coverIn, WEST, SOUTH} from '../src/geo-tiles.js';
-import {tileGrid, placeTile, onTile, padded, padsOf} from '../src/geo-terrain.js';
+import {PerspectiveCamera} from 'three';
+import {createGeoTerrain, tileGrid, placeTile, onTile, padded, padsOf} from '../src/geo-terrain.js';
 import {toLocal, frameFor} from '../src/world-frame.js';
 import {world} from './helpers.js';
 
@@ -44,6 +45,43 @@ test('a hand-built place holds the ground at its level and lets it go with dista
   assert.equal(padded(pads, 40000, 0, 48), 48);
   let last = 3;
   for (let x = 1000; x < 30000; x += 50) { const h = padded(pads, x, 0, 48); assert.ok(Math.abs(h - last) < 2.5); last = h; }
+});
+
+test('evicting a pad centre cannot move distant hills when its visible tiles stay put', () => {
+  const camera = new PerspectiveCamera(), pad = {box: [-100, -100, 100, 100], level: 3, apron: 1100};
+  let centre = null;
+  const store = {state: 'open', textures: {}, version: 0, index: {}, open() {}, tick() {}, dispose() {},
+    node: () => ({depth: 2, z: 2, state: 'ready', sea: 1, size: 1, west: 120, south: 14, high: 1}),
+    under: () => centre};
+  const sample = (z, h) => {
+    centre = z == null ? null : {z, west: 120, south: 14, size: 1, heights: new Float32Array(TILE.H ** 2).fill(h)};
+    store.version++;
+  };
+  const terrain = createGeoTerrain(store);
+  function draw(owner = terrain, place = pad) {
+    owner.update({frame, camera, places: [place], height: 900, reach: 1000});
+    assert.equal(owner.uniforms.gPadBend.value[0].y, place.shift);
+    return Math.round(place.shift);
+  }
+  assert.equal(draw(), 0);
+  sample(2, 378); assert.equal(draw(), -375);
+  sample(7, 77); assert.equal(draw(), -74);
+  const hill = terrain.bend(12000, 0, 500);
+  sample(2, 378); assert.equal(draw(), -74);
+  assert.equal(terrain.bend(12000, 0, 500), hill);
+  sample(null); assert.equal(draw(), -74);
+  sample(9, NaN); assert.equal(draw(), -74);
+  sample(9, 70); assert.equal(draw(), -67);
+  sample(2, 378); assert.equal(draw(terrain, {...pad}), -375);
+  const other = createGeoTerrain(store);
+  assert.equal(draw(other), -375);
+  assert.equal(draw(), -67);
+  store.index = {};
+  assert.equal(draw(), -375);
+  sample(9, 70); assert.equal(draw(), -67);
+  sample(null); pad.box = [100, -100, 300, 100];
+  assert.equal(draw(), 0);
+  terrain.dispose(); other.dispose();
 });
 
 test('the catalogue finds the finest file under a tile and knows open sea', () => {
@@ -182,4 +220,36 @@ test('a plot in the picture keeps its colour and its place and gains a steep edg
 test('a page without the survey is never made to wait for it', async () => {
   const {geoLibrary} = await import('../src/geo-tiles.js');
   assert.equal(await geoLibrary().warm([{lat: 15, lon: 120}]), 0); assert.equal(geoLibrary().state, 'none');
+});
+
+test('adjacent terrain samples follow arrivals, slot reuse, tile edges and retirement', () => {
+  const store = createTileStore({slots: 2});
+  const lat = 15, lon = 120;
+  function insert(z, longitude, state) {
+    const tile = {...tileAt(z, lat, longitude), state, used: 0, slot: -1};
+    store.nodes.set(keyOf(z, tile.x, tile.y), tile);
+    return tile;
+  }
+  const parent = insert(2, lon, 'ready');
+  assert.equal(store.under(lat, lon), parent);
+  const child = insert(3, lon, 'asked');
+  assert.equal(store.under(lat, lon), parent);
+  child.state = 'ready';
+  assert.equal(store.under(lat, lon), child);
+  assert.equal(store.under(lat, lon, 2), parent);
+  child.state = 'none';
+  assert.equal(store.under(lat, lon), parent);
+  child.state = 'ready';
+  const east = WEST + (child.x + 1) * sideOf(3);
+  insert(2, east, 'ready');
+  const neighbour = insert(3, east, 'ready');
+  assert.equal(store.under(lat, east - 1e-6), child);
+  assert.equal(store.under(lat, east), neighbour);
+  for (let i = 0; i < 9000; i++) store.nodes.set('unused' + i, {used:0, slot:-1});
+  for (let i = 0; i < 1200; i++) store.tick();
+  assert.equal(store.under(lat, east), null);
+  const replacement = insert(2, east, 'ready');
+  assert.equal(store.under(lat, east), replacement);
+  store.dispose();
+  assert.equal(store.under(lat, east), null);
 });

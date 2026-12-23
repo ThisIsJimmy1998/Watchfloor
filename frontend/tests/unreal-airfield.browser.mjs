@@ -1,6 +1,7 @@
 // Exercise the live camera without starting, advancing or saving a player watch.
 import {waterBands} from './water-bands.mjs';
 import assert from 'node:assert/strict';
+import {existsSync} from 'node:fs';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
@@ -14,7 +15,9 @@ const url=offline ? new URL('http://localhost/__field_camera')
 assert(url.protocol==='http:' && ['localhost','127.0.0.1'].includes(url.hostname));
 const output=new URL(offline?'../../work/airfields-offline/':'../../work/airfields/',import.meta.url);
 await mkdir(output,{recursive:true});
-const {outputFiles}=await build({
+const survey=!offline && existsSync(new URL('../../watchfloor/web/assets/geo/index.json',import.meta.url));
+const bundle=withSurvey=>build({
+  define:{__WATCHFLOOR_GEO__:String(withSurvey)},
   write:false,bundle:true,format:'iife',platform:'browser',target:'es2020',
   stdin:{resolveDir:fileURLToPath(new URL('../../',import.meta.url)),contents:`
     import {createSensorView} from './frontend/src/sensor-view.js';
@@ -28,9 +31,8 @@ const {outputFiles}=await build({
     import {draft} from './frontend/src/target-works.js';
     import {sightOf} from './frontend/src/blue-sight.js';
     import {bookInvestigation,trafficAt} from './frontend/src/blue-traffic.js';
-    import {FIELDS,placeOf} from './frontend/src/blue-bases.js';
+    import {FIELDS,placeOf,toField} from './frontend/src/blue-bases.js';
     import {km,bearing,destination} from './frontend/src/geo.js';
-    import {toGeo} from './frontend/src/world-frame.js';
     import {simulate} from './frontend/src/game.js';
     import world from './frontend/tests/fixtures/world-42.json';
     const sim=simulate(world), sensor=createSensorView(world), size={width:960,height:720};
@@ -48,13 +50,26 @@ const {outputFiles}=await build({
       const noseUp=trafficAt(world,sim,night,base).find(a=>a.phase==='roll').movement.lift-3.1;
       const targets={BASA:[1150,-700,22],BAUTISTA:[1010,560,20],ANDERSEN:[1150,1950,24]};
       const northTower=[-1820,2500,26];
+      // The saved angles were measured on the rules map. Rotate the camera
+      // through the same change in bearing as the surveyed runway.
+      const turn=field.bearing-field.ruled.bearing;
       const fieldShots={
-        glide:{yaw:258,fov:6.4}, guides:{yaw:230,fov:42}, reflector:{yaw:222.36,fov:1.3},
+        localiser:{pitch:.07,fov:6.4}, 'localiser-close':{pitch:.07,fov:1.3},
+        beacon:{yaw:234.62,pitch:.2,fov:2.6}, 'beacon-close':{yaw:234.62,pitch:.2,fov:1.3},
+        glide:{yaw:258,fov:6.4}, guides:{fov:42}, reflector:{yaw:222.36,fov:1.3},
       };
       window.aidIds=async name=>{
         const group=new Group(), station=navigationAids(group,0);
-        if(name!=='glide') station.radar(draft(),0,0);
-        if(name!=='reflector') station.glide(draft(),0,0);
+        if(name.startsWith('localiser')) {
+          station.localiser(draft(),0,0);
+          // At the narrow crop the separate shelter is outside the image.
+          group.remove(group.getObjectByName('navigation equipment shelter'));
+        } else if(name.startsWith('beacon')) {
+          station.beacon(draft(),0,0);
+        } else {
+          if(name!=='glide') station.radar(draft(),0,0);
+          if(name!=='reflector') station.glide(draft(),0,0);
+        }
         return Promise.all(group.children.map(async m=>{
           const hash=await crypto.subtle.digest('SHA-256',encodeMesh(m.geometry,m.material));
           return [m.name,Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')];
@@ -95,9 +110,17 @@ const {outputFiles}=await build({
         // the same line of sight as the watch advances underneath it.
         if (fieldShots[name]) {
           const observer=world.assets.find(a=>a.id==='MQ9-2');
-          const gaze={...fieldShots[name],pitch:.7};
+          const gaze={pitch:.7,...fieldShots[name]};
+          // The near array is only 333 m from the observer, so aim the tight crop at its actual centre.
+          if (name.startsWith('localiser')) gaze.yaw=bearing(sightOf(world,sim,observer,t,opts).view.free,placeOf(field,observer.home,[-1480,0]));
+          else if (name==='guides') {
+            // Hold the original wide field with both stations inside its edges.
+            const from=sightOf(world,sim,observer,t,opts).view.free;
+            const angle=point=>bearing(from,placeOf(field,observer.home,point));
+            gaze.yaw=(angle([-960,125])+angle([100,205]))/2;
+          } else gaze.yaw+=turn;
           const held=sightOf(world,sim,observer,t,{...opts,gaze});
-          if(held.flight.runway!=='21'||held.flight.phase!=='hold'||held.flight.heading!==343)
+          if(held.flight.runway!=='21'||held.flight.phase!=='hold'||Math.abs(held.flight.heading-(343+turn))>1e-6)
             throw Error('Basa runway 21 observer moved');
           Object.assign(view,held.view);
         } else if (name==='tank' || name==='tank2') {
@@ -145,7 +168,7 @@ const {outputFiles}=await build({
             else if (name==='shade-high') aim(mid,yaw+44,58,47,4,38);
             else if (name==='shade-row') aim(mid,yaw-47,118,21,4,27);
             else aim(mid,yaw+6,34*scale,1.99,3.98,44);
-          } else if (name==='van') aim(toGeo(source.home,883.91,-557.45),39,180,75,2,6);
+          } else if (name==='van') aim(placeOf(field,source.home,toField(field.ruled,[883.91,-557.45])),39+turn,180,75,2,6);
           else if (name==='pair') {
             const [a,b]=view.traffic.filter(a=>a.base===base && a.type===response.type);
             const mid=placeOf(field,source.home,[(a.u+b.u)/2,(a.v+b.v)/2]);
@@ -164,7 +187,7 @@ const {outputFiles}=await build({
             else if(name==='hall-wing') aim(placeOf(field,source.home,[u+sign*l*.21,v+sign*w/2]),normal+20,18,6,h*.34,32);
             else if(name==='hall-far') aim(centre,normal+46,2880,1750,h*.6,1.9);
             else aim(front,normal+17,l*1.28,h*1.36,h*.55,43);
-          } else if (name.startsWith('service') || name.startsWith('north-tank')) {
+          } else if (name==='tank' || name==='tank2' || name.startsWith('service') || name.startsWith('north-tank')) {
             const north=name.startsWith('north-tank');
             const [u,v,h]=north ? northTower : targets[base];
             const anchor=placeOf(field,source.home,[u,v]);
@@ -176,7 +199,7 @@ const {outputFiles}=await build({
             else aim(anchor,normal+32,160,87,h*.65,14);
           } else if (name.startsWith('tower')) {
             const [u,v,h]=targets[base], pan=name==='tower-pan';
-            aim(placeOf(field,source.home,[u,v]),pan?39.4:39,415,120,h*.65,pan?6:8);
+            aim(placeOf(field,source.home,[u,v]),(pan?39.4:39)+turn,415,120,h*.65,pan?6:8);
           } else {
             const flight=name==='landing'?arrival:departure;
             const a=trafficAt(world,sim,t,base).find(a=>a.id===flight.id);
@@ -188,32 +211,53 @@ const {outputFiles}=await build({
         }
         if (name!=='night') view.cover=name==='rain'?1:0;
         sensor.frame(view,t,size,{destination:lens});
-        const {nativeSample,nativeSettled}=sensor.stats();
-        return {seq:nativeSample,settled:nativeSettled};
+        const {nativeSample,nativeSettled,land}=sensor.stats();
+        return {seq:nativeSample,settled:nativeSettled,land};
       };
       return {lift,down,night,transport,noseUp};
     };
   `}
 });
+// Mirror frontend/build.mjs when the survey files are absent. Both builds
+// still use the real camera exchange on a native run.
+const normal=await bundle(survey), withoutSurvey=survey ? await bundle(false) : normal;
 const browser=await chromium.launch({executablePath:process.env.WATCHFLOOR_CHROME,
   args:!offline && process.env.WATCHFLOOR_GPU ? ['--enable-gpu','--use-angle=metal'] : ['--enable-unsafe-swiftshader']});
-async function inspect(base) {
+async function inspect(base, towersOnly=false) {
+  const {outputFiles}=towersOnly ? withoutSurvey : normal;
+  const coastalSurvey=survey && !towersOnly && base!=='BASA';
   const page=await browser.newPage({viewport:{width:960,height:720}});
   const packets=new Map(), errors=[];
+  let checkTowers=false;
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text())});
   if (offline) await page.route('**/*',r=>r.abort());
   page.on('request',r=>{
     if (!r.url().endsWith('/api/unreal/frame')) return;
     const packet=r.postDataJSON();
+    // Surveyed fields hide off-road traffic by collapsing the instance.
+    // Unreal drops depth for the entire frame if even one such pose is submitted.
+    for (const {id,m} of packet.objects) {
+      if ([0,4,8].some(i=>Math.hypot(m[i],m[i+1],m[i+2])<=1e-6)) {
+        errors.push(base+' collapsed native pose '+id+' at '+packet.time);
+        break;
+      }
+    }
+    if (checkTowers && packet.objects.some(o=>hiddenTowers.includes(o.id)))
+      errors.push(base+' ghost reservoir in surveyed packet '+packet.seq);
     packets.set(packet.seq,packet);
   });
   await page.route(url.href,r=>r.fulfill({contentType:'text/html',body:'<canvas width="960" height="720"></canvas>'}));
   await page.goto(url.href);
   await page.addScriptTag({content:outputFiles[0].text});
   const {lift,down,night,transport,noseUp}=await page.evaluate(id=>window.inspectField(id),base);
+  const hiddenTowers=coastalSurvey ? await page.evaluate(async north=>[
+    await window.reservoirId(false), ...(north ? [await window.reservoirId(true)] : [])
+  ],base==='ANDERSEN') : [];
   const draw=(name,t)=>page.evaluate(a=>window.draw(...a),[name,t]);
   async function save(name) {
+    const data=await page.evaluate(()=>document.querySelector('canvas').toDataURL().split(',')[1]);
+    await writeFile(new URL(base+'-'+name+'.png',output),Buffer.from(data,'base64'));
     // Seed 42, EO. These crops stay inside the backlit crown behind the
     // jet and the uninterrupted part of the cylinder below the roof.
     // The native and fallback walls must both be free of the striped
@@ -234,10 +278,31 @@ async function inspect(base) {
           }
         }
         return {mean:light/(w*h),glare:hot/(w*h),edges:edges/((w-1)*h)};
-      },name==='front' ? [580,260,90,55] : [400,280,268,163]);
+      // Include both sides of the curved wall. At the updated bearing
+      // the narrow centre sample falls entirely in shadow. Stop before the ladder.
+      },name==='front' ? [580,260,90,55] : [236,280,432,163]);
       console.log(base,name,'crop',stats);
       if (name==='front') assert(stats.mean>30 && stats.glare<.024,'backlit leaves lost their colour');
       else assert(stats.mean>100 && stats.mean<200 && stats.edges<.01,'tank wall missing or striped');
+    }
+    if (offline && base==='BASA' && name==='glide') {
+      // Compare coherent stripes with crosswise detail on the infield
+      // between runway and pad. Use a ratio to allow for exposure.
+      const {bands,detail}=await page.evaluate(waterBands,[32,580,896,26]);
+      assert(detail>1 && bands<.125*detail,'striped or empty grass under the glide slope');
+      // To the right of the mast, the near ridge used to form a blue
+      // shelf against the farther hill. Compare the two lit slopes.
+      const ratio=await page.evaluate(()=>{
+        const {data,width,height}=document.querySelector('canvas').getContext('2d').getImageData(900,250,50,15);
+        let above=0, below=0;
+        for (let i=0;i<width;i++) {
+          above+=data[i*4+1];
+          below+=data[((height-1)*width+i)*4+1];
+        }
+        return below/above;
+      });
+      console.log(base,name,{bands,detail,ratio});
+      assert(ratio>.83 && ratio<1.15,'abrupt brightness step across the foothills');
     }
     // The Basa plume passes directly over a tree at this time. A coverage
     // error leaves a bright disc over the tree and erases the gas either
@@ -262,6 +327,22 @@ async function inspect(base) {
       assert(start>20 && tree>20 && trail>.5*tree && tree<1.5*start && clear<8,
         'exhaust detached or clipped at the treeline');
     }
+    if (coastalSurvey && base==='ANDERSEN' && name==='wide') {
+      // Seed 42, 6 s after lift. Two patches of open sea on either side
+      // of the jet used to contain palms from the old plateau.
+      const foliage=await page.evaluate(()=>{
+        const ctx=document.querySelector('canvas').getContext('2d');
+        return [[0,275],[670,280]].map(([x,w])=>{
+          const {data}=ctx.getImageData(x,293,w,91);
+          let dark=0;
+          for (let i=0;i<data.length;i+=4)
+            if (data[i+1]<115 && data[i+2]-data[i+1]<14) dark++;
+          return dark/(w*91);
+        });
+      });
+      console.log(base,name,'offshore foliage',foliage);
+      assert(foliage.every(ratio=>ratio<.002),'tree crowns suspended over the ocean');
+    }
     // In these two seed-42 looks only water lies between the far shore
     // and the jet. Measure horizontal bands after removing the broad
     // sky gradient. Retain cross-track texture too, to reject flat grey.
@@ -270,12 +351,28 @@ async function inspect(base) {
       console.log(base,name,'bay',stats);
       assert(stats.bands<2.25 && stats.detail>1,'unresolved striping or blank water at '+name);
     }
-    const data=await page.evaluate(()=>document.querySelector('canvas').toDataURL().split(',')[1]);
-    await writeFile(new URL(base+'-'+name+'.png',output),Buffer.from(data,'base64'));
+  }
+  // The native sample may arrive before terrain tiles, buildings or trees.
+  // Plant plots outside a narrow crop can wait indefinitely for fine tiles.
+  // Drain the tile and building queues, then require the full stats (including
+  // planting) to agree on two consecutive draws of the held view.
+  async function ready(name,t,native=true) {
+    const deadline=Date.now()+60000;
+    let previous,frame;
+    do {
+      frame=await draw(name,t);
+      assert.deepEqual(errors,[]);
+      const {land}=frame;
+      const complete=!survey || towersOnly || (land.state==='open' && land.tilePending===0);
+      const key=complete ? JSON.stringify(land) : null;
+      if ((!native || frame.settled) && key && (key===previous || !survey || towersOnly)) return frame;
+      previous=key;
+      await page.waitForTimeout(80);
+    } while (Date.now()<deadline);
+    assert.fail(base+' '+name+' did not settle '+JSON.stringify(frame));
   }
   async function hold(name,t) {
-    const deadline=Date.now()+60000;
-    let frame=await draw(name,t);
+    const frame=await ready(name,t,!offline);
     if (offline) {
       await save(name);
       assert.deepEqual(errors,[]);
@@ -283,27 +380,31 @@ async function inspect(base) {
       console.log(base,name,t,'offline');
       return;
     }
-    while (!frame.settled && !errors.length && Date.now()<deadline) {
-      await page.waitForTimeout(80);
-      frame=await draw(name,t);
-    }
     assert.deepEqual(errors,[]);
     const packet=packets.get(frame.seq);
     assert(frame.settled && packet?.objects.length,base+' missing native '+name);
     assert.equal(packet.time,t);
     assert(packet.depth && packet.mode==='EO');
-    if (['glide','guides','reflector'].includes(name)) {
+    if (coastalSurvey && frame.land.tiles) {
+      assert(!packet.objects.some(o=>hiddenTowers.includes(o.id)),base+' off-field reservoir in surveyed '+name);
+    }
+    if (towersOnly) assert.equal(frame.land.tiles,0,'tower inspection must use the no-survey build');
+    const fixture = name.startsWith('localiser') || name.startsWith('beacon');
+    if (fixture || ['glide','guides','reflector'].includes(name)) {
       const ids=await page.evaluate(key=>window.aidIds(key),name);
-      for (const [part,id] of ids)
-        assert(packet.objects.some(o=>o.id===id),base+' missing native '+part+' at '+name);
+      if (fixture) assert.equal(ids.length,1);
+      for (const [part,id] of ids) {
+        const count=packet.objects.filter(o=>o.id===id).length;
+        assert(fixture ? count===1 : count>0,base+' native '+part+' count '+count+' at '+name);
+      }
     }
     if (name.startsWith('hall')) {
       const ids=await page.evaluate(()=>window.hallIds());
       for (const id of ids)
         assert(packet.objects.some(o=>o.id===id),base+' missing native hall or door at '+name);
     }
-    if (name.startsWith('service') || name.startsWith('north-tank')) {
-      const id=await page.evaluate(north=>window.reservoirId(north),name.startsWith('north-tank'));
+    if (name==='tank' || name==='tank2' || name.startsWith('service') || name.startsWith('north-tank')) {
+      const id=await page.evaluate(north=>window.reservoirId(north),name==='tank2' || name.startsWith('north-tank'));
       assert.equal(packet.objects.filter(o=>o.id===id).length,1,base+' reservoir count at '+name);
     }
     if (name.startsWith('bogie')) {
@@ -334,11 +435,22 @@ async function inspect(base) {
     await save(name+'-moving');
     assert.equal((await hold(name,t)),seq,base+' lost the held frame on rewind');
   }
+  async function towers() {
+    await hold('tank',24);
+    if(base==='ANDERSEN') await hold('tank2',24);
+    await hold('tower',24);
+    await hold('tower-pan',24);
+    for (const name of ['service','service-top','service-low','service-roof']) await hold(name,24);
+    // From the parked aircraft the second tank is behind a hangar.
+    if (base==='ANDERSEN') for (const name of ['north-tank','north-tank-top','north-tank-roof']) await hold(name,24);
+  }
   try {
+    if (towersOnly) return await towers();
     if (base==='BASA') {
       await hold('glide',48);
       await hold('guides',57);
       await hold('reflector',78);
+      for (const name of ['localiser','localiser-close','beacon','beacon-close']) await hold(name,57);
     }
     await advance('roll',24,.14);
     await hold('front',24);
@@ -349,13 +461,15 @@ async function inspect(base) {
     await hold('stow',lift+10.1);
     await hold('tucked',lift+11.01);
     await hold('landing',down-.35);
-    await hold('tank',24);
-    if(base==='ANDERSEN') await hold('tank2',24);
-    await hold('tower',24);
-    await hold('tower-pan',24);
-    for (const name of ['service','service-top','service-low','service-roof']) await hold(name,24);
-    // From the parked aircraft the second tank is behind a hangar.
-    if (base==='ANDERSEN') for (const name of ['north-tank','north-tank-top','north-tank-roof']) await hold(name,24);
+    if (coastalSurvey) {
+      // In the surveyed scene these sites are outside the field boundary.
+      // Aim at the original tanks to catch any native copy left behind.
+      for (const name of base==='ANDERSEN' ? ['tank','tank2'] : ['tank']) {
+        checkTowers=true;
+        const frame=await ready(name,24,false);
+        assert(frame.land.tiles>0,base+' missing survey at '+name);
+      }
+    } else await towers();
     for (const name of ['shade','shade-rear','shade-high','shade-row']) await hold(name,24);
     await hold('tread',24);
     await hold('trucks',24);
@@ -376,5 +490,8 @@ async function inspect(base) {
   } finally { await page.close(); }
 }
 try {
-  for (const base of ['BASA','BAUTISTA','ANDERSEN']) await inspect(base);
+  for (const base of ['BASA','BAUTISTA','ANDERSEN']) {
+    await inspect(base);
+    if (survey && base!=='BASA') await inspect(base,true);
+  }
 } finally { await browser.close(); }

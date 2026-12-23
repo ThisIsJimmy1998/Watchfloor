@@ -221,9 +221,13 @@ export function createTileStore({slots = SLOTS} = {}) {
   }
   // Ask for what stands in a square of country; `done` is called with the arrays, or null where nothing does.
   function build(square, done) { building++; library.build(square, data => { building--; if (!gone) done(data); }); }
+  // Neighbouring shore and vegetation samples usually fall on the same
+  // tile. Cache its address per level, never a miss or the load state.
+  const recent = [];
   // Forget the addresses of country long left behind (what they held went back with their slots).
   function forget() {
     if (nodes.size < 9000) return;
+    recent.length = 0;
     for (const n of nodes.values()) n.children = null;
     for (const [key, n] of nodes) if (n.slot < 0 && n.state !== 'asked' && n.used < clock - 900) nodes.delete(key);
   }
@@ -231,14 +235,16 @@ export function createTileStore({slots = SLOTS} = {}) {
   function under(lat, lon, deepest = 12) {
     let best = null;
     for (let z = TOP_DEPTH; z <= deepest; z++) {
-      const s = sideOf(z), n = nodes.get(keyOf(z, Math.floor((lon - WEST) / s + 1e-9), Math.floor((lat - SOUTH) / s + 1e-9)));
+      const s = sideOf(z), x = Math.floor((lon - WEST) / s + 1e-9), y = Math.floor((lat - SOUTH) / s + 1e-9);
+      let n = recent[z];
+      if (!n || n.x !== x || n.y !== y) n = recent[z] = nodes.get(keyOf(z, x, y));
       if (!n) break;
       if (n.state === 'ready') best = n;
       else if (n.state === 'empty') break;
     }
     return best;
   }
-  function dispose() { gone = true; for (const t of Object.values(textures)) t.dispose(); plain.dispose(); grit.dispose(); nodes.clear(); }
+  function dispose() { gone = true; for (const t of Object.values(textures)) t.dispose(); plain.dispose(); grit.dispose(); recent.length = 0; nodes.clear(); }
   return {open, build, node, childrenOf, want, upload, under, dispose, textures, get grit() { return grit; }, get state() { return gone ? 'none' : library.state; }, get index() { return library.index; }, get arrived() { return arrived.length; }, get version() { return version; },
     tick: () => { if (!(++clock % 600)) forget(); return clock; }, get clock() { return clock; }, pending: () => asked.size + arrived.length, building: () => building, held: () => slots - free.length, nodes};
 }

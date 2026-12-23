@@ -165,7 +165,10 @@ try {
   await expect(requirement.locator('.tk-passes tbody tr').first()).toBeInViewport();
   await requirement.locator('[data-jump="aircraft"]').click();
   await expect(requirement.locator('.tk-passes tbody tr').first()).toBeVisible();
-  await requirement.locator('.tk-option button:enabled').first().click();
+  // Keep the report as the satellite's cue until the manual hunt in 4b.
+  // On a later pass an automatic crew search may already have found it.
+  const manualSearch = isMoving(world, first);
+  await requirement.locator(manualSearch ? '.tk-option button[data-hold]:enabled' : '.tk-option button:enabled').first().click();
   await poll(async () => (await log()).orders).toBe(1);
   await expect(page.locator('.wf-toast')).toContainText('tasked to ' + first.id);
   await page.keyboard.press('Escape');
@@ -350,7 +353,9 @@ try {
   await expect(page.locator('.wf-alert strong')).not.toHaveText('The watch is yours');
 
   // Find a daylight pass of a national optical satellite that OPFOR leaves alone, and ride it.
-  const quiet = simulate(world, {});
+  const orders = await page.evaluate(() => window.CA.test.game().log.orders);
+  if (manualSearch) expect(orders[0].search).toBe(false);
+  const quiet = simulate(world, {orders});
   let ride = null;
   // (of a fixed site: the frame, the zoom and the exposure of a site are what they always were)
   // (and of a requirement that is all in one place: one asked in two parts is played at the end, in a watch of its own)
@@ -363,13 +368,27 @@ try {
   expect(ride, 'a usable optical pass').toBeTruthy();
   // And an access of a subject under way, later than that one, in which the subject is within the sensor's
   // steering of where dead reckoning puts it: the hunt of section 4b. (No fix is marked before it, so the
-  // estimate the browser holds then is this untouched replay's.)
+  // estimate the browser holds then is this replay's.)
   let hunt = null;
   for (const pir of quiet.pirs.filter(p => p.issued === 0 && isMoving(world, p) && !p.of)) for (const pass of accessList(world, pir, ride.pass.tca + 60, pir.deadline - 600)) {
-    const sat = world.satellites.find(s => s.id === pass.sat), t = Math.min(pass.end - 15, Math.max(pass.start + 15, pass.tca)), look = lookAt(world, quiet, sat, pir, t);
-    if (hunt || !isSatellite(sat) || !sat.national || pass.dark || !look.ok || look.dazzle || look.jam || look.cloud > .05 || satelliteStatus(world, quiet, sat, t).down) continue;
-    const est = pir.aim(t), here = truthAt(world, pir, t), off = toLocal(est, here);
-    if (km(est, here) < SEARCH[searchKind(sat)].steer - 3 && km(est, here) * 1000 > pir.extent_m) hunt = {pir, pass, sat, t, off, est, here};
+    const sat = world.satellites.find(s => s.id === pass.sat);
+    if (hunt || !isSatellite(sat) || !sat.national || pass.dark) continue;
+    // An estimate can update during an access. Start at closest approach,
+    // then try nearby seconds with the same 15 s margin at either end.
+    const first = pass.start + 15, last = pass.end - 15;
+    const centre = Math.min(last, Math.max(first, pass.tca));
+    for (let dt = 0; !hunt && dt <= last - first; dt++) {
+      for (const t of dt ? [centre - dt, centre + dt] : [centre]) {
+        if (t < first || t > last) continue;
+        const look = lookAt(world, quiet, sat, pir, t);
+        if (!look.ok || look.dazzle || look.jam || look.cloud > .05 || satelliteStatus(world, quiet, sat, t).down) continue;
+        const est = pir.aim(t), here = truthAt(world, pir, t), off = toLocal(est, here);
+        if (km(est, here) < SEARCH[searchKind(sat)].steer - 3 && km(est, here) * 1000 > pir.extent_m) {
+          hunt = {pir, pass, sat, t, off, est, here};
+          break;
+        }
+      }
+    }
   }
   expect(hunt, 'an access of a subject under way, with the subject in reach of the sensor').toBeTruthy();
   // Sit at the sensor before the access opens: it is on its way to the target across the one world, and the
@@ -614,7 +633,7 @@ try {
   expect(carried.length, `${carrier.name} carries a choice of sensors`).toBeGreaterThan(1);
   expect(carried.some(isRadar) && carried.some(m => !isRadar(m))).toBe(true);
   expect(flown.on, 'it reaches its station').toBeGreaterThan(0);
-  await page.evaluate(t => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); }, flown.on + 240);
+  await page.evaluate(t => { window.CA.test.hold({passes: 'off', events: false}); window.CA.test.seek(t); }, Math.max(flown.on + 240, hunt.t + 60));
   // An aircraft's turret lifts off the ground. The globe's own first-person view of an aircraft that carries a camera
   // is that camera turned ahead to the horizon; Page Up lifts the line of sight, the arrows look round, and nothing
   // can be collected until R has put it back on the ground it was cued to. A radar has no such view.

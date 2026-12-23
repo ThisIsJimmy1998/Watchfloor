@@ -103,6 +103,22 @@ export function movingCars(group,{capacity=256,highDetail=16}={}) {
   const rows=new Map(), close=new Map(), priority=[];
   let view=null, lens=null, count=0, large=0;
 
+  // Traffic is otherwise created only as it enters the lens. Give the
+  // shader compiler one empty instanced row for each body finish. No
+  // vehicle or lamp should appear until the route emits its first pose.
+  function prepareRows() {
+    if (!layer.parent) {
+      layer.visible = false;
+      group.add(layer);
+    }
+    for (const kind of ['car','truck']) {
+      if (rows.has(kind) || rows.has(kind+'-far')) continue;
+      const row = batch(layer,kind,Math.max(1,capacity),false);
+      row.cars.visible = row.light.visible = false;
+      row.cars.setColorAt(0,paint);
+      rows.set(kind,row);
+    }
+  }
   function begin(observed) {
     view=observed;
     lens=observerLens(view);
@@ -231,5 +247,5 @@ export function movingCars(group,{capacity=256,highDetail=16}={}) {
     rows.clear();
     close.clear();
   }
-  return {begin,emit,finish,dispose,get count(){return count;}};
+  return {begin,emit,finish,dispose,prepareRows,get count(){return count;}};
 }

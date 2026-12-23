@@ -111,10 +111,44 @@ function bends(route) {
   return path;
 }
 
+// Adjacent spans share one cross-section at the intersection of their
+// offset edges. Independent rectangles leave wedges on the outside of
+// a bend. The rounded routes here have no hairpins or zero-length spans.
+function course(d, path, width, finish, top, bottom = null) {
+  const normals = path.slice(1).map(([x,z],i) => {
+    const dx=x-path[i][0], dz=z-path[i][1], len=Math.hypot(dx,dz);
+    return [-dz/len,dx/len];
+  });
+  const vertices = [];
+  function quad(a,b,c,e) { vertices.push(...a,...b,...c,...a,...c,...e); }
+  let left, right, footL, footR;
+  for (let i=0; i<path.length; i++) {
+    const [x,z]=path[i], [a,b]=normals[i-1] ?? normals[i], [c,e]=normals[i] ?? normals[i-1];
+    const k=width/2/(1+a*c+b*e), dx=(a+c)*k, dz=(b+e)*k;
+    const l=[x-dx,top,z-dz], r=[x+dx,top,z+dz];
+    if (i) quad(left,right,r,l);
+    if (bottom !== null) {
+      const bl=[x-dx,bottom,z-dz], br=[x+dx,bottom,z+dz];
+      if (i) {
+        quad(left,l,bl,footL);
+        quad(right,footR,br,r);
+        quad(footL,bl,br,footR);
+      } else quad(l,bl,br,r);
+      if (i===path.length-1) quad(l,r,br,bl);
+      footL=bl; footR=br;
+    }
+    left=l; right=r;
+  }
+  const strip = new THREE.BufferGeometry();
+  strip.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  strip.computeVertexNormals();
+  d.put(strip,finish,0,0,0,1,1,1);
+  strip.dispose();
+}
+
 export function serviceBends(d, route, width, top) {
   const path = bends(route);
-  d.path(path, width+2.5, P.gravel, top-.018);
-  for (const [x,z] of path.slice(1,-1)) d.spot(x,z,width/2+1.25,P.gravel,top-.018);
+  course(d,path,width+2.5,P.gravel,top-.018);
   d.road(path, width, paint(0x66645d), top);
 }
 
@@ -130,10 +164,8 @@ export function haulAccess(d) {
   ];
   for (const route of branches) {
     const path = bends(route);
-    for (let j=1; j<path.length; j++)
-      d.run(...path[j-1],...path[j],10.4,.218,P.gravel,-.218);
-    d.path(path,10.4,P.gravel,.009);
-    d.path(path,7.2,paint(0x8d8271,P.old),.015);
+    course(d,path,10.4,P.gravel,.009,-.218);
+    course(d,path,7.2,paint(0x8d8271,P.old),.015);
   }
   for (const [x,z] of [gate,fork]) d.spot(x,z,4.1,paint(0x8d8271,P.old),.015);
 }
@@ -143,7 +175,7 @@ export function haulAccess(d) {
 // put the edge of the paving into the salt hedge at the corners.
 export function spitPatrol(d, route, seaward) {
   const path = bends(route);
-  d.path(path,9.8,P.gravel,.046);
+  course(d,path,9.8,P.gravel,.046);
   d.road(path,7.7,paint(0x89857c,P.old),.062);
   const shrubs = bends(seaward);
   let travelled = 0, next = 3;
@@ -163,7 +195,7 @@ export function spitPatrol(d, route, seaward) {
 export function spitMargins(d) {
   // Connect both edges of the patrol loop to the inward haul road.
   const way = [[-272,86],[-262,104],[-240,116],[-42,116],[180,116],[214,108]];
-  d.path(way,7.6,P.gravel,.057);
+  course(d,way,7.6,P.gravel,.057);
   d.road(way,5.8,paint(0x817c6e),.072);
   // A dusty entrance apron follows the truck turn into the fence gap.
   d.plate(-40,105,14.5,17,P.gravel,.08);

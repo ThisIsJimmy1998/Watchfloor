@@ -424,10 +424,20 @@ export function createWorldGround(native = null) {
     }
     return current;
   }
+  // A held view only needs a draw when there is work it can actually do.
+  // Do not poll the diagnostic stats or keep redrawing for workers in flight.
+  const store = geo.store;
+  let opening = false, blocked = 0, building = 0, waiting = 0, revision = 0;
+  function surveyPending() {
+    return store.state === 'open' && (opening || store.arrived > blocked || store.pending() < waiting ||
+      store.building() < building || (surveyed && plants.deferred));
+  }
+
   // The surveyed country for a picture whose camera is placed: called before update(), which then keeps the sheet and the
   // coast in step with it. `eye` is the free look's camera ({alt}) or null for a picture of the ground, `sight` how
   // steep the line of sight is there. Returns whether the survey covers the picture.
   function survey(renderer, {frame, camera, height, scenes, aim, eye = null, sight = 0, pixel = 0, reach, weather = null}) {
+    const before = store.version, queued = store.arrived, covered = surveyed, completed = store.building() < building;
     geo.upload(renderer);
     built = padsOf(scenes.filter(s => !s.ground?.yields), pads, mainlandOf);
     const sun = weather?.sun?.y ?? 1, home = scenes.map(s => s.ground?.lands?.find(l => l.mainland && !l.mesh.userData.yields)).find(Boolean);
@@ -447,8 +457,14 @@ export function createWorldGround(native = null) {
     if (surveyed) for (const s of scenes) if (s.ground && s.entry) { yieldPlain(s.entry.scn.group, s.ground); yieldTraffic(s.entry.scn.group, s.ground); }
     const about = {frame, camera, eye: camera.position, aim, angle: 2 / (camera.projectionMatrix.elements[5] * height), pixel, claims: built.concat(standingPiers(scenes)), night: geo.uniforms.gLights.value,
       curve: eye ? {x: aim.x, z: aim.z, k: 1 / (2 * 6371008.8)} : null};
-    if (surveyed) { towns.update(about); plants.update(about); }
-    if (surveyed) land.mesh.visible = false;
+    let planted = false;
+    if (surveyed) { towns.update(about); planted = plants.update(about); land.mesh.visible = false; }
+    // Uploads advance the store version even for open water. If the cache
+    // could take no tiles, wait for a new arrival or camera movement.
+    blocked = store.version === before ? queued : 0;
+    opening = store.state === 'opening';
+    building = store.building(); waiting = store.pending();
+    if (covered !== surveyed || store.version !== before || completed || planted) revision++;
     return surveyed;
   }
   function dispose() {
@@ -460,7 +476,7 @@ export function createWorldGround(native = null) {
     land.mask.dispose();
     for (const m of [sea.mesh, land.mesh]) m.material.dispose();
   }
-  return {sea: sea.mesh, land: country, sheet: land.mesh, landMask: land.mask, towns: towns.group, chart, update, survey, geo, landStats: () => { const land = geo.stats(); return {...land, pending: land.pending + (surveyed ? plants.stats().left : 0), planted: plants.stats().squares}; }, dispose, coast: field, field: () => current};
+  return {sea: sea.mesh, land: country, sheet: land.mesh, landMask: land.mask, towns: towns.group, chart, update, survey, surveyPending, surveyVersion: () => revision, geo, landStats: () => { const land = geo.stats(); return {...land, tilePending: land.pending, pending: land.pending + (surveyed ? plants.stats().left : 0), planted: plants.stats().squares}; }, dispose, coast: field, field: () => current};
 }
 // A scene on a mapped coast draws a flat copy of it where there is no survey, and puts it away where there is: its land that
 // `yields`, and all of a scene whose ground is `whole` but what is marked `real` (it stands where the thing itself does).

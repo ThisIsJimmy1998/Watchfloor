@@ -2,7 +2,7 @@
 // The same draft goes under both views. No use of the exercise RNG here.
 import * as THREE from 'three';
 import {serviceBends} from './reef-spit.js';
-import {tone} from './target-core.js';
+import {tone, unitBox} from './target-core.js';
 import {hash, paint, P} from './target-works.js';
 import {delivery, liftTruck, pedestrian, planted, quayRamp, serviceStrip, sportsField, stockpile,
   truckBays, vaultDetails, yardRoads} from './harbour-detail.js';
@@ -122,7 +122,8 @@ export function streetGrid(d) {
     [-320, -379, -320, -226, 6], [70, -379, 70, -226, 6], [360, -379, 360, -226, 7],
     [-640, -226, -640, 0, 6], [330, -226, 330, 12, 6], [590, -226, 590, -40, 6],
     [529,-379,529,-297,7], [529,-297,726,-297,7], [360,-379,529,-379,6],
-    [360,-262,414.5,-262,7], [481.3,-261,590,-226,7],
+    // Both drives stop at the edges of the 60 m bowser slab centred at x = 448.
+    [360,-262,414.5,-262,7], [481.3,-261,590,-226,7,{x:478,height:.05}],
     [726, -297, 726, -226, 6], [775,-379,775,-226,6], [820, -226, 820, -140, 6], [1215, -226, 1215, -140, 6],
     [1500, -226, 1500, -140, 7], [-137, -300, -137, -226, 6], [233, -300, 233, -226, 6],
     [-320, -371, 249, -371, 6], [249, -371, 249, -300, 6], [1215, -365, 1215, -226, 7], [1215, -365, 1397, -365, 6],
@@ -302,14 +303,16 @@ export function centralCourts(d) {
     windbreak(d, (a + b) / 2, -361, b - a, 704 + b, 0, 4.75);
   for (const [a,b] of [[-304,-59],[91,218],[242,340]])
     d.plate((a + b) / 2, -313, b - a, 3.61, fresh, .073);
-  d.plate(-169, -340, 274, 54, field[1], .028);
+  d.plate(-172, -340, 268, 54, field[1], .028);
   for (const x of [-250, -170, -90]) {
     d.plate(x, -328, 62, 2.3, P.kerb, .074);
     d.plate(x, -321, 2.3, 26, P.kerb, .078);
     for (const s of sides) planted(d, x + 18 * s, -321, 21, 6.5, 407 + x + s);
   }
   for (const x of [-298, -211, -131, -48]) d.plate(x, -338, 3.2, 52, P.gravel, .066);
-  d.plate(-1, -352, 92, 19, P.track, .034);
+  // Track ends at the edge of the hardstand. Keep the court faces clear.
+  d.plate(-42.5, -352, 9, 19, P.track, .034);
+  d.plate(41.5, -352, 7, 19, P.track, .034);
   planted(d, 53, -341, 44, 6, 417, turn, true);
   windbreak(d, 84, -341, 52, 587, turn);
   d.plate(120, -341, 59, 4.5, P.kerb, .067);
@@ -357,11 +360,124 @@ function courtAccess(d) {
   }
   for(const [x,z,length,seed] of [[452,-358,108,258],[417,-242,94,417],[393,-333,38,716]])
     windbreak(d,x,z,length,seed,x===393?turn:0,4.83);
-  for(const [x,z] of [[391,-279],[477,-279],[508,-311]]) {
+  // Leave a walkable gap alongside the pump house's cooling fans.
+  for(const [x,z] of [[391,-279],[477,-279],[508,-308]]) {
+    d.claim(x,z,10,5.8);
     d.plate(x,z,10,5.8,P.concrete,.09);
     d.box(x,z,4.7,2.1,2.35,P.wall);
-    d.box(x,z,5,2.55,.34,P.roofGrey,2.31);
+    d.box(x,z,4.78,2.18,.33,P.old,.08);
+    d.box(x,z,5,2.55,.19,P.roofGrey,2.31);
+    d.box(x,z,4.96,2.43,.1,P.roofDark,2.22);
+    for (const s of sides) {
+      d.box(x-1.2,z+s*1.1,1.19,.12,2.07,P.dark,.1);
+      d.box(x-1.2,z+s*1.18,1.05,.07,2,P.roofBlue,.12);
+      d.box(x+.84,z+s*1.1,2.1,.12,.77,P.dark,1.16);
+      for(let k=0;k<4;k++) d.box(x+.84,z+s*1.18,2,.1,.062,P.steel,1.23+k*.19);
+      d.box(x+s*2.37,z,.11,1.31,.47,P.steel,1.52);
+    }
+    for(let k=-3;k<=3;k++) d.box(x+k*.68,z,.055,2.54,.046,P.galv,2.49);
   }
+}
+
+// The browser, shadow caster and native camera share the silhouette of
+// Art/Tank/PumpHouse.blend. The two reef sites replace this range in Unreal.
+function pumpHouse(d) {
+  d.box(0,0,9.9,8.4,.19,P.old);
+  d.box(0,0,9,7,3.12,P.cream,.18);
+  d.box(0,0,9.08,7.08,.48,P.render,.17);
+  d.taper(0,0,7,9,.56,P.cream,3.29,Math.PI/2,0,1);
+  d.lie(-4.52,0,.4,.36,P.steel,1.82);
+  for (const s of [-1,1]) {
+    const t=s*3.56;
+    d.put(unitBox,P.roofGrey,0,3.58,s*1.99,9.76,.16,4.08,0,0,s*.155);
+    d.box(0,s*3.98,9.78,.13,.18,P.roofDark,3.14);
+    d.box(-2.35,t,2.58,.13,2.78,P.dark,.18);
+    for (const i of [-1,1]) {
+      d.box(-2.35+i*.61,t+s*.08,1.16,.08,2.59,P.roofBlue,.22);
+      d.box(-2.35+i*.61,t+s*.14,.86,.07,.42,P.glass,2.04);
+    }
+    d.box(-2.35,t+s*.21,2.96,.69,.12,P.steel,2.98);
+    d.box(1.61,t,3.54,.19,1.04,P.dark,1.91);
+    for (let i=0; i<4; ++i) d.box(1.61,t+s*.13,3.44,.12,.09,P.galv,2+i*.24);
+    d.box(s*4.53,0,.14,3.24,.54,P.dark,2.57);
+    d.box(s*4.53,0,.11,3.27,.09,P.galv,2.8);
+  }
+  d.box(0,0,9.8,.32,.18,P.steel,3.82);
+  d.box(1.04,5.53,4.4,2.65,.22,P.concrete);
+  d.box(1.04,5.53,3.94,1.94,1.32,P.roofGrey,.21);
+  for (const u of [.14,1.94]) {
+    d.cyl(u,5.53,.72,.13,P.dark,1.53);
+    d.cyl(u,5.53,.18,.1,P.galv,1.66);
+  }
+}
+
+export function reefManifold(d, {cols, rows, r, h, pitch, l}, onPump) {
+  const pump=l/2+8;
+  d.claim(pump,1.6,10,11.6,.5);
+  // Match the nozzle on the scaled Blender tank. End each branch at
+  // its own header, then collect the rows inside the containment wall.
+  const y = .7*h/11, firstX = -(cols-1)*pitch/2;
+  const trunk = l/2-1.8, header = j => (j+1-rows/2)*pitch-1;
+  function supports(x0,z0,x1,z1) {
+    const n = Math.ceil(Math.hypot(x1-x0,z1-z0)/6);
+    for (let i=0; i<n; i++) {
+      const f=(i+.5)/n, x=x0+f*(x1-x0), z=z0+f*(z1-z0);
+      d.box(x,z,.64,.64,y-.18,P.concrete);
+      d.box(x,z,.49,.49,.12,P.steel,y-.18);
+    }
+  }
+  for (let j=0; j<rows; j++) {
+    const tz=(j-(rows-1)/2)*pitch, end=header(j);
+    for (let i=0; i<cols; i++) {
+      const tx=firstX+i*pitch;
+      const from=tz+r-.1;
+      d.lie(tx,(from+end)/2,.18,end-from,P.pipe,y,Math.PI/2);
+      d.lie(tx,end-.52,.27,.14,P.steel,y,Math.PI/2);
+    }
+    d.lie((firstX+trunk)/2,end,.22,trunk-firstX+.36,P.pipe,y);
+    supports(firstX,end,trunk,end);
+  }
+  const lo=Math.min(header(0),0), hi=Math.max(header(rows-1),0);
+  d.lie(trunk,(lo+hi)/2,.23,hi-lo+.44,P.pipe,y,Math.PI/2);
+  supports(trunk,lo,trunk,hi);
+  // A sleeved riser and bridge clear the 1.3 m wall. The receiving
+  // collar on the west facade of both pump houses is at 1.82 m.
+  d.cyl(trunk,0,.225,2.02-y,P.pipe,y);
+  d.cyl(trunk,0,.31,.11,P.steel,1.22);
+  const wall=pump-4.5;
+  d.lie((trunk+wall)/2,0,.22,wall-trunk+.36,P.pipe,1.82);
+  for (const u of [trunk+.6,wall-.75]) {
+    d.lie(u,0,.29,.13,P.steel,1.82);
+    d.box(u,0,.3,.47,1.57,P.galv);
+    d.box(u,0,.64,.76,.26,P.concrete);
+  }
+  const start=d.kit.triangles;
+  d.in(pump,0,0,()=>pumpHouse(d));
+  onPump(start,d.kit.triangles,pump,0);
+}
+
+// Cut each court out of the concrete instead of drawing one thin surface
+// over another. Even centimetres of separation can disappear at long range.
+export function courtPad(d, x, z, width, depth, rows) {
+  d.claim(x, z, width, depth);
+  const left = x - width / 2, right = x + width / 2;
+  function pave(a, b, near, far) {
+    if (b > a && far > near)
+      d.plate((a+b)/2, (near+far)/2, b-a, far-near, P.concrete, .05);
+  }
+  let edge = z - depth / 2;
+  for (const [v, ...centres] of rows) {
+    pave(left, right, edge, v-9.5);
+    let u = left;
+    for (const centre of centres) {
+      pave(u, centre-16, v-9.5, v+9.5);
+      d.court(centre, v, 0, true);
+      u = centre + 16;
+    }
+    pave(u, right, v-9.5, v+9.5);
+    edge = v + 9.5;
+  }
+  pave(left, right, edge, z+depth/2);
 }
 
 export function eastCourts(d) {

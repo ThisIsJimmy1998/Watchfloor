@@ -211,9 +211,24 @@ export function plantLevels(group, stands, {pixels = 92, limit = Infinity, shade
   });
   const last = {pose: new THREE.Matrix4(), projection: new THREE.Matrix4(), model: new THREE.Matrix4(), curve: [NaN, 0, 0]};
   lod.update = camera => {
-    const world = lod.matrixWorld;
-    if (last.pose.equals(camera.matrixWorldInverse) && last.projection.equals(camera.projectionMatrix) && last.model.equals(world)
+    const world = lod.matrixWorld, settled = camera.userData.settled === true;
+    // The survey can replace the surrounding terrain after the first frame.
+    // Filter the original roots once per boundary change, before separating
+    // them into near and far buffers. Several stands can share a far buffer.
+    let changed = false;
+    for (const stand of plants) {
+      const view = stand.near.userData.instanceView;
+      if (stand.view === view && stand.revision === view?.revision) continue;
+      stand.view = view;
+      stand.revision = view?.revision;
+      stand.excluded = view && new Uint8Array(stand.close.length);
+      if (view) for (let i = 0; i < stand.close.length; i++)
+        stand.excluded[i] = !view.scale(stand.at[4*i], stand.at[4*i+2]);
+      changed = true;
+    }
+    if (!changed && last.settled === settled && last.pose.equals(camera.matrixWorldInverse) && last.projection.equals(camera.projectionMatrix) && last.model.equals(world)
       && last.curve[0] === CURVE[0] && last.curve[1] === CURVE[1] && last.curve[2] === CURVE[2]) return;
+    last.settled = settled;
     last.pose.copy(camera.matrixWorldInverse);
     last.projection.copy(camera.projectionMatrix);
     last.model.copy(world);
@@ -222,9 +237,10 @@ export function plantLevels(group, stands, {pixels = 92, limit = Infinity, shade
     const focal = camera.projectionMatrix.elements[5], v = camera.matrixWorldInverse.elements;
     const furthest = camera.isPerspectiveCamera ? limit * focal / 2 : Infinity;
     const used = new Map(fars.map(o => [o, 0]));
-    for (const {near, far, close, at, reach, pose, tint} of plants) {
+    for (const {near, far, close, at, reach, pose, tint, excluded} of plants) {
       let a = 0, b = used.get(far);
       for (let i = 0; i < close.length; i++) {
+        if (excluded?.[i]) continue;
         const s = at[4 * i + 3];
         eye.set(at[4 * i], at[4 * i + 1], at[4 * i + 2]).applyMatrix4(world);
         if (CURVE[2]) eye.y -= CURVE[2] * ((eye.x - CURVE[0]) ** 2 + (eye.z - CURVE[1]) ** 2);
@@ -234,7 +250,9 @@ export function plantLevels(group, stands, {pixels = 92, limit = Infinity, shade
         if (depth - shape.radius > furthest || !frustum.intersectsSphere(shape)) continue;
         // Height of the plant in a frame 1000 pixels tall.
         const tall = 500 * focal * 2 * s / (camera.isPerspectiveCamera ? Math.max(1, depth) : 1);
-        close[i] = tall > pixels * (close[i] ? .86 : 1) ? 1 : 0;
+        // Keep the margin in motion. A held exposure uses the same threshold
+        // as its first look, regardless of which direction the lens travelled.
+        close[i] = tall > pixels * (!settled && close[i] ? .86 : 1) ? 1 : 0;
         const mesh = close[i] ? near : far, o = close[i] ? a++ : b++;
         for (let j = 0; j < 16; j++) mesh.instanceMatrix.array[16 * o + j] = pose[16 * i + j];
         for (let j = 0; j < 3; j++) mesh.instanceColor.array[3 * o + j] = tint[3 * i + j];
@@ -261,9 +279,24 @@ export function plantLevels(group, stands, {pixels = 92, limit = Infinity, shade
 // and the coconuts of the field and of its roads over another.
 export function canopy(group, field, trees, leaves, palms = []) {
   const matrix = new THREE.Matrix4(), scale = new THREE.Vector3(), tint = new THREE.Color(), stands = [];
+  const edge = field.id === 'BASA' || field.id === 'BAUTISTA';
   const broad = trees.filter(t => !t.palm), dome = t => hash(t.x, t.z) < .58;
   const coco = [...trees.filter(t => t.palm).map(t => ({...t, size: 9 + .92 * t.r})), ...palms.map(t => ({...t, size: 7 + .82 * t.r}))];
-  function sow(name, lists, models, model) {
+  function palm(level) {
+    const shape = coconut(level, 4);
+    if (!edge) return shape;
+    // The head shades the top of the stem. Use the bark tile to leave
+    // the arching fronds lit on both sides of the level transition.
+    const {position, uv, color} = shape.attributes;
+    for (let i = 0; i < position.count; i++) {
+      const tile = Math.floor(uv.getX(i) * GRID) + GRID * Math.floor(uv.getY(i) * GRID);
+      if (tile !== TILE.BARK) continue;
+      const shade = 1 - .67 * THREE.MathUtils.smoothstep(position.getY(i), .86, 1);
+      color.setXYZ(i, color.getX(i)*shade, color.getY(i)*shade, color.getZ(i)*shade);
+    }
+    return shape;
+  }
+  function sow(name, lists, models, model, variation) {
     const all = lists.flat();
     if (!all.length) return;
     const far = plantMesh(model(), leaves, all.length);
@@ -272,7 +305,13 @@ export function canopy(group, field, trees, leaves, palms = []) {
       const near = plantMesh(models[k](), leaves, list.length);
       list.forEach(({x, y, z, r, size = r}, i) => {
         matrix.makeRotationY(hash(x, z) * 6.28);
-        matrix.scale(scale.set(size * (.84 + .44 * hash(z, 55)), size * (.87 + .3 * hash(x, 29)), size));
+        // Vary equal-height neighbours while keeping each tree's silhouette
+        // and root position consistent through the switch to the far mesh.
+        const spread = edge ? (hash(x + 37, z) - .5) * variation : 0;
+        matrix.scale(scale.set(
+          size * (.84 + .44 * hash(z, 55)) * (1 + spread),
+          size * (.87 + .3 * hash(x, 29)) * (1 - .5 * spread),
+          size * (1 + .55 * spread)));
         near.setMatrixAt(i, matrix.setPosition(x, y - field.elevation, z));
         const light = .8 + .4 * hash(i, 87), warmth = .24 * (hash(i, 86) - .5);
         near.setColorAt(i, tint.setRGB(light + warmth, light, light - .41 * warmth));
@@ -285,7 +324,7 @@ export function canopy(group, field, trees, leaves, palms = []) {
     }
     for (const mesh of [far, ...stands.filter(s => s.far === far).map(s => s.near)]) { mesh.name = name; mesh.castShadow = true; }
   }
-  sow('outer foliage', [broad.filter(dome), broad.filter(t => !dome(t))], [() => broadleaf('dome', 1, 1), () => broadleaf('umbrella', 1, 2)], impostor);
-  sow('coconut palms', [coco], [() => coconut(1, 4)], () => coconut(-1, 4));
+  sow('outer foliage', [broad.filter(dome), broad.filter(t => !dome(t))], [() => broadleaf('dome', 1, 1), () => broadleaf('umbrella', 1, 2)], impostor, .28);
+  sow('coconut palms', [coco], [() => palm(1)], () => palm(-1), .16);
   if (stands.length) plantLevels(group, stands, {limit: 5200}).position.y = field.elevation;
 }

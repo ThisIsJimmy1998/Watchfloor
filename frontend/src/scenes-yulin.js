@@ -13,6 +13,7 @@ import {random, rounded, sea, land, rect, dress, raised, shelf, blob, shallows, 
 import {berthsOf, column, harbourReserve, serviceBasin, sortieTraffic} from './yulin-harbour.js';
 import {floatDock, southPier, shoreWorks, workPontoon} from './yulin-service.js';
 import {portLife} from './yulin-life.js';
+import {stormBuoy} from './yulin-mooring.js';
 import {compactKit} from './coastal-batches.js';
 import {streetDraft} from './yulin-streets.js';
 import {eastLand, eastSouth, eastPiers, eastBreakwaters, westLand, westRound, westIsles, westPiers, yalongPiers, westBreakwaters} from './yulin-coast.js';
@@ -155,17 +156,38 @@ function portDetails(group,d) {
 // Use the original outline, including dock cutouts, and the same pour
 // grid from both east-base origins. Align each finger to its own joints.
 // Both go with the block they stand in: `block` names it where the middle of the outline does not say.
-function hardstand(g,site,points,surface,kind,x=0,z=0,yaw=0,block) {
+function hardstand(g,site,points,surface,kind,x=0,z=0,yaw=0,block,grid=block) {
   const b=block ? site.named(block) : site.at(points.reduce((n,p)=>n+p[0]/points.length,0),points.reduce((n,p)=>n+p[1]/points.length,0));
-  land(g,points.map(p=>b.map(...p)),surface).userData.paving={kind,origin:b.map(x,z),yaw:yaw+b.yaw};
+  const frame=grid ? site.named(grid) : b;
+  land(g,points.map(p=>b.map(...p)),surface).userData.paving={kind,origin:frame.map(x,z),yaw:yaw+frame.yaw};
 }
+// Match both endpoints in the original survey, before shifting either harbour
+// into scene metres. The rest of each outline keeps its beach response.
+function shoreResponse(coast, section, response) {
+  const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+  return coast.map((point, i) => {
+    const next = coast[(i + 1) % coast.length];
+    return section.some((a, j) => j + 1 < section.length && same(a, point) && same(section[j + 1], next)) ? response : 1;
+  });
+}
+const coastSurf = new Map([
+  // Armour stone between the submarine piers, concrete on the east base quay.
+  [westLand[0], shoreResponse(westLand[0], [[-737,-1355], [-689,-1164], [-522,-585], [-465,-417]], .55)],
+  [eastLand[0], shoreResponse(eastLand[0], [[-133,-1591], [722,-1228], [1050,-1095]], 0)],
+]);
+
 // The mapped coast, laid flat for the water's chart and for a picture without a survey. Where the survey is drawn these
 // pieces are not (`yields`, world-ground.js): the real shore, valleys and hills stand in their place.
 function coastland(g, pieces, move, options = {}) {
-  pieces.forEach((points, i) => { land(g, move(points), {color: FOREST, kind: 'scrub', edge: 'beach', mainland: i === 0 && !options.outer, ...options}).userData.yields = true;
+  pieces.forEach((points, i) => {
+    land(g, move(points), {color: FOREST, kind: 'scrub', edge: 'beach', mainland: i === 0 && !options.outer,
+      surf: coastSurf.get(points), ...options}).userData.yields = true;
     // (the survey's own land-cover map is five years old: ground made since then is sea in it. A bare fill just over the
     // water lies there inside the mapped coast, under everything the survey does know, and shows only where that is nothing)
-    const fill = land(g, move(points), {h: .42, color: FILL, sar: .3, ir: .55, kind: 'sand', edge: 'none'}); fill.userData.yields = 'fill'; fill.visible = fill.castShadow = false; });
+    // The mapped coast above owns the water depth along this same outline.
+    const fill = land(g, move(points), {h: .42, color: FILL, sar: .3, ir: .55, kind: 'sand', edge: 'none', chartPoints: false});
+    fill.userData.yields = 'fill'; fill.visible = fill.castShadow = false;
+  });
 }
 // Ground the yard holds level, noted for the surveyed terrain once the scene is finished (geo-terrain.js padsOf).
 function hold(g, site, levels, standing, piers = []) {
@@ -231,9 +253,9 @@ export function eastBase(g, rnd, point, {alongside = [], extra} = {}) {
   coastland(g, eastLand, move); coastland(g, eastSouth, move, {outer: true});
   { const hr = random('yulin/hills'); for (const [x, z, rx, rz, relief] of [[640, -2050, 500, 300, 120], [2350, 260, 600, 700, 260], [1500, 1650, 330, 520, 130], [1450, -2800, 600, 360, 160], [-2300, -1480, 170, 200, 40]]) land(g, rounded(blob(x - point[0], z - point[1], rx, rz, hr, 14, .22)), {h: 3.02, color: FOREST, kind: 'scrub', relief}).userData.yields = true; }
   hardstand(g, site, yard, {h: YARD, color: APRON, sar: .22, kind: 'concrete', edge: 'none'}, 8, 0, 0, 0, 'yard');
-  // The wharf's deck in its two strips, the quay and the marshalling lanes, run together behind the real quay.
+  // The lanes now touch the quay. Share its paving frame across the join, keeping each strip in its surveyed position.
   hardstand(g, site, rect(-622, -262.2, 622, QUAY), {h: DECK, color: QUAYSIDE, sar: .22, kind: 'concrete', edge: 'wall'}, 9, 0, 0, 0, 'quay');
-  hardstand(g, site, rect(-622, -520, 622, -399.8), {h: DECK, color: QUAYSIDE, sar: .22, kind: 'concrete', edge: 'none'}, 9, 0, 0, 0, 'lanes');
+  hardstand(g, site, rect(-622, -520, 622, -399.8), {h: DECK, color: QUAYSIDE, sar: .22, kind: 'concrete', edge: 'none'}, 9, 0, 0, 0, 'lanes', 'quay');
   hardstand(g, site, rect(-640, -400, 640, -262), {h: DECK, color: QUAYSIDE, sar: .22, kind: 'concrete', edge: 'none'}, 9, 0, 0, 0, 'store');
   hardstand(g, site, rect(706, -350, 744, 270), {h: 3.6, color: 0xb0aa9b, sar: .22, kind: 'concrete', edge: 'wall'}, 13, 725, -321, 0, 'fuel');
   const lights = lightsOf(), {d,crowns,finish}=streetDraft(g,lights,true,site);
@@ -246,7 +268,7 @@ export function eastBase(g, rnd, point, {alongside = [], extra} = {}) {
   d.in(0, oz, 0, () => {
     for (const [z, w] of [[-229, 66], [-460, 120], [-331, 138]]) d.claim(0, z, 1290, w + 6, 0);
     details.quayEdge();
-    for (let x = -620; x < 630; x += 10) for (const [z, w] of [[-229, 66], [-460, 120], [-331, 138]]) d.plate(x, z, .16, w, P.joint, .04); for (let z = -510; z < QUAY; z += 10) d.plate(0, z, 1280, .16, P.joint, .04);
+    // The deck material draws the 10 m pours in both cameras. Only the rails and paint sit on top.
     d.rails(-628, QUAY - 9, 628, QUAY - 9); d.line(-636, QUAY - 44, 636, QUAY - 44, .3, white, .06, 6, 6);
     [-270, 0, 270].forEach((x, i) => { details.portal(x, QUAY - 9, {slew: i === 1 ? Math.PI : 0, paintOf: i === 1 ? P.crane : rgb(0xc65b48, .98)}); d.stain('grime', x, QUAY - 9, 60, 13); });
     for (const x of [-540, -270, 0, 270, 540]) { d.line(x, QUAY - 3.2, x, QUAY - 20, .6, yellow, .06); d.line(x - 5, QUAY - 20, x + 5, QUAY - 20, .6, yellow, .06); }
@@ -425,7 +447,7 @@ export const yulin = {
     const moorings = [[-520, -520, 70], [-170, -360, 95], [230, -480, 80], [560, -300, 110]];
     // The storm moorings are fixtures: a buoy lies off each ship's bow when she is there and on its own when she is not.
     const buoys = d => { for (const [x, z, h] of moorings) { const a = h * Math.PI / 180, bx = x + Math.sin(a) * 136, bz = z - Math.cos(a) * 136;
-      d.cyl(bx, bz, 3, 1.9, P.orange, -.5); d.cyl(bx, bz, 3.1, .3, P.dark, .6); d.box(bx, bz, 1.2, 1.2, .9, P.dark, 1.4); }
+      stormBuoy(d, bx, bz); }
       for (const [x, z, c] of [[-190, 420, P.red], [190, 400, P.green], [-170, -60, P.red], [170, -80, P.green], [-190, 900, P.red], [190, 880, P.green]]) { d.cyl(x, z, 1.3, 1.6, c, -.3); d.pole(x, z, .25, 3.4, c, 1.3); } };
     const {site} = eastBase(g, random('yulin/east'), STANDS.SORTIE.point, {alongside: BERTHS.map(() => v === 'different' && !ccd), extra: buoys});
     const berths = berthsOf(site), atPier = () => berths.map(({x, z, heading}) => g.add(ship('lhd', x, z, heading)));
@@ -622,7 +644,11 @@ export const yulin = {
     westLighting(lights, piers, south, site);
     portLife(g,false,site);
     finish();
-    hold(g, site, westLevels, [...westPiers, ...yalongPiers, ...westBreakwaters].map(p => move(p)[0]));
+    // The survey resolves the six finger piers as wooded strips of land.
+    // Keep the surveyed shore up to each root. The 34 m margin of the
+    // water cut reaches back to that root, leaving the concrete deck above.
+    hold(g, site, westLevels, [...westPiers, ...yalongPiers, ...westBreakwaters].map(p => move(p)[0]),
+      BOATS.map(axis => pierWater(axis, move, 34)));
     portMesh(g,d,details);
     const at = (x, z, block) => site.point(x, z, block);
     // ---- the boats

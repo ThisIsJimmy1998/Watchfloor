@@ -145,5 +145,5 @@ export function townLife(group,{roads=[],walks=[],highDetail=16,capacity=128}={}
     layer.clear();
     batches.clear();
   }
-  return {update,dispose,get walkers(){return count;},get vehicles(){return cars.count;}};
+  return {update,dispose,prepareTraffic:cars.prepareRows,get walkers(){return count;},get vehicles(){return cars.count;}};
 }

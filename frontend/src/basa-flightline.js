@@ -55,6 +55,29 @@ export function basaInfield(field) {
           float mown=1.;
           vec3 grass=col;
           ${cutGrass('BASA')}
+          // At wheel height the grass hides the mowing seams.
+          // Keep the moisture tint, soften variation along the ground and filter
+          // short tufts over several points on the pixel's long axis.
+          if (wfSensor<.5) {
+            vec2 gx=dFdx(strip), gy=dFdy(strip);
+            vec2 span=dot(gx,gx)>dot(gy,gy)?gx:gy;
+            float narrow=abs(gx.x*gy.y-gx.y*gy.x)/max(.0001,wfPixel);
+            float grazing=1.-smoothstep(.018,.085,narrow/max(.0001,wfPixel));
+            lumpy*=1.-.92*grazing;
+            if (grazing>.001) {
+              vec3 cover=mix(vec3(.087,.113,.036),vec3(.045,.099,.033),catchment*damp);
+              cover*=.85+.30*grove;
+              float detail=1.-smoothstep(1.,4.,wfPixel);
+              vec2 uv=strip/16.;
+              float level=max(0.,log2(max(narrow,wfPixel*.164)*256./16.));
+              vec4 fleck=vec4(0.);
+              for(int tap=0;tap<4;tap++)
+                fleck+=.25*textureLod(wfGrainMap,uv+(float(tap)-1.5)*span/64.,level);
+              cover*=1.+detail*(.93*(fleck.r-.5)+.34*(fleck.g-.5));
+              cover+=detail*vec3(.037,.025,.006)*smoothstep(.48,.75,fleck.b);
+              grass=mix(grass,cover,.82*grazing);
+            }
+          }
           col=grass;
         }
       `);

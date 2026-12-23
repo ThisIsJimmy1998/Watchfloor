@@ -13,7 +13,7 @@ import {setCurve} from '../src/earth-curve.js';
 import {actor} from '../src/street-actors.js';
 import {waterTower} from '../src/airfield-detail.js';
 import {apronShades} from '../src/airfield-canopy.js';
-import {navigationAids} from '../src/field-navigation.js';
+import {batchFieldFixtures, navigationAids} from '../src/field-navigation.js';
 import {draft} from '../src/target-works.js';
 import {encodeMesh, groundProjection, unrealCamera} from '../src/unreal-camera.js';
 
@@ -398,6 +398,14 @@ test('a satellite uses native pixels and recovers the exact held sample across a
   assert.deepEqual(restored,[saved]);
   feed.finishOrbital(ctx,{...look,cover:.8},42,false);
   assert.equal(restored.length,1);
+  // The same orbital sample must allow newly arrived surveyed terrain
+  // through, then retain the completed image on subsequent draws.
+  const refined={};
+  ctx.getImageData=()=>refined;
+  feed.finishOrbital(ctx,{...look,cover:.8},42,false,1);
+  assert.deepEqual(restored,[saved]);
+  feed.finishOrbital(ctx,{...look,cover:.8},42,false,1);
+  assert.deepEqual(restored,[saved,refined]);
   feed.clear();
   orbital(42);
   assert.equal(layer.visible,false);
@@ -415,7 +423,12 @@ test('traffic keeps its paint, world pose and active slots while sharing native 
   t.after(()=>{cars.dispose(); cars.material.dispose(); g.dispose();});
   cars.userData.trafficBody='car';
   cars.position.set(1,0,0);
-  cars.count=4;
+  // The terrain pass masks an out-of-bounds slot by collapsing its basis.
+  // Its position is still visible, but Unreal rejects the zero-scale pose
+  // and withholds depth for every other object in the frame.
+  cars.count=5;
+  cars.setMatrixAt(4,new THREE.Matrix4().makeScale(0,0,0).setPosition(-.75,0,0));
+  cars.setColorAt(4,new THREE.Color(0x0000ff));
   for (const [i,x] of [0,-1,-2,1000].entries()) {
     cars.setMatrixAt(i,new THREE.Matrix4().makeTranslation(x,0,0));
     cars.setColorAt(i,new THREE.Color(i===2?0x00ff00:0xff0000));
@@ -627,6 +640,73 @@ test('the tower is rendered once and a small pan cannot move its tank independen
   await settle();
 });
 
+test('fifteen localiser feet and mast caps follow the original pitch inside the gravel pad', () => {
+  const group=new THREE.Group();
+  navigationAids(group,0).localiser(draft(),-1610,0);
+  const {geometry}=group.getObjectByName('localiser array');
+  const p=geometry.attributes.position, feet=new Set(), caps=new Set();
+  for (let i=0; i<p.count; i++) {
+    const x=p.getX(i), y=p.getY(i), z=p.getZ(i);
+    assert.ok(Math.abs(x)<4 && Math.abs(z)<22 && y>=0 && y<=2.601);
+    const station=Math.round(z/2.8), offset=Math.abs(z-2.8*station);
+    if (y<.001 && offset<.4) feet.add(station);
+    if (y>2.599 && offset<.11) caps.add(station);
+  }
+  const expected=new Set(Array.from({length:15},(_,i)=>i-7));
+  assert.deepEqual(feet,expected);
+  assert.deepEqual(caps,expected);
+});
+
+test('the localiser shares one WFR1 upload across both ends and follows the curved fallback', async t => {
+  const {feed,state,camera}=rig(t);
+  const parent=new THREE.Group(), station=navigationAids(parent,3.4), works=draft();
+  for (const u of [-1610,1610]) station.localiser(works,u,0);
+  // The shared static draft still owns two gravel pads and their clearances.
+  assert.equal(works.kit.triangles,4);
+  assert.deepEqual(works.claims.map(c=>c.slice(0,4)),[[-1610,0,8,27],[1610,0,8,27]]);
+  batchFieldFixtures(parent);
+  const row=parent.getObjectByName('localiser array'), g=row.geometry;
+  const bytes=Buffer.from(encodeMesh(g,row.material));
+  assert.equal(bytes.toString('ascii',0,4),'WFR1');
+  const id=Buffer.from(await webcrypto.subtle.digest('SHA-256',bytes)).toString('hex');
+  const shown=[{entry:{key:'base',pir:{key:'BASE_BASA',base:'BASA'},scn:{group:parent}}}];
+  const k=1/12742000;
+  setCurve(1800,-250,k);
+  t.after(()=>setCurve());
+  state.depth=457;
+  for (const [u,fov,mode] of [[-1610,6.4,'EO'],[-1610,1.3,'EO'],[1610,1.3,'IR'],[-1610,1.3,'EO']]) {
+    camera.position.set(Math.sign(u)*1169,4.88,-120);
+    camera.lookAt(u,5.65,0);
+    camera.fov=2*Math.atan(Math.tan(fov*Math.PI/360)/camera.aspect)*180/Math.PI;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    parent.updateMatrixWorld();
+    row.parent.update(camera);
+    assert.equal(row.count,1);
+    assert.equal(row.geometry,g);
+    const fallback=new THREE.Matrix4();
+    row.getMatrixAt(0,fallback);
+    assert.equal(fallback.elements[12],u);
+    const shot={};
+    const capture=()=>feed.update({mode},57,shown,'sector',64,48,shot);
+    capture();
+    shot.sample=await shot.ready;
+    capture();
+    const packet=state.packets.at(-1), objects=packet.objects.filter(o=>o.id===id);
+    assert.equal(packet.mode,mode);
+    assert.equal(objects.length,1);
+    const native=new THREE.Matrix4().fromArray(objects[0].m);
+    for (const z of [-19.6,0,19.6]) {
+      const p=new THREE.Vector3(0,0,z).applyMatrix4(fallback);
+      p.y-=k*((p.x-1800)**2+(p.z+250)**2);
+      assert.ok(p.distanceTo(new THREE.Vector3(0,0,z).applyMatrix4(native))<.001);
+    }
+    feed.render(()=>assert.equal(row.material.colorWrite,false));
+    assert.equal(row.material.colorWrite,true);
+  }
+  assert.equal(state.uploads.filter(b=>b.equals(bytes)).length,1);
+});
+
 test('the radar rotates on one fixed bearing and a delayed response cannot freeze the aerial', async t=>{
   const {feed,state,layer,camera}=rig(t);
   const parent=new THREE.Group(), station=navigationAids(parent,3.4);
@@ -695,6 +775,83 @@ for (const mode of ['EO','IR']) test(mode+' pans from a parked turret reproject 
   assert.ok(!layer.visible);
   await settle();
 });
+
+test('wide field pans keep registered depth until rays move beyond the frame budget',async t=>{
+  const {feed,state,layer,shown,camera}=rig(t);
+  const free={fieldPixel:.0002,agl:1.15,lat:15,lon:120,fov:42};
+  const view={mode:'EO',free};
+  const draw=(time=48.2,shot)=>feed.update(view,time,shown,'sector',64,48,shot);
+  const turn=degrees=>camera.rotation.set(0,THREE.MathUtils.degToRad(degrees),0);
+  camera.position.set(0,0,10);
+  camera.aspect=1135/909;
+  camera.fov=2*THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(21))/camera.aspect));
+  camera.updateProjectionMatrix();
+  turn(0);
+  state.depth=10;
+  const shot={};
+  draw(48,shot);
+  shot.sample=await shot.ready;
+  assert.ok(shot.sample?.distances);
+  draw(48,shot);
+  const point=new THREE.Vector3(2,1,0), old=point.clone().project(camera);
+  for (const steps of [6,7,8,9]) {
+    turn(12*steps/39);
+    draw();
+    assert.equal(layer.visible,steps<=7,'pan step '+steps);
+    if (steps<=7) {
+      const {turning,warp}=layer.material.uniforms;
+      assert.ok(turning.value);
+      const p=point.clone().project(camera).setZ(1).applyMatrix3(warp.value);
+      assert.ok(Math.hypot(p.x/p.z-old.x,p.y/p.z-old.y)<1e-9);
+      feed.render(()=>assert.ok(shown[0].entry.scn.group.children[0].material.colorWrite));
+    }
+  }
+  turn(2);
+  for (const time of [47.99,48,48.5]) {
+    draw(time);
+    assert.equal(layer.visible,false);
+  }
+  for (const [obj,k,v] of [[free,'agl',2],[free,'lon',120.01],[free,'fov',41],
+    [view,'orbital',true],[view,'mode','IR'],[shot.sample,'mobile',true],
+    [shot.sample,'partial',true],[shot.sample,'distances',null],[state,'now',500]]) {
+    const saved=obj[k];
+    obj[k]=v;
+    draw();
+    assert.equal(layer.visible,false,k);
+    obj[k]=saved;
+  }
+  draw();
+  assert.ok(layer.visible);
+  const still={};
+  draw(48.2,still);
+  assert.equal(layer.visible,false);
+  const exact=await still.ready;
+  assert.ok(exact && exact.seq!==shot.sample.seq && exact.t===48.2);
+  await settle();
+});
+
+// A narrow field can fail the coverage limit even for a two-degree pan.
+// The angular ceiling still applies at a wide field of view.
+for (const [fov,angle,visible] of [[16,2,false],[85,2,true],[85,3.1,false]]) {
+  test('stationary IR turret, '+fov+'° field, '+angle+'° pan',async t=>{
+    const {feed,state,layer,shown,camera}=rig(t);
+    state.depth=10;
+    const free={fieldPixel:.0002,agl:1.15,lat:15,lon:120,fov};
+    const draw=(time,shot)=>feed.update({mode:'IR',free},time,shown,'sector',64,48,shot);
+    camera.position.set(0,0,10);
+    camera.rotation.set(0,0,0);
+    camera.fov=2*THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(fov/2))/camera.aspect));
+    camera.updateProjectionMatrix();
+    const ref={};
+    draw(50,ref);
+    ref.sample=await ref.ready;
+    draw(50,ref);
+    camera.rotateY(THREE.MathUtils.degToRad(angle));
+    draw(50.2);
+    assert.equal(layer.visible,visible);
+    await settle();
+  });
+}
 
 test('adjacent shades share one native upload and never double their trusses in a pan',async t=>{
   const {feed,layer,state,shown,camera,draw}=rig(t);
@@ -1027,4 +1184,81 @@ test('the native frame budget cannot split a row or suppress its local aircraft'
     assert.equal(other.material,original);
   });
   assert.equal(mesh.material,material);
+});
+
+test('a navigation beacon shares its grounded mesh across optical and thermal captures', async t => {
+  const {feed,state,camera,layer}=rig(t);
+  const parent=new THREE.Group(), station=navigationAids(parent,3.4), works=draft();
+  station.beacon(works,0,0);
+  const beacon=parent.getObjectByName('navigation beacon');
+  assert.equal(works.kit.triangles,0);
+  assert.equal(works.claims.length,1);
+  const {position,normal}=beacon.geometry.attributes;
+  let panels=0;
+  for (let i=0;i<position.count;i++) {
+    const x=position.getX(i), z=position.getZ(i);
+    if (Math.abs(position.getY(i)-.22)>.001 || Math.abs(normal.getY(i))>.001 ||
+        Math.abs(Math.hypot(x,z)-7)>.001) continue;
+    assert.ok(x*normal.getX(i)+z*normal.getZ(i)>6.998);
+    panels++;
+  }
+  assert.ok(panels>=24);
+  const bytes=Buffer.from(encodeMesh(beacon.geometry,beacon.material));
+  const id=Buffer.from(await webcrypto.subtle.digest('SHA-256',bytes)).toString('hex');
+  const shown=[{entry:{key:'base',pir:{key:'BASE_BASA',base:'BASA'},scn:{group:parent}}}];
+  const k=1/12742000;
+  setCurve(730,-155,k);
+  t.after(()=>setCurve());
+  state.depth=746;
+  camera.position.set(730,5,-155);
+  camera.lookAt(0,7,0);
+  camera.fov=1.3;
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+  parent.updateMatrixWorld();
+  for (const mode of ['EO','IR','EO']) {
+    const shot={};
+    feed.update({mode},57,shown,'sector',64,48,shot);
+    shot.sample=await shot.ready;
+    const packet=state.packets.at(-1);
+    assert.equal(packet.objects.length,1);
+    assert.equal(packet.objects[0].id,id);
+    assert.ok(Math.abs(packet.objects[0].m[13]-(3.4-k*(730*730+155*155)))<.001);
+    feed.update({mode},57,shown,'sector',64,48,shot);
+    assert.ok(layer.visible);
+    feed.render(()=>assert.equal(beacon.material.colorWrite,false));
+    assert.equal(beacon.material.colorWrite,true);
+  }
+  assert.equal(state.uploads.length,1);
+  assert.deepEqual(state.uploads[0],bytes);
+});
+
+test('fixed station lighting compensation affects only WFR1 thermal bytes', () => {
+  const parent=new THREE.Group(), station=navigationAids(parent,0);
+  station.localiser(draft(),0,0);
+  station.beacon(draft(),0,0);
+  station.glide(draft(),0,0);
+  for (const {geometry:g,material,name} of parent.children) {
+    const t=g.attributes.tone;
+    if (!['localiser array','navigation beacon'].includes(name)) {
+      assert.equal(g.userData.nativeTone,undefined);
+      continue;
+    }
+    const original=t.array.slice();
+    const adjusted=Buffer.from(encodeMesh(g,material));
+    const plain=Buffer.from(encodeMesh({...g,userData:{}},material));
+    assert.deepEqual(t.array,original);
+    let walls=0;
+    for (let i=0,j=12+19;i<t.count;i++,j+=24) {
+      if (Math.abs(g.attributes.normal.getY(i))<.001) {
+        const fill=(.08+.8*t.getY(i))*(1+new THREE.Color(0x888888).r)/(2*Math.PI);
+        const native=(.08+.8*adjusted[j]/255)*.29;
+        assert.ok(Math.abs(fill-native)<.001, name);
+        walls++;
+      }
+      adjusted[j]=plain[j];
+    }
+    assert.ok(walls>0);
+    assert.deepEqual(adjusted,plain);
+  }
 });

@@ -76,3 +76,70 @@ test('each tree of a stand is drawn once, as a model near the lens and a picture
     assert.deepEqual(look(1).map(k => k <= 2), [true, true]);
   } finally { near.dispose(); far.dispose(); near.geometry.dispose(); far.geometry.dispose(); }
 });
+
+test('a held canopy repeats the cold view after a moving approach and return', () => {
+  const camera = new THREE.PerspectiveCamera(26, 1.6, .1, 9000);
+  const material = new THREE.MeshBasicMaterial();
+  const near = plantMesh(coconut(1, 4), material, 2), far = plantMesh(coconut(-1, 4), material, 2);
+  for (const mesh of [near, far]) {
+    for (const [i, depth] of [610, 530].entries()) {
+      mesh.setMatrixAt(i, new THREE.Matrix4().makeScale(12, 12, 12).setPosition(0, 0, -depth));
+      mesh.setColorAt(i, new THREE.Color(1, 1, 1));
+    }
+  }
+  const lod = plantLevels(new THREE.Group(), [{near, far}]);
+  const draw = (z, settled) => {
+    camera.position.z = z;
+    camera.userData.settled = settled;
+    camera.updateMatrixWorld();
+    lod.update(camera);
+    return [near, far].map(mesh => Array.from({length: mesh.count}, (_, i) => -mesh.instanceMatrix.array[16 * i + 14]));
+  };
+  try {
+    // A 12 m palm spans 85 pixels at 610 m, inside the 79–92 px transition.
+    const cold = draw(0, true);
+    assert.deepEqual(cold, [[530], [610]]);
+    assert.deepEqual(draw(-80, false), [[610, 530], []]);
+    assert.deepEqual(draw(0, false), [[610, 530], []], 'keep the moving margin');
+    assert.deepEqual(draw(0, true), cold, 'settling at the same pose must refresh both buffers');
+    const version = near.instanceMatrix.version;
+    assert.deepEqual(draw(0, true), cold);
+    assert.equal(near.instanceMatrix.version, version, 'unchanged holds reuse the buffers');
+    draw(-80, false);
+    assert.deepEqual(draw(0, true), cold, 'direct rewind');
+  } finally {
+    for (const mesh of [near, far]) { mesh.dispose(); mesh.geometry.dispose(); }
+    material.dispose();
+  }
+});
+
+test('surveyed airfields remove outlying trees from both canopy levels even at a paused pose', async () => {
+  const {yieldPlain} = await import('../src/geo-terrain.js');
+  const group = new THREE.Group(), geometry = new THREE.BoxGeometry(), material = new THREE.MeshBasicMaterial();
+  const near = new THREE.InstancedMesh(geometry, material, 3), far = new THREE.InstancedMesh(geometry, material, 3);
+  [-45, -110, -590].forEach((z, i) => {
+    near.setMatrixAt(i, new THREE.Matrix4().makeScale(3, 3, 3).setPosition(0, 0, z));
+    near.setColorAt(i, new THREE.Color(1, 1, 1));
+    far.setColorAt(i, new THREE.Color(1, 1, 1));
+  });
+  const lod = plantLevels(group, [{near, far}]), camera = new THREE.PerspectiveCamera(30, 1, .1, 2000);
+  group.position.set(5000, 0, 6000);
+  camera.position.copy(group.position);
+  group.updateMatrixWorld();
+  camera.updateMatrixWorld();
+  const roots = zoom => {
+    camera.zoom = zoom;
+    camera.updateProjectionMatrix();
+    lod.update(camera);
+    return [near, far].map(mesh => Array.from({length: mesh.count}, (_, i) => mesh.instanceMatrix.array[16*i+14]));
+  };
+  try {
+    assert.deepEqual(roots(1), [[-45, -110], [-590]]);
+    const points = [[-100,-100], [100,-100], [100,100], [-100,100]];
+    yieldPlain(group, {levelRadius: 5000, lands: [{kind: 'grass', points, shape: {area: 40000}}]});
+    // The fence road stays. The distant tree stood on the old plateau over the sea.
+    assert.deepEqual(roots(1), [[-45, -110], []]);
+    assert.deepEqual(roots(.1), [[], [-45, -110]]);
+    assert.deepEqual(roots(10), [[-45, -110], []]);
+  } finally { near.dispose(); far.dispose(); geometry.dispose(); material.dispose(); }
+});

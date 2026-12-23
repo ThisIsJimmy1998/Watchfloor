@@ -26,6 +26,7 @@ import {reserveCircuits, fieldRoutes, fieldWalks, activityRange} from './airfiel
 import {townLife} from './town-life.js';
 import {batchFieldFixtures, navigationAids} from './field-navigation.js';
 import {fieldWeather} from './airfield-weather.js';
+import {chainLink} from './airfield-wire.js';
 import {airside, controlTower, waterTower, runwayEntries, pavementWord, perimeter, rampDetail, windsock, weatherWorks, yardOf} from './airfield-detail.js';
 import {fieldStripes} from './runway-paint.js';
 import {onAirfield} from './airfield-geometry.js';
@@ -395,8 +396,6 @@ function gate(d, u, v, yaw = 0) {
     for (const [x, z] of [[-4, -24], [3, -32], [-4, 26], [3, 34]]) d.box(x, z, 5, 1, .9, P.concrete); d.block(-22, 6, 16, 9, 1, {seed: 3}); parking(d, 24, 16, 8, 1, {seed: 6, fill: .5});
     pavementWord(d, 'STOP', -5, -12, Math.PI, 1.68, white, .08); d.claim(0, 0, 26, 74); });
 }
-// A TACAN or VOR beacon: a round counterpoise with a cone on it.
-function beacon(d, u, v) { d.cyl(u, v, 7, 3.5, P.cream); d.cone(u, v, 8.5, 2.2, P.white, 3.5); d.cyl(u, v, .7, 2.4, P.white, 5.7); d.claim(u, v, 20, 20); }
 // A hardened aircraft shelter: a concrete arch, its doors toward +z.
 function shelter(d, u, v, yaw = 0, across = 24, deep = 32) { d.in(u, v, yaw, () => { d.vault(0, 0, deep, across, 8.5, P.concrete, 0, Math.PI / 2); d.box(0, deep / 2, across * .8, .5, 6.2, P.door); d.plate(0, deep / 2 + 9, across, 18, P.concrete, .05); d.box(0, -deep / 2 - 3, 6, 6, 3, P.concrete); d.claim(0, 0, across + 2, deep + 4); }); }
 // Sports grounds: a football pitch, a running track round one, a baseball diamond, a swimming pool.
@@ -767,10 +766,11 @@ function andersen(g, F, rnd) {
     for (const rw of F.runways) { X.nav.localiser(d, rw.a - 330, rw.v); X.nav.localiser(d, rw.b + 330, rw.v); X.nav.glide(d, rw.a + 330, rw.v - Math.sign(rw.v) * 130); X.nav.glide(d, rw.b - 330, rw.v - Math.sign(rw.v) * 130); }
     workshopTurn(d);
     inspectionTracks(d,F);
-    X.sock(d, -1200, 185); X.sock(d, 1200, 185); X.nav.radar(d, 300, -185, 20); beacon(d, 1100, -980); d.aerial(1250, -1150, 30);
+    X.sock(d, -1200, 185); X.sock(d, 1200, 185); X.nav.radar(d, 300, -185, 20); X.nav.beacon(d, 1100, -980); d.aerial(1250, -1150, 30);
     for (const [u, v, r] of [[1500, -1320, 9], [1580, -1250, 6], [1420, -1260, 6]]) { d.cyl(u, v, r * .6, 3, P.cream); d.ball(u, v, r, P.white, 3 + r * .7); d.claim(u, v, r * 2 + 6, r * 2 + 6); }
     d.shed(1500, -1420, 40, 16, 5, {style: 'flat', seed: 23});
-    perimeter(d, fenceLine, [[-500,3300,12], [-2385,300,8], [-518,-1820,6]]);
+    const spans = perimeter(d, fenceLine, [[-500,3300,12], [-2385,300,8], [-518,-1820,6]]);
+    g.add(chainLink(spans, top, turn));
     airside(d, F, lights);
     reserveCircuits(F, housing(d).plots);
     quarter(d, -100, 1745, 3300, 1150, 44);
@@ -925,9 +925,10 @@ function basa(g, F, rnd) {
     gate(d, -400, -960, 0); gate(d, 1620, -700, Math.PI / 2);
     // ---- west of the runway: old dispersals grown over, the surveillance radar, the beacon, glide paths, windsocks
     for (const [u, v] of [[-800, 170], [-300, 190], [400, 180], [900, 165]]) { d.plate(u, v, 46, 40, P.old, .05); d.plate(u, 90 + (v - 90) / 2, 12, v - 90, P.old, .05); d.stain('grime', u, v, 40, 30, 0, true); }
-    X.nav.glide(d, -960, 125); X.nav.glide(d, 960, 125); X.sock(d, -1150, 95); X.sock(d, 1150, 95); X.nav.radar(d, 100, 205); beacon(d, -500, 215);
+    X.nav.glide(d, -960, 125); X.nav.glide(d, 960, 125); X.sock(d, -1150, 95); X.sock(d, 1150, 95); X.nav.radar(d, 100, 205); X.nav.beacon(d, -500, 215);
     X.nav.localiser(d, -1480, 0); X.nav.localiser(d, 1480, 0);
-    perimeter(d, fenceLine, [[-400,-960,12], [1629,-700,13], [-1520,177,9], [1515,177,9]]);
+    const spans = perimeter(d, fenceLine, [[-400,-960,12], [1629,-700,13], [-1520,177,9], [1515,177,9]]);
+    g.add(chainLink(spans, top, turn));
     airside(d, F, lights);
     basaGroves(d, housing(d), fenceLine);
   });
@@ -960,6 +961,20 @@ function basa(g, F, rnd) {
 }
 
 // ------------------------------------------------------------------------------------------------- Antonio Bautista
+// The city and fence contain thousands of blocks resting on the ground.
+// Omit the buried bottom pair at construction, before the kit records
+// paint and tower ranges. Raised boxes still need all six faces.
+function cityDraft() {
+  const d = draft({patina: true}), box = d.box;
+  const unit = new THREE.BoxGeometry();
+  unit.setIndex([...unit.index.array].filter(i => unit.attributes.normal.getY(i) >= 0));
+  const shell = unit.toNonIndexed();
+  d.box = (x, z, l, w, h, paint, y = 0, yaw = 0) => d.level + y === 0
+    ? d.put(shell, paint, x, y + h / 2, z, l, h, w, yaw)
+    : box(x, z, l, w, h, paint, y, yaw);
+  return d;
+}
+
 // Knowledge: Puerto Princesa's one runway, 09/27, shared by the city's airport, whose terminal and apron are on the
 // north side along the city's main avenue, and the air base on the south side; the city on every landward side, its
 // port on the bay to the south-west, the Sulu Sea at the runway's eastern end; Palawan's mountains behind the city.
@@ -969,7 +984,7 @@ function bautista(g, F, rnd) {
   sea(g, 11100, 0x15405c);
   const ground = peninsula(g, top);
   const fenceLine = [[-1880, -110], [-800, -110], [-800, -500], [-60, -500], [-60, -110], [90,-110], [90,-278], [560,-278], [560,-110], [1560, -110], [1560, 640], [1300, 820], [-760, 820], [-760, 270], [-1880, 270]];
-  const pave = pavements(g, F, {runwayKind: 'tarmac', runwayColor: 0x5b5f62}), d = draft({patina: true}), turn = (90 - F.bearing) * RAD, lights = lighting(F), back = F.apron.far, V = F.civil;
+  const pave = pavements(g, F, {runwayKind: 'tarmac', runwayColor: 0x5b5f62}), d = cityDraft(), turn = (90 - F.bearing) * RAD, lights = lighting(F), back = F.apron.far, V = F.civil;
   // the airport's side: its apron and the two links to the runway; a small apron for light aircraft east of it
   const garden = [];
   pave.lay(terminalApron(V.apron),pave.concrete,V.apron.near-30);
@@ -1067,8 +1082,9 @@ function bautista(g, F, rnd) {
     town(d, 212, -350, 420, 118, {seed: 161, block: 50, fill: .7, tall: .04});
     town(d, 1330, -320, 393, 116, {seed: 163, block: 53, fill: .76, tall: .04});
     // navigation aids
-    X.nav.localiser(d, -1830, 0); X.nav.localiser(d, 1430, 0); X.nav.glide(d, -1180, -100); X.nav.glide(d, 780, -100); X.sock(d, -1300, -80); X.sock(d, 900, -80); X.nav.radar(d, 1300, -60, 18); beacon(d, 1480, 200);
-    perimeter(d, fenceLine, [[420,820,12], [-760,600,12], [-780,-500,7], [-60,-469,6], [560,-228,8]]);
+    X.nav.localiser(d, -1830, 0); X.nav.localiser(d, 1430, 0); X.nav.glide(d, -1180, -100); X.nav.glide(d, 780, -100); X.sock(d, -1300, -80); X.sock(d, 900, -80); X.nav.radar(d, 1300, -60, 18); X.nav.beacon(d, 1480, 200);
+    const spans = perimeter(d, fenceLine, [[420,820,12], [-760,600,12], [-780,-500,7], [-60,-469,6], [560,-228,8]]);
+    g.add(chainLink(spans, top, turn));
     airside(d, F, lights);
   });
   // ---- the city, pressing against the fence on every side: the avenue along the airport's side and round the runway's
@@ -1186,6 +1202,7 @@ export function buildBaseScene(place, world = null) {
   // the beacon on the tower: a flash of white, then of green, every few seconds (the last two lamps laid on the tower are its)
   const colour = lit.group.children[0].geometry.attributes.color, size = lit.group.children[0].geometry.attributes.size, towerLamp = (() => { const p = lit.group.children[0].geometry.attributes.position; for (let i = 0; i < beaconAt; i++) if (Math.abs(p.getY(i) - made.tower[2]) < .01) return i; return -1; })();
   return {group, extent: place.extent_m, activityExtent, evidence: [], claims: made.d.claims,
+    prepareTraffic: activity.prepareTraffic,
     animate(t, observed, weather) {
       group.userData.animate?.(t, observed);
       climate(t, observed, weather);

@@ -32,7 +32,11 @@ async function checkRain(page,label,packet) {
     assert.equal(raw.readUInt32LE(0),sequence);
     return raw.subarray(4);
   }
-  const dry=await sample(undefined);
+  // The EO packet also carries the observation direction. Omitting it
+  // resets the native observer to vertical, which changes dry reflections.
+  // Test both the real camera and the legacy reset against their own baselines.
+  const dry=await sample(precipitation);
+  const legacy=mode==='EO' ? await sample(undefined) : dry;
   const impact=[1,1,1,19.75,8.5,...(precipitation?.slice(5) ?? [0,1,0])];
   const shower=await sample(impact);
   const pixels=width*height;
@@ -45,32 +49,42 @@ async function checkRain(page,label,packet) {
   }
   // Independent Metal renders can round colours differently, even for
   // repeated dry requests. Depth and pixel coverage must be identical.
-  function residual(frame,reference) {
+  function residual(frame,reference,phase) {
     let sum=0,count=0;
     for (let k=0;k<4*pixels;k+=4) {
       if (dry[k+3]!==255) continue;
       sum+=delta(frame,reference,k);
       count++;
     }
-    assert(count>0 && sum<.04*3*count,label+' unstable colour or leaked rain');
+    assert(count>0 && sum<.04*3*count,label+' unstable colour or leaked rain during '+phase+' (mean channel error '+sum/(3*count)+')');
     return sum;
   }
   checkGeometry(shower);
   if (mode!=='EO') {
     assert.equal(precipitation,undefined);
-    residual(shower,dry);
+    residual(shower,dry,'non-optical');
     return;
   }
   assert.equal(precipitation.length,8);
   assert.deepEqual(precipitation.slice(0,2),[0,0]);
   assert(Math.abs(Math.hypot(...precipitation.slice(5))-1)<1e-5);
+  // Repeated dry captures on Metal cycle over eight samples. At some
+  // offsets even a dry-to-dry pair differs by one level in >4% of channels.
+  // Compare each state with its own phase, keeping the original tolerance
+  // and checking depth and coverage at every intermediate rain step.
   const later=await sample([1,1,1,20.04,8.88,...impact.slice(5)]);
-  const rewind=await sample(impact);
+  for (let step=2;step<=4;step++) {
+    const frame=await sample([1,1,1,19.75+.29*step,8.5+.38*step,...impact.slice(5)]);
+    checkGeometry(frame);
+  }
   const damp=await sample([.65,0,.4,0,0,...impact.slice(5)]);
   const clear=await sample(precipitation);
-  for (const frame of [later,rewind,damp,clear]) checkGeometry(frame);
-  const error=residual(rewind,shower);
-  residual(clear,dry);
+  const reset=await sample(undefined);
+  const rewind=await sample(impact);
+  for (const frame of [legacy,later,damp,clear,reset,rewind]) checkGeometry(frame);
+  const error=residual(rewind,shower,'rain rewind');
+  residual(clear,dry,'clear replay');
+  residual(reset,legacy,'legacy reset');
   let solid=0,wet=0,remaining=0,motion=0;
   for (let k=0;k<offset-4;k+=4) {
     if (dry[k+3]!==255) continue;
@@ -90,12 +104,14 @@ const {outputFiles} = await build({
   write:false, bundle:true, format:'iife', platform:'browser', target:'es2020',
   stdin:{resolveDir:root, contents:`
     import {createSensorView} from './frontend/src/sensor-view.js';
-    import {toSite} from './frontend/src/scenes-reef.js';
+    import {RADARS_AT, SITES, toSite} from './frontend/src/scenes-reef.js';
+    import {fromStation} from './frontend/src/reef-plan.js';
+    import {eastSite, STANDS} from './frontend/src/yulin-plan.js';
     import {toGeo} from './frontend/src/world-frame.js';
     import world from './frontend/tests/fixtures/world-42.json';
     import {paintExposure} from './frontend/src/pictures.js';
     import {groundRange} from './frontend/src/sensor-horizon.js';
-    const id=location.pathname.split('/').pop();
+    const id=new URL(location.href).searchParams.get('probe');
     // Isolated visual fixtures. These only drive the lens. No exercise or
     // persistent state is created, and the source geometry is the game's.
     const shots={
@@ -156,6 +172,12 @@ const {outputFiles} = await build({
       'wake-thermal': ['COMBATANTS',-34,-506,108,'IR','destroyer',195,47],
       'wake-radar': ['COMBATANTS',-34,-496,176,'SAR','destroyer',251,63],
     };
+    // The finger piers and the main quay now occupy separate survey blocks.
+    // Keep the same field widths and view angles relative to each block.
+    function eastView(key,block,x,z,span,asset,bearing,elevation) {
+      const site=eastSite(STANDS[key].point);
+      return [key,...site.point(x,z,block),span,'EO',asset,site.heading(bearing,block),elevation];
+    }
     const port = {
       'locking-bars': ['AMPHIB',509,-457,46,'EO','freight_40',126,29],
       'formwork': ['SUBS',-620,-245,24,'EO','stock_form_2',136,29],
@@ -200,12 +222,14 @@ const {outputFiles} = await build({
       'shop-heat':['SUBS',-47,-261,116,'IR','basin_54',251,35],
       'vault-sar':['SORTIE',-20,-1650,291,'SAR','dock_vault_grey',85,51],
       'pier-brow':['AMPHIB',-379,-187,34,'EO','gangway_high',41,43],
-      'berth-spacer':['SORTIE',-464,-1193,38,'EO','camel_large',139,32],
-      'floating-fender':['SORTIE',-510,-1195,22,'EO','pneumatic',154,35],
+      'berth-spacer':eastView('SORTIE','berth1',-464,-193,38,'camel_large',139,32),
+      'floating-fender':eastView('SORTIE','berth1',-510,-195,22,'pneumatic',154,35),
+      'spacer-quay':eastView('SORTIE','quay',-464,-193,38,'bumper',139,32),
+      'fender-quay':eastView('SORTIE','quay',-510,-195,22,'bumper',154,35),
       'boat-brow':['SUBS',-435,-104,29,'EO','gangway_low',219,46],
       'service-ladder':['SUBS',-466,339,39,'EO','gangway_level',76,44],
       'tender-stairs':['SUBS',-316,553,50,'EO','gangway_steep',98,45],
-      'berth-overhead':['SORTIE',-460,-1194,145,'EO','camel_large',120,63],
+      'berth-overhead':eastView('SORTIE','berth1',-460,-194,145,'camel_large',120,63),
 
       'quay-crane':['AMPHIB',-275,-242,104,'EO','portal_upper',156,31],
       'pier-overhead':['AMPHIB',0,-197,204,'EO','portal_upper_grey',102,63],
@@ -244,15 +268,18 @@ const {outputFiles} = await build({
       'bashi-strand':['BARRIER',-1317,-446,57,'EO','wrack_b',103,30],
       'tide-line':['BARRIER',1621,781,25,'EO','shingle_c',61,32],
       'beach-vines':['BARRIER',-1322,-446,27,'EO','spinifex_b',114,27],
-      'shell-drift':['MILITIA',-223,-596,26,'EO','shingle_a',105,35],
-      'cay-bend':['MILITIA',-438,-627,71,'EO','wrack_a',22,26],
-      'cay-orbit':['MILITIA',-387,-592,445,'EO','shingle_b',75,63],
-      'cay-heat':['MILITIA',-240,-600,99,'IR','wrack_b',85,53],
+      // The survey puts open water at the old Scarborough beach. Exercise
+      // the same deposits and shore animation on the two Bashi islands.
+      'shell-drift':['BARRIER',1620,777,26,'EO','shingle_a',105,35],
+      'strand-bend':['BARRIER',-1324,-414,71,'EO','wrack_a',22,26],
+      'strand-orbit':['BARRIER',1615,781,445,'EO','shingle_b',75,63],
+      'strand-heat':['BARRIER',-1192,-985,99,'IR','wrack_b',85,53],
       'beach-radar':['BARRIER',-1190,-950,91,'SAR','shingle_b',86,54],
       'wooded-crest':['BARRIER',-1710,-713,397,'EO','thicket_c',116,64],
       'free-strand':['BARRIER',-1468,-1242,92,'EO','wrack_a',0,62],
     };
     const seas={
+      'shoal-water':['MILITIA',-223,-596,26,'EO','sea',105,35],
       bluewater:['COMBATANTS',515,-250,139,'EO','sea',132,29],
       'bluewater-orbit':['COMBATANTS',515,-250,222,'EO','sea',94,74],
       'free-sea':['COMBATANTS',515,-250,96,'EO','sea',0,62],
@@ -260,14 +287,21 @@ const {outputFiles} = await build({
       'escort-sea':['SAG',-110,-7,530,'EO','destroyer055_helo',102,59],
       swell:['SORTIE',154,1060,633,'EO','amphib',107,29],
       shelf:['DREDGE',-319,-104,510,'EO','dredger',116,69],
-      'harbour-ripple':['AMPHIB',-210,-115,446,'EO','amphib',140,27],
+      'harbour-ripple':eastView('AMPHIB','berth2',-210,-115,446,'amphib',140,27),
     };
-    const fixed=seas[id] || wash[id] || port[id] || coast[id] || grove[id] || beach[id];
+    const utilities={
+      'generator-house':['RADARS',-10,-40,43,'EO','reef_generator',155,41],
+      'generator-thermal':['RADARS',-10,-40,43,'IR','reef_generator',155,41],
+    };
+    const fixed=utilities[id] || seas[id] || wash[id] || port[id] || coast[id] || grove[id] || beach[id];
     if (fixed) {
       const [key,x,z,span,mode,asset] = fixed;
       const locations={COMBATANTS:[21.3,121.55,3600],SAG:[15.21,118.14,5200],AMPHIB:[18.221,109.563,2400],SUBS:[18.203,109.694,2000],SORTIE:[18.196,109.558,4200],
         RADARS:[9.563,112.893,1400],DREDGE:[15.108,117.826,2400],MILITIA:[15.135,117.742,2200],BARRIER:[21.82,121.28,3200]};
-      shots[id]=[key,...locations[key],x,z,span,mode,asset];
+      // The surveyed station lies offshore from the original rule coordinates.
+      // Keep the camera on the same features in station metres.
+      const aim = key==='RADARS' ? toSite(fromStation([x,z]),SITES.RADARS) : [x,z];
+      shots[id]=[key,...locations[key],...aim,span,mode,asset];
     }
     const radar = world.pirs.find(p => p.key === 'RADARS');
     // Seed 42 includes the north spit. Add the other original Fiery Cross
@@ -290,8 +324,8 @@ const {outputFiles} = await build({
       if (fixed) {
         view.azimuth=fixed[6];
         view.elevation=fixed[7];
-        view.orbital=['bluewater-orbit','escort-sea','shelf','wake-orbit','cruiser-orbit','wake-radar','freight-orbit','steel-sar','van-orbit','outer-boom','service-sar','yard-wide','north-shops','south-stores','fuel-trunk','pier-pours','vault-sar','pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar','reef-garden','grove-thermal','trees-radar','cay-orbit','cay-heat','beach-radar','wooded-crest'].includes(id);
-        window.works=seas[id] ? 'sea' : wash[id] ? 'wash' : beach[id] ? 'beach' : grove[id] ? 'grove' : coast[id] ? 'coast' : 'port';
+        view.orbital=['bluewater-orbit','escort-sea','shelf','wake-orbit','cruiser-orbit','wake-radar','freight-orbit','steel-sar','van-orbit','outer-boom','service-sar','yard-wide','north-shops','south-stores','fuel-trunk','pier-pours','vault-sar','pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar','reef-garden','grove-thermal','trees-radar','strand-orbit','strand-heat','beach-radar','wooded-crest'].includes(id);
+        window.works=utilities[id] ? 'utilities' : seas[id] ? 'sea' : wash[id] ? 'wash' : beach[id] ? 'beach' : grove[id] ? 'grove' : coast[id] ? 'coast' : 'port';
       }
       if (id==='free-crown' || id==='free-strand' || id==='free-pier' || id==='free-yard' || id==='free-freight' || id==='free-wash' || id==='free-sea') {
         const alt=4500,pitch=-62;
@@ -305,7 +339,7 @@ const {outputFiles} = await build({
     } else {
       const scenes=[{pir:radar,ccd:false},{pir:apron,ccd:false}];
       const close=id==='dragon'||id==='tower';
-      const at=close ? toGeo(apron,...toSite(id==='tower'?[372,-118]:[-50,-80])) : radar;
+      const at=close ? toGeo(apron,...toSite(id==='tower'?[372,-118]:[-50,-80])) : toGeo(radar,...RADARS_AT);
       view={at, scenes, mode:'EO', orbital:false, azimuth:close?128:210,
         elevation:close?34:51, slantKm:12, gsd:.12, extent:close?1200:1400,
         zoom:id==='tower'?12:close?22:2.2, cover:0, dazzle:0, jam:0, dark:false};
@@ -352,14 +386,14 @@ const browser = await chromium.launch({
 async function capture(label) {
   const page = await browser.newPage({viewport:{width:960,height:720}});
   const url = new URL(address);
-  url.pathname += '/' + label;
+  url.searchParams.set('probe', label);
   const errors = [];
   const failures = [];
   const frames = [];
   const surfaces=new Map();
   let tidePacket;
   const foamFrames=new Map();
-  const offshore=['bluewater','bluewater-orbit','free-sea'].includes(label);
+  const offshore=['shoal-water','bluewater','bluewater-orbit','free-sea'].includes(label);
   const waterFrames=new Map();
   const paintFrames=new Map();
   const rainFrames=new Map();
@@ -384,7 +418,7 @@ async function capture(label) {
         assert(ocean && ocean.length===30 && ocean.every(Number.isFinite),'Missing native wind field');
         assert.equal(ocean[13],shoreClock);
       } else assert.equal(ocean,undefined);
-      if (label==='cay-bend') tidePacket=request.postDataJSON();
+      if (label==='strand-bend') tidePacket=request.postDataJSON();
       if (['bow-wave','stern-wash','wake-orbit'].includes(label)) foamFrames.set(seq,request.postDataJSON());
       const wash=objects.filter(o=>o.id.startsWith('wash_'));
       if (request.postDataJSON().mode!=='EO' || ['piers','subs','channel','trawlers','dredge'].includes(label))
@@ -420,7 +454,7 @@ async function capture(label) {
       }
       if (label==='grove-thermal') assert(Math.abs(projection[12])>1e8,'High zoom satellite regression case lost');
       assert.equal(depth,true);
-      assert.equal(orbital,['bluewater-orbit','escort-sea','shelf','orbital','satir','satsar','reef-freight-orbit','reef-freight-sar','orbital-shelters','hangar-apron','east-shops','roof-radar','runway-pours','wake-orbit','cruiser-orbit','wake-radar','freight-orbit','steel-sar','van-orbit','outer-boom','service-sar','yard-wide','north-shops','south-stores','fuel-trunk','pier-pours','vault-sar','pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar','reef-garden','grove-thermal','trees-radar','cay-orbit','cay-heat','beach-radar','wooded-crest'].includes(label));
+      assert.equal(orbital,['bluewater-orbit','escort-sea','shelf','orbital','satir','satsar','reef-freight-orbit','reef-freight-sar','orbital-shelters','hangar-apron','east-shops','roof-radar','runway-pours','wake-orbit','cruiser-orbit','wake-radar','freight-orbit','steel-sar','van-orbit','outer-boom','service-sar','yard-wide','north-shops','south-stores','fuel-trunk','pier-pours','vault-sar','pier-overhead','dock-radar','berth-overhead','reef-corner','coral-plan','island-radar','reef-garden','grove-thermal','trees-radar','strand-orbit','strand-heat','beach-radar','wooded-crest'].includes(label));
       assert(Number.isInteger(seq) && seq > 0);
       assert(Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0);
       if (offshore) {
@@ -526,7 +560,7 @@ async function capture(label) {
     let scenes, draws=0;
     const works = await page.evaluate(()=>window.works);
     if (works) {
-      await page.evaluate(()=>window.drawSensor());
+      scenes = await page.evaluate(()=>window.drawSensor());
       await page.locator('canvas').first().screenshot({path:fileURLToPath(new URL('before-'+label+'.png',output))});
     }
     while (!frames.length && !errors.length && Date.now()<deadline) {
@@ -560,6 +594,10 @@ async function capture(label) {
     const frame=frames.find(f=>f.seq===used);
     assert(frame,'The original game did not composite the Unreal response for '+label);
     const {bytes,ids,...summary}=frame;
+    if (['shoal-water','trawlers','dredge'].includes(label)) {
+      assert.equal(summary.land,0,'Unexpected native strand at Scarborough');
+      assert(!ids.some(id=>/^(wrack|shingle|spinifex)_/.test(id)));
+    }
     if (rainFrames.has(used)) await checkRain(page,label,rainFrames.get(used));
     if (works) {
       assert(includesAsset(ids));
@@ -576,7 +614,6 @@ async function capture(label) {
           assert(summary.coverage>.98*summary.width*summary.height);
           assert(!ids.some(id=>/^(wrack|shingle|spinifex)_/.test(id)));
         } else assert(ids.some(id=>/^(wrack|shingle|spinifex)_/.test(id)));
-        if (label.startsWith('cay-')) assert(!ids.some(id=>id.startsWith('spinifex_')));
       }
       if (works==='grove') {
         assert(ids.some(id=>/^(coco|thicket|talisay)_/.test(id)));
@@ -589,7 +626,7 @@ async function capture(label) {
         assert(coast.length>=2 && coast.length<=80);
         if (family==='coral_') assert.equal(new Set(coast).size,3);
       }
-      if (label==='berth-spacer' || label==='floating-fender') {
+      if (label==='spacer-quay' || label==='fender-quay') {
         assert(ids.includes('bumper') && ids.includes('bollard'));
         assert(ids.some(id=>id.startsWith('seawall_')));
       }
@@ -617,8 +654,11 @@ async function capture(label) {
         assert.equal(ids.filter(id=>id==='caisson').length,2);
       }
       if (label.includes('shelters')) assert(ids.includes('shelter_open') && ids.includes('shelter_closed'));
+      if (works==='utilities') assert.equal(ids.filter(id=>id==='reef_generator').length,1);
       if (label.endsWith('tanks')) assert.equal(ids.filter(id=>id==='farm_tank').length,4);
       if (label==='tank-farm') assert.equal(ids.filter(id=>id==='farm_tank').length,6);
+      if (label==='tank-farm' || label==='harbour-tanks')
+        assert.equal(ids.filter(id=>id==='reef_pump').length,1,'missing or duplicated pump house');
     }
     await page.locator('canvas').first().screenshot({path:fileURLToPath(new URL('unreal-'+label+'-lens.png',output))});
     // Keep native RGB bytes unchanged for inspection, forcing only opaque
@@ -682,7 +722,13 @@ async function capture(label) {
         return raw;
       }
       const after=await waterAt(1,values=>values[13]=(values[13]+.11)%256);
-      const squall=await waterAt(2,values=>{values[10]=1.6; values[11]=1;});
+      // The shoal's dry gust is near 0.96. A 1.6 gust in full rain gives
+      // 1.6 × 0.62 in sea.py, almost cancelling the change in wave energy.
+      // Isolate rainfall there and keep the offshore gust tests at Bashi.
+      const squall=await waterAt(2,values=>{
+        if (label!=='shoal-water') values[10]=1.6;
+        values[11]=1;
+      });
       const repeat=await waterAt(3,()=>{});
       let drift=0,weather=0,rewind=0;
       for(let i=4;i<bytes.length;i+=4) {
@@ -725,7 +771,7 @@ async function capture(label) {
       console.log(label,'foam pixels',added,'motion',motion,'rewind',residual);
       assert(added>80 && motion>added && residual*10<motion,'Invisible, static or unstable water');
     }
-    if (label==='cay-bend') {
+    if (label==='strand-bend') {
       // Move just the run-up on a fixed shoreline, then rewind at the
       // renderer. Check the raw shading independently of the lens cache.
       const first=tidePacket.shoreClock;
@@ -758,7 +804,7 @@ async function capture(label) {
       assert(residual<.04*pixels*3 && residual*15<motion,'Shore did not return to its previous phase');
       console.log('Foam pixels changed',changed,'rewind mean channel error',residual/(3*pixels));
     }
-    if (label==='cay-orbit') {
+    if (label==='strand-orbit') {
       // The held satellite lens itself must remain pixel exact.
       const held=await page.evaluate(()=>document.querySelector('canvas').toDataURL());
       await page.evaluate(()=>window.drawSensor());
@@ -782,12 +828,12 @@ try {
   assert(result.ok() && (await result.json()).ready, 'Start the Unreal renderer and watchfloor.unreal_feed first');
   await ready.close();
   const full=['fleet','turret','isar','ships','trawlers','dragon','north-spit','dredge','subs','sortie','piers','stores','channel','tower','orbital','satir','satsar',
-    'shelters','orbital-shelters','tank-farm','harbour-tanks','station','station-radar',
+    'shelters','orbital-shelters','tank-farm','harbour-tanks','generator-house','generator-thermal','station','station-radar',
     'quay-crane','pier-overhead','dry-dock','wet-dock','dock-gate','ship-hall','dock-thermal','dock-radar',
     'pier-brow','berth-spacer','floating-fender','boat-brow','service-ladder','tender-stairs','berth-overhead',
     'north-wall','reef-corner','coral-lip','coral-plan','islet-point','channel-reef','shoal-heat','island-radar',
     'spit-palm','islet-canopy','salt-scrub','reef-garden','port-palms','channel-palm','street-canopy','grove-thermal','trees-radar','free-crown',
-    'bashi-strand','tide-line','beach-vines','shell-drift','cay-bend','cay-orbit','cay-heat','beach-radar','wooded-crest','free-strand',
+    'bashi-strand','tide-line','beach-vines','shell-drift','strand-bend','strand-orbit','strand-heat','beach-radar','wooded-crest','free-strand',
     'west-vault','hangar-apron','flight-office','fire-station','shop-bays','east-shops','east-vault','roof-radar',
     'vault-heat','stand-three','runway-pours','free-stand',
     'west-shop','east-hall','green-store','dock-fitting','dispatch','north-shops','south-stores','south-bays',
@@ -798,11 +844,16 @@ try {
     'freight-orbit','steel-sar','canvas-heat','free-freight','short-bay','reef-stores','reef-forms','reef-freight-orbit','reef-freight-sar',
     'bow-wave','stern-wash','shoulder','wake-orbit','free-wash','carrier-wash',
     'carrier-bow','cruiser-crest','cruiser-orbit','launch-wash','wake-thermal','wake-radar',
-    'bluewater','bluewater-orbit','free-sea','waves','escort-sea','swell','shelf','harbour-ripple'];
-  const requested=process.argv.slice(2);
+    'shoal-water','bluewater','bluewater-orbit','free-sea','waves','escort-sea','swell','shelf','harbour-ripple'];
+  // Existing QA launchers used the old site names.
+  const requested=process.argv.slice(2).map(id=>id.replace(/^cay-/, 'strand-'));
   for (const label of requested.includes('--all') ? full : requested.length ? requested : ['north-spit','dragon']) {
     assert(full.includes(label));
     await capture(label);
+    // Inspect the original quay fittings on every run of the matching
+    // berth view. The main wall is now hundreds of metres from the camels.
+    if (label==='berth-spacer') await capture('spacer-quay');
+    if (label==='floating-fender') await capture('fender-quay');
   }
 } finally {
   await browser.close();

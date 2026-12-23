@@ -391,6 +391,12 @@ test('island relief follows the shore, grades both airstrips and leaves the rest
         }
       });
       if (place.island === 'MAVULIS') {
+        const {padsOf} = await import('../src/geo-terrain.js');
+        const [pad] = padsOf([{key:place.key, ground, x:0, z:0}], new Map(), mainlandOf);
+        // The coarse height sample south of the rock extends to about
+        // 1,335 m. Only the hand-built shore should rise inside its chart.
+        assert.ok(pad.isle && pad.hole[3] > 1335);
+        assert.deepEqual(pad.hole, pad.box.map((v,i) => v + (i < 2 ? -coast.reach : coast.reach)));
         const points = scene.group.getObjectByName('country lights');
         const {wfPulse,position} = points.geometry.attributes;
         const panes = [], path = [];

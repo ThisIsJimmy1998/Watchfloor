@@ -3,6 +3,7 @@
 // an intercepted transport. It does not produce native image evidence.
 import {waterBands} from './water-bands.mjs';
 import assert from 'node:assert/strict';
+import {existsSync} from 'node:fs';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
@@ -15,12 +16,14 @@ const url=new URL('/__sortie?unreal=1',site);
 assert(url.protocol==='http:' && ['127.0.0.1','localhost'].includes(url.hostname));
 const output=new URL('../../work/sorties/',import.meta.url);
 if(!protocol) await mkdir(output,{recursive:true});
+const survey=!protocol && existsSync(new URL('../../watchfloor/web/assets/geo/index.json',import.meta.url));
 const {outputFiles}=await build({
+  define:{__WATCHFLOOR_GEO__:String(survey)},
   write:false,bundle:true,target:'es2020',format:'iife',platform:'browser',
   stdin:{resolveDir:fileURLToPath(new URL('../../',import.meta.url)),contents:`
     import {createSensorView} from './frontend/src/sensor-view.js';
     import {paintExposure} from './frontend/src/pictures.js';
-    import {toSite} from './frontend/src/scenes-reef.js';
+    import {AIRFIELD,toSite} from './frontend/src/scenes-reef.js';
     import {toGeo} from './frontend/src/world-frame.js';
     import {destination} from './frontend/src/geo.js';
     import {STANDS,apronAt,AIRFRAMES,WING_DELAY} from './frontend/src/sorties.js';
@@ -68,7 +71,7 @@ const {outputFiles}=await build({
             const r=(name==='start'?-90:f.heading)*Math.PI/180;
             view.at=toGeo(pir,...toSite([f.u-5.21*Math.cos(r),f.v-5.21*Math.sin(r)]));
           }
-          const yaw=21+(name==='start'?-90:f.heading)+az,alt=f.y+2.9+above+dh;
+          const yaw=AIRFIELD.bearing+(name==='start'?-90:f.heading)+az,alt=f.y+2.9+above+dh;
           view.free={...destination(view.at,yaw+180,range/1000),yaw,alt,agl:Math.max(.6,alt-2.9),
             pitch:Math.atan2(-dh,range)*180/Math.PI,fov:2*Math.atan(span/2/Math.hypot(range,dh))*180/Math.PI,ifov:.000018};
         }
@@ -98,7 +101,9 @@ async function inspect(variant) {
   await page.route('**/*',r=>{
     const target=new URL(r.request().url());
     if(target.href===url.href) return r.fulfill({contentType:'text/html',body:'<canvas></canvas>'});
-    if(target.origin!==url.origin||!target.pathname.startsWith('/api/unreal/')) return r.abort();
+    if(target.origin!==url.origin) return r.abort();
+    if(survey && r.request().method()==='GET' && target.pathname.startsWith('/assets/geo/')) return r.continue();
+    if(!target.pathname.startsWith('/api/unreal/')) return r.abort();
     return protocol?r.abort():r.continue();
   });
   if(protocol) await page.addInitScript(()=>{

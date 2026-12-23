@@ -372,7 +372,9 @@ try {
   await open('MQ9-1');
   const prompt = feed.getByRole('region',{name:'Optional air contact'});
   await expect(prompt).toContainText('Unidentified aircraft');
-  await expect(prompt).toContainText('285° · ≈9 km · above');
+  // The surveyed departure changed the crew's bearing. air-reports.test.js
+  // checks it against the aircraft positions. The console must show that fix.
+  await expect(prompt).toContainText(`${String(contact.bearing).padStart(3,'0')}° · ≈9 km · above`);
   await expect(prompt.locator('time')).toHaveText('30:00 left');
   await seek(contact.reportBy-1);
   await expect(feed.locator('.cam-transit')).toBeVisible();

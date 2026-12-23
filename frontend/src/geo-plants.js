@@ -14,7 +14,7 @@ const MIX = [['forest', 95, c => c[0] > .55 ? 1 : 0], ['mango', 10, c => c[2] > 
 export function createGeoPlants(terrain) {
   const group = new THREE.Group(), kept = new Map(), lens = new THREE.Frustum(), clip = new THREE.Matrix4(), ball = new THREE.Sphere();
   group.name = 'surveyed trees';
-  let frameId = '', owned = '', clock = 0, left = 0;
+  let frameId = '', owned = '', clock = 0, left = 0, deferred = false;
   const drop = e => { group.remove(e.group); e.group.traverse(o => { if (o.isInstancedMesh) o.dispose(); }); }, SLICE = 7;   // milliseconds of planting a picture, or one square
   function clear() { for (const e of kept.values()) drop(e); kept.clear(); }
   function stand(x, y, frame, claims) {
@@ -36,7 +36,7 @@ export function createGeoPlants(terrain) {
   // As createGeoBuildings' update. Squares are planted nearest first, a few milliseconds of them a picture, once the ground under them is read
   // from the ten-metre survey.
   function update({frame, camera, eye, aim, angle, claims, curve = null}) {
-    clock++;
+    clock++; left = 0; deferred = false;
     const own = claims.map(c => c.box.map(Math.round).join()).join(';');
     if (frame.id !== frameId || own !== owned) { clear(); frameId = frame.id; owned = own; }
     for (const e of kept.values()) e.group.visible = false;
@@ -54,15 +54,24 @@ export function createGeoPlants(terrain) {
         if (lens.intersectsSphere(ball)) wanted.set(key, {key, x, y, d});
       }
     }
-    const from = performance.now(); let shut = false; left = 0;
+    const from = performance.now(); let shut = false, planted = false;
     for (const w of [...wanted.values()].sort((a, b) => a.d - b.d).slice(0, MOST)) {
       let e = kept.get(w.key);
-      if (!e) { if (shut || (terrain.store.under((w.y + .5) * PLOT, (w.x + .5) * PLOT)?.z ?? 0) < 9) { left++; continue; } kept.set(w.key, e = {group: stand(w.x, w.y, frame, claims)}); group.add(e.group); e.group.updateMatrixWorld(true); shut = performance.now() - from > SLICE; }
+      if (!e) {
+        // A finer tile may never be requested outside the crop. Only a square
+        // that could be planted now warrants another draw of a held view.
+        if ((terrain.store.under((w.y + .5) * PLOT, (w.x + .5) * PLOT)?.z ?? 0) < 9) { left++; continue; }
+        if (shut) { left++; deferred = true; continue; }
+        kept.set(w.key, e = {group: stand(w.x, w.y, frame, claims)});
+        group.add(e.group); e.group.updateMatrixWorld(true);
+        planted = true; shut = performance.now() - from > SLICE;
+      }
       e.used = clock; e.group.visible = true;
       // (a closed wood reads as its painted canopy until the lens can part one crown from the next)
       for (const o of e.group.children) o.visible = !o.userData.close || w.d * angle < WOOD;
     }
     if (kept.size > KEEP) for (const [key, e] of [...kept].sort((a, b) => a[1].used - b[1].used).slice(0, kept.size - KEEP)) if (e.used < clock) { drop(e); kept.delete(key); }
+    return planted;
   }
-  return {group, update, clear, dispose: clear, stats: () => ({squares: kept.size, left})};
+  return {group, update, clear, dispose: clear, get deferred() { return deferred; }, stats: () => ({squares: kept.size, left})};
 }

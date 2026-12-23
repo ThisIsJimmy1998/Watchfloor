@@ -70,6 +70,21 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
   // What is on the glass. It follows the sensor's true aim; when the aim leaps (another target, a held clock
   // released at speed, a seek) the picture slews to it over a moment of real time and never cuts.
   let shown = null, last = -Infinity, blankKey = null, drawn = null, dirty = true, sharp = false, ui, disposed = false, busy = false, sight = null, frames = 0, thinned = 1;
+  // A paused watch can receive terrain after its last full-resolution draw.
+  // Coalesce that work at the existing camera cadence without moving the
+  // watch, delaying native responses or running forever on a stalled tile.
+  let refinements = 0;
+  function keepFrame(now, sameView, force) {
+    if (!sameView || dirty) refinements = 0;
+    if (!sameView || force || dirty || !sharp || view?.nativePending?.()) return false;
+    // A cold survey can deliver well over 32 separate batches. Gradually
+    // combine arrivals while the camera is idle, bounded for cache churn.
+    const delay = refinements < 12 ? 100 : refinements < 48 ? 200 : 400;
+    if (now - last < delay || refinements >= 128 || !view?.surveyPending?.()) return true;
+    refinements++;
+    return false;
+  }
+
   const shots = () => shotsAt(game, clock.t).filter(s => s.asset === source.id).length;
   // a commercial vendor shows a browse-quality preview while the pass is tasked; the full image is delivered later
   // (a vendor's satellite is never the operator's to look through at full quality: on the way to a target as on it)
@@ -333,7 +348,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     const arc = track == null || drawn?.track == null ? 0 :
       Math.abs(Math.sin((track - drawn.track) * Math.PI / 360)) * Math.hypot(meta.crop.width, meta.crop.height);
     const key = [Math.floor(t * 4), base.replay, clock.playing, clock.rate, current, s.targets.length, base.shots, busy, picture.zoom.toFixed(4), picture.extent, !!pir, look.mode].join('/');
-    if (!force && !dirty && sharp && arrived && slid < .5 && arc < .5 && key === drawn?.key && !view?.nativePending?.()) return;
+    if (keepFrame(now, arrived && slid < .5 && arc < .5 && key === drawn?.key, force)) return;
     // a picture on the move that the machine cannot keep up with is drawn with fewer pixels; a still one never is
     const active = !arrived || (Math.max(slid, arc) > 2 && (clock.playing || dirty));
     const draft = pace.scale(size(), active);
@@ -394,7 +409,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     // (the lens and the gimbal have their stops: what was asked for beyond them is not kept)
     if (gaze && !moving && !homing) gaze = gazing = {yaw: free.yaw, pitch: free.pitch, fov: free.fov};
     const key = [Math.floor(t * 30), base.replay, clock.playing, clock.rate, free.yaw.toFixed(3), free.pitch.toFixed(3), free.fov.toFixed(4), base.shots, look.mode].join('/');
-    if (!force && !dirty && sharp && !moving && key === drawn?.key && !view?.nativePending?.()) return;
+    if (keepFrame(now, !moving && key === drawn?.key, force)) return;
     const active = moving || clock.playing || (!force && dirty);
     const draft = pace.scale(size(), active);
     const off = ((free.yaw - hz.heading + 540) % 360) - 180, side = Math.abs(off) < 2 ? 'ahead' : Math.abs(off) > 178 ? 'astern' : `${Math.round(Math.abs(off))}° ${off > 0 ? 'right' : 'left'}`;

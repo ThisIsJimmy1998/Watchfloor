@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {draft} from '../src/target-works.js';
+import {draft, P} from '../src/target-works.js';
 import {shelterRow, taxiEdges, apronMargins, fireAccess, helipadAccess} from '../src/reef-flightline.js';
 import {streetGrid} from '../src/reef-works.js';
 
@@ -20,6 +20,53 @@ test('the helipad meets the service street on the west and has no drive into the
     }
   }
   for (let x=-492; x<-433; x++) assert.equal(surface(x,10),undefined);
+  mesh.geometry.dispose();
+  mesh.material.dispose();
+});
+
+test('the fuel stand meets both drives without a wedge in the lane or over the slab', () => {
+  const d = draft();
+  streetGrid(d);
+  d.plate(448,-262,60,22,P.concrete,.05);
+  const mesh = new THREE.Mesh(d.kit.geometry());
+  const ray = new THREE.Raycaster();
+  ray.ray.direction.set(0,-1,0);
+  const tone = mesh.geometry.attributes.tone;
+  function probe(x,z,sar,ir) {
+    ray.ray.origin.set(x,1,z);
+    const [hit] = ray.intersectObject(mesh);
+    assert.ok(hit && hit.face.normal.y > .99, 'broken surface at '+[x,z]);
+    const i = hit.face.a;
+    assert.ok(Math.abs(tone.getX(i)-sar)<1e-5 && Math.abs(tone.getY(i)-ir)<1e-5, 'wrong material at '+[x,z]);
+    return hit.point.y;
+  }
+  // The road at x=418 is square. At x=478 it approaches diagonally,
+  // crossing the slab edge at a different distance in each wheel track.
+  for (let z=-265; z<=-259; z+=.25) {
+    for (const x of [418.02,477.55,477.98])
+      assert.ok(Math.abs(probe(x,z,P.concrete.sar,P.concrete.ir)-.05)<1e-5);
+    assert.ok(Math.abs(probe(417.98,z,.13,.63)-.11)<1e-5);
+    const start = probe(478.02,z,.13,.63), next = probe(478.45,z,.13,.63);
+    assert.ok(start>=.05 && start<.051 && next>start && next<.07);
+  }
+  const slope = 35/108.7;
+  for (const sign of [-1,1]) {
+    const z = -261 - 3.3*slope + sign*3.8*Math.hypot(1,slope);
+    assert.ok(Math.abs(probe(477.98,z,P.concrete.sar,P.concrete.ir)-.05)<1e-5);
+    assert.ok(Math.abs(probe(478.02,z,.16,.6)-.05)<.001);
+  }
+  // The paving shader derives joints and tint from each part's skin.
+  // The grade must end at the same texture coordinate the road starts on.
+  const skin = mesh.geometry.attributes.skin;
+  const dx = 1/Math.hypot(1,slope), dz = slope*dx;
+  for (const v of [-3.8,0,3.8]) {
+    function seam(u, end) {
+      ray.ray.origin.set(481.3+dx*u-dz*v,1,-261+dz*u+dx*v);
+      const {a,b,c} = ray.intersectObject(mesh)[0].face;
+      return [end(skin.getX(a),skin.getX(b),skin.getX(c)),skin.getZ(a),skin.getW(a)];
+    }
+    assert.deepEqual(seam(-.02,Math.max),seam(.02,Math.min),'paving restart at '+v);
+  }
   mesh.geometry.dispose();
   mesh.material.dispose();
 });

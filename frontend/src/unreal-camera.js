@@ -39,7 +39,8 @@ function packCoast(d, vertices, pos, normal, color, tone, material) {
 // Same WFR1 layout as Art/export.py. Indexed coastal batches use normalized
 // shorts/bytes. Read via BufferAttribute so both forms give linear values.
 export function encodeMesh(geometry, material) {
-  const {position:p, normal:n, color:c, tone:t, deckLight:ao, coat} = geometry.attributes;
+  const {position:p, normal:n, color:c, tone, deckLight:ao, coat} = geometry.attributes;
+  const t = geometry.userData?.nativeTone ?? tone;
   const source = geometry.sourceVertices, vertices = source?.length ?? p.count;
   // Hinged landing gear shares one index buffer across all three legs.
   // Each joint owns only its draw range, including while retracting.
@@ -119,7 +120,7 @@ const namedVertices={dragon:52000,dragon_body:41479,dragon_nose:3290,
   dragon_port_door:321,dragon_starboard_door:321,amphib:56500,ssbn_dock:39000};
 
 // Conservative radii about the ground anchors and vertex allowances for
-// the authored meshes. These anchors have no drawable browser geometry.
+// the authored meshes. Most are anchors. A named mesh can also carry its own local fallback.
 const fixtures = new Map([
   ['seawall_a',[33,8100]], ['seawall_b',[33,8100]],
   ['bollard',[1.5,1500]], ['bumper',[4,1500]],
@@ -151,7 +152,8 @@ const fixtures = new Map([
   ['workshop_long',[50,19000]], ['workshop_pair',[50,14500]],
   ['workshop_west',[50,14500]], ['workshop_slate',[50,14500]],
   ['workshop_blue',[50,14500]], ['workshop_grey',[50,14500]],
-  ['farm_tank',[17,15500]], ['shelter_open',[26,9500]], ['shelter_closed',[26,10500]],
+  ['farm_tank',[17,15500]], ['reef_pump',[8,10000]], ['reef_generator',[7,7000]],
+  ['shelter_open',[26,9500]], ['shelter_closed',[26,10500]],
 ]);
 
 // The road material applies its eight body paints per instance. Bake a
@@ -270,6 +272,10 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state, came
         const row={id:o.id,remaining:0};
         for (let i=0; i<o.count; i++) {
           o.getMatrixAt(i,pose);
+          // yieldTraffic collapses slots outside the surveyed fence without
+          // moving them. A zero-scale object invalidates the whole depth pass.
+          // Ignore it before counting visible traffic or scheduling uploads.
+          if (pose.getMaxScaleOnAxis()===0) continue;
           pose.premultiply(o.matrixWorld);
           bound.copy(body.boundingSphere).applyMatrix4(pose);
           if (CURVE[2]) {
@@ -464,6 +470,18 @@ export function fieldTurn(sample,vp,eye,free) {
   const warp=new THREE.Matrix3().set(a[0],a[4],a[8]+a[12],a[1],a[5],a[9]+a[13],a[3],a[7],a[11]+a[15]);
   if (Math.abs(a[12]+a[8])>.36 || Math.abs(a[13]+a[9])>.36) return;
   return {warp,fromSample:toSample.invert()};
+}
+
+// During a wide pan a depth-backed, stationary turret can still cover
+// the frame when the generic angle test would switch back to local art.
+// Bound the displacement of every ray, including corners. In normalized
+// device coordinates each axis spans 2, so .12 means 6% of the frame.
+function smallFieldPan(warp) {
+  const [a,d,g,b,e,h,c,f,i]=warp.elements;
+  const perspective=Math.abs(g)+Math.abs(h);
+  const dx=Math.abs(a-i)+Math.abs(b)+Math.abs(c)+perspective;
+  const dy=Math.abs(d)+Math.abs(e-i)+Math.abs(f)+perspective;
+  return i>perspective && Math.hypot(dx,dy)<=.12*(i-perspective);
 }
 
 export function unrealCamera(scene, camera, sun, sky) {
@@ -711,7 +729,7 @@ export function unrealCamera(scene, camera, sun, sky) {
     // marker belongs to fieldSight, never a remote or orbital collection.
     if ((view.fieldOnly || view.free?.fieldPixel) && !view.orbital && view.free?.agl<10) {
       const {lat,lon,agl}=view.free,[x,z,k]=CURVE;
-      state.field={lat,lon,agl,x,z,k,eye:camera.position.toArray()};
+      state.field={lat,lon,agl,x,z,k,fov:view.free.fov,eye:camera.position.toArray()};
     }
     state.water=!!packet.ocean;
     state.models = new Set();
@@ -878,8 +896,12 @@ export function unrealCamera(scene, camera, sun, sky) {
       !last.vp.equals(vp) && now-last.captured<400 && t>=last.t && t-last.t<.5
       ? fieldTurn(last,vp,camera.position,view.free) : null;
     uniforms.turning.value=!!turn;
+    const alignment=last ? ahead.dot(last.forward) : 0;
     const preview = last?.key === key && !last.mobile && (!last.elevated || last.vp.equals(vp) || turn)
-      && now-last.captured < 850 && Math.abs(last.t-t) < 2 && ahead.dot(last.forward) > .9995;
+      && now-last.captured < 850 && Math.abs(last.t-t) < 2
+      && (alignment > .9995 || (turn && alignment > Math.cos(Math.PI/60) && t>last.t &&
+        (view.mode==='EO' || view.mode==='IR') && (view.fieldOnly || view.free.fieldPixel) &&
+        last.field.fov===view.free.fov && smallFieldPan(turn.warp)));
     if ((same || preview) && !last.unusable) {
       const warp = uniforms.warp.value;
       if (turn) {
@@ -911,12 +933,12 @@ export function unrealCamera(scene, camera, sun, sky) {
   // again can round the water and cloud pixels differently on Metal.
   // Retain the finished lens with that exact sample, before UI overlays.
   // Never reuse this image for a new exposure or a changed sensor effect.
-  function finishOrbital(ctx,view,t,reducedMotion) {
+  function finishOrbital(ctx,view,t,reducedMotion,surveyVersion=0) {
     if (!displayed || displayed!==last?.seq || last.t!==t || !recent.includes(last) ||
         !last.vp.equals(vp) || view.dark || view.dazzle || view.jam || view.part) return;
     const {width,height}=ctx.canvas;
     if (width*height>4200000) return;
-    const key=[width,height,view.gsd,view.cover,view.cloudField,reducedMotion].join('|');
+    const key=[width,height,view.gsd,view.cover,view.cloudField,reducedMotion,surveyVersion].join('|');
     if (last.finished?.key===key) ctx.putImageData(last.finished.image,0,0);
     else last.finished={key,image:ctx.getImageData(0,0,width,height)};
   }

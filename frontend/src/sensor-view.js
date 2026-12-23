@@ -549,10 +549,57 @@ function aircraftSlot(a, counts) {
 // in turn. Only visit active roots, leaving other cached sites untouched.
 export function prepareBasePrograms(renderer, scene, camera, shown) {
   if (!shown.some(({entry}) => entry.pir.base && !entry.programsPrepared)) return;
+  const sites = [], programs = new Set(), distances = [];
+  const idle = typeof globalThis.requestIdleCallback === 'function';
+  const parallel = idle && renderer.extensions?.has('KHR_parallel_shader_compile');
+  for (const {entry} of shown) {
+    if (!entry.pir.base || entry.programsPrepared) continue;
+    entry.scn?.prepareTraffic?.();
+    if (idle && entry.scn) sites.push(entry.scn.group);
+  }
   for (const root of scene.children) {
-    if (root.visible && !root.isLight) renderer.compile(root, camera, scene);
+    if (!root.visible || root.isLight) continue;
+    const materials = renderer.compile(root, camera, scene);
+    if (parallel) {
+      for (const mat of materials) {
+        const p = renderer.properties.get(mat).currentProgram;
+        if (p?.isReady && p.getUniforms) programs.add(p);
+      }
+    }
   }
   for (const {entry} of shown) if (entry.pir.base) entry.programsPrepared = true;
+  if (!sites.length) return;
+  for (const site of sites) site.traverse(o => o.prepareRamp?.(distances));
+  if (!distances.length && !programs.size) return;
+  // compile() starts the links. Three normally looks up the uniform and
+  // attribute locations on first draw, which can serialize an entire turn.
+  // Let input and live frames take priority and abandon speculative work
+  // if the base is retired or the browser has no spare time.
+  const start = performance.now();
+  const gl = renderer.getContext();
+  function step(deadline) {
+    const from = performance.now();
+    if (from - start > 3000 || gl.isContextLost() ||
+        !sites.some(site => site.parent === scene && site.visible)) return;
+    const spare = () => deadline.timeRemaining() >= 4 && performance.now() - from < 2;
+    // Each call advances one phase of a cached reduction. The render
+    // pass can finish a partially prepared level if the lens moves now.
+    while (distances.length && spare()) {
+      if (distances[0]()) distances.shift();
+    }
+    // Give the first frame a chance to finish before any GL queries.
+    if (!distances.length && from - start >= 100) {
+      for (const p of programs) {
+        if (!spare()) break;
+        if (p.program && !p.isReady()) continue;
+        programs.delete(p);
+        if (p.program) p.getUniforms();
+      }
+    }
+    if (programs.size || distances.length) id = requestIdleCallback(step);
+  }
+  let id = requestIdleCallback(step);
+  return () => cancelIdleCallback(id);
 }
 
 // `build` makes a scene for a requirement (buildTargetScene; tests and tools may give their own).
@@ -572,6 +619,7 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
 function initializeSensorView(world, build, renderer) {
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  let cancelPreparation;
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
   const lensBounds = new THREE.Frustum(), clipMatrix = new THREE.Matrix4();
   // The renderer's default pixel ratio is one. Reassigning either canvas
@@ -916,6 +964,7 @@ function initializeSensorView(world, build, renderer) {
   // Render the picture of a view at watch time t. `size` is {width, height} in pixels; `draft` (0 to 1) renders
   // fewer pixels for a picture that is on the move. Returns a canvas the size asked for.
   function draw(view, t, size, {draft = 1, destination = null, still = null, settled = draft === 1, detail = 1} = {}) {
+    camera.userData.settled = settled || !!still;
     setDetail(still ? 1 : detail);
     if (view.free) {
       film.release();
@@ -946,7 +995,7 @@ function initializeSensorView(world, build, renderer) {
     ctx.filter = 'none';
     grade(ctx, width, height, view, t, placed, crop);
     ctx.restore();
-    if (view.orbital && destination && !still && draft===1) native?.finishOrbital(ctx,view,t,reduced?.matches);
+    if (view.orbital && destination && !still && draft===1) native?.finishOrbital(ctx,view,t,reduced?.matches,ground.surveyVersion());
     setCrop(camera, null);
     return canvas;
   }
@@ -1087,7 +1136,13 @@ function initializeSensorView(world, build, renderer) {
       }
       native?.update(view, t, cameraSubjects(shown), frame.id, rw, rh);
       renderer.setRenderTarget(horizon.scene(rw, rh));
-      if (destination) prepareBasePrograms(renderer, scene, camera, shown);
+      if (destination) {
+        const cancel = prepareBasePrograms(renderer, scene, camera, shown);
+        if (cancel) {
+          cancelPreparation?.();
+          cancelPreparation = cancel;
+        }
+      }
       renderWorld();
       native?.hide();
       sun.castShadow = false;
@@ -1213,6 +1268,7 @@ function initializeSensorView(world, build, renderer) {
   // A loaded watch can reuse the same aircraft and PIR IDs with different
   // histories. Remove the whole cast, including any animated site models.
   function clearModels() {
+    cancelPreparation?.(); cancelPreparation = null;
     for (const {scn} of built.values()) { scene.remove(scn.group); scn.dispose(); }
     built.clear();
     for (const entry of flock.values()) { scene.remove(entry.holder); entry.dispose?.(); }
@@ -1242,6 +1298,7 @@ function initializeSensorView(world, build, renderer) {
   // Keep compiled shaders and the recently visited scenery available for
   // a quick return to a feed. Drop the large offscreen targets immediately.
   function suspend() {
+    cancelPreparation?.(); cancelPreparation = null;
     native?.park();
     frame = null;
     horizon?.release();
@@ -1250,7 +1307,7 @@ function initializeSensorView(world, build, renderer) {
     fleet.clearReflection();
     renderer.renderLists.dispose();
   }
-  return {frame: draw, visible, prepare, dispose, reset, suspend, nativePending: native?.pending, nativeSample: native?.current, context: () => renderer.getContext(), frameId: () => frame?.id || null,
+  return {frame: draw, visible, prepare, dispose, reset, suspend, surveyPending: ground.surveyPending, nativePending: native?.pending, nativeSample: native?.current, context: () => renderer.getContext(), frameId: () => frame?.id || null,
     stats: () => ({redAir: [...flock.values()].filter(e=>e.holder.visible && e.holder.userData.red).length, traffic: [...flock.values()].filter(e => e.holder.visible && e.visitor).length, ...drawn, ...(native ? {nativeSample:native.current(),nativeSettled:native.settled()} : {}), scenes: [...built.keys()], land: ground.landStats(), frame: frame?.id, vessels: fleet.count()})};
 }
 export const _test = {shadowFoot, aircraftSlot, createSurfaceFleet, pose, gazeShadow, clouds, coverField, place, setCrop, windowOf, NEIGHBOUR_KM};

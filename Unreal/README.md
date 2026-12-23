@@ -32,7 +32,7 @@ The local Unreal project renders both aircraft and satellite imagery offscreen o
 | --- | --- | --- |
 | Yulin | AMPHIB, SORTIE | Type 075, three quay cranes, five large stores and workshop buildings, hardstands, container yards, stockpiles, mobile cranes, trucks, forklifts, a fuel pier with twin pipelines and overhead gantries, mooring hardware, gangways, a 1.28 km seawall and floating fenders |
 | Yulin | SUBS | Surfaced and docked submarines, five cranes, two caisson gates, the fitting-out hall, nine workshops, container yards, stacked timber, covered bundles, formwork, steel plates and trusses, trucks, forklifts, dock paving, reclaimed ground, mooring posts, dock floats and three gangway types |
-| Fiery Cross | RADARS, FIGHTERS | Radar trailer and turning array, parked fighter, control tower and operations wing, 18 aircraft shelters, three maintenance hangars, two flight offices, fire station, six workshops, two container lengths, covered and open stores, two fixed radomes, ten fuel tanks and armour stone along the exposed fill |
+| Fiery Cross | RADARS, FIGHTERS | Radar trailer and turning array, parked fighter, control tower and operations wing, 18 aircraft shelters, three maintenance hangars, two flight offices, fire station, six workshops, two container lengths, covered and open stores, two fixed radomes, ten fuel tanks, two pump houses and armour stone along the exposed fill |
 | Bashi Channel | COMBATANTS, BARRIER | Two destroyer deck arrangements, two workboat loads, fractured basalt, dune vegetation and beach deposits on both entrance islands |
 | Scarborough Shoal and approaches | MILITIA, SAG, DREDGE | Six trawler finishes and cargo combinations, helicopter and clear decks, cruiser, dredger, eleven limestone outcrops and shell deposits on the cay |
 
@@ -94,6 +94,20 @@ The airfield test uses the parked observer during takeoff at Basa, Bautista and 
 The same check books a local response alongside a routine flight of the same aircraft type. Both identifiers must reach Unreal in one exposure. Compare the runway with the parallel taxiway in the `*-pair.png` pictures. The night views use the watch weather. The C-17 rain views set full cloud cover while looking across the pavement at low altitude.
 
 On solid uploaded meshes with byte 22 set to zero, WFR1 byte 23 can identify a headlamp, marker, cabin window or beacon (9 through 12). Terrain retains its original coastal coordinate. The optional EO `lamps` field carries the dusk level and seconds within the current watch hour. The lamp test checks colour, depth and phase on five reference panels, including ordinary paint. Missing data and non-optical frames clear the glow. Aircraft navigation halos and the landing light pool follow the live aircraft in the browser.
+
+### Runway navigation aids
+
+All three fields use `Art/Localiser/Localiser.blend` and `Art/Beacon/Beacon.blend`. These meshes share the field navigation material palette. Run the following from the repository root with Blender's bpy module to export an edited scene. Omitting `--bake` regenerates the model from its script.
+
+```bash
+python Art/Localiser/build.py --bake
+python Art/Beacon/build.py --bake
+npm run build
+```
+
+The browser places one array at each end, facing down the runway. A visible station sends the same fixed mesh to Unreal via WFR1. The gravel and the equipment shelter remain separate. The beacon's door faces local +X before placement. The outer wall uses radial normals. Both assets turn about the vertical axis only. For these two meshes the native thermal byte accounts for the difference between the preview's hemispheric light and the uniform thermal fill in `surface.py`. The original browser tones, optical and radar channels are unchanged.
+
+Use `frontend/tests/unreal-airfield.browser.mjs` with an isolated renderer to check the actual model IDs at Basa in both the wide and close views. Each crop must contain one placement of its expected model. The same exercise with `--offline` draws from the local meshes.
 
 ### Wet surfaces
 
@@ -170,10 +184,14 @@ Check that the empty spaces between stacks stay clear during a turn. Compare the
 
 ### Fiery Cross camera comparisons
 
-Run the following six cases with the local renderer active to compare the same camera position before and after a complete Unreal sample.
+The two depots use `Art/Tank/PumpHouse.blend`. Export edits with `python Art/export.py reef_pump`. Running `python Art/Tank/pump.py` rebuilds the editable model from scratch. The west coupling is 1.82 m above its datum. The browser and Unreal share the pipework that connects to it. The two tank views below check for a single native pump house alongside six airfield tanks or four harbour tanks.
+
+The north spit uses `Art/Generator/Generator.blend`. Run `python Art/Generator/generator.py` with Blender's bpy module to rebuild the source model, or edit it in Blender. Use `python Art/export.py reef_generator` to bake the mesh for Unreal. Only the equipped site has the generator. Check that both cables meet its cabinets, that the day tank rests on the smaller pad and that the covered runs continue across the road and down the raised slab. The other site keeps its existing layout. The concealed optical view stays on the browser path.
+
+Run the following eight cases with the local renderer active to compare the same camera position before and after a complete Unreal sample.
 
 ```bash
-node frontend/tests/unreal.browser.mjs shelters orbital-shelters tank-farm harbour-tanks station station-radar
+node frontend/tests/unreal.browser.mjs shelters orbital-shelters tank-farm harbour-tanks station station-radar generator-house generator-thermal
 ```
 
 For each case, compare `work/before-<case>.png` with `work/unreal-<case>-lens.png`. The optical views include low morning sun and a later satellite look. The two tank farms share a model scaled to the exercise dimensions. The station domes are permanent scenery. The north spit’s variable radar installation still follows the exercise.
@@ -221,18 +239,19 @@ The camera selects up to 80 pieces and 490,000 vertices of shoreline detail per 
 
 ### Island terrain, shell banks and beach vegetation
 
-Both Bashi islands and the shared Scarborough cay now render in Unreal. Each uses the original indexed surface, elevations and waterline. The island material continues inland from the sand to the wooded crest. The beach and hillside share local texture coordinates, with the Earth curvature applied per vertex in free look. The browser retains the original terrain when a pan uncovers new ground. The fill in the dredging scenario stays separate.
+Unreal renders both Bashi islands with their original indexed surfaces, elevations and waterlines. The island material continues inland from the sand to the wooded crest. The beach and hillside share local texture coordinates, with the Earth curvature applied per vertex in free look. The browser retains the original terrain when a pan uncovers new ground. At Scarborough the survey places water where an older scene had a sandy cay. The dredging scenario keeps its separate fill mesh.
 
-Three variations each of driftwood and stranded vegetation, broken coral and shells, and beach grasses with trailing vines fit the original shore slopes. The cay stays bare of grass. These small details are artistic reconstructions. Their placement follows the terrain independently of the lens and the same shoreline budget applies. The deposits have no tasking or evidence role.
+Three variations each of driftwood and stranded vegetation, broken coral and shells, and beach grasses with trailing vines fit the original shore slopes. These small details are artistic reconstructions. Their placement follows the terrain independently of the lens and the same shoreline budget applies. The deposits have no tasking or evidence role.
 
-The WFR1 terrain vertices use the last two bytes for the surface type (1 for an island, 2 for the cay) and the fraction of the slope from dry ground to the waterline. Optical foam follows the game's water clock. The underlying terrain uses the site's radar and thermal values. The game continues to provide shore break, seabed colour and weather.
+The WFR1 terrain vertices use the last two bytes for the surface type (1 for the Bashi islands) and the fraction of the slope from dry ground to the waterline. Optical foam follows the game's water clock. The underlying terrain uses the site's radar and thermal values. The game continues to provide shore break, seabed colour and weather.
 
 ```bash
 node frontend/tests/unreal.browser.mjs free-strand bashi-strand tide-line beach-vines wooded-crest beach-radar
-node frontend/tests/unreal.browser.mjs cay-orbit cay-bend shell-drift cay-heat
+node frontend/tests/unreal.browser.mjs strand-orbit strand-bend shell-drift strand-heat
+node frontend/tests/unreal.browser.mjs shoal-water trawlers dredge
 ```
 
-At the western ridge, verify that the native depth covers the entire image. In free look, inspect the transition through the trees for a straight edge where sand meets land. The cay test changes just the foam phase, rewinds it and checks for unchanged terrain depth and a close match in colour across independent Metal captures. A second test requires an identical held satellite image in the game.
+At the western ridge, verify that the native depth covers the entire image. In free look, inspect the transition through the trees for a straight edge where sand meets land. The strand-bend test changes just the foam phase, rewinds it and checks for unchanged terrain depth and a close match in colour across independent Metal captures. The orbital test requires an identical held satellite image in the game. At Scarborough, check that water covers the former cay and no native beach deposits appear among the boats or at the dredging site.
 
 ### Wind and swell
 

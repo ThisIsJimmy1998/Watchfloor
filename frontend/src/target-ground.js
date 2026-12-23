@@ -51,6 +51,7 @@ function kindOf(kind, color, sar) {
 // A custom surface can supply the same geometry and height query when an
 // outline has several levels, as on the Guam limestone terraces. An optional
 // finish(material) decorates either the default ground or that custom surface.
+// Set chartPoints to false for a visual layer whose shore is already charted.
 function land(g, points, {h = 3, color = C.sand, sar = .28, ir = .56, y = 0, kind, edge, relief = 0, mainland = false, ofPlace = false, spacing = 0, surface = null, chartPoints = null, surf = null, finish = null} = {}) {
   kind = kindOf(kind, color, sar);
   edge = ['beach', 'riprap', 'wall', 'none'].includes(edge) ? edge : MADE.has(kind) ? 'wall' : 'beach';
@@ -342,6 +343,9 @@ const groundPars = /* glsl */`
 uniform float wfSensor, wfKind;
 uniform vec3 wfBase, wfTone;        // tone: radar return, infrared brightness
 uniform vec2 wfAlong;
+#ifdef WF_EAST_WHARF
+varying vec2 wfWharf;
+#endif
 uniform sampler2D wfGrainMap, wfWaves;
 varying vec3 wfWorld, wfUp;
 varying vec2 wfCoast;
@@ -354,6 +358,12 @@ const groundFragment = /* glsl */`
   /*wf-world-head*/
   vec4 n1 = wfGrain(wp / 1.7), n2 = wfGrain(wp / 9.3 + 2.), n3 = wfGrain(wp / 47. + 7.), n4 = wfGrain(wp / 230. + 3.);
   vec2 along = vec2(dot(wp, wfAlong), dot(wp, vec2(-wfAlong.y, wfAlong.x)));
+  #ifdef WF_EAST_WHARF
+  along = wfWharf;
+  const float pitch = 10.;
+  #else
+  const float pitch = 7.5;
+  #endif
   vec3 col = wfBase;
   float radar = wfTone.x, heat = wfTone.y, lumpy = 0., lumpSize = 20.;
   if (wfKind < .5) {
@@ -428,9 +438,9 @@ const groundFragment = /* glsl */`
     radar *= .75 + .6 * tint.g; lumpy = .75; lumpSize = 6.;
   } else if (wfKind < 5.5) {
     // Concrete: slabs cast one at a time, each a shade off its neighbours, with sealed joints, stains and patching.
-    vec2 slab = along / 7.5;
+    vec2 slab = along / pitch;
     vec4 pour = texture2D(wfGrainMap, (floor(slab) + .5) / 256.);
-    vec2 corner = (.5 - abs(fract(slab) - .5)) * 7.5;
+    vec2 corner = (.5 - abs(fract(slab) - .5)) * pitch;
     float gap = min(corner.x, corner.y);
     float joint = (1. - smoothstep(.008, .026 + .65 * wfPixel, gap)) * min(.085 / max(wfPixel, .001), 1.);
     float stain = smoothstep(.58, .82, .55 * n3.a + .45 * n2.b), run = wfGrain(along / vec2(3., 26.)).r;
@@ -468,7 +478,7 @@ const groundFragment = /* glsl */`
     radar *= .9 + .2 * n1.g; heat *= 1. + .04 * lane; lumpy = .03;
   }
   // The optical picture of made ground is the paving every built slab has (surface-material.js).
-  if (wfSensor < .5 && wfKind > 4.5) { float oily; col = wfkPaving(wfBase, along, dFdx(along), dFdy(along), wfKind < 5.5 ? vec2(7.5) : vec2(1e4, 3.75), wfKind > 5.5, true, oily); }
+  if (wfSensor < .5 && wfKind > 4.5) { float oily; col = wfkPaving(wfBase, along, dFdx(along), dFdy(along), wfKind < 5.5 ? vec2(pitch) : vec2(1e4, 3.75), wfKind > 5.5, true, oily); }
   float height = wfWorld.y, flatness = wfUp.y;
   vec2 shoreV = wfCoast;
   /*wf-world-country*/
@@ -757,10 +767,19 @@ function groundMaterial(land) {
   const {grain, waves} = seaTiles();
   const uniforms = {...shadeUniforms, ...surfaceUniforms, wfSensor: look.sensor, wfKind: {value: KINDS.indexOf(land.kind)}, wfBase: {value: new THREE.Color(land.color)}, wfTone: {value: new THREE.Vector3(land.sar, land.ir, 0)},
     wfAlong: {value: new THREE.Vector2(...land.shape.along)}, wfGrainMap: {value: grain}, wfWaves: {value: waves}, wfCanopyMap: canopyUniform()};
+  const paving = land.mesh.userData.paving;
+  if (paving?.kind === 9) {
+    // Use the same inverse surveyed pose as unreal-terrain.js, before the scene is placed in the world.
+    const [x,z] = paving.origin;
+    m.defines.WF_EAST_WHARF = 1;
+    uniforms.wfToWharf = {value: new THREE.Matrix4().makeRotationY(paving.yaw).setPosition(x,0,z).invert()};
+  }
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = 'attribute vec2 coast;\nvarying vec3 wfWorld, wfUp;\nvarying vec2 wfCoast;\n' + shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\nwfWorld = (modelMatrix * vec4(transformed, 1.)).xyz; wfUp = normalize(mat3(modelMatrix) * objectNormal); wfCoast = coast;');
+    if (m.defines.WF_EAST_WHARF) shader.vertexShader = 'uniform mat4 wfToWharf;\nvarying vec2 wfWharf;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nwfWharf = (wfToWharf * vec4(position,1.)).xz;');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + groundPars + canopyGLSL + shadePars)
       .replace('#include <color_fragment>', groundFragment + '\nif (wfKind > 4.5 && wfSensor < .5 && wfOnRamp > 0) diffuseColor.rgb *= wfRampShade(wfWorld.xz);')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + groundBump);
@@ -904,7 +923,7 @@ function finishGround(group, extent) {
   // A patch of mainland may continue past the physical mesh. Use that
   // outline for the water chart so the join does not become a reef. Keep
   // the high-resolution window centred on the actual local geometry.
-  const chart = records.map(r => r.chartPoints ? {...r, points: r.chartPoints, chartBounds: r.shape.bounds} : r);
+  const chart = records.filter(r => r.chartPoints !== false).map(r => r.chartPoints ? {...r, points: r.chartPoints, chartBounds: r.shape.bounds} : r);
   const water = finishWater(group, extent, chart);
   for (const l of lands) { l.bounds ??= l.shape.bounds; l.chart = water.chart; }
   for (const l of lands) {

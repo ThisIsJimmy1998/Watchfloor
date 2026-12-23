@@ -87,6 +87,15 @@ FARM_TANK = {
     'pipe': (.90,.55), 'plant': (.95,.62),
 }
 DOME = {'white': (.90,.50), 'cream': (.70,.54), 'concrete': (.16,.56)}
+PUMP = {**FARM_TANK, 'render': (.70,.54), 'foot': (.16,.58), 'cement': (.16,.56),
+        'roof': (.94,.72), 'blue': (.90,.60), 'glass': (.50,.42),
+        'amber': (.95,.62), 'brick': (.90,.55)}
+
+GENERATOR = {
+    'wall': (.90,.80), 'roof': (.94,.72), 'steel': (.95,.58), 'galv': (.95,.60),
+    'concrete': (.16,.56), 'door': (.90,.60), 'intake': (.90,.92), 'hot': (.90,.96),
+    'tank': (.95,.50), 'pipe': (.90,.55), 'oxide': (.90,.55), 'label': (.95,.62),
+}
 
 PORTAL = {
     'paint': (.98,.58), 'steel': (.95,.58), 'dark': (.7,.5), 'plant': (.95,.62),
@@ -100,6 +109,8 @@ ASSETS = {
     'shelter_open': ('Shelters/Open.blend', SHELTER, SHELTER_BOUNDS),
     'shelter_closed': ('Shelters/Closed.blend', SHELTER, SHELTER_BOUNDS),
     'farm_tank': ('Tank/FarmTank.blend', FARM_TANK, ((-9.12,0,-9.12),(9.12,12.84,9.78))),
+    'reef_generator': ('Generator/Generator.blend', GENERATOR, ((-5.015,0,-3.415),(5.015,4.6,5.44))),
+    'reef_pump': ('Tank/PumpHouse.blend', PUMP, ((-4.9825,0,-4.635),(4.95,4.02144,6.855))),
     'reef_dome': ('Radome/ReefDome.blend', DOME, ((-6.5,0,-6.5),(6.5,20.5,6.5))),
     'workboat': ('Channel/Workboat.blend', WORKBOAT, TENDER_BOUNDS),
     'workboat_spheres': ('Channel/WorkboatSpheres.blend', WORKBOAT, TENDER_BOUNDS),

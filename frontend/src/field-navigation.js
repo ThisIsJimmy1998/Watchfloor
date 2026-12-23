@@ -3,9 +3,47 @@
 // meshes, including the equipment shelters at the localiser arrays.
 import * as THREE from 'three';
 import {kitMesh} from './target-core.js';
+import {navigationBeacon} from './field-beacon-mesh.js';
+import {localiserArray} from './field-localiser-mesh.js';
 import {P} from './target-works.js';
 import {addRampRow, rampDetail} from './aircraft-lod.js';
 import {radarHead, radarTower, glideSlope, equipmentShelter} from './field-navigation-mesh.js';
+
+// Use radial normals on the 7 m equipment room. Only the tall outer
+// wall and plinth have three vertices on that ring and an outward normal.
+// Keep the ribs, service door, eave and counterpoise edges sharp.
+function smoothBeacon({position, normal}) {
+  const v = new THREE.Vector3();
+  for (let i = 0; i < position.count; i += 3) {
+    if (Math.abs(normal.getY(i)) > .001) continue;
+    const onDrum = k => {
+      const x = position.getX(k), z = position.getZ(k);
+      return Math.abs(x*x + z*z - 49) < .015 &&
+        x*normal.getX(k) + z*normal.getZ(k) > 6.9;
+    };
+    if (!onDrum(i) || !onDrum(i+1) || !onDrum(i+2)) continue;
+    for (let k = i; k < i+3; k++) {
+      v.set(position.getX(k), 0, position.getZ(k)).normalize();
+      normal.setXYZ(k, v.x, 0, v.z);
+    }
+  }
+}
+
+// These fixed installations rotate around the vertical axis only. Unreal's
+// thermal fill is uniform (.29 in surface.py). Match the preview's white
+// sky and grey ground on vertical faces so a late sample cannot reverse
+// the contrast against the trees. Leave the authored sensor tones intact.
+function nativeStationTone({normal, tone}) {
+  const mapped = tone.clone();
+  const ground = new THREE.Color(0x888888).r;
+  for (let i = 0; i < normal.count; i++) {
+    const up = .5 + .5 * normal.getY(i);
+    const ratio = (ground + (1 - ground)*up) / (Math.PI*.29);
+    const value = (.08 + .8*tone.getY(i))*ratio;
+    mapped.setY(i, THREE.MathUtils.clamp((value - .08)/.8, 0, 1));
+  }
+  return mapped;
+}
 
 const hardware = new Map();
 function geometry(source, rise) {
@@ -38,6 +76,10 @@ function geometry(source, rise) {
   g.setAttribute('color', new THREE.BufferAttribute(rgb, 3, true));
   g.setAttribute('tone', new THREE.BufferAttribute(tone, 2, true));
   g.computeVertexNormals();
+  if (source === navigationBeacon) smoothBeacon(g.attributes);
+  if (source === navigationBeacon || source === localiserArray) {
+    g.userData.nativeTone = nativeStationTone(g.attributes);
+  }
   g.computeBoundingSphere();
   g.userData.shared = true;
   cache.set(rise, g);
@@ -62,12 +104,18 @@ export function navigationAids(group, elevation) {
     if (v < 0) mesh.rotation.y += Math.PI;
   }
   return {
+    beacon(d, u, v) {
+      // The equipment door opens onto the clear side of the station.
+      const building = place(d, u, v, navigationBeacon, 'navigation beacon');
+      building.rotation.y += 3*Math.PI/4;
+      d.claim(u, v, 20, 20);
+    },
     localiser(d, u, v) {
       d.plate(u, v, 8, 44, P.gravel, .04);
-      for (let i = -7; i <= 7; i++) {
-        d.pole(u, v + i * 2.8, .09, 2.6, P.orange);
-        d.box(u, v + i * 2.8, .8, .08, .5, P.white, 2);
-      }
+      // The array is centred on the gravel with its front along +u.
+      // Face the opposite station back down the runway.
+      const array = place(d, u, v, localiserArray, 'localiser array');
+      if (u > 0) array.rotation.y += Math.PI;
       shelter(d, u, v+36);
       d.claim(u, v, 10, 48);
     },

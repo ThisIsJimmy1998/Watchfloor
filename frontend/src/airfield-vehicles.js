@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import {draft, P} from './target-works.js';
 import {paintMaterial, tone} from './target-core.js';
+import {workshopContacts, serviceAxles, halfTrack} from './workshop-contacts.js';
 import {addBlocks} from './airfield-blocks.js';
 
 const fleets = new WeakMap(), bodies = new Map();
@@ -74,8 +75,8 @@ function serviceBody(colour, covered) {
     d.put(face, P.steel, -2.992, covered ? 2.01 : 1.4, side * .5, .063, covered ? 1.86 : .55, 1, -halfPi);
     for (const x of [-2.94, .44]) d.put(face, sill, x, covered ? 2.01 : 1.4, edge + side * .03,
       .063, covered ? 1.91 : .66, 1, outer);
-    for (const u of [-1.96, 1.86]) {
-      d.put(tire, P.rubber, u, .48, side * 1.07, 1, 1, 1, 0, 0, side * halfPi);
+    for (const u of serviceAxles) {
+      d.put(tire, P.rubber, u, .48, side * halfTrack, 1, 1, 1, 0, 0, side * halfPi);
       d.put(hub, P.steel, u, .48, side * 1.24, .256, .256, 1, outer);
       d.put(hub, P.dark, u, .48, side * 1.26, .151, .151, 1, outer);
       d.put(hub, P.galv, u, .48, side * 1.28, .083, .083, 1, outer);
@@ -149,11 +150,11 @@ export function baggageTrain(d, x, z, yaw, trim, y = .072) {
 }
 
 // Draft coordinates already include rotations of the yard and the field.
-export function van(d, x, z, yaw, covered, y = .105) {
+export function van(d, x, z, yaw, covered, y = .105, wheelContacts = false) {
   d.in(x, z, yaw, () => {
     const [u, v] = d.where(0, 0), [a, b] = d.where(1, 0);
     const frame = new THREE.Matrix4().makeRotationY(Math.atan2(v - b, a - u));
-    d.shade?.(0, 0, 5.6, 2.2, 0, y);
+    if (!wheelContacts) d.shade?.(0, 0, 5.6, 2.2, 0, y);
     if (!fleets.has(d)) fleets.set(d, [[], []]);
     fleets.get(d)[+covered].push(frame.setPosition(u, y, v));
   });
@@ -173,6 +174,7 @@ export function serviceFleet(group, d, elevation) {
     cars.castShadow = cars.receiveShadow = true;
     group.add(cars);
   }
+  if (group.name === 'BASE_ANDERSEN') workshopContacts(group, fleet, elevation);
   fleets.delete(d);
 }
 

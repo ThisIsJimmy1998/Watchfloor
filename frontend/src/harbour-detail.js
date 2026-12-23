@@ -39,14 +39,44 @@ function junction(d, along, across, a, b, det, radius) {
     d.plate(x - horiz[0] * (hw - .57), 0, .21, 2 * (hh + radius), b.width > 7 ? edge : ochre, .145);
 }
 
+// A diagonal drive meets a slab at a constant site x. Cut each edge at
+// that plane and rise from the slab to the road before the paint begins.
+function apronDrive(d, {x, dx, dz, width, length, apron}) {
+  const half = width / 2, centre = length / 2;
+  function edge(v, height) {
+    // Local (u, v) maps to site x + dx*u - dz*v.
+    return [[(apron.x - x + dz*v) / dx, apron.height, v], [0, height, v]];
+  }
+  const panel = ([a,b], [c,e]) => [a,c,e, a,e,b];
+  // Keep each finish in one part. Paving uses the bounds of the whole
+  // part for its joint spacing and texture coordinates, even on a grade.
+  function strip(finish, radius, y, ramp) {
+    const side = v => [[0,y,v], [length+half,y,v]];
+    const points = panel(side(-radius), side(radius)).concat(ramp);
+    const shape = new THREE.BufferGeometry();
+    shape.setAttribute('position', new THREE.Float32BufferAttribute(
+      points.flatMap(([u,h,v]) => [u-centre,h,v]), 3));
+    shape.computeVertexNormals();
+    d.put(shape, finish, centre, 0, 0, 1, 1, 1);
+    shape.dispose();
+  }
+  const left = edge(-half, .11), right = edge(half, .11);
+  strip(shoulder, half+.6, .085, [
+    ...panel(edge(-half-.6, .085), left),
+    ...panel(right, edge(half+.6, .085)),
+  ]);
+  strip(tar, half, .11, panel(left, right));
+}
+
 // Each link in a road grid gives its end points and full paved width.
+// An optional apron at its start replaces the square cap on that end.
 // Clip paint and tyre marks out of intersections. This also lets a
 // narrow loading aisle enter a wider road without a doubled centreline.
 export function yardRoads(d, links) {
-  const roads = (d.site ? d.site.cut(links) : links).map(([x, z, tx, tz, width = 9]) => {
+  const roads = (d.site ? d.site.cut(links) : links).map(([x, z, tx, tz, width = 9, apron]) => {
     const length = Math.hypot(tx - x, tz - z);
     const dx = (tx - x) / length, dz = (tz - z) / length;
-    return {x, z, dx, dz, length, width, yaw: Math.atan2(-dz, dx)};
+    return {x, z, dx, dz, length, width, apron, yaw: Math.atan2(-dz, dx)};
   });
   roads.forEach(({x, z, dx, dz, length, width, yaw}, i) => {
     const gaps = [], turns = [];
@@ -65,9 +95,12 @@ export function yardRoads(d, links) {
     }
     gaps.sort((a, b) => a[0] - b[0]);
     d.in(x, z, yaw, () => {
-      const half = width / 2, span = length + width;
-      d.plate(length / 2, 0, span, width + 1.2, shoulder, .085);
-      d.plate(length / 2, 0, span, width, tar, .11);
+      const half = width / 2;
+      if (roads[i].apron) apronDrive(d, roads[i]);
+      else {
+        d.plate(length / 2, 0, length + width, width + 1.2, shoulder, .085);
+        d.plate(length / 2, 0, length + width, width, tar, .11);
+      }
       for (const {along, across, j, det, radius} of turns)
         junction(d, along, across, roads[i], roads[j], det, radius);
       // The slab apron stays visible on each side of the bitumen.

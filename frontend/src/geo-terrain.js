@@ -397,6 +397,28 @@ export function createGeoTerrain(store = createTileStore()) {
   let frame = null, pads = [], ready = false, chosen = [], viewed = null, leaves = 0;
   const planes = new THREE.Frustum(), clip = new THREE.Matrix4(), ball = new THREE.Sphere(), eye = new THREE.Vector3();
 
+  // A pad can bend hills up to 24 km away. Its centre may leave the tile cache
+  // while those hills are still in view. Keep the best height, never the tile.
+  const anchors = new WeakMap();
+  function padShift(p) {
+    if (p.cling) return 0;
+    const x = (p.box[0] + p.box[2]) / 2, z = (p.box[1] + p.box[3]) / 2;
+    let a = anchors.get(p);
+    if (!a || a.frame !== frame.id || a.x !== x || a.z !== z || a.index !== store.index) {
+      a = {frame: frame.id, x, z, index: store.index, depth: -1, height: null, version: -1};
+      anchors.set(p, a);
+    }
+    if (a.version !== store.version) {
+      a.version = store.version;
+      const g = toGeo(frame, x, z), n = store.under(g.lat, g.lon);
+      if (n && n.z >= a.depth) {
+        const h = heightIn(n, g.lat, g.lon);
+        if (Number.isFinite(h)) { a.depth = n.z; a.height = Math.max(0, h); }
+      }
+    }
+    return a.height == null ? 0 : p.level - a.height;
+  }
+
   function placed(n) {
     if (n.place?.frame !== frame.id) {
       const at = placeTile(frame, n.west, n.south, n.size, n.place?.at), mid = onTile(at, .5, .5), a = onTile(at, 0, 0), d = onTile(at, 1, 1), b = onTile(at, 1, 0), c = onTile(at, 0, 1);
@@ -473,7 +495,7 @@ export function createGeoTerrain(store = createTileStore()) {
     for (let i = 0; i < PADS; i++) {
       const p = pads[i];
       if (!p) { uniforms.gPadBend.value[i].set(0, 0, 0, 0); uniforms.gHole.value[i].set(1, 1, -1, -1); uniforms.gEdge.value[i].set(1, 1, -1, -1); continue; }
-      if (!p.turn && (p.shift == null || p.version !== store.version)) { p.version = store.version; const h = surveyed((p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2); p.shift = h == null || p.cling ? 0 : p.level - Math.max(0, h); }
+      if (!p.turn) p.shift = padShift(p);
       uniforms.gPadBox.value[i].fromArray(p.turn ? [-p.half[0], -p.half[1], p.half[0], p.half[1]] : p.box); uniforms.gPadTurn.value[i].fromArray(p.turn || [0, 0, 1, 0]); uniforms.gPadBend.value[i].set(p.level, p.shift, p.apron, p.rim ? 1 : p.cling ? 2 : 0);
       if (p.rim && laid[i] !== p) { rims.image.data.set(p.rim, i * RIM); rims.needsUpdate = true; }
       laid[i] = p;
@@ -607,7 +629,9 @@ export function padsOf(scenes, kept, coastOf = null) {
       if (main && !fence) level = main.top; else if (!fence) level = Math.max(1, Math.min(...ground.lands.map(l => l.top)));
       const box = [b[0] + x, b[1] + z, b[2] + x, b[3] + z], plain = !!(ground.claim || ground.levelRadius);
       // (the terrain laps a few metres under a cut edge, and stands off from a shore the scene draws for itself)
-      const lap = main && !fence ? -16 : 260, hole = [box[0] - lap, box[1] - lap, box[2] + lap, box[3] + lap], coast = main && !fence && coastOf?.(ground);
+      const lap = main && !fence ? -16 : 260, hole = [box[0] - lap, box[1] - lap, box[2] + lap, box[3] + lap], coast = (main || ground.island) && !fence && coastOf?.(ground);
+      // A retained island owns the water around its shore too. At Mavulis
+      // a coarse survey cell otherwise rises through that water to the south.
       // (where its rectangle ends in the sea the coast is all its own: a real cape beyond it would lie off its shore as a
       // stray island)
       if (coast) coast.cut.forEach((cut, i) => { if (!cut) hole[i] = box[i] + (i < 2 ? -1 : 1) * Math.min(6500, coast.reach); });
@@ -628,8 +652,11 @@ export function padsOf(scenes, kept, coastOf = null) {
 const VERGE = 1.5;                                      // metres the terrain laps under a yard's edge
 function worksOf(works, x, z, key) {
   return works.map(({x: cx, z: cz, half: [a, b], yaw, level, apron, sea = 0, around = 0}) => {
-    const c = Math.cos(yaw), s = Math.sin(yaw), fence = [[-a, -b], [a, -b], [a, b], [-a, b]].map(([u, v]) => [x + cx + u * c + v * s, z + cz - u * s + v * c]);
+    // A pier's water cut also excludes survey trees and buildings, all
+    // the way to the shore. Keep the original half sizes for levelling.
+    const w = a + around, h = b + around;
+    const c = Math.cos(yaw), s = Math.sin(yaw), fence = [[-w, -h], [w, -h], [w, h], [-w, h]].map(([u, v]) => [x + cx + u * c + v * s, z + cz - u * s + v * c]);
     const us = fence.map(p => p[0]), vs = fence.map(p => p[1]);
-    return {key, box: [Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs)], fence, turn: [x + cx, z + cz, c, s], half: [a, b], level: level - .3, shift: 0, apron, hole: around ? [-a - around, -b - around, a + around, b + around] : [VERGE - a, VERGE - b, a - VERGE, b - VERGE + sea], plain: false, rim: null};
+    return {key, box: [Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs)], fence, turn: [x + cx, z + cz, c, s], half: [a, b], level: level - .3, shift: 0, apron, hole: around ? [-w, -h, w, h] : [VERGE - a, VERGE - b, a - VERGE, b - VERGE + sea], plain: false, rim: null};
   });
 }

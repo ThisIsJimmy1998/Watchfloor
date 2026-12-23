@@ -18,10 +18,10 @@ const porcelain = tone(0xd9d6ca), rust = tone(0x8f4837), ocean = tone(0x47687f);
 const sill = tone(0x61625e);
 const panel = new THREE.PlaneGeometry().toNonIndexed();
 
-// The former continuous steel face made the perimeter look like a breakwater
-// from a low camera. A light rail and individual uprights leave daylight through.
+// Feed the infill the exact same runs as the rails, including partial
+// spans where an approach road intersects the perimeter at an angle.
 export function perimeter(d, outline, openings = []) {
-  const loop = [...outline, outline[0]];
+  const spans = [], loop = [...outline, outline[0]];
   d.road(loop, 5, P.gravel, .04);
   for (let i = 1; i < loop.length; i++) {
     const [a, b] = loop[i - 1], [c, e] = loop[i];
@@ -43,9 +43,9 @@ export function perimeter(d, outline, openings = []) {
       if (end > start) {
         const x = a + start*dx, z = b + start*dz;
         const u = a + end*dx, v = b + end*dz;
+        spans.push([x, z, u, v]);
         d.run(x, z, u, v, .1, .12, P.joint, .03);
         d.run(x, z, u, v, .052, .045, sill, 2.24);
-        d.wire?.(x, z, u, v, 2.2, .08);
         const n = Math.ceil((end-start)/9);
         for (let j = 0; j < n; j++)
           d.box(x + (u-x)*j/n, z + (v-z)*j/n, .094, .094, 2.46, j % 7 ? sill : P.galv);
@@ -54,6 +54,7 @@ export function perimeter(d, outline, openings = []) {
       start = Math.max(start, next);
     }
   }
+  return spans;
 }
 
 // Only the mast and footing stay in the static model. The two sleeves
@@ -283,13 +284,20 @@ export function airside(d, F, lights) {
 }
 export function rampDetail(group, F, turn) {
   for (const dir of [1, -1]) {
-    const pivot = padOf(F, dir), lod = new THREE.LOD(), detail = new THREE.Group(), fixtures = draft();
+    const pivot = padOf(F, dir), lod = new THREE.LOD(), detail = new THREE.Group();
     const pad = group.userData.ground.lands.find(l => l.mesh.userData.holdingPad === dir);
     rubberOnSlab(pad.mesh.material, F, pivot);
     const [x, z] = toSite(F, [pivot.link, pivot.lane]);
-    fixtures.in(-pivot.link, -pivot.lane, 0, () => padFixtures(fixtures, F, dir));
-    weatherWorks(fixtures.build(detail));
+    // Andersen can share the yard draw and its local origin with the
+    // drainage slots and tie-downs. Retain the weathered slab finish
+    // on the two Philippine fields.
+    if (F.id !== 'ANDERSEN') {
+      const fixtures = draft();
+      fixtures.in(-pivot.link, -pivot.lane, 0, () => padFixtures(fixtures, F, dir));
+      weatherWorks(fixtures.build(detail));
+    }
     architecture(detail, (d, parts) => d.in(-pivot.link, -pivot.lane, 0, () => {
+      if (F.id === 'ANDERSEN') padFixtures(d, F, dir);
       yardBuildings(d, F, dir, parts);
       directionSigns(d, F, dir);
     }));
@@ -384,7 +392,7 @@ function padFixtures(d, F, dir) {
 const brace = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
 // A through shed. Its deep doors open on a shadowed interior with
 // clerestory panes, rain gutters and a raised metal ridge.
-function garage(d, x, z, count, h, roof, number) {
+function garage(d, x, z, count, h, roof, number, wheelContacts = false) {
   d.in(x, z, 0, () => {
     const bay = h * 1.52, l = bay * count, w = h * 2.4, e = w / 2;
     d.claim(0, 0, l, w);
@@ -432,8 +440,8 @@ function garage(d, x, z, count, h, roof, number) {
     d.box(0, e + 1.4, l + 2.78, .51, .11, P.white, h + .28);
     d.box(.29 * l, e + .72, 5.5, .24, 2.32, blue, h - 2.52);
     lettering(d, String(number), .29 * l, h - 2.12, e + .963, 1.48, porcelain);
-    van(d, 1 - .42 * l, e + 6.3, .2, number % 2 === 0);
-    van(d, 5 - .26 * l, e + 5.4, 1.9, number % 2 !== 0, .084);
+    van(d, 1 - .42 * l, e + 6.3, .2, number % 2 === 0, .105, wheelContacts);
+    van(d, 5 - .26 * l, e + 5.4, 1.9, number % 2 !== 0, .084, wheelContacts);
   });
 }
 
@@ -497,7 +505,8 @@ function yardBuildings(d, F, dir, parts = shells) {
     const number = (dir < 0 ? 14 : 23) + (luzon ? 4 : 0);
     if (guam) {
       parts.garage(d, 9, 0, 4, 14, ocean, number);
-      parts.garage(d, -95, 0, 3, 10, P.roofGrey, 25);
+      // The eastern workshop already has contact patches under every wheel.
+      parts.garage(d, -95, 0, 3, 10, P.roofGrey, 25, dir < 0);
       parts.gallery(d, 86, -3, 2, ocean, number);
     } else if (luzon) {
       parts.garage(d, -15, 0, 3, 9, rust, number);

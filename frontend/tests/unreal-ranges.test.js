@@ -86,6 +86,16 @@ for (const base of ['BASA','BAUTISTA']) test(base+' retains complete ridge meshe
   assert.ok(!ridge.geometry.index.array.every((v,i)=>v===originals[0].index.array[i]));
   const parts=prepareTerrain(root);
   assert.equal(prepareTerrain(root),parts);
+  if (base==='BASA') {
+    // The shared horizon and infield finishes remain visible under the
+    // native skyline and paving, even on a fully settled frame.
+    const turf=root.getObjectByName('Basa infield');
+    assert.ok(turf && !parts.some(part=>part.model===turf));
+    const shader={...THREE.ShaderLib.standard,uniforms:{}};
+    turf.material.onBeforeCompile(shader);
+    assert.ok(shader.uniforms.wfBasaAxis && shader.uniforms.wfGrainMap);
+    assert.ok(!/NaN|Infinity|\$\{/.test(shader.fragmentShader));
+  }
   const ranges=items=>items.filter(p=>[16,17].includes(p.geometry.surfaceKind));
   assert.equal(ranges(parts).length,expected.length);
   for (const [i,[model,kind]] of expected.entries()) {

@@ -264,7 +264,7 @@ export const seas = {
       land(g, fill, {h: 2, color: 0xefe6c6, sar: .4, kind: 'fill', edge: 'beach', finish: bank.finish});
       [[-560, 120, 60], [-330, -20, 75], [-80, -150, 55]].forEach(([x, z, h], i) => {
         g.add(ship('dredger', x, z, h));
-        const [endX, endZ] = outlets[i], ashore = [endX - 48, endZ + 22];
+        const [endX, endZ] = outlets[i], ashore = bank.ashore(endX,endZ);
         // The short elbow at the stern follows the vessel's yaw. Then
         // the flexible line falls to the water and bends around the quarter.
         const a = h * Math.PI / 180, sn = Math.sin(a), cs = Math.cos(a);
@@ -277,6 +277,7 @@ export const seas = {
         bank.settle(stain);
         things.plume(g, x + 62 * Math.sin(h * Math.PI / 180), z - 62 * Math.cos(h * Math.PI / 180), {heading: 238, length: 260, width: 26, strength: .5});
       });
+      bank.discharge(g);
       // fines washing off the fresh fill and streaming away down the outside of the reef
       things.plume(g, 700, 262, {heading: 243, length: 1150, width: 62, strength: 1});
       ev.push([-320, -20, 330], [620, 190, 220]);

@@ -17,7 +17,8 @@ import {sea, land, rect, dress, raised, shelf, blob, channel, sounding, rounded,
 import {reefBed} from './reef-survey.js';
 import {COAST, NORTH_SHORE, SPIT_SHORE, ARM_SHORE, WEST_SHORE, QUAYS, JETTIES, STRANDS, strandOf, REAL_BEARING, REGISTERED, STATION, fromStation, onIsland, outward, districts} from './reef-plan.js';
 import {draft, recordFreight, inset, paint, hash, P} from './target-works.js';
-import {berthAccess, moleHeads, centralCourts, coastStrip, eastCourts, headland, outerYards, playingField, streetGrid, verges} from './reef-works.js';
+import {radarUtilities} from './reef-utilities.js';
+import {berthAccess, moleHeads, centralCourts, coastStrip, courtPad, reefManifold, eastCourts, headland, outerYards, playingField, streetGrid, verges} from './reef-works.js';
 import {sunLocal} from './geo.js';
 import {lightsOf, harbourLights} from './coastal-lighting.js';
 import {runwayLights} from './airfield-lighting.js';
@@ -31,7 +32,6 @@ import {apronAt, sortiePose} from './sorties.js';
 import {sortieRig} from './sortie-rig.js';
 
 const WHITE = 0xe9eae4, YELLOW = 0xd8a820;
-const tone8 = (color, sar = .85, ir = .58) => ({color, sar, ir});
 const within = (poly, x, z) => { let hit = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, zi] = poly[i], [xj, zj] = poly[j];
   if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) hit = !hit; } return hit; };
 const GROUND = 2.6, PAVED = 2.9, CLEARED = 2.8;            // the fill's surface above the water, the top of its pavements, and the ground graded for the new works
@@ -267,10 +267,18 @@ export function layIsland(g, site, {whole = false} = {}) {
       fixture(open.includes(i) ? 'shelter_open' : 'shelter_closed',x+(i-2.5)*26,z);
   }
   function farm(x,z,cols,rows,r,h) {
-    d.tankFarm(x,z,cols,rows,r,h,{onTank(first,end,tx,tz) {
-      fallback(first,end);
-      fixture('farm_tank',x+tx,z+tz,r/9,h/11);
-    }});
+    d.tankFarm(x,z,cols,rows,r,h,{
+      onTank(first,end,tx,tz) {
+        fallback(first,end);
+        fixture('farm_tank',x+tx,z+tz,r/9,h/11);
+      },
+      utilities(site,layout) {
+        reefManifold(site,layout,(first,end,px,pz)=>{
+          fallback(first,end);
+          fixture('reef_pump',x+px,z+pz);
+        });
+      },
+    });
   }
   const {crowns,finish,columns}=islandStreet(g,d,lights,GROUND,at);
   // Nothing is planted within four metres of the water: the districts were drawn for other shores.
@@ -379,7 +387,8 @@ export function layIsland(g, site, {whole = false} = {}) {
       d.block(190, -252, 70, 13, 4, {hip: true, roof: P.roofRed, seed: 43}); d.block(190, -280, 70, 13, 4, {hip: true, roof: P.roofRed, seed: 44});
       d.shed(285, -262, 44, 26, 7, {roof: P.roofGreen, style: 'hip', seed: 45, wall: P.cream}); d.carPark(128, -264, 8, 2, {seed: 9, yaw: Math.PI / 2, fill: .45});
       for (const [x, s] of [[-250, 51], [-170, 52], [-90, 53]]) d.block(x, -342, 62, 13, 5, {hip: s % 2 === 1, roof: P.roofRed, seed: s});
-      d.plate(0, -342, 76, 52, P.concrete, .05); d.court(-18, -352); d.court(18, -352, 0); d.court(-18, -330); d.pole(34, -326, .15, 12, P.white);
+      courtPad(d, 0, -342, 76, 52, [[-352, -18, 18], [-330, -18]]);
+      d.pole(34, -326, .15, 12, P.white);
       d.block(120, -326, 58, 14, 3, {seed: 57}); d.block(120, -356, 58, 14, 3, {seed: 58}); d.shed(210, -340, 40, 24, 7, {roof: P.roofBlue, doors: 2, seed: 59, apron: 8});
       d.shed(292, -340, 50, 22, 6.5, {roof: P.roofGrey, seed: 61, doors: 2}); d.tank(304, -366, 6.5, 7, P.tank); d.tank(286, -366, 6.5, 7, P.tank); d.box(295, -354, 30, .5, .5, P.pipe, .4);
       // the fuel farm stands apart at the east end, bunded, with the stand where bowsers load
@@ -430,7 +439,9 @@ export function layIsland(g, site, {whole = false} = {}) {
     d.plate(1146, -184, 92, 50, P.concrete, .04); d.containers(1146, -190, 5, 5, 2, {detailed: true, seed: 13}); d.lorry(1118, -164, .1, 0x7c8a90, true); d.lorry(1172, -163, 3.2, 0x5b6148, false);
     // quarters for the garrison at the north end of the base, with their mess and courts
     for (const x of [1272, 1350]) for (const z of [-262, -292, -322]) d.block(x, z, 62, 13, 4, {hip: true, roof: P.roofRed, seed: Math.round(x - z)});
-    d.shed(1438, -270, 44, 26, 7, {roof: P.roofGreen, style: 'hip', seed: 111, wall: P.cream}); d.plate(1438, -332, 44, 52, P.concrete, .05); d.court(1438, -344); d.court(1438, -321); d.carPark(1311, -352, 14, 1, {seed: 21, fill: .45});
+    d.shed(1438, -270, 44, 26, 7, {roof: P.roofGreen, style: 'hip', seed: 111, wall: P.cream});
+    courtPad(d, 1438, -332, 44, 52, [[-344, 1438], [-321, 1438]]);
+    d.carPark(1311, -352, 14, 1, {seed: 21, fill: .45});
     // the sports ground, and the solar field that helps carry the island's load by day
     playingField(d);
     islandAmenities(d,lights);
@@ -525,12 +536,7 @@ export const fieryCross = {
     if (ccd) { for (const [x, z] of pads) { things.tarp(top, x, z, 50, 44); things.tarp(top, x + 60, z + 46, 30, 16); } return evidence; }
     if (v === 'true') {
       pads.forEach(([x, z], i) => things.radar(top, x, z, i * 1.3));
-      // the cable runs: open trenches from each shelter's set out through the pad's open side to the site's generator hut
-      const d = draft();
-      d.trench([[pads[0][0] + 26, pads[0][1] + 18], [pads[0][0] + 26, pads[0][1] + 44], [-22, -40]]); d.trench([[pads[1][0] + 26, pads[1][1] + 18], [pads[1][0] + 26, pads[1][1] + 44], [2, -40]]);
-      d.box(-10, -40, 9, 5, 3.2, tone8(0x8f958a, .9, .8)); d.plate(-10, -40, 8.6, 4.6, P.roofGrey, 3.22); d.cyl(-7, -41.5, .25, 1.4, P.hot, 3.2); d.lie(-10, -35.6, .8, 3, P.tank, 1, 0);
-      d.materials(-40, -66, 'drums', {n: 3, seed: 2}); d.stain('damp', -10, -40, 20, 14, 0, true);
-      d.build(works, CLEARED).name = 'cable runs';
+      radarUtilities(works, pads, CLEARED);
     }
     if (v === 'benign') { things.dome(top, pads[0][0], pads[0][1]); things.plant(top, pads[1][0], pads[1][1]); }
     if (v === 'different') { for (const [x, z] of pads) { things.tel(top, x - 14, z - 6, .5); things.tel(top, x + 14, z + 8, .5); } things.truck(top, 0, -86, .2); things.mobileCrane(top, 14, -70, 30); }

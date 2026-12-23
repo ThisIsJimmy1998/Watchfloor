@@ -175,3 +175,29 @@ test('distant traffic keeps its pose and colour with fewer triangles and still r
   assert.deepEqual(draw(.0002,true),near);
   fleet.dispose();
 });
+
+test('preparing road traffic for a wider lens leaves empty streets and preserves the first visible poses',()=>{
+  function firstView(prepare) {
+    const group=new THREE.Group(), traffic=movingCars(group,{capacity:2,highDetail:0});
+    if (prepare) {
+      traffic.prepareRows();
+      traffic.prepareRows();
+      const rows=group.getObjectByName('passing traffic').children;
+      assert.equal(rows.length,4);
+      assert(rows.every(o=>o.count===0 && !o.visible));
+      assert(rows.filter(o=>o.userData.trafficBody).every(o=>o.instanceColor));
+      assert.equal(traffic.count,0);
+    }
+    traffic.begin({lens:{x:0,z:0,alt:1,sample:.0002},preview:true});
+    for (const [i,kind] of ['car','truck','car','car'].entries())
+      traffic.emit({x:22+i*7,y:1,z:28,yaw:.8},i+91,kind);
+    traffic.finish();
+    const output=group.getObjectByName('passing traffic').children
+      .filter(o=>o.visible && o.userData.trafficBody)
+      .map(o=>[o.name,o.count,o.instanceMatrix.array.slice(0,16*o.count),o.instanceColor.array.slice(0,3*o.count)]);
+    traffic.dispose();
+    assert.equal(group.children.length,0);
+    return output;
+  }
+  assert.deepEqual(firstView(true),firstView(false));
+});

@@ -21,3 +21,62 @@ test('a base queues visible roots once for its first free look, with the colour 
   preview(visit());
   assert.equal(compiled.length, 4);
 });
+
+test('idle preparation yields to input, skips unlinked programs and stops on context loss or retirement', t => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  let idle, now = 0, ready = false, lost = false, reductions = 0, queries = 0;
+  const program = {program:{}, isReady:()=>ready, getUniforms:()=>queries++};
+  const unused = {program:null, isReady:()=>assert.fail('deleted program')};
+  const renderer = {
+    compile: () => new Set([program, unused]),
+    extensions: {has: name => name === 'KHR_parallel_shader_compile'},
+    properties: {get: currentProgram => ({currentProgram})},
+    getContext: () => ({isContextLost:()=>lost}),
+  };
+  t.mock.method(performance,'now',()=>now);
+  globalThis.requestIdleCallback = fn => idle = fn;
+  globalThis.cancelIdleCallback = fn => { if (idle === fn) idle = null; };
+  t.after(() => {
+    delete globalThis.requestIdleCallback;
+    delete globalThis.cancelIdleCallback;
+  });
+  const tick = remaining => {
+    const next = idle;
+    idle = null;
+    next({timeRemaining:()=>remaining});
+  };
+  const group = new THREE.Group();
+  group.prepareRamp = jobs => jobs.push(() => { now += 3; return ++reductions === 2; });
+  scene.add(group);
+  const open = () => prepareBasePrograms(renderer,scene,camera,[{entry:{pir:{base:true},scn:{group}}}]);
+  open();
+  tick(1);
+  assert.equal(reductions,0);
+  tick(8);
+  assert.equal(reductions,1);
+  tick(8);
+  assert.equal(reductions,2);
+  now = 150;
+  tick(8);
+  assert.equal(queries,0);
+  ready = true;
+  tick(8);
+  assert.equal(queries,1);
+  assert.equal(idle,null);
+  open()();
+  assert.equal(idle,null);
+  open();
+  lost = true;
+  tick(8);
+  assert.equal(idle,null);
+  lost = false;
+  open();
+  now += 4000;
+  tick(8);
+  assert.equal(idle,null);
+  open();
+  scene.remove(group);
+  tick(8);
+  assert.equal(idle,null);
+  assert.equal(reductions,2);
+});

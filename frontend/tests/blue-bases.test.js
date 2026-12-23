@@ -315,6 +315,30 @@ test('each base is built as a place: its runways, taxiways, apron and stands are
       assert.ok(Math.abs(y-ground.heightAt(x,z))<1e-5);
     }
     const arrays = F.runways.length*2;
+    const beacon = scene.group.getObjectByName('navigation beacon');
+    const stationsByField = {ANDERSEN:[1100,-980],BASA:[-500,215],BAUTISTA:[1480,200]};
+    const [bx,bz] = toSite(F,stationsByField[F.id]);
+    assert.ok(beacon.userData.navigationAid && beacon.position.distanceTo(new THREE.Vector3(bx,F.elevation,bz))<.001);
+    beacon.geometry.computeBoundingBox();
+    const hw = beacon.geometry.boundingBox;
+    assert.ok(Math.abs(hw.min.y)<.001 && Math.abs(hw.max.y-8.1)<.001);
+    assert.ok(Math.abs(hw.max.x-8.5)<.1 && Math.abs(hw.min.z+8.5)<.1);
+    const localisers = scene.group.getObjectByName('localiser array');
+    assert.ok(localisers.isInstancedMesh && localisers.userData.navigationAid);
+    assert.equal(localisers.count, arrays);
+    // Basa has a public road just 200 m beyond each threshold.
+    const offset = F.id === 'BASA' ? 180 : 330;
+    const stations = F.runways.flatMap(({a,b,v}) => [[a-offset,v],[b+offset,v]]);
+    for (let i=0; i<arrays; i++) {
+      const m = new THREE.Matrix4();
+      localisers.getMatrixAt(i,m);
+      const [u,v] = stations[i], [x,z] = toSite(F,[u,v]);
+      const [fx,fz] = toSite(F,[u-Math.sign(u),v]);
+      const at = new THREE.Vector3().setFromMatrixPosition(m);
+      const front = new THREE.Vector3(1,0,0).applyMatrix4(m);
+      assert.ok(at.distanceTo(new THREE.Vector3(x,F.elevation,z)) < .001, F.id+' localiser station');
+      assert.ok(front.distanceTo(new THREE.Vector3(fx,F.elevation,fz)) < .001, F.id+' facing runway');
+    }
     assert.equal(scene.group.getObjectByName('glide slope mast').count, arrays);
     assert.equal(scene.group.getObjectByName('navigation equipment shelter').count, 2*arrays);
     assert.equal(scene.evidence.length, 0, 'a base is no requirement: nothing is charted on it');

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {rampMesh, rampModel} from '../src/ramp-aircraft.js';
+import {addRampRow, rampDetail} from '../src/aircraft-lod.js';
 import {trafficAircraft} from '../src/traffic-aircraft.js';
 
 function setup() {
@@ -123,4 +124,36 @@ test('a rotated ramp supplies local bay matrices matching its packed rows on eit
     assert.deepEqual([...counts.values()],[2,1]);
     assert.equal(ramp.children[0].geometry===rampModel('fighter'),size>.134);
   }
+});
+
+test('a turn can interrupt idle ramp preparation without changing poses, colour or range geometry',()=>{
+  // Use a private source so the other tests cannot prefill this cache.
+  const ramp=new THREE.LOD(), camera=new THREE.PerspectiveCamera(70,1,.1,5000), jobs=[];
+  const starting=rampModel('fighter').clone();
+  const row=addRampRow(ramp,starting,new THREE.MeshBasicMaterial(),'row',[new THREE.Matrix4().makeTranslation(0,0,-1200)]);
+  rampDetail(ramp,[row]);
+  ramp.updateMatrixWorld();
+  const {mesh}=row, placements=mesh.instanceMatrix.array.slice();
+  ramp.prepareRamp(jobs);
+  assert.equal(jobs.length,2);
+  assert.equal(jobs[0](),false);
+  assert.equal(mesh.geometry,starting);
+  assert.deepEqual(mesh.instanceMatrix.array,placements);
+  ramp.update(camera);
+  const wide=mesh.geometry;
+  assert.notEqual(wide,starting);
+  assert.equal(jobs[0](),true);
+  while(!jobs[1]()) assert.equal(mesh.geometry,wide);
+  ramp.updateRamp(camera, part=>assert.equal(part.geometry,wide));
+  const revisit=[];
+  ramp.prepareRamp(revisit);
+  assert.deepEqual(revisit,[]);
+  camera.fov=1;
+  camera.updateProjectionMatrix();
+  ramp.update(camera);
+  assert.equal(mesh.geometry,starting);
+  camera.fov=70;
+  camera.updateProjectionMatrix();
+  ramp.update(camera);
+  assert.equal(mesh.geometry,wide);
 });

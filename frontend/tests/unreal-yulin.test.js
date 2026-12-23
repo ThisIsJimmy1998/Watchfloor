@@ -338,3 +338,138 @@ test('pipe rack seams match both terminal sleeves in position, normal and surfac
     }
   }
 });
+
+test('Yulin east wharf has one pour grid, both rails, berth 2 and the lane dashes', () => {
+  for (const key of ['AMPHIB','SORTIE']) {
+    const scene=buildTargetScene({key,variant:'true',id:'PIR-'+key,extent_m:4200});
+    try {
+      const site=siteOf(key), decks=[];
+      let works;
+      scene.group.traverse(o=>{
+        if (o.userData.paving?.kind===9) decks.push(o);
+        if (o.userData.fallbackFaces) works=o.geometry;
+      });
+      assert.equal(decks.length,3);
+      const frames=['quay','quay','store'].map(name=>site.named(name));
+      decks.forEach((deck,i)=>{
+        assert.deepEqual(deck.userData.paving.origin,frames[i].map(0,0));
+        assert.equal(deck.userData.paving.yaw,frames[i].yaw);
+        assert.equal(deck.material.defines.WF_EAST_WHARF,1);
+        assert.deepEqual(deck.material.userData.ground.wfToWharf.value,frames[i].matrix.clone().invert());
+      });
+      const inverse=frames[0].matrix.clone().invert();
+      const {index,attributes:{position:p}}=works;
+      const near=(a,b)=>Math.abs(a-b)<.001;
+      const rails=new Set();
+      let strips=0,number=0,dashes=0;
+      for (let i=0;i<index.count;i+=3) {
+        const a=index.getX(i), b=index.getX(i+1), c=index.getX(i+2);
+        if (!near(p.getY(a),4.24) && !near(p.getY(a),4.26)) continue;
+        const points=[a,b,c].map(j=>new THREE.Vector3().fromBufferAttribute(p,j));
+        // Check the two original strip lengths and the three split runs in any block rotation.
+        const edges=points.map((q,j)=>q.distanceTo(points[(j+1)%3])).sort((u,v)=>u-v);
+        if (near(edges[0],.16)&&[66,120,138,324,1280].some(n=>near(edges[1],n))) strips++;
+        for (const q of points) q.applyMatrix4(inverse);
+        const xs=points.map(q=>q.x), zs=points.map(q=>q.z);
+        const x0=Math.min(...xs), z0=Math.min(...zs);
+        const dx=Math.max(...xs)-x0, dz=Math.max(...zs)-z0;
+        const z=z0+dz/2;
+        if (near(dx,1256)&&near(dz,.5)) rails.add(+z.toFixed(3));
+        if (Math.abs(x0+dx/2+135)<3 && Math.abs(z+223)<5) number++;
+        if (near(z,-240)&&near(dx,6)&&near(dz,.3)) dashes++;
+      }
+      assert.equal(strips,0,key);
+      assert.deepEqual(rails,new Set([-210.25,-199.75]));
+      assert.equal(number,10);
+      assert(dashes>0);
+    } finally { scene.dispose(); }
+  }
+});
+
+test('the surveyed terrain leaves all six submarine piers clear from the shore to the head', async () => {
+  const {padsOf, insideBy} = await import('../src/geo-terrain.js');
+  const {BOATS, along, from, westLevels} = await import('../src/yulin-plan.js');
+  const scene = buildTargetScene({key:'SUBS', variant:'true', id:'PIR-SUBS', extent_m:2000});
+  try {
+    const move = from(STANDS.SUBS.point), ground = scene.group.userData.ground;
+    const x = 300, z = -420;
+    const pads = padsOf([{key:'SUBS', x, z, ground}], new Map());
+    assert.equal(pads.length, westLevels.length + BOATS.length);
+    BOATS.forEach((axis, i) => {
+      const {turn:[a,b,c,s], hole, fence} = pads[westLevels.length+i];
+      for (const m of [1, axis.long*.5, axis.long-1]) {
+        const [p,q] = move([along(axis,m)])[0];
+        const u = (x+p-a)*c - (z+q-b)*s, v = (x+p-a)*s + (z+q-b)*c;
+        assert.ok(u>hole[0] && u<hole[2] && v>hole[1] && v<hole[3], 'covered by old terrain at pier '+(i+1));
+        assert.ok(insideBy(fence,x+p,z+q)>0, 'plantable deck at pier '+(i+1));
+      }
+      assert.ok(hole[3] < 70, 'retain the opposite shore');
+    });
+  } finally { scene.dispose(); }
+});
+
+test('Yulin charts each shore once and keeps survey fill, beach, revetment and pier water distinct', async () => {
+  const {BOATS, FINGERS, along, from} = await import('../src/yulin-plan.js');
+  const {leaveCountry} = await import('../src/world-ground.js');
+  for (const [key, extent_m] of [['SUBS', 2000], ['SORTIE', 4200], ['AMPHIB', 2400]]) {
+    const scene = buildTargetScene({key, variant:'true', id:'PIR-'+key, extent_m});
+    try {
+      const ground = scene.group.userData.ground;
+      const coasts = ground.lands.filter(l => l.mesh.userData.yields === true && !l.relief);
+      const fills = ground.lands.filter(l => l.mesh.userData.yields === 'fill');
+      assert.ok(fills.length > 0);
+      assert.equal(fills.length, coasts.length);
+      fills.forEach((fill, i) => {
+        assert.deepEqual(fill.points, coasts[i].points);
+        assert.deepEqual([fill.top, fill.sar, fill.ir, fill.edge], [.42, .3, .55, 'none']);
+        assert.ok(fill.mesh.geometry.attributes.position.count > 0);
+      });
+      for (const surveyed of [true, false]) {
+        leaveCountry({ground}, surveyed);
+        assert.ok(fills.every(l => l.mesh.visible === surveyed && !l.mesh.castShadow));
+        assert.ok(coasts.every(l => l.mesh.visible === !surveyed));
+      }
+      const west = key === 'SUBS', move = from(STANDS[key].point);
+      const sample = (i, distance) => {
+        // Seaward normal at the midpoint of a mapped segment.
+        const [x,z] = coasts[0].points[i], [u,v] = coasts[0].points[i+1];
+        const k = distance / Math.hypot(u-x,v-z);
+        return ground.chart.at((x+u)/2 - k*(v-z), (z+v)/2 + k*(u-x));
+      };
+      for (const i of west ? [11,18] : [45,49]) {
+        const p = sample(i,30);
+        assert.ok(p.shore > 0 && p.surf > .95 && p.depth > 0 && p.depth < 3, key+' beach '+i);
+      }
+      for (const axis of west ? BOATS : FINGERS) {
+        for (const side of [-1,1]) {
+          // Stay a full chart cell clear of the deck even in the 19.7 m SORTIE grid.
+          const [point] = move([along(axis,axis.long/2,side*(axis.wide/2+25))]);
+          const p = ground.chart.at(...point);
+          assert.ok(p.shore > 0 && p.depth >= 70 && p.surf === 0, key+' pier side '+point);
+        }
+      }
+      if (west) {
+        // A stone slope deepens by about 0.55 m per metre offshore. The
+        // nearest-shore chart averages depths over a 3 x 3 cell window.
+        for (const i of [14,15,16]) {
+          const row = [15,30,45].map(distance => sample(i,distance));
+          assert.ok(Math.abs(row[0].surf - .55) < .01);
+          assert.ok(row.every(p => p.shore > 0 && Math.abs(p.depth - (1.2 + .55*p.shore)) < 1));
+          assert.ok(row.every((p,j) => !j || p.depth > row[j-1].depth));
+        }
+        // Adjacent cells at the two original rectangular patches must
+        // follow the same slope without alternating with deep water.
+        for (const [x,z] of [[-231.91,250.49], [-175.91,428.32]]) {
+          const row = [-20,-10,0,10,20].map(dz => ground.chart.at(x,z+dz));
+          assert.ok(row.every(p => p.shore > 0 && p.depth > 0 && p.depth < 14));
+          assert.ok(row.every((p,i) => !i || (p.depth > row[i-1].depth && p.depth - row[i-1].depth < 4)));
+        }
+      } else {
+        for (const i of [47,48]) {
+          const p = sample(i,30);
+          assert.ok(p.shore > 0 && p.depth >= 60 && p.surf === 0, key+' quay '+i);
+        }
+      }
+    } finally { scene.dispose(); }
+  }
+});
