@@ -132,6 +132,13 @@ void ACoralHUD::RunPreview()
             break;
         }
         case 41: CloseExhibit(); View(74322,"CAPELLA-14","PIR-1"); break;
+        case 42:
+            // Additional low oblique views independent of the scored watch.
+            Heavy=false; ReviewSeed=42; Start(false);
+            Launch(0,"PIR-1",54); break;
+        case 43: Launch(2,"PIR-2",37); break;
+        case 44: Launch(6,"PIR-3",45); break;
+        case 45: Advance(Game.assets[6].lift+58); break;
         default:
             // Verify two decisions on a separate exercise without changing
             // the archived score or the mission imagery used for comparison.
@@ -147,6 +154,17 @@ void ACoralHUD::RunPreview()
             UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false);
             return;
         }
+    }
+    if(PreviewStep>=42 && PreviewStep<=45 && PreviewFrame==3)
+    {
+        const float Heading[]={-52,157,106,165};
+        const float Dip[]={-18,-12,-20,-15};
+        Pan=Heading[PreviewStep-42]; Tilt=Dip[PreviewStep-42]; Locked=false; Zoom=.83f;
+    }
+    if(PreviewStep==45 && PreviewFrame==19 && HeightAGL<400.)
+    {
+        FFileHelper::SaveStringToFile(TEXT("Climb followed the cliff face"),*(Store/TEXT("Failure.txt")));
+        UE_LOG(LogTemp,Error,TEXT("Watchfloor QA coastal clearance only %.1f"),HeightAGL);
     }
     if(PreviewStep==8 && PreviewFrame==3) { Pan=-119; Tilt=-10; Locked=false; Zoom=.8f; }
     if((PreviewStep==12 || PreviewStep==13 || PreviewStep==14) && PreviewFrame==3) Zoom=3.3f;

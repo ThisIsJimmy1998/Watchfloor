@@ -1,6 +1,8 @@
 #include "FlightWorld.h"
 #include "FieldAtlas.h"
+#include "SurveyMaps.h"
 #include "FieldGrove.h"
+#include "Canopy.h"
 #include "../Art/WatchArt.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -10,6 +12,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/Material.h"
 #include "ProceduralMeshComponent.h"
 
 namespace WatchLandscape
@@ -219,6 +222,7 @@ namespace WatchLandscape
 }
 
 #include "AirsideDetail.inl"
+#include "CliffDetail.h"
 
 using namespace WatchLandscape;
 
@@ -232,6 +236,7 @@ struct FFlightWorldData
     };
     TArray<FRelief> Hills;
     FFieldAtlas Survey;
+    FCliffDetail Cliffs;
     TArray<float> GroundSamples;
     double Grade(double X, double Y, double Altitude, double Inland) const;
     double SurfaceHeight(double X,double Y) const;
@@ -242,6 +247,7 @@ struct FFlightWorldData
     UExponentialHeightFogComponent* Fog = nullptr;
     UVolumetricCloudComponent* Cloud = nullptr;
     TStrongObjectPtr<UMaterialInstanceDynamic> CloudMaterial;
+    TStrongObjectPtr<UMaterialInstanceDynamic> GroundMaterial;
     FFieldGeometry Solid, Land, Water, LightHalos;
     UProceduralMeshComponent* NightRig = nullptr;
     void Beacon(const FVector& Site, double Radius, FLinearColor Tint)
@@ -294,6 +300,13 @@ double FFlightWorld::FieldSurface(double X, double Y) const
     return FMath::Max(Data->Height(X,Y), -Data->Survey.Datum);
 }
 
+void FFlightWorld::RegisterGround(UMaterialInstanceDynamic* Ground)
+{
+    if(!Data) return;
+    Data->GroundMaterial.Reset(Ground);
+    Data->LastWeather=-1.f;
+}
+
 void FFlightWorld::Clear()
 {
     if (AActor* Stage = Root()) Stage->Destroy();
@@ -319,13 +332,19 @@ void FFlightWorld::Build(UWorld* World, int32 Scene)
     Data->Land.Start(Root(), TEXT("/Game/Art/M_Land.M_Land"));
     Data->Water.Start(Root(), TEXT("/Game/Art/M_Water.M_Water"));
     Data->Environment();
+    Data->LastWeather=-1.f;
     Data->Ocean();
     Data->Water.Flush(Root(),false);
     if (Scene < 3)
     {
         Data->LightHalos.Material.Reset(Data->Solid.Material.Get());
         Data->Landscape();
-        Data->Land.Flush(Root(),false);
+        if(auto* Terrain=Data->Land.Flush(Root(),false))
+        {
+            RegisterGround(Terrain->CreateDynamicMaterialInstance(0,Data->Land.Material->GetMaterial()));
+            WatchSurvey::Bind(Data->GroundMaterial.Get(),Scene);
+            if(Scene!=0) WatchSurvey::Bind(Data->Water.Material.Get(),Scene);
+        }
         Data->Runway(0,0,Data->Length,Scene == 2 ? 61. : 45.,
             Scene == 2 ? TEXT("06R") : Scene ? TEXT("09") : TEXT("21"),
             Scene == 2 ? TEXT("24L") : Scene ? TEXT("27") : TEXT("03"));
@@ -515,6 +534,17 @@ void FFlightWorldData::Environment()
     Sun->SetCascadeDistributionExponent(Scene>=3?1.38f:2.2f);
     Sun->SetShadowBias(.30f);
     Sun->SetShadowSlopeBias(.44f);
+    // Contact shadows retain fine roof and wheel detail within the nearest
+    // shadow cascade. Limit their physical range in the orbital projection.
+    Sun->ContactShadowLengthInWS=true;
+    Sun->ContactShadowLength=Scene>=3?165.f:76.f;
+    Sun->ContactShadowCastingIntensity=.64f;
+    Sun->bCastCloudShadows=Scene<3;
+    Sun->CloudShadowExtent=11.f;
+    Sun->CloudShadowStrength=.67f;
+    Sun->CloudShadowOnAtmosphereStrength=.36f;
+    Sun->CloudShadowOnSurfaceStrength=.64f;
+    Sun->MarkRenderStateDirty();
     Sky = Attach<USkyLightComponent>(Owner);
     Sky->SetRealTimeCapture(true);
     Sky->SetLowerHemisphereColor(FLinearColor(.07f,.065f,.055f));
@@ -524,7 +554,7 @@ void FFlightWorldData::Environment()
     Fog->SetFogMaxOpacity(.92f);
     Cloud = Attach<UVolumetricCloudComponent>(Owner);
     Cloud->SetLayerHeight(4.f);
-    Cloud->SetViewSampleCountScale(.7f);
+    Cloud->SetViewSampleCountScale(Scene<3?1.16f:.7f);
     Cloud->SetShadowViewSampleCountScale(.55f);
     if (auto* Base = LoadObject<UMaterialInterface>(nullptr,
         TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst")))
@@ -562,6 +592,7 @@ void FFlightWorldData::Light(float Seconds, float Weather, double Solar, double 
         // Keep clouds above it and let the sensor mode control obscuration.
         Cloud->SetLayerBottomAltitude(Overflight ? 18.5f : 2.65f-Weather*1.65f);
         if (CloudMaterial.IsValid()) CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"),Overflight?0.f:.075f+Weather*.50f);
+        if(GroundMaterial.IsValid()) GroundMaterial->SetScalarParameterValue(TEXT("Weather"), Weather);
         for (auto* Surface : { &Solid, &Land, &Water })
             if (Surface->Material.IsValid()) Surface->Material->SetScalarParameterValue(TEXT("Weather"), Weather);
     }
@@ -628,19 +659,20 @@ double FFlightWorldData::Height(double X,double Y) const
 double FFlightWorldData::SurfaceHeight(double X,double Y) const
 {
     if(GroundSamples.IsEmpty()) return Height(X,Y);
-    return FFieldAtlas::Interpolate(X,Y,[this](int32 K){ return double(GroundSamples[K]); });
+    return Cliffs.Offset(X,Y)+FFieldAtlas::Interpolate(X,Y,[this](int32 K){ return double(GroundSamples[K]); });
 }
 
 void FFlightWorldData::Ocean()
 {
     // A dense grid over the littoral gives way to a curved horizon.
-    constexpr int32 Radius = 126;
+    const bool CoastalField=Scene==1 || Scene==2;
+    const int32 Radius=CoastalField ? 203 : 126;
     Water.Reserve((2*Radius+1)*(2*Radius+1),24*Radius*Radius);
-    auto Axis = [this](double T)
+    auto Axis = [this,CoastalField,Radius](double T)
     {
         const double A = FMath::Abs(T);
-        const double Pitch = Scene == 5 ? 9. : Scene >= 3 ? 23. : 46.;
-        return FMath::Sign(T) * (A * Pitch + FMath::Pow(FMath::Max(A-99.,0.),3.)*8.);
+        const double Pitch = CoastalField ? 18. : Scene == 5 ? 9. : Scene >= 3 ? 23. : 46.;
+        return FMath::Sign(T) * (A * Pitch + FMath::Pow(FMath::Max(A-double(Radius-27),0.),3.)*8.);
     };
     for (int32 J=-Radius;J<=Radius;++J)
     {
@@ -662,11 +694,18 @@ void FFlightWorldData::Ocean()
             {
                 const auto& Sea=Survey.Nearest(X,Y);
                 const float ReefDepth=Ramp(-23.,-1.,Sea.Altitude());
-                WaterTint=FMath::Lerp(Deep,Sea.Reflectance()*.88f,.42f+ReefDepth*.30f);
+                // A land-colour vertex at the water's edge produces bright triangular
+                // patches. Fade the measured seabed into a continuous coastal tint.
+                const FLinearColor Bottom=FMath::Lerp(Deep,Sea.Reflectance()*.88f,.42f+ReefDepth*.30f);
+                WaterTint=FMath::Lerp(Color(0x2c696d),Bottom,Ramp(12.,131.,-Shoreline));
             }
+            if(Survey.Ready() && Shoreline>=0.) WaterTint=Color(0x2c696d);
             const double SeaLevel=Survey.Ready() ? -Survey.Datum : WaterLevel;
             const int32 K = Water.Vertex(FVector(X,Y,SeaLevel-R*R/12742000.),
                 FVector::UpVector, WaterTint*(1.f + Noise(X,Y,230.)*.12f),0,.22f);
+            // Other open seas keep a zero channel. Positive bias lets the
+            // pixel shader distinguish signed coastal distances from deep sea.
+            if(CoastalField) Water.UV.Last().Y=2048.-Shoreline;
             const int32 Prev = K - (2*Radius+1);
             if (I > -Radius && J > -Radius) Water.Indices.Append({Prev-1,K,Prev,Prev-1,K-1,K});
         }
@@ -682,6 +721,7 @@ void FFlightWorldData::Landscape()
     }
     constexpr int32 Row=FFieldAtlas::Width;
     const int32 Total=Survey.Grid.Num();
+    if(Scene==2 && !Cliffs.Load()) UE_LOG(LogTemp,Error,TEXT("Missing Guam lidar detail"));
     GroundSamples.SetNumUninitialized(Total);
     Land.Reserve(Total,Total*6);
     for(int32 J=0;J<FFieldAtlas::Rows;++J)
@@ -740,7 +780,7 @@ void FFlightWorldData::Landscape()
             if (Apron>.5f) Land.UV.Last().Y=Dry*Ramp(.5,1.,Apron)*(Scene==2?.51:1.);
             // The opaque water surface covers the submerged mesh. Retain the
             // four shoreline neighbours of each cell for seamless shallows.
-            if(I && J && (Cell.Shore>=0 || Survey.Grid[K-1].Shore>=0 ||
+            if(I && J && !Cliffs.Split(K-Row-1) && (Cell.Shore>=0 || Survey.Grid[K-1].Shore>=0 ||
                        Survey.Grid[K-Row].Shore>=0 || Survey.Grid[K-Row-1].Shore>=0))
                 Land.Indices.Append({K-Row-1,K,K-Row,K-Row-1,K-1,K});
         }
@@ -753,6 +793,31 @@ void FFlightWorldData::Landscape()
         Land.N[K]=FVector::CrossProduct(T,Land.P[K+Row]-Land.P[K-Row]).GetSafeNormal();
         Land.Tangents[K]=FProcMeshTangent(T,false);
     }
+    Cliffs.Add(Land);
+    // GroundSamples retains the complete regular height surface for AGL.
+    // Remove submerged and replaced geometry before creating the much
+    // larger procedural render buffers on unified memory.
+    TArray<int32> Compact;
+    Compact.Init(INDEX_NONE,Land.P.Num());
+    for(int32 V:Land.Indices) Compact[V]=0;
+    int32 Count=0;
+    for(int32 V=0;V<Compact.Num();++V)
+    {
+        if(Compact[V]==INDEX_NONE) continue;
+        Compact[V]=Count;
+        if(Count!=V)
+        {
+            Land.P[Count]=Land.P[V]; Land.N[Count]=Land.N[V];
+            Land.Colors[Count]=Land.Colors[V]; Land.UV[Count]=Land.UV[V];
+            Land.Tangents[Count]=Land.Tangents[V];
+        }
+        ++Count;
+    }
+    for(int32& V:Land.Indices) V=Compact[V];
+    Land.P.SetNum(Count,EAllowShrinking::No); Land.N.SetNum(Count,EAllowShrinking::No);
+    Land.Colors.SetNum(Count,EAllowShrinking::No); Land.UV.SetNum(Count,EAllowShrinking::No);
+    Land.Tangents.SetNum(Count,EAllowShrinking::No);
+    UE_LOG(LogTemp,Display,TEXT("Watchfloor landscape %d uses %d vertices of %d"),Scene,Count,Compact.Num());
 }
 
 // The numbers use the same nominal 18 by 6 m character box on each strip.
@@ -796,13 +861,41 @@ void FFlightWorldData::Runway(double Start, double Center, double Span, double W
         if(Scene==2 && Center==0.) Gaps={{157,232},{2114,2171},{2678,2755}};
         if(Scene==2 && Center==0. && S>0.) Gaps.Insert(FVector2D(1504.,1559.),1);
         if(Scene==2 && Center<0.) Gaps={{279,333},{2119,2175},{2826,2887}};
+        FRandomStream EdgeWear(19751+Scene*211+(Center<0.?73:0)+(S>0.?11:0));
         double Last=Start;
         auto Edge = [&](double Until)
         {
             if(Until<=Last) return;
             const double X=(Until+Last)*.5;
-            Land.Rect(FVector(X,Center+S*(Half-.52),.01),Until-Last,.87,White,Paint);
-            Land.Rect(FVector(X,Center+S*(Half+.54),.004),Until-Last,.1,Color(0x30302d),Paint);
+            // The seal sits on the recessed asphalt, clear of the lamp bases.
+            Land.Rect(FVector(X,Center+S*(Half+.54),-.032),Until-Last,.1,Color(0x30302d),Paint);
+            // Repairs renew a stretch of paint at a time. A worn, irregular
+            // gravel margin overlaps the concrete edge and tapers into grass.
+            double A=Last;
+            double Gravel=5.43;
+            while(A<Until)
+            {
+                const double B=FMath::Min(Until,A+EdgeWear.FRandRange(13.f,48.f));
+                const double Next=EdgeWear.FRandRange(5.1f,6.9f);
+                const float Fade=EdgeWear.FRandRange(.66f,.98f);
+                Land.Rect({(A+B)*.5,Center+S*(Half-.52),.01},B-A,.87,White*Fade,Paint);
+                const auto Soil=Color(Scene==2?0x81775d:0x928064)*EdgeWear.FRandRange(.77f,1.13f);
+                auto Rim=[&](double U,double D)
+                {
+                    return FVector(U,Center+S*(Half+D),-.063-(D-4.48)*.011);
+                };
+                const FVector P=Rim(A,4.48),Q=Rim(B,4.48),R=Rim(B,Next),T=Rim(A,Gravel);
+                if(S>0.) Land.Quad(P,Q,R,T,Soil,Rock,.91f);
+                else Land.Quad(P,T,R,Q,Soil,Rock,.91f);
+                if(B-A>14. && EdgeWear.FRand()<.37f)
+                {
+                    const double Extra=EdgeWear.FRandRange(.32f,1.18f);
+                    Land.Rect({(A+B)*.5,Center+S*(Half+2.89),-.06},(B-A)*.76,Extra,
+                              Soil*1.08f,Paving);
+                }
+                Gravel=Next;
+                A=B;
+            }
         };
         for(const FVector2D& Gap : Gaps) { Edge(Gap.X); Last=Gap.Y; }
         Edge(Start+Span);
@@ -978,7 +1071,8 @@ void FFlightWorldData::Facilities()
     };
     auto Apron = [&](double A,double B,double L,double R,FLinearColor Tint)
     {
-        if(Scene==2) Detail.ApronPours(A,B,L,R,Tint);
+        // The wide slabs on the Philippine ramps have also aged in batches.
+        if(Scene==2 || (B-A>35. && FMath::Abs(R-L)>32.)) Detail.ApronPours(A,B,L,R,Tint);
         else Land.Rect(FVector((A+B)*.5,(L+R)*.5,-.064),B-A,FMath::Abs(R-L),Tint,Paving);
     };
     // Join the opposite edges at shared mitres. The painted guide line and
@@ -1007,9 +1101,18 @@ void FFlightWorldData::Facilities()
             };
             if(Service)
             {
-                if(Scene==1)
-                    Strip(0.,Width+1.25,-.092,Color(0x93816a),Rock);
+                Strip(0.,Width+1.25,-.092,Color(Scene==2?0x797564:0x93816a),Rock);
                 Strip(0.,Width,-.078,Tar,Tarmac);
+                if((Path[I+1]-Path[I]).Size()>36.)
+                {
+                    // Faded wheel paths and resealed edges follow the road
+                    // mitres. Layers sit below the aprons at intersections.
+                    for(double S:{-1.,1.})
+                    {
+                        Strip(S*.87,.40,-.071,Tar*.82f,Tarmac);
+                        Strip(S*(Width*.5-.11),.18,-.069,Tar*.69f,Tarmac);
+                    }
+                }
                 if(Scene==1 && Width>=5.)
                     for(double S:{-1.,1.}) Strip(S*(Width*.5-.29),.105,-.057,Bone*.77f,Paint);
                 continue;
@@ -1223,6 +1326,28 @@ void FFlightWorldData::Facilities()
         // the west workshop cluster and the short ramp near the shore.
         // Keep the parallel tracks clear of the gate and taxi lanes.
         Detail.ServiceLane(1622.,2212.,-118.);
+        // Short, unpaved maintenance turnouts beside the southern edge of
+        // the service lane. Mown double tracks fade before the drainage bank.
+        FRandomStream Verge(29923);
+        for(double X:{1686.,1831.,2074.,2178.})
+        {
+            const double Travel=Verge.FRandRange(8.f,17.f);
+            const double Angle=Verge.FRandRange(-24.f,24.f);
+            const FVector Forward=FRotator(0.,90.+Angle,0.).Vector();
+            const FVector Side(Forward.Y,-Forward.X,0.);
+            const FVector Gate(X,-114.85,-.098);
+            Land.Rect(Gate+Forward*1.25,5.7,2.9,Color(0x897959),Rock,Angle);
+            for(double S:{-1.,1.})
+                for(int32 I=0;I<4;++I)
+                {
+                    const FVector P=Gate+Forward*(Travel*(I+.5)*.25)+Side*(S*.84);
+                    Land.Rect(P+FVector(0.,0.,.008),Travel*.25,.44-.075*I,
+                              Color(0x7a6849)*(.95f+.09f*I),Rock,90.+Angle);
+                }
+            // Sun-bleached verge marker with a small reflective band.
+            Solid.Block({X+3.56,-112.78,.25},{.16,.16,.74},Bone*.81f);
+            Solid.Block({X+3.56,-112.78,.48},{.17,.17,.095},Red);
+        }
         Lane({{2211,-118},{2231,-121},{2254,-135},{2270,-138},{2609,-138}},5.,true);
         Lane({{1631,-117},{1635,-138},{1638,-233},{1655,-247},{1802,-246},{1868,-245},{2607,-247}},5.,true);
         Lane({{1802,-246},{1802,-395}},4.,true);
@@ -1475,123 +1600,62 @@ void FFlightWorldData::Surroundings()
                 }
             }
         }
-        auto Tree=[&](double X,double Y,double Width,bool Scrub)
+        // The hand-built aprons define narrow unpaved strips inside the
+        // protected area. Permit estimated tree cover only in those gaps.
+        auto InBelt=[&](double X,double Y)
+        {
+            auto Inside=[&](double A,double B,double C,double D)
+            {
+                return X>A && X<B && Y>C && Y<D;
+            };
+            if(Scene==0)
+                return Inside(560.,1620.,-458.,-345.) || Inside(572.,1606.,-590.,-564.) ||
+                       Inside(168.,344.,134.,153.) || Inside(490.,1024.,139.,166.);
+            if(Scene==1)
+                return Inside(1684.,1791.,-395.,-318.) || Inside(1813.,2407.,-395.,-259.) ||
+                       Inside(2420.,2505.,-395.,-293.) || Inside(1677.,2186.,-171.,-145.) ||
+                       Inside(1860.,2160.,-234.,-215.) || Inside(2208.,2393.,-207.,-185.) ||
+                       Inside(1681.,1756.,-223.,-214.) || Inside(739.,1102.,-353.,-300.);
+            return Inside(1135.,1385.,-1252.,-1132.) || Inside(1610.,2280.,637.,679.) ||
+                   Inside(2665.,3321.,610.,695.);
+        };
+        FCanopyGrid Canopy;
+        if(!Canopy.Load(Scene))
+        {
+            UE_LOG(LogTemp,Error,TEXT("Watchfloor missing canopy grid for scene %d"),Scene);
+        }
+        else Canopy.Scatter(Scene,[&](double X,double Y,float Metres,float Distance)
         {
             const int32 Index=Address(X,Y);
             if(Index!=INDEX_NONE && Paved[Index]) return;
-            if(Obstructs(X,Y) || Shore(X,Y)<30. || (X<0. && FMath::Abs(Y)<122.)) return;
+            const bool Belt=InBelt(X,Y);
+            if(Obstructs(X,Y) && !Belt) return;
+            if(X<0. && (FMath::Abs(Y)<122. || (Scene==2 && FMath::Abs(Y+550.)<122.))) return;
+            const auto& Cell=Survey.Nearest(X,Y);
+            if(Cell.Cover==80 || Cell.Cover==0 || Shore(X,Y)<22.) return;
             const double Z=SurfaceHeight(X,Y);
-            if(Z < -Survey.Datum+1.8 || Survey.Nearest(X,Y).Cover==80) return;
+            if(Z < -Survey.Datum+1.8) return;
+            const bool Garden=Belt || Cell.Cover==50;
+            // The height model occasionally includes buildings. Limit
+            // isolated peaks near roads, taxiways and the flight line.
+            const float H=FMath::Min(Metres,Belt?12.f:Garden?19.f:29.f);
             const float Choice=Wood.FRand();
-            double Stretch=Wood.FRandRange(.78f,1.19f);
-            if(Scene==1 && FMath::Abs(Y)<1150. && X>0. && X<Length)
-                Stretch*=.71+.22*Ramp(410.,1100.,FMath::Abs(Y));
-            const bool Garden=FMath::Abs(Y)<520. && X<Length+410. && X>-280.;
             auto Species=FFieldGrove::EPlant(Wood.RandRange(0,2));
-            if(Scrub) Species=FFieldGrove::Brush;
+            if(H<4.5f) Species=FFieldGrove::Brush;
             else if(Garden && Choice<.26f) Species=FFieldGrove::Almond;
-            else if(Choice>(Garden?.83f:.969f)) Species=FFieldGrove::Coconut;
-            Plants.Plant(Species,{X,Y,Z-.23},Wood.FRandRange(-180.f,180.f),Width,Width*Stretch);
+            else if(H>7.f && Distance<.76f && Choice>(Garden?.83f:.969f))
+                Species=FFieldGrove::Coconut;
+
+            // Maximum local Z of the six near meshes in FFieldGrove order,
+            // measured in metres. Reserve 23 cm for the buried root anchor.
+            constexpr float Tops[]={11.90f,13.f,11.84f,9.65f,12.12f,5.70f};
+            static_assert(UE_ARRAY_COUNT(Tops)==FFieldGrove::Reeds);
+            const float Vertical=(H+.23f)/Tops[Species];
+            const float Radius=FMath::Clamp(.46f+.56f*Vertical,.59f,1.43f);
+            const float Scale=Radius*Wood.FRandRange(.84f,1.16f)*(1.f+.53f*Distance);
+            Plants.Plant(Species,{X,Y,Z-.23},Wood.FRandRange(-180.f,180.f),Scale,Vertical);
             if(Index!=INDEX_NONE) Paved[Index]=true;
-        };
-        // The site mask determines woodland. Green pixels in villages capture
-        // small garden trees, and sparse plants grow beside cropped parcels.
-        // Thin and widen the groups progressively across the outer valley.
-        const double Limit=Scene==0 ? 10550. : Scene==1 ? 3550. : 6120.;
-        for(double Row=-2880.;Row<2880.;Row+=10.)
-        {
-            for(double Along=-2100.;Along<Limit;Along+=10.)
-            {
-                const double X=Along+Wood.FRandRange(-5.f,5.f);
-                const double Y=Row+Wood.FRandRange(-5.f,5.f);
-                const auto& Cell=Survey.Nearest(X,Y);
-                if(Cell.Shore<4 || Cell.Cover==80 || Cell.Cover==0) continue;
-                const bool Forest=Cell.Cover==10 || Cell.Cover==95;
-                const bool Town=Cell.Cover==50;
-                const bool Scrub=Cell.Cover==20;
-                const float Green=Ramp(-6.,16.,int32(Cell.G)-int32(Cell.R));
-                const float Dist=FMath::Max(Ramp(512.,2320.,FMath::Abs(Y)),Ramp(6700.,10400.,X));
-                float Chance=Forest?.93f:Town?.112f+.31f*Green:Scrub?.53f:.014f*Green;
-                if(Scene==0 && Cell.Cover==40 && X>Length && X<7900.)
-                {
-                    const FBasaPlot Plot(X,Y);
-                    // Broken windbreaks, with a much sparser crop interior.
-                    const float Shelter=Ramp(-.12,.34,Noise(X,Y,184.));
-                    Chance=.003f+.28f*Plot.Boundary*Shelter;
-                }
-                if(Scene==1 && FMath::Abs(Y)<1180. && X>0. && X<Length)
-                    Chance*=Forest ? .71f+.33f*Noise(X,Y,103.) : Town ? .56f : 1.f;
-                Chance*=1.f-.69f*Dist;
-                if(Wood.FRand()>=Chance) continue;
-                const double Scale=Wood.FRandRange(.68f,1.29f)*(Forest?1.21:.81)*(1.+.44*Dist);
-                Tree(X,Y,Scale,Scrub);
-                if(Forest && Wood.FRand()<.18f*(1.f-Dist))
-                    Tree(X+Wood.FRandRange(-6.f,6.f),Y+Wood.FRandRange(-6.f,6.f),Scale*.89,true);
-            }
-        }
-        // Garden palms and shelter belts follow mapped neighbourhood roads.
-        for(const auto& Route:Survey.Roads)
-        {
-            const FVector2D A(Route.X1,Route.Y1), D(Route.X2-Route.X1,Route.Y2-Route.Y1);
-            const double Span=D.Size();
-            if(Span<10. || Span>900.) continue;
-            const FVector2D Across(-D.Y/Span,D.X/Span);
-            for(double T=Wood.FRandRange(2.f,18.f);T<Span;T+=Wood.FRandRange(14.f,47.f))
-            {
-                const double Offset=(Route.Width*.5+Wood.FRandRange(4.f,8.f))*(Wood.FRand()<.5f?-1.:1.);
-                const FVector2D P=A+D*(T/Span)+Across*Offset;
-                const uint8 Kind=Survey.Nearest(P.X,P.Y).Cover;
-                if(Kind!=80 && Kind!=0 && (Kind!=40 || Wood.FRand()<.36f))
-                    Tree(P.X,P.Y,Wood.FRandRange(.45f,1.17f),Wood.FRand()<.19f);
-            }
-        }
-        // Irregular masses between the fence line and apron, with lower
-        // shrubs at the illuminated edge. Leave individual taxi lanes open.
-        auto Belt=[&](double Begin,double End,double Outer,double Inner)
-        {
-            for(double X=Begin;X<End;X+=8.)
-                for(double Y=Outer;Y<Inner;Y+=8.)
-                {
-                    const double U=X+Wood.FRandRange(-3.f,3.f), V=Y+Wood.FRandRange(-3.f,3.f);
-                    if(Shore(U,V)<32. || Wood.FRand()>.69f+.52f*Noise(U,V,58.)) continue;
-                    if(Scene==1)
-                    {
-                        const int32 At=Address(U,V);
-                        if((At!=INDEX_NONE && Paved[At]) || Wood.FRand()<.26f ||
-                           (U>2418. && V> -280.)) continue;
-                    }
-                    const double Scale=Wood.FRandRange(.72f,1.24f);
-                    const auto Plant=Wood.FRand()<.27f ? FFieldGrove::Brush :
-                        Wood.FRand()<.16f ? FFieldGrove::Coconut : FFieldGrove::Almond;
-                    Plants.Plant(Plant,{U,V,SurfaceHeight(U,V)-.22},Wood.FRandRange(0.f,360.f),
-                                 Scale,Scale*Wood.FRandRange(.83f,1.07f));
-                }
-        };
-        if(Scene==0)
-        {
-            Belt(560.,1620.,-458.,-345.);
-            Belt(572.,1606.,-590.,-564.);
-            Belt(168.,344.,134.,153.);
-            Belt(490.,1024.,139.,166.);
-        }
-        else if(Scene==1)
-        {
-            // Split the north belt at the service crossing and yards.
-            Belt(1684.,1791.,-395.,-318.);
-            Belt(1813.,2407.,-395.,-259.);
-            Belt(2420.,2505.,-395.,-293.);
-            Belt(1677.,2186.,-171.,-145.);
-            Belt(1860.,2160.,-234.,-215.);
-            Belt(2208.,2393.,-207.,-185.);
-            Belt(1681.,1756.,-223.,-214.);
-            Belt(739.,1102.,-353.,-300.);
-        }
-        else
-        {
-            Belt(1135.,1385.,-1252.,-1132.);
-            Belt(1610.,2280.,637.,679.);
-            Belt(2665.,3321.,610.,695.);
-        }
+        });
     }
 
     // Distinct local roofs and road widths keep the land texture at

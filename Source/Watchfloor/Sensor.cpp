@@ -46,7 +46,13 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     double Yaw=C.yaw,Pitch=C.pitch, Bank=0;
     if(C.field>=0)
     {
-        Location={C.along,C.lateral,C.height+Landscape.FieldSurface(C.along,C.lateral)};
+        // The standard climb is measured from the runway. Flying over a
+        // cliff increases terrain clearance without dropping the aircraft.
+        const double Ground=Landscape.FieldSurface(C.along,C.lateral);
+        const double Lift=Game.assets[Asset].lift;
+        const bool Departing=Lift>=0. && Game.now>=Lift && Game.now-Lift<wf::LaunchSeconds;
+        Location={C.along,C.lateral,C.height+(Departing?0.:Ground)};
+        HeightAGL=Location.Z-Ground;
         const bool Rolling=Game.assets[Asset].phase==wf::Phase::Roll;
         const double T=Game.now;
         const double Shake=Rolling ? FMath::Clamp(C.along/1200.,.0,1.) : .085;
@@ -89,12 +95,13 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     PP.AutoExposureBias=Radar?-.30f:C.night?(C.mode==wf::Mode::IR?4.5f:1.8f):Gain+(C.field>=0?-.10f:-.73f);
     PP.bOverride_AutoExposureApplyPhysicalCameraExposure=true;
     PP.AutoExposureApplyPhysicalCameraExposure=false;
-    PP.bOverride_BloomIntensity=true; PP.BloomIntensity=Radar?0:.23f;
-    PP.bOverride_VignetteIntensity=true; PP.VignetteIntensity=.24f;
+    const bool DayOptical=C.mode==wf::Mode::EO && !C.night;
+    PP.bOverride_BloomIntensity=true; PP.BloomIntensity=Radar?0:DayOptical?.15f:.23f;
+    PP.bOverride_VignetteIntensity=true; PP.VignetteIntensity=DayOptical?.11f:.24f;
     PP.bOverride_MotionBlurAmount=true; PP.MotionBlurAmount=Rate==1 && C.field>=0?.14f:0;
     PP.bOverride_MotionBlurMax=true; PP.MotionBlurMax=1.2f;
-    PP.bOverride_FilmGrainIntensity=true; PP.FilmGrainIntensity=Radar?.45f:C.night?.29f:.11f;
-    PP.bOverride_ColorSaturation=true; PP.ColorSaturation=FVector4(1,1,1,C.mode==wf::Mode::EO?.89:Optics?1.:0.);
+    PP.bOverride_FilmGrainIntensity=true; PP.FilmGrainIntensity=Radar?.45f:C.night?.29f:DayOptical?.025f:.11f;
+    PP.bOverride_ColorSaturation=true; PP.ColorSaturation=FVector4(1,1,1,DayOptical?.94:C.mode==wf::Mode::EO?.89:Optics?1.:0.);
     if(Optics) {
         auto Parameter=[&](FName Key,double Value){ Optics->SetScalarParameterValue(Key,float(Value)); };
         Parameter(TEXT("Mode"),float(C.mode)); Parameter(TEXT("WatchSeconds"),Game.now);
@@ -220,7 +227,7 @@ void ACoralHUD::DrawSensor()
         Label(FString::Printf(TEXT("FOV %05.1f DEG"),LookFOV),48,135,15,Paper,2);
         Fill(W-216,103,182,60,Ink(0x02080d,.66));
         Label(FString::Printf(TEXT("EL %+05.1f DEG"),LookEl),W-48,110,17,Paper,2,2);
-        Label(C.field>=0?FString::Printf(TEXT("AGL %05.1f M"),C.height):FString::Printf(TEXT("GSD %.2f M"),C.gsd),W-48,135,15,Paper,2,2);
+        Label(C.field>=0?FString::Printf(TEXT("AGL %05.1f M"),HeightAGL):FString::Printf(TEXT("GSD %.2f M"),C.gsd),W-48,135,15,Paper,2,2);
     }
     Fill(0,0,W,70,Ink(0x060e16,.94));
     if(Button(TEXT("<   Tasking"),20,15,131,40)) Page=Screen::Plan;

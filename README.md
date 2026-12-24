@@ -51,6 +51,16 @@ Editor builds use `Saved/Operations`. Packaged builds use Unreal's per-user Watc
 
 The game is a fictional exercise. Public orbit data does not establish real sensor capabilities or operational availability. The navigation and sensor imagery is a reconstruction. Thermal and radar treatments are illustrative. Weather aloft is sampled from the exercise model, with approximations across wide frames. Evidence is saved at the game viewport resolution. Zooming a saved PNG cannot recover detail beyond its pixel grid.
 
+## Local scenery in version 1.2
+
+Nine georeferenced textures keep ground detail aligned with Unreal’s terrain and water as the camera turns. The [source and coverage guide](Tools/Geography/README.md) distinguishes the measurements from the artwork.
+
+- At Andersen the coastal slopes use NOAA ground heights. Laser intensity adds detail to the satellite colour. Looking back late in the climb reveals the runway plateau and cliff face. The camera continues climbing above the runway datum as the sea drops away beneath it.
+- At Basa and Bautista, mapped footprints, vegetation height estimates and satellite colour shape the land beyond the flight line. The runway surfaces and structures are built in 3D.
+- Fiery Cross and Scarborough water colour follows satellite-derived shallow depths where available. The Yulin basins have distinct quays and shore buildings. Moving craft and activity belong to the exercise.
+
+[Unedited gameplay frames](Review/README.md) show the current visual quality. There is no Google Earth imagery in the game. The local comparisons helped check the broad layout. Airfield details, clouds, repetitive vegetation, coast transitions and instrument effects remain approximations.
+
 ## Build and verify
 
 The Git branch contains source and game assets. **Play Watchfloor.command** builds and starts the editor game. For a source build use Apple silicon, Xcode with Metal tools, Python 3.13 and Unreal Engine 5.9. The default engine path is `/Users/Shared/Epic Games/UE_5.9/Engine`. Override it with `UE_ENGINE_DIR`. The first build installs the pinned generator dependencies. The compiled JavaScript bundle and prepared meshes are checked in. Tests need Node.js and the Git history through `4242bba`.
@@ -65,6 +75,18 @@ python3 Tests/frames.py
 python3 Tests/frames.py "$(cat Saved/QA/PackageTest.txt)/Player/Saved/QA/Run"
 ```
 
-The pixel checks require NumPy and Pillow. The command-line checks compare the preserved rules to the source revision, exercise both watch sizes in Apple JavaScriptCore and compare complete generated worlds. The Metal checks use seeds 42, 38 and 17, render all ten types of requirement, check the launch cutoff, save and restore evidence, transmit a report and inspect the debrief. The packaging script produces `dist/Watchfloor Native Mac.zip`. The last two commands exercise the actual archived app in an isolated directory.
+The pixel checks require NumPy and Pillow. The command-line checks compare the preserved rules to the source revision, exercise both watch sizes in Apple JavaScriptCore and compare complete generated worlds. The 45 Metal views use seeds 42, 38 and 17, render all ten types of requirement, check the launch cutoff, save and restore evidence, transmit a report and inspect the debrief. The packaging script produces `dist/Watchfloor Native Mac.zip`. The last two commands exercise the actual archived app in an isolated directory.
 
 This build is locally signed and has not been notarized for distribution. The tests cover specific watches and boundary conditions. They do not certify every possible playthrough or establish photographic or survey accuracy.
+
+### Compare the packaged generator with the original Git revision
+
+After the standard shipping test, the following optional check runs the signed helper from the extracted app. It compares every generated field for four cases against the Python sources at `4242bba`. The cases include two watch sizes, a time-zone conversion and a date outside the orbital catalogue window. Only the test reference uses the original geographic JavaScript file as a source of coastline coordinates.
+
+```sh
+ref="$(mktemp -d)"
+git archive 4242bba ':(glob)watchfloor/*.py' watchfloor/data watchfloor/web/geo.js | tar -xf - -C "$ref"
+Binaries/Generator/work/venv/bin/python -B Tools/Generator/verify.py \
+    --executable "$(cat Saved/QA/PackageTest.txt)/Watchfloor Native.app/Contents/Helpers/WatchWorld" \
+    --reference "$ref"
+```

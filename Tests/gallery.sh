@@ -10,9 +10,13 @@ while read -r step name; do
 done <<'FRAMES'
 05 Basa
 06 Climb
+42 Farmland
 08 Bautista
+43 Departure
 10 Andersen
 11 Apron
+44 Shore
+45 Cliffs
 22 Night
 14 Channel
 15 Reef

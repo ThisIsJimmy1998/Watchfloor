@@ -15,9 +15,9 @@ class FCoastGrid
     double Elevation(int32 K) const;
     FLinearColor Pigment(int32 K) const;
     void TintWater(AActor* Root) const;
-    void BuildMesh(AActor* Root) const;
+    void BuildMesh(FFlightWorld& World) const;
 public:
-    bool Attach(AActor* Root,int Site,FVector2D Offset=FVector2D::ZeroVector);
+    bool Attach(FFlightWorld& World,int Site,FVector2D Offset=FVector2D::ZeroVector);
     void Decorate(FFlightWorld& World) const;
     double Height(double X,double Y) const;
 };

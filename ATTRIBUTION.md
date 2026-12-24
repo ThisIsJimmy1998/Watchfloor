@@ -54,6 +54,13 @@ The native terrain uses [the earlier Watchfloor geographic dataset](https://gith
   from the [open archive on AWS](https://registry.opendata.aws/sentinel-2-l2a-cogs/).
 
 
+## Local terrain and coastal detail
+
+- [2020 NOAA NGS Guam topobathymetric DEM](https://www.fisheries.noaa.gov/inport/item/64812) and [airborne lidar](https://www.fisheries.noaa.gov/inport/item/64811). NOAA Coastal Lidar Data accessed 24 December 2026. The National Geodetic Survey’s 1 m ground elevations were resampled into a terrain mesh. First-return intensity and heights were combined with Sentinel-2 colour. These derivatives have no NOAA affiliation or endorsement. [Elevation processing](Tools/Geography/GuamElevation/README.md) and [reflectance processing](Tools/Geography/GuamImagery/README.md).
+- Meta and World Resources Institute (WRI), [Version 2 High Resolution Canopy Height Maps (CHMv2), 2026](https://registry.opendata.aws/dataforgood-fb-forestsv2/). Source imagery for CHM © 2016 Vantor. Accessed 24 December 2026. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Cropped, reprojected and filtered estimates inform tree placement, height and ground shading. The underlying commercial imagery is excluded.
+- Michael Andrew Manalili (UP TCAGP / DA-SRA), [Sugarcane_LAREC_Mill_District](https://api.imagery.hotosm.org/stac/collections/openaerialmap/items/5b518afc4bda9e648eedbd9d), 30 March 2017, contributors of Open Imagery Network via OpenAerialMap, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). A rotated and filtered sample supplies crop texture near Basa. The original photograph covers fields east of the departure corridor.
+- Yihao Wu et al., [HHU24SWDSCS](https://doi.org/10.5281/zenodo.13852568), Zenodo, 2024, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Research paper](https://essd.copernicus.org/articles/17/2463/2025/). Shallow-water estimates near Fiery Cross and Scarborough were cropped, reprojected, resampled and quantized for the water material. Modelled depths fill gaps. The scenery is unsuitable for navigation.
+
 ## Visual comparison
 
 The supplied desktop references and Google Earth Pro provided visual checks of land cover, development density, surface colour and shoreline appearance. Areas checked include Basa, Puerto Princesa, Andersen, Yulin, Fiery Cross, Scarborough and Batanes. The game includes no imagery or tiles from Google Earth.

@@ -34,6 +34,8 @@ editor="/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor.app/Con
 
 The surface textures are stored in `Content/Art/Surfaces`. The material generator reuses these assets. The original scan checksums are in `CC0.sha256`. The look of a cloud depends on the exercise's seeded lattice and the camera projection. `M_Wake` uses speed-dependent mesh spacing and time-driven foam. `blue.mjs` and `exhibit.mjs` are offline artwork converters. They require the preceding version's geometry dependencies when regenerating the models. The Mac app reads their baked meshes directly.
 
+The [terrain rebuild](../Geography/README.md) produces the nine textures for `M_Land` and `M_Water`. Run `bake_survey.py` as an Unreal Python commandlet to import changed rasters and rebuild those materials and the optics pass. Run `bake_ground.py` for changes limited to land and water shading. The local metre coordinates and the texture transform come from the same survey description. The airfield water mesh stores a biased shore distance in UV0.y for the swash zone at Andersen and Bautista. Reef tiles use their own depth channel.
+
 ## Mesh layout
 
 WFR1 begins with a four-byte signature, little-endian vertex count and index count. Each 24-byte vertex carries three float coordinates in the source X, up, right basis, three signed normal bytes, the legacy radar response, linear RGB, heat response, roughness, metallic, slot and emitter tag. A little-endian uint32 index list follows. Unreal converts positions to centimetres and swaps the second and third coordinates. The colour alpha carries roughness. UV0 carries material class and metalness, UV1 and UV2 carry local coordinates, and UV3 retains the legacy responses.

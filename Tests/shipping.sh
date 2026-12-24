@@ -3,12 +3,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p Saved/QA
+case "${1:-}" in
+    '') width=1600; height=900; label=PackageTest ;;
+    --uhd) width=3840; height=2160; label=PackageTest4K ;;
+    *) echo 'Usage: Tests/shipping.sh [--uhd]' >&2; exit 2 ;;
+esac
 root="$(mktemp -d /private/tmp/WatchfloorShipping.XXXXXXXX)"
 ditto -xk "dist/Watchfloor Native Mac.zip" "$root"
 app="$root/Watchfloor Native.app"
 codesign --verify --deep --strict "$app"
-echo "$root" >Saved/QA/PackageTest.txt
-"$app/Contents/MacOS/Watchfloor-Mac-Shipping" -WatchQA -RenderOffscreen -ResX=1600 -ResY=900 -windowed -NoSound -NoAnalytics -nosplash -unattended -userdir="$root/Player" >Saved/QA/shipping.log 2>&1
+echo "$root" >"Saved/QA/$label.txt"
+"$app/Contents/MacOS/Watchfloor-Mac-Shipping" -WatchQA -RenderOffscreen -ResX="$width" -ResY="$height" -ForceRes -windowed -NoSound -NoAnalytics -nosplash -unattended -userdir="$root/Player" >"Saved/QA/$label.log" 2>&1
 current="$(find "$root/Player" -name Current.txt -print -quit)"
 if ! test -s "$current" || [[ -s "$root/Player/Saved/QA/Run/Failure.txt" ]]; then
     find "$root/Player" \( -name Failure.txt -o -name GeneratorFailure.txt \) -exec cat {} \;
@@ -16,7 +21,7 @@ if ! test -s "$current" || [[ -s "$root/Player/Saved/QA/Run/Failure.txt" ]]; the
 fi
 run="$(dirname "$current")"
 slot="$run/$(cat "$current")"
-for n in {1..41}; do
+for n in {1..45}; do
     frame="$(printf '%02d' "$n")"
     test -s "$run/QA-$frame.png"
 done

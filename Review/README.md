@@ -10,11 +10,19 @@ The launch camera follows one runway alignment at each airfield. The countdown s
 
 ![Basa looking across the fields at 42 seconds airborne](Climb.png)
 
+![Basa at 54 seconds, looking across the fields and settlement](Farmland.png)
+
 ![Bautista looking back across the flight line](Bautista.png)
+
+![Bautista runway seen from over the water at 37 seconds](Departure.png)
 
 ![Andersen runway and plateau](Andersen.png)
 
 ![Andersen hardstands and connecting taxiway](Apron.png)
+
+![The Guam cliff edge and surf at 45 seconds](Shore.png)
+
+![Looking back at Andersen from offshore at 58 seconds](Cliffs.png)
 
 ![White-hot navigation image during the night departure](Night.png)
 
@@ -41,3 +49,10 @@ The same mission data drives the imagery, the worksheet and the assessment. Cond
 ![An original aircraft model in the Unreal hangar](Hangar.png)
 
 To reproduce the captures, run [the shipping test](../Tests/shipping.sh) from the project root after packaging. It extracts a separate copy of the player, uses an isolated save location and writes the path to `Saved/QA/PackageTest.txt`. The [pixel and replay checks](../Tests/frames.py) validate the frames and the saved imagery.
+
+For a second pass at 3840 × 2160, use the same archived game and run the following from the project root. Both resolutions have separate saves and image folders. The review images above come from the 1600 × 900 run.
+
+```sh
+./Tests/shipping.sh --uhd
+python3 Tests/frames.py --uhd "$(cat Saved/QA/PackageTest4K.txt)/Player/Saved/QA/Run"
+```

@@ -156,11 +156,18 @@ return float3(0.,0.,0.);
     finish()
 
 
+def survey_inputs():
+    import runpy
+    from pathlib import Path
+    return runpy.run_path(str(Path(__file__).with_name('ground_map.py')))['inputs'](node,edit,pos)
+
+
 def land():
     start('M_Land')
     import runpy
     from pathlib import Path
     scans = runpy.run_path(str(Path(__file__).with_name('surfaces.py')))['surfaces'](node,edit,pos,uv)
+    overlay=survey_inputs()
     def scan(channel):
         return {name:scans[name+channel] for name in ('Apron','Meadow','Road')}
     shared = """
@@ -265,8 +272,31 @@ if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) {
     float l = dot(Kind.x<.5?Apron.rgb/.051:Road.rgb/.103,float3(.22,.71,.07));
     dry *= .82*clamp(.47+.53*l,.27,1.82);
 }
+// Georeferenced pigment supplies the large-scale reflectance while the
+// high-frequency detail, roughness and normals still come from local scans.
+float footprint = max(.001,length(fwidth(PointWS.xy*.01)));
+float detail = 1.-smoothstep(.8,5.5,footprint);
+float localPattern = clamp(1.+(.45+.34*detail)*(Finish.x-1.),.49,1.65);
+float3 pigment = Survey.rgb*float3(.99,1.06,1.01);
+float leafy = smoothstep(.006,.06,Survey.g-Survey.r);
+pigment = lerp(pigment,pigment*float3(.93,1.02,.86),leafy);
+float seeWater = smoothstep(.018,.09,Survey.b-Survey.r);
+float wetEdge = smoothstep(.004,.08,Survey.g-Survey.r)*seeWater;
+float paved = smoothstep(.28,.59,dot(pigment,float3(.22,.71,.07)));
+// Suppress inherited footprints along coasts and beneath three-dimensional pavement.
+float strength = Amount*MapCoord.z*(1.-.91*wetEdge)*(1.-.43*paved);
+if (Kind.y>0. && Kind.y<1.5) {
+    // Eliminate duplicate taxiways where hand-graded concrete is a few
+    // metres from the laser returns. Preserve darker grass and drainage.
+    strength*=lerp(.61,.89,smoothstep(.86,.91,Amount));
+    strength*=1.-.95*smoothstep(.068,.21,min(Survey.r,Survey.b));
+}
+float closeGround = (Kind.x>.5 && Kind.x<1.5) ? detail : 0.;
+float scanned = clamp(dot(Meadow.rgb,float3(.22,.71,.07))/.148,.24,2.);
+localPattern*=1.+closeGround*.31*(scanned-1.);
+dry = lerp(dry,pigment*localPattern,strength);
 return saturate(dry*lerp(float3(1.,1.,1.),float3(.54,.58,.65),Finish.y));
-""", -430, Tint=paint, Finish=surface, Kind=uv, **scan('Color')), prop.MP_BASE_COLOR)
+""", -430, Tint=paint, Finish=surface, Kind=uv, PointWS=pos, **overlay, **scan('Color')), prop.MP_BASE_COLOR)
     link(custom("""
 float r = Kind.x<.5?Apron.r:Kind.x<2.5?Meadow.r:Road.r;
 if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) r=Apron.r;
@@ -289,6 +319,7 @@ return normalize(float3(normalSlope+clamp(-g*(1.7-.68*Finish.y),-.31,.31),1.));
 
 def sea():
     start('M_Water')
+    overlay=survey_inputs()
     tile_origin = node('TextureCoordinate', 1000, coordinate_index=1)
     clock = node('Time', 560)
     watch = node('ScalarParameter', 780, parameter_name='WatchTime', default_value=-1.)
@@ -354,16 +385,41 @@ float2 shelf = .01*PointWS.xy;
 """ + noise('lake','shelf*.0023') + noise('depth','shelf*.0121') + noise('shoals','shelf*.073') + """
 float3 water = Tint.rgb*clamp(.92+Chop.x*.58+Chop.y*.39+lake*.39+depth*.26+shoals*.20,.41,1.31);
 water *= float3(.61,.82,.93);
-// Ordinary ocean meshes carry (0,0). Keep their existing wave colour.
-if (abs(Bank.x)<.5) return lerp(water,float3(.72,.84,.86),Chop.z);
+// Blend the station-independent survey using the local scene offset. Exclude
+// inherited land pixels and bright vessels where water crosses a mapped quay.
+float waterMask = smoothstep(.003,.049,max(Survey.b-Survey.r,Survey.g-Survey.r)) *
+                  (1.-smoothstep(.088,.27,Survey.r));
+float chartMix = Amount*MapCoord.z*waterMask;
+float3 measured = Survey.rgb*float3(.64,.84,.92) *
+    clamp(.98+.47*Chop.x+.37*Chop.y+.13*lake+.09*depth+.11*shoals,.62,1.4);
+water = lerp(water,measured,.83*chartMix);
+if (abs(Bank.x)<.5) {
+    float fringe=0.;
+    if (Bank.y>1000.) {
+        float distanceM=Bank.y-2048.;
+        float wash=distanceM+14.*depth+6.*shoals+9.*Chop.x;
+        float shelfWeight=1.-smoothstep(5.,95.,wash);
+        float froth=saturate(.45+.79*shoals+.65*depth+2.*Chop.x+1.3*Chop.y);
+        float swell=sin(.37*wash-1.48*WatchTime+8.*shoals+7.*Chop.x);
+        float backwash=(1.-smoothstep(-7.,23.,wash))*(.42+.46*froth);
+        float breaker=1.-smoothstep(.5,5.8,abs(wash-24.+6.*swell));
+        fringe=saturate(froth*(backwash+.25*breaker));
+        water=lerp(water,float3(.034,.159,.164)*(.88+depth*.37+shoals*.3),.68*shelfWeight);
+    }
+    return lerp(water,float3(.72,.84,.86),saturate(Chop.z+fringe));
+}
 // Submerged detail is stationary in the local tile, independent of the
 // surface wave clock. Break up gently curved chains with small coral heads.
 float2 seabed = shelf - TileOrigin.xy;
 float2 reef = float2(.81*seabed.x+.586*seabed.y,-.586*seabed.x+.81*seabed.y);
 """ + noise('bankShape','reef*.0057') + noise('spur','seabed*.018') + """
 float2 lobes = reef + float2(19.*spur,24.*bankShape);
-""" + noise('pinnacle','lobes*.061') + noise('polyp','seabed*.216') + """
-float waterDepth = Bank.y;
+""" + noise('pinnacle','lobes*.061') + noise('polyp','(lobes+float2(3.4*pinnacle,2.7*spur))*.216') + """
+// Alpha encodes an inverted 1/8 m depth. The darkest values represent
+// unsurveyed or deep water. Suppress boundaries across missing data.
+float chartDepth=(1.-Sounding)*31.875;
+float available=MapCoord.z*(1.-smoothstep(23.,30.,chartDepth))*saturate(Amount*4.);
+float waterDepth=lerp(Bank.y,chartDepth,available);
 float channel = abs(bankShape+.32*spur+.08*pinnacle);
 float chain = 1.-smoothstep(.035,.152,channel);
 float heads = smoothstep(.18,.42,pinnacle+.34*polyp+.18*spur);
@@ -383,16 +439,21 @@ if (Bank.x<0.) {
     lagoon *= 1.-.30*colonies*(transmission-inner);
     // Breakers are confined to the steep, exposed edge of the bank.
     float scale = max(.01,length(fwidth(seabed)));
-    float steep = smoothstep(.066,.23,fwidth(waterDepth)/scale);
+    float steep = smoothstep(.066,.23,fwidth(Bank.y)/scale);
     float breaker = 1.-smoothstep(.24,1.12+.17*scale,abs(waterDepth-5.15+.61*spur+.41*polyp));
     surf = .58*steep*breaker*saturate(.52+1.31*Chop.x+.87*pinnacle+.58*polyp);
 } else {
     // Darker bommies against the blue-green island shelf.
     lagoon *= 1.-transmission*(.47*colonies+.22*heads+.13*chain);
 }
+// Incidence on the coarse reef edge breaks the wave face into irregular
+// streaks. The open-water spectrum above remains in motion over a fixed bed.
+float shallow=1.-smoothstep(1.2,13.,waterDepth);
+float3 reefColour=measured*(.88+.14*shallow+.13*spur+.08*polyp-.19*heads);
+lagoon=lerp(lagoon,reefColour,chartMix);
 float foam = saturate(surf+Chop.z*(.13+.22*Rain));
 return lerp(lagoon,float3(.72,.84,.86),foam);
-""", -400, Chop=waves, Tint=paint, PointWS=pos, Bank=uv, TileOrigin=tile_origin, Rain=rain), prop.MP_BASE_COLOR)
+""", -400, Chop=waves, Tint=paint, PointWS=pos, WatchTime=watch, Bank=uv, TileOrigin=tile_origin, Rain=rain, **overlay), prop.MP_BASE_COLOR)
     link(custom('return normalize(float3(-Chop.xy,1.));', -180, Chop=waves), prop.MP_NORMAL)
     link(custom("""
 float footprint=length(fwidth(.01*PointWS.xy));
@@ -403,6 +464,7 @@ return clamp(.219+.19*Matte+.36*Chop.z+.082*Rain+ocean+.19*length(Chop.xy),.17,.
     finish()
 
 
-solid()
-land()
-sea()
+if __name__=='__main__':
+    solid()
+    land()
+    sea()

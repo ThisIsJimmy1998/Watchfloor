@@ -114,9 +114,12 @@ if (FieldMeters<=0.) {
         gain = .045+.91*smoothstep(.075,.90,gain);
         return saturate((gain+.023*grain+.011*temporal+.004*row).xxx);
     }
-    float3 lens = lerp(rgb,mean,.135+.098*r2);
+    float3 lens = lerp(rgb,mean,.065+.065*r2);
     lens += (p.x*dx+p.y*dy)*float3(.14,0.,-.105)*r2;
-    lens = lerp(lens,y.xxx,.095);
+    // A limited luma edge correction models the onboard optical processor.
+    // Preserve monotone skies and do not apply this to thermal or radar.
+    lens += clamp(.15*(y-dot(mean,luma)),-.016,.016);
+    lens = lerp(lens,y.xxx,.065);
     lens *= (1.-.036*r2*r2)*float3(.996,1.,1.009);
     return saturate(lens + (grain+.49*temporal)*(.013-.009*saturate(y))+.003);
 }
@@ -199,7 +202,7 @@ if (Threshold<1.) {
 float sun = smoothstep(-6.,13.,SunAngle);
 float thin = .029+.24*pow(saturate(1.-sin(el)),1.5);
 float mist = saturate(thin+.034*Cloud+.061*(1.-ClearSight)+.087*bank);
-float blur = saturate(.18+.18*max(0.,samples-.45)+.105*r2+.14*mist);
+float blur = saturate(.085+.215*max(0.,samples-.45)+.082*r2+.14*mist);
 float noise = grain+.38*temporal;
 if (Mode>.5) {
     // White-hot display. Distinguish the ocean from warm structures, retain
@@ -212,6 +215,7 @@ if (Mode>.5) {
     return saturate((image+.019*noise).xxx);
 }
 float3 lens = lerp(rgb,mean,blur);
+lens += clamp(.12*(y-dot(mean,luma)),-.014,.014)*(1.-smoothstep(.6,1.35,samples));
 lens += (p.x*dx+p.y*dy)*float3(.083,0.,-.071)*r2;
 lens = lerp(lens,dot(lens,luma).xxx,.072+.1*mist);
 lens *= (1.-.018*r2*r2)*float3(1.004,.997,.989);

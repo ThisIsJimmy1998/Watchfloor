@@ -5,6 +5,7 @@
 #include "ProceduralMeshComponent.h"
 #include "Simulation/WatchSim.h"
 #include "World/FlightWorld.h"
+#include "World/FieldGrove.h"
 #include "Localities/CoastGrid.h"
 
 namespace CoralSites
@@ -70,6 +71,8 @@ void Depot(const FBackdrop& W, FRandomStream& Dice, FVector Offset)
     for(int I=0;I<3;++I) W.LoadModel(TEXT("farm_tank"),Offset+FVector(21.+I*19.5,-16,.12));
     W.LoadModel(TEXT("delivery_box"),Offset+FVector(29,27,.12),6);
 }
+
+#include "Localities/ReefVerge.inl"
 
 void Reef(const FBackdrop& W, FRandomStream& Dice, bool Cargo)
 {
@@ -194,6 +197,7 @@ void Reef(const FBackdrop& W, FRandomStream& Dice, bool Cargo)
         }
         W.LoadModel(TEXT("tower"),{206.,124,0});
         W.LoadModel(TEXT("reef_fire"),{605.,140,0});
+        ReefVerge(W,Start,End,Lane);
         return;
     }
     W.Box({0,8,.04},{495,161,.13},Surface(Cargo?0x97998e:0x898b85));
@@ -256,8 +260,11 @@ void Reef(const FBackdrop& W, FRandomStream& Dice, bool Cargo)
     W.LoadModel(TEXT("reef_fire"),{202,145,0});
 }
 
+#include "Localities/Waterfront.inl"
+
 void Harbour(const FBackdrop& W, FRandomStream& Dice)
 {
+    FWharfFinish Finish{W,FRandomStream(36117)};
     // Axes fitted to the mapped roots and heads of the five long
     // finger piers in the surface basin. X east, Y south of camera centre.
     constexpr double Piers[][4]={{-241,-629,-656,-81},{45,-508,-353,15},
@@ -273,6 +280,7 @@ void Harbour(const FBackdrop& W, FRandomStream& Dice)
         const double Half=I==0?20.5:18.5;
         Strip(W,Root,End,Half*2,-2.4,2.64,0x96978f);
         Strip(W,Root,End,8,.24,.02,0x737570);
+        Finish.Deck(Root,End,Half*2,.24);
         for(int S:{-1,1})
         {
             const auto Edge=Right*(S*(Half-1));
@@ -302,15 +310,11 @@ void Harbour(const FBackdrop& W, FRandomStream& Dice)
     // The continuous exercise uses the full apron immediately behind
     // the seawall to marshal the different vehicle and cargo loads.
     Strip(W,{-268,-704},{885,-214},206,-.65,1.13,0x989a91);
-    for(int I=0;I<12;++I)
-    {
-        const FVector2D A(-268.+4.5*I,-704.-10.6*I);
-        Strip(W,A,A+FVector2D(1153.,490.),.22,.481,.012,0xcfc7ac);
-    }
+    Finish.Quay();
     for(int I=0;I<5;++I)
     {
         const FVector2D Point(80.+I*175.,.425*(80.+I*175.)-785.);
-        Depot(W,Dice,{Point.X,Point.Y,.44});
+        Finish.Yard(Point,I,Dice);
     }
     for(double X:{8.,239.,460.,699.})
     {
@@ -382,6 +386,7 @@ FVector Loc(const wf::J& O,int Site)
 
 void WestBasin(const FBackdrop& W,FRandomStream& Dice)
 {
+    FWharfFinish Finish{W,FRandomStream(36118)};
     // The six piers of westPiers in the original local frame translated
     // to STANDS.SUBS. Their irregular lengths and headings are intentional.
     constexpr double Piers[][5]={
@@ -390,6 +395,21 @@ void WestBasin(const FBackdrop& W,FRandomStream& Dice)
         {-84.85,721.5,-310.05,785.05,21.42},{-18.,911,-251.4,977.25,19.13}};
     Strip(W,{-267,-41},{14,952},57,-2.4,2.66,0x92968e);
     Strip(W,{-267,-41},{14,952},8,.26,.065,0x5d6460);
+    const FVector2D Drive(-267.,-41.);
+    const auto Forward=FVector2D(281.,993.).GetSafeNormal();
+    const FVector2D Verge(-Forward.Y,Forward.X);
+    for(int S:{-1,1})
+    {
+        const auto P=Drive+Verge*(S*4.36);
+        Strip(W,P,P+Forward*1031.,.29,.28,.05,0xd3c5a7);
+    }
+    for(double X=6.;X<1020.;X+=13.)
+    {
+        const auto P=Drive+Forward*X;
+        Strip(W,P,P+Forward*4.,.25,.3,.038,0xcebc98);
+        Strip(W,P+Verge*6.,P+Verge*27.,.2,.25,.039,0x74776d);
+        Strip(W,P-Verge*6.,P-Verge*27.,.2,.25,.039,0x74776d);
+    }
     for(const auto& P:Piers)
     {
         FVector2D A(P[0],P[1]),B(P[2],P[3]);
@@ -397,6 +417,11 @@ void WestBasin(const FBackdrop& W,FRandomStream& Dice)
         const double Width=P[4],Angle=FMath::RadiansToDegrees(FMath::Atan2(Dir.Y,Dir.X));
         Strip(W,A-Dir*44.,B,Width,-2.65,2.83,0x989a8f);
         Strip(W,A-Dir*44.,B,6.,.18,.04,0x747774);
+        Finish.Deck(A,B,Width,.18);
+        // A paved connection to the verge stops short of the through lane.
+        const double Gap=FVector2D::DotProduct(A-Drive,Verge);
+        if(Gap>5.)
+            Strip(W,A,A-Verge*(Gap-5.),6.5,.18,.096,0x747774);
         for(int Sign:{-1,1})
         {
             const auto Edge=Side*(Sign*(Width*.5-.6));
@@ -442,6 +467,16 @@ void WestBasin(const FBackdrop& W,FRandomStream& Dice)
     for(double T:{10.,125.,238.})
     {
         const auto P=Wall+Along*T+Inland*62.;
+        W.Box({P.X,P.Y,-.23},{103.,84.,.69},Surface(0xa39f90),-36);
+        const auto Lane=P-Inland*29.;
+        Strip(W,Lane-Along*58.,Lane+Along*58.,9.,.084,.036,0x686a63);
+        const auto Canopy=P-Inland*16.;
+        W.Box({Canopy.X,Canopy.Y,5.9},{55.,5.7,.26},Surface(0x89928d),-36);
+        for(int J=-3;J<=3;++J)
+        {
+            const auto Post=Canopy+Along*(8.5*J)-Inland*2.;
+            W.Box({Post.X,Post.Y,3.},{.38,.38,5.81},Surface(0x575b58),-36);
+        }
         W.LoadModel(TEXT("workshop_long"),{P.X,P.Y,.12},-36);
         W.LoadModel(TEXT("floodlight"),{P.X-13,P.Y-43,.12},-36);
         W.LoadModel(TEXT("delivery_box"),{P.X-19,P.Y-26,.12},-36);
@@ -449,6 +484,29 @@ void WestBasin(const FBackdrop& W,FRandomStream& Dice)
     for(int J=0;J<5;++J)
     {
         const FVector P(-172.+J*45,32.+J*170,.3);
+        const auto At=[&](double X,double Y,double Z)
+        {
+            return P+FRotator(0.,74.,0.).RotateVector({X,Y,Z});
+        };
+        const bool Vault=J%2!=0;
+        const double Span=Vault?155.:101.;
+        W.Box(At(0,8.,-.57),{Span,104.,1.1},Surface(Vault?0x90938b:0xa09d94),74);
+        W.Box(At(0,48.,-.043),{Span,10.,.08},Surface(0x626662),74);
+        for(int Bay=-3;Bay<=3;++Bay)
+        {
+            // The large hall's arched roof reaches the ridge at 29.08 m.
+            // Raised louvers have dark recessed faces under a pale cap.
+            const double Station=Bay*(Vault?16.4:7.8);
+            const double Ridge=Vault?29.08:13.06;
+            const double Run=Vault?11.5:4.8;
+            W.Box(At(Station,0,Ridge-.15),{Run,2.76,1.58},Surface(0x495355),74);
+            W.Box(At(Station,0,Ridge+.74),{Run+.54,3.13,.24},Surface(0xb1b3aa),74);
+            if(Vault)
+            {
+                for(int Cross:{-1,1})
+                    W.Box(At(Station,16.*Cross,27.54),{Run,2.03,1.96},Surface(0x7b898a),74);
+            }
+        }
         W.LoadModel(J%2?TEXT("ship_hall"):TEXT("workshop_slate"),P,74);
         const auto Pos=P+FVector(-44,+64,0);
         W.LoadModel(TEXT("freight_40"),Pos,74);
@@ -486,7 +544,7 @@ void FieldsOfView(FFlightWorld& W,const wf::Camera& C,FRandomStream& Dice)
         const double Lat=Ref["lat"].n(15.1234),Lon=Ref["lon"].n(117.836);
         Delta={(117.836-Lon)*111195.*FMath::Cos(FMath::DegreesToRadians(Lat)),(Lat-15.1234)*111195.,0};
     }
-    if(C.site<5 && !Survey.Attach(W.Root(),Tile,{Delta.X,Delta.Y}))
+    if(C.site<5 && !Survey.Attach(W,Tile,{Delta.X,Delta.Y}))
         UE_LOG(LogTemp,Error,TEXT("Missing geographic mesh at site %d"),Tile);
     if(C.site<5) Survey.Decorate(W);
     FBackdrop Back{W,Delta};

@@ -74,6 +74,7 @@ private:
     int Pir=0, Asset=0, Rate=1, ResumeRate=1, Scene=-1, Population=-1, Shot=-1, Estimate=0, Confidence=1, Channel=0;
     int Pending=-1, LastSave=-1, PreviewStep=0, PreviewFrame=0, FrameAge=0;
     float W=1600,H=900,S=1,MX=-1,MY=-1,Zoom=1,Pan=0,Tilt=0,Glass=1,Elapsed=0,NotifyUntil=0;
+    double HeightAGL=0.;
     float MapZoom=1.f, LookAz=0, LookEl=0, LookFOV=60;
     bool InputReady=false, Click=false, Standoff=false, Started=false, Clean=false, Preview=false, CanLoad=false, Orbital=false;
     bool Rewinding=false;

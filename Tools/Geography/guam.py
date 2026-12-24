@@ -1,0 +1,106 @@
+"""Register NOAA 1 m elevation and half-metre lidar reflectance to the Guam departure."""
+from pathlib import Path
+import argparse
+import struct
+import zlib
+
+import numpy as np
+from scipy import ndimage as ndi
+import terrain
+from survey import ROOT, GEO, axes, project, write
+
+OUT=ROOT/'Content/Art/Relief'
+NAME='Andersen'
+TILE=OUT/(NAME+'.wft')
+DETAIL=OUT/(NAME+'.wfd')
+
+def bake_dem(path):
+    # Rebuild the base first so a repeated bake never resamples its own output.
+    terrain.bake(GEO,OUT,NAME,terrain.FIELDS[NAME])
+    source=TILE.read_bytes()
+    raw=bytearray(zlib.decompress(source[24:]))
+    x,y=terrain.axis(terrain.NEAR_X)+terrain.CENTRE,terrain.axis(terrain.NEAR_Y)
+    cols,rows=len(x),len(y)
+    mesh=np.frombuffer(raw,dtype=[('z','<i2'),('shore','i1'),('rgb','u1',3),('cover','u1')],count=cols*rows).reshape(rows,cols)
+    original=mesh['z']*.25
+    ix=np.flatnonzero((x>=-4600)&(x<=8000))
+    iy=np.flatnonzero(abs(y)<=6100)
+    tile=np.ix_(iy,ix)
+    lidar=project(NAME,path,x[ix],y[iy],fill=-999999.)
+    valid=lidar>-150.
+    # Keep island waterline samples. Fade back to GLO-30 at inland data voids.
+    blend=ndi.distance_transform_edt(np.pad(valid,1))[1:-1,1:-1]
+    w=np.where((lidar<5)&valid,1.,np.minimum(blend/12.,1.))
+    merged=original.copy()
+    merged[tile]=np.where(valid,w*lidar+(1.-w)*original[tile],original[tile])
+    mesh['z']=np.rint(merged*4)
+    z=mesh['z']*.25
+    water=z<=0
+    distance=terrain.distance(~water,x,y)-terrain.distance(water,x,y)
+    mesh['shore']=np.clip(np.rint(distance/8),-127,127)
+    print('NOAA samples on regional grid:',int(valid.sum()),flush=True)
+    # Only split rugged coastline cells. Sample every two metres, selecting
+    # the cells that depart most from the old 14 m triangle interpolation.
+    # A fixed vertex budget bounds unified memory on the 16 GB Mac.
+    cols0=np.flatnonzero((x>2100)&(x<6020))
+    rows0=np.flatnonzero(abs(y)<2330)
+    left,top=cols0[0],rows0[0]
+    cx,cy=len(cols0)-1,len(rows0)-1
+    gx=x[left]+np.arange(cx*7+1)*2.
+    gy=y[top]+np.arange(cy*7+1)*2.
+    fine=project(NAME,path,gx,gy,fill=-999999.)
+    def patches(data):
+        return np.lib.stride_tricks.sliding_window_view(data,(8,8))[::7,::7]
+    a=patches(fine)
+    coarse=z[top:top+cy+1,left:left+cx+1]
+    px=np.arange(8)/7.
+    u,v=px[None,:],px[:,None]
+    def expand(a): return a[...,None,None]
+    base=expand(coarse[:-1,:-1])*(1.-np.maximum(u,v))+expand(coarse[1:,1:])*np.minimum(u,v)
+    base+=expand(coarse[1:,:-1])*np.maximum(v-u,0.)+expand(coarse[:-1,1:])*np.maximum(u-v,0.)
+    residual=a-base
+    ok=(a.min((2,3))>-60)&(a.max((2,3))>0.)
+    # Avoid sculpting across the flat graded apron. Shore transition starts
+    # beyond the apron except along the north and south sides.
+    xx,yy=x[cols0[:-1]][None,:],y[rows0[:-1]][:,None]
+    ok&=(xx>=4055)|(yy>945)|(yy< -1608)
+    score=np.abs(residual).max((2,3))+.14*np.ptp(a,axis=(2,3))
+    score*=np.where((xx>3600)&(abs(yy)<1300),1.45,1.)
+    use=ok&(score>.67)
+    if use.sum()>7000:
+        use&=score>=np.partition(score[use],-7000)[-7000]
+    j,i=np.nonzero(use)
+    detail=np.rint(residual[j,i]*64).astype('<i2')
+    # A boundary against an unsplit neighbour stays on the coarser edge.
+    around=np.pad(use,1)
+    detail[~around[j,i+1],0,:]=0
+    detail[~around[j+2,i+1],-1,:]=0
+    detail[~around[j+1,i],:,0]=0
+    detail[~around[j+1,i+2],:,-1]=0
+    detail[:,::7,::7]=0
+    records=np.empty(len(i),dtype=[('index','<u4'),('dz','<i2',(8,8))])
+    records['index']=(j+top)*cols+i+left
+    records['dz']=detail
+    payload=records.tobytes()
+    assert len(records)>1000 and len(records)<=7010
+    assert np.max(np.abs(detail))<64*135
+    print('Coastal detail:',len(i),'patches,',len(i)*98,'triangles',flush=True)
+    TILE.write_bytes(source[:24]+zlib.compress(raw,7))
+    DETAIL.write_bytes(struct.pack('<4sI',b'WFD1',len(i))+zlib.compress(payload,9))
+    terrain.check(OUT,NAME,terrain.FIELDS[NAME])
+
+def bake_colour(path):
+    x,y=axes(NAME)
+    rgb=project(NAME,path,x,y,(1,2,3))
+    if np.all(rgb==0,axis=-1).mean()>.015:
+        raise ValueError('Unexpected missing reflectance coverage')
+    write(NAME,rgb)
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--dem',type=Path)
+    p.add_argument('--colour',type=Path)
+    a=p.parse_args()
+    if not (a.dem or a.colour): p.error('choose --dem or --colour')
+    if a.dem: bake_dem(a.dem)
+    if a.colour: bake_colour(a.colour)

@@ -1,4 +1,5 @@
 #include "CoastGrid.h"
+#include "../World/SurveyMaps.h"
 #include "../World/FlightWorld.h"
 #include "../World/FieldGrove.h"
 #include "GameFramework/Actor.h"
@@ -61,6 +62,7 @@ void FCoastGrid::TintWater(AActor* Root) const
         if(!Mat || !Mat->GetBaseMaterial() || Mat->GetBaseMaterial()->GetFName()!=FName(TEXT("M_Water"))) continue;
         auto* Original=Part->GetProcMeshSection(0);
         if(!Original) continue;
+        WatchSurvey::Bind(Cast<UMaterialInstanceDynamic>(Mat),Zone+3,Shift);
         FProcMeshSection Sea=*Original;
         for(auto& V:Sea.ProcVertexBuffer)
         {
@@ -112,8 +114,9 @@ void FCoastGrid::TintWater(AActor* Root) const
     }
 }
 
-void FCoastGrid::BuildMesh(AActor* Root) const
+void FCoastGrid::BuildMesh(FFlightWorld& World) const
 {
+    AActor* Root=World.Root();
     FProcMeshSection Skin;
     TArray<int32> Remap;
     Remap.Init(INDEX_NONE,W*H);
@@ -193,12 +196,17 @@ void FCoastGrid::BuildMesh(AActor* Root) const
     Part->SetCanEverAffectNavigation(false);
     Part->SetProcMeshSection(0,Skin);
     if(auto* Mat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Land.M_Land")))
-        Part->SetMaterial(0,Mat);
+    {
+        auto* Ground=Part->CreateDynamicMaterialInstance(0,Mat);
+        WatchSurvey::Bind(Ground,Zone+3,Shift);
+        World.RegisterGround(Ground);
+    }
     Part->RegisterComponent();
 }
 
-bool FCoastGrid::Attach(AActor* Root,int Site,FVector2D Offset)
+bool FCoastGrid::Attach(FFlightWorld& World,int Site,FVector2D Offset)
 {
+    AActor* Root=World.Root();
     if(!Root || Site<0 || Site>=6) return false;
     static const TCHAR* Names[]={TEXT("fiery-cross"),TEXT("yulin"),TEXT("scarborough"),TEXT("subi"),TEXT("batanes"),TEXT("yulin-west")};
     const FString File=FPaths::ProjectContentDir()/TEXT("Art/Localities")/(FString(Names[Site])+TEXT(".wft"));
@@ -216,7 +224,7 @@ bool FCoastGrid::Attach(AActor* Root,int Site,FVector2D Offset)
     if(!FCompression::UncompressMemory(NAME_Zlib,Samples.GetData(),Samples.Num(),Src+20,Buffer.Num()-20)) return false;
     W=NX; H=NY; Zone=Site; Shift=Offset;
     TintWater(Root);
-    BuildMesh(Root);
+    BuildMesh(World);
     UE_LOG(LogTemp,Display,TEXT("Watchfloor mapped coast %s %d x %d"),Names[Site],W,H);
     return true;
 }

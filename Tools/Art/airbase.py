@@ -134,6 +134,18 @@ def hangar():
     trim = ('455963',.5,.43)
     roof = ('868d8d',.61,.33)
     inside = ('62635e',.72,.21)
+    oxidation = ('866f5c',.83,.09)
+    apron = ('7d8581',.74,.16)
+    aging = Random('hangar coastal weathering')
+
+    # A folded seam needs two outer facets. Omit the hidden base and
+    # end caps, saving four thousand triangles across the ribbed sheets.
+    def fold(a,b,out,half):
+        a,b=V(a),V(b)
+        side=out.cross(b-a).normalized()*half
+        panel([a-side,b-side,b+out,a+out],zinc)
+        panel([a+out,b+out,b+side,a+side],frame)
+
     box((0,0,.08),(58,36,.16),concrete)
     box((0,-17.81,5.57),(57.8,.22,11),inside)
     for s in SIDES:
@@ -144,7 +156,14 @@ def hangar():
             y = -17.5+i
             box((28.945*s,y,6.17),(.10,.992,9.89),tint(wall,rng.randrange(-10,7)))
             for dy in (-.34,0,.34):
-                box((29.01*s,y+dy,6.17),(.049,.034,9.9),zinc)
+                fold((28.99*s,y+dy,1.22),(28.99*s,y+dy,11.1),X*(.048*s),.025)
+            # Runoff around fasteners collects at the plinth and below window sills.
+            if aging.random()<.5:
+                w=aging.uniform(.072,.27)
+                low=aging.uniform(5.7,7.63)
+                x=29.011*s
+                drip=[(x,y-w,7.94),(x,y,low),(x,y+w,7.94)]
+                panel(drip if s>0 else drip[::-1],tint(apron,aging.randrange(3,22)))
         for j in range(7):
             y = j*5.18-15.54
             box((29.06*s,y,8.68),(.16,4.36,1.46),frame)
@@ -157,6 +176,19 @@ def hangar():
             pipe((s*29.16,y,.22),(s*29.39,y,.105),.089,zinc)
             for k in range(4):
                 box((s*29.13,y,1+k*3),(.24,.21,.071),frame)
+            # Scupper box, offset elbow and vertical corrosion stripe.
+            box((s*29.29,y,10.91),(.51,.6,.48),tint(frame,-12))
+            box((s*29.3,y,11.12),(.54,.64,.072),zinc)
+            box((s*29.04,y,1.62),(.032,.45,.72),tint(oxidation,9))
+        # Low wall flashing and paired intake grilles beneath the clerestory.
+        box((s*29.05,0,1.25),(.11,35.94,.14),trim)
+        for y in (-12.6,-8.3,12.5):
+            box((s*29.09,y,4.93),(.2,3.37,1.91),trim)
+            box((s*29.20,y,4.93),(.04,3.15,1.74),soot)
+            for k in range(6):
+                z=4.21+.276*k
+                panel([(s*29.22,y-1.57,z+.16),(s*29.22,y+1.57,z+.16),
+                       (s*29.42,y+1.57,z),(s*29.42,y-1.57,z)][::-s],zinc)
     for i in range(58):
         x=i-28.5
         box((x,-17.98,5.72),(.996,.12,10.8),tint(wall,rng.randrange(-11,5)))
@@ -169,10 +201,31 @@ def hangar():
         for j in range(18):
             y = j*2.05-17.425
             p = V((s*14.79,y,12.69))
-            box(p,(29.75,2.046,.16),tint(roof,rng.randrange(-12,10)),basis)
+            # Aged and recently replaced groups of standing-seam roof sheets.
+            step=14 if (s<0 and 5<=j<=7) or (s>0 and j==13) else -9 if j in (0,17) else 0
+            sheet=tint(roof,rng.randrange(-12,10)+step)
+            box(p,(29.75,2.046,.16),sheet,basis)
             for k in range(4):
-                box(p+Y*(k*.51-.87)+normal*.102,(29.76,.055,.082),zinc,basis)
-        box((29.48*s,0,11.109),(.3,37.1,.35),trim)
+                line=p+Y*(k*.51-.87)+normal*.079
+                fold(line-span*14.87,line+span*14.87,normal*.078,.039)
+            # Tapered stains follow the fall of the roof into the eaves.
+            run=span*s
+            edge=p+run*14.37+normal*.103
+            for k in range(2):
+                c=edge+Y*(k-.5)
+                length=aging.uniform(.6,4.6)
+                patch=[c-Y*.48-run*length,c-Y*.46,
+                       c+Y*.46,c+Y*.48-run*(length*.34)]
+                colour=oxidation if aging.random()<.17 else tint(sheet,aging.randrange(-33,-16))
+                panel(patch[::s],colour)
+        # Open, shadowed box gutter under the roof edge. Brackets land on
+        # the scuppers, with short folded lips to catch the specular line.
+        box((29.41*s,0,10.97),(.42,37.1,.18),trim)
+        box((29.41*s,0,11.065),(.36,37.08,.028),soot)
+        box((29.61*s,0,11.08),(.068,37.1,.23),frame)
+        box((29.61*s,0,11.21),(.094,37.1,.056),zinc)
+        for y in (-17.7,-5.9,5.9,17.7):
+            box((29.44*s,y,10.93),(.41,.13,.39),zinc)
         for k in range(6):
             y = k*6.-15.
             box((s*7.4,y,13.59),(2.42,3.62,.18),frame,basis)
@@ -181,7 +234,11 @@ def hangar():
                 box((s*7.4,y-1.17+i*.78,13.81),(2.22,.064,.068),zinc,basis)
         for d in SIDES:
             # Gables at both ends of the maintenance bay.
-            panel([(0,d*17.95,14.26),(s*29.3,d*17.95,11.1),(0,d*17.95,11.1)],wall)
+            panel([(0,d*17.95,14.26),(s*29.3,d*17.95,11.1),(0,d*17.95,11.1)][::s*d],wall)
+            box((s*5.1,d*18.04,12.48),(7.2,.21,1.24),trim)
+            box((s*5.1,d*18.16,12.48),(7.04,.042,1.06),soot)
+            for k in range(4):
+                box((s*5.1,d*18.24,12.08+.25*k),(7.1,.17,.079),frame)
             box((s*14.8,d*18.46,12.68),(29.85,.19,.42),trim,basis)
         for i in range(7):
             y = -17.65+i*5.87
@@ -203,10 +260,16 @@ def hangar():
         box((s*25.94,17.83,5.1),(6.12,.27,10.),wall)
         for k in range(2):
             x = s*(20.2+k*3.92)
-            y = 18.06+k*.18
+            y = 18.06+k*.29
             box((x,y,5.08),(7.7,.15,9.85),('657b80',.58,.32))
             for j in range(26):
-                box((x+(j-12.5)*.292,y+.085,5.08),(.037,.042,9.7),zinc)
+                u=x+(j-12.5)*.292
+                fold((u,y+.074,.23),(u,y+.074,9.93),Y*.048,.028)
+            # Weather-resistant kickplate and field of vision for ground crews.
+            box((x,y+.103,.98),(7.49,.051,.83),tint(trim,14))
+            box((x,y+.131,3.27),(6.39,.078,.74),trim)
+            for m in range(4):
+                box((x+(m-1.5)*1.53,y+.179,3.27),(1.39,.038,.54),tint(pane,m*4))
             for h in (.47,4.33,9.76):
                 box((x,y+.145,h),(7.68,.061,.127),trim)
             for edge in SIDES:
@@ -225,6 +288,24 @@ def hangar():
         for j in range(3):
             box((s*(20.16+j*2.1),-16.,1.27),(1.87,2.37,2.21),inside)
     finish('03 • Sliding doors, safety rails and bay lamps')
+
+    # Recessed service annex, visible through the open door. Keep it inside
+    # the surveyed envelope to preserve side-road and apron clearances.
+    box((-11.6,-13.74,2.3),(13.8,7.72,4.28),tint(wall,-28))
+    box((-11.6,-13.63,4.49),(14.08,8.17,.22),trim)
+    box((-11.6,-9.29,3.57),(14.11,1.69,.18),frame)
+    for x in (-17.8,-13.4,-9.,-5.2):
+        box((x,-8.57,1.82),(.12,.12,3.32),frame)
+        box((x,-8.57,.54),(.16,.16,.71),amber)
+    for x in (-16.22,-14.53,-12.84,-11.15):
+        box((x,-9.84,2.02),(1.62,.13,1.64),white)
+        box((x,-9.76,2.02),(1.44,.046,1.44),pane)
+    box((-7.39,-9.84,1.41),(2.36,.17,2.5),trim)
+    box((-7.39,-9.73,1.36),(2.16,.07,2.37),zinc)
+    box((-7.39,-9.67,1.98),(1.87,.06,.61),pane)
+    for s in SIDES:
+        box((s*12.11,6.1,.167),(.09,22.4,.012),amber)
+    finish('04 • Recessed service office and covered walkway')
 
 
 def floodlight():

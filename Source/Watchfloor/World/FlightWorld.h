@@ -4,6 +4,7 @@
 
 class AActor;
 class UWorld;
+class UMaterialInstanceDynamic;
 struct FFlightWorldData;
 
 // Local tangential coordinates, in metres. The main threshold is (0,0,0)
@@ -20,6 +21,7 @@ public:
     void Update(float TimeOfDaySeconds, float Weather01,double Elevation=100.,double SunBearing=0.);
     void Clear();
     AActor* Root() const;
+    void RegisterGround(UMaterialInstanceDynamic* Ground);
     double FieldSurface(double X, double Y) const;
     void Box(FVector Center, FVector Dimensions, FLinearColor Tint, float YawDeg = 0);
     void Sphere(FVector Center, FVector Dimensions, FLinearColor Tint, float YawDeg = 0);
