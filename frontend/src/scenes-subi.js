@@ -16,6 +16,8 @@ import {fieldWeather} from './airfield-weather.js';
 import {subi} from './subi-place.js';
 import {buildVillage} from './subi-village.js';
 import {curb, harbour, revetment} from './subi-quay.js';
+import {siteDetail} from './site-detail.js';
+import dome from './subi-works-dome.js';
 
 function islandDrive(d, lights, roads) {
   const loop = [...waterfront, waterfront[0]];
@@ -52,6 +54,14 @@ export function buildSubiScene(place = subi, world = null) {
   const releaseField = addField(group, lights, night, parked, paths);
   islandDrive(d, lights, roads);
   const sidewalks = buildVillage(group, d, lights, roads);
+  // West end of the four + three dome rows in Radar Installation.png.
+  d.in(-137,1989,4*Math.PI/180,()=>{
+    const poses = [[-309,-25,1],[-267,-80,.57]].map(([x,z,s])=>{
+      const [east,south] = d.where(x,z);
+      return [east,ground,south,4*Math.PI/180,s,s,s];
+    });
+    siteDetail(group,'Subi southern radomes',dome,poses);
+  });
   const walks = islandWalks(d, sidewalks, paths);
   const tide = harbour(group, d, lights);
   const armour = revetment(group);

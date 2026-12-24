@@ -12,6 +12,8 @@
 // monsoon; supply ships and dredgers lie in its lee. Scarborough Shoal's rim carries stranded hulks. Fill: the reef's
 // outline beyond the island, every patch reef, which ships lie at anchor and where, and the wrecks' places and kinds.
 import * as THREE from 'three';
+import {siteDetail} from './site-detail.js';
+import fragment from './subi-works-hulk.js';
 import {strandedHull} from './reef-hulks.js';
 import {reefBed} from './reef-survey.js';
 import {REGISTERED} from './reef-plan.js';
@@ -36,13 +38,21 @@ function fiery(group) {
 // ---- Scarborough: in the DREDGE site's metres. Hulks stranded on the rim: a fishing boat's, a small freighter's and a
 // trawler's, rusted, listing, half on the reef flat; none within either requirement's frame.
 function scarborough(group) {
+  const debris = [];
   for (const [share, L, B, list] of [[.18, 48, 9, .18], [.42, 72, 12, .12], [.7, 34, 7, .25]]) {
     const i = Math.round(share * (RIM.length - 1)), [x, z] = RIM[i], [x2, z2] = RIM[Math.min(RIM.length - 1, i + 1)], yaw = Math.atan2(-(z2 - z), x2 - x) + .5;
     const hulk = strandedHull(L,B,list);
     hulk.rotation.y = yaw;
     hulk.position.set(x + 40,0,z - 30);
     group.add(hulk);
+    // Outside the beam even at the largest list. Leave the trawler isolated.
+    if (L > 40) {
+      const side = B * (L > 50 ? -2.85 : 2.5), scale = L / 72;
+      debris.push([x+40+side*Math.sin(yaw),0,z-30+side*Math.cos(yaw),
+        yaw+side*.031,scale,scale,scale]);
+    }
   }
+  siteDetail(group,'Scarborough exposed frames',fragment,debris);
 }
 
 // A reef with no requirement has no other scene to draw its permanent

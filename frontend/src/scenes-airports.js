@@ -1,6 +1,9 @@
 // Two scenic airports. These original districts take their colours, broad
 // layout, building styles and surrounding land use from the supplied
 // aerial photographs. The positions, roads and dimensions are approximate.
+import {siteDetail} from './site-detail.js';
+import jianqiaoTower from './apron-tower-jianqiao.js';
+import lingshuiTower from './apron-tower-lingshui.js';
 import {localStreets} from './local-streets.js';
 import * as THREE from 'three';
 import {streetGlow} from './street-light.js';
@@ -233,7 +236,15 @@ function apron(ctx, x, z, width, yaw, kinds) {
       }
     });
     concourse(ctx, 0, -68, ctx.north ? 134 : 160);
-    d.tower(width * .37, -73, ctx.north ? 32 : 37);
+    // Preserve the terminal annex and the footprint in the apron frame.
+    // The access core, glass cab and gallery form one static instance.
+    d.in(width * .37, -73, 0, () => {
+      d.block(-11, 3, 26, 13, 2, {wall: P.cream, seed: 5});
+      d.claim(0, 0, 10, 10);
+      const [east,south] = d.where(0,0);
+      siteDetail(ctx.group, ctx.place.airport + ' control tower',
+        ctx.north ? jianqiaoTower : lingshuiTower, [[east,base,south,ctx.yaw+yaw]]);
+    });
     d.in(-74, -24, .044, () => baggageTrain(d, 0, 0, 0, P.plant), .13);
     for (const s of sides) {
       d.run(s * (width * .5 - 31), 54, s * (width * .5 - 31), 122, 24, 0, P.concrete, .114);

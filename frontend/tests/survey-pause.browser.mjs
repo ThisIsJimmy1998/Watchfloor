@@ -25,7 +25,7 @@ try {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   await page.route('**/assets/geo/**', async route => {
-    await gate;
+    if (!route.request().url().endsWith('index.json')) await gate;
     await route.continue();
   });
   await page.goto(url.href, {waitUntil: 'domcontentloaded'});
@@ -34,7 +34,10 @@ try {
     const a = window.CA.test;
     a.skip(); a.pause(); a.hold({passes:'off', events:false});
     a.seek(57); a.openCamera('MQ9-2');
-    const sensor = a.sensor();
+  });
+  await page.waitForFunction(() => window.CA.test.sensor().stats().frames > 0);
+  await page.evaluate(() => {
+    const sensor = window.CA.test.sensor();
     sensor.swivel({to: 230}); sensor.pitch({to: .7});
   });
   const read = () => page.evaluate(() => {
@@ -56,6 +59,8 @@ try {
   }
   const before = await settled();
   assert.equal(before.land.tiles, 0);
+  assert(before.land.surveyed && before.land.patches > 0, 'the hills must already be present without a single texture');
+  assert.equal(await page.locator('.cam-live').count(),0);
   release();
   await page.waitForFunction(() => {
     const {land} = window.CA.test.sensor().stats();
@@ -65,6 +70,7 @@ try {
   assert(after.frames > before.frames && after.frames <= before.frames + 128);
   assert.equal(after.land.tilePending, 0);
   assert(after.land.planted > 0);
+  assert.equal(after.land.patches, before.land.patches);
   assert.deepEqual(errors, []);
   console.log('Basa paused at 57 s', {before: before.frames, after: after.frames, ...after.land});
 } finally {

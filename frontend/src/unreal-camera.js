@@ -55,7 +55,7 @@ export function encodeMesh(geometry, material) {
   d.setUint32(0, 0x57465231);
   d.setUint32(4, vertices, true);
   d.setUint32(8, count, true);
-  const finishes=coat && !geometry.surfaceKind && (material.userData?.aircraft || material.userData?.hangar) ? dryFinish : null;
+  const finishes=coat && !geometry.surfaceKind && (material.userData?.aircraft || material.userData?.hangar || material.userData?.siteDetail || geometry.userData?.siteDetail) ? dryFinish : null;
   if (!source && !coat && !ao && !geometry.surfaceKind && !geometry.userData?.rotor && !material.userData?.hangar &&
       n.array instanceof Int16Array && n.normalized && c.array instanceof Uint16Array && c.normalized &&
       p.array instanceof Float32Array && !p.normalized && t.array instanceof Float32Array && !t.normalized &&

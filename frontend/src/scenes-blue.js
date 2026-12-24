@@ -30,6 +30,9 @@ import {chainLink} from './airfield-wire.js';
 import {airside, controlTower, waterTower, runwayEntries, pavementWord, perimeter, rampDetail, windsock, weatherWorks, yardOf} from './airfield-detail.js';
 import {fieldStripes} from './runway-paint.js';
 import {onAirfield} from './airfield-geometry.js';
+import {andersenApron} from './andersen-apron.js';
+import {bautistaApron} from './bautista-apron.js';
+import {basaShelters} from './basa-shelter.js';
 import {maintenanceHalls} from './maintenance-hall.js';
 import {canopy, woodland} from './airfield-foliage.js';
 import {roughGrass} from './airfield-grass.js';
@@ -781,7 +784,7 @@ function andersen(g, F, rnd) {
   });
   // ---- beyond the fence: the road to Yigo and the village, the road down to Tarague beach, the old runways of Northwest
   // Field in the forest, the tracking station by it, and the lighthouse road to Ritidian
-  const e = draft(), inner = fenceLine.map(site), inBase = (x, z) => within(inner, x, z), onTop = (x, z) => within(plateau, x, z);
+  const e = d.district(), inner = fenceLine.map(site), inBase = (x, z) => within(inner, x, z), onTop = (x, z) => within(plateau, x, z);
   const low = draft();
   islandVillages(town, e, low, (x, z) => onTop(x, z) && !inBase(x, z),
     (x, z) => within(coast, x, z) && !within(bluff.outline, x, z), site([-500, 3300]), bluff);
@@ -801,7 +804,6 @@ function andersen(g, F, rnd) {
   e.road([site([-640, -1080]), [-1500, -2550], tarague], 6);
   e.road([[-5600, -1900], [-6600, -4300], ritidian], 6);
   railings(e, bluff, top);
-  weatherWorks(e.build(g, top));
   low.road([beach, [-2900, -3700]], 6, P.gravel);
   low.road([cape, [-7500, -7250]], 6, P.gravel);
   low.road([[-2900, -3700], [-2300, -3420], [-1300, -2950]], 5, P.gravel); for (let i = 0; i < 6; i++) { low.box(-2700 + i * 190, -3640 + i * 96, 14, 8, 3, P.cream); low.plate(-2700 + i * 190, -3640 + i * 96, 15, 9, P.roofGreen, 3.02); }
@@ -821,6 +823,7 @@ function andersen(g, F, rnd) {
   const {roads, walks} = neighbourhoods(g, [d, e, low], F, leaves, lights);
   X.contacts(d);
   hangar.build();
+  andersenApron(g, F);
   weatherWorks(d.build(g, top));
   const field = (x, z) => { const [u, v] = toField(F, [x, z]); return u > -2100 && u < 2100 && v > -800 && v < 660; };
   dress(g, rnd, -4200, -3400, 3400, 4800, {trees: 420, huts: 0, crowns, y: top, keep: (x, z) => onTop(x, z) && !field(x, z) && !d.taken(x, z, 9) && !e.taken(x, z, 9) && !inBase(x, z)});
@@ -868,7 +871,7 @@ function basa(g, F, rnd) {
     // ---- on the aprons: the fighter wing's light fighters under their shades and on alert, a transport and visitors
     basaFighterLine(d, X, apronShades(g, F.surface));
     X.plane('hercules', 800, -328, 90); X.plane('airlifter', 950, -322, 90); X.plane('hercules', -480, -330, 90);
-    for (let i = 0; i < 4; i++) shelter(d, -960 + i * 86, -312, 0, 22, 28); X.plane('lightFighter', -960, -258, 90); X.plane('lightFighter', -788, -258, 90);
+    basaShelters(g, F, d); X.plane('lightFighter', -960, -258, 90); X.plane('lightFighter', -788, -258, 90);
     // ---- the flight line: the detachment's hangar and ground station, the wing's maintenance hangars, squadron buildings
     d.hangars(-420, back - 24, 4, 26, 34, 9, {open: [1]}); hangar(-250, back - 42, 86, 60, 18, {open: .4}); hangar(-110, back - 40, 70, 56, 16);
     groundStation(d, 20, back - 30, 0, true);
@@ -1016,7 +1019,7 @@ function bautista(g, F, rnd) {
     }
     X.plane('patrol', 430, 300, 90);
     // ---- the air base on the south side: hangars behind the aprons, the detachment's ground station, squadron buildings
-    hangar(-180, back + 44, 80, 58, 17, {yaw: Math.PI, open: .3}); d.hangars(120, back + 24, 3, 28, 36, 10, {yaw: Math.PI, open: [0]}); d.shed(330, back + 28, 70, 34, 10, {roof: P.roofGrey, doors: 3, seed: 3, yaw: Math.PI});
+    hangar(-180, back + 44, 80, 58, 17, {yaw: Math.PI, open: .3}); d.hangars(120, back + 24, 3, 28, 36, 10, {yaw: Math.PI, open: [0], recess: 12}); d.shed(330, back + 28, 70, 34, 10, {roof: P.roofGrey, doors: 3, seed: 3, yaw: Math.PI});
     groundStation(d, 470, back + 30, Math.PI); hangar(800, 396, 90, 56, 16, {yaw: Math.PI}); d.shed(940, 384, 50, 28, 9, {roof: P.roofBlue, doors: 2, seed: 25, yaw: Math.PI});
     hangarAccess(d, pave, F.apron, yellow, F.lane);
     for (const u of [-270, -120, 30, 180, 280, 480]) apronMast(d, lights, u, back + 6, 24, back - 34);
@@ -1129,6 +1132,7 @@ function bautista(g, F, rnd) {
   const {roads, walks} = neighbourhoods(g, [d], F, leaves, lights);
   X.contacts(d);
   hangar.build();
+  bautistaApron(g, F);
   weatherWorks(d.build(g, top));
   dress(g, rnd, -3450, -3450, 1900, 3450, {trees: 520, huts: 0, crowns, y: top, keep: (x, z) => free(x, z) && !d.taken(x, z, 5) && hash(Math.round(x / 7), Math.round(z / 7)) < .5});
   dress(g, rnd, -1000, -200, 1700, 1000, {trees: 260, huts: 0, crowns, y: top, keep: (x, z) => { const [u, v] = toField(F, [x, z]); return within(inner, x, z) && v > 450 && !d.taken(x, z, 5); }});
@@ -1165,6 +1169,11 @@ export function buildBaseScene(place, world = null) {
     lawn.mesh.visible = false;
     ground.claim = {outline, level: F.elevation, lawn};
   }
+  // Keep the survey out of the actual runway surfaces. At low tile
+  // resolution their full width can fall between two height samples.
+  group.userData.ground.runways = F.runways.map(({a, b, v, width}) => ({
+    start: toSite(F, [a, v]), end: toSite(F, [b, v]), width
+  }));
   // Curving a long coastline for wheel-height views can split it into
   // hundreds of thousands of faces. Keep only the visible blocks for FPV.
   for (const land of group.userData.ground.lands) {

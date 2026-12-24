@@ -385,7 +385,17 @@ export function installSpill(group, lights, F, turn = 0) {
 // local surfaces as the aircraft so crossings stay flush, even where two
 // concrete shapes meet. A single mesh contains all the unlit housings.
 const post = new THREE.CylinderGeometry(.78, 1, 1, 6, 1, true).toNonIndexed();
-const lens = new THREE.CylinderGeometry(.82, 1, 1, 6).toNonIndexed();
+// The foot is flush with the grass and the lens seats in the socket.
+// Omit the buried faces. The thin stem has a square section between
+// the two cast collars. Keep the six-sided glass and its closed top.
+function seated(shape) {
+  const normal = shape.attributes.normal;
+  const indices = Array.from(shape.index.array).filter(i => normal.getY(i) > -.999);
+  return shape.setIndex(indices).toNonIndexed();
+}
+const foot = seated(new THREE.BoxGeometry());
+const stem = new THREE.CylinderGeometry(.78, 1, 1, 4, 1, true).toNonIndexed();
+const lens = seated(new THREE.CylinderGeometry(.82, 1, 1, 6));
 
 // The same slightly tapered column and outreach arm serve the main and
 // side streets. Hundreds of these can share a single vertex buffer.
@@ -461,9 +471,9 @@ function fixtures(group, site, lights, F, y, radius) {
       lights.lamps[i+1]=base+.677;
       radius[i/7]=.103;
     } else {
-      d.box(u, v, .54, .54, .097, P.joint, base);
+      d.put(foot, P.joint, u, base + .0485, v, .54, .097, .54);
       d.put(post, P.steel, u, base + .161, v, .127, .136, .127);
-      d.put(post, P.plant, u, base + .383, v, .061, .34, .061);
+      d.put(stem, P.plant, u, base + .383, v, .061, .34, .061);
       d.put(post, P.dark, u, base + .555, v, .113, .077, .113);
       d.put(lens, glass, u, base + .656, v, .102, .152, .102);
       lights.lamps[i + 1] = base + .772;

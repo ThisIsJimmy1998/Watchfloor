@@ -8,6 +8,7 @@
 // Nothing here is fetched until a picture asks for land, and where the index or a file is missing (a page opened from a
 // folder, the single-file edition) the store says so and the world is drawn from the region's own rule instead.
 import * as THREE from 'three';
+import {readRelief} from './geo-relief.js';
 import {geoWorker, TILE} from './geo-worker.js';
 
 export const SIDE = 10.24, WEST = 81.92, SOUTH = -20.48;     // degrees: a tile's side at depth 0, and the grid's corner
@@ -90,43 +91,71 @@ let shared = null;
 export function geoLibrary() {
   if (shared) return shared;
   let index = null, state = 'idle', serial = 0, land = 0, files = null, base = '';
-  const workers = [], waiting = new Map(), kept = new Map(), lib = {detail: null, open, tile, build, warm, get state() { return state; }, get index() { return index; }, get held() { return kept.size; }};
+  const workers = [], waiting = new Map(), loading = new Map(), kept = new Map(), lib = {relief: null, detail: null, open, tile, build, warm, get state() { return state; }, get index() { return index; }, get held() { return kept.size; }};
   const told = ({data}) => {
     if (data.op === 'detail') { lib.detail = data.grit; return; }
-    const done = waiting.get(data.id); waiting.delete(data.id); done?.(data);
+    const job = waiting.get(data.id); waiting.delete(data.id); job?.done(data);
   };
   // (neighbours go to the same worker, which has their files decoded already)
   const worker = (west, south, size) => { const w = size > .15 ? 2.56 : .2; return workers[(Math.floor(west / w + 1e-6) + 2 * Math.floor(south / w + 1e-6)) % workers.length]; };
+  function request(message, done) {
+    const w = worker(message.west, message.south, message.size);
+    if (!w) { done({ok:false}); return; }
+    const id = ++serial;
+    waiting.set(id, {w, done});
+    w.postMessage({...message, id});
+  }
   function open() {
     if (state !== 'idle') return;
     if (!canFetch()) { state = 'none'; return; }
     state = 'opening'; base = new URL('./assets/geo/', document.baseURI).href;
-    lib.opened = fetch(base + 'index.json').then(r => r.ok && /json/.test(r.headers.get('content-type') || 'json') ? r.json() : null).then(found => {
+    // Commit the elevation source once, before any view can see the pool.
+    // A failed survey stays on the regional map for this session.
+    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 30000);
+    const get = async (name, method) => {
+      const response = await fetch(new URL(name,base), {signal:controller.signal});
+      if (!response.ok) throw Error('Missing survey ' + name);
+      return response[method]();
+    };
+    lib.opened = Promise.all([get('index.json','json'), get('../relief.bin','arrayBuffer').then(readRelief)]).then(([found,relief]) => {
+      lib.relief = relief;
       if (!found?.levels?.length) { state = 'none'; return; }
       index = catalogue(found); files = {h: 'height.png', c: 'colour.jpg', k: 'cover.png', b: 'buildings.bin', r: 'roads.bin', ...found.files};
       if (!index.levels.length) { state = 'none'; return; }
       for (let i = 0, n = Math.max(1, Math.min(2, Math.floor((globalThis.navigator?.hardwareConcurrency || 2) / 2))); i < n; i++) {
-        const w = startWorker(); w.onmessage = told; w.onerror = () => { state = 'none'; };
+        const w = startWorker(); w.onmessage = told; w.onerror = () => {
+          // Lost imagery must never take the flight mesh with it.
+          const at = workers.indexOf(w);
+          if (at >= 0) workers.splice(at, 1);
+          w.terminate();
+          for (const [id, job] of waiting) if (job.w === w) { waiting.delete(id); job.done({ok:false}); }
+        };
         w.postMessage({op: 'open', base, index: found, detail: !i}); workers.push(w);
       }
       state = 'open';
-    }).catch(() => { state = 'none'; });
+    }).catch(() => { state = 'none'; }).finally(() => clearTimeout(timer));
   }
   // One tile: `done` is called with the worker's reply, at once where the tile is kept.
   function tile(req, done) {
     const key = req.z != null && req.z <= COARSE ? keyOf(req.z, req.x, req.y) : null, had = key && kept.get(key);
     if (had) { kept.delete(key); kept.set(key, had); done(had); return; }
-    const id = ++serial; waiting.set(id, data => {
+    // Warm-up and a live lens can ask for the same coast concurrently.
+    // Share one decode and one immutable result.
+    if (key && loading.has(key)) { loading.get(key).push(done); return; }
+    if (key) loading.set(key, [done]);
+    request({op:'tile', west:req.west, south:req.south, size:req.size, vectors:req.vectors}, data => {
       if (data.ok && data.sea >= 1) data = {ok: true, sea: 1, low: data.low, high: data.high, rough: data.rough, height: data.height, cover: [null, null, data.cover[2]], colour: [null, null, data.colour[2]]};
       if (key && data.ok) {
         kept.set(key, data);
         if (data.sea < 1 && ++land > HELD) for (const [k, d] of kept) if (d.sea < 1) { kept.delete(k); land--; break; }
       }
-      done(data);
+      if (!key) { done(data); return; }
+      const listeners = loading.get(key);
+      loading.delete(key);
+      for (const listener of listeners) listener(data);
     });
-    worker(req.west, req.south, req.size).postMessage({op: 'tile', id, west: req.west, south: req.south, size: req.size, vectors: req.vectors});
   }
-  function build(square, done) { const id = ++serial; waiting.set(id, data => done(data.position?.length ? data : null)); worker(square.west, square.south, square.size).postMessage({op: 'build', id, ...square}); }
+  function build(square, done) { request({op:'build', ...square}, data => done(data.position?.length || data.cover ? data : null)); }
   // Make ready for the places a watch will look at, [{lat, lon}]: the broad tiles about each, prepared, and the fine files
   // of the ground there, in the browser's own cache. Quiet work: a few at a time, given up if there is no survey.
   async function warm(places) {
@@ -169,12 +198,18 @@ export function createTileStore({slots = SLOTS} = {}) {
   }
   const childrenOf = n => n.children ??= [[0, 1], [1, 1], [0, 0], [1, 0]].map(([i, j]) => node(n.z + 1, 2 * n.x + i, 2 * n.y + j));
   function want(n) {
-    if (n.state !== 'none' || asked.size > 72 || n.tries > 2) return;
+    // Leave room for new horizon tiles during a fast turn. Workers do
+    // two jobs at once each. A long LIFO queue starves older views.
+    if (n.state !== 'none' || n.tries > 2) return;
+    if (n.z > TOP_DEPTH && asked.size + arrived.length >= 16) return;
     n.state = 'asked'; asked.add(n);
     library.tile({z: n.z, x: n.x, y: n.y, west: n.west, south: n.south, size: n.size, vectors: n.z >= 7}, data => {
       asked.delete(n);
       if (gone) return;
-      if (data.ok) arrived.push([n, data]);
+      if (data.ok) {
+        if (n.z === TOP_DEPTH) arrived.unshift([n, data]);
+        else arrived.push([n, data]);
+      }
       else { n.state = data.dropped ? 'none' : 'missing'; n.tries = (n.tries || 0) + 1; }
     });
   }
@@ -214,7 +249,13 @@ export function createTileStore({slots = SLOTS} = {}) {
   // The slot of the tile unused for longest; none if every one is in this picture.
   function evict() {
     let oldest = null;
-    for (const n of nodes.values()) if (n.slot >= 0 && n.used < clock && (!oldest || n.used < oldest.used)) oldest = n;
+    let lowest = Infinity;
+    for (const n of nodes.values()) if (n.slot >= 0 && n.used < clock) {
+      // Keep recently used broad relief between adjacent views. Releasing
+      // it before fine detail makes the next pan lose all its mountains.
+      const score = n.used + (n.z === TOP_DEPTH ? 180 : n.z <= 5 ? 20 : 0);
+      if (score < lowest) { lowest = score; oldest = n; }
+    }
     if (!oldest) return -1;
     const slot = oldest.slot; Object.assign(oldest, {slot: -1, state: 'none', tries: 0, heights: null, cover: null, picture: null}); version++;
     return slot;
@@ -222,30 +263,36 @@ export function createTileStore({slots = SLOTS} = {}) {
   // Ask for what stands in a square of country; `done` is called with the arrays, or null where nothing does.
   function build(square, done) { building++; library.build(square, data => { building--; if (!gone) done(data); }); }
   // Neighbouring shore and vegetation samples usually fall on the same
-  // tile. Cache its address per level, never a miss or the load state.
-  const recent = [];
+  // tile. Cache its address per level, including repeated misses until the node set changes.
+  const recent = [], misses = [];
   // Forget the addresses of country long left behind (what they held went back with their slots).
   function forget() {
     if (nodes.size < 9000) return;
-    recent.length = 0;
+    recent.length = misses.length = 0;
     for (const n of nodes.values()) n.children = null;
     for (const [key, n] of nodes) if (n.slot < 0 && n.state !== 'asked' && n.used < clock - 900) nodes.delete(key);
   }
   // The deepest loaded tile over a place.
   function under(lat, lon, deepest = 12) {
-    let best = null;
-    for (let z = TOP_DEPTH; z <= deepest; z++) {
-      const s = sideOf(z), x = Math.floor((lon - WEST) / s + 1e-9), y = Math.floor((lat - SOUTH) / s + 1e-9);
+    // A coast chart makes 65,536 of these queries. Descend in tile
+    // coordinates so each level is just a doubling of the previous one.
+    let best = null, u = (lon - WEST) / sideOf(TOP_DEPTH), v = (lat - SOUTH) / sideOf(TOP_DEPTH);
+    for (let z = TOP_DEPTH; z <= deepest; z++, u *= 2, v *= 2) {
+      const x = Math.floor(u + 1e-9), y = Math.floor(v + 1e-9);
       let n = recent[z];
-      if (!n || n.x !== x || n.y !== y) n = recent[z] = nodes.get(keyOf(z, x, y));
-      if (!n) break;
+      if (!n || n.x !== x || n.y !== y) {
+        const miss = misses[z];
+        if (miss && miss.size === nodes.size && miss.x === x && miss.y === y) break;
+        n = recent[z] = nodes.get(keyOf(z, x, y));
+        if (!n) { misses[z] = {x, y, size: nodes.size}; break; }
+      }
       if (n.state === 'ready') best = n;
       else if (n.state === 'empty') break;
     }
     return best;
   }
-  function dispose() { gone = true; for (const t of Object.values(textures)) t.dispose(); plain.dispose(); grit.dispose(); recent.length = 0; nodes.clear(); }
-  return {open, build, node, childrenOf, want, upload, under, dispose, textures, get grit() { return grit; }, get state() { return gone ? 'none' : library.state; }, get index() { return library.index; }, get arrived() { return arrived.length; }, get version() { return version; },
+  function dispose() { gone = true; for (const t of Object.values(textures)) t.dispose(); plain.dispose(); grit.dispose(); recent.length = misses.length = 0; nodes.clear(); }
+  return {open, build, node, childrenOf, want, upload, under, dispose, textures, get grit() { return grit; }, get state() { return gone ? 'none' : library.state; }, get relief() { return library.relief; }, get index() { return library.index; }, get arrived() { return arrived.length; }, get version() { return version; },
     tick: () => { if (!(++clock % 600)) forget(); return clock; }, get clock() { return clock; }, pending: () => asked.size + arrived.length, building: () => building, held: () => slots - free.length, nodes};
 }
 // The height of a loaded tile at a place, metres, on the same two triangles a cell is drawn with.

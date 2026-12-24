@@ -115,18 +115,24 @@ const up = new THREE.Vector3(0, 1, 0);
 // `yaw` turns a part anticlockwise seen from above, as a mesh's rotation.y does.
 // With `patina`, every stain but rubber is one mesh and one draw (see patina below).
 // `settle` (settlement.js) carries each part drawn to where its block of the yard stands on the real ground.
-export function draft({lights, patina: joined = false, settle = null} = {}) {
+export function draft({lights, patina: joined = false, settle = null} = {}, batch = {}) {
   const frame = new THREE.Matrix4(), stack = [], local = new THREE.Matrix4(), world = new THREE.Matrix4();
   const q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
-  const layers = new Map(), claims = [], runwayPaint = [];
-  const towerShafts = [];
+  const {layers = new Map(), runwayPaint = [], towerShafts = []} = batch;
+  const claims = [];
   const squares = new Map(), SQUARE = 96, NEAR = 30;
   let turned = 0, held = null;
   const OPEN = {map: (x, z) => [x, z], matrix: new THREE.Matrix4(), yaw: 0};
   // The block a point of the site belongs to; the one in force inside a frame. Null: it stands in none and is not built.
   const block = (x, z) => held || settle.at(x, z);
   const d = {
-    kit: kit(), claims,
+    kit: batch.kit ?? kit(), claims,
+    // Neighbouring works on the same datum can share one draw and stain
+    // layers while retaining their own coordinates and lot reservations.
+    // Finish the parent once after drawing all of its districts.
+    district() {
+      return draft({lights, patina: joined, settle}, {kit:d.kit, layers, runwayPaint, towerShafts});
+    },
     // Any unit shape, placed, sized and turned in the frame in force.
     put(geometry, paintOf, x, y, z, sx, sy, sz, yaw = 0, tilt = 0, roll = 0) {
       local.compose(p.set(x, y, z), q.setFromEuler(e.set(roll, yaw, tilt, 'YZX')), s.set(sx, sy, sz));

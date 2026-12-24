@@ -11,6 +11,9 @@
 // Mayan in its middle, the small airport near the south-west coast; Mavulis a steep rock with a light and a detachment.
 // Drawn only where the survey cannot be (no files, or a page from a folder), save Mavulis.
 // Fill: every building, street and road, the hills' shapes and the plateau's height, the strips' exact places.
+import {siteDetail} from './site-detail.js';
+import parish from './batanes-works-parish.js';
+import keeper from './batanes-works-keeper.js';
 import {islandStation} from './island-station.js';
 import {localStreets} from './local-streets.js';
 import {sequenceLights} from './airfield-lighting.js';
@@ -44,6 +47,12 @@ const within = (poly, x, z) => { let hit = false; for (let i = 0, j = poly.lengt
 
 const at = (place, lat, lon) => { const p = toLocal(place, {lat, lon}); return [p.x, p.z]; };
 
+// Match the beacon's rotated doorway and the radius of its tapered shaft.
+function keeperSteps(group,x,y,z,height) {
+  const r = height*.17, yaw = .26;
+  siteDetail(group,'Keeper entrance',keeper,[[x+r*Math.sin(yaw),y,z+r*Math.cos(yaw),yaw]]);
+}
+
 function batan(place, group, d, F, lights, trees, rnd, routes) {
   const coast = outline(place, [121.9, 20.34, 122.05, 20.5]);
   if (!coast) return;
@@ -58,9 +67,11 @@ function batan(place, group, d, F, lights, trees, rnd, routes) {
   const town = fast(d, F);
   localAirport(d, lights, field, false);
   plaza(d, lights, basco, .3);
+  siteDetail(group,'Island parish masonry',parish,[[basco[0],3.02,basco[1],.3]]);
   avenue(d, basco, .3, trees, 3.02);
   wharf(d, lights);
   beacon(d, lights, -185, -845, 20);
+  keeperSteps(group,-185,3.02,-845,20);
   d.road(road, 6.3);
   const approach = [basco, [485, -290], [525, -410], [865, -482], [1100, -517]];
   d.road(approach, 6);
@@ -208,6 +219,7 @@ function itbayat(place, group, d, F, lights, trees, rnd, routes) {
   group.add(coastalCliffs(coast, top - .9));
   const mayan = at(place, 20.781, 121.841);
   plaza(d, lights, mayan, 0);
+  siteDetail(group,'Island parish masonry',parish,[[mayan[0],top,mayan[1],0]]);
   avenue(d, mayan, 0, trees, top);
   const strip = at(place, 20.7215, 121.8095);
   localAirport(d, lights, strip, true);
@@ -229,6 +241,7 @@ function mavulis(place, group, d, lights, routes, plantings) {
   group.add(coastalCliffs(coast, top - .88, .36));
   group.add(islandRelief(coast, {step: 6, base: top - .012, height: cragHeight, clear: [[20, 10, 80]], scale: .17}));
   beacon(d, lights, 0, 0, 14);
+  keeperSteps(group,0,top,0,14);
   islandStation(d, lights, routes, plantings);
   return top;
 }

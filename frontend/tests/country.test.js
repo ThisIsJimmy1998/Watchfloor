@@ -338,7 +338,22 @@ test('the reefs beyond their scenes: Fiery Cross Reef\'s long reef and anchorage
     scn.group.updateMatrixWorld(true);
     for (const [key, [lat, lon, extent]] of Object.entries(FRAMES)) {
       const c = toLocal(place, {lat, lon}); let inside = 0;
-      scn.group.traverse(o => { if (!o.isMesh) return; const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); if (Math.abs(v.x - c.x) < extent / 2 + 50 && Math.abs(v.z - c.z) < extent / 2 + 50) inside++; } });
+      scn.group.traverse(o => {
+        if (!o.isMesh) return;
+        const p = o.geometry.attributes.position, pose = new THREE.Matrix4();
+        // Check each actual placement. The unplaced source mesh is in
+        // model space and would otherwise be counted at the reef origin.
+        for (let j = 0; j < (o.isInstancedMesh ? o.count : 1); j++) {
+          if (o.isInstancedMesh) {
+            o.getMatrixAt(j, pose);
+            pose.premultiply(o.matrixWorld);
+          } else pose.copy(o.matrixWorld);
+          for (let i = 0; i < p.count; i++) {
+            v.fromBufferAttribute(p, i).applyMatrix4(pose);
+            if (Math.abs(v.x - c.x) < extent / 2 + 50 && Math.abs(v.z - c.z) < extent / 2 + 50) inside++;
+          }
+        }
+      });
       assert.equal(inside, 0, `${place.key} in ${key}'s frame`);
     }
     scn.dispose();

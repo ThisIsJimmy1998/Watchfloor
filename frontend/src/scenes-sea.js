@@ -1,6 +1,7 @@
 // Open water and the shoals: the Bashi Channel (mid-strait and northern entrance) and Scarborough Shoal
 // (the lee of the bank, the waters east of it, the lagoon entrance).
 // x is east, z is south, in metres from the target's centre. Each scene returns its evidence anchors [x, z, radius].
+import {rimLedges} from './shoal-rim.js';
 import * as THREE from 'three';
 import {M, C, ship, things, box} from './target-models.js';
 import {random, sea, land, blob, shallows, channel, sounding, place, stand, curved, rounded, wake} from './target-ground.js';
@@ -64,6 +65,7 @@ export function shoal(g, key, shared) {
   const at = stand(g, SCARBOROUGH, key, {shared});
   if (shared) return;
   const rocks = [];
+  rimLedges(g,at,SCARBOROUGH.records.lands);
   for (const {kind, points} of SCARBOROUGH.records.lands) {
     if (kind !== 'rock') continue;
     const [x, z] = points.reduce(([u, v], [a, b]) => [u + a / points.length, v + b / points.length], [0, 0]);

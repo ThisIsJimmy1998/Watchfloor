@@ -1,4 +1,5 @@
 // Two independent scenic banks. Neither layout depends on requirements.
+import {bankRubble} from './shoal-rim.js';
 import * as THREE from 'three';
 import {stand, finishGround} from './target-ground.js';
 import {draft} from './target-works.js';
@@ -54,6 +55,7 @@ export function buildBankScene(place) {
   finishGround(group,place.extent_m);
   for (const [cover,d] of gardens) bankGardens(group,cover,d);
   strand(group,loaita);
+  bankRubble(group,loaita);
   const heave=mooredBoats(group,moorings), before=group.userData.animate;
   group.userData.animate=(t,observed)=>{
     before(t,observed);

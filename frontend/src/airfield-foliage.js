@@ -211,7 +211,7 @@ export function plantLevels(group, stands, {pixels = 92, limit = Infinity, shade
   });
   const last = {pose: new THREE.Matrix4(), projection: new THREE.Matrix4(), model: new THREE.Matrix4(), curve: [NaN, 0, 0]};
   lod.update = camera => {
-    const world = lod.matrixWorld, settled = camera.userData.settled === true;
+    const world = lod.matrixWorld, settled = camera.userData.settled === true, range = lod.userData.drawDistance;
     // The survey can replace the surrounding terrain after the first frame.
     // Filter the original roots once per boundary change, before separating
     // them into near and far buffers. Several stands can share a far buffer.
@@ -226,8 +226,9 @@ export function plantLevels(group, stands, {pixels = 92, limit = Infinity, shade
         stand.excluded[i] = !view.scale(stand.at[4*i], stand.at[4*i+2]);
       changed = true;
     }
-    if (!changed && last.settled === settled && last.pose.equals(camera.matrixWorldInverse) && last.projection.equals(camera.projectionMatrix) && last.model.equals(world)
+    if (!changed && last.range === range && last.settled === settled && last.pose.equals(camera.matrixWorldInverse) && last.projection.equals(camera.projectionMatrix) && last.model.equals(world)
       && last.curve[0] === CURVE[0] && last.curve[1] === CURVE[1] && last.curve[2] === CURVE[2]) return;
+    last.range = range;
     last.settled = settled;
     last.pose.copy(camera.matrixWorldInverse);
     last.projection.copy(camera.projectionMatrix);
@@ -244,6 +245,9 @@ export function plantLevels(group, stands, {pixels = 92, limit = Infinity, shade
         const s = at[4 * i + 3];
         eye.set(at[4 * i], at[4 * i + 1], at[4 * i + 2]).applyMatrix4(world);
         if (CURVE[2]) eye.y -= CURVE[2] * ((eye.x - CURVE[0]) ** 2 + (eye.z - CURVE[1]) ** 2);
+        // Stagger the transition to painted crowns at fixed distances
+        // per root, so an entire survey plot cannot blink off together.
+        if (range && eye.distanceToSquared(camera.position) > (range * (.88 + .26 * ((i * .61803398875) % 1))) ** 2) continue;
         const depth = -(v[2] * eye.x + v[6] * eye.y + v[10] * eye.z + v[14]);
         shape.center.copy(eye);
         shape.radius = s * reach + shade;

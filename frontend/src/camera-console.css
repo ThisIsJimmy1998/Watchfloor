@@ -166,11 +166,7 @@
   display:block; margin-top:4px; font-size:clamp(20px,1.85cqw,34px); line-height:1.1;
   letter-spacing:-.025em; font-weight:450;
 }
-.wf-camera .cam-subject .cam-live {color:#ff625e;font-weight:650;text-shadow:0 1px 4px #230000,0 0 10px #0009}
-.wf-camera .cam-live::before {
-  content:'';display:inline-block;width:.43em;height:.43em;vertical-align:.1em;margin-right:.38em;
-  border-radius:50%;background:currentColor;box-shadow:0 0 8px #ff473fad;
-}
+.wf-camera .cam-subject strong:empty {display:none}
 .wf-camera .cam-tools {left:50%; transform:translateX(-50%); bottom:var(--top); gap:24px}
 .wf-camera .cam-tools button {border-radius:50%}
 .wf-camera .cam-tools [data-action=shutter] {

@@ -125,7 +125,9 @@ function surveyedShore(wet, x0, z0, cell, n) {
   if (!land) return null;
   const X = i => x0 + (i + .5) * cell, Z = j => z0 + (j + .5) * cell, near = new Int32Array(n * n).fill(-1), d2 = new Float32Array(n * n).fill(1e18);
   const offer = (o, x, z, s) => { if (s < 0) return; const dx = points[2 * s] - x, dz = points[2 * s + 1] - z, d = dx * dx + dz * dz; if (d < d2[o]) { d2[o] = d; near[o] = s; } };
-  for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o++) for (const [p, q, k] of [[1, 0, o + 1], [0, 1, o + n]]) {
+  // A coast rebuild used to allocate three arrays for every cell.
+  for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o++) for (let q = 0; q < 2; q++) {
+    const p = 1 - q, k = o + (q ? n : 1);
     if (i + p >= n || j + q >= n || (water[o] < 0) === (water[k] < 0)) continue;
     const f = water[o] / (water[o] - water[k]), s = points.length / 2;
     points.push(X(i) + p * f * cell, Z(j) + q * f * cell);
@@ -325,9 +327,10 @@ export function createWorldGround(native = null) {
     for (const s of scenes) { const m = mainlandOf(s.ground); if (m) mainlands.push({...m, x: s.x, z: s.z, key: s.key}); }
     const cx = Math.round(aim.x / SNAP) * SNAP, cz = Math.round(aim.z / SNAP) * SNAP;
     const levelled = scenes.filter(s => s.ground?.levelRadius).map(s => [s.x, s.z, s.ground.levelRadius, (s.ground.plainLevel ?? 3.02) - 3.02]);
-    // (the survey's shore is charted from the tiles at hand: afresh for new ground, and twice more as finer ones come in)
+    // The fixed shoreline is independent of surface arrivals. Only legacy
+    // tile stores need to rechart as photographs sharpen.
     const spot = [frame.id, cx, cz, span].join('/');
-    if (surveyed && (spot !== refined.spot || !geo.store.pending() && refined.left > 0 && geo.store.version !== settledAt)) {
+    if (surveyed && !geo.store.relief && (spot !== refined.spot || !geo.store.pending() && refined.left > 0 && geo.store.version !== settledAt)) {
       refined = {spot, left: spot === refined.spot ? refined.left - 1 : 2};
       settledAt = geo.store.version;
     }
@@ -335,7 +338,8 @@ export function createWorldGround(native = null) {
     if (key !== charted) {
       charted = key;
       const cover = [0, 0, 0, 0];
-      current = coastField(frame, cx, cz, mainlands, span, surveyed ? (x, z) => geo.coverAt(x, z, cover)?.[3] ?? null : null);
+      const wet = geo.store.relief ? geo.wetAt : (x, z) => geo.coverAt(x, z, cover)?.[3] ?? null;
+      current = coastField(frame, cx, cz, mainlands, span, surveyed ? wet : null);
       // (`cover` is there for what grows or is built on the ground: the survey's shares of wood, crop, town and water)
       if (surveyed) Object.assign(current, {surveyed: true, cover: geo.coverAt, relief: current.land ? {heightAt: (x, z) => geo.heightAt(x, z) - 3.02, top: 0, samples: new Float32Array(CELLS * CELLS)} : null});
       else current.relief = current.land ? elevations(frame, current, levelled) : null;
@@ -450,7 +454,7 @@ export function createWorldGround(native = null) {
     geo.uniforms.gShore.value = texture; if (charted && current?.surveyed) geo.uniforms.gShoreBox.value.fromArray(current.box); else geo.uniforms.gShoreBox.value.set(0, 0, 0, 0);
     surveyed = geo.update(picture);
     // (a view just opened takes the broad tiles kept ready for it, level by level, before its first picture is drawn)
-    for (let i = 0; i < 6 && !surveyed && geo.store.arrived; i++) { geo.upload(renderer, 40); surveyed = geo.update(picture); }
+    if (!surveyed && geo.store.arrived) { geo.upload(renderer); surveyed = geo.update(picture); }
     stepAside(scenes);
     geo.group.visible = towns.group.visible = surveyed;
     for (const s of scenes) if (s.ground && (s.ground.works || s.ground.whole)) leaveCountry(s, surveyed);

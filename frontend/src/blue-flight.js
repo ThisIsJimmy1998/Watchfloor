@@ -36,6 +36,7 @@
 //   within seven minutes of its launch never leaves the ground: the run is abandoned and it taxies back.
 // It is a pure function of the exercise, the replayed watch and the time: a rewound or reloaded watch shows the
 // same aircraft in the same place, and a view opened in the middle of the run shows it in the middle of the run.
+import {fields, per, side} from './departure-heights.js';
 import {positionAt} from './timeline.js';
 import {toLocal, toGeo} from './world-frame.js';
 import {steeringWind} from './weather-visuals.js';
@@ -133,6 +134,31 @@ function flown(length, total, v0, v1, r0, r1) {
 }
 // A smooth curve from (0, y0) to (1, y1) with slopes m0 and m1 at its ends.
 const hermite = (x, y0, y1, m0, m1) => { const t = unit(x), t2 = t * t, t3 = t2 * t; return y0 * (2 * t3 - 3 * t2 + 1) + m0 * (t3 - 2 * t2 + t) + y1 * (3 * t2 - 2 * t3) + m1 * (t3 - t2); };
+
+// Fit a single smooth rise to the whole departure. The height samples
+// are from the same fixed mesh as FPV, available even before opening a
+// camera. Fitting once avoids following every bump in the ground and
+// preserves the runway and join heights, times and vertical velocities.
+function clearRidges(base, leg) {
+  const field = fields[base.id];
+  if (!field) return;
+  const {lift,join,height,path,fly} = leg, duration = join-lift;
+  const peak = Math.min(85, duration*.42);
+  const shape = s => s <= peak ? hermite(s/peak,0,1,0,0) : hermite((s-peak)/(duration-peak),1,0,0,0);
+  const grid = field.grid ??= atob(field.data);
+  let gain = 0;
+  for (let s=10; s<=duration*.75; s+=.5) {
+    const [x,z] = path.at(fly.at(s));
+    const {lat,lon} = toGeo(base,x,z);
+    const i = Math.floor(lon*per)-field.west, j = Math.floor(lat*per)-field.south;
+    if (i<0 || i>=side || j<0 || j>=side) break;
+    // Ramp in the clearance as the aircraft leaves the runway.
+    const required = grid.charCodeAt(j*side+i)*10 + hermite(s/65,0,150,0,0);
+    const deficit = required-height(lift+s);
+    if (deficit>0) gain = Math.max(gain,deficit/shape(s));
+  }
+  if (gain > 0) leg.height = t => height(t) + gain*shape(t-lift);
+}
 
 // Keep pitch independent of the runway booking and the flown path. Sample
 // the climb only on its own leg so the level runway cannot halve its rate.
@@ -332,6 +358,7 @@ function plansOf(world, sim, asset) {
       plan.out = {taxi: taxiOut, go, roll0, start: way.start, lift, join: join.t, path: join.path, fly, from: move0,
         // its height: off the runway at its own first rate of climb, and into the rules' height at the rules' rate
         height: t => hermite((t - lift) / (join.t - lift), ground, Math.max(ground + 30, join.r.alt), Math.min(first, 2.2 * (join.r.alt - ground)), Math.max(0, join.r.rate * (join.t - lift)))};
+      if (!sim.ruled) clearRidges(base, plan.out);
     }
     // A reassignment during departure must not move an earlier camera
     // frame. Keep the takeoff flown on the original clearance, then turn

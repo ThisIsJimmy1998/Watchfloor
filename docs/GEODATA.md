@@ -17,10 +17,20 @@ git fetch origin geodata-cache
 git worktree add --detach ../geocache FETCH_HEAD
 pip install -r scripts/geodata/requirements.txt
 python scripts/geodata/bake.py --cache ../geocache --out watchfloor/web/assets/geo
+python scripts/geodata/relief.py
+node scripts/geodata/departures.mjs
 python -m pytest tests/test_geodata.py && node --test frontend/tests/geodata.test.js
 ```
 
 Delete `watchfloor/web/assets/geo` before a full bake. `--only basa,subic` bakes a few areas for a trial; its manifest names only those.
+
+## Flight terrain
+
+Regenerate `watchfloor/web/assets/relief.bin` after changing survey data. The camera loads this file once before showing the first surveyed picture. WebP tiles add surface detail independently. Run `node frontend/tests/terrain-depth.browser.mjs` against a local test server to compare the range pass before loading imagery, after sharpening and after evicting the imagery.
+
+Run `node scripts/geodata/departures.mjs` after regenerating the relief. It writes rounded-up local terrain maxima to `frontend/src/departure-heights.js` for the displayed climb, so the same flight path is available before FPV opens and after a replay. The game rules and route timing are unchanged.
+
+The little-endian WFR1 file contains the four-byte magic, a uint32 land patch count, then one uint16 tuple (depth, x, y, maximum height code) per patch. Each patch has 33 × 33 north-to-south samples in row order, with a uint16 height in quarter metres (zero means sea) and a uint16 RGB565 base colour. Addresses follow the display grid in `geo-tiles.js`. Each finer edge follows the adjacent coarse edge. The CPU uses the same triangle diagonal and samples as the colour and range shaders.
 
 ## Sources
 | Layer | Source | Licence | Date of the data |

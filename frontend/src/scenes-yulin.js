@@ -6,6 +6,10 @@
 // first two scenes are the same base from two points, so both are laid out by one function. The hills and the country round the
 // yards are the survey's (world-ground.js); the flat land laid here is what is drawn where there is no survey.
 import * as THREE from 'three';
+import {siteDetail} from './site-detail.js';
+import freightHouse from './yulin-works-freight.js';
+import pumpHouse from './yulin-works-pump.js';
+
 import {weatheredWorks} from './surface-finish.js';
 import {apronBank, lightsOf, litStreet} from './coastal-lighting.js';
 import {M, C, ship, things, box, cyl, disc} from './target-models.js';
@@ -23,6 +27,11 @@ import {recordFreight, inset, paint, hash, P} from './target-works.js';
 import {company} from './scenes-sea.js';
 import {delivery, liftTruck, officeHut, pedestrian, planted, quayRamp, stockpile, yardRoads} from './harbour-detail.js';
 import {backPort, loadingDeck, northQuarter, workshopQuay} from './yulin-works.js';
+
+function yardPose(site, block, x, z, level) {
+  const [east,south] = site.point(x,z,block);
+  return [east,level,south,site.named(block).yaw];
+}
 
 const WHITE = 0xe9eae4, YELLOW = 0xd8a820, FOREST = 0x6b7559;
 const slab = {sar: .22, ir: .56}, white = paint(WHITE, slab), yellow = paint(YELLOW, slab);
@@ -264,6 +273,7 @@ export function eastBase(g, rnd, point, {alongside = [], extra} = {}) {
   eastPiers.slice(5).forEach((points, i) => { realPier(g, d, points, SHORT[i], 3.3, {move}); });
   [[1, [P.green, null]], [1, [null, P.red]], [1, [P.white, null]]].forEach(([seaward, light], i) => mole(g, d, eastBreakwaters[i], move, {seaward, light}));
   const details=portDetails(g,d);
+  siteDetail(g,'Yulin freight house',freightHouse,[yardPose(site,'lanes',452,-506,DECK)]);
   // ---- the wharf: its quay face, crane track, berth marks, lighting, and the marshalling lanes of the hardstand
   d.in(0, oz, 0, () => {
     for (const [z, w] of [[-229, 66], [-460, 120], [-331, 138]]) d.claim(0, z, 1290, w + 6, 0);
@@ -288,7 +298,7 @@ export function eastBase(g, rnd, point, {alongside = [], extra} = {}) {
     for (const x of [-200, 300]) { d.line(x - 6, -518, x - 6, -402, .25, white, .06, 4, 4); d.line(x + 6, -518, x + 6, -402, .25, white, .06, 4, 4); d.stain('rubber', x, -458, 9, 114, 0, false, .03); }
     for (let i = 0; i < 44; i++) d.stain(["grime", "oil", "scuff", "grime"][i % 4], -620 + 1240 * hash(i, 11), -505 + 290 * hash(i, 12), 5 + 14 * hash(i, 13), 4 + 9 * hash(i, 14), hash(i, 15) * 3, true);
     d.containers(491, -293, 12, 3, 2, {detailed: true, seed: 7}); d.stain('grime', 491, -293, 170, 22);
-    d.block(20, -507, 56, 11, 2, {seed: 3}); d.shed(452, -506, 26, 12, 5, {style: 'flat', seed: 4}); d.shed(-604, -503, 30, 16, 6.5, {roof: P.roofGrey, doors: 2, seed: 5});
+    d.block(20, -507, 56, 11, 2, {seed: 3}); d.claim(452, -506, 26, 12); d.shed(-604, -503, 30, 16, 6.5, {roof: P.roofGrey, doors: 2, seed: 5});
     for (const [a, b] of [[-640, -210], [-190, 290], [310, 640]]) d.fence([[a, -519.5], [b, -519.5]], 2.6);
     for (const x of [-200, 300]) officeHut(d, x - 13, -516, 4, 3, P.roofFlat);
   }, DECK);
@@ -504,6 +514,7 @@ export const yulin = {
     for (const p of yalongPiers) realPier(g, d, p, axisOf([p[2], p[3]], [p[0], p[1]]), 3.7, {move});
     westBreakwaters.forEach((outline, i) => mole(g, d, outline, move, {top: i === 3 ? 4.2 : 4.6, seaward: i ? 1 : -1, light: [[null, P.green], [P.red, null], [null, P.green], [null, null], [null, null]][i]}));
     const solid = [[-700, -430.1], [-429.9, docks[0] - 20], [docks[0] + 20, docks[1] - 20], [docks[1] + 20, -50.1], [-49.9, 215]];
+    siteDetail(g,'Yulin pump houses',pumpHouse,docks.map(x=>yardPose(site,'docks',x,-372,4)));
     // ---- on the wharf
     d.in(0, 0, 0, () => {
       d.claim(-242, -285, 925, 275, 0); d.claim(458, -285, 490, 275, 0);
@@ -530,7 +541,7 @@ export const yulin = {
           }
           d.rails(x + s * 31, HEAD - 8, x + s * 31, FACE - 8); d.stain('grime', x + s * 31, -250, 13, 190);
           details.portal(x + s * 31, s * (i ? 1 : -1) > 0 ? -300 : -205, {yaw: Math.PI / 2, paintOf: rgb(0xd5654c, .98), slew: dry ? -s * Math.PI / 2 : s > 0 ? 0 : Math.PI}); }
-        d.plate(x, HEAD - .7, 42.8, 1.4, P.kerb, .07); d.shed(x, -372, 24, 13, 5, {style: 'flat', seed: 60 + i}); d.figures(String(i + 1), x + 34, -164, 7, white, .06);
+        d.plate(x, HEAD - .7, 42.8, 1.4, P.kerb, .07); d.claim(x, -372, 24, 13); d.figures(String(i + 1), x + 34, -164, 7, white, .06);
         for (const z of [-338, -250, -165]) for (const s of [-1, 1]) d.mast(x + s * 41, z, 26, Math.PI / 2);
       });
       workshopQuay(d,details);

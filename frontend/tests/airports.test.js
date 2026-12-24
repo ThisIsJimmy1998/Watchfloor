@@ -123,3 +123,29 @@ test('zooming a distant street resolves small fittings and restores their exact 
   shape.dispose();
   mesh.material.dispose();
 });
+
+test('terminal towers retain their own apron alignment, ground height and skyline', () => {
+  for (const place of places) {
+    const scene = buildTargetScene(place, false, {world});
+    try {
+      const north = place.airport === 'JIANQIAO';
+      const [cx,cz,width,heading,turn,peak] = north
+        ? [-1202,-320,334,.015,.418,37] : [-391,323,510,Math.PI,-1,42];
+      const u = cx + width*.37*Math.cos(heading) - 73*Math.sin(heading);
+      const v = cz - width*.37*Math.sin(heading) - 73*Math.cos(heading);
+      const tower = scene.group.getObjectByName(place.airport + ' control tower');
+      assert.ok(tower?.isInstancedMesh && tower.userData.siteDetail);
+      const m = new THREE.Matrix4();
+      tower.getMatrixAt(0, m);
+      scene.group.updateMatrixWorld(true);
+      m.premultiply(tower.matrixWorld);
+      const p = new THREE.Vector3().setFromMatrixPosition(m);
+      assert.ok(Math.abs(p.x-u*Math.cos(turn)-v*Math.sin(turn)) < .001);
+      assert.ok(Math.abs(p.z-v*Math.cos(turn)+u*Math.sin(turn)) < .001);
+      assert.ok(Math.abs(p.y-scene.group.userData.ground.heightAt(p.x,p.z)) < .001);
+      tower.geometry.computeBoundingBox();
+      assert.equal(tower.geometry.boundingBox.min.y,0);
+      assert.equal(tower.geometry.boundingBox.max.y,peak);
+    } finally { scene.dispose(); }
+  }
+});

@@ -317,8 +317,8 @@ export function mountViewfinder(container, {source, sourceType, mode, onExit, on
     label(find('.cam-subject small'), state.targets === 1 ? '1 target in reach' : state.targets + ' targets in reach');
     const subject = find('.cam-subject strong');
     const free = frame && state.free && !state.target && !state.seeking;
-    subject.classList.toggle('cam-live', !!free && clockStatus === 'Live');
-    label(subject, free ? clockStatus : state.target || state.seeking || 'No target in reach');
+    // The clock already shows live status. Reserve the lower line for targets and playback notices.
+    label(subject, free ? (clockStatus === 'Live' ? '' : clockStatus) : state.target || state.seeking || 'No target in reach');
     label(find('.cam-count span'), state.shots === 1 ? '1 exposure' : state.shots + ' exposures');
     buttons.prev.disabled = buttons.next.disabled = !!state.locked || state.targets < 2;
     label(hint, !frame ? '' : marking ? 'Click the subject to mark its fix · F cancels' : state.why ? state.why : state.collects ? `Exposure collects the whole ${state.collects} frame` + (state.off ? ' · R returns to target' : state.canShoot ? ' · Space to expose' : '')

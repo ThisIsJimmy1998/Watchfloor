@@ -1,6 +1,8 @@
 // A continuous, fictional section of the La Union coast, using the
 // visual references for the pier, town, river mouth and pond district.
 // Coordinates are local metres. The coast runs from north to south.
+import {siteDetail} from './site-detail.js';
+import landing from './batanes-works-landing.js';
 import {localStreets} from './local-streets.js';
 import * as THREE from 'three';
 import {streetGlow} from './street-light.js';
@@ -183,6 +185,14 @@ export function buildCoastTown(place, world) {
   ctx.ponds = farmBanks(ctx);
   hills(ctx);
   const city = buildTown(ctx);
+  // Follow the two rows of seven canopies constructed by shore-town's boardwalk.
+  const z = -960, yaw = Math.atan((strandAt(z+45)-strandAt(z-45))/90);
+  const bays = [];
+  for (const side of [-1,1]) for (let i=0;i<7;i++) {
+    const u = 45*side-22+i*7.3;
+    bays.push([strandAt(z)+u*Math.sin(yaw),ctx.elevation,z+u*Math.cos(yaw),yaw]);
+  }
+  siteDetail(group,'Fish landing stalls',landing,bays);
   riverWoods(ctx);
   const kit = weatheredWorks();
   d.build(group,ctx.elevation,kit);

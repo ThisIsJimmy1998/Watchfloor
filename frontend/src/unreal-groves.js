@@ -89,6 +89,9 @@ export function visibleGroves(shown,vp,lens,width) {
           const w=e[3]*p.x+e[7]*p.y+e[11]*p.z+e[15];
           const pixels=scale*bound.radius/Math.max(.001,w);
           if (pixels<8) continue;
+          // Respect the same surveyed footprint as the moving preview.
+          const view=mesh.userData.instanceView;
+          if (view && !view.scale(poses[16*i+12],poses[16*i+14])) continue;
           p.applyMatrix4(vp);
           const priority=pixels/(1+2.7*(p.x*p.x+p.y*p.y));
           items.push({batch,i,priority});

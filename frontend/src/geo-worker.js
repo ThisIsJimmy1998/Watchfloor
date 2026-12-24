@@ -9,6 +9,7 @@
 // Requests   {op:'open', base, index}         the asset folder's absolute address and the parsed index.json
 //            {op:'tile', id, west, south, size, vectors}   one tile, in degrees
 //            {op:'build', id, west, south, size, at, cx, cz, claims}   what stands in a square, about (cx, cz) of the frame
+//            {op:'build', id, west, south, size, plants:true}   fixed 64 x 64 land cover for a stand
 // Replies    {op:'tile', id, ok, height, normal, colour, cover, ways, low, high, rough, sea, land}
 //   height   Float32Array, H x H metres on the tile's nodes, row 0 north
 //   normal   mip chain, N x N nodes RGBA: slope east, slope south (signed square root of a third of it), hollow, the way
@@ -415,7 +416,20 @@ export function geoWorker(port) {
   async function build(req) {
     const lv = level(2);
     if (!lv) return null;
-    const found = covering(lv, req.west, req.south, req.size), layers = await Promise.all(found.map(([x, y]) => vector(lv, x, y)));
+    const found = covering(lv, req.west, req.south, req.size);
+    // Plant from the same source cells on every visit. A partially
+    // streamed colour atlas cannot describe a complete stand of trees.
+    if (req.plants) {
+      const sources = found.map(([x, y]) => raster(lv, x, y));
+      await Promise.all(sources.map(s => s.ready));
+      const cover = new Uint8Array(64 * 64 * 4);
+      for (let i = 3; i < cover.length; i += 4) cover[i] = 255; // no data
+      for (const s of sources) if (s.value.k)
+        paint(cover, 64, req, s.value.k, s.deg, s.west, s.south + s.deg, putCover);
+      trim();
+      return {cover};
+    }
+    const layers = await Promise.all(found.map(([x, y]) => vector(lv, x, y)));
     const files = await Promise.all(areas.filter(a => a.features && a.bbox[0] < req.west + req.size && a.bbox[2] > req.west && a.bbox[1] < req.south + req.size && a.bbox[3] > req.south).map(area));
     const sources = [];
     for (const n of [2, 1, 0]) { const l = level(n); if (l) for (const [x, y] of covering(l, req.west, req.south, req.size)) sources.push(raster(l, x, y)); if (sources.length && n === 2) break; }
@@ -542,10 +556,14 @@ export function geoWorker(port) {
 
   // Requests are served two at a time, the last asked for first: what the camera looks at now matters more than what
   // it looked at a moment ago.
-  const waiting = []; let busy = 0;
+  // A continuous stream of sharper imagery must not starve scenery.
+  // Keep two jobs in flight and alternate while both queues have work.
+  const waiting = [], scenery = []; let busy = 0, lastScenery = false;
   function next() {
-    while (busy < 2 && waiting.length) {
-      const req = waiting.pop(); busy++;
+    while (busy < 2 && (waiting.length || scenery.length)) {
+      lastScenery = scenery.length > 0 && (!waiting.length || !lastScenery);
+      const req = lastScenery ? scenery.shift() : waiting.pop();
+      busy++;
       if (req.op === 'build') { build(req).catch(() => null).then(out => { busy--; port.postMessage({op: 'build', id: req.id, ...out}, out ? Object.values(out).map(a => a.buffer) : []); next(); }); continue; }
       tile(req).catch(error => ({error: String(error)})).then(out => {
         busy--;
@@ -562,7 +580,7 @@ export function geoWorker(port) {
       files = {h: 'height.png', c: 'colour.jpg', k: 'cover.png', b: 'buildings.bin', r: 'roads.bin', ...data.index.files};
       if (data.detail !== false) { const grit = detail(); port.postMessage({op: 'detail', grit}, grit.map(a => a.buffer)); }
     } else if (data.op === 'tile') { waiting.push(data); next(); }
-    else if (data.op === 'build') { waiting.unshift(data); next(); }
+    else if (data.op === 'build') { scenery.push(data); next(); }
     else if (data.op === 'drop') { const i = waiting.findIndex(r => r.id === data.id); if (i >= 0) { waiting.splice(i, 1); port.postMessage({op: 'tile', id: data.id, ok: false, dropped: true}); } }
   };
 }

@@ -4,6 +4,7 @@
 // jamming, deception). The shutter turns what is in front of the sensor into a recorded exposure with its
 // picture saved; what the exposure is worth is the rules' business.
 import {cameraAccess, INITIAL_CLIMB_SECONDS} from './feed-access.js';
+import {geoLibrary} from './geo-tiles.js';
 import {previewPace} from './preview-pace.js';
 import {collectorTask} from './tasking-ui.js';
 import {mountViewfinder} from './viewfinder.js';
@@ -308,6 +309,9 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     const gone = none(t);
     if (gone) { base.lost = gone[0] === 'Feed Lost'; return blank(...gone); }
     if (unavailable) return blank('Sensor unavailable', 'Enable WebGL, then reopen this sensor.');
+    const library = geoLibrary();
+    library.open();
+    if (library.state === 'opening') return blank('Loading terrain', 'Preparing the flight view…');
     const swinging = swing(now);
     if (homing && !swinging) { gaze = gazing = null; homing = false; }     // back on the cued ground: the picture of it takes over
     let s = read(t);

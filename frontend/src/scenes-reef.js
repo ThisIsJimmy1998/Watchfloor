@@ -11,6 +11,8 @@
 // The RADARS works stand on that lobe, a kilometre from the point the rule names, which is open sea; the picture of the
 // requirement is centred on them (sensor-aim.js SUBJECT).
 import * as THREE from 'three';
+import saltHouse from './fiery-works.js';
+import {siteDetail} from './site-detail.js';
 import {weatheredWorks} from './surface-finish.js';
 import {M, C, ship, things, box, cyl, disc} from './target-models.js';
 import {sea, land, rect, dress, raised, shelf, blob, channel, sounding, rounded, grid, random} from './target-ground.js';
@@ -488,6 +490,12 @@ export function layIsland(g, site, {whole = false} = {}) {
     s.position.set(x, 0, z); Object.assign(s.userData, {x, z}); g.add(s);
     boats.push(s);
   }
+  // Fixed plant in the dead space between the maintenance hangars'
+  // lead-ins and on the graded shoulder clear of the pad works.
+  const [ax,az] = at([-17,-154]), [bx,bz] = at(fromSpit([-78,-149]));
+  siteDetail(g,'Fiery Cross pump houses',saltHouse,[
+    [ax,PAVED,az,TURN], [bx,CLEARED,bz,facing+Math.PI],
+  ]);
   islandLife(g,at,boats);
 }
 

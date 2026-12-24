@@ -557,16 +557,32 @@ export function prepareBasePrograms(renderer, scene, camera, shown) {
     entry.scn?.prepareTraffic?.();
     if (idle && entry.scn) sites.push(entry.scn.group);
   }
-  for (const root of scene.children) {
-    if (!root.visible || root.isLight) continue;
-    const materials = renderer.compile(root, camera, scene);
-    if (parallel) {
-      for (const mat of materials) {
-        const p = renderer.properties.get(mat).currentProgram;
-        if (p?.isReady && p.getUniforms) programs.add(p);
+  const queue = () => {
+    for (const root of scene.children) {
+      if (!root.visible || root.isLight) continue;
+      const materials = renderer.compile(root, camera, scene);
+      if (parallel) {
+        for (const mat of materials) {
+          const p = renderer.properties.get(mat).currentProgram;
+          if (p?.isReady && p.getUniforms) programs.add(p);
+        }
       }
     }
+  };
+  // A wider footprint retires the local shadow map. Queue that lighting
+  // variant before the first zoom-out so a bank across the field doesn't
+  // link dozens of newly visible materials one after another. Always leave
+  // Three's material state on the variant needed by the current picture.
+  const casters = scene.children.filter(o => o.isLight && o.castShadow);
+  if (casters.length) {
+    try {
+      for (const light of casters) light.castShadow = false;
+      queue();
+    } finally {
+      for (const light of casters) light.castShadow = true;
+    }
   }
+  queue();
   for (const {entry} of shown) if (entry.pir.base) entry.programsPrepared = true;
   if (!sites.length) return;
   for (const site of sites) site.traverse(o => o.prepareRamp?.(distances));
@@ -1070,7 +1086,9 @@ function initializeSensorView(world, build, renderer) {
     if (observation && destination) observation.preview = true;
     animateScenes(shown,t,observation,view);
     const share = met ? (1 - unit((pixel - 18) / 12)) * (1 - unit((run - 30000) / 14000)) : 0, to = Math.min(46000, run * 1.35 + 400) * share, own = to > 400;
-    const surveyed = ground.survey(renderer, {frame, camera, height: rh, scenes: shown, aim, eye: free, weather: wx});
+    // Adaptive raster size can change several times during a turn. Land
+    // selection follows the optical resolution, independent of GPU load.
+    const surveyed = ground.survey(renderer, {frame, camera, height: Math.round(height * full), scenes: shown, aim, eye: free, weather: wx});
     ground.sea.visible = own; ground.land.visible = own || surveyed;
     if (own) ground.update({frame, aim, free: true, footprint: {x: aim.x, z: aim.z, size: to * 2.2 + 600}, scenes: shown, t, weather: wx, tide: tideAt(view.at, wx.seed, t)});
     const dir = light(view, t, wx);

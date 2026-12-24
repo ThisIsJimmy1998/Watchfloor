@@ -80,3 +80,19 @@ test('idle preparation yields to input, skips unlinked programs and stops on con
   assert.equal(idle,null);
   assert.equal(reductions,2);
 });
+
+test('a zoom out has its shadowless programs ready without leaking light changes', () => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const sun = new THREE.DirectionalLight(), field = new THREE.Group();
+  sun.castShadow = true;
+  scene.add(sun, field);
+  const states = [], shown = [{entry: {pir: {base: true}}}];
+  const renderer = {compile: () => states.push(sun.castShadow)};
+  prepareBasePrograms(renderer, scene, camera, shown);
+  prepareBasePrograms(renderer, scene, camera, shown);
+  assert.deepEqual(states, [false, true]);
+  assert.equal(sun.castShadow, true);
+  const failure = {compile() { throw new Error('link failed'); }};
+  assert.throws(() => prepareBasePrograms(failure, scene, camera, [{entry:{pir:{base:true}}}]), /link failed/);
+  assert.equal(sun.castShadow, true);
+});

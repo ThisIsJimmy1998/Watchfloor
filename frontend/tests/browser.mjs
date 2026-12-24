@@ -19,7 +19,7 @@ const poll = check => expect.poll(check, {timeout: 90_000});
 const url = process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8765/';
 const chrome = process.env.WATCHFLOOR_CHROME;
 const browser = await chromium.launch(chrome
-  ? {executablePath: chrome, args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--no-sandbox']}
+  ? {executablePath: chrome, args: process.env.WATCHFLOOR_GPU ? ['--enable-gpu','--use-angle=metal'] : ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--no-sandbox']}
   : {args: ['--enable-unsafe-swiftshader']});
 try {
   const context = await browser.newContext({viewport: {width: 1366, height: 820}});
@@ -187,12 +187,9 @@ try {
     const liveLabel = console38.locator('.cam-subject strong');
     await expect(liveLabel).toHaveText('Paused');
     await page.evaluate(() => window.CA.test.play());
-    await expect(liveLabel).toHaveText('Live');
-    await expect(liveLabel).toHaveCSS('color', 'rgb(255, 98, 94)');
-    expect(await liveLabel.evaluate(node => {
-      const dot = getComputedStyle(node, '::before');
-      return dot.backgroundColor === getComputedStyle(node).color && parseFloat(dot.width) > 0;
-    })).toBe(true);
+    await expect(console38.locator('.cam-clock small')).toHaveText('Live');
+    await expect(liveLabel).toBeEmpty();
+    await expect(liveLabel).toBeHidden();
     await page.evaluate(() => window.CA.test.pause());
     await expect(liveLabel).toHaveText('Paused');
     await expect(console38.locator('[data-action=shutter]')).toBeDisabled();
@@ -642,7 +639,7 @@ try {
   // Looking ahead follows playback, including a test freeze or a replay.
   const aheadStatus = await sensor.locator('.cam-clock small').textContent();
   expect(['Paused', 'Live', 'Replay']).toContain(aheadStatus);
-  await expect(sensor.locator('.cam-subject strong')).toHaveText(aheadStatus);
+  await expect(sensor.locator('.cam-subject strong')).toHaveText(aheadStatus === 'Live' ? '' : aheadStatus);
   await expect(sensor.locator('.cam-data')).toContainText('ahead');
   await expect(sensor.locator('.cam-data')).toContainText(/HORIZON \d+ km|GROUND \d+ km/);
   await expect(sensor.locator('[data-action=shutter]')).toBeDisabled();
@@ -679,7 +676,7 @@ try {
   await expect(slider).toBeVisible();                                                // on a target it reads the look's own depression
   await poll(sliderAt).toBeLessThan(-8);
   await page.keyboard.press('h');
-  await expect(sensor.locator('.cam-subject strong')).toHaveText(aheadStatus);
+  await expect(sensor.locator('.cam-subject strong')).toHaveText(aheadStatus === 'Live' ? '' : aheadStatus);
   await page.locator('.wf-camera [data-action=exit]').click();
   await expect(sensor).toBeHidden();
   await page.evaluate(id => window.CA.test.openCamera(id), flown.asset);

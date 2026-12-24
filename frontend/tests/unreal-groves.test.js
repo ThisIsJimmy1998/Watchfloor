@@ -52,6 +52,10 @@ test('a native stand keeps its source poses and only masks selected roots after 
   assert.deepEqual(sample(group,32,9,22),narrow);
   assert.equal(sample(group,0,9,22).length,1);
   assert.equal(sample(group,32,9,2500).length,0);
+  // The survey claims the centre root after prepareGroves captured it.
+  mesh.userData.instanceView={scale:(x,z)=>x===32 && z===9 ? 0 : 1};
+  assert.equal(sample(group,32,9,22).length,0);
+  assert.equal(sample(group,0,9,22).length,1);
   let freed=false;
   mask.addEventListener('dispose',()=>{freed=true;});
   mesh.dispose();

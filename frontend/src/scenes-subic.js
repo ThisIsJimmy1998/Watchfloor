@@ -20,7 +20,27 @@ import {outerLinks, westStreets} from './subic-routes.js';
 import {millRoof, mills, outerVillages, millBelts} from './subic-mills.js';
 import {arrivals, dispatchRoutes, freightApron, roadRamps, workLot} from './subic-works.js';
 
+import {siteDetail} from './site-detail.js';
+import fabrication from './subic-works-fabrication.js';
+import stores from './subic-works-stores.js';
+
 const deck = 3.8;
+
+// Preserve the original bay centres and apron markings under each Blender hall.
+export function wharfShops(group, d) {
+  function hall(name, asset, x, z, length, width, doors, apron) {
+    d.claim(x, z, length, width);
+    siteDetail(group, name, asset, [[x, deck, z]]);
+    const at = z + (width + apron) / 2;
+    for (let i = 0; i < doors; i++) {
+      const u = x + length * ((i + .5) / doors - .5);
+      d.plate(u, at, 10, apron, P.fresh, .04);
+      for (const side of [-1, 1]) d.plate(u + side * 4, at, .2, apron, P.white, .07);
+    }
+  }
+  hall('North wharf stores', stores, -65, -357, 99, 32, 3, 12);
+  hall('Quay fabrication hall', fabrication, 40, -8, 105, 39, 4, 11);
+}
 const wharf = [
   [-1430, -170], [-1250, -275], [-310, -275], [-80, -400],
   [95, -400], [120, -600], [235, -600], [235, -350], [90, -210],
@@ -94,9 +114,7 @@ function yard(d, trees) {
   for (const z of [22, 145, 292]) d.portalCrane(404, z, {yaw: Math.PI / 2, slew: -1.6 + hash(z) * .6, paintOf: P.craneRed, jib: 51});
   d.rails(-185, -69, 353, -69);
   for (const x of [-96, 264]) d.portalCrane(x, -69, {slew: 1.1, paintOf: P.orange});
-  d.shed(-65, -357, 99, 32, 11, {roof: P.white, seed: 14, doors: 3, apron: 12});
   d.containers(200, -463, 8, 4, 2, {yaw: Math.PI / 2, seed: 23});
-  d.shed(40, -8, 105, 39, 10, {roof: P.roofGrey, doors: 4, seed: 22, apron: 11});
   carPark(d,184,15,31,2,40,.45);
 }
 
@@ -127,6 +145,7 @@ export function buildSubicScene(place, world = null, {lightsOf, lightMesh} = {})
   const lights = lightsOf?.(), works=draft({lights});
   const trees=[];
   yard(works, trees);
+  wharfShops(group, works);
   cargoTransfer(works, lights);
   apronServices(works, lights);
   coastalBatches(works.build(group, deck, weatheredWorks()));

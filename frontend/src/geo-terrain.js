@@ -1,5 +1,5 @@
-// The land of the theatre drawn from surveyed data: heights, a cloud-free picture from orbit and a land-cover map, cut
-// into tiles (geo-tiles.js) and drawn finer the closer the lens can see, in one instanced call for the whole country.
+// The flight mesh (geo-relief.js) stays fixed as the photographs and land cover
+// (geo-tiles.js) sharpen. Stores without a baked mesh use the legacy tile grids.
 //
 // A vertex is a tile's own node, put on the picture's frame (world-frame.js) by a quadratic of its latitude and
 // longitude, raised by the tile's height and lowered by the Earth's fall like everything else (earth-curve.js). The
@@ -20,9 +20,11 @@ import {landAt} from './region.js';
 import {skyUniforms, skyGLSL} from './sky-model.js';
 import {canopyUniform, CANOPY_SPAN} from './canopy-shade.js';
 import {TILE} from './geo-worker.js';
+import {drawRelief, reliefWidth} from './geo-relief.js';
+import {PROFILE, stitchEdges} from './geo-seams.js';
 import {createTileStore, sideOf, texelOf, heightIn, coverIn, TOP_DEPTH, WEST, SOUTH, M_DEGREE} from './geo-tiles.js';
 
-const EARTH = 6371008.8, PADS = 16, MOST = 128, ROOM = 80, FALL = 24000, APRON = 1100;
+const EARTH = 6371008.8, PADS = 16, MOST = 128, ROOM = 76, FALL = 24000, APRON = 1100;
 const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 // ------------------------------------------------------------------------------------------------ the tiles' shape
@@ -87,11 +89,16 @@ export function padded(pads, x, z, h) {
 const vertexPars = /* glsl */`
 precision highp sampler2DArray;
 attribute vec4 gA, gB, gC, gD;               // the tile's quadratic, then its slot, its side in metres, its skirt
+attribute vec4 gMap;  // UV offset, scale, and section of a fixed flight patch
+uniform highp sampler2D gRelief;
 uniform sampler2DArray gHeight;
+uniform highp sampler2D gProfile;
 uniform vec4 gPadBox[${PADS}], gPadBend[${PADS}], gPadTurn[${PADS}]; // a place's rectangle; its level, its shift, the breadth of its verge
 uniform vec4 gSight;                         // a point, and the cone about it the ground stays under: its slope and its height there
 uniform highp sampler2D gRims;
 varying vec3 wfWorld, gTile;
+varying vec4 gBase;
+varying vec2 gSlope;
 varying float gHigh;
 float gRim(int i, vec4 b, vec2 p) {
   vec2 f = clamp((p - b.xy) / (b.zw - b.xy), 0., 1.);
@@ -115,16 +122,62 @@ float gPad(vec2 at, float h) {
   }
   return max(h, .5);
 }
+vec4 gSample(int start, ivec2 ij) {
+  int k = start + ij.y*33 + ij.x;
+  return floor(texelFetch(gRelief, ivec2(k % ${reliefWidth}, k / ${reliefWidth}), 0) * 255. + .5);
+}
+float gMetres(vec4 t) { return .25 * dot(t.rg, vec2(1.,256.)); }
 vec3 gPlace() {
   vec2 q = position.xy;
+  // A loaded parent may stand in for just one missing child. Keep the
+  // original height samples, including the common edge and its skirt.
+  bool fixedGrid = gD.w < 0.;
+  int row = int(gD.w) / 16;
+  float code = mod(gD.w, 16.);
+  float quarter = mod(code, 8.);
+  float count = code >= 8. ? 8. : quarter > .5 ? 16. : 32.;
+  vec2 ij = floor(q * count + .5);
+  if (fixedGrid) {
+    float pieces = gMap.w < .5 ? 1. : gMap.w < 4.5 ? 2. : 4.;
+    float part = max(0.,gMap.w - (pieces == 2. ? 1. : 5.));
+    q = (position.xy + vec2(mod(part,pieces),floor(part/pieces))) / pieces;
+  } else if (quarter > .5) {
+    float part = quarter - 1.;
+    q = floor(q * 16. + .5) / 32. + .5 * vec2(mod(part, 2.), floor(part / 2.));
+  }
   vec2 at = gA.xy + q.x * gA.zw + q.y * gB.xy + q.x * q.y * gB.zw + q.x * q.x * gC.xy + q.y * q.y * gC.zw;
-  float h = texelFetch(gHeight, ivec3(ivec2(q * ${TILE.H - 1}. + .5), int(gD.x + .5)), 0).r;
+  float h;
+  gBase = vec4(0.,0.,0.,-1.);
+  gSlope = vec2(0.);
+  if (fixedGrid) {
+    int start = int(-gD.w - 1.) * 1089;
+    ivec2 cell = ivec2(q * 32. + .5);
+    vec4 t = gSample(start, cell);
+    h = gMetres(t);
+    float rgb = dot(t.ba, vec2(1.,256.));
+    vec3 srgb = vec3(floor(rgb/2048.),mod(floor(rgb/32.),64.),mod(rgb,32.)) / vec3(31.,63.,31.);
+    gBase = vec4(srgb * srgb, step(.125,h));
+    ivec2 lo = max(cell-1,ivec2(0)), hi = min(cell+1,ivec2(32));
+    gSlope = vec2(gMetres(gSample(start,ivec2(hi.x,cell.y))) - gMetres(gSample(start,ivec2(lo.x,cell.y))),
+                  gMetres(gSample(start,ivec2(cell.x,hi.y))) - gMetres(gSample(start,ivec2(cell.x,lo.y))))
+            * 32. / (vec2(hi-lo) * vec2(length(gA.zw),length(gB.xy)));
+  } else {
+    h = texelFetch(gHeight, ivec3(ivec2(q * ${TILE.H - 1}. + .5), int(gD.x + .5)), 0).r;
+    if (ij.y == 0. || ij.y == count) {
+      h = texelFetch(gProfile, ivec2(int(ij.x) + (ij.y == 0. ? 0 : ${TILE.H}), row), 0).r;
+    } else if (ij.x == 0. || ij.x == count) {
+      h = texelFetch(gProfile, ivec2(int(ij.y) + (ij.x == 0. ? ${2*TILE.H} : ${3*TILE.H}), row), 0).r;
+    }
+  }
   gHigh = h;
   h = gPad(at, h);
   if (gSight.z > 0.) h = min(h, gSight.w + gSight.z * distance(at, gSight.xy));
-  gTile = vec3(q, gD.x);
+  gTile = vec3(fixedGrid ? gMap.xy + position.xy * gMap.z : q, gD.x);
   wfWorld = vec3(at.x, h, at.y);
-  return vec3(at.x, h - position.z * gD.z, at.y);
+  // Interior splits are for texture coordinates only. Never extrude an
+  // extra skirt across the middle of a patch as its imagery resolves.
+  float skirt = fixedGrid && min(q.x,q.y) > 0. && max(q.x,q.y) < 1. ? 0. : position.z;
+  return vec3(at.x, h - skirt * gD.z, at.y);
 }
 `;
 // What both passes read: where there is land. The sea's own surface shows through everywhere else.
@@ -132,10 +185,13 @@ const landPars = /* glsl */`
 precision highp sampler2DArray;
 uniform sampler2DArray gCover;
 uniform sampler2D gDetail;
+uniform vec4 gRunway[4], gHalfWidth;
 uniform vec4 gHole[${PADS}], gPadTurn[${PADS}];
 uniform vec4 gPadBox[${PADS}];
 uniform sampler2D gShore; uniform vec4 gShoreBox;   // the sea's own chart of the shore (world-ground.js): metres, land negative
 varying vec3 wfWorld, gTile;
+varying vec4 gBase;
+varying vec2 gSlope;
 varying float gHigh;
 vec2 gCell(vec2 q, float n) { return (q * (n - 1.) + .5) / n; }
 float gOffshore(vec2 p) { vec2 q = (p - gShoreBox.xy) / gShoreBox.zw; return gShoreBox.z <= 0. || max(abs(q.x - .5), abs(q.y - .5)) > .46 ? 1e4 : texture(gShore, q).r; }
@@ -148,6 +204,16 @@ bool gNarrow(vec2 p) {
 }
 // (a place has the ground of its own rectangle, and off its open sides the sea: not the dry land beyond them, which it does not lay)
 bool gGone(vec2 at) {
+  // Cut at fragment precision in both the colour and the range passes.
+  // A coarse triangle must never bury approach markings or pavement.
+  for (int i = 0; i < 4; i++) {
+    float halfWidth = gHalfWidth[i];
+    if (halfWidth <= 0.) break;
+    vec4 ends = gRunway[i];
+    vec2 axis = ends.zw - ends.xy, d = at - ends.xy;
+    float along = dot(d, axis) / dot(axis, axis);
+    if (along >= 0. && along <= 1. && length(d - axis * along) <= halfWidth) return true;
+  }
   for (int i = 0; i < ${PADS}; i++) {
     vec4 b = gHole[i], q = gPadBox[i], t = gPadTurn[i];
     if (b.z <= b.x) continue;
@@ -165,9 +231,13 @@ const landHead = /* glsl */`
   // the cover map's cells are ten metres across: bend the way they are read, by less than a cell, and their corners go
   vec4 bendAt = texture(gDetail, wp / 137.);
   float cellM = gCellM;
-  vec3 gUv = vec3(gTile.xy, floor(gTile.z + .5));
+  bool unpainted = gTile.z < -.5;
+  vec3 gUv = vec3(gTile.xy, max(0.,floor(gTile.z + .5)));
   vec2 gWarp = (bendAt.rb - .5) * min(.9, 16. / cellM) / ${TILE.C}. * (1. - smoothstep(4., 16., px));
   vec4 cover = texture(gCover, gUv + vec3(gWarp, 0.));
+  if (unpainted) cover = vec4(0.);
+  // A low-resolution water texel cannot cut a hole through a ridge.
+  if (gBase.a >= 0.) cover.a = gBase.a < .5 ? 1. : min(cover.a, .5);
   if (gGone(wp)) discard;
   // The sea is the water engine's and shows through the land's own gaps. Up a river or a creek too narrow for its chart it
   // draws none, and the water is this surface's.
@@ -197,11 +267,13 @@ const surfaceBody = /* glsl */`
   vec2 nodeAt = gCell(gTile.xy, ${TILE.N}.);
   vec4 slopeAt = texture(gNormal, vec3(nodeAt, gUv.z));
   vec2 slope = slopeAt.rg * 2. - 1.; slope = sign(slope) * slope * slope * 3.;
-  float hollow = slopeAt.b * 2. - 1., steep = length(slope);
+  if (gBase.a >= 0.) slope = gSlope;
+  float hollow = unpainted ? 0. : slopeAt.b * 2. - 1., steep = length(slope);
   // the picture from orbit is seen through the whole of the air: take the blue of that away. geo-worker.js has drawn its
   // edges up steep, the edges of fields, tracks and river bars
   vec4 seen = texture(gColour, gUv + vec3((texture(gDetail, wp / 31.).rb - .5) * min(1., 7. / cellM) / ${TILE.C}. * (1. - smoothstep(1., 5., px)), 0.));
   vec3 broadly = texture(gColour, gUv, 3.).rgb;
+  if (unpainted) { seen = vec4(gBase.rgb,0.); broadly = gBase.rgb; }
   vec3 col = max(seen.rgb + .35 * (seen.rgb - broadly) - vec3(.0015, .0075, .0125), seen.rgb * .3) * vec3(1.5, 1.26, 1.1);
   // (coral rock and river sand are pale, and no paler than that)
   { float pale = gLum(col); col *= mix(vec3(1.), vec3(.9, 1., 1.17), smoothstep(.12, .3, pale)) / (1. + 2.1 * max(0., pale - .17)); }
@@ -264,7 +336,7 @@ const surfaceBody = /* glsl */`
   float rock = smoothstep(.75, 1.5, steep + .5 * (g2.r - .5) + .3 * (g1.r - .5)) * dry * (1. - .8 * treed) * (1. - smoothstep(-.05, .3, green));
   col = mix(col, mix(vec3(.12, .105, .085), vec3(.27, .245, .205), g1.r) * (.75 + .5 * g0.b), rock * .6);
   // ---- built-up ground: roofs, yards and the shade between them, as fine as the lens can part them
-  vec4 ways = texture(gWays, gUv);
+  vec4 ways = unpainted ? vec4(0.) : texture(gWays, gUv);
   float roofs = ways.a, blocks = 1. - smoothstep(2.5, 8., max(px, .3 * wide));
   vec2 lot = mat2(.94, .342, -.342, .94) * (wp + 9. * (g2.rb - .5)) / vec2(13., 10.);
   vec4 plot = texelFetch(gDetail, ivec2(mod(floor(lot), 512.)), 0); vec2 inLot = abs(fract(lot) - .5);
@@ -273,9 +345,9 @@ const surfaceBody = /* glsl */`
   vec3 yard = mix(vec3(.10, .105, .055), vec3(.21, .185, .14), g1.r);
   vec3 fabric = mix(yard, sheet * (.7 + .6 * plot.b), roofEdge * step(.3, plot.r + .25 * town));
   fabric *= mix(1., clamp(light / .13, .55, 1.6), .7);
-  col = mix(col, fabric, town * blocks * dry * (1. - gBuilt) * .8);
+  col = mix(col, fabric, town * blocks * dry * .8 * (1. - .7 * near));
   // where the real roofs stand up the ground between them is yards; from farther off they lift the picture's own grey
-  col = mix(col, mix(col, yard, .5), town * gBuilt * near * .6);
+  col = mix(col, mix(col, yard, .5), town * near * .6);
   col = mix(col, mix(vec3(.235, .22, .20), vec3(.38, .36, .33), g2.r), clamp(roofs * 1.1, 0., .8) * smoothstep(2., 9., px) * dry * .5);
   // ---- roads, and the paving of airfields that no hand-built scene lays
   float toM = gCellM * ${(4 / 127 * 255).toFixed(4)};                     // a distance code's whole range, metres
@@ -357,7 +429,7 @@ function terrainMaterial(uniforms) {
     Object.assign(shader.uniforms, uniforms, skyUniforms, {wfHasSky: {get value() { return skyUniforms.wfSkyMap.value ? 1 : 0; }, set value(v) {}}});
     shader.vertexShader = vertexPars + 'flat varying float gCellM;\n' + shader.vertexShader.replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0., 1., 0.);')
       .replace('#include <begin_vertex>', 'gCellM = gD.y; vec3 transformed = gPlace();');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + landPars + surfacePars + 'uniform float gBuilt;\n')
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + landPars + surfacePars)
       .replace('#include <color_fragment>', landHead + surfaceBody)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(.96, .7, gGloss * step(wfSensor, .5));')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gNorm, 0.)).xyz);');
@@ -376,11 +448,15 @@ function rangeMaterial(uniforms) {
 
 // ------------------------------------------------------------------------------------------------------ the engine
 export function createGeoTerrain(store = createTileStore()) {
-  const uniforms = {gHeight: {value: store.textures.height}, gNormal: {value: store.textures.normal}, gColour: {value: store.textures.colour}, gCover: {value: store.textures.cover}, gWays: {value: store.textures.ways},
-    gDetail: {value: store.grit}, wfCanopyMap: canopyUniform(), wfSensor: look.sensor, gLights: {value: 0}, gSnow: {value: 0}, gShore: {value: null}, gShoreBox: {value: new THREE.Vector4()}, gBuilt: {value: 0}, gSky: {value: new THREE.Color(.3, .38, .5)}, gSight: {value: new THREE.Vector4()},
+  const uniforms = {gRelief: {value: null}, gHeight: {value: store.textures.height}, gNormal: {value: store.textures.normal}, gColour: {value: store.textures.colour}, gCover: {value: store.textures.cover}, gWays: {value: store.textures.ways},
+    gDetail: {value: store.grit}, wfCanopyMap: canopyUniform(), wfSensor: look.sensor, gLights: {value: 0}, gSnow: {value: 0}, gShore: {value: null}, gShoreBox: {value: new THREE.Vector4()}, gSky: {value: new THREE.Color(.3, .38, .5)}, gSight: {value: new THREE.Vector4()},
+    gRunway: {value: Array.from({length: 4}, () => new THREE.Vector4())}, gHalfWidth: {value: new THREE.Vector4(0, 0, 0, 0)},
     gPadBox: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gPadBend: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gPadTurn: {value: Array.from({length: PADS}, () => new THREE.Vector4(0, 0, 1, 0))}, gHole: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))},
     gEdge: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))}, gEdgeColour: {value: new THREE.Color(0x68735a)}, gRims: {value: null}};
   const rims = new THREE.DataTexture(new Float32Array(RIM * PADS), RIM, PADS, THREE.RedFormat, THREE.FloatType); rims.needsUpdate = true; uniforms.gRims.value = rims;
+  const profiles = new THREE.DataTexture(new Float32Array(PROFILE * MOST), PROFILE, MOST, THREE.RedFormat, THREE.FloatType);
+  uniforms.gProfile = {value: profiles};
+  const flatness = [], previous = [], codes = [];
   const paint = terrainMaterial(uniforms), range = rangeMaterial(uniforms), group = new THREE.Group();
   group.name = 'surveyed land';
   // Two cuts of the same tile: the fine one, and a quarter as fine for ground flat enough not to need it.
@@ -393,6 +469,44 @@ export function createGeoTerrain(store = createTileStore()) {
     group.add(mesh);
     return {mesh, data, g};
   });
+  // Allocate additional instance batches only for views that need them.
+  // The surface cache limit must never drop geometry from the frame.
+  const batches = [[], [], []], BATCH = 256, stride = 20;
+  let patches = 0;
+  function makeBatch(n) {
+    const g = tileGrid(n), data = new THREE.InstancedInterleavedBuffer(new Float32Array(BATCH * stride), stride, 1);
+    data.setUsage(THREE.DynamicDrawUsage);
+    ['gA','gB','gC','gD','gMap'].forEach((name,i) => g.setAttribute(name,new THREE.InterleavedBufferAttribute(data,4,4*i)));
+    const mesh = new THREE.Mesh(g, paint);
+    mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.renderOrder = 1; mesh.name = 'flight terrain';
+    group.add(mesh);
+    return {g,mesh,data};
+  }
+  function fixedPicture() {
+    uniforms.gRelief.value = store.relief.texture;
+    for (const cut of cuts) cut.mesh.visible = false;
+    const counts = [0,0,0];
+    patches = drawRelief(store.relief, store.nodes, seen, (p, photo, piece, x, y, size) => {
+      const k = piece === 0 ? 0 : piece <= 4 ? 1 : 2, i = counts[k]++;
+      const batch = batches[k][Math.floor(i/BATCH)] ??= makeBatch(32 >> k);
+      const a = batch.data.array, o = (i % BATCH)*stride;
+      a.set(placed(p).at, o);
+      a[o+12] = photo?.slot ?? -1;
+      a[o+13] = photo ? texelOf(photo.z) : p.size * M_DEGREE / 32;
+      a[o+14] = Math.max(6,p.size * M_DEGREE * .012);
+      a[o+15] = -1-p.id;
+      const scale = photo ? p.size / photo.size : 1;
+      a[o+16] = photo ? (p.x + x)*scale - photo.x : 0;
+      a[o+17] = photo ? photo.y+1 - (p.y+1-y)*scale : 0;
+      a[o+18] = scale*size;
+      a[o+19] = piece;
+    });
+    batches.forEach((list,k) => list.forEach(({mesh,g,data},j) => {
+      g.instanceCount = Math.min(BATCH,Math.max(0,counts[k]-BATCH*j));
+      mesh.visible = g.instanceCount > 0;
+      if (mesh.visible) { data.clearUpdateRanges(); data.addUpdateRange(0,stride*g.instanceCount); data.needsUpdate = true; }
+    }));
+  }
   const laid = [];
   let frame = null, pads = [], ready = false, chosen = [], viewed = null, leaves = 0;
   const planes = new THREE.Frustum(), clip = new THREE.Matrix4(), ball = new THREE.Sphere(), eye = new THREE.Vector3();
@@ -403,6 +517,7 @@ export function createGeoTerrain(store = createTileStore()) {
   function padShift(p) {
     if (p.cling) return 0;
     const x = (p.box[0] + p.box[2]) / 2, z = (p.box[1] + p.box[3]) / 2;
+    if (store.relief) return p.level - surveyed(x,z);
     let a = anchors.get(p);
     if (!a || a.frame !== frame.id || a.x !== x || a.z !== z || a.index !== store.index) {
       a = {frame: frame.id, x, z, index: store.index, depth: -1, height: null, version: -1};
@@ -437,30 +552,50 @@ export function createGeoTerrain(store = createTileStore()) {
   const from = n => { const p = placed(n), dx = Math.max(p.x0 - eye.x, 0, eye.x - p.x1), dz = Math.max(p.z0 - eye.z, 0, eye.z - p.z1), up = Math.max(0, eye.y - (n.known ? n.high : 0)); return Math.sqrt(dx * dx + dz * dz + up * up); };
   // Whether the region's own coast has land in a square of the world.
   const unmapped = n => n.unmapped ??= (() => { for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) if (landAt(n.south + (j + .5) / 16 * n.size, n.west + (i + .5) / 16 * n.size)) return true; return false; })();
-  // Choose the tiles for a picture: as deep as the lens can tell apart, no deeper than what has arrived. A tile gives
-  // way to its four children only when every one of them that shows is here, so the country never has a hole in it.
+  const quadrants = [];
+  // Keep the detailed quadrants already visible while a neighbouring
+  // quadrant streams in. Falling all the way back to a single ancestor
+  // used to replace an entire mountain range on every small pan.
   function choose(sharp) {
     chosen = []; let whole = true;
     const wants = []; leaves = 0;
-    // Returns whether the tile's ground is covered by what is chosen, here or below it.
+    const draw = (n, part = 0) => {
+      if (n.sea < 1) { quadrants[chosen.length] = part; chosen.push(n); }
+    };
     const visit = n => {
       if (n.depth < 0 || !seen(n)) return true;
       const far = from(n), here = n.state === 'ready', mark = chosen.length;
       if (n.z < n.depth && texelOf(n.z) > sharp * Math.max(far * viewed.angle, viewed.pixel)) {
-        let all = true;
-        for (const k of store.childrenOf(n)) { if (!k.known) { k.high = n.high; k.known = n.known; } if (!visit(k)) all = false; }
-        if (all) return true;
-        // (what of it has come is not drawn beside it: the coarser tile stands in for all four)
+        let mask = 0;
+        const children = store.childrenOf(n);
+        for (let i = 0; i < 4; i++) {
+          const k = children[i];
+          if (!k.known) { k.high = n.high; k.known = n.known; }
+          if (!visit(k)) mask |= 1 << i;
+        }
+        if (!mask) return true;
+        if (here) {
+          if (chosen.length === mark && mask === 15) draw(n);
+          else for (let i = 0; i < 4; i++) if (mask & (1 << i)) draw(n, i + 1);
+          return true;
+        }
         chosen.length = mark;
       } else leaves++;
-      n.used = store.clock;
-      if (!here) { wants.push([n, n.z * 1e7 + far]); return false; }
-      if (n.sea < 1) chosen.push(n);
+      if (!here) { if (n.z !== TOP_DEPTH) wants.push([n, n.z * 1e7 + far]); return false; }
+      draw(n);
       return true;
     };
     const s = sideOf(TOP_DEPTH), span = viewed.reach / M_DEGREE, at = toGeo(frame, eye.x, eye.z), wide = span / Math.max(.3, Math.cos(at.lat * Math.PI / 180));
     for (let y = Math.floor((at.lat - span - SOUTH) / s); y <= Math.floor((at.lat + span - SOUTH) / s); y++) for (let x = Math.floor((at.lon - wide - WEST) / s); x <= Math.floor((at.lon + wide - WEST) / s); x++) {
       const root = store.node(TOP_DEPTH, x, y);
+      // Warm the surrounding horizon before it rotates into the lens.
+      // A missing root otherwise switches every visible tile to fallback.
+      if (root.depth >= 0 && root.state === 'none' &&
+          (seen(root) || from(root) < Math.min(viewed.reach, (viewed.horizon || 0) + 235000))) {
+        wants.push([root, (seen(root) ? 2e7 : 2.9e7) + from(root)]);
+      }
+      // With permanent relief the visit only schedules surface detail.
+      if (store.relief) { visit(root); continue; }
       // (land the survey has no file for at all: the region's own country must draw this picture)
       if (root.depth < 0 && seen(root) && unmapped(root)) whole = false;
       else if (!visit(root) && unmapped(root)) whole = false;      // (a square of open sea is not waited for)
@@ -482,15 +617,19 @@ export function createGeoTerrain(store = createTileStore()) {
     let sharp = 1.7, found = choose(sharp);
     // (a picture that wants more tiles than there is room for is drawn a little coarser, all over)
     for (let i = 0; i < 8 && leaves > ROOM; i++) found = choose(sharp *= 1.3);
-    // (the broad tiles first, for as many as may be asked at once; the workers serve the last asked first)
-    found.wants.sort((a, b) => a[1] - b[1]); found.wants.length = Math.min(found.wants.length, 72);
-    for (const [n] of found.wants.reverse()) store.want(n);
-    ready = found.whole;
+    // Protect the actual picture, never the speculative visits made
+    // while sizing it. Keep a coarse safety net even after zooming in.
+    for (const n of chosen) n.used = store.clock;
+    found.wants.sort((a, b) => a[1] - b[1]);
+    for (const [n] of found.wants) store.want(n);
+    ready = !!store.relief || found.whole;
     pads = places;
     uniforms.gDetail.value = store.grit;
     uniforms.gLights.value = lights;
     uniforms.gSky.value.setRGB(.34, .43, .56).multiplyScalar(daylight);
-    if (sight) uniforms.gSight.value.set(sight.x, sight.z, sight.slope, sight.height); else uniforms.gSight.value.set(0, 0, 0, 0);
+    // A free camera used to carve a travelling cone out of the mountain
+    // below it. Keep only the line-of-sight adjustment for a cued subject.
+    if (sight && !(curved && store.relief)) uniforms.gSight.value.set(sight.x, sight.z, sight.slope, sight.height); else uniforms.gSight.value.set(0, 0, 0, 0);
     if (edge) uniforms.gEdgeColour.value.copy(edge);
     for (let i = 0; i < PADS; i++) {
       const p = pads[i];
@@ -501,26 +640,54 @@ export function createGeoTerrain(store = createTileStore()) {
       laid[i] = p;
       uniforms.gHole.value[i].fromArray(p.hole || [1, 1, -1, -1]); uniforms.gEdge.value[i].fromArray(p.turn ? [1, 1, -1, -1] : p.hole || p.box);
     }
+    let strip = 0;
+    uniforms.gHalfWidth.value.set(0, 0, 0, 0);
+    for (const p of pads) if (p.runways) for (const r of p.runways) {
+      if (strip >= uniforms.gRunway.value.length) break;
+      uniforms.gRunway.value[strip].fromArray(r.ends);
+      uniforms.gHalfWidth.value.setComponent(strip++, r.width / 2);
+    }
+    if (store.relief) { fixedPicture(); return ready; }
     const counts = [0, 0];
-    for (const n of chosen) {
+    let rebuild = previous.length !== chosen.length;
+    previous.length = chosen.length;
+    for (let i = 0; i < chosen.length; i++) {
+      const n = chosen[i];
       const flat = n.rough < Math.max(.25, .7 * from(n) * viewed.angle) ? 1 : 0, cut = cuts[flat], a = cut.data.array, o = 16 * counts[flat]++, p = placed(n), side = n.size * M_DEGREE;
-      a.set(p.at, o); a[o + 12] = n.slot; a[o + 13] = side / TILE.C; a[o + 14] = Math.max(6, side * .012);
+      const code = flat * 8 + quadrants[i];
+      if (previous[i] !== n.heights || codes[i] !== code) rebuild = true;
+      previous[i] = n.heights; codes[i] = code; flatness[i] = flat;
+      a.set(p.at, o); a[o + 12] = n.slot; a[o + 13] = side / TILE.C; a[o + 14] = Math.max(6, side * .012); a[o + 15] = i * 16 + code;
+    }
+    if (rebuild && chosen.length) {
+      stitchEdges(chosen, quadrants, flatness, profiles.image.data);
+      profiles.needsUpdate = true;
     }
     cuts.forEach((c, i) => { c.g.instanceCount = counts[i]; c.mesh.visible = counts[i] > 0; c.data.clearUpdateRanges(); c.data.addUpdateRange(0, 16 * counts[i]); c.data.needsUpdate = true; });
     return ready;
   }
   // The survey's height at a place of the frame, metres above the sea; null where nothing is loaded.
-  function surveyed(x, z) { if (!frame) return null; const g = toGeo(frame, x, z), n = store.under(g.lat, g.lon); return n ? heightIn(n, g.lat, g.lon) : null; }
+  function surveyed(x, z) {
+    if (!frame) return null;
+    const g = toGeo(frame, x, z);
+    if (store.relief) return store.relief.height(g.lat,g.lon);
+    const n = store.under(g.lat, g.lon);
+    return n ? heightIn(n, g.lat, g.lon) : null;
+  }
+  function wetAt(x,z) {
+    const g = toGeo(frame,x,z);
+    return store.relief.water(g.lat,g.lon);
+  }
   // The height of the ground as it is drawn there.
   function heightAt(x, z) { const h = surveyed(x, z); return h == null ? 0 : padded(pads, x, z, h); }
   // [share wooded, cropped, built, water (above .75 the sea)] at a place of the frame; null where nothing is loaded.
   function coverAt(x, z, out) { if (!frame) return null; const g = toGeo(frame, x, z), n = store.under(g.lat, g.lon); return n?.cover ? coverIn(n, g.lat, g.lon, out) : null; }
   // How far the ground at a place has been moved from the survey's height there by the places round it.
   const bend = (x, z, h) => padded(pads, x, z, h) - h;
-  function setPass(mask) { for (const c of cuts) c.mesh.material = mask ? range : paint; }
-  function dispose() { for (const c of cuts) c.g.dispose(); paint.dispose(); range.dispose(); rims.dispose(); store.dispose(); }
-  return {group, uniforms, update, bend, geoOf: (x, z) => toGeo(frame, x, z), heightAt, surveyed, coverAt, setPass, dispose, store, upload: renderer => store.upload(renderer, ready ? 10 : 48), get ready() { return ready; },
-    stats: () => ({tiles: chosen.length, leaves, depth: chosen.reduce((d, n) => Math.max(d, n.z), 0), pending: store.pending() + store.building(), held: store.held(), state: store.state})};
+  function setPass(mask) { for (const m of group.children) m.material = mask ? range : paint; }
+  function dispose() { for (const m of group.children) m.geometry.dispose(); store.relief?.texture.dispose(); paint.dispose(); range.dispose(); rims.dispose(); profiles.dispose(); store.dispose(); }
+  return {group, uniforms, update, bend, geoOf: (x, z) => toGeo(frame, x, z), heightAt, surveyed, coverAt, wetAt, setPass, dispose, store, upload: renderer => store.upload(renderer, ready ? 2 : 6), get ready() { return ready; },
+    stats: () => ({surveyed: ready, patches, tiles: chosen.length, leaves, depth: chosen.reduce((d, n) => Math.max(d, n.z), 0), pending: store.pending() + store.building(), held: store.held(), state: store.state})};
 }
 
 // Where a scene leaves the country round it to the survey: an airfield on a plain is its own ground inside the fence and
@@ -636,6 +803,9 @@ export function padsOf(scenes, kept, coastOf = null) {
       // stray island)
       if (coast) coast.cut.forEach((cut, i) => { if (!cut) hole[i] = box[i] + (i < 2 ? -1 : 1) * Math.min(6500, coast.reach); });
       kept.set(id, p = {box, level: plain ? (ground.claim?.level ?? ground.plainLevel ?? 3.02) - .32 : level - .06, shift: null, apron: plain ? 1500 : APRON, hole: plain ? null : hole, plain, cling: !!ground.claim, isle: !main && !plain, key,
+        runways: ground.runways?.map(({start, end, width}) => ({
+          ends: [x + start[0], z + start[1], x + end[0], z + end[1]], width
+        })),
         fence: fence?.map(([u, v]) => [u + x, v + z]) ?? null, rim: null});
       // (a place on hills or a plateau meets the country at the height its own ground has all along its edge)
       if (main && !fence && ground.heightAt) {
