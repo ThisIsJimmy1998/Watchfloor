@@ -1,4 +1,4 @@
-"""Bundle a self-contained WebGL edition after npm ci and npm run build."""
+"""Export the 2D interface and watch data for testing. 3D views require the local Unreal service."""
 import argparse
 import base64
 from html import escape

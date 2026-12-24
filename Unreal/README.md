@@ -38,7 +38,7 @@ npx playwright install chromium
 npm run test:protocol
 ```
 
-The last command uses simulated frame responses. To check live images, close other players, launch an isolated source build with fresh saves and run the native checks in a second terminal.
+The last command uses simulated frame responses. It also verifies that the [Mac smoke test](../macos/README.md#check-a-local-build) rejects a uniform globe image and an aircraft frame with flat depth. To check live images, close other players, launch an isolated source build with fresh saves and run the native checks in a second terminal.
 
 ```bash
 WATCHFLOOR_DATA_DIR="$(mktemp -d)" bash "Launch Unreal Camera.command"

@@ -141,7 +141,7 @@ function render(root, payload, api) {
     saves: {store: saveStore, show: showSaves, save: saveWatch, load: loadSave, quick: quickSave, now: () => watchNow(), pictures: () => pictures()},
     // the sitting at a sensor, while one is open: where it is aimed, and the operator's hands on it
     sensor: () => S.camera,
-    // the globe's baked weather against the rules' density(), read back from the graphics card
+    // the weather grids submitted to Unreal against the watch’s density()
     weatherCheck: points => S.world?.weatherCheck?.(points)};
 }
 

@@ -940,12 +940,14 @@ export function createSensorView(world, {build = buildTargetScene} = {}) {
     // base, a town and its country) lays all the land of its rectangle, and the region draws none of its own there.
     const claims = [];
     for (const e of shown) { const land = mainlandOf(e.ground); if (land && claims.length < 4) claims.push([e.x + land.box[0], e.z + land.box[1], e.x + land.box[2], e.z + land.box[3]]); }
-    // Keep the nearest shoreline in range on a wide view.
-    if (!own && claims.length) {
-      const [x0, z0, x1, z1] = claims[0];
-      ground.chart({frame, aim: {x: (x0 + x1) * .5, z: (z0 + z1) * .5}, scenes: shown});
+    // Wide views still need regional terrain when there is no named site.
+    // Keep the nearest authored shoreline centred when one is present.
+    if (!own) {
+      const bounds=claims[0];
+      const centre=bounds ? {x:(bounds[0]+bounds[2])*.5,z:(bounds[1]+bounds[3])*.5} : aim;
+      ground.chart({frame,aim:centre,scenes:shown});
     }
-    const chart = own || claims.length ? ground.field() : null;
+    const chart = ground.field();
     // A small scenic district may own the buildings, while keeping the
     // regional land underneath its farms and outer streets.
     const cityClaims = claims.slice();

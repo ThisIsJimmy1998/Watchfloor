@@ -16,6 +16,9 @@ final class Player: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     var started = Date()
     var port = 0
     var stopping = false
+    var smokePassed = false
+    var checkingFrame = false
+    var smokeStarted = Date()
     var logURL: URL!
     var status = NSTextField(labelWithString: "Starting Unreal…")
 
@@ -112,7 +115,17 @@ final class Player: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             port = value
             status.stringValue = "Opening Operation Coral Sentry…"
             let options = WKWebViewConfiguration()
-            if check { options.websiteDataStore = .nonPersistent() }
+            if check {
+                options.websiteDataStore = .nonPersistent()
+                guard let url = Bundle.main.url(forResource: "smoke", withExtension: "js"),
+                      let source = try? String(contentsOf: url, encoding: .utf8) else {
+                    fail("Missing smoke test script.")
+                    return
+                }
+                options.userContentController.addUserScript(WKUserScript(source: source,
+                    injectionTime: .atDocumentStart, forMainFrameOnly: true))
+                smokeStarted = Date()
+            }
             options.mediaTypesRequiringUserActionForPlayback = []
             browser = WKWebView(frame: window.contentView!.bounds, configuration: options)
             browser.navigationDelegate = self
@@ -121,12 +134,23 @@ final class Player: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             browser.underPageBackgroundColor = window.backgroundColor
             browser.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
         } else if check {
-            browser.evaluateJavaScript("window.CA?.test?.world?.()?.satellites?.length && document.querySelector('#root:not(:has(#boot))')?.innerText?.trim().length || 0") { [weak self] n, _ in
+            if Date().timeIntervalSince(smokeStarted) > 120 {
+                fail("Timed out checking the packaged renderer. " + status.stringValue)
+                return
+            }
+            guard !checkingFrame, !browser.isLoading else { return }
+            checkingFrame = true
+            browser.evaluateJavaScript("window.watchfloorSmoke?.()") { [weak self] value, error in
                 guard let self, !self.stopping else { return }
-                if let count = n as? Int, count > 25 {
-                    print("Watchfloor UI ready with \(count) characters on port \(self.port)")
+                self.checkingFrame = false
+                if let error { self.fail(error.localizedDescription); return }
+                guard let report = value as? String else { return }
+                self.status.stringValue = report
+                if report.hasPrefix("PASS ") {
+                    self.smokePassed = true
+                    print(report)
                     NSApp.terminate(nil)
-                } else if Date().timeIntervalSince(self.started) > 220 { self.fail("The briefing did not load.") }
+                } else if report.hasPrefix("FAIL ") { self.fail(report) }
             }
         }
     }
@@ -161,6 +185,7 @@ final class Player: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if service.isRunning { service.waitUntilExit() }
         // Only this process's random temporary exchange, never the user's saves.
         try? fm.removeItem(at: session)
+        if check && !smokePassed { exit(EXIT_FAILURE) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

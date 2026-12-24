@@ -28,7 +28,7 @@ try {
     if(!path.startsWith(resolve(web)+sep)) return route.abort();
     try {await route.fulfill({path});} catch {await route.abort();}
   });
-  await page.addInitScript(live=>{
+  function testPeer(live) {
     const original=HTMLCanvasElement.prototype.getContext;
     const fetch=window.fetch.bind(window);
     window.probe={contexts:[],frames:[],fail:false};
@@ -51,23 +51,32 @@ try {
           const size=width*height;
           const data=new ArrayBuffer(4+size*8);
           new DataView(data).setUint32(0,seq,true);
-          new Uint32Array(data,4,size).fill(0xff866644);
-          new Float32Array(data,4+4*size,size).fill(22);
+          const rgb=new Uint32Array(data,4,size), z=new Float32Array(data,4+4*size,size);
+          for (let i=0; i<size; i++) {
+            const x=i%width, y=Math.floor(i/width);
+            rgb[i]=0xff866600+(globe && probe.flat==='colour' ? 0 : ((x+y)%256));
+            z[i]=22+(sensor && probe.flat==='depth' ? 0 : (x+y)*.01);
+          }
           return new Response(data);
         }
       }
       return fetch(path,opts);
     };
-  },live);
-  await page.goto(endpoint.href);
-  await page.waitForFunction(()=>window.CA?.test?.skip);
-  await page.evaluate(()=>{CA.test.skip(); CA.test.pause();});
-  await page.waitForFunction(()=>CA.test.state().nativeGlobe>0);
-  const globe=await page.evaluate(()=>CA.test.state().unreal);
-  assert.equal(globe,true);
-  await page.evaluate(()=>{CA.test.seek(51); CA.test.openCamera('RQ170-1');});
+  }
+  // Run the same frame check that is injected into the packaged WebKit app.
+  const smoke=await readFile(new URL('../../macos/smoke.js',import.meta.url),'utf8');
+  await page.addInitScript({content:'('+testPeer.toString()+')('+live+');\n'+smoke});
+  async function checkPlayer(flat=null) {
+    await page.goto(endpoint.href);
+    await page.evaluate(f=>{probe.flat=f;},flat);
+    const result=await page.waitForFunction(()=>{
+      const report=window.watchfloorSmoke();
+      return /^(PASS|FAIL) /.test(report) && report;
+    },null,{timeout:90000,polling:200});
+    return result.jsonValue();
+  }
   try {
-    await page.waitForFunction(()=>CA.test.sensor()?.stats()?.nativeSample,null,{timeout:45000});
+    assert.match(await checkPlayer(),/^PASS Unreal globe frame \d+ and aircraft frame \d+$/);
   } catch (err) {
     console.error(await page.evaluate(()=>[CA.test.sensor()?.stats(),probe.frames.slice(-3),
       document.querySelector('.wf-camera')?.innerText?.slice(0,200)]));
@@ -86,8 +95,10 @@ try {
     assert.equal(await page.evaluate(()=>CA.test.game().log.shots.length),0);
     await page.evaluate(()=>{probe.fail=false;});
     await page.waitForFunction(()=>CA.test.sensor()?.stats()?.nativeSample);
+    assert.match(await checkPlayer('colour'), /^FAIL Globe .*flat colour/);
+    assert.match(await checkPlayer('depth'), /^FAIL Aircraft .*flat depth/);
   }
   assert.deepEqual(errors,[]);
   console.log('Built watch, globe, aircraft and 2D controls passed with WebGL disabled',
-              live?'(live renderer)':'(simulated exchange, including outage and recovery)');
+              live?'(live renderer)':'(simulated exchange, including outage, recovery and rejection of flat frames)');
 } finally {await browser.close();}

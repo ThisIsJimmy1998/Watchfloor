@@ -45,7 +45,12 @@ trap 'exit 143' TERM HUP
 [[ -f "$PROJECT" ]] || fail "Cannot find $PROJECT"
 [[ -d "$DEVELOPER_DIR" ]] || fail "Install Xcode or set DEVELOPER_DIR."
 if curl --noproxy '*' -s --max-time 2 "$URL/api/unreal/ready" >/dev/null; then
-    if [[ -f "$EXCHANGE/ready.txt" ]] && grep -qx 'WatchCamera/2' "$EXCHANGE/ready.txt" && curl --noproxy '*' -fs --max-time 2 "$URL/api/unreal/ready" | grep -q '"ready":true'; then
+    # A different branch or an installed copy can have the same heartbeat.
+    # Only reuse the running source player when this exact bundle is served.
+    if [[ -f "$EXCHANGE/ready.txt" ]] && grep -qx 'WatchCamera/2' "$EXCHANGE/ready.txt" &&
+       [[ -n "$(find "$EXCHANGE/ready.txt" -mmin -1 -print)" ]] &&
+       curl --noproxy '*' -fs --max-time 2 "$URL/api/unreal/ready" | grep -q '"ready":true,"presentation":2}' &&
+       curl --noproxy '*' -fs --max-time 5 "$URL/continuous.js" | cmp -s - "$ROOT/watchfloor/web/continuous.js"; then
         echo "Watchfloor is already running at $URL/"
         if [[ "${WATCHFLOOR_OPEN:-1}" == "1" ]]; then open "$URL/"; fi
         exit 0

@@ -310,7 +310,7 @@ export function surroundings(ctx) {
 
 // Courtyard apartments, larger low industrial buildings and irregular
 // clusters of houses. Group them geographically so only the pieces within
-// the current lens are submitted to WebGL. The compressed city format also
+// the current lens are submitted to Unreal. The compressed city format also
 // retains the local wall and roof coordinates for glazing and roof seams.
 const houseWalls = [0xbeb7a4, 0xa49b8f, 0xbcbab6, 0xdddace, 0xb39f92, 0xc3b9ac, 0xa6a096];
 const gardenTiles = [0x87918f, 0x676c68, 0x757270, 0x74645c, 0x9c9791, 0x786058, 0x978c7a, 0x657987, 0x8f6a58];

@@ -2,7 +2,7 @@
 //
 //   import {scatter, rows, plant, coverMix} from './flora.js';
 //
-//   // 1. choose places: pure data, no WebGL, the same for the same seed
+//   // 1. choose places: pure data, the same for the same seed
 //   const wood = scatter('forest', polygon, 220, 'tile/1204/149', {heightAt, keep});
 //   const farm = rows('mango', polygon, 9, 24, 'orchard/7', {heightAt});
 //   // 2. stand them up: one instanced stand, two levels, one or two draw calls

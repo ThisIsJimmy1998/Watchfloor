@@ -86,8 +86,7 @@ const {outputFiles}=await build({
 });
 
 const browser=await chromium.launch({executablePath:process.env.WATCHFLOOR_CHROME,
-  args:!protocol && process.env.WATCHFLOOR_GPU ? ['--enable-gpu','--use-angle=metal']
-    : ['--enable-unsafe-swiftshader','--use-angle=swiftshader']});
+  args:['--disable-webgl']});
 async function inspect(variant) {
   const page=await browser.newPage(), packets=new Map(), errors=[];
   page.on('pageerror',e=>errors.push(e.message));

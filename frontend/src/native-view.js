@@ -16,6 +16,24 @@ function requireService() {
   }
 }
 
+// All player windows, including older WebKit builds, need both cancellation
+// on close and a frame deadline. Release the handlers after every reply.
+export async function withFrameDeadline(owner, ms, submit) {
+  owner.throwIfAborted();
+  const job = new AbortController();
+  const stop = () => job.abort(owner.reason);
+  owner.addEventListener('abort', stop, {once:true});
+  const timer = setTimeout(() => job.abort(new DOMException('Unreal frame timed out', 'TimeoutError')), ms);
+  try {
+    const value = await submit(job.signal);
+    job.signal.throwIfAborted();
+    return value;
+  } finally {
+    clearTimeout(timer);
+    owner.removeEventListener('abort', stop);
+  }
+}
+
 export async function uploadMesh(bytes, signal) {
   requireService();
   if (!bytes || bytes.byteLength > MAX_MESH) throw Error('Mesh exceeds the Unreal upload budget');
@@ -196,16 +214,17 @@ export function createNativeView({label='3D view',background=null}={}) {
     pending = null;
     const generation = version;
     try {
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
       camera.updateMatrixWorld(true);
       const packet = {width:canvas.width,height:canvas.height,mode:'EO',
         camera:camera.matrixWorld.toArray(),projection:camera.projectionMatrix.toArray(),
         sun:new Vector3().fromArray(options.sun ?? [.65,.72,.24]).normalize().toArray(),
         tint:options.tint ?? [1,.97,.94],power:options.power ?? 3,ambient:options.ambient ?? .5,
         globe:options.globe};
-      packet.objects = await collectObjects(scene,camera,options,signal);
-      if (!packet.objects.length && !packet.globe) throw Error('No visible geometry for '+label);
-      const frame = await requestFrame(packet,signal);
+      const frame = await withFrameDeadline(controller.signal,12000,async signal => {
+        packet.objects = await collectObjects(scene,camera,options,signal);
+        if (!packet.objects.length) throw Error('No visible geometry for '+label);
+        return requestFrame(packet,signal);
+      });
       if (disposed || generation !== version) { settle(id,Error('View resized')); return; }
       paintFrame(canvas,frame,background);
       lastFailure = null;

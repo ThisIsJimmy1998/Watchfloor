@@ -10,7 +10,7 @@ assert(['localhost','127.0.0.1'].includes(url.hostname) && url.protocol==='http:
 url.searchParams.set('unreal','1');
 const browser=await chromium.launch({
   executablePath:process.env.WATCHFLOOR_CHROME,
-  args:process.env.WATCHFLOOR_GPU ? ['--enable-gpu','--use-angle=metal'] : ['--enable-unsafe-swiftshader']
+  args:['--disable-webgl']
 });
 
 async function follow(asset, pir, mode) {

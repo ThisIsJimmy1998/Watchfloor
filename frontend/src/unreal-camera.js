@@ -1,6 +1,6 @@
 // The local WatchCamera is the sole source of sensor imagery. All poses and
 // visible variants come from the watch. No camera reply can change a rule.
-import {requestFrame,uploadMesh,collectObjects} from './native-view.js';
+import {requestFrame,uploadMesh,collectObjects,withFrameDeadline} from './native-view.js';
 import * as THREE from 'three';
 import {look} from './target-core.js';
 import {surfaceWet, rainNow, rainLight, nightLight, lightTime} from './night-light.js';
@@ -584,8 +584,8 @@ export function unrealCamera(scene, camera, sun, sky) {
     if (still) {
       if (!still.sample) {
         // Never use a live preview for a shutter, even at the same time.
-        const signal=AbortSignal.any([owner,AbortSignal.timeout(15000)]);
-        still.ready=request(view,shown,t,key,width,height,signal,true,environment)
+        still.ready=withFrameDeadline(owner,15000,
+          signal=>request(view,shown,t,key,width,height,signal,true,environment))
           .catch(reason=>{still.error=reason;return null;});
         return null;
       }
@@ -615,8 +615,8 @@ export function unrealCamera(scene, camera, sun, sky) {
       selected=last;
     if (!held && !busy && now>=retry) {
       busy=true;
-      const signal=AbortSignal.any([owner,AbortSignal.timeout(9000)]);
-      request(view,shown,t,key,width,height,signal,false,environment).then(sample=>{
+      withFrameDeadline(owner,9000,
+        signal=>request(view,shown,t,key,width,height,signal,false,environment)).then(sample=>{
         if (!owner.aborted && key===desired) {pending=sample; error=null;}
       }).catch(reason=>{
         if (owner.aborted || key!==desired) return;

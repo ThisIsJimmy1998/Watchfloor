@@ -1,5 +1,5 @@
 // Run against a local Watchfloor instance with node frontend/tests/fpv-console.browser.mjs.
-// Only static assets come from the server. The seed and all commands stay in this isolated page.
+// The server supplies static assets and Unreal imagery. The seed and all commands stay in this isolated page.
 import {readFileSync} from 'node:fs';
 import {groundPoint, screenPoint} from '../src/sensor-view.js';
 import {chromium, webkit, expect as check} from '@playwright/test';
@@ -8,14 +8,14 @@ const fixture = readFileSync(new URL('./fixtures/world-42.json', import.meta.url
 const expect = check.configure({timeout: 60_000});
 const engine = process.env.WATCHFLOOR_WEBKIT;
 const browser = engine ? await webkit.launch({executablePath: engine}) :
-  await chromium.launch({executablePath: process.env.WATCHFLOOR_CHROME, args: ['--enable-unsafe-swiftshader']});
+  await chromium.launch({executablePath: process.env.WATCHFLOOR_CHROME, args: ['--disable-webgl']});
 try {
   const page = await browser.newPage({viewport: {width: 1280, height: 720}, hasTouch: true});
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(60_000);
-  await page.route('**/api/**', route => route.fulfill({body: fixture, contentType: 'application/json'}));
-  await page.goto(process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8765/');
+  await page.route(/\/api\/(world|command)(?:\?|$)/, route => route.fulfill({body: fixture, contentType: 'application/json'}));
+  await page.goto(process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8876/');
   await page.waitForFunction(() => window.CA?.test?.skip);
   await page.evaluate(() => {
     const a = window.CA.test;

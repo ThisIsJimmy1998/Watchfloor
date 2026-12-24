@@ -32,7 +32,7 @@ function treesAt(x, z, worked, altitude) {
 }
 
 // Place groups of crowns on uneven ground. Tests ask for these positions
-// directly, without constructing WebGL buffers.
+// directly, without constructing mesh buffers.
 export function grove(frame, chart, i, j, claims, home = null) {
   const x0 = i*TILE, z0 = j*TILE, x1 = x0+TILE, z1 = z0+TILE;
   const exclusions = claims.filter(([w,n,e,s]) => x1+48>w && x0-48<e && z1+48>n && z0-48<s);

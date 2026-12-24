@@ -51,6 +51,7 @@ with TemporaryDirectory(dir=target.parent) as temp:
     resources.mkdir()
     shutil.copy("work/Watchfloor", contents / "MacOS/Watchfloor")
     shutil.copy("work/Watchfloor.icns", resources)
+    shutil.copy("macos/smoke.js", resources)
     info = dict(CFBundleName="Watchfloor", CFBundleDisplayName="Watchfloor", CFBundleExecutable="Watchfloor",
                 CFBundleIdentifier="org.watchfloor.mac", CFBundlePackageType="APPL", CFBundleIconFile="Watchfloor.icns",
                 CFBundleShortVersionString="3.2.0", CFBundleVersion="1", WatchfloorBuild=build,

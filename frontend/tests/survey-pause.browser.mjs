@@ -1,17 +1,16 @@
 // Run with WATCHFLOOR_URL pointing at a local server built with the survey.
-// All game calls use the fixture. Only the static files come from the server.
+// All game calls use the fixture. The server supplies static files and Unreal frames.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {chromium} from '@playwright/test';
 
-const url = new URL(process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8765/');
+const url = new URL(process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8876/');
 assert.equal(url.protocol, 'http:');
 assert(['localhost', '127.0.0.1'].includes(url.hostname));
-url.searchParams.delete('unreal');
 const world = await readFile(new URL('./fixtures/world-42.json', import.meta.url));
 const browser = await chromium.launch({
   executablePath: process.env.WATCHFLOOR_CHROME,
-  args: process.env.WATCHFLOOR_GPU ? ['--enable-gpu', '--use-angle=metal'] : ['--enable-unsafe-swiftshader']
+  args:['--disable-webgl']
 });
 
 try {
@@ -19,7 +18,7 @@ try {
   page.setDefaultTimeout(90000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/api/**', route => route.fulfill({body: world, contentType: 'application/json'}));
+  await page.route(/\/api\/(world|command)(?:\?|$)/, route => route.fulfill({body: world, contentType: 'application/json'}));
   // Force a cold start. The first terrain requests finish only after the
   // player has stopped steering, when the clock and pose cannot trigger draws.
   let release;

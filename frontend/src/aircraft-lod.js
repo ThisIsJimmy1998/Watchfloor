@@ -238,7 +238,7 @@ export function addRampRow(group,geometry,material,name,matrices,{fixed=false}={
   return {mesh,original:geometry,bays,active:bays.slice(),fixed};
 }
 
-// WebGLRenderer calls LOD.update before it collects the meshes for each
+// The camera calls LOD.update before it collects the meshes for each
 // camera. There can be half a dozen widely separated copies of one type.
 // Keep one draw per type, packing only bays which can affect this view.
 export function rampDetail(group,rows) {

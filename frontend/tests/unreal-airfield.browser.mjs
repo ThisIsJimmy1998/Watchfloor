@@ -7,15 +7,15 @@ import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {chromium} from '@playwright/test';
 
-// --offline exercises only the local scene and horizon shaders. The normal
-// run still requires a real Unreal frame at every held inspection pose.
-const offline=process.argv.includes('--offline');
-const url=offline ? new URL('http://localhost/__field_camera')
-  : new URL('/__field_camera?unreal=1',process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8876/');
+// All image checks need a live Unreal camera. Additional lighting checks
+// sample small crops and should be run at the reference display size.
+assert(!process.argv.includes('--offline'),'Airfield checks require a running WatchCamera service');
+const lighting=process.argv.includes('--check-lighting');
+const url=new URL('/__field_camera',process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8876/');
 assert(url.protocol==='http:' && ['localhost','127.0.0.1'].includes(url.hostname));
-const output=new URL(offline?'../../work/airfields-offline/':'../../work/airfields/',import.meta.url);
+const output=new URL('../../work/airfields/',import.meta.url);
 await mkdir(output,{recursive:true});
-const survey=!offline && existsSync(new URL('../../watchfloor/web/assets/geo/index.json',import.meta.url));
+const survey=existsSync(new URL('../../watchfloor/web/assets/geo/index.json',import.meta.url));
 const bundle=withSurvey=>build({
   define:{__WATCHFLOOR_GEO__:String(withSurvey)},
   write:false,bundle:true,format:'iife',platform:'browser',target:'es2020',
@@ -222,7 +222,7 @@ const bundle=withSurvey=>build({
 // still use the real camera exchange on a native run.
 const normal=await bundle(survey), withoutSurvey=survey ? await bundle(false) : normal;
 const browser=await chromium.launch({executablePath:process.env.WATCHFLOOR_CHROME,
-  args:!offline && process.env.WATCHFLOOR_GPU ? ['--enable-gpu','--use-angle=metal'] : ['--enable-unsafe-swiftshader']});
+  args:['--disable-webgl']});
 async function inspect(base, towersOnly=false) {
   const {outputFiles}=towersOnly ? withoutSurvey : normal;
   const coastalSurvey=survey && !towersOnly && base!=='BASA';
@@ -231,7 +231,6 @@ async function inspect(base, towersOnly=false) {
   let checkTowers=false;
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text())});
-  if (offline) await page.route('**/*',r=>r.abort());
   page.on('request',r=>{
     if (!r.url().endsWith('/api/unreal/frame')) return;
     const packet=r.postDataJSON();
@@ -260,9 +259,9 @@ async function inspect(base, towersOnly=false) {
     await writeFile(new URL(base+'-'+name+'.png',output),Buffer.from(data,'base64'));
     // Seed 42, EO. These crops stay inside the backlit crown behind the
     // jet and the uninterrupted part of the cylinder below the roof.
-    // The native and fallback walls must both be free of the striped
+    // The walls must be free of the striped
     // pattern. The backlit foliage has a renderer-specific exposure.
-    if (base==='BAUTISTA' && (name==='tank' || (offline && name==='front'))) {
+    if (base==='BAUTISTA' && (name==='tank' || (lighting && name==='front'))) {
       const stats=await page.evaluate(([x,y,w,h])=>{
         const pixels=document.querySelector('canvas').getContext('2d').getImageData(x,y,w,h).data;
         let light=0,hot=0,edges=0;
@@ -285,7 +284,7 @@ async function inspect(base, towersOnly=false) {
       if (name==='front') assert(stats.mean>30 && stats.glare<.024,'backlit leaves lost their colour');
       else assert(stats.mean>100 && stats.mean<200 && stats.edges<.01,'tank wall missing or striped');
     }
-    if (offline && base==='BASA' && name==='glide') {
+    if (lighting && base==='BASA' && name==='glide') {
       // Compare coherent stripes with crosswise detail on the infield
       // between runway and pad. Use a ratio to allow for exposure.
       const {bands,detail}=await page.evaluate(waterBands,[32,580,896,26]);
@@ -306,9 +305,8 @@ async function inspect(base, towersOnly=false) {
     }
     // The Basa plume passes directly over a tree at this time. A coverage
     // error leaves a bright disc over the tree and erases the gas either
-    // side of it. Sample red excess along the same sightline in the CPU
-    // reference renderer. Native lighting can have a different exposure.
-    if (offline && base==='BASA' && name==='climb') {
+    // side of it. Sample red excess along the same sightline in the native image.
+    if (lighting && base==='BASA' && name==='climb') {
       const [start,tree,trail,clear]=await page.evaluate(()=>{
         const {data,width}=document.querySelector('canvas').getContext('2d').getImageData(0,0,960,720);
         return [724,754,778,838].map(x=>{
@@ -372,14 +370,7 @@ async function inspect(base, towersOnly=false) {
     assert.fail(base+' '+name+' did not settle '+JSON.stringify(frame));
   }
   async function hold(name,t) {
-    const frame=await ready(name,t,!offline);
-    if (offline) {
-      await save(name);
-      assert.deepEqual(errors,[]);
-      assert.equal(packets.size,0);
-      console.log(base,name,t,'offline');
-      return;
-    }
+    const frame=await ready(name,t);
     assert.deepEqual(errors,[]);
     const packet=packets.get(frame.seq);
     assert(frame.settled && packet?.objects.length,base+' missing native '+name);
@@ -431,7 +422,8 @@ async function inspect(base, towersOnly=false) {
   async function advance(name,t,step) {
     const seq=await hold(name,t);
     const moved=await draw(name,t+step);
-    if(!offline) assert.equal(moved.seq,null,base+' replayed a vehicle at its previous position');
+    assert.equal(moved.seq,null,base+' replayed a vehicle at its previous position');
+    await ready(name,t+step);
     await save(name+'-moving');
     assert.equal((await hold(name,t)),seq,base+' lost the held frame on rewind');
   }

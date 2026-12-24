@@ -8,7 +8,7 @@ The standalone window has its own WebKit storage. Its service writes saves under
 
 ## Build on a development Mac
 
-Use an arm64 Python 3.13, Node with npm, Xcode and Unreal Engine 5.9. Set `UE_ROOT` and `DEVELOPER_DIR` if needed. Run these commands at the repository root. Stage outside cloud-synced folders because Finder metadata can invalidate a bundle's strict signature check.
+Use a Git clone, arm64 Python 3.13, Node with npm, Xcode and Unreal Engine 5.9. The packaging script uses Git to select the tracked assets. Set `UE_ROOT` and `DEVELOPER_DIR` if needed. Run these commands at the repository root. Stage outside cloud-synced folders because Finder metadata can invalidate a bundle's strict signature check.
 
 ```sh
 python3.13 -m venv .venv
@@ -28,13 +28,15 @@ The service build checks creation of an offline watch. Assembly verifies that th
 
 ## Check a local build
 
-Close any running player before testing the bundled camera. The smoke test uses temporary saves, a private browser session and an ephemeral port. Check for the UI readiness message in the output.
+Close any running player before testing the bundled camera. The smoke test uses temporary saves, a private browser session and an ephemeral port. A successful check prints both displayed frame IDs and exits with status zero.
 
 ```sh
 "$WATCHFLOOR_STAGE/install/Watchfloor.app/Contents/MacOS/Watchfloor" --smoke-test
 ```
 
-The smoke test checks that the interface opened. To verify actual rendering on a development Mac, use the [native QA checks](../Unreal/README.md#verification) with isolated saves. The browser tests exercise the same rendering service as the installed app. Check the installed window separately before distributing a disk image.
+The smoke test opens the watch, pauses the clock and checks the globe. It then opens the RQ-170 camera at Basa at 51 seconds. Both views must display matching native frames with visible detail and varying positive depth. A timeout, a blank image or a WebGL request fails the check. The test uses the packaged Unreal renderer and never supplies test images.
+
+For broader coverage, run the [native QA checks](../Unreal/README.md#verification) with isolated saves. Check the installed window separately before distributing a disk image.
 
 ## Check the airfield scenery
 

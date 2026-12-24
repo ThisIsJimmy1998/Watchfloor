@@ -380,7 +380,7 @@ const {outputFiles} = await build({
 
 const browser = await chromium.launch({
   executablePath: process.env.WATCHFLOOR_CHROME,
-  args:process.env.WATCHFLOOR_GPU ? ['--enable-gpu','--use-angle=metal'] : ['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'],
+  args:['--disable-webgl'],
 });
 
 async function capture(label) {
