@@ -140,9 +140,9 @@ namespace WatchLandscape
             }
         }
 
-        void Flush(AActor* Stage, bool Shadows)
+        UProceduralMeshComponent* Flush(AActor* Stage, bool Shadows)
         {
-            if (Indices.IsEmpty()) return;
+            if (Indices.IsEmpty()) return nullptr;
             auto* Part = Attach<UProceduralMeshComponent>(Stage);
             Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             Part->SetCastShadow(Shadows);
@@ -150,6 +150,7 @@ namespace WatchLandscape
             if (Material.IsValid()) Part->SetMaterial(0,Material.Get());
             Part->CreateMeshSection(0,P,Indices,N,UV,Colors,Tangents,false);
             P.Empty(); N.Empty(); Indices.Empty(); UV.Empty(); Colors.Empty(); Tangents.Empty();
+            return Part;
         }
     };
 }
@@ -176,7 +177,20 @@ struct FFlightWorldData
     UExponentialHeightFogComponent* Fog = nullptr;
     UVolumetricCloudComponent* Cloud = nullptr;
     TStrongObjectPtr<UMaterialInstanceDynamic> CloudMaterial;
-    FFieldGeometry Solid, Land, Water;
+    FFieldGeometry Solid, Land, Water, LightHalos;
+    UProceduralMeshComponent* NightRig = nullptr;
+    void Beacon(const FVector& Site, double Radius, FLinearColor Tint)
+    {
+        // Make subpixel fixtures legible at dusk. The light spread sits at the
+        // emitter in world space so terrain, aircraft and structures occlude it.
+        const FVector Hub=Site+FVector::UpVector*(Radius*.2);
+        for(FVector Across:{FVector::RightVector,FVector::ForwardVector})
+        {
+            const FVector Side=Across*Radius;
+            const FVector High=FVector::UpVector*(Radius*.72);
+            LightHalos.Quad(Hub-Side,Hub+High,Hub+Side,Hub-High,Tint,Emitter);
+        }
+    }
     FRandomStream Random;
     int32 Scene = 0;
     double Length = 2600.;
@@ -244,6 +258,7 @@ void FFlightWorld::Build(UWorld* World, int32 Scene)
     Data->Water.Flush(Root(),false);
     if (Scene < 3)
     {
+        Data->LightHalos.Material.Reset(Data->Solid.Material.Get());
         Data->Landscape();
         Data->Land.Flush(Root(),false);
         Data->Runway(0,0,Data->Length,Scene == 2 ? 61. : 45.,
@@ -256,6 +271,7 @@ void FFlightWorld::Build(UWorld* World, int32 Scene)
         Data->Land.Flush(Root(),false);
         Data->Solid.Flush(Root(),true);
         Data->Surroundings();
+        Data->NightRig=Data->LightHalos.Flush(Root(),false);
     }
 }
 
@@ -452,6 +468,7 @@ void FFlightWorldData::Light(float Seconds, float Weather)
     const double Bearing = Scene == 0 ? 206.65 : Scene == 1 ? 92.53 : Scene == 2 ? 65.73 : 0.;
     const float Day = Ramp(-6.,12.,Elevation);
     const float Gold = Ramp(30.,1.,Elevation);
+    if(NightRig) NightRig->SetVisibility(Elevation<4.);
     const float Brightness = Day * (1.f-.63f*Weather);
     // A dim cool illuminant substitutes for moonlight after sunset.
     Sun->SetWorldRotation(FRotator(-FMath::Max(4., FMath::Abs(Elevation)), FMath::RadiansToDegrees(Angle) - Bearing + (Elevation < 0. ? 180. : 0.), 0.));
@@ -707,6 +724,7 @@ void FFlightWorldData::Runway(double Start, double Center, double Span, double W
         {
             if(OnExit(X)) continue;
             const double Y = Center + S*(Half+1.74);
+            Beacon({Start+X,Y,.4},.58,X<Span-600. ? Lamp : Amber);
             Solid.Drum(FVector(Start+X,Y,.01),.57,.1,Color(0x8a8372),8);
             if (Center==0. && X<Span-600.) Model(TEXT("edge_light"),FVector(Start+X,Y,.06));
             else
@@ -728,6 +746,7 @@ void FFlightWorldData::Runway(double Start, double Center, double Span, double W
         Land.Rect(FVector(Start+X,Center,.011),30.,.88,White*Range(.76f,.96f),Paint);
     for (double X = 85.; X < Span-64.; X += 15.)
     {
+        Beacon({Start+X,Center+.57,.07},.27,X<Span-300. ? Lamp*.35f : Color(0xff2511));
         Solid.Drum(FVector(Start+X,Center+.57,.013),.15,.021,Color(0x464743),8);
         Solid.Block(FVector(Start+X,Center+.57,.031),FVector(.072,.134,.018),X < Span-300. ? Lamp : Color(0xf4341a),0.,Emitter);
     }
@@ -748,6 +767,7 @@ void FFlightWorldData::Runway(double Start, double Center, double Span, double W
             for (int32 I = 0; I < Stripes; ++I)
             {
                 Stripe(21.5,S*(2.4+3.56*I),30.,1.78,White*Range(.82f,1.f));
+                Beacon({Origin-Dir,Center+S*(2.4+3.56*I),.16},.47,Color(End?0xff2d1e:0x4fedac));
                 Solid.Block(FVector(Origin-Dir,Center+S*(2.4+3.56*I),.155),FVector(.25,.22,.23),Color(0x4fedac),0.,Emitter);
             }
             for (double X=13.;X<Overrun-6.;X+=19.)
@@ -909,6 +929,7 @@ void FFlightWorldData::Facilities()
             {
                 const FVector2D P=Path[I]+Delta*(NextInset/Distance);
                 if(FMath::Abs(P.Y)<42. || (Scene==2 && FMath::Abs(P.Y+550.)<42.)) continue;
+                Beacon({P.X,P.Y,.035},.25,Color(0x239864));
                 Solid.Block({P.X,P.Y,-.002},{.14,.14,.012},Color(0x4dbb8b),0.,Emitter);
             }
             NextInset-=Distance;
@@ -1301,9 +1322,8 @@ void FFlightWorldData::Surroundings()
     }
     Solid.Flush(Stage.Get(),true);
 
-    // Fill larger stands from WorldCover rather than increasing the number
-    // of detailed trees at random. A shaded understory and a broken upper
-    // silhouette share vertices, keeping each distant stand to 13 points.
+    // Larger stands follow WorldCover. Seed small clumps of overlapping tree
+    // crowns along the flight corridor. Farther out, use a lighter canopy.
     if (Survey.Ready())
     {
         FRandomStream Grove(7183+Scene);
@@ -1325,6 +1345,25 @@ void FFlightWorldData::Surroundings()
                 const double Phase=Grove.FRand()*Tau;
                 const FLinearColor Leaf=FMath::Lerp(Color(0x233b23),Color(0x606b34),
                     Grove.FRandRange(.04f,.79f))*.83f+Cell.Reflectance()*.17f;
+                const bool Near=FMath::Abs(Y)<(Scene==0 ? 540. : 415.) && X>-550. && X<FarEdge-150.;
+                if(Near)
+                {
+                    const double Radius=R*.68;
+                    Crown(X,Y,Z+H*.66,Radius,Leaf);
+                    for(int32 L=0;L<2;++L)
+                    {
+                        const double A=Phase+L*Tau/2.;
+                        const double U=X+.63*R*FMath::Cos(A), V=Y+.63*R*FMath::Sin(A);
+                        const double Base=SurfaceHeight(U,V);
+                        if(Obstructs(U,V)) continue;
+                        const double Height=H*Grove.FRandRange(.35f,.78f);
+                        const FVector Stump(U,V,Base-.35);
+                        Solid.Block(Stump+FVector(0.,0.,Height*.49),{.34,.33,Height*1.12},Color(0x433a2b));
+                        Crown(U,V,Base+Height,Radius*Grove.FRandRange(.57f,.93f),Leaf*Grove.FRandRange(.7f,1.28f));
+                    }
+                    if(Solid.P.Num()>54000) Solid.Flush(Stage.Get(),true);
+                    continue;
+                }
                 const int32 Top=Solid.Vertex(FVector(X,Y,Z+H),FVector::UpVector,Leaf*1.19f,5,.92f);
                 for(int32 Side=0;Side<6;++Side)
                 {
@@ -1374,6 +1413,9 @@ void FFlightWorldData::Surroundings()
             FMath::Min(double(House.Height),58.) : W*L>900.?8.2:Random.FRand()<.25?6.4:3.7);
         const FLinearColor Metal=Color(Roofs[Random.RandRange(0,6)])*Range(.76f,1.24f);
         const FLinearColor Wall=Color(Plaster[Random.RandRange(0,5)])*Range(.6f,1.01f);
+        // A few residential windows remain lit after dark.
+        if(FMath::Fmod(FMath::Abs(X*.9813+Y*.149),7.)<1.6)
+            Beacon(FVector(X,Y,Z+H-1.34)+DY*.99,.62,Color(0xe1964f)*.4f);
         const float Pitch=Range(.95f,2.28f);
         const float Hip=Random.FRand()<.42f?Range(.18f,.45f):.02f;
         Solid.Block(FVector(X,Y,(Low-.9+Z+H)*.5),FVector(L,W,Z+H-Low+.9),Wall,Yaw);

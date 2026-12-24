@@ -4,6 +4,8 @@
 
 The scenario, units, weather, capabilities, imagery and risk model are fictional. All times use the exercise clock. The game works locally with no server, browser or account.
 
+[View screenshots from the standalone game](Review/README.md)
+
 ## Play on Mac
 
 If you have the standalone build, unzip **Watchfloor Native Mac.zip** and open **Watchfloor Native.app**. The app contains the cooked game and engine. It works offline.
