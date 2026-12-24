@@ -10,34 +10,43 @@ using namespace DeskInk;
 
 void ACoralHUD::ResetLens()
 {
-    Zoom=1; Pan=Tilt=0; Locked=true;
+    Zoom=1; Pan=Tilt=0; Locked=true; Game.panX=Game.panZ=Game.fieldWidth=0;
 }
 void ACoralHUD::OpenSensor(int Index)
 {
+    if(Game.now<Game.highWater) { Say(TEXT("Return to the latest time to open the live feed."));return; }
+    Rewinding=false;
     Asset=Index; Orbital=Asset>=7; Clean=false; Page=Screen::Feed;
-    FrameAge=0; ResetLens();
+    FrameAge=0; ResetLens(); Work.LiveFixID.Reset();
+    Game.observing=true;
+    Game.select(Pir,Asset); Game.refresh();
 }
 
 void ACoralHUD::PointCamera(const wf::Camera& C)
 {
     const int NextScene=C.field>=0?C.field:C.site+3;
-    if(Scene!=NextScene || Population!=C.count)
+    const FString Subject=Utf(C.key+"-"+C.variant)+(C.data["ccd"].b()?TEXT("-ccd"):TEXT(""));
+    if(Scene!=NextScene || Population!=C.count || SubjectKey!=Subject)
     {
         Landscape.Build(GetWorld(),NextScene);
-        if(C.site>=0) CoralSites::Populate(Landscape,C.site,C.count);
-        Scene=NextScene; Population=C.count; FrameAge=0; ResetLens();
+        if(C.site>=0) CoralSites::Populate(Landscape,C);
+        if(Scene!=NextScene || SubjectKey!=Subject) ResetLens();
+        SubjectKey=Subject; Scene=NextScene; Population=C.count; FrameAge=0;
         UE_LOG(LogTemp,Display,TEXT("Watchfloor live scene %d at %.3f"),Scene,Game.now);
     }
+    if(C.site>=0) CoralSites::Animate(Landscape,C);
     ++FrameAge;
     const float Local=FMath::Fmod(float(Game.now)+(C.field==2?10:8)*3600.f,86400.f);
     const bool Radar=C.mode==wf::Mode::SAR || C.mode==wf::Mode::ISAR;
     // Radar illumination represents an active imaging source, independent of sunlight.
-    Landscape.Update(Radar?29700:Local,Radar?.04f:C.cloudy?.96f:.16f+.09f*FMath::Sin(Local*.00063f));
+    Landscape.Update(Radar?29700:Local,Radar?.04f:C.site>=0?float(C.cloud):float(C.data["fieldWeather"].n(.16)),
+        Radar?100.:C.data["solar"]["elevation"].n(100.),
+        C.data["solar"]["azimuth"].n()- (C.field>=0?Game.fields[C.field].heading:CoralSites::Heading(C.site)));
     FVector Location;
     double Yaw=C.yaw,Pitch=C.pitch, Bank=0;
     if(C.field>=0)
     {
-        Location={C.along,C.lateral,C.height};
+        Location={C.along,C.lateral,C.height+Landscape.FieldSurface(C.along,C.lateral)};
         const bool Rolling=Game.assets[Asset].phase==wf::Phase::Roll;
         const double T=Game.now;
         const double Shake=Rolling ? FMath::Clamp(C.along/1200.,.0,1.) : .085;
@@ -49,25 +58,35 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     }
     else
     {
-        const double Bearing=Asset>=7 ? 68+32*C.orbit : C.orbit*360;
-        const double Range=.5*CoralSites::Span(C.site)/tan(FMath::DegreesToRadians(FMath::Max(C.fov,47.)*.5));
-        const FRotator Look(Pitch,Bearing,0);
-        Location=FVector(0,0,C.site==0||C.site==3?2:0)-Look.Vector()*Range;
-        Yaw=Bearing;
+        // Plan-view satellite and radar products, oblique turret from the
+        // propagated collector bearing. The local range avoids rendering the
+        // entire atmosphere and keeps floating-point precision at the target.
+        const bool PlanView=Orbital || Radar;
+        Yaw=(PlanView?0.:C.azimuth+180.)-CoralSites::Heading(C.site);
+        if(PlanView) Pitch=-89.99;
+        FocusX=C.data["panX"].n(); FocusZ=C.data["panZ"].n();
+        const double Angle=FMath::DegreesToRadians(CoralSites::Heading(C.site));
+        const FVector Centre(FocusX*sin(Angle)-FocusZ*cos(Angle),FocusX*cos(Angle)+FocusZ*sin(Angle),0);
+        SensorRange=FMath::Clamp(C.span*(PlanView?2.2:1.14),550.,15000.);
+        Location=Centre-FRotator(Pitch,Yaw,0).Vector()*SensorRange;
         if(C.pir>=0) Pir=C.pir;
     }
-    LookAz=FMath::Fmod(float(Yaw)+Pan+(C.field>=0?Game.fields[C.field].heading:CoralSites::Heading(C.site))+1080.,360.);
-    LookEl=FMath::Clamp(float(Pitch)+Tilt,-89.9f,36.f);
-    const double WideFov=C.site>=0?FMath::Max(C.fov,47.):C.fov;
-    LookFOV=FMath::RadiansToDegrees(2.*atan(tan(FMath::DegreesToRadians(WideFov*.5))/Zoom));
-    Camera->SetActorLocationAndRotation(Location*100,FRotator(LookEl,Yaw+Pan,Bank));
+    const double Bias=C.field>=0?Pan:0;
+    LookAz=FMath::Fmod(float(Yaw+Bias)+(C.field>=0?Game.fields[C.field].heading:CoralSites::Heading(C.site))+1080.,360.);
+    LookEl=FMath::Clamp(float(Pitch)+(C.field>=0?Tilt:0),-89.99f,36.f);
+    LookFOV=C.site>=0?FMath::RadiansToDegrees(2.*atan(C.span/(2.*SensorRange))):
+        FMath::RadiansToDegrees(2.*atan(tan(FMath::DegreesToRadians(C.fov*.5))/Zoom));
+    Camera->SetActorLocationAndRotation(Location*100,FRotator(LookEl,Yaw+Bias,Bank));
     auto* Lens=Camera->GetCameraComponent();
-    Lens->SetFieldOfView(LookFOV);
+    RasterFOV=LookFOV; Lens->SetFieldOfView(LookFOV);
+    // Show the physical angle for collection. The renderer uses a shorter
+    // local range to maintain depth precision.
+    if(C.site>=0) LookFOV=C.fov;
     FPostProcessSettings& PP=Lens->PostProcessSettings;
     PP.bOverride_AutoExposureBias=true;
     const float Twilight=FMath::Min(Local/3600.f-6.f,18.f-Local/3600.f);
     const float Gain=2.f*(1-FMath::SmoothStep(0.f,1.3f,Twilight));
-    PP.AutoExposureBias=Radar?-.30f:C.night?(C.mode==wf::Mode::IR?4.5f:1.8f):Gain+(C.field>=0?-.12f:-.38f);
+    PP.AutoExposureBias=Radar?-.30f:C.night?(C.mode==wf::Mode::IR?4.5f:1.8f):Gain+(C.field>=0?-.10f:-.73f);
     PP.bOverride_AutoExposureApplyPhysicalCameraExposure=true;
     PP.AutoExposureApplyPhysicalCameraExposure=false;
     PP.bOverride_BloomIntensity=true; PP.BloomIntensity=Radar?0:.23f;
@@ -76,29 +95,60 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     PP.bOverride_MotionBlurMax=true; PP.MotionBlurMax=1.2f;
     PP.bOverride_FilmGrainIntensity=true; PP.FilmGrainIntensity=Radar?.45f:C.night?.29f:.11f;
     PP.bOverride_ColorSaturation=true; PP.ColorSaturation=FVector4(1,1,1,C.mode==wf::Mode::EO?.89:Optics?1.:0.);
-    if(Optics) Optics->SetScalarParameterValue(TEXT("Mode"),float(C.mode));
+    if(Optics) {
+        auto Parameter=[&](FName Key,double Value){ Optics->SetScalarParameterValue(Key,float(Value)); };
+        Parameter(TEXT("Mode"),float(C.mode)); Parameter(TEXT("WatchSeconds"),Game.now);
+        Parameter(TEXT("SiteIndex"),C.site);
+        Parameter(TEXT("FieldMeters"),C.site>=0?C.span:0); Parameter(TEXT("GSD"),Pending>=0?C.gsd:C.data["previewGsd"].n(C.gsd));
+        Parameter(TEXT("Cloud"),C.cloud); Parameter(TEXT("ClearSight"),C.data["cflos"].n(1));
+        Parameter(TEXT("Jam"),C.data["jam"].n()); Parameter(TEXT("Dazzle"),C.data["dazzle"].n());
+        Parameter(TEXT("SunAngle"),C.data["sun"].n(45)); Parameter(TEXT("Elevation"),C.data["elevation"].n(90));
+        Parameter(TEXT("Azimuth"),C.azimuth); Parameter(TEXT("Orbital"),Orbital?1:0);
+        Parameter(TEXT("AimEast"),FocusX); Parameter(TEXT("AimSouth"),FocusZ); Parameter(TEXT("FrameRange"),SensorRange);
+        const auto Deck=C.data["deck"];
+        Parameter(TEXT("DeckX"),Deck["x"].n()); Parameter(TEXT("DeckZ"),Deck["z"].n());
+        Parameter(TEXT("Threshold"),Deck["threshold"].n(2)); Parameter(TEXT("GradientX"),Deck["dx"].n());
+        Parameter(TEXT("GradientZ"),Deck["dz"].n());
+    }
 }
 
 void ACoralHUD::DrawSensor()
 {
-    const auto& A=Game.assets[Asset];
-    const auto C=Game.camera(Asset);
+    const auto A=Game.assets[Asset];
+    auto C=Game.camera(Asset);
     const float CX=W/2,CY=H/2;
     const bool Blocked=C.site>=0 && !C.canCapture;
     // Process a mouse exposure before drawing any HUD primitives, just like C.
     if(!Clean && C.field<0 && Tap(W-272,H-68,248,50)) Capture();
     if(C.live && !Blocked)
     {
-        if(Inside(0,80,W,H-215) && PlayerOwner->IsInputKeyDown(EKeys::RightMouseButton))
+        if(Pending<0 && Inside(0,80,W,H-215) && PlayerOwner->IsInputKeyDown(EKeys::RightMouseButton))
         {
             if(Dragging)
             {
                 Locked=false; Pan-=(MX-Previous.X)*LookFOV/W;
-                Tilt=FMath::Clamp(Tilt+float((MY-Previous.Y)*LookFOV/W),float(-89-C.pitch),float(36-C.pitch));
+                Tilt+=float((MY-Previous.Y)*LookFOV/W);
+                if(C.site<0) Tilt=FMath::Clamp(Tilt,float(-89-C.pitch),float(36-C.pitch));
             }
             Dragging=true; Previous={MX,MY};
         }
         else Dragging=false;
+        if(C.site>=0) {
+            const double Base=C.data["extent"].n(1800);
+            double UserField=Zoom==1?0:std::clamp(Base/Zoom,C.data["narrowest"].n(50.),C.data["widest"].n(40000.));
+            const double Bearing=FMath::DegreesToRadians(LookAz);
+            const double Dx=C.span*Pan/FMath::Max(.001f,LookFOV), Dy=C.span*Tilt/FMath::Max(.001f,LookFOV);
+            if(Pan || Tilt || Game.fieldWidth!=UserField || (Locked && (Game.panX || Game.panZ))) {
+                Game.fieldWidth=UserField;
+                Game.panX=Locked?0.:Game.panX+cos(Bearing)*Dx+sin(Bearing)*Dy;
+                Game.panZ=Locked?0.:Game.panZ+sin(Bearing)*Dx-cos(Bearing)*Dy;
+                Pan=Tilt=0;
+                Game.refresh();
+                C=Game.camera(Asset);
+                if(!C.live || C.site<0) return;
+                Game.panX=C.data["pan"]["x"].n(); Game.panZ=C.data["pan"]["z"].n();
+            }
+        }
         PointCamera(C);
         if(FrameAge<3)
         {
@@ -123,7 +173,23 @@ void ACoralHUD::DrawSensor()
         { Advance(A.eta); Rate=1; }
         Clean=false;
     }
-    if(Clean || Pending>=0) return;
+    if(Pending>=0) { Work.LiveFixID.Reset(); return; }
+    if(Game.state["intercept"].object() && !Game.state["intercept"]["choice"].has() && Game.now>=Game.highWater) {
+        Work.LiveFixID.Reset(); DrawIntercept(); return;
+    }
+    if(Clean) { Work.LiveFixID.Reset(); return; }
+    const auto Fix=C.data["liveFix"];
+    const bool Moving=C.live && C.canCapture && C.data["moving"].b() && FrameAge>=3;
+    const double Left=Fix["until"].n(-1)-Game.now;
+    const FString Eligible=Moving && Left>=0 && Game.now>=Game.highWater ? Fix["id"].str() : FString();
+    if(!Work.LiveFixID.IsEmpty() && Work.LiveFixID!=Eligible) {
+        Work.LiveFixID.Reset();
+        Say(TEXT("Live fix closed. Mark the exposure in Imagery."));
+    }
+    if(!Work.LiveFixID.IsEmpty() && Tap(0,70,W,H-159)) {
+        WriteLiveFix(C,FVector2D(MX/W,MY/H),Camera->GetActorLocation().Z*.01);
+        return;
+    }
     if(C.live && FrameAge>=3)
     {
         const float CX0=W*.5;
@@ -154,7 +220,7 @@ void ACoralHUD::DrawSensor()
         Label(FString::Printf(TEXT("FOV %05.1f DEG"),LookFOV),48,135,15,Paper,2);
         Fill(W-216,103,182,60,Ink(0x02080d,.66));
         Label(FString::Printf(TEXT("EL %+05.1f DEG"),LookEl),W-48,110,17,Paper,2,2);
-        Label(C.field>=0?FString::Printf(TEXT("AGL %05.1f M"),C.height-Landscape.FieldSurface(C.along,C.lateral)):TEXT("DETAIL  ")+Num(C.quality),W-48,135,15,Paper,2,2);
+        Label(C.field>=0?FString::Printf(TEXT("AGL %05.1f M"),C.height):FString::Printf(TEXT("GSD %.2f M"),C.gsd),W-48,135,15,Paper,2,2);
     }
     Fill(0,0,W,70,Ink(0x060e16,.94));
     if(Button(TEXT("<   Tasking"),20,15,131,40)) Page=Screen::Plan;
@@ -168,14 +234,28 @@ void ACoralHUD::DrawSensor()
     Fill(0,H-89,W,89,Ink(0x060e16,.96));
     if(Button(Rate?TEXT("Pause"):TEXT("Play"),20,H-64,94,42)) { if(Rate) { ResumeRate=Rate; Rate=0; } else Rate=ResumeRate; }
     if(Button(Num(Rates[Rate])+TEXT("x"),121,H-64,77,42)) Rate=Rate>=5?1:Rate+1;
-    if(Button(TEXT("Next event"),205,H-64,124,42)) { Advance(Game.nextEvent()); Rate=1; }
-    if(Button(TEXT("–"),365,H-64,45,42)) Zoom=FMath::Max(C.site>=0?.4f:.75f,Zoom/1.5f);
-    if(Button(TEXT("+"),416,H-64,45,42)) Zoom=FMath::Min(16.f,Zoom*1.5f);
+    if(Button(TEXT("Next event"),205,H-64,124,42)) { Advance(Game.nextEvent()); if(!Rate && Page!=Screen::End) Rate=ResumeRate; }
+    if(Button(TEXT("–"),365,H-64,45,42)) Zoom=FMath::Max(C.site>=0?.025f:.75f,Zoom/1.5f);
+    if(Button(TEXT("+"),416,H-64,45,42)) Zoom=FMath::Min(C.site>=0?128.f:16.f,Zoom*1.5f);
     if(Button(Locked?TEXT("Locked   L"):TEXT("Free   L"),468,H-64,128,42,Locked?2:0)) { Locked=!Locked; Pan=Tilt=0; }
     if(Button(TEXT("Reset   R"),603,H-64,103,42)) ResetLens();
     if(Button(TEXT("Hide   H"),713,H-64,100,42)) Clean=true;
-    Label(TEXT("ARROWS TO STEER"),836,H-51,13,Fog,2);
-    if(C.field<0 && Button(Utf(wf::name(A.mode()))+TEXT("    M"),W-396,H-64,110,42)) { Game.cycleMode(Asset); Notify(); }
+    if(Moving) {
+        const FString Prompt=Work.LiveFixID.IsEmpty() ?
+            (Eligible.IsEmpty()?FString(TEXT("Mark fix    F")):TEXT("Fix    F    /    ")+Num(FMath::CeilToInt(Left))+TEXT(" s")) :
+            FString(TEXT("Cancel fix    F"));
+        if(Button(Prompt,826,H-64,188,42,Eligible.IsEmpty()?0:2,16) || PlayerOwner->WasInputKeyJustPressed(EKeys::F)) {
+            if(!Work.LiveFixID.IsEmpty()) Work.LiveFixID.Reset();
+            else if(Eligible.IsEmpty()) Say(TEXT("Take an exposure. Mark here within 30 s of capture, or later in Imagery."));
+            else Work.LiveFixID=Eligible;
+        }
+        if(!Work.LiveFixID.IsEmpty()) {
+            Fill(CX-222,151,444,35,Ink(0x02080d,.86));
+            Label(TEXT("Click the subject on ")+Work.LiveFixID+TEXT("    /    Esc to cancel"),CX,159,16,Teal,1,1,422);
+            if(Inside(0,70,W,H-159)) Ring(MX,MY,12,Teal,2);
+        }
+    } else Label(TEXT("ARROWS TO STEER"),836,H-51,13,Fog,2);
+    if((C.field<0 || C.data["sensors"].count()>1) && Button(Utf(wf::name(A.mode()))+TEXT("    M"),W-396,H-64,110,42)) { Game.cycleMode(Asset); Notify(); }
     if(C.field>=0 && A.phase==wf::Phase::Ready)
     {
         if(Button(TEXT("Launch to ")+Utf(Game.pirs[Pir].id),W-272,H-68,248,50,1,18))

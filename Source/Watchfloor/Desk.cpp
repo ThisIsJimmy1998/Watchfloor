@@ -25,19 +25,24 @@ void ACoralHUD::DrawBrief()
     Label(TEXT("Coral Sentry"),X-4,Y+120,83,Paper,3);
     Label(TEXT("Western Pacific     /     24-hour watch"),X,Y+229,24,Fog,4);
     Stroke(X,Y+294,X+478,Y+294,Rule);
-    const TCHAR* Steps[]={TEXT("Choose a requirement and assign an aircraft."),TEXT("Watch for satellite passes and capture imagery."),TEXT("Count what you see. File before the deadline.")};
+    const TCHAR* Steps[]={TEXT("Choose a requirement and assign an aircraft."),TEXT("Watch for satellite passes and capture imagery."),TEXT("Assess the evidence. Report before the deadline.")};
     for(int I=0;I<3;++I)
     {
         Label(Zero(I+1),X,Y+322+I*38,16,Teal,2);
         Label(Steps[I],X+49,Y+319+I*38,20,Paper);
     }
-    if(Button(CanLoad?TEXT("Resume watch    >"):TEXT("Begin watch    >"),X,Y+478,236,58,1,19)) Start(CanLoad);
-    if(CanLoad && Button(TEXT("New watch"),X+254,Y+478,155,58)) Start(false);
+    if(Button(Heavy?TEXT("Heavy   /   08"):TEXT("Standard   /   06"),X,Y+442,171,38,Heavy?2:0,16)) Heavy=!Heavy;
+    FString SeedLabel=SeedText.IsEmpty()?TEXT("Random"):SeedText;
+    if(Button(TEXT("Seed    ")+SeedLabel+(SeedEdit?TEXT("   |"):TEXT("")),X+181,Y+442,203,38,SeedEdit?2:0)) SeedEdit=!SeedEdit;
+    if(Button(TEXT("Random"),X+394,Y+442,94,38,3)) {SeedText.Reset();SeedEdit=false;}
+    if(Button(CanLoad?TEXT("Resume watch    >"):TEXT("Begin watch    >"),X,Y+508,236,58,1,19)) Start(CanLoad);
+    if(CanLoad && Button(TEXT("New watch"),X+254,Y+508,234,58)) Start(false);
+    if(Button(TEXT("Saved watches"),X,Y+580,236,38,3)) OpenShelf();
     Label(TEXT("FICTIONAL EXERCISE     /     ALL TIMES UTC"),X,H-58,14,Fog,2);
     Label(TEXT("D1     0000Z"),W-X,H-58,14,Teal,2,2);
     for(int I=0;I<3;++I)
     {
-        auto P=Globe.Project(Game.pirs[I].loc.lat,Game.pirs[I].loc.lon);
+        auto P=Globe.Project(Game.fields[I].loc.lat,Game.fields[I].loc.lon);
         Ring(P.X,P.Y,7,Gold,1.5); Fill(P.X-2,P.Y-2,4,4,Gold);
     }
 }
@@ -53,19 +58,19 @@ void ACoralHUD::Header()
     }
     Label(TEXT("WATCHFLOOR"),73,16,21,Paper,3);
     Label(TEXT("CORAL SENTRY"),74,44,12,Fog,2);
-    const TCHAR* Tabs[]={TEXT("Requirements"),TEXT("Tasking"),TEXT("Imagery"),TEXT("Report")};
-    for(int I=0;I<4;++I)
+    const TCHAR* Tabs[]={TEXT("Requirements"),TEXT("Tasking"),TEXT("Imagery"),TEXT("Report"),TEXT("Watch log")};
+    for(int I=0;I<5;++I)
     {
-        float X=270+I*181;
-        Screen Dest=I==0?Screen::Desk:I==1?Screen::Plan:I==2?Screen::Image:Screen::Report;
+        float X=240+I*168;
+        Screen Dest=I==0?Screen::Desk:I==1?Screen::Plan:I==2?Screen::Image:I==3?Screen::Report:Screen::Log;
         const bool Active=Dest==Page;
-        if(Active || Inside(X,0,181,75)) Fill(X,0,181,75,Raised);
-        if(Active) Fill(X,72,181,3,Teal);
+        if(Active || Inside(X,0,168,75)) Fill(X,0,168,75,Raised);
+        if(Active) Fill(X,72,168,3,Teal);
         Label(Zero(I+1),X+17,29,14,Active?Teal:Fog,2);
-        Label(Tabs[I],X+49,26,17,Active?Paper:Fog,1);
-        if(Tap(X,0,181,76)) Page=Dest;
+        Label(Tabs[I],X+40,26,17,Active?Paper:Fog,1);
+        if(Tap(X,0,168,76)) Page=Dest;
     }
-    Label(TEXT("DAY  01"),W-305,29,14,Fog,2);
+    Label(Game.rules.epoch.Left(10),W-347,30,14,Fog,2);
     Label(Clock(Game.now),W-226,22,23,Paper,2);
     if(Button(TEXT("Menu"),W-86,18,66,40,3))
     { ReturnTo=Page; Page=Screen::Menu; SaveGame(); }
@@ -78,17 +83,29 @@ void ACoralHUD::Timeline()
     for(int I=1;I<24;++I) Fill(W*I/24,Y,1,I%6==0?12:6,Fog);
     for(auto& P:Game.passes) if(P.start>=Game.now && P.pir==Pir)
         Fill(W*P.start/wf::Day,Y,4,8,Gold);
-    const TCHAR* Speeds[]={TEXT("II"),TEXT("1x"),TEXT("10x"),TEXT("50x"),TEXT("100x"),TEXT("1000x")};
-    for(int I=0;I<6;++I) if(Button(Speeds[I],24+I*67,Y+26,62,39,Rate==I?2:0,15)) Rate=I;
+    if(Button(Rewinding?TEXT(">"):TEXT("<<"),20,Y+26,45,39,Rewinding?2:0,16)) {
+        Rewinding=!Rewinding && Game.now>0;
+        if(!Rate) Rate=ResumeRate;
+    }
+    if(Button(Rate?TEXT("II"):TEXT(">"),70,Y+26,45,39,Rate?0:2,16)) {
+        if(Rate) { ResumeRate=Rate; Rate=0; } else Rate=ResumeRate;
+    }
+    for(int I=1;I<=5;++I) if(Button(Num(Rates[I])+TEXT("x"),120+(I-1)*62,Y+26,57,39,(Rate?Rate:ResumeRate)==I?2:0,15)) {
+        ResumeRate=I; if(Rate) Rate=I;
+    }
     if(Button(TEXT("Next event   N"),440,Y+26,152,39,0))
-    { Advance(Game.nextEvent()); Rate=1; }
-    if(!Game.log.empty())
+    { Rewinding=false; Advance(Game.nextEvent()); if(!Rate && Page!=Screen::End) Rate=ResumeRate; }
+    if(Game.now<Game.highWater) {
+        if(Button(TEXT("Return to live    ")+Clock(Game.highWater),623,Y+26,308,39,1)) ReviewTime(Game.highWater);
+    }
+    else if(!Game.log.empty())
     {
         const auto& Event=Game.log.back();
         Label(Hm(Event.time),623,Y+36,15,Teal,2);
-        Label(Utf(Event.text),701,Y+35,16,Paper,0,0,W-835);
+        Label(Utf(Event.text).Replace(TEXT("\n"),TEXT(" ")).Left(95),701,Y+35,16,Paper,0,0,W-835);
     }
-    Label(Rate==0?TEXT("PAUSED"):TEXT("LIVE"),W-33,Y+36,14,Rate?Teal:Gold,2,2);
+    if(Tap(617,Y+20,W-750,58)) Page=Screen::Log;
+    Label(Rate==0?TEXT("PAUSED"):Rewinding?TEXT("REWIND"):Game.now<Game.highWater?TEXT("REPLAY"):TEXT("LIVE"),W-33,Y+36,14,Rate?Teal:Gold,2,2);
 }
 void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
 {
@@ -96,6 +113,7 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
     Globe.Radius=FMath::Min(Width*1.29f,Height*2.f)*MapZoom;
     Map=Globe.Raster(int(Width),int(Height),int(Game.now/1800),Map);
     DrawTexture(Map,X*S,Y*S,Width*S,Height*S,0,0,1,1);
+    PlotLayers(X,Y,Width,Height);
     auto Visible=[&](const FVector2D& P,float Pad=4){return P.X>X+Pad && P.Y>Y+Pad && P.X<X+Width-Pad && P.Y<Y+Height-Pad;};
     // Place call signs around their plotted coordinates. Reserve space for
     // map furniture, other labels and every issued task before placing text.
@@ -104,7 +122,7 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
     {
         Used.Emplace(FVector2D(Left,Top),FVector2D(Left+Span,Top+Depth));
     };
-    Reserve(X,Y,348,74);
+    Reserve(X,Y,476,74);
     Reserve(X+Width-182,Y,182,118);
     Reserve(X,Y+Height-75,Width,75);
     for(const auto& Q:Game.pirs) if(Q.issued<=Game.now)
@@ -119,6 +137,7 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
     }
     auto Tag=[&](FVector2D P,const FString& CallSign,FLinearColor Hue,bool Selected,bool West,double Pad,int FontSize)
     {
+        if(!Chart.Labels && !Selected) return false;
         const double L=FMath::Max(56.,CallSign.Len()*FontSize*.62+18.);
         const double D=West?-1.:1.;
         const FVector2D Offsets[]={ {D*(L*.5+Pad),0}, {-D*(L*.5+Pad),0},
@@ -138,13 +157,21 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
         }
         return false;
     };
+    if(Asset>=7 && Asset<int(Game.assets.size())) {
+        auto& A=Game.assets[Asset]; auto P=Globe.Project(A.loc.lat,A.loc.lon);
+        if(Visible(P,18)) {
+            Ring(P.X,P.Y,8,Ice,2);
+            Stroke(P.X-15,P.Y,P.X+15,P.Y,Ice,2);
+            Tag(P,Utf(A.id),Ice,true,true,18,14);
+        }
+    }
     for(int I=0;I<7;++I)
     {
         auto& A=Game.assets[I];
         if(A.phase==wf::Phase::Lost) continue;
         auto P=Globe.Project(A.loc.lat,A.loc.lon);
         if(!Visible(P,16)) continue;
-        if(A.pir>=0)
+        if(A.pir>=0 && Chart.Trails)
         {
             auto& Goal=Game.pirs[A.pir];
             auto T=Globe.Project(Goal.loc.lat,Goal.loc.lon);
@@ -182,6 +209,10 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
         auto& Q=Game.pirs[I]; if(Q.issued>Game.now) continue;
         auto P=Globe.Project(Q.loc.lat,Q.loc.lon); if(!Visible(P,16)) continue;
         bool Active=I==Pir;
+        if(Active && Q.moving) {
+            double Radius=Globe.Radius*Q.data["estimate"]["radiusKm"].n()/6371.;
+            if(Radius>18 && Visible(P,Radius)) Ring(P.X,P.Y,Radius,Ink(0xffbb69,.55),1.2);
+        }
         auto Hue=Q.complete?Teal:Game.open(I)?Gold:Fog;
         if(Active && Visible(P,26))
         {
@@ -195,8 +226,7 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
         Mark(P.X,P.Y,9,Hue);
         if(Tag(P,Utf(Q.id),Hue,Active,I!=3,Active?32:14,15) || Tap(P.X-11,P.Y-11,22,22)) Pir=I;
     }
-    Fill(X+20,Y+19,304,44,Ink(0x08121c,.90));
-    Label(TEXT("WESTERN PACIFIC   /   OPERATIONS"),X+34,Y+32,14,Paper,2);
+    ChartTools(X,Y,Width);
     const float Right=X+Width-20;
     Fill(Right-148,Y+20,46,84,Ink(0x08121c,.90));
     Label(TEXT("N"),Right-125,Y+32,15,Paper,1,1);
@@ -257,104 +287,127 @@ void ACoralHUD::DrawDesk(bool Planning)
 
 void ACoralHUD::Requirements(float X,float Y,float Width)
 {
-    Label(TEXT("Collection priorities"),X,Y,30,Paper,1);
-    Label(TEXT("D1"),X+Width,Y+9,16,Teal,2,2);
-    int Open=0;
-    for(int I=0;I<int(Game.pirs.size());++I)
-    {
-        auto& P=Game.pirs[I];
-        if(P.issued>Game.now) continue;
-        float Row=Y+58+(Open++)*55;
-        bool Selected=Pir==I;
-        if(Selected || Inside(X,Row,Width,51)) Fill(X,Row,Width,51,Selected?Ink(0x1b3943):Raised);
-        if(Selected) Fill(X,Row,3,51,Teal);
-        Label(Utf(P.id),X+14,Row+17,14,Selected?Teal:Fog,2);
-        Label(Utf(P.title),X+97,Row+14,18,Paper,1);
-        Label(P.complete?TEXT("DELIVERED"):Game.open(I)?Hm(P.deadline):TEXT("CLOSED"),X+Width-12,Row+16,14,P.complete?Teal:Gold,2,2);
-        if(Tap(X,Row,Width,51)) Pir=I;
+    const int N=int(Game.pirs.size());
+    const float Step=FMath::Min(54.f,365.f/FMath::Max(N,1));
+    Label(TEXT("Collection priorities"),X,Y,27,Paper,1);
+    Label(Num(Game.seed)+TEXT("   /   ")+(Game.heavy?TEXT("HEAVY"):TEXT("STANDARD")),X+Width,Y+8,13,Fog,2,2,165);
+    for(int I=0;I<N;++I) {
+        const auto& P=Game.pirs[I];
+        const bool Selected=Pir==I;
+        const float Row=Y+50+I*Step,Mid=Row+Step*.5f;
+        if(Selected||Inside(X,Row,Width,Step)) Fill(X,Row,Width,Step-2,Selected?Ink(0x1b3943):Raised);
+        if(Selected) Fill(X,Row,3,Step-2,Teal);
+        Label(Utf(P.id),X+11,Mid-9,14,Selected?Teal:Fog,2,0,72);
+        Label(Utf(P.title),X+85,Mid-11,17,P.parent.empty()?Paper:Ice,1,0,Width-185);
+        const bool Open=P.state=="open";
+        Label(Open?Hm(P.deadline):Utf(P.state).ToUpper(),X+Width-9,Mid-9,14,P.complete?Teal:Open?Gold:Fog,2,2,87);
+        if(Tap(X,Row,Width,Step)) Pir=I;
     }
-    auto& Q=Game.pirs[Pir];
-    const float At=Y+80+Open*55;
+    const auto Q=Game.pirs[Pir];
+    const float At=Y+61+N*Step;
     Stroke(X,At,X+Width,At,Rule);
-    Label(TEXT("PRIORITY ")+Num(Q.priority)+TEXT("     /     ")+Utf(Q.id),X,At+21,14,Teal,2);
-    Label(FString::Printf(TEXT("%.2f N   %.2f E"),Q.loc.lat,Q.loc.lon),X+Width,At+21,14,Fog,2,2);
-    Label(Utf(Q.question),X,At+53,21,Paper,1,0,Width);
-    Label(TEXT("Required detail"),X,At+106,16,Fog);
-    Label(Q.level==1?TEXT("Identify"):Q.level==2?TEXT("Classify"):TEXT("Target"),X+Width,At+106,16,Paper,1,2);
-    Label(TEXT("Report due"),X,At+137,16,Fog);
-    Label(Clock(Q.deadline),X+Width,At+137,16,Gold,2,2);
-    int Images=0; for(auto& ShotInfo:Game.shots) if(ShotInfo.pir==Pir) ++Images;
-    Label(TEXT("Images on file"),X,At+168,16,Fog); Label(Zero(Images),X+Width,At+168,16,Paper,2,2);
-    if(Button(TEXT("Plan collection    >"),X,H-163,Width*.59,52,1,18)) { Page=Screen::Plan; Orbital=false; if(Asset>=7) Asset=0; }
-    if(Button(TEXT("Extend  (")+Num(Game.extensions)+TEXT(" left)"),X+Width*.59+10,H-163,Width*.41-10,52)) { Game.extend(Pir); Notify(); }
+    Label(TEXT("P")+Num(Q.priority)+TEXT("    /    ")+Utf(Q.id)+TEXT("    /    ")+Q.data["level"].str().ToUpper(),X,At+14,14,Teal,2);
+    Label(FString::Printf(TEXT("%.2f N   %.2f E"),Q.loc.lat,Q.loc.lon),X+Width,At+14,14,Fog,2,2);
+    FString Ask=Utf(Q.question);
+    int Cut=Ask.Len()>48?Ask.Left(48).Find(TEXT(" "),ESearchCase::CaseSensitive,ESearchDir::FromEnd):INDEX_NONE;
+    Label(Cut<0?Ask:Ask.Left(Cut),X,At+46,19,Paper,1,0,Width);
+    if(Cut>0) Label(Ask.Mid(Cut+1),X,At+70,19,Paper,1,0,Width);
+    if(Q.moving) {
+        auto EstimateData=Q.data["estimate"];
+        Label(FString::Printf(TEXT("Estimate   %03.0f°    %.1f kt    +/- %.1f km"),EstimateData["course"].n(),EstimateData["kn"].n(),EstimateData["radiusKm"].n()),X,At+105,16,Ice,2,0,Width);
+    } else Label(TEXT("Fixed site    /    ")+Q.data["sector_name"].str(),X,At+105,16,Fog,0,0,Width);
+    Label(TEXT("Due   ")+Clock(Q.deadline),X,At+137,16,Gold,2);
+    Label(Q.data["held"].str()+TEXT(" held   /   ")+Q.data["pending"].str()+TEXT(" pending"),X+Width,At+137,16,Fog,0,2);
+    if(Button(TEXT("Plan collection    >"),X,H-158,Width*.59,50,1,18)) { Page=Screen::Plan; Orbital=false; if(Asset>=7) Asset=0; }
+    if(Button(TEXT("Extend  (")+Num(Game.extensions)+TEXT(" left)"),X+Width*.59+10,H-158,Width*.41-10,50)) {
+        const int Root=Game.subject(Pir);
+        if(Root<0) return;
+        if(Work.Directory!=Slot) { Work=FWatchDesk{}; Work.Directory=Slot; }
+        Pir=Root;
+        Work.Subject=Utf(Game.pirs[Root].id);
+        Work.Drafts.FindOrAdd(Work.Subject).Action=TEXT("ESCALATE");
+        Work.ViewingReport.Reset(); Work.Tab=Work.Scroll=0;
+        Work.DraftTime=-1;
+        Page=Screen::Report;
+    }
 }
 void ACoralHUD::Tasking(float X,float Y,float Width)
 {
-    auto& Q=Game.pirs[Pir];
-    if(Asset!=3 && Asset!=4) Standoff=false;
-    Label(Utf(Q.id)+TEXT("   /   ")+Utf(Q.title),X,Y,25,Paper,1);
-    if(Button(TEXT("Change"),X+Width-96,Y,96,36)) Page=Screen::Desk;
-    Label(Utf(Q.question),X,Y+43,17,Fog);
-    if(Button(TEXT("Aircraft   07"),X,Y+84,Width*.5-3,40,Orbital?0:2)) { Orbital=false; if(Asset>6) Asset=0; }
-    if(Button(TEXT("Satellites   08"),X+Width*.5+3,Y+84,Width*.5-3,40,Orbital?2:0)) { Orbital=true; if(Asset<7) Asset=7; }
-    Label(TEXT("COLLECTOR"),X+12,Y+145,13,Fog,2);
-    Label(Orbital?TEXT("SENSOR"):TEXT("STATE"),X+202,Y+145,13,Fog,2);
-    Label(Orbital?TEXT("NEXT ACCESS"):TEXT("ETA     RISK"),X+Width-12,Y+145,13,Fog,2,2);
-    for(int Row=0;Row<(Orbital?8:7);++Row)
+    const auto Q=Game.pirs[Pir];
+    Label(Utf(Q.id)+TEXT("   /   ")+Utf(Q.title),X,Y,23,Paper,1,0,Width-110);
+    if(Button(TEXT("Change"),X+Width-96,Y,96,35)) Page=Screen::Desk;
+    Label(Utf(Q.question),X,Y+40,16,Fog,0,0,Width);
+    const int NSat=int(Game.assets.size())-7;
+    if(!NSat) Orbital=false;
+    if(Button(TEXT("Aircraft   07"),X,Y+76,Width*.5-3,39,Orbital?0:2)) { Orbital=false; if(Asset>6) Asset=0; }
+    if(Button(TEXT("Satellites   ")+Zero(NSat),X+Width*.5+3,Y+76,Width*.5-3,39,Orbital?2:0) && NSat) { Orbital=true; if(Asset<7) Asset=7; }
+    if(Orbital!=(Asset>=7)) Asset=Orbital?7:0;
+    Label(TEXT("COLLECTOR"),X+12,Y+133,13,Fog,2);
+    Label(Orbital?TEXT("SENSOR"):TEXT("STATE"),X+170,Y+133,13,Fog,2);
+    Label(Orbital?TEXT("NEXT ACCESS"):TEXT("ETA      RISK"),X+Width-12,Y+133,13,Fog,2,2);
+    for(int Row=0;Row<(Orbital?NSat:7);++Row)
     {
         int I=Row+(Orbital?7:0);
-        float Top=Y+168+Row*43;
-        auto& A=Game.assets[I];
-        bool Chosen=Asset==I;
-        if(Chosen||Inside(X,Top,Width,42)) Fill(X,Top,Width,42,Chosen?Ink(0x1b3943):Raised);
-        if(Chosen) Fill(X,Top,3,42,Teal);
-        Label(Utf(A.id),X+13,Top+11,16,Chosen?Teal:Paper,1);
-        Label(Orbital?Utf(wf::name(A.mode())):Utf(wf::name(A.phase)),X+202,Top+12,15,Fog);
-        if(Orbital)
-        {
+        float Top=Y+155+Row*40;
+        const auto& A=Game.assets[I];
+        const bool Chosen=Asset==I;
+        if(Chosen||Inside(X,Top,Width,39)) Fill(X,Top,Width,39,Chosen?Ink(0x1b3943):Raised);
+        if(Chosen) Fill(X,Top,3,39,Teal);
+        Label(Utf(A.id),X+13,Top+9,16,Chosen?Teal:Paper,1,0,145);
+        Label(Orbital?Utf(wf::name(A.mode())):Utf(wf::name(A.phase)),X+170,Top+10,15,Fog,0,0,148);
+        if(Orbital) {
             FString When=TEXT("—");
-            for(auto& P:Game.passes) if(P.asset==I && P.pir==Pir && Game.now<P.end && Game.open(Pir) && P.start<Q.deadline)
-            { When=Game.now>=P.start?TEXT("LIVE"):Hm(P.start); break; }
-            Label(When,X+Width-12,Top+11,16,When==TEXT("LIVE")?Teal:Paper,2,2);
+            for(auto& P:Game.passes) if(P.asset==I && P.pir==Pir && Game.now<P.end && P.start<Q.deadline) {
+                When=Game.now>=P.start?TEXT("LIVE"):Hm(P.start); break;
+            }
+            if(A.data["down"].b()) When=TEXT("OFFLINE");
+            Label(A.data["national"].b()?TEXT("National"):TEXT("Commercial"),X+244,Top+10,15,Fog);
+            Label(When,X+Width-12,Top+10,16,When==TEXT("LIVE")?Teal:Paper,2,2);
+        } else {
+            const bool Offset=Chosen?Standoff:A.standoff;
+            const auto Opt=Game.options(I,Pir,Offset);
+            Label(Opt["blocked"].has()?TEXT("—"):Hm(Opt["eta"].n()),X+Width-84,Top+10,15,Paper,2,2);
+            Label(Num(FMath::RoundToInt(Game.risk(I,Pir,Offset)*100))+TEXT("%"),X+Width-12,Top+10,15,Gold,2,2);
         }
-        else
-        {
-            const bool Offset=Standoff && (I==3 || I==4);
-            double ETA=Game.eta(I,Pir,Offset);
-            Label(ETA>=0?Hm(ETA):TEXT("—"),X+Width-93,Top+12,15,Paper,2,2);
-            Label(Num(FMath::RoundToInt(Game.risk(I,Pir,Offset)*100))+TEXT("%"),X+Width-12,Top+12,15,Gold,2,2);
-        }
-        if(Tap(X,Top,Width,42)) { Asset=I; Standoff=A.standoff; }
+        if(Tap(X,Top,Width,39)) { Asset=I; Standoff=A.standoff; }
     }
-    auto& A=Game.assets[Asset];
-    Label(Utf(A.type),X,H-269,20,Paper,1,0,244);
-    if(A.field>=0)
-    {
-        Label(Utf(Game.fields[A.field].name)+TEXT("   /   ")+Num(int(A.fuel/3600))+TEXT("h fuel"),X+Width,H-265,16,Fog,2,2);
-        if(Asset==3 || Asset==4)
-        {
-            if(Button(Standoff?TEXT("Standoff"):TEXT("Overhead"),X,H-218,137,42,Standoff?2:0)) Standoff=!Standoff;
+    const auto A=Game.assets[Asset];
+    if(A.field>=0) {
+        const auto Options=Game.plan[A.uid.c_str()];
+        if(Options.count()==1) Standoff=Options[0]["profile"].s()=="standoff";
+        const auto Choice=Game.options(Asset,Pir,Standoff);
+        Label(Utf(A.type),X,H-346,19,Paper,1,0,239);
+        Label(Utf(Game.fields[A.field].name)+FString::Printf(TEXT("   /   %.1f h fuel"),A.fuel/3600),X+Width,H-343,16,Fog,2,2);
+        Label(Choice["blocked"].has()?Choice["blocked"].str():Choice["risk"]["why"].str(),X,H-307,16,Choice["blocked"].has()?Gold:Fog,0,0,Width);
+        FString Details=FString::Printf(TEXT("%.0f km   /   %s  %.2f m   /   %.1f h on station"),Choice["distanceKm"].n(),*Choice["look"]["mode"].str(),Choice["look"]["gsd"].n(),Choice["fuel"]["seconds"].n()/3600.);
+        if(Choice["queue"].has()) Details+=TEXT("   /   Release ")+Hm(Choice["queue"]["launchAt"].n());
+        if(Choice["late"].b()) Details+=TEXT("   /   Late");
+        Label(Details,X,H-276,15,Choice["late"].b()?Gold:Ice,2,0,Width);
+        if(Button(Standoff?TEXT("Standoff"):TEXT("Close orbit"),X,H-231,137,42,Options.count()>1?2:0) && Options.count()>1) Standoff=!Standoff;
+        if(Q.moving && Button(Game.search?TEXT("Crew search"):TEXT("Hold datum"),X+145,H-231,151,42,Game.search?2:0)) Game.search=!Game.search;
+        const bool Queued=A.data["phase"].s()=="queued";
+        const bool InFlight=A.data["airborne"].b() && !A.data["damaged"].b() && A.data["phase"].s()!="rtb";
+        if((Queued || InFlight) && Button(Queued?TEXT("Cancel launch"):TEXT("Recall"),X+Width-147,H-231,147,42))
+            { Game.recall(Asset); Notify(); return; }
+        const bool Same=A.pir==Pir && A.data["profile"].s()==Choice["profile"].s() && A.data["order"].has();
+        if(Choice["returnOnly"].b() && !Same) {
+            if(Button(TEXT("Return for fuel"),X,H-158,Width*.56,52,1,17)) { Game.recall(Asset,true); Notify(); }
         }
-        else Label(TEXT("Overhead"),X,H-207,16,Fog);
-        if(Button(TEXT("Recall"),X+146,H-218,95,42)) { Game.recall(Asset); Notify(); }
-        Label(TEXT("Risk per 6 hours on station"),X+Width,H-207,15,Fog,0,2);
-        if(Button(TEXT("Task & follow    >"),X,H-158,Width*.56,52,1,17))
-        {
-            const bool OK=Game.task(Asset,Pir,Standoff);
-            Notify();
+        else if(Same) Label(TEXT("Already tasked"),X+11,H-145,18,Teal,1);
+        else if(Button(TEXT("Task & follow    >"),X,H-158,Width*.56,52,1,17)) {
+            const bool OK=Game.task(Asset,Pir,Standoff); Notify();
             if(OK) { Rate=1; OpenSensor(Asset); }
         }
-    }
-    else
-    {
-        Label(TEXT("Automatic orbit"),X+Width,H-265,15,Ice,2,2);
-        Label(Utf(Game.camera(Asset).status),X,H-224,16,Fog);
-        if(Button(TEXT("Jump to pass"),X,H-158,Width*.56,52,1))
-        {
-            bool Found=false;
-            for(auto& P:Game.passes) if(P.asset==Asset && P.pir==Pir && P.end>Game.now && Game.open(Pir) && P.start<Q.deadline)
-            { Advance(P.start); Rate=1; OpenSensor(Asset); Found=true; break; }
-            if(!Found) Say(TEXT("No remaining pass for this requirement."));
+    } else {
+        Label(Utf(A.type),X,H-292,20,Paper,1,0,330);
+        Label(TEXT("NORAD   ")+A.data["catnr"].str(),X+Width,H-288,15,Ice,2,2);
+        Label(FString::Printf(TEXT("Altitude %.0f km     %.2f°    %.2f°"),A.data["alt"].n(),A.loc.lat,A.loc.lon),X,H-253,16,Fog,2);
+        wf::Pass Next; bool Found=false;
+        for(const auto& Pass:Game.passes) if(Pass.asset==Asset && Pass.pir==Pir && Pass.end>Game.now && Pass.start<Q.deadline) {Next=Pass;Found=true;break;}
+        Label(Found?TEXT("Access   ")+Clock(Next.start)+TEXT(" – ")+Clock(Next.end)+TEXT("    /    Peak ")+Clock(Next.peak):TEXT("No further access before the deadline."),X,H-216,16,Ice,0,0,Width);
+        if(Button(TEXT("Jump to pass"),X,H-158,Width*.56,52,1)) {
+            if(Found) { Advance(FMath::Max(Game.now,Next.peak)); Rate=1; OpenSensor(Asset); }
+            else Say(TEXT("No remaining pass for this requirement."));
         }
     }
     if(Button(TEXT("Open sensor"),X+Width*.56+10,H-158,Width*.44-10,52)) OpenSensor(Asset);
@@ -366,12 +419,18 @@ void ACoralHUD::DrawMenu()
     Fill(X-42,Y-40,590,566,Panel);
     Label(TEXT("Watch paused"),X,Y,35,Paper,1);
     Label(Clock(Game.now),X+506,Y+12,17,Teal,2,2);
-    Label(TEXT("Progress saves locally on this Mac."),X,Y+60,18,Fog);
-    if(Button(TEXT("Resume"),X,Y+124,506,55,1)) Page=ReturnTo;
+    const FString Filter=Game.holdPasses=="all"?TEXT("All"):Game.holdPasses=="p1"?TEXT("Priority 1"):TEXT("Off");
+    if(Button(TEXT("Pass alerts    /    ")+Filter,X,Y+60,248,42,Game.holdPasses=="off"?0:2))
+        Game.holdPasses=Game.holdPasses=="all"?"p1":Game.holdPasses=="p1"?"off":"all";
+    if(Button(Game.holdEvents?TEXT("Watch alerts    /    All"):TEXT("Essential alerts only"),X+258,Y+60,248,42,Game.holdEvents?2:0))
+        Game.holdEvents=!Game.holdEvents;
+    if(Button(TEXT("Resume"),X,Y+124,248,55,1)) Page=ReturnTo;
+    if(Button(TEXT("Blue hangar"),X+258,Y+124,248,55)) OpenHangar();
     if(Button(TEXT("Save and return to briefing"),X,Y+190,506,55)) { SaveGame(); Page=Screen::Brief; }
     if(Button(TEXT("Save and quit"),X,Y+256,506,55)) { SaveGame(); UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false); }
-    Label(TEXT("Space    Pause or resume the clock"),X,Y+354,16,Fog,2);
-    Label(TEXT("N        Next event"),X,Y+388,16,Fog,2);
-    Label(TEXT("1 - 4    Jump between desks"),X,Y+422,16,Fog,2);
-    Label(TEXT("Esc      Back or menu"),X,Y+456,16,Fog,2);
+    if(Button(TEXT("Saved watches      /      F5 save     F9 load"),X,Y+322,506,46)) OpenShelf();
+    Label(TEXT("Space    Pause or resume the clock"),X,Y+382,16,Fog,2);
+    Label(TEXT("N        Next event"),X,Y+412,16,Fog,2);
+    Label(TEXT("1 - 5    Desks       6    Threat and conditions"),X,Y+442,16,Fog,2);
+    Label(TEXT("Esc      Back or menu"),X,Y+472,16,Fog,2);
 }

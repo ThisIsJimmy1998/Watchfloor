@@ -21,16 +21,18 @@ The remaining models come from Watchfloor's earlier Blender work. `restore.py` l
 
 ## Material sources
 
-After building WatchfloorEditor, run this commandlet from the project root to regenerate all four materials.
+After building WatchfloorEditor, run this commandlet from the project root to regenerate all five materials.
 
 ```sh
 editor="/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor"
 "$editor" "$PWD/Watchfloor.uproject" -run=PythonScript -script="$PWD/Tools/Art/bake_all.py" -nullrhi -nosound -unattended -nop4
 ```
 
-`M_Solid` reads local modelling coordinates for surface weathering and animation. `M_Land` uses metre-scale pavement joints and terrain grain. `M_Water` samples four groups of directional gravity waves with a distance-dependent frequency limit. Wind and ocean movement use the game clock.
+`M_Solid` reads local modelling coordinates for surface weathering and animation. `M_Land` uses metre-scale pavement joints and terrain grain. `M_Water` samples groups of directional gravity waves with a distance-dependent frequency limit. Wind and ocean movement use the game clock.
 
 `M_Optics` is a camera post-process. Mode 0 applies colour displacement, slight softening and grain. Modes 1, 2 and 3 produce illustrative white-hot and radar views from the rendered image. They do not calculate physical temperature or radar returns.
+
+The surface textures are stored in `Content/Art/Surfaces`. The material generator reuses these assets. The original scan checksums are in `CC0.sha256`. The look of a cloud depends on the exercise's seeded lattice and the camera projection. `M_Wake` uses speed-dependent mesh spacing and time-driven foam. `blue.mjs` and `exhibit.mjs` are offline artwork converters. They require the preceding version's geometry dependencies when regenerating the models. The Mac app reads their baked meshes directly.
 
 ## Mesh layout
 

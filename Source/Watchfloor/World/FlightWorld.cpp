@@ -1,5 +1,6 @@
 #include "FlightWorld.h"
 #include "FieldAtlas.h"
+#include "FieldGrove.h"
 #include "../Art/WatchArt.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -30,6 +31,68 @@ namespace WatchLandscape
     float Noise(double X, double Y, double Size)
     {
         return FMath::PerlinNoise2D(FVector2D(X/Size + 7.42, Y/Size - 3.18));
+    }
+
+    // Within the mapped cropland, vary planting and harvest stages by
+    // parcel rather than giving the entire valley a single field pattern.
+    // Terrain vertices and the sparse hedgerows use the same warped axes.
+    struct FBasaPlot
+    {
+        float Crop, Boundary, Rows;
+        FBasaPlot(double X,double Y)
+        {
+            const double U=.966*X-.259*Y+136.*Noise(X,Y,598.)+32.*Noise(Y,X,213.);
+            const double V=.259*X+.966*Y+142.*Noise(Y+374.,X,760.)+43.*Noise(X,Y,248.);
+            const int32 Belt=FMath::FloorToInt(U/236.);
+            FRandomStream Block(27191+431*Belt);
+            const double Length=Block.FRandRange(63.f,158.f);
+            const double T=V+Block.FRandRange(.0f,148.f)+Block.FRandRange(-.31f,.31f)*(U-236.*Belt);
+            const int32 Row=FMath::FloorToInt(T/Length);
+            FRandomStream Plot(19021+971*Belt+17239*Row);
+            const double A=U-236.*Belt,B=T-Length*Row;
+            const double Split=Plot.FRandRange(77.f,166.f);
+            const bool Divide=Plot.FRand()<.68f;
+            const double Edge=FMath::Min(FMath::Min(A,236.-A),FMath::Min(B,Length-B));
+            const double Margin=Divide ? FMath::Min(Edge,FMath::Abs(A-Split)) : Edge;
+            Boundary=1.f-Ramp(.5,6.3,Margin);
+            Crop=Plot.FRand();
+            if(Divide && A>Split) Crop=Plot.FRand();
+            Rows=Plot.FRandRange(.12f,.72f);
+        }
+        FLinearColor Stubble() const
+        {
+            if(Crop<.18f) return Color(0x3d6750);
+            if(Crop<.39f) return Color(0x60803d);
+            if(Crop<.58f) return Color(0x838e49);
+            if(Crop<.80f) return Color(0xb59a6d);
+            return Color(0x967354);
+        }
+    };
+
+    // The cleared field dries in long swaths beside the runway. Retain a
+    // short scale of mottling separate from the drainage and mowing pattern.
+    float DryGrass(int32 Field,double X,double Y)
+    {
+        const float Large=Noise(X,Y,143.);
+        const float Swath=Noise(X*.31,Y+Large*12.,47.);
+        const float Fine=Noise(X+Swath*11.,Y,24.);
+        float Dry=(Field==0?.59f:Field==1?.31f:.42f)+.42f*Large+.53f*Swath+.29f*Fine;
+        if(Field==0)
+        {
+            const float Infield=Ramp(42.,185.,X)*(1.f-Ramp(786.,975.,X))*
+                                  Ramp(43.,92.,-Y)*(1.f-Ramp(226.,306.,-Y));
+            Dry-=.47f*Infield;
+            Dry+=.16f*Ramp(962.,1220.,X)*(1.f-Ramp(2100.,2540.,X));
+        }
+        else if(Field==2)
+        {
+            // Moist central grass and redder, exposed shoulders at the ends.
+            const float Middle=Ramp(165.,760.,X)*(1.f-Ramp(2420.,3380.,X));
+            const float Belt=Ramp(25.,93.,-Y)*(1.f-Ramp(517.,781.,-Y));
+            Dry+=.59f*Noise(X+Swath*46.,Y*1.48,216.)-.23f*Middle*Belt;
+            Dry+=.24f*Ramp(2730.,3430.,X);
+        }
+        return FMath::Clamp(Dry,.02f,1.f);
     }
 
     template<class T>
@@ -155,6 +218,8 @@ namespace WatchLandscape
     };
 }
 
+#include "AirsideDetail.inl"
+
 using namespace WatchLandscape;
 
 struct FFlightWorldData
@@ -204,7 +269,7 @@ struct FFlightWorldData
     }
 
     void Environment();
-    void Light(float Seconds, float Weather);
+    void Light(float Seconds, float Weather, double Solar=100., double SolarAz=0.);
     double Shore(double X, double Y) const;
     double Height(double X, double Y) const;
     void Landscape();
@@ -275,13 +340,13 @@ void FFlightWorld::Build(UWorld* World, int32 Scene)
     }
 }
 
-void FFlightWorld::Update(float TimeOfDaySeconds, float Weather01)
+void FFlightWorld::Update(float TimeOfDaySeconds, float Weather01,double Elevation,double SunBearing)
 {
     if (!Root()) return;
     if (!Data->Hills.IsEmpty()) Data->Islands();
     Data->Land.Flush(Root(),false);
     Data->Solid.Flush(Root(),true);
-    Data->Light(TimeOfDaySeconds, FMath::Clamp(Weather01,0.f,1.f));
+    Data->Light(TimeOfDaySeconds, FMath::Clamp(Weather01,0.f,1.f),Elevation,SunBearing);
 }
 
 void FFlightWorld::LoadModel(const FString& Name, FVector Center, float YawDeg, float Scale)
@@ -400,7 +465,16 @@ void FFlightWorldData::Islands()
             const double X=Bounds.Min.X+I*Cell, Y=Bounds.Min.Y+J*Cell;
             const double N=Noise(X,Y,Cell*12.)*.65+Noise(X,Y,Cell*4.3)*.38+
                 Noise(X,Y,Cell*1.67)*.23;
-            Ground[K]+=N*(Shoal ? 1.6 : 31.+.29*Ground[K]);
+            Ground[K]+=N*(Shoal ? 1.45 : 31.+.29*Ground[K]);
+            if(Shoal) {
+                // Water-filled channels and sediment ridges radiate from
+                // the end of the pipeline. Flatten the working pad at grade.
+                const double R=FMath::Sqrt(FMath::Square(X-524.)+FMath::Square(Y-151.));
+                const double A=FMath::Atan2(Y-151.,X-524.)+.32*Noise(X,Y,49.);
+                const double Channel=FMath::Pow(FMath::Abs(FMath::Cos(5.*A+.011*R)),10.);
+                Ground[K]-=Channel*1.73*Ramp(19.,66.,R);
+                Ground[K]=FMath::Lerp(2.64f,Ground[K],Ramp(18.,26.,R));
+            }
         }
     }
     for(int32 J=0; J<NY; ++J)
@@ -417,7 +491,8 @@ void FFlightWorldData::Islands()
             const float Grain = Noise(X,Y,Cell*2.)*.26f+Noise(X,Y,Cell*10.)*.5f;
             const FLinearColor Base = FMath::Lerp(RockHue[K],Color(0x304526),Plant*.72f);
             const FLinearColor Sand = Color(Shoal ? 0xbfb89d : 0xa2997c);
-            const FLinearColor Hue = FMath::Lerp(Sand,Base,Ramp(-1.,Shoal ? 1. : 5.,Z));
+            FLinearColor Hue = FMath::Lerp(Sand,Base,Ramp(-1.,Shoal ? 1. : 5.,Z));
+            if(Shoal) Hue=FMath::Lerp(Color(0x666754),Hue,Ramp(-2.,1.85,Z+Noise(X,Y,6.)*.72));
             const int32 V=Land.Vertex(FVector(X,Y,Z),Normal,Hue*(.96f+Grain),Plant>.55f ? Turf : Rock);
             if(I && J && FMath::Max(FMath::Max(Z,double(Ground[K-1])),
                double(FMath::Max(Ground[K-NX],Ground[K-NX-1])))>=WaterLevel-.5)
@@ -435,9 +510,9 @@ void FFlightWorldData::Environment()
     Sun = Attach<UDirectionalLightComponent>(Owner);
     Sun->SetAtmosphereSunLight(true);
     Sun->SetLightSourceAngle(.54f);
-    Sun->SetDynamicShadowDistanceMovableLight(152000.f);
+    Sun->SetDynamicShadowDistanceMovableLight(Scene>=3?865000.f:257000.f);
     Sun->SetDynamicShadowCascades(4);
-    Sun->SetCascadeDistributionExponent(2.2f);
+    Sun->SetCascadeDistributionExponent(Scene>=3?1.38f:2.2f);
     Sun->SetShadowBias(.30f);
     Sun->SetShadowSlopeBias(.44f);
     Sky = Attach<USkyLightComponent>(Owner);
@@ -461,20 +536,20 @@ void FFlightWorldData::Environment()
     Light(32400.f,.2f);
 }
 
-void FFlightWorldData::Light(float Seconds, float Weather)
+void FFlightWorldData::Light(float Seconds, float Weather, double Solar, double SolarAz)
 {
     const double Angle = (Seconds / 86400. - .5)*Tau;
-    const double Elevation = 73. * FMath::Cos(Angle);
+    const double Elevation = Solar<=90.?Solar:73. * FMath::Cos(Angle);
     const double Bearing = Scene == 0 ? 206.65 : Scene == 1 ? 92.53 : Scene == 2 ? 65.73 : 0.;
     const float Day = Ramp(-6.,12.,Elevation);
     const float Gold = Ramp(30.,1.,Elevation);
     if(NightRig) NightRig->SetVisibility(Elevation<4.);
     const float Brightness = Day * (1.f-.63f*Weather);
     // A dim cool illuminant substitutes for moonlight after sunset.
-    Sun->SetWorldRotation(FRotator(-FMath::Max(4., FMath::Abs(Elevation)), FMath::RadiansToDegrees(Angle) - Bearing + (Elevation < 0. ? 180. : 0.), 0.));
+    Sun->SetWorldRotation(FRotator(-FMath::Max(4., FMath::Abs(Elevation)), (Solar<=90.?SolarAz+180.:FMath::RadiansToDegrees(Angle)-Bearing) + (Elevation < 0. ? 180. : 0.), 0.));
     Sun->SetLightColor(FMath::Lerp(FLinearColor(.47,.59,.86), FLinearColor(1.,.982-.24*Gold,.93-.41*Gold), Day));
     Sun->SetIntensity(.092f + Brightness*8.2f);
-    Sky->SetIntensity(1.2f + Weather*.65f);
+    Sky->SetIntensity((Scene>=3?.77f:1.08f) + Weather*.52f);
     Fog->SetFogInscatteringColor(FLinearColor(.35f,.45f,.56f) * (.015f+.85f*Brightness));
     if (FMath::Abs(Weather - LastWeather) > .002f)
     {
@@ -485,8 +560,8 @@ void FFlightWorldData::Light(float Seconds, float Weather)
         Fog->SetFogDensity(Overflight ? .00018f+.00058f*Weather : .0037f+.0085f*Weather*Weather);
         // The orbital view uses a short-range projection of the sensor.
         // Keep clouds above it and let the sensor mode control obscuration.
-        Cloud->SetLayerBottomAltitude(Overflight ? 9.5f : 2.65f-Weather*1.65f);
-        if (CloudMaterial.IsValid()) CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"),.14f+Weather*.67f);
+        Cloud->SetLayerBottomAltitude(Overflight ? 18.5f : 2.65f-Weather*1.65f);
+        if (CloudMaterial.IsValid()) CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"),Overflight?0.f:.075f+Weather*.50f);
         for (auto* Surface : { &Solid, &Land, &Water })
             if (Surface->Material.IsValid()) Surface->Material->SetScalarParameterValue(TEXT("Weather"), Weather);
     }
@@ -573,7 +648,7 @@ void FFlightWorldData::Ocean()
         for (int32 I=-Radius;I<=Radius;++I)
         {
             const double X = Axis(I) + (Scene < 3 ? Length*.5 : 0.);
-            const double R = FMath::Max(0., FMath::Sqrt(X*X+Y*Y)-6800.);
+            const double R = FMath::Max(0., FMath::Sqrt(X*X+Y*Y)-(Scene>=3?52500.:6800.));
             const double Shoreline = Shore(X,Y);
             const bool Reef = Scene==3 || Scene==5 || Scene==6;
             const double Faults = 92.*Noise(X,Y,181.) + 74.*Noise(X,Y,77.) + 34.*Noise(X,Y,29.);
@@ -633,9 +708,24 @@ void FFlightWorldData::Landscape()
             const double Side=Scene==2 ? FMath::Max(-Y-1210.,Y-560.) :
                               Scene==1 ? FMath::Max(-Y-410.,Y-520.) : FMath::Max(-Y-540.,Y-128.);
             const float Apron=1.f-Ramp(0.,83.,FMath::Max3(-X-65.,X-Length-53.,Side));
-            const FLinearColor Verge=FMath::Lerp(Color(0x425636),Color(0x907951),
-                Ramp(-.76,.61,Noise(X,Y,154.)+.45*Noise(X,Y,65.)));
-            Tint=FMath::Lerp(Tint,Verge,Apron*Ramp(21.,83.,Inland)*.85f);
+            const float Dry=Apron>0.f ? DryGrass(Scene,X,Y) : 0.f;
+            float Rows=1.f;
+            if(Scene==0 && (Cell.Cover==40 || Cell.Cover==30) && Apron<1. && Inland>38.)
+            {
+                const FBasaPlot Plot(X,Y);
+                const float Fields=Ramp(38.,96.,Inland)*(1.f-Apron);
+                const float Influence=Fields*(Cell.Cover==40?.72f:.32f);
+                Tint=FMath::Lerp(Tint,Plot.Stubble(),Influence);
+                Tint*=1.f-Influence*.29f*Plot.Boundary;
+                Rows=Plot.Rows;
+            }
+            const FLinearColor Verge=Scene==2 ?
+                FMath::Lerp(Color(0x27582e),Color(0xa77151),Dry*Dry) :
+                FMath::Lerp(Color(0x445f31),Color(0xa48a60),Dry);
+            const float Mown=Scene==2 && Cell.Cover==30 ? .66f : .91f;
+            Tint=FMath::Lerp(Tint,Verge,Apron*Ramp(21.,83.,Inland)*Mown);
+            if(Trees)
+                Tint=FMath::Lerp(Tint,Color(0x263f24),.42f*(1.f-Apron));
             if(Inland<46.)
             {
                 const float Wet=Ramp(-8.,27.,Inland);
@@ -646,7 +736,8 @@ void FFlightWorldData::Landscape()
             const bool Mineral=Inland<22. || ((Cell.Cover==60 || Built) && Apron<.5f);
             Land.Vertex(FVector(X,Y,Z),FVector::UpVector,Tint*Tone,Mineral?Rock:Turf,.94f);
             // Negative UV.y is a continuous crop mask, zero on airfield clearings.
-            if (Cell.Cover==40) Land.UV.Last().Y=-(1.-Apron)*Ramp(38.,86.,Inland);
+            if (Cell.Cover==40) Land.UV.Last().Y=-Rows*(1.-Apron)*Ramp(38.,86.,Inland);
+            if (Apron>.5f) Land.UV.Last().Y=Dry*Ramp(.5,1.,Apron)*(Scene==2?.51:1.);
             // The opaque water surface covers the submerged mesh. Retain the
             // four shoreline neighbours of each cell for seamless shallows.
             if(I && J && (Cell.Shore>=0 || Survey.Grid[K-1].Shore>=0 ||
@@ -670,7 +761,7 @@ void FFlightWorldData::Runway(double Start, double Center, double Span, double W
 {
     const double Half = Width*.5, Mid = Start+Span*.5;
     const FLinearColor White = Color(0xe1dfd0), Black = Color(0x343533), Yellow = Color(0xe4b646);
-    const FLinearColor Deck = Color(Scene == 2 ? 0x77756f : Scene == 1 ? 0x5e5c57 : 0x61615e);
+    const FLinearColor Deck = Color(Scene == 2 ? 0x9d9d97 : Scene == 1 ? 0x5e5c57 : 0x61615e);
     const FLinearColor Amber = Color(0xf7bd54), Lamp = Color(0xffefd8);
     // Keep the existing usable lengths and the forward camera's threshold
     // origin. Add the surveyed pavement beyond the markings separately.
@@ -878,7 +969,8 @@ void FFlightWorldData::Facilities()
     // The projection follows field-anchors.js: put the surveyed midpoint at
     // Length/2 and round to metres. Curves are simplified for runtime meshes.
     // Ramp subdivisions, roofs, vehicles and stand occupancy are illustrative.
-    const FLinearColor Tar=Color(0x545651), Cement=Color(0x989588), Yellow=Color(0xdcaf46);
+    FAirsideDetail Detail{Solid,Land};
+    const FLinearColor Tar=Color(0x545651), Cement=Color(Scene==2?0xb4b4ac:0x989588), Yellow=Color(0xdcaf46);
     const FLinearColor Bone=Color(0xcecdc0), Glass=Color(0x30454b), Red=Color(0xbd4836);
     auto Mark = [&](double X,double Y,double L,double W,FLinearColor Tint,double Angle=0.)
     {
@@ -886,7 +978,8 @@ void FFlightWorldData::Facilities()
     };
     auto Apron = [&](double A,double B,double L,double R,FLinearColor Tint)
     {
-        Land.Rect(FVector((A+B)*.5,(L+R)*.5,-.064),B-A,FMath::Abs(R-L),Tint,Paving);
+        if(Scene==2) Detail.ApronPours(A,B,L,R,Tint);
+        else Land.Rect(FVector((A+B)*.5,(L+R)*.5,-.064),B-A,FMath::Abs(R-L),Tint,Paving);
     };
     // Join the opposite edges at shared mitres. The painted guide line and
     // its two borders follow the same bends as the surface, including all
@@ -914,12 +1007,24 @@ void FFlightWorldData::Facilities()
             };
             if(Service)
             {
+                if(Scene==1)
+                    Strip(0.,Width+1.25,-.092,Color(0x93816a),Rock);
                 Strip(0.,Width,-.078,Tar,Tarmac);
+                if(Scene==1 && Width>=5.)
+                    for(double S:{-1.,1.}) Strip(S*(Width*.5-.29),.105,-.057,Bone*.77f,Paint);
                 continue;
             }
             const bool Concrete=Scene==2;
             Strip(0.,Width+4.,-.057,Color(0x79766d),Paving);
-            Strip(0.,Width,-.036,Concrete ? Cement*.85f : Tar,Concrete ? Paving : Tarmac);
+            Strip(0.,Width,-.036,Concrete ? Cement*.94f : Tar,Concrete ? Paving : Tarmac);
+            if(Concrete)
+            {
+                for(double S:{-1.,1.})
+                {
+                    Strip(S*3.58,1.09,-.028,Cement*.72f,Paving);
+                    Strip(S*(Width*.5-1.69),.98,-.03,Cement*.78f,Paving);
+                }
+            }
             Strip(0.,.31,-.011,Yellow,Paint);
             // Inset fittings follow the painted centreline through the
             // bends. Leave both runway surfaces and their shoulders clear.
@@ -971,11 +1076,7 @@ void FFlightWorldData::Facilities()
     };
     auto Shed = [&](double X,double Y,double W,double D,double H)
     {
-        Solid.Block({X,Y,H*.5},{W,D,H},Color(0xa89e88));
-        Solid.Block({X,Y,H+.2},{W+.86,D+.87,.52},Color(0xa4a9a4)*Range(.76f,1.08f));
-        for(double S : {-1.,1.}) Solid.Block({X,Y+S*D*.5,H*.61},{.78*W,.42,1.87},Glass);
-        for(double DX=-W*.42;DX<W*.43;DX+=7.)
-            Solid.Block({X+DX,Y,H+.54},{.2,D,.19},Color(0x787b72));
+        Detail.Workshop(X,Y,W,D,H,Scene,Range(.76f,1.08f));
     };
     for(double X : {382.,Length-364.})
     {
@@ -1009,8 +1110,19 @@ void FFlightWorldData::Facilities()
         Model(TEXT("tower"),{1698.,-444.,0.});
         Model(TEXT("reef_fire"),{1795.,-456.,0.});
         Model(TEXT("hangar"),{1876.,-453.,0.});
-        Model(TEXT("shelter_open"),{2160.,-451.,0.});
-        Model(TEXT("shelter_closed"),{2205.,-451.,0.});
+        // Two staggered pairs of vaulted roofs, matching the four mapped
+        // footprints in the east shelter row. Leave the service gate clear.
+        Apron(2118.,2257.,-471.,-427.,Cement*.86f);
+        for(double X:{2139.,2175.,2199.,2236.})
+        {
+            const bool Occupied=X==2175. || X==2236.;
+            Detail.GableBay(X,-452.,Occupied);
+            if(Occupied) Model(TEXT("falcon"),{X,-450.,0.},90.);
+        }
+        Detail.Welcome();
+        Detail.Van(2127.,-426.,0);
+        Detail.Cart(2156.,-423.,true);
+        Detail.Cart(2161.,-423.,false);
         Model(TEXT("hangar"),{2336.,-454.,0.});
         Model(TEXT("reef_office"),{2282.,-511.,0.});
         for(int32 K=0;K<9;++K)
@@ -1028,10 +1140,13 @@ void FFlightWorldData::Facilities()
         }
         for(double X : {1729.6,1732.4}) Mark(X,-369.,.45,4.5,Bone);
         Mark(1731.,-369.,2.8,.45,Bone);
-        // The tree belt opens onto the apron in the southern half.
-        for(int32 K=0;K<27;++K)
-            Model(K%4 ? TEXT("grove") : TEXT("palm"),{614.+37.*K,Range(-465.,-352.),-.22},Range(-170.,170.),Range(.9f,1.26f));
-        for(double X : {757.,1024.,1270.,1489.,1572.}) Shed(X,-535.,32.,18.,6.);
+        // The instanced tree belt in Surroundings opens onto the apron.
+        for(double X : {757.,1024.,1270.,1489.,1572.})
+        {
+            const double Road=X<1080. ? -525.+31.*(X-640.)/440. : -494.+9.*(X-1080.)/552.;
+            Detail.ServiceDrive(X,-535.,Road);
+            Shed(X,-535.,32.,18.,6.);
+        }
         return;
     }
 
@@ -1079,6 +1194,7 @@ void FFlightWorldData::Facilities()
             Solid.Block({X,-363.,18.3},{14.,51.,1.7},Glass);
             Solid.Block({X,-314.,5.9},{4.,32.,4.1},Bone);
             Solid.Block({X-4.,-297.,4.9},{10.,6.,6.},Color(0x828887));
+            Detail.TerminalBridge(X,K);
             Stand(X,-253.,-1.,K==2 ? nullptr : TEXT("transport"));
         }
         Lane({{49,-414},{156,-416},{282,-414},{528,-413},{720,-392},{1145,-390},{1654,-391}},9.,true);
@@ -1103,12 +1219,25 @@ void FFlightWorldData::Facilities()
         }
         for(double X : {196.,225.,463.,492.,542.,697.,764.,812.})
             Model(TEXT("palm"),{X,-363.,0.},Range(0,360),Range(.84f,1.26f));
-        for(int32 I=0;I<34;++I)
-        {
-            const double X=1665.+26.*I;
-            Model(TEXT("grove"),{X,Range(-437.,-244.),-.16},Range(-180.,180.),Range(.9f,1.32f));
-            if(I%3==1) Shed(X,Range(-216.,-178.),30.,18.,7.);
-        }
+        // The desktop overview shows a long, tree-lined clearing between
+        // the west workshop cluster and the short ramp near the shore.
+        // Keep the parallel tracks clear of the gate and taxi lanes.
+        Detail.ServiceLane(1622.,2212.,-118.);
+        Lane({{2211,-118},{2231,-121},{2254,-135},{2270,-138},{2609,-138}},5.,true);
+        Lane({{1631,-117},{1635,-138},{1638,-233},{1655,-247},{1802,-246},{1868,-245},{2607,-247}},5.,true);
+        Lane({{1802,-246},{1802,-395}},4.,true);
+        Lane({{2424,-138},{2425,-211},{2443,-247}},5.,true);
+        Apron(1652.,1714.,-301.,-242.,Cement*.81f);
+        Apron(1746.,1786.,-296.,-244.,Cement*.83f);
+        Apron(2423.,2531.,-279.,-184.,Cement*1.08f);
+        Shed(1689.,-282.,28.,14.,5.3);
+        Shed(1768.,-285.,24.,13.,6.);
+        Shed(2457.,-220.,27.,18.,7.);
+        Shed(2496.,-220.,31.,19.,7.);
+        Model(TEXT("freight_20"),{1725.,-249.,-.066});
+        Model(TEXT("delivery_box"),{2460.,-236.,-.064},180.);
+        Detail.Van(1925.,-117.,0);
+        Detail.Van(2374.,-137.,2);
         return;
     }
 
@@ -1164,10 +1293,13 @@ void FFlightWorldData::Facilities()
             const double W=I%6==1 ? 36. : 55.;
             const double D=I%5==1 ? 70. : 91.;
             const double Far=Y+S*(D+21.);
-            Apron(X-W*.5,X+W*.5,Y+S*21.,Far,Cement*(.87f+.04f*(I%4)));
+            const bool Occupied=I%7==0 || (I%11==3 && S<0.);
+            const float Tone=.79f+.31f*FMath::Abs(Noise(X,Far,43.))+.08f*(I%3);
+            Apron(X-W*.5,X+W*.5,Y+S*21.,Far,Cement*Tone);
+            Detail.Hardstand(X,Far,W,D,S,I,Occupied);
             Mark(X,Y+S*(D*.41+25.),.26,D*.79,Yellow);
             Mark(X,Far-S*18.,9.,.36,Yellow);
-            if(I%7==0 || (I%11==3 && S<0.))
+            if(Occupied)
                 Model(W>45 ? TEXT("transport") : TEXT("falcon"),{X,Far-S*33.,0.},-90.*S);
         }
     }
@@ -1191,10 +1323,26 @@ void FFlightWorldData::Facilities()
         Stand(X,344.,-1.,I%3==1 ? TEXT("falcon") : nullptr);
     }
     for(double X : {425.,583.,746.,904.,1051.}) Model(TEXT("hangar"),{X,-1157.,0.});
+    // Pale outer service aprons and deep, wide-roof hangars on the south
+    // terrace break up the line of smaller workshops. Footprints follow
+    // the local survey. The occupation of the yards is illustrative.
+    for(double X:{1624.,1980.,2296.,2479.})
+    {
+        const bool Long=X<2100.;
+        const double W=Long?93.:X<2400.?109.:98.;
+        const double D=Long?80.:57.;
+        const double Y=Long?375.:373.;
+        Apron(X-W*.5-11.,X+W*.5+11.,291.,Y+D*.5+4.,Cement*(Long?.78f:.96f));
+        Shed(X,Y,W,D,Long?9.8:12.1);
+        Mark(X,Y-D*.5-19.,W,.25,Yellow);
+        for(int32 I=-2;I<=2;++I)
+            Mark(X+I*17.,Y-D*.5-21.,.19,6.,Bone);
+    }
     for(double X : {1393.,1498.,1702.,1857.,2036.,2248.,2391.,2779.,2910.,3315.})
     {
         Model(TEXT("workshop_blue"),{X,446.,0.},180.);
         Model(TEXT("delivery_tarp"),{X-21.,400.,0.});
+        Detail.ServiceDrive(X+47.,514.,570.);
         Shed(X+47.,514.,37.,25.,8.);
     }
     for(double X : {1610.,1810.,2210.,2540.,3040.,3200.})
@@ -1210,42 +1358,6 @@ void FFlightWorldData::Facilities()
 
 void FFlightWorldData::Surroundings()
 {
-    // Authored palms in the near field, lower-cost individual crowns in the
-    // distance. Canopy vertices darken toward the shaded understory.
-    auto Crown = [&](double X, double Y, double Z, double R, FLinearColor Tint)
-    {
-        // Each branch ends in a separate irregular, flattened mass. Scatter
-        // the satellite branches around a darker inner canopy to break up
-        // both silhouettes and the low-frequency highlights.
-        const int32 Lobes=Random.RandRange(5,8);
-        const double Phase=Range(0.,Tau);
-        for(int32 L=0;L<Lobes;++L)
-        {
-            const double Theta=Phase+L*2.399963;
-            const double Spread=L==0 ? 0. : Range(.35f,.83f);
-            const FVector Hub(X+FMath::Cos(Theta)*Spread*R,Y+FMath::Sin(Theta)*Spread*R,
-                Z+R*(L==0 ? .4 : Range(-.31f,.43f)));
-            const double Radius=R*(L==0 ? .83 : Range(.32f,.66f));
-            const double Depth=Radius*Range(.62f,.95f);
-            const FLinearColor Leaf=Tint*Range(.7f,1.19f);
-            const int32 Base=Solid.Vertex(Hub-FVector(0.,0.,Depth),-FVector::UpVector,Leaf*.42f,5,.94f);
-            Solid.Vertex(Hub+FVector(.16*Radius,-.12*Radius,Depth),FVector::UpVector,Leaf*1.2f,5,.94f);
-            constexpr int32 Steps=6;
-            for(int32 I=0;I<Steps;++I)
-            {
-                const double A=(I+Range(-.19f,.19f))*Tau/Steps+Theta;
-                const FVector Radial(FMath::Cos(A),FMath::Sin(A),0.);
-                const FVector Low=Hub+Radial*Radius*Range(.62f,1.18f)-FVector(0.,0.,Depth*Range(.19f,.73f));
-                const FVector Top=Hub+Radial*Radius*Range(.59f,1.2f)+FVector(0.,0.,Depth*Range(.22f,.86f));
-                const int32 K=Solid.Vertex(Low,(Radial-FVector::UpVector*Range(.01f,.68f)).GetSafeNormal(),
-                    Leaf*Range(.42f,.85f),5,.91f);
-                Solid.Vertex(Top,(Radial+FVector::UpVector*Range(.41f,1.73f)).GetSafeNormal(),
-                    Leaf*Range(.74f,1.44f),5,.88f);
-                const int32 Next=I+1==Steps ? Base+2 : K+2;
-                Solid.Indices.Append({K,Next+1,Next, K,K+1,Next+1, Base,K,Next, Base+1,Next+1,K+1});
-            }
-        }
-    };
     const double ClearLeft = Scene==2 ? -1290. : Scene==1 ? -458. : -596.;
     const double ClearRight = Scene==2 ? 711. : Scene==1 ? 557. : 148.;
     auto Obstructs = [&](double X, double Y)
@@ -1268,126 +1380,225 @@ void FFlightWorldData::Surroundings()
             if(X<705.) return Y>-357. || FMath::Abs(Y+402.)<21.;
             if(X<1458.) return Y>-301. || FMath::Abs(Y+391.)<13.;
             if(X<1668.) return Y>-410.;
-            if(X<2540. && Y<-151. && Y>-238.) return true;
-            return Y>-132.;
+            if(X<2540. && (Y>-313. || (Y>-402. && FMath::Abs(X-1802.)<6.))) return true;
+            return Y>-154.;
         }
+        // North of the parallel at Andersen the far apron ends before
+        // the last connector. Allow the mapped verge and road to resume
+        // beyond the taxiway, except at the detached concrete hardstand.
+        if(Scene==2 && X>2185. && X<3310. && Y< -788.) return false;
         return (X>-190. && X<Length+(Scene==2 ? 333. : 155.) && Y>ClearLeft && Y<ClearRight) ||
             ((X>-1220. && X<Length+740.) &&
              (FMath::Abs(Y)<95. || (Scene==2 && FMath::Abs(Y+550.)<95.)));
     };
-    auto Vegetation = [&](double X, double Y)
+    FFieldGrove Plants;
+    FRandomStream Wood(7183+Scene);
+    TArray<FFieldAtlas::FBuilding> Infill;
+    if(Survey.Ready())
     {
-        if (Obstructs(X,Y) || Shore(X,Y)<58.) return;
-        if(Survey.Ready())
+        // Four-metre occupancy cells keep trees out of individual roads and
+        // roofs while allowing a canopy to overhang their edges. Only root
+        // locations are tested. The full mask costs less than one MiB.
+        constexpr int32 Columns=3000, Rows=1300;
+        TBitArray<> Paved(false,Columns*Rows);
+        auto Address=[](double X,double Y)
         {
-            const uint8 Cover=Survey.Nearest(X,Y).Cover;
-            if(Cover!=10 && Cover!=20 && Cover!=95) return;
+            const int32 I=FMath::FloorToInt((X+2400.)*.25), J=FMath::FloorToInt((Y+2600.)*.25);
+            return I<0 || I>=Columns || J<0 || J>=Rows ? INDEX_NONE : I+J*Columns;
+        };
+        auto Cover=[&](FVector2D P)
+        {
+            const int32 Index=Address(P.X,P.Y);
+            if(Index!=INDEX_NONE) Paved[Index]=true;
+        };
+        for(const auto& House:Survey.Buildings)
+        {
+            const double Angle=FMath::DegreesToRadians(House.Yaw);
+            const FVector2D U(FMath::Cos(Angle),FMath::Sin(Angle)), V(-U.Y,U.X);
+            const double A=House.Length*.5+1.5, B=House.Width*.5+1.5;
+            for(double X=-A;X<=A;X+=2.3)
+                for(double Y=-B;Y<=B;Y+=2.3)
+                    Cover(FVector2D(House.X,House.Y)+U*X+V*Y);
         }
-        const double Z=Height(X,Y);
-        const double R=Range(2.45f,6.85f);
-        const FLinearColor Tint=FMath::Lerp(Color(0x1e3a23),Color(0x646e36),Range(.04f,.86f));
-        const double H=R*Range(.97f,1.63f);
-        Solid.Block(FVector(X,Y,Z+H*.42),FVector(.34,.39,H*1.25),Color(0x43392d));
-        Crown(X,Y,Z+H,R,Tint);
-        if (Random.FRand()<.21f)
-            Crown(X+R*.72,Y+R*.44,Z+H*.67,R*.76,Tint*1.14f);
-    };
-
-    for (int32 I=0;I<(Scene==0 ? 530 : 365);++I)
-    {
-        const double X = Range(-1600.f,Scene==0 ? 8150.f : Length+1750.);
-        const double Y = Range(-1940.f,1940.f);
-        const int32 Count=Random.RandRange(8,35);
-        for (int32 J=0;J<Count;++J)
-            Vegetation(X+Range(-78.,78.),Y+Range(-32.,32.));
-        if (Solid.P.Num()>60000) Solid.Flush(Stage.Get(),true);
-    }
-    for (double Boundary : {ClearLeft,ClearRight})
-    {
-        const double Sign=FMath::Sign(Boundary);
-        for (double X=12.;X<Length;X+=Range(73.,134.))
+        for(const auto& Route:Survey.Roads)
         {
-            const double Y=Boundary+Range(25.,49.)*Sign;
-            if (Shore(X,Y)<56. || Shore(X-26.,Y)<56.) continue;
-            if(Survey.Ready() && Survey.Nearest(X,Y).Cover==50) continue;
-            if (X<2050.)
-            {
-                const TCHAR* Asset = Random.FRand()<.4 ? TEXT("palm") : TEXT("talisay_a");
-                Model(Asset,FVector(X,Y,Height(X,Y)-.12),Range(-180.,180.),Range(.72f,1.45f));
-            }
-            Model(TEXT("grove"),FVector(X-26.,Y,Height(X-26.,Y)-.2),Range(-180.,180.),Range(.85f,1.25f));
-            for (int32 I=0;I<10;++I)
-                Vegetation(X+Range(-37.f,37.f),Y+Range(9.f,39.f)*Sign);
+            const FVector2D Start(Route.X1,Route.Y1), D(Route.X2-Route.X1,Route.Y2-Route.Y1);
+            const double Span=D.Size();
+            if(Span<.5 || Span>900.) continue;
+            const FVector2D Along=D/Span, Across(-Along.Y,Along.X);
+            const double Half=FMath::Clamp(Route.Width*.5,1.25,8.)+1.4;
+            for(double X=0.;X<Span;X+=2.4)
+                for(double Y=-Half;Y<=Half;Y+=2.4)
+                    Cover(Start+Along*X+Across*Y);
         }
-    }
-    Solid.Flush(Stage.Get(),true);
-
-    // Larger stands follow WorldCover. Seed small clumps of overlapping tree
-    // crowns along the flight corridor. Farther out, use a lighter canopy.
-    if (Survey.Ready())
-    {
-        FRandomStream Grove(7183+Scene);
-        const double FarEdge=Scene==0 ? 8040. : Scene==1 ? 2880. : 5160.;
-        for(double Row=-1740.;Row<1740.;Row+=19.)
+        if(Scene==1)
         {
-            for(double Along=-980.;Along<FarEdge;Along+=19.)
+            // The source tile retains the largest roofs. Restore some of
+            // the small dwellings lost to that limit in mapped urban cells.
+            // Test the entire lot against existing footprints and streets.
+            FRandomStream Lots(51519);
+            constexpr int32 LimitHomes=172;
+            for(const auto& Route:Survey.Roads)
             {
-                const double X=Along+Grove.FRandRange(-9.f,9.f);
-                const double Y=Row+Grove.FRandRange(-9.f,9.f);
-                const FFieldAtlas::FCell& Cell=Survey.Nearest(X,Y);
-                const bool Scrub=Cell.Cover==20;
-                if(Cell.Cover!=10 && !Scrub && Cell.Cover!=95) continue;
-                if(Obstructs(X,Y) || Shore(X,Y)<39.) continue;
-                if(Scrub && Grove.FRand()<.52f) continue;
-                const double R=Grove.FRandRange(6.4f,12.4f);
-                const double H=Grove.FRandRange(8.1f,16.3f)*(Scrub?.42:1.);
-                const double Z=SurfaceHeight(X,Y);
-                const double Phase=Grove.FRand()*Tau;
-                const FLinearColor Leaf=FMath::Lerp(Color(0x233b23),Color(0x606b34),
-                    Grove.FRandRange(.04f,.79f))*.83f+Cell.Reflectance()*.17f;
-                const bool Near=FMath::Abs(Y)<(Scene==0 ? 540. : 415.) && X>-550. && X<FarEdge-150.;
-                if(Near)
+                if(Infill.Num()>=LimitHomes) break;
+                const FVector2D A(Route.X1,Route.Y1), D(Route.X2-Route.X1,Route.Y2-Route.Y1);
+                const double Span=D.Size();
+                if(Span<20. || Span>510. || Route.Width<3. || Route.Width>10.) continue;
+                const FVector2D Along=D/Span, Across(-Along.Y,Along.X);
+                const auto Angle=FMath::RadiansToDegrees(FMath::Atan2(Along.Y,Along.X));
+                for(double T=10.;T<Span-6. && Infill.Num()<LimitHomes;T+=Lots.FRandRange(15.f,28.f))
                 {
-                    const double Radius=R*.68;
-                    Crown(X,Y,Z+H*.66,Radius,Leaf);
-                    for(int32 L=0;L<2;++L)
+                    const double Setback=Route.Width*.5+Lots.FRandRange(11.f,17.f);
+                    const FVector2D P=A+Along*T+Across*(Lots.FRand()<.5f?Setback:-Setback);
+                    if(P.X<70. || P.X>2550. || FMath::Abs(P.Y)>1110. ||
+                       (P.Y<0.?P.Y> -452.:P.Y<281.)) continue;
+                    if(Survey.Nearest(P.X,P.Y).Cover!=50 || Shore(P.X,P.Y)<88.) continue;
+                    const double Z=SurfaceHeight(P.X,P.Y);
+                    const float L=Lots.FRandRange(7.f,13.f), W=Lots.FRandRange(5.3f,8.f);
+                    const int32 NX=FMath::CeilToInt(L*.25f+1.f), NY=FMath::CeilToInt(W*.25f+1.f);
+                    bool Free=true;
+                    for(int32 I=-NX;I<=NX && Free;++I) for(int32 J=-NY;J<=NY;++J)
                     {
-                        const double A=Phase+L*Tau/2.;
-                        const double U=X+.63*R*FMath::Cos(A), V=Y+.63*R*FMath::Sin(A);
-                        const double Base=SurfaceHeight(U,V);
-                        if(Obstructs(U,V)) continue;
-                        const double Height=H*Grove.FRandRange(.35f,.78f);
-                        const FVector Stump(U,V,Base-.35);
-                        Solid.Block(Stump+FVector(0.,0.,Height*.49),{.34,.33,Height*1.12},Color(0x433a2b));
-                        Crown(U,V,Base+Height,Radius*Grove.FRandRange(.57f,.93f),Leaf*Grove.FRandRange(.7f,1.28f));
+                        const auto Q=P+Along*(2.*I)+Across*(2.*J);
+                        const int32 At=Address(Q.X,Q.Y);
+                        if(At==INDEX_NONE || Paved[At] || Obstructs(Q.X,Q.Y) ||
+                           Survey.Nearest(Q.X,Q.Y).Cover!=50 || FMath::Abs(SurfaceHeight(Q.X,Q.Y)-Z)>1.8)
+                        {
+                            Free=false;
+                            break;
+                        }
                     }
-                    if(Solid.P.Num()>54000) Solid.Flush(Stage.Get(),true);
-                    continue;
-                }
-                const int32 Top=Solid.Vertex(FVector(X,Y,Z+H),FVector::UpVector,Leaf*1.19f,5,.92f);
-                for(int32 Side=0;Side<6;++Side)
-                {
-                    const double A=Phase+(Side+Grove.FRandRange(-.15f,.15f))*Tau/6.;
-                    const FVector Out(FMath::Cos(A),FMath::Sin(A),0.);
-                    const FVector Rim=FVector(X,Y,Z)+Out*(R*Grove.FRandRange(.71f,1.2f));
-                    const FVector Foot=Rim-Out*(.22*R);
-                    const int32 K=Solid.Vertex(FVector(Foot.X,Foot.Y,SurfaceHeight(Foot.X,Foot.Y)-.65),
-                        Out,Leaf*.28f,5,.97f);
-                    Solid.Vertex(Rim+FVector::UpVector*(H*Grove.FRandRange(.44f,.89f)),
-                        (Out+FVector::UpVector).GetSafeNormal(),Leaf*Grove.FRandRange(.59f,1.1f),5,.94f);
-                    const int32 Next=Side==5 ? Top+1 : K+2;
-                    Solid.Indices.Append({K,Next+1,Next, K,K+1,Next+1, Top,Next+1,K+1});
+                    if(!Free) continue;
+                    Infill.Add(FFieldAtlas::FBuilding{float(P.X),float(P.Y),L,W,float(Angle),Lots.FRandRange(3.2f,5.5f)});
+                    for(int32 I=-NX;I<=NX;++I) for(int32 J=-NY;J<=NY;++J)
+                        Cover(P+Along*(2.*I)+Across*(2.*J));
                 }
             }
-            if(Solid.P.Num()>54000) Solid.Flush(Stage.Get(),true);
         }
-        Solid.Flush(Stage.Get(),true);
+        auto Tree=[&](double X,double Y,double Width,bool Scrub)
+        {
+            const int32 Index=Address(X,Y);
+            if(Index!=INDEX_NONE && Paved[Index]) return;
+            if(Obstructs(X,Y) || Shore(X,Y)<30. || (X<0. && FMath::Abs(Y)<122.)) return;
+            const double Z=SurfaceHeight(X,Y);
+            if(Z < -Survey.Datum+1.8 || Survey.Nearest(X,Y).Cover==80) return;
+            const float Choice=Wood.FRand();
+            double Stretch=Wood.FRandRange(.78f,1.19f);
+            if(Scene==1 && FMath::Abs(Y)<1150. && X>0. && X<Length)
+                Stretch*=.71+.22*Ramp(410.,1100.,FMath::Abs(Y));
+            const bool Garden=FMath::Abs(Y)<520. && X<Length+410. && X>-280.;
+            auto Species=FFieldGrove::EPlant(Wood.RandRange(0,2));
+            if(Scrub) Species=FFieldGrove::Brush;
+            else if(Garden && Choice<.26f) Species=FFieldGrove::Almond;
+            else if(Choice>(Garden?.83f:.969f)) Species=FFieldGrove::Coconut;
+            Plants.Plant(Species,{X,Y,Z-.23},Wood.FRandRange(-180.f,180.f),Width,Width*Stretch);
+            if(Index!=INDEX_NONE) Paved[Index]=true;
+        };
+        // The site mask determines woodland. Green pixels in villages capture
+        // small garden trees, and sparse plants grow beside cropped parcels.
+        // Thin and widen the groups progressively across the outer valley.
+        const double Limit=Scene==0 ? 10550. : Scene==1 ? 3550. : 6120.;
+        for(double Row=-2880.;Row<2880.;Row+=10.)
+        {
+            for(double Along=-2100.;Along<Limit;Along+=10.)
+            {
+                const double X=Along+Wood.FRandRange(-5.f,5.f);
+                const double Y=Row+Wood.FRandRange(-5.f,5.f);
+                const auto& Cell=Survey.Nearest(X,Y);
+                if(Cell.Shore<4 || Cell.Cover==80 || Cell.Cover==0) continue;
+                const bool Forest=Cell.Cover==10 || Cell.Cover==95;
+                const bool Town=Cell.Cover==50;
+                const bool Scrub=Cell.Cover==20;
+                const float Green=Ramp(-6.,16.,int32(Cell.G)-int32(Cell.R));
+                const float Dist=FMath::Max(Ramp(512.,2320.,FMath::Abs(Y)),Ramp(6700.,10400.,X));
+                float Chance=Forest?.93f:Town?.112f+.31f*Green:Scrub?.53f:.014f*Green;
+                if(Scene==0 && Cell.Cover==40 && X>Length && X<7900.)
+                {
+                    const FBasaPlot Plot(X,Y);
+                    // Broken windbreaks, with a much sparser crop interior.
+                    const float Shelter=Ramp(-.12,.34,Noise(X,Y,184.));
+                    Chance=.003f+.28f*Plot.Boundary*Shelter;
+                }
+                if(Scene==1 && FMath::Abs(Y)<1180. && X>0. && X<Length)
+                    Chance*=Forest ? .71f+.33f*Noise(X,Y,103.) : Town ? .56f : 1.f;
+                Chance*=1.f-.69f*Dist;
+                if(Wood.FRand()>=Chance) continue;
+                const double Scale=Wood.FRandRange(.68f,1.29f)*(Forest?1.21:.81)*(1.+.44*Dist);
+                Tree(X,Y,Scale,Scrub);
+                if(Forest && Wood.FRand()<.18f*(1.f-Dist))
+                    Tree(X+Wood.FRandRange(-6.f,6.f),Y+Wood.FRandRange(-6.f,6.f),Scale*.89,true);
+            }
+        }
+        // Garden palms and shelter belts follow mapped neighbourhood roads.
+        for(const auto& Route:Survey.Roads)
+        {
+            const FVector2D A(Route.X1,Route.Y1), D(Route.X2-Route.X1,Route.Y2-Route.Y1);
+            const double Span=D.Size();
+            if(Span<10. || Span>900.) continue;
+            const FVector2D Across(-D.Y/Span,D.X/Span);
+            for(double T=Wood.FRandRange(2.f,18.f);T<Span;T+=Wood.FRandRange(14.f,47.f))
+            {
+                const double Offset=(Route.Width*.5+Wood.FRandRange(4.f,8.f))*(Wood.FRand()<.5f?-1.:1.);
+                const FVector2D P=A+D*(T/Span)+Across*Offset;
+                const uint8 Kind=Survey.Nearest(P.X,P.Y).Cover;
+                if(Kind!=80 && Kind!=0 && (Kind!=40 || Wood.FRand()<.36f))
+                    Tree(P.X,P.Y,Wood.FRandRange(.45f,1.17f),Wood.FRand()<.19f);
+            }
+        }
+        // Irregular masses between the fence line and apron, with lower
+        // shrubs at the illuminated edge. Leave individual taxi lanes open.
+        auto Belt=[&](double Begin,double End,double Outer,double Inner)
+        {
+            for(double X=Begin;X<End;X+=8.)
+                for(double Y=Outer;Y<Inner;Y+=8.)
+                {
+                    const double U=X+Wood.FRandRange(-3.f,3.f), V=Y+Wood.FRandRange(-3.f,3.f);
+                    if(Shore(U,V)<32. || Wood.FRand()>.69f+.52f*Noise(U,V,58.)) continue;
+                    if(Scene==1)
+                    {
+                        const int32 At=Address(U,V);
+                        if((At!=INDEX_NONE && Paved[At]) || Wood.FRand()<.26f ||
+                           (U>2418. && V> -280.)) continue;
+                    }
+                    const double Scale=Wood.FRandRange(.72f,1.24f);
+                    const auto Plant=Wood.FRand()<.27f ? FFieldGrove::Brush :
+                        Wood.FRand()<.16f ? FFieldGrove::Coconut : FFieldGrove::Almond;
+                    Plants.Plant(Plant,{U,V,SurfaceHeight(U,V)-.22},Wood.FRandRange(0.f,360.f),
+                                 Scale,Scale*Wood.FRandRange(.83f,1.07f));
+                }
+        };
+        if(Scene==0)
+        {
+            Belt(560.,1620.,-458.,-345.);
+            Belt(572.,1606.,-590.,-564.);
+            Belt(168.,344.,134.,153.);
+            Belt(490.,1024.,139.,166.);
+        }
+        else if(Scene==1)
+        {
+            // Split the north belt at the service crossing and yards.
+            Belt(1684.,1791.,-395.,-318.);
+            Belt(1813.,2407.,-395.,-259.);
+            Belt(2420.,2505.,-395.,-293.);
+            Belt(1677.,2186.,-171.,-145.);
+            Belt(1860.,2160.,-234.,-215.);
+            Belt(2208.,2393.,-207.,-185.);
+            Belt(1681.,1756.,-223.,-214.);
+            Belt(739.,1102.,-353.,-300.);
+        }
+        else
+        {
+            Belt(1135.,1385.,-1252.,-1132.);
+            Belt(1610.,2280.,637.,679.);
+            Belt(2665.,3321.,610.,695.);
+        }
     }
 
     // Distinct local roofs and road widths keep the land texture at
     // human scale when the stabilised camera starts to look down.
     const uint32 Roofs[] = {0x898e89,0x915c46,0x696d68,0x999587,0x627d84,0x786354,0x767c78};
     const uint32 Plaster[]={0xb9ad97,0xb4a485,0x929793,0xc7c2ae,0xb1ab95,0x8b816c};
+    FAirsideDetail Detail{Solid,Land};
     auto Home = [&](const FFieldAtlas::FBuilding& House)
     {
         const double X=House.X,Y=House.Y,Yaw=House.Yaw;
@@ -1411,7 +1622,9 @@ void FFlightWorldData::Surroundings()
         // lowest corner and keep pitched roofs clear of uphill terrain.
         const double H=FMath::Max(High-Z+2.5, House.Height>=3.f ?
             FMath::Min(double(House.Height),58.) : W*L>900.?8.2:Random.FRand()<.25?6.4:3.7);
-        const FLinearColor Metal=Color(Roofs[Random.RandRange(0,6)])*Range(.76f,1.24f);
+        const uint32 Coastal[]={0xbcbeb6,0xa05c49,0x757e81,0xadac99,0x648693,0x8f604c,0x939486};
+        const int32 Sheet=Random.RandRange(0,6);
+        const FLinearColor Metal=Color(Scene==1?Coastal[Sheet]:Roofs[Sheet])*Range(.76f,1.24f);
         const FLinearColor Wall=Color(Plaster[Random.RandRange(0,5)])*Range(.6f,1.01f);
         // A few residential windows remain lit after dark.
         if(FMath::Fmod(FMath::Abs(X*.9813+Y*.149),7.)<1.6)
@@ -1422,6 +1635,8 @@ void FFlightWorldData::Surroundings()
         const FVector Ridge(X,Y,Z+H+Pitch);
         const FVector Apex=DX*(1.f-Hip);
         const FVector Foot(X,Y,Z+H);
+        const bool Large=L*W>720. && FMath::Abs(Y)<1550. && X<6800.;
+        if(Large) Detail.FarmRoof(Foot,Ridge,Apex,DX,DY,H,Yaw,Metal);
         for(double S:{-1.,1.})
         {
             const FVector Eave=FVector(X,Y,Z+H)+S*DY;
@@ -1429,9 +1644,10 @@ void FFlightWorldData::Surroundings()
             const FVector Tip=Ridge+S*Apex;
             Solid.Quad(Foot+S*DX-S*DY,Foot+S*DX+S*DY,Tip+S*DY*.025,Tip-S*DY*.025,
                        Hip>.1f?Metal:Wall,Paint,.67f);
+            const FVector WallCentre=Foot+Rot.RotateVector({0.,S*W*.5,0.});
             if(Random.FRand()<.25f)
-                Solid.Block(Foot+S*DY*1.16-FVector(0.,0.,1.03),FVector(L*.71,3.4,.17),Metal*.73f,Yaw);
-            Solid.Block(FVector(X,Y,Z+H-1.34)+DY*(S*.96),FVector(L*.57,.84,1.04),Color(0x3b4343),Yaw);
+                Solid.Block(WallCentre+Rot.RotateVector({0.,S*1.22,-1.03}),FVector(L*.71,3.4,.17),Metal*.73f,Yaw);
+            if(!Large) Solid.Block(WallCentre-FVector(0.,0.,1.34),FVector(L*.57,.27,1.04),Color(0x3b4343),Yaw);
         }
     };
     for(const auto& House:Survey.Buildings)
@@ -1439,6 +1655,7 @@ void FFlightWorldData::Surroundings()
         Home(House);
         if(Solid.P.Num()>54000) Solid.Flush(Stage.Get(),true);
     }
+    for(const auto& House:Infill) Home(House);
     Solid.Flush(Stage.Get(),true);
 
     // Resample each road centreline on the same interpolated height mesh.
@@ -1452,7 +1669,8 @@ void FFlightWorldData::Surroundings()
         const FVector Across(-Dir.Y,Dir.X,0.);
         const double Half=FMath::Clamp(double(Route.Width)*.5,1.25,8.);
         const bool Wide=Half>=3.6;
-        const FLinearColor Tint=Color(Wide?0x575955:Half<=1.9?0x8b7f65:0x68685e);
+        const FLinearColor Tint=Scene==1 ? Color(Wide?0x717470:Half<=1.9?0x9d8865:0x898981) :
+            Color(Wide?0x575955:Half<=1.9?0x8b7f65:0x68685e);
         const int32 Steps=FMath::CeilToInt(Span/7.);
         auto Edge=[&](FVector P,double Offset)
         {
@@ -1466,6 +1684,19 @@ void FFlightWorldData::Surroundings()
             if(Obstructs(Start.X,Start.Y) || Obstructs(End.X,End.Y) ||
                 Shore(Start.X,Start.Y)<12. || Shore(End.X,End.Y)<12.) continue;
             Land.Quad(Edge(Start,-Half),Edge(End,-Half),Edge(End,Half),Edge(Start,Half),Tint,Half<2.?Rock:Tarmac);
+            if(Scene==1 && Half>=2.35 && FMath::Abs(Start.Y)<935. && Start.X>0. && Start.X<Length)
+            {
+                const FVector Down(0.,0.,.044);
+                for(double S:{-1.,1.})
+                {
+                    const double In=S*(Half-.23), Out=S*(Half+.85);
+                    const auto Shoulder=Color(0xa59c87);
+                    if(S>0.) Land.Quad(Edge(Start,In)-Down,Edge(End,In)-Down,
+                                        Edge(End,Out)-Down,Edge(Start,Out)-Down,Shoulder,Rock);
+                    else Land.Quad(Edge(Start,Out)-Down,Edge(End,Out)-Down,
+                                   Edge(End,In)-Down,Edge(Start,In)-Down,Shoulder,Rock);
+                }
+            }
             if(Wide && J%2==0)
             {
                 const FVector Lift(0.,0.,.03);
@@ -1488,22 +1719,82 @@ void FFlightWorldData::Surroundings()
                     FVector(X,Y,-Survey.Datum),Range(-39.,74.));
         }
     }
-    // Retain the sampled surface for the navigation camera altimeter.
-    // Sun-bleached grass tufts catch the edge of the shoulder when viewed
-    // from camera height, with shorter clippings along the paved margin.
-    const double Verge=Scene==2 ? 41. : 33.;
-    for (int32 I=0; I<3600; ++I)
+    // Well-watered infield strips are reconstructed scenery. The crowns of
+    // the two banks rise independently of a narrow, shaded channel. Feather
+    // each end before a cross taxiway and match the adjacent turf hue.
+    auto Swale=[&](double Begin,double End,double Offset,double Radius)
     {
-        const double X=Range(65.,Length-48.);
-        const double Y=(Random.FRand()<.5 ? -1. : 1.)*(Verge+Range(0.,26.));
-        const FLinearColor Grass=FMath::Lerp(Color(0x48542e),Color(0xa89953),Random.FRand());
-        for (int32 J=0;J<4;++J)
+        constexpr int32 Across=9;
+        constexpr double Stations[Across]={-1.,-.75,-.41,-.18,0.,.19,.45,.72,1.};
+        const int32 Steps=FMath::CeilToInt((End-Begin)/3.6);
+        for(int32 I=0;I<=Steps;++I)
         {
-            const FVector Base(X+Range(-.24f,.24f),Y+Range(-.16f,.16f),-.125);
-            const FVector Tip=Base+FVector(Range(-.12f,.12f),Range(-.17f,.17f),Range(.11f,.34f));
-            const FVector Spread(.047*FMath::Cos(J*1.8),.047*FMath::Sin(J*1.8),0.);
-            Solid.Quad(Base-Spread,Base+Spread,Tip+Spread*.13,Tip-Spread*.13,Grass);
+            const double X=FMath::Lerp(Begin,End,double(I)/Steps);
+            const double Y=Offset+Noise(X,Offset,81.)*Radius*.35+Noise(X,Offset,27.)*1.6;
+            const float Taper=Ramp(0.,35.,FMath::Min(X-Begin,End-X));
+            const double Breadth=Radius*(.76+.37*Noise(X,Offset,51.)+.23*Noise(X,Offset,16.))*(.18+.82*Taper);
+            for(int32 J=0;J<Across;++J)
+            {
+                const double V=Y+Stations[J]*Breadth*Wood.FRandRange(.91f,1.08f);
+                const double D=FMath::Abs(Stations[J]);
+                const double Z=SurfaceHeight(X,V);
+                const float Dry=DryGrass(Scene,X,V);
+                const FLinearColor Base=FMath::Lerp(Color(0x445f31),Color(0xa48a60),Dry);
+                const FLinearColor Green=FMath::Lerp(Color(0x284226),Color(0x557538),
+                    Ramp(.02,.52,D))*(.91f+Noise(X,V,8.)*.41f);
+                const float Wet=Taper*(1.f-Ramp(.49,1.,D));
+                const double Bank=(.04+.17*(1.-Ramp(0.,.61,FMath::Abs(D-.31))))*Taper;
+                const int32 K=Land.Vertex({X,V,Z+Bank+.035},FVector::UpVector,
+                    FMath::Lerp(Base,Green,Wet),Turf,.92f);
+                Land.UV.Last().Y=Dry*(1.-Wet);
+                if(I>0 && J>0)
+                    Land.Indices.Append({K-Across-1,K,K-1,K-Across-1,K-Across,K});
+                if(Wet>.35f)
+                {
+                    const double Scale=Wood.FRandRange(.74f,1.41f);
+                    Plants.Plant(FFieldGrove::Reeds,{X,V,Z+Bank},Wood.FRandRange(0.f,360.f),Scale,Scale);
+                }
+            }
         }
+    };
+    if(Scene==0)
+    {
+        Swale(186.,919.,-115.,23.);
+        Swale(197.,924.,-224.,19.);
+        Swale(1061.,2530.,99.,21.);
     }
+    else if(Scene==1)
+    {
+        Swale(147.,493.,-93.,13.);
+        Swale(1511.,2263.,-71.,12.);
+    }
+    else
+    {
+        Swale(244.,1493.,114.,14.);
+        Swale(341.,2102.,-119.,15.);
+        Swale(175.,2078.,-683.,14.);
+    }
+    Land.Flush(Stage.Get(),false);
+
+    // Close grass uses clumps of separate tapered blades. Leave the paved
+    // connectors, shoulders and threshold lights free of vegetation.
+    const double Verge=Scene==2 ? 43. : 31.;
+    for (int32 I=0;I<28600;++I)
+    {
+        const double X=Wood.FRandRange(70.f,float(Length-78.));
+        const double D=Wood.FRandRange(.1f,31.f);
+        const double Y=(Wood.FRand()<.5f?-1.:1.)*(Verge+D);
+        if(Scene==0 && Y<0. && (FMath::Abs(X-950.)<16. || FMath::Abs(X-1654.)<16.)) continue;
+        if(Scene==1 && ((Y<0. && ((X>515. && X<693.) || (X>1080. && X<1483.) || X>2317.)) ||
+            (Y>0. && (X<123. || (X>846. && X<1225.) || X>2380.)))) continue;
+        if(Scene==2 && (X<350. || FMath::Abs(X-1532.)<28. || FMath::Abs(X-2143.)<32. ||
+           (X>2570. && X<2880.))) continue;
+        const bool Dry=Wood.FRand()<DryGrass(Scene,X,Y);
+        const double Scale=Wood.FRandRange(.59f,1.64f);
+        Plants.Plant(Dry ? FFieldGrove::Straw : FFieldGrove::Reeds,
+            {X,Y,SurfaceHeight(X,Y)-.012},Wood.FRandRange(0.f,360.f),
+            Scale,Scale*(.26+.29*Ramp(0.,15.,D)));
+    }
+    Plants.Submit(Stage.Get(),Solid.Material.Get());
     Solid.Flush(Stage.Get(),false);
 }

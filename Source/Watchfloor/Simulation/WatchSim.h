@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Rules.h"
 #include <array>
 #include <string>
 #include <vector>
@@ -21,7 +22,9 @@ struct Pir {
     int site=0, priority=1, level=1; // 1 identify, 2 classify, 3 target
     Location loc;
     double issued=0, deadline=Day;
-    bool extended=false, complete=false;
+    bool extended=false, complete=false, moving=false;
+    std::string parent, key, state;
+    J data;
 };
 struct Asset {
     std::string id, type;
@@ -33,76 +36,95 @@ struct Asset {
     Location loc;
     double fuel=0, endurance=0, eta=0, lift=-1, speed=0; // fuel seconds, absolute ETA, speed m/s
     bool standoff=false;
+    std::string uid, label;
+    double roll=-1;
+    J data;
 };
-struct Pass { int asset=0, pir=0; double start=0, end=0; };
+struct Pass { int asset=0, pir=0; double start=0, end=0, peak=0, elevation=0; };
 struct Camera {
     bool live=false, canCapture=false, night=false, cloudy=false;
     int field=-1, site=-1, pir=-1, count=0, quality=0; // 0 detection, 1..3 same as Pir.level
     Mode mode=Mode::EO;
     double along=0, lateral=0, height=0, yaw=0, pitch=0, fov=60;
     double orbit=0; // 0..1 around target or across satellite pass
-    std::string status;
+    std::string status, key, variant;
+    double span=0,azimuth=0,cloud=0,gsd=0;
+    J data;
 };
 struct Shot {
     int asset=0, pir=0, estimate=-1; // -1 pending analysis
     double time=0;
     Camera camera;
+    std::string id;
+    bool available=false;
+    J data;
 };
 struct Report {
     int shot=0, pir=0, estimate=0, confidence=0, channel=0;
     double sent=0, arrival=0;
     bool delivered=false;
+    J data;
 };
 struct Event { double time=0; std::string text; };
 
 class Sim {
 public:
-    explicit Sim(int initialSeed=42);
-    int seed=42, extensions=2;
+    Sim();
+    int seed=42, extensions=0;
     double now=0;
     std::array<Field,3> fields;
-    std::vector<Asset> assets; // 0..6 aircraft, 7..14 satellites
+    std::vector<Asset> assets;
     std::vector<Pir> pirs;
     std::vector<Pass> passes;
     std::vector<Shot> shots;
     std::vector<Report> reports;
-    std::vector<Event> log; // oldest first
-    std::string message; // last command result, including why rejected
+    std::vector<Event> log;
+    std::string message;
+    J state,plan;
+    Rules rules;
+    bool heavy=false, search=true;
+    bool begin(const FString& directory,int newSeed,bool heavyLoad,const FString& record={});
+    FString save();
     bool open(int pir) const;
+    void select(int pir,int asset,bool planning=false);
     void advance(double seconds);
-    double nextEvent() const; // absolute time
+    // Choosing Next event consumes one eligible hold. Real-time frames only
+    // raise a notice and do not change the operator's clock rate.
+    double nextEvent();
+    void autoCue(double targetTime);
+    void dismissCue();
+    J cue;
+    std::string holdPasses="all";
+    bool holdEvents=true;
     bool task(int asset, int pir, bool standoff=false);
-    bool recall(int asset);
+    bool recall(int asset,bool fuel=false);
     bool cycleMode(int asset);
     Camera camera(int asset) const;
     bool capture(int asset);
-    bool analyze(int shot, int estimate); // observed count 0..9
-    bool report(int shot, int confidence=1, int channel=0); // possible/probable/confirmed 0..2, network/relay/courier 0..2
-    bool extend(int pir);
-    int score() const; // 0..100
-    int truth(int pir, double at) const;
-    double risk(int asset, int pir, bool standoff=false) const; // 0..1 per six hours
-    double eta(int asset, int pir, bool standoff=false) const; // absolute arrival if tasked now, -1 if unavailable
-    std::string save() const;
-    bool load(const std::string& data); // atomic replay of successful commands
-
+    int score() const;
+    J options(int asset,int pir,bool standoff) const;
+    double risk(int asset, int pir, bool standoff=false) const;
+    double eta(int asset, int pir, bool standoff=false) const;
+    J request(const J& req) {return rules.call(req);}
+    bool action(const char* op,const TArray<J>& args);
+    int target(const std::string& id) const;
+    int collector(const std::string& id) const;
+    int subject(int pir) const;
+    bool observing=false;
+    int width=1600, height=900;
+    double panX=0, panZ=0, fieldWidth=0;
+    void refresh(bool withPlan=false);
+    void review(double t);
+    double highWater=0;
 private:
-    struct Flight {
-        Location start, destination;
-        double from=0, due=Day, hazard=Day, turnHome=Day, emptyAt=0, access=Day;
-    };
-    std::array<Flight,7> flights{};
-    double reserve(int field,double earliest,double length) const;
-    struct Action { double t; int code, a, b, c; };
-    std::vector<Action> history;
-    bool accept(int code,int a,int b,int c,std::string text);
-    bool deny(std::string text);
-    void notify(std::string text);
-    void seek(double to);
-    void updatePositions();
-    void process();
-    void route(int asset);
-    void station(int asset);
-    void home(int asset);
+    int selected=0, viewing=0, manualSensor=-1;
+    bool planning=false;
+    double next=Day, asOf=-1, planAsOf=-1;
+
+    double nextCueTime=Day, nextPlanTime=Day;
+    J holdSettings() const;
+    double chooseCue(const char* mode,double targetTime,const J& saved=J());
+    J activeLook;
+    bool project(const J& reply);
 };
 }

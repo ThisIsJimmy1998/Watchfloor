@@ -1,4 +1,6 @@
 #include "CoastGrid.h"
+#include "../World/FlightWorld.h"
+#include "../World/FieldGrove.h"
 #include "GameFramework/Actor.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/Material.h"
@@ -10,8 +12,8 @@
 int32 FCoastGrid::Index(double X,double Y) const
 {
     if(!W || !H) return INDEX_NONE;
-    const int32 I=FMath::RoundToInt((X-Left)/Cell);
-    const int32 J=FMath::RoundToInt((Y-Top)/Cell);
+    const int32 I=FMath::RoundToInt((X-Shift.X-Left)/Cell);
+    const int32 J=FMath::RoundToInt((Y-Shift.Y-Top)/Cell);
     return I<0 || I>=W || J<0 || J>=H ? INDEX_NONE : J*W+I;
 }
 
@@ -24,7 +26,7 @@ double FCoastGrid::Elevation(int32 K) const
 
 double FCoastGrid::Height(double X,double Y) const
 {
-    const double I=(X-Left)/Cell,J=(Y-Top)/Cell;
+    const double I=(X-Shift.X-Left)/Cell,J=(Y-Shift.Y-Top)/Cell;
     if(I<0 || J<0 || I>=W-1 || J>=H-1) return -22.;
     const int32 K=int(J)*W+int(I);
     const double U=I-int(I),V=J-int(J);
@@ -41,8 +43,16 @@ FLinearColor FCoastGrid::Pigment(int32 K) const
 
 void FCoastGrid::TintWater(AActor* Root) const
 {
-    // Reuse the live ocean mesh and its clock/weather instance. Only
-    // pigments change. The relief of the submerged reef is illustrative.
+    // Reuse the live ocean mesh and its clock/weather instance. Relief
+    // below the resolution of the original coastal grid is illustrative.
+    const bool Atoll=Zone==0 || Zone==2;
+    const bool Bay=Zone==1 || Zone==5;
+    const bool Reef=Atoll || Zone==3;
+    const auto Deep=FLinearColor::FromSRGBColor(Atoll?FColor(14,36,68):
+        Bay?FColor(17,52,70):Zone==4?FColor(9,32,58):FColor(13,41,66));
+    const auto Edge=FLinearColor::FromSRGBColor(Atoll?FColor(29,153,161):
+        Bay?FColor(42,91,94):Reef?FColor(64,174,168):FColor(33,82,88));
+    const auto Lagoon=FLinearColor::FromSRGBColor(FColor(17,68,98));
     TInlineComponentArray<UProceduralMeshComponent*> Parts;
     Root->GetComponents(Parts);
     for(auto* Part:Parts)
@@ -55,15 +65,46 @@ void FCoastGrid::TintWater(AActor* Root) const
         for(auto& V:Sea.ProcVertexBuffer)
         {
             const double X=V.Position.X*.01,Y=V.Position.Y*.01;
+            if(Atoll)
+            {
+                // UV0.x distinguishes the island (+) from the shoal (-).
+                // UV0.y is the water column, UV1 anchors the fixed bottom
+                // to the tile even when a different task recentres the sea.
+                V.UV0=FVector2D(Zone==0?1.:-1.,32.);
+                V.UV1=Shift;
+            }
             const int32 K=Index(X,Y);
             if(K==INDEX_NONE) continue;
-            const double Depth=FMath::Max(0.,-2.-Elevation(K));
-            const bool Reef=Zone==0||Zone==2||Zone==3;
-            const auto Deep=FLinearColor::FromSRGBColor(Zone==4?FColor(9,32,58):FColor(13,41,66));
-            const auto Edge=FLinearColor::FromSRGBColor(Reef?FColor(64,174,168):FColor(33,82,88));
+            const double Depth=FMath::Max(0.,-2.-Height(X,Y));
             const float Shallow=1.f-FMath::SmoothStep(.5f,Reef?17.f:10.f,float(Depth));
             FLinearColor Water=FMath::Lerp(Deep,Edge,Shallow);
-            if(Depth>.3) Water=FMath::Lerp(Water,Pigment(K)*1.45f,Reef?.49f:.24f);
+            if(Atoll)
+            {
+                V.UV0.Y=FMath::Min(Depth,32.);
+                // A narrower attenuated cyan band over the shelf leaves
+                // deeper channels visibly blue even near the reclaimed shore.
+                Water=FMath::Lerp(Deep,Lagoon,1.f-FMath::SmoothStep(10.f,23.f,float(Depth)));
+                Water=FMath::Lerp(Water,Edge,1.f-FMath::SmoothStep(3.f,11.5f,float(Depth)));
+            }
+            if(Depth>.3)
+            {
+                const double I=(X-Shift.X-Left)/Cell,J=(Y-Shift.Y-Top)/Cell;
+                if(I>=0 && J>=0 && I<W-1 && J<H-1)
+                {
+                    const int32 P=int(J)*W+int(I);
+                    const float U=I-int(I),T=J-int(J);
+                    const auto Swatch=FMath::Lerp(FMath::Lerp(Pigment(P),Pigment(P+1),U),
+                                                  FMath::Lerp(Pigment(P+W),Pigment(P+W+1),U),T);
+                    if(Atoll)
+                    {
+                        // Avoid bleeding dry ground into the water at the
+                        // resolution of the coast tile.
+                        const float Coverage=FMath::SmoothStep(1.f,4.5f,float(Depth));
+                        Water=FMath::Lerp(Water,Swatch*1.23f,.39f*Coverage);
+                    }
+                    else Water=FMath::Lerp(Water,Swatch*1.45f,Reef?.49f:.24f);
+                }
+            }
             Water.A=.24f;
             V.Color=Water.ToFColor(false);
         }
@@ -76,27 +117,62 @@ void FCoastGrid::BuildMesh(AActor* Root) const
     FProcMeshSection Skin;
     TArray<int32> Remap;
     Remap.Init(INDEX_NONE,W*H);
+    // Preserve quay and pier elevations. Only the exposed land/sea
+    // transition receives a separable five-sample shoreline filter.
+    TArray<float> Level;
+    Level.SetNumUninitialized(W*H);
+    for(int32 J=0;J<H;++J) for(int32 I=0;I<W;++I)
+    {
+        const int32 P=J*W+I;
+        const auto Z=Elevation(P);
+        Level[P]=FMath::Max(-7.,Z);
+        if(Zone==2 || Z>1. || I<2 || I>=W-2 || J<2 || J>=H-2) continue;
+        const bool Land=Z>-2.;
+        if(Land==(Elevation(P-1)>-2.) && Land==(Elevation(P+1)>-2.) &&
+           Land==(Elevation(P-W)>-2.) && Land==(Elevation(P+W)>-2.)) continue;
+        constexpr int Weight[]={1,4,6,4,1};
+        int Sum=0;
+        for(int A=-2;A<=2;++A) for(int B=-2;B<=2;++B)
+            Sum+=Weight[A+2]*Weight[B+2]*(Elevation(P+A+B*W)>-2.?1:-1);
+        const float Side=Land?1.f:-1.f;
+        Level[P]=-2.f+Side*FMath::Clamp(Sum*Side/51.f,.17f,2.f);
+    }
     auto Point=[&](int32 K)
     {
         int32& ID=Remap[K];
         if(ID!=INDEX_NONE) return ID;
         const int32 I=K%W,J=K/W;
-        const double Z=FMath::Max(-7.,Elevation(K));
-        auto Slope=[&](int32 A,int32 B){ return FMath::Max(-7.,Elevation(A))-FMath::Max(-7.,Elevation(B)); };
+        const double Z=Level[K];
+        auto Slope=[&](int32 A,int32 B){ return Level[A]-Level[B]; };
         auto& V=Skin.ProcVertexBuffer.AddDefaulted_GetRef();
         ID=Skin.ProcVertexBuffer.Num()-1;
-        V.Position=FVector(Left+I*Cell,Top+J*Cell,Z)*100.;
+        V.Position=FVector(Shift.X+Left+I*Cell,Shift.Y+Top+J*Cell,Z)*100.;
         V.Normal=FVector(I>0&&I<W-1 ? Slope(K-1,K+1) : 0.,
                          J>0&&J<H-1 ? Slope(K-W,K+W) : 0.,2.*Cell).GetSafeNormal();
         V.Tangent=FProcMeshTangent(FVector(V.Normal.Z,0.,-V.Normal.X).GetSafeNormal(),false);
         FLinearColor Paint=Pigment(K);
         const bool Green=Paint.G>Paint.R*1.08f && Paint.G>Paint.B;
-        if(Z<=-2.) Paint=FLinearColor::FromSRGBColor(FColor(138,139,113));
+        V.UV0=FVector2D(Green?1.:2.,0.);
+        if(Zone==0)
+        {
+            // The original DEM assigns vegetation even to older exposed
+            // fill. Keep the stronger green patches and blend the rest
+            // into weathered coral aggregate, paler at the waterline.
+            const float Cover=FMath::SmoothStep(.025f,.097f,Paint.G-Paint.R);
+            const float Rim=1.f-FMath::SmoothStep(-1.8f,-.05f,float(Z));
+            const auto Fill=FLinearColor::FromSRGBColor(FColor(164,153,143));
+            const auto Sand=FLinearColor::FromSRGBColor(FColor(205,195,177));
+            const float DryTone=FMath::Clamp(.76f+.81f*Paint.G,.72f,1.18f);
+            Paint=FMath::Lerp(Fill*DryTone,Sand,Rim);
+            V.UV0=FVector2D(2.,2.+Cover*(1.-Rim));
+        }
+        else if(Z<=-2.) Paint=FLinearColor::FromSRGBColor(FColor(138,139,113));
+        else if((Zone==1 || Zone==5) && Green && Z>4.5)
+            Paint=Paint*1.02f+FLinearColor(.005f,.017f,.013f);
         else if(Green) Paint=Paint*1.4f+FLinearColor(.007,.015,.006);
         else Paint=Paint*.96f+FLinearColor(.018,.018,.014);
         Paint.A=.87f;
         V.Color=Paint.ToFColor(false);
-        V.UV0=FVector2D(Green?1.:2.,0.);
         Skin.SectionLocalBox+=V.Position;
         return ID;
     };
@@ -121,10 +197,10 @@ void FCoastGrid::BuildMesh(AActor* Root) const
     Part->RegisterComponent();
 }
 
-bool FCoastGrid::Attach(AActor* Root,int Site)
+bool FCoastGrid::Attach(AActor* Root,int Site,FVector2D Offset)
 {
-    if(!Root || Site<0 || Site>=5) return false;
-    static const TCHAR* Names[]={TEXT("fiery-cross"),TEXT("yulin"),TEXT("scarborough"),TEXT("subi"),TEXT("batanes")};
+    if(!Root || Site<0 || Site>=6) return false;
+    static const TCHAR* Names[]={TEXT("fiery-cross"),TEXT("yulin"),TEXT("scarborough"),TEXT("subi"),TEXT("batanes"),TEXT("yulin-west")};
     const FString File=FPaths::ProjectContentDir()/TEXT("Art/Localities")/(FString(Names[Site])+TEXT(".wft"));
     TArray<uint8> Buffer;
     if(!FFileHelper::LoadFileToArray(Buffer,*File) || Buffer.Num()<=20 ||
@@ -138,9 +214,160 @@ bool FCoastGrid::Attach(AActor* Root,int Site)
         Left < -50000 || Left>50000 || Top < -50000 || Top>50000) return false;
     Samples.SetNumUninitialized(NX*NY*5);
     if(!FCompression::UncompressMemory(NAME_Zlib,Samples.GetData(),Samples.Num(),Src+20,Buffer.Num()-20)) return false;
-    W=NX; H=NY; Zone=Site;
+    W=NX; H=NY; Zone=Site; Shift=Offset;
     TintWater(Root);
     BuildMesh(Root);
     UE_LOG(LogTemp,Display,TEXT("Watchfloor mapped coast %s %d x %d"),Names[Site],W,H);
     return true;
+}
+
+void FCoastGrid::Decorate(FFlightWorld& World) const
+{
+    if(!World.Root() || (Zone!=0 && Zone!=1 && Zone!=5)) return;
+    const TCHAR* Tag=Zone==0?TEXT("fiery-cross"):Zone==1?TEXT("yulin"):TEXT("yulin-west");
+    const FString File=FPaths::ProjectContentDir()/TEXT("Art/Localities")/(FString(Tag)+TEXT(".wfv"));
+    TArray<uint8> Source;
+    if(!FFileHelper::LoadFileToArray(Source,*File) || Source.Num()<=12 || FMemory::Memcmp(Source.GetData(),"WFV1",4)) return;
+    int32 Roofs,Roads;
+    FMemory::Memcpy(&Roofs,Source.GetData()+4,4);
+    FMemory::Memcpy(&Roads,Source.GetData()+8,4);
+    if(Roofs<0 || Roofs>2150 || Roads<0 || Roads>5600) return;
+    TArray<float> Values;
+    Values.SetNumUninitialized(Roofs*6+Roads*5);
+    if(!FCompression::UncompressMemory(NAME_Zlib,Values.GetData(),Values.Num()*4,Source.GetData()+12,Source.Num()-12)) return;
+    for(float V:Values) if(!FMath::IsFinite(V) || FMath::Abs(V)>9000.) return;
+    FRandomStream Dice(6422+Zone);
+    auto Color=[](int RGB){return FLinearColor::FromSRGBColor(FColor(RGB>>16,(RGB>>8)&255,RGB&255));};
+    const FVector By(Shift.X,Shift.Y,0);
+    auto Reserved=[&](double X,double Y)
+    {
+        if(Zone==0) return (X>2130 && X<2248 && (FMath::Abs(Y)<69. || FMath::Abs(Y-284.)<57.)) ||
+            (X>94 && X<712 && Y<167.) || (FMath::Abs(Y+210.)<42 && X<2002);
+        if(Zone==1) return X>-285. && X<965. && Y<.425*X-460. && Y>.425*X-972.;
+        return (X>-570. && X<27. && Y>-128. && Y<1060.) || (X>-180. && X<636. && Y< -219. && Y>-736.);
+    };
+    const int Palette[]={0x787c78,0x918e87,0x697b83,0x646969,0x7f8c8c,0xa49584};
+    int32 Houses=0,Segments=0;
+    for(int I=0;I<Roofs;++I)
+    {
+        const float* R=Values.GetData()+I*6;
+        const double X=R[0],Y=R[1],L=R[2],D=R[3],Yaw=R[4];
+        if(L<2 || D<2 || L>190 || D>140 || Reserved(X,Y)) continue;
+        const double Z=Height(X+Shift.X,Y+Shift.Y);
+        if(Z<-.05) continue;
+        const FRotator Turn(0,Yaw,0);
+        double Low=Z,High=Z;
+        for(int A:{-1,1}) for(int B:{-1,1})
+        {
+            const auto P=By+FVector(X,Y,0)+Turn.RotateVector({.49*L*A,.49*D*B,0});
+            const auto V=Height(P.X,P.Y);
+            Low=FMath::Min(Low,V); High=FMath::Max(High,V);
+        }
+        if(Low<-.7 || High-Low>9.) continue;
+        ++Houses;
+        const auto Metal=Color(Palette[Dice.RandRange(0,5)])*Dice.FRandRange(.73f,1.05f);
+        const auto Wall=Color(0xb8b6a9)*Dice.FRandRange(.6f,.98f);
+        const double Eaves=High+(R[5]>2.?FMath::Min(38.,double(R[5])):L*D>1100?9.2:Dice.FRandRange(3.8f,7.6f));
+        auto At=[&](double A,double B,double C){return By+FVector(X,Y,C)+Turn.RotateVector({A,B,0});};
+        if(Zone==0 && X>2050 && Y>258 && L<22 && D<22)
+        {
+            const auto P=At(0,0,.58);
+            World.Cylinder(P,.43*L,1.25,Color(0x93968b));
+            World.Sphere(At(0,0,1.9),{.95*L,.95*L,.82*L},Color(0xcfcbbf));
+            continue;
+        }
+        World.Box(At(0,0,(Eaves+Low-.8)*.5),{L*.96,D*.96,Eaves-Low+.8},Wall,Yaw);
+        World.Box(At(0,0,Eaves+.35),{L+.33,D+.33,.86},Metal,Yaw);
+        if(L*D>390.)
+        {
+            for(int A:{-1,1})
+                World.Box(At(0,A*D*.48,Eaves+1.),{L,.35,.56},Wall,Yaw);
+            const int Bays=FMath::Clamp(int(L/8.),1,12);
+            for(int B=0;B<Bays;++B)
+            {
+                const double PX=L*((B+.5)/Bays-.5);
+                World.Box(At(PX,0,Eaves+.83),{.23,D,.22},Wall,Yaw);
+                World.Box(At(PX,D*.481,Eaves-2.2),{L/(Bays*2.),.19,1.73},Color(0x35434b),Yaw);
+                if(Dice.FRand()<.46f) World.Box(At(PX,D*.2,Eaves+1.32),{2.1,1.82,1.32},Wall,Yaw);
+            }
+        }
+    }
+    for(int I=0;I<Roads;++I)
+    {
+        const float* R=Values.GetData()+Roofs*6+I*5;
+        const FVector A(R[0],R[1],0),B(R[2],R[3],0);
+        const double Width=FMath::Clamp(double(R[4]),2.3,15.);
+        const FVector Axis=B-A;
+        if(Axis.Size()>775. || Axis.Size()<1.2) continue;
+        const double Yaw=FMath::RadiansToDegrees(FMath::Atan2(Axis.Y,Axis.X));
+        const int Steps=1+int(Axis.Size()/(Zone==0?27.:9.));
+        for(int J=0;J<Steps;++J)
+        {
+            const FVector P=A+Axis*((J+.5)/Steps);
+            if(Reserved(P.X,P.Y)) continue;
+            const auto M=P+By;
+            const double Z=Height(M.X,M.Y);
+            if(Z<-.07 || Z>95.) continue;
+            ++Segments;
+            World.Box(M+FVector(0,0,Z-.45),{Axis.Size()/Steps+.47,Width,1.06},
+                      Color(Width>5.8?0x595f60:0x72756e),Yaw);
+        }
+    }
+    FFieldGrove Grove;
+    if(Zone==0)
+    {
+        // Narrow coastal scrub, broken windbreaks and shrubs lining the
+        // perimeter access lane. Leave paved areas and exercise pads clear.
+        for(int J=0;J<1450;++J)
+        {
+            const double T=Dice.FRandRange(-1.82f,2.45f);
+            const double X=1993.+221.*FMath::Cos(T)+Dice.FRandRange(-8,8);
+            const double Y=121.+228.*FMath::Sin(T)+Dice.FRandRange(-7,7);
+            if(Reserved(X,Y) || FMath::Abs(X-2095.)<4.) continue;
+            const FVector P=By+FVector(X,Y,-.11);
+            if(Height(P.X,P.Y)<-.1) continue;
+            const auto Scale=Dice.FRandRange(.38f,.84f);
+            Grove.Plant(FFieldGrove::Brush,P,Dice.FRandRange(-180,180),Scale,Scale);
+        }
+        for(int J=0;J<1620;++J)
+        {
+            const double X=Dice.FRandRange(-935,1978);
+            const double Y=Dice.FRand()<.5f?Dice.FRandRange(-321,-308):Dice.FRandRange(6,18);
+            if(Reserved(X,Y)) continue;
+            const FVector P=By+FVector(X,Y,-.35);
+            if(Height(P.X,P.Y)<-.1) continue;
+            const auto Scale=Dice.FRandRange(.25f,.79f);
+            Grove.Plant(FFieldGrove::Brush,P,Dice.FRandRange(-180,180),Scale,Scale);
+        }
+    }
+    else
+    {
+        // Smaller trees fill some of the gaps under the canopy. Tie their
+        // seed and bounds to scenery alone, leaving exercise pads open.
+        FRandomStream Understory(17311+Zone);
+        for(int I=0;I<64000;++I)
+        {
+            const double X=Dice.FRandRange(-1420.,2550.), Y=Dice.FRandRange(-1950.,1520.);
+            const auto K=Index(X,Y);
+            if(K==INDEX_NONE || Elevation(K)<4.5 || Reserved(X-Shift.X,Y-Shift.Y)) continue;
+            const auto Tint=Pigment(K);
+            if(Tint.G<Tint.R*1.08 || Tint.G<Tint.B*.94) continue;
+            const auto H0=Height(X,Y);
+            const auto Scale=Dice.FRandRange(.83f,1.64f);
+            const auto Species=FFieldGrove::EPlant(Dice.RandRange(0,2));
+            Grove.Plant(Species,{X,Y,H0-1.2},Dice.FRandRange(-180,180),Scale*1.19,Scale);
+            if(Understory.FRand()>.54f) continue;
+            const double U=X+Understory.FRandRange(-9.f,9.f), V=Y+Understory.FRandRange(-9.f,9.f);
+            const auto L=Index(U,V);
+            if(L==INDEX_NONE || Reserved(U-Shift.X,V-Shift.Y)) continue;
+            const double Ground=Height(U,V);
+            if(Ground<4.5 || FMath::Abs(Ground-H0)>6.) continue;
+            const auto Hue=Pigment(L);
+            if(Hue.G<Hue.R*1.08 || Hue.G<Hue.B*.94) continue;
+            const auto Size=Understory.FRandRange(.72f,1.14f);
+            Grove.Plant(FFieldGrove::Broadleaf,{U,V,Ground-.7},Understory.FRandRange(-180,180),Size,Size*.77);
+        }
+    }
+    Grove.Submit(World.Root(),LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Solid.M_Solid")));
+    UE_LOG(LogTemp,Display,TEXT("Watchfloor coastal detail %s, %d roofs, %d road segments"),Tag,Houses,Segments);
 }

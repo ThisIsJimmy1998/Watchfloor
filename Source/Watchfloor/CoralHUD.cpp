@@ -49,6 +49,8 @@ void ACoralHUD::EndPlay(const EEndPlayReason::Type Why)
     SaveGame();
     UGameViewportClient::OnScreenshotCaptured().Remove(Receiver);
     Landscape.Clear();
+    CloseWorksheetEditor(false);
+    CloseShelfEditor(false);
     Super::EndPlay(Why);
 }
 
@@ -124,10 +126,11 @@ void ACoralHUD::Notify()
 void ACoralHUD::Advance(double To)
 {
     Game.advance(FMath::Max(0.,To-Game.now));
-    if(Game.now>=wf::Day && Page!=Screen::End) { Page=Screen::End; Rate=0; SaveGame(); }
+    if(Game.now>=wf::Day && Page!=Screen::End) { if(Page==Screen::Exhibit) CloseExhibit(); Page=Screen::End; Rate=0; SaveGame(); }
 }
 void ACoralHUD::TickInput(float Delta)
 {
+    if(Pending>=0 && ShutterWait>0) return;
     if(Pending>=0 && !FScreenshotRequest::IsScreenshotRequested())
     {
         Pending=-1;
@@ -139,11 +142,21 @@ void ACoralHUD::TickInput(float Delta)
     auto Key=[this](FKey K) { return PlayerOwner->WasInputKeyJustPressed(K); };
     Click=Key(EKeys::LeftMouseButton);
     if(Preview) { RunPreview(); return; }
+    if(Page==Screen::Hangar) { if(Key(EKeys::Escape)) CloseHangar(); return; }
+    if(Page==Screen::Exhibit && Key(EKeys::Escape)) { CloseExhibit(); return; }
+    if(Page!=Screen::Exhibit && ShelfInput()) return;
     if(Page==Screen::Brief)
     {
-        if(Key(EKeys::Enter)) Start(CanLoad);
+        if(SeedEdit) {
+            const FKey Numerals[]={EKeys::Zero,EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine};
+            for(int I=0;I<10;++I) if(Key(Numerals[I]) && SeedText.Len()<9) SeedText+=Num(I);
+            if(Key(EKeys::BackSpace)) SeedText.LeftChopInline(1);
+            if(Key(EKeys::Escape)||Key(EKeys::Enter)) SeedEdit=false;
+        }
+        else if(Key(EKeys::Enter)) Start(CanLoad);
         return;
     }
+    if(WorksheetInput()) return;
     if(Key(EKeys::Escape))
     {
         if(Page==Screen::Menu) Page=ReturnTo;
@@ -153,11 +166,16 @@ void ACoralHUD::TickInput(float Delta)
     }
     if(Page==Screen::Menu || Page==Screen::End) return;
     if(Key(EKeys::SpaceBar)) { if(Rate) { ResumeRate=Rate; Rate=0; } else Rate=ResumeRate; }
-    if(Key(EKeys::N)) { Advance(Game.nextEvent()); if(Page==Screen::End) return; Rate=1; }
+    if(Key(EKeys::N)) { Rewinding=false; Advance(Game.nextEvent()); if(!Rate && Page!=Screen::End) Rate=ResumeRate; return; }
+    if(Page==Screen::Exhibit && (Key(EKeys::One) || Key(EKeys::Two) || Key(EKeys::Three) || Key(EKeys::Four) || Key(EKeys::Five) || Key(EKeys::Six)))
+        CloseExhibit();
     if(Key(EKeys::One)) Page=Screen::Desk;
     if(Key(EKeys::Two)) Page=Screen::Plan;
     if(Key(EKeys::Three)) Page=Screen::Image;
     if(Key(EKeys::Four)) Page=Screen::Report;
+    if(Key(EKeys::Five)) Page=Screen::Log;
+    if(Key(EKeys::Six)) OpenLogTab(6);
+    if(Key(EKeys::BackSpace) && ShowAlert()) Game.dismissCue();
     if(Page==Screen::Feed)
     {
         if(Key(EKeys::H)) Clean=!Clean;
@@ -166,21 +184,28 @@ void ACoralHUD::TickInput(float Delta)
         if(Key(EKeys::L)) { Locked=!Locked; Pan=Tilt=0; }
         auto Held=[this](FKey K) { return int(PlayerOwner->IsInputKeyDown(K)); };
         const int DX=Held(EKeys::Right)-Held(EKeys::Left), DY=Held(EKeys::Up)-Held(EKeys::Down);
-        if(DX||DY) { Locked=false; Pan+=DX*Delta*32/Zoom; const float Pitch=Game.camera(Asset).pitch; Tilt=FMath::Clamp(Tilt+DY*Delta*26/Zoom,-89.f-Pitch,36.f-Pitch); }
+        const auto PictureNow=Game.camera(Asset);
+        if(DX||DY) {
+            Locked=false;
+            if(PictureNow.site>=0) { Pan+=DX*Delta*.53f*LookFOV; Tilt+=DY*Delta*.53f*LookFOV; }
+            else { Pan+=DX*Delta*32/Zoom; const float Pitch=PictureNow.pitch; Tilt=FMath::Clamp(Tilt+DY*Delta*26/Zoom,-89.f-Pitch,36.f-Pitch); }
+        }
         const int Wheel=Key(EKeys::MouseScrollUp)-Key(EKeys::MouseScrollDown);
-        Zoom=FMath::Clamp(Zoom*FMath::Pow(1.25f,float(Wheel))*(1+Delta*(Held(EKeys::Equals)-Held(EKeys::Hyphen))),Game.camera(Asset).site>=0?.4f:.75f,16.f);
+        Zoom=FMath::Clamp(Zoom*FMath::Pow(1.25f,float(Wheel))*(1+Delta*(Held(EKeys::Equals)-Held(EKeys::Hyphen))),PictureNow.site>=0?.025f:.75f,PictureNow.site>=0?128.f:16.f);
         if(Key(EKeys::C)) Capture();
     }
     if(Pending<0 && Rate>0 && Page!=Screen::End)
     {
-        const double Target=Game.now+Rates[Rate]*Delta;
-        const double Next=Rate>2 ? Game.nextEvent() : wf::Day;
-        if(Next<=Target && Rate>2 && Next>Game.now)
-        {
-            Advance(Next); Rate=1;
-            if(!Game.log.empty()) Say(Utf(Game.log.back().text));
+        if(Rewinding) {
+            const int Speed=Rate;
+            ReviewTime(Game.now-Rates[Speed]*Delta);
+            Rewinding=Game.now>0;
+            Rate=Rewinding?Speed:0;
+            return;
         }
-        else Advance(Target);
+        const double Target=Game.now+Rates[Rate]*Delta;
+        Game.autoCue(Target);
+        Advance(Target);
     }
     if(int(Game.now/60)!=LastSave) SaveGame();
 }
@@ -199,10 +224,24 @@ void ACoralHUD::DrawHUD()
     W=Canvas->SizeX/S; H=Canvas->SizeY/S;
     const float Delta=FMath::Min(GetWorld()->GetDeltaSeconds(),.25f);
     Elapsed+=Delta;
-    TickInput(Delta);
-    if(Page!=Screen::Feed && Scene>=0) { Landscape.Clear(); Scene=-1; FrameAge=0; }
-    if(Page!=Screen::Feed) Fill(0,0,W,H,Navy);
+    Game.observing=Page==Screen::Feed;
+    Game.width=Canvas->SizeX; Game.height=Canvas->SizeY;
+    if(Starting) { Starting=false; BeginWatch(Resuming); }
+    else TickInput(Delta);
+    if(Started && Page!=Screen::Brief) {
+        Pir=FMath::Clamp(Pir,0,int(Game.pirs.size())-1);
+        Asset=FMath::Clamp(Asset,0,int(Game.assets.size())-1);
+        Game.select(Pir,Asset,Page==Screen::Plan);
+    }
+    // The alert floats above the desk. Consume clicks before testing underlying controls.
+    const bool AlertClick=ShowAlert() && Click && Inside(24,H-247,660,145);
+    if(AlertClick) Click=false;
+    if(Page!=Screen::Feed && Page!=Screen::Hangar && Page!=Screen::Exhibit && Scene>=0) { Landscape.Clear(); Scene=-1; FrameAge=0; }
+    if(Page!=Screen::Feed && Page!=Screen::Hangar && Page!=Screen::Exhibit) Fill(0,0,W,H,Navy);
     if(Page==Screen::Brief) { DrawBrief(); }
+    else if(Page==Screen::Shelf) DrawShelf();
+    else if(Page==Screen::Hangar) DrawHangar();
+    else if(Page==Screen::Exhibit) DrawExhibit();
     else if(Page==Screen::Menu) DrawMenu();
     else if(Page==Screen::End) DrawEnd();
     else if(Page==Screen::Feed) DrawSensor();
@@ -211,8 +250,16 @@ void ACoralHUD::DrawHUD()
         const auto Shown=Page;
         Header();
         if(Shown==Screen::Desk || Shown==Screen::Plan) DrawDesk(Shown==Screen::Plan);
+        else if(Shown==Screen::Log) DrawLog();
         else DrawImages(Shown==Screen::Report);
         Timeline();
+    }
+    if(Pending>=0 && ShutterWait>0 && --ShutterWait==0) FScreenshotRequest::RequestScreenshot(false);
+    if(ShowAlert()) { Click=AlertClick; DrawAlert(); }
+    if(Starting) {
+        Fill(0,0,W,H,Ink(0x06101a,.95));
+        Label(Resuming?TEXT("Replaying the watch"):TEXT("Preparing the exercise"),W/2,H/2-52,32,Paper,1,1);
+        Label(Resuming?TEXT("Restoring decisions and imagery"):TEXT("Computing the satellite tracks and briefing"),W/2,H/2+13,18,Teal,0,1);
     }
     if(Pending<0 && Elapsed<NotifyUntil && !(Page==Screen::Feed && Clean))
     {

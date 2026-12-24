@@ -4,6 +4,7 @@
 #include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
 #include "ImageUtils.h"
+#include "Camera/CameraActor.h"
 #include "UnrealClient.h"
 
 using namespace DeskInk;
@@ -34,7 +35,7 @@ double GroundDistance(const FString& Path,double Aspect,FVector2D StartUV,FVecto
     TArray<FString> Tokens;
     View.ParseIntoArrayWS(Tokens);
     double HeightM=0,Pitch=0,Fov=0;
-    if(Tokens.Num()!=3 || !LexTryParseString(HeightM,*Tokens[0]) ||
+    if(Tokens.Num()<3 || !LexTryParseString(HeightM,*Tokens[0]) ||
         !LexTryParseString(Pitch,*Tokens[1]) || !LexTryParseString(Fov,*Tokens[2]) ||
         !FMath::IsFinite(HeightM) || !FMath::IsFinite(Pitch) || !FMath::IsFinite(Fov) ||
         HeightM<=0 || FMath::Abs(Pitch)>90 || Fov<=0 || Fov>=180) return -1;
@@ -49,41 +50,51 @@ double GroundDistance(const FString& Path,double Aspect,FVector2D StartUV,FVecto
 
 void ACoralHUD::Start(bool Resume)
 {
-    FString ID,Data; FGuid ParsedID;
-    if(Resume)
-    {
-        if(!FFileHelper::LoadFileToString(ID,*(Store/TEXT("Current.txt"))) || !FGuid::ParseExact(ID,EGuidFormats::Digits,ParsedID)
-            || !FFileHelper::LoadFileToString(Data,*(Store/ID/TEXT("Watch.txt"))) || !Game.load(TCHAR_TO_UTF8(*Data)))
-        { Say(TEXT("Could not load this watch. Start a new watch to continue.")); return; }
-    }
-    else
-    {
-        ID=FGuid::NewGuid().ToString();
-        Game=wf::Sim(Preview?42:FMath::RandRange(1,9999999));
-    }
-    Slot=Store/ID;
-    IFileManager::Get().MakeDirectory(*Slot,true);
-    Started=true; Pir=0; Asset=0; Rate=1; Orbital=false; Standoff=false;
+    Starting=true; Resuming=Resume;
+    if(Preview) { Starting=false; BeginWatch(Resume); }
+}
+void ACoralHUD::BeginWatch(bool Resume)
+{
+    FString ID=MoveTemp(RequestedSlot),Data; FGuid ParsedID;
+    if(Resume && ((ID.IsEmpty() && !FFileHelper::LoadFileToString(ID,*(Store/TEXT("Current.txt")))) || !FGuid::ParseExact(ID,EGuidFormats::Digits,ParsedID)
+        || !FFileHelper::LoadFileToString(Data,*(Store/ID/TEXT("Watch.txt"))) || Data.IsEmpty()))
+    { Say(TEXT("Could not read the saved watch.")); return; }
+    if(!Resume) ID=FGuid::NewGuid().ToString();
+    const auto Folder=Store/ID;
+    IFileManager::Get().MakeDirectory(*Folder,true);
+    const int Seed=Preview?ReviewSeed:SeedText.IsEmpty()?FMath::RandRange(1,9999999):FCString::Atoi(*SeedText);
+    if(!Game.begin(Folder,Seed,Heavy,Data)) { Say(Utf(Game.message)); return; }
+    Slot=Folder; Debrief=wf::J(); Work=FWatchDesk(); OutRow=OutTab=LogOffset=0;
+    Rewinding=false; ResumeRate=1;
+    Started=true; Pir=0; Asset=0; Rate=Resume?0:1; Orbital=false; Standoff=false; SeedEdit=false;
     PickShot(int(Game.shots.size())-1);
     Page=Game.now>=wf::Day ? Screen::End : Screen::Desk;
+    RestoreShelfView();
     SaveGame();
 }
 void ACoralHUD::SaveGame()
 {
     if(!Started || Pending>=0) return;
-    CanLoad=WriteAtomic(Slot/TEXT("Watch.txt"),Utf(Game.save()))
+    const auto Data=Game.save();
+    CanLoad=!Data.IsEmpty() && WriteAtomic(Slot/TEXT("Watch.txt"),Data)
         && WriteAtomic(Store/TEXT("Current.txt"),FPaths::GetCleanFilename(Slot));
     if(!CanLoad) Say(TEXT("Watch save failed. Check disk space."));
     LastSave=int(Game.now/60);
 }
 void ACoralHUD::Capture()
 {
+    if(Game.now<Game.highWater) { Say(TEXT("Return to the latest time before taking an exposure.")); return; }
+    const auto Shown=Game.camera(Asset);
+    Game.refresh();
     const auto C=Game.camera(Asset);
+    if(!Shown.canCapture || Shown.mode!=C.mode || Shown.pir!=C.pir)
+    { Say(TEXT("The picture changed. Confirm the subject and mode before capturing.")); return; }
     if(!C.canCapture) { Say(C.field>=0?TEXT("Navigation video only"):Utf(C.status)); return; }
     if(Pending>=0 || FrameAge<4 || Scene!=C.site+3 || Population!=C.count)
     { Say(TEXT("Waiting for a stable picture.")); return; }
     Pending=Asset;
-    FScreenshotRequest::RequestScreenshot(false);
+    // Let the full-resolution exposure reach the render thread before reading it back.
+    ShutterWait=2;
 }
 
 void ACoralHUD::OnFrame(int32 Width,int32 Height,const TArray<FColor>& Pixels)
@@ -99,8 +110,10 @@ void ACoralHUD::OnFrame(int32 Width,int32 Height,const TArray<FColor>& Pixels)
     if(Pending<0)
     {
         const FString File=Preview ? Store/FString::Printf(TEXT("QA-%02d.png"),PreviewStep) :
-            Store/(TEXT("Screen-")+FDateTime::Now().ToString()+TEXT(".png"));
-        FFileHelper::SaveArrayToFile(PNG,*File);
+            Store/((Page==Screen::Hangar?FString::Printf(TEXT("Aircraft-%02d-"),Hangar.Selected+1):FString(TEXT("Screen-")))+
+            FDateTime::Now().ToString()+TEXT("-")+FGuid::NewGuid().ToString().Left(8)+TEXT(".png"));
+        const bool Saved=FFileHelper::SaveArrayToFile(PNG,*File);
+        if(!Preview) Say(Saved?TEXT("Saved   /   ")+FPaths::GetCleanFilename(File):TEXT("Still could not be saved. Check disk space."));
         if(Preview) UE_LOG(LogTemp,Display,TEXT("Watchfloor QA saved %s"),*File);
         return;
     }
@@ -113,10 +126,8 @@ void ACoralHUD::OnFrame(int32 Width,int32 Height,const TArray<FColor>& Pixels)
     if(Game.capture(Source))
     {
         // A ray for each pixel intersects the local datum plane during measurement.
-        const auto& C=Game.shots.back().camera;
-        const double Range=.5*CoralSites::Span(C.site)/tan(FMath::DegreesToRadians(FMath::Max(C.fov,47.)*.5));
-        const double HeightM=-sin(FMath::DegreesToRadians(C.pitch))*Range;
-        Calibrated=WriteAtomic(Name+TEXT(".view"),FString::Printf(TEXT("%.9f %.9f %.9f"),HeightM, double(LookEl), double(LookFOV)));
+        Calibrated=WriteAtomic(Name+TEXT(".view"),FString::Printf(TEXT("%.9f %.9f %.9f %.9f %.9f %.9f"),
+            double(Camera->GetActorLocation().Z*.01),double(LookEl),RasterFOV,double(LookAz),FocusX,FocusZ));
         PickShot(Index);
     }
     Notify();
@@ -129,11 +140,14 @@ void ACoralHUD::PickShot(int Index)
     if(Index<0 || Index>=int(Game.shots.size())) { Shot=-1; return; }
     const auto& Record=Game.shots[Index];
     Estimate=Record.estimate; Pir=Record.pir;
-    Picture=LoadFrame(Slot,Index);
+    if(Record.available) Picture=LoadFrame(Slot,Index);
 }
 void ACoralHUD::DrawImages(bool Send)
 {
-    const float X=W-483, Width=452;
+    if(Work.Directory!=Slot) { Work=FWatchDesk{}; Work.Directory=Slot; }
+    if(Send) { DrawReport(); return; }
+    const float X=W-518, Width=487;
+    if((Shot<0 || Shot>=int(Game.shots.size())) && !Game.shots.empty()) PickShot(int(Game.shots.size())-1);
     Fill(X-30,76,Width+62,H-162,Panel);
     if(Shot<0 || Shot>=int(Game.shots.size()))
     {
@@ -142,7 +156,33 @@ void ACoralHUD::DrawImages(bool Send)
         if(Button(TEXT("Plan collection"),W/2-120,464,240,54,1,18)) Page=Screen::Plan;
         return;
     }
-    const auto& Record=Game.shots[Shot]; const auto& Q=Game.pirs[Record.pir];
+    const auto& Record=Game.shots[Shot];
+    if(!Record.available)
+    {
+        Work.ImageID.Reset();
+        Picture=nullptr; ReferenceFrame=nullptr; Compare=false;
+    }
+    else if(Work.ImageID!=Utf(Record.id))
+    {
+        Work.ImageID=Utf(Record.id); Work.Fixing=Work.Keys=Work.Tone=false;
+        Work.LastFixQuery=-1; Work.Observation=Work.KeysOffset=Work.Measurements=0;
+        Work.Exposure=Work.Contrast=0;
+        if(!Picture) Picture=LoadFrame(Slot,Shot);
+        Work.Sheet=Game.request(wf::obj({{"op","worksheet"},{"shot",Record.id},{"t",Game.now}}));
+        if(!Work.Findings.Contains(Work.ImageID))
+        {
+            auto& Entry=Work.Findings.Add(Work.ImageID);
+            const auto Existing=Work.Sheet["finding"];
+            Entry.Note=Existing["note"].str();
+            Work.Measurements=int(Existing["measured"].n());
+            for(const auto& Answer:Existing["answers"].items()) Entry.Answers.Add(Answer["id"].str(),Answer["answer"].str());
+        }
+    }
+    const auto SameRequirement=[&](int I){
+        return Game.shots[I].available && Game.subject(Game.shots[I].pir)==Game.subject(Record.pir);
+    };
+    if(Compare && (ReferenceIndex<0 || ReferenceIndex>=int(Game.shots.size()) || !SameRequirement(ReferenceIndex)))
+    { Compare=false; ReferenceFrame=nullptr; ReferenceIndex=-1; }
     const int Total=int(Game.shots.size());
     const float AreaW=X-88, AreaH=H-349;
     // Frame A owns the assessment, measurement, and report citation. B is a
@@ -152,7 +192,7 @@ void ACoralHUD::DrawImages(bool Send)
         for(int Step=1;Step<=Total;++Step)
         {
             const int I=(From+Total-Step)%Total;
-            if(I!=Shot && Game.shots[I].pir==Record.pir) return I;
+            if(I!=Shot && SameRequirement(I)) return I;
         }
         return -1;
     };
@@ -162,7 +202,7 @@ void ACoralHUD::DrawImages(bool Send)
         for(int Step=1;Step<Total;++Step)
         {
             const int Candidate=(From+Total-Step)%Total;
-            if(Candidate==Shot || Game.shots[Candidate].pir!=Record.pir) continue;
+            if(Candidate==Shot || !SameRequirement(Candidate)) continue;
             if(UTexture2D* Loaded=LoadFrame(Slot,Candidate))
             {
                 ReferenceFrame=Loaded;
@@ -180,7 +220,7 @@ void ACoralHUD::DrawImages(bool Send)
     };
     Label(TEXT("FRAME   ")+Zero(Shot+1)+TEXT("   /   ")+Zero(Total),32,105,16,Teal,2);
     Label(Metadata(Shot),238,104,17,Fog,2,0,X-674);
-    if(Total>1 && Button(Compare?TEXT("Single view"):TEXT("Compare"),X-428,93,112,42,Compare?2:0))
+    if(Total>1 && Record.available && Button(Compare?TEXT("Single view"):TEXT("Compare"),X-428,93,112,42,Compare?2:0))
     {
         if(Compare) { Compare=false; ReferenceFrame=nullptr; ReferenceIndex=-1; }
         else if(Picture) NextReference();
@@ -193,6 +233,19 @@ void ACoralHUD::DrawImages(bool Send)
         { PickShot((Shot+1)%Total); return; }
     }
     else Label(TEXT("One exposure on file"),X-58,106,15,Fog,0,2);
+    if(!Record.available)
+    {
+        const bool Bumped=Record.data["bumped"].b();
+        const double At=Record.data["availableAt"].n();
+        Label(Bumped?TEXT("Collection preempted"):TEXT("Awaiting delivery"),X/2,H/2-65,36,Paper,1,1);
+        Label(Bumped?TEXT("This order will not be delivered."):TEXT("Expected at ")+Clock(At),X/2,H/2+1,20,Fog,0,1);
+        if(!Bumped && At>Game.now && At<wf::Day && Button(TEXT("Advance to delivery"),X/2-130,H/2+61,260,49,1))
+        { Advance(At); return; }
+        Label(Utf(Record.id),X,112,25,Teal,2);
+        Label(Utf(Game.pirs[Record.pir].title),X,163,19,Paper,1,0,Width);
+        if(Button(TEXT("Plan another collection"),X,216,Width,46)) { Pir=Record.pir; Page=Screen::Plan; }
+        return;
+    }
     if(Picture)
     {
         const double Aspect=double(Picture->GetSizeX())/Picture->GetSizeY();
@@ -223,6 +276,7 @@ void ACoralHUD::DrawImages(bool Send)
         if(Tap(Left,Top,D,E))
         {
             const FVector2D UV=Focus+FVector2D((MX-Left)/D-.5,(MY-Top)/E-.5)/Glass;
+            if(Work.Fixing) { WriteFix(UV,Aspect); return; }
             if(Measuring)
             {
                 if(NMarks>=2) NMarks=0;
@@ -230,6 +284,7 @@ void ACoralHUD::DrawImages(bool Send)
                 if(NMarks==2)
                 {
                     Meters=GroundDistance(PhotoName(Slot,Shot)+TEXT(".view"),Aspect,Marks[0],Marks[1]);
+                    if(Meters>=0) ++Work.Measurements;
                 }
             }
             else { Dragging=true; Previous={MX,MY}; }
@@ -241,7 +296,7 @@ void ACoralHUD::DrawImages(bool Send)
         else Dragging=false;
         if(Inside(Left,Top,D,E))
         {
-            if(PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollUp)) Glass=FMath::Min(8.f,Glass*1.25f);
+            if(PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollUp)) Glass=FMath::Min(32.f,Glass*1.25f);
             if(PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollDown)) Glass=FMath::Max(1.f,Glass/1.25f);
         }
         FVector2D First;
@@ -256,128 +311,128 @@ void ACoralHUD::DrawImages(bool Send)
     }
     else Label(TEXT("Original image file unavailable"),X/2,H/2,20,Gold,1,1);
     if(Button(TEXT("–"),31,H-161,50,43)) Glass=FMath::Max(1.f,Glass/1.5f);
-    if(Button(TEXT("+"),86,H-161,50,43)) Glass=FMath::Min(8.f,Glass*1.5f);
+    if(Button(TEXT("+"),86,H-161,50,43)) Glass=FMath::Min(32.f,Glass*1.5f);
     if(Button(TEXT("Fit"),141,H-161,68,43)) { Glass=1; Focus={.5,.5}; }
-    if(Button(TEXT("Measure"),226,H-161,131,43,Measuring?2:0)) { Measuring=!Measuring; NMarks=0; }
+    if(Button(TEXT("Measure"),218,H-161,108,43,Measuring?2:0) ||
+       (!Work.Editor && PlayerOwner->WasInputKeyJustPressed(EKeys::M)))
+    { Measuring=!Measuring; Work.Fixing=false; Work.Tone=false; NMarks=0; }
+    if(Button(TEXT("Adjust"),333,H-161,91,43,Work.Tone?2:0))
+    { Work.Tone=!Work.Tone; Measuring=false; Work.Fixing=false; NMarks=0; }
     FString Help=Compare?TEXT("Pan A and zoom both views together."):TEXT("Scroll to zoom. Drag to pan.");
     if(Measuring)
     {
         Help=Compare?TEXT("Mark two ground points on A."):TEXT("Mark two points on the ground.");
-        if(NMarks==2) Help=Meters>=0 ? FString::Printf(TEXT("~ %.1f m on ground plane"),Meters) : FString(TEXT("Ground distance unavailable."));
-    }
-    Label(Help,378,H-149,16,Fog,0,0,AreaW-365);
-    Label(Send?TEXT("File assessment"):TEXT("Image analysis"),X,108,30,Paper,1);
-    // Jump to the newest evidence available for the next imaged requirement.
-    // Keep this distinct from previous/next, which also cycle repeat exposures.
-    const int RequirementsCount=int(Game.pirs.size());
-    int CandidateShot=-1, BestOffset=RequirementsCount;
-    for(int I=Total-1;I>=0;--I)
-    {
-        const int Offset=(Game.shots[I].pir-Record.pir+RequirementsCount)%RequirementsCount;
-        if(Offset>0 && Offset<BestOffset) { BestOffset=Offset; CandidateShot=I; }
-        if(BestOffset==1) break;
-    }
-    if(CandidateShot>=0 && Button(TEXT("Next PIR   >"),X+Width-128,107,128,40))
-    { PickShot(CandidateShot); return; }
-    Label(Utf(Q.id)+TEXT("     /     ")+Utf(Q.title).ToUpper(),X,177,15,Teal,2,0,Width);
-    Label(Utf(Q.question),X,216,20,Paper,1,0,Width);
-    Label(TEXT("Due ")+Clock(Q.deadline)+TEXT("     /     Detail ")+Num(Record.camera.quality)+TEXT(" of ")+Num(Q.level)+TEXT(" required"),X,259,15,Record.camera.quality>=Q.level?Fog:Gold,2,0,Width);
-    Stroke(X,304,X+Width,304,Rule);
-    if(!Picture)
-    {
-        Label(TEXT("Missing evidence"),X,335,19,Gold,1);
-        Label(TEXT("Choose another frame or collect a new image."),X,385,17,Fog);
-        if(Button(TEXT("Plan collection"),X,H-156,Width,51,1)) { Pir=Record.pir; Page=Screen::Plan; }
-        return;
-    }
-    if(!Send)
-    {
-        Label(TEXT("Observed count"),X,335,19,Paper,1);
-        for(int I=0;I<10;++I) if(Button(Num(I),X+I%5*91,386+(I/5)*58,84,51,Estimate==I?2:0,20)) Estimate=I;
-        Label(Record.estimate<0?TEXT("Unassessed"):TEXT("Saved count    ")+Num(Record.estimate),X,531,18,Fog);
-        if(Compare) Label(TEXT("Use frame A for the assessment."),X,575,16,Teal);
-        const bool SaveOnly=Button(TEXT("Save assessment"),X,H-217,Width,49);
-        const bool Draft=Button(TEXT("Save and draft report    >"),X,H-156,Width,51,1,18);
-        if(SaveOnly || Draft)
+        if(NMarks==2 && Picture)
         {
-            if(Estimate<0) Say(TEXT("Select a count first. Choose 0 only if the scene supports it."));
-            else
-            {
-                if(Game.analyze(Shot,Estimate) && Draft) Page=Screen::Report;
-                Notify();
-            }
+            const double Bearing=SheetBearing(Marks[0],Marks[1],double(Picture->GetSizeX())/Picture->GetSizeY());
+            Help=Meters>=0 ? FString::Printf(TEXT("~ %.1f m   /   %03.0f° true"),Meters,Bearing) : FString(TEXT("Ground distance unavailable."));
         }
     }
-    else if(Record.estimate<0)
+    if(Work.Tone)
     {
-        Label(TEXT("Assess this image before reporting."),X,354,19,Fog);
-        if(Button(TEXT("Open analysis"),X,412,Width,55,1)) Page=Screen::Image;
+        const double OldExposure=Work.Exposure, OldContrast=Work.Contrast;
+        if(Button(TEXT("–"),434,H-161,35,43)) Work.Exposure=FMath::Max(-2.,Work.Exposure-.1);
+        Label(FString::Printf(TEXT("%+.1f EV"),Work.Exposure),514,H-148,15,Fog,2,1);
+        if(Button(TEXT("+"),558,H-161,35,43)) Work.Exposure=FMath::Min(2.,Work.Exposure+.1);
+        if(Button(TEXT("–"),605,H-161,35,43)) Work.Contrast=FMath::Max(-80.,Work.Contrast-5);
+        Label(FString::Printf(TEXT("C %+.0f"),Work.Contrast),680,H-148,15,Fog,2,1);
+        if(Button(TEXT("+"),718,H-161,35,43)) Work.Contrast=FMath::Min(120.,Work.Contrast+5);
+        if(Button(TEXT("Reset"),761,H-161,74,43)) Work.Exposure=Work.Contrast=0;
+        if(Work.Exposure!=OldExposure || Work.Contrast!=OldContrast) AdjustPicture();
     }
     else
     {
-        Label(TEXT("Citing frame ")+Zero(Shot+1)+TEXT("      Count   ")+Num(Record.estimate),X,328,18,Paper,1);
-        if(Button(TEXT("Edit count"),X+Width-112,317,112,40)) Page=Screen::Image;
-        Label(TEXT("CONFIDENCE"),X,397,14,Fog,2);
-        Label(TEXT("CHANNEL"),X,515,14,Fog,2);
-        const TCHAR* Levels[]={TEXT("Possible"),TEXT("Probable"),TEXT("Confirmed")};
-        const TCHAR* Routes[]={TEXT("Direct"),TEXT("Relay"),TEXT("Courier")};
-        for(int I=0;I<3;++I)
+        if(Work.Fixing) Help=TEXT("Click the subject in frame A.");
+        Label(Help,441,H-149,16,Fog,0,0,AreaW-559);
+        if(Total>1 && Button(TEXT("Next PIR"),X-161,H-161,102,43))
         {
-            if(Button(Levels[I],X+I*152,427,145,47,Confidence==I?2:0)) Confidence=I;
-            if(Button(Routes[I],X+I*152,545,145,47,Channel==I?2:0)) Channel=I;
-        }
-        const double Arrival=Game.now+(Channel==0?120:Channel==1?600:1800);
-        Label(TEXT("Estimated delivery   ")+Clock(Arrival),X,610,17,Arrival<=Q.deadline?Teal:Coral,2);
-        bool Prior=false;
-        for(auto It=Game.reports.rbegin();It!=Game.reports.rend();++It)
-            if(It->pir==Record.pir)
+            for(int I=1;I<Total;++I)
             {
-                Label(TEXT("Frame ")+Zero(It->shot+1)+(It->delivered?TEXT("    Delivered   "):TEXT("    In transit   "))+Clock(It->arrival),X,657,16,Fog);
-                Prior=true; break;
+                const int Other=(Shot+I)%Total;
+                if(Game.shots[Other].pir!=Record.pir){ PickShot(Other); return; }
             }
-        if(Button(Prior?TEXT("Send supplemental report"):TEXT("Send initial report"),X,H-159,Width,52,1,18))
-        { Game.report(Shot,Confidence,Channel); Notify(); }
+            Say(TEXT("No other requirement has imagery yet."));
+        }
     }
+    DrawWorksheet(X,Width);
 }
 
 void ACoralHUD::Export()
 {
-    FString Data=TEXT("Watchfloor   /   Coral Sentry\nScore   ")+Num(Game.score())+TEXT(" / 100\n\n");
-    for(auto& R:Game.reports)
-    {
-        Data+=Utf(Game.pirs[R.pir].id)+TEXT("    ")+Clock(R.sent)+TEXT("   Frame ")+Num(R.shot+1)+TEXT("   Assessed ")+Num(R.estimate)+TEXT("   Actual ")+Num(Game.shots[R.shot].camera.count)+(R.delivered?TEXT("   Delivered\n"):TEXT("   In transit\n"));
+    if(Game.now<wf::Day) return;
+    if(!Debrief.object()) Debrief=Game.request(wf::obj({{"op","assess"},{"t",Game.now}}));
+    const auto Events=Game.request(wf::obj({{"op","events"},{"limit",int(Game.state["eventCount"].n())},{"t",Game.now}}));
+    FString Data=TEXT("WATCHFLOOR    /    OPERATION CORAL SENTRY\n")+Game.rules.epoch+TEXT("   Seed ")+Num(Game.seed)+
+        TEXT("\n")+Num(Game.score())+TEXT(" / 100    ")+Debrief["band"].str()+TEXT("\n");
+    for(auto Item:Debrief["components"].items()) Data+=TEXT("\n")+Item["key"].str()+TEXT("    ")+Item["points"].str()+TEXT(" / ")+Item["weight"].str()+TEXT("    ")+Item["detail"].str();
+    for(auto Row:Debrief["requirements"].items()) {
+        auto P=Row["pir"];
+        Data+=TEXT("\n\n")+P["id"].str()+TEXT("    ")+P["question"].str()+TEXT("\n")+P["truth"].str()+TEXT("\n")+Row["delivery"].str();
+        for(auto Note:Row["review"]["notes"].items()) Data+=TEXT("\n")+Note.str();
+        for(auto Report:Row["reports"].items()) Data+=TEXT("\n\n")+Report["text"].str();
     }
-    Data+=TEXT("\nActivity log\n");
-    for(auto& E:Game.log) Data+=Clock(E.time)+TEXT("   ")+Utf(E.text)+TEXT("\n");
-    Say(WriteAtomic(Slot/TEXT("Debrief.txt"),Data)?TEXT("Debrief saved with this watch."):TEXT("Export failed."));
+    Data+=TEXT("\n\nActivity log\n");
+    for(int I=Events["events"].count()-1;I>=0;--I) {
+        auto E=Events["events"][I];
+        Data+=Clock(E["t"].n())+TEXT("    ")+E["title"].str()+TEXT("\n")+E["text"].str()+TEXT("\n");
+    }
+    const bool Saved=WriteAtomic(Slot/TEXT("Debrief.txt"),Data) && WriteAtomic(Slot/TEXT("Assessment.json"),Debrief.dump());
+    Say(Saved?TEXT("Debrief and scoring details exported to this watch."):TEXT("Export failed."));
 }
 
 void ACoralHUD::DrawEnd()
 {
-    const float X=W/2-539;
-    Label(TEXT("DAY 02    /    0000Z"),X,91,16,Teal,2);
-    Label(TEXT("Watch complete"),X,138,51,Paper,3);
-    Label(Num(Game.score())+TEXT(" / 100"),X+1078,140,44,Teal,2,2);
-    Label(TEXT("REQUIREMENT"),X,258,15,Fog,2);
-    Label(TEXT("ASSESSMENT"),X+447,258,15,Fog,2);
-    Label(TEXT("IN FRAME"),X+642,258,15,Fog,2);
-    Label(TEXT("DELIVERY"),X+855,258,15,Fog,2);
-    for(int I=0;I<int(Game.pirs.size());++I)
-    {
-        const auto& P=Game.pirs[I]; const float At=292+65*I;
-        Stroke(X,At,X+1078,At,Rule);
-        Label(Utf(P.id)+TEXT("     ")+Utf(P.title),X,At+20,20,Paper,1);
-        const wf::Report* Last=nullptr;
-        for(auto& R:Game.reports) if(R.pir==I && R.delivered && R.arrival<=P.deadline) Last=&R;
-        if(Last)
-        {
-            const auto& Img=Game.shots[Last->shot];
-            Label(Num(Last->estimate),X+449,At+20,19,Img.camera.count==Last->estimate?Teal:Coral,2);
-            Label(Num(Img.camera.count),X+645,At+20,19,Paper,2);
-            Label(Clock(Last->arrival),X+855,At+20,19,Teal,2);
+    if(!Debrief.object()) Debrief=Game.request(wf::obj({{"op","assess"},{"t",Game.now}}));
+    const float X=W/2-597;
+    Label(TEXT("DAY 02    /    0000Z     +     ")+Game.rules.epoch.Left(10)+TEXT("    /    SEED ")+Num(Game.seed),X,62,15,Teal,2);
+    Label(TEXT("Watch complete"),X,101,48,Paper,3);
+    Label(Num(Game.score())+TEXT(" / 100"),X+1194,95,44,Teal,2,2);
+    Label(Debrief["band"].str(),X+1194,153,18,Fog,1,2);
+    if(Button(TEXT("Requirements"),X,195,212,43,OutTab==0?2:0)) OutTab=0;
+    if(Button(TEXT("Scoring criteria"),X+218,195,212,43,OutTab==1?2:0)) OutTab=1;
+    if(OutTab==1) {
+        int I=0;
+        for(auto Item:Debrief["components"].items()) {
+            const float Top=266+I++*50;
+            const float RateValue=FMath::Clamp(float(Item["rate"].n()),0.f,1.f);
+            Label(Item["key"].str().ToUpper(),X,Top,15,Paper,2);
+            Fill(X+164,Top+7,140,5,Rule); Fill(X+164,Top+7,140*RateValue,5,Teal);
+            Label(FString::Printf(TEXT("%4.1f / %2d"),Item["points"].n(),int(Item["weight"].n())),X+330,Top,16,Teal,2);
+            Label(Item["detail"].str(),X+455,Top,16,Fog,0,0,740);
         }
-        else Label(TEXT("No timely report"),X+448,At+20,18,Gold);
+    } else {
+        auto Rows=Debrief["requirements"];
+        for(int I=0;I<Rows.count();++I) {
+            const auto Row=Rows[I]; const float Top=263+I*56;
+            const auto P=Row["pir"];
+            Fill(X,Top,601,53,OutRow==I?Raised:Panel);
+            Label(P["id"].str(),X+14,Top+16,15,OutRow==I?Teal:Paper,2);
+            Label(P["title"].str(),X+93,Top+15,16,Paper,1,0,289);
+            Label(Row["delivery"].str(),X+581,Top+16,15,Row["timeliness"].n()?Teal:Gold,0,2,185);
+            if(Tap(X,Top,601,53)) OutRow=I;
+        }
+        const auto Row=Rows[OutRow], P=Row["pir"];
+        float Top=268;
+        auto Paragraph=[&](FString Body,FLinearColor Tint) {
+            Body.ReplaceInline(TEXT("\n"),TEXT(" "));
+            while(!Body.IsEmpty() && Top<713) {
+                int Cut=FMath::Min(63,Body.Len());
+                if(Body.Len()>Cut) {
+                    int Split=Body.Left(Cut).Find(TEXT(" "),ESearchCase::CaseSensitive,ESearchDir::FromEnd);
+                    if(Split>3) Cut=Split;
+                }
+                Label(Body.Left(Cut),X+646,Top,17,Tint,0,0,540); Top+=24;
+                Body=Body.Mid(Cut).TrimStart();
+            }
+            Top+=18;
+        };
+        Paragraph(P["question"].str(),Paper);
+        Paragraph(P["truth"].str(),Teal);
+        Paragraph(TEXT("Evidence    /    ")+Row["state"]["state"].str()+TEXT("     •     ")+Num(Row["shots"].count())+TEXT(" images"),Fog);
+        for(auto Note:Row["review"]["notes"].items()) Paragraph(Note.str(),Gold);
     }
-    if(Button(TEXT("Export debrief"),X,730,227,54)) Export();
-    if(Button(TEXT("New watch"),X+841,730,237,54,1,18)) Start(false);
+    Stroke(X,730,X+1194,730,Rule);
+    if(Button(TEXT("Export debrief"),X,762,227,54)) Export();
+    if(Button(TEXT("Review watch"),X+239,762,227,54)) { OpenLogTab(0); ReviewTime(wf::Day-1); }
+    if(Button(TEXT("Return to briefing"),X+938,762,256,54,1,18)) { SaveGame(); Page=Screen::Brief; }
 }

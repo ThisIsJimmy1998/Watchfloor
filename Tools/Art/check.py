@@ -6,6 +6,8 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 from restore import ASSETS, MODELS
+from basin import ASSETS as BASIN_ASSETS
+from traffic import ASSETS as TRAFFIC_ASSETS
 
 HERE = Path(__file__).resolve().parent
 # X length, Y width, Z height in metres. Anchors include mast and root embedment.
@@ -65,7 +67,10 @@ if __name__ == '__main__':
     parser.add_argument('--blender',action='store_true')
     args = parser.parse_args()
     files = sorted(MODELS.glob('*.wfr'))
-    assert set(ASSETS).union(DIMENSIONS) == {f.stem for f in files}
+    blue = {'blue_' + model + suffix for model in ('mq9','mq4','rq4','rq170','rq180') for suffix in ('','_gear')}
+    blue.add('blue_mq9_prop')
+    exhibits = {'ex_' + name for name in ('array','beam','dome0','dome1','flag','laser','laser_lights','pack','radar','sam','sam_lights','scope0','scope1')}
+    assert set(ASSETS).union(DIMENSIONS, BASIN_ASSETS, TRAFFIC_ASSETS, blue, exhibits) == {f.stem for f in files}
     triangles = sum(inspect(f) for f in files)
     print('Verified',len(files),'meshes and',triangles,'triangles')
     if args.blender:

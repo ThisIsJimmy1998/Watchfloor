@@ -5,9 +5,11 @@ public class Watchfloor : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         bUseUnity = false;
+        PublicFrameworks.Add("JavaScriptCore");
         PublicDependencyModuleNames.AddRange(new[] {
             "Core", "CoreUObject", "Engine", "InputCore", "ProceduralMeshComponent",
-            "ImageCore", "ImageWrapper", "RenderCore", "RHI", "Slate", "SlateCore"
+            "ImageCore", "ImageWrapper", "RenderCore", "RHI", "Slate", "SlateCore",
+            "Json", "MeshDescription", "StaticMeshDescription"
         });
     }
 }

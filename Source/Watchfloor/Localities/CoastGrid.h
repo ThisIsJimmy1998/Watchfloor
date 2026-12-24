@@ -9,6 +9,7 @@ class FFlightWorld;
 class FCoastGrid
 {
     int32 W=0, H=0, Left=0, Top=0, Cell=1, Zone=-1;
+    FVector2D Shift=FVector2D::ZeroVector;
     TArray<uint8> Samples;
     int32 Index(double X,double Y) const;
     double Elevation(int32 K) const;
@@ -16,6 +17,7 @@ class FCoastGrid
     void TintWater(AActor* Root) const;
     void BuildMesh(AActor* Root) const;
 public:
-    bool Attach(AActor* Root,int Site);
+    bool Attach(AActor* Root,int Site,FVector2D Offset=FVector2D::ZeroVector);
+    void Decorate(FFlightWorld& World) const;
     double Height(double X,double Y) const;
 };

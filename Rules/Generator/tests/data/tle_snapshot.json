@@ -1,0 +1,122 @@
+{
+ "WORLDVIEW-3 (WV-3)": {
+  "name": "WORLDVIEW-3 (WV-3)",
+  "line1": "1 40115U 14048A   26313.22781154  .00000973  00000+0  11977-3 0  9999",
+  "line2": "2 40115  97.8439  25.9625 0001733 145.6662 214.4666 14.85211106663436",
+  "catnr": 40115,
+  "epoch": "2026-11-09T05:28:02.917056+00:00",
+  "source": "https://celestrak.org/NORAD/elements/gp.php?NAME=WORLDVIEW-3%20%28WV-3%29&FORMAT=tle",
+  "fetched_at": "2026-11-09T18:18:00+00:00",
+  "sha": "bfe022271284"
+ },
+ "SENTINEL-1C": {
+  "name": "SENTINEL-1C",
+  "line1": "1 62261U 24235A   26313.29833690  .00000149  00000+0  41253-4 0  9990",
+  "line2": "2 62261  98.1824 318.5384 0001291  88.5764 271.5583 14.59199296102575",
+  "catnr": 62261,
+  "epoch": "2026-11-09T07:09:36.308160+00:00",
+  "source": "https://celestrak.org/NORAD/elements/gp.php?NAME=SENTINEL-1C&FORMAT=tle",
+  "fetched_at": "2026-11-09T18:18:00+00:00",
+  "sha": "08b2e3728b3c"
+ },
+ "PLEIADES NEO 3": {
+  "name": "PLEIADES NEO 3",
+  "line1": "1 48268U 21034A   26313.31288810  .00000524  00000+0  73195-4 0  9993",
+  "line2": "2 48268  97.8958  25.9942 0001402  92.0095 268.1279 14.81673540299148",
+  "catnr": 48268,
+  "epoch": "2026-11-09T07:30:33.531840+00:00",
+  "source": "https://celestrak.org/NORAD/elements/gp.php?NAME=PLEIADES%20NEO%203&FORMAT=tle",
+  "fetched_at": "2026-11-09T18:18:01+00:00",
+  "sha": "e986a084f321"
+ },
+ "ICEYE-X2": {
+  "name": "ICEYE-X2",
+  "line1": "1 43800U 18099AU  26313.30239774  .00020868  00000+0  97445-3 0  9997",
+  "line2": "2 43800  97.4174   4.6091 0010656 148.9019 211.2849 15.19793608434848",
+  "catnr": 43800,
+  "epoch": "2026-11-09T07:15:27.164736+00:00",
+  "source": "https://celestrak.org/NORAD/elements/gp.php?NAME=ICEYE-X2&FORMAT=tle",
+  "fetched_at": "2026-11-09T18:18:01+00:00",
+  "sha": "3349ca9a4fa9"
+ },
+ "LEGION 4": {
+  "name": "LEGION 4",
+  "line1": "1 60453U 24146B   26316.74460014  .00003920  00000+0  21663-3 0  9993",
+  "line2": "2 60453  45.0026  46.0026 0006537  43.4954 316.6439 15.15572507123416",
+  "catnr": 60453,
+  "epoch": "2026-11-12T17:52:13.452096+00:00",
+  "source": "https://celestrak.org/NORAD/elements/gp.php?CATNR=60453&FORMAT=tle",
+  "fetched_at": "2026-11-13T00:40:00+00:00",
+  "sha": "3e2a92f9253e"
+ },
+ "CAPELLA-14 (ACADIA-4)": {
+  "name": "CAPELLA-14 (ACADIA-4)",
+  "line1": "1 59444U 24066C   26316.76320329  .00011853  00000+0  81871-3 0  9999",
+  "line2": "2 59444  45.6018 197.9101 0000909 202.0284 158.0561 15.05882518134890",
+  "catnr": 59444,
+  "epoch": "2026-11-12T18:19:00.764256+00:00",
+  "source": "https://celestrak.org/NORAD/elements/gp.php?CATNR=59444&FORMAT=tle",
+  "fetched_at": "2026-11-13T00:40:00+00:00",
+  "sha": "71563cae40b0"
+ },
+ "PLEIADES NEO 4": {
+  "name": "PLEIADES NEO 4",
+  "line1": "1 49070U 21073E   26316.99339782 -.00000062  00000+0 -12060-5 0  9994",
+  "line2": "2 49070  97.8953  29.6176 0001418  90.0206 270.1170 14.81673080283408",
+  "catnr": 49070,
+  "epoch": "2026-11-12T23:50:29.571648+00:00",
+  "source": "https://celestrak.org/NORAD/elements/gp.php?CATNR=49070&FORMAT=tle",
+  "fetched_at": "2026-11-13T00:40:00+00:00",
+  "sha": "e774599b245d"
+ },
+ "UMBRA-07": {
+  "name": "UMBRA-07",
+  "line1": "1 58297U 23174AT  26316.71466645  .00009943  00000+0  59163-3 0  9996",
+  "line2": "2 58297  97.3613   6.9466 0001439 288.7715  71.3360 15.11428524165834",
+  "catnr": 58297,
+  "epoch": "2026-11-12T17:09:07.181280+00:00",
+  "source": "https://celestrak.org/NORAD/elements/gp.php?CATNR=58297&FORMAT=tle",
+  "fetched_at": "2026-11-13T00:40:00+00:00",
+  "sha": "1843c4f28d39"
+ },
+ "LEGION 6": {
+  "name": "LEGION 6",
+  "line1": "1 62901U 25025B   26316.87775483  .00003037  00000+0  17096-3 0  9997",
+  "line2": "2 62901  44.9984 133.4151 0011020 241.9390 118.0375 15.15543245 98195",
+  "catnr": 62901,
+  "epoch": "2026-11-12T21:03:58.017312+00:00",
+  "source": "https://celestrak.org/NORAD/elements/gp.php?CATNR=62901&FORMAT=tle",
+  "fetched_at": "2026-11-13T00:40:00+00:00",
+  "sha": "2ce4a1a7cdb0"
+ },
+ "CAPELLA-13 (ACADIA-3)": {
+  "name": "CAPELLA-13 (ACADIA-3)",
+  "line1": "1 60419U 24142A   26316.70821901  .00004536  00000+0  51913-3 0  9998",
+  "line2": "2 60419  53.0035 129.2670 0001279  91.1685 268.9441 14.87655912122517",
+  "catnr": 60419,
+  "epoch": "2026-11-12T16:59:50.122464+00:00",
+  "source": "https://celestrak.org/NORAD/elements/gp.php?CATNR=60419&FORMAT=tle",
+  "fetched_at": "2026-11-13T00:40:00+00:00",
+  "sha": "a0cb34b59a18"
+ },
+ "SKYSAT-C3": {
+  "name": "SKYSAT-C3",
+  "line1": "1 41774U 16058E   26316.60885692  .00031347  00000+0  40340-3 0  9996",
+  "line2": "2 41774  96.8862 342.2648 0003101  99.3355 260.8253 15.58999094569186",
+  "catnr": 41774,
+  "epoch": "2026-11-12T14:36:45.237888+00:00",
+  "source": "https://celestrak.org/NORAD/elements/gp.php?CATNR=41774&FORMAT=tle",
+  "fetched_at": "2026-11-13T00:40:00+00:00",
+  "sha": "6ec6e32f30bf"
+ },
+ "ICEYE-X49": {
+  "name": "ICEYE-X49",
+  "line1": "1 62384U 24247H   26316.60750041  .00006660  00000+0  37498-3 0  9994",
+  "line2": "2 62384  44.9983 284.4091 0000740 251.6969 108.3828 15.13945667104663",
+  "catnr": 62384,
+  "epoch": "2026-11-12T14:34:48.035424+00:00",
+  "source": "https://celestrak.org/NORAD/elements/gp.php?CATNR=62384&FORMAT=tle",
+  "fetched_at": "2026-11-13T00:40:00+00:00",
+  "sha": "7727430d6878"
+ }
+}

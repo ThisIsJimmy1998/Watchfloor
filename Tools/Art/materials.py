@@ -75,6 +75,7 @@ float {name};
 # Procedural level geometry falls back to world space via its zero-valued UV1.
 def solid():
     start('M_Solid')
+    mat.set_editor_property('used_with_instanced_static_meshes',True)
     mat.set_editor_property('blend_mode',u.BlendMode.BLEND_MASKED)
     eye = node('CameraVectorWS',1290)
     plan = node('TextureCoordinate', 570, coordinate_index=1)
@@ -92,14 +93,14 @@ return float3(mottling,streak,fine);
 float3 p = (Lift.y>.5) ? float3(Plan.xy,Lift.x) : PointWS.xyz*.01;
 float2 twigs = float2(.72*p.x-.69*p.y+.47*p.z,.69*p.x+.72*p.y+.86*p.z);
 float2 stem = float2(p.x+p.z*.57,p.y+p.z*1.12);
-""" + noise('lobes','twigs*1.73') + noise('sprigs','stem*5.9') + noise('leaf','twigs*16.1') + """
+""" + noise('lobes','twigs*.84') + noise('sprigs','stem*2.86') + noise('leaf','twigs*7.67') + """
 return float3(lobes,sprigs,leaf);
 """, -940, -832, Plan=plan, Lift=elev, PointWS=pos)
     link(custom("""
 if (Kind.x<4.5 || Kind.x>5.5) return 1.;
 float3 a = cross(ddx(PointWS.xyz),ddy(PointWS.xyz));
 float facing = abs(dot(a,ToEye.rgb))*rsqrt(max(.000001,dot(a,a)));
-float density = .51+.36*facing+.68*Patch.x+.84*Patch.y+.71*Patch.z;
+float density = .435+.32*facing+.92*Patch.x+1.10*Patch.y+.97*Patch.z;
 return saturate(density);
 """, -895, scalar=True, Kind=uv, PointWS=pos, ToEye=eye, Patch=leaves),
         prop.MP_OPACITY_MASK)
@@ -118,7 +119,9 @@ if (Kind.x > 4.5 && Kind.x < 5.5) {
     float under = (Lift.y>.5) ? 1.-smoothstep(.6,7.,Lift.x) : 0.;
     float fleck = dot(Patch,float3(.61,.83,.94));
     pigment *= clamp(1.08-.24*under+.59*Grain.x+.41*Grain.z+fleck,.31,2.04);
-    pigment += float3(.011,.015,.007)*saturate(.5+fleck);
+    pigment *= float3(.80,.93,.92);
+    pigment += float3(.005,.011,.006)*saturate(.35+fleck);
+    pigment *= clamp(.94+.76*Patch.x+1.04*Patch.y+.84*Patch.z,.25,1.78);
 }
 return saturate(pigment*(1. + wear - .24*wet));
 """, -490, Tint=paint, Grain=grit, Rain=rain, Kind=uv, Lift=elev, Patch=leaves), prop.MP_BASE_COLOR)
@@ -155,6 +158,11 @@ return float3(0.,0.,0.);
 
 def land():
     start('M_Land')
+    import runpy
+    from pathlib import Path
+    scans = runpy.run_path(str(Path(__file__).with_name('surfaces.py')))['surfaces'](node,edit,pos,uv)
+    def scan(channel):
+        return {name:scans[name+channel] for name in ('Apron','Meadow','Road')}
     shared = """
 float2 p = PointWS.xy*.01;
 float2 soil = float2(.862*p.x + .504*p.y, -.504*p.x + .862*p.y);
@@ -213,8 +221,17 @@ if (Kind.x<.5) {
     bump += agriculture*(furrow-.13*fence);
     wet *= .39;
 } else if (Kind.x<2.5) {
-    shade += .31*regional + .38*clumps + .62*fleck + .29*stain;
-    bump += .72*fleck + .42*clumps;
+    if (Kind.y>1.5) {
+        // Crushed coral fill. Fine aggregate and patchy, oxidized runoff
+        // interrupt the much broader colour variation in the coast grid.
+        shade += .16*swath + .11*brush + .23*clumps + .28*reed + .18*blades;
+        shade -= .16*smoothstep(.23,.45,swath+.69*brush+.36*reed);
+        bump += .25*clumps + .47*reed + .64*fleck;
+        wet *= .68;
+    } else {
+        shade += .31*regional + .38*clumps + .62*fleck + .29*stain;
+        bump += .72*fleck + .42*clumps;
+    }
 } else if (Kind.x<3.5) {
     // Different aggregate size and a longitudinal binder streak on asphalt.
     shade += .45*stain + .42*pores + .25*fleck + .19*blades + .12*reed;
@@ -227,41 +244,64 @@ return float3(max(.18,shade),saturate(wet),bump);
 """, -510, -860, PointWS=pos, Kind=uv, Rain=rain)
     link(custom("""
 float3 dry = Tint.rgb * Finish.x;
-if (Kind.x > .5 && Kind.x < 1.5) {
+if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) {
+    float mineral = 1.-smoothstep(.61,.94,Finish.x);
+    dry *= lerp(float3(1.,1.,1.),float3(1.07,.85,.78),mineral);
+    float greenCover = smoothstep(.10,.91,Kind.y-2.+.43*(.97-Finish.x));
+    float3 scrub = float3(.119,.151,.096)*Finish.x;
+    dry = lerp(dry,scrub,.89*greenCover);
+    float grit = dot(Apron.rgb,float3(.22,.71,.07))/.051;
+    dry *= clamp(.77+.23*grit,.65,1.33);
+} else if (Kind.x > .5 && Kind.x < 1.5) {
     float straw = saturate((Finish.x-1.11)*.68);
     dry *= float3(.65,.77,.63);
     dry = lerp(dry, dry.g*float3(1.08,.88,.49),straw);
+    float m = dot(Meadow.rgb,float3(.22,.71,.07))/.148;
+    float mottling = saturate(.72 + .58*(Finish.x-1.) + .26*(m-1.));
+    float3 grass = lerp(float3(.072,.112,.046),float3(.235,.161,.082),mottling);
+    dry = lerp(dry,grass*Finish.x,saturate(Kind.y)*.84);
+    dry *= clamp(.47+.53*m,.31,1.8);
 } else if (Kind.x<.5 || (Kind.x>2.5 && Kind.x<3.5)) {
-    dry *= .82;
+    float l = dot(Kind.x<.5?Apron.rgb/.051:Road.rgb/.103,float3(.22,.71,.07));
+    dry *= .82*clamp(.47+.53*l,.27,1.82);
 }
 return saturate(dry*lerp(float3(1.,1.,1.),float3(.54,.58,.65),Finish.y));
-""", -430, Tint=paint, Finish=surface, Kind=uv), prop.MP_BASE_COLOR)
+""", -430, Tint=paint, Finish=surface, Kind=uv, **scan('Color')), prop.MP_BASE_COLOR)
     link(custom("""
-return clamp(lerp(Matte,.15,Finish.y)+.14*Finish.z,.08,.99);
-""", -120, scalar=True, Finish=surface, Matte=(paint, 'A')), prop.MP_ROUGHNESS)
-    link(custom('return saturate(Kind.y);', 130, scalar=True, Kind=uv), prop.MP_METALLIC)
+float r = Kind.x<.5?Apron.r:Kind.x<2.5?Meadow.r:Road.r;
+if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) r=Apron.r;
+return clamp(lerp(Matte*.70+r*.30,.15,Finish.y)+.14*Finish.z,.08,.99);
+""", -120, scalar=True, Finish=surface, Matte=(paint, 'A'), Kind=uv, **scan('Rough')), prop.MP_ROUGHNESS)
+    link(custom('return 0.;', 130, scalar=True, Kind=uv), prop.MP_METALLIC)
     link(custom("""
 float2 slope = float2(ddx(Finish.z),ddy(Finish.z));
 float2 a = ddx(PointWS.xy);
 float2 b = ddy(PointWS.xy);
 float det = a.x*b.y - a.y*b.x;
 float2 g = float2(b.y*slope.x-a.y*slope.y,a.x*slope.y-b.x*slope.x) * sign(det) / max(.03,abs(det));
-return normalize(float3(clamp(-g*(1.7-.68*Finish.y),-.31,.31),1.));
-""", 370, PointWS=pos, Finish=surface), prop.MP_NORMAL)
+float2 textureSlope = Kind.x<.5?Apron.xy:Kind.x<2.5?Meadow.xy:Road.xy;
+if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) textureSlope=Apron.xy;
+float2 normalSlope = textureSlope*(Kind.x>3.5?.07:Kind.x<1.5?.61:.38);
+return normalize(float3(normalSlope+clamp(-g*(1.7-.68*Finish.y),-.31,.31),1.));
+""", 370, PointWS=pos, Finish=surface, Kind=uv, **scan('Slope')), prop.MP_NORMAL)
     finish()
 
 
 def sea():
     start('M_Water')
+    tile_origin = node('TextureCoordinate', 1000, coordinate_index=1)
     clock = node('Time', 560)
     watch = node('ScalarParameter', 780, parameter_name='WatchTime', default_value=-1.)
-    # Four groups of directional waves. Omega^2 = g*k per wavelength.
+    # Broad swell, wind sea and the local capillary ripples propagate independently.
+    # Omega^2 = g*k for gravity waves. Keep at least three samples per wavelength.
     # Restrict short waves to pixels with enough angular resolution.
     groups = [
-        (66., .17, .056, (.81, 1., 1.31, 1.67)),
-        (13., -.11, .067, (.75, 1., 1.47, 1.91)),
-        (3.2, .39, .068, (.93, 1.19, 1.42, 2.02)),
-        (.63, .98, .056, (.85, 1.2, 1.62, 2.25))]
+        (138., -.42, .019, (.73, 1.022, 1.56, 1.814)),
+        (51.7, .28, .026, (.81, 1.127, 1.31, 1.67)),
+        (28.4, -.92, .027, (.71, 1.043, 1.55, 1.817)),
+        (11.37, -.11, .032, (.75, 1., 1.47, 1.91)),
+        (3.2, .39, .045, (.93, 1.19, 1.42, 2.02)),
+        (.63, .98, .043, (.85, 1.2, 1.62, 2.25))]
     code = """
 float2 p = PointWS.xy*.01;
 float t = WatchTime >= 0. ? WatchTime : GameSeconds;
@@ -270,6 +310,10 @@ float2 slope = float2(0.,0.);
 float2 fetch = float2(sin(p.y*.032+p.x*.009+.32*t),sin(p.x*.029-p.y*.019+.083*t));
 p += 2.8*fetch;
 float ridge = 0.;
+float2 drift = p-float2(1.87,-.54)*t;
+""" + noise('current','drift*.0017') + noise('large','drift*.0063') + noise('crest','drift*.029') + noise('capillary','drift*.138') + noise('glitter','drift*.47') + """
+p += 71.*float2(current,large)+17.*float2(crest,.47*large+current)+4.*float2(capillary,crest);
+float2 waveNoise = float2(large+.77*capillary,crest+glitter);
 """
     for i, (wavelength, direction, energy, ratios) in enumerate(groups):
         def vec(seq):
@@ -280,30 +324,82 @@ float ridge = 0.;
 {{
     float4 dx = {vec(map(cos,a))}, dy = {vec(map(sin,a))};
     float4 freq = {vec(k)};
-    float4 phase = (p.x*dx+p.y*dy)*freq-t*{vec(sqrt(9.81*v) for v in k)} + float4(.7,2.1,4.2,1.5);
+    float4 phase = (p.x*dx+p.y*dy)*freq+float4(2.3,7.5,-1.4,3.7)*waveNoise.x+float4(-3.8,3.,4.7,1.8)*waveNoise.y-t*{vec(sqrt(9.81*v) for v in k)} + float4(.7,2.1,4.2,1.5);
     float4 visible = 1.-smoothstep(.68,2.5,extent*freq);
     float4 z = sin(phase)*visible;
     float4 tilt = cos(phase)*visible*(1.+.38*z);
     slope += {energy}*float2(dot(tilt,dx),dot(tilt,dy));
-    ridge += {(.29, .27, .18, .13)[i]} * dot(z,float4(1.,1.,1.,1.));
+    ridge += {(.15,.24,.22,.17,.13,.06)[i]} * dot(z,float4(1.,1.,1.,1.));
     p += {wavelength * .005} * float2(dot(z,dx),dot(z,dy));
 }}
 """
     waves = custom(code + """
-slope *= .85+.7*Rain;
+slope += float2(.017*current+.023*large,.01*large+.024*crest)+waveNoise*.041;
+slope *= (.61+.58*Rain)*clamp(.88+.72*large+.43*crest,.35,1.42);
 float foam = smoothstep(1.15-.32*Rain,1.62-.27*Rain,ridge)*saturate(.17+1.75*slope.x);
 slope *= .95+.13*fetch.x+.15*fetch.y;
+if (abs(Bank.x)>.5) {
+    // Short, wind-aligned wavelets on the reef. Fade below the pixel
+    // footprint to avoid rows of sparkles in the wider orbital frames.
+    float2 wind = float2(.872,-.49);
+    float phaseM = dot(.01*PointWS.xy,wind)+.86*crest+.31*capillary;
+    float chop = sin(phaseM*2.04-4.473*t)*(.031*(1.-smoothstep(.31,1.13,extent)));
+    chop += sin(phaseM*3.45-5.817*t+1.7*large)*(.022*(1.-smoothstep(.18,.69,extent)));
+    slope += wind*chop;
+}
 return float3(slope,foam);
-""", -520, -830, PointWS=pos, WatchTime=watch, GameSeconds=clock, Rain=rain)
+""", -520, -830, PointWS=pos, WatchTime=watch, GameSeconds=clock, Rain=rain, Bank=uv)
     link(custom("""
-float3 water = Tint.rgb*clamp(1.01+Chop.x*.48+Chop.y*.31,.68,1.23);
-return lerp(water,float3(.72,.84,.86),Chop.z);
-""", -400, Chop=waves, Tint=paint), prop.MP_BASE_COLOR)
+float2 shelf = .01*PointWS.xy;
+""" + noise('lake','shelf*.0023') + noise('depth','shelf*.0121') + noise('shoals','shelf*.073') + """
+float3 water = Tint.rgb*clamp(.92+Chop.x*.58+Chop.y*.39+lake*.39+depth*.26+shoals*.20,.41,1.31);
+water *= float3(.61,.82,.93);
+// Ordinary ocean meshes carry (0,0). Keep their existing wave colour.
+if (abs(Bank.x)<.5) return lerp(water,float3(.72,.84,.86),Chop.z);
+// Submerged detail is stationary in the local tile, independent of the
+// surface wave clock. Break up gently curved chains with small coral heads.
+float2 seabed = shelf - TileOrigin.xy;
+float2 reef = float2(.81*seabed.x+.586*seabed.y,-.586*seabed.x+.81*seabed.y);
+""" + noise('bankShape','reef*.0057') + noise('spur','seabed*.018') + """
+float2 lobes = reef + float2(19.*spur,24.*bankShape);
+""" + noise('pinnacle','lobes*.061') + noise('polyp','seabed*.216') + """
+float waterDepth = Bank.y;
+float channel = abs(bankShape+.32*spur+.08*pinnacle);
+float chain = 1.-smoothstep(.035,.152,channel);
+float heads = smoothstep(.18,.42,pinnacle+.34*polyp+.18*spur);
+float colonies = heads*(.22+.78*chain);
+float transmission = 1.-smoothstep(10.,19.,waterDepth);
+float3 bottomTone = Tint.rgb*float3(.61,.82,.93);
+float3 lagoon = bottomTone*clamp(.92+.47*Chop.x+.33*Chop.y+.13*lake+.13*depth+
+                              .087*shoals+.085*polyp+.15*spur,.57,1.32);
+float surf = 0.;
+if (Bank.x<0.) {
+    // In the shoal the brightest water is just inside a dull, sandy rim.
+    float rim = 1.-smoothstep(3.1,5.3,waterDepth+.53*spur+.25*pinnacle);
+    float3 sand = float3(.104,.197,.191)*(.94+.31*pinnacle+.28*spur+.18*polyp);
+    lagoon = lerp(lagoon,sand,.87*rim);
+    float inner = smoothstep(5.,10.,waterDepth)*transmission;
+    lagoon += inner*colonies*float3(.013,.105,.088);
+    lagoon *= 1.-.30*colonies*(transmission-inner);
+    // Breakers are confined to the steep, exposed edge of the bank.
+    float scale = max(.01,length(fwidth(seabed)));
+    float steep = smoothstep(.066,.23,fwidth(waterDepth)/scale);
+    float breaker = 1.-smoothstep(.24,1.12+.17*scale,abs(waterDepth-5.15+.61*spur+.41*polyp));
+    surf = .58*steep*breaker*saturate(.52+1.31*Chop.x+.87*pinnacle+.58*polyp);
+} else {
+    // Darker bommies against the blue-green island shelf.
+    lagoon *= 1.-transmission*(.47*colonies+.22*heads+.13*chain);
+}
+float foam = saturate(surf+Chop.z*(.13+.22*Rain));
+return lerp(lagoon,float3(.72,.84,.86),foam);
+""", -400, Chop=waves, Tint=paint, PointWS=pos, Bank=uv, TileOrigin=tile_origin, Rain=rain), prop.MP_BASE_COLOR)
     link(custom('return normalize(float3(-Chop.xy,1.));', -180, Chop=waves), prop.MP_NORMAL)
     link(custom("""
-return clamp(.126+.16*Matte+.37*Chop.z+.081*Rain,.09,.75);
-""", 50, scalar=True, Matte=(paint, 'A'), Chop=waves, Rain=rain), prop.MP_ROUGHNESS)
-    link(node('Constant', 310, -480, r=.255), prop.MP_SPECULAR)
+float footprint=length(fwidth(.01*PointWS.xy));
+float ocean=.087*smoothstep(.08,1.2,footprint)+.052*smoothstep(1.5,5.5,footprint);
+return clamp(.219+.19*Matte+.36*Chop.z+.082*Rain+ocean+.19*length(Chop.xy),.17,.84);
+""", 50, scalar=True, Matte=(paint, 'A'), Chop=waves, Rain=rain, PointWS=pos), prop.MP_ROUGHNESS)
+    link(node('Constant', 310, -480, r=.159), prop.MP_SPECULAR)
     finish()
 
 

@@ -1,31 +1,43 @@
-# Watchfloor in play
+# Watchfloor on Apple silicon
 
-These 1600 × 900 images come directly from the standalone Apple silicon build running the scripted watch. The scene, telemetry and controls are rendered in Unreal. The screenshots show the current level of detail, including the simplified vegetation, buildings and simulated sensor effects.
+These are unedited 1600 × 900 frames from the packaged Unreal game running on Metal. Each frame includes the camera and instrumentation visible to the player. The exercise is fictional. The imagery illustrates how the game currently looks, including areas where ground detail remains approximate.
 
-## One departure per airfield
+## A departure from each airfield
 
-![Basa on the initial climb, five seconds after liftoff](Basa.png)
+The launch camera follows one runway alignment at each airfield. The countdown starts when the wheels lift off. At 60 simulated seconds the view switches to standby. Flight time continues to accrue.
 
-The takeoff roll lasts 40 seconds. From wheels-up the display counts down 60 simulated seconds. The aircraft follows the same departure path even if its assignment changes. At 00:01:40Z on this flight the display changes to standby.
+![Basa five seconds after wheels-up](Basa.png)
 
-![Basa at 42 seconds airborne with 18 seconds left in the launch window](Climb.png)
+![Basa looking across the fields at 42 seconds airborne](Climb.png)
 
-![Bautista as seen looking back toward the tree line and the apron](Bautista.png)
+![Bautista looking back across the flight line](Bautista.png)
 
-![Andersen with its parallel runway and the plateau in the distance](Andersen.png)
+![Andersen runway and plateau](Andersen.png)
 
-## Collection
+![Andersen hardstands and connecting taxiway](Apron.png)
 
-![Optical image of the Fiery Cross apron captured from a satellite pass](Apron.png)
+![White-hot navigation image during the night departure](Night.png)
 
-The example pass opens at 00:02:00Z. The player takes an exposure at 00:03:00Z, assesses the count and sends the report. At 00:05:00Z it reaches the commander. The player can compare later exposures and revise the assessment.
+## Sensor imagery
 
-![Yulin harbour, showing the ships and the piers](Harbour.png)
+The same mission data drives the imagery, the worksheet and the assessment. Conditions depend on the watch, position, time and sensor. These images are rendered from game geometry.
 
-## Night operations
+![Daylight camera over the Bashi Channel](Channel.png)
 
-![Basa runway lighting during the night departure](Night.png)
+![Fiery Cross under broken cloud](Reef.png)
 
-## Repeat this watch
+![The lagoon works in a Heavy watch](Lagoon.png)
 
-Run `./Tests/shipping.sh` after packaging. It prints the path to all 24 screenshots, the image file, the watch history and the debrief. The script uses seed 42 and a separate save directory. With NumPy and Pillow installed, use `python Tests/frames.py "$(cat Saved/QA/PackageTest.txt)/Player/Saved/QA/Run"` to check image dimensions, scene detail, day and night brightness, infrared response and the saved exposure.
+![Yulin harbour from a daytime satellite pass](Harbour.png)
+
+![Radar view of the western basin](Radar.png)
+
+## Planning and evidence
+
+![Chart in replay with optional layers](Chart.png)
+
+![A captured exposure in the imagery library](Evidence.png)
+
+![An original aircraft model in the Unreal hangar](Hangar.png)
+
+To reproduce the captures, run [the shipping test](../Tests/shipping.sh) from the project root after packaging. It extracts a separate copy of the player, uses an isolated save location and writes the path to `Saved/QA/PackageTest.txt`. The [pixel and replay checks](../Tests/frames.py) validate the frames and the saved imagery.

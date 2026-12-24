@@ -7,15 +7,18 @@ engine="${UE_ENGINE_DIR:-/Users/Shared/Epic Games/UE_5.9/Engine}"
 mkdir -p Saved/QA
 "$engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor" "$PWD/Watchfloor.uproject" -game -WatchQA -RenderOffscreen -ResX=1600 -ResY=900 -NoAnalytics -NoSound -nosplash -nop4 -unattended -stdout -FullStdOutLogOutput >Saved/QA/play.log 2>&1
 grep 'Watchfloor QA completed. Captures 1 reports 1' Saved/QA/play.log
-for n in {1..24}; do
+for n in {1..41}; do
     step="$(printf '%02d' "$n")"
     test -s "Saved/QA/Run/QA-$step.png"
     grep -q "Watchfloor QA saved .*QA-$step.png" Saved/QA/play.log
 done
-for scene in {0..8}; do
+for scene in 0 1 2 3 4 5 8; do
     grep -q "Watchfloor live scene $scene at " Saved/QA/play.log
 done
-for place in fiery-cross yulin scarborough subi batanes; do
+for mission in FIGHTERS RADARS SUBS SORTIE AMPHIB DREDGE MILITIA SAG BARRIER COMBATANTS; do
+    grep -q "Watchfloor scene $mission," Saved/QA/play.log
+done
+for place in fiery-cross yulin yulin-west scarborough; do
     grep -q "Watchfloor mapped coast $place " Saved/QA/play.log
 done
 for field in Basa Bautista Andersen; do

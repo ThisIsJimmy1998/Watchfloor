@@ -17,7 +17,7 @@ public:
     FFlightWorld& operator=(const FFlightWorld&) = delete;
 
     void Build(UWorld* World, int32 Scene);
-    void Update(float TimeOfDaySeconds, float Weather01);
+    void Update(float TimeOfDaySeconds, float Weather01,double Elevation=100.,double SunBearing=0.);
     void Clear();
     AActor* Root() const;
     double FieldSurface(double X, double Y) const;

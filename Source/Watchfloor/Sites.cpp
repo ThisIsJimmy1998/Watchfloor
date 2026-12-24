@@ -1,4 +1,9 @@
 #include "Sites.h"
+#include "Art/WatchArt.h"
+#include "GameFramework/Actor.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "ProceduralMeshComponent.h"
+#include "Simulation/WatchSim.h"
 #include "World/FlightWorld.h"
 #include "Localities/CoastGrid.h"
 
@@ -6,6 +11,24 @@ namespace CoralSites
 {
 namespace
 {
+// Coordinates of scenery art are relative to the original tile. Shift whole
+// districts together to the watch's camera origin, preserving pier and runway
+// alignment in the different looks at each island and harbour.
+struct FBackdrop
+{
+    FFlightWorld& World;
+    FVector Shift;
+
+    void Box(FVector P,FVector Size,FLinearColor Tint,float Yaw=0) const
+    { World.Box(P+Shift,Size,Tint,Yaw); }
+    void Cylinder(FVector P,float R,float H,FLinearColor Tint) const
+    { World.Cylinder(P+Shift,R,H,Tint); }
+    void Sphere(FVector P,FVector Size,FLinearColor Tint,float Yaw=0) const
+    { World.Sphere(P+Shift,Size,Tint,Yaw); }
+    void LoadModel(const FString& Name,FVector P,float Yaw=0,float Scale=1) const
+    { World.LoadModel(Name,P+Shift,Yaw,Scale); }
+};
+
 FLinearColor Surface(int RGB)
 {
     return FLinearColor::FromSRGBColor(FColor(RGB >> 16, (RGB >> 8) & 255, RGB & 255));
@@ -13,14 +36,14 @@ FLinearColor Surface(int RGB)
 
 // The coastal grids carry the mapped shore. All yards, parked aircraft,
 // traffic and berthing choices are illustrative exercise scenery.
-void Strip(FFlightWorld& W,FVector2D From,FVector2D To,double Width,double Base,double Height,int RGB)
+void Strip(const FBackdrop& W,FVector2D From,FVector2D To,double Width,double Base,double Height,int RGB)
 {
     const FVector2D D=To-From, Mid=(To+From)*.5;
     W.Box({Mid.X,Mid.Y,Base+Height*.5},{D.Size(),Width,Height},Surface(RGB),
         FMath::RadiansToDegrees(FMath::Atan2(D.Y,D.X)));
 }
 
-void Mole(FFlightWorld& W,FRandomStream& Dice,FVector2D A,FVector2D B,double Width)
+void Mole(const FBackdrop& W,FRandomStream& Dice,FVector2D A,FVector2D B,double Width)
 {
     Strip(W,A,B,Width,-2.5,3.1,0x747770);
     Strip(W,A,B,Width*.6,.6,.23,0x9d9a8b);
@@ -34,7 +57,7 @@ void Mole(FFlightWorld& W,FRandomStream& Dice,FVector2D A,FVector2D B,double Wid
     }
 }
 
-void Depot(FFlightWorld& W, FRandomStream& Dice, FVector Offset)
+void Depot(const FBackdrop& W, FRandomStream& Dice, FVector Offset)
 {
     W.Box(Offset+FVector(0,0,.06),{145,69,.10},Surface(0x8f9288));
     W.LoadModel(TEXT("workshop_blue"),Offset+FVector(-30,-14,.12));
@@ -48,7 +71,7 @@ void Depot(FFlightWorld& W, FRandomStream& Dice, FVector Offset)
     W.LoadModel(TEXT("delivery_box"),Offset+FVector(29,27,.12),6);
 }
 
-void Reef(FFlightWorld& W, FRandomStream& Dice, bool Cargo, int Count)
+void Reef(const FBackdrop& W, FRandomStream& Dice, bool Cargo)
 {
     // For both sites, +X follows the surveyed NE runway direction. The
     // two apron centres have different offsets from the runway midpoint.
@@ -67,10 +90,10 @@ void Reef(FFlightWorld& W, FRandomStream& Dice, bool Cargo, int Count)
         for(int I=-5;I<=5;++I)
             W.Box({Exit+Sign*16,Lane+I*4.,.08},{27,1.65,.012},Surface(0xe4e4d8));
         const double Link=Sign*196.;
-        Strip(W,{Link,Lane+94},{Link,-70},22,.052,.032,0x919386);
-        Strip(W,{Link,Lane+94},{Link,-31},.38,.105,.009,0xecbe5e);
+        if(Cargo) Strip(W,{Link,Lane+94},{Link,-70},22,.052,.032,0x919386);
+        if(Cargo) Strip(W,{Link,Lane+94},{Link,-31},.38,.105,.009,0xecbe5e);
     }
-    const double Cross=Start+Length*(Cargo?.46:.49);
+    const double Cross=Cargo?Start+Length*.46:-45.;
     Strip(W,{Cross,Lane+28},{Cross,Lane+93},20,.044,.035,0x969785);
     Strip(W,{Start+42,Lane+93},{End-42,Lane+93},.29,.084,.015,0xd7b25f);
     if(Cargo)
@@ -109,10 +132,15 @@ void Reef(FFlightWorld& W, FRandomStream& Dice, bool Cargo, int Count)
             W.LoadModel(TEXT("portal_upper"),{X,27,0},86);
         }
         for(int Sign:{-1,1}) for(int J=0;J<5;++J)
-            W.LoadModel(TEXT("shelter_closed"),{Sign*(360.+J*45),51,0},180);
-        W.LoadModel(TEXT("reef_dome"),{2175,263,0});
-        W.LoadModel(TEXT("radarsite"),{2190,310,-.5});
-        W.LoadModel(TEXT("radarhead"),{2190,310,3.4},45);
+            W.LoadModel(TEXT("shelter_closed"),{395.+Sign*(387.+J*45),51,0},180);
+        W.LoadModel(TEXT("reef_dome"),{2036,182,0},0,.82);
+        // Pale strip on the outer seawall and a low access road at the
+        // tip. Keep the two exercise pads clear of permanent structures.
+        Strip(W,{1550,21},{2095,21},8,.02,.087,0x6e736e);
+        Strip(W,{2095,21},{2095,298},8,.02,.087,0x767975);
+        Strip(W,{1960,68},{2140,68},6,.015,.074,0x858479);
+        for(int J=0;J<7;++J) W.LoadModel(TEXT("thicket_a"),{2106.+J*8,52,0},Dice.FRandRange(-35,35),.66);
+        for(int J=0;J<5;++J) W.LoadModel(TEXT("reef_pump"),{1810.+J*38,39,.04},90,.64);
         for(double X:{-584.,-282.,312.,664.,951.})
         {
             Strip(W,{X,102},{X,X<0?360.:530.},9,0,.05,0x686965);
@@ -123,6 +151,50 @@ void Reef(FFlightWorld& W, FRandomStream& Dice, bool Cargo, int Count)
             Strip(W,{Y<400?-738.:0.,Y},{1016,Y},12,0,.057,0x6d6d68);
             for(int J=0;J<6;++J) W.LoadModel(TEXT("reef_office"),{76.+J*157.,Y+32,0},180);
         }
+    }
+    if(!Cargo)
+    {
+        // The continuous game parks two rows of four. U, V of the original
+        // apron run southwest and northwest, opposite our runway coordinates.
+        const auto Sand=Surface(0x9b9b91), Yellow=Surface(0xcbad63);
+        constexpr double Centre=395.;
+        W.Box({Centre,-5.,.034},{533,149,.132},Sand);
+        for(int J=-26;J<=26;++J)
+            W.Box({Centre+J*10.,-5,.101},{.056,149,.012},Surface(0x505850));
+        for(int J=-7;J<=7;++J)
+            W.Box({Centre,-5.+J*10.,.102},{531,.059,.011},Surface(0x53554f));
+        for(int J=0;J<66;++J)
+            W.Box({Centre+Dice.RandRange(-26,26)*10.+5.,-10.+Dice.RandRange(-6,7)*10.,.101},
+                  {9.86,9.86,.007},Surface(Dice.RandBool()?0x9b9a95:0x898e89));
+        for(double LaneY:{-67.,-5.}) Strip(W,{145,LaneY},{645,LaneY},.46,.109,.011,0xd6b763);
+        for(double LinkX:{145.,645.})
+        {
+            Strip(W,{LinkX,-121},{LinkX,-60},20,.06,.038,0x8e9086);
+            Strip(W,{LinkX,-121},{LinkX,-5},.38,.11,.009,0xd6b763);
+        }
+        for(int I=0;I<4;++I)
+        {
+            const double X=Centre+I*100.-150.;
+            for(double Y:{-45.,35.})
+            {
+                W.Box({X,Y-2,.116},{.36,39,.009},Yellow);
+                W.Box({X,Y+5.1,.118},{5.7,.39,.01},Yellow);
+                for(int Sign:{-1,1})
+                {
+                    W.Box({X+Sign*16.,Y,.117},{.41,28,.011},Surface(0xb16b50));
+                    W.Box({X+Sign*13.5,Y+14,.117},{5.3,.42,.011},Surface(0xb16b50));
+                    W.Cylinder({X+Sign*5.6,Y+8,.122},.49,.011,Surface(0x565856));
+                }
+            }
+        }
+        for(int J=0;J<5;++J)
+        {
+            W.LoadModel(TEXT("hangar"),{Centre-140.+J*70.,119,0},180);
+            W.LoadModel(TEXT("floodlight"),{Centre-113.+J*70.,81,.04},-90);
+        }
+        W.LoadModel(TEXT("tower"),{206.,124,0});
+        W.LoadModel(TEXT("reef_fire"),{605.,140,0});
+        return;
     }
     W.Box({0,8,.04},{495,161,.13},Surface(Cargo?0x97998e:0x898b85));
     W.Box({Cargo?-27.:0.,98,.04},{Cargo?710.:1350.,12,.11},Surface(0x626565));
@@ -172,11 +244,6 @@ void Reef(FFlightWorld& W, FRandomStream& Dice, bool Cargo, int Count)
         }
     }
     W.Box({-(Bays+.5)*Pitch,15,.12},{.31,59,.008},Red);
-    for(int I=0;I<Count;++I)
-    {
-        const int Stand=((I+1)/2)*(I%2?-1:1);
-        W.LoadModel(Cargo?TEXT("transport"):TEXT("dragon"),{Stand*Pitch,13,.118},-90);
-    }
     for(int I=-2;I<=2;++I)
     {
         W.LoadModel(TEXT("hangar"),{I*74.,151,0},180);
@@ -189,7 +256,7 @@ void Reef(FFlightWorld& W, FRandomStream& Dice, bool Cargo, int Count)
     W.LoadModel(TEXT("reef_fire"),{202,145,0});
 }
 
-void Harbour(FFlightWorld& W, FRandomStream& Dice, int Count)
+void Harbour(const FBackdrop& W, FRandomStream& Dice)
 {
     // Axes fitted to the mapped roots and heads of the five long
     // finger piers in the surface basin. X east, Y south of camera centre.
@@ -232,23 +299,23 @@ void Harbour(FFlightWorld& W, FRandomStream& Dice, int Count)
         const auto P=Root+Along*Dice.FRandRange(199,515);
         W.LoadModel(TEXT("delivery_tarp"),{P.X,P.Y,.26},Yaw);
     }
-    // Exercise order fills the middle berth before outer positions, so a
-    // sparse watch also keeps the first subject near the optical axis.
-    constexpr int Berths[]={2,1,3,0,4};
-    for(int I=0;I<Count;++I)
+    // The continuous exercise uses the full apron immediately behind
+    // the seawall to marshal the different vehicle and cargo loads.
+    Strip(W,{-268,-704},{885,-214},206,-.65,1.13,0x989a91);
+    for(int I=0;I<12;++I)
     {
-        const auto& E=Piers[Berths[I]];
-        const FVector2D Start(E[0],E[1]), Dir=(FVector2D(E[2],E[3])-Start).GetSafeNormal();
-        const auto Pos=Start+Dir*(386.+I*14.)+FVector2D(-Dir.Y,Dir.X)*(I%2?34.:41.);
-        W.LoadModel(I%2?TEXT("destroyer055_helo"):TEXT("amphib"),{Pos.X,Pos.Y,-2},
-                    FMath::RadiansToDegrees(FMath::Atan2(Dir.Y,Dir.X)));
+        const FVector2D A(-268.+4.5*I,-704.-10.6*I);
+        Strip(W,A,A+FVector2D(1153.,490.),.22,.481,.012,0xcfc7ac);
     }
-    for(double X:{-140.,99.,329.,592.,813.})
-        Depot(W,Dice,{X,.425*X-664.,0});
+    for(int I=0;I<5;++I)
+    {
+        const FVector2D Point(80.+I*175.,.425*(80.+I*175.)-785.);
+        Depot(W,Dice,{Point.X,Point.Y,.44});
+    }
     for(double X:{8.,239.,460.,699.})
     {
         Strip(W,{X,.425*X-570},{X+52,.425*X-742},12,0,.16,0x635e57);
-        W.LoadModel(TEXT("reef_office"),{X-50,.425*X-740,0},23);
+        W.LoadModel(TEXT("reef_office"),{X-50,.425*X-922,0},23);
     }
     // Smaller inner wharves and the two overlapping offshore barriers.
     Strip(W,{414,1025},{701,1147},39,-2.3,2.55,0x83857f);
@@ -259,7 +326,7 @@ void Harbour(FFlightWorld& W, FRandomStream& Dice, int Count)
     Mole(W,Dice,{-1074,3610},{-74,3610},30);
 }
 
-void Basco(FFlightWorld& W,FRandomStream& Dice,const FCoastGrid& Survey)
+void Basco(const FBackdrop& W,FRandomStream& Dice,const FCoastGrid& Survey)
 {
     // Cross the measured Basco plateau with the actual graded strip.
     const FVector2D Start(1704,-30), End(2715,-733);
@@ -303,27 +370,632 @@ double Span(int Site)
     return SpanM[FMath::Clamp(Site,0,5)];
 }
 
-void Populate(FFlightWorld& W,int Site,int Count)
+
+namespace
 {
-    FRandomStream Dice(3780+Site);
-    FCoastGrid Survey;
-    if(Site<5 && !Survey.Attach(W.Root(),Site))
-        UE_LOG(LogTemp,Error,TEXT("Missing geographic mesh at site %d"),Site);
-    if(Site==0 || Site==3) Reef(W,Dice,Site==3,Count);
-    else if(Site==1) Harbour(W,Dice,Count);
-    else
+FVector Loc(const wf::J& O,int Site)
+{
+    const double Angle=FMath::DegreesToRadians(Heading(Site));
+    const double E=O["x"].n(), S=O["z"].n();
+    return {E*FMath::Sin(Angle)-S*FMath::Cos(Angle),E*FMath::Cos(Angle)+S*FMath::Sin(Angle),0};
+}
+
+void WestBasin(const FBackdrop& W,FRandomStream& Dice)
+{
+    // The six piers of westPiers in the original local frame translated
+    // to STANDS.SUBS. Their irregular lengths and headings are intentional.
+    constexpr double Piers[][5]={
+        {-354.05,-36.75,-520.7,11.45,22.79},{-251.95,143.15,-472.85,205.45,20.70},
+        {-196.25,336.3,-417.95,398.4,20.69},{-140.25,529.3,-363.25,592.05,19.36},
+        {-84.85,721.5,-310.05,785.05,21.42},{-18.,911,-251.4,977.25,19.13}};
+    Strip(W,{-267,-41},{14,952},57,-2.4,2.66,0x92968e);
+    Strip(W,{-267,-41},{14,952},8,.26,.065,0x5d6460);
+    for(const auto& P:Piers)
     {
-        if(Site==4) Basco(W,Dice,Survey);
-        for(int I=0;I<Count;++I)
+        FVector2D A(P[0],P[1]),B(P[2],P[3]);
+        const auto Dir=(B-A).GetSafeNormal(), Side=FVector2D(-Dir.Y,Dir.X);
+        const double Width=P[4],Angle=FMath::RadiansToDegrees(FMath::Atan2(Dir.Y,Dir.X));
+        Strip(W,A-Dir*44.,B,Width,-2.65,2.83,0x989a8f);
+        Strip(W,A-Dir*44.,B,6.,.18,.04,0x747774);
+        for(int Sign:{-1,1})
         {
-            const double Shift=I-(Count-1)*.5;
-            const TCHAR* Model=Site==2 ? (I%2 ? TEXT("trawler_cargo1") : TEXT("trawler0")) :
-                Site==4 ? TEXT("destroyer054") : (I%2 ? TEXT("destroyer") : TEXT("amphib"));
-            const double Yaw=Site==2 ? Dice.FRandRange(-60,60) : -28;
-            // Keep the easternmost escort clear of the Basco headland.
-            const double X=Site==4 ? Shift*205.-60. : Shift*Span(Site)*.146;
-            W.LoadModel(Model,{X,(I%2-.5)*Span(Site)*.16,-2},Yaw);
+            const auto Edge=Side*(Sign*(Width*.5-.6));
+            Strip(W,A+Edge,B+Edge,.33,.183,.04,0xd2cdaf);
+            for(double T=14;T<(B-A).Size();T+=16.)
+            {
+                const auto Pt=A+Edge+Dir*T;
+                W.Cylinder({Pt.X,Pt.Y,.57},.39,.74,Surface(0x453e33));
+                W.Box({Pt.X+Edge.X*.11,Pt.Y+Edge.Y*.11,-1.12},{1.9,.8,2.58},Surface(0x282826),Angle);
+            }
         }
+        for(int J=0;J<3;J++)
+        {
+            const auto Pt=A+Dir*(37.+J*57.)+Side*4.;
+            W.LoadModel(TEXT("floodlight"),{Pt.X,Pt.Y,.19},Angle);
+        }
+        W.LoadModel(TEXT("delivery_tarp"),{A.X,A.Y,.23},Angle);
+        W.LoadModel(TEXT("lift_crate"),{B.X-Dir.X*12,B.Y-Dir.Y*12,.24},Angle);
+    }
+    // Two recessed docks cut perpendicular to the long seawall.
+    const FVector2D Wall(-149,-291), Along(.811,-.584), Inland(.584,.811);
+    for(double Offset:{414.,614.})
+    {
+        const auto Base=Wall+Along*Offset;
+        for(int Sign:{-1,1})
+        {
+            const auto P=Base+Along*(Sign*23.);
+            Strip(W,P-Inland*4.,P+Inland*211.,11,-2.35,2.54,0x9c9d91);
+            Strip(W,P-Inland*4.,P+Inland*211.,.6,.19,.06,0xd4b865);
+            for(int J=0;J<8;++J)
+            {
+                const auto A=P+Inland*(14.+J*25.);
+                W.Cylinder({A.X,A.Y,.56},.38,.74,Surface(0x464339));
+            }
+            const auto A=P+Inland*66.;
+            W.LoadModel(TEXT("portal_base"),{A.X,A.Y,.2},54);
+            W.LoadModel(TEXT("portal_upper"),{A.X,A.Y,.2},Sign==1?210:300);
+        }
+        const auto End=Base+Inland*206.;
+        Strip(W,End-Along*26.,End+Along*26.,13,-2.4,2.65,0xa8a794);
+        W.LoadModel(TEXT("dock_vault_grey"),{End.X+24,End.Y+38,.1},-36,.88);
+    }
+    for(double T:{10.,125.,238.})
+    {
+        const auto P=Wall+Along*T+Inland*62.;
+        W.LoadModel(TEXT("workshop_long"),{P.X,P.Y,.12},-36);
+        W.LoadModel(TEXT("floodlight"),{P.X-13,P.Y-43,.12},-36);
+        W.LoadModel(TEXT("delivery_box"),{P.X-19,P.Y-26,.12},-36);
+    }
+    for(int J=0;J<5;++J)
+    {
+        const FVector P(-172.+J*45,32.+J*170,.3);
+        W.LoadModel(J%2?TEXT("ship_hall"):TEXT("workshop_slate"),P,74);
+        const auto Pos=P+FVector(-44,+64,0);
+        W.LoadModel(TEXT("freight_40"),Pos,74);
+        W.LoadModel(TEXT("freight_20"),Pos+FVector(-6,5,0),74);
+    }
+    Depot(W,Dice,{122,-78,.3});
+    Strip(W,Wall,Wall+Along*332.,9.,-2.43,2.68,0x8d8d81);
+    for(double T:{34.,104.,174.})
+    {
+        const auto Pier=Wall+Along*T;
+        Strip(W,Pier,Pier-Inland*126.,10.,-2.43,2.68,0x858c8a);
+    }
+}
+
+void FieldsOfView(FFlightWorld& W,const wf::Camera& C,FRandomStream& Dice)
+{
+    FCoastGrid Survey;
+    FVector Delta=FVector::ZeroVector;
+    int Tile=C.site;
+    if(C.site==0)
+    {
+        // FIGHTERS and RADARS share the island. In the original's island
+        // frame a= -100-u, c=165-v. The apron is surveyed 495 m SW.
+        const FVector2D Mid=C.key=="RADARS"?FVector2D(-1695.,-354.24):FVector2D(128.35,-233.22);
+        Delta={Mid.X-495.,Mid.Y+210.,0};
+    }
+    else if(C.site==1)
+    {
+        if(C.key=="SUBS") Tile=5;
+        else Delta=C.key=="AMPHIB"?FVector(50,289,0):FVector(90,-971,0);
+    }
+    else if(C.site==2)
+    {
+        const auto Ref=C.data["ref"];
+        const double Lat=Ref["lat"].n(15.1234),Lon=Ref["lon"].n(117.836);
+        Delta={(117.836-Lon)*111195.*FMath::Cos(FMath::DegreesToRadians(Lat)),(Lat-15.1234)*111195.,0};
+    }
+    if(C.site<5 && !Survey.Attach(W.Root(),Tile,{Delta.X,Delta.Y}))
+        UE_LOG(LogTemp,Error,TEXT("Missing geographic mesh at site %d"),Tile);
+    if(C.site<5) Survey.Decorate(W);
+    FBackdrop Back{W,Delta};
+    if(C.site==0 || C.site==3) Reef(Back,Dice,C.site==3);
+    else if(C.site==1)
+    {
+        if(Tile==5) WestBasin(Back,Dice);
+        else Harbour(Back,Dice);
+    }
+    else if(C.site==4) Basco(Back,Dice,Survey);
+    else if(C.key=="BARRIER" && C.data["part"].s()!="moving")
+    {
+        // Fictional outcrops of the original Bashi Channel exercise.
+        W.Landform({-1750,-700,-9},{1120,1810,391},Surface(0x596e4e),-11);
+        W.Landform({-1990,-291,-10},{1260,810,225},Surface(0x475e48),4);
+        W.Landform({1500,900,-6},{422,311,147},Surface(0x5b704c),18);
+    }
+}
+
+void Park(FFlightWorld& W,FVector P,const wf::J& O,FRandomStream& Dice)
+{
+    const auto Kind=O["kind"].s();
+    const bool Bus=Kind=="bus",Truck=Kind=="truck",Cradle=Kind=="mines";
+    const int Columns=int(O["columns"].n(17));
+    const double Angle=23.;
+    const FRotator Quay(0.,Angle,0.);
+    for(int I=0;I<int(O["count"].n());++I)
+    {
+        const auto A=P+Quay.RotateVector({(I%Columns)*O["dx"].n(5.),(I/Columns)*O["dz"].n(9.),.53});
+        if(Cradle)
+        {
+            W.Box(A+FVector(0,0,.52),{3.8,2.4,1.},Surface(0x544f45),Angle);
+            W.Sphere(A+FVector(0,0,1.41),{3.8,1.65,1.6},Surface(0x3c4b45),Angle);
+            continue;
+        }
+        if(Truck)
+        {
+            W.LoadModel(TEXT("delivery_tarp"),A,Angle);
+            continue;
+        }
+        const double L=Bus?11.:6.8,H=Bus?2.85:1.87;
+        const auto Paint=Bus?Surface(0xcfcac0):Surface(Dice.RandBool()?0x58614c:0x425143);
+        const FRotator Yaw(0.,Angle+90,0.);
+        const auto At=[&](double X,double Y,double Z){return A+Yaw.RotateVector({X,Y,Z});};
+        W.Box(At(0,0,.57+H*.5),{L,2.57,H},Paint,Angle+90);
+        W.Box(At(L*.5,0,H+.12),{.075,2.43,.7},Surface(0x283237),Angle+90);
+        for(int Side:{-1,1})
+        {
+            for(double Offset:{-.33,.33})
+                W.Box(At(Offset*L,Side*1.21,.53),{1.17,.44,1.04},Surface(0x292724),Angle+90);
+            if(Bus) for(int K=0;K<8;++K)
+                W.Box(At((K-3.5)*1.25,Side*1.28,H-.08),{1.09,.069,.97},Surface(0x2c3739),Angle+90);
+        }
+        if(Bus) for(int J=0;J<14;++J)
+            W.Cylinder(At(Dice.FRandRange(-5,5),Dice.FRandRange(1.9,5.6),.83),.25,1.66,Surface(Dice.RandBool()?0x534445:0xa8a79c));
+        else W.Box(At(.31,0,H+.81),{1.53,1.58,.52},Paint,Angle+90);
+    }
+}
+
+void FixedDetails(FFlightWorld& W,const wf::Camera& C,const wf::J& Scene,FRandomStream& Dice)
+{
+    const FBackdrop Art{W,FVector::ZeroVector};
+    const auto Key=Scene["scene"].s();
+    const auto Rows=Scene["objects"].items();
+    if(Key=="RADARS" && C.site==0)
+    {
+        // The placement vectors are east/south in the feed. The second
+        // tarp is a separate cover and the launchers share their pad.
+        const auto Variant=Scene["variant"].s();
+        for(int Side=0;Side<2;++Side)
+        {
+            const int I=Rows.Num()==4?Side*2:Side;
+            if(!Rows.IsValidIndex(I)) continue;
+            auto P=Loc(Rows[I],C.site);
+            if(Rows[I]["kind"].s()=="tel" && Rows.IsValidIndex(I+1))
+                P=(P+Loc(Rows[I+1],C.site))*.5;
+            W.Box(P+FVector(0,0,.08),{66,66,.26},Surface(0x9f9986));
+            if(Variant!="benign")
+            {
+                for(int D:{-1,1}) W.Sphere(P+FVector(0,33.*D,-.11),{81,10,8},Surface(0x92876d));
+                W.Sphere(P+FVector(-33,0,-.11),{10,79,8},Surface(0x877f65));
+            }
+            if(Rows[I]["kind"].s()=="radar")
+            {
+                W.LoadModel(TEXT("radarsite"),P+FVector(0,0,-.26));
+                W.LoadModel(TEXT("reef_generator"),P+FVector(53,12,.01),90,.7);
+                Strip(Art,{P.X+6,P.Y+4},{P.X+54,P.Y+4},.94,.18,.12,0x555043);
+                W.LoadModel(TEXT("delivery_tarp"),P+FVector(25,-16,.24),-24,.94);
+            }
+            if(Rows[I]["kind"].s()=="dome")
+                W.LoadModel(TEXT("reef_dome"),P+FVector(0,0,.21),0,.54);
+            if(Rows[I]["kind"].s()=="plant")
+            {
+                W.LoadModel(TEXT("workshop_long"),P+FVector(-10,0,.21),90,.63);
+                for(int J=-2;J<=2;++J) W.LoadModel(TEXT("farm_tank"),P+FVector(14,10.*J,.22),0,.45);
+            }
+        }
+    }
+    if(Key=="FIGHTERS" && C.site==0 && Scene["variant"].s()=="true")
+    {
+        const FVector Centre=C.key=="RADARS"?FVector(-1795,-149.24,0):FVector(28.35,-28.22,0);
+        for(int J=0;J<8;++J)
+        {
+            const auto Stand=Centre+FVector(-150.+(J%4)*100,40.-(J/4)*80,.117);
+            W.LoadModel(TEXT("delivery_tarp"),Stand+FVector(-22,-6,0),82,.92);
+            for(int S:{-1,1})
+            {
+                const auto Cart=Stand+FVector(14.,9.*S,.39);
+                W.Box(Cart,{3.14,1.36,.57},Surface(0xb19555));
+                W.Box(Cart+FVector(0,0,.43),{3.7,.48,.29},Surface(0x5d6558));
+                for(int D:{-1,1}) W.Box(Cart+FVector(0.,.68*D,-.13),{1.87,.25,.52},Surface(0x332e2a));
+            }
+        }
+    }
+    for(auto& O:Rows)
+    {
+        const auto Kind=O["kind"].s();
+        const auto P=Loc(O,C.site);
+        if(Kind=="van") {
+            W.LoadModel(TEXT("delivery_box"),P+FVector(0,0,.1),-70);
+            W.Cylinder(P+FVector(1.,0,4.),.36,1.8,Surface(0x606465));
+            W.Sphere(P+FVector(1.,0.,5.),{4,4,.94},Surface(0xd9d5c0));
+        } else if(Kind=="tarp") {
+            W.Box(P+FVector(0,0,2.),{40,39,4.1},Surface(0x75745a));
+            W.Sphere(P+FVector(0,0,3.85),{44,43,3.4},Surface(0x74704e));
+        } else if(Kind=="tel") {
+            W.LoadModel(TEXT("delivery_tarp"),P+FVector(0,0,.2),0,1.2);
+            auto* Root=W.Root();
+            if(Root) WatchArt::Spawn(Root,Root->GetRootComponent(),TEXT("freight_20"),
+                P+FVector(-3,0,4.7),FRotator(21,180,0),FVector(1.46,.95,.74));
+        } else if(Kind=="truck" || Kind=="bus" || Kind=="vehicle" || Kind=="mines") {
+            Park(W,P,O,Dice);
+        } else if(Kind=="cover" || O["covered"].b()) {
+            const double Yaw=O["heading"].n()-Heading(C.site);
+            W.Box(P+FVector(0,0,6),{Kind=="cover"?136.:195.,Kind=="cover"?14.:26.,5.},Surface(0x74745f),Yaw);
+        } else if(Kind=="fill") {
+            // Dredged material enters from the west. Separate fans of wet
+            // aggregate taper into the lagoon on either side of the berm.
+            W.Landform(P+FVector(-21,4,-3.3),{310.,162.,13.6},Surface(0xb1a487),18);
+            W.Landform(P+FVector(-113,34,-3.6),{205.,93.,11.2},Surface(0xa59a80),-38);
+            W.Landform(P+FVector(92,62,-3.8),{163.,122.,11.7},Surface(0xb3aa93),-9);
+            W.Landform(P+FVector(88,-35,-3.7),{166.,72.,9.9},Surface(0xa99980),-49);
+            FRandomStream Spill(656032);
+            for(int I=0;I<23;++I) {
+                const double A=I*2.39996;
+                const FVector Offset(119*cos(A)-14.,64*sin(A)+19.*cos(A),-3.4);
+                W.Landform(P+Offset,{Spill.FRandRange(53,139),Spill.FRandRange(29,71),Spill.FRandRange(4.4,10.6)},
+                    Surface(I%3==1?0x99876c:0xb2a286),Spill.FRandRange(-26,36));
+            }
+            // The three floating pipes terminate at the same spoil platform.
+            W.Box(P+FVector(-116,1,1.8),{31,18,2.9},Surface(0x897c65),15);
+            W.LoadModel(TEXT("reef_pump"),P+FVector(-116,1,3.26),16,.62);
+            for(int I=0;I<4;++I) W.LoadModel(TEXT("freight_20"),P+FVector(-107.+I*6.8,-.5+1.7*I,3.34),14,.9);
+        } else if(Kind=="dredger") {
+            FVector2D From(P.X,P.Y);
+            for(int K=1;K<=32;++K)
+            {
+                const double Alpha=K/32.;
+                FVector2D To(FMath::Lerp(P.X,513.,Alpha),FMath::Lerp(P.Y,151.,Alpha)+
+                    59.*FMath::Sin(UE_PI*Alpha));
+                Strip(Art,From,To,1.68,-2.38,1.0,0x49473d);
+                if(K%2==1) W.Sphere({To.X,To.Y,-1.76},{5.7,3.1,1.7},Surface(0xc49138));
+                From=To;
+            }
+        } else if(Kind=="platform") {
+            W.Box(P+FVector(0,0,4.5),{84,44,2},Surface(0x77705d));
+            W.LoadModel(TEXT("mobile_90"),P+FVector(-15,0,5.5),12,.81);
+            W.LoadModel(TEXT("workshop_blue"),P+FVector(19,0,5.5),90,.48);
+            for(int A:{-1,1}) for(int B:{-1,1})
+                W.Cylinder(P+FVector(A*37.,B*19.,6.),2.5,19.,Surface(0x706657));
+        } else if(Kind=="boom") {
+            for(int J=-49;J<50;++J)
+                W.LoadModel(TEXT("pontoon"),P+FVector(12.*J,1.18*J,-2),5.63);
+        }
+    }
+}
+
+// A wake is one hull-local mesh. The centreline of each transverse wave is
+// measurable in the image. Only the breaking water on either side is noisy.
+// Local +X is the bow. Use metres until the mesh boundary.
+struct FShipWake
+{
+    struct FSample
+    {
+        FVector2D Point;
+        double HalfWidth;
+        double Froth;
+    };
+
+    FProcMeshSection Section;
+    FRandomStream Random;
+    const FLinearColor Deep=Surface(0x163441);
+    const FLinearColor Aerated=Surface(0x598589);
+    const FLinearColor Foam=Surface(0xdaebe8);
+
+    double Range(double A,double B) { return A+(B-A)*Random.FRand(); }
+
+    void Vertex(FVector2D P,double Height,double Value,double Ridge=0.)
+    {
+        const float Air=FMath::Clamp(float(Value),0.f,1.f);
+        FLinearColor Tint=Air<.43f ? FMath::Lerp(Deep,Aerated,Air/.43f)
+                                  : FMath::Lerp(Aerated,Foam,(Air-.43f)/.57f);
+        Tint.A=.34f+.39f*Air;
+        auto& V=Section.ProcVertexBuffer.AddDefaulted_GetRef();
+        V.Position=FVector(P.X,P.Y,Height)*100.;
+        V.Color=Tint.ToFColor(false);
+        // A negative ridge is a transverse crest. Its centre stays
+        // coherent while the unsteady bubbles on either side drift aft.
+        V.UV0=FVector2D(Ridge,Air);
+        V.UV1=P;
+        Section.SectionLocalBox+=V.Position;
+    }
+
+    // A raised breaking ridge and two independently torn, darker skirts.
+    // Sample paths run aft or to starboard, so both have the same winding.
+    template<class T>
+    void Ribbon(int32 Steps,bool Transverse,double Lift,T Sample)
+    {
+        const FVector2D Across=Transverse ? FVector2D(1.,0.) : FVector2D(0.,1.);
+        for(int32 I=0;I<=Steps;++I)
+        {
+            const auto S=Sample(double(I)/Steps);
+            const double Width=FMath::Max(.003,S.HalfWidth);
+            const double Bright=S.Froth*(Transverse?Range(.92,1.12):Range(.77,1.17));
+            const double Edge=.053+Range(.001,.014);
+            const uint32 K=Section.ProcVertexBuffer.Num();
+            Vertex(S.Point-Across*(Width*Range(.37,1.33)),Edge,Bright*Range(.08,.38));
+            Vertex(S.Point,Edge+Lift*Range(.74,1.15),Bright,Transverse?-1.:1.);
+            Vertex(S.Point+Across*(Width*Range(.45,1.24)),Edge,Bright*Range(.11,.47));
+            if(I)
+                for(uint32 J=K;J<K+2;++J)
+                    Section.ProcIndexBuffer.Append({J-3,J,J-2,J-2,J,J+1});
+        }
+    }
+
+    FShipWake(uint32 Seed,double Length,double Beam,double Kn,bool Towed)
+        : Random(int32(Seed))
+    {
+        Section.ProcVertexBuffer.Reserve(5184);
+        Section.ProcIndexBuffer.Reserve(19968);
+        const double V=Kn*.514444;
+        const double Wave=2.*UE_PI*V*V/9.80665;
+        const double Power=FMath::Clamp(V/FMath::Sqrt(9.80665*Length)*3.7,.09,1.);
+        const double WakeLength=Towed ? .68*Length : FMath::Clamp(V*(19.+Beam*.76),.26*Length,10.*Length);
+        const double Stern=-.488*Length;
+        const double Phase=Range(0.,2.*UE_PI);
+        // Broken bow shoulders, narrow hull wash and the two diverging
+        // wave trains. Several overlapping streaks taper out at different
+        // distances. Their paths start inside the waterline of the bow.
+        for(double Side:{-1.,1.})
+        {
+            for(int32 I=0;I<9;++I)
+            {
+                const bool Hull=I<2;
+                const double Start=I==0 || I==2 ? 0. : Range(.02,.38);
+                const double Span=Hull ? 1.-Start : Range(.26,.97)*(.54+.62*Power);
+                const double Slope=Range(.24,.354);
+                const double Offset=Range(-.065,.076);
+                const double Surf=Range(0.,2.*UE_PI);
+                Ribbon(Hull ? 42 : 27,false,.07+.14*Power,[&](double T)
+                {
+                    const double U=Start+Span*T;
+                    const double Shoulder=FMath::Min(.52,2.15*U);
+                    const double HullWidth=Towed ? .5*FMath::Sqrt(FMath::Max(0.,4.*U*(1.-U))) : Shoulder;
+                    const double Out=Hull ? HullWidth*Beam : FMath::Max(Shoulder*Beam,U*Length*Slope);
+                    const double Y=Out+Beam*(Offset+Range(-.04,.04)+.046*FMath::Sin(U*29.+Surf));
+                    const double Fall=(1.-.92*T)*(1.-.54*T);
+                    const double Radius=Beam*(Hull ? .134 : .178)*(.3+.7*Power)*(1.-T*T);
+                    const double Spray=Hull ? .92 : .67+.25*FMath::Cos(U*45.+Surf);
+                    return FSample{{Length*(.466-U),Side*Y},Radius,(.35+.59*Power)*Fall*Spray};
+                });
+            }
+        }
+        // Twin propeller boils unwind into a wider, less saturated slick.
+        // Avoid a continuous white stripe. Outer filaments break away and
+        // remain visible as the bubbles in the centre disperse.
+        for(int32 I=0;I<38;++I)
+        {
+            const double Side=I%2 ? 1. : -1.;
+            const bool Core=I<8;
+            const double Start=Core ? 0. : Range(0.,.81);
+            const double Span=Core ? Range(.49,1.04) : Range(.061,.34);
+            const double Lane=Side*(Core ? Range(.04,.26) : Range(.16,.62));
+            const double Bend=Range(0.,2.*UE_PI);
+            const double Rise=Range(.018,.093)*(.44+Power);
+            Ribbon(Core ? 51 : 13,false,Rise,[&](double T)
+            {
+                const double U=Start+Span*T;
+                const double Drift=U*.11*FMath::Sin(9.*U+Phase);
+                const double Eddy=.081*FMath::Sin(36.*U+Bend)+.042*FMath::Cos(77.*U+Bend);
+                const double Y=Beam*(Lane*(.73+1.21*U)+Drift+Eddy+Range(-.045,.045));
+                const double Fall=(1.-.77*U)*(1.-.49*U);
+                const double Radius=Beam*(Core ? .39 : .218)*(.37+.63*Power)*(1.-T*T);
+                const double Intensity=(Towed ? .29 : .39+.56*Power)*Fall*(Core ? .98 : .62);
+                return FSample{{Stern-U*WakeLength,Y},Radius,Intensity};
+            });
+        }
+        // The original exercise measures 2πv²/g on the centreline. The
+        // parabolic shoulders are swept back into the diverging waves.
+        for(int32 I=0;I<8;++I)
+        {
+            const double Aft=(.42+I)*Wave;
+            const double Extent=FMath::Min(.82*Beam+.185*Aft,Beam*1.62+Wave*.21)*Range(.81,1.12);
+            const double Strength=(.38+.42*Power)*FMath::Exp(-.216*I);
+            const double Width=FMath::Min(.135*Wave,.414*Beam);
+            // Keep the low-speed crests just above the propeller wash.
+            Ribbon(40,true,.064+.16*Power,[&](double T)
+            {
+                const double S=2.*T-1., Edge=FMath::Abs(S);
+                const double Curl=FMath::Min(.21*Wave,.44*Extent)*S*S;
+                const double Break=1.-Edge*.47*(1.-FMath::Cos(13.*S+I*2.1+Phase));
+                const double X=Stern-Aft-Curl+Edge*Width*Range(-.65,.65);
+                return FSample{{X,S*Extent},Width*(1.-S*S)*Break,Strength*(1.-Edge*.77)*Break};
+            });
+        }
+    }
+};
+
+// The watch may replace an estimate without rebuilding the 3D backdrop.
+// Store movable components separately and update poses from the same reads
+// used by the shutter. Reuse a component only for this actor and model.
+struct FContact
+{
+    FString Model;
+    TWeakObjectPtr<UProceduralMeshComponent> Body;
+    TWeakObjectPtr<UProceduralMeshComponent> Crests;
+    TWeakObjectPtr<UMaterialInstanceDynamic> Froth;
+    double WakeSpeed=0.;
+    FVector WakeScale=FVector::OneVector;
+    uint64 Seen=0;
+    void Release()
+    {
+        if(auto* Mesh=Body.Get())
+        {
+            TArray<USceneComponent*> Parts;
+            Mesh->GetChildrenComponents(true,Parts);
+            for(auto* Part:Parts) Part->DestroyComponent();
+            Mesh->DestroyComponent();
+        }
+        Body.Reset(); Crests.Reset(); Froth.Reset(); WakeSpeed=0.;
+    }
+};
+struct FContactLayer
+{
+    TWeakObjectPtr<AActor> Root;
+    TMap<FString,FContact> Objects;
+    TWeakPtr<FJsonValue> LastRead;
+    uint64 Serial=0;
+};
+TArray<FContactLayer> Layers;
+
+void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString& ID,
+           int Index,const std::string& Key,const std::string& Variant)
+{
+    const auto Kind=O["kind"].s();
+    FVector P=Loc(O,C.site);
+    FString Model;
+    double Length=O["L"].n(),Kn=O["kn"].n();
+    const double Azimuth=O["heading"].n()-Heading(C.site);
+    FRotator Rotation(0,Azimuth,0);
+    FVector Scale=FVector::OneVector;
+    double Elevation=-2;
+    if(Kind=="fighter" || Kind=="uav" || (Kind=="decoy" && Key=="FIGHTERS"))
+    {
+        Elevation=.136+O["alt"].n();
+        Model=Kind=="uav"?TEXT("drone"):TEXT("dragon");
+        if(Kind=="decoy") Scale.Z=(Index==2||Index==5)?.048:.25;
+    }
+    else if(Kind=="radar")
+    {
+        Elevation=3.85; Model=TEXT("radarhead");
+        Rotation.Yaw+=FMath::Fmod(C.data["t"].n()*25.,360.);
+    }
+    else if(Kind=="ssbn") Model=O["dock"].b()?TEXT("ssbn_dock"):TEXT("ssbn");
+    else if(Kind=="ssn") Model=TEXT("ssn");
+    else if(Kind=="submarine") { Model=TEXT("ssn"); Scale=FVector(.73); Length=75.; }
+    else if(Kind=="cruiser") { Model=TEXT("destroyer055_helo"); Length=180.; }
+    else if(Kind=="frigate") { Model=TEXT("destroyer054"); Length=134.; }
+    else if(Kind=="destroyer") { Model=TEXT("destroyer"); Length=157.; }
+    else if(Kind=="lhd" || Kind=="decoy") { Model=TEXT("amphib"); Length=237.; if(Kind=="decoy") Scale.Z=.11; }
+    else if(Kind=="trawler") Model=O["cargo"].b()?TEXT("trawler_cargo1"):Index%3==0?TEXT("trawler0"):Index%3==1?TEXT("trawler1"):TEXT("trawler2");
+    else if(Kind=="workboat") { Model=Key=="BARRIER" && Variant=="different"?TEXT("workboat_spheres"):TEXT("workboat"); Length=18.; }
+    else if(Kind=="fac" || Kind=="missileboat") { Model=TEXT("missileboat"); Length=43.; }
+    else if(Kind=="dredger") { Model=TEXT("dredger"); Length=120.; }
+    else if(Kind=="wreck") { Model=TEXT("bulk"); Scale=FVector(.58); Rotation.Roll=18.; Elevation=-4.3; }
+    else if(Kind=="bulk") { Model=TEXT("bulk"); if(Length>0) Scale.X=Length/208.; }
+    else if(Kind=="fishing") { Model=TEXT("fishing"); Scale=FVector(FMath::Clamp(Length>0 ? Length/28. : (.79+.113*(Index%6)),.66,1.47)); }
+    else if(Kind=="pen") {Model=TEXT("netpen"); Length=28.; Kn=3.;}
+    else if(Kind=="pontoon") {Model=TEXT("pontoon"); Rotation.Yaw=21.;}
+    else if(Kind=="tanker" || Kind=="replenishment" || Kind=="survey" || Kind=="roro" ||
+            Kind=="hospital" || Kind=="minelayer" || Kind=="auxiliary" || Kind=="cable" ||
+            Kind=="heavylift" || Kind=="barge" || Kind=="cranebarge" || Kind=="tender" || Kind=="tug")
+    {
+        Model=UTF8_TO_TCHAR(Kind.c_str());
+        if(Length<=0.) Length=Kind=="tug"?32.:Kind=="cable"?139.:Kind=="tender"?153.:178.;
+    }
+    else return; // Fixed objects have already been prepared once in FixedDetails.
+    const double East=O["x"].n()-C.data["panX"].n(), South=O["z"].n()-C.data["panZ"].n();
+    if(East*East+South*South>FMath::Square(FMath::Max(C.span*1.1+850.,5200.))) return;
+    P.Z=Elevation;
+    auto* Root=Layer.Root.Get();
+    if(!Root) return;
+    auto& Contact=Layer.Objects.FindOrAdd(ID);
+    Contact.Seen=Layer.Serial;
+    if(Contact.Model!=Model || !Contact.Body.IsValid())
+    {
+        Contact.Release();
+        Contact.Model=Model;
+        Contact.Body=WatchArt::Spawn(Root,Root->GetRootComponent(),Model,P,Rotation,Scale);
+    }
+    if(auto* Body=Contact.Body.Get())
+    {
+        const FTransform Transform(Rotation,P*100.,Scale);
+        if(!Body->GetRelativeTransform().Equals(Transform)) Body->SetRelativeTransform(Transform);
+        const bool UnderWay=Kn>.8 && Elevation==-2. && (Length>12. || Kind=="trawler" || Kind=="fishing");
+        if(UnderWay && (!Contact.Crests.IsValid() || Kn!=Contact.WakeSpeed || !Scale.Equals(Contact.WakeScale)))
+        {
+            // Scale the actual hull before computing the wake. Cancelling
+            // inherited scale keeps the observed wavelength in world metres
+            // even for the resized freighters, fishing boats and submarines.
+            const auto* Hull=Body->GetProcMeshSection(0);
+            if(!Hull) return;
+            const FVector Bounds=Hull->SectionLocalBox.GetSize()*Scale*.01;
+            const FShipWake Water(GetTypeHash(ID),Bounds.X,Bounds.Y,Kn,Kind=="pen");
+            auto* Wake=Contact.Crests.Get();
+            if(!Wake)
+            {
+                Wake=NewObject<UProceduralMeshComponent>(Root);
+                Root->AddInstanceComponent(Wake);
+                Wake->SetMobility(EComponentMobility::Movable);
+                Wake->SetupAttachment(Body);
+                Wake->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                Wake->SetCanEverAffectNavigation(false);
+                Wake->SetCastShadow(false);
+                static TWeakObjectPtr<UMaterialInterface> Base;
+                if(!Base.IsValid())
+                {
+                    Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Wake.M_Wake"));
+                    // A first-look capture may occur before an asynchronously
+                    // compiled Metal material is usable. Wait once on load.
+                    if(Base.IsValid()) Base->EnsureIsComplete();
+                }
+                if(Base.IsValid()) Contact.Froth=UMaterialInstanceDynamic::Create(Base.Get(),Wake);
+                if(Contact.Froth.IsValid()) Wake->SetMaterial(0,Contact.Froth.Get());
+                else Wake->SetMaterial(0,Body->GetMaterial(0));
+                Contact.Crests=Wake;
+            }
+            Wake->SetRelativeScale3D(Scale.Reciprocal());
+            Wake->SetProcMeshSection(0,Water.Section);
+            if(!Wake->IsRegistered()) Wake->RegisterComponent();
+            Contact.WakeSpeed=Kn;
+            Contact.WakeScale=Scale;
+        }
+        if(auto* Wake=Contact.Crests.Get()) Wake->SetVisibility(UnderWay);
+        if(UnderWay && Contact.Froth.IsValid())
+        {
+            // Advect the bubbles using the exercise clock, including pause,
+            // rewind and replay. This also works in a vessel-centred view.
+            // Keep sub-metre precision throughout a full watch on Metal.
+            // The shader's noise bands each repeat after exactly 256 m.
+            const double Phase=FMath::Fmod(C.data["t"].n()*Kn*.514444,256.);
+            Contact.Froth->SetScalarParameterValue(TEXT("WashTravel"),float(Phase));
+        }
+    }
+}
+}
+
+void Populate(FFlightWorld& W,const wf::Camera& C)
+{
+    if(!W.Root()) return;
+    FRandomStream Dice(3780+C.site);
+    FieldsOfView(W,C,Dice);
+    FixedDetails(W,C,C.data,Dice);
+    for(auto& Neighbour:C.data["neighbors"].items())
+        if((C.site==0 && (Neighbour["scene"].s()=="RADARS" || Neighbour["scene"].s()=="FIGHTERS")) ||
+           (C.key=="BARRIER" && Neighbour["scene"].s()=="BARRIER"))
+            FixedDetails(W,C,Neighbour,Dice);
+    Layers.RemoveAll([&](const auto& Entry){ return !Entry.Root.IsValid() || Entry.Root.Get()==W.Root(); });
+    auto& Layer=Layers.AddDefaulted_GetRef();
+    Layer.Root=W.Root();
+    UE_LOG(LogTemp,Display,TEXT("Watchfloor scene %s, %d objects, %d nearby vessels"),
+           *C.data["scene"].str(), C.data["objects"].count(), C.data["traffic"].count());
+}
+
+void Animate(FFlightWorld& W,const wf::Camera& C)
+{
+    auto* Layer=Layers.FindByPredicate([&](const auto& L){return L.Root.Get()==W.Root();});
+    if(!Layer || !Layer->Root.IsValid() || Layer->LastRead.Pin()==C.data.value) return;
+    Layer->LastRead=C.data.value;
+    ++Layer->Serial;
+    const auto Read=[&](const wf::J& Group)
+    {
+        const auto Prefix=Group["pir"].str()+TEXT("/");
+        int Index=0;
+        for(const auto& O:Group["objects"].items())
+        {
+            Place(*Layer,C,O,Prefix+FString::FromInt(Index),Index,Group["scene"].s(),Group["variant"].s());
+            ++Index;
+        }
+    };
+    Read(C.data);
+    for(const auto& Other:C.data["neighbors"].items()) Read(Other);
+    for(const auto& O:C.data["traffic"].items()) Place(*Layer,C,O,TEXT("traffic/")+O["id"].str(),0,"traffic","");
+    for(auto It=Layer->Objects.CreateIterator();It;++It)
+    {
+        auto& Contact=It.Value();
+        if(Contact.Seen==Layer->Serial) continue;
+        Contact.Release();
+        It.RemoveCurrent();
     }
 }
 }

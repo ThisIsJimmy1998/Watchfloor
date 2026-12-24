@@ -5,6 +5,11 @@
 #include "Globe.h"
 #include "Simulation/WatchSim.h"
 #include "World/FlightWorld.h"
+#include "Worksheet.inc"
+#include "Operations.inc"
+#include "Saves.inc"
+#include "Hangar.inc"
+#include "Exhibit.inc"
 #include "CoralHUD.generated.h"
 
 class ACameraActor;
@@ -27,7 +32,35 @@ public:
     void DrawHUD() override;
     void EndPlay(const EEndPlayReason::Type Why) override;
 private:
-    enum class Screen { Brief, Desk, Plan, Feed, Image, Report, End, Menu };
+    WORKSHEET_STATE
+    OPERATIONS_STATE
+    SAVES_STATE
+    HANGAR_STATE
+    EXHIBIT_STATE
+    bool Heavy=false, SeedEdit=false, Starting=false, Resuming=false;
+    FString SeedText, SubjectKey, ReviewSlot;
+    int ReviewSeed=42, ShutterWait=0;
+    wf::J Debrief;
+    int OutRow=0, OutTab=0, LogOffset=0;
+    double SensorRange=0, FocusX=0, FocusZ=0, RasterFOV=60;
+    void DrawLog();
+    void OpenLogTab(int Index,const FString& ID={});
+    void DrawAlert();
+    bool ShowAlert() const;
+    struct FChart {
+        bool Labels=true, Orbits=true, Trails=true, Denial=false, Space=false, Weather=false, Coverage=true, Expanded=false, Details=false;
+        int Revision=-1, Count=-1;
+        double Time=-1;
+        FString Directory;
+        wf::J Data;
+    } Chart;
+    void RefreshChart(bool Details);
+    void PlotLayers(float X,float Y,float Width,float Height);
+    void ChartTools(float X,float Y,float Width);
+    void DrawIntercept();
+    void BeginWatch(bool Resume);
+    void ReviewTime(double T);
+    enum class Screen { Brief, Desk, Plan, Feed, Image, Report, End, Menu, Log, Shelf, Hangar, Exhibit };
     Screen Page=Screen::Brief, ReturnTo=Screen::Desk;
     wf::Sim Game;
     FFlightWorld Landscape;
@@ -43,6 +76,7 @@ private:
     float W=1600,H=900,S=1,MX=-1,MY=-1,Zoom=1,Pan=0,Tilt=0,Glass=1,Elapsed=0,NotifyUntil=0;
     float MapZoom=1.f, LookAz=0, LookEl=0, LookFOV=60;
     bool InputReady=false, Click=false, Standoff=false, Started=false, Clean=false, Preview=false, CanLoad=false, Orbital=false;
+    bool Rewinding=false;
     bool Dragging=false, Locked=true, Compare=false, Measuring=false;
     int NMarks=0;
     double Meters=0;

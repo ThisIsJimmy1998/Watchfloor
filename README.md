@@ -1,77 +1,70 @@
 # Watchfloor
 
-**Operation Coral Sentry** is a native, single-player Unreal Engine 5.9 game for Apple silicon. Manage one 24-hour watch in the western Pacific. Decide where to send the aircraft, catch satellite passes, interpret the images and get reports to the commander before the deadlines.
+**Operation Coral Sentry** is a single-player Unreal Engine 5.9 game for Apple silicon. You have 24 hours to interpret the commander's questions, choose aircraft and satellite opportunities, examine the imagery and file reports. Each watch has a seed. Weather, unit behaviour, collection opportunities and deadlines can change from one seed to another.
 
-The scenario, units, weather, capabilities, imagery and risk model are fictional. All times use the exercise clock. The game works locally with no server, browser or account.
+[See the Mac player in action](Review/README.md) · [Scenery and credits](ATTRIBUTION.md) · [Original game revision](https://github.com/ThisIsJimmy1998/Watchfloor/tree/4242bba098bcd7bd200f21015957c458ebe70b64)
 
-[View screenshots from the standalone game](Review/README.md)
+## Play
 
-## Play on Mac
+If the ZIP is already in the project’s `dist` folder, double-click **Play Standalone.command**. It checks the app signature and keeps a local copy outside the synced Desktop. Alternatively, unzip **Watchfloor Native Mac.zip** in an unsynced folder and open **Watchfloor Native.app**. This local build is ad hoc signed for testing on Apple silicon. It includes the cooked Unreal game, the rules bundle and the offline scenario generator. No separate Python installation, server, browser, network account or API key is needed to play.
 
-If you have the standalone build, unzip **Watchfloor Native Mac.zip** and open **Watchfloor Native.app**. The app contains the cooked game and engine. It works offline.
+1. Select **Standard** for six requirements or **Heavy** for eight. Choose a seed or let the game pick one. A requirement can include several subjects, such as a location and a moving group. The list grows as the watch unfolds.
+2. For a repeatable first flight, enter seed **42**, choose Standard and begin a new watch. Choose **PIR-1**, **Plan collection**, **MQ-9A 01** and **Task & follow**. Use 1× to see the departure. Watch the clock when advancing to arrival.
+3. Use **Tasking** to compare the available profiles, arrival times, exposure risk and time on station. Choose crew search or hold at the estimated position for a moving subject. Review crew and air-contact messages in **Watch log**.
+4. For a satellite opportunity on that same seed, select **PIR-3** and **LEGION-6**. A pass crosses Fiery Cross around **04:06:25Z**. **Jump to pass** advances to the next available peak for the selected pair. The passes depend on the exercise date and may be obstructed by weather or interference.
+5. Take an exposure with **C**. In **Imagery**, examine the delivered frame, adjust its appearance, compare it with another image, measure features and record answers on the worksheet. You can update a moving estimate with a fix. Press **F** and click a subject within 30 simulated seconds of an eligible live exposure, or work from the delivered image later. Sloping terrain and tall objects affect measurements.
+6. Use **Report** to cite observations, select a reading, describe limitations, set confidence and choose a channel. Check delivery time against the deadline. An extension, a supplemental assessment or withholding can be appropriate.
+7. At the end of the watch, review requirements, the score breakdown and the watch history. Export creates a text summary and a JSON assessment inside the current watch folder.
 
-The Git branch contains the source and game assets. Double-click **Play Watchfloor.command** from a source checkout to build and play. Source builds use Xcode with Metal tools and the Epic installation at `/Users/Shared/Epic Games/UE_5.9/Engine`. Set `UE_ENGINE_DIR` and `DEVELOPER_DIR` if those applications live elsewhere. Allow time for the first native build and shader compilation.
+### Departure and time controls
 
-1. Choose **Begin watch**. Three requirements are open at midnight. Three more arrive during the day. Select one on the chart or in the right-hand list.
-2. Choose **Plan collection**. Compare arrival times, fuel and exposure risk. Choose **Task & follow** to travel with an aircraft. You can recall it, change its assignment or use standoff radar with the two high-altitude aircraft.
-3. For an early collection, choose **PIR-1**, **Tasking**, **Satellites**, **LEGION-4**, then **Jump to pass**. The first pass runs from 0002Z to 0004Z. Wait for the best detail in the middle of the pass. This opening pass is clear. Clouds can obscure later opportunities.
-4. Press **C** when the sensor is ready. Open **Imagery** and examine the saved frame. Zoom, pan or measure two points on the same ground plane. Tall objects, pitched surfaces and coastlines can bias a measurement.
-5. Enter your observed count, save the assessment and choose confidence and delivery channel. Direct takes 2 minutes, relay 10 minutes and courier 30 minutes. The delivery time counts toward the deadline. A supplemental report can revise an earlier assessment.
-6. At midnight, review the scored debrief. Timeliness, accuracy, confidence, detail, freshness and aircraft losses matter. Export a text summary with the watch log.
-
-## Flight visibility
-
-Each of Basa, Bautista and Andersen has a single authored departure path shared by all routes. The camera follows a 40-second takeoff roll, then shows exactly **60 simulated seconds from wheels-up**. It switches to standby during transit and restores imagery when a requirement is in range or the aircraft reaches final approach. The runway video is for navigation. Collection requires a live target view.
+Each field uses one shared visual departure along its runway. The underlying rules schedule taxi, runway release and lift. The launch feed runs until **60 simulated seconds after wheels-up**. The physical climb, transit time, fuel use and arrival calculations continue. Runway video is for navigation. A collection opportunity requires the appropriate sensor and access.
 
 | Control | Action |
-|---|---|
-| 1, 2, 3, 4 | Requirements, tasking, imagery, report |
-| Space, N | Pause or resume, advance to the next event |
-| Drag and scroll on chart | Pan and zoom |
-| Arrows or right drag in a sensor | Steer the gimbal |
-| Scroll or + / – | Zoom between 0.4× and 16× over targets, or 0.75× and 16× during flight |
-| R, L, M | Reset view, toggle lock, cycle available collection modes |
-| C, H | Capture a frame, hide or restore the feed controls |
-| Esc | Leave the feed or open the menu |
+| --- | --- |
+| 1–5 | Requirements, tasking, imagery, report and watch log |
+| 6 | Forecast, risk, exercise sites and communications status |
+| Space / N | Pause or resume / next eligible event |
+| Clock controls | Rewind or play forward at 1×, 10×, 50×, 100× or 1000× |
+| Drag / scroll on the chart | Pan / zoom |
+| Layers | Toggle labels, satellite paths, trails, reach, forecast and scenario overlays |
+| Arrows / right drag in the feed | Steer the camera |
+| Scroll / + / − | Change the field of view |
+| R / L / M | Reset, toggle tracking, cycle available modes |
+| C / H | Capture an image / hide the feed controls |
+| F | Mark a fix on eligible moving imagery |
+| F5 / F9 | Save a snapshot / load a copy of the latest quick save |
+| Esc | Back or menu, with alert filters, saved watches and the aircraft hangar |
 
-The watch saves after actions, at game-minute boundaries and on exit. Resume replays the command history and restores stored PNGs. Source builds use `Saved/Operations`. Shipping builds use Unreal's per-user saved directory, normally `~/Library/Application Support/Epic/Watchfloor/Saved/Operations`. New watches use separate folders. The previous browser edition uses a different save format.
+### Saved watches
 
-## Scenery
+The player saves after actions, at minute boundaries and on exit. A named save preserves the exercise, decision log, captured PNGs and their calibration. Loading it creates a working copy. The saved-watches panel can recover the previous working watch. Replay is read-only until you return to the latest time. Older browser saves and saves from the first native prototype use other formats.
 
-Each launch scene uses a local terrain mesh, mapped roads and building footprints, a graded runway and a hand-built flight line. The map, buildings, surface models and imagery are all stored locally. See [how the terrain was made](Tools/Geography/README.md) and [data credits](ATTRIBUTION.md).
+Editor builds use `Saved/Operations`. Packaged builds use Unreal's per-user Watchfloor saved directory. Tests use a separate `Saved/QA/Run` tree.
 
-| Place | Features in the native game |
-|---|---|
-| Basa | Runway 21, eastern taxi loop, hangars and cultivated foothills |
-| Antonio Bautista | Runway 09, terminal apron, city blocks and the break from land to sea |
-| Andersen | Runway 06R, offset parallel runway, hardstands and the plateau above the ocean |
-| Fiery Cross and Subi | Reclaimed shorelines, runway orientation, concrete aprons, maintenance areas and parked aircraft |
-| Yulin | Harbour, quays, five berths, ships and a rising hinterland |
-| Scarborough | Reef colours, shallows and fishing boats |
-| Batanes | Basco coast, relief, graded airstrip and offshore ships |
-| Maritime search | An exercise ship group on open water |
+## What runs inside the app
 
-The art pass used the supplied desktop references and Google Earth Pro for supplementary visual checks at Batanes and Puerto Princesa. Buildings, trees, aircraft, activity and seabed detail are illustrative. The source imagery spans multiple years. The scenes are local reconstructions for play and have no surveyed accuracy guarantee.
+- [WatchWorld](Rules/Generator/README.md) runs the original Python scenario and orbital code from revision `4242bba`. It propagates the archived CelesTrak elements with Skyfield and SGP4. In the bundled exercise week, eight satellites each have 1,441 one-minute positions, including both endpoints. The seed selects the UTC day. The orbit set stays fixed across saves. The public elements used for these eight spacecraft have epochs on 20 December 2026. There is no live catalogue download.
+- [The rules engine](Rules/Engine/README.md) runs in Apple's JavaScriptCore inside the Mac game. The original rules calculate the watch, decisions, effects, moving estimates, reporting, delivery and scoring. The native bridge projects that state into the Unreal HUD and camera, and applies the revised launch cutoff.
+- Unreal draws the world, instruments, chart and desks. It handles the original hangar models, notional site exhibits, scene geometry, atmospheric lighting, sensors, local saves and exports. The game has no browser renderer.
+- [Terrain tools](Tools/Geography/README.md) and [Blender and material tools](Tools/Art/README.md) describe the offline scenery pipeline. The three departure scenes use mapped relief and footprints. Exercise sites use local coast grids or open-water scenes. Location references span several years. Buildings, vegetation, temporary works and vehicles include reconstructions.
 
-## Project layout
-
-- `Source/Watchfloor/Simulation` implements the clock, flights, runway queue, passes, access rules, campaign events, reporting, score and validated replay in portable C++20.
-- `Source/Watchfloor/World`, `Art` and `Sites.cpp` build and light the local 3D scenes. `Sensor.cpp` drives the Unreal camera and gimbal. The chart projects the supplied [historical imagery](ATTRIBUTION.md) into a native Unreal texture.
-- `CoralHUD.cpp`, `Desk.cpp` and `Archive.cpp` implement the interface, local storage, evidence tools and debrief.
-- [Blender and material tools](Tools/Art/README.md) regenerate the included runtime assets. Python is only used by the art tools. The player and simulation run entirely in Unreal C++.
+The game is a fictional exercise. Public orbit data does not establish real sensor capabilities or operational availability. The navigation and sensor imagery is a reconstruction. Thermal and radar treatments are illustrative. Weather aloft is sampled from the exercise model, with approximations across wide frames. Evidence is saved at the game viewport resolution. Zooming a saved PNG cannot recover detail beyond its pixel grid.
 
 ## Build and verify
 
+The Git branch contains source and game assets. **Play Watchfloor.command** builds and starts the editor game. For a source build use Apple silicon, Xcode with Metal tools, Python 3.13 and Unreal Engine 5.9. The default engine path is `/Users/Shared/Epic Games/UE_5.9/Engine`. Override it with `UE_ENGINE_DIR`. The first build installs the pinned generator dependencies. The compiled JavaScript bundle and prepared meshes are checked in. Tests need Node.js and the Git history through `4242bba`.
+
 ```sh
-./Tests/check.sh
 "./Build Mac.command"
+./Tests/check.sh
 ./Tests/render.sh
-"./Package Mac.command"
+python3 Tests/frames.py
+./Tests/package.sh
 ./Tests/shipping.sh
+python3 Tests/frames.py "$(cat Saved/QA/PackageTest.txt)/Player/Saved/QA/Run"
 ```
 
-The first test needs a C++20 compiler. The Metal test renders the real watch in an offscreen viewport, exercises capture and reload, and writes 24 review frames to `Saved/QA/Run`. It uses a separate save directory. The packaging command cooks a local, ad-hoc signed Mac app. The archive lands in `dist/Watchfloor Native Mac.zip`. The last test unpacks it, verifies the signature and replays the watch in the shipping executable. Public distribution requires separate signing and notarization.
+The pixel checks require NumPy and Pillow. The command-line checks compare the preserved rules to the source revision, exercise both watch sizes in Apple JavaScriptCore and compare complete generated worlds. The Metal checks use seeds 42, 38 and 17, render all ten types of requirement, check the launch cutoff, save and restore evidence, transmit a report and inspect the debrief. The packaging script produces `dist/Watchfloor Native Mac.zip`. The last two commands exercise the actual archived app in an isolated directory.
 
-## Scope
-
-The game preserves the 24-hour collection, imagery analysis, reporting and scoring loop from [the preceding version](https://github.com/ThisIsJimmy1998/Watchfloor/tree/4242bba098bcd7bd200f21015957c458ebe70b64). This rewrite uses six count-based requirements and 29 scheduled satellite opportunities. Flight movement, risk, clouds and opposing activity use seeded game rules. Thermal and radar imagery are visual approximations. The terrain and structures are authored representations. The game does not reproduce every rule, orbital prediction, two-part search or report field of the previous edition.
+This build is locally signed and has not been notarized for distribution. The tests cover specific watches and boundary conditions. They do not certify every possible playthrough or establish photographic or survey accuracy.
