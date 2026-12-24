@@ -4,12 +4,39 @@ import {positions,normals,faces,finishes} from './basa-shelter-mesh.js';
 import {toSite} from './blue-bases.js';
 import {P} from './target-works.js';
 import {paintMaterial} from './target-core.js';
-import {COAT} from './lacquer.js';
+import {COAT,dryFinish} from './lacquer.js';
 import {seaTiles} from './target-water.js';
 import {addRampRow,rampDetail} from './aircraft-lod.js';
 
 const coatings=[...Array(6).fill(COAT.paint),COAT.enamel,COAT.enamel,COAT.trim,
   COAT.rubber,COAT.trim,COAT.alloy,COAT.enamel,COAT.trim,COAT.enamel];
+
+// The broad washes and contact shadows travel in the native vertex colours.
+// Leave the radar and thermal readings of each finish alone.
+function shelterColour(kind,x,y,z) {
+  const start=kind*5;
+  let light=y<.2 ? .42 : y<1 ? .8 : 1;
+  let damp=0;
+  if (kind<3) {
+    // Moisture collects at the two ends of the gutter and on the shaded
+    // shoulder. Sample on the existing four-metre pour boundaries.
+    const low=1-THREE.MathUtils.smoothstep(y,3.7,6.6);
+    const washes=.5+.5*Math.cos(1.31*z+.27*x);
+    const outlet=THREE.MathUtils.smoothstep(Math.abs(z),9,13.5);
+    damp=low*(.09+.19*washes+.15*outlet);
+    light*=1-.36*Math.max(0,1-Math.abs(y-3.7)/.55);
+  } else if (kind===4 && z>13 && y>6) {
+    light*=.77;
+  }
+  if (z>11.7 && z<13.3 && Math.abs(x)<8.6) {
+    light*=.97-.45*THREE.MathUtils.smoothstep(y,3.6,5.46);
+    light*=1-.25*THREE.MathUtils.smoothstep(Math.abs(x),6.7,8.4);
+    // Dust and oxidation build up above the lower rail of each shutter.
+    if ((kind===6 || kind===7) && y<1) damp=.13+.12*Math.sin(2*x);
+  }
+  return [finishes[start]*(1-.81*damp),finishes[start+1]*(1-.72*damp),
+          finishes[start+2]*(1-damp)].map(c=>c*light/255);
+}
 
 function shelterGeometry() {
   const unique=new Map(), indices=[], xyz=[], normal=[], rgb=[], tone=[], finish=[], coat=[];
@@ -23,13 +50,7 @@ function shelterGeometry() {
         const x=positions[p]/1000, y=positions[p+1]/1000, z=positions[p+2]/1000;
         xyz.push(x,y,z);
         normal.push(normals[n]/10000,normals[n+1]/10000,normals[n+2]/10000);
-        // Occlusion under the lintel and at the feet travels with the
-        // mesh in both renderers, independent of the sensor channels.
-        let shade=y<.2 ? .48 : y<1 ? .78 : 1;
-        if (z>11.7 && z<13.3 && Math.abs(x)<8.6)
-          shade*=.94-.44*Math.max(0,Math.min(1,(y-3.6)/1.85));
-        if (kind===4 && z>13 && y>6) shade*=.77;
-        rgb.push(...finishes.slice(start,start+3).map(c=>c*shade/255));
+        rgb.push(...shelterColour(kind,x,y,z));
         tone.push(finishes[start+3]/255,finishes[start+4]/255);
         finish.push(kind);
         coat.push(coatings[kind]);
@@ -58,20 +79,29 @@ const weather=/* glsl */`
     vec3 p=wfVault.xyz;
     float k=wfVault.w;
     float pixel=max(.001,max(length(dFdx(p)),length(dFdy(p))));
-    float nearDetail=1.-smoothstep(.032,.23,pixel);
-    vec2 uv=k<2.5 ? vec2(p.z,p.x+sign(p.x)*(8.35-p.y)) : p.xy;
+    float across=fwidth(p.x);
+    bool barrel=k<2.5;
+    vec2 uv=barrel ? vec2(p.z,p.x+sign(p.x)*(8.35-p.y)) : p.xy;
     vec4 patchNoise=texture2D(wfVaultGrain,uv/470.+wfOffset);
     vec4 runoff=texture2D(wfVaultGrain,uv*vec2(.017,.0012)+wfOffset+.003*patchNoise.gr);
     if (k<5.5) {
+      // Runoff follows each actual pour joint. Keep the end wall, door
+      // signs and lintel free of the transverse grooves on the barrel.
       float seam=abs(mod(uv.x,4.)-2.);
-      float joint=(1.-smoothstep(.015,.045+pixel,seam))*.08/(.08+pixel);
-      float grime=smoothstep(.48,.87,runoff.g)*(.13+.27*patchNoise.r);
+      float joint=barrel ? (1.-smoothstep(.015,.045+pixel,seam))*.08/(.08+pixel) : 0.;
+      float gutter=barrel ? 1.-smoothstep(.1,1.7,abs(p.y-3.58)) : 0.;
+      float streak=smoothstep(.46,.85,runoff.g);
+      float grime=streak*(.13+.26*patchNoise.r+.28*gutter);
       float moss=1.-smoothstep(.1,.7+patchNoise.b,p.y);
-      diffuseColor.rgb*=1.+.26*(patchNoise.a-.5)-.53*joint-vec3(.79,.87,1.)*(grime+.37*moss);
-    } else if (k<8.5) {
-      float rib=cos(p.x*29.499);
-      float rust=smoothstep(.62,.94,runoff.a)*(.13+.32*(1.-smoothstep(.5,2.,p.y)));
-      diffuseColor.rgb*=1.+.15*nearDetail*rib-vec3(.26,.82,1.)*rust;
+      vec3 stain=vec3(.83,.74,1.)*(grime+.37*moss);
+      diffuseColor.rgb*=max(vec3(.22),1.+.26*(patchNoise.a-.5)-.5*joint-stain);
+    } else if (k<8.5 && p.z>12.2 && p.z<12.9 && abs(p.x)<8.55) {
+      // Ten pressed ribs per leaf. Fade before the projected pitch
+      // drops below two pixels, including at a grazing angle.
+      float rib=cos(p.x*29.499)*(1.-smoothstep(.036,.105,across));
+      float brush=1.-smoothstep(.77,1.22+.6*patchNoise.g,p.y);
+      float rust=smoothstep(.56,.9,runoff.a)*(.1+.43*brush);
+      diffuseColor.rgb*=1.+.16*rib-vec3(.26,.82,1.)*rust;
     }
   }
 `;
@@ -92,7 +122,10 @@ function shelterMaterial() {
       #endif
       `);
     shader.fragmentShader=vars+'uniform sampler2D wfVaultGrain;\n'+
-      shader.fragmentShader.replace('#include <color_fragment>',weather);
+      shader.fragmentShader.replace('#include <color_fragment>',weather)
+      .replace('#include <metalnessmap_fragment>',`
+        #include <metalnessmap_fragment>
+        if (wfSensor<.5 && abs(wfVault.w-11.)<.5) metalnessFactor=${dryFinish[COAT.alloy].metalness};`);
   };
   return material;
 }

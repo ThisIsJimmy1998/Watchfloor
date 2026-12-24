@@ -16,9 +16,9 @@ PAINT = {
     'Coping': ('b4b3a8', .74, .56),
     'Cast': ('99998c', .71, .54),
     'Plinth': ('65685f', .63, .50),
-    'Steel': ('687873', .85, .53),
-    'Faded': ('71817b', .86, .54),
-    'Skirt': ('4e605e', .88, .52),
+    'Steel': ('74847f', .85, .53),
+    'Faded': ('899690', .86, .54),
+    'Skirt': ('546460', .88, .52),
     'Seal': ('202929', .32, .42),
     'Rail': ('404b4b', .92, .52),
     'Zinc': ('a6aaa2', .94, .57),
@@ -69,21 +69,25 @@ def box(group,name,x,y,z,w,h,d,paint):
     extrude(group,name,outline,[z-d/2,z+d/2],[paint],[paint]*2)
 
 
-def profile(width, rise):
+def profile(width, rise, steps=48):
     # Quarter ellipse above straight spring walls. Extra stations at the
     # shoulders keep the roof tangent to the walls even in silhouette.
     from math import sin, cos, pi
-    angles = [i*pi/48 for i in range(49)]
+    angles = [i*pi/steps for i in range(steps+1)]
     return [(-width,-.34)] + [(-width*cos(a),3.7+rise*sin(a)) for a in angles] + [(width,-.34)]
 
 
 def envelope():
     outer = profile(10.78,4.65)
+    # The underside of the gutter and the splash zone should stay local.
+    # Give both their own samples for the vertex shading in both cameras.
+    outer = (outer[:1] + [(-10.78,1.24),(-10.78,3.21)] + outer[1:-1]
+             + [(10.78,3.21),(10.78,1.24)] + outer[-1:])
     opening = [(8.55,-.34),(8.55,5.5),(8.18,5.87),(-8.18,5.87),(-8.55,5.5),(-8.55,-.34)]
     extrude('Vault','Cast lifts',outer+opening,list(range(-14,15,4)),
             ['Cement','Damp','Cement','Lime','Cement','Cement','Damp'],['Cast']*2,len(outer)-1)
     lip = profile(11,4.8)
-    inner = profile(10.51,4.3)
+    inner = profile(10.51,4.3,24)
     extrude('Vault','Drip edge',lip+inner[::-1],[13.44,14.0],['Coping'],['Cast','Coping'],len(lip)-1)
     # Recess the spandrel between the drip edge and the door track.
     # Trim the front of the inner pour without moving the outer bay joints.
@@ -93,12 +97,25 @@ def envelope():
             vert.co.y = -13.54
     box('Vault','Rear shear wall',0,-.33,-13.48,17.3,6.3,1,'Cast')
     for s in (-1,1):
-        box('Vault','Splash guard',10.55*s,-.34,-.3,.88,1.2,27.34,'Plinth')
+        box('Vault','Splash guard',10.5*s,-.34,-.3,.77,1.2,27.34,'Plinth')
         box('Vault','Gutter',10.8*s,3.57,-.28,.39,.25,27.37,'Rail')
         for z in [-12.8,11.97]:
-            box('Vault','Leader',10.88*s,.37,z,.19,3.23,.22,'Zinc')
-            box('Vault','Drain shoe',10.88*s,.01,z,.23,.58,.28,'Rail')
-        box('Vault','Jamb',9.35*s,-.31,13.57,1.7,5.95,.47,'Cast')
+            box('Vault','Rain head',10.86*s,3.27,z,.28,.35,.5,'Steel')
+            box('Vault','Leader',10.865*s,.37,z,.205,2.98,.23,'Zinc')
+            box('Vault','Pipe strap',10.88*s,1.36,z,.24,.11,.35,'Rail')
+            box('Vault','Drain shoe',10.88*s,-.07,z,.24,.7,.33,'Rail')
+        # Galvanised disconnect and conduit, tucked below the gutter.
+        box('Power','Conduit run',10.825*s,2.89,.4,.1,.11,26.4,'Rail')
+        box('Power','Riser',10.83*s,.72,8.6,.12,2.21,.12,'Rail')
+        box('Power','Backing',10.81*s,.99,8.6,.12,1.36,1.11,'Louver')
+        box('Power','Disconnect',10.88*s,1.09,8.6,.19,1.17,.95,'Zinc')
+        box('Power','Rain cap',10.87*s,2.25,8.6,.26,.1,1.16,'Rail')
+        box('Power','Handle',10.978*s,1.59,8.92,.042,.33,.1,'Rail')
+        box('Power','Caution plate',10.98*s,1.79,8.47,.04,.23,.34,'Warning')
+        box('Power','Meter',10.98*s,1.32,8.47,.04,.28,.34,'Louver')
+        # Tuck the top corner behind the curve of the projecting lip.
+        jamb = [(8.5*s,-.31),(10.2*s,-.31),(10.2*s,5.22),(9.78*s,5.64),(8.5*s,5.64)]
+        extrude('Vault','Jamb',jamb,[13.335,13.805],['Cast'],['Cast']*2)
         box('Vault','Jamb footing',9.35*s,-.31,13.72,1.79,1.21,.43,'Plinth')
     box('Vault','Lintel',0,5.57,13.47,17.16,.42,.62,'Coping')
     box('Vault','Header shade',0,5.43,13.1,17.1,.18,.84,'Rail')
@@ -118,24 +135,37 @@ def doors():
     for i in range(8):
         x = (i-3.5)*2.13
         z = 12.42+.18*(i%2)
-        fit('Steel leaf',x,.13,z,2.07,5.38,.34,'Steel' if i in (0,3,5,6) else 'Faded')
+        # Split the leaves at girt height so the lintel and threshold
+        # shadows do not interpolate over the full height of the door.
+        finish = 'Steel' if i in (0,3,5,6) else 'Faded'
+        verts = [(x+dx,y,z+dz) for y in (.13,.85,3.66,5.51)
+                 for dx,dz in ((-1.035,-.17),(1.035,-.17),(1.035,.17),(-1.035,.17))]
+        faces = [(a+i,a+(i+1)%4,a+4+(i+1)%4,a+4+i) for a in (0,4,8) for i in range(4)]
+        faces.extend([(3,2,1,0),(12,13,14,15)])
+        part('Sliding leaves','Steel leaf',verts,faces,[finish]*len(faces))
         fit('Kick plate',x,.15,z+.18,2.03,.62,.045,'Skirt')
         for y in [.77,3.66,5.26]:
             fit('Girt',x,y,z+.206,2.08,.085,.096,'Skirt')
         fit('Stile',x+.95,.14,z+.214,.132,5.23,.12,'Skirt')
     for s in [-1,1]:
-        fit('Closing edge',.171*s,.17,12.96,.2,5.08,.11,'Warning')
-        fit('Centre stop',.068*s,.16,12.84,.134,5.26,.37,'Rail')
+        fit('Closing edge',.19*s,.17,12.79,.24,5.08,.44,'Warning')
+        fit('Locking rod',.52*s,.33,12.955,.095,4.52,.1,'Zinc')
+        fit('Lever',.63*s,1.16,13,.33,.15,.18,'Zinc')
+        fit('Centre stop',.068*s,.16,12.8,.134,5.26,.46,'Rail')
         for y in [.6,2.56,4.77]:
-            fit('Latch',s*.38,y,13,.49,.17,.14,'Rail')
-        fit('Stop',8.34*s,.14,13.21,.29,5.3,.47,'Rail')
+            fit('Latch',s*.38,y,12.82,.58,.19,.52,'Rail')
+        fit('Stop',8.36*s,.14,13.21,.35,5.3,.47,'Rail')
         fit('Guard',8.34*s,.17,13.47,.26,1.76,.08,'Warning')
         for y in [.42,1.02,1.62]:
             fit('Black band',8.34*s,y,13.52,.27,.22,.033,'Seal')
-    fit('Escape frame',-5.42,.14,12.78,1.17,2.45,.12,'Seal')
-    fit('Personnel door',-5.42,.17,12.86,1.04,2.34,.08,'Skirt')
-    fit('Handle',-5.76,1.17,12.94,.24,.06,.11,'Zinc')
-    fit('Inspection light',-5.42,1.67,12.91,.6,.46,.04,'Seal')
+    fit('Wicket surround',-5.42,.14,12.805,1.37,2.54,.14,'Zinc')
+    fit('Escape frame',-5.42,.14,12.84,1.21,2.45,.11,'Seal')
+    fit('Personnel door',-5.42,.17,12.91,1.04,2.34,.08,'Skirt')
+    fit('Step',-5.42,.14,12.98,1.33,.13,.32,'Warning')
+    fit('Warning board',5.32,1.44,12.61,.81,.63,.08,'Coping')
+    fit('Warning strip',5.32,1.85,12.66,.78,.18,.035,'Fire')
+    fit('Handle',-5.76,1.17,13,.24,.06,.11,'Zinc')
+    fit('Inspection light',-5.42,1.67,12.96,.6,.46,.04,'Seal')
     fit('Extinguisher',9.23,1.04,13.9,.57,.91,.36,'Fire')
     fit('Cabinet label',9.23,1.62,14.09,.32,.16,.028,'Zinc')
 

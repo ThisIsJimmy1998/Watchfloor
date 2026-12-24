@@ -79,10 +79,19 @@ function crownMaterial(leaves) {
   material.onBeforeCompile = shader => {
     leaves.onBeforeCompile(shader);
     windShader(shader);
-    // The cards of a far tree cross inside its crown. Read their shadow from
-    // just above the crown: taller neighbours still shade them, and the crown
-    // does not cut itself in half. Its own shade is in the picture.
-    shader.vertexShader = shader.vertexShader.replace('#include <shadowmap_vertex>', `
+    const axis = 'varying vec3 wfCrownRight;\n';
+    shader.vertexShader = axis + shader.vertexShader.replace('#include <shadowmap_vertex>', `
+      wfCrownRight = vec3(0.);
+      #if defined(USE_INSTANCING) && defined(USE_MAP)
+        // The two upright cards cross at right angles. Their positive U
+        // edge gives each its own horizontal axis. The roof uses local X.
+        if (vMapUv.y > .25 && vMapUv.y < .75 && vMapUv.x < .75) {
+          vec3 right = vMapUv.y < .5 ? vec3(position.x, 0., position.z) * sign(uv.x - .125) : vec3(1., 0., 0.);
+          wfCrownRight = normalize(mat3(modelViewMatrix) * mat3(instanceMatrix) * right);
+        }
+      #endif
+      // Read the shadow just above the crossed pictures. Their own shade
+      // is baked in, but taller neighbours should still shade them.
       #if defined(USE_SHADOWMAP) && defined(USE_INSTANCING) && defined(USE_MAP)
         if (vMapUv.y > .25 && vMapUv.y < .75) worldPosition.y += 1.7 * length(instanceMatrix[1].xyz);
       #endif
@@ -91,9 +100,18 @@ function crownMaterial(leaves) {
     shader.fragmentShader = 'uniform float wfBranchContact;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', `
       #include <opaque_fragment>
       gl_FragColor.a = wfBranchContact;`);
-    // A broadleaf spray nearly edge-on can shrink to a sharp streak.
-    // Let the adjacent sprays show through as its two tangents coincide.
-    shader.fragmentShader = leafCover + shader.fragmentShader.replace('#include <alphatest_fragment>', `
+    // Read the projected bough normals and leaf light in one sample.
+    // Only optical light uses them. All passes use the original coverage.
+    shader.fragmentShader = axis + leafCover + shader.fragmentShader.replace('#include <map_fragment>', `
+      vec4 leafTexel = texture2D(map, vMapUv);
+      bool broadCrown = wfSensor < .5 && vMapUv.y > .25 && vMapUv.y < .75 && vMapUv.x < .75;
+      if (broadCrown) {
+        // Warmer young leaves at exposed tips, cooler green in the gaps.
+        vec3 tint = mix(vec3(.93, 1., 1.12), vec3(1.19, 1., .92), smoothstep(.1, .36, leafTexel.g));
+        diffuseColor *= vec4(tint * leafTexel.g, leafTexel.a);
+      } else {
+        diffuseColor *= leafTexel;
+      }`).replace('#include <alphatest_fragment>', `
       diffuseColor.a *= leafCover(vMapUv);
       #include <alphatest_fragment>`).replace('#include <normal_fragment_maps>', `
       #include <normal_fragment_maps>
@@ -102,6 +120,11 @@ function crownMaterial(leaves) {
       normal *= faceDirection;
       if (isSpray(vMapUv)) {
         vec3 up = (viewMatrix * vec4(0., 1., 0., 0.)).xyz;
+        if (broadCrown) {
+          vec3 vertical = vMapUv.y < .5 ? up : cross(wfCrownRight, up);
+          vec2 slope = (leafTexel.rb * 255. - 128.) / 127.;
+          normal += .68 * (slope.x * wfCrownRight + slope.y * vertical);
+        }
         normal = normalize(normal + .22 * up);
       }`).replace('#include <lights_fragment_end>', `
       #include <lights_fragment_end>

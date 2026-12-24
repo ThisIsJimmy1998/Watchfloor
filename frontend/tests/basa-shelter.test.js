@@ -47,3 +47,35 @@ test('Basa alert bays face their stands with a recessed shutter and continuous c
   assert.ok(samples>300);
   mesh.dispose();
 });
+
+test('Basa shutter shadows leave the middle lit and service fittings stand clear of the wall',()=>{
+  const g=new THREE.Group();
+  basaShelters(g,FIELDS.BASA,draft());
+  const {geometry,material}=g.getObjectByName('Basa alert shelters');
+  const bay=new THREE.Mesh(geometry,material);
+  const {tone,color}=geometry.attributes;
+  function onLeaf(y) {
+    const ray=new THREE.Raycaster(new THREE.Vector3(1,y,20),new THREE.Vector3(0,0,-1));
+    const {face,barycoord}=ray.intersectObject(bay)[0];
+    const vertices=[face.a,face.b,face.c];
+    const green=vertices.reduce((sum,i,j)=>sum+barycoord.getComponent(j)*color.getY(i),0);
+    return {green,radar:tone.getX(face.a),heat:tone.getY(face.a)};
+  }
+  const middle=onLeaf(3), top=onLeaf(5.15), foot=onLeaf(.9);
+  for (const end of [top,foot]) {
+    assert.ok(middle.green>1.15*end.green);
+    assert.equal(end.radar,middle.radar);
+    assert.equal(end.heat,middle.heat);
+  }
+
+  for (const side of [-1,1]) {
+    const depth=z=>{
+      const ray=new THREE.Raycaster(new THREE.Vector3(20*side,1.65,z),new THREE.Vector3(-side,0,0));
+      return 20-ray.intersectObject(bay)[0].distance;
+    };
+    const wall=depth(9.6);
+    for (const fitting of [depth(8.6),depth(11.97)]) {
+      assert.ok(fitting>wall+.12 && fitting<=11);
+    }
+  }
+});

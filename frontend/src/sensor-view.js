@@ -1152,7 +1152,7 @@ function initializeSensorView(world, build, renderer) {
         if (destination) entry.blocks ??= sceneryBlocks(entry.scn.group);
         entry.blocks?.(destination ? lensBounds : null);
       }
-      native?.update(view, t, cameraSubjects(shown), frame.id, rw, rh);
+      native?.update(view, t, cameraSubjects(shown), frame.id, rw, rh, null, !settled);
       renderer.setRenderTarget(horizon.scene(rw, rh));
       if (destination) {
         const cancel = prepareBasePrograms(renderer, scene, camera, shown);

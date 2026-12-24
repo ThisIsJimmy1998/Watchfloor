@@ -97,11 +97,21 @@ export function curvePlacement(m) {
   return [2*k*(x*m[0]+z*m[2]),2*k*(x*m[8]+z*m[10]),k*(m[0]**2+m[2]**2),k*(m[8]**2+m[10]**2)];
 }
 
+// The survey may have hidden an entire skyline. Do not let an LOD
+// update on a descendant bring the old relief back into the camera.
+function branchVisible(model,root) {
+  for (let parent=model.parent; parent && parent!==root; parent=parent.parent) {
+    if (!parent.visible) return false;
+  }
+  return true;
+}
+
 export function visibleTerrain(root,lens,camera) {
   const parts=[], box=new THREE.Box3();
   if (!root.visible || !terrain.has(root)) return parts;
   const [cx,cz,k]=CURVE;
   for (const {model,geometry,bounds,centre,pose,highland} of terrain.get(root)) {
+    if (!branchVisible(model,root)) continue;
     // Capture happens before the browser's colour draw. Refresh even a
     // previously hidden skyline on rewind or its old scale would persist.
     if (highland && camera && model.parent.isLOD) model.parent.update(camera);

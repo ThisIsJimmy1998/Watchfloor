@@ -49,6 +49,31 @@ test('the sheet holds sixteen pictures, each clear of its neighbours and none em
   }
 });
 
+test('whole broadleaf pictures retain bough relief when filtered to 16 pixels', () => {
+  const px = atlasPixels(), step = CELL / 16, area = step * step;
+  for (const row of [TILE.SIDE, TILE.TOP]) for (let species = 0; species < 3; species++) {
+    const ox = species * CELL, oy = row / GRID * CELL;
+    const horizontal = [], vertical = [], light = [];
+    for (let y = oy; y < oy + CELL; y += step) for (let x = ox; x < ox + CELL; x += step) {
+      let u = 0, v = 0, g = 0, a = 0;
+      for (let j = y; j < y + step; j++) for (let i = x; i < x + step; i++) {
+        const o = 4 * (j * SIZE + i);
+        u += px[o] - 128;
+        v += px[o + 2] - 128;
+        g += px[o + 1];
+        a += px[o + 3];
+      }
+      if (a < .8 * 255 * area) continue;
+      horizontal.push(u / (127 * area));
+      vertical.push(v / (127 * area));
+      light.push(g / area);
+    }
+    assert.ok(Math.min(...horizontal) < -.4 && Math.max(...horizontal) > .4);
+    assert.ok(Math.min(...vertical) < -.2 && Math.max(...vertical) > .4);
+    assert.ok(Math.max(...light) > 1.5 * Math.min(...light));
+  }
+});
+
 test('each tree of a stand is drawn once, as a model near the lens and a picture far from it', () => {
   const group = new THREE.Group(), leaves = fieldLeaves(paintMaterial({roughness: .9, side: THREE.DoubleSide})), n = 60;
   const near = plantMesh(broadleaf('dome', 1, 1), leaves, n), far = plantMesh(impostor(), leaves, n), m = new THREE.Matrix4();

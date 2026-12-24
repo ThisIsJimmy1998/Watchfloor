@@ -390,6 +390,24 @@ const surfaceBody = /* glsl */`
   float flooded = crop * (1. - treed) * (1. - smoothstep(.055, .09, light)) * (1. - smoothstep(1.08, 1.3, seen.g / max(seen.b, .002)));
   gGloss = water;
   if (wfSensor < .5) {
+    // Keep farm boundaries tied to the survey. Exposed soil warms at
+    // harvest, while drainage strips and uncropped margins stay cool.
+    // The width of the filter grows with the footprint of a pixel.
+    float fieldMask=field*(1.-road)*(1.-pad)*(1.-smoothstep(.09,.37,steep));
+    float verdure=smoothstep(.06,.73,green+.35*(g2.g-.5));
+    vec3 cropTone=mix(vec3(1.075,.996,.88),vec3(.86,1.07,.89),verdure);
+    float hedge=bund*(1.-smoothstep(4.,17.,wide));
+    col*=mix(vec3(1.),cropTone,fieldMask);
+    col*=1.-.43*hedge*(.68+.62*g1.g)*(1.-road)*(1.-pad);
+    // Work the existing roof coverage into the ground as contact shade
+    // at village scale. This survives when windows are below one pixel.
+    float footing=clamp(roofs*3.,0.,1.)*dry*(1.-road)*(1.-pad);
+    col*=1.-.33*footing*(1.-smoothstep(4.,15.,px));
+    // Partly wooded hills keep the cooler neighbouring leaf shade in
+    // hollows and warmer weathered grass on exposed shoulders.
+    float hill=clamp(.62*steep+.33*treed,0.,1.)*dry*(1.-road)*(1.-pad);
+    float shelter=clamp(.5-.8*hollow+.66*(g3.r-.5)+.5*(g2.g-.5),0.,1.);
+    col*=mix(vec3(1.),mix(vec3(1.10,1.05,.94),vec3(.64,.78,.8),shelter),hill);
     diffuseColor.rgb = col;
     float wetness = max(water, .7 * flooded);
     if (wetness > .01) {
@@ -399,8 +417,17 @@ const surfaceBody = /* glsl */`
       vec3 heaven = wfHasSky > .5 ? wfSkyBlur(normalize(bounce + vec3(0., .04, 0.)), .16) : gSky;
       vec3 halfWay = normalize(wfSunWay + toEye); vec2 need = -halfWay.xz / max(halfWay.y, .05) - ripple;
       vec3 shine = heaven * mirror + wfSunLight * (.02 + .98 * pow(1. - clamp(dot(toEye, halfWay), 0., 1.), 5.)) * min(exp(-dot(need, need) / rough) / (3.1416 * rough) * .06 / max(toEye.y, .08), 4.);
+      // A river sees the sky through ripples, interrupted by reflected
+      // bank vegetation. A broad solar reflection should retain detail
+      // without turning every channel into a white strip.
+      float shelterWater=clamp(.9*bank+.42*wood+.22*flooded,0.,1.);
+      float chop=clamp(.65*(g2.r-.5)+.56*(g1.g-.5),-.33,.33);
+      shine*=max(.12,1.+chop-.78*shelterWater);
+      shine/=1.+.75*gLum(shine);
+      vec3 bed=mix(vec3(.048,.082,.079),vec3(.128,.113,.078),clamp(g2.g+bank-.14,0.,1.));
+      vec3 channel=mix(col*vec3(.55,.78,.73),bed,.53);
       gNorm = mix(gNorm, facet, wetness);
-      diffuseColor.rgb = mix(col, col * vec3(.72, .86, .9), water) * (1. - mirror * wetness);
+      diffuseColor.rgb = mix(col, channel, water) * (1. - mirror * wetness);
       totalEmissiveRadiance += shine * wetness;
     }
     // lamps along the streets, a village at a time

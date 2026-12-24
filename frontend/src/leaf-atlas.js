@@ -5,7 +5,9 @@
 // plant-models.js, taken here by a small software camera, so the far trees
 // have the limbs, gaps and shaded skirts of the near ones. The last row holds
 // a banana blade, a bamboo plume, two barks and a tuft of grass.
-// Values are light, not colour: the plant's own colour multiplies them.
+// Values are light, multiplied by the plant's colour. Whole broadleaf trees
+// pack the light into green and two components of the branch normal into
+// red and blue, so changing sunlight still picks out the boughs at distance.
 import * as THREE from 'three';
 import {random} from './target-water.js';
 import {TILE, GRID, LEAF, STORED, SPAN, TALL, ROOF, broadleaf, coconut, casuarina} from './plant-models.js';
@@ -170,6 +172,16 @@ function paint() {
   const depth = new Float32Array(CELL * CELL);
   function photograph(g, tile, above, fit) {
     at(tile);
+    const broad = tile % GRID !== 3;
+    // Zero slope in gaps. Mip filtering then softens the normals around
+    // the silhouette without tilting them towards one side of the tree.
+    if (broad) {
+      const pixels = new Uint32Array(px.buffer);
+      for (let y = 0; y < CELL; y++) {
+        const row = (oy + y) * SIZE + ox;
+        pixels.fill(0x00808c80, row, row + CELL);
+      }
+    }
     depth.fill(-1e9);
     const p = g.attributes.position.array, c = g.attributes.color.array, n = g.attributes.normal.array, t = g.attributes.uv.array, ix = g.index.array;
     let crown = 0;
@@ -190,7 +202,12 @@ function paint() {
       // the three channels of light. Step them along each row.
       const at = [0, 1, 2].map(i => {
         const v = ix[f + i], lift = .74 + .36 * n[3 * v + 1], k = lift * STORED * 1.32;
-        return [Z[i], t[2 * v] * sheet, t[2 * v + 1] * sheet, k * c[3 * v] / LEAF[0], k * c[3 * v + 1] / LEAF[1], k * c[3 * v + 2] / LEAF[2]];
+        const red = c[3 * v] / LEAF[0], green = c[3 * v + 1] / LEAF[1], blue = c[3 * v + 2] / LEAF[2];
+        const sample = [Z[i], t[2 * v] * sheet, t[2 * v + 1] * sheet];
+        // Project the near model's normals onto the picture. Leave more sky
+        // light on the upper leaves, which the distant cards shade a second time.
+        if (broad) return [...sample, n[3 * v], k * (.25 * red + .65 * green + .1 * blue) * (above ? 1.28 : 1.14), n[3 * v + (above ? 2 : 1)]];
+        return [...sample, k * red, k * green, k * blue];
       });
       const ax = (Y[2] - Y[0]) / area, bx = -(Y[1] - Y[0]) / area, step = at[0].map((v, i) => ax * (at[1][i] - v) + bx * (at[2][i] - v));
       const [dz, ds, dt, dr, dg, db] = step;
@@ -214,9 +231,9 @@ function paint() {
           depth[q] = z;
           // From above, the lower boughs lie in the shade of the head.
           const under = above ? .52 + .32 * Math.min(1, Math.max(0, (z / crown - .55) / .45)) : 1;
-          px[e] = Math.min(255, lo[o] * red * under);
+          px[e] = broad ? 128 + 127 * red : Math.min(255, lo[o] * red * under);
           px[e + 1] = Math.min(255, lo[o + 1] * green * under);
-          px[e + 2] = Math.min(255, lo[o + 2] * blue * under);
+          px[e + 2] = broad ? 128 + 127 * blue : Math.min(255, lo[o + 2] * blue * under);
           px[e + 3] = 255;
         }
       }

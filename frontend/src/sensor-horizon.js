@@ -404,7 +404,11 @@ float dehaze(float up) { return smoothstep(.01, .36, -up) * smoothstep(900., 400
 vec3 balanced(vec3 T) { return mix(T, vec3(dot(T, vec3(.2126, .7152, .0722))), .3 * smoothstep(500., 3500., hAlt)); }
 vec3 cleaned(vec3 L, float up) {
   float l = dot(L, vec3(.2126, .7152, .0722));
-  return mix(L, l * vec3(.86, 1.01, 1.2), .3 * smoothstep(500., 3500., hAlt)) * (1. - ${vec(TAKEN_AHEAD)} * dehaze(up));
+  // Preserve some separation between backlit ridges near the horizon.
+  // This attenuates the path light only, never the opaque cloud layer.
+  float clearAir=smoothstep(180.,840.,hAlt)*(1.-smoothstep(2300.,4500.,hAlt))
+    *smoothstep(.008,.135,-up)*(1.-smoothstep(.32,.78,-up));
+  return mix(L, l * vec3(.86, 1.01, 1.2), .3 * smoothstep(500., 3500., hAlt)) * (1. - ${vec(TAKEN_AHEAD)} * dehaze(up))*(1.-.22*clearAir);
 }
 float lum(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
 `;
@@ -2228,6 +2232,14 @@ void main() {
   // Keep headroom for all four highlights even on half-float targets.
   vec3 exposed = color * hExpo;
   #ifndef THERMAL
+    // Graduated daylight response above the field. Retain the shape
+    // of bright cloud banks and the distant slope through forward haze.
+    // Use the ray and sun elevation so panning cannot pump exposure.
+    float dayGlass=smoothstep(.035,.29,sunUp)*smoothstep(100.,650.,hAlt);
+    float brightSky=smoothstep(-.20,.15,lookUp);
+    float shoulder=max(0.,lum(exposed)-.31);
+    float compression=dayGlass*(.16+.51*brightSky)*shoulder/(.39+shoulder);
+    exposed*=1.-compression*vec3(1.06,1.,.91);
     exposed *= 1. + .13 * dehaze(lookUp);     // (and the middle of the scale is given back, as in the target's picture)
   #endif
   if (any(isnan(exposed)) || any(isinf(exposed))) exposed = vec3(0.);

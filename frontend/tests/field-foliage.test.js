@@ -42,6 +42,9 @@ test('backlit crown cards reduce only optical sun glints after lighting', t => {
   tree.material.onBeforeCompile(shader);
   const source = shader.fragmentShader;
   assert.ok(shader.uniforms.wfSensor);
+  assert.match(source, /bool broadCrown = wfSensor < \.5 && vMapUv\.y > \.25 && vMapUv\.y < \.75 && vMapUv\.x < \.75/);
+  assert.match(source, /if \(broadCrown\) \{[^}]*leafTexel\.rb[^}]*normal \+=/);
+  assert.equal(source.match(/texture2D\(map,/g).length, 1);
   assert.match(source, /bool isSpray\(vec2 uv\)/);
   assert.match(source, /diffuseColor\.a \*= leafCover\(vMapUv\);\s*#include <alphatest_fragment>/);
   const lighting = source.split('#include <lights_fragment_end>')[1].split('#include <aomap_fragment>')[0];

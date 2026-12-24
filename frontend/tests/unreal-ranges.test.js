@@ -129,6 +129,10 @@ for (const base of ['BASA','BAUTISTA']) test(base+' retains complete ridge meshe
   faded.forEach(checkPlacement);
   assert.deepEqual(draw(1.1*reach).map(p=>p.geometry.surfaceKind),base==='BAUTISTA' ? [17] : []);
   assert.equal(ridge.visible,false);
+  ridge.parent.visible=false;
+  assert.ok(!draw(.4*reach).some(p=>p.model===ridge));
+  assert.equal(ridge.visible,false, 'a hidden LOD was updated');
+  ridge.parent.visible=true;
   assert.deepEqual(draw(.4*reach).map(p=>p.m),poses);
   assert.ok(ridge.visible && ridge.scale.y===1);
   for (const [i,[model]] of expected.entries()) {

@@ -201,3 +201,23 @@ test('preparing road traffic for a wider lens leaves empty streets and preserves
   }
   assert.deepEqual(firstView(true),firstView(false));
 });
+
+test('short upload stalls do not strand the moving camera at emergency resolution',()=>{
+  const pace=previewPace(null),size={width:1728,height:1194};
+  const scale=()=>pace.scale(size,true);
+  function tick(ms){pace.submitted(0,true);pace.ready(ms);return scale();}
+  scale();
+  for(let i=0;i<4;i++) tick(55);
+  const normal=scale();
+  assert.ok(normal>=.5);
+  tick(48);tick(49);
+  assert.equal(scale(),normal);
+  for(let i=0;i<6;i++)tick(95);
+  assert.ok(scale()<normal);
+  const emergency=scale();
+  for(let i=0;i<18;i++) tick(42);
+  assert.equal(scale(),emergency);
+  for(let i=0;i<36;i++) tick(i%2 ? 42 : 25);
+  assert.equal(scale(),normal);
+  assert.equal(pace.scale(size,false),1);
+});

@@ -216,6 +216,7 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state, came
   for (const {entry} of shown) {
     const root = entry.scn.group;
     root.updateWorldMatrix(true, true);
+    const start=parts.length, stacks=yards.length;
     parts.push(...visibleTerrain(root,lens,camera));
     const ground=root.userData.ground;
     if (ground?.place?.name==='scarborough' && root.visible) {
@@ -426,6 +427,10 @@ function candidates(shown, vp, cache, sections, width, mode, moving, state, came
       parts.push(...near);
       allowance-=need;
     } else parts.push(...far);
+    // Subject lists include offscreen ships and remote sites. Only
+    // geometry actually entering the packet can spoil registration.
+    if (state.flight && !entry.pir.base && (parts.length!==start || yards.length!==stacks))
+      state.flight=undefined;
   }
   // Prefer complete stacks near the centre of the view. The compact
   // format remains available for a wide approach and the rest of the port.
@@ -472,6 +477,32 @@ export function fieldTurn(sample,vp,eye,free) {
   return {warp,fromSample:toSample.invert()};
 }
 
+// Static airfields in a climbing view. A different tangent point changes
+// the apparent height at every X,Z. Subtract the two paraboloids before
+// forming the homography: the quadratic terms cancel, leaving a shear.
+// The colour pass checks each returned depth against the current lens.
+export function flightProjection(sample,vp,eye,free) {
+  const prev=sample.flight;
+  if (!prev || sample.mobile || sample.partial || !sample.distances ||
+      !(free.agl>=120) || free.fov!==prev.fov || prev.k!==CURVE[2]) return;
+  const [x,z,k]=CURVE;
+  const dx=x-prev.x, dz=z-prev.z;
+  const toCurrent=new THREE.Matrix4();
+  toCurrent.elements[1]=2*k*dx;
+  toCurrent.elements[9]=2*k*dz;
+  toCurrent.elements[13]=-k*(dx*(x+prev.x)+dz*(z+prev.z));
+  // A large jump or seek should display the current scene on its own.
+  const previousEye=new THREE.Vector3(...prev.eye).applyMatrix4(toCurrent);
+  if (previousEye.distanceTo(eye)>Math.min(420,.45*free.agl)) return;
+  const currentInPrevious=vp.clone().multiply(toCurrent);
+  const warp=sample.ground.clone().multiply(groundProjection(currentInPrevious).invert());
+  // Homographies are invariant under a common scale.
+  const w=warp.elements[8];
+  if (!(w>0) || !smallFieldPan(warp)) return;
+  warp.multiplyScalar(1/w);
+  return {warp,fromSample:currentInPrevious.multiply(sample.vp.clone().invert())};
+}
+
 // During a wide pan a depth-backed, stationary turret can still cover
 // the frame when the generic angle test would switch back to local art.
 // Bound the displacement of every ray, including corners. In normalized
@@ -488,6 +519,7 @@ export function unrealCamera(scene, camera, sun, sky) {
   if (typeof location === 'undefined' || new URLSearchParams(location.search).get('unreal') !== '1' ||
       !['127.0.0.1','localhost','[::1]'].includes(location.hostname) || !globalThis.crypto?.subtle || !globalThis.AbortSignal?.any || !AbortSignal.timeout) return null;
   const uniforms = {feed:{value:null}, warp:{value:new THREE.Matrix3()},turning:{value:false},
+    flightPixels:{value:new THREE.Vector2()},
     distanceMap:{value:null}, hasDepth:{value:false}, fieldDepth:{value:false}, fromSample:{value:new THREE.Matrix4()},
     clip:{value:new THREE.Vector2()}};
   // The live water data shares the solid capture. Only the game's
@@ -536,6 +568,7 @@ export function unrealCamera(scene, camera, sun, sky) {
       uniform bool hasDepth;
       uniform bool fieldDepth;
       uniform bool turning;
+      uniform vec2 flightPixels;
       uniform mat4 fromSample;
       uniform vec2 clip;
       varying vec2 screenXY;
@@ -603,6 +636,14 @@ export function unrealCamera(scene, camera, sun, sky) {
           float z=clip.x+clip.y/max(.001,d-.018-d*6.e-7);
           vec4 projected=fromSample*vec4(previous.xy/previous.z,z,1.);
           if (projected.w<=0. || abs(projected.z)>projected.w) discard;
+          if (flightPixels.x>0.) {
+            // The plane fits the apron. Tall walls, near ridges and
+            // disocclusions can miss it. Fade to the actual local
+            // geometry before registration is off by a single pixel.
+            float miss=length((projected.xy/projected.w-screenXY)*flightPixels);
+            if (!(miss<.85)) discard;
+            opacity*=1.-smoothstep(.30,.85,miss);
+          }
           gl_FragDepth=.5+.5*projected.z/projected.w;
         }
         gl_FragColor=vec4(color.rgb/max(color.a,.5),opacity);
@@ -731,6 +772,11 @@ export function unrealCamera(scene, camera, sun, sky) {
       const {lat,lon,agl}=view.free,[x,z,k]=CURVE;
       state.field={lat,lon,agl,x,z,k,fov:view.free.fov,eye:camera.position.toArray()};
     }
+    if (view.free?.fieldPixel && view.free.agl>=120 && !view.orbital &&
+        (view.mode==='EO' || view.mode==='IR') && shown.some(s=>s.entry.pir.base)) {
+      const [x,z,k]=CURVE;
+      state.flight={x,z,k,fov:view.free.fov,eye:camera.position.toArray()};
+    }
     state.water=!!packet.ocean;
     state.models = new Set();
     state.yards = new Set();
@@ -809,7 +855,7 @@ export function unrealCamera(scene, camera, sun, sky) {
     return {...state,bytes:new Uint8Array(raw,4,4*pixels),distances};
   }
 
-  function update(view, t, all, frameId, rw, rh, still = null) {
+  function update(view, t, all, frameId, rw, rh, still = null, moving = false) {
     displayed = null; layer.visible = false; refresh = false;
     // Include airfields, harbours and traffic during slews and free look.
     // This is the sensor's visible scene list, never the planning globe.
@@ -829,6 +875,7 @@ export function unrealCamera(scene, camera, sun, sky) {
     const subjectsKey=shown.map(({entry})=>{
       const root=entry.scn.group;
       let id=entry.key+'@'+root.id;
+      if (root.userData.surveyed) id+='/survey';
       // Support crews are replaced independently of their aircraft holder.
       if (entry.key.startsWith('air/')) id+='/'+root.children.map(o=>o.id).join(',');
       // A moving preview omits active sorties. Invalidate the parked
@@ -840,9 +887,13 @@ export function unrealCamera(scene, camera, sun, sky) {
       return id;
     }).sort();
     const key = [frameId,view.mode,!!view.free,!!view.orbital,view.own || '',view.cover ?? '',...subjectsKey].join('|');
+    // Match the raster during a climb. Supersampling a moving base at
+    // 1.5x costs 2.25x the depth and colour readback on every update.
+    // The held view and shutter still use the full supersampled lens.
+    const climb=moving && !still && !view.orbital && view.free?.fieldPixel && view.free.agl>=120;
     const now = performance.now(), scale = view.fieldOnly
       ? Math.min(1.5,1920/Math.max(rw,rh),Math.sqrt(2050000/(rw*rh)))
-      : Math.min(1.5, 1440/Math.max(rw,rh), Math.sqrt(1700000/(rw*rh)));
+      : Math.min(climb ? 1 : 1.5, 1440/Math.max(rw,rh), Math.sqrt(1700000/(rw*rh)));
     const width = Math.max(16,Math.round(rw*scale)), height = Math.max(16,Math.round(rh*scale));
     camera.updateMatrixWorld(true);
     camera.getWorldDirection(ahead);
@@ -895,18 +946,23 @@ export function unrealCamera(scene, camera, sun, sky) {
     const turn=!still && !same && last?.field && view.free && !view.orbital && last.key===key &&
       !last.vp.equals(vp) && now-last.captured<400 && t>=last.t && t-last.t<.5
       ? fieldTurn(last,vp,camera.position,view.free) : null;
-    uniforms.turning.value=!!turn;
+    const flight=!still && !same && last?.flight && view.free?.fieldPixel && !view.orbital &&
+      last.key===key && now-last.captured<430 && t>=last.t && t-last.t<=1.5
+      ? flightProjection(last,vp,camera.position,view.free) : null;
+    const registration=turn || flight;
+    uniforms.turning.value=!!registration;
+    uniforms.flightPixels.value.set(flight ? .5*Math.max(last.width,rw) : 0,flight ? .5*Math.max(last.height,rh) : 0);
     const alignment=last ? ahead.dot(last.forward) : 0;
-    const preview = last?.key === key && !last.mobile && (!last.elevated || last.vp.equals(vp) || turn)
+    const preview = last?.key === key && !last.mobile && ((!last.elevated && !last.flight) || last.vp.equals(vp) || turn)
       && now-last.captured < 850 && Math.abs(last.t-t) < 2
       && (alignment > .9995 || (turn && alignment > Math.cos(Math.PI/60) && t>last.t &&
         (view.mode==='EO' || view.mode==='IR') && (view.fieldOnly || view.free.fieldPixel) &&
         last.field.fov===view.free.fov && smallFieldPan(turn.warp)));
-    if ((same || preview) && !last.unusable) {
+    if ((same || preview || flight) && !last.unusable) {
       const warp = uniforms.warp.value;
-      if (turn) {
-        warp.copy(turn.warp);
-        uniforms.fromSample.value.copy(turn.fromSample);
+      if (registration) {
+        warp.copy(registration.warp);
+        uniforms.fromSample.value.copy(registration.fromSample);
       } else {
         warp.copy(current).invert().premultiply(last.ground);
         uniforms.fromSample.value.copy(last.vp).invert().premultiply(vp);

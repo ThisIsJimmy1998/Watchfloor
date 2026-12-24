@@ -1262,3 +1262,38 @@ test('fixed station lighting compensation affects only WFR1 thermal bytes', () =
     assert.deepEqual(adjusted,plain);
   }
 });
+
+for (const mode of ['EO','IR']) test(mode+' only reuses recent static airfield pixels during a climb',async t=>{
+  const {feed,layer,state,camera}=rig(t);
+  camera.near=250; camera.far=90000;
+  camera.updateProjectionMatrix();
+  camera.position.set(0,1050,12000);camera.lookAt(0,0,0);
+  state.depth=12000;
+  const root=new THREE.Group();
+  navigationAids(root,0).glide(draft(),0,0);
+  const shown=[{entry:{key:'base',pir:{key:'BASE_BASA',base:'BASA'},scn:{group:root}}}];
+  const free={fieldPixel:.0002,agl:1000,fov:42};
+  const draw=(time,shot)=>feed.update({mode,free},time,shown,'field:BASA',160,120,shot);
+  const shot={};draw(30,shot);shot.sample=await shot.ready;
+  assert.ok(shot.sample?.flight && shot.sample.elevated);
+  assert.equal(shot.sample.width,240,'supersample the exact shutter');
+  draw(30,shot);
+  assert.equal(layer.material.uniforms.flightPixels.value.x,0);
+  camera.position.x+=90;
+  feed.update({mode,free},30.3,shown,'field:BASA',160,120,null,true);
+  assert.ok(layer.visible && layer.material.uniforms.turning.value);
+  assert.equal(layer.material.uniforms.flightPixels.value.x,shot.sample.width/2);
+  feed.render(()=>assert.ok(root.children.every(o=>o.material.colorWrite)));
+  shot.sample.elevated=false; // A flat apron must also respect translation and time bounds.
+  draw(29.8);assert.ok(!layer.visible,'rewind');
+  draw(33);assert.ok(!layer.visible,'time jump');
+  state.now+=450;draw(30.4);assert.ok(!layer.visible,'late readback');
+  state.now-=300;
+  root.userData.surveyed=true;
+  draw(30.4);assert.ok(!layer.visible,'survey changed');
+  await settle();
+  assert.equal(state.ready,1);
+  feed.update({mode,free},30.5,shown,'field:BASA',160,120,null,true);
+  await settle();
+  assert.equal(state.packets[1].width,160,'match the moving lens without a second upscale');
+});
