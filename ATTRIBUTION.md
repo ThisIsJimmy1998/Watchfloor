@@ -1,0 +1,59 @@
+# Visual asset sources
+
+Watchfloor loads the map layers in `Content/Art` locally. Unless noted, the maps were retrieved on **2026-12-14**.
+
+## Daytime Earth maps
+
+Both maps come from NASA Earth Observatory's December 2004
+[Blue Marble Next Generation base map](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-map/).
+They show historical land and ocean colors.
+
+- **Global** — `Planet.jpg` is the original
+  [5400 × 2700 JPEG](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-base/december/world.200412.3x5400x2700.jpg).
+- **Western Pacific** — `Pacific.jpg` covers 100°E–142°E and 1°N–34°N.
+  We cropped a 10080 × 7920 pixel region from
+  [tile D1](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-base/december/world.200412.3x21600x21600.D1.jpg)
+  starting 2400 pixels from the left and 13440 pixels from the top, then
+  resampled it to 4032 × 3168 pixels. The original tile's SHA-256 is
+  `6499c86513d02077cf309b2b65344af246bb9b2006017a3aecc3e5da4cb0f906`.
+
+## Historical cloud texture
+
+The alpha channel of `Clouds.png` (4096 × 2048) supplies the chart's light cloud overlay. It is a local copy of [fair_clouds_4k.png](https://raw.githubusercontent.com/turban/webgl-earth/master/images/fair_clouds_4k.png) from [the texture mirror](https://github.com/turban/webgl-earth). The exercise generates separate fictional weather cells.
+
+## Night lights on the globe
+
+NASA Earth Observatory, [Earth at Night, 2016 Black Marble grayscale maps](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/).
+Downloaded on 2026-12-15. The JPEG is an unmodified global composite.
+
+- `Night.jpg` — [3,600 × 1,800, 0.1°](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144897/BlackMarble_2016_01deg_gray.jpg)
+
+
+## Scenery data
+
+The native terrain uses [the earlier Watchfloor geographic dataset](https://github.com/ThisIsJimmy1998/Watchfloor/tree/4242bba098bcd7bd200f21015957c458ebe70b64/watchfloor/web/assets/geo). The [source notes](https://github.com/ThisIsJimmy1998/Watchfloor/blob/4242bba098bcd7bd200f21015957c458ebe70b64/docs/GEODATA.md) describe the original tiles. The native build reprojects and resamples them, grades the runway areas, adjusts shorelines and adds modeled structures. The derived OpenStreetMap and Overture databases remain under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The native game data and processing tools are available in [the project repository](https://github.com/ThisIsJimmy1998/Watchfloor/tree/codex/watchfloor-native-cpp).
+
+- **OpenStreetMap** provides runways, taxiways, aprons, roads, railways, piers, breakwaters, coast, water and landmarks.
+  © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), Open Database License 1.0. From Geofabrik's and
+  OpenStreetMap France's extracts and Overpass. The Overture Maps base and transportation themes fill gaps.
+- The **Overture Maps** buildings theme (2026-12-16.0) supplies building footprints.
+  © OpenStreetMap contributors, [Overture Maps Foundation](https://docs.overturemaps.org/attribution/), Open Database License 1.0. It adds machine-made
+  footprints from Google Open Buildings (CC BY 4.0), Microsoft ML Buildings (ODbL) and, in China, the East Asian
+  building dataset at [doi:10.5281/zenodo.8174931](https://doi.org/10.5281/zenodo.8174931).
+  The derived geometry in `Content/Art/Relief` and `Content/Art/Localities` is available under the ODbL 1.0.
+- **Copernicus DEM GLO-30** supplies land heights. Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018,
+  provided under COPERNICUS by the European Union and ESA. All rights reserved.
+- **ETOPO 2022** supplies regional and sea floor heights at 15 arc seconds. NOAA National Centers for Environmental Information, 2022,
+  [doi:10.25921/fd45-gt74](https://doi.org/10.25921/fd45-gt74). Public domain.
+- **ESA WorldCover** 10 m 2021 v200 supplies land cover. © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021)
+  processed by the ESA WorldCover consortium. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Sentinel-2 cloudless, 2016 edition** supplies regional colour.
+  [Sentinel-2 cloudless - https://s2maps.eu](https://s2maps.eu) by [EOX IT Services GmbH](https://eox.at) (Contains modified Copernicus Sentinel data 2016 & 2017).
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Later editions are non-commercial and are not used.
+- **Sentinel-2 Level-2A** clear passes of 2023 to 2026 supply local terrain and reef colours. Contains modified Copernicus Sentinel data 2023-2026,
+  from the [open archive on AWS](https://registry.opendata.aws/sentinel-2-l2a-cogs/).
+
+
+## Visual comparison
+
+The project team checked the scenery against the supplied place references and used Google Earth Pro for additional visual context around Batanes and Puerto Princesa. The game includes no imagery or tiles from Google Earth.

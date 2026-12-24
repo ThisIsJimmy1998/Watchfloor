@@ -1,0 +1,33 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+class AActor;
+class UWorld;
+struct FFlightWorldData;
+
+// Local tangential coordinates, in metres. The main threshold is (0,0,0)
+// and +X follows the departure heading. +Y is starboard, +Z is height.
+class FFlightWorld
+{
+public:
+    FFlightWorld();
+    ~FFlightWorld();
+    FFlightWorld(const FFlightWorld&) = delete;
+    FFlightWorld& operator=(const FFlightWorld&) = delete;
+
+    void Build(UWorld* World, int32 Scene);
+    void Update(float TimeOfDaySeconds, float Weather01);
+    void Clear();
+    AActor* Root() const;
+    double FieldSurface(double X, double Y) const;
+    void Box(FVector Center, FVector Dimensions, FLinearColor Tint, float YawDeg = 0);
+    void Sphere(FVector Center, FVector Dimensions, FLinearColor Tint, float YawDeg = 0);
+    // All landforms submitted before Update share one continuous terrain.
+    void Landform(FVector Center, FVector Dimensions, FLinearColor Tint, float YawDeg = 0);
+    void Cylinder(FVector Center, float Radius, float Height, FLinearColor Tint);
+    void LoadModel(const FString& Name, FVector Center, float YawDeg = 0, float Scale = 1);
+
+private:
+    TUniquePtr<FFlightWorldData> Data;
+};

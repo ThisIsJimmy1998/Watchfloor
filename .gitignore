@@ -1,21 +1,14 @@
-# secrets and local settings: never commit
-.env
-# local environment and caches
-.venv/
+.DS_Store
+/Binaries/
+/Build/
+/Saved/
+/Intermediate/
+/DerivedDataCache/
+/dist/
+/.vscode/
+*.xcworkspace/
+*.xcodeproj/
 __pycache__/
 *.pyc
-.pytest_cache/
-# runtime files written by the app
-runs/*
-!runs/.gitkeep
-# orbit updater status (the element sets themselves, data/tle_cache.json, are tracked)
-watchfloor/data/tle_status.json
-watchfloor/data/*.tmp
-# build output
-*.egg-info/
-build/
-dist/
-node_modules/
-work/
-test-results/
-playwright-report/
+*.blend1
+*.log

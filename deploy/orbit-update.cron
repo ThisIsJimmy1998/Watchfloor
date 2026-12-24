@@ -1,4 +1,0 @@
-# Weekly refresh of the satellite element sets (CelesTrak; Space-Track too if credentials are in .env).
-# Install with:  crontab -e   and paste the line below, with the path to this checkout.
-# Runs every day at 06:17 UTC and acts only when the stored sets are a week old, so a missed day is caught the next.
-17 6 * * * /opt/watchfloor/deploy/update_orbits.sh >> /opt/watchfloor/runs/orbit-update.log 2>&1

@@ -1,0 +1,39 @@
+# Native scenery and camera materials
+
+The game reads the checked-in mesh exports in `Content/Art/Models`. The Unreal materials are stored alongside that directory. Blender and the source artwork are only needed to change the models.
+
+## Editing the airfield
+
+Each of the seven Blender scenes uses metres, +X forward, +Y right and +Z up. The transport aircraft sits on its wheels at grade. The hangar doors face +Y. The palm and canopy roots extend slightly below grade. The edge light uses a tagged emissive lens.
+
+Open a scene in Blender, edit it and save it. Surface paint comes from the material's linear diffuse colour, roughness and metalness. Keep these synchronized with the Principled BSDF for consistent Blender previews. The exporter evaluates the mesh and its transforms, including objects that have been mirrored. Hide unused components from renders.
+
+From the project root, use a Python environment with NumPy and Blender's bpy 5.3.1 module. For example, to rebake an edited hangar and validate the exports, run
+
+```sh
+python Tools/Art/airbase.py hangar --bake
+python Tools/Art/check.py --blender
+```
+
+Running `airbase.py` without `--bake` builds a fresh model from the procedural source. Adding `--blend` in that mode replaces the editable scene. The model names are `hangar`, `transport`, `windsock`, `floodlight`, `edge_light`, `grove` and `palm`. Omitting the names rebuilds all seven.
+
+The remaining models come from Watchfloor's earlier Blender work. `restore.py` lists their source revisions and reconstructs the legacy exports when both Git histories are available. This includes converting the Falcon from centimetres in the Horizon export to the common mesh format. The game does not invoke Git.
+
+## Material sources
+
+After building WatchfloorEditor, run this commandlet from the project root to regenerate all four materials.
+
+```sh
+editor="/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor"
+"$editor" "$PWD/Watchfloor.uproject" -run=PythonScript -script="$PWD/Tools/Art/bake_all.py" -nullrhi -nosound -unattended -nop4
+```
+
+`M_Solid` reads local modelling coordinates for surface weathering and animation. `M_Land` uses metre-scale pavement joints and terrain grain. `M_Water` samples four groups of directional gravity waves with a distance-dependent frequency limit. Wind and ocean movement use the game clock.
+
+`M_Optics` is a camera post-process. Mode 0 applies colour displacement, slight softening and grain. Modes 1, 2 and 3 produce illustrative white-hot and radar views from the rendered image. They do not calculate physical temperature or radar returns.
+
+## Mesh layout
+
+WFR1 begins with a four-byte signature, little-endian vertex count and index count. Each 24-byte vertex carries three float coordinates in the source X, up, right basis, three signed normal bytes, the legacy radar response, linear RGB, heat response, roughness, metallic, slot and emitter tag. A little-endian uint32 index list follows. Unreal converts positions to centimetres and swaps the second and third coordinates. The colour alpha carries roughness. UV0 carries material class and metalness, UV1 and UV2 carry local coordinates, and UV3 retains the legacy responses.
+
+`check.py` verifies file lengths, index ranges, triangle winding, normal lengths, anchor heights and principal dimensions. The optional Blender comparison bakes into a temporary directory and checks the results byte for byte.

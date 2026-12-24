@@ -1,8 +1,0 @@
-Binaries/
-DerivedDataCache/
-Intermediate/
-Build/
-Saved/
-*.xcodeproj/
-*.xcworkspace/
-*.DS_Store
