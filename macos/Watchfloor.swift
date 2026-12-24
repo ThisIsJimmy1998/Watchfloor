@@ -17,7 +17,7 @@ final class Player: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     var port = 0
     var stopping = false
     var logURL: URL!
-    var status = NSTextField(labelWithString: "Starting the camera…")
+    var status = NSTextField(labelWithString: "Starting Unreal…")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
@@ -119,7 +119,7 @@ final class Player: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             browser.uiDelegate = self
             browser.autoresizingMask = [.width, .height]
             browser.underPageBackgroundColor = window.backgroundColor
-            browser.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/?unreal=1")!))
+            browser.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
         } else if check {
             browser.evaluateJavaScript("window.CA?.test?.world?.()?.satellites?.length && document.querySelector('#root:not(:has(#boot))')?.innerText?.trim().length || 0") { [weak self] n, _ in
                 guard let self, !self.stopping else { return }

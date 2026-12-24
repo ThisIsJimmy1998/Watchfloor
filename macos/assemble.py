@@ -14,7 +14,8 @@ camera = Path("Unreal/Saved/StagedBuilds/Mac/WatchCamera-Mac-Shipping.app")
 server = Path("work/frozen/WatchfloorService")
 build = subprocess.check_output(["node", "--input-type=module", "-e",
     "import {buildFingerprint} from './frontend/build.mjs'; console.log(buildFingerprint())"], text=True).strip()
-if build.encode() not in Path("watchfloor/web/continuous.js").read_bytes():
+player = Path("watchfloor/web/continuous.js").read_bytes()
+if build.encode() not in player or b"/api/unreal/frame" not in player or b"WebGLRenderer" in player:
     sys.exit("Run npm run build first")
 
 
@@ -67,6 +68,11 @@ with TemporaryDirectory(dir=target.parent) as temp:
 
     # Include only versioned player resources, never a save, log or exchange.
     files = subprocess.check_output(["git", "ls-files", "-z", "--", "watchfloor/web"]).decode().split("\0")
+    # Generated player files are packaged even in a source-only checkout.
+    for name in ["continuous.js", "continuous.js.LEGAL.txt", "continuous.css"]:
+        path = "watchfloor/web/" + name
+        if path not in files:
+            files.append(path)
     for file in filter(None, files):
         src = Path(file)
         dest = resources / src.relative_to("watchfloor")

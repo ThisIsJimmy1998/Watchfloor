@@ -1,5 +1,5 @@
 #!/bin/bash
-# Double-click in Finder. Keep Terminal open while the camera is in use.
+# Double-click in Finder. Keep Terminal open while the Unreal renderer is in use.
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
@@ -45,9 +45,9 @@ trap 'exit 143' TERM HUP
 [[ -f "$PROJECT" ]] || fail "Cannot find $PROJECT"
 [[ -d "$DEVELOPER_DIR" ]] || fail "Install Xcode or set DEVELOPER_DIR."
 if curl --noproxy '*' -s --max-time 2 "$URL/api/unreal/ready" >/dev/null; then
-    if [[ -f "$EXCHANGE/ready.txt" ]] && curl --noproxy '*' -fs --max-time 2 "$URL/api/unreal/ready" | grep -q '"ready":true'; then
-        echo "Watchfloor is already running at $URL/?unreal=1"
-        if [[ "${WATCHFLOOR_OPEN:-1}" == "1" ]]; then open "$URL/?unreal=1"; fi
+    if [[ -f "$EXCHANGE/ready.txt" ]] && grep -qx 'WatchCamera/2' "$EXCHANGE/ready.txt" && curl --noproxy '*' -fs --max-time 2 "$URL/api/unreal/ready" | grep -q '"ready":true'; then
+        echo "Watchfloor is already running at $URL/"
+        if [[ "${WATCHFLOOR_OPEN:-1}" == "1" ]]; then open "$URL/"; fi
         exit 0
     fi
     fail "Port 8876 is already serving an application. Stop that instance first."
@@ -78,6 +78,11 @@ if [[ -z "$PY" ]]; then
     "$PY" -c 'import watchfloor.unreal_feed'
 fi
 
+# A fresh checkout or stale web bundle must never re-enable browser rendering.
+command -v npm >/dev/null || fail "Install Node and npm. See Unreal/README.md."
+if [[ ! -x node_modules/.bin/esbuild || ! -d node_modules/acorn ]]; then npm ci; fi
+npm run build
+
 echo "Building WatchCameraEditor for Mac..."
 cd "$ROOT/Unreal"
 "$BUILD" WatchCameraEditor Mac Development -Project="$PROJECT" -NoHotReloadFromIDE -MaxParallelActions=4
@@ -87,7 +92,7 @@ cd "$ROOT"
 SERVER_PID=$!
 cd "$ROOT/Unreal"
 STAMP="$(mktemp "$EXCHANGE/.launch.XXXXXXXX")"
-"$EDITOR" "$PROJECT" -game -RenderOffscreen -windowed -ResX=160 -ResY=90 \
+"$EDITOR" "$PROJECT" -game "-EarthAssets=$ROOT/watchfloor/web/assets" -RenderOffscreen -windowed -ResX=160 -ResY=90 \
     -nosplash -unattended -nosound -nosync -nop4 -NoCrashDialog -NoAnalytics \
     -abslog="$ROOT/Unreal/Saved/Logs/WatchCamera.log" &
 CAMERA_PID=$!
@@ -105,9 +110,9 @@ while true; do
     sleep 1
 done
 
-echo "Watchfloor is ready at $URL/?unreal=1"
+echo "Watchfloor is ready at $URL/"
 echo "Keep this Terminal window open. Press Control-C to stop both processes."
-if [[ "${WATCHFLOOR_OPEN:-1}" == "1" ]]; then open "$URL/?unreal=1"; fi
+if [[ "${WATCHFLOOR_OPEN:-1}" == "1" ]]; then open "$URL/"; fi
 while kill -0 "$SERVER_PID" 2>/dev/null && kill -0 "$CAMERA_PID" 2>/dev/null; do
     sleep 1
 done

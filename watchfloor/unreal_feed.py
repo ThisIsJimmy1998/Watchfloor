@@ -1,4 +1,4 @@
-"""Serve the original Watchfloor UI with an optional local Unreal frame exchange.
+"""Serve the 2D Watchfloor interface and its required local Unreal renderer.
 
 Run python -m watchfloor.unreal_feed --exchange DIR. The renderer publishes
 frame.bin by atomic replacement and periodically refreshes ready.txt in DIR.
@@ -83,8 +83,15 @@ class Exchange:
 
     def ready(self):
         try:
-            info = (self.root / "ready.txt").lstat()
-            return stat.S_ISREG(info.st_mode) and 0 <= time.time() - info.st_mtime <= 10
+            path = self.root / "ready.txt"
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or not 0 <= time.time() - info.st_mtime <= 10:
+                return False
+            # A legacy camera sends raw wave slopes and linear colour. Its
+            # frames have a similar byte layout but cannot be presented.
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+            with os.fdopen(fd, "rb") as flag:
+                return flag.read(32) == b"WatchCamera/2"
         except OSError:
             return False
 
@@ -202,7 +209,7 @@ class Handler(local.Handler):
         if self.path.partition("?")[0] != READY:
             return super().do_GET()
         if self._safe_request():
-            self._reply(HTTPStatus.OK, local._json({"ready": self.server.exchange.ready()}))
+            self._reply(HTTPStatus.OK, local._json({"ready": self.server.exchange.ready(), "presentation": 2}))
 
     def do_POST(self):
         path = self.path.partition("?")[0]
@@ -241,6 +248,8 @@ class Handler(local.Handler):
                 if status == HTTPStatus.NO_CONTENT:
                     return self._reply(status)
                 return self._error(status, "Mesh digest mismatch" if status == 400 else "Mesh cache full")
+            if json.loads(raw).get("presentation") == 2 and not self.server.exchange.ready():
+                return self._error(HTTPStatus.SERVICE_UNAVAILABLE, "Start the matching Unreal renderer")
             frame = self.server.exchange.render(raw, seq)
         except OSError:
             return self._error(HTTPStatus.SERVICE_UNAVAILABLE, "Frame exchange unavailable")

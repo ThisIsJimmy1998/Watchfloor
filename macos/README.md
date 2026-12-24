@@ -1,6 +1,6 @@
 # Watchfloor on Apple silicon
 
-The local build includes the original interface in a WebKit window, the game service, all tracked web assets and a cooked Unreal Shipping camera. The target is an Apple silicon Mac with macOS 14 or later. Players can drag Watchfloor from the disk image to Applications. The build uses local ad hoc signatures. Public distribution still needs Developer ID signing and notarization.
+The local build includes the original interface in a WebKit window, the game service, all tracked web assets and a cooked Unreal Shipping renderer for all 3D views. The target is an Apple silicon Mac with macOS 14 or later. Players can drag Watchfloor from the disk image to Applications. The build uses local ad hoc signatures. Public distribution still needs Developer ID signing and notarization.
 
 Run one player at a time. Both the original Terminal launcher and the installed app use port 8876 on the loopback interface. Quit the app with Command-Q, or stop the original launcher with Control-C in its Terminal window, before opening the other player.
 
@@ -34,17 +34,7 @@ Close any running player before testing the bundled camera. The smoke test uses 
 "$WATCHFLOOR_STAGE/install/Watchfloor.app/Contents/MacOS/Watchfloor" --smoke-test
 ```
 
-For the three terrain checks, start a separate local service with `.venv/bin/python -m watchfloor.continuous_server --port 18877 --data-dir work/qa-saves`. In a second shell run the following with a Playwright Chromium installation, or set `WATCHFLOOR_CHROME` to a Chromium executable.
-
-```sh
-export WATCHFLOOR_URL=http://127.0.0.1:18877/
-export WATCHFLOOR_GPU=1
-node frontend/tests/survey-pause.browser.mjs
-node frontend/tests/survey-flight.browser.mjs
-node frontend/tests/terrain-depth.browser.mjs
-```
-
-The depth test compares the same 640 × 360 range image before and after texture loading and eviction. The pause test holds surface imagery until the camera stops with the fixed terrain already visible. It checks that the view fills in and then stops repainting. The flight test replays the RQ-170 climb from Basa, expands the lens from 14° to 42° and pans east. The survey must remain visible throughout the turn. Frame timing is diagnostic and varies with hardware and load.
+The smoke test checks that the interface opened. To verify actual rendering on a development Mac, use the [native QA checks](../Unreal/README.md#verification) with isolated saves. The browser tests exercise the same rendering service as the installed app. Check the installed window separately before distributing a disk image.
 
 ## Check the airfield scenery
 

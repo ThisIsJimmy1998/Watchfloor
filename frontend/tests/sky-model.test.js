@@ -62,7 +62,7 @@ test('the tone curve rises everywhere, keeps middle greys and never clips a clou
   for (let x = 0, last = -1; x < 60; x += .01) { const y = toneOf(x); assert.ok(y > last && y < 1); last = y; }
   assert.ok(Math.abs(toneOf(.18) - .18) < .02);
   assert.ok(toneOf(1) < .85);
-  assert.ok(THREE.ShaderChunk.tonemapping_pars_fragment.includes('toneMappingExposure, vec3(0.)'));
+  assert.ok(Math.abs(toneOf(.36) - .36 * .365 / .381) < 1e-6);
 });
 
 test('the table the shaders read is finite and what they need is exported', () => {

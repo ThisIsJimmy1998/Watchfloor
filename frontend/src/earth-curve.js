@@ -1,13 +1,5 @@
-// One curvature for everything a free look draws of the world. The scenes, the sea and the sheet of country are
-// built flat on a frame that touches the Earth at the point looked at; seen from an aircraft they must fall away
-// with the Earth, each point by its own distance from that point, or a place forty kilometres across would be a
-// board laid on a ball (lowered whole it sank under the sea on one side and floated over it on the other). The fall
-// is put into three.js's own projection of a vertex, so every material built from its chunks follows without knowing:
-// CURVE is [x, z of the point of touch, 1 / (2 R)], all noughts when the world is to be drawn flat (every picture
-// but a free look). Shadow maps are drawn flat (their materials are not given the uniform), and shadows are looked
-// up by the flat place too, so the two agree.
-// A material with its own vertex program takes part by adding `wfCurve: {value: CURVE}` to its uniforms and passing
-// its world position through `wfCurved()` (CURVE_GLSL) before the view matrix.
+// The tangent point and curvature are shared by Unreal mesh packets.
+// Keep the same Float32Array for all poses, including the flat plan view.
 import * as THREE from 'three';
 
 export const CURVE = new Float32Array(3);
@@ -15,18 +7,6 @@ export const CURVE_GLSL = 'uniform vec3 wfCurve;\nvec4 wfCurved(vec4 world) { ve
 // (for a point given in the model's own space, the eye-space place of it on the curved world)
 export const CURVE_EYE = 'viewMatrix * wfCurved(modelMatrix * vec4(position, 1.))';
 export function setCurve(x = 0, z = 0, k = 0) { CURVE[0] = x; CURVE[1] = z; CURVE[2] = k; }
-
-const chunk = THREE.ShaderChunk, MARK = '/*wf-curve*/';
-if (!chunk.common.includes(MARK)) {
-  chunk.common = MARK + '\nuniform vec3 wfCurve;\n' + chunk.common;
-  const plain = 'mvPosition = modelViewMatrix * mvPosition;';
-  if (!chunk.project_vertex.includes(plain)) throw new Error('earth-curve: three.js has changed how it projects a vertex');
-  chunk.project_vertex = chunk.project_vertex.replace(plain,
-    'if (wfCurve.z != 0.) { vec4 wfAt = modelMatrix * mvPosition; vec2 wfOff = wfAt.xz - wfCurve.xy; wfAt.y -= wfCurve.z * dot(wfOff, wfOff); mvPosition = viewMatrix * wfAt; } else mvPosition = modelViewMatrix * mvPosition;');
-  // every built-in material but those the shadow maps are drawn with shares the one value (a typed array is handed on
-  // by reference when a material's uniforms are copied)
-  for (const [name, lib] of Object.entries(THREE.ShaderLib)) if (!['depth', 'distance', 'distanceRGBA', 'shadow', 'background', 'backgroundCube', 'cube', 'equirect'].includes(name)) lib.uniforms.wfCurve = {value: CURVE};
-}
 
 // A flat face many kilometres across cannot follow the curve: only its corners fall, and its middle is left hanging
 // under the Earth's surface (a chord 20 km long sags 8 m), where the sea then shows through the land. So whatever a

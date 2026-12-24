@@ -41,7 +41,7 @@ def serve():
         flags = ["-RenderOffscreen", "-windowed", "-ResX=160", "-ResY=90",
                  "-NoSplash", "-unattended", "-nosound", "-nosync", "-nop4",
                  "-NoCrashDialog", "-NoAnalytics", "-NoSteam", "-NoScreenMessages",
-                 "-Exchange=" + str(exchange)]
+                 "-EarthAssets=" + str(root / "web" / "assets"), "-Exchange=" + str(exchange)]
         env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI", "DYLD_", "PYTHON"))}
         with subprocess.Popen([str(camera), *flags], cwd=camera.parent,
                               env=env, stdin=subprocess.DEVNULL) as child:

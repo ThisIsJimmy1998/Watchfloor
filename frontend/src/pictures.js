@@ -21,20 +21,22 @@ export function markOf(shot) {
   return (h >>> 0).toString(16).padStart(8, '0') + '.' + text.length.toString(36);
 }
 
-// Paint the original frame synchronously so recording an exposure never
-// waits for another process. Only a matching full, unwarped native sample
-// may refine that copy before encoding or displaying a desk crop.
-export function paintExposure(lens, view, t, size, canvas, valid = () => true) {
-  const still = {};
-  function paint(frame) {
-    canvas.width = frame.width; canvas.height = frame.height;
-    canvas.getContext('2d').drawImage(frame, 0, 0);
-  }
-  paint(lens.frame(view, t, size, {still}));
-  const frameId = lens.frameId?.();
-  return still.ready?.then(sample => {
-    if (sample && valid()) paint(lens.frame({...view,frameId}, t, size, {still:{sample}}));
-  }).catch(() => {}); // Retain the original frame if the camera has closed.
+// A saved exposure always requires a distinct, matched Unreal capture.
+// An unavailable renderer, seek or closed session must leave the destination
+// untouched. No preview or status panel can become a library image.
+export async function paintExposure(lens,view,t,size,canvas,valid=()=>true) {
+  const still={};
+  lens.frame(view,t,size,{still});
+  const frameId=lens.frameId?.();
+  const sample=await still.ready;
+  if (!sample) throw still.error || Error('Unreal did not return an exposure.');
+  if (!valid()) throw Error('The capture session changed.');
+  const image=lens.frame({...view,frameId},t,size,{still:{sample}});
+  if (!image || lens.nativeSample()!==sample.seq)
+    throw Error('The returned exposure does not match this sensor view.');
+  canvas.width=image.width;
+  canvas.height=image.height;
+  canvas.getContext('2d').drawImage(image,0,0);
 }
 
 // `game` is the watch; `onDrawn(id)` is called as each picture is restored, `idle()` says whether the watch
@@ -45,9 +47,8 @@ export function createPictures(world, game, {onDrawn, idle = () => true, view = 
   async function draw(shot) {
     lens ??= view(world);
     const copy = document.createElement('canvas'), origin = lens;
-    const refine = paintExposure(lens, viewOfShot(world, game.sim, shot), shot.t,
+    await paintExposure(lens, viewOfShot(world, game.sim, shot), shot.t,
       {width: shot.crop.width, height: shot.crop.height}, copy, () => !gone && origin === lens);
-    if (refine) await refine;
     return copy;
   }
   function rest() { try { lens?.dispose(); } catch { /* it never started */ } lens = null; }

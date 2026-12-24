@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {world} from './helpers.js';
 import {density, cloudFraction, severe} from '../src/weather-field.js';
-import {worldDensity, createWideWeather, fieldUniforms, fieldShader, wideWeatherShader, chartFragment, WIDE, _test as wide} from '../src/wide-weather.js';
+import {worldDensity, createWideWeather, WIDE} from '../src/wide-weather.js';
 
 const wx = world.weather;
 const reference = JSON.parse(readFileSync(new URL('./fixtures/weather-reference.json', import.meta.url), 'utf8'));
@@ -50,49 +50,33 @@ test('it has no edge: it meets itself at the antimeridian and at both poles, and
   assert.ok(Math.abs(seam - plain) < .2 && Math.abs(cap - plain) < .25, `share of clear sky: ${plain} away from the joins, ${seam} across the antimeridian, ${cap} round the pole`);
 });
 
-test('the field is handed to the graphics card whole: seed, flow and every travelling system', () => {
-  for (const w of weathers) {
-    const u = fieldUniforms(w);
-    assert.equal(u.wxSeed.value, w.noise_seed); assert.equal(u.wxCount.value, w.systems.length);
-    assert.deepEqual(u.wxFlow.value.toArray(), [w.flow.u, w.flow.v, w.base ?? .37, w.gain ?? 2.3]);
-    w.systems.forEach((m, i) => {
-      assert.deepEqual(u.wxSysA.value[i].toArray(), [wide.KIND[m.kind], m.lat0, m.lon0, m.peak]);
-      assert.deepEqual(u.wxSysB.value[i].toArray(), [m.dlat, m.dlon, m.t0, m.t1]);
-      assert.equal(u.wxSysC.value[i].x, m.kind === 'front' ? m.len_km : m.r_km);
-      if (m.kind === 'typhoon') assert.deepEqual([u.wxSysD.value[i].x, u.wxSysD.value[i].y], [m.spin, m.phase]);
-      if (m.kind === 'front') assert.deepEqual([u.wxSysC.value[i].y, u.wxSysC.value[i].z, u.wxSysC.value[i].w], [m.wid_km, m.rot, m.bend || 0]);
-    });
-    assert.ok(w.systems.length <= wide.MAX_SYSTEMS);
+test('weather packets contain the whole globe and the higher resolution theatre, with room for the pose', () => {
+  const weather = createWideWeather(wx);
+  const packet = weather.packet(300);
+  assert.equal(packet.blend,.5);
+  assert.ok(JSON.stringify(packet).length<200*1024);
+  for (const field of [packet.fieldA,packet.fieldB]) {
+    assert.equal(atob(field).length, WIDE.COLS*(WIDE.ROWS+WIDE.LOCAL_ROWS));
   }
-  // the lattice hash of weather-field.js, in integers (browser.mjs reads the baked texture back against density())
-  for (const constant of ['374761393u', '668265263u', '2147483647u', '1274126177u', '0xFFFFFFu']) assert.ok(fieldShader.includes(constant), constant);
-  assert.ok(!/wxBox|BORDER/.test(wideWeatherShader + chartFragment), 'nothing the globe draws knows of a box');
-  assert.ok(!/cloudMap/.test(wideWeatherShader), 'nor of a photograph of another day\'s cloud');
+  assert.notEqual(packet.fieldA,packet.fieldB);
+  const errors=weather.check(1000);
+  assert.ok(errors.worst<=1/510 && errors.worstInForecastArea<=1/510);
+  assert.deepEqual(createWideWeather(null).packet(42),{});
 });
 
-test('the globe\'s clock drives the field identically after a rewind, blending the instants either side of it', () => {
-  const weather = createWideWeather(wx), u = weather.uniforms;
-  assert.deepEqual(weather.slotsAt(300), {slot: 0, fraction: .5}); assert.deepEqual(weather.slotsAt(600), {slot: 1, fraction: 0});
-  assert.equal(weather.update(300, null), false, 'with no graphics card there is nothing to bake, and no error');
-  // a stand-in for the renderer: it records what it is asked to draw into
-  const drawn = [], renderer = {toneMapping: 1, autoClear: false, getRenderTarget: () => null, setRenderTarget: t => { if (t) drawn.push(t); }, render() {}};
-  assert.equal(weather.update(791, renderer), true); assert.deepEqual(weather.slots().sort(), [1, 2]); assert.equal(drawn.length, 2);
-  const frame = [u.wxBlend.value, u.wxVortex.value.toArray(), u.wxFieldA.value.uuid, u.wxFieldB.value.uuid];
-  assert.ok(Math.abs(frame[0] - (791 / 600 - 1)) < 1e-12);
-  assert.equal(weather.update(1100, renderer), false, 'within the same pair of instants nothing is baked again');
-  assert.equal(weather.update(1300, renderer), true); assert.equal(drawn.length, 3, 'a step forward reuses one of the two');
-  assert.equal(weather.update(63000, renderer), true); assert.equal(drawn.length, 5);
-  assert.notDeepEqual(u.wxVortex.value.toArray(), frame[1]);
-  weather.update(791, renderer, 0);
-  assert.deepEqual([u.wxBlend.value, u.wxVortex.value.toArray()], frame.slice(0, 2));
-  assert.deepEqual(weather.slots().sort(), [1, 2]);
-  assert.notEqual(u.wxFieldA.value.uuid, u.wxFieldB.value.uuid);
-  assert.equal(u.wxFlashes.value, 0, 'and lightning can be turned down');
-  assert.equal(renderer.toneMapping, 1); assert.equal(renderer.autoClear, false);
-  // the cyclone's eye is where the rules put it
-  const eye = wx.systems.find(m => m.kind === 'typhoon'), hours = 791 / 3600;
-  assert.ok(Math.abs(u.wxVortex.value.x - (eye.lon0 + eye.dlon * hours)) < 1e-9 && Math.abs(u.wxVortex.value.y - (eye.lat0 + eye.dlat * hours)) < 1e-9);
+test('the globe weather uses the original clock on rewind and reuses the shared next sample', () => {
+  const weather = createWideWeather(wx), frame = weather.packet(791);
+  assert.equal(frame.blend,791/600-1);
+  assert.equal(weather.check().bakes,2);
+  assert.equal(weather.packet(1100).fieldA,frame.fieldA);
+  assert.equal(weather.check().bakes,2);
+  assert.equal(weather.packet(1300).fieldA,frame.fieldB);
+  assert.equal(weather.check().bakes,3);
+  weather.packet(63000);
+  assert.equal(weather.check().bakes,5);
+  assert.deepEqual(weather.packet(791),frame);
   weather.dispose();
+  assert.equal(weather.check(),null);
 });
 
 test('the rules that read the weather are untouched by any of this', () => {

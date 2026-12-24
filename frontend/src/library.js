@@ -3,7 +3,9 @@
 // store holds only the picture and its thumbnail, by shot id.
 const DB = 'watchfloor.imagery', STORE = 'shots', JPEG = 'image/jpeg';
 const memory = new Map(), urls = new Map(), encoding = new Map();
-const keyFor = (world, id) => JSON.stringify([world.id, world.seed, world.epoch, id]);
+// Old saves retain their decision logs. Never serve a hybrid-era thumbnail
+// or JPEG for a native exposure, even if the watch and shot IDs still match.
+const keyFor = (world, id) => JSON.stringify(['WatchCamera/2',world.id,world.seed,world.epoch,id]);
 
 function open() {
   return new Promise((resolve, reject) => {

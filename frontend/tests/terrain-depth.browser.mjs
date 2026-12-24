@@ -5,12 +5,14 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from '@playwright/test';
 import {build} from 'esbuild';
 
-const url = new URL('/__terrain_depth', process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8765/');
+const url = new URL('/__terrain_depth', process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8876/');
 assert(['localhost','127.0.0.1'].includes(url.hostname));
 const {outputFiles} = await build({
   write:false, bundle:true, format:'iife', platform:'browser', target:'es2020',
   stdin:{resolveDir:fileURLToPath(new URL('../../',import.meta.url)),contents:`
     import * as THREE from 'three';
+    import {surveyMeshes} from './frontend/src/unreal-land.js';
+    import {unrealCamera} from './frontend/src/unreal-camera.js';
     import {geoLibrary} from './frontend/src/geo-tiles.js';
     import {createGeoTerrain} from './frontend/src/geo-terrain.js';
     import {frameFor,toLocal} from './frontend/src/world-frame.js';
@@ -21,11 +23,9 @@ const {outputFiles} = await build({
       lib.open(); await lib.opened;
       if (!lib.relief) throw Error('Flight mesh unavailable');
       const geo = createGeoTerrain(), scene = new THREE.Scene();
-      scene.add(geo.group);
-      const w = 640, h = 360, rt = new THREE.WebGLRenderTarget(w,h);
-      const renderer = new THREE.WebGLRenderer();
-      renderer.setRenderTarget(rt);
+      const w = 640, h = 360;
       const camera = new THREE.PerspectiveCamera(36,w/h,2,120000);
+      const feed = unrealCamera(scene,camera,new THREE.DirectionalLight(),new THREE.HemisphereLight());
       const places = [{lat:14.99,lon:120.49}, {lat:13.55,lon:144.9}, {lat:9.74,lon:118.75}];
       function aim(at, yaw) {
         const frame = frameFor(world,at), p = toLocal(frame,at);
@@ -35,38 +35,45 @@ const {outputFiles} = await build({
         return {frame,camera,height:1500,reach:140000};
       }
       const pose = () => aim(places[0], -1.25);
-      function capture() {
+      async function capture() {
         if (!geo.update(pose()) || !geo.stats().patches) throw Error('Missing terrain');
-        geo.setPass(true);
-        renderer.render(scene,camera);
-        const result = new Uint8Array(w*h*4);
-        renderer.readRenderTargetPixels(rt,0,0,w,h,result);
-        return result;
+        // Rebuild geometry from the permanent flight survey each time,
+        // including after its photograph and land-cover tiles change.
+        const parts = surveyMeshes({land:true,box:[0,0,160000,160000],relief:geo,
+          at:(x,z)=>({shore:geo.wetAt(x,z)?1:-1,wild:.5})},
+          {x:camera.position.x,z:camera.position.z,radius:5000});
+        if (!parts.length) throw Error('No survey geometry supplied to Unreal');
+        const still = {};
+        feed.update({mode:'EO'},900,[],'basa',w,h,still,false,{parts});
+        const sample = await still.ready;
+        if (still.error) throw still.error;
+        if (sample.calls!==parts.length) throw Error('Missing native terrain');
+        return sample.distances;
       }
-      const original = capture(), cold = geo.stats();
-      const hits = original.reduce((n,b,i) => n + (i%4 === 0 && b > 0 ? 1 : 0),0);
+      const original = await capture(), cold = geo.stats();
+      const hits = original.reduce((n,d) => n + Number(d>0 && d<120000),0);
       const diff = pixels => original.reduce((n,v,i) => n + (pixels[i] !== v),0);
       async function stream(view, limit) {
         for (let i=0; i<limit; i++) {
           await new Promise(r=>setTimeout(r,30));
-          geo.upload(renderer);
+          geo.upload();
           geo.update(view);
           if (geo.stats().pending === 0) break;
         }
       }
       await stream(pose(),220);
-      const loaded = diff(capture()), warm = geo.stats();
+      const loaded = diff(await capture()), warm = geo.stats();
       const held = [...geo.store.nodes.values()].filter(n=>n.slot >= 0);
       for (const p of places.slice(1)) for (const yaw of [0,2,4]) await stream(aim(p,yaw),45);
       const evicted = held.filter(n=>n.slot < 0).length;
-      const returned = diff(capture());
-      geo.dispose(); rt.dispose(); renderer.dispose();
+      const returned = diff(await capture());
+      geo.dispose(); feed.dispose();
       return {hits,cold:cold.tiles,depth:warm.depth,loaded,evicted,returned};
     };
   `}
 });
 const browser = await chromium.launch({executablePath:process.env.WATCHFLOOR_CHROME,
-  args:process.env.WATCHFLOOR_GPU ? ['--enable-gpu','--use-angle=metal'] : ['--enable-unsafe-swiftshader']});
+  args:['--disable-webgl']});
 try {
   const page = await browser.newPage();
   const errors = [];

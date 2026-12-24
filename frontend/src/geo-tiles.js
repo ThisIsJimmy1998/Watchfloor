@@ -1,13 +1,5 @@
-// The streamed terrain's tiles: which exist, which a picture needs, and the graphics memory they live in.
-//
-// The world is cut into squares of latitude and longitude, each a quarter of the one above it: `SIDE / 2 ** z` degrees
-// across. A tile holds the same number of samples at every depth, so a deeper tile is the same ground drawn finer. The
-// baked files (assets/geo/) come in three resolutions of their own; geo-worker.js resamples whichever is finest where
-// a tile lies. All the tiles of a kind share one array texture, so any number of them is drawn in one call.
-//
-// Nothing here is fetched until a picture asks for land, and where the index or a file is missing (a page opened from a
-// folder, the single-file edition) the store says so and the world is drawn from the region's own rule instead.
-import * as THREE from 'three';
+// Survey workers decode land cover, imagery and relief. These CPU tiles supply
+// the camera's elevation, terrain meshes, trees and building placement.
 import {readRelief} from './geo-relief.js';
 import {geoWorker, TILE} from './geo-worker.js';
 
@@ -68,20 +60,6 @@ function startWorker() {
     geoWorker(there);
     return here;
   }
-}
-
-function arrayTexture(size, depth, {float = false, srgb = false, mips = true} = {}) {
-  const t = new THREE.DataArrayTexture(null, size, size, depth);
-  t.format = float ? THREE.RedFormat : THREE.RGBAFormat; t.type = float ? THREE.FloatType : THREE.UnsignedByteType;
-  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = false;
-  t.magFilter = float ? THREE.NearestFilter : THREE.LinearFilter; t.minFilter = float ? THREE.NearestFilter : mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
-  // three.js sizes the storage from the number of levels it is told of, and is told there is nothing to send: the
-  // layers are written one at a time as tiles arrive (upload, below)
-  if (mips) t.mipmaps = Array.from({length: Math.floor(Math.log2(size)) + 1}, () => null);
-  t.source.dataReady = false; t.needsUpdate = true;
-  if (!float) t.anisotropy = 8;
-  return t;
 }
 
 // What every sensor's view shares: the index, the workers, and the broad tiles of the country kept ready in memory, so
@@ -183,9 +161,6 @@ export function createTileStore({slots = SLOTS} = {}) {
   let gone = false;
   const nodes = new Map(), free = Array.from({length: slots}, (_, i) => slots - 1 - i), arrived = [], asked = new Set();
   let building = 0;
-  const textures = {height: arrayTexture(TILE.H, slots, {float: true, mips: false}), normal: arrayTexture(TILE.N, slots), colour: arrayTexture(TILE.C, slots, {srgb: true}), cover: arrayTexture(TILE.C, slots), ways: arrayTexture(TILE.C, slots)};
-  const plain = new THREE.DataTexture(new Uint8Array([128, 128, 128, 128]), 1, 1, THREE.RGBAFormat);
-  let grit = plain; plain.needsUpdate = true;
   let clock = 0, version = 0;
 
   const open = () => library.open();
@@ -213,37 +188,22 @@ export function createTileStore({slots = SLOTS} = {}) {
       else { n.state = data.dropped ? 'none' : 'missing'; n.tries = (n.tries || 0) + 1; }
     });
   }
-  // Write what has arrived into the graphics card's arrays, a few tiles a picture. `renderer` must not be mid-draw.
-  function upload(renderer, most = 6) {
-    if (grit === plain && library.detail) {
-      const list = library.detail;
-      grit = new THREE.DataTexture(list[0], 512, 512, THREE.RGBAFormat);
-      grit.mipmaps = list.map((data, i) => ({data, width: 512 >> i, height: 512 >> i})); grit.generateMipmaps = false;
-      grit.wrapS = grit.wrapT = THREE.RepeatWrapping; grit.magFilter = THREE.LinearFilter; grit.minFilter = THREE.LinearMipmapLinearFilter; grit.anisotropy = 8; grit.needsUpdate = true;
-    }
+  // Keep a bounded working set for geometric queries and mesh generation.
+  function upload(_unused, most = 6) {
     if (!arrived.length) return 0;
-    const gl = renderer.getContext(), handles = {};
-    for (const [name, t] of Object.entries(textures)) { if (!renderer.properties.get(t).__webglTexture) renderer.initTexture(t); handles[name] = renderer.properties.get(t).__webglTexture; }
     let done = 0;
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     while (arrived.length && done < most) {
       const [n, data] = arrived[0];
-      // (open sea is not drawn, and takes no room on the card)
+      // (open sea needs no terrain slot)
       if (data.sea >= 1) { arrived.shift(); Object.assign(n, {state: 'ready', known: true, slot: -1, low: data.low, high: data.high, rough: data.rough, sea: 1, heights: data.height, cover: data.cover[2], picture: data.colour[2], used: clock}); version++; continue; }
       const slot = free.length ? free.pop() : evict();
       if (slot < 0) break;
       arrived.shift();
-      const write = (name, list, size) => { renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, handles[name]); list.forEach((a, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, slot, Math.max(1, size >> i), Math.max(1, size >> i), 1, gl.RGBA, gl.UNSIGNED_BYTE, a)); };
-      renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, handles.height);
-      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, slot, TILE.H, TILE.H, 1, gl.RED, gl.FLOAT, data.height);
-      write('normal', data.normal, TILE.N); write('colour', data.colour, TILE.C); write('cover', data.cover, TILE.C); write('ways', data.ways, TILE.C);
       Object.assign(n, {state: 'ready', known: true, slot, low: data.low, high: data.high, rough: data.rough, sea: data.sea, heights: data.height,
         // (a small copy of the cover stays here, for what plants or builds on the ground: 64 cells a side)
         cover: data.cover[2], picture: data.colour[2]});
       n.used = clock; done++; version++;
     }
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-    renderer.state.unbindTexture();
     return done;
   }
   // The slot of the tile unused for longest; none if every one is in this picture.
@@ -291,8 +251,8 @@ export function createTileStore({slots = SLOTS} = {}) {
     }
     return best;
   }
-  function dispose() { gone = true; for (const t of Object.values(textures)) t.dispose(); plain.dispose(); grit.dispose(); recent.length = misses.length = 0; nodes.clear(); }
-  return {open, build, node, childrenOf, want, upload, under, dispose, textures, get grit() { return grit; }, get state() { return gone ? 'none' : library.state; }, get relief() { return library.relief; }, get index() { return library.index; }, get arrived() { return arrived.length; }, get version() { return version; },
+  function dispose() { gone = true; recent.length = misses.length = arrived.length = 0; nodes.clear(); }
+  return {open, build, node, childrenOf, want, upload, under, dispose, get state() { return gone ? 'none' : library.state; }, get relief() { return library.relief; }, get index() { return library.index; }, get arrived() { return arrived.length; }, get version() { return version; },
     tick: () => { if (!(++clock % 600)) forget(); return clock; }, get clock() { return clock; }, pending: () => asked.size + arrived.length, building: () => building, held: () => slots - free.length, nodes};
 }
 // The height of a loaded tile at a place, metres, on the same two triangles a cell is drawn with.

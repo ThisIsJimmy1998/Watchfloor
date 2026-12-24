@@ -1,6 +1,6 @@
 // Play the start of a watch in a real browser against a local instance (the typed briefing, the four steps, the
 // playback speeds, a watch saved, left, gone back to, exported and imported, and the rest of the watch):
-//   python -m watchfloor.continuous_server &    then    npm run test:browser
+//   Start the Unreal QA launcher in another terminal, then run npm run test:browser
 // An isolated browser context owns the test save. Set WATCHFLOOR_URL to test another address and
 // WATCHFLOOR_CHROME to use an installed Chrome instead of Playwright's own Chromium.
 import { chromium, expect as baseExpect } from '@playwright/test';
@@ -13,14 +13,12 @@ import { km } from '../src/geo.js';
 import { sightOf } from '../src/blue-sight.js';
 import { toLocal } from '../src/world-frame.js';
 
-// Software WebGL is slow to start on a build machine: give every check time.
+// Allow time for cold terrain and native mesh uploads.
 const expect = baseExpect.configure({timeout: 90_000});
 const poll = check => expect.poll(check, {timeout: 90_000});
-const url = process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8765/';
+const url = process.env.WATCHFLOOR_URL || 'http://127.0.0.1:8876/';
 const chrome = process.env.WATCHFLOOR_CHROME;
-const browser = await chromium.launch(chrome
-  ? {executablePath: chrome, args: process.env.WATCHFLOOR_GPU ? ['--enable-gpu','--use-angle=metal'] : ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--no-sandbox']}
-  : {args: ['--enable-unsafe-swiftshader']});
+const browser = await chromium.launch({executablePath:chrome,args:['--disable-webgl']});
 try {
   const context = await browser.newContext({viewport: {width: 1366, height: 820}});
   const page = await context.newPage();
@@ -51,7 +49,7 @@ try {
   await expect(line.locator('.tx-whole')).toHaveText(world.briefing.speakers[0].line);
   await expect(line.locator('.tx-seen')).toHaveAttribute('aria-hidden', 'true');
   // Start the timing assertion from a fresh transmission even when loading
-  // the WebGL scene took longer than the first speaker's entire line.
+  // the Unreal scene took longer than the first speaker's entire line.
   await cast.locator('[data-chapter="0"]').click();
   await expect(cast).toHaveAttribute('data-typing', 'true');
   await poll(async () => (await said()).length).toBeGreaterThan(8);
@@ -75,15 +73,15 @@ try {
   await expect(button('Play briefing')).toBeVisible();
   await page.getByRole('button', {name: /SKIP TO LIVE EXERCISE/}).click();
   await expect(briefing).toBeHidden();
-  await poll(async () => (await state()).webgl).toBe(true);
+  await poll(async () => (await state()).nativeGlobe).toBeGreaterThan(0);
+  expect((await state()).unreal).toBe(true);
   expect((await state()).rate).toBe(1);
   await page.keyboard.press('p');
   await poll(async () => (await state()).t).toBeGreaterThan(0);
   expect((await state()).playing).toBe(true);
   // Freeze only through the test harness for reproducible frames and exact saved times.
   await page.evaluate(() => window.CA.test.pause());
-  // The globe's weather is the exercise's own field over the whole Earth, worked out on the graphics card: read
-  // back, it is the rules' density() to the last step an 8-bit texel can hold, inside the forecast area and out.
+  // Check the quantized fields submitted to Unreal against the exercise weather.
   await poll(async () => (await page.evaluate(() => window.CA.test.weatherCheck(160)))?.points).toBe(160);
   const sky = await page.evaluate(() => window.CA.test.weatherCheck(160));
   expect(sky.worstInForecastArea).toBeLessThan(.006);
@@ -450,24 +448,21 @@ try {
   });
   const apart = (a, b) => a.length !== b.length ? 1 : a.reduce((n, v, i) => n + (v !== b[i] ? 1 : 0), 0) / a.length;
   const still = async () => { let last = await pixels(); for (;;) { await page.waitForTimeout(700); const now = await pixels(); if (apart(now, last) === 0) return now; last = now; } };
-  // When using the optional renderer, compare two completed native
+  // Compare two completed Unreal
   // frames. A cold lens may still be uploading the first scene when
   // the browser's placeholder has already been steady for 700 ms.
-  const nativeLens = new URL(url).searchParams.get('unreal') === '1';
   const nativeStatus = () => page.evaluate(() => window.CA.test.sensor().stats());
-  if (nativeLens) await poll(async () => (await nativeStatus()).nativeSettled).toBe(true);
+  await poll(async () => (await nativeStatus()).nativeSettled).toBe(true);
   const held = await still(), heldAt = (await state()).t;
-  const sampleId = nativeLens ? (await nativeStatus()).nativeSample : null;
-  if (nativeLens) expect(sampleId).toBeGreaterThan(0);
+  const sampleId = (await nativeStatus()).nativeSample;
+  expect(sampleId).toBeGreaterThan(0);
   expect((await state()).playing).toBe(false);
   await page.evaluate(t => window.CA.test.seek(t), heldAt - 900);
   await poll(async () => apart(await pixels(), held)).toBeGreaterThan(.05);
   await page.evaluate(t => window.CA.test.seek(t), heldAt);
   await poll(async () => { const a = await aim(); return a.chosen === ride.pir.id && Math.round(a.field) === Math.round(site); }).toBe(true);
-  if (nativeLens) {
-    await poll(async () => (await nativeStatus()).nativeSettled).toBe(true);
-    expect((await nativeStatus()).nativeSample).toBe(sampleId);
-  }
+  await poll(async () => (await nativeStatus()).nativeSettled).toBe(true);
+  expect((await nativeStatus()).nativeSample).toBe(sampleId);
   await poll(async () => apart(await pixels(), held)).toBeLessThan(.002);
   // Zoom in to look, and take the exposure from there: the sensor collects the whole site frame all the same.
   for (let i = 0; i < 6; i++) await page.keyboard.press('+');

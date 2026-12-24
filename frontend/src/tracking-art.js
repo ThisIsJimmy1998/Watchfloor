@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import {daylightGLSL} from './night-light.js';
 import {paletteFor} from './blue-art.js';
 
 // Nose up in screen space. Keep the hangar's silhouettes, including a span
@@ -97,70 +96,3 @@ export function chartPolygons(coast) {
   }
   return rings;
 }
-
-// Pack land and two shallow-water bands into a single small chart texture.
-// Mipmapping keeps the irregular island edges quiet at global scale.
-export function chartAtlas() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 3072;
-  canvas.height = 1536;
-  const ctx = canvas.getContext('2d', {alpha:false});
-  ctx.setTransform(canvas.width/360, 0, 0, -canvas.height/180, canvas.width/2, canvas.height/2);
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  for (const [start,...rest] of chartPolygons(globalThis.CA_GEO?.coast110 || [])) {
-    ctx.moveTo(...start);
-    for (const point of rest) ctx.lineTo(...point);
-    ctx.closePath();
-  }
-  ctx.lineWidth = 1.08;
-  ctx.strokeStyle = '#0000ff';
-  ctx.stroke();
-  ctx.lineWidth = .44;
-  ctx.strokeStyle = '#00ffff';
-  ctx.stroke();
-  ctx.fillStyle = '#fff';
-  ctx.fill('evenodd');
-  return new THREE.CanvasTexture(canvas);
-}
-
-// Work in display colours for predictable contrast with the overlaid labels.
-// Blend grids at powers of five so the chart remains readable during a dolly.
-export const chartFragment = `
-varying vec2 vUv;
-varying vec3 vWorld;
-varying vec3 vNormal;
-uniform sampler2D atlas;
-uniform vec3 sunDir;
-uniform float spacing;
-float graticule(vec2 d) {
-  vec2 px = max(fwidth(d), vec2(.000001));
-  vec2 dist = abs(fract(d+.5)-.5)/px;
-  vec2 ink = (1.-smoothstep(vec2(.0),vec2(1.1),dist)) * (1.-smoothstep(.025,.09,px));
-  return max(ink.x,ink.y);
-}
-void main() {
-  vec3 n = normalize(vNormal);
-  float sun = dot(n,sunDir);
-  float light = ${daylightGLSL('sun')};
-  float edge = 1.-clamp(dot(n,normalize(cameraPosition-vWorld)),0.,1.);
-  vec3 atlasColor = texture2D(atlas,vUv).rgb;
-  float mask = atlasColor.r;
-  float shelf = (atlasColor.b + atlasColor.g) * .5 - mask;
-  float land = smoothstep(.32,.68,mask);
-  float rim = 1.-smoothstep(.04,.46,abs(mask-.5));
-  vec3 sea = mix(vec3(.026,.073,.122), vec3(.044,.163,.234), light);
-  vec3 shore = mix(vec3(.087,.166,.205), vec3(.12,.28,.305),light);
-  vec3 ink = vec3(.50,.77,.82);
-  vec3 color = mix(sea,shore,land) + rim*ink*.24 + shelf*vec3(.01,.061,.068);
-  color += vec3(.09,.04,.005)*(1.-smoothstep(.0,.14,abs(sun)));
-  vec2 degrees = (vUv-.5)*vec2(360.,180.);
-  vec2 cell = degrees / pow(5.,floor(spacing));
-  // Fade both line weights across each power of five.
-  float sharedGrid = graticule(cell*.2);
-  float grid = mix(graticule(cell),sharedGrid,fract(spacing));
-  float major = mix(sharedGrid,graticule(cell*.04),fract(spacing));
-  color += ink*(.113*grid + .056*major)*(1.-edge*edge);
-  color += ink*(.068*edge*edge + .35*pow(edge,16.));
-  gl_FragColor = vec4(color,1.);
-}`;

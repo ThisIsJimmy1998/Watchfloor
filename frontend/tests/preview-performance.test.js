@@ -7,35 +7,22 @@ import {captureIndex,sceneryBlocks} from '../src/sensor-blocks.js';
 import {movingCars} from '../src/moving-cars.js';
 import {setCurve} from '../src/earth-curve.js';
 
-test('busy graphics hardware never blocks input or queues another live frame', () => {
-  let complete = false, released = 0, flushed = 0;
-  const gl = {
-    TIMEOUT_EXPIRED: 9, SYNC_GPU_COMMANDS_COMPLETE: 1, isContextLost: () => false,
-    flush() { flushed++; },
-    fenceSync(code, flags) { assert.equal(code,1); assert.equal(flags,0); return {}; },
-    deleteSync() { released++; },
-    clientWaitSync(sync, flags, timeout) {
-      assert.equal(timeout,0);
-      assert.equal(flags,0);
-      return complete ? 1 : 9;
-    }
-  };
-  const pace = previewPace(gl);
+test('the native camera cannot block the clock indefinitely', () => {
+  let busy=true;
+  const pace=previewPace({busy:()=>busy});
   assert.ok(pace.ready(0));
   pace.submitted(0,true);
   assert.equal(pace.ready(16),false);
   assert.equal(pace.ready(32),false);
-  assert.equal(released,0);
-  complete=true;
+  busy=false;
   assert.ok(pace.ready(48));
-  assert.equal(released,1);
   assert.equal(pace.cost,48);
+  busy=true;
   pace.submitted(100,true);
-  pace.submitted(110,false);
+  assert.ok(pace.ready(620));
   pace.dispose();
   pace.dispose();
-  assert.equal(flushed,3);
-  assert.equal(released,3);
+  assert.ok(pace.ready(622));
 });
 
 test('live quality recovers in steps and paused imagery always gets the full canvas', () => {

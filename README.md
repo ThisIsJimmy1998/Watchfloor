@@ -7,7 +7,7 @@ the aircraft, ride the satellites' orbits, operate each collector's sensor,
 exploit the imagery yourself and report to the Commander before each deadline,
 while an opposing force and a White Cell work against your plan.
 
-On a Mac with Xcode and Unreal Engine 5.9, double-click **Launch Unreal Camera.command** to use the live 3D camera with the original game. See [camera setup and coverage](Unreal/README.md) for requirements, sensor behavior and local testing.
+**This branch requires Unreal Engine for every 3D view.** Both Mac launchers start WatchCamera. The original 2D interface handles controls, labels, tasking and reports. See [Unreal setup and verification](Unreal/README.md) and [Mac packaging](macos/README.md).
 
 > **Watchfloor is an unvalidated training game.** The places, bases and
 > satellites are real and named. The crisis, the units, the events and every
@@ -412,66 +412,22 @@ continuity. Parked vehicles and static displays stay put.
 
 ## Quick start
 
-Requires Python 3.10 or later and a browser with WebGL. No model API key is
-needed. The built browser assets are in the repository.
+On Mac, install Unreal Engine 5.9, Xcode with Metal tools, Node 22 or later and Python 3.10 or later. Open Xcode once, then start a local watch.
 
 ```bash
-git clone https://github.com/ThisIsJimmy1998/Watchfloor.git
+git clone --branch codex/unreal-only-rendering https://github.com/ThisIsJimmy1998/Watchfloor.git
 cd Watchfloor
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m watchfloor.continuous_server --port 8765
+bash "Launch Watchfloor.command"
 ```
 
-Open [Watchfloor locally](http://127.0.0.1:8765). The local application binds
-only to loopback, keeps browser sessions apart and saves each exercise under
-`runs/continuous/`. Stop it with Ctrl+C. If `APP_PASSCODE` is set the local
-server refuses to start; use the authenticated Streamlit host instead.
-
-The Streamlit launch opens the same game by default:
-
-```bash
-.venv/bin/python -m streamlit run watchfloor/app.py
-```
-
-Open [the watch](http://localhost:8501), or
-[the turn trainer](http://localhost:8501/?mode=trainer). The Mac launcher and
-`deploy/start.sh` start this host.
+Keep Terminal open during play. The launcher opens [the local game](http://127.0.0.1:8876/) and stores source-build exercises under `runs/continuous/`. Control-C stops the player. The packaged app uses its own save directory. No model API key is needed.
 
 **New exercise** in the outbrief draws another seed, and offers the heavy
 requirement load. A seed fixes the requirements, their ground truth, the
 weather, the day the satellites' orbits are flown on, the Red commander's
 disposition, the White Cell's events and every roll of the dice.
 
-The offline HTML includes 32 engine-generated seeds at the chosen requirement
-load. New Game favours unplayed seeds. The active seed survives a reload when
-browser storage is available. Load game can switch back to a bundled seed to
-open a matching save. The local server draws from the full seed range.
-
-To make one self-contained HTML file that plays in a browser with no server:
-
-```bash
-npm ci
-npm run build
-.venv/bin/python scripts/standalone.py dist/Coral-Sentry.html --seed 42
-```
-
-### Publishing the standalone file with GitHub Pages
-
-`.github/workflows/pages.yml` builds that file, plays its watch to the end and
-publishes it. It runs on a push to `main` or to
-`codex/watchfloor-continuous-world`. Two repository settings must be made by
-an owner first; a workflow cannot make them:
-
-1. **Settings > Pages > Build and deployment > Source: GitHub Actions.** Until
-   this is set the repository has no Pages site and nothing can be deployed.
-2. **Settings > Environments > github-pages > Deployment branches.** GitHub
-   allows only the default branch to deploy. To publish from
-   `codex/watchfloor-continuous-world`, add it there.
-
-The workflow's first job reads the Pages setting and stops with these
-instructions if it is missing, before anything is built. Pages on a public
-repository is a public web address.
+The earlier single-file HTML, GitHub Pages and Streamlit launch paths cannot supply the required 3D frames. They remain useful for the legacy trainer and simulation checks. Use a Mac launcher to play the full watch.
 
 ## Where your work is kept
 
@@ -578,10 +534,10 @@ watch, play on, go back to the save, export and import it, reload, read the
 outbrief):
 
 ```bash
-.venv/bin/python -m watchfloor.continuous_server &
 npx playwright install chromium
-npm run test:browser
-npm run test:fpv
+npm run test:protocol
+# With the isolated Unreal QA player running in a separate terminal
+npm run test:unreal
 ```
 
 `scripts/verify_local.py` compares a running local application with this

@@ -1,24 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {PerspectiveCamera, Raycaster, Sphere, Triangle, Vector2, Vector3} from 'three';
-import {photoScreen} from '../src/planet-ray.js';
+import {PerspectiveCamera, Raycaster, Sphere, Vector2, Vector3} from 'three';
 import {frameCameraEarth, geodeticPosition} from '../src/world.js';
 
 const corners = [[-1,-1], [1,-1], [-1,1], [1,1]];
 
-test('one front-facing photo primitive covers the viewport without an internal seam', () => {
-  const geometry = photoScreen();
-  const indices = Array.from(geometry.index.array);
-  assert.equal(indices.length, 3);
-  const triangle = new Triangle(...indices.map(i =>
-    new Vector3().fromBufferAttribute(geometry.attributes.position, i)));
-  assert.equal(triangle.getNormal(new Vector3()).z, 1);
-  for (const [x,y] of corners) assert.ok(triangle.containsPoint(new Vector3(x,y,0)));
-  geometry.dispose();
-});
-
-// Independent CPU check of the perspective/depth convention used in the
-// fragment shader, compared against Three's ray caster and projection.
+// Independent CPU check of the perspective/depth convention used by
+// WatchGlobe.cpp for the unprojected Earth photos and native map.
 function trace(camera, x, y, radius) {
   const m = camera.projectionMatrix.elements;
   const slope = new Vector3((x+m[8])/m[0],(y+m[9])/m[5],-1);

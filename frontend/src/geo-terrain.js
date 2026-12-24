@@ -475,8 +475,8 @@ function rangeMaterial(uniforms) {
 
 // ------------------------------------------------------------------------------------------------------ the engine
 export function createGeoTerrain(store = createTileStore()) {
-  const uniforms = {gRelief: {value: null}, gHeight: {value: store.textures.height}, gNormal: {value: store.textures.normal}, gColour: {value: store.textures.colour}, gCover: {value: store.textures.cover}, gWays: {value: store.textures.ways},
-    gDetail: {value: store.grit}, wfCanopyMap: canopyUniform(), wfSensor: look.sensor, gLights: {value: 0}, gSnow: {value: 0}, gShore: {value: null}, gShoreBox: {value: new THREE.Vector4()}, gSky: {value: new THREE.Color(.3, .38, .5)}, gSight: {value: new THREE.Vector4()},
+  const uniforms = {gRelief: {value: null},
+    wfCanopyMap: canopyUniform(), wfSensor: look.sensor, gLights: {value: 0}, gSnow: {value: 0}, gShore: {value: null}, gShoreBox: {value: new THREE.Vector4()}, gSky: {value: new THREE.Color(.3, .38, .5)}, gSight: {value: new THREE.Vector4()},
     gRunway: {value: Array.from({length: 4}, () => new THREE.Vector4())}, gHalfWidth: {value: new THREE.Vector4(0, 0, 0, 0)},
     gPadBox: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gPadBend: {value: Array.from({length: PADS}, () => new THREE.Vector4())}, gPadTurn: {value: Array.from({length: PADS}, () => new THREE.Vector4(0, 0, 1, 0))}, gHole: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))},
     gEdge: {value: Array.from({length: PADS}, () => new THREE.Vector4(1, 1, -1, -1))}, gEdgeColour: {value: new THREE.Color(0x68735a)}, gRims: {value: null}};
@@ -651,7 +651,6 @@ export function createGeoTerrain(store = createTileStore()) {
     for (const [n] of found.wants) store.want(n);
     ready = !!store.relief || found.whole;
     pads = places;
-    uniforms.gDetail.value = store.grit;
     uniforms.gLights.value = lights;
     uniforms.gSky.value.setRGB(.34, .43, .56).multiplyScalar(daylight);
     // A free camera used to carve a travelling cone out of the mountain

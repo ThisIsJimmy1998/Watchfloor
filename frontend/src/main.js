@@ -204,7 +204,7 @@ function build() {
   mountStillButton(tools, async () => {
     const run = S;
     try { run.world.update(run.clock.t, mapOptions()); const {width, height} = await run.world.saveStill(); if (S === run) toast(`PNG download started · ${width} × ${height}`); }
-    catch (error) { console.error('Cannot save this view', error); if (S === run) toast('Could not save the 3D view. Check WebGL and try again.', true); }
+    catch (error) { console.error('Cannot save this view', error); if (S === run) toast('Could not save the 3D view. Check the Unreal renderer and try again.', true); }
   });
   tools.append(button('Hide map controls', icon('expand'), () => { S.options.cinematic = !S.options.cinematic; shell.classList.toggle('cinematic', S.options.cinematic); }, 'wf-tool'));
 
@@ -1352,7 +1352,7 @@ function openCamera(sourceId, preferred, {ahead = false, switching = false} = {}
       }});
     if (isAircraft(source)) { S.radio.attach(S.shell.querySelector('.cam-radio')); checkIntercept(S.clock.t); }
     showAirBrief(airCasesAt(sim(), S.clock.t).find(row => !row.sent && !S.dismissedAir?.has(row.sighting.id))?.sighting);
-  } catch (error) { console.error('Sensor unavailable', error); endCamera(); S.cameraCache?.clear(); toast('The sensor view needs WebGL. Enable it to operate a sensor.', true); }
+  } catch (error) { console.error('Sensor unavailable', error); endCamera(); S.cameraCache?.clear(); toast('The sensor view needs Unreal. Reopen Watchfloor using the Unreal launcher.', true); }
 }
 // First-phase exploitation of one delivered image.
 async function openExploit(shotId, {back} = {}) {

@@ -1,11 +1,10 @@
 import {subsolar} from './geo.js';
-import {daylightGLSL, duskGLSL} from './night-light.js';
-import {aircraftIcon, aircraftPinSize, aircraftRotation, chartAtlas, chartFragment} from './tracking-art.js';
-import {previewPace} from './preview-pace.js';
+import {aircraftIcon, aircraftPinSize, aircraftRotation} from './tracking-art.js';
+import {createNativeView} from './native-view.js';
 import {saveWorldStill} from './world-still.js';
 import {createCoverage} from './coverage.js';
 import {createSites} from './site-layer.js';
-import {createWideWeather, wideWeatherShader, chartVertex as weatherChartVertex, chartFragment as weatherChartFragment} from './wide-weather.js';
+import {createWideWeather} from './wide-weather.js';
 // The watch hands each aircraft its replayed route with two answers attached: whether it is on the
 // ground at a time, and when it was lost. OPFOR units are drawn as sites, never as tracks.
 const cameraName = asset => asset.name;
@@ -14,7 +13,7 @@ const isReturning = () => false;
 const aircraftLost = (payload, id, t) => { const a = (payload.assets || []).find(x => x.id === id); return a?.lostAt != null && t >= a.lostAt; };
 const visibilityAt = () => new Map(), aliasFor = (payload, id) => id;
 const redFlight = () => null, redAirIcon = () => '', redAirPinSize = () => 0;
-const createSkyStage = () => () => {}, createTransitLight = () => () => {}, createMapPass = () => () => null, passWindow = () => null;
+const createMapPass = () => () => null, passWindow = () => null;
 /**
  * Continuous globe renderer. Positions are Earth-fixed, kilometres are converted
  * at the boundary, and every world animation is a pure function of exercise time.
@@ -22,8 +21,6 @@ const createSkyStage = () => () => {}, createTransitLight = () => () => {}, crea
  */
 import * as THREE from 'three';
 import {stars as starCatalogue, siderealTime, tintOf} from './star-catalogue.js';
-import { coastShader, coastTexture } from './coast.js';
-import {photoScreen, photoVertex, planetCoordinates} from './planet-ray.js';
 
 const R = 100, MIN_RANGE = 7;
 const KM = R / 6371.0088;
@@ -32,13 +29,6 @@ const UP = new THREE.Vector3(0, 1, 0);
 const COLORS = { blue: 0x75dcff, red: 0xff795d, neutral: 0xe9c988 };
 const tmp = new THREE.Vector3();
 const clamp = THREE.MathUtils.clamp;
-
-// Choose a map before decoding. Resizing the large JPEG after loading it
-// would still require a full-resolution image on memory-limited devices.
-export function nightAtlas(maxSize, memoryGB) {
-  return maxSize >= 13500 && (memoryGB == null || memoryGB > 4)
-    ? 'earth-lights.jpg' : 'earth-lights-small.jpg';
-}
 
 export function geodeticPosition(lat, lon, alt = 0, out = new THREE.Vector3()) {
   const a = lat * RAD, b = lon * RAD, r = R + alt * KM;
@@ -72,352 +62,6 @@ function watchEpoch(payload) {
   return Number.isFinite(epoch) ? epoch : Date.UTC(2026, 0, 1);
 }
 
-const worldVertex = `
-varying vec2 vUv;
-varying vec3 vWorld;
-varying vec3 vNormal;
-void main() {
- vUv = uv;
- vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
- vNormal = normalize(mat3(modelMatrix) * normal);
- gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
-}`;
-// Bake seamless, illustrative relief once. The tile contains east/north slope,
-// a smooth flow field and ridge height. Its mip levels average out distant
-// slopes, so the shader can layer detail without tracing hills per pixel.
-function reliefTexture() {
-  const size = 256, mask = size - 1;
-  const random = seededRandom(76217);
-  const lattice = Float32Array.from({length: size * size}, () => random() * 2 - 1);
-  const heights = new Float32Array(lattice.length);
-  const data = new Uint8ClampedArray(lattice.length * 4);
-  function noise(x, y, period) {
-    const i = Math.floor(x), j = Math.floor(y), wrap = period - 1;
-    const a = i & wrap, b = (i + 1) & wrap, c = (j & wrap) * size, d = ((j + 1) & wrap) * size;
-    x -= i; y -= j;
-    x *= x * (3 - 2 * x); y *= y * (3 - 2 * y);
-    return (lattice[a+c] * (1-x) + lattice[b+c] * x) * (1-y)
-         + (lattice[a+d] * (1-x) + lattice[b+d] * x) * y;
-  }
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const i = y * size + x;
-    const dx = 10 * noise(x/32, y/32, 8) + 3 * noise(x/8, y/8, 32);
-    const dy = 10 * noise(y/32 + 3, x/32, 8) + 3 * noise(y/8 + 5, x/8, 32);
-    let h = 0;
-    for (let period = 8; period <= 128; period *= 2) {
-      const scale = period / size;
-      const ridge = 1 - Math.abs(noise((x+dx)*scale, (y+dy)*scale, period));
-      h += ridge * ridge * (4 / period);
-    }
-    heights[i] = h;
-    data[i*4+2] = 128 + 10 * dx;
-    data[i*4+3] = 255 * h;
-  }
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const i = y * size + x;
-    data[i*4] = 128 + 560 * (heights[y*size + ((x-1)&mask)] - heights[y*size + ((x+1)&mask)]);
-    data[i*4+1] = 128 + 560 * (heights[((y-1)&mask)*size+x] - heights[((y+1)&mask)*size+x]);
-  }
-  const map = new THREE.DataTexture(new Uint8Array(data.buffer), size, size);
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.magFilter = THREE.LinearFilter;
-  map.minFilter = THREE.LinearMipmapLinearFilter;
-  map.generateMipmaps = map.needsUpdate = true;
-  return map;
-}
-const earthFragment = `
-${coastShader}
-uniform sampler2D dayMap;
-uniform sampler2D pacificMap;
-uniform float pacificReady;
-uniform sampler2D reliefMap;
-uniform sampler2D nightMap;
-uniform vec3 sunDir;
-uniform float time;
-uniform bool transit;
-uniform float cloudShadow;
-uniform bool tracking;
-${planetCoordinates}
-${wideWeatherShader}
-void main() {
- surfacePoint(100.);
- vec3 n = normalize(vNormal);
- vec3 viewDir = normalize(cameraPosition - vWorld);
- float ndl = dot(n, sunDir);
- float sun = max(ndl, 0.);
- float daylight = ${daylightGLSL('ndl')};
- float mu = clamp(dot(n, viewDir), 0., 1.);
- vec3 east = normalize(vec3(n.z, 0., -n.x) + vec3(1e-6,0.,0.));
- vec2 light = vec2(dot(east, sunDir), dot(cross(n, east), sunDir));
-
- // Match both December mosaics in geographic coordinates. Ease from the
- // global mip chain into the finer Pacific tile before zoom reveals texels.
- vec2 p = vUv * vec2(1., .5);
- float pixel = length(fwidth(p));
- float detail = 1. - smoothstep(.5, 2.2, pixel * 5400.);
- vec2 geoUv = vec2(fract(vUv.x), vUv.y);
- vec2 ll = geoUv * vec2(360.,180.) - vec2(180.,90.);
- vec2 point = ll - vec2(100.,1.);
- vec2 inside = min(point, vec2(42.,33.)-point);
- vec2 region = point / vec2(42.,33.);
- float inset = smoothstep(0.,2.,min(inside.x,inside.y)) * detail * pacificReady;
- vec3 photo = mix(texture2D(dayMap,vUv).rgb, texture2D(pacificMap,region).rgb, inset);
- vec3 local = mix(textureLod(dayMap,vUv,1.3).rgb, textureLod(pacificMap,region,1.55).rgb, inset);
- // The open ocean in this composite is almost black. Preserve the visible
- // sediments, turquoise shallows and small islands in the original data.
- float blue = photo.b - max(photo.g, photo.r);
- float water = max(smoothstep(.001,.006,blue), 1.-smoothstep(.001,.007,max(photo.r,photo.g)));
- water *= 1.-smoothstep(.044,.14,photo.r);
- vec3 coast = regionalCoast(geoUv, pixel * 360.);
- float ocean = mix(water, 1. - coast.r, coast.g * detail * (1.-.85*inset));
- float luma = dot(photo, vec3(.213,.715,.072));
- vec3 land = mix(photo,vec3(luma),.18) + (photo-local) * .19 * detail;
- land = max(land * vec3(1.23,1.20,1.19), vec3(.005,.01,.007));
- vec4 swell = texture2D(reliefMap, p * 9.) - .5;
- vec4 ripples = texture2D(reliefMap, mat2(101.,-42.,42.,101.) * p + .1*swell.ba) - .5;
- float flow = swell.b + .45*ripples.b;
- vec3 sea = vec3(.0045,.017,.034) * (1. + .26*flow)
-          + min(photo,vec3(.034,.091,.102)) * vec3(.64,.94,.84);
- // The land, shelf and sandbars stay fixed in map space. Integer tile
- // counts keep each layer continuous across the longitude seam.
- float sparkle = 0.;
- vec3 waterNormal = n;
- if (transit) {
-   vec4 shoal = texture2D(reliefMap, p*147. + .36*swell.ba) - .5;
-   vec4 ridge = texture2D(reliefMap, mat2(437.,-213.,213.,437.)*p + .19*shoal.ba) - .5;
-   vec4 grain = texture2D(reliefMap, mat2(2507.,1081.,-1081.,2507.)*p + .14*ridge.ba) - .5;
-   // Rotate the sampled slopes back to east/north before lighting them.
-   // Smaller ridges soften into the lowlands near the water.
-   vec2 hills = .68*shoal.rg + mat2(.9,.44,-.44,.9)*ridge.rg
-              + mat2(.49,-.21,.21,.49)*grain.rg;
-   float relief = 1. - .58*coast.g;
-   float shade = clamp(dot(light,hills),-.73,.73) * smoothstep(-.04,.24,ndl);
-   land *= 1. + relief*(.55*shade + .25*ridge.a) + .17*grain.a;
-   land *= 1. + vec3(.27,.11,.06) * (ridge.b + .46*grain.b);
-
-   // Green shallows can be brighter than the blue channel. Recover
-   // their water texture only on the seaward side of the mapped shore.
-   float clearWater = smoothstep(.006,.042,photo.b-photo.r);
-   ocean = max(ocean,coast.g*(1.-coast.r)*clearWater);
-   float banks = .55*shoal.b + .29*ridge.a + .16*grain.b;
-   float shelf = coast.g * smoothstep(-.25,.55,coast.b+.36*banks);
-   float jade = smoothstep(-.46,.54,flow + banks);
-   sea += mix(vec3(.001,.008,.024),vec3(.004,.048,.065),jade)
-        + vec3(.012,.138,.094)*shelf*(1.+.57*banks);
-   // Elongate broad crests across the wind. The shorter crossing sea
-   // travels more slowly. Both phases use the watch clock in seconds.
-   vec2 wind = normalize(wxWind.xy + vec2(1.e-9,0.));
-   mat2 basis = mat2(wind, vec2(-wind.y,wind.x));
-   vec2 drift = wxWind.xy * time / 360.;
-   vec4 wave = texture2D(reliefMap, ((p - drift)*basis)*vec2(1120.,407.) + .22*shoal.ba) - .5;
-   vec4 chop = texture2D(reliefMap, mat2(1540.,651.,-774.,1150.)*(p - .57*drift) + .13*wave.ba) - .5;
-   vec2 slope = basis*wave.rg + .68*chop.gr;
-   float crest = dot(slope,wind);
-   waterNormal = normalize(n + (.066+.14*wxWind.z)*(east*slope.x + cross(n,east)*slope.y));
-   float surf = coast.g * (1.-smoothstep(.012,.092,abs(coast.b-.44+.065*banks)));
-   sparkle = ocean * ((.09+.52*wxWind.z)*smoothstep(.31,.72,crest)
-           + surf*smoothstep(-.24,.33,crest+.36*wave.a));
-   sea *= 1. + .29*shoal.a + .19*ridge.a + .28*crest + .16*chop.a;
-   sea += vec3(.092,.13,.12)*surf;
- }
- #ifdef CAMERA_EARTH
- // Beyond the finest mosaic level, soften the rectangular colour blocks
- // with smaller, map-anchored ridges. Mip filtering removes the finest
- // slopes before a high frequency can shimmer during a pan.
- float closeView = 1. - smoothstep(.000004, .000035, pixel);
- if (closeView > 0.) {
-   vec4 folds = texture2D(reliefMap, mat2(857.,397.,-397.,857.) * p + .23*ripples.ba) - .5;
-   vec4 scrub = texture2D(reliefMap, mat2(3403.,-2186.,2186.,3403.) * p + .14*folds.ba) - .5;
-   vec4 tuft = texture2D(reliefMap, mat2(14234.,8311.,-8311.,14234.) * p + .19*scrub.ba) - .5;
-   vec2 slope = mat2(.91,-.42,.42,.91)*folds.rg
-              + mat2(.84,.54,-.54,.84)*scrub.rg + .76*tuft.rg;
-   float exposure = clamp(dot(slope,light),-.63,.63);
-   float cover = .49*scrub.b + .36*tuft.b + .25*folds.b;
-   land *= 1. + closeView*(.53*exposure + .32*scrub.a + .26*tuft.a
-              + vec3(.56,.28,.14)*cover);
-
-   // Break up broad swells with short wind ripples. Restrict foam to
-   // broken crests, and keep the underlying water dark out of the sun.
-   vec2 breeze = wxWind.xy * time / 360.;
-   vec4 wavelets = texture2D(reliefMap,mat2(2987.,1415.,-3565.,6384.)*(p - .41*breeze)
-                    + .18*folds.ba) - .5;
-   vec4 spray = texture2D(reliefMap,mat2(17159.,-8529.,9461.,33243.)*(p - .23*breeze)
-                    + .1*wavelets.ba) - .5;
-   float chop = wavelets.g + .74*spray.r + .36*scrub.g;
-   float comb = smoothstep(.3,.72,chop+.34*folds.a);
-   waterNormal = normalize(waterNormal + closeView * .083 *
-                 (east*wavelets.r + cross(n,east)*chop));
-   sparkle *= mix(1.,smoothstep(-.21,.5,chop+.52*spray.b),closeView);
-   sea *= 1. + closeView*(.24*chop + .18*wavelets.a + .1*folds.b);
-   sea += closeView*vec3(.034,.067,.084)*comb*(.24+1.4*wxWind.z);
- }
- #endif
- vec3 day = mix(land, sea, ocean);
-
- // Intersect the ray toward the sun with the cloud shell (radius 1.0012
- // in Earth radii). Rotate the tangent displacement into map coordinates.
- float path = .00240144 / (sqrt(sun*sun + .00240144) + sun);
- vec2 cloudUv = vUv + light * path / vec2(6.283185 * max(.12, length(n.xz)), 3.141593);
- // The shadow is cast by the exercise's own cloud: the bank the sun's ray meets on its way down.
- vec2 unusedSlope;
- vec3 bank = bankAt(cloudUv, unusedSlope, 0.);
- float shadow = cloudShadow * bank.x * (.64 + .36*bank.y);
- // The sea under the weather: a wind sea that runs before the watch's wind, rougher and greyer under
- // the rain bands, where the sun's path breaks up and whitecaps lift the water's tone.
- float squall = smoothstep(.5, .9, bank.z) * cloudShadow;
- vec2 windUv = wxWind.xy * time / 360.;
- vec4 windSea = texture2D(reliefMap, mat2(313.,-131.,131.,313.)*(p - 40.*windUv) + .12*ripples.ba) - .5;
- float chopiness = (.35 + .65*wxWind.z) * (1. + 1.6*squall);
- waterNormal = normalize(waterNormal + .012*chopiness*(east*windSea.r + cross(n,east)*windSea.g));
- sea *= 1. + ocean*(.22*chopiness*windSea.a + .5*squall);
- sea += ocean*squall*vec3(.012,.017,.02)*(1. + 2.*windSea.b);
- day = mix(land, sea, ocean);
- vec3 lit = day * (.15 + .85 * sqrt(sun));
- vec3 halfDir = normalize(sunDir + viewDir);
- float glint = pow(max(dot(waterNormal, halfDir), 0.), mix(188., 70., squall)) * ocean * smoothstep(0., .2, sun) * (1. - .55*squall);
- lit += vec3(.44, .42, .38) * glint * (1. + .77*flow + .39*ripples.a);
- lit *= 1. - .49 * shadow;
- // NASA Black Marble grayscale, equirectangular like the day mosaics.
- // Sample the observed footprint before wrapping longitude so that the
- // antimeridian doesn't make the sampler average an entire hemisphere.
- float intensity = texture2D(nightMap, vUv).r;
- float width = float(textureSize(nightMap, 0).x);
- float footprint = max(pixel * .7071, 1. / width);
- // Let adjacent bright districts contribute a soft halo. Match its extent
- // in degrees on both resolutions, and in screen pixels farther from Earth.
- float lod = log2(width * max(.20/360., footprint * 1.65));
- float district = textureLod(nightMap, vUv, lod).r;
- float distanceFade = smoothstep(.04, .52, footprint * 360.);
- float core = max(0., (intensity-.024)/.976);
- float density = smoothstep(.015, .44, district);
- // Suppress isolated offshore lights and stop the coarse light grid from
- // filling bays. From orbit, retain small islands inside a mixed pixel.
- float landCover = mix(1.-ocean, coast.r, coast.g);
- float shore = mix(landCover, 1., distanceFade);
- float power = mix(1.67, .85, distanceFade);
- float glow = pow(core,power) * (.26 + .74*density) * shore;
- // At close range the brightest cells saturate in the source mosaic.
- // Modulate their brightness with local daylight contrast and fixed grain
- // inside the observed footprint. This adds texture, never new sources.
- float closeLights = 1.-smoothstep(.003,.025,pixel*360.);
- float contrast = dot(photo-local,vec3(.36,.53,.11));
- float grain = texture2D(reliefMap, mat2(271.,-54.,54.,271.)*p).r - .5;
- float blocks = clamp(.61 + 3.*contrast + 1.25*grain + .78*ripples.g, .08, 1.2);
- glow *= mix(1., blocks, closeLights);
- float haze = district * density * (.14 + .86*shore);
- vec3 dark = day * vec3(.024, .052, .093) + vec3(.001,.002,.005);
- // Warm suburbs and paler, brighter cores. The camera-facing cloud shell
- // provides the occlusion. The sun-projected shadow is displaced at dusk.
- vec3 lamps = glow * mix(vec3(.48,.16,.033),vec3(.87,.56,.29),core*core)
-       + haze * vec3(.12,.046,.012);
-
- if (transit) {
-   lit += vec3(.38,.46,.49) * sparkle * (.13 + .58*sun + glint);
-   dark += day * vec3(.064,.12,.21) + vec3(.016,.028,.046)*sparkle;
- }
- #ifdef CAMERA_EARTH
- // The Wide camera looks down, so first and last light travel across
- // terrain and water instead of adding a sun disc to the picture.
- float grazing = exp(-abs(ndl-.045)*11.);
- lit *= mix(vec3(1.),vec3(1.65,.73,.44),grazing);
- lit += vec3(.066,.021,.005)*grazing*(.36 + ocean*.48 + glint)*(1.-.7*shadow);
- #endif
- if (tracking) {
-   // Retain the coast in blue moonlight. Let the low sun warm the last
-   // sliver of terrain and cast a copper reflection over the water.
-   dark += day * vec3(.048,.082,.11) + vec3(.001,.003,.007);
-   float low = exp(-abs(ndl-.035)*12.);
-   lit *= mix(vec3(1.),vec3(1.54,.86,.56),low);
-   lit += low * vec3(.08,.029,.007) * (.38 + glint);
- }
- vec3 color = mix(dark, lit, daylight) + lamps * ${duskGLSL('ndl')};
-
- // A short sightline sees less air. Near the limb the longer optical
- // path attenuates the surface and replaces it with scattered skylight.
- float air = (1. - exp(-length(cameraPosition - vWorld) * 4.)) / sqrt(mu*mu + .006);
- float dusk = exp(-abs(ndl) * 13.);
- vec3 scatter = mix(vec3(.19, .36, .69), vec3(.44, .19, .09), dusk);
- scatter *= smoothstep(-.15, .08, ndl) * (.43 + .57 * sqrt(sun));
- if (tracking) {
-   scatter += dusk * vec3(.23,.058,.009) * smoothstep(-.16,0.,ndl);
-   air *= mix(1.25,.62,mu);
- }
- color = mix(color, scatter, 1. - exp((transit ? -.025 : -.088) * air));
- gl_FragColor = vec4(color, 1.);
- #include <tonemapping_fragment>
- #include <colorspace_fragment>
-}`;
-const atmosphereFragment = `
-uniform vec3 sunDir;
-uniform float strength;
-uniform float atmosphereFade;
-varying vec3 vWorld;
-varying vec3 vNormal;
-void main() {
- vec3 n = normalize(vNormal);
- vec3 v = normalize(cameraPosition - vWorld);
- float ndl = dot(n, sunDir);
- // Fade out with altitude above the geometric horizon, across both shells.
- float altitude = max(0., length(cross(vWorld, v)) - 100.);
- float rim = exp(-4.5 * altitude);
- // Feather both shells to their silhouette, including the photo view.
- float edge = max(.001, length(vWorld) - 100.);
- rim *= atmosphereFade * (1. - smoothstep(.7 * edge, edge, altitude));
- float day = smoothstep(-.17, .29, ndl);
- float dawn = exp(-abs(ndl) * 12.);
- vec3 col = mix(vec3(.115, .31, .68), vec3(.67, .26, .095), dawn);
- gl_FragColor = vec4(col, rim * strength * (.065 + .935 * day));
- #include <tonemapping_fragment>
- #include <colorspace_fragment>
-}`;
-// The cloud of the globe is the exercise's weather (wide-weather.js): no photograph of some other day's sky.
-const cloudFragment = `
-uniform sampler2D reliefMap;
-uniform vec3 sunDir;
-uniform float time;
-uniform float opacity;
-${planetCoordinates}
-${wideWeatherShader}
-void main() {
- surfacePoint(100.12);
- vec3 n = normalize(vNormal);
- float ndl = dot(n, sunDir);
- float dist = length(cameraPosition - vWorld);
- vec3 east = normalize(vec3(n.z,0.,-n.x) + vec3(1e-6,0.,0.));
- vec2 light = vec2(dot(sunDir,east), dot(sunDir,cross(n,east)));
- // The two finest sizes of billow come in as the camera nears and a pixel can hold them.
- float fine = 1. - smoothstep(.012, .09, length(fwidth(vUv * vec2(360.,180.))));
- vec2 slope;
- vec3 bank = bankAt(vUv, slope, fine);
- if (bank.x <= .004) discard;
- // Compare heights along the projected sunlight. Low light makes the
- // lee side of a tall turret fall into the shadow of the next one.
- vec2 towardSun = light * mix(.078,.018,smoothstep(.02,.72,ndl)) / vec2(360.*max(.18,length(n.xz)),180.);
- vec2 unusedSlope;
- vec3 neighbour = bankAt(vUv + towardSun, unusedSlope, 0.);
- float lee = smoothstep(.03,.4,neighbour.y - bank.y) * neighbour.x;
- float lit = clamp(.23 + .86*bank.y + 1.32*dot(slope,light) - .83*lee, .03, 1.35);
- float twilight = exp(-abs(ndl-.015)*11.);
- float highSun = smoothstep(-.10,.18,ndl + .045*bank.y);
- vec3 skylight = mix(vec3(.012,.021,.046), vec3(.072,.124,.21), highSun);
- vec3 beam = mix(vec3(1.18,1.2,1.23),vec3(1.74,.43,.09),twilight);
- vec3 col = skylight * (.64+.42*bank.y) + beam*lit*highSun*(.33+.67*sqrt(max(ndl,0.)));
- if (!gl_FrontFacing) col *= .38;
- col += vec3(.39,.46,.77) * stormLight(vUv,bank.z,slope);
- // Fade the shell around the camera to avoid an opaque sheet on descent.
- float coverage = bank.x * smoothstep(.035,1.35,dist);
- gl_FragColor = vec4(col, coverage * min(1., 1.23*opacity));
- #include <tonemapping_fragment>
- #include <colorspace_fragment>
-}`;
-
-function seededRandom(seed = 42) {
-  let x = seed >>> 0;
-  return () => { x = (1664525 * x + 1013904223) >>> 0; return x / 4294967296; };
-}
-function plainTexture(r, g, b) {
-  const tex = new THREE.DataTexture(new Uint8Array([r, g, b, 255]), 1, 1); tex.needsUpdate = true; return tex;
-}
 function makeLine(points, color, opacity = 0.35, dashed = false) {
   const geo = new THREE.BufferGeometry().setFromPoints(points);
   const mat = dashed ? new THREE.LineDashedMaterial({ color, transparent: true, opacity, dashSize: 0.5, gapSize: 0.25, depthWrite: false }) : new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
@@ -494,29 +138,24 @@ export function frameCameraEarth(photoCamera, point, zoom, transit = false) {
   photoCamera.updateProjectionMatrix();
 }
 
-// Keep the photo in a separate canvas. Even if copying it fails, restore the
-// map's size, pixel density and scene before returning to the browser.
-export function copyCameraEarth(renderer, ctx, photoScene, photoCamera, scene, camera) {
-  // Reuse the drawing buffer whenever it holds a useful 16:9 crop. Only
-  // tiny or collapsed charts need a temporary full-size allocation.
-  const {x:width, y:height} = renderer.getSize(new THREE.Vector2());
-  const {width:w, height:h} = ctx.canvas;
-  const ratio = renderer.getPixelRatio();
-  const scale = Math.min(1, Math.floor(width*ratio)/w, Math.floor(height*ratio)/h);
-  const crop = scale >= .6;
-  const cw = Math.floor(w*scale), ch = Math.floor(h*scale);
-  try {
-    if (crop) renderer.setViewport(0, 0, cw/ratio, ch/ratio);
-    else renderer.setDrawingBufferSize(w, h, 1);
-    renderer.render(photoScene, photoCamera);
-    if (crop) ctx.drawImage(renderer.domElement, 0, renderer.domElement.height-ch, cw, ch, 0, 0, w, h);
-    else ctx.drawImage(renderer.domElement, 0, 0);
-    return ctx.canvas;
-  } finally {
-    if (crop) renderer.setViewport(0, 0, width, height);
-    else renderer.setDrawingBufferSize(width, height, ratio);
-    if (!renderer.getContext().isContextLost()) renderer.render(scene, camera);
-  }
+
+// One immutable sphere is shared by planning, stills, and the orbit camera.
+// Unreal shades its captured depth with the two Earth mosaics, the night
+// atlas, the watch's solar vector, and the moving weather field.
+export function createPlanet() {
+  const scene = new THREE.Scene();
+  const sphere = new THREE.Mesh(new THREE.SphereGeometry(R,384,256), new THREE.MeshBasicMaterial());
+  sphere.name = 'Earth';
+  scene.add(sphere);
+  return scene;
+}
+
+// A photograph has a separate native request and never changes the live
+// viewport or borrows a pending frame from a different pose.
+export async function copyCameraEarth(renderer, scene, camera, options, width, height) {
+  renderer.setSize(width, height, false);
+  renderer.render(scene, camera.clone(), options);
+  return renderer.flush();
 }
 
 // Only the current preset buttons can choose a destination. No geographic
@@ -600,180 +239,56 @@ export function worldFrames() {
 
 export function createWorld(container, payload, callbacks = {}) {
   const frames=worldFrames();
-  let renderer;
-  try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' }); }
-  catch (error) {
-    const notice = document.createElement('div'); notice.className = 'world-fallback'; notice.setAttribute('role', 'status');
-    notice.textContent = '3D view unavailable. Enable WebGL 2 or hardware acceleration. The exercise timeline and collection controls remain available.';
-    notice.style.cssText = 'position:absolute;inset:25%;display:grid;place-items:center;color:#b4cad4;text-align:center;line-height:1.7;font:16px system-ui'; container.appendChild(notice);
-    callbacks.onStatus?.('WebGL 2 unavailable — timeline mode');
-    return { update() {}, resize() {}, setView() {}, focus() {}, setPayload() { return false; }, renderCameraEarth() { return null; }, diagnostics: () => ({ webgl: false, error: String(error) }), destroy() { notice.remove(); } };
-  }
-  const pace = previewPace(renderer.getContext());
+  const renderer = createNativeView({label:'Operations map',background:'#01050b'});
   const canvas = renderer.domElement;
   canvas.setAttribute('aria-label', 'Operations map. Drag to orbit, scroll to zoom. Select a parked aircraft to task it, or an airborne aircraft or a satellite to open its sensor.');
   canvas.setAttribute('role', 'img'); canvas.tabIndex = 0;
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none';
   container.appendChild(canvas);
-  renderer.setClearColor(0x01050b, 1);
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.22;
-  const scene = new THREE.Scene();
-  const photoScene = new THREE.Scene();
-  const photoCamera = new THREE.PerspectiveCamera(43, 16/9, .1, 500);
-  const drawTransitPass=createSkyStage(photoScene);
-  const lightTransit = createTransitLight(photoScene);
-  let photoCanvas;
+  const planet = createPlanet();
+  // Line and label coordinates live in a separate CPU-only chart. No chart
+  // feature is submitted to the native lens or included in a clean photo.
+  const scene = new THREE.Group();
+  const ink = document.createElement('canvas');
+  ink.setAttribute('aria-hidden','true');
+  ink.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none';
+  container.appendChild(ink);
+  const chart = ink.getContext('2d');
   const passOverlay = new THREE.Group();
   scene.add(passOverlay);
   const drawMapPass = createMapPass(passOverlay);
   const camera = new THREE.PerspectiveCamera(43, 1, 0.002, 1800);
   const labelLayer = document.createElement('div'); labelLayer.className = 'world-labels'; labelLayer.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:2'; container.appendChild(labelLayer);
-  let disposed = false, contextLost = false, time = 0, selected = null, quality = null, lastFrame = performance.now(), lastDraw = lastFrame, fps = 60;
+  const drive = camera.clone();
+  let disposed = false, time = 0, selected = null, quality = null, lastFrame = performance.now();
   let epochMillis = watchEpoch(payload);
-  const textureState = { day: 'loading', pacific: 'loading', clouds: 'seeded', night: 'loading' };
-  const textures = new Set();
-  const fallbackDay = plainTexture(8, 28, 47), fallbackBlack = plainTexture(0, 0, 0); textures.add(fallbackDay); textures.add(fallbackBlack);
-  const uniforms = { dayMap: { value: fallbackDay }, nightMap: { value: fallbackBlack }, sunDir: { value: sunDirection(epochMillis, 0) }, time: { value: 0 }, transit: { value: false } };
-  // The weather of the exercise over the whole Earth: the cloud of the globe, its shadow and the chart read it.
-  const wideWeather = createWideWeather(payload.weather?.flow ? payload.weather : null);
-  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-  Object.assign(uniforms, wideWeather.uniforms);
-  uniforms.pacificMap = { value: fallbackDay };
-  uniforms.pacificReady = { value: 0 };
-  uniforms.reliefMap = { value: reliefTexture() };
-  textures.add(uniforms.reliefMap.value);
-  uniforms.coastMap = { value: coastTexture() || fallbackBlack };
-  textures.add(uniforms.coastMap.value);
-  const loader = new THREE.TextureLoader();
-  const base = new URL('./assets/', document.baseURI);
-  function loadTexture(file, key, uniform, srgb = false) {
-    loader.load(window.CA_EMBEDDED?.[file] || new URL(file, base).href, texture => {
-      if (disposed) { texture.dispose(); return; }
-      if (srgb) texture.colorSpace = THREE.SRGBColorSpace;
-      // These are single-channel display intensities. Keep the mip chain
-      // in R8 so the large map needs one quarter of an RGBA allocation.
-      if (key === 'night') texture.format = THREE.RedFormat;
-      texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-      texture.wrapS = key === 'pacific' ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-      if (key === 'pacific') uniforms.pacificReady.value = 1;
-      textures.add(texture); uniform.value = texture; textureState[key] = 'ready';
-      frames.invalidate();
-      // The camera can be paused with its frame cache already populated.
-      if (photoCanvas) callbacks.onCameraEarthChange?.();
-      callbacks.onStatus?.(textureState.day === 'ready' ? 'Select an aircraft to task it · Select a satellite or an airborne aircraft to open its sensor' : 'Loading Earth imagery');
-    }, undefined, () => {
-      if (disposed) return;
-      if (file === 'earth-lights.jpg') {
-        loadTexture('earth-lights-small.jpg', key, uniform);
-        return;
-      }
-      textureState[key] = 'unavailable';
-      callbacks.onStatus?.(key === 'night' ? 'Night lights unavailable' :
-        `${key === 'day' ? 'Earth' : key} imagery unavailable — procedural fallback`);
-    });
+  let weather = createWideWeather(payload.weather?.flow ? payload.weather : null);
+  let nativeGlobe = 0, lastPresented = 0, fps = 0, lastKey, lastView, retryAfter = 0;
+  function atmosphere(t, weight, clouds, forecast) {
+    return {sun:sunDirection(epochMillis,t).toArray(), globe:{chart:weight, forecast,
+      ...(clouds ? weather.packet(t) : {})}};
   }
-  loadTexture('earth-day.jpg', 'day', uniforms.dayMap, true);
-  loadTexture('earth-pacific.jpg', 'pacific', uniforms.pacificMap, true);
-  const lights = nightAtlas(renderer.capabilities.maxTextureSize, navigator.deviceMemory);
-  loadTexture(lights, 'night', uniforms.nightMap);
-  const screen = photoScreen();
-  const earthGeo = new THREE.SphereGeometry(R, 384, 256);
-  const cloudGeo = new THREE.SphereGeometry(R + .12, 288, 192);
-  const shells = [[100.3,.4],[101.3,.13]].map(([radius,strength]) =>
-    ({geometry:new THREE.SphereGeometry(radius,216,144),strength}));
-  // Both views stream into the same texture uniforms. A transit photo must
-  // never hide the globe's atmosphere or change its time, even while paused.
-  function addPlanet(parent, state, tracking) {
-    state.tracking={value:tracking};
-    state.cloudShadow={value:1};
-    const group=new THREE.Group();
-    group.name=tracking?'Blue Marble globe':'Earth photography';
-    group.renderOrder=-3;
-    const surface=tracking ? {vertexShader:worldVertex} :
-      {vertexShader:photoVertex,defines:{CAMERA_EARTH:1}};
-    state.centerU={value:.5};
-    const earth=new THREE.Mesh(tracking?earthGeo:screen,new THREE.ShaderMaterial({
-      ...surface,uniforms:state,fragmentShader:earthFragment
-    }));
-    earth.frustumCulled=tracking;
-    group.add(earth);
-    const atmosphere=new THREE.Group();
-    const atmosphereFade={value:1};
-    atmosphere.renderOrder=-3;
-    for(const {geometry,strength} of shells){
-      atmosphere.add(new THREE.Mesh(geometry,new THREE.ShaderMaterial({
-        uniforms:{sunDir:state.sunDir,strength:{value:tracking ? strength*1.34 : strength},atmosphereFade},
-        vertexShader:worldVertex,fragmentShader:atmosphereFragment,
-        transparent:true,side:THREE.BackSide,depthWrite:false,blending:THREE.AdditiveBlending
-      })));
-    }
-    const cloudState={centerU:state.centerU,reliefMap:state.reliefMap,sunDir:state.sunDir,
-      time:state.time,opacity:{value:.76},...wideWeather.uniforms};
-    const clouds=new THREE.Mesh(tracking?cloudGeo:screen,new THREE.ShaderMaterial({
-      ...surface,uniforms:cloudState,fragmentShader:cloudFragment,
-      transparent:true,depthWrite:false
-    }));
-    clouds.frustumCulled=tracking;
-    // The photo triangle has an off-centre sort origin. Keep the clouds
-    // above the transparent rim even as the camera crosses hemispheres.
-    if (!tracking) clouds.renderOrder=1;
-    group.add(atmosphere,clouds);
-    parent.add(group);
-    return {group,clouds,atmosphere,atmosphereFade,opacity:cloudState.opacity};
-  }
-  const {clouds,atmosphere}=addPlanet(photoScene,uniforms,false);
-  const mapState={...uniforms,time:{value:0},sunDir:{value:sunDirection(epochMillis,0)},transit:{value:false}};
-  const globe=addPlanet(scene,mapState,true);
-  function renderCameraEarth(source, t = time, zoom = 1, transit = false, phase = null) {
-    if (disposed || contextLost || !source || !Number.isFinite(t)) return null;
+  async function renderCameraEarth(source, t = time, zoom = 1, transit = false) {
+    if (disposed || !source || !Number.isFinite(t)) return null;
     const point = source.route?.length ? interpolateRoute(source.route, t) : source;
     if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return null;
-    if (!photoCanvas) {
-      photoCanvas = document.createElement('canvas');
-      photoCanvas.width = 1440;
-      photoCanvas.height = 810;
+    const photo = createNativeView({label:'Earth camera',background:'#01050b'});
+    const lens = new THREE.PerspectiveCamera(43,16/9,.1,500);
+    frameCameraEarth(lens, point, zoom, transit);
+    try {
+      return await copyCameraEarth(photo, planet, lens, atmosphere(t,0,!transit,false),1440,810);
+    } finally {
+      photo.dispose();
     }
-    const ctx = photoCanvas.getContext('2d', {alpha:false});
-    if (!ctx) return null;
-    frameCameraEarth(photoCamera, point, zoom, transit);
-    uniforms.transit.value = transit;
-    uniforms.centerU.value = point.lon/360+.5;
-    clouds.visible = atmosphere.visible = !transit;
-    wideWeather.update(t, renderer, reducedMotion?.matches ? 0 : 1);
-    uniforms.time.value = t;
-    uniforms.sunDir.value.copy(sunDirection(epochMillis, t));
-    if (transit) lightTransit(photoCamera,uniforms.sunDir.value);
-    drawTransitPass(photoCamera,transit?phase:null,1.4);
-    frames.invalidate();
-    return copyCameraEarth(renderer, ctx, photoScene, photoCamera, scene, camera);
   }
-
-  const atlas = chartAtlas();
-  textures.add(atlas);
-  const chart = {atlas:{value:atlas}, sunDir:mapState.sunDir, spacing:{value:1}};
-  // Both materials use exactly the same vertices and depth. Fade into the
-  // chart at close range before individual texture pixels fill the screen.
-  const closeChart=new THREE.Mesh(earthGeo,new THREE.ShaderMaterial({
-    uniforms:chart,vertexShader:worldVertex,fragmentShader:chartFragment,
-    transparent:true,blending:THREE.CustomBlending,
-    blendSrc:THREE.ConstantAlphaFactor,blendDst:THREE.OneMinusConstantAlphaFactor
-  }));
-  closeChart.renderOrder=-2;
-  scene.add(closeChart);
-  const sunLight = new THREE.DirectionalLight(0xfff0d7, 2.8);
-  scene.add(sunLight, new THREE.AmbientLight(0x7397bc, .7));
-
-  // The stars behind the globe are the real ones (star-catalogue.js), each over the place on the Earth it stands
-  // above when the equinox is over Greenwich; the whole sky is then turned by the sidereal time (see update()).
-  const sky = starCatalogue(), starVertices = [], starColors = [];
-  for (let i = 0; i < sky.count; i++) {
-    const p = geodeticPosition(sky.dec[i] * 180 / Math.PI, sky.ra[i] * 180 / Math.PI).normalize().multiplyScalar(800);
-    starVertices.push(p.x, p.y, p.z);
-    const brightness = Math.min(1, 1.1 * 10 ** (-.16 * (sky.mag[i] + .5))), tint = tintOf(sky.bv[i]); starColors.push(brightness * tint[0], brightness * tint[1], brightness * tint[2]);
-  }
-  const starGeometry = new THREE.BufferGeometry(); starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starVertices, 3)); starGeometry.setAttribute('color', new THREE.Float32BufferAttribute(starColors, 3));
-  const stars = new THREE.Points(starGeometry, new THREE.PointsMaterial({ size: 0.65, vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false, sizeAttenuation: true })); scene.add(stars);
+  // A two-dimensional star chart sits behind the signals and labels.
+  const sky = starCatalogue();
+  const stars = Array.from({length:sky.count}, (_,i) => {
+    const point = geodeticPosition(sky.dec[i]/RAD,sky.ra[i]/RAD).setLength(800);
+    const brightness = Math.min(1, 1.1 * 10 ** (-.16 * (sky.mag[i] + .5)));
+    const channels = tintOf(sky.bv[i]).map(v => Math.round(255*v));
+    return {point, colour:'rgba('+channels.join(',')+','+brightness+')'};
+  });
 
   const regionLabels = [];
   const places = [ ['SOUTH CHINA SEA', 13.5, 114.0, true], ['VIETNAM', 16.5, 106.4], ['PHILIPPINES', 13.1, 123.2], ['HAINAN', 19.1, 109.6], ['TAIWAN', 23.7, 121.1], ['BORNEO', 2.1, 114.8], ['MALAYSIA', 4.8, 102.4] ];
@@ -839,48 +354,24 @@ export function createWorld(container, payload, callbacks = {}) {
   pairLabel.textContent = 'OPFOR  × 2';
   pairLabel.hidden=true;
   labelLayer.appendChild(pairLabel);
-  const weatherGroup = new THREE.Group(); scene.add(weatherGroup);
-  // The exercise's weather as a chart, painted from the same field the sensors look through, over the whole
-  // Earth: grey-white is cloud, green to yellow rain, red to magenta severe convection. It has no edge: the
-  // forecast area (weather.box) is where the briefing speaks of, not where the weather stops.
-  const wx = payload.weather?.flow ? payload.weather : null;
-  const weatherInk = {opacity: {value: .9}, cloudInk: {value: 1}, rainInk: {value: 1}};
-  if (wx) {
-    const sheetMesh = new THREE.Mesh(new THREE.SphereGeometry(R + 9 * KM, 288, 192), new THREE.ShaderMaterial({
-      uniforms: {wxFieldA: wideWeather.uniforms.wxFieldA, wxFieldB: wideWeather.uniforms.wxFieldB, wxBlend: wideWeather.uniforms.wxBlend, ...weatherInk},
-      vertexShader: weatherChartVertex, fragmentShader: weatherChartFragment, transparent: true, depthWrite: false}));
-    sheetMesh.renderOrder = -1; weatherGroup.add(sheetMesh);
-  }
-  const weatherSystems = [], weatherClock = {time: 0, wall: 0};
 
   const drawSites = createSites(scene, labelLayer, geodeticPosition, callbacks.onSite);
-  const pirGroup = new THREE.Group(); scene.add(pirGroup);
-  const pirMarkers = (payload.pirs || []).map(pir => {
-    const group = new THREE.Group(); group.position.copy(geodeticPosition(pir.lat, pir.lon, 4)); group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), group.position.clone().normalize());
-    const radius = 0.65;
-    const ring = new THREE.Mesh(new THREE.RingGeometry(radius, radius + 0.018, 80), new THREE.MeshBasicMaterial({ color: 0xf1d2a0, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false })); group.add(ring);
-    const center = new THREE.Mesh(new THREE.RingGeometry(0.06, 0.09, 32), ring.material.clone()); group.add(center); pirGroup.add(group);
-    return { pir, group, ring };
-  });
-  const selection = new THREE.Mesh(new THREE.RingGeometry(0.85, 0.9, 80), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false })); selection.visible = false; scene.add(selection);
-
+  const pirMarkers = (payload.pirs || []).map(pir => ({pir}));
   const beams = new THREE.Group(); scene.add(beams);
   const beamEntries = [];
   function refreshCollections() {
     const collections = payload.collections || [];
     const unchanged = beamEntries.length <= collections.length && beamEntries.every((entry, i) => entry.collection.id === collections[i]?.id);
     if (!unchanged) {
-      for (const entry of beamEntries) for (const object of [entry.mesh, entry.line]) { beams.remove(object); object.geometry.dispose(); object.material.dispose(); }
+      for (const {line} of beamEntries) { beams.remove(line); line.geometry.dispose(); line.material.dispose(); }
       beamEntries.length = 0;
     }
     for (let i = 0; i < beamEntries.length; i++) beamEntries[i].collection = collections[i];
     if (beamEntries.length === collections.length) return;
     while (beamEntries.length < collections.length) {
       const collection = collections[beamEntries.length];
-      const material = new THREE.MeshBasicMaterial({ color: 0x8fe8ef, transparent: true, opacity: 0.075, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
-      const mesh = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 48, 1, true), material); mesh.visible = false; beams.add(mesh);
       const line = makeLine([new THREE.Vector3(), new THREE.Vector3()], 0xa4efff, 0.5); line.visible = false; beams.add(line);
-      beamEntries.push({ collection, mesh, line });
+      beamEntries.push({ collection, line });
     }
   }
   refreshCollections();
@@ -917,9 +408,16 @@ export function createWorld(container, payload, callbacks = {}) {
   setView('theatre');
 
   function resize() {
+    const w = Math.max(1,container.clientWidth), h = Math.max(1,container.clientHeight);
+    // The initial ResizeObserver callback may follow the first native frame.
+    // Do not clear that valid image, or submit another identical request.
+    if (w===width && h===height && ink.width===canvas.width && ink.height===canvas.height && lastKey) return;
     frames.invalidate();
-    width = Math.max(1, container.clientWidth); height = Math.max(1, container.clientHeight);
-    renderer.setSize(width, height, false); camera.aspect = width / height; camera.updateProjectionMatrix();
+    width = w; height = h;
+    renderer.setSize(width, height, false); camera.aspect = drive.aspect = width / height;
+    camera.updateProjectionMatrix(); drive.updateProjectionMatrix();
+    ink.width = canvas.width; ink.height = canvas.height;
+    lastKey = null; lastView = null;
     if(viewName==='theatre' && desired.lon===125)desired.range=theatreView(camera.aspect).range;
     if(viewName==='globe' && desired.origin===1)desired.range=globeRange(camera.aspect);
   }
@@ -998,12 +496,9 @@ export function createWorld(container, payload, callbacks = {}) {
     if (e.key === '+') zoomBy(.8);
     if (e.key === '-') zoomBy(1.25);
   }
-  function lost(e) { e.preventDefault(); contextLost = true; callbacks.onStatus?.('Graphics context interrupted — timeline continues. Reload to restore 3D.'); }
-  function restored() { pace.dispose(); contextLost = false; frames.invalidate(); if (photoCanvas) callbacks.onCameraEarthChange?.(); callbacks.onStatus?.('Graphics restored'); }
   canvas.addEventListener('pointerdown', pointerDown); canvas.addEventListener('pointermove', pointerMove); canvas.addEventListener('pointerup', pointerUp); canvas.addEventListener('pointercancel', pointerUp);
   canvas.addEventListener('lostpointercapture', pointerUp);
   canvas.addEventListener('wheel', wheel, { passive: false }); canvas.addEventListener('dblclick', doubleClick); canvas.addEventListener('keydown', keyDown);
-  canvas.addEventListener('webglcontextlost', lost); canvas.addEventListener('webglcontextrestored', restored);
 
   const cameraTarget = new THREE.Vector3(), camPosition = new THREE.Vector3(), cameraUp = new THREE.Vector3();
   function updateCamera(dt, options) {
@@ -1028,11 +523,11 @@ export function createWorld(container, payload, callbacks = {}) {
     cameraTarget.copy(n).multiplyScalar((R + cameraState.targetAlt * KM) * (1 - cameraState.origin));
     camPosition.copy(cameraTarget).addScaledVector(n, cameraState.range * Math.cos(cameraState.tilt)).addScaledVector(heading, -cameraState.range * Math.sin(cameraState.tilt));
     if (camPosition.length() < R + 0.025) camPosition.setLength(R + 0.025);
-    camera.position.copy(camPosition);
+    drive.position.copy(camPosition);
     cameraUp.copy(n).multiplyScalar(Math.sin(cameraState.tilt)).addScaledVector(heading, Math.cos(cameraState.tilt)).normalize();
     // Geographic north stays at the top of the default theatre view.
-    camera.up.copy(cameraUp); camera.lookAt(cameraTarget); camera.updateMatrixWorld();
-    camera.near = .1; camera.updateProjectionMatrix();
+    drive.up.copy(cameraUp); drive.lookAt(cameraTarget); drive.updateMatrixWorld();
+    drive.near = .1; drive.updateProjectionMatrix();
   }
   function visibleFromCamera(p) {
     const direction = p.clone().sub(camera.position), length = direction.length(); direction.divideScalar(length || 1);
@@ -1077,23 +572,109 @@ export function createWorld(container, payload, callbacks = {}) {
       const end = job.scan_end ?? Math.min(job.completed_at ?? job.end ?? start + 40, start + (sensor === 'EO' ? 20 : sensor === 'SAR' ? 25 : 40));
       const track = tracks.get(job.asset || job.asset_id), pir = (payload.pirs || []).find(p => p.id === (job.pir || job.pir_id));
       const show = !!track && !!pir && available(track.asset) && !isParked(track.asset,t) && !isReturning(track.asset,t) && t >= start && t <= end;
-      entry.mesh.visible = entry.line.visible = show; if (!show) continue;
-      const a = track.p, b = geodeticPosition(pir.lat, pir.lon, 1), delta = a.clone().sub(b), length = delta.length();
-      entry.mesh.position.copy(a).add(b).multiplyScalar(0.5); entry.mesh.quaternion.setFromUnitVectors(UP, delta.normalize()); entry.mesh.scale.set(0.6, length, 0.6);
+      entry.line.visible = show; if (!show) continue;
+      const a = track.p, b = geodeticPosition(pir.lat, pir.lon, 1);
       const attr = entry.line.geometry.attributes.position; attr.setXYZ(0, a.x, a.y, a.z); attr.setXYZ(1, b.x, b.y, b.z); attr.needsUpdate = true; entry.line.geometry.computeBoundingSphere();
-      entry.mesh.material.opacity = 0.045 + 0.035 * Math.sin((t - start) * 0.1) ** 2;
+      entry.line.material.opacity = .5 + .2 * Math.sin((t-start)*.1)**2;
     }
   }
+
+  // Existing chart symbols are 2D interface elements. Project them using the
+  // last acknowledged camera, including during a drag or a resize. This keeps
+  // the clickable labels aligned while the next Unreal image is in flight.
+  function drawChart(options) {
+    chart.setTransform(ink.width/width,0,0,ink.height/height,0,0);
+    chart.clearRect(0,0,width,height);
+    if (!lastView) return;
+    const point = new THREE.Vector3();
+    if (camera.position.length() > R + 35) {
+      const phase = -siderealTime(epochMillis + time * 1000);
+      for (const star of stars) {
+        point.copy(star.point).applyAxisAngle(UP,phase);
+        const p = project(point);
+        if (p.z <= -1 || p.z >= 1 || p.x<0 || p.y<0 || p.x>width || p.y>height || !visibleFromCamera(point)) continue;
+        chart.fillStyle = star.colour;
+        chart.fillRect(p.x,p.y,1.25,1.25);
+      }
+    }
+    if (options.cinematic) return;
+    chart.save();
+    scene.traverseVisible(line => {
+      if (!line.isLine) return;
+      const attr = line.geometry.attributes.position;
+      chart.globalAlpha = line.material.opacity;
+      chart.strokeStyle = line.material.color.getStyle();
+      chart.lineWidth = line.parent===beams ? 2.5 : 1;
+      chart.setLineDash(line.material.isLineDashedMaterial ? [5,4] : []);
+      chart.beginPath();
+      let connected = false;
+      for (let i=0;i<attr.count;i++) {
+        point.fromBufferAttribute(attr,i);
+        const p = project(point);
+        if (p.z <= -1 || p.z >= 1 || !visibleFromCamera(point)) { connected=false; continue; }
+        if (connected) chart.lineTo(p.x,p.y);
+        else chart.moveTo(p.x,p.y);
+        connected=true;
+      }
+      chart.stroke();
+    });
+    chart.setLineDash([]);
+    chart.lineWidth=1;
+    function ring(x,y,r) {
+      chart.beginPath(); chart.arc(x,y,r,0,2*Math.PI); chart.stroke();
+    }
+    chart.strokeStyle='#f1d2a0';
+    chart.globalAlpha=.4+.1*Math.sin(time*.04);
+    for (const {pir} of pirMarkers) {
+      if (time < (pir.issued || 0) || time > (pir.deadline || payload.duration || 86400)) continue;
+      geodeticPosition(pir.lat,pir.lon,4,point);
+      const p=project(point);
+      if (p.z > -1 && p.z < 1 && visibleFromCamera(point))
+        ring(p.x,p.y, Math.max(3,.65*height*camera.projectionMatrix.elements[5]/(2*point.distanceTo(camera.position))));
+    }
+    const active = tracks.get(selected)?.screen;
+    if (active) {
+      chart.strokeStyle='#fff'; chart.globalAlpha=.65+.2*Math.sin(time*.4);
+      ring(active.x,active.y,15);
+    }
+    chart.restore();
+  }
+  function requestGlobe(now,options) {
+    if (now<retryAfter) return;
+    const clouds = options.weather !== false && !!payload.weather?.flow;
+    const forecast = clouds && !options.cinematic;
+    const weight = chartWeight(cameraState.range);
+    // A stationary map keeps its last native frame between sun/sky updates.
+    // The simulation clock, pins, tracks and labels still move every tick.
+    const key = [Math.floor(time/3), clouds, forecast, weight.toFixed(4),
+      ...drive.matrixWorld.elements.map(v=>v.toFixed(6))].join('/');
+    if (lastKey===key) return;
+    lastKey=key;
+    const lens=drive.clone(), view=atmosphere(time,weight,clouds,forecast);
+    renderer.render(planet,lens,{...view,onPresented() {
+      if (disposed) return;
+      const shown=performance.now(), elapsed=shown-lastPresented;
+      if (lastPresented && elapsed>0) fps=1000/elapsed;
+      lastPresented=shown;
+      nativeGlobe++;
+      lastView=view;
+      camera.copy(lens);
+      camera.updateMatrixWorld(true);
+      frames.invalidate();
+      if (nativeGlobe===1 || retryAfter) callbacks.onStatus?.('Select an aircraft to task it · Select a satellite or an airborne aircraft to open its sensor');
+      retryAfter=0;
+    },onError() {
+      lastKey=null; lastView=null; retryAfter=performance.now()+1500;
+      frames.invalidate();
+      callbacks.onStatus?.('Earth imagery unavailable. Check the Unreal renderer.');
+    }});
+  }
   function update(t, options = {}) {
-    if (disposed || contextLost) return;
+    if (disposed) return;
     time = clamp(Number.isFinite(t) ? t : 0, 0, payload.duration || 86400);
     const now = performance.now(), dt = Math.min(0.1, Math.max(0.001, (now - lastFrame) / 1000)); lastFrame = now;
     const requestedQuality = options.quality || 'high';
     if (quality !== requestedQuality) { quality = requestedQuality; renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality === 'low' ? 1 : (quality === 'medium' || quality === 'balanced') ? 1.4 : 1.8)); resize(); }
-    chart.sunDir.value.copy(sunDirection(epochMillis, time));
-    sunLight.position.copy(chart.sunDir.value).multiplyScalar(400);
-    stars.rotation.y = -siderealTime(epochMillis + time * 1000);
-    mapState.time.value=time;
     contacts = options.contacts || visibilityAt(payload,time);
     if (selected && !available(tracks.get(selected)?.asset)) selected = null;
     if (focusId && !available(tracks.get(focusId)?.asset)) {
@@ -1101,35 +682,15 @@ export function createWorld(container, payload, callbacks = {}) {
       setView('theatre');
     }
     updateCamera(dt, options);
-    // Ease input and advance the watch even when the GPU is still
-    // finishing a map. Leave invalidations pending until we can draw.
-    if (!pace.ready(now) || !frames.changed(time,cameraState,selected,options)) return;
-    const interval = now - lastDraw;
-    if (interval > 0 && interval < 1000) fps += (1000 / interval - fps) * .035;
-    lastDraw = now;
-    const chartMix=chartWeight(cameraState.range,textureState.day==='ready');
-    closeChart.visible=chartMix>0;
-    closeChart.material.blendAlpha=chartMix;
-    globe.group.visible=chartMix<1;
-    globe.atmosphereFade.value=1-chartMix;
-    // The Weather layer is the sky: the cloud of the globe with its shadow, and over it the forecaster's chart.
-    // Both are the exercise's field; with the layer off the map is bare for reading the ground.
-    globe.clouds.visible=options.weather!==false && !!wx;
-    globe.opacity.value=.54+.24*THREE.MathUtils.smoothstep(cameraState.range,54,195);
-    mapState.cloudShadow.value=globe.clouds.visible ? globe.opacity.value/.78 : 0;
-    weatherGroup.visible=options.weather!==false && !options.cinematic && !!wx;
-    if(globe.clouds.visible || weatherGroup.visible){
-      // lightning is for a watch run near its own pace: run fast it would only strobe
-      const pace=Math.abs(time-weatherClock.time)/Math.max(.001,(now-weatherClock.wall)/1000);
-      weatherClock.time=time; weatherClock.wall=now;
-      wideWeather.update(time,renderer,reducedMotion?.matches ? 0 : 1-THREE.MathUtils.smoothstep(pace,4,12));
-      // where the globe shows the cloud itself the chart need not paint it white again: it keeps the rain and the
-      // storms, laid thinly enough that the cloud's own shape shows through them
-      weatherInk.cloudInk.value=globe.clouds.visible ? .25+.75*chartMix : 1;
-      weatherInk.rainInk.value=globe.clouds.visible ? .6+.4*chartMix : 1;
+    requestGlobe(now,options);
+    if (!frames.changed(time,cameraState,selected,options)) return;
+    labelLayer.hidden = !lastView;
+    if (!lastView) {
+      chart.clearRect(0,0,ink.width,ink.height);
+      for (const track of tracks.values()) track.screen = null;
+      return;
     }
     choosingStop = updateStops(options.stops, width, height, options.stopPanel?.offsetTop);
-    chart.spacing.value = Math.log(cameraState.range * .078) / Math.log(5);
     routeGroup.visible = beams.visible = !options.cinematic;
     const approach = !choosingStop && options.encounters !== false ? passWindow(payload,null,time) : null;
     const activeId = approach?.event.asset;
@@ -1261,22 +822,17 @@ export function createWorld(container, payload, callbacks = {}) {
       const extent=label.el.textContent.length*(label.large?6:4.5);
       label.el.style.display = show && !overlaps(occupied,pos.x-extent,pos.x+extent,pos.y) ? 'block' : 'none'; if (show) { label.el.style.left = `${pos.x}px`; label.el.style.top = `${pos.y}px`; }
     }
-    if (false) for (const {system, area} of weatherSystems) {
-      const lat = (system.lat || 0) + (system.velocity_lat || 0) * time / 3600;
-      const lon = (system.lon || 0) + (system.velocity_lon || 0) * time / 3600;
-      geodeticPosition(lat, lon, 0, area.position);
-      area.lookAt(tmp.copy(area.position).multiplyScalar(2));
-    }
-    for (const { pir, group, ring } of pirMarkers) { group.visible = !options.cinematic && time >= (pir.issued || 0) && time <= (pir.deadline || payload.duration || 86400); ring.material.opacity = (0.23 + 0.1 * Math.sin(time * 0.04)); }
-    selection.visible = !options.cinematic && !!tracks.get(selected)?.screen;
-    if (selection.visible) { const track = tracks.get(selected); selection.position.copy(track.p); selection.quaternion.copy(camera.quaternion); selection.scale.setScalar(track.p.distanceTo(camera.position) * 12 / height); selection.material.opacity = 0.55 + 0.2 * Math.sin(time * 0.4); }
-    updateBeams(time); renderer.render(scene, camera);
-    pace.submitted(now,false);
+    updateBeams(time);
+    drawChart(options);
   }
   function setPayload(nextPayload) {
-    // Streamlit replaces the payload after each command. Retain camera, scene,
-    // texture and selection state while adopting the new immutable event ledger.
+    // Retain camera and selection while adopting the new event ledger.
     if (disposed || !nextPayload || nextPayload.id !== payload.id) return false;
+    if (nextPayload.weather !== payload.weather) {
+      weather.dispose();
+      weather = createWideWeather(nextPayload.weather?.flow ? nextPayload.weather : null);
+    }
+    lastKey = null;
     payload = nextPayload;
     epochMillis = watchEpoch(payload);
     frames.invalidate();
@@ -1289,17 +845,31 @@ export function createWorld(container, payload, callbacks = {}) {
   function destroy() {
     if (disposed) return; disposed = true; observer.disconnect();
     canvas.removeEventListener('lostpointercapture', pointerUp);
-    for (const [event, fn] of [['pointerdown', pointerDown], ['pointermove', pointerMove], ['pointerup', pointerUp], ['pointercancel', pointerUp], ['wheel', wheel], ['dblclick', doubleClick], ['keydown', keyDown], ['webglcontextlost', lost], ['webglcontextrestored', restored]]) canvas.removeEventListener(event, fn);
-    const geometries = new Set(), materials = new Set(); for (const root of [scene, photoScene]) root.traverse(o => { if (o.geometry) geometries.add(o.geometry); for (const material of (Array.isArray(o.material) ? o.material : [o.material])) if (material) materials.add(material); });
-    for (const g of geometries) g.dispose(); for (const m of materials) m.dispose(); for (const t of textures) t.dispose();
-    pace.dispose();
-    wideWeather.dispose();
-    renderer.dispose(); renderer.forceContextLoss(); canvas.remove(); labelLayer.remove();
+    for (const [event, fn] of [['pointerdown', pointerDown], ['pointermove', pointerMove], ['pointerup', pointerUp], ['pointercancel', pointerUp], ['wheel', wheel], ['dblclick', doubleClick], ['keydown', keyDown]]) canvas.removeEventListener(event, fn);
+    for (const root of [scene,planet]) root.traverse(obj => {
+      obj.geometry?.dispose();
+      obj.material?.dispose();
+    });
+    weather.dispose();
+    renderer.dispose(); ink.remove(); canvas.remove(); labelLayer.remove();
   }
-  function saveStill() {
-    const overlays = [coverageLayer, routeGroup, beams, pirGroup, selection, weatherGroup, passOverlay];
+  async function saveStill() {
+    if (!lastView) throw Error('The globe has no completed Unreal frame.');
     const name = 'Coral-Sentry-' + viewName + '-' + Math.floor(time) + 's.png';
-    return saveWorldStill(renderer, scene, camera, name, overlays);
+    const still = createNativeView({label:'Earth still',background:'#01050b'});
+    try {
+      return await saveWorldStill(still,planet,camera,name,width,height,
+        {...lastView,globe:{...lastView.globe,forecast:false}});
+    } finally {
+      still.dispose();
+    }
   }
-  return { update, resize, setView, focus, setPayload, destroy, saveStill, renderCameraEarth, weatherCheck: points => contextLost ? null : wideWeather.check(renderer, points), diagnostics: () => ({ webgl: true, contextLost, textures: { ...textureState }, assets: tracks.size, collections: beamEntries.length, activeBeams: beamEntries.filter(entry => entry.mesh.visible).length, view: viewName, selected, fps: Math.round(fps), drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, cameraAltitudeKm: Math.round((camera.position.length() - R) / KM), chartWeight: closeChart.material.blendAlpha, visualScale: 'Historical Earth imagery with a close-range chart. Map symbols are exaggerated for visibility.' }) };
+  return {update,resize,setView,focus,setPayload,destroy,saveStill,renderCameraEarth,
+    weatherCheck: weatherPoints => weather.check(weatherPoints),
+    diagnostics: () => ({unreal:!!lastView, nativeGlobe, textures:{
+      day:lastView?'ready':'waiting',pacific:lastView?'ready':'waiting',
+      night:lastView?'ready':'waiting',clouds:payload.weather?.flow?'seeded':'off'},
+      assets:tracks.size, collections:beamEntries.length, activeBeams:beamEntries.filter(e=>e.line.visible).length,
+      view:viewName, selected, fps:Math.round(fps), cameraAltitudeKm:Math.round((camera.position.length()-R)/KM),
+      chartWeight:lastView?.globe.chart ?? 0, visualScale:'Native Earth imagery and chart. Map symbols are exaggerated for visibility.'})};
 }

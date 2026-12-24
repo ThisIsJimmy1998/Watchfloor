@@ -1,15 +1,12 @@
-// Live sensor pacing. A WebGL draw can return long before it reaches the
-// screen. Poll one fence from the normal animation loop, never wait on the
-// main thread, and let the next frame use the newest simulation and input.
+// Bound the active preview to one in-flight Unreal capture. The clock and
+// operator controls continue to run while the camera is busy.
 const STEPS = [1,.86,.72,.60,.50,.42,.35,.30];
 
-export function previewPace(gl, balanced = false) {
-  let fence = null, start = 0, waiting = false, active = false;
+export function previewPace(camera, balanced = false) {
+  let start = 0, waiting = false, active = false;
   let level = -1, slow = 0, fast = 0, floor = 0, preferred = 0, ceiling = 0, cost = 0;
   let recoveryTime = 0;
   function release() {
-    if (fence) gl.deleteSync(fence);
-    fence = null;
     waiting = false;
   }
 
@@ -18,7 +15,7 @@ export function previewPace(gl, balanced = false) {
   function sample(ms) {
     cost = .75 * (cost || ms) + .25 * ms;
     if (!active) return;
-    // Metal may report the fence one refresh late during a tile upload.
+    // Survey uploads may delay a preview by several refreshes.
     // Below the usual moving resolution, require sustained pressure
     // before thinning again. Keep the emergency steps for slow devices.
     const constrained = !balanced && level >= preferred;
@@ -43,8 +40,7 @@ export function previewPace(gl, balanced = false) {
   function ready(now) {
     if (!waiting) return true;
     const elapsed = now-start;
-    if (fence && elapsed < 1500 &&
-        gl.clientWaitSync(fence,0,0) === gl.TIMEOUT_EXPIRED) return false;
+    if (camera?.busy?.() && elapsed < 500) return false;
     // Even a multi-second frame should back off on a slow machine. Ignore
     // long interruptions and bound the influence of one compilation stall.
     if (!globalThis.document?.hidden && elapsed < 8000) sample(Math.min(250,elapsed));
@@ -56,10 +52,6 @@ export function previewPace(gl, balanced = false) {
     start = from;
     active = moving;
     waiting = true;
-    if (gl?.fenceSync && !gl.isContextLost()) {
-      fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
-      if (fence) gl.flush();
-    }
   }
   function scale({width,height}, moving) {
     if (!moving) return 1;

@@ -13,7 +13,6 @@ import {fighterBays, basaFighterLine} from '../src/basa-flightline.js';
 import {serviceFleet} from '../src/airfield-vehicles.js';
 import {installSpill, runwayLights, sequenceLights, lightMap, streetGrid} from '../src/airfield-lighting.js';
 import {lightTime} from '../src/night-light.js';
-import {createFilm} from '../src/sensor-film.js';
 import {addBlocks} from '../src/airfield-blocks.js';
 import {sceneryBlocks} from '../src/sensor-blocks.js';
 import {followCurve} from '../src/earth-curve.js';
@@ -1066,22 +1065,6 @@ for (const F of Object.values(FIELDS)) test(F.id + ' keeps wheel-height detail a
   g.getObjectByName('outer foliage').material.onBeforeCompile(crown);
   assert.match(crown.fragmentShader, /#ifdef USE_MAP/);
   assert.doesNotMatch(crown.fragmentShader, /#ifdef USE_INSTANCING/);
-  // Foliage controls its own fine contact shading on the plan sheet.
-  // Reusing that same material in a free view must restore full alpha.
-  const paint = g.getObjectByName('outer foliage').material;
-  let current;
-  const renderer = {capabilities: {maxSamples: 4}, setRenderTarget(t) { current = t; }, getRenderTarget: () => current, render() {}};
-  const film = createFilm(renderer);
-  const strength = () => {
-    paint.onBeforeRender(renderer);
-    return crown.uniforms.wfBranchContact.value;
-  };
-  film.expose(() => assert.ok(strength() < 1), camera, 400, 280, false, false);
-  assert.equal(strength(), 1);
-  current = new THREE.WebGLRenderTarget(400, 280);
-  assert.equal(strength(), 1);
-  current.dispose();
-  film.dispose();
   const gardens = g.getObjectsByProperty('name', 'woodland')
     .filter(o => o.parent.name === 'woodland blocks');
   assert.ok(gardens.length > 0);

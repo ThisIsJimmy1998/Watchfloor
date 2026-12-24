@@ -46,7 +46,7 @@ def request(app, path, body=None, **headers):
         conn.close()
 
 
-def test_webgl_sessions_and_checkpoint(app):
+def test_native_player_sessions_and_checkpoint(app):
     assert app.server_address[0] == "127.0.0.1"
     assert request(app, "/")[2] == (local.WEB_ROOT / "live.html").read_bytes()
     status, headers, data = request(app, "/api/world")
@@ -67,8 +67,12 @@ def test_ready_and_origin(app):
 
     flag = app.exchange.root / "ready.txt"
     assert not ready()
-    flag.write_text("ready")
+    flag.write_text("WatchCamera/1")
+    assert not ready()
+    assert request(app, feed.FRAME, b'{"seq":1,"presentation":2}')[0] == 503
+    flag.write_text("WatchCamera/2")
     assert ready()
+    assert json.loads(request(app, feed.READY)[2])["presentation"] == 2
     old = time.time() - 11
     os.utime(flag, (old, old))
     assert not ready()

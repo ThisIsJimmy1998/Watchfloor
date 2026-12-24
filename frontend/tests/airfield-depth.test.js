@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
-import {setImmediate as settle} from 'node:timers/promises';
+import {setImmediate as tick} from 'node:timers/promises';
 import * as THREE from 'three';
 import {blueAircraft,crewMesh} from '../src/blue-aircraft.js';
 import {redAircraft} from '../src/red-aircraft.js';
@@ -12,6 +12,20 @@ import {AIRFRAMES, STANDS, apronAt} from '../src/sorties.js';
 import {setCurve, CURVE} from '../src/earth-curve.js';
 import {readFileSync} from 'node:fs';
 import {unrealCamera} from '../src/unreal-camera.js';
+
+async function settle(feed) {
+  while (feed.busy()) await tick();
+  assert.ifError(feed.error());
+}
+
+function present(feed) {
+  const frame=feed.selected();
+  assert(frame && !frame.partial);
+  assert.equal(frame.distances.length,frame.width*frame.height);
+  assert(feed.present(frame));
+  assert.equal(feed.current(),frame.seq);
+  return frame;
+}
 
 function setup(t,key,depth=true) {
   function replace(name,value) {
@@ -27,7 +41,6 @@ function setup(t,key,depth=true) {
   replace('performance',{now:()=>100});
   const packets=[];
   replace('fetch',async (url,options)=>{
-    if (url==='/api/unreal/ready') return {ok:true,json:async()=>({ready:true})};
     if (url.startsWith('/api/unreal/mesh/')) return {ok:true};
     assert.equal(url,'/api/unreal/frame');
     const packet=JSON.parse(options.body);
@@ -45,13 +58,13 @@ function setup(t,key,depth=true) {
   const feed=unrealCamera(scene,camera,new THREE.DirectionalLight(),new THREE.HemisphereLight());
   t.after(()=>feed.dispose());
   const group=new THREE.Group(), entry={key,pir:{key},scn:{group}};
-  const draw=(time,shot)=>feed.update({mode:'EO',free:true},time,[{entry}],'sector',64,48,shot);
-  return {group,feed,draw,packets,layer:scene.getObjectByName('WatchCamera')};
+  const draw=(time,shot,moving=false)=>feed.update({mode:'EO',free:true},time,[{entry}],'sector',64,48,shot,moving);
+  return {group,feed,draw,packets};
 }
 
 for(const [make,type,count] of [[blueAircraft,'MQ9',1],[redAircraft,'MALE',1],[trafficAircraft,'KC130',4]]) {
-  test(type+' sends each running propeller once and restores the local exposure',async t=>{
-    const {group,feed,draw,layer}=setup(t,'air/'+type);
+  test(type+' sends running propellers in the same native frame as the aircraft',async t=>{
+    const {group,feed,draw}=setup(t,'air/'+type);
     const aircraft=make(type);
     t.after(()=>aircraft.dispose());
     group.add(aircraft.group);
@@ -67,11 +80,10 @@ for(const [make,type,count] of [[blueAircraft,'MQ9',1],[redAircraft,'MALE',1],[t
       shot.sample=await shot.ready;
       assert(shot.sample && !shot.sample.partial);
       draw(time,shot);
-      assert(layer.visible);
+      assert.equal(present(feed),shot.sample);
       for(const [i,p] of props.entries()) {
         assert.equal(p.visible,!ground);
         assert.equal(shot.sample.models.has(p.id),!ground);
-        if(!ground) feed.render(()=>assert(!p.material.colorWrite));
         assert.equal(p.material,original[i]);
       }
     }
@@ -79,94 +91,100 @@ for(const [make,type,count] of [[blueAircraft,'MQ9',1],[redAircraft,'MALE',1],[t
 }
 
 test('a rebuilt support team under a surviving aircraft holder cannot double on a shutter or rewind',async t=>{
-  const {group,feed,draw,layer}=setup(t,'air/BLUE');
+  const {group,feed,draw}=setup(t,'air/BLUE');
   const aircraft=blueAircraft('MQ9'), team=crewMesh('MQ9','repair');
   t.after(()=>aircraft.dispose());
   group.add(aircraft.group,team);
-  draw(42);
-  await settle();
   const shot={};
   draw(42,shot);
   shot.sample=await shot.ready;
   assert(shot.sample.models.has(team.children[0].id));
   draw(42);
-  await settle();
+  await settle(feed);
   draw(42);
-  assert(layer.visible);
-  feed.render(()=>assert(!team.children[0].material.colorWrite));
+  assert(present(feed).models.has(team.children[0].id));
   feed.park();
   const replacement=crewMesh('MQ9','repair');
   group.remove(team).add(replacement);
   for (const sample of [shot,null]) {
     draw(42,sample);
-    assert(!layer.visible,'the old mask cannot hide replacement equipment');
-    feed.render(()=>assert(replacement.children[0].material.colorWrite));
+    assert.equal(feed.selected(),null,'a retired support team cannot be displayed');
+    assert(!feed.present(shot.sample));
   }
-  await settle();
+  await settle(feed);
   draw(42);
-  assert(layer.visible);
-  feed.render(()=>assert(!replacement.children[0].material.colorWrite));
+  const next=present(feed);
+  assert(next.models.has(replacement.children[0].id));
+  assert(!next.models.has(team.children[0].id));
 });
 
 test('a parked fighter cannot remain on its stand as taxi starts in either playback direction',async t=>{
-  const {group,feed,draw,layer,packets}=setup(t,'FIGHTERS');
+  const {group,feed,draw,packets}=setup(t,'FIGHTERS');
   const apron=new THREE.Group();
   apron.name='apron';
   group.add(apron);
   const jet=things.fighter(apron,0,0,0);
   const other=things.fighter(apron,-23,0,0);
   jet.userData.flight=other.userData.flight=null;
-  draw(42); await settle(); draw(42); await settle(); draw(42);
-  assert(layer.visible);
-  feed.render(()=>assert(!jet.material.colorWrite && !other.material.colorWrite));
-  draw(42.1);
-  assert(layer.visible,'unchanged parked stands can still reuse the preview');
-  await settle();
+  draw(42); await settle(feed); draw(42);
+  const parked=present(feed);
+  assert(parked.models.has(jet.id) && parked.models.has(other.id));
+  draw(42.1,null,true);
+  assert.equal(present(feed),parked,'rolling playback may retain a complete preview');
+  await settle(feed);
   jet.userData.flight={phase:'taxi'};
   jet.position.x=1;
   draw(42.2);
-  assert(!layer.visible,'parked image survived taxi');
-  await settle();
-  draw(42.3);
-  assert(layer.visible);
-  assert.deepEqual(packets.at(-1).objects.map(o=>o.m[12]),[-23]);
-  feed.render(()=>assert(jet.material.colorWrite && !other.material.colorWrite));
-  await settle();
+  assert.equal(feed.selected(),null,'a paused look cannot borrow the earlier parked preview');
+  assert(!feed.present(parked));
+  await settle(feed);
+  draw(42.2);
+  const taxi=present(feed);
+  assert.equal(taxi.t,42.2);
+  assert(taxi.models.has(jet.id) && taxi.models.has(other.id));
+  const positions=frame=>packets.find(p=>p.seq===frame.seq).objects.map(o=>o.m[12]).sort((a,b)=>a-b);
+  assert.deepEqual(positions(parked),[-23,0]);
+  assert.deepEqual(positions(taxi),[-23,1],'one taxiing fighter and one parked fighter');
   jet.userData.flight=null;
   jet.position.x=0;
   draw(42.05);
-  assert(!layer.visible,'taxi preview survived the return to a parked stand');
-  await settle();
+  assert.equal(feed.selected(),null,'taxi preview survived the return to a parked stand');
+  assert(!feed.present(taxi));
+  await settle(feed);
+  draw(42.05);
+  assert.deepEqual(positions(present(feed)),[-23,0]);
 });
 
 test('a colour-only shutter cannot draw a second parked fighter',async t=>{
-  const {group,draw}=setup(t,'FIGHTERS',false);
+  const {group,draw,feed}=setup(t,'FIGHTERS',false);
   things.fighter(group,0,0,0).userData.flight=null;
   const shot={};
   draw(42,shot);
   assert(!await shot.ready);
+  assert.match(shot.error.message,/Incomplete|mismatch/i);
+  assert.equal(feed.selected(),null);
 });
 
-test('an over-budget apron cannot combine a partial native shutter with the local aircraft',async t=>{
+test('an over-budget apron rejects a partial shutter before it reaches the renderer',async t=>{
   const {group,draw,packets}=setup(t,'FIGHTERS');
   // 35 named fighters at 52,000 vertices each exceed the native cap by one.
   for (let i=0;i<35;i++) things.fighter(group,i-17,0,0);
   const shot={};
   draw(42,shot);
   assert(!await shot.ready);
-  assert.equal(packets[0].objects.length,34);
+  assert.match(shot.error.message,/budget/i);
+  assert.equal(packets.length,0);
 });
 
-test('a static UAV needs the same substitution mask as the named fighter',async t=>{
-  const {group,feed,draw,layer}=setup(t,'FIGHTERS');
+test('the static UAV is registered in the native shutter',async t=>{
+  const {group,feed,draw}=setup(t,'FIGHTERS');
   const jet=things.uav(group,0,0,0);
   const shot={};
   draw(42,shot);
   shot.sample=await shot.ready;
   assert(shot.sample);
   draw(42,shot);
-  assert(layer.visible);
-  feed.render(()=>assert(!jet.material.colorWrite));
+  assert(present(feed).models.has(jet.id));
 });
 
 for(const [variant,kind] of [['true','fighter'],['different','uav']]) {
@@ -174,7 +192,7 @@ for(const [variant,kind] of [['true','fighter'],['different','uav']]) {
     const {flying}=JSON.parse(readFileSync(new URL('./fixtures/tracks-reference.json',import.meta.url)));
     const s=flying.find(f=>f.seed===3 && f.variant===variant).sorties.find(s=>s.taxi>0);
     const air=AIRFRAMES[s.slots.length], lift=s.off+air.unstick/air.push, stand=STANDS[s.slots[0]];
-    const {group,feed,draw,layer,packets}=setup(t,'FIGHTERS');
+    const {group,feed,draw,packets}=setup(t,'FIGHTERS');
     const mesh=things[kind](group,0,0,0), jet=kind==='fighter';
     const update=sortieRig(mesh,new THREE.Mesh(),kind,0);
     setCurve(-7200,1300,1/12742000);
@@ -213,11 +231,13 @@ for(const [variant,kind] of [['true','fighter'],['different','uav']]) {
         else assert.match(objects[j].id,/^[0-9a-f]{64}$/);
       }
       draw(time,shot);
-      assert(layer.visible);
-      feed.render(()=>assert(parts.every(p=>!p.material.colorWrite)));
+      const frame=present(feed);
+      assert.equal(frame,shot.sample);
+      assert(parts.every(p=>frame.models.has(p.id)));
       assert(parts.every((p,i)=>p.material===materials[i]));
       draw(time+.05,shot);
-      assert(!layer.visible,'a shutter cannot trail a moving aircraft');
+      assert.equal(feed.selected(),null,'a shutter cannot trail a moving aircraft');
+      assert(!feed.present(shot.sample));
     }
   });
 }

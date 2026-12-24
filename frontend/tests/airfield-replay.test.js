@@ -1,14 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
-import {setImmediate as settle} from 'node:timers/promises';
+import {setImmediate as tick} from 'node:timers/promises';
 import * as THREE from 'three';
 import {trafficAircraft} from '../src/traffic-aircraft.js';
 import {rampMesh} from '../src/ramp-aircraft.js';
 import {unrealCamera} from '../src/unreal-camera.js';
 
-// Keep the real lens, scene graph, uploads and substitution pass. Only
-// the local camera service is simulated, including its depth response.
+// The browser can only present whole native frames. Check the submitted poses
+// and displayed sequence independently. Only the local camera service is mocked.
+async function settle(feed) {
+  while (feed.busy()) await tick();
+  assert.ifError(feed.error());
+}
+function present(feed, ...models) {
+  const frame=feed.selected();
+  assert(frame && !frame.partial);
+  assert.equal(feed.current(),null,'selection alone is not a displayed frame');
+  assert(feed.present(frame));
+  assert.equal(feed.current(),frame.seq);
+  for(const model of models) assert(frame.models.has(model.id),model.name+' missing from the native image');
+  return frame;
+}
+
 async function airfield(t) {
   function install(name,value) {
     const saved=Object.getOwnPropertyDescriptor(globalThis,name);
@@ -23,7 +37,6 @@ async function airfield(t) {
   install('performance',{now:()=>100});
   const packets=[];
   install('fetch',async (url,init)=>{
-    if (url==='/api/unreal/ready') return {ok:true,json:async()=>({ready:true})};
     if (url.startsWith('/api/unreal/mesh/')) return {ok:true};
     assert.equal(url,'/api/unreal/frame');
     const packet=JSON.parse(init.body);
@@ -38,7 +51,6 @@ async function airfield(t) {
   camera.position.set(0,9,80);
   camera.lookAt(0,0,0);
   const feed=unrealCamera(scene,camera,new THREE.DirectionalLight(),new THREE.HemisphereLight());
-  const layer=scene.getObjectByName('WatchCamera');
   const base={key:'BASE_BASA',pir:{key:'BASE_BASA',base:'BASA'}};
   function rebuild() {
     const ramp=rampMesh([{kind:'lightFighter',heading:90,x:-18,z:0}],0);
@@ -52,102 +64,99 @@ async function airfield(t) {
   const key='air/VISIT-BASA-0', body=jet.group.getObjectByName('airframe');
   const visitor={key,pir:{key},scn:{group:jet.group}};
   const shown=[{entry:base},{entry:visitor}];
-  const draw=(time,shot)=>{
+  const draw=(time,shot,moving=false)=>{
     visitor.scn.group.position.x=8+(time-42)*20;
     jet.update({id:key,ground:true,phase:'roll',gear:1},time);
-    feed.update({mode:'EO',free:true},time,shown,'sector',64,48,shot);
+    feed.update({mode:'EO',free:true},time,shown,'sector',64,48,shot,moving);
   };
-  // Prime the handshake and content hashes, without displaying a shutter.
-  draw(42);
-  await settle();
   const shot={};
   draw(42,shot);
   shot.sample=await shot.ready;
   assert(shot.sample);
-  return {feed,layer,camera,packets,parked,body,rebuild,draw,shot,shown,visitor};
+  return {feed,camera,packets,parked,body,rebuild,draw,shot,shown,visitor};
 }
 
-test('rolling preview keeps a live visitor beside a native ramp and releases both on pan',async t=>{
-  const {feed,layer,camera,packets,parked,body,draw,shot}=await airfield(t);
+test('rolling previews contain the visitor and ramp together and expire on a fast pan',async t=>{
+  const {feed,camera,packets,parked,body,draw,shot}=await airfield(t);
   const rampPaint=parked.material, jetPaint=body.material;
   draw(42,shot);
-  feed.render(()=>assert(!parked.material.colorWrite && !body.material.colorWrite));
+  assert.equal(present(feed,parked,body),shot.sample);
+  draw(42.1,null,true);
+  assert.equal(feed.selected(),null,'the shutter cannot become a later preview');
+  await settle(feed);
+  draw(42.2,null,true);
+  const frame=present(feed,parked,body);
+  const packet=packets.find(p=>p.seq===frame.seq);
+  assert.equal(packet.time,42.1);
+  assert.equal(packet.objects.filter(obj=>obj.m[12]===-18).length,1,'one parked fighter');
+  assert(packet.objects.some(obj=>Math.abs(obj.m[12]-10)<.01),'visitor at the captured pose');
   assert.equal(body.material,jetPaint);
-  draw(42.1);
-  assert(!layer.visible,'the shutter contains the old visitor');
-  await settle();
-  draw(42.2);
-  assert(layer.visible);
-  assert.deepEqual(packets.at(-1).objects.map(o=>o.m[12]),[-18]);
-  feed.render(()=>{
-    assert(!parked.material.colorWrite && !parked.material.depthWrite);
-    assert.equal(body.material,jetPaint);
-    assert(body.castShadow && parked.castShadow);
-  });
-  camera.position.x+=.25;
-  await settle();
-  draw(42.3);
-  assert(!layer.visible);
-  feed.render(()=>{
-    assert.equal(parked.material,rampPaint);
-    assert.equal(body.material,jetPaint);
-  });
-  await settle();
+  assert.equal(parked.material,rampPaint);
+  camera.rotateY(.4);
+  await settle(feed);
+  draw(42.3,null,true);
+  assert.equal(feed.selected(),null,'the previous look no longer covers this camera direction');
+  assert(!feed.present(frame),'a stale completion must not count as displayed');
+  await settle(feed);
 });
 
 test('a held sample cannot duplicate a ramp rebuilt after scene retirement',async t=>{
-  const {feed,layer,packets,parked,draw,rebuild}=await airfield(t);
+  const {feed,packets,parked,draw,rebuild}=await airfield(t);
   draw(42);
-  await settle();
+  await settle(feed);
   draw(42);
-  assert(layer.visible);
-  feed.render(()=>assert(!parked.material.colorWrite));
+  const held=present(feed,parked);
   const count=packets.length;
   feed.park();
   draw(42);
-  assert(layer.visible,'an unchanged scene can reuse its held frame');
+  assert.equal(present(feed,parked),held,'an unchanged scene can reuse its held frame');
   assert.equal(packets.length,count);
   feed.park();
   const replacement=rebuild();
   draw(42);
-  feed.render(()=>assert.equal(replacement.material.colorWrite,!layer.visible,
-    'a cached native ramp and its rebuilt local copy cannot both draw'));
-  await settle();
+  assert.equal(feed.selected(),null);
+  await settle(feed);
+  draw(42);
+  const next=present(feed,replacement);
+  assert(!next.models.has(parked.id));
+  assert.notEqual(next.seq,held.seq);
 });
 
-test('a shutter cannot apply obsolete substitution IDs to a rebuilt airfield',async t=>{
-  const {feed,layer,draw,shot,rebuild}=await airfield(t);
+test('a retired shutter cannot be shown after an airfield has been rebuilt',async t=>{
+  const {feed,draw,shot,rebuild,parked}=await airfield(t);
   const replacement=rebuild();
   draw(42,shot);
-  feed.render(()=>assert.equal(replacement.material.colorWrite,!layer.visible,
-    'a retired shutter needs a new capture or matching local substitutions'));
+  assert.equal(feed.selected(),null);
+  assert(!feed.present(shot.sample));
+  const fresh={};
+  draw(42,fresh);
+  fresh.sample=await fresh.ready;
+  draw(42,fresh);
+  const frame=present(feed,replacement);
+  assert(!frame.models.has(parked.id));
+  assert.notEqual(frame.seq,shot.sample.seq);
 });
 
-test('a pending ramp preview cannot suppress the live jet or double a replacement scene',async t=>{
-  const {feed,layer,draw,rebuild,body,packets}=await airfield(t);
-  const jetPaint=body.material;
-  draw(42.1);
+test('a pending ramp preview is dropped when the scene is replaced',async t=>{
+  const {feed,draw,rebuild,parked,body,packets}=await airfield(t);
+  draw(42.1,null,true);
   const replacement=rebuild();
-  await settle();
+  await settle(feed);
   assert(feed.pending());
-  assert.deepEqual(packets.at(-1).objects.map(o=>o.m[12]),[-18]);
-  draw(42.2);
-  feed.render(()=>{
-    assert.equal(body.material,jetPaint);
-    assert.equal(replacement.material.colorWrite,!layer.visible);
-  });
-  await settle();
-  draw(42.3);
-  assert(layer.visible);
-  feed.render(()=>{
-    assert.equal(body.material,jetPaint);
-    assert(!replacement.material.colorWrite);
-  });
-  await settle();
+  const retired=packets.at(-1);
+  draw(42.2,null,true);
+  assert.equal(feed.selected(),null);
+  await settle(feed);
+  draw(42.3,null,true);
+  const frame=present(feed,replacement,body);
+  assert.equal(frame.t,42.2);
+  assert.notEqual(frame.seq,retired.seq);
+  assert(!frame.models.has(parked.id));
+  await settle(feed);
 });
 
 test('held aircraft follow their pool assignments, independent of traversal order',async t=>{
-  const {feed,layer,draw,packets,shown,visitor,body}=await airfield(t);
+  const {feed,draw,packets,shown,visitor,body}=await airfield(t);
   const second=trafficAircraft('F35'), key='air/RESPONSE-BASA-A-0';
   t.after(()=>second.dispose());
   second.update({id:key,ground:true,phase:'taxi',gear:1},42);
@@ -156,16 +165,16 @@ test('held aircraft follow their pool assignments, independent of traversal orde
   response.scn.group.position.x=500;
   shown.push({entry:response});
   draw(42);
-  await settle();
+  await settle(feed);
   draw(42);
-  assert(layer.visible);
-  feed.render(()=>assert(!body.material.colorWrite && other.material.colorWrite));
+  const held=present(feed,body);
+  assert(!held.models.has(other.id));
 
   const count=packets.length;
   feed.park();
   shown.reverse();
   draw(42);
-  assert(layer.visible);
+  assert.equal(present(feed,body),held);
   assert.equal(packets.length,count,'traversal order does not change who is in frame');
 
   // Both key and holder sets stay identical. Only the pairing changes.
@@ -173,12 +182,10 @@ test('held aircraft follow their pool assignments, independent of traversal orde
   [visitor.scn,response.scn]=[response.scn,visitor.scn];
   response.scn.group.position.x=500;
   draw(42);
-  feed.render(()=>{
-    assert.equal(other.material.colorWrite,!layer.visible,'new visible holder drew over its native image');
-    assert(body.material.colorWrite,'the offscreen holder inherited an obsolete mask');
-  });
-  await settle();
+  assert.equal(feed.selected(),null,'the previous holder no longer matches the assignment');
+  await settle(feed);
   draw(42);
-  assert(layer.visible);
-  feed.render(()=>assert(!other.material.colorWrite && body.material.colorWrite));
+  const next=present(feed,other);
+  assert(!next.models.has(body.id),'the offscreen holder cannot inherit the new sample');
+  assert.notEqual(next.seq,held.seq);
 });

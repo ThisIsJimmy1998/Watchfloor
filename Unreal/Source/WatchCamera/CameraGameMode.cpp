@@ -1,4 +1,6 @@
 #include "CameraGameMode.h"
+#include "WatchGlobe.h"
+#include "SensorPass.h"
 #include "Async/ParallelFor.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
@@ -217,7 +219,7 @@ bool ACameraGameMode::Populate(UProceduralMeshComponent* Part, const FString& Ke
         if (Spinning && (V.Reserved[0] || V.Reserved[1] != 13)) return false;
         const FVector Position(V.X, V.Z, V.Y);
         if (Position.ContainsNaN() || Position.GetAbsMax() > 1.e6) return false;
-        // The browser sea covers submerged geometry at the waterline.
+        // The water surface covers submerged geometry at the waterline.
         if (Afloat && Position.Z < 0.)
             Points.Emplace(Position.X*100., Position.Y*100., 0.);
         else Points.Add(Position * 100.);
@@ -333,7 +335,9 @@ void ACameraGameMode::Tick(float Delta)
     const double Now = FPlatformTime::Seconds();
     if (Now >= NextHeartbeat)
     {
-        FFileHelper::SaveStringToFile(TEXT("WatchCamera/1"), *(Exchange / TEXT("ready.txt")));
+        const FString Heartbeat = Exchange / TEXT("ready.tmp");
+        if (FFileHelper::SaveStringToFile(TEXT("WatchCamera/2"), *Heartbeat, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+            IFileManager::Get().Move(*(Exchange / TEXT("ready.txt")), *Heartbeat, true, true);
         NextHeartbeat = Now + 2.;
     }
     const FString File = Exchange / TEXT("view.json");
@@ -366,7 +370,7 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
         !View->TryGetArrayField(TEXT("objects"), Objects) || Objects->Num() > PoolLimit ||
         Axis(C+8).IsNearlyZero() || Axis(C+4).IsNearlyZero()) return;
     ++Frame;
-    // WebGL clip -w..w to reversed Z, preserving the original asymmetric crop.
+    // Source clip -w..w to reversed Z, preserving the original asymmetric crop.
     // Camera-forward is -z in Three, +z in Unreal's projection space.
     FMatrix P;
     for (int32 I = 0; I < 4; ++I)
@@ -551,8 +555,15 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
 
     bool WithDepth = false;
     View->TryGetBoolField(TEXT("depth"), WithDepth);
-    // Missing meshes, invalid poses and budget cuts must leave the
-    // local fallback intact. Only a full submission can replace it.
+    int32 Presentation = 0;
+    View->TryGetNumberField(TEXT("presentation"), Presentation);
+    const bool Native = Presentation == 2;
+    bool SensorView = false;
+    View->TryGetBoolField(TEXT("sensor"),SensorView);
+    SensorView = Native && SensorView;
+    // Never present an incomplete batch as evidence. Older raw mesh
+    // inspection tools still receive their original linear diagnostic data.
+    if (Native && (!WithDepth || Submitted != Objects->Num())) return;
     WithDepth = WithDepth && Submitted == Objects->Num();
     const bool WithSea = WithDepth && Mode == TEXT("EO") && PrepareSea(*View);
     if (Sea) Sea->SetVisibility(WithSea);
@@ -632,6 +643,8 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
     // using the bounds of the objects actually submitted to this lens.
     const double Clip = P.M[2][2] < 0. ? -P.M[3][2]/P.M[2][2] : TNumericLimits<double>::Max();
     const double Limit = FMath::Min(Farthest + 500., Clip * .999998);
+    if (Native && View->HasField(TEXT("globe")) && !WatchGlobe::Shade(*View, W, H, Pixels)) return;
+    if (SensorView && !WatchSensor::Resolve(*View,W,H,Limit,C,Q,Light,WithSea,Pixels,Blades)) return;
     // Encode independent strips directly into their final slots. The camera
     // and UObject state stay on the game thread. Each worker writes just
     // its own colour, depth and coverage byte before the frame is published.
@@ -650,6 +663,18 @@ void ACameraGameMode::Render(const TSharedPtr<FJsonObject>& View)
         for (int32 I = First; I < End; ++I)
         {
             const FLinearColor& Linear = Pixels[I];
+            if (Native)
+            {
+                const bool Visible = Linear.A > 0.f && (SensorView || Linear.A < Limit);
+                const float Metres = Visible ? Linear.A*.01f : 0.f;
+                FMemory::Memcpy(Distances, &Metres, sizeof(Metres));
+                Distances += sizeof(Metres);
+                const FColor RGB = Linear.ToFColor(true);
+                *Out++ = RGB.R; *Out++ = RGB.G; *Out++ = RGB.B;
+                *Out++ = (Visible || SensorView) ? 255 : 0;
+                Covered |= Visible || SensorView;
+                continue;
+            }
             const bool SeaPixel = WithSea && Linear.R >= 16.f && Linear.R <= 17.f &&
                 Linear.G >= 16.f && Linear.G <= 17.f && Linear.B >= 16.f && Linear.B <= 17.f;
             if (!Blades.IsEmpty())

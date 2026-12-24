@@ -1121,8 +1121,20 @@ export function createShoreScene(theme) {
 }
 
 // `drive`, when given, is what the watch says the site is doing now; without it the scene runs its own cycle.
-export function updateShoreScene(group,t,night=0,drive=null) {
-  wavePennant(group.getObjectByName('Relief pennant').geometry,t);
+export function updateShoreScene(group,t,night=0,drive=null,clothFrames=null) {
+  const flag=group.getObjectByName('Relief pennant');
+  if (clothFrames) {
+    // The two ripples repeat after five turns at four radians per second.
+    // Keep a bounded set of immutable poses for the renderer's mesh cache.
+    const period=5*Math.PI/2, count=192;
+    const phase=Math.floor(THREE.MathUtils.euclideanModulo(t,period)*count/period)%count;
+    if (!clothFrames.has(phase)) {
+      const pose=clothFrames.size ? flag.geometry.clone() : flag.geometry;
+      wavePennant(pose,phase*period/count);
+      clothFrames.set(phase,pose);
+    }
+    flag.geometry=clothFrames.get(phase);
+  } else wavePennant(flag.geometry,t);
   group.userData.rotors?.forEach((rotor,i)=>{
     rotor.rotation.z=.54+i*1.12-t*(.43+i*.019);
   });

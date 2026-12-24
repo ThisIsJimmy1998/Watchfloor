@@ -20,7 +20,7 @@ const patrol = sim.redWatch.fleet.find(v => v.id === 'RED-A-1');
 const target = patrolAt(patrol, t);
 const sight = (mode, options = {}) => sightOf(world, sim, source, t, {selected, size, mode, ...options});
 
-// Exercise the production fleet and its radar point geometry without a WebGL context.
+// Exercise the production fleet and the receiver's two-dimensional radar marks.
 function render(scene, fleet, view, vessel = patrol, time = t) {
   const frame = frameFor(world, view.at, null, view.free);
   const aim = toLocal(frame, view.at);
@@ -48,7 +48,15 @@ function render(scene, fleet, view, vessel = patrol, time = t) {
   assert.ok(group?.visible && group.parent.visible);
   assert.equal(group.userData.kind, vessel.kind);
   assert.ok(group.getObjectByName('wake'));
-  return {camera, group, points: scene.children.find(o => o.isPoints)};
+  const marks = [];
+  let spot, saves = 0;
+  fleet.paintReturns({
+    save() { saves++; }, restore() { saves--; }, beginPath() { spot = null; },
+    arc(x, y, radius) { spot = {x, y, radius}; },
+    fill() { marks.push({...spot, strength: this.globalAlpha}); },
+  }, camera, size.width, size.height, size.width);
+  assert.equal(saves, 0, 'the receiver restores the canvas state after drawing radar marks');
+  return {camera, group, marks, points: scene.children.find(o => o.isPoints)};
 }
 
 function checkHull({camera, group}) {
@@ -79,6 +87,7 @@ test('the Triton can lift off its cue and see a sailing frigate in both EO and I
     const result = render(scene, fleet, view);
     checkHull(result);
     assert.equal(result.points.visible, false);
+    assert.equal(result.marks.length, 0, 'optical and thermal images have no radar overlay');
     assert.equal(scene.getObjectByName('hull reflections')?.visible, mode === 'EO');
     if (mode === 'IR') fleet.clearReflection(); // Suspend the lens and return to the same vessels.
   }
@@ -91,7 +100,7 @@ test('a patrol off the cue gives a wide radar return and resolves to the hull on
     const pan = toLocal(sight(mode).at, target);
     const {view} = sight(mode, {field: 80000});
     assert.equal(view.mode, mode);
-    const {camera, points, group} = render(scene, fleet, view);
+    const {camera, points, group, marks} = render(scene, fleet, view);
     const expected = group.position.clone().project(camera);
     assert.ok(Math.hypot(expected.x, expected.y) > .2 && Math.abs(expected.x) < 1 && Math.abs(expected.y) < 1);
     assert.ok(points.visible);
@@ -102,9 +111,13 @@ test('a patrol off the cue gives a wide radar return and resolves to the hull on
       if (Math.hypot(p.x - expected.x, p.y - expected.y) < .001 && Math.abs(p.z) < 1 && strength.getX(i) >= 5 && strength.getY(i) > .9) found = true;
     }
     assert.ok(found, mode + ' shows a bright point at the patrol position');
+    const x = (expected.x + 1) * size.width / 2, y = (1 - expected.y) * size.height / 2;
+    assert.ok(marks.some(dot => Math.hypot(dot.x - x, dot.y - y) < 1 && dot.radius >= 2.5 && dot.strength > .9),
+      mode + ' paints the return over the patrol on the receiver canvas');
     const narrow = render(scene, fleet, sight(mode, {field: 1800, pan}).view);
     checkHull(narrow);
     assert.equal(narrow.points.visible, false);
+    assert.equal(narrow.marks.length, 0, 'a resolved hull does not also carry a receiver dot');
   }
 });
 

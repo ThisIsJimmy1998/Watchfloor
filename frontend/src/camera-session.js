@@ -269,12 +269,12 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
       feed = access.state;
       if (!access.live) park();
       else if (!view && !unavailable) {
-        // A session opened in transit first asks for WebGL on resumption.
+        // Start the Unreal camera session when a feed becomes available.
         // Keep the clock and navigation available if creation fails. Retry
         // only when the operator opens a new console.
         try {
           view = cache ? cache.get(world) : createSensorView(world);
-          pace = previewPace(view.context(), quality === 'balanced');
+          pace = previewPace(view, quality === 'balanced');
         } catch (error) {
           unavailable = true;
           if (cache) cache.clear(); else view?.dispose();
@@ -308,7 +308,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     }
     const gone = none(t);
     if (gone) { base.lost = gone[0] === 'Feed Lost'; return blank(...gone); }
-    if (unavailable) return blank('Sensor unavailable', 'Enable WebGL, then reopen this sensor.');
+    if (unavailable) return blank('Sensor unavailable', 'Start the Unreal camera, then reopen this sensor.');
     const library = geoLibrary();
     library.open();
     if (library.state === 'opening') return blank('Loading terrain', 'Preparing the flight view…');
@@ -385,7 +385,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
       summary: `${look.mode} · GSD ${look.gsd.toFixed(2)} m`,
       pitch: pointing?.pitch, pitchTo: null, yaw: pointing?.yaw, yawTo: null, data, notice, warn: !!(pir && limit),
       target: pir ? `${pir.id} · ${pir.title}` : '', seeking: s.aim.cue ? `${s.aim.phase === 'release' ? 'Leaving' : 'Cueing'} ${s.aim.cue.id}` : orbital ? 'Ground track' : 'Looking ahead',
-      frame: (box,destination) => canRender() && view.frame(picture, t, box, {draft,destination,detail: pace.detail(active)}), canShoot: !!pir && !busy && arrived && !replay, why, steered, exposure, collects: pir && exposure > 1.03 ? fieldText(site) : '', off: !!(pan.x || pan.z),
+      frame: (box,destination) => canRender() && view.frame(picture, t, box, {draft,destination,settled: !active && !clock.playing,detail: pace.detail(active)}), canShoot: !!pir && !busy && arrived && !replay, why, steered, exposure, collects: pir && exposure > 1.03 ? fieldText(site) : '', off: !!(pan.x || pan.z),
       level: Math.max(0, Math.min(1, Math.log(s.widest / across) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: fieldText(across),
       cue: est ? cueGraphics(est, picture, meta) : null, canMark: !!markable && arrived && !busy && !replay, moving: !!est,
       north: track != null ? -track : radar || orbital ? 0 : -(look.azimuth + 180), metres: radar || orbital ? pixel : null,
@@ -439,7 +439,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     const from = performance.now();
     ui.update({...base, targets: s.targets.length, status: status(t, s), mode: s.airfield ? 'FIELD' : look.mode, sensors: sensorsNow(s, t), canAhead: true, canLock: true, summary: `${s.airfield ? 'FIELD' : look.mode} · HDG ${String(Math.round(hz.heading) % 360).padStart(3, '0')}°`,
       pitch: free.pitch, pitchTo: gaze?.pitch, yaw: free.yaw, yawTo: gaze?.yaw, data, notice: '', warn: false, target: '', seeking: s.airfield ? 'Airfield view' : '',
-      frame: (box,destination) => canRender() && view.frame(s.view, t, box, {draft,destination,settled: !active,detail: pace.detail(active)}), canShoot: false, why, steered: true, exposure: 0, collects: '', off: true,
+      frame: (box,destination) => canRender() && view.frame(s.view, t, box, {draft,destination,settled: !active && !clock.playing,detail: pace.detail(active)}), canShoot: false, why, steered: true, exposure: 0, collects: '', off: true,
       level: Math.max(0, Math.min(1, Math.log(s.widest / free.fov) / (Math.log(s.widest / s.narrowest) || 1))), fieldText: (free.fov < 10 ? free.fov.toFixed(1) : Math.round(free.fov)) + '°',
       cue: null, canMark: false, moving: false, north: -free.yaw, metres: null, free: true,
       condition: s.aim.cue && s.aim.phase !== 'release' ? `${s.aim.cue.id} · ${s.aim.cue.question}` : nextAccess(t)});
@@ -628,13 +628,13 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     }
     // whose target the frame shows, and so whose exposure this is
     const taken = exposureOf(world, game.sim, source, t, s, shot, (v, pir) => view.visible(v, t, shot, pir)), seen = taken.seen;
-    const {pir, look} = taken, id = game.nextId('IMG');
+    const {pir, look} = taken;
     // The record is the frame of ground the sensor collected: the site frame centred on the aim. The picture saved
     // with it is that frame at the size of a screen; the exploitation desk draws any part of it again, from this
     // record, at the sensor's own sharpness.
     // a commercial vendor can pre-empt an order: one draw for each pass, however often the shutter is pressed
     const bumped = !!look.commercial && roll(world.seed, `bump:${source.id}:${pir.key}:${look.pass?.key ?? look.pass?.drawStart ?? look.pass?.start}`) < (source.bump_risk || 0);
-    const record = {id, t, asset: source.id, pir: pir.id, mode: look.mode, gsd: look.gsd, elevation: look.elevation, azimuth: look.azimuth, slantKm: look.slantKm,
+    const record = {t, asset: source.id, pir: pir.id, mode: look.mode, gsd: look.gsd, elevation: look.elevation, azimuth: look.azimuth, slantKm: look.slantKm,
       sun: look.sun, cloud: look.cloud, cflos: look.cflos, dark: !!look.dark, orbital, extent: pir.extent_m, crop: {zoom: taken.frame.zoom, x: 0, y: 0, ...shot},
       fx: {dazzle: look.dazzle || 0, jam: look.jam || 0, ccd: !!look.ccd}, availableAt: t + (look.latency || 0), commercial: !!look.commercial, bumped,
       visible: bumped ? 0 : seen};
@@ -647,6 +647,7 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     // a subject under way: the estimate the sensor was cued to, which is the point the record is laid out about
     if (taken.ref) record.ref = {lat: Math.round(taken.ref.lat * 1e6) / 1e6, lon: Math.round(taken.ref.lon * 1e6) / 1e6};
     if (bumped) {
+      record.id=game.nextId('IMG');
       game.addShot(record);
       onNotice?.(`${source.name}: the vendor allocated this pass to a higher-priority customer. The order was not collected.`, true);
       update(performance.now(), true);
@@ -656,17 +657,27 @@ export function startCamera(shell, {world, game, clock, quality, cache}, source,
     // Keep the last preview on screen while the full image renders once.
     ui.saving();
     const copy = document.createElement('canvas'), log = game.log;
-    const refine = paintExposure(view, taken.view, t, shot, copy, () => !disposed && game.log === log);
-    record.frame = view.frameId();                        // the frame of the world it was drawn in, to draw it again in the same one
-    // Commit the complete record before yielding. A return to the map or a
-    // collector switch during JPEG encoding must not lose an exposure.
-    game.addShot(record);
-    if (refine) await refine;
-    const stored = await saveImage(world, id, copy, markOf(record), () => game.log === log);
-    if (disposed || game.log !== log) return;
-    busy = false;
-    onShutter?.(record, copy, stored);
-    update(performance.now(), true);
+    const current=()=>!disposed && game.log===log;
+    try {
+      const capture=paintExposure(view,taken.view,t,shot,copy,current);
+      record.frame=view.frameId();
+      await capture;
+      if (!current()) return;
+      record.id=game.nextId('IMG');
+      const stored=await saveImage(world,record.id,copy,markOf(record),current);
+      if (!current() || stored==='superseded') return;
+      if (stored==='failed') throw Error('The image could not be stored.');
+      game.addShot(record);
+      onShutter?.(record,copy,stored);
+    } catch (error) {
+      if (current()) {
+        console.warn('Unreal capture failed',error);
+        onNotice?.('No image saved. Check the Unreal camera and try again.',true);
+      }
+    } finally {
+      busy=false;
+      if (!disposed) update(performance.now(),true);
+    }
   }
 
   ui = mountViewfinder(shell, {

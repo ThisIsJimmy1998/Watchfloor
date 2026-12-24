@@ -7,7 +7,7 @@ import {simulate} from '../src/game.js';
 import {world} from './helpers.js';
 import {addShade, addStandShade, resetShade, shadeUniforms} from '../src/aircraft-shade.js';
 import {crewMesh} from '../src/blue-aircraft.js';
-import {contactUniforms, focusContacts, createFilm, setFilmFrame} from '../src/sensor-film.js';
+import {contactUniforms, focusContacts, setFilmFrame} from '../src/sensor-film.js';
 
 test('airfield shade follows a low aircraft and clears between pictures', () => {
   const {wfAirframe, wfSilhouette, wfOnRamp} = shadeUniforms;
@@ -60,7 +60,7 @@ test('stand shadows use only spare slots, rotate with the stand and drop hidden 
 });
 
 test('contact shading uses the cropped field of view and actual sampling grid', () => {
-  const target = new THREE.WebGLRenderTarget(640, 360), u = contactUniforms(target);
+  const target = {width:640,height:360,dispose(){this.depthTexture.dispose();}}, u = contactUniforms(target);
   const camera = new THREE.PerspectiveCamera(45, 16 / 9, 2, 5000);
   focusContacts(u, camera, 360);
   const first = u.wfLens.value.clone();
@@ -71,39 +71,6 @@ test('contact shading uses the cropped field of view and actual sampling grid', 
   assert.equal(u.wfLens.value.z, first.z * 2);
   assert.equal(u.wfDepth.value, target.depthTexture);
   target.dispose();
-});
-
-test('overhead picture runs once per frame before film, returns to screen and frees GPU resources', () => {
-  let active = null, frame, exposed, drawn = 0;
-  const renderer = {
-    capabilities: {maxSamples: 2},
-    setRenderTarget(t) { active = t; },
-    render(plane) {
-      assert.equal(active, null);
-      assert.equal(plane.material.uniforms.picture.value, frame.texture);
-      assert.equal(plane.material.uniforms.wfDepth.value, frame.depthTexture);
-      exposed = plane;
-    },
-  };
-  const film = createFilm(renderer), camera = new THREE.PerspectiveCamera();
-  for (const [w, h, mode] of [[1024, 640, 0], [120, 96, 1], [640, 380, 2]]) {
-    film.expose(() => { drawn++; frame = active; }, camera, w, h, mode === 1, mode === 2);
-    assert.equal(frame.width, w);
-    assert.equal(frame.height, h);
-    assert.equal(frame.samples, 2);
-    assert.equal(exposed.material.uniforms.mode.value, mode);
-    assert.deepEqual(exposed.material.uniforms.stepPx.value.toArray(), [1 / w, 1 / h]);
-  }
-  assert.equal(drawn, 3);
-  film.release();
-  assert.equal(frame.width, 1);
-  film.expose(() => { frame = active; }, camera, 2560, 1600, false, false);
-  assert.equal(frame.samples, 0);
-  assert.equal(frame.width, 2560);
-  let freed = 0;
-  for (const r of [frame, exposed.material, exposed.geometry]) r.addEventListener('dispose', () => freed++);
-  film.dispose();
-  assert.equal(freed, 3);
 });
 
 test('the airfield camera follows the opening departure and yields to the operator', () => {

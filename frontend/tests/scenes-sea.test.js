@@ -23,15 +23,22 @@ const chart = scene => scene.group.userData.ground.chart;
 const span = geometry => { const b = new THREE.Box3().setFromBufferAttribute(geometry.attributes.position); return [b.max.x - b.min.x, b.max.z - b.min.z, b.max.y]; };
 const within = (value, want, share, label) => assert.ok(Math.abs(value - want) <= want * share, `${label}: ${value} against ${want}`);
 
+// Scene construction is synchronous. As in country.test.js, measure the work
+// on this thread so other test workers' time slices don't count as build work.
+function cpuMilliseconds() {
+  const {user, system} = process.threadCpuUsage?.() ?? process.cpuUsage();
+  return (user + system) / 1000;
+}
+
 test('every open-water scene builds in every variant within the cost allowed, and builds the same way twice', () => {
   for (const key of Object.keys(EXTENT)) for (const variant of VARIANTS) for (const ccd of [false, true]) {
-    const started = performance.now(), scene = build(key, variant, ccd), took = performance.now() - started, label = `${key}/${variant}${ccd ? '+ccd' : ''}`;
+    const started = cpuMilliseconds(), scene = build(key, variant, ccd), took = cpuMilliseconds() - started, label = `${key}/${variant}${ccd ? '+ccd' : ''}`;
     assert.ok(scene.evidence.length >= 1 && scene.evidence.every(e => [e.x, e.z, e.r].every(Number.isFinite) && e.r > 0), label);
     let calls = 0, triangles = 0;
     scene.group.traverse(o => { if (!o.isMesh) return; calls++; const g = o.geometry; triangles += (g.index ? g.index.count : g.attributes.position.count) / 3; });
     assert.ok(calls <= 450, `${label}: ${calls} draw calls`);
     assert.ok(triangles <= 700000, `${label}: ${triangles} triangles`);
-    assert.ok(took < 3000, `${label}: built in ${took.toFixed(0)} ms`);
+    assert.ok(took < 3000, `${label}: built in ${took.toFixed(0)} ms of CPU time`);
     assert.equal(named(scene, 'sea').length, 1, label);
     scene.animate(1234);
   }
@@ -312,8 +319,8 @@ test('a scene built shared adds only what is its own, exactly where it lies when
 test('the place is charted once, and a scene in it builds in good time', () => {
   // (the place was charted when the first scene above was built; what is timed here is a scene, as the game builds one)
   for (const [key, variant] of [['MILITIA', 'true'], ['MILITIA', 'benign'], ['DREDGE', 'benign'], ['DREDGE', 'true']]) {
-    const started = performance.now(), scene = build(key, variant), took = performance.now() - started;
-    assert.ok(took < 600, `${key}/${variant} built in ${took.toFixed(0)} ms`);
+    const started = cpuMilliseconds(), scene = build(key, variant), took = cpuMilliseconds() - started;
+    assert.ok(took < 600, `${key}/${variant} built in ${took.toFixed(0)} ms of CPU time`);
     scene.dispose();
   }
   const a = build('MILITIA', 'true'), b = build('DREDGE', 'benign');

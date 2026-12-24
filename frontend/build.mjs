@@ -3,6 +3,7 @@ import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
+import {nativeBuild} from './native-build.mjs';
 
 // Hash only the front-end source tree. Relative paths and LF line endings keep
 // the same ID across checkout directories, fresh standalone exports and CI.
@@ -22,9 +23,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const fingerprint = buildFingerprint();
   const surveyed = existsSync('watchfloor/web/assets/geo/index.json');
   if (surveyed && !existsSync('watchfloor/web/assets/relief.bin')) throw Error('Run scripts/geodata/relief.py before building the survey');
-  await build({entryPoints:['frontend/src/main.js'], bundle:true, loader:{'.mp3':'base64'}, minify:true, sourcemap:false,
+  await build({plugins:[nativeBuild],entryPoints:['frontend/src/main.js'], bundle:true, loader:{'.mp3':'base64'}, minify:true, sourcemap:false,
     // (the surveyed terrain asks for its files only if they were there when the bundle was made: geo-tiles.js)
     define:{__WATCHFLOOR_BUILD__:JSON.stringify(fingerprint), __WATCHFLOOR_GEO__:String(surveyed)},
     target:['es2020'], outfile:'watchfloor/web/continuous.js', format:'iife', legalComments:'linked', external:['assets/*']});
+  const player = readFileSync('watchfloor/web/continuous.js','utf8');
+  if (/WebGLRenderer|WebGLRenderTarget|getContext\(["'](?:experimental-)?webgl|gl_FragColor|gl_Position/.test(player))
+    throw Error('Found a browser renderer or shader program in the Unreal player');
   console.log('Watchfloor build ' + fingerprint);
 }

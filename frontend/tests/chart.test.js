@@ -127,36 +127,22 @@ test('transit follows the route, with land scrolling beneath the source and no a
   assert.equal(projected(0),start);
 });
 
-for (const crop of [false,true]) for (const fail of [false,true]) test((crop?'viewport':'temporary buffer') + ' restores the map after ' + (fail ? 'a failed photo copy' : 'a successful photo copy'), () => {
-  const calls = [];
+for (const fail of [false,true]) test('independent native photo ' + (fail ? 'failure is visible' : 'uses the exact lens'), async () => {
+  const calls = [], canvas={height:810,width:1440};
   const renderer = {
-    domElement:{height:1036},
-    getPixelRatio:()=>1.8,
-    getSize:size=>size.set(crop?864:240,576),
-    getContext:()=>({isContextLost:()=>false}),
-    setViewport:(...args)=>calls.push(['viewport',...args]),
-    setDrawingBufferSize:(...args)=>calls.push(args),
-    render:(...args)=>calls.push(args)
-  };
-  const ctx = {
-    canvas:{width:1440,height:810},
-    drawImage(...args) {
-      calls.push(args);
+    setSize:(...args)=>calls.push(args),
+    render:(...args)=>calls.push(args),
+    async flush() {
       if (fail) throw new Error('copy failed');
+      return canvas;
     }
   };
-  const copy = ()=>copyCameraEarth(renderer,ctx,'photo','lens','chart','orbit');
-  if (fail) assert.throws(copy, /copy failed/);
-  else assert.equal(copy(), ctx.canvas);
-  assert.deepEqual(calls, crop ? [
-    ['viewport',0,0,800,450], ['photo','lens'], [renderer.domElement,0,226,1440,810,0,0,1440,810],
-    ['viewport',0,0,864,576], ['chart','orbit']
-  ] : [
-    [1440,810,1], ['photo','lens'], [renderer.domElement,0,0],
-    [240,576,1.8], ['chart','orbit']
-  ]);
+  const lens = {clone:()=>({time:105})};
+  const copy = () => copyCameraEarth(renderer,'photo',lens,{globe:{}},1440,810);
+  if (fail) await assert.rejects(copy(), /copy failed/);
+  else assert.equal(await copy(), canvas);
+  assert.deepEqual(calls,[[1440,810,false],['photo',{time:105},{globe:{}}]]);
 });
-
 
 test('chart joins reversed coastline fragments and caps Antarctica without changing the source', () => {
   const coast = [

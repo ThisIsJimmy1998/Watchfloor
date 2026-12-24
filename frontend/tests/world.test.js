@@ -1,14 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PerspectiveCamera,Vector3} from 'three';
-import {worldFrames, chartWeight, geodeticPosition, interpolateRoute, nightAtlas, parkingLayout, sunDirection, theatreView, zoomRange} from '../src/world.js';
+import {worldFrames, chartWeight, geodeticPosition, interpolateRoute, createPlanet, parkingLayout, sunDirection, theatreView, zoomRange} from '../src/world.js';
 
-test('night lights select a suitable atlas before the browser decodes it', () => {
-  assert.equal(nightAtlas(16384,8),'earth-lights.jpg');
-  assert.equal(nightAtlas(16384,4),'earth-lights-small.jpg');
-  assert.equal(nightAtlas(8192,8),'earth-lights-small.jpg');
-  assert.equal(nightAtlas(4096),'earth-lights-small.jpg');
-  assert.equal(nightAtlas(16384),'earth-lights.jpg');
+test('the native planet is one camera-independent mesh within the Unreal exchange limits', () => {
+  const planet = createPlanet();
+  assert.equal(planet.children.length,1);
+  const {geometry,material}=planet.children[0];
+  assert.equal(geometry.parameters.radius,100);
+  assert.ok(geometry.index.count<=3000000);
+  assert.ok(12+24*geometry.attributes.position.count+4*geometry.index.count<24*1024*1024);
+  assert.equal(material.isShaderMaterial,undefined);
 });
 
 const near = (actual, expected, epsilon = 1e-7) => assert.ok(Math.abs(actual - expected) < epsilon, `${actual} should be near ${expected}`);

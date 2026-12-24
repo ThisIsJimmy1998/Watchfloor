@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {createNativeView} from './native-view.js';
 import {blueMiniature,paletteFor,DESIGN_NOTES} from './blue-art.js';
 import {aircraftIcon} from './tracking-art.js';
 import {isAircraft as isDrone,sensorsOf,MODE_TEXT} from './sensors.js';
@@ -39,34 +40,31 @@ export function mountHangar(dialog,world){
   nav.setAttribute('aria-label','Aircraft artwork');
   dialog.append(stage,nav);
   const label=stage.querySelector('small'),title=stage.querySelector('h3'),codes=stage.querySelector('p'),note=stage.querySelector('.hangar-note');
-  let renderer;
-  try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});}catch{}
+  const renderer=createNativeView({label:'Blue hangar',background:null});
+  const ratio=Math.min(window.devicePixelRatio||1,2);
   const camera=new THREE.PerspectiveCamera(25,1,.01,70);
   const scene=new THREE.Scene();
   const models=new Map();
-  const sky=new THREE.HemisphereLight(0xd6e9ff,0x8a8085,1.55);
-  const key=new THREE.DirectionalLight(0xffe6cb,3.8);
-  key.position.set(-3,3,-2);
-  const rim=new THREE.DirectionalLight(0x99d5ff,2.6);
-  rim.position.set(3,.6,1);
-  scene.add(sky,key,rim);
+  // Keep the daylight rig fixed as the model turns. Unreal casts the shadows.
+  const lighting={sun:new THREE.Vector3(2.8,4,-.8).normalize().toArray(),
+    tint:new THREE.Color(0xffe6cb).toArray(),power:3.45,ambient:1.7};
   const caption=stage.querySelector('.hangar-caption'),controls=stage.querySelector('.hangar-controls');
   const carried=stage.querySelector('.hangar-sensors');
   const bounds=new THREE.Box3(),point=new THREE.Vector3(),projection=new THREE.Matrix4();
   let model,zoom,yaw,tilt,drag,width,height,spin,rotor,selected;
   let outline=new Float32Array(0);
   const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
-  let profile=false,lastTurn=-Infinity;
+  let profile=false,lastTurn=-Infinity,exposing=false,disposed=false;
   // Every model is shown in daylight over the cloud deck, with its shadow.
   function isDaylight(){return ['cloud','mist','dusk','graphite','pearl'].includes(selected?.style);}
   const isWing=()=>selected?.style==='graphite'||selected?.style==='pearl';
   function turn(now){
-    if(!rotor||!renderer||reducedMotion.matches)return;
-    // A fixed upper rate avoids scheduling a second high-refresh renderer.
-    if(!document.hidden&&now-lastTurn>=1000/30){
+    if(!rotor||disposed||reducedMotion.matches)return;
+    // Only the propeller transform changes. Keep the same mesh between samples.
+    if(!exposing&&!document.hidden&&now-lastTurn>=1000/30){
       lastTurn=now;
       rotor.rotation.z=now*.018;
-      renderer.render(scene,camera);
+      renderer.render(scene,camera,lighting);
     }
     spin=requestAnimationFrame(turn);
   }
@@ -76,7 +74,7 @@ export function mountHangar(dialog,world){
   }
   reducedMotion.addEventListener('change',motion);
   function draw(){
-    if(!model||!renderer)return;
+    if(!model||disposed||exposing)return;
     const distance=isDaylight()?8.7:5;
     camera.position.set(0,Math.sin(tilt)*distance,Math.cos(tilt)*distance);
     camera.lookAt(0,0,0);
@@ -141,9 +139,10 @@ export function mountHangar(dialog,world){
     const shiftX=width*(.5+midX*camera.zoom/2)-cx;
     const shiftY=height*(.5-midY*camera.zoom/2)-cy;
     camera.setViewOffset(width,height,shiftX,shiftY,width,height);
-    renderer.render(scene,camera);
+    renderer.render(scene,camera,lighting);
   }
   function reset(){
+    if(exposing)return;
     profile=false;
     yaw=.52;tilt=.76;
     if(isWing()){
@@ -160,24 +159,10 @@ export function mountHangar(dialog,world){
     zoom=1;draw();
   }
   function select(entry){
+    if(exposing)return;
     if(model)scene.remove(model);
     selected=entry;
     hint.textContent='Drag to rotate · Scroll to zoom';
-    if(renderer){
-      renderer.shadowMap.enabled=isDaylight();
-      renderer.shadowMap.type=THREE.PCFShadowMap;
-      key.castShadow=isDaylight();
-      if(isDaylight()){
-        key.position.set(2.8,4,-.8);
-        sky.intensity=1.7;key.intensity=3.45;rim.intensity=1.28;
-        key.shadow.mapSize.set(2048,2048);
-        Object.assign(key.shadow.camera,{left:-2.9,right:2.9,top:2.9,bottom:-2.9,near:.2,far:9});
-        key.shadow.camera.updateProjectionMatrix();
-        key.shadow.bias=-.00018;key.shadow.normalBias=.003;
-      }else{
-        key.position.set(-3,3,-2);sky.intensity=1.55;key.intensity=3.8;rim.intensity=2.6;
-      }
-    }
     if(!models.has(entry.style))models.set(entry.style,blueMiniature(entry.style));
     model=models.get(entry.style);
     model.userData.style=entry.style;
@@ -191,6 +176,7 @@ export function mountHangar(dialog,world){
     if(display){
       wheelButton.setAttribute('aria-pressed',String(display.visible));
       wheelButton.onclick=()=>{
+        if(exposing)return;
         display.visible=!display.visible;
         wheelButton.setAttribute('aria-pressed',String(display.visible));draw();
       };
@@ -226,7 +212,7 @@ export function mountHangar(dialog,world){
   resetButton.onclick=reset;
   const view=document.createElement('button');
   view.type='button';view.textContent='Side view';
-  view.onclick=()=>{profile=true;yaw=1.51;tilt=.032;zoom=1;draw();};
+  view.onclick=()=>{if(exposing)return;profile=true;yaw=1.51;tilt=.032;zoom=1;draw();};
   const shot=document.createElement('button');
   shot.type='button';shot.textContent='Save still ↓';shot.setAttribute('aria-label','Save aircraft still');
   const wheelButton=document.createElement('button');
@@ -237,20 +223,29 @@ export function mountHangar(dialog,world){
   const skyImage=new Image();
   skyImage.src=window.CA_EMBEDDED?.['cloud-deck.png']||new URL('./assets/cloud-deck.png',document.baseURI).href;
   shot.onclick=async()=>{
-    if(!renderer||shot.disabled)return;
+    if(disposed||shot.disabled)return;
     shot.disabled=true;
     const frame=document.createElement('canvas');
-    const canvas=renderer.domElement;
-    const ratio=renderer.getPixelRatio();
-    const style=selected.style, name=selected.title.replace(/[^a-z0-9]+/gi,'-');
+    const name=selected.title.replace(/[^a-z0-9]+/gi,'-');
+    const aircraft=selected;
     try{
-      // Snapshot the actual WebGL surface before yielding to the image decoder.
-      renderer.setPixelRatio(Math.min(3,Math.max(ratio,2080/width)));
-      draw();
-      frame.width=canvas.width;frame.height=canvas.height;
       const ctx=frame.getContext('2d');
-      ctx.drawImage(canvas,0,0);
-      renderer.setPixelRatio(ratio);draw();
+      // Pin the selected model and rotor until Unreal returns this exact view.
+      // Never export the previous aircraft, even on a slow or failed capture.
+      exposing=true;
+      hint.textContent='Waiting for Unreal…';
+      try{
+        renderer.setPixelRatio(Math.max(ratio,1920/Math.max(width,height)));
+        renderer.setSize(width,height,false);
+        renderer.render(scene,camera,lighting);
+        const canvas=await renderer.flush();
+        if(disposed)return;
+        frame.width=canvas.width;frame.height=canvas.height;
+        ctx.drawImage(canvas,0,0);
+      }finally{
+        exposing=false;
+        if(!disposed){renderer.setPixelRatio(ratio);resize(true);}
+      }
       await skyImage.decode();
       const w=frame.width,h=frame.height;
       const scale=Math.max(w/skyImage.width,h/skyImage.height);
@@ -259,26 +254,25 @@ export function mountHangar(dialog,world){
       ctx.drawImage(skyImage,(w-a)/2,(h-b)/2,a,b);
       const blob=await new Promise(resolve=>frame.toBlob(resolve,'image/png'));
       if(!blob)throw new Error('PNG unavailable');
-      if(!stage.isConnected)return;
+      if(disposed||!stage.isConnected)return;
       const link=document.createElement('a'),url=URL.createObjectURL(blob);
       link.href=url;link.download='Coral-Horizon-'+name+'.png';link.click();
       setTimeout(()=>URL.revokeObjectURL(url),30000);
-      hint.textContent='PNG download started';
+      if(selected===aircraft)hint.textContent='PNG download started';
     }catch{
-      if(stage.isConnected){renderer.setPixelRatio(ratio);draw();hint.textContent='Could not save still';}
+      if(!disposed&&stage.isConnected&&selected===aircraft)hint.textContent='Could not save the Unreal still';
     }finally{shot.disabled=false;}
   };
-  function resize(){
-    if(!renderer)return;
-    width=Math.max(1,stage.clientWidth);
-    height=Math.max(1,stage.clientHeight);
+  function resize(force=false){
+    if(disposed||exposing)return;
+    const w=Math.max(1,stage.clientWidth),h=Math.max(1,stage.clientHeight);
+    if(force!==true&&width===w&&height===h)return;
+    width=w;height=h;
     renderer.setSize(width,height,false);
     camera.aspect=width/height;draw();
   }
-  if(renderer){
-    renderer.setPixelRatio(Math.min(devicePixelRatio,2));
-    renderer.toneMapping=THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure=1.02;
+  {
+    renderer.setPixelRatio(ratio);
     const canvas=renderer.domElement;
     canvas.tabIndex=0;
     canvas.setAttribute('aria-label','3D artwork. Drag or use arrow keys to rotate, plus and minus to zoom.');
@@ -293,14 +287,15 @@ export function mountHangar(dialog,world){
         const x=clamp(.5-e.offsetX/width,-.5,.5),y=clamp(.5-e.offsetY/height,-.5,.5);
         stage.style.setProperty('--cloud-shift',`translate(${x*24}px,${y*14}px)`);
       }
-      if(!drag)return;
+      if(!drag||exposing)return;
       yaw+=(e.clientX-drag[0])*.009;
       tilt=clamp(tilt+(e.clientY-drag[1])*.009,-1.54,1.54);
       drag=[e.clientX,e.clientY];draw();
     };
     canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=()=>{drag=null;};
-    canvas.onwheel=e=>{e.preventDefault();zoom=clamp(zoom*Math.exp(-e.deltaY*.0017),.58,2.8);draw();};
+    canvas.onwheel=e=>{e.preventDefault();if(exposing)return;zoom=clamp(zoom*Math.exp(-e.deltaY*.0017),.58,2.8);draw();};
     canvas.onkeydown=e=>{
+      if(exposing)return;
       if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','=','-'].includes(e.key))return;
       e.preventDefault();e.stopPropagation();
       if(e.key.startsWith('Arrow')){
@@ -309,18 +304,19 @@ export function mountHangar(dialog,world){
       }else zoom=clamp(zoom*(e.key==='-' ? .9:1.1),.58,2.8);
       draw();
     };
-  }else stage.querySelector('.hangar-controls').textContent='WebGL is unavailable. Roster labels are still available.';
+  }
   const observer=new ResizeObserver(resize);
   observer.observe(stage);resize();select(choices[0]);
   return ()=>{
+    if(disposed)return;
+    disposed=true;
     observer.disconnect();
     cancelAnimationFrame(spin);
     reducedMotion.removeEventListener('change',motion);
-    key.shadow.dispose();
+    renderer.dispose();renderer.domElement.remove();
     const materials=new Set(),geometries=new Set();
     for(const root of models.values())root.traverse(o=>{if(o.geometry)geometries.add(o.geometry);if(o.material)materials.add(o.material);});
     for(const g of geometries)g.dispose();
     for(const m of materials)m.dispose();
-    renderer?.dispose();renderer?.forceContextLoss();
   };
 }

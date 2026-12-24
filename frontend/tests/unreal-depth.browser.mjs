@@ -1,5 +1,5 @@
-// Exercise the live depth handoff independently of the game's weather
-// and film grain. Move a local surface through the same held Unreal ship.
+// Compare depth returned by Unreal for a water-plane occluder with and
+// without the same ship behind it. Every pose is a new, exact capture.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {chromium} from '@playwright/test';
@@ -13,8 +13,8 @@ const {outputFiles}=await build({
     import * as T from 'three';
     import {unrealCamera} from './frontend/src/unreal-camera.js';
     const width=400,height=300;
-    const renderer=new T.WebGLRenderer({preserveDrawingBuffer:true,antialias:false});
-    renderer.setSize(width,height);
+    import {paintFrame} from './frontend/src/native-view.js';
+    const canvas=document.createElement('canvas');
     const scene=new T.Scene(), group=new T.Group();
     const eye=new T.PerspectiveCamera(30,4/3,1,2000);
     const sun=new T.DirectionalLight(0xffffff,3);
@@ -38,31 +38,30 @@ const {outputFiles}=await build({
       eye.updateProjectionMatrix();
       const view={mode:'EO',orbital:angle===90};
       const shown=[{entry:{key:'pier',pir:{key:'AMPHIB'},scn:{group}}}];
-      const still={};
-      const update=()=>feed.update(view,900,shown,'pier',width,height,still);
-      update();
-      still.sample=await still.ready;
-      if (!still.sample?.distances) throw Error('Missing native depth');
-      update();
-      const gl=renderer.getContext(), data=new Uint8Array(4*width*height);
-      const read=y=>{
+      async function capture(y,ship) {
         surface.position.y=y;
-        feed.render(()=>renderer.render(scene,eye));
-        if (feed.current()!==still.sample.seq) throw Error('Native image was never displayed');
-        gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,data);
-        let hull=0;
-        for (let i=0;i<data.length;i+=4) {
-          if (data[i+1]===255 && data[i]===0 && data[i+2]===0) throw Error('Block proxy leaked');
-          if (data[i]!==255 || data[i+1]!==0 || data[i+2]!==255) hull++;
-        }
-        return hull;
-      };
-      return [read(-8),read(18),read(70),read(-8)];
+        const still={}, environment={extras:new Set([surface]),fields:{seaLevel:-100}};
+        const update=()=>feed.update(view,900,ship ? shown : [],'pier',width,height,still,false,environment);
+        update();
+        still.sample=await still.ready;
+        if (still.error) throw still.error;
+        const sample=update();
+        if (!sample?.distances || sample.calls!==(ship?2:1)) throw Error('Missing native geometry or depth');
+        if (ship && !sample.models.has(proxy.id)) throw Error('Ship model missing');
+        paintFrame(canvas,sample);
+        if (!feed.present(sample) || feed.current()!==sample.seq) throw Error('Native image was never displayed');
+        return sample.distances;
+      }
+      async function read(y) {
+        const plane=await capture(y,false), ship=await capture(y,true);
+        return ship.reduce((count,d,i)=>count+Number(d>0 && d<plane[i]-.1),0);
+      }
+      return [await read(-8),await read(18),await read(70),await read(-8)];
     };
   `},
 });
 const browser=await chromium.launch({executablePath:process.env.WATCHFLOOR_CHROME,
-  args:process.env.WATCHFLOOR_GPU?['--enable-gpu','--use-angle=metal']:['--enable-unsafe-swiftshader']});
+  args:['--disable-webgl']});
 try {
   const page=await browser.newPage();
   const errors=[];

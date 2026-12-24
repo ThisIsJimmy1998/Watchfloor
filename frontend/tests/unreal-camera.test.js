@@ -15,7 +15,7 @@ import {waterTower} from '../src/airfield-detail.js';
 import {apronShades} from '../src/airfield-canopy.js';
 import {batchFieldFixtures, navigationAids} from '../src/field-navigation.js';
 import {draft} from '../src/target-works.js';
-import {encodeMesh, groundProjection, unrealCamera} from '../src/unreal-camera.js';
+import {encodeMesh, unrealCamera} from '../src/unreal-camera.js';
 
 test('WFR1 encodes normalized geometry, sensor channels and indices in native byte order', () => {
   const g = new THREE.BufferGeometry();
@@ -150,27 +150,10 @@ function lens() {
   return camera;
 }
 
-test('ground warp reprojects an off-center crop into the old oblique lens', () => {
-  const eye = lens();
-  const ground = () => groundProjection(new THREE.Matrix4().multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse));
-  const points = [[0,0],[-2,3],[1,-1]].map(([x,z]) => new THREE.Vector3(x,0,z));
-  const old = points.map(p => p.clone().project(eye));
-  const warp = ground();
-  eye.position.x += .4;
-  eye.lookAt(.5,0,0);
-  eye.setViewOffset(800,600,40,65,640,480);
-  eye.updateMatrixWorld();
-  warp.multiply(ground().invert());
-  points.forEach((p,i) => {
-    const q = p.project(eye).setZ(1).applyMatrix3(warp);
-    assert.ok(Math.hypot(q.x/q.z-old[i].x,q.y/q.z-old[i].y) < 1e-10);
-  });
-});
-
 // Use a fixed exercise time and a separately controlled wall clock. All
 // network responses settle in microtasks, including the fetch body reads.
 function rig(t) {
-  const state = {now:100, online:true, ready:0, packets:[], errors:[]};
+  const state = {now:100, online:true, depth:30, packets:[], errors:[]};
   function replace(name,value) {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis,name);
     Object.defineProperty(globalThis,name,{configurable:true,value});
@@ -183,10 +166,6 @@ function rig(t) {
   if (!globalThis.crypto?.subtle) replace('crypto',webcrypto);
   replace('performance',{now:()=>state.now});
   replace('fetch',async (url,init) => {
-    if (url === '/api/unreal/ready') {
-      state.ready++;
-      return {ok:true,json:async()=>({ready:state.online})};
-    }
     if (url.startsWith('/api/unreal/mesh/') && init.method === 'POST') {
       const blob = init.body instanceof Blob;
       if (blob) state.blobs = (state.blobs ?? 0) + 1;
@@ -197,6 +176,7 @@ function rig(t) {
       state.errors.push(url);
       return {ok:false};
     }
+    if (!state.online) return {ok:false,status:503};
     const packet = JSON.parse(init.body);
     state.packets.push(packet);
     state.onFrame?.();
@@ -210,7 +190,7 @@ function rig(t) {
   const scene = new THREE.Scene();
   const camera = lens();
   const feed = unrealCamera(scene,camera,new THREE.DirectionalLight(),new THREE.HemisphereLight());
-  const layer = scene.getObjectByName('WatchCamera');
+  assert.equal(scene.children.length,0);
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());
   mesh.userData.unrealAsset = 'amphib';
   const entry = {key:'p1',pir:{key:'AMPHIB'},scn:{group:new THREE.Group().add(mesh)}};
@@ -223,192 +203,104 @@ function rig(t) {
     mesh.material.dispose();
     assert.deepEqual(state.errors,[]);
   });
-  return {feed,layer,state,draw,shown,concealed,camera};
+  return {feed,state,draw,shown,concealed,camera};
 }
 
-test('a paused offline camera wakes for retry and only reports a rendered color sample', async t => {
-  const {feed,layer,state,draw} = rig(t);
-  state.online = false;
-  draw();
+test('an unavailable camera retries without presenting a local image',async t=>{
+  const {feed,draw,state}=rig(t);
+  state.online=false;
+  assert.equal(draw(),null);
   await settle();
-  assert.equal(state.ready,1);
+  assert(feed.error());
   assert.equal(feed.pending(),false);
-  state.now += 3000;
-  state.online = true;
-  assert.equal(feed.pending(),true);
-  draw();
-  await settle();
-  assert.equal(state.ready,2);
-  assert.equal(feed.pending(),true);
-  draw();
-  await settle();
-  assert.equal(feed.pending(),true);
-  draw();
-  assert.equal(layer.visible,true);
   assert.equal(feed.current(),null);
-  layer.onAfterRender();
-  feed.hide(); // depth pass must leave the color sample identifiable
-  assert.equal(feed.current(),state.packets[0].seq);
-  assert.equal(feed.pending(),false);
+  state.now+=2000;
+  state.online=true;
+  assert(feed.pending());
+  draw(); await settle();
+  const sample=draw();
+  assert.equal(sample.seq,state.packets[0].seq);
+  assert.equal(feed.current(),null);
+  assert(feed.present(sample));
+  assert.equal(feed.current(),sample.seq);
+  assert(feed.settled());
   feed.clear();
   assert.equal(feed.current(),null);
+  assert(!feed.present(sample));
 });
 
-test('reject a stale reply even when dimensions and site match', async t => {
-  const {feed,layer,state,draw} = rig(t);
-  draw();
-  await settle();
-  state.stale = true;
-  draw();
-  await settle();
-  assert.equal(state.packets.length,1);
-  draw();
-  assert.equal(layer.visible,false);
+for (const failure of ['stale','no depth','offline']) test('reject '+failure+' for the preview and shutter',async t=>{
+  const {feed,draw,state,shown}=rig(t);
+  if (failure==='stale') state.stale=true;
+  if (failure==='no depth') state.depth=0;
+  if (failure==='offline') state.online=false;
+  draw(); await settle();
+  assert(!feed.selected());
+  const still={};
+  feed.update({mode:'EO'},42,shown,'sector',64,48,still);
+  assert.equal(await still.ready,null);
+  assert(still.error);
   assert.equal(feed.current(),null);
 });
 
-test('an EO reply arriving after a switch cannot appear on IR, or vice versa', async t => {
-  const {feed,layer,state,draw} = rig(t);
-  draw();
-  await settle();
+test('an outstanding optical sample cannot leak into an infrared view or another session',async t=>{
+  const {feed,state,draw}=rig(t);
   let release;
-  state.delay = new Promise(resolve => { release = resolve; });
-  draw();
-  draw('IR');
-  release();
+  state.delay=new Promise(done=>{release=done;});
+  draw('EO');draw('IR');
+  release();await settle();
+  assert(!draw('IR'));
   await settle();
-  draw('IR');
-  assert.equal(layer.visible,false);
-  await settle();
-  draw('IR');
-  assert.deepEqual(state.packets.map(p=>p.mode),['EO','IR']);
-  assert.equal(layer.visible,true);
-  layer.onAfterRender();
-  assert.equal(feed.current(),state.packets[1].seq);
-  draw('EO');
-  assert.equal(layer.visible,false);
+  const ir=draw('IR');
+  assert.equal(ir.seq,state.packets[1].seq);
+  assert(feed.present(ir));
+  draw('SAR'); feed.park(); await settle();
+  assert(!feed.selected());
+  assert(!feed.present(ir));
   assert.equal(feed.current(),null);
 });
 
-test('leaving the eligible sites clears a queued frame without a redraw loop', async t => {
-  const {feed,layer,draw} = rig(t);
-  draw();
+for (const mode of ['EO','IR','SAR','ISAR']) test(mode+' sends the current concealment variant to Unreal',async t=>{
+  const {feed,draw,state,concealed}=rig(t);
+  draw(mode); await settle();
+  assert(draw(mode));
+  assert(!draw(mode,concealed));
   await settle();
-  draw();
-  await settle();
-  assert.equal(feed.pending(),true);
-  draw('EO',[]);
-  assert.equal(feed.pending(),false);
-  assert.equal(layer.visible,false);
-  assert.equal(feed.current(),null);
+  const sample=draw(mode,concealed);
+  assert.equal(sample.seq,state.packets[1].seq);
+  assert.deepEqual(state.packets[1].sites,['AMPHIB','SORTIE']);
+  assert(state.packets.every(p=>p.mode===mode && p.sensor && p.depth && p.presentation===2));
 });
 
-test('a late reply after leaving a site cannot wake the inactive camera', async t => {
-  const {feed,layer,state,draw} = rig(t);
-  draw();
-  await settle();
-  let release;
-  state.delay = new Promise(resolve => { release = resolve; });
-  draw();
-  assert.equal(state.packets.length,1);
-  draw('EO',[]);
-  release();
-  await settle();
-  state.now += 5000;
-  assert.equal(feed.pending(),false);
-  assert.equal(layer.visible,false);
-  assert.equal(feed.current(),null);
+test('only an exact shutter can produce saved imagery', async t=>{
+  const {feed,draw,shown,camera}=rig(t);
+  draw();await settle();
+  const preview=draw();
+  const capture=(t,mode,still)=>feed.update({mode},t,shown,'sector',64,48,still);
+  assert(!capture(42,'EO',{sample:preview}));
+  const still={};
+  capture(42,'EO',still); still.sample=await still.ready;
+  assert.notEqual(still.sample.seq,preview.seq);
+  assert(!capture(42.001,'EO',still));
+  assert(!capture(42,'IR',still));
+  assert.equal(capture(42,'EO',still),still.sample);
+  camera.position.x+=.1;
+  assert(!capture(42,'EO',still));
 });
 
-for (const mode of ['EO','IR','SAR','ISAR']) test(mode+' honors adjacent site concealment for optical and thermal only', async t => {
-  const {draw,concealed,layer,state} = rig(t);
-  draw(mode);
-  await settle();
-  draw(mode);
-  await settle();
-  draw(mode);
-  assert.equal(layer.visible,true);
-  draw(mode,concealed);
-  await settle();
-  draw(mode,concealed);
-  const radar = mode==='SAR' || mode==='ISAR';
-  assert.equal(layer.visible,radar);
-  assert.equal(state.packets.some(p=>p.sites.includes('SORTIE')),radar);
-});
-
-
-test('the shutter rejects a nearby live preview and requires its exact time and sensor', async t => {
-  const {feed,layer,draw,shown} = rig(t);
-  draw();
-  await settle();
-  draw();
-  await settle();
-  draw();
-  assert.equal(layer.visible,true);
-  const shot = {};
-  const expose = (mode,time) => feed.update({mode},time,shown,'sector',64,48,shot);
-  expose('EO',42.1);
-  assert.equal(layer.visible,false);
-  shot.sample = await shot.ready;
-  assert.ok(shot.sample);
-  expose('EO',42.2);
-  assert.equal(layer.visible,false);
-  expose('IR',42.1);
-  assert.equal(layer.visible,false);
-  expose('EO',42.1);
-  assert.equal(layer.visible,true);
-  layer.onAfterRender();
-  assert.equal(feed.current(),shot.sample.seq);
-});
-
-test('a satellite uses native pixels and recovers the exact held sample across a gap in access', async t => {
-  const {feed,state,layer,shown,draw} = rig(t);
-  draw();
-  await settle();
-  draw();
-  await settle();
-  draw();
-  layer.onAfterRender();
-  const aircraft = feed.current();
-  const orbital = (time,sites=shown) => feed.update({mode:'EO',orbital:true},time,sites,'sector',64,48);
-  orbital(42);
-  assert.equal(layer.visible,false);
-  await settle();
-  orbital(42);
-  layer.onAfterRender();
-  const held = feed.current();
-  assert.ok(held && held !== aircraft);
-  const saved={}, restored=[];
-  const ctx={canvas:{width:64,height:48},getImageData:()=>saved,putImageData:i=>restored.push(i)};
-  const look={gsd:.5,cover:.1,orbital:true};
-  feed.finishOrbital(ctx,look,42,false);
-  orbital(1,[]);
-  assert.equal(layer.visible,false);
-  const sent=state.packets.length;
-  orbital(42);
-  assert.equal(layer.visible,true);
-  layer.onAfterRender();
-  assert.equal(feed.current(),held);
-  assert.equal(state.packets.length,sent);
-  feed.finishOrbital(ctx,{...look,dazzle:1},42,false);
-  feed.finishOrbital(ctx,{...look,jam:1},42,false);
-  feed.finishOrbital(ctx,look,41,false);
-  assert.deepEqual(restored,[]);
-  feed.finishOrbital(ctx,look,42,false);
-  assert.deepEqual(restored,[saved]);
-  feed.finishOrbital(ctx,{...look,cover:.8},42,false);
-  assert.equal(restored.length,1);
-  // The same orbital sample must allow newly arrived surveyed terrain
-  // through, then retain the completed image on subsequent draws.
-  const refined={};
-  ctx.getImageData=()=>refined;
-  feed.finishOrbital(ctx,{...look,cover:.8},42,false,1);
-  assert.deepEqual(restored,[saved]);
-  feed.finishOrbital(ctx,{...look,cover:.8},42,false,1);
-  assert.deepEqual(restored,[saved,refined]);
+test('exact satellite seek reuses a native frame until the session resets',async t=>{
+  const {feed,draw,state,shown}=rig(t);
+  const view=t=>feed.update({mode:'EO',orbital:true},t,shown,'sector',64,48);
+  draw(); await settle(); const airborne=draw();
+  assert(!view(42)); await settle();
+  const first=view(42);
+  assert.notEqual(first.seq,airborne.seq);
+  assert(!view(44)); await settle();
+  assert(view(44));
+  assert.equal(view(42),first);
+  assert.equal(state.packets.length,3);
   feed.clear();
-  orbital(42);
-  assert.equal(layer.visible,false);
+  assert(!view(42));
 });
 
 test('traffic keeps its paint, world pose and active slots while sharing native geometry', async t=>{
@@ -465,13 +357,13 @@ test('traffic keeps its paint, world pose and active slots while sharing native 
     assert(still.sample);
     assert.equal(state.packets.at(-1).objects.length,65);
     draw();
-    feed.render(()=>assert.equal(cars.material===material,count===65));
+    assert.equal(still.sample.models.has(cars.id),count===64);
     assert.equal(cars.material,material);
   }
 });
 
 for (const detailed of [true,false]) test('moving service traffic stays in sync with the runway '+(detailed?'close up':'at range'),async t=>{
-  const {feed,layer,state,shown}=rig(t);
+  const {feed,state,shown}=rig(t);
   const van=actor('van',{variant:1});
   const body=detailed ? van.object : new THREE.InstancedMesh(van.object.geometry,van.object.material,1);
   if (!detailed) {
@@ -483,39 +375,22 @@ for (const detailed of [true,false]) test('moving service traffic stays in sync 
   shown[0].entry.scn.group.add(body);
   const original=body.material;
   const draw=time=>feed.update({mode:'EO'},time,shown,'sector',64,48);
-  // WebCrypto hashes the uploaded pose off-thread.
-  async function submit(time) {
-    const sent=new Promise(resolve=>{state.onFrame=resolve;});
-    draw(time);
-    await sent;
-    await settle();
+  async function capture(time) {
+    const shot={};
+    feed.update({mode:'EO'},time,shown,'sector',64,48,shot);
+    shot.sample=await shot.ready;
+    assert(shot.sample?.models.has(body.id));
+    return state.packets.at(-1).objects[1];
   }
-  state.depth=18;
-  draw(42); await settle();
-  await submit(42);
-  draw(42);
-  const parked=state.packets.at(-1).objects[1];
-  assert(layer.visible && parked.m[12]===0);
-  feed.render(()=>assert(!body.material.colorWrite));
-
+  const parked=await capture(42);
+  assert.equal(parked.m[12],0);
   if (detailed) {
     body.position.x=4;
     van.pose({distance:4});
   } else body.setMatrixAt(0,new THREE.Matrix4().makeTranslation(4,0,0));
-  draw(42.5);
-  assert(!layer.visible);
-  await settle();
-  draw(42.6);
-  assert(layer.visible);
-  feed.render(()=>assert.equal(body.material,original));
-  await settle();
-  assert.deepEqual(state.packets.at(-1).objects.map(o=>o.id),['amphib']);
-  await submit(42.6);
-  draw(42.6);
-  const held=state.packets.at(-1).objects[1];
+  const held=await capture(42.6);
   assert.equal(held.m[12],4);
   assert.equal(held.id!==parked.id,detailed);
-  feed.render(()=>assert(!body.material.colorWrite));
   assert.equal(body.material,original);
 });
 
@@ -567,33 +442,20 @@ test('the shutter sends the three current gear transforms and removes stowed leg
   }
 });
 
-test('a delayed takeoff keeps one moving jet and substitutes its exact pose only during capture',async t=>{
-  const {feed,state,layer,shown}=rig(t);
+test('the native shutter snapshots each jet pose without changing the source model',async t=>{
+  const {feed,state,shown}=rig(t);
   const geometry=trafficModel('F35').body.clone();
   geometry.attributes.position.setUsage(THREE.DynamicDrawUsage);
   const original=new THREE.MeshStandardMaterial(), jet=new THREE.Mesh(geometry,original);
   t.after(()=>{geometry.dispose(); original.dispose();});
   shown.push({entry:{key:'air/VISIT-BASA-0',pir:{key:'SORTIE'},scn:{group:new THREE.Group().add(jet)}}});
   const draw=(time,still)=>feed.update({mode:'EO'},time,shown,'sector',64,48,still);
-  state.depth=18;
-  draw(42); await settle();
-  let release;
-  state.delay=new Promise(resolve=>{release=resolve;});
-  const submitted=new Promise(resolve=>{state.onFrame=resolve;});
-  draw(42);
-  await submitted;
-  assert.equal(state.packets.length,1);
+  const start={};
+  draw(42,start);
+  assert(await start.ready);
   const [,parked]=state.packets[0].objects;
   assert.equal(parked.m[12],0);
   jet.position.x=1;
-  draw(42.1);
-  release(); await settle();
-  draw(42.2);
-  assert(!layer.visible);
-  feed.render(()=>assert.equal(jet.material,original));
-  await settle();
-  assert.deepEqual(state.packets.at(-1).objects.map(o=>o.id),['amphib']);
-
   const position=geometry.attributes.position;
   position.setY(0,position.getY(0)+.1);
   position.needsUpdate=true;
@@ -604,20 +466,15 @@ test('a delayed takeoff keeps one moving jet and substitutes its exact pose only
   assert.equal(captured.m[12],1);
   assert.notEqual(captured.id,parked.id);
   draw(42.3,shot);
-  assert(layer.visible && layer.material.depthTest);
-  feed.render(()=>assert(!jet.material.colorWrite && !jet.material.depthWrite));
+  assert.equal(feed.selected(),shot.sample);
+  assert(shot.sample.models.has(jet.id));
   assert.equal(jet.material,original);
-
   jet.position.x=2;
-  draw(42.4);
-  assert(layer.visible);
-  feed.render(()=>assert.equal(jet.material,original));
-  await settle();
-  assert.deepEqual(state.packets.at(-1).objects.map(o=>o.id),['amphib']);
+  assert(!draw(42.4,shot));
 });
 
 test('the tower is rendered once and a small pan cannot move its tank independently of its legs',async t=>{
-  const {feed,layer,state,shown,camera,draw}=rig(t);
+  const {feed,state,shown,camera,draw}=rig(t);
   const parent=new THREE.Group();
   const tower=waterTower(parent,draft(),0,0,0,20), material=tower.material;
   t.after(()=>tower.geometry.dispose());
@@ -630,13 +487,13 @@ test('the tower is rendered once and a small pan cannot move its tank independen
   shot.sample=await shot.ready;
   assert.equal(state.packets[0].objects.length,2);
   feed.update({mode:'EO'},42,shown,'sector',64,48,shot);
-  assert.ok(layer.visible);
-  feed.render(()=>assert.equal(tower.material.colorWrite,false));
+  assert.ok(feed.selected());
+  assert(shot.sample.models.has(tower.id));
   assert.equal(tower.material,material);
   camera.position.x+=.5;
   draw();
-  assert.equal(layer.visible,false);
-  feed.render(()=>assert.equal(tower.material,material));
+  assert.equal(!!feed.selected(),false);
+  assert.equal(tower.material,material);
   await settle();
 });
 
@@ -657,7 +514,7 @@ test('fifteen localiser feet and mast caps follow the original pitch inside the 
   assert.deepEqual(caps,expected);
 });
 
-test('the localiser shares one WFR1 upload across both ends and follows the curved fallback', async t => {
+test('the localiser shares one WFR1 upload across both ends and follows the local field coordinates', async t => {
   const {feed,state,camera}=rig(t);
   const parent=new THREE.Group(), station=navigationAids(parent,3.4), works=draft();
   for (const u of [-1610,1610]) station.localiser(works,u,0);
@@ -701,14 +558,14 @@ test('the localiser shares one WFR1 upload across both ends and follows the curv
       p.y-=k*((p.x-1800)**2+(p.z+250)**2);
       assert.ok(p.distanceTo(new THREE.Vector3(0,0,z).applyMatrix4(native))<.001);
     }
-    feed.render(()=>assert.equal(row.material.colorWrite,false));
+    assert(shot.sample.models.has(row.id));
     assert.equal(row.material.colorWrite,true);
   }
   assert.equal(state.uploads.filter(b=>b.equals(bytes)).length,1);
 });
 
 test('the radar rotates on one fixed bearing and a delayed response cannot freeze the aerial', async t=>{
-  const {feed,state,layer,camera}=rig(t);
+  const {feed,state,camera}=rig(t);
   const parent=new THREE.Group(), station=navigationAids(parent,3.4);
   station.radar(draft(),0,0);
   const [tower,head]=parent.children;
@@ -727,8 +584,8 @@ test('the radar rotates on one fixed bearing and a delayed response cannot freez
     draw(time,shot);
     shot.sample=await shot.ready;
     draw(time,shot);
-    assert.ok(layer.visible);
-    feed.render(()=>assert.ok(!tower.material.colorWrite && !head.material.colorWrite));
+    assert.ok(feed.selected());
+    assert(shot.sample.models.has(tower.id) && shot.sample.models.has(head.id));
     assert.ok(tower.material.colorWrite && head.material.colorWrite);
     return state.packets.at(-1).objects;
   }
@@ -740,121 +597,26 @@ test('the radar rotates on one fixed bearing and a delayed response cannot freez
   assert.notDeepEqual(next[1].m,still[1].m);
   assert.deepEqual(await capture(78),still);
   assert.equal(state.uploads.length,2);
-  // The first ordinary preview performs the readiness probe.
-  draw(78.1);
-  await settle();
-  draw(78.2);
-  feed.render(()=>assert.ok(head.material.colorWrite));
-  await settle();
-  assert.equal(state.packets.length,4);
-  assert.deepEqual(state.packets.at(-1).objects.map(o=>o.id),[still[0].id]);
+  draw(78.1); await settle();
+  draw(78.2); await settle();
+  assert.equal(state.packets.length,5);
+  assert.deepEqual(state.packets.at(-1).objects.map(o=>o.id),[still[0].id,still[1].id]);
 });
 
-for (const mode of ['EO','IR']) test(mode+' pans from a parked turret reproject static scenery only at the same eye', async t=>{
-  const {feed,state,layer,camera}=rig(t);
-  const parent=new THREE.Group();
-  navigationAids(parent,0).glide(draft(),0,0);
-  const shown=[{entry:{key:'base',pir:{key:'BASE_BASA',base:'BASA'},scn:{group:parent}}}];
-  camera.position.set(0,2,50);
-  camera.lookAt(0,5,0);
-  const free={fieldPixel:.0002,agl:1.15,lat:15,lon:120};
-  state.depth=50;
-  const draw=(time,shot)=>feed.update({mode,free},time,shown,'sector',64,48,shot);
-  const shot={};
-  draw(48,shot);
-  shot.sample=await shot.ready;
-  assert.ok(shot.sample?.elevated);
-  draw(48,shot);
-  camera.rotateY(.008);
-  draw(48.05);
-  assert.ok(layer.visible && layer.material.uniforms.turning.value);
-  feed.render(()=>assert.ok(parent.children.every(m=>m.material.colorWrite)));
-  // A translated eye cannot reuse a ray through the previous eye.
-  free.lon+=.00001;
-  draw(48.1);
-  assert.ok(!layer.visible);
-  await settle();
+for(const mode of ['EO','IR']) test(mode+' never reprojects a held or cropped exposure when the view changes',async t=>{
+  const {feed,camera,shown}=rig(t);
+  const capture=still=>feed.update({free:{lat:1,lon:2,agl:4,fov:30},mode},42,shown,'sector',64,48,still);
+  const shot={};capture(shot);shot.sample=await shot.ready;
+  assert(capture(shot));
+  for (const rotation of [.00001,.01,.1]) {
+    camera.rotation.y+=rotation;
+    assert(!capture(shot));
+    assert(!feed.current());
+  }
 });
-
-test('wide field pans keep registered depth until rays move beyond the frame budget',async t=>{
-  const {feed,state,layer,shown,camera}=rig(t);
-  const free={fieldPixel:.0002,agl:1.15,lat:15,lon:120,fov:42};
-  const view={mode:'EO',free};
-  const draw=(time=48.2,shot)=>feed.update(view,time,shown,'sector',64,48,shot);
-  const turn=degrees=>camera.rotation.set(0,THREE.MathUtils.degToRad(degrees),0);
-  camera.position.set(0,0,10);
-  camera.aspect=1135/909;
-  camera.fov=2*THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(21))/camera.aspect));
-  camera.updateProjectionMatrix();
-  turn(0);
-  state.depth=10;
-  const shot={};
-  draw(48,shot);
-  shot.sample=await shot.ready;
-  assert.ok(shot.sample?.distances);
-  draw(48,shot);
-  const point=new THREE.Vector3(2,1,0), old=point.clone().project(camera);
-  for (const steps of [6,7,8,9]) {
-    turn(12*steps/39);
-    draw();
-    assert.equal(layer.visible,steps<=7,'pan step '+steps);
-    if (steps<=7) {
-      const {turning,warp}=layer.material.uniforms;
-      assert.ok(turning.value);
-      const p=point.clone().project(camera).setZ(1).applyMatrix3(warp.value);
-      assert.ok(Math.hypot(p.x/p.z-old.x,p.y/p.z-old.y)<1e-9);
-      feed.render(()=>assert.ok(shown[0].entry.scn.group.children[0].material.colorWrite));
-    }
-  }
-  turn(2);
-  for (const time of [47.99,48,48.5]) {
-    draw(time);
-    assert.equal(layer.visible,false);
-  }
-  for (const [obj,k,v] of [[free,'agl',2],[free,'lon',120.01],[free,'fov',41],
-    [view,'orbital',true],[view,'mode','IR'],[shot.sample,'mobile',true],
-    [shot.sample,'partial',true],[shot.sample,'distances',null],[state,'now',500]]) {
-    const saved=obj[k];
-    obj[k]=v;
-    draw();
-    assert.equal(layer.visible,false,k);
-    obj[k]=saved;
-  }
-  draw();
-  assert.ok(layer.visible);
-  const still={};
-  draw(48.2,still);
-  assert.equal(layer.visible,false);
-  const exact=await still.ready;
-  assert.ok(exact && exact.seq!==shot.sample.seq && exact.t===48.2);
-  await settle();
-});
-
-// A narrow field can fail the coverage limit even for a two-degree pan.
-// The angular ceiling still applies at a wide field of view.
-for (const [fov,angle,visible] of [[16,2,false],[85,2,true],[85,3.1,false]]) {
-  test('stationary IR turret, '+fov+'° field, '+angle+'° pan',async t=>{
-    const {feed,state,layer,shown,camera}=rig(t);
-    state.depth=10;
-    const free={fieldPixel:.0002,agl:1.15,lat:15,lon:120,fov};
-    const draw=(time,shot)=>feed.update({mode:'IR',free},time,shown,'sector',64,48,shot);
-    camera.position.set(0,0,10);
-    camera.rotation.set(0,0,0);
-    camera.fov=2*THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(fov/2))/camera.aspect));
-    camera.updateProjectionMatrix();
-    const ref={};
-    draw(50,ref);
-    ref.sample=await ref.ready;
-    draw(50,ref);
-    camera.rotateY(THREE.MathUtils.degToRad(angle));
-    draw(50.2);
-    assert.equal(layer.visible,visible);
-    await settle();
-  });
-}
 
 test('adjacent shades share one native upload and never double their trusses in a pan',async t=>{
-  const {feed,layer,state,shown,camera,draw}=rig(t);
+  const {feed,state,shown,camera,draw}=rig(t);
   const parent=new THREE.Group(), place=apronShades(parent,3.3);
   const bays=[-25,25].map(x=>place(draft(),x,0,13,17));
   const original=bays[0].material;
@@ -872,41 +634,25 @@ test('adjacent shades share one native upload and never double their trusses in 
   assert.equal(objects[0].id,objects[1].id);
   assert.deepEqual(objects.map(o=>o.m.slice(12,15)),[[-25,3.3,0],[25,3.3,0]]);
   feed.update({mode:'EO'},42,shown,'sector',64,48,shot);
-  assert.ok(layer.visible);
-  feed.render(()=>assert.ok(bays.every(m=>!m.material.colorWrite)));
+  assert.ok(feed.selected());
+  assert(bays.every(m=>shot.sample.models.has(m.id)));
   assert.ok(bays.every(m=>m.material===original));
   camera.position.x+=.2;
   draw();
-  assert.equal(layer.visible,false);
-  feed.render(()=>assert.ok(bays.every(m=>m.material===original)));
+  assert.equal(!!feed.selected(),false);
+  assert.ok(bays.every(m=>m.material===original));
   await settle();
 });
 
-test('native depth covers only submitted models and restores fallback on error and concealment', async t=>{
-  const {feed,state,layer,shown,draw,concealed}=rig(t);
-  const mesh=shown[0].entry.scn.group.children[0], original=mesh.material;
+test('an unobstructed native frame carries its original colour and per-pixel range', async t=>{
+  const {feed,state,draw}=rig(t);
   state.depth=17.5;
-  draw(); await settle(); draw(); await settle(); draw();
-  assert.equal(state.packets[0].depth,true);
-  assert(layer.visible && layer.material.depthTest && layer.material.depthWrite);
-  assert.equal(layer.material.uniforms.distanceMap.value.image.data[0],17.5);
-  assert.equal(layer.material.uniforms.feed.value.image.data.length,state.packets[0].width*state.packets[0].height*4);
-  assert.throws(()=>feed.render(()=>{
-    assert(!mesh.material.depthWrite && !mesh.material.colorWrite);
-    throw Error('interrupted draw');
-  }), /interrupted draw/);
-  assert.equal(mesh.material,original);
-  draw('EO',concealed);
-  assert(!layer.visible);
-  feed.render(()=>assert.equal(mesh.material,original));
-});
-
-test('colour-only reply keeps the original scene available',async t=>{
-  const {feed,shown,draw,layer}=rig(t);
-  const mesh=shown[0].entry.scn.group.children[0], original=mesh.material;
-  draw(); await settle(); draw(); await settle(); draw();
-  assert(layer.visible && !layer.material.depthTest && !layer.material.depthWrite);
-  feed.render(()=>assert.equal(mesh.material,original));
+  draw();await settle();
+  const sample=draw();
+  assert.equal(sample.distances[0],17.5);
+  assert.equal(sample.bytes.length,64*48*4);
+  assert.equal(sample.bytes[2],255);
+  assert(feed.present(sample));
 });
 
 test('EO snapshots surface film, rain, light, wrapped phases and the direction toward the sensor',async t=>{
@@ -924,7 +670,6 @@ test('EO snapshots surface film, rain, light, wrapped phases and the direction t
   lightTime.value=200;
   t.after(()=>{setWeather(...before); observer.copy(saved);});
   const live=()=>feed.update({mode:'EO',free:true},200,shown,'sector',64,48);
-  live(); await settle();
   observer.set(.6,.8,0);
   setWeather(.72,0,.25);
   live(); await settle();
@@ -951,24 +696,24 @@ test('EO snapshots surface film, rain, light, wrapped phases and the direction t
   }
 });
 
-test('changing cover invalidates held EO frames and concealed sites cannot submit weather',async t=>{
-  const {feed,state,shown,concealed,layer}=rig(t);
+test('changing cover invalidates held EO frames and remains active over concealed sites',async t=>{
+  const {feed,state,shown,concealed}=rig(t);
   const view=(cover,sites=shown,still)=>feed.update({mode:'EO',cover},42,sites,'sector',64,48,still);
   view(0); await settle(); view(0); await settle(); view(0);
-  assert(layer.visible);
+  assert(feed.selected());
   view(.8);
-  assert(!layer.visible);
+  assert(!feed.selected());
   await settle();
   view(.8);
-  assert(layer.visible);
+  assert(feed.selected());
   assert.equal(state.packets.length,2);
   const blocked={};
   view(.8,concealed);
   view(.8,concealed,blocked);
   await settle();
-  assert(!layer.visible);
-  assert.equal(blocked.ready,undefined);
-  assert.equal(state.packets.length,2);
+  assert(!feed.selected());
+  assert(await blocked.ready);
+  assert.equal(state.packets.length,4);
 });
 
 function withWaves(feed) {
@@ -985,7 +730,7 @@ function withWaves(feed) {
 }
 
 test('an optical exposure snapshots wind, rain and all four swell trains even between vessels',async t=>{
-  const {feed,state,shown,layer}=rig(t);
+  const {feed,state,shown}=rig(t);
   const {fields}=withWaves(feed);
   shown[0].entry.scn.group.children[0].visible=false;
   state.depth=20;
@@ -1001,42 +746,12 @@ test('an optical exposure snapshots wind, rain and all four swell trains even be
   assert.deepEqual(ocean.slice(0,13),[15,23,1280,0,0,0,.6,.8,9,.05,1.1,.42,.7]);
   assert.deepEqual(ocean.slice(14),[0,1,2,3].flatMap(i=>[.01,.02,.04,i]));
   feed.update(view,42,shown,'sector',64,48,{sample});
-  assert.throws(()=>feed.render(()=>{
-    assert.equal(fields.wfUseNativeSea.value,true);
-    assert(fields.wfNativeView.value.equals(sample.vp));
-    assert.equal(fields.wfNativeSea.value,layer.material.uniforms.feed.value);
-    throw Error('interrupted water pass');
-  }),/interrupted water pass/);
-  assert.equal(fields.wfUseNativeSea.value,false);
-});
-
-test('sea data cannot cross an optical concealment, access or mode change',async t=>{
-  const {feed,state,draw,shown,concealed}=rig(t);
-  const {fields,plane}=withWaves(feed);
-  state.depth=24;
-  draw(); await settle(); draw(); await settle(); draw();
-  feed.render(()=>assert(fields.wfUseNativeSea.value));
-  draw('EO',concealed);
-  feed.render(()=>assert(!fields.wfUseNativeSea.value));
-  assert.equal(fields.wfNativeSea.value,null);
-  for (const mode of ['IR','SAR','ISAR','EO']) {
-    plane.visible=mode!=='EO';
-    const still={};
-    feed.update({mode},47,shown,'sector',64,48,still);
-    assert(await still.ready);
-    assert.equal(state.packets.at(-1).ocean,undefined);
-  }
-  assert.equal(state.packets.length,5);
-  draw('EO',[]);
-  await settle();
-  assert.equal(state.packets.length,5);
-});
-
-test('a legacy colour-only renderer leaves the world sea alone',async t=>{
-  const {feed,draw}=rig(t);
-  const {fields}=withWaves(feed);
-  draw(); await settle(); draw(); await settle(); draw();
-  feed.render(()=>assert(!fields.wfUseNativeSea.value));
+  assert.equal(feed.selected(),sample);
+  assert(sample.water);
+  const radar={};
+  feed.update({mode:'SAR'},42,shown,'sector',64,48,radar);
+  assert(!(await radar.ready).water);
+  assert.equal(state.packets.at(-1).ocean,undefined);
 });
 
 test('native parked skins separate glass, metal, paint and tyres without changing sensor channels',()=>{
@@ -1067,7 +782,7 @@ test('native parked skins separate glass, metal, paint and tyres without changin
 });
 
 function parkedRamp(t) {
-  const {feed,layer,state,camera}=rig(t);
+  const {feed,state,camera}=rig(t);
   const group=new THREE.Group(), sun=new THREE.DirectionalLight();
   const place=(x,heading,offsetY=0)=>({kind:'lightFighter',x,z:0,heading,offsetY});
   const ramp=rampMesh([place(-16,90),place(16,180,.5),place(-80,0),place(230,270)],3);
@@ -1093,11 +808,11 @@ function parkedRamp(t) {
     if (shot.sample) draw(mode,time,shot);
     return shot.sample;
   }
-  return {feed,layer,state,ramp,sun,mesh,material,aim,capture,draw,camera};
+  return {feed,state,ramp,sun,mesh,material,aim,capture,draw,camera};
 }
 
 test('native ramp selection follows the shutter after a culled view, a pan and a rewind',async t=>{
-  const {feed,layer,state,ramp,sun,mesh,material,aim,capture,draw,camera}=parkedRamp(t);
+  const {feed,state,ramp,sun,mesh,material,aim,capture,draw,camera}=parkedRamp(t);
   state.depth=100;
   aim(500);
   ramp.update(camera);
@@ -1122,37 +837,33 @@ test('native ramp selection follows the shutter after a culled view, a pan and a
       assert.deepEqual(packet.objects[0].m.slice(0,3),[1,0,0]);
       assert(Math.abs(packet.objects[1].m[2]-1)<1e-6);
     }
-    assert(layer.visible);
+    assert(feed.selected());
     aim(500);
     ramp.update(camera);
     assert(!mesh.visible);
     aim(x);
-    feed.render(()=>{
-      // The local renderer refreshes its LOD after native substitution.
-      ramp.update(camera);
-      assert(mesh.visible && !mesh.material.colorWrite && !mesh.material.depthWrite);
-      if (mode==='EO') assert.equal(mesh.count,3,'only the local shadow pass needs the third bay');
-    });
+    assert(feed.selected().models.has(mesh.id));
     assert.equal(mesh.material,material);
   }
   aim(2.2);
   draw('EO',42);
-  assert(!layer.visible);
-  feed.render(()=>assert.equal(mesh.material,material));
+  assert(!feed.selected());
+  assert.equal(mesh.material,material);
   await settle();
 });
 
-test('a curved ramp remains visible below its flat bound and needs depth for substitution',async t=>{
-  const {feed,layer,state,mesh,material,aim,capture}=parkedRamp(t);
+test('a curved ramp below its flat bound needs a complete Unreal depth map',async t=>{
+  const {feed,state,mesh,material,aim,capture}=parkedRamp(t);
   t.after(()=>setCurve());
   const distance=40000, curvature=1/(2*6371000), drop=distance**2*curvature;
   setCurve(distance,0,curvature);
   aim(2,8-drop);
+  state.depth=0;
   assert(!(await capture('EO',42)));
   assert.equal(state.packets.length,1);
   assert.equal(state.packets[0].objects.length,2);
-  assert(!layer.visible);
-  feed.render(()=>assert.equal(mesh.material,material));
+  assert(!feed.selected());
+  assert.equal(mesh.material,material);
   state.depth=100;
   assert(await capture('IR',43));
   for (const {m} of state.packets.at(-1).objects) {
@@ -1166,7 +877,7 @@ test('a curved ramp remains visible below its flat bound and needs depth for sub
   }
 });
 
-test('the native frame budget cannot split a row or suppress its local aircraft',async t=>{
+test('the native frame budget rejects an incomplete row before submitting a shutter',async t=>{
   const {feed,state,ramp,mesh,material,aim,capture}=parkedRamp(t);
   const crowd=rampMesh(Array.from({length:60},(_,i)=>({kind:'fighter',x:i-30,z:0,heading:90})),3);
   const other=crowd.children[0], original=other.material;
@@ -1174,20 +885,14 @@ test('the native frame budget cannot split a row or suppress its local aircraft'
   ramp.parent.add(crowd);
   state.depth=100;
   aim(2);
-  assert(await capture('EO',42));
-  assert.equal(other.count,60);
-  assert(other.geometry.attributes.position.count*other.count>1800000);
-  assert.equal(state.packets[0].objects.length,2);
-  assert.equal(state.uploads.length,1);
-  feed.render(()=>{
-    assert(!mesh.material.colorWrite);
-    assert.equal(other.material,original);
-  });
+  assert(!await capture('EO',42));
+  assert.equal(state.packets.length,0);
+  assert.equal(other.material,original);
   assert.equal(mesh.material,material);
 });
 
 test('a navigation beacon shares its grounded mesh across optical and thermal captures', async t => {
-  const {feed,state,camera,layer}=rig(t);
+  const {feed,state,camera}=rig(t);
   const parent=new THREE.Group(), station=navigationAids(parent,3.4), works=draft();
   station.beacon(works,0,0);
   const beacon=parent.getObjectByName('navigation beacon');
@@ -1225,8 +930,8 @@ test('a navigation beacon shares its grounded mesh across optical and thermal ca
     assert.equal(packet.objects[0].id,id);
     assert.ok(Math.abs(packet.objects[0].m[13]-(3.4-k*(730*730+155*155)))<.001);
     feed.update({mode},57,shown,'sector',64,48,shot);
-    assert.ok(layer.visible);
-    feed.render(()=>assert.equal(beacon.material.colorWrite,false));
+    assert.ok(feed.selected());
+    assert(shot.sample.models.has(beacon.id));
     assert.equal(beacon.material.colorWrite,true);
   }
   assert.equal(state.uploads.length,1);
@@ -1261,39 +966,4 @@ test('fixed station lighting compensation affects only WFR1 thermal bytes', () =
     assert.ok(walls>0);
     assert.deepEqual(adjusted,plain);
   }
-});
-
-for (const mode of ['EO','IR']) test(mode+' only reuses recent static airfield pixels during a climb',async t=>{
-  const {feed,layer,state,camera}=rig(t);
-  camera.near=250; camera.far=90000;
-  camera.updateProjectionMatrix();
-  camera.position.set(0,1050,12000);camera.lookAt(0,0,0);
-  state.depth=12000;
-  const root=new THREE.Group();
-  navigationAids(root,0).glide(draft(),0,0);
-  const shown=[{entry:{key:'base',pir:{key:'BASE_BASA',base:'BASA'},scn:{group:root}}}];
-  const free={fieldPixel:.0002,agl:1000,fov:42};
-  const draw=(time,shot)=>feed.update({mode,free},time,shown,'field:BASA',160,120,shot);
-  const shot={};draw(30,shot);shot.sample=await shot.ready;
-  assert.ok(shot.sample?.flight && shot.sample.elevated);
-  assert.equal(shot.sample.width,240,'supersample the exact shutter');
-  draw(30,shot);
-  assert.equal(layer.material.uniforms.flightPixels.value.x,0);
-  camera.position.x+=90;
-  feed.update({mode,free},30.3,shown,'field:BASA',160,120,null,true);
-  assert.ok(layer.visible && layer.material.uniforms.turning.value);
-  assert.equal(layer.material.uniforms.flightPixels.value.x,shot.sample.width/2);
-  feed.render(()=>assert.ok(root.children.every(o=>o.material.colorWrite)));
-  shot.sample.elevated=false; // A flat apron must also respect translation and time bounds.
-  draw(29.8);assert.ok(!layer.visible,'rewind');
-  draw(33);assert.ok(!layer.visible,'time jump');
-  state.now+=450;draw(30.4);assert.ok(!layer.visible,'late readback');
-  state.now-=300;
-  root.userData.surveyed=true;
-  draw(30.4);assert.ok(!layer.visible,'survey changed');
-  await settle();
-  assert.equal(state.ready,1);
-  feed.update({mode,free},30.5,shown,'field:BASA',160,120,null,true);
-  await settle();
-  assert.equal(state.packets[1].width,160,'match the moving lens without a second upscale');
 });

@@ -42,10 +42,5 @@ jobs:
       - name: Verify standalone exports and play a scripted watch on two seeds
         run: python scripts/release_offline.py
       - run: npx playwright install --with-deps chromium
-      - name: Exercise the local 3D application
-        run: |
-          python -m watchfloor.continuous_server &
-          server_pid=$!
-          trap 'kill "$server_pid"' EXIT
-          curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:8765/ -o /dev/null
-          npm run test:browser
+      - name: Check the built player and Unreal frame protocol with WebGL disabled
+        run: npm run test:protocol
