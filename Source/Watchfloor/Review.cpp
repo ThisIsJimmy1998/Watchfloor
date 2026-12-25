@@ -1,6 +1,73 @@
 #include "CoralHUD.h"
 #include "UnrealClient.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+
+namespace
+{
+// Optional second pass. Each row is a real collector window. Steering is
+// in metres east/south of the normal cue, subject to the player's lens
+// limits. Index selects the subject to verify, never its rendered position.
+// Keep the same aim for 85–87 so the cruiser crosses a fixed field of view.
+struct FReviewLook
+{
+    int Step, Seed, Second;
+    const char *Collector, *Target, *Key, *Answer, *Kind;
+    int Index;
+    const char* Phase;
+    int East, South, Width;
+};
+
+constexpr FReviewLook VariantLooks[]={
+    {54,42,3305,"ICEYE-X49","PIR-2b","SORTIE","true","lhd",1,"",10290,1916,1500},
+    {55,42,14785,"LEGION-6","PIR-3","RADARS","true","radar",0,"",-95,-102,340},
+    {56,42,28317,"LEGION-4","PIR-4","MILITIA","true","trawler",0,"",-522,-194,410},
+    {57,42,52472,"ICEYE-X49","PIR-6","SUBS","benign","ssbn",2,"",345,-515,740},
+    {58,42,52603,"ICEYE-X49","PIR-1","COMBATANTS","true","destroyer",0,"",12206,-5403,720},
+    {59,38,9395,"PNEO-4","PIR-5b","BARRIER","true","workboat",1,"",720,3410,650},
+    {60,38,9612,"PNEO-4","PIR-3","FIGHTERS","benign","decoy",6,"",-64,-33,390},
+    {61,38,15871,"LEGION-6","PIR-1","DREDGE","true","dredger",1,"",-330,-20,740},
+    {62,38,27207,"CAPELLA-13","PIR-2","AMPHIB","true","lhd",1,"",-183,72,850},
+    {63,17,11923,"PNEO-4","PIR-3","SUBS","true","ssbn",0,"",-428,2,750},
+    {64,17,32151,"LEGION-4","PIR-6","DREDGE","benign","wreck",0,"",340,185,780},
+    {65,17,74322,"CAPELLA-14","PIR-1","SAG","different","replenishment",0,"",-8990,14550,960},
+    {66,12,2862,"UMBRA-07","PIR-1","SAG","benign","bulk",0,"",35259,-10828,950},
+    {67,12,10677,"MQ9-3","PIR-3","FIGHTERS","true","fighter",6,"parked",-64,-33,175},
+    {68,12,10727,"MQ9-3","PIR-3","FIGHTERS","true","fighter",6,"taxi",-38,-90,155},
+    {69,12,11109,"MQ9-3","PIR-3","FIGHTERS","true","fighter",6,"roll",833,-1168,145},
+    {70,12,11121,"MQ9-3","PIR-3","FIGHTERS","true","fighter",6,"roll",402,-734,125},
+    {71,12,11128,"MQ9-3","PIR-3","FIGHTERS","true","fighter",6,"air",-8,-322,120},
+    {72,12,11138,"MQ9-3","PIR-3","FIGHTERS","true","fighter",6,"air",-790,463,125},
+    {73,12,11142,"MQ9-3","PIR-3","FIGHTERS","true","fighter",6,"air",-1166,841,160},
+    {74,12,15714,"MQ9-3","PIR-3","FIGHTERS","true","fighter",6,"air",1107,-1443,180},
+    {75,12,15722,"MQ9-3","PIR-3","FIGHTERS","true","fighter",6,"landing",673,-1007,145},
+    {76,12,15780,"MQ9-3","PIR-3","FIGHTERS","true","fighter",6,"taxi-in",-167,-163,165},
+    {77,12,64388,"CAPELLA-13","PIR-8","RADARS","benign","dome",0,"",-95,-102,330},
+    {78,61,20190,"RQ170-1","PIR-5","FIGHTERS","different","uav",3,"parked",-77,95,345},
+    {79,61,20300,"RQ170-1","PIR-5","FIGHTERS","different","uav",3,"taxi",-87,85,345},
+    {80,61,20774,"RQ170-1","PIR-5","FIGHTERS","different","uav",3,"roll",841,-1175,345},
+    {81,61,20812,"RQ170-1","PIR-5","FIGHTERS","different","uav",3,"air",-281,-48,345},
+    {82,61,67439,"CAPELLA-14","PIR-8","AMPHIB","benign","hospital",2,"",106,197,810},
+    {83,218,880,"LEGION-4","PIR-3","COMBATANTS","different","submarine",1,"",16699,-55,630},
+    {84,218,5926,"ICEYE-X49","PIR-1","AMPHIB","different","minelayer",0,"",-462,-44,740},
+    {85,218,17785,"LEGION-6","PIR-2","SAG","true","cruiser",0,"",10904,-8127,900},
+    {86,218,17809,"LEGION-6","PIR-2","SAG","true","cruiser",0,"",10904,-8127,900},
+    {87,218,17831,"LEGION-6","PIR-2","SAG","true","cruiser",0,"",10904,-8127,900},
+    {88,15,54225,"ICEYE-X49","PIR-6","SUBS","different","ssbn",1,"",-380,197,910},
+    {89,15,54367,"ICEYE-X49","PIR-5","COMBATANTS","benign","cable",0,"",31070,-9520,850},
+    {90,14,48097,"UMBRA-07","PIR-7","MILITIA","different","missileboat",0,"",-520,-190,420},
+    {91,43,2863,"UMBRA-07","PIR-1","MILITIA","benign","fishing",2,"",16,144,650},
+    {92,43,84237,"LEGION-4","PIR-8","SORTIE","benign","lhd",1,"",-170,-360,1080},
+    {93,76,2564,"LEGION-4","PIR-4","RADARS","different","tel",0,"",-95,-102,440},
+    {94,76,2802,"LEGION-4","PIR-2b","BARRIER","benign","pen",0,"",-9281,9545,580},
+    {95,97,19731,"LEGION-6","PIR-1","DREDGE","different","heavylift",0,"",-185,210,845},
+    {96,97,67294,"CAPELLA-13","PIR-8","SORTIE","different","lhd",1,"",-143,-1188,1020},
+    {97,9,16953,"LEGION-6","PIR-2b","BARRIER","different","workboat",0,"",-1531,3198,460},
+};
+constexpr int FirstVariant=54;
+static_assert(FirstVariant+UE_ARRAY_COUNT(VariantLooks)==98);
+}
 
 // Exercise seed 42 using the same projection, command handlers, exposure
 // callback, files and Metal renderer as the standalone game.
@@ -8,17 +75,21 @@ void ACoralHUD::RunPreview()
 {
     Click=false;
     if(Pending>=0 || FScreenshotRequest::IsScreenshotRequested()) return;
-    if(++PreviewFrame==1)
+    if(++PreviewFrame==1) ++PreviewStep;
+    const int LookIndex=PreviewStep-FirstVariant;
+    const FReviewLook* Look=LookIndex>=0 && LookIndex<int(UE_ARRAY_COUNT(VariantLooks)) &&
+        FParse::Param(FCommandLine::Get(),TEXT("WatchVariants")) ? &VariantLooks[LookIndex] : nullptr;
+    auto Require=[&](bool Success,const TCHAR* Operation) {
+        if(!Success) {
+            UE_LOG(LogTemp,Error,TEXT("Watchfloor QA failed %s at step %d. %s"),Operation,PreviewStep,UTF8_TO_TCHAR(Game.message.c_str()));
+            FFileHelper::SaveStringToFile(FString::Printf(TEXT("Failed %s at step %d. %s"),Operation,PreviewStep,UTF8_TO_TCHAR(Game.message.c_str())),*(Store/TEXT("Failure.txt")));
+            UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false);
+        }
+        return Success;
+    };
+    if(PreviewFrame==1)
     {
-        ++PreviewStep; NotifyUntil=0;
-        auto Require=[&](bool Success,const TCHAR* Operation) {
-            if(!Success) {
-                UE_LOG(LogTemp,Error,TEXT("Watchfloor QA failed %s at step %d. %s"),Operation,PreviewStep,UTF8_TO_TCHAR(Game.message.c_str()));
-                FFileHelper::SaveStringToFile(FString::Printf(TEXT("Failed %s at step %d. %s"),Operation,PreviewStep,UTF8_TO_TCHAR(Game.message.c_str())),*(Store/TEXT("Failure.txt")));
-                UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false);
-            }
-            return Success;
-        };
+        NotifyUntil=0;
         if(PreviewStep>2 && !Started) return;
         auto View=[&](double At,const char* Collector,const char* Target) {
             Advance(At);
@@ -143,7 +214,48 @@ void ACoralHUD::RunPreview()
             Heavy=false; ReviewSeed=42; Start(false);
             Launch(0,"PIR-1",46); break;
         case 47: Landscape.DisableSurveyForReview(); break;
+        // Each normal side view is followed by an inspection of that loaded
+        // scene from above. Never change an operational flight or its clock.
+        case 48:
+            // Step 47 disabled the survey on the same field. Reset the
+            // scene as well as the watch before the next player capture.
+            Landscape.Clear(); Scene=-1;
+            Heavy=false; ReviewSeed=42; Start(false);
+            Launch(0,"PIR-1",16); break;
+        case 50: Launch(2,"PIR-2",-18); break;
+        case 52: Launch(6,"PIR-3",17); break;
+        case 49: case 51: case 53: Clean=true; break;
         default:
+            if(Look)
+            {
+                Game.observing=false;
+                if(LookIndex==0 || VariantLooks[LookIndex-1].Seed!=Look->Seed)
+                {
+                    // Use a fresh exercise per seed. Reusing the scored slot
+                    // here would also reuse its tasking and collection record.
+                    Landscape.Clear(); Scene=-1;
+                    const FString PriorSlot=Slot;
+                    ReviewSeed=Look->Seed; Heavy=ReviewSeed!=42; Start(false);
+                    if(!Require(Started && CanLoad && Slot!=PriorSlot && Game.seed==ReviewSeed && Game.heavy==Heavy &&
+                        Game.now==0 && Game.shots.empty() && Game.reports.empty(),TEXT("open variant watch"))) return;
+                    if(ReviewSeed==12 && !Require(Game.task(Game.collector("MQ9-3"),Game.target("PIR-3")),
+                        TEXT("task fighter observer"))) return;
+                    if(ReviewSeed==61)
+                    {
+                        Advance(14640);
+                        if(!Require(Game.task(Game.collector("RQ170-1"),Game.target("PIR-5")),TEXT("task UAV observer"))) return;
+                    }
+                }
+                Advance(Look->Second);
+                Pir=Game.target(Look->Target); Asset=Game.collector(Look->Collector);
+                if(!Require(PreviewStep==Look->Step && Pir>=0 && Asset>=0 && Game.now==Look->Second,
+                    TEXT("select variant cue"))) return;
+                OpenSensor(Asset); Clean=true;
+                const auto C=Game.camera(Asset);
+                if(!Require(C.live && C.canCapture && C.pir==Pir && C.key==Look->Key && C.variant==Look->Answer,
+                    TEXT("live variant feed"))) return;
+                break;
+            }
             // Verify two decisions on a separate exercise without changing
             // the archived score or the mission imagery used for comparison.
             Heavy=false; ReviewSeed=42; Start(false);
@@ -153,17 +265,57 @@ void ACoralHUD::RunPreview()
             if(!Require(Game.recall(Game.collector("MQ4C-1"),true),TEXT("return for fuel"))) return;
             RequestedSlot=ReviewSlot;
             Start(true);
-            if(!Require(Game.seed==42 && Game.now==wf::Day && Game.reports.size()==1,TEXT("restore completed watch"))) return;
+            if(!Require(CanLoad && FPaths::GetCleanFilename(Slot)==ReviewSlot && Game.seed==42 &&
+                Game.now==wf::Day && Game.shots.size()==1 && Game.reports.size()==1,TEXT("restore completed watch"))) return;
             UE_LOG(LogTemp,Display,TEXT("Watchfloor QA completed. Captures %d reports %d score %d"),int(Game.shots.size()),int(Game.reports.size()),Game.score());
             UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false);
             return;
         }
+    }
+    if(Look && PreviewFrame==3)
+    {
+        Locked=false; Game.panX=Look->East; Game.panZ=Look->South;
+        Zoom=float(Game.camera(Asset).data["extent"].n()/Look->Width);
+    }
+    if(Look && PreviewFrame==20)
+    {
+        // Record the actual constrained sensor projection, after the lens and
+        // scene have settled. The same metadata is checked against the PNG.
+        const auto C=Game.camera(Asset);
+        const auto O=C.data["objects"][Look->Index];
+        const double East=O["x"].n()-C.data["panX"].n(), South=O["z"].n()-C.data["panZ"].n();
+        if(!Require(C.live && C.canCapture && C.pir==Pir && !C.data["ccd"].b() &&
+            C.data["jam"].n()==0 && C.data["dazzle"].n()==0 &&
+            Scene==C.site+3 && Population==C.count && FrameAge>=4 &&
+            O["kind"].s()==Look->Kind && (!Look->Phase[0] || O["phase"].s()==Look->Phase) &&
+            East*East+South*South<FMath::Square(.23*C.span),TEXT("frame variant subject"))) return;
+        const auto Data=wf::obj({{"step",PreviewStep},{"seed",Game.seed},{"slot",FPaths::GetCleanFilename(Slot)},
+            {"t",Game.now},{"asset",Game.assets[Asset].uid},{"pir",Game.pirs[C.pir].id},{"key",C.key},
+            {"variant",C.variant},{"mode",wf::name(C.mode)},{"width",C.span},{"panX",C.data["panX"]},
+            {"panZ",C.data["panZ"]},{"object",O}}).dump();
+        if(!Require(FFileHelper::SaveStringToFile(Data,*(Store/FString::Printf(TEXT("QA-%02d.json"),PreviewStep)),
+            FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM),TEXT("save variant metadata"))) return;
     }
     if(PreviewStep>=42 && PreviewStep<=45 && PreviewFrame==3)
     {
         const float Heading[]={-52,157,106,165};
         const float Dip[]={-18,-12,-20,-15};
         Pan=Heading[PreviewStep-42]; Tilt=Dip[PreviewStep-42]; Locked=false; Zoom=.83f;
+    }
+    if((PreviewStep==48 || PreviewStep==50 || PreviewStep==52) && PreviewFrame==3)
+    {
+        Locked=false;
+        if(PreviewStep==50)
+        {
+            // Align with the terminal while passing it on the ground roll.
+            const auto C=Game.camera(Asset);
+            Pan=FMath::RadiansToDegrees(FMath::Atan2(-328.,346.-C.along));
+            Tilt=3.f; Zoom=1.08f;
+        }
+        else
+        {
+            Pan=PreviewStep==52?96.f:-101.f; Tilt=-11.f; Zoom=.81f;
+        }
     }
     if(PreviewStep==46 && PreviewFrame==3)
     {

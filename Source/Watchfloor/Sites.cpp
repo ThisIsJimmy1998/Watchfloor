@@ -73,6 +73,7 @@ void Depot(const FBackdrop& W, FRandomStream& Dice, FVector Offset)
 }
 
 #include "Localities/ReefVerge.inl"
+#include "Localities/ReefArt.inl"
 
 void Reef(const FBackdrop& W, FRandomStream& Dice, bool Cargo)
 {
@@ -261,6 +262,7 @@ void Reef(const FBackdrop& W, FRandomStream& Dice, bool Cargo)
 }
 
 #include "Localities/Waterfront.inl"
+#include "Localities/HarbourArt.inl"
 
 void Harbour(const FBackdrop& W, FRandomStream& Dice)
 {
@@ -521,6 +523,8 @@ void WestBasin(const FBackdrop& W,FRandomStream& Dice)
     }
 }
 
+#include "Localities/BankArt.inl"
+
 void FieldsOfView(FFlightWorld& W,const wf::Camera& C,FRandomStream& Dice)
 {
     FCoastGrid Survey;
@@ -548,11 +552,16 @@ void FieldsOfView(FFlightWorld& W,const wf::Camera& C,FRandomStream& Dice)
         UE_LOG(LogTemp,Error,TEXT("Missing geographic mesh at site %d"),Tile);
     if(C.site<5) Survey.Decorate(W);
     FBackdrop Back{W,Delta};
-    if(C.site==0 || C.site==3) Reef(Back,Dice,C.site==3);
+    if(C.site==0 || C.site==3)
+    {
+        Reef(Back,Dice,C.site==3);
+        ReefArt(Back,Survey,C.site==3);
+    }
     else if(C.site==1)
     {
         if(Tile==5) WestBasin(Back,Dice);
         else Harbour(Back,Dice);
+        HarbourArt(Back,Survey,Tile==5);
     }
     else if(C.site==4) Basco(Back,Dice,Survey);
     else if(C.key=="BARRIER" && C.data["part"].s()!="moving")
@@ -562,6 +571,7 @@ void FieldsOfView(FFlightWorld& W,const wf::Camera& C,FRandomStream& Dice)
         W.Landform({-1990,-291,-10},{1260,810,225},Surface(0x475e48),4);
         W.Landform({1500,900,-6},{422,311,147},Surface(0x5b704c),18);
     }
+    if(C.site==2 || C.site==4) BankArt(Back,Survey,C.site);
 }
 
 void Park(FFlightWorld& W,FVector P,const wf::J& O,FRandomStream& Dice)
@@ -863,11 +873,14 @@ struct FShipWake
     }
 };
 
+#include "Localities/DragonArt.inl"
+
 // The watch may replace an estimate without rebuilding the 3D backdrop.
 // Store movable components separately and update poses from the same reads
 // used by the shutter. Reuse a component only for this actor and model.
 struct FContact
 {
+    FDragonRig Dragon;
     FString Model;
     TWeakObjectPtr<UProceduralMeshComponent> Body;
     TWeakObjectPtr<UProceduralMeshComponent> Crests;
@@ -884,6 +897,7 @@ struct FContact
             for(auto* Part:Parts) Part->DestroyComponent();
             Mesh->DestroyComponent();
         }
+        Dragon=FDragonRig{};
         Body.Reset(); Crests.Reset(); Froth.Reset(); WakeSpeed=0.;
     }
 };
@@ -893,6 +907,7 @@ struct FContactLayer
     TMap<FString,FContact> Objects;
     TWeakPtr<FJsonValue> LastRead;
     uint64 Serial=0;
+    bool BankReady=false;
 };
 TArray<FContactLayer> Layers;
 
@@ -902,7 +917,7 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
     const auto Kind=O["kind"].s();
     FVector P=Loc(O,C.site);
     FString Model;
-    double Length=O["L"].n(),Kn=O["kn"].n();
+    double Length=O["L"].n(),Kn=O["wakeKn"].n(O["kn"].n());
     const double Azimuth=O["heading"].n()-Heading(C.site);
     FRotator Rotation(0,Azimuth,0);
     FVector Scale=FVector::OneVector;
@@ -911,6 +926,7 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
     {
         Elevation=.136+O["alt"].n();
         Model=Kind=="uav"?TEXT("drone"):TEXT("dragon");
+        if(Kind=="fighter" && FDragonRig::Pose(O,Rotation,Elevation)) Model=TEXT("dragon_body");
         if(Kind=="decoy") Scale.Z=(Index==2||Index==5)?.048:.25;
     }
     else if(Kind=="radar")
@@ -920,17 +936,22 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
     }
     else if(Kind=="ssbn") Model=O["dock"].b()?TEXT("ssbn_dock"):TEXT("ssbn");
     else if(Kind=="ssn") Model=TEXT("ssn");
-    else if(Kind=="submarine") { Model=TEXT("ssn"); Scale=FVector(.73); Length=75.; }
+    else if(Kind=="submarine") { Model=TEXT("submarine"); Length=75.; }
     else if(Kind=="cruiser") { Model=TEXT("destroyer055_helo"); Length=180.; }
-    else if(Kind=="frigate") { Model=TEXT("destroyer054"); Length=134.; }
-    else if(Kind=="destroyer") { Model=TEXT("destroyer"); Length=157.; }
+    else if(Kind=="frigate") { Model=O["helicopter"].b()?TEXT("destroyer054_helo"):TEXT("destroyer054"); Length=134.; }
+    else if(Kind=="destroyer") { Model=O["helicopter"].b()?TEXT("destroyer_helo"):TEXT("destroyer"); Length=157.; }
     else if(Kind=="lhd" || Kind=="decoy") { Model=TEXT("amphib"); Length=237.; if(Kind=="decoy") Scale.Z=.11; }
-    else if(Kind=="trawler") Model=O["cargo"].b()?TEXT("trawler_cargo1"):Index%3==0?TEXT("trawler0"):Index%3==1?TEXT("trawler1"):TEXT("trawler2");
+    else if(Kind=="trawler")
+    {
+        const int32 Tint=FMath::Abs(int32(O["tint"].n(Index)))%3;
+        Model=(O["cargo"].b()?FString(TEXT("trawler_cargo")):FString(TEXT("trawler")))+FString::FromInt(Tint);
+    }
     else if(Kind=="workboat") { Model=Key=="BARRIER" && Variant=="different"?TEXT("workboat_spheres"):TEXT("workboat"); Length=18.; }
-    else if(Kind=="fac" || Kind=="missileboat") { Model=TEXT("missileboat"); Length=43.; }
+    else if(Kind=="fac") { Model=TEXT("fac"); Length=43.; }
+    else if(Kind=="missileboat") { Model=TEXT("missileboat"); Length=43.; }
     else if(Kind=="dredger") { Model=TEXT("dredger"); Length=120.; }
-    else if(Kind=="wreck") { Model=TEXT("bulk"); Scale=FVector(.58); Rotation.Roll=18.; Elevation=-4.3; }
-    else if(Kind=="bulk") { Model=TEXT("bulk"); if(Length>0) Scale.X=Length/208.; }
+    else if(Kind=="wreck") { Model=TEXT("wreck"); Rotation.Pitch=FMath::RadiansToDegrees(.16); Elevation=-.6; }
+    else if(Kind=="bulk") { Model=TEXT("bulk"); if(Length>0) Scale.X=Length/210.; }
     else if(Kind=="fishing") { Model=TEXT("fishing"); Scale=FVector(FMath::Clamp(Length>0 ? Length/28. : (.79+.113*(Index%6)),.66,1.47)); }
     else if(Kind=="pen") {Model=TEXT("netpen"); Length=28.; Kn=3.;}
     else if(Kind=="pontoon") {Model=TEXT("pontoon"); Rotation.Yaw=21.;}
@@ -959,6 +980,7 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
     {
         const FTransform Transform(Rotation,P*100.,Scale);
         if(!Body->GetRelativeTransform().Equals(Transform)) Body->SetRelativeTransform(Transform);
+        if(Model==TEXT("dragon_body")) Contact.Dragon.Animate(Body,O);
         const bool UnderWay=Kn>.8 && Elevation==-2. && (Length>12. || Kind=="trawler" || Kind=="fishing");
         if(UnderWay && (!Contact.Crests.IsValid() || Kn!=Contact.WakeSpeed || !Scale.Equals(Contact.WakeScale)))
         {
@@ -1032,7 +1054,10 @@ void Populate(FFlightWorld& W,const wf::Camera& C)
 void Animate(FFlightWorld& W,const wf::Camera& C)
 {
     auto* Layer=Layers.FindByPredicate([&](const auto& L){return L.Root.Get()==W.Root();});
-    if(!Layer || !Layer->Root.IsValid() || Layer->LastRead.Pin()==C.data.value) return;
+    if(!Layer || !Layer->Root.IsValid()) return;
+    if(!Layer->BankReady && C.key=="BARRIER" && C.data["part"].s()!="moving")
+        Layer->BankReady=BashiArt(W);
+    if(Layer->LastRead.Pin()==C.data.value) return;
     Layer->LastRead=C.data.value;
     ++Layer->Serial;
     const auto Read=[&](const wf::J& Group)
@@ -1048,6 +1073,7 @@ void Animate(FFlightWorld& W,const wf::Camera& C)
     Read(C.data);
     for(const auto& Other:C.data["neighbors"].items()) Read(Other);
     for(const auto& O:C.data["traffic"].items()) Place(*Layer,C,O,TEXT("traffic/")+O["id"].str(),0,"traffic","");
+    for(const auto& O:C.data["redShips"].items()) Place(*Layer,C,O,TEXT("patrol/")+O["id"].str(),0,"traffic","");
     for(auto It=Layer->Objects.CreateIterator();It;++It)
     {
         auto& Contact=It.Value();

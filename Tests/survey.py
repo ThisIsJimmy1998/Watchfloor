@@ -195,6 +195,56 @@ def cliffs(dem):
     print(f"Verified {count:,} cliff cells, four edges per cell and the Guam coastal transect.")
 
 
+def inland_water():
+    # Count the triangles that survive shoreline clipping in InlandWater.inl.
+    # Within a triangle, one wet corner yields a triangle, two yield a quad.
+    x = terrain.axis(terrain.NEAR_X) + terrain.CENTRE
+    y = terrain.axis(terrain.NEAR_Y)
+    data = (ART / 'Relief/Basa.wft').read_bytes()
+    magic, nx, ny = struct.unpack_from('<4sHH', data)
+    assert magic == b'WFT2' and (nx, ny) == (len(x), len(y))
+    raw = np.frombuffer(zlib.decompress(data[24:]), dtype=np.uint8, count=nx*ny*7)
+    cells = raw.reshape(ny, nx, 7)
+    wet = (cells[:,:,2].view(np.int8) > 0) & (cells[:,:,6] == 80)
+    inside = slice(terrain.SKIRT, -terrain.SKIRT)
+    x, y, wet = x[inside], y[inside], wet[inside, inside].astype(np.int8)
+    mask = ~((x[:-1] > -400) & (x[:-1] < 2910) & (abs(y[:-1,None]) < 606))
+    diagonal = wet[:-1,:-1] + wet[1:,1:]
+    counts = np.array([0,1,2,1])
+    triangles = counts[diagonal + wet[:-1,1:]] + counts[diagonal + wet[1:,:-1]]
+    total = int(triangles[mask].sum())
+    print(f'Basa inland water covers {total:,} clipped triangles.')
+    assert total == 5487
+    assert wet[:, (x>=4500) & (x<5000)].sum() == 460
+
+
+def review_views():
+    from compare import VIEWS, cameras
+    from xml.etree import ElementTree as ET
+    saved = (ROOT / 'Review/AirfieldViews.kml').read_bytes()
+    assert cameras() == saved, 'Run Tools/Geography/compare.py to refresh the bookmarks'
+    # Read the constants shared by the live inspection and offscreen camera.
+    header = (SOURCE/'World/ReviewCameras.h').read_text()
+    table = re.search(r'Plans\[\]=\{([^;]+)\};',header)[1]
+    plans = [tuple(map(float, line.split(','))) for line in re.findall(r'\{([.0-9,-]+)\}', table)]
+    assert plans == [v[1:] for v in VIEWS], 'KML differs from the native review cameras'
+    entries = ET.fromstring(saved).findall('.//{*}Placemark')
+    assert [e.findtext('{*}name') for e in entries] == list(terrain.FIELDS)
+    for entry, (name, x, y, span) in zip(entries, VIEWS):
+        camera = entry.find('{*}LookAt')
+        assert all(float(camera.findtext('{*}'+k)) == 0 for k in ('heading', 'tilt'))
+        a, b, datum, length = terrain.FIELDS[name]
+        lon, lat, _ = terrain.coordinates(a,b,length,x,y)
+        expected = [lon, lat, datum]
+        measured = [float(camera.findtext('{*}'+k)) for k in ('longitude','latitude','altitude')]
+        np.testing.assert_allclose(measured, expected, atol=5.1e-7, rtol=0.)
+        assert abs(float(camera.findtext('{*}range'))*2/np.sqrt(3) - span) < 1
+    coasts = (ROOT / 'Review/CoastalViews.kml').read_bytes()
+    assert cameras(coastal=True) == coasts
+    assert len(ET.fromstring(coasts).findall('.//{*}Placemark')) == 6
+    print('Verified three airfield and six coastal Google Earth bookmarks.')
+
+
 def roof_clearance():
     # A wide shed crossing several bins can contain another centre even
     # when the closest primary centre belongs to a different building.
@@ -218,6 +268,8 @@ if __name__ == "__main__":
     for field, anchors in terrain.FIELDS.items():
         terrain.check(ART / "Relief", field, anchors)
         canopy.check(field)
+    inland_water()
+    review_views()
     roof_clearance()
     for name in infill.NAMES:
         infill.check(name)

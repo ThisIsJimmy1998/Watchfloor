@@ -38,6 +38,12 @@ void ACoralHUD::DrawBrief()
     if(Button(CanLoad?TEXT("Resume watch    >"):TEXT("Begin watch    >"),X,Y+508,236,58,1,19)) Start(CanLoad);
     if(CanLoad && Button(TEXT("New watch"),X+254,Y+508,234,58)) Start(false);
     if(Button(TEXT("Saved watches"),X,Y+580,236,38,3)) OpenShelf();
+    if(!Preview && Button(TEXT("Airfield review"),X+254,Y+580,234,38,3))
+    {
+        SeedEdit=false;
+        FieldReview=FFieldReview{};
+        Page=Screen::Airfields;
+    }
     Label(TEXT("FICTIONAL EXERCISE     /     ALL TIMES UTC"),X,H-58,14,Fog,2);
     Label(TEXT("D1     0000Z"),W-X,H-58,14,Teal,2,2);
     for(int I=0;I<3;++I)

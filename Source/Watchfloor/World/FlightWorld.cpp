@@ -79,13 +79,20 @@ namespace WatchLandscape
         const float Large=Noise(X,Y,143.);
         const float Swath=Noise(X*.31,Y+Large*12.,47.);
         const float Fine=Noise(X+Swath*11.,Y,24.);
-        float Dry=(Field==0?.59f:Field==1?.31f:.42f)+.42f*Large+.53f*Swath+.29f*Fine;
+        float Dry=(Field==0?.39f:Field==1?.24f:.42f)+.42f*Large+.53f*Swath+.29f*Fine;
         if(Field==0)
         {
             const float Infield=Ramp(42.,185.,X)*(1.f-Ramp(786.,975.,X))*
                                   Ramp(43.,92.,-Y)*(1.f-Ramp(226.,306.,-Y));
             Dry-=.47f*Infield;
             Dry+=.16f*Ramp(962.,1220.,X)*(1.f-Ramp(2100.,2540.,X));
+        }
+        else if(Field==1)
+        {
+            // The infield is greener by the terminal and grades into pale
+            // sparse grass towards the shore. Break the transition across
+            // the centreline so it does not look like another taxiway.
+            Dry+=.43f*Ramp(1030.,2170.,X+Y*.64+Large*122.)-.21f;
         }
         else if(Field==2)
         {
@@ -315,6 +322,14 @@ void FFlightWorld::DisableSurveyForReview()
         Data->GroundMaterial->SetScalarParameterValue(TEXT("SurveyWeight"),0.f);
 }
 
+void FFlightWorld::ClearSkyForReview()
+{
+    if(!Data) return;
+    if(Data->Fog) Data->Fog->SetVisibility(false);
+    if(Data->Cloud) Data->Cloud->SetVisibility(false);
+    if(Data->Air) Data->Air->SetAerialPespectiveViewDistanceScale(.025f);
+}
+
 void FFlightWorld::Clear()
 {
     if (AActor* Stage = Root()) Stage->Destroy();
@@ -347,6 +362,7 @@ void FFlightWorld::Build(UWorld* World, int32 Scene)
     {
         Data->LightHalos.Material.Reset(Data->Solid.Material.Get());
         Data->Landscape();
+        Data->Water.Flush(Root(),false);
         if(auto* Terrain=Data->Land.Flush(Root(),false))
         {
             RegisterGround(Terrain->CreateDynamicMaterialInstance(0,Data->Land.Material->GetMaterial()));
@@ -770,9 +786,17 @@ void FFlightWorldData::Landscape()
             }
             const FLinearColor Verge=Scene==2 ?
                 FMath::Lerp(Color(0x27582e),Color(0xa77151),Dry*Dry) :
-                FMath::Lerp(Color(0x445f31),Color(0xa48a60),Dry);
-            const float Mown=Scene==2 && Cell.Cover==30 ? .66f : .91f;
+                FMath::Lerp(Color(0x375d40),Color(0x9c865f),Dry);
+            // Preserve more of the survey's soil colour in the cleared
+            // verges, while suppressing old roofs and duplicate taxiways.
+            const float Mown=Built?.97f:Trees?.84f:Scene==2?.65f:Scene==1?.76f:.73f;
             Tint=FMath::Lerp(Tint,Verge,Apron*Ramp(21.,83.,Inland)*Mown);
+            if(Scene==0 && Cell.Cover==60 && Apron<.25f)
+            {
+                // Light, exposed gravel beside the dry-season channel.
+                const float Pale=Ramp(.105,.36,Tint.GetLuminance());
+                Tint=FMath::Lerp(Tint,Color(0xc2b89d),Pale*.61f);
+            }
             if(Trees)
                 Tint=FMath::Lerp(Tint,Color(0x263f24),.42f*(1.f-Apron));
             if(Inland<46.)
@@ -786,7 +810,7 @@ void FFlightWorldData::Landscape()
             Land.Vertex(FVector(X,Y,Z),FVector::UpVector,Tint*Tone,Mineral?Rock:Turf,.94f);
             // Negative UV.y is a continuous crop mask, zero on airfield clearings.
             if (Cell.Cover==40) Land.UV.Last().Y=-Rows*(1.-Apron)*Ramp(38.,86.,Inland);
-            if (Apron>.5f) Land.UV.Last().Y=Dry*Ramp(.5,1.,Apron)*(Scene==2?.51:1.);
+            if (Apron>.5f) Land.UV.Last().Y=Dry*Ramp(.5,1.,Apron)*(Scene==2?.51:Scene==1?.60:.71);
             // The opaque water surface covers the submerged mesh. Retain the
             // four shoreline neighbours of each cell for seamless shallows.
             if(I && J && !Cliffs.Split(K-Row-1) && (Cell.Shore>=0 || Survey.Grid[K-1].Shore>=0 ||
@@ -802,6 +826,7 @@ void FFlightWorldData::Landscape()
         Land.N[K]=FVector::CrossProduct(T,Land.P[K+Row]-Land.P[K-Row]).GetSafeNormal();
         Land.Tangents[K]=FProcMeshTangent(T,false);
     }
+#include "InlandWater.inl"
     Cliffs.Add(Land);
     // GroundSamples retains the complete regular height surface for AGL.
     // Remove submerged and replaced geometry before creating the much
@@ -835,7 +860,7 @@ void FFlightWorldData::Runway(double Start, double Center, double Span, double W
 {
     const double Half = Width*.5, Mid = Start+Span*.5;
     const FLinearColor White = Color(0xe1dfd0), Black = Color(0x343533), Yellow = Color(0xe4b646);
-    const FLinearColor Deck = Color(Scene == 2 ? 0x9d9d97 : Scene == 1 ? 0x5e5c57 : 0x61615e);
+    const FLinearColor Deck = Color(Scene == 2 ? 0xb3b4ae : Scene == 1 ? 0x59585e : 0x60615f);
     const FLinearColor Amber = Color(0xf7bd54), Lamp = Color(0xffefd8);
     // Keep the existing usable lengths and the forward camera's threshold
     // origin. Add the surveyed pavement beyond the markings separately.
@@ -1196,6 +1221,7 @@ void FFlightWorldData::Facilities()
         Apron(1675.,1786.,-390.,-322.,Tar*1.16f);
         Apron(1786.,2417.,-427.,-322.,Tar*1.22f);
         Apron(194.,499.,-468.,-322.,Cement*.8f);
+#include "Pampanga.inl"
         Lane({{90,-542},{510,-542},{640,-525},{1080,-494},{1632,-485},
               {1920,-477},{2028,-477},{2031,-526}},7.,true);
         Lane({{2112,-477},{2465,-479},{2534,-465},{2611,-411}},7.,true);
@@ -1276,21 +1302,7 @@ void FFlightWorldData::Facilities()
         Apron(1492.,1650.,-337.,-217.,Cement*1.12f);
         Apron(151.,519.,-403.,-318.,Tar*1.08f);
 
-        // Recessed terminal facade, split roof and covered access lane.
-        Solid.Block({346.,-364.,7.5},{203.,68.,15.},Color(0xb2ac96));
-        Solid.Block({346.,-329.,9.2},{195.,2.3,7.6},Glass);
-        for(double X=249.;X<446.;X+=7.8)
-            Solid.Block({X,-327.6,9.},{.52,1.35,11.},Bone);
-        for(int32 K=0;K<4;++K)
-        {
-            const double X=270.+51.*K;
-            Solid.Block({X,-363.,16.2},{50.6,76.,2.8},Color(0xb6babc));
-            Solid.Block({X,-363.,18.3},{14.,51.,1.7},Glass);
-            Solid.Block({X,-314.,5.9},{4.,32.,4.1},Bone);
-            Solid.Block({X-4.,-297.,4.9},{10.,6.,6.},Color(0x828887));
-            Detail.TerminalBridge(X,K);
-            Stand(X,-253.,-1.,K==2 ? nullptr : TEXT("transport"));
-        }
+#include "Terminal.inl"
         Lane({{49,-414},{156,-416},{282,-414},{528,-413},{720,-392},{1145,-390},{1654,-391}},9.,true);
         Lane({{90,202},{895,208},{908,236},{1276,237},{1313,213},{2242,214}},6.,true);
         Model(TEXT("hangar"),{595.,-319.,0.});
@@ -1311,7 +1323,7 @@ void FFlightWorldData::Facilities()
             Model(I%2 ? TEXT("shelter_open") : TEXT("shelter_closed"),{X,-362.,0.});
             if(I<3) Model(TEXT("falcon"),{X,-278.,0.},90.);
         }
-        for(double X : {196.,225.,463.,492.,542.,697.,764.,812.})
+        for(double X : {196.,207.,484.,492.,542.,697.,764.,812.})
             Model(TEXT("palm"),{X,-363.,0.},Range(0,360),Range(.84f,1.26f));
         // The desktop overview shows a long, tree-lined clearing between
         // the west workshop cluster and the short ramp near the shore.
@@ -1419,13 +1431,7 @@ void FFlightWorldData::Facilities()
                 Model(W>45 ? TEXT("transport") : TEXT("falcon"),{X,Far-S*33.,0.},-90.*S);
         }
     }
-    for(int32 K=0;K<26;++K)
-    {
-        const double X=319.+K*85.;
-        if(FMath::Abs(X-1532.)<72. || FMath::Abs(X-2139.)<60.) continue;
-        Apron(X-21.,X+21.,201.,258.,Cement);
-        Mark(X,233.,.25,61.,Yellow);
-    }
+#include "Terrace.inl"
     for(int32 I=0;I<12;++I)
     {
         const double X=404.+I*139.;
@@ -1461,7 +1467,7 @@ void FFlightWorldData::Facilities()
         Detail.ServiceDrive(X+47.,514.,570.);
         Shed(X+47.,514.,37.,25.,8.);
     }
-    for(double X : {1610.,1810.,2210.,2540.,3040.,3200.})
+    for(double X : {1810.,2540.,3040.,3200.})
     {
         Model(TEXT("reef_office"),{X,533.,0.},180.);
         Model(TEXT("grove"),{X-34.,548.,0.},83.,.9f);
@@ -1499,6 +1505,10 @@ void FFlightWorldData::Surroundings()
             if(X<2540. && (Y>-313. || (Y>-402. && FMath::Abs(X-1802.)<6.))) return true;
             return Y>-154.;
         }
+        // The mapped neighbourhood begins at the road at the back of the
+        // service courts. Keep the tower and the southern loop clear.
+        if(Scene==2 && X>40. && X<3460. && Y>585.)
+            return X>1537. && X<1592. && Y<628.;
         // North of the parallel at Andersen the far apron ends before
         // the last connector. Allow the mapped verge and road to resume
         // beyond the taxiway, except at the detached concrete hardstand.
@@ -1728,7 +1738,7 @@ void FFlightWorldData::Surroundings()
                 const float Dry=DryGrass(Scene,X,V);
                 const FLinearColor Base=Scene==2 ?
                     FMath::Lerp(Color(0x27582e),Color(0xa77151),Dry*Dry) :
-                    FMath::Lerp(Color(0x445f31),Color(0xa48a60),Dry);
+                    FMath::Lerp(Color(0x375d40),Color(0x9c865f),Dry);
                 const FLinearColor Green=FMath::Lerp(Color(0x38492a),Color(0x718048),
                     Ramp(.01,.48,D))*(.97f+Noise(X,V,8.)*.41f);
                 const float Wet=Taper*(1.f-Ramp(.15,.95,D))*
@@ -1736,7 +1746,7 @@ void FFlightWorldData::Surroundings()
                 const double Bank=(.04+.17*(1.-Ramp(0.,.61,FMath::Abs(D-.31))))*Taper;
                 const int32 K=Land.Vertex({X,V,Z+Bank+.035},FVector::UpVector,
                     FMath::Lerp(Base,Green,Wet),Turf,.92f);
-                Land.UV.Last().Y=Dry*(1.-Wet)*(Scene==2?.51:1.);
+                Land.UV.Last().Y=Dry*(1.-Wet)*(Scene==2?.51:Scene==1?.60:.71);
                 if(I>0 && J>0)
                     Land.Indices.Append({K-Across-1,K,K-1,K-Across-1,K-Across,K});
                 if(Wet>.35f)

@@ -21,6 +21,7 @@ public:
     void Update(float TimeOfDaySeconds, float Weather01,double Elevation=100.,double SunBearing=0.);
     void Clear();
     void DisableSurveyForReview();
+    void ClearSkyForReview();
     AActor* Root() const;
     void RegisterGround(UMaterialInstanceDynamic* Ground);
     double FieldSurface(double X, double Y) const;

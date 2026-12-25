@@ -12,10 +12,13 @@ done <<'FRAMES'
 06 Climb
 42 Farmland
 46 Parcels
+48 BasaRamp
 08 Bautista
+50 Terminal
 43 Departure
 10 Andersen
 11 Apron
+52 Terrace
 44 Shore
 45 Cliffs
 22 Night
@@ -29,3 +32,8 @@ done <<'FRAMES'
 17 Evidence
 29 Hangar
 FRAMES
+# These clear-sky views use a QA-only camera. Keep them out of the player gallery.
+mkdir -p Review/Overviews
+cp "$run/QA-49.png" Review/Overviews/Basa.png
+cp "$run/QA-51.png" Review/Overviews/Bautista.png
+cp "$run/QA-53.png" Review/Overviews/Andersen.png

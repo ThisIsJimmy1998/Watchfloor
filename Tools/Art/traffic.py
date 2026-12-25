@@ -289,5 +289,7 @@ if __name__=='__main__':
     parser.add_argument('--blend',type=Path)
     parser.add_argument('names',nargs='*')
     args=parser.parse_args()
-    for name in args.names or ASSETS:
+    # vessels.mjs now restores the original detailed shipyard designs.
+    # Explicit names can still regenerate the alternate Blender studies.
+    for name in args.names or ['barge', 'missileboat', 'fishing', 'drone', 'netpen', 'pontoon', 'surfcrest']:
         make(name)

@@ -5,6 +5,7 @@ import {afloat, isMoving, trackState, headingAt} from './src/tracks.js';
 import {eastSite, westSite, BERTHS, QUAY, PIERS, STANDS} from './src/yulin-plan.js';
 import {fromStation, REAL_BEARING} from './src/reef-plan.js';
 import {STANDS as APRON, apronAt, sortiePose} from './src/sorties.js';
+import {sortieAttitude} from './src/sortie-attitude.js';
 import {harbourPassage, column} from './src/harbour-passage.js';
 import {random} from './src/scene-random.js';
 
@@ -60,17 +61,17 @@ export function layout(world,p,t,ccd) {
   function company(drawn,rows,area) {
     const angle=moving ? (p.axis ?? drawn)-drawn : 0;
     const kn=moving ? trackState(p.track,t).kn : 0;
-    for (const [kind,x,z] of rows) object(kind,...turn(angle,x,z),heading ?? drawn,{kn});
+    for (const [kind,x,z,finish] of rows) object(kind,...turn(angle,x,z),heading ?? drawn,{kn,...finish});
     anchor(...turn(angle,area[0],area[1]),area[2]);
   }
   switch (p.key) {
     case 'COMBATANTS':
-      if (active) company(184,[['destroyer',-40,-420],['destroyer',30,470]],[0,20,700]);
+      if (active) company(184,[['destroyer',-40,-420],['destroyer',30,470,{helicopter:true}]],[0,20,700]);
       else if (benign) company(186,[['cable',0,-60],['tug',150,120]],[60,20,420]);
       else company(184,[['tender',-20,-260],['submarine',40,240]],[10,0,520]);
       break;
     case 'SAG':
-      if (active) company(120,[['cruiser',0,0],['frigate',-760,-560],['frigate',-620,640],['frigate',820,250]],[0,0,1100]);
+      if (active) company(120,[['cruiser',0,0],['frigate',-760,-560,{helicopter:true}],['frigate',-620,640],['frigate',820,250,{helicopter:true}]],[0,0,1100]);
       else if (benign) {
         for (const [x,z,h,L] of [[-700,-480,40,210],[420,-620,135,225],[-300,560,250,190],[900,380,10,200]]) object('bulk',x,z,h,{L});
         anchor(60,-40,1100);
@@ -97,7 +98,7 @@ export function layout(world,p,t,ccd) {
           for(let i=0;i<n;i++) {
             const row=i%2?1:-1, k=Math.floor(i/2)-Math.floor(n/4);
             object('trawler',x+row*29+(i%3)*2,z+k*10.6+(!active && !k?14*row:0),70+row*2,
-              {cargo:active && c===1 && (i===4 || i===7)});
+              {tint:i+c,cargo:active && c===1 && (i===4 || i===7)});
           }
           anchor(x,z,130);
         });
@@ -144,9 +145,12 @@ export function layout(world,p,t,ccd) {
       const rnd=random(p.key+'/'+variant);
       for (const a of apronAt(benign ? [] : p.sorties,t,APRON)) {
         const stand=APRON[a.slot], parked=Math.PI/2+(active?.04*(a.slot%3-1):benign?.3*(rnd()-.5):0);
-        const yaw=a.phase==='air' ? airborneYaw(a,stand,p.sorties.find(s=>s.n===a.sortie && s.slots.includes(a.slot)),t)
-          : apronYaw(a,stand,parked);
-        object(active?'fighter':benign?'decoy':'uav',...reef([a.u,a.v]),(REAL_BEARING+180-yaw/rad+360)%360,{alt:a.y,phase:a.phase});
+        const sortie=a.phase==='parked' ? null : p.sorties.find(s=>s.n===a.sortie && s.slots.includes(a.slot));
+        const yaw=a.phase==='air' ? airborneYaw(a,stand,sortie,t) : apronYaw(a,stand,parked);
+        // The original visual rig uses radians. Preserve the planned track and evidence positions.
+        const pose=active ? sortieAttitude(a,stand,sortie,t) : {};
+        object(active?'fighter':benign?'decoy':'uav',...reef([a.u,a.v]),(REAL_BEARING+180-yaw/rad+360)%360,
+          {alt:a.y,phase:a.phase,...pose});
       }
       if (!active && !benign) for(const x of [-210,0,210]) object('van',...reef([x,-128]));
       anchor(0,-40,230);

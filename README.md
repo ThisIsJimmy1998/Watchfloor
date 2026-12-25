@@ -51,7 +51,9 @@ Editor builds use `Saved/Operations`. Packaged builds use Unreal's per-user Watc
 
 The game is a fictional exercise. Public orbit data does not establish real sensor capabilities or operational availability. The navigation and sensor imagery is a reconstruction. Thermal and radar treatments are illustrative. Weather aloft is sampled from the exercise model, with approximations across wide frames. Evidence is saved at the game viewport resolution. Zooming a saved PNG cannot recover detail beyond its pixel grid.
 
-## Local scenery in version 1.3
+## Local scenery and aircraft in 1.4
+
+Select **Airfield review** on the title screen to inspect the fields before starting a watch. Use **1**, **2** or **3** to switch fields, **Tab** to switch views, **H** to hide controls and **Esc** to return.
 
 Nine georeferenced textures keep ground detail aligned with Unreal’s terrain and water as the camera turns. The [source and coverage guide](Tools/Geography/README.md) distinguishes the measurements from the artwork.
 
@@ -60,7 +62,11 @@ Nine georeferenced textures keep ground detail aligned with Unreal’s terrain a
 - The three fields share new tree models with shadows under the crowns, roads that follow the ground and worn taxiways. The hardstands at Andersen have slab patches, tyre traces and drains.
 - Fiery Cross and Scarborough water colour follows satellite-derived shallow depths where available. The Yulin basins have distinct quays and shore buildings. Moving craft and activity belong to the exercise.
 
-[Unedited gameplay frames](Review/README.md) show the current visual quality. There is no Google Earth imagery in the game. The local comparisons helped check the broad layout. Airfield details, clouds, repetitive vegetation, coast transitions and instrument effects remain approximations.
+[Google Earth bookmarks](Review/AirfieldViews.kml) use the centres of the three airfield inspections in the Metal test. The [coastal bookmarks](Review/CoastalViews.kml) open six shoreline views for checking the scenery. The [comparison guide](Tools/Geography/README.md#comparing-the-airfields-in-google-earth-pro) gives each camera width and frame number. Updates include the inland river at Basa, a shaded passenger hall at Bautista and the pale pavement and service roads at Andersen.
+
+In the Blue hangar, select an aircraft and use **Wheels** to inspect its gear. The MQ-9A propeller, gear doors, visiting aircraft, Red fighter departures and ship wakes use articulated parts or time-dependent materials. The player also draws the watch’s background patrols where the camera can see them.
+
+[Unedited gameplay frames](Review/README.md) include the three new apron views and separate north-up inspections. There is no Google Earth imagery in the game. The local comparisons helped check the broad layout. Airfield details, clouds, repetitive vegetation, coast transitions and instrument effects remain approximations.
 
 ## Build and verify
 
@@ -76,7 +82,9 @@ python3 Tests/frames.py
 python3 Tests/frames.py "$(cat Saved/QA/PackageTest.txt)/Player/Saved/QA/Run"
 ```
 
-The pixel checks require NumPy and Pillow. The command-line checks compare the preserved rules to the source revision, exercise both watch sizes in Apple JavaScriptCore and compare complete generated worlds. The 46 Metal views use seeds 42, 38 and 17, render all ten types of requirement, check the launch cutoff, save and restore evidence, transmit a report and inspect the debrief. A control render repeats the same camera view with the terrain texture disabled to check its contribution on the GPU. The packaging script produces `dist/Watchfloor Native Mac.zip`. The last two commands exercise the actual archived app in an isolated directory.
+The pixel checks require NumPy and Pillow. The command-line checks compare the preserved rules to the source revision, exercise both watch sizes in Apple JavaScriptCore and compare complete generated worlds. The 49 player views in the Metal test use seeds 42, 38 and 17, render all ten types of requirement, check the launch cutoff, save and restore evidence, transmit a report and inspect the debrief. A control render repeats the same camera view with the terrain texture disabled to check its contribution on the GPU. The packaging script produces `dist/Watchfloor Native Mac.zip`. The last two commands exercise the actual archived app in an isolated directory.
+
+For a longer graphics check, add `--variants` to both the rendering and frame-check commands. The extra 44 frames use watch opportunities for all 30 exercise answers. The test samples ground roll, gear movement, a UAV departure and a moving cruiser. See [the gallery notes](Review/README.md) for the 4K checks. Run `python3 Tests/asset_scope.py` to write a local coverage report including exercise spoilers in `Saved/QA`.
 
 This build is locally signed and has not been notarized for distribution. The tests cover specific watches and boundary conditions. They do not certify every possible playthrough or establish photographic or survey accuracy.
 

@@ -60,7 +60,7 @@ private:
     void DrawIntercept();
     void BeginWatch(bool Resume);
     void ReviewTime(double T);
-    enum class Screen { Brief, Desk, Plan, Feed, Image, Report, End, Menu, Log, Shelf, Hangar, Exhibit };
+    enum class Screen { Brief, Desk, Plan, Feed, Image, Report, End, Menu, Log, Shelf, Hangar, Exhibit, Airfields };
     Screen Page=Screen::Brief, ReturnTo=Screen::Desk;
     wf::Sim Game;
     FFlightWorld Landscape;
@@ -91,6 +91,15 @@ private:
     void Export();
     void TickInput(float Delta);
     void DrawBrief();
+    // Review is available from the title screen, separate from a watch.
+    struct FFieldReview
+    {
+        int32 Field=0, View=0;
+        double Magnification=1.;
+        FVector2D Shift{0.,0.};
+        bool Hide=false;
+    } FieldReview;
+    void DrawAirfields(float Delta);
     void Header();
     void Timeline();
     void DrawDesk(bool Planning);

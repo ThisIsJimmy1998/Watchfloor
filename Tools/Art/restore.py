@@ -11,7 +11,8 @@ MODELS = ROOT / 'Content' / 'Art' / 'Models'
 RELEASE = '4242bba098bcd7bd200f21015957c458ebe70b64'
 HORIZON = '1de49f41d487da19af7320207a4c4b9ec82ab8a8'
 ASSETS = """
-amphib destroyer destroyer054 destroyer055_helo trawler0 trawler_cargo1
+amphib destroyer destroyer054 destroyer055_helo destroyer_helo destroyer054_helo
+trawler0 trawler_cargo1 trawler_cargo0 trawler_cargo2
 workboat dredger ssbn ssn dragon radarhead radarsite reef_dome
 shelter_open shelter_closed tower workshop_blue farm_tank freight_20 freight_40
 reef_office reef_fire delivery_box delivery_tarp mobile_90 portal_base portal_upper

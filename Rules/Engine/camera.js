@@ -8,6 +8,8 @@ import {truthAt, trafficNear, afloat, withParts} from './src/tracks.js';
 import {km,roll} from './src/geo.js';
 import {fieldOf,evidenceShown,deckUniforms} from './src/evidence.js';
 import {layout} from './scenes.js';
+import {flyby} from './flyby.js';
+import {nearbyRed} from './src/red-patrols.js';
 
 function dimensions(req) {
   return {width:req.width>0 ? req.width : 1920,height:req.height>0 ? req.height : 1080};
@@ -44,7 +46,7 @@ function sight(game,source,p,t,req) {
   }
   return {base,view};
 }
-function scene(world,view,p,t,ref) {
+function scene(world,view,p,t,ref,sim) {
   const truth=truthAt(world,p,t), {x:dx,z:dz}=toLocal(ref,truth);
   const {x:panX,z:panZ}=toLocal(ref,view.at);
   const [originX,originZ]=SUBJECT[p.key] || [0,0];
@@ -56,11 +58,18 @@ function scene(world,view,p,t,ref) {
       return {pir:n.id,scene:n.key,variant:n.variant,part:n.of?'moving':n.parts?'fixed':null,dx:x,dz:z,
         objects:layout(world,n,t,ccd).objects.map(o=>({...o,x:o.x+x,z:o.z+z}))};
     });
+  // Replay and live cameras use the same piecewise course history. The
+  // patrols are background traffic and never contribute evidence anchors.
+  const patrol=nearbyRed(sim,view,t);
+  const redAir=flyby(patrol.redAir || [],view,ref,t,sim);
+  const redShips=(patrol.redShips || []).map(a=>({
+    id:a.id,kind:a.kind,...toLocal(ref,a),heading:a.course,kn:a.kn,
+    wakeKn:Math.round(a.kn/2)*2}));
   const traffic=trafficNear(world,t,view.at,Math.min(70,view.extent/1000+5)).map(a => ({
     id:a.id,kind:a.kind,L:a.L,...toLocal(ref,a),heading:a.course,kn:a.kn}));
   return {pir:p.id,scene:p.key,variant:p.variant,deck:deckUniforms(world,view,t),dx,dz,panX,panZ,originX,originZ,neighbors,ref:{lat:ref.lat,lon:ref.lon},
     moving:!!p.aim,part:p.of?'moving':p.parts?'fixed':null,extent:p.extent_m,
-    objects:objects.map(o => ({...o,x:o.x+dx,z:o.z+dz})),traffic};
+    objects:objects.map(o => ({...o,x:o.x+dx,z:o.z+dz})),traffic,redShips,redAir};
 }
 export function camera(game,source,p,t,req) {
   const {base,view:s}=sight(game,source,p,t,req);
@@ -74,11 +83,11 @@ export function camera(game,source,p,t,req) {
     slantKm:look.slantKm,radarTrack:view.radarTrack,jam:look.jam,dazzle:look.dazzle,ccd:!!look.ccd,
     commercial:!!look.commercial,latency:look.latency || 0,sun:look.sun,niirs:look.niirs,
     field:s.field,narrowest:s.narrowest,widest:s.widest,free:view.free,pan:s.steer,
-    ...(chosen ? scene(game.world,view,chosen.pir,t,subjectPoint(chosen.pir,t)) : {})};
+    ...(chosen ? scene(game.world,view,chosen.pir,t,subjectPoint(chosen.pir,t),game.sim) : {})};
 }
 export function replayShot(game,shot) {
   const view=viewOfShot(game.world,game.sim,shot), p=game.sim.pirs.find(p=>p.id===shot.pir);
-  return {...shot,...scene(game.world,view,p,shot.t,refOf(p,shot)),field:fieldOf(shot.extent,shot.crop),
+  return {...shot,...scene(game.world,view,p,shot.t,refOf(p,shot),game.sim),field:fieldOf(shot.extent,shot.crop),
     lat:view.at.lat,lon:view.at.lon,ccd:shot.fx?.ccd,dazzle:shot.fx?.dazzle,jam:shot.fx?.jam};
 }
 // The original shutter (camera-session.js) used the camera's evidence function before

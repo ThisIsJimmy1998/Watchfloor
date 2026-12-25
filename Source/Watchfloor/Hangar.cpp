@@ -4,6 +4,7 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -61,6 +62,8 @@ void BlueReset(FBlueHangar& State)
     State.Drag=false;
 }
 
+#include "HangarArt.inl"
+
 // Fit the actual projected silhouette, including any lowered wheels. A box
 // wastes much of the viewing area in a three-quarter view of a swept wing.
 void FrameAircraft(ACameraActor* Camera,const FBlueHangar& State,float Width,float Height)
@@ -71,14 +74,17 @@ void FrameAircraft(ACameraActor* Camera,const FBlueHangar& State,float Width,flo
     const FQuat Forward=Rotation.Quaternion(), ToEye=Forward.Inverse();
     const double Distance=BlueTypes[State.Selected].Span*230.;
     FBox2D Silhouette(ForceInit);
-    for(auto* Part : {State.Plane.Get(),State.Gear.Get()})
+    for(auto* Part : {State.Plane.Get(),State.Gear.Get(),State.Legs[0].Get(),State.Legs[1].Get(),State.Legs[2].Get()})
     {
         if(!Part || !Part->IsVisible()) continue;
         auto* Section=Part->GetProcMeshSection(0);
         if(!Section) continue;
+        const FTransform Local=Part==Plane?FTransform::Identity:Part->GetRelativeTransform();
+        const FQuat Basis=ToEye*Local.GetRotation();
+        const FVector Offset=ToEye.RotateVector(Local.GetLocation());
         for(const auto& V:Section->ProcVertexBuffer)
         {
-            const FVector P=ToEye.RotateVector(V.Position);
+            const FVector P=Basis.RotateVector(V.Position)+Offset;
             Silhouette+=FVector2D(P.Y,P.Z)/(P.X+Distance);
         }
     }
@@ -121,12 +127,18 @@ void ACoralHUD::OpenHangar()
     Landscape.Build(GetWorld(),Scene);
     auto* Stage=Landscape.Root();
     if(!Stage) { Scene=-1; Say(TEXT("Unable to load the hangar.")); return; }
-    Landscape.Update(35400.f,.10f,42.,-52.);
+    Landscape.Update(35400.f,.10f,42.,18.);
     if(auto* Sun=Stage->FindComponentByClass<UDirectionalLightComponent>())
     {
         Sun->SetDynamicShadowDistanceMovableLight(18500.f);
         Sun->SetShadowBias(.18f);
+        Sun->SetLightSourceAngle(1.1f);
+        Sun->ContactShadowLength=32.f;
+        Sun->MarkRenderStateDirty();
     }
+    // Diffuse bounce from the bright cloud deck below the aircraft.
+    if(auto* Sky=Stage->FindComponentByClass<USkyLightComponent>())
+        Sky->SetLowerHemisphereColor(FLinearColor(.18f,.20f,.23f));
     if(auto* Cloud=Stage->FindComponentByClass<UVolumetricCloudComponent>())
     {
         Cloud->SetLayerBottomAltitude(.83f);
@@ -143,7 +155,7 @@ void ACoralHUD::OpenHangar()
     PP.bOverride_AutoExposureBias=true; PP.AutoExposureBias=-.32f;
     PP.bOverride_ColorSaturation=true; PP.ColorSaturation=FVector4(1,1,1,1);
     PP.bOverride_VignetteIntensity=true; PP.VignetteIntensity=.18f;
-    PP.bOverride_BloomIntensity=true; PP.BloomIntensity=.16f;
+    PP.bOverride_BloomIntensity=true; PP.BloomIntensity=.26f;
     PP.bOverride_MotionBlurAmount=true; PP.MotionBlurAmount=0.f;
     PP.bOverride_FilmGrainIntensity=true; PP.FilmGrainIntensity=0.f;
     Page=Screen::Hangar;
@@ -163,22 +175,31 @@ void ACoralHUD::SelectHangar(int32 Index)
 {
     auto* Stage=Landscape.Root();
     if(!Stage || Index<0 || Index>=int32(UE_ARRAY_COUNT(BlueTypes))) return;
+    for(auto& Leg:Hangar.Legs)
+    {
+        if(Leg.IsValid()) Leg->DestroyComponent();
+        Leg.Reset();
+    }
     for(auto* Part:{Hangar.Prop.Get(),Hangar.Gear.Get(),Hangar.Plane.Get()})
         if(Part) Part->DestroyComponent();
     const auto& Type=BlueTypes[Index];
     Hangar.Selected=Index;
     Hangar.Wheels=Type.Gear;
+    Hangar.GearPosition=Type.Gear?1.:0.;
+    Hangar.Gear.Reset();
     Hangar.Prop.Reset();
     BlueReset(Hangar);
     Hangar.Plane=WatchArt::Spawn(Stage,Stage->GetRootComponent(),Type.Mesh,{0.,0.,2750.});
     if(!Hangar.Plane.IsValid()) { Say(TEXT("Airframe unavailable.")); return; }
+    BlueLenses(Hangar.Plane.Get(),false);
     Hangar.Gear=WatchArt::Spawn(Stage,Hangar.Plane.Get(),FString(Type.Mesh)+TEXT("_gear"),FVector::ZeroVector);
-    if(Hangar.Gear.IsValid()) Hangar.Gear->SetVisibility(Hangar.Wheels);
+    BlueRigGear(Hangar);
     if(Index==0)
     {
         // The converter emits the original propeller hub in airframe metres.
         Hangar.Prop=WatchArt::Spawn(Stage,Hangar.Plane.Get(),TEXT("blue_mq9_prop"),{-5.326346,0.,-.153332});
     }
+    BlueMotion(Hangar,0.);
     FrameAircraft(Camera,Hangar,W,H);
 }
 
@@ -203,11 +224,10 @@ void ACoralHUD::DrawHangar()
     Label(Names.IsEmpty()?FString(TEXT("Not in this exercise")):FString::Join(Names,TEXT("     /     ")),522,66,17,Paper,1,0,W-551);
     Label(Hangar.Sensors[Hangar.Selected],522,93,15,Teal,0,0,W-551);
     Label(Type.Note,522,116,14,Fog,0,0,W-551);
-    if(Button(TEXT("Wheels"),W-627,15,106,39,Hangar.Wheels?2:0) && Hangar.Gear.IsValid())
-    {
-        Hangar.Wheels=!Hangar.Wheels;
-        Hangar.Gear->SetVisibility(Hangar.Wheels);
-    }
+    if(Button(Hangar.Paused?TEXT("Resume motion"):TEXT("Pause motion"),W-795,15,160,39,Hangar.Paused?2:0)
+       || PlayerOwner->WasInputKeyJustPressed(EKeys::SpaceBar)) Hangar.Paused=!Hangar.Paused;
+    const bool WheelCommand=Button(TEXT("Wheels"),W-627,15,106,39,Hangar.Wheels?2:0) && Hangar.Gear.IsValid();
+    if(WheelCommand) Hangar.Wheels=!Hangar.Wheels;
     if(Button(TEXT("Side view"),W-513,15,113,39)) { Hangar.Yaw=90.; Hangar.Elevation=1.8; Hangar.Zoom=1.; }
     if(Button(TEXT("Top view"),W-392,15,108,39)) { Hangar.Yaw=90.; Hangar.Elevation=89.95; Hangar.Zoom=1.; }
     if(Button(TEXT("Reset view"),W-276,15,120,39)) BlueReset(Hangar);
@@ -250,10 +270,6 @@ void ACoralHUD::DrawHangar()
     const int Wheel=Key(EKeys::MouseScrollUp)-Key(EKeys::MouseScrollDown);
     const double Scale=Wheel*.135+Delta*1.13*(Held(EKeys::Equals)-Held(EKeys::Hyphen));
     Hangar.Zoom=FMath::Clamp(Hangar.Zoom*FMath::Exp(Scale),.58,2.8);
-    if(Hangar.Prop.IsValid())
-    {
-        Hangar.PropTime=FMath::Fmod(Hangar.PropTime+Delta*18.,2.*UE_PI);
-        Hangar.Prop->SetRelativeRotation(FRotator(0.,0.,FMath::RadiansToDegrees(Hangar.PropTime)));
-    }
+    BlueMotion(Hangar,Delta,WheelCommand);
     FrameAircraft(Camera,Hangar,W,H);
 }

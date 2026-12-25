@@ -65,3 +65,25 @@ editor="/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor.app/Con
 "$editor" "$PWD/Watchfloor.uproject" -run=PythonScript -script="$PWD/Tools/Art/bake_survey.py" -nullrhi -nosound -unattended -nop4
 python Tests/survey.py --dem "$elev/andersen.tif"
 ```
+
+## Comparing the airfields in Google Earth Pro
+
+Open [AirfieldViews.kml](../../Review/AirfieldViews.kml) and expand **Watchfloor scenery review** in Temporary Places. Double-click a field name. Once the flight stops, compare the coastline, road crossings, grass boundaries and apron shapes. Keep north at the top and use the runway end markings to align the scale. Google Earth's window aspect ratio and field of view affect the final crop.
+
+| Field | Player inspection | North-up test frame | Ground width in Unreal |
+| --- | --- | --- | --- |
+| Basa | East apron, 16 s after lift | 49 | 6,600 m |
+| Bautista | Passenger terminal, 18 s before lift | 51 | 4,480 m |
+| Andersen | South terrace, 17 s after lift | 53 | 6,250 m |
+
+In the native player choose **Airfield review** from the title screen. Select **North up**, **Apron** or **Landscape**. Use 1, 2 or 3 to change fields and Tab to cycle angles. Pan with the arrows, zoom with the wheel, press R to reset and H to hide the controls. Esc returns to the title screen. Review uses the same field meshes with a fixed morning sun, no sensor filter and no live weather. The player can inspect them without opening a watch.
+
+The three overhead test frames are diagnostic. They hide cloud and fog and remove camera roll after the scored watch. The airborne camera, visibility rules, flight times and player controls are unchanged. Run the packaged test followed by `Tests/gallery.sh` with NumPy and Pillow available to copy the frames to `Review/Overviews`. Normal views remain in `Review`. Regenerate the bookmarks with `python Tools/Geography/compare.py` and validate them with `python Tests/survey.py`. The game never reads a KML file or requests imagery from Google Earth.
+
+The Philippines grids use observations from several dates. The Basa channel follows inland WorldCover water cells on the existing terrain triangles. A narrow fringe blends into the gravel. Water height follows the local mesh and does not model floods, tides or seasonal changes. The seasonal tones, roof finishes, facade details, service courts and vehicles are estimates. The comparison images are suitable for visual checks at the neighbourhood scale.
+
+### Comparing the coastline
+
+Open [CoastalViews.kml](../../Review/CoastalViews.kml) and expand **Watchfloor coastal review** in Temporary Places. It includes Fiery Cross Reef, the Yulin coast, Scarborough Shoal, Subi Reef, Batanes and Yalong Bay. It uses the same local origins and headings as the scenery generator. The bookmarks exclude game activity. The Bashi Channel exercise also uses three fictional outcrops, so its background cannot be matched exactly in Earth.
+
+Compare the shapes of the lagoons, the slope of the land and the transition from shallows to open water. Imagery dates, glare, cloud, tidal state and stitching can change the apparent shoreline. The inspection is a visual check. The game retains its own elevation grids, water depths, imagery and modeled detail.

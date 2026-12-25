@@ -1,5 +1,7 @@
 // One active watch per JSContext. No callbacks, wall time, browser state or external I/O.
 import './binary.js';
+import {fieldFlyby} from './flyby.js';
+import {visitors} from './visitors.js';
 import {picture} from './picture.js';
 import {sunLocal} from './src/geo.js';
 import {cloudFraction} from './src/weather-field.js';
@@ -101,6 +103,8 @@ function read(req,t) {
         // Even a radar-only aircraft can show navigation video, never evidence.
         view.sun=view.solar.elevation;
         view.fieldWeather=cloudFraction(world.weather,point.lat,point.lon,t/3600);
+        view.visitors=visitors(world,sim,t,selected.home.id);
+        view.redAir=fieldFlyby(sim,t,selected,point);
         const modes=sensors.modesOf(selected);
         const usual=view.sun>FREE.twilight && modes.includes('EO') ? 'EO' : modes.includes('IR') ? 'IR' : 'EO';
         view.mode=modes.includes(req.mode) && !sensors.isRadar(req.mode) ? req.mode : usual;

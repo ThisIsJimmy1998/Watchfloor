@@ -6,9 +6,12 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from variant_views import verify_views
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('run', type=Path, nargs='?', default=Path('Saved/QA/Run'))
 parser.add_argument('--uhd', action='store_true', help='require a native 3840 x 2160 render')
+parser.add_argument('--variants', action='store_true', help='also check the 44 views from -WatchQA -WatchVariants')
 args = parser.parse_args()
 expected = (3840, 2160) if args.uhd else (1600, 900)
 scale = expected[0] / 1600
@@ -29,10 +32,10 @@ def chroma(frame):
     return np.ptp(frame, axis=2).mean()
 
 
-for frame in range(1, 48):
+for frame in range(1, 54):
     img = view(frame)
     assert img.std() > 2, f'Blank frame {frame}'
-    if frame in (4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22, 23, 29, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47):
+    if frame in (4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22, 23, 29, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53):
         middle = img[100:-100, 100:-100]
         assert middle.std() > 2, f'No scene detail in {frame}'
 
@@ -73,4 +76,42 @@ scene = view(46).astype(np.int16)
 change = np.abs(control - scene).mean()
 assert change > 4., f'Missing or imperceptible ground survey (mean delta {change:.2f})'
 print(f'Mean ground survey change {change:.2f} code values on a fixed camera.')
-print(f'Verified 46 views and one control at {expected[0]} × {expected[1]}, clean capture, eight orbital tracks, restored worksheet, report and debrief.')
+print(f'Verified 49 player views, three overhead inspections and one control at {expected[0]} × {expected[1]}, clean capture, eight orbital tracks, restored worksheet, report and debrief.')
+
+if args.variants:
+    # Every review watch has a dedicated slot. Compare each sidecar with its
+    # generated exercise and verify Current.txt still names the scored watch.
+    records, slots, exercises = [], {}, {}
+    for step in range(54, 98):
+        rec = json.loads((args.run / f'QA-{step:02d}.json').read_text())
+        records.append(rec)
+        folder = args.run / rec['slot']
+        seed = rec['seed']
+        assert folder.parent == args.run and folder not in (slot, prior)
+        assert slots.setdefault(seed, folder) == folder, (step, seed, folder)
+        if seed not in exercises:
+            exercise = exercises[seed] = json.loads((folder / 'Exercise.json').read_text())
+            assert exercise['seed'] == seed
+            assert exercise['meta']['load'] == ('standard' if seed == 42 else 'heavy')
+            review = json.loads((folder / 'Watch.txt').read_text())
+            assert review['id'] == exercise['id'] and review['seed'] == seed
+            assert not review['record']['shots'] and not review['record']['reports']
+        target = next(p for p in exercises[seed]['pirs'] if p['id'] == rec['pir'].removesuffix('b'))
+        assert target['key'] == rec['key'] and target['variant'] == rec['variant'], step
+        if rec['pir'].endswith('b'):
+            assert target['parts']['moving'], step
+    assert len(slots) == len(set(slots.values())) == 12
+    verify_views(records)
+
+    # Measure spatial variation in the centre rather than counting coloured
+    # but uniform pixels as scene detail. Compare consecutive moving scenes.
+    previous = None
+    for step in range(54, 98):
+        img = view(step)
+        centre = img[round(100*scale):round(640*scale), round(285*scale):round(1235*scale)]
+        assert centre.mean(axis=2).std() > 1., f'Empty sensor window {step}'
+        if step in (*range(68, 77), *range(79, 82), 86, 87):
+            delta = np.abs(previous - centre).mean()
+            assert delta > .5, f'Frozen animation in frames {step-1} and {step}'
+        previous = centre.astype(np.int16)
+    print('Verified 44 additional views covering all 30 answers, fighter gear, UAV departure and cruiser movement.')

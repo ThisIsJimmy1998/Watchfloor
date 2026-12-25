@@ -22,6 +22,23 @@ The foliage check compares all 14 small instanced meshes with fresh exports. The
 
 The remaining models come from Watchfloor's earlier Blender work. `restore.py` lists their source revisions and reconstructs the legacy exports when both Git histories are available. This includes converting the Falcon from centimetres in the Horizon export to the common mesh format. The game does not invoke Git.
 
+## Recovering the aircraft and ships
+
+The visitor, flyby and ship converters read the author's model generators at Git revision `4242bba`. Give Node a path to a Watchfloor checkout with its original geometry dependencies installed. The converters run offline and write the native triangle meshes. Only the prepared meshes ship in the player. Run from the native project root with a recent Node version that provides `node:module.registerHooks` and a Python environment with NumPy.
+
+```sh
+python3 Tools/Art/restore.py
+python3 Tools/Art/dragon_rig.py
+node Tools/Art/vessels.mjs ../Watchfloor
+node Tools/Art/visitors.mjs ../Watchfloor
+node Tools/Art/flyby.mjs ../Watchfloor
+python3 Tools/Art/check.py
+```
+
+The Dragon export compares the combined triangles and paint of the seven moving parts against the original parked mesh. The visitor export also writes `World/VisitorRig.inl`, including hinges, light sockets, wing transforms and propeller or radome pivots. Keep that file with the matching meshes. The flyby converter prints its rotor and lens locations for comparison with `Localities/Flyby.inl`.
+
+The five Blue hangar models can show landing gear movement. The MQ-9A also turns its propeller. At the fields the visiting aircraft use their own original schedules. The Red fighter uses the sortie clock for rotation and retraction, and vessel wash follows simulated speed and time. Air and sea traffic are drawn from the watch without adding decisions to the log.
+
 ## Material sources
 
 After building WatchfloorEditor, run this commandlet from the project root to regenerate all five materials.

@@ -43,14 +43,14 @@
     return d < 1e-6 ? { lat: a.lat, lon: a.lon } : destination(a, bearing(a, b), Math.min(distanceKm, d));
   }
   function lookAngles(target, collector) {
-    const ground = km(target, collector), psi = ground / R_EARTH, r = R_EARTH + (collector.alt || 0);
+    const ground2 = km(target, collector), psi = ground2 / R_EARTH, r = R_EARTH + (collector.alt || 0);
     const slant = Math.sqrt(R_EARTH ** 2 + r ** 2 - 2 * R_EARTH * r * Math.cos(psi));
     const sin = slant < 1e-9 ? 1 : (r * Math.cos(psi) - R_EARTH) / slant;
     return {
       elevation: Math.asin(Math.max(-1, Math.min(1, sin))) / RAD,
       azimuth: bearing(target, collector),
       slantKm: slant,
-      groundKm: ground
+      groundKm: ground2
     };
   }
   function subsolar(epochMillis) {
@@ -87,779 +87,6 @@
     return "D" + day + " " + String(Math.floor(r / 3600)).padStart(2, "0") + String(Math.floor(r / 60) % 60).padStart(2, "0") + "Z";
   }
   var pct = (p) => Math.round(p * 100) + "%";
-
-  // src/threat.js
-  var ORBIT_RADIUS_KM = 35;
-  var EDGE_LOSS = 0.6;
-  var ALERT_STEP = 0.08;
-  var READINESS_CAP = 0.95;
-  var OFF_AXIS_DEG = 25;
-  var MASK_FULL_EL = 35;
-  var MASK_MIN_EL = 15;
-  var unit2 = (v) => Math.max(0, Math.min(1, v));
-  var round = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
-  function readinessOf(system, alerts = 0) {
-    return Math.min(READINESS_CAP, (system.readiness ?? 0.7) + ALERT_STEP * alerts * (system.event ? 0 : 1));
-  }
-  function combine(ps) {
-    let q = 1;
-    for (const p of ps) q *= 1 - unit2(p);
-    return 1 - q;
-  }
-  function engagement(systems, station, willingness2, susceptibility = 1, alerts = 0) {
-    const parts = [];
-    for (const s of systems) {
-      const d = km(station, s), range = s.range_km;
-      const geometry = unit2((range - d + ORBIT_RADIUS_KM) / (2 * ORBIT_RADIUS_KM));
-      if (geometry <= 0) continue;
-      const readiness = readinessOf(s, alerts);
-      const rangeFactor = 1 - EDGE_LOSS * Math.min(1, d / range) ** 2, pk = s.pk ?? 0.7;
-      const p = readiness * willingness2 * geometry * pk * rangeFactor * susceptibility;
-      parts.push({
-        id: s.id,
-        name: s.name,
-        kind: s.kind || "sam",
-        p: round(p),
-        readiness: round(readiness, 2),
-        willingness: round(willingness2, 2),
-        geometry: round(geometry, 2),
-        pk,
-        rangeFactor: round(rangeFactor, 2),
-        susceptibility,
-        distanceKm: Math.round(d),
-        rangeKm: Math.round(range),
-        event: !!s.event
-      });
-    }
-    parts.sort((a, b) => b.p - a.p);
-    return { p: round(Math.min(0.97, combine(parts.map((x) => x.p)))), parts };
-  }
-  function explainEngagement(e) {
-    if (!e.parts.length) return "outside every air-defence envelope";
-    const bits = e.parts.map((x) => `${x.name} ${pct(x.p)} (ready ${x.readiness.toFixed(2)} × fire ${x.willingness.toFixed(2)} × in-envelope ${x.geometry.toFixed(2)} × pk ${x.pk.toFixed(2)} × range ${x.rangeFactor.toFixed(2)}` + (x.susceptibility !== 1 ? ` × aircraft ${x.susceptibility.toFixed(2)}` : "") + ")");
-    return bits.join("; ") + (e.parts.length > 1 ? `; combined 1 − Π(1 − p) = ${pct(e.p)}` : "");
-  }
-  var ingressRisk = (p) => 1 - (1 - p) ** 0.5;
-  var hourlyRisk = (p) => 1 - (1 - p) ** (1 / 12);
-  function dazzle(sites, target, sub) {
-    const parts = [];
-    for (const s of sites) {
-      if (s.kind !== "asat_laser") continue;
-      const elevation = lookAngles(s, sub).elevation;
-      const a = lookAngles(target, sub), b = lookAngles(s, sub);
-      const ground = km(target, s);
-      const cos = (a.slantKm ** 2 + b.slantKm ** 2 - (2 * 6371.0088 * Math.sin(ground / 6371.0088 / 2)) ** 2) / (2 * a.slantKm * b.slantKm);
-      const offAxis = Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI;
-      const mask = unit2((elevation - MASK_MIN_EL) / (MASK_FULL_EL - MASK_MIN_EL));
-      const falloff = Math.exp(-((offAxis / OFF_AXIS_DEG) ** 2));
-      const p = (s.risk ?? 0.3) * mask * falloff;
-      if (p >= 5e-3) parts.push({
-        id: s.id,
-        name: s.name,
-        p: round(p),
-        siteP: s.risk ?? 0.3,
-        elevation: round(elevation, 1),
-        mask: round(mask, 2),
-        offAxis: round(offAxis, 1),
-        falloff: round(falloff, 3),
-        distanceKm: Math.round(ground)
-      });
-    }
-    parts.sort((a, b) => b.p - a.p);
-    return { p: round(combine(parts.map((x) => x.p))), parts };
-  }
-  function jam(sites, target) {
-    const parts = [];
-    for (const s of sites) {
-      if (s.kind !== "asat_jammer") continue;
-      const d = km(s, target), reach = s.reach_km || 400;
-      const falloff = Math.exp(-((d / reach) ** 2)), p = (s.risk ?? 0.2) * falloff;
-      if (p >= 0.01) parts.push({
-        id: s.id,
-        name: s.name,
-        p: round(p),
-        siteP: s.risk ?? 0.2,
-        distanceKm: Math.round(d),
-        reachKm: Math.round(reach),
-        falloff: round(falloff, 3)
-      });
-    }
-    parts.sort((a, b) => b.p - a.p);
-    return { p: round(combine(parts.map((x) => x.p))), parts };
-  }
-  function pctChange(before, after) {
-    const b = Math.round(before * 100), a = Math.round(after * 100);
-    if (b === a) return `unchanged at ${a}%`;
-    if (b <= 0) return `from 0% to ${a}%`;
-    return `from ${b}% to ${a}%`;
-  }
-
-  // src/timeline.js
-  var RATES = [1, 10, 50, 100, 1e3];
-  var MAX_RATE = RATES.at(-1);
-  var clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  function eventIndex(stream, t, includeEqual = false) {
-    let lo = 0, hi = stream.length;
-    while (lo < hi) {
-      const mid2 = lo + hi >>> 1;
-      const at = stream[mid2].t;
-      if (at < t || !includeEqual && at === t) lo = mid2 + 1;
-      else hi = mid2;
-    }
-    return lo;
-  }
-  function positionAt(route, t) {
-    if (!route?.length) return { lat: 0, lon: 0, alt: 0 };
-    if (t <= route[0].t) return { ...route[0] };
-    if (t >= route.at(-1).t) return { ...route.at(-1) };
-    let lo = 0, hi = route.length - 1;
-    while (hi - lo > 1) {
-      const m = lo + hi >> 1;
-      if (route[m].t <= t) lo = m;
-      else hi = m;
-    }
-    const a = route[lo], b = route[hi], fraction = (t - a.t) / (b.t - a.t);
-    let end = b, f = fraction;
-    if (a.arc) {
-      const { centre, radius, start, sweep, entry } = a.arc;
-      if (!entry || f >= entry.fraction) {
-        const along2 = entry ? (f - entry.fraction) / (1 - entry.fraction) : f;
-        return { t, ...destination(centre, start + sweep * along2, radius), alt: a.alt + (b.alt - a.alt) * f };
-      }
-      end = entry;
-      f /= entry.fraction;
-    }
-    const rad2 = Math.PI / 180;
-    const v = (p2) => [Math.cos(p2.lat * rad2) * Math.cos(p2.lon * rad2), Math.cos(p2.lat * rad2) * Math.sin(p2.lon * rad2), Math.sin(p2.lat * rad2)];
-    const av = v(a), bv = v(end), omega = Math.acos(clamp(av.reduce((s, x, i) => s + x * bv[i], 0), -1, 1));
-    const so = Math.sin(omega);
-    const p = omega < 1e-7 || Math.abs(so) < 1e-7 ? av.map((x, i) => x + (bv[i] - x) * f) : av.map((x, i) => (x * Math.sin((1 - f) * omega) + bv[i] * Math.sin(f * omega)) / so);
-    return { t, lat: Math.atan2(p[2], Math.hypot(p[0], p[1])) / rad2, lon: Math.atan2(p[1], p[0]) / rad2, alt: (a.alt || 0) + ((b.alt || 0) - (a.alt || 0)) * fraction };
-  }
-
-  // src/tracks.js
-  var KNOT_KMH = 1.852;
-  var FIX_KM = 1;
-  var MIN_BASELINE = 1200;
-  var MAX_BASELINE = 10800;
-  var CMG_STALE = 21600;
-  var CMG_ACCURACY = { deg: 15, kn: 2 };
-  var FIX_TRUE_KM = 3;
-  var FIX_NEAR = 10800;
-  var COMPASS = ["North", "North-east", "East", "South-east", "South", "South-west", "West", "North-west"];
-  var NO_COURSE = "None: stopped or drifting";
-  var SPEEDS = [["Stopped or drifting", 0, 2], ["Under 8 kt", 2, 8], ["8 to 15 kt", 8, 15], ["15 to 25 kt", 15, 25], ["Over 25 kt", 25, 1e9]];
-  var STOPPED_KN = 2;
-  var COURSE_TOLERANCE = 10;
-  var SPEED_TOLERANCE = 1;
-  var RAD2 = Math.PI / 180;
-  var tracksLive = (world2) => !!world2?.meta?.moving_targets;
-  var isMoving = (world2, pir) => tracksLive(world2) && !!pir?.moving && (!!pir.track || !!pir.absent) && !!pir.reports?.length;
-  var partTargets = /* @__PURE__ */ new WeakMap();
-  var inParts = (world2, pir) => tracksLive(world2) && !!pir?.parts;
-  function movingPart(world2, pir) {
-    if (!inParts(world2, pir) || pir.of) return null;
-    let target = partTargets.get(pir);
-    if (!target) {
-      const m = pir.parts.moving;
-      target = {
-        ...pir,
-        id: m.target,
-        of: pir.id,
-        part: m.id,
-        title: m.title,
-        extent_m: m.extent_m,
-        moving: true,
-        motion: m.motion,
-        reports: m.reports,
-        track: m.track,
-        axis: m.axis,
-        leaves: m.leaves ?? null,
-        absent: !m.track,
-        deceivable: false,
-        sorties: [],
-        inject_text: ""
-      };
-      for (const k of ["deadline", "escalated"]) Object.defineProperty(target, k, { get: () => pir[k], enumerable: true });
-      partTargets.set(pir, target);
-    }
-    return target;
-  }
-  var withParts = (world2, pirs) => pirs.flatMap((p) => {
-    const m = movingPart(world2, p);
-    return m ? [p, m] : [p];
-  });
-  var requirementId = (pir) => pir?.of || pir?.id;
-  var afloat = (world2, pir, t) => !isMoving(world2, pir) || !!pir.track && (pir.leaves == null || t == null || t >= pir.leaves);
-  function dtgOf(t) {
-    const s = Math.floor(t), r = (s % 86400 + 86400) % 86400;
-    return "D" + (1 + Math.floor(s / 86400)) + " " + String(Math.floor(r / 3600)).padStart(2, "0") + String(Math.floor(r / 60) % 60).padStart(2, "0") + "Z";
-  }
-  function trackState(track, t) {
-    let i = 0;
-    for (let k = 0; k < track.length - 1; k++) if (track[k].t <= t) i = k;
-    const a = track[i], b = track[i + 1], d = km(a, b), at = positionAt(track, t);
-    return { lat: at.lat, lon: at.lon, course: d > 1e-6 ? bearing(a, b) : 0, kn: d / ((b.t - a.t) / 3600) / KNOT_KMH };
-  }
-  function headingAt(track, t) {
-    let i = 0;
-    for (let k = 0; k < track.length - 1; k++) if (track[k].t <= t) i = k;
-    const leg = (k) => {
-      const a = track[k], b = track[k + 1];
-      return km(a, b) > 1e-6 ? bearing(a, b) : null;
-    };
-    const here = leg(i);
-    if (here == null) return 0;
-    for (const [from2, to, at] of [[i - 1, i, track[i].t], [i, i + 1, track[i + 1].t]]) {
-      if (from2 < 0 || to > track.length - 2) continue;
-      const a = leg(from2), b = leg(to);
-      if (a == null || b == null) continue;
-      const swing = (b - a + 540) % 360 - 180, seconds = Math.max(20, Math.abs(swing) / 1.5), f = (t - at + seconds / 2) / seconds;
-      if (f > 0 && f < 1) return (a + swing * f * f * (3 - 2 * f) + 360) % 360;
-    }
-    return here;
-  }
-  function truthAt(world2, pir, t) {
-    return isMoving(world2, pir) && pir.track ? trackState(pir.track, t) : { lat: pir.lat, lon: pir.lon, course: 0, kn: 0 };
-  }
-  function trafficNear(world2, t, place2, radiusKm) {
-    const out = [];
-    if (!tracksLive(world2)) return out;
-    for (const v of world2.traffic || []) {
-      const route = v.route;
-      if (t < route[0].t || t > route.at(-1).t) continue;
-      const s = trackState(route, t);
-      if (km(place2, s) > radiusKm) continue;
-      out.push({ id: v.id, kind: v.kind, L: v.L, tint: v.tint, size: v.size, lat: s.lat, lon: s.lon, course: s.course, kn: s.kn });
-    }
-    return out;
-  }
-  function deadReckon(datum, course3, kn, t) {
-    return destination(datum, course3, kn * KNOT_KMH * Math.max(0, t - datum.at) / 3600);
-  }
-  function fixesAt(fixes, asOf) {
-    const latest = /* @__PURE__ */ new Map();
-    for (const f of [...fixes].sort((a, b) => a.t - b.t)) if (f.t <= asOf) latest.set(f.shot, f);
-    return [...latest.values()].filter((f) => !f.clear).sort((a, b) => a.at - b.at || a.t - b.t);
-  }
-  function fixPair(fixes) {
-    if (fixes.length < 2) return null;
-    const last = fixes.at(-1);
-    for (const f of fixes.slice(0, -1).reverse()) if (last.at - f.at >= MIN_BASELINE && last.at - f.at <= MAX_BASELINE) return [f, last];
-    return null;
-  }
-  function madeGood(a, b) {
-    const d = km(a, b);
-    return { course: d > 1e-6 ? bearing(a, b) : 0, kn: d / ((b.at - a.at) / 3600) / KNOT_KMH };
-  }
-  function contactsAt(contacts, asOf) {
-    const known = [];
-    for (const contact of contacts) {
-      if (contact.t > asOf || contact.void != null && contact.void <= asOf) continue;
-      if (contact.void == null) known.push(contact);
-      else {
-        const { void: laterRejection, ...then } = contact;
-        known.push(then);
-      }
-    }
-    return known.sort((a, b) => a.at - b.at || a.t - b.t);
-  }
-  function estimate(reports, fixes, motion, t, asOf = t, contacts = [], contactKm = FIX_KM) {
-    const known = reports.filter((r) => r.received <= asOf), report = known.at(-1) || reports[0];
-    const held = [...fixesAt(fixes, asOf).map((f) => ({ ...f, kind: "fix" })), ...contactsAt(contacts, asOf).map((c) => ({ ...c, kind: "contact" }))].sort((a, b) => a.at - b.at || (a.kind === "contact" ? 0 : 1) - (b.kind === "contact" ? 0 : 1) || a.t - b.t);
-    const newest = held.at(-1);
-    const datum = newest && newest.at >= report.t ? { kind: newest.kind, id: newest.id, at: newest.at, lat: newest.lat, lon: newest.lon, ...newest.kind === "contact" ? { asset: newest.asset } : {} } : { kind: "report", id: report.id, at: report.t, lat: report.lat, lon: report.lon };
-    const pair = fixPair(held), own = pair && datum.at - pair[1].at <= CMG_STALE;
-    const way = own ? madeGood(...pair) : { course: report.course, kn: report.kn }, acc = own ? CMG_ACCURACY : motion.accuracy;
-    const hours = Math.max(0, t - datum.at) / 3600, start = datum.kind === "report" ? motion.accuracy.km : datum.kind === "contact" ? contactKm : FIX_KM;
-    const growth = Math.hypot(way.kn * Math.sin(acc.deg * RAD2), acc.kn) * KNOT_KMH, farthest = start + motion.top_kn * KNOT_KMH * hours;
-    const at = deadReckon(datum, way.course, way.kn, t);
-    return {
-      lat: at.lat,
-      lon: at.lon,
-      course: way.course,
-      kn: way.kn,
-      by: !own ? "report" : pair.some((p) => p.kind === "fix") ? "fixes" : "contacts",
-      datum,
-      report,
-      radiusKm: Math.min(start + growth * hours, farthest),
-      farthestKm: farthest,
-      age: Math.max(0, t - datum.at)
-    };
-  }
-  function aimer(pir, fixes, contacts = [], contactKm = FIX_KM) {
-    const mine = fixes.filter((f) => f.pir === pir.id), memo = /* @__PURE__ */ new Map();
-    const aim = (t, asOf = t) => {
-      const key = t === asOf ? t : t + "|" + asOf;
-      let e = memo.get(key);
-      if (!e) {
-        if (memo.size > 6e3) memo.clear();
-        memo.set(key, e = estimate(pir.reports, mine, pir.motion, t, asOf, contacts, contactKm));
-      }
-      return e;
-    };
-    aim.forget = () => memo.clear();
-    return aim;
-  }
-  var aimPoint = (target, t) => target.aim ? target.aim(t) : target;
-  function locatedShots(world2, fixes, pirs, asOf = Infinity) {
-    const out = /* @__PURE__ */ new Set();
-    for (const f of fixesAt(fixes || [], asOf)) {
-      const pir = pirs.find((p) => p.id === f.pir);
-      if (pir && isMoving(world2, pir) && afloat(world2, pir, f.at) && km(f, positionAt(pir.track, f.at)) <= FIX_TRUE_KM) out.add(f.shot);
-    }
-    return out;
-  }
-  function courseAnswers(course3, kn) {
-    if (kn < STOPPED_KN) return [NO_COURSE];
-    const out = [];
-    COMPASS.forEach((name, i) => {
-      const off = Math.abs(((course3 - i * 45 + 180) % 360 + 360) % 360 - 180);
-      if (off <= 22.5 + COURSE_TOLERANCE) out.push([off, name]);
-    });
-    return out.sort((a, b) => a[0] - b[0]).map((x) => x[1]);
-  }
-  function speedAnswers(kn) {
-    const out = [];
-    for (const [name, lo, hi] of SPEEDS) {
-      const below = lo === STOPPED_KN ? 0.5 : SPEED_TOLERANCE, above = hi === STOPPED_KN ? 0.5 : SPEED_TOLERANCE;
-      if (kn >= lo - below && kn < hi + above) out.push([kn >= lo && kn < hi ? 0 : 1, name]);
-    }
-    return out.sort((a, b) => a[0] - b[0]).map((x) => x[1]);
-  }
-  var RANK = { none: 0, detect: 1, identify: 2, classify: 3, target: 4 };
-  function motionKey(world2, fixes, pir, shot, support, asOf = Infinity) {
-    if (!isMoving(world2, pir) || !shot) return null;
-    if (!afloat(world2, pir, shot.t)) return { course: null, kn: null, made: [], image: { course: false, speed: false }, accept: { course: [], speed: [] } };
-    const now = trackState(pir.track, shot.t);
-    const image = !!support && !support.deceived && RANK[support.level] >= RANK.identify;
-    const sound = fixesAt(fixes.filter((f) => f.pir === pir.id), asOf).filter((f) => km(f, positionAt(pir.track, f.at)) <= FIX_TRUE_KM), made = [];
-    for (let i = 0; i < sound.length; i++) for (let j = i + 1; j < sound.length; j++) {
-      const a = sound[i], b = sound[j], gap = b.at - a.at;
-      if (gap < MIN_BASELINE || gap > MAX_BASELINE || shot.t < a.at - FIX_NEAR || shot.t > b.at + FIX_NEAR) continue;
-      made.push({
-        ...madeGood({ ...positionAt(pir.track, a.at), at: a.at }, { ...positionAt(pir.track, b.at), at: b.at }),
-        fixes: [a.id, b.id],
-        off: Math.max(0, a.at - shot.t, shot.t - b.at) + gap / 1e6
-      });
-    }
-    made.sort((x, y) => x.off - y.off);
-    const all = (lists) => [...new Set(lists.flat())];
-    return {
-      course: now.course,
-      kn: now.kn,
-      made,
-      image: { course: image, speed: image },
-      accept: {
-        course: all([image ? courseAnswers(now.course, now.kn) : [], ...made.map((m) => courseAnswers(m.course, m.kn))]),
-        speed: all([image ? speedAnswers(now.kn) : [], ...made.map((m) => speedAnswers(m.kn))])
-      }
-    };
-  }
-  function motionOf(world2, fixes, pir, shot, support, asOf = Infinity) {
-    if (!inParts(world2, pir)) return motionKey(world2, fixes, pir, shot, support, asOf);
-    const target = pir.of ? pir : movingPart(world2, pir);
-    return motionKey(world2, fixes, target, shot, support?.parts ? support.parts[target.part] : support, asOf);
-  }
-  var SEARCH = {
-    satellite: { field: 40, steer: 30 },
-    radarSatellite: { field: 100, steer: 50 },
-    turret: { field: 12, steer: 12 },
-    maritimeRadar: { field: 200, steer: 150 },
-    // AN/ZPY-3, stand-off
-    standoffRadar: { field: 100, steer: 100 },
-    // MP-RTIP, stand-off
-    radar: { field: 60, steer: 60 },
-    // an imaging radar on a close orbit
-    // AN/APY-8 Lynx: a strip laid where the operator asks. Its search band is the strip map's at full performance
-    // (Sandia, DTIC ADA529750, table 1: 7 to 30 km slant range, 5 to 60 degrees depression; GA-ASI's 2023 data sheet
-    // gives the same -5 to -60 degree field of regard): from a Reaper's 7.6 km it reaches from 4.4 km out (60 degrees)
-    // to 29 km (30 km slant), a band 25 km wide on either side. The field is one side's band and the steering the
-    // same, so the crew's sweep (twice the steering) is the band on both sides, and lower down `band` narrows it.
-    tacticalRadar: { field: 25, steer: 25, band: { slantKm: 30, steepest: 60, shallowest: 5 } }
-  };
-  function searchKind(asset, profile, mode = null) {
-    if (asset.kind === "satellite") return asset.sensor === "EO" ? "satellite" : "radarSatellite";
-    const p = typeof profile === "string" ? asset.profiles?.[profile] : profile, m = mode || p?.mode;
-    if (m === "EO" || m === "IR") return "turret";
-    const named = asset.sensors?.find((x) => x.mode === m)?.search;
-    if (named && SEARCH[named]) return named;
-    if (m === "ISAR") return "maritimeRadar";
-    if (m === "SAR") return p?.orbit_km ? "radar" : "standoffRadar";
-    return "turret";
-  }
-  function searchReachKm(asset, profileName, mode = null) {
-    const s = SEARCH[searchKind(asset, profileName, mode)];
-    return s.steer + s.field / 4;
-  }
-  function reportText(report, motion) {
-    if (report.kind === "reckoned") {
-      const at = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? "N" : "S"} ${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? "E" : "W"}`;
-      return `No contact held at sea. If the ships sailed when the indications began, they cleared ${at} about ${dtgOf(report.t)}, ${String(report.course).padStart(3, "0")}° at ${report.kn} kt on the usual departure.
-That is ${report.source}: reckoned, not observed. If they sailed, accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accuracy.kn} kt. Not imagery.`;
-    }
-    if (report.kind === "sighting") {
-      const at = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? "N" : "S"} ${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? "E" : "W"}`;
-      return `Last reported ${at} at ${dtgOf(report.t)}, by ${report.source}; no course or speed given.
-Accuracy about ${motion.accuracy.km} km. Not imagery.`;
-    }
-    const lat = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? "N" : "S"}`, lon = `${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? "E" : "W"}`;
-    const way = report.kn < STOPPED_KN ? "no way on" : `course ${String(report.course).padStart(3, "0")}°, ${report.kn} kt`;
-    return `Last reported ${lat} ${lon} at ${dtgOf(report.t)}, ${way}, by ${report.source}.
-Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accuracy.kn} kt. Not imagery.`;
-  }
-
-  // src/world-frame.js
-  var RAD3 = Math.PI / 180;
-  var LINK_KM = 70;
-  var HOME_KM = 150;
-  var LATTICE = 0.5;
-  var HOLD = 1.15;
-  var METRES_PER_DEGREE = 111194.93;
-  var MAP_LAT = 15;
-  function toLocal(frame, place2) {
-    const d = km(frame, place2) * 1e3;
-    if (d < 1e-4) return { x: 0, z: 0 };
-    const b = bearing(frame, place2) * RAD3;
-    return { x: d * Math.sin(b), z: -d * Math.cos(b) };
-  }
-  function toGeo(frame, x, z) {
-    const d = Math.hypot(x, z);
-    if (d < 1e-4) return { lat: frame.lat, lon: frame.lon };
-    return destination(frame, Math.atan2(x, -z) / RAD3, d / 1e3);
-  }
-  function make(lat, lon, id) {
-    const stretch = Math.cos(MAP_LAT * RAD3) / Math.cos(lat * RAD3);
-    return {
-      lat,
-      lon,
-      id,
-      // frame metres to map metres, and where the frame's origin lies on the map
-      mapScale: [stretch, 1],
-      mapAt: [lon * METRES_PER_DEGREE * Math.cos(MAP_LAT * RAD3), -lat * METRES_PER_DEGREE]
-    };
-  }
-  var airfields = /* @__PURE__ */ new WeakMap();
-  var FIELD_KM = 22;
-  function fieldFrames(world2) {
-    if (!world2.bases) return [];
-    let frames = airfields.get(world2.bases);
-    if (!frames) {
-      frames = Object.entries(world2.bases).filter(([, p]) => Number.isFinite(p?.lat) && Number.isFinite(p?.lon)).map(([id, p]) => make(p.lat, p.lon, "field:" + id));
-      airfields.set(world2.bases, frames);
-    }
-    return frames;
-  }
-  var groups = /* @__PURE__ */ new WeakMap();
-  function siteGroups(world2) {
-    let out = groups.get(world2.pirs);
-    if (out) return out;
-    out = [];
-    for (const pir of world2.pirs) {
-      const group = out.find((g) => g.sites.some((s) => km(s, pir) <= LINK_KM));
-      if (group) group.sites.push(pir);
-      else out.push({ frame: make(pir.lat, pir.lon, "site:" + pir.id), sites: [pir] });
-    }
-    groups.set(world2.pirs, out);
-    return out;
-  }
-  function frameFor(world2, at, previous = null, eye = null) {
-    for (const field of fieldFrames(world2)) {
-      const radius = previous?.id === field.id ? FIELD_KM * HOLD : FIELD_KM;
-      if (km(at, field) < radius || eye?.agl < 2e3 && km(eye, field) < radius) return field;
-    }
-    let best = null, nearest2 = HOME_KM, held = Infinity;
-    for (const group of siteGroups(world2)) for (const site of group.sites) {
-      const d = km(site, at);
-      if (d < nearest2) {
-        nearest2 = d;
-        best = group;
-      }
-      if (previous && group.frame.id === previous.id) held = Math.min(held, d);
-    }
-    if (previous) {
-      if (held < HOME_KM * HOLD) return previous;
-      if (previous.id.startsWith("open:") && (!best || nearest2 > HOME_KM / HOLD) && Math.abs(at.lat - previous.lat) < LATTICE * 0.85 && Math.abs(at.lon - previous.lon) < LATTICE * 0.85) return previous;
-    }
-    if (best) return best.frame;
-    const lat = Math.round(at.lat / LATTICE) * LATTICE, lon = Math.round(at.lon / LATTICE) * LATTICE;
-    return make(lat, lon, `open:${lat}:${lon}`);
-  }
-
-  // src/sensors.js
-  var TIERS = ["low", "medium", "high", "very_high"];
-  var LEVELS = ["none", "detect", "identify", "classify", "target"];
-  var TIER_TEXT = { low: "low", medium: "medium", high: "high", very_high: "very high" };
-  var tierRank = (t) => TIERS.indexOf(t);
-  var levelRank = (l) => LEVELS.indexOf(l);
-  function tierOf(gsd) {
-    return gsd < 0.4 ? "very_high" : gsd <= 1 ? "high" : gsd <= 2.5 ? "medium" : "low";
-  }
-  function niirs(gsd) {
-    return Math.max(1, Math.min(8.5, 5 - 3.32 * Math.log10(gsd / 0.63)));
-  }
-  var MODE_TEXT = {
-    EO: "Electro-optical",
-    IR: "Infrared",
-    SAR: "Synthetic aperture radar",
-    ISAR: "Inverse synthetic aperture radar"
-  };
-  var isRadar = (mode) => mode === "SAR" || mode === "ISAR";
-  function isSatellite(a) {
-    return a?.kind === "satellite" && a.side === "blue" && !!a.route?.length;
-  }
-  function isAircraft(a) {
-    return a?.kind === "aircraft" && a.side === "blue" && !!a.profiles;
-  }
-  function collectors(world2) {
-    return [...world2.assets.filter(isAircraft), ...world2.satellites.filter(isSatellite)];
-  }
-  function findCollector(world2, id) {
-    return collectors(world2).find((a) => a.id === id);
-  }
-  var carried = /* @__PURE__ */ new WeakMap();
-  function sensorsOf(collector) {
-    if (!collector) return [];
-    if (collector.sensors?.length) return collector.sensors;
-    let list = carried.get(collector);
-    if (list) return list;
-    list = [];
-    if (collector.kind === "satellite") list.push({ mode: collector.sensor, gsd: collector.gsd });
-    else for (const p of Object.values(collector.profiles || {})) {
-      if (!list.some((x) => x.mode === p.mode)) list.push({ mode: p.mode, gsd: p.gsd, ref_km: p.ref_km, max_km: p.max_km, range_km: p.range_km, land_gsd: p.land_gsd });
-      if (p.night_mode && !list.some((x) => x.mode === p.night_mode)) list.push({ mode: p.night_mode, gsd: p.night_gsd, ref_km: p.ref_km, max_km: p.max_km });
-    }
-    carried.set(collector, list);
-    return list;
-  }
-  var modesOf = (collector) => sensorsOf(collector).map((s) => s.mode);
-  var carries = (collector, mode) => sensorsOf(collector).some((s) => s.mode === mode);
-  var sensorFor = (collector, mode) => sensorsOf(collector).find((s) => s.mode === mode) || null;
-  var carriesCamera = (collector) => modesOf(collector).some((m) => !isRadar(m));
-  var carriesRadar = (collector) => modesOf(collector).some(isRadar);
-  var sensorReach = (sensor) => sensor.range_km || sensor.max_km || sensor.ref_km * 1.7;
-  var longestReach = (asset) => Math.max(0, ...sensorsOf(asset).map(sensorReach));
-  var rules = (world2) => world2.meta.rules || {};
-  var minElevation = (world2, sat) => rules(world2).satellite_min_elevation?.[sat.sensor] ?? 25;
-  var epochOf = (world2) => Date.parse(world2.epoch);
-  function satelliteLook(world2, sat, pir, t, mode = null) {
-    if (mode && mode !== sat.sensor) return { ok: false, reason: "mode" };
-    const at = aimPoint(pir, t), a = lookAngles(at, positionAt(sat.route, t));
-    if (a.elevation < minElevation(world2, sat)) return { ok: false, reason: "below" };
-    const sun = sunElevation(at.lat, at.lon, epochOf(world2) + t * 1e3);
-    mode = sat.sensor;
-    const sin = Math.sin(a.elevation * Math.PI / 180);
-    const gsd = mode === "EO" ? sat.gsd / sin ** 1.3 : sat.gsd;
-    const dark = mode === "EO" && sun < (rules(world2).eo_min_sun_degrees ?? 10);
-    return { ok: true, mode, gsd, tier: tierOf(gsd), ...a, sun, dark };
-  }
-  var passCache = /* @__PURE__ */ new WeakMap();
-  var nodeCache = /* @__PURE__ */ new WeakMap();
-  function revolution(sat, t) {
-    let nodes = nodeCache.get(sat.route);
-    if (!nodes) {
-      nodes = [];
-      for (let i = 1; i < sat.route.length; i++) if (sat.route[i - 1].lat < 0 && sat.route[i].lat >= 0) nodes.push(sat.route[i].t);
-      nodeCache.set(sat.route, nodes);
-    }
-    let n = 0;
-    while (n < nodes.length && nodes[n] <= t) n++;
-    return n;
-  }
-  function peakBetween(elevation, lo, hi) {
-    while (lo < hi) {
-      const mid2 = Math.floor((lo + hi) / 2);
-      if (elevation(mid2 + 1) > elevation(mid2)) lo = mid2 + 1;
-      else hi = mid2;
-    }
-    return { t: lo, e: elevation(lo) };
-  }
-  function passesFor(world2, sat, target, legacy = false) {
-    const min = minElevation(world2, sat);
-    let routeCache = passCache.get(sat.route);
-    if (!routeCache) passCache.set(sat.route, routeCache = { moving: /* @__PURE__ */ new WeakMap(), fixed: /* @__PURE__ */ new Map() });
-    let entries = routeCache.fixed;
-    if (target.aim) {
-      entries = routeCache.moving.get(target.aim);
-      if (!entries) routeCache.moving.set(target.aim, entries = /* @__PURE__ */ new Map());
-    }
-    const key = sat.id + "/" + min + "/" + world2.duration + "/" + legacy + "/" + target.lat + "/" + target.lon;
-    if (entries.has(key)) return entries.get(key);
-    const el = (t) => lookAngles(aimPoint(target, t), positionAt(sat.route, t)).elevation;
-    function edge(outside, inside, rising) {
-      const keepVisible = rising || !legacy;
-      let drawStart;
-      for (let i = 0; i < (legacy ? 8 : 18); i++) {
-        const mid2 = (outside + inside) / 2;
-        const visible = el(mid2) >= min;
-        if (visible === keepVisible) inside = mid2;
-        else outside = mid2;
-        if (rising && i === 7) drawStart = Math.round(inside);
-      }
-      const time = legacy ? Math.round(inside) : rising ? Math.ceil(inside * 1e3) / 1e3 : Math.floor(inside * 1e3) / 1e3;
-      return rising ? { start: time, ...legacy || target.aim ? {} : { drawStart } } : time;
-    }
-    const passes = [];
-    function close(open3, end, peak) {
-      if (!legacy && peak.i != null) {
-        const refined = peakBetween(el, route[Math.max(0, peak.i - 1)].t, route[Math.min(route.length - 1, peak.i + 1)].t);
-        if (refined.e > peak.e) peak = refined;
-      }
-      const pass = { sat: sat.id, ...open3, end, tca: peak.t, maxElevation: peak.e };
-      if (target.aim) pass.key = "rev" + revolution(sat, pass.tca);
-      passes.push(pass);
-    }
-    function graze(start, end) {
-      const peak = peakBetween(el, start, end);
-      if (peak.e >= min) close(edge(start, peak.t, true), edge(end, peak.t, false), peak);
-    }
-    let open2 = null, best = null;
-    const route = sat.route;
-    let before = -Infinity, previous = -Infinity;
-    for (let i = 0; i < route.length; i++) {
-      const p = route[i], prior = route[i - 1];
-      const e = lookAngles(aimPoint(target, p.t), p).elevation;
-      if (e >= min) {
-        if (!open2) open2 = prior ? edge(prior.t, p.t, true) : { start: p.t };
-        if (!best || e > best.e) best = { t: p.t, e, i };
-      } else if (open2) {
-        close(open2, edge(p.t, prior.t, false), best);
-        open2 = best = null;
-      } else if (!legacy && prior && previous >= before && previous > e && previous > 0) {
-        graze(route[Math.max(0, i - 2)].t, p.t);
-      }
-      before = previous;
-      previous = e;
-    }
-    if (open2) close(open2, world2.duration, best);
-    else if (!legacy && route.length > 1 && previous >= before && previous > 0)
-      graze(route.at(-2).t, route.at(-1).t);
-    entries.set(key, passes);
-    return passes;
-  }
-  function accessList(world2, pir, from2 = 0, to = world2.duration) {
-    const out = [];
-    for (const sat of world2.satellites.filter(isSatellite)) {
-      for (const pass of passesFor(world2, sat, pir)) {
-        if (pass.end <= from2 || pass.start >= to) continue;
-        const look = satelliteLook(world2, sat, pir, pass.tca);
-        out.push({ ...pass, mode: sat.sensor, national: !!sat.national, dark: !!look.dark, gsd: look.gsd, tier: look.tier });
-      }
-    }
-    return out.sort((a, b) => a.start - b.start);
-  }
-  var reachOf = (profile) => profile.range_km || profile.max_km || profile.ref_km * 1.7;
-  function standardMode(world2, profile, point, t) {
-    if (profile.mode !== "EO" || !profile.night_mode) return profile.mode;
-    return sunElevation(point.lat, point.lon, epochOf(world2) + t * 1e3) < (rules(world2).eo_min_sun_degrees ?? 10) ? profile.night_mode : "EO";
-  }
-  var sharpnessOf = (sensor, slantKm, ship = false) => !isRadar(sensor.mode) ? sensor.gsd * Math.max(0.6, slantKm / sensor.ref_km) : sensor.mode === "ISAR" && !ship ? sensor.land_gsd : sensor.gsd;
-  var belowHorizon = (a) => a.elevation < 1;
-  var outOfRange = (sensor, a) => a.slantKm > (isRadar(sensor.mode) ? sensor.range_km : sensorReach(sensor));
-  var tooSteep = (sensor, a) => sensor.max_el != null && a.elevation > sensor.max_el;
-  function clampAircraftPan(asset, from2, mode, cue, pan) {
-    if (!pan.x && !pan.z) return pan;
-    const sensor = sensorFor(asset, mode);
-    if (!sensor) return { x: 0, z: 0 };
-    const radar2 = isRadar(mode);
-    const allowed = (fraction) => {
-      const a = lookAngles(toGeo(cue, pan.x * fraction, pan.z * fraction), from2);
-      return !belowHorizon(a) && !outOfRange(sensor, a) && !(radar2 && tooSteep(sensor, a));
-    };
-    if (allowed(1)) return pan;
-    let lo = 0, hi = 1;
-    for (let i = 0; i < 18; i++) {
-      const mid2 = (lo + hi) / 2;
-      if (allowed(mid2)) lo = mid2;
-      else hi = mid2;
-    }
-    return { x: pan.x * lo, z: pan.z * lo };
-  }
-  function sensorLook(world2, sensor, angles, sun, ship = false) {
-    const mode = sensor.mode;
-    if (!isRadar(mode)) {
-      if (outOfRange(sensor, angles)) return { ok: false, reason: "range", why: `beyond the camera's ${Math.round(sensorReach(sensor))} km` };
-      const gsd2 = sharpnessOf(sensor, angles.slantKm);
-      return { ok: true, mode, gsd: gsd2, tier: tierOf(gsd2), dark: mode === "EO" && sun < (rules(world2).eo_min_sun_degrees ?? 10) };
-    }
-    if (outOfRange(sensor, angles)) return { ok: false, reason: "range", why: `beyond the radar's ${Math.round(sensor.range_km)} km` };
-    if (tooSteep(sensor, angles)) return { ok: false, reason: "steep", why: `too steep for the radar (over ${sensor.max_el}°)` };
-    const gsd = sharpnessOf(sensor, angles.slantKm, ship);
-    return { ok: true, mode, gsd, tier: tierOf(gsd), dark: false };
-  }
-  function aircraftLook(world2, asset, at, profileName, pir, t, mode = null) {
-    const profile = asset.profiles[profileName];
-    if (!profile || !(at.alt > 0.05)) return { ok: false, reason: "ground", why: "too low to collect on the target" };
-    const point = aimPoint(pir, t), a = lookAngles(point, at);
-    if (belowHorizon(a)) return { ok: false, reason: "horizon" };
-    const sun = sunElevation(point.lat, point.lon, epochOf(world2) + t * 1e3);
-    const sensor = sensorFor(asset, mode || standardMode(world2, profile, point, t));
-    if (!sensor) return { ok: false, reason: "mode", ...a };
-    const look = sensorLook(world2, sensor, a, sun, !!pir.isar_target);
-    return look.ok ? { ...look, ...a, sun } : { ...look, ...a };
-  }
-  function modeOptions(world2, asset, at, profileName, pir, t) {
-    const profile = asset.profiles?.[profileName], point = pir ? aimPoint(pir, t) : null;
-    const usual = profile && point ? standardMode(world2, profile, point, t) : profile?.mode;
-    return sensorsOf(asset).map((sensor) => {
-      const look = profile && pir && at ? aircraftLook(world2, asset, at, profileName, pir, t, sensor.mode) : null;
-      return {
-        mode: sensor.mode,
-        label: sensor.label || MODE_TEXT[sensor.mode],
-        usual: sensor.mode === usual,
-        ok: !look || look.ok,
-        dark: !!look?.dark,
-        why: !look || look.ok ? look?.dark ? "no daylight at the target" : "" : look.why || (look.reason === "horizon" ? "target below the horizon" : "no look from here")
-      };
-    });
-  }
-  var RES_FOR_LEVEL = { identify: "medium", classify: "high", target: "very_high" };
-  function resolutionLevel(pir, mode, tier) {
-    const radar2 = isRadar(mode);
-    let level;
-    if (radar2) {
-      const can = mode === "ISAR" ? pir.isar_identifies : pir.sar_identifies;
-      level = tierRank(tier) >= tierRank("medium") && (can || pir.level === "identify" && mode === "SAR") ? "identify" : tierRank(tier) >= tierRank(pir.detect_res === "medium" ? "medium" : "low") ? "detect" : "none";
-    } else {
-      level = "none";
-      if (tierRank(tier) >= tierRank(pir.detect_res)) level = "detect";
-      for (const [l, res] of Object.entries(RES_FOR_LEVEL)) if (tierRank(tier) >= tierRank(res)) level = l;
-      if (mode === "IR" && levelRank(level) > levelRank("identify")) level = LEVELS[levelRank(level) - 1];
-    }
-    return level;
-  }
-  function supportOf(pir, shot) {
-    if (!pir?.parts || !shot) return rate(pir, shot, shot?.visible ?? 0, true);
-    const moving = shot.pir ? shot.pir === pir.parts.moving.target : !!pir.of;
-    const own = rate(pir, shot, shot.visible ?? 0, !moving), other = rate(pir, shot, shot.also ?? 0, moving);
-    const best = levelRank(other.level) > levelRank(own.level) ? other : own;
-    return { ...best, parts: { [pir.parts[moving ? "moving" : "fixed"].id]: own, [pir.parts[moving ? "fixed" : "moving"].id]: other } };
-  }
-  function rate(pir, shot, visible, covered) {
-    const none = { level: "none", meets: false, readings: [], deceived: false, why: "" };
-    if (!shot || shot.bumped) return { ...none, why: "not collected" };
-    const fx = shot.fx || {};
-    if (shot.dark) return { ...none, why: "no daylight at the target" };
-    if ((fx.dazzle || 0) >= 0.5) return { ...none, why: "sensor dazzled" };
-    if ((fx.jam || 0) >= 0.5) return { ...none, why: "radar jammed" };
-    if (visible < 0.25) return { ...none, why: "target obscured or out of frame" };
-    const tier = tierOf(shot.gsd), radar2 = isRadar(shot.mode);
-    let level = resolutionLevel(pir, shot.mode, tier);
-    if (visible < 0.6 && levelRank(level) > levelRank("detect")) level = "detect";
-    const deceived = covered && !!fx.ccd && !radar2;
-    if (deceived) level = levelRank(level) >= levelRank("detect") ? "detect" : "none";
-    if (level === "none") return { ...none, why: "too coarse to show the activity" };
-    const identified = levelRank(level) >= levelRank("identify");
-    return {
-      level,
-      deceived,
-      meets: !deceived && levelRank(level) >= levelRank(pir.level),
-      // what a careful analyst can defensibly report from this image
-      readings: identified ? [pir.reading, "CONSISTENT"] : ["CONSISTENT"],
-      certainty: !identified ? "POSSIBLE" : radar2 || shot.mode === "IR" || levelRank(level) < levelRank(pir.level) ? "PROBABLE" : "CONFIRMED",
-      why: deceived ? "camouflage, concealment and deception over the target" : ""
-    };
-  }
 
   // src/red-sky.js
   var DEG = 180 / Math.PI;
@@ -1105,9 +332,335 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     return { ...redShips.length ? { redShips } : {}, ...redAir.length ? { redAir } : {} };
   }
 
+  // src/intercept.js
+  function challengingPatrol(sim, at, t) {
+    if (!at?.order || at.lost || at.damaged || at.alt < 1 || !["station", "transit"].includes(at.phase)) return null;
+    let nearest2 = null, range = 56;
+    for (const f of sim.redWatch?.fighters || []) {
+      if (t < f.from || t >= f.until) continue;
+      const fighter = scoutAt(f, t);
+      if (!fighter) continue;
+      const distance2 = Math.hypot(km(fighter, at), fighter.alt - at.alt);
+      if (distance2 > range) continue;
+      nearest2 = f.id;
+      range = distance2;
+    }
+    return nearest2;
+  }
+  function flybyPair(event, eye, heading, t) {
+    const pair = [];
+    for (let i = 0; i < 2; i++) {
+      const s = t - event.t - i * 5;
+      if (s < -5 || s > 65) continue;
+      const bend = Math.max(0, s - 5), side2 = i ? -1 : 1;
+      const forward = 0.125 + 0.043 * s + 18e-4 * bend * bend;
+      const right = side2 * (-0.061 + 0.013 * s + 25e-4 * bend * bend);
+      const angle = Math.atan2(side2 * (0.013 + 5e-3 * bend), 0.043 + 36e-4 * bend) * 180 / Math.PI;
+      const p = destination(destination(eye, heading, forward), heading + 90, right);
+      pair.push({
+        ...p,
+        id: event.patrol + (i ? "-2" : ""),
+        side: "red",
+        role: "patrol",
+        type: "PATROL",
+        phase: "intercept",
+        alt: eye.alt / 1e3 + 6e-3 + i * 0.012 + 0.012 * bend,
+        heading: heading + angle,
+        bank: -side2 * 34 * Math.min(1, bend / 2) * Math.max(0, 1 - bend / 18),
+        pitch: 3 + Math.min(6, bend)
+      });
+    }
+    return pair;
+  }
+
+  // src/world-frame.js
+  var RAD2 = Math.PI / 180;
+  var LINK_KM = 70;
+  var HOME_KM = 150;
+  var LATTICE = 0.5;
+  var HOLD = 1.15;
+  var METRES_PER_DEGREE = 111194.93;
+  var MAP_LAT = 15;
+  function toLocal(frame, place2) {
+    const d = km(frame, place2) * 1e3;
+    if (d < 1e-4) return { x: 0, z: 0 };
+    const b = bearing(frame, place2) * RAD2;
+    return { x: d * Math.sin(b), z: -d * Math.cos(b) };
+  }
+  function toGeo(frame, x, z) {
+    const d = Math.hypot(x, z);
+    if (d < 1e-4) return { lat: frame.lat, lon: frame.lon };
+    return destination(frame, Math.atan2(x, -z) / RAD2, d / 1e3);
+  }
+  function make(lat, lon, id) {
+    const stretch = Math.cos(MAP_LAT * RAD2) / Math.cos(lat * RAD2);
+    return {
+      lat,
+      lon,
+      id,
+      // frame metres to map metres, and where the frame's origin lies on the map
+      mapScale: [stretch, 1],
+      mapAt: [lon * METRES_PER_DEGREE * Math.cos(MAP_LAT * RAD2), -lat * METRES_PER_DEGREE]
+    };
+  }
+  var airfields = /* @__PURE__ */ new WeakMap();
+  var FIELD_KM = 22;
+  function fieldFrames(world2) {
+    if (!world2.bases) return [];
+    let frames = airfields.get(world2.bases);
+    if (!frames) {
+      frames = Object.entries(world2.bases).filter(([, p]) => Number.isFinite(p?.lat) && Number.isFinite(p?.lon)).map(([id, p]) => make(p.lat, p.lon, "field:" + id));
+      airfields.set(world2.bases, frames);
+    }
+    return frames;
+  }
+  var groups = /* @__PURE__ */ new WeakMap();
+  function siteGroups(world2) {
+    let out = groups.get(world2.pirs);
+    if (out) return out;
+    out = [];
+    for (const pir of world2.pirs) {
+      const group = out.find((g) => g.sites.some((s) => km(s, pir) <= LINK_KM));
+      if (group) group.sites.push(pir);
+      else out.push({ frame: make(pir.lat, pir.lon, "site:" + pir.id), sites: [pir] });
+    }
+    groups.set(world2.pirs, out);
+    return out;
+  }
+  function frameFor(world2, at, previous = null, eye = null) {
+    for (const field of fieldFrames(world2)) {
+      const radius = previous?.id === field.id ? FIELD_KM * HOLD : FIELD_KM;
+      if (km(at, field) < radius || eye?.agl < 2e3 && km(eye, field) < radius) return field;
+    }
+    let best = null, nearest2 = HOME_KM, held = Infinity;
+    for (const group of siteGroups(world2)) for (const site of group.sites) {
+      const d = km(site, at);
+      if (d < nearest2) {
+        nearest2 = d;
+        best = group;
+      }
+      if (previous && group.frame.id === previous.id) held = Math.min(held, d);
+    }
+    if (previous) {
+      if (held < HOME_KM * HOLD) return previous;
+      if (previous.id.startsWith("open:") && (!best || nearest2 > HOME_KM / HOLD) && Math.abs(at.lat - previous.lat) < LATTICE * 0.85 && Math.abs(at.lon - previous.lon) < LATTICE * 0.85) return previous;
+    }
+    if (best) return best.frame;
+    const lat = Math.round(at.lat / LATTICE) * LATTICE, lon = Math.round(at.lon / LATTICE) * LATTICE;
+    return make(lat, lon, `open:${lat}:${lon}`);
+  }
+
+  // src/field-anchors.js
+  var RAD3 = Math.PI / 180;
+  var EARTH = 63710088e-1;
+  var SURVEYED = {
+    // 03/21 at Floridablanca. u runs from the 21 end to the south-west. The runway lies at 46 to 47 m for all but its last 300 m.
+    BASA: { area: "basa", runway: "04/22", ends: [[120.498103, 14.997427], [120.486795, 14.975658]], ground: 46.5 },
+    // 09/27 at Puerto Princesa. u runs east. The runway falls from 20 m in the town to 6 m at the shore: this is its middle.
+    BAUTISTA: { area: "bautista", runway: "09/27", ends: [[118.746894, 9.742646], [118.771103, 9.741593]], ground: 13.4 },
+    // 06R/24L on Guam's northern plateau, the southern of two. u runs to the north-east. The runway climbs from 162 m to
+    // 184 m: this is its mean. The other, 06L/24R, lies 555 m north of it; the model has it 760 m north.
+    ANDERSEN: { area: "guam", runway: "6R/24L", ends: [[144.914021, 13.574277], [144.94531, 13.587989]], ground: 168.5 }
+  };
+  function distance([a, b], [c, d]) {
+    const h = Math.sin((d - b) * RAD3 / 2) ** 2 + Math.cos(b * RAD3) * Math.cos(d * RAD3) * Math.sin((c - a) * RAD3 / 2) ** 2;
+    return 2 * EARTH * Math.asin(Math.sqrt(h));
+  }
+  function course2([a, b], [c, d]) {
+    const y = Math.sin((c - a) * RAD3) * Math.cos(d * RAD3), x = Math.cos(b * RAD3) * Math.sin(d * RAD3) - Math.sin(b * RAD3) * Math.cos(d * RAD3) * Math.cos((c - a) * RAD3);
+    return (Math.atan2(y, x) / RAD3 + 360) % 360;
+  }
+  function from([lon, lat], way, metres) {
+    const d = metres / EARTH, p = lat * RAD3, q = Math.asin(Math.sin(p) * Math.cos(d) + Math.cos(p) * Math.sin(d) * Math.cos(way * RAD3));
+    return [lon + Math.atan2(Math.sin(way * RAD3) * Math.sin(d) * Math.cos(p), Math.cos(d) - Math.sin(p) * Math.sin(q)) / RAD3, q / RAD3];
+  }
+  function surveyedRunway(id) {
+    const { ends: [a, b], ground: ground2 } = SURVEYED[id], length = distance(a, b), middle = from(a, course2(a, b), length / 2);
+    return { length, bearing: course2(middle, b), middle, ground: ground2 };
+  }
+  var anchors = /* @__PURE__ */ new Map();
+  function anchorField(id, u, v) {
+    const { middle, bearing: bearing2 } = surveyedRunway(id), [lon, lat] = from(middle, bearing2 + 180 + Math.atan2(v, u) / RAD3, Math.hypot(u, v));
+    const anchor = Object.freeze({ id, lat, lon });
+    anchors.set(id, anchor);
+    return anchor;
+  }
+  var drawnBase = (base) => anchors.get(base?.id ?? base) ?? base;
+
+  // src/blue-bases.js
+  var RAD4 = Math.PI / 180;
+  var [ANDERSEN, BASA, BAUTISTA] = ["ANDERSEN", "BASA", "BAUTISTA"].map(surveyedRunway);
+  var FIELDS = {
+    // Andersen Air Force Base, Guam: two parallel runways, 06L/24R (3,218 m) and 06R/24L (3,409 m), on the limestone
+    // plateau at the island's north end, 162 to 184 m above the sea; the long main apron and the base lie south of them.
+    ANDERSEN: {
+      id: "ANDERSEN",
+      bearing: ANDERSEN.bearing,
+      ruled: { bearing: 66, elevation: 188, surface: 188.3 },
+      elevation: ANDERSEN.ground,
+      surface: ANDERSEN.ground + 0.3,
+      pad: { pitch: 62, bays: 4, lane: 69, first: 70 },
+      runways: [{ v: 380, a: -1705, b: 1705, width: 61, low: "06R", high: "24L" }, { v: -380, a: -1609, b: 1609, width: 61, low: "06L", high: "24R" }],
+      taxiway: 570,
+      links: [-1665, -900, 0, 900, 1665],
+      side: 1,
+      apron: { a: -1500, b: 1300, near: 640, far: 930 },
+      lane: 668,
+      back: 880,
+      throats: [-1380, -700, 0, 700, 1180],
+      stands: [[-1230, 780], [-1110, 780], [-990, 780], [-870, 780]],
+      spacing: 120,
+      // (the north side: the cross taxiways to the far runway, its own taxiway and the north ramp)
+      north: { taxiway: -570, cross: [-1560, 0, 1560], apron: { a: -700, b: 300, near: -640, far: -860 } }
+    },
+    // Basa Air Base, Floridablanca, Pampanga: one runway, 03/21, on the plain below Mount Arayat; the base and its
+    // aprons are south-east of the strip. Local u runs towards the south-west from the 21 threshold.
+    BASA: {
+      id: "BASA",
+      bearing: BASA.bearing,
+      ruled: { bearing: 208, elevation: 3.4, surface: 3.7 },
+      elevation: BASA.ground,
+      surface: BASA.ground + 0.3,
+      pad: { pitch: 40, bays: 4, lane: 62, first: 56 },
+      runways: [{ v: 0, a: -1300, b: 1300, width: 45, low: "21", high: "03" }],
+      taxiway: -170,
+      links: [-1262, -500, 300, 1262],
+      side: -1,
+      apron: { a: -560, b: 520, near: -225, far: -430 },
+      lane: -248,
+      back: -402,
+      throats: [-500, 300],
+      stands: [[-330, -325], [-250, -325], [-170, -325], [-90, -325]],
+      spacing: 80
+    },
+    // Antonio Bautista Air Base, Puerto Princesa, Palawan: the air force's side of Puerto Princesa's one runway,
+    // 09/27, which runs from the town to the shore of the Sulu Sea; the airport terminal is on the north side.
+    BAUTISTA: {
+      id: "BAUTISTA",
+      bearing: BAUTISTA.bearing,
+      ruled: { bearing: 89, elevation: 3, surface: 3.3 },
+      elevation: BAUTISTA.ground,
+      surface: BAUTISTA.ground + 0.3,
+      pad: { pitch: 40, bays: 3, lane: 54, first: 56 },
+      runways: [{ v: 0, a: -1500, b: 1100, width: 45, low: "09", high: "27" }],
+      taxiway: 150,
+      links: [-1462, -400, 500, 1062],
+      side: 1,
+      apron: { a: -330, b: 560, near: 200, far: 395 },
+      lane: 222,
+      back: 372,
+      throats: [-250, 500],
+      stands: [[40, 297], [120, 297], [200, 297]],
+      spacing: 80,
+      civil: { apron: { a: -760, b: -120, near: -150, far: -330 }, links: [-640, -220] }
+    }
+  };
+  for (const { id, runways: [rw] } of Object.values(FIELDS)) anchorField(id, (rw.a + rw.b) / 2, rw.v);
+  var fieldOf = (base) => FIELDS[base?.id || base] || null;
+  var ruledFields = Object.fromEntries(Object.entries(FIELDS).map(([id, f]) => [id, { ...f, ...f.ruled }]));
+  var layoutOf = (home, ruled = false) => ruled ? { field: ruledFields[home?.id] || null, base: home } : { field: fieldOf(home), base: drawnBase(home) };
+  function toSite(field, [u, v]) {
+    const b = field.bearing * RAD4;
+    return [u * Math.sin(b) + v * Math.cos(b), -u * Math.cos(b) + v * Math.sin(b)];
+  }
+  function toField(field, [x, z]) {
+    const b = field.bearing * RAD4;
+    return [x * Math.sin(b) - z * Math.cos(b), x * Math.cos(b) + z * Math.sin(b)];
+  }
+  function placeOf2(field, base, p) {
+    const [x, z] = toSite(field, p);
+    return toGeo(drawnBase(base), x, z);
+  }
+  var AIRFRAMES = {
+    MQ9: { push: 1.45, unstick: 58, over: 56, brake: 1.5, turn: 1500, climb: 5, sink: 14, nose: 4.4, eye: 1.15, span: 20, length: 11 },
+    MQ4: { push: 1.9, unstick: 70, over: 64, brake: 1.4, turn: 2600, climb: 9, sink: 19, nose: 6.2, eye: 1.3, span: 39.9, length: 14.5 },
+    RQ4: { push: 2, unstick: 68, over: 62, brake: 1.4, turn: 2600, climb: 11, sink: 19, nose: 6.2, eye: 1.3, span: 39.9, length: 14.5 },
+    RQ170: { push: 2.3, unstick: 72, over: 66, brake: 1.9, turn: 2400, climb: 8, sink: 18, nose: 1.9, eye: 1, span: 11.6, length: 4.5 },
+    RQ180: { push: 2, unstick: 76, over: 68, brake: 1.6, turn: 3200, climb: 9, sink: 19, nose: 5.5, eye: 1.4, span: 40, length: 14 }
+  };
+  function typeOf(asset) {
+    const tag = String(asset.roster?.id ?? asset.id ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    return Object.keys(AIRFRAMES).sort((a, b) => b.length - a.length).find((k) => tag.startsWith(k)) || "MQ9";
+  }
+  var airframeOf = (asset) => AIRFRAMES[typeOf(asset)];
+  function standOf(world2, asset) {
+    const field = fieldOf(asset.home);
+    if (!field) return null;
+    const mates = world2.assets.filter((a) => a.home?.id === asset.home.id && a.kind !== "satellite"), i = Math.max(0, mates.findIndex((a) => a.id === asset.id));
+    const stand = field.stands[i % field.stands.length];
+    return { u: stand[0], v: stand[1], index: i % field.stands.length };
+  }
+  function runwayInUse(field, wind) {
+    const w = (field.ruled ?? field).bearing * RAD4, wu = (wind?.x || 0) * Math.sin(w) - (wind?.z || 0) * Math.cos(w), dir = wu > 0 || !wu && field.bearing >= 180 ? -1 : 1, rw = field.runways[0];
+    return { dir, name: dir > 0 ? rw.low : rw.high, heading: (field.bearing + (dir > 0 ? 0 : 180)) % 360, headwind: -wu * dir };
+  }
+  var LINE_UP = 55;
+  var AIM_POINT = 320;
+  function wayIn(field, stand, dir, touch, stop) {
+    const rw = field.runways[0], ahead = field.links.filter((l) => (l - stop) * dir >= 30), off = ahead.length ? dir > 0 ? Math.min(...ahead) : Math.max(...ahead) : dir > 0 ? field.links.at(-1) : field.links[0];
+    const throat = nearest(field.throats, stand.u + (off - stand.u) * 0.2), beside = stand.u + (throat > stand.u ? 1 : -1) * field.spacing / 2;
+    return { off, points: [[touch, rw.v], [off - dir * 30, rw.v], [off, rw.v + field.side * 30], [off, field.taxiway], [throat, field.taxiway], [throat, field.lane], [beside, field.lane], [beside, field.back], [stand.u, field.back], [stand.u, stand.v]] };
+  }
+  function padOf(field, dir) {
+    const rw = field.runways[0], s = field.side, P = field.pad, link = dir > 0 ? field.links[0] : field.links.at(-1);
+    const lane = rw.v + s * (rw.width / 2 + P.lane), edge = field.taxiway - s * 11.5, bayV = (lane + edge) / 2 + s * 2;
+    const bays = Array.from({ length: P.bays }, (_, i) => ({
+      u: link + dir * (P.first + i * P.pitch),
+      v: bayV,
+      index: i,
+      // (it stands facing outward and toward the runway, half-way between the two)
+      heading: field.bearing + (dir > 0 ? 180 : 0) + (dir > 0 ? 1 : -1) * s * 45
+    }));
+    const far2 = link + dir * (P.first + (P.bays - 1) * P.pitch + P.pitch * 0.9);
+    return { link, lane, bayV, bays, dir, box: [Math.min(link, far2), Math.min(lane - s * 13, edge), Math.max(link, far2), Math.max(lane - s * 13, edge)] };
+  }
+  function bayOf(field, dir, index) {
+    const pad = padOf(field, dir);
+    return pad.bays[index % pad.bays.length];
+  }
+  function wayOn(field, bay, dir) {
+    const rw = field.runways[0], s = field.side, pad = padOf(field, dir), end = dir > 0 ? rw.a : rw.b, slant = Math.abs(bay.v - pad.lane), r = 30;
+    const start = dir > 0 ? Math.max(end + LINE_UP, pad.link + r + 12) : Math.min(end - LINE_UP, pad.link - r - 12);
+    const round3 = Array.from({ length: 9 }, (_, i) => {
+      const a = i / 8 * Math.PI / 2;
+      return [pad.link + dir * r * (1 - Math.cos(a)), rw.v + s * r * (1 - Math.sin(a))];
+    });
+    return { start, points: [[bay.u, bay.v], [bay.u - dir * slant, pad.lane], [pad.link + dir * 12, pad.lane], [pad.link, pad.lane - s * 12], ...round3, [start, rw.v]] };
+  }
+  function wayToPad(field, stand, bay, dir) {
+    const slant = Math.abs(field.taxiway - bay.v), turnIn = bay.u + dir * slant, throat = nearest(field.throats, stand.u + (turnIn - stand.u) * 0.2);
+    return { points: [[stand.u, stand.v], [stand.u, field.lane], [throat, field.lane], [throat, field.taxiway], [turnIn, field.taxiway], [bay.u, bay.v]] };
+  }
+  function wayFromPad(field, stand, bay, dir) {
+    const s = field.side, pad = padOf(field, dir), slant = Math.abs(bay.v - pad.lane), throat = nearest(field.throats, stand.u + (pad.link - stand.u) * 0.2), beside = stand.u + (throat > stand.u ? 1 : -1) * field.spacing / 2;
+    return { points: [[bay.u, bay.v], [bay.u - dir * slant, pad.lane], [pad.link + dir * 12, pad.lane], [pad.link, pad.lane + s * 12], [pad.link, field.taxiway], [throat, field.taxiway], [throat, field.lane], [beside, field.lane], [beside, field.back], [stand.u, field.back], [stand.u, stand.v]] };
+  }
+  var nearest = (list, to) => list.reduce((best, x) => Math.abs(x - to) < Math.abs(best - to) ? x : best, list[0]);
+
+  // src/sensor-horizon.js
+  var EARTH2 = 63710088e-1;
+  var RAD5 = Math.PI / 180;
+  var REACH = 15e4;
+  var LIMITS = { up: 14, down: -89.5, wide: 42 };
+  function groundRange(alt, pitch) {
+    const r = EARTH2 + alt, p = pitch * RAD5, miss = r * Math.cos(p);
+    if (p >= 0 || miss >= EARTH2) return Infinity;
+    const t = -r * Math.sin(p) - Math.sqrt(EARTH2 * EARTH2 - miss * miss);
+    return EARTH2 * Math.atan2(t * Math.cos(p), r + t * Math.sin(p));
+  }
+  var horizonDip = (alt) => Math.acos(EARTH2 / (EARTH2 + alt)) / RAD5;
+  function anchorOf(free) {
+    return toGeoAlong(free, free.yaw, Math.min(reachFrom(free.alt), groundRange(free.alt, free.pitch)));
+  }
+  var reachFrom = (alt) => Math.min(REACH, 400 + 0.6 * Math.sqrt(2 * EARTH2 * Math.max(0, alt)));
+  function toGeoAlong(place2, bearing2, metres) {
+    return toGeo(place2, Math.sin(bearing2 * RAD5) * metres, -Math.cos(bearing2 * RAD5) * metres);
+  }
+  var drop = (metres) => metres * metres / (2 * EARTH2);
+
   // src/weather-field.js
   var KM_PER_DEG = 111.2;
-  var unit3 = (v) => Math.max(0, Math.min(1, v));
+  var unit2 = (v) => Math.max(0, Math.min(1, v));
   function hash2(ix, iy, s) {
     let h = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(s, 2147483647) >>> 0;
     h = Math.imul(h ^ h >>> 13, 1274126177) >>> 0;
@@ -1144,7 +697,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     const deck = 0.62 * fbm(xa + warp, ya - warp, s, 4) + 0.38 * fbm(xb, yb, s + 31, 3);
     const trough = 0.05 * Math.exp(-(((lat - 8) / 6) ** 2)) - 0.05 * Math.exp(-(((lat - 22) / 5) ** 2));
     const env = fbm((lon - f.u * t) / 9 + 5, (lat - f.v * t) / 9 + 5, s + 77, 2);
-    let d = unit3((deck + trough + 0.55 * (env - 0.5) - (wx.base ?? 0.37)) * (wx.gain ?? 2.3)) * 0.84;
+    let d = unit2((deck + trough + 0.55 * (env - 0.5) - (wx.base ?? 0.37)) * (wx.gain ?? 2.3)) * 0.84;
     const tex = 0.55 + 0.45 * fbm((lon - f.u * t) / 0.9 + 3, (lat - f.v * t) / 0.9, s + 55, 3);
     const cos = Math.cos(lat * Math.PI / 180);
     for (const m of wx.systems || []) {
@@ -1156,7 +709,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
         const r = Math.hypot(dx, dy) + 1e-6, th = Math.atan2(dy, dx), R = m.r_km;
         const cdo = Math.exp(-((r / (0.42 * R)) ** 2)), eye = 1 - Math.exp(-((r / 26) ** 2));
         const arms = 0.5 + 0.5 * Math.cos(2 * (th + 2.3 * Math.log(r / 45 + 1) - m.spin * t - m.phase));
-        v = unit3(1.05 * cdo * eye + 0.9 * Math.exp(-((r / (1.7 * R)) ** 2)) * arms ** 1.3 * (0.5 + 0.5 * tex));
+        v = unit2(1.05 * cdo * eye + 0.9 * Math.exp(-((r / (1.7 * R)) ** 2)) * arms ** 1.3 * (0.5 + 0.5 * tex));
       } else if (m.kind === "front") {
         const c = Math.cos(m.rot), sn = Math.sin(m.rot);
         const along2 = dx * c + dy * sn;
@@ -1166,7 +719,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
       } else {
         v = Math.exp(-((Math.hypot(dx, dy) / m.r_km) ** 2)) * (0.35 + 0.65 * tex);
       }
-      d = Math.max(d, unit3(v * k * m.peak));
+      d = Math.max(d, unit2(v * k * m.peak));
     }
     return d;
   }
@@ -1174,7 +727,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
   function cloudFraction(wx, lat, lon, hours, radiusDeg = 0.25) {
     let sum = 0;
     for (const [ox, oy] of OFFSETS) {
-      const x = unit3((density(wx, lat + oy * radiusDeg, lon + ox * radiusDeg, hours) - 0.12) / 0.68);
+      const x = unit2((density(wx, lat + oy * radiusDeg, lon + ox * radiusDeg, hours) - 0.12) / 0.68);
       sum += x * x * (3 - 2 * x);
     }
     return sum / OFFSETS.length;
@@ -1201,6 +754,1768 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
       rows,
       pattern: wx.pattern_text,
       wind: String(wx.flow.from_deg).padStart(3, "0") + "° at " + wx.flow.knots + " kt (" + Math.round(wx.flow.speed_kmh) + " km/h)"
+    };
+  }
+
+  // src/star-catalogue.js
+  var RAD6 = Math.PI / 180;
+  var TAU2 = 2 * Math.PI;
+
+  // src/weather-visuals.js
+  function steeringWind(weather, lat) {
+    const x = weather.flow.u * 111200 * Math.cos(lat * Math.PI / 180) / 3600;
+    const z = -weather.flow.v * 111200 / 3600;
+    return { x, z, baseSpeed: Math.hypot(x, z) };
+  }
+
+  // src/departure-heights.js
+  var per = 400;
+  var side = 192;
+  var fields = {
+    "BASA": {
+      "west": 48100,
+      "south": 5898,
+      "data": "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CwsLCgkJCQkIBwcGBgUFBAQEAwMDAwICAgEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQAAAAAAAAAAAAABAQEAAQEAAAAAAAEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQAAAAAAAAAAAAABAgQFBQkIBQkLCwgICQgJDA4QERQXFRIVGR0dHRwbFxcXFhEQDA0OFRYTEBMSDBMXFhUQEhIPEBMTExEPDgwMDAoKCwsKCQkICAgHBwYGBQUEBAQEAwMCAgICAgEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAEAAAAAAAAAAAAAAAAAAQEAAAEAAQEBAQEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAwMFBQIJCQsLCwgICw0LDQ0QERQVEhEVGRobHR0aGRUXFhANCw0LExUTEBQUDhEVFRMRDxIPDw8RERAPDgwLDAoKCgoJCQgICAcHBgUFBQUEBAQEAwMCAgIBAQEBAQEBAQEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAAEAAAAAAAAAAAAAAAAAAAEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQIDBQcICQsLCgYJDxITEBAOEBESEBETFBocHR0aGBUWFhENCg0MDxMSEBITDg8SExIQDg4ODQ4PEBAPDQwMCwkJCQkICAgHBwcGBgUFBQUEBAMDAwMCAgIBAQEBAQEBAQABAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAAEBAAEBAAAAAAAAAAAAAAAAAAABAQAAAAAAAAAAAAAAAAAAAAAAAQEBAQAAAQIDBgcHBwMECgkLERIUFRAQDxAQDxARFRscHBwaFhQVFRIOCgwMCxISDRESEA4QEhEODg4OCgwNDg4ODQwLCwkICAgIBwcHBwYGBQUFBAQEAwMDAwICAgIBAQEBAQEBAQEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAAAAAAABAQEAAAAAAAAAAAABAQEBAQEBAAAAAAAAAAAAAAABAQEBAQABAQEBAQEBAQIECgkOERIbGxQRERAPDhATFhkeHhwZFhMTFBMQCwkJCg8RDg8SEAkPEBAQDAgNDQkMCw4ODAwLCQkICAcHBwYGBgYFBQUEBAQDAwMCAgICAgEBAQEBAQEAAQEBAQEBAAEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEAAAAAAAAAAAAAAAAAAAABAQEBAQEAAAABAQEBAAAAAAAAAAAAAQEBAQEBAAAAAAAAAAAAAQEBAQEBAAEBAQIBAQEDCQsMDAsKEhQXFhUVFhMPDhAVFR0pKiIaFhUREhQUEAsIBwsPDgwNDAkOEBAQDgcMDAgKCwwMDAsKCQgIBwcGBgYFBQUFBAQDAwMDAwICAgICAQEBAQEBAQEAAAABAQEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEAAAAAAAAAAAAAAAAAAAAAAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAEBAAAAAAAAAAEBAQEBAQEBAQEBAQEBAQEDDg4NDg0MEhQXFxQcHBMQEBIUFB8rLygfFRUUEBUWEg0JBggPDwsMDAcODQ4ODQcLDAgJCwsLCwoJCQgGBgYGBQUEBQUEBAQDAwMDAgICAgICAQEBAQEBAQEBAAABAQEAAAAAAAAAAAAAAAAAAAAAAAEBAAAAAAAAAAAAAAEBAAAAAAAAAAAAAAAAAAAAAQEBAAEBAQAAAAAAAAAAAAAAAAAAAAAAAQEBAAAAAAAAAAIBAQEBAQEBAQEBAQEBAQcHCw0QEA4OEhIVFRIXFxIRFBQRFx8qLisaExUUEBUWFBAKBgYNDgsMDAYNDQwNDAoHCgkHCQoKCwoICAgHBQYFBQUEBAQEBAQEAwMCAgICAQICAQEBAQEBAQEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAEBAAAAAAAAAAAAAAEBAAAAAAAAAAAAAAAAAQAAAQEBAQABAQEAAAAAAAAAAAAAAAAAAAABAQEBAAAAAAAAAQYGAQEBAQEBAQEBAQEBBQkJDBARFhYVFRIQEBEQDgwQExMTFxceJSEXEBUUDhMUFBAOBwYICgcLCwcMDAoLCwkFCgkFCQkICQgIBwcHBQUEBAQEAwMDAwMDAgICAgICAQEBAQEBAQEBAQEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAQEAAAAAAAAAAAEBAQAAAAAAAAAAAAABAQEAAAABAQEAAQEBAQEAAAAAAAAAAAAAAAABAQEBAAAAAAAABAsMBAEBAQEBAQEBAQEBBQYKDQ8TGBYXFxIQEREQDAwREhIRFBYUFhUSDxMRDRMUEhENCwcFBgULCgYLCwgJCgkECAcDCAgICAgIBgYGBQQDBAQDAwMDAwMCAgICAQIBAQEBAQEBAQEBAQEBAQEBAQABAAAAAAAAAAAAAAAAAAAAAAABAQEBAAAAAAAAAAABAQAAAAAAAAAAAAABAQAAAAEBAQEBAQEBAQEAAAAAAAAAAAAAAAAAAQEBAAAAAAAABAoMDAQBAQEBAQEBBQgKCQUKDRESEhYXExIQDw8NDA0PEhIRExUSDg8NEBAPDBITExAPDAgFAwUKCAQKCwsKCAcDCAcGBAcHBwcGBgQFBQQDAwMDAgICAgICAgIBAQECAQEBAQEBAQEBAQEBAQEBAQABAQEAAAAAAAAAAAAAAAAAAAAAAAEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQEBAQABAQABAAAAAAAAAAAAAAAAAAEBAAAAAAAAAQYMDAkBAQEBAQEBBQkMDAgLDRARExUWExISEA8NDA4REQ8PERIPDg4PEA8MDxISDw4PDAoIBAQICAQGCgoKBgYDBwcHAgYGBgYGBQQEBAQDAwMDAgICAgICAgEBAQECAQEBAQEBAQEBAQEBAQEBAQABAQEAAAAAAAAAAAAAAAEBAAAAAAABAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQABAQAAAQEAAAAAAAAAAAAAAAAAAAEBAAAAAAAAAAEGCwsEAQEBAQUFCQkJCgoMDxAREhISExQUEQ8LDxAQEQ8OEBAPDQ0PEA8KDxAQDwwNDgwMBgMICQgEBwgJBgMCBwcGAwMFBQUFBQQDAwMDAwMDAgICAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQAAAQEAAAAAAAAAAAAAAAEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEAAQEAAAAAAAAAAAAAAAAAAAABAAAAAAAABAcICg0JAwEBAgoLDA0ODAsLCwsOEBAODhkZEg4OEBAQEA8ODg4ODA0PDgwLDw8MCw0LDQwMCQQECQgHAgQGBgMCBwcFAgIFBQUFBQMDAgIDAwICAgICAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEAAAAAAQEAAAEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAAEBAAAAAAAAAAAAAAAAAAABAAAAAAAABQsPDxEQCgEBAgkLDg4ODg4NDg8QEAwMDhMTDw4OEBAQDw4NDQ0MCg8PDAkKDAwKCgwLCwoKCAMCBggIBgIDBgUCBQYEAgIEBAQEAwMCAgICAgICAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAAAAABAQABAQAAAAEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAAEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAQsPEBQUDQIBAQkNDg4MDg4MDg8PDwkKDQ8ODwsJEBAPDw8ODgoJDA8PDAkJDAsKCggICQgJBwMDAgUGBgMCBQQCBQYEAgIEBAQDAwMCAgICAgICAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQAAAQEBAQEBAQAAAAABAAABAQAAAAAAAAAAAAEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAEBAQABAQEBAAAAAAAAAAAAAAEBAAEBAAAAAQgQFRYWEwYBAQcLDAwMDg0MDA0MCQoMEBAPDAoHDRAQEA8NDQwJCg4ODAgGCAkIBQQFAwQDAwkJBQIDAgICBAMCBAUEAgEDBAQDAgICAgICAgEBAgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQABAQEAAQEAAQEBAAAAAAAAAAEBAAAAAAAAAAAAAAEBAQAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQAAAQEBAAAAAAAAAAAAAAEBAQEBAQEBAQMLFhcYFQ0EAQEBAwcMDQgGBgcHCQ4OEBAPDQkIDxARERAODQwKDAsMDAgGBgcGBAUDBQoKCQkJBgQCBgYEAgICAwUEAgECAgMDAgECAgICAQEBAQEBAQEBAgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEAAAEAAAAAAAAAAAAAAQEAAAAAAAAAAAAAAAAAAAAAAQEAAAAAAAAAAAAAAAAAAAABAQAAAAAAAQEBAQEBAAAAAAAAAAAAAAEBAQEDAgEBAgINFhgYFxMMAwEBAQICAgQMDA0OEREODg4NDQoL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"
+    },
+    "BAUTISTA": {
+      "west": 47407,
+      "south": 3800,
+      "data": "CwoKCQgIBwYGBgUFBQUFBgYGBgUFBQQEBAQEAwMDAwMCAgICAgICAgIBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADg4LCggIBwYGBgUFBgYGBgYFBQUFBQQEBAQEAwMEBAMBAgICAgIBAQEBAQEAAAEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEQ4NCgkIBwYGBQYGBgYGBgYGBQUFBQUEBAMDAwMEBAMCAQECAgICAgICAQEBAgIBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFhAQDgoJCAcGBgYGBgYGBgYGBQUFBQUEBAMDAwMDAwMCAgICAgICAgICAQECAgIBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFxcTERAJCAcGBgcHBwYGBgYGBgYFBQQEBwcFBAMCAwMCAgICAgICAgICAgICAgECAgEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICAXERAKCAcGBwcHBwcGBgcHBgcHBQQEBwcHBgQDAgIDAwICAgEBAgICAgICAgECAgEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJSUZEw4KCAcHBwcHBwcHBwcHBgcHBQQEBQcHBgUDAwMDAwMCAgIBAQICAgICAgIBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKiUZEw4JCQgICAgIBwcHBwYGBQUGBgUEBAQEBQUDAwMDAwMCAgIBAgICAgICAgICAgEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKiAZDQ0ODg0KCAgICAgHBwYGBQYICAYGBgYEBAQEAwMDAwMCAgIBAgICAgICAgICAgEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIhsREBQUEg0LCAgICAgHBwcHBggICAYHBwYGBAQEBAMDAwMDAgIBAQECAgICAgICAgICAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAExIVFxgYExENCQgICAgJCQgHBwgIBwcJCQkHBQQEBAQEBAMDAwMCAgEBAgICAQEBAQICAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHh4eHRgYExEQCQwMCgwODggHBwcHBwcJCQkHBQQEBQUEBAMDAwMCAgIBAgIBAQEBAQICAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKiMeHRcXERAQDRERDA0PDwoJCQgIBwcHBgYFBQQEBQUEBAMDAwMDAwIBAQEBAQEBAgICAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKiMVFhYQEBANDxERDRAQDwoLDAwJCAgGBgUFBQQFBQUEAwMDAwMDAwICAgEBAQEBAgICAgICAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGxkaGxsZERISEQ8MEBISDw8PDwwLCwgHBgUFBQUFBQUEAwMDAwMDAwMCAgICAgEBAQICAgICAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHR0gIiIcGBkZGA8OEBISDQ8RFBQODgsJBwYGBgYHBwYEBAMDAwMDAwMDAwMCAgIBAQICAgICAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALCwrIyIcHR4eGBQSEhISEQ0RFBQVFRQPCggGBgYHBwYEBAMDAwMDAgMDAwMCAgIBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALCwrIxkfJiYfFRQVFRIREQ0SFhYVFRQRDwgGBgUHBwUFBAQDAwMDAwMDAwMCAgEBAQECAgIBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMikkHyYrKycfFRwcGhIRERESFhYTExMRDwkJCQkHBQUFBAQDAwMDAwMDAwMCAgIBAQECAgIBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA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AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQYNEhIODBISDREWGBgXFxYQBwUFBQUGBgQEBAQCAwMEBAMDBwcEBAMEBgcHBgUEBAQEAgEAAQEBAAAAAAAAAAAAAQEAAAAAAAAAAAAAAAAAAAAAAAAAAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQUFBQcHCA4OCgoSGBgVEg8LCAcHBwcFBQUEBAQDAwYGBAMDBwcEBAMEBQYGBQMDAwICAgEAAQEBAAAAAAAAAAAAAgIBAAAAAAAAAAAAAAAAAAAAAAAAAAEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQIECAoKBQgRFxcVEgwLCwcHCAkJCQUEBAQEBQYGBAMDBQUFBAQEBAQEBAQEAgICAgEBAQEBAQEBAQAAAAAAAgIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAgIBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEGBgYEBQ0QEhIPDwkLCwcICQwMCQgJCgoFBwcGBAMEBQYGBAQEBAQEBAUFAwUFAgEBAQEBAQICAgAAAAAAAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEBAgICAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEGBgIBBQ0QEhIKCQgICAgJCxAQEBQVFQsHDQ0KBgQEBQYGBQUFBwcICAcHBAUFAgICAgICAgMDAgAAAAAAAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAQICAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAw0ODgwLCwwNDRARFBsgICAgFgwSEg8NBgUDBQYGBgYHBwgICAcHBAQEAgICAgMDAwMDAQAAAAAAAAAAAAABAQEBAQEBAQEBAAAAAAAAAAAAAAAAAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACRARERAOCwwOFhweIyQkISAgFhESEg8NBwYFBQYHBwcLCwkIBwYFBAMDAgIDAwMDAwMCAgIBAAAAAQEAAQEBAQICAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCRMWFhcXDQwPFhwpKSUkISEgFxEQEAgHBwYFBwgJCQgLCwoIBgQEBAQEAwIEBAMDAwMCBAQCAgEBAQEBAQEBAQICAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEBAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCRMWFhoaDw4RFiMuLiclJCQgFwwHCAkJBgQFBwgKCwsLCwoIBgQDAwQEAwQEBAIDAwIDBAQEBAQDAQICAgICAgICAQECAgEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDBQUKEhoaGRIZICoyMisoJiQfEw4KCAkJBgUICQ0NCwsHCQkFAwQEBAQDAgQEAgIDBAYGBAkJCQQFBQICAgUGBgMEBAICAgEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDCAsMDxYbGxcjLTE6OjIoJh4XEQ4KCQoKBwcNFBQNCQYGBAQEBgsMDAYGBgMDAwQEBAYGBgkJCQUFBQICBAYJCQQEBAQEAgIBAQEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDCAsMFBkbICUlLTM7OzotIhkUFA4KDhERCgkRGBgOCgoIBggIBgsMDAYGBgMECw4OBwkJCgoIBwcFBAIHBwwMCQgFBAcHAwIBAQEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwcNFBkaICUlKjM7OzowJB4aFhANEhUVDQ4THBwWFhYSEBANCQYFBQQEBAQGCxQUDAkREQoKBwcFBAUHCg0QEAoFBQcHAwEBAQEBAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwcNEhISEx4hKjM0NDAwJB4aFhAPExcXDRIbICAeICAcGRANCQYGBgYNDQoHEBkZDg0XFxANBgQEBgkKCg0REQoFBQcHAQEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBg0NDQsKEBEbIysrKSUlIBsVEA0QFBgYFBsiJyclJCQiGQ0IBwYGCg0NDQoKFBkZERIXFxANBgMDCAoODxAREQYDBAQCAQEBAQEBAQEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBg0NDAYGChEXGSEhIR4dHRsVDw4UGBwcFxwiJywsKSkjFQoHCAgLDA0NCQsLFBQUFBISCwoFAwIDCAoODxAQCwQDAgIBAQEBAQEBAQEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABgoKBwUFCg0SEhgeHhkaGhgUDxEWICAgGxwhJy00NDAjFAsIDhITEwwJEBAMExQUFBIKBwUEAgICBAgKDg4NCgICAgEBAQICAgICAgIBAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDAQMLDQ0LDBQcHBgXGBgTDxQbJCQkHiEnLDY2NTAjFAsJDxgYEwsPEBATFRUUEwkFBAMDAgICBggMDAoKBQICAgMDAQICAgYGBQQDAQEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQMLDQ0IDBQbHx8aFBMSEhUcJycnJC4uMjY2NS0hEgsLFBoaERQYGBQYGBUUDgcFBAMCAgICBgoMDAkIBQEBAwMDAgICAggIBwQDAgIBAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQMKCgYECQ8WHyEhHBMTFBYcKDAwKTQ0NTY2MSseEhISGh0dGxsaGBYYGBUNBwYEBAMDAwMDBwoMDAoJBAMFBQQDAgICAggIBwYDAwMCAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAgICBQoSHSEhHBQUFhkcKDI1NTY4OjoyKSYdEhcbJSUhICAdGhgXFRAIBgYFAwMDBQUDBwgKCgoJBAYICAgIBgMCAQYHCwsGBQUEBAIBAQEBAAAAAAAAAAAAAAAAAAAAAAAAAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQIFBQsSGBoaGBQWFxsfKDU7Ozg8Pz81KyUfFxoiMjIsKCQfHRoYFAgGBgYFAwMEBQUICgoICAgHBwoKCAgIBgQCAgMHCwsHBwYGBAICAgEBAQEBAAAAAAAAAAAAAAABAQEBAQEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQGCwwVFhYWFRQXGh4lMDY+Pjw+R0c9MCghGBoiMjIwMCskHxsaFAgIBgUEAwQEBgYICgoICAgHCQoKBgYFBQQDAwMHCwsIBwYGBQMFBQICAQEBAQEBAQAAAAEBAQEBAQEBAgIBAQEBAQICAgICAgEBAQAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "ANDERSEN": {
+      "west": 57875,
+      "south": 5336,
+      "data": "EREPDAoJDQ4ODQwLCQgIBgYHBgQDAgIEAwgICAoLDQ0LBQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw0MCgkIDQ4ODQwLCQgIBwYFBgYDAgUFCAgICwsNDQ0IBQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw8MCgcKCw0NDQwLCQkHBgYDBgYCAwYHCAgLCwwMDQ0GAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw8MCgkJCgoLCwoJCQkHBQQGBgMDBggICAgMCwsMDAYEAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgwLCQcICQkKCgoIBwYGBgUGBgMFBwgICQoKCgsLCQQDAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgoKCQgICQkJCQkIBgUFBQQDBQQFBwcLCwoKCgsLCAQEAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgsKCQgFCAgICAcFBQQEBQQDBQcJCgsLCwoKCwwMCQQEAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw0LCggHBwcFBQUFBAUGBQQDBwkMDAwMCwoKCwwMCwYEAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw0LCggIBQQFBgYFBwcGBQQFCwkNDQwLCgoKCwsMCwgFAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwwLCAgIBgYGBgYFBwcFBAoKDAoLDAwLCQoLCwwMCwYFAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAsJCAcHBgUGBgYFBgYFBQoKCgoKDAwLCQoLCwwMBgMCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACQkICAgHBQUFBQUGBgUFBQkKCgoLDAwLCgoLCwsIBAMDAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACgkJCAcHBwcGBQUGBgUFBQcLCgsMCwsLCgoICwoFBAMDAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACQkICAgGBwcGBgYGBgYGBggLDAsMDAsLCgkKCgkHBAQDAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACggHBwgGBQYGBwYHBgcHCAsMDAwMCwsLCwoLCwwMCQgFAgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACwgICAcGBQYGBQYHBwsKCAsLCwwMCwsLCwoLCwwMDAwHBAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACwkJCAgGBgYHBwgICQ0NCwwMDAsLCwsHCQoKCwwMDAsIBQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACwoKCAcGBQYICwwKDBERDgwMDAoKCgkHCQoKCwsLCgoHBQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgsKCgkJBwcIDA4ODRISDw8ODgsJCAUFBgkJCQkKCgkIBAMCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEREQDwwKCwsMDQ8QEBISEQ8PDQkHBwcGBgcHBwgICAgJCAMCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAERMUFBEPDwwODxAQEBISEA4ODAYHCAgICAUGBwcHCAgJCAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADxIUFhUSDxISEA8PDxAODgwJCQUICAgICAYICAcGBgYGAwEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADhIUFhcWFBUTDw4ODQsKCgoIBgcJCAcHBwYHBwYHCAgHBwQEAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADBAQFhcWFRQSDxERDwwLCQcGBggJCAcHBwYFCAgICAgICAgJCQUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACwsNDhQWExMRDxISEQ4MCggGBQkJCQcHBwYGCAkICAcICAkJCgoBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACgsNDhEREBAPERMTExAQDAkJCgoKCQcGBgQHCAgICAgICQkJCgoBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACgsMCQ4QERERFBYWExAQDAkNDQsKCQcGBwgICQkICAgJCQkJCQUEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAoJCAoPERMUFBUVExEMCgsNDQwLCggGCAgJCQkJCAgICgkKCgcFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQHCQ0QEBQVFRMQEA8MDg4MDQwLCwgICAkJCQkJCAgICgoKCQkHBwIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABgYJCwwREA8PDxAQCw0REA8PDg4ODQsKCwsKCgoJCQkICQoKCgoKCgUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABgcIEBATExEODAwQEBEREBAQDw8PDwwNDQwLCgoJCQkJCQkJCgoIBQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAYIEB0cHBQODgwRExISERAQDw8PDw4ODg4MCgkJCQkJCQoJCQUCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAYIEh4dHBcODgsWFhMTERAPDw4PDw4PDg4MCgoKCAkJCQkJBQUCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQYKEB0dGhgWFxQWFhQTEhALCwsODQoODg0NDAwLCQgIAwQGBAMCAgEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQgMEB0eHBwYGBYTExMSEA4MDQ0NBwgMDQ0NDQ0LCQUFBQYGBgUFBQQEBAMCBQUFAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwgKEx0dHR0ZGBgTDw4PDw4QEA4NDQsGCgsLCwsKBgcHBgUGBgYFBQYGBwcHBwgIBQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAgMExUZHR0aHx8cGRYPDg4QEA8NCwkIBgkJCQcGBggHBgUFBgYFBQUGBwcICAkKBgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAoMDw8UGh0dHx8eGxgXEhEPDg0KCwoJBgUICAYHBwcGBgYGBgYGBgUGBwcICAgKCgYBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAoLCw8TGh4fHx0eGxkXFBEODAoICQkGCAgHBAQHBwcHBgYGBgYGBgYHBwcICAgKCwYBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAkKCw4QExwdHxwXFxYUEhANCgoKCwoICgoJBgYHBwcHBQUGBgYGBgYHBwcICAkKCwsEAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABgYJCg0PEhkZGhoXExASEgwKDA0MCwsLCgoJBwcHBwYGBQUFBQYFBgYFBgcICAkKCwsGAgICAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwgJCgwMDhQVFhgYExEOCwwMDA0MDAsLCgoIBgcGBgYGBgUFBQUFBgYGBgcICAkKCwsHBAkJCQcBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwgJCgsLDA4QExgYEA8PDQ4NDg4ODQ0JBwYHBgYFBgYFBgYFBQQEBAYGBgcHCAkKCgoJCgoJCgkEAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwgJBwoLDA8TFhcVExISEhAQEREPDg4KBwcHBwYGBgYGBwcGBQQFBQYGBwcHBwgICQkJCgoJCgoFAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAYGCQkMDQ8TFhYUExISExMSExQTEg0HBwcHBwYGBgYGBgUEBQUFBgYGBwcHBwgJCQkJCgoJCgsLAgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwYICAgMDA0OERMTExISExQUFRUVEwsHBgYGBgUGBwcGBgMEBQYGBgYHBwcHCAgJCQkJCQkKCgsLCwMDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAUHBwgKDA0NERETExMRERMTFRUVEgkHBgYGBgYFBwcEBAQFBQYFBgUGBgYHCAgICQkICQkKCgsLCwcFAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgIHCgoLCw0NDBIUFBIQERISDQkPDwkGBQUFBgYHBgUEBAMFBQUFBQUGBwcHBwgICAgICQkKCgoLCwsLBQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgIHCQoKCgoJChITExISFBQVFBAKCwcGBQYGBgYGBAQEBAQEBAQEBAUGBwcHBwcHCAgICQkKCgoLDAwMCwYGBAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQICBAkKCQgHCAcOEhISFBQVFRALCAYGBQYHBgUDAwMDBAQEBAUFBgcHBwcHBwcICAgJCAkKCgoLDAwNDAwLCAcEAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEBAgcJCAcGBgcKDhITExMUEgsJCAYGBgYHBgICAgICAwQEBAUGBggICAcHCAgICAkJCQkKCgsLDAwMDAwNDQ0MCQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAECAgUFBgYICxITExAPDAYGBgYGBgYGAQICAgIDBAQFBQYGBwgICAcICAgICAoKCgoKCgsLDAwNDQ0NDQ0NDQIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQQEAgIHCg4REQ8NBwYGBgYGBgYEAQICAwQFBQUGBgcHCAcICAgJCQkICQkKCwsKCgsLDA0NDQ0NDQ0ODAYCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDAQEBAggMDAoJBgYGBgYGBgUBAQMDBAUFBgYHBwcICAgICAkJCQkJCQoKCwsLCwsLDA0NDQ0NDQ0ODAYDAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICAAAAAQMGCQkFBQYGBgYFAQEBAQMEBQUGBgcHBwcICAgICAkJCQkJCgoKCwwMDA0MDAwMDQ0NDg4OCAYEAgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFBQICAQEBAQEBAQEBAQEBBQUGBgYHBwgICAgICAgJCQkJCgsLDAwMDQ0NDQwMDQ0ODg8PDwcFAwICAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIBAAAAAAABAQEBAQAAAAEFBgYGBwcICAgICQkJCQkKCwsMDA0PDw8PDg0NDQ0ODw8QEAcFBQUEAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAgMDAwcICAgICQkJCQkKCwwMDA0RExMTEQ4NDQ4ODw8PDwcGBgYGAwEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQECAgIDBwgICAkJCQkKCwwNDQ0RExQUFBMPDg0ODw8PDw8IBwYGBgYCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQECAgMDAwQHCAgJCQkJCgsMDA0QExQVFRQQDg0ODg4PEBAPCQcGDg4JAwIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAgECAwMEBAQEBggICQkJCgoLDA0OERMVFRQQDw4NDg4PDw8QEA4KDg8ODAgHBwUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAgECAwMEBAQEBQUGCAkJCQoLDAwNDhATFBQQEA4NDg4ODw8PDw8QEA8PDw8PCAgFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAgICAwMEBAQEBAUFBgcJCQsLDAwNDQ4PEBAQEA4PDw8PDw8PDw8QEBAQEBAPDwcGBQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAwMDAwMEBAQEBQUFBQUFBQkLDAwMDA0ODw8QEA4PDw8PDw8ODw4PDxAQEREREREIBQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADBAMEBAMDBAQEBQUFBQUFBQYHCgsMDAwLCwwLCwsKCw0PDw4NDg4PDxAQEREREhMRCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBAUFBQUFBAEDAwMFBQYGBgYGBggJCAkJCQkKCgoKCgkKCgsLDA4ODg8QERISEhMSDQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQUFBQYGAwEBAQIBAwQFBgYGBgYHCAkJCQoKCwsLCgoLCwoKCwwMDQ4OEBISEhEREQkDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAgUFAQAAAAABAQIDBwcHBwcHCAkJCQoLCwsMDAsLCwsLCwsMDQ0OEBASEhEREREKAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQIDBwcHBwcICAkJCQoLCwsLCwsLCwsMDAwMDQ0NDxAQERERERERBwQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEDBggICAgICAkJCQoKCgsLDAwMDAwMDAwNDQ0NDg8PEBAREREREQ0LCwQBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDCAgICAgICQkJCgoKCwsLDAwMDQ0NDQwNDQ0NDQ4ODxAQERISEhIRERERCwMBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDCAkICAgJCQkKCgoLCwsLDAwMDQ4ODQ0NDQ0NDQ4ODw8QERISEhMTExMSEgsEAwMBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIDBgkJCQkJCQkKCgsLCwwMDA0NDQ4PDg4NDg4ODQ4ODg8PEBISExMTExMTExIKCAQDAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIECAkJCQkJCgoKCgsLDAwMDA0NDg4PDg4ODg4ODw8ODg4PDxESEhMUFBMTExIUFA0EAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkJCAkJCQkJCgoKCwwMDAwMDA0ODg4ODQ4ODg4ODw8ODg4PDhESEhMUFBMTFBUVFBMHAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgJCQkJCQkJCgoLCwwLCwwMDA0ODg4NDg4ODg8PDw8ODg4ODg8SExMTExMTFRYWFRQNBAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAoKCQkJCQkJCgoKCwsMDA0NDQ0NDg4ODg4PDw8PDw8ODg0NDg8QEhMTExITFhgYGBcWEwUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABgwLCgoKCQkKCgoLCwsMDA0NDQ0ODg4PDw8PDw8PDw8ODg4ODg4OEBITExMVGRkZGhkXFQwBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwwMCwoKCQkJCgoLCwwMDAwNDQ0ODg4PDw8PDw8PDw8PEBAPDw4PEBAREhIWGRkZGhkWFAwBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAsMDAsKCgkJCgsLCwwMDQwNDQ0ODg8PDw8PDxAQEBAQERAQEBAQEBESExQWGBgZGRgVFA4BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHCwsKCgoKCgsLDAwNDQ0NDQ0NDg4ODw8QERISEhITEhEREBERERESExUWFxcXFxUVExEDAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQgLCwsKCgwMCw0NDQ0NDQ0ODg8PDw8REhMTExMTExERERERERESExMUFRUVFRUUEhEJAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgsLCwsLDAwMCw0NDQ0NDQ4ODg8PERESEhMTExMUFBERERERERESExMTExMUFBMTExQQBwEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwMCwwMCwwMDAwNDQ0NDQ4ODg8PERISExMUExISEhERERERERESExMTExMTEhETFBQTEgQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwMDAwMCwwMDAwNDQ0MDA0ODg8PERISExMUExIREhERERESEhESExMTExISEhERExMTEhABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIHDAwMCwsLCwwNDQ0MDA0ODg8PEBESExMTExISEhISEhMTExITFBQTEhISERERERISERABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICBwwMDAwMDA0MDQ0MDQ0ODg8QEBESExMSERISEhISExQUFBMTFBQTExERERAQEBAPDw8BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAgwMDAwMDQ0NDAwMDg4ODg8QERESEhISERESEhITFBQVFBQUFBMSEhEREREQEBAPDg4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAsMDAwMDA0NDQ0MDQ4ODg8QEBERERESEhISEhMUFBQVFBQUFBMSEREREREREBAPDgsBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkLCwwMDA0NDQ0MDQ8PDg8PEBEQEREREhISExQTFBQUFBQUExIRERERERERERAPDgwBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJDAwMDQ0NDQ0MDg8PDg8PEBEQERERERESExQUFBQUFBQUExIREREREREREREQDg0CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICwwNDQ0NDQ0NDg8PDw8PDxAQERERERISExITFBQUFBMTExIREREREREREREQDw4NBQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBwwNDAwNDQ0NDg8PDw8PDw8QEREREhISExMTExQUExISEhEREhEREBEREREREBAPDgYBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQwMDAwMDA0NDg8PDw8PEA8PEBEREhISEhMTExQUExISEREREhIRERAREREREREQEA4EAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMLCwwMDA0ODw8PDxAQDw8PEREREhISExMTFBQTEREREBAREhIRERERERISEhISEBAJAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACQsMDQ4PDw8PEBAQEBAQERIREhISEhMTExMREBAQEBARERERERERERISExMTExEQAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAwMDg8PDw8PDxAQEBAQEREREhISExMTExIQEBAQEBERERERERERERESEhMTExMRBwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACg0NDg4PDw8QEBAQEBAPERERERESExMSEQ8PEBAQERERERERERERERESEhMTExMSCQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQ0NDQ4PDw8PEBAPEBAPEBAQERERERERDxAQEBAQERERERAQERERERESEhITExMTEQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIHDQ4ODxAQEBAQEBAPEBAQEBAQEBEPDxAQEBAQEBAQEBAQEBERERESEhITExMTEQQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEHDQ4ODxAQEBAQEBAQEBAQDxAQEA8PDw8QEBAQEBARERERERERERISEhMTExMTEQ0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDQ4PDxAQEBAQEBAQEBAQEBAQEA4PDw8PDxAQEBARERISEhISExISExMTFBQTEhIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACDg4PEBAQEBAQEBAQEBAQEBAPDw4PDw8PDxAREhISEhISEhITExITExMUFBQTEhIFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADDhAQEBAQEBAREBAQEBAQEBAPDw8PEBAQEA8REgoJCAgNDQ8PCQsMCwkJCwkICQkCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADDhAQERERERAREBAQEBAQEBAPDw8QEBAQDwoJBwMDAgICAwMBAgYGAwIBAQECAgIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACDxAQEREREBAQEBAQEBAQEBAPDxAQEBAQCwgEAgICAgEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIDxAQEREREREQEBAQEBAQEA8PEBAQEBAQBwQDAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEHEBARERERERAQEBAQEBAQDw8PEBAQEBAKBwQCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDEBAREREREBAQEBAREREQDg8PEBAQEA4HBgMDAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDDRARERAQEBAQEBAQEREQDw8QEBAQEA4HBAMCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADDRARERAQEBAQEREQEBAQDxAQEBAQEREHBAMCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADDw8QERAQDw8QEBEREBAPEBAQEBAQEREIAwIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADDxARERAQEBAQEBEREBAPEBAQEBEREhEHAwEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADCBEREREREBAQEBAQEA8QEBEREREREg8FAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAxERERESEhEQEBAQEA8QEREREREREg0CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgURERESEhERERAQEBAQERISEREREQkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMPEhIRERISEhERERERERIREQcDAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDhERERISEhISERIREREREQMCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAwSEhISEhISEhISERAQDgIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgsSERMTExMSEhISEhAGAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcRERMTExMSEhISERADAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMICxITExMTEhEREQ8DAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADBwsPExMSEREOBwMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAwcLEREREQwDAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgMFEBAQBQMBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICAwMCAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+  };
+
+  // src/timeline.js
+  var RATES = [1, 10, 50, 100, 1e3];
+  var MAX_RATE = RATES.at(-1);
+  var clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  function eventIndex(stream, t, includeEqual = false) {
+    let lo = 0, hi = stream.length;
+    while (lo < hi) {
+      const mid2 = lo + hi >>> 1;
+      const at = stream[mid2].t;
+      if (at < t || !includeEqual && at === t) lo = mid2 + 1;
+      else hi = mid2;
+    }
+    return lo;
+  }
+  function positionAt(route2, t) {
+    if (!route2?.length) return { lat: 0, lon: 0, alt: 0 };
+    if (t <= route2[0].t) return { ...route2[0] };
+    if (t >= route2.at(-1).t) return { ...route2.at(-1) };
+    let lo = 0, hi = route2.length - 1;
+    while (hi - lo > 1) {
+      const m = lo + hi >> 1;
+      if (route2[m].t <= t) lo = m;
+      else hi = m;
+    }
+    const a = route2[lo], b = route2[hi], fraction = (t - a.t) / (b.t - a.t);
+    let end = b, f = fraction;
+    if (a.arc) {
+      const { centre, radius, start, sweep, entry } = a.arc;
+      if (!entry || f >= entry.fraction) {
+        const along2 = entry ? (f - entry.fraction) / (1 - entry.fraction) : f;
+        return { t, ...destination(centre, start + sweep * along2, radius), alt: a.alt + (b.alt - a.alt) * f };
+      }
+      end = entry;
+      f /= entry.fraction;
+    }
+    const rad2 = Math.PI / 180;
+    const v = (p2) => [Math.cos(p2.lat * rad2) * Math.cos(p2.lon * rad2), Math.cos(p2.lat * rad2) * Math.sin(p2.lon * rad2), Math.sin(p2.lat * rad2)];
+    const av = v(a), bv = v(end), omega = Math.acos(clamp(av.reduce((s, x, i) => s + x * bv[i], 0), -1, 1));
+    const so = Math.sin(omega);
+    const p = omega < 1e-7 || Math.abs(so) < 1e-7 ? av.map((x, i) => x + (bv[i] - x) * f) : av.map((x, i) => (x * Math.sin((1 - f) * omega) + bv[i] * Math.sin(f * omega)) / so);
+    return { t, lat: Math.atan2(p[2], Math.hypot(p[0], p[1])) / rad2, lon: Math.atan2(p[1], p[0]) / rad2, alt: (a.alt || 0) + ((b.alt || 0) - (a.alt || 0)) * fraction };
+  }
+
+  // src/climb.js
+  var OLD_RAMP = 600;
+  var lawOf = (asset) => asset.climb || { cruise_km: asset.cruise_alt_km, ramp: OLD_RAMP };
+  function climbHeight(law, fromKm, seconds) {
+    const top = law.cruise_km;
+    const h0 = Math.min(Math.max(fromKm, 0), top);
+    if (h0 >= top || !(seconds > 0)) return h0;
+    if (law.ramp) return Math.min(top, h0 + top * seconds / law.ramp);
+    const H = top * 1e3, k = law.k_per_s, end = law.top_mps / k, u0 = H - h0 * 1e3 + end, u = u0 * Math.exp(-k * seconds);
+    return u <= end ? top : (H + end - u) / 1e3;
+  }
+  function secondsToCruise(law, fromKm = 0) {
+    const top = law.cruise_km, h0 = Math.min(Math.max(fromKm, 0), top);
+    if (h0 >= top) return 0;
+    if (law.ramp) return (top - h0) / top * law.ramp;
+    const H = top * 1e3, k = law.k_per_s, end = law.top_mps / k;
+    return Math.log((H - h0 * 1e3 + end) / end) / k;
+  }
+  function homeHeight(law, climbing, fromKm, since, toGo) {
+    if (law.ramp) return climbing;
+    const steady = law.descent_mps * Math.max(0, toGo) / 1e3, steep = fromKm - law.fastest_mps * Math.max(0, since) / 1e3;
+    return Math.max(0, Math.min(climbing, Math.max(steady, steep)));
+  }
+
+  // src/blue-flight.js
+  var FLIGHT = {
+    startUp: 50,
+    hold: 2,
+    taxi: 8.5,
+    taxiPush: 0.55,
+    // seconds of engine start; seconds lined up before the run; taxi speed and its acceleration
+    enter: 11,
+    enterPush: 1,
+    // the speed and acceleration of an aircraft cleared onto the runway from the pad
+    climbOut: 2200,
+    // metres flown straight ahead after leaving the ground before the turn on course
+    fastest: 1.3,
+    // times the rules' speed that the drawn aircraft may fly to make its join
+    joinFrom: 180,
+    joinBy: 1200,
+    leaveFrom: 300,
+    leaveBy: 2100,
+    step: 30,
+    // seconds: the search for the join after the run starts and the leaving before touchdown
+    glideFrom: 9e3,
+    glide: Math.tan(3 * Math.PI / 180),
+    flare: 9,
+    // the final approach: three degrees for the last nine kilometres, rounded out over the last metres of height
+    shutDown: 45,
+    // seconds to shut down
+    initialClimb: 120,
+    // climb clear of the field before changing the drawn departure
+    abortBefore: 40,
+    // before braking for the first exit must begin on any field
+    circuit: 600,
+    // minimum runway release to recovery for a committed takeoff
+    abandon: 420,
+    // a sortie shorter than this never leaves the ground
+    radarOn: 600
+    // metres above the field below which an imaging radar is not transmitting
+  };
+  var RAD7 = Math.PI / 180;
+  var G = 9.81;
+  var KT = 1.9438;
+  var AIR = /* @__PURE__ */ new Set(["transit", "station", "hold", "holding", "rtb"]);
+  var unit3 = (v) => Math.max(0, Math.min(1, v));
+  var turn = (a) => (a % 360 + 540) % 360 - 180;
+  function pathOf(points) {
+    const run = [0];
+    for (let i = 1; i < points.length; i++) run.push(run[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+    const length = run.at(-1);
+    const at = (d) => {
+      const s = Math.max(0, Math.min(length, d));
+      let lo = 0, hi = run.length - 1;
+      while (hi - lo > 1) {
+        const m = lo + hi >> 1;
+        if (run[m] <= s) lo = m;
+        else hi = m;
+      }
+      const f = run[hi] > run[lo] ? (s - run[lo]) / (run[hi] - run[lo]) : 0;
+      return [points[lo][0] + (points[hi][0] - points[lo][0]) * f, points[lo][1] + (points[hi][1] - points[lo][1]) * f];
+    };
+    const pose3 = (d, span2 = 20) => {
+      const here = at(d), lo = Math.max(0, d - span2 / 2), hi = Math.min(length, d + span2 / 2), a = at(lo), b = at(hi);
+      return { x: here[0], z: here[1], way: Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-6 ? Math.atan2(b[1] - a[1], b[0] - a[0]) : null };
+    };
+    return { length, at, pose: pose3, points };
+  }
+  function turnOnto([x0, z0], way0, [x1, z1], way1, r) {
+    const dx = x1 - x0, dz = z1 - z0, d = Math.hypot(dx, dz) / r, phi = Math.atan2(dz, dx), mod = (a2) => (a2 % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+    const a = mod(way0 - phi), b = mod(way1 - phi), sa = Math.sin(a), sb = Math.sin(b), ca = Math.cos(a), cb = Math.cos(b), cab = Math.cos(a - b);
+    const kinds = [];
+    {
+      const q2 = 2 + d * d - 2 * cab + 2 * d * (sa - sb);
+      if (q2 >= 0) {
+        const m = Math.atan2(cb - ca, d + sa - sb);
+        kinds.push([1, mod(-a + m), Math.sqrt(q2), 1, mod(b - m)]);
+      }
+    }
+    {
+      const q2 = 2 + d * d - 2 * cab + 2 * d * (sb - sa);
+      if (q2 >= 0) {
+        const m = Math.atan2(ca - cb, d - sa + sb);
+        kinds.push([-1, mod(a - m), Math.sqrt(q2), -1, mod(-b + m)]);
+      }
+    }
+    {
+      const q2 = -2 + d * d + 2 * cab + 2 * d * (sa + sb);
+      if (q2 >= 0) {
+        const p2 = Math.sqrt(q2), m = Math.atan2(-ca - cb, d + sa + sb) - Math.atan2(-2, p2);
+        kinds.push([1, mod(-a + m), p2, -1, mod(-mod(b) + m)]);
+      }
+    }
+    {
+      const q2 = d * d - 2 + 2 * cab - 2 * d * (sa + sb);
+      if (q2 >= 0) {
+        const p2 = Math.sqrt(q2), m = Math.atan2(ca + cb, d - sa - sb) - Math.atan2(2, p2);
+        kinds.push([-1, mod(a - m), p2, 1, mod(b - m)]);
+      }
+    }
+    if (!kinds.length) return [[x0, z0], [x1, z1]];
+    const [s0, t, p, s1, q] = kinds.reduce((best, k) => k[1] + k[2] + k[4] < best[1] + best[2] + best[4] ? k : best);
+    const out = [[x0, z0]];
+    let x = x0, z = z0, way = way0;
+    const arc = (side2, angle) => {
+      const cx = x - r * Math.sin(way) * side2, cz = z + r * Math.cos(way) * side2, n = Math.max(1, Math.ceil(angle / (2 * RAD7)));
+      for (let i = 1; i <= n; i++) {
+        const w = way + side2 * angle * i / n;
+        out.push([cx + r * Math.sin(w) * side2, cz - r * Math.cos(w) * side2]);
+      }
+      way += side2 * angle;
+      [x, z] = out.at(-1);
+    };
+    arc(s0, t);
+    x += Math.cos(way) * p * r;
+    z += Math.sin(way) * p * r;
+    out.push([x, z]);
+    arc(s1, q);
+    out[out.length - 1] = [x1, z1];
+    return out;
+  }
+  function travel(length, v, a) {
+    const short = length < v * v / a, top = short ? Math.sqrt(length * a) : v, ramp = top / a, total = short ? 2 * ramp : length / v + ramp;
+    const at = (s) => {
+      const t = Math.max(0, Math.min(total, s));
+      return t < ramp ? 0.5 * a * t * t : t > total - ramp ? length - 0.5 * a * (total - t) ** 2 : 0.5 * a * ramp * ramp + top * (t - ramp);
+    };
+    return { total, at };
+  }
+  function flown(length, total, v0, v1, r0, r1) {
+    r0 = Math.min(r0, total * 0.4);
+    r1 = Math.min(r1, total * 0.4);
+    const steady = (length - v0 * r0 / 2 - v1 * r1 / 2) / (total - r0 / 2 - r1 / 2);
+    const at = (s) => {
+      const t = Math.max(0, Math.min(total, s));
+      if (t < r0) return v0 * t + (steady - v0) * t * t / (2 * r0);
+      const first2 = (v0 + steady) / 2 * r0;
+      if (t <= total - r1) return first2 + steady * (t - r0);
+      const u = t - (total - r1);
+      return first2 + steady * (total - r0 - r1) + steady * u + (v1 - steady) * u * u / (2 * r1);
+    };
+    const speed = (s) => {
+      const t = Math.max(0, Math.min(total, s));
+      return t < r0 ? v0 + (steady - v0) * t / r0 : t <= total - r1 ? steady : steady + (v1 - steady) * (t - (total - r1)) / r1;
+    };
+    return { steady, at, speed };
+  }
+  var hermite = (x, y0, y1, m0, m1) => {
+    const t = unit3(x), t2 = t * t, t3 = t2 * t;
+    return y0 * (2 * t3 - 3 * t2 + 1) + m0 * (t3 - 2 * t2 + t) + y1 * (3 * t2 - 2 * t3) + m1 * (t3 - t2);
+  };
+  function clearRidges(base, leg) {
+    const field = fields[base.id];
+    if (!field) return;
+    const { lift, join, height, path: path2, fly } = leg, duration = join - lift;
+    const peak = Math.min(85, duration * 0.42);
+    const shape = (s) => s <= peak ? hermite(s / peak, 0, 1, 0, 0) : hermite((s - peak) / (duration - peak), 1, 0, 0, 0);
+    const grid = field.grid ??= atob(field.data);
+    let gain = 0;
+    for (let s = 10; s <= duration * 0.75; s += 0.5) {
+      const [x, z] = path2.at(fly.at(s));
+      const { lat, lon } = toGeo(base, x, z);
+      const i = Math.floor(lon * per) - field.west, j = Math.floor(lat * per) - field.south;
+      if (i < 0 || i >= side || j < 0 || j >= side) break;
+      const required = grid.charCodeAt(j * side + i) * 10 + hermite(s / 65, 0, 150, 0, 0);
+      const deficit = required - height(lift + s);
+      if (deficit > 0) gain = Math.max(gain, deficit / shape(s));
+    }
+    if (gain > 0) leg.height = (t) => height(t) + gain * shape(t - lift);
+  }
+  function climbPitch(o, t) {
+    const leg = o.branch && t >= o.branch.turn ? o.branch : o;
+    const start = leg.turn ?? o.lift, end = leg === o ? o.originalJoin ?? o.join : o.join;
+    const back = Math.max(start, t - 1), ahead = Math.min(end, t + 1);
+    const rise = (leg.height(ahead) - leg.height(back)) / (ahead - back);
+    const climbing = Math.max(4, Math.atan2(rise, leg.fly.speed(t - start)) / RAD7 + 3);
+    return hermite((t - o.lift) / 3, 9, climbing, 0, 0);
+  }
+  function sortiesOf(record) {
+    const out = [];
+    let prev = null, cur = null;
+    for (const row of record.timeline) {
+      const flying = AIR.has(row.phase);
+      if (flying && !(prev && AIR.has(prev.phase))) out.push(cur = { off: prev ? row.t : row.launchedAt ?? null, on: null, lost: null });
+      if (!flying && prev && AIR.has(prev.phase) && cur) {
+        if (row.phase === "lost") cur.lost = row.t;
+        else cur.on = row.t;
+      }
+      prev = row;
+    }
+    return out;
+  }
+  var projectedDeparture = (...about2) => {
+    const drawn = forecastOf(...about2);
+    return drawn && { ...drawn, views: { ruled: { ...drawn, ruled: true }, drawn } };
+  };
+  function forecastOf(asset, record, off, t, pir = null, pirs = null) {
+    const route2 = record.route.filter((p) => p.t >= off && p.t <= t);
+    if (route2.length < 2) return null;
+    const prev = route2.at(-2), now = route2.at(-1), step = now.t - prev.t;
+    const course3 = bearing(now, prev) + 180, law = lawOf(asset);
+    const row = record.timeline.findLast((r) => r.t <= t);
+    const moving = pir?.aim && row?.profile === "close";
+    if (step <= 0) return null;
+    for (let when = now.t + step; when <= off + FLIGHT.joinBy + 3 * step; when += step) {
+      const last = route2.at(-1);
+      const centre = moving && pir.aim(when, t);
+      const point = centre ? toward(last, destination(centre, bearing(centre, last), asset.profiles.close.orbit_km), step * asset.speed_kmh / 3600) : destination(now, course3, (when - now.t) * asset.speed_kmh / 3600);
+      route2.push({ ...point, t: when, alt: climbHeight(law, 0, when - off) });
+    }
+    const history = pirs && record.timeline.filter((r) => r.t >= off && r.t <= t && r.phase === "transit");
+    const timeline = history?.length ? history : [{ t: off, launchedAt: off, phase: "transit" }];
+    return { pirs, aircraft: /* @__PURE__ */ new Map([[asset.id, { route: route2, timeline }]]) };
+  }
+  function approachPath(field, dir, air, state) {
+    const rw = field.runways[0], touch = (dir > 0 ? rw.a : rw.b) + dir * AIM_POINT;
+    const fix = toSite(field, [touch - dir * FLIGHT.glideFrom, rw.v]);
+    const heading = dir > 0 ? field.bearing : field.bearing + 180;
+    const along2 = Math.atan2(-Math.cos(heading * RAD7), Math.sin(heading * RAD7));
+    const way = state.way ?? Math.atan2(fix[1] - state.at[1], fix[0] - state.at[0]);
+    return pathOf([...turnOnto(state.at, way, fix, along2, air.turn), toSite(field, [touch, rw.v])]);
+  }
+  var earlyCircuit = (...about2) => circuitOf(true, ...about2);
+  function circuitOf(ruled, world2, asset, record, off, t, pir, pirs) {
+    const drawn = forecastOf(asset, record, off, t, pir, pirs), forecast = drawn && ruled ? { ...drawn, ruled } : drawn;
+    const prior = forecast && plansOf(world2, forecast, asset)[0];
+    if (!prior?.out) return null;
+    const out = prior.out, turn4 = Math.max(t, out.lift + FLIGHT.initialClimb);
+    let state, departure = out;
+    if (turn4 < out.join) {
+      const leg = out.branch && turn4 >= out.branch.turn ? out.branch : out;
+      const elapsed = turn4 - (leg.turn ?? out.lift), point = leg.path.pose(leg.fly.at(elapsed));
+      departure = { ...out, join: turn4, originalJoin: out.originalJoin ?? out.join };
+      state = {
+        at: [point.x, point.z],
+        way: point.way,
+        speed: leg.fly.speed(elapsed),
+        alt: leg.height(turn4),
+        rate: (leg.height(turn4 + 1) - leg.height(turn4 - 1)) / 2
+      };
+    } else {
+      const route2 = forecast.aircraft.get(asset.id).route;
+      const index = route2.findIndex((p2) => p2.t === t);
+      if (index < 1) return null;
+      const here = route2[index], before = route2[index - 1];
+      const { base: home } = layoutOf(asset.home, ruled), p = toLocal(home, here), q = toLocal(home, before);
+      state = {
+        at: [p.x, p.z],
+        way: Math.atan2(p.z - q.z, p.x - q.x),
+        speed: asset.speed_kmh / 3.6,
+        alt: here.alt * 1e3,
+        rate: (here.alt - before.alt) * 1e3 / (here.t - before.t)
+      };
+    }
+    const air = airframeOf(asset), { field } = layoutOf(asset.home, ruled);
+    const path2 = approachPath(field, prior.dir, air, state);
+    const v = FLIGHT.fastest * asset.speed_kmh / 3.6;
+    const minimum = (path2.length - state.speed * 15 - air.over * 75) / v + 90;
+    const earliest = turn4 + Math.max(FLIGHT.leaveFrom, minimum, (state.alt - field.surface) / air.sink + 90);
+    return { earliest, out: departure, leave: { t: turn4, r: state, path: path2 }, asked: { t, pir, pirs } };
+  }
+  var laid = /* @__PURE__ */ new WeakMap();
+  function plansOf(world2, sim, asset) {
+    let byAsset = laid.get(sim);
+    if (!byAsset) laid.set(sim, byAsset = /* @__PURE__ */ new Map());
+    if (byAsset.has(asset.id)) return byAsset.get(asset.id);
+    const record = sim.aircraft.get(asset.id), { field, base } = layoutOf(asset.home, sim.ruled), plans = [];
+    byAsset.set(asset.id, plans);
+    if (!record || !field) return plans;
+    const air = airframeOf(asset), stand = standOf(world2, asset), route2 = record.route, v = asset.speed_kmh / 3.6;
+    const wind = world2.weather?.flow ? steeringWind(world2.weather, asset.home.lat) : { x: 0, z: 0 }, use = runwayInUse(field, wind), dir = use.dir, rw = field.runways[0], ground2 = field.surface;
+    const bay = bayOf(field, dir, stand.index);
+    const site = (p) => toSite(field, p), heading = dir > 0 ? field.bearing : field.bearing + 180, along2 = Math.atan2(-Math.cos(heading * RAD7), Math.sin(heading * RAD7));
+    const ruled = (t) => {
+      const p = positionAt(route2, t), a = toLocal(base, positionAt(route2, t - 2)), b = toLocal(base, positionAt(route2, t + 2)), here = toLocal(base, p);
+      return { at: [here.x, here.z], alt: p.alt * 1e3, way: Math.hypot(b.x - a.x, b.z - a.z) > 0.5 ? Math.atan2(b.z - a.z, b.x - a.x) : null, rate: (positionAt(route2, t + 2).alt - positionAt(route2, t - 2).alt) * 250 };
+    };
+    const stagger = (key, t, gap) => {
+      if (t == null || !sim.legacyTraffic) return t;
+      const index = world2.assets.indexOf(asset);
+      const before = world2.assets.slice(0, index).filter((a) => a.home?.id === base.id && sim.aircraft.has(a.id) && sortiesOf(sim.aircraft.get(a.id)).some((s) => s[key] === t));
+      return t + before.length * gap;
+    };
+    for (const sortie of sortiesOf(record)) {
+      const plan2 = { sortie, runway: use.name, dir, heading: (heading + 360) % 360, out: null, home: null };
+      plans.push(plan2);
+      const span2 = sortie.off != null && sortie.on != null ? sortie.on - sortie.off : Infinity;
+      const way = sortie.off != null ? wayOn(field, bay, dir) : null, taxiOut = way && pathOf(way.points), go = way && travel(taxiOut.length, FLIGHT.enter, FLIGHT.enterPush);
+      const move0 = stagger("off", sortie.off, 35), roll0 = move0 != null ? move0 + go.total + FLIGHT.hold : null, end = sortie.on ?? sortie.lost ?? world2.duration;
+      const down = stagger("on", sortie.on, 60);
+      const rollTime = air.unstick / air.push, rollLength = air.unstick ** 2 / (2 * air.push), touch = (dir > 0 ? rw.a : rw.b) + dir * AIM_POINT;
+      if (span2 < FLIGHT.abandon) {
+        const run = Math.min(...field.links.map((u) => (u - way.start) * dir).filter((d) => d > 0)) - 65;
+        const top = Math.sqrt((2 * run + FLIGHT.taxi ** 2 / air.brake) / (1 / air.push + 1 / air.brake)), up = top / air.push, slow = (top - FLIGHT.taxi) / air.brake, d1 = 0.5 * air.push * up * up, d2 = top * slow - 0.5 * air.brake * slow * slow;
+        const back = pathOf(wayIn(field, stand, dir, way.start, way.start + dir * run).points);
+        const ramp = FLIGHT.taxi / FLIGHT.taxiPush, total = (back.length - run) / FLIGHT.taxi + ramp / 2;
+        const rest = { ...flown(back.length - run, total, FLIGHT.taxi, 0, 0, ramp), total };
+        plan2.out = { taxi: taxiOut, go, roll0, start: way.start, from: move0, abandoned: { top, up, slow, d1, d2, back, rest, until: Math.max(roll0 + up + slow + rest.total + FLIGHT.shutDown, sortie.on ?? -Infinity) } };
+        continue;
+      }
+      const lift = roll0 != null ? roll0 + rollTime : null, liftAt = way && site([way.start + dir * rollLength, rw.v]), ahead = way && site([way.start + dir * (rollLength + FLIGHT.climbOut), rw.v]);
+      const outTo = (t) => {
+        const r = ruled(t), bend = turnOnto(ahead, along2, r.at, r.way ?? Math.atan2(r.at[1] - ahead[1], r.at[0] - ahead[0]), air.turn);
+        return { t, r, path: pathOf([liftAt, ...bend]) };
+      };
+      const homeFrom = (t) => {
+        const r = ruled(t);
+        return { t, r, path: approachPath(field, dir, air, r) };
+      };
+      const steadyOut = (c) => flown(c.path.length, c.t - lift, air.unstick, v, 35, 30).steady, steadyHome = (c) => flown(c.path.length, down - c.t, v, air.over, 30, 150).steady;
+      let join = null, leave = null;
+      if (roll0 != null) {
+        const last = Math.min(roll0 + FLIGHT.joinBy, end - 60);
+        for (let t = roll0 + FLIGHT.joinFrom; t <= last && !join; t += FLIGHT.step) {
+          const c = outTo(t);
+          if (steadyOut(c) <= FLIGHT.fastest * v) join = c;
+        }
+        join ??= last > lift + 60 ? outTo(last) : null;
+      }
+      if (down != null) {
+        const need = (h) => Math.max(FLIGHT.leaveFrom, (h - ground2) / air.sink + 90);
+        const returning = !sim.legacyWatch && record.timeline.findLast((row) => row.t < down && row.phase === "rtb");
+        const first2 = Math.max(sortie.off != null ? sortie.off + 90 : route2[0].t + 60, returning?.t ?? 0, down - FLIGHT.leaveBy);
+        let fallback;
+        for (let t = down - need(ruled(down - FLIGHT.leaveFrom).alt); t >= first2 && !leave; t -= FLIGHT.step) {
+          const c = homeFrom(t), steady = steadyHome(c);
+          if (steady > FLIGHT.fastest * v || t > down - need(c.r.alt)) continue;
+          if (sim.legacyWatch || steady >= air.over) leave = c;
+          else fallback ??= c;
+        }
+        leave ??= fallback || homeFrom(first2);
+      }
+      const booked = record.circuits?.get(sortie.off);
+      const circuit = booked && !sim.ruled ? circuitOf(false, world2, asset, record, sortie.off, booked.asked.t, booked.asked.pir, booked.asked.pirs) : booked;
+      if (circuit) {
+        plan2.out = circuit.out;
+        join = null;
+        leave = circuit.leave;
+      }
+      if (join && leave && join.t > leave.t - (sim.legacyWatch ? 30 : 0)) {
+        const middle = Math.round((lift + down) / 2);
+        join = outTo(middle);
+        leave = homeFrom(middle);
+      }
+      if (way && join) {
+        const fly = flown(join.path.length, join.t - lift, air.unstick, v, 35, 30), first2 = air.unstick * Math.tan(air.climb * RAD7) * (join.t - lift);
+        plan2.out = {
+          taxi: taxiOut,
+          go,
+          roll0,
+          start: way.start,
+          lift,
+          join: join.t,
+          path: join.path,
+          fly,
+          from: move0,
+          // its height: off the runway at its own first rate of climb, and into the rules' height at the rules' rate
+          height: (t) => hermite((t - lift) / (join.t - lift), ground2, Math.max(ground2 + 30, join.r.alt), Math.min(first2, 2.2 * (join.r.alt - ground2)), Math.max(0, join.r.rate * (join.t - lift)))
+        };
+        if (!sim.ruled) clearRidges(base, plan2.out);
+      }
+      if (!sim.legacyWatch && !circuit && plan2.out) {
+        const launch = record.timeline.find((row) => row.t === sortie.off && row.phase === "transit");
+        const change = launch && record.timeline.find((row) => row.t > sortie.off && row.t < Math.min(end, roll0 + FLIGHT.joinBy) && row.phase === "transit" && row.order !== launch.order);
+        if (change) {
+          const target = sim.pirs?.find((p) => p.id === launch.pir);
+          const forecast = forecastOf(asset, record, sortie.off, change.t, target);
+          if (forecast && sim.ruled) forecast.ruled = true;
+          const prior = forecast && plansOf(world2, forecast, asset)[0]?.out;
+          const turn4 = Math.max(change.t, lift + FLIGHT.initialClimb);
+          if (prior && change.t >= prior.join && change.t - prior.join <= 2) plan2.out = prior;
+          if (prior && turn4 < prior.join) {
+            const point = prior.path.pose(prior.fly.at(turn4 - lift));
+            const speed = prior.fly.speed(turn4 - lift), alt = prior.height(turn4);
+            const rate2 = (prior.height(turn4 + 1) - prior.height(turn4 - 1)) / 2;
+            const limit = Math.min(leave?.t ?? end, turn4 + FLIGHT.joinBy);
+            for (let t = turn4 + FLIGHT.joinFrom; t <= limit; t += FLIGHT.step) {
+              const r = ruled(t), duration = t - turn4;
+              const path2 = pathOf(turnOnto([point.x, point.z], point.way, r.at, r.way ?? point.way, air.turn));
+              const fly = flown(path2.length, duration, speed, v, 30, 30);
+              if (fly.steady < air.over || fly.steady > FLIGHT.fastest * v) continue;
+              const height = (when) => hermite((when - turn4) / duration, alt, r.alt, rate2 * duration, r.rate * duration);
+              plan2.out = { ...prior, join: t, originalJoin: prior.join, branch: { turn: turn4, path: path2, fly, height } };
+              break;
+            }
+          }
+        }
+      }
+      if (down != null && leave) {
+        const fly = flown(leave.path.length, down - leave.t, leave.r.speed ?? v, air.over, 30, 150), toFix = leave.path.length - FLIGHT.glideFrom, high = Math.max(ground2 + FLIGHT.glideFrom * FLIGHT.glide, leave.r.alt);
+        const stopTime = (air.over - FLIGHT.taxi) / air.brake, runOut = air.over * stopTime - 0.5 * air.brake * stopTime ** 2;
+        const back = pathOf(wayIn(field, stand, dir, touch, touch + dir * runOut).points), rest = Math.max(1, back.length - runOut), taxiTime = rest / FLIGHT.taxi + FLIGHT.taxi / (2 * FLIGHT.taxiPush);
+        plan2.home = {
+          leave: leave.t,
+          down,
+          path: leave.path,
+          fly,
+          stopTime,
+          runOut,
+          back,
+          taxiTime,
+          until: down + stopTime + taxiTime + FLIGHT.shutDown,
+          // its height: down from the rules' height to the final approach, then three degrees to the runway, rounded out at the last
+          height: (d) => {
+            const left = leave.path.length - d;
+            if (left <= FLIGHT.glideFrom) {
+              const h = left * FLIGHT.glide;
+              return ground2 + (h > FLIGHT.flare ? h : (h + h * h / FLIGHT.flare) / 2);
+            }
+            return hermite(d / toFix, high, ground2 + FLIGHT.glideFrom * FLIGHT.glide, Math.min(0, leave.r.rate / Math.max(30, v) * toFix), -FLIGHT.glide * toFix);
+          }
+        };
+      }
+    }
+    plans.ground = groundOf(world2, record, field, stand, bay, dir, plans);
+    plans.bay = bay;
+    plans.runway = use.name;
+    return plans;
+  }
+  function groundOf(world2, record, field, stand, bay, dir, plans) {
+    const out = pathOf(wayToPad(field, stand, bay, dir).points), back = pathOf(wayFromPad(field, stand, bay, dir).points);
+    const goOut = travel(out.length, FLIGHT.taxi, FLIGHT.taxiPush), goBack = travel(back.length, FLIGHT.taxi, FLIGHT.taxiPush), lead = FLIGHT.startUp + goOut.total;
+    const rows = record.timeline, moves = [];
+    let where = null, free = -Infinity;
+    const be = (t, to) => {
+      moves.push({ t0: t, t1: t, to });
+      where = to;
+      free = t;
+    };
+    const go = (t, to) => {
+      if (where === to) return;
+      if (where == null) return be(t, to);
+      const t0 = Math.max(t, free), wait = to === "pad" ? FLIGHT.startUp : 0, path2 = to === "pad" ? out : back, travelling = to === "pad" ? goOut : goBack;
+      moves.push({ t0, t1: t0 + wait + travelling.total + (to === "stand" ? FLIGHT.shutDown : 0), to, path: path2, go: travelling, wait });
+      where = to;
+      free = moves.at(-1).t1;
+    };
+    const events = [];
+    rows.forEach((r, i) => {
+      const prev = rows[i - 1], next = rows[i + 1]?.t ?? Infinity;
+      if (AIR.has(r.phase) || r.phase === "lost") return;
+      if (prev && AIR.has(prev.phase)) {
+        const plan2 = plans.find((p) => p.sortie.on === r.t);
+        events.push({ t: r.t, land: plan2?.home?.until ?? plan2?.out?.abandoned?.until ?? r.t });
+      }
+      const ready = Math.max(r.t, (r.readyAt ?? 0) - lead);
+      if (ready > r.t) events.push({ t: r.t, to: "stand" });
+      if (ready < next) events.push({ t: ready, to: "pad" });
+    });
+    for (const e of events.sort((a, b) => a.t - b.t)) {
+      if (e.land != null) be(e.land, "stand");
+      else go(e.t, e.to);
+    }
+    return moves;
+  }
+  function onField(field, base, phase, words, u, v, heading, speed, more = {}) {
+    const [x, z] = toSite(field, [u, v]), g = toGeo(base, x, z);
+    return { phase, words, lat: g.lat, lon: g.lon, alt: field.surface / 1e3, agl: 0, heading: (heading % 360 + 360) % 360, pitch: 0, bank: 0, speed, ground: true, drawn: true, gear: 1, u, v, ...more };
+  }
+  var HEADING_SPAN = 36;
+  var fieldPose = (field, path2, d, fallback) => {
+    const p = path2.pose(d, HEADING_SPAN);
+    return { u: p.x, v: p.z, heading: p.way == null ? fallback : field.bearing + p.way / RAD7 };
+  };
+  function flightAt(world2, sim, asset, t) {
+    if (sim.views) {
+      const rules3 = flightAt(world2, sim.views.ruled, asset, t);
+      return !rules3 || rules3.ground ? rules3 : flightAt(world2, sim.views.drawn, asset, t);
+    }
+    const record = sim.aircraft.get(asset.id), { field, base } = layoutOf(asset.home, sim.ruled);
+    if (!record) return null;
+    let row = record.timeline[0];
+    for (const r of record.timeline) {
+      if (r.t > t) break;
+      row = r;
+    }
+    const lost = record.lostAt != null && t >= record.lostAt, rules2 = positionAt(record.route, t), id = asset.id, type = typeOf(asset), home = asset.home?.id;
+    const asRules = (phase) => {
+      const a = positionAt(record.route, t - 20), b = positionAt(record.route, t + 20), l = toLocal(a, b), moving = Math.hypot(l.x, l.z) > 5;
+      const v = asset.speed_kmh / 3.6, rate2 = (b.alt - a.alt) * 1e3 / 40, pitch = Math.atan2(rate2, v) / RAD7 + (rate2 >= 0 ? 3 * unit3(rate2 / 2) : 1.5 * unit3(-rate2 / 2));
+      return {
+        id,
+        type,
+        base: home,
+        phase,
+        words: null,
+        lat: rules2.lat,
+        lon: rules2.lon,
+        alt: rules2.alt,
+        agl: field ? rules2.alt * 1e3 - field.surface : rules2.alt * 1e3,
+        heading: moving ? (Math.atan2(l.x, -l.z) / RAD7 + 360) % 360 : 0,
+        pitch: phase === "lost" ? 0 : pitch,
+        bank: 0,
+        speed: v,
+        ground: false,
+        drawn: false,
+        gear: 0,
+        state: null,
+        rules: row.phase,
+        profile: row.profile
+      };
+    };
+    if (lost) return { ...asRules("lost"), speed: 0 };
+    if (!field) return asRules(AIR.has(row.phase) ? "enroute" : "parked");
+    const stand = standOf(world2, asset), plans = plansOf(world2, sim, asset), air = airframeOf(asset), name = asset.home.name, rw = field.runways[0];
+    const tag = { id, type, t, base: home, rules: row.phase, profile: row.profile }, facing = field.bearing + (field.side > 0 ? -90 : 90);
+    const rn0 = plans.runway, bay = plans.bay;
+    if (row.phase === "queued") tag.movement = { queued: row.t, release: row.launchAt };
+    const parked = () => {
+      let move = null;
+      for (const m of plans.ground || []) {
+        if (m.t0 > t) break;
+        move = m;
+      }
+      const serviced = row.phase === "repair" || t < (row.readyAt ?? 0) && row.phase !== "turnaround" ? "repair" : row.phase === "turnaround" ? "turnaround" : "parked";
+      const onStand = () => ({ ...tag, ...onField(field, base, "parked", null, stand.u, stand.v, facing, 0), state: serviced, readyAt: row.readyAt });
+      const status = row.phase === "queued" ? `Queued for runway ${rn0} · behind ${row.queueFor} · release in ${Math.ceil(row.launchAt - t)} s` : `Holding short of runway ${rn0} · ready`;
+      const onPad = () => ({ ...tag, ...onField(field, base, "hold", status, bay.u, bay.v, bay.heading, 0), state: "ready", runway: rn0, readyAt: row.readyAt });
+      if (!move || !bay) return onStand();
+      if (t >= move.t1 || !move.path) return move.to === "pad" ? onPad() : onStand();
+      const s = t - move.t0;
+      if (move.to === "pad") {
+        if (s < move.wait) return { ...tag, ...onField(field, base, "start", `Engine start · taxi to the holding pad in ${Math.ceil(move.wait - s)} s`, stand.u, stand.v, facing, 0), state: "start", runway: rn0 };
+        const d2 = move.go.at(s - move.wait), p2 = fieldPose(field, move.path, d2, facing);
+        return { ...tag, ...onField(field, base, "taxi", `Taxiing to the holding pad, runway ${rn0}`, p2.u, p2.v, p2.heading, move.go.at(s - move.wait + 0.5) - move.go.at(s - move.wait - 0.5)), runway: rn0 };
+      }
+      if (s >= move.go.total) return { ...tag, ...onField(field, base, "shutdown", "Shutting down", stand.u, stand.v, facing, 0), state: "start" };
+      const d = move.go.at(s), p = fieldPose(field, move.path, d, bay.heading);
+      return { ...tag, ...onField(field, base, "taxi-in", "Returning to parking · not available", p.u, p.v, p.heading, move.go.at(s + 0.5) - move.go.at(s - 0.5)) };
+    };
+    let plan2 = null;
+    for (const p of plans) {
+      const from2 = Math.min(p.out?.from ?? Infinity, p.sortie.off ?? -Infinity), until = p.home?.until ?? p.out?.abandoned?.until ?? p.sortie.on ?? p.sortie.lost ?? Infinity;
+      if (t >= from2 && t < until) plan2 = p;
+    }
+    if (!plan2) return AIR.has(row.phase) ? asRules("enroute") : parked();
+    const o = plan2.out, h = plan2.home, rn = plan2.runway, runwayWay = plan2.dir > 0 ? field.bearing : field.bearing + 180;
+    const flying = (phase, words, path2, d, alt, speed) => {
+      const across = Math.max(4, Math.min(Math.max(60, speed * 3), 2 * d, 2 * (path2.length - d)));
+      const p = path2.pose(d, across), g = toGeo(base, p.x, p.z), a = path2.pose(d - speed * 1.5, 60), b = path2.pose(d + speed * 1.5, 60);
+      const way = p.way ?? 0, swing = a.way != null && b.way != null ? Math.atan2(Math.sin(b.way - a.way), Math.cos(b.way - a.way)) / 3 : 0;
+      return {
+        ...tag,
+        phase,
+        words,
+        lat: g.lat,
+        lon: g.lon,
+        alt: alt / 1e3,
+        agl: alt - field.surface,
+        heading: (Math.atan2(Math.cos(way), -Math.sin(way)) / RAD7 + 360) % 360,
+        bank: Math.max(-35, Math.min(35, Math.atan(speed * swing / G) / RAD7)),
+        speed,
+        ground: false,
+        drawn: true,
+        gear: unit3(1 - (alt - field.surface - 150) / 250),
+        state: null,
+        runway: rn
+      };
+    };
+    if (o && t < (o.abandoned ? o.abandoned.until : o.join ?? -Infinity)) {
+      const begin = o.from;
+      tag.movement = { taxi: begin, roll: o.roll0, lift: o.lift };
+      if (o.abandoned) {
+        const down = o.roll0 + o.abandoned.up;
+        if (t >= down) tag.movement = { down, exit: down + o.abandoned.slow };
+      }
+      if (t < begin) return { ...tag, ...onField(field, base, "hold", `Cleared for take-off · runway ${rn} in ${Math.ceil(begin - t)} s`, bay.u, bay.v, bay.heading, 0), state: "ready", runway: rn };
+      if (t < o.roll0 - FLIGHT.hold) {
+        const d2 = o.go.at(t - begin), p = fieldPose(field, o.taxi, d2, bay.heading);
+        return { ...tag, ...onField(field, base, "taxi", `Cleared for take-off · entering runway ${rn}`, p.u, p.v, p.heading, o.go.at(t - begin + 0.5) - o.go.at(t - begin - 0.5)), runway: rn };
+      }
+      if (t < o.roll0) return { ...tag, ...onField(field, base, "lineup", `Lined up on runway ${rn} · rolling`, o.start, rw.v, runwayWay, 0), runway: rn };
+      if (o.abandoned) {
+        const x = o.abandoned, s2 = t - o.roll0, words = "Take-off abandoned · returning to parking";
+        if (s2 < x.up) return { ...tag, ...onField(field, base, "roll", `Take-off roll, runway ${rn} · ${Math.round(air.push * s2 * KT)} kt`, o.start + plan2.dir * 0.5 * air.push * s2 * s2, rw.v, runwayWay, air.push * s2), runway: rn };
+        if (s2 < x.up + x.slow) {
+          const b2 = s2 - x.up;
+          return { ...tag, ...onField(field, base, "rollout", words, o.start + plan2.dir * (x.d1 + x.top * b2 - 0.5 * air.brake * b2 * b2), rw.v, runwayWay, x.top - air.brake * b2), runway: rn };
+        }
+        const b = s2 - x.up - x.slow;
+        if (b < x.rest.total) {
+          const p = fieldPose(field, x.back, x.d1 + x.d2 + x.rest.at(b), runwayWay);
+          return { ...tag, ...onField(field, base, "taxi-in", words, p.u, p.v, p.heading, x.rest.speed(b)), runway: rn };
+        }
+        return { ...tag, ...onField(field, base, "shutdown", "Shutting down", stand.u, stand.v, facing, 0), state: "start" };
+      }
+      const s = t - o.roll0, rollTime = air.unstick / air.push;
+      if (t < o.lift) return { ...tag, ...onField(
+        field,
+        base,
+        "roll",
+        `Take-off roll, runway ${rn} · ${Math.round(air.push * s * KT)} kt`,
+        o.start + plan2.dir * 0.5 * air.push * s * s,
+        rw.v,
+        runwayWay,
+        air.push * s,
+        { pitch: hermite((s - rollTime + 3.5) / 3.5, 0, 9, 0, 0) }
+      ), runway: rn };
+      const leg = o.branch && t >= o.branch.turn ? o.branch : o;
+      const elapsed = t - (leg.turn ?? o.lift), join = leg === o ? o.originalJoin ?? o.join : o.join;
+      const alt = leg.height(t), speed = leg.fly.speed(elapsed), d = leg.fly.at(elapsed);
+      const agl = alt - field.surface, state = flying("climb", null, leg.path, d, alt, speed);
+      state.words = agl < 150 ? `Airborne · climbing out on runway heading · ${Math.round(agl)} m` : `Climbing · ${Math.abs(state.bank) > 3 ? "turning on course" : "on course"} · ${(alt / 1e3).toFixed(1)} km`;
+      return { ...state, pitch: climbPitch(o, t), blend: unit3((join - t) / 60) };
+    }
+    if (h && t >= h.leave) {
+      tag.movement = { approach: h.leave, down: h.down, exit: h.down + h.stopTime };
+      if (t < h.down) {
+        const d = h.fly.at(t - h.leave), alt = h.height(d), speed = h.fly.speed(t - h.leave), left2 = h.path.length - d, back = Math.max(t - 1, h.leave);
+        const ahead = Math.min(t + 1, h.down);
+        const sink = (h.height(h.fly.at(ahead - h.leave)) - h.height(h.fly.at(back - h.leave))) / (ahead - back);
+        const approach = Math.atan2(sink, speed) / RAD7 + hermite((FLIGHT.glideFrom - left2) / 500, 1.5, 3, 0, 0);
+        const flare = hermite(1 - left2 * FLIGHT.glide / (FLIGHT.flare + 4), 0, 4, 0, 0);
+        let pitch = hermite((500 - left2) / 200, approach, flare, 0, 0);
+        if (o?.join === h.leave && t < h.leave + 4) pitch = hermite((t - h.leave) / 4, climbPitch(o, h.leave), pitch, 0, 0);
+        const final = left2 <= FLIGHT.glideFrom, words = final ? `On final, runway ${rn} · ${(left2 / 1e3).toFixed(1)} km to run` : `Descending for ${name} · runway ${rn} · ${(alt / 1e3).toFixed(1)} km`;
+        return {
+          ...flying(final ? "final" : "descent", words, h.path, d, alt, speed),
+          pitch,
+          gear: unit3((6e3 - left2) / 2500 + 1),
+          blend: unit3((t - h.leave) / 60)
+        };
+      }
+      const s = t - h.down, touch = h.back.points[0][0];
+      if (s < h.stopTime) return { ...tag, ...onField(field, base, "rollout", `Touchdown · rolling out on runway ${rn}`, touch + plan2.dir * (air.over * s - 0.5 * air.brake * s * s), rw.v, runwayWay, air.over - air.brake * s, { pitch: hermite(s / 4, 4, 0, 0, 0) }), runway: rn };
+      const b = s - h.stopTime, rest = h.back.length - h.runOut, cruise = h.taxiTime - FLIGHT.taxi / FLIGHT.taxiPush, left = h.taxiTime - b;
+      if (b < h.taxiTime) {
+        const d = b <= cruise ? FLIGHT.taxi * b : rest - 0.5 * FLIGHT.taxiPush * left * left;
+        const p = fieldPose(field, h.back, h.runOut + d, facing);
+        const heading = runwayWay + turn(p.heading - runwayWay) * hermite(2 * d / HEADING_SPAN, 0, 1, 0, 0);
+        return { ...tag, ...onField(field, base, "taxi-in", "Taxiing in to parking", p.u, p.v, heading, b <= cruise ? FLIGHT.taxi : FLIGHT.taxiPush * left), runway: rn };
+      }
+      return { ...tag, ...onField(field, base, "shutdown", "Shutting down", stand.u, stand.v, facing, 0), state: "start" };
+    }
+    return AIR.has(row.phase) ? asRules("enroute") : parked();
+  }
+
+  // src/blue-traffic.js
+  var TYPES = {
+    F35: { callsign: "Lightning 31", over: 68, lift: 75, run: 810, climb: 14 },
+    F16: { callsign: "Viper 21", over: 65, lift: 71, run: 730, climb: 13 },
+    F22: { callsign: "Raptor 11", over: 67, lift: 74, run: 760, climb: 15 },
+    KC130: { callsign: "Raider 62", over: 57, lift: 61, run: 990, climb: 7 },
+    E3: { callsign: "Magic 51", over: 68, lift: 79, run: 1500, climb: 6 },
+    C17: { callsign: "Reach 41", over: 62, lift: 70, run: 1250, climb: 8 }
+  };
+  var LOCAL = { BASA: "F35", BAUTISTA: "F16", ANDERSEN: "F22" };
+  var RAD8 = Math.PI / 180;
+  var TAXI = 11;
+  var RAMP = 12;
+  var unit4 = (x) => Math.max(0, Math.min(1, x));
+  var smooth = (x) => {
+    const a = unit4(x);
+    return a * a * (3 - 2 * a);
+  };
+  function taxiPath(points) {
+    const curve = [points[0]];
+    for (let i = 1; i < points.length - 1; i++) {
+      const [u, v] = points[i];
+      const tangent = ([x, y]) => {
+        const k = Math.min(0.46, 30 / Math.hypot(x - u, y - v));
+        return [(x - u) * k, (y - v) * k];
+      };
+      const [a, b] = tangent(points[i - 1]), [c, d] = tangent(points[i + 1]);
+      for (let j = 0; j <= 12; j++) {
+        const p = (1 - j / 12) ** 2, q = (j / 12) ** 2;
+        curve.push([u + p * a + q * c, v + p * b + q * d]);
+      }
+    }
+    return pathOf([...curve, points.at(-1)]);
+  }
+  var schedules = /* @__PURE__ */ new WeakMap();
+  function timetable(world2, id) {
+    const field = fieldOf(id), base = world2.bases?.[id];
+    if (!field || !base) return null;
+    if (!schedules.has(world2)) schedules.set(world2, /* @__PURE__ */ new Map());
+    const cache = schedules.get(world2);
+    if (cache.has(id)) return cache.get(id);
+    const wind = world2.weather?.flow && steeringWind(world2.weather, base.lat);
+    const { dir, name, heading } = runwayInUse(field, wind), rw = field.runways[0];
+    const link = dir > 0 ? field.links[0] : field.links.at(-1);
+    const exit = dir > 0 ? field.links.at(-1) : field.links[0];
+    const touch = (dir > 0 ? rw.a : rw.b) + dir * AIM_POINT, line = link + dir * 75;
+    const throat = dir > 0 ? field.throats[0] : field.throats.at(-1);
+    const far2 = dir > 0 ? field.throats.at(-1) : field.throats[0];
+    const stand = [(throat + far2) / 2, field.lane], tw = field.taxiway;
+    const inbound = taxiPath([[exit - dir * 125, rw.v], [exit, rw.v], [exit, tw], [far2, tw], [far2, field.lane], stand]);
+    const outbound = taxiPath([stand, [throat, field.lane], [throat, tw], [link, tw], [link, rw.v], [line, rw.v]]);
+    const runOut = Math.abs(exit - touch) - 125;
+    const visits = [], slots = [], random2 = (label) => roll(world2.seed, "visitors:" + id + ":" + label);
+    const types = Object.keys(TYPES).sort((a, b) => random2(a) - random2(b));
+    const first2 = LOCAL[id];
+    types.splice(types.indexOf(first2), 1);
+    types.unshift(first2);
+    const entry = outbound.length / TAXI + RAMP, back = inbound.length / TAXI + RAMP / 2;
+    let rollAt = (75 + field.pad.first + (id === "ANDERSEN" ? 15 : 0) - 12) / TAXI + RAMP / 2 + 2;
+    for (let i = 0; ; i++) {
+      const type = types[i % types.length], spec = TYPES[type], visit = Math.floor(i / types.length);
+      const [stem, number] = spec.callsign.split(" ");
+      const callsign = stem + " " + (Number(number) + visit);
+      const radioId = visit ? type + "." + visit : type;
+      const braking = 2 * runOut / (spec.over + TAXI);
+      const down = i ? rollAt + (i === 1 ? 225 : 340) + Math.round(205 * random2("approach" + i)) : rollAt - 780;
+      const from2 = down - 240;
+      if (from2 > (world2.duration ?? 86400)) break;
+      const clear = down + braking, parked = clear + back;
+      if (i) rollAt = parked + (i === 1 ? 205 : 45) + Math.round(135 * random2("stop" + i)) + entry + 2;
+      const lift = rollAt + 2 * spec.run / spec.lift;
+      visits.push({ id: "VISIT-" + id + "-" + i, type, callsign, radioId, sequence: i, from: from2, down, clear, parked, taxi: rollAt - 2 - entry, rollAt, lift, until: lift + 170 });
+      slots.push({ arrival: from2, from: down - 35, until: clear + 20, callsign }, { arrival: from2, from: rollAt - 28, until: lift + 15, callsign });
+    }
+    const alert = {
+      outbound: taxiPath([[throat, field.lane], [throat, tw], [link, tw], [link, rw.v], [line, rw.v]]),
+      inbound: taxiPath([[exit - dir * 125, rw.v], [exit, rw.v], [exit, tw], [far2, tw], [far2, field.lane]])
+    };
+    const table = { alert, runOut, field, base: drawnBase({ ...base, id }), dir, runway: name, heading, touch, line, inbound, outbound, visits, slots };
+    cache.set(id, table);
+    return table;
+  }
+  function diverted(sim, base, from2, now = Infinity) {
+    return sim?.diversions?.some((d) => d.base === base && d.from === from2) || from2 <= now && sim?.effects?.some((e) => e.kind === "baseClosed" && e.target === base && e.from <= from2 && from2 < e.until);
+  }
+  function occupied(table, sim, base, now) {
+    const booked = sim.runwaySlots.filter((s) => s.base === base && s.booked <= now && !(s.cancelled <= now));
+    return [...table.slots, ...booked].sort((a, b) => a.from - b.from);
+  }
+  function bookInvestigation(world2, sim, base, t, contactId, awaySeconds) {
+    const table = timetable(world2, base), type = LOCAL[base], spec = TYPES[type];
+    if (!table || !spec || !Number.isFinite(awaySeconds) || awaySeconds <= 0 || sim.effects?.some((e) => e.kind === "baseClosed" && e.target === base && e.from <= t && t < e.until)) return null;
+    const slots = occupied(table, sim, base, t).filter((s) => s.arrival == null || !diverted(sim, base, s.arrival, t));
+    function available(at, lead, tail) {
+      for (const slot of slots) {
+        if (slot.from >= at + tail) break;
+        if (slot.until > at - lead) at = Math.ceil(slot.until + lead);
+      }
+      return at;
+    }
+    const entry = table.alert.outbound.length / TAXI + RAMP + 2;
+    const run = 2 * spec.run / spec.lift;
+    const rollAt = available(Math.ceil(t + entry), 28, run + 15), lift = rollAt + run;
+    const braking = 2 * table.runOut / (spec.over + TAXI);
+    const down = available(lift + Math.max(50, awaySeconds), 35, braking + 20);
+    const clear = down + braking, until = clear + table.alert.inbound.length / TAXI + RAMP / 2;
+    const flights = sim.investigations ?? [];
+    const traffic = [...table.visits, ...flights];
+    const numbers = Array.from({ length: 23 }, (_, i) => 23 - i);
+    const unused = (others) => numbers.find((n) => !others.some((v) => v.radioId === type + "." + n));
+    const sequence = unused(traffic) ?? unused(traffic.filter((v) => v.until > t && v.from < until));
+    if (!sequence) return null;
+    const [stem, number] = spec.callsign.split(" "), callsign = stem + " " + (Number(number) + sequence);
+    const flight = {
+      id: "RESPONSE-" + base + "-" + contactId + "-" + t,
+      contactId,
+      base,
+      type,
+      callsign,
+      radioId: type + "." + sequence,
+      sequence,
+      from: t,
+      taxi: rollAt - entry,
+      rollAt,
+      lift,
+      approach: down - Math.min(240, (down - lift) / 2),
+      down,
+      clear,
+      until
+    };
+    const booking = { base, runway: table.runway, booked: t, callsign };
+    sim.runwaySlots.push(
+      { ...booking, at: rollAt, from: rollAt - 28, until: lift + 15 },
+      { ...booking, at: down, from: down - 35, until: clear + 20 }
+    );
+    (sim.investigations ??= []).push(flight);
+    return flight;
+  }
+  function runwaySlot(world2, sim, asset, now, requested, step, landing = false, legacy = false) {
+    const base = asset.home.id, table = timetable(world2, base);
+    let at = requested, queueFor = null;
+    const lead = landing ? 30 : -12, tail = landing ? base === "ANDERSEN" ? 155 : 120 : 100;
+    if (table) {
+      for (const s of occupied(table, sim, base, now)) {
+        if (s.from >= at + tail) break;
+        if (s.until <= at - lead || s.arrival != null && diverted(sim, base, s.arrival, now)) continue;
+        if (legacy) {
+          if (s.arrival != null) sim.diversions.push({ base, from: s.arrival });
+          continue;
+        }
+        at = Math.ceil((s.until + lead) / step) * step;
+        queueFor = s.callsign;
+      }
+    }
+    return { base, runway: table?.runway, at, from: at - lead, until: at + tail, booked: now, callsign: asset.name, queueFor };
+  }
+  var taxi = (s) => TAXI * (s < RAMP ? s * s / (2 * RAMP) : s - RAMP / 2);
+  function pose(table, visit, t) {
+    const { field, dir, touch, line, inbound, outbound } = table, v = field.runways[0].v;
+    const { down, clear, parked, rollAt, lift } = visit, spec = TYPES[visit.type];
+    const straight = (phase, u2, speed2, pitch = 0) => ({ phase, u: u2, v, speed: speed2, pitch });
+    const along2 = (phase, path2, d, speed2) => {
+      const p = path2.pose(d, 12);
+      return { phase, u: p.x, v: p.z, heading: field.bearing + p.way / RAD8, speed: speed2 };
+    };
+    if (t < down) {
+      const left = (down - t) * spec.over, h = left * FLIGHT.glide;
+      return {
+        ...straight("final", touch - dir * left, spec.over, 1 + 3 * smooth(1 - h / 12)),
+        agl: h < 12 ? h * (0.5 + h / 24) : h,
+        gear: smooth((8500 - left) / 2500)
+      };
+    }
+    if (t < clear) {
+      const s2 = t - down, speed2 = spec.over + (TAXI - spec.over) * s2 / (clear - down);
+      return straight("rollout", touch + dir * (spec.over + speed2) * s2 / 2, speed2, 4 * smooth(1 - s2 / 5));
+    }
+    if (t < parked) return along2("taxi-in", inbound, inbound.length - taxi(parked - t), TAXI * unit4((parked - t) / RAMP));
+    if (t < visit.taxi) return along2("parked", outbound, 0, 0);
+    if (t < rollAt - 2) {
+      const elapsed = t - visit.taxi, left = rollAt - 2 - t;
+      return along2("taxi", outbound, left < RAMP ? outbound.length - taxi(left) : taxi(elapsed), TAXI * unit4(Math.min(elapsed, left) / RAMP));
+    }
+    if (t < rollAt) return straight("lineup", line, 0);
+    if (t < lift) {
+      const speed2 = spec.lift * (t - rollAt) / (lift - rollAt);
+      return straight("roll", line + dir * speed2 * (t - rollAt) / 2, speed2, 8 * smooth(1 - (lift - t) / 4));
+    }
+    const s = t - lift, gain = spec.lift * 0.85, speed = spec.lift + gain * unit4(s / 50);
+    const distance2 = spec.lift * s + gain * (s < 50 ? s * s / 100 : s - 25);
+    const bend = unit4((s - 50) / 35), side2 = -field.side * dir, angle = side2 * 42 * RAD8, radius = speed * 35 / angle;
+    const straightRun = distance2 - Math.max(0, s - 50) * speed, after = Math.max(0, s - 85) * speed;
+    const u = line + dir * (spec.run + straightRun + radius * Math.sin(angle * bend) + after * Math.cos(angle));
+    const slope = Math.tan(spec.climb * RAD8);
+    return {
+      phase: "climb",
+      u,
+      v: v + dir * (radius * (1 - Math.cos(angle * bend)) + after * Math.sin(angle)),
+      agl: slope * (distance2 - 75 * (1 - Math.exp(-distance2 / 75))),
+      speed,
+      gear: 1 - smooth((s - 2) / 9),
+      heading: table.heading + angle * bend / RAD8,
+      pitch: 8 + (spec.climb - 5) * smooth(s / 4),
+      bank: side2 * 17 * smooth(Math.min(s - 48, 87 - s) / 4)
+    };
+  }
+  function trafficAt(world2, sim, t, baseId) {
+    const table = timetable(world2, baseId), out = [];
+    if (!table) return out;
+    function draw(track, visit) {
+      const p = pose(track, visit, t), { id, type, callsign } = visit, agl = p.agl ?? 0;
+      const movement = t < visit.parked ? { approach: visit.from, down: visit.down, exit: visit.clear } : { taxi: Math.max(0, visit.taxi), roll: visit.rollAt, lift: visit.lift };
+      out.push({
+        id,
+        type,
+        callsign,
+        radioId: visit.radioId,
+        sequence: visit.sequence,
+        movement,
+        base: baseId,
+        runway: table.runway,
+        bank: 0,
+        pitch: 0,
+        gear: 1,
+        ...p,
+        ...placeOf2(table.field, table.base, [p.u, p.v]),
+        heading: ((p.heading ?? table.heading) + 360) % 360,
+        alt: (table.field.surface + agl) / 1e3,
+        agl,
+        ground: agl === 0,
+        drawn: true
+      });
+    }
+    for (const visit of table.visits) {
+      if (visit.from > t) break;
+      if (visit.until > t && !diverted(sim, baseId, visit.from)) draw(table, visit);
+    }
+    for (const flight of sim?.investigations ?? []) {
+      if (flight.base !== baseId || t < flight.taxi || t >= flight.until) continue;
+      if (t >= flight.approach) {
+        draw({ ...table, ...table.alert }, { ...flight, from: flight.approach, parked: flight.until });
+      } else if (t < flight.lift + Math.min(170, (flight.down - flight.lift) / 3)) {
+        draw({ ...table, ...table.alert }, { ...flight, down: 0, clear: 0, parked: 0 });
+      }
+    }
+    return out;
+  }
+
+  // visitors.js
+  var lanes = {
+    BASA: [
+      [[38, 0], [34, -253], [44, -282], [80, -306], [101, -311], [948, -311], [1654, -307], [1820, -311], [1850, -334], [1887, -334]],
+      [[2562, 0], [2559, -253], [2543, -286], [2513, -311], [2061, -311], [1960, -311], [1924, -334], [1887, -334]]
+    ],
+    BAUTISTA: [
+      [[20, 0], [-17, -26], [-18, -149], [7, -178], [586, -180], [586, -22], [618, 0], [867, 0], [969, 98], [1050, 100], [1082, 100]],
+      [[2553, 0], [2560, -38], [2530, -56], [2453, -54], [2347, 0], [1207, 0], [1121, 89], [1100, 100], [1082, 100]]
+    ],
+    ANDERSEN: [
+      [[-150, 0], [-152, 143], [-117, 214], [-31, 265], [4, 276], [570, 277], [621, 337], [703, 337]],
+      [[3532, 0], [3531, 211], [3509, 256], [3444, 276], [2139, 274], [1547, 274], [842, 276], [785, 337], [703, 337]]
+    ]
+  };
+  var alertLanes = {
+    BASA: [
+      [...lanes.BASA[0].slice(0, 4), [307, -311], [365, -359]],
+      [...lanes.BASA[1].slice(0, 4), [2340, -311], [2295, -359]]
+    ],
+    BAUTISTA: [
+      [...lanes.BAUTISTA[0].slice(0, 4), [429, -178], [470, -214]],
+      [...lanes.BAUTISTA[1].slice(0, 5), [1470, 0], [1380, -86], [1346, -104], [1250, -104], [1244, -146]]
+    ],
+    ANDERSEN: [
+      [...lanes.ANDERSEN[0].slice(0, 5), [123, 277], [163, 342]],
+      [...lanes.ANDERSEN[1].slice(0, 4), [3058, 275], [2998, 344]]
+    ]
+  };
+  function taxiPath2(points) {
+    const curve = [points[0]];
+    for (let i = 1; i < points.length - 1; i++) {
+      const [u, v] = points[i];
+      const tangent = ([x, y]) => {
+        const gain = Math.min(0.46, 30 / Math.hypot(x - u, y - v));
+        return [(x - u) * gain, (y - v) * gain];
+      };
+      const [a, b] = tangent(points[i - 1]), [c, d] = tangent(points[i + 1]);
+      for (let j = 0; j <= 12; j++) {
+        const p = (1 - j / 12) ** 2, q = (j / 12) ** 2;
+        curve.push([u + p * a + q * c, v + p * b + q * d]);
+      }
+    }
+    return pathOf([...curve, points.at(-1)]);
+  }
+  var routes = /* @__PURE__ */ new Map();
+  function route(field, low, arriving, alert) {
+    const key = [field.id, low, arriving, alert].join("/");
+    if (routes.has(key)) return routes.get(key);
+    const runway = field.runways[0], edge = low ? 0 : -1;
+    const link = field.links.at(edge) - runway.a, throat = field.throats.at(edge) - runway.a;
+    const taxi2 = field.taxiway - runway.v, lane = field.lane - runway.v;
+    const end = [link + (low ? 1 : -1) * (arriving ? 125 : 75), 0];
+    const original = [end, [link, 0], [link, taxi2], [throat, taxi2], [throat, lane]];
+    if (!alert) original.push([(field.throats[0] + field.throats.at(-1)) / 2 - runway.a, lane]);
+    const points = (alert ? alertLanes : lanes)[field.id][low ? 0 : 1];
+    const native = taxiPath2([end, ...points]);
+    const result = { native, length: taxiPath2(original).length };
+    routes.set(key, result);
+    return result;
+  }
+  function ground(field, a, t) {
+    const arriving = a.phase === "taxi-in", low = a.runway === field.runways[0].low !== arriving;
+    const { native, length } = route(field, low, arriving, a.id.startsWith("RESPONSE-"));
+    const seconds = arriving ? t - a.movement.exit : a.movement.roll - 2 - t;
+    const d = a.phase === "parked" ? length : a.speed < 11 && (arriving || seconds > 12) ? length - 6 * a.speed ** 2 / 11 : arriving ? 11 * seconds : seconds < 12 ? 11 * seconds ** 2 / 24 : 11 * (seconds - 6);
+    const pose3 = native.pose(native.length * Math.min(1, Math.max(0, d / length)), 12);
+    return { x: pose3.x, y: pose3.z, yaw: pose3.way * 180 / Math.PI + (arriving ? 0 : 180) };
+  }
+  function lightOffset(id) {
+    let value = 0;
+    for (let i = 0; i < id.length; i++) value = Math.imul(value ^ id.charCodeAt(i), 16777619);
+    return (value >>> 0) % 1200 / 1e3;
+  }
+  function visitors(world2, sim, t, base) {
+    const field = fieldOf(base);
+    if (!field || !lanes[field.id]) return [];
+    const runway = field.runways[0];
+    return trafficAt(world2, sim, t, field.id).map((a) => {
+      const { id, type, pitch, bank, gear, phase, agl, speed } = a;
+      const pose3 = ["taxi", "taxi-in", "parked"].includes(phase) ? ground(field, a, t) : { x: a.u - runway.a, y: a.v - runway.v, yaw: a.heading - field.bearing };
+      return { id, type, phase, ...pose3, pitch, bank, gear, agl, speed, offset: lightOffset(id) };
+    });
+  }
+
+  // flyby.js
+  function flyby(air, view, ref, t, sim) {
+    if (!view.free || view.orbital || view.mode === "SAR" || view.mode === "ISAR") return [];
+    const { free, own } = view;
+    const pass = own && sim?.intercepts?.findLast((c) => c.asset === own && t >= c.t && t < c.t + 70);
+    if (pass) {
+      const others = air.filter((a) => a.id !== pass.patrol && a.id !== pass.patrol + "-2");
+      air = [...others, ...flybyPair(pass, free, view.heading ?? free.yaw, t)];
+    }
+    return air.map((a) => {
+      const { x, z } = toLocal(ref, a);
+      return {
+        id: a.id,
+        type: a.type,
+        x,
+        z,
+        height: a.alt * 1e3 - drop(Math.hypot(x, z)),
+        heading: a.heading,
+        pitch: a.pitch ?? 0,
+        bank: a.bank ?? 0,
+        offset: lightOffset(a.id)
+      };
+    });
+  }
+  function fieldFlyby(sim, t, source, flight) {
+    const field = fieldOf(source.home);
+    if (!field || !sim?.redWatch || !Number.isFinite(flight?.lat) || !Number.isFinite(flight.lon)) return [];
+    const spec = airframeOf(source), heading = flight.heading ?? field.bearing;
+    const agl = Math.max(spec.eye, (flight.agl ?? 0) + spec.eye);
+    const alt = (flight.alt ?? field.surface / 1e3) * 1e3 + spec.eye + spec.nose * Math.sin((flight.pitch ?? 0) * Math.PI / 180);
+    const eye = destination(flight, heading, spec.nose / 1e3);
+    const up = Math.min(1, Math.max(0, (flight.agl ?? 0) / 120));
+    const pitch = -1.2 + (1.2 - horizonDip(Math.max(1, alt)) - 26 * 9 / 64) * up * up * (3 - 2 * up);
+    const cap = agl < 5e3 ? Math.max(800, 30 * agl) : REACH;
+    const out = Math.max(40, Math.min(cap, REACH, groundRange(agl, pitch)));
+    const view = { free: { ...eye, alt, yaw: heading }, own: source.id, heading, at: destination(eye, heading, out / 1e3) };
+    const air = nearbyRed(sim, view, t).redAir || [];
+    const rw = field.runways[0];
+    return flyby(air, view, drawnBase(source.home), t, sim).map((a) => {
+      const [u, v] = toField(field, [a.x, a.z]);
+      return { ...a, x: v - rw.v, z: rw.a - u, height: a.height - field.surface, heading: a.heading - field.bearing };
+    });
+  }
+
+  // src/threat.js
+  var ORBIT_RADIUS_KM = 35;
+  var EDGE_LOSS = 0.6;
+  var ALERT_STEP = 0.08;
+  var READINESS_CAP = 0.95;
+  var OFF_AXIS_DEG = 25;
+  var MASK_FULL_EL = 35;
+  var MASK_MIN_EL = 15;
+  var unit5 = (v) => Math.max(0, Math.min(1, v));
+  var round = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
+  function readinessOf(system, alerts = 0) {
+    return Math.min(READINESS_CAP, (system.readiness ?? 0.7) + ALERT_STEP * alerts * (system.event ? 0 : 1));
+  }
+  function combine(ps) {
+    let q = 1;
+    for (const p of ps) q *= 1 - unit5(p);
+    return 1 - q;
+  }
+  function engagement(systems, station, willingness2, susceptibility = 1, alerts = 0) {
+    const parts = [];
+    for (const s of systems) {
+      const d = km(station, s), range = s.range_km;
+      const geometry = unit5((range - d + ORBIT_RADIUS_KM) / (2 * ORBIT_RADIUS_KM));
+      if (geometry <= 0) continue;
+      const readiness = readinessOf(s, alerts);
+      const rangeFactor = 1 - EDGE_LOSS * Math.min(1, d / range) ** 2, pk = s.pk ?? 0.7;
+      const p = readiness * willingness2 * geometry * pk * rangeFactor * susceptibility;
+      parts.push({
+        id: s.id,
+        name: s.name,
+        kind: s.kind || "sam",
+        p: round(p),
+        readiness: round(readiness, 2),
+        willingness: round(willingness2, 2),
+        geometry: round(geometry, 2),
+        pk,
+        rangeFactor: round(rangeFactor, 2),
+        susceptibility,
+        distanceKm: Math.round(d),
+        rangeKm: Math.round(range),
+        event: !!s.event
+      });
+    }
+    parts.sort((a, b) => b.p - a.p);
+    return { p: round(Math.min(0.97, combine(parts.map((x) => x.p)))), parts };
+  }
+  function explainEngagement(e) {
+    if (!e.parts.length) return "outside every air-defence envelope";
+    const bits = e.parts.map((x) => `${x.name} ${pct(x.p)} (ready ${x.readiness.toFixed(2)} × fire ${x.willingness.toFixed(2)} × in-envelope ${x.geometry.toFixed(2)} × pk ${x.pk.toFixed(2)} × range ${x.rangeFactor.toFixed(2)}` + (x.susceptibility !== 1 ? ` × aircraft ${x.susceptibility.toFixed(2)}` : "") + ")");
+    return bits.join("; ") + (e.parts.length > 1 ? `; combined 1 − Π(1 − p) = ${pct(e.p)}` : "");
+  }
+  var ingressRisk = (p) => 1 - (1 - p) ** 0.5;
+  var hourlyRisk = (p) => 1 - (1 - p) ** (1 / 12);
+  function dazzle(sites, target, sub) {
+    const parts = [];
+    for (const s of sites) {
+      if (s.kind !== "asat_laser") continue;
+      const elevation = lookAngles(s, sub).elevation;
+      const a = lookAngles(target, sub), b = lookAngles(s, sub);
+      const ground2 = km(target, s);
+      const cos = (a.slantKm ** 2 + b.slantKm ** 2 - (2 * 6371.0088 * Math.sin(ground2 / 6371.0088 / 2)) ** 2) / (2 * a.slantKm * b.slantKm);
+      const offAxis = Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI;
+      const mask = unit5((elevation - MASK_MIN_EL) / (MASK_FULL_EL - MASK_MIN_EL));
+      const falloff = Math.exp(-((offAxis / OFF_AXIS_DEG) ** 2));
+      const p = (s.risk ?? 0.3) * mask * falloff;
+      if (p >= 5e-3) parts.push({
+        id: s.id,
+        name: s.name,
+        p: round(p),
+        siteP: s.risk ?? 0.3,
+        elevation: round(elevation, 1),
+        mask: round(mask, 2),
+        offAxis: round(offAxis, 1),
+        falloff: round(falloff, 3),
+        distanceKm: Math.round(ground2)
+      });
+    }
+    parts.sort((a, b) => b.p - a.p);
+    return { p: round(combine(parts.map((x) => x.p))), parts };
+  }
+  function jam(sites, target) {
+    const parts = [];
+    for (const s of sites) {
+      if (s.kind !== "asat_jammer") continue;
+      const d = km(s, target), reach = s.reach_km || 400;
+      const falloff = Math.exp(-((d / reach) ** 2)), p = (s.risk ?? 0.2) * falloff;
+      if (p >= 0.01) parts.push({
+        id: s.id,
+        name: s.name,
+        p: round(p),
+        siteP: s.risk ?? 0.2,
+        distanceKm: Math.round(d),
+        reachKm: Math.round(reach),
+        falloff: round(falloff, 3)
+      });
+    }
+    parts.sort((a, b) => b.p - a.p);
+    return { p: round(combine(parts.map((x) => x.p))), parts };
+  }
+  function pctChange(before, after) {
+    const b = Math.round(before * 100), a = Math.round(after * 100);
+    if (b === a) return `unchanged at ${a}%`;
+    if (b <= 0) return `from 0% to ${a}%`;
+    return `from ${b}% to ${a}%`;
+  }
+
+  // src/tracks.js
+  var KNOT_KMH = 1.852;
+  var FIX_KM = 1;
+  var MIN_BASELINE = 1200;
+  var MAX_BASELINE = 10800;
+  var CMG_STALE = 21600;
+  var CMG_ACCURACY = { deg: 15, kn: 2 };
+  var FIX_TRUE_KM = 3;
+  var FIX_NEAR = 10800;
+  var COMPASS = ["North", "North-east", "East", "South-east", "South", "South-west", "West", "North-west"];
+  var NO_COURSE = "None: stopped or drifting";
+  var SPEEDS = [["Stopped or drifting", 0, 2], ["Under 8 kt", 2, 8], ["8 to 15 kt", 8, 15], ["15 to 25 kt", 15, 25], ["Over 25 kt", 25, 1e9]];
+  var STOPPED_KN = 2;
+  var COURSE_TOLERANCE = 10;
+  var SPEED_TOLERANCE = 1;
+  var RAD9 = Math.PI / 180;
+  var tracksLive = (world2) => !!world2?.meta?.moving_targets;
+  var isMoving = (world2, pir) => tracksLive(world2) && !!pir?.moving && (!!pir.track || !!pir.absent) && !!pir.reports?.length;
+  var partTargets = /* @__PURE__ */ new WeakMap();
+  var inParts = (world2, pir) => tracksLive(world2) && !!pir?.parts;
+  function movingPart(world2, pir) {
+    if (!inParts(world2, pir) || pir.of) return null;
+    let target = partTargets.get(pir);
+    if (!target) {
+      const m = pir.parts.moving;
+      target = {
+        ...pir,
+        id: m.target,
+        of: pir.id,
+        part: m.id,
+        title: m.title,
+        extent_m: m.extent_m,
+        moving: true,
+        motion: m.motion,
+        reports: m.reports,
+        track: m.track,
+        axis: m.axis,
+        leaves: m.leaves ?? null,
+        absent: !m.track,
+        deceivable: false,
+        sorties: [],
+        inject_text: ""
+      };
+      for (const k of ["deadline", "escalated"]) Object.defineProperty(target, k, { get: () => pir[k], enumerable: true });
+      partTargets.set(pir, target);
+    }
+    return target;
+  }
+  var withParts = (world2, pirs) => pirs.flatMap((p) => {
+    const m = movingPart(world2, p);
+    return m ? [p, m] : [p];
+  });
+  var requirementId = (pir) => pir?.of || pir?.id;
+  var afloat = (world2, pir, t) => !isMoving(world2, pir) || !!pir.track && (pir.leaves == null || t == null || t >= pir.leaves);
+  function dtgOf(t) {
+    const s = Math.floor(t), r = (s % 86400 + 86400) % 86400;
+    return "D" + (1 + Math.floor(s / 86400)) + " " + String(Math.floor(r / 3600)).padStart(2, "0") + String(Math.floor(r / 60) % 60).padStart(2, "0") + "Z";
+  }
+  function trackState(track, t) {
+    let i = 0;
+    for (let k = 0; k < track.length - 1; k++) if (track[k].t <= t) i = k;
+    const a = track[i], b = track[i + 1], d = km(a, b), at = positionAt(track, t);
+    return { lat: at.lat, lon: at.lon, course: d > 1e-6 ? bearing(a, b) : 0, kn: d / ((b.t - a.t) / 3600) / KNOT_KMH };
+  }
+  function headingAt(track, t) {
+    let i = 0;
+    for (let k = 0; k < track.length - 1; k++) if (track[k].t <= t) i = k;
+    const leg = (k) => {
+      const a = track[k], b = track[k + 1];
+      return km(a, b) > 1e-6 ? bearing(a, b) : null;
+    };
+    const here = leg(i);
+    if (here == null) return 0;
+    for (const [from2, to, at] of [[i - 1, i, track[i].t], [i, i + 1, track[i + 1].t]]) {
+      if (from2 < 0 || to > track.length - 2) continue;
+      const a = leg(from2), b = leg(to);
+      if (a == null || b == null) continue;
+      const swing = (b - a + 540) % 360 - 180, seconds = Math.max(20, Math.abs(swing) / 1.5), f = (t - at + seconds / 2) / seconds;
+      if (f > 0 && f < 1) return (a + swing * f * f * (3 - 2 * f) + 360) % 360;
+    }
+    return here;
+  }
+  function truthAt(world2, pir, t) {
+    return isMoving(world2, pir) && pir.track ? trackState(pir.track, t) : { lat: pir.lat, lon: pir.lon, course: 0, kn: 0 };
+  }
+  function trafficNear(world2, t, place2, radiusKm) {
+    const out = [];
+    if (!tracksLive(world2)) return out;
+    for (const v of world2.traffic || []) {
+      const route2 = v.route;
+      if (t < route2[0].t || t > route2.at(-1).t) continue;
+      const s = trackState(route2, t);
+      if (km(place2, s) > radiusKm) continue;
+      out.push({ id: v.id, kind: v.kind, L: v.L, tint: v.tint, size: v.size, lat: s.lat, lon: s.lon, course: s.course, kn: s.kn });
+    }
+    return out;
+  }
+  function deadReckon(datum, course3, kn, t) {
+    return destination(datum, course3, kn * KNOT_KMH * Math.max(0, t - datum.at) / 3600);
+  }
+  function fixesAt(fixes, asOf) {
+    const latest = /* @__PURE__ */ new Map();
+    for (const f of [...fixes].sort((a, b) => a.t - b.t)) if (f.t <= asOf) latest.set(f.shot, f);
+    return [...latest.values()].filter((f) => !f.clear).sort((a, b) => a.at - b.at || a.t - b.t);
+  }
+  function fixPair(fixes) {
+    if (fixes.length < 2) return null;
+    const last = fixes.at(-1);
+    for (const f of fixes.slice(0, -1).reverse()) if (last.at - f.at >= MIN_BASELINE && last.at - f.at <= MAX_BASELINE) return [f, last];
+    return null;
+  }
+  function madeGood(a, b) {
+    const d = km(a, b);
+    return { course: d > 1e-6 ? bearing(a, b) : 0, kn: d / ((b.at - a.at) / 3600) / KNOT_KMH };
+  }
+  function contactsAt(contacts, asOf) {
+    const known = [];
+    for (const contact of contacts) {
+      if (contact.t > asOf || contact.void != null && contact.void <= asOf) continue;
+      if (contact.void == null) known.push(contact);
+      else {
+        const { void: laterRejection, ...then } = contact;
+        known.push(then);
+      }
+    }
+    return known.sort((a, b) => a.at - b.at || a.t - b.t);
+  }
+  function estimate(reports, fixes, motion, t, asOf = t, contacts = [], contactKm = FIX_KM) {
+    const known = reports.filter((r) => r.received <= asOf), report = known.at(-1) || reports[0];
+    const held = [...fixesAt(fixes, asOf).map((f) => ({ ...f, kind: "fix" })), ...contactsAt(contacts, asOf).map((c) => ({ ...c, kind: "contact" }))].sort((a, b) => a.at - b.at || (a.kind === "contact" ? 0 : 1) - (b.kind === "contact" ? 0 : 1) || a.t - b.t);
+    const newest = held.at(-1);
+    const datum = newest && newest.at >= report.t ? { kind: newest.kind, id: newest.id, at: newest.at, lat: newest.lat, lon: newest.lon, ...newest.kind === "contact" ? { asset: newest.asset } : {} } : { kind: "report", id: report.id, at: report.t, lat: report.lat, lon: report.lon };
+    const pair = fixPair(held), own = pair && datum.at - pair[1].at <= CMG_STALE;
+    const way = own ? madeGood(...pair) : { course: report.course, kn: report.kn }, acc = own ? CMG_ACCURACY : motion.accuracy;
+    const hours = Math.max(0, t - datum.at) / 3600, start = datum.kind === "report" ? motion.accuracy.km : datum.kind === "contact" ? contactKm : FIX_KM;
+    const growth = Math.hypot(way.kn * Math.sin(acc.deg * RAD9), acc.kn) * KNOT_KMH, farthest = start + motion.top_kn * KNOT_KMH * hours;
+    const at = deadReckon(datum, way.course, way.kn, t);
+    return {
+      lat: at.lat,
+      lon: at.lon,
+      course: way.course,
+      kn: way.kn,
+      by: !own ? "report" : pair.some((p) => p.kind === "fix") ? "fixes" : "contacts",
+      datum,
+      report,
+      radiusKm: Math.min(start + growth * hours, farthest),
+      farthestKm: farthest,
+      age: Math.max(0, t - datum.at)
+    };
+  }
+  function aimer(pir, fixes, contacts = [], contactKm = FIX_KM) {
+    const mine = fixes.filter((f) => f.pir === pir.id), memo = /* @__PURE__ */ new Map();
+    const aim = (t, asOf = t) => {
+      const key = t === asOf ? t : t + "|" + asOf;
+      let e = memo.get(key);
+      if (!e) {
+        if (memo.size > 6e3) memo.clear();
+        memo.set(key, e = estimate(pir.reports, mine, pir.motion, t, asOf, contacts, contactKm));
+      }
+      return e;
+    };
+    aim.forget = () => memo.clear();
+    return aim;
+  }
+  var aimPoint = (target, t) => target.aim ? target.aim(t) : target;
+  function locatedShots(world2, fixes, pirs, asOf = Infinity) {
+    const out = /* @__PURE__ */ new Set();
+    for (const f of fixesAt(fixes || [], asOf)) {
+      const pir = pirs.find((p) => p.id === f.pir);
+      if (pir && isMoving(world2, pir) && afloat(world2, pir, f.at) && km(f, positionAt(pir.track, f.at)) <= FIX_TRUE_KM) out.add(f.shot);
+    }
+    return out;
+  }
+  function courseAnswers(course3, kn) {
+    if (kn < STOPPED_KN) return [NO_COURSE];
+    const out = [];
+    COMPASS.forEach((name, i) => {
+      const off = Math.abs(((course3 - i * 45 + 180) % 360 + 360) % 360 - 180);
+      if (off <= 22.5 + COURSE_TOLERANCE) out.push([off, name]);
+    });
+    return out.sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  }
+  function speedAnswers(kn) {
+    const out = [];
+    for (const [name, lo, hi] of SPEEDS) {
+      const below = lo === STOPPED_KN ? 0.5 : SPEED_TOLERANCE, above = hi === STOPPED_KN ? 0.5 : SPEED_TOLERANCE;
+      if (kn >= lo - below && kn < hi + above) out.push([kn >= lo && kn < hi ? 0 : 1, name]);
+    }
+    return out.sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  }
+  var RANK = { none: 0, detect: 1, identify: 2, classify: 3, target: 4 };
+  function motionKey(world2, fixes, pir, shot, support, asOf = Infinity) {
+    if (!isMoving(world2, pir) || !shot) return null;
+    if (!afloat(world2, pir, shot.t)) return { course: null, kn: null, made: [], image: { course: false, speed: false }, accept: { course: [], speed: [] } };
+    const now = trackState(pir.track, shot.t);
+    const image = !!support && !support.deceived && RANK[support.level] >= RANK.identify;
+    const sound = fixesAt(fixes.filter((f) => f.pir === pir.id), asOf).filter((f) => km(f, positionAt(pir.track, f.at)) <= FIX_TRUE_KM), made = [];
+    for (let i = 0; i < sound.length; i++) for (let j = i + 1; j < sound.length; j++) {
+      const a = sound[i], b = sound[j], gap = b.at - a.at;
+      if (gap < MIN_BASELINE || gap > MAX_BASELINE || shot.t < a.at - FIX_NEAR || shot.t > b.at + FIX_NEAR) continue;
+      made.push({
+        ...madeGood({ ...positionAt(pir.track, a.at), at: a.at }, { ...positionAt(pir.track, b.at), at: b.at }),
+        fixes: [a.id, b.id],
+        off: Math.max(0, a.at - shot.t, shot.t - b.at) + gap / 1e6
+      });
+    }
+    made.sort((x, y) => x.off - y.off);
+    const all = (lists) => [...new Set(lists.flat())];
+    return {
+      course: now.course,
+      kn: now.kn,
+      made,
+      image: { course: image, speed: image },
+      accept: {
+        course: all([image ? courseAnswers(now.course, now.kn) : [], ...made.map((m) => courseAnswers(m.course, m.kn))]),
+        speed: all([image ? speedAnswers(now.kn) : [], ...made.map((m) => speedAnswers(m.kn))])
+      }
+    };
+  }
+  function motionOf(world2, fixes, pir, shot, support, asOf = Infinity) {
+    if (!inParts(world2, pir)) return motionKey(world2, fixes, pir, shot, support, asOf);
+    const target = pir.of ? pir : movingPart(world2, pir);
+    return motionKey(world2, fixes, target, shot, support?.parts ? support.parts[target.part] : support, asOf);
+  }
+  var SEARCH = {
+    satellite: { field: 40, steer: 30 },
+    radarSatellite: { field: 100, steer: 50 },
+    turret: { field: 12, steer: 12 },
+    maritimeRadar: { field: 200, steer: 150 },
+    // AN/ZPY-3, stand-off
+    standoffRadar: { field: 100, steer: 100 },
+    // MP-RTIP, stand-off
+    radar: { field: 60, steer: 60 },
+    // an imaging radar on a close orbit
+    // AN/APY-8 Lynx: a strip laid where the operator asks. Its search band is the strip map's at full performance
+    // (Sandia, DTIC ADA529750, table 1: 7 to 30 km slant range, 5 to 60 degrees depression; GA-ASI's 2023 data sheet
+    // gives the same -5 to -60 degree field of regard): from a Reaper's 7.6 km it reaches from 4.4 km out (60 degrees)
+    // to 29 km (30 km slant), a band 25 km wide on either side. The field is one side's band and the steering the
+    // same, so the crew's sweep (twice the steering) is the band on both sides, and lower down `band` narrows it.
+    tacticalRadar: { field: 25, steer: 25, band: { slantKm: 30, steepest: 60, shallowest: 5 } }
+  };
+  function searchKind(asset, profile, mode = null) {
+    if (asset.kind === "satellite") return asset.sensor === "EO" ? "satellite" : "radarSatellite";
+    const p = typeof profile === "string" ? asset.profiles?.[profile] : profile, m = mode || p?.mode;
+    if (m === "EO" || m === "IR") return "turret";
+    const named = asset.sensors?.find((x) => x.mode === m)?.search;
+    if (named && SEARCH[named]) return named;
+    if (m === "ISAR") return "maritimeRadar";
+    if (m === "SAR") return p?.orbit_km ? "radar" : "standoffRadar";
+    return "turret";
+  }
+  function searchReachKm(asset, profileName, mode = null) {
+    const s = SEARCH[searchKind(asset, profileName, mode)];
+    return s.steer + s.field / 4;
+  }
+  function reportText(report, motion) {
+    if (report.kind === "reckoned") {
+      const at = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? "N" : "S"} ${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? "E" : "W"}`;
+      return `No contact held at sea. If the ships sailed when the indications began, they cleared ${at} about ${dtgOf(report.t)}, ${String(report.course).padStart(3, "0")}° at ${report.kn} kt on the usual departure.
+That is ${report.source}: reckoned, not observed. If they sailed, accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accuracy.kn} kt. Not imagery.`;
+    }
+    if (report.kind === "sighting") {
+      const at = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? "N" : "S"} ${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? "E" : "W"}`;
+      return `Last reported ${at} at ${dtgOf(report.t)}, by ${report.source}; no course or speed given.
+Accuracy about ${motion.accuracy.km} km. Not imagery.`;
+    }
+    const lat = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? "N" : "S"}`, lon = `${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? "E" : "W"}`;
+    const way = report.kn < STOPPED_KN ? "no way on" : `course ${String(report.course).padStart(3, "0")}°, ${report.kn} kt`;
+    return `Last reported ${lat} ${lon} at ${dtgOf(report.t)}, ${way}, by ${report.source}.
+Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accuracy.kn} kt. Not imagery.`;
+  }
+
+  // src/sensors.js
+  var TIERS = ["low", "medium", "high", "very_high"];
+  var LEVELS = ["none", "detect", "identify", "classify", "target"];
+  var TIER_TEXT = { low: "low", medium: "medium", high: "high", very_high: "very high" };
+  var tierRank = (t) => TIERS.indexOf(t);
+  var levelRank = (l) => LEVELS.indexOf(l);
+  function tierOf(gsd) {
+    return gsd < 0.4 ? "very_high" : gsd <= 1 ? "high" : gsd <= 2.5 ? "medium" : "low";
+  }
+  function niirs(gsd) {
+    return Math.max(1, Math.min(8.5, 5 - 3.32 * Math.log10(gsd / 0.63)));
+  }
+  var MODE_TEXT = {
+    EO: "Electro-optical",
+    IR: "Infrared",
+    SAR: "Synthetic aperture radar",
+    ISAR: "Inverse synthetic aperture radar"
+  };
+  var isRadar = (mode) => mode === "SAR" || mode === "ISAR";
+  function isSatellite(a) {
+    return a?.kind === "satellite" && a.side === "blue" && !!a.route?.length;
+  }
+  function isAircraft(a) {
+    return a?.kind === "aircraft" && a.side === "blue" && !!a.profiles;
+  }
+  function collectors(world2) {
+    return [...world2.assets.filter(isAircraft), ...world2.satellites.filter(isSatellite)];
+  }
+  function findCollector(world2, id) {
+    return collectors(world2).find((a) => a.id === id);
+  }
+  var carried = /* @__PURE__ */ new WeakMap();
+  function sensorsOf(collector) {
+    if (!collector) return [];
+    if (collector.sensors?.length) return collector.sensors;
+    let list = carried.get(collector);
+    if (list) return list;
+    list = [];
+    if (collector.kind === "satellite") list.push({ mode: collector.sensor, gsd: collector.gsd });
+    else for (const p of Object.values(collector.profiles || {})) {
+      if (!list.some((x) => x.mode === p.mode)) list.push({ mode: p.mode, gsd: p.gsd, ref_km: p.ref_km, max_km: p.max_km, range_km: p.range_km, land_gsd: p.land_gsd });
+      if (p.night_mode && !list.some((x) => x.mode === p.night_mode)) list.push({ mode: p.night_mode, gsd: p.night_gsd, ref_km: p.ref_km, max_km: p.max_km });
+    }
+    carried.set(collector, list);
+    return list;
+  }
+  var modesOf = (collector) => sensorsOf(collector).map((s) => s.mode);
+  var carries = (collector, mode) => sensorsOf(collector).some((s) => s.mode === mode);
+  var sensorFor = (collector, mode) => sensorsOf(collector).find((s) => s.mode === mode) || null;
+  var carriesCamera = (collector) => modesOf(collector).some((m) => !isRadar(m));
+  var carriesRadar = (collector) => modesOf(collector).some(isRadar);
+  var sensorReach = (sensor) => sensor.range_km || sensor.max_km || sensor.ref_km * 1.7;
+  var longestReach = (asset) => Math.max(0, ...sensorsOf(asset).map(sensorReach));
+  var rules = (world2) => world2.meta.rules || {};
+  var minElevation = (world2, sat) => rules(world2).satellite_min_elevation?.[sat.sensor] ?? 25;
+  var epochOf = (world2) => Date.parse(world2.epoch);
+  function satelliteLook(world2, sat, pir, t, mode = null) {
+    if (mode && mode !== sat.sensor) return { ok: false, reason: "mode" };
+    const at = aimPoint(pir, t), a = lookAngles(at, positionAt(sat.route, t));
+    if (a.elevation < minElevation(world2, sat)) return { ok: false, reason: "below" };
+    const sun = sunElevation(at.lat, at.lon, epochOf(world2) + t * 1e3);
+    mode = sat.sensor;
+    const sin = Math.sin(a.elevation * Math.PI / 180);
+    const gsd = mode === "EO" ? sat.gsd / sin ** 1.3 : sat.gsd;
+    const dark = mode === "EO" && sun < (rules(world2).eo_min_sun_degrees ?? 10);
+    return { ok: true, mode, gsd, tier: tierOf(gsd), ...a, sun, dark };
+  }
+  var passCache = /* @__PURE__ */ new WeakMap();
+  var nodeCache = /* @__PURE__ */ new WeakMap();
+  function revolution(sat, t) {
+    let nodes = nodeCache.get(sat.route);
+    if (!nodes) {
+      nodes = [];
+      for (let i = 1; i < sat.route.length; i++) if (sat.route[i - 1].lat < 0 && sat.route[i].lat >= 0) nodes.push(sat.route[i].t);
+      nodeCache.set(sat.route, nodes);
+    }
+    let n = 0;
+    while (n < nodes.length && nodes[n] <= t) n++;
+    return n;
+  }
+  function peakBetween(elevation, lo, hi) {
+    while (lo < hi) {
+      const mid2 = Math.floor((lo + hi) / 2);
+      if (elevation(mid2 + 1) > elevation(mid2)) lo = mid2 + 1;
+      else hi = mid2;
+    }
+    return { t: lo, e: elevation(lo) };
+  }
+  function passesFor(world2, sat, target, legacy = false) {
+    const min = minElevation(world2, sat);
+    let routeCache = passCache.get(sat.route);
+    if (!routeCache) passCache.set(sat.route, routeCache = { moving: /* @__PURE__ */ new WeakMap(), fixed: /* @__PURE__ */ new Map() });
+    let entries = routeCache.fixed;
+    if (target.aim) {
+      entries = routeCache.moving.get(target.aim);
+      if (!entries) routeCache.moving.set(target.aim, entries = /* @__PURE__ */ new Map());
+    }
+    const key = sat.id + "/" + min + "/" + world2.duration + "/" + legacy + "/" + target.lat + "/" + target.lon;
+    if (entries.has(key)) return entries.get(key);
+    const el = (t) => lookAngles(aimPoint(target, t), positionAt(sat.route, t)).elevation;
+    function edge(outside, inside, rising) {
+      const keepVisible = rising || !legacy;
+      let drawStart;
+      for (let i = 0; i < (legacy ? 8 : 18); i++) {
+        const mid2 = (outside + inside) / 2;
+        const visible = el(mid2) >= min;
+        if (visible === keepVisible) inside = mid2;
+        else outside = mid2;
+        if (rising && i === 7) drawStart = Math.round(inside);
+      }
+      const time = legacy ? Math.round(inside) : rising ? Math.ceil(inside * 1e3) / 1e3 : Math.floor(inside * 1e3) / 1e3;
+      return rising ? { start: time, ...legacy || target.aim ? {} : { drawStart } } : time;
+    }
+    const passes = [];
+    function close(open3, end, peak) {
+      if (!legacy && peak.i != null) {
+        const refined = peakBetween(el, route2[Math.max(0, peak.i - 1)].t, route2[Math.min(route2.length - 1, peak.i + 1)].t);
+        if (refined.e > peak.e) peak = refined;
+      }
+      const pass = { sat: sat.id, ...open3, end, tca: peak.t, maxElevation: peak.e };
+      if (target.aim) pass.key = "rev" + revolution(sat, pass.tca);
+      passes.push(pass);
+    }
+    function graze(start, end) {
+      const peak = peakBetween(el, start, end);
+      if (peak.e >= min) close(edge(start, peak.t, true), edge(end, peak.t, false), peak);
+    }
+    let open2 = null, best = null;
+    const route2 = sat.route;
+    let before = -Infinity, previous = -Infinity;
+    for (let i = 0; i < route2.length; i++) {
+      const p = route2[i], prior = route2[i - 1];
+      const e = lookAngles(aimPoint(target, p.t), p).elevation;
+      if (e >= min) {
+        if (!open2) open2 = prior ? edge(prior.t, p.t, true) : { start: p.t };
+        if (!best || e > best.e) best = { t: p.t, e, i };
+      } else if (open2) {
+        close(open2, edge(p.t, prior.t, false), best);
+        open2 = best = null;
+      } else if (!legacy && prior && previous >= before && previous > e && previous > 0) {
+        graze(route2[Math.max(0, i - 2)].t, p.t);
+      }
+      before = previous;
+      previous = e;
+    }
+    if (open2) close(open2, world2.duration, best);
+    else if (!legacy && route2.length > 1 && previous >= before && previous > 0)
+      graze(route2.at(-2).t, route2.at(-1).t);
+    entries.set(key, passes);
+    return passes;
+  }
+  function accessList(world2, pir, from2 = 0, to = world2.duration) {
+    const out = [];
+    for (const sat of world2.satellites.filter(isSatellite)) {
+      for (const pass of passesFor(world2, sat, pir)) {
+        if (pass.end <= from2 || pass.start >= to) continue;
+        const look = satelliteLook(world2, sat, pir, pass.tca);
+        out.push({ ...pass, mode: sat.sensor, national: !!sat.national, dark: !!look.dark, gsd: look.gsd, tier: look.tier });
+      }
+    }
+    return out.sort((a, b) => a.start - b.start);
+  }
+  var reachOf = (profile) => profile.range_km || profile.max_km || profile.ref_km * 1.7;
+  function standardMode(world2, profile, point, t) {
+    if (profile.mode !== "EO" || !profile.night_mode) return profile.mode;
+    return sunElevation(point.lat, point.lon, epochOf(world2) + t * 1e3) < (rules(world2).eo_min_sun_degrees ?? 10) ? profile.night_mode : "EO";
+  }
+  var sharpnessOf = (sensor, slantKm, ship = false) => !isRadar(sensor.mode) ? sensor.gsd * Math.max(0.6, slantKm / sensor.ref_km) : sensor.mode === "ISAR" && !ship ? sensor.land_gsd : sensor.gsd;
+  var belowHorizon = (a) => a.elevation < 1;
+  var outOfRange = (sensor, a) => a.slantKm > (isRadar(sensor.mode) ? sensor.range_km : sensorReach(sensor));
+  var tooSteep = (sensor, a) => sensor.max_el != null && a.elevation > sensor.max_el;
+  function clampAircraftPan(asset, from2, mode, cue, pan) {
+    if (!pan.x && !pan.z) return pan;
+    const sensor = sensorFor(asset, mode);
+    if (!sensor) return { x: 0, z: 0 };
+    const radar2 = isRadar(mode);
+    const allowed = (fraction) => {
+      const a = lookAngles(toGeo(cue, pan.x * fraction, pan.z * fraction), from2);
+      return !belowHorizon(a) && !outOfRange(sensor, a) && !(radar2 && tooSteep(sensor, a));
+    };
+    if (allowed(1)) return pan;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 18; i++) {
+      const mid2 = (lo + hi) / 2;
+      if (allowed(mid2)) lo = mid2;
+      else hi = mid2;
+    }
+    return { x: pan.x * lo, z: pan.z * lo };
+  }
+  function sensorLook(world2, sensor, angles, sun, ship = false) {
+    const mode = sensor.mode;
+    if (!isRadar(mode)) {
+      if (outOfRange(sensor, angles)) return { ok: false, reason: "range", why: `beyond the camera's ${Math.round(sensorReach(sensor))} km` };
+      const gsd2 = sharpnessOf(sensor, angles.slantKm);
+      return { ok: true, mode, gsd: gsd2, tier: tierOf(gsd2), dark: mode === "EO" && sun < (rules(world2).eo_min_sun_degrees ?? 10) };
+    }
+    if (outOfRange(sensor, angles)) return { ok: false, reason: "range", why: `beyond the radar's ${Math.round(sensor.range_km)} km` };
+    if (tooSteep(sensor, angles)) return { ok: false, reason: "steep", why: `too steep for the radar (over ${sensor.max_el}°)` };
+    const gsd = sharpnessOf(sensor, angles.slantKm, ship);
+    return { ok: true, mode, gsd, tier: tierOf(gsd), dark: false };
+  }
+  function aircraftLook(world2, asset, at, profileName, pir, t, mode = null) {
+    const profile = asset.profiles[profileName];
+    if (!profile || !(at.alt > 0.05)) return { ok: false, reason: "ground", why: "too low to collect on the target" };
+    const point = aimPoint(pir, t), a = lookAngles(point, at);
+    if (belowHorizon(a)) return { ok: false, reason: "horizon" };
+    const sun = sunElevation(point.lat, point.lon, epochOf(world2) + t * 1e3);
+    const sensor = sensorFor(asset, mode || standardMode(world2, profile, point, t));
+    if (!sensor) return { ok: false, reason: "mode", ...a };
+    const look = sensorLook(world2, sensor, a, sun, !!pir.isar_target);
+    return look.ok ? { ...look, ...a, sun } : { ...look, ...a };
+  }
+  function modeOptions(world2, asset, at, profileName, pir, t) {
+    const profile = asset.profiles?.[profileName], point = pir ? aimPoint(pir, t) : null;
+    const usual = profile && point ? standardMode(world2, profile, point, t) : profile?.mode;
+    return sensorsOf(asset).map((sensor) => {
+      const look = profile && pir && at ? aircraftLook(world2, asset, at, profileName, pir, t, sensor.mode) : null;
+      return {
+        mode: sensor.mode,
+        label: sensor.label || MODE_TEXT[sensor.mode],
+        usual: sensor.mode === usual,
+        ok: !look || look.ok,
+        dark: !!look?.dark,
+        why: !look || look.ok ? look?.dark ? "no daylight at the target" : "" : look.why || (look.reason === "horizon" ? "target below the horizon" : "no look from here")
+      };
+    });
+  }
+  var RES_FOR_LEVEL = { identify: "medium", classify: "high", target: "very_high" };
+  function resolutionLevel(pir, mode, tier) {
+    const radar2 = isRadar(mode);
+    let level;
+    if (radar2) {
+      const can = mode === "ISAR" ? pir.isar_identifies : pir.sar_identifies;
+      level = tierRank(tier) >= tierRank("medium") && (can || pir.level === "identify" && mode === "SAR") ? "identify" : tierRank(tier) >= tierRank(pir.detect_res === "medium" ? "medium" : "low") ? "detect" : "none";
+    } else {
+      level = "none";
+      if (tierRank(tier) >= tierRank(pir.detect_res)) level = "detect";
+      for (const [l, res] of Object.entries(RES_FOR_LEVEL)) if (tierRank(tier) >= tierRank(res)) level = l;
+      if (mode === "IR" && levelRank(level) > levelRank("identify")) level = LEVELS[levelRank(level) - 1];
+    }
+    return level;
+  }
+  function supportOf(pir, shot) {
+    if (!pir?.parts || !shot) return rate(pir, shot, shot?.visible ?? 0, true);
+    const moving = shot.pir ? shot.pir === pir.parts.moving.target : !!pir.of;
+    const own = rate(pir, shot, shot.visible ?? 0, !moving), other = rate(pir, shot, shot.also ?? 0, moving);
+    const best = levelRank(other.level) > levelRank(own.level) ? other : own;
+    return { ...best, parts: { [pir.parts[moving ? "moving" : "fixed"].id]: own, [pir.parts[moving ? "fixed" : "moving"].id]: other } };
+  }
+  function rate(pir, shot, visible, covered) {
+    const none = { level: "none", meets: false, readings: [], deceived: false, why: "" };
+    if (!shot || shot.bumped) return { ...none, why: "not collected" };
+    const fx = shot.fx || {};
+    if (shot.dark) return { ...none, why: "no daylight at the target" };
+    if ((fx.dazzle || 0) >= 0.5) return { ...none, why: "sensor dazzled" };
+    if ((fx.jam || 0) >= 0.5) return { ...none, why: "radar jammed" };
+    if (visible < 0.25) return { ...none, why: "target obscured or out of frame" };
+    const tier = tierOf(shot.gsd), radar2 = isRadar(shot.mode);
+    let level = resolutionLevel(pir, shot.mode, tier);
+    if (visible < 0.6 && levelRank(level) > levelRank("detect")) level = "detect";
+    const deceived = covered && !!fx.ccd && !radar2;
+    if (deceived) level = levelRank(level) >= levelRank("detect") ? "detect" : "none";
+    if (level === "none") return { ...none, why: "too coarse to show the activity" };
+    const identified = levelRank(level) >= levelRank("identify");
+    return {
+      level,
+      deceived,
+      meets: !deceived && levelRank(level) >= levelRank(pir.level),
+      // what a careful analyst can defensibly report from this image
+      readings: identified ? [pir.reading, "CONSISTENT"] : ["CONSISTENT"],
+      certainty: !identified ? "POSSIBLE" : radar2 || shot.mode === "IR" || levelRank(level) < levelRank(pir.level) ? "PROBABLE" : "CONFIRMED",
+      why: deceived ? "camouflage, concealment and deception over the target" : ""
     };
   }
 
@@ -1661,29 +2976,13 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     return picked;
   }
 
-  // src/intercept.js
-  function challengingPatrol(sim, at, t) {
-    if (!at?.order || at.lost || at.damaged || at.alt < 1 || !["station", "transit"].includes(at.phase)) return null;
-    let nearest2 = null, range = 56;
-    for (const f of sim.redWatch?.fighters || []) {
-      if (t < f.from || t >= f.until) continue;
-      const fighter = scoutAt(f, t);
-      if (!fighter) continue;
-      const distance2 = Math.hypot(km(fighter, at), fighter.alt - at.alt);
-      if (distance2 > range) continue;
-      nearest2 = f.id;
-      range = distance2;
-    }
-    return nearest2;
-  }
-
   // src/crew.js
   var NUMBER = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight"];
   var COMPASS2 = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
   var compass = (deg2) => COMPASS2[Math.round((deg2 % 360 + 360) % 360 / 45) % 8];
   var place = (p) => `${Math.abs(p.lat).toFixed(2)}°${p.lat >= 0 ? "N" : "S"} ${Math.abs(p.lon).toFixed(2)}°${p.lon >= 0 ? "E" : "W"}`;
-  var turn = (a, b) => Math.abs((a - b + 540) % 360 - 180);
-  var RAD4 = Math.PI / 180;
+  var turn2 = (a, b) => Math.abs((a - b + 540) % 360 - 180);
+  var RAD10 = Math.PI / 180;
   var KNOT_MS = 1852 / 3600;
   var companyWords = (n) => `${NUMBER[n] ?? n} vessels in company`;
   var toldBy = (pir) => pir.reports?.[0]?.kind === "reckoned" ? `the reckoning for ${pir.id}` : pir.reports?.[0]?.kind === "sighting" ? `the last sighting of ${pir.id}` : `the last report of ${pir.id}`;
@@ -1713,7 +3012,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     const h = Math.max(0, altKm);
     width = Math.min(width, 2 * 4.12 * Math.sqrt(h * 1e3));
     if (row.band) {
-      const near = h / Math.tan(row.band.steepest * RAD4), far2 = Math.min(Math.sqrt(Math.max(0, row.band.slantKm ** 2 - h * h)), h / Math.tan(row.band.shallowest * RAD4));
+      const near = h / Math.tan(row.band.steepest * RAD10), far2 = Math.min(Math.sqrt(Math.max(0, row.band.slantKm ** 2 - h * h)), h / Math.tan(row.band.shallowest * RAD10));
       width = Math.min(width, 2 * Math.max(0, far2 - near));
     }
     return width;
@@ -1722,7 +3021,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     const figures = world2.meta.crew.examine;
     if (kind === "turret") return 2 * Math.PI * radiusKm * figures.pass_orbits / asset.speed_kmh * 3600;
     const track = figures.track[kind] || figures.track.radar, dv = (world2.meta.crew.company[kind] || world2.meta.crew.company.radar).kn * KNOT_MS;
-    const sigma = Math.hypot(track.fix_m, rangeKm * 1e3 * Math.tan(track.azimuth_deg * RAD4));
+    const sigma = Math.hypot(track.fix_m, rangeKm * 1e3 * Math.tan(track.azimuth_deg * RAD10));
     return Math.max(2 * track.revisit_s, (sigma * Math.sqrt(12 * track.revisit_s) / dv) ** (2 / 3));
   }
   function lookSeconds(world2, asset, profileName, radiusKm) {
@@ -1774,7 +3073,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
   }
   function candidates2(world2, pir, centre, radiusKm, kind, t, reach = () => true) {
     const rule = world2.meta.crew.detect[kind] || world2.meta.crew.detect.turret, n = pir.motion.company || 2, out = [];
-    const alike = (v, o) => rule.deg == null || (Math.max(v.kn, o.kn) < STOPPED_KN || turn(v.course, o.course) <= rule.deg) && Math.abs(v.kn - o.kn) <= rule.kn;
+    const alike = (v, o) => rule.deg == null || (Math.max(v.kn, o.kn) < STOPPED_KN || turn2(v.course, o.course) <= rule.deg) && Math.abs(v.kn - o.kn) <= rule.kn;
     const truth = afloat(world2, pir, t) ? trackState(pir.track, t) : null;
     if (truth && km(centre, truth) <= radiusKm && reach(truth)) out.push({ key: "S", subject: true, lat: truth.lat, lon: truth.lon, course: truth.course, kn: truth.kn, spanKm: 0, count: n });
     const seen = trafficNear(world2, t, centre, radiusKm + rule.km).filter((v) => reach(v)), keys = /* @__PURE__ */ new Set();
@@ -1808,7 +3107,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     const group = cand.ids.map((id) => world2.traffic.find((v) => v.id === id)).filter((v) => v && t >= v.route[0].t && t <= v.route.at(-1).t).map((v) => trackState(v.route, t));
     if (group.length < n) return { ...cand, together: false, spanKm: Infinity };
     const span2 = Math.max(...group.map((g) => km(group[0], g)));
-    const together = group.every((g) => km(group[0], g) <= rule.km && (Math.max(group[0].kn, g.kn) < STOPPED_KN || turn(group[0].course, g.course) <= rule.deg) && Math.abs(group[0].kn - g.kn) <= rule.kn);
+    const together = group.every((g) => km(group[0], g) <= rule.km && (Math.max(group[0].kn, g.kn) < STOPPED_KN || turn2(group[0].course, g.course) <= rule.deg) && Math.abs(group[0].kn - g.kn) <= rule.kn);
     return { ...cand, lat: group.reduce((s, g) => s + g.lat, 0) / n, lon: group.reduce((s, g) => s + g.lon, 0) / n, course: group[0].course, kn: group[0].kn, spanKm: span2, together };
   }
   function makeCrews(world2, sim, ctx) {
@@ -2334,1026 +3633,6 @@ The estimate is dead-reckoned from that report.`,
     const report = latest?.void > t ? { ...latest } : latest;
     if (report !== latest) delete report.void;
     return { n: hold.n, asset: hold.asset, pir: hold.pir, from: hold.from, by: hold.by, foundBy: hold.foundBy, report };
-  }
-
-  // src/climb.js
-  var OLD_RAMP = 600;
-  var lawOf = (asset) => asset.climb || { cruise_km: asset.cruise_alt_km, ramp: OLD_RAMP };
-  function climbHeight(law, fromKm, seconds) {
-    const top = law.cruise_km;
-    const h0 = Math.min(Math.max(fromKm, 0), top);
-    if (h0 >= top || !(seconds > 0)) return h0;
-    if (law.ramp) return Math.min(top, h0 + top * seconds / law.ramp);
-    const H = top * 1e3, k = law.k_per_s, end = law.top_mps / k, u0 = H - h0 * 1e3 + end, u = u0 * Math.exp(-k * seconds);
-    return u <= end ? top : (H + end - u) / 1e3;
-  }
-  function secondsToCruise(law, fromKm = 0) {
-    const top = law.cruise_km, h0 = Math.min(Math.max(fromKm, 0), top);
-    if (h0 >= top) return 0;
-    if (law.ramp) return (top - h0) / top * law.ramp;
-    const H = top * 1e3, k = law.k_per_s, end = law.top_mps / k;
-    return Math.log((H - h0 * 1e3 + end) / end) / k;
-  }
-  function homeHeight(law, climbing, fromKm, since, toGo) {
-    if (law.ramp) return climbing;
-    const steady = law.descent_mps * Math.max(0, toGo) / 1e3, steep = fromKm - law.fastest_mps * Math.max(0, since) / 1e3;
-    return Math.max(0, Math.min(climbing, Math.max(steady, steep)));
-  }
-
-  // src/field-anchors.js
-  var RAD5 = Math.PI / 180;
-  var EARTH = 63710088e-1;
-  var SURVEYED = {
-    // 03/21 at Floridablanca. u runs from the 21 end to the south-west. The runway lies at 46 to 47 m for all but its last 300 m.
-    BASA: { area: "basa", runway: "04/22", ends: [[120.498103, 14.997427], [120.486795, 14.975658]], ground: 46.5 },
-    // 09/27 at Puerto Princesa. u runs east. The runway falls from 20 m in the town to 6 m at the shore: this is its middle.
-    BAUTISTA: { area: "bautista", runway: "09/27", ends: [[118.746894, 9.742646], [118.771103, 9.741593]], ground: 13.4 },
-    // 06R/24L on Guam's northern plateau, the southern of two. u runs to the north-east. The runway climbs from 162 m to
-    // 184 m: this is its mean. The other, 06L/24R, lies 555 m north of it; the model has it 760 m north.
-    ANDERSEN: { area: "guam", runway: "6R/24L", ends: [[144.914021, 13.574277], [144.94531, 13.587989]], ground: 168.5 }
-  };
-  function distance([a, b], [c, d]) {
-    const h = Math.sin((d - b) * RAD5 / 2) ** 2 + Math.cos(b * RAD5) * Math.cos(d * RAD5) * Math.sin((c - a) * RAD5 / 2) ** 2;
-    return 2 * EARTH * Math.asin(Math.sqrt(h));
-  }
-  function course2([a, b], [c, d]) {
-    const y = Math.sin((c - a) * RAD5) * Math.cos(d * RAD5), x = Math.cos(b * RAD5) * Math.sin(d * RAD5) - Math.sin(b * RAD5) * Math.cos(d * RAD5) * Math.cos((c - a) * RAD5);
-    return (Math.atan2(y, x) / RAD5 + 360) % 360;
-  }
-  function from([lon, lat], way, metres) {
-    const d = metres / EARTH, p = lat * RAD5, q = Math.asin(Math.sin(p) * Math.cos(d) + Math.cos(p) * Math.sin(d) * Math.cos(way * RAD5));
-    return [lon + Math.atan2(Math.sin(way * RAD5) * Math.sin(d) * Math.cos(p), Math.cos(d) - Math.sin(p) * Math.sin(q)) / RAD5, q / RAD5];
-  }
-  function surveyedRunway(id) {
-    const { ends: [a, b], ground } = SURVEYED[id], length = distance(a, b), middle = from(a, course2(a, b), length / 2);
-    return { length, bearing: course2(middle, b), middle, ground };
-  }
-  var anchors = /* @__PURE__ */ new Map();
-  function anchorField(id, u, v) {
-    const { middle, bearing: bearing2 } = surveyedRunway(id), [lon, lat] = from(middle, bearing2 + 180 + Math.atan2(v, u) / RAD5, Math.hypot(u, v));
-    const anchor = Object.freeze({ id, lat, lon });
-    anchors.set(id, anchor);
-    return anchor;
-  }
-  var drawnBase = (base) => anchors.get(base?.id ?? base) ?? base;
-
-  // src/blue-bases.js
-  var RAD6 = Math.PI / 180;
-  var [ANDERSEN, BASA, BAUTISTA] = ["ANDERSEN", "BASA", "BAUTISTA"].map(surveyedRunway);
-  var FIELDS = {
-    // Andersen Air Force Base, Guam: two parallel runways, 06L/24R (3,218 m) and 06R/24L (3,409 m), on the limestone
-    // plateau at the island's north end, 162 to 184 m above the sea; the long main apron and the base lie south of them.
-    ANDERSEN: {
-      id: "ANDERSEN",
-      bearing: ANDERSEN.bearing,
-      ruled: { bearing: 66, elevation: 188, surface: 188.3 },
-      elevation: ANDERSEN.ground,
-      surface: ANDERSEN.ground + 0.3,
-      pad: { pitch: 62, bays: 4, lane: 69, first: 70 },
-      runways: [{ v: 380, a: -1705, b: 1705, width: 61, low: "06R", high: "24L" }, { v: -380, a: -1609, b: 1609, width: 61, low: "06L", high: "24R" }],
-      taxiway: 570,
-      links: [-1665, -900, 0, 900, 1665],
-      side: 1,
-      apron: { a: -1500, b: 1300, near: 640, far: 930 },
-      lane: 668,
-      back: 880,
-      throats: [-1380, -700, 0, 700, 1180],
-      stands: [[-1230, 780], [-1110, 780], [-990, 780], [-870, 780]],
-      spacing: 120,
-      // (the north side: the cross taxiways to the far runway, its own taxiway and the north ramp)
-      north: { taxiway: -570, cross: [-1560, 0, 1560], apron: { a: -700, b: 300, near: -640, far: -860 } }
-    },
-    // Basa Air Base, Floridablanca, Pampanga: one runway, 03/21, on the plain below Mount Arayat; the base and its
-    // aprons are south-east of the strip. Local u runs towards the south-west from the 21 threshold.
-    BASA: {
-      id: "BASA",
-      bearing: BASA.bearing,
-      ruled: { bearing: 208, elevation: 3.4, surface: 3.7 },
-      elevation: BASA.ground,
-      surface: BASA.ground + 0.3,
-      pad: { pitch: 40, bays: 4, lane: 62, first: 56 },
-      runways: [{ v: 0, a: -1300, b: 1300, width: 45, low: "21", high: "03" }],
-      taxiway: -170,
-      links: [-1262, -500, 300, 1262],
-      side: -1,
-      apron: { a: -560, b: 520, near: -225, far: -430 },
-      lane: -248,
-      back: -402,
-      throats: [-500, 300],
-      stands: [[-330, -325], [-250, -325], [-170, -325], [-90, -325]],
-      spacing: 80
-    },
-    // Antonio Bautista Air Base, Puerto Princesa, Palawan: the air force's side of Puerto Princesa's one runway,
-    // 09/27, which runs from the town to the shore of the Sulu Sea; the airport terminal is on the north side.
-    BAUTISTA: {
-      id: "BAUTISTA",
-      bearing: BAUTISTA.bearing,
-      ruled: { bearing: 89, elevation: 3, surface: 3.3 },
-      elevation: BAUTISTA.ground,
-      surface: BAUTISTA.ground + 0.3,
-      pad: { pitch: 40, bays: 3, lane: 54, first: 56 },
-      runways: [{ v: 0, a: -1500, b: 1100, width: 45, low: "09", high: "27" }],
-      taxiway: 150,
-      links: [-1462, -400, 500, 1062],
-      side: 1,
-      apron: { a: -330, b: 560, near: 200, far: 395 },
-      lane: 222,
-      back: 372,
-      throats: [-250, 500],
-      stands: [[40, 297], [120, 297], [200, 297]],
-      spacing: 80,
-      civil: { apron: { a: -760, b: -120, near: -150, far: -330 }, links: [-640, -220] }
-    }
-  };
-  for (const { id, runways: [rw] } of Object.values(FIELDS)) anchorField(id, (rw.a + rw.b) / 2, rw.v);
-  var fieldOf = (base) => FIELDS[base?.id || base] || null;
-  var ruledFields = Object.fromEntries(Object.entries(FIELDS).map(([id, f]) => [id, { ...f, ...f.ruled }]));
-  var layoutOf = (home, ruled = false) => ruled ? { field: ruledFields[home?.id] || null, base: home } : { field: fieldOf(home), base: drawnBase(home) };
-  function toSite(field, [u, v]) {
-    const b = field.bearing * RAD6;
-    return [u * Math.sin(b) + v * Math.cos(b), -u * Math.cos(b) + v * Math.sin(b)];
-  }
-  var AIRFRAMES = {
-    MQ9: { push: 1.45, unstick: 58, over: 56, brake: 1.5, turn: 1500, climb: 5, sink: 14, nose: 4.4, eye: 1.15, span: 20, length: 11 },
-    MQ4: { push: 1.9, unstick: 70, over: 64, brake: 1.4, turn: 2600, climb: 9, sink: 19, nose: 6.2, eye: 1.3, span: 39.9, length: 14.5 },
-    RQ4: { push: 2, unstick: 68, over: 62, brake: 1.4, turn: 2600, climb: 11, sink: 19, nose: 6.2, eye: 1.3, span: 39.9, length: 14.5 },
-    RQ170: { push: 2.3, unstick: 72, over: 66, brake: 1.9, turn: 2400, climb: 8, sink: 18, nose: 1.9, eye: 1, span: 11.6, length: 4.5 },
-    RQ180: { push: 2, unstick: 76, over: 68, brake: 1.6, turn: 3200, climb: 9, sink: 19, nose: 5.5, eye: 1.4, span: 40, length: 14 }
-  };
-  function typeOf(asset) {
-    const tag = String(asset.roster?.id ?? asset.id ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-    return Object.keys(AIRFRAMES).sort((a, b) => b.length - a.length).find((k) => tag.startsWith(k)) || "MQ9";
-  }
-  var airframeOf = (asset) => AIRFRAMES[typeOf(asset)];
-  function standOf(world2, asset) {
-    const field = fieldOf(asset.home);
-    if (!field) return null;
-    const mates = world2.assets.filter((a) => a.home?.id === asset.home.id && a.kind !== "satellite"), i = Math.max(0, mates.findIndex((a) => a.id === asset.id));
-    const stand = field.stands[i % field.stands.length];
-    return { u: stand[0], v: stand[1], index: i % field.stands.length };
-  }
-  function runwayInUse(field, wind) {
-    const w = (field.ruled ?? field).bearing * RAD6, wu = (wind?.x || 0) * Math.sin(w) - (wind?.z || 0) * Math.cos(w), dir = wu > 0 || !wu && field.bearing >= 180 ? -1 : 1, rw = field.runways[0];
-    return { dir, name: dir > 0 ? rw.low : rw.high, heading: (field.bearing + (dir > 0 ? 0 : 180)) % 360, headwind: -wu * dir };
-  }
-  var LINE_UP = 55;
-  var AIM_POINT = 320;
-  function wayIn(field, stand, dir, touch, stop) {
-    const rw = field.runways[0], ahead = field.links.filter((l) => (l - stop) * dir >= 30), off = ahead.length ? dir > 0 ? Math.min(...ahead) : Math.max(...ahead) : dir > 0 ? field.links.at(-1) : field.links[0];
-    const throat = nearest(field.throats, stand.u + (off - stand.u) * 0.2), beside = stand.u + (throat > stand.u ? 1 : -1) * field.spacing / 2;
-    return { off, points: [[touch, rw.v], [off - dir * 30, rw.v], [off, rw.v + field.side * 30], [off, field.taxiway], [throat, field.taxiway], [throat, field.lane], [beside, field.lane], [beside, field.back], [stand.u, field.back], [stand.u, stand.v]] };
-  }
-  function padOf(field, dir) {
-    const rw = field.runways[0], s = field.side, P = field.pad, link = dir > 0 ? field.links[0] : field.links.at(-1);
-    const lane = rw.v + s * (rw.width / 2 + P.lane), edge = field.taxiway - s * 11.5, bayV = (lane + edge) / 2 + s * 2;
-    const bays = Array.from({ length: P.bays }, (_, i) => ({
-      u: link + dir * (P.first + i * P.pitch),
-      v: bayV,
-      index: i,
-      // (it stands facing outward and toward the runway, half-way between the two)
-      heading: field.bearing + (dir > 0 ? 180 : 0) + (dir > 0 ? 1 : -1) * s * 45
-    }));
-    const far2 = link + dir * (P.first + (P.bays - 1) * P.pitch + P.pitch * 0.9);
-    return { link, lane, bayV, bays, dir, box: [Math.min(link, far2), Math.min(lane - s * 13, edge), Math.max(link, far2), Math.max(lane - s * 13, edge)] };
-  }
-  function bayOf(field, dir, index) {
-    const pad = padOf(field, dir);
-    return pad.bays[index % pad.bays.length];
-  }
-  function wayOn(field, bay, dir) {
-    const rw = field.runways[0], s = field.side, pad = padOf(field, dir), end = dir > 0 ? rw.a : rw.b, slant = Math.abs(bay.v - pad.lane), r = 30;
-    const start = dir > 0 ? Math.max(end + LINE_UP, pad.link + r + 12) : Math.min(end - LINE_UP, pad.link - r - 12);
-    const round3 = Array.from({ length: 9 }, (_, i) => {
-      const a = i / 8 * Math.PI / 2;
-      return [pad.link + dir * r * (1 - Math.cos(a)), rw.v + s * r * (1 - Math.sin(a))];
-    });
-    return { start, points: [[bay.u, bay.v], [bay.u - dir * slant, pad.lane], [pad.link + dir * 12, pad.lane], [pad.link, pad.lane - s * 12], ...round3, [start, rw.v]] };
-  }
-  function wayToPad(field, stand, bay, dir) {
-    const slant = Math.abs(field.taxiway - bay.v), turnIn = bay.u + dir * slant, throat = nearest(field.throats, stand.u + (turnIn - stand.u) * 0.2);
-    return { points: [[stand.u, stand.v], [stand.u, field.lane], [throat, field.lane], [throat, field.taxiway], [turnIn, field.taxiway], [bay.u, bay.v]] };
-  }
-  function wayFromPad(field, stand, bay, dir) {
-    const s = field.side, pad = padOf(field, dir), slant = Math.abs(bay.v - pad.lane), throat = nearest(field.throats, stand.u + (pad.link - stand.u) * 0.2), beside = stand.u + (throat > stand.u ? 1 : -1) * field.spacing / 2;
-    return { points: [[bay.u, bay.v], [bay.u - dir * slant, pad.lane], [pad.link + dir * 12, pad.lane], [pad.link, pad.lane + s * 12], [pad.link, field.taxiway], [throat, field.taxiway], [throat, field.lane], [beside, field.lane], [beside, field.back], [stand.u, field.back], [stand.u, stand.v]] };
-  }
-  var nearest = (list, to) => list.reduce((best, x) => Math.abs(x - to) < Math.abs(best - to) ? x : best, list[0]);
-
-  // src/star-catalogue.js
-  var RAD7 = Math.PI / 180;
-  var TAU2 = 2 * Math.PI;
-
-  // src/weather-visuals.js
-  function steeringWind(weather, lat) {
-    const x = weather.flow.u * 111200 * Math.cos(lat * Math.PI / 180) / 3600;
-    const z = -weather.flow.v * 111200 / 3600;
-    return { x, z, baseSpeed: Math.hypot(x, z) };
-  }
-
-  // src/departure-heights.js
-  var per = 400;
-  var side = 192;
-  var fields = {
-    "BASA": {
-      "west": 48100,
-      "south": 5898,
-      "data": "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CwsLCgkJCQkIBwcGBgUFBAQEAwMDAwICAgEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQAAAAAAAAAAAAABAQEAAQEAAAAAAAEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQAAAAAAAAAAAAABAgQFBQkIBQkLCwgICQgJDA4QERQXFRIVGR0dHRwbFxcXFhEQDA0OFRYTEBMSDBMXFhUQEhIPEBMTExEPDgwMDAoKCwsKCQkICAgHBwYGBQUEBAQEAwMCAgICAgEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAEAAAAAAAAAAAAAAAAAAQEAAAEAAQEBAQEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAwMFBQIJCQsLCwgICw0LDQ0QERQVEhEVGRobHR0aGRUXFhANCw0LExUTEBQUDhEVFRMRDxIPDw8RERAPDgwLDAoKCgoJCQgICAcHBgUFBQUEBAQEAwMCAgIBAQEBAQEBAQEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAAEAAAAAAAAAAAAAAAAAAAEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQIDBQcICQsLCgYJDxITEBAOEBESEBETFBocHR0aGBUWFhENCg0MDxMSEBITDg8SExIQDg4ODQ4PEBAPDQwMCwkJCQkICAgHBwcGBgUFBQUEBAMDAwMCAgIBAQEBAQEBAQABAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAAEBAAEBAAAAAAAAAAAAAAAAAAABAQAAAAAAAAAAAAAAAAAAAAAAAQEBAQAAAQIDBgcHBwMECgkLERIUFRAQDxAQDxARFRscHBwaFhQVFRIOCgwMCxISDRESEA4QEhEODg4OCgwNDg4ODQwLCwkICAgIBwcHBwYGBQUFBAQEAwMDAwICAgIBAQEBAQEBAQEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAAAAAAABAQEAAAAAAAAAAAABAQEBAQEBAAAAAAAAAAAAAAABAQEBAQABAQEBAQEBAQIECgkOERIbGxQRERAPDhATFhkeHhwZFhMTFBMQCwkJCg8RDg8SEAkPEBAQDAgNDQkMCw4ODAwLCQkICAcHBwYGBgYFBQUEBAQDAwMCAgICAgEBAQEBAQEAAQEBAQEBAAEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEAAAAAAAAAAAAAAAAAAAABAQEBAQEAAAABAQEBAAAAAAAAAAAAAQEBAQEBAAAAAAAAAAAAAQEBAQEBAAEBAQIBAQEDCQsMDAsKEhQXFhUVFhMPDhAVFR0pKiIaFhUREhQUEAsIBwsPDgwNDAkOEBAQDgcMDAgKCwwMDAsKCQgIBwcGBgYFBQUFBAQDAwMDAwICAgICAQEBAQEBAQEAAAABAQEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEAAAAAAAAAAAAAAAAAAAAAAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAEBAAAAAAAAAAEBAQEBAQEBAQEBAQEBAQEDDg4NDg0MEhQXFxQcHBMQEBIUFB8rLygfFRUUEBUWEg0JBggPDwsMDAcODQ4ODQcLDAgJCwsLCwoJCQgGBgYGBQUEBQUEBAQDAwMDAgICAgICAQEBAQEBAQEBAAABAQEAAAAAAAAAAAAAAAAAAAAAAAEBAAAAAAAAAAAAAAEBAAAAAAAAAAAAAAAAAAAAAQEBAAEBAQAAAAAAAAAAAAAAAAAAAAAAAQEBAAAAAAAAAAIBAQEBAQEBAQEBAQEBAQcHCw0QEA4OEhIVFRIXFxIRFBQRFx8qLisaExUUEBUWFBAKBgYNDgsMDAYNDQwNDAoHCgkHCQoKCwoICAgHBQYFBQUEBAQEBAQEAwMCAgICAQICAQEBAQEBAQEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAEBAAAAAAAAAAAAAAEBAAAAAAAAAAAAAAAAAQAAAQEBAQABAQEAAAAAAAAAAAAAAAAAAAABAQEBAAAAAAAAAQYGAQEBAQEBAQEBAQEBBQkJDBARFhYVFRIQEBEQDgwQExMTFxceJSEXEBUUDhMUFBAOBwYICgcLCwcMDAoLCwkFCgkFCQkICQgIBwcHBQUEBAQEAwMDAwMDAgICAgICAQEBAQEBAQEBAQEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAQEAAAAAAAAAAAEBAQAAAAAAAAAAAAABAQEAAAABAQEAAQEBAQEAAAAAAAAAAAAAAAABAQEBAAAAAAAABAsMBAEBAQEBAQEBAQEBBQYKDQ8TGBYXFxIQEREQDAwREhIRFBYUFhUSDxMRDRMUEhENCwcFBgULCgYLCwgJCgkECAcDCAgICAgIBgYGBQQDBAQDAwMDAwMCAgICAQIBAQEBAQEBAQEBAQEBAQEBAQABAAAAAAAAAAAAAAAAAAAAAAABAQEBAAAAAAAAAAABAQAAAAAAAAAAAAABAQAAAAEBAQEBAQEBAQEAAAAAAAAAAAAAAAAAAQEBAAAAAAAABAoMDAQBAQEBAQEBBQgKCQUKDRESEhYXExIQDw8NDA0PEhIRExUSDg8NEBAPDBITExAPDAgFAwUKCAQKCwsKCAcDCAcGBAcHBwcGBgQFBQQDAwMDAgICAgICAgIBAQECAQEBAQEBAQEBAQEBAQEBAQABAQEAAAAAAAAAAAAAAAAAAAAAAAEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQEBAQABAQABAAAAAAAAAAAAAAAAAAEBAAAAAAAAAQYMDAkBAQEBAQEBBQkMDAgLDRARExUWExISEA8NDA4REQ8PERIPDg4PEA8MDxISDw4PDAoIBAQICAQGCgoKBgYDBwcHAgYGBgYGBQQEBAQDAwMDAgICAgICAgEBAQECAQEBAQEBAQEBAQEBAQEBAQABAQEAAAAAAAAAAAAAAAEBAAAAAAABAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQABAQAAAQEAAAAAAAAAAAAAAAAAAAEBAAAAAAAAAAEGCwsEAQEBAQUFCQkJCgoMDxAREhISExQUEQ8LDxAQEQ8OEBAPDQ0PEA8KDxAQDwwNDgwMBgMICQgEBwgJBgMCBwcGAwMFBQUFBQQDAwMDAwMDAgICAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQAAAQEAAAAAAAAAAAAAAAEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEAAQEAAAAAAAAAAAAAAAAAAAABAAAAAAAABAcICg0JAwEBAgoLDA0ODAsLCwsOEBAODhkZEg4OEBAQEA8ODg4ODA0PDgwLDw8MCw0LDQwMCQQECQgHAgQGBgMCBwcFAgIFBQUFBQMDAgIDAwICAgICAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEAAAAAAQEAAAEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAAEBAAAAAAAAAAAAAAAAAAABAAAAAAAABQsPDxEQCgEBAgkLDg4ODg4NDg8QEAwMDhMTDw4OEBAQDw4NDQ0MCg8PDAkKDAwKCgwLCwoKCAMCBggIBgIDBgUCBQYEAgIEBAQEAwMCAgICAgICAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAAAAABAQABAQAAAAEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAAEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAQsPEBQUDQIBAQkNDg4MDg4MDg8PDwkKDQ8ODwsJEBAPDw8ODgoJDA8PDAkJDAsKCggICQgJBwMDAgUGBgMCBQQCBQYEAgIEBAQDAwMCAgICAgICAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQAAAQEBAQEBAQAAAAABAAABAQAAAAAAAAAAAAEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAEBAQABAQEBAAAAAAAAAAAAAAEBAAEBAAAAAQgQFRYWEwYBAQcLDAwMDg0MDA0MCQoMEBAPDAoHDRAQEA8NDQwJCg4ODAgGCAkIBQQFAwQDAwkJBQIDAgICBAMCBAUEAgEDBAQDAgICAgICAgEBAgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQABAQEAAQEAAQEBAAAAAAAAAAEBAAAAAAAAAAAAAAEBAQAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQAAAQEBAAAAAAAAAAAAAAEBAQEBAQEBAQMLFhcYFQ0EAQEBAwcMDQgGBgcHCQ4OEBAPDQkIDxARERAODQwKDAsMDAgGBgcGBAUDBQoKCQkJBgQCBgYEAgICAwUEAgECAgMDAgECAgICAQEBAQEBAQEBAgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEAAAEAAAAAAAAAAAAAAQEAAAAAAAAAAAAAAAAAAAAAAQEAAAAAAAAAAAAAAAAAAAABAQAAAAAAAQEBAQEBAAAAAAAAAAAAAAEBAQEDAgEBAgINFhgYFxMMAwEBAQICAgQMDA0OEREODg4NDQoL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"
-    },
-    "BAUTISTA": {
-      "west": 47407,
-      "south": 3800,
-      "data": "CwoKCQgIBwYGBgUFBQUFBgYGBgUFBQQEBAQEAwMDAwMCAgICAgICAgIBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADg4LCggIBwYGBgUFBgYGBgYFBQUFBQQEBAQEAwMEBAMBAgICAgIBAQEBAQEAAAEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEQ4NCgkIBwYGBQYGBgYGBgYGBQUFBQUEBAMDAwMEBAMCAQECAgICAgICAQEBAgIBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFhAQDgoJCAcGBgYGBgYGBgYGBQUFBQUEBAMDAwMDAwMCAgICAgICAgICAQECAgIBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFxcTERAJCAcGBgcHBwYGBgYGBgYFBQQEBwcFBAMCAwMCAgICAgICAgICAgICAgECAgEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICAXERAKCAcGBwcHBwcGBgcHBgcHBQQEBwcHBgQDAgIDAwICAgEBAgICAgICAgECAgEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJSUZEw4KCAcHBwcHBwcHBwcHBgcHBQQEBQcHBgUDAwMDAwMCAgIBAQICAgICAgIBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKiUZEw4JCQgICAgIBwcHBwYGBQUGBgUEBAQEBQUDAwMDAwMCAgIBAgICAgICAgICAgEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKiAZDQ0ODg0KCAgICAgHBwYGBQYICAYGBgYEBAQEAwMDAwMCAgIBAgICAgICAgICAgEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIhsREBQUEg0LCAgICAgHBwcHBggICAYHBwYGBAQEBAMDAwMDAgIBAQECAgICAgICAgICAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAExIVFxgYExENCQgICAgJCQgHBwgIBwcJCQkHBQQEBAQEBAMDAwMCAgEBAgICAQEBAQICAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHh4eHRgYExEQCQwMCgwODggHBwcHBwcJCQkHBQQEBQUEBAMDAwMCAgIBAgIBAQEBAQICAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKiMeHRcXERAQDRERDA0PDwoJCQgIBwcHBgYFBQQEBQUEBAMDAwMDAwIBAQEBAQEBAgICAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKiMVFhYQEBANDxERDRAQDwoLDAwJCAgGBgUFBQQFBQUEAwMDAwMDAwICAgEBAQEBAgICAgICAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGxkaGxsZERISEQ8MEBISDw8PDwwLCwgHBgUFBQUFBQUEAwMDAwMDAwMCAgICAgEBAQICAgICAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHR0gIiIcGBkZGA8OEBISDQ8RFBQODgsJBwYGBgYHBwYEBAMDAwMDAwMDAwMCAgIBAQICAgICAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALCwrIyIcHR4eGBQSEhISEQ0RFBQVFRQPCggGBgYHBwYEBAMDAwMDAgMDAwMCAgIBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALCwrIxkfJiYfFRQVFRIREQ0SFhYVFRQRDwgGBgUHBwUFBAQDAwMDAwMDAwMCAgEBAQECAgIBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMikkHyYrKycfFRwcGhIRERESFhYTExMRDwkJCQkHBQUFBAQDAwMDAwMDAwMCAgIBAQECAgIBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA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AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQYNEhIODBISDREWGBgXFxYQBwUFBQUGBgQEBAQCAwMEBAMDBwcEBAMEBgcHBgUEBAQEAgEAAQEBAAAAAAAAAAAAAQEAAAAAAAAAAAAAAAAAAAAAAAAAAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQUFBQcHCA4OCgoSGBgVEg8LCAcHBwcFBQUEBAQDAwYGBAMDBwcEBAMEBQYGBQMDAwICAgEAAQEBAAAAAAAAAAAAAgIBAAAAAAAAAAAAAAAAAAAAAAAAAAEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQIECAoKBQgRFxcVEgwLCwcHCAkJCQUEBAQEBQYGBAMDBQUFBAQEBAQEBAQEAgICAgEBAQEBAQEBAQAAAAAAAgIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAgIBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEGBgYEBQ0QEhIPDwkLCwcICQwMCQgJCgoFBwcGBAMEBQYGBAQEBAQEBAUFAwUFAgEBAQEBAQICAgAAAAAAAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEBAgICAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEGBgIBBQ0QEhIKCQgICAgJCxAQEBQVFQsHDQ0KBgQEBQYGBQUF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"
-    },
-    "ANDERSEN": {
-      "west": 57875,
-      "south": 5336,
-      "data": "EREPDAoJDQ4ODQwLCQgIBgYHBgQDAgIEAwgICAoLDQ0LBQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw0MCgkIDQ4ODQwLCQgIBwYFBgYDAgUFCAgICwsNDQ0IBQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw8MCgcKCw0NDQwLCQkHBgYDBgYCAwYHCAgLCwwMDQ0GAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw8MCgkJCgoLCwoJCQkHBQQGBgMDBggICAgMCwsMDAYEAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgwLCQcICQkKCgoIBwYGBgUGBgMFBwgICQoKCgsLCQQDAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgoKCQgICQkJCQkIBgUFBQQDBQQFBwcLCwoKCgsLCAQEAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgsKCQgFCAgICAcFBQQEBQQDBQcJCgsLCwoKCwwMCQQEAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw0LCggHBwcFBQUFBAUGBQQDBwkMDAwMCwoKCwwMCwYEAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw0LCggIBQQFBgYFBwcGBQQFCwkNDQwLCgoKCwsMCwgFAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwwLCAgIBgYGBgYFBwcFBAoKDAoLDAwLCQoLCwwMCwYFAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAsJCAcHBgUGBgYFBgYFBQoKCgoKDAwLCQoLCwwMBgMCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACQkICAgHBQUFBQUGBgUFBQkKCgoLDAwLCgoLCwsIBAMDAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACgkJCAcHBwcGBQUGBgUFBQcLCgsMCwsLCgoICwoFBAMDAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACQkICAgGBwcGBgYGBgYGBggLDAsMDAsLCgkKCgkHBAQDAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACggHBwgGBQYGBwYHBgcHCAsMDAwMCwsLCwoLCwwMCQgFAgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACwgICAcGBQYGBQYHBwsKCAsLCwwMCwsLCwoLCwwMDAwHBAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACwkJCAgGBgYHBwgICQ0NCwwMDAsLCwsHCQoKCwwMDAsIBQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACwoKCAcGBQYICwwKDBERDgwMDAoKCgkHCQoKCwsLCgoHBQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgsKCgkJBwcIDA4ODRISDw8ODgsJCAUFBgkJCQkKCgkIBAMCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEREQDwwKCwsMDQ8QEBISEQ8PDQkHBwcGBgcHBwgICAgJCAMCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAERMUFBEPDwwODxAQEBISEA4ODAYHCAgICAUGBwcHCAgJCAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADxIUFhUSDxISEA8PDxAODgwJCQUICAgICAYICAcGBgYGAwEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADhIUFhcWFBUTDw4ODQsKCgoIBgcJCAcHBwYHBwYHCAgHBwQEAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADBAQFhcWFRQSDxERDwwLCQcGBggJCAcHBwYFCAgICAgICAgJCQUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACwsNDhQWExMRDxISEQ4MCggGBQkJCQcHBwYGCAkICAcICAkJCgoBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACgsNDhEREBAPERMTExAQDAkJCgoKCQcGBgQHCAgICAgICQkJCgoBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACgsMCQ4QERERFBYWExAQDAkNDQsKCQcGBwgICQkICAgJCQkJCQUEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAoJCAoPERMUFBUVExEMCgsNDQwLCggGCAgJCQkJCAgICgkKCgcFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQHCQ0QEBQVFRMQEA8MDg4MDQwLCwgICAkJCQkJCAgICgoKCQkHBwIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABgYJCwwREA8PDxAQCw0REA8PDg4ODQsKCwsKCgoJCQkICQoKCgoKCgUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABgcIEBATExEODAwQEBEREBAQDw8PDwwNDQwLCgoJCQkJCQkJCgoIBQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAYIEB0cHBQODgwRExISERAQDw8PDw4ODg4MCgkJCQkJCQoJCQUCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAYIEh4dHBcODgsWFhMTERAPDw4PDw4PDg4MCgoKCAkJCQkJBQUCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQYKEB0dGhgWFxQWFhQTEhALCwsODQoODg0NDAwLCQgIAwQGBAMCAgEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQgMEB0eHBwYGBYTExMSEA4MDQ0NBwgMDQ0NDQ0LCQUFBQYGBgUFBQQEBAMCBQUFAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwgKEx0dHR0ZGBgTDw4PDw4QEA4NDQsGCgsLCwsKBgcHBgUGBgYFBQYGBwcHBwgIBQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAgMExUZHR0aHx8cGRYPDg4QEA8NCwkIBgkJCQcGBggHBgUFBgYFBQUGBwcICAkKBgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAoMDw8UGh0dHx8eGxgXEhEPDg0KCwoJBgUICAYHBwcGBgYGBgYGBgUGBwcICAgKCgYBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAoLCw8TGh4fHx0eGxkXFBEODAoICQkGCAgHBAQHBwcHBgYGBgYGBgYHBwcICAgKCwYBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAkKCw4QExwdHxwXFxYUEhANCgoKCwoICgoJBgYHBwcHBQUGBgYGBgYHBwcICAkKCwsEAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABgYJCg0PEhkZGhoXExASEgwKDA0MCwsLCgoJBwcHBwYGBQUFBQYFBgYFBgcICAkKCwsGAgICAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwgJCgwMDhQVFhgYExEOCwwMDA0MDAsLCgoIBgcGBgYGBgUFBQUFBgYGBgcICAkKCwsHBAkJCQcBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwgJCgsLDA4QExgYEA8PDQ4NDg4ODQ0JBwYHBgYFBgYFBgYFBQQEBAYGBgcHCAkKCgoJCgoJCgkEAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwgJBwoLDA8TFhcVExISEhAQEREPDg4KBwcHBwYGBgYGBwcGBQQFBQYGBwcHBwgICQkJCgoJCgoFAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAYGCQkMDQ8TFhYUExISExMSExQTEg0HBwcHBwYGBgYGBgUEBQUFBgYGBwcHBwgJCQkJCgoJCgsLAgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwYICAgMDA0OERMTExISExQUFRUVEwsHBgYGBgUGBwcGBgMEBQYGBgYHBwcHCAgJCQkJCQkKCgsLCwMDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAUHBwgKDA0NERETExMRERMTFRUVEgkHBgYGBgYFBwcEBAQFBQYFBgUGBgYHCAgICQkICQkKCgsLCwcFAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgIHCgoLCw0NDBIUFBIQERISDQkPDwkGBQUFBgYHBgUEBAMFBQUFBQUGBwcHBwgICAgICQkKCgoLCwsLBQIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgIHCQoKCgoJChITExISFBQVFBAKCwcGBQYGBgYGBAQEBAQEBAQEBAUGBwcHBwcHCAgICQkKCgoLDAwMCwYGBAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQICBAkKCQgHCAcOEhISFBQVFRALCAYGBQYHBgUDAwMDBAQEBAUFBgcHBwcHBwcICAgJCAkKCgoLDAwNDAwLCAcEAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEBAgcJCAcGBgcKDhITExMUEgsJCAYGBgYHBgICAgICAwQEBAUGBggICAcHCAgICAkJCQkKCgsLDAwMDAwNDQ0MCQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAECAgUFBgYICxITExAPDAYGBgYGBgYGAQICAgIDBAQFBQYGBwgICAcICAgICAoKCgoKCgsLDAwNDQ0NDQ0NDQIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQQEAgIHCg4REQ8NBwYGBgYGBgYEAQICAwQFBQUGBgcHCAcICAgJCQkICQkKCwsKCgsLDA0NDQ0NDQ0ODAYCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDAQEBAggMDAoJBgYGBgYGBgUBAQMDBAUFBgYHBwcICAgICAkJCQkJCQoKCwsLCwsLDA0NDQ0NDQ0ODAYDAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICAAAAAQMGCQkFBQYGBgYFAQEBAQMEBQUGBgcHBwcICAgICAkJCQkJCgoKCwwMDA0MDAwMDQ0NDg4OCAYEAgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFBQICAQEBAQEBAQEBAQEBBQUGBgYHBwgICAgICAgJCQkJCgsLDAwMDQ0NDQwMDQ0ODg8PDwcFAwICAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIBAAAAAAABAQEBAQAAAAEFBgYGBwcICAgICQkJCQkKCwsMDA0PDw8PDg0NDQ0ODw8QEAcFBQUEAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAgMDAwcICAgICQkJCQkKCwwMDA0RExMTEQ4NDQ4ODw8PDwcGBgYGAwEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQECAgIDBwgICAkJCQkKCwwNDQ0RExQUFBMPDg0ODw8PDw8IBwYGBgYCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQECAgMDAwQHCAgJCQkJCgsMDA0QExQVFRQQDg0ODg4PEBAPCQcGDg4JAwIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAgECAwMEBAQEBggICQkJCgoLDA0OERMVFRQQDw4NDg4PDw8QEA4KDg8ODAgHBwUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAgECAwMEBAQEBQUGCAkJCQoLDAwNDhATFBQQEA4NDg4ODw8PDw8QEA8PDw8PCAgFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAgICAwMEBAQEBAUFBgcJCQsLDAwNDQ4PEBAQEA4PDw8PDw8PDw8QEBAQEBAPDwcGBQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAwMDAwMEBAQEBQUFBQUFBQkLDAwMDA0ODw8QEA4PDw8PDw8ODw4PDxAQEREREREIBQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADBAMEBAMDBAQEBQUFBQUFBQYHCgsMDAwLCwwLCwsKCw0PDw4NDg4PDxAQEREREhMRCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBAUFBQUFBAEDAwMFBQYGBgYGBggJCAkJCQkKCgoKCgkKCgsLDA4ODg8QERISEhMSDQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQUFBQYGAwEBAQIBAwQFBgYGBgYHCAkJCQoKCwsLCgoLCwoKCwwMDQ4OEBISEhEREQkDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAgUFAQAAAAABAQIDBwcHBwcHCAkJCQoLCwsMDAsLCwsLCwsMDQ0OEBASEhEREREKAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQIDBwcHBwcICAkJCQoLCwsLCwsLCwsMDAwMDQ0NDxAQERERERERBwQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEDBggICAgICAkJCQoKCgsLDAwMDAwMDAwNDQ0NDg8PEBAREREREQ0LCwQBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDCAgICAgICQkJCgoKCwsLDAwMDQ0NDQwNDQ0NDQ4ODxAQERISEhIRERERCwMBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDCAkICAgJCQkKCgoLCwsLDAwMDQ4ODQ0NDQ0NDQ4ODw8QERISEhMTExMSEgsEAwMBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIDBgkJCQkJCQkKCgsLCwwMDA0NDQ4PDg4NDg4ODQ4ODg8PEBISExMTExMTExIKCAQDAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIECAkJCQkJCgoKCgsLDAwMDA0NDg4PDg4ODg4ODw8ODg4PDxESEhMUFBMTExIUFA0EAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkJCAkJCQkJCgoKCwwMDAwMDA0ODg4ODQ4ODg4ODw8ODg4PDhESEhMUFBMTFBUVFBMHAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgJCQkJCQkJCgoLCwwLCwwMDA0ODg4NDg4ODg8PDw8ODg4ODg8SExMTExMTFRYWFRQNBAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAoKCQkJCQkJCgoKCwsMDA0NDQ0NDg4ODg4PDw8PDw8ODg0NDg8QEhMTExITFhgYGBcWEwUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABgwLCgoKCQkKCgoLCwsMDA0NDQ0ODg4PDw8PDw8PDw8ODg4ODg4OEBITExMVGRkZGhkXFQwBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwwMCwoKCQkJCgoLCwwMDAwNDQ0ODg4PDw8PDw8PDw8PEBAPDw4PEBAREhIWGRkZGhkWFAwBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAsMDAsKCgkJCgsLCwwMDQwNDQ0ODg8PDw8PDxAQEBAQERAQEBAQEBESExQWGBgZGRgVFA4BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHCwsKCgoKCgsLDAwNDQ0NDQ0NDg4ODw8QERISEhITEhEREBERERESExUWFxcXFxUVExEDAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQgLCwsKCgwMCw0NDQ0NDQ0ODg8PDw8REhMTExMTExERERERERESExMUFRUVFRUUEhEJAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgsLCwsLDAwMCw0NDQ0NDQ4ODg8PERESEhMTExMUFBERERERERESExMTExMUFBMTExQQBwEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwMCwwMCwwMDAwNDQ0NDQ4ODg8PERISExMUExISEhERERERERESExMTExMTEhETFBQTEgQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwMDAwMCwwMDAwNDQ0MDA0ODg8PERISExMUExIREhERERESEhESExMTExISEhERExMTEhABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIHDAwMCwsLCwwNDQ0MDA0ODg8PEBESExMTExISEhISEhMTExITFBQTEhISERERERISERABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICBwwMDAwMDA0MDQ0MDQ0ODg8QEBESExMSERISEhISExQUFBMTFBQTExERERAQEBAPDw8BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAgwMDAwMDQ0NDAwMDg4ODg8QERESEhISERESEhITFBQVFBQUFBMSEhEREREQEBAPDg4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAsMDAwMDA0NDQ0MDQ4ODg8QEBERERESEhISEhMUFBQVFBQUFBMSEREREREREBAPDgsBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkLCwwMDA0NDQ0MDQ8PDg8PEBEQEREREhISExQTFBQUFBQUExIRERERERERERAPDgwBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJDAwMDQ0NDQ0MDg8PDg8PEBEQERERERESExQUFBQUFBQUExIREREREREREREQDg0CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICwwNDQ0NDQ0NDg8PDw8PDxAQERERERISExITFBQUFBMTExIREREREREREREQDw4NBQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBwwNDAwNDQ0NDg8PDw8PDw8QEREREhISExMTExQUExISEhEREhEREBEREREREBAPDgYBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQwMDAwMDA0NDg8PDw8PEA8PEBEREhISEhMTExQUExISEREREhIRERAREREREREQEA4EAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMLCwwMDA0ODw8PDxAQDw8PEREREhISExMTFBQTEREREBAREhIRERERERISEhISEBAJAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACQsMDQ4PDw8PEBAQEBAQERIREhISEhMTExMREBAQEBARERERERERERISExMTExEQAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAwMDg8PDw8PDxAQEBAQEREREhISExMTExIQEBAQEBERERERERERERESEhMTExMRBwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACg0NDg4PDw8QEBAQEBAPERERERESExMSEQ8PEBAQERERERERERERERESEhMTExMSCQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQ0NDQ4PDw8PEBAPEBAPEBAQERERERERDxAQEBAQERERERAQERERERESEhITExMTEQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIHDQ4ODxAQEBAQEBAPEBAQEBAQEBEPDxAQEBAQEBAQEBAQEBERERESEhITExMTEQQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEHDQ4ODxAQEBAQEBAQEBAQDxAQEA8PDw8QEBAQEBARERERERERERISEhMTExMTEQ0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDQ4PDxAQEBAQEBAQEBAQEBAQEA4PDw8PDxAQEBARERISEhISExISExMTFBQTEhIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACDg4PEBAQEBAQEBAQEBAQEBAPDw4PDw8PDxAREhISEhISEhITExITExMUFBQTEhIFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADDhAQEBAQEBAREBAQEBAQEBAPDw8PEBAQEA8REgoJCAgNDQ8PCQsMCwkJCwkICQkCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADDhAQERERERAREBAQEBAQEBAPDw8QEBAQDwoJBwMDAgICAwMBAgYGAwIBAQECAgIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACDxAQEREREBAQEBAQEBAQEBAPDxAQEBAQCwgEAgICAgEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIDxAQEREREREQEBAQEBAQEA8PEBAQEBAQBwQDAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEHEBARERERERAQEBAQEBAQDw8PEBAQEBAKBwQCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDEBAREREREBAQEBAREREQDg8PEBAQEA4HBgMDAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDDRARERAQEBAQEBAQEREQDw8QEBAQEA4HBAMCAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADDRARERAQEBAQEREQEBAQDxAQEBAQEREHBAMCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADDw8QERAQDw8QEBEREBAPEBAQEBAQEREIAwIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADDxARERAQEBAQEBEREBAPEBAQEBEREhEHAwEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADCBEREREREBAQEBAQEA8QEBEREREREg8FAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAxERERESEhEQEBAQEA8QEREREREREg0CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgURERESEhERERAQEBAQERISEREREQkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMPEhIRERISEhERERERERIREQcDAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDhERERISEhISERIREREREQMCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAwSEhISEhISEhISERAQDgIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgsSERMTExMSEhISEhAGAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcRERMTExMSEhISERADAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMICxITExMTEhEREQ8DAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADBwsPExMSEREOBwMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAwcLEREREQwDAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgMFEBAQBQMBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICAwMCAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-    }
-  };
-
-  // src/blue-flight.js
-  var FLIGHT = {
-    startUp: 50,
-    hold: 2,
-    taxi: 8.5,
-    taxiPush: 0.55,
-    // seconds of engine start; seconds lined up before the run; taxi speed and its acceleration
-    enter: 11,
-    enterPush: 1,
-    // the speed and acceleration of an aircraft cleared onto the runway from the pad
-    climbOut: 2200,
-    // metres flown straight ahead after leaving the ground before the turn on course
-    fastest: 1.3,
-    // times the rules' speed that the drawn aircraft may fly to make its join
-    joinFrom: 180,
-    joinBy: 1200,
-    leaveFrom: 300,
-    leaveBy: 2100,
-    step: 30,
-    // seconds: the search for the join after the run starts and the leaving before touchdown
-    glideFrom: 9e3,
-    glide: Math.tan(3 * Math.PI / 180),
-    flare: 9,
-    // the final approach: three degrees for the last nine kilometres, rounded out over the last metres of height
-    shutDown: 45,
-    // seconds to shut down
-    initialClimb: 120,
-    // climb clear of the field before changing the drawn departure
-    abortBefore: 40,
-    // before braking for the first exit must begin on any field
-    circuit: 600,
-    // minimum runway release to recovery for a committed takeoff
-    abandon: 420,
-    // a sortie shorter than this never leaves the ground
-    radarOn: 600
-    // metres above the field below which an imaging radar is not transmitting
-  };
-  var RAD8 = Math.PI / 180;
-  var G = 9.81;
-  var KT = 1.9438;
-  var AIR = /* @__PURE__ */ new Set(["transit", "station", "hold", "holding", "rtb"]);
-  var unit4 = (v) => Math.max(0, Math.min(1, v));
-  var turn2 = (a) => (a % 360 + 540) % 360 - 180;
-  function pathOf(points) {
-    const run = [0];
-    for (let i = 1; i < points.length; i++) run.push(run[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
-    const length = run.at(-1);
-    const at = (d) => {
-      const s = Math.max(0, Math.min(length, d));
-      let lo = 0, hi = run.length - 1;
-      while (hi - lo > 1) {
-        const m = lo + hi >> 1;
-        if (run[m] <= s) lo = m;
-        else hi = m;
-      }
-      const f = run[hi] > run[lo] ? (s - run[lo]) / (run[hi] - run[lo]) : 0;
-      return [points[lo][0] + (points[hi][0] - points[lo][0]) * f, points[lo][1] + (points[hi][1] - points[lo][1]) * f];
-    };
-    const pose2 = (d, span2 = 20) => {
-      const here = at(d), lo = Math.max(0, d - span2 / 2), hi = Math.min(length, d + span2 / 2), a = at(lo), b = at(hi);
-      return { x: here[0], z: here[1], way: Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-6 ? Math.atan2(b[1] - a[1], b[0] - a[0]) : null };
-    };
-    return { length, at, pose: pose2, points };
-  }
-  function turnOnto([x0, z0], way0, [x1, z1], way1, r) {
-    const dx = x1 - x0, dz = z1 - z0, d = Math.hypot(dx, dz) / r, phi = Math.atan2(dz, dx), mod = (a2) => (a2 % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-    const a = mod(way0 - phi), b = mod(way1 - phi), sa = Math.sin(a), sb = Math.sin(b), ca = Math.cos(a), cb = Math.cos(b), cab = Math.cos(a - b);
-    const kinds = [];
-    {
-      const q2 = 2 + d * d - 2 * cab + 2 * d * (sa - sb);
-      if (q2 >= 0) {
-        const m = Math.atan2(cb - ca, d + sa - sb);
-        kinds.push([1, mod(-a + m), Math.sqrt(q2), 1, mod(b - m)]);
-      }
-    }
-    {
-      const q2 = 2 + d * d - 2 * cab + 2 * d * (sb - sa);
-      if (q2 >= 0) {
-        const m = Math.atan2(ca - cb, d - sa + sb);
-        kinds.push([-1, mod(a - m), Math.sqrt(q2), -1, mod(-b + m)]);
-      }
-    }
-    {
-      const q2 = -2 + d * d + 2 * cab + 2 * d * (sa + sb);
-      if (q2 >= 0) {
-        const p2 = Math.sqrt(q2), m = Math.atan2(-ca - cb, d + sa + sb) - Math.atan2(-2, p2);
-        kinds.push([1, mod(-a + m), p2, -1, mod(-mod(b) + m)]);
-      }
-    }
-    {
-      const q2 = d * d - 2 + 2 * cab - 2 * d * (sa + sb);
-      if (q2 >= 0) {
-        const p2 = Math.sqrt(q2), m = Math.atan2(ca + cb, d - sa - sb) - Math.atan2(2, p2);
-        kinds.push([-1, mod(a - m), p2, 1, mod(b - m)]);
-      }
-    }
-    if (!kinds.length) return [[x0, z0], [x1, z1]];
-    const [s0, t, p, s1, q] = kinds.reduce((best, k) => k[1] + k[2] + k[4] < best[1] + best[2] + best[4] ? k : best);
-    const out = [[x0, z0]];
-    let x = x0, z = z0, way = way0;
-    const arc = (side2, angle) => {
-      const cx = x - r * Math.sin(way) * side2, cz = z + r * Math.cos(way) * side2, n = Math.max(1, Math.ceil(angle / (2 * RAD8)));
-      for (let i = 1; i <= n; i++) {
-        const w = way + side2 * angle * i / n;
-        out.push([cx + r * Math.sin(w) * side2, cz - r * Math.cos(w) * side2]);
-      }
-      way += side2 * angle;
-      [x, z] = out.at(-1);
-    };
-    arc(s0, t);
-    x += Math.cos(way) * p * r;
-    z += Math.sin(way) * p * r;
-    out.push([x, z]);
-    arc(s1, q);
-    out[out.length - 1] = [x1, z1];
-    return out;
-  }
-  function travel(length, v, a) {
-    const short = length < v * v / a, top = short ? Math.sqrt(length * a) : v, ramp = top / a, total = short ? 2 * ramp : length / v + ramp;
-    const at = (s) => {
-      const t = Math.max(0, Math.min(total, s));
-      return t < ramp ? 0.5 * a * t * t : t > total - ramp ? length - 0.5 * a * (total - t) ** 2 : 0.5 * a * ramp * ramp + top * (t - ramp);
-    };
-    return { total, at };
-  }
-  function flown(length, total, v0, v1, r0, r1) {
-    r0 = Math.min(r0, total * 0.4);
-    r1 = Math.min(r1, total * 0.4);
-    const steady = (length - v0 * r0 / 2 - v1 * r1 / 2) / (total - r0 / 2 - r1 / 2);
-    const at = (s) => {
-      const t = Math.max(0, Math.min(total, s));
-      if (t < r0) return v0 * t + (steady - v0) * t * t / (2 * r0);
-      const first2 = (v0 + steady) / 2 * r0;
-      if (t <= total - r1) return first2 + steady * (t - r0);
-      const u = t - (total - r1);
-      return first2 + steady * (total - r0 - r1) + steady * u + (v1 - steady) * u * u / (2 * r1);
-    };
-    const speed = (s) => {
-      const t = Math.max(0, Math.min(total, s));
-      return t < r0 ? v0 + (steady - v0) * t / r0 : t <= total - r1 ? steady : steady + (v1 - steady) * (t - (total - r1)) / r1;
-    };
-    return { steady, at, speed };
-  }
-  var hermite = (x, y0, y1, m0, m1) => {
-    const t = unit4(x), t2 = t * t, t3 = t2 * t;
-    return y0 * (2 * t3 - 3 * t2 + 1) + m0 * (t3 - 2 * t2 + t) + y1 * (3 * t2 - 2 * t3) + m1 * (t3 - t2);
-  };
-  function clearRidges(base, leg) {
-    const field = fields[base.id];
-    if (!field) return;
-    const { lift, join, height, path: path2, fly } = leg, duration = join - lift;
-    const peak = Math.min(85, duration * 0.42);
-    const shape = (s) => s <= peak ? hermite(s / peak, 0, 1, 0, 0) : hermite((s - peak) / (duration - peak), 1, 0, 0, 0);
-    const grid = field.grid ??= atob(field.data);
-    let gain = 0;
-    for (let s = 10; s <= duration * 0.75; s += 0.5) {
-      const [x, z] = path2.at(fly.at(s));
-      const { lat, lon } = toGeo(base, x, z);
-      const i = Math.floor(lon * per) - field.west, j = Math.floor(lat * per) - field.south;
-      if (i < 0 || i >= side || j < 0 || j >= side) break;
-      const required = grid.charCodeAt(j * side + i) * 10 + hermite(s / 65, 0, 150, 0, 0);
-      const deficit = required - height(lift + s);
-      if (deficit > 0) gain = Math.max(gain, deficit / shape(s));
-    }
-    if (gain > 0) leg.height = (t) => height(t) + gain * shape(t - lift);
-  }
-  function climbPitch(o, t) {
-    const leg = o.branch && t >= o.branch.turn ? o.branch : o;
-    const start = leg.turn ?? o.lift, end = leg === o ? o.originalJoin ?? o.join : o.join;
-    const back = Math.max(start, t - 1), ahead = Math.min(end, t + 1);
-    const rise = (leg.height(ahead) - leg.height(back)) / (ahead - back);
-    const climbing = Math.max(4, Math.atan2(rise, leg.fly.speed(t - start)) / RAD8 + 3);
-    return hermite((t - o.lift) / 3, 9, climbing, 0, 0);
-  }
-  function sortiesOf(record) {
-    const out = [];
-    let prev = null, cur = null;
-    for (const row of record.timeline) {
-      const flying = AIR.has(row.phase);
-      if (flying && !(prev && AIR.has(prev.phase))) out.push(cur = { off: prev ? row.t : row.launchedAt ?? null, on: null, lost: null });
-      if (!flying && prev && AIR.has(prev.phase) && cur) {
-        if (row.phase === "lost") cur.lost = row.t;
-        else cur.on = row.t;
-      }
-      prev = row;
-    }
-    return out;
-  }
-  var projectedDeparture = (...about2) => {
-    const drawn = forecastOf(...about2);
-    return drawn && { ...drawn, views: { ruled: { ...drawn, ruled: true }, drawn } };
-  };
-  function forecastOf(asset, record, off, t, pir = null, pirs = null) {
-    const route = record.route.filter((p) => p.t >= off && p.t <= t);
-    if (route.length < 2) return null;
-    const prev = route.at(-2), now = route.at(-1), step = now.t - prev.t;
-    const course3 = bearing(now, prev) + 180, law = lawOf(asset);
-    const row = record.timeline.findLast((r) => r.t <= t);
-    const moving = pir?.aim && row?.profile === "close";
-    if (step <= 0) return null;
-    for (let when = now.t + step; when <= off + FLIGHT.joinBy + 3 * step; when += step) {
-      const last = route.at(-1);
-      const centre = moving && pir.aim(when, t);
-      const point = centre ? toward(last, destination(centre, bearing(centre, last), asset.profiles.close.orbit_km), step * asset.speed_kmh / 3600) : destination(now, course3, (when - now.t) * asset.speed_kmh / 3600);
-      route.push({ ...point, t: when, alt: climbHeight(law, 0, when - off) });
-    }
-    const history = pirs && record.timeline.filter((r) => r.t >= off && r.t <= t && r.phase === "transit");
-    const timeline = history?.length ? history : [{ t: off, launchedAt: off, phase: "transit" }];
-    return { pirs, aircraft: /* @__PURE__ */ new Map([[asset.id, { route, timeline }]]) };
-  }
-  function approachPath(field, dir, air, state) {
-    const rw = field.runways[0], touch = (dir > 0 ? rw.a : rw.b) + dir * AIM_POINT;
-    const fix = toSite(field, [touch - dir * FLIGHT.glideFrom, rw.v]);
-    const heading = dir > 0 ? field.bearing : field.bearing + 180;
-    const along2 = Math.atan2(-Math.cos(heading * RAD8), Math.sin(heading * RAD8));
-    const way = state.way ?? Math.atan2(fix[1] - state.at[1], fix[0] - state.at[0]);
-    return pathOf([...turnOnto(state.at, way, fix, along2, air.turn), toSite(field, [touch, rw.v])]);
-  }
-  var earlyCircuit = (...about2) => circuitOf(true, ...about2);
-  function circuitOf(ruled, world2, asset, record, off, t, pir, pirs) {
-    const drawn = forecastOf(asset, record, off, t, pir, pirs), forecast = drawn && ruled ? { ...drawn, ruled } : drawn;
-    const prior = forecast && plansOf(world2, forecast, asset)[0];
-    if (!prior?.out) return null;
-    const out = prior.out, turn4 = Math.max(t, out.lift + FLIGHT.initialClimb);
-    let state, departure = out;
-    if (turn4 < out.join) {
-      const leg = out.branch && turn4 >= out.branch.turn ? out.branch : out;
-      const elapsed = turn4 - (leg.turn ?? out.lift), point = leg.path.pose(leg.fly.at(elapsed));
-      departure = { ...out, join: turn4, originalJoin: out.originalJoin ?? out.join };
-      state = {
-        at: [point.x, point.z],
-        way: point.way,
-        speed: leg.fly.speed(elapsed),
-        alt: leg.height(turn4),
-        rate: (leg.height(turn4 + 1) - leg.height(turn4 - 1)) / 2
-      };
-    } else {
-      const route = forecast.aircraft.get(asset.id).route;
-      const index = route.findIndex((p2) => p2.t === t);
-      if (index < 1) return null;
-      const here = route[index], before = route[index - 1];
-      const { base: home } = layoutOf(asset.home, ruled), p = toLocal(home, here), q = toLocal(home, before);
-      state = {
-        at: [p.x, p.z],
-        way: Math.atan2(p.z - q.z, p.x - q.x),
-        speed: asset.speed_kmh / 3.6,
-        alt: here.alt * 1e3,
-        rate: (here.alt - before.alt) * 1e3 / (here.t - before.t)
-      };
-    }
-    const air = airframeOf(asset), { field } = layoutOf(asset.home, ruled);
-    const path2 = approachPath(field, prior.dir, air, state);
-    const v = FLIGHT.fastest * asset.speed_kmh / 3.6;
-    const minimum = (path2.length - state.speed * 15 - air.over * 75) / v + 90;
-    const earliest = turn4 + Math.max(FLIGHT.leaveFrom, minimum, (state.alt - field.surface) / air.sink + 90);
-    return { earliest, out: departure, leave: { t: turn4, r: state, path: path2 }, asked: { t, pir, pirs } };
-  }
-  var laid = /* @__PURE__ */ new WeakMap();
-  function plansOf(world2, sim, asset) {
-    let byAsset = laid.get(sim);
-    if (!byAsset) laid.set(sim, byAsset = /* @__PURE__ */ new Map());
-    if (byAsset.has(asset.id)) return byAsset.get(asset.id);
-    const record = sim.aircraft.get(asset.id), { field, base } = layoutOf(asset.home, sim.ruled), plans = [];
-    byAsset.set(asset.id, plans);
-    if (!record || !field) return plans;
-    const air = airframeOf(asset), stand = standOf(world2, asset), route = record.route, v = asset.speed_kmh / 3.6;
-    const wind = world2.weather?.flow ? steeringWind(world2.weather, asset.home.lat) : { x: 0, z: 0 }, use = runwayInUse(field, wind), dir = use.dir, rw = field.runways[0], ground = field.surface;
-    const bay = bayOf(field, dir, stand.index);
-    const site = (p) => toSite(field, p), heading = dir > 0 ? field.bearing : field.bearing + 180, along2 = Math.atan2(-Math.cos(heading * RAD8), Math.sin(heading * RAD8));
-    const ruled = (t) => {
-      const p = positionAt(route, t), a = toLocal(base, positionAt(route, t - 2)), b = toLocal(base, positionAt(route, t + 2)), here = toLocal(base, p);
-      return { at: [here.x, here.z], alt: p.alt * 1e3, way: Math.hypot(b.x - a.x, b.z - a.z) > 0.5 ? Math.atan2(b.z - a.z, b.x - a.x) : null, rate: (positionAt(route, t + 2).alt - positionAt(route, t - 2).alt) * 250 };
-    };
-    const stagger = (key, t, gap) => {
-      if (t == null || !sim.legacyTraffic) return t;
-      const index = world2.assets.indexOf(asset);
-      const before = world2.assets.slice(0, index).filter((a) => a.home?.id === base.id && sim.aircraft.has(a.id) && sortiesOf(sim.aircraft.get(a.id)).some((s) => s[key] === t));
-      return t + before.length * gap;
-    };
-    for (const sortie of sortiesOf(record)) {
-      const plan2 = { sortie, runway: use.name, dir, heading: (heading + 360) % 360, out: null, home: null };
-      plans.push(plan2);
-      const span2 = sortie.off != null && sortie.on != null ? sortie.on - sortie.off : Infinity;
-      const way = sortie.off != null ? wayOn(field, bay, dir) : null, taxiOut = way && pathOf(way.points), go = way && travel(taxiOut.length, FLIGHT.enter, FLIGHT.enterPush);
-      const move0 = stagger("off", sortie.off, 35), roll0 = move0 != null ? move0 + go.total + FLIGHT.hold : null, end = sortie.on ?? sortie.lost ?? world2.duration;
-      const down = stagger("on", sortie.on, 60);
-      const rollTime = air.unstick / air.push, rollLength = air.unstick ** 2 / (2 * air.push), touch = (dir > 0 ? rw.a : rw.b) + dir * AIM_POINT;
-      if (span2 < FLIGHT.abandon) {
-        const run = Math.min(...field.links.map((u) => (u - way.start) * dir).filter((d) => d > 0)) - 65;
-        const top = Math.sqrt((2 * run + FLIGHT.taxi ** 2 / air.brake) / (1 / air.push + 1 / air.brake)), up = top / air.push, slow = (top - FLIGHT.taxi) / air.brake, d1 = 0.5 * air.push * up * up, d2 = top * slow - 0.5 * air.brake * slow * slow;
-        const back = pathOf(wayIn(field, stand, dir, way.start, way.start + dir * run).points);
-        const ramp = FLIGHT.taxi / FLIGHT.taxiPush, total = (back.length - run) / FLIGHT.taxi + ramp / 2;
-        const rest = { ...flown(back.length - run, total, FLIGHT.taxi, 0, 0, ramp), total };
-        plan2.out = { taxi: taxiOut, go, roll0, start: way.start, from: move0, abandoned: { top, up, slow, d1, d2, back, rest, until: Math.max(roll0 + up + slow + rest.total + FLIGHT.shutDown, sortie.on ?? -Infinity) } };
-        continue;
-      }
-      const lift = roll0 != null ? roll0 + rollTime : null, liftAt = way && site([way.start + dir * rollLength, rw.v]), ahead = way && site([way.start + dir * (rollLength + FLIGHT.climbOut), rw.v]);
-      const outTo = (t) => {
-        const r = ruled(t), bend = turnOnto(ahead, along2, r.at, r.way ?? Math.atan2(r.at[1] - ahead[1], r.at[0] - ahead[0]), air.turn);
-        return { t, r, path: pathOf([liftAt, ...bend]) };
-      };
-      const homeFrom = (t) => {
-        const r = ruled(t);
-        return { t, r, path: approachPath(field, dir, air, r) };
-      };
-      const steadyOut = (c) => flown(c.path.length, c.t - lift, air.unstick, v, 35, 30).steady, steadyHome = (c) => flown(c.path.length, down - c.t, v, air.over, 30, 150).steady;
-      let join = null, leave = null;
-      if (roll0 != null) {
-        const last = Math.min(roll0 + FLIGHT.joinBy, end - 60);
-        for (let t = roll0 + FLIGHT.joinFrom; t <= last && !join; t += FLIGHT.step) {
-          const c = outTo(t);
-          if (steadyOut(c) <= FLIGHT.fastest * v) join = c;
-        }
-        join ??= last > lift + 60 ? outTo(last) : null;
-      }
-      if (down != null) {
-        const need = (h) => Math.max(FLIGHT.leaveFrom, (h - ground) / air.sink + 90);
-        const returning = !sim.legacyWatch && record.timeline.findLast((row) => row.t < down && row.phase === "rtb");
-        const first2 = Math.max(sortie.off != null ? sortie.off + 90 : route[0].t + 60, returning?.t ?? 0, down - FLIGHT.leaveBy);
-        let fallback;
-        for (let t = down - need(ruled(down - FLIGHT.leaveFrom).alt); t >= first2 && !leave; t -= FLIGHT.step) {
-          const c = homeFrom(t), steady = steadyHome(c);
-          if (steady > FLIGHT.fastest * v || t > down - need(c.r.alt)) continue;
-          if (sim.legacyWatch || steady >= air.over) leave = c;
-          else fallback ??= c;
-        }
-        leave ??= fallback || homeFrom(first2);
-      }
-      const booked = record.circuits?.get(sortie.off);
-      const circuit = booked && !sim.ruled ? circuitOf(false, world2, asset, record, sortie.off, booked.asked.t, booked.asked.pir, booked.asked.pirs) : booked;
-      if (circuit) {
-        plan2.out = circuit.out;
-        join = null;
-        leave = circuit.leave;
-      }
-      if (join && leave && join.t > leave.t - (sim.legacyWatch ? 30 : 0)) {
-        const middle = Math.round((lift + down) / 2);
-        join = outTo(middle);
-        leave = homeFrom(middle);
-      }
-      if (way && join) {
-        const fly = flown(join.path.length, join.t - lift, air.unstick, v, 35, 30), first2 = air.unstick * Math.tan(air.climb * RAD8) * (join.t - lift);
-        plan2.out = {
-          taxi: taxiOut,
-          go,
-          roll0,
-          start: way.start,
-          lift,
-          join: join.t,
-          path: join.path,
-          fly,
-          from: move0,
-          // its height: off the runway at its own first rate of climb, and into the rules' height at the rules' rate
-          height: (t) => hermite((t - lift) / (join.t - lift), ground, Math.max(ground + 30, join.r.alt), Math.min(first2, 2.2 * (join.r.alt - ground)), Math.max(0, join.r.rate * (join.t - lift)))
-        };
-        if (!sim.ruled) clearRidges(base, plan2.out);
-      }
-      if (!sim.legacyWatch && !circuit && plan2.out) {
-        const launch = record.timeline.find((row) => row.t === sortie.off && row.phase === "transit");
-        const change = launch && record.timeline.find((row) => row.t > sortie.off && row.t < Math.min(end, roll0 + FLIGHT.joinBy) && row.phase === "transit" && row.order !== launch.order);
-        if (change) {
-          const target = sim.pirs?.find((p) => p.id === launch.pir);
-          const forecast = forecastOf(asset, record, sortie.off, change.t, target);
-          if (forecast && sim.ruled) forecast.ruled = true;
-          const prior = forecast && plansOf(world2, forecast, asset)[0]?.out;
-          const turn4 = Math.max(change.t, lift + FLIGHT.initialClimb);
-          if (prior && change.t >= prior.join && change.t - prior.join <= 2) plan2.out = prior;
-          if (prior && turn4 < prior.join) {
-            const point = prior.path.pose(prior.fly.at(turn4 - lift));
-            const speed = prior.fly.speed(turn4 - lift), alt = prior.height(turn4);
-            const rate2 = (prior.height(turn4 + 1) - prior.height(turn4 - 1)) / 2;
-            const limit = Math.min(leave?.t ?? end, turn4 + FLIGHT.joinBy);
-            for (let t = turn4 + FLIGHT.joinFrom; t <= limit; t += FLIGHT.step) {
-              const r = ruled(t), duration = t - turn4;
-              const path2 = pathOf(turnOnto([point.x, point.z], point.way, r.at, r.way ?? point.way, air.turn));
-              const fly = flown(path2.length, duration, speed, v, 30, 30);
-              if (fly.steady < air.over || fly.steady > FLIGHT.fastest * v) continue;
-              const height = (when) => hermite((when - turn4) / duration, alt, r.alt, rate2 * duration, r.rate * duration);
-              plan2.out = { ...prior, join: t, originalJoin: prior.join, branch: { turn: turn4, path: path2, fly, height } };
-              break;
-            }
-          }
-        }
-      }
-      if (down != null && leave) {
-        const fly = flown(leave.path.length, down - leave.t, leave.r.speed ?? v, air.over, 30, 150), toFix = leave.path.length - FLIGHT.glideFrom, high = Math.max(ground + FLIGHT.glideFrom * FLIGHT.glide, leave.r.alt);
-        const stopTime = (air.over - FLIGHT.taxi) / air.brake, runOut = air.over * stopTime - 0.5 * air.brake * stopTime ** 2;
-        const back = pathOf(wayIn(field, stand, dir, touch, touch + dir * runOut).points), rest = Math.max(1, back.length - runOut), taxiTime = rest / FLIGHT.taxi + FLIGHT.taxi / (2 * FLIGHT.taxiPush);
-        plan2.home = {
-          leave: leave.t,
-          down,
-          path: leave.path,
-          fly,
-          stopTime,
-          runOut,
-          back,
-          taxiTime,
-          until: down + stopTime + taxiTime + FLIGHT.shutDown,
-          // its height: down from the rules' height to the final approach, then three degrees to the runway, rounded out at the last
-          height: (d) => {
-            const left = leave.path.length - d;
-            if (left <= FLIGHT.glideFrom) {
-              const h = left * FLIGHT.glide;
-              return ground + (h > FLIGHT.flare ? h : (h + h * h / FLIGHT.flare) / 2);
-            }
-            return hermite(d / toFix, high, ground + FLIGHT.glideFrom * FLIGHT.glide, Math.min(0, leave.r.rate / Math.max(30, v) * toFix), -FLIGHT.glide * toFix);
-          }
-        };
-      }
-    }
-    plans.ground = groundOf(world2, record, field, stand, bay, dir, plans);
-    plans.bay = bay;
-    plans.runway = use.name;
-    return plans;
-  }
-  function groundOf(world2, record, field, stand, bay, dir, plans) {
-    const out = pathOf(wayToPad(field, stand, bay, dir).points), back = pathOf(wayFromPad(field, stand, bay, dir).points);
-    const goOut = travel(out.length, FLIGHT.taxi, FLIGHT.taxiPush), goBack = travel(back.length, FLIGHT.taxi, FLIGHT.taxiPush), lead = FLIGHT.startUp + goOut.total;
-    const rows = record.timeline, moves = [];
-    let where = null, free = -Infinity;
-    const be = (t, to) => {
-      moves.push({ t0: t, t1: t, to });
-      where = to;
-      free = t;
-    };
-    const go = (t, to) => {
-      if (where === to) return;
-      if (where == null) return be(t, to);
-      const t0 = Math.max(t, free), wait = to === "pad" ? FLIGHT.startUp : 0, path2 = to === "pad" ? out : back, travelling = to === "pad" ? goOut : goBack;
-      moves.push({ t0, t1: t0 + wait + travelling.total + (to === "stand" ? FLIGHT.shutDown : 0), to, path: path2, go: travelling, wait });
-      where = to;
-      free = moves.at(-1).t1;
-    };
-    const events = [];
-    rows.forEach((r, i) => {
-      const prev = rows[i - 1], next = rows[i + 1]?.t ?? Infinity;
-      if (AIR.has(r.phase) || r.phase === "lost") return;
-      if (prev && AIR.has(prev.phase)) {
-        const plan2 = plans.find((p) => p.sortie.on === r.t);
-        events.push({ t: r.t, land: plan2?.home?.until ?? plan2?.out?.abandoned?.until ?? r.t });
-      }
-      const ready = Math.max(r.t, (r.readyAt ?? 0) - lead);
-      if (ready > r.t) events.push({ t: r.t, to: "stand" });
-      if (ready < next) events.push({ t: ready, to: "pad" });
-    });
-    for (const e of events.sort((a, b) => a.t - b.t)) {
-      if (e.land != null) be(e.land, "stand");
-      else go(e.t, e.to);
-    }
-    return moves;
-  }
-  function onField(field, base, phase, words, u, v, heading, speed, more = {}) {
-    const [x, z] = toSite(field, [u, v]), g = toGeo(base, x, z);
-    return { phase, words, lat: g.lat, lon: g.lon, alt: field.surface / 1e3, agl: 0, heading: (heading % 360 + 360) % 360, pitch: 0, bank: 0, speed, ground: true, drawn: true, gear: 1, u, v, ...more };
-  }
-  var HEADING_SPAN = 36;
-  var fieldPose = (field, path2, d, fallback) => {
-    const p = path2.pose(d, HEADING_SPAN);
-    return { u: p.x, v: p.z, heading: p.way == null ? fallback : field.bearing + p.way / RAD8 };
-  };
-  function flightAt(world2, sim, asset, t) {
-    if (sim.views) {
-      const rules3 = flightAt(world2, sim.views.ruled, asset, t);
-      return !rules3 || rules3.ground ? rules3 : flightAt(world2, sim.views.drawn, asset, t);
-    }
-    const record = sim.aircraft.get(asset.id), { field, base } = layoutOf(asset.home, sim.ruled);
-    if (!record) return null;
-    let row = record.timeline[0];
-    for (const r of record.timeline) {
-      if (r.t > t) break;
-      row = r;
-    }
-    const lost = record.lostAt != null && t >= record.lostAt, rules2 = positionAt(record.route, t), id = asset.id, type = typeOf(asset), home = asset.home?.id;
-    const asRules = (phase) => {
-      const a = positionAt(record.route, t - 20), b = positionAt(record.route, t + 20), l = toLocal(a, b), moving = Math.hypot(l.x, l.z) > 5;
-      const v = asset.speed_kmh / 3.6, rate2 = (b.alt - a.alt) * 1e3 / 40, pitch = Math.atan2(rate2, v) / RAD8 + (rate2 >= 0 ? 3 * unit4(rate2 / 2) : 1.5 * unit4(-rate2 / 2));
-      return {
-        id,
-        type,
-        base: home,
-        phase,
-        words: null,
-        lat: rules2.lat,
-        lon: rules2.lon,
-        alt: rules2.alt,
-        agl: field ? rules2.alt * 1e3 - field.surface : rules2.alt * 1e3,
-        heading: moving ? (Math.atan2(l.x, -l.z) / RAD8 + 360) % 360 : 0,
-        pitch: phase === "lost" ? 0 : pitch,
-        bank: 0,
-        speed: v,
-        ground: false,
-        drawn: false,
-        gear: 0,
-        state: null,
-        rules: row.phase,
-        profile: row.profile
-      };
-    };
-    if (lost) return { ...asRules("lost"), speed: 0 };
-    if (!field) return asRules(AIR.has(row.phase) ? "enroute" : "parked");
-    const stand = standOf(world2, asset), plans = plansOf(world2, sim, asset), air = airframeOf(asset), name = asset.home.name, rw = field.runways[0];
-    const tag = { id, type, t, base: home, rules: row.phase, profile: row.profile }, facing = field.bearing + (field.side > 0 ? -90 : 90);
-    const rn0 = plans.runway, bay = plans.bay;
-    if (row.phase === "queued") tag.movement = { queued: row.t, release: row.launchAt };
-    const parked = () => {
-      let move = null;
-      for (const m of plans.ground || []) {
-        if (m.t0 > t) break;
-        move = m;
-      }
-      const serviced = row.phase === "repair" || t < (row.readyAt ?? 0) && row.phase !== "turnaround" ? "repair" : row.phase === "turnaround" ? "turnaround" : "parked";
-      const onStand = () => ({ ...tag, ...onField(field, base, "parked", null, stand.u, stand.v, facing, 0), state: serviced, readyAt: row.readyAt });
-      const status = row.phase === "queued" ? `Queued for runway ${rn0} · behind ${row.queueFor} · release in ${Math.ceil(row.launchAt - t)} s` : `Holding short of runway ${rn0} · ready`;
-      const onPad = () => ({ ...tag, ...onField(field, base, "hold", status, bay.u, bay.v, bay.heading, 0), state: "ready", runway: rn0, readyAt: row.readyAt });
-      if (!move || !bay) return onStand();
-      if (t >= move.t1 || !move.path) return move.to === "pad" ? onPad() : onStand();
-      const s = t - move.t0;
-      if (move.to === "pad") {
-        if (s < move.wait) return { ...tag, ...onField(field, base, "start", `Engine start · taxi to the holding pad in ${Math.ceil(move.wait - s)} s`, stand.u, stand.v, facing, 0), state: "start", runway: rn0 };
-        const d2 = move.go.at(s - move.wait), p2 = fieldPose(field, move.path, d2, facing);
-        return { ...tag, ...onField(field, base, "taxi", `Taxiing to the holding pad, runway ${rn0}`, p2.u, p2.v, p2.heading, move.go.at(s - move.wait + 0.5) - move.go.at(s - move.wait - 0.5)), runway: rn0 };
-      }
-      if (s >= move.go.total) return { ...tag, ...onField(field, base, "shutdown", "Shutting down", stand.u, stand.v, facing, 0), state: "start" };
-      const d = move.go.at(s), p = fieldPose(field, move.path, d, bay.heading);
-      return { ...tag, ...onField(field, base, "taxi-in", "Returning to parking · not available", p.u, p.v, p.heading, move.go.at(s + 0.5) - move.go.at(s - 0.5)) };
-    };
-    let plan2 = null;
-    for (const p of plans) {
-      const from2 = Math.min(p.out?.from ?? Infinity, p.sortie.off ?? -Infinity), until = p.home?.until ?? p.out?.abandoned?.until ?? p.sortie.on ?? p.sortie.lost ?? Infinity;
-      if (t >= from2 && t < until) plan2 = p;
-    }
-    if (!plan2) return AIR.has(row.phase) ? asRules("enroute") : parked();
-    const o = plan2.out, h = plan2.home, rn = plan2.runway, runwayWay = plan2.dir > 0 ? field.bearing : field.bearing + 180;
-    const flying = (phase, words, path2, d, alt, speed) => {
-      const across = Math.max(4, Math.min(Math.max(60, speed * 3), 2 * d, 2 * (path2.length - d)));
-      const p = path2.pose(d, across), g = toGeo(base, p.x, p.z), a = path2.pose(d - speed * 1.5, 60), b = path2.pose(d + speed * 1.5, 60);
-      const way = p.way ?? 0, swing = a.way != null && b.way != null ? Math.atan2(Math.sin(b.way - a.way), Math.cos(b.way - a.way)) / 3 : 0;
-      return {
-        ...tag,
-        phase,
-        words,
-        lat: g.lat,
-        lon: g.lon,
-        alt: alt / 1e3,
-        agl: alt - field.surface,
-        heading: (Math.atan2(Math.cos(way), -Math.sin(way)) / RAD8 + 360) % 360,
-        bank: Math.max(-35, Math.min(35, Math.atan(speed * swing / G) / RAD8)),
-        speed,
-        ground: false,
-        drawn: true,
-        gear: unit4(1 - (alt - field.surface - 150) / 250),
-        state: null,
-        runway: rn
-      };
-    };
-    if (o && t < (o.abandoned ? o.abandoned.until : o.join ?? -Infinity)) {
-      const begin = o.from;
-      tag.movement = { taxi: begin, roll: o.roll0, lift: o.lift };
-      if (o.abandoned) {
-        const down = o.roll0 + o.abandoned.up;
-        if (t >= down) tag.movement = { down, exit: down + o.abandoned.slow };
-      }
-      if (t < begin) return { ...tag, ...onField(field, base, "hold", `Cleared for take-off · runway ${rn} in ${Math.ceil(begin - t)} s`, bay.u, bay.v, bay.heading, 0), state: "ready", runway: rn };
-      if (t < o.roll0 - FLIGHT.hold) {
-        const d2 = o.go.at(t - begin), p = fieldPose(field, o.taxi, d2, bay.heading);
-        return { ...tag, ...onField(field, base, "taxi", `Cleared for take-off · entering runway ${rn}`, p.u, p.v, p.heading, o.go.at(t - begin + 0.5) - o.go.at(t - begin - 0.5)), runway: rn };
-      }
-      if (t < o.roll0) return { ...tag, ...onField(field, base, "lineup", `Lined up on runway ${rn} · rolling`, o.start, rw.v, runwayWay, 0), runway: rn };
-      if (o.abandoned) {
-        const x = o.abandoned, s2 = t - o.roll0, words = "Take-off abandoned · returning to parking";
-        if (s2 < x.up) return { ...tag, ...onField(field, base, "roll", `Take-off roll, runway ${rn} · ${Math.round(air.push * s2 * KT)} kt`, o.start + plan2.dir * 0.5 * air.push * s2 * s2, rw.v, runwayWay, air.push * s2), runway: rn };
-        if (s2 < x.up + x.slow) {
-          const b2 = s2 - x.up;
-          return { ...tag, ...onField(field, base, "rollout", words, o.start + plan2.dir * (x.d1 + x.top * b2 - 0.5 * air.brake * b2 * b2), rw.v, runwayWay, x.top - air.brake * b2), runway: rn };
-        }
-        const b = s2 - x.up - x.slow;
-        if (b < x.rest.total) {
-          const p = fieldPose(field, x.back, x.d1 + x.d2 + x.rest.at(b), runwayWay);
-          return { ...tag, ...onField(field, base, "taxi-in", words, p.u, p.v, p.heading, x.rest.speed(b)), runway: rn };
-        }
-        return { ...tag, ...onField(field, base, "shutdown", "Shutting down", stand.u, stand.v, facing, 0), state: "start" };
-      }
-      const s = t - o.roll0, rollTime = air.unstick / air.push;
-      if (t < o.lift) return { ...tag, ...onField(
-        field,
-        base,
-        "roll",
-        `Take-off roll, runway ${rn} · ${Math.round(air.push * s * KT)} kt`,
-        o.start + plan2.dir * 0.5 * air.push * s * s,
-        rw.v,
-        runwayWay,
-        air.push * s,
-        { pitch: hermite((s - rollTime + 3.5) / 3.5, 0, 9, 0, 0) }
-      ), runway: rn };
-      const leg = o.branch && t >= o.branch.turn ? o.branch : o;
-      const elapsed = t - (leg.turn ?? o.lift), join = leg === o ? o.originalJoin ?? o.join : o.join;
-      const alt = leg.height(t), speed = leg.fly.speed(elapsed), d = leg.fly.at(elapsed);
-      const agl = alt - field.surface, state = flying("climb", null, leg.path, d, alt, speed);
-      state.words = agl < 150 ? `Airborne · climbing out on runway heading · ${Math.round(agl)} m` : `Climbing · ${Math.abs(state.bank) > 3 ? "turning on course" : "on course"} · ${(alt / 1e3).toFixed(1)} km`;
-      return { ...state, pitch: climbPitch(o, t), blend: unit4((join - t) / 60) };
-    }
-    if (h && t >= h.leave) {
-      tag.movement = { approach: h.leave, down: h.down, exit: h.down + h.stopTime };
-      if (t < h.down) {
-        const d = h.fly.at(t - h.leave), alt = h.height(d), speed = h.fly.speed(t - h.leave), left2 = h.path.length - d, back = Math.max(t - 1, h.leave);
-        const ahead = Math.min(t + 1, h.down);
-        const sink = (h.height(h.fly.at(ahead - h.leave)) - h.height(h.fly.at(back - h.leave))) / (ahead - back);
-        const approach = Math.atan2(sink, speed) / RAD8 + hermite((FLIGHT.glideFrom - left2) / 500, 1.5, 3, 0, 0);
-        const flare = hermite(1 - left2 * FLIGHT.glide / (FLIGHT.flare + 4), 0, 4, 0, 0);
-        let pitch = hermite((500 - left2) / 200, approach, flare, 0, 0);
-        if (o?.join === h.leave && t < h.leave + 4) pitch = hermite((t - h.leave) / 4, climbPitch(o, h.leave), pitch, 0, 0);
-        const final = left2 <= FLIGHT.glideFrom, words = final ? `On final, runway ${rn} · ${(left2 / 1e3).toFixed(1)} km to run` : `Descending for ${name} · runway ${rn} · ${(alt / 1e3).toFixed(1)} km`;
-        return {
-          ...flying(final ? "final" : "descent", words, h.path, d, alt, speed),
-          pitch,
-          gear: unit4((6e3 - left2) / 2500 + 1),
-          blend: unit4((t - h.leave) / 60)
-        };
-      }
-      const s = t - h.down, touch = h.back.points[0][0];
-      if (s < h.stopTime) return { ...tag, ...onField(field, base, "rollout", `Touchdown · rolling out on runway ${rn}`, touch + plan2.dir * (air.over * s - 0.5 * air.brake * s * s), rw.v, runwayWay, air.over - air.brake * s, { pitch: hermite(s / 4, 4, 0, 0, 0) }), runway: rn };
-      const b = s - h.stopTime, rest = h.back.length - h.runOut, cruise = h.taxiTime - FLIGHT.taxi / FLIGHT.taxiPush, left = h.taxiTime - b;
-      if (b < h.taxiTime) {
-        const d = b <= cruise ? FLIGHT.taxi * b : rest - 0.5 * FLIGHT.taxiPush * left * left;
-        const p = fieldPose(field, h.back, h.runOut + d, facing);
-        const heading = runwayWay + turn2(p.heading - runwayWay) * hermite(2 * d / HEADING_SPAN, 0, 1, 0, 0);
-        return { ...tag, ...onField(field, base, "taxi-in", "Taxiing in to parking", p.u, p.v, heading, b <= cruise ? FLIGHT.taxi : FLIGHT.taxiPush * left), runway: rn };
-      }
-      return { ...tag, ...onField(field, base, "shutdown", "Shutting down", stand.u, stand.v, facing, 0), state: "start" };
-    }
-    return AIR.has(row.phase) ? asRules("enroute") : parked();
-  }
-
-  // src/blue-traffic.js
-  var TYPES = {
-    F35: { callsign: "Lightning 31", over: 68, lift: 75, run: 810, climb: 14 },
-    F16: { callsign: "Viper 21", over: 65, lift: 71, run: 730, climb: 13 },
-    F22: { callsign: "Raptor 11", over: 67, lift: 74, run: 760, climb: 15 },
-    KC130: { callsign: "Raider 62", over: 57, lift: 61, run: 990, climb: 7 },
-    E3: { callsign: "Magic 51", over: 68, lift: 79, run: 1500, climb: 6 },
-    C17: { callsign: "Reach 41", over: 62, lift: 70, run: 1250, climb: 8 }
-  };
-  var LOCAL = { BASA: "F35", BAUTISTA: "F16", ANDERSEN: "F22" };
-  var RAD9 = Math.PI / 180;
-  var TAXI = 11;
-  var RAMP = 12;
-  function taxiPath(points) {
-    const curve = [points[0]];
-    for (let i = 1; i < points.length - 1; i++) {
-      const [u, v] = points[i];
-      const tangent = ([x, y]) => {
-        const k = Math.min(0.46, 30 / Math.hypot(x - u, y - v));
-        return [(x - u) * k, (y - v) * k];
-      };
-      const [a, b] = tangent(points[i - 1]), [c, d] = tangent(points[i + 1]);
-      for (let j = 0; j <= 12; j++) {
-        const p = (1 - j / 12) ** 2, q = (j / 12) ** 2;
-        curve.push([u + p * a + q * c, v + p * b + q * d]);
-      }
-    }
-    return pathOf([...curve, points.at(-1)]);
-  }
-  var schedules = /* @__PURE__ */ new WeakMap();
-  function timetable(world2, id) {
-    const field = fieldOf(id), base = world2.bases?.[id];
-    if (!field || !base) return null;
-    if (!schedules.has(world2)) schedules.set(world2, /* @__PURE__ */ new Map());
-    const cache = schedules.get(world2);
-    if (cache.has(id)) return cache.get(id);
-    const wind = world2.weather?.flow && steeringWind(world2.weather, base.lat);
-    const { dir, name, heading } = runwayInUse(field, wind), rw = field.runways[0];
-    const link = dir > 0 ? field.links[0] : field.links.at(-1);
-    const exit = dir > 0 ? field.links.at(-1) : field.links[0];
-    const touch = (dir > 0 ? rw.a : rw.b) + dir * AIM_POINT, line = link + dir * 75;
-    const throat = dir > 0 ? field.throats[0] : field.throats.at(-1);
-    const far2 = dir > 0 ? field.throats.at(-1) : field.throats[0];
-    const stand = [(throat + far2) / 2, field.lane], tw = field.taxiway;
-    const inbound = taxiPath([[exit - dir * 125, rw.v], [exit, rw.v], [exit, tw], [far2, tw], [far2, field.lane], stand]);
-    const outbound = taxiPath([stand, [throat, field.lane], [throat, tw], [link, tw], [link, rw.v], [line, rw.v]]);
-    const runOut = Math.abs(exit - touch) - 125;
-    const visits = [], slots = [], random2 = (label) => roll(world2.seed, "visitors:" + id + ":" + label);
-    const types = Object.keys(TYPES).sort((a, b) => random2(a) - random2(b));
-    const first2 = LOCAL[id];
-    types.splice(types.indexOf(first2), 1);
-    types.unshift(first2);
-    const entry = outbound.length / TAXI + RAMP, back = inbound.length / TAXI + RAMP / 2;
-    let rollAt = (75 + field.pad.first + (id === "ANDERSEN" ? 15 : 0) - 12) / TAXI + RAMP / 2 + 2;
-    for (let i = 0; ; i++) {
-      const type = types[i % types.length], spec = TYPES[type], visit = Math.floor(i / types.length);
-      const [stem, number] = spec.callsign.split(" ");
-      const callsign = stem + " " + (Number(number) + visit);
-      const radioId = visit ? type + "." + visit : type;
-      const braking = 2 * runOut / (spec.over + TAXI);
-      const down = i ? rollAt + (i === 1 ? 225 : 340) + Math.round(205 * random2("approach" + i)) : rollAt - 780;
-      const from2 = down - 240;
-      if (from2 > (world2.duration ?? 86400)) break;
-      const clear = down + braking, parked = clear + back;
-      if (i) rollAt = parked + (i === 1 ? 205 : 45) + Math.round(135 * random2("stop" + i)) + entry + 2;
-      const lift = rollAt + 2 * spec.run / spec.lift;
-      visits.push({ id: "VISIT-" + id + "-" + i, type, callsign, radioId, sequence: i, from: from2, down, clear, parked, taxi: rollAt - 2 - entry, rollAt, lift, until: lift + 170 });
-      slots.push({ arrival: from2, from: down - 35, until: clear + 20, callsign }, { arrival: from2, from: rollAt - 28, until: lift + 15, callsign });
-    }
-    const alert = {
-      outbound: taxiPath([[throat, field.lane], [throat, tw], [link, tw], [link, rw.v], [line, rw.v]]),
-      inbound: taxiPath([[exit - dir * 125, rw.v], [exit, rw.v], [exit, tw], [far2, tw], [far2, field.lane]])
-    };
-    const table = { alert, runOut, field, base: drawnBase({ ...base, id }), dir, runway: name, heading, touch, line, inbound, outbound, visits, slots };
-    cache.set(id, table);
-    return table;
-  }
-  function diverted(sim, base, from2, now = Infinity) {
-    return sim?.diversions?.some((d) => d.base === base && d.from === from2) || from2 <= now && sim?.effects?.some((e) => e.kind === "baseClosed" && e.target === base && e.from <= from2 && from2 < e.until);
-  }
-  function occupied(table, sim, base, now) {
-    const booked = sim.runwaySlots.filter((s) => s.base === base && s.booked <= now && !(s.cancelled <= now));
-    return [...table.slots, ...booked].sort((a, b) => a.from - b.from);
-  }
-  function bookInvestigation(world2, sim, base, t, contactId, awaySeconds) {
-    const table = timetable(world2, base), type = LOCAL[base], spec = TYPES[type];
-    if (!table || !spec || !Number.isFinite(awaySeconds) || awaySeconds <= 0 || sim.effects?.some((e) => e.kind === "baseClosed" && e.target === base && e.from <= t && t < e.until)) return null;
-    const slots = occupied(table, sim, base, t).filter((s) => s.arrival == null || !diverted(sim, base, s.arrival, t));
-    function available(at, lead, tail) {
-      for (const slot of slots) {
-        if (slot.from >= at + tail) break;
-        if (slot.until > at - lead) at = Math.ceil(slot.until + lead);
-      }
-      return at;
-    }
-    const entry = table.alert.outbound.length / TAXI + RAMP + 2;
-    const run = 2 * spec.run / spec.lift;
-    const rollAt = available(Math.ceil(t + entry), 28, run + 15), lift = rollAt + run;
-    const braking = 2 * table.runOut / (spec.over + TAXI);
-    const down = available(lift + Math.max(50, awaySeconds), 35, braking + 20);
-    const clear = down + braking, until = clear + table.alert.inbound.length / TAXI + RAMP / 2;
-    const flights = sim.investigations ?? [];
-    const traffic = [...table.visits, ...flights];
-    const numbers = Array.from({ length: 23 }, (_, i) => 23 - i);
-    const unused = (others) => numbers.find((n) => !others.some((v) => v.radioId === type + "." + n));
-    const sequence = unused(traffic) ?? unused(traffic.filter((v) => v.until > t && v.from < until));
-    if (!sequence) return null;
-    const [stem, number] = spec.callsign.split(" "), callsign = stem + " " + (Number(number) + sequence);
-    const flight = {
-      id: "RESPONSE-" + base + "-" + contactId + "-" + t,
-      contactId,
-      base,
-      type,
-      callsign,
-      radioId: type + "." + sequence,
-      sequence,
-      from: t,
-      taxi: rollAt - entry,
-      rollAt,
-      lift,
-      approach: down - Math.min(240, (down - lift) / 2),
-      down,
-      clear,
-      until
-    };
-    const booking = { base, runway: table.runway, booked: t, callsign };
-    sim.runwaySlots.push(
-      { ...booking, at: rollAt, from: rollAt - 28, until: lift + 15 },
-      { ...booking, at: down, from: down - 35, until: clear + 20 }
-    );
-    (sim.investigations ??= []).push(flight);
-    return flight;
-  }
-  function runwaySlot(world2, sim, asset, now, requested, step, landing = false, legacy = false) {
-    const base = asset.home.id, table = timetable(world2, base);
-    let at = requested, queueFor = null;
-    const lead = landing ? 30 : -12, tail = landing ? base === "ANDERSEN" ? 155 : 120 : 100;
-    if (table) {
-      for (const s of occupied(table, sim, base, now)) {
-        if (s.from >= at + tail) break;
-        if (s.until <= at - lead || s.arrival != null && diverted(sim, base, s.arrival, now)) continue;
-        if (legacy) {
-          if (s.arrival != null) sim.diversions.push({ base, from: s.arrival });
-          continue;
-        }
-        at = Math.ceil((s.until + lead) / step) * step;
-        queueFor = s.callsign;
-      }
-    }
-    return { base, runway: table?.runway, at, from: at - lead, until: at + tail, booked: now, callsign: asset.name, queueFor };
   }
 
   // src/air-reports.js
@@ -5126,7 +5405,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     WITHHOLD: { label: "Withhold", help: "Close the requirement without an answer. Honest when the imagery supports nothing." },
     ESCALATE: { label: "Request LTIOV extension", help: "Uses one of two escalations: the LTIOV moves four hours later. Available in the last three hours before the LTIOV." }
   };
-  var LIMITS = {
+  var LIMITS2 = {
     cloud: "Cloud obscured part of the target at time over target",
     oblique: "Low elevation angle: features are foreshortened and partly masked",
     radar: "Imaging radar: identifies by size, outline and layout; cannot classify or target",
@@ -5225,7 +5504,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     ].join("\n");
     const cited = game2.log.shots.filter((s) => (draft2.cites || []).includes(s.id));
     const cert = CERTAINTY[draft2.certainty], channel = world2.comms.channels[draft2.channel];
-    const limits = [...(draft2.limits || []).map((id) => LIMITS[id]), (draft2.limitsText || "").trim()].filter(Boolean);
+    const limits = [...(draft2.limits || []).map((id) => LIMITS2[id]), (draft2.limitsText || "").trim()].filter(Boolean);
     const lines = [...head, "VIA: " + (channel?.name || "(channel not chosen)"), `SUBJ: ${long} ${String(version).padStart(3, "0")} // ${pir.id} // ${place2}`, ref];
     lines.push("1. SUMMARY. " + (cert ? draft2.certainty + ". " : "(certainty not chosen) ") + (READINGS[draft2.reading]?.summary || "(interpretation not chosen)") + (draft2.action === "QUALIFY" ? " Reported with the limitations in paragraph 5." : ""));
     lines.push("2. IMAGERY AND SOURCES.");
@@ -6055,26 +6334,6 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     Object.assign(d, { yaw, c, s, u: u - x * c - z * s, v: v + x * s - z * c });
   }
 
-  // src/sensor-horizon.js
-  var EARTH2 = 63710088e-1;
-  var RAD10 = Math.PI / 180;
-  var REACH = 15e4;
-  var LIMITS2 = { up: 14, down: -89.5, wide: 42 };
-  function groundRange(alt, pitch) {
-    const r = EARTH2 + alt, p = pitch * RAD10, miss = r * Math.cos(p);
-    if (p >= 0 || miss >= EARTH2) return Infinity;
-    const t = -r * Math.sin(p) - Math.sqrt(EARTH2 * EARTH2 - miss * miss);
-    return EARTH2 * Math.atan2(t * Math.cos(p), r + t * Math.sin(p));
-  }
-  var horizonDip = (alt) => Math.acos(EARTH2 / (EARTH2 + alt)) / RAD10;
-  function anchorOf(free) {
-    return toGeoAlong(free, free.yaw, Math.min(reachFrom(free.alt), groundRange(free.alt, free.pitch)));
-  }
-  var reachFrom = (alt) => Math.min(REACH, 400 + 0.6 * Math.sqrt(2 * EARTH2 * Math.max(0, alt)));
-  function toGeoAlong(place2, bearing2, metres) {
-    return toGeo(place2, Math.sin(bearing2 * RAD10) * metres, -Math.cos(bearing2 * RAD10) * metres);
-  }
-
   // src/sensor-aim.js
   var AIM = {
     lead: 60,
@@ -6102,12 +6361,12 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     floor: 20
     // a satellite's sensor is not steered below this elevation
   };
-  var unit5 = (v) => Math.max(0, Math.min(1, v));
-  var smooth = (v) => {
-    const t = unit5(v);
+  var unit6 = (v) => Math.max(0, Math.min(1, v));
+  var smooth2 = (v) => {
+    const t = unit6(v);
     return t * t * (3 - 2 * t);
   };
-  var arrive = (s) => 1 - (1 - smooth(s)) ** 2;
+  var arrive = (s) => 1 - (1 - smooth2(s)) ** 2;
   var kindOf = (source, mode, profile = null) => isSatellite(source) || profile ? searchKind(source, profile, mode) : isRadar(mode) ? "radar" : "turret";
   function passWeight(pass, from2, t) {
     if (t < from2) return arrive((t - (from2 - AIM.lead)) / (AIM.lead - AIM.settle));
@@ -6142,12 +6401,12 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const cueAt = cue ? subjectPoint(cue, t) : null, point = cue ? toward(idle, cueAt, km(idle, cueAt) * weight) : { lat: idle.lat, lon: idle.lon };
     return { point: { lat: point.lat, lon: point.lon }, idle: { lat: idle.lat, lon: idle.lon }, cue, cueAt: cueAt && { lat: cueAt.lat, lon: cueAt.lon }, weight, phase, pass, from: positionAt(sat.route, t) };
   }
-  function flightHeading(route, t) {
-    const leg = (t - route[0].t) / STEP - 0.5;
-    const i = Math.max(0, Math.min(route.length - 3, Math.floor(leg)));
-    const a = route[i], b = route[i + 1], c = route[i + 2];
+  function flightHeading(route2, t) {
+    const leg = (t - route2[0].t) / STEP - 0.5;
+    const i = Math.max(0, Math.min(route2.length - 3, Math.floor(leg)));
+    const a = route2[i], b = route2[i + 1], c = route2[i + 2];
     if (!c || b.t - a.t !== STEP || c.t - b.t !== STEP) {
-      const pre = positionAt(route, t - STEP / 2), post = positionAt(route, t + STEP / 2);
+      const pre = positionAt(route2, t - STEP / 2), post = positionAt(route2, t + STEP / 2);
       return km(pre, post) > 0.01 ? bearing(pre, post) : 0;
     }
     const before = km(a, b) > 0.01, after = km(b, c) > 0.01;
@@ -6251,7 +6510,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const estimate3 = aim.cue?.aim ? aim.cue.aim(t) : null;
     const site = aim.cue ? Math.max(aim.cue.extent_m * shape / 4, estimate3 ? Math.min(AIM.wide[kind], AIM.cover * estimate3.radiusKm * 1e3 * Math.max(1, size.width / size.height)) : 0) : 0;
     const away = aim.cue ? km(aim.point, aim.cueAt) * 1e3 : Infinity;
-    const self = aim.cue ? site * (AIM.idle[kind] / site) ** smooth(away / (0.45 * AIM.idle[kind])) : AIM.idle[kind];
+    const self = aim.cue ? site * (AIM.idle[kind] / site) ** smooth2(away / (0.45 * AIM.idle[kind])) : AIM.idle[kind];
     const narrowest = Math.min(look.gsd / 3 * size.width, AIM.wide[kind]), shown = Math.max(narrowest, Math.min(AIM.wide[kind], field ?? self));
     const extent = Math.max(aim.cue ? aim.cue.extent_m : 0, shown * 4 / shape), fx = effectsAt(sim, t);
     return {
@@ -6295,7 +6554,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   var canGaze = (source) => !!turretOf(source);
   function lensOf(sensor, width) {
     const ifov = sensor.gsd / ((sensor.ref_km || 15) * 1e3);
-    return { ifov, narrowest: Math.min(LIMITS2.wide, ifov / 3 * width * 180 / Math.PI), widest: LIMITS2.wide };
+    return { ifov, narrowest: Math.min(LIMITS.wide, ifov / 3 * width * 180 / Math.PI), widest: LIMITS.wide };
   }
   function freeSight(world2, sim, source, t, aim, targets, gaze, size, wanted) {
     const standing = wanted || aim.profile?.mode;
@@ -6304,7 +6563,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const day = sunHere > FREE.twilight, mode = wanted || (day && sensorFor(source, "EO") ? "EO" : sensorFor(source, "IR") ? "IR" : "EO");
     const lens = lensOf(turretOf(source, mode), size.width), clamp3 = (v, a, b) => Math.max(a, Math.min(b, v));
     if (gaze.locked) gaze = { ...gaze, yaw: aim.heading, pitch: 0 };
-    const free = { lat: from2.lat, lon: from2.lon, alt: from2.alt * 1e3, yaw: (gaze.yaw % 360 + 360) % 360, pitch: clamp3(gaze.pitch, LIMITS2.down, LIMITS2.up), fov: clamp3(gaze.fov, lens.narrowest, lens.widest), ifov: lens.ifov };
+    const free = { lat: from2.lat, lon: from2.lon, alt: from2.alt * 1e3, yaw: (gaze.yaw % 360 + 360) % 360, pitch: clamp3(gaze.pitch, LIMITS.down, LIMITS.up), fov: clamp3(gaze.fov, lens.narrowest, lens.widest), ifov: lens.ifov };
     const at = anchorOf(free), base = lookFrom(world2, source, from2, mode, at, t, profile), fx = effectsAt(sim, t);
     const reach = groundRange(free.alt, free.pitch), slant = Number.isFinite(reach) ? Math.hypot(reach, free.alt) : Infinity;
     const across = 2 * Math.tan(free.fov * Math.PI / 360) * Math.min(slant, 4e5), look = { ...base, mode, gsd: lens.ifov * Math.min(slant, 4e5), dazzle: 0, jam: 0, ccd: false, dark: false };
@@ -6438,7 +6697,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   var COVER_NODES = 12;
   var COVER_SECONDS = 120;
   var RAD11 = Math.PI / 180;
-  var unit6 = (v) => Math.max(0, Math.min(1, v));
+  var unit7 = (v) => Math.max(0, Math.min(1, v));
   var cloudTile;
   function clouds() {
     if (cloudTile) return cloudTile;
@@ -6481,11 +6740,11 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       const at = (p, q) => field[q % TILE * TILE + p % TILE];
       return (1 - b) * ((1 - a) * at(i, j) + a * at(i + 1, j)) + b * ((1 - a) * at(i, j + 1) + a * at(i + 1, j + 1));
     };
-    const threshold = (cover) => cover < 0.012 ? 2 : sorted[Math.min(sorted.length - 1, Math.floor((1 - unit6(cover)) * sorted.length))] ?? 2;
+    const threshold = (cover) => cover < 0.012 ? 2 : sorted[Math.min(sorted.length - 1, Math.floor((1 - unit7(cover)) * sorted.length))] ?? 2;
     const sample = (x, z, d) => CLOUD_LAYERS.reduce((sum, [size, c, sn, share], i) => sum + share * read2((c * x + sn * z) / size + d[i][0], (-sn * x + c * z) / size + d[i][1]), 0);
     return cloudTile = { sample, threshold };
   }
-  function pose(look) {
+  function pose2(look) {
     if (isRadar(look.mode)) return {
       azimuth: 0,
       elevation: 90,
@@ -6536,7 +6795,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     return reach * fieldOf2(extent, { zoom: crop.zoom, width: whole.width, height: whole.height }) * shape * Math.min(2.2, Math.sqrt(Math.max(1, crop.zoom))) / metres;
   }
   function groundProjector(view, crop, aim) {
-    const p = pose(view), a = p.azimuth * RAD11, e = p.elevation * RAD11;
+    const p = pose2(view), a = p.azimuth * RAD11, e = p.elevation * RAD11;
     const track = (p.track || 0) * RAD11, c = Math.cos(track), s = Math.sin(track);
     const d = view.extent * 30, scale = groundScale(view.extent, crop);
     return (x, z) => {
@@ -6752,9 +7011,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   };
   var KNOT2 = 0.5144;
   var RAD13 = Math.PI / 180;
-  var unit7 = (v) => Math.max(0, Math.min(1, v));
+  var unit8 = (v) => Math.max(0, Math.min(1, v));
   var ease = (v) => {
-    const t = unit7(v);
+    const t = unit8(v);
     return t * t * (3 - 2 * t);
   };
   function path(points) {
@@ -6767,11 +7026,11 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       const f = run[i] > run[i - 1] ? (s - run[i - 1]) / (run[i] - run[i - 1]) : 0;
       return [points[i - 1][0] + (points[i][0] - points[i - 1][0]) * f, points[i - 1][1] + (points[i][1] - points[i - 1][1]) * f];
     };
-    const pose2 = (d, span2) => {
+    const pose3 = (d, span2) => {
       const a = at(d - span2 / 2), b = at(d + span2 / 2), here = at(d);
       return { u: here[0], v: here[1], heading: Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-6 ? Math.atan2(b[1] - a[1], b[0] - a[0]) / RAD13 : null };
     };
-    return { length: run.at(-1), at, pose: pose2 };
+    return { length: run.at(-1), at, pose: pose3 };
   }
   var laid2 = /* @__PURE__ */ new WeakMap();
   function plan(sortie, spot) {
@@ -6818,9 +7077,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const air0 = sortie.off + p.rollTime, sinceUp = t - air0 - WING_DELAY, toGo = sortie.on - t;
     const lag = wing ? WING_TRAIL + (WING_DELAY - WING_TRAIL) * Math.max(1 - ease(sinceUp / 90), 1 - ease(toGo / 150)) : 0, at = t - (t < sortie.off + late ? late : lag);
     if (at < sortie.off) {
-      const taxi = ease((at - sortie.taxi) / (0.88 * (sortie.off - sortie.taxi)));
+      const taxi2 = ease((at - sortie.taxi) / (0.88 * (sortie.off - sortie.taxi)));
       const hold = wing ? 90 : 0;
-      const d = (p.out.length - hold) * taxi + hold * ease((t - sortie.off) / WING_DELAY);
+      const d = (p.out.length - hold) * taxi2 + hold * ease((t - sortie.off) / WING_DELAY);
       return { phase: "taxi", ...p.out.pose(d, 24), y: 0 };
     }
     if (at < air0) {
@@ -6842,13 +7101,54 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       for (const sortie of sorties || []) {
         const wing = sortie.slots.indexOf(slot);
         if (wing < 0 || t < sortie.taxi || t >= sortie.in + WING_DELAY) continue;
-        const pose2 = sortiePose(sortie, wing, t, spot);
-        if (pose2.phase !== "parked") return { slot, sortie: sortie.n, ...pose2 };
+        const pose3 = sortiePose(sortie, wing, t, spot);
+        if (pose3.phase !== "parked") return { slot, sortie: sortie.n, ...pose3 };
       }
       return { slot, sortie: null, phase: "parked", u: spot[0], v: spot[1], y: 0, heading: null };
     });
   }
   var STANDS2 = Array.from({ length: 8 }, (_, i) => [-150 + i % 4 * 100, -80 + Math.floor(i / 4) * 80]);
+
+  // src/sortie-attitude.js
+  var RAD14 = Math.PI / 180;
+  function smooth3(x, start, end) {
+    const u = Math.max(0, Math.min(1, (x - start) / (end - start)));
+    return u * u * (3 - 2 * u);
+  }
+  function sortieAttitude(a, spot, sortie, t) {
+    if (!sortie || !["roll", "air", "landing"].includes(a.phase)) return { pitch: 0, bank: 0, gear: 1 };
+    const count = sortie.slots.length, jet = count === 2, wing = sortie.slots.indexOf(a.slot);
+    const air = AIRFRAMES2[count], delay = wing * WING_DELAY;
+    const lift = sortie.off + air.unstick / air.push + delay, touch = sortie.on + delay;
+    const rotation = (jet ? 8 : 6) * RAD14, flare = rotation / 2;
+    if (a.phase === "roll") return { pitch: rotation * smooth3(t - lift, jet ? -3.5 : -4, 0), bank: 0, gear: 1 };
+    if (a.phase === "landing") return { pitch: flare * (1 - smooth3(t - touch, 0, 4)), bank: 0, gear: 1 };
+    const second = Math.floor(t), fraction = t - second;
+    let prev = sortiePose(sortie, wing, second - 6, spot);
+    let rise = 0, distance2 = 0, turn4 = 0, weight = 0;
+    for (let i = -5; i <= 7; i++) {
+      const next = sortiePose(sortie, wing, second + i, spot);
+      const delta = (next.heading - prev.heading) * RAD14;
+      const offset = Math.abs(i - 0.5 - fraction);
+      const w = Math.max(0, 1 - (offset / 6) ** 2) ** 3;
+      turn4 += w * Math.atan2(Math.sin(delta), Math.cos(delta));
+      weight += w;
+      const duration = Math.min(1, 6.5 - offset);
+      rise += duration * (next.y - prev.y);
+      distance2 += duration * Math.hypot(next.u - prev.u, next.v - prev.v);
+      prev = next;
+    }
+    const limit = (jet ? 35 : 25) * RAD14;
+    const bank = Math.max(-limit, Math.min(limit, Math.atan(distance2 / 12 * (turn4 / weight) / 9.81))) * smooth3(a.y, 20, 100);
+    const slope = Math.atan2(rise, distance2);
+    const pitch = Math.min((jet ? 13 : 8) * RAD14, slope + 2 * RAD14);
+    if (t < (lift + touch) / 2) {
+      const up = smooth3(a.y, 3, 18);
+      return { pitch: rotation + (pitch - rotation) * up, bank, gear: 1 - up };
+    }
+    const final = smooth3(t - touch, -6, -1);
+    return { pitch: pitch + (flare - pitch) * final, bank, gear: 1 - smooth3(a.y, 150, 300) };
+  }
 
   // src/harbour-passage.js
   var fingers = [925, 1005, 1085, 1165, 1245];
@@ -6860,7 +7160,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     return [];
   }
   var clamp2 = (u) => Math.max(0, Math.min(1, u));
-  var smooth2 = (u) => clamp2(u) ** 2 * (3 - 2 * clamp2(u));
+  var smooth4 = (u) => clamp2(u) ** 2 * (3 - 2 * clamp2(u));
   function berthsOf(site) {
     return BERTHS.map((x, i) => {
       const block = "berth" + (i + 1), [px, pz] = site.point(x, QUAY + 27, block);
@@ -6926,9 +7226,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         const { x, z } = along2(distance2), look = large ? 28 : 9;
         const a = along2(distance2 - look), b = along2(distance2 + look);
         let heading = (Math.atan2(b.x - a.x, a.z - b.z) / deg + 360) % 360;
-        if (large) heading = lying + ((heading - lying + 540) % 360 - 180) * smooth2((distance2 - 32) / 150);
+        if (large) heading = lying + ((heading - lying + 540) % 360 - 180) * smooth4((distance2 - 32) / 150);
         const turn4 = (first2.course - heading + 540) % 360 - 180;
-        heading = (heading + turn4 * smooth2(1 - (length - distance2) / 45) + 360) % 360;
+        heading = (heading + turn4 * smooth4(1 - (length - distance2) / 45) + 360) % 360;
         return { x, z, heading, kn: speed / knot };
       } };
     });
@@ -7000,17 +7300,17 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     function company(drawn, rows, area) {
       const angle = moving ? (p.axis ?? drawn) - drawn : 0;
       const kn = moving ? trackState(p.track, t).kn : 0;
-      for (const [kind, x, z] of rows) object(kind, ...turn3(angle, x, z), heading ?? drawn, { kn });
+      for (const [kind, x, z, finish] of rows) object(kind, ...turn3(angle, x, z), heading ?? drawn, { kn, ...finish });
       anchor(...turn3(angle, area[0], area[1]), area[2]);
     }
     switch (p.key) {
       case "COMBATANTS":
-        if (active) company(184, [["destroyer", -40, -420], ["destroyer", 30, 470]], [0, 20, 700]);
+        if (active) company(184, [["destroyer", -40, -420], ["destroyer", 30, 470, { helicopter: true }]], [0, 20, 700]);
         else if (benign) company(186, [["cable", 0, -60], ["tug", 150, 120]], [60, 20, 420]);
         else company(184, [["tender", -20, -260], ["submarine", 40, 240]], [10, 0, 520]);
         break;
       case "SAG":
-        if (active) company(120, [["cruiser", 0, 0], ["frigate", -760, -560], ["frigate", -620, 640], ["frigate", 820, 250]], [0, 0, 1100]);
+        if (active) company(120, [["cruiser", 0, 0], ["frigate", -760, -560, { helicopter: true }], ["frigate", -620, 640], ["frigate", 820, 250, { helicopter: true }]], [0, 0, 1100]);
         else if (benign) {
           for (const [x, z, h, L] of [[-700, -480, 40, 210], [420, -620, 135, 225], [-300, 560, 250, 190], [900, 380, 10, 200]]) object("bulk", x, z, h, { L });
           anchor(60, -40, 1100);
@@ -7042,7 +7342,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
                 x + row * 29 + i % 3 * 2,
                 z + k * 10.6 + (!active && !k ? 14 * row : 0),
                 70 + row * 2,
-                { cargo: active && c === 1 && (i === 4 || i === 7) }
+                { tint: i + c, cargo: active && c === 1 && (i === 4 || i === 7) }
               );
             }
             anchor(x, z, 130);
@@ -7111,8 +7411,15 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         const rnd = random(p.key + "/" + variant);
         for (const a of apronAt(benign ? [] : p.sorties, t, STANDS2)) {
           const stand = STANDS2[a.slot], parked = Math.PI / 2 + (active ? 0.04 * (a.slot % 3 - 1) : benign ? 0.3 * (rnd() - 0.5) : 0);
-          const yaw = a.phase === "air" ? airborneYaw(a, stand, p.sorties.find((s) => s.n === a.sortie && s.slots.includes(a.slot)), t) : apronYaw(a, stand, parked);
-          object(active ? "fighter" : benign ? "decoy" : "uav", ...reef([a.u, a.v]), (REAL_BEARING + 180 - yaw / rad + 360) % 360, { alt: a.y, phase: a.phase });
+          const sortie = a.phase === "parked" ? null : p.sorties.find((s) => s.n === a.sortie && s.slots.includes(a.slot));
+          const yaw = a.phase === "air" ? airborneYaw(a, stand, sortie, t) : apronYaw(a, stand, parked);
+          const pose3 = active ? sortieAttitude(a, stand, sortie, t) : {};
+          object(
+            active ? "fighter" : benign ? "decoy" : "uav",
+            ...reef([a.u, a.v]),
+            (REAL_BEARING + 180 - yaw / rad + 360) % 360,
+            { alt: a.y, phase: a.phase, ...pose3 }
+          );
         }
         if (!active && !benign) for (const x of [-210, 0, 210]) object("van", ...reef([x, -128]));
         anchor(0, -40, 230);
@@ -7166,8 +7473,8 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         const sailing = p.parts?.moving;
         if (!benign && sailing?.track && t < sailing.leaves) {
           for (const path2 of harbourPassage(variant, sailing, site)) {
-            const pose2 = path2.at(t);
-            object(path2.kind, pose2.x, pose2.z, pose2.heading, { kn: pose2.kn });
+            const pose3 = path2.at(t);
+            object(path2.kind, pose3.x, pose3.z, pose3.heading, { kn: pose3.kn });
           }
         }
         if (!active && !benign || active && ccd && t >= sailing?.leaves) BERTHS.forEach((x, i) => {
@@ -7249,7 +7556,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     }
     return { base, view };
   }
-  function scene(world2, view, p, t, ref) {
+  function scene(world2, view, p, t, ref, sim) {
     const truth = truthAt(world2, p, t), { x: dx, z: dz } = toLocal(ref, truth);
     const { x: panX, z: panZ } = toLocal(ref, view.at);
     const [originX, originZ] = SUBJECT[p.key] || [0, 0];
@@ -7267,6 +7574,16 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         objects: layout(world2, n, t, ccd).objects.map((o) => ({ ...o, x: o.x + x, z: o.z + z }))
       };
     });
+    const patrol = nearbyRed(sim, view, t);
+    const redAir = flyby(patrol.redAir || [], view, ref, t, sim);
+    const redShips = (patrol.redShips || []).map((a) => ({
+      id: a.id,
+      kind: a.kind,
+      ...toLocal(ref, a),
+      heading: a.course,
+      kn: a.kn,
+      wakeKn: Math.round(a.kn / 2) * 2
+    }));
     const traffic = trafficNear(world2, t, view.at, Math.min(70, view.extent / 1e3 + 5)).map((a) => ({
       id: a.id,
       kind: a.kind,
@@ -7292,7 +7609,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       part: p.of ? "moving" : p.parts ? "fixed" : null,
       extent: p.extent_m,
       objects: objects.map((o) => ({ ...o, x: o.x + dx, z: o.z + dz })),
-      traffic
+      traffic,
+      redShips,
+      redAir
     };
   }
   function camera2(game2, source, p, t, req) {
@@ -7329,14 +7648,14 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       widest: s.widest,
       free: view.free,
       pan: s.steer,
-      ...chosen ? scene(game2.world, view, chosen.pir, t, subjectPoint(chosen.pir, t)) : {}
+      ...chosen ? scene(game2.world, view, chosen.pir, t, subjectPoint(chosen.pir, t), game2.sim) : {}
     };
   }
   function replayShot(game2, shot) {
     const view = viewOfShot(game2.world, game2.sim, shot), p = game2.sim.pirs.find((p2) => p2.id === shot.pir);
     return {
       ...shot,
-      ...scene(game2.world, view, p, shot.t, refOf(p, shot)),
+      ...scene(game2.world, view, p, shot.t, refOf(p, shot), game2.sim),
       field: fieldOf2(shot.extent, shot.crop),
       lat: view.at.lat,
       lon: view.at.lon,
@@ -7717,7 +8036,7 @@ ${target.title}. Best GSD at maximum elevation.`,
   }
   function aircraftRow(a, t) {
     const sim = game.sim, at = aircraftAt(sim, a.id, t), flight = flightAt(world, sim, a, t);
-    const { movement, ...pose2 } = flight || {};
+    const { movement, ...pose3 } = flight || {};
     const endurance = (a.endurance_hours || 0) * 3600;
     const started = at.launchedAt ?? (a.holding ? -km(a.holding, a.home) / a.speed_kmh * 3600 : t);
     const fuel = at.lost ? 0 : at.airborne ? Math.max(0, endurance - (t - started)) : endurance;
@@ -7733,7 +8052,7 @@ ${target.title}. Best GSD at maximum elevation.`,
       fuel,
       leave,
       crew: crewAt(sim, a.id, t),
-      flight: { ...pose2, roll: movement?.roll ?? null, lift: movement?.lift ?? null, down: movement?.down ?? null }
+      flight: { ...pose3, roll: movement?.roll ?? null, lift: movement?.lift ?? null, down: movement?.down ?? null }
     };
   }
   function satelliteRow(a, t) {
@@ -7776,6 +8095,8 @@ ${target.title}. Best GSD at maximum elevation.`,
         if (view.state === "airfield") {
           view.sun = view.solar.elevation;
           view.fieldWeather = cloudFraction(world.weather, point.lat, point.lon, t / 3600);
+          view.visitors = visitors(world, sim, t, selected.home.id);
+          view.redAir = fieldFlyby(sim, t, selected, point);
           const modes = modesOf(selected);
           const usual = view.sun > FREE.twilight && modes.includes("EO") ? "EO" : modes.includes("IR") ? "IR" : "EO";
           view.mode = modes.includes(req.mode) && !isRadar(req.mode) ? req.mode : usual;
@@ -7836,7 +8157,7 @@ ${target.title}. Best GSD at maximum elevation.`,
       readings: READINGS,
       certainty: CERTAINTY,
       actions: ACTIONS,
-      limits: LIMITS,
+      limits: LIMITS2,
       applicable: Array.from(applicableLimits(pir, state.held.filter((s) => value.cites?.includes(s.id)), t, state.pending.length)),
       channels: channelsAt(world, game.sim, t),
       escalation: canEscalate(world, game, pir.id, t)

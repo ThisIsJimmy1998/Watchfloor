@@ -1,5 +1,6 @@
 #include "CoralHUD.h"
 #include "Palette.h"
+#include "World/ReviewCameras.h"
 #include "UnrealClient.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -46,7 +47,7 @@ void ACoralHUD::BeginPlay()
 
 void ACoralHUD::EndPlay(const EEndPlayReason::Type Why)
 {
-    SaveGame();
+    if(Page!=Screen::Airfields) SaveGame();
     UGameViewportClient::OnScreenshotCaptured().Remove(Receiver);
     Landscape.Clear();
     CloseWorksheetEditor(false);
@@ -142,6 +143,7 @@ void ACoralHUD::TickInput(float Delta)
     auto Key=[this](FKey K) { return PlayerOwner->WasInputKeyJustPressed(K); };
     Click=Key(EKeys::LeftMouseButton);
     if(Preview) { RunPreview(); return; }
+    if(Page==Screen::Airfields) return;
     if(Page==Screen::Hangar) { if(Key(EKeys::Escape)) CloseHangar(); return; }
     if(Page==Screen::Exhibit && Key(EKeys::Escape)) { CloseExhibit(); return; }
     if(Page!=Screen::Exhibit && ShelfInput()) return;
@@ -210,6 +212,8 @@ void ACoralHUD::TickInput(float Delta)
     if(int(Game.now/60)!=LastSave) SaveGame();
 }
 
+#include "Airfields.inl"
+
 void ACoralHUD::DrawHUD()
 {
     Super::DrawHUD();
@@ -228,6 +232,7 @@ void ACoralHUD::DrawHUD()
     Game.width=Canvas->SizeX; Game.height=Canvas->SizeY;
     if(Starting) { Starting=false; BeginWatch(Resuming); }
     else TickInput(Delta);
+    if(Page==Screen::Airfields) { DrawAirfields(Delta); return; }
     if(Started && Page!=Screen::Brief) {
         Pir=FMath::Clamp(Pir,0,int(Game.pirs.size())-1);
         Asset=FMath::Clamp(Asset,0,int(Game.assets.size())-1);

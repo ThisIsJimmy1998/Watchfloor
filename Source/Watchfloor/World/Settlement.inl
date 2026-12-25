@@ -2,8 +2,8 @@
 // The surveyed rectangle describes the roof. Set walls inside its edges so
 // that the eaves cast a real shadow without enlarging neighbouring lots.
 {
-    constexpr uint32 Pampanga[]={0xb2aba0,0x98513e,0x737b7a,0xa05f50,0x526f82,0x967263,0x85908e,0x8c918f};
-    constexpr uint32 Palawan[]={0xc6c7bf,0xaa5741,0x7d8288,0xbcb8a8,0x518699,0x96554a,0x9ea5a1,0xb4a995};
+    constexpr uint32 Pampanga[]={0xb2aba0,0xa84f39,0x868a8a,0xb05240,0x526f82,0x975b48,0xa9a9a5,0x8c918f};
+    constexpr uint32 Palawan[]={0xc6c7bf,0xb55439,0x8a919a,0xc6bba8,0x44839f,0x9c493e,0xbabcb8,0xb4a995};
     constexpr uint32 Guam[]={0xc4c3b6,0xaca69a,0xbabcb6,0xbec6c4,0x92999b,0xc9c5ba,0x89918b,0xa4a7a4};
     constexpr uint32 SheetSteel[]={0x989d99,0xadaba1,0x87969a,0x857b70,0x668095,0xa79c8e,0x92918d,0xb6b6af};
     constexpr uint32 Plaster[]={0xb9ad97,0xa49377,0x929793,0xc7c2ae,0xada795,0x8b816c,0x9caeab,0xbf9b79};
@@ -49,12 +49,21 @@
         const float District=Noise(X,Y,227.);
         const int32 Sheet=Finish.RandRange(0,7);
         const uint32* Palette=Shed?SheetSteel:Scene==0?Pampanga:Scene==1?Palawan:Guam;
-        const FLinearColor Metal=Color(Palette[Sheet])*(Finish.FRandRange(.75f,1.14f)+District*.22f);
+        FLinearColor Metal=Color(Palette[Sheet])*(Finish.FRandRange(.75f,1.14f)+District*.22f);
+        if(Scene<2 && !Shed)
+        {
+            // Newer sheet metal and oxide red tiles cluster along adjacent
+            // streets. Keep a minority of older roofs within each group.
+            const float Row=Noise(X,Y,97.)+.42f*Noise(X,Y,35.);
+            const float Mix=FMath::Clamp(.24f+1.6f*FMath::Abs(Row),0.f,.73f);
+            if(Key%5u!=2u)
+                Metal=FMath::Lerp(Metal,Color(Row>.062f?0xb3553d:0xa7b0b1),Mix*.67f);
+        }
         const FLinearColor Wall=Color(Plaster[Finish.RandRange(0,7)])*Finish.FRandRange(.67f,.98f);
         const bool Flat=!Small && !Shed && W>6. && (WallHeight>10. ||
             Finish.FRand()<(Scene==2?.62f:Scene==1?.18f:.08f));
         const double Pitch=Flat?0.:FMath::Clamp(W*(Shed?.09:Finish.FRandRange(.132f,.218f)),.55,3.25);
-        const double Setback=Small || Flat || Shed || Finish.FRand()<.43f ? 0. :
+        const double Setback=Flat || Shed || Finish.FRand()<(Small?.60f:.43f) ? 0. :
             FMath::Min(.34*L,W*Finish.FRandRange(.26f,.53f));
         const FVector Ridge=Foot+Up*Pitch, Apex=DX-U*Setback;
         const double Eave=Small || Flat?0.:FMath::Min(.55,.058*W);
@@ -85,14 +94,15 @@
             if(Flat) continue;
             const FVector Tip=Ridge+S*Apex,Edge=Foot+S*DY;
             // Parallel seams in corrugated sheeting, with occasional repairs.
-            const int32 Count=Shed && !Small ? FMath::Clamp(FMath::RoundToInt(L/5.2),3,18)
+            const int32 Count=Small && Distance<690. && L>7. && Key%3u!=0u?2:
+                    Shed && !Small ? FMath::Clamp(FMath::RoundToInt(L/5.2),3,18)
                     : Close ? FMath::Clamp(FMath::RoundToInt(L/3.3),2,7) : 1;
             for(int32 I=0;I<Count;++I)
             {
                 const double M0=S*(2.*I/Count-1.), M1=S*(2.*(I+1)/Count-1.);
                 const float Tone=Count>1?Finish.FRandRange(.78f,1.10f):1.f;
                 Solid.Quad(Ridge+Apex*M0,Ridge+Apex*M1,Edge+DX*M1,Edge+DX*M0,
-                    Metal*Tone,Paint,.51f);
+                    Metal*Tone*(Small && ((Key>>6)%6u)==0u && S<0.?.76f:1.f),Paint,.51f);
             }
             if(Setback>0.)
             {
@@ -109,7 +119,7 @@
                 Solid.Quad(Edge+DX*S-Down,Edge-DX*S-Down,Edge-DX*S,Edge+DX*S,Trim);
             }
         }
-        // Small mapped infill costs 26 vertices and twelve triangles. Reserve
+        // Small infill shares walls with both gable and hip roofs. Reserve
         // individual windows, yards and roof fittings for the primary grid.
         if(Small) return;
         // Close the underside of the overhang where the sloping panels

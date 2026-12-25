@@ -1,6 +1,9 @@
 #include "CoralHUD.h"
 #include "Palette.h"
 #include "Sites.h"
+#include "World/ReviewCameras.h"
+#include "World/Visitors.inl"
+#include "Localities/Flyby.inl"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -35,6 +38,8 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
         UE_LOG(LogTemp,Display,TEXT("Watchfloor live scene %d at %.3f"),Scene,Game.now);
     }
     if(C.site>=0) CoralSites::Animate(Landscape,C);
+    if(C.field>=0) WatchVisitors::Update(Landscape,C.data["visitors"],Game.now);
+    WatchFlyby::Update(Landscape,C.data["redAir"],Game.now,C.field>=0?0.:CoralSites::Heading(C.site));
     ++FrameAge;
     const float Local=FMath::Fmod(float(Game.now)+(C.field==2?10:8)*3600.f,86400.f);
     const bool Radar=C.mode==wf::Mode::SAR || C.mode==wf::Mode::ISAR;
@@ -82,8 +87,21 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     LookEl=FMath::Clamp(float(Pitch)+(C.field>=0?Tilt:0),-89.99f,36.f);
     LookFOV=C.site>=0?FMath::RadiansToDegrees(2.*atan(C.span/(2.*SensorRange))):
         FMath::RadiansToDegrees(2.*atan(tan(FMath::DegreesToRadians(C.fov*.5))/Zoom));
+    // A separate north-up diagnostic for matching scene proportions. Only
+    // the QA watch can select the inspection camera from a live feed.
+    const bool Overview=Preview && (PreviewStep==49 || PreviewStep==51 || PreviewStep==53);
+    if(Overview && C.field>=0 && C.field<3)
+    {
+        Location=AirfieldReview::Position(C.field);
+        Yaw=-Game.fields[C.field].heading-Bias;
+        Bank=0.; LookAz=0.f; LookEl=-90.f;
+        LookFOV=AirfieldReview::FieldOfView();
+        if(PreviewFrame==1) Landscape.ClearSkyForReview();
+    }
     Camera->SetActorLocationAndRotation(Location*100,FRotator(LookEl,Yaw+Bias,Bank));
     auto* Lens=Camera->GetCameraComponent();
+    Lens->bOverrideAspectRatioAxisConstraint=Overview;
+    if(Overview) Lens->SetAspectRatioAxisConstraint(AspectRatio_MaintainXFOV);
     RasterFOV=LookFOV; Lens->SetFieldOfView(LookFOV);
     // Show the physical angle for collection. The renderer uses a shorter
     // local range to maintain depth precision.

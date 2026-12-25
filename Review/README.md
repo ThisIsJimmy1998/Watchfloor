@@ -14,13 +14,19 @@ The launch camera follows one runway alignment at each airfield. The countdown s
 
 ![Crop boundaries and a road at Basa, 46 seconds into the climb](Parcels.png)
 
+![Basa shelters and aircraft at 16 seconds airborne](BasaRamp.png)
+
 ![Bautista looking back across the flight line](Bautista.png)
+
+![Puerto Princesa passenger hall from the takeoff roll at Bautista](Terminal.png)
 
 ![Bautista runway seen from over the water at 37 seconds](Departure.png)
 
 ![Andersen runway and plateau](Andersen.png)
 
 ![Andersen hardstands and connecting taxiway](Apron.png)
+
+![Southern service terrace at Andersen seen from the climb](Terrace.png)
 
 ![The Guam cliff edge and surf at 45 seconds](Shore.png)
 
@@ -52,11 +58,17 @@ The same mission data drives the imagery, the worksheet and the assessment. Cond
 
 ![An original aircraft model in the Unreal hangar](Hangar.png)
 
+## Scenery inspection
+
+The north-up images of [Basa](Overviews/Basa.png), [Bautista](Overviews/Bautista.png) and [Andersen](Overviews/Andersen.png) use a separate clear-sky inspection camera. Open [the airfields](AirfieldViews.kml) or [the six coastal areas](CoastalViews.kml) in Google Earth Pro for a comparison. The bookmarks store camera positions only. Neither game footage nor Google Earth establishes the present state of a location.
+
+## Reproducing the views
+
 To reproduce the captures, run [the shipping test](../Tests/shipping.sh) from the project root after packaging. It extracts a separate copy of the player, uses an isolated save location and writes the path to `Saved/QA/PackageTest.txt`. The [pixel and replay checks](../Tests/frames.py) validate the frames and the saved imagery.
 
 For a second pass at 3840 × 2160, use the same archived game and run the following from the project root. Both resolutions have separate saves and image folders. The review images above come from the 1600 × 900 run. Frame 47 disables the survey texture for comparison with frame 46 and is excluded from the gallery.
 
 ```sh
-./Tests/shipping.sh --uhd
-python3 Tests/frames.py --uhd "$(cat Saved/QA/PackageTest4K.txt)/Player/Saved/QA/Run"
+./Tests/shipping.sh --uhd --variants
+python3 Tests/frames.py --uhd --variants "$(cat Saved/QA/PackageTest4K.txt)/Player/Saved/QA/Run"
 ```
