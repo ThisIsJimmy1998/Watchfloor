@@ -42,38 +42,55 @@ public:
         return true;
     }
 
-    // Each eight-metre patch contributes at most one crown. Choose a peak
-    // with a small local variation so continuous, even stands have no rows.
-    // A sparse patch can be the end of a windbreak or an isolated palm.
+    // Sample 4 m height cells independently. Thin closed stands, retain peaks
+    // and the ends of narrow windbreaks, then exclude overlapping trunks.
+    // Only the current and preceding row can contain a stem within 3.4 m.
     template<typename FPlant>
     void Scatter(int32 Field,FPlant Plant) const
     {
         FRandomStream Samples(26309+Field);
-        for(int32 J=0;J<Rows;J+=2)
-        for(int32 I=0;I<Columns;I+=2)
+        const int32 Stride=Columns+2;
+        TArray<FVector2f> Stems;
+        const FVector2f Empty(1.e8f,1.e8f);
+        Stems.Init(Empty,2*Stride);
+        for(int32 J=1;J<Rows-1;++J)
         {
-            int32 Best=0, Count=0;
-            float Peak=0.f;
-            const int32 Offset=I+J*Columns;
-            for(int32 N=0;N<4;++N)
+            auto* Current=Stems.GetData()+(J&1)*Stride;
+            const auto* Above=Stems.GetData()+((J+1)&1)*Stride;
+            for(int32 I=1;I<Columns-1;++I)
             {
-                const uint8 H=Heights[Offset+(N&1)+(N>>1)*Columns];
-                if(H<6) continue;
-                ++Count;
-                const float Score=H*Samples.FRandRange(.78f,1.22f);
-                if(Score>Peak) { Best=N; Peak=Score; }
+                Current[I]=Empty;
+                const int32 Offset=I+J*Columns;
+                const int32 H=Heights[Offset];
+                if(H<4) continue;
+                const float Roll=Samples.FRand();
+                if(Roll>.78f) continue;
+                const float X=Left+(I+Samples.FRand())*Pitch;
+                const float Y=Top+(J+Samples.FRand())*Pitch;
+                const float Distance=FMath::Max3(FMath::SmoothStep(490.f,2450.f,FMath::Abs(Y)),
+                    FMath::SmoothStep(5700.f,10300.f,X),FMath::SmoothStep(420.f,2150.f,-X));
+                // The height map also records crop and scrub. Below three
+                // metres keep only a fraction adjacent to established crowns.
+                int32 Count=0,Sum=0;
+                for(int32 B=-1;B<=1;++B)
+                for(int32 A=-1;A<=1;++A)
+                {
+                    const int32 Adjacent=Heights[Offset+B*Columns+A];
+                    if(Adjacent>=6) { ++Count; Sum+=Adjacent; }
+                }
+                if(Count==0) continue;
+                const float Peak=FMath::Clamp((H-float(Sum)/Count)*.008f,-.094f,.128f);
+                const float Chance=H<6 ? .138f*(1.f-Distance) : .298f+.038f*(9-Count)+Peak;
+                const int32 Edge=FMath::Min(FMath::Min(I,Columns-1-I),FMath::Min(J,Rows-1-J));
+                const float Fade=FMath::SmoothStep(0.f,64.f,float(Edge));
+                if(Roll>=Chance*(1.f-.68f*Distance)*Fade) continue;
+                const FVector2f P(X,Y);
+                constexpr float Exclude=3.4f*3.4f;
+                if((Current[I-1]-P).SizeSquared()<Exclude || (Above[I-1]-P).SizeSquared()<Exclude ||
+                   (Above[I]-P).SizeSquared()<Exclude || (Above[I+1]-P).SizeSquared()<Exclude) continue;
+                Current[I]=P;
+                Plant(double(X),double(Y),.5f*H,Distance);
             }
-            if(!Count) continue;
-            const double X=Left+(I+(Best&1)+.5)*Pitch+Samples.FRandRange(-1.88f,1.88f);
-            const double Y=Top+(J+(Best>>1)+.5)*Pitch+Samples.FRandRange(-1.88f,1.88f);
-            const float Distance=FMath::Max3(FMath::SmoothStep(490.f,2450.f,float(FMath::Abs(Y))),
-                FMath::SmoothStep(5700.f,10300.f,float(X)),FMath::SmoothStep(420.f,2150.f,float(-X)));
-            // Thin remote forest continuously, compensating its projected
-            // area with wider crowns. Keep the vertical profile unchanged.
-            const float Chance=(.31f+.171f*Count)*(1.f-.64f*Distance);
-            if(Samples.FRand()>=Chance) continue;
-            const float Height=.5f*Heights[Offset+(Best&1)+(Best>>1)*Columns];
-            Plant(X,Y,Height,Distance);
         }
     }
 };

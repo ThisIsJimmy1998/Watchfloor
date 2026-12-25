@@ -19,8 +19,8 @@ COAST['yulin-west'] = (109.694-440/(111195*np.cos(np.radians(18.203))), 18.203+1
 # Outer edges in local metres. Texture coordinates refer to pixel centres.
 # Prefer physical spacing to degree-grid indexing, especially on the rotated runways.
 AREAS = {
-    'Basa': (-1536, -3072, 12288, 6144, 4096, 2048),
-    'Bautista': (-2048, -2048, 8192, 4096, 4096, 2048),
+    'Basa': (-1536, -3072, 12288, 6144, 8192, 4096),
+    'Bautista': (-2048, -2048, 8192, 4096, 8192, 4096),
     'Andersen': (-752, -1512, 5120, 2560, 8192, 4096),
     'fiery-cross': (-2048, -1536, 5120, 3072, 1024, 512),
     'scarborough': (-15360, -14336, 20480, 20480, 2048, 2048),

@@ -3,7 +3,9 @@
 #include "CoreMinimal.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/Actor.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "MeshDescription.h"
 #include "Misc/FileHelper.h"
@@ -17,9 +19,77 @@ class FFieldGrove
 {
 public:
     enum EPlant : int32 { Broadleaf, Laurel, Olive, Almond, Coconut, Brush, Reeds, Straw, Count };
-    void Plant(EPlant Species, FVector Base, double Heading, double Width, double Height)
+    void Plant(EPlant Species, FVector Base, double Heading, double Width, double Height,
+               double Spread=1.,double Lean=0.)
     {
-        Instances[Species].Emplace(FRotator(0.,Heading,0.).Quaternion(), Base*100., FVector(Width,Width,Height));
+        Instances[Species].Emplace(FRotator(Lean,Heading,0.).Quaternion(), Base*100.,
+            FVector(Width*Spread,Width/Spread,Height));
+    }
+
+    // A soft, local loss of skylight beneath the actual crown footprints.
+    // Sun shadows still follow the watch clock and are cast by the meshes.
+    // On Apple silicon a single R8 sRGB channel costs 4.5 MiB per airfield.
+    void ShadeGround(UMaterialInstanceDynamic* Ground,int32 Field) const
+    {
+        if(!Ground) return;
+        constexpr int32 NX=3072,NY=1536;
+        constexpr float RadiusM[]={5.5f,4.1f,5.2f,4.4f,3.7f,3.1f};
+        static_assert(UE_ARRAY_COUNT(RadiusM)==Reeds);
+        const float Pitch=Field==0 ? 3.f : 2.f;
+        const float Left=Field==1 ? -1240.f : -648.f;
+        const float Top=-NY*Pitch*.5f;
+        TArray<uint8> Mask;
+        Mask.Init(255,NX*NY);
+        int32 Painted=0;
+        for(int32 I=0;I<Reeds;++I)
+        for(const auto& Tree:Instances[I])
+        {
+            const FVector P=Tree.GetTranslation();
+            const float U=(float(P.X*.01)-Left)/Pitch-.5f;
+            const float V=(float(P.Y*.01)-Top)/Pitch-.5f;
+            const float Rim=FMath::Min(FMath::Min(U,NX-1-U),FMath::Min(V,NY-1-V));
+            if(Rim<=0.f) continue;
+            const auto Scale=Tree.GetScale3D();
+            const float Radius=RadiusM[I]*float(FMath::Sqrt(Scale.X*Scale.Y));
+            const float R=FMath::Max(1.28f,1.46f*Radius/Pitch);
+            const float InvR2=1.f/(R*R);
+            // Isolated palms transmit more sky than the clustered broadleaves.
+            const float Shade=(I==Coconut ? 32.f : I==Brush ? 45.f : 61.f)*
+                              FMath::SmoothStep(0.f,68.f,Rim);
+            const int32 X0=FMath::Max(1,FMath::CeilToInt(U-R));
+            const int32 X1=FMath::Min(NX-2,FMath::FloorToInt(U+R));
+            const int32 Y0=FMath::Max(1,FMath::CeilToInt(V-R));
+            const int32 Y1=FMath::Min(NY-2,FMath::FloorToInt(V+R));
+            for(int32 Y=Y0;Y<=Y1;++Y)
+            {
+                const float Band=1.f-FMath::Square(Y-V)*InvR2;
+                for(int32 X=X0;X<=X1;++X)
+                {
+                    const float Weight=Band-FMath::Square(X-U)*InvR2;
+                    if(Weight<=0.f) continue;
+                    uint8& Pixel=Mask[Y*NX+X];
+                    Pixel=uint8(FMath::Max(157,int32(Pixel)-FMath::RoundToInt(Shade*Weight*Weight)));
+                }
+            }
+            ++Painted;
+        }
+        if(!Painted) return;
+        UTexture2D* Map=UTexture2D::CreateTransient(NX,NY,PF_G8,NAME_None,
+            TConstArrayView64<uint8>(Mask.GetData(),Mask.Num()));
+        if(!Map)
+        {
+            UE_LOG(LogTemp,Error,TEXT("Watchfloor canopy shade allocation failed"));
+            return;
+        }
+        Map->SRGB=true;
+        Map->AddressX=TA_Clamp;
+        Map->AddressY=TA_Clamp;
+        Map->Filter=TF_Bilinear;
+        Map->UpdateResource();
+        Ground->SetTextureParameterValue(TEXT("CrownShade"),Map);
+        Ground->SetVectorParameterValue(TEXT("CrownFrame"),FLinearColor(Left,Top,NX*Pitch,NY*Pitch));
+        Ground->SetScalarParameterValue(TEXT("CrownWeight"),1.f);
+        UE_LOG(LogTemp,Display,TEXT("Watchfloor canopy shade %d uses %d crowns at %.1f m"),Field,Painted,Pitch);
     }
 
     void Submit(AActor* Stage, UMaterialInterface* Material)
@@ -36,8 +106,8 @@ public:
             {TEXT("Models/talisay_a"), TEXT("Foliage/crown_3"), .072f, 0},
             {TEXT("Models/coco_a"), TEXT("Foliage/frond"), .063f, 0},
             {TEXT("Models/thicket_a"), TEXT("Foliage/shrub"), .068f, 0},
-            {TEXT("Foliage/tussock_0"), nullptr, 0.f, 17200},
-            {TEXT("Foliage/tussock_1"), nullptr, 0.f, 14400}
+            {TEXT("Foliage/tussock_0"), nullptr, 0.f, 32600},
+            {TEXT("Foliage/tussock_1"), nullptr, 0.f, 30200}
         };
         int32 Trees=0,Tufts=0;
         for(int32 I=0;I<Count;++I)

@@ -34,7 +34,7 @@ namespace WatchSurvey
         Mat->SetTextureParameterValue(TEXT("SurveyImage"),Map);
         Mat->SetVectorParameterValue(TEXT("SurveyFrame"), FLinearColor(
             float(Shift.X+Grid.Left),float(Shift.Y+Grid.Top),float(Grid.Width),float(Grid.Height)));
-        Mat->SetScalarParameterValue(TEXT("SurveyWeight"),Index==2?.91f:Index<3?.79f:Index==3?.63f:.77f);
+        Mat->SetScalarParameterValue(TEXT("SurveyWeight"),Index==2?.91f:Index<3?.94f:Index==3?.63f:.77f);
         UE_LOG(LogTemp,Display,TEXT("Watchfloor survey %s %d x %d"),Grid.Name,Map->GetSizeX(),Map->GetSizeY());
     }
 }

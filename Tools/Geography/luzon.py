@@ -19,6 +19,7 @@ from scipy import ndimage as ndi
 
 from survey import AREAS, FIELDS, GEO, axes, legacy, lonlat, project, write
 from terrain import basis, EARTH
+from parcels import add_plots
 
 
 def smooth(x, a, b):
@@ -164,23 +165,26 @@ def bake(name, folder):
     x, y = axes(name)
     rng = np.random.default_rng(995 if name == 'Basa' else 753)
     pitch = x[1]-x[0]
-    atlas = [legacy(name, x, y[k:k+128]) for k in range(0, len(y), 128)]
-    z, rgb, cover = [np.concatenate(bands) for bands in zip(*atlas)]
-    rgb = rgb.astype('f4')
-    del atlas
+    rgb = np.empty((len(y), len(x), 3), dtype='f4')
+    z = np.empty(rgb.shape[:2], dtype='f4')
+    cover = np.empty(z.shape, dtype='u1')
+    for k in range(0,len(y),96):
+        sl=slice(k,k+96)
+        z[sl],rgb[sl],cover[sl] = legacy(name,x,y[sl])
     land = np.clip(z, 0., 1.).astype('f4')
     if name == 'Bautista':
         # A new tile begins in deep water a few hundred metres from the
         # eastern edge. Match each row's mean in adjacent strips across the
         # change of survey vintage, while retaining the offshore variations.
-        lon, _ = lonlat(name, x[None, -320:], y[:, None])
-        ij = np.argmax(lon >= 118.8, axis=1) + len(x) - 320
-        assert min(ij) > len(x)-320 and max(ij) < len(x)-32
+        span_px=round(640./pitch)
+        lon, _ = lonlat(name, x[None, -span_px:], y[:, None])
+        ij = np.argmax(lon >= 118.8, axis=1) + len(x) - span_px
+        assert min(ij) > len(x)-span_px and max(ij) < len(x)-32
         offset = np.arange(4, 29)[None, :]
         rows = np.arange(len(y))[:, None]
         delta = rgb[rows, ij[:, None]-offset] - rgb[rows, ij[:, None]+offset]
         delta = ndi.gaussian_filter1d(delta.mean(axis=1), 12, axis=0)
-        rgb[:, -320:] += delta[:, None, :] * (lon >= 118.8)[..., None]
+        rgb[:, -span_px:] += delta[:, None, :] * (lon >= 118.8)[..., None]
     # Separate edge gain from low-frequency illumination to recover the texture
     # of the 10 m scene, with limited overshoot at dark forest/roof boundaries.
     for i, band in enumerate(rgb.transpose(2, 0, 1)):
@@ -197,6 +201,8 @@ def bake(name, folder):
         for i, rate in enumerate((1., .8, .67)):
             rgb[..., i] += rate * grain
         del crop, grain
+        add_plots(rgb,cover,active,x,y)
+    del z, cover
     streets(name, rgb, active, rng)
     heights = project(name, folder/(name+'-CHM.tif'), x, y)
     # Local sky occlusion follows the actual canopy estimate. Keep it isotropic

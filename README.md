@@ -51,12 +51,13 @@ Editor builds use `Saved/Operations`. Packaged builds use Unreal's per-user Watc
 
 The game is a fictional exercise. Public orbit data does not establish real sensor capabilities or operational availability. The navigation and sensor imagery is a reconstruction. Thermal and radar treatments are illustrative. Weather aloft is sampled from the exercise model, with approximations across wide frames. Evidence is saved at the game viewport resolution. Zooming a saved PNG cannot recover detail beyond its pixel grid.
 
-## Local scenery in version 1.2
+## Local scenery in version 1.3
 
 Nine georeferenced textures keep ground detail aligned with Unreal’s terrain and water as the camera turns. The [source and coverage guide](Tools/Geography/README.md) distinguishes the measurements from the artwork.
 
-- At Andersen the coastal slopes use NOAA ground heights. Laser intensity adds detail to the satellite colour. Looking back late in the climb reveals the runway plateau and cliff face. The camera continues climbing above the runway datum as the sea drops away beneath it.
-- At Basa and Bautista, mapped footprints, vegetation height estimates and satellite colour shape the land beyond the flight line. The runway surfaces and structures are built in 3D.
+- At Andersen the coastal slopes use NOAA ground heights. Laser intensity adds detail to the satellite colour. The steepest slopes use vertical layers of weathered rock. Breaking waves follow the mapped coast. Looking back late in the climb reveals the runway plateau and cliff face. The camera continues climbing above the runway datum as the sea drops away beneath it.
+- Basa and Bautista each have an 8,192 × 4,096 ground texture and 12,300 mapped building footprints before clearances. Pitched roofs, walls and windows pick up the light as the camera moves. Crop boundaries and planting rows are estimates.
+- The three fields share new tree models with shadows under the crowns, roads that follow the ground and worn taxiways. The hardstands at Andersen have slab patches, tyre traces and drains.
 - Fiery Cross and Scarborough water colour follows satellite-derived shallow depths where available. The Yulin basins have distinct quays and shore buildings. Moving craft and activity belong to the exercise.
 
 [Unedited gameplay frames](Review/README.md) show the current visual quality. There is no Google Earth imagery in the game. The local comparisons helped check the broad layout. Airfield details, clouds, repetitive vegetation, coast transitions and instrument effects remain approximations.
@@ -75,7 +76,7 @@ python3 Tests/frames.py
 python3 Tests/frames.py "$(cat Saved/QA/PackageTest.txt)/Player/Saved/QA/Run"
 ```
 
-The pixel checks require NumPy and Pillow. The command-line checks compare the preserved rules to the source revision, exercise both watch sizes in Apple JavaScriptCore and compare complete generated worlds. The 45 Metal views use seeds 42, 38 and 17, render all ten types of requirement, check the launch cutoff, save and restore evidence, transmit a report and inspect the debrief. The packaging script produces `dist/Watchfloor Native Mac.zip`. The last two commands exercise the actual archived app in an isolated directory.
+The pixel checks require NumPy and Pillow. The command-line checks compare the preserved rules to the source revision, exercise both watch sizes in Apple JavaScriptCore and compare complete generated worlds. The 46 Metal views use seeds 42, 38 and 17, render all ten types of requirement, check the launch cutoff, save and restore evidence, transmit a report and inspect the debrief. A control render repeats the same camera view with the terrain texture disabled to check its contribution on the GPU. The packaging script produces `dist/Watchfloor Native Mac.zip`. The last two commands exercise the actual archived app in an isolated directory.
 
 This build is locally signed and has not been notarized for distribution. The tests cover specific watches and boundary conditions. They do not certify every possible playthrough or establish photographic or survey accuracy.
 

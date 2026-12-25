@@ -101,7 +101,7 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     PP.bOverride_MotionBlurAmount=true; PP.MotionBlurAmount=Rate==1 && C.field>=0?.14f:0;
     PP.bOverride_MotionBlurMax=true; PP.MotionBlurMax=1.2f;
     PP.bOverride_FilmGrainIntensity=true; PP.FilmGrainIntensity=Radar?.45f:C.night?.29f:DayOptical?.025f:.11f;
-    PP.bOverride_ColorSaturation=true; PP.ColorSaturation=FVector4(1,1,1,DayOptical?.94:C.mode==wf::Mode::EO?.89:Optics?1.:0.);
+    PP.bOverride_ColorSaturation=true; PP.ColorSaturation=FVector4(1,1,1,DayOptical?.99:C.mode==wf::Mode::EO?.89:Optics?1.:0.);
     if(Optics) {
         auto Parameter=[&](FName Key,double Value){ Optics->SetScalarParameterValue(Key,float(Value)); };
         Parameter(TEXT("Mode"),float(C.mode)); Parameter(TEXT("WatchSeconds"),Game.now);

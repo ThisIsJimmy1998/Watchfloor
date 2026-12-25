@@ -1,3 +1,39 @@
+// Small static details shared by the reef and harbour. These go into the
+// same mesh batches as the roads. They never consume an exercise random draw.
+void ParkedCompact(const FBackdrop& W,FVector Base,double Yaw,int Paint)
+{
+    const FRotator Turn(0,Yaw,0);
+    auto At=[&](double X,double Y,double Z){return Base+Turn.RotateVector({X,Y,Z});};
+    W.Box(At(0.,0.,.64),{4.36,1.81,.81},Surface(Paint),Yaw);
+    W.Box(At(-.21,0.,1.18),{2.68,1.73,.54},Surface(0x384447),Yaw);
+    W.Box(At(-.35,0.,1.47),{1.91,1.64,.13},Surface(Paint),Yaw);
+    for(int Side:{-1,1})
+        W.Box(At(1.36*Side,0.,.29),{.64,1.86,.56},Surface(0x303232),Yaw);
+    W.Box(At(-2.19,0.,.8),{.09,1.69,.19},Surface(0x87473c),Yaw);
+}
+
+// A single-storey utility annex, with a metal roof, deep window shade,
+// louvred door and a condenser on a plinth tucked up against the end wall.
+void ShoreAnnex(const FBackdrop& W,FVector Base,double Yaw,int Metal)
+{
+    const FRotator Turn(0,Yaw,0);
+    auto Part=[&](double X,double Y,double Z,FVector Size,int Tint)
+    {
+        W.Box(Base+Turn.RotateVector({X,Y,Z}),Size,Surface(Tint),Yaw);
+    };
+    Part(0,0,1.57,{13.2,6.6,3.46},0xc3bfb0);
+    Part(0,0,3.41,{13.97,7.32,.36},Metal);
+    Part(0,-3.55,3.64,{13.97,.23,.22},0xb9b5a7);
+    for(int Bay=-2;Bay<=2;++Bay)
+        Part(Bay*2.8,0,3.61,{.14,7.29,.11},0x909d9e);
+    Part(-3.,3.36,1.93,{5.36,.19,1.23},0x3f5053);
+    Part(3.6,3.36,1.33,{3.5,.19,2.65},0x737b76);
+    Part(0,3.91,2.93,{12.43,1.48,.21},0x98998c);
+    Part(-7.65,1.1,.14,{2.05,3.8,.28},0x898e85);
+    Part(-7.58,1.1,1.09,{1.37,2.7,1.62},0xb7b7ac);
+    Part(-7.58,1.1,1.94,{1.13,2.24,.1},0x565f5e);
+}
+
 // Fiery Cross in the local frame of fiery-cross.wft and fiery-cross.wfv.
 // The shoreline follows the game's OSM grid. The individual stones, planting,
 // worn markings and little recreational grounds are illustrative scenery.
@@ -76,6 +112,102 @@ void ReefVerge(const FBackdrop& W, double Start, double End, double Lane)
         const double X=Tide.FRandRange(2009.f,2075.f), Y=Tide.FRandRange(109.f,152.f);
         W.Box({X,Y,.082},{Tide.FRandRange(1.9f,5.7f),.58,.029},Surface(0xbeb49f),-24);
     }
+
+    // Keep broken edging clear of the junctions. A pale shoulder, sealed
+    // gutter and occasional drain lie along each side of the service roads.
+    FRandomStream Verge(174831);
+    auto Edges=[&](FVector2D A,FVector2D B,double Half,double Top)
+    {
+        const FVector2D U=(B-A).GetSafeNormal(), V(-U.Y,U.X);
+        const double Span=(B-A).Size();
+        for(int Side:{-1,1})
+        {
+            auto At=[&](double D,double Y){return A+U*D+V*(Y*Side);};
+            Strip(W,At(0,Half+.73),At(Span,Half+.73),1.52,.005,Top-.032,0xb7ae99);
+            Strip(W,At(0,Half+.21),At(Span,Half+.21),.4,.035,Top-.044,0x545954);
+            Strip(W,At(0,Half-.38),At(Span,Half-.38),.28,Top,.014,0xcec8b1);
+            for(double D=2.;D<Span-9.;D+=Verge.FRandRange(12.f,25.f))
+            {
+                Strip(W,At(D,Half+.91),At(D+Verge.FRandRange(2.f,8.f),Half+.91),
+                    1.15,Top-.034,.016,Verge.RandBool()?0x989688:0xc7bca4);
+                if(Verge.FRand()<.56f)
+                    Strip(W,At(D,Half+.38),At(D+1.62,Half+.38),.83,Top-.01,.014,0x4d5350);
+            }
+        }
+        for(double D=3.;D<Span-4.;D+=11.4)
+            Strip(W,A+U*D,A+U*(D+3.71),.23,Top,.013,0xd2c9ae);
+    };
+    Edges({1619,21},{1667,21},4.,.107);
+    Edges({1677,21},{1896,21},4.,.107);
+    Edges({1908,21},{2090,21},4.,.107);
+    Edges({2095,26},{2095,63},4.,.107);
+    Edges({2095,73},{2095,164},4.,.107);
+    Edges({2095,174},{2095,274},4.,.107);
+    Edges({2100,169},{2232,169},3.,.094);
+    Edges({2236,82},{2236,165},2.65,.088);
+    Edges({2236,173},{2236,216},2.65,.088);
+
+    // The two large mapped workshop roofs have raised transverse ribs.
+    // Set the skylights between those ribs, on the side away from the vents.
+    auto WorkshopTrim=[&](FVector2D Centre,double L,double D,double Bearing)
+    {
+        const FRotator Rotation(0,Bearing,0);
+        auto At=[&](double X,double Y,double Z)
+        {
+            return FVector(Centre.X,Centre.Y,Z)+Rotation.RotateVector({X,Y,0.});
+        };
+        const int Bays=FMath::Clamp(int(L/8.),1,12);
+        const double Pitch=L/Bays;
+        for(int I=1;I<Bays;++I)
+        {
+            const double X=I*Pitch-L*.5;
+            W.Box(At(X,-6.,10.),{Pitch*.44,4.8,.18},Surface(0x9caeae),Bearing);
+            W.Box(At(X,-6.,10.1),{Pitch*.34,4.2,.08},Surface(0x6a8287),Bearing);
+            if(I%3==0 && I<Bays-2)
+            {
+                W.Box(At(X,D*.48,2.83),{6.2,.36,5.63},Surface(0x555f61),Bearing);
+                W.Box(At(X,D*.48+1.66,5.81),{7.47,3.91,.33},Surface(0xa4a394),Bearing);
+            }
+        }
+        const double Front=D*.5;
+        W.Box(At(0,Front+7.,.018),{L+5.,15.,.082},Surface(0x999a90),Bearing);
+        for(double X=-L*.5+3.;X<L*.5;X+=8.3)
+            W.Box(At(X,Front+7.,.064),{.17,14.84,.024},Surface(0x747771),Bearing);
+        ShoreAnnex(W,At(-L*.5+7.4,Front+8.45,.06),Bearing,0x73888b);
+        for(int I=0;I<4;++I)
+            W.Box(At(L*.5-14.+I*3.,Front+10.,.074),{.19,5.74,.018},Surface(0xd3cbb2),Bearing);
+        ParkedCompact(W,At(L*.5-12.5,Front+10.,.06),Bearing-89.,0xb9bcb5);
+        ParkedCompact(W,At(L*.5-6.5,Front+10.,.06),Bearing+92.,0x606e74);
+    };
+    WorkshopTrim({1668.2,-70.2},51.3,34.5,-.8);
+    WorkshopTrim({1902.8,-64.2},116.4,31.5,.2);
+    Strip(W,{1902,-34},{1902,17},7.4,.007,.065,0x83867c);
+    Edges({1902,-32},{1902,15},3.7,.072);
+
+    // Low, wind-shaped pockets of scrub break up the long bare margins.
+    // Keep them off the runway extension, aircraft stands and exercise pads.
+    auto Scrub=[&](FVector2D A,FVector2D B,double Width)
+    {
+        const auto U=(B-A).GetSafeNormal();
+        const FVector2D V(-U.Y,U.X);
+        for(double X=5.;X<(B-A).Size()-5.;X+=Verge.FRandRange(11.f,28.f))
+        {
+            const auto Centre=A+U*X+V*Verge.FRandRange(-.41f,.41f)*Width;
+            const int Count=Verge.RandRange(4,12);
+            for(int J=0;J<Count;++J)
+            {
+                const auto P=Centre+U*Verge.FRandRange(-5.f,5.f)+V*Verge.FRandRange(-2.6f,2.6f);
+                const double Size=Verge.FRandRange(.36f,.84f);
+                Grove.Plant(FFieldGrove::Brush,W.Shift+FVector(P.X,P.Y,-.14),
+                    Verge.FRandRange(-180.f,180.f),Size*1.25,Size*.45);
+            }
+        }
+    };
+    Scrub({1710,-12},{1892,-12},26.);
+    Scrub({1913,-12},{2090,-12},27.);
+    Scrub({2068,-155},{2098,-42},29.);
+    Scrub({2268,40},{2263,216},9.);
+    Scrub({1370,-275},{1984,-275},21.);
 
     // Light concrete shoulders, aiming blocks, old rubber in the wheel
     // lanes and a broken drainage seam. Paint is flush with the deck.

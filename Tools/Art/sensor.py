@@ -118,8 +118,8 @@ if (FieldMeters<=0.) {
     lens += (p.x*dx+p.y*dy)*float3(.14,0.,-.105)*r2;
     // A limited luma edge correction models the onboard optical processor.
     // Preserve monotone skies and do not apply this to thermal or radar.
-    lens += clamp(.15*(y-dot(mean,luma)),-.016,.016);
-    lens = lerp(lens,y.xxx,.065);
+    lens += clamp(.26*(y-dot(mean,luma)),-.023,.023);
+    lens = lerp(lens,y.xxx,.025);
     lens *= (1.-.036*r2*r2)*float3(.996,1.,1.009);
     return saturate(lens + (grain+.49*temporal)*(.013-.009*saturate(y))+.003);
 }

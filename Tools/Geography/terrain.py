@@ -136,7 +136,7 @@ def distance(mask, x, y):
     return d
 
 
-def vectors(geo, frame, layer):
+def vectors(geo, frame, layer, *, limit=4100):
     """Read each relevant ODbL site tile once and project its local vectors."""
     origin, forward, right, span = basis(frame[0], frame[1])
     # The surveyed raster has its own broad horizon. Only build geometry in
@@ -223,7 +223,7 @@ def vectors(geo, frame, layer):
         X, Y, w, d, angle, height = all_records.T
         near = np.maximum(0, np.abs(X - 4020) - 3300)
         weight = w * d / (1.0 + (Y / 890) ** 2 + (near / 1650) ** 2)
-        all_records = all_records[np.argsort(-weight, kind="stable")[:4100]]
+        all_records = all_records[np.argsort(-weight, kind="stable")[:limit]]
     return all_records.astype("<f4")
 
 

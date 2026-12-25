@@ -27,6 +27,7 @@ public:
     static_assert(sizeof(FCell)==7 && sizeof(FBuilding)==24 && sizeof(FRoad)==20);
     TArray<FCell> Grid;
     TArray<FBuilding> Buildings;
+    TArray<FBuilding> Infill;
     TArray<FRoad> Roads;
     double Datum=2.;
     bool Ready() const { return !Grid.IsEmpty(); }
@@ -34,6 +35,12 @@ public:
     bool Load(int32 SceneIndex)
     {
         static constexpr const TCHAR* Names[]={TEXT("Basa.wft"),TEXT("Bautista.wft"),TEXT("Andersen.wft")};
+        Grid.Reset();
+        Buildings.Reset();
+        Roads.Reset();
+        Infill.Reset();
+        Datum=2.;
+        if(SceneIndex<0 || SceneIndex>=int32(UE_ARRAY_COUNT(Names))) return false;
         struct FHeader { uint8 Magic[4]; uint16 NX,NY; float Grade,Span; uint32 Houses,Segments; };
         static_assert(sizeof(FHeader)==24);
         TArray<uint8> File;
@@ -50,6 +57,21 @@ public:
         Data.SetNumUninitialized(CellBytes+BuildingBytes+RoadBytes);
         if(!FCompression::UncompressMemory(NAME_Zlib,Data.GetData(),Data.Num(),
             File.GetData()+sizeof(Header),File.Num()-int32(sizeof(Header)))) return false;
+        // The Philippine towns have many small adjacent roofs. They use a
+        // separate batch of lighter meshes to keep the same draw-call budget.
+        if(SceneIndex<2)
+        {
+            const FString Extra=FPaths::ProjectContentDir()/TEXT("Art/Relief")/
+                (SceneIndex==0 ? TEXT("Basa.wfi") : TEXT("Bautista.wfi"));
+            if(FFileHelper::LoadFileToArray(File,*Extra) && DecodeInfill(File,SceneIndex))
+            {
+                UE_LOG(LogTemp,Display,TEXT("Watchfloor secondary roofs %d at field %d"),Infill.Num(),SceneIndex);
+            }
+            else
+            {
+                UE_LOG(LogTemp,Warning,TEXT("Watchfloor missing or invalid secondary roofs in %s. Using primary terrain and buildings only."),*Extra);
+            }
+        }
         Datum=Header.Grade;
         Grid.SetNumUninitialized(Width*Rows);
         Buildings.SetNumUninitialized(Header.Houses);
@@ -96,5 +118,34 @@ public:
     double ShoreDistance(double X,double Y) const
     {
         return Interpolate(X,Y,[this](int32 K){ return double(Grid[K].Shore)*8.; });
+    }
+
+private:
+    bool DecodeInfill(const TArray<uint8>& File,int32 SceneIndex)
+    {
+        struct FSecondary { uint8 Magic[4]; uint32 Field,Count; };
+        static_assert(sizeof(FSecondary)==12);
+        constexpr int32 Offset=sizeof(FSecondary);
+        if(File.Num()<=Offset) return false;
+        FSecondary H;
+        FMemory::Memcpy(&H,File.GetData(),Offset);
+        if(FMemory::Memcmp(H.Magic,"WFI1",4) || H.Field!=uint32(SceneIndex) ||
+            H.Count==0 || H.Count>8200) return false;
+        TArray<FBuilding> Decoded;
+        // Keep unread records invalid even when the editor disables
+        // Core.System.FailOnUncompressErrors.
+        Decoded.SetNumZeroed(H.Count);
+        if(!FCompression::UncompressMemory(NAME_Zlib,Decoded.GetData(),H.Count*sizeof(FBuilding),
+            File.GetData()+Offset,File.Num()-Offset)) return false;
+        // Match the Philippine WFI1 bounds and runway exclusion in infill.py.
+        for(const FBuilding& B : Decoded)
+        {
+            if(!(B.X>-1760.f && B.X<8080.f && FMath::Abs(B.Y)<1990.f &&
+                 B.Length>3.f && B.Length<170.f && B.Width>3.f && B.Width<130.f &&
+                 FMath::Abs(B.Yaw)<=180.f && FMath::IsFinite(B.Height) && B.Height>=0.f &&
+                 (FMath::Abs(B.Y)>108.f || B.X<-110.f || B.X>2710.f))) return false;
+        }
+        Infill=MoveTemp(Decoded);
+        return true;
     }
 };

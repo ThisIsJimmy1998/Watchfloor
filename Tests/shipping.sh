@@ -21,7 +21,7 @@ if ! test -s "$current" || [[ -s "$root/Player/Saved/QA/Run/Failure.txt" ]]; the
 fi
 run="$(dirname "$current")"
 slot="$run/$(cat "$current")"
-for n in {1..45}; do
+for n in {1..47}; do
     frame="$(printf '%02d' "$n")"
     test -s "$run/QA-$frame.png"
 done

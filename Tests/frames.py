@@ -29,10 +29,10 @@ def chroma(frame):
     return np.ptp(frame, axis=2).mean()
 
 
-for frame in range(1, 46):
+for frame in range(1, 48):
     img = view(frame)
     assert img.std() > 2, f'Blank frame {frame}'
-    if frame in (4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22, 23, 29, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45):
+    if frame in (4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22, 23, 29, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47):
         middle = img[100:-100, 100:-100]
         assert middle.std() > 2, f'No scene detail in {frame}'
 
@@ -66,4 +66,11 @@ for seed in (17, 38):
     assert matches and len(json.loads(matches[-1].read_text())['pirs']) == 8
 assert np.abs(view(29).astype(np.int16)-view(30)).mean() > 4, 'Aircraft selection unchanged'
 assert np.abs(view(39).astype(np.int16)-view(40)).mean() > 4, 'Exhibits identical'
-print(f'Verified 45 views at {expected[0]} × {expected[1]}, clean capture, eight orbital tracks, restored worksheet, report and debrief.')
+# Flight, time, zoom and sun stay fixed. The second render disables only
+# the ground survey weight. A loaded asset can still be absent on the GPU.
+control = view(47).astype(np.int16)
+scene = view(46).astype(np.int16)
+change = np.abs(control - scene).mean()
+assert change > 4., f'Missing or imperceptible ground survey (mean delta {change:.2f})'
+print(f'Mean ground survey change {change:.2f} code values on a fixed camera.')
+print(f'Verified 46 views and one control at {expected[0]} × {expected[1]}, clean capture, eight orbital tracks, restored worksheet, report and debrief.')

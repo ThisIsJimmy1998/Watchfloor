@@ -139,6 +139,10 @@ void ACoralHUD::RunPreview()
         case 43: Launch(2,"PIR-2",37); break;
         case 44: Launch(6,"PIR-3",45); break;
         case 45: Advance(Game.assets[6].lift+58); break;
+        case 46:
+            Heavy=false; ReviewSeed=42; Start(false);
+            Launch(0,"PIR-1",46); break;
+        case 47: Landscape.DisableSurveyForReview(); break;
         default:
             // Verify two decisions on a separate exercise without changing
             // the archived score or the mission imagery used for comparison.
@@ -160,6 +164,10 @@ void ACoralHUD::RunPreview()
         const float Heading[]={-52,157,106,165};
         const float Dip[]={-18,-12,-20,-15};
         Pan=Heading[PreviewStep-42]; Tilt=Dip[PreviewStep-42]; Locked=false; Zoom=.83f;
+    }
+    if(PreviewStep==46 && PreviewFrame==3)
+    {
+        Pan=12; Tilt=-64; Locked=false; Zoom=.75f;
     }
     if(PreviewStep==45 && PreviewFrame==19 && HeightAGL<400.)
     {

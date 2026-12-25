@@ -531,6 +531,7 @@ def transport():
 
 def palm():
     bark = ('756954',.92,.01)
+    detail = Random('coconut rachis')
     def trunk(t):
         return V((.71*t*t+.43*sin(4.*t),-.46*t*t,9.53*t))
     for i in range(47):
@@ -551,7 +552,9 @@ def palm():
         def frond(d):
             return p+u*(reach*d)+Z*(arch*d-droop*d*d)+v*.19*sin(d*4.)
         stem = tint(('7c7c3b',.85,.01),rng.randrange(-13,8))
-        leaf = tint(('4a672e',.88,.01),rng.randrange(-18,17)) if k>2 else bark
+        # Elder fronds wilt and desiccate. Young leaves unfurl light green.
+        tone = '536939' if t<.77 else '637942'
+        leaf = tint((tone,.88,.01),rng.randrange(-21,14)) if k>2 else bark
         loft([ring(frond(j/10),v*(.073-.006*j),Z*(.044-.0039*j),5)
               for j in range(11)],stem,caps=False)
         # Paired tapered leaflets with individual tips, folds and gaps.
@@ -560,19 +563,46 @@ def palm():
                 d = .077+(.824/22)*(j+rng.uniform(-.24,.24))
                 w = rng.uniform(.56,.85)*sin(d*pi)**.67
                 tip = frond(d)+v*(side*w)+u*(.47+.19*d)-Z*(.12+w*rng.uniform(.27,.86))
-                mid = frond(d).lerp(tip,.52)+Z*.147
+                # The central rib keeps the blade in an arch before gravity
+                # lowers the last third. Twist each pair independently.
+                mid = frond(d).lerp(tip,.52)+Z*detail.uniform(.081,.19)
                 q = frond(d+.037)
                 r = frond(d)
-                pts = [r,q,mid+u*.085,tip,mid-u*.064]
+                roll = detail.uniform(-.46,.46)
+                fold = u*cos(roll)+Z*sin(roll)
+                pts = [r,q,mid+fold*.079,tip,mid-fold*.058]
                 leaf_tint = tint(leaf,rng.randrange(-14,16))
-                for tri in ((0,1,4),(1,2,4),(2,3,4)):
-                    panel([pts[i] for i in (tri if side>0 else reversed(tri))],leaf_tint)
+                for part,tri in enumerate(((0,1,4),(1,2,4),(2,3,4))):
+                    panel([pts[i] for i in (tri if side>0 else reversed(tri))],
+                          tint(leaf_tint,(-11,-3,5)[part]))
     finish('02 • Fronds in multiple stages of growth')
+    # Older leaf bases fold back under the crown. Two hanging bunches
+    # interrupt the straight shaft below the lowest live fronds.
+    for k in range(13):
+        angle = k*2.4
+        u,v = V((cos(angle),sin(angle),0)),V((-sin(angle),cos(angle),0))
+        start = trunk(.9+.06*k/12)+u*.108
+        bend = start+u*.24+Z*.24
+        tip = bend+u*.16-Z*detail.uniform(.33,.86)
+        panel([start-v*.13,bend-v*.095,tip,bend+v*.076,start+v*.13],
+              tint(('83653f',.97,.0),detail.randrange(-17,13)))
+    for k in range(2):
+        angle = k*2.57
+        u,v = V((cos(angle),sin(angle),0)),V((-sin(angle),cos(angle),0))
+        neck = trunk(.974)+u*.31-Z*.17
+        pipe(trunk(.974),neck,.043,('776139',.89,.0),5,.021)
+        for j in range(6):
+            center = neck+(u*cos(j*2.4)+v*sin(j*2.4))*.16-Z*(.12+j*.062)
+            loft([ring(center+Z*z,X*r,Y*r,6) for z,r in
+                  ((-.141,.057),(-.028,.129),(.079,.107),(.143,.036))],
+                 tint(('71773c',.81,.0),detail.randrange(-15,12)))
+    finish('03 • Folded leaf bases and fruit')
 
 
 def grove():
     # Low-cost group for the distant treeline. Irregular crowns have their
     # own downward falloff so the lower levels stay in self-shadow.
+    species = ('4a6446','345442','54623c','36513a')
     for i in range(11):
         x,y = (i%4-1.5)*6.25+rng.uniform(-1.,1.), (i//4-1)*8.+rng.uniform(-1.,1.)
         h = rng.uniform(5.,9.3)
@@ -581,7 +611,7 @@ def grove():
             a = rng.uniform(-.42,.42)+j*tau/3
             center = V((x+1.75*cos(a),y+1.75*sin(a),h+rng.uniform(-2.,.96)))
             r = rng.uniform(2.34,4.09)
-            base = tint(('526036',.95,0.),rng.randrange(-15,19))
+            base = tint((species[i%4],.95,0.),rng.randrange(-15,19))
             pipe((x+.2,y,h*.56),center,.127,('554a33',.94,.01),5,.055)
             last = None
             for k,(z,radius) in enumerate([(-.69,.21),(-.29,.89),(.28,1.),(.72,.36)]):
@@ -606,7 +636,13 @@ def grove():
                 tip = center+r*radial*rng.uniform(.98,1.28)
                 fork = center+r*radial*.51
                 mid = fork.lerp(tip,.61)+Z*r*.13
-                panel([fork,mid-side*r*.26,tip,mid+side*r*.27],tint(base,rng.randrange(-21,16)))
+                left,right = mid-side*r*.26,mid+side*r*.27
+                paint = tint(base,rng.randrange(-21,16))
+                # Fold a side shoot back toward the wood, leaving an
+                # irregular notch between adjacent groups of leaflets.
+                panel([fork,left,tip,mid],paint)
+                panel([fork,mid,right],tint(paint,-8))
+                panel([mid,tip.lerp(right,.44),right],tint(paint,7))
     finish('Coastal foothills • Broken canopy')
 
 

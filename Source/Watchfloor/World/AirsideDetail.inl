@@ -248,10 +248,106 @@ struct FAirsideDetail
         if(Occupied) Cart(X+7.,Y-9.,true);
     }
 
+    // A shared vertex at each sample lets tyre deposits fade into the
+    // substrate without another sheet of geometry or a decal draw call.
+    template<class Sample>
+    void Surface(int32 Along,int32 Across,Sample AddVertex)
+    {
+        const int32 Step=Across+1;
+        for(int32 I=0;I<=Along;++I)
+        {
+            for(int32 J=0;J<=Across;++J)
+            {
+                const int32 K=AddVertex(double(I)/Along,double(J)/Across);
+                if(I && J)
+                    Deck.Indices.Append({K-Step-1,K,K-1,K-Step-1,K-Step,K});
+            }
+        }
+    }
+
+    void RunwayBay(double Start,double Span,double Center,double A,double B,
+                   double Y,double Width,FLinearColor Tint,bool Concrete)
+    {
+        const bool Inner=FMath::Abs(Y-Center)<9.;
+        const int32 Rows=FMath::CeilToInt((B-A)/(Inner ? 17. : 54.));
+        Surface(Rows,Inner ? 6 : 2,[&](double U,double V)
+        {
+            const double X=FMath::Lerp(A,B,U), Side=Y+(V-.5)*Width;
+            const double FromEnd=FMath::Min(X,Span-X);
+            const float Contact=Ramp(114.,284.,FromEnd)*(1.f-Ramp(453.,825.,FromEnd));
+            const double Cross=FMath::Abs(Side-Center+.54*Noise(X,Center,106.));
+            const float Gear=1.f-Ramp(.43,3.77,FMath::Abs(Cross-(Concrete?3.47:2.86)));
+            const float Deposit=(.10f+Contact*(Concrete?.38f:.28f))*Gear;
+            const float Porous=Noise((Start+X)*.082,Side,3.4);
+            const float R=(Concrete?.76f:.87f)-Deposit*.29f+Porous*.045f;
+            return Deck.Vertex({Start+X,Side,0.},FVector::UpVector,
+                Tint*(1.f+.102f*Porous-Deposit),Concrete?Paving:Tarmac,R);
+        });
+    }
+
+    // Keep each stripe at its measured width. Worn edges reveal asphalt
+    // or concrete, with softer paint loss in the middle of the stripe.
+    void PaintBar(double X,double Y,double Z,double Length,double Width,
+                  FLinearColor White,FLinearColor Base)
+    {
+        Surface(FMath::CeilToInt(Length/2.5),4,[&](double U,double V)
+        {
+            const double A=X+Length*(U-.5), B=Y+Width*(V-.5);
+            const float Flake=Noise(A*.29,B,1.16);
+            const float Fringe=(V==0. || V==1.) ? .32f : .06f;
+            const float Scuff=FMath::Clamp(Fringe+.28f*Flake,.0f,.67f);
+            return Deck.Vertex({A,B,Z},FVector::UpVector,FMath::Lerp(White,Base,Scuff),
+                               Paint,.68f+.12f*Scuff);
+        });
+    }
+
+    // Wheel spin-up leaves a short dark contact patch, a trailing core
+    // and softer shoulders. Reflect the sampling order at the far end to
+    // keep triangle winding and normals consistent on both approaches.
+    void TyreMark(double X,double Y,double Z,double Length,double Drift,double Radius,
+                  FLinearColor Black,FLinearColor Base)
+    {
+        const float Load=.67f+float(Radius)*1.58f;
+        Surface(4,2,[&](double U,double V)
+        {
+            const double T=Length>0. ? U : 1.-U;
+            const double Time=T*T;
+            const double Half=Radius*(Time==0. ? .32 : 1.-Time*.94);
+            const double Side=Y+Drift*Time+(2.*V-1.)*Half;
+            const float Pressure=Time==0. ? .5f : 1.f-float(Time)*.94f;
+            const float Density=Load*Pressure*(V==.5 ? 1.f : .39f);
+            return Deck.Vertex({X+Length*Time,Side,Z},FVector::UpVector,
+                FMath::Lerp(Base,Black,Density),Paint,.78f-.15f*Density);
+        });
+    }
+
+    // Use the same mitres as the painted lines. The inner samples stay
+    // close to the wheel gauge even on the broad parallel taxiways.
+    void TaxiSurface(FVector2D A,FVector2D B,FVector M,FVector N,double Width,
+                     FLinearColor Tint,bool Concrete)
+    {
+        const double Half=Width*.5;
+        const double Gauge=FMath::Min(Half*.48,Concrete?3.6:2.68);
+        Surface(FMath::Max(1,FMath::CeilToInt((B-A).Size()/23.)),12,[&](double U,double V)
+        {
+            const double Relative=V*2.-1.;
+            const double Fraction=FMath::Abs(Relative);
+            const double Lateral=Fraction<=.5 ? Fraction*2.*Gauge :
+                FMath::Lerp(Gauge,Half,FMath::Square(Fraction*2.-1.));
+            const FVector Position=FVector(FMath::Lerp(A,B,U),-.036)+
+                FMath::Lerp(M,N,U)*(Relative<0.?-Lateral:Lateral);
+            const float Grain=Noise(Position.X,Position.Y,20.);
+            const float Track=1.f-Ramp(.16,2.5,FMath::Abs(Lateral-Gauge));
+            const float Fade=1.f+.13f*Grain-Track*(.17f+.08f*Grain)-.18f*Ramp(.78,.99,Fraction);
+            return Deck.Vertex(Position,FVector::UpVector,Tint*Fade,
+                               Concrete?Paving:Tarmac,(Concrete?.76f:.87f)-Track*.09f);
+        });
+    }
+
     // Weathering spans groups of slabs on the exposed Guam ramps.
     // The patch edges align with the five-metre cast joints in M_Land.
     // Build one continuous surface to keep the horizon free of z-fighting.
-    void ApronPours(double Left,double Right,double Start,double End,FLinearColor Cement)
+    void ApronPours(double Left,double Right,double Start,double End,FLinearColor Cement,bool Stand=false)
     {
         FRandomStream Bays(FMath::FloorToInt(Left*43.+End*29.));
         const double South=FMath::Min(Start,End), North=FMath::Max(Start,End);
@@ -264,15 +360,36 @@ struct FAirsideDetail
                 const double D=FMath::Min(North,5.*(FMath::FloorToInt(C/5.)+Bays.RandRange(3,8)));
                 const float Tone=Pour*Bays.FRandRange(.90f,1.10f);
                 const auto Tint=FMath::Lerp(Cement*Tone,Color(0xb8b1a5),Bays.FRandRange(.0f,.19f));
-                Deck.Rect({(A+B)*.5,(C+D)*.5,-.064},B-A,D-C,Tint,Paving);
+                if(!Stand) Deck.Rect({(A+B)*.5,(C+D)*.5,-.064},B-A,D-C,Tint,Paving);
+                else
+                {
+                    // Localised staining around the main gear and the
+                    // nose stop. Grade into the unoccupied outer slabs.
+                    Surface(FMath::CeilToInt((B-A)/2.7),FMath::CeilToInt((D-C)/3.1),
+                        [&](double U,double V)
+                    {
+                        const double X=FMath::Lerp(A,B,U),Y=FMath::Lerp(C,D,V);
+                        const double Offset=X-(Left+Right)*.5+Noise(X,Y,8.);
+                        const double Depth=FMath::Abs(Y-End);
+                        const double Gauge=(Right-Left)>45.?4.3:2.3;
+                        const double Wheel=FMath::Abs(FMath::Abs(Offset)-Gauge);
+                        const float Main=(1.f-Ramp(0.,6.2,Wheel))*
+                            (1.f-Ramp(1.,18.,FMath::Abs(Depth-38.)));
+                        const float Nose=1.f-Ramp(0.,6.,FMath::Sqrt(
+                            FMath::Square(Depth-18.)+FMath::Square(Offset)));
+                        const float LeadIn=Ramp(37.,47.,Depth)*(1.f-Ramp(.44,3.2,Wheel));
+                        const float Stain=(.41f*Main+.27f*Nose+.15f*LeadIn)*(1.f+.74f*Noise(X,Y,4.2));
+                        return Deck.Vertex({X,Y,-.064},FVector::UpVector,
+                            Tint*(1.f-Stain+.10f*Noise(X,Y,9.)),Paving,.76f-.23f*Stain);
+                    });
+                }
                 C=D;
             }
             A=B;
         }
     }
 
-    // Asymmetric repaired bays and a fan of old turning marks. The fan
-    // joins up at the centre of the lead-in path and fades towards its toe.
+    // Asymmetric repaired bays, slot drains and their cast corner surrounds.
     void Hardstand(double X,double Y,double W,double D,double S,int32 Index,bool Occupied)
     {
         FRandomStream Stains(FMath::FloorToInt(19.*X+Y));
@@ -285,6 +402,10 @@ struct FAirsideDetail
             Deck.Rect({Edge-Side*.69,Y-S*D*.5,-.041},.49,D-.6,Old*.63f,Paving);
             Deck.Rect({Edge-Side*1.45,Y-S*D*.5,-.021},.13,D-2.8,Lime,Paint);
             Deck.Rect({Edge-Side*2.82,Y-S*3.29,-.043},2.61,4.25,Old*.61f,Paving);
+            const double DrainX=Edge-Side*2.82,DrainY=Y-S*3.29;
+            Deck.Rect({DrainX,DrainY,-.032},.63,2.14,Rubber,Tarmac);
+            for(int32 Grille=-5;Grille<=5;++Grille)
+                Deck.Rect({DrainX,DrainY+Grille*.19,-.026},.61,.076,Rim,Paint);
             // Runoff staining and a narrow settling strip along the verge.
             const float Length=Stains.FRandRange(.42f,.87f)*D;
             Deck.Rect({Edge+Side*1.24,Y-S*(Length*.5+3.),-.094},1.54,Length,
@@ -295,22 +416,23 @@ struct FAirsideDetail
             const FVector C(Edge+Side*2.15,Base+S*1.82,-.061), E(Edge,Base+S*6.1,-.061);
             if(Side*S>0.) Deck.Quad(A,B,C,E,Old,Paving);
             else Deck.Quad(A,E,C,B,Old,Paving);
-            if(Index%3!=2) {
-                const double Trace=Stains.FRandRange(.36f,.56f)*D;
-                for(int32 K=0;K<7;++K)
-                {
-                    const double V=K/7.;
-                    const double Ty=Base+S*(D*.04+Trace*V);
-                    Deck.Rect({X+Side*(2.48+.85*(1.-V)*(1.-V)),Ty,-.018},.34,Trace/7.+.11,
-                        Old*(.81f+.11f*float(V)),Paving,Side*S*(1.-V)*2.4);
-                }
-            }
         }
-        for(int32 I=0;I<6;++I)
+        // A whole slab is removed and recast at a time. Keep patches
+        // inside the verge and avoid drawing the same repair twice.
+        const int32 West=FMath::CeilToInt((X-Half+4.3)/5.);
+        const int32 East=FMath::FloorToInt((X+Half-4.3)/5.)-1;
+        const int32 South=FMath::CeilToInt((FMath::Min(Y,Base)+6.)/5.);
+        const int32 North=FMath::FloorToInt((FMath::Max(Y,Base)-6.)/5.)-1;
+        TArray<FIntPoint,TInlineAllocator<8>> Repaired;
+        const int32 Count=Stains.RandRange(1,7);
+        for(int32 I=0;I<Count;++I)
         {
-            const double PatchX=X+Stains.RandRange(1,FMath::FloorToInt((Half-3.)/5.))*5.*(I%2?1.:-1.);
-            const double PatchY=Y-S*(Stains.RandRange(1,FMath::FloorToInt((D-4.)/5.))*5.);
-            Deck.Rect({PatchX,PatchY,-.051+I*.001},4.9,4.9,Old*Stains.FRandRange(.75f,1.21f),Paving);
+            const int32 Column=Stains.RandRange(West,East), Row=Stains.RandRange(South,North);
+            const FIntPoint Tile(Column,Row);
+            if(Repaired.Contains(Tile)) continue;
+            Repaired.Add(Tile);
+            const auto Replacement=FMath::Lerp(Old,Color(0xc1beb1),Stains.FRand());
+            Deck.Rect({Column*5.+2.5,Row*5.+2.5,-.051},4.97,4.97,Replacement,Paving);
         }
         Deck.Rect({X,Y-S*1.58,-.021},W-3.,.13,Lime,Paint);
         if(Occupied || Index%11==1)

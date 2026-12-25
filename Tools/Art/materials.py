@@ -119,12 +119,19 @@ if (Kind.x > 4.5 && Kind.x < 5.5) {
     float under = (Lift.y>.5) ? 1.-smoothstep(.6,7.,Lift.x) : 0.;
     float fleck = dot(Patch,float3(.61,.83,.94));
     pigment *= clamp(1.08-.24*under+.59*Grain.x+.41*Grain.z+fleck,.31,2.04);
-    pigment *= float3(.80,.93,.92);
+    // Adjacent instances share geometry, but receive different amounts
+    // of light and grow leaves of different ages. Keep the change smooth
+    // within a single crown and avoid painting stripes across a whole stand.
+    float2 metres = .01*World.xy;
+    float age = .55*sin(dot(metres,float2(.155,.062)))+.45*sin(dot(metres,float2(.054,-.109)));
+    float fresh = saturate(.39+.44*age+.18*Patch.y);
+    pigment *= lerp(float3(.79,.89,.94),float3(.85,1.005,.67),fresh);
+    pigment *= .93+.23*age;
     pigment += float3(.005,.011,.006)*saturate(.35+fleck);
     pigment *= clamp(.94+.76*Patch.x+1.04*Patch.y+.84*Patch.z,.25,1.78);
 }
 return saturate(pigment*(1. + wear - .24*wet));
-""", -490, Tint=paint, Grain=grit, Rain=rain, Kind=uv, Lift=elev, Patch=leaves), prop.MP_BASE_COLOR)
+""", -490, Tint=paint, Grain=grit, Rain=rain, Kind=uv, Lift=elev, Patch=leaves, World=pos), prop.MP_BASE_COLOR)
     link(custom("""
 return clamp(Matte + .14*Grain.z + .17*Grain.y - Rain*.29,.09,.98);
 """, -240, scalar=True, Matte=(paint, 'A'), Grain=grit, Rain=rain), prop.MP_ROUGHNESS)
@@ -141,8 +148,9 @@ float strength = .62+.72*Rain;
 if (Kind.x > 4.5 && Kind.x < 5.5) {
     // Displacements in centimetres. Roots are immobile, only the crown bends.
     float h = saturate((Lift.x-.25)*.085);
-    float gust = sin(WatchTime*1.27 + Lift.x*.14) + .4*sin(WatchTime*2.75);
-    float flutter = sin(WatchTime*4.3+Plan.x*1.38-Plan.y*2.36+Lift.x);
+    float advect = dot(World.xy,float2(.0013,.00053));
+    float gust = sin(WatchTime*1.27 + Lift.x*.14 - advect) + .4*sin(WatchTime*2.75-.67*advect);
+    float flutter = sin(WatchTime*4.3-2.5*advect+Plan.x*1.38-Plan.y*2.36+Lift.x);
     return strength*h*h*float3(9.7*gust,3.8*gust+2.3*flutter,1.84*flutter);
 }
 if (Kind.x > 5.5 && Kind.x < 6.5) {
@@ -151,15 +159,15 @@ if (Kind.x > 5.5 && Kind.x < 6.5) {
     return strength*tail*float3(0.,13.*swell,10.*swell+7.*sin(WatchTime*2.43));
 }
 return float3(0.,0.,0.);
-""", 740, WatchTime=watch, Plan=plan, Lift=elev, Kind=uv, Rain=rain),
+""", 740, WatchTime=watch, Plan=plan, Lift=elev, Kind=uv, Rain=rain, World=pos),
          prop.MP_WORLD_POSITION_OFFSET)
     finish()
 
 
-def survey_inputs():
+def survey_inputs(group='Survey'):
     import runpy
     from pathlib import Path
-    return runpy.run_path(str(Path(__file__).with_name('ground_map.py')))['inputs'](node,edit,pos)
+    return runpy.run_path(str(Path(__file__).with_name('ground_map.py')))['inputs'](node,edit,pos,group)
 
 
 def land():
@@ -168,6 +176,9 @@ def land():
     from pathlib import Path
     scans = runpy.run_path(str(Path(__file__).with_name('surfaces.py')))['surfaces'](node,edit,pos,uv)
     overlay=survey_inputs()
+    rock, cliff_inputs = runpy.run_path(str(Path(__file__).with_name('cliff.py')))['limestone'](node,edit,noise)
+    overlay.update(cliff_inputs)
+    overlay.update(survey_inputs('Crown'))
     def scan(channel):
         return {name:scans[name+channel] for name in ('Apron','Meadow','Road')}
     shared = """
@@ -202,8 +213,15 @@ if (Kind.x<.5) {
     float damage = .57 + .65*fleck + .39*clumps;
     float seam = saturate((.014-d)/pixel+.5)*min(1.,.03/pixel);
     float rim = (1.-smoothstep(.015,.12+pixel,d))*min(1.,.095/pixel);
-    shade += fine*(.16*tint - .57*seam - .25*rim*damage) + .31*stain;
-    shade += .14*brush + .16*reed + .13*blades + .24*rowTone;
+    // A few panels have brighter replacement aggregate. Dark spalling
+    // collects in short runs along just one edge of older concrete.
+    float laid = frac(dot(tile,float2(.517,.836))+.0391*tile.x*tile.y);
+    float fresh = smoothstep(.949,.978,laid);
+    float chips = (1.-smoothstep(.06,.26+pixel,d))*min(1.,.36/pixel)
+                *smoothstep(.15,.39,clumps+.59*brush+.35*reed);
+    shade += fine*(.135*tint - .57*seam - .21*rim*damage) + .24*stain;
+    shade += .17*brush + .13*reed + .13*blades + .16*rowTone;
+    shade += (1.-smoothstep(.86,3.7,pixel))*(.21*fresh-.39*chips+.11*swath);
     bump -= fine*(.22*rim + .19*seam);
     wet += Rain*.14*rim;
 } else if (Kind.x<1.5) {
@@ -276,8 +294,10 @@ if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) {
 // high-frequency detail, roughness and normals still come from local scans.
 float footprint = max(.001,length(fwidth(PointWS.xy*.01)));
 float detail = 1.-smoothstep(.8,5.5,footprint);
-float localPattern = clamp(1.+(.45+.34*detail)*(Finish.x-1.),.49,1.65);
-float3 pigment = Survey.rgb*float3(.99,1.06,1.01);
+float localPattern = clamp(1.+(.28+.29*detail)*(Finish.x-1.),.62,1.48);
+// Keep the spectral response of the terrain instead of washing out mapped
+// deep foliage with high-roughness meadow grain.
+float3 pigment = Survey.rgb*float3(1.02,1.10,1.035);
 float leafy = smoothstep(.006,.06,Survey.g-Survey.r);
 pigment = lerp(pigment,pigment*float3(.93,1.02,.86),leafy);
 float seeWater = smoothstep(.018,.09,Survey.b-Survey.r);
@@ -293,8 +313,29 @@ if (Kind.y>0. && Kind.y<1.5) {
 }
 float closeGround = (Kind.x>.5 && Kind.x<1.5) ? detail : 0.;
 float scanned = clamp(dot(Meadow.rgb,float3(.22,.71,.07))/.148,.24,2.);
-localPattern*=1.+closeGround*.31*(scanned-1.);
+localPattern*=1.+closeGround*.20*(scanned-1.);
 dry = lerp(dry,pigment*localPattern,strength);
+if (Kind.x>.5 && Kind.x<1.5 && Kind.y>0.) {
+    // Only airfield turf has a positive drying coefficient. Let interrupted
+    // mowing passes and bleached margins survive underneath survey colour.
+    float2 ground = .01*PointWS.xy;
+""" + noise('cut', 'ground*float2(.0062,.026)') + noise('stubble', 'ground*float2(.021,.161)') + """
+    float mown = smoothstep(0.,.024,Kind.y)*(1.-smoothstep(1.4,7.,footprint));
+    float track = ground.y+1.7*cut+.44*stubble+.071*Finish.z;
+    float swept = sin(.493*track+.27*sin(ground.x*.018));
+    float cutTone = clamp(1.74*swept,-1.,1.);
+    float wear = smoothstep(.10,.44,cut+.67*stubble+.21*(Finish.x-1.));
+    float margin = 1.-smoothstep(29.,78.,abs(track)+13.*cut);
+    float sunbleach = saturate(wear*.54+margin*(.33+.37*stubble));
+    float3 hay = max(.042,dot(dry,float3(.25,.64,.11)))*float3(1.46,1.08,.60);
+    dry = lerp(dry,hay,mown*sunbleach);
+    dry *= 1.+mown*(cutTone*(.092+.084*cut)+.26*stubble+.17*cut);
+}
+""" + rock + """
+// The field renderer paints the soft sky occlusion separately for each
+// group of stems. Sunlight still casts directional shadows through foliage.
+float contact = (1.-Shelter.r)*ShadeCoord.z*ShadeWeight;
+dry *= 1.-float3(.92,.87,.79)*contact;
 return saturate(dry*lerp(float3(1.,1.,1.),float3(.54,.58,.65),Finish.y));
 """, -430, Tint=paint, Finish=surface, Kind=uv, PointWS=pos, **overlay, **scan('Color')), prop.MP_BASE_COLOR)
     link(custom("""
@@ -397,16 +438,30 @@ if (abs(Bank.x)<.5) {
     float fringe=0.;
     if (Bank.y>1000.) {
         float distanceM=Bank.y-2048.;
-        float wash=distanceM+14.*depth+6.*shoals+9.*Chop.x;
-        float shelfWeight=1.-smoothstep(5.,95.,wash);
-        float froth=saturate(.45+.79*shoals+.65*depth+2.*Chop.x+1.3*Chop.y);
-        float swell=sin(.37*wash-1.48*WatchTime+8.*shoals+7.*Chop.x);
-        float backwash=(1.-smoothstep(-7.,23.,wash))*(.42+.46*froth);
-        float breaker=1.-smoothstep(.5,5.8,abs(wash-24.+6.*swell));
-        fringe=saturate(froth*(backwash+.25*breaker));
-        water=lerp(water,float3(.034,.159,.164)*(.88+depth*.37+shoals*.3),.68*shelfWeight);
+        // Breakers advance toward the mapped strand while debris trails the
+        // previous crest. Keep the shoal texture independent of surface flow.
+        float2 bottom = shelf+float2(6.*depth,9.*shoals);
+        float2 film = shelf + float2(.52,-.37)*WatchTime+1.4*Chop.xy;
+""" + noise('knoll','bottom*.026') + noise('coral','bottom*.154') + noise('spray','film*.34') + """
+        float wash=distanceM+10.*depth+3.2*shoals+3.*Chop.x+1.9*spray;
+        float shelfWeight=1.-smoothstep(6.,107.,wash);
+        float surfWeight=1.-smoothstep(9.,63.,wash);
+        float resolution=length(fwidth(shelf));
+        float profile=cos(.282*wash+1.19*WatchTime+.9*knoll);
+        float crest=smoothstep(.57,.96,profile+spray*.48)*
+                    (1.-smoothstep(1.65,9.,resolution));
+        float rip=saturate(.37+.72*shoals+.61*depth+1.35*Chop.x+.8*Chop.y+spray);
+        float backwash=(1.-smoothstep(-4.,18.,wash))*(.36+.4*rip);
+        fringe=saturate(rip*(backwash+surfWeight*(.11+.66*crest)));
+        float lightBed = smoothstep(.035,.174,water.g-water.r);
+        float patches=smoothstep(.09,.42,knoll+coral*.56+.29*shoals);
+        float relief=clamp(1.+.28*knoll+.22*coral+.18*spray-.43*patches,.42,1.32);
+        water*=lerp(1.,relief,.83*lightBed);
+        float3 bank=lerp(float3(.027,.143,.155),float3(.126,.228,.207),
+                         smoothstep(-.24,.29,depth-.4*knoll+.2*coral));
+        water=lerp(water,bank*relief,.71*shelfWeight);
     }
-    return lerp(water,float3(.72,.84,.86),saturate(Chop.z+fringe));
+    return lerp(water,float3(.72,.84,.86),saturate(Chop.z*(.37+.52*Rain)+fringe));
 }
 // Submerged detail is stationary in the local tile, independent of the
 // surface wave clock. Break up gently curved chains with small coral heads.

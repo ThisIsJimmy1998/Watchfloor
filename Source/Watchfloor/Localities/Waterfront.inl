@@ -43,6 +43,37 @@ struct FWharfFinish
             Mark(X,X+3.,0.,.23,Top+.051,.013,0xd3c6a1);
         }
         Strip(W,B-V*Half,B+V*Half,1.66,Top-.38,.48,0xa8a594);
+
+        // Low hose coils, service cabinets and safety stripes on the inner
+        // shoulder. The centre lane and the mooring edges remain clear.
+        const double Yaw=FMath::RadiansToDegrees(FMath::Atan2(U.Y,U.X));
+        auto Cabinet=[&](double X,double Y)
+        {
+            if(X+9.>=Span) return;
+            auto At=[&](double Along,double Across,double Z)
+            {
+                const auto P=A+U*(X+Along)+V*(Y+Across);
+                return FVector(P.X,P.Y,Top+Z);
+            };
+            Mark(X-4.8,X+4.8,Y,3.46,Top,.084,0xb8b2a0);
+            W.Box(At(-1.49,0.,.85),{2.21,1.36,1.57},Surface(0x707975),Yaw);
+            W.Box(At(-1.49,0.,1.71),{2.59,1.69,.18},Surface(0xb5b7ab),Yaw);
+            W.Box(At(-1.49,-.69,.99),{1.62,.07,.39},Surface(0x434c4e),Yaw);
+            W.Cylinder(At(1.74,0.,.37),1.08,.58,Surface(0x474949));
+            W.Cylinder(At(1.74,0.,.68),.54,.08,Surface(0x9a957e));
+            for(int Side:{-1,1})
+                W.Box(At(3.89*Side,0.,.096),{.52,3.08,.023},Surface(0xd1ad64),Yaw+28.);
+        };
+        if(Width>30.)
+        {
+            for(double X:{111.,287.,369.,472.,611.})
+                Cabinet(X+Wear.FRandRange(-6.f,6.f),Wear.RandBool()?11.:-11.);
+        }
+        else
+        {
+            Cabinet(62.,-5.55);
+            Cabinet(122.,-5.55);
+        }
     }
 
     void Quay()
@@ -58,19 +89,27 @@ struct FWharfFinish
         };
         // Pavement panels and drainage channels run parallel to the quay.
         // No raised scenery intrudes into the staging area.
-        for(int Row=0;Row<8;++Row)
+        constexpr double Panel=200./13.;
+        for(int Row=0;Row<13;++Row)
         {
-            const double Y=-87.5+25.*Row;
+            const double Y=-100.+(Row+.5)*Panel;
             for(double X=0;X<L;)
             {
-                const double To=FMath::Min(L,X+Wear.FRandRange(38.f,117.f));
-                const int Hues[]={0xa7a79a,0x92988e,0xb1ada2,0x9e9d91,0x888e87,0x999d98};
-                if(To-X>8. && Wear.FRand()<.54f)
-                    Strip(W,P(X,Y),P(To,Y),24.8,.454,.04,Hues[Wear.RandRange(0,5)]);
-                if(To<L-1.) Strip(W,P(To,Y-12.5),P(To,Y+12.5),.32,.48,.02,0x727771);
+                const double To=FMath::Min(L,X+Wear.FRandRange(18.f,62.f));
+                const int Hues[]={0xa0a095,0x95998f,0xa7a599,0x9e9d91,0x8c9189,0x999d98};
+                if(To-X>4. && Wear.FRand()<.62f)
+                    Strip(W,P(X,Y),P(To,Y),Panel-.12,.454,.04,Hues[Wear.RandRange(0,5)]);
+                if(To<L-1.)
+                    Strip(W,P(To,Y-Panel*.5),P(To,Y+Panel*.5),.21,.48,.02,0x777d76);
+                if(To-X>15. && Wear.FRand()<.28f)
+                {
+                    const double Offset=Y+Wear.FRandRange(-4.f,4.f);
+                    Strip(W,P(X+3.,Offset),P(X+Wear.FRandRange(4.8f,13.f),Offset),
+                        Wear.FRandRange(1.f,5.f),.48,.018,Wear.RandBool()?0x868981:0xaba89c);
+                }
                 X=To;
             }
-            Lane(Y-12.5,Row%3==0?.73:.25,.502,0x686e68);
+            Lane(Y-Panel*.5,Row%4==0?.68:.19,.502,0x737973);
         }
         // Behind the apron a continuous road ties the separate warehouse
         // yards to the hardstanding.
@@ -79,6 +118,43 @@ struct FWharfFinish
         for(int S:{-1,1}) Lane(-113.+S*5.5,.34,.39,0xd9d0b1);
         for(double X=7.;X<L-6.;X+=12.)
             Strip(W,P(X,-113.),P(X+4.5,-113.),.31,.37,.025,0xbeb697);
+        for(int Side:{-1,1})
+        {
+            Lane(-113.+Side*6.34,.43,.362,0x4e5654);
+            for(double X=8.;X<L-20.;X+=Wear.FRandRange(20.f,44.f))
+            {
+                const double Y=-113.+Side*7.3;
+                Strip(W,P(X,Y),P(X+1.35,Y),1.79,.31,.048,0x515959);
+                Strip(W,P(X,Y),P(X+Wear.FRandRange(5.f,16.f),Y),.29,.351,.018,0xc3b696);
+            }
+        }
+        const double RoadYaw=FMath::RadiansToDegrees(FMath::Atan2(U.Y,U.X));
+        for(double X:{95.,244.,368.,443.,743.,752.,919.,1175.})
+        {
+            const bool Inbound=Wear.RandBool();
+            const auto Pos=P(X,Inbound?-110.37:-115.63);
+            ParkedCompact(W,{Pos.X,Pos.Y,.37},RoadYaw+(Inbound?0.:180.),
+                Wear.FRand()<.6f?0xc9c8bc:0x626d73);
+        }
+        // Discontinuous planting between the yard entrances and on the
+        // verges. One instanced batch per species serves the whole frontage.
+        FFieldGrove Grove;
+        // Project the five workshop centres in Harbour() onto the frontage.
+        const double First=FVector2D::DotProduct(FVector2D(80.,.425*80.-785.)-A,U);
+        const double Pitch=FVector2D::DotProduct(FVector2D(175.,.425*175.),U);
+        for(double X=11.;X<L-6.;X+=Wear.FRandRange(2.f,4.f))
+        {
+            const int Nearest=FMath::Clamp(FMath::RoundToInt((X-First)/Pitch),0,4);
+            if(FMath::Abs(X-First-Pitch*Nearest)<10. || Wear.FRand()<.19f) continue;
+            const bool Tall=Wear.FRand()<.12f;
+            const auto Pos=P(X,-126.7+Wear.FRandRange(-.8f,.8f));
+            const double Size=Wear.FRandRange(.57f,.98f);
+            Grove.Plant(Tall?FFieldGrove::Laurel:FFieldGrove::Brush,
+                W.Shift+FVector(Pos.X,Pos.Y,-.11),Wear.FRandRange(-180.f,180.f),
+                Size,Size*(Tall?.73:.66));
+        }
+        Grove.Submit(W.World.Root(),LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Solid.M_Solid")));
+
         for(double Y:{-92.,78.})
         {
             Lane(Y,12.,.51,0x707670);
@@ -145,6 +221,64 @@ struct FWharfFinish
             for(int I=0;I<4;++I)
                 W.Box(At(33.+I*9.,-1.,.47),{.36,8.,.048},Surface(0xc5b990),Bearing);
         }
+        // A separate stream breaks up the identical work yards without
+        // disturbing cargo, mooring or vehicle placement in the exercise.
+        FRandomStream Patch(17709+Index*131);
+        constexpr uint32 Finish[]={0x797f79,0x9e9d90,0xb1afa1,0x8c8b80,0x999484};
+        for(int I=0;I<23;++I)
+        {
+            const double Y=Patch.FRandRange(10.7f,25.f);
+            const double Dx=Patch.FRandRange(4.5f,22.f);
+            const double Mid=Patch.FRandRange(-66.f,66.f);
+            W.Box(At(Mid,Y,.446),{Dx,Patch.FRandRange(.7f,4.7f),.011},
+                  Surface(Finish[Patch.RandRange(0,4)]),Bearing);
+        }
+        for(int I=0;I<5;++I)
+        {
+            const double Bay=19.+I*12.;
+            if(Patch.FRand()>.7f) continue;
+            const int Stacks=Patch.RandRange(1,3);
+            for(int J=0;J<Stacks;++J)
+            {
+                const double Mid=Bay-3.+J*3.;
+                const double H=Patch.FRandRange(.6f,2.2f);
+                W.Box(At(Mid,15.,.46+H*.5),{2.7,4.4,H},Surface(0x746e5c),Bearing);
+                W.Box(At(Mid,15.,.5+H),{2.85,4.55,.11},Surface(Finish[Patch.RandRange(0,4)]),Bearing);
+            }
+        }
+        if(Index==1 || Index==3)
+            W.LoadModel(TEXT("delivery_box"),At(56.,23.,.46),Bearing+180.,.92);
+        else if(Index==2)
+            W.LoadModel(TEXT("delivery_tarp"),At(34.,23.,.46),Bearing,.9);
+        // Dock bumpers, bay lines and raised seams on the canopy.
+        for(int I=-3;I<3;++I)
+        {
+            const double Bay=X+(I+.5)*8.5;
+            W.Box(At(Bay,6.94,1.39),{2.88,.25,.76},Surface(0x414b48),Bearing);
+            W.Box(At(Bay,4.,7.05),{.19,6.2,.13},Surface(0x747a77),Bearing);
+            W.Box(At(Bay,8.9,.468),{.24,3.42,.041},Surface(0xd2c39b),Bearing);
+        }
+        // The short strip between the loading yard and the road contains
+        // small service buildings and staff parking, clear of the driveway.
+        const double Sign=Index==1 || Index==4?-1.:1.;
+        const double Office=Sign*(Index%2?47.:33.);
+        W.Box(At(Office,44.9,.16),{33.,12.4,.53},Surface(0x9d9d90),Bearing);
+        ShoreAnnex(W,At(Office,44.5,.425),Bearing,Index%2?0x627d8a:0x8c958e);
+        W.Box(At(Office+10.7,44.6,1.14),{1.58,2.21,1.43},Surface(0x606f69),Bearing);
+        W.Box(At(Office+10.7,44.6,1.89),{1.79,2.45,.18},Surface(0x515b58),Bearing);
+        const double Lot=-Sign*(28.+4.*Index);
+        W.Box(At(Lot,43.6,.14),{31.,10.9,.56},Surface(0x7e847e),Bearing);
+        W.Box(At(Lot,48.6,.45),{31.,.67,.28},Surface(0xc5bdaa),Bearing);
+        for(int I=-4;I<=4;++I)
+        {
+            const double Line=Lot+I*3.48;
+            W.Box(At(Line,44.8,.433),{.18,6.69,.025},Surface(0xd5c8a9),Bearing);
+            if(I==4 || Wear.FRand()<.45f) continue;
+            const int Colours[]={0xc8c8bd,0xb5b7b4,0x49575a,0x637783,0x8f6351};
+            ParkedCompact(W,At(Line+1.74,44.98,.42),Bearing+(Wear.RandBool()?90.:-90.)+
+                Wear.FRandRange(-3.f,3.f),Colours[Wear.RandRange(0,4)]);
+        }
+
         // Retain the old twelve draws per depot. Shared random state must
         // reach subsequent exercise objects at the exact same offset.
         for(int J=0;J<12;++J)

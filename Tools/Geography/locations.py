@@ -68,6 +68,20 @@ def bake(geo, spec):
         offset=.425*X-527-Y
         h=np.where((X>-245)&(X<990)&(offset>=-30)&(offset<309),2.,h)
         h=np.where((X>-360)&(X<845)&(offset< -31)&(offset>-570),-2.,h)
+        # The existing exercise offices sit behind the paved quay. Grade
+        # their foundations, then let the excavated bank rise inland. A hard
+        # cut at the apron edge previously buried the buildings under a ridge.
+        end=np.maximum(0.,np.maximum(-245.-X,X-990.))
+        back=np.maximum(0.,offset-309.)/np.hypot(1.,.425)
+        offices_x=np.maximum(0.,np.maximum(-110.-X,X-745.))
+        offices_y=np.maximum(0.,offset-425.)/np.hypot(1.,.425)
+        from_edge=np.minimum(np.hypot(end,back),np.hypot(offices_x,offices_y))
+        cap=2.+.53*(np.hypot(from_edge,17.)-17.)
+        # Clip only existing land. Do not displace a single water vertex.
+        land=h>0
+        bank=land & (offset>=0.) & (from_edge<580.)
+        h=np.where(bank,np.minimum(h,cap),h)
+        assert np.all((h>0)==land)
         rgb[(h>0)&(h<=2)&(rgb[:,:,0]<35)]=[112,118,95]
         assert not np.any(h[(np.abs(X)<250)&(np.abs(Y)<145)]>0)
     elif key=='scarborough':

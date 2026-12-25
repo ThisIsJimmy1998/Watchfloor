@@ -13,9 +13,12 @@ From the project root, use a Python environment with NumPy and Blender's bpy 5.3
 ```sh
 python Tools/Art/airbase.py hangar --bake
 python Tools/Art/check.py --blender
+python Tools/Art/foliage.py --check
 ```
 
 Running `airbase.py` without `--bake` builds a fresh model from the procedural source. Adding `--blend` in that mode replaces the editable scene. The model names are `hangar`, `transport`, `windsock`, `floodlight`, `edge_light`, `grove` and `palm`. Omitting the names rebuilds all seven.
+
+The foliage check compares all 14 small instanced meshes with fresh exports. The runtime combines them with the larger palm and broadleaf models. It draws progressively simpler crowns with increasing distance. The canopy mask records the resulting areas of shade on the terrain.
 
 The remaining models come from Watchfloor's earlier Blender work. `restore.py` lists their source revisions and reconstructs the legacy exports when both Git histories are available. This includes converting the Falcon from centimetres in the Horizon export to the common mesh format. The game does not invoke Git.
 
@@ -34,7 +37,7 @@ editor="/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor.app/Con
 
 The surface textures are stored in `Content/Art/Surfaces`. The material generator reuses these assets. The original scan checksums are in `CC0.sha256`. The look of a cloud depends on the exercise's seeded lattice and the camera projection. `M_Wake` uses speed-dependent mesh spacing and time-driven foam. `blue.mjs` and `exhibit.mjs` are offline artwork converters. They require the preceding version's geometry dependencies when regenerating the models. The Mac app reads their baked meshes directly.
 
-The [terrain rebuild](../Geography/README.md) produces the nine textures for `M_Land` and `M_Water`. Run `bake_survey.py` as an Unreal Python commandlet to import changed rasters and rebuild those materials and the optics pass. Run `bake_ground.py` for changes limited to land and water shading. The local metre coordinates and the texture transform come from the same survey description. The airfield water mesh stores a biased shore distance in UV0.y for the swash zone at Andersen and Bautista. Reef tiles use their own depth channel.
+The [terrain rebuild](../Geography/README.md) produces the nine textures for `M_Land` and `M_Water`. Run `bake_survey.py` as an Unreal Python commandlet to import changed rasters and rebuild those materials, the solid surface material and the optics pass. Run `bake_ground.py` for changes limited to land and water shading. The local metre coordinates and the texture transform come from the same survey description. The airfield water mesh stores a biased shore distance in UV0.y for the swash zone at Andersen and Bautista. Reef tiles use their own depth channel. The limestone shader in `cliff.py` reads the interpolated lidar mesh normals and local height on the steep faces at Andersen.
 
 ## Mesh layout
 

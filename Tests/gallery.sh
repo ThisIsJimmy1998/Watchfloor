@@ -11,6 +11,7 @@ done <<'FRAMES'
 05 Basa
 06 Climb
 42 Farmland
+46 Parcels
 08 Bautista
 43 Departure
 10 Andersen
@@ -20,6 +21,7 @@ done <<'FRAMES'
 22 Night
 14 Channel
 15 Reef
+34 FlightLine
 35 Lagoon
 36 Harbour
 23 Radar

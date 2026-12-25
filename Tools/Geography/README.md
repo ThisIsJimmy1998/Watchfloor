@@ -6,7 +6,8 @@ The native player reads nine local terrain grids, nine colour textures, three ca
 
 - The three `Relief` grids use a 14 m pitch near each field. Spacing increases toward the horizon. The pitch describes the mesh spacing. The Philippine fields use the coarser GLO-30 surface model. Andersen uses the 1 m NOAA DEM within coverage and GLO-30 beyond it. Heights use a quarter-metre encoding.
 - Each grid includes the field elevation, coastline distance, ground colour, land cover, simplified building footprints and road segments. The simulation and renderer use the same departure axis. The sampled surface supplies the altitude under the navigation camera during flight.
-- The six `Localities` grids store height and colour. Sampling intervals are 10 m at Fiery Cross, 12 m at Subi, 20 m at Yulin, 27 m at Basco and 34 m at Scarborough. Coast vectors correct for missing or reclaimed land. The east and west Yulin basins use separate grids. The east basin, west basin and Fiery Cross also have local street and building vectors. The current rules issue assignments around Fiery Cross, Yulin, Scarborough and the Bashi Channel. Subi and Basco are retained scenery assets. The ten types of requirements are drawn from the original scenario.
+- Each Philippine grid has 4,100 primary outlines. A compressed `WFI1` file adds 8,200 lower-detail footprints from the same sources. A spatial index rejects additions that intersect another roof. The runtime also checks shoreline distance, slope and airfield clearance. Missing secondary files leave the primary scenery usable.
+- The six `Localities` grids store height and colour. Sampling intervals are 10 m at Fiery Cross, 12 m at Subi, 20 m at Yulin, 27 m at Basco and 34 m at Scarborough. Coast vectors correct for missing or reclaimed land. The east and west Yulin basins use separate grids. Four east-basin building sites use graded inland elevations so terrain does not cover the roofs. The east basin, west basin and Fiery Cross also have local street and building vectors. The current rules issue assignments around Fiery Cross, Yulin, Scarborough and the Bashi Channel. Subi and Basco are retained scenery assets. The ten types of requirements are drawn from the original scenario.
 - The game grades pavement, infers unknown building heights and keeps the runway approaches clear of scenery. It adds procedural vegetation and pavement wear. Field boundaries inside the crop mask and vessels used in the exercise are invented.
 
 The [original survey notes](https://github.com/ThisIsJimmy1998/Watchfloor/blob/4242bba098bcd7bd200f21015957c458ebe70b64/docs/GEODATA.md) describe source layers and coverage. See [credits and licences](../../ATTRIBUTION.md).
@@ -16,8 +17,8 @@ The [original survey notes](https://github.com/ThisIsJimmy1998/Watchfloor/blob/4
 | Area | Source measurements | What Unreal draws |
 | --- | --- | --- |
 | Andersen | [1 m NOAA ground elevations](GuamElevation/README.md), [lidar returns](GuamImagery/README.md) and 10 m Sentinel-2 colour | An 8,192 × 4,096 terrain texture spanning 5,120 × 2,560 m, with a 2 m mesh in 7,000 selected cliff cells |
-| Basa and Bautista | 10 m Sentinel-2 colour, GLO-30 heights, building outlines, [canopy estimates and a local farm sample](Philippines/README.md) | 4,096 × 2,048 textures on 3 m and 2 m grids, respectively. The 5 cm farm sample adds crop grain at Basa only. It provides no runway imagery. |
-| All three airfields | Meta/WRI CHMv2 with approximately 1.1–1.2 m spacing | Estimated canopy heights on a 4 m grid constrain the distribution and scale of the instanced foliage. Individual trees are illustrative. |
+| Basa and Bautista | 10 m Sentinel-2 colour, GLO-30 heights, building outlines, [canopy estimates and a local farm sample](Philippines/README.md) | 8,192 × 4,096 textures on 1.5 m and 1 m grids, respectively. The 5 cm farm sample adds crop grain at Basa only. It provides no runway imagery. |
+| All three airfields | Meta/WRI CHMv2 with approximately 1.1–1.2 m spacing | Estimated canopy heights on a 4 m grid constrain the distribution and scale of the instanced foliage. Each launch scene uses a 3,072 × 1,536 ground darkening mask generated from placed crowns. Individual trees are illustrative. |
 | Fiery Cross and Scarborough | Sentinel-2 colour and [10 m satellite-derived shallow-water estimates](https://doi.org/10.5281/zenodo.13852568) | Survey alpha stores the seabed depth in eighths of a metre. The water material falls back to the regional model where soundings are missing or deep. |
 | Yulin, Subi and Batanes | Satellite colour, existing coastal grids and mapped features. Canopy estimates inform Yulin and Batanes. | Local textures align with terrain even when a camera centres on a different collection point. |
 
@@ -47,6 +48,7 @@ elev=/private/tmp/wf_dem_guam
 laser=/private/tmp/wf_ortho_guam
 ph=/private/tmp/wf_ph_data
 python Tools/Geography/terrain.py --geo "$geo"
+python Tools/Geography/infill.py --bake
 python Tools/Geography/locations.py --geo "$geo"
 python Tools/Geography/survey.py
 python Tools/Geography/guam.py --dem "$elev/andersen.tif" --colour "$laser/andersen.tif"

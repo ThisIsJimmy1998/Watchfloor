@@ -1,6 +1,7 @@
 """Import prepared physical terrain rasters as mipmapped, colour-correct Unreal textures."""
 import unreal as u
 from pathlib import Path
+import hashlib
 
 source=Path(__file__).resolve().parents[2]/'Saved/Survey'
 root='/Game/Art/Survey'
@@ -10,8 +11,12 @@ for file in sorted(source.glob('T_*.*')):
         continue
     path=root+'/'+file.stem
     target=source.parents[1]/'Content/Art/Survey'/(file.stem+'.uasset')
-    if target.exists() and target.stat().st_mtime>max(file.stat().st_mtime,Path(__file__).stat().st_mtime):
-        continue
+    # A cloud-synced file can retain its previous modification time even
+    # after an 8K rebuild. Compare the same import identifier Unreal records.
+    if target.exists():
+        source_id=hashlib.md5(file.read_bytes(),usedforsecurity=False).hexdigest().encode()
+        if source_id in target.read_bytes():
+            continue
     task=u.AssetImportTask()
     for key,val in dict(filename=str(file),destination_path=root,
                        automated=True,save=False,replace_existing=True, replace_existing_settings=True).items():

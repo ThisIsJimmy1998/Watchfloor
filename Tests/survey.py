@@ -22,6 +22,7 @@ RASTERS = ROOT / "Saved/Survey"
 sys.path.insert(0, str(ROOT / "Tools/Geography"))
 import canopy
 import terrain
+import infill
 
 
 def scene_names(source):
@@ -52,6 +53,13 @@ def manifest():
             grid = (ART / "Localities" / (name + ".wft")).read_bytes()
             magic, nx, ny, left, top, step = struct.unpack_from("<4sHHiii", grid)
             assert magic == b"WFL1" and len(zlib.decompress(grid[20:])) == nx * ny * 5, name
+            if name == "yulin":
+                z = np.ndarray((ny, nx), dtype='<i2', buffer=zlib.decompress(grid[20:]),
+                               strides=(5*nx, 5))
+                for station in (8, 239, 460, 699):
+                    i = round((station-50-left)/step)
+                    j = round((.425*station-922-top)/step)
+                    assert np.all(z[j-1:j+2,i-1:i+2] == 8), "Quay foundation mismatch"
             assert x <= left and y <= top, name
             assert left + (nx-1)*step <= x + width and top + (ny-1)*step <= y + height, name
         yield name, stem, frame
@@ -187,6 +195,22 @@ def cliffs(dem):
     print(f"Verified {count:,} cliff cells, four edges per cell and the Guam coastal transect.")
 
 
+def roof_clearance():
+    # A wide shed crossing several bins can contain another centre even
+    # when the closest primary centre belongs to a different building.
+    roofs = np.array([
+        [-40, 0, 100, 20, 0, 7], [18, 0, 6, 6, 0, 4],
+        [8, 0, 4, 4, 0, 3],       # Inside the distant shed
+        [12, 0, 4, 4, 0, 3],      # Touching the edge is allowed
+        [12, 3, 4, 4, 0, 3],      # Intersects the accepted addition
+        [40, 40, 30, 4, 45, 5],
+        [40, 40, 30, 4, -45, 5],  # Crossing strips
+        [36, 44, 30, 4, 45, 5],   # Bounding boxes overlap but roofs do not
+        [55, 55, 14, 5, 45, 5],   # Intersects one end, neither centre inside
+    ], dtype=float)
+    assert list(infill.separated(roofs, 2)) == [3, 5, 7]
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dem", type=Path, help="optional 1 m NOAA Guam elevation mosaic")
@@ -194,5 +218,8 @@ if __name__ == "__main__":
     for field, anchors in terrain.FIELDS.items():
         terrain.check(ART / "Relief", field, anchors)
         canopy.check(field)
+    roof_clearance()
+    for name in infill.NAMES:
+        infill.check(name)
     cliffs(args.dem)
     maps()
