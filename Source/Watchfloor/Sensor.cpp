@@ -11,15 +11,66 @@
 
 using namespace DeskInk;
 
+#include "FeedControls.inl"
+#include "SensorPanel.inl"
+
 void ACoralHUD::ResetLens()
 {
+    FollowingTraffic=false;
     Zoom=1; Pan=Tilt=0; Locked=true; Game.panX=Game.panZ=Game.fieldWidth=0;
 }
+// Looking away is a temporary navigation view. It must never create a
+// capture, move a saved cue or survive a return to another collector.
+void ACoralHUD::ChangeSight(bool Return)
+{
+    if(Pending>=0) return;
+    const bool WasFree=ViewingAhead;
+    const bool Exit=Return || WasFree;
+    if(!Exit && !Game.camera(Asset).canLookAhead) return;
+    ResetLens();
+    Dragging=false;
+    Work.LiveFixID.Reset();
+    if(ViewingAhead) Game.returnToCue();
+    else if(!Exit) Game.lookAhead(Asset,false);
+    ViewingAhead=!Exit && Game.camera(Asset).freeLook;
+    if(WasFree!=ViewingAhead) FrameAge=0;
+}
+
+void ACoralHUD::ToggleTracking()
+{
+    FollowingTraffic=false;
+    Pan=Tilt=0;
+    const auto C=Game.camera(Asset);
+    if(!C.freeLook) { Locked=!Locked; return; }
+    if(C.headingLocked) Game.steerView(Asset,C.yaw,C.pitch,C.fov);
+    else Game.lookAhead(Asset,true);
+}
+
+void ACoralHUD::ToggleTraffic()
+{
+    if(FollowingTraffic) { ResetLens(); return; }
+    const auto C=Game.camera(Asset);
+    if(Pending>=0 || !C.live || C.field<0 || !C.data["trafficFollow"].object()) return;
+    Dragging=false;
+    FollowingTraffic=true;
+    Locked=false;
+}
+
 void ACoralHUD::OpenSensor(int Index)
 {
+    SensorBottom=0;
     if(Game.now<Game.highWater) { Say(TEXT("Return to the latest time to open the live feed."));return; }
+    // New live sessions default to real time. Retain the paused state
+    // and let in-feed changes of collector keep the current clock rate.
+    if(Page!=Screen::Feed)
+    {
+        ResumeRate=1;
+        if(Rate>0) Rate=1;
+    }
     Rewinding=false;
-    Asset=Index; Orbital=Asset>=7; Clean=false; Page=Screen::Feed;
+    CollectorCursor=INDEX_NONE;
+    Dragging=ViewingAhead=false;
+    Asset=Index; Orbital=Game.assets[Index].field<0; Clean=false; Page=Screen::Feed;
     FrameAge=0; ResetLens(); Work.LiveFixID.Reset();
     Game.observing=true;
     Game.select(Pir,Asset); Game.refresh();
@@ -28,7 +79,13 @@ void ACoralHUD::OpenSensor(int Index)
 void ACoralHUD::PointCamera(const wf::Camera& C)
 {
     const int NextScene=C.field>=0?C.field:C.site+3;
-    const FString Subject=Utf(C.key+"-"+C.variant)+(C.data["ccd"].b()?TEXT("-ccd"):TEXT(""));
+    FString Subject=Utf(C.key+"-"+C.variant)+(C.data["ccd"].b()?TEXT("-ccd"):TEXT(""));
+    // A fresh estimate can shift the local origin. Only a shore-anchored
+    // scene needs to move the static island with that change of reference.
+    if(C.key=="BARRIER" && (C.data["part"].s()!="moving" || C.variant=="true") &&
+        !C.data["orbitalPreview"]["regional"].b())
+        Subject+=FString::Printf(TEXT("-%s-%lld-%lld"),*C.data["part"].str(),
+            FMath::RoundToInt(C.data["dx"].n()),FMath::RoundToInt(C.data["dz"].n()));
     if(Scene!=NextScene || Population!=C.count || SubjectKey!=Subject)
     {
         Landscape.Build(GetWorld(),NextScene);
@@ -38,15 +95,19 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
         UE_LOG(LogTemp,Display,TEXT("Watchfloor live scene %d at %.3f"),Scene,Game.now);
     }
     if(C.site>=0) CoralSites::Animate(Landscape,C);
-    if(C.field>=0) WatchVisitors::Update(Landscape,C.data["visitors"],Game.now);
-    WatchFlyby::Update(Landscape,C.data["redAir"],Game.now,C.field>=0?0.:CoralSites::Heading(C.site));
+    if(C.orbitalPreview && C.data["orbitalPreview"]["regional"].b())
+        Globe.OrbitGround(Landscape.Root(),C.data["lat"].n(),C.data["lon"].n(),C.span);
+    // Paired control images hide one scenery layer in the QA view only.
+    if(C.field>=0) WatchVisitors::Update(Landscape,TrafficMask==1?wf::J():C.data["visitors"],Game.now);
+    WatchFlyby::Update(Landscape,TrafficMask==2?wf::J():C.data["redAir"],Game.now,
+        C.field>=0?0.:CoralSites::Heading(C.site));
     ++FrameAge;
     const float Local=FMath::Fmod(float(Game.now)+(C.field==2?10:8)*3600.f,86400.f);
     const bool Radar=C.mode==wf::Mode::SAR || C.mode==wf::Mode::ISAR;
     // Radar illumination represents an active imaging source, independent of sunlight.
     Landscape.Update(Radar?29700:Local,Radar?.04f:C.site>=0?float(C.cloud):float(C.data["fieldWeather"].n(.16)),
         Radar?100.:C.data["solar"]["elevation"].n(100.),
-        C.data["solar"]["azimuth"].n()- (C.field>=0?Game.fields[C.field].heading:CoralSites::Heading(C.site)));
+        C.data["solar"]["azimuth"].n()- (C.field>=0?Game.fields[C.field].heading:CoralSites::Heading(C.site)),C.freeLook);
     FVector Location;
     double Yaw=C.yaw,Pitch=C.pitch, Bank=0;
     if(C.field>=0)
@@ -57,6 +118,7 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
         const double Lift=Game.assets[Asset].lift;
         const bool Departing=Lift>=0. && Game.now>=Lift && Game.now-Lift<wf::LaunchSeconds;
         Location={C.along,C.lateral,C.height+(Departing?0.:Ground)};
+        UpdateBlueCollectors(C,Location);
         HeightAGL=Location.Z-Ground;
         const bool Rolling=Game.assets[Asset].phase==wf::Phase::Roll;
         const double T=Game.now;
@@ -66,6 +128,17 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
         Pitch+=Shake*(.045*sin(T*34)+.026*sin(T*53));
         Yaw+=.028*sin(T*1.9)+.027*cos(T*.73);
         Bank=.13*sin(T*1.83)+.04*cos(T*5.1)+.065*Shake*sin(T*41);
+    }
+    else if(C.freeLook)
+    {
+        // The free lens is at the actual collector eye. Apply the site's
+        // geographic rotation to both the eye and the sight line.
+        const double BearingOffset=CoralSites::Heading(C.site), A=FMath::DegreesToRadians(BearingOffset);
+        const double Sine=FMath::Sin(A), Cosine=FMath::Cos(A);
+        Location={C.along*Sine-C.lateral*Cosine,C.along*Cosine+C.lateral*Sine,C.height};
+        Yaw=C.yaw-BearingOffset;
+        FocusX=C.data["panX"].n(); FocusZ=C.data["panZ"].n();
+        SensorRange=FMath::Max(1.,FVector(C.along-FocusX,C.lateral-FocusZ,C.height).Size());
     }
     else
     {
@@ -80,12 +153,12 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
         const FVector Centre(FocusX*sin(Angle)-FocusZ*cos(Angle),FocusX*cos(Angle)+FocusZ*sin(Angle),0);
         SensorRange=FMath::Clamp(C.span*(PlanView?2.2:1.14),550.,15000.);
         Location=Centre-FRotator(Pitch,Yaw,0).Vector()*SensorRange;
-        if(C.pir>=0) Pir=C.pir;
+        if(C.pir>=0 && !C.orbitalPreview) Pir=C.pir;
     }
     const double Bias=C.field>=0?Pan:0;
     LookAz=FMath::Fmod(float(Yaw+Bias)+(C.field>=0?Game.fields[C.field].heading:CoralSites::Heading(C.site))+1080.,360.);
     LookEl=FMath::Clamp(float(Pitch)+(C.field>=0?Tilt:0),-89.99f,36.f);
-    LookFOV=C.site>=0?FMath::RadiansToDegrees(2.*atan(C.span/(2.*SensorRange))):
+    LookFOV=C.freeLook?C.fov:C.site>=0?FMath::RadiansToDegrees(2.*atan(C.span/(2.*SensorRange))):
         FMath::RadiansToDegrees(2.*atan(tan(FMath::DegreesToRadians(C.fov*.5))/Zoom));
     // A separate north-up diagnostic for matching scene proportions. Only
     // the QA watch can select the inspection camera from a live feed.
@@ -100,8 +173,8 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     }
     Camera->SetActorLocationAndRotation(Location*100,FRotator(LookEl,Yaw+Bias,Bank));
     auto* Lens=Camera->GetCameraComponent();
-    Lens->bOverrideAspectRatioAxisConstraint=Overview;
-    if(Overview) Lens->SetAspectRatioAxisConstraint(AspectRatio_MaintainXFOV);
+    Lens->bOverrideAspectRatioAxisConstraint=Overview || C.freeLook;
+    if(Overview || C.freeLook) Lens->SetAspectRatioAxisConstraint(AspectRatio_MaintainXFOV);
     RasterFOV=LookFOV; Lens->SetFieldOfView(LookFOV);
     // Show the physical angle for collection. The renderer uses a shorter
     // local range to maintain depth precision.
@@ -111,6 +184,16 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     const float Twilight=FMath::Min(Local/3600.f-6.f,18.f-Local/3600.f);
     const float Gain=2.f*(1-FMath::SmoothStep(0.f,1.3f,Twilight));
     PP.AutoExposureBias=Radar?-.30f:C.night?(C.mode==wf::Mode::IR?4.5f:1.8f):Gain+(C.field>=0?-.10f:-.73f);
+    if(C.site>=0 && C.mode==wf::Mode::EO && !C.freeLook)
+    {
+        // The low-light flag is a collection rule. A camera's automatic
+        // gain should be continuous across that threshold, including at
+        // longitudes far from the nominal time-zone meridian.
+        const float Sun=float(C.data["sun"].n(C.data["solar"]["elevation"].n(45.)));
+        const float Early=1.f-FMath::SmoothStep(-1.f,13.f,Sun);
+        const float Light=FMath::SmoothStep(-8.f,0.f,Sun);
+        PP.AutoExposureBias=-.73f+Early*(3.32f+1.48f*Light);
+    }
     PP.bOverride_AutoExposureApplyPhysicalCameraExposure=true;
     PP.AutoExposureApplyPhysicalCameraExposure=false;
     const bool DayOptical=C.mode==wf::Mode::EO && !C.night;
@@ -124,7 +207,10 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
         auto Parameter=[&](FName Key,double Value){ Optics->SetScalarParameterValue(Key,float(Value)); };
         Parameter(TEXT("Mode"),float(C.mode)); Parameter(TEXT("WatchSeconds"),Game.now);
         Parameter(TEXT("SiteIndex"),C.site);
-        Parameter(TEXT("FieldMeters"),C.site>=0?C.span:0); Parameter(TEXT("GSD"),Pending>=0?C.gsd:C.data["previewGsd"].n(C.gsd));
+        // A level look has no finite ground sample distance. Keep the
+        // forward lens and let depth and fog shape the airborne picture.
+        Parameter(TEXT("FieldMeters"),C.site>=0 && !C.freeLook?C.span:0);
+        Parameter(TEXT("GSD"),C.freeLook?0.:Pending>=0?C.gsd:C.data["previewGsd"].n(C.gsd));
         Parameter(TEXT("Cloud"),C.cloud); Parameter(TEXT("ClearSight"),C.data["cflos"].n(1));
         Parameter(TEXT("Jam"),C.data["jam"].n()); Parameter(TEXT("Dazzle"),C.data["dazzle"].n());
         Parameter(TEXT("SunAngle"),C.data["sun"].n(45)); Parameter(TEXT("Elevation"),C.data["elevation"].n(90));
@@ -139,18 +225,34 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
 
 void ACoralHUD::DrawSensor()
 {
+    // Sample the watch at the lens rate during close passes. Waiting on
+    // the pad cannot open a collection or trigger a new airborne warning.
+    if(FollowingTraffic) Game.refreshView(true);
     const auto A=Game.assets[Asset];
     auto C=Game.camera(Asset);
     const float CX=W/2,CY=H/2;
-    const bool Blocked=C.site>=0 && !C.canCapture;
+    if(ViewingAhead && !C.freeLook) {
+        ChangeSight(true);
+        C=Game.camera(Asset);
+    }
+    ViewingAhead=C.freeLook;
+    const auto Follow=C.data["trafficFollow"];
+    const bool Available=C.live && C.field>=0 && Follow.object();
+    if(FollowingTraffic && !Available) ResetLens();
+    const bool Blocked=C.site>=0 && !C.canCapture && !C.freeLook && !C.orbitalPreview;
+    const bool OnPanel=!Clean && Work.LiveFixID.IsEmpty() && SensorBottom>0 &&
+        (Inside(34,169,182,34) || (SensorInfo && Inside(34,210,338,SensorBottom-210)));
+    SensorBottom=0;
     // Process a mouse exposure before drawing any HUD primitives, just like C.
-    if(!Clean && C.field<0 && Tap(W-272,H-68,248,50)) Capture();
+    if(CollectorCursor==INDEX_NONE && !Clean && !C.freeLook && !C.orbitalPreview &&
+       C.field<0 && Tap(W-272,H-68,248,50)) Capture();
     if(C.live && !Blocked)
     {
-        if(Pending<0 && Inside(0,80,W,H-215) && PlayerOwner->IsInputKeyDown(EKeys::RightMouseButton))
+        if(CollectorCursor==INDEX_NONE && Pending<0 && !OnPanel && Inside(0,80,W,H-215) && PlayerOwner->IsInputKeyDown(EKeys::RightMouseButton))
         {
             if(Dragging)
             {
+                FollowingTraffic=false;
                 Locked=false; Pan-=(MX-Previous.X)*LookFOV/W;
                 Tilt+=float((MY-Previous.Y)*LookFOV/W);
                 if(C.site<0) Tilt=FMath::Clamp(Tilt,float(-89-C.pitch),float(36-C.pitch));
@@ -158,7 +260,17 @@ void ACoralHUD::DrawSensor()
             Dragging=true; Previous={MX,MY};
         }
         else Dragging=false;
-        if(C.site>=0) {
+        if(C.freeLook) {
+            if(Pan || Tilt || Zoom!=1.f) {
+                const double Field=FMath::RadiansToDegrees(2.*atan(tan(FMath::DegreesToRadians(C.fov*.5))/Zoom));
+                Game.steerView(Asset,C.yaw+Pan,C.pitch+Tilt,Field);
+                Pan=Tilt=0; Zoom=1.f;
+                C=Game.camera(Asset);
+                if(!C.live || !C.freeLook) return;
+            }
+            Locked=C.headingLocked;
+        }
+        else if(C.site>=0) {
             const double Base=C.data["extent"].n(1800);
             double UserField=Zoom==1?0:std::clamp(Base/Zoom,C.data["narrowest"].n(50.),C.data["widest"].n(40000.));
             const double Bearing=FMath::DegreesToRadians(LookAz);
@@ -174,6 +286,14 @@ void ACoralHUD::DrawSensor()
                 Game.panX=C.data["pan"]["x"].n(); Game.panZ=C.data["pan"]["z"].n();
             }
         }
+        if(FollowingTraffic)
+        {
+            Pan=Follow["pan"].n();
+            Tilt=FMath::Clamp(float(Follow["pitch"].n()-C.pitch),float(-89.-C.pitch),float(36.-C.pitch));
+            const double Fov=Follow["fov"].n(C.fov);
+            Zoom=FMath::Clamp(float(tan(FMath::DegreesToRadians(C.fov*.5))/
+                tan(FMath::DegreesToRadians(Fov*.5))),.75f,16.f);
+        }
         PointCamera(C);
         if(FrameAge<3)
         {
@@ -187,22 +307,54 @@ void ACoralHUD::DrawSensor()
         Fill(0,0,W,H,Navy);
         for(int I=0;I<3;++I) Ring(CX,CY-66,56+I*30,Rule,1);
         Mark(CX,CY-66,21,Ice);
-        Label(Blocked?TEXT("View unavailable"):TEXT("Standby"),CX,CY+88,40,Paper,1,1);
-        Label(Utf(C.status),CX,CY+146,19,Fog,0,1);
+        const double LostAt=C.data["lostAt"].n(-1.);
+        const bool Lost=A.phase==wf::Phase::Lost && A.data["lost"].b() &&
+            C.data["state"].s()=="lost" && C.data["asset"].s()==A.uid && LostAt>=0. && LostAt<=Game.now;
+        Label(Lost?TEXT("Feed Lost"):Blocked?TEXT("View unavailable"):TEXT("Standby"),CX,CY+88,40,Paper,1,1);
+        const FString Detail=Lost?Utf(A.id)+TEXT("   /   D1 ")+Clock(LostAt).Left(8)+TEXT(" UTC"):Utf(C.status);
+        Label(Detail,CX,CY+146,19,Fog,0,1);
         if(Blocked && A.modes.size()>1)
             Label(TEXT("Press M to cycle the available sensor modes."),CX,CY+207,17,Teal,0,1);
         const bool Arriving=A.eta>Game.now && A.eta<wf::Day && !Blocked &&
             (A.phase==wf::Phase::Transit || A.phase==wf::Phase::Return ||
             (A.field<0 && A.pir>=0 && A.eta<Game.pirs[A.pir].deadline));
-        if(Arriving && Button(A.field<0?TEXT("Advance to pass    >"):TEXT("Advance to arrival    >"),CX-134,CY+208,268,48,1))
+        if(CollectorCursor==INDEX_NONE && Arriving && Button(A.field<0?TEXT("Advance to pass    >"):TEXT("Advance to arrival    >"),CX-134,CY+208,268,48,1))
         { Advance(A.eta); Rate=1; }
         Clean=false;
     }
     if(Pending>=0) { Work.LiveFixID.Reset(); return; }
-    if(Game.state["intercept"].object() && !Game.state["intercept"]["choice"].has() && Game.now>=Game.highWater) {
-        Work.LiveFixID.Reset(); DrawIntercept(); return;
+    // The original warning stayed on this feed after Proceed. Never
+    // expose a future response, a replay decision or another crew's timer.
+    const auto Call=Game.state["intercept"];
+    if(Call.object() && Call["asset"].s()==A.uid && Game.now>=Game.highWater &&
+       Game.now>=Call["t"].n() && Game.now<Call["lossAt"].n() && A.phase!=wf::Phase::Lost)
+    {
+        const int Seconds=FMath::CeilToInt(Call["lossAt"].n()-Game.now);
+        const FString Remaining=FString::Printf(TEXT("%02d:%02d"),Seconds/60,Seconds%60);
+        if(!Call["choice"].has()) {
+            CollectorCursor=INDEX_NONE;
+            Work.LiveFixID.Reset();
+            Fill(CX-290,CY+124,580,44,Panel);
+            Label(TEXT("Time to respond   ")+Remaining,CX,CY+134,18,Gold,2,1);
+            DrawIntercept();
+            return;
+        }
+        if(!Clean && Call["choice"].s()=="proceed" && Call["responded"].has() &&
+           Game.now>=Call["responded"].n()) {
+            Fill(W-440,H-154,408,44,Ink(0x060e16,.94));
+            Fill(W-440,H-154,4,44,Gold);
+            Label(TEXT("Proceeding   /   Feed loss in ")+Remaining,W-236,H-144,17,Gold,2,1);
+        }
     }
     if(Clean) { Work.LiveFixID.Reset(); return; }
+    if(CollectorCursor!=INDEX_NONE) { DrawCollectors(); return; }
+    if(FeedGrid && C.live && FrameAge>=3)
+    {
+        for(int I:{1,2}) {
+            Stroke(W*I/3,70,W*I/3,H-89,Ink(0xffffff,.33f),1);
+            Stroke(0,H*I/3,W,H*I/3,Ink(0xffffff,.33f),1);
+        }
+    }
     const auto Fix=C.data["liveFix"];
     const bool Moving=C.live && C.canCapture && C.data["moving"].b() && FrameAge>=3;
     const double Left=Fix["until"].n(-1)-Game.now;
@@ -217,6 +369,7 @@ void ACoralHUD::DrawSensor()
     }
     if(C.live && FrameAge>=3)
     {
+        const bool SmallFrame=Work.LiveFixID.IsEmpty() && DrawSensorPanel(C);
         const float CX0=W*.5;
         auto Reticle=[&](float X1,float Y1,float X2,float Y2)
         {
@@ -225,6 +378,7 @@ void ACoralHUD::DrawSensor()
         };
         for(int I:{-1,1})
         {
+            if(SmallFrame) break;
             Reticle(CX+I*8,CY,CX+I*39,CY);
             Reticle(CX,CY+I*8,CX,CY+I*39);
             for(int J:{-1,1})
@@ -241,29 +395,28 @@ void ACoralHUD::DrawSensor()
         Fill(CX0-37,112,74,27,Ink(0x02080d,.72));
         Label(FString::Printf(TEXT("%03d"),FMath::RoundToInt(LookAz)%360),CX0,114,17,Paper,2,1);
         Fill(34,103,182,60,Ink(0x02080d,.66));
-        Label(FString::Printf(TEXT("%s   %04.1fx"),*Utf(wf::name(C.mode)),Zoom),48,110,17,Paper,2);
+        Label(FString::Printf(TEXT("%s   %04.1fx"),*Utf(wf::name(C.mode)),C.freeLook?C.data["widest"].n(42.)/FMath::Max(.001,double(C.fov)):Zoom),48,110,17,Paper,2);
         Label(FString::Printf(TEXT("FOV %05.1f DEG"),LookFOV),48,135,15,Paper,2);
         Fill(W-216,103,182,60,Ink(0x02080d,.66));
         Label(FString::Printf(TEXT("EL %+05.1f DEG"),LookEl),W-48,110,17,Paper,2,2);
-        Label(C.field>=0?FString::Printf(TEXT("AGL %05.1f M"),HeightAGL):FString::Printf(TEXT("GSD %.2f M"),C.gsd),W-48,135,15,Paper,2,2);
+        Label(C.freeLook?FString::Printf(TEXT("ALT %.0f M"),C.height):C.field>=0?FString::Printf(TEXT("AGL %05.1f M"),HeightAGL):FString::Printf(TEXT("GSD %.2f M"),C.gsd),W-48,135,15,Paper,2,2);
     }
     Fill(0,0,W,70,Ink(0x060e16,.94));
     if(Button(TEXT("<   Tasking"),20,15,131,40)) Page=Screen::Plan;
-    Label(Utf(A.id),178,20,23,Paper,1);
-    const FString Subject=C.field>=0?Utf(Game.fields[C.field].name):C.site>=0?Utf(Game.pirs[C.pir].title):Utf(A.type);
-    Label(Subject.ToUpper(),340,25,16,Fog,2,0,258);
+    if(DrawFeedSelection(C)) return;
     Fill(W*.45,30,9,9,C.live?Teal:Gold);
-    Label(Utf(C.status),W*.45+20,23,18,C.live?Teal:Gold,1,0,W*.55-338);
+    Label(Utf(C.status),W*.45+20,23,18,C.live?Teal:Gold,1,0,W*.55-((C.freeLook || C.canLookAhead)?548:338));
     Label(Clock(Game.now),W-171,21,21,Paper,2,2);
     if(Button(TEXT("Imagery  ")+Num(Game.shots.size()),W-150,15,130,40)) Page=Screen::Image;
     Fill(0,H-89,W,89,Ink(0x060e16,.96));
     if(Button(Rate?TEXT("Pause"):TEXT("Play"),20,H-64,94,42)) { if(Rate) { ResumeRate=Rate; Rate=0; } else Rate=ResumeRate; }
     if(Button(Num(Rates[Rate])+TEXT("x"),121,H-64,77,42)) Rate=Rate>=5?1:Rate+1;
     if(Button(TEXT("Next event"),205,H-64,124,42)) { Advance(Game.nextEvent()); if(!Rate && Page!=Screen::End) Rate=ResumeRate; }
-    if(Button(TEXT("–"),365,H-64,45,42)) Zoom=FMath::Max(C.site>=0?.025f:.75f,Zoom/1.5f);
-    if(Button(TEXT("+"),416,H-64,45,42)) Zoom=FMath::Min(C.site>=0?128.f:16.f,Zoom*1.5f);
-    if(Button(Locked?TEXT("Locked   L"):TEXT("Free   L"),468,H-64,128,42,Locked?2:0)) { Locked=!Locked; Pan=Tilt=0; }
-    if(Button(TEXT("Reset   R"),603,H-64,103,42)) ResetLens();
+    if(Button(TEXT("–"),365,H-64,45,42)) { FollowingTraffic=false; Zoom=FMath::Max(C.site>=0?.025f:.75f,Zoom/1.5f); }
+    if(Button(TEXT("+"),416,H-64,45,42)) { FollowingTraffic=false; Zoom=FMath::Min(C.site>=0?128.f:16.f,Zoom*1.5f); }
+    if(Button(Locked?TEXT("Locked   L"):TEXT("Free   L"),468,H-64,128,42,Locked?2:0)) ToggleTracking();
+    if(Button(C.freeLook?TEXT("Cue   R"):TEXT("Reset   R"),603,H-64,103,42)) ChangeSight(true);
+    if((C.canLookAhead || C.freeLook) && Button(C.freeLook?TEXT("Return   V"):TEXT("Ahead   V"),W-516,14,112,42,C.freeLook?2:0,16)) ChangeSight(false);
     if(Button(TEXT("Hide   H"),713,H-64,100,42)) Clean=true;
     if(Moving) {
         const FString Prompt=Work.LiveFixID.IsEmpty() ?
@@ -279,9 +432,21 @@ void ACoralHUD::DrawSensor()
             Label(TEXT("Click the subject on ")+Work.LiveFixID+TEXT("    /    Esc to cancel"),CX,159,16,Teal,1,1,422);
             if(Inside(0,70,W,H-159)) Ring(MX,MY,12,Teal,2);
         }
+    } else if(Available) {
+        if(Button(FollowingTraffic?TEXT("Stop following   T"):TEXT("Follow traffic   T"),
+                  826,H-64,188,42,FollowingTraffic?2:0,16)) ToggleTraffic();
     } else Label(TEXT("ARROWS TO STEER"),836,H-51,13,Fog,2);
     if((C.field<0 || C.data["sensors"].count()>1) && Button(Utf(wf::name(A.mode()))+TEXT("    M"),W-396,H-64,110,42)) { Game.cycleMode(Asset); Notify(); }
-    if(C.field>=0 && A.phase==wf::Phase::Ready)
+    if(C.freeLook) Label(TEXT("NAVIGATION CAMERA"),W-32,H-55,16,Fog,2,2);
+    else if(C.orbitalPreview)
+    {
+        const double Opening=C.data["orbitalPreview"]["opens"].n();
+        if(Opening>Game.now && Opening<wf::Day) {
+            const FString Title=TEXT("Pass in ")+Num(FMath::CeilToInt(Opening-Game.now))+TEXT(" s    >");
+            if(Button(Title,W-272,H-68,248,50,1,18)) { Advance(Opening); Rate=1; }
+        } else Label(TEXT("SHUTTER UNAVAILABLE"),W-32,H-55,16,Fog,2,2);
+    }
+    else if(C.field>=0 && A.phase==wf::Phase::Ready)
     {
         if(Button(TEXT("Launch to ")+Utf(Game.pirs[Pir].id),W-272,H-68,248,50,1,18))
         { if(Game.task(Asset,Pir,Standoff)) Rate=1; Notify(); }

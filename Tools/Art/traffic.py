@@ -291,5 +291,5 @@ if __name__=='__main__':
     args=parser.parse_args()
     # vessels.mjs now restores the original detailed shipyard designs.
     # Explicit names can still regenerate the alternate Blender studies.
-    for name in args.names or ['barge', 'missileboat', 'fishing', 'drone', 'netpen', 'pontoon', 'surfcrest']:
+    for name in args.names or ['drone', 'netpen', 'pontoon', 'surfcrest']:
         make(name)

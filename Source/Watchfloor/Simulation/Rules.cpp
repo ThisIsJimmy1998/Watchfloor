@@ -80,8 +80,12 @@ J Rules::call(const J& request) {
 J Rules::open(const FString& directory,int seed,bool heavy,const FString& resume) {
     const FString file=FPaths::ConvertRelativePathToFull(directory/TEXT("Exercise.json"));
     J saved=J::parse(resume);
+    // A snapshot may be taken while reviewing old imagery. The full log and
+    // picture index belong to the latest time reached, not that display time.
+    const double Display=saved["time"].n(-1.);
+    const double Latest=saved["high"].has()?saved["high"].n(-1.):Display;
     if(!resume.IsEmpty() && (!saved["record"].object() || saved["format"].s()!="sentry-native-1" ||
-       saved["time"].n(-1)<0 || saved["time"].n()>86400))
+       Display<0. || Latest<Display || Latest>86400.))
         return error(TEXT("This save belongs to another game version or is incomplete."));
     if(resume.IsEmpty()) {
         const FString program=FPaths::ConvertRelativePathToFull(
@@ -110,7 +114,7 @@ J Rules::open(const FString& directory,int seed,bool heavy,const FString& resume
     // Do not parse and round-trip the 11,528 orbital samples through Unreal's
     // numeric serializer. Pass the original compiler output to JSON.parse intact.
     const auto record=saved["record"].dump();
-    J state=candidate->send(FString::Printf(TEXT("{\"op\":\"open\",\"world\":%s,\"save\":%s,\"t\":%.17g}"),*world,*record,saved["time"].n()));
+    J state=candidate->send(FString::Printf(TEXT("{\"op\":\"open\",\"world\":%s,\"save\":%s,\"t\":%.17g}"),*world,*record,resume.IsEmpty()?0.:Latest));
     if(!state["ok"].b()) return error(state["why"].str(TEXT("Exercise could not be opened.")));
     auto payload=J::parse(world);
     if(!payload["id"].has() || state["pirs"].count()==0 || state["aircraft"].count()!=7 ||

@@ -1,7 +1,11 @@
 // One active watch per JSContext. No callbacks, wall time, browser state or external I/O.
 import './binary.js';
+import {radioSession} from './airfield-radio.js';
+import {fieldSound} from './field-sound.js';
 import {fieldFlyby} from './flyby.js';
 import {visitors} from './visitors.js';
+import {fieldBlue} from './field-blue.js';
+import {followTraffic} from './traffic-follow.js';
 import {picture} from './picture.js';
 import {sunLocal} from './src/geo.js';
 import {cloudFraction} from './src/weather-field.js';
@@ -19,7 +23,7 @@ import {camera, capture, replayShot} from './camera.js';
 import {watchCues} from './cues.js';
 import {liveHint,markLiveFix} from './live-fix.js';
 
-let game, world, cues;
+let game, world, cues, radio;
 const pick = (source, keys) => Object.fromEntries(keys.split(' ').map(k => [k, source[k]]));
 function check(value, message) {
   if (!value) throw new Error(message);
@@ -36,6 +40,7 @@ function open(req) {
   game = next;
   world = w;
   cues = watchCues(w,next);
+  radio = radioSession(w,next);
 }
 function targetAt(id,t) {
   const pir = rules.pirAt(game.sim, id, t);
@@ -81,6 +86,40 @@ function eventRows(t,limit,offset=0,full=false) {
   return events.slice(Math.max(0,end-limit),end).reverse().map(e => ({...(full ? e :
     pick(e, 'id t kind side severity title asset pir contact reportBy request')),text:e.detail || ''}));
 }
+// Extra camera samples are read-only. Keep challenge polling and watch
+// state refreshes on the same clock as the ordinary player feed.
+function lensFor(req,t,p,selected,aircraft) {
+  const sim=game.sim;
+  const view = selected ? camera(game, selected, p, t, req) : null;
+  if (view) {
+    if(view.state==='lost' && sensors.isAircraft(selected)) {
+      const lostAt=sim.aircraft.get(selected.id)?.lostAt;
+      if(Number.isFinite(lostAt) && t>=lostAt && rules.aircraftAt(sim,selected.id,t)?.lost)
+        view.lostAt=lostAt;
+    }
+    if (view.ok && !view.free && view.moving) view.liveFix=liveHint(game,selected.id,view.pir,t);
+    const point=view.state==='airfield' ? aircraft?.find(a=>a.id===selected.id)?.flight ?? flightAt(world,sim,selected,t) ?? selected.home : view.free ?? view;
+    if (Number.isFinite(point.lat) && Number.isFinite(point.lon)) {
+      const {x,y,z}=sunLocal(point.lat,point.lon,Date.parse(world.epoch)+t*1000);
+      view.solar={elevation:Math.asin(Math.max(-1,Math.min(1,y)))*180/Math.PI,azimuth:Math.atan2(x,-z)*180/Math.PI};
+      if (view.state==='airfield') {
+        // blue-sight.js uses the actual position of the aircraft for twilight.
+        // Even a radar-only aircraft can show navigation video, never evidence.
+        view.sun=view.solar.elevation;
+        view.fieldWeather=cloudFraction(world.weather,point.lat,point.lon,t/3600);
+        view.visitors=visitors(world,sim,t,selected.home.id);
+        view.blue=fieldBlue(world,sim,t,selected,view.visitors);
+        view.trafficFollow=followTraffic(world,sim,t,selected,point,view.visitors);
+        view.redAir=fieldFlyby(sim,t,selected,point);
+        const modes=sensors.modesOf(selected);
+        const usual=view.sun>FREE.twilight && modes.includes('EO') ? 'EO' : modes.includes('IR') ? 'IR' : 'EO';
+        view.mode=modes.includes(req.mode) && !sensors.isRadar(req.mode) ? req.mode : usual;
+        view.sensors=modes.map(mode=>({mode,ok:!sensors.isRadar(mode),usual:mode===usual}));
+      }
+    }
+  }
+  return view;
+}
 function read(req,t) {
   const sim = game.sim, targets = rules.targetsAt(sim,t);
   const p = targets.find(p => p.id === req.pir) || targets[0];
@@ -91,27 +130,7 @@ function read(req,t) {
   const shots = rules.shotsAt(game,t), reports = rules.reportsAt(game,t);
   const aircraft = planes.map(a => aircraftRow(a,t));
   const selected = sensors.findCollector(world, req.asset) || planes[0] || sats[0];
-  const view = selected ? camera(game, selected, p, t, req) : null;
-  if (view) {
-    if (view.ok && view.moving) view.liveFix=liveHint(game,selected.id,view.pir,t);
-    const point=view.state==='airfield' ? aircraft.find(a=>a.id===selected.id)?.flight ?? selected.home : view;
-    if (Number.isFinite(point.lat) && Number.isFinite(point.lon)) {
-      const {x,y,z}=sunLocal(point.lat,point.lon,Date.parse(world.epoch)+t*1000);
-      view.solar={elevation:Math.asin(Math.max(-1,Math.min(1,y)))*180/Math.PI,azimuth:Math.atan2(x,-z)*180/Math.PI};
-      if (view.state==='airfield') {
-        // blue-sight.js uses the actual position of the aircraft for twilight.
-        // Even a radar-only aircraft can show navigation video, never evidence.
-        view.sun=view.solar.elevation;
-        view.fieldWeather=cloudFraction(world.weather,point.lat,point.lon,t/3600);
-        view.visitors=visitors(world,sim,t,selected.home.id);
-        view.redAir=fieldFlyby(sim,t,selected,point);
-        const modes=sensors.modesOf(selected);
-        const usual=view.sun>FREE.twilight && modes.includes('EO') ? 'EO' : modes.includes('IR') ? 'IR' : 'EO';
-        view.mode=modes.includes(req.mode) && !sensors.isRadar(req.mode) ? req.mode : usual;
-        view.sensors=modes.map(mode=>({mode,ok:!sensors.isRadar(mode),usual:mode===usual}));
-      }
-    }
-  }
+  const view=lensFor(req,t,p,selected,aircraft);
   const existing = game.log.intercepts?.findLast(c => c.asset===selected?.id && c.t<=t && c.lossAt>t);
   // Mirror the original live-camera polling rule. Ordinary reads and replays never issue decisions.
   const intercept = req.detectIntercept && sensors.isAircraft(selected) && (view?.live || existing)
@@ -182,11 +201,18 @@ function dispatch(req) {
   check(game,'Open a watch first.');
   const t = Math.max(0, Math.min(world.duration,req.t ?? (req.op === 'worksheet' ? world.duration : 0)));
   switch (req.op) {
+    case 'lens': {
+      const targets=rules.targetsAt(game.sim,t);
+      const p=targets.find(p=>p.id===req.pir) || targets[0];
+      return {camera:lensFor(req,t,p,sensors.findCollector(world,req.asset))};
+    }
     case 'open':
     case 'read': return read(req,t);
     case 'picture': return picture(world,game,t,req.details);
     case 'brief': return pick(world,'id seed label epoch duration meta briefing speakers narratives doctrine sectors bases comms');
     case 'save': return {save:game.log,cues:cues.snapshot(req.high ?? t)};
+    case 'fieldSound': return fieldSound(world,game,t,req);
+    case 'radio': return radio(req,t);
     case 'cue': return cues.choose({...req,t});
     case 'action': return action(req.action,req.args || []);
     case 'events': return {events:eventRows(t,req.limit ?? 100,req.offset ?? 0,true)};

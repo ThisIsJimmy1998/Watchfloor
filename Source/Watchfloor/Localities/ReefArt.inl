@@ -457,6 +457,8 @@ struct FReefDistrict
         Windbreak({-201.,750.},{48.,1136.},6.);
     }
 
+#include "ReefFinish.inl"
+
     void Airstrip()
     {
         // Shoulder and older surface patches sit below the existing paint.
@@ -528,5 +530,7 @@ void ReefArt(const FBackdrop& W,const FCoastGrid& Coast,bool Cargo)
     if(!District.Dry({0.,0.})) return;
     if(Cargo) District.Subi();
     else District.FieryCross();
+    District.Designators(Cargo);
+    District.ReefStreets(Cargo);
     District.Grove.Submit(W.World.Root(),LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Solid.M_Solid")));
 }

@@ -25,6 +25,7 @@ The checksums identify the reference build. Different GDAL and compression libra
 | Andersen | 1332033100, 1332033102 | 14448 × 12467 |
 | Batanes | 1323011210, 1323011211 | 15287 × 17107 |
 | Yulin | 1322112133 | 11279 × 9322 |
+| Yalong | 1322112133, 1322113022 | 6805 × 6674 |
 | Fiery-Cross | 1323200201 | 5314 × 4538 |
 | Subi | 1323200100 | 6712 × 8069 |
 
@@ -38,3 +39,6 @@ echo "663f00180b7c57cb4e4ea54be70d883fd2a561ef097f43ba04f187e400435f4f  $work/Su
 ```
 
 Neither Philippine airfield nor the Basco scenery area had direct drone coverage in the [OpenAerialMap catalogue](https://docs.imagery.hotosm.org/usage/using-imagery/) at the time of review. The [Philippine LiPAD portal](https://lipad.dream.upd.edu.ph/) requires manual registration and a request for data. These sources supply no new ground elevations here.
+
+
+Run `python Tools/Geography/Philippines/measure_crop.py "$work/Sugarcane.tif"` to rebuild the [crop profile](../../Art/crop_profile.json). Twelve 51.2 m windows resolve crop rows with median spacing 1.378 m and median linear contrast 9.84%. [farmland.py](../../Art/farmland.py) uses the profile only for Basa cropland and filters the rows by their projected width. Satellite colour, mapped land cover and generated parcel boundaries determine the distribution. This is an estimate of crop texture at the departure site.

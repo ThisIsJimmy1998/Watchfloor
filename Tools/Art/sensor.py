@@ -125,7 +125,7 @@ if (FieldMeters<=0.) {
 }
 float samples = clamp(GSD*SizePx.x/max(1.,FieldMeters),.1,3.);
 float az = radians(Azimuth);
-float el = radians(max(4.,Elevation));
+float el = radians(clamp(Elevation,2.,89.9));
 float2 toward = float2(sin(az),-cos(az));
 float3 base = max(Albedo.rgb,float3(0.,0.,0.));
 float pigment = dot(base,luma);
@@ -169,11 +169,19 @@ if (Mode>1.5) {
 // Invert the projected ground plane. In a turret image screen-right is
 // perpendicular to the collector bearing. Orbital products are north up.
 float2 localMeters = sensor*FieldMeters;
+float deckVisible = 1.;
 if (Orbital<.5) {
     float rangeM = max(FrameRange,1.);
-    float foreshorten = max(.06, sin(el)-localMeters.y*cos(el)/rangeM);
-    float along = clamp(localMeters.y/foreshorten,-5.*FieldMeters,5.*FieldMeters);
-    float across = localMeters.x*(1.-along*cos(el)/rangeM);
+    // Screen Y increases downward. The foreground is closer, while
+    // the ray through the horizon has no finite ground intersection.
+    // Invert y = along*sin(el)/(1 - along*cos(el)/rangeM), using the
+    // actual local camera range. Fade the deck into haze near the horizon
+    // instead of repeating the last ground sample across rows of sky.
+    float ratio = 1.+localMeters.y*cos(el)/(rangeM*sin(el));
+    deckVisible = smoothstep(.13,.50,ratio);
+    float invRatio = rcp(max(.13,ratio));
+    float along = localMeters.y*invRatio/sin(el);
+    float across = localMeters.x*invRatio;
     localMeters = along*toward + across*float2(toward.y,-toward.x);
 }
 // The three bands are identical to the evidence function, including
@@ -197,7 +205,9 @@ if (Threshold<1.) {
     bank = smoothstep(-.085,.074,edge);
     relief = saturate(.49+.78*edge+.87*detail+.35*(d0-d1));
     float offsetShade = Texture2DSampleLevel(WeatherTile,WeatherTileSampler,a0+float2(.065,.033),0.).r;
-    shade = smoothstep(.005,.088,edge+.4*(offsetShade-d0));
+    shade = smoothstep(.005,.088,edge+.4*(offsetShade-d0))*deckVisible;
+    cover *= deckVisible;
+    bank *= deckVisible;
 }
 float sun = smoothstep(-6.,13.,SunAngle);
 float thin = .029+.24*pow(saturate(1.-sin(el)),1.5);
@@ -226,6 +236,13 @@ lens = lerp(lens,hazeColour,mist);
 float3 top = lerp(float3(.58,.64,.70),float3(1.,.991,.965),relief);
 lens = lerp(lens,top,cover);
 lens *= lerp(float3(.093,.123,.164),float3(1.,1.,1.),sun);
+// Compress the civil-twilight toe after metering. Protect whites and colour
+// ratios. The exercise's low-light flag, noise, and obscuration are separate.
+float twilight = smoothstep(-6.,.25,SunAngle)*(1.-smoothstep(2.,11.,SunAngle));
+float signal = saturate(dot(lens,luma));
+float lowGain = lerp(1.,rsqrt(max(.022,signal)),.46*twilight);
+lens *= 1.+(lowGain-1.)*(1.-smoothstep(.23,.62,signal));
+
 // Detector saturation blooms around the original cue, including when the
 // operator steers away. It does not affect radar or navigation frames.
 if (Dazzle>.001) {

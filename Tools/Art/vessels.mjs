@@ -24,13 +24,17 @@ registerHooks({
     },
 });
 const {shipModel}=await import(source+'target-ships.js');
+const {Coat}=await import(source+'target-shipyard.js');
+const {works}=await import(source+'target-works.js');
 const byte=v=>Math.round(Math.min(1,Math.max(0,v))*255);
 const sub=(a,b)=>a.map((v,i)=>v-b[i]);
 const cross=([x,y,z],[a,b,c])=>[y*c-z*b,z*a-x*c,x*b-y*a];
 
 function bake(name,kind,options={}) {
-    const {geometry,L,B}=shipModel(kind,options);
-    const {position,normal,color,tone,deckLight}=geometry.attributes;
+    const {geometry,L,B}=kind==='staging'?
+        {geometry:works.staging({add(){}},0,0,150,20).geometry,L:150,B:20}:
+        shipModel(kind,options);
+    const {position,normal,color,tone,deckLight,coating,cabinLight}=geometry.attributes;
     const xyz=[],normals=[],triangles=[];
     const data=Buffer.alloc(12+position.count*24);
     for(let i=0;i<position.count;++i) {
@@ -46,12 +50,18 @@ function bake(name,kind,options={}) {
         packed.forEach((v,k)=>data.writeInt8(v,at+12+k));
         const shade=deckLight?.getX(i)??1;
         const rgb=[color.getX(i),color.getY(i),color.getZ(i)].map(v=>byte(v*shade));
-        const glass=rgb[2]>rgb[0]*1.42 && rgb[0]<42;
-        data.set([byte(tone.getX(i)),...rgb,byte(tone.getY(i)),glass?62:164,glass?24:48,0,0],at+15);
+        // Use the actual yard coating instead of guessing the glazing
+        // from blue paint. The final two bytes carry coating and pane
+        // level. A high bit distinguishes them from the field light IDs.
+        const coat=coating?.getX(i)??0, glass=coat===Coat.glass;
+        const rough=glass?.32:coat===Coat.net?.86:.82;
+        const metal=glass?24:coat===Coat.steel?48:0;
+        data.set([byte(tone.getX(i)),...rgb,byte(tone.getY(i)),byte(rough),metal,
+            128+coat,byte(cabinLight?.getX(i)??0)],at+15);
         xyz.push(p);
         normals.push(packed);
     }
-    const faces=geometry.index.array;
+    const faces=geometry.index?.array??Array.from({length:position.count},(_,i)=>i);
     for(let i=0;i<faces.length;i+=3) {
         const a=faces[i],b=faces[i+1],c=faces[i+2];
         const face=cross(sub(xyz[b],xyz[a]),sub(xyz[c],xyz[a]));
@@ -70,6 +80,13 @@ function bake(name,kind,options={}) {
 }
 
 for(const kind of ['fac','submarine','hospital','minelayer','tender','replenishment',
-    'heavylift','tug','bulk','survey','tanker','roro','cable','cranebarge','auxiliary'])
+    'heavylift','tug','bulk','survey','tanker','roro','cable','cranebarge','auxiliary','missileboat','barge'])
     bake(kind,kind);
 bake('wreck','fishing',{size:2,tint:2});
+bake('dock_staging','staging');
+bake('amphib_storm','lhd',{awning:14.4});
+for(const L of [190,200,225]) bake('bulk'+L,'bulk',{L});
+for(let size=0;size<3;size++) for(let tint=0;tint<15;tint++) {
+    const i=size*15+tint;
+    bake('fishing'+(i||''),'fishing',{size,tint});
+}

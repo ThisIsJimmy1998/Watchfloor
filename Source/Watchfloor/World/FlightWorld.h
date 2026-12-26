@@ -18,17 +18,19 @@ public:
     FFlightWorld& operator=(const FFlightWorld&) = delete;
 
     void Build(UWorld* World, int32 Scene);
-    void Update(float TimeOfDaySeconds, float Weather01,double Elevation=100.,double SunBearing=0.);
+    void Update(float TimeOfDaySeconds, float Weather01,double Elevation=100.,double SunBearing=0.,bool FreeCamera=false);
     void Clear();
     void DisableSurveyForReview();
-    void ClearSkyForReview();
+    void ClearSkyForReview(bool Inspector=false,bool Oblique=false);
     AActor* Root() const;
     void RegisterGround(UMaterialInstanceDynamic* Ground);
     double FieldSurface(double X, double Y) const;
     void Box(FVector Center, FVector Dimensions, FLinearColor Tint, float YawDeg = 0);
+    void PavingMark(FVector Center,double Length,double Width,FLinearColor Tint,double Yaw,bool Slab=false);
     void Sphere(FVector Center, FVector Dimensions, FLinearColor Tint, float YawDeg = 0);
     // All landforms submitted before Update share one continuous terrain.
     void Landform(FVector Center, FVector Dimensions, FLinearColor Tint, float YawDeg = 0);
+    void Earthwork(FVector Centre);
     void Cylinder(FVector Center, float Radius, float Height, FLinearColor Tint);
     void LoadModel(const FString& Name, FVector Center, float YawDeg = 0, float Scale = 1);
 

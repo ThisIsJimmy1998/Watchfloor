@@ -71,11 +71,14 @@ static_assert(FirstVariant+UE_ARRAY_COUNT(VariantLooks)==98);
 
 // Exercise seed 42 using the same projection, command handlers, exposure
 // callback, files and Metal renderer as the standalone game.
+#include "TransitionCheck.inl"
+
 void ACoralHUD::RunPreview()
 {
     Click=false;
     if(Pending>=0 || FScreenshotRequest::IsScreenshotRequested()) return;
     if(++PreviewFrame==1) ++PreviewStep;
+    if(TransitionQA && PreviewStep>=26) { RunTransitionCheck(); return; }
     const int LookIndex=PreviewStep-FirstVariant;
     const FReviewLook* Look=LookIndex>=0 && LookIndex<int(UE_ARRAY_COUNT(VariantLooks)) &&
         FParse::Param(FCommandLine::Get(),TEXT("WatchVariants")) ? &VariantLooks[LookIndex] : nullptr;
@@ -149,7 +152,9 @@ void ACoralHUD::RunPreview()
             const auto* Latest=Shelf.Rows.FindByPredicate([](const FWatchShelfEntry& Entry) {
                 return !Entry.Previous && Entry.Meta["quick"].b();
             });
-            if(!Require(Latest && LoadSnapshot(*Latest) && Slot!=OriginalFolder && Rate==0 && Picture!=nullptr,TEXT("restore snapshot"))) return;
+            if(!Require(Latest && LoadSnapshot(*Latest) && Slot!=OriginalFolder && Rate==1 && ResumeRate==1 &&
+                !Rewinding && Picture!=nullptr,TEXT("restore snapshot"))) return;
+            Rate=0;
             NotifyUntil=0;
             if(!Require(Game.reports.size()==1 && Game.reports.back().data["id"].str()==Receipt,TEXT("replay"))) return;
             Page=Screen::Report;

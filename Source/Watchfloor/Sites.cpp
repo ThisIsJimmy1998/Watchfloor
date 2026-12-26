@@ -1,4 +1,5 @@
 #include "Sites.h"
+#include "Misc/Compression.h"
 #include "Art/WatchArt.h"
 #include "GameFramework/Actor.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -72,6 +73,7 @@ void Depot(const FBackdrop& W, FRandomStream& Dice, FVector Offset)
     W.LoadModel(TEXT("delivery_box"),Offset+FVector(29,27,.12),6);
 }
 
+#include "Localities/StandPaint.inl"
 #include "Localities/ReefVerge.inl"
 #include "Localities/ReefArt.inl"
 
@@ -198,6 +200,7 @@ void Reef(const FBackdrop& W, FRandomStream& Dice, bool Cargo)
         }
         W.LoadModel(TEXT("tower"),{206.,124,0});
         W.LoadModel(TEXT("reef_fire"),{605.,140,0});
+        StandPaint(W);
         ReefVerge(W,Start,End,Lane);
         return;
     }
@@ -262,6 +265,7 @@ void Reef(const FBackdrop& W, FRandomStream& Dice, bool Cargo)
 }
 
 #include "Localities/Waterfront.inl"
+#include "Localities/HainanArt.inl"
 #include "Localities/HarbourArt.inl"
 
 void Harbour(const FBackdrop& W, FRandomStream& Dice)
@@ -332,36 +336,7 @@ void Harbour(const FBackdrop& W, FRandomStream& Dice)
     Mole(W,Dice,{-1074,3610},{-74,3610},30);
 }
 
-void Basco(const FBackdrop& W,FRandomStream& Dice,const FCoastGrid& Survey)
-{
-    // Cross the measured Basco plateau with the actual graded strip.
-    const FVector2D Start(1704,-30), End(2715,-733);
-    for(int I=0;I<50;++I)
-    {
-        const auto A=FMath::Lerp(Start,End,I/50.),B=FMath::Lerp(Start,End,(I+1)/50.);
-        const double Z=FMath::Max(Survey.Height(A.X,A.Y),Survey.Height(B.X,B.Y));
-        Strip(W,A,B,29,Z-1.45,1.51,0x717572);
-        if(I%2==0) Strip(W,A,B,.8,Z+.06,.018,0xd7dbd2);
-    }
-    Mole(W,Dice,{767,56},{557,46},14);
-    Mole(W,Dice,{556,46},{550,-97},12);
-    for(int I=0;I<300;++I)
-    {
-        const double X=Dice.FRandRange(230,2440),Y=Dice.FRandRange(-1100,1510);
-        const double Z=Survey.Height(X,Y);
-        if(Z<1 || Z>175 || (X>1580 && FMath::Abs(Y+.695*(X-1704)+30)<140)) continue;
-        if(Y<0 || X<1000)
-        {
-            if(I%3==0) W.LoadModel(TEXT("grove"),{X,Y,Z-.45},Dice.FRandRange(0,360),.69);
-        }
-        else
-        {
-            const double H=Dice.FRandRange(4,8);
-            W.Box({X,Y,Z+H*.5-2.},{14,9,H+4},Surface(0xb2aa98),-35);
-            W.Box({X,Y,Z+H+.28},{15,10,.59},Surface(I%3?0x797f7a:0xa76255),-35);
-        }
-    }
-}
+#include "Localities/BascoArt.inl"
 }
 
 double Heading(int Site)
@@ -525,7 +500,7 @@ void WestBasin(const FBackdrop& W,FRandomStream& Dice)
 
 #include "Localities/BankArt.inl"
 
-void FieldsOfView(FFlightWorld& W,const wf::Camera& C,FRandomStream& Dice)
+void FieldsOfView(FFlightWorld& W,const wf::Camera& C,FRandomStream& Dice,bool Review=false)
 {
     FCoastGrid Survey;
     FVector Delta=FVector::ZeroVector;
@@ -548,6 +523,9 @@ void FieldsOfView(FFlightWorld& W,const wf::Camera& C,FRandomStream& Dice)
         const double Lat=Ref["lat"].n(15.1234),Lon=Ref["lon"].n(117.836);
         Delta={(117.836-Lon)*111195.*FMath::Cos(FMath::DegreesToRadians(Lat)),(Lat-15.1234)*111195.,0};
     }
+    // Live imagery may centre the tile on a moving subject. In the
+    // unscored inspector the camera uses the survey origin directly.
+    if(Review) Delta=FVector::ZeroVector;
     if(C.site<5 && !Survey.Attach(W,Tile,{Delta.X,Delta.Y}))
         UE_LOG(LogTemp,Error,TEXT("Missing geographic mesh at site %d"),Tile);
     if(C.site<5) Survey.Decorate(W);
@@ -564,54 +542,34 @@ void FieldsOfView(FFlightWorld& W,const wf::Camera& C,FRandomStream& Dice)
         HarbourArt(Back,Survey,Tile==5);
     }
     else if(C.site==4) Basco(Back,Dice,Survey);
-    else if(C.key=="BARRIER" && C.data["part"].s()!="moving")
+    else if(HasChannelShore(C))
     {
         // Fictional outcrops of the original Bashi Channel exercise.
-        W.Landform({-1750,-700,-9},{1120,1810,391},Surface(0x596e4e),-11);
-        W.Landform({-1990,-291,-10},{1260,810,225},Surface(0x475e48),4);
-        W.Landform({1500,900,-6},{422,311,147},Surface(0x5b704c),18);
+        const FVector Centre=ChannelOrigin(C);
+        W.Landform(Centre+FVector(-1750,-700,-9),{1120,1810,391},Surface(0x596e4e),-11);
+        W.Landform(Centre+FVector(-1990,-291,-10),{1260,810,225},Surface(0x475e48),4);
+        W.Landform(Centre+FVector(1500,900,-6),{422,311,147},Surface(0x5b704c),18);
     }
     if(C.site==2 || C.site==4) BankArt(Back,Survey,C.site);
 }
 
-void Park(FFlightWorld& W,FVector P,const wf::J& O,FRandomStream& Dice)
+#include "Localities/YardArt.inl"
+#include "Localities/HullArt.inl"
+
+// In the original reef frame, TURN plus the station's quarter-turn
+// leaves the pad axes rotated by -44.86 degrees.
+// Three.js positive Y rotation carries east towards north. Unreal yaw
+// increases the other way. The second pad starts a further 1.3 rad on.
+double StationYaw(int Site)
 {
-    const auto Kind=O["kind"].s();
-    const bool Bus=Kind=="bus",Truck=Kind=="truck",Cradle=Kind=="mines";
-    const int Columns=int(O["columns"].n(17));
-    const double Angle=23.;
-    const FRotator Quay(0.,Angle,0.);
-    for(int I=0;I<int(O["count"].n());++I)
-    {
-        const auto A=P+Quay.RotateVector({(I%Columns)*O["dx"].n(5.),(I/Columns)*O["dz"].n(9.),.53});
-        if(Cradle)
-        {
-            W.Box(A+FVector(0,0,.52),{3.8,2.4,1.},Surface(0x544f45),Angle);
-            W.Sphere(A+FVector(0,0,1.41),{3.8,1.65,1.6},Surface(0x3c4b45),Angle);
-            continue;
-        }
-        if(Truck)
-        {
-            W.LoadModel(TEXT("delivery_tarp"),A,Angle);
-            continue;
-        }
-        const double L=Bus?11.:6.8,H=Bus?2.85:1.87;
-        const auto Paint=Bus?Surface(0xcfcac0):Surface(Dice.RandBool()?0x58614c:0x425143);
-        const FRotator Yaw(0.,Angle+90,0.);
-        const auto At=[&](double X,double Y,double Z){return A+Yaw.RotateVector({X,Y,Z});};
-        W.Box(At(0,0,.57+H*.5),{L,2.57,H},Paint,Angle+90);
-        W.Box(At(L*.5,0,H+.12),{.075,2.43,.7},Surface(0x283237),Angle+90);
-        for(int Side:{-1,1})
-        {
-            for(double Offset:{-.33,.33})
-                W.Box(At(Offset*L,Side*1.21,.53),{1.17,.44,1.04},Surface(0x292724),Angle+90);
-            if(Bus) for(int K=0;K<8;++K)
-                W.Box(At((K-3.5)*1.25,Side*1.28,H-.08),{1.09,.069,.97},Surface(0x2c3739),Angle+90);
-        }
-        if(Bus) for(int J=0;J<14;++J)
-            W.Cylinder(At(Dice.FRandRange(-5,5),Dice.FRandRange(1.9,5.6),.83),.25,1.66,Surface(Dice.RandBool()?0x534445:0xa8a79c));
-        else W.Box(At(.31,0,H+.81),{1.53,1.58,.52},Paint,Angle+90);
-    }
+    return 90.+44.86-Heading(Site);
+}
+
+// Both scenes use the time of the current view or archived exposure.
+// Never advance a spinner on the render clock, including after a seek.
+double SweepYaw(const wf::Camera& C,double Rate)
+{
+    return -FMath::Fmod(FMath::RadiansToDegrees(C.data["t"].n()*Rate),360.);
 }
 
 void FixedDetails(FFlightWorld& W,const wf::Camera& C,const wf::J& Scene,FRandomStream& Dice)
@@ -632,14 +590,12 @@ void FixedDetails(FFlightWorld& W,const wf::Camera& C,const wf::J& Scene,FRandom
             if(Rows[I]["kind"].s()=="tel" && Rows.IsValidIndex(I+1))
                 P=(P+Loc(Rows[I+1],C.site))*.5;
             W.Box(P+FVector(0,0,.08),{66,66,.26},Surface(0x9f9986));
-            if(Variant!="benign")
-            {
-                for(int D:{-1,1}) W.Sphere(P+FVector(0,33.*D,-.11),{81,10,8},Surface(0x92876d));
-                W.Sphere(P+FVector(-33,0,-.11),{10,79,8},Surface(0x877f65));
-            }
+            if(Variant!="benign") W.Earthwork(P);
             if(Rows[I]["kind"].s()=="radar")
             {
-                W.LoadModel(TEXT("radarsite"),P+FVector(0,0,-.26));
+                // The native pad top is .21 m. Lower the source half-metre
+                // base by .29 m to sit the feet and wheels on this surface.
+                W.LoadModel(TEXT("radarsite"),P+FVector(0,0,-.29),StationYaw(C.site));
                 W.LoadModel(TEXT("reef_generator"),P+FVector(53,12,.01),90,.7);
                 Strip(Art,{P.X+6,P.Y+4},{P.X+54,P.Y+4},.94,.18,.12,0x555043);
                 W.LoadModel(TEXT("delivery_tarp"),P+FVector(25,-16,.24),-24,.94);
@@ -673,7 +629,9 @@ void FixedDetails(FFlightWorld& W,const wf::Camera& C,const wf::J& Scene,FRandom
     {
         const auto Kind=O["kind"].s();
         const auto P=Loc(O,C.site);
-        if(Kind=="van") {
+        if(Kind=="ssbn" && O["dock"].b()) {
+            DryDock(W,P,O["heading"].n()-Heading(C.site));
+        } else if(Kind=="van") {
             W.LoadModel(TEXT("delivery_box"),P+FVector(0,0,.1),-70);
             W.Cylinder(P+FVector(1.,0,4.),.36,1.8,Surface(0x606465));
             W.Sphere(P+FVector(1.,0.,5.),{4,4,.94},Surface(0xd9d5c0));
@@ -681,10 +639,8 @@ void FixedDetails(FFlightWorld& W,const wf::Camera& C,const wf::J& Scene,FRandom
             W.Box(P+FVector(0,0,2.),{40,39,4.1},Surface(0x75745a));
             W.Sphere(P+FVector(0,0,3.85),{44,43,3.4},Surface(0x74704e));
         } else if(Kind=="tel") {
-            W.LoadModel(TEXT("delivery_tarp"),P+FVector(0,0,.2),0,1.2);
-            auto* Root=W.Root();
-            if(Root) WatchArt::Spawn(Root,Root->GetRootComponent(),TEXT("freight_20"),
-                P+FVector(-3,0,4.7),FRotator(21,180,0),FVector(1.46,.95,.74));
+            W.LoadModel(TEXT("reef_launcher"),P+FVector(0,0,.21),
+                StationYaw(C.site)-FMath::RadiansToDegrees(.5));
         } else if(Kind=="truck" || Kind=="bus" || Kind=="vehicle" || Kind=="mines") {
             Park(W,P,O,Dice);
         } else if(Kind=="cover" || O["covered"].b()) {
@@ -719,15 +675,6 @@ void FixedDetails(FFlightWorld& W,const wf::Camera& C,const wf::J& Scene,FRandom
                 if(K%2==1) W.Sphere({To.X,To.Y,-1.76},{5.7,3.1,1.7},Surface(0xc49138));
                 From=To;
             }
-        } else if(Kind=="platform") {
-            W.Box(P+FVector(0,0,4.5),{84,44,2},Surface(0x77705d));
-            W.LoadModel(TEXT("mobile_90"),P+FVector(-15,0,5.5),12,.81);
-            W.LoadModel(TEXT("workshop_blue"),P+FVector(19,0,5.5),90,.48);
-            for(int A:{-1,1}) for(int B:{-1,1})
-                W.Cylinder(P+FVector(A*37.,B*19.,6.),2.5,19.,Surface(0x706657));
-        } else if(Kind=="boom") {
-            for(int J=-49;J<50;++J)
-                W.LoadModel(TEXT("pontoon"),P+FVector(12.*J,1.18*J,-2),5.63);
         }
     }
 }
@@ -858,22 +805,30 @@ struct FShipWake
         {
             const double Aft=(.42+I)*Wave;
             const double Extent=FMath::Min(.82*Beam+.185*Aft,Beam*1.62+Wave*.21)*Range(.81,1.12);
-            const double Strength=(.38+.42*Power)*FMath::Exp(-.216*I);
-            const double Width=FMath::Min(.135*Wave,.414*Beam);
+            const double Strength=(.36+.40*Power)*FMath::Exp(-.373*I);
+            const double Width=FMath::Min(.121*Wave,.366*Beam);
+            const double Gust=Phase+I*2.39;
+            const double Skew=.13*FMath::Sin(Gust);
             // Keep the low-speed crests just above the propeller wash.
             Ribbon(40,true,.064+.16*Power,[&](double T)
             {
                 const double S=2.*T-1., Edge=FMath::Abs(S);
                 const double Curl=FMath::Min(.21*Wave,.44*Extent)*S*S;
-                const double Break=1.-Edge*.47*(1.-FMath::Cos(13.*S+I*2.1+Phase));
-                const double X=Stern-Aft-Curl+Edge*Width*Range(-.65,.65);
-                return FSample{{X,S*Extent},Width*(1.-S*S)*Break,Strength*(1.-Edge*.77)*Break};
+                // Wind shear breaks the two shoulders independently. The
+                // centre stays at the original simulated wavelength.
+                const double Churn=.61*FMath::Cos(13.*S+Gust)+.39*FMath::Sin(29.*S-Gust);
+                const double Erode=FMath::SmoothStep(.04,.72,Edge*(1.+.087*I));
+                const double Froth=1.-Erode*(1.-FMath::SmoothStep(-.42,.52,Churn));
+                const double X=Stern-Aft-Curl+Edge*Width*(.39*Churn+Range(-.48,.48));
+                return FSample{{X,S*Extent*(1.+Skew*S)},Width*(1.-S*S)*(.2+.8*Froth),
+                    Strength*(1.-Edge*.72)*Froth};
             });
         }
     }
 };
 
 #include "Localities/DragonArt.inl"
+#include "Localities/ReefAircraft.inl"
 
 // The watch may replace an estimate without rebuilding the 3D backdrop.
 // Store movable components separately and update poses from the same reads
@@ -881,6 +836,9 @@ struct FShipWake
 struct FContact
 {
     FDragonRig Dragon;
+    FReefAircraft Drone;
+    FCabinLights Panes;
+    TWeakObjectPtr<UProceduralMeshComponent> Antenna;
     FString Model;
     TWeakObjectPtr<UProceduralMeshComponent> Body;
     TWeakObjectPtr<UProceduralMeshComponent> Crests;
@@ -898,6 +856,9 @@ struct FContact
             Mesh->DestroyComponent();
         }
         Dragon=FDragonRig{};
+        Drone=FReefAircraft{};
+        Panes=FCabinLights{};
+        Antenna.Reset();
         Body.Reset(); Crests.Reset(); Froth.Reset(); WakeSpeed=0.;
     }
 };
@@ -925,14 +886,24 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
     if(Kind=="fighter" || Kind=="uav" || (Kind=="decoy" && Key=="FIGHTERS"))
     {
         Elevation=.136+O["alt"].n();
-        Model=Kind=="uav"?TEXT("drone"):TEXT("dragon");
-        if(Kind=="fighter" && FDragonRig::Pose(O,Rotation,Elevation)) Model=TEXT("dragon_body");
-        if(Kind=="decoy") Scale.Z=(Index==2||Index==5)?.048:.25;
+        if(Kind=="uav")
+        {
+            Model=TEXT("reef_uav_body");
+            FReefAircraft::Pose(O,Rotation,Elevation);
+        }
+        else if(Kind=="decoy") Model=(Index==2 || Index==5)?TEXT("reef_decoy_flat"):TEXT("reef_decoy");
+        else Model=FDragonRig::Pose(O,Rotation,Elevation)?TEXT("dragon_body"):TEXT("dragon");
     }
     else if(Kind=="radar")
     {
-        Elevation=3.85; Model=TEXT("radarhead");
-        Rotation.Yaw+=FMath::Fmod(C.data["t"].n()*25.,360.);
+        Elevation=.21+3.4; Model=TEXT("radarhead");
+        Rotation.Yaw=StationYaw(C.site)-O["heading"].n()+SweepYaw(C,.6);
+    }
+    else if(Kind=="platform")
+    {
+        // Authored on the waterline, with the deck's X axis facing east.
+        Model=TEXT("offshore_deck");
+        Rotation.Yaw=90.-Heading(C.site);
     }
     else if(Kind=="ssbn") Model=O["dock"].b()?TEXT("ssbn_dock"):TEXT("ssbn");
     else if(Kind=="ssn") Model=TEXT("ssn");
@@ -940,10 +911,18 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
     else if(Kind=="cruiser") { Model=TEXT("destroyer055_helo"); Length=180.; }
     else if(Kind=="frigate") { Model=O["helicopter"].b()?TEXT("destroyer054_helo"):TEXT("destroyer054"); Length=134.; }
     else if(Kind=="destroyer") { Model=O["helicopter"].b()?TEXT("destroyer_helo"):TEXT("destroyer"); Length=157.; }
-    else if(Kind=="lhd" || Kind=="decoy") { Model=TEXT("amphib"); Length=237.; if(Kind=="decoy") Scale.Z=.11; }
+    else if(Kind=="lhd" || Kind=="decoy")
+    {
+        Model=Key=="SORTIE" && Variant=="benign"?TEXT("amphib_storm"):TEXT("amphib");
+        Length=237.;
+        if(Kind=="decoy") Scale.Z=.11;
+    }
     else if(Kind=="trawler")
     {
-        const int32 Tint=FMath::Abs(int32(O["tint"].n(Index)))%3;
+        // Two groups of one support ship, one tanker and five trawlers.
+        const int32 Slot=Index%7;
+        const int32 Pattern=Key=="SAG"?(Slot<5?Slot-2:Slot-4):Index;
+        const int32 Tint=FMath::Abs(int32(O["tint"].n(Pattern)))%3;
         Model=(O["cargo"].b()?FString(TEXT("trawler_cargo")):FString(TEXT("trawler")))+FString::FromInt(Tint);
     }
     else if(Kind=="workboat") { Model=Key=="BARRIER" && Variant=="different"?TEXT("workboat_spheres"):TEXT("workboat"); Length=18.; }
@@ -951,8 +930,14 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
     else if(Kind=="missileboat") { Model=TEXT("missileboat"); Length=43.; }
     else if(Kind=="dredger") { Model=TEXT("dredger"); Length=120.; }
     else if(Kind=="wreck") { Model=TEXT("wreck"); Rotation.Pitch=FMath::RadiansToDegrees(.16); Elevation=-.6; }
-    else if(Kind=="bulk") { Model=TEXT("bulk"); if(Length>0) Scale.X=Length/210.; }
-    else if(Kind=="fishing") { Model=TEXT("fishing"); Scale=FVector(FMath::Clamp(Length>0 ? Length/28. : (.79+.113*(Index%6)),.66,1.47)); }
+    else if(Kind=="bulk")
+    {
+        // The original shipyard varies the number and spacing of holds.
+        Model=Length==190.?TEXT("bulk190"):Length==200.?TEXT("bulk200"):
+            Length==225.?TEXT("bulk225"):TEXT("bulk");
+        if(Model==TEXT("bulk") && Length>0.) Scale.X=Length/210.;
+    }
+    else if(Kind=="fishing") Model=FishingHull(O,Index,Key=="MILITIA");
     else if(Kind=="pen") {Model=TEXT("netpen"); Length=28.; Kn=3.;}
     else if(Kind=="pontoon") {Model=TEXT("pontoon"); Rotation.Yaw=21.;}
     else if(Kind=="tanker" || Kind=="replenishment" || Kind=="survey" || Kind=="roro" ||
@@ -978,9 +963,22 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
     }
     if(auto* Body=Contact.Body.Get())
     {
+        // Only the two dry-dock models include the full submerged hull.
+        if(Model==TEXT("ssbn_dock"))
+            if(const auto* Hull=Body->GetProcMeshSection(0))
+                P.Z=KeelTop-FMath::Min(0.,Hull->SectionLocalBox.Min.Z*.01);
         const FTransform Transform(Rotation,P*100.,Scale);
         if(!Body->GetRelativeTransform().Equals(Transform)) Body->SetRelativeTransform(Transform);
+        if(Elevation==-2. || Kind=="wreck") Contact.Panes.Update(Body,C);
         if(Model==TEXT("dragon_body")) Contact.Dragon.Animate(Body,O);
+        if(Model==TEXT("reef_uav_body")) Contact.Drone.Animate(Body,O);
+        if(Model==TEXT("offshore_deck"))
+        {
+            if(!Contact.Antenna.IsValid())
+                Contact.Antenna=WatchArt::Spawn(Root,Body,TEXT("offshore_antenna"),{12.,10.,42.2});
+            if(auto* Head=Contact.Antenna.Get())
+                Head->SetRelativeRotation(FRotator(0.,SweepYaw(C,.5),0.));
+        }
         const bool UnderWay=Kn>.8 && Elevation==-2. && (Length>12. || Kind=="trawler" || Kind=="fishing");
         if(UnderWay && (!Contact.Crests.IsValid() || Kn!=Contact.WakeSpeed || !Scale.Equals(Contact.WakeScale)))
         {
@@ -1034,6 +1032,16 @@ void Place(FContactLayer& Layer,const wf::Camera& C,const wf::J& O,const FString
 }
 }
 
+void ReviewCoast(FFlightWorld& W,int Tile)
+{
+    if(!W.Root() || Tile<0 || Tile>5) return;
+    wf::Camera C{};
+    C.site=Tile==5?1:Tile;
+    if(Tile==5) C.key="SUBS";
+    FRandomStream Dice(3780+C.site);
+    FieldsOfView(W,C,Dice,true);
+}
+
 void Populate(FFlightWorld& W,const wf::Camera& C)
 {
     if(!W.Root()) return;
@@ -1055,8 +1063,8 @@ void Animate(FFlightWorld& W,const wf::Camera& C)
 {
     auto* Layer=Layers.FindByPredicate([&](const auto& L){return L.Root.Get()==W.Root();});
     if(!Layer || !Layer->Root.IsValid()) return;
-    if(!Layer->BankReady && C.key=="BARRIER" && C.data["part"].s()!="moving")
-        Layer->BankReady=BashiArt(W);
+    if(!Layer->BankReady && HasChannelShore(C))
+        Layer->BankReady=BashiArt(W,C);
     if(Layer->LastRead.Pin()==C.data.value) return;
     Layer->LastRead=C.data.value;
     ++Layer->Serial;

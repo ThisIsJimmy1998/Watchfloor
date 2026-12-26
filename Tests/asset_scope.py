@@ -299,21 +299,29 @@ def locations(cases, surveys):
 
 def bindings(cases, inventory):
     # Keys are scene descriptors, values are WFR1 names. Empty entries are
-    # directly built from primitives in FixedDetails or Park. The two decoys
+    # directly built from primitives in FixedDetails. The two decoys
     # are a collapsed aircraft and a covered hull, chosen by PIR.
     mapping = dict(fighter='dragon dragon_body dragon_nose dragon_port dragon_starboard '
                            'dragon_nose_door dragon_port_door dragon_starboard_door',
-        uav='drone', decoy='dragon amphib',
+        uav='reef_uav_body reef_uav_prop reef_uav_nose reef_uav_port reef_uav_starboard',
+        decoy='reef_decoy reef_decoy_flat amphib',
         radar='radarhead radarsite reef_generator', dome='reef_dome', plant='workshop_long farm_tank',
-        ssbn='ssbn ssbn_dock', submarine='submarine', cruiser='destroyer055_helo',
+        ssbn='ssbn ssbn_dock dock_staging', submarine='submarine', cruiser='destroyer055_helo',
+        bulk='bulk bulk190 bulk200 bulk225', fishing=' '.join(['fishing']+['fishing'+str(i) for i in range(1,45)]),
         destroyer='destroyer destroyer_helo', frigate='destroyer054 destroyer054_helo',
-        lhd='amphib', trawler='trawler0 trawler1 trawler2 trawler_cargo0 trawler_cargo1 trawler_cargo2',
+        lhd='amphib amphib_storm', trawler='trawler0 trawler1 trawler2 trawler_cargo0 trawler_cargo1 trawler_cargo2',
         workboat='workboat workboat_spheres', fac='fac', wreck='wreck', pen='netpen',
-        van='delivery_box', tel='delivery_tarp freight_20', truck='delivery_tarp',
-        fill='reef_pump freight_20', platform='mobile_90 workshop_blue', boom='pontoon',
-        cover='', bus='', vehicle='', mines='', tarp='')
+        van='delivery_box', tel='reef_launcher', truck='delivery_tarp',
+        fill='reef_pump freight_20', platform='offshore_deck offshore_antenna', boom='pontoon',
+        cover='', bus='yard_coach0 yard_coach1 yard_coach2 yard_passenger0 yard_passenger1',
+        vehicle='yard_vehicle', mines='yard_cradle', tarp='')
     kinds = {kind for c in cases for kind in c['normal'] + c['masked']}
     cpp = (CPP / 'Sites.cpp').read_text() + (CPP / 'Localities/DragonArt.inl').read_text()
+    for part in ('ReefAircraft.inl', 'BankArt.inl', 'YardArt.inl', 'HullArt.inl'):
+        check(f'#include "Localities/{part}"' in cpp, f'Disconnected model bindings in {part}')
+        cpp += (CPP / 'Localities' / part).read_text()
+    check('FReefAircraft::Pose' in cpp and 'Contact.Drone.Animate' in cpp and
+          'O["prop"]' in cpp and 'O["gear"]' in cpp, 'Missing apron drone animation')
     check('FDragonRig::Pose' in cpp and 'Contact.Dragon.Animate' in cpp and
           'SetRelativeTransform' in cpp and 'O["gear"]' in cpp, 'Missing fighter gear animation')
     check('O["cargo"]' in cpp and 'FString::FromInt(Tint)' in cpp and
@@ -338,8 +346,8 @@ def bindings(cases, inventory):
         check(re.search(r'(?:Kind|\["kind"\]\.s\(\))\s*==\s*"' + kind + '"', cpp),
               f'No native dispatch for {kind}')
         for name in names:
-            # Tint is appended at runtime for both trawler configurations.
-            literal = name[:-1] if kind == 'trawler' else name
+            # Model variants append one trawler tint or a fishing boat index.
+            literal = name[:-1] if kind == 'trawler' else 'fishing' if kind == 'fishing' else name
             check(name in inventory and '"' + literal + '"' in cpp, f'Missing {kind} model {name}')
         result[kind] = dict(meshes=names, original_ship=kind in legacy_hulls)
         if kind in labels:
@@ -472,7 +480,11 @@ def motion(probe, rigged, inventory):
         check(phases == {'air','landing','parked','roll','taxi','taxi-in'}, variant)
     sites = (CPP / 'Sites.cpp').read_text()
     exhibit = (CPP / 'Exhibit.cpp').read_text()
-    check('WashTravel' in sites and 'FShipWake' in sites and 'Rotation.Yaw+=' in sites, 'Radar and wakes')
+    check('WashTravel' in sites and 'FShipWake' in sites, 'Missing moving wake')
+    check('return -FMath::Fmod(FMath::RadiansToDegrees(C.data["t"].n()*Rate)' in sites and
+          'Rotation.Yaw=StationYaw(C.site)-O["heading"].n()+SweepYaw(C,.6)' in sites and
+          'Head->SetRelativeRotation(FRotator(0.,SweepYaw(C,.5),0.))' in sites,
+          'Missing or reversed radar sweep on the station or offshore platform')
     check('PoseExhibit' in exhibit and 'SetRelativeRotation' in exhibit, 'Exhibits')
     exhibit_meshes = sorted(set(re.findall(r'TEXT\("(ex_\w+)"\)', exhibit)))
     check(len(exhibit_meshes) == 13 and all((ART / 'Models' / (m+'.wfr')).is_file()

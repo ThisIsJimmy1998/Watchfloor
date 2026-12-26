@@ -6,7 +6,13 @@
 *.command text eol=lf
 *.sh text eol=lf
 *.wft binary
+*.wfb binary
+*.wfh binary
+*.wfg binary
+*.wfe binary
 *.wfv binary
 *.wfc binary
 *.wfd binary
 *.wfi binary
+*.wfp binary
+*.wfs binary

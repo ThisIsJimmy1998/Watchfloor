@@ -97,12 +97,12 @@ float2 stem = float2(p.x+p.z*.57,p.y+p.z*1.12);
 return float3(lobes,sprigs,leaf);
 """, -940, -832, Plan=plan, Lift=elev, PointWS=pos)
     link(custom("""
-if (Kind.x<4.5 || Kind.x>5.5) return 1.;
+if (Kind.x<4.5 || Kind.x>5.5 || Lift.y>1.5) return 1.;
 float3 a = cross(ddx(PointWS.xyz),ddy(PointWS.xyz));
 float facing = abs(dot(a,ToEye.rgb))*rsqrt(max(.000001,dot(a,a)));
 float density = .435+.32*facing+.92*Patch.x+1.10*Patch.y+.97*Patch.z;
 return saturate(density);
-""", -895, scalar=True, Kind=uv, PointWS=pos, ToEye=eye, Patch=leaves),
+""", -895, scalar=True, Kind=uv, PointWS=pos, ToEye=eye, Patch=leaves, Lift=elev),
         prop.MP_OPACITY_MASK)
     link(custom("""
 float wear = .22*Grain.x + .23*Grain.y + .17*Grain.z;
@@ -116,6 +116,14 @@ if (Kind.x > 6.5 && Kind.x < 7.5) {
     pigment = lerp(pigment,pigment*float3(.83,.58,.38),rust*.45);
 }
 if (Kind.x > 4.5 && Kind.x < 5.5) {
+    // Low grass uses the same tint and wind field as trees but has
+    // sunlit tips instead of a dark canopy underside.
+    if (Lift.y>1.5) {
+        float tip = smoothstep(-.04,.22,Lift.x);
+        float3 sun = lerp(float3(.77,.80,.75),float3(1.06,1.03,.85),tip);
+        float age = .55*sin(.007*World.x+.018*World.y)+.45*sin(.012*World.x-.013*World.y);
+        return saturate(pigment*sun*(.91+.21*age+.19*Grain.y-.13*wet));
+    }
     float under = (Lift.y>.5) ? 1.-smoothstep(.6,7.,Lift.x) : 0.;
     float fleck = dot(Patch,float3(.61,.83,.94));
     pigment *= clamp(1.08-.24*under+.59*Grain.x+.41*Grain.z+fleck,.31,2.04);
@@ -136,12 +144,23 @@ return saturate(pigment*(1. + wear - .24*wet));
 return clamp(Matte + .14*Grain.z + .17*Grain.y - Rain*.29,.09,.98);
 """, -240, scalar=True, Matte=(paint, 'A'), Grain=grit, Rain=rain), prop.MP_ROUGHNESS)
     link(custom('return saturate(Kind.y);', 25, scalar=True, Kind=uv), prop.MP_METALLIC)
-    link(custom('return Tint.rgb * (Kind.x > 8.5 ? 6. : 0.);', 260, Tint=paint, Kind=uv),
+    link(custom("""
+if (Kind.x>8.5) return Tint.rgb*6.;
+// A weak diffuse sky term keeps the back of thin blades readable.
+// The watch sun controls the term so grass stays dark after sunset.
+float tip=smoothstep(-.03,.22,Lift.x);
+return Tint.rgb*(Kind.x>4.5 && Kind.x<5.5 && Lift.y>1.5 ? (.036+.074*tip)*Daylight : 0.);
+""", 260, Tint=paint, Kind=uv, Lift=elev,
+                Daylight=node('ScalarParameter',1440, parameter_name='BladeLight',default_value=0.)),
          prop.MP_EMISSIVE_COLOR)
     link(custom("""
+// A narrow folded blade transmits light through both sides. Keep the
+// authored upward normal on the reverse face as the view moves past.
+if (Kind.x>4.5 && Kind.x<5.5 && Lift.y>1.5)
+    return Face*normalize(float3(.14*Grain.zy,1.));
 float2 leafSlope = Kind.x>4.5 && Kind.x<5.5 ? .92*Patch.xy : float2(0.,0.);
 return normalize(float3(Grain.zy*.13+Grain.xx*.026+leafSlope,1.));
-""", 470, Grain=grit, Kind=uv, Patch=leaves),
+""", 470, Grain=grit, Kind=uv, Patch=leaves, Lift=elev, Face=node('TwoSidedSign',1660)),
          prop.MP_NORMAL)
     link(custom("""
 float strength = .62+.72*Rain;
@@ -151,6 +170,12 @@ if (Kind.x > 4.5 && Kind.x < 5.5) {
     float advect = dot(World.xy,float2(.0013,.00053));
     float gust = sin(WatchTime*1.27 + Lift.x*.14 - advect) + .4*sin(WatchTime*2.75-.67*advect);
     float flutter = sin(WatchTime*4.3-2.5*advect+Plan.x*1.38-Plan.y*2.36+Lift.x);
+    if(Lift.y>1.5) {
+        // The upper 20 cm flex in the passing breeze. The vertex
+        // position is object-local and root motion stays exactly zero.
+        float blade=saturate(Lift.x*4.);
+        return strength*blade*blade*float3(1.3*gust+.74*flutter,.58*gust,-.24*abs(flutter));
+    }
     return strength*h*h*float3(9.7*gust,3.8*gust+2.3*flutter,1.84*flutter);
 }
 if (Kind.x > 5.5 && Kind.x < 6.5) {
@@ -179,6 +204,9 @@ def land():
     rock, cliff_inputs = runpy.run_path(str(Path(__file__).with_name('cliff.py')))['limestone'](node,edit,noise)
     overlay.update(cliff_inputs)
     overlay.update(survey_inputs('Crown'))
+    furrows, harvest = runpy.run_path(str(Path(__file__).with_name('farmland.py')))['cultivated']()
+    farm = custom(furrows, -1410, -830, PointWS=pos, Kind=uv, GridWS=overlay['GridWS'],
+                  Survey=overlay['Survey'], MapCoord=overlay['MapCoord'])
     def scan(channel):
         return {name:scans[name+channel] for name in ('Apron','Meadow','Road')}
     shared = """
@@ -242,8 +270,11 @@ if (Kind.x<.5) {
     float fence = (1.-smoothstep(.43,1.07+pixel,border))*min(1.,2.5/pixel);
     float furrow = sin(track.y*3.88+4.*id+regional)*.069*(1.-smoothstep(.28,1.4,pixel));
     float agriculture = smoothstep(.08,.86,-Kind.y)*(1.-smoothstep(5.,38.,pixel));
+    // Basa follows the existing survey parcel axes, including in the
+    // control exposure. Avoid crossing them with a second field grid.
+    if (abs(GridWS.x+1536.)<.5 && abs(GridWS.y+3072.)<.5) agriculture=0.;
     shade += agriculture*((id-.5)*.48 + furrow - .41*fence + .095*rowTone);
-    bump += agriculture*(furrow-.13*fence);
+    bump += agriculture*(furrow-.13*fence)+Farm.y;
     wet *= .39;
 } else if (Kind.x<2.5) {
     if (Kind.y>1.5) {
@@ -266,7 +297,7 @@ if (Kind.x<.5) {
     shade = 1. + .16*fleck + .12*pores;
 }
 return float3(max(.18,shade),saturate(wet),bump);
-""", -510, -860, PointWS=pos, Kind=uv, Rain=rain)
+""", -510, -860, PointWS=pos, Kind=uv, Rain=rain, Farm=farm, GridWS=overlay['GridWS'])
     link(custom("""
 float3 dry = Tint.rgb * Finish.x;
 if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) {
@@ -321,6 +352,8 @@ if (Kind.x>.5 && Kind.x<1.5 && Kind.y>0.) {
     float2 ground = .01*PointWS.xy;
 """ + noise('cut', 'ground*float2(.0062,.026)') + noise('stubble', 'ground*float2(.021,.161)') + """
     float mown = smoothstep(0.,.024,Kind.y)*(1.-smoothstep(1.4,7.,footprint));
+    // Broad mower lanes keep their scale in world metres. Short
+    // brush marks break up their edges in the near shoulder.
     float track = ground.y+1.7*cut+.44*stubble+.071*Finish.z;
     float swept = sin(.493*track+.27*sin(ground.x*.018));
     float cutTone = clamp(1.74*swept,-1.,1.);
@@ -329,21 +362,33 @@ if (Kind.x>.5 && Kind.x<1.5 && Kind.y>0.) {
     float sunbleach = saturate(wear*.54+margin*(.33+.37*stubble));
     float3 hay = max(.042,dot(dry,float3(.25,.64,.11)))*float3(1.46,1.08,.60);
     dry = lerp(dry,hay,mown*sunbleach);
-    dry *= 1.+mown*(cutTone*(.092+.084*cut)+.26*stubble+.17*cut);
+    float grain = clamp(scanned-1.,-.7,.74);
+    float swath = smoothstep(-.14,.17,swept+.22*stubble);
+    float edge = (1.-smoothstep(.01,.13,abs(swept)))*(1.-smoothstep(.10,.64,footprint));
+    dry *= 1.+mown*(cutTone*(.128+.094*cut)+.29*stubble+.20*cut);
+    dry *= 1.+mown*closeGround*((.21+.14*swath)*grain-.14*edge);
+    dry *= lerp(float3(1.,1.,1.),float3(.93,1.04,.88),mown*swath);
 }
-""" + rock + """
+""" + harvest + rock + """
 // The field renderer paints the soft sky occlusion separately for each
 // group of stems. Sunlight still casts directional shadows through foliage.
 float contact = (1.-Shelter.r)*ShadeCoord.z*ShadeWeight;
 dry *= 1.-float3(.92,.87,.79)*contact;
 return saturate(dry*lerp(float3(1.,1.,1.),float3(.54,.58,.65),Finish.y));
-""", -430, Tint=paint, Finish=surface, Kind=uv, PointWS=pos, **overlay, **scan('Color')), prop.MP_BASE_COLOR)
+""", -430, Tint=paint, Finish=surface, Kind=uv, PointWS=pos, Farm=farm, **overlay, **scan('Color')), prop.MP_BASE_COLOR)
     link(custom("""
 float r = Kind.x<.5?Apron.r:Kind.x<2.5?Meadow.r:Road.r;
 if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) r=Apron.r;
 return clamp(lerp(Matte*.70+r*.30,.15,Finish.y)+.14*Finish.z,.08,.99);
 """, -120, scalar=True, Finish=surface, Matte=(paint, 'A'), Kind=uv, **scan('Rough')), prop.MP_ROUGHNESS)
     link(custom('return 0.;', 130, scalar=True, Kind=uv), prop.MP_METALLIC)
+    # Avoid a mirror-like lobe across dry soil in the first minutes
+    # after sunrise. Preserve damp pavement and wet exposed rock.
+    link(custom("""
+float turf = saturate(1.-abs(Kind.x-1.));
+float coverage = lerp(.37,.124,turf);
+return lerp(coverage,.5,saturate(Finish.y*1.43));
+""", 180, scalar=True, Kind=uv, Finish=surface), prop.MP_SPECULAR)
     link(custom("""
 float2 slope = float2(ddx(Finish.z),ddy(Finish.z));
 float2 a = ddx(PointWS.xy);
@@ -430,7 +475,12 @@ water *= float3(.61,.82,.93);
 // inherited land pixels and bright vessels where water crosses a mapped quay.
 float waterMask = smoothstep(.003,.049,max(Survey.b-Survey.r,Survey.g-Survey.r)) *
                   (1.-smoothstep(.088,.27,Survey.r));
-float chartMix = Amount*MapCoord.z*waterMask;
+float2 margin = min(MapCoord.xy,1.-MapCoord.xy);
+float insideChart = smoothstep(.006,.155,min(margin.x,margin.y));
+// Blend offshore water into a common base instead of drawing the outline
+// of each image. Retain depth measurements on the shallow atolls.
+float bedDetail = abs(Bank.x)>.5 ? smoothstep(.24,.68,Sounding) : 0.;
+float chartMix = Amount*MapCoord.z*waterMask*lerp(insideChart,1.,bedDetail);
 float3 measured = Survey.rgb*float3(.64,.84,.92) *
     clamp(.98+.47*Chop.x+.37*Chop.y+.13*lake+.09*depth+.11*shoals,.62,1.4);
 water = lerp(water,measured,.83*chartMix);
@@ -485,18 +535,43 @@ float3 lagoon = bottomTone*clamp(.92+.47*Chop.x+.33*Chop.y+.13*lake+.13*depth+
                               .087*shoals+.085*polyp+.15*spur,.57,1.32);
 float surf = 0.;
 if (Bank.x<0.) {
-    // In the shoal the brightest water is just inside a dull, sandy rim.
-    float rim = 1.-smoothstep(3.1,5.3,waterDepth+.53*spur+.25*pinnacle);
-    float3 sand = float3(.104,.197,.191)*(.94+.31*pinnacle+.28*spur+.18*polyp);
-    lagoon = lerp(lagoon,sand,.87*rim);
-    float inner = smoothstep(5.,10.,waterDepth)*transmission;
-    lagoon += inner*colonies*float3(.013,.105,.088);
-    lagoon *= 1.-.30*colonies*(transmission-inner);
-    // Breakers are confined to the steep, exposed edge of the bank.
-    float scale = max(.01,length(fwidth(seabed)));
-    float steep = smoothstep(.066,.23,fwidth(Bank.y)/scale);
-    float breaker = 1.-smoothstep(.24,1.12+.17*scale,abs(waterDepth-5.15+.61*spur+.41*polyp));
-    surf = .58*steep*breaker*saturate(.52+1.31*Chop.x+.87*pinnacle+.58*polyp);
+    // Scarborough. The shallow sand platform surrounds a sheltered,
+    // much deeper lagoon. Distance from the open sea is in km. Unlike
+    // a depth threshold it does not turn isolated coral heads into beach.
+    float offshoreKm = max(0.,Bank.x+5.);
+    float platform = 1.-smoothstep(1.12,2.15,offshoreKm);
+    float shelfMask = platform*(1.-smoothstep(4.1,7.3,waterDepth));
+    float sandMask = platform*(1.-smoothstep(2.3,5.25,waterDepth+.23*spur+.12*pinnacle));
+    sandMask *= 1.-.90*available*smoothstep(.146,.319,Survey.g);
+    float3 sand = float3(.132,.173,.192)*(.95+.18*pinnacle+.16*spur+.11*polyp);
+    lagoon = lerp(lagoon,sand,.88*sandMask);
+    float3 shoal = measured*(.94+.12*spur+.07*polyp-.12*heads);
+    lagoon = lerp(lagoon,shoal,chartMix*(1.-.47*sandMask));
+    // Recover the two local depth derivatives in metres, independent
+    // of the camera heading. Use the 10 m chart where present, without
+    // treating the missing-depth sentinel as a cliff.
+    float2 u = ddx(seabed), v = ddy(seabed);
+    float det = u.x*v.y-u.y*v.x;
+    float zx = ddx(waterDepth), zy = ddy(waterDepth);
+    float2 slope = float2(zx*v.y-zy*u.y,zy*u.x-zx*v.x)*sign(det)/max(.00001,abs(det));
+    float relief = clamp(dot(slope,float2(-1.48,-.92)),-.18,.17);
+    float blue = 1.-smoothstep(10.,16.,waterDepth);
+    float inner = (1.-shelfMask)*blue;
+    lagoon *= lerp(float3(1.,1.,1.),float3(.89,.74,1.09),shelfMask);
+    lagoon *= 1.+available*blue*relief-.14*colonies*transmission;
+    lagoon += inner*float3(.001,.008,.017);
+    float headsUnderwater = (1.-platform)*(1.-smoothstep(4.1,9.6,waterDepth));
+    lagoon = lerp(lagoon,float3(.004,.034,.068),.69*headsUnderwater);
+    // Narrow, broken crests on the ocean face. Only wave motion moves
+    // the wash. The relief remains attached to the survey frame.
+    float pixel = max(length(u),length(v));
+    float steep = smoothstep(.074,.28,length(slope));
+    float exposed = 1.-smoothstep(.171,.342,offshoreKm);
+    float breaker = 1.-smoothstep(.65,3.65+.077*min(pixel,42.),abs(waterDepth-5.2+.72*spur+.52*polyp));
+    float windward = smoothstep(-.095,.15,dot(slope,float2(.78,-.626)));
+    float ripple = saturate(.38+1.34*Chop.x+.96*pinnacle+.76*polyp+.55*spur+.66*bankShape);
+    surf = lerp(.23,.59,windward)*steep*exposed*breaker*ripple;
+    return lerp(lagoon,float3(.72,.84,.86),saturate(surf+Chop.z*(.13+.22*Rain)));
 } else {
     // Darker bommies against the blue-green island shelf.
     lagoon *= 1.-transmission*(.47*colonies+.22*heads+.13*chain);
@@ -504,7 +579,10 @@ if (Bank.x<0.) {
 // Incidence on the coarse reef edge breaks the wave face into irregular
 // streaks. The open-water spectrum above remains in motion over a fixed bed.
 float shallow=1.-smoothstep(1.2,13.,waterDepth);
+// The submerged features stay fixed to the bathymetry. Preserve
+// the muted bank edge and coral heads under the chart overlay.
 float3 reefColour=measured*(.88+.14*shallow+.13*spur+.08*polyp-.19*heads);
+reefColour *= 1.-.16*heads*transmission;
 lagoon=lerp(lagoon,reefColour,chartMix);
 float foam = saturate(surf+Chop.z*(.13+.22*Rain));
 return lerp(lagoon,float3(.72,.84,.86),foam);

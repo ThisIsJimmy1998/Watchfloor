@@ -43,8 +43,12 @@ struct Asset {
 struct Pass { int asset=0, pir=0; double start=0, end=0, peak=0, elevation=0; };
 struct Camera {
     bool live=false, canCapture=false, night=false, cloudy=false;
+    bool freeLook=false, canLookAhead=false, headingLocked=false;
+    bool orbitalPreview=false;
     int field=-1, site=-1, pir=-1, count=0, quality=0; // 0 detection, 1..3 same as Pir.level
     Mode mode=Mode::EO;
+    // For freeLook only, along/lateral are east/south in the site's
+    // tangent plane and yaw is a true bearing. The eye is above sea level.
     double along=0, lateral=0, height=0, yaw=0, pitch=0, fov=60;
     double orbit=0; // 0..1 around target or across satellite pass
     std::string status, key, variant;
@@ -99,6 +103,9 @@ public:
     bool task(int asset, int pir, bool standoff=false);
     bool recall(int asset,bool fuel=false);
     bool cycleMode(int asset);
+    bool lookAhead(int asset,bool lock=false);
+    bool steerView(int asset,double yaw,double pitch,double fov);
+    void returnToCue();
     Camera camera(int asset) const;
     bool capture(int asset);
     int score() const;
@@ -114,6 +121,7 @@ public:
     int width=1600, height=900;
     double panX=0, panZ=0, fieldWidth=0;
     void refresh(bool withPlan=false);
+    void refreshView(bool onlyIfDue=false);
     void review(double t);
     double highWater=0;
 private:
@@ -125,6 +133,10 @@ private:
     J holdSettings() const;
     double chooseCue(const char* mode,double targetTime,const J& saved=J());
     J activeLook;
+    J viewRequest(const char* op) const;
+    void projectView(const J& view);
+    J gaze; // Viewing state only. Never persist it in the decision log.
+    int cueSensor=-1;
     bool project(const J& reply);
 };
 }

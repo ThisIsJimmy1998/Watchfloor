@@ -92,6 +92,7 @@ bool Sim::begin(const FString& directory,int newSeed,bool heavyLoad,const FStrin
     heavy=saved.has()?saved["heavy"].b():heavyLoad;
     highWater=saved["high"].n(reply["t"].n());
     viewing=selected=0; manualSensor=-1; planning=false; plan=J(); planAsOf=-1;
+    gaze=J(); cueSensor=-1;
     fieldWidth=panX=panZ=0;
     assets.clear(); pirs.clear(); search=true;
     holdPasses=saved["hold"]["passes"].s("all");
@@ -165,15 +166,7 @@ bool Sim::project(const J& reply) {
     assets.resize(index);
     if(!valid(assets,viewing)) viewing=0;
     if(reply["plan"].object()){ plan=reply["plan"]; planAsOf=now; }
-    activeLook=reply["camera"];
-    if(activeLook.object()) activeLook.set(TEXT("t"),now);
-    if(valid(assets,viewing) && (activeLook["ok"].b() || activeLook["state"].s()=="airfield")) {
-        auto& current=assets[viewing];
-        const auto actual=band(activeLook["mode"].s());
-        for(int i=0;i<int(current.modes.size());++i)
-            if(current.modes[i]==actual) current.sensor=i;
-        if(manualSensor!=current.sensor) manualSensor=-1;
-    } else manualSensor=-1;
+    projectView(reply["camera"]);
     passes.clear();
     for(auto r:reply["passes"].items()) {
         const int i=collector(r["asset"].s()), p=target(r["pir"].s());
@@ -212,25 +205,59 @@ bool Sim::project(const J& reply) {
 void Sim::select(int pir,int asset,bool withPlan) {
     if(!valid(pirs,pir)||!valid(assets,asset)) return;
     const bool change=selected!=pir || viewing!=asset;
-    if(change || !observing) manualSensor=-1;
+    if(change || !observing) { manualSensor=-1; gaze=J(); cueSensor=-1; }
     if(selected!=pir){plan=J(); planAsOf=-1;}
     selected=pir; viewing=asset; planning=withPlan;
     if(change || (withPlan && (!plan.has() || now-planAsOf>=10))) refresh(withPlan);
 }
-void Sim::refresh(bool withPlan) {
-    if(!valid(assets,viewing)||!valid(pirs,selected)) return;
-    J requestData=obj({{"op","read"},{"t",now},{"asset",assets[viewing].uid},{"pir",pirs[selected].id},
-                       {"plan",withPlan},{"eventLimit",36},
+void Sim::projectView(const J& view) {
+    activeLook=view;
+    if(activeLook.object()) activeLook.set(TEXT("t"),now);
+    if(gaze.object()) {
+        // Adopt the clamped lens and bearing even on the initial ahead
+        // command. Only a deliberate heading lock follows a later turn.
+        const auto freeView=activeLook["free"];
+        if(freeView.object()) {
+            gaze=obj({{"yaw",freeView["yaw"]},{"pitch",freeView["pitch"]},
+                      {"fov",freeView["fov"]},{"locked",freeView["locked"]}});
+        } else {
+            gaze=J(); cueSensor=-1;
+        }
+    }
+    if(valid(assets,viewing) && (activeLook["ok"].b() || activeLook["state"].s()=="airfield")) {
+        auto& current=assets[viewing];
+        const auto actual=band(activeLook["mode"].s());
+        for(int i=0;i<int(current.modes.size());++i)
+            if(current.modes[i]==actual) current.sensor=i;
+        if(manualSensor!=current.sensor) manualSensor=-1;
+    } else manualSensor=-1;
+}
+J Sim::viewRequest(const char* op) const {
+    J requestData=obj({{"op",op},{"t",now},{"asset",assets[viewing].uid},{"pir",pirs[selected].id},
                        {"pan",obj({{"x",panX},{"z",panZ}})}});
     // Leave mode unspecified until the operator actively chooses a sensor.
     // The original rules decide the default from profile, range and daylight.
     if(valid(assets[viewing].modes,manualSensor))
         requestData.set(TEXT("mode"),name(assets[viewing].modes[manualSensor]));
-    requestData.set(TEXT("detectIntercept"),observing && now>=highWater);
+    if(gaze.object() && observing) requestData.set(TEXT("gaze"),gaze);
     requestData.set(TEXT("width"),width); requestData.set(TEXT("height"),height);
     if(fieldWidth>0) requestData.set(TEXT("field"),fieldWidth);
+    return requestData;
+}
+void Sim::refreshView(bool onlyIfDue) {
+    if(!valid(assets,viewing)||!valid(pirs,selected)) return;
+    if(onlyIfDue && now-activeLook["t"].n() < 1./30.) return;
+    const J reply=rules.call(viewRequest("lens"));
+    if(reply["ok"].b()) projectView(reply["camera"]);
+    else UE_LOG(LogTemp,Warning,TEXT("Lens read failed: %s"),*reply["why"].str());
+}
+void Sim::refresh(bool withPlan) {
+    if(!valid(assets,viewing)||!valid(pirs,selected)) return;
+    auto requestData=viewRequest("read");
+    requestData.set(TEXT("plan"),withPlan);
+    requestData.set(TEXT("eventLimit"),36);
+    requestData.set(TEXT("detectIntercept"),observing && now>=highWater);
     if(!project(rules.call(requestData))) UE_LOG(LogTemp,Warning,TEXT("Watch read failed: %s"),UTF8_TO_TCHAR(message.c_str()));
-
 }
 bool Sim::action(const char* op,const TArray<J>& args) {
     if(now<highWater-.00001){ message="Return to the latest time to issue decisions."; return false; }
@@ -258,6 +285,7 @@ void Sim::advance(double seconds) {
     if(boundary && !planning) { plan=J(); planAsOf=-1; }
     if(boundary || now-asOf>=.2 || seconds==0 || now>=next || now==Day)
         refresh(planning && (boundary || now-planAsOf>=10));
+    else if(gaze.object() || (observing && activeLook["orbital"].b())) refreshView(true);
 }
 J Sim::holdSettings() const {
     return obj({{"passes",holdPasses},{"events",holdEvents}});
@@ -313,6 +341,29 @@ bool Sim::recall(int asset,bool fuel) {
     message=queued?"Launch cancelled.":fuel?"Returning for fuel.":"Returning to base.";
     return true;
 }
+bool Sim::lookAhead(int asset,bool lock) {
+    const Camera current=camera(asset);
+    if(!observing || !current.canLookAhead || !current.live) return false;
+    if(!gaze.object()) cueSensor=manualSensor;
+    gaze=lock?obj({{"locked",true},{"yaw",0},{"pitch",0},{"fov",current.freeLook?current.fov:26.}}):
+              obj({{"ahead",true}});
+    refreshView();
+    return camera(asset).freeLook;
+}
+bool Sim::steerView(int asset,double yaw,double pitch,double fov) {
+    if(!observing || !camera(asset).freeLook || !std::isfinite(yaw) ||
+       !std::isfinite(pitch) || !std::isfinite(fov) || fov<=0.) return false;
+    gaze=obj({{"yaw",yaw},{"pitch",pitch},{"fov",fov}});
+    refreshView();
+    return camera(asset).freeLook;
+}
+void Sim::returnToCue() {
+    if(!gaze.object()) return;
+    gaze=J();
+    manualSensor=cueSensor;
+    cueSensor=-1;
+    refreshView();
+}
 bool Sim::cycleMode(int asset) {
     if(!valid(assets,asset) || asset!=viewing) return false;
     const auto& current=assets[asset];
@@ -321,7 +372,7 @@ bool Sim::cycleMode(int asset) {
         const int index=(current.sensor+offset)%int(current.modes.size());
         if(!modes[index]["ok"].b()) continue;
         manualSensor=modes[index]["usual"].b()?-1:index;
-        refresh();
+        if(gaze.object()) refreshView(); else refresh();
         message=std::string(name(assets[asset].mode()))+" selected.";
         return true;
     }
@@ -390,7 +441,9 @@ Camera Sim::camera(int asset) const {
         }
         return c;
     }
-    if(!look["live"].b() || !look["ok"].b()) {
+    const auto preview=look["orbitalPreview"];
+    c.orbitalPreview=a.field<0 && look["live"].b() && !look["ok"].b() && preview.object();
+    if(!look["live"].b() || (!look["ok"].b() && !c.orbitalPreview)) {
         c.status=look["reason"].s(a.field<0?"Outside pass":"In transit");
         return c;
     }
@@ -398,12 +451,32 @@ Camera Sim::camera(int asset) const {
     if(!valid(pirs,c.pir)) {c.status="No active cue";return c;}
     c.key=look["scene"].s(); c.variant=look["variant"].s();
     c.site=pirs[c.pir].site; c.count=look["objects"].count();
-    c.mode=band(look["mode"].s()); c.live=true; c.canCapture=true;
+    c.mode=band(look["mode"].s()); c.live=true;
+    c.canLookAhead=look["canLookAhead"].b();
+    const auto freeView=look["free"],eye=look["eye"];
+    c.freeLook=c.canLookAhead && freeView.object() && eye.object();
+    c.canCapture=!c.freeLook && !c.orbitalPreview;
     c.night=look["dark"].b() || look["solar"]["elevation"].n()<0; c.cloud=look["cloud"].n(); c.cloudy=c.cloud>.6;
     c.gsd=look["gsd"].n(); c.quality=c.gsd<.4?3:c.gsd<1?2:c.gsd<2.5?1:0;
     c.azimuth=look["azimuth"].n(); c.pitch=-std::clamp(look["elevation"].n(74.),2.,89.9);
     c.span=look["field"].n(look["extent"].n(1800));
+    if(c.freeLook) {
+        c.headingLocked=freeView["locked"].b();
+        c.along=eye["x"].n(); c.lateral=eye["z"].n(); c.height=eye["height"].n();
+        c.yaw=freeView["yaw"].n(); c.pitch=freeView["pitch"].n(); c.fov=freeView["fov"].n();
+        c.quality=0;
+        c.status=c.headingLocked?"Heading lock":"Free look";
+        return c;
+    }
     c.fov=FMath::RadiansToDegrees(2.*std::atan(c.span/(2.*std::max(100.,look["slantKm"].n(50.)*1000))));
+    if(c.orbitalPreview) {
+        c.quality=0;
+        if(preview["regional"].b()) { c.site=5; c.key="GROUND_TRACK"; c.variant.clear(); }
+        const auto phase=preview["phase"].s();
+        c.status=phase=="release"?"Returning to ground track":
+            phase=="approach"?"Slewing to "+pirs[c.pir].id:"Awaiting access";
+        return c;
+    }
     c.status=c.night && c.mode==Mode::EO?"Low illumination":look["jam"].n()>0?"Signal degraded":look["dazzle"].n()>0?"Dazzle":"On target";
     return c;
 }

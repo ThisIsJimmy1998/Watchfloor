@@ -93,7 +93,11 @@ public:
     {
         const double Extra=FMath::Abs(M)-Inner*Pitch;
         if(Extra<=0.) return M/Pitch;
-        return FMath::Sign(M)*(Inner+.25*(FMath::Sqrt(Pitch*Pitch+8.*Extra)-Pitch));
+        // The spacing law locates the two bounding grid lines. Within a
+        // strip the mesh edges are straight, so use the actual metre span.
+        const double Strip=FMath::FloorToDouble(.25*(FMath::Sqrt(Pitch*Pitch+8.*Extra)-Pitch));
+        const double Fraction=(Extra-Strip*(Pitch+2.*Strip))/(Pitch+4.*Strip+2.);
+        return FMath::Sign(M)*(Inner+Strip+Fraction);
     }
     static FVector2D Coordinates(double X,double Y)
     {

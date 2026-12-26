@@ -40,7 +40,7 @@ const alertLanes={
 };
 
 // Match blue-traffic.js's 12-sample taxi curves and their arc length.
-function taxiPath(points) {
+export function taxiPath(points) {
   const curve=[points[0]];
   for(let i=1;i<points.length-1;i++) {
     const [u,v]=points[i];

@@ -2,8 +2,10 @@
 #include "Palette.h"
 #include "World/ReviewCameras.h"
 #include "UnrealClient.h"
+#include "InputKeyEventArgs.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Components/AudioComponent.h"
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -40,13 +42,40 @@ void ACoralHUD::BeginPlay()
     PlayerOwner->SetViewTarget(Camera);
     Preview=FParse::Param(FCommandLine::Get(),TEXT("WatchQA"));
     Store=FPaths::ProjectSavedDir()/(Preview?TEXT("QA/Run"):TEXT("Operations"));
-    IFileManager::Get().MakeDirectory(*Store,true);
+    MenuQA=!Preview && FParse::Param(FCommandLine::Get(),TEXT("WatchMenuQA"));
+    TrafficQA=!Preview && !MenuQA && FParse::Param(FCommandLine::Get(),TEXT("WatchTrafficQA"));
+    TransitionQA=!Preview && !MenuQA && !TrafficQA && FParse::Param(FCommandLine::Get(),TEXT("WatchTransitionQA"));
+    SensorQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && FParse::Param(FCommandLine::Get(),TEXT("WatchSensorQA"));
+    BlueQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && FParse::Param(FCommandLine::Get(),TEXT("WatchBlueQA"));
+    RadioQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && !BlueQA &&
+        FParse::Param(FCommandLine::Get(),TEXT("WatchRadioQA"));
+    MapQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && !BlueQA && !RadioQA &&
+        FParse::Param(FCommandLine::Get(),TEXT("WatchMapQA"));
+    if(MenuQA || TrafficQA || TransitionQA || SensorQA || BlueQA || RadioQA || MapQA)
+    {
+        // Each suite has a fresh store. Only the menu needs the player title.
+        Preview=TrafficQA || TransitionQA || SensorQA || BlueQA || RadioQA || MapQA;
+        const FString Run=FGuid::NewGuid().ToString(EGuidFormats::Digits);
+        const FString Suite=MenuQA?TEXT("MenuRun"):TrafficQA?TEXT("TrafficRun"):
+            TransitionQA?TEXT("TransitionRun"):BlueQA?TEXT("BlueRun"):RadioQA?TEXT("RadioRun"):MapQA?TEXT("MapRun"):TEXT("SensorRun");
+        const FString Folder=FPaths::ProjectSavedDir()/TEXT("QA");
+        Store=Folder/Suite/Run;
+        IFileManager::Get().MakeDirectory(*Store,true);
+        if(!FFileHelper::SaveStringToFile(Run,*(Folder/(Suite+TEXT(".txt"))),
+                                         FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+            UE_LOG(LogTemp,Error,TEXT("QA cannot record its output directory"));
+    }
+    else IFileManager::Get().MakeDirectory(*Store,true);
     CanLoad=FPaths::FileExists(Store/TEXT("Current.txt"));
+    BeginRadio();
     Receiver=UGameViewportClient::OnScreenshotCaptured().AddUObject(this,&ACoralHUD::OnFrame);
 }
 
 void ACoralHUD::EndPlay(const EEndPlayReason::Type Why)
 {
+    EndRadio();
+    StopFieldSound();
+    if(auto* Component=ClickOutput.Get()) Component->Stop();
     if(Page!=Screen::Airfields) SaveGame();
     UGameViewportClient::OnScreenshotCaptured().Remove(Receiver);
     Landscape.Clear();
@@ -142,7 +171,13 @@ void ACoralHUD::TickInput(float Delta)
     else MX=MY=-1;
     auto Key=[this](FKey K) { return PlayerOwner->WasInputKeyJustPressed(K); };
     Click=Key(EKeys::LeftMouseButton);
-    if(Preview) { RunPreview(); return; }
+    if(TrafficQA) { RunTrafficCheck(); return; }
+    if(BlueQA) { RunBlueCheck(); return; }
+    if(RadioQA) { RunRadioCheck(); return; }
+    if(MapQA) RunMapCheck();
+    else if(SensorQA) RunSensorCheck();
+    else if(Preview) { RunPreview(); return; }
+    if(MenuQA) RunMenuCheck();
     if(Page==Screen::Airfields) return;
     if(Page==Screen::Hangar) { if(Key(EKeys::Escape)) CloseHangar(); return; }
     if(Page==Screen::Exhibit && Key(EKeys::Escape)) { CloseExhibit(); return; }
@@ -159,6 +194,23 @@ void ACoralHUD::TickInput(float Delta)
         return;
     }
     if(WorksheetInput()) return;
+    if(Page==Screen::Desk || Page==Screen::Plan)
+    {
+        if(Chart.Hidden && Key(EKeys::Escape)) { Chart.Hidden=false; Click=false; return; }
+        if(Key(EKeys::H)) { Chart.Hidden=!Chart.Hidden; Chart.Expanded=false; }
+        if(Key(EKeys::P) && !Preview && Pending<0 && !FScreenshotRequest::IsScreenshotRequested())
+            Chart.Snapshot=true;
+    }
+    if(Page==Screen::Feed && CollectorCursor!=INDEX_NONE && Key(EKeys::Escape))
+    {
+        CollectorCursor=INDEX_NONE;
+        return;
+    }
+    if(Page==Screen::Feed && !Clean && SensorInfo && SensorBottom>0 && Key(EKeys::Escape))
+    {
+        SensorInfo=false;
+        return;
+    }
     if(Key(EKeys::Escape))
     {
         if(Page==Screen::Menu) Page=ReturnTo;
@@ -178,23 +230,30 @@ void ACoralHUD::TickInput(float Delta)
     if(Key(EKeys::Five)) Page=Screen::Log;
     if(Key(EKeys::Six)) OpenLogTab(6);
     if(Key(EKeys::BackSpace) && ShowAlert()) Game.dismissCue();
-    if(Page==Screen::Feed)
+    if(Page==Screen::Feed && !FeedShortcuts())
     {
         if(Key(EKeys::H)) Clean=!Clean;
-        if(Key(EKeys::R)) ResetLens();
+        if(Key(EKeys::V)) ChangeSight(false);
+        if(Key(EKeys::R)) ChangeSight(true);
         if(Key(EKeys::M)) { Game.cycleMode(Asset); Notify(); }
-        if(Key(EKeys::L)) { Locked=!Locked; Pan=Tilt=0; }
+        if(Key(EKeys::L)) ToggleTracking();
+        if(Key(EKeys::T)) ToggleTraffic();
         auto Held=[this](FKey K) { return int(PlayerOwner->IsInputKeyDown(K)); };
         const int DX=Held(EKeys::Right)-Held(EKeys::Left), DY=Held(EKeys::Up)-Held(EKeys::Down);
         const auto PictureNow=Game.camera(Asset);
         if(DX||DY) {
+            FollowingTraffic=false;
             Locked=false;
             if(PictureNow.site>=0) { Pan+=DX*Delta*.53f*LookFOV; Tilt+=DY*Delta*.53f*LookFOV; }
             else { Pan+=DX*Delta*32/Zoom; const float Pitch=PictureNow.pitch; Tilt=FMath::Clamp(Tilt+DY*Delta*26/Zoom,-89.f-Pitch,36.f-Pitch); }
         }
         const int Wheel=Key(EKeys::MouseScrollUp)-Key(EKeys::MouseScrollDown);
+        if(Wheel || Held(EKeys::Equals) || Held(EKeys::Hyphen)) FollowingTraffic=false;
         Zoom=FMath::Clamp(Zoom*FMath::Pow(1.25f,float(Wheel))*(1+Delta*(Held(EKeys::Equals)-Held(EKeys::Hyphen))),PictureNow.site>=0?.025f:.75f,PictureNow.site>=0?128.f:16.f);
-        if(Key(EKeys::C)) Capture();
+        if(Key(EKeys::C)) {
+            if(PictureNow.freeLook) Say(TEXT("Press R to return to the cue before taking an exposure."));
+            else Capture();
+        }
     }
     if(Pending<0 && Rate>0 && Page!=Screen::End)
     {
@@ -213,6 +272,12 @@ void ACoralHUD::TickInput(float Delta)
 }
 
 #include "Airfields.inl"
+#include "MenuCheck.inl"
+#include "TrafficCheck.inl"
+#include "BlueCheck.inl"
+#include "RadioCheck.inl"
+#include "MapCheck.inl"
+#include "SensorCheck.inl"
 
 void ACoralHUD::DrawHUD()
 {
@@ -232,6 +297,9 @@ void ACoralHUD::DrawHUD()
     Game.width=Canvas->SizeX; Game.height=Canvas->SizeY;
     if(Starting) { Starting=false; BeginWatch(Resuming); }
     else TickInput(Delta);
+    if(Page!=Screen::Feed && ViewingAhead) ChangeSight(true);
+    if(Page!=Screen::Desk && Page!=Screen::Plan) { Chart.Hidden=false; Chart.Snapshot=false; }
+    const bool FullMap=Chart.Hidden || Chart.Snapshot;
     if(Page==Screen::Airfields) { DrawAirfields(Delta); return; }
     if(Started && Page!=Screen::Brief) {
         Pir=FMath::Clamp(Pir,0,int(Game.pirs.size())-1);
@@ -250,6 +318,17 @@ void ACoralHUD::DrawHUD()
     else if(Page==Screen::Menu) DrawMenu();
     else if(Page==Screen::End) DrawEnd();
     else if(Page==Screen::Feed) DrawSensor();
+    else if(FullMap)
+    {
+        DrawMap(0,0,W,H);
+        if(Chart.Snapshot)
+        {
+            // Uses the existing non-evidence PNG path. Never arm the shutter.
+            if(!Preview && Pending<0 && !FScreenshotRequest::IsScreenshotRequested())
+                FScreenshotRequest::RequestScreenshot(false);
+            Chart.Snapshot=false;
+        }
+    }
     else
     {
         const auto Shown=Page;
@@ -259,14 +338,16 @@ void ACoralHUD::DrawHUD()
         else DrawImages(Shown==Screen::Report);
         Timeline();
     }
+    UpdateRadio();
+    UpdateFieldSound();
     if(Pending>=0 && ShutterWait>0 && --ShutterWait==0) FScreenshotRequest::RequestScreenshot(false);
-    if(ShowAlert()) { Click=AlertClick; DrawAlert(); }
+    if(!FullMap && ShowAlert()) { Click=AlertClick; DrawAlert(); }
     if(Starting) {
         Fill(0,0,W,H,Ink(0x06101a,.95));
         Label(Resuming?TEXT("Replaying the watch"):TEXT("Preparing the exercise"),W/2,H/2-52,32,Paper,1,1);
         Label(Resuming?TEXT("Restoring decisions and imagery"):TEXT("Computing the satellite tracks and briefing"),W/2,H/2+13,18,Teal,0,1);
     }
-    if(Pending<0 && Elapsed<NotifyUntil && !(Page==Screen::Feed && Clean))
+    if(!FullMap && Pending<0 && Elapsed<NotifyUntil && !(Page==Screen::Feed && Clean))
     {
         Fill(W/2-335,H-134,670,42,Ink(0x0d1b28,.97));
         Fill(W/2-335,H-134,3,42,Teal);

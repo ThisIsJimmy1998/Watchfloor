@@ -47,7 +47,7 @@ void Update(FFlightWorld& World,const wf::J& Rows,double Time,double Heading)
         Group->Root=Root;
     }
     const double Angle=FMath::DegreesToRadians(Heading),S=FMath::Sin(Angle),C=FMath::Cos(Angle);
-    const double Turn=FMath::RadiansToDegrees(FMath::Fmod(Time*41.23,2.*UE_PI));
+    const double Turn=FMath::RadiansToDegrees(FMath::Fmod(Time*41.23,2.*UE_DOUBLE_PI));
     for(auto& Pair:Group->Planes) Pair.Value.Seen=false;
     for(const auto& Row:Poses)
     {
@@ -71,6 +71,8 @@ void Update(FFlightWorld& World,const wf::J& Rows,double Time,double Heading)
             Plane.Body->SetRelativeLocationAndRotation(Position*100.,Rotation);
             WatchVisitors::AnimateLamps(Plane.Body.Get(),true,Time+Row["offset"].n());
             if(Plane.Rotor.IsValid()) Plane.Rotor->SetRelativeRotation(FRotator(0.,0.,Turn));
+            // The HALE's internal fan remains behind its intake.
+            if(Name==TEXT("MALE")) WatchArt::ExposePropeller(Plane.Rotor.Get(),TEXT("sweep_male"),true);
             break;
         }
     }

@@ -208,8 +208,9 @@ struct FVisit
             if(!Rotor) continue;
             const double T=Running?Time:0.;
             const double Angle=Rig->HubCount==1?-.59*T:.44*I+T*(38.+.021*I);
-            const double Turn=FMath::RadiansToDegrees(FMath::Fmod(Angle,2.*UE_PI));
+            const double Turn=FMath::RadiansToDegrees(FMath::Fmod(Angle,2.*UE_DOUBLE_PI));
             Rotor->SetRelativeRotation(Rig->HubCount==1?FRotator(0.,Turn,0.):FRotator(0.,0.,Turn));
+            if(Rig->HubCount==4) WatchArt::ExposePropeller(Rotor,TEXT("sweep_kc130"),Running);
         }
     }
 

@@ -1,9 +1,11 @@
 #include "FlightWorld.h"
+#include "SeaHorizon.h"
 #include "FieldAtlas.h"
 #include "SurveyMaps.h"
 #include "FieldGrove.h"
 #include "Canopy.h"
 #include "../Art/WatchArt.h"
+#include "Components/ActorComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
@@ -14,6 +16,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/Material.h"
 #include "ProceduralMeshComponent.h"
+#include "RenderingThread.h"
 
 namespace WatchLandscape
 {
@@ -128,7 +131,7 @@ namespace WatchLandscape
         TArray<FProcMeshTangent> Tangents;
         TStrongObjectPtr<UMaterialInstanceDynamic> Material;
 
-        void Start(AActor* Stage, const TCHAR* Path)
+        void Start(AActor* Stage, const TCHAR* Path, FName InstanceName=NAME_None)
         {
             UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, Path);
             if (!Base)
@@ -141,7 +144,7 @@ namespace WatchLandscape
                 // A paused or newly captured frame must never contain the
                 // editor's asynchronous checkerboard material.
                 Base->EnsureIsComplete();
-                Material.Reset(UMaterialInstanceDynamic::Create(Base, Stage));
+                Material.Reset(UMaterialInstanceDynamic::Create(Base, Stage, InstanceName));
             }
         }
 
@@ -230,6 +233,7 @@ namespace WatchLandscape
 
 #include "AirsideDetail.inl"
 #include "CliffDetail.h"
+#include "RidgeDetail.h"
 
 using namespace WatchLandscape;
 
@@ -244,6 +248,7 @@ struct FFlightWorldData
     TArray<FRelief> Hills;
     FFieldAtlas Survey;
     FCliffDetail Cliffs;
+    FRidgeDetail Ridges;
     TArray<float> GroundSamples;
     double Grade(double X, double Y, double Altitude, double Inland) const;
     double SurfaceHeight(double X,double Y) const;
@@ -273,6 +278,7 @@ struct FFlightWorldData
     int32 Scene = 0;
     double Length = 2600.;
     float LastWeather = -1.f;
+    bool LastFreeCamera = false;
 
     float Range(float A, float B) const { return Random.FRandRange(A,B); }
     void Model(const FString& Asset, FVector P, float Yaw = 0.f, float Scale = 1.f)
@@ -282,7 +288,7 @@ struct FFlightWorldData
     }
 
     void Environment();
-    void Light(float Seconds, float Weather, double Solar=100., double SolarAz=0.);
+    void Light(float Seconds, float Weather, double Solar=100., double SolarAz=0.,bool FreeCamera=false);
     double Shore(double X, double Y) const;
     double Height(double X, double Y) const;
     void Landscape();
@@ -322,24 +328,70 @@ void FFlightWorld::DisableSurveyForReview()
         Data->GroundMaterial->SetScalarParameterValue(TEXT("SurveyWeight"),0.f);
 }
 
-void FFlightWorld::ClearSkyForReview()
+void FFlightWorld::ClearSkyForReview(bool Inspector,bool Oblique)
 {
     if(!Data) return;
-    if(Data->Fog) Data->Fog->SetVisibility(false);
+    if(Data->Fog) Data->Fog->SetVisibility(Oblique);
     if(Data->Cloud) Data->Cloud->SetVisibility(false);
-    if(Data->Air) Data->Air->SetAerialPespectiveViewDistanceScale(.025f);
+    if(Data->Air) Data->Air->SetAerialPespectiveViewDistanceScale(Oblique?.91f:.025f);
+    if(Inspector)
+    {
+        // Fixed daylight for the menu camera, which bypasses the sensor's
+        // exposure curve. Repeated changes of view never accumulate gain.
+        Data->Sun->SetIntensity(Data->Scene>=3?3.88f:4.62f);
+        Data->Sky->SetIntensity(Data->Scene>=3?.78f:.95f);
+    }
 }
 
 void FFlightWorld::Clear()
 {
-    if (AActor* Stage = Root()) Stage->Destroy();
+    if(AActor* Stage=Root())
+    {
+        // The renderer owns a copy of every submitted surface. Once this
+        // stage is retired, free its game-thread staging buffers before
+        // building the next one. Garbage collection can otherwise retain
+        // several whole terrain grids between successive camera changes.
+        TInlineComponentArray<UProceduralMeshComponent*> Meshes;
+        Stage->GetComponents(Meshes);
+        const int64 Groves=FFieldGrove::Retire(Stage);
+        int64 Retired=0;
+        for(auto* Mesh:Meshes)
+        {
+            if(!IsValid(Mesh) || Mesh->GetCollisionEnabled()!=ECollisionEnabled::NoCollision) continue;
+            if(Mesh->IsRegistered()) Mesh->UnregisterComponent();
+            for(int32 K=0;K<Mesh->GetNumSections();++K)
+            {
+                if(auto* Section=Mesh->GetProcMeshSection(K))
+                {
+                    Retired+=Section->ProcVertexBuffer.GetAllocatedSize()+Section->ProcIndexBuffer.GetAllocatedSize();
+                    Section->Reset();
+                }
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("Watchfloor released %lld KiB of geometry from scene %d"),
+            Retired/1024,Data->Scene);
+        if(Groves) UE_LOG(LogTemp,Display,TEXT("Watchfloor released %lld KiB of grove transforms"),Groves/1024);
+        Stage->Destroy();
+    }
     Data.Reset();
 }
 
 void FFlightWorld::Build(UWorld* World, int32 Scene)
 {
+    const bool Replacing=World && Root() && Root()->GetWorld()==World;
     Clear();
     if (!World) return;
+    if(Replacing && World->Scene && !World->bIsTearingDown)
+    {
+        // A direct switch between live feeds removes one complete environment
+        // and uploads another in the same game frame. Process the removals now
+        // so Metal need not hold both sets of render buffers during upload.
+        const double Start=FPlatformTime::Seconds();
+        UpdateAllPrimitiveSceneInfosForScenes({World->Scene});
+        FlushRenderingCommands();
+        UE_LOG(LogTemp,Display,TEXT("Watchfloor retired render buffers in %.1f ms before scene %d"),
+            1000.*(FPlatformTime::Seconds()-Start),Scene);
+    }
     Data = MakeUnique<FFlightWorldData>();
     Data->Stage = World->SpawnActor<AActor>();
     if (!Root()) { Data.Reset(); return; }
@@ -351,7 +403,9 @@ void FFlightWorld::Build(UWorld* World, int32 Scene)
         UE_LOG(LogTemp,Error,TEXT("Watchfloor missing field data for scene %d"),Scene);
     }
     Data->Length = Scene == 2 ? 3410. : 2600.;
-    Data->Solid.Start(Root(), TEXT("/Game/Art/M_Solid.M_Solid"));
+    // Scene 99 is the independently lit hangar studio.
+    Data->Solid.Start(Root(), TEXT("/Game/Art/M_Solid.M_Solid"),
+        Scene==99?NAME_None:WatchArt::StageSurface());
     Data->Land.Start(Root(), TEXT("/Game/Art/M_Land.M_Land"));
     Data->Water.Start(Root(), TEXT("/Game/Art/M_Water.M_Water"));
     Data->Environment();
@@ -383,18 +437,25 @@ void FFlightWorld::Build(UWorld* World, int32 Scene)
     }
 }
 
-void FFlightWorld::Update(float TimeOfDaySeconds, float Weather01,double Elevation,double SunBearing)
+void FFlightWorld::Update(float TimeOfDaySeconds, float Weather01,double Elevation,double SunBearing,bool FreeCamera)
 {
     if (!Root()) return;
     if (!Data->Hills.IsEmpty()) Data->Islands();
     Data->Land.Flush(Root(),false);
     Data->Solid.Flush(Root(),true);
-    Data->Light(TimeOfDaySeconds, FMath::Clamp(Weather01,0.f,1.f),Elevation,SunBearing);
+    Data->Light(TimeOfDaySeconds, FMath::Clamp(Weather01,0.f,1.f),Elevation,SunBearing,FreeCamera);
 }
 
 void FFlightWorld::LoadModel(const FString& Name, FVector Center, float YawDeg, float Scale)
 {
     if (Root()) Data->Model(Name, Center, YawDeg, Scale);
+}
+
+// One upward-facing quad per marking in the existing batch. Narrow paint
+// does not need the four side walls, bottom face or shadow of a box.
+void FFlightWorld::PavingMark(FVector Center,double Length,double Width,FLinearColor Tint,double Yaw,bool Slab)
+{
+    if(Root()) Data->Land.Rect(Center,Length,Width,Tint,Slab?Paving:Paint,Yaw);
 }
 
 void FFlightWorld::Box(FVector Center, FVector Dimensions, FLinearColor Tint, float YawDeg)
@@ -409,6 +470,8 @@ void FFlightWorld::Box(FVector Center, FVector Dimensions, FLinearColor Tint, fl
     }
     else Data->Solid.Block(Center, Dimensions, Tint, YawDeg);
 }
+
+#include "Earthwork.inl"
 
 void FFlightWorld::Cylinder(FVector Center, float Radius, float Height, FLinearColor Tint)
 {
@@ -446,7 +509,9 @@ void FFlightWorld::Landform(FVector Center, FVector Dimensions, FLinearColor Tin
 void FFlightWorldData::Islands()
 {
     const bool Shoal = Scene == 5;
-    const double Cell = Shoal ? 3. : 16.;
+    const double Cell = Shoal ? 3. : 11.;
+    // Keep the island shape fixed when a different cue shifts the local origin.
+    const FVector Origin=Shoal ? FVector::ZeroVector : Hills[0].Center;
     const double Floor = Shoal ? -4.5 : -30.;
     FBox2D Bounds(ForceInit);
     for (const FRelief& Hill : Hills)
@@ -506,8 +571,8 @@ void FFlightWorldData::Islands()
             const int32 K=J*NX+I;
             if(Ground[K]<=Floor) continue;
             const double X=Bounds.Min.X+I*Cell, Y=Bounds.Min.Y+J*Cell;
-            const double N=Noise(X,Y,Cell*12.)*.65+Noise(X,Y,Cell*4.3)*.38+
-                Noise(X,Y,Cell*1.67)*.23;
+            const double N=Noise(X-Origin.X,Y-Origin.Y,Cell*12.)*.65+Noise(X-Origin.X,Y-Origin.Y,Cell*4.3)*.38+
+                Noise(X-Origin.X,Y-Origin.Y,Cell*1.67)*.23;
             Ground[K]+=N*(Shoal ? 1.45 : 31.+.29*Ground[K]);
             if(Shoal) {
                 // Water-filled channels and sediment ridges radiate from
@@ -531,7 +596,7 @@ void FFlightWorldData::Islands()
             const double Dy=(J>0 && J<NY-1) ? Ground[K+NX]-Ground[K-NX] : 0.;
             const FVector Normal = FVector(-Dx,-Dy,Cell*2.).GetSafeNormal();
             const float Plant = Shoal ? 0.f : Ramp(.5,12.,Z)*Ramp(.51,.9,Normal.Z);
-            const float Grain = Noise(X,Y,Cell*2.)*.26f+Noise(X,Y,Cell*10.)*.5f;
+            const float Grain = Noise(X-Origin.X,Y-Origin.Y,Cell*2.)*.26f+Noise(X-Origin.X,Y-Origin.Y,Cell*10.)*.5f;
             const FLinearColor Base = FMath::Lerp(RockHue[K],Color(0x304526),Plant*.72f);
             const FLinearColor Sand = Color(Shoal ? 0xbfb89d : 0xa2997c);
             FLinearColor Hue = FMath::Lerp(Sand,Base,Ramp(-1.,Shoal ? 1. : 5.,Z));
@@ -590,7 +655,7 @@ void FFlightWorldData::Environment()
     Light(32400.f,.2f);
 }
 
-void FFlightWorldData::Light(float Seconds, float Weather, double Solar, double SolarAz)
+void FFlightWorldData::Light(float Seconds, float Weather, double Solar, double SolarAz, bool FreeCamera)
 {
     const double Angle = (Seconds / 86400. - .5)*Tau;
     const double Elevation = Solar<=90.?Solar:73. * FMath::Cos(Angle);
@@ -605,24 +670,36 @@ void FFlightWorldData::Light(float Seconds, float Weather, double Solar, double 
     Sun->SetIntensity(.092f + Brightness*(Scene<3?9.3f:8.2f));
     Sky->SetIntensity((Scene>=3?.77f:.96f) + Weather*.52f);
     Fog->SetFogInscatteringColor(FLinearColor(.35f,.45f,.56f) * (.015f+.85f*Brightness));
-    if (FMath::Abs(Weather - LastWeather) > .002f)
+    // The default engine cloud field still produces opaque cells at zero
+    // coverage. Do not let them erase clear-sky traffic in the hold view.
+    constexpr float TraceCover=.02f;
+    if (FreeCamera!=LastFreeCamera || FMath::Abs(Weather - LastWeather) > .002f ||
+        (Weather<TraceCover)!=(LastWeather<TraceCover))
     {
         LastWeather = Weather;
+        LastFreeCamera = FreeCamera;
         const bool Overflight=Scene>=3;
         Air->SetMieScatteringScale(Overflight ? .002f : .0048f + Weather*.008f);
-        Air->SetAerialPespectiveViewDistanceScale(Overflight ? .28f : 1.01f);
+        // A forward-looking lens sees the full air column, whereas the
+        // evidence projection uses a compressed camera range.
+        Air->SetAerialPespectiveViewDistanceScale(Overflight && !FreeCamera ? .28f : 1.01f);
         Fog->SetStartDistance(Overflight ? 4500.f : FMath::Lerp(35000.f,4500.f,Weather));
         Fog->SetFogDensity(Overflight ? .00018f+.00058f*Weather : .00295f+.0073f*Weather*Weather);
         // The orbital view uses a short-range projection of the sensor.
         // Keep clouds above it and let the sensor mode control obscuration.
         Cloud->SetLayerBottomAltitude(Overflight ? 18.5f : 2.65f-Weather*1.65f);
-        if (CloudMaterial.IsValid()) CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"),Overflight?0.f:.075f+Weather*.50f);
+        Cloud->SetVisibility(Overflight || Weather>=TraceCover);
+        const float Coverage=FMath::Lerp(0.f,.075f,FMath::SmoothStep(TraceCover,.16f,Weather))+.50f*Weather;
+        if (CloudMaterial.IsValid()) CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"),Overflight?0.f:Coverage);
         if(GroundMaterial.IsValid()) GroundMaterial->SetScalarParameterValue(TEXT("Weather"), Weather);
         for (auto* Surface : { &Solid, &Land, &Water })
             if (Surface->Material.IsValid()) Surface->Material->SetScalarParameterValue(TEXT("Weather"), Weather);
     }
     if (Water.Material.IsValid()) Water.Material->SetScalarParameterValue(TEXT("WatchTime"), Seconds);
-    if (Solid.Material.IsValid()) Solid.Material->SetScalarParameterValue(TEXT("WatchTime"), Seconds);
+    if (Solid.Material.IsValid()) {
+        Solid.Material->SetScalarParameterValue(TEXT("WatchTime"), Seconds);
+        Solid.Material->SetScalarParameterValue(TEXT("BladeLight"), Brightness);
+    }
 }
 
 // Airfield land masks, sampled water depth and terrain share a datum.
@@ -653,6 +730,17 @@ double FFlightWorldData::Shore(double X, double Y) const
     return -28000.;
 }
 
+// The plateau narrows east of the service yards. Keep both runways,
+// the northern spur, the southern service road and the approach arrays
+// flat. Outside them return to the measured scarp on either flank.
+// guam.py only adds 2 m relief beyond the end of this transition.
+static float GuamScarp(double X,double Y)
+{
+    const double Side=FMath::Max(-Y-969.,Y-620.);
+    const double End=FMath::Min(X-3530.,FMath::Max(-Y-710.,Y-312.));
+    return Ramp(2180.,2320.,X)*Ramp(0.,105.,FMath::Max(Side,End));
+}
+
 double FFlightWorldData::Grade(double X,double Y,double Altitude,double Inland) const
 {
     // Flatten only the authored pavement and its apron. Blend down to the
@@ -660,7 +748,8 @@ double FFlightWorldData::Grade(double X,double Y,double Altitude,double Inland) 
     const double Side = Scene==2 ? FMath::Max(-Y-1280.,Y-635.) : FMath::Abs(Y)-635.;
     const double Past = Scene==1 ? 82. : 348.;
     const double FromField=FMath::Max3(-X-335.,X-Length-Past,Side);
-    const float Grading=(1.f-Ramp(0.,Scene==1?148.:294.,FromField))*Ramp(0.,Scene==1?90.:125.,Inland);
+    float Grading=(1.f-Ramp(0.,Scene==1?148.:294.,FromField))*Ramp(0.,Scene==1?90.:125.,Inland);
+    if(Scene==2) Grading*=1.f-GuamScarp(X,Y);
     double Z=Altitude-Survey.Datum;
     if(Inland<=0.) return FMath::Min(-Survey.Datum-.25,Z);
     if(X<0. && X>=-5700. && FMath::Abs(Y)<190.)
@@ -684,20 +773,22 @@ double FFlightWorldData::Height(double X,double Y) const
 double FFlightWorldData::SurfaceHeight(double X,double Y) const
 {
     if(GroundSamples.IsEmpty()) return Height(X,Y);
-    return Cliffs.Offset(X,Y)+FFieldAtlas::Interpolate(X,Y,[this](int32 K){ return double(GroundSamples[K]); });
+    const double Base=FFieldAtlas::Interpolate(X,Y,[this](int32 K){ return double(GroundSamples[K]); });
+    return Cliffs.Offset(X,Y)+Ridges.Height(X,Y,GroundSamples,Base);
 }
 
 void FFlightWorldData::Ocean()
 {
     // A dense grid over the littoral gives way to a curved horizon.
     const bool CoastalField=Scene==1 || Scene==2;
-    const int32 Radius=CoastalField ? 203 : 126;
+    const int32 Radius=CoastalField ? 203 : Scene>=3 && Scene<=7 ? 184 : 126;
     Water.Reserve((2*Radius+1)*(2*Radius+1),24*Radius*Radius);
     auto Axis = [this,CoastalField,Radius](double T)
     {
         const double A = FMath::Abs(T);
         const double Pitch = CoastalField ? 18. : Scene == 5 ? 9. : Scene >= 3 ? 23. : 46.;
-        return FMath::Sign(T) * (A * Pitch + FMath::Pow(FMath::Max(A-double(Radius-27),0.),3.)*8.);
+        const double Distance=FMath::Sign(T) * (A * Pitch + FMath::Pow(FMath::Max(A-double(Radius-27),0.),3.)*8.);
+        return Scene>=3?WatchHorizon::Extend(Distance):Distance;
     };
     for (int32 J=-Radius;J<=Radius;++J)
     {
@@ -747,6 +838,7 @@ void FFlightWorldData::Landscape()
     constexpr int32 Row=FFieldAtlas::Width;
     const int32 Total=Survey.Grid.Num();
     if(Scene==2 && !Cliffs.Load()) UE_LOG(LogTemp,Error,TEXT("Missing Guam lidar detail"));
+    if(!Ridges.Load(Scene)) UE_LOG(LogTemp,Warning,TEXT("Using base terrain for distant ridges"));
     GroundSamples.SetNumUninitialized(Total);
     Land.Reserve(Total,Total*6);
     for(int32 J=0;J<FFieldAtlas::Rows;++J)
@@ -772,7 +864,8 @@ void FFlightWorldData::Landscape()
             if(Built) Tint=FMath::Lerp(Tint,Color(0x716b61),.27f);
             const double Side=Scene==2 ? FMath::Max(-Y-1210.,Y-560.) :
                               Scene==1 ? FMath::Max(-Y-410.,Y-520.) : FMath::Max(-Y-540.,Y-128.);
-            const float Apron=1.f-Ramp(0.,83.,FMath::Max3(-X-65.,X-Length-53.,Side));
+            float Apron=1.f-Ramp(0.,83.,FMath::Max3(-X-65.,X-Length-53.,Side));
+            if(Scene==2) Apron*=1.f-GuamScarp(X,Y);
             const float Dry=Apron>0.f ? DryGrass(Scene,X,Y) : 0.f;
             float Rows=1.f;
             if(Scene==0 && (Cell.Cover==40 || Cell.Cover==30) && Apron<1. && Inland>38.)
@@ -799,6 +892,33 @@ void FFlightWorldData::Landscape()
             }
             if(Trees)
                 Tint=FMath::Lerp(Tint,Color(0x263f24),.42f*(1.f-Apron));
+            if(Scene==0 && Inland>46. && I>=2 && I+2<Row &&
+               (FMath::Abs(Y)>2710. || X< -980. || X>10150.))
+            {
+                // Outside T_Basa the sampled rows grow to 100 m or more,
+                // while columns remain 14 m apart. Soften narrow colour
+                // streaks with a short cross-row filter, retaining cover,
+                // drainage and all original vertex positions.
+                const double Edge=FMath::Max3(FMath::Abs(Y)-2710.,(-980.-X)*.58,(X-10150.)*.58);
+                const float Fade=Ramp(0.,380.,Edge);
+                FLinearColor Swatch=Cell.Reflectance()*4.f;
+                float Sum=4.f;
+                for(int Offset:{-2,-1,1,2})
+                {
+                    const auto& Adjacent=Survey.Grid[K+Offset];
+                    if(Adjacent.Shore<=0 || (Adjacent.Cover==80)!=(Cell.Cover==80)) continue;
+                    const float Weight=(FMath::Abs(Offset)==1?2.f:1.f)*
+                        (Adjacent.Cover==Cell.Cover?1.f:.44f);
+                    Swatch+=Adjacent.Reflectance()*Weight;
+                    Sum+=Weight;
+                }
+                // Match the late dry-season palette at the image margin.
+                const FLinearColor MineralTone(1.35f,1.20f,1.02f);
+                const FLinearColor LeafTone(1.38f,1.33f,1.01f);
+                const auto Filtered=(Swatch*(1.f/Sum))*(Trees?LeafTone:MineralTone);
+                Tint=FMath::Lerp(Tint,Filtered,Fade*.72f);
+                if(Cell.Cover==40) Rows=FMath::Lerp(Rows,.81f,Fade);
+            }
             if(Inland<46.)
             {
                 const float Wet=Ramp(-8.,27.,Inland);
@@ -813,7 +933,7 @@ void FFlightWorldData::Landscape()
             if (Apron>.5f) Land.UV.Last().Y=Dry*Ramp(.5,1.,Apron)*(Scene==2?.51:Scene==1?.60:.71);
             // The opaque water surface covers the submerged mesh. Retain the
             // four shoreline neighbours of each cell for seamless shallows.
-            if(I && J && !Cliffs.Split(K-Row-1) && (Cell.Shore>=0 || Survey.Grid[K-1].Shore>=0 ||
+            if(I && J && !Cliffs.Split(K-Row-1) && !Ridges.Split(K-Row-1) && (Cell.Shore>=0 || Survey.Grid[K-1].Shore>=0 ||
                        Survey.Grid[K-Row].Shore>=0 || Survey.Grid[K-Row-1].Shore>=0))
                 Land.Indices.Append({K-Row-1,K,K-Row,K-Row-1,K-1,K});
         }
@@ -828,6 +948,7 @@ void FFlightWorldData::Landscape()
     }
 #include "InlandWater.inl"
     Cliffs.Add(Land);
+    Ridges.Add(Land,GroundSamples);
     // GroundSamples retains the complete regular height surface for AGL.
     // Remove submerged and replaced geometry before creating the much
     // larger procedural render buffers on unified memory.
@@ -1697,8 +1818,10 @@ void FFlightWorldData::Surroundings()
             Plants.Plant(Species,{X,Y,Z-Root},Heading,Scale,Vertical,Spread,Lean);
             if(Index!=INDEX_NONE) Paved[Index]=true;
         });
-        Plants.ShadeGround(GroundMaterial.Get(),Scene);
+#include "BasaHorizon.inl"
     }
+    // Drop the decoded height grid and paving mask before shading.
+    if(Survey.Ready()) Plants.ShadeGround(GroundMaterial.Get(),Scene);
 
 #include "Settlement.inl"
 

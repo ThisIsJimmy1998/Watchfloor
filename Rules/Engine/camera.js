@@ -1,11 +1,12 @@
 // Live and recorded sensors share the same nominal cue, weather, disturbances and scene.
 import {feedAccess} from './src/feed-access.js';
 import {lookAt, satelliteStatus} from './src/game.js';
-import {isSatellite, modesOf, carries, modeOptions} from './src/sensors.js';
-import {sightOf, exposureOf, viewOfShot, subjectPoint, refOf, SUBJECT} from './src/sensor-aim.js';
+import {isSatellite, isRadar, modesOf, carries, modeOptions} from './src/sensors.js';
+import {sightOf, exposureOf, viewOfShot, subjectPoint, refOf, SUBJECT, canGaze, FREE} from './src/sensor-aim.js';
+import {drop,horizonDip} from './src/sensor-horizon.js';
 import {frameFor, toLocal} from './src/world-frame.js';
 import {truthAt, trafficNear, afloat, withParts} from './src/tracks.js';
-import {km,roll} from './src/geo.js';
+import {km,roll,sunElevation} from './src/geo.js';
 import {fieldOf,evidenceShown,deckUniforms} from './src/evidence.js';
 import {layout} from './scenes.js';
 import {flyby} from './flyby.js';
@@ -25,11 +26,12 @@ function sight(game,source,p,t,req) {
   if (!base.live || access.state==='airfield') {
     return {base:{...base,reason:unavailable?.why || (access.weather ? 'weather' : access.state)}};
   }
-  const read=wanted=>sightOf(world,sim,source,t,{selected,feed:access.state,mode:wanted,
+  const size=dimensions(req);
+  const read=(wanted,gaze=null)=>sightOf(world,sim,source,t,{selected,feed:access.state,mode:wanted,
     pan:req.pan || {x:req.x||0,z:req.z||0},field:req.field>0 ? req.field : null,
-    size:dimensions(req),gaze:req.gaze || null});
+    size,gaze});
   let view=read(mode);
-  if (access.state==='range' && !req.gaze) {
+  if (access.state==='range') {
     // camera-session.js hands a lost manual mode back to the aircraft. A
     // long-range radar can see the cue before the turret reaches it.
     const modes=()=> {
@@ -43,14 +45,37 @@ function sight(game,source,p,t,req) {
       options=modes();
     }
     base.sensors=options;
+    // Keep the cued site's geometry as a local coordinate frame. A gaze
+    // has no chosen target, no live fix and no shutter in the legacy game.
+    base.canLookAhead=!!view.chosen && canGaze(source);
+    if(base.canLookAhead && req.gaze) {
+      const {from,heading}=view.aim;
+      const g=req.gaze;
+      const gaze=g.ahead ? {yaw:heading,fov:FREE.ahead,
+        pitch:-horizonDip(from.alt*1000)-FREE.ahead*size.height/size.width/4} : g;
+      if([gaze.yaw,gaze.pitch,gaze.fov].every(Number.isFinite)) {
+        const daylight=sunElevation(from.lat,from.lon,Date.parse(world.epoch)+t*1000)>FREE.twilight;
+        const modes=modesOf(source);
+        const usual=daylight && modes.includes('EO') || !modes.includes('IR')?'EO':'IR';
+        const optical=modes.includes(req.mode) && !isRadar(req.mode) ? req.mode : usual;
+        const free=read(optical,gaze);
+        if(free.free) {
+          free.framePir=view.chosen.pir;
+          free.view.heading=free.horizon.heading;
+          free.free.locked=!!gaze.locked;
+          base.sensors=modes.map(mode=>({mode,ok:!isRadar(mode),usual:mode===usual}));
+          view=free;
+        }
+      }
+    }
   }
   return {base,view};
 }
-function scene(world,view,p,t,ref,sim) {
+function scene(world,view,p,t,ref,sim,regional=false) {
   const truth=truthAt(world,p,t), {x:dx,z:dz}=toLocal(ref,truth);
   const {x:panX,z:panZ}=toLocal(ref,view.at);
   const [originX,originZ]=SUBJECT[p.key] || [0,0];
-  const {objects}=layout(world,p,t,!!view.ccd);
+  const {objects}=regional?{objects:[]}:layout(world,p,t,!!view.ccd);
   const neighbors=withParts(world,world.pirs).filter(n=>n.id!==p.id && afloat(world,n,t) && km(truthAt(world,n,t),view.at)<=70)
     .map(n=>{
       const {x,z}=toLocal(ref,truthAt(world,n,t));
@@ -66,7 +91,7 @@ function scene(world,view,p,t,ref,sim) {
     id:a.id,kind:a.kind,...toLocal(ref,a),heading:a.course,kn:a.kn,
     wakeKn:Math.round(a.kn/2)*2}));
   const traffic=trafficNear(world,t,view.at,Math.min(70,view.extent/1000+5)).map(a => ({
-    id:a.id,kind:a.kind,L:a.L,...toLocal(ref,a),heading:a.course,kn:a.kn}));
+    id:a.id,kind:a.kind,L:a.L,tint:a.tint,size:a.size,...toLocal(ref,a),heading:a.course,kn:a.kn}));
   return {pir:p.id,scene:p.key,variant:p.variant,deck:deckUniforms(world,view,t),dx,dz,panX,panZ,originX,originZ,neighbors,ref:{lat:ref.lat,lon:ref.lon},
     moving:!!p.aim,part:p.of?'moving':p.parts?'fixed':null,extent:p.extent_m,
     objects:objects.map(o => ({...o,x:o.x+dx,z:o.z+dz})),traffic,redShips,redAir};
@@ -75,15 +100,31 @@ export function camera(game,source,p,t,req) {
   const {base,view:s}=sight(game,source,p,t,req);
   if (!s?.ok) return base;
   const {look,view,at,chosen}=s;
-  const reason=!chosen && p ? lookAt(game.world,game.sim,source,p,t,req.mode || null) : null;
-  return {...base,ok:!!chosen,reason:chosen?null:reason?.detail || reason?.reason || 'No cue',
+  // An orbital slew may show the incoming or departing site without
+  // a collection opportunity. Only the unmodified sight owns the shutter.
+  const cue=s.orbital && !chosen && s.aim.pass && s.aim.cue?.issued<=t ? s.aim.cue : null;
+  const frame=chosen?.pir || s.framePir || cue;
+  let ref=frame && subjectPoint(frame,t),orbitalPreview;
+  if(cue) {
+    const regional=km(at,ref)*1000>Math.max(45000,s.field);
+    orbitalPreview={phase:s.aim.phase,opens:Math.max(cue.issued,s.aim.pass.start),regional};
+    if(regional) ref=at;
+  }
+  const reason=!frame && p ? lookAt(game.world,game.sim,source,p,t,req.mode || null) : null;
+  let eye;
+  if(s.free && ref) {
+    const {x,z}=toLocal(ref,s.free);
+    eye={x,z,height:s.free.alt-drop(Math.hypot(x,z))};
+  }
+  const display=cue?{...view,ccd:!!view.scenes?.find(o=>o.pir.id===cue.id)?.ccd}:view;
+  return {...base,ok:!!frame && !cue,reason:frame?null:reason?.detail || reason?.reason || 'No cue',
     targets:s.targets.map(x=>x.pir.id),lat:at.lat,lon:at.lon,mode:look.mode,
     gsd:look.gsd,previewGsd:look.commercial || (s.orbital && !source.national) ? Math.max(look.gsd*5,2.6) : look.gsd,
     cloud:look.cloud,cflos:look.cflos,dark:!!look.dark,azimuth:look.azimuth,elevation:look.elevation,
-    slantKm:look.slantKm,radarTrack:view.radarTrack,jam:look.jam,dazzle:look.dazzle,ccd:!!look.ccd,
+    slantKm:look.slantKm,radarTrack:view.radarTrack,jam:look.jam,dazzle:look.dazzle,ccd:!!display.ccd,
     commercial:!!look.commercial,latency:look.latency || 0,sun:look.sun,niirs:look.niirs,
-    field:s.field,narrowest:s.narrowest,widest:s.widest,free:view.free,pan:s.steer,
-    ...(chosen ? scene(game.world,view,chosen.pir,t,subjectPoint(chosen.pir,t),game.sim) : {})};
+    field:s.field,narrowest:s.narrowest,widest:s.widest,free:view.free,pan:s.steer,eye,
+    orbitalPreview,...(frame ? scene(game.world,display,frame,t,ref,game.sim,orbitalPreview?.regional) : {})};
 }
 export function replayShot(game,shot) {
   const view=viewOfShot(game.world,game.sim,shot), p=game.sim.pirs.find(p=>p.id===shot.pir);

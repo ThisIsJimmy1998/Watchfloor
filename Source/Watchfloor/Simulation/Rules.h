@@ -43,18 +43,24 @@ struct J {
     }
     double n(double fallback=0.) const { double x; return has() && value->TryGetNumber(x) ? x : fallback; }
     bool b() const { bool x; return has() && value->TryGetBool(x) && x; }
-    void set(const FString& key,const J& v) { if(object()) value->AsObject()->SetField(key,v.value); }
+    // A field lookup can legitimately return an empty shared pointer.
+    // Unreal requires an explicit JSON null when writing it into a container.
+    TSharedPtr<FJsonValue> fieldValue() const {
+        if(value.IsValid()) return value;
+        return MakeShared<FJsonValueNull>();
+    }
+    void set(const FString& key,const J& v) { if(object()) value->AsObject()->SetField(key,v.fieldValue()); }
     FString dump() const;
     static J parse(const FString& text);
 };
 inline J obj(std::initializer_list<std::pair<const char*,J>> fields={}) {
     auto p=MakeShared<FJsonObject>();
-    for(const auto& v:fields) p->SetField(UTF8_TO_TCHAR(v.first),v.second.value);
+    for(const auto& v:fields) p->SetField(UTF8_TO_TCHAR(v.first),v.second.fieldValue());
     return J(MakeShared<FJsonValueObject>(p));
 }
 inline J array(const TArray<J>& items) {
     TArray<TSharedPtr<FJsonValue>> values;
-    for(const auto& v:items) values.Add(v.value);
+    for(const auto& v:items) values.Add(v.fieldValue());
     return J(MakeShared<FJsonValueArray>(values));
 }
 class Rules {

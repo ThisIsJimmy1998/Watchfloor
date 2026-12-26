@@ -1,6 +1,6 @@
 # Local terrain
 
-The native player reads nine local terrain grids, nine colour textures, three canopy grids and detailed Guam cliff elevations. No network, access token or original reference folder is needed to play.
+The native player reads nine local terrain grids, nine colour textures, three airfield canopy grids, additional harbour and island vegetation and detailed Guam cliff elevations. No network, access token or original reference folder is needed to play.
 
 ## Source and scale
 
@@ -18,7 +18,7 @@ The [original survey notes](https://github.com/ThisIsJimmy1998/Watchfloor/blob/4
 | --- | --- | --- |
 | Andersen | [1 m NOAA ground elevations](GuamElevation/README.md), [lidar returns](GuamImagery/README.md) and 10 m Sentinel-2 colour | An 8,192 × 4,096 terrain texture spanning 5,120 × 2,560 m, with a 2 m mesh in 7,000 selected cliff cells |
 | Basa and Bautista | 10 m Sentinel-2 colour, GLO-30 heights, building outlines, [canopy estimates and a local farm sample](Philippines/README.md) | 8,192 × 4,096 textures on 1.5 m and 1 m grids, respectively. The 5 cm farm sample adds crop grain at Basa only. It provides no runway imagery. |
-| All three airfields | Meta/WRI CHMv2 with approximately 1.1–1.2 m spacing | Estimated canopy heights on a 4 m grid constrain the distribution and scale of the instanced foliage. Each launch scene uses a 3,072 × 1,536 ground darkening mask generated from placed crowns. Individual trees are illustrative. |
+| All three airfields | Meta/WRI CHMv2 with approximately 1.1–1.2 m spacing | Estimated canopy heights on a 4 m grid constrain the distribution and scale of the instanced foliage. Placed crowns cast a ground shading mask of 4,608 × 3,072 at Basa and 3,072 × 1,536 at Bautista and Andersen. Individual trees are illustrative. |
 | Fiery Cross and Scarborough | Sentinel-2 colour and [10 m satellite-derived shallow-water estimates](https://doi.org/10.5281/zenodo.13852568) | Survey alpha stores the seabed depth in eighths of a metre. The water material falls back to the regional model where soundings are missing or deep. |
 | Yulin, Subi and Batanes | Satellite colour, existing coastal grids and mapped features. Canopy estimates inform Yulin and Batanes. | Local textures align with terrain even when a camera centres on a different collection point. |
 
@@ -87,3 +87,15 @@ The Philippines grids use observations from several dates. The Basa channel foll
 Open [CoastalViews.kml](../../Review/CoastalViews.kml) and expand **Watchfloor coastal review** in Temporary Places. It includes Fiery Cross Reef, the Yulin coast, Scarborough Shoal, Subi Reef, Batanes and Yalong Bay. It uses the same local origins and headings as the scenery generator. The bookmarks exclude game activity. The Bashi Channel exercise also uses three fictional outcrops, so its background cannot be matched exactly in Earth.
 
 Compare the shapes of the lagoons, the slope of the land and the transition from shallows to open water. Imagery dates, glare, cloud, tidal state and stitching can change the apparent shoreline. The inspection is a visual check. The game retains its own elevation grids, water depths, imagery and modeled detail.
+
+
+### Terrain and woodland detail
+
+The ridge files (`.wfp`) store the difference between the regional mesh and the sampled relief. Their outer edges join the surrounding terrain at its original heights. [ridges.py](ridges.py) rebuilds these patches without exaggerating the heights. At Basco, [basco.py](basco.py) prepares the mapped lots, vegetation and roads in `.wfb`. For the two Hainan coastlines, [hainan_edge.py](hainan_edge.py) extends the ground across the old tile boundary. [hainan.py](hainan.py) and [hainan_grove.py](hainan_grove.py) place the undergrowth and tree canopies in `.wfh` and `.wfg`. The canopy estimates constrain the height and spacing. Individual tree positions, building materials and roof shapes are illustrative.
+
+[reef_shelf.py](reef_shelf.py) extends the Fiery Cross water mesh to the northeast and filters the outlying samples at the spacing of the rendered mesh. Use **C** inside the title screen review to inspect it. [OffshoreViews.kml](../../Review/OffshoreViews.kml) covers three more ocean locations. The original exercise uses an invented island setting in open water for the channel scenario. Keep its appearance separate from any geographic comparison.
+
+
+### Checking the Andersen plateau
+
+Run `python Tests/validate_guam.py` with NumPy, Pillow and a C++20 compiler. This exercises the runtime grading function against the packaged terrain and checks runway contact and the four sides of each local cliff patch. To compare directly with the source mosaic, add `--dem /path/to/andersen.tif`. With the original regional raster cache, `--source` reconstructs the ridge samples. The coast is interpolated near lidar gaps. A match at a lidar sample measures the conversion error and cannot establish absolute survey accuracy.

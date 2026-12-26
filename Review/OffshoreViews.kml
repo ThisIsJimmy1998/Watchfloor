@@ -1,0 +1,76 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Folder>
+    <name>Watchfloor offshore review</name>
+    <open>1</open>
+    <Placemark>
+      <name>Bashi mid-channel</name>
+      <LookAt>
+        <longitude>121.550000</longitude>
+        <latitude>21.300000</latitude>
+        <altitude>0</altitude>
+        <heading>0</heading>
+        <tilt>0</tilt>
+        <range>20785</range>
+        <altitudeMode>absolute</altitudeMode>
+      </LookAt>
+      <Style>
+        <IconStyle>
+          <scale>0</scale>
+        </IconStyle>
+        <LabelStyle>
+          <scale>0</scale>
+        </LabelStyle>
+      </Style>
+      <Point>
+        <coordinates>121.550000,21.300000,0</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>Bashi north</name>
+      <LookAt>
+        <longitude>121.280000</longitude>
+        <latitude>21.820000</latitude>
+        <altitude>0</altitude>
+        <heading>0</heading>
+        <tilt>0</tilt>
+        <range>20785</range>
+        <altitudeMode>absolute</altitudeMode>
+      </LookAt>
+      <Style>
+        <IconStyle>
+          <scale>0</scale>
+        </IconStyle>
+        <LabelStyle>
+          <scale>0</scale>
+        </LabelStyle>
+      </Style>
+      <Point>
+        <coordinates>121.280000,21.820000,0</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>East of the shoal</name>
+      <LookAt>
+        <longitude>118.140000</longitude>
+        <latitude>15.210000</latitude>
+        <altitude>0</altitude>
+        <heading>0</heading>
+        <tilt>0</tilt>
+        <range>27713</range>
+        <altitudeMode>absolute</altitudeMode>
+      </LookAt>
+      <Style>
+        <IconStyle>
+          <scale>0</scale>
+        </IconStyle>
+        <LabelStyle>
+          <scale>0</scale>
+        </LabelStyle>
+      </Style>
+      <Point>
+        <coordinates>118.140000,15.210000,0</coordinates>
+      </Point>
+    </Placemark>
+  </Folder>
+</kml>

@@ -1,4 +1,4 @@
-"""Write offline camera bookmarks for the three north-up terrain review images.
+"""Write offline camera bookmarks for north-up scenery comparisons.
 
 All centres are computed from Watchfloor's own field coordinate system.
 No imagery is embedded. The application never reads the KML.
@@ -42,12 +42,22 @@ def coast_views():
     yield 'Yalong Bay', 109.694, 18.203, 0, 8250.
 
 
-def cameras(coastal=False):
+def water_views():
+    # Three wide, open-ocean scenes in sentry.SITES. Mission objects and
+    # moving positions are deliberately absent from these regional views.
+    yield 'Bashi mid-channel', 121.55, 21.30, 0, 24000.
+    yield 'Bashi north', 121.28, 21.82, 0, 24000.
+    yield 'East of the shoal', 118.14, 15.21, 0, 32000.
+
+
+def cameras(coastal=False, offshore=False):
     root = ET.Element('kml', xmlns='http://www.opengis.net/kml/2.2')
     doc = ET.SubElement(root, 'Folder')
-    ET.SubElement(doc, 'name').text = 'Watchfloor coastal review' if coastal else 'Watchfloor scenery review'
+    category = 'offshore' if offshore else 'coastal' if coastal else 'scenery'
+    ET.SubElement(doc, 'name').text = f'Watchfloor {category} review'
     ET.SubElement(doc, 'open').text = '1'
-    for name, lon, lat, datum, width in (coast_views() if coastal else field_views()):
+    views = water_views if offshore else coast_views if coastal else field_views
+    for name, lon, lat, datum, width in views():
         label = ET.SubElement(doc,'Placemark')
         ET.SubElement(label,'name').text = name
         camera = ET.SubElement(label,'LookAt')
@@ -72,3 +82,6 @@ if __name__ == '__main__':
     coast = ROOT/'Review/CoastalViews.kml'
     coast.write_bytes(cameras(coastal=True))
     print(coast)
+    water = ROOT/'Review/OffshoreViews.kml'
+    water.write_bytes(cameras(offshore=True))
+    print(water)

@@ -1,0 +1,154 @@
+// The native watch already supplies the eligible target order for this
+// exact mode and instant. A switch changes the lens, never the assignment.
+TArray<int32> ACoralHUD::FeedTargets(const wf::Camera& C) const
+{
+    TArray<int32> Result;
+    if(!C.live || !C.canCapture || Game.now<Game.highWater) return Result;
+    for(const auto& Id:C.data["targets"].items())
+    {
+        const int32 I=Game.target(Id.s());
+        if(I>=0) Result.AddUnique(I);
+    }
+    return Result;
+}
+
+void ACoralHUD::CycleFeedTarget(int Step)
+{
+    if(Pending>=0) return;
+    const auto C=Game.camera(Asset);
+    const auto Targets=FeedTargets(C);
+    const int32 At=Targets.Find(C.pir);
+    if(At==INDEX_NONE || Targets.Num()<2)
+    {
+        Say(C.freeLook?TEXT("Return to the cue with R to change targets."):TEXT("No other target in reach."));
+        return;
+    }
+    Pir=Targets[(At+Step+Targets.Num())%Targets.Num()];
+    ResetLens();
+    Dragging=false;
+    FrameAge=0;
+    Work.LiveFixID.Reset();
+    Game.select(Pir,Asset);
+}
+
+void ACoralHUD::ChooseCollector(int Index)
+{
+    CollectorCursor=INDEX_NONE;
+    if(Index==Asset || Index<0 || Index>=int(Game.assets.size()) || Pending>=0) return;
+    // OpenSensor handles the normal availability checks and keeps the clock.
+    OpenSensor(Index);
+}
+
+bool ACoralHUD::FeedShortcuts()
+{
+    auto Pressed=[&](const FKey& Key){return PlayerOwner->WasInputKeyJustPressed(Key);};
+    const auto Call=Game.state["intercept"];
+    if(Pending>=0 || (Call.object() && !Call["choice"].has() && Game.now>=Game.highWater))
+    {
+        CollectorCursor=INDEX_NONE;
+        return false;
+    }
+    if(Pressed(EKeys::Tab))
+    {
+        if(Game.now<Game.highWater) Say(TEXT("Return to the latest time to switch collectors."));
+        else CollectorCursor=CollectorCursor==INDEX_NONE?Asset:INDEX_NONE;
+        Clean=false;
+        Dragging=false;
+        Work.LiveFixID.Reset();
+        return true;
+    }
+    if(CollectorCursor!=INDEX_NONE)
+    {
+        int Split=0;
+        const int Count=int(Game.assets.size());
+        while(Split<Count && Game.assets[Split].field>=0) ++Split;
+        if(CollectorCursor>=Count) { CollectorCursor=INDEX_NONE; return true; }
+        const bool Aircraft=CollectorCursor<Split;
+        const int First=Aircraft?0:Split, Rows=Aircraft?Split:Count-Split;
+        if(Pressed(EKeys::Left) && !Aircraft && Split)
+            CollectorCursor=FMath::Min(Split-1,CollectorCursor-Split);
+        else if(Pressed(EKeys::Right) && Aircraft && Split<Count)
+            CollectorCursor=FMath::Min(Count-1,CollectorCursor+Split);
+        else if(Pressed(EKeys::Down)) CollectorCursor=First+(CollectorCursor-First+1)%Rows;
+        else if(Pressed(EKeys::Up)) CollectorCursor=First+(CollectorCursor-First+Rows-1)%Rows;
+        else if(Pressed(EKeys::Enter)) ChooseCollector(CollectorCursor);
+        return true;
+    }
+    if(Pressed(EKeys::G)) FeedGrid=!FeedGrid;
+    if(!Clean && Work.LiveFixID.IsEmpty() && (Pressed(EKeys::I) || Pressed(EKeys::B)))
+    {
+        const auto C=Game.camera(Asset);
+        if(C.live && FrameAge>=3)
+        {
+            if(Pressed(EKeys::I)) SensorInfo=!SensorInfo;
+            if(Pressed(EKeys::B) && C.canCapture) SiteGuide=!SiteGuide;
+        }
+        return true;
+    }
+    const int Step=int(Pressed(EKeys::Period))-int(Pressed(EKeys::Comma));
+    if(Step) { CycleFeedTarget(Step); return true; }
+    return false;
+}
+
+void ACoralHUD::DrawCollectors()
+{
+    const float X=W*.5f-388,Y=98;
+    Fill(0,0,W,H,Ink(0x02080d,.56f));
+    Fill(X,Y,776,524,Panel);
+    Label(TEXT("Choose collector"),X+22,Y+18,23,Paper,1);
+    Label(TEXT("Arrows to move    Enter to select    Esc to close"),X+754,Y+24,14,Fog,0,2);
+    Label(TEXT("AIRCRAFT"),X+22,Y+65,14,Teal,2);
+    Label(TEXT("SATELLITES"),X+398,Y+65,14,Teal,2);
+    int Rows[2]={0,0};
+    for(int I=0;I<int(Game.assets.size());++I)
+    {
+        const auto& A=Game.assets[I];
+        const int Side=A.field<0?1:0;
+        const float Left=X+22+376*Side, Top=Y+90+47*Rows[Side]++;
+        const bool Highlight=CollectorCursor==I || Inside(Left,Top,356,41);
+        Fill(Left,Top,356,41,Highlight?Ink(0x24474f):Raised);
+        if(CollectorCursor==I) Fill(Left,Top,3,41,Teal);
+        Label(Utf(A.id),Left+13,Top+10,17,I==Asset?Teal:Paper,1,0,188);
+        Label(I==Asset?TEXT("Current"):Utf(Side?wf::name(A.mode()):wf::name(A.phase)),
+            Left+343,Top+12,14,I==Asset?Teal:Fog,2,2,134);
+        if(Tap(Left,Top,356,41)) { ChooseCollector(I); return; }
+    }
+    Label(TEXT("Switching views keeps current tasking and playback speed."),X+22,Y+478,15,Fog);
+    if(Button(TEXT("Close    Tab"),X+620,Y+470,134,38) || (Click && !Inside(X,Y,776,524)))
+        CollectorCursor=INDEX_NONE;
+    Click=false;
+}
+
+bool ACoralHUD::DrawFeedSelection(const wf::Camera& C)
+{
+    const auto& A=Game.assets[Asset];
+    if(Game.now>=Game.highWater)
+    {
+        if(Button(Utf(A.id)+TEXT("   Tab"),158,15,161,40,0,16))
+        {
+            CollectorCursor=Asset;
+            Dragging=false;
+            Work.LiveFixID.Reset();
+            return true;
+        }
+    }
+    else Label(Utf(A.id),168,22,19,Paper,1,0,153);
+    const auto Targets=FeedTargets(C);
+    const int32 At=Targets.Find(C.pir);
+    if(Targets.Num()>1 && At!=INDEX_NONE)
+    {
+        const float End=W*.45f-12;
+        if(Button(TEXT("<"),329,15,39,40)) { CycleFeedTarget(-1); return true; }
+        if(Button(TEXT(">"),End-39,15,39,40)) { CycleFeedTarget(1); return true; }
+        const auto& P=Game.pirs[C.pir];
+        Label(Utf(P.id)+TEXT("   ")+Num(At+1)+TEXT(" / ")+Num(Targets.Num()),378,11,13,Teal,2,0,End-428);
+        Label(Utf(P.title),378,31,16,Paper,1,0,End-428);
+    }
+    else
+    {
+        const FString Subject=C.field>=0?Utf(Game.fields[C.field].name):C.site>=0?Utf(Game.pirs[C.pir].title):Utf(A.type);
+        Label(Subject.ToUpper(),340,25,16,Fog,2,0,258);
+    }
+    if(C.live && Button(TEXT("Grid   G"),W-396,14,92,42,FeedGrid?2:0,16)) FeedGrid=!FeedGrid;
+    return false;
+}

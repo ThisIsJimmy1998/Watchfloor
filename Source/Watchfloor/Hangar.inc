@@ -19,4 +19,5 @@ struct FBlueHangar
     void OpenHangar(); \
     void CloseHangar(); \
     void SelectHangar(int32 Index); \
+    void UpdateBlueCollectors(const wf::Camera& C,const FVector& Eye); \
     void DrawHangar();

@@ -1,6 +1,8 @@
 #include "WatchArt.h"
 #include "GameFramework/Actor.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "UObject/UObjectGlobals.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "ProceduralMeshComponent.h"
@@ -54,9 +56,12 @@ namespace
             const FVector Guide = FMath::Abs(V.Normal.X) < .9 ? FVector::ForwardVector : FVector::RightVector;
             V.Tangent = FProcMeshTangent((Guide - V.Normal * FVector::DotProduct(V.Normal, Guide)).GetSafeNormal(), false);
             V.Color = FColor(Source.R, Source.G, Source.B, Source.Roughness);
-            V.UV0 = FVector2D(Source.Light == 9 ? 9. : Kind, Source.Metal / 255.);
+            const bool Hull = (Source.Slot & 128) != 0;
+            V.UV0 = FVector2D(!Hull && Source.Light == 9 ? 9. : Kind, Source.Metal / 255.);
             V.UV1 = FVector2D(P.X, P.Y);
-            V.UV2 = FVector2D(P.Z, 1.);
+            // Retain pane level in the model-space flag's fractional
+            // bits. The material still reads the original [1,1.5) band.
+            V.UV2 = FVector2D(P.Z, 1. + (Hull ? Source.Light / 1024. : 0.));
             V.UV3 = FVector2D(Source.Radar / 255., Source.Heat / 255.);
             Section.SectionLocalBox += V.Position;
         }
@@ -98,14 +103,72 @@ UProceduralMeshComponent* WatchArt::Spawn(AActor* Owner, USceneComponent* Parent
     Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Part->SetCanEverAffectNavigation(false);
     Part->SetProcMeshSection(0, *Section);
+    // A cached wing or propeller may have its base section concealed.
+    // New components always start with their original geometry visible.
+    if (!Section->bSectionVisible) Part->SetMeshSectionVisible(0,true);
     Part->SetCastShadow(true);
-    static TWeakObjectPtr<UMaterialInterface> Surface;
-    if (!Surface.IsValid())
+    // Share the stage's weather and clock from the first rendered frame,
+    // including moving parts that copy section zero for the lamp overlays.
+    UMaterialInterface* Surface=FindObjectFast<UMaterialInstanceDynamic>(Owner,StageSurface());
+    if (!Surface)
     {
-        Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Art/M_Solid.M_Solid"));
+        // Studio and standalone models retain their dry, neutral finish.
+        static TWeakObjectPtr<UMaterialInterface> Dry;
+        if (!Dry.IsValid())
+        {
+            Dry=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Solid.M_Solid"));
+            if (Dry.IsValid()) Dry->EnsureIsComplete();
+        }
+        Surface=Dry.Get();
     }
-    if (Surface.IsValid()) Part->SetMaterial(0, Surface.Get());
+    if (Surface) Part->SetMaterial(0,Surface);
     Part->RegisterComponent();
     Existing = Part;
     return Part;
+}
+
+void WatchArt::ExposePropeller(UProceduralMeshComponent* Rotor,const TCHAR* Sweep,bool Running)
+{
+    if(!Rotor) return;
+    if(Running && Rotor->GetNumSections()<2)
+    {
+        // Four immutable blade skins. Decode each once on the game thread
+        // instead of reading a KC-130's file for each of its four engines.
+        // Never retain a component or the owning stage across a transition.
+        static TMap<FString,FProcMeshSection> Skins;
+        static TSet<FString> Unavailable;
+        const FString Name(Sweep);
+        if(Unavailable.Contains(Name)) return;
+        static TWeakObjectPtr<UMaterialInterface> Film;
+        if(!Film.IsValid())
+        {
+            Film=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Propeller.M_Propeller"));
+            if(Film.IsValid()) Film->EnsureIsComplete();
+        }
+        const FProcMeshSection* Skin=Skins.Find(Name);
+        if(!Skin && Film.IsValid())
+        {
+            FProcMeshSection Decoded;
+            if(ReadModel(Name,Decoded)) Skin=&Skins.Add(Name,MoveTemp(Decoded));
+        }
+        if(!Skin || !Film.IsValid())
+        {
+            // A damaged package keeps its original blades. Do not block
+            // rendering with a filesystem lookup and error every frame.
+            Unavailable.Add(Name);
+            UE_LOG(LogTemp,Error,TEXT("Watchfloor propeller exposure unavailable for %s"),Sweep);
+            return;
+        }
+        Rotor->SetMaterial(1,Film.Get());
+        Rotor->SetProcMeshSection(1,*Skin);
+    }
+    // Hiding only the blade section keeps the model's own phase, axial
+    // offset and all parent motion. The swept volume casts no solid disc.
+    if(Rotor->IsMeshSectionVisible(0)==Running)
+    {
+        Rotor->SetMeshSectionVisible(0,!Running);
+        Rotor->SetCastShadow(!Running);
+    }
+    if(Rotor->GetNumSections()>1 && Rotor->IsMeshSectionVisible(1)!=Running)
+        Rotor->SetMeshSectionVisible(1,Running);
 }

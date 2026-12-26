@@ -2,6 +2,9 @@
 #include "ImageUtils.h"
 #include "Engine/Texture2D.h"
 #include "Async/ParallelFor.h"
+#include "GameFramework/Actor.h"
+#include "Materials/MaterialInterface.h"
+#include "ProceduralMeshComponent.h"
 
 namespace
 {
@@ -37,6 +40,65 @@ void FWatchGlobe::Prepare()
     LoadMap(Night,TEXT("Night.jpg"));
     LoadMap(Vapor,TEXT("Clouds.png"));
 }
+// Far from the detailed site, a pass may approach from over a thousand
+// kilometres away. Sample the chart's unmarked surface at the original
+// ground intercept. The same lens, weather deck and radar still apply.
+void FWatchGlobe::OrbitGround(AActor* Root,double Lat,double Lon,double Span)
+{
+    if(!IsValid(Root) || Span<=0.) return;
+    if(!Day.SizeX) Prepare();
+    auto* Surface=TrackSurface.Get();
+    if(!Surface || Surface->GetOwner()!=Root)
+    {
+        Surface=NewObject<UProceduralMeshComponent>(Root);
+        Root->AddInstanceComponent(Surface);
+        Surface->SetMobility(EComponentMobility::Movable);
+        Surface->SetupAttachment(Root->GetRootComponent());
+        Surface->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Surface->SetCanEverAffectNavigation(false);
+        Surface->SetCastShadow(false);
+        Surface->SetMaterial(0,LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Solid.M_Solid")));
+        Surface->RegisterComponent();
+        TrackSurface=Surface;
+    }
+    else if(TrackLat==Lat && TrackLon==Lon && TrackSpan==Span) return;
+    TrackLat=Lat; TrackLon=Lon; TrackSpan=Span;
+    // The regional scene uses the 90-degree site axis (+X east, +Y south).
+    constexpr int N=80;
+    constexpr double Earth=6371008.8;
+    const double Phi=FMath::DegreesToRadians(Lat),S=sin(Phi),C=cos(Phi);
+    FProcMeshSection Patch;
+    Patch.ProcVertexBuffer.Reserve((N+1)*(N+1));
+    Patch.ProcIndexBuffer.Reserve(N*N*6);
+    for(int J=0;J<=N;++J) for(int I=0;I<=N;++I)
+    {
+        const double E=(double(I)/N-.5)*Span*1.08,South=(double(J)/N-.5)*Span*1.08;
+        const double Arc=sqrt(E*E+South*South)/Earth;
+        const double Scale=Arc>0.?sin(Arc)/(Arc*Earth):1./Earth;
+        const double Up=cos(Arc),North=-South*Scale;
+        const double V=FMath::RadiansToDegrees(asin(FMath::Clamp(S*Up+C*North,-1.,1.)));
+        const double U=FMath::Fmod(540.+Lon+FMath::RadiansToDegrees(atan2(E*Scale,C*Up-S*North)),360.)-180.;
+        const auto Pixel=U>100. && U<142. && V>1. && V<34. ?
+            Sample(Detail,(U-100.)/42.,(34.-V)/33.) : Sample(Day,(180.+U)/360.,(90.-V)/180.);
+        // Leave water-toned areas beneath the live sea surface so that
+        // wakes and passing vessels remain visible on the ocean.
+        const double Level=Pixel.Z>Pixel.Y*1.08 && Pixel.Z>Pixel.X*1.2 ? -6. : .1;
+        const uint32 Index=Patch.ProcVertexBuffer.Num();
+        auto& Vertex=Patch.ProcVertexBuffer.AddDefaulted_GetRef();
+        Vertex.Position=FVector(E,South,Level)*100.;
+        Vertex.Normal=FVector::UpVector;
+        Vertex.Tangent=FProcMeshTangent(FVector::ForwardVector,false);
+        Vertex.Color=FLinearColor::FromSRGBColor(FColor(uint8(Pixel.X),uint8(Pixel.Y),uint8(Pixel.Z))).ToFColor(false);
+        Vertex.Color.A=196;
+        Patch.SectionLocalBox+=Vertex.Position;
+        if(I && J) {
+            const uint32 A=Index-N-2;
+            Patch.ProcIndexBuffer.Append({A,Index,A+1,A,Index-1,Index});
+        }
+    }
+    Surface->SetProcMeshSection(0,Patch);
+}
+
 FVector2D FWatchGlobe::Project(double Lat,double Lon) const
 {
     const double A=FMath::DegreesToRadians(Lat), B=FMath::DegreesToRadians(Lon-Longitude), P=FMath::DegreesToRadians(Latitude);

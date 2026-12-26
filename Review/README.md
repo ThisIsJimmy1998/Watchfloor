@@ -62,6 +62,10 @@ The same mission data drives the imagery, the worksheet and the assessment. Cond
 
 The north-up images of [Basa](Overviews/Basa.png), [Bautista](Overviews/Bautista.png) and [Andersen](Overviews/Andersen.png) use a separate clear-sky inspection camera. Open [the airfields](AirfieldViews.kml) or [the six coastal areas](CoastalViews.kml) in Google Earth Pro for a comparison. The bookmarks store camera positions only. Neither game footage nor Google Earth establishes the present state of a location.
 
+### Comparing coastlines
+
+Open **Airfield review** on the title screen and press **C**. The six views follow the order in [CoastalViews.kml](CoastalViews.kml). Press **Tab** to step through them, **R** to reset the view and **H** to clear the controls. [OffshoreViews.kml](OffshoreViews.kml) covers the open-water areas. The island backdrop used for the channel exercise is fictional.
+
 ## Reproducing the views
 
 To reproduce the captures, run [the shipping test](../Tests/shipping.sh) from the project root after packaging. It extracts a separate copy of the player, uses an isolated save location and writes the path to `Saved/QA/PackageTest.txt`. The [pixel and replay checks](../Tests/frames.py) validate the frames and the saved imagery.

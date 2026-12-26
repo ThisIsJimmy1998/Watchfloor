@@ -122,7 +122,12 @@ bool ACoralHUD::SaveSnapshot(const FString& Title,bool Quick)
     const auto Watch=ReadShelfFile(Slot/TEXT("Watch.txt"));
     auto Meta=SnapshotInfo(Watch,Title.Left(80),Quick);
     const Screen Origin=Page==Screen::Menu || Page==Screen::Shelf ? ReturnTo : Page;
-    Meta.set(TEXT("view"),wf::obj({{"asset",Asset},{"pir",Pir},{"shot",Shot},{"tab",int(Origin)},{"rate",Rate?Rate:ResumeRate}}));
+    // Layer choices are private display metadata. Do not add them to
+    // exercise decisions, radio settings, sensor aim or the evidence log.
+    const auto Options=wf::obj({{"labels",Chart.Labels},{"orbits",Chart.Orbits},{"trails",Chart.Trails},
+        {"threats",Chart.Denial},{"counterspace",Chart.Space},{"weather",Chart.Weather},{"coverage",Chart.Coverage}});
+    Meta.set(TEXT("view"),wf::obj({{"asset",Asset},{"pir",Pir},{"shot",Shot},{"tab",int(Origin)},
+        {"rate",Rate?Rate:ResumeRate},{"options",Options},{"lat",Globe.Latitude},{"lon",Globe.Longitude},{"zoom",MapZoom}}));
     Meta.set(TEXT("epoch"),Game.rules.epoch);
     // Publish the metadata last. An interrupted copy never appears as loadable.
     if(!CopyWatch(Slot,Destination,Watch) || !SaveShelfFile(Destination/TEXT("Shelf.json"),Meta.dump()))
@@ -158,6 +163,23 @@ void ACoralHUD::RestoreShelfView()
         Say(TEXT("Loaded watch. Could not index the previous autosave."));
     Shelf.ForkID.Reset();
     auto View=Shelf.View;
+    Chart.Hidden=Chart.Expanded=Chart.Snapshot=false;
+    Chart.Following=INDEX_NONE;
+    const auto Options=View["options"];
+    if(Options.object())
+    {
+        const auto Flag=[&](const char* Key,bool& Value)
+        {
+            const auto Saved=Options[Key];
+            if(Saved.has() && Saved.value->Type==EJson::Boolean) Value=Saved.b();
+        };
+        Flag("labels",Chart.Labels); Flag("orbits",Chart.Orbits); Flag("trails",Chart.Trails);
+        Flag("threats",Chart.Denial); Flag("counterspace",Chart.Space); Flag("weather",Chart.Weather);
+        Flag("coverage",Chart.Coverage);
+        Globe.Latitude=FMath::Clamp(View["lat"].n(Globe.Latitude),-90.,90.);
+        Globe.Longitude=FMath::Clamp(View["lon"].n(Globe.Longitude),-180.,180.);
+        MapZoom=float(FMath::Clamp(View["zoom"].n(MapZoom),.125,4.));
+    }
     if(!View.object() || Page==Screen::End) return;
     const int SavedPir=int(View["pir"].n()), SavedAsset=int(View["asset"].n()), SavedShot=int(View["shot"].n(-1));
     if(SavedAsset>=0 && SavedAsset<int(Game.assets.size())) Asset=SavedAsset;
@@ -165,9 +187,9 @@ void ACoralHUD::RestoreShelfView()
     if(SavedPir>=0 && SavedPir<int(Game.pirs.size())) Pir=SavedPir;
     for(auto Target:{Screen::Desk,Screen::Plan,Screen::Log,Screen::Image,Screen::Report})
         if(int(Target)==View["tab"].n()) Page=Target;
-    ResumeRate=1;
-    for(int I=1;I<int(UE_ARRAY_COUNT(Rates));++I)
-        if(I==View["rate"].n()) ResumeRate=I;
+    // Loading a snapshot always resumes forward at the normal speed.
+    Orbital=Game.assets[Asset].field<0;
+    Rate=ResumeRate=1;
 }
 
 void ACoralHUD::CloseShelfEditor(bool Apply)
@@ -245,7 +267,13 @@ bool ACoralHUD::ShelfInput()
     if(Shelf.Editor || Shelf.Dismissing) { Shelf.Dismissing=false; Click=false; return true; }
     if(Work.Editor || Work.Dismissing || Pending>=0) return Page==Screen::Shelf;
     auto Key=[this](FKey K) { return PlayerOwner->WasInputKeyJustPressed(K); };
-    if(Key(EKeys::F5) && Started && Page!=Screen::Brief && !(Page==Screen::Shelf && Shelf.FromBrief))
+    const auto Either=[this](FKey Left,FKey Right) {
+        return PlayerOwner->IsInputKeyDown(Left) || PlayerOwner->IsInputKeyDown(Right);
+    };
+    const bool SaveKey=Key(EKeys::S) &&
+        (Either(EKeys::LeftCommand,EKeys::RightCommand) || Either(EKeys::LeftControl,EKeys::RightControl)) &&
+        !Either(EKeys::LeftAlt,EKeys::RightAlt) && !Either(EKeys::LeftShift,EKeys::RightShift);
+    if((SaveKey || Key(EKeys::F5)) && Started && Page!=Screen::Brief && !(Page==Screen::Shelf && Shelf.FromBrief))
     {
         SaveSnapshot(TEXT("Quick save   /   ")+Clock(Game.now),true);
         return true;
@@ -325,7 +353,7 @@ void ACoralHUD::DrawShelf()
     }
     const int Count=Shelf.Rows.Num();
     Fill(L,T+689,Width,1,Rule);
-    Label(TEXT("F5   Quick save      /      F9   Load last quick save"),L,T+722,15,Fog,2);
+    Label(TEXT("F5, Ctrl+S or Cmd+S   Quick save      /      F9   Load last quick save"),L,T+722,15,Fog,2);
     Label(Count?Num(Shelf.Offset+1)+TEXT(" – ")+Num(FMath::Min(Shelf.Offset+ShelfPageSize,Count))+TEXT("   /   ")+Num(Count):TEXT("0 watches"),
         R-254,T+722,16,Fog,2,2);
     if(Shelf.Offset>0 && Button(TEXT("Previous"),R-226,T+710,108,42)) Shelf.Offset=FMath::Max(0,Shelf.Offset-ShelfPageSize);

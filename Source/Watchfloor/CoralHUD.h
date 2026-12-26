@@ -13,6 +13,9 @@
 #include "CoralHUD.generated.h"
 
 class ACameraActor;
+class UAudioComponent;
+class USoundWaveProcedural;
+namespace WatchFX { struct Mixer; }
 class UMaterialInstanceDynamic;
 
 UCLASS()
@@ -51,15 +54,21 @@ private:
         bool Labels=true, Orbits=true, Trails=true, Denial=false, Space=false, Weather=false, Coverage=true, Expanded=false, Details=false;
         int Revision=-1, Count=-1;
         double Time=-1;
-        FString Directory;
+        FString Directory, FollowSlot;
+        int32 Following=INDEX_NONE;
+        float NextPan=0.f;
+        bool Hidden=false, Snapshot=false;
         wf::J Data;
     } Chart;
     void RefreshChart(bool Details);
     void PlotLayers(float X,float Y,float Width,float Height);
     void ChartTools(float X,float Y,float Width);
+    void TrackCollector();
+    void MoveMap(float X,float Y,float Width,float Height);
     void DrawIntercept();
     void BeginWatch(bool Resume);
     void ReviewTime(double T);
+    void ReturnToLatest();
     enum class Screen { Brief, Desk, Plan, Feed, Image, Report, End, Menu, Log, Shelf, Hangar, Exhibit, Airfields };
     Screen Page=Screen::Brief, ReturnTo=Screen::Desk;
     wf::Sim Game;
@@ -94,7 +103,8 @@ private:
     // Review is available from the title screen, separate from a watch.
     struct FFieldReview
     {
-        int32 Field=0, View=0;
+        int32 Field=0, View=0, Coast=0;
+        bool Coastal=false;
         double Magnification=1.;
         FVector2D Shift{0.,0.};
         bool Hide=false;
@@ -107,17 +117,71 @@ private:
     void Requirements(float X,float Y,float Width);
     void Tasking(float X,float Y,float Width);
     void DrawSensor();
+    int CollectorCursor=INDEX_NONE;
+    bool FeedGrid=false;
+    bool SensorInfo=false, SiteGuide=false;
+    float SensorBottom=0;
+    bool DrawSensorPanel(const wf::Camera& C);
+    void DrawSensorDetail(const wf::Camera& C);
+    bool DrawSiteGuide(const wf::Camera& C);
+    TArray<int32> FeedTargets(const wf::Camera& C) const;
+    void CycleFeedTarget(int Step);
+    void ChooseCollector(int Index);
+    bool FeedShortcuts();
+    void DrawCollectors();
+    bool DrawFeedSelection(const wf::Camera& C);
     void DrawImages(bool Send);
     void DrawEnd();
     void DrawMenu();
+    void BeginRadio();
+    void EndRadio();
+    void SilenceRadio();
+    void PlayRadio(const wf::J& Call,double Wall);
+    void UpdateRadio();
+    void UpdateFieldSound();
+    void StopFieldSound();
+    void SoundShutter();
+    TSharedPtr<WatchFX::Mixer> FieldMixer;
+    TWeakObjectPtr<UAudioComponent> FieldOutput, ClickOutput;
+    TWeakObjectPtr<USoundWaveProcedural> FieldStream;
+    int32 JetLevel=55, AmbientLevel=0, SoundSource=INDEX_NONE;
+    double ClickUntil=0., SoundPoll=0., SoundTime=0., LastWeather=-1.;
+    bool WasFlying=false;
+    void RadioOptions(float X,float Y);
+    TWeakObjectPtr<UAudioComponent> RadioOutput;
+    TArray<uint8> RadioBank;
+    FString RadioSubtitle;
+    double RadioUntil=0, RadioHide=0, RadioPoll=0, RadioTime=0;
+    int32 RadioLevel=70, RadioLastAsset=INDEX_NONE, RadioRate=0;
+    bool RadioCaptions=true, RadioFault=false, RadioEnabled=false;
     void OpenSensor(int Index);
     void ResetLens();
+    void ChangeSight(bool Return);
+    void ToggleTracking();
+    void ToggleTraffic();
+    bool FollowingTraffic=false;
+    bool ViewingAhead=false;
     void Advance(double To);
     void PointCamera(const wf::Camera& Sample);
     void Capture();
     void OnFrame(int32 Width,int32 Height,const TArray<FColor>& Pixels);
     void PickShot(int Index);
     void RunPreview();
+    bool MenuQA=false, TrafficQA=false, TransitionQA=false, SensorQA=false;
+    int32 MenuStep=0, MenuFrame=0, TrafficMask=0;
+    void RunMenuCheck();
+    void RunTrafficCheck();
+    bool BlueQA=false;
+    FString BlueHidden;
+    TArray<wf::J> BlueModels;
+    void RunBlueCheck();
+    bool RadioQA=false;
+    int32 RadioChecked=0, RadioCheckedBytes=0;
+    void RunRadioCheck();
+    bool MapQA=false;
+    void RunMapCheck();
+    void RunTransitionCheck();
+    void RunSensorCheck();
     void Fill(float X,float Y,float Width,float Height,FLinearColor Color);
     void Stroke(float X,float Y,float X2,float Y2,FLinearColor Color,float Thickness=1);
     void Label(const FString& String,float X,float Y,float Size,FLinearColor Color,int Face=0,int Align=0,float Cap=0);

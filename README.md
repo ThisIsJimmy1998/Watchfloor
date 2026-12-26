@@ -30,15 +30,27 @@ Each field uses one shared visual departure along its runway. The underlying rul
 | Layers | Toggle labels, satellite paths, trails, reach, forecast and scenario overlays |
 | Arrows / right drag in the feed | Steer the camera |
 | Scroll / + / − | Change the field of view |
-| R / L / M | Reset, toggle tracking, cycle available modes |
+| V / R | Look freely within range / return to the assigned view |
+| L / M | Toggle tracking or heading hold / cycle available sensor modes |
+| T | Follow local traffic while holding at an airfield |
+| Tab | Choose a collector with the arrows and press Enter to switch |
+| Comma / period | Select the previous or next eligible cue |
+| I / B / G | Show sensor information, frame the site or toggle the grid |
 | C / H | Capture an image / hide the feed controls |
 | F | Mark a fix on eligible moving imagery |
-| F5 / F9 | Save a snapshot / load a copy of the latest quick save |
+| H / P on the chart | Hide chart controls / save a separate chart still |
+| + / − / 0 in Imagery | Zoom in, zoom out or fit. Use the arrows to pan when magnified |
+| F5, Command+S or Control+S | Save a snapshot |
+| F9 | Load a copy of the latest quick save |
 | Esc | Back or menu, with alert filters, saved watches and the aircraft hangar |
+
+Choose **Follow** on the chart to track a collector. Pan to stop following. **Surface** opens an aircraft’s forward view when it is available. **Sensor** opens the satellite view. The chart’s **Layers** menu includes **Theatre** and **Orbit** presets. Each uses the native north-up projection.
+
+Use the menu to adjust radio volume, captions, jet noise and ambient sounds separately. The jet volume starts at 55%. Ambient effects, including the shutter, start off. The original tower and crew dialogue follows the watch. Pausing, replaying an earlier decision or switching away from the live feed ends a call.
 
 ### Saved watches
 
-The player saves after actions, at minute boundaries and on exit. A named save preserves the exercise, decision log, captured PNGs and their calibration. Loading it creates a working copy. The saved-watches panel can recover the previous working watch. Replay is read-only until you return to the latest time. Older browser saves and saves from the first native prototype use other formats.
+The player saves after actions, at minute boundaries and on exit. A named save preserves the exercise, decision log, captured PNGs and their calibration. Loading it creates a working copy. A watch saved during replay reopens at the latest time reached, at 1×. A finished watch opens in the debrief. Snapshots also retain the chart layers. The saved-watches panel can recover the previous working watch. Replay is read-only until you return to the latest time. Older browser saves and saves from the first native prototype use other formats.
 
 Editor builds use `Saved/Operations`. Packaged builds use Unreal's per-user Watchfloor saved directory. Tests use a separate `Saved/QA/Run` tree.
 
@@ -51,20 +63,20 @@ Editor builds use `Saved/Operations`. Packaged builds use Unreal's per-user Watc
 
 The game is a fictional exercise. Public orbit data does not establish real sensor capabilities or operational availability. The navigation and sensor imagery is a reconstruction. Thermal and radar treatments are illustrative. Weather aloft is sampled from the exercise model, with approximations across wide frames. Evidence is saved at the game viewport resolution. Zooming a saved PNG cannot recover detail beyond its pixel grid.
 
-## Local scenery and aircraft in 1.4
+## Local scenery and aircraft in 1.5
 
-Select **Airfield review** on the title screen to inspect the fields before starting a watch. Use **1**, **2** or **3** to switch fields, **Tab** to switch views, **H** to hide controls and **Esc** to return.
+Select **Airfield review** on the title screen to inspect the fields before starting a watch. Use **1**, **2** or **3** to switch fields, **Tab** to switch views, **H** to hide controls and **Esc** to return. Press **C** to inspect six coastal areas. Use **1–6** or **Tab** to change locations, the arrows and wheel to pan and zoom, and **R** to reset. Press **C** again to return to the fields. This review leaves the watch untouched.
 
 Nine georeferenced textures keep ground detail aligned with Unreal’s terrain and water as the camera turns. The [source and coverage guide](Tools/Geography/README.md) distinguishes the measurements from the artwork.
 
 - At Andersen the coastal slopes use NOAA ground heights. Laser intensity adds detail to the satellite colour. The steepest slopes use vertical layers of weathered rock. Breaking waves follow the mapped coast. Looking back late in the climb reveals the runway plateau and cliff face. The camera continues climbing above the runway datum as the sea drops away beneath it.
 - Basa and Bautista each have an 8,192 × 4,096 ground texture and 12,300 mapped building footprints before clearances. Pitched roofs, walls and windows pick up the light as the camera moves. Crop boundaries and planting rows are estimates.
-- The three fields share new tree models with shadows under the crowns, roads that follow the ground and worn taxiways. The hardstands at Andersen have slab patches, tyre traces and drains.
-- Fiery Cross and Scarborough water colour follows satellite-derived shallow depths where available. The Yulin basins have distinct quays and shore buildings. Moving craft and activity belong to the exercise.
+- The distant ridges at all three fields follow the original elevation samples more closely. The fields share tree models with shadows under the crowns, roads that follow the ground and worn taxiways. The hardstands at Andersen have slab patches, tyre traces and drains.
+- Fiery Cross and Scarborough water colour follows satellite-derived shallow depths where available. The Yulin basins have distinct quays and shore buildings. At Basco the roads and roofs follow the local street and building data. Heights over Yulin and Yalong Bay guide the density of the woodland. Moving craft and activity belong to the exercise.
 
-[Google Earth bookmarks](Review/AirfieldViews.kml) use the centres of the three airfield inspections in the Metal test. The [coastal bookmarks](Review/CoastalViews.kml) open six shoreline views for checking the scenery. The [comparison guide](Tools/Geography/README.md#comparing-the-airfields-in-google-earth-pro) gives each camera width and frame number. Updates include the inland river at Basa, a shaded passenger hall at Bautista and the pale pavement and service roads at Andersen.
+[Google Earth bookmarks](Review/AirfieldViews.kml) use the centres of the three airfield inspections in the Metal test. The [coastal bookmarks](Review/CoastalViews.kml) open six shoreline views for checking the scenery. The [offshore bookmarks](Review/OffshoreViews.kml) mark three areas of open sea. The channel islands in the barrier exercise are fictional and provide the shore connection used by the original game. The [comparison guide](Tools/Geography/README.md#comparing-the-airfields-in-google-earth-pro) gives each camera width and frame number. Updates include the inland river at Basa, a shaded passenger hall at Bautista and the pale pavement and service roads at Andersen.
 
-In the Blue hangar, select an aircraft and use **Wheels** to inspect its gear. The MQ-9A propeller, gear doors, visiting aircraft, Red fighter departures and ship wakes use articulated parts or time-dependent materials. The player also draws the watch’s background patrols where the camera can see them.
+In the Blue hangar, select an aircraft and use **Wheels** to inspect its gear. The MQ-9A propeller, gear doors, visiting aircraft, Red fighter departures and ship wakes use articulated parts or time-dependent materials. Other Blue departures use the same five aircraft types, including the moving gear. A live aircraft never sees a duplicate of itself. The player also draws the watch’s background patrols where the camera can see them. The yard uses the original coach, passenger and vehicle artwork. The shipyard includes separate dry-dock mounts, cabin lights and cargo configurations. Surface traffic uses 45 fishing-boat size and paint combinations.
 
 [Unedited gameplay frames](Review/README.md) include the three new apron views and separate north-up inspections. There is no Google Earth imagery in the game. The local comparisons helped check the broad layout. Airfield details, clouds, repetitive vegetation, coast transitions and instrument effects remain approximations.
 
@@ -84,7 +96,13 @@ python3 Tests/frames.py "$(cat Saved/QA/PackageTest.txt)/Player/Saved/QA/Run"
 
 The pixel checks require NumPy and Pillow. The command-line checks compare the preserved rules to the source revision, exercise both watch sizes in Apple JavaScriptCore and compare complete generated worlds. The 49 player views in the Metal test use seeds 42, 38 and 17, render all ten types of requirement, check the launch cutoff, save and restore evidence, transmit a report and inspect the debrief. A control render repeats the same camera view with the terrain texture disabled to check its contribution on the GPU. The packaging script produces `dist/Watchfloor Native Mac.zip`. The last two commands exercise the actual archived app in an isolated directory.
 
-For a longer graphics check, add `--variants` to both the rendering and frame-check commands. The extra 44 frames use watch opportunities for all 30 exercise answers. The test samples ground roll, gear movement, a UAV departure and a moving cruiser. See [the gallery notes](Review/README.md) for the 4K checks. Run `python3 Tests/asset_scope.py` to write a local coverage report including exercise spoilers in `Saved/QA`.
+Run `Tests/verify-player.sh` for all the editor checks in sequence. Use `Tests/verify-player.sh map blue` to test specific features. The independent editor tests in `Tests/menu-check.sh`, `Tests/map-render.sh`, `Tests/blue-render.sh`, `Tests/traffic-render.sh`, `Tests/sensor-render.sh`, `Tests/transition-render.sh` and `Tests/radio-render.sh` each create a private watch or review session. Run one at a time. Set `PYTHON` to the Python interpreter with NumPy and Pillow. The radio test queues the actual speech without using the speakers or changing the player's settings.
+
+After running the map and transition checks, use `node Tests/save-history.mjs` to replay the native test histories with the original save code and compare the resulting decisions, imagery, reports and debrief. Use `node Tests/air-weather.mjs --generated` to check weather, daylight and camera access against a newly generated exercise. Both checks leave player saves untouched.
+
+To repeat these controls and animation checks with the signed app, run `Tests/shipping-suites.sh`. It verifies the signature and runs eight tests in a private directory. The five scalable tests also support `Tests/shipping-suites.sh --uhd`. Run a single test with a command such as `Tests/shipping-suites.sh --uhd traffic`. Each run records the SHA-256 of the tested ZIP alongside the captures. Use `WATCHFLOOR_ARCHIVE` to select a previous package.
+
+For a longer graphics check, add `--variants` to both the rendering and frame-check commands. The extended check renders 97 frames, including 44 views of the 30 exercise answers. The test samples ground roll, gear movement, a UAV departure and a moving cruiser. See [the gallery notes](Review/README.md) for the 4K checks. Run `python3 Tests/asset_scope.py` to write a local coverage report including exercise spoilers in `Saved/QA`.
 
 This build is locally signed and has not been notarized for distribution. The tests cover specific watches and boundary conditions. They do not certify every possible playthrough or establish photographic or survey accuracy.
 

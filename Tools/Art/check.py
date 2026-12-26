@@ -13,6 +13,25 @@ from traffic import ASSETS as TRAFFIC_ASSETS
 HERE = Path(__file__).resolve().parent
 # X length, Y width, Z height in metres. Anchors include mast and root embedment.
 DIMENSIONS = {
+    'sweep_male': (.134, 2.696, 2.692),
+    'sweep_mq9': (.154, 3.113, 3.109),
+    'sweep_uav': (.114, 2.298, 2.300),
+    'sweep_kc130': (.204, 4.120, 4.120),
+    'dock_staging': (29.6, 150.14, 13.1),
+    'amphib_storm': (237.4, 36.33, 46.3),
+    'bulk190': (190.745, 32.184, 32.6),
+    'bulk200': (200.745, 32.184, 32.6),
+    'bulk225': (225.745, 32.184, 32.6),
+    'barge': (60.397, 20.148, 8.482),
+    'missileboat': (43., 12.1, 13.),
+    'offshore_deck': (71.04, 59., 45.7),
+    'offshore_antenna': (8., .8, 3.),
+    'reef_launcher': (12.014, 3.84, 6.381),
+    'yard_coach0': (11., 2.57, 3.42),
+    'yard_coach1': (11., 2.57, 3.42),
+    'yard_coach2': (11., 2.57, 3.42),
+    'yard_vehicle': (6.8, 2.57, 2.94),
+    'yard_cradle': (3.8, 2.4, 2.21),
     'transport': (33., 39.08, 11.09),
     'falcon': (15.04, 10.03, 5.07),
     'hangar': (59.32, 37.48, 15.06),
@@ -45,8 +64,27 @@ def inspect(path):
     if name in DIMENSIONS:
         measured = np.ptp(p,axis=0)[[0,2,1]]
         assert np.max(np.abs(measured-DIMENSIONS[name]))<.025, (name,measured)
+    if name.startswith('sweep_'):
+        alpha = np.frombuffer(data, 'u1', 24*n, 12).reshape(n, 24)[:,20]
+        assert n==(1944 if name=='sweep_kc130' else 972)
+        assert alpha.min()==0 and alpha.max()==209 and len(np.unique(alpha))>24
+        assert np.allclose(p[:n//2,0], -p[n//2:,0])
+        assert np.allclose(p[:n//2,1:], p[n//2:,1:])
+    if name.startswith('fishing'):
+        size = int(name[len('fishing'):] or 0)//15
+        assert abs(np.ptp(p[:,0]) - (24,30,38)[size])<.025, name
+    slots = np.frombuffer(data, 'u1', 24*n, 12).reshape(n, 24)[:, 22:]
+    if np.any(slots[:,0] >= 128):
+        assert np.all((slots[:,0]>=128) & (slots[:,0]<=133)), name
+        rooms = slots[:,1]
+        assert np.all(slots[rooms>0,0]==130), name
+        assert np.all((rooms[a]>0)==(rooms[b]>0)) and np.all((rooms[a]>0)==(rooms[c]>0)), name
     if name in ('falcon','transport','dragon','hangar'):
         assert abs(p[:,1].min()) < .002, ('Ground contact',name)
+    if name.startswith('yard_'):
+        assert abs(p[:, 1].min()) < .0001 and np.abs(p[:, [0, 2]].max(axis=0) + p[:, [0, 2]].min(axis=0)).max() < .0001
+    if name.startswith('yard_passenger'):
+        assert abs(p[:, 1].max() - 1.66) < .0001 and np.max(np.hypot(p[:, 0], p[:, 2])) <= .25001
     if name == 'edge_light':
         assert 9 in data[35:12+n*24:24]
     return ni//3
@@ -76,7 +114,11 @@ if __name__ == '__main__':
         'kc130_prop', 'e3_dome', 'airlinerblue', 'airlineryellow', 'airlinerred', 'commuter'))
     exhibits = {'ex_' + name for name in ('array','beam','dome0','dome1','flag','laser','laser_lights','pack','radar','sam','sam_lights','scope0','scope1')}
     visitors.update({'flyby_patrol','flyby_male','flyby_hale','flyby_male_rotor','flyby_hale_rotor'})
-    assert set(ASSETS).union(DIMENSIONS, BASIN_ASSETS, DRAGON_ASSETS, TRAFFIC_ASSETS, {"fac", "submarine", "wreck"}, blue, exhibits, visitors) == {f.stem for f in files}
+    visitors.update({'reef_decoy','reef_decoy_flat','reef_uav_body','reef_uav_prop',
+                     'reef_uav_nose','reef_uav_port','reef_uav_starboard'})
+    visitors.update({'yard_passenger0', 'yard_passenger1'})
+    fishing = {'fishing' + str(i) for i in range(1,45)}
+    assert set(ASSETS).union(DIMENSIONS, BASIN_ASSETS, DRAGON_ASSETS, TRAFFIC_ASSETS, {"fac", "submarine", "wreck"}, blue, exhibits, visitors, fishing) == {f.stem for f in files}
     triangles = sum(inspect(f) for f in files)
     print('Verified',len(files),'meshes and',triangles,'triangles')
     if args.blender:

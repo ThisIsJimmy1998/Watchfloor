@@ -101,12 +101,50 @@ namespace BankScenery
         }
     };
 
+
+    // Only the exposed bank has surf. Here the 21 m and deeper WFL1 cells
+    // form one connected open sea, separate from every lagoon head.
+    // Measure the distance through the uniform part of the water mesh.
+    // Its offshore skirt is all deep water. UV0.x remains negative and
+    // stores the first 4 km inland as -5..-1, leaving depth in y intact.
+    void OceanDistance(FProcMeshSection& Sea)
+    {
+        auto& V=Sea.ProcVertexBuffer;
+        const int32 N=FMath::RoundToInt(FMath::Sqrt(double(V.Num())));
+        if(N<5 || N*N!=V.Num()) return;
+        const int32 K=(N/2)*N+N/2;
+        const double DX=(V[K+1].Position.X-V[K].Position.X)*.00001;
+        const double DY=(V[K+N].Position.Y-V[K].Position.Y)*.00001;
+        if(DX<=0. || DY<=0.) return;
+        const double Diagonal=FMath::Sqrt(DX*DX+DY*DY);
+        for(auto& P:V) P.UV0.X=P.UV0.Y>=21.?-5.:-1.;
+        // Two eight-neighbour sweeps. The mesh is built once per visit.
+        for(int32 Direction:{1,-1})
+        {
+            const int32 Step=Direction*N;
+            for(int32 Row=1;Row<N-1;++Row)
+            {
+                const int32 Base=(Direction>0?Row:N-1-Row)*N;
+                for(int32 Col=1;Col<N-1;++Col)
+                {
+                    const int32 A=Base+(Direction>0?Col:N-1-Col);
+                    double& D=V[A].UV0.X;
+                    if(D<=-5.) continue;
+                    D=FMath::Min(D,V[A-Direction].UV0.X+DX);
+                    D=FMath::Min(D,V[A-Step].UV0.X+DY);
+                    D=FMath::Min(D,FMath::Min(V[A-Step+1].UV0.X,V[A-Step-1].UV0.X)+Diagonal);
+                }
+            }
+        }
+    }
+
     // Scarborough remains completely submerged. Retain both the measured
     // survey soundings and the original fallback depths used by M_Water.
     // The illustrative sand tongues and darker coral ridges follow the
     // local slope and stay in the same place across recentered views.
     void Shoal(FProcMeshSection& Sea,const FCoastGrid& Survey,FVector Shift)
     {
+        OceanDistance(Sea);
         const FLinearColor Sand=Surface(0x759986);
         const FLinearColor Coral=Surface(0x235e63);
         const FLinearColor Flat=Surface(0x35aaa6);
@@ -140,13 +178,69 @@ namespace BankScenery
         }
     }
 
-    bool Islands(FFlightWorld& World,bool Batan)
+    // The exercise's island and the reported line are separate cues.
+    // Find their visual join against the same triangles the sea uses.
+    struct FChannelLine
+    {
+        FVector2D Offset;
+        bool Present;
+        double Shore=2000.;
+        FVector2D Start() const { return Offset+FVector2D(-40.,-142.); }
+        static FVector2D Direction() { return FVector2D(-1460.,-142.).GetSafeNormal(); }
+        void Edge(FVector2D A,FVector2D B)
+        {
+            if(!Present) return;
+            const FVector2D U=Direction(),V=B-A;
+            const double Det=FVector2D::CrossProduct(U,V);
+            if(FMath::Abs(Det)<1.e-6) return;
+            const double T=FVector2D::CrossProduct(A-Start(),V)/Det;
+            const double J=FVector2D::CrossProduct(A-Start(),U)/Det;
+            if(T>0. && T<Shore && J>=0. && J<=1.) Shore=T;
+        }
+        void Draw(FFlightWorld& World) const
+        {
+            if(!Present || Shore<50. || Shore>=2000.) return;
+            const FVector2D U=Direction(),V(-U.Y,U.X);
+            const double Yaw=FMath::RadiansToDegrees(FMath::Atan2(-U.Y,-U.X));
+            const auto At=[&](double Along,double Across,double Up)
+            {
+                const auto XY=Start()+Along*U+Across*V;
+                return FVector(XY.X,XY.Y,Up);
+            };
+            const int32 Count=FMath::Max(1,FMath::RoundToInt((Shore-3.)/12.));
+            const double Step=(Shore-3.)/Count;
+            for(int32 I=0;I<Count;++I)
+                World.LoadModel(TEXT("pontoon"),At((I+.5)*Step,0.,-2.),Yaw,Step/12.);
+            // Set the shore termination into the slope. The two short
+            // dark fittings are decorative and have no gameplay state.
+            World.Box(At(Shore+3.8,0.,-.23),{4.1,3.2,3.4},Surface(0x99927e),Yaw);
+            for(double Side:{-1.,1.}) for(int32 I=0;I<14;++I)
+            {
+                const double T=I/13.;
+                World.Box(At(Shore-3.6+T*6.8,Side*(1.39-.45*T),-1.39+T*T*2.59),
+                          {.72,.16,.24},Surface(0x443f36),Yaw);
+            }
+            UE_LOG(LogTemp,Display,TEXT("Watchfloor island, %d floating sections joined at %.2f m"),Count,Shore);
+        }
+    };
+
+    bool Islands(FFlightWorld& World,bool Batan,FChannelLine Line={{0.,0.},false})
     {
         auto* Water=SurfaceMesh(World.Root(),TEXT("M_Water"));
         auto* Land=SurfaceMesh(World.Root(),TEXT("M_Land"));
         if(!Water || !Land) return false;
         const auto* Ground=Land->GetProcMeshSection(0);
         FProcMeshSection Sea=*Water->GetProcMeshSection(0);
+        if(!Batan && !Line.Offset.IsNearlyZero())
+        {
+            // Carry the closely spaced wave vertices along with the scene.
+            Sea.SectionLocalBox.Init();
+            for(auto& V:Sea.ProcVertexBuffer)
+            {
+                V.Position+=FVector(Line.Offset.X,Line.Offset.Y,0.)*100.;
+                Sea.SectionLocalBox+=V.Position;
+            }
+        }
         FShoreBand Band(Sea);
         if(Band.Rows<2) return false;
         FRandomStream Drift(Batan?39941:85879);
@@ -178,10 +272,11 @@ namespace BankScenery
                 }
                 if(Count!=2) continue;
                 Band.Segment(Ends[0],Ends[1],Dry);
+                Line.Edge(Ends[0],Ends[1]);
                 if(Stones>=520 || (Ends[1]-Ends[0]).SizeSquared()<22. ||
                    Drift.FRand()>(Batan?.35f:.68f)) continue;
                 const auto Q=FMath::Lerp(Ends[0],Ends[1],double(Drift.FRand()));
-                if(Q.SizeSquared()>3100.*3100.) continue;
+                if((Q-Line.Offset).SizeSquared()>3100.*3100.) continue;
                 if(Batan && Q.X>450. && Q.X<890. && Q.Y>-190. && Q.Y<155.) continue;
                 const float Exposure=FMath::PerlinNoise2D(Q/155.);
                 if(Exposure<-.04f) continue;
@@ -196,7 +291,7 @@ namespace BankScenery
             // barycentric weights. Keep steep faces, beaches, Basco's
             // existing settlement and the full graded runway clear.
             if(Trees>=4300 || Drift.FRand()>(Batan?.12f:.28f)) continue;
-            if(FMath::Abs(P[0].X)>3150. || FMath::Abs(P[0].Y)>3150.) continue;
+            if(FMath::Abs(P[0].X-Line.Offset.X)>3150. || FMath::Abs(P[0].Y-Line.Offset.Y)>3150.) continue;
             if(Batan && P[0].X>165. && P[0].X<3070. && P[0].Y>-1190. && P[0].Y<1590.) continue;
             const FVector Normal=FVector::CrossProduct(P[1]-P[0],P[2]-P[0]).GetSafeNormal();
             if(FMath::Abs(Normal.Z)<.74) continue;
@@ -213,6 +308,7 @@ namespace BankScenery
                 Scale*1.26,Scale*(Tall?.82:.67));
             ++Trees;
         }
+        Line.Draw(World);
         Band.Finish(Batan);
         Water->SetProcMeshSection(0,Sea);
         Grove.Submit(World.Root(),LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Solid.M_Solid")));
@@ -231,7 +327,28 @@ void BankArt(const FBackdrop& W,const FCoastGrid& Survey,int Site)
     Water->SetProcMeshSection(0,Sea);
 }
 
-bool BashiArt(FFlightWorld& World)
+// Both views of an anchored line refer to the same fictional island.
+bool HasChannelShore(const wf::Camera& C)
 {
-    return BankScenery::Islands(World,false);
+    return C.key=="BARRIER" && (C.data["part"].s()!="moving" || C.variant=="true");
+}
+
+FVector ChannelOrigin(const wf::Camera& C)
+{
+    return {C.data["dx"].n(),C.data["dz"].n(),0.};
+}
+
+bool BashiArt(FFlightWorld& World,const wf::Camera& C)
+{
+    const auto P=ChannelOrigin(C);
+    const auto IncludesLine=[](const wf::J& Group)
+    {
+        if(Group["scene"].s()!="BARRIER") return false;
+        for(const auto& O:Group["objects"].items())
+            if(O["kind"].s()=="boom") return true;
+        return false;
+    };
+    bool Draw=IncludesLine(C.data);
+    for(const auto& Group:C.data["neighbors"].items()) Draw|=IncludesLine(Group);
+    return BankScenery::Islands(World,false,{{P.X,P.Y},Draw});
 }

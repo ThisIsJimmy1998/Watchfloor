@@ -126,31 +126,28 @@ void BlueRigGear(FBlueHangar& State)
     }
 }
 
-void BlueMotion(FBlueHangar& State,double Delta,bool WheelCommand=false)
+void BlueSignals(FBlueHangar& State,double T,double Angle,bool Running)
 {
-    if(!State.Paused) State.MotionTime+=Delta;
-    const double T=State.MotionTime;
-    // The gallery deliberately spins more slowly than the in-flight blur.
     if(auto* Prop=State.Prop.Get())
-        Prop->SetRelativeRotation(FRotator(0.,0.,FMath::RadiansToDegrees(FMath::Fmod(T*18.,2.*UE_PI))));
+        Prop->SetRelativeRotation(FRotator(0.,0.,FMath::RadiansToDegrees(FMath::Fmod(Angle,2.*UE_DOUBLE_PI))));
     const double Beat=FMath::Fmod(T,1.2);
     const bool White=(Beat>.55 && Beat<.62) || (Beat>.70 && Beat<.77);
-    BlueLamp(State.Plane.Get(),BluePosition,!White);
-    BlueLamp(State.Plane.Get(),BlueWingFlash,White);
-    BlueLamp(State.Plane.Get(),BlueCrownFlash,Beat<.12);
+    BlueLamp(State.Plane.Get(),BluePosition,Running && !White);
+    BlueLamp(State.Plane.Get(),BlueWingFlash,Running && White);
+    BlueLamp(State.Plane.Get(),BlueCrownFlash,Running && Beat<.12);
+    BlueLamp(State.Plane.Get(),BlueTail,Running);
+}
 
+void BlueGearPose(FBlueHangar& State,double Down)
+{
     // Match blue-aircraft.js in Unreal's forward/right/up basis. Nose legs
     // fold aft. The Reaper's splayed mains sweep back and the others roll
     // inboard. Hide the castings at full stow so no doors pierce the skin.
-    const double Target=State.Wheels?1.:0.;
-    if(State.GearPosition==Target || (State.Paused && !WheelCommand)) return;
-    State.GearPosition=State.Paused?Target:FMath::FInterpConstantTo(State.GearPosition,Target,Delta,.65);
     if(!State.Legs[0].IsValid())
     {
-        if(State.Gear.IsValid()) State.Gear->SetVisibility(State.Wheels);
+        if(State.Gear.IsValid()) State.Gear->SetVisibility(Down>.5);
         return;
     }
-    const double Down=FMath::SmoothStep(0.,1.,State.GearPosition);
     const double Fold=FMath::RadiansToDegrees(1.-Down);
     const bool Reaper=State.Selected==0;
     for(int32 I=0;I<3;++I)
@@ -163,5 +160,17 @@ void BlueMotion(FBlueHangar& State,double Delta,bool WheelCommand=false)
         else if(Reaper) Leg->SetRelativeRotation(FRotator(-Fold*1.616,Side*Fold*.65,0.));
         else Leg->SetRelativeRotation(FRotator(0.,0.,Side*Fold*1.51));
     }
+}
+
+void BlueMotion(FBlueHangar& State,double Delta,bool WheelCommand=false)
+{
+    if(!State.Paused) State.MotionTime+=Delta;
+    // The gallery deliberately spins more slowly than the in-flight blades.
+    BlueSignals(State,State.MotionTime,State.MotionTime*18.,true);
+    const double Target=State.Wheels?1.:0.;
+    if(State.GearPosition==Target || (State.Paused && !WheelCommand)) return;
+    State.GearPosition=State.Paused?Target:FMath::FInterpConstantTo(State.GearPosition,Target,Delta,.65);
+    const double Down=FMath::SmoothStep(0.,1.,State.GearPosition);
+    BlueGearPose(State,Down);
     BlueLamp(State.Legs[0].Get(),BluePosition,Down>.985);
 }

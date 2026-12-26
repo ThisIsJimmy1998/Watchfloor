@@ -97,6 +97,8 @@ void FrameAircraft(ACameraActor* Camera,const FBlueHangar& State,float Width,flo
 }
 }
 
+#include "World/FieldBlue.inl"
+
 void ACoralHUD::OpenHangar()
 {
     Hangar=FBlueHangar{};

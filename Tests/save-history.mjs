@@ -1,0 +1,150 @@
+// node Tests/save-history.mjs [transition ID] [map ID] after both checks. Reads QA
+// exercises only. No UI, file writes, player slots or audio devices.
+import {readdirSync,readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {execFileSync} from 'node:child_process';
+import {pathToFileURL} from 'node:url';
+import assert from 'node:assert/strict';
+import {openGame,forgetGames,shotsAt,reportsAt} from '../Rules/Engine/src/game.js';
+import {assess} from '../Rules/Engine/src/scoring.js';
+import {makeClock,returnToLatest,DEFAULT_RATE,isReplaying} from '../Rules/Engine/src/timeline.js';
+
+const dir=new URL('./',import.meta.url);
+const root=new URL('../',dir);
+const old=name=>execFileSync('git',['show','4242bba:frontend/src/'+name],{cwd:dir,encoding:'utf8'});
+const text=path=>readFileSync(new URL(path,root),'utf8');
+const json=path=>JSON.parse(text(path));
+const path=new URL('Rules/Engine/src/',root).href;
+const savedSource=old('saves.js').replaceAll("from './","from '"+path);
+const {checkShape,snapshot,summarise,fits}=await import('data:text/javascript;base64,'+Buffer.from(savedSource).toString('base64'));
+for(const key of ['game','scoring','timeline','geo']) assert.equal(text('Rules/Engine/src/'+key+'.js'),old(key+'.js'));
+const main=old('main.js');
+assert.ok(main.includes('S.clock.setRate(DEFAULT_RATE);\n  S.highWater = save.high_water; S.clock.seek(save.high_water); S.clock.play();'));
+assert.ok(main.includes('returnToLatest(S.clock, S.highWater); updateUI(true); checkpoint(); S.clock.play()'));
+assert.ok(main.includes('S.clock.seek(Math.max(S.highWater, payload.meta?.playback_time || 0))'));
+const qa=process.env.WATCHFLOOR_TEST_QA ? pathToFileURL(process.env.WATCHFLOOR_TEST_QA+'/').href : 'Saved/QA/';
+const mapId=process.argv[3]||text(qa+'MapRun.txt').trim();
+assert.match(mapId,/^[A-F0-9]{32}$/);
+const playback=qa+'MapRun/'+mapId+'/Playback/';
+const current=text(playback+'Current.txt').trim();
+assert.match(current,/^[A-F0-9]{32}$/);
+const final=json(playback+current+'/Watch.txt');
+const dirs=readdirSync(new URL(playback+'Saves/',root)).filter(n=>/^[A-F0-9]{32}$/.test(n));
+assert.equal(dirs.length,1);
+const heldPath=playback+'Saves/'+dirs[0]+'/';
+const preserved=json(heldPath+'Watch.txt'),meta=json(heldPath+'Shelf.json');
+assert.equal(preserved.time,15200);
+assert.equal(preserved.high,15479);
+assert.deepEqual(preserved.record,final.record);
+assert.equal(final.time,86400);
+assert.equal(final.high,86400);
+assert.deepEqual(preserved.hold,final.hold);
+assert.deepEqual(meta.view.options,{labels:false,orbits:false,trails:false,coverage:false,weather:true,threats:true,counterspace:true});
+const id=process.argv[2]||text(qa+'TransitionRun.txt').trim();
+assert.match(id,/^[A-F0-9]{32}$/);
+const folder=qa+'TransitionRun/'+id+'/';
+const slots=readdirSync(new URL(folder,root)).filter(n=>/^[A-F0-9]{32}$/.test(n)).map(n=>({name:n,...json(folder+n+'/Watch.txt')}));
+const completed=slots.find(s=>s.high===86400 && s.record.shots.length);
+const combat=slots.find(s=>s.record.intercepts?.length);
+assert.ok(completed && combat);
+const context={};
+runInNewContext(text('Content/Rules/watch.js'),context);
+const ask=(op,req={})=>{
+  const result=JSON.parse(context.watchRequest(JSON.stringify({op,...req})));
+  assert.ok(result.ok,result.why);
+  return result;
+};
+function model(slot,t,high=slot.high) {
+  const world=json(folder+slot.name+'/Exercise.json');
+  forgetGames();
+  const game=openGame(world,{getItem:()=>JSON.stringify(slot.record),setItem(){}});
+  const options={labels:false,orbits:true,trails:false,coverage:true,weather:false,threats:true,counterspace:true,cinematic:false};
+  const ui={options,hold:{passes:'p1',events:false},tab:'log',selected:'LEGION-6',view:'orbital'};
+  const snap=checkShape(snapshot(world,game,{t,highWater:high,rate:1000,ui}));
+  assert.equal(snap.t,t); assert.equal(snap.high_water,high);
+  assert.ok(fits(snap,world).ok);
+  assert.deepEqual(snap.log,slot.record);
+  assert.deepEqual(snap.summary,summarise(world,game,high));
+  options.labels=true;
+  assert.equal(snap.ui.options.labels,false);
+  const clock=makeClock(world.duration);
+  clock.setRate(-1000);
+  clock.seek(t);clock.play();
+  assert.ok(isReplaying(t,high));
+  returnToLatest(clock,high);clock.play();
+  assert.equal(clock.t,high); assert.equal(clock.rate,1000); assert.equal(clock.playing,high<world.duration);
+  clock.pause();clock.seek(t);
+  clock.setRate(DEFAULT_RATE);clock.seek(snap.high_water);clock.play();
+  assert.equal(clock.t,high);assert.equal(clock.rate,1);assert.equal(clock.playing,high<world.duration);
+  const boot=ask('open',{world,save:snap.log,t:clock.t});
+  assert.equal(boot.t,high);
+  assert.equal(boot.score,assess(world,game,high).score);
+  assert.deepEqual(ask('save',{t:high}).save,slot.record);
+  console.log('Legacy snapshot',slot.name,'display',t,'loaded',high,'forward 1x',clock.playing?'playing':'ended');
+  return {game,world,boot,snap};
+}
+const state=model(completed,14784);
+const {world,game,boot}=state;
+assert.equal(boot.score,22);
+assert.equal(boot.shots.length,1);
+assert.equal(boot.reports.length,1);
+assert.equal(boot.reports[0].delivery.status,'delivered');
+const after=ask('save',{t:86400});
+for(const t of [0,14784,14785,14786,20000,86399,86400]) {
+  const read=ask('read',{t,asset:'LEGION-6',pir:'PIR-3'});
+  const {ok,...debrief}=ask('assess',{t});
+  assert.equal(read.shots.length,shotsAt(game,t).length);
+  assert.equal(read.reports.length,reportsAt(game,t).length);
+  assert.deepEqual(debrief,JSON.parse(JSON.stringify(assess(world,game,t))));
+  assert.equal(read.score,debrief.score);
+  assert.deepEqual(ask('save',{t:86400}),after);
+}
+console.log('Verified seven historical views and complete debrief structures. One delivered report and one frame, score 22.');
+for(const option of ['all','p1','off']) for(const events of [true,false]){
+  ask('open',{world,save:completed.record,t:14785});
+  const hold={passes:option,events};
+  const first=ask('cue',{mode:'manual',t:14785,high:14785,hold});
+  const saved=ask('save',{t:first.t,high:first.t});
+  ask('open',{world,save:saved.save,t:first.t});
+  ask('cue',{mode:'restore',t:first.t,high:first.t,saved:saved.cues,hold});
+  assert.deepEqual(ask('save',{t:first.t,high:first.t}),saved);
+}
+console.log('All six pass/event hold combinations retain original cue and suppression state.');
+const flight=model(combat,15220);
+const asset='MQ9-3',pir='PIR-2';
+const before=ask('save',{t:combat.high});
+const intercept=before.save.intercepts[0];
+assert.deepEqual([intercept.patrol,intercept.t,intercept.responded,intercept.lossAt],['QRA-LS',15210,15255,15480]);
+for(const t of [15209,15210,15254,15255,15479,15480,16000]) {
+  const r=ask('read',{t,asset,pir});
+  assert.equal(r.intercepts.length,t>=15210&&t<15480?1:0);
+  assert.equal(r.camera.state==='lost',t>=15480);
+  assert.equal(r.score,assess(flight.world,flight.game,t).score);
+  assert.deepEqual(ask('save',{t:combat.high}),before);
+}
+const invalid=structuredClone(flight.snap);
+invalid.log.intercepts[0].responded=invalid.high_water+1;
+assert.throws(()=>checkShape(invalid));
+const pending=structuredClone(combat);
+pending.high=pending.time=15220;
+delete pending.record.intercepts[0].choice; delete pending.record.intercepts[0].responded;
+pending.record.intercepts[0].lossAt=15420;
+model(pending,15200);
+for(const t of [15220,15221]) {
+  const open=ask('read',{asset,pir,t,detectIntercept:true});
+  assert.equal(open.intercepts.length,1);
+  assert.equal(open.intercept.lossAt,15420);
+  assert.equal(open.intercept.choice,undefined);
+}
+assert.deepEqual(ask('save',{t:15221}).save,pending.record);
+console.log('Seven intercept and loss boundaries retained, with no duplicate pending challenge on live return.');
+const actualWorld=json(heldPath+'Exercise.json');
+forgetGames();
+const actual=openGame(actualWorld,{getItem:()=>JSON.stringify(preserved.record),setItem(){}});
+const saved=checkShape(snapshot(actualWorld,actual,{t:preserved.time,highWater:preserved.high,rate:1000,ui:{options:meta.view.options,hold:preserved.hold}}));
+assert.deepEqual(saved.ui.options,meta.view.options);
+assert.deepEqual(saved.log,preserved.record);
+assert.equal(saved.high_water,preserved.high);
+assert.equal(saved.t,preserved.time);
+assert.ok(fits(saved,actualWorld).ok);
+console.log('Matched all seven layers and historical state against the native snapshot and final autosave.');

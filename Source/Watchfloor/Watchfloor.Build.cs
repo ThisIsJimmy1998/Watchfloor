@@ -5,6 +5,7 @@ public class Watchfloor : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         bUseUnity = false;
+        PrivateDependencyModuleNames.Add("dr_libs");
         PublicFrameworks.Add("JavaScriptCore");
         PublicDependencyModuleNames.AddRange(new[] {
             "Core", "CoreUObject", "Engine", "InputCore", "ProceduralMeshComponent",

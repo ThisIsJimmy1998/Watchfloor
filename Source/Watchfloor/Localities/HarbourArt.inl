@@ -468,5 +468,6 @@ void HarbourArt(const FBackdrop& W,const FCoastGrid& Coast,bool West)
     if(District.Ground(West?FVector2D(-172.,32.):FVector2D(80.,-751.))<-.01) return;
     if(West) District.WesternBasin();
     else District.SurfaceBasin();
+    HainanWoods(W,Coast,West,District.Grove);
     District.Grove.Submit(W.World.Root(),LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Solid.M_Solid")));
 }

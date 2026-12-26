@@ -14,6 +14,13 @@ NAME='Andersen'
 TILE=OUT/(NAME+'.wft')
 DETAIL=OUT/(NAME+'.wfd')
 
+def coastal_flank(x,y):
+    """Sites where FlightWorld::Grade has fully returned to the DEM."""
+    side=np.maximum(-y-969.,y-620.)
+    end=np.minimum(x-3530.,np.maximum(-y-710.,y-312.))
+    return (x>=2320.)&(np.maximum(side,end)>=105.)
+
+
 def bake_dem(path):
     # Rebuild the base first so a repeated bake never resamples its own output.
     terrain.bake(GEO,OUT,NAME,terrain.FIELDS[NAME])
@@ -31,6 +38,14 @@ def bake_dem(path):
     # Keep island waterline samples. Fade back to GLO-30 at inland data voids.
     blend=ndi.distance_transform_edt(np.pad(valid,1))[1:-1,1:-1]
     w=np.where((lidar<5)&valid,1.,np.minimum(blend/12.,1.))
+    # A gap in the offshore returns is not an inland DEM boundary. On
+    # the departure cliffs, retain the valid NOAA samples right up to
+    # these holes. Blending with the older 30 m surface at those points
+    # otherwise creates spikes at the corners of adjacent lidar patches.
+    east,south=x[ix][None,:],y[iy][:,None]
+    exposed=(coastal_flank(east,south)|(east>=4055.)|(south>945.)|(south< -1608.))
+    coast=exposed&(east>2100.)&(east<6020.)&(abs(south)<2330.)
+    w=np.where(valid&coast&(lidar>=5.),1.,w)
     merged=original.copy()
     merged[tile]=np.where(valid,w*lidar+(1.-w)*original[tile],original[tile])
     mesh['z']=np.rint(merged*4)
@@ -59,13 +74,24 @@ def bake_dem(path):
     base=expand(coarse[:-1,:-1])*(1.-np.maximum(u,v))+expand(coarse[1:,1:])*np.minimum(u,v)
     base+=expand(coarse[1:,:-1])*np.maximum(v-u,0.)+expand(coarse[:-1,1:])*np.maximum(u-v,0.)
     residual=a-base
-    ok=(a.min((2,3))>-60)&(a.max((2,3))>0.)
+    # The 36 interior posts must all have direct NOAA returns. A gap
+    # restricted to the perimeter can keep the existing coarse edge.
+    covered=(a>-60.)
+    ok=covered[:,:,1:-1,1:-1].all((2,3))&(a.max((2,3))>0.)
+    residual=np.where(covered,residual,0.)
     # Avoid sculpting across the flat graded apron. Shore transition starts
     # beyond the apron except along the north and south sides.
     xx,yy=x[cols0[:-1]][None,:],y[rows0[:-1]][:,None]
-    ok&=(xx>=4055)|(yy>945)|(yy< -1608)
-    score=np.abs(residual).max((2,3))+.14*np.ptp(a,axis=(2,3))
+    # All four corners must be clear of even the feathered grade.
+    free=(xx>=4055)|(yy>945)|(yy< -1608)
+    scarp=coastal_flank(xx,yy)&coastal_flank(xx,yy+14.)
+    ok&=free|scarp
+    low=np.where(covered,a,np.inf).min((2,3))
+    score=np.abs(residual).max((2,3))+.14*(a.max((2,3))-low)
     score*=np.where((xx>3600)&(abs(yy)<1300),1.45,1.)
+    # Shoreline detail has the largest effect on the silhouette at sea
+    # level. Give it priority without increasing the 7000-cell budget.
+    score+=np.where(low<=0.,1.45,0.)
     use=ok&(score>.67)
     if use.sum()>7000:
         use&=score>=np.partition(score[use],-7000)[-7000]

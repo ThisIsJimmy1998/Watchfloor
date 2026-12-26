@@ -14,7 +14,9 @@ void ACoralHUD::DrawIntercept()
     Label(TEXT("Respond before ")+Clock(Call["lossAt"].n()),X+26,Y+114,17,Fog);
     bool Divert=Button(TEXT("Break off and return"),X+26,Y+168,263,52,1);
     if(Divert || Button(TEXT("Continue mission"),X+298,Y+168,256,52)) {
-        Game.action("respond",{Call["asset"],Divert?"retask":"proceed",Game.now}); Notify();
+        const bool OK=Game.action("respond",{Call["asset"],Divert?"retask":"proceed",Game.now});
+        Notify();
+        if(OK && Divert) Page=Screen::Plan;
     }
 }
 
@@ -65,6 +67,14 @@ void ACoralHUD::ReviewTime(double T)
     Ops.SearchAt=-1;
     Ops.Follow=true;
     Ops.Scroll=0;
+}
+
+void ACoralHUD::ReturnToLatest()
+{
+    if(!Started || Pending>=0 || Game.now>=Game.highWater) return;
+    ReviewTime(Game.highWater);
+    if(Game.now>=wf::Day) { Page=Screen::End; Rate=0; }
+    else Rate=ResumeRate;
 }
 
 void ACoralHUD::DrawLog()
@@ -437,5 +447,5 @@ void ACoralHUD::DrawLog()
     Label(TEXT("Choose a point to replay the watch"),Start+Length*.5,Y+32,14,Fog,0,1,Length-154);
     Label(Clock(Game.highWater),End,Y+32,13,Fog,2,2);
     if(Tap(Start,Y,Length,32)) ReviewTime((MX-Start)*Game.highWater/Length);
-    if(Button(TEXT("Return to latest"),Right-220,Y+2,220,43,Replay?1:0)) ReviewTime(Game.highWater);
+    if(Button(TEXT("Return to latest"),Right-220,Y+2,220,43,Replay?1:0)) ReturnToLatest();
 }

@@ -102,7 +102,8 @@ void ACoralHUD::Timeline()
     if(Button(TEXT("Next event   N"),440,Y+26,152,39,0))
     { Rewinding=false; Advance(Game.nextEvent()); if(!Rate && Page!=Screen::End) Rate=ResumeRate; }
     if(Game.now<Game.highWater) {
-        if(Button(TEXT("Return to live    ")+Clock(Game.highWater),623,Y+26,308,39,1)) ReviewTime(Game.highWater);
+        if(Button(TEXT("Return to live    ")+Clock(Game.highWater),623,Y+26,308,39,1))
+            ReturnToLatest();
     }
     else if(!Game.log.empty())
     {
@@ -117,8 +118,15 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
 {
     Globe.Origin={X+Width*.5,Y+Height*.5};
     Globe.Radius=FMath::Min(Width*1.29f,Height*2.f)*MapZoom;
+    TrackCollector();
     Map=Globe.Raster(int(Width),int(Height),int(Game.now/1800),Map);
     DrawTexture(Map,X*S,Y*S,Width*S,Height*S,0,0,1,1);
+    // The toolbar owns its clicks even if a track passes underneath it.
+    const bool MapPress=Click;
+    if(Chart.Hidden || Chart.Snapshot) Click=false;
+    const bool ToolClick=Click && (Inside(X+20,Y+19,608,42) ||
+        (Chart.Expanded && Inside(X+20,Y+66,236,434)));
+    if(ToolClick) Click=false;
     PlotLayers(X,Y,Width,Height);
     auto Visible=[&](const FVector2D& P,float Pad=4){return P.X>X+Pad && P.Y>Y+Pad && P.X<X+Width-Pad && P.Y<Y+Height-Pad;};
     // Place call signs around their plotted coordinates. Reserve space for
@@ -128,7 +136,7 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
     {
         Used.Emplace(FVector2D(Left,Top),FVector2D(Left+Span,Top+Depth));
     };
-    Reserve(X,Y,476,74);
+    Reserve(X,Y,640,74);
     Reserve(X+Width-182,Y,182,118);
     Reserve(X,Y+Height-75,Width,75);
     for(const auto& Q:Game.pirs) if(Q.issued<=Game.now)
@@ -143,7 +151,7 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
     }
     auto Tag=[&](FVector2D P,const FString& CallSign,FLinearColor Hue,bool Selected,bool West,double Pad,int FontSize)
     {
-        if(!Chart.Labels && !Selected) return false;
+        if(Chart.Hidden || Chart.Snapshot || (!Chart.Labels && !Selected)) return false;
         const double L=FMath::Max(56.,CallSign.Len()*FontSize*.62+18.);
         const double D=West?-1.:1.;
         const FVector2D Offsets[]={ {D*(L*.5+Pad),0}, {-D*(L*.5+Pad),0},
@@ -232,17 +240,29 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
         Mark(P.X,P.Y,9,Hue);
         if(Tag(P,Utf(Q.id),Hue,Active,I!=3,Active?32:14,15) || Tap(P.X-11,P.Y-11,22,22)) Pir=I;
     }
+    if(Chart.Hidden || Chart.Snapshot)
+    {
+        if(!Chart.Snapshot)
+        {
+            Click=MapPress;
+            if(Inside(W-175,0,175,78) && Button(TEXT("Show map    H"),W-155,17,137,40)) Chart.Hidden=false;
+            MoveMap(X,Y,Width,Height);
+        }
+        return;
+    }
+    if(ToolClick) Click=true;
     ChartTools(X,Y,Width);
+    if(ToolClick) Click=false;
     const float Right=X+Width-20;
     Fill(Right-148,Y+20,46,84,Ink(0x08121c,.90));
     Label(TEXT("N"),Right-125,Y+32,15,Paper,1,1);
     Stroke(Right-135,Y+79,Right-125,Y+57,Paper,2);
     Stroke(Right-115,Y+79,Right-125,Y+57,Paper,2);
     Stroke(Right-125,Y+57,Right-125,Y+82,Fog);
-    if(Button(TEXT("-"),Right-92,Y+20,43,42)) MapZoom=FMath::Max(.44f,MapZoom/1.3f);
+    if(Button(TEXT("-"),Right-92,Y+20,43,42)) MapZoom=FMath::Max(.125f,MapZoom/1.3f);
     if(Button(TEXT("+"),Right-43,Y+20,43,42)) MapZoom=FMath::Min(4.f,MapZoom*1.3f);
     if(Button(TEXT("Center"),Right-92,Y+68,92,36))
-    { Globe.Latitude=14.5; Globe.Longitude=126; MapZoom=1; }
+    { Chart.Following=INDEX_NONE; Globe.Latitude=14.5; Globe.Longitude=126; MapZoom=1; }
     const float Bottom=Y+Height-61;
     Fill(X+20,Bottom,394,42,Ink(0x08121c,.90));
     Mark(X+40,Bottom+21,6,Gold); Label(TEXT("Requirement"),X+55,Bottom+12,15,Paper);
@@ -264,17 +284,33 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
         }
         break;
     }
+    MoveMap(X,Y,Width,Height);
+}
+void ACoralHUD::MoveMap(float X,float Y,float Width,float Height)
+{
     if(!PlayerOwner->IsInputKeyDown(EKeys::LeftMouseButton)) Dragging=false;
     if(Inside(X,Y,Width,Height))
     {
+        const auto Pressed=[&](FKey Key) { return PlayerOwner->WasInputKeyJustPressed(Key); };
+        const int DX=int(Pressed(EKeys::Right))-int(Pressed(EKeys::Left));
+        const int DY=int(Pressed(EKeys::Up))-int(Pressed(EKeys::Down));
+        if(DX || DY)
+        {
+            Chart.Following=INDEX_NONE;
+            Globe.Latitude=FMath::Clamp(Globe.Latitude+DY*1.25/MapZoom,-85.,85.);
+            Globe.Longitude=FRotator::NormalizeAxis(Globe.Longitude+DX*1.25/MapZoom);
+        }
+        if(Pressed(EKeys::Equals)) MapZoom=FMath::Min(4.f,MapZoom*1.25f);
+        if(Pressed(EKeys::Hyphen)) MapZoom=FMath::Max(.125f,MapZoom*.8f);
         if(PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollUp)) MapZoom=FMath::Min(4.f,MapZoom*1.18f);
-        if(PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollDown)) MapZoom=FMath::Max(.44f,MapZoom/1.18f);
+        if(PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollDown)) MapZoom=FMath::Max(.125f,MapZoom/1.18f);
         if(Tap(X,Y,Width,Height)) { Dragging=true; Previous={MX,MY}; }
         if(Dragging && PlayerOwner->IsInputKeyDown(EKeys::LeftMouseButton))
         {
-            const double Spacing=Globe.Radius*FMath::Cos(FMath::DegreesToRadians(Globe.Latitude));
-            Globe.Longitude=FMath::Clamp(Globe.Longitude+(Previous.X-MX)*57.3/Spacing,90.,160.);
-            Globe.Latitude=FMath::Clamp(Globe.Latitude+(MY-Previous.Y)*57.3/Globe.Radius,-12.,42.);
+            if(Previous.X!=MX || Previous.Y!=MY) Chart.Following=INDEX_NONE;
+            const double Spacing=Globe.Radius*FMath::Max(.08,FMath::Cos(FMath::DegreesToRadians(Globe.Latitude)));
+            Globe.Longitude=FRotator::NormalizeAxis(Globe.Longitude+(Previous.X-MX)*57.3/Spacing);
+            Globe.Latitude=FMath::Clamp(Globe.Latitude+(MY-Previous.Y)*57.3/Globe.Radius,-85.,85.);
             Previous={MX,MY};
         }
         else Dragging=false;
@@ -422,7 +458,7 @@ void ACoralHUD::Tasking(float X,float Y,float Width)
 void ACoralHUD::DrawMenu()
 {
     float X=W/2-253, Y=H/2-238;
-    Fill(X-42,Y-40,590,566,Panel);
+    Fill(X-42,Y-40,590,608,Panel);
     Label(TEXT("Watch paused"),X,Y,35,Paper,1);
     Label(Clock(Game.now),X+506,Y+12,17,Teal,2,2);
     const FString Filter=Game.holdPasses=="all"?TEXT("All"):Game.holdPasses=="p1"?TEXT("Priority 1"):TEXT("Off");
@@ -435,8 +471,8 @@ void ACoralHUD::DrawMenu()
     if(Button(TEXT("Save and return to briefing"),X,Y+190,506,55)) { SaveGame(); Page=Screen::Brief; }
     if(Button(TEXT("Save and quit"),X,Y+256,506,55)) { SaveGame(); UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false); }
     if(Button(TEXT("Saved watches      /      F5 save     F9 load"),X,Y+322,506,46)) OpenShelf();
-    Label(TEXT("Space    Pause or resume the clock"),X,Y+382,16,Fog,2);
-    Label(TEXT("N        Next event"),X,Y+412,16,Fog,2);
-    Label(TEXT("1 - 5    Desks       6    Threat and conditions"),X,Y+442,16,Fog,2);
-    Label(TEXT("Esc      Back or menu"),X,Y+472,16,Fog,2);
+    RadioOptions(X,Y+378);
+    Label(TEXT("Space    Pause or play      N    Next event"),X,Y+460,16,Fog,2);
+    Label(TEXT("1 - 5    Desks       6    Threat and conditions"),X,Y+484,16,Fog,2);
+    Label(TEXT("Esc      Back or menu"),X,Y+514,16,Fog,2);
 }

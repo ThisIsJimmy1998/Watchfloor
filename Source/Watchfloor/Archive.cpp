@@ -66,7 +66,7 @@ void ACoralHUD::BeginWatch(bool Resume)
     if(!Game.begin(Folder,Seed,Heavy,Data)) { Say(Utf(Game.message)); return; }
     Slot=Folder; Debrief=wf::J(); Work=FWatchDesk(); OutRow=OutTab=LogOffset=0;
     Rewinding=false; ResumeRate=1;
-    Started=true; Pir=0; Asset=0; Rate=Resume?0:1; Orbital=false; Standoff=false; SeedEdit=false;
+    Started=true; Pir=0; Asset=0; Rate=Game.now>=wf::Day?0:1; Orbital=false; Standoff=false; SeedEdit=false;
     PickShot(int(Game.shots.size())-1);
     Page=Game.now>=wf::Day ? Screen::End : Screen::Desk;
     RestoreShelfView();
@@ -107,6 +107,12 @@ void ACoralHUD::OnFrame(int32 Width,int32 Height,const TArray<FColor>& Pixels)
     }
     TArray64<uint8> PNG;
     FImageUtils::PNGCompressImageArray(Width,Height,Pixels,PNG);
+    if(MenuQA && Pending<0)
+    {
+        const FString File=Store/FString::Printf(TEXT("Menu-%02d.png"),MenuStep);
+        if(!FFileHelper::SaveArrayToFile(PNG,*File)) UE_LOG(LogTemp,Error,TEXT("Menu check cannot save %s"),*File);
+        return;
+    }
     if(Pending<0)
     {
         const FString File=Preview ? Store/FString::Printf(TEXT("QA-%02d.png"),PreviewStep) :
@@ -125,6 +131,7 @@ void ACoralHUD::OnFrame(int32 Width,int32 Height,const TArray<FColor>& Pixels)
     bool Calibrated=true;
     if(Game.capture(Source))
     {
+        SoundShutter();
         // A ray for each pixel intersects the local datum plane during measurement.
         Calibrated=WriteAtomic(Name+TEXT(".view"),FString::Printf(TEXT("%.9f %.9f %.9f %.9f %.9f %.9f"),
             double(Camera->GetActorLocation().Z*.01),double(LookEl),RasterFOV,double(LookAz),FocusX,FocusZ));
@@ -184,6 +191,12 @@ void ACoralHUD::DrawImages(bool Send)
     if(Compare && (ReferenceIndex<0 || ReferenceIndex>=int(Game.shots.size()) || !SameRequirement(ReferenceIndex)))
     { Compare=false; ReferenceFrame=nullptr; ReferenceIndex=-1; }
     const int Total=int(Game.shots.size());
+    const auto Pressed=[this](FKey Key) {
+        return !Work.Editor && !Work.Dismissing && PlayerOwner->WasInputKeyJustPressed(Key);
+    };
+    // At fit, left and right retain their existing frame shortcuts.
+    // At magnification the original imagery keys pan both views together.
+    const bool Browse=!Picture || Glass<=1.f;
     const float AreaW=X-88, AreaH=H-349;
     // Frame A owns the assessment, measurement, and report citation. B is a
     // read-only view of another exposure of this same requirement.
@@ -227,9 +240,9 @@ void ACoralHUD::DrawImages(bool Send)
     }
     if(Total>1)
     {
-        if(Button(TEXT("<   Previous"),X-308,93,128,42) || PlayerOwner->WasInputKeyJustPressed(EKeys::Left))
+        if(Button(TEXT("<   Previous"),X-308,93,128,42) || (Browse && Pressed(EKeys::Left)))
         { PickShot((Shot+Total-1)%Total); return; }
-        if(Button(TEXT("Next   >"),X-170,93,112,42) || PlayerOwner->WasInputKeyJustPressed(EKeys::Right))
+        if(Button(TEXT("Next   >"),X-170,93,112,42) || (Browse && Pressed(EKeys::Right)))
         { PickShot((Shot+1)%Total); return; }
     }
     else Label(TEXT("One exposure on file"),X-58,106,15,Fog,0,2);
@@ -253,6 +266,12 @@ void ACoralHUD::DrawImages(bool Send)
         const double FrameH=Compare?AreaH-112:AreaH;
         const double D=FMath::Min(FrameW,FrameH*Aspect), E=D/Aspect;
         const double Left=30+(FrameW-D)*.5, Top=154+(AreaH-E)*.5;
+        if(Pressed(EKeys::Equals) || Pressed(EKeys::Add)) Glass=FMath::Min(32.f,Glass*1.5f);
+        if(Pressed(EKeys::Hyphen) || Pressed(EKeys::Subtract)) Glass=FMath::Max(1.f,Glass/1.5f);
+        if(Pressed(EKeys::Zero) || Pressed(EKeys::NumPadZero)) { Glass=1; Focus={.5,.5}; }
+        const int DX=int(Pressed(EKeys::Right))-int(Pressed(EKeys::Left));
+        const int DY=int(Pressed(EKeys::Down))-int(Pressed(EKeys::Up));
+        if(Glass>1.f && (DX || DY)) Focus+=FVector2D(60.*DX/D,60.*DY/E)/(Glass*S);
         const double R=.5/Glass;
         Focus.X=FMath::Clamp(Focus.X,R,1-R); Focus.Y=FMath::Clamp(Focus.Y,R,1-R);
         DrawTexture(Picture,Left*S,Top*S,D*S,E*S,Focus.X-R,Focus.Y-R,2*R,2*R,FLinearColor::White,BLEND_Opaque);
@@ -318,7 +337,7 @@ void ACoralHUD::DrawImages(bool Send)
     { Measuring=!Measuring; Work.Fixing=false; Work.Tone=false; NMarks=0; }
     if(Button(TEXT("Adjust"),333,H-161,91,43,Work.Tone?2:0))
     { Work.Tone=!Work.Tone; Measuring=false; Work.Fixing=false; NMarks=0; }
-    FString Help=Compare?TEXT("Pan A and zoom both views together."):TEXT("Scroll to zoom. Drag to pan.");
+    FString Help=Compare?TEXT("Pan A and zoom both views together."):TEXT("+ / – zoom    0 fit    Arrows pan");
     if(Measuring)
     {
         Help=Compare?TEXT("Mark two ground points on A."):TEXT("Mark two points on the ground.");

@@ -31,3 +31,11 @@ the latest time reached and the world identity alongside the log. All times are 
 - `save` returns the version 1 decision log under `save`. The world stays separate.
 - `brief`, `events`, `search`, `fixes`, `shot`, `worksheet`, `draft`, `report`, `grade`
   and `assess` request details outside the regular refresh loop.
+
+- `radio` returns the original airfield calls, captions and clip offsets. Subscriber state is local to this runtime. The decision log does not contain playback preferences.
+
+### Viewing a watch
+
+Use `read` to sample a collector. The same time and course history drive scene traffic and the evidence camera. The free camera may be steered inside its original limits. The orbital preview uses the scheduled pass before and after the collection window and keeps the shutter closed. The one-minute departure view follows a common course at each field. None of these views adds a decision. Changing the selected aircraft can expose an eligible intercept through the existing live intercept check.
+
+Run `node Tests/traffic.mjs --bundle --generated` from the project root after generating the test watches. The native build also runs the bundled rules through Apple JavaScriptCore in `Tests/check.sh`.

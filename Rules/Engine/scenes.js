@@ -50,6 +50,18 @@ function airborneYaw(a, spot, sortie, t) {
 }
 
 
+// The pusher starts and stops over four seconds. Round by whole revolutions
+// across the original movement so a seek and a continuous view agree.
+function pusherPose(sortie,t) {
+  if (!sortie) return 0;
+  const period=2*Math.PI, ramp=4, span=sortie.in-sortie.taxi-ramp;
+  if (!(span>0)) return 0;
+  const speed=Math.round(span*41/period)*period/span;
+  const elapsed=t-sortie.taxi, left=sortie.in-t, edge=Math.min(elapsed,left);
+  const u=edge/ramp, run=edge<ramp ? ramp*u**3*(1-.5*u) : edge-ramp*.5;
+  return ((elapsed<=left ? run : span-run)*speed)%period;
+}
+
 export function layout(world,p,t,ccd) {
   const objects=[], evidence=[], result={objects,evidence};
   if (!afloat(world,p,t)) return result;
@@ -148,7 +160,11 @@ export function layout(world,p,t,ccd) {
         const sortie=a.phase==='parked' ? null : p.sorties.find(s=>s.n===a.sortie && s.slots.includes(a.slot));
         const yaw=a.phase==='air' ? airborneYaw(a,stand,sortie,t) : apronYaw(a,stand,parked);
         // The original visual rig uses radians. Preserve the planned track and evidence positions.
-        const pose=active ? sortieAttitude(a,stand,sortie,t) : {};
+        const pose=benign ? {} : sortieAttitude(a,stand,sortie,t);
+        if (!active && !benign) {
+          pose.prop=pusherPose(sortie,t);
+          pose.swept=!!sortie && Math.min(t-sortie.taxi,sortie.in-t)>=1.2;
+        }
         object(active?'fighter':benign?'decoy':'uav',...reef([a.u,a.v]),(REAL_BEARING+180-yaw/rad+360)%360,
           {alt:a.y,phase:a.phase,...pose});
       }

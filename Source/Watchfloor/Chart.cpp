@@ -1,5 +1,6 @@
 #include "CoralHUD.h"
 #include "Palette.h"
+#include "UnrealClient.h"
 #include "GameFramework/PlayerController.h"
 using namespace DeskInk;
 
@@ -18,7 +19,7 @@ void ACoralHUD::OpenLogTab(int Index,const FString& ID)
 }
 bool ACoralHUD::ShowAlert() const
 {
-    if(!Started || Starting || !Game.cue.object() || Pending>=0 || Game.now<Game.highWater ||
+    if(Chart.Hidden || Chart.Snapshot || !Started || Starting || !Game.cue.object() || Pending>=0 || Game.now<Game.highWater ||
         Game.now<Game.cue["t"].n() || Game.now>=Game.cue["until"].n(wf::Day) || Work.Editor) return false;
     if(Page==Screen::Feed) return !Clean && !Game.state["intercept"].object();
     return Page==Screen::Desk || Page==Screen::Plan || Page==Screen::Log || Page==Screen::Image || Page==Screen::Report;
@@ -94,7 +95,7 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
             Last=P;
         }
     };
-    if(Chart.Weather) for(auto Row:Chart.Data["weather"]["rows"].items()) {
+    if(!Chart.Hidden && !Chart.Snapshot && Chart.Weather) for(auto Row:Chart.Data["weather"]["rows"].items()) {
         auto P=Point(Row);
         if(!OnMap(P,70.)) continue;
         const int Clear=FMath::RoundToInt(Row["clear"][0].n()*100.);
@@ -108,7 +109,7 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
         Radius(Site["lat"].n(),Site["lon"].n(),Site["radius"].n(),Hue,Space || Site["until"].has());
         if(!OnMap(P,9.)) continue;
         Ring(P.X,P.Y,5,Hue,2); Stroke(P.X-7,P.Y,P.X+7,P.Y,Hue,2);
-        if(Inside(P.X-10,P.Y-10,20,20)) {
+        if(!Chart.Hidden && !Chart.Snapshot && Inside(P.X-10,P.Y-10,20,20)) {
             const double Left=FMath::Clamp(P.X-130.,double(X),double(X+Width-260)), Top=P.Y<Y+65?P.Y+10:P.Y-50;
             Fill(Left,Top,260,34,Navy);
             Label(Site["name"].str(),Left+130,Top+8,15,Paper,1,1,247);
@@ -133,7 +134,7 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
         auto P=Globe.Project(A.loc.lat,A.loc.lon);
         if(Active || !OnMap(P,9)) continue;
         Ring(P.X,P.Y,4,Ice,2); Stroke(P.X-8,P.Y,P.X+8,P.Y,Ice,1.5);
-        if(Chart.Labels && OnMap(P,50)) Label(Utf(A.id),P.X,P.Y-26,12,Ice,2,1,92);
+        if(!Chart.Hidden && !Chart.Snapshot && Chart.Labels && OnMap(P,50)) Label(Utf(A.id),P.X,P.Y-26,12,Ice,2,1,92);
         if(Tap(P.X-9,P.Y-9,18,18)) { Asset=I; Orbital=true; Page=Screen::Plan; }
     }
     if(Chart.Coverage && Asset>=0 && Asset<7) {
@@ -141,18 +142,76 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
         if(A.data["airborne"].b()) Radius(A.loc.lat,A.loc.lon,Chart.Data["reach"][Utf(A.uid)].n(),Ice,true);
     }
 }
+// Following changes only the chart projection. The source is always the
+// already-projected collector at the current watch time, including replay.
+void ACoralHUD::TrackCollector()
+{
+    if(Chart.Following==INDEX_NONE) return;
+    if(Chart.FollowSlot!=Slot || Chart.Following!=Asset || Asset<0 || Asset>=int(Game.assets.size()) ||
+       Game.assets[Asset].phase==wf::Phase::Lost)
+    {
+        Chart.Following=INDEX_NONE;
+        return;
+    }
+    const auto Where=Game.assets[Asset].loc;
+    // Do not regenerate the full globe for a subpixel change.
+    const double Shift=(Globe.Project(Where.lat,Where.lon)-Globe.Origin).Size();
+    if(Shift<1. || (Elapsed<Chart.NextPan && Shift<36.)) return;
+    Chart.NextPan=Elapsed+.125f;
+    Globe.Latitude=Where.lat;
+    Globe.Longitude=Where.lon;
+}
+
 void ACoralHUD::ChartTools(float X,float Y,float Width)
 {
     const float Left=X+20,Top=Y+19;
     if(Button(TEXT("Layers"),Left,Top,98,42,Chart.Expanded?2:0)) Chart.Expanded=!Chart.Expanded;
     if(Button(TEXT("Conditions    6"),Left+104,Top,146,42)) OpenLogTab(6);
-    if(Button(TEXT("Earth"),Left+256,Top,83,42)) {MapZoom=.335f; Globe.Latitude=14.5; Globe.Longitude=126;}
-    if(Button(TEXT("Follow"),Left+345,Top,94,42)) {
-        const auto Where=Game.assets[Asset].loc;
-        Globe.Latitude=Where.lat; Globe.Longitude=Where.lon; MapZoom=Orbital?.45f:2.5f;
+    // Retain the original preset centres and match the 43 degree lens at
+    // the centre of this orthographic chart. Leave the layer choices intact.
+    const double Height=H-162.,Aspect=Width/Height;
+    const double Focal=.5*Height/FMath::Tan(FMath::DegreesToRadians(21.5));
+    const double Radius=FMath::Min(Width*1.29,Height*2.);
+    const auto Preset=[&](double Lat,double Lon,double Range)
+    {
+        Chart.Following=INDEX_NONE;
+        Chart.Expanded=false;
+        Globe.Latitude=Lat; Globe.Longitude=Lon;
+        MapZoom=float(FMath::Clamp(100.*Focal/(Radius*Range),.125,4.));
+    };
+    if(Button(TEXT("Earth"),Left+256,Top,83,42))
+    {
+        const double Range=382./FMath::Min(1.,Aspect);
+        Preset(18.,115.,FMath::Sqrt(Range*Range-10000.));
+    }
+    const auto& Selected=Game.assets[Asset];
+    const bool Following=Chart.Following==Asset;
+    if(Button(Following?TEXT("Following"):TEXT("Follow"),Left+345,Top,94,42,Following?2:0))
+    {
+        if(Following || Selected.phase==wf::Phase::Lost) Chart.Following=INDEX_NONE;
+        else
+        {
+            Chart.Following=Asset;
+            Chart.FollowSlot=Slot;
+            Chart.NextPan=0.f;
+            Globe.Latitude=Selected.loc.lat; Globe.Longitude=Selected.loc.lon;
+            MapZoom=Selected.field<0?.45f:2.5f;
+        }
+    }
+    const bool Aircraft=Selected.field>=0;
+    const FString View=Aircraft?TEXT("Surface"):TEXT("Sensor");
+    if(Button(View+TEXT("   ")+Utf(Selected.id),Left+445,Top,163,42,0,15))
+    {
+        // The original Surface action for an aircraft opened the same live
+        // sensor. Its horizon view is navigation only. Do not bypass access,
+        // issue a new task or use an independent intercept poll here.
+        OpenSensor(Asset);
+        if(Aircraft && Page==Screen::Feed && Game.camera(Asset).canLookAhead) ChangeSight(false);
+        Chart.Expanded=false;
+        return;
     }
     if(!Chart.Expanded) return;
-    Fill(Left,Top+47,236,342,Ink(0x08121c,.98));
+    Fill(Left,Top+47,236,434,Ink(0x08121c,.98));
     int Row=0;
     auto Toggle=[&](const TCHAR* Title,bool& State) {
         if(Button(Title,Left+10,Top+57+46*Row,216,39,State?2:0,16)) State=!State;
@@ -162,5 +221,16 @@ void ACoralHUD::ChartTools(float X,float Y,float Width)
     Toggle(TEXT("Past tracks"),Chart.Trails); Toggle(TEXT("Collector reach"),Chart.Coverage);
     Toggle(TEXT("Forecast"),Chart.Weather); Toggle(TEXT("Air defences"),Chart.Denial);
     Toggle(TEXT("Counterspace"),Chart.Space);
-    Tap(Left,Top+47,236,342);
+    if(Button(TEXT("Theatre"),Left+10,Top+379,105,39)) Preset(13.,125.,FMath::Clamp(103./Aspect,65.,320.));
+    if(Button(TEXT("Orbit"),Left+121,Top+379,105,39)) Preset(15.,114.,95.);
+    if(Button(TEXT("Hide    H"),Left+10,Top+425,105,39))
+    {
+        Chart.Hidden=true; Chart.Expanded=false;
+    }
+    if(Button(TEXT("Still    P"),Left+121,Top+425,105,39) && !Preview &&
+        Pending<0 && !FScreenshotRequest::IsScreenshotRequested())
+    {
+        Chart.Snapshot=true; Chart.Expanded=false;
+    }
+    Tap(Left,Top+47,236,434);
 }

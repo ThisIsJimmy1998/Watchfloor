@@ -32,6 +32,10 @@ python3 Tools/Art/dragon_rig.py
 node Tools/Art/vessels.mjs ../Watchfloor
 node Tools/Art/visitors.mjs ../Watchfloor
 node Tools/Art/flyby.mjs ../Watchfloor
+node Tools/Art/reef_aircraft.mjs ../Watchfloor
+node Tools/Art/yard.mjs ../Watchfloor
+node Tools/Art/station.mjs ../Watchfloor
+node Tools/Art/sweeps.mjs ../Watchfloor
 python3 Tools/Art/check.py
 ```
 
@@ -39,9 +43,13 @@ The Dragon export compares the combined triangles and paint of the seven moving 
 
 The five Blue hangar models can show landing gear movement. The MQ-9A also turns its propeller. At the fields the visiting aircraft use their own original schedules. The Red fighter uses the sortie clock for rotation and retraction, and vessel wash follows simulated speed and time. Air and sea traffic are drawn from the watch without adding decisions to the log.
 
+Run `node Tests/airframes.mjs ../Watchfloor` from the project root for a temporary reconstruction of the procedural aircraft. It checks geometry, markings, hinged parts, propeller phase and lamp mounting. `node Tests/hulls.mjs ../Watchfloor` verifies the original hull vertices, night windows, crewed and uncrewed vessel poses and their watch times. Local numbered watches in `Saved/QA/VariantQA` avoid repeat generation.
+
+The sea traffic uses the original indexed fishing boat sizes and paint schemes. The native hull format carries each room code through to the cabin lighting. Docked hulls have a separate support surface. The yard converter exports marked coaches, passengers and grouped vehicles for instancing. The station and offshore platform use independent mast rotation rates from the original clock.
+
 ## Material sources
 
-After building WatchfloorEditor, run this commandlet from the project root to regenerate all five materials.
+After building WatchfloorEditor, run this commandlet from the project root to regenerate all six materials.
 
 ```sh
 editor="/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor"
@@ -49,6 +57,8 @@ editor="/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor.app/Con
 ```
 
 `M_Solid` reads local modelling coordinates for surface weathering and animation. `M_Land` uses metre-scale pavement joints and terrain grain. `M_Water` samples groups of directional gravity waves with a distance-dependent frequency limit. Wind and ocean movement use the game clock.
+
+`M_Propeller` reads the alpha of the original swept blade geometry. The engine state selects the solid or integrated exposure. The shaft angle and pivot still follow the original watch. The four swept models cover the MQ-9A, KC-130, visiting uncrewed scout and reef pusher.
 
 `M_Optics` is a camera post-process. Mode 0 applies colour displacement, slight softening and grain. Modes 1, 2 and 3 produce illustrative white-hot and radar views from the rendered image. They do not calculate physical temperature or radar returns.
 

@@ -1,6 +1,7 @@
 #include "CoastGrid.h"
 #include "../World/SurveyMaps.h"
 #include "../World/FlightWorld.h"
+#include "../World/SeaHorizon.h"
 #include "../World/FieldGrove.h"
 #include "GameFramework/Actor.h"
 #include "Materials/MaterialInterface.h"
@@ -64,9 +65,33 @@ void FCoastGrid::TintWater(AActor* Root) const
         if(!Original) continue;
         WatchSurvey::Bind(Cast<UMaterialInstanceDynamic>(Mat),Zone+3,Shift);
         FProcMeshSection Sea=*Original;
-        for(auto& V:Sea.ProcVertexBuffer)
+        // Match the water sampling grid to the mapped area before sampling.
+        // A scene-centred grid grows to kilometre-wide cells at the remote
+        // end of the bank, stretching one nearshore colour across open sea.
+        const int32 Side=FMath::RoundToInt(FMath::Sqrt(double(Sea.ProcVertexBuffer.Num())));
+        if(Side<61 || Side*Side!=Sea.ProcVertexBuffer.Num()) continue;
+#include "ReefShelf.inl"
+        constexpr int32 Skirt=26;
+        const auto Axis=[Side](int32 I,int32 Count,double Origin,double Pitch)
         {
-            const double X=V.Position.X*.01,Y=V.Position.Y*.01;
+            const double Span=(Count-1)*Pitch;
+            const double Step=Span/(Side-1-2*Skirt);
+            const double Tail=I<Skirt?double(I-Skirt):FMath::Max(0.,double(I+Skirt+1-Side));
+            return WatchHorizon::Extend(Origin+(I-Skirt)*Step+Tail*Tail*Tail*9.);
+        };
+        auto FarWater=Deep;
+        FarWater.A=.24f;
+        const auto Offshore=FarWater.ToFColor(false);
+        Sea.SectionLocalBox.Init();
+        for(int32 Id=0;Id<Sea.ProcVertexBuffer.Num();++Id)
+        {
+            auto& V=Sea.ProcVertexBuffer[Id];
+            const double X=Axis(Id%Side,W,Shift.X+Left,Cell);
+            const double Y=Axis(Id/Side,H,Shift.Y+Top,Cell);
+            const double R=FMath::Max(0.,FMath::Sqrt(X*X+Y*Y)-52500.);
+            V.Position=FVector(X,Y,-2.-R*R/12742000.)*100.;
+            Sea.SectionLocalBox+=V.Position;
+            V.Color=Offshore;
             if(Atoll)
             {
                 // UV0.x distinguishes the island (+) from the shoal (-).
@@ -78,11 +103,18 @@ void FCoastGrid::TintWater(AActor* Root) const
             const int32 K=Index(X,Y);
             if(K==INDEX_NONE) continue;
             const double Depth=FMath::Max(0.,-2.-Height(X,Y));
+            const double I=(X-Shift.X-Left)/Cell,J=(Y-Shift.Y-Top)/Cell;
+            const double Inset=FMath::Min(FMath::Min(I,W-1.-I),FMath::Min(J,H-1.-J));
+            // A narrow transition at the shoreline retains measured shoals.
+            // Broaden it where the tile contains only offshore radiometry.
+            const float DeepWeight=FMath::SmoothStep(7.f,24.f,float(Depth));
+            const float Margin=FMath::Lerp(Bay?.104f*FMath::Min(W,H):2.f,.13f*FMath::Min(W,H),DeepWeight);
+            const float Fade=FMath::SmoothStep(0.f,Margin,float(Inset));
             const float Shallow=1.f-FMath::SmoothStep(.5f,Reef?17.f:10.f,float(Depth));
             FLinearColor Water=FMath::Lerp(Deep,Edge,Shallow);
             if(Atoll)
             {
-                V.UV0.Y=FMath::Min(Depth,32.);
+                V.UV0.Y=FMath::Lerp(32.,FMath::Min(Depth,32.),double(Fade));
                 // A narrower attenuated cyan band over the shelf leaves
                 // deeper channels visibly blue even near the reclaimed shore.
                 Water=FMath::Lerp(Deep,Lagoon,1.f-FMath::SmoothStep(10.f,23.f,float(Depth)));
@@ -90,7 +122,6 @@ void FCoastGrid::TintWater(AActor* Root) const
             }
             if(Depth>.3)
             {
-                const double I=(X-Shift.X-Left)/Cell,J=(Y-Shift.Y-Top)/Cell;
                 if(I>=0 && J>=0 && I<W-1 && J<H-1)
                 {
                     const int32 P=int(J)*W+int(I);
@@ -107,6 +138,7 @@ void FCoastGrid::TintWater(AActor* Root) const
                     else Water=FMath::Lerp(Water,Swatch*1.45f,Reef?.49f:.24f);
                 }
             }
+            Water=FMath::Lerp(Deep,Water,Fade*(1.f-.69f*DeepWeight));
             Water.A=.24f;
             V.Color=Water.ToFColor(false);
         }
@@ -152,6 +184,7 @@ void FCoastGrid::BuildMesh(FFlightWorld& World) const
         V.Position=FVector(Shift.X+Left+I*Cell,Shift.Y+Top+J*Cell,Z)*100.;
         V.Normal=FVector(I>0&&I<W-1 ? Slope(K-1,K+1) : 0.,
                          J>0&&J<H-1 ? Slope(K-W,K+W) : 0.,2.*Cell).GetSafeNormal();
+#include "HainanCut.inl"
         V.Tangent=FProcMeshTangent(FVector(V.Normal.Z,0.,-V.Normal.X).GetSafeNormal(),false);
         FLinearColor Paint=Pigment(K);
         const bool Green=Paint.G>Paint.R*1.08f && Paint.G>Paint.B;
@@ -179,7 +212,8 @@ void FCoastGrid::BuildMesh(FFlightWorld& World) const
         Skin.SectionLocalBox+=V.Position;
         return ID;
     };
-    for(int32 J=0;J<H-1;++J) for(int32 I=0;I<W-1;++I)
+#include "HainanEdge.inl"
+    for(int32 J=0;J<H-1;++J) for(int32 I=FirstColumn;I<W-1;++I)
     {
         const int32 K=J*W+I;
         if(Elevation(K)<=-2. && Elevation(K+1)<=-2. &&
@@ -286,6 +320,7 @@ void FCoastGrid::Decorate(FFlightWorld& World) const
         }
         World.Box(At(0,0,(Eaves+Low-.8)*.5),{L*.96,D*.96,Eaves-Low+.8},Wall,Yaw);
         World.Box(At(0,0,Eaves+.35),{L+.33,D+.33,.86},Metal,Yaw);
+#include "ReefRoof.inl"
         if(L*D>390.)
         {
             for(int A:{-1,1})
@@ -350,31 +385,7 @@ void FCoastGrid::Decorate(FFlightWorld& World) const
     }
     else
     {
-        // Smaller trees fill some of the gaps under the canopy. Tie their
-        // seed and bounds to scenery alone, leaving exercise pads open.
-        FRandomStream Understory(17311+Zone);
-        for(int I=0;I<64000;++I)
-        {
-            const double X=Dice.FRandRange(-1420.,2550.), Y=Dice.FRandRange(-1950.,1520.);
-            const auto K=Index(X,Y);
-            if(K==INDEX_NONE || Elevation(K)<4.5 || Reserved(X-Shift.X,Y-Shift.Y)) continue;
-            const auto Tint=Pigment(K);
-            if(Tint.G<Tint.R*1.08 || Tint.G<Tint.B*.94) continue;
-            const auto H0=Height(X,Y);
-            const auto Scale=Dice.FRandRange(.83f,1.64f);
-            const auto Species=FFieldGrove::EPlant(Dice.RandRange(0,2));
-            Grove.Plant(Species,{X,Y,H0-1.2},Dice.FRandRange(-180,180),Scale*1.19,Scale);
-            if(Understory.FRand()>.54f) continue;
-            const double U=X+Understory.FRandRange(-9.f,9.f), V=Y+Understory.FRandRange(-9.f,9.f);
-            const auto L=Index(U,V);
-            if(L==INDEX_NONE || Reserved(U-Shift.X,V-Shift.Y)) continue;
-            const double Ground=Height(U,V);
-            if(Ground<4.5 || FMath::Abs(Ground-H0)>6.) continue;
-            const auto Hue=Pigment(L);
-            if(Hue.G<Hue.R*1.08 || Hue.G<Hue.B*.94) continue;
-            const auto Size=Understory.FRandRange(.72f,1.14f);
-            Grove.Plant(FFieldGrove::Broadleaf,{U,V,Ground-.7},Understory.FRandRange(-180,180),Size,Size*.77);
-        }
+#include "HainanGrove.inl"
     }
     Grove.Submit(World.Root(),LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Solid.M_Solid")));
     UE_LOG(LogTemp,Display,TEXT("Watchfloor coastal detail %s, %d roofs, %d road segments"),Tag,Houses,Segments);

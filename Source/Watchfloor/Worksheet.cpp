@@ -109,6 +109,8 @@ bool ACoralHUD::WorksheetInput()
         return true;
     }
     if(Work.Dismissing) { Work.Dismissing=false; Click=false; return true; }
+    if(Page==Screen::Image && Work.Tone && PlayerOwner->WasInputKeyJustPressed(EKeys::Escape))
+    { Work.Tone=false; Click=false; return true; }
     if(Page!=Screen::Image) Work.Fixing=false;
     if(Page!=Screen::Feed) Work.LiveFixID.Reset();
     if(!Work.LiveFixID.IsEmpty() && PlayerOwner->WasInputKeyJustPressed(EKeys::Escape))
