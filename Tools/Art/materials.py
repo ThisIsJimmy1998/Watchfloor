@@ -300,7 +300,10 @@ float2 gravel = soil + float2(p.y*.28,p.x*.15);
 float2 upland = float2(.353*p.x-.936*p.y,.936*p.x+.353*p.y);
 """ + noise('regional','soil*.019') + noise('swath','upland*.058') + """
 // Warp the middle and smaller frequency bands to avoid square patches.
-float2 parcel = gravel + float2(23.*swath,31.*regional);
+// Tighter spatial warping on coral prevents the dry pigment appearing
+// as long liquid streaks over reclaimed land in a close sensor view.
+float warp=(Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5)?.34:1.;
+float2 parcel = gravel + warp*float2(23.*swath,31.*regional);
 float2 grass = float2(.64*parcel.x-.77*parcel.y, .77*parcel.x+.64*parcel.y);
 """ + noise('brush','grass*.113') + noise('clumps','parcel*.29') + """
 float2 weeds = upland + float2(1.83*brush,1.37*clumps);
@@ -368,7 +371,7 @@ if (Kind.x<.5) {
         float scoured = smoothstep(.08,.39,brush+.64*clumps+.29*swath);
         float chalk = smoothstep(.16,.47,clumps-.76*brush+.48*reed);
         shade += .23*swath + .18*brush + .18*clumps + .38*reed + .21*blades;
-        shade += .24*chalk - .27*scoured;
+        shade += .18*chalk - .18*scoured;
         shade -= .14*smoothstep(.23,.45,swath+.69*brush+.36*reed);
         bump += .21*clumps + .39*reed + .52*fleck + .12*(chalk-scoured);
         wet *= .68;
@@ -446,8 +449,8 @@ if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) {
     float3 scrub = lerp(float3(.069,.107,.084),float3(.117,.159,.119),mineral);
     float3 fill = lerp(substrate,scrub,growth);
     fill = lerp(fill,float3(.458,.436,.396),chalk*(.44-.31*growth));
-    dry = lerp(dry,fill,(.17+.26*fines)*(1.-wetEdge));
-    dry *= (1.+clamp(Finish.x-1.,-.52,.48)*(.15+.34*fines));
+    dry = lerp(dry,fill,(.14+.17*fines)*(1.-wetEdge));
+    dry *= (1.+clamp(Finish.x-1.,-.52,.48)*(.09+.21*fines));
     dry *= float3(.91,.956,1.018);
 }
 if (Kind.x>.5 && Kind.x<1.5 && Kind.y>0.) {

@@ -34,13 +34,26 @@ qa="$PWD/Saved/QA"
     Tests/SimTests.cpp -framework JavaScriptCore -o "$qa/SimTests"
 "$qa/SimTests" "$qa/Standard42.json" "$qa/Heavy14.json"
 
-for check in OutbriefFileTests RunwaySignTests; do
+for check in OutbriefFileTests RunwaySignTests MapWeatherTests WeatherStageTests ChartProjectionTests ChartLightTests; do
     "${CXX:-clang++}" -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
-        "Tests/$check.cpp" -o "$qa/$check"
+        -ISource/Watchfloor "Tests/$check.cpp" -o "$qa/$check"
 done
 "$qa/RunwaySignTests"
+"$qa/MapWeatherTests"
+"$qa/WeatherStageTests"
+"$qa/ChartProjectionTests"
+"$qa/ChartLightTests"
 scratch="$(mktemp -d "$qa/History.XXXXXXXX")"
 "$qa/OutbriefFileTests" "$scratch/Fresh"
 rmdir "$scratch"
+"${CXX:-clang++}" -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
+    Tests/ChartAircraftTests.cpp Source/Watchfloor/ChartAircraft.cpp \
+    -framework CoreGraphics -framework CoreFoundation -o "$qa/ChartAircraftTests"
+"$qa/ChartAircraftTests"
 node Tests/cue-projection.mjs
 node Tests/cue-projection.mjs --generated
+
+"${CXX:-clang++}" -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
+    Tests/FrameStrip.cpp Source/Watchfloor/FrameStrip.cpp \
+    -framework CoreFoundation -framework CoreGraphics -framework CoreText -o "$qa/FrameStrip"
+"$qa/FrameStrip"

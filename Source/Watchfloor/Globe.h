@@ -1,19 +1,34 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "ImageCore.h"
+#include "ChartLens.h"
 
 class AActor;
 class UProceduralMeshComponent;
 
-// The tactical tracks and the historical imagery share one orthographic projection.
+// All planning geometry uses the same perspective as the imagery and weather.
 class FWatchGlobe
 {
     FImage Day, Detail, Night, Vapor;
-    double CachedKey = -1;
+    // An angle change must never cancel a change in image size or zoom.
+    int32 CachedWidth=0,CachedHeight=0;
+    double CachedSeconds=-2.;
+    int32 EarlyBin=-1,LateBin=-1;
+    double CachedRadius=0.,CachedLat=0.,CachedLon=0.;
+    FString CachedEpoch;
     TWeakObjectPtr<UProceduralMeshComponent> TrackSurface;
     double TrackLat=0., TrackLon=0., TrackSpan=0.;
 public:
-    double Latitude=14.5, Longitude=126, Radius=1;
+    double Latitude=13., Longitude=125., Radius=1.;
+    double Range=65., Pitch=.64, Heading=0., LookHeight=0.;
+    bool Whole=false;
+    FChartLens Lens;
+    void SetCamera(double Height);
+    bool Inverse(double ScreenX,double ScreenY,double& U,double& V,double& Z) const;
+private:
+    double CachedRange=0., CachedPitch=0., CachedHeading=0., CachedLookHeight=0.;
+    bool CachedWhole=false;
+public:
     FVector2D Origin;
     // Shared between the geographic overlays and the higher-priority
     // interactive labels. Rebuilt with each chart projection.
@@ -21,6 +36,8 @@ public:
     TArray<FBox2D,TInlineAllocator<48>> ActivePath;
     void Prepare();
     void OrbitGround(AActor* Root,double Lat,double Lon,double Span);
-    FVector2D Project(double Lat, double Lon) const;
-    UTexture2D* Raster(int32 Width, int32 Height, int32 HourBlock, UTexture2D* Reuse);
+    FVector2D Project(double Lat, double Lon, double AltKm=0.) const;
+    float Daylight(int32 Width,int32 Height,double Seconds,const FString& Epoch,
+                   TObjectPtr<UTexture2D>& Earlier,TObjectPtr<UTexture2D>& Later);
+    UTexture2D* Raster(int32 Width, int32 Height, double LightSeconds, UTexture2D* Reuse, const FString& Epoch={});
 };

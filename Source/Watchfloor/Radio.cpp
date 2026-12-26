@@ -61,7 +61,7 @@ void ACoralHUD::RadioOptions(float X,float Y)
     if(!RadioEnabled) return;
     bool Changed=false;
     const FString Volume=RadioLevel?Num(RadioLevel)+TEXT("%"):TEXT("Muted");
-    if(Button(TEXT("Radio    /    ")+Volume,X,Y,248,36,RadioLevel?2:0))
+    if(Button(TEXT("Radio calls    /    ")+Volume,X,Y,248,36,RadioLevel?2:0))
     {
         RadioLevel=RadioLevel<25?25:RadioLevel<50?50:RadioLevel<70?70:RadioLevel<100?100:0;
         Changed=true;
@@ -75,14 +75,14 @@ void ACoralHUD::RadioOptions(float X,float Y)
     const auto LevelButton=[&](const FString& Title,float Left,int32& Value)
     {
         const FString Level=Value?Num(Value)+TEXT("%"):TEXT("Off");
-        if(Button(Title+TEXT("    /    ")+Level,Left,Y+42,248,36,Value?2:0))
+        if(Button(Title+TEXT("   /   ")+Level,Left,Y+42,248,36,Value?2:0,15))
         {
             Value=Value<25?25:Value<55?55:Value<75?75:Value<100?100:0;
             Changed=true;
         }
     };
-    LevelButton(TEXT("Departure jets"),X,JetLevel);
-    LevelButton(TEXT("Ambience + shutter"),X+258,AmbientLevel);
+    LevelButton(TEXT("Fighter takeoffs"),X,JetLevel);
+    LevelButton(TEXT("Ambience and effects"),X+258,AmbientLevel);
     if(Changed && !RadioQA && GConfig)
     {
         GConfig->SetInt(RadioSection,TEXT("Volume"),RadioLevel,GGameUserSettingsIni);

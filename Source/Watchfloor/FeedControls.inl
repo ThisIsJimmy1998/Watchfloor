@@ -36,6 +36,9 @@ void ACoralHUD::ChooseCollector(int Index)
     CollectorCursor=INDEX_NONE;
     if(Index==Asset || Index<0 || Index>=int(Game.assets.size()) || Pending>=0) return;
     // OpenSensor handles the normal availability checks and keeps the clock.
+    // A ground launch uses the new aircraft's profile. Never carry the
+    // previous aircraft's standoff choice through a collector switch.
+    if(Game.now>=Game.highWater) Standoff=Game.assets[Index].standoff;
     OpenSensor(Index);
 }
 
@@ -97,7 +100,7 @@ void ACoralHUD::DrawCollectors()
     Fill(0,0,W,H,Ink(0x02080d,.65f));
     Plate(X,Y,776,524,10,Rule);
     Plate(X+1,Y+1,774,522,9,Panel);
-    Label(TEXT("Choose collector"),X+22,Y+15,24,Paper,1);
+    Label(TEXT("Choose another collector"),X+22,Y+15,24,Paper,1);
     Label(TEXT("Arrows to move    Enter to select    Esc to close"),X+754,Y+22,14,Fog,0,2);
     Fill(X+22,Y+54,732,1,Rule);
     Label(TEXT("AIRCRAFT"),X+22,Y+64,14,Teal,2);
@@ -119,7 +122,7 @@ void ACoralHUD::DrawCollectors()
             Left+343,Top+12,14,I==Asset?Teal:Highlight?Paper:Fog,2,2,134);
         if(Tap(Left,Top,356,41)) { ChooseCollector(I); return; }
     }
-    Label(TEXT("Switching collectors leaves tasking and playback unchanged."),X+22,Y+480,15,Fog);
+    Label(TEXT("Tasking and game speed stay unchanged."),X+22,Y+480,15,Fog);
     if(Button(TEXT("Close    Tab"),X+620,Y+470,134,38) || (Click && !Inside(X,Y,776,524)))
         CollectorCursor=INDEX_NONE;
     Click=false;
@@ -141,7 +144,9 @@ bool ACoralHUD::DrawFeedSelection(const wf::Camera& C)
     else Label(Utf(A.id),168,22,19,Paper,1,0,153);
     const auto Targets=FeedTargets(C);
     const int32 At=Targets.Find(C.pir);
-    const float End=W*.45f-12;
+    const bool CanOrder=A.field>=0 && A.phase!=wf::Phase::Lost && Game.now>=Game.highWater && Work.LiveFixID.IsEmpty();
+    const float End=W*.45f-12-(CanOrder?91:0);
+    if(CanOrder && Button(TEXT("Task"),End+7,15,84,40,0,16)) { OpenFeedMenu(false); return true; }
     if(Targets.Num()>1 && At!=INDEX_NONE)
     {
         if(Button(TEXT("<"),329,15,39,40)) { CycleFeedTarget(-1); return true; }

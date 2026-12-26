@@ -14,6 +14,7 @@ using namespace DeskInk;
 #include "CueProjection.h"
 #include "MovingCue.inl"
 #include "FeedControls.inl"
+#include "FeedOrders.inl"
 #include "SensorPanel.inl"
 
 void ACoralHUD::ResetLens()
@@ -60,6 +61,7 @@ void ACoralHUD::ToggleTraffic()
 
 void ACoralHUD::OpenSensor(int Index)
 {
+    FeedMenu=FFeedMenu{};
     SensorBottom=0;
     if(Game.now<Game.highWater) { Say(TEXT("Return to the latest time to open the live feed."));return; }
     // New live sessions default to real time. Retain the paused state
@@ -182,8 +184,11 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     }
     Camera->SetActorLocationAndRotation(Location*100,FRotator(LookEl,Yaw+Bias,Bank));
     auto* Lens=Camera->GetCameraComponent();
-    Lens->bOverrideAspectRatioAxisConstraint=Overview || C.freeLook;
-    if(Overview || C.freeLook) Lens->SetAspectRatioAxisConstraint(AspectRatio_MaintainXFOV);
+    // The live span, measurement rays and saved calibration all specify
+    // horizontal FOV. Preserve that width on a non-16:9 viewport too.
+    const bool UseHorizontalFOV=Overview || C.freeLook || C.site>=0;
+    Lens->bOverrideAspectRatioAxisConstraint=UseHorizontalFOV;
+    if(UseHorizontalFOV) Lens->SetAspectRatioAxisConstraint(AspectRatio_MaintainXFOV);
     RasterFOV=LookFOV; Lens->SetFieldOfView(LookFOV);
     // Show the physical angle for collection. The renderer uses a shorter
     // local range to maintain depth precision.
@@ -250,14 +255,15 @@ void ACoralHUD::DrawSensor()
     if(FollowingTraffic && !Available) ResetLens();
     const bool Blocked=C.site>=0 && !C.canCapture && !C.freeLook && !C.orbitalPreview;
     const bool OnPanel=!Clean && Work.LiveFixID.IsEmpty() && SensorBottom>0 &&
-        (Inside(34,169,HasMovingCue(C)?323:182,34) || (SensorInfo && Inside(34,210,338,SensorBottom-210)));
+        (Inside(34,169,182,34) || (HasMovingCue(C) && Inside(222,129,135,34)) ||
+         (SensorInfo && Inside(34,210,338,SensorBottom-210)));
     SensorBottom=0;
     // Process a mouse exposure before drawing any HUD primitives, just like C.
-    if(CollectorCursor==INDEX_NONE && !Clean && !C.freeLook && !C.orbitalPreview &&
+    if(!FeedMenu.Open() && CollectorCursor==INDEX_NONE && !Clean && !C.freeLook && !C.orbitalPreview &&
        C.field<0 && Tap(W-272,H-68,248,50)) Capture();
     if(C.live && !Blocked)
     {
-        if(CollectorCursor==INDEX_NONE && Pending<0 && !OnPanel && Inside(0,80,W,H-215) && PlayerOwner->IsInputKeyDown(EKeys::RightMouseButton))
+        if(!FeedMenu.Open() && CollectorCursor==INDEX_NONE && Pending<0 && !OnPanel && Inside(0,80,W,H-215) && PlayerOwner->IsInputKeyDown(EKeys::RightMouseButton))
         {
             if(Dragging)
             {
@@ -278,6 +284,14 @@ void ACoralHUD::DrawSensor()
                 if(!C.live || !C.freeLook) return;
             }
             Locked=C.headingLocked;
+        }
+        else if(Pending==Asset)
+        {
+            // The shutter records the site frame, even at a different
+            // console zoom. Use that span for geometry, optics and ray
+            // calibration together, leaving the live aim and zoom intact.
+            C=Game.camera(Asset);
+            C.span=ExposureField;
         }
         else if(C.site>=0) {
             const double Base=C.data["extent"].n(1800);
@@ -327,7 +341,7 @@ void ACoralHUD::DrawSensor()
         const bool Arriving=A.eta>Game.now && A.eta<wf::Day && !Blocked &&
             (A.phase==wf::Phase::Transit || A.phase==wf::Phase::Return ||
             (A.field<0 && A.pir>=0 && A.eta<Game.pirs[A.pir].deadline));
-        if(CollectorCursor==INDEX_NONE && Arriving && Button(A.field<0?TEXT("Advance to pass    >"):TEXT("Advance to arrival    >"),CX-134,CY+208,268,48,1))
+        if(!FeedMenu.Open() && CollectorCursor==INDEX_NONE && Arriving && Button(A.field<0?TEXT("Advance to pass    >"):TEXT("Advance to arrival    >"),CX-134,CY+208,268,48,1))
         { Advance(A.eta); Rate=1; }
         Clean=false;
     }
@@ -341,22 +355,22 @@ void ACoralHUD::DrawSensor()
         const int Seconds=FMath::CeilToInt(Call["lossAt"].n()-Game.now);
         const FString Remaining=FString::Printf(TEXT("%02d:%02d"),Seconds/60,Seconds%60);
         if(!Call["choice"].has()) {
+            if(FeedMenu.Open()) { FeedMenu=FFeedMenu{}; Click=false; }
             CollectorCursor=INDEX_NONE;
             Work.LiveFixID.Reset();
-            Fill(CX-290,CY+124,580,44,Panel);
-            Label(TEXT("Time to respond   ")+Remaining,CX,CY+134,18,Gold,2,1);
-            DrawIntercept();
+            DrawIntercept(Remaining);
             return;
         }
         if(!Clean && Call["choice"].s()=="proceed" && Call["responded"].has() &&
            Game.now>=Call["responded"].n()) {
             Fill(W-440,H-154,408,44,Ink(0x060e16,.94));
             Fill(W-440,H-154,4,44,Gold);
-            Label(TEXT("Proceeding   /   Feed loss in ")+Remaining,W-236,H-144,17,Gold,2,1);
+            Label(TEXT("Proceeding · Feed loss in ")+Remaining,W-236,H-144,17,Gold,2,1);
         }
     }
     if(Clean) { Work.LiveFixID.Reset(); return; }
     if(CollectorCursor!=INDEX_NONE) { DrawCollectors(); return; }
+    if(FeedMenu.Open()) { DrawFeedMenu(); return; }
     if(FeedGrid && C.live && FrameAge>=3)
     {
         for(int I:{1,2}) {
@@ -437,8 +451,11 @@ void ACoralHUD::DrawSensor()
         Label(Across?WatchLens::Distance(C.span):FString::Printf(TEXT("%.1f×"),Magnification),202,109,17,Paper,2,2);
         Label(TEXT("FOV"),48,135,14,Fog,2);
         Label(WatchLens::FieldAngle(LookFOV),202,133,16,Paper,2,2);
-        Label(TEXT("EL"),W-202,110,15,Fog,2);
-        Label(FString::Printf(TEXT("%+.1f°"),LookEl),W-48,109,17,Paper,2,2);
+        // North-up products use a vertical render camera. Report the
+        // collection angle from the same geometry as the exploitation desk.
+        const bool Elevation=C.canCapture && C.data["elevation"].has();
+        Label(Elevation?TEXT("EL"):TEXT("PITCH"),W-202,110,15,Fog,2);
+        Label(FString::Printf(TEXT("%+.1f°"),Elevation?C.data["elevation"].n():double(LookEl)),W-48,109,17,Paper,2,2);
         Label(C.freeLook?TEXT("ALT"):C.field>=0?TEXT("AGL"):Reduced?TEXT("PREVIEW"):TEXT("GSD"),
             W-202,135,14,Reduced?Gold:Fog,2);
         Label(C.freeLook?FString::Printf(TEXT("%.0f m"),C.height):C.field>=0?FString::Printf(TEXT("%.1f m"),HeightAGL):
@@ -449,7 +466,7 @@ void ACoralHUD::DrawSensor()
     const FLinearColor Signal=!C.live || Impaired?Gold:Teal;
     Fill(0,0,W,70,Ink(0x06111b,.97f));
     Fill(0,69,W,1,Rule);
-    if(Button(TEXT("<   Tasking"),20,15,131,40)) Page=Screen::Plan;
+    if(Button(TEXT("<   Collect"),20,15,131,40)) Page=Screen::Plan;
     if(DrawFeedSelection(C)) return;
     Disc(W*.45f+6,35,4,Signal);
     Label(Utf(C.status),W*.45f+20,24,17,Signal,1,0,W*.55f-((C.freeLook || C.canLookAhead)?548:437));
@@ -460,7 +477,7 @@ void ACoralHUD::DrawSensor()
     Fill(0,H-89,W,1,Rule);
     Fill(347,H-61,1,36,Rule);
     if(Button(Rate?TEXT("Pause"):TEXT("Play"),20,H-64,94,42)) { if(Rate) { ResumeRate=Rate; Rate=0; } else Rate=ResumeRate; }
-    if(Button(Num(Rates[Rate])+TEXT("×"),121,H-64,77,42)) Rate=Rate>=5?1:Rate+1;
+    if(Button(Num(Rates[Rate?Rate:ResumeRate])+TEXT("×"),121,H-64,77,42)) OpenFeedMenu(true);
     if(Button(TEXT("Next event"),205,H-64,124,42)) { Advance(Game.nextEvent()); if(!Rate && Page!=Screen::End) Rate=ResumeRate; }
     if(Button(TEXT("–"),365,H-64,45,42)) { FollowingTraffic=false; Zoom=FMath::Max(C.site>=0?.025f:.75f,Zoom/1.5f); }
     if(Button(TEXT("+"),416,H-64,45,42)) { FollowingTraffic=false; Zoom=FMath::Min(C.site>=0?128.f:16.f,Zoom*1.5f); }
@@ -525,7 +542,7 @@ void ACoralHUD::DrawSensor()
         Disc(X+29,Y+25,20,Rim);
         Disc(X+29,Y+25,18,Well);
         Disc(X+29,Y+25,15,Ready?Rim:Rule);
-        Label(Vendor?TEXT("Order image"):TEXT("Capture"),X+61,Y+4,17,Ready?Paper:Fog,1,0,139);
+        Label(Vendor?TEXT("Order image"):TEXT("Take exposure"),X+61,Y+4,17,Ready?Paper:Fog,1,0,139);
         FString Detail;
         if(Historical) Detail=TEXT("Replay");
         else if(!C.canCapture) Detail=TEXT("Unavailable");

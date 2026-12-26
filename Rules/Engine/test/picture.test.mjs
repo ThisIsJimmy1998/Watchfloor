@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {briefHour,metocBrief} from '../src/weather-field.js';
 import {positionAt} from '../src/timeline.js';
+import {reachOf} from '../src/sensors.js';
 import {sunLocal} from '../src/geo.js';
 import {openGame,siteState,targetsAt,taskingOptions} from '../src/game.js';
 
@@ -29,12 +30,20 @@ test('map reads the current propagated orbit and only the forecast issued by wat
     assert.deepEqual(chart.weather.hours,expected.hours);
     assert.deepEqual(chart.weather.rows.map(r=>r.clear),expected.rows.map(r=>r.clear));
     assert.equal(chart.paths.length,8);
+    for (const a of w.assets.filter(a=>a.profiles)) {
+      for (const [id,profile] of Object.entries(a.profiles))
+        assert.equal(chart.reach[a.id][id],reachOf(profile));
+    }
     for(const path of chart.paths) {
       const s=w.satellites.find(sat=>sat.id===path.id);
       assert.ok(path.tail.length>0 && path.radius>0);
+      const el=(w.meta.rules.satellite_min_elevation?.[s.sensor]??25)*Math.PI/180;
+      const radius=6371.0088*(Math.acos(6371.0088/(6371.0088+(s.route[0].alt||550))*Math.cos(el))-el);
+      assert.ok(Math.abs(path.radius-radius)<1.e-8);
       for(const node of path.tail) {
         assert.ok(node.t>=0 && node.t<=86400);
         const position=positionAt(s.route,node.t);
+        assert.equal(node.alt,position.alt);
         assert.equal(node.lat,position.lat);
         assert.equal(node.lon,position.lon);
       }

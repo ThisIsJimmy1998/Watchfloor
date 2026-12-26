@@ -142,7 +142,7 @@ export function replayShot(game,shot) {
 }
 // The original shutter (camera-session.js) used the camera's evidence function before
 // persisting the exposure. Unreal owns the pixels. The decision log stores only its metadata.
-export function capture(game,source,p,t,req) {
+export function capture(game,source,p,t,req,measureOnly=false) {
   const {base,view:s}=sight(game,source,p,t,req);
   if (!s?.chosen || s.chosen.pir.id!==p.id || (req.mode && req.mode!==s.look.mode))
     return {ok:false,why:base.reason || 'No access through this sensor at this time.'};
@@ -154,6 +154,10 @@ export function capture(game,source,p,t,req) {
     return evidenceShown(world,v,t,size,target,layout(world,target,t,ccd).evidence,frame);
   };
   const taken=exposureOf(world,sim,source,t,s,size,visible);
+  // Console magnification does not affect the recorded field. Resolve the
+  // actual PIR under the steered aim, including an adjacent target, without
+  // allocating a decision ID, revealing the assessment or placing an order.
+  if (measureOnly) return {field:fieldOf(taken.frame.extent,{...size,zoom:taken.frame.zoom})};
   const {pir,look,seen}=taken;
   const bumped=!!look.commercial && roll(world.seed,'bump:'+source.id+':'+pir.key+':'+(look.pass?.key ?? look.pass?.drawStart ?? look.pass?.start)) < (source.bump_risk || 0);
   // The vendor's allocation is resolved only on a shutter press. For

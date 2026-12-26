@@ -171,6 +171,7 @@ void FrameAircraft(ACameraActor* Camera,const FBlueHangar& State,float Width,flo
 
 void ACoralHUD::OpenHangar()
 {
+    FromMapHangar=Page==Screen::Desk || Page==Screen::Plan;
     Hangar=FBlueHangar{};
     for(const auto& Aircraft:Game.assets)
     {
@@ -240,7 +241,8 @@ void ACoralHUD::CloseHangar()
     Landscape.Clear();
     Scene=-1; FrameAge=0;
     Hangar=FBlueHangar{};
-    Page=Screen::Menu;
+    Page=FromMapHangar?ReturnTo:Screen::Menu;
+    FromMapHangar=false;
 }
 
 void ACoralHUD::SelectHangar(int32 Index)
@@ -317,7 +319,7 @@ void ACoralHUD::DrawHangar()
             WheelCommand=true;
         }
     };
-    if(Hangar.BladeRadius>0.) Inspect(TEXT("Pusher"),EBluePart::Pusher,25.,9.);
+    if(Hangar.BladeRadius>0.) Inspect(TEXT("Propeller"),EBluePart::Pusher,25.,9.);
     if(Hangar.Legs[0].IsValid()) Inspect(TEXT("Nose gear"),EBluePart::NoseGear,112.,-9.);
     if(Hangar.LensBounds.IsValid) Inspect(TEXT("Optics"),EBluePart::Lens,165.,-25.);
     if(Button(TEXT("Side view"),W-513,15,113,39)) { BlueReset(Hangar); Hangar.Yaw=90.; Hangar.Elevation=1.8; }

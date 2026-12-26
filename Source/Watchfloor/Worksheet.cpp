@@ -15,6 +15,8 @@
 #include "Widgets/Text/STextBlock.h"
 #include "ImageCore.h"
 #include "ImageUtils.h"
+#include "FrameStrip.h"
+#include "OutbriefFile.h"
 
 using namespace DeskInk;
 using wf::J;
@@ -84,7 +86,7 @@ J FramePlace(const J& Ref,const FVector2D& P)
 
 FString Receipt(J Item,double Now,double Deadline)
 {
-    if(Item["action"].s()=="ESCALATE") return TEXT("Deadline extended");
+    if(Item["action"].s()=="ESCALATE") return TEXT("LTIOV extension granted");
     if(Item["action"].s()=="WITHHOLD") return TEXT("Withheld");
     const J Delivery=Item["delivery"];
     if(Delivery["status"].s()!="delivered") return TEXT("Channel down   /   not delivered");
@@ -188,24 +190,77 @@ void ACoralHUD::EditWorksheet(const FString& Field,const FString& Initial)
 
 // Exposure and contrast affect this desk's display texture only. Always read
 // the original PNG so repeated tweaks never degrade the evidence.
-void ACoralHUD::AdjustPicture()
+static bool ReadImageDisplay(const FString& File,double EV,double Contrast,FImage& Pixels)
 {
     TArray<uint8> Data;
-    FImage Pixels;
-    if(!FFileHelper::LoadFileToArray(Data,*FramePath(Slot,Shot)) ||
-       !FImageUtils::DecompressImage(Data.GetData(),Data.Num(),Pixels)) return;
+    if(!FFileHelper::LoadFileToArray(Data,*File) ||
+       !FImageUtils::DecompressImage(Data.GetData(),Data.Num(),Pixels) ||
+       Pixels.SizeX<1 || Pixels.SizeY<1 || Pixels.NumSlices!=1) return false;
     Pixels.ChangeFormat(ERawImageFormat::BGRA8,EGammaSpace::sRGB);
     uint8 LUT[256];
     for(int I=0;I<256;++I)
     {
-        const double ChannelValue=(I*std::exp2(Work.Exposure/2.2)-127.5)*(1.+Work.Contrast*.01)+127.5;
+        const double ChannelValue=(I*std::exp2(EV/2.2)-127.5)*(1.+Contrast*.01)+127.5;
         LUT[I]=uint8(FMath::Clamp(FMath::RoundToInt(ChannelValue),0,255));
     }
     for(auto& Pixel:Pixels.AsBGRA8())
     {
         Pixel.R=LUT[Pixel.R]; Pixel.G=LUT[Pixel.G]; Pixel.B=LUT[Pixel.B];
     }
-    Picture=FImageUtils::CreateTexture2DFromImage(Pixels);
+    return true;
+}
+
+void ACoralHUD::AdjustPicture()
+{
+    FImage Pixels;
+    if(ReadImageDisplay(FramePath(Slot,Shot),Work.Exposure,Work.Contrast,Pixels))
+        Picture=FImageUtils::CreateTexture2DFromImage(Pixels);
+}
+
+// Export the entire displayed exposure at native resolution. No ruler, fix,
+// icon, viewport crop or neighboring comparison frame enters this file.
+void ACoralHUD::SaveChip(int Index)
+{
+    if(Preview) LastChipCaption.Reset();
+    if(Page!=Screen::Image || Index<0 || Index>=int(Game.shots.size()) ||
+       (Index!=Shot && (!Compare || Index!=ReferenceIndex || !ReferenceFrame))) return;
+    const auto& Record=Game.shots[Index];
+    if(!Record.available || Record.data["bumped"].b() || Record.time>Game.now ||
+       Record.data["availableAt"].n()>Game.now || Game.rules.classification.IsEmpty())
+    { Say(TEXT("This image is unavailable for export.")); return; }
+    // The projected timeline omits elevation. Resolve the full delivery
+    // record independently for each image, including B in a comparison.
+    const J Sheet=Game.request(obj({{"op","worksheet"},{"shot",Record.id},{"t",Game.now}}));
+    const J Source=Sheet["shot"];
+    if(!Sheet["ok"].b() || Source["id"].s()!=Record.id || !Source["gsd"].has() || !Source["elevation"].has())
+    { Say(TEXT("Image metadata unavailable.")); return; }
+    FImage Pixels;
+    if(!ReadImageDisplay(FramePath(Slot,Index),Index==Shot?Work.Exposure:0.,
+                         Index==Shot?Work.Contrast:0.,Pixels))
+    { Say(TEXT("Could not read the original exposure.")); return; }
+    const auto& Requirement=Game.pirs[Record.pir];
+    const FString Tag=Utf(Record.id)+TEXT(" · ")+Utf(Requirement.id)+TEXT(" ")+Utf(Requirement.title)+
+        TEXT(" · ")+Utf(Game.assets[Record.asset].id)+TEXT(" ")+Utf(wf::name(Record.camera.mode))+
+        TEXT(" · ")+Clock(Record.time)+FString::Printf(TEXT(" · GSD %.2f m · EL %.0f°"),
+            Source["gsd"].n(),Source["elevation"].n());
+    const int64 End=Pixels.RawData.AddUninitialized(4LL*Pixels.SizeX*WatchChip::Rows);
+    Pixels.SizeY+=WatchChip::Rows;
+    TArray64<uint8> Bytes;
+    if(!WatchChip::Caption(Pixels.RawData.GetData()+End,Pixels.SizeX,TCHAR_TO_UTF8(*Game.rules.classification),
+                            TCHAR_TO_UTF8(*Tag)) || !FImageUtils::CompressImage(Bytes,TEXT("png"),Pixels))
+    { Say(TEXT("Could not create the labeled PNG.")); return; }
+    const FString Stem=FPaths::MakeValidFileName(TEXT("Watchfloor-")+Utf(Record.id)+TEXT("-")+Utf(Requirement.id));
+    FString Name=Stem+TEXT(".png");
+    if(FPaths::FileExists(Slot/Name) || FPaths::DirectoryExists(Slot/Name))
+        Name=Stem+TEXT("-")+FGuid::NewGuid().ToString().Left(8)+TEXT(".png");
+    const FString Path=IFileManager::Get().ConvertToAbsolutePathForExternalAppForWrite(*(Slot/Name));
+    if(WatchExport::WriteOnce(TCHAR_TO_UTF8(*Path),reinterpret_cast<const char*>(Bytes.GetData()),Bytes.Num()))
+    {
+        if(Preview) LastChipCaption=Tag;
+        Say(TEXT("Saved to this watch    /    ")+Name);
+    }
+    else Say(TEXT("Could not write the labeled PNG. Check disk space."));
+
 }
 
 double ACoralHUD::SheetBearing(FVector2D A,FVector2D B,double Aspect)
@@ -299,7 +354,7 @@ void ACoralHUD::DrawWorksheet(float X,float Width)
     const auto& Q=Game.pirs[Root];
     const J Info=Work.Sheet["shot"];
     const FString Subject=Utf(Q.id);
-    Label(TEXT("Image analysis"),X,100,28,Paper,1);
+    Label(TEXT("Image exploitation"),X,100,28,Paper,1);
     if(Button(Work.Keys?TEXT("Worksheet"):TEXT("Recognition keys"),X+Width-157,98,157,38,Work.Keys?2:0,15))
         Work.Keys=!Work.Keys;
     Label(Work.ImageID+TEXT("   /   ")+Utf(Game.pirs[Record.pir].id)+TEXT("   /   ")+Utf(Q.title),X,146,15,Teal,2,0,Width);
@@ -404,7 +459,7 @@ void ACoralHUD::DrawWorksheet(float X,float Width)
         { Work.Fixing=!Work.Fixing; Measuring=false; NMarks=0; }
         if(Fix.has())
         {
-            if(Button(TEXT("Withdraw"),X+132,666,100,38))
+            if(Button(TEXT("Withdraw fix"),X+132,666,107,38,0,15))
             {
                 Game.action("clearFix",{Work.ImageID,Game.now});
                 Work.Fixing=false; Work.LastFixQuery=-1;
@@ -416,8 +471,8 @@ void ACoralHUD::DrawWorksheet(float X,float Width)
         Label(Work.Fixes["readout"].str(),X,710,15,Fix.has()?Ice:Fog,0,0,Width);
     }
     else Label(Record.data["exploited"].b()?TEXT("Findings on file"):TEXT("Record every observation before filing."),X,675,16,Fog);
-    const bool SaveOnly=Button(TEXT("Save findings"),X,H-163,158,49);
-    const bool Send=Button(TEXT("Save and cite in report    >"),X+166,H-163,Width-166,49,1,17);
+    const bool SaveOnly=Button(TEXT("Record findings"),X,H-163,158,49);
+    const bool Send=Button(TEXT("Record and open the report    >"),X+166,H-163,Width-166,49,1,17);
     if(SaveOnly || Send)
     {
         TArray<J> Answers;
@@ -425,7 +480,7 @@ void ACoralHUD::DrawWorksheet(float X,float Width)
         {
             const auto ID=Rows[I]["id"];
             FString Answer=Finding.Answers.FindRef(ID.str());
-            if(Answer.IsEmpty()) { Work.Observation=I; Say(TEXT("Answer each line. Choose “Not determinable” when necessary.")); return; }
+            if(Answer.IsEmpty()) { Work.Observation=I; Say(TEXT("Answer each line. Choose “")+Work.Sheet["undetermined"].str()+TEXT("” when necessary.")); return; }
             Answers.Add(obj({{"id",ID},{"prompt",Rows[I]["prompt"]},{"answer",Answer}}));
         }
         const auto Patch=obj({{"finding",obj({{"answers",wf::array(Answers)},{"note",Finding.Note},{"t",Game.now},{"measured",Work.Measurements}})}});
@@ -438,7 +493,7 @@ void ACoralHUD::DrawWorksheet(float X,float Width)
             Work.Tab=0; Work.Scroll=0; Work.ViewingReport.Reset(); Pir=Root;
             Page=Screen::Report;
         }
-        else Say(TEXT("Findings saved with ")+Work.ImageID);
+        else Say(TEXT("Findings recorded on ")+Work.ImageID);
     }
 }
 
@@ -468,7 +523,7 @@ void ACoralHUD::DrawReport()
         return;
     }
     Label(Utf(Q.question),X,144,18,Paper,0,0,Width);
-    Label(TEXT("REPORT DUE   ")+Clock(Q.deadline)+TEXT("     /     ")+Q.data["level"].str().ToUpper(),X,177,14,Gold,2);
+    Label(TEXT("LTIOV   ")+Clock(Q.deadline)+TEXT("     /     ")+Q.data["level"].str().ToUpper(),X,177,14,Gold,2);
     const auto Payload=Draft.Payload(Subject);
     const bool Replay=Game.now<Game.highWater;
     const FString Version=Payload.dump()+(Replay?TEXT(" past"):TEXT(" live"));
@@ -490,15 +545,15 @@ void ACoralHUD::DrawReport()
     {
         if(Button(Caption,Left,Top,Size,Height,Selection==Value?2:0,16)) Selection=Value;
     };
-    const float Fourth=(Width+6)*.25, Third=(Width+6)/3, Half=(Width+6)/2;
-    Choice(TEXT("Report"),TEXT("DISSEMINATE"),Draft.Action,X,212,Fourth-6);
-    Choice(TEXT("With caveats"),TEXT("QUALIFY"),Draft.Action,X+Fourth,212,Fourth-6);
-    Choice(TEXT("Withhold"),TEXT("WITHHOLD"),Draft.Action,X+2*Fourth,212,Fourth-6);
-    Choice(TEXT("Extension"),TEXT("ESCALATE"),Draft.Action,X+3*Fourth,212,Fourth-6);
-    Label(Form["actions"][Draft.Action]["help"].str(TEXT("Choose what to do with this requirement.")),X,266,15,Fog,0,0,Width);
+    const float Step=Width+6, Third=Step/3, Half=Step/2;
+    Choice(TEXT("Report"),TEXT("DISSEMINATE"),Draft.Action,X,212,Step*.18f-6);
+    Choice(TEXT("Report with caveats"),TEXT("QUALIFY"),Draft.Action,X+Step*.18f,212,Step*.28f-6);
+    Choice(TEXT("Withhold"),TEXT("WITHHOLD"),Draft.Action,X+Step*.46f,212,Step*.21f-6);
+    Choice(TEXT("Request LTIOV extension"),TEXT("ESCALATE"),Draft.Action,X+Step*.67f,212,Step*.33f-6);
+    Label(Form["actions"][Draft.Action]["help"].str(TEXT("Choose an action for this PIR.")),X,266,15,Fog,0,0,Width);
     if(Report)
     {
-        const TCHAR* Tabs[]={TEXT("Evidence"),TEXT("Assessment"),TEXT("Limitations")};
+        const TCHAR* Tabs[]={TEXT("Sources"),TEXT("Assessment"),TEXT("Limitations")};
         for(int I=0;I<3;++I)
             if(Button(Tabs[I],X+I*Third,306,Third-6,40,Work.Tab==I?2:0)) Work.Tab=I;
         if(Work.Tab==0)
@@ -515,8 +570,8 @@ void ACoralHUD::DrawReport()
             }
             if(Index.IsEmpty())
             {
-                Label(TEXT("No exposures for this requirement."),X,425,19,Paper,1);
-                if(Button(TEXT("Open tasking"),X,477,180,43)) Page=Screen::Plan;
+                Label(TEXT("No imagery held."),X,425,19,Paper,1);
+                if(Button(TEXT("Tasking & Sensors"),X,477,180,43)) Page=Screen::Plan;
             }
             for(int I=0;I<5 && Index.IsValidIndex(Work.CiteOffset+I);++I)
             {
@@ -534,7 +589,7 @@ void ACoralHUD::DrawReport()
                     continue;
                 }
                 const bool Ready=Photo.data["exploited"].b();
-                if(Button(Ready?TEXT("Review"):TEXT("Analyze"),X+Width-202,Y+3,96,40))
+                if(Button(Ready?TEXT("Review"):TEXT("Exploit"),X+Width-202,Y+3,96,40))
                 { PickShot(Idx); Page=Screen::Image; return; }
                 if(Ready && Button(Cited?TEXT("Cited"):TEXT("Cite"),X+Width-100,Y+3,97,40,Cited?2:0)) Toggle(Draft.Cited,ID);
             }
@@ -584,17 +639,22 @@ void ACoralHUD::DrawReport()
         if(Draft.Action==TEXT("ESCALATE"))
         {
             const J Check=Form["escalation"];
-            Label(Check["ok"].b()?TEXT("New deadline     ")+Clock(Check["deadline"].n()):Check["why"].str(),X,322,19,Gold,1,0,Width);
+            Label(Check["ok"].b()?TEXT("New LTIOV     ")+Clock(Check["deadline"].n()):Check["why"].str(),X,322,19,Gold,1,0,Width);
         }
         if(!Draft.Comment.IsEmpty()) SheetText(Draft.Comment,X,384,Width,238,Work.HistoryOffset);
     }
-    if(Button(Draft.Comment.IsEmpty()?TEXT("+   Write analyst comment"):TEXT("Edit analyst comment"),X,659,Width,41,0))
-        EditWorksheet(TEXT("Analyst comment"),Draft.Comment);
+    const bool NeedsReason=Draft.Action==TEXT("ESCALATE") || Draft.Action==TEXT("WITHHOLD");
+    const TCHAR* Prompt=NeedsReason?TEXT("Reason"):TEXT("Analyst comment");
+    if(Button(FString(Draft.Comment.IsEmpty()?TEXT("+   "):TEXT("Edit   "))+Prompt,X,659,Width,41,0))
+        EditWorksheet(Prompt,Draft.Comment);
     const bool HasIssues=Replay || Form["problems"].count()>0 || !Form["ok"].b();
-    Label(Replay?FString(TEXT("Return to live to file a report.")):Form["problems"][0].str(Form["why"].str(TEXT("Ready to file"))),
-          X,H-169,16,HasIssues?Gold:Teal,0,0,Width-214);
-    if(Button(Draft.Action==TEXT("ESCALATE")?TEXT("Request extension"):Draft.Action==TEXT("WITHHOLD")?TEXT("Withhold"):TEXT("File report"),
-              X+Width-194,H-175,194,50,HasIssues?0:1,17))
+    Label(Replay?FString(TEXT("Return to the latest time to file a report.")):Form["problems"][0].str(Form["why"].str(TEXT("Ready to file"))),
+          X,H-169,16,HasIssues?Gold:Teal,0,0,Width-290);
+    const TCHAR* FileAction=Draft.Action==TEXT("ESCALATE")?TEXT("Send the request"):
+        Draft.Action==TEXT("WITHHOLD")?TEXT("Record the decision to withhold"):
+        Draft.Action==TEXT("QUALIFY")?TEXT("File and send with caveats"):
+        Draft.Action==TEXT("DISSEMINATE")?TEXT("File and send"):TEXT("File");
+    if(Button(FileAction,X+Width-270,H-175,270,50,HasIssues?0:1,16))
     {
         if(HasIssues) return;
         if(Game.action("fileReport",{Draft.Payload(Subject),Game.now}))
@@ -621,7 +681,7 @@ void ACoralHUD::DrawReport()
     if(Button(TEXT("Filed   ")+Num(Filed.Num()),Right+123,98,127,40,Work.ViewingReport.IsEmpty()?0:2))
     {
         if(Filed.Num()){ Work.ReportIndex=Work.Scroll=0; Work.ViewingReport=Filed[0]["id"].str(); }
-        else Say(TEXT("This requirement has no filed reports."));
+        else Say(TEXT("No reports filed on this PIR."));
     }
     const auto Retry=Form["retry"];
     const bool MayRetry=Retry.object() && !Replay && Game.now<Q.deadline &&

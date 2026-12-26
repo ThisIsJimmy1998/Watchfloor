@@ -8,12 +8,12 @@ export PYTHON="${PYTHON:-python3}"
 suffix=
 if [[ "${1:-}" == --uhd ]]; then suffix=4K; shift; fi
 if (( $# == 0 )); then
-    set -- traffic blue sensor transition map planning gallery beam
+    set -- traffic blue sensor map planning gallery beam clock retask footprint feed-orders transition
     if [[ -z "$suffix" ]]; then set -- "$@" radio radio-hd menu; fi
 fi
 for suite in "$@"; do
     case "$suite" in
-        traffic|blue|sensor|transition|map|gallery|planning|beam) ;;
+        traffic|blue|sensor|transition|map|gallery|planning|beam|clock|retask|footprint|feed-orders) ;;
         radio|radio-hd|menu)
             if [[ -n "$suffix" ]]; then echo "$suite has a fixed resolution" >&2; exit 2; fi ;;
         *) echo "Unknown suite $suite" >&2; exit 2 ;;
@@ -33,10 +33,15 @@ run_suite() {
     local name="$1" type="$2" width="$3" height="$4" id run
     shift 4
     local prior store="$type"
+    local flags=("-Watch${type}QA")
+    case "$name" in
+        clock|retask) store=Transition; flags+=(-WatchTransitionQA) ;;
+        feed-orders) store=Orders; flags=(-WatchFeedOrdersQA) ;;
+    esac
     if [[ "$type" == Planning ]]; then store=Plan; fi
     prior="$(cat "$qa/${store}Run.txt" 2>/dev/null || true)"
     echo "$(date -u '+%F %T UTC')  $name  ${width}x${height}" | tee -a "$root/progress.log"
-    "$app/Contents/MacOS/Watchfloor-Mac-Shipping" "-Watch${type}QA" -RenderOffscreen \
+    "$app/Contents/MacOS/Watchfloor-Mac-Shipping" "${flags[@]}" -RenderOffscreen \
         -ResX="$width" -ResY="$height" -ForceRes -windowed -NoAnalytics -NoSound \
         -nosplash -unattended -userdir="$root/Player" >"$root/$name-$width.log" 2>&1 || {
         tail -15 "$root/$name-$width.log" >&2
@@ -47,12 +52,16 @@ run_suite() {
     [[ "$id" =~ ^[A-Fa-f0-9]{32}$ && "$id" != "$prior" ]]
     run="$qa/${store}Run/$id"
     test -d "$run"
+    printf '%s\n' "$run" >"$root/$name-$width.path"
     if [[ -e "$run/Failure.txt" ]]; then cat "$run/Failure.txt"; return 1; fi
     if [[ "$name" = gallery ]]; then set -- "$@" --shipping; fi
     "$PYTHON" -B "Tests/$name-frames.py" "$run" "$@" > "$root/$name-$width.check" 2>&1 || {
         tail -18 "$root/$name-$width.check" >&2
         return 1
     }
+    if [[ "$name" == traffic ]]; then
+        "$PYTHON" -B Tests/afterburner-frames.py "$run" "$@" | tee -a "$root/progress.log"
+    fi
     tail -1 "$root/$name-$width.check" | tee -a "$root/progress.log"
 }
 for suite in "$@"; do
@@ -66,8 +75,9 @@ for suite in "$@"; do
             else run_suite "$suite" "$type" 1600 900; fi ;;
     esac
 done
-if [[ -s "$qa/TransitionRun.txt" && -s "$qa/MapRun.txt" ]]; then
-    WATCHFLOOR_TEST_QA="$qa" node Tests/save-history.mjs > "$root/history.log"
+if [[ -s "$root/transition-1600.path" && -s "$qa/MapRun.txt" ]]; then
+    transition="$(basename "$(cat "$root/transition-1600.path")")"
+    WATCHFLOOR_TEST_QA="$qa" node Tests/save-history.mjs "$transition" > "$root/history.log"
     tail -1 "$root/history.log" | tee -a "$root/progress.log"
 fi
 echo "Passed $* in the standalone app" | tee -a "$root/progress.log"

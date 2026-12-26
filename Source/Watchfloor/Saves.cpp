@@ -110,7 +110,7 @@ void ACoralHUD::RefreshShelf()
         {
             auto Watch=ReadShelfFile(Store/Prior/TEXT("Watch.txt"));
             if(Watch["record"].object())
-                Shelf.Rows.Insert(FWatchShelfEntry{Prior,SnapshotInfo(Watch,TEXT("Previous watch"),false),true},0);
+                Shelf.Rows.Insert(FWatchShelfEntry{Prior,SnapshotInfo(Watch,TEXT("The watch you left"),false),true},0);
         }
     }
     Shelf.Offset=FMath::Clamp(Shelf.Offset,0,FMath::Max(0,Shelf.Rows.Num()-ShelfPageSize));
@@ -130,7 +130,7 @@ bool ACoralHUD::SaveSnapshot(const FString& Title,bool Quick)
     const auto Options=wf::obj({{"labels",Chart.Labels},{"orbits",Chart.Orbits},{"trails",Chart.Trails},
         {"threats",Chart.Denial},{"counterspace",Chart.Space},{"weather",Chart.Weather},{"coverage",Chart.Coverage}});
     Meta.set(TEXT("view"),wf::obj({{"asset",Asset},{"pir",Pir},{"shot",Shot},{"tab",int(Origin)},
-        {"rate",Rate?Rate:ResumeRate},{"options",Options},{"lat",Globe.Latitude},{"lon",Globe.Longitude},{"zoom",MapZoom}}));
+        {"rate",Rate?Rate:ResumeRate},{"options",Options},{"lat",Globe.Latitude},{"lon",Globe.Longitude},{"zoom",MapZoom},{"projection",Chart.View},{"following",Chart.Following==Asset},{"panel",!PanelClosed}}));
     Meta.set(TEXT("epoch"),Game.rules.epoch);
     // Publish the metadata last. An interrupted copy never appears as loadable.
     if(!CopyWatch(Slot,Destination,Watch) || !SaveShelfFile(Destination/TEXT("Shelf.json"),Meta.dump()))
@@ -206,13 +206,19 @@ void ACoralHUD::RestoreShelfView()
         Flag("labels",Chart.Labels); Flag("orbits",Chart.Orbits); Flag("trails",Chart.Trails);
         Flag("threats",Chart.Denial); Flag("counterspace",Chart.Space); Flag("weather",Chart.Weather);
         Flag("coverage",Chart.Coverage);
+        if(View["projection"].has()) MapPreset(FMath::Clamp(int(View["projection"].n()),0,3));
+        if(View["panel"].has()) PanelClosed=!View["panel"].b();
         Globe.Latitude=FMath::Clamp(View["lat"].n(Globe.Latitude),-90.,90.);
         Globe.Longitude=FMath::Clamp(View["lon"].n(Globe.Longitude),-180.,180.);
-        MapZoom=float(FMath::Clamp(View["zoom"].n(MapZoom),.125,4.));
+        MapZoom=float(FMath::Clamp(View["zoom"].n(MapZoom),.012,75.));
     }
     if(!View.object() || Page==Screen::End) return;
     const int SavedPir=int(View["pir"].n()), SavedAsset=int(View["asset"].n()), SavedShot=int(View["shot"].n(-1));
     if(SavedAsset>=0 && SavedAsset<int(Game.assets.size())) Asset=SavedAsset;
+    if(View["projection"].has()) {
+        Chart.Following=View["following"].b() && Chart.View==3?Asset:INDEX_NONE;
+        if(Chart.Following!=INDEX_NONE) Chart.FollowSlot=Slot;
+    }
     if(SavedShot>=0 && SavedShot<int(Game.shots.size())) PickShot(SavedShot);
     if(SavedPir>=0 && SavedPir<int(Game.pirs.size())) Pir=SavedPir;
     for(auto Target:{Screen::Desk,Screen::Plan,Screen::Log,Screen::Image,Screen::Report})
@@ -264,7 +270,7 @@ void ACoralHUD::EditSnapshotName(const FString& Initial,const FString& ID)
                     + SVerticalBox::Slot().AutoHeight().Padding(0,0,0,16)
                     [
                         SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",15)).ColorAndOpacity(Paper)
-                        .Text(FText::FromString(TEXT("Watch name     /     80 characters")))
+                        .Text(FText::FromString(TEXT("Save name     /     80 characters")))
                     ]
                     + SVerticalBox::Slot().AutoHeight()
                     [
@@ -335,13 +341,13 @@ void ACoralHUD::DrawShelf()
     const float Width=FMath::Min(1232.f,W-120), L=(W-Width)/2,R=L+Width,T=(H-780)/2;
     const bool Active=Started && !Shelf.FromBrief;
     Label(TEXT("CORAL SENTRY     /     WATCH ARCHIVE"),L,T,14,Teal,2);
-    Label(Shelf.Archived?TEXT("Archived watches"):TEXT("Saved watches"),L,T+26,40,Paper,1);
+    Label(Shelf.Archived?TEXT("Archived saves"):TEXT("Load game"),L,T+26,40,Paper,1);
     Label(TEXT("Loads resume at the latest time reached. The original decisions and imagery stay with the save."),L,T+86,17,Fog);
     if(Button(TEXT("Back   /   Esc"),R-138,T+26,138,44))
     { Page=Shelf.FromBrief?Screen::Brief:Screen::Menu; return; }
     if(Button(Shelf.Archived?TEXT("Saved"):TEXT("Archived"),R-286,T+26,136,44,Shelf.Archived?2:0))
     { Shelf.Archived=!Shelf.Archived; Shelf.Offset=0; RefreshShelf(); return; }
-    if(Active && Button(TEXT("Save as…"),R-450,T+26,152,44,1))
+    if(Active && Button(TEXT("Save game"),R-450,T+26,152,44,1))
     { EditSnapshotName(DefaultTitle(Game.now)); return; }
 
     const float C=L+Width*.41f,D=R-535;
@@ -351,9 +357,9 @@ void ACoralHUD::DrawShelf()
     Fill(L,T+163,Width,1,Rule);
     if(Shelf.Rows.IsEmpty())
     {
-        Label(Shelf.Archived?TEXT("Archive is empty"):TEXT("No saved watches yet"),W/2,T+351,28,Paper,1,1);
+        Label(Shelf.Archived?TEXT("Archive is empty"):TEXT("No saved games"),W/2,T+351,28,Paper,1,1);
         Label(Shelf.Archived?TEXT("Move a save here to keep it out of the active list."):
-            TEXT("During a watch, use Save as… or press F5 to keep a snapshot."),W/2,T+400,17,Fog,0,1);
+            TEXT("During a watch, choose Save game or press F5 for a quick save."),W/2,T+400,17,Fog,0,1);
     }
     for(int I=0;I<ShelfPageSize && Shelf.Rows.IsValidIndex(I+Shelf.Offset);++I)
     {
@@ -389,7 +395,7 @@ void ACoralHUD::DrawShelf()
     const int Count=Shelf.Rows.Num();
     Fill(L,T+689,Width,1,Rule);
     Label(TEXT("F5, Ctrl+S or Cmd+S   Quick save      /      F9   Load last quick save"),L,T+722,15,Fog,2);
-    Label(Count?Num(Shelf.Offset+1)+TEXT(" – ")+Num(FMath::Min(Shelf.Offset+ShelfPageSize,Count))+TEXT("   /   ")+Num(Count):TEXT("0 watches"),
+    Label(Count?Num(Shelf.Offset+1)+TEXT(" – ")+Num(FMath::Min(Shelf.Offset+ShelfPageSize,Count))+TEXT("   /   ")+Num(Count):TEXT("0 saves"),
         R-254,T+722,16,Fog,2,2);
     if(Shelf.Offset>0 && Button(TEXT("Previous"),R-226,T+710,108,42)) Shelf.Offset=FMath::Max(0,Shelf.Offset-ShelfPageSize);
     if(Shelf.Offset+ShelfPageSize<Count && Button(TEXT("Next"),R-106,T+710,106,42))

@@ -51,8 +51,46 @@ private:
     void OpenLogTab(int Index,const FString& ID={});
     void DrawAlert();
     bool ShowAlert() const;
+    enum class EBoardDialog { Closed, Requirement, Plan, Aircraft, Sensors, Dispatch, Reports };
+    struct FWatchBoard
+    {
+        EBoardDialog Dialog=EBoardDialog::Closed;
+        FString Slot;
+        wf::J View;
+        TArray<wf::J> Read;
+        int Revision=-1,Subject=-1,Collector=-1,Section=0;
+        double Sample=-1,Boundary=0;
+        float LastPaint=-1,Scroll=0,Limit=0,DialogScroll=0,DialogLimit=0;
+        bool Expired=false,OnCollect=false;
+        bool ReportsCollect=false,ReportsClosed=true,FromReports=false;
+    } Board;
+    void RefreshBoard();
+    void DrawSteps();
+    void GlobalTimeline();
+    void Collectors(float X,float Y,float Width);
+    void DrawBoardPanel(float X,float Y,float Width,bool Collect);
+    void DrawBoardDialog();
+    void OpenBoard(EBoardDialog Kind,int Requirement=-1,int Aircraft=-1);
+    bool BoardInput();
+    struct FBoardPaint;
+
+    bool PanelClosed=true,FromMapHangar=false;
+    TSharedPtr<class FWatchWeather> WeatherLayer;
+    UPROPERTY() TObjectPtr<UTexture2D> WeatherMap;
+    void PlotWeather(float X,float Y,float Width,float Height);
+    void SensorRing(double Lat,double Lon,double Km);
+    void MapHeader();
+    UPROPERTY() TArray<TObjectPtr<UTexture2D>> AircraftTextures;
+    uint64 AircraftTextureKeys[32]={};
+    void AircraftPin(float X,float Y,float Size,double Degrees,int AircraftIndex,int Surface=1);
+    void MapIcons(float X,float Y,int Kind,FLinearColor Color,float Scale=1.f);
+    void MapText(const FString& Text,float X,float Y,float Size,float Space,FLinearColor Color,int Face=5);
+    void MapPreset(int Index);
+    void MapEntities();
     struct FChart {
-        bool Labels=true, Orbits=true, Trails=true, Denial=false, Space=false, Weather=false, Coverage=true, Expanded=false, Details=false;
+        int View=0;
+
+        bool Labels=true, Orbits=true, Trails=true, Denial=true, Space=true, Weather=true, Coverage=true, Expanded=false, Details=false;
         int Revision=-1, Count=-1;
         double Time=-1;
         FString Directory, FollowSlot;
@@ -67,7 +105,7 @@ private:
     void ChartTools(float X,float Y,float Width);
     void TrackCollector();
     void MoveMap(float X,float Y,float Width,float Height);
-    void DrawIntercept();
+    void DrawIntercept(const FString& Remaining);
     void BeginWatch(bool Resume);
     void ReviewTime(double T);
     void ReturnToLatest();
@@ -77,12 +115,14 @@ private:
     FFlightWorld Landscape;
     FWatchGlobe Globe;
     UPROPERTY() TObjectPtr<UTexture2D> Map;
+    UPROPERTY() TObjectPtr<UTexture2D> MapLater;
     UPROPERTY() TObjectPtr<UTexture2D> Picture;
     UPROPERTY() TObjectPtr<UTexture2D> ReferenceFrame;
     int ReferenceIndex=-1;
     UPROPERTY() TObjectPtr<ACameraActor> Camera;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Optics;
     int Pir=0, Asset=0, Rate=1, ResumeRate=1, Scene=-1, Population=-1, Shot=-1, Estimate=0, Confidence=1, Channel=0;
+    double ExposureField=0.;
     int Pending=-1, LastSave=-1, PreviewStep=0, PreviewFrame=0, FrameAge=0;
     float W=1600,H=900,S=1,MX=-1,MY=-1,Zoom=1,Pan=0,Tilt=0,Glass=1,Elapsed=0,NotifyUntil=0;
     double HeightAGL=0.;
@@ -90,6 +130,13 @@ private:
     bool InputReady=false, Click=false, Standoff=false, Started=false, Clean=false, Preview=false, CanLoad=false, Orbital=false;
     bool Rewinding=false;
     bool Dragging=false, Locked=true, Compare=false, Measuring=false;
+    struct FRuler
+    {
+        FVector2D A,B;
+        double Length, Bearing;
+    };
+    TArray<FRuler> Rulers;
+    bool DrawingRule=false;
     int NMarks=0;
     double Meters=0;
     FVector2D Previous, Focus{.5,.5}, Marks[2];
@@ -119,6 +166,22 @@ private:
     void Requirements(float X,float Y,float Width);
     void Tasking(float X,float Y,float Width);
     void DrawSensor();
+    struct FFeedMenu
+    {
+        enum class EPanel { Closed, Speed, Orders };
+        EPanel Panel=EPanel::Closed;
+        int Aircraft=INDEX_NONE, Speed=1;
+        std::string Target, Recall;
+        wf::J Options;
+        double At=-1;
+        bool Withdrawing=false;
+        bool Open() const { return Panel!=EPanel::Closed; }
+    } FeedMenu;
+    void OpenFeedMenu(bool Speed,bool Withdrawing=false);
+    void FeedMenuInput();
+    void ApplyFeedSpeed(int Index);
+    void DrawFeedMenu();
+    void TickWatchClock(float Delta);
     int CollectorCursor=INDEX_NONE;
     bool FeedGrid=false;
     bool SensorInfo=false, SiteGuide=false, MovingCue=false;
@@ -169,6 +232,8 @@ private:
     void PointCamera(const wf::Camera& Sample);
     void Capture();
     void DrawCaptureReceipt();
+    void SaveChip(int Index);
+    FString LastChipCaption;
     FString ReceiptID;
     float ReceiptStart=-10.f;
     void OnFrame(int32 Width,int32 Height,const TArray<FColor>& Pixels);
@@ -187,7 +252,8 @@ private:
     void RunRadioCheck();
     bool MapQA=false;
     void RunMapCheck();
-    bool PlanningQA=false;
+    bool PlanningQA=false, FeedOrdersQA=false;
+    void RunFeedOrderCheck();
     void RunPlanningCheck();
     bool GalleryQA=false, GalleryProbe=false, BeamQA=false;
     int32 GalleryAction=0, GalleryScore=0;

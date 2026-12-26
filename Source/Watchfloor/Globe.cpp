@@ -1,5 +1,7 @@
 #include "Globe.h"
+#include "ChartLight.h"
 #include "ImageUtils.h"
+#include "Misc/DateTime.h"
 #include "Engine/Texture2D.h"
 #include "Async/ParallelFor.h"
 #include "GameFramework/Actor.h"
@@ -31,6 +33,37 @@ FVector4f Sample(const FImage& Img, float U,float V)
     const FColor* Pixels=reinterpret_cast<const FColor*>(Img.RawData.GetData());
     auto At=[&](int A,int B){ FColor C=Pixels[B*Img.SizeX+A]; return FVector4f(C.R,C.G,C.B,C.A); };
     return FMath::Lerp(FMath::Lerp(At(I,J),At(K,J),X-I),FMath::Lerp(At(I,L),At(K,L),X-I),Y-J);
+}
+// Project the original geo.js subsolar direction into the chart's east,
+// north and viewer axes. Seasonal declination matters near both poles.
+struct FChartSun
+{
+    double East,North,Up;
+};
+FChartSun ChartSun(double UnixSeconds,double ViewLat,double ViewLon)
+{
+    constexpr double Rad=UE_DOUBLE_PI/180.;
+    const double Days=UnixSeconds/86400.-10957.5;
+    const double Mean=fmod(280.46+.9856474*Days,360.);
+    const double Anomaly=(357.528+.9856003*Days)*Rad;
+    const double Ecliptic=(Mean+1.915*sin(Anomaly)+.02*sin(2.*Anomaly))*Rad;
+    const double Tilt=(23.439-4.e-7*Days)*Rad;
+    const double Dec=asin(sin(Tilt)*sin(Ecliptic));
+    const double Asc=atan2(cos(Tilt)*sin(Ecliptic),cos(Ecliptic));
+    const double Sidereal=fmod(280.46061837+360.98564736629*Days,360.)*Rad;
+    const double Delta=Asc-Sidereal-ViewLon*Rad;
+    const double E=cos(Dec)*sin(Delta),N=sin(Dec),D=cos(Dec)*cos(Delta);
+    const double C=cos(ViewLat*Rad),S=sin(ViewLat*Rad);
+    return {E,N*C-D*S,D*C+N*S};
+}
+
+// The global images have a cyclic longitude axis. A regional mosaic
+// and the imagery lens retain their own clamped sampling.
+FVector4f PlanetSample(const FImage& Img,float U,float V)
+{
+    const float X=U*Img.SizeX-.5f;
+    if(X>=0 && X<=Img.SizeX-1) return Sample(Img,U,V);
+    return FMath::Lerp(Sample(Img,1.f,V),Sample(Img,0.f,V),X<0 ? X+1.f : X-Img.SizeX+1.f);
 }
 }
 void FWatchGlobe::Prepare()
@@ -99,38 +132,96 @@ void FWatchGlobe::OrbitGround(AActor* Root,double Lat,double Lon,double Span)
     Surface->SetProcMeshSection(0,Patch);
 }
 
-FVector2D FWatchGlobe::Project(double Lat,double Lon) const
+void FWatchGlobe::SetCamera(double Height)
 {
-    const double A=FMath::DegreesToRadians(Lat), B=FMath::DegreesToRadians(Lon-Longitude), P=FMath::DegreesToRadians(Latitude);
-    if (sin(P)*sin(A)+cos(P)*cos(A)*cos(B)<0.) return {-10000.,-10000.};
-    return Origin+FVector2D(cos(A)*sin(B),sin(P)*cos(A)*cos(B)-cos(P)*sin(A))*Radius;
+    Lens.Set(Latitude,Height,Range,Pitch,Heading,Whole,LookHeight);
+    Radius=Lens.Focus*100./FMath::Max(1.,Range-(Whole?100.:0.));
 }
-UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,int32 HourBlock,UTexture2D* Reuse)
+bool FWatchGlobe::Inverse(double ScreenX,double ScreenY,double& U,double& V,double& Z) const
 {
-    const double Key=Width*1e8+Height*1e4+Radius+HourBlock*1e12+Longitude*1e6+Latitude*1e3;
-    if(Reuse && CachedKey==Key) return Reuse;
-    CachedKey=Key;
+    return Lens.Inverse(ScreenX-Origin.X,ScreenY-Origin.Y,Longitude,U,V,Z);
+}
+FVector2D FWatchGlobe::Project(double Lat,double Lon,double AltKm) const
+{
+    if(CachedSeconds<0) {
+        const double A=Lat*FChartLens::Rad,B=(Lon-Longitude)*FChartLens::Rad,P=Latitude*FChartLens::Rad;
+        return Origin+FVector2D(cos(A)*sin(B),sin(P)*cos(A)*cos(B)-cos(P)*sin(A))*Radius;
+    }
+    double X,Y,Facing;
+    if(!Lens.Plot(Lat,Lon-Longitude,FMath::Max(0.,AltKm),X,Y,Facing)) return {-10000.,-10000.};
+    return Origin+FVector2D(X,Y);
+}
+// The clock advances the blend every frame, independent of UI refresh,
+// simulation rate and direction of travel. Reuse the shared sample across
+// adjacent intervals. A viewpoint change invalidates both projected images.
+float FWatchGlobe::Daylight(int32 Width,int32 Height,double Seconds,const FString& Epoch,
+                            TObjectPtr<UTexture2D>& Earlier,TObjectPtr<UTexture2D>& Later)
+{
+    const bool Same=CachedSeconds>=0 && CachedWidth==Width && CachedHeight==Height &&
+        CachedPitch==Pitch && CachedHeading==Heading && CachedWhole==Whole && CachedRange==Range &&
+        CachedLookHeight==LookHeight && CachedRadius==Radius && CachedLat==Latitude &&
+        CachedLon==Longitude && CachedEpoch==Epoch;
+    if(!Same)
+    {
+        // Moving the viewpoint invalidates both projections each frame.
+        // Render the instantaneous sun just once while dragging or tracking.
+        EarlyBin=LateBin=-1;
+        Earlier=Raster(Width,Height,Seconds,Earlier,Epoch);
+        return 0.f;
+    }
+    if(Earlier && EarlyBin<0 && CachedSeconds==Seconds) return 0.f;
+    return FChartLight::Blend(Seconds,EarlyBin,LateBin,Earlier,Later,
+        [&](int32 Bin,UTexture2D* Reuse){return Raster(Width,Height,300.*Bin,Reuse,Epoch);});
+}
+
+UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,double LightSeconds,UTexture2D* Reuse,const FString& Epoch)
+{
+    if(LightSeconds<0 && Reuse && CachedWidth==Width && CachedHeight==Height && CachedSeconds==LightSeconds &&
+        CachedPitch==Pitch && CachedHeading==Heading && CachedWhole==Whole && CachedRange==Range && CachedLookHeight==LookHeight &&
+        CachedRadius==Radius && CachedLat==Latitude && CachedLon==Longitude && CachedEpoch==Epoch) return Reuse;
+    CachedWidth=Width; CachedHeight=Height; CachedSeconds=LightSeconds;
+    CachedPitch=Pitch; CachedHeading=Heading; CachedWhole=Whole; CachedRange=Range; CachedLookHeight=LookHeight;
+    CachedRadius=Radius; CachedLat=Latitude; CachedLon=Longitude; CachedEpoch=Epoch;
     if(!Day.SizeX) Prepare();
     const int Nx=FMath::Min(Width*2,2048), Ny=FMath::RoundToInt(double(Nx)*Height/Width);
     const float P=FMath::DegreesToRadians(float(Latitude)), S=sin(P), C=cos(P);
     // The briefing asks for an unmarked Earth. The chart blends the graticule
     // into its own raster, keeping it continuous right up to the viewport edge.
-    const bool Chart=HourBlock>=0;
-    const float Noon=180.f-7.5f*FMath::Max(0,HourBlock);
+    const bool Chart=LightSeconds>=0;
+    const float Noon=180.f-float(FMath::Max(0.,LightSeconds)/240.);
     const float PixelsPerDegree=Radius*UE_PI/180.;
     const float Step=PixelsPerDegree>51 ? 2.f : PixelsPerDegree<14 ? 10.f : 5.f;
     const float Footprint=float(Width)/Nx;
+    // Map and cloud lighting share the exercise clock. Compute once per
+    // raster, and use the regional plate only where its extra detail helps.
+    FDateTime Start;
+    const bool Dated=Chart && FDateTime::ParseIso8601(*Epoch,Start);
+    const auto Direction=Dated?ChartSun(Start.ToUnixTimestampDecimal()+LightSeconds,Latitude,Longitude):
+        FChartSun{0.,0.,1.};
+    const float SunEast=Direction.East,SunNorth=Direction.North,SunUp=Direction.Up;
+    const FChartLight Sky(Lens,SunEast,SunNorth,SunUp);
+    const float Global=Chart?1.f-FMath::SmoothStep(7.f,17.f,PixelsPerDegree):0.f;
     TArray<FColor> Map;
     Map.SetNumUninitialized(Nx*Ny);
     TArray<uint8> Land;
     if(Chart) Land.SetNumUninitialized(Nx*Ny);
     ParallelFor(Ny,[&](int J){
-        const float Y=(.5-(J+.5)/Ny)*Height/Radius;
+        const double DY=((J+.5)/Ny-.5)*Height;
         for(int I=0;I<Nx;++I)
         {
-            const float X=((I+.5)/Nx-.5)*Width/Radius, R=X*X+Y*Y;
+            const double DX=((I+.5)/Nx-.5)*Width;
+            double East=0.,North=0.,Vertical=0.,View=0.,Limb=0.;
+            bool Hit=false;
+            if(Chart) Hit=Lens.Surface(DX,DY,East,North,Vertical,View,Limb);
+            else
+            {
+                East=DX/Radius; North=-DY/Radius;
+                Limb=East*East+North*North-1.;
+                if(Limb<=0.) { Vertical=View=FMath::Sqrt(-Limb); Hit=true; }
+            }
+            const float X=East,Y=North,R=1.f+Limb;
             FColor& Out=Map[J*Nx+I];
-            if(R>1)
+            if(!Hit)
             {
                 float Halo=FMath::Exp(-16.f*(R-1));
                 if(Chart)
@@ -142,25 +233,36 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,int32 HourBlock,UTextur
                     Star=(Star^(Star>>16))*0x7feb352dU;
                     Star^=Star>>15;
                     const float Light=(Star&2047U)==83U ? (21.f+float((Star>>11)&63U))*(1-Halo) : 0.f;
-                    const float Air=FMath::Exp(-67.f*(R-1));
-                    Out=FColor(4+9*Halo+16*Air+.81f*Light,11+34*Halo+46*Air+.94f*Light,19+46*Halo+57*Air+Light);
+                    const auto Air=Sky.Rim(DX,DY,Limb);
+                    Out=FColor(1+255*Air.R+.81f*Light,6+255*Air.G+.94f*Light,12+255*Air.B+Light);
                 }
                 else Out=FColor(6+10*Halo,13+50*Halo,21+85*Halo);
                 continue;
             }
-            const float Z=FMath::Sqrt(1-R);
-            float Lat=FMath::Asin(Y*C+Z*S)*57.29578f;
-            float Lon=Longitude+FMath::Atan2(X,Z*C-Y*S)*57.29578f;
-            if(Lon>180) Lon-=360;
+            const float Z=Vertical;
+            const float Along=Z*C-Y*S;
+            const float Horizontal=FMath::Sqrt(X*X+Along*Along);
+            const float Lat=Chart?FMath::Atan2(Y*C+Z*S,Horizontal)*57.29578f:FMath::Asin(Y*C+Z*S)*57.29578f;
+            float Lon=Longitude+FMath::Atan2(X,Along)*57.29578f;
+            if(Lon>=180) Lon-=360;
             if(Lon< -180) Lon+=360;
             const float U=(180+Lon)/360, V=(90-Lat)/180;
-            const float Parallel=FMath::Cos(Lat*.0174533f);
-            const float Sun=FMath::Cos((Lon-Noon)*.0174533f)*Parallel;
-            const float Light=FMath::SmoothStep(-.20f,.25f,Sun);
-            const float City=Sample(Night,U,V).X*(1-Light);
-            auto D=Lon>100 && Lon<142 && Lat>1 && Lat<34 ? Sample(Detail,(Lon-100)/42,(34-Lat)/33) : Sample(Day,U,V);
-            const float Cloud=Sample(Vapor,U,V).W*(.075f+.22f*Light);
-            const float Rim=FMath::Pow(1-Z,3.f);
+            const float Parallel=Chart?Horizontal:FMath::Cos(Lat*.0174533f);
+            const float Sun=Dated?X*SunEast+Y*SunNorth+Z*SunUp:FMath::Cos((Lon-Noon)*.0174533f)*Parallel;
+            const float Light=FMath::SmoothStep(-.20f+.06f*Global,.25f-.08f*Global,Sun);
+            const float City=Chart?PlanetSample(Night,U,V).X:Sample(Night,U,V).X*(1-Light);
+            const float Border=FMath::Min(FMath::Min(Lon-100.f,142.f-Lon),FMath::Min(Lat-1.f,34.f-Lat));
+            const float Region=Chart?(1.f-Global)*FMath::SmoothStep(.0f,.8f,Border):(Border>0?1.f:0.f);
+            FVector4f D(0,0,0,0);
+            if(Region<1.f) D=Chart?PlanetSample(Day,U,V):Sample(Day,U,V);
+            if(Region>0.f)
+            {
+                const auto Pacific=Sample(Detail,(Lon-100)/42,(34-Lat)/33);
+                D=Region>=1.f?Pacific:FMath::Lerp(D,Pacific,Region);
+            }
+            const float Cloud=Chart?0.f:Sample(Vapor,U,V).W*(.075f+.22f*Light);
+            const float Facing=FMath::Clamp(float(View),0.f,1.f);
+            const float Rim=FMath::Pow(1.f-Facing,3.f);
             const float Base=(.21f+.45f*Light)*(.75f+.25f*Z);
             auto Byte=[](float A) { return uint8(FMath::Clamp(A,0.f,255.f)); };
             if(!Chart)
@@ -173,23 +275,17 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,int32 HourBlock,UTextur
             // Both source mosaics encode deep water in blue. Extract the
             // shore at the displayed scale, independent of city lights and
             // clouds, so the coastline remains legible after sunset.
-            const float Sea=FMath::SmoothStep(-2.f,9.f,D.Z-.45f*D.Y-.55f*D.X);
+            const float Sea=FMath::SmoothStep(-2.f,9.f,D.Z-.45f*D.Y-.55f*D.X)*
+                (1.f-Global*FMath::SmoothStep(18.f,65.f,D.X));
             Land[J*Nx+I]=Byte(255*(1-Sea)*FMath::SmoothStep(2.f,14.f,D.X));
-            const float East=FMath::Abs(Lon-Step*FMath::RoundToFloat(Lon/Step))*Parallel;
-            const float North=FMath::Abs(Lat-Step*FMath::RoundToFloat(Lat/Step));
-            const float Edge=FMath::Min(East,North)*PixelsPerDegree;
-            const float Grid=(1.f-FMath::SmoothStep(0.f,.42f+Footprint*.5f,Edge))*FMath::SmoothStep(.27f,.69f,Z);
-            const float Dusk=1.f-FMath::SmoothStep(.01f,.24f,FMath::Abs(Sun-.025f));
-            const float Shade=.6f+.4f*Z;
-            const float Moon=.27f+.35f*Light;
-            const float LandTone=Shade*Moon*(1-.44f*Sea);
-            const float SeaTone=Sea*(.32f+.68f*Light)*Shade;
-            const float VaporLight=Cloud*(.51f+.12f*Sea);
-            const float Twilight=Shade*Dusk;
-            Out=FColor(
-                Byte(8+(12-11*Sea)*Light+LandTone*(.74f*D.X+.18f*D.Y)+City*.8f+VaporLight*.77f+20*Twilight+19*Rim+10*Grid),
-                Byte(22+(12-7*Sea)*Light+9*SeaTone+LandTone*(.86f*D.Y+.2f*D.X)+City*.52f+VaporLight+6*Twilight+72*Rim+18*Grid),
-                Byte(32+(6-5*Sea)*Light+8*SeaTone+LandTone*(.67f*D.Z+.31f*D.Y)+City*.26f+VaporLight*1.12f+102*Rim+21*Grid));
+            // Leave the parallels visible where the meridians converge.
+            const float EastEdge=FMath::Abs(Lon-Step*FMath::RoundToFloat(Lon/Step))*Parallel+
+                (1.f-FMath::SmoothStep(.05f,.15f,Parallel))*2.f;
+            const float NorthEdge=FMath::Abs(Lat-Step*FMath::RoundToFloat(Lat/Step));
+            const float Edge=FMath::Min(EastEdge,NorthEdge)*PixelsPerDegree;
+            const float Grid=.08f*(1.f-FMath::SmoothStep(0.f,.42f+Footprint*.5f,Edge))*FMath::SmoothStep(.27f,.69f,Z);
+            const auto Surface=Sky.Surface(Facing,Sun,Sea,City/255.f,D.X,D.Y,D.Z);
+            Out=FColor(Byte(Surface.R*255.f+10*Grid),Byte(Surface.G*255.f+18*Grid),Byte(Surface.B*255.f+21*Grid));
         }
     });
     // Edge shading is a separate pass so adjacent jobs never read a
@@ -204,12 +300,23 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,int32 HourBlock,UTextur
             if(A+B<45) continue;
             const float Shore=FMath::Min(1.f,(FMath::Max(A,B)+.32f*FMath::Min(A,B))/255.f);
             FColor& Pixel=Map[K];
-            const float Mix=Shore*.46f;
+            const float Mix=Shore*(.11f+.04f*Global);
             Pixel.R=uint8(Pixel.R+(104.f-Pixel.R)*Mix);
             Pixel.G=uint8(Pixel.G+(172.f-Pixel.G)*Mix);
             Pixel.B=uint8(Pixel.B+(174.f-Pixel.B)*Mix);
         }
     });
+    // Both endpoints stay alive on the HUD. Reuse their resources when
+    // scrubbing or running fast instead of queuing a new full-size texture
+    // every interval. Captures retain CPU storage until the upload finishes.
+    if(Chart && Reuse && Reuse->GetSizeX()==Nx && Reuse->GetSizeY()==Ny)
+    {
+        auto Pixels=MakeShared<TArray<FColor>,ESPMode::ThreadSafe>(MoveTemp(Map));
+        auto Region=MakeShared<FUpdateTextureRegion2D,ESPMode::ThreadSafe>(0,0,0,0,Nx,Ny);
+        Reuse->UpdateTextureRegions(0,1,&Region.Get(),Nx*4,4,reinterpret_cast<uint8*>(Pixels->GetData()),
+            [Pixels,Region](uint8*,const FUpdateTextureRegion2D*){});
+        return Reuse;
+    }
     UTexture2D* Result=UTexture2D::CreateTransient(Nx,Ny,PF_B8G8R8A8,NAME_None,
         TConstArrayView64<uint8>(reinterpret_cast<const uint8*>(Map.GetData()),Map.Num()*4));
     Result->SRGB=true;

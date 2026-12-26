@@ -23,11 +23,14 @@ run_step() {
         return 1
     fi
 }
-if (( $# == 0 )); then set -- map blue menu traffic radio sensor transition planning gallery beam watch; fi
+if (( $# == 0 )); then set -- map blue menu traffic radio sensor clock retask feed-orders footprint transition planning gallery beam watch; fi
 for pass in "$@"; do
     case "$pass" in
-        map|blue|traffic|sensor|transition|planning|gallery|beam)
+        map|blue|traffic|sensor|clock|retask|feed-orders|transition|planning|gallery|beam)
             run_step "$pass" "Tests/$pass-render.sh" ;;
+        footprint)
+            run_step footprint Tests/footprint-render.sh
+            run_step footprint-narrow Tests/footprint-render.sh --narrow ;;
         radio)
             run_step radio Tests/radio-render.sh
             run_step radio-hd Tests/radio-render.sh --hd ;;
@@ -39,7 +42,7 @@ for pass in "$@"; do
             run_step scenes "$PYTHON" -B Tests/pir_smoke.py Saved/QA/Run --output "$out/signatures.json"
             run_step faults "$PYTHON" -B Tests/pir_negative.py Saved/QA/Run ;;
         *)
-            echo "Unknown check $pass. Choose map, blue, menu, traffic, radio, sensor, transition, planning, gallery, beam or watch." >&2
+            echo "Unknown check $pass. Choose map, blue, menu, traffic, radio, sensor, clock, retask, feed-orders, footprint, transition, planning, gallery, beam or watch." >&2
             exit 2 ;;
     esac
 done

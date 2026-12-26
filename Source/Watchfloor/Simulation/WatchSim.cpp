@@ -94,7 +94,7 @@ bool Sim::begin(const FString& directory,int newSeed,bool heavyLoad,const FStrin
     viewing=selected=0; manualSensor=-1; planning=false; plan=J(); planAsOf=-1;
     gaze=J(); cueSensor=-1;
     fieldWidth=panX=panZ=0;
-    assets.clear(); pirs.clear(); search=true;
+    assets.clear(); pirs.clear(); holdDatum=false;
     holdPasses=saved["hold"]["passes"].s("all");
     if(holdPasses!="off" && holdPasses!="p1") holdPasses="all";
     holdEvents=!saved["hold"]["events"].has() || saved["hold"]["events"].b();
@@ -205,6 +205,7 @@ bool Sim::project(const J& reply) {
 void Sim::select(int pir,int asset,bool withPlan) {
     if(!valid(pirs,pir)||!valid(assets,asset)) return;
     const bool change=selected!=pir || viewing!=asset;
+    if(change || !withPlan) holdDatum=false;
     if(change || !observing) { manualSensor=-1; gaze=J(); cueSensor=-1; }
     if(selected!=pir){plan=J(); planAsOf=-1;}
     selected=pir; viewing=asset; planning=withPlan;
@@ -268,6 +269,7 @@ bool Sim::action(const char* op,const TArray<J>& args) {
     return ok;
 }
 void Sim::review(double t) {
+    holdDatum=false;
     now=std::clamp(t,0.,highWater);
     plan=J(); planAsOf=-1;
     refresh(planning);
@@ -324,10 +326,16 @@ double Sim::risk(int asset,int pir,bool standoff) const {return options(asset,pi
 bool Sim::task(int asset,int pir,bool standoff) {
     if(!valid(assets,asset) || !valid(pirs,pir) || assets[asset].field<0) return false;
     if(!open(pir)) {message="This requirement has closed.";return false;}
+    const bool hold=holdDatum && planning && !observing && selected==pir && viewing==asset;
     select(pir,asset,true); refresh(true);
     auto choice=options(asset,pir,standoff);
     if(!choice.object() || choice["blocked"].has()) {message=choice["blocked"].s("No profile available."); return false;}
-    return action("order",{assets[asset].uid,pirs[pir].id,choice["profile"],now,obj({{"search",search}})});
+    // Only an explicit hold on this moving target suppresses crew search.
+    // A routine launch carries no search override, as in the original planner.
+    const auto extra=hold && choice["search"].object()?obj({{"search",false}}):obj({});
+    const bool accepted=action("order",{assets[asset].uid,pirs[pir].id,choice["profile"],now,extra});
+    if(accepted) holdDatum=false;
+    return accepted;
 }
 bool Sim::recall(int asset,bool fuel) {
     if(!valid(assets,asset) || assets[asset].field<0) return false;
@@ -338,6 +346,7 @@ bool Sim::recall(int asset,bool fuel) {
     }
     const auto id=assets[asset].uid;
     if(!action("recall",{id,now,fuel})) return false;
+    holdDatum=false;
     message=queued?"Launch cancelled.":fuel?"Returning for fuel.":"Returning to base.";
     return true;
 }
@@ -380,6 +389,15 @@ bool Sim::cycleMode(int asset) {
     return false;
 }
 int Sim::score() const { return int(std::round(state["score"].n())); }
+double Sim::exposureField(int asset) {
+    const auto shown=camera(asset);
+    if(asset!=viewing || !shown.canCapture || !valid(pirs,shown.pir)) return 0.;
+    auto data=viewRequest("exposureField");
+    data.set(TEXT("pir"),pirs[shown.pir].id);
+    data.set(TEXT("mode"),name(shown.mode));
+    const auto reply=rules.call(data);
+    return reply["ok"].b()?reply["field"].n():0.;
+}
 bool Sim::capture(int asset,bool preemptedOnly) {
     const auto shown=camera(asset);
     if(!shown.canCapture) { message="No collectable image."; return false; }

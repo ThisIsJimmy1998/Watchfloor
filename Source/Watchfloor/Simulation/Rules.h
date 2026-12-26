@@ -71,7 +71,8 @@ public:
     Rules& operator=(const Rules&)=delete;
     J open(const FString& directory,int seed,bool heavy,const FString& resume,bool restart=false);
     J call(const J& request);
-    FString worldID, epoch;
+    FString worldID, epoch, classification;
+    J weather; // immutable exercise weather, shared with the planning map
 private:
     struct Runtime;
     TUniquePtr<Runtime> vm;

@@ -2,26 +2,36 @@
 #include "Palette.h"
 #include "GameFramework/PlayerController.h"
 using namespace DeskInk;
-void ACoralHUD::DrawIntercept()
+void ACoralHUD::DrawIntercept(const FString& Remaining)
 {
     const auto Call=Game.state["intercept"];
     if(Rate>1) Rate=1;
+    ResumeRate=1;
     Clean=false;
     const float X=W/2-290,Y=H/2-124;
-    Plate(X,Y,580,248,9,Ink(0x745c3c));
-    Plate(X+1,Y+1,578,246,8,Panel);
+    Plate(X,Y,580,292,9,Ink(0x745c3c));
+    Plate(X+1,Y+1,578,290,8,Panel);
     Plate(X+2,Y+19,4,46,2,Gold);
-    Label(TEXT("Intercept warning"),X+26,Y+22,28,Gold,1);
+    Label(TEXT("OPFOR / J-20"),X+26,Y+22,28,Gold,1);
+    Label(Utf(Game.assets[Asset].id),X+554,Y+30,17,Paper,2,2,244);
     Fill(X+26,Y+67,528,1,Rule);
-    Label(Call["asset"].str()+TEXT("    /    ")+Call["patrol"].str(),X+26,Y+82,18,Paper,2,0,528);
-    Label(TEXT("Respond before"),X+26,Y+117,17,Fog,5);
-    Label(Clock(Call["lossAt"].n()),X+167,Y+117,17,Gold,2);
-    bool Divert=Button(TEXT("Break off and return"),X+26,Y+168,263,52,1);
-    if(Divert || Button(TEXT("Continue mission"),X+298,Y+168,256,52)) {
-        const bool OK=Game.action("respond",{Call["asset"],Divert?"retask":"proceed",Game.now});
-        Notify();
-        if(OK && Divert) Page=Screen::Plan;
+    // J20.warning must be legible even when the radio is muted.
+    Label(TEXT("前方无人机，你正在进入限制空域。立即转向，离开该空域！"),X+26,Y+82,18,Paper,6,0,528);
+    Label(TEXT("Retask to withdraw"),X+26,Y+119,17,Fog,5);
+    const bool Proceed=Button(TEXT("Proceed"),X+26,Y+168,263,52);
+    const bool Retask=Button(TEXT("Retask"),X+298,Y+168,256,52,1);
+    Label(TEXT("Staying on course risks loss in"),W/2+53,Y+258,17,Fog,5,2,326);
+    Label(Remaining,W/2+98,Y+258,18,Gold,2,1);
+    if(!Proceed && !Retask) return;
+    // Identify this warning by aircraft and time. The rules own the recall
+    // and the revised loss time, including across a save and reload.
+    if(!Game.action("respond",{Call,Proceed?"proceed":"retask",Game.now}))
+    {
+        Say(Utf(Game.message));
+        return;
     }
+    SaveGame();
+    if(Retask) OpenFeedMenu(false,true);
 }
 
 namespace
@@ -94,6 +104,10 @@ void ACoralHUD::DrawLog()
     if(Count!=Ops.EventCount || Revision!=Ops.Revision)
     {
         Ops.Entries=Game.request(wf::obj({{"op","events"},{"limit",Count},{"t",Game.now}}))["events"];
+        // The live feed exposes only active warnings. Read the persisted
+        // decisions once per revision so completed warnings survive reload.
+        if(Revision!=Ops.Revision)
+            Ops.Intercepts=Game.request(wf::obj({{"op","save"},{"t",Game.now},{"high",Game.highWater}}))["save"]["intercepts"];
         Ops.EventCount=Count; Ops.Revision=Revision;
         Ops.SearchAt=-1;
     }
@@ -109,8 +123,8 @@ void ACoralHUD::DrawLog()
     const int Wheel=int(PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollDown))-
         int(PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollUp));
     enum EDesk { Messages, Contacts, Crews, Orbits, Briefing, Reference, Conditions };
-    const FString Tabs[]={TEXT("Messages"),TEXT("Air contacts")+(Open.Num()?TEXT("  •  ")+Num(Open.Num()):FString()),
-        TEXT("Aircrews"),TEXT("Orbits"),TEXT("Briefing"),TEXT("Reference"),TEXT("Conditions")};
+    const FString Tabs[]={TEXT("Watch log"),TEXT("Air contacts")+(Open.Num()?TEXT("  •  ")+Num(Open.Num()):FString()),
+        TEXT("Aircraft"),TEXT("Satellites"),TEXT("Briefing"),TEXT("Reference"),TEXT("Threat")};
     const float TabW=FMath::Min(168.f,(W-401.f)/7);
     for(int I=0;I<7;++I) if(Button(Tabs[I],Left+I*TabW,103,TabW-5,46,Ops.Tab==I?2:0))
     {
@@ -132,13 +146,23 @@ void ACoralHUD::DrawLog()
         Heading=TEXT("WATCH LOG");
         for(const J& E:Events)
         {
-            const FLinearColor Hue=E["severity"].s()=="major"?Gold:E["side"].s()=="blue"?Ice:Teal;
-            Add(E["id"].str(),E["title"].str(),Clock(E["t"].n())+TEXT("    ")+E["side"].str().ToUpper(),E,Hue);
+            const FLinearColor Hue=E["severity"].s()=="critical"?Coral:E["severity"].s()=="major"?Gold:E["side"].s()=="blue"?Ice:Teal;
+            FString Detail=Clock(E["t"].n())+TEXT("    ")+E["side"].str().ToUpper();
+            if(E["kind"].s()=="intercept") for(const J& Response:Ops.Intercepts.items())
+            {
+                if(Response["asset"].s()!=E["asset"].s() || Response["t"].n()!=E["t"].n() ||
+                   !Response["responded"].has() || Response["responded"].n()>Game.now) continue;
+                const auto Decision=Response["choice"].s();
+                if(Decision=="proceed" || Decision=="retask")
+                    Detail+=TEXT("    /    ")+Clock(Response["responded"].n())+(Decision=="proceed"?TEXT("  Proceed"):TEXT("  Retask"));
+                break;
+            }
+            Add(E["id"].str(),E["title"].str(),Detail,E,Hue);
         }
     }
     else if(Ops.Tab==Contacts)
     {
-        Heading=TEXT("SIGHTINGS   /   J2");
+        Heading=TEXT("AIR CONTACTS   /   J2");
         TSet<FString> Seen;
         for(bool Active:{true,false}) for(const J& E:Events)
         {
@@ -157,7 +181,7 @@ void ACoralHUD::DrawLog()
     }
     else if(Ops.Tab==Orbits)
     {
-        Heading=TEXT("SPACECRAFT");
+        Heading=TEXT("SATELLITES");
         for(const J& A:Game.state["satellites"].items())
             Add(A["id"].str(),A["name"].str(),A["mode"].str()+TEXT("    /    ")+(A["national"].b()?TEXT("National"):TEXT("Commercial"))+
                 (A["down"].b()?TEXT("    /    Unavailable"):TEXT("")),A,A["down"].b()?Gold:Ice);
@@ -178,13 +202,13 @@ void ACoralHUD::DrawLog()
         for(const auto& P:ChartState["risks"].items())
             Add(P["id"].str(),P["name"].str(),P["id"].str()+TEXT("    /    Six-hour risk"),P,Gold);
         for(const auto& A:Game.state["satellites"].items()) if(A["down"].b())
-            Add(A["id"].str(),A["name"].str(),TEXT("Link unavailable"),A,Coral);
+            Add(A["id"].str(),A["name"].str(),TEXT("Unavailable"),A,Coral);
         for(const auto& D:ChartState["sites"].items()) {
-            auto Group=D["space"].b()?TEXT("Counterspace"):D["kind"].s()=="contact"?TEXT("Sighting"):TEXT("Airspace");
+            auto Group=D["space"].b()?TEXT("Counter-space"):D["kind"].s()=="contact"?TEXT("Sighting"):TEXT("Airspace");
             Add(D["id"].str(),D["name"].str(),FString(Group)+TEXT("    /    ")+D["sector"].str(D["kind"].str()),D,D["alert"].b()?Coral:Gold);
         }
         for(const auto& C:Game.state["channels"].items())
-            Add(C["id"].str(),C["name"].str(),C["up"].b()?TEXT("Channel available"):TEXT("Channel unavailable"),C,C["up"].b()?Teal:Coral);
+            Add(C["id"].str(),C["name"].str(),C["up"].b()?TEXT("Channel up"):TEXT("Channel down"),C,C["up"].b()?Teal:Coral);
     }
     else
     {
@@ -286,8 +310,8 @@ void ACoralHUD::DrawLog()
                     return;
                 }
             }
-            else if(Target>=0 && Act(TEXT("View requirement"),0,true)) { Pir=Target; Page=Screen::Desk; }
-            else if(Target<0 && Aircraft>=0 && Act(TEXT("View tasking"),0,true)) {
+            else if(Target>=0 && Act(TEXT("View PIR"),0,true)) { Pir=Target; Page=Screen::Desk; }
+            else if(Target<0 && Aircraft>=0 && Act(TEXT("Tasking & Sensors"),0,true)) {
                 Asset=Aircraft; Orbital=Game.assets[Asset].field<0;
                 if(Game.assets[Asset].pir>=0) Pir=Game.assets[Asset].pir;
                 Page=Screen::Plan;
@@ -321,15 +345,15 @@ void ACoralHUD::DrawLog()
                     const bool Searching=Status=="search" || Status=="look" || Status=="examine" || Status=="waiting";
                     const char* Command=nullptr;
                     if(Status=="holding") {
-                        if(Act(TEXT("Reject contact"),0,true)) Command="reject";
+                        if(Act(TEXT("Not the subject"),0,true)) Command="reject";
                     } else {
                         if(Act(Searching?TEXT("Stop search"):TEXT("Search"),0,true)) Command=Searching?"hold":"search";
-                        if((Searching || Status=="held") && Act(TEXT("Orbit datum"),1)) Command="datum";
+                        if((Searching || Status=="held") && Act(TEXT("To the datum"),1)) Command="datum";
                     }
                     if(Command) { Game.action("crew",{ID,Command,Game.now}); Notify(); return; }
                 }
             }
-            if(A>=0 && Act(TEXT("View tasking"),2)) {
+            if(A>=0 && Act(TEXT("Tasking & Sensors"),2)) {
                 Asset=A; Orbital=false; Standoff=Game.assets[A].standoff;
                 if(Game.assets[A].pir>=0) Pir=Game.assets[A].pir;
                 Page=Screen::Plan;
@@ -342,7 +366,7 @@ void ACoralHUD::DrawLog()
             if(Data["down"].b()) Paragraph(Data["why"].str());
             const int A=Game.collector(Data["id"].s());
             const auto& Q=Game.pirs[Pir];
-            Paragraph(Utf(Q.id)+TEXT("     ")+Utf(Q.title)+TEXT("\nReport due ")+Clock(Q.deadline));
+            Paragraph(Utf(Q.id)+TEXT("     ")+Utf(Q.title)+TEXT("\nLTIOV ")+Clock(Q.deadline));
             FString Access;
             for(const auto& Pass:Game.passes) if(Pass.pir==Pir && Pass.asset==A && Pass.end>Game.now)
             {
@@ -351,8 +375,8 @@ void ACoralHUD::DrawLog()
             }
             Paragraph(Access.IsEmpty()?TEXT("No further access this watch."):Access.TrimEnd());
             Paragraph(Meta["orbit_source"].str());
-            if(A>=0 && Act(TEXT("View tasking"),0,true)) { Asset=A; Orbital=true; Page=Screen::Plan; }
-            if(Act(TEXT("Change requirement"),1)) Page=Screen::Desk;
+            if(A>=0 && Act(TEXT("Tasking & Sensors"),0,true)) { Asset=A; Orbital=true; Page=Screen::Plan; }
+            if(Act(TEXT("Change PIR"),1)) Page=Screen::Desk;
         }
         else if(Ops.Tab==Briefing)
         {
@@ -361,7 +385,7 @@ void ACoralHUD::DrawLog()
                 Paragraph(Data["line"].str());
             }
             else Paragraph(Data["text"].str());
-            if(Act(TEXT("Requirements"),0,true)) Page=Screen::Desk;
+            if(Act(TEXT("PIRs"),0,true)) Page=Screen::Desk;
             if(Ops.Selected+1<Rows.Num() && Act(TEXT("Next briefing"),1)) {
                 Ops.EventID=Rows[++Ops.Selected].ID; Ops.Scroll=0; Ops.Follow=false;
                 Ops.Top=FMath::Max(0,Ops.Selected-Capacity+1);
@@ -370,7 +394,7 @@ void ACoralHUD::DrawLog()
         else if(Ops.Tab==Conditions && Row.ID==TEXT("weather")) {
             const auto Wx=Data["weather"];
             Paragraph(Wx["pattern"].str()+TEXT(".  Winds aloft ")+Wx["wind"].str());
-            FString Table=TEXT("Sector forecast at nadir");
+            FString Table=TEXT("METOC forecast at nadir");
             for(const auto Hour:Wx["hours"].items()) Table+=TEXT("       ")+Hm(Hour.n()*3600.);
             for(const auto Sector:Wx["rows"].items()) {
                 Table+=TEXT("\n")+Sector["name"].str();
@@ -379,14 +403,14 @@ void ACoralHUD::DrawLog()
             }
             Paragraph(Table);
             if(Data["next"].has()) Paragraph(TEXT("Next forecast    ")+Hm(Data["next"].n()*3600));
-            if(Act(TEXT("Show on chart"),0,true)) { Chart.Weather=true; Page=Screen::Desk; }
+            if(Act(TEXT("Show on map"),0,true)) { Chart.Weather=true; Page=Screen::Desk; }
         }
         else if(Ops.Tab==Conditions && Data["levels"].count()) {
-            Paragraph(TEXT("Engagement risk during a six-hour orbit starting now"));
+            Paragraph(TEXT("Engagement risk for a six-hour orbit starting now"));
             for(const auto Level:Data["levels"].items()) Paragraph(Level["name"].str()+TEXT("     ")+Level["profile"].str()+
                 (Level["p"].has()?FString::Printf(TEXT("      %.1f%%"),Level["p"].n()*100.):TEXT("     Unavailable")));
             const int Target=Game.target(Data["id"].s());
-            if(Target>=0 && Act(TEXT("View tasking"),0,true)) {Pir=Target; Page=Screen::Plan;}
+            if(Target>=0 && Act(TEXT("Tasking & Sensors"),0,true)) {Pir=Target; Page=Screen::Plan;}
         }
         else if(Ops.Tab==Conditions && Data["down"].b()) {
             Paragraph(Data["why"].str());
@@ -398,8 +422,8 @@ void ACoralHUD::DrawLog()
             if(Data["risk"].has()) Paragraph(FString::Printf(TEXT("Base risk per pass    %.0f%%"),Data["risk"].n()*100));
             if(Data["until"].has()) Paragraph(TEXT("Until    ")+Clock(Data["until"].n()));
             if((Data["kind"].s()=="asat_laser" || (Data["kind"].s()=="sam" && Data["name"].str().Contains(TEXT("HQ-9"))))
-                && Act(TEXT("View exhibit"),1)) { OpenExhibit(Data); return; }
-            if(Act(TEXT("Show on chart"),0,true)) {
+                && Act(TEXT("View the site"),1)) { OpenExhibit(Data); return; }
+            if(Act(TEXT("Show on map"),0,true)) {
                 if(Data["space"].b()) Chart.Space=true; else Chart.Denial=true;
                 Globe.Latitude=Data["lat"].n(); Globe.Longitude=Data["lon"].n(); MapZoom=2; Page=Screen::Desk;
             }
@@ -415,7 +439,7 @@ void ACoralHUD::DrawLog()
             for(auto Key:{"low","medium","high","very_high"}) Paragraph(Meta["res_tiers"][Key].str());
             Paragraph(FString::Printf(TEXT("Commercial imagery normally arrives after %.0f hours. Surge delivery takes %.0f hours."),
                 Meta["commercial_latency_hours"].n(),Meta["surge_latency_hours"].n()));
-            Paragraph(FString::Printf(TEXT("%d of %d extensions remain. Request one during the final %.0f hours for %.0f additional hours, up to the end of the watch."),
+            Paragraph(FString::Printf(TEXT("%d of %d LTIOV extensions remain. Request one in the final %.0f hours for %.0f additional hours, up to the end of the watch."),
                 Game.extensions,int(Meta["escalations"].n()),Meta["extension_window_hours"].n(),Meta["extension_hours"].n()));
         }
         else if(Row.ID==TEXT("catalog")) {
@@ -457,5 +481,5 @@ void ACoralHUD::DrawLog()
     Label(TEXT("Choose a point to replay the watch"),Start+Length*.5,Y+32,14,Fog,0,1,Length-154);
     Label(Clock(Game.highWater),End,Y+32,13,Fog,2,2);
     if(Tap(Start,Y,Length,32)) ReviewTime((MX-Start)*Game.highWater/Length);
-    if(Button(TEXT("Return to latest"),Right-220,Y+2,220,43,Replay?1:0)) ReturnToLatest();
+    if(Button(TEXT("Return to latest time"),Right-220,Y+2,220,43,Replay?1:0)) ReturnToLatest();
 }

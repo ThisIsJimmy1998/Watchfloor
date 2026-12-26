@@ -78,7 +78,6 @@ void ACoralHUD::RunPreview()
     Click=false;
     if(Pending>=0 || FScreenshotRequest::IsScreenshotRequested()) return;
     if(++PreviewFrame==1) ++PreviewStep;
-    if(TransitionQA && PreviewStep>=26) { RunTransitionCheck(); return; }
     const int LookIndex=PreviewStep-FirstVariant;
     const FReviewLook* Look=LookIndex>=0 && LookIndex<int(UE_ARRAY_COUNT(VariantLooks)) &&
         FParse::Param(FCommandLine::Get(),TEXT("WatchVariants")) ? &VariantLooks[LookIndex] : nullptr;
@@ -90,6 +89,10 @@ void ACoralHUD::RunPreview()
         }
         return Success;
     };
+#include "FootprintCheck.inl"
+#include "RetaskCheck.inl"
+#include "ClockCheck.inl"
+    if(TransitionQA && PreviewStep>=26) { RunTransitionCheck(); return; }
     if(PreviewFrame==1)
     {
         NotifyUntil=0;
@@ -115,7 +118,7 @@ void ACoralHUD::RunPreview()
         {
         case 1: break;
         case 2: Start(false); Require(Started,TEXT("open exercise")); break;
-        case 3: Page=Screen::Plan; break;
+        case 3: Page=Screen::Plan; PanelClosed=false; break;
         case 4: Launch(0,"PIR-1",-26); break;
         case 5: Advance(Game.assets[0].lift+5); break;
         case 6: Advance(Game.assets[0].lift+42); break;
@@ -178,7 +181,7 @@ void ACoralHUD::RunPreview()
             break;
         case 27:
             Page=Screen::Desk; Asset=Game.collector("LEGION-6"); Pir=Game.target("PIR-3");
-            Orbital=true; Chart.Denial=true; Chart.Space=true; break;
+            Orbital=true; PanelClosed=true; Chart.Denial=true; Chart.Space=true; break;
         case 28: ReturnTo=Screen::Desk; OpenShelf(); break;
         case 29: OpenHangar(); break;
         case 30: SelectHangar(4); break;
@@ -344,7 +347,33 @@ void ACoralHUD::RunPreview()
         Locked=false; Zoom=5200.f/5600.f; Game.panX=-8500; Game.panZ=14700;
     }
     if(PreviewStep==17 && PreviewFrame==2 && !Require(Page==Screen::Image,TEXT("open saved exposure"))) return;
-    if(PreviewFrame>=(PreviewStep==16?8:Page==Screen::Feed || Page==Screen::Hangar || Page==Screen::Exhibit?24:5)) {
+    if(PreviewStep==17)
+    {
+        auto Press=[&](float X,float Y){ MX=X; MY=Y; Click=true; };
+        if(PreviewFrame==3) Press(264,H-142);
+        if(PreviewFrame>=4 && PreviewFrame<=21)
+        {
+            if(!Require(Measuring,TEXT("ruler toggle"))) return;
+            Press(240+225*(PreviewFrame%2),245+34*((PreviewFrame-4)/2));
+        }
+        if(PreviewFrame==22 || PreviewFrame==23)
+        {
+            if(!Require(Rulers.Num()==8 && Work.Measurements==8,TEXT("eight retained rulers"))) return;
+            Press(W-629,H-142);
+        }
+        if(PreviewFrame==24)
+        {
+            if(!Require(LastChipCaption.EndsWith(TEXT("GSD 0.40 m · EL 54°")),TEXT("chip caption"))) return;
+            Press(375,H-142);
+        }
+        if(PreviewFrame==25)
+        {
+            if(!Require(Rulers.IsEmpty() && !Work.Measurements,TEXT("clear rulers"))) return;
+            Press(264,H-142);
+        }
+        if(PreviewFrame>=26) { MX=MY=-1; NotifyUntil=0; }
+    }
+    if(PreviewFrame>=(PreviewStep==17?29:PreviewStep==16?8:Page==Screen::Feed || Page==Screen::Hangar || Page==Screen::Exhibit?24:5)) {
         FScreenshotRequest::RequestScreenshot(false);
         PreviewFrame=0;
     }

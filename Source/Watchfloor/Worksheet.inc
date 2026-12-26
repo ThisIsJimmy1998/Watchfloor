@@ -19,7 +19,7 @@ struct FWatchDesk {
     bool Fixing=false, Keys=false, Dismissing=false;
     int Measurements=0, KeysOffset=0;
     double Exposure=0, Contrast=0;
-    bool Tone=false;
+    bool Tone=false, NativePixels=false;
     double DraftTime=-1, LastFixQuery=-1;
     wf::J Sheet, DraftView, Fixes, Prior;
     FString EditedKey, LiveFixID;

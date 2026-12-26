@@ -42,9 +42,9 @@ void ACoralHUD::DrawAlert()
     {
         const auto Key=Choice.s();
         const TCHAR* Title=Key=="operate" || Key=="watch"?TEXT("Open sensor"):Key=="hold"?TEXT("Stop search"):
-            Key=="task"?TEXT("Task aircraft"):Key=="report"?TEXT("Report"):Key=="exploit"?TEXT("Examine image"):
+            Key=="task"?TEXT("Task aircraft"):Key=="report"?TEXT("Report"):Key=="exploit"?TEXT("Exploit image"):
             Key=="reportAirContact"?TEXT("Report to J2"):Key=="reviewAirCase"?TEXT("Investigation"):
-            Key=="threat"?TEXT("Conditions"):TEXT("Requirement");
+            Key=="threat"?TEXT("Threat"):TEXT("PIR");
         const float Left=X+20+I*156;
         if(Button(Title,Left,Y+96,148,36,I==0?1:0,15)) {
             const int Target=Game.target(A["pir"].s()), Aircraft=Game.collector(A["asset"].s());
@@ -102,9 +102,32 @@ bool ClipChartSegment(FVector2D& A,FVector2D& B,double L,double T,double R,doubl
 }
 }
 
+#include "WeatherLayer.inl"
+#include "RangeRing.inl"
+
 void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
 {
     RefreshChart(false);
+    PlotWeather(X,Y,Width,Height);
+    if(!Chart.Hidden && !Chart.Snapshot)
+    {
+        // Equivalent to the two original edge gradients. Shade the Earth
+        // and weather together, leaving all the text and marks untouched.
+        constexpr int Bands=96;
+        for(int I=0;I<Bands;++I)
+        {
+            const float U=(I+.5f)/Bands;
+            const auto Shade=[&](float Depth,float Edge,bool Reverse,uint32 Color,float Strength)
+            {
+                const float A=Depth*float(I)/Bands, B=Depth*float(I+1)/Bands;
+                Fill(X,Reverse?Edge-B:Edge+A,Width,B-A,Ink(Color,(1-U)*Strength));
+            };
+            Shade(.25f*Height,Y,false,0x010c17,.71f);
+            Shade(.32f*Height,Y+Height,true,0x010b17,.85f);
+            const float Side=Width*.26f/Bands;
+            Fill(X+Side*I,Y,Side,Height,Ink(0x05101c,.42f*(1-U)));
+        }
+    }
     auto& Used=Globe.Occupied;
     Used.Reset();
     Globe.ActivePath.Reset();
@@ -114,7 +137,7 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
     {
         return P.X>X+R && P.Y>Y+R && P.X<X+Width-R && P.Y<Y+Height-R;
     };
-    const auto Point=[&](const wf::J& Item) { return Globe.Project(Item["lat"].n(),Item["lon"].n()); };
+    const auto Point=[&](const wf::J& Item) { return Globe.Project(Item["lat"].n(),Item["lon"].n(),Item["alt"].n()); };
     const auto Clip=[&](FVector2D& A,FVector2D& B)
     {
         return ClipChartSegment(A,B,X+2.,Y+2.,X+Width-2.,Y+Height-2.);
@@ -135,7 +158,7 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
             const auto P=Globe.Project(Phi*180/UE_PI,Lon+Offset*180/UE_PI);
             auto U=Last,V=P;
             Last=P;
-            if(!I || !Clip(U,V)) continue;
+            if(!I || U.X< -9000. || V.X< -9000. || !Clip(U,V)) continue;
             if(!Dashed) { Stroke(U.X,U.Y,V.X,V.Y,Hue,1.05f); continue; }
             const double Length=(V-U).Size();
             if(Length<.01) continue;
@@ -158,7 +181,8 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
         if(Space?!Chart.Space:!Chart.Denial) continue;
         const auto P=Point(Site);
         const bool Hover=!CleanMap && OnMap(P,9) && Inside(P.X-10,P.Y-10,20,20);
-        const auto Hue=Ink(Space?0xd7b8e9:0xff9e80,Hover?.96f:.55f);
+        const auto Hue=Ink(Space?(Site["kind"].s()=="asat_laser"?0xff2f5b:0xff8a1f):0xff6b55,
+            Hover?.96f:Space?.22f:Site["until"].has()?.5f:.62f);
         Radius(Site["lat"].n(),Site["lon"].n(),Site["radius"].n(),Hue,Space || Site["until"].has());
     }
     const auto Paths=Chart.Data["paths"].items();
@@ -169,8 +193,8 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
         if(I<0) continue;
         const bool Active=I==Selected;
         const auto& A=Game.assets[I];
-        if(Active && Chart.Coverage)
-            Radius(A.loc.lat,A.loc.lon,Path["radius"].n(),Ink(0x9addf8,.74f),true);
+        if(Chart.Coverage && A.phase!=wf::Phase::Lost)
+            SensorRing(A.loc.lat,A.loc.lon,Path["radius"].n());
         if(!Chart.Orbits) continue;
         FVector2D Last(0.,0.);
         bool First=true;
@@ -180,10 +204,10 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
             const double Time=Sample["t"].n();
             const auto P=Point(Sample);
             auto From=Last,To=P;
-            if(!First && (Time>=Game.now || Chart.Trails) && Clip(From,To))
+            if(!First && Last.X> -9000. && P.X> -9000. && (Time>=Game.now || Chart.Trails) && Clip(From,To))
             {
                 const bool Past=Time<Game.now;
-                const float Alpha=Active?(Past?.5f:.96f):(Past?.17f:.34f);
+                const float Alpha=Active?(Past?.5f:.96f):(Past?.14f:.16f);
                 const auto Hue=Ink(Active?0x91e2ff:0x86c5df,Alpha);
                 if(Active)
                 {
@@ -210,12 +234,16 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
             First=false; Last=P; LastTime=Time;
         }
     }
-    if(Chart.Coverage && Selected>=0 && Selected<7)
+    if(Chart.Coverage) for(const auto& A:Game.assets)
     {
-        const auto& A=Game.assets[Selected];
-        if(A.data["airborne"].b())
-            Radius(A.loc.lat,A.loc.lon,Chart.Data["reach"][Utf(A.uid)].n(),Ink(0x95d9f6,.7f),true);
+        if(A.field<0 || A.phase==wf::Phase::Lost || !A.data["airborne"].b()) continue;
+        const auto Reach=Chart.Data["reach"][Utf(A.uid)];
+        const double Km=Reach[A.standoff?"standoff":"close"].n(Reach["close"].n(Reach["standoff"].n()));
+        SensorRing(A.loc.lat,A.loc.lon,Km);
     }
+    for(const auto& Q:Game.pirs)
+        if(Q.moving && Q.issued<=Game.now && !Q.complete)
+            Radius(Q.loc.lat,Q.loc.lon,Q.data["estimate"]["radiusKm"].n(),Ink(0xeab669,.57f),true);
 
     // Keep points above every orbit and footprint. Site centres retain
     // their original input area and priority over non-selected satellites.
@@ -225,11 +253,26 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
         if(Space?!Chart.Space:!Chart.Denial) continue;
         const auto P=Point(Site);
         if(!OnMap(P,9)) continue;
-        const auto Hue=Space?Ink(0xe1bdf3):Coral;
-        Disc(P.X,P.Y,7.3f,Ink(0x06111b,.94f));
-        Ring(P.X,P.Y,5.1f,Hue,1.3f);
-        Stroke(P.X-7,P.Y,P.X+7,P.Y,Hue,1.4f);
-        if(Space) Stroke(P.X,P.Y-3,P.X,P.Y+3,Hue,1.25f);
+        const bool Laser=Site["kind"].s()=="asat_laser";
+        const auto Hue=Ink(Space?(Laser?0xff2f5b:0xff8a1f):0xff7964);
+        if(CleanMap) continue;
+        Disc(P.X,P.Y,9.5f,Ink(0x04101a,.93f)); Ring(P.X,P.Y,9.5f,Hue,1.f);
+        if(Laser) {
+            for(int I:{-1,1}) {
+                Stroke(P.X,P.Y,P.X+I*4,P.Y,Hue,1.35f);
+                Stroke(P.X,P.Y,P.X,P.Y+I*4,Hue,1.35f);
+                Stroke(P.X,P.Y,P.X+I*2.2,P.Y+I*2.2,Hue,1.25f);
+                Stroke(P.X,P.Y,P.X+I*2.2,P.Y-I*2.2,Hue,1.25f);
+            }
+        } else if(Space) {
+            for(int I:{-2,0,2}) {
+                Stroke(P.X-3,P.Y+I,P.X-1,P.Y+I-.6,Hue,1.f);
+                Stroke(P.X-1,P.Y+I-.6,P.X+1,P.Y+I+.6,Hue,1.f);
+                Stroke(P.X+1,P.Y+I+.6,P.X+3,P.Y+I,Hue,1.f);
+            }
+        } else {
+            for(int I=0;I<8;++I) Stroke(P.X-I*.53,P.Y+I-4,P.X+I*.53,P.Y+I-4,Hue,1.4f);
+        }
         if(!CleanMap && Inside(P.X-10,P.Y-10,20,20))
         {
             const double Left=FMath::Clamp(P.X-130.,double(X),double(X+Width-260)),Top=P.Y<Y+65?P.Y+10:P.Y-50;
@@ -242,7 +285,7 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
     const auto Satellite=[&](int I,bool Active)
     {
         const auto& A=Game.assets[I];
-        const auto P=Globe.Project(A.loc.lat,A.loc.lon);
+        const auto P=Globe.Project(A.loc.lat,A.loc.lon,A.data["alt"].n());
         if(!OnMap(P,Active?18.:9.)) return;
         const bool Focused=Active || (!CleanMap && Inside(P.X-9,P.Y-9,18,18));
         const auto Hue=Focused?Ink(0xa4ecff):Ice;
@@ -257,7 +300,7 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
             Fill(PanelX-1.7,P.Y-2.8,3.4,5.6,Hue);
         }
         Disc(P.X,P.Y,Active?3.5f:2.8f,Hue);
-        if(!Active && Tap(P.X-9,P.Y-9,18,18)) { Asset=I; Orbital=true; Page=Screen::Plan; }
+        if(!CleanMap && Tap(P.X-9,P.Y-9,18,18)) { Asset=I; Orbital=true; OpenSensor(I); }
     };
     if(Chart.Orbits) for(const auto& Path:Paths)
     {
@@ -282,30 +325,13 @@ void ACoralHUD::ChartNames(float X,float Y,float Width,float Height)
         Used.Add(Box);
         return true;
     };
-    if(Chart.Weather) for(const auto& Row:Chart.Data["weather"]["rows"].items())
-    {
-        const auto P=Globe.Project(Row["lat"].n(),Row["lon"].n());
-        if(P.X<X+70 || P.X>X+Width-70 || P.Y<Y+70 || P.Y>Y+Height-70) continue;
-        const int Clear=int(FMath::RoundToInt(Row["clear"][0].n()*100.));
-        const FString Text=Row["sector"].str()+TEXT("   ")+Num(Clear)+TEXT("% clear");
-        const float Span=FMath::Max(130.f,TextWidth(Text,14,2)+20.f);
-        for(double Offset:{0.,-35.,35.,-70.,70.})
-        {
-            const auto Mid=P+FVector2D(0.,Offset);
-            if(!Place(Mid,Span,30.)) continue;
-            if(Offset!=0.) Stroke(P.X,P.Y,Mid.X,Mid.Y,Ink(0x92bbcf,.54f),1.f);
-            Plate(Mid.X-Span/2,Mid.Y-15,Span,30,4,Ink(0x06131d,.94f));
-            Label(Text,Mid.X,Mid.Y-8,14,Clear<30?Coral:Clear<60?Gold:Teal,2,1);
-            break;
-        }
-    }
     if(!Chart.Labels) return;
     if(Chart.Orbits) for(const auto& Path:Chart.Data["paths"].items())
     {
         const int I=Game.collector(Path["id"].s());
-        if(I<0 || I==Asset) continue;
+        if(I<0) continue;
         const auto& A=Game.assets[I];
-        const auto P=Globe.Project(A.loc.lat,A.loc.lon);
+        const auto P=Globe.Project(A.loc.lat,A.loc.lon,A.data["alt"].n());
         if(P.X<X+9 || P.X>X+Width-9 || P.Y<Y+9 || P.Y>Y+Height-9) continue;
         const FString Text=Utf(A.id);
         const float Span=TextWidth(Text,13,2)+18.f;
@@ -363,84 +389,11 @@ void ACoralHUD::TrackCollector()
     }
     const auto Where=Game.assets[Asset].loc;
     // Do not regenerate the full globe for a subpixel change.
-    const double Shift=(Globe.Project(Where.lat,Where.lon)-Globe.Origin).Size();
+    const double Shift=(Globe.Project(Where.lat,Where.lon,Game.assets[Asset].data["alt"].n())-Globe.Origin).Size();
     if(Shift<1. || (Elapsed<Chart.NextPan && Shift<36.)) return;
     Chart.NextPan=Elapsed+.125f;
     Globe.Latitude=Where.lat;
     Globe.Longitude=Where.lon;
 }
 
-void ACoralHUD::ChartTools(float X,float Y,float Width)
-{
-    const float Left=X+20,Top=Y+19;
-    if(Button(TEXT("Layers"),Left,Top,98,42,Chart.Expanded?2:0)) Chart.Expanded=!Chart.Expanded;
-    if(Button(TEXT("Conditions    6"),Left+104,Top,146,42)) OpenLogTab(6);
-    // Retain the original preset centres and match the 43 degree lens at
-    // the centre of this orthographic chart. Leave the layer choices intact.
-    const double Height=H-162.,Aspect=Width/Height;
-    const double Focal=.5*Height/FMath::Tan(FMath::DegreesToRadians(21.5));
-    const double Radius=FMath::Min(Width*1.29,Height*2.);
-    const auto Preset=[&](double Lat,double Lon,double Range)
-    {
-        Chart.Following=INDEX_NONE;
-        Chart.Expanded=false;
-        Globe.Latitude=Lat; Globe.Longitude=Lon;
-        MapZoom=float(FMath::Clamp(100.*Focal/(Radius*Range),.125,4.));
-    };
-    const auto Theatre=[&]() { Preset(13.,125.,FMath::Clamp(103./Aspect,65.,320.)); };
-    if(Shelf.ShowTheatre) { Shelf.ShowTheatre=false; Theatre(); }
-    if(Button(TEXT("Earth"),Left+256,Top,83,42))
-    {
-        const double Range=382./FMath::Min(1.,Aspect);
-        Preset(18.,115.,FMath::Sqrt(Range*Range-10000.));
-    }
-    const auto& Selected=Game.assets[Asset];
-    const bool Following=Chart.Following==Asset;
-    if(Button(Following?TEXT("Following"):TEXT("Follow"),Left+345,Top,94,42,Following?2:0))
-    {
-        if(Following || Selected.phase==wf::Phase::Lost) Chart.Following=INDEX_NONE;
-        else
-        {
-            Chart.Following=Asset;
-            Chart.FollowSlot=Slot;
-            Chart.NextPan=0.f;
-            Globe.Latitude=Selected.loc.lat; Globe.Longitude=Selected.loc.lon;
-            MapZoom=Selected.field<0?.45f:2.5f;
-        }
-    }
-    const bool Aircraft=Selected.field>=0;
-    const FString View=Aircraft?TEXT("Surface"):TEXT("Sensor");
-    if(Button(View+TEXT("   ")+Utf(Selected.id),Left+445,Top,163,42,0,15))
-    {
-        // The original Surface action for an aircraft opened the same live
-        // sensor. Its horizon view is navigation only. Do not bypass access,
-        // issue a new task or use an independent intercept poll here.
-        OpenSensor(Asset);
-        if(Aircraft && Page==Screen::Feed && Game.camera(Asset).canLookAhead) ChangeSight(false);
-        Chart.Expanded=false;
-        return;
-    }
-    if(!Chart.Expanded) return;
-    Fill(Left,Top+47,236,434,Ink(0x08121c,.98));
-    int Row=0;
-    auto Toggle=[&](const TCHAR* Title,bool& State) {
-        if(Button(Title,Left+10,Top+57+46*Row,216,39,State?2:0,16)) State=!State;
-        ++Row;
-    };
-    Toggle(TEXT("Call signs"),Chart.Labels); Toggle(TEXT("Orbital paths"),Chart.Orbits);
-    Toggle(TEXT("Past tracks"),Chart.Trails); Toggle(TEXT("Collector reach"),Chart.Coverage);
-    Toggle(TEXT("Forecast"),Chart.Weather); Toggle(TEXT("Air defences"),Chart.Denial);
-    Toggle(TEXT("Counterspace"),Chart.Space);
-    if(Button(TEXT("Theatre"),Left+10,Top+379,105,39)) Theatre();
-    if(Button(TEXT("Orbit"),Left+121,Top+379,105,39)) Preset(15.,114.,95.);
-    if(Button(TEXT("Hide    H"),Left+10,Top+425,105,39))
-    {
-        Chart.Hidden=true; Chart.Expanded=false;
-    }
-    if(Button(TEXT("Still    P"),Left+121,Top+425,105,39) && !Preview &&
-        Pending<0 && !FScreenshotRequest::IsScreenshotRequested())
-    {
-        Chart.Snapshot=true; Chart.Expanded=false;
-    }
-    Tap(Left,Top+47,236,434);
-}
+#include "MapConsole.inl"

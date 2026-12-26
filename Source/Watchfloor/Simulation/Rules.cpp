@@ -127,6 +127,8 @@ J Rules::open(const FString& directory,int seed,bool heavy,const FString& resume
     vm=MoveTemp(candidate);
     worldID=payload["id"].str();
     epoch=payload["epoch"].str();
+    weather=payload["weather"];
+    classification=payload["meta"]["classification"].str();
     UE_LOG(LogTemp,Display,TEXT("Watchfloor exercise %s at %s, %d satellites"),*worldID,*epoch,state["satellites"].count());
     return state;
 }

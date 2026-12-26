@@ -171,18 +171,63 @@ for n in (27,44):
 matches(43,(37,154,1017,705),2)
 matches(45,(37,154,1017,705),1)
 
-# Numeric metadata does not prove a useful forecast is actually on screen.
-for n in (14,15,20,21,22,29,38,39):
-    for y in (586,614,640,664,688,712):
-        data=crop(n,(1024,y-2,1574,y+21))
-        assert (data.max(axis=2)>124).sum()/scale**2>35,(n,y,'missing forecast row')
-delivery=(1024,684,1574,710)
-assert gold(14,delivery)>40 and gold(15,delivery)>40
-assert gold(20,delivery)<15 and gold(21,delivery)>40 and gold(22,delivery)<15
-changed(14,15,(1024,742,1332,794),5)
-changed(20,21,(1024,630,1574,710))
-changed(38,39,(1025,662,1110,684))
-changed(2,6,(1024,742,1332,794),5)
+# Check what the player actually sees. Every selected forecast is backed by
+# the passOffer result already compared above. Read the rendered table as a
+# second assertion, including all eight rows and all six column headings.
+def bright(n,box,minimum):
+    data=crop(n,box)
+    count=(data.max(axis=2)>125).sum()/scale**2
+    assert count>minimum,(n,box,count,'missing content')
+
+def line(n,span,y,h):
+    return crop(n,(span[0],round(y),span[1],round(y)+h))
+
+def change_rows(a,b,x1,x2,y,h,threshold):
+    aa=line(a,(x1,x2),rows[a]['selectedRow']+y,h)
+    bb=line(b,(x1,x2),rows[b]['selectedRow']+y,h)
+    height=min(len(aa),len(bb))
+    delta=np.abs(aa[:height]-bb[:height]).mean()
+    assert delta>threshold,(a,b,delta,'rendered forecast unchanged')
+
+for n in (1,11):
+    bright(n,(435,136,1070,214),100)  # grouped two-part brief
+    bright(n,(951,703,1165,795),150)
+for n in (2,6,9,10,12,18):
+    bright(n,(351,84,1155,157),160)
+    bright(n,(351,335,975,412),110)
+for n in (2,12,18):
+    for x in [370,557,733,908]:
+        bright(n,(x,415,x+159,477),65)
+changed(2,6,(1095,390,1234,490),8)
+for n in (13,14,15,16,19,20,21,22,24,29,34,38,39):
+    rec=rows[n]
+    assert rec['table']==8
+    top=round(rec['topRow'])
+    assert 186<=top<380
+    for x,w in [(362,125),(530,155),(724,105),(843,92),(996,62),(1065,150)]:
+        bright(n,(x,top-28,x+w,top-2),14)
+    for k in range(8):
+        y=top+59*k
+        if rec['selectedRow'] and y>round(rec['selectedRow']):y+=49
+        # A selected offer inserts its action row. The last line may then
+        # be partially visible until the player scrolls to it.
+        if y+24<=830:
+            bright(n,(360,y+4,513,y+25),15)
+            bright(n,(528,y+4,720,y+25),45)
+            bright(n,(722,y+4,984,y+25),35)
+    if rec['selectedRow']:
+        y=round(rec['selectedRow'])
+        assert 186<=y<=733,(n,y)
+        bright(n,(364,y+62,613,y+99),55)
+        bright(n,(1122,y+62,1239,y+99),22)
+# Unavailable replaces delivery; an inactive first-access button loses
+# its mint fill. The old image cannot pass merely by carrying new JSON.
+change_rows(14,15,722,835,4,37,1.5)
+change_rows(14,15,364,491,65,29,25)
+change_rows(20,21,528,835,4,40,2)
+change_rows(38,39,840,938,4,22,1)
+bright(46,(345,452,945,548),140)
+changed(46,47,(345,429,980,557),1.5)
 changed(44,45,(170,176,920,682),5)
 changed(30,41,(250,225,1330,667))
 assert not list(run.rglob('Screen-*.png'))

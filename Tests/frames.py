@@ -60,6 +60,21 @@ assert chroma(view(12)) > 2 + chroma(view(13)), 'No change from EO to IR'
 assert view(22).mean() < view(5).mean() * .7, 'Night launch is too bright'
 prior = args.run / (args.run / 'Previous.txt').read_text().strip()
 assert prior.is_dir() and prior != slot
+# In the first working directory, both saves include only native evidence
+# pixels and the separate text strip. The second export preserves the first.
+first=record['shots'][0]
+stem=f"Watchfloor-{first['id']}-{first['pir']}"
+chips=sorted(prior.glob(stem+'*.png'))
+assert len(chips)==2 and prior/(stem+'.png') in chips
+for path in chips:
+    with Image.open(path) as photo:
+        assert photo.size==(expected[0],expected[1]+46)
+        saved=np.asarray(photo.convert('RGB'))
+    assert np.array_equal(saved[:-46],still),'Caption altered source or included measuring overlays'
+    assert (saved[-46:-23,:,1]>120).sum()>100 and (saved[-23:,:,1]>120).sum()>100
+assert chips[0].read_bytes()==chips[1].read_bytes()
+assert not list(slot.glob('Watchfloor-IMG-*.png'))
+
 assert (prior / 'Frame-0001.png').read_bytes() == (slot / 'Frame-0001.png').read_bytes()
 assert (prior / 'Frame-0001.png.view').read_bytes() == (slot / 'Frame-0001.png.view').read_bytes()
 assert json.loads((prior / 'Watch.txt').read_text())['time'] < save['time']

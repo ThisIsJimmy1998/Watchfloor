@@ -1,5 +1,6 @@
 // One active watch per JSContext. No callbacks, wall time, browser state or external I/O.
 import './binary.js';
+import {boardAt} from './board.js';
 import {radioSession} from './airfield-radio.js';
 import {fieldSound} from './field-sound.js';
 import {fieldFlyby} from './flyby.js';
@@ -256,6 +257,7 @@ function dispatch(req) {
     }
     case 'open':
     case 'read': return read(req,t);
+    case 'board': return boardAt(world,game,t,req);
     case 'passOffer': {
       const rows=passForecast(world,game.sim,targetAt(req.pir,t),t);
       return {window:rows[req.asset]?.find(r=>r.id===req.id) ?? null};
@@ -278,6 +280,8 @@ function dispatch(req) {
       return {grade:gradeSheet(world,game,requirementAt(shot.pir,t),shot)};
     }
     case 'report': return {report:check(rules.reportsAt(game,t).find(r => r.id === req.report),'Unknown report.')};
+    case 'exposureField': return capture(game,check(sensors.findCollector(world,req.asset),'Unknown collector.'),
+      targetAt(req.pir,t),t,req,true);
     case 'shot': return {camera:replayShot(game,worksheet(req,t).shot)};
     case 'search': return {crew:rules.crewAt(game.sim,req.asset,t),search:rules.searchAt(game.sim,req.asset,t),hold:rules.holdAt(game.sim,req.asset,t)};
     case 'fixes': return {...(req.shot ? fixReadout(game,req,t) : {fixes:rules.fixesOn(game,req.pir,t)}),

@@ -75,6 +75,10 @@ void ACoralHUD::BeginWatch(bool Resume)
     Started=true; Pir=0; Asset=0; Rate=Game.now>=wf::Day?0:1; Orbital=false; Standoff=false; SeedEdit=false;
     PickShot(int(Game.shots.size())-1);
     Page=Game.now>=wf::Day ? Screen::End : Screen::Desk;
+    Board=FWatchBoard{};
+    PanelClosed=true;
+    Chart=FChart{};
+    MapPreset(0);
     RestoreShelfView();
     SaveGame();
 }
@@ -106,9 +110,18 @@ void ACoralHUD::Capture()
         Notify();
         return;
     }
+    ExposureField=Game.exposureField(Asset);
+    if(!(ExposureField>0.) || !FMath::IsFinite(ExposureField))
+    { Say(TEXT("Exposure unavailable. Check the current sensor view.")); return; }
     Pending=Asset;
-    // Let the full-resolution exposure reach the render thread before reading it back.
-    ShutterWait=2;
+    // A console zoom can shift the render camera by kilometres when the
+    // shutter restores the site frame. Let the new shadow and temporal
+    // history settle for one eight-sample AA cycle. The clock and aim
+    // remain frozen. A freshly built site also needs its first time-sliced
+    // skylight update. Count the existing frames and overlap both waits
+    // so an established, unzoomed view still reads back in two ticks.
+    const int FrameWait=FMath::IsNearlyEqual(C.span,ExposureField,.01)?2:9;
+    ShutterWait=FMath::Max(FrameWait,20-FrameAge);
 }
 
 void ACoralHUD::OnFrame(int32 Width,int32 Height,const TArray<FColor>& Pixels)
@@ -183,7 +196,7 @@ void ACoralHUD::DrawCaptureReceipt()
         const float Ratio=float(Picture->GetSizeX())/FMath::Max(Picture->GetSizeY(),1);
         const float D=FMath::Min(76.f,42.f*Ratio), E=D/Ratio;
         DrawTexture(Picture,(X+46-D/2)*S,(Y+29-E/2)*S,D*S,E*S,0,0,1,1,FLinearColor::White,BLEND_Opaque);
-        if(Button(TEXT("Review"),X+350,Y+10,92,39,2,16))
+        if(Button(TEXT("Exploit it now"),X+326,Y+10,116,39,2,15))
         {
             ReceiptID.Reset(); Dragging=false; Page=Screen::Image;
             return;
@@ -197,7 +210,7 @@ void ACoralHUD::DrawCaptureReceipt()
         Stroke(X+46,Y+29,X+52,Y+33,Gold,1.6f);
         if(!Record.available) Label(TEXT("ETA  ")+Hm(Record.data["availableAt"].n()),X+438,Y+20,15,Gold,2,2);
     }
-    Label(ReceiptID+(Record.available?TEXT("   /   Frame saved"):TEXT("   /   Ordered")),X+98,Y+8,16,Accent,5,0,222);
+    Label(ReceiptID+(Record.available?TEXT("   /   Saved"):TEXT("   /   Ordered")),X+98,Y+8,16,Accent,5,0,222);
     Label(Utf(Game.assets[Asset].id)+TEXT("   ")+Utf(wf::name(Record.camera.mode))+TEXT("   ")+
         Clock(Record.time),X+98,Y+31,14,Paper,2,0,226);
     Fill(X+9,Y+57,434.f*FMath::Clamp(1.f-Age/3.2f,0.f,1.f),2,Accent);
@@ -206,7 +219,8 @@ void ACoralHUD::DrawCaptureReceipt()
 void ACoralHUD::PickShot(int Index)
 {
     ReceiptID.Reset();
-    Shot=Index; Glass=1; NMarks=0; Measuring=false; Focus={.5,.5}; Dragging=false;
+    Rulers.Reset(); DrawingRule=false; Work.ImageID.Reset();
+    Work.NativePixels=false; Shot=Index; Glass=1; NMarks=0; Measuring=false; Focus={.5,.5}; Dragging=false;
     Picture=nullptr; Compare=false; ReferenceIndex=-1; ReferenceFrame=nullptr;
     if(Index<0 || Index>=int(Game.shots.size())) { Shot=-1; return; }
     const auto& Record=Game.shots[Index];
@@ -223,20 +237,21 @@ void ACoralHUD::DrawImages(bool Send)
     Stroke(X-30,76,X-30,H-86,Rule);
     if(Shot<0 || Shot>=int(Game.shots.size()))
     {
-        Label(TEXT("No imagery yet"),W/2,310,37,Paper,1,1);
-        Label(TEXT("Open a live sensor over a requirement and press C to capture an image."),W/2,382,19,Fog,0,1);
-        if(Button(TEXT("Plan collection"),W/2-120,464,240,54,1,18)) Page=Screen::Plan;
+        Label(TEXT("No exposures yet"),W/2,310,37,Paper,1,1);
+        Label(TEXT("Open a sensor with a PIR in reach and press C to take an exposure."),W/2,382,19,Fog,0,1);
+        if(Button(TEXT("Tasking & Sensors"),W/2-120,464,240,54,1,18)) Page=Screen::Plan;
         return;
     }
     const auto& Record=Game.shots[Shot];
     if(!Record.available)
     {
+        Rulers.Reset(); DrawingRule=false; NMarks=0; Measuring=false;
         Work.ImageID.Reset();
         Picture=nullptr; ReferenceFrame=nullptr; Compare=false;
     }
     else if(Work.ImageID!=Utf(Record.id))
     {
-        Work.ImageID=Utf(Record.id); Work.Fixing=Work.Keys=Work.Tone=false;
+        Work.ImageID=Utf(Record.id); Work.Fixing=Work.Keys=Work.Tone=Work.NativePixels=false;
         Work.LastFixQuery=-1; Work.Observation=Work.KeysOffset=Work.Measurements=0;
         Work.Exposure=Work.Contrast=0;
         if(!Picture) Picture=LoadFrame(Slot,Shot);
@@ -289,7 +304,7 @@ void ACoralHUD::DrawImages(bool Send)
                 return;
             }
         }
-        Say(TEXT("Capture another image for this requirement to compare."));
+        Say(TEXT("Collect another image for this PIR to compare."));
     };
     auto Metadata=[&](int I)
     {
@@ -321,40 +336,56 @@ void ACoralHUD::DrawImages(bool Send)
     if(Picture)
     {
         const FString Size=Num(Picture->GetSizeX())+TEXT(" × ")+Num(Picture->GetSizeY());
-        Label((Total==1?Size+TEXT("   /   "):FString())+FString::Printf(TEXT("%.0f%%"),Glass*100),
+        const FString ZoomText=Work.NativePixels?(Compare?TEXT("A 1:1"):TEXT("1:1")):
+            Glass<=1.f?TEXT("Fit"):FString::Printf(TEXT("%.1f×"),Glass);
+        Label((Total==1?Size+TEXT("   /   "):FString())+ZoomText,
               Total>1?X-444:X-58,105,15,Fog,2,2,Total>1?74:276);
     }
     if(!Record.available)
     {
         const bool Bumped=Record.data["bumped"].b();
         const double At=Record.data["availableAt"].n();
-        Label(Bumped?TEXT("Collection preempted"):TEXT("Awaiting delivery"),X/2,H/2-65,36,Paper,1,1);
-        Label(Bumped?TEXT("This order will not be delivered."):TEXT("Expected at ")+Clock(At),X/2,H/2+1,20,Fog,0,1);
+        Label(Bumped?TEXT("Order preempted"):TEXT("On order"),X/2,H/2-65,36,Paper,1,1);
+        Label(Bumped?TEXT("This order will not be delivered."):TEXT("Delivery   ")+Clock(At),X/2,H/2+1,20,Fog,0,1);
         if(!Bumped && At>Game.now && At<wf::Day && Button(TEXT("Advance to delivery"),X/2-130,H/2+61,260,49,1))
         { Advance(At); return; }
         Label(Utf(Record.id),X,112,25,Teal,2);
         Label(Utf(Game.pirs[Record.pir].title),X,163,19,Paper,1,0,Width);
-        if(Button(TEXT("Plan another collection"),X,216,Width,46)) { Pir=Record.pir; Page=Screen::Plan; }
+        if(Button(TEXT("Tasking & Sensors"),X,216,Width,46)) { Pir=Record.pir; Page=Screen::Plan; }
         return;
     }
+    auto Magnify=[&](float Value)
+    {
+        Work.NativePixels=false;
+        Glass=FMath::Clamp(Value,1.f,32.f);
+    };
+    auto FitImage=[&]{ Magnify(1.f); Focus={.5,.5}; };
     if(Picture)
     {
         const double Aspect=double(Picture->GetSizeX())/Picture->GetSizeY();
         const double FrameW=Compare?(AreaW-16)*.5:AreaW;
         const double FrameH=Compare?AreaH-112:AreaH;
-        const double D=FMath::Min(FrameW,FrameH*Aspect), E=D/Aspect;
-        const double Left=30+(FrameW-D)*.5, Top=154+(AreaH-E)*.5;
-        if(Pressed(EKeys::Equals) || Pressed(EKeys::Add)) Glass=FMath::Min(32.f,Glass*1.5f);
-        if(Pressed(EKeys::Hyphen) || Pressed(EKeys::Subtract)) Glass=FMath::Max(1.f,Glass/1.5f);
-        if(Pressed(EKeys::Zero) || Pressed(EKeys::NumPadZero)) { Glass=1; Focus={.5,.5}; }
+        if(Pressed(EKeys::Equals) || Pressed(EKeys::Add)) Magnify(Glass*1.5f);
+        if(Pressed(EKeys::Hyphen) || Pressed(EKeys::Subtract)) Magnify(Glass/1.5f);
+        if(Pressed(EKeys::Zero) || Pressed(EKeys::NumPadZero)) FitImage();
+        // A true one-to-one view maps saved pixels to physical display
+        // pixels, including after a window resize or opening comparison.
+        const double Natural=double(Picture->GetSizeX())/S;
+        const double FitWidth=FMath::Min(FrameW,FrameH*Aspect);
+        const double D=Work.NativePixels?FMath::Min(FitWidth,Natural):FitWidth, E=D/Aspect;
+        if(Work.NativePixels) Glass=float(Natural/D);
+        auto Aligned=[&](double Position) {
+            return Work.NativePixels && D==Natural?FMath::RoundToDouble(Position*S)/S:Position;
+        };
+        const double Left=Aligned(30+(FrameW-D)*.5), Top=Aligned(154+(AreaH-E)*.5);
         const int DX=int(Pressed(EKeys::Right))-int(Pressed(EKeys::Left));
         const int DY=int(Pressed(EKeys::Down))-int(Pressed(EKeys::Up));
         if(Glass>1.f && (DX || DY)) Focus+=FVector2D(60.*DX/D,60.*DY/E)/(Glass*S);
         if(Inside(Left,Top,D,E))
         {
             const float Before=Glass;
-            if(Pressed(EKeys::MouseScrollUp)) Glass=FMath::Min(32.f,Glass*1.25f);
-            if(Pressed(EKeys::MouseScrollDown)) Glass=FMath::Max(1.f,Glass/1.25f);
+            if(Pressed(EKeys::MouseScrollUp)) Magnify(Glass*1.25f);
+            if(Pressed(EKeys::MouseScrollDown)) Magnify(Glass/1.25f);
             // Keep the inspected ground point under the pointer until the
             // edge of the source image is reached. B uses the same UVs.
             Focus+=FVector2D((MX-Left)/D-.5,(MY-Top)/E-.5)*(1./Before-1./Glass);
@@ -367,6 +398,17 @@ void ACoralHUD::DrawImages(bool Send)
         else Dragging=false;
         const double R=.5/Glass;
         Focus.X=FMath::Clamp(Focus.X,R,1-R); Focus.Y=FMath::Clamp(Focus.Y,R,1-R);
+        if(Work.NativePixels)
+        {
+            // Match source and destination texel centres. Keep cursor
+            // coordinates and saved ruler endpoints in this same transform.
+            auto Snap=[&](double UV,double Centre,int Pixels)
+            {
+                return FMath::Clamp((FMath::RoundToDouble(UV*Pixels-Centre*S)+Centre*S)/Pixels,R,1.-R);
+            };
+            Focus.X=Snap(Focus.X,Left+D*.5,Picture->GetSizeX());
+            Focus.Y=Snap(Focus.Y,Top+E*.5,Picture->GetSizeY());
+        }
         const auto Mount=[&](UTexture2D* Frame,float L,float T,float DimsX,float DimsY,FLinearColor Bracket)
         {
             Plate(L-6,T-6,DimsX+12,DimsY+12,4,Black);
@@ -395,59 +437,111 @@ void ACoralHUD::DrawImages(bool Send)
             Label(Metadata(Shot),30,Base,15,Fog,2,0,FrameW);
             Label(Metadata(ReferenceIndex),Right,Base,15,Fog,2,0,FrameW);
         }
+        const FVector2D CursorUV=Focus+FVector2D((MX-Left)/D-.5,(MY-Top)/E-.5)/Glass;
+        auto FinishRule=[&](const FVector2D& UV)
+        {
+            DrawingRule=false;
+            if((UV-Marks[0]).Size()<=.004) return;
+            Marks[1]=UV; NMarks=2;
+            Meters=GroundDistance(PhotoName(Slot,Shot)+TEXT(".view"),Aspect,Marks[0],Marks[1]);
+            if(Meters<0) return;
+            const double Bearing=SheetBearing(Marks[0],Marks[1],Aspect);
+            if(Bearing<0) { Meters=-1; return; }
+            if(Rulers.Num()>=8) Rulers.RemoveAt(0);
+            Rulers.Add(FRuler{Marks[0],Marks[1],Meters,Bearing});
+            Work.Measurements=Rulers.Num();
+        };
         if(Tap(Left,Top,D,E))
         {
-            const FVector2D UV=Focus+FVector2D((MX-Left)/D-.5,(MY-Top)/E-.5)/Glass;
-            if(Work.Fixing) { WriteFix(UV,Aspect); return; }
+            if(Work.Fixing) { WriteFix(CursorUV,Aspect); return; }
             if(Measuring)
             {
-                if(NMarks>=2) NMarks=0;
-                Marks[NMarks++]=UV;
-                if(NMarks==2)
-                {
-                    Meters=GroundDistance(PhotoName(Slot,Shot)+TEXT(".view"),Aspect,Marks[0],Marks[1]);
-                    if(Meters>=0) ++Work.Measurements;
-                }
+                if(NMarks==1) FinishRule(CursorUV);
+                else { Marks[0]=CursorUV; NMarks=1; DrawingRule=true; }
             }
             else { Dragging=true; Previous={MX,MY}; }
         }
-        FVector2D Handles[2];
-        bool Visible[2]={};
-        for(int I=0;I<NMarks;++I)
+        if(Measuring && DrawingRule && !PlayerOwner->IsInputKeyDown(EKeys::LeftMouseButton))
         {
-            const auto V=(Marks[I]-Focus)*Glass+FVector2D(.5);
-            Visible[I]=V.X>=0 && V.Y>=0 && V.X<=1 && V.Y<=1;
-            Handles[I]=FVector2D(Left+V.X*D,Top+V.Y*E);
+            DrawingRule=false;
+            if(Inside(Left,Top,D,E)) FinishRule(CursorUV);
         }
-        if(Visible[0] && Visible[1])
+        const auto ScreenPoint=[&](FVector2D UV)
         {
-            Stroke(Handles[0].X,Handles[0].Y,Handles[1].X,Handles[1].Y,Black,3.6f);
-            Stroke(Handles[0].X,Handles[0].Y,Handles[1].X,Handles[1].Y,Gold,1.6f);
-        }
-        for(int I=0;I<NMarks;++I) if(Visible[I])
+            const auto V=(UV-Focus)*Glass+FVector2D(.5);
+            return FVector2D(Left+V.X*D,Top+V.Y*E);
+        };
+        const auto InsideFrame=[&](const FVector2D& P)
+        { return P.X>=Left && P.X<=Left+D && P.Y>=Top && P.Y<=Top+E; };
+        auto Handle=[&](FVector2D P)
         {
-            const auto& P=Handles[I];
-            Disc(P.X,P.Y,7.5f,Black);
-            Ring(P.X,P.Y,5.5f,Gold,1.8f);
-            Disc(P.X,P.Y,1.2f,Paper);
+            if(!InsideFrame(P)) return;
+            Disc(P.X,P.Y,6,Black); Ring(P.X,P.Y,4.5,Gold,1.6f); Disc(P.X,P.Y,1.2f,Paper);
+        };
+        auto Line=[&](FVector2D A,FVector2D B)
+        {
+            const FVector2D Delta=B-A;
+            double First=0,Last=1;
+            const auto Clip=[&](double From,double Step,double Min,double Max)
+            {
+                if(FMath::Abs(Step)<1.e-10) return From>=Min && From<=Max;
+                const double M=(Min-From)/Step,N=(Max-From)/Step;
+                First=FMath::Max(First,FMath::Min(M,N)); Last=FMath::Min(Last,FMath::Max(M,N));
+                return First<=Last;
+            };
+            if(!Clip(A.X,Delta.X,Left,Left+D) || !Clip(A.Y,Delta.Y,Top,Top+E)) return false;
+            const auto StartPoint=A+First*Delta, EndPoint=A+Last*Delta;
+            Stroke(StartPoint.X,StartPoint.Y,EndPoint.X,EndPoint.Y,Black,3.6f);
+            Stroke(StartPoint.X,StartPoint.Y,EndPoint.X,EndPoint.Y,Gold,1.6f);
+            return true;
+        };
+        if(!Work.Fixing && !Work.Tone)
+        {
+            for(const FRuler& Ruler:Rulers)
+            {
+                const auto A=ScreenPoint(Ruler.A), B=ScreenPoint(Ruler.B);
+                if(!Line(A,B)) continue;
+                Handle(A); Handle(B);
+                const auto Middle=(A+B)*.5;
+                if(!InsideFrame(Middle)) continue;
+                const FString Span=Ruler.Length>=1000.?FString::Printf(TEXT("%.2f km"),Ruler.Length*.001):
+                    FString::Printf(TEXT("%.1f m"),Ruler.Length);
+                const FString Summary=Span+FString::Printf(TEXT("  %03d°"),int(FMath::RoundToInt(Ruler.Bearing))%360);
+                const double Pad=FMath::Min(D*.5,TextWidth(Summary,14,2)*.5+9);
+                const double LabelX=FMath::Clamp(Middle.X,Left+Pad,Left+D-Pad);
+                const double LabelY=FMath::Clamp(Middle.Y-37.,Top,Top+E-24.);
+                Plate(LabelX-Pad,LabelY,Pad*2,24,4,Ink(0x06111a,.91f));
+                Label(Summary,LabelX,LabelY+3,14,Gold,2,1,2*Pad-8);
+            }
+            if(Measuring && NMarks==1)
+            {
+                const auto A=ScreenPoint(Marks[0]);
+                if(Inside(Left,Top,D,E)) Line(A,{MX,MY});
+                Handle(A);
+            }
         }
     }
     else Label(TEXT("Original image file unavailable"),X/2,H/2,20,Gold,1,1);
-    if(Button(TEXT("–"),31,H-161,50,43)) Glass=FMath::Max(1.f,Glass/1.5f);
-    if(Button(TEXT("+"),86,H-161,50,43)) Glass=FMath::Min(32.f,Glass*1.5f);
-    if(Button(TEXT("Fit"),141,H-161,68,43)) { Glass=1; Focus={.5,.5}; }
+    if(Button(TEXT("–"),31,H-161,50,43)) Magnify(Glass/1.5f);
+    if(Button(TEXT("+"),86,H-161,50,43)) Magnify(Glass*1.5f);
+    if(Button(TEXT("Fit"),141,H-161,68,43)) FitImage();
     if(Button(TEXT("Measure"),218,H-161,108,43,Measuring?2:0) ||
        (!Work.Editor && PlayerOwner->WasInputKeyJustPressed(EKeys::M)))
-    { Measuring=!Measuring; Work.Fixing=false; Work.Tone=false; NMarks=0; }
-    if(Button(TEXT("Adjust"),333,H-161,91,43,Work.Tone?2:0))
+    { Measuring=!Measuring; DrawingRule=false; Work.Fixing=false; Work.Tone=false; NMarks=0; }
+    if(Measuring && (NMarks || !Rulers.IsEmpty()))
+    {
+        if(Button(TEXT("Clear"),333,H-161,91,43))
+        { Rulers.Reset(); Work.Measurements=0; NMarks=0; DrawingRule=false; }
+    }
+    else if(Button(TEXT("Adjust"),333,H-161,91,43,Work.Tone?2:0))
     { Work.Tone=!Work.Tone; Measuring=false; Work.Fixing=false; NMarks=0; }
     FString Help=Compare?TEXT("Pan A and zoom both views together."):TEXT("+ / – zoom    0 fit    Arrows pan");
     if(Measuring)
     {
-        Help=NMarks==1?TEXT("Select the second ground point."):Compare?TEXT("Mark two ground points on A."):TEXT("Select the first ground point.");
+        Help=NMarks==1?TEXT("Select the second ground point."):Compare?TEXT("Mark two ground points on A."):TEXT("Drag or pick two points.");
         if(NMarks==2 && Picture)
         {
-            const double Bearing=SheetBearing(Marks[0],Marks[1],double(Picture->GetSizeX())/Picture->GetSizeY());
+            const double Bearing=Rulers.IsEmpty()?0.:Rulers.Last().Bearing;
             Help=Meters>=0 ? FString::Printf(TEXT("~ %.1f m   /   %03.0f° true"),Meters,Bearing) : FString(TEXT("Ground distance unavailable."));
         }
     }
@@ -466,7 +560,34 @@ void ACoralHUD::DrawImages(bool Send)
     else
     {
         if(Work.Fixing) Help=TEXT("Click the subject in frame A.");
-        Label(Help,441,H-149,16,Measuring?Gold:Fog,Measuring?5:0,0,Total>1?AreaW-527:AreaW-426);
+        const float EndTools=Total>1?X-172:X-58;
+        const float SaveLeft=EndTools-(Compare?146.f:106.f);
+        if(Picture)
+        {
+            if(Button(Compare?TEXT("Save A"):TEXT("Save chip"),SaveLeft,H-161,Compare?70:106,43,0,15))
+                SaveChip(Shot);
+            if(Compare && Button(TEXT("Save B"),SaveLeft+76,H-161,70,43,0,15))
+                SaveChip(ReferenceIndex);
+        }
+        float HelpX=441;
+        if(Picture && !Work.Fixing && !Measuring)
+        {
+            if(Button(Compare?TEXT("A  1:1"):TEXT("1:1"),433,H-161,66,43,Work.NativePixels?2:0,15))
+            {
+                if(Work.NativePixels) FitImage();
+                else Work.NativePixels=true;
+            }
+            HelpX=513;
+            const float Space=SaveLeft-HelpX-9;
+            if(Work.NativePixels) Help=Compare?TEXT("Frame A at actual size"):TEXT("Actual size    Drag to pan");
+            else if(Compare) Help=TEXT("Pan A to move both frames.");
+            if(Space<218)
+            {
+                if(Glass<=1.f) Help=Space<84?TEXT("Fit"):TEXT("+ / – zoom");
+                else Help=Space<84?TEXT("Drag"):Space<138?TEXT("Drag to pan"):TEXT("Drag or use arrows");
+            }
+        }
+        Label(Help,HelpX,H-149,16,Measuring?Gold:Fog,Measuring?5:0,0,SaveLeft-HelpX-9);
         if(Total>1 && Button(TEXT("Next PIR"),X-161,H-161,102,43))
         {
             for(int I=1;I<Total;++I)
@@ -474,7 +595,7 @@ void ACoralHUD::DrawImages(bool Send)
                 const int Other=(Shot+I)%Total;
                 if(Game.shots[Other].pir!=Record.pir){ PickShot(Other); return; }
             }
-            Say(TEXT("No other requirement has imagery yet."));
+            Say(TEXT("No other PIR has imagery yet."));
         }
     }
     DrawWorksheet(X,Width);
@@ -494,7 +615,7 @@ void ACoralHUD::Export()
         for(auto Note:Row["review"]["notes"].items()) Data+=TEXT("\n")+Note.str();
         for(auto Report:Row["reports"].items()) Data+=TEXT("\n\n")+Report["text"].str();
     }
-    Data+=TEXT("\n\nActivity log\n");
+    Data+=TEXT("\n\nWatch log\n");
     for(int I=Events["events"].count()-1;I>=0;--I) {
         auto E=Events["events"][I];
         Data+=Clock(E["t"].n())+TEXT("    ")+E["title"].str()+TEXT("\n")+E["text"].str()+TEXT("\n");
@@ -518,7 +639,7 @@ void ACoralHUD::Export()
     const bool Saved=StoreNew(TEXT("Debrief")+Suffix+TEXT(".txt"),Data) &&
         StoreNew(TEXT("Assessment")+Suffix+TEXT(".json"),Debrief.dump()) &&
         StoreNew(Title+Suffix+TEXT(".html"),PageText);
-    Say(Saved?TEXT("HTML, debrief and scoring details saved in this watch."):TEXT("Export incomplete. Check the watch folder."));
+    Say(Saved?TEXT("Outbrief and assessment saved in this watch."):TEXT("Export incomplete. Check the watch folder."));
 }
 
 void ACoralHUD::DrawEnd()
@@ -526,10 +647,10 @@ void ACoralHUD::DrawEnd()
     if(!Debrief.object()) Debrief=Game.request(wf::obj({{"op","assess"},{"t",Game.now}}));
     const float X=W/2-597;
     Label(TEXT("DAY 02    /    0000Z     +     ")+Game.rules.epoch.Left(10)+TEXT("    /    SEED ")+Num(Game.seed),X,62,15,Teal,2);
-    Label(TEXT("Watch complete"),X,101,48,Paper,3);
+    Label(TEXT("End of watch · outbrief"),X,101,48,Paper,3);
     Label(Num(Game.score())+TEXT(" / 100"),X+1194,95,44,Teal,2,2);
     Label(Debrief["band"].str(),X+1194,153,18,Fog,1,2);
-    if(Button(TEXT("Requirements"),X,195,212,43,OutTab==0?2:0)) OutTab=0;
+    if(Button(TEXT("PIRs"),X,195,212,43,OutTab==0?2:0)) OutTab=0;
     if(Button(TEXT("Scoring criteria"),X+218,195,212,43,OutTab==1?2:0)) OutTab=1;
     if(OutTab==1) {
         int I=0;
@@ -573,7 +694,7 @@ void ACoralHUD::DrawEnd()
         for(auto Note:Row["review"]["notes"].items()) Paragraph(Note.str(),Gold);
     }
     Stroke(X,730,X+1194,730,Rule);
-    if(Button(TEXT("Export debrief"),X,762,227,54)) Export();
+    if(Button(TEXT("Save the outbrief"),X,762,227,54)) Export();
     if(Button(TEXT("Review watch"),X+239,762,227,54)) { OpenLogTab(0); ReviewTime(wf::Day-1); }
     if(Button(TEXT("Return to briefing"),X+938,762,256,54,1,18)) { SaveGame(); Page=Screen::Brief; }
 }

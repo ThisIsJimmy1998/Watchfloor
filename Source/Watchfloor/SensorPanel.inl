@@ -37,7 +37,7 @@ bool ACoralHUD::DrawSensorPanel(const wf::Camera& C)
         SensorInfo=!SensorInfo;
     if(C.canCapture && Button(TEXT("Frame   B"),127,169,89,34,SiteGuide?2:0,15))
         SiteGuide=!SiteGuide;
-    if(HasMovingCue(C) && Button(TEXT("Estimate   U"),222,169,135,34,MovingCue?2:0,15))
+    if(HasMovingCue(C) && Button(TEXT("Estimate   U"),222,129,135,34,MovingCue?2:0,15))
         MovingCue=!MovingCue;
     if(SensorInfo) DrawSensorDetail(C);
     return SmallFrame;
@@ -141,7 +141,7 @@ void ACoralHUD::DrawSensorDetail(const wf::Camera& C)
 
     // Same tier boundaries as sensors.js, including exactly 1 and 2.5 m.
     const TCHAR* Tier=C.gsd<.4?TEXT("Very high"):C.gsd<=1?TEXT("High"):C.gsd<=2.5?TEXT("Medium"):TEXT("Low");
-    Row(TEXT("Ground sample"),FString::Printf(TEXT("%.2f m   %s"),C.gsd,Tier),Teal);
+    Row(TEXT("GSD"),FString::Printf(TEXT("%.2f m   %s"),C.gsd,Tier),Teal);
     if(PreviewLoss) Row(TEXT("Preview"),FString::Printf(TEXT("%.2f m"),D["previewGsd"].n()),Gold);
     Row(TEXT("NIIRS"),FString::Printf(TEXT("%.1f"),D["niirs"].n()));
     Divide();
@@ -152,7 +152,7 @@ void ACoralHUD::DrawSensorDetail(const wf::Camera& C)
     Row(TEXT("Slant range"),FString::Printf(TEXT("%.1f km"),D["slantKm"].n()));
     if(Track) Row(TEXT("Radar track"),Bearing(D["radarTrack"].n()));
     Divide();
-    if(Radar) Row(TEXT("Cloud"),TEXT("N/A for radar"),Fog);
+    if(Radar) Row(TEXT("Cloud"),TEXT("Not a factor"),Fog);
     else
     {
         Row(TEXT("Cloud / CFLOS"),FString::Printf(TEXT("%.0f%%  /  %.0f%%"),100*C.cloud,100*D["cflos"].n()));

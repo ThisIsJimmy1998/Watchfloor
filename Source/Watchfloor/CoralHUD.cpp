@@ -47,15 +47,17 @@ void ACoralHUD::BeginPlay()
     Store=FPaths::ProjectSavedDir()/(Preview?TEXT("QA/Run"):TEXT("Operations"));
     MenuQA=!Preview && FParse::Param(FCommandLine::Get(),TEXT("WatchMenuQA"));
     TrafficQA=!Preview && !MenuQA && FParse::Param(FCommandLine::Get(),TEXT("WatchTrafficQA"));
-    TransitionQA=!Preview && !MenuQA && !TrafficQA && FParse::Param(FCommandLine::Get(),TEXT("WatchTransitionQA"));
+    const bool FootprintQA=FParse::Param(FCommandLine::Get(),TEXT("WatchFootprintQA"));
+    TransitionQA=!Preview && !MenuQA && !TrafficQA && (FootprintQA || FParse::Param(FCommandLine::Get(),TEXT("WatchTransitionQA")));
     SensorQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && FParse::Param(FCommandLine::Get(),TEXT("WatchSensorQA"));
     BlueQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && FParse::Param(FCommandLine::Get(),TEXT("WatchBlueQA"));
     RadioQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && !BlueQA &&
         FParse::Param(FCommandLine::Get(),TEXT("WatchRadioQA"));
     MapQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && !BlueQA && !RadioQA &&
         FParse::Param(FCommandLine::Get(),TEXT("WatchMapQA"));
+    FeedOrdersQA=FParse::Param(FCommandLine::Get(),TEXT("WatchFeedOrdersQA"));
     PlanningQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && !BlueQA && !RadioQA && !MapQA &&
-        FParse::Param(FCommandLine::Get(),TEXT("WatchPlanningQA"));
+        (FeedOrdersQA || FParse::Param(FCommandLine::Get(),TEXT("WatchPlanningQA")));
     BeamQA=FParse::Param(FCommandLine::Get(),TEXT("WatchBeamQA"));
     GalleryQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && !BlueQA && !RadioQA && !MapQA && !PlanningQA &&
         (BeamQA || FParse::Param(FCommandLine::Get(),TEXT("WatchGalleryQA")));
@@ -65,8 +67,8 @@ void ACoralHUD::BeginPlay()
         Preview=TrafficQA || TransitionQA || SensorQA || BlueQA || RadioQA || MapQA || PlanningQA || GalleryQA;
         const FString Run=FGuid::NewGuid().ToString(EGuidFormats::Digits);
         const FString Suite=MenuQA?TEXT("MenuRun"):TrafficQA?TEXT("TrafficRun"):
-            TransitionQA?TEXT("TransitionRun"):BlueQA?TEXT("BlueRun"):RadioQA?TEXT("RadioRun"):MapQA?TEXT("MapRun"):
-            PlanningQA?TEXT("PlanRun"):GalleryQA?(BeamQA?TEXT("BeamRun"):TEXT("GalleryRun")):TEXT("SensorRun");
+            TransitionQA?(FootprintQA?TEXT("FootprintRun"):TEXT("TransitionRun")):BlueQA?TEXT("BlueRun"):RadioQA?TEXT("RadioRun"):MapQA?TEXT("MapRun"):
+            PlanningQA?(FeedOrdersQA?TEXT("OrdersRun"):TEXT("PlanRun")):GalleryQA?(BeamQA?TEXT("BeamRun"):TEXT("GalleryRun")):TEXT("SensorRun");
         const FString Folder=FPaths::ProjectSavedDir()/TEXT("QA");
         Store=Folder/Suite/Run;
         IFileManager::Get().MakeDirectory(*Store,true);
@@ -103,8 +105,9 @@ static FSlateFontInfo DeskTypeface(int Face,float NativeSize)
     };
     static const TSharedPtr<const FCompositeFont> Faces[]={Typeface(TEXT("Roboto-Regular.ttf")),
         Typeface(TEXT("Roboto-Bold.ttf")),Typeface(TEXT("DroidSansMono.ttf")),Typeface(TEXT("Roboto-Black.ttf")),
-        Typeface(TEXT("Roboto-Light.ttf")),Typeface(TEXT("Roboto-Medium.ttf"))};
-    return FSlateFontInfo(Faces[FMath::Clamp(Face,0,5)],NativeSize);
+        Typeface(TEXT("Roboto-Light.ttf")),Typeface(TEXT("Roboto-Medium.ttf")),
+        Typeface(TEXT("DroidSansFallback.ttf"))};
+    return FSlateFontInfo(Faces[FMath::Clamp(Face,0,6)],NativeSize);
 }
 float ACoralHUD::TextWidth(const FString& String,float Size,int Face) const
 {
@@ -200,7 +203,8 @@ void ACoralHUD::TickInput(float Delta)
     if(BlueQA) { RunBlueCheck(); return; }
     if(RadioQA) { RunRadioCheck(); return; }
     if(GalleryQA) { if(BeamQA) RunBeamCheck(); else RunGalleryCheck(); return; }
-    if(PlanningQA) RunPlanningCheck();
+    if(PlanningQA && FeedOrdersQA) RunFeedOrderCheck();
+    else if(PlanningQA) RunPlanningCheck();
     else if(MapQA) RunMapCheck();
     else if(SensorQA) RunSensorCheck();
     else if(Preview) { RunPreview(); return; }
@@ -211,6 +215,12 @@ void ACoralHUD::TickInput(float Delta)
     if(Page==Screen::Menu && WatchSummary.object())
     {
         if(Key(EKeys::Escape)) { WatchSummary=wf::J(); Click=false; }
+        return;
+    }
+    if(Page!=Screen::Feed) FeedMenu=FFeedMenu{};
+    if(FeedMenu.Open()) {
+        FeedMenuInput();
+        TickWatchClock(Delta);
         return;
     }
     if(Page!=Screen::Exhibit && ShelfInput()) return;
@@ -228,6 +238,8 @@ void ACoralHUD::TickInput(float Delta)
     if(WorksheetInput()) return;
     if(Page==Screen::Desk || Page==Screen::Plan)
     {
+        if(BoardInput()) { TickWatchClock(Delta); return; }
+        if(Chart.Expanded && Key(EKeys::Escape)) { Chart.Expanded=false; Click=false; return; }
         if(Chart.Hidden && Key(EKeys::Escape)) { Chart.Hidden=false; Click=false; return; }
         if(Key(EKeys::H)) { Chart.Hidden=!Chart.Hidden; Chart.Expanded=false; }
         if(Key(EKeys::P) && !Preview && Pending<0 && !FScreenshotRequest::IsScreenshotRequested())
@@ -247,7 +259,7 @@ void ACoralHUD::TickInput(float Delta)
     {
         if(Page==Screen::Menu) Page=ReturnTo;
         else if(Page==Screen::Feed && Clean) Clean=false;
-        else if(Page==Screen::Feed) Page=Screen::Plan;
+        else if(Page==Screen::Feed) { Page=Screen::Plan; PanelClosed=false; }
         else { ReturnTo=Page; Page=Screen::Menu; SaveGame(); }
     }
     if(Page==Screen::Menu || Page==Screen::End) return;
@@ -255,8 +267,8 @@ void ACoralHUD::TickInput(float Delta)
     if(Key(EKeys::N)) { Rewinding=false; Advance(Game.nextEvent()); if(!Rate && Page!=Screen::End) Rate=ResumeRate; return; }
     if(Page==Screen::Exhibit && (Key(EKeys::One) || Key(EKeys::Two) || Key(EKeys::Three) || Key(EKeys::Four) || Key(EKeys::Five) || Key(EKeys::Six)))
         CloseExhibit();
-    if(Key(EKeys::One)) Page=Screen::Desk;
-    if(Key(EKeys::Two)) Page=Screen::Plan;
+    if(Key(EKeys::One)) { Page=Screen::Desk; PanelClosed=false; }
+    if(Key(EKeys::Two)) { Page=Screen::Plan; PanelClosed=false; }
     if(Key(EKeys::Three)) Page=Screen::Image;
     if(Key(EKeys::Four)) Page=Screen::Report;
     if(Key(EKeys::Five)) Page=Screen::Log;
@@ -287,6 +299,11 @@ void ACoralHUD::TickInput(float Delta)
             else Capture();
         }
     }
+    TickWatchClock(Delta);
+}
+
+void ACoralHUD::TickWatchClock(float Delta)
+{
     if(Pending<0 && Rate>0 && Page!=Screen::End)
     {
         if(Rewinding) {
@@ -310,6 +327,7 @@ void ACoralHUD::TickInput(float Delta)
 #include "RadioCheck.inl"
 #include "MapCheck.inl"
 #include "PlanningCheck.inl"
+#include "FeedOrderCheck.inl"
 #include "GalleryCheck.inl"
 #include "BeamCheck.inl"
 #include "SensorCheck.inl"
@@ -343,7 +361,8 @@ void ACoralHUD::DrawHUD()
         Game.select(Pir,Asset,Page==Screen::Plan);
     }
     // The alert floats above the desk. Consume clicks before testing underlying controls.
-    const bool AlertClick=ShowAlert() && Click && Inside(24,H-247,660,145);
+    const bool BoardActive=(Page==Screen::Desk || Page==Screen::Plan) && Board.Dialog!=EBoardDialog::Closed;
+    const bool AlertClick=!BoardActive && !FeedMenu.Open() && ShowAlert() && Click && Inside(24,H-247,660,145);
     if(AlertClick) Click=false;
     if(Page!=Screen::Feed && Page!=Screen::Hangar && Page!=Screen::Exhibit && Scene>=0) { Landscape.Clear(); Scene=-1; FrameAge=0; }
     if(Page!=Screen::Feed && Page!=Screen::Hangar && Page!=Screen::Exhibit) Fill(0,0,W,H,Navy);
@@ -365,21 +384,34 @@ void ACoralHUD::DrawHUD()
             Chart.Snapshot=false;
         }
     }
+    else if(Page==Screen::Desk || Page==Screen::Plan)
+    {
+        const bool Input=Click;
+        if(BoardActive) Click=false;
+        DrawDesk(Page==Screen::Plan);
+        MapHeader();
+        GlobalTimeline();
+        if(Board.Dialog!=EBoardDialog::Closed)
+        {
+            Click=BoardActive && Input;
+            DrawBoardDialog();
+        }
+    }
     else
     {
         const auto Shown=Page;
         Header();
-        if(Shown==Screen::Desk || Shown==Screen::Plan) DrawDesk(Shown==Screen::Plan);
-        else if(Shown==Screen::Log) DrawLog();
+        if(Shown==Screen::Log) DrawLog();
         else DrawImages(Shown==Screen::Report);
         Timeline();
     }
+    if(Page!=Screen::Image && DrawingRule) { DrawingRule=false; NMarks=0; }
     if(Page!=Screen::Feed) ReceiptID.Reset();
-    else if(!ReceiptID.IsEmpty()) DrawCaptureReceipt();
+    else if(!FeedMenu.Open() && !ReceiptID.IsEmpty()) DrawCaptureReceipt();
     UpdateRadio();
     UpdateFieldSound();
     if(Pending>=0 && ShutterWait>0 && --ShutterWait==0) FScreenshotRequest::RequestScreenshot(false);
-    if(!FullMap && ShowAlert()) { Click=AlertClick; DrawAlert(); }
+    if(!FullMap && !BoardActive && !FeedMenu.Open() && ShowAlert()) { Click=AlertClick; DrawAlert(); }
     if(Starting) {
         Fill(0,0,W,H,Ink(0x06101a,.95));
         Label(Resuming?TEXT("Replaying the watch"):TEXT("Preparing the exercise"),W/2,H/2-52,32,Paper,1,1);

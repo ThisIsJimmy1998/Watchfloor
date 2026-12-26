@@ -34,6 +34,152 @@ void ShoreAnnex(const FBackdrop& W,FVector Base,double Yaw,int Metal)
     Part(-7.58,1.1,1.94,{1.13,2.24,.1},0x565f5e);
 }
 
+// Read the filtered shoreline directly from the already-registered WFT land.
+// The swash line and the stone toe share the same triangular interpolation.
+// Only colour, cover and roughness vary. All new points lie on existing faces.
+struct FFieryShore
+{
+    struct FEdge { FVector2D A,D; double Inv; };
+    TArray<FEdge> TideLine;
+
+    static bool OnSpit(FVector2D P)
+    {
+        // The exposed hook, clear of the quay, service streets, runway and
+        // the two exercise compounds. Keep the projecting pier unweathered.
+        return P.X>1990. && P.Y<465. && P.Y>-404. &&
+            (P.Y>340. || P.X>2260. || (P.Y<-317. && P.X>2170.)) &&
+            !(P.X>2360. && P.Y> -223. && P.Y< -193.);
+    }
+
+    double Nearest(FVector2D P,FVector2D* Foot=nullptr) const
+    {
+        double Best=1.e12;
+        for(const auto& E:TideLine)
+        {
+            const auto D=P-E.A;
+            const auto Offset=D-E.D*FMath::Clamp(FVector2D::DotProduct(D,E.D)*E.Inv,0.,1.);
+            const double R2=Offset.SizeSquared();
+            if(R2>=Best) continue;
+            Best=R2;
+            if(Foot) *Foot=P-Offset;
+        }
+        return FMath::Sqrt(Best);
+    }
+
+    void Weather(const FBackdrop& W)
+    {
+        auto* Root=W.World.Root();
+        if(!Root) return;
+        TInlineComponentArray<UProceduralMeshComponent*> Parts;
+        Root->GetComponents(Parts);
+        for(auto* Part:Parts)
+        {
+            const auto* Mat=Cast<UMaterialInstanceDynamic>(Part->GetMaterial(0));
+            const auto* Old=Part->GetProcMeshSection(0);
+            if(!Mat || !Mat->Parent || Mat->Parent->GetFName()!=FName(TEXT("M_Land")) ||
+               !Old || Old->ProcVertexBuffer.IsEmpty() || Old->ProcVertexBuffer[0].UV0.Y<1.5) continue;
+            const auto& Indices=Old->ProcIndexBuffer;
+            for(int32 K=0;K+2<Indices.Num();K+=3)
+            {
+                const auto& V=Old->ProcVertexBuffer;
+                const auto A=V[Indices[K]].Position, B=V[Indices[K+1]].Position, C=V[Indices[K+2]].Position;
+                if(FMath::Min3(A.Z,B.Z,C.Z)>=-200. || FMath::Max3(A.Z,B.Z,C.Z)<=-200.) continue;
+                FVector2D Cross[2];
+                int32 Count=0;
+                auto Cut=[&](FVector P,FVector Q) {
+                    if((P.Z>-200.)==(Q.Z>-200.)) return;
+                    const auto Point=FMath::Lerp(P,Q,(-200.-P.Z)/(Q.Z-P.Z))*.01-W.Shift;
+                    Cross[Count++]={Point.X,Point.Y};
+                };
+                Cut(A,B); Cut(B,C); Cut(C,A);
+                if(Count!=2 || !OnSpit((Cross[0]+Cross[1])*.5)) continue;
+                const auto D=Cross[1]-Cross[0];
+                if(D.SizeSquared()>1.e-6) TideLine.Add({Cross[0],D,1./D.SizeSquared()});
+            }
+            if(TideLine.IsEmpty()) continue;
+
+            FProcMeshSection Shore=*Old;
+            auto& Vertices=Shore.ProcVertexBuffer;
+            TArray<float> Distance;
+            Distance.Reserve(Vertices.Num()+5000);
+            auto Measure=[&](const FProcMeshVertex& V)
+            {
+                const auto Point=V.Position*.01-W.Shift;
+                const FVector2D P(Point.X,Point.Y);
+                return Point.Z>=-2. && OnSpit(P)?float(Nearest(P)):1000.f;
+            };
+            for(const auto& V:Vertices) Distance.Add(Measure(V));
+
+            // Refine the 10 m survey only where the narrow band would span
+            // a single triangle. Shared midpoints keep the boundary watertight.
+            for(int Pass=0;Pass<2;++Pass)
+            {
+                const auto Faces=MoveTemp(Shore.ProcIndexBuffer);
+                auto& Out=Shore.ProcIndexBuffer;
+                Out.Reserve(Faces.Num()+12000);
+                TMap<uint64,uint32> Cache;
+                auto Split=[&](uint32 I,uint32 J)
+                {
+                    const uint64 Key=(uint64(FMath::Min(I,J))<<32)|FMath::Max(I,J);
+                    if(const auto* Existing=Cache.Find(Key)) return *Existing;
+                    const auto& A=Vertices[I];
+                    const auto& B=Vertices[J];
+                    FProcMeshVertex V=A;
+                    V.Position=(A.Position+B.Position)*.5;
+                    V.Normal=(A.Normal+B.Normal).GetSafeNormal();
+                    V.Tangent=FProcMeshTangent(FVector(V.Normal.Z,0.,-V.Normal.X).GetSafeNormal(),false);
+                    V.UV0=(A.UV0+B.UV0)*.5;
+                    V.Color=((A.Color.ReinterpretAsLinear()+B.Color.ReinterpretAsLinear())*.5f).ToFColor(false);
+                    const uint32 Added=Vertices.Add(V);
+                    Distance.Add(Measure(V));
+                    Cache.Add(Key,Added);
+                    return Added;
+                };
+                for(int32 K=0;K+2<Faces.Num();K+=3)
+                {
+                    uint32 A=Faces[K], B=Faces[K+1], C=Faces[K+2];
+                    const bool I=Distance[A]<14.f, J=Distance[B]<14.f, L=Distance[C]<14.f;
+                    const int Count=int(I)+int(J)+int(L);
+                    if(!Count) { Out.Append({A,B,C}); continue; }
+                    // With one active corner split its two incident edges.
+                    // With two or three active corners all edges need a midpoint.
+                    if(Count==1 && !I) {
+                        if(J) { Swap(A,B); Swap(B,C); }
+                        else { Swap(A,C); Swap(B,C); }
+                    }
+                    const uint32 AB=Split(A,B), CA=Split(C,A);
+                    if(Count==1) Out.Append({A,AB,CA, AB,B,C, AB,C,CA});
+                    else {
+                        const uint32 BC=Split(B,C);
+                        Out.Append({A,AB,CA, AB,B,BC, CA,BC,C, AB,BC,CA});
+                    }
+                }
+            }
+
+            const auto Coral=Surface(0xddd2bb), Damp=Surface(0x9e927e);
+            for(int32 I=0;I<Vertices.Num();++I)
+            {
+                const float D=Distance[I];
+                if(D>=14.f) continue;
+                auto& V=Vertices[I];
+                const auto Point=V.Position*.01-W.Shift;
+                const FVector2D P(Point.X,Point.Y);
+                const float Swell=FMath::PerlinNoise2D(P*.043);
+                const float Scour=FMath::PerlinNoise2D(P*.219);
+                const float Reach=FMath::Clamp(10.f+6.f*Swell+3.f*Scour,6.5f,14.f);
+                const float Cover=1.f-FMath::SmoothStep(.43f*Reach,Reach,D);
+                const float Dry=FMath::SmoothStep(-2.02f,-1.12f,float(Point.Z)+.25f*Scour);
+                auto Sand=FMath::Lerp(Damp,Coral,Dry)*(.96f+.14f*Swell+.21f*Scour);
+                Sand.A=.63f+.26f*Dry;
+                V.Color=FMath::Lerp(V.Color.ReinterpretAsLinear(),Sand,Cover).ToFColor(false);
+                V.UV0.Y=FMath::Lerp(V.UV0.Y,2.,double(Cover));
+            }
+            Part->SetProcMeshSection(0,Shore);
+            return;
+        }
+    }
+};
+
 // Fiery Cross in the local frame of fiery-cross.wft and fiery-cross.wfv.
 // The shoreline follows the game's OSM grid. The individual stones, planting,
 // worn markings and little recreational grounds are illustrative scenery.
@@ -57,6 +203,9 @@ void ReefVerge(const FBackdrop& W, double Start, double End, double Lane)
         }
     };
 
+    FFieryShore Shore;
+    Shore.Weather(W);
+
     // A raised cap and a ragged line of dark, wet stone flank the access
     // lane. The short sandy beach on the outer hook has no concrete cap.
     auto Revet=[&](FVector2D A,FVector2D B,bool Capped)
@@ -72,8 +221,21 @@ void ReefVerge(const FBackdrop& W, double Start, double End, double Lane)
         {
             const auto P=A+U*S+Sea*(Tide.FRandRange(-.7f,.85f)+(Capped?2.4:0.));
             const double Size=Tide.FRandRange(2.42f,4.78f);
-            W.Sphere({P.X,P.Y,-2.33},{Size*1.19,Size,Size*.87},
-                Surface(Tide.RandBool()?0x767569:0x979286),Tide.FRandRange(0.f,180.f));
+            const auto Tint=Surface(Tide.RandBool()?0x767569:0x979286);
+            const float Yaw=Tide.FRandRange(0.f,180.f);
+            if(Capped || Shore.TideLine.IsEmpty()) {
+                W.Sphere({P.X,P.Y,-2.33},{Size*1.19,Size,Size*.87},Tint,Yaw);
+                continue;
+            }
+            // The old chain sets only the distribution of stones. Project
+            // each one to the actual shore and leave the sandy pockets open.
+            FVector2D Foot;
+            if(Shore.Nearest(P,&Foot)>14.) continue;
+            const float Exposure=FMath::PerlinNoise2D(Foot*.079);
+            if(Exposure<-.16f) continue;
+            const auto Toe=FMath::Lerp(Foot,P,.025);
+            const double R=Size*(.58+.34*Exposure);
+            W.Sphere({Toe.X,Toe.Y,-2.21},{R*1.25,R,R*.68},Tint,Yaw);
         }
     };
     Revet({-930,-365},{-347,-365},true);

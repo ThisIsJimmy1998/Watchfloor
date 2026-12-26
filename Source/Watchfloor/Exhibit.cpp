@@ -323,7 +323,7 @@ void ACoralHUD::DrawExhibit()
     Fill(0,0,W,Top,Ink(0x091622,.97f));
     Fill(0,Bottom,W,H-Bottom,Ink(0x091622,.96f));
     Fill(PanelX,Top,W-PanelX,Bottom-Top,Ink(0x091622,.94f));
-    if(Button(TEXT("<   Conditions"),22,17,150,42)) { CloseExhibit(); return; }
+    if(Button(TEXT("<   Threat"),22,17,150,42)) { CloseExhibit(); return; }
     Label(Laser?TEXT("LASER DAZZLING SITE"):TEXT("HQ-9B BATTERY"),198,12,15,Teal,2);
     Label(ExhibitName(Site),196,32,27,Paper,1,0,PanelX-524);
     const FString SunLabel=Up>.14?TEXT("Daylight"):Up>-.10?TEXT("Twilight"):TEXT("Night");
@@ -359,7 +359,7 @@ void ACoralHUD::DrawExhibit()
         Cue(3,TEXT("Layout"),TEXT("Blast walls surround the launchers."),TEXT("Cables lead back to the command"),TEXT("post and generator."));
     }
     Stroke(PanelX+22,Bottom-72,W-22,Bottom-72,Rule);
-    Label(TEXT("Exercise artwork"),PanelX+22,Bottom-58,15,Gold,1);
+    Label(TEXT("Notional OPFOR site"),PanelX+22,Bottom-58,15,Gold,1);
     Label(TEXT("Locations and layouts are illustrative."),PanelX+22,Bottom-34,15,Fog,0,0,295);
     Label(TEXT("Drag or use arrow keys to rotate     /     Scroll or use + and - to zoom     /     Space pauses the watch"),
         23,Bottom+12,15,Fog);

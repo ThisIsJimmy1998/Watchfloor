@@ -73,7 +73,8 @@ return clamp(UV.xy + float2({dx}.,{dy}.)*radius/SizePx.xy, halfPixel, 1.-halfPix
 # incidence variation used by the illustrative radar and thermal channels.
 for label, token, y in [('Albedo', 'PPIBASECOLOR', 1170),
                         ('Matte', 'PPIROUGHNESS', 1480),
-                        ('Sheet', 'PPIMETALLIC', 1780)]:
+                        ('Sheet', 'PPIMETALLIC', 1780),
+                        ('EyeRange', 'PPISCENEDEPTH', 2040)]:
     source = next(getattr(u.SceneTextureId, k) for k in dir(u.SceneTextureId)
                   if k.replace('_','') == token)
     taps[label] = node('SceneTexture', -800, y, scene_texture_id=source)
@@ -121,6 +122,23 @@ if (FieldMeters<=0.) {
     lens += clamp(.26*(y-dot(mean,luma)),-.023,.023);
     lens = lerp(lens,y.xxx,.025);
     lens *= (1.-.036*r2*r2)*float3(.996,1.,1.009);
+    if (Mode<.5 && SunAngle>0.) {
+        // SensorPass.Resolve used 0.000017 per metre in clear air. Use the
+        // short path only. The physical sky already handles distant ridges.
+        float km = clamp(EyeRange.r*.00001,0.,10.);
+        float veil = min(.026,.017*max(0.,km-.10));
+        float3 optic = lerp(lens,float3(.55,.68,.80),veil);
+        // The scene has already passed through the engine tone mapper.
+        // Open the middle shadows, then roll the peak down as a ratio
+        // so white paint and hot glints remain separate without hue shifts.
+        float level = saturate(dot(optic,luma));
+        optic = lerp(optic,level.xxx,.058*(1.-smoothstep(.32,.79,level)));
+        optic += float3(.78,1.,1.28)*(.154*level*(1.-level)*(1.-level));
+        float shoulder = saturate(max(optic.r,max(optic.g,optic.b))-.80);
+        optic *= 1.-.50*shoulder*shoulder;
+        float nearby = 1.-smoothstep(2.5,8.,km);
+        lens = lerp(lens,optic,nearby*smoothstep(0.,18.,SunAngle));
+    }
     return saturate(lens + (grain+.49*temporal)*(.013-.009*saturate(y))+.003);
 }
 float samples = clamp(GSD*SizePx.x/max(1.,FieldMeters),.1,3.);

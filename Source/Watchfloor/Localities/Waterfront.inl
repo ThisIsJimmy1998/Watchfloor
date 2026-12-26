@@ -83,12 +83,21 @@ struct FWharfFinish
         const FVector2D V(-U.Y,U.X);
         const double L=Axis.Size();
         auto P=[&](double X,double Y){ return A+U*X+V*Y; };
+        const double RoadYaw=FMath::RadiansToDegrees(FMath::Atan2(U.Y,U.X));
+        // Stains follow the cast panels at the existing apron elevation.
+        // A surface mark takes two triangles and has no vertical sides.
+        auto Scuff=[&](double X,double Y,double Length,double Depth,double Top,int Hue)
+        {
+            const auto Pos=P(X,Y);
+            W.World.PavingMark(W.Shift+FVector(Pos.X,Pos.Y,Top),Length,Depth,Surface(Hue),RoadYaw,true);
+        };
         auto Lane=[&](double Y,double D,double Z,int Shade)
         {
             Strip(W,P(0.,Y),P(L,Y),D,Z-.06,.06,Shade);
         };
         // Pavement panels and drainage channels run parallel to the quay.
         // No raised scenery intrudes into the staging area.
+        FRandomStream Salt(75107);
         constexpr double Panel=200./13.;
         for(int Row=0;Row<13;++Row)
         {
@@ -96,9 +105,23 @@ struct FWharfFinish
             for(double X=0;X<L;)
             {
                 const double To=FMath::Min(L,X+Wear.FRandRange(18.f,62.f));
-                const int Hues[]={0xa0a095,0x95998f,0xa7a599,0x9e9d91,0x8c9189,0x999d98};
+                const int Hues[]={0xaca99e,0xa3a59e,0xb4b1a7,0xaaa99e,0x999d96,0xa5a8a2};
                 if(To-X>4. && Wear.FRand()<.62f)
-                    Strip(W,P(X,Y),P(To,Y),Panel-.12,.454,.04,Hues[Wear.RandRange(0,5)]);
+                    Scuff((X+To)*.5,Y,To-X,Panel-.12,.494,Hues[Wear.RandRange(0,5)]);
+                // Offset paired wheel scuffs and damp edges behind individual
+                // drains. Keep them under the faded bay stripes and crew.
+                if(To-X>22. && Row>=2 && Row<=10 && Salt.FRand()<.60f)
+                {
+                    const double Start=X+Salt.FRandRange(2.f,6.f);
+                    const double Run=(To-Start-2.)*Salt.FRandRange(.45f,.94f);
+                    const double Vary=Y+Salt.FRandRange(-2.9f,2.9f);
+                    const int Hue=Salt.RandBool()?0x83867e:0x8b8c85;
+                    for(double Side:{-1.,1.})
+                        Scuff(Start+Run*.5,Vary+Side*1.46,Run*Salt.FRandRange(.71f,1.f),
+                            Salt.FRandRange(.71f,1.49f),.507,Hue);
+                    if(Salt.FRand()<.56f)
+                        Scuff(To-1.35,Y,1.87,Panel-.8,.505,0x93938a);
+                }
                 if(To<L-1.)
                     Strip(W,P(To,Y-Panel*.5),P(To,Y+Panel*.5),.21,.48,.02,0x777d76);
                 if(To-X>15. && Wear.FRand()<.28f)
@@ -128,7 +151,6 @@ struct FWharfFinish
                 Strip(W,P(X,Y),P(X+Wear.FRandRange(5.f,16.f),Y),.29,.351,.018,0xc3b696);
             }
         }
-        const double RoadYaw=FMath::RadiansToDegrees(FMath::Atan2(U.Y,U.X));
         for(double X:{95.,244.,368.,443.,743.,752.,919.,1175.})
         {
             const bool Inbound=Wear.RandBool();
@@ -203,6 +225,14 @@ struct FWharfFinish
         W.Box(At(0,33.,.433),{159.,10.,.044},Surface(0x626966),Bearing);
         W.Box(At(0,50.,.14),{11.,25.,.58},Surface(0x71716a),Bearing);
         const double X=Long?-28.:-35.;
+        // Occlusion at the floor follows each existing WFR footprint. Keep
+        // the outer stain on the concrete, below the dock edge and repairs.
+        auto Sill=[&](double U,double V,double L,double D)
+        {
+            W.World.PavingMark(W.Shift+At(U,V,.445),L+5.2,D+5.2,Surface(0x898b82),Bearing,true);
+            W.World.PavingMark(W.Shift+At(U,V,.450),L+1.86,D+1.86,Surface(0x626963),Bearing,true);
+        };
+        Sill(X,-15.,Long?87.:Index==1?73.:65.,Long?28.:Index==1?36.:32.);
         W.LoadModel(Long?TEXT("workshop_long"):Index==1?TEXT("workshop_blue"):TEXT("workshop_slate"),
                     At(X,-15.),Bearing);
         W.Box(At(X,5.,1.22),{54.,3.7,1.55},Surface(0x84877f),Bearing);
@@ -217,6 +247,7 @@ struct FWharfFinish
         }
         else
         {
+            Sill(48.,-15.58,39.2,22.6);
             W.LoadModel(TEXT("reef_office"),At(48.,-19.),Bearing,1.14);
             for(int I=0;I<4;++I)
                 W.Box(At(33.+I*9.,-1.,.47),{.36,8.,.048},Surface(0xc5b990),Bearing);

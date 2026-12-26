@@ -62,7 +62,7 @@ void ACoralHUD::RunTransitionCheck()
             if(!Require(Game.task(Asset,Pir),TEXT("order MQ9-3"))) return;
             Advance(15210); OpenSensor(Asset); break;
         case 39: Advance(15255); break;
-        case 40: MX=W*.5f+136.f; MY=H*.5f+70.f; Click=true; break; // Continue mission
+        case 40: MX=W*.5f-136.f; MY=H*.5f+70.f; Click=true; break; // Proceed
         case 41: Advance(15479); break;
         case 42: Advance(15480); SaveGame(); break;
         case 43:

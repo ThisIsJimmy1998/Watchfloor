@@ -53,6 +53,60 @@ def heights(src,coords):
         return ndi.map_coordinates(ds.read(1),(v-.5,u-.5),order=1,output='f4')
 
 
+def yulin_shade(records,out):
+    """Combine mapped upper crowns with the old cut-bank mask, preserving stems."""
+    # WFG1 contains the final tree coordinates after ground and street checks.
+    # Reuse the existing one-metre WFH1 channel rather than allocating another
+    # texture or stamping terrain during each camera transition.
+    source = out/'yulin.wfh'
+    if not source.is_file():
+        source = LOCAL/'yulin.wfh'
+    encoded = source.read_bytes()
+    magic,x0,y0,nx,ny,n = struct.unpack('<4siiHHI',encoded[:20])
+    assert (magic,x0,y0,nx,ny)==(b'WFH1',-576,-1472,2304,1728) and 0<n<15000
+    raw = zlib.decompress(encoded[20:])
+    offset = 6*n
+    old = np.frombuffer(raw,dtype=np.uint8,offset=offset).reshape(ny,nx)
+    cover = np.zeros((ny,nx),dtype=np.float32)
+    for east,south,height,_ in records:
+        x,y = float(east)*.25-x0-.5,float(south)*.25-y0-.5
+        if x<0. or y<0. or x>=nx or y>=ny:
+            continue
+        # A broad crown casts a soft contact shadow. It has no fixed solar
+        # direction, so the sun-driven shadows remain correct during replay.
+        h = .1*height
+        r = 2.42+.41*h
+        i,k = max(0,int(x-r)),min(nx,int(x+r)+1)
+        j,l = max(0,int(y-r)),min(ny,int(y+r)+1)
+        d = ((np.arange(i,k)-x)**2+(np.arange(j,l)[:,None]-y)**2)/(r*r)
+        cover[j:l,i:k] += np.maximum(0.,1.-d)**2*(31.+1.63*h)
+
+    # Fade the broader contact tone into the bank's low folds. Sample the
+    # actual relief and exclude water, graded yards and mapped road buffers.
+    X,Y = np.meshgrid(x0+.5+np.arange(0,nx,4),y0+.5+np.arange(0,ny,4))
+    z,_,dry = terrain('yulin')(X,Y)
+    folded = np.maximum(ndi.gaussian_filter(z,5)-z,0.)
+    mask = smooth(1.,4.5,z)*ndi.binary_erosion(dry&(z>1.),iterations=2)
+    edge = np.minimum.reduce((X-x0,x0+nx-X,Y-y0,y0+ny-Y))
+    mask *= smooth(2.,42.,edge)
+    # Bilinear expansion shares the pixel origin of the four-metre samples.
+    def expand(a):
+        coord = np.indices((ny,nx),dtype=np.float32)*.25
+        return ndi.map_coordinates(a,coord,order=1,mode='nearest',output=np.float32)
+    blocked = clearance('yulin',x0,y0,nx,ny)
+    room = ndi.distance_transform_edt(~blocked)
+    envelope = expand(mask)*smooth(1.,4.,room)
+    canopy = ndi.gaussian_filter(cover,7)
+    contact = cover+.47*canopy+expand(18.*smooth(.15,4.,folded))*smooth(1.,11.,canopy)
+    shade = 255-np.rint(np.minimum(98.,envelope*contact)).astype(np.uint8)
+    # Minimum is idempotent when rebuilding the canopy independently.
+    combined = np.minimum(shade,old)
+    assert (combined[blocked]==old[blocked]).all() and combined.min()>=156
+    payload = encoded[:20]+zlib.compress(raw[:offset]+combined.tobytes(),8)
+    (out/'yulin.wfh').write_bytes(payload)
+    print('yulin crown shading',np.count_nonzero(combined!=old),'changed pixels',len(payload),'bytes')
+
+
 def bake(name,source,out):
     zone,site,(l,t,r,b) = SITES[name]
     rng = np.random.default_rng(17255+zone)
@@ -101,6 +155,8 @@ def bake(name,source,out):
     encoded = struct.pack('<4sII',b'WFG1',zone,len(records))+zlib.compress(records.tobytes(),9)
     out.mkdir(exist_ok=True,parents=True)
     (out/(name+'.wfg')).write_bytes(encoded)
+    if name=='yulin':
+        yulin_shade(records,out)
     print(name, len(records),'trees',len(encoded),'bytes, heights',np.percentile(ch,[0,25,50,75,100]),
           'outside old rectangle',np.sum((x< -1420)|(x>2550)|(y< -1950)|(y>1520)),flush=True)
 

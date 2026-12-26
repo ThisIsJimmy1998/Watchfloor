@@ -86,7 +86,9 @@ public:
     std::string message;
     J state,plan;
     Rules rules;
-    bool heavy=false, search=true;
+    bool heavy=false;
+    // A single pending planner order can opt out of the normal crew search.
+    bool holdDatum=false;
     bool begin(const FString& directory,int newSeed,bool heavyLoad,const FString& record={},bool restart=false);
     FString save();
     bool open(int pir) const;
@@ -107,6 +109,7 @@ public:
     bool steerView(int asset,double yaw,double pitch,double fov);
     void returnToCue();
     Camera camera(int asset) const;
+    double exposureField(int asset);
     bool capture(int asset,bool preemptedOnly=false);
     int score() const;
     J options(int asset,int pir,bool standoff) const;
