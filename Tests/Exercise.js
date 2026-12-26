@@ -59,6 +59,24 @@ function checkSchedule(world) {
   same(ask('open', {world}), opening, 'fresh deterministic watch');
 }
 
+function checkPreemption(world) {
+  const args=['PNEO-4','PIR-2b','EO',10614];
+  const frame=ask('open',{world,asset:args[0],pir:args[1],t:args[3]}).camera;
+  requireThat(frame.ok && frame.commercial && !('bumped' in frame),'vendor preview');
+  const missed=action('preempted',...args);
+  requireThat(missed.bumped && missed.visible===0 && !missed.frame,'preempted order');
+  requireThat(!request('shot',{shot:missed.id,t:world.duration}).ok,'preempted evidence exposed');
+  const other=['PNEO-4','PIR-3','EO',10720];
+  const before=ask('save').save;
+  requireThat(!request('action',{action:'preempted',args:other}).ok,'normal order consumed early');
+  same(ask('save').save,before,'normal order unchanged until capture');
+  const held=action('capture',...other);
+  requireThat(held.id==='IMG-002' && !held.bumped && held.frame,'subsequent evidence numbering');
+  const saved=ask('save').save;
+  ask('open',{world,save:saved,t:held.availableAt});
+  same(ask('save').save,saved,'replayed vendor orders');
+}
+
 function checkDeliveries(world) {
   const opening = ask('open', {world, pir:'PIR-1'});
   const commercial = opening.passes.find(x => x.asset === 'PNEO-4');
@@ -105,6 +123,23 @@ function checkDeliveries(world) {
   same(ask('assess', {t:world.duration}), assessment, 'restored score and evidence');
 }
 
+function checkRestart(world) {
+  const start=ask('open',{world});
+  const empty=ask('save',{t:0,high:0});
+  const id=start.pirs[0].id;
+  action('fileReport',{pir:id,action:'WITHHOLD',comment:'Awaiting imagery.'},0);
+  const held=ask('cue',{mode:'manual',high:60,t:60,hold:{passes:'all',events:true}});
+  const previous=ask('save',{t:0,high:held.t});
+  const end=ask('assess',{t:world.duration});
+  requireThat(previous.save.reports.length===1 && previous.save.seq>0,'restart prior watch');
+  same(ask('open',{world,save:null,t:0}),start,'restart exact exercise opening');
+  same(ask('save',{t:0,high:0}),empty,'restart fresh decisions and cues');
+  ask('open',{world,save:previous.save,t:held.t});
+  ask('cue',{mode:'restore',high:held.t,t:held.t,saved:previous.cues,hold:{passes:'all',events:true}});
+  same(ask('save',{t:held.t,high:held.t}),previous,'previous watch and active cue');
+  same(ask('assess',{t:world.duration}),end,'previous final score and report');
+}
+
 globalThis.testWatch = raw => {
   requireThat(typeof window === 'undefined' && typeof document === 'undefined' && typeof WebGLRenderingContext === 'undefined',
     'the rules require a standalone context');
@@ -113,9 +148,11 @@ globalThis.testWatch = raw => {
   same(world.seed, heavy ? 14 : 42, 'exercise seed');
   same(world.pirs.length, heavy ? 8 : 6, 'load');
   checkSchedule(world);
+  checkRestart(world);
   checkOrbitData(world);
   if (!heavy) {
     checkDepartures(world);
+    checkPreemption(world);
     checkDeliveries(world);
   }
   return 'Apple JavaScriptCore passed ' + world.meta.load + ' watch ' + world.id + ' at ' + world.epoch;

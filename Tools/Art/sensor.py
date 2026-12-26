@@ -144,7 +144,13 @@ if (Mode>1.5) {
     float surface = .043+.18*Matte.r+.092*green+.2*pigment;
     float sea = .017+.041*rng.y+.04*max(0.,1.-sin(el));
     float clutter = lerp(surface,sea,saturate(1.4*water));
-    float scatter = contrast*(.72+.37*saturate(3.*alongRange))+.33*metal;
+    // Give the rims a lit and a shaded side. A painted line should
+    // not be as bright as a strong reflection off a deck fitting.
+    float bevel = smoothstep(-.074,.155,alongRange);
+    float corner = smoothstep(.03,.19,min(abs(gx),abs(gy))+.31*abs(alongRange));
+    float fitting = smoothstep(.017,.17,y-dot(mean,luma));
+    float strong = saturate(.65*corner+.51*fitting+.33*metal);
+    float scatter = contrast*(.23+.30*bevel+.23*strong)+.29*metal;
     float structure = lerp(scatter,scatter*.18,saturate(1.4*water));
     if (abs(SiteIndex-1.)<.5) {
         // Broadleaf canopy scatters throughout its volume. Emphasizing
@@ -157,8 +163,18 @@ if (Mode>1.5) {
         structure *= 1.-.88*foliage;
     }
     float response = Mode<2.5 ? clutter+structure : .41*clutter+1.08*structure;
+    // A coarse component under the sensor-resolution grain gives the
+    // speckle a finite footprint. Lock it to the rendered sample so that
+    // two captures at the same watch time remain comparable.
+    float2 bin = floor(cell/max(1.4,samples));
+    float clustered = frac(52.982*frac(dot(bin,float2(.06711056,.00583715))));
+    float weight = smoothstep(.65,2.5,samples);
     float envelope = sqrt(-log(max(.0005,rng.x)));
-    float signal = response*(.48+.58*envelope)+.012*temporal;
+    float broad = sqrt(-log(max(.0005,clustered)));
+    float fleck = lerp(envelope,broad,.18+.26*weight);
+    float sparkle = strong*strong*smoothstep(.63,.96,rng.y);
+    float signal = response*(.26+.82*fleck)+.26*sparkle+.012*temporal;
+    signal = signal/(1.+.16*signal)*1.06;
     float row = floor(cell.y*.34);
     float coherent = frac(49.58*frac(.0671*row+.013*stepTime));
     float stripe = .5+.5*sin(.04*cell.y+.011*cell.x+coherent+.033*stepTime);

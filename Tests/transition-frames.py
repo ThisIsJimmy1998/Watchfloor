@@ -86,12 +86,15 @@ times = [14631.509,14669.509,14684.259,14684.509,14785,15001,15104.132,15104.133
 for n,t in enumerate(times,28):
     r = rows[n]
     assert r['asset']=='LEGION-6' and abs(r['t']-t)<1e-6
-    assert r['live']==(n!=37) and r['capture']==(31<=n<=34)
-    if n<=30 or n in (35,36):
-        assert r['preview']['phase']==('approach' if n<=30 else 'release')
-        assert r['preview']['regional']==(n in (28,36))==(r['scene']=='GROUND_TRACK')
+    assert r['live'] and r['capture']==(31<=n<=34)
+    if n<=30 or n>=35:
+        assert r['preview']['phase']==('approach' if n<=30 else 'idle' if n==37 else 'release')
+        assert r['preview']['regional']==(n in (28,36,37))==(r['scene']=='GROUND_TRACK')
     else:
         assert not r['preview']
+assert rows[37]['span']==40000 and 'opens' not in rows[37]['preview']
+assert sum(abs(rows[36][k]-rows[37][k]) for k in ('lat','lon'))>.1
+assert np.abs(pixels(36,(250,180,1350,720))-pixels(37,(250,180,1350,720))).mean()>1, 'Ground track stopped'
 # The shutter changes between the last preview and first collection,
 # then becomes unavailable immediately after the final inclusive pass.
 shutter = (1328,832,1576,882)
@@ -116,7 +119,7 @@ for n in (42,43):
     assert not gold(n,(1460,750,1563,785)).any()
 center=(526,527,1074,649)
 assert np.abs(pixels(42,center)-pixels(43,center)).mean() < 1, 'Reloaded loss screen changed'
-assert np.abs(pixels(37,center)-pixels(42,center)).mean() > 2, 'Loss looks like normal standby'
+assert np.abs(pixels(37,center)-pixels(42,center)).mean() > 2, 'Loss looks like orbital ground track'
 [call]=read(loss / 'Watch.txt')['record']['intercepts']
 assert (call['t'],call['choice'],call['responded'],call['lossAt'])==(15210,'proceed',15255,15480)
 print('Verified 45 frames, orbital shutter boundaries, revised countdown, actual loss, reload and score 22.')

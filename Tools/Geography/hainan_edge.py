@@ -58,9 +58,16 @@ def rings(bounds, nx, ny):
     # as it recedes, covering all 32:9 pan limits without another draw call.
     radius, offset = 0,inner
     next_index = np.arange(outer)
-    while radius < 30200:
-        radius = min(30200, radius+min(240, round(32+radius*.013)))
-        d = round(radius*.73)
+    # An oblique airborne camera sees the inland slopes beyond the
+    # orthographic map. Continue into the measured central massif. Preserve
+    # the existing coastal topology and progressively thin the distant rings.
+    while radius < 208000:
+        if radius < 30200:
+            radius = min(30200, radius+min(240, round(32+radius*.013)))
+            d = round(radius*.73)
+        else:
+            radius = min(208000, radius+round(radius*.016))
+            d = 22046+round((radius-30200)*1.29)
         rect = np.array(bounds)+[-radius,-d,radius,d]
         coords.append(rectangle(rect,a,b))
         if offset != inner:

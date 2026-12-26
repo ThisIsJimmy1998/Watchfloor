@@ -30,8 +30,14 @@ def check(base,name,zone,trim,centre,span):
     assert idx.max()<n and np.unique(idx).size==n
     assert np.all(v['normal'][:,2]>0) and np.max(abs(np.linalg.norm(v['normal'],axis=1)-127))<1.
     x,y,z = (v[k].astype(np.int64) for k in ('x','y','z'))
-    assert np.max(abs(x))<=40000 and np.max(abs(y))<=30000 and z.min()>=-20 and z.max()<=6000
-    assert np.unique((x+40000)*60001+y).size==n
+    assert np.max(abs(x))<=214000 and np.max(abs(y))<=258000 and z.min()>=-20 and z.max()<=8000
+    # The windward ranges and central massif are behind the inner
+    # harbour tile. A low, flat replacement would pass the seam checks.
+    assert np.min(y)<-215000 and np.min(x)<-115000 and np.max(x)>100000
+    ridge = (y<-65000)&(y>-140000)&(abs(x)<70000)
+    assert (z[ridge]>4000).sum()>100 and z[ridge].max()>6400
+    assert not np.any((z>0)&(y>25000)&(y<100000))
+    assert np.unique((x+214000)*516001+y).size==n
     west,north,east,south = l+trim*step,t,l+(w-1)*step,t+(h-1)*step
     in_box = (x>=west)&(x<=east)&(y>=north)&(y<=south)
     assert np.array_equal(in_box,np.arange(n)<joined)
@@ -67,7 +73,7 @@ def check(base,name,zone,trim,centre,span):
     safe = ((np.minimum(ux,vx)>limx)|(np.maximum(ux,vx)<-limx)|
             (np.minimum(uy,vy)>limy)|(np.maximum(uy,vy)<-limy))
     assert np.all(~dry | seam | safe)
-    print(name, expected,'dry seam segments,',n,'vertices,',m//3,'triangles, 32:9 pan OK')
+    print(name, expected,'dry seam segments,',n,'vertices,',m//3,'triangles, 32:9 pan OK, central ridge',z[ridge].max()/4,'m')
 
 
 if __name__ == '__main__':

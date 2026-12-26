@@ -11,6 +11,8 @@
 
 using namespace DeskInk;
 
+#include "CueProjection.h"
+#include "MovingCue.inl"
 #include "FeedControls.inl"
 #include "SensorPanel.inl"
 
@@ -98,7 +100,7 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     if(C.orbitalPreview && C.data["orbitalPreview"]["regional"].b())
         Globe.OrbitGround(Landscape.Root(),C.data["lat"].n(),C.data["lon"].n(),C.span);
     // Paired control images hide one scenery layer in the QA view only.
-    if(C.field>=0) WatchVisitors::Update(Landscape,TrafficMask==1?wf::J():C.data["visitors"],Game.now);
+    if(C.field>=0) WatchVisitors::Update(Landscape,TrafficMask==1?wf::J():C.data["visitors"],Game.now,C.mode);
     WatchFlyby::Update(Landscape,TrafficMask==2?wf::J():C.data["redAir"],Game.now,
         C.field>=0?0.:CoralSites::Heading(C.site));
     ++FrameAge;
@@ -107,7 +109,14 @@ void ACoralHUD::PointCamera(const wf::Camera& C)
     // Radar illumination represents an active imaging source, independent of sunlight.
     Landscape.Update(Radar?29700:Local,Radar?.04f:C.site>=0?float(C.cloud):float(C.data["fieldWeather"].n(.16)),
         Radar?100.:C.data["solar"]["elevation"].n(100.),
-        C.data["solar"]["azimuth"].n()- (C.field>=0?Game.fields[C.field].heading:CoralSites::Heading(C.site)),C.freeLook);
+        C.data["solar"]["azimuth"].n()- (C.field>=0?Game.fields[C.field].heading:CoralSites::Heading(C.site)),
+        C.freeLook,C.mode==wf::Mode::EO);
+    if(C.freeLook && C.site>=0)
+    {
+        const auto SkyDeck=C.data["deck"];
+        Landscape.NavigationDeck({SkyDeck["x"].n(),SkyDeck["z"].n()},SkyDeck["threshold"].n(2),
+            {SkyDeck["dx"].n(),SkyDeck["dz"].n()},CoralSites::Heading(C.site));
+    }
     FVector Location;
     double Yaw=C.yaw,Pitch=C.pitch, Bank=0;
     if(C.field>=0)
@@ -241,7 +250,7 @@ void ACoralHUD::DrawSensor()
     if(FollowingTraffic && !Available) ResetLens();
     const bool Blocked=C.site>=0 && !C.canCapture && !C.freeLook && !C.orbitalPreview;
     const bool OnPanel=!Clean && Work.LiveFixID.IsEmpty() && SensorBottom>0 &&
-        (Inside(34,169,182,34) || (SensorInfo && Inside(34,210,338,SensorBottom-210)));
+        (Inside(34,169,HasMovingCue(C)?323:182,34) || (SensorInfo && Inside(34,210,338,SensorBottom-210)));
     SensorBottom=0;
     // Process a mouse exposure before drawing any HUD primitives, just like C.
     if(CollectorCursor==INDEX_NONE && !Clean && !C.freeLook && !C.orbitalPreview &&
@@ -370,47 +379,88 @@ void ACoralHUD::DrawSensor()
     if(C.live && FrameAge>=3)
     {
         const bool SmallFrame=Work.LiveFixID.IsEmpty() && DrawSensorPanel(C);
-        const float CX0=W*.5;
         auto Reticle=[&](float X1,float Y1,float X2,float Y2)
         {
-            Stroke(X1,Y1,X2,Y2,Ink(0x070c0e,.63),3.5);
-            Stroke(X1,Y1,X2,Y2,Ink(0xedf8eb,.94),1.25);
+            Stroke(X1,Y1,X2,Y2,Ink(0x02080d,.64f),3.f);
+            Stroke(X1,Y1,X2,Y2,Ink(0xf7fcff,.94f),1.25f);
         };
         for(int I:{-1,1})
         {
             if(SmallFrame) break;
-            Reticle(CX+I*8,CY,CX+I*39,CY);
-            Reticle(CX,CY+I*8,CX,CY+I*39);
+            Reticle(CX+I*7,CY,CX+I*24,CY);
+            Reticle(CX,CY+I*7,CX,CY+I*24);
             for(int J:{-1,1})
             {
-                Reticle(CX+I*86,CY+J*63,CX+I*70,CY+J*63);
-                Reticle(CX+I*86,CY+J*63,CX+I*86,CY+J*47);
+                Reticle(CX+I*76,CY+J*55,CX+I*62,CY+J*55);
+                Reticle(CX+I*76,CY+J*55,CX+I*76,CY+J*41);
             }
         }
-        for(int K=-16;K<=16;++K)
+        // PointCamera keeps plan products north up. Only a steerable view
+        // needs a moving bearing tape. Use the sight line, not aircraft yaw.
+        const bool PlanView=C.site>=0 && !C.freeLook &&
+            (Orbital || C.mode==wf::Mode::SAR || C.mode==wf::Mode::ISAR);
+        const FLinearColor Instrument=Ink(0x061522,.87f);
+        if(PlanView)
         {
-            const float At=CX0+K*13;
-            Reticle(At,98,At,98+(K%4?5:11));
+            Plate(CX-65,103,130,36,6,Instrument);
+            Stroke(CX-44,113,CX-44,129,Teal,1.5f);
+            for(int I:{-1,1}) Stroke(CX-44,113,CX-44+I*6,121,Teal,1.5f);
+            Label(TEXT("NORTH UP"),CX+12,112,14,Paper,2,1);
         }
-        Fill(CX0-37,112,74,27,Ink(0x02080d,.72));
-        Label(FString::Printf(TEXT("%03d"),FMath::RoundToInt(LookAz)%360),CX0,114,17,Paper,2,1);
-        Fill(34,103,182,60,Ink(0x02080d,.66));
-        Label(FString::Printf(TEXT("%s   %04.1fx"),*Utf(wf::name(C.mode)),C.freeLook?C.data["widest"].n(42.)/FMath::Max(.001,double(C.fov)):Zoom),48,110,17,Paper,2);
-        Label(FString::Printf(TEXT("FOV %05.1f DEG"),LookFOV),48,135,15,Paper,2);
-        Fill(W-216,103,182,60,Ink(0x02080d,.66));
-        Label(FString::Printf(TEXT("EL %+05.1f DEG"),LookEl),W-48,110,17,Paper,2,2);
-        Label(C.freeLook?FString::Printf(TEXT("ALT %.0f M"),C.height):C.field>=0?FString::Printf(TEXT("AGL %05.1f M"),HeightAGL):FString::Printf(TEXT("GSD %.2f M"),C.gsd),W-48,135,15,Paper,2,2);
+        else
+        {
+            Plate(CX-206,94,412,49,6,Instrument);
+            const int FirstTick=FMath::FloorToInt(LookAz*.5f)-14;
+            for(int K=FirstTick;K<=FirstTick+29;++K)
+            {
+                const float Offset=(K*2-LookAz)*7.f, At=CX+Offset;
+                if(FMath::Abs(Offset)>194) continue;
+                const bool Major=K%5==0;
+                Stroke(At,101,At,Major?112:106,Major?Paper:Fog,1);
+                if(!Major || FMath::Abs(Offset)>184 || FMath::Abs(Offset)<50) continue;
+                const int Degrees=(K*2%360+360)%360;
+                const TCHAR* Direction=Degrees==0?TEXT("N"):Degrees==90?TEXT("E"):
+                    Degrees==180?TEXT("S"):Degrees==270?TEXT("W"):nullptr;
+                Label(Direction?FString(Direction):FString::Printf(TEXT("%03d"),Degrees),At,116,13,Direction?Teal:Fog,2,1);
+            }
+            Fill(CX-1,98,2,15,Teal);
+            Label(WatchLens::Bearing(LookAz),CX,114,18,Teal,2,1);
+        }
+        // Show the measured footprint after the sensor limits are applied.
+        // The operator's requested zoom may differ at the stops or on a slew.
+        const bool Across=C.site>=0 && !C.freeLook;
+        const double Magnification=C.freeLook?C.data["widest"].n(42.)/FMath::Max(.001,C.fov):Zoom;
+        const double Sample=C.data["previewGsd"].n(C.gsd);
+        const bool Reduced=Across && Sample>C.gsd;
+        for(float X:{34.f,W-216.f}) Plate(X,103,182,60,6,Instrument);
+        Label(Utf(wf::name(C.mode)),48,110,16,Teal,2);
+        Label(Across?WatchLens::Distance(C.span):FString::Printf(TEXT("%.1f×"),Magnification),202,109,17,Paper,2,2);
+        Label(TEXT("FOV"),48,135,14,Fog,2);
+        Label(WatchLens::FieldAngle(LookFOV),202,133,16,Paper,2,2);
+        Label(TEXT("EL"),W-202,110,15,Fog,2);
+        Label(FString::Printf(TEXT("%+.1f°"),LookEl),W-48,109,17,Paper,2,2);
+        Label(C.freeLook?TEXT("ALT"):C.field>=0?TEXT("AGL"):Reduced?TEXT("PREVIEW"):TEXT("GSD"),
+            W-202,135,14,Reduced?Gold:Fog,2);
+        Label(C.freeLook?FString::Printf(TEXT("%.0f m"),C.height):C.field>=0?FString::Printf(TEXT("%.1f m"),HeightAGL):
+            FString::Printf(TEXT("%.2f m"),Reduced?Sample:C.gsd),W-48,133,16,Reduced?Gold:Paper,2,2,88);
     }
-    Fill(0,0,W,70,Ink(0x060e16,.94));
+    const bool Historical=Game.now<Game.highWater;
+    const bool Impaired=C.canCapture && (C.data["dark"].b() || C.data["jam"].n()>0 || C.data["dazzle"].n()>0);
+    const FLinearColor Signal=!C.live || Impaired?Gold:Teal;
+    Fill(0,0,W,70,Ink(0x06111b,.97f));
+    Fill(0,69,W,1,Rule);
     if(Button(TEXT("<   Tasking"),20,15,131,40)) Page=Screen::Plan;
     if(DrawFeedSelection(C)) return;
-    Fill(W*.45,30,9,9,C.live?Teal:Gold);
-    Label(Utf(C.status),W*.45+20,23,18,C.live?Teal:Gold,1,0,W*.55-((C.freeLook || C.canLookAhead)?548:338));
-    Label(Clock(Game.now),W-171,21,21,Paper,2,2);
+    Disc(W*.45f+6,35,4,Signal);
+    Label(Utf(C.status),W*.45f+20,24,17,Signal,1,0,W*.55f-((C.freeLook || C.canLookAhead)?548:437));
+    Label(Historical?TEXT("REPLAY"):Rate?TEXT("LIVE"):TEXT("PAUSED"),W-171,11,13,Historical || !Rate?Gold:Teal,2,2);
+    Label(Clock(Game.now),W-171,30,19,Paper,2,2,118);
     if(Button(TEXT("Imagery  ")+Num(Game.shots.size()),W-150,15,130,40)) Page=Screen::Image;
-    Fill(0,H-89,W,89,Ink(0x060e16,.96));
+    Fill(0,H-89,W,89,Ink(0x06111b,.97f));
+    Fill(0,H-89,W,1,Rule);
+    Fill(347,H-61,1,36,Rule);
     if(Button(Rate?TEXT("Pause"):TEXT("Play"),20,H-64,94,42)) { if(Rate) { ResumeRate=Rate; Rate=0; } else Rate=ResumeRate; }
-    if(Button(Num(Rates[Rate])+TEXT("x"),121,H-64,77,42)) Rate=Rate>=5?1:Rate+1;
+    if(Button(Num(Rates[Rate])+TEXT("×"),121,H-64,77,42)) Rate=Rate>=5?1:Rate+1;
     if(Button(TEXT("Next event"),205,H-64,124,42)) { Advance(Game.nextEvent()); if(!Rate && Page!=Screen::End) Rate=ResumeRate; }
     if(Button(TEXT("–"),365,H-64,45,42)) { FollowingTraffic=false; Zoom=FMath::Max(C.site>=0?.025f:.75f,Zoom/1.5f); }
     if(Button(TEXT("+"),416,H-64,45,42)) { FollowingTraffic=false; Zoom=FMath::Min(C.site>=0?128.f:16.f,Zoom*1.5f); }
@@ -435,12 +485,15 @@ void ACoralHUD::DrawSensor()
     } else if(Available) {
         if(Button(FollowingTraffic?TEXT("Stop following   T"):TEXT("Follow traffic   T"),
                   826,H-64,188,42,FollowingTraffic?2:0,16)) ToggleTraffic();
-    } else Label(TEXT("ARROWS TO STEER"),836,H-51,13,Fog,2);
+    } else Label(TEXT("Arrow keys to steer"),836,H-52,15,Fog,0);
     if((C.field<0 || C.data["sensors"].count()>1) && Button(Utf(wf::name(A.mode()))+TEXT("    M"),W-396,H-64,110,42)) { Game.cycleMode(Asset); Notify(); }
     if(C.freeLook) Label(TEXT("NAVIGATION CAMERA"),W-32,H-55,16,Fog,2,2);
     else if(C.orbitalPreview)
     {
-        const double Opening=C.data["orbitalPreview"]["opens"].n();
+        // The former standby view also offered a jump to the next pass.
+        const bool Idle=C.data["orbitalPreview"]["phase"].s()=="idle";
+        const double Opening=Idle && A.pir>=0 && A.eta<Game.pirs[A.pir].deadline ?
+            A.eta:C.data["orbitalPreview"]["opens"].n();
         if(Opening>Game.now && Opening<wf::Day) {
             const FString Title=TEXT("Pass in ")+Num(FMath::CeilToInt(Opening-Game.now))+TEXT(" s    >");
             if(Button(Title,W-272,H-68,248,50,1,18)) { Advance(Opening); Rate=1; }
@@ -448,9 +501,39 @@ void ACoralHUD::DrawSensor()
     }
     else if(C.field>=0 && A.phase==wf::Phase::Ready)
     {
-        if(Button(TEXT("Launch to ")+Utf(Game.pirs[Pir].id),W-272,H-68,248,50,1,18))
+        const auto Order=A.data["assignment"];
+        if(Order["stage"].s()=="pending" && Order["pir"].s()==Game.pirs[Pir].id)
+            Label(Order["detail"].str(),W-32,H-55,16,Teal,2,2,232);
+        else if(Button(TEXT("Launch to ")+Utf(Game.pirs[Pir].id),W-272,H-68,248,50,1,18))
         { if(Game.task(Asset,Pir,Standoff)) Rate=1; Notify(); }
     }
     else if(C.field>=0) Label(TEXT("NAVIGATION CAMERA"),W-32,H-55,16,Fog,2,2);
-    else Button(TEXT("Capture    C"),W-272,H-68,248,50,C.canCapture?1:0,18);
+    else
+    {
+        // The only shutter tap is processed before drawing, above. Mirror
+        // Capture's readiness tests here without refreshing the watch.
+        const bool Stable=FrameAge>=4 && Scene==C.site+3 && Population==C.count;
+        const bool Ready=C.canCapture && !Historical && Stable;
+        const bool Hover=Ready && Inside(W-272,H-68,248,50);
+        const bool Vendor=C.data["commercial"].b();
+        const double Seconds=C.data["latency"].n();
+        const float X=W-272,Y=H-68;
+        const FLinearColor Rim=Ready?(Hover?Teal:Paper):Fog;
+        const FLinearColor Well=Hover?Ink(0x184144):Ready?Raised:Panel;
+        Plate(X,Y,248,50,7,Ready?(Hover?Teal:Ink(0x476675)):Rule);
+        Plate(X+1,Y+1,246,48,6,Well);
+        Disc(X+29,Y+25,20,Rim);
+        Disc(X+29,Y+25,18,Well);
+        Disc(X+29,Y+25,15,Ready?Rim:Rule);
+        Label(Vendor?TEXT("Order image"):TEXT("Capture"),X+61,Y+4,17,Ready?Paper:Fog,1,0,139);
+        FString Detail;
+        if(Historical) Detail=TEXT("Replay");
+        else if(!C.canCapture) Detail=TEXT("Unavailable");
+        else if(!Stable) Detail=TEXT("Stabilizing");
+        else if(Seconds>0) Detail=WatchLens::Delay(Seconds)+TEXT(" delay");
+        else Detail=TEXT("Ready");
+        Label(Detail,X+61,Y+26,14,Ready?(Seconds>0?Gold:Teal):Fog,0,0,139);
+        Plate(X+207,Y+12,27,26,4,Ready?Ink(0x274452):Raised);
+        Label(TEXT("C"),X+220.5f,Y+15,15,Ready?Paper:Fog,2,1);
+    }
 }

@@ -69,7 +69,7 @@ public:
     ~Rules();
     Rules(const Rules&)=delete;
     Rules& operator=(const Rules&)=delete;
-    J open(const FString& directory,int seed,bool heavy,const FString& resume);
+    J open(const FString& directory,int seed,bool heavy,const FString& resume,bool restart=false);
     J call(const J& request);
     FString worldID, epoch;
 private:

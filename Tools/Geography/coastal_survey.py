@@ -49,21 +49,54 @@ def soundings(name,model):
     print(name,len(d),'samples,',valid.sum(),'depth texels',np.percentile(data[valid],[1,50,99]),flush=True)
     return np.clip(255-8*depth,1,255)
 
+# The tile called yulin-west by the legacy engine is at Yalong Bay.
+# The two source rasters do not overlap, even though both use a Yulin label.
+CANOPY = {'yulin': 'Yulin', 'yulin-west': 'Yalong', 'batanes': 'Batanes'}
+
+def tree_cover(name,trees,x,y):
+    source=trees/(CANOPY[name]+'-CHM.tif')
+    height=project(name,source,x,y)
+    # A raster outside the measured area silently yields a black tile.
+    if not np.isfinite(height).all() or np.count_nonzero(height>=3.)<.002*height.size:
+        raise ValueError(f'{source.name} has no significant tree cover over {name}')
+    return height
+
+def low_cover(rgb,height,z,cover):
+    """Differentiate low, sun-exposed plants from the dark forest floor."""
+    # Use the local colour distribution of open WorldCover grassland.
+    # Keep the measured canopy, developed land and shore out of the lift.
+    delta=rgb[...,1]-np.maximum(rgb[...,0],rgb[...,2])
+    herb=(cover==30)|(cover==20)
+    ref=(cover==30)&(height<2.)&(z>0.)&(delta>6.)
+    if ref.sum()<1000:
+        raise ValueError('Missing open grassland reference in the Yalong survey')
+    high=np.percentile(rgb[ref],80.,axis=0).astype('f4')
+    low=1.-np.clip((height-.45)/2.55,0.,1.)
+    grass=ndi.gaussian_filter(herb.astype('f4'),2.5)
+    # Gentle transition through the edge of a clearing, restricted to
+    # low foliage on land. Preserve the local Sentinel colour variation.
+    dry=np.clip((z-.5)*.33,0.,1.)*np.clip((delta-3.)*.14,0.,1.)
+    edge=(herb|((cover==10)&(grass>.02)))
+    blend=.59*low*dry*grass*edge
+    return rgb+np.clip(high-rgb,0.,60.)*blend[...,None]
+
 def bake(name,model,trees):
     x,y=axes(name)
     # Read the highest available colour channel before interpolating the
     # terrain mesh. Preserve local scene offsets when reusing a site.
-    tiles=[legacy(name,x,y[k:k+128])[1] for k in range(0,len(y),128)]
-    rgb=np.concatenate(tiles).astype('f4')
+    tiles=[legacy(name,x,y[k:k+128]) for k in range(0,len(y),128)]
+    rgb=np.concatenate([v[1] for v in tiles]).astype('f4')
     # Mild bounded local contrast counters the previous two sampling passes.
     for band in rgb.transpose(2,0,1):
         band+=np.clip((band-ndi.gaussian_filter(band,2.))*.47,-17,17)
     if name in ('scarborough','fiery-cross'):
         rgba=np.dstack([rgb,soundings(name,model)])
     else:
-        if name.startswith('yulin') or name=='batanes':
-            source=trees/('Yulin-CHM.tif' if name.startswith('yulin') else 'Batanes-CHM.tif')
-            height=project(name,source,x,y)
+        if name in CANOPY:
+            height=tree_cover(name,trees,x,y)
+            if name=='yulin-west':
+                rgb=low_cover(rgb,height,np.concatenate([v[0] for v in tiles]),
+                              np.concatenate([v[2] for v in tiles]))
             shade=np.clip((ndi.gaussian_filter(height,2.5)-height)*.038,-.32,.27)
             strength=np.clip(height*.15,0.,1.)
             rgb*=1.-shade[...,None]*strength[...,None]

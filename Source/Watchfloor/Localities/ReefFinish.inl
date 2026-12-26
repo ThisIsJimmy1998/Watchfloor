@@ -104,6 +104,99 @@ void Designators(bool Cargo)
     }
 }
 
+
+// A salt-stained path and dark wet armour above the existing toe.
+// Keep all detail in the current island batches. No additional textures.
+template<size_t N>
+void EastShore(const FVector2D (&Chain)[N])
+{
+    FRandomStream Pebble(321502);
+    for(size_t I=1;I<N;++I)
+    {
+        const FVector2D A=Chain[I-1],B=Chain[I];
+        const double Length=(B-A).Size();
+        const auto U=(B-A)/Length;
+        const FVector2D V(-U.Y,U.X);
+        const double Angle=FMath::RadiansToDegrees(FMath::Atan2(U.Y,U.X));
+        auto Point=[&](double D,double S,double Z)
+        {
+            const auto P=A+D*U+S*V;
+            return FVector(P.X,P.Y,Z);
+        };
+        // A narrower shoulder on the street corner nearest the track.
+        const bool Narrow=A.Y>=1044. && B.Y<1211.;
+        const double Width=Narrow?2.:8.2;
+        const double Top=I%2?.063:.072;
+        const auto C=Point(Length*.5,-10.1-.5*Width,Top-.89);
+        W.Box(C,{Length+.8,Width,1.78},Surface(0xb9ad94),Angle);
+        for(double D=3.;D<Length-5.;D+=Pebble.FRandRange(10.f,21.f))
+        {
+            const double Run=FMath::Min(Length-1.-D,double(Pebble.FRandRange(3.f,9.f)));
+            W.World.PavingMark(W.Shift+Point(D+Run*.5,-10.6-.31*Width,Top+.014),
+                Run,Width*.55,Surface(Pebble.RandBool()?0x99907e:0xb3a68e),Angle,true);
+            W.World.PavingMark(W.Shift+Point(D,1.84,.173),
+                1.69,.56,Surface(0x65675c),Angle);
+        }
+        // The wall sits on the original shoreline, in front of the road.
+        // Vary the dark lower course independently from the coping.
+        for(double D=2.;D<Length-4.;D+=Pebble.FRandRange(5.f,9.f))
+        {
+            const double Run=FMath::Min(Length-D,double(Pebble.FRandRange(3.f,7.f)));
+            const double Level=Pebble.FRandRange(-1.21f,-.55f);
+            W.Box(Point(D+Run*.5,3.91,Level-1.43),{Run,2.34,2.86},
+                Surface(Pebble.RandBool()?0x666962:0x888576),Angle+Pebble.FRandRange(-6.f,6.f));
+        }
+    }
+}
+
+// A lightly used lane through the shelter belts next to the coastal street.
+// Preserve the surveyed pigment in each open plot between the tree rows.
+void GardenRoad()
+{
+    const FVector2D Route[]={{4166.,1121.},{4166.,1195.},{4097.,1418.},
+        {3978.,1676.},{3936.,1840.},{3936.,2067.}};
+    auto Lane=[&](FVector2D A,FVector2D B,double Top)
+    {
+        const double Length=(B-A).Size();
+        const auto U=(B-A)/Length;
+        const FVector2D V(-U.Y,U.X);
+        const double Heading=FMath::RadiansToDegrees(FMath::Atan2(U.Y,U.X));
+        Strip(W,A-U,B+U,10.6,-.041,Top+.041,0x9d9789);
+        for(double S:{-1.,1.})
+        {
+            Strip(W,A+S*V*5.3,B+S*V*5.3,.79,.008,Top+.031,0xb8af9c);
+            Strip(W,A+S*V*4.62,B+S*V*4.62,.38,Top,.014,0x70706a);
+        }
+        for(double D=5.;D<Length-4.;D+=13.7)
+        {
+            const auto P=A+D*U;
+            W.World.PavingMark(W.Shift+FVector(P.X,P.Y,Top+.013),
+                4.,.22,Surface(0xcfc29e),Heading);
+        }
+    };
+    for(int I=1;I<int(UE_ARRAY_COUNT(Route));++I)
+        Lane(Route[I-1],Route[I],I%2?.068:.077);
+    Lane({3788.,2093.},{3910.,2093.},.067);
+    Lane({3962.,2093.},{4068.,2093.},.067);
+    const FVector Centre(3936.,2093.,0.);
+    W.Cylinder(Centre+FVector(0,0,.041),30.,.137,Surface(0xa49d8d));
+    W.Cylinder(Centre+FVector(0,0,.157),19.7,.18,Surface(0xd5c7a6));
+    W.Cylinder(Centre+FVector(0,0,.217),18.9,.113,Surface(0x77815e));
+    Windbreak({4005.,1305.},{3922.,1559.},4.);
+    Windbreak({4018.,1321.},{4085.,1343.},3.1);
+    Windbreak({3991.,1407.},{4059.,1429.},3.1);
+    Windbreak({3972.,1465.},{4034.,1487.},3.1);
+    Windbreak({3953.,1525.},{4004.,1542.},3.1);
+    Windbreak({4070.,1545.},{4143.,1580.},5.,true);
+    Windbreak({4035.,1620.},{4114.,1657.},4.1);
+    Windbreak({4005.,1691.},{4085.,1728.},4.1);
+    Windbreak({3955.,1872.},{3955.,2040.},4.7);
+    Windbreak({3916.,1872.},{3916.,2040.},4.7);
+    Windbreak({3966.,1975.},{4057.,1975.},3.7,true);
+    Windbreak({3832.,1951.},{3901.,1951.},4.);
+    Windbreak({3802.,2018.},{3901.,2018.},3.8,true);
+}
+
 void ReefStreets(bool Cargo)
 {
     if(!Cargo)

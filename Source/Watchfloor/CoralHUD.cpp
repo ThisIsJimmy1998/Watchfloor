@@ -7,6 +7,9 @@
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
 #include "CanvasItem.h"
+#include "CanvasTypes.h"
+#include "BatchedElements.h"
+#include "TextureResource.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -51,13 +54,19 @@ void ACoralHUD::BeginPlay()
         FParse::Param(FCommandLine::Get(),TEXT("WatchRadioQA"));
     MapQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && !BlueQA && !RadioQA &&
         FParse::Param(FCommandLine::Get(),TEXT("WatchMapQA"));
-    if(MenuQA || TrafficQA || TransitionQA || SensorQA || BlueQA || RadioQA || MapQA)
+    PlanningQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && !BlueQA && !RadioQA && !MapQA &&
+        FParse::Param(FCommandLine::Get(),TEXT("WatchPlanningQA"));
+    BeamQA=FParse::Param(FCommandLine::Get(),TEXT("WatchBeamQA"));
+    GalleryQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && !BlueQA && !RadioQA && !MapQA && !PlanningQA &&
+        (BeamQA || FParse::Param(FCommandLine::Get(),TEXT("WatchGalleryQA")));
+    if(MenuQA || TrafficQA || TransitionQA || SensorQA || BlueQA || RadioQA || MapQA || PlanningQA || GalleryQA)
     {
         // Each suite has a fresh store. Only the menu needs the player title.
-        Preview=TrafficQA || TransitionQA || SensorQA || BlueQA || RadioQA || MapQA;
+        Preview=TrafficQA || TransitionQA || SensorQA || BlueQA || RadioQA || MapQA || PlanningQA || GalleryQA;
         const FString Run=FGuid::NewGuid().ToString(EGuidFormats::Digits);
         const FString Suite=MenuQA?TEXT("MenuRun"):TrafficQA?TEXT("TrafficRun"):
-            TransitionQA?TEXT("TransitionRun"):BlueQA?TEXT("BlueRun"):RadioQA?TEXT("RadioRun"):MapQA?TEXT("MapRun"):TEXT("SensorRun");
+            TransitionQA?TEXT("TransitionRun"):BlueQA?TEXT("BlueRun"):RadioQA?TEXT("RadioRun"):MapQA?TEXT("MapRun"):
+            PlanningQA?TEXT("PlanRun"):GalleryQA?(BeamQA?TEXT("BeamRun"):TEXT("GalleryRun")):TEXT("SensorRun");
         const FString Folder=FPaths::ProjectSavedDir()/TEXT("QA");
         Store=Folder/Suite/Run;
         IFileManager::Get().MakeDirectory(*Store,true);
@@ -84,42 +93,50 @@ void ACoralHUD::EndPlay(const EEndPlayReason::Type Why)
     Super::EndPlay(Why);
 }
 
-void ACoralHUD::Fill(float X,float Y,float Width,float Height,FLinearColor Color)
-{
-    DrawRect(Color,X*S,Y*S,Width*S,Height*S);
-}
-void ACoralHUD::Stroke(float X,float Y,float X2,float Y2,FLinearColor Color,float Thickness)
-{
-    DrawLine(X*S,Y*S,X2*S,Y2*S,Color,FMath::Max(1.f,Thickness*S));
-}
-void ACoralHUD::Label(const FString& String,float X,float Y,float Size,FLinearColor Color,int Face,int Align,float Cap)
+#include "InstrumentInk.inl"
+static FSlateFontInfo DeskTypeface(int Face,float NativeSize)
 {
     auto Typeface=[](const TCHAR* File)
     {
         return MakeShared<FCompositeFont>(FName(TEXT("Regular")), FPaths::EngineContentDir()/TEXT("Slate/Fonts")/File,
-            EFontHinting::Default,EFontLoadingPolicy::LazyLoad);
+            EFontHinting::AutoLight,EFontLoadingPolicy::LazyLoad);
     };
     static const TSharedPtr<const FCompositeFont> Faces[]={Typeface(TEXT("Roboto-Regular.ttf")),
         Typeface(TEXT("Roboto-Bold.ttf")),Typeface(TEXT("DroidSansMono.ttf")),Typeface(TEXT("Roboto-Black.ttf")),
-        Typeface(TEXT("Roboto-Light.ttf"))};
-    FSlateFontInfo Info(Faces[Face],FMath::Max(7.f,.75f*Size*S));
-    FCanvasTextItem Type({FMath::RoundToDouble(X*S),FMath::RoundToDouble(Y*S)},FText::FromString(String),Info,Color);
-    Type.Font=GEngine->GetMediumFont();
-    if(Align!=0 || Cap>0)
-    {
-        double Width=FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(String,Info).X;
-        if(Cap>0 && Width>Cap*S) { Type.Scale=FVector2D(Cap*S/Width); Width=Cap*S; }
-        Type.Position.X-=FMath::RoundToDouble(Width*(Align==1?.5:Align==2?1.:0.));
-    }
-    Canvas->DrawItem(Type);
+        Typeface(TEXT("Roboto-Light.ttf")),Typeface(TEXT("Roboto-Medium.ttf"))};
+    return FSlateFontInfo(Faces[FMath::Clamp(Face,0,5)],NativeSize);
 }
-void ACoralHUD::Ring(float X,float Y,float Radius,FLinearColor Tint,float Thickness)
+float ACoralHUD::TextWidth(const FString& String,float Size,int Face) const
 {
-    for(int I=0;I<48;++I)
+    return FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(
+        String,DeskTypeface(Face,FMath::Max(7.f,.75f*Size*S))).X/S;
+}
+void ACoralHUD::Label(const FString& String,float X,float Y,float Size,FLinearColor Color,int Face,int Align,float Cap)
+{
+    if(String.IsEmpty() || Color.A<=0) return;
+    const float NativeSize=FMath::Max(7.f,.75f*Size*S);
+    FSlateFontInfo Info=DeskTypeface(Face,NativeSize);
+    double Width=0;
+    float Scale=1.f;
+    if(Align || Cap>0)
     {
-        double A=I*UE_PI/24., B=(I+1)*UE_PI/24.;
-        Stroke(X+Radius*cos(A),Y+Radius*sin(A),X+Radius*cos(B),Y+Radius*sin(B),Tint,Thickness);
+        const auto Measure=FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+        Width=Measure->Measure(String,Info).X;
+        if(Cap>0 && Width>Cap*S)
+        {
+            // Rasterize at the target size. Scaling a cached larger glyph
+            // blurs counters in narrow labels, especially at Retina scale.
+            Info.Size=FMath::Max(7.f,FMath::FloorToFloat(NativeSize*Cap*S/Width));
+            Width=Measure->Measure(String,Info).X;
+            if(Width>Cap*S) { Scale=Cap*S/Width; Width=Cap*S; }
+        }
     }
+    const double Left=X*S-Width*(Align==1?.5:Align==2?1.:0.);
+    const double Top=Y*S+(NativeSize-Info.Size*Scale)*.76;
+    FCanvasTextItem Type({FMath::RoundToDouble(Left),FMath::RoundToDouble(Top)},FText::FromString(String),Info,Color);
+    Type.Font=GEngine->GetMediumFont();
+    if(Scale!=1.f) Type.Scale=FVector2D(Scale);
+    Canvas->DrawItem(Type);
 }
 void ACoralHUD::Mark(float X,float Y,float Radius,FLinearColor Tint)
 {
@@ -139,10 +156,18 @@ bool ACoralHUD::Tap(float X,float Y,float Width,float Height)
 bool ACoralHUD::Button(const FString& Title,float X,float Y,float Width,float Height,int Variant,float Size)
 {
     const bool Hover=Inside(X,Y,Width,Height);
-    if(Variant!=3 || Hover)
-        Fill(X,Y,Width,Height,Variant==1 ? (Hover?Paper:Teal) : Hover ? Ink(0x325267) : Variant==2 ? Ink(0x15403f) : Raised);
-    if(Variant==2) Fill(X,Y+Height-2,Width,2,Teal);
-    Label(Title,X+Width/2,Y+Height/2-Size*.60f,Size,Variant==1?Navy:Variant==2?Teal:Paper,1,1,Width-12);
+    const bool Press=Hover && PlayerOwner->IsInputKeyDown(EKeys::LeftMouseButton);
+    const float R=Height<32.f?3.f:5.f;
+    if(Variant==1) Plate(X,Y,Width,Height,R,Press?Ink(0x75c3b5):Hover?Ink(0xeafffa):Ink(0xbceee3));
+    else if(Variant!=3 || Hover)
+    {
+        const bool Active=Variant==2;
+        const float D=FMath::Max(1.f,1.f/S);
+        Plate(X,Y,Width,Height,R,Hover?Ink(0x74aaac):Active?Ink(0x467e79):Ink(0x345061));
+        Plate(X+D,Y+D,Width-2*D,Height-2*D,R-D,Press?Navy:Active?Ink(0x103734):Hover?Ink(0x204457):Raised);
+    }
+    Label(Title,X+Width/2,Y+Height/2-Size*.60f,Size,Variant==1?Navy:Variant==2?Teal:Paper,
+          Variant==1?1:5,1,Width-12);
     return Tap(X,Y,Width,Height);
 }
 void ACoralHUD::Say(const FString& What)
@@ -174,13 +199,20 @@ void ACoralHUD::TickInput(float Delta)
     if(TrafficQA) { RunTrafficCheck(); return; }
     if(BlueQA) { RunBlueCheck(); return; }
     if(RadioQA) { RunRadioCheck(); return; }
-    if(MapQA) RunMapCheck();
+    if(GalleryQA) { if(BeamQA) RunBeamCheck(); else RunGalleryCheck(); return; }
+    if(PlanningQA) RunPlanningCheck();
+    else if(MapQA) RunMapCheck();
     else if(SensorQA) RunSensorCheck();
     else if(Preview) { RunPreview(); return; }
     if(MenuQA) RunMenuCheck();
     if(Page==Screen::Airfields) return;
     if(Page==Screen::Hangar) { if(Key(EKeys::Escape)) CloseHangar(); return; }
     if(Page==Screen::Exhibit && Key(EKeys::Escape)) { CloseExhibit(); return; }
+    if(Page==Screen::Menu && WatchSummary.object())
+    {
+        if(Key(EKeys::Escape)) { WatchSummary=wf::J(); Click=false; }
+        return;
+    }
     if(Page!=Screen::Exhibit && ShelfInput()) return;
     if(Page==Screen::Brief)
     {
@@ -277,6 +309,9 @@ void ACoralHUD::TickInput(float Delta)
 #include "BlueCheck.inl"
 #include "RadioCheck.inl"
 #include "MapCheck.inl"
+#include "PlanningCheck.inl"
+#include "GalleryCheck.inl"
+#include "BeamCheck.inl"
 #include "SensorCheck.inl"
 
 void ACoralHUD::DrawHUD()
@@ -297,6 +332,7 @@ void ACoralHUD::DrawHUD()
     Game.width=Canvas->SizeX; Game.height=Canvas->SizeY;
     if(Starting) { Starting=false; BeginWatch(Resuming); }
     else TickInput(Delta);
+    if(GalleryQA && GalleryProbe) return;
     if(Page!=Screen::Feed && ViewingAhead) ChangeSight(true);
     if(Page!=Screen::Desk && Page!=Screen::Plan) { Chart.Hidden=false; Chart.Snapshot=false; }
     const bool FullMap=Chart.Hidden || Chart.Snapshot;
@@ -338,6 +374,8 @@ void ACoralHUD::DrawHUD()
         else DrawImages(Shown==Screen::Report);
         Timeline();
     }
+    if(Page!=Screen::Feed) ReceiptID.Reset();
+    else if(!ReceiptID.IsEmpty()) DrawCaptureReceipt();
     UpdateRadio();
     UpdateFieldSound();
     if(Pending>=0 && ShutterWait>0 && --ShutterWait==0) FScreenshotRequest::RequestScreenshot(false);

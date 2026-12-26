@@ -168,9 +168,11 @@ void BlueMotion(FBlueHangar& State,double Delta,bool WheelCommand=false)
     // The gallery deliberately spins more slowly than the in-flight blades.
     BlueSignals(State,State.MotionTime,State.MotionTime*18.,true);
     const double Target=State.Wheels?1.:0.;
-    if(State.GearPosition==Target || (State.Paused && !WheelCommand)) return;
-    State.GearPosition=State.Paused?Target:FMath::FInterpConstantTo(State.GearPosition,Target,Delta,.65);
-    const double Down=FMath::SmoothStep(0.,1.,State.GearPosition);
-    BlueGearPose(State,Down);
-    BlueLamp(State.Legs[0].Get(),BluePosition,Down>.985);
+    if(State.GearPosition!=Target && (!State.Paused || WheelCommand))
+    {
+        State.GearPosition=State.Paused?Target:FMath::FInterpConstantTo(State.GearPosition,Target,Delta,.65);
+        BlueGearPose(State,FMath::SmoothStep(0.,1.,State.GearPosition));
+    }
+    // Initial selection may already be fully down without a gear cycle.
+    BlueLamp(State.Legs[0].Get(),BluePosition,FMath::SmoothStep(0.,1.,State.GearPosition)>.985);
 }

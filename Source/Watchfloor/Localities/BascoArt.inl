@@ -1,4 +1,4 @@
-// Basco in the original batanes.wft frame. Geometry from basco.py,
+// Batan Island in the original batanes.wft frame. Geometry from basco.py,
 // © OpenStreetMap contributors and Overture Maps Foundation, ODbL 1.0.
 // Roof construction, planting and field boundaries are illustrative.
 // The survey remains the sole height source for every point on the island.
@@ -167,7 +167,8 @@ struct FBascoTown
         {
             FPoint P;
             FMemory::Memcpy(&P,Points+I*sizeof(P),sizeof(P));
-            if(!(FMath::Abs(P.X)<7000.f && FMath::Abs(P.Y)<5200.f && P.Finish>=0.f && P.Finish<7.f))
+            if(!(FMath::Abs(P.X)<5700.f && P.Y> -3900.f && P.Y<11600.f &&
+                 P.Finish>=0.f && P.Finish<7.f && P.Finish==float(int32(P.Finish))))
                 return false;
             const int Kind=int(P.Finish);
             const double X=P.X,Y=P.Y;
@@ -181,7 +182,7 @@ struct FBascoTown
         {
             FLot Lot;
             FMemory::Memcpy(&Lot,Lots+I*sizeof(Lot),sizeof(Lot));
-            if(!(FMath::Abs(Lot.X)<5000.f && FMath::Abs(Lot.Y)<3000.f && FMath::Abs(Lot.Yaw)<=180.f &&
+            if(!(FMath::Abs(Lot.X)<5000.f && Lot.Y> -3800.f && Lot.Y<11500.f && FMath::Abs(Lot.Yaw)<=180.f &&
                 Lot.Width>2.f && Lot.Width<50.f && Lot.Length>2.f && Lot.Length<80.f &&
                 Lot.Height>=0.f && Lot.Height<12.f)) return false;
             House(Lot);

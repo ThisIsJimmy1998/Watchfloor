@@ -18,8 +18,10 @@ public:
     FFlightWorld& operator=(const FFlightWorld&) = delete;
 
     void Build(UWorld* World, int32 Scene);
-    void Update(float TimeOfDaySeconds, float Weather01,double Elevation=100.,double SunBearing=0.,bool FreeCamera=false);
+    void Update(float TimeOfDaySeconds, float Weather01,double Elevation=100.,double SunBearing=0.,
+                bool FreeCamera=false,bool OpticalPaint=true);
     void Clear();
+    void NavigationDeck(FVector2D Drift,double Threshold,FVector2D Gradient,double Bearing);
     void DisableSurveyForReview();
     void ClearSkyForReview(bool Inspector=false,bool Oblique=false);
     AActor* Root() const;

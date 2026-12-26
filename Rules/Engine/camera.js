@@ -2,7 +2,7 @@
 import {feedAccess} from './src/feed-access.js';
 import {lookAt, satelliteStatus} from './src/game.js';
 import {isSatellite, isRadar, modesOf, carries, modeOptions} from './src/sensors.js';
-import {sightOf, exposureOf, viewOfShot, subjectPoint, refOf, SUBJECT, canGaze, FREE} from './src/sensor-aim.js';
+import {AIM, sightOf, exposureOf, viewOfShot, subjectPoint, refOf, SUBJECT, canGaze, FREE} from './src/sensor-aim.js';
 import {drop,horizonDip} from './src/sensor-horizon.js';
 import {frameFor, toLocal} from './src/world-frame.js';
 import {truthAt, trafficNear, afloat, withParts} from './src/tracks.js';
@@ -92,7 +92,11 @@ function scene(world,view,p,t,ref,sim,regional=false) {
     wakeKn:Math.round(a.kn/2)*2}));
   const traffic=trafficNear(world,t,view.at,Math.min(70,view.extent/1000+5)).map(a => ({
     id:a.id,kind:a.kind,L:a.L,tint:a.tint,size:a.size,...toLocal(ref,a),heading:a.course,kn:a.kn}));
-  return {pir:p.id,scene:p.key,variant:p.variant,deck:deckUniforms(world,view,t),dx,dz,panX,panZ,originX,originZ,neighbors,ref:{lat:ref.lat,lon:ref.lon},
+  // A forward camera intersects a 3D cloud volume. Anchor its lattice
+  // at the scene origin, without the optical image's planar parallax.
+  // The regular exposure path retains its own line-of-sight correction.
+  const deck=deckUniforms(world,view.free?{...view,at:ref,azimuth:0,elevation:90}:view,t);
+  return {pir:p.id,scene:p.key,variant:p.variant,deck,dx,dz,panX,panZ,originX,originZ,neighbors,ref:{lat:ref.lat,lon:ref.lon},
     moving:!!p.aim,part:p.of?'moving':p.parts?'fixed':null,extent:p.extent_m,
     objects:objects.map(o => ({...o,x:o.x+dx,z:o.z+dz})),traffic,redShips,redAir};
 }
@@ -104,27 +108,32 @@ export function camera(game,source,p,t,req) {
   // a collection opportunity. Only the unmodified sight owns the shutter.
   const cue=s.orbital && !chosen && s.aim.pass && s.aim.cue?.issued<=t ? s.aim.cue : null;
   const frame=chosen?.pir || s.framePir || cue;
+  // Between passes, the original sight stays on the ground ahead of the
+  // satellite. Use its aim, field and weather, with no site or evidence.
+  const idle=s.orbital && !chosen && s.aim.phase==='idle';
   let ref=frame && subjectPoint(frame,t),orbitalPreview;
+  if(idle) orbitalPreview={phase:'idle',regional:true};
   if(cue) {
     const regional=km(at,ref)*1000>Math.max(45000,s.field);
     orbitalPreview={phase:s.aim.phase,opens:Math.max(cue.issued,s.aim.pass.start),regional};
     if(regional) ref=at;
   }
-  const reason=!frame && p ? lookAt(game.world,game.sim,source,p,t,req.mode || null) : null;
+  const reason=!frame && !idle && p ? lookAt(game.world,game.sim,source,p,t,req.mode || null) : null;
   let eye;
   if(s.free && ref) {
     const {x,z}=toLocal(ref,s.free);
     eye={x,z,height:s.free.alt-drop(Math.hypot(x,z))};
   }
   const display=cue?{...view,ccd:!!view.scenes?.find(o=>o.pir.id===cue.id)?.ccd}:view;
-  return {...base,ok:!!frame && !cue,reason:frame?null:reason?.detail || reason?.reason || 'No cue',
+  return {...base,ok:!!frame && !cue,reason:frame || idle?null:reason?.detail || reason?.reason || 'No cue',
     targets:s.targets.map(x=>x.pir.id),lat:at.lat,lon:at.lon,mode:look.mode,
     gsd:look.gsd,previewGsd:look.commercial || (s.orbital && !source.national) ? Math.max(look.gsd*5,2.6) : look.gsd,
     cloud:look.cloud,cflos:look.cflos,dark:!!look.dark,azimuth:look.azimuth,elevation:look.elevation,
     slantKm:look.slantKm,radarTrack:view.radarTrack,jam:look.jam,dazzle:look.dazzle,ccd:!!display.ccd,
     commercial:!!look.commercial,latency:look.latency || 0,sun:look.sun,niirs:look.niirs,
     field:s.field,narrowest:s.narrowest,widest:s.widest,free:view.free,pan:s.steer,eye,
-    orbitalPreview,...(frame ? scene(game.world,display,frame,t,ref,game.sim,orbitalPreview?.regional) : {})};
+    orbitalPreview,...(idle ? {pir:null,scene:'GROUND_TRACK',extent:AIM.idle[s.kind],deck:deckUniforms(game.world,view,t)} :
+      frame ? scene(game.world,display,frame,t,ref,game.sim,orbitalPreview?.regional) : {})};
 }
 export function replayShot(game,shot) {
   const view=viewOfShot(game.world,game.sim,shot), p=game.sim.pirs.find(p=>p.id===shot.pir);
@@ -147,6 +156,9 @@ export function capture(game,source,p,t,req) {
   const taken=exposureOf(world,sim,source,t,s,size,visible);
   const {pir,look,seen}=taken;
   const bumped=!!look.commercial && roll(world.seed,'bump:'+source.id+':'+pir.key+':'+(look.pass?.key ?? look.pass?.drawStart ?? look.pass?.start)) < (source.bump_risk || 0);
+  // The vendor's allocation is resolved only on a shutter press. For
+  // ordinary exposures the native player still commits after the PNG write.
+  if(req.preemptedOnly && !bumped)return {ok:false,why:'Image required.'};
   const record={t,asset:source.id,pir:pir.id,mode:look.mode,gsd:look.gsd,elevation:look.elevation,azimuth:look.azimuth,slantKm:look.slantKm,
     sun:look.sun,cloud:look.cloud,cflos:look.cflos,dark:!!look.dark,orbital:s.orbital,extent:pir.extent_m,crop:{zoom:taken.frame.zoom,x:0,y:0,...size},
     fx:{dazzle:look.dazzle || 0,jam:look.jam || 0,ccd:!!look.ccd},availableAt:t+(look.latency || 0),commercial:!!look.commercial,bumped,

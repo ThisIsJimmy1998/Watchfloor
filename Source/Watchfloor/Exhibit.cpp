@@ -84,9 +84,52 @@ double OrbitHeight(const FWatchExhibit& State,double Range)
         .5*(Profile[2]-Profile[1])*Mix*Mix);
 }
 
+// The two site dioramas share a 14-strip double-sided pennant. The
+// original 192 samples loop every five turns. Reconstruct them in local
+// metres so the hoist stays attached and the moving edge casts its shadow.
+void WavePennant(FWatchExhibit& State,double T)
+{
+    auto* Mesh=State.Pennant.Get();
+    if(!Mesh) return;
+    constexpr int32 Strips=14, Samples=192, Count=Strips*4;
+    constexpr double Period=5.*UE_DOUBLE_PI/2.;
+    const int32 Frame=FMath::FloorToInt(FMath::Fmod(T,Period)*Samples/Period)%Samples;
+    if(Frame==State.ClothFrame) return;
+    const auto* Cloth=Mesh->GetProcMeshSection(0);
+    if(!Cloth || Cloth->ProcVertexBuffer.Num()!=Count || Cloth->ProcIndexBuffer.Num()!=Strips*6) return;
+    State.ClothFrame=Frame;
+    TArray<FVector> Positions, Normals;
+    TArray<FProcMeshTangent> Tangents;
+    Positions.Reserve(Count); Normals.Reserve(Count); Tangents.Reserve(Count);
+    const double Seconds=Frame*Period/Samples;
+    for(int32 I=0;I<Count;++I)
+    {
+        const double U=double(I/4+(I%4==1 || I%4==2 ? 1 : 0))/Strips;
+        const double V=I%4>=2 ? 1. : 0.;
+        const double Phase=U*9.-Seconds*4.+.55*V;
+        Positions.Add(100.*ShorePoint(.91*U,-V*(.52-.21*U)-.08*U+.045*U*FMath::Cos(Phase),
+            U*(.27+.12*FMath::Sin(Phase)+.06*FMath::Sin(1.8*Phase))));
+        Normals.Add(FVector::ZeroVector);
+    }
+    for(int32 J=0;J<Cloth->ProcIndexBuffer.Num();J+=3)
+    {
+        const auto* Tri=Cloth->ProcIndexBuffer.GetData()+J;
+        const FVector& A=Positions[Tri[0]];
+        const FVector N=FVector::CrossProduct(Positions[Tri[2]]-A,Positions[Tri[1]]-A);
+        for(int32 Corner=0;Corner<3;++Corner) Normals[Tri[Corner]]+=N;
+    }
+    for(auto& N:Normals)
+    {
+        N.Normalize();
+        const FVector Guide=FMath::Abs(N.X)<.9?FVector::ForwardVector:FVector::RightVector;
+        Tangents.Emplace((Guide-N*FVector::DotProduct(Guide,N)).GetSafeNormal(),false);
+    }
+    Mesh->UpdateMeshSection(0,Positions,Normals,{},{},Tangents);
+}
+
 // The game's status is authoritative. Smooth short movements, but restore
 // the exact pose after a large jump in either direction through the watch.
-void PoseExhibit(FWatchExhibit& State,const wf::J& Status,double T)
+void PoseExhibit(FWatchExhibit& State,const wf::J& Status,double T,double SunUp)
 {
     const double Step=FMath::Abs(T-State.LastMotion);
     const bool Snap=Step>3. || State.LastMotion<0.;
@@ -98,8 +141,16 @@ void PoseExhibit(FWatchExhibit& State,const wf::J& Status,double T)
     };
     const auto Track=Status["tracking"];
     const double Heading=UE_PI-FMath::DegreesToRadians(Track["bearing"].n());
-    if(State.Pennant.IsValid())
-        State.Pennant->SetRelativeRotation(FRotator(3.*FMath::Sin(4.*T),6.*FMath::Sin(2.3*T),0.));
+    // The old shore viewer used a continuous twilight cue for lamp faces.
+    // These are separate from the stage lighting and sensor materials.
+    const double Dusk=FMath::SmoothStep(0.,.15687,.05234-SunUp);
+    const bool SkyChanged=Snap || Dusk!=State.Dusk;
+    State.Dusk=Dusk;
+    if(SkyChanged && State.WorkshopLight.IsValid())
+        State.WorkshopLight->SetScalarParameterValue(TEXT("Radiance"),float(.29+.93*Dusk));
+    else if(!State.WorkshopLight.IsValid() && State.Lamps.IsValid())
+        State.Lamps->SetVisibility(SunUp<.08);
+    WavePennant(State,T);
     if(State.Laser)
     {
         Move(State.Azimuth,Track.object()?Heading:.35,.7);
@@ -109,7 +160,21 @@ void PoseExhibit(FWatchExhibit& State,const wf::J& Status,double T)
             if(State.Dome[I].IsValid()) State.Dome[I]->SetRelativeRotation(FRotator(0.,-FMath::RadiansToDegrees(State.Azimuth),0.));
             if(State.Scope[I].IsValid()) State.Scope[I]->SetRelativeRotation(FRotator(-FMath::RadiansToDegrees(State.Elevation),0.,0.));
         }
-        if(State.Beam.IsValid()) State.Beam->SetVisibility(Status["firing"].object() || Status["firing"].b());
+        // Original defence-sites.js slew. Only the watch supplies firing.
+        // First appearance and jumps over three seconds snap to that state.
+        const bool Firing=Status["firing"].object() || Status["firing"].b();
+        const double Goal=Firing?1.:0.;
+        const double Power=Snap?Goal:State.BeamDrive+FMath::Clamp(Goal-State.BeamDrive,-1.6*Step,1.6*Step);
+        if((SkyChanged || Power!=State.BeamDrive) && State.Beam.IsValid())
+        {
+            if(State.BeamLight.IsValid())
+            {
+                State.BeamLight->SetScalarParameterValue(TEXT("Radiance"),float(Power*(.55+.45*Dusk)));
+                State.Beam->SetVisibility(Power>.01);
+            }
+            else State.Beam->SetVisibility(Firing);
+        }
+        State.BeamDrive=Power;
     }
     else
     {
@@ -190,6 +255,21 @@ void ACoralHUD::OpenExhibit(const wf::J& Site)
         Exhibit.Radar=Add(TEXT("ex_radar"),ShorePoint(-.115,.502,-.15));
         Exhibit.Array=Add(TEXT("ex_array"),ShorePoint(.48,.54,1.55));
     }
+    // Both beam skins share a draw call. Zero coverage adds the bright core
+    // through the wider sleeve, while workshop lights retain full coverage.
+    if(auto* Light=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_ExhibitLight.M_ExhibitLight")))
+    {
+        Light->EnsureIsComplete();
+        const auto AttachLight=[Light](UProceduralMeshComponent* Part,float Coverage)
+        {
+            if(!Part) return static_cast<UMaterialInstanceDynamic*>(nullptr);
+            auto* Instance=Part->CreateDynamicMaterialInstance(0,Light);
+            if(Instance) Instance->SetScalarParameterValue(TEXT("Coverage"),Coverage);
+            return Instance;
+        };
+        Exhibit.WorkshopLight=AttachLight(Exhibit.Lamps.Get(),1.f);
+        Exhibit.BeamLight=AttachLight(Exhibit.Beam.Get(),0.f);
+    }
     if(auto* Sun=Stage->FindComponentByClass<UDirectionalLightComponent>())
     {
         Sun->SetDynamicShadowDistanceMovableLight(24700.f);
@@ -235,8 +315,7 @@ void ACoralHUD::DrawExhibit()
     const double Az=FMath::RadiansToDegrees(FMath::Atan2(Sun["x"].n(),-Sun["z"].n(-1.)));
     const double Moving=Game.now+Elapsed-Exhibit.StartTime;
     Landscape.Update(float(Moving),.16f,Elev,Az);
-    if(Exhibit.Lamps.IsValid()) Exhibit.Lamps->SetVisibility(Up<.08);
-    PoseExhibit(Exhibit,Status,Moving);
+    PoseExhibit(Exhibit,Status,Moving,Up);
     auto* Lens=Camera->GetCameraComponent();
     Lens->PostProcessSettings.AutoExposureBias=2.95f-3.16f*float(FMath::SmoothStep(-.07,.16,Up));
 

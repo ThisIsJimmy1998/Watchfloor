@@ -232,6 +232,7 @@ namespace WatchLandscape
 }
 
 #include "AirsideDetail.inl"
+#include "RunwaySigns.inl"
 #include "CliffDetail.h"
 #include "RidgeDetail.h"
 
@@ -258,7 +259,8 @@ struct FFlightWorldData
     USkyAtmosphereComponent* Air = nullptr;
     UExponentialHeightFogComponent* Fog = nullptr;
     UVolumetricCloudComponent* Cloud = nullptr;
-    TStrongObjectPtr<UMaterialInstanceDynamic> CloudMaterial;
+    TStrongObjectPtr<UMaterialInstanceDynamic> CloudMaterial, NavigationClouds;
+    bool UsingNavigationClouds=false;
     TStrongObjectPtr<UMaterialInstanceDynamic> GroundMaterial;
     FFieldGeometry Solid, Land, Water, LightHalos;
     UProceduralMeshComponent* NightRig = nullptr;
@@ -279,6 +281,7 @@ struct FFlightWorldData
     double Length = 2600.;
     float LastWeather = -1.f;
     bool LastFreeCamera = false;
+    bool LastOpticalPaint = true;
 
     float Range(float A, float B) const { return Random.FRandRange(A,B); }
     void Model(const FString& Asset, FVector P, float Yaw = 0.f, float Scale = 1.f)
@@ -437,13 +440,33 @@ void FFlightWorld::Build(UWorld* World, int32 Scene)
     }
 }
 
-void FFlightWorld::Update(float TimeOfDaySeconds, float Weather01,double Elevation,double SunBearing,bool FreeCamera)
+void FFlightWorld::Update(float TimeOfDaySeconds, float Weather01,double Elevation,double SunBearing,
+                          bool FreeCamera,bool OpticalPaint)
 {
     if (!Root()) return;
+    if(Data->LastOpticalPaint!=OpticalPaint && Data->Solid.Material.IsValid())
+    {
+        Data->Solid.Material->SetScalarParameterValue(TEXT("OpticalPaint"),OpticalPaint?1.f:0.f);
+        Data->LastOpticalPaint=OpticalPaint;
+    }
     if (!Data->Hills.IsEmpty()) Data->Islands();
     Data->Land.Flush(Root(),false);
     Data->Solid.Flush(Root(),true);
     Data->Light(TimeOfDaySeconds, FMath::Clamp(Weather01,0.f,1.f),Elevation,SunBearing,FreeCamera);
+}
+
+void FFlightWorld::NavigationDeck(FVector2D Drift,double Threshold,FVector2D Gradient,double Bearing)
+{
+    if(!Root() || !Data->UsingNavigationClouds || !Data->NavigationClouds.IsValid()) return;
+    const double A=FMath::DegreesToRadians(Bearing);
+    auto* Volume=Data->NavigationClouds.Get();
+    Volume->SetScalarParameterValue(TEXT("OffsetEast"),Drift.X);
+    Volume->SetScalarParameterValue(TEXT("OffsetSouth"),Drift.Y);
+    Volume->SetScalarParameterValue(TEXT("Cutoff"),Threshold);
+    Volume->SetScalarParameterValue(TEXT("SlopeEast"),Gradient.X);
+    Volume->SetScalarParameterValue(TEXT("SlopeSouth"),Gradient.Y);
+    Volume->SetScalarParameterValue(TEXT("AxisSine"),FMath::Sin(A));
+    Volume->SetScalarParameterValue(TEXT("AxisCosine"),FMath::Cos(A));
 }
 
 void FFlightWorld::LoadModel(const FString& Name, FVector Center, float YawDeg, float Scale)
@@ -685,9 +708,31 @@ void FFlightWorldData::Light(float Seconds, float Weather, double Solar, double 
         Air->SetAerialPespectiveViewDistanceScale(Overflight && !FreeCamera ? .28f : 1.01f);
         Fog->SetStartDistance(Overflight ? 4500.f : FMath::Lerp(35000.f,4500.f,Weather));
         Fog->SetFogDensity(Overflight ? .00018f+.00058f*Weather : .00295f+.0073f*Weather*Weather);
-        // The orbital view uses a short-range projection of the sensor.
-        // Keep clouds above it and let the sensor mode control obscuration.
-        Cloud->SetLayerBottomAltitude(Overflight ? 18.5f : 2.65f-Weather*1.65f);
+        // The free camera is at the simulated altitude. Only the
+        // compressed evidence camera needs a separate planar weather pass.
+        const bool Forward=Overflight && FreeCamera;
+        if(Forward && !NavigationClouds.IsValid())
+        {
+            if(auto* Base=LoadObject<UMaterialInterface>(nullptr,
+                TEXT("/Game/Art/M_NavigationClouds.M_NavigationClouds")))
+            {
+                Base->EnsureIsComplete();
+                NavigationClouds.Reset(UMaterialInstanceDynamic::Create(Base,Stage.Get()));
+            }
+            else UE_LOG(LogTemp,Warning,TEXT("Missing navigation cloud material"));
+        }
+        const bool Volume=Forward && NavigationClouds.IsValid();
+        if(Volume!=UsingNavigationClouds)
+        {
+            UsingNavigationClouds=Volume;
+            Cloud->SetMaterial(Volume ? NavigationClouds.Get() : CloudMaterial.Get());
+            Cloud->SetLayerHeight(Volume?2.6f:4.f);
+            Cloud->SetViewSampleCountScale(Volume?1.45f:.7f);
+            Sun->bCastCloudShadows=Volume;
+            Sun->CloudShadowExtent=Volume?54.f:11.f;
+            Sun->MarkRenderStateDirty();
+        }
+        Cloud->SetLayerBottomAltitude(Volume?.91f:Overflight ? 18.5f : 2.65f-Weather*1.65f);
         Cloud->SetVisibility(Overflight || Weather>=TraceCover);
         const float Coverage=FMath::Lerp(0.f,.075f,FMath::SmoothStep(TraceCover,.16f,Weather))+.50f*Weather;
         if (CloudMaterial.IsValid()) CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"),Overflight?0.f:Coverage);
@@ -981,7 +1026,11 @@ void FFlightWorldData::Runway(double Start, double Center, double Span, double W
 {
     const double Half = Width*.5, Mid = Start+Span*.5;
     const FLinearColor White = Color(0xe1dfd0), Black = Color(0x343533), Yellow = Color(0xe4b646);
-    const FLinearColor Deck = Color(Scene == 2 ? 0xb3b4ae : Scene == 1 ? 0x59585e : 0x60615f);
+    // Surveyed northern concrete is greyer and slightly darker than 06R.
+    // Correct for the linear aggregate response in M_Land. Tyre deposits
+    // and the weather state are applied separately.
+    const FLinearColor Deck = Color(Scene == 2 ? (Center<0.?0xc2c6c0:0xcdcfca) :
+        Scene == 1 ? 0x59585e : 0x60615f);
     const FLinearColor Amber = Color(0xf7bd54), Lamp = Color(0xffefd8);
     // Keep the existing usable lengths and the forward camera's threshold
     // origin. Add the surveyed pavement beyond the markings separately.
@@ -1073,13 +1122,17 @@ void FFlightWorldData::Runway(double Start, double Center, double Span, double W
                 Solid.Block(FVector(Start+X,Y,.405),FVector(.19,.19,.14),X<Span-600. ? Lamp : Amber,0.,Emitter);
             }
         }
-        for (double X = 164.; X < Span-160.; X += 312.)
+        // Inset half of the residual length at each end. Both numbers
+        // are in thousands of feet. Omit a board on a taxiway mouth.
+        constexpr double Unit=304.8;
+        const int32 Units=FMath::FloorToInt(Span/Unit);
+        const double Extra=.5*(Span-Units*Unit);
+        FRunwaySigns Boards{Solid};
+        for(int32 Index=1;Index<Units;++Index)
         {
-            if(OnExit(X)) continue;
-            const double Y = Center+S*(Half+6.7);
-            Solid.Block(FVector(Start+X,Y,.53),FVector(.27,2.1,1.04),Color(0x23241e));
-            Solid.Block(FVector(Start+X-.15,Y,.56),FVector(.05,1.92,.84),Color(0xc7a242));
-            Solid.Block(FVector(Start+X-.18,Y,.54),FVector(.03,.85,.15),Black);
+            const double Station=Extra+Index*Unit;
+            if(OnExit(Station)) continue;
+            Boards.Distance(Start+Station,Center+S*(Half+6.7),Index,Units-Index);
         }
     }
     for (double X = 105.; X < Span-94.; X += 60.)
@@ -1207,7 +1260,7 @@ void FFlightWorldData::Facilities()
     // Length/2 and round to metres. Curves are simplified for runtime meshes.
     // Ramp subdivisions, roofs, vehicles and stand occupancy are illustrative.
     FAirsideDetail Detail{Solid,Land};
-    const FLinearColor Tar=Color(0x545651), Cement=Color(Scene==2?0xb4b4ac:0x989588), Yellow=Color(0xdcaf46);
+    const FLinearColor Tar=Color(0x545651), Cement=Color(Scene==2?0xcacfc8:0x989588), Yellow=Color(0xdcaf46);
     const FLinearColor Bone=Color(0xcecdc0), Glass=Color(0x30454b), Red=Color(0xbd4836);
     auto Mark = [&](double X,double Y,double L,double W,FLinearColor Tint,double Angle=0.)
     {
@@ -1295,11 +1348,16 @@ void FFlightWorldData::Facilities()
         for(double S : {-1.,1.})
         {
             const double SX=X+S*(Width*.5+3.);
-            Solid.Block({SX,Y,.4},{3.,.25,.89},Color(0x24251e));
-            Solid.Block({SX-.43,Y+.14*Sign,.44},{1.9,.042,.71},Red);
-            Solid.Block({SX+1.,Y+.14*Sign,.44},{.83,.042,.71},Yellow);
-            for(int32 I=0;I<7;++I)
-                Solid.Block({SX-1.14+I*.224,Y+.18*Sign,.45},{.08,.05,.37},Bone);
+            const bool Parallel=Scene==2 && Y< -550.;
+            const FString First=Scene==0 ? TEXT("21") : Scene==1 ? TEXT("09") :
+                Parallel ? TEXT("06L") : TEXT("06R");
+            const FString Other=Scene==0 ? TEXT("03") : Scene==1 ? TEXT("27") :
+                Parallel ? TEXT("24R") : TEXT("24L");
+            const double Begin=Parallel ? 230. : 0.;
+            const double End=Parallel ? 3448. : Length;
+            const FString Marking=X<Begin+100. ? First : X>End-100. ? Other :
+                Sign>0. ? First+TEXT("-")+Other : Other+TEXT("-")+First;
+            FRunwaySigns{Solid}.Hold(SX,Y,Sign,Marking);
         }
     };
     auto Stand = [&](double X,double Y,double Direction,const TCHAR* Aircraft)
@@ -1318,6 +1376,7 @@ void FFlightWorldData::Facilities()
     {
         Detail.Workshop(X,Y,W,D,H,Scene,Range(.76f,1.08f));
     };
+#include "ThresholdPaving.inl"
     for(double X : {382.,Length-364.})
     {
         const double Y=Scene==0 ? 84. : -88.;
@@ -1337,8 +1396,6 @@ void FFlightWorldData::Facilities()
         Lane({{2062,-420},{2064,-591}},12.);
         Lane({{2063,-501},{2090,-501},{2101,-493},{2106,-482},{2109,-417}},9.);
         for(double X : {36.,950.,1654.,2563.}) Hold(X,-78.,18.,-1.);
-        Apron(53.,149.,-214.,-77.,Cement*1.17f);
-        Apron(2452.,2549.,-217.,-83.,Cement*1.17f);
         Apron(1675.,1786.,-390.,-322.,Tar*1.16f);
         Apron(1786.,2417.,-427.,-322.,Tar*1.22f);
         Apron(194.,499.,-468.,-322.,Cement*.8f);
@@ -1593,7 +1650,7 @@ void FFlightWorldData::Facilities()
         Model(TEXT("reef_office"),{X,533.,0.},180.);
         Model(TEXT("grove"),{X-34.,548.,0.},83.,.9f);
     }
-    Model(TEXT("tower"),{1553.,601.,0.},180.);
+#include "TowerCourt.inl"
     Model(TEXT("reef_fire"),{2583.,459.,0.},180.);
     Model(TEXT("reef_dome"),{2100.,-1016.,0.});
     for(int32 I=0;I<4;++I) Model(TEXT("farm_tank"),{1462.+I*53.,-1030.,0.});
@@ -1629,7 +1686,9 @@ void FFlightWorldData::Surroundings()
         // The mapped neighbourhood begins at the road at the back of the
         // service courts. Keep the tower and the southern loop clear.
         if(Scene==2 && X>40. && X<3460. && Y>585.)
-            return X>1537. && X<1592. && Y<628.;
+            // The authored court replaces the surveyed tower and its
+            // office. Leave both mapped streets outside the reservation.
+            return X>1535. && X<1622. && Y>595. && Y<643.;
         // North of the parallel at Andersen the far apron ends before
         // the last connector. Allow the mapped verge and road to resume
         // beyond the taxiway, except at the detached concrete hardstand.

@@ -33,3 +33,14 @@ qa="$PWD/Saved/QA"
 "${CXX:-clang++}" -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
     Tests/SimTests.cpp -framework JavaScriptCore -o "$qa/SimTests"
 "$qa/SimTests" "$qa/Standard42.json" "$qa/Heavy14.json"
+
+for check in OutbriefFileTests RunwaySignTests; do
+    "${CXX:-clang++}" -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
+        "Tests/$check.cpp" -o "$qa/$check"
+done
+"$qa/RunwaySignTests"
+scratch="$(mktemp -d "$qa/History.XXXXXXXX")"
+"$qa/OutbriefFileTests" "$scratch/Fresh"
+rmdir "$scratch"
+node Tests/cue-projection.mjs
+node Tests/cue-projection.mjs --generated

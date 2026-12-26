@@ -1,8 +1,9 @@
 #pragma once
 #include "../Art/WatchArt.h"
-#include "../Simulation/Rules.h"
+#include "../Simulation/WatchSim.h"
 #include "FlightWorld.h"
 #include "GameFramework/Actor.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "ProceduralMeshComponent.h"
 
 // Local aircraft are scenery. Every pose comes from the original timetable
@@ -26,6 +27,7 @@ struct FVisitorRig
     FVector Hubs[4];
 };
 #include "VisitorRig.inl"
+#include "Afterburner.inl"
 
 // Copy only the lens faces from the original baked geometry. Keep the
 // opaque glazing, the M_Solid lighting mask and aircraft occlusion intact.
@@ -97,6 +99,7 @@ void AnimateLamps(UProceduralMeshComponent* Mesh,bool Running,double Time)
 struct FVisit
 {
     const FVisitorRig* Rig=nullptr;
+    FJetExhaust Exhaust;
     TWeakObjectPtr<UProceduralMeshComponent> Body, Wing, Legs[3], Rotors[4];
     TArray<FVector2D> Tread;
     TArray<FVector> Positions, Normals;
@@ -163,7 +166,7 @@ struct FVisit
         Wing->UpdateMeshSection(1,Positions,Normals,{},{},Tangents);
     }
 
-    void Pose(const wf::J& Row,double Time)
+    void Pose(const wf::J& Row,double Time,wf::Mode Mode)
     {
         Seen=true;
         if(!Body.IsValid()) return;
@@ -183,6 +186,7 @@ struct FVisit
         const FVector Position(Row["x"].n(),Row["y"].n(),AGL-Low*Down);
         const FRotator Rotation(Pitch,Row["yaw"].n(),Row["bank"].n());
         Body->SetRelativeLocationAndRotation(Position*100.,Rotation);
+        Exhaust.Update(Body.Get(),Rig->Type,Phase,Row["speed"].n(4.),AGL,Time,Mode);
         for(int32 I=0;I<3;++I)
         {
             auto* Mesh=Legs[I].Get();
@@ -217,14 +221,29 @@ struct FVisit
     void Release()
     {
         if(!Body.IsValid()) return;
+        // Departed traffic leaves the stage before a full scene teardown.
+        // The render proxy has its own copy. Drop the private CPU buffers
+        // after unregistering, without waiting for a later garbage collection.
+        const auto Retire=[](USceneComponent* Part)
+        {
+            if(!IsValid(Part)) return;
+            auto* Mesh=Cast<UProceduralMeshComponent>(Part);
+            if(Mesh && Mesh->GetCollisionEnabled()==ECollisionEnabled::NoCollision)
+            {
+                if(Mesh->IsRegistered()) Mesh->UnregisterComponent();
+                for(int32 I=0;I<Mesh->GetNumSections();++I)
+                    if(auto* Section=Mesh->GetProcMeshSection(I)) Section->Reset();
+            }
+            Part->DestroyComponent();
+        };
         TArray<USceneComponent*> Children;
         Body->GetChildrenComponents(true,Children);
-        for(auto* Child:Children) Child->DestroyComponent();
-        Body->DestroyComponent();
+        for(auto* Child:Children) Retire(Child);
+        Retire(Body.Get());
     }
 };
 
-void Update(FFlightWorld& World,const wf::J& Rows,double Time)
+void Update(FFlightWorld& World,const wf::J& Rows,double Time,wf::Mode Mode)
 {
     auto* Root=World.Root();
     if(!Root) return;
@@ -250,7 +269,7 @@ void Update(FFlightWorld& World,const wf::J& Rows,double Time)
             if(Type!=Rig.Type) continue;
             auto& Plane=Group->Planes.FindOrAdd(Row["id"].str());
             if(!Plane.Rig) Plane.Create(Root,Rig);
-            Plane.Pose(Row,Time);
+            Plane.Pose(Row,Time,Mode);
             break;
         }
     }

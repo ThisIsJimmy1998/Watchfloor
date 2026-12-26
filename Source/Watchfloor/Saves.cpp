@@ -61,6 +61,9 @@ bool CopyWatch(const FString& Source,const FString& Destination,const wf::J& Wat
     if(!Copy(TEXT("Exercise.json")) || !Copy(TEXT("Watch.txt"))) return false;
     for(int I=1;I<=Watch["record"]["shots"].count();++I)
     {
+        // Preserve original ordinals. A preempted order never had
+        // evidence, even if an older player left behind a preview file.
+        if(Watch["record"]["shots"][I-1]["bumped"].b()) continue;
         const FString Image=FString::Printf(TEXT("Frame-%04d.png"),I);
         const FString View=Image+TEXT(".view");
         if(!Copy(Image) || (Files.FileExists(*(Source/View)) && !Copy(View))) return false;
@@ -107,7 +110,7 @@ void ACoralHUD::RefreshShelf()
         {
             auto Watch=ReadShelfFile(Store/Prior/TEXT("Watch.txt"));
             if(Watch["record"].object())
-                Shelf.Rows.Insert(FWatchShelfEntry{Prior,SnapshotInfo(Watch,TEXT("Before last load"),false),true},0);
+                Shelf.Rows.Insert(FWatchShelfEntry{Prior,SnapshotInfo(Watch,TEXT("Previous watch"),false),true},0);
         }
     }
     Shelf.Offset=FMath::Clamp(Shelf.Offset,0,FMath::Max(0,Shelf.Rows.Num()-ShelfPageSize));
@@ -154,6 +157,33 @@ bool ACoralHUD::LoadSnapshot(const FWatchShelfEntry& Entry)
     RequestedSlot=ID;
     Start(true);
     return true;
+}
+
+void ACoralHUD::RestartWatch()
+{
+    if(!Started || Starting || Pending>=0 || Page!=Screen::Menu) return;
+    SaveGame();
+    if(!CanLoad) return;
+    // Start from the very same compiled world. The active watch, evidence
+    // and named snapshots stay in place until the new session is valid.
+    const FString Prior=SlotPointer(Store/TEXT("Current.txt"));
+    if(Prior.IsEmpty() || Prior!=FPaths::GetCleanFilename(Slot))
+    { Say(TEXT("Could not identify the current watch.")); return; }
+    const FString ID=FGuid::NewGuid().ToString();
+    const FString Folder=Store/ID;
+    const FString Exercise=TEXT("Exercise.json");
+    IFileManager& Files=IFileManager::Get();
+    if(Files.DirectoryExists(*Folder) || !Files.MakeDirectory(*Folder,true) ||
+        Files.FileSize(*(Slot/Exercise))<=0 ||
+        Files.Copy(*(Folder/Exercise),*(Slot/Exercise),false)!=COPY_OK)
+    { Say(TEXT("Could not copy the exercise. Check free space.")); return; }
+    const auto Record=ReadShelfFile(Slot/TEXT("Watch.txt"))["record"];
+    const bool Keep=Game.highWater>0 || Record["orders"].count() || Record["shots"].count() || Record["reports"].count();
+    Shelf.PreviousID=Keep?Prior:FString();
+    Shelf.View=wf::J();
+    Shelf.Restarting=true;
+    Shelf.ForkID=RequestedSlot=ID;
+    Start(true);
 }
 
 void ACoralHUD::RestoreShelfView()
@@ -267,6 +297,11 @@ bool ACoralHUD::ShelfInput()
     if(Shelf.Editor || Shelf.Dismissing) { Shelf.Dismissing=false; Click=false; return true; }
     if(Work.Editor || Work.Dismissing || Pending>=0) return Page==Screen::Shelf;
     auto Key=[this](FKey K) { return PlayerOwner->WasInputKeyJustPressed(K); };
+    if(Page==Screen::Menu && Shelf.ConfirmRestart)
+    {
+        if(Key(EKeys::Escape)) { Shelf.ConfirmRestart=false; Click=false; }
+        return true;
+    }
     const auto Either=[this](FKey Left,FKey Right) {
         return PlayerOwner->IsInputKeyDown(Left) || PlayerOwner->IsInputKeyDown(Right);
     };
@@ -301,7 +336,7 @@ void ACoralHUD::DrawShelf()
     const bool Active=Started && !Shelf.FromBrief;
     Label(TEXT("CORAL SENTRY     /     WATCH ARCHIVE"),L,T,14,Teal,2);
     Label(Shelf.Archived?TEXT("Archived watches"):TEXT("Saved watches"),L,T+26,40,Paper,1);
-    Label(TEXT("Each load opens a paused copy. The original decisions and imagery stay with the save."),L,T+86,17,Fog);
+    Label(TEXT("Loads resume at the latest time reached. The original decisions and imagery stay with the save."),L,T+86,17,Fog);
     if(Button(TEXT("Back   /   Esc"),R-138,T+26,138,44))
     { Page=Shelf.FromBrief?Screen::Brief:Screen::Menu; return; }
     if(Button(Shelf.Archived?TEXT("Saved"):TEXT("Archived"),R-286,T+26,136,44,Shelf.Archived?2:0))

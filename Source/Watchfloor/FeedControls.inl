@@ -75,6 +75,7 @@ bool ACoralHUD::FeedShortcuts()
         return true;
     }
     if(Pressed(EKeys::G)) FeedGrid=!FeedGrid;
+    if(Pressed(EKeys::U) && HasMovingCue(Game.camera(Asset))) { MovingCue=!MovingCue; return true; }
     if(!Clean && Work.LiveFixID.IsEmpty() && (Pressed(EKeys::I) || Pressed(EKeys::B)))
     {
         const auto C=Game.camera(Asset);
@@ -93,27 +94,32 @@ bool ACoralHUD::FeedShortcuts()
 void ACoralHUD::DrawCollectors()
 {
     const float X=W*.5f-388,Y=98;
-    Fill(0,0,W,H,Ink(0x02080d,.56f));
-    Fill(X,Y,776,524,Panel);
-    Label(TEXT("Choose collector"),X+22,Y+18,23,Paper,1);
-    Label(TEXT("Arrows to move    Enter to select    Esc to close"),X+754,Y+24,14,Fog,0,2);
-    Label(TEXT("AIRCRAFT"),X+22,Y+65,14,Teal,2);
-    Label(TEXT("SATELLITES"),X+398,Y+65,14,Teal,2);
+    Fill(0,0,W,H,Ink(0x02080d,.65f));
+    Plate(X,Y,776,524,10,Rule);
+    Plate(X+1,Y+1,774,522,9,Panel);
+    Label(TEXT("Choose collector"),X+22,Y+15,24,Paper,1);
+    Label(TEXT("Arrows to move    Enter to select    Esc to close"),X+754,Y+22,14,Fog,0,2);
+    Fill(X+22,Y+54,732,1,Rule);
+    Label(TEXT("AIRCRAFT"),X+22,Y+64,14,Teal,2);
+    Label(TEXT("SATELLITES"),X+398,Y+64,14,Teal,2);
     int Rows[2]={0,0};
     for(int I=0;I<int(Game.assets.size());++I)
     {
         const auto& A=Game.assets[I];
         const int Side=A.field<0?1:0;
         const float Left=X+22+376*Side, Top=Y+90+47*Rows[Side]++;
-        const bool Highlight=CollectorCursor==I || Inside(Left,Top,356,41);
-        Fill(Left,Top,356,41,Highlight?Ink(0x24474f):Raised);
-        if(CollectorCursor==I) Fill(Left,Top,3,41,Teal);
-        Label(Utf(A.id),Left+13,Top+10,17,I==Asset?Teal:Paper,1,0,188);
+        const bool Highlight=CollectorCursor==I, Hover=Inside(Left,Top,356,41);
+        if(Highlight) {
+            Plate(Left,Top,356,41,5,Teal);
+            Plate(Left+1,Top+1,354,39,4,Ink(0x174448));
+        } else Plate(Left,Top,356,41,5,Hover?Ink(0x234357):Raised);
+        Label(Utf(A.id),Left+13,Top+10,16,Paper,1,0,188);
+        if(I==Asset) Disc(Left+272,Top+20.5f,3,Teal);
         Label(I==Asset?TEXT("Current"):Utf(Side?wf::name(A.mode()):wf::name(A.phase)),
-            Left+343,Top+12,14,I==Asset?Teal:Fog,2,2,134);
+            Left+343,Top+12,14,I==Asset?Teal:Highlight?Paper:Fog,2,2,134);
         if(Tap(Left,Top,356,41)) { ChooseCollector(I); return; }
     }
-    Label(TEXT("Switching views keeps current tasking and playback speed."),X+22,Y+478,15,Fog);
+    Label(TEXT("Switching collectors leaves tasking and playback unchanged."),X+22,Y+480,15,Fog);
     if(Button(TEXT("Close    Tab"),X+620,Y+470,134,38) || (Click && !Inside(X,Y,776,524)))
         CollectorCursor=INDEX_NONE;
     Click=false;
@@ -135,19 +141,23 @@ bool ACoralHUD::DrawFeedSelection(const wf::Camera& C)
     else Label(Utf(A.id),168,22,19,Paper,1,0,153);
     const auto Targets=FeedTargets(C);
     const int32 At=Targets.Find(C.pir);
+    const float End=W*.45f-12;
     if(Targets.Num()>1 && At!=INDEX_NONE)
     {
-        const float End=W*.45f-12;
         if(Button(TEXT("<"),329,15,39,40)) { CycleFeedTarget(-1); return true; }
         if(Button(TEXT(">"),End-39,15,39,40)) { CycleFeedTarget(1); return true; }
         const auto& P=Game.pirs[C.pir];
-        Label(Utf(P.id)+TEXT("   ")+Num(At+1)+TEXT(" / ")+Num(Targets.Num()),378,11,13,Teal,2,0,End-428);
+        Label(Utf(P.id)+TEXT("   ")+Num(At+1)+TEXT(" / ")+Num(Targets.Num()),378,12,13,Teal,2,0,End-428);
         Label(Utf(P.title),378,31,16,Paper,1,0,End-428);
     }
     else
     {
-        const FString Subject=C.field>=0?Utf(Game.fields[C.field].name):C.site>=0?Utf(Game.pirs[C.pir].title):Utf(A.type);
-        Label(Subject.ToUpper(),340,25,16,Fog,2,0,258);
+        const FString Context=C.field>=0?FString(TEXT("AIRFIELD")):
+            C.pir>=0?Utf(Game.pirs[C.pir].id):C.orbitalPreview?FString(TEXT("ORBIT")):FString(TEXT("COLLECTOR"));
+        const FString Subject=C.field>=0?Utf(Game.fields[C.field].name):
+            C.pir>=0?Utf(Game.pirs[C.pir].title):C.orbitalPreview?FString(TEXT("Ground track")):Utf(A.type);
+        Label(Context,340,12,13,Teal,2,0,End-350);
+        Label(Subject,340,31,16,Paper,1,0,End-350);
     }
     if(C.live && Button(TEXT("Grid   G"),W-396,14,92,42,FeedGrid?2:0,16)) FeedGrid=!FeedGrid;
     return false;

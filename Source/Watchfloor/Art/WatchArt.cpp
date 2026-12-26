@@ -39,9 +39,22 @@ namespace
                           Asset.StartsWith(TEXT("talisay_")) || Asset.StartsWith(TEXT("coco_")) ||
                           Asset.StartsWith(TEXT("thicket_"));
         const bool Building = Asset == TEXT("hangar") || Asset == TEXT("tower") ||
+                              Asset == TEXT("tower_andersen") ||
                               Asset == TEXT("farm_tank") || Asset.StartsWith(TEXT("reef_")) ||
                               Asset.StartsWith(TEXT("shelter_")) || Asset.StartsWith(TEXT("workshop_"));
-        const double Kind = Tree ? 5. : Asset == TEXT("windsock") ? 6. : Building ? 7. : 0.;
+        // Negative UV0.x values select optical finishes. Keep the original
+        // roughness, alloy, radar, thermal and cabin-light bytes untouched.
+        const bool ReefUAV=Asset.StartsWith(TEXT("reef_uav_"));
+        const bool Airframe=Asset.StartsWith(TEXT("blue_")) || Asset.StartsWith(TEXT("visit_")) ||
+            Asset.StartsWith(TEXT("flyby_")) || Asset.StartsWith(TEXT("dragon")) || ReefUAV ||
+            Asset==TEXT("falcon") || Asset==TEXT("transport");
+        const bool Naval=Asset.StartsWith(TEXT("destroyer")) || Asset.StartsWith(TEXT("amphib")) ||
+            Asset.StartsWith(TEXT("ssbn")) || Asset==TEXT("ssn") || Asset==TEXT("submarine");
+        const bool Work=Asset.StartsWith(TEXT("trawler")) || Asset.StartsWith(TEXT("workboat")) ||
+            Asset==TEXT("dredger");
+        const bool Staging=Asset==TEXT("dock_staging");
+        const double Kind = Airframe ? (ReefUAV ? -1.25 : -1.) :
+            Tree ? 5. : Asset == TEXT("windsock") ? 6. : Building ? 7. : 0.;
         Section.ProcVertexBuffer.Reserve(Vertices);
         for (uint32 I = 0; I < Vertices; ++I)
         {
@@ -57,7 +70,17 @@ namespace
             V.Tangent = FProcMeshTangent((Guide - V.Normal * FVector::DotProduct(V.Normal, Guide)).GetSafeNormal(), false);
             V.Color = FColor(Source.R, Source.G, Source.B, Source.Roughness);
             const bool Hull = (Source.Slot & 128) != 0;
-            V.UV0 = FVector2D(!Hull && Source.Light == 9 ? 9. : Kind, Source.Metal / 255.);
+            double Finish=Kind;
+            if (!Hull && Source.Light==9) Finish=9.;
+            else if (Airframe && Source.Roughness<=40) Finish=-5.; // canopy, glazing and sensor lenses
+            else if (Naval || Work || (Hull && !Staging))
+            {
+                const uint8 Coat=Source.Slot & 127;
+                if (Hull ? Coat==2 : Source.Roughness<56) Finish=-5.;
+                else if (Hull && Coat>=3) Finish=-4.; // net, canvas or timber
+                else Finish=Naval ? -2. : -3.;
+            }
+            V.UV0 = FVector2D(Finish, Source.Metal / 255.);
             V.UV1 = FVector2D(P.X, P.Y);
             // Retain pane level in the model-space flag's fractional
             // bits. The material still reads the original [1,1.5) band.

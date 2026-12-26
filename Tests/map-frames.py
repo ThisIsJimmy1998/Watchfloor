@@ -98,5 +98,98 @@ assert complete['hold']==held['hold']=={'passes':'p1','events':False}
 assert (call['t'],call['responded'],call['lossAt'],call['choice'])==(15210,15255,15480,'proceed')
 assert len(complete['record']['orders'])==1
 assert not list(replay.rglob('*.png')) and not (replay/'Failure.txt').exists()
+
+# A correct camera position does not guarantee a visible track or label.
+# Work in the HUD's 1600 x 900 coordinates on both supported resolutions.
+def chart(n):
+    with Image.open(run/f'QA-{n:02}.png') as im:
+        return np.asarray(im.convert('RGB').resize((1600,900),Image.Resampling.BOX),dtype=np.int16)
+
+def projected(n,lat,lon):
+    row=rows[n]
+    width=998 if n<15 else 1086  # tasking and requirements desks
+    radius=min(width*1.29,738*2)*row['zoom']
+    a,b,p=np.radians((lat,lon-row['lon'],row['lat']))
+    x=np.cos(a)*np.sin(b)
+    y=np.sin(p)*np.cos(a)*np.cos(b)-np.cos(p)*np.sin(a)
+    return round(.5*width+radius*x),round(445+radius*y)
+
+def collector_ink(rgb):
+    red,green,blue=rgb.transpose(2,0,1)
+    return (green>104)&(blue>127)&(blue-red>38)
+
+# Use the compiled orbit, not the announced distance. Sampling both sides
+# of the satellite catches an omitted trail, a disconnected marker or a
+# trace drawn against a different pan/zoom transform.
+exercise=json.loads((slot/'Exercise.json').read_text())
+legion=next(s for s in exercise['satellites'] if s['id']=='LEGION-6')
+for n in (2,3,4,5,6,7,9):
+    rgb=chart(n)
+    ref=rows[2 if n==2 else 3]
+    x,y=projected(n,ref['lat'],ref['lon'])
+    symbol=collector_ink(rgb[y-11:y+12,x-11:x+12])
+    assert symbol.sum()>30 and symbol.any(axis=0).sum()>=13,(n,'satellite symbol',x,y)
+    tag=rgb[y-9:y+9,x-94:x-24]
+    assert collector_ink(tag).sum()>640 and (tag.max(axis=2)<110).sum()>40,(n,'selected call sign')
+    hits={True:[],False:[]}
+    for sample in legion['route']:
+        delta=sample['t']-rows[n]['t']
+        if delta < -900 or delta > 1200 or abs(delta)<150:continue
+        u,v=projected(n,sample['lat'],sample['lon'])
+        if 9<u<989 and 205<v<730:
+            hits[delta<0].append(collector_ink(rgb[v-5:v+6,u-5:u+6]).sum()>=4)
+    for past,seen in hits.items():
+        assert len(seen)>=3 and sum(seen)>=.6*len(seen),(n,'past' if past else 'future',seen)
+
+# Secondary orbit labels sit above visible satellite symbols on the
+# Earth preset. Check the most isolated points, away from the PIR cluster.
+earth=chart(20)
+for identity in ('LEGION-4','PNEO-4','ICEYE-X49'):
+    route=next(s['route'] for s in exercise['satellites'] if s['id']==identity)
+    times=[s['t'] for s in route]
+    loc=[np.interp(rows[20]['t'],times,[s[axis] for s in route]) for axis in ('lat','lon')]
+    x,y=projected(20,*loc)
+    icon=collector_ink(earth[y-7:y+8,x-9:x+10])
+    letters=collector_ink(earth[y-32:y-16,x-38:x+38])
+    assert icon.sum()>15 and letters.any(axis=0).sum()>18,(20,'orbital label',identity)
+
+for n in (17,19):
+    rgb=chart(n)
+    # The site symbol and its text have distinct screen footprints. A
+    # missing label must fail even with a correctly placed field square.
+    for lat,lon in ((14.997,120.498),(9.743,118.748)):
+        x,y=projected(n,lat,lon)
+        red,green,blue=rgb[y-15:y+16,x-8:x+110].transpose(2,0,1)
+        ink=(green>130)&(green-red>34)&(blue>105)&(blue<green+7)
+        assert ink[:,:17].sum()>20 and ink[:,20:].sum()>38,(n,'airfield label',lat)
+    # Geographic text is deliberately subtle. Test the spread of letter
+    # strokes across both names so a crossing orbit line cannot stand in.
+    for name,lat,lon in (('Borneo',2.1,114.8),('Taiwan',23.7,121.1)):
+        x,y=projected(n,lat,lon)
+        red,green,blue=rgb[y-7:y+8,x-29:x+30].transpose(2,0,1)
+        ink=(green>99)&(blue>100)&(blue-red>3)
+        assert ink.sum()>25 and ink.any(axis=0).sum()>18,(n,'regional label',name,ink.sum())
+    # Expect the theatre's blue-green water and an uninterrupted margin
+    # between the chart viewport and the adjacent desk.
+    red,green,blue=np.median(rgb[535:670,665:830],axis=(0,1))
+    assert green-red>16 and blue>green+3,(n,'water',red,green,blue)
+    assert (rgb[203:731,1088:1098].max(axis=2)>135).sum()<10,(n,'desk spill')
+
+# The atmospheric edge must follow the projected globe in both the
+# standard and hidden layouts. No orbit can continue across open sky.
+for n in (20,21,22):
+    w,h,top=(1600,900,0) if n==21 else (1086,738,76)
+    radius=min(w*1.29,h*2)*rows[n]['zoom']
+    y,x=np.ogrid[:h,:w]
+    distance=np.hypot(x-w*.5,y-h*.5)/radius
+    rgb=chart(n)[top:top+h,:w]
+    limb=rgb[(distance>.99)&(distance<1.01)]
+    sky=rgb[(distance>1.11)&(distance<1.19)]
+    assert np.median(limb[:,2])-np.median(sky[:,2])>35,(n,'atmosphere')
+    assert rgb[distance<.93,1].std()>18,(n,'surface detail')
+    if n==21:
+        assert rgb[distance>1.15].max()<138,'map decoration outside hidden globe'
+
+print('Checked projected orbit paths, labels, field symbols, globe edge and chart clipping.')
 print('Historical save retained every decision through the restored debrief.')
 print('Passed 28 frames with three chart presets, full map, Ctrl+S at the desk, Cmd+S on a feed and rejected Alt/Shift chords.')

@@ -34,7 +34,7 @@ const int32 FirstColumn=[&]() -> int32
     for(int32 I=0;I<Info.Count;++I)
     {
         const auto& P=Pts[I];
-        if(P.X< -40000 || P.X>40000 || P.Y< -30000 || P.Y>30000 || P.Z4< -20 || P.Z4>6000 || P.Up<=0)
+        if(P.X< -214000 || P.X>214000 || P.Y< -258000 || P.Y>258000 || P.Z4< -20 || P.Z4>8000 || P.Up<=0)
             return 0;
         if(I<Info.Joined)
         {
@@ -64,7 +64,19 @@ const int32 FirstColumn=[&]() -> int32
         V.Tangent=FProcMeshTangent(FVector(V.Normal.Z,0.,-V.Normal.X).GetSafeNormal(),false);
         if(Shared) continue;
         const double Z=P.Z4*.25-2.;
-        V.Position=FVector(Shift.X+P.X,Shift.Y+P.Y,Z)*100.;
+        const double X=Shift.X+P.X,Y=Shift.Y+P.Y;
+        const double Drop=WatchHorizon::Drop(X,Y);
+        // Submerged vertices terminate below the interpolated ocean
+        // surface, including the wider water cells on the far coast.
+        const double Seabed=Z<=-2. ? FMath::Min(12.,.04*Drop) : 0.;
+        V.Position=FVector(X,Y,Z-Drop-Seabed)*100.;
+        if(Drop>0.)
+        {
+            const double Distance=FMath::Sqrt(X*X+Y*Y);
+            const double Slope=(Distance-52500.)/(6371000.*Distance);
+            V.Normal=(V.Normal+FVector(X,Y,0.)*(V.Normal.Z*Slope)).GetSafeNormal();
+            V.Tangent=FProcMeshTangent(FVector(V.Normal.Z,0.,-V.Normal.X).GetSafeNormal(),false);
+        }
         FLinearColor Paint=FLinearColor::FromSRGBColor(FColor(P.R,P.G,P.B));
         const bool Green=Paint.G>Paint.R*1.08f && Paint.G>Paint.B;
         V.UV0=FVector2D(Green?1.:2.,0.);

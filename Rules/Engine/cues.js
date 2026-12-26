@@ -13,7 +13,7 @@ function reportLate({latest, pir}) {
   return latest.delivery.status === 'delivered' && latest.delivery.at > pir.deadline;
 }
 
-function needsReport(state) {
+export function needsReport(state) {
   return state.status === 'open' || state.status === 'not delivered' ||
     (state.status === 'in transit' && reportLate(state));
 }

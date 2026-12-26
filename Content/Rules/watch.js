@@ -86,6 +86,7 @@
     const s = Math.max(0, Math.floor(t)), day = 1 + Math.floor(s / 86400), r = s % 86400;
     return "D" + day + " " + String(Math.floor(r / 3600)).padStart(2, "0") + String(Math.floor(r / 60) % 60).padStart(2, "0") + "Z";
   }
+  var hhmm = (t) => dtg(t).slice(3);
   var pct = (p) => Math.round(p * 100) + "%";
 
   // src/world-frame.js
@@ -185,9 +186,9 @@
     const y = Math.sin((c - a) * RAD3) * Math.cos(d * RAD3), x = Math.cos(b * RAD3) * Math.sin(d * RAD3) - Math.sin(b * RAD3) * Math.cos(d * RAD3) * Math.cos((c - a) * RAD3);
     return (Math.atan2(y, x) / RAD3 + 360) % 360;
   }
-  function from([lon, lat], way, metres) {
-    const d = metres / EARTH, p = lat * RAD3, q = Math.asin(Math.sin(p) * Math.cos(d) + Math.cos(p) * Math.sin(d) * Math.cos(way * RAD3));
-    return [lon + Math.atan2(Math.sin(way * RAD3) * Math.sin(d) * Math.cos(p), Math.cos(d) - Math.sin(p) * Math.sin(q)) / RAD3, q / RAD3];
+  function from([lon, lat], way2, metres) {
+    const d = metres / EARTH, p = lat * RAD3, q = Math.asin(Math.sin(p) * Math.cos(d) + Math.cos(p) * Math.sin(d) * Math.cos(way2 * RAD3));
+    return [lon + Math.atan2(Math.sin(way2 * RAD3) * Math.sin(d) * Math.cos(p), Math.cos(d) - Math.sin(p) * Math.sin(q)) / RAD3, q / RAD3];
   }
   function surveyedRunway(id) {
     const { ends: [a, b], ground: ground2 } = SURVEYED[id], length = distance(a, b), middle = from(a, course(a, b), length / 2);
@@ -726,19 +727,19 @@
     if (!kinds.length) return [[x0, z0], [x1, z1]];
     const [s0, t, p, s1, q] = kinds.reduce((best, k) => k[1] + k[2] + k[4] < best[1] + best[2] + best[4] ? k : best);
     const out = [[x0, z0]];
-    let x = x0, z = z0, way = way0;
+    let x = x0, z = z0, way2 = way0;
     const arc = (side2, angle) => {
-      const cx = x - r * Math.sin(way) * side2, cz = z + r * Math.cos(way) * side2, n = Math.max(1, Math.ceil(angle / (2 * RAD6)));
+      const cx = x - r * Math.sin(way2) * side2, cz = z + r * Math.cos(way2) * side2, n = Math.max(1, Math.ceil(angle / (2 * RAD6)));
       for (let i = 1; i <= n; i++) {
-        const w = way + side2 * angle * i / n;
+        const w = way2 + side2 * angle * i / n;
         out.push([cx + r * Math.sin(w) * side2, cz - r * Math.cos(w) * side2]);
       }
-      way += side2 * angle;
+      way2 += side2 * angle;
       [x, z] = out.at(-1);
     };
     arc(s0, t);
-    x += Math.cos(way) * p * r;
-    z += Math.sin(way) * p * r;
+    x += Math.cos(way2) * p * r;
+    z += Math.sin(way2) * p * r;
     out.push([x, z]);
     arc(s1, q);
     out[out.length - 1] = [x1, z1];
@@ -842,8 +843,8 @@
     const fix = toSite(field, [touch - dir * FLIGHT.glideFrom, rw.v]);
     const heading = dir > 0 ? field.bearing : field.bearing + 180;
     const along2 = Math.atan2(-Math.cos(heading * RAD6), Math.sin(heading * RAD6));
-    const way = state.way ?? Math.atan2(fix[1] - state.at[1], fix[0] - state.at[0]);
-    return pathOf([...turnOnto(state.at, way, fix, along2, air.turn), toSite(field, [touch, rw.v])]);
+    const way2 = state.way ?? Math.atan2(fix[1] - state.at[1], fix[0] - state.at[0]);
+    return pathOf([...turnOnto(state.at, way2, fix, along2, air.turn), toSite(field, [touch, rw.v])]);
   }
   var earlyCircuit = (...about2) => circuitOf(true, ...about2);
   function circuitOf(ruled, world2, asset, record, off, t, pir, pirs) {
@@ -910,20 +911,20 @@
       const plan2 = { sortie, runway: use.name, dir, heading: (heading + 360) % 360, out: null, home: null };
       plans.push(plan2);
       const span2 = sortie.off != null && sortie.on != null ? sortie.on - sortie.off : Infinity;
-      const way = sortie.off != null ? wayOn(field, bay, dir) : null, taxiOut = way && pathOf(way.points), go = way && travel(taxiOut.length, FLIGHT.enter, FLIGHT.enterPush);
+      const way2 = sortie.off != null ? wayOn(field, bay, dir) : null, taxiOut = way2 && pathOf(way2.points), go = way2 && travel(taxiOut.length, FLIGHT.enter, FLIGHT.enterPush);
       const move0 = stagger("off", sortie.off, 35), roll0 = move0 != null ? move0 + go.total + FLIGHT.hold : null, end = sortie.on ?? sortie.lost ?? world2.duration;
       const down = stagger("on", sortie.on, 60);
       const rollTime = air.unstick / air.push, rollLength = air.unstick ** 2 / (2 * air.push), touch = (dir > 0 ? rw.a : rw.b) + dir * AIM_POINT;
       if (span2 < FLIGHT.abandon) {
-        const run = Math.min(...field.links.map((u) => (u - way.start) * dir).filter((d) => d > 0)) - 65;
+        const run = Math.min(...field.links.map((u) => (u - way2.start) * dir).filter((d) => d > 0)) - 65;
         const top = Math.sqrt((2 * run + FLIGHT.taxi ** 2 / air.brake) / (1 / air.push + 1 / air.brake)), up = top / air.push, slow = (top - FLIGHT.taxi) / air.brake, d1 = 0.5 * air.push * up * up, d2 = top * slow - 0.5 * air.brake * slow * slow;
-        const back = pathOf(wayIn(field, stand, dir, way.start, way.start + dir * run).points);
+        const back = pathOf(wayIn(field, stand, dir, way2.start, way2.start + dir * run).points);
         const ramp2 = FLIGHT.taxi / FLIGHT.taxiPush, total = (back.length - run) / FLIGHT.taxi + ramp2 / 2;
         const rest = { ...flown(back.length - run, total, FLIGHT.taxi, 0, 0, ramp2), total };
-        plan2.out = { taxi: taxiOut, go, roll0, start: way.start, from: move0, abandoned: { top, up, slow, d1, d2, back, rest, until: Math.max(roll0 + up + slow + rest.total + FLIGHT.shutDown, sortie.on ?? -Infinity) } };
+        plan2.out = { taxi: taxiOut, go, roll0, start: way2.start, from: move0, abandoned: { top, up, slow, d1, d2, back, rest, until: Math.max(roll0 + up + slow + rest.total + FLIGHT.shutDown, sortie.on ?? -Infinity) } };
         continue;
       }
-      const lift = roll0 != null ? roll0 + rollTime : null, liftAt = way && site([way.start + dir * rollLength, rw.v]), ahead = way && site([way.start + dir * (rollLength + FLIGHT.climbOut), rw.v]);
+      const lift = roll0 != null ? roll0 + rollTime : null, liftAt = way2 && site([way2.start + dir * rollLength, rw.v]), ahead = way2 && site([way2.start + dir * (rollLength + FLIGHT.climbOut), rw.v]);
       const outTo = (t) => {
         const r = ruled(t), bend = turnOnto(ahead, along2, r.at, r.way ?? Math.atan2(r.at[1] - ahead[1], r.at[0] - ahead[0]), air.turn);
         return { t, r, path: pathOf([liftAt, ...bend]) };
@@ -967,13 +968,13 @@
         join = outTo(middle);
         leave = homeFrom(middle);
       }
-      if (way && join) {
+      if (way2 && join) {
         const fly = flown(join.path.length, join.t - lift, air.unstick, v, 35, 30), first2 = air.unstick * Math.tan(air.climb * RAD6) * (join.t - lift);
         plan2.out = {
           taxi: taxiOut,
           go,
           roll0,
-          start: way.start,
+          start: way2.start,
           lift,
           join: join.t,
           path: join.path,
@@ -1163,7 +1164,7 @@
     const flying = (phase, words, path2, d, alt, speed) => {
       const across = Math.max(4, Math.min(Math.max(60, speed * 3), 2 * d, 2 * (path2.length - d)));
       const p = path2.pose(d, across), g = toGeo(base, p.x, p.z), a = path2.pose(d - speed * 1.5, 60), b = path2.pose(d + speed * 1.5, 60);
-      const way = p.way ?? 0, swing = a.way != null && b.way != null ? Math.atan2(Math.sin(b.way - a.way), Math.cos(b.way - a.way)) / 3 : 0;
+      const way2 = p.way ?? 0, swing = a.way != null && b.way != null ? Math.atan2(Math.sin(b.way - a.way), Math.cos(b.way - a.way)) / 3 : 0;
       return {
         ...tag,
         phase,
@@ -1172,7 +1173,7 @@
         lon: g.lon,
         alt: alt / 1e3,
         agl: alt - field.surface,
-        heading: (Math.atan2(Math.cos(way), -Math.sin(way)) / RAD6 + 360) % 360,
+        heading: (Math.atan2(Math.cos(way2), -Math.sin(way2)) / RAD6 + 360) % 360,
         bank: Math.max(-35, Math.min(35, Math.atan(speed * swing / G) / RAD6)),
         speed,
         ground: false,
@@ -2105,8 +2106,8 @@
     if (f.phase === "climb") return f.t < f.movement?.lift + 34;
     return f.ground || f.phase === "descent" || f.phase === "final";
   }
-  function atField(world2, sim, source, t) {
-    const flight = flightAt(world2, sim, source, t);
+  function atField(world2, sim, source2, t) {
+    const flight = flightAt(world2, sim, source2, t);
     if (!onChannel(flight, world2.bases)) return null;
     const base = flight.base;
     return { flight, view: {
@@ -2220,8 +2221,8 @@
         }
       }
       if (wall2 < warningUntil) return {};
-      const source = field && world2.assets.find((a) => a.id === asset);
-      const sight2 = source && atField(world2, game2.sim, source, t);
+      const source2 = field && world2.assets.find((a) => a.id === asset);
+      const sight2 = source2 && atField(world2, game2.sim, source2, t);
       if (!sight2) {
         reset();
         return { stop: true };
@@ -2244,6 +2245,7 @@
 
   // src/tracks.js
   var KNOT_KMH = 1.852;
+  var REPORT_SPAN = 10800;
   var FIX_KM = 1;
   var MIN_BASELINE = 1200;
   var MAX_BASELINE = 10800;
@@ -2375,15 +2377,15 @@
     const newest = held.at(-1);
     const datum = newest && newest.at >= report.t ? { kind: newest.kind, id: newest.id, at: newest.at, lat: newest.lat, lon: newest.lon, ...newest.kind === "contact" ? { asset: newest.asset } : {} } : { kind: "report", id: report.id, at: report.t, lat: report.lat, lon: report.lon };
     const pair = fixPair(held), own = pair && datum.at - pair[1].at <= CMG_STALE;
-    const way = own ? madeGood(...pair) : { course: report.course, kn: report.kn }, acc = own ? CMG_ACCURACY : motion.accuracy;
+    const way2 = own ? madeGood(...pair) : { course: report.course, kn: report.kn }, acc = own ? CMG_ACCURACY : motion.accuracy;
     const hours = Math.max(0, t - datum.at) / 3600, start2 = datum.kind === "report" ? motion.accuracy.km : datum.kind === "contact" ? contactKm : FIX_KM;
-    const growth = Math.hypot(way.kn * Math.sin(acc.deg * RAD8), acc.kn) * KNOT_KMH, farthest = start2 + motion.top_kn * KNOT_KMH * hours;
-    const at = deadReckon(datum, way.course, way.kn, t);
+    const growth = Math.hypot(way2.kn * Math.sin(acc.deg * RAD8), acc.kn) * KNOT_KMH, farthest = start2 + motion.top_kn * KNOT_KMH * hours;
+    const at = deadReckon(datum, way2.course, way2.kn, t);
     return {
       lat: at.lat,
       lon: at.lon,
-      course: way.course,
-      kn: way.kn,
+      course: way2.course,
+      kn: way2.kn,
       by: !own ? "report" : pair.some((p) => p.kind === "fix") ? "fixes" : "contacts",
       datum,
       report,
@@ -2497,6 +2499,34 @@
     const s = SEARCH[searchKind(asset, profileName, mode)];
     return s.steer + s.field / 4;
   }
+  function trackReview(world2, fixes, shots, pir, t = world2.duration) {
+    if (!isMoving(world2, pir) || !pir.track) return null;
+    const from2 = Math.min(pir.reports[0].t, pir.issued), points = [];
+    for (let at = Math.ceil(from2 / 1800) * 1800; at <= t; at += 1800) points.push({ t: at, ...trackState(pir.track, at) });
+    const legs = pir.track.slice(0, -1).filter((p, i) => pir.track[i + 1].t > from2 && p.t < t).map((p) => {
+      const s = trackState(pir.track, Math.max(p.t, from2));
+      return { t: Math.max(p.t, from2), course: s.course, kn: s.kn };
+    });
+    return {
+      from: from2,
+      to: t,
+      points,
+      legs,
+      reports: pir.reports.filter((r) => r.received <= t).map((r) => {
+        const truth = positionAt(pir.track, r.t), made = madeGood({ ...positionAt(pir.track, r.t - REPORT_SPAN), at: r.t - REPORT_SPAN }, { ...truth, at: r.t });
+        return { ...r, missKm: km(r, truth), trueCourse: made.course, trueKn: made.kn, truth: { lat: truth.lat, lon: truth.lon } };
+      }),
+      fixes: fixesAt(fixes.filter((f) => f.pir === pir.id), t).map((f) => {
+        const truth = positionAt(pir.track, f.at), missKm = km(f, truth);
+        return { ...f, missKm, sound: missKm <= FIX_TRUE_KM, truth: { lat: truth.lat, lon: truth.lon } };
+      }),
+      marks: fixes.filter((f) => f.pir === pir.id && f.t <= t).length,
+      shots: shots.filter((s) => s.pir === pir.id && s.t <= t).map((s) => {
+        const truth = trackState(pir.track, s.t);
+        return { id: s.id, t: s.t, course: truth.course, kn: truth.kn, answers: { course: courseAnswers(truth.course, truth.kn)[0], speed: speedAnswers(truth.kn)[0] } };
+      })
+    };
+  }
   function reportText(report, motion) {
     if (report.kind === "reckoned") {
       const at = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? "N" : "S"} ${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? "E" : "W"}`;
@@ -2509,8 +2539,8 @@ That is ${report.source}: reckoned, not observed. If they sailed, accuracy about
 Accuracy about ${motion.accuracy.km} km. Not imagery.`;
     }
     const lat = `${Math.abs(report.lat).toFixed(2)}°${report.lat >= 0 ? "N" : "S"}`, lon = `${Math.abs(report.lon).toFixed(2)}°${report.lon >= 0 ? "E" : "W"}`;
-    const way = report.kn < STOPPED_KN ? "no way on" : `course ${String(report.course).padStart(3, "0")}°, ${report.kn} kt`;
-    return `Last reported ${lat} ${lon} at ${dtgOf(report.t)}, ${way}, by ${report.source}.
+    const way2 = report.kn < STOPPED_KN ? "no way on" : `course ${String(report.course).padStart(3, "0")}°, ${report.kn} kt`;
+    return `Last reported ${lat} ${lon} at ${dtgOf(report.t)}, ${way2}, by ${report.source}.
 Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accuracy.kn} kt. Not imagery.`;
   }
 
@@ -2815,9 +2845,9 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     return loudest;
   }
   function fieldSound(world2, game2, t, req) {
-    const source = world2.assets.find((a) => a.id === req.asset);
-    if (!source || !isAircraft(source)) return {};
-    const sight2 = req.field ? atField(world2, game2.sim, source, t) : null;
+    const source2 = world2.assets.find((a) => a.id === req.asset);
+    if (!source2 || !isAircraft(source2)) return {};
+    const sight2 = req.field ? atField(world2, game2.sim, source2, t) : null;
     const pass = req.jets ? departureSound(sight2) : null;
     if (!req.weather || isRadar(req.mode)) return { pass };
     const point = req.field ? sight2?.flight : req;
@@ -3241,10 +3271,10 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
       };
     });
   }
-  function fieldFlyby(sim, t, source, flight) {
-    const field = fieldOf(source.home);
+  function fieldFlyby(sim, t, source2, flight) {
+    const field = fieldOf(source2.home);
     if (!field || !sim?.redWatch || !Number.isFinite(flight?.lat) || !Number.isFinite(flight.lon)) return [];
-    const spec = airframeOf(source), heading = flight.heading ?? field.bearing;
+    const spec = airframeOf(source2), heading = flight.heading ?? field.bearing;
     const agl = Math.max(spec.eye, (flight.agl ?? 0) + spec.eye);
     const level = (flight.alt ?? field.surface / 1e3) * 1e3;
     const high = level + spec.eye + spec.nose * Math.sin((flight.pitch ?? 0) * Math.PI / 180);
@@ -3253,11 +3283,11 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     const pitch = -1.2 + (1.2 - horizonDip(Math.max(1, level)) - 26 * 9 / 64) * up * up * (3 - 2 * up);
     const cap = agl < 5e3 ? Math.max(800, 30 * agl) : REACH;
     const out = Math.max(40, Math.min(cap, REACH, groundRange(agl, pitch)));
-    const home = drawnBase(source.home), at = destination(eye, heading, out / 1e3);
+    const home = drawnBase(source2.home), at = destination(eye, heading, out / 1e3);
     const a = toLocal(at, eye), o = toLocal(at, home);
     const blend = Math.min(1, Math.max(0, (5e3 - (flight.agl ?? 0)) / 3e3)) * (flight.blend ?? 1);
     const alt = high + blend * (drop(Math.hypot(a.x, a.z)) - drop(Math.hypot(o.x, o.z)));
-    const view = { free: { ...eye, alt, yaw: heading }, own: source.id, heading, at };
+    const view = { free: { ...eye, alt, yaw: heading }, own: source2.id, heading, at };
     const air = nearbyRed(sim, view, t).redAir || [];
     const rw = field.runways[0];
     return flyby(air, view, home, t, sim).map((a2) => {
@@ -3296,10 +3326,10 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     const enter = basa ? [head, [bx - dir * 39, -84.5], [link, -84.5]] : [head, [bx - dir * 65, lane]];
     let old, points;
     if (f.phase === "taxi" && f.movement?.roll != null) {
-      const way = wayOn(field, bay, dir);
-      old = way.points;
+      const way2 = wayOn(field, bay, dir);
+      old = way2.points;
       points = basa ? [...enter, [link, 0]] : low ? [...enter, [4, 276], [-30, 265], [-62, 253], [-89, 238], [-117, 214], [-151, 143], [-150, 0]] : [...enter, [3444, 276], [3486, 272], [3509, 256], [3531, 211], [3532, 0]];
-      points.push([way.start - rw.a, 0]);
+      points.push([way2.start - rw.a, 0]);
     } else if (f.phase === "taxi") {
       old = wayToPad(field, stand, bay, dir).points;
       points = basa ? [tail, [sx, lane], [bx + dir * 60, lane], [bx + dir * 40, -166], head] : [tail, [sx, lane], [bx + dir * 65, lane], head];
@@ -3555,8 +3585,8 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
       nextFlight = t + 60 * (176 + Math.floor(55 * roll(seed, "patrol-interval:" + visit)));
       visit++;
     }
-    function report(source, observer, t, delay, data) {
-      const row = { id: "R" + (reports.length + 1), source, observer, t, noticed: t + delay, ...data };
+    function report(source2, observer, t, delay, data) {
+      const row = { id: "R" + (reports.length + 1), source: source2, observer, t, noticed: t + delay, ...data };
       reports.push(row);
       return row;
     }
@@ -4049,7 +4079,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
     }, order() {
     }, fixed() {
     }, flying: () => false };
-    const note = (ac, t, state, words2, more = {}) => {
+    const note2 = (ac, t, state, words2, more = {}) => {
       const list = sim.crew.get(ac.asset.id) || sim.crew.set(ac.asset.id, []).get(ac.asset.id), last = list.at(-1);
       if (last && last.t === t) Object.assign(last, { state, words: words2, pir: ac.pir?.id || null, ...more });
       else list.push({ t, state, words: words2, pir: ac.pir?.id || null, ...more });
@@ -4088,7 +4118,7 @@ Accuracy about ${motion.accuracy.km} km, ${motion.accuracy.deg}°, ${motion.accu
       Object.assign(crew, { state: "look", since: t, looked: 0, datum: est.datum.id, hold: null, target: null, search: null, stoodDown: false, following: false });
       crew.frame = { datum: { lat: est.datum.lat, lon: est.datum.lon, at: est.datum.at }, course: est.course, kn: est.kn };
       crew.limit0 = ctx.risk(ac, ac.centre, t) + figures.risk_margin;
-      note(ac, t, "look", `${ac.pir.id} · searching at datum${why ? " (" + why + ")" : ""}`);
+      note2(ac, t, "look", `${ac.pir.id} · searching at datum${why ? " (" + why + ")" : ""}`);
       return sensor;
     }
     function pattern(ac, t) {
@@ -4132,13 +4162,13 @@ ${capital2(SENSOR_WORDS[s.sensor])}, sweep width ${Math.round(s.sweepKm)} km; no
     }
     function words(ac, t) {
       const s = ac.crew.search, origin = frameAt(s.frame, t), from2 = close(ac) ? ac : s.point;
-      note(ac, t, "search", `${ac.pir.id} · ${s.kind} · ${SENSOR_WORDS[s.sensor].replace("the ", "")} · leg ${s.index + 1} · ${Math.round(km(origin, from2))} km from datum`, { search: s.n, leg: s.index + 1 });
+      note2(ac, t, "search", `${ac.pir.id} · ${s.kind} · ${SENSOR_WORDS[s.sensor].replace("the ", "")} · leg ${s.index + 1} · ${Math.round(km(origin, from2))} km from datum`, { search: s.n, leg: s.index + 1 });
     }
     function suspend(ac, t) {
       const crew = ac.crew;
       if (crew.state === "waiting") return;
       crew.state = "waiting";
-      note(ac, t, "waiting", `${ac.pir.id} · search suspended, no usable sensor`);
+      note2(ac, t, "waiting", `${ac.pir.id} · search suspended, no usable sensor`);
       if (!crew.suspended) {
         crew.suspended = true;
         say(t, "search_suspended", `${ac.asset.name} · ${ac.pir.id} · search suspended`, `Holding: ` + (carriesCamera2(ac.asset) && !sensorsOf(ac.asset).some((x) => isRadar(x.mode)) ? "camera blind (cloud or darkness), no radar fitted" : "no sensor usable from present position") + ".\nThe search resumes when a sensor can see the surface.", { side: "blue", severity: "moderate", asset: ac.asset.id, pir: ac.pir.id });
@@ -4164,7 +4194,7 @@ ${capital2(SENSOR_WORDS[s.sensor])}, sweep width ${Math.round(s.sweepKm)} km; no
 Nothing found matching ${toldBy(ac.pir)}. ${capital2(flown2)}; ${rejected ? NUMBER[rejected] ?? rejected : "no"} contact${rejected === 1 ? "" : "s"} examined and rejected.` + (stays ? " A new report or fix restarts the search." : ""),
         { side: "blue", severity: "moderate", asset: ac.asset.id, pir: ac.pir.id }
       );
-      if (stays) note(ac, t, "exhausted", `${ac.pir.id} · search ended, negative contact`);
+      if (stays) note2(ac, t, "exhausted", `${ac.pir.id} · search ended, negative contact`);
     }
     const capital2 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
     function unexamined(ac, t, sensor, centre) {
@@ -4180,7 +4210,7 @@ Nothing found matching ${toldBy(ac.pir)}. ${capital2(flown2)}; ${rejected ? NUMB
       crew.target = { ...cand, foundBy: sensor.kind, since: t, dwell: 0, by: null, shy };
       const what = `${sensor.radar ? NUMBER[cand.count] + " returns" : NUMBER[cand.count] + " vessels"} close together`;
       say(t, "crew_examine", `${ac.asset.name} · ${ac.pir.id} · contact, examining`, `${capital2(SENSOR_WORDS[sensor.kind])} shows ${what}, ${offDatum(cand, origin)}. ` + (camera3 ? "Closing to examine with the turret." : "Examining by radar."), { side: "blue", asset: ac.asset.id, pir: ac.pir.id });
-      note(ac, t, "examine", `${ac.pir.id} · ${camera3 ? "closing to examine" : "examining"} contact, ${offDatum(cand, origin)}`);
+      note2(ac, t, "examine", `${ac.pir.id} · ${camera3 ? "closing to examine" : "examining"} contact, ${offDatum(cand, origin)}`);
     }
     function verdict(ac, t, now, kind, mode) {
       const crew = ac.crew, target = crew.target, origin = frameAt(crew.frame, t), radar2 = kind !== "turret";
@@ -4205,7 +4235,7 @@ Detected with ${SENSOR_WORDS[target.foundBy]}, examined ${radar2 ? "by radar alo
           { side: "blue", severity: "major", asset: ac.asset.id, pir: ac.pir.id, contact: c.id }
         );
         crew.firstNotice = { event: sim.events.at(-1), observation };
-        note(ac, t, "holding", `${ac.pir.id} · holding contact`, { hold: crew.hold.n });
+        note2(ac, t, "holding", `${ac.pir.id} · holding contact`, { hold: crew.hold.n });
         return;
       }
       crew.examined.set(target.key, { t, result: "rejected" });
@@ -4223,7 +4253,7 @@ Detected with ${SENSOR_WORDS[target.foundBy]}, examined ${radar2 ? "by radar alo
         crew.state = "look";
         crew.since = t;
         crew.looked = 0;
-        note(ac, t, "look", `${ac.pir.id} · searching at datum`);
+        note2(ac, t, "look", `${ac.pir.id} · searching at datum`);
       }
     }
     function release(ac, t, why, title, detail) {
@@ -4244,12 +4274,12 @@ Detected with ${SENSOR_WORDS[target.foundBy]}, examined ${radar2 ? "by radar alo
         if (!ac.pir?.aim) return;
         if (t >= ac.pir.deadline) {
           ac.crew = { state: "datum", examined: /* @__PURE__ */ new Map(), stoodDown: true };
-          note(ac, t, "datum", `${ac.pir.id} · at datum, LTIOV passed, no search`);
+          note2(ac, t, "datum", `${ac.pir.id} · at datum, LTIOV passed, no search`);
           return;
         }
         if (ac.order?.search === false) {
           ac.crew = { state: "datum", examined: /* @__PURE__ */ new Map(), stoodDown: true };
-          note(ac, t, "datum", `${ac.pir.id} · at datum, no search`);
+          note2(ac, t, "datum", `${ac.pir.id} · at datum, no search`);
           return;
         }
         begin(ac, t);
@@ -4284,7 +4314,7 @@ Tracking ended (${why}). ${last}`
             { side: "blue", severity: "moderate", asset: ac.asset.id, pir: ac.pir.id }
           );
         }
-        note(ac, t, "off", "");
+        note2(ac, t, "off", "");
         ac.crew = null;
       },
       order(ac, o, t) {
@@ -4306,12 +4336,12 @@ Tracking ended (${why}). ${last}`
           crew.stoodDown = true;
           crew.heldAt = { lat: ac.lat, lon: ac.lon };
           say(t, "search_stopped", `${ac.asset.name} · ${ac.pir.id} · search stopped`, `Holding on analyst's order, ${Math.round(km(datumOf(ac, t), ac))} km from datum.`, { side: "blue", asset: ac.asset.id, pir: ac.pir.id });
-          note(ac, t, "held", `${ac.pir.id} · holding on order, no search`);
+          note2(ac, t, "held", `${ac.pir.id} · holding on order, no search`);
         } else if (o.crew === "datum") {
           crew.state = "datum";
           crew.stoodDown = true;
           say(t, "search_stopped", `${ac.asset.name} · ${ac.pir.id} · search stopped, returning to datum`, `Search stopped on analyst's order; returning to orbit the datum.`, { side: "blue", asset: ac.asset.id, pir: ac.pir.id });
-          note(ac, t, "datum", `${ac.pir.id} · at datum, no search`);
+          note2(ac, t, "datum", `${ac.pir.id} · at datum, no search`);
         } else if (o.crew === "search") begin(ac, t, "on order");
         else return "unknown word to the crew";
         return null;
@@ -4346,7 +4376,7 @@ Tracking ended (${why}). ${last}`
                 crew.search.end = "another aircraft holds a contact";
               }
               Object.assign(crew, { state: "look", since: t, looked: 0, following: true, target: null });
-              note(ac, t, "look", `${pir.id} · joining contact held by another aircraft`);
+              note2(ac, t, "look", `${pir.id} · joining contact held by another aircraft`);
             }
             crew.datum = est.datum.id;
             crew.frame = { datum: { lat: est.datum.lat, lon: est.datum.lon, at: est.datum.at }, course: est.course, kn: est.kn };
@@ -4363,7 +4393,7 @@ Tracking ended (${why}). ${last}`
           crew.following = false;
           crew.since = t;
           crew.looked = 0;
-          if (!sim.legacyWatch && crew.state === "look") note(ac, t, "look", pir.id + " · searching from last contact report");
+          if (!sim.legacyWatch && crew.state === "look") note2(ac, t, "look", pir.id + " · searching from last contact report");
         }
         if (crew.state === "exhausted") return false;
         if (t >= pir.deadline && !crew.hold) {
@@ -4411,7 +4441,7 @@ The estimate is dead-reckoned from that report.`,
           if (!sim.legacyWatch && (previouslyBlind !== !eye || expired !== !!hold.expired)) {
             hold.expired = expired;
             const status = eye ? "holding contact" : "reacquiring · last contact " + dtg(hold.last);
-            note(ac, t, "holding", pir.id + " · " + status + (expired ? " · LTIOV passed" : ""), { hold: hold.n });
+            note2(ac, t, "holding", pir.id + " · " + status + (expired ? " · LTIOV passed" : ""), { hold: hold.n });
           }
           return false;
         }
@@ -4464,7 +4494,7 @@ The estimate is dead-reckoned from that report.`,
             crew.state = "look";
             crew.since = t;
             crew.looked = 0;
-            if (!sim.legacyWatch) note(ac, t, "look", pir.id + (crew.following ? " · joining contact held by another aircraft" : " · search resumed at datum"));
+            if (!sim.legacyWatch) note2(ac, t, "look", pir.id + (crew.following ? " · joining contact held by another aircraft" : " · search resumed at datum"));
           }
         }
         const [found] = unexamined(ac, t, sensor, centre);
@@ -4985,9 +5015,9 @@ The estimate is dead-reckoned from that report.`,
       return { t, stage: redStageAt(world2, t).key, end: duration, tempo, capacity: world2.meta.red_capacity, budget: 1, seed, observations: obs };
     }
     function applyRed(t, snapshot, m) {
-      const n = sim.red.length + 1, source = snapshot.observations.find((o) => o.obs_id === m.provenance), spec = tempo.measures[m.type];
+      const n = sim.red.length + 1, source2 = snapshot.observations.find((o) => o.obs_id === m.provenance), spec = tempo.measures[m.type];
       const draw = (name) => minutes(between(spec[name], roll(seed, `red:${n}:${m.type}:${m.target}:${name}`)) * HOUR3);
-      const from2 = spec ? t + draw("ready") : source.start, until = spec ? from2 + draw("hours") : source.end;
+      const from2 = spec ? t + draw("ready") : source2.start, until = spec ? from2 + draw("hours") : source2.end;
       const row = { ...m, label: world2.doctrine.moves[m.type].label, effect: "", ordered: t, from: from2, until };
       const past = { action: m.type, target: m.target, t_used: t, from: from2, until };
       const window = `from ${dtg(from2)} until ${dtg(until)}`;
@@ -4999,22 +5029,22 @@ The estimate is dead-reckoned from that report.`,
         row.effect = `${m.target} downlink jammed ${window}.`;
       } else if (m.type === "SAT_INTERRUPTION") {
         const sat = world2.satellites.find((s) => s.id === m.target);
-        const back = Math.min(duration, source.start + world2.meta.sat_disable_hours * 3600);
-        const by = source.counter;
+        const back = Math.min(duration, source2.start + world2.meta.sat_disable_hours * 3600);
+        const by = source2.counter;
         sim.satOutages.push({
           sat: m.target,
           kind: sat.sensor === "EO" ? "dazzle" : "jam",
-          from: source.start,
-          passEnd: source.end,
+          from: source2.start,
+          passEnd: source2.end,
           until: back,
-          sector: source.sector,
+          sector: source2.sector,
           site: by?.site || null,
           siteName: by?.name || null
         });
-        row.effect = `${m.target} ${sat.sensor === "EO" ? "dazzled" : "jammed"} on its ${dtg(source.start)} pass${by ? " by the " + by.name : ""}; payload offline until ${dtg(back)}.`;
+        row.effect = `${m.target} ${sat.sensor === "EO" ? "dazzled" : "jammed"} on its ${dtg(source2.start)} pass${by ? " by the " + by.name : ""}; payload offline until ${dtg(back)}.`;
         const story = first(world2.narratives.SAT_INTERRUPTION?.[sat.sensor], (x) => x.fx === (sat.sensor === "EO" ? "dazzle" : "jam"));
         say(
-          source.end,
+          source2.end,
           "sat_interrupted",
           `${sat.name} · payload offline`,
           `Unavailable until ${dtg(back)}.
@@ -6248,6 +6278,20 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     return tracksLive(game2.world) ? fixesAt(game2.log.fixes.filter((f) => f.pir === pirId), t) : [];
   }
 
+  // orders.js
+  function assignment(game2, id, t, at = aircraftAt(game2.sim, id, t)) {
+    if (!at || at.lost) return null;
+    const tick = Math.floor(t / STEP) * STEP;
+    const next = game2.log.orders.findLast((o) => o.asset === id && !o.crew && o.t > tick && o.t <= t);
+    if (next) {
+      if (game2.sim.events.some((e) => e.kind === "fuel" && e.request === next.id))
+        return { stage: "recall", detail: "Returning for fuel" };
+      if (next.rtb) return { stage: "recall", detail: at.phase === "queued" ? "Launch cancellation requested" : "Recall requested" };
+      return { stage: "pending", pir: next.pir, profile: next.profile, detail: "Order accepted · starts " + hhmm(tick + STEP) };
+    }
+    return at.pir && ["queued", "transit", "station", "hold"].includes(at.phase) ? { pir: at.pir, profile: at.profile, stage: at.phase } : null;
+  }
+
   // src/reef-plan.js
   var onIsland = ([a, c]) => [-100 - a, 165 - c];
   var REAL_BEARING = 44.86;
@@ -6319,7 +6363,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     return t * t * (3 - 2 * t);
   };
   var arrive = (s) => 1 - (1 - smooth3(s)) ** 2;
-  var kindOf = (source, mode, profile = null) => isSatellite(source) || profile ? searchKind(source, profile, mode) : isRadar(mode) ? "radar" : "turret";
+  var kindOf = (source2, mode, profile = null) => isSatellite(source2) || profile ? searchKind(source2, profile, mode) : isRadar(mode) ? "radar" : "turret";
   function passWeight(pass, from2, t) {
     if (t < from2) return arrive((t - (from2 - AIM.lead)) / (AIM.lead - AIM.settle));
     if (t <= pass.end) return 1;
@@ -6395,22 +6439,22 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     const cueAt = cue ? subjectPoint(cue, t) : null, point = cue ? toward(idle, cueAt, km(idle, cueAt) * weight) : idle;
     return { point: { lat: point.lat, lon: point.lon }, idle: { lat: idle.lat, lon: idle.lon }, cue, cueAt: cueAt && { lat: cueAt.lat, lon: cueAt.lon }, weight, phase, from: at, profile, heading };
   }
-  function steerLimit(source, mode, profile = null) {
-    return AIM.steer[kindOf(source, mode, profile)];
+  function steerLimit(source2, mode, profile = null) {
+    return AIM.steer[kindOf(source2, mode, profile)];
   }
-  function clampSteer(source, mode, pan, profile = null) {
-    const limit = steerLimit(source, mode, profile), d = Math.hypot(pan.x, pan.z);
+  function clampSteer(source2, mode, pan, profile = null) {
+    const limit = steerLimit(source2, mode, profile), d = Math.hypot(pan.x, pan.z);
     return d <= limit ? { x: pan.x, z: pan.z } : { x: pan.x * limit / d, z: pan.z * limit / d };
   }
-  function lookFrom(world2, source, from2, mode, point, t, profile = null) {
+  function lookFrom(world2, source2, from2, mode, point, t, profile = null) {
     const a = lookAngles(point, from2), hours = t / 3600;
     const sun = sunElevation(point.lat, point.lon, Date.parse(world2.epoch) + t * 1e3), low = sun < (world2.meta.rules?.eo_min_sun_degrees ?? 10);
     let gsd;
-    if (isSatellite(source)) {
-      mode = source.sensor;
-      gsd = mode === "EO" ? source.gsd / Math.sin(Math.max(AIM.floor, a.elevation) * Math.PI / 180) ** 1.3 : source.gsd;
+    if (isSatellite(source2)) {
+      mode = source2.sensor;
+      gsd = mode === "EO" ? source2.gsd / Math.sin(Math.max(AIM.floor, a.elevation) * Math.PI / 180) ** 1.3 : source2.gsd;
     } else {
-      const sensor = sensorFor(source, mode) || profile && sensorFor(source, standardMode(world2, profile, point, t));
+      const sensor = sensorFor(source2, mode) || profile && sensorFor(source2, standardMode(world2, profile, point, t));
       mode = sensor?.mode || profile?.mode || "SAR";
       gsd = sensor ? sharpnessOf(sensor, a.slantKm, true) : profile?.gsd ?? 1;
     }
@@ -6428,37 +6472,37 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       cflos: radar2 ? 1 : cflos(cloud, a.elevation, world2.weather.cloud_aspect)
     };
   }
-  function steeredLook(world2, source, from2, base, pir, pan, t, profile = null) {
+  function steeredLook(world2, source2, from2, base, pir, pan, t, profile = null) {
     const cue = subjectPoint(pir, t);
     if (!pan || !pan.x && !pan.z) return { ...base, at: { lat: cue.lat, lon: cue.lon } };
     const at = toGeo(cue, pan.x, pan.z);
-    const here = lookFrom(world2, source, from2, base.mode, at, t, profile), keep = isRadar(base.mode) ? { gsd: base.gsd, tier: base.tier, niirs: base.niirs } : {};
+    const here = lookFrom(world2, source2, from2, base.mode, at, t, profile), keep = isRadar(base.mode) ? { gsd: base.gsd, tier: base.tier, niirs: base.niirs } : {};
     return { ...base, ...here, ...keep, at };
   }
-  function sightOf(world2, sim, source, t, { selected = null, pan = { x: 0, z: 0 }, field = null, size = { width: 1920, height: 1200 }, mode: wanted = null, gaze = null, feed = null } = {}) {
-    const orbital = isSatellite(source), available = targetsFor(world2, sim, source, t, wanted);
+  function sightOf(world2, sim, source2, t, { selected = null, pan = { x: 0, z: 0 }, field = null, size = { width: 1920, height: 1200 }, mode: wanted = null, gaze = null, feed = null } = {}) {
+    const orbital = isSatellite(source2), available = targetsFor(world2, sim, source2, t, wanted);
     const targets = feed === "range" ? available.filter((x) => t < x.pir.deadline) : available;
-    const aim = orbital ? satelliteAim(world2, sim, source, t, selected, new Set(targets.map((x) => x.pir.id))) : aircraftAim(world2, sim, source, t, selected, targets);
+    const aim = orbital ? satelliteAim(world2, sim, source2, t, selected, new Set(targets.map((x) => x.pir.id))) : aircraftAim(world2, sim, source2, t, selected, targets);
     if (!aim) return { ok: false, orbital, targets, aim: null };
     if (gaze && !orbital) {
-      const free = freeSight(world2, sim, source, t, aim, targets, gaze, size, wanted);
+      const free = freeSight(world2, sim, source2, t, aim, targets, gaze, size, wanted);
       if (free) return free;
     }
     const profile = aim.profile || null, chosen = aim.cue && aim.weight >= 1 ? targets.find((x) => x.pir.id === aim.cue.id) || null : null;
-    const mode = orbital ? source.sensor : chosen ? chosen.look.mode : null;
-    let steer = clampSteer(source, mode || wanted || profile?.mode, pan, profile);
+    const mode = orbital ? source2.sensor : chosen ? chosen.look.mode : null;
+    let steer = clampSteer(source2, mode || wanted || profile?.mode, pan, profile);
     if (!orbital && chosen && feed === "range") {
-      steer = clampAircraftPan(source, aim.from, chosen.look.mode, aim.cueAt, steer);
+      steer = clampAircraftPan(source2, aim.from, chosen.look.mode, aim.cueAt, steer);
     }
     let look, at;
     if (chosen) {
-      look = steeredLook(world2, source, aim.from, chosen.look, chosen.pir, steer, t, profile);
+      look = steeredLook(world2, source2, aim.from, chosen.look, chosen.pir, steer, t, profile);
       at = look.at;
     } else {
       at = steer.x || steer.z ? toGeo(aim.point, steer.x, steer.z) : aim.point;
-      look = { ...lookFrom(world2, source, aim.from, wanted, at, t, profile), dazzle: 0, jam: 0, ccd: false };
+      look = { ...lookFrom(world2, source2, aim.from, wanted, at, t, profile), dazzle: 0, jam: 0, ccd: false };
     }
-    const kind = kindOf(source, look.mode, profile), shape = Math.min(4, 3 * size.width / size.height);
+    const kind = kindOf(source2, look.mode, profile), shape = Math.min(4, 3 * size.width / size.height);
     const estimate3 = aim.cue?.aim ? aim.cue.aim(t) : null;
     const site = aim.cue ? Math.max(aim.cue.extent_m * shape / 4, estimate3 ? Math.min(AIM.wide[kind], AIM.cover * estimate3.radiusKm * 1e3 * Math.max(1, size.width / size.height)) : 0) : 0;
     const away = aim.cue ? km(aim.point, aim.cueAt) * 1e3 : Infinity;
@@ -6502,21 +6546,21 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     };
   }
   var FREE = { twilight: -6, ahead: 26 };
-  var turretOf = (source, mode = null) => isSatellite(source) ? null : mode && !isRadar(mode) && sensorFor(source, mode) || sensorFor(source, "EO") || sensorFor(source, "IR") || null;
-  var canGaze = (source) => !!turretOf(source);
+  var turretOf = (source2, mode = null) => isSatellite(source2) ? null : mode && !isRadar(mode) && sensorFor(source2, mode) || sensorFor(source2, "EO") || sensorFor(source2, "IR") || null;
+  var canGaze = (source2) => !!turretOf(source2);
   function lensOf(sensor, width) {
     const ifov = sensor.gsd / ((sensor.ref_km || 15) * 1e3);
     return { ifov, narrowest: Math.min(LIMITS.wide, ifov / 3 * width * 180 / Math.PI), widest: LIMITS.wide };
   }
-  function freeSight(world2, sim, source, t, aim, targets, gaze, size, wanted) {
-    const standing = wanted || aim.profile?.mode;
-    if (!standing || isRadar(standing) || !canGaze(source)) return null;
+  function freeSight(world2, sim, source2, t, aim, targets, gaze, size, wanted) {
+    const standing2 = wanted || aim.profile?.mode;
+    if (!standing2 || isRadar(standing2) || !canGaze(source2)) return null;
     const from2 = aim.from, sunHere = sunElevation(from2.lat, from2.lon, Date.parse(world2.epoch) + t * 1e3), profile = aim.profile;
-    const day = sunHere > FREE.twilight, mode = wanted || (day && sensorFor(source, "EO") ? "EO" : sensorFor(source, "IR") ? "IR" : "EO");
-    const lens = lensOf(turretOf(source, mode), size.width), clamp3 = (v, a, b) => Math.max(a, Math.min(b, v));
+    const day = sunHere > FREE.twilight, mode = wanted || (day && sensorFor(source2, "EO") ? "EO" : sensorFor(source2, "IR") ? "IR" : "EO");
+    const lens = lensOf(turretOf(source2, mode), size.width), clamp3 = (v, a, b) => Math.max(a, Math.min(b, v));
     if (gaze.locked) gaze = { ...gaze, yaw: aim.heading, pitch: 0 };
     const free = { lat: from2.lat, lon: from2.lon, alt: from2.alt * 1e3, yaw: (gaze.yaw % 360 + 360) % 360, pitch: clamp3(gaze.pitch, LIMITS.down, LIMITS.up), fov: clamp3(gaze.fov, lens.narrowest, lens.widest), ifov: lens.ifov };
-    const at = anchorOf(free), base = lookFrom(world2, source, from2, mode, at, t, profile), fx = effectsAt(sim, t);
+    const at = anchorOf(free), base = lookFrom(world2, source2, from2, mode, at, t, profile), fx = effectsAt(sim, t);
     const reach = groundRange(free.alt, free.pitch), slant = Number.isFinite(reach) ? Math.hypot(reach, free.alt) : Infinity;
     const across = 2 * Math.tan(free.fov * Math.PI / 360) * Math.min(slant, 4e5), look = { ...base, mode, gsd: lens.ifov * Math.min(slant, 4e5), dazzle: 0, jam: 0, ccd: false, dark: false };
     return {
@@ -6547,7 +6591,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         zoom: 1,
         free,
         flare: null,
-        own: source.id,
+        own: source2.id,
         scenes: world2.pirs.map((pir) => ({ pir, ccd: fx.ccd.has(pir.sector) && !!pir.deceivable }))
       }
     };
@@ -6581,10 +6625,10 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     };
   }
   var refOf = (pir, shot) => shot.ref || { lat: pir.lat, lon: pir.lon };
-  function exposureOf(world2, sim, source, t, sight2, size, visible) {
+  function exposureOf(world2, sim, source2, t, sight2, size, visible) {
     const offer = (x) => {
       const ref = subjectPoint(x.pir, t), own = x.pir.id === sight2.chosen.pir.id, offset = own ? sight2.steer : toLocal(ref, sight2.at);
-      const look = own ? sight2.look : sightOf(world2, sim, source, t, { selected: x.pir.id, pan: offset, field: sight2.field, size, mode: sight2.mode, feed: sight2.feed }).look, frame = exposureFrame(sight2, x.pir);
+      const look = own ? sight2.look : sightOf(world2, sim, source2, t, { selected: x.pir.id, pan: offset, field: sight2.field, size, mode: sight2.mode, feed: sight2.feed }).look, frame = exposureFrame(sight2, x.pir);
       if (!own && (!look.at || km(look.at, sight2.at) > 0.05)) return null;
       const view = { ...sight2.view, ...look, at: sight2.at, ...frame, flare: look.dazzle ? { lat: ref.lat, lon: ref.lon } : null };
       return { pir: x.pir, look, offset, frame, view, seen: visible(view, x.pir), ref: x.pir.aim || SUBJECT[x.pir.key] ? { lat: ref.lat, lon: ref.lon } : null };
@@ -6606,9 +6650,9 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   var degrees = 180 / Math.PI;
   var bearing2 = (p) => Math.atan2(p.y + 68, p.x - 35) * degrees - 90;
   var start = (a) => a.movement.approach ?? a.movement.taxi;
-  function followTraffic(world2, sim, t, source, point, poses) {
+  function followTraffic(world2, sim, t, source2, point, poses) {
     if (!["hold", "parked"].includes(point.phase) || !poses.length) return;
-    const base = source.home.id, move = flightAt(world2, sim, source, t)?.movement;
+    const base = source2.home.id, move = flightAt(world2, sim, source2, t)?.movement;
     const untilTaxi = (move?.release ?? move?.taxi ?? Infinity) - t;
     const turn4 = ease(untilTaxi / 12), pullback = ease((untilTaxi - 12) / 6);
     const traffic = trafficAt(world2, sim, t, base).sort((a, b) => start(b) - start(a));
@@ -7636,6 +7680,235 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       aircraft: { lost, damaged, total: aircraft.length }
     };
   }
+  function groundTruth(pir) {
+    return {
+      reading: pir.reading,
+      variant: pir.variant,
+      truth: pir.truth,
+      label: pir.truth_label || (pir.variant === "true" ? "As the requirement feared" : ""),
+      finding: pir.finding,
+      twist: pir.variant !== "true"
+    };
+  }
+
+  // src/outbrief-picture.js
+  var clock = (t) => dtg(t).slice(3);
+  var names = { radar: "Radar", satellite: "Satellite", MALE: "MALE", HALE: "HALE" };
+  var source = (r) => names[r.source] || r.source;
+  var percent = (n) => Math.round(n * 100) + "%";
+  var activities = {
+    radar: "Radar contacts",
+    satellite: "Satellite looks",
+    airfield: "Airfield looks"
+  };
+  function pictureHistory(watch, end) {
+    if (!watch?.reviews?.length) return [];
+    const reports = watch.reports.filter((r) => r.noticed <= end && r.t <= r.noticed).slice().sort((a, b) => a.noticed - b.noticed || a.t - b.t);
+    const byId = new Map(reports.map((r) => [r.id, r]));
+    let cursor = 0;
+    return watch.reviews.filter((r) => r.t <= end).map((review) => {
+      const news = [];
+      while (cursor < reports.length && reports[cursor].noticed <= review.t)
+        news.push(reports[cursor++]);
+      const forecast = review.forecast.map((p) => {
+        const basis = p.reports.map((id) => byId.get(id)).filter((r) => r && r.noticed <= review.t);
+        return { ...p, basis };
+      }).filter((p) => p.basis.length);
+      return { t: review.t, forecast, news, patrols: review.patrols };
+    });
+  }
+  function note(r, world2) {
+    const place2 = r.base ? world2.bases[r.base]?.name || r.base : "sector " + r.sector;
+    const seen = r.count === 0 ? "no aircraft" : r.count + " aircraft";
+    return source(r) + " saw " + seen + (r.base ? " at " : " in ") + place2 + " at " + clock(r.t) + ". Report received " + clock(r.noticed) + ".";
+  }
+  function graph(world2, history, esc2) {
+    const start2 = 113, width = 640, y = 31, dy = 21;
+    const offset = (t) => start2 + width * t / world2.duration;
+    const labels = Object.keys(world2.sectors).sort();
+    const height = y + dy * (labels.length + 3) + 7;
+    const guides = Array.from({ length: 7 }, (_, i) => {
+      const t = i * world2.duration / 6, x = offset(t);
+      return `<path d="M${x} 21 V${height - 5}" stroke="currentColor" opacity=".21"/>
+      <text x="${x}" y="13" text-anchor="middle">${clock(t)}</text>`;
+    });
+    const bands = labels.map((id, i) => {
+      const row = y + dy * i;
+      return `<text x="0" y="${row + 4}">Sector ${esc2(id)}</text>
+      <rect x="${start2}" y="${row - 7}" width="${width}" height="14" fill="currentColor" opacity=".07"/>` + history.map(({ t, forecast }, j) => {
+        const p = forecast.find((a) => a.sector === id);
+        if (!p) return "";
+        const w = Math.max(1, offset(history[j + 1]?.t ?? world2.duration) - offset(t) - 1);
+        const title = clock(t) + " · " + percent(p.confidence) + " · " + p.basis.map((r) => note(r, world2)).join(" ");
+        return `<rect x="${offset(t)}" y="${row - 7}" width="${w}" height="14" fill="#e47c5c" opacity="${0.15 + p.confidence * 0.85}"><title>${esc2(title)}</title></rect>`;
+      }).join("");
+    });
+    const observations = history.flatMap((h) => h.news);
+    const looks = Object.entries(activities).map(([id, name], i) => {
+      const row = y + dy * (labels.length + i);
+      const hits = observations.filter((r) => id === "airfield" ? r.base : r.source === id && (id !== "radar" || r.count));
+      return `<text x="0" y="${row + 4}">${name}</text>
+      <path d="M${start2} ${row} h${width}" stroke="currentColor" opacity=".18"/>` + hits.map((r) => `<circle cx="${offset(r.noticed)}" cy="${row}" r="3" stroke="#459fae" fill="${r.count ? "#459fae" : "none"}"><title>${esc2(note(r, world2))}</title></circle>`).join("");
+    });
+    return `<svg class="ob-history" viewBox="-2 0 778 ${height}" width="100%" role="img" aria-label="Red estimates by sector and incoming observations in watch time">
+    <g fill="currentColor" font-family="monospace" font-size="11">${guides.join("")}${bands.join("")}${looks.join("")}</g></svg>`;
+  }
+  function pictureHtml(world2, watch, esc2) {
+    const history = pictureHistory(watch, world2.duration);
+    if (!history.length) return "";
+    const entries = [];
+    let before = null;
+    for (const { t, forecast, patrols } of history) {
+      const lead = forecast[0];
+      const change = lead?.sector !== before?.sector;
+      if (change || patrols.length) {
+        const plot = lead ? "Sector " + lead.sector + " · " + percent(lead.confidence) : "No current lead";
+        const evidence = lead?.basis.map((r) => note(r, world2)).join(" ") || "Confidence fell below the reporting threshold.";
+        const moves = patrols.map((m) => m.id + (m.reason === "investigate" ? " moved in to investigate sector " : " resumed patrol in sector ") + m.sector + ".");
+        entries.push(`<tr><td>${clock(t)}</td><td>${esc2(plot)}</td><td>${esc2(evidence)}${moves.length ? `<small>${esc2(moves.join(" "))}</small>` : ""}</td></tr>`);
+      }
+      before = lead;
+    }
+    const reports = history.reduce((sum, r) => sum + r.news.length, 0);
+    const line = entries.length ? `<details><summary>Review changes in Red’s estimate and patrol routes (${entries.length})</summary>
+      <table><thead><tr><th>Review</th><th>Leading estimate</th><th>Evidence and patrol changes</th></tr></thead>
+      <tbody>${entries.join("")}</tbody></table></details>` : "<p>No sector stood out as a likely destination during the watch.</p>";
+    return `<div class="ob-picture"><h4>Where Red expected Blue aircraft</h4>
+    <p>The commander received ${reports} reports by the last review. A drop in the aircraft count at a base could suggest a departure. Red had to infer the destination. Confidence faded as observations aged.</p>
+    <div class="ob-history-scroll">${graph(world2, history, esc2)}</div>
+    <p>Brighter orange means higher confidence. Dots mark when reports arrived. Hollow circles mark looks that found no aircraft.</p>
+    ${line}</div>`;
+  }
+
+  // outbrief.js
+  function stagesOf(world2, sim) {
+    const at = redStages(world2), edges = [0, at.blind, at.deny, world2.duration];
+    return world2.doctrine.stages.slice(0, 3).map((st, i) => ({ ...st, from: edges[i], until: edges[i + 1], orders: sim.red.filter((r) => r.stage === st.key) }));
+  }
+  var esc = (s) => String(s ?? "").replaceAll("\0", "�").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  var STATE = { STRONG: "Strong: identified at the level asked", MODERATE: "Moderate: identified, below the level asked", WEAK: "Weak: detected, not identified", NONE: "None" };
+  function priorityBadge(pir) {
+    const rank = esc(pir.priority);
+    return `<span class="wf-priority p${rank}" title="Priority 1 is highest. The PIR number identifies the requirement.">Priority ${rank}</span>`;
+  }
+  var way = (course3, kn) => kn < STOPPED_KN ? "drifting, " + kn.toFixed(1) + " kt" : `${String(Math.round(course3) % 360).padStart(3, "0")}° at ${kn.toFixed(1)} kt`;
+  function trackHtml(world2, game2, pir, t) {
+    const v = trackReview(world2, game2.log.fixes || [], game2.log.shots, pir, t);
+    if (!v) return "";
+    const sim = game2.sim, name = (id) => findCollector(world2, id)?.name || id;
+    const holds = sim.holds.filter((h) => h.pir === pir.id && h.from <= t).map((h) => {
+      const mine = sim.contacts.filter((c) => c.hold === h.n && c.t <= t), first2 = mine[0], last = mine.at(-1);
+      if (!first2) return null;
+      const truth = (c) => {
+        const s = trackState(pir.track, c.at);
+        return { lat: s.lat, lon: s.lon };
+      };
+      return { ...h, first: first2, last, reports: mine.length, firstTruth: truth(first2), missKm: km(first2, truth(first2)) };
+    }).filter(Boolean);
+    const all = [...v.points, ...v.reports, ...v.fixes, ...holds.map((h) => h.first)], lat0 = (Math.min(...all.map((p) => p.lat)) + Math.max(...all.map((p) => p.lat))) / 2, lon0 = (Math.min(...all.map((p) => p.lon)) + Math.max(...all.map((p) => p.lon))) / 2;
+    const k = Math.cos(lat0 * Math.PI / 180), xy = (p) => [(p.lon - lon0) * 111.19 * k, -(p.lat - lat0) * 111.19];
+    const span2 = Math.max(20, ...all.map((p) => Math.abs(xy(p)[0])), ...all.map((p) => Math.abs(xy(p)[1]) * 1.6)) * 1.15, W = 560, H = 350, sc = W / 2 / span2;
+    const at = (p) => {
+      const [x, y] = xy(p);
+      return [(W / 2 + x * sc).toFixed(1), (H / 2 + y * sc).toFixed(1)];
+    };
+    const bar = [5, 10, 20, 50, 100, 200].reduce((a, b) => b * sc <= 140 ? b : a, 5);
+    const svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="True track of ${esc(pir.id)} with the reports and fixes" style="max-width:100%;height:auto;background:#0b1c26;border:1px solid #2c4756">
+    <polyline points="${v.points.map((p) => at(p).join(",")).join(" ")}" fill="none" stroke="#ff8f7c" stroke-width="2"/>
+    ${v.points.filter((p) => p.t % 10800 === 0).map((p) => {
+      const [x, y] = at(p);
+      return `<circle cx="${x}" cy="${y}" r="3" fill="#ff8f7c"/><text x="${+x + 6}" y="${+y - 5}" fill="#ffc9bf" font-size="10" font-family="ui-monospace,monospace">${dtgOf(p.t).slice(3)}</text>`;
+    }).join("")}
+    ${v.reports.map((r) => {
+      const [x, y] = at(r), [tx, ty] = at(r.truth);
+      return `<line x1="${x}" y1="${y}" x2="${tx}" y2="${ty}" stroke="#f1d2a0" stroke-width="1" stroke-dasharray="3 3"/><path d="M${x} ${+y - 6}l6 11h-12z" fill="none" stroke="#f1d2a0" stroke-width="1.5"/>`;
+    }).join("")}
+    ${v.fixes.map((f) => {
+      const [x, y] = at(f), [tx, ty] = at(f.truth), c = f.sound ? "#9dff7a" : "#ffffff";
+      return `<line x1="${x}" y1="${y}" x2="${tx}" y2="${ty}" stroke="${c}" stroke-width="1" stroke-dasharray="2 3"/><path d="M${+x - 5} ${+y - 5}l10 10m0-10l-10 10" stroke="${c}" stroke-width="2"/>`;
+    }).join("")}
+    <line x1="14" y1="${H - 14}" x2="${14 + bar * sc}" y2="${H - 14}" stroke="#cfdde4" stroke-width="2"/><text x="14" y="${H - 20}" fill="#cfdde4" font-size="10" font-family="ui-monospace,monospace">${bar} km</text>
+    ${holds.map((h) => {
+      const [x, y] = at(h.first), c = h.subject ? "#75dcff" : "#ffffff";
+      return `<path d="M${x} ${+y - 6}l6 6l-6 6l-6-6z" fill="none" stroke="${c}" stroke-width="1.8"/>` + (h.last !== h.first ? (([lx, ly]) => `<line x1="${x}" y1="${y}" x2="${lx}" y2="${ly}" stroke="${c}" stroke-width="1" stroke-dasharray="1 3"/>`)(at(h.last)) : "");
+    }).join("")}
+    <text x="${W - 12}" y="16" fill="#cfdde4" font-size="10" text-anchor="end" font-family="ui-monospace,monospace">N ↑ · true track ─ · report △ · your fix ✕ · crew's contact ◇</text></svg>`;
+    const rows = [
+      ...v.reports.map((r) => ({ t: r.received, html: `<tr><td>${dtg(r.received)}</td><td>Report ${esc(r.id)}: the subject at ${dtgOf(r.t)}</td><td>${r.missKm.toFixed(1)} km from where it was</td>
+      <td>reported ${r.kn < STOPPED_KN ? "no way on" : `${esc(String(r.course).padStart(3, "0"))}° at ${esc(r.kn)} kt`}; over the three hours before it had made good ${way(r.trueCourse, r.trueKn)}</td></tr>` })),
+      ...v.fixes.map((f) => ({ t: f.t, html: `<tr><td>${dtg(f.t)}</td><td>Your fix on ${esc(f.shot)}, exposed ${dtg(f.at)}</td><td>${f.missKm.toFixed(1)} km from where it was</td><td>${f.sound ? "on the subject" : "<b>a mark on empty sea</b>: it misled your estimate"}</td></tr>` })),
+      ...holds.map((h) => ({ t: h.from, html: `<tr><td>${dtg(h.from)}</td><td>${esc(name(h.asset))}'s crew held a contact${h.until != null && h.until <= t ? ` until ${dtg(h.until)}` : " to the end"}: ${h.reports} contact report${h.reports === 1 ? "" : "s"}</td>
+      <td>${h.subject ? `${h.missKm.toFixed(1)} km from where it was` : `${h.missKm.toFixed(0)} km from the subject`}</td><td>${h.subject ? "the subject; found with " + esc(SENSOR_WORDS[h.foundBy] || "its sensor") + ", examined " + (h.by === "turret" ? "with the turret" : "by radar alone") : "<b>not the subject</b>: neutral vessels close together, taken by radar alone for the group reported" + (h.end === "overruled" ? "; you overruled the crew" : h.end === "parted" ? "; given up when they parted" : h.end === "report" ? "; given up on a new locating report" : "")}</td></tr>` })),
+      ...sim.rejections.filter((r) => r.pir === pir.id && r.t <= t).map((r) => ({ t: r.t, html: `<tr><td>${dtg(r.t)}</td><td>${esc(name(r.asset))}'s crew examined a contact and passed it over</td><td>${km(r, trackState(pir.track, r.t)).toFixed(0)} km from the subject</td><td>neutral vessels close together, not in company</td></tr>` })),
+      ...v.shots.map((s) => ({ t: s.t, html: `<tr><td>${dtg(s.t)}</td><td>Exposure ${esc(s.id)}</td><td></td><td>the subject was making ${way(s.course, s.kn)}: ${esc(s.answers.course)}, ${esc(s.answers.speed)}</td></tr>` }))
+    ].sort((a, b) => a.t - b.t);
+    return `<div class="ob-track"><small style="display:block">WHERE IT REALLY WENT · ${dtgOf(v.from)} TO ${dtg(v.to)}</small>${svg}
+    <p class="wf-explainer">${v.fixes.length ? `You held ${v.fixes.length} fix${v.fixes.length === 1 ? "" : "es"}, ${v.fixes.filter((f) => f.sound).length} on the subject.` : "You made no fix on this subject."}
+      ${holds.length ? `Aircraft crews held ${holds.length} contact${holds.length === 1 ? "" : "s"}, ${holds.filter((h) => h.subject).length} of them the subject. A crew's contact report places a contact; it is not a fix of yours and identifies nothing.` : ""}
+      Legs: ${v.legs.map((l) => `${dtgOf(l.t).slice(3)} ${way(l.course, l.kn)}`).join("; ")}.</p>
+    <table class="ob-shots"><thead><tr><th>When</th><th>What you held</th><th>Position</th><th>Course and speed</th></tr></thead><tbody>${rows.map((r) => r.html).join("")}</tbody></table></div>`;
+  }
+  function outbriefHtml(world2, game2, t) {
+    const a = assess(world2, game2, t), sim = game2.sim;
+    const groups2 = [...new Set(a.components.map((c) => c.group))];
+    const score = `<section class="ob-score"><div class="ob-total"><strong>${a.score}</strong><span>/ 100</span><b>${esc(a.band)}</b></div>
+    <div class="ob-split"><span>Analytic tradecraft <b>${a.tradecraft} / 60</b></span><span>Collection management <b>${a.collection} / 40</b></span></div>
+    ${groups2.map((g) => `<table><caption>${esc(g)}</caption><tbody>${a.components.filter((c) => c.group === g).map((c) => `<tr><td><b>${esc(c.name)}</b><small>${esc(c.standard)} · ${esc(c.measures)}</small></td><td><i style="--rate:${Math.round(c.rate * 100)}%"></i></td><td>${c.points} / ${c.weight}</td><td>${esc(c.detail)}</td></tr>`).join("")}</tbody></table>`).join("")}
+    <p class="wf-explainer">Each report is judged against what the imagery it cites can support, never against ground truth the analyst could not have seen. The weights are a design choice of the trainer, not part of any standard.</p></section>`;
+    const reqs = a.requirements.map((r) => {
+      const truth = groundTruth(r.pir), rep = r.latest;
+      const parted = r.pir.parts || null, words = parted ? { [parted.fixed.id]: parted.fixed.name, [parted.moving.id]: parted.moving.name } : null, subject = parted ? sim.pirs.find((p) => p.of === r.pir.id) : null;
+      const shots = r.shots.map((s) => {
+        const sup = supportOf(r.pir, s), asset = findCollector(world2, s.asset), grade = s.finding ? gradeSheet(world2, game2, r.pir, s) : null;
+        const byPart = sup.parts ? Object.entries(sup.parts).filter(([, v]) => v.level !== "none").map(([id, v]) => `${esc(words[id])}: <b>${esc(v.level)}</b>`).join("; ") : "";
+        return `<tr><td>${esc(s.id)}${parted ? `<small> of ${esc(partOfShot(world2, s))}</small>` : ""}</td><td>${esc(asset?.name || s.asset)} · ${esc(s.mode)}</td><td>${dtg(s.t)}</td><td>${s.gsd.toFixed(2)} m · ${esc(TIER_TEXT[tierOf(s.gsd)])}</td>
+        <td>${byPart || `<b>${esc(sup.level)}</b>`}${sup.why ? " · " + esc(sup.why) : ""}${s.fx?.ccd ? " · CCD" : ""}${s.fx?.dazzle ? " · dazzled" : ""}${s.fx?.jam ? " · jammed" : ""}</td>
+        <td>${grade ? Math.round(grade.rate * 100) + "% of worksheet" : "not exploited"}</td></tr>`;
+      }).join("");
+      const best = r.shots.map((s) => supportOf(r.pir, s)).sort((x, y) => ["none", "detect", "identify", "classify", "target"].indexOf(y.level) - ["none", "detect", "identify", "classify", "target"].indexOf(x.level))[0];
+      const key = best ? answerKey(r.pir, { level: "target", deceived: false }) : [];
+      return `<article class="ob-req ${truth.twist ? "twist" : ""}"><header><b>${esc(r.pir.id)}</b>${priorityBadge(r.pir)}<span>${esc(r.pir.title)}</span><time>LTIOV ${dtg(r.pir.deadline)}</time></header>
+      <h4>${esc(r.pir.question)}</h4>
+      <div class="ob-truth"><small>WHAT WAS REALLY THERE${truth.twist ? " · NOT WHAT THE QUESTION ASSUMED" : ""}</small><p>${esc(truth.truth)}</p><p class="ob-finding">A clear image at the sharpness asked shows: ${esc(truth.finding)}</p>
+        <p class="ob-key">${key.map((k) => `<span>${k.part ? `<i>${esc(words[k.part])}</i> · ` : ""}${esc(k.prompt)}: <b>${esc(k.determinable ? k.answer : "nothing was there to show")}</b></span>`).join("")}</p>
+        ${parted ? `<p class="ob-parts">Asked in two parts. ${[parted.fixed.id, parted.moving.id].map((id) => {
+        const shown = parted.shows[id], got = r.state.parts?.[id];
+        return `<b>${esc(words[id][0].toUpperCase() + words[id].slice(1))}</b>: ${!shown ? id === parted.moving.id && subject?.absent ? "nothing was there; no image could show it, and none was needed" : "by itself it settled nothing" : `by itself it supports "${esc(READINGS[shown.reading].label)}"${shown.sure ? " and settles that" : ", probable at most"}`}; ${got?.identified.length ? "you identified it" : got?.seen.length ? "you imaged it and could not identify it" : "you held no image of it"}.`;
+      }).join(" ")}
+          ${r.state.complete ? "The parts you held answer the requirement together." : r.state.missing ? `You held part of the answer: the requirement is half satisfied.` : ""}</p>` : ""}</div>
+      <div class="ob-yours"><small>YOUR REPORT</small><p>${rep ? (rep.action === "WITHHOLD" ? "Withheld." : `<b>${esc(READINGS[rep.reading]?.label)}</b>, ${esc(rep.certainty?.toLowerCase())}. `) + esc(r.delivery) + "." : "No report filed."}
+        ${rep && rep.action !== "WITHHOLD" ? rep.reading === r.pir.reading ? ' <i class="ok">Matches the ground truth.</i>' : ' <i class="miss">The ground truth was: ' + esc(READINGS[r.pir.reading].label) + ".</i>" : ""}</p>
+        <p>Imagery held by the deadline: <b>${esc(STATE[r.state.state])}</b>.</p>
+        ${(r.review?.notes || []).length ? `<ul>${r.review.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}</div>
+      ${trackHtml(world2, game2, subject || r.pir, t)}
+      ${shots ? `<table class="ob-shots"><thead><tr><th>Image</th><th>Collector</th><th>Collected</th><th>Sharpness</th><th>What it could support</th><th>Your exploitation</th></tr></thead><tbody>${shots}</tbody></table>` : '<p class="wf-empty">No imagery was collected.</p>'}
+    </article>`;
+    }).join("");
+    const red = `<section class="ob-red"><h3>The Red Cell: what the commander did, and why</h3><p class="wf-explainer">${esc(world2.doctrine.commander.role)}. ${esc(world2.doctrine.commander.objective)}</p>
+    <p class="wf-explainer">Red reviewed the situation ${esc(sim.reviews)} times during the watch and could prepare or carry out ${esc(world2.meta.red_capacity)} measures at once. The times below show when the commander issued each order. Its effects begin after a delay.</p>
+    ${pictureHtml(world2, sim.redWatch, esc)}
+    ${stagesOf(world2, sim).map((st) => `<article><header><b>${esc(st.name)} · ${dtg(st.from)} to ${dtg(st.until)}</b><span>${st.orders.length} order${st.orders.length === 1 ? "" : "s"}</span></header><p>${esc(st.intent)}</p>
+      ${st.orders.length ? `<p class="ob-est">${st.orders[0].estimate.lines.map(esc).join(" ")}</p>` : ""}
+      <ul>${st.orders.flatMap((p) => p.moves.map((m) => `<li><b>${dtg(p.t).slice(3)} · ${esc(m.label)}</b> · ${esc(String(m.target))}<small>${esc(m.rationale)}</small><i>${esc(m.effect)}</i></li>`)).join("") || "<li>No order.</li>"}</ul></article>`).join("")}
+    <p class="wf-explainer">Red also followed public orbits, its own forces and the channels used for Blue reports. Doctrine draws on ${world2.doctrine.sources.map(esc).join(", ")}.</p></section>`;
+    const losses = sim.events.filter((e) => ["aircraft_lost", "aircraft_damaged", "turned_away"].includes(e.kind));
+    const air = losses.length ? `<section class="ob-air"><h3>Aircraft</h3><ul>${losses.map((e) => `<li><time>${dtg(e.t)}</time> <b>${esc(e.title)}</b> ${esc(e.detail)}${e.risk ? `<small>${esc(e.risk.why)}</small>` : ""}</li>`).join("")}</ul></section>` : "";
+    return score + `<section class="ob-reqs"><h3>Every requirement against what was really there</h3>${reqs}</section>` + air + red;
+  }
+  function printableOutbrief(world2, game2, t) {
+    if (t !== world2.duration) throw new Error("The watch is still running.");
+    const reports = reportsAt(game2, t).reverse().map((r) => `<article><h4>${esc(r.id)} · ${esc(r.pir)} · ${dtg(r.t)}</h4><pre>${esc(r.text)}</pre></article>`).join("");
+    return `<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>Watchfloor outbrief · seed ${esc(world2.seed)}</title><style>
+    .ob-picture{break-inside:avoid}.ob-picture summary{cursor:pointer}.ob-picture td{vertical-align:top}
+    body{font:14px/1.5 system-ui,sans-serif;max-width:980px;margin:32px auto;padding:0 20px;color:#14202a}h1{font-size:22px}h3{margin-top:28px;border-bottom:1px solid #c8d3da;padding-bottom:4px}
+    table{border-collapse:collapse;width:100%;margin:10px 0}td,th{border-bottom:1px solid #dbe3e8;padding:5px 8px;text-align:left;vertical-align:top;font-size:13px}caption{text-align:left;font-weight:700;margin-top:10px}
+    small{display:block;color:#5b6b76}.ob-total strong{font-size:44px}.ob-req{border:1px solid #c8d3da;padding:12px 16px;margin:12px 0;break-inside:avoid}.ob-req.twist{border-color:#b8862e}
+    .ob-req header{display:flex;gap:10px;align-items:baseline}.ob-req time{margin-left:auto}.ob-truth{background:#f3f6f8;padding:8px 12px;margin:8px 0}.ob-key span{display:block}
+    i.ok{color:#1d7a46}i.miss{color:#a13a2a}.ob-red li i{display:block;color:#5b6b76}pre{overflow-wrap:anywhere;white-space:pre-wrap;background:#f3f6f8;padding:10px;font-size:12px}td i{display:block;height:6px;background:#2f7f8d;width:var(--rate)}
+    .wf-explainer{color:#5b6b76}</style><h1>Watchfloor · Operation CORAL SENTRY · outbrief</h1>
+    <p>${esc(world2.meta.classification)} · seed ${esc(world2.seed)} · ${esc(world2.meta.load)} load · weather: ${esc(world2.meta.weather_pattern)} · through ${dtg(t)} · all imagery computer-generated</p>
+    ${outbriefHtml(world2, game2, t)}<h3>Reports as filed</h3>${reports || "<p>None.</p>"}</html>`;
+  }
 
   // src/feed-access.js
   var INITIAL_CLIMB_SECONDS = 60;
@@ -7645,14 +7918,14 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     if (flight.phase === "climb") return t < flight.movement?.lift + INITIAL_CLIMB_SECONDS;
     return flight.phase === "descent" && flight.movement?.down - t <= FLIGHT.initialClimb;
   }
-  function aircraftAccess(world2, source, at, pir, t, reach) {
+  function aircraftAccess(world2, source2, at, pir, t, reach) {
     if (!at?.airborne || at.damaged || at.lost || t < pir.issued || t >= pir.deadline || km(at, aimPoint(pir, t)) > reach) return null;
     const target = { ...pir, isar_target: pir.isar_identifies };
-    const through = (mode) => aircraftLook(world2, source, at, at.profile, target, t, mode);
+    const through = (mode) => aircraftLook(world2, source2, at, at.profile, target, t, mode);
     const usual = through(null);
     let best = usual.ok ? usual : null;
     if (!best || best.dark || best.mode === "ISAR" && !target.isar_target) {
-      for (const sensor of sensorsOf(source)) {
+      for (const sensor of sensorsOf(source2)) {
         if (sensor.mode === usual.mode) continue;
         const other = through(sensor.mode);
         if (other.ok && !other.dark && (!best || best.dark || other.gsd < best.gsd)) best = other;
@@ -7661,19 +7934,19 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     if (best && severe(world2.weather, at.lat, at.lon, t / 3600)) return { ok: false, reason: "weather" };
     return best;
   }
-  function feedAccess(world2, sim, source, t, preferred = null, candidates3 = null) {
-    const at = isSatellite(source) ? null : aircraftAt(sim, source.id, t);
+  function feedAccess(world2, sim, source2, t, preferred = null, candidates3 = null) {
+    const at = isSatellite(source2) ? null : aircraftAt(sim, source2.id, t);
     const result = (state, live, pir = null, mode = null) => ({ state, live, pir, mode, at });
-    if (isSatellite(source)) return result("satellite", true);
+    if (isSatellite(source2)) return result("satellite", true);
     if (!at || at.lost) return result("lost", false);
     if (at.damaged) return result("damaged", false);
-    if (localFlight(flightAt(world2, sim, source, t), t)) return result("airfield", true);
+    if (localFlight(flightAt(world2, sim, source2, t), t)) return result("airfield", true);
     if (at.airborne && at.alt > 0.05) {
-      const reach = longestReach(source);
+      const reach = longestReach(source2);
       const rank = (p) => p.id === preferred ? 0 : p.id === at.pir ? 1 : 2;
       const targets = candidates3 ? candidates3.slice() : targetsAt(sim, t);
       for (const p of targets.sort((a, b) => rank(a) - rank(b))) {
-        const access = aircraftAccess(world2, source, at, p, t, reach);
+        const access = aircraftAccess(world2, source2, at, p, t, reach);
         if (access?.reason === "weather") return { ...result("transit", false), weather: true };
         if (access?.ok) return { ...result("range", true, p.id, access.mode), dark: !!access.dark };
       }
@@ -8511,16 +8784,16 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
   function dimensions(req) {
     return { width: req.width > 0 ? req.width : 1920, height: req.height > 0 ? req.height : 1080 };
   }
-  function sight(game2, source, p, t, req) {
-    const { world: world2, sim } = game2, access = feedAccess(world2, sim, source, t, p?.id);
-    const orbital = isSatellite(source);
-    const unavailable = orbital && satelliteStatus(world2, sim, source, t);
-    const mode = req.mode && carries(source, req.mode) ? req.mode : access.mode;
+  function sight(game2, source2, p, t, req) {
+    const { world: world2, sim } = game2, access = feedAccess(world2, sim, source2, t, p?.id);
+    const orbital = isSatellite(source2);
+    const unavailable = orbital && satelliteStatus(world2, sim, source2, t);
+    const mode = req.mode && carries(source2, req.mode) ? req.mode : access.mode;
     const selected = access.pir ?? p?.id;
     const base = {
-      asset: source.id,
+      asset: source2.id,
       pir: selected,
-      mode: mode || modesOf(source)[0],
+      mode: mode || modesOf(source2)[0],
       orbital,
       state: access.state,
       live: access.live && !unavailable?.down,
@@ -8531,7 +8804,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       return { base: { ...base, reason: unavailable?.why || (access.weather ? "weather" : access.state) } };
     }
     const size = dimensions(req);
-    const read2 = (wanted, gaze = null) => sightOf(world2, sim, source, t, {
+    const read2 = (wanted, gaze = null) => sightOf(world2, sim, source2, t, {
       selected,
       feed: access.state,
       mode: wanted,
@@ -8546,7 +8819,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         const pir = view.chosen?.pir || view.aim?.cue;
         return modeOptions(
           world2,
-          source,
+          source2,
           access.at,
           access.at.profile,
           pir && { ...pir, isar_target: pir.isar_identifies },
@@ -8559,7 +8832,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         options = modes();
       }
       base.sensors = options;
-      base.canLookAhead = !!view.chosen && canGaze(source);
+      base.canLookAhead = !!view.chosen && canGaze(source2);
       if (base.canLookAhead && req.gaze) {
         const { from: from2, heading } = view.aim;
         const g = req.gaze;
@@ -8570,7 +8843,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
         } : g;
         if ([gaze.yaw, gaze.pitch, gaze.fov].every(Number.isFinite)) {
           const daylight = sunElevation(from2.lat, from2.lon, Date.parse(world2.epoch) + t * 1e3) > FREE.twilight;
-          const modes2 = modesOf(source);
+          const modes2 = modesOf(source2);
           const usual = daylight && modes2.includes("EO") || !modes2.includes("IR") ? "EO" : "IR";
           const optical = modes2.includes(req.mode) && !isRadar(req.mode) ? req.mode : usual;
           const free = read2(optical, gaze);
@@ -8624,11 +8897,12 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       heading: a.course,
       kn: a.kn
     }));
+    const deck = deckUniforms(world2, view.free ? { ...view, at: ref, azimuth: 0, elevation: 90 } : view, t);
     return {
       pir: p.id,
       scene: p.key,
       variant: p.variant,
-      deck: deckUniforms(world2, view, t),
+      deck,
       dx,
       dz,
       panX,
@@ -8646,19 +8920,21 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       redAir
     };
   }
-  function camera2(game2, source, p, t, req) {
-    const { base, view: s } = sight(game2, source, p, t, req);
+  function camera2(game2, source2, p, t, req) {
+    const { base, view: s } = sight(game2, source2, p, t, req);
     if (!s?.ok) return base;
     const { look, view, at, chosen } = s;
     const cue = s.orbital && !chosen && s.aim.pass && s.aim.cue?.issued <= t ? s.aim.cue : null;
     const frame = chosen?.pir || s.framePir || cue;
+    const idle = s.orbital && !chosen && s.aim.phase === "idle";
     let ref = frame && subjectPoint(frame, t), orbitalPreview;
+    if (idle) orbitalPreview = { phase: "idle", regional: true };
     if (cue) {
       const regional = km(at, ref) * 1e3 > Math.max(45e3, s.field);
       orbitalPreview = { phase: s.aim.phase, opens: Math.max(cue.issued, s.aim.pass.start), regional };
       if (regional) ref = at;
     }
-    const reason = !frame && p ? lookAt(game2.world, game2.sim, source, p, t, req.mode || null) : null;
+    const reason = !frame && !idle && p ? lookAt(game2.world, game2.sim, source2, p, t, req.mode || null) : null;
     let eye;
     if (s.free && ref) {
       const { x, z } = toLocal(ref, s.free);
@@ -8668,13 +8944,13 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
     return {
       ...base,
       ok: !!frame && !cue,
-      reason: frame ? null : reason?.detail || reason?.reason || "No cue",
+      reason: frame || idle ? null : reason?.detail || reason?.reason || "No cue",
       targets: s.targets.map((x) => x.pir.id),
       lat: at.lat,
       lon: at.lon,
       mode: look.mode,
       gsd: look.gsd,
-      previewGsd: look.commercial || s.orbital && !source.national ? Math.max(look.gsd * 5, 2.6) : look.gsd,
+      previewGsd: look.commercial || s.orbital && !source2.national ? Math.max(look.gsd * 5, 2.6) : look.gsd,
       cloud: look.cloud,
       cflos: look.cflos,
       dark: !!look.dark,
@@ -8696,7 +8972,7 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       pan: s.steer,
       eye,
       orbitalPreview,
-      ...frame ? scene(game2.world, display, frame, t, ref, game2.sim, orbitalPreview?.regional) : {}
+      ...idle ? { pir: null, scene: "GROUND_TRACK", extent: AIM.idle[s.kind], deck: deckUniforms(game2.world, view, t) } : frame ? scene(game2.world, display, frame, t, ref, game2.sim, orbitalPreview?.regional) : {}
     };
   }
   function replayShot(game2, shot) {
@@ -8712,8 +8988,8 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       jam: shot.fx?.jam
     };
   }
-  function capture(game2, source, p, t, req) {
-    const { base, view: s } = sight(game2, source, p, t, req);
+  function capture(game2, source2, p, t, req) {
+    const { base, view: s } = sight(game2, source2, p, t, req);
     if (!s?.chosen || s.chosen.pir.id !== p.id || req.mode && req.mode !== s.look.mode)
       return { ok: false, why: base.reason || "No access through this sensor at this time." };
     const { world: world2, sim } = game2, live = dimensions(req), size = { width: 1920, height: Math.round(1920 * live.height / live.width) };
@@ -8723,12 +8999,13 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       const ccd = !!v.scenes?.find((x) => x.pir.id === target.id)?.ccd;
       return evidenceShown(world2, v, t, size, target, layout(world2, target, t, ccd).evidence, frame);
     };
-    const taken = exposureOf(world2, sim, source, t, s, size, visible);
+    const taken = exposureOf(world2, sim, source2, t, s, size, visible);
     const { pir, look, seen } = taken;
-    const bumped = !!look.commercial && roll(world2.seed, "bump:" + source.id + ":" + pir.key + ":" + (look.pass?.key ?? look.pass?.drawStart ?? look.pass?.start)) < (source.bump_risk || 0);
+    const bumped = !!look.commercial && roll(world2.seed, "bump:" + source2.id + ":" + pir.key + ":" + (look.pass?.key ?? look.pass?.drawStart ?? look.pass?.start)) < (source2.bump_risk || 0);
+    if (req.preemptedOnly && !bumped) return { ok: false, why: "Image required." };
     const record = {
       t,
-      asset: source.id,
+      asset: source2.id,
       pir: pir.id,
       mode: look.mode,
       gsd: look.gsd,
@@ -9012,6 +9289,66 @@ ${target.title}. Best GSD at maximum elevation.`,
     return { choose, status, snapshot };
   }
 
+  // pass-plan.js
+  function fit(pir, mode, tier, dark) {
+    if (mode === "EO" && dark) return { tone: "red", text: "No daylight at the target" };
+    const level = resolutionLevel(pir, mode, tier);
+    if (level === "none") return { tone: "red", text: "Too coarse to detect the activity" };
+    if (level === "detect") return { tone: "grey", text: "Detect only" };
+    if (levelRank(level) < levelRank(pir.level)) return { tone: "yellow", text: `Can ${level} · needs ${pir.level}` };
+    return { tone: "green", text: isRadar(mode) ? "Identify · probable at best" : `Can ${pir.level}` };
+  }
+  function passWindow(world2, sim, sat, t, pass) {
+    const current = satelliteStatus(world2, sim, sat, t);
+    const recovery = current.down && current.until > Math.max(t, pass.start);
+    if (recovery && current.until >= pass.end) return { start: pass.start, status: current };
+    return { start: recovery ? current.until : pass.start, status: { down: false } };
+  }
+  function passForecast(world2, sim, pir, t) {
+    const known = effectsAt(sim, t), rows = {};
+    for (const pass of accessList(world2, pir, t, world2.duration)) {
+      const sat = world2.satellites.find((s) => s.id === pass.sat);
+      const { start: start2, status } = passWindow(world2, sim, sat, t, pass);
+      const first2 = Math.max(t, start2);
+      const delay = satelliteLatency(world2, known, sat, first2), receipt = first2 + delay;
+      const best = Math.max(first2, Math.min(pass.tca, pir.deadline - 0.01));
+      const look = best !== pass.tca && !status.down && first2 < pir.deadline && satelliteLook(world2, sat, pir, best);
+      const view = look?.ok ? { ...pass, tca: best, gsd: look.gsd, tier: look.tier, dark: look.dark, maxElevation: look.elevation } : pass;
+      const at = aimPoint(pir, view.tca);
+      const cloud = isRadar(view.mode) ? null : cflos(cloudFraction(world2.weather, at.lat, at.lon, view.tca / 3600), view.maxElevation, world2.weather.cloud_aspect);
+      const risk = passEffects(world2, { satOutages: [] }, sat, pir, pass).risk;
+      const provisional = !!pir.aim && pir.reports.some((r) => r.received > t && r.received <= pass.start);
+      const usable = !status.down && first2 < pir.deadline && first2 < pass.end;
+      (rows[sat.id] ??= []).push({
+        id: pir.id + "/" + sat.id + "/" + pass.start,
+        asset: sat.id,
+        pir: pir.id,
+        mode: view.mode,
+        start: start2,
+        end: pass.end,
+        peak: view.tca,
+        gsd: view.gsd,
+        elevation: view.maxElevation,
+        dark: view.dark,
+        recovered: start2 > pass.start,
+        status,
+        cloud,
+        provisional,
+        receipt,
+        delay,
+        risk: risk?.p ? { p: risk.p, site: risk.parts[0].name } : null,
+        late: start2 >= pir.deadline,
+        deliveryLate: receipt > pir.deadline,
+        fit: status.down ? { tone: "red", text: "No access" } : fit(pir, view.mode, view.tier, view.dark),
+        // These two optional jumps only move the clock and open the sensor.
+        // No image is ordered, no future status sampled or decision entered.
+        first: usable ? first2 : null,
+        best: usable ? best : null
+      });
+    }
+    return rows;
+  }
+
   // live-fix.js
   var MARK_WITHIN = 30;
   function liveExposure(game2, asset, pir, t) {
@@ -9035,12 +9372,38 @@ ${target.title}. Best GSD at maximum elevation.`,
     return game2.markFix(shot.id, place2, t);
   }
 
+  // fix-readout.js
+  function betweenFixes(fixes, shot, comparison) {
+    const own = fixes.find((f) => f.shot === shot);
+    if (!own) return "Mark a fix on A and another on a separate exposure.";
+    const gap = (f) => Math.abs(f.at - own.at);
+    const other = comparison ? fixes.find((f) => f.shot === comparison) : fixes.filter((f) => f.shot !== shot && gap(f) >= MIN_BASELINE && gap(f) <= MAX_BASELINE).sort((a2, b2) => gap(a2) - gap(b2))[0];
+    if (!other) return comparison ? "Mark a fix on " + comparison + " in its own worksheet." : fixes.length === 1 ? "One fix held. Mark a second exposure 20 min to 3 h apart." : "No other fix is 20 min to 3 h from this exposure.";
+    const [a, b] = own.at <= other.at ? [own, other] : [other, own];
+    const delta = b.at - a.at;
+    if (delta < MIN_BASELINE) return "Too close together. Use exposures at least 20 min apart.";
+    if (delta > MAX_BASELINE) return "Too far apart. Use exposures within 3 h of each other.";
+    const way2 = madeGood(a, b);
+    const speed = way2.kn.toFixed(1) + " kt";
+    const label = way2.kn < STOPPED_KN ? speed + " (stopped or drifting)" : String(Math.round(way2.course) % 360).padStart(3, "0") + "° at " + speed;
+    return a.shot + " → " + b.shot + "    " + label + "    /    " + Math.round(delta / 60) + " min";
+  }
+  function fixReadout(game2, { pir, shot, comparison }, t) {
+    const fixes = fixesOn(game2, pir, t);
+    const held = shotsAt(game2, t).filter((s) => delivered(s, t));
+    const primary = held.find((s) => s.id === shot && s.pir === pir);
+    if (!primary) return { fixes };
+    const other = comparison && held.find((s) => s.id === comparison && s.id !== shot);
+    const readout = other && other.pir !== pir ? "Use two exposures of " + pir + " to measure motion." : betweenFixes(fixes, shot, other?.id);
+    return { fixes, comparison: other?.id || "", readout };
+  }
+
   // bridge.js
   var game;
   var world;
   var cues;
   var radio;
-  var pick = (source, keys) => Object.fromEntries(keys.split(" ").map((k) => [k, source[k]]));
+  var pick = (source2, keys) => Object.fromEntries(keys.split(" ").map((k) => [k, source2[k]]));
   function check(value, message) {
     if (!value) throw new Error(message);
     return value;
@@ -9102,6 +9465,7 @@ ${target.title}. Best GSD at maximum elevation.`,
       fuel,
       leave,
       crew: crewAt(sim, a.id, t),
+      assignment: assignment(game, a.id, t, at),
       flight: { ...pose3, roll: movement?.roll ?? null, lift: movement?.lift ?? null, down: movement?.down ?? null }
     };
   }
@@ -9120,6 +9484,18 @@ ${target.title}. Best GSD at maximum elevation.`,
   function passRows(p, t) {
     if (!p) return [];
     return world.satellites.filter(isSatellite).flatMap((a) => passesFor(world, a, p).filter((x) => x.end >= t).map((x) => ({ asset: a.id, pir: p.id, start: x.start, end: x.end, peak: x.tca, maxElevation: x.maxElevation, mode: a.sensor }))).sort((a, b) => a.start - b.start);
+  }
+  function standing(t) {
+    return { at: t, rows: pirsAt(game.sim, t).map((p) => {
+      const { pir, held, pending, status, latest } = requirementState(world, game, p.id, t);
+      return {
+        ...pick(pir, "id title priority deadline"),
+        held: held.length,
+        pending: pending.length,
+        status,
+        latest: latest?.id || null
+      };
+    }) };
   }
   function eventRows(t, limit, offset = 0, full = false) {
     const events = game.sim.events, end = Math.max(0, eventIndex(events, t) - offset);
@@ -9191,7 +9567,10 @@ ${target.title}. Best GSD at maximum elevation.`,
       reports: reports.map((r) => pick(r, "id t pir action version type delivery reading certainty channel")),
       intercepts: (game.log.intercepts || []).filter((c) => c.t <= t && c.lossAt > t),
       airReports: (game.log.airReports || []).filter((c) => c.t <= t),
-      plan: req.plan && p ? Object.fromEntries(planes.map((a) => [a.id, taskingOptions(world, sim, a, p, t)])) : void 0,
+      plan: req.plan && p ? {
+        ...Object.fromEntries(planes.map((a) => [a.id, taskingOptions(world, sim, a, p, t)])),
+        ...selected && isSatellite(selected) ? { windows: passForecast(world, sim, p, t) } : {}
+      } : void 0,
       camera: view
     };
   }
@@ -9209,11 +9588,33 @@ ${target.title}. Best GSD at maximum elevation.`,
       observables: spec.observables.map((o) => pick(o, "id prompt level part options"))
     };
   }
+  function heldCitations(state, cites = []) {
+    return cites.filter((id) => state.held.some((shot) => shot.id === id));
+  }
+  function retryForDraft(state, draft2, t, replay) {
+    const previous = state.latest;
+    if (replay || !previous || !needsReport(state) || t >= state.pir.deadline || draft2.action || draft2.cites.length || draft2.comment || !previous.cites?.length) return null;
+    const { id, action: action2, reading, certainty, comment, limitsText, limits, cites } = previous;
+    return {
+      id,
+      action: action2,
+      reading,
+      certainty,
+      comment,
+      limitsText: limitsText || "",
+      limits: [...limits || []],
+      cites: [...cites],
+      channel: ""
+    };
+  }
   function draft(req, t) {
     const pir = requirementAt(req.draft?.pir || req.pir, t), value = { ...req.draft, pir: pir.id };
     const state = requirementState(world, game, pir.id, t);
+    value.cites = heldCitations(state, value.cites);
     return {
       pir: pir.id,
+      cites: value.cites,
+      retry: retryForDraft(state, value, t, req.replay),
       text: compose(world, game, value, t),
       problems: draftProblems(world, game, value, t),
       readings: READINGS,
@@ -9229,9 +9630,12 @@ ${target.title}. Best GSD at maximum elevation.`,
     let result;
     const [a, b, c, d, more] = args;
     switch (name) {
-      case "order":
+      case "order": {
+        const task = assignment(game, a, d);
+        if (task && task.pir === b && task.profile === c) return { ok: false, why: "Already tasked." };
         result = game.order(a, b, c, d, more || {});
         break;
+      }
       case "recall":
         game.recall(a, b, c);
         result = true;
@@ -9262,8 +9666,15 @@ ${target.title}. Best GSD at maximum elevation.`,
         result = game.respond(call, b, c);
         break;
       }
+      case "preempted":
       case "capture":
-        result = capture(game, check(findCollector(world, a), "Unknown collector."), targetAt(b, d), d, { ...more, mode: c || null });
+        result = capture(
+          game,
+          check(findCollector(world, a), "Unknown collector."),
+          targetAt(b, d),
+          d,
+          { ...more, mode: c || null, preemptedOnly: name === "preempted" }
+        );
         break;
       case "updateShot": {
         check(b?.finding && Array.isArray(b.finding.answers), "A worksheet must have answers.");
@@ -9272,9 +9683,15 @@ ${target.title}. Best GSD at maximum elevation.`,
         result = game.updateShot(a, { finding: b.finding });
         break;
       }
-      case "fileReport":
-        result = fileReport(world, game, { ...a, pir: requirementAt(a.pir, b).id }, b);
+      case "fileReport": {
+        const pir = requirementAt(a.pir, b).id;
+        if (a.action === "DISSEMINATE" || a.action === "QUALIFY") {
+          const state = requirementState(world, game, pir, b);
+          check(heldCitations(state, a.cites).length === (a.cites?.length || 0), "Check the imagery held on this requirement.");
+        }
+        result = fileReport(world, game, { ...a, pir }, b);
         break;
+      }
       case "reset":
         game.reset();
         cues = watchCues(world, game);
@@ -9300,6 +9717,10 @@ ${target.title}. Best GSD at maximum elevation.`,
       case "open":
       case "read":
         return read(req, t);
+      case "passOffer": {
+        const rows = passForecast(world, game.sim, targetAt(req.pir, t), t);
+        return { window: rows[req.asset]?.find((r) => r.id === req.id) ?? null };
+      }
       case "picture":
         return picture(world, game, t, req.details);
       case "brief":
@@ -9320,6 +9741,10 @@ ${target.title}. Best GSD at maximum elevation.`,
         return worksheet(req, t);
       case "draft":
         return draft(req, t);
+      case "outbrief":
+        return { html: printableOutbrief(world, game, t) };
+      case "standing":
+        return standing(t);
       case "assess":
         return assess(world, game, t);
       case "grade": {
@@ -9333,7 +9758,10 @@ ${target.title}. Best GSD at maximum elevation.`,
       case "search":
         return { crew: crewAt(game.sim, req.asset, t), search: searchAt(game.sim, req.asset, t), hold: holdAt(game.sim, req.asset, t) };
       case "fixes":
-        return { fixes: fixesOn(game, req.pir, t), estimate: estimateAt(game.sim, req.pir, t) };
+        return {
+          ...req.shot ? fixReadout(game, req, t) : { fixes: fixesOn(game, req.pir, t) },
+          estimate: estimateAt(game.sim, req.pir, t)
+        };
       default:
         throw new Error("Unknown operation.");
     }

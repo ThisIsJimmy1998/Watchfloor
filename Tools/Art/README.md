@@ -49,7 +49,7 @@ The sea traffic uses the original indexed fishing boat sizes and paint schemes. 
 
 ## Material sources
 
-After building WatchfloorEditor, run this commandlet from the project root to regenerate all six materials.
+After building WatchfloorEditor, run this commandlet from the project root to regenerate all eight materials.
 
 ```sh
 editor="/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor"
@@ -59,6 +59,10 @@ editor="/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor.app/Con
 `M_Solid` reads local modelling coordinates for surface weathering and animation. `M_Land` uses metre-scale pavement joints and terrain grain. `M_Water` samples groups of directional gravity waves with a distance-dependent frequency limit. Wind and ocean movement use the game clock.
 
 `M_Propeller` reads the alpha of the original swept blade geometry. The engine state selects the solid or integrated exposure. The shaft angle and pivot still follow the original watch. The four swept models cover the MQ-9A, KC-130, visiting uncrewed scout and reef pusher.
+
+`M_ExhibitLight` combines the two original beam skins additively and displays the workshop lamp faces at full coverage. The watch controls when the beam fires. The exhibit animates the original fade and daylight response. Run `exhibit_light.py` alone to refresh this material.
+
+`M_Afterburner` renders the visiting F-16, F-22 and F-35 exhaust volumes on takeoff. Their speed, height and watch time drive the original power and flow. The material uses one or two attached nozzle bounds and disappears on radar. Run `afterburner.py` alone to refresh it.
 
 `M_Optics` is a camera post-process. Mode 0 applies colour displacement, slight softening and grain. Modes 1, 2 and 3 produce illustrative white-hot and radar views from the rendered image. They do not calculate physical temperature or radar returns.
 

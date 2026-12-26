@@ -9,9 +9,9 @@ inline FLinearColor Ink(uint32 RGB,float Alpha=1)
     auto V=FLinearColor::FromSRGBColor(FColor((RGB>>16)&255,(RGB>>8)&255,RGB&255));
     V.A=Alpha; return V;
 }
-inline const FLinearColor Navy=Ink(0x08121c), Panel=Ink(0x0f1f2d), Raised=Ink(0x182e40),
-    Rule=Ink(0x2a4151), Paper=Ink(0xf3f8fc), Fog=Ink(0xa1b9cc), Teal=Ink(0x64e2ca),
-    Gold=Ink(0xffbb69), Ice=Ink(0x7fc4fb), Black=Ink(0x02080d), Coral=Ink(0xf78e74);
+inline const FLinearColor Navy=Ink(0x06111b), Panel=Ink(0x0c1c28), Raised=Ink(0x132b3a),
+    Rule=Ink(0x294352), Paper=Ink(0xebf4f7), Fog=Ink(0xa3bbc9), Teal=Ink(0x84e5ce),
+    Gold=Ink(0xf4c389), Ice=Ink(0x88cff9), Black=Ink(0x02080d), Coral=Ink(0xff9e90);
 inline FString Utf(const std::string& S) { return UTF8_TO_TCHAR(S.c_str()); }
 inline FString Num(int I) { return FString::FromInt(I); }
 inline FString Clock(double T) { return Utf(wf::clockText(T)); }

@@ -8,12 +8,12 @@ export PYTHON="${PYTHON:-python3}"
 suffix=
 if [[ "${1:-}" == --uhd ]]; then suffix=4K; shift; fi
 if (( $# == 0 )); then
-    set -- traffic blue sensor transition map
+    set -- traffic blue sensor transition map planning gallery beam
     if [[ -z "$suffix" ]]; then set -- "$@" radio radio-hd menu; fi
 fi
 for suite in "$@"; do
     case "$suite" in
-        traffic|blue|sensor|transition|map) ;;
+        traffic|blue|sensor|transition|map|gallery|planning|beam) ;;
         radio|radio-hd|menu)
             if [[ -n "$suffix" ]]; then echo "$suite has a fixed resolution" >&2; exit 2; fi ;;
         *) echo "Unknown suite $suite" >&2; exit 2 ;;
@@ -32,8 +32,9 @@ echo "Packaged player test files in $root"
 run_suite() {
     local name="$1" type="$2" width="$3" height="$4" id run
     shift 4
-    local prior
-    prior="$(cat "$qa/${type}Run.txt" 2>/dev/null || true)"
+    local prior store="$type"
+    if [[ "$type" == Planning ]]; then store=Plan; fi
+    prior="$(cat "$qa/${store}Run.txt" 2>/dev/null || true)"
     echo "$(date -u '+%F %T UTC')  $name  ${width}x${height}" | tee -a "$root/progress.log"
     "$app/Contents/MacOS/Watchfloor-Mac-Shipping" "-Watch${type}QA" -RenderOffscreen \
         -ResX="$width" -ResY="$height" -ForceRes -windowed -NoAnalytics -NoSound \
@@ -42,11 +43,12 @@ run_suite() {
         find "$root/Player" \( -name Failure.txt -o -name GeneratorFailure.txt \) -exec cat {} \;
         return 1
     }
-    id="$(cat "$qa/${type}Run.txt")"
+    id="$(cat "$qa/${store}Run.txt")"
     [[ "$id" =~ ^[A-Fa-f0-9]{32}$ && "$id" != "$prior" ]]
-    run="$qa/${type}Run/$id"
+    run="$qa/${store}Run/$id"
     test -d "$run"
     if [[ -e "$run/Failure.txt" ]]; then cat "$run/Failure.txt"; return 1; fi
+    if [[ "$name" = gallery ]]; then set -- "$@" --shipping; fi
     "$PYTHON" -B "Tests/$name-frames.py" "$run" "$@" > "$root/$name-$width.check" 2>&1 || {
         tail -18 "$root/$name-$width.check" >&2
         return 1

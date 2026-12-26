@@ -41,9 +41,10 @@ private:
     HANGAR_STATE
     EXHIBIT_STATE
     bool Heavy=false, SeedEdit=false, Starting=false, Resuming=false;
-    FString SeedText, SubjectKey, ReviewSlot;
+    FString SeedText, SubjectKey, ReviewSlot, PlannedPass;
     int ReviewSeed=42, ShutterWait=0;
-    wf::J Debrief;
+    wf::J Debrief,WatchSummary;
+    void DrawWatchSummary();
     int OutRow=0, OutTab=0, LogOffset=0;
     double SensorRange=0, FocusX=0, FocusZ=0, RasterFOV=60;
     void DrawLog();
@@ -61,6 +62,7 @@ private:
         wf::J Data;
     } Chart;
     void RefreshChart(bool Details);
+    void ChartNames(float X,float Y,float Width,float Height);
     void PlotLayers(float X,float Y,float Width,float Height);
     void ChartTools(float X,float Y,float Width);
     void TrackCollector();
@@ -119,7 +121,9 @@ private:
     void DrawSensor();
     int CollectorCursor=INDEX_NONE;
     bool FeedGrid=false;
-    bool SensorInfo=false, SiteGuide=false;
+    bool SensorInfo=false, SiteGuide=false, MovingCue=false;
+    bool HasMovingCue(const wf::Camera& C) const;
+    void DrawMovingCue(const wf::Camera& C);
     float SensorBottom=0;
     bool DrawSensorPanel(const wf::Camera& C);
     void DrawSensorDetail(const wf::Camera& C);
@@ -164,6 +168,9 @@ private:
     void Advance(double To);
     void PointCamera(const wf::Camera& Sample);
     void Capture();
+    void DrawCaptureReceipt();
+    FString ReceiptID;
+    float ReceiptStart=-10.f;
     void OnFrame(int32 Width,int32 Height,const TArray<FColor>& Pixels);
     void PickShot(int Index);
     void RunPreview();
@@ -180,10 +187,21 @@ private:
     void RunRadioCheck();
     bool MapQA=false;
     void RunMapCheck();
+    bool PlanningQA=false;
+    void RunPlanningCheck();
+    bool GalleryQA=false, GalleryProbe=false, BeamQA=false;
+    int32 GalleryAction=0, GalleryScore=0;
+    double GalleryClock=0.;
+    FString GalleryRecord;
+    void RunGalleryCheck();
+    void RunBeamCheck();
     void RunTransitionCheck();
     void RunSensorCheck();
     void Fill(float X,float Y,float Width,float Height,FLinearColor Color);
+    void Plate(float X,float Y,float Width,float Height,float Radius,FLinearColor Color);
+    void Disc(float X,float Y,float Radius,FLinearColor Color);
     void Stroke(float X,float Y,float X2,float Y2,FLinearColor Color,float Thickness=1);
+    float TextWidth(const FString& String,float Size,int Face=0) const;
     void Label(const FString& String,float X,float Y,float Size,FLinearColor Color,int Face=0,int Align=0,float Cap=0);
     void Ring(float X,float Y,float Radius,FLinearColor Tint,float Thickness=1);
     void Mark(float X,float Y,float Radius,FLinearColor Tint);

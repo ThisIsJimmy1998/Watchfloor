@@ -52,7 +52,13 @@ The same mission data drives the imagery, the worksheet and the assessment. Cond
 
 ## Planning and evidence
 
+![Requirements on the watch desk](Requirements.png)
+
+![Tasking an aircraft](Tasking.png)
+
 ![Chart in replay with optional layers](Chart.png)
+
+![The receipt links to the saved frame](Capture.png)
 
 ![A captured exposure in the imagery library](Evidence.png)
 

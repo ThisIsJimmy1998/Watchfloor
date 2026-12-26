@@ -90,14 +90,15 @@ void ACoralHUD::RunTransitionCheck()
         {
             static constexpr double At[]={14631.509,14669.509,14684.259,14684.509,14785.,15001.,
                                          15104.132,15104.133,15114.132,15135.132};
-            const bool Incoming=N<=30,Leaving=N==35 || N==36,Regional=N==28 || N==36;
-            if(!Require(FMath::Abs(Game.now-At[N-28])<1.e-6 && C.orbitalPreview==(Incoming||Leaving) &&
-                C.live==(N!=37) && C.canCapture==(N>=31 && N<=34) &&
-                (!C.live || C.pir==Game.target(N<33?"PIR-3":"PIR-1")),TEXT("orbital shutter edge"))) return;
-            if(C.orbitalPreview && !Require(Pass["phase"].s()==(Incoming?"approach":"release") &&
+            const bool Incoming=N<=30,Leaving=N==35 || N==36,Idle=N==37,Regional=N==28 || N>=36;
+            if(!Require(FMath::Abs(Game.now-At[N-28])<1.e-6 && C.orbitalPreview==(Incoming||Leaving||Idle) &&
+                C.live && C.canCapture==(N>=31 && N<=34) &&
+                (Idle?C.pir<0:C.pir==Game.target(N<33?"PIR-3":"PIR-1")),TEXT("orbital shutter edge"))) return;
+            if(C.orbitalPreview && !Require(Pass["phase"].s()==(Incoming?"approach":Idle?"idle":"release") &&
                 Pass["regional"].b()==Regional && (C.key=="GROUND_TRACK")==Regional &&
                 !C.data["liveFix"].object() && !Game.capture(Asset),TEXT("navigation only"))) return;
-            if(N==37 && !Require(!Game.capture(Asset),TEXT("standby shutter"))) return;
+            if(Idle && !Require(C.count==0 && C.span==40000. && !Pass["opens"].has() &&
+                !C.data["targets"].count(),TEXT("ground track without a target"))) return;
         }
         if(N>=38 && N<=41)
         {
@@ -113,6 +114,7 @@ void ACoralHUD::RunTransitionCheck()
             C.data["lostAt"].n()==15480. && C.data["asset"].s()=="MQ9-3" && !Call.object() &&
             !C.live && !C.canCapture && !Game.capture(Asset),TEXT("actual feed loss"))) return;
         const auto Data=wf::obj({{"step",N},{"slot",FPaths::GetCleanFilename(Slot)},{"t",Game.now},
+            {"lat",C.data["lat"].n()},{"lon",C.data["lon"].n()},{"span",C.span},
             {"asset",Game.assets[Asset].uid},{"preview",Pass.object()?Pass:wf::J()},{"live",C.live},{"capture",C.canCapture},
             {"state",C.data["state"].s()},{"lostAt",C.data["lostAt"].n(-1.)},{"intercept",Call.object()?Call:wf::J()},{"scene",C.key},
             {"score",Game.score()},{"shots",int(Game.shots.size())},{"reports",int(Game.reports.size())}}).dump();

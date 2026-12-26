@@ -265,19 +265,6 @@ void ReefVerge(const FBackdrop& W, double Start, double End, double Lane)
         Strip(W,{X,Y},{445.,302.},1.63,.013,.057,0xb2a489);
     W.Cylinder({445.,302.,.057},7.1,.092,Surface(0xc9ad83));
     W.Cylinder({445.,302.,.29},1.5,.41,Surface(0x6d7266));
-    for(double S:{-1.,1.})
-    {
-        const double X=450.+S*31.;
-        W.Box({450,416.+S*22.,.073},{62.8,5.2,.094},Surface(0xa15b4b));
-        W.Box({450,416.+S*19.,.129},{62.8,.4,.029},Surface(0xd7cbb6));
-        for(int I=0;I<22;++I)
-        {
-            const double Yaw=-90.+180.*(I+.5)/22.;
-            const double A=FMath::DegreesToRadians(Yaw);
-            W.Box({X+S*22.*FMath::Cos(A),416.+22.*FMath::Sin(A),.069+I*.0006},
-                {5.2,3.62,.094},Surface(0xa15b4b),S*Yaw);
-        }
-    }
     Hedge({356.,389.},{356.,450.},3.,true);
     Hedge({521.,389.},{521.,450.},3.,true);
     Grove.Submit(W.World.Root(),LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Art/M_Solid.M_Solid")));

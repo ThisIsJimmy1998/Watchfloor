@@ -122,6 +122,8 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,int32 HourBlock,UTextur
     const float Footprint=float(Width)/Nx;
     TArray<FColor> Map;
     Map.SetNumUninitialized(Nx*Ny);
+    TArray<uint8> Land;
+    if(Chart) Land.SetNumUninitialized(Nx*Ny);
     ParallelFor(Ny,[&](int J){
         const float Y=(.5-(J+.5)/Ny)*Height/Radius;
         for(int I=0;I<Nx;++I)
@@ -131,7 +133,19 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,int32 HourBlock,UTextur
             if(R>1)
             {
                 float Halo=FMath::Exp(-16.f*(R-1));
-                Out=FColor(6+10*Halo,13+50*Halo,21+85*Halo);
+                if(Chart)
+                {
+                    // A sparse sky, fixed to the raster. Keep it well below
+                    // the brightness of the paths and plotted objects.
+                    Land[J*Nx+I]=0;
+                    uint32 Star=uint32(I)*0x71437b5dU+uint32(J)*0xac4c1b51U;
+                    Star=(Star^(Star>>16))*0x7feb352dU;
+                    Star^=Star>>15;
+                    const float Light=(Star&2047U)==83U ? (21.f+float((Star>>11)&63U))*(1-Halo) : 0.f;
+                    const float Air=FMath::Exp(-67.f*(R-1));
+                    Out=FColor(4+9*Halo+16*Air+.81f*Light,11+34*Halo+46*Air+.94f*Light,19+46*Halo+57*Air+Light);
+                }
+                else Out=FColor(6+10*Halo,13+50*Halo,21+85*Halo);
                 continue;
             }
             const float Z=FMath::Sqrt(1-R);
@@ -148,17 +162,52 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,int32 HourBlock,UTextur
             const float Cloud=Sample(Vapor,U,V).W*(.075f+.22f*Light);
             const float Rim=FMath::Pow(1-Z,3.f);
             const float Base=(.21f+.45f*Light)*(.75f+.25f*Z);
-            float Grid=0;
-            if(Chart)
-            {
-                const float East=FMath::Abs(Lon-Step*FMath::RoundToFloat(Lon/Step))*Parallel;
-                const float North=FMath::Abs(Lat-Step*FMath::RoundToFloat(Lat/Step));
-                const float Edge=FMath::Min(East,North)*PixelsPerDegree;
-                Grid=(1.f-FMath::SmoothStep(.05f,.58f+Footprint*.5f,Edge))*FMath::SmoothStep(.35f,.75f,Z);
-            }
             auto Byte=[](float A) { return uint8(FMath::Clamp(A,0.f,255.f)); };
-            Out=FColor(Byte(5+D.X*Base+City*.78f+Cloud+18*Rim+19*Grid), Byte(18+D.Y*Base+City*.58f+Cloud+76*Rim+28*Grid),
-                Byte(28+D.Z*Base+City*.32f+Cloud+135*Rim+36*Grid));
+            if(!Chart)
+            {
+                Out=FColor(Byte(5+D.X*Base+City*.78f+Cloud+18*Rim),Byte(18+D.Y*Base+City*.58f+Cloud+76*Rim),
+                    Byte(28+D.Z*Base+City*.32f+Cloud+135*Rim));
+                continue;
+            }
+
+            // Both source mosaics encode deep water in blue. Extract the
+            // shore at the displayed scale, independent of city lights and
+            // clouds, so the coastline remains legible after sunset.
+            const float Sea=FMath::SmoothStep(-2.f,9.f,D.Z-.45f*D.Y-.55f*D.X);
+            Land[J*Nx+I]=Byte(255*(1-Sea)*FMath::SmoothStep(2.f,14.f,D.X));
+            const float East=FMath::Abs(Lon-Step*FMath::RoundToFloat(Lon/Step))*Parallel;
+            const float North=FMath::Abs(Lat-Step*FMath::RoundToFloat(Lat/Step));
+            const float Edge=FMath::Min(East,North)*PixelsPerDegree;
+            const float Grid=(1.f-FMath::SmoothStep(0.f,.42f+Footprint*.5f,Edge))*FMath::SmoothStep(.27f,.69f,Z);
+            const float Dusk=1.f-FMath::SmoothStep(.01f,.24f,FMath::Abs(Sun-.025f));
+            const float Shade=.6f+.4f*Z;
+            const float Moon=.27f+.35f*Light;
+            const float LandTone=Shade*Moon*(1-.44f*Sea);
+            const float SeaTone=Sea*(.32f+.68f*Light)*Shade;
+            const float VaporLight=Cloud*(.51f+.12f*Sea);
+            const float Twilight=Shade*Dusk;
+            Out=FColor(
+                Byte(8+(12-11*Sea)*Light+LandTone*(.74f*D.X+.18f*D.Y)+City*.8f+VaporLight*.77f+20*Twilight+19*Rim+10*Grid),
+                Byte(22+(12-7*Sea)*Light+9*SeaTone+LandTone*(.86f*D.Y+.2f*D.X)+City*.52f+VaporLight+6*Twilight+72*Rim+18*Grid),
+                Byte(32+(6-5*Sea)*Light+8*SeaTone+LandTone*(.67f*D.Z+.31f*D.Y)+City*.26f+VaporLight*1.12f+102*Rim+21*Grid));
+        }
+    });
+    // Edge shading is a separate pass so adjacent jobs never read a
+    // partially filled row. One subtle, anti-aliased line per land edge.
+    if(Chart) ParallelFor(Ny,[&](int J) {
+        if(J<1 || J>=Ny-1) return;
+        for(int I=1;I<Nx-1;++I)
+        {
+            const int K=J*Nx+I;
+            const int A=FMath::Abs(int(Land[K+1])-int(Land[K-1]));
+            const int B=FMath::Abs(int(Land[K+Nx])-int(Land[K-Nx]));
+            if(A+B<45) continue;
+            const float Shore=FMath::Min(1.f,(FMath::Max(A,B)+.32f*FMath::Min(A,B))/255.f);
+            FColor& Pixel=Map[K];
+            const float Mix=Shore*.46f;
+            Pixel.R=uint8(Pixel.R+(104.f-Pixel.R)*Mix);
+            Pixel.G=uint8(Pixel.G+(172.f-Pixel.G)*Mix);
+            Pixel.B=uint8(Pixel.B+(174.f-Pixel.B)*Mix);
         }
     });
     UTexture2D* Result=UTexture2D::CreateTransient(Nx,Ny,PF_B8G8R8A8,NAME_None,

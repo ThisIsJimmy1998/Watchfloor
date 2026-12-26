@@ -11,10 +11,10 @@ If the ZIP is already in the project’s `dist` folder, double-click **Play Stan
 1. Select **Standard** for six requirements or **Heavy** for eight. Choose a seed or let the game pick one. A requirement can include several subjects, such as a location and a moving group. The list grows as the watch unfolds.
 2. For a repeatable first flight, enter seed **42**, choose Standard and begin a new watch. Choose **PIR-1**, **Plan collection**, **MQ-9A 01** and **Task & follow**. Use 1× to see the departure. Watch the clock when advancing to arrival.
 3. Use **Tasking** to compare the available profiles, arrival times, exposure risk and time on station. Choose crew search or hold at the estimated position for a moving subject. Review crew and air-contact messages in **Watch log**.
-4. For a satellite opportunity on that same seed, select **PIR-3** and **LEGION-6**. A pass crosses Fiery Cross around **04:06:25Z**. **Jump to pass** advances to the next available peak for the selected pair. The passes depend on the exercise date and may be obstructed by weather or interference.
-5. Take an exposure with **C**. In **Imagery**, examine the delivered frame, adjust its appearance, compare it with another image, measure features and record answers on the worksheet. You can update a moving estimate with a fix. Press **F** and click a subject within 30 simulated seconds of an eligible live exposure, or work from the delivered image later. Sloping terrain and tall objects affect measurements.
+4. For a satellite opportunity on that same seed, select **PIR-3** and **LEGION-6**. A pass crosses Fiery Cross around **04:06:25Z**. Use the arrows to choose a pass. **First access** takes you to the start of the window. **Best look** advances to the best remaining opportunity. Check the forecast for the delivery time and any known outage. The passes depend on the exercise date and may be obstructed by weather or interference.
+5. Press **C** or click the shutter when collection is available. Choose **Review** on a saved frame to open it immediately. A delayed order shows the expected delivery time. In **Imagery**, examine the delivered frame, adjust its appearance, compare it with another image, measure features and record answers on the worksheet. You can update a moving estimate with a fix. Press **F** and click a subject within 30 simulated seconds of an eligible live exposure, or work from the delivered image later. Sloping terrain and tall objects affect measurements.
 6. Use **Report** to cite observations, select a reading, describe limitations, set confidence and choose a channel. Check delivery time against the deadline. An extension, a supplemental assessment or withholding can be appropriate.
-7. At the end of the watch, review requirements, the score breakdown and the watch history. Export creates a text summary and a JSON assessment inside the current watch folder.
+7. At the end of the watch, review requirements, the score breakdown and the watch history. Export saves an HTML outbrief, a text summary and a JSON assessment inside the current watch folder. Repeated exports keep earlier copies.
 
 ### Departure and time controls
 
@@ -39,6 +39,7 @@ Each field uses one shared visual departure along its runway. The underlying rul
 | C / H | Capture an image / hide the feed controls |
 | F | Mark a fix on eligible moving imagery |
 | H / P on the chart | Hide chart controls / save a separate chart still |
+| Scroll in Imagery | Zoom around the pointer. Drag a magnified frame to pan both views in a comparison |
 | + / − / 0 in Imagery | Zoom in, zoom out or fit. Use the arrows to pan when magnified |
 | F5, Command+S or Control+S | Save a snapshot |
 | F9 | Load a copy of the latest quick save |
@@ -50,7 +51,7 @@ Use the menu to adjust radio volume, captions, jet noise and ambient sounds sepa
 
 ### Saved watches
 
-The player saves after actions, at minute boundaries and on exit. A named save preserves the exercise, decision log, captured PNGs and their calibration. Loading it creates a working copy. A watch saved during replay reopens at the latest time reached, at 1×. A finished watch opens in the debrief. Snapshots also retain the chart layers. The saved-watches panel can recover the previous working watch. Replay is read-only until you return to the latest time. Older browser saves and saves from the first native prototype use other formats.
+The player saves after actions, at minute boundaries and on exit. A named save preserves the exercise, decision log, captured PNGs and their calibration. Loading it creates a working copy. A watch saved during replay reopens at the latest time reached, at 1×. A finished watch opens in the debrief. Snapshots also retain the chart layers. The saved-watches panel can recover the previous working watch. **Restart watch** starts a fresh copy of the exercise while retaining the prior watch. Replay is read-only until you return to the latest time. Older browser saves and saves from the first native prototype use other formats.
 
 Editor builds use `Saved/Operations`. Packaged builds use Unreal's per-user Watchfloor saved directory. Tests use a separate `Saved/QA/Run` tree.
 
@@ -63,7 +64,7 @@ Editor builds use `Saved/Operations`. Packaged builds use Unreal's per-user Watc
 
 The game is a fictional exercise. Public orbit data does not establish real sensor capabilities or operational availability. The navigation and sensor imagery is a reconstruction. Thermal and radar treatments are illustrative. Weather aloft is sampled from the exercise model, with approximations across wide frames. Evidence is saved at the game viewport resolution. Zooming a saved PNG cannot recover detail beyond its pixel grid.
 
-## Local scenery and aircraft in 1.5
+## Local scenery and aircraft in 1.6
 
 Select **Airfield review** on the title screen to inspect the fields before starting a watch. Use **1**, **2** or **3** to switch fields, **Tab** to switch views, **H** to hide controls and **Esc** to return. Press **C** to inspect six coastal areas. Use **1–6** or **Tab** to change locations, the arrows and wheel to pan and zoom, and **R** to reset. Press **C** again to return to the fields. This review leaves the watch untouched.
 
@@ -96,11 +97,11 @@ python3 Tests/frames.py "$(cat Saved/QA/PackageTest.txt)/Player/Saved/QA/Run"
 
 The pixel checks require NumPy and Pillow. The command-line checks compare the preserved rules to the source revision, exercise both watch sizes in Apple JavaScriptCore and compare complete generated worlds. The 49 player views in the Metal test use seeds 42, 38 and 17, render all ten types of requirement, check the launch cutoff, save and restore evidence, transmit a report and inspect the debrief. A control render repeats the same camera view with the terrain texture disabled to check its contribution on the GPU. The packaging script produces `dist/Watchfloor Native Mac.zip`. The last two commands exercise the actual archived app in an isolated directory.
 
-Run `Tests/verify-player.sh` for all the editor checks in sequence. Use `Tests/verify-player.sh map blue` to test specific features. The independent editor tests in `Tests/menu-check.sh`, `Tests/map-render.sh`, `Tests/blue-render.sh`, `Tests/traffic-render.sh`, `Tests/sensor-render.sh`, `Tests/transition-render.sh` and `Tests/radio-render.sh` each create a private watch or review session. Run one at a time. Set `PYTHON` to the Python interpreter with NumPy and Pillow. The radio test queues the actual speech without using the speakers or changing the player's settings.
+Run `Tests/verify-player.sh` for all the editor checks in sequence. Use `Tests/verify-player.sh map blue` to test specific features. The independent editor tests in `Tests/menu-check.sh`, `Tests/map-render.sh`, `Tests/blue-render.sh`, `Tests/traffic-render.sh`, `Tests/sensor-render.sh`, `Tests/transition-render.sh`, `Tests/planning-render.sh`, `Tests/gallery-render.sh`, `Tests/beam-render.sh` and `Tests/radio-render.sh` each create a private watch or review session. Run one at a time. Set `PYTHON` to the Python interpreter with NumPy and Pillow. The radio test queues the actual speech without using the speakers or changing the player's settings.
 
 After running the map and transition checks, use `node Tests/save-history.mjs` to replay the native test histories with the original save code and compare the resulting decisions, imagery, reports and debrief. Use `node Tests/air-weather.mjs --generated` to check weather, daylight and camera access against a newly generated exercise. Both checks leave player saves untouched.
 
-To repeat these controls and animation checks with the signed app, run `Tests/shipping-suites.sh`. It verifies the signature and runs eight tests in a private directory. The five scalable tests also support `Tests/shipping-suites.sh --uhd`. Run a single test with a command such as `Tests/shipping-suites.sh --uhd traffic`. Each run records the SHA-256 of the tested ZIP alongside the captures. Use `WATCHFLOOR_ARCHIVE` to select a previous package.
+To repeat these controls and animation checks with the signed app, run `Tests/shipping-suites.sh`. It verifies the signature and runs eleven tests in a private directory. The eight scalable tests also support `Tests/shipping-suites.sh --uhd`. Run a single test with a command such as `Tests/shipping-suites.sh --uhd traffic`. Each run records the SHA-256 of the tested ZIP alongside the captures. Use `WATCHFLOOR_ARCHIVE` to select a previous package.
 
 For a longer graphics check, add `--variants` to both the rendering and frame-check commands. The extended check renders 97 frames, including 44 views of the 30 exercise answers. The test samples ground roll, gear movement, a UAV departure and a moving cruiser. See [the gallery notes](Review/README.md) for the 4K checks. Run `python3 Tests/asset_scope.py` to write a local coverage report including exercise spoilers in `Saved/QA`.
 

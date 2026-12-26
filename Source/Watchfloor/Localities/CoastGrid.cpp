@@ -71,13 +71,15 @@ void FCoastGrid::TintWater(AActor* Root) const
         const int32 Side=FMath::RoundToInt(FMath::Sqrt(double(Sea.ProcVertexBuffer.Num())));
         if(Side<61 || Side*Side!=Sea.ProcVertexBuffer.Num()) continue;
 #include "ReefShelf.inl"
-        constexpr int32 Skirt=26;
-        const auto Axis=[Side](int32 I,int32 Count,double Origin,double Pitch)
+        const int32 Skirt=Bay && Side>130?56:26;
+        const auto Axis=[Side,Skirt](int32 I,int32 Count,double Origin,double Pitch)
         {
             const double Span=(Count-1)*Pitch;
             const double Step=Span/(Side-1-2*Skirt);
             const double Tail=I<Skirt?double(I-Skirt):FMath::Max(0.,double(I+Skirt+1-Side));
-            return WatchHorizon::Extend(Origin+(I-Skirt)*Step+Tail*Tail*Tail*9.);
+            const double Base=Origin+(I-Skirt)*Step;
+            if(Skirt==56) return Base+WatchHorizon::BayEdge(Tail);
+            return WatchHorizon::Extend(Base+Tail*Tail*Tail*9.);
         };
         auto FarWater=Deep;
         FarWater.A=.24f;
@@ -88,8 +90,7 @@ void FCoastGrid::TintWater(AActor* Root) const
             auto& V=Sea.ProcVertexBuffer[Id];
             const double X=Axis(Id%Side,W,Shift.X+Left,Cell);
             const double Y=Axis(Id/Side,H,Shift.Y+Top,Cell);
-            const double R=FMath::Max(0.,FMath::Sqrt(X*X+Y*Y)-52500.);
-            V.Position=FVector(X,Y,-2.-R*R/12742000.)*100.;
+            V.Position=FVector(X,Y,-2.-WatchHorizon::Drop(X,Y))*100.;
             Sea.SectionLocalBox+=V.Position;
             V.Color=Offshore;
             if(Atoll)
@@ -199,8 +200,16 @@ void FCoastGrid::BuildMesh(FFlightWorld& World) const
             const auto Fill=FLinearColor::FromSRGBColor(FColor(164,153,143));
             const auto Sand=FLinearColor::FromSRGBColor(FColor(205,195,177));
             const float DryTone=FMath::Clamp(.76f+.81f*Paint.G,.72f,1.18f);
-            Paint=FMath::Lerp(Fill*DryTone,Sand,Rim);
-            V.UV0=FVector2D(2.,2.+Cover*(1.-Rim));
+            // Recover the oxidised patches visible in the WFT along
+            // the north bank. Avoid changing the pale tide line, access
+            // lane and runway grading, or tinting the whole fill red.
+            const float Along=float(Left+I*Cell),Across=float(Top+J*Cell);
+            const float Shoulder=FMath::SmoothStep(340.f,770.f,Along)*
+                FMath::SmoothStep(-313.f,-291.f,Across)*(1.f-FMath::SmoothStep(-278.f,-251.f,Across));
+            const float Rust=Shoulder*(1.f-Rim)*(.25f+.64f*FMath::SmoothStep(-.038f,.052f,Paint.R-Paint.G));
+            const auto Oxide=FLinearColor::FromSRGBColor(FColor(157,89,71));
+            Paint=FMath::Lerp(FMath::Lerp(Fill,Oxide,Rust)*DryTone,Sand,Rim);
+            V.UV0=FVector2D(2.,2.+Cover*(1.-Rim)*(1.-Rust));
         }
         else if(Z<=-2.) Paint=FLinearColor::FromSRGBColor(FColor(138,139,113));
         else if((Zone==1 || Zone==5) && Green && Z>4.5)
@@ -347,13 +356,33 @@ void FCoastGrid::Decorate(FFlightWorld& World) const
         for(int J=0;J<Steps;++J)
         {
             const FVector P=A+Axis*((J+.5)/Steps);
-            if(Reserved(P.X,P.Y)) continue;
+            // The graded west-bank approach is clear to the first bend.
+            // Draw this run of the original street through the exclusion,
+            // stopping short of the end hall and its raised plinth.
+            const bool Approach=Zone==5 && P.X> -199. && P.X< -90. &&
+                P.Y> -128. && P.Y< -42. && Width==6.;
+            if(!Approach && Reserved(P.X,P.Y)) continue;
             const auto M=P+By;
             const double Z=Height(M.X,M.Y);
             if(Z<-.07 || Z>95.) continue;
             ++Segments;
             World.Box(M+FVector(0,0,Z-.45),{Axis.Size()/Steps+.47,Width,1.06},
                       Color(Width>5.8?0x595f60:0x72756e),Yaw);
+            if(Approach && FMath::Abs(Z)<.01)
+            {
+                const auto U=Axis.GetSafeNormal();
+                const FVector V(-U.Y,U.X,0.);
+                for(double S:{-1.,1.})
+                {
+                    World.Box(M+S*4.3*V+FVector(0,0,-.19),
+                        {Axis.Size()/Steps+.21,2.61,.53},Color(0xa29c8b),Yaw);
+                    World.PavingMark(M+S*2.69*V+FVector(0,0,.098),
+                        Axis.Size()/Steps-.24,.16,Color(0xd6cea9),Yaw);
+                    World.PavingMark(M+S*3.19*V+FVector(0,0,.09),
+                        Axis.Size()/Steps-.12,.29,Color(0x424b48),Yaw);
+                }
+                World.PavingMark(M+FVector(0,0,.095),2.74,.19,Color(0xc6af79),Yaw);
+            }
         }
     }
     FFieldGrove Grove;

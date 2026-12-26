@@ -84,8 +84,8 @@ Sim::Sim() {
                {"Andersen",{13.574830982,144.915284873},65.73208}}};
 }
 
-bool Sim::begin(const FString& directory,int newSeed,bool heavyLoad,const FString& data) {
-    J reply=rules.open(directory,newSeed,heavyLoad,data);
+bool Sim::begin(const FString& directory,int newSeed,bool heavyLoad,const FString& data,bool restart) {
+    J reply=rules.open(directory,newSeed,heavyLoad,data,restart);
     if(!reply["ok"].b()) { message=reply["why"].s(); return false; }
     const J saved=J::parse(data);
     seed=int(saved["seed"].n(newSeed));
@@ -380,12 +380,15 @@ bool Sim::cycleMode(int asset) {
     return false;
 }
 int Sim::score() const { return int(std::round(state["score"].n())); }
-bool Sim::capture(int asset) {
+bool Sim::capture(int asset,bool preemptedOnly) {
     const auto shown=camera(asset);
     if(!shown.canCapture) { message="No collectable image."; return false; }
     J optionsForShot=obj({{"width",width},{"height",height},{"pan",obj({{"x",panX},{"z",panZ}})}});
     if(fieldWidth>0) optionsForShot.set(TEXT("field"),fieldWidth);
-    const bool ok=action("capture",{assets[asset].uid,pirs[shown.pir].id,name(shown.mode),now,optionsForShot});
+    const auto prior=message;
+    const bool ok=action(preemptedOnly?"preempted":"capture",
+        {assets[asset].uid,pirs[shown.pir].id,name(shown.mode),now,optionsForShot});
+    if(!ok && preemptedOnly) message=prior;
     if(ok && !shots.empty()) {
         const auto& last=shots.back();
         message=last.data["bumped"].b()?"The vendor preempted this pass. No imagery will arrive.":
@@ -448,9 +451,10 @@ Camera Sim::camera(int asset) const {
         return c;
     }
     c.pir=target(look["pir"].s());
-    if(!valid(pirs,c.pir)) {c.status="No active cue";return c;}
+    const bool idle=c.orbitalPreview && preview["phase"].s()=="idle";
+    if(!idle && !valid(pirs,c.pir)) {c.status="No active cue";return c;}
     c.key=look["scene"].s(); c.variant=look["variant"].s();
-    c.site=pirs[c.pir].site; c.count=look["objects"].count();
+    c.site=idle?5:pirs[c.pir].site; c.count=look["objects"].count();
     c.mode=band(look["mode"].s()); c.live=true;
     c.canLookAhead=look["canLookAhead"].b();
     const auto freeView=look["free"],eye=look["eye"];
@@ -473,7 +477,7 @@ Camera Sim::camera(int asset) const {
         c.quality=0;
         if(preview["regional"].b()) { c.site=5; c.key="GROUND_TRACK"; c.variant.clear(); }
         const auto phase=preview["phase"].s();
-        c.status=phase=="release"?"Returning to ground track":
+        c.status=idle?"Automatic orbit":phase=="release"?"Returning to ground track":
             phase=="approach"?"Slewing to "+pirs[c.pir].id:"Awaiting access";
         return c;
     }

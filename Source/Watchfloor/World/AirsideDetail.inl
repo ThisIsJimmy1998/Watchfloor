@@ -78,12 +78,131 @@ struct FAirsideDetail
             Shell.Drum({X+S,Y,Bottom+H+.06},.455,.1,Rim,8);
     }
 
+    // The four broad roofs on Andersen's south terrace have lower service
+    // wings. Truss sections, door leaves, glazing and yard fittings are
+    // illustrative. Keep each building inside its surveyed apron and use
+    // the workshop's own stream so other airside scenery stays unchanged.
+    void TerraceHall(double X,double Y,double W,double D,double H,int32 Style,
+                     float Weather,FRandomStream& Stream)
+    {
+        const bool Deep=D>70., Twin=W>100.;
+        const double Face=Y-D*.5, Rear=Y+D*.5;
+        const double Wing=Deep?11.5:Twin?9.:13.;
+        const double Half=W*.5-Wing, Rise=Deep?3.15:2.62;
+        const auto Sheet=Color(Deep?(X<1800.?0xc2cfc6:0xdadad2):0xe3dfd0)*(.75f+.25f*Weather);
+        const auto Trim=Color(0xd2d4c8), Wall=Color(Deep?0xb3ae98:0xc5bca7);
+        const auto Frame=Color(Deep?0x526665:0x606560);
+        const auto Leaf=Color(Deep?0x85928f:0xa29f92);
+        Deck.Rect({X,Y,-.051},W+1.4,D+1.4,Ash,Paving);
+        Shell.Block({X,Y,(H-.18)*.5},{2.*Half,D,H+.18},Wall);
+
+        // Slight camber on the deep spans and a straight ridge on the
+        // paired eastern roofs. The gable closes at the actual wall plane.
+        auto Crown=[&](double U)
+        {
+            const double T=FMath::Abs(U/Half);
+            return H+Rise*(1.-(Deep?T*T:T));
+        };
+        const int32 Strips=Deep?36:44;
+        const double Pitch=2.*Half/Strips;
+        for(int32 I=0;I<Strips;++I)
+        {
+            const double A=X-Half+Pitch*I, B=A+Pitch;
+            const double ZA=Crown(A-X), ZB=Crown(B-X);
+            const float Fade=Stream.FRandRange(.88f,1.06f);
+            const auto Tint=Sheet*Fade;
+            Shell.Quad({A,Face-.52,ZA},{B,Face-.52,ZB},{B,Rear+.52,ZB},{A,Rear+.52,ZA},Tint,Paint,.64f);
+            // Shallow folded ribs cast a shadow without extra mesh sections.
+            if(I>0)
+            {
+                Shell.Quad({A-.13,Face-.52,ZA-.04},{A,Face-.52,ZA+.11},
+                           {A,Rear+.52,ZA+.11},{A-.13,Rear+.52,ZA-.04},Tint*.79f,Paint,.62f);
+                Shell.Quad({A,Face-.52,ZA+.11},{A+.13,Face-.52,ZA-.04},
+                           {A+.13,Rear+.52,ZA-.04},{A,Rear+.52,ZA+.11},Tint,Paint,.62f);
+            }
+            Shell.Quad({A,Face-.04,H-.23},{B,Face-.04,H-.23},{B,Face-.04,ZB},{A,Face-.04,ZA},Wall*Fade);
+            Shell.Quad({B,Rear+.04,H-.23},{A,Rear+.04,H-.23},{A,Rear+.04,ZA},{B,Rear+.04,ZB},Wall*Fade);
+            Shell.Quad({A,Face-.52,ZA-.31},{B,Face-.52,ZB-.31},{B,Face-.52,ZB},{A,Face-.52,ZA},Trim);
+            Shell.Quad({B,Rear+.52,ZB-.31},{A,Rear+.52,ZA-.31},{A,Rear+.52,ZA},{B,Rear+.52,ZB},Trim);
+        }
+        Shell.Block({X,Face-.24,H-.49},{2.*Half,.62,.47},Frame);
+        Shell.Block({X,Rear+.1,H-1.49},{1.84*Half,.28,1.04},Pane);
+
+        // Recessed sliding doors with a continuous light band, alternating
+        // tracks, steel kick plates and a small return at each jamb.
+        auto Panel=[&](double U,double Out,double Z,double Width,double Height,FLinearColor Tint)
+        {
+            const double A=U-Width*.5, B=U+Width*.5, V=Face-Out;
+            Shell.Quad({A,V,Z},{B,V,Z},{B,V,Z+Height},{A,V,Z+Height},Tint,Paint,.56f);
+        };
+        const int32 Bays=Twin?2:1, Leaves=Twin?6:10;
+        const double Opening=2.*Half/Bays-4.4, Step=Opening/Leaves;
+        const double DoorH=H-1.11;
+        for(int32 J=0;J<Bays;++J)
+        {
+            const double Centre=X+(J-.5*(Bays-1))*2.*Half/Bays;
+            Shell.Block({Centre,Face-.09,DoorH*.5},{Opening+.45,.24,DoorH+.22},Rubber);
+            for(int32 I=0;I<Leaves;++I)
+            {
+                const double U=Centre-Opening*.5+(I+.5)*Step;
+                const double Out=.28+.08*(I%2);
+                Panel(U,Out,.05,Step-.14,DoorH-.09,Leaf*Stream.FRandRange(.84f,1.15f));
+                Panel(U,Out+.06,DoorH*.66,Step-.48,1.31,Pane);
+                Panel(U,Out+.11,DoorH*.66,.15,1.31,Trim);
+                Panel(U,Out+.06,.04,Step-.14,.51,Frame);
+            }
+            Shell.Block({Centre,Face-.56,DoorH+.23},{Opening+1.65,1.2,.27},Trim);
+            Deck.Rect({Centre,Face-.95,-.034},Opening,.32,Rim,Tarmac);
+            for(double S:{-1.,1.})
+            {
+                const double U=Centre+S*(Opening*.5+.46);
+                Shell.Block({U,Face-.25,DoorH*.5},{.58,.6,DoorH+.28},Frame);
+                Shell.Block({U,Face-1.52,.52},{.28,.28,1.19},Ochre);
+                Deck.Rect({U,Face-7.2,-.032},.23,10.2,Lime,Paint);
+            }
+        }
+
+        // Lower side galleries break up the roof silhouette. Glazing,
+        // equipment pads and the projecting entrance stay off the doors.
+        for(double S:{-1.,1.})
+        {
+            const double U=X+S*(Half+Wing*.5), Outer=X+S*W*.5;
+            const double Top=H*(S<0.?.60:.52), PlantY=Y+S*D*.32;
+            Shell.Block({U,Y,(Top-.18)*.5},{Wing,D,Top+.18},Wall*.92f);
+            Shell.Block({U+.21*S,Y,Top+.08},{Wing+.42,D+.85,.23},Trim);
+            Shell.Block({Outer+.31*S,Y,Top-.13},{.19,D+.82,.29},Frame);
+            Shell.Block({X+S*Half,Y,H-.17},{.46,D+.97,.42},Frame);
+            Shell.Block({X+S*Half,Y,H-1.21},{.22,D*.88,.97},Pane);
+            for(int32 J=0;J<8;++J)
+            {
+                const double V=Y+D*(J-3.5)/8.;
+                Shell.Block({Outer,V,Top-1.66},{.18,D*.10,1.27},Pane);
+                Shell.Block({X+S*Half,V,H-1.24},{.37,.35,1.64},Wall);
+            }
+            Vent(U,PlantY,Top+.16,.94);
+            Panel(U,.09,1.49,Wing-1.8,1.33,Pane);
+            Panel(U,.15,.04,2.14,2.58,Frame);
+            Shell.Block({U,Face-1.38,3.18},{Wing-.31,3.08,.27},Sheet);
+            for(double T:{-1.,1.})
+                Shell.Block({U+T*(Wing*.5-.68),Face-2.59,1.48},{.21,.21,3.32},Rim);
+            Deck.Rect({U,Face-6.7,-.043},Wing-1.,5.7,Ash,Paving);
+            Deck.Rect({U,Face-9.39,-.028},Wing-1.,.18,Ochre,Paint);
+        }
+        if(Style!=2) Van(X-Half-Wing*.5,Face-6.7,Style);
+        if(Style!=0) Cart(X+Half+Wing*.5,Face-6.7,Style==2);
+    }
+
     // Differential oxidation across sheet seams, raised ridge, eave drip
     // rails, louvered upper windows and an overhanging service canopy.
     void Workshop(double X,double Y,double Width,double Depth,double WallH,int32 Field,float Weather)
     {
         FRandomStream Stream(FMath::RoundToInt(X*79.+Y*13.));
         const int32 Style=Stream.RandRange(0,4);
+        if(Field==2 && Width>=90. && Depth>=55.)
+        {
+            TerraceHall(X,Y,Width,Depth,WallH,Style,Weather,Stream);
+            return;
+        }
         constexpr uint32 Roofs[]={0x869290,0x9da4a6,0x667e88,0x9b7e67,0x737d7f};
         constexpr uint32 Walls[]={0xafa894,0xa59782,0xc5bbab,0x928f84,0xb6aa92};
         const auto Sheet=Color(Roofs[Style])*Weather;

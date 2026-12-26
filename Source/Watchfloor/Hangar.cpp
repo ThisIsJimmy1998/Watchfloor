@@ -56,6 +56,7 @@ FString BlueSensor(int32 Index,wf::Mode Mode)
 void BlueReset(FBlueHangar& State)
 {
     const auto& Type=BlueTypes[State.Selected];
+    State.Detail=EBluePart::Whole;
     State.Yaw=Type.Yaw;
     State.Elevation=Type.Elevation;
     State.Zoom=1.;
@@ -63,6 +64,53 @@ void BlueReset(FBlueHangar& State)
 }
 
 #include "HangarArt.inl"
+
+// The glass below the nose is a separate authored finish on the Reaper
+// and Triton. Ignore the wing lights, beacon, landing lamp and tail lens.
+void FindBlueDetails(FBlueHangar& State)
+{
+    State.LensBounds=FBox(ForceInit);
+    State.BladeRadius=0.;
+    if(auto* Plane=State.Plane.Get())
+        if(const auto* Body=Plane->GetProcMeshSection(0))
+            for(const auto& V:Body->ProcVertexBuffer)
+                if(V.Color.A==40 && FMath::Abs(V.Position.Y)<100. && V.Position.Z<0.)
+                    State.LensBounds+=V.Position;
+    if(auto* Prop=State.Prop.Get())
+        if(const auto* Blades=Prop->GetProcMeshSection(0))
+            for(const auto& V:Blades->ProcVertexBuffer)
+                State.BladeRadius=FMath::Max(State.BladeRadius,FVector2D(V.Position.Y,V.Position.Z).Size());
+}
+
+bool BlueDetail(const FBlueHangar& State,FVector& Point,double& Radius)
+{
+    if(State.Detail==EBluePart::Lens && State.LensBounds.IsValid)
+    {
+        Point=State.LensBounds.GetCenter();
+        Radius=FMath::Max(61.,State.LensBounds.GetExtent().Size()*4.);
+        return true;
+    }
+    if(State.Detail==EBluePart::Pusher && State.Prop.IsValid() && State.BladeRadius>0.)
+    {
+        Point=State.Prop->GetRelativeLocation();
+        Radius=State.BladeRadius*1.18;
+        return true;
+    }
+    if(State.Detail==EBluePart::NoseGear && State.Legs[0].IsValid())
+    {
+        auto* Leg=State.Legs[0].Get();
+        const auto* Geometry=Leg->GetProcMeshSection(0);
+        if(!Geometry) return false;
+        const auto& Box=Geometry->SectionLocalBox;
+        // Follow the real hinge during retraction. Settle on the bay when
+        // fully stowed instead of following the hidden leg into the hull.
+        const double Down=FMath::SmoothStep(0.,1.,State.GearPosition);
+        Point=Leg->GetRelativeTransform().TransformPosition(Box.GetCenter()*Down);
+        Radius=FMath::Max(80.,Box.GetExtent().Size()*1.42);
+        return true;
+    }
+    return false;
+}
 
 // Fit the actual projected silhouette, including any lowered wheels. A box
 // wastes much of the viewing area in a three-quarter view of a swept wing.
@@ -72,6 +120,18 @@ void FrameAircraft(ACameraActor* Camera,const FBlueHangar& State,float Width,flo
     if(!Plane) return;
     const FRotator Rotation(-State.Elevation,State.Yaw,0.);
     const FQuat Forward=Rotation.Quaternion(), ToEye=Forward.Inverse();
+    FVector Centre;
+    double Radius;
+    if(BlueDetail(State,Centre,Radius))
+    {
+        const double Range=Radius*8.;
+        const double HalfView=Radius*FMath::Max(1.14,double(Width)/(Height-364.));
+        const FVector Target=Plane->GetComponentTransform().TransformPosition(Centre);
+        Camera->SetActorLocationAndRotation(Target-Forward.GetForwardVector()*Range,Rotation);
+        Camera->GetCameraComponent()->SetFieldOfView(
+            float(FMath::RadiansToDegrees(2.*FMath::Atan(HalfView/(Range*State.Zoom)))));
+        return;
+    }
     const double Distance=BlueTypes[State.Selected].Span*230.;
     FBox2D Silhouette(ForceInit);
     for(auto* Part : {State.Plane.Get(),State.Gear.Get(),State.Legs[0].Get(),State.Legs[1].Get(),State.Legs[2].Get()})
@@ -88,6 +148,16 @@ void FrameAircraft(ACameraActor* Camera,const FBlueHangar& State,float Width,flo
             Silhouette+=FVector2D(P.Y,P.Z)/(P.X+Distance);
         }
     }
+    // Use the full swept outline, so a turning blade cannot shift the
+    // gallery camera or leave the fitted frame between successive poses.
+    if(State.Prop.IsValid() && State.BladeRadius>0.)
+        for(int32 K=0;K<32;++K)
+        {
+            const double Angle=K*UE_DOUBLE_PI/16.;
+            const FVector Edge(0.,FMath::Cos(Angle)*State.BladeRadius,FMath::Sin(Angle)*State.BladeRadius);
+            const FVector P=ToEye.RotateVector(State.Prop->GetRelativeLocation()+Edge);
+            Silhouette+=FVector2D(P.Y,P.Z)/(P.X+Distance);
+        }
     if(!Silhouette.bIsValid) return;
     const FVector2D Half=Silhouette.GetExtent(), Mid=Silhouette.GetCenter();
     const double Window=FMath::Max(Half.X/.88,Half.Y*Width/(Height-364.));
@@ -201,6 +271,7 @@ void ACoralHUD::SelectHangar(int32 Index)
         // The converter emits the original propeller hub in airframe metres.
         Hangar.Prop=WatchArt::Spawn(Stage,Hangar.Plane.Get(),TEXT("blue_mq9_prop"),{-5.326346,0.,-.153332});
     }
+    FindBlueDetails(Hangar);
     BlueMotion(Hangar,0.);
     FrameAircraft(Camera,Hangar,W,H);
 }
@@ -228,10 +299,29 @@ void ACoralHUD::DrawHangar()
     Label(Type.Note,522,116,14,Fog,0,0,W-551);
     if(Button(Hangar.Paused?TEXT("Resume motion"):TEXT("Pause motion"),W-795,15,160,39,Hangar.Paused?2:0)
        || PlayerOwner->WasInputKeyJustPressed(EKeys::SpaceBar)) Hangar.Paused=!Hangar.Paused;
-    const bool WheelCommand=Button(TEXT("Wheels"),W-627,15,106,39,Hangar.Wheels?2:0) && Hangar.Gear.IsValid();
+    bool WheelCommand=Button(TEXT("Wheels"),W-627,15,106,39,Hangar.Wheels?2:0) && Hangar.Gear.IsValid();
     if(WheelCommand) Hangar.Wheels=!Hangar.Wheels;
-    if(Button(TEXT("Side view"),W-513,15,113,39)) { Hangar.Yaw=90.; Hangar.Elevation=1.8; Hangar.Zoom=1.; }
-    if(Button(TEXT("Top view"),W-392,15,108,39)) { Hangar.Yaw=90.; Hangar.Elevation=89.95; Hangar.Zoom=1.; }
+    float LeftEdge=W-807;
+    const auto Inspect=[&](const TCHAR* Title,EBluePart Part,double Yaw,double Elevation)
+    {
+        LeftEdge-=111.f;
+        const bool Active=Hangar.Detail==Part;
+        if(!Button(Title,LeftEdge,15,103,39,Active?2:0)) return;
+        BlueReset(Hangar);
+        if(Active) return;
+        Hangar.Detail=Part;
+        Hangar.Yaw=Yaw; Hangar.Elevation=Elevation;
+        if(Part==EBluePart::NoseGear && !Hangar.Wheels)
+        {
+            Hangar.Wheels=true;
+            WheelCommand=true;
+        }
+    };
+    if(Hangar.BladeRadius>0.) Inspect(TEXT("Pusher"),EBluePart::Pusher,25.,9.);
+    if(Hangar.Legs[0].IsValid()) Inspect(TEXT("Nose gear"),EBluePart::NoseGear,112.,-9.);
+    if(Hangar.LensBounds.IsValid) Inspect(TEXT("Optics"),EBluePart::Lens,165.,-25.);
+    if(Button(TEXT("Side view"),W-513,15,113,39)) { BlueReset(Hangar); Hangar.Yaw=90.; Hangar.Elevation=1.8; }
+    if(Button(TEXT("Top view"),W-392,15,108,39)) { BlueReset(Hangar); Hangar.Yaw=90.; Hangar.Elevation=89.95; }
     if(Button(TEXT("Reset view"),W-276,15,120,39)) BlueReset(Hangar);
     if(Button(TEXT("Save still"),W-148,15,125,39,1) && Hangar.Plane.IsValid())
     {

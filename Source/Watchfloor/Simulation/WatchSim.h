@@ -87,7 +87,7 @@ public:
     J state,plan;
     Rules rules;
     bool heavy=false, search=true;
-    bool begin(const FString& directory,int newSeed,bool heavyLoad,const FString& record={});
+    bool begin(const FString& directory,int newSeed,bool heavyLoad,const FString& record={},bool restart=false);
     FString save();
     bool open(int pir) const;
     void select(int pir,int asset,bool planning=false);
@@ -107,7 +107,7 @@ public:
     bool steerView(int asset,double yaw,double pitch,double fov);
     void returnToCue();
     Camera camera(int asset) const;
-    bool capture(int asset);
+    bool capture(int asset,bool preemptedOnly=false);
     int score() const;
     J options(int asset,int pir,bool standoff) const;
     double risk(int asset, int pir, bool standoff=false) const;

@@ -440,6 +440,53 @@ struct FHarbourDistrict
             Planting(F,X-78.,X+77.,-47.,3.7,true);
     }
 
+    // Rounded service entrance between the end of the mapped street
+    // and the return wall. Remain on the graded side of the first hall.
+    void WestFrontage(const FFront& F) const
+    {
+        const FVector2D Drive[]={F.Point(19.94,-72.63),F.Point(30.7,-61.),
+            F.Point(35.,-53.),F.Point(35.,-4.)};
+        for(int I=1;I<int(UE_ARRAY_COUNT(Drive));++I)
+        {
+            const auto A=Drive[I-1],B=Drive[I];
+            const auto U=(B-A).GetSafeNormal();
+            const FVector2D V(-U.Y,U.X);
+            const double Top=I==3?.302:.086+.009*I;
+            Strip(W,A-U*1.1,B+U*.3,6.,-.24,Top+.24,0x595f60);
+            for(double S:{-1.,1.})
+            {
+                const auto Side=V*S;
+                Strip(W,A+4.3*Side,B+4.3*Side,2.6,-.26,Top+.255,0xa29c8b);
+                Strip(W,A+2.69*Side,B+2.69*Side,.16,Top,.018,0xd6cea9);
+                Strip(W,A+3.19*Side,B+3.19*Side,.29,Top,.012,0x424b48);
+            }
+            for(double T=4.;T<(B-A).Size()-2.;T+=8.4)
+                Strip(W,A+U*(T-1.35),A+U*(T+1.35),.19,Top,.019,0xc6af79);
+        }
+        // Patched concrete and shallow drainage on the existing seawall.
+        // Restrict repairs to the two unoccupied shoulders. The original
+        // traffic and all junctions keep their existing routes and levels.
+        FRandomStream Concrete(82041);
+        constexpr int Paint[]={0x979487,0xacab9f,0xb2aa98,0x898b80,0x96998f};
+        for(double X=8.;X<1010.;X+=13.)
+        {
+            for(double Side:{-1.,1.})
+            {
+                const double Y=Side*7.17;
+                const bool Access=Side<0. ? FMath::Abs(X-35.)<13. :
+                    FMath::Abs(FMath::Fmod(X+120.,201.)-100.)<20.;
+                if(Access) continue;
+                W.World.PavingMark(W.Shift+F.At(X,Y,.271),11.52,4.42,
+                    Surface(Paint[Concrete.RandRange(0,4)]),F.Yaw,true);
+                W.World.PavingMark(W.Shift+F.At(X,Side*5.53,.281),11.46,.33,
+                    Surface(0x5a5c53),F.Yaw);
+                if(Concrete.FRand()<.42f)
+                    W.World.PavingMark(W.Shift+F.At(X+3.,Side*5.66,.296),
+                        1.66,.75,Surface(0x3c463f),F.Yaw);
+            }
+        }
+    }
+
     void WesternBasin()
     {
         const FFront F({-267.,-41.},{281.,993.});
@@ -455,6 +502,7 @@ struct FHarbourDistrict
         }
         const FFront Slip({-149.,-291.},{.811,-.584});
         WestQuays(F,Slip);
+        WestFrontage(F);
         Arcade(Slip,506.,85.,10,0x718892);
         Arcade(Slip,509.,162.,9,0x909893);
         Arcade(Slip,325.,154.,8,0x828985);

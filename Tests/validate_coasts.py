@@ -89,10 +89,12 @@ def parse_basco(data):
     stems = np.frombuffer(raw, STEM, nt, nr*24 + nv*12 + ni*4)
     mask = np.frombuffer(raw, 'u1', offset=len(raw)-582*667).reshape(667,582)
     require(np.isfinite(lots).all() and np.isfinite(vertices).all(), 'nonfinite geometry')
-    require((np.abs(lots[:,:2]) < [5000.,3000.]).all() and
+    require((np.abs(lots[:,0]) < 5000.).all() and
+            ((lots[:,1]>-3800.) & (lots[:,1]<11500.)).all() and
             (lots[:,2:4] > 2.).all() and (lots[:,2:4] < [80.,50.]).all() and
             (np.abs(lots[:,4]) <= 180).all() and np.all((lots[:,5]>=0)&(lots[:,5]<12)), 'lot bounds')
-    require((np.abs(vertices[:,:2]) < [7000.,5200.]).all() and
+    require((np.abs(vertices[:,0]) < 5700.).all() and
+            ((vertices[:,1]>-3900.) & (vertices[:,1]<11600.)).all() and
             np.isin(vertices[:,2], np.arange(7)).all(), 'bad pavement code or position')
     require(faces.max() < nv, 'bad vertex index')
     require((stems['species']<4).all() and (stems['h']>=12).all() and
@@ -111,9 +113,14 @@ def neighbors(a, b, radius):
 
 def check_basco(data):
     lots, vertices, faces, stems, mask = parse_basco(data)
-    require((len(lots),len(vertices),len(faces),len(stems)) == (2070,21953,18712,50095), 'Basco counts')
-    np.testing.assert_array_equal(np.bincount(mask.ravel()), [361620,10779,15318,477])
-    np.testing.assert_array_equal(np.bincount(stems['species']), [12508,1588,18962,17037])
+    require((len(lots),len(vertices),len(faces),len(stems)) == (3018,51897,43192,50019), 'Basco counts')
+    np.testing.assert_array_equal(np.bincount(mask.ravel()), [338113,16524,33080,477])
+    np.testing.assert_array_equal(np.bincount(stems['species']), [12454,1585,18962,17018])
+    # Detect a missing southern vector tile, a flipped island axis, or
+    # vegetation baked across the full apron during a geography refresh.
+    np.testing.assert_array_equal(np.histogram(lots[:,1],[-4000,-1620,2400,5400,9800,11500])[0],
+                                  [35,2084,251,417,231])
+    require((lots[:,0]<-2800.).sum()==231, 'western coastal lot coverage')
     sample, level, _, _ = grid('batanes')
     require((level[mask != 0] > 0.).all(), 'cover outside dry DEM')
     height = sample(vertices[:,:2], dry=True)[0]
@@ -123,10 +130,15 @@ def check_basco(data):
     require((area > 0.).all(), 'reversed or degenerate pavement triangle')
     styles = vertices[faces,2]
     require((styles == styles[:,:1]).all(), 'mixed pavement codes')
-    np.testing.assert_array_equal(np.bincount(styles[:,0].astype(int)), [2060,13260,2054,356,776,42,164])
+    np.testing.assert_array_equal(np.bincount(styles[:,0].astype(int)), [5294,29102,7458,356,776,42,164])
     for weights in ([1/3]*3, [0,.5,.5], [.5,0,.5], [.5,.5,0]):
         centre = np.einsum('ijk,j->ik',tri,weights)
         np.testing.assert_allclose(height[faces]@weights, sample(centre)[0], rtol=0., atol=.001)
+
+    outlying = tri.mean(axis=1)[:,1] > 5400.
+    require(area[outlying & (styles[:,0]<2)].sum()>130000., 'missing southern roads')
+    require(area[outlying & (styles[:,0]==2)].sum()>18000., 'missing southern streams')
+    require(not (outlying & (styles[:,0]>=3)).any(), 'pavement outside Basco')
 
     # Runway registration is independent of the airport centre and map zoom.
     threshold = np.array([1704., -30.])
@@ -333,7 +345,8 @@ def malformed(basco, west, east):
     faces = first+12*points
     stems = faces+indices*4
     for offset,fmt,value in ((0,'<f',float('nan')),(12,'<f',-1.),(first,'<f',float('inf')),
-                             (first+8,'<f',.25),(faces,'<I',points),(stems+5,'B',4),(-1,'B',5)):
+                             (4,'<f',11500.),(4,'<f',-3800.),(first+4,'<f',11600.),
+                             (first+4,'<f',-3900.),(first+8,'<f',.25),(faces,'<I',points),(stems+5,'B',4),(-1,'B',5)):
         reject(parse_basco,payload(basco,offset,fmt,value),'bad Basco record')
     reject(woods,east,'wrong basin')
     reject(woods,change(west,4,'<i',0),'wrong origin')

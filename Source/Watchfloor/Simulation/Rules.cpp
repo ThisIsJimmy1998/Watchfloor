@@ -77,7 +77,7 @@ Rules::~Rules()=default;
 J Rules::call(const J& request) {
     return vm ? vm->send(request.dump()) : error(TEXT("No exercise loaded."));
 }
-J Rules::open(const FString& directory,int seed,bool heavy,const FString& resume) {
+J Rules::open(const FString& directory,int seed,bool heavy,const FString& resume,bool restart) {
     const FString file=FPaths::ConvertRelativePathToFull(directory/TEXT("Exercise.json"));
     J saved=J::parse(resume);
     // A snapshot may be taken while reviewing old imagery. The full log and
@@ -87,7 +87,10 @@ J Rules::open(const FString& directory,int seed,bool heavy,const FString& resume
     if(!resume.IsEmpty() && (!saved["record"].object() || saved["format"].s()!="sentry-native-1" ||
        Display<0. || Latest<Display || Latest>86400.))
         return error(TEXT("This save belongs to another game version or is incomplete."));
-    if(resume.IsEmpty()) {
+    // A restart must use the active world's orbit samples and a fresh
+    // decision log. Never silently recompile or reuse a saved decision.
+    if(restart && (!resume.IsEmpty() || worldID.IsEmpty())) return error(TEXT("Cannot restart this watch."));
+    if(!restart && resume.IsEmpty()) {
         const FString program=FPaths::ConvertRelativePathToFull(
             FPlatformProperties::RequiresCookedData() ?
             // In a cooked Mac game BaseDir is a virtual UE/Binaries/Mac root.
@@ -118,6 +121,7 @@ J Rules::open(const FString& directory,int seed,bool heavy,const FString& resume
     if(!state["ok"].b()) return error(state["why"].str(TEXT("Exercise could not be opened.")));
     auto payload=J::parse(world);
     if(!payload["id"].has() || state["pirs"].count()==0 || state["aircraft"].count()!=7 ||
+       (restart && payload["id"].str()!=worldID) ||
        (saved.has() && saved["id"].str()!=payload["id"].str()))
         return error(TEXT("Exercise and record do not match."));
     vm=MoveTemp(candidate);

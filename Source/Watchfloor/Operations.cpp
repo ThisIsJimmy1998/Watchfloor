@@ -8,10 +8,14 @@ void ACoralHUD::DrawIntercept()
     if(Rate>1) Rate=1;
     Clean=false;
     const float X=W/2-290,Y=H/2-124;
-    Fill(X,Y,580,248,Panel);
+    Plate(X,Y,580,248,9,Ink(0x745c3c));
+    Plate(X+1,Y+1,578,246,8,Panel);
+    Plate(X+2,Y+19,4,46,2,Gold);
     Label(TEXT("Intercept warning"),X+26,Y+22,28,Gold,1);
-    Label(Call["asset"].str()+TEXT("    /    ")+Call["patrol"].str(),X+26,Y+77,18,Paper,2);
-    Label(TEXT("Respond before ")+Clock(Call["lossAt"].n()),X+26,Y+114,17,Fog);
+    Fill(X+26,Y+67,528,1,Rule);
+    Label(Call["asset"].str()+TEXT("    /    ")+Call["patrol"].str(),X+26,Y+82,18,Paper,2,0,528);
+    Label(TEXT("Respond before"),X+26,Y+117,17,Fog,5);
+    Label(Clock(Call["lossAt"].n()),X+167,Y+117,17,Gold,2);
     bool Divert=Button(TEXT("Break off and return"),X+26,Y+168,263,52,1);
     if(Divert || Button(TEXT("Continue mission"),X+298,Y+168,256,52)) {
         const bool OK=Game.action("respond",{Call["asset"],Divert?"retask":"proceed",Game.now});
@@ -198,8 +202,11 @@ void ACoralHUD::DrawLog()
             Add(UTF8_TO_TCHAR(Key),Area["name"].str(),TEXT("Sector ")+Area["id"].str(),Area,Ice);
         }
     }
-    Fill(Left,Top,Split-Left-12,Bottom-Top,Panel);
-    Fill(Split,Top,Right-Split,Bottom-Top,Panel);
+    Plate(Left,Top,Split-Left-12,Bottom-Top,7,Panel);
+    Plate(Split,Top,Right-Split,Bottom-Top,7,Panel);
+    Plate(Left,Top,Split-Left-12,42,7,Raised);
+    Fill(Left,Top+34,Split-Left-12,8,Raised);
+    Fill(Left,Top+42,Split-Left-12,1,Rule);
     Label(Heading,Left+16,Top+13,14,Teal,2,0,Split-Left-168);
     const int MaxTop=FMath::Max(0,Rows.Num()-Capacity);
     if(Ops.Follow) Ops.Top=Ops.Selected=0;
@@ -221,9 +228,10 @@ void ACoralHUD::DrawLog()
         const auto& Row=Rows[I];
         const float Y=Top+43+(I-Ops.Top)*60, Span=Split-Left-16;
         const bool Active=I==Ops.Selected;
-        if(Active || Inside(Left,Y,Span,58)) Fill(Left,Y,Span,58,Active?Ink(0x193844):Raised);
-        if(Active) Fill(Left,Y,3,58,Row.Hue);
-        Label(Row.Title,Left+16,Y+6,17,Paper,1,0,Span-34);
+        if(Active || Inside(Left,Y,Span,58)) Plate(Left+3,Y+1,Span-2,58,5,Active?Ink(0x16373e):Raised);
+        else if(I!=Ops.Selected+1 && I!=Ops.Top) Fill(Left+16,Y,Span-28,1,Ink(0x203744));
+        if(Active) Plate(Left+3,Y+8,3,44,1.5f,Row.Hue);
+        Label(Row.Title,Left+16,Y+6,17,Paper,Active?1:5,0,Span-34);
         Label(Row.Detail,Left+16,Y+32,14,Row.Hue,2,0,Span-34);
         if(Tap(Left,Y,Span,58))
         {
@@ -244,9 +252,10 @@ void ACoralHUD::DrawLog()
     {
         const FMessageRow Row=Rows[Ops.Selected];
         const J Data=Row.Data;
-        Label(Row.Detail,TextX,Top+26,15,Row.Hue,2,0,Room);
+        Plate(TextX,Top+27,3,18,1.5f,Row.Hue);
+        Label(Row.Detail,TextX+13,Top+26,15,Row.Hue,2,0,Room-13);
         Label(Row.Title,TextX,Top+58,28,Paper,1,0,Room);
-        Stroke(TextX,Top+111,TextX+Room,Top+111,Rule);
+        Fill(TextX,Top+111,Room,1,Rule);
         FString Body;
         auto Paragraph=[&](const FString& Value) {
             if(Value.IsEmpty()) return;
@@ -442,7 +451,8 @@ void ACoralHUD::DrawLog()
     Fill(Start,Y+13,Length,4,Rule); Fill(Start,Y+13,Length*Progress,4,Replay?Gold:Teal);
     if(Game.highWater>0) for(const auto& Event:Events)
         Fill(Start+Length*Event["t"].n()/Game.highWater,Y+8,1,14,Fog);
-    Fill(Start+Length*Progress-2,Y+3,4,24,Paper);
+    Disc(Start+Length*Progress,Y+15,8,Navy);
+    Disc(Start+Length*Progress,Y+15,6,Replay?Gold:Teal);
     Label(TEXT("0000Z"),Start,Y+32,13,Fog,2);
     Label(TEXT("Choose a point to replay the watch"),Start+Length*.5,Y+32,14,Fog,0,1,Length-154);
     Label(Clock(Game.highWater),End,Y+32,13,Fog,2,2);

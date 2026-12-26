@@ -29,6 +29,9 @@ done <<'FRAMES'
 36 Harbour
 23 Radar
 27 Chart
+02 Requirements
+03 Tasking
+16 Capture
 17 Evidence
 29 Hangar
 FRAMES

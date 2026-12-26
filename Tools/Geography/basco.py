@@ -1,4 +1,4 @@
-"""Bake the Basco scenery in the frame of batanes.wft, using only local files.
+"""Bake Batan Island scenery in the frame of batanes.wft, using only local files.
 
 Derived roads, drainage and outlines © OpenStreetMap contributors and Overture
 Maps Foundation, ODbL 1.0. Copernicus GLO-30, ESA WorldCover and Meta/WRI CHMv2
@@ -33,7 +33,10 @@ DIR = (B-A) / np.linalg.norm(B-A)
 RIGHT = np.array([-DIR[1], DIR[0]])
 LENGTH = np.linalg.norm(B-A)
 AREA = json.loads((GEO / 'areas/batanes.json').read_text())
+# Keep the high-density canopy in its old local frame. Roads and roof
+# footprints span the western coast and both southern settlements too.
 LEFT, TOP, NX, NY = -450, -4390, 6540, 7630
+MAP_LEFT, MAP_WIDTH, MAP_HEIGHT = -5110, 11200, 15990
 
 
 def height(x, y):
@@ -46,8 +49,8 @@ def height(x, y):
 
 def lines(layer):
     """Project the original 4242bba level-2 vectors to the Batanes tile."""
-    for i in (1219, 1220):
-        path = GEO / '2' / f'{i}_204.{layer}.bin'
+    for i, j in ((1219, 204), (1220, 204), (1219, 203)):
+        path = GEO / '2' / f'{i}_{j}.{layer}.bin'
         if not path.exists():
             continue
         data = np.fromfile(path, '<u2')
@@ -55,7 +58,7 @@ def lines(layer):
         for _ in range(int(data[0]) + 65536*int(data[1])):
             tag, n = map(int, data[pos:pos+2])
             pos += 2
-            lon, lat = ((data[pos:pos+2*n].reshape(-1, 2)*(1.2/65535)-.1 + (i,204))*.1).T
+            lon, lat = ((data[pos:pos+2*n].reshape(-1, 2)*(1.2/65535)-.1 + (i,j))*.1).T
             pos += 2*n
             yield np.stack(local('batanes', lon, lat), axis=1), tag
         assert pos == len(data)
@@ -70,6 +73,10 @@ def features(kind):
 
 def mask_xy(p):
     return (np.asarray(p) - [LEFT, TOP]).round().astype(int)
+
+
+def street_xy(p):
+    return (np.asarray(p) - [MAP_LEFT, TOP]).round().astype(int)
 
 
 def clip(poly, a, b, c):
@@ -93,7 +100,7 @@ class Paving:
     def __init__(self):
         self.vertices = {}
         self.indices = []
-        self.used = Image.new('L', (NX, NY))
+        self.used = Image.new('L', (MAP_WIDTH, MAP_HEIGHT))
         self.mark = ImageDraw.Draw(self.used)
         self.streams = Image.new('L', (NX, NY))
         self.wet = ImageDraw.Draw(self.streams)
@@ -113,10 +120,19 @@ class Paving:
                 if not DRY[j:j+2, i:i+2].all():
                     continue
                 px = X0 + i*STEP
+                # Shared east and south boundaries normally belong to the
+                # next cell. Retain the dry cell's last representable metre
+                # coordinate if the adjacent cell touches shoreline smoothing.
+                east, south = px+STEP, py+STEP
+                if Z[j-1:j+4,i-1:i+4].min()<=-2.:
+                    east = float(np.nextafter(np.float32(east),np.float32(px)))
+                    south = float(np.nextafter(np.float32(south),np.float32(py)))
                 cell = clip(band, 1, 0, -px)
                 if not cell:
                     continue
-                cell = clip(cell, -1, 0, px+STEP)
+                cell = clip(cell, -1, 0, east)
+                if cell and south<py+STEP:
+                    cell = clip(cell, 0, -1, south)
                 if not cell:
                     continue
                 for k in (-1, 1):
@@ -152,19 +168,20 @@ class Paving:
             width = np.clip((tag >> 8) or (3,14,11,9,8,7,5,4,3)[category],3.,8.)
             for a,b in zip(path, path[1:]):
                 x,y = (a+b)*.5
-                if not (-240<x<4450 and -2750<y<2780) or np.linalg.norm(a-b)>700.:
+                if not (-5000<x<5000 and -3730<y<11400) or np.linalg.norm(a-b)>700.:
                     continue
                 if -38 < ((a+b)*.5-A)@DIR < LENGTH+38 and abs(((a+b)*.5-A)@RIGHT)<30.:
                     continue
-                self.mark.line(mask_xy([a,b]).ravel().tolist(), 255, width=int(width+3))
+                self.mark.line(street_xy([a,b]).ravel().tolist(), 255, width=int(width+3))
                 self.ribbon(a, b, width, 1 if width>=6 else 0, .33*width)
         for path,_ in features('river'):
             for a,b in zip(path,path[1:]):
                 x,y=(a+b)*.5
-                if not (-240<x<4300 and -2500<y<2720):
+                if not (-5000<x<4300 and -2500<y<11400) or np.linalg.norm(a-b)>700.:
                     continue
-                self.wet.line(mask_xy([a,b]).ravel().tolist(), 255, width=17)
-                self.mark.line(mask_xy([a,b]).ravel().tolist(), 255, width=5)
+                if -240<x<4300 and -2500<y<2720:
+                    self.wet.line(mask_xy([a,b]).ravel().tolist(), 255, width=17)
+                self.mark.line(street_xy([a,b]).ravel().tolist(), 255, width=5)
                 self.ribbon(a,b,3.4,2,.9)
 
     def airfield(self):
@@ -181,23 +198,28 @@ class Paving:
         for q, _ in features('apron'):
             if np.linalg.norm(q.mean(axis=0)-A)<250.:
                 self.polygon(q,5)
-                self.mark.polygon(mask_xy(q).ravel().tolist(),255)
+                self.mark.polygon(street_xy(q).ravel().tolist(),255)
         for path,_ in features('taxiway'):
             if np.linalg.norm(path.mean(axis=0)-A)>250.:
                 continue
             for a,b in zip(path,path[1:]):
                 self.ribbon(a,b,14.,6,3.)
-                self.mark.line(mask_xy([a,b]).ravel().tolist(),255,width=18)
-        self.mark.line(mask_xy([at(-80.,0),at(LENGTH+80.,0)]).ravel().tolist(),255,width=128)
+                self.mark.line(street_xy([a,b]).ravel().tolist(),255,width=18)
+        self.mark.line(street_xy([at(-80.,0),at(LENGTH+80.,0)]).ravel().tolist(),255,width=128)
 
 
 def houses(paving):
     """Fit the long axis of each mapped roof, retaining clear streets and eaves."""
-    occupied = np.asarray(paving.used).copy()
+    # Convert once and release the metre-resolution drawing surface before
+    # making a writable occupancy grid.
+    drawing = np.asarray(paving.used)
+    del paving.mark, paving.used
+    occupied = drawing.copy()
+    del drawing
     lots = []
     for q,tag in lines('buildings'):
         x,y = q.mean(axis=0)
-        if not (0<x<4050 and -1620<y<2400 and len(q)>=3):
+        if not (-5000<x<5000 and -3730<y<11400 and len(q)>=3):
             continue
         sides = np.roll(q,-1,axis=0)-q
         u = sides[np.argmax((sides**2).sum(axis=1))]
@@ -211,9 +233,11 @@ def houses(paving):
         c = u*centre[0]+v*centre[1]
         w,d = np.ptp(xy,axis=0)
         if 3.2<w<70 and 3.2<d<46:
-            lots.append((w*d,c,u,v,w,d,tag>>8))
+            core = 0<x<4050 and -1620<y<2400
+            lots.append((w*d,c,u,v,w,d,tag>>8,core))
     result = []
-    for _, c,u,v,w,d,h in sorted(lots,key=lambda lot:-lot[0]):
+    # Preserve the original Basco roof order before admitting outer lots.
+    for _, c,u,v,w,d,h,_ in sorted(lots,key=lambda lot:(not lot[-1],-lot[0])):
         # Sample the footprint corners, edge midpoints and centre.
         probes = c + np.array([a*u*w*.5+b*v*d*.5 for a in (-1,0,1) for b in (-1,0,1)])
         z = height(*probes.T)
@@ -225,7 +249,7 @@ def houses(paving):
             if min(l,r)<3.:
                 continue
             half = math.ceil(.5*math.hypot(l,r)+2.)
-            x,y=mask_xy(c)
+            x,y=street_xy(c)
             sub = occupied[y-half:y+half+1,x-half:x+half+1]
             xx,yy=np.meshgrid(np.arange(-half,half+1),np.arange(-half,half+1))
             inside = (abs(xx*u[0]+yy*u[1])<l*.5+.86)&(abs(xx*v[0]+yy*v[1])<r*.5+.86)
@@ -237,8 +261,9 @@ def houses(paving):
     return np.array(result,dtype='<f4'),occupied
 
 
-def vegetation(paving,occupied,canopy):
+def vegetation(paving,streets,canopy):
     """Keep canopy and hedgerow positions separate from all paved ground."""
+    occupied=streets[:NY,LEFT-MAP_LEFT:LEFT-MAP_LEFT+NX]
     rng=np.random.default_rng(40952)
     step=10
     x=np.arange(LEFT,LEFT+NX,step)
@@ -273,6 +298,24 @@ def vegetation(paving,occupied,canopy):
     mask[wide[2*j,2*i]]=3
     mask[occupied[b[selected]-TOP,a[selected]-LEFT]!=0]=0
     controls[selected]=mask
+    # Colour the farther slopes on the same 27 m grid. Use measured
+    # tree height or mapped crop class, without extending the near-field
+    # grove or its quarter-metre stem coordinates past their 8 km range.
+    outer=DRY&~selected
+    mapped=outer&(a>=MAP_LEFT)&(a<MAP_LEFT+MAP_WIDTH)&(b>=TOP)&(b<TOP+MAP_HEIGHT)
+    xa,ya=a[0],b[:,0]
+    sparse=project('batanes',canopy,xa,ya)
+    land=legacy('batanes',xa,ya)[2]
+    clear=outer.copy()
+    clear[mapped]=streets[b[mapped]-TOP,a[mapped]-MAP_LEFT]==0
+    paddocks=Image.new('L',(W,H))
+    parcels=ImageDraw.Draw(paddocks)
+    for ring,f in features('landuse'):
+        if f.get('use')=='farmland':
+            parcels.polygon(np.rint((ring-[X0,Y0])/STEP).astype(int).ravel().tolist(),1)
+    farm=(land==40)|(np.asarray(paddocks)>0)
+    rural=np.where(sparse[outer]>=7.,2,np.where(farm[outer],1,0))
+    controls[outer]=np.where(clear[outer],rural,0)
     # Winding boundaries, visible in open fields between measured stands.
     u=xx*.84+yy*.54+64*np.sin(yy/173.)+39*np.sin(xx/139.)
     v=yy*.84-xx*.54+31*np.sin(xx/157.)+23*np.sin(yy/197.)
@@ -324,6 +367,8 @@ def run():
     indices=np.asarray(paving.indices,dtype='<u4')
     assert len(indices)%3==0 and indices.max()<len(verts)
     assert len(roofs)<4096 and len(trees)<120000
+    assert len(verts)<=120000 and len(indices)<=360000
+    assert np.all((verts[:,1]>-3900.)&(verts[:,1]<11600.))
     assert np.isfinite(verts).all() and np.isfinite(roofs).all()
     # Every triangle must lie on a single face, including the two halves
     # of a cell. Compare face centres with direct terrain interpolation.

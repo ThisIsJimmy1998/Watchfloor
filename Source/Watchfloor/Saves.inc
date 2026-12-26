@@ -13,12 +13,14 @@ struct FWatchShelf {
     FString RenameID, PreviousID, ForkID;
     wf::J View;
     int Offset=0;
+    bool ConfirmRestart=false, Restarting=false, ShowTheatre=false;
     bool FromBrief=false, Dismissing=false, Archived=false;
 };
 
 #define SAVES_STATE \
     FWatchShelf Shelf; \
     FString RequestedSlot; \
+    void RestartWatch(); \
     void OpenShelf(); \
     bool ShelfInput(); \
     void DrawShelf(); \

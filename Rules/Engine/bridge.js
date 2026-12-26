@@ -5,6 +5,7 @@ import {fieldSound} from './field-sound.js';
 import {fieldFlyby} from './flyby.js';
 import {visitors} from './visitors.js';
 import {fieldBlue} from './field-blue.js';
+import {assignment} from './orders.js';
 import {followTraffic} from './traffic-follow.js';
 import {picture} from './picture.js';
 import {sunLocal} from './src/geo.js';
@@ -13,6 +14,7 @@ import * as rules from './src/game.js';
 import * as sensors from './src/sensors.js';
 import * as reporting from './src/reporting.js';
 import {assess, gradeSheet} from './src/scoring.js';
+import {printableOutbrief} from './outbrief.js';
 import {UNDETERMINED, worksheetFor} from './src/target-data.js';
 import {isMoving, requirementId} from './src/tracks.js';
 import {flightAt} from './src/blue-flight.js';
@@ -20,8 +22,10 @@ import {FREE} from './src/sensor-aim.js';
 import {km} from './src/geo.js';
 import {positionAt, eventIndex} from './src/timeline.js';
 import {camera, capture, replayShot} from './camera.js';
-import {watchCues} from './cues.js';
+import {watchCues,needsReport} from './cues.js';
+import {passForecast} from './pass-plan.js';
 import {liveHint,markLiveFix} from './live-fix.js';
+import {fixReadout} from './fix-readout.js';
 
 let game, world, cues, radio;
 const pick = (source, keys) => Object.fromEntries(keys.split(' ').map(k => [k, source[k]]));
@@ -67,7 +71,7 @@ function aircraftRow(a,t) {
   const fuel = at.lost ? 0 : at.airborne ? Math.max(0,endurance-(t-started)) : endurance;
   const leave = at.airborne ? rules.fuelLimit(a,at.launchedAt,at) : null;
   return {id:a.id, name:a.name, type:a.roster?.type, home:a.home?.id, modes:sensors.modesOf(a),
-    ...at, endurance, fuel, leave, crew:rules.crewAt(sim,a.id,t),
+    ...at, endurance, fuel, leave, crew:rules.crewAt(sim,a.id,t), assignment:assignment(game,a.id,t,at),
     flight:{...pose, roll:movement?.roll ?? null, lift:movement?.lift ?? null, down:movement?.down ?? null}};
 }
 function satelliteRow(a,t) {
@@ -80,6 +84,15 @@ function passRows(p,t) {
     .filter(x => x.end >= t)
     .map(x => ({asset:a.id,pir:p.id,start:x.start,end:x.end,peak:x.tca,maxElevation:x.maxElevation,mode:a.sensor})))
     .sort((a,b) => a.start - b.start);
+}
+// Standing at the furthest time reached, matching outbrief.js before
+// the close of the watch. No score, finding, truth or enemy review.
+function standing(t) {
+  return {at:t,rows:rules.pirsAt(game.sim,t).map(p=>{
+    const {pir,held,pending,status,latest}=rules.requirementState(world,game,p.id,t);
+    return {...pick(pir,'id title priority deadline'),held:held.length,pending:pending.length,
+      status,latest:latest?.id || null};
+  })};
 }
 function eventRows(t,limit,offset=0,full=false) {
   const events = game.sim.events, end = Math.max(0,eventIndex(events,t)-offset);
@@ -146,7 +159,8 @@ function read(req,t) {
     reports:reports.map(r => pick(r,'id t pir action version type delivery reading certainty channel')),
     intercepts:(game.log.intercepts || []).filter(c => c.t <= t && c.lossAt > t),
     airReports:(game.log.airReports || []).filter(c => c.t <= t),
-    plan:req.plan && p ? Object.fromEntries(planes.map(a => [a.id,rules.taskingOptions(world,sim,a,p,t)])) : undefined,
+    plan:req.plan && p ? {...Object.fromEntries(planes.map(a => [a.id,rules.taskingOptions(world,sim,a,p,t)])),
+      ...(selected && sensors.isSatellite(selected)?{windows:passForecast(world,sim,p,t)}:{})} : undefined,
     camera:view};
 }
 function worksheet(req,t) {
@@ -156,10 +170,27 @@ function worksheet(req,t) {
   return {shot, place:spec.place, keys:spec.keys, parts:spec.parts, undetermined:UNDETERMINED, finding:shot.finding,
     observables:spec.observables.map(o => pick(o,'id prompt level part options'))};
 }
+// As in the original report desk, only delivered exposures held on
+// this requirement at the displayed time can appear in a live draft.
+function heldCitations(state,cites=[]) {
+  return cites.filter(id=>state.held.some(shot=>shot.id===id));
+}
+// The original Reuse button is a recovery action for the current dispatch.
+// A change of deadline can rescue a courier already on its way.
+function retryForDraft(state,draft,t,replay) {
+  const previous=state.latest;
+  if(replay || !previous || !needsReport(state) || t>=state.pir.deadline ||
+      draft.action || draft.cites.length || draft.comment || !previous.cites?.length)return null;
+  const {id,action,reading,certainty,comment,limitsText,limits,cites}=previous;
+  return {id,action,reading,certainty,comment,limitsText:limitsText || '',
+    limits:[...(limits || [])],cites:[...cites],channel:''};
+}
 function draft(req,t) {
   const pir = requirementAt(req.draft?.pir || req.pir,t), value = {...req.draft,pir:pir.id};
   const state = rules.requirementState(world,game,pir.id,t);
-  return {pir:pir.id, text:reporting.compose(world,game,value,t), problems:reporting.draftProblems(world,game,value,t),
+  value.cites=heldCitations(state,value.cites);
+  return {pir:pir.id, cites:value.cites, retry:retryForDraft(state,value,t,req.replay),
+    text:reporting.compose(world,game,value,t), problems:reporting.draftProblems(world,game,value,t),
     readings:reporting.READINGS, certainty:reporting.CERTAINTY, actions:reporting.ACTIONS, limits:reporting.LIMITS,
     applicable:Array.from(reporting.applicableLimits(pir,state.held.filter(s => value.cites?.includes(s.id)),t,state.pending.length)),
     channels:rules.channelsAt(world,game.sim,t), escalation:rules.canEscalate(world,game,pir.id,t)};
@@ -168,7 +199,14 @@ function action(name,args) {
   let result;
   const [a,b,c,d,more] = args;
   switch (name) {
-    case 'order': result=game.order(a,b,c,d,more || {}); break;
+    case 'order': {
+      // The legacy tasking panel disabled this exact choice. Protect the
+      // feed's launch shortcut as well, before consuming a decision ID.
+      const task=assignment(game,a,d);
+      if(task && task.pir===b && task.profile===c)return {ok:false,why:'Already tasked.'};
+      result=game.order(a,b,c,d,more || {});
+      break;
+    }
     case 'recall': game.recall(a,b,c); result=true; break;
     case 'crew': result=game.crew(a,b,c); break;
     case 'escalate': result=game.escalate(requirementAt(a,b).id,b); break;
@@ -181,14 +219,24 @@ function action(name,args) {
       const call=game.log.intercepts?.findLast(x => typeof a === 'string' ? x.asset === a : x.asset === a.asset && x.t === a.t);
       result=game.respond(call,b,c); break;
     }
-    case 'capture': result=capture(game, check(sensors.findCollector(world,a),'Unknown collector.'),targetAt(b,d),d,{...more,mode:c || null}); break;
+    case 'preempted':
+    case 'capture': result=capture(game, check(sensors.findCollector(world,a),'Unknown collector.'),targetAt(b,d),d,
+      {...more,mode:c || null,preemptedOnly:name==='preempted'}); break;
     case 'updateShot': {
       check(b?.finding && Array.isArray(b.finding.answers),'A worksheet must have answers.');
       const image=check(game.log.shots.find(s=>s.id===a),'Unknown exposure.');
       check(rules.delivered(image,b.finding.t),'Exposure has not been delivered.');
       result=game.updateShot(a,{finding:b.finding}); break;
     }
-    case 'fileReport': result=reporting.fileReport(world,game,{...a,pir:requirementAt(a.pir,b).id},b); break;
+    case 'fileReport': {
+      const pir=requirementAt(a.pir,b).id;
+      if(a.action==='DISSEMINATE' || a.action==='QUALIFY'){
+        const state=rules.requirementState(world,game,pir,b);
+        check(heldCitations(state,a.cites).length===(a.cites?.length || 0),'Check the imagery held on this requirement.');
+      }
+      result=reporting.fileReport(world,game,{...a,pir},b);
+      break;
+    }
     case 'reset': game.reset(); cues=watchCues(world,game); result=true; break;
     default: throw new Error('Unknown action: '+name);
   }
@@ -208,6 +256,10 @@ function dispatch(req) {
     }
     case 'open':
     case 'read': return read(req,t);
+    case 'passOffer': {
+      const rows=passForecast(world,game.sim,targetAt(req.pir,t),t);
+      return {window:rows[req.asset]?.find(r=>r.id===req.id) ?? null};
+    }
     case 'picture': return picture(world,game,t,req.details);
     case 'brief': return pick(world,'id seed label epoch duration meta briefing speakers narratives doctrine sectors bases comms');
     case 'save': return {save:game.log,cues:cues.snapshot(req.high ?? t)};
@@ -218,6 +270,8 @@ function dispatch(req) {
     case 'events': return {events:eventRows(t,req.limit ?? 100,req.offset ?? 0,true)};
     case 'worksheet': return worksheet(req,t);
     case 'draft': return draft(req,t);
+    case 'outbrief': return {html:printableOutbrief(world,game,t)};
+    case 'standing': return standing(t);
     case 'assess': return assess(world,game,t);
     case 'grade': {
       const shot=worksheet(req,t).shot;
@@ -226,7 +280,8 @@ function dispatch(req) {
     case 'report': return {report:check(rules.reportsAt(game,t).find(r => r.id === req.report),'Unknown report.')};
     case 'shot': return {camera:replayShot(game,worksheet(req,t).shot)};
     case 'search': return {crew:rules.crewAt(game.sim,req.asset,t),search:rules.searchAt(game.sim,req.asset,t),hold:rules.holdAt(game.sim,req.asset,t)};
-    case 'fixes': return {fixes:rules.fixesOn(game,req.pir,t),estimate:rules.estimateAt(game.sim,req.pir,t)};
+    case 'fixes': return {...(req.shot ? fixReadout(game,req,t) : {fixes:rules.fixesOn(game,req.pir,t)}),
+      estimate:rules.estimateAt(game.sim,req.pir,t)};
     default: throw new Error('Unknown operation.');
   }
 }

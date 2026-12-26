@@ -58,6 +58,38 @@ struct FCabinLights
             Mesh->SetMeshSectionVisible(1,false);
             return;
         }
+        const auto PaneColor=[this](const FProcMeshVertex& V)
+        {
+            const double Code=(V.UV2.Y-1.)*1024.+.25;
+            const double Room=FMath::FloorToDouble(Code/16.);
+            const double Height=(Code-Room*16.)/12.;
+            const double Shade=.49+.66*FMath::SmoothStep(.01,.54,Height)
+                -.3*FMath::SmoothStep(.81,1.,Height);
+            const float Cool=FMath::SmoothStep(.61,.86,FMath::Frac(.373*Room+.27));
+            const FLinearColor Hue=FMath::Lerp(FLinearColor(1.,.626,.343),FLinearColor(.594,.781,1.),Cool);
+            // Solid's emissive band multiplies linear vertex colour by six.
+            FColor Tint=(Hue*float(Level/32.*(.019+.0127*Room)*Shade/6.)).ToFColor(false);
+            Tint.A=82;
+            return Tint;
+        };
+        // Window topology never changes with the sun. After the first
+        // twilight, update only the pane vertices. Replacing the section
+        // would recreate the render proxy for the entire vessel each time.
+        if(const auto* Panes=Mesh->GetProcMeshSection(1))
+        {
+            TArray<FVector> Positions;
+            TArray<FColor> Colors;
+            Positions.Reserve(Panes->ProcVertexBuffer.Num());
+            Colors.Reserve(Panes->ProcVertexBuffer.Num());
+            for(const auto& V:Panes->ProcVertexBuffer)
+            {
+                Positions.Add(V.Position);
+                Colors.Add(PaneColor(V));
+            }
+            Mesh->UpdateMeshSection(1,Positions,{},{},Colors,{});
+            if(!Mesh->IsMeshSectionVisible(1)) Mesh->SetMeshSectionVisible(1,true);
+            return;
+        }
         const auto* Hull=Mesh->GetProcMeshSection(0);
         if(!Hull) { Level=INDEX_NONE; return; }
         FProcMeshSection Lights;
@@ -68,16 +100,7 @@ struct FCabinLights
             for(int32 J=0;J<3;++J)
             {
                 auto V=Hull->ProcVertexBuffer[Hull->ProcIndexBuffer[I+J]];
-                const double Code=(V.UV2.Y-1.)*1024.+.25;
-                const double Room=FMath::FloorToDouble(Code/16.);
-                const double Height=(Code-Room*16.)/12.;
-                const double Shade=.49+.66*FMath::SmoothStep(.01,.54,Height)
-                    -.3*FMath::SmoothStep(.81,1.,Height);
-                const float Cool=FMath::SmoothStep(.61,.86,FMath::Frac(.373*Room+.27));
-                const FLinearColor Hue=FMath::Lerp(FLinearColor(1.,.626,.343),FLinearColor(.594,.781,1.),Cool);
-                // Solid's emissive band multiplies linear vertex colour by six.
-                V.Color=(Hue*float(Level/32.*(.019+.0127*Room)*Shade/6.)).ToFColor(false);
-                V.Color.A=82;
+                V.Color=PaneColor(V);
                 V.UV0.X=9.;
                 V.Position+=V.Normal*.9; // 9 mm proud of the original glazing
                 Lights.SectionLocalBox+=V.Position;

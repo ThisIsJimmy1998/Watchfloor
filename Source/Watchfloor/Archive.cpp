@@ -1,6 +1,7 @@
 #include "CoralHUD.h"
 #include "Palette.h"
 #include "Sites.h"
+#include "OutbriefFile.h"
 #include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
 #include "ImageUtils.h"
@@ -56,14 +57,19 @@ void ACoralHUD::Start(bool Resume)
 void ACoralHUD::BeginWatch(bool Resume)
 {
     FString ID=MoveTemp(RequestedSlot),Data; FGuid ParsedID;
-    if(Resume && ((ID.IsEmpty() && !FFileHelper::LoadFileToString(ID,*(Store/TEXT("Current.txt")))) || !FGuid::ParseExact(ID,EGuidFormats::Digits,ParsedID)
+    const bool Restart=Shelf.Restarting;
+    Shelf.Restarting=false;
+    if(Restart && (!Resume || ID!=Shelf.ForkID || !FGuid::ParseExact(ID,EGuidFormats::Digits,ParsedID)))
+    { Say(TEXT("Cannot restart from this slot.")); return; }
+    if(Resume && !Restart && ((ID.IsEmpty() && !FFileHelper::LoadFileToString(ID,*(Store/TEXT("Current.txt")))) || !FGuid::ParseExact(ID,EGuidFormats::Digits,ParsedID)
         || !FFileHelper::LoadFileToString(Data,*(Store/ID/TEXT("Watch.txt"))) || Data.IsEmpty()))
     { Say(TEXT("Could not read the saved watch.")); return; }
     if(!Resume) ID=FGuid::NewGuid().ToString();
     const auto Folder=Store/ID;
     IFileManager::Get().MakeDirectory(*Folder,true);
-    const int Seed=Preview?ReviewSeed:SeedText.IsEmpty()?FMath::RandRange(1,9999999):FCString::Atoi(*SeedText);
-    if(!Game.begin(Folder,Seed,Heavy,Data)) { Say(Utf(Game.message)); return; }
+    const int Seed=Restart?Game.seed:Preview?ReviewSeed:SeedText.IsEmpty()?FMath::RandRange(1,9999999):FCString::Atoi(*SeedText);
+    if(!Game.begin(Folder,Seed,Restart?Game.heavy:Heavy,Data,Restart)) { Say(Utf(Game.message)); return; }
+    Shelf.ShowTheatre=Restart;
     Slot=Folder; Debrief=wf::J(); Work=FWatchDesk(); OutRow=OutTab=LogOffset=0;
     Rewinding=false; ResumeRate=1;
     Started=true; Pir=0; Asset=0; Rate=Game.now>=wf::Day?0:1; Orbital=false; Standoff=false; SeedEdit=false;
@@ -92,6 +98,14 @@ void ACoralHUD::Capture()
     if(!C.canCapture) { Say(C.field>=0?TEXT("Navigation video only"):Utf(C.status)); return; }
     if(Pending>=0 || FrameAge<4 || Scene!=C.site+3 || Population!=C.count)
     { Say(TEXT("Waiting for a stable picture.")); return; }
+    // An unfilled order has a decision ID but no picture, calibration
+    // file or shutter sound. Resolve it before requesting any readback.
+    if(C.data["commercial"].b() && Game.capture(Asset,true))
+    {
+        PickShot(int(Game.shots.size())-1);
+        Notify();
+        return;
+    }
     Pending=Asset;
     // Let the full-resolution exposure reach the render thread before reading it back.
     ShutterWait=2;
@@ -129,7 +143,8 @@ void ACoralHUD::OnFrame(int32 Width,int32 Height,const TArray<FColor>& Pixels)
     if(PNG.IsEmpty() || !FFileHelper::SaveArrayToFile(PNG,*Name))
     { Say(TEXT("Image write failed. Check disk space.")); return; }
     bool Calibrated=true;
-    if(Game.capture(Source))
+    const bool Recorded=Game.capture(Source);
+    if(Recorded)
     {
         SoundShutter();
         // A ray for each pixel intersects the local datum plane during measurement.
@@ -139,9 +154,58 @@ void ACoralHUD::OnFrame(int32 Width,int32 Height,const TArray<FColor>& Pixels)
     }
     Notify();
     if(!Calibrated) Say(TEXT("Image saved without measurement data. Check disk space."));
+    else if(Recorded && CanLoad && Shot==Index)
+    {
+        // Confirm the saved image only after the watch and calibration writes.
+        ReceiptStart=Elapsed;
+        ReceiptID=Utf(Game.shots[Index].id);
+        NotifyUntil=0;
+    }
 }
+
+void ACoralHUD::DrawCaptureReceipt()
+{
+    const float Age=Elapsed-ReceiptStart;
+    if(Age>3.2f || Shot<0 || Shot>=int(Game.shots.size()) || Game.now<Game.highWater)
+    { ReceiptID.Reset(); return; }
+    const auto& Record=Game.shots[Shot];
+    if(Record.asset!=Asset || Utf(Record.id)!=ReceiptID) { ReceiptID.Reset(); return; }
+    if(Pending>=0 || Clean || Elapsed<NotifyUntil || CollectorCursor!=INDEX_NONE ||
+        !Work.LiveFixID.IsEmpty() || ShowAlert() || Game.state["intercept"].object()) return;
+    const float X=W*.5f-226, Y=H-146;
+    const bool Ready=Record.available && Picture;
+    const FLinearColor Accent=Ready?Teal:Gold;
+    Plate(X-1,Y-1,454,61,9,Ink(0x07101b,.60f));
+    Plate(X,Y,452,59,8,Ink(0x456370));
+    Plate(X+1,Y+1,450,57,7,Ink(0x091923));
+    if(Ready)
+    {
+        const float Ratio=float(Picture->GetSizeX())/FMath::Max(Picture->GetSizeY(),1);
+        const float D=FMath::Min(76.f,42.f*Ratio), E=D/Ratio;
+        DrawTexture(Picture,(X+46-D/2)*S,(Y+29-E/2)*S,D*S,E*S,0,0,1,1,FLinearColor::White,BLEND_Opaque);
+        if(Button(TEXT("Review"),X+350,Y+10,92,39,2,16))
+        {
+            ReceiptID.Reset(); Dragging=false; Page=Screen::Image;
+            return;
+        }
+    }
+    else
+    {
+        // A commercial order cannot disclose image content until it arrives.
+        Ring(X+46,Y+29,13,Gold,1.6f);
+        Stroke(X+46,Y+20,X+46,Y+29,Gold,1.6f);
+        Stroke(X+46,Y+29,X+52,Y+33,Gold,1.6f);
+        if(!Record.available) Label(TEXT("ETA  ")+Hm(Record.data["availableAt"].n()),X+438,Y+20,15,Gold,2,2);
+    }
+    Label(ReceiptID+(Record.available?TEXT("   /   Frame saved"):TEXT("   /   Ordered")),X+98,Y+8,16,Accent,5,0,222);
+    Label(Utf(Game.assets[Asset].id)+TEXT("   ")+Utf(wf::name(Record.camera.mode))+TEXT("   ")+
+        Clock(Record.time),X+98,Y+31,14,Paper,2,0,226);
+    Fill(X+9,Y+57,434.f*FMath::Clamp(1.f-Age/3.2f,0.f,1.f),2,Accent);
+}
+
 void ACoralHUD::PickShot(int Index)
 {
+    ReceiptID.Reset();
     Shot=Index; Glass=1; NMarks=0; Measuring=false; Focus={.5,.5}; Dragging=false;
     Picture=nullptr; Compare=false; ReferenceIndex=-1; ReferenceFrame=nullptr;
     if(Index<0 || Index>=int(Game.shots.size())) { Shot=-1; return; }
@@ -156,6 +220,7 @@ void ACoralHUD::DrawImages(bool Send)
     const float X=W-518, Width=487;
     if((Shot<0 || Shot>=int(Game.shots.size())) && !Game.shots.empty()) PickShot(int(Game.shots.size())-1);
     Fill(X-30,76,Width+62,H-162,Panel);
+    Stroke(X-30,76,X-30,H-86,Rule);
     if(Shot<0 || Shot>=int(Game.shots.size()))
     {
         Label(TEXT("No imagery yet"),W/2,310,37,Paper,1,1);
@@ -231,8 +296,16 @@ void ACoralHUD::DrawImages(bool Send)
         const auto& Photo=Game.shots[I];
         return Utf(Game.assets[Photo.asset].id)+TEXT("   ")+Utf(wf::name(Photo.camera.mode))+TEXT("   ")+Clock(Photo.time);
     };
-    Label(TEXT("FRAME   ")+Zero(Shot+1)+TEXT("   /   ")+Zero(Total),32,105,16,Teal,2);
-    Label(Metadata(Shot),238,104,17,Fog,2,0,X-674);
+    // Exposure metadata stays outside the image at every zoom level.
+    Plate(30,96,146,36,5,Ink(0x113435));
+    Stroke(42,108,42,122,Teal,1.4f);
+    Stroke(42,122,59,122,Teal,1.4f);
+    Plate(45,105,18,14,2,Teal);
+    Plate(46.5,106.5,15,11,1,Panel);
+    Disc(57.5f,110,1.4f,Teal);
+    Stroke(47,116,51,112,Teal,1.3f); Stroke(51,112,56,117,Teal,1.3f);
+    Label(Zero(Shot+1)+TEXT(" / ")+Zero(Total),119,104,16,Teal,2,1,94);
+    Label(Metadata(Shot),197,103,17,Paper,2,0,Total>1?X-720:X-490);
     if(Total>1 && Record.available && Button(Compare?TEXT("Single view"):TEXT("Compare"),X-428,93,112,42,Compare?2:0))
     {
         if(Compare) { Compare=false; ReferenceFrame=nullptr; ReferenceIndex=-1; }
@@ -245,7 +318,12 @@ void ACoralHUD::DrawImages(bool Send)
         if(Button(TEXT("Next   >"),X-170,93,112,42) || (Browse && Pressed(EKeys::Right)))
         { PickShot((Shot+1)%Total); return; }
     }
-    else Label(TEXT("One exposure on file"),X-58,106,15,Fog,0,2);
+    if(Picture)
+    {
+        const FString Size=Num(Picture->GetSizeX())+TEXT(" × ")+Num(Picture->GetSizeY());
+        Label((Total==1?Size+TEXT("   /   "):FString())+FString::Printf(TEXT("%.0f%%"),Glass*100),
+              Total>1?X-444:X-58,105,15,Fog,2,2,Total>1?74:276);
+    }
     if(!Record.available)
     {
         const bool Bumped=Record.data["bumped"].b();
@@ -272,9 +350,35 @@ void ACoralHUD::DrawImages(bool Send)
         const int DX=int(Pressed(EKeys::Right))-int(Pressed(EKeys::Left));
         const int DY=int(Pressed(EKeys::Down))-int(Pressed(EKeys::Up));
         if(Glass>1.f && (DX || DY)) Focus+=FVector2D(60.*DX/D,60.*DY/E)/(Glass*S);
+        if(Inside(Left,Top,D,E))
+        {
+            const float Before=Glass;
+            if(Pressed(EKeys::MouseScrollUp)) Glass=FMath::Min(32.f,Glass*1.25f);
+            if(Pressed(EKeys::MouseScrollDown)) Glass=FMath::Max(1.f,Glass/1.25f);
+            // Keep the inspected ground point under the pointer until the
+            // edge of the source image is reached. B uses the same UVs.
+            Focus+=FVector2D((MX-Left)/D-.5,(MY-Top)/E-.5)*(1./Before-1./Glass);
+        }
+        if(Dragging && PlayerOwner->IsInputKeyDown(EKeys::LeftMouseButton))
+        {
+            Focus-=FVector2D((MX-Previous.X)/D,(MY-Previous.Y)/E)/Glass;
+            Previous={MX,MY};
+        }
+        else Dragging=false;
         const double R=.5/Glass;
         Focus.X=FMath::Clamp(Focus.X,R,1-R); Focus.Y=FMath::Clamp(Focus.Y,R,1-R);
-        DrawTexture(Picture,Left*S,Top*S,D*S,E*S,Focus.X-R,Focus.Y-R,2*R,2*R,FLinearColor::White,BLEND_Opaque);
+        const auto Mount=[&](UTexture2D* Frame,float L,float T,float DimsX,float DimsY,FLinearColor Bracket)
+        {
+            Plate(L-6,T-6,DimsX+12,DimsY+12,4,Black);
+            for(int I:{-1,1}) for(int J:{-1,1})
+            {
+                const float U=L+(I>0?DimsX+4:-4), V=T+(J>0?DimsY+4:-4);
+                Stroke(U,V,U-I*13,V,Bracket,1.4f);
+                Stroke(U,V,U,V-J*13,Bracket,1.4f);
+            }
+            DrawTexture(Frame,L*S,T*S,DimsX*S,DimsY*S,Focus.X-R,Focus.Y-R,2*R,2*R,FLinearColor::White,BLEND_Opaque);
+        };
+        Mount(Picture,Left,Top,D,E,Teal);
         if(Compare)
         {
             const double Right=46+FrameW;
@@ -282,8 +386,7 @@ void ACoralHUD::DrawImages(bool Send)
             const double RefW=FMath::Min(FrameW,FrameH*RefAspect);
             const double RefH=RefW/RefAspect;
             const double Row=154+(AreaH-FMath::Max(E,RefH))*.5-40;
-            DrawTexture(ReferenceFrame,(Right+(FrameW-RefW)*.5)*S,(154+(AreaH-RefH)*.5)*S,
-                RefW*S,RefH*S,Focus.X-R,Focus.Y-R,2*R,2*R,FLinearColor::White,BLEND_Opaque);
+            Mount(ReferenceFrame,Right+(FrameW-RefW)*.5,154+(AreaH-RefH)*.5,RefW,RefH,Ice);
             Label(TEXT("A    /    FRAME ")+Zero(Shot+1)+TEXT("    /    EVIDENCE"),30,Row,15,Teal,2);
             Label(TEXT("B    /    FRAME ")+Zero(ReferenceIndex+1)+TEXT("    /    REFERENCE"),Right,Row,15,Ice,2,0,FrameW-126);
             if(OtherExposure(ReferenceIndex)!=ReferenceIndex && Button(TEXT("Cycle B"),X-172,Row-9,114,34))
@@ -308,24 +411,25 @@ void ACoralHUD::DrawImages(bool Send)
             }
             else { Dragging=true; Previous={MX,MY}; }
         }
-        if(Dragging && PlayerOwner->IsInputKeyDown(EKeys::LeftMouseButton))
-        {
-            Focus-=FVector2D((MX-Previous.X)/D,(MY-Previous.Y)/E)/Glass; Previous={MX,MY};
-        }
-        else Dragging=false;
-        if(Inside(Left,Top,D,E))
-        {
-            if(PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollUp)) Glass=FMath::Min(32.f,Glass*1.25f);
-            if(PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollDown)) Glass=FMath::Max(1.f,Glass/1.25f);
-        }
-        FVector2D First;
+        FVector2D Handles[2];
+        bool Visible[2]={};
         for(int I=0;I<NMarks;++I)
         {
             const auto V=(Marks[I]-Focus)*Glass+FVector2D(.5);
-            if(V.X<0 || V.Y<0 || V.X>1 || V.Y>1) break;
-            const FVector2D P(Left+V.X*D,Top+V.Y*E);
-            Ring(P.X,P.Y,6,Gold,2);
-            if(I==0) First=P; else Stroke(P.X,P.Y,First.X,First.Y,Gold,2);
+            Visible[I]=V.X>=0 && V.Y>=0 && V.X<=1 && V.Y<=1;
+            Handles[I]=FVector2D(Left+V.X*D,Top+V.Y*E);
+        }
+        if(Visible[0] && Visible[1])
+        {
+            Stroke(Handles[0].X,Handles[0].Y,Handles[1].X,Handles[1].Y,Black,3.6f);
+            Stroke(Handles[0].X,Handles[0].Y,Handles[1].X,Handles[1].Y,Gold,1.6f);
+        }
+        for(int I=0;I<NMarks;++I) if(Visible[I])
+        {
+            const auto& P=Handles[I];
+            Disc(P.X,P.Y,7.5f,Black);
+            Ring(P.X,P.Y,5.5f,Gold,1.8f);
+            Disc(P.X,P.Y,1.2f,Paper);
         }
     }
     else Label(TEXT("Original image file unavailable"),X/2,H/2,20,Gold,1,1);
@@ -340,7 +444,7 @@ void ACoralHUD::DrawImages(bool Send)
     FString Help=Compare?TEXT("Pan A and zoom both views together."):TEXT("+ / – zoom    0 fit    Arrows pan");
     if(Measuring)
     {
-        Help=Compare?TEXT("Mark two ground points on A."):TEXT("Mark two points on the ground.");
+        Help=NMarks==1?TEXT("Select the second ground point."):Compare?TEXT("Mark two ground points on A."):TEXT("Select the first ground point.");
         if(NMarks==2 && Picture)
         {
             const double Bearing=SheetBearing(Marks[0],Marks[1],double(Picture->GetSizeX())/Picture->GetSizeY());
@@ -362,7 +466,7 @@ void ACoralHUD::DrawImages(bool Send)
     else
     {
         if(Work.Fixing) Help=TEXT("Click the subject in frame A.");
-        Label(Help,441,H-149,16,Fog,0,0,AreaW-559);
+        Label(Help,441,H-149,16,Measuring?Gold:Fog,Measuring?5:0,0,Total>1?AreaW-527:AreaW-426);
         if(Total>1 && Button(TEXT("Next PIR"),X-161,H-161,102,43))
         {
             for(int I=1;I<Total;++I)
@@ -395,8 +499,26 @@ void ACoralHUD::Export()
         auto E=Events["events"][I];
         Data+=Clock(E["t"].n())+TEXT("    ")+E["title"].str()+TEXT("\n")+E["text"].str()+TEXT("\n");
     }
-    const bool Saved=WriteAtomic(Slot/TEXT("Debrief.txt"),Data) && WriteAtomic(Slot/TEXT("Assessment.json"),Debrief.dump());
-    Say(Saved?TEXT("Debrief and scoring details exported to this watch."):TEXT("Export failed."));
+    const auto Reply=Game.request(wf::obj({{"op","outbrief"},{"t",Game.now}}));
+    const FString PageText=Reply["html"].str();
+    if(!Reply["ok"].b() || PageText.IsEmpty()) { Say(TEXT("Could not prepare the outbrief.")); return; }
+    // Preserve the original filenames for the first export. Subsequent sets
+    // use a shared suffix even if just one of the old files remains.
+    const FString Title=TEXT("Watchfloor-outbrief-seed")+Num(Game.seed);
+    const auto Present=[&](const FString& Name) {
+        return FPaths::FileExists(Slot/Name) || FPaths::DirectoryExists(Slot/Name);
+    };
+    const bool Repeat=Present(TEXT("Debrief.txt")) || Present(TEXT("Assessment.json")) || Present(Title+TEXT(".html"));
+    const FString Suffix=Repeat ? TEXT("-")+FGuid::NewGuid().ToString(EGuidFormats::Digits) : FString();
+    const auto StoreNew=[&](const FString& Name,const FString& Body) {
+        const FString Path=IFileManager::Get().ConvertToAbsolutePathForExternalAppForWrite(*(Slot/Name));
+        const FTCHARToUTF8 Bytes(*Body,Body.Len());
+        return WatchExport::WriteOnce(TCHAR_TO_UTF8(*Path),Bytes.Get(),Bytes.Length());
+    };
+    const bool Saved=StoreNew(TEXT("Debrief")+Suffix+TEXT(".txt"),Data) &&
+        StoreNew(TEXT("Assessment")+Suffix+TEXT(".json"),Debrief.dump()) &&
+        StoreNew(Title+Suffix+TEXT(".html"),PageText);
+    Say(Saved?TEXT("HTML, debrief and scoring details saved in this watch."):TEXT("Export incomplete. Check the watch folder."));
 }
 
 void ACoralHUD::DrawEnd()

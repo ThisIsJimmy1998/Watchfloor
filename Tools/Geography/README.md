@@ -99,3 +99,9 @@ The ridge files (`.wfp`) store the difference between the regional mesh and the 
 ### Checking the Andersen plateau
 
 Run `python Tests/validate_guam.py` with NumPy, Pillow and a C++20 compiler. This exercises the runtime grading function against the packaged terrain and checks runway contact and the four sides of each local cliff patch. To compare directly with the source mosaic, add `--dem /path/to/andersen.tif`. With the original regional raster cache, `--source` reconstructs the ridge samples. The coast is interpolated near lidar gaps. A match at a lidar sample measures the conversion error and cannot establish absolute survey accuracy.
+
+## Runway signs and light fixtures
+
+Distance boards use the interval and two-sided numbering convention in the [FAA airport signing guide, AC 150/5340-18H](https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC-150-5340-18H-Airport-Signs.pdf#page=73). Each number represents thousands of feet of remaining pavement. The game divides any extra length between the two ends and skips boards that would block a taxiway. The holding signs face the taxiway, with a yellow boundary symbol on the reverse.
+
+The lettering, metal cases and mounting hardware are original game geometry. Board locations and fixture details are illustrative at all three airfields. Pavement lengths and the launch path come from the game. Keep the distinction in mind when comparing a frame with an aerial photograph.

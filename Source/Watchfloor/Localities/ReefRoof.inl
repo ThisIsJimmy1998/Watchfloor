@@ -1,3 +1,25 @@
+// Paired red wings on the mapped southwest block. The northern strip
+// stays clear for the existing vents and adjacent shelter roofs. Keep the
+// metal deck, wall openings, plinth and random stream unchanged.
+if(Zone==0 && X> -75. && X< -40. && Y>80. && Y<100. && L>120. && D>65.)
+{
+    for(double S:{-1.,1.})
+    {
+        const double Ridge=D*(-.15+.17*S);
+        for(int Band=-2;Band<2;++Band)
+        {
+            const bool Peak=Band==-1 || Band==0;
+            const double Pitch=D*.063;
+            World.Box(At(0.,Ridge+Pitch*(Band+.5),Peak?1.26:1.14),
+                {L*.92,Pitch,Peak?1.04:.78},Color(Band<0?0xb55549:0x96453e),Yaw);
+        }
+        World.Box(At(0.,Ridge,1.82),{L*.92,.63,.16},Color(0xd27a5c),Yaw);
+        for(double Side:{-1.,1.})
+            World.Box(At(0.,Ridge+Side*D*.126,1.54),{L*.92,.33,.22},Color(0xd4c7ad),Yaw);
+        World.Box(At(S*L*.398,Ridge,2.06),{4.1,5.6,.69},Color(0xc2b5a2),Yaw);
+    }
+}
+
 // Existing mapped Fiery Cross footprints retain their exact plinths, doors
 // and random sequence. Differentiate the atrium blocks and the narrow sheds.
 if(Zone==0 && X> -525. && X<1025. && Y>160. && Y<495. && L>=37. && D>=14.)

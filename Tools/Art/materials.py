@@ -81,6 +81,7 @@ def solid():
     plan = node('TextureCoordinate', 570, coordinate_index=1)
     elev = node('TextureCoordinate', 785, coordinate_index=2)
     watch = node('ScalarParameter', 1030, parameter_name='WatchTime', default_value=0.)
+    optical = node('ScalarParameter', 1830, parameter_name='OpticalPaint', default_value=1.)
     shared = """
 float3 p = (Lift.y > .5) ? float3(Plan.xy,Lift.x) : PointWS.xyz*.01;
 float2 q0 = p.xy + p.z*float2(.53,.83);
@@ -108,7 +109,73 @@ return saturate(density);
 float wear = .22*Grain.x + .23*Grain.y + .17*Grain.z;
 float wet = Rain*saturate(.77 + .56*Grain.x);
 float3 pigment = Tint.rgb;
-if (Kind.x > 6.5 && Kind.x < 7.5) {
+// WatchArt's negative surface IDs belong exclusively to model-space
+// aircraft and ships. All detail follows the parent through a heading
+// change. Suppress optical paint in the IR and active radar channels.
+if (Optical>.5 && Kind.x<-.5 && Lift.y>.5) {
+    float3 p=float3(Plan.xy,Lift.x);
+    float3 dx=ddx(p),dy=ddy(p);
+    float3 span=max(abs(dx)+abs(dy),.00001);
+    float px=max(span.x,max(span.y,span.z));
+    float3 axis=abs(cross(dx,dy));
+    bool top=axis.z>max(axis.x,axis.y);
+    bool nose=axis.x>max(axis.y,axis.z);
+    float2 uv=top?p.xy:(nose?p.zy:p.xz);
+    float2 width=top?span.xy:(nose?span.zy:span.xz);
+    float grey=dot(pigment,float3(.2126,.7152,.0722));
+    if(Kind.x<-4.5) {
+        // Preserve warm/tinted canopies. A cool grazing reflection
+        // separates dark optical panes from matte paint in the shade.
+        float3 face=cross(ddx(World.xyz),ddy(World.xyz));
+        float grazing=1.-saturate(abs(dot(face,ToEye.rgb))*rsqrt(max(1e-12,dot(face,face))));
+        return saturate(pigment+float3(.036,.057,.078)*grazing*grazing*(1.-saturate(grey*1.6)));
+    }
+    if(Kind.x> -1.5) {
+        // The original lacquer uses uneven spray, fine paired seams
+        // and touch-up patches. Rivets and stencil text are in the WFR.
+        // Leave the original trim, metal struts and tyres alone.
+        if (Matte<.50 || Matte>.77 || Kind.y>.36)
+            return saturate(pigment*(1.+.055*Grain.z-.08*wet));
+        float2 pitch=nose?float2(.153,.29):float2(.32,.19);
+        float2 tile=uv/pitch+float2(.5,.37);
+        float2 dist=(frac(tile+.5)-.5)*pitch;
+        float2 fade=1.-smoothstep(.002,.016,width);
+        float2 cut=fade*(1.-smoothstep(.001-.5*width,.002+.5*width,abs(dist)));
+        float2 lip=fade*(1.-smoothstep(.0006-.5*width,.0016+.5*width,abs(dist-.0034)));
+        float2 cell=floor(tile);
+        float panelTint=frac(dot(cell,float2(.754877,.56984)))-.5;
+        float panel=panelTint*(1.-smoothstep(.02,.075,px));
+        float gain=1.+.085*Grain.x+.047*Grain.y+.075*Grain.z+.061*panel;
+        gain*=1.-.21*max(cut.x,cut.y)+.105*max(lip.x,lip.y);
+        return saturate(pigment*gain*(1.-.16*wet));
+    }
+    if(Kind.x< -3.5) return saturate(pigment*(1.+.16*Grain.x-.19*wet));
+    // Staggered deck and topside steel plates, as in the original
+    // hull finish. Resolve a joint only while larger than a pixel.
+    float2 sheet=top?float2(5.86,2.31):float2(7.28,1.82);
+    float2 bay=uv/sheet+float2(.16,.37);
+    bay.x+=.43*floor(bay.y);
+    float2 joint=abs(frac(bay+.5)-.5)*sheet;
+    float edge=min(joint.x,joint.y);
+    float weld=(1.-smoothstep(.014,.052+.87*px,edge))*min(1.,.075/px);
+    float bead=(1.-smoothstep(.01,.038+px,abs(edge-.071)))*min(1.,.043/px);
+    float plate=frac(dot(floor(bay),float2(.754877,.56984)))-.5;
+    float detail=1.-smoothstep(.14,1.3,px);
+    float usePaint=smoothstep(.012,.055,grey)*(1.-smoothstep(.58,.78,grey));
+    float service=Kind.x> -2.5 ? .38 : 1.;
+    float dirt=smoothstep(.14,.46,Grain.y+.20*Grain.x)*service*(top ? .24 : 1.);
+    float tide=1.-smoothstep(.17,1.24,p.z+.24*Grain.y+.12*Grain.z);
+    float salt=saturate(1.-abs(p.z-.67-.16*Grain.x)*3.1);
+    float gain=1.+.14*Grain.x+.095*Grain.z+detail*usePaint*(.10*plate-.26*weld+.12*bead);
+    pigment*=gain*(1.-.16*wet);
+    if(!top) {
+        pigment*=1.-float3(.15,.24,.29)*dirt*usePaint;
+        pigment*=lerp(float3(1.,1.,1.),float3(.58,.67,.72),tide);
+        pigment+=float3(.044,.041,.032)*salt*usePaint;
+    }
+    return saturate(pigment);
+}
+if ((Kind.x > 6.5 && Kind.x < 7.5) || (Kind.x< -1.125 && Kind.x> -1.375)) {
     // Gradual splash-back, grime streaks and runoff on fixed metalwork.
     float dirt = 1.-smoothstep(.06,1.43,Lift.x+.58*Grain.x+.29*Grain.y);
     float rust = smoothstep(.18,.45,Grain.y+.26*Grain.x)*saturate(.25+dirt);
@@ -139,10 +206,22 @@ if (Kind.x > 4.5 && Kind.x < 5.5) {
     pigment *= clamp(.94+.76*Patch.x+1.04*Patch.y+.84*Patch.z,.25,1.78);
 }
 return saturate(pigment*(1. + wear - .24*wet));
-""", -490, Tint=paint, Grain=grit, Rain=rain, Kind=uv, Lift=elev, Patch=leaves, World=pos), prop.MP_BASE_COLOR)
+""", -490, Tint=paint, Grain=grit, Rain=rain, Kind=uv, Lift=elev, Patch=leaves, World=pos,
+                Plan=plan, ToEye=eye, Matte=(paint,'A'), Optical=optical), prop.MP_BASE_COLOR)
     link(custom("""
+if(Optical>.5 && Kind.x<-.5 && Lift.y>.5) {
+    if(Kind.x< -4.5) return clamp(Matte*(1.-.20*Rain),.08,.34);
+    if(Kind.x> -1.5) {
+        float film=Rain*saturate(.812+.376*Grain.x);
+        float base=Matte+.055*Grain.y+.072*Grain.z;
+        return clamp(base*(1.-(Matte>.77 ? .17 : .51)*film),.10,.96);
+    }
+    float tide=1.-smoothstep(.17,1.24,Lift.x+.24*Grain.y+.12*Grain.z);
+    return clamp(Matte+.105*Grain.y+.083*Grain.z-.22*Rain-.19*tide,.14,.97);
+}
 return clamp(Matte + .14*Grain.z + .17*Grain.y - Rain*.29,.09,.98);
-""", -240, scalar=True, Matte=(paint, 'A'), Grain=grit, Rain=rain), prop.MP_ROUGHNESS)
+""", -240, scalar=True, Matte=(paint, 'A'), Grain=grit, Rain=rain, Kind=uv,
+                Lift=elev, Optical=optical), prop.MP_ROUGHNESS)
     link(custom('return saturate(Kind.y);', 25, scalar=True, Kind=uv), prop.MP_METALLIC)
     link(custom("""
 if (Kind.x>8.5) return Tint.rgb*6.;
@@ -156,11 +235,15 @@ return Tint.rgb*(Kind.x>4.5 && Kind.x<5.5 && Lift.y>1.5 ? (.036+.074*tip)*Daylig
     link(custom("""
 // A narrow folded blade transmits light through both sides. Keep the
 // authored upward normal on the reverse face as the view moves past.
+if(Optical>.5 && Kind.x<-.5 && Lift.y>.5) {
+    float slope=Kind.x< -4.5 ? .006 : (Kind.x> -1.5 ? .038 : .083);
+    return normalize(float3(Grain.zy*slope,1.));
+}
 if (Kind.x>4.5 && Kind.x<5.5 && Lift.y>1.5)
     return Face*normalize(float3(.14*Grain.zy,1.));
 float2 leafSlope = Kind.x>4.5 && Kind.x<5.5 ? .92*Patch.xy : float2(0.,0.);
 return normalize(float3(Grain.zy*.13+Grain.xx*.026+leafSlope,1.));
-""", 470, Grain=grit, Kind=uv, Patch=leaves, Lift=elev, Face=node('TwoSidedSign',1660)),
+""", 470, Grain=grit, Kind=uv, Patch=leaves, Lift=elev, Optical=optical, Face=node('TwoSidedSign',1660)),
          prop.MP_NORMAL)
     link(custom("""
 float strength = .62+.72*Rain;
@@ -280,9 +363,14 @@ if (Kind.x<.5) {
     if (Kind.y>1.5) {
         // Crushed coral fill. Fine aggregate and patchy, oxidized runoff
         // interrupt the much broader colour variation in the coast grid.
-        shade += .16*swath + .11*brush + .23*clumps + .28*reed + .18*blades;
-        shade -= .16*smoothstep(.23,.45,swath+.69*brush+.36*reed);
-        bump += .25*clumps + .47*reed + .64*fleck;
+        // Wind and runoff break up the thin crust in the exposed areas.
+        // Reuse the same filtered world-space bands for hue and roughness.
+        float scoured = smoothstep(.08,.39,brush+.64*clumps+.29*swath);
+        float chalk = smoothstep(.16,.47,clumps-.76*brush+.48*reed);
+        shade += .23*swath + .18*brush + .18*clumps + .38*reed + .21*blades;
+        shade += .24*chalk - .27*scoured;
+        shade -= .14*smoothstep(.23,.45,swath+.69*brush+.36*reed);
+        bump += .21*clumps + .39*reed + .52*fleck + .12*(chalk-scoured);
         wet *= .68;
     } else {
         shade += .31*regional + .38*clumps + .62*fleck + .29*stain;
@@ -346,6 +434,22 @@ float closeGround = (Kind.x>.5 && Kind.x<1.5) ? detail : 0.;
 float scanned = clamp(dot(Meadow.rgb,float3(.22,.71,.07))/.148,.24,2.);
 localPattern*=1.+closeGround*.20*(scanned-1.);
 dry = lerp(dry,pigment*localPattern,strength);
+if (Kind.x>1.5 && Kind.x<2.5 && Kind.y>1.5) {
+    // Reclaimed reef ground only. Preserve the survey's large colour fields,
+    // then add the metre-scale texture missing between the dry grid nodes.
+    float green = saturate(Kind.y-2.);
+    float fines = 1.-smoothstep(.84,3.4,footprint);
+    float mineral = smoothstep(.89,1.24,Finish.x);
+    float chalk = smoothstep(.98,1.33,Finish.x-.53*Finish.z);
+    float growth = smoothstep(.14,.77,green + .42*(.94-Finish.x)+.26*Finish.z);
+    float3 substrate = lerp(float3(.208,.188,.176),float3(.353,.339,.312),mineral);
+    float3 scrub = lerp(float3(.069,.107,.084),float3(.117,.159,.119),mineral);
+    float3 fill = lerp(substrate,scrub,growth);
+    fill = lerp(fill,float3(.458,.436,.396),chalk*(.44-.31*growth));
+    dry = lerp(dry,fill,(.17+.26*fines)*(1.-wetEdge));
+    dry *= (1.+clamp(Finish.x-1.,-.52,.48)*(.15+.34*fines));
+    dry *= float3(.91,.956,1.018);
+}
 if (Kind.x>.5 && Kind.x<1.5 && Kind.y>0.) {
     // Only airfield turf has a positive drying coefficient. Let interrupted
     // mowing passes and bleached margins survive underneath survey colour.
@@ -405,7 +509,7 @@ return normalize(float3(normalSlope+clamp(-g*(1.7-.68*Finish.y),-.31,.31),1.));
 
 def sea():
     start('M_Water')
-    overlay=survey_inputs()
+    overlay=survey_inputs('Water')
     tile_origin = node('TextureCoordinate', 1000, coordinate_index=1)
     clock = node('Time', 560)
     watch = node('ScalarParameter', 780, parameter_name='WatchTime', default_value=-1.)
@@ -467,7 +571,42 @@ if (abs(Bank.x)>.5) {
 return float3(slope,foam);
 """, -520, -830, PointWS=pos, WatchTime=watch, GameSeconds=clock, Rain=rain, Bank=uv)
     link(custom("""
+// The survey sampler still uses the original UVs and mip choice. At
+// Scarborough's shallow inner edge, piecewise linear interpolation of
+// sparse 10 m colour and depth samples gave right-angle transitions at
+// close range. Evaluate a cubic B-spline using four bilinear reads from
+// the same chart. Keep the default sample on the outer breaker line,
+// beside missing chart values and above the chart resolution.
+float4 chart = Texture2DSample(Hydro,HydroSampler,MapCoord.xy);
 float2 shelf = .01*PointWS.xy;
+float footprint = max(length(ddx(shelf)),length(ddy(shelf)));
+float refine = 0.;
+if (Bank.x<-.5) {
+    float km=max(0.,Bank.x+5.);
+    refine = smoothstep(.13,.26,km)*(1.-smoothstep(1.6,2.15,km))*
+             (1.-smoothstep(1.75,7.5,footprint))*MapCoord.z*saturate(4.*Amount);
+}
+[branch] if (refine>.001 && chart.a>.5) {
+    float2 grid = 2048.*MapCoord.xy-.5;
+    float2 i = floor(grid), f = frac(grid);
+    float2 g = 1.-f;
+    float2 a = g*g*g/6.;
+    float2 b = (4.+f*f*(3.*f-6.))/6.;
+    float2 c = (4.+g*g*(3.*g-6.))/6.;
+    float2 d = f*f*f/6.;
+    float2 lo = (i-.5+b/(a+b))/2048.;
+    float2 hi = (i+1.5+d/(c+d))/2048.;
+    float4 p00 = Texture2DSampleLevel(Hydro,HydroSampler,lo,0.);
+    float4 p10 = Texture2DSampleLevel(Hydro,HydroSampler,float2(hi.x,lo.y),0.);
+    float4 p01 = Texture2DSampleLevel(Hydro,HydroSampler,float2(lo.x,hi.y),0.);
+    float4 p11 = Texture2DSampleLevel(Hydro,HydroSampler,hi,0.);
+    float2 w = c+d;
+    float4 filtered = lerp(lerp(p00,p10,w.x),lerp(p01,p11,w.x),w.y);
+    float confidence = min(min(p00.a,p10.a),min(p01.a,p11.a));
+    chart = lerp(chart,filtered,refine*smoothstep(.39,.61,confidence));
+}
+float3 Survey = chart.rgb;
+float Sounding = chart.a;
 """ + noise('lake','shelf*.0023') + noise('depth','shelf*.0121') + noise('shoals','shelf*.073') + """
 float3 water = Tint.rgb*clamp(.92+Chop.x*.58+Chop.y*.39+lake*.39+depth*.26+shoals*.20,.41,1.31);
 water *= float3(.61,.82,.93);
@@ -540,8 +679,11 @@ if (Bank.x<0.) {
     // a depth threshold it does not turn isolated coral heads into beach.
     float offshoreKm = max(0.,Bank.x+5.);
     float platform = 1.-smoothstep(1.12,2.15,offshoreKm);
-    float shelfMask = platform*(1.-smoothstep(4.1,7.3,waterDepth));
-    float sandMask = platform*(1.-smoothstep(2.3,5.25,waterDepth+.23*spur+.12*pinnacle));
+    // Sub-texel coral fingers follow the bed rather than the moving
+    // surface. They modulate only the sand to cyan transition.
+    float lobesM = refine*(.47*pinnacle+.29*polyp+.16*spur);
+    float shelfMask = platform*(1.-smoothstep(4.1,7.3,waterDepth+lobesM));
+    float sandMask = platform*(1.-smoothstep(2.3,5.25,waterDepth+.23*spur+.12*pinnacle+lobesM));
     sandMask *= 1.-.90*available*smoothstep(.146,.319,Survey.g);
     float3 sand = float3(.132,.173,.192)*(.95+.18*pinnacle+.16*spur+.11*polyp);
     lagoon = lerp(lagoon,sand,.88*sandMask);

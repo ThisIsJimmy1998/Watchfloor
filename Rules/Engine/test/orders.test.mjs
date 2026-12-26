@@ -1,0 +1,62 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {openGame,forgetGames,aircraftAt} from '../src/game.js';
+import {assignment} from '../orders.js';
+
+const root=new URL('../../../',import.meta.url);
+const old=file=>execFileSync('git',['show','4242bba:frontend/'+file],{cwd:root,encoding:'utf8',maxBuffer:8e6});
+const script=old('src/tasking-ui.js').replaceAll("from './","from '"+new URL('../src/',import.meta.url).href);
+const {collectorTask,taskingHtml}=await import('data:text/javascript;base64,'+Buffer.from(script).toString('base64'));
+const world=JSON.parse(old('tests/fixtures/world-42.json')),runtime={};
+runInNewContext(readFileSync(new URL('Content/Rules/watch.js',root),'utf8'),runtime);
+const req=(op,params={})=>JSON.parse(runtime.watchRequest(JSON.stringify({op,...params})));
+const action=(action,...args)=>req('action',{action,args});
+const id='MQ9-1',pir='PIR-2',profile='close',t=239.5;
+const row=at=>req('read',{asset:id,pir,t:at}).aircraft.find(a=>a.id===id);
+test('tasking and feed agree on a pending launch before the next minute, including after reload',()=>{
+  forgetGames();
+  const game=openGame(world,null), a=world.assets.find(x=>x.id===id),p=game.sim.pirs.find(x=>x.id===pir);
+  assert.ok(req('open',{world}).ok);
+  assert.ok(game.order(id,pir,profile,t).ok);
+  assert.ok(action('order',id,pir,profile,t).ok);
+  assert.match(taskingHtml(world,game,p,t,id).aircraft,/Order accepted/);
+  assert.match(taskingHtml(world,game,p,t,id).aircraft,/data-task="MQ9-1" data-profile="close" disabled>Tasked/);
+  const expected=collectorTask(world,game,a,t);
+  assert.deepEqual(row(t).assignment,expected);
+  assert.equal(row(t).phase,'parked');
+  assert.equal(row(t).order,null);
+  const before=req('save').save;
+  assert.deepEqual(before,game.log);
+  for(const at of [t,239.999,240,241]){
+    assert.ok(req('open',{world,save:before,t:at}).ok);
+    const actual=row(at);
+    assert.equal(actual.assignment.pir,expected.pir);
+    assert.equal(actual.assignment.profile,profile);
+    assert.equal(actual.assignment.stage==='pending',at<240);
+    assert.equal(actual.phase,aircraftAt(game.sim,id,at).phase);
+    const attempt=action('order',id,pir,profile,at);
+    assert.equal(attempt.ok,false);
+    assert.match(attempt.why,/Already tasked/);
+    assert.deepEqual(req('save').save,before);
+  }
+  assert.equal(row(t-.001).assignment,null);
+  assert.deepEqual(req('save').save,before);
+  assert.ok(action('order',id,'PIR-3',profile,241).ok);
+  assert.equal(row(241).assignment.pir,'PIR-3');
+  assert.equal(req('save').save.orders.length,2);
+});
+test('a sub-minute recall replaces the pending assignment and crew actions cannot mask an accepted task',()=>{
+  forgetGames();
+  const game=openGame(world,null), a=world.assets.find(x=>x.id===id);
+  assert.ok(game.order(id,pir,profile,0).ok);
+  game.recall(id,t,false);
+  assert.deepEqual(assignment(game,id,t),collectorTask(world,game,a,t));
+  assert.equal(assignment(game,id,t).stage,'recall');
+  assert.ok(req('open',{world,save:game.log,t}).ok);
+  assert.deepEqual(row(t).assignment,collectorTask(world,game,a,t));
+  const probe={...game,sim:game.sim,log:{orders:[{id:'probe',t,asset:id,profile,pir},{asset:id,t:t+.1,crew:'hold'}]}};
+  assert.equal(assignment(probe,id,t+.2).pir,pir);
+});

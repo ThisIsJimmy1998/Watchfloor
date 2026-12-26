@@ -1,13 +1,44 @@
 // Optional instrument readouts. They use the sampled picture and never ask
 // the watch for another observation, retarget the lens or change a record.
+namespace WatchLens
+{
+    FString Distance(double Metres)
+    {
+        if(Metres<1000) return FString::Printf(TEXT("%.0f m"),Metres);
+        return FString::Printf(TEXT("%.2f km"),Metres*.001);
+    }
+
+    FString Bearing(double Degrees)
+    {
+        return FString::Printf(TEXT("%03d°"),int32((FMath::RoundToInt(Degrees)%360+360)%360));
+    }
+
+    FString FieldAngle(float Degrees)
+    {
+        // A narrow satellite field can round to zero at one decimal place.
+        if(Degrees<.1f) return FString::Printf(TEXT("%.3f°"),Degrees);
+        if(Degrees<1.f) return FString::Printf(TEXT("%.2f°"),Degrees);
+        return FString::Printf(TEXT("%.1f°"),Degrees);
+    }
+
+    FString Delay(double Seconds)
+    {
+        const int32 Minutes=FMath::Max(1,int32(FMath::RoundToInt(Seconds/60.)));
+        return Minutes%60 ? Num(Minutes)+TEXT(" min") : Num(Minutes/60)+TEXT(" h");
+    }
+}
+
 bool ACoralHUD::DrawSensorPanel(const wf::Camera& C)
 {
     SensorBottom=203;
+    if(MovingCue) DrawMovingCue(C);
     const bool SmallFrame=SiteGuide && C.canCapture && DrawSiteGuide(C);
     if(Button(TEXT("Info   I"),34,169,C.canCapture?87:182,34,SensorInfo?2:0,15))
         SensorInfo=!SensorInfo;
     if(C.canCapture && Button(TEXT("Frame   B"),127,169,89,34,SiteGuide?2:0,15))
         SiteGuide=!SiteGuide;
+    if(HasMovingCue(C) && Button(TEXT("Estimate   U"),222,169,135,34,MovingCue?2:0,15))
+        MovingCue=!MovingCue;
     if(SensorInfo) DrawSensorDetail(C);
     return SmallFrame;
 }
@@ -36,27 +67,26 @@ bool ACoralHUD::DrawSiteGuide(const wf::Camera& C)
         if(Y1<=H-90) Edge(X0,Y1,X1,Y1);
     }
     const bool Plan=Orbital || C.mode==wf::Mode::SAR || C.mode==wf::Mode::ISAR;
-    auto Distance=[](double Metres) {
-        if(Metres<1000) return FString::Printf(TEXT("%.0f m"),Metres);
-        return FString::Printf(TEXT("%.2f km"),Metres*.001);
-    };
     // The original scale is valid for the plan products only. Keep it
     // above the loss timer and to the right of any watch notification.
     const float Width=FMath::Max(322.f,.18f*W+110.f);
     const float X=W-34-Width,Y=H-(Plan?234.f:206.f);
-    Fill(X,Y,Width,Plan?68:40,Ink(0x060e16,.91f));
-    Fill(X,Y,3,Plan?68:40,Gold);
-    Label(TEXT("Site frame  ")+Distance(Site),X+16,Y+10,15,Gold,1,0,151);
-    Label(TEXT("View  ")+Distance(C.span),W-49,Y+10,15,Paper,2,2,132);
+    Plate(X,Y,Width,Plan?68:40,6,Ink(0x06111b,.92f));
+    Fill(X+1,Y+10,3,20,Gold);
+    Label(TEXT("Site frame   ")+WatchLens::Distance(Site),X+16,Y+10,15,Gold,1,0,151);
+    Label(TEXT("View  ")+WatchLens::Distance(C.span),W-49,Y+10,15,Paper,2,2,132);
     if(Plan)
     {
         int Scale=1;
         for(int Metres:{1,2,5,10,20,50,100,200,500,1000,2000,5000,10000})
             if(Metres<=.18*C.span) Scale=Metres;
         const float Left=X+16,Right=Left+float(Scale*W/C.span);
-        Stroke(Left,Y+49,Right,Y+49,Paper,2);
-        for(float Tick:{Left,(Left+Right)*.5f,Right})
-            Stroke(Tick,Y+43,Tick,Y+54,Paper,1.5f);
+        Stroke(Left,Y+49,Right,Y+49,Paper,1.5f);
+        for(int I=0;I<=4;++I)
+        {
+            const float Tick=FMath::Lerp(Left,Right,I*.25f);
+            Stroke(Tick,Y+(I%2?46:42),Tick,Y+(I%2?51:54),Paper,1.5f);
+        }
         Label(Scale<1000?Num(Scale)+TEXT(" m"):Num(Scale/1000)+TEXT(" km"),W-49,Y+39,15,Paper,2,2,72);
     }
     // At wide zoom use the true outline itself for aiming. Fixed reticle
@@ -77,12 +107,12 @@ void ACoralHUD::DrawSensorDetail(const wf::Camera& C)
     const int Gaps=Nav?1:2+int(Delay || Warning);
     const float Height=56+Rows*26+Gaps*14;
     SensorBottom=210+Height;
-    Fill(34,210,338,Height,Ink(0x06121d,.95f));
-    Fill(34,210,338,2,Teal);
+    Plate(34,210,338,Height,6,Ink(0x06111b,.96f));
+    Fill(39,210,328,2,Teal);
     const TCHAR* ModeText=C.mode==wf::Mode::SAR?TEXT("Synthetic aperture radar"):
         C.mode==wf::Mode::ISAR?TEXT("Inverse synthetic aperture radar"):
         C.mode==wf::Mode::IR?TEXT("Infrared"):TEXT("Electro-optical");
-    Label(Nav?TEXT("Navigation camera"):ModeText,50,223,17,Teal,1,0,249);
+    Label(Nav?TEXT("Navigation camera"):ModeText,50,222,17,Paper,1,0,249);
     if(Button(TEXT("Esc"),308,217,49,30,3,14)) SensorInfo=false;
     float Y=256;
     auto Row=[&](const TCHAR* Title,const FString& Value,FLinearColor Tint=Paper)
@@ -92,15 +122,15 @@ void ACoralHUD::DrawSensorDetail(const wf::Camera& C)
         Y+=26;
     };
     auto Divide=[&]() { Fill(50,Y+4,306,1,Rule); Y+=14; };
-    auto Bearing=[](double Degrees) { return FString::Printf(TEXT("%03d°"),int32((FMath::RoundToInt(Degrees)+360)%360)); };
+    using WatchLens::Bearing;
     auto Angle=[](double Degrees) { return FString::Printf(TEXT("%+.1f°"),Degrees); };
     if(Nav)
     {
         const auto Flight=Game.assets[Asset].data["flight"];
         const double Heading=C.field>=0?Game.fields[C.field].heading+C.yaw:Flight["heading"].n();
-        Row(TEXT("Look bearing"),Bearing(LookAz));
+        Row(TEXT("Look bearing"),Bearing(LookAz),Teal);
         Row(TEXT("Pitch"),Angle(LookEl));
-        Row(TEXT("Lens"),FString::Printf(TEXT("%.1f°"),LookFOV));
+        Row(TEXT("Field of view"),WatchLens::FieldAngle(LookFOV));
         Divide();
         Row(TEXT("Heading"),Bearing(Heading));
         if(C.field>=0) Row(TEXT("Above ground"),FString::Printf(TEXT("%.1f m"),HeightAGL));
@@ -131,8 +161,9 @@ void ACoralHUD::DrawSensorDetail(const wf::Camera& C)
     if(Delay || Warning) Divide();
     if(Delay)
     {
-        const int Minutes=FMath::RoundToInt(D["latency"].n()/60.);
-        Row(D["commercial"].b()?TEXT("Commercial"):TEXT("PED backlog"),Num(Minutes)+TEXT(" min delay"),Gold);
+        const double Seconds=D["latency"].n();
+        Row(D["commercial"].b()?TEXT("Commercial"):TEXT("PED backlog"),
+            Seconds>0?WatchLens::Delay(Seconds)+TEXT(" delay"):FString(TEXT("No delay")),Gold);
     }
     if(Warning)
         Row(TEXT("Interference"),D["dark"].b()?TEXT("Low light"):D["dazzle"].n()>0?TEXT("Laser dazzle"):TEXT("Radar jamming"),Gold);

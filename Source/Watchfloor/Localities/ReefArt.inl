@@ -232,6 +232,75 @@ struct FReefDistrict
         Windbreak({189.,112.},{189.,98.},2.);
     }
 
+    // The WFT shows an athletics oval running across the island. Keep
+    // the game's clear courtyard, inset from both cross streets, and
+    // put its long straights along local Y. All paint shares the land batch.
+    void Athletics()
+    {
+        constexpr double X=451.,Y=400.,Half=17.5,Lane=1.22,Inner=25.62;
+        auto Mark=[&](double U,double V,double Z,double L,double D,double A,int RGB,bool Mat=false)
+        {
+            W.World.PavingMark(W.Shift+FVector(X+U,Y+V,Z),L,D,Surface(RGB),A,Mat);
+        };
+        auto Oval=[&](double R,double Width,double Z,int Tint,bool Mat)
+        {
+            constexpr int N=28;
+            const double Chord=2.*(R+.5*Width)*FMath::Tan(UE_DOUBLE_PI/(2.*N));
+            for(double S:{-1.,1.})
+            {
+                // Extend the outer straight into a short sprint lane.
+                Mark(S*R,0.,Z,S>0.?98.:2.*Half,Width,90.,Tint,Mat);
+                for(int I=0;I<N;++I)
+                {
+                    const double Angle=180.*(I+.5)/N;
+                    const double A=FMath::DegreesToRadians(Angle);
+                    Mark(R*FMath::Cos(A),S*(Half+R*FMath::Sin(A)),Z,
+                        Chord+.018,Width,S*(90.+Angle),Tint,Mat);
+                }
+            }
+        };
+        Oval(Inner+3.*Lane,6.*Lane,.023,0xc46052,true);
+        for(int I=0;I<=6;++I)
+            Oval(Inner+I*Lane,I==0||I==6?.18:.095,.037,0xe2c5a9,false);
+        for(double V:{-45.,45.}) Mark(Inner+3.*Lane,V,.044,6.*Lane,.19,0.,0xe7d3b8);
+
+        // Small football pitch, including the two original goal frames.
+        Mark(0.,0.,.039,26.,.25,0.,0xd9d1ae);
+        for(double S:{-1.,1.})
+        {
+            Mark(S*13.,0.,.037,53.,.25,90.,0xd9d1ae);
+            Mark(0.,S*26.5,.039,26.,.25,0.,0xd9d1ae);
+            Mark(0.,S*21.,.041,11.,.19,0.,0xd9d1ae);
+            W.Box({X,Y+S*26.5,2.18},{5.4,.29,.22},Surface(0xe3ddcf));
+            for(double Side:{-1.,1.})
+            {
+                Mark(Side*5.5,S*23.75,.043,5.5,.19,90.,0xd9d1ae);
+                W.Box({X+Side*2.61,Y+S*26.5,1.09},{.23,.23,2.22},Surface(0xe3ddcf));
+            }
+        }
+    }
+
+    // Paving on the *dry* sides of the southwest inlet. The tile still
+    // defines the entire waterline, including the opening at the south.
+    void Inlet()
+    {
+        const FVector2D Walk[]={{-1016.,146.},{-998.,133.},{-976.,130.},{-914.,142.},
+            {-897.,161.},{-870.,174.},{-890.,274.},{-891.,292.},{-887.,311.}};
+        for(int I=1;I<int(UE_ARRAY_COUNT(Walk));++I)
+        {
+            const auto A=Walk[I-1],B=Walk[I],U=(B-A).GetSafeNormal();
+            const FVector2D Edge(-U.Y,U.X);
+            // Small change in height keeps the overlaps at bends distinct.
+            const double Z=.078+.004*(I%2);
+            Strip(W,A-U*1.7,B+U*1.7,7.2,-1.,1.+Z,0x999586);
+            Strip(W,A+Edge*2.8-U,B+Edge*2.8+U,1.35,Z,.29,0xd2c8b2);
+            Strip(W,A+Edge*1.83,B+Edge*1.83,.45,Z,.018,0x675e51);
+            const double Span=(B-A).Size();
+            for(double D=5.;D<Span-2.;D+=7.4)
+                Strip(W,A+D*U-Edge*3.53,A+D*U+Edge*1.52,.116,Z,.009,0x655f53);
+        }
+    }
+
     void FieryCross()
     {
         Forecourts(false);
@@ -244,21 +313,13 @@ struct FReefDistrict
         Windbreak({379.,609.},{738.,669.},4.,true);
         Windbreak({744.,673.},{832.,683.},4.);
         Windbreak({850.,701.},{1018.,701.},4.);
-        // Complete the athletics courtyard beside the existing red oval.
+        Inlet();
+        Athletics();
         RacquetCourt(377.,412.);
         W.Box({382.,437.,.026},{33.,20.,.113},Surface(0xc1b9a7));
         W.Box({382.,437.,.098},{25.,13.,.062},Surface(0x508999));
         for(int I=-2;I<=2;++I)
             W.Box({382.,437.+I*2.52,.135},{24.8,.18,.02},Surface(0x315d6a));
-        for(int S:{-1,1})
-        {
-            W.Box({451.,416.+S*13.,.053},{53.,.25,.023},Surface(0xd9d1ae));
-            W.Box({451.+S*26.5,416.,.054},{.25,26.,.024},Surface(0xd9d1ae));
-            W.Box({451.+S*26.5,416.,2.18},{.29,5.4,.22},Surface(0xe3ddcf));
-            for(int Side:{-1,1})
-                W.Box({451.+S*26.5,416.+Side*2.61,1.09},{.23,.23,2.22},Surface(0xe3ddcf));
-        }
-        W.Box({451.,416.,.058},{.25,26.,.024},Surface(0xd9d1ae));
         Strip(W,{378.,473.},{378.,536.},4.3,.007,.052,0xa79d86);
         MotorCourt(406.,523.,16);
         Windbreak({443.,530.},{518.,530.},4.,true);
@@ -313,11 +374,16 @@ struct FReefDistrict
         // A different scale from the southern gardens. Short blocks form
         // sheltered courts a street back from the lagoon-side promenade.
         const FVector2D Inner[]={{3148.,184.},{3800.,684.},{3779.,709.},{3745.,1118.}};
-        const FVector2D Outer[]={{4095.,2274.},{4145.,1739.},{4237.,1482.},
-            {4502.,1044.},{4495.,1017.},{4519.,892.},{4519.,820.},{4505.,730.},
-            {4465.,581.},{4453.,553.},{4367.,454.}};
+        // Keep all bends in the east bank from the original Subi coast
+        // (OpenStreetMap contributors, 4242bba, geographic attribution).
+        const FVector2D Outer[]={{4095.6,2274.5},{4100.7,2185.2},{4145.7,1739.9},
+            {4237.8,1482.6},{4307.5,1376.5},{4398.4,1210.8},{4502.1,1044.3},
+            {4495.3,1017.1},{4519.4,892.8},{4519.,820.8},{4505.6,730.4},
+            {4467.2,609.2},{4465.4,582.},{4453.6,553.8},{4421.2,512.6},
+            {4406.4,500.9},{4367.,454.6}};
         SeaWall(Inner);
         SeaWall(Outer);
+        EastShore(Outer);
         Strip(W,{3778.,887.},{3827.,907.},10.,.004,.071,0x99978a);
         for(double X:{3827.,3983.,4166.,4430.})
         {
@@ -521,6 +587,7 @@ struct FReefDistrict
         Windbreak({148.,595.},{277.,312.},6.,true);
         Windbreak({622.,-47.},{1920.,-47.},4.);
         Campus();
+        GardenRoad();
     }
 };
 

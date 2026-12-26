@@ -133,7 +133,10 @@ void ACoralHUD::RunPreview()
         case 14: View(14700,"MQ9-1","PIR-1"); Game.cycleMode(0); Game.cycleMode(0); break;
         case 15: View(14785,"LEGION-6","PIR-3"); break;
         case 16: MX=W-178; MY=H-42; Click=true; break;
-        case 17: Page=Screen::Image; Require(Game.shots.size()==1,TEXT("capture")); break;
+        case 17:
+            if(!Require(Game.shots.size()==1 && Picture && !ReceiptID.IsEmpty(),TEXT("capture"))) return;
+            MX=W/2+170; MY=H-117; Click=true;
+            break;
         case 18: {
             if(Game.shots.empty()) return;
             const auto ID=Game.shots[0].id;
@@ -340,7 +343,8 @@ void ACoralHUD::RunPreview()
     if(PreviewStep==41 && PreviewFrame==3) {
         Locked=false; Zoom=5200.f/5600.f; Game.panX=-8500; Game.panZ=14700;
     }
-    if(PreviewFrame>=(Page==Screen::Feed || Page==Screen::Hangar || Page==Screen::Exhibit?24:5)) {
+    if(PreviewStep==17 && PreviewFrame==2 && !Require(Page==Screen::Image,TEXT("open saved exposure"))) return;
+    if(PreviewFrame>=(PreviewStep==16?8:Page==Screen::Feed || Page==Screen::Hangar || Page==Screen::Exhibit?24:5)) {
         FScreenshotRequest::RequestScreenshot(false);
         PreviewFrame=0;
     }
