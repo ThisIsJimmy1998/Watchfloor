@@ -163,6 +163,7 @@ void ACoralHUD::Timeline()
 }
 #include "ChartAircraft.h"
 #include "AircraftPins.inl"
+#include "TrackSelection.inl"
 #include "MapBoard.inl"
 
 #include "WatchBoard.inl"

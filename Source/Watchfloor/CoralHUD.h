@@ -10,8 +10,8 @@
 #include "Saves.inc"
 #include "Hangar.inc"
 #include "Exhibit.inc"
+#include "TrackSelection.h"
 #include "CoralHUD.generated.h"
-
 class ACameraActor;
 class UAudioComponent;
 class USoundWaveProcedural;
@@ -87,7 +87,13 @@ private:
     void MapText(const FString& Text,float X,float Y,float Size,float Space,FLinearColor Color,int Face=5);
     void MapPreset(int Index);
     void MapEntities();
+    void SelectTrack(int Index);
+    bool TrackKey();
+    void FocusTrack();
+    void DrawTrackCard();
+    FTrackSelection::FBounds TrackBounds() const;
     struct FChart {
+        FTrackSelection Pick;
         int View=0;
 
         bool Labels=true, Orbits=true, Trails=true, Denial=true, Space=true, Weather=true, Coverage=true, Expanded=false, Details=false;
@@ -250,7 +256,8 @@ private:
     bool RadioQA=false;
     int32 RadioChecked=0, RadioCheckedBytes=0;
     void RunRadioCheck();
-    bool MapQA=false;
+    bool MapQA=false,TrackQA=false;
+    void RunTrackCheck();
     void RunMapCheck();
     bool PlanningQA=false, FeedOrdersQA=false;
     void RunFeedOrderCheck();

@@ -2,6 +2,20 @@
 #include <algorithm>
 #include <cmath>
 
+// The logical stage can grow arbitrarily tall during a window resize.
+// Reduce both raster dimensions together before any width x height
+// allocation. The atmosphere requires pairs of rows and columns.
+struct FChartRasterSize
+{
+    int X,Y;
+    static FChartRasterSize Fit(int Columns,double Rows,int Limit,int Unit=1)
+    {
+        if(Rows>Limit)
+            return {Unit*std::max(1,int(std::round(Columns*(double(Limit)/Rows)/Unit))),Limit};
+        return {Columns,Unit*std::max(1,int(std::round(Rows/Unit)))};
+    }
+};
+
 // Same camera basis and units as the watchfloor theatre. Coordinates are
 // local east, north, up at the aim point. Perspective paths, satellite
 // altitudes, cloud masks and the ground share exactly one camera.

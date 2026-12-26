@@ -63,17 +63,33 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
     const bool Hide=Chart.Hidden || Chart.Snapshot;
     const float Edge=FMath::Clamp(W*.0215f,14.f,40.f);
     const bool Input=Click;
-    const bool Toolbar=Inside(0,0,W,64) || Inside(0,H-109,W,109) ||
-        Inside(W-Edge-700,76,708,49) || Inside(Edge,H*.48f-114,62,228) ||
-        Inside(W-Edge-565,H-182,570,60) || Inside(Edge,H-181,542,58) ||
-        (!PanelClosed && Inside(W-Edge-350,132,350,H-325)) ||
-        (Chart.Expanded && Inside(W-Edge-330,130,330,399));
+    auto& Pick=Chart.Pick;
+    Pick.BeginFrame();
+    if(!Hide && Pick.Selected>=0) RefreshBoard();
+    const auto CardBox=TrackBounds();
+    const auto Covered=[&](double U,double V) {
+        const auto In=[&](float L,float T,float Span,float Depth) { return U>=L && U<L+Span && V>=T && V<T+Depth; };
+        return In(0,0,W,64) || In(0,H-109,W,109) ||
+            In(W-Edge-700,76,708,49) || In(Edge,H*.48f-114,62,228) ||
+            In(W-Edge-565,H-182,570,60) ||
+            (Pick.Selected>=0?In(CardBox.X,CardBox.Y,CardBox.W,CardBox.H):In(Edge,H-181,542,58)) ||
+            (!PanelClosed && In(W-Edge-350,132,350,H-325)) ||
+            (Chart.Expanded && In(W-Edge-330,130,330,399)) || (In(24,H-247,660,145) && ShowAlert());
+    };
+    const bool Toolbar=Covered(MX,MY);
     if(Hide || Toolbar) Click=false;
     PlotLayers(X,Y,Width,Height);
     if(!Hide)
     {
         MapEntities();
         ChartNames(X,64,Width,Height-173);
+        auto& Pins=Pick.Visible;
+        Pins.erase(std::remove_if(Pins.begin(),Pins.end(),[&](const auto& Pin){return Covered(Pin.X,Pin.Y);}),Pins.end());
+        bool FocusVisible=false;
+        for(const auto& Pin:Pins) if(Pin.Id==Pick.Focus) {
+            FocusVisible=true; Ring(Pin.X,Pin.Y,16,Paper,1.4f);
+        }
+        if(!FocusVisible) Pick.Focus=INDEX_NONE;
     }
     if(Toolbar || Hide) Click=Input;
     if(Hide)
@@ -83,32 +99,53 @@ void ACoralHUD::DrawMap(float X,float Y,float Width,float Height)
     }
     else ChartTools(X,Y,Width);
     if((Hide || !Toolbar) && Board.Dialog==EBoardDialog::Closed) MoveMap(X,Y,Width,Height);
-    else Dragging=false;
+    else Dragging=Pick.Waiting=false;
 }
 void ACoralHUD::MoveMap(float X,float Y,float Width,float Height)
 {
-    if(!PlayerOwner->IsInputKeyDown(EKeys::LeftMouseButton)) Dragging=false;
-    if(!Inside(X,Y,Width,Height)) return;
+    auto& Pick=Chart.Pick;
+    if(!Inside(X,Y,Width,Height)) { Dragging=Pick.Waiting=false; return; }
+    const bool Held=PlayerOwner->IsInputKeyDown(EKeys::LeftMouseButton);
     const auto Pressed=[&](FKey Key) { return PlayerOwner->WasInputKeyJustPressed(Key); };
     const int DX=int(Pressed(EKeys::Right))-int(Pressed(EKeys::Left));
     const int DY=int(Pressed(EKeys::Up))-int(Pressed(EKeys::Down));
     if(DX || DY)
     {
         Chart.Following=INDEX_NONE;
-        Globe.Latitude=FMath::Clamp(Globe.Latitude+DY*1.25/MapZoom,-85.,85.);
-        Globe.Longitude=FRotator::NormalizeAxis(Globe.Longitude+DX*1.25/MapZoom);
+        const double Step=FMath::Clamp(Globe.Range/50.,.02,4.);
+        Globe.Latitude=FMath::Clamp(Globe.Latitude+DY*Step,-85.,85.);
+        Globe.Longitude=FRotator::NormalizeAxis(Globe.Longitude+DX*Step);
     }
     const int Wheel=int(Pressed(EKeys::MouseScrollUp)||Pressed(EKeys::Equals))-int(Pressed(EKeys::MouseScrollDown)||Pressed(EKeys::Hyphen));
     if(Wheel)
     {
         const float MinZoom=float(Globe.Range*MapZoom/520.);
         const float MaxZoom=float(Globe.Range*MapZoom/(Globe.Whole?107.:7.));
-        MapZoom=FMath::Clamp(MapZoom*(Wheel>0?1.18f:1.f/1.18f),MinZoom,MaxZoom);
+        const float Factor=Pressed(EKeys::Equals)||Pressed(EKeys::Hyphen)?1.25f:1.18f;
+        MapZoom=FMath::Clamp(MapZoom*(Wheel>0?Factor:1.f/Factor),MinZoom,MaxZoom);
     }
-    if(Tap(X,Y,Width,Height)) { Dragging=true; Previous={MX,MY}; Chart.Expanded=false; }
-    if(Dragging && PlayerOwner->IsInputKeyDown(EKeys::LeftMouseButton))
+    if(Tap(X,Y,Width,Height)) {
+        Dragging=true; Previous={MX,MY}; Chart.Expanded=false; Pick.Start(MX,MY);
+    }
+    if(Dragging && !Held) {
+        if(!Chart.Hidden && !Pick.Moved(MX,MY)) {
+            const int Hit=Pick.Nearest(MX,MY);
+            if(Hit>=0) SelectTrack(Hit);
+            if(Pick.DoubleClick(MX,MY,Elapsed)) FocusTrack();
+        }
+        Dragging=Pick.Waiting=false;
+    }
+    if(Dragging && Held)
     {
-        if(Previous.X==MX && Previous.Y==MY) return;
+        if(!Pick.Moved(MX,MY) || (Previous.X==MX && Previous.Y==MY)) return;
+        const bool Orbit=PlayerOwner->IsInputKeyDown(EKeys::LeftShift)||PlayerOwner->IsInputKeyDown(EKeys::RightShift) ||
+            (Chart.Following>=0 && Globe.Range<12.);
+        if(Orbit) {
+            Globe.Heading=FRotator::NormalizeAxis((Globe.Heading-(MX-Previous.X)*.006)/FChartLens::Rad)*FChartLens::Rad;
+            Globe.Pitch=FMath::Clamp(Globe.Pitch+(MY-Previous.Y)*.006,0.,1.4);
+            Previous={MX,MY};
+            return;
+        }
         Chart.Following=INDEX_NONE;
         double U0,V0,U1,V1,Z;
         if(Globe.Inverse(Previous.X,Previous.Y,U0,V0,Z) && Globe.Inverse(MX,MY,U1,V1,Z))
@@ -135,7 +172,11 @@ void ACoralHUD::MapEntities()
     Block(0,0,W,66);
     Block(Edge,80,500,74); Block(W-Edge-696,84,700,37);
     Block(Edge,H*.48f-115,62,231);
-    Block(0,H-109,W,109); Block(0,H-207,535,98); Block(W-Edge-560,H-182,565,72);
+    Block(0,H-109,W,109); Block(W-Edge-560,H-182,565,72);
+    if(Chart.Pick.Selected>=0) {
+        const auto Bounds=TrackBounds();
+        Block(Bounds.X,Bounds.Y,Bounds.W,Bounds.H);
+    } else Block(0,H-207,535,98);
     if(!PanelClosed) Block(W-Edge-350,132,350,H-325);
     if(Chart.Expanded) Block(W-Edge-330,130,330,399);
     const auto Visible=[&](const FVector2D& P) { return P.X>=10 && P.X<W-10 && P.Y>=74 && P.Y<H-120; };
@@ -294,12 +335,8 @@ void ACoralHUD::MapEntities()
                 Turn=atan2(Delta.X,-Delta.Y)/FChartLens::Rad;
         }
         AircraftPin(P.X,P.Y,PinSize,Turn,I,0);
-        if(Tag(P,Utf(A.id),FString(),Ink(0x82dffc),false,!Flying,true) || Tap(P.X-10,P.Y-10,20,20))
-        {
-            Asset=I; Orbital=false; Standoff=A.standoff;
-            if(Flying) OpenSensor(Asset);
-            else OpenBoard(EBoardDialog::Aircraft,Pir,Asset);
-        }
+        Chart.Pick.Add(I,P.X,P.Y);
+        if(Tag(P,Utf(A.id),FString(),Ink(0x82dffc),false,!Flying,true)) SelectTrack(I);
     }
     for(const auto& Site:Chart.Data["sites"].items())
     {

@@ -320,6 +320,18 @@ void FCoastGrid::Decorate(FFlightWorld& World) const
         const auto Wall=Color(0xb8b6a9)*Dice.FRandRange(.6f,.98f);
         const double Eaves=High+(R[5]>2.?FMath::Min(38.,double(R[5])):L*D>1100?9.2:Dice.FRandRange(3.8f,7.6f));
         auto At=[&](double A,double B,double C){return By+FVector(X,Y,C)+Turn.RotateVector({A,B,0});};
+        const int Bays=L*D>390. ? FMath::Clamp(int(L/8.),1,12) : 0;
+        // The single radome at the road junction uses the mapped footprint,
+        // separate from the bank of smaller domes and the two exercise pads.
+        if(Zone==0 && FMath::Abs(X-1954.)<3. && FMath::Abs(Y-49.)<3. &&
+           L>19. && L<21. && FMath::Abs(L-D)<.5)
+        {
+            constexpr double DomeDiameter=13.; // reef_dome.wfr, metres
+            World.LoadModel(TEXT("reef_dome"),At(0,0,High),0.f,float(.95*FMath::Min(L,D)/DomeDiameter));
+            // Preserve the roof detail sequence on all subsequent buildings.
+            for(int B=0;B<Bays;++B) Dice.FRand();
+            continue;
+        }
         if(Zone==0 && X>2050 && Y>258 && L<22 && D<22)
         {
             const auto P=At(0,0,.58);
@@ -330,11 +342,10 @@ void FCoastGrid::Decorate(FFlightWorld& World) const
         World.Box(At(0,0,(Eaves+Low-.8)*.5),{L*.96,D*.96,Eaves-Low+.8},Wall,Yaw);
         World.Box(At(0,0,Eaves+.35),{L+.33,D+.33,.86},Metal,Yaw);
 #include "ReefRoof.inl"
-        if(L*D>390.)
+        if(Bays>0)
         {
             for(int A:{-1,1})
                 World.Box(At(0,A*D*.48,Eaves+1.),{L,.35,.56},Wall,Yaw);
-            const int Bays=FMath::Clamp(int(L/8.),1,12);
             for(int B=0;B<Bays;++B)
             {
                 const double PX=L*((B+.5)/Bays-.5);
@@ -368,6 +379,15 @@ void FCoastGrid::Decorate(FFlightWorld& World) const
             ++Segments;
             World.Box(M+FVector(0,0,Z-.45),{Axis.Size()/Steps+.47,Width,1.06},
                       Color(Width>5.8?0x595f60:0x72756e),Yaw);
+            // Weathered pale slabs along the lagoon road. The original
+            // roadbed stays in place under the narrow sealed margins.
+            if(Zone==0 && Width==6. && P.Y>29. && P.Y<339. &&
+               FMath::Abs(.9018*(P.X-1929.6)-.4321*(P.Y-28.7))<.6 && FMath::Abs(Z)<.01)
+            {
+                const double Span=Axis.Size()/Steps;
+                const auto Slab=Color(0xa7a6a3)*float(.99+.12*FMath::PerlinNoise2D(FVector2D(P.X,P.Y)*.017));
+                World.PavingMark(M+FVector(0,0,.103),Span-.17,Width-.34,Slab,Yaw,true);
+            }
             if(Approach && FMath::Abs(Z)<.01)
             {
                 const auto U=Axis.GetSafeNormal();

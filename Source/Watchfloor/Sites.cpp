@@ -139,7 +139,6 @@ void Reef(const FBackdrop& W, FRandomStream& Dice, bool Cargo)
         }
         for(int Sign:{-1,1}) for(int J=0;J<5;++J)
             W.LoadModel(TEXT("shelter_closed"),{395.+Sign*(387.+J*45),51,0},180);
-        W.LoadModel(TEXT("reef_dome"),{2036,182,0},0,.82);
         // Pale strip on the outer seawall and a low access road at the
         // tip. Keep the two exercise pads clear of permanent structures.
         Strip(W,{1550,21},{2095,21},8,.02,.087,0x6e736e);

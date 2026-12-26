@@ -93,6 +93,12 @@ void ACoralHUD::MapHeader()
 
 void ACoralHUD::MapPreset(int Index)
 {
+    if(Index!=3) { Chart.Pick.Clear(); Board.Revision=-1; }
+    else if(Chart.Pick.Selected>=0 && Chart.Pick.Selected<int(Game.assets.size())) {
+        Asset=Chart.Pick.Selected;
+        Orbital=Game.assets[Asset].field<0;
+        Standoff=Game.assets[Asset].standoff;
+    }
     Chart.View=Index; Chart.Following=INDEX_NONE; Chart.Expanded=false;
     Globe.Whole=Index==1; Globe.LookHeight=0.;
     Globe.Heading=Index==2?-.12:Index==3?.3:0.;
@@ -121,7 +127,17 @@ void ACoralHUD::ChartTools(float X,float Y,float Width)
         Plate(Edge+1,Top+1,60,52,3,Marked||Hot?Ink(0x082632,.96f):Ink(0x030d18,.9f));
         MapIcons(Edge+31,Top+17,I,Hue,.86f);
         Label(Views[I],Edge+31,Top+34,10,Hue,1,1);
-        if(Tap(Edge,Top,62,54)) MapPreset(I);
+        if(Tap(Edge,Top,62,54)) {
+            const int Target=Chart.Pick.Selected;
+            if(I==3 && Target>=0 && Target<int(Game.assets.size())) {
+                if(Game.assets[Target].field>=0 && Game.now>=Game.highWater) {
+                    OpenSensor(Target);
+                    if(Page==Screen::Feed) { Standoff=Game.assets[Target].standoff; ChangeSight(false); }
+                    return;
+                }
+            }
+            MapPreset(I);
+        }
     }
     const auto Span=[](double T) {
         const int M=FMath::Max(0,int(T/60.));
@@ -159,6 +175,7 @@ void ACoralHUD::ChartTools(float X,float Y,float Width)
         }
         Left+=SpanX+8;
     }
+    if(Chart.Pick.Selected>=0) { DrawTrackCard(); return; }
     const TCHAR* Legends[]={TEXT("COLLECTOR"),TEXT("TARGET"),TEXT("OPFOR AIR DEFENCE"),TEXT("LASER"),TEXT("JAMMER")};
     const uint32 Swatches[]={0x8fdfec,0xf1d394,0xff806d,0xfa4464,0xe89139};
     float Pos=Edge;

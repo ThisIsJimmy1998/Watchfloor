@@ -186,7 +186,7 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
         Radius(Site["lat"].n(),Site["lon"].n(),Site["radius"].n(),Hue,Space || Site["until"].has());
     }
     const auto Paths=Chart.Data["paths"].items();
-    const auto Selected=Asset;
+    const auto Selected=Chart.Pick.Selected>=0?Chart.Pick.Selected:Asset;
     for(const auto& Path:Paths)
     {
         const int I=Game.collector(Path["id"].s());
@@ -300,7 +300,7 @@ void ACoralHUD::PlotLayers(float X,float Y,float Width,float Height)
             Fill(PanelX-1.7,P.Y-2.8,3.4,5.6,Hue);
         }
         Disc(P.X,P.Y,Active?3.5f:2.8f,Hue);
-        if(!CleanMap && Tap(P.X-9,P.Y-9,18,18)) { Asset=I; Orbital=true; OpenSensor(I); }
+        if(!CleanMap && P.Y>64 && P.Y<H-109) Chart.Pick.Add(I,P.X,P.Y);
     };
     if(Chart.Orbits) for(const auto& Path:Paths)
     {
@@ -343,6 +343,7 @@ void ACoralHUD::ChartNames(float X,float Y,float Width,float Height)
             Plate(Mid.X-Span/2,Mid.Y-10.5,Span,21,3,Ink(0x04141f,.85f));
             Fill(Mid.X-Span/2,Mid.Y-6,1.2,12,Ice);
             Label(Text,Mid.X,Mid.Y-7.5,13,Ice,2,1);
+            if(Tap(Mid.X-Span/2,Mid.Y-10.5,Span,21)) SelectTrack(I);
             break;
         }
     }

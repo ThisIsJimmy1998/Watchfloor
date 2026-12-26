@@ -24,10 +24,12 @@ The alpha channel of `Clouds.png` (4096 × 2048) supplies the chart's light clou
 ## Night lights on the globe
 
 NASA Earth Observatory, [Earth at Night, 2016 Black Marble grayscale maps](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/).
-Downloaded on 2026-12-15. The JPEG is an unmodified global composite.
+The original project retrieved both worldwide composites on 2026-12-15.
 
-- `Night.jpg` — [3,600 × 1,800, 0.1°](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144897/BlackMarble_2016_01deg_gray.jpg)
+- `Night.wfn` derives from the [13,500 × 6,750, 3 km grayscale image](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144897/BlackMarble_2016_3km_gray.jpg). `Tools/Geography/night_lights.py` reads the original project JPEG, stores every decoded 8-bit value in a lossless sparse grid and adds a 3 × 3 area average for distant views. The JPEG SHA-256 is `3fbc8aae3529dc1ebfcf3aa9361bd3dfc11d19950a6af6d8ed2df61bd8b0134d`.
+- `Night.jpg` is the unmodified [3,600 × 1,800, 0.1° grayscale fallback](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144897/BlackMarble_2016_01deg_gray.jpg).
 
+The game applies colour, daylight and haze to these historical observations. They do not describe current lighting conditions or changes in power supply.
 
 ## Scenery data
 

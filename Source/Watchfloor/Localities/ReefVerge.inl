@@ -34,6 +34,8 @@ void ShoreAnnex(const FBackdrop& W,FVector Base,double Yaw,int Metal)
     Part(-7.58,1.1,1.94,{1.13,2.24,.1},0x565f5e);
 }
 
+#include "ReefFill.inl"
+
 // Read the filtered shoreline directly from the already-registered WFT land.
 // The swash line and the stone toe share the same triangular interpolation.
 // Only colour, cover and roughness vary. All new points lie on existing faces.
@@ -100,15 +102,17 @@ struct FFieryShore
 
             FProcMeshSection Shore=*Old;
             auto& Vertices=Shore.ProcVertexBuffer;
-            TArray<float> Distance;
-            Distance.Reserve(Vertices.Num()+5000);
+            struct FDetail {float Distance; bool Fine;};
+            TArray<FDetail> Detail;
+            Detail.Reserve(Vertices.Num()+9600);
             auto Measure=[&](const FProcMeshVertex& V)
             {
                 const auto Point=V.Position*.01-W.Shift;
                 const FVector2D P(Point.X,Point.Y);
-                return Point.Z>=-2. && OnSpit(P)?float(Nearest(P)):1000.f;
+                const float D=Point.Z>=-2. && OnSpit(P)?float(Nearest(P)):1000.f;
+                return FDetail{D,D<14.f || (Point.Z>=-.01 && FReefFill::Fine(P))};
             };
-            for(const auto& V:Vertices) Distance.Add(Measure(V));
+            for(const auto& V:Vertices) Detail.Add(Measure(V));
 
             // Refine the 10 m survey only where the narrow band would span
             // a single triangle. Shared midpoints keep the boundary watertight.
@@ -131,14 +135,14 @@ struct FFieryShore
                     V.UV0=(A.UV0+B.UV0)*.5;
                     V.Color=((A.Color.ReinterpretAsLinear()+B.Color.ReinterpretAsLinear())*.5f).ToFColor(false);
                     const uint32 Added=Vertices.Add(V);
-                    Distance.Add(Measure(V));
+                    Detail.Add(Measure(V));
                     Cache.Add(Key,Added);
                     return Added;
                 };
                 for(int32 K=0;K+2<Faces.Num();K+=3)
                 {
                     uint32 A=Faces[K], B=Faces[K+1], C=Faces[K+2];
-                    const bool I=Distance[A]<14.f, J=Distance[B]<14.f, L=Distance[C]<14.f;
+                    const bool I=Detail[A].Fine, J=Detail[B].Fine, L=Detail[C].Fine;
                     const int Count=int(I)+int(J)+int(L);
                     if(!Count) { Out.Append({A,B,C}); continue; }
                     // With one active corner split its two incident edges.
@@ -159,11 +163,15 @@ struct FFieryShore
             const auto Coral=Surface(0xddd2bb), Damp=Surface(0x9e927e);
             for(int32 I=0;I<Vertices.Num();++I)
             {
-                const float D=Distance[I];
-                if(D>=14.f) continue;
+                const float D=Detail[I].Distance;
                 auto& V=Vertices[I];
                 const auto Point=V.Position*.01-W.Shift;
                 const FVector2D P(Point.X,Point.Y);
+                if(D>=14.f)
+                {
+                    if(Point.Z>=-.01) FReefFill::Tint(V,P);
+                    continue;
+                }
                 const float Swell=FMath::PerlinNoise2D(P*.043);
                 const float Scour=FMath::PerlinNoise2D(P*.219);
                 const float Reach=FMath::Clamp(10.f+6.f*Swell+3.f*Scour,6.5f,14.f);

@@ -2,6 +2,9 @@
 #include "ChartLight.h"
 #include "ImageUtils.h"
 #include "Misc/DateTime.h"
+#include "Misc/Compression.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Engine/Texture2D.h"
 #include "Async/ParallelFor.h"
 #include "GameFramework/Actor.h"
@@ -70,7 +73,27 @@ void FWatchGlobe::Prepare()
 {
     LoadMap(Day,TEXT("Planet.jpg"));
     LoadMap(Detail,TEXT("Pacific.jpg"));
-    LoadMap(Night,TEXT("Night.jpg"));
+    auto Split=[](int Rows,auto Work){ParallelFor(Rows,Work);};
+    FChartLight::CacheContrast(Day.AsBGRA8().GetData(),Day.SizeX,Day.SizeY,true,Split);
+    FChartLight::CacheContrast(Detail.AsBGRA8().GetData(),Detail.SizeX,Detail.SizeY,false,Split);
+    // Both the menu Earth and the live chart use the same source. A
+    // missing or invalid atlas keeps the original low-memory path usable.
+    const bool ForceSmall=FParse::Param(FCommandLine::Get(),TEXT("WatchLightsFallback"));
+    TArray<uint8> Source;
+    auto Inflate=[](uint8* Out,int Size,const uint8* In,int Packed)
+    {
+        return FCompression::UncompressMemory(NAME_Zlib,Out,Size,In,Packed);
+    };
+    if(ForceSmall || !FFileHelper::LoadFileToArray(Source,*(FPaths::ProjectContentDir()/TEXT("Art/Night.wfn"))) ||
+       !Lights.Load(Source.GetData(),Source.Num(),Inflate))
+    {
+        Lights=FNightAtlas{};
+        if(!ForceSmall) { UE_LOG(LogTemp,Warning,TEXT("Watchfloor Night.wfn unavailable, using Night.jpg")); }
+        else { UE_LOG(LogTemp,Display,TEXT("Watchfloor forced Night.jpg control")); }
+        LoadMap(Night,TEXT("Night.jpg"));
+    }
+    else { UE_LOG(LogTemp,Display,TEXT("Watchfloor Night.wfn 13500x6750 with 4500x2250 area average")); }
+    Source.Empty();
     LoadMap(Vapor,TEXT("Clouds.png"));
 }
 // Far from the detailed site, a pass may approach from over a thousand
@@ -165,7 +188,11 @@ float FWatchGlobe::Daylight(int32 Width,int32 Height,double Seconds,const FStrin
     {
         // Moving the viewpoint invalidates both projections each frame.
         // Render the instantaneous sun just once while dragging or tracking.
-        EarlyBin=LateBin=-1;
+        // Reuse the instantaneous frame if it lies on a shared time sample.
+        // On resume or rewind only the opposite endpoint then needs rendering.
+        const int32 Bin=int32(FMath::Clamp(Seconds,0.,86400.)/300.);
+        EarlyBin=Seconds==300.*Bin ? Bin : -1;
+        LateBin=-1;
         Earlier=Raster(Width,Height,Seconds,Earlier,Epoch);
         return 0.f;
     }
@@ -176,6 +203,7 @@ float FWatchGlobe::Daylight(int32 Width,int32 Height,double Seconds,const FStrin
 
 UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,double LightSeconds,UTexture2D* Reuse,const FString& Epoch)
 {
+    if(Width<1 || Height<1) return nullptr;
     if(LightSeconds<0 && Reuse && CachedWidth==Width && CachedHeight==Height && CachedSeconds==LightSeconds &&
         CachedPitch==Pitch && CachedHeading==Heading && CachedWhole==Whole && CachedRange==Range && CachedLookHeight==LookHeight &&
         CachedRadius==Radius && CachedLat==Latitude && CachedLon==Longitude && CachedEpoch==Epoch) return Reuse;
@@ -183,7 +211,9 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,double LightSeconds,UTe
     CachedPitch=Pitch; CachedHeading=Heading; CachedWhole=Whole; CachedRange=Range; CachedLookHeight=LookHeight;
     CachedRadius=Radius; CachedLat=Latitude; CachedLon=Longitude; CachedEpoch=Epoch;
     if(!Day.SizeX) Prepare();
-    const int Nx=FMath::Min(Width*2,2048), Ny=FMath::RoundToInt(double(Nx)*Height/Width);
+    const int Columns=FMath::Min(Width,1024)*2;
+    const auto Size=FChartRasterSize::Fit(Columns,double(Columns)*Height/Width,2304);
+    const int Nx=Size.X, Ny=Size.Y;
     const float P=FMath::DegreesToRadians(float(Latitude)), S=sin(P), C=cos(P);
     // The briefing asks for an unmarked Earth. The chart blends the graticule
     // into its own raster, keeping it continuous right up to the viewport edge.
@@ -201,6 +231,14 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,double LightSeconds,UTe
     const float SunEast=Direction.East,SunNorth=Direction.North,SunUp=Direction.Up;
     const FChartLight Sky(Lens,SunEast,SunNorth,SunUp);
     const float Global=Chart?1.f-FMath::SmoothStep(7.f,17.f,PixelsPerDegree):0.f;
+    // Fade local contrast where the chart undersamples the original
+    // mosaics (15 and 96 samples per degree). Keep the Earth preset clean.
+    // The paired night test also uses the previous daytime response
+    // for its baseline. Keep the release camera and artwork identical.
+    const bool Baseline=FParse::Param(FCommandLine::Get(),TEXT("WatchLightsFallback"));
+    const float PPD=Baseline?0.f:PixelsPerDegree/Footprint;
+    const float Coarse=(.19f/3.f)*FMath::SmoothStep(12.f,24.f,PPD);
+    const float Fine=(.19f/3.f)*FMath::SmoothStep(36.f,84.f,PPD);
     TArray<FColor> Map;
     Map.SetNumUninitialized(Nx*Ny);
     TArray<uint8> Land;
@@ -250,7 +288,13 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,double LightSeconds,UTe
             const float Parallel=Chart?Horizontal:FMath::Cos(Lat*.0174533f);
             const float Sun=Dated?X*SunEast+Y*SunNorth+Z*SunUp:FMath::Cos((Lon-Noon)*.0174533f)*Parallel;
             const float Light=FMath::SmoothStep(-.20f+.06f*Global,.25f-.08f*Global,Sun);
-            const float City=Chart?PlanetSample(Night,U,V).X:Sample(Night,U,V).X*(1-Light);
+            float City=0.f;
+            if(!Lights.Ready()) City=Chart?PlanetSample(Night,U,V).X:Sample(Night,U,V).X*(1-Light);
+            else if(Chart?Sun<.05234f:Light<1.f)
+            {
+                const float Resolution=(PixelsPerDegree/Footprint)*FMath::Sqrt(FMath::Max(0.f,float(View)*Parallel));
+                City=Lights.Sample(U,V,Resolution)*(Chart?1.f:1.f-Light);
+            }
             const float Border=FMath::Min(FMath::Min(Lon-100.f,142.f-Lon),FMath::Min(Lat-1.f,34.f-Lat));
             const float Region=Chart?(1.f-Global)*FMath::SmoothStep(.0f,.8f,Border):(Border>0?1.f:0.f);
             FVector4f D(0,0,0,0);
@@ -284,7 +328,12 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,double LightSeconds,UTe
             const float NorthEdge=FMath::Abs(Lat-Step*FMath::RoundToFloat(Lat/Step));
             const float Edge=FMath::Min(EastEdge,NorthEdge)*PixelsPerDegree;
             const float Grid=.08f*(1.f-FMath::SmoothStep(0.f,.42f+Footprint*.5f,Edge))*FMath::SmoothStep(.27f,.69f,Z);
-            const auto Surface=Sky.Surface(Facing,Sun,Sea,City/255.f,D.X,D.Y,D.Z);
+            // Apply the small local contrast term only on sunlit land.
+            // Shore detection above always uses the unmodified photograph.
+            const float Extra=Sun>.02f && Sea<1.f && Coarse>0.f ?
+                (D.W-128.f)*FMath::Lerp(Coarse,Fine,Region)*(1.f-Sea)*
+                FMath::SmoothStep(.02f,.25f,Sun)*FMath::SmoothStep(.05f,.41f,Facing) : 0.f;
+            const auto Surface=Sky.Surface(Facing,Sun,Sea,City/255.f,D.X+Extra,D.Y+Extra,D.Z+Extra);
             Out=FColor(Byte(Surface.R*255.f+10*Grid),Byte(Surface.G*255.f+18*Grid),Byte(Surface.B*255.f+21*Grid));
         }
     });
@@ -319,6 +368,7 @@ UTexture2D* FWatchGlobe::Raster(int32 Width,int32 Height,double LightSeconds,UTe
     }
     UTexture2D* Result=UTexture2D::CreateTransient(Nx,Ny,PF_B8G8R8A8,NAME_None,
         TConstArrayView64<uint8>(reinterpret_cast<const uint8*>(Map.GetData()),Map.Num()*4));
+    if(!Result) return nullptr;
     Result->SRGB=true;
     Result->UpdateResource();
     return Result;

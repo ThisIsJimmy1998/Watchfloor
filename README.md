@@ -45,15 +45,21 @@ Each field uses one shared visual departure along its runway. The underlying rul
 | F9 | Load a copy of the latest quick save |
 | Esc | Back or menu, with alert filters, saved watches and the aircraft hangar |
 
-### Planning map in 1.7
+### Planning map in 1.8
 
-The **Theatre**, **Earth**, **Orbit** and **Surface** views share the same exercise time. Open **Layers** to select **Follow collector**. Panning stops the follow. Click an airborne aircraft to open its sensor or a parked aircraft to choose an order. The four steps along the lower right open requirements, tasking, imagery and reporting.
+The **Theatre**, **Earth**, **Orbit** and **Surface** views share the same exercise time. Open **Layers** to select **Follow collector**. Panning stops the follow. Select an aircraft or satellite to inspect its track. **Sensor** opens the instrument view. **Task** opens aircraft orders. The four steps along the lower right open requirements, tasking, imagery and reporting.
 
 The map draws the original MQ-9A, MQ-4C, RQ-4B, RQ-170 and RQ-180 silhouettes at the displayed scale and heading. Parking offsets separate aircraft at neighboring fields without changing their positions in the exercise. The cyan rings track sensor reach. **Weather** displays the scenario’s cloud field and storms. Sunlight, twilight and city lights follow the watch date and UTC even with weather hidden. Pausing holds the scene. Scrubbing restores the atmosphere for the selected time.
 
 On a fighter intercept, **Proceed** continues the mission under the displayed warning. **Retask** opens the aircraft orders. The exercise records the response and the time of any new order separately.
 
 Use the menu to adjust radio volume, captions, jet noise and ambient sounds separately. The jet volume starts at 55%. Ambient effects, including the shutter, start off. The original tower and crew dialogue follows the watch. Pausing, replaying an earlier decision or switching away from the live feed ends a call.
+
+### Worldwide night lights
+
+The globe and briefing use the decoded 13,500 × 6,750 NASA Black Marble composite from the original game. A filtered image covers distant views. Zoom in for the individual observations. The observations date from 2016. Exercise date and time determine how much light appears.
+
+From the project root, `python3 Tools/Geography/night_lights.py` converts the historical JPEG from Git. Run `python3 Tests/validate_night_lights.py` to compare every full-resolution and filtered sample, including tile boundaries. These commands require Pillow and the validation uses clang++. Run `Tests/night-render.sh --uhd` to compare the fallback with the new atlas using the same camera, day, light cycle and watch at four worldwide viewpoints.
 
 ### Saved watches
 
@@ -105,7 +111,7 @@ The pixel checks require NumPy and Pillow. The command-line checks compare the p
 
 Run `Tests/verify-player.sh` for all the editor checks in sequence. Use `Tests/verify-player.sh map blue` to test specific features. The independent editor tests in `Tests/menu-check.sh`, `Tests/map-render.sh`, `Tests/blue-render.sh`, `Tests/traffic-render.sh`, `Tests/sensor-render.sh`, `Tests/transition-render.sh`, `Tests/planning-render.sh`, `Tests/gallery-render.sh`, `Tests/beam-render.sh` and `Tests/radio-render.sh` each create a private watch or review session. Run one at a time. Set `PYTHON` to the Python interpreter with NumPy and Pillow. The radio test queues the actual speech without using the speakers or changing the player's settings.
 
-Use `Tests/verify-player.sh clock map retask feed-orders footprint` for the planning map, chart layers, withdrawal, aircraft orders and shutter checks. The clock test captures 43 frames, including a full day sampled every two hours, a pair of 30-second dusk intervals and a return to a previous instant. The shutter test checks live zoom against the delivered image at 16∶9 and 16∶10. For the packaged game run `Tests/shipping-suites.sh` or `Tests/shipping-suites.sh --uhd map clock footprint`. The chart symbols can be regenerated from the original revision with `python3 Tools/Chart/pins.py`.
+Use `Tests/verify-player.sh clock night track map retask feed-orders footprint` for the planning map, chart layers, withdrawal, aircraft orders and shutter checks. The clock test captures 43 frames, including a full day sampled every two hours, a pair of 30-second dusk intervals and a return to a previous instant. The shutter test checks live zoom against the delivered image at 16∶9 and 16∶10. For the packaged game run `Tests/shipping-suites.sh` or `Tests/shipping-suites.sh --uhd map clock footprint`. The chart symbols can be regenerated from the original revision with `python3 Tools/Chart/pins.py`.
 
 After running the map and transition checks, use `node Tests/save-history.mjs` to replay the native test histories with the original save code and compare the resulting decisions, imagery, reports and debrief. Use `node Tests/air-weather.mjs --generated` to check weather, daylight and camera access against a newly generated exercise. Both checks leave player saves untouched. Run `node Tests/chart-instrument.mjs` to compare the native globe, weather field, cloud measurements and sunrise thresholds with the browser implementation. Pass generated watch JSON paths to test other dates and conditions.
 

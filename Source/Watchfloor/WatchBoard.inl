@@ -41,7 +41,10 @@ void ACoralHUD::RefreshBoard()
         Kind==EBoardDialog::Sensors?"sensors":Kind==EBoardDialog::Reports?"reports":"";
     const auto ID=Board.Subject>=0 && Board.Subject<int(Game.pirs.size())?Game.pirs[Board.Subject].id:std::string();
     const auto Call=Board.Collector>=0 && Board.Collector<int(Game.assets.size())?Game.assets[Board.Collector].uid:std::string();
+    const int Track=Chart.Pick.Selected;
+    const auto Picked=Track>=0 && Track<int(Game.assets.size())?Game.assets[Track].uid:std::string();
     Board.View=Game.request(wf::obj({{"op","board"},{"t",Game.now},{"read",wf::array(Board.Read)},
+        {"track",Picked},{"historical",Game.now<Game.highWater},
         {"panel",PanelClosed?"":Collect?"collect":"pirs"},{"dialog",Dialog},{"pir",ID},{"asset",Call}}));
     Board.View.set(TEXT("panelKey"),CurrentPanel);
     Board.Revision=Revision; Board.LastPaint=Elapsed; Board.Sample=Game.now;
@@ -431,7 +434,13 @@ void ACoralHUD::DrawBoardPanel(float X,float Y,float Width,bool Collect)
                     if(Flow.Button(Row["feed"].str(),Sensor,ActionY,Right-ActionWidth-Sensor,26,0,11)) { OpenSensor(Index); return; }
                     if(!Group && Flow.Button(Row["word"].str(),Right-ActionWidth+5,ActionY,ActionWidth-5,26,Row["lost"].b()?3:0,11))
                     { OpenBoard(EBoardDialog::Aircraft,-1,Index); return; }
-                    if(Flow.Press(Left,At,Sensor-Left-5,Height)) { Asset=Index; Orbital=Group!=0; Standoff=Game.assets[Index].standoff; }
+                    if(Flow.Press(Left,At,Sensor-Left-5,Height)) {
+                        // The collector name and chart pin select the same
+                        // track. Lost aircraft retain the feed-loss display.
+                        if(Game.assets[Index].phase==wf::Phase::Lost) { OpenSensor(Index); return; }
+                        Asset=Index; Orbital=Group!=0; Standoff=Game.assets[Index].standoff;
+                        SelectTrack(Index);
+                    }
                     Flow.Box(Left,At+Height-1,Span,1,Ink(0x1b2e3b));
                 }
                 At+=Height;

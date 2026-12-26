@@ -34,7 +34,7 @@ qa="$PWD/Saved/QA"
     Tests/SimTests.cpp -framework JavaScriptCore -o "$qa/SimTests"
 "$qa/SimTests" "$qa/Standard42.json" "$qa/Heavy14.json"
 
-for check in OutbriefFileTests RunwaySignTests MapWeatherTests WeatherStageTests ChartProjectionTests ChartLightTests; do
+for check in OutbriefFileTests RunwaySignTests MapWeatherTests WeatherStageTests ChartProjectionTests ChartLightTests ChartDetailTests TrackSelectionTests; do
     "${CXX:-clang++}" -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
         -ISource/Watchfloor "Tests/$check.cpp" -o "$qa/$check"
 done
@@ -43,6 +43,8 @@ done
 "$qa/WeatherStageTests"
 "$qa/ChartProjectionTests"
 "$qa/ChartLightTests"
+"$qa/ChartDetailTests"
+"$qa/TrackSelectionTests"
 scratch="$(mktemp -d "$qa/History.XXXXXXXX")"
 "$qa/OutbriefFileTests" "$scratch/Fresh"
 rmdir "$scratch"
@@ -52,6 +54,7 @@ rmdir "$scratch"
 "$qa/ChartAircraftTests"
 node Tests/cue-projection.mjs
 node Tests/cue-projection.mjs --generated
+node Tests/chart-instrument.mjs "$qa/Standard42.json" "$qa/Heavy14.json"
 
 "${CXX:-clang++}" -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
     Tests/FrameStrip.cpp Source/Watchfloor/FrameStrip.cpp \

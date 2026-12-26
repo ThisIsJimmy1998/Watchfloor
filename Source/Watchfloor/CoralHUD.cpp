@@ -53,8 +53,9 @@ void ACoralHUD::BeginPlay()
     BlueQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && FParse::Param(FCommandLine::Get(),TEXT("WatchBlueQA"));
     RadioQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && !BlueQA &&
         FParse::Param(FCommandLine::Get(),TEXT("WatchRadioQA"));
+    TrackQA=FParse::Param(FCommandLine::Get(),TEXT("WatchTrackQA"));
     MapQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && !BlueQA && !RadioQA &&
-        FParse::Param(FCommandLine::Get(),TEXT("WatchMapQA"));
+        (TrackQA || FParse::Param(FCommandLine::Get(),TEXT("WatchMapQA")));
     FeedOrdersQA=FParse::Param(FCommandLine::Get(),TEXT("WatchFeedOrdersQA"));
     PlanningQA=!Preview && !MenuQA && !TrafficQA && !TransitionQA && !SensorQA && !BlueQA && !RadioQA && !MapQA &&
         (FeedOrdersQA || FParse::Param(FCommandLine::Get(),TEXT("WatchPlanningQA")));
@@ -67,7 +68,7 @@ void ACoralHUD::BeginPlay()
         Preview=TrafficQA || TransitionQA || SensorQA || BlueQA || RadioQA || MapQA || PlanningQA || GalleryQA;
         const FString Run=FGuid::NewGuid().ToString(EGuidFormats::Digits);
         const FString Suite=MenuQA?TEXT("MenuRun"):TrafficQA?TEXT("TrafficRun"):
-            TransitionQA?(FootprintQA?TEXT("FootprintRun"):TEXT("TransitionRun")):BlueQA?TEXT("BlueRun"):RadioQA?TEXT("RadioRun"):MapQA?TEXT("MapRun"):
+            TransitionQA?(FootprintQA?TEXT("FootprintRun"):TEXT("TransitionRun")):BlueQA?TEXT("BlueRun"):RadioQA?TEXT("RadioRun"):MapQA?(TrackQA?TEXT("TrackRun"):TEXT("MapRun")):
             PlanningQA?(FeedOrdersQA?TEXT("OrdersRun"):TEXT("PlanRun")):GalleryQA?(BeamQA?TEXT("BeamRun"):TEXT("GalleryRun")):TEXT("SensorRun");
         const FString Folder=FPaths::ProjectSavedDir()/TEXT("QA");
         Store=Folder/Suite/Run;
@@ -205,6 +206,7 @@ void ACoralHUD::TickInput(float Delta)
     if(GalleryQA) { if(BeamQA) RunBeamCheck(); else RunGalleryCheck(); return; }
     if(PlanningQA && FeedOrdersQA) RunFeedOrderCheck();
     else if(PlanningQA) RunPlanningCheck();
+    else if(MapQA && TrackQA) RunTrackCheck();
     else if(MapQA) RunMapCheck();
     else if(SensorQA) RunSensorCheck();
     else if(Preview) { RunPreview(); return; }
@@ -238,7 +240,7 @@ void ACoralHUD::TickInput(float Delta)
     if(WorksheetInput()) return;
     if(Page==Screen::Desk || Page==Screen::Plan)
     {
-        if(BoardInput()) { TickWatchClock(Delta); return; }
+        if(TrackKey() || BoardInput()) { TickWatchClock(Delta); return; }
         if(Chart.Expanded && Key(EKeys::Escape)) { Chart.Expanded=false; Click=false; return; }
         if(Chart.Hidden && Key(EKeys::Escape)) { Chart.Hidden=false; Click=false; return; }
         if(Key(EKeys::H)) { Chart.Hidden=!Chart.Hidden; Chart.Expanded=false; }
@@ -326,6 +328,7 @@ void ACoralHUD::TickWatchClock(float Delta)
 #include "BlueCheck.inl"
 #include "RadioCheck.inl"
 #include "MapCheck.inl"
+#include "TrackCheck.inl"
 #include "PlanningCheck.inl"
 #include "FeedOrderCheck.inl"
 #include "GalleryCheck.inl"

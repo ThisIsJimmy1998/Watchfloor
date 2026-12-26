@@ -8,13 +8,13 @@ export PYTHON="${PYTHON:-python3}"
 suffix=
 if [[ "${1:-}" == --uhd ]]; then suffix=4K; shift; fi
 if (( $# == 0 )); then
-    set -- traffic blue sensor map planning gallery beam clock retask footprint feed-orders transition
+    set -- traffic blue sensor map planning gallery beam clock night track retask footprint feed-orders transition
     if [[ -z "$suffix" ]]; then set -- "$@" radio radio-hd menu; fi
 fi
 for suite in "$@"; do
     case "$suite" in
-        traffic|blue|sensor|transition|map|gallery|planning|beam|clock|retask|footprint|feed-orders) ;;
-        radio|radio-hd|menu)
+        traffic|blue|sensor|transition|map|gallery|planning|beam|clock|night|track|retask|footprint|feed-orders) ;;
+        radio|radio-hd|menu|track-narrow|track-handheld)
             if [[ -n "$suffix" ]]; then echo "$suite has a fixed resolution" >&2; exit 2; fi ;;
         *) echo "Unknown suite $suite" >&2; exit 2 ;;
     esac
@@ -35,6 +35,10 @@ run_suite() {
     local prior store="$type"
     local flags=("-Watch${type}QA")
     case "$name" in
+        night|night-base)
+            store=Transition
+            flags=(-WatchTransitionQA -WatchNightQA)
+            if [[ "$name" == night-base ]]; then flags+=(-WatchLightsFallback); fi ;;
         clock|retask) store=Transition; flags+=(-WatchTransitionQA) ;;
         feed-orders) store=Orders; flags=(-WatchFeedOrdersQA) ;;
     esac
@@ -55,10 +59,16 @@ run_suite() {
     printf '%s\n' "$run" >"$root/$name-$width.path"
     if [[ -e "$run/Failure.txt" ]]; then cat "$run/Failure.txt"; return 1; fi
     if [[ "$name" = gallery ]]; then set -- "$@" --shipping; fi
-    "$PYTHON" -B "Tests/$name-frames.py" "$run" "$@" > "$root/$name-$width.check" 2>&1 || {
+    local verify="$name"
+    if [[ "$name" == night-base ]]; then verify=night; set -- "$@" --expect fallback; fi
+    if [[ "$name" == night ]]; then set -- "$@" --before "$(cat "$root/night-base-$width.path")"; fi
+    "$PYTHON" -B "Tests/$verify-frames.py" "$run" "$@" > "$root/$name-$width.check" 2>&1 || {
         tail -18 "$root/$name-$width.check" >&2
         return 1
     }
+    if [[ "$name" == footprint ]]; then
+        "$PYTHON" -B Tests/reef-dome.py "$run" | tee -a "$root/progress.log"
+    fi
     if [[ "$name" == traffic ]]; then
         "$PYTHON" -B Tests/afterburner-frames.py "$run" "$@" | tee -a "$root/progress.log"
     fi
@@ -66,6 +76,16 @@ run_suite() {
 }
 for suite in "$@"; do
     case "$suite" in
+        night)
+            if [[ -n "$suffix" ]]; then
+                run_suite night-base Night 3840 2160 --uhd
+                run_suite night Night 3840 2160 --uhd
+            else
+                run_suite night-base Night 1600 900
+                run_suite night Night 1600 900
+            fi ;;
+        track-narrow) run_suite track Track 1440 900 --narrow ;;
+        track-handheld) run_suite track Track 1280 800 --handheld ;;
         radio) run_suite radio Radio 960 540 ;;
         radio-hd) run_suite radio Radio 1600 900 --hd ;;
         menu) run_suite menu Menu 1600 900 ;;

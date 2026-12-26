@@ -91,6 +91,7 @@ void ACoralHUD::RunPreview()
     };
 #include "FootprintCheck.inl"
 #include "RetaskCheck.inl"
+#include "NightCheck.inl"
 #include "ClockCheck.inl"
     if(TransitionQA && PreviewStep>=26) { RunTransitionCheck(); return; }
     if(PreviewFrame==1)

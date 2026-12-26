@@ -2,7 +2,7 @@
 // Everything below is a read at t, including the optional planning dialog.
 import {pirsAt, targetsAt, requirementState, aircraftAt, satelliteStatus, targetsFor, taskingBlock,
   fuelLimit, crewAt, span, taskingOptions, fixesOn} from './src/game.js';
-import {isAircraft,isSatellite,passesFor,TIER_TEXT,MODE_TEXT} from './src/sensors.js';
+import {isAircraft,isSatellite,modesOf,passesFor,TIER_TEXT,MODE_TEXT} from './src/sensors.js';
 import {workflow,availableLook,deadlineUpdate,reportLabel,reportLate,needsReport,collectorTask,passRows,planSummary} from './workflow.js';
 import {feedAccess} from './src/feed-access.js';
 import {dtg,pct} from './src/geo.js';
@@ -73,6 +73,29 @@ function aheadText(w, t, duration) {
   const events=sim().events.filter(e=>e.t<=t && e.kind!=='metoc').map(({t,side})=>({t,side}));
   const summary={steps,marks,events,ahead:aheadText(w,t,w.duration),
     date:new Date(Date.parse(w.epoch)+t*1000).toISOString().slice(0,10)+' · '+dtg(t)};
+  // Reuse the existing track statuses, feed eligibility and task controls.
+  // A map selection must not start a sensor session or alter the replay.
+  if(req.track) {
+    const a=[...w.assets,...w.satellites].find(v=>v.id===req.track && (isAircraft(v)||isSatellite(v)));
+    if(a) {
+      const plane=isAircraft(a), at=plane?aircraftAt(sim(),a.id,t):null;
+      const access=plane?feedAccess(w,sim(),a,t):null;
+      const task=plane?taskControl(a,at,collectorTask(w,game,a,t,at),t):null;
+      const crew=!req.historical && at?.phase==='station'?crewAt(sim(),a.id,t):null;
+      const commands=!crew?[]:crew.state==='holding'?[['reject','Not the subject']]:
+        ['search','look','examine','waiting'].includes(crew.state)?[['hold','Stop search'],['datum','To the datum']]:
+        [['search','Search'],...(crew.state==='held'?[['datum','To the datum']]:[])];
+      summary.track={
+        id:a.id,title:a.name+' · '+shortType(a),
+        class:plane?a.roster.class+' · '+modesOf(a).join(' / '):
+          a.sensor+' · '+(a.national?'NATIONAL':'COMMERCIAL ORDER')+' · AUTOMATIC ORBIT',
+        status:assetStatus(a,t,{at})+(access?.state==='transit'?' · Sensor offline':
+          access?.state==='range'?' · '+access.pir+' in range':''),
+        feed:({transit:'Standby',lost:'Feed Lost',damaged:'Damaged'})[access?.state]||'Sensor',
+        word:task?.word,lost:!!at?.lost,commands:commands.map(([word,label])=>({word,label}))
+      };
+    }
+  }
   if(!req.panel && !req.dialog)return summary;
   if(req.dialog==='reports') {
     // Original reportMenu in 98f2c95. One report answers the parent

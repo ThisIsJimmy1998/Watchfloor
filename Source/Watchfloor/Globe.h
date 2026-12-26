@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "ImageCore.h"
 #include "ChartLens.h"
+#include "NightAtlas.h"
 
 class AActor;
 class UProceduralMeshComponent;
@@ -10,6 +11,7 @@ class UProceduralMeshComponent;
 class FWatchGlobe
 {
     FImage Day, Detail, Night, Vapor;
+    FNightAtlas Lights;
     // An angle change must never cancel a change in image size or zoom.
     int32 CachedWidth=0,CachedHeight=0;
     double CachedSeconds=-2.;

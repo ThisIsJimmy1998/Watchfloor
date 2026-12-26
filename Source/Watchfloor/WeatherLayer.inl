@@ -59,8 +59,9 @@ public:
         if(Moved && Displayed>=0.) LastMove=Wall;
         const int32 Speed=FMath::Abs(Multiplier);
         const bool Preview=!Snapshot && (Speed>=100 || (LastMove>=0. && Wall-LastMove<.18));
-        const int32 W=2*FMath::Clamp(FMath::RoundToInt(Width*(Preview?.375f:.5f)),128,Preview?640:800);
-        const int32 H=2*FMath::Max(1,FMath::RoundToInt(W*.5f*Height/Width));
+        const int32 Columns=2*FMath::Clamp(FMath::RoundToInt(Width*(Preview?.375f:.5f)),128,Preview?640:800);
+        const auto Size=FChartRasterSize::Fit(Columns,Columns*Height/Width,Preview?1280:1600,2);
+        const int32 W=Size.X, H=Size.Y;
         const bool Resized=Raster.Width!=W || Raster.Height!=H;
         // P captures the exact exercise time even if H already hid the map controls.
         const bool Stable=!Snapshot && !Moved && !Resized && Texture && Clean==Cinematic && Playback==Multiplier;

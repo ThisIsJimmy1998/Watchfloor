@@ -19,7 +19,7 @@ void ACoralHUD::RunGalleryCheck()
         return Good;
     };
     enum class EVisit { Begin,Menu,Enter,Pause,Choose,BlueButton,Time,MidFold,CheckGear,Exit,Desk,
-        Log,Conditions,Row,View,RedButton,Site,CheckSite,Back,Still,Probe,Panel,End };
+        Requirements,Log,Conditions,Row,View,RedButton,Site,CheckSite,Back,Still,Probe,Panel,End };
     enum EPart : int32 { Wing=1, LeftLeg, RightLeg, BatteryFlag, Search, Engage, Truck0, Truck1, Truck2, Truck3,
         Director, Tracker, LaserFlag };
     struct FVisit { EVisit Op; int32 Value=0; const TCHAR* Name=nullptr; };
@@ -45,7 +45,7 @@ void ACoralHUD::RunGalleryCheck()
         {EVisit::Choose,4},{EVisit::CheckGear,1},{EVisit::BlueButton,866},{EVisit::Still,2,TEXT("rq180-nose")},
         {EVisit::BlueButton,456},{EVisit::BlueButton,338},{EVisit::BlueButton,216},
         {EVisit::Exit},{EVisit::Enter},{EVisit::Exit},{EVisit::Desk},
-        {EVisit::Log},{EVisit::Conditions},{EVisit::Row},{EVisit::View},
+        {EVisit::Requirements},{EVisit::Log},{EVisit::Conditions},{EVisit::Row},{EVisit::View},
         {EVisit::CheckSite,0},{EVisit::RedButton,96},{EVisit::Panel,97,TEXT("battery-overhead")},
         {EVisit::RedButton,249},{EVisit::Time,0},
         {EVisit::Probe,BatteryFlag,TEXT("battery-flag-a")},{EVisit::Probe,Search,TEXT("search-a")},
@@ -174,7 +174,7 @@ void ACoralHUD::RunGalleryCheck()
     switch(V.Op)
     {
     case EVisit::Begin: break;
-    case EVisit::Menu: Press(W-53,38); break;
+    case EVisit::Menu: Press(FMath::Clamp(W*.0215f,14.f,40.f)+764,32); break;
     case EVisit::Enter:
         if(!Require(Closed(Screen::Menu),TEXT("menu, isolated save and previous stage teardown"))) return;
         Press(MenuX,MenuY); break;
@@ -219,9 +219,13 @@ void ACoralHUD::RunGalleryCheck()
     case EVisit::Desk:
         if(!Require(Closed(Screen::Menu),TEXT("second hangar teardown"))) return;
         Press(W-MenuX,MenuY); break;
-    case EVisit::Log:
+    case EVisit::Requirements:
         if(!Require(Page==Screen::Desk,TEXT("resume desk"))) return;
-        Press(995,35); break;
+        if(PanelClosed) Press(W-520,H-158);
+        break;
+    case EVisit::Log:
+        if(!Require(Page==Screen::Desk && !PanelClosed,TEXT("requirements panel"))) return;
+        Press(W-FMath::Clamp(W*.0215f,14.f,40.f)-42,155); break;
     case EVisit::Conditions:
         if(!Require(Page==Screen::Log,TEXT("watch log"))) return;
         Press(30+6.5f*FMath::Min(168.f,(W-401)/7),124); break;

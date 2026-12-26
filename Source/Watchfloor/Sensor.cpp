@@ -64,6 +64,9 @@ void ACoralHUD::OpenSensor(int Index)
     FeedMenu=FFeedMenu{};
     SensorBottom=0;
     if(Game.now<Game.highWater) { Say(TEXT("Return to the latest time to open the live feed."));return; }
+    if(Chart.Pick.Selected>=0 && Chart.Pick.Selected!=Index) {
+        Chart.Pick.Clear(); Board.Revision=-1;
+    }
     // New live sessions default to real time. Retain the paused state
     // and let in-feed changes of collector keep the current clock rate.
     if(Page!=Screen::Feed)

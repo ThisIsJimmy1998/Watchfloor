@@ -37,6 +37,45 @@ struct FChartLight
         return K;
     }
 
+    // The legacy day shader added 19% of the difference from a coarser
+    // mip. Cache a signed luminance residual in each JPEG's unused alpha
+    // byte, so the chart gets the same bilinear footprint as the colour.
+    // Original RGB is shared unchanged with the briefing and camera.
+    template<class TPixel,class TParallel>
+    static void CacheContrast(TPixel* Pixels,int Width,int Height,bool Wrap,TParallel Parallel)
+    {
+        if(!Pixels || Width<=0 || Height<=0) return;
+        auto Luma=[](const TPixel& P){return (54*P.R+183*P.G+19*P.B+128)>>8;};
+        // Five-tap separable smoothing approximates the 1.3/1.55 LOD
+        // samples on the two mosaics. Only the global image is cyclic.
+        std::vector<std::uint8_t> Rows(Width*Height);
+        Parallel(Height,[&](int Y){
+            const TPixel* Row=Pixels+Y*Width;
+            auto Read=[&](int X){
+                if(Wrap && Width>=2) X=X<0?X+Width:X>=Width?X-Width:X;
+                else X=std::clamp(X,0,Width-1);
+                return Luma(Row[X]);
+            };
+            int A=Read(-2),B=Read(-1),C=Read(0),D=Read(1);
+            for(int X=0;X<Width;++X)
+            {
+                const int E=Read(X+2);
+                Rows[Y*Width+X]=(A+4*B+6*C+4*D+E+8)>>4;
+                A=B; B=C; C=D; D=E;
+            }
+        });
+        Parallel(Height,[&](int Y){
+            auto Row=[&](int J){return Rows.data()+Width*std::clamp(J,0,Height-1);};
+            const auto *A=Row(Y-2),*B=Row(Y-1),*C=Row(Y),*D=Row(Y+1),*E=Row(Y+2);
+            for(int X=0;X<Width;++X)
+            {
+                auto& P=Pixels[Y*Width+X];
+                const int Local=(A[X]+4*B[X]+6*C[X]+4*D[X]+E[X]+8)>>4;
+                P.A=std::uint8_t(std::clamp(128+3*(Luma(P)-Local),0,255));
+            }
+        });
+    }
+
     // Smooth transfer curves shared by each pixel. The tables include
     // endpoints and interpolate between samples, preserving faint tones
     // along the terminator without several million per-frame power calls.

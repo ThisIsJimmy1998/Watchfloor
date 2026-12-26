@@ -5673,6 +5673,26 @@ ${subject.id}, ${subject.title}: `) + reportText(reports2[0], subject.motion) : 
       ahead: aheadText(w, t, w.duration),
       date: new Date(Date.parse(w.epoch) + t * 1e3).toISOString().slice(0, 10) + " · " + dtg(t)
     };
+    if (req.track) {
+      const a = [...w.assets, ...w.satellites].find((v) => v.id === req.track && (isAircraft(v) || isSatellite(v)));
+      if (a) {
+        const plane = isAircraft(a), at = plane ? aircraftAt(sim(), a.id, t) : null;
+        const access = plane ? feedAccess(w, sim(), a, t) : null;
+        const task = plane ? taskControl(a, at, collectorTask(w, game2, a, t, at), t) : null;
+        const crew = !req.historical && at?.phase === "station" ? crewAt(sim(), a.id, t) : null;
+        const commands = !crew ? [] : crew.state === "holding" ? [["reject", "Not the subject"]] : ["search", "look", "examine", "waiting"].includes(crew.state) ? [["hold", "Stop search"], ["datum", "To the datum"]] : [["search", "Search"], ...crew.state === "held" ? [["datum", "To the datum"]] : []];
+        summary.track = {
+          id: a.id,
+          title: a.name + " · " + shortType(a),
+          class: plane ? a.roster.class + " · " + modesOf(a).join(" / ") : a.sensor + " · " + (a.national ? "NATIONAL" : "COMMERCIAL ORDER") + " · AUTOMATIC ORBIT",
+          status: assetStatus(a, t, { at }) + (access?.state === "transit" ? " · Sensor offline" : access?.state === "range" ? " · " + access.pir + " in range" : ""),
+          feed: { transit: "Standby", lost: "Feed Lost", damaged: "Damaged" }[access?.state] || "Sensor",
+          word: task?.word,
+          lost: !!at?.lost,
+          commands: commands.map(([word, label]) => ({ word, label }))
+        };
+      }
+    }
     if (!req.panel && !req.dialog) return summary;
     if (req.dialog === "reports") {
       const reports = [...pirs].sort((a, b) => Number(t >= a.deadline) - Number(t >= b.deadline) || order(a, b)).map((p2) => {
